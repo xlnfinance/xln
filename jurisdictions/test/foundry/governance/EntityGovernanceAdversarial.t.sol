@@ -954,4 +954,25 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     bytes32 bHash = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), ownerId, encFin, bNonce);
     dep.processBatch(ownerId, encFin, _signHanko(ownerId, pk[0], bHash), bNonce);
   }
+
+  /// @notice B10: Temporarily returning circulating CONTROL shares to own Depository reserve
+  ///         within the same block must not bypass _hasExternalCirculatingControl anti-dilution.
+  function test_antiDilutionBlocksSameBlockFlashLoanReturn() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 internalTokenId = _releaseControlToDepository(entityNum, 1_000, 0);
+    // Distribute 1_000 CONTROL shares externally to entity[0]
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, 1_000);
+    vm.roll(block.number + 1);
+    vm.warp(vm.getBlockTimestamp() + 10);
+
+    // Same-block flash return: entity[0] temporarily returns all 1_000 CONTROL shares to issuer's reserve
+    _r2rFromNumberedEntity(entity[0], pk[0], entityId, internalTokenId, 1_000);
+
+    // Unilateral board releaseControlShares MUST STILL revert ControlAuthorityRequired
+    // because snapshotTs = block.timestamp - 1 had external circulating shares!
+    uint256 nonce = ep.entityActionNonces(entityId) + 1;
+    bytes32 h = ep.computeReleaseControlSharesHankoHash(entityNum, address(dep), 500, 0, "flash-dilute", nonce);
+    vm.expectRevert(EntityRegistry.ControlAuthorityRequired.selector);
+    ep.releaseControlShares(entityNum, address(dep), 500, 0, "flash-dilute", _signHanko(entityId, BOARD_PK, h));
+  }
 }

@@ -1332,4 +1332,21 @@ contract LifecycleTest is XlnFixture {
     assertEq(dep._reserves(entity[l2], T), 200, "starter reclaimed unfilled collateral after window");
     assertEq(dep._reserves(entity[r2], 2), 300, "nonstarter kept collateral after window");
   }
+
+  /// @notice B13: Reserve-to-external withdrawal to address(0) must revert instead of burning tokens.
+  function test_r2eZeroRecipientReverts() public {
+    dep.mintToReserve(entity[0], T, 100);
+    Batch memory b = XlnHanko.emptyBatch();
+    b.reserveToExternalToken = new ReserveToExternalToken[](1);
+    b.reserveToExternalToken[0] = ReserveToExternalToken({
+      receivingEntity: bytes32(0),
+      tokenId: T,
+      amount: 10
+    });
+    bytes memory encoded = abi.encode(b);
+    uint256 bn = dep.entityNonces(entity[0]) + 1;
+    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encoded, bn);
+    vm.expectRevert(abi.encodeWithSignature("E2()"));
+    dep.processBatch(entity[0], encoded, _hanko(0, bh), bn);
+  }
 }

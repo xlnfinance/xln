@@ -744,7 +744,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
 
     TokenMetadata memory meta = _tokens[params.tokenId];
     if (!_canSpend(entity, params.tokenId, params.amount)) return false;
-    if (uint256(params.receivingEntity) > type(uint160).max) revert E2();
+    if (params.receivingEntity == bytes32(0) || uint256(params.receivingEntity) > type(uint160).max) revert E2();
     address recipient = address(uint160(uint256(params.receivingEntity)));
     if (meta.tokenType == TypeERC721 && params.amount != 1) revert E1();
     _decreaseReserve(entity, params.tokenId, params.amount);

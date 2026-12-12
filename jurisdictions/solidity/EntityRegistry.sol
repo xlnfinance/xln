@@ -1070,26 +1070,41 @@ contract EntityRegistry is ERC1155 {
   }
 
   /// @dev True once at least 1 Class A CONTROL share circulates outside both
-  ///      `entityTreasury(entityNumber)` and the issuer's own Depository reserves.
+  ///      `entityTreasury(entityNumber)` and the issuer's own Depository reserves
+  ///      either now or at the prior-second checkpoint (blocks same-block flash-loan bypass).
   function _hasExternalCirculatingControl(uint256 entityNumber) internal view returns (bool) {
     bytes32 entityId = bytes32(entityNumber);
-    (uint256 controlTokenId, ) = getTokenIds(entityNumber);
-    uint256 heldInternally = balanceOf(entityTreasury(entityNumber), controlTokenId);
+    uint256 passes = block.number > entities[entityId].registrationBlock ? 2 : 1;
     uint256 depositoryCount = _shareDepositories.length;
-    for (uint256 d = 0; d < depositoryCount; d++) {
-      address depository = _shareDepositories[d];
-      uint256 internalTokenId = controlReserveTokenIds[entityId][depository];
-      if (internalTokenId == 0) continue;
-      (bool ok, bytes memory data) = depository.staticcall(
-        abi.encodeWithSelector(IEntityShareDepository._reserves.selector, entityId, internalTokenId)
-      );
-      if (ok && data.length == 32) {
-        uint256 ownRes = abi.decode(data, (uint256));
-        uint256 cap = balanceOf(depository, controlTokenId);
-        heldInternally += ownRes < cap ? ownRes : cap;
+    for (uint256 pass = 0; pass < passes; pass++) {
+      uint48 snapshotTs = uint48(block.timestamp - pass);
+      uint256 heldInternally = _controlTreasuryCheckpoints[entityNumber].upperLookupRecent(snapshotTs);
+      for (uint256 d = 0; d < depositoryCount; d++) {
+        address depository = _shareDepositories[d];
+        uint256 internalTokenId = controlReserveTokenIds[entityId][depository];
+        if (internalTokenId == 0) continue;
+        (bool ok, bytes memory data) = depository.staticcall(
+          abi.encodeWithSelector(
+            IEntityShareDepository.reserveBalanceAt.selector,
+            entityId,
+            internalTokenId,
+            snapshotTs
+          )
+        );
+        if (ok && data.length == 32) {
+          uint256 ownRes = abi.decode(data, (uint256));
+          uint256 cap = _depositoryControlCheckpoints[entityNumber][depository].upperLookupRecent(snapshotTs);
+          heldInternally += ownRes < cap ? ownRes : cap;
+        }
       }
+      if (heldInternally < TOTAL_CONTROL_SUPPLY) return true;
     }
-    return heldInternally < TOTAL_CONTROL_SUPPLY;
+    return false;
+  }
+
+  function _requireCurrentEntityHanko(bytes32 entityId, bytes calldata hankoData, bytes32 digest) private view {
+    (bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, digest);
+    require(valid && recoveredEntityId == entityId, "Invalid entity signature");
   }
 
   function _requireBoardAuthority(
@@ -1238,8 +1253,7 @@ contract EntityRegistry is ERC1155 {
       actionNonce
     );
     
-    (bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, transferHash);
-    require(valid && recoveredEntityId == entityId, "Invalid entity signature");
+    _requireCurrentEntityHanko(entityId, hankoData, transferHash);
     // Anti-dilution guard: once external Class A CONTROL shares circulate, a
     // Board cannot unilaterally move its own treasury CONTROL shares out of
     // custody to dilute existing voting shareholders.
@@ -1358,8 +1372,7 @@ contract EntityRegistry is ERC1155 {
       cancelledActionHash,
       cancelledActionKind
     );
-    (bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, cancelHash);
-    require(valid && recoveredEntityId == entityId, "Invalid entity signature");
+    _requireCurrentEntityHanko(entityId, hankoData, cancelHash);
     entityActionNonces[entityId] = actionNonce;
     emit EntityRegistryActionCancelled(
       entityId,
@@ -1436,8 +1449,7 @@ contract EntityRegistry is ERC1155 {
       actionNonce
     );
     
-    (bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, releaseHash);
-    require(valid && recoveredEntityId == entityId, "Invalid entity signature");
+    _requireCurrentEntityHanko(entityId, hankoData, releaseHash);
     // Anti-dilution guard: once external Class A CONTROL shares circulate,
     // issuing additional CONTROL shares from treasury requires explicit CONTROL
     // majority consent via `releaseControlSharesByControl`.
@@ -1555,8 +1567,7 @@ contract EntityRegistry is ERC1155 {
     if (newMinimum <= watchtowerMinSequence[entityId]) revert InvalidAuthorityAuthorization();
     uint256 actionNonce = entityActionNonces[entityId] + 1;
     bytes32 actionHash = computeWatchtowerMinSequenceHankoHash(entityNumber, newMinimum, actionNonce);
-    (bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, actionHash);
-    require(valid && recoveredEntityId == entityId, "Invalid entity signature");
+    _requireCurrentEntityHanko(entityId, hankoData, actionHash);
     entityActionNonces[entityId] = actionNonce;
     watchtowerMinSequence[entityId] = newMinimum;
     emit EntityRegistryActionExecuted(
@@ -1595,8 +1606,7 @@ contract EntityRegistry is ERC1155 {
     if (newMinimum <= watchtowerPairMinSequence[entityId][counterentity]) revert InvalidAuthorityAuthorization();
     uint256 actionNonce = entityActionNonces[entityId] + 1;
     bytes32 actionHash = computeWatchtowerPairMinSequenceHankoHash(entityNumber, counterentity, newMinimum, actionNonce);
-    (bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, actionHash);
-    require(valid && recoveredEntityId == entityId, "Invalid entity signature");
+    _requireCurrentEntityHanko(entityId, hankoData, actionHash);
     entityActionNonces[entityId] = actionNonce;
     watchtowerPairMinSequence[entityId][counterentity] = newMinimum;
     emit EntityRegistryActionExecuted(
