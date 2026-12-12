@@ -1,42 +1,19 @@
 import type { Profile as GossipProfile } from '@xln/core/node/api/public/runtime-module';
+import type { PaymentRouteQuote } from '@xln/core/node/api/payments/command';
+import { calculateRequiredInboundForDesiredForward } from '@xln/core/protocol/htlc/utils';
 import {
   quoteHop,
   type DeriveDeltaFn,
   type LocalReplicaLike,
 } from '../../payment-routing';
 
-export type PaymentRouteQuote = {
-  path: string[];
-  hops: Array<{ from: string; to: string; fee: bigint; feePPM: number }>;
-  totalFee: bigint;
-  senderAmount: bigint;
-  recipientAmount: bigint;
-};
+export type { PaymentRouteQuote };
 
 export const quoteRequiredInboundForForward = (
   desiredForward: bigint,
   feePPM: number,
   baseFee: bigint,
-): bigint => {
-  if (desiredForward <= 0n) {
-    throw new Error(`Invalid desired forward amount: ${desiredForward}`);
-  }
-  let low = desiredForward + baseFee;
-  let high = low;
-  const forwardOut = (amountIn: bigint): bigint => {
-    const ppmFee = (amountIn * BigInt(Math.max(0, Math.floor(feePPM)))) / 1_000_000n;
-    const totalFee = baseFee + ppmFee;
-    if (totalFee >= amountIn) throw new Error(`Fee too high for amount ${amountIn}`);
-    return amountIn - totalFee;
-  };
-  while (forwardOut(high) < desiredForward) high *= 2n;
-  while (low < high) {
-    const mid = (low + high) / 2n;
-    if (forwardOut(mid) >= desiredForward) high = mid;
-    else low = mid + 1n;
-  }
-  return low;
-};
+): bigint => calculateRequiredInboundForDesiredForward(desiredForward, feePPM, baseFee);
 
 export const quotePaymentCandidateRoutes = (input: Readonly<{
   paths: readonly string[][];

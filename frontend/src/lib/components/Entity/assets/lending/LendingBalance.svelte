@@ -1,36 +1,21 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
-  import { emptyLendingBalance, watchLendingBalance, type LendingBalanceAccount } from '#lib/utils/ui/lendingBalance.ts';
+  import { walletLendingBalance, type SignedLendingAccount } from '#lib/utils/ui/lendingBalance.ts';
   import { walletHelp } from '#lib/utils/ui/walletHelp.ts';
   export let entityId: string;
-  export let apiBase: string;
-  export let accounts: LendingBalanceAccount[];
-  export let isLive: boolean;
+  export let accounts: readonly SignedLendingAccount[];
   export let walletBalance: number;
   export let getAssetValue: (token: number, amount: bigint) => number;
   export let formatUsdExact: (value: number) => string;
-  let result = emptyLendingBalance();
-  let previous = '';
-  let stop = () => {};
-  $: key = JSON.stringify({ apiBase, userEntityId: entityId, accounts, isLive });
-  $: if (key !== previous) {
-    previous = key;
-    stop();
-    result = emptyLendingBalance();
-    if (isLive) stop = watchLendingBalance({ apiBase, userEntityId: entityId, accounts }, value => { result = value; });
-  }
-  $: lendingValue = [...result.byToken].reduce((sum, [token, amount]) => sum + getAssetValue(token, amount), 0);
-  $: unavailable = result.loading || Boolean(result.error) || (!isLive && accounts.some(account => account.intents.length > 0));
-  onDestroy(() => stop());
+  $: byToken = walletLendingBalance(entityId, accounts);
+  $: lendingValue = [...byToken].reduce((sum, [token, amount]) => sum + getAssetValue(token, amount), 0);
 </script>
 
 <div class="total" data-testid="home-total">
-  {unavailable ? 'Updating total balance…' : formatUsdExact(walletBalance + lendingValue)}
+  {formatUsdExact(walletBalance + lendingValue)}
 </div>
-{#if lendingValue !== 0 || unavailable}
+{#if lendingValue !== 0}
   <div class="note" data-testid="home-lending-balance">
-    {unavailable ? 'Lending positions are being reconciled with your wallet.' : `Lending deposits minus loans: ${formatUsdExact(lendingValue)} · reported by your hub`}
-    {#if result.error}<p role="alert">{result.error}</p>{/if}
+    Signed lending claims: {formatUsdExact(lendingValue)} · at the confirmed Account frames
     <details><summary>How lending affects my balance</summary><p>{walletHelp['lendingBalance']}</p></details>
   </div>
 {/if}

@@ -6,6 +6,7 @@ import type {
   RuntimeAdapterEntitySummary,
   RuntimeAdapterFrameSummary,
   RuntimeAdapterHistoryFrameBatch,
+  RuntimeAdapterPaymentRoutesResponse,
   RuntimeAdapterReadQuery,
   RuntimeAdapterSolvencySummary,
   RuntimeAdapterTimelineIndexPage,
@@ -148,6 +149,22 @@ export class RuntimeQueryClient {
 
   readViewFrame(query: RuntimeAdapterReadQuery = {}): Promise<RuntimeAdapterViewFrame> {
     return this.cachedRead<RuntimeAdapterViewFrame>('view-frame', query);
+  }
+
+  readPaymentRoutes(query: {
+    sourceEntityId: string;
+    targetEntityId: string;
+    tokenId: number;
+    amount: bigint;
+    fundingAccountId?: string;
+  }): Promise<RuntimeAdapterPaymentRoutesResponse> {
+    return this.read<RuntimeAdapterPaymentRoutesResponse>('payment-routes', {
+      sourceEntityId: query.sourceEntityId,
+      targetEntityId: query.targetEntityId,
+      tokenId: query.tokenId,
+      amount: query.amount.toString(),
+      ...(query.fundingAccountId ? { fundingAccountId: query.fundingAccountId } : {}),
+    });
   }
 
   /**

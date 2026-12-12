@@ -18,6 +18,7 @@ import { runtimes } from "../../../../stores/runtimeStore";
 import { activeRuntime } from "#lib/stores/vault/vaultStore.ts";
 import { submitEntityInputs, submitRuntimeInput, xlnFunctions, type SubmitRuntimeInputOptions } from "../../../../stores/xlnStore";
 import { runtimeControllerHandle } from "../../../../stores/runtimeControllerStore";
+import { runtimeQueryClient } from "../../../../stores/runtimeQueryClient";
 import { toasts } from "../../../../stores/ui/toastStore";
 import { errorLog } from "../../../../stores/errorLogStore";
 import { getOpenAccountRebalancePolicyData } from "#lib/utils/onboarding/onboardingPreferences.ts";
@@ -59,7 +60,7 @@ import { buildEntityActivityAccounts, buildEntityActivityRows, filterEntityActiv
 import { emptyEntityWorkspaceRuntimeFrameContext, type EntityWorkspaceRuntimeFrameContext } from "../../core/runtime-frame-context";
 import { emptyEntityWorkspaceEmbeddedRuntimeContext, type EntityWorkspaceEmbeddedRuntimeContext } from "../../core/embedded-runtime-context";
 import { buildHubDiscoveryProjection, buildHubDiscoveryRemoteHubsFromRuntimes, buildDirectOpenAccountRuntimeInput, canSubmitHubOpenAccount, emptyHubDiscoveryProjection, getHubOpenAccountPermissionError, type HubDiscoveryProjection } from "../../onboarding/hub-discovery-profile";
-import { buildPaymentPanelView, buildPaymentPanelViewFromRuntimeView, emptyPaymentPanelView, type PaymentPanelView } from "../../payments/payment-panel-view";
+import { buildPaymentPanelView, buildPaymentPanelViewFromRuntimeView, emptyPaymentPanelView, type PaymentPanelView, type PaymentRuntimeGraph } from "../../payments/payment-panel-view";
 import { buildSwapPanelRuntimeView, type SwapPanelRuntimeView } from "../../swap/swap-panel-helpers";
 import { buildAccountBalancesByToken, buildAccountPortfolioData, buildAssetLedger, createEntityAssetValueFormatters, parsePositiveAssetAmount, parseTokenAmountInput } from "../../assets/entity-asset-values";
 import {
@@ -666,17 +667,43 @@ $: registerDebugSurface("hubDiscovery", () => ({
   entityJurisdictionKey: hubDiscoveryProjection.entityJurisdictionKey,
   localHubCount: hubDiscoveryProjection.localHubs.length,
 }));
+const adapterPaymentRuntimeGraph: PaymentRuntimeGraph = {
+  findPaths: async (sourceEntityId, targetEntityId, amount, tokenId) => {
+    const response = await runtimeQueryClient.readPaymentRoutes({
+      sourceEntityId,
+      targetEntityId,
+      amount,
+      tokenId,
+    });
+    return response.routes.map((route) => ({
+      path: route.path,
+      hops: route.hops.map((hop) => ({
+        from: hop.from,
+        to: hop.to,
+        fee: BigInt(hop.fee),
+        feePPM: hop.feePPM,
+      })),
+      totalFee: BigInt(route.totalFee),
+      totalAmount: BigInt(route.senderAmount),
+      probability: route.probability,
+    }));
+  },
+};
+$: paymentRuntimeGraph =
+  actionRuntimeEnv?.gossip?.getNetworkGraph?.()
+  ?? ($runtimeControllerHandle.status === "connected" ? adapterPaymentRuntimeGraph : null);
 $: paymentView = displayProjectionFrame
   ? buildPaymentPanelViewFromRuntimeView({
       entityId: currentEntityValue || tab.entityId,
       frame: displayProjectionFrame,
+      networkGraph: paymentRuntimeGraph,
     })
   : buildPaymentPanelView({
       entityId: currentEntityValue || tab.entityId,
       replicas: activeReplicas,
       profiles: panelProfiles,
-    networkGraph: actionRuntimeEnv?.gossip?.getNetworkGraph?.() ?? null,
-  });
+      networkGraph: paymentRuntimeGraph,
+    });
 $: swapActionReplicas = getRuntimeEnv(actionRuntimeEnv)?.state.eReplicas ?? activeReplicas;
 $: swapRuntimeView = buildSwapPanelRuntimeView({
   profiles: panelProfiles,
@@ -2661,9 +2688,7 @@ $: accountsData = buildAccountPortfolioData({
 });
 $: disputedAccounts = buildDisputedAccountViews(replica?.state?.accounts);
 $: netWorth = externalTotal + reservesTotal + accountsData.total;
-$: lendingAccounts = Array.from(replica?.state.accounts ?? [], ([hubEntityId, account]) => ({
-  hubEntityId, intents: Array.from(account.state.lendingIntents ?? []),
-}));
+$: lendingAccounts = Array.from(replica?.state.accounts?.values() ?? []);
 $: entityActivityRows = buildEntityActivityRows({
   replica,
   tabEntityId: tab.entityId,
@@ -2853,7 +2878,7 @@ $: if (typeof window !== "undefined") {
         {activeXlnFunctions} {entityJurisdictionBadge} {heroDisplayName}
         {allowHeaderAddRuntime} {headerRuntimeAddLabel} {currentEntityValue}
         {copiedMetaField} {netWorth} availableToPay={accountsData.outbound} {tabs}
-        {lendingAccounts} lendingApiBase={resolveApiBase()} isLive={activeIsLive} {getAssetValue}
+        {lendingAccounts} {getAssetValue}
         {activeTab} {pendingBatchCount} {formatUsdExact}
         {copyMetaValue} {selectTopLevelTab} {handleHeaderAddRuntime}
         {handleHeaderAddJurisdiction} {handleHeaderAddEntity} {handleEntitySelect}

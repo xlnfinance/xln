@@ -13,6 +13,7 @@ export type AccountReadView = Omit<AccountDoc, 'state' | 'mempoolCount' | 'pendi
   state: ReadMapFields<AccountDoc['state']>;
   mempoolCount?: number;
   pendingWithdrawals: ReadMap<AccountDoc['pendingWithdrawals']>;
+  lendingBalances?: ReadonlyMap<number, bigint>;
   shadow: {
     rebalance: ReadMapFields<AccountDoc['shadow']['rebalance']>;
   };
@@ -20,6 +21,7 @@ export type AccountReadView = Omit<AccountDoc, 'state' | 'mempoolCount' | 'pendi
 
 export type EntityReadState = Omit<EntityState, 'accounts'> & {
   accounts: ReadonlyMap<string, AccountReadView>;
+  debtTotals?: NonNullable<RuntimeAdapterViewFrame['activeEntity']>['core']['debtTotals'];
 };
 
 /** Live replicas satisfy this read surface; a projected page is not a live replica. */

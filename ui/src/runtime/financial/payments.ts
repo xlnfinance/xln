@@ -3,8 +3,7 @@ import { paymentSubmissionKey } from './payment-receipt-view';
 import { useReceipts } from './receipt-state';
 import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeAdapterPaymentRoutesResponse, RuntimeAdapterSendResult } from '@xln/core/node/api/runtime-adapter/types';
-import { buildPaymentRuntimeInput } from '@xln/core/node/api/payments/command';
-import type { PaymentRouteQuote } from '@xln/frontend/lib/components/Entity/payments/runtime/payment-route-quote';
+import { buildPaymentRuntimeInput, type PaymentRouteQuote } from '@xln/core/node/api/payments/command';
 import { requireAdapter } from '../adapter';
 
 export type { PaymentRouteQuote };

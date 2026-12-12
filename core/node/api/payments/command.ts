@@ -1,7 +1,25 @@
 import type { PaymentDeliveryMode } from '../../../types/finance/payment';
 import type { RuntimeInput } from '../../../runtime/types';
 
-type PaymentRouteQuote = { path: string[]; totalFee: bigint; senderAmount: bigint; recipientAmount: bigint };
+export type PaymentRouteQuoteHop = {
+  from: string;
+  to: string;
+  fee: bigint;
+  feePPM: number;
+};
+
+export type PaymentRouteQuote = {
+  path: string[];
+  hops: PaymentRouteQuoteHop[];
+  totalFee: bigint;
+  senderAmount: bigint;
+  recipientAmount: bigint;
+};
+
+export type PaymentRouteCommandTarget = Pick<
+  PaymentRouteQuote,
+  'path' | 'totalFee' | 'senderAmount' | 'recipientAmount'
+>;
 
 export const buildPaymentRuntimeInput = (input: Readonly<{
   entityId: string;
@@ -10,7 +28,7 @@ export const buildPaymentRuntimeInput = (input: Readonly<{
   tokenId: number;
   deliveryMode: PaymentDeliveryMode;
   description: string;
-  route: PaymentRouteQuote;
+  route: PaymentRouteCommandTarget;
 }>): RuntimeInput => {
   const description = input.description.trim();
   if (!['direct', 'trusted', 'instant', 'async'].includes(input.deliveryMode)) throw new Error('Invalid payment delivery mode');

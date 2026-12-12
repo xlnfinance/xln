@@ -1,14 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 
 import { buildPaymentRuntimeInput } from '../../../node/api/payments/command';
+import { calculateDirectionalFeePPM } from '../../../pathfinding/fees';
+import { calculateRequiredInboundForDesiredForward } from '../../../protocol/htlc/utils';
 import {
   quotePaymentCandidateRoutes,
   quoteRequiredInboundForForward,
 } from '../../../../frontend/src/lib/components/Entity/payments/runtime/payment-route-quote';
-import type {
-  DeriveDeltaFn,
-  LocalReplicaLike,
+import {
+  getDirectionalEdgeCapacity,
+  quoteHop,
+  type DeriveDeltaFn,
+  type LocalReplicaLike,
 } from '../../../../frontend/src/lib/components/Entity/payment-routing';
+import type { Profile as GossipProfile } from '../../../entity/profile';
 import type { Delta, DerivedDelta } from '../../../types/account';
 
 const derivedWithOutCapacity: DeriveDeltaFn = (delta): DerivedDelta => ({
@@ -166,18 +171,95 @@ describe('shared payment command helpers', () => {
     };
 
     expect(quoteRequiredInboundForForward(1_000n, 100_000, 7n)).toBe(1_118n);
+    // Parity with core calculateRequiredInboundForDesiredForward when baseFee exceeds desiredForward.
+    expect(quoteRequiredInboundForForward(100n, 2_000, 100_000n)).toBe(
+      calculateRequiredInboundForDesiredForward(100n, 2_000, 100_000n),
+    );
+    // Balanced channel (out=2_000, in=2_000 -> 50% utilization) gets the canonical +50% directional fee uplift.
+    const expectedFeePPM = calculateDirectionalFeePPM(100_000, 2_000n, 2_000n);
+    const expectedInbound = calculateRequiredInboundForDesiredForward(1_000n, expectedFeePPM, 0n);
+    expect(expectedFeePPM).toBe(150_000);
     expect(quotePaymentCandidateRoutes(common)).toEqual([{
       path: ['alice', 'hub', 'bob'],
       hops: [
         { from: 'alice', to: 'hub', fee: 0n, feePPM: 0 },
-        { from: 'hub', to: 'bob', fee: 111n, feePPM: 100_000 },
+        { from: 'hub', to: 'bob', fee: expectedInbound - 1_000n, feePPM: expectedFeePPM },
       ],
-      totalFee: 111n,
-      senderAmount: 1_111n,
+      totalFee: expectedInbound - 1_000n,
+      senderAmount: expectedInbound,
       recipientAmount: 1_000n,
     }]);
 
     replicaMap.set('hub:signer', replicaWithAccount('hub', 'bob', 999n));
     expect(quotePaymentCandidateRoutes(common)).toEqual([]);
+  });
+
+  test('prefers authoritative local capacity over stale gossip and applies directional fee uplift', () => {
+    const deriveAsymmetric: DeriveDeltaFn = (delta): DerivedDelta => ({
+      ...derivedWithOutCapacity(delta, true),
+      outCapacity: delta.leftCreditLimit,
+      inCapacity: delta.rightCreditLimit,
+    });
+    const depletedLocal: LocalReplicaLike = {
+      state: {
+        accounts: new Map([['hub', {
+          leftEntity: 'alice',
+          rightEntity: 'hub',
+          deltas: new Map([[1, { ...deltaWithCapacity(0n), leftCreditLimit: 0n, rightCreditLimit: 5_000n }]]),
+        }]]),
+      },
+    };
+    const partialLocal: LocalReplicaLike = {
+      state: {
+        accounts: new Map([['hub', {
+          leftEntity: 'alice',
+          rightEntity: 'hub',
+          deltas: new Map([[1, { ...deltaWithCapacity(500n), leftCreditLimit: 500n, rightCreditLimit: 1_500n }]]),
+        }]]),
+      },
+    };
+    const staleGossip: GossipProfile[] = [{
+      entityId: 'alice',
+      entityEncryptionPublicKey: '',
+      name: 'Alice',
+      avatar: '',
+      bio: '',
+      website: '',
+      lastUpdated: 1,
+      runtimeId: '',
+      runtimeEncPubKey: '',
+      publicAccounts: [],
+      wsUrl: null,
+      relays: [],
+      metadata: { isHub: false, routingFeePPM: 1_000, baseFee: 0n },
+      accounts: [{
+        counterpartyId: 'hub',
+        tokenCapacities: [{ tokenId: 1, outCapacity: 10_000n, inCapacity: 0n }],
+      }],
+    } as GossipProfile];
+
+    // Stale gossip claiming 10_000n cannot resurrect a depleted local channel (0n).
+    expect(getDirectionalEdgeCapacity(
+      new Map([['alice:signer', depletedLocal]]),
+      staleGossip,
+      deriveAsymmetric,
+      'alice',
+      'hub',
+      1,
+    )).toBe(0n);
+
+    // Partial local channel (out=500, in=1500) caps at 500n and uplifts feePPM from 1000 to 1500 (+50% cap).
+    const hop = quoteHop(
+      new Map([['alice:signer', partialLocal]]),
+      staleGossip,
+      deriveAsymmetric,
+      'alice',
+      'hub',
+      1,
+      500n,
+      100,
+    );
+    expect(hop?.outCap).toBe(500n);
+    expect(hop?.feePPM).toBe(1_500);
   });
 });

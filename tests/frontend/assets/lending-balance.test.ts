@@ -1,67 +1,131 @@
 import { describe, expect, test } from 'bun:test';
-import { projectLendingBalance, type LendingBalanceAccount } from '../../../frontend/src/lib/utils/ui/lendingBalance';
+import {
+  walletLendingBalance,
+  type SignedLendingAccount,
+} from '../../../frontend/src/lib/utils/ui/lendingBalance';
+import { walletLendingBalance as reactWalletLendingBalance } from '../../../ui/src/runtime/financial/lending-balance';
+import type { AccountLendingCovenant } from '../../../core/types/account';
 
-const account: LendingBalanceAccount = { hubEntityId: 'hub', intents: [['fund:deposit', 'fund']] };
-const pool = { positionId: 'deposit', hubEntityId: 'hub', lenderEntityId: 'user', tokenId: 1, status: 'open', closeAmount: '20' };
-const response = (savings: unknown[]) => ({ success: true, hubEntityId: 'hub', savings, loans: [] });
-const balance = (pools: unknown[], local = account) => projectLendingBalance(response(pools), 'user', local).get(1) ?? 0n;
+const ALICE = '0x0000000000000000000000000000000000000000000000000000000000000001';
+const HUB = '0x0000000000000000000000000000000000000000000000000000000000000002';
+const OTHER = '0x0000000000000000000000000000000000000000000000000000000000000003';
 
-describe('lending portfolio ownership', () => {
-  test('deposit and payout preserve total owned value independently of borrowers', () => {
-    expect(80n + balance([pool])).toBe(100n);
-    expect(80n + balance([{ ...pool, status: 'queued' }])).toBe(100n);
-    expect(100n + balance([{ ...pool, status: 'closed', closeAmount: '0' }], {
-      ...account, intents: [...account.intents, ['payout:deposit', 'close-payout']],
-    })).toBe(100n);
-  });
-  test('counts the current savings claim once, including earned interest', () => {
-    expect(balance([{ ...pool, closeAmount: '21', principalAmount: '20', interestAmount: '1' }])).toBe(21n);
-  });
-  test('does not double count received payouts when hub HTTP lags', () => {
-    expect(balance([pool], { ...account, intents: [...account.intents, ['payout:deposit', 'close-payout']] })).toBe(0n);
-  });
-  test('keeps older positions when the compact view has dropped their fund intent', () => {
-    expect(balance([pool], { ...account, intents: [['borrow:recent', 'borrow']] })).toBe(20n);
-  });
-  test('borrowing permission never becomes an owned asset', () => {
-    expect(balance([], { ...account, intents: [['borrow:recent', 'borrow']] })).toBe(0n);
-  });
-  test('missing newly funded pool and not-yet-received payout are visibly pending', () => {
-    expect(() => balance([])).toThrow('LENDING_BALANCE_SYNC_PENDING');
-    expect(() => balance([{ ...pool, status: 'closed', closeAmount: '0' }])).toThrow('LENDING_BALANCE_SYNC_PENDING');
-  });
-  test('rejects duplicate, foreign and malformed financial data instead of showing zero', () => {
-    expect(() => balance([pool, pool])).toThrow('LENDING_BALANCE_DUPLICATE');
-    expect(() => balance([{ ...pool, lenderEntityId: 'other' }])).toThrow('LENDING_BALANCE_OWNER_MISMATCH');
-    expect(() => balance([{ ...pool, closeAmount: 'invalid' }])).toThrow('LENDING_BALANCE_AMOUNT_INVALID');
-    expect(() => balance([{ ...pool, closeAmount: '-1' }])).toThrow('LENDING_BALANCE_AMOUNT_INVALID');
-  });
-  test('keeps token amounts separate', () => {
-    const result = projectLendingBalance(response([pool, { ...pool, positionId: 'second', tokenId: 2, closeAmount: '500' }]), 'user', account);
-    expect(result.get(1)).toBe(20n);
-    expect(result.get(2)).toBe(500n);
-  });
+const makeCovenant = (overrides: Partial<AccountLendingCovenant> = {}): AccountLendingCovenant => ({
+  kind: 'savings',
+  tokenId: 1,
+  creditorIsLeft: true,
+  principal: 20_000n,
+  interestBps: 500,
+  openedAt: 1_000,
+  accruedAt: 1_000,
+  accruedInterest: 0n,
+  interestRemainder: 0n,
+  termMs: 10_000,
+  lateMs: 0,
+  ...overrides,
 });
 
-
-test('term-loan principal is not profit and repayment is not counted twice', () => {
-  const borrower = { hubEntityId: 'hub', intents: [['disburse:loan', 'disburse']] as Array<[string, string]> };
-  const loan = { loanId: 'loan', hubEntityId: 'hub', borrowerEntityId: 'user', tokenId: 1, status: 'active', repaymentAmount: '2020', repaidAmount: '0' };
-  const data = { ...response([]), loans: [loan] };
-  expect(12000n + (projectLendingBalance(data, 'user', borrower).get(1) ?? 0n)).toBe(9980n);
-  expect(projectLendingBalance(data, 'user', { ...borrower, intents: [...borrower.intents, ['repay:loan', 'repay']] }).get(1) ?? 0n).toBe(0n);
-  expect(() => projectLendingBalance(response([]), 'user', borrower)).toThrow('LENDING_BALANCE_SYNC_PENDING');
-  expect(projectLendingBalance({ ...data, loans: [{ ...loan, status: 'defaulted' }] }, 'user', borrower).get(1)).toBe(-2020n);
+const makeAccount = (overrides: Partial<SignedLendingAccount> = {}): SignedLendingAccount => ({
+  currentFrame: { timestamp: 6_000 },
+  state: {
+    leftEntity: ALICE,
+    rightEntity: HUB,
+    subcontracts: new Map(),
+  },
+  ...overrides,
 });
 
-test('authenticated dispute retirement overrides stale hub claims without inventing payment', () => {
-  const retiredSaver: LendingBalanceAccount = { ...account, intents: [...account.intents, ['dispute:deposit', 'dispute-close']] };
-  expect(balance([pool], retiredSaver)).toBe(0n);
-  expect(balance([{ ...pool, status: 'disputed' }], retiredSaver)).toBe(0n);
-  expect(balance([], retiredSaver)).toBe(0n);
-  expect(() => balance([{ ...pool, status: 'disputed' }])).toThrow('LENDING_BALANCE_SYNC_PENDING');
-  const borrower: LendingBalanceAccount = { hubEntityId: 'hub', intents: [['disburse:loan', 'disburse'], ['dispute:loan', 'dispute-close']] };
-  const loan = { loanId: 'loan', hubEntityId: 'hub', borrowerEntityId: 'user', tokenId: 1, status: 'active', repaymentAmount: '2020', repaidAmount: '0' };
-  expect(projectLendingBalance({ ...response([]), loans: [loan] }, 'user', borrower).size).toBe(0);
-  expect(projectLendingBalance(response([]), 'user', borrower).size).toBe(0);
+describe('signed wallet lending balance', () => {
+  test('reads precomputed signed lendingBalances with opposite signs for left and right', () => {
+    const account = makeAccount({
+      lendingBalances: new Map([[1, 20_500n], [2, -5_000n]]),
+    });
+
+    const aliceTotals = walletLendingBalance(ALICE, [account]);
+    const hubTotals = walletLendingBalance(HUB, [account]);
+    expect(aliceTotals.get(1)).toBe(20_500n);
+    expect(aliceTotals.get(2)).toBe(-5_000n);
+    expect(hubTotals.get(1)).toBe(-20_500n);
+    expect(hubTotals.get(2)).toBe(5_000n);
+
+    // Parity with React walletLendingBalance on the exact same AccountDoc projection
+    const reactAlice = reactWalletLendingBalance({
+      accounts: [{ doc: { lendingBalances: account.lendingBalances! } as never, isLeft: true }],
+    });
+    const reactHub = reactWalletLendingBalance({
+      accounts: [{ doc: { lendingBalances: account.lendingBalances! } as never, isLeft: false }],
+    });
+    expect(aliceTotals).toEqual(reactAlice);
+    expect(hubTotals).toEqual(reactHub);
+  });
+
+  test('derives signed savings and term-loan claims directly from subcontracts when unprojected', () => {
+    const savings = makeCovenant({
+      kind: 'savings',
+      tokenId: 1,
+      creditorIsLeft: true,
+      principal: 20_000n,
+      interestBps: 1_000, // 10% over 10s -> 5% = 1_000 at t=6_000
+      openedAt: 1_000,
+      accruedAt: 1_000,
+      termMs: 10_000,
+    });
+    const loan = makeCovenant({
+      kind: 'loan',
+      tokenId: 1,
+      creditorIsLeft: false, // hub is creditor, alice is borrower
+      principal: 10_000n,
+      interestBps: 200, // 2% over 10s -> 1% = 100 at t=6_000
+      openedAt: 1_000,
+      accruedAt: 1_000,
+      termMs: 10_000,
+    });
+    const account = makeAccount({
+      currentFrame: { timestamp: 6_000 },
+      state: {
+        leftEntity: ALICE,
+        rightEntity: HUB,
+        subcontracts: new Map([['sav:1', savings], ['loan:1', loan]]),
+      },
+    });
+
+    // Alice net claim = +21_000 - 10_100 = +10_900; Hub net claim = -10_900
+    expect(walletLendingBalance(ALICE, [account]).get(1)).toBe(10_900n);
+    expect(walletLendingBalance(HUB, [account]).get(1)).toBe(-10_900n);
+  });
+
+  test('freezes accrual at disputeStartTimestamp when account has an active dispute', () => {
+    const savings = makeCovenant({
+      principal: 10_000n,
+      interestBps: 1_000,
+      openedAt: 1_000,
+      accruedAt: 1_000,
+      termMs: 10_000,
+    });
+    const disputed = makeAccount({
+      currentFrame: { timestamp: 11_000 }, // maturity if not disputed
+      activeDispute: { disputeStartTimestamp: 6 }, // frozen at 6_000ms -> +500 instead of +1_000
+      state: {
+        leftEntity: ALICE,
+        rightEntity: HUB,
+        subcontracts: new Map([['sav:dispute', savings]]),
+      },
+    });
+    expect(walletLendingBalance(ALICE, [disputed]).get(1)).toBe(10_500n);
+  });
+
+  test('omits tokens whose claims net to zero across accounts and rejects foreign accounts', () => {
+    const first = makeAccount({ lendingBalances: new Map([[1, 500n]]) });
+    const second = makeAccount({
+      lendingBalances: new Map([[1, 500n]]),
+      state: { leftEntity: OTHER, rightEntity: ALICE, subcontracts: new Map() },
+    });
+    expect(walletLendingBalance(ALICE, [first, second]).size).toBe(0);
+
+    const foreign = makeAccount({
+      lendingBalances: new Map([[1, 100n]]),
+      state: { leftEntity: HUB, rightEntity: OTHER, subcontracts: new Map() },
+    });
+    expect(() => walletLendingBalance(ALICE, [foreign])).toThrow('LENDING_BALANCE_OWNER_MISMATCH');
+  });
 });

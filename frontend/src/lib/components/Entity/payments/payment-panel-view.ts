@@ -114,6 +114,7 @@ function projectSummaryProfile(summary: RuntimeAdapterEntitySummary): GossipProf
 export function buildPaymentPanelViewFromRuntimeView(input: {
   entityId: string;
   frame: RuntimeAdapterViewFrame | null | undefined;
+  networkGraph?: PaymentRuntimeGraph | null;
 }): PaymentPanelView {
   const frame = input.frame;
   if (!frame) return emptyPaymentPanelView();
@@ -151,7 +152,7 @@ export function buildPaymentPanelViewFromRuntimeView(input: {
     profiles,
     knownRecipientEntities,
     blockedCounterpartyIds,
-    networkGraph: null,
+    networkGraph: input.networkGraph ?? null,
   };
 }
 

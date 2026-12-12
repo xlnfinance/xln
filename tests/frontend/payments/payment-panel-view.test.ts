@@ -194,7 +194,9 @@ test('PaymentPanel consumes PaymentPanelView instead of owning full env reads', 
   expect(tabs).toContain('paymentView = displayProjectionFrame');
   expect(tabs).toContain('frame: displayProjectionFrame');
   expect(tabs).toContain('buildPaymentPanelViewFromRuntimeView');
-  expect(tabs).toContain('networkGraph: actionRuntimeEnv?.gossip?.getNetworkGraph?.() ?? null');
+  expect(tabs).toContain('runtimeQueryClient.readPaymentRoutes');
+  expect(tabs).toContain('actionRuntimeEnv?.gossip?.getNetworkGraph?.()');
+  expect(tabs).toContain('networkGraph: paymentRuntimeGraph');
   expect(tabs).toContain('{paymentView}');
 
   const viewSource = readFileSync('frontend/src/lib/components/Entity/payments/payment-panel-view.ts', 'utf8');

@@ -880,22 +880,28 @@
       const sourceNorm = normalizeEntityId(entityId);
       const targetNorm = normalizeEntityId(targetEntityId);
       const isSelfTarget = sourceNorm === targetNorm;
-      const collectCandidatePaths = async (): Promise<{ network: ReturnType<typeof buildNetworkAdjacency>; foundPaths: string[][] }> => {
-          const network = buildNetworkAdjacency(getGossipProfiles(), currentReplicas);
+      const collectCandidatePaths = async (): Promise<{
+        network: ReturnType<typeof buildNetworkAdjacency>;
+        foundPaths: string[][];
+        runtimeQuotes: Map<string, RouteOption>;
+      }> => {
+        const network = buildNetworkAdjacency(getGossipProfiles(), currentReplicas);
         const pathSet = new Set<string>();
         const foundPaths: string[][] = [];
-        const pushPath = (rawPath: unknown) => {
-          if (!Array.isArray(rawPath)) return;
+        const runtimeQuotes = new Map<string, RouteOption>();
+        const pushPath = (rawPath: unknown): string | null => {
+          if (!Array.isArray(rawPath)) return null;
           const normalizedPath = rawPath
             .map((id) => normalizeEntityId(String(id || '')))
             .filter(Boolean);
-          if (!isValidRoutePath(normalizedPath, sourceNorm, targetNorm)) return;
+          if (!isValidRoutePath(normalizedPath, sourceNorm, targetNorm)) return null;
           const intermediaries = normalizedPath.slice(1, -1);
-          if (intermediaries.some((hop) => !isRouteableIntermediary(hop))) return;
+          if (intermediaries.some((hop) => !isRouteableIntermediary(hop))) return null;
           const key = normalizedPath.join('>');
-          if (pathSet.has(key)) return;
+          if (pathSet.has(key)) return key;
           pathSet.add(key);
           foundPaths.push(normalizedPath);
+          return key;
         };
 
         const runtimeGraph = paymentView.networkGraph;
@@ -903,7 +909,28 @@
           const runtimeRoutes: PaymentRoute[] =
             await runtimeGraph?.findPaths?.(entityId, targetEntityId, amountInSmallestUnit, tokenId) || [];
           for (const route of runtimeRoutes) {
-            pushPath(route.path);
+            const key = pushPath(route.path);
+            if (!key || runtimeQuotes.has(key)) continue;
+            if (
+              Array.isArray(route.hops)
+              && route.hops.length === route.path.length - 1
+              && typeof route.totalFee === 'bigint'
+              && typeof route.totalAmount === 'bigint'
+              && route.totalAmount >= amountInSmallestUnit
+            ) {
+              runtimeQuotes.set(key, {
+                path: route.path.map((id) => network.canonicalIds.get(normalizeEntityId(id)) || id),
+                hops: route.hops.map((hop) => ({
+                  from: network.canonicalIds.get(normalizeEntityId(hop.from)) || hop.from,
+                  to: network.canonicalIds.get(normalizeEntityId(hop.to)) || hop.to,
+                  fee: hop.fee,
+                  feePPM: hop.feePPM,
+                })),
+                totalFee: route.totalFee,
+                senderAmount: route.totalAmount,
+                recipientAmount: amountInSmallestUnit,
+              });
+            }
           }
         } catch (error) {
           logPaymentDiagnostic('Payment runtime graph route lookup failed', error, {
@@ -913,15 +940,15 @@
 
         const localPaths = findPathsFromGraph(network.adjacency, sourceNorm, targetNorm, tokenId);
         for (const path of localPaths) pushPath(path);
-        return { network, foundPaths };
+        return { network, foundPaths, runtimeQuotes };
       };
 
-      let { network, foundPaths } = await collectCandidatePaths();
+      let { network, foundPaths, runtimeQuotes } = await collectCandidatePaths();
 
       if (foundPaths.length === 0) {
         if (!isSelfTarget) {
           await refreshGossipOnDemand('route-miss', [targetEntityId]);
-          ({ network, foundPaths } = await collectCandidatePaths());
+          ({ network, foundPaths, runtimeQuotes } = await collectCandidatePaths());
         }
         if (foundPaths.length === 0) {
           if (isSelfTarget) {
@@ -933,27 +960,42 @@
         }
       }
 
-      const quoteCandidateRoutes = (paths: string[][]): RouteOption[] => {
+      const quoteCandidateRoutes = (
+        paths: string[][],
+        canonicalRuntimeQuotes: ReadonlyMap<string, RouteOption>,
+      ): RouteOption[] => {
+        const quotedFromRuntime: RouteOption[] = [];
+        const unquotedPaths: string[][] = [];
+        for (const path of paths) {
+          const runtimeQuote = canonicalRuntimeQuotes.get(path.join('>'));
+          if (runtimeQuote) quotedFromRuntime.push(runtimeQuote);
+          else unquotedPaths.push(path);
+        }
+        if (unquotedPaths.length === 0) return quotedFromRuntime;
         if (!activeXlnFunctions?.deriveDelta) {
+          if (quotedFromRuntime.length > 0) return quotedFromRuntime;
           throw new Error('Runtime deriveDelta is unavailable');
         }
-        return quotePaymentCandidateRoutes({
-          paths,
-          canonicalIds: network.canonicalIds,
-          replicaMap: currentReplicas,
-          profiles: getGossipProfiles(),
-          deriveDelta: activeXlnFunctions.deriveDelta,
-          tokenId,
-          recipientAmount: amountInSmallestUnit,
-          defaultUnknownHopFeePPM: DEFAULT_UNKNOWN_HOP_FEE_PPM,
-        });
+        return [
+          ...quotedFromRuntime,
+          ...quotePaymentCandidateRoutes({
+            paths: unquotedPaths,
+            canonicalIds: network.canonicalIds,
+            replicaMap: currentReplicas,
+            profiles: getGossipProfiles(),
+            deriveDelta: activeXlnFunctions.deriveDelta,
+            tokenId,
+            recipientAmount: amountInSmallestUnit,
+            defaultUnknownHopFeePPM: DEFAULT_UNKNOWN_HOP_FEE_PPM,
+          }),
+        ];
       };
 
-      let quotedRoutes = quoteCandidateRoutes(foundPaths);
+      let quotedRoutes = quoteCandidateRoutes(foundPaths, runtimeQuotes);
       if (quotedRoutes.length === 0 && foundPaths.length > 0) {
         await refreshGossipOnDemand('route-capacity', getEntitiesFromPaths(foundPaths));
-        ({ network, foundPaths } = await collectCandidatePaths());
-        quotedRoutes = quoteCandidateRoutes(foundPaths);
+        ({ network, foundPaths, runtimeQuotes } = await collectCandidatePaths());
+        quotedRoutes = quoteCandidateRoutes(foundPaths, runtimeQuotes);
       }
 
       const eligibleRoutes = quotedRoutes.filter((route) => {

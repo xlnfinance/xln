@@ -7,7 +7,7 @@
   import type { ViewTab } from './entity-panel-routing';
   import { walletHelp } from '#lib/utils/ui/walletHelp.ts';
   import LendingBalance from '../assets/lending/LendingBalance.svelte';
-  import type { LendingBalanceAccount } from '#lib/utils/ui/lendingBalance.ts';
+  import type { SignedLendingAccount } from '#lib/utils/ui/lendingBalance.ts';
 
   type JurisdictionBadge = {
     className: string;
@@ -34,9 +34,7 @@
   export let currentEntityValue = '';
   export let copiedMetaField = '';
   export let netWorth = 0;
-  export let lendingAccounts: LendingBalanceAccount[] = [];
-  export let lendingApiBase: string;
-  export let isLive: boolean;
+  export let lendingAccounts: readonly SignedLendingAccount[] = [];
   export let getAssetValue: (token: number, amount: bigint) => number;
   export let availableToPay = 0;
   export let tabs: TopTab[] = [];
@@ -110,7 +108,7 @@
     </div>
   </div>
   <div class="hero-right">
-    <LendingBalance entityId={tab.entityId} apiBase={lendingApiBase} accounts={lendingAccounts} {isLive} walletBalance={netWorth} {getAssetValue} {formatUsdExact} />
+    <LendingBalance entityId={tab.entityId} accounts={lendingAccounts} walletBalance={netWorth} {getAssetValue} {formatUsdExact} />
     <div class="hero-label" title={walletHelp['balance']}>Total balance</div>
     <div class="hero-label">Available to pay: {formatUsdExact(availableToPay)} · includes credit</div>
     <details><summary>Balance explained</summary><p>{walletHelp['balance']}</p></details>

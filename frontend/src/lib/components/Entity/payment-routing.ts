@@ -1,5 +1,13 @@
 import type { Delta, DerivedDelta, Profile as GossipProfile } from '@xln/core/node/api/public/runtime-module';
 import { getTokenCapacity } from '@xln/core/pathfinding/capacity';
+import {
+  calculateDirectionalFeePPM,
+  calculateHopFee,
+  sanitizeBaseFee,
+  sanitizeFeePPM,
+} from '@xln/core/pathfinding/fees';
+
+export { sanitizeFeePPM };
 
 export type CapacitySnapshot = {
   inCapacity: bigint;
@@ -30,15 +38,6 @@ export type HopQuote = {
 
 export function normalizeEntityId(value: string | null | undefined): string {
   return String(value || '').trim().toLowerCase();
-}
-
-export function sanitizeFeePPM(raw: unknown, defaultFeePPM = 1): number {
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return defaultFeePPM;
-  const value = Math.floor(n);
-  if (value < 0) return 0;
-  if (value > 1_000_000) return 1_000_000;
-  return value;
 }
 
 export function normalizeEnvelopeKey(raw: unknown): string | null {
@@ -110,9 +109,10 @@ export function getLocalAccountCapacity(
       const delta = findTokenDelta(account, tokenId);
       if (!delta) return null;
       const derived = deriveDelta(delta, resolveReplicaPerspective(account, fromEntityId, toEntityId));
-      const { outCapacity, inCapacity } = derived;
-      if (outCapacity <= 0n && inCapacity <= 0n) return null;
-      return { outCapacity, inCapacity };
+      return {
+        outCapacity: derived.outCapacity > 0n ? derived.outCapacity : 0n,
+        inCapacity: derived.inCapacity > 0n ? derived.inCapacity : 0n,
+      };
     }
   }
 
@@ -151,13 +151,17 @@ export function getDirectionalEdgeCapacity(
   const fromGossip = getGossipAccountCapacity(profiles, fromEntityId, toEntityId, tokenId);
   const toGossip = getGossipAccountCapacity(profiles, toEntityId, fromEntityId, tokenId);
 
-  const fromOut = [fromLocal?.outCapacity ?? 0n, fromGossip?.outCapacity ?? 0n]
-    .reduce((currentMax, value) => value > currentMax ? value : currentMax, 0n);
-  const toIn = [toLocal?.inCapacity ?? 0n, toGossip?.inCapacity ?? 0n]
-    .reduce((currentMax, value) => value > currentMax ? value : currentMax, 0n);
+  // Authoritative local committed state takes precedence over gossip so stale
+  // gossip can never inflate a depleted local channel.
+  const hasFrom = fromLocal !== null || fromGossip !== null;
+  const hasTo = toLocal !== null || toGossip !== null;
+  const fromOut = fromLocal !== null ? fromLocal.outCapacity : (fromGossip?.outCapacity ?? 0n);
+  const toIn = toLocal !== null ? toLocal.inCapacity : (toGossip?.inCapacity ?? 0n);
 
-  if (fromOut > 0n && toIn > 0n) return fromOut < toIn ? fromOut : toIn;
-  return fromOut > toIn ? fromOut : toIn;
+  if (hasFrom && hasTo) return fromOut < toIn ? fromOut : toIn;
+  if (hasFrom) return fromOut;
+  if (hasTo) return toIn;
+  return 0n;
 }
 
 export function hasCertifiedEntityEncryptionKey(
@@ -197,15 +201,16 @@ export function quoteHop(
   const tokenCapacity =
     getLocalAccountCapacity(replicaMap, deriveDelta, fromEntityId, toEntityId, tokenId)
     ?? getGossipAccountCapacity(profiles, fromEntityId, toEntityId, tokenId);
-  const feePPM = sanitizeFeePPM(profile?.metadata.routingFeePPM, defaultUnknownHopFeePPM);
-  const baseFee = profile?.metadata.baseFee ?? 0n;
-  const ppmFee = (amountIn * BigInt(feePPM)) / 1_000_000n;
+  const inCap = tokenCapacity?.inCapacity ?? 0n;
+  const baseFeePPM = sanitizeFeePPM(profile?.metadata.routingFeePPM, defaultUnknownHopFeePPM);
+  const feePPM = calculateDirectionalFeePPM(baseFeePPM, directionalOutCap, inCap);
+  const baseFee = sanitizeBaseFee(profile?.metadata.baseFee ?? 0n);
 
   return {
-    fee: baseFee + ppmFee,
+    fee: calculateHopFee(amountIn, feePPM, baseFee),
     feePPM,
     baseFee,
     outCap: directionalOutCap,
-    inCap: tokenCapacity?.inCapacity ?? 0n,
+    inCap,
   };
 }

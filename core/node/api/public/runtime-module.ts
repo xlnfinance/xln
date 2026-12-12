@@ -69,6 +69,8 @@ export type {
   NumberedRegistrationCommand,
   NumberedRegistrationCommandResult,
 } from '../runtime-adapter';
+export { accountLendingBalances } from '../runtime-adapter/read/lending-balances';
+export type { AccountLendingBalanceSource } from '../runtime-adapter/read/lending-balances';
 export { getBestBid, getBestAsk, getBookSideLevels } from '../../../books/swap';
 export { isTronChainId } from '../../../jurisdiction/adapter/chain-ids';
 export {
@@ -121,6 +123,7 @@ import type {
 import type {
 	  RuntimeAdapterActivityPage,
 	  RuntimeAdapterEntitySummary,
+	  RuntimeAdapterPaymentRoutesResponse,
 	  RuntimeAdapterSolvencySummary,
 	  RuntimeAdapterSwapHistoryPage,
 	  RuntimeAdapterTimelineIndexPage,
@@ -142,6 +145,7 @@ export type {
 	  RuntimeAdapterViewFrame,
 	  RuntimeAdapterActivityPage,
 	  RuntimeAdapterEntitySummary,
+	  RuntimeAdapterPaymentRoutesResponse,
 	  RuntimeAdapterSolvencySummary,
 	  RuntimeAdapterSwapHistoryPage,
 	  RuntimeAdapterTimelineIndexPage,

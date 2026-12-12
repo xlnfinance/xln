@@ -1,5 +1,11 @@
 import { lendingExitAmount } from '../../../../protocol/dispute/lending-covenant';
-import type { StorageAccountDoc } from '../../../storage/types';
+import type { AccountSubcontract } from '../../../../types/account';
+
+export type AccountLendingBalanceSource = {
+  activeDispute?: { disputeStartTimestamp?: number } | null;
+  currentFrame: { timestamp: number };
+  state: { subcontracts?: ReadonlyMap<string, AccountSubcontract> };
+};
 
 /** Signed claim value from the left party's perspective at the committed
  * Account clock (or its observed dispute clock). This is neither cash nor
@@ -7,7 +13,7 @@ import type { StorageAccountDoc } from '../../../storage/types';
  * Both bank and customer read the same claims with opposite signs; no peer is
  * presumed to run a bank HTTP endpoint. Aggregate before compacting details.
  */
-export function accountLendingBalances(account: StorageAccountDoc): Map<number, bigint> {
+export function accountLendingBalances(account: AccountLendingBalanceSource): Map<number, bigint> {
   // J dispute clocks are Unix seconds; covenant accrual uses milliseconds.
   const disputeStartSeconds = account.activeDispute?.disputeStartTimestamp;
   const timestampMs = disputeStartSeconds === undefined ? account.currentFrame.timestamp : disputeStartSeconds * 1_000;
