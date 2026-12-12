@@ -14,6 +14,7 @@ import {
 import {
   deleteRadixNode,
   ensureRadixRootBranch,
+  foldPreparedRadixMutations,
   foldRadixMutations,
   makeRadixBranch,
   makeRadixLeaf,
@@ -23,6 +24,7 @@ import {
   radixPathSlots,
   radixPathStartsWith,
   sealRadixNode,
+  type PreparedRadixFoldMutation,
 } from './persistent-radix-value-ops';
 
 export type {
@@ -264,21 +266,6 @@ const verifyPersistedBranchRecords = <K, V>(
   for (const child of childrenInSlotOrder(node)) verifyPersistedBranchRecords(child, indexed);
 };
 
-const nodeAtPath = <K, V>(
-  root: ValueNode<K, V> | null,
-  kind: 'branch' | 'leaf',
-  path: readonly number[],
-): ValueNode<K, V> | undefined => {
-  let node = root ?? undefined;
-  while (node) {
-    if (node.kind === kind && samePath(node.path, path)) return node;
-    if (node.kind === 'leaf' || !radixPathStartsWith(path, node.path)) return undefined;
-    const slot = path[node.path.length];
-    node = slot === undefined ? undefined : node.children[slot];
-  }
-  return undefined;
-};
-
 const branchRecord = <K, V>(branch: ValueBranch<K, V>): PersistentRadixBranchRecord => ({
   kind: 'branch',
   path: [...branch.path],
@@ -306,57 +293,81 @@ const nodeRecord = <K, V>(node: ValueNode<K, V>): PersistentRadixNodeRecord<K, V
         value: node.value,
       };
 
-const collectChangedNodePuts = <K, V>(
-  node: ValueNode<K, V> | null,
-  previousRoot: ValueNode<K, V> | null,
+const collectAllNodePuts = <K, V>(
+  node: ValueNode<K, V>,
   output: PersistentRadixNodeRecord<K, V>[],
 ): void => {
-  if (!node) return;
-  const previous = nodeAtPath(previousRoot, node.kind, node.path);
-  // Hot overlays share node identity. Cold storage projections do not: they
-  // may independently rebuild the same typed graph from validated RAM. A
-  // commitment-identical node is still the exact same durable subtree, so
-  // avoid rewriting it and descend only through genuinely dirty branches.
-  if (previous === node) return;
-  if (
-    previous?.hash !== undefined
-    && node.hash !== undefined
-    && previous.hash === node.hash
-  ) return;
   output.push(nodeRecord(node));
   if (node.kind === 'branch') {
-    for (const child of childrenInSlotOrder(node)) {
-      collectChangedNodePuts(child, previousRoot, output);
-    }
+    for (const child of childrenInSlotOrder(node)) collectAllNodePuts(child, output);
   }
 };
 
-const collectChangedNodeDels = <K, V>(
-  node: ValueNode<K, V> | null,
-  nextRoot: ValueNode<K, V> | null,
+const collectAllNodeDels = <K, V>(
+  node: ValueNode<K, V>,
   output: PersistentRadixNodeRef[],
 ): void => {
-  if (!node) return;
-  const replacement = nodeAtPath(nextRoot, node.kind, node.path);
-  if (replacement === node) return;
-  if (
-    replacement?.hash !== undefined
-    && node.hash !== undefined
-    && replacement.hash === node.hash
-  ) return;
-  // A changed node retains its physical `(kind,path)` key. It is replaced by
-  // the corresponding put, never deleted afterwards. Only nodes unreachable
-  // from the new root become delete operations.
-  if (!replacement) {
-    output.push(node.kind === 'branch'
-      ? { kind: 'branch', path: [...node.path] }
-      : { kind: 'leaf', path: [...node.path], keyBytes: Uint8Array.from(node.keyBytes) });
-  }
+  output.push(node.kind === 'branch'
+    ? { kind: 'branch', path: [...node.path] }
+    : { kind: 'leaf', path: [...node.path], keyBytes: Uint8Array.from(node.keyBytes) });
   if (node.kind === 'branch') {
-    for (const child of childrenInSlotOrder(node)) {
-      collectChangedNodeDels(child, nextRoot, output);
-    }
+    for (const child of childrenInSlotOrder(node)) collectAllNodeDels(child, output);
   }
+};
+
+/**
+ * Lockstep dual-tree structural diff between sealed trees: skips shared/equal
+ * subtrees in O(1) and aligns compressed branch splits/collapses in O(dirty nodes).
+ */
+const diffRadixSubtrees = <K, V>(
+  next: ValueNode<K, V> | null,
+  prev: ValueNode<K, V> | null,
+  puts: PersistentRadixNodeRecord<K, V>[],
+  dels: PersistentRadixNodeRef[],
+): void => {
+  if (next === prev) return;
+  if (!prev) {
+    if (next) collectAllNodePuts(next, puts);
+    return;
+  }
+  if (!next) {
+    collectAllNodeDels(prev, dels);
+    return;
+  }
+  if (next.kind === prev.kind && samePath(next.path, prev.path)) {
+    if (next.hash !== undefined && prev.hash !== undefined && next.hash === prev.hash) return;
+    puts.push(nodeRecord(next));
+    if (next.kind === 'branch' && prev.kind === 'branch') {
+      for (let slot = 0; slot < next.children.length; slot += 1) {
+        diffRadixSubtrees(next.children[slot] ?? null, prev.children[slot] ?? null, puts, dels);
+      }
+    }
+    return;
+  }
+  if (next.kind === 'branch' && next.path.length < prev.path.length && radixPathStartsWith(prev.path, next.path)) {
+    puts.push(nodeRecord(next));
+    const targetSlot = prev.path[next.path.length];
+    if (targetSlot === undefined) throw new Error('PERSISTENT_RADIX_DIFF_SLOT_MISSING');
+    for (let slot = 0; slot < next.children.length; slot += 1) {
+      const child = next.children[slot];
+      if (slot === targetSlot) diffRadixSubtrees(child ?? null, prev, puts, dels);
+      else if (child) collectAllNodePuts(child, puts);
+    }
+    return;
+  }
+  if (prev.kind === 'branch' && prev.path.length < next.path.length && radixPathStartsWith(next.path, prev.path)) {
+    dels.push({ kind: 'branch', path: [...prev.path] });
+    const targetSlot = next.path[prev.path.length];
+    if (targetSlot === undefined) throw new Error('PERSISTENT_RADIX_DIFF_SLOT_MISSING');
+    for (let slot = 0; slot < prev.children.length; slot += 1) {
+      const child = prev.children[slot];
+      if (slot === targetSlot) diffRadixSubtrees(next, child ?? null, puts, dels);
+      else if (child) collectAllNodeDels(child, dels);
+    }
+    return;
+  }
+  collectAllNodePuts(next, puts);
+  collectAllNodeDels(prev, dels);
 };
 
 /** Overlay-first value store. Mutations do not hash; rootHash seals dirty nodes once. */
@@ -478,6 +489,23 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
   prepareKey(key: K): Readonly<{ key: K; keyBytes: Uint8Array }> {
     const owned = this.#options.ownKey(key);
     return { key: owned, keyBytes: this.encodeKey(owned) };
+  }
+
+  /** Overlay-only fast fold for already-owned, deduplicated, keyBytes-sorted entries. */
+  foldPreparedMutations(
+    sortedMutations: readonly PreparedRadixFoldMutation<K, V>[],
+    reset = false,
+  ): PersistentRadixValueMap<K, V> {
+    const folded = foldPreparedRadixMutations(
+      this.#options,
+      this.#root,
+      this.#leafCount,
+      sortedMutations,
+      reset,
+    );
+    if (folded.root === this.#root && folded.leafCount === this.#leafCount) return this;
+    radixLog.debug('fold', { leaves: folded.leafCount, reset });
+    return new PersistentRadixValueMap(folded.root, folded.leafCount, this.#options);
   }
 
   /** One-shot overlay fold. Does not hash; call rootHash at the Runtime boundary. */
@@ -610,10 +638,10 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
     }
     this.rootHash();
     previous.rootHash();
+    if (this.#root === previous.#root) return { puts: [], dels: [] };
     const puts: PersistentRadixNodeRecord<K, V>[] = [];
     const dels: PersistentRadixNodeRef[] = [];
-    collectChangedNodePuts(this.#root, previous.#root, puts);
-    collectChangedNodeDels(previous.#root, this.#root, dels);
+    diffRadixSubtrees(this.#root, previous.#root, puts, dels);
     puts.sort(compareNodeOrder);
     dels.sort(compareNodeOrder);
     // Replacement keeps the physical `(kind,path)` key as a put. A del at that

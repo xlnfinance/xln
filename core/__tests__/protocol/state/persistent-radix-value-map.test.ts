@@ -466,4 +466,50 @@ describe('PersistentRadixValueMap', () => {
     expect(Object.isFrozen(folded.get('a'))).toBe(true);
     expect(folded.rootHash()).toBe(root);
   });
+
+  test('lockstep nodeChangesSince matches full nodeRecords and reloads identically across all radices', () => {
+    const nodeKey = (kind: 'branch' | 'leaf', path: readonly number[]): string => `${kind}:${path.join('.')}`;
+    for (const radix of RADIX_MERKLE_RADICES) {
+      const testOptions = {
+        ...options,
+        radix,
+        keyBytes: (key: string): Uint8Array => ethers.getBytes(key),
+      };
+      let prev = PersistentRadixValueMap.empty(testOptions);
+      let disk = new Map<string, ReturnType<PersistentRadixValueMap<string, string>['nodeChangesSince']>['puts'][number]>();
+      let seed = 0x1234567 + radix;
+      const nextInt = (max: number): number => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed % max;
+      };
+      const keys = Array.from({ length: 48 }, (_, i) => ethers.keccak256(Uint8Array.of(radix, i)).slice(0, 10));
+      const ref = new Map<string, string>();
+      for (let step = 0; step < 30; step += 1) {
+        const mutations: Array<{ kind: 'put'; key: string; value: string } | { kind: 'delete'; key: string }> = [];
+        const reset = step === 15;
+        if (reset) ref.clear();
+        for (let m = 0; m < 6; m += 1) {
+          const key = keys[nextInt(keys.length)]!;
+          if (nextInt(4) === 0) {
+            ref.delete(key);
+            mutations.push({ kind: 'delete', key });
+          } else {
+            const value = `v-${step}-${m}-${nextInt(1000)}`;
+            ref.set(key, value);
+            mutations.push({ kind: 'put', key, value });
+          }
+        }
+        const next = prev.foldMutations(mutations, reset);
+        const changes = next.nodeChangesSince(prev);
+        for (const del of changes.dels) disk.delete(nodeKey(del.kind, del.path));
+        for (const put of changes.puts) disk.set(nodeKey(put.kind, put.path), put);
+        const expected = new Map([...next.nodeRecords()].map(r => [nodeKey(r.kind, r.path), r]));
+        expect([...disk.keys()].sort()).toEqual([...expected.keys()].sort());
+        const reloaded = PersistentRadixValueMap.fromNodeRecords(disk.values(), testOptions);
+        expect(reloaded.rootHash()).toBe(next.rootHash());
+        expect(next.rootHash()).toBe(PersistentRadixValueMap.fromMap(ref, testOptions).rootHash());
+        prev = next;
+      }
+    }
+  });
 });

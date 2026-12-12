@@ -2,11 +2,10 @@
  * Overlay-first Patricia node ops: own keys/values, path-copy, one-shot fold, lazy seal.
  * Hash work exists only at the root/storage boundary.
  */
-import { hexToBytes } from '../../support/bytes/hex-bytes';
 import {
   computeRadixMerkleBranchHashFromSlots,
   computeRadixMerkleEdgeHash,
-  computeRadixMerkleLeafHash,
+  computeRadixMerkleLeafHashFromHex,
   radixMerklePathSlots,
 } from './radix-merkle';
 import {
@@ -22,12 +21,15 @@ type ValueLeaf<K, V> = RadixValueLeaf<K, V>;
 type ValueBranch<K, V> = RadixValueBranch<K, V>;
 type ValueNode<K, V> = RadixValueNode<K, V>;
 
+export type PreparedRadixFoldMutation<K, V> =
+  | Readonly<{ kind: 'put'; key: K; keyBytes: Uint8Array; value: V }>
+  | Readonly<{ kind: 'delete'; key: K; keyBytes: Uint8Array }>;
+
 type FoldItem<K, V> = Readonly<{
   kind: 'put' | 'delete';
   key: K;
   keyBytes: Uint8Array;
   path: readonly number[];
-  hex: string;
   value?: V;
 }>;
 
@@ -125,6 +127,23 @@ export const makeRadixBranch = <K, V>(
   };
 };
 
+const replaceRadixBranchChild = <K, V>(
+  branch: ValueBranch<K, V>,
+  slot: number,
+  child: ValueNode<K, V> | undefined,
+): ValueBranch<K, V> => {
+  const children = branch.children.slice();
+  children[slot] = child;
+  const edgeHashes = branch.edgeHashes.slice();
+  edgeHashes[slot] = undefined;
+  return {
+    kind: 'branch',
+    path: branch.path,
+    children,
+    edgeHashes,
+  };
+};
+
 export const putRadixNode = <K, V>(
   options: PersistentRadixValueMapOptions<K, V>,
   node: ValueNode<K, V> | null,
@@ -150,21 +169,14 @@ export const putRadixNode = <K, V>(
   const previous = node.children[slot] ?? null;
   const updated = putRadixNode(options, previous, leaf);
   if (updated.node === previous) return { node, inserted: updated.inserted };
-  const children = [...node.children];
-  children[slot] = updated.node;
   return {
-    node: makeRadixBranch(
-      options,
-      node.path,
-      children.filter(Boolean) as ValueNode<K, V>[],
-      node,
-    ),
+    node: replaceRadixBranchChild(node, slot, updated.node),
     inserted: updated.inserted,
   };
 };
 
 export const deleteRadixNode = <K, V>(
-  options: PersistentRadixValueMapOptions<K, V>,
+  _options: PersistentRadixValueMapOptions<K, V>,
   node: ValueNode<K, V> | null,
   path: readonly number[],
   keyHex: string,
@@ -179,14 +191,19 @@ export const deleteRadixNode = <K, V>(
   if (slot === undefined) return { node, deleted: false };
   const previous = node.children[slot];
   if (!previous) return { node, deleted: false };
-  const updated = deleteRadixNode(options, previous, path, keyHex);
+  const updated = deleteRadixNode(_options, previous, path, keyHex);
   if (!updated.deleted) return { node, deleted: false };
-  const children = [...node.children];
-  children[slot] = updated.node ?? undefined;
-  const remaining = children.filter(Boolean) as ValueNode<K, V>[];
-  if (remaining.length === 0) return { node: null, deleted: true };
-  if (remaining.length === 1) return { node: remaining[0]!, deleted: true };
-  return { node: makeRadixBranch(options, node.path, remaining, node), deleted: true };
+  let remainingCount = 0;
+  let survivor: ValueNode<K, V> | undefined;
+  for (let index = 0; index < node.children.length; index += 1) {
+    const entry = index === slot ? (updated.node ?? undefined) : node.children[index];
+    if (!entry) continue;
+    remainingCount += 1;
+    survivor = entry;
+  }
+  if (remainingCount === 0) return { node: null, deleted: true };
+  if (remainingCount === 1) return { node: survivor!, deleted: true };
+  return { node: replaceRadixBranchChild(node, slot, updated.node ?? undefined), deleted: true };
 };
 
 export const ensureRadixRootBranch = <K, V>(
@@ -211,7 +228,7 @@ export const sealRadixNode = <K, V>(
       node.valueHash = options.valueHash(node.value);
     }
     const digest = node.valueHash;
-    node.hash = computeRadixMerkleLeafHash(node.keyBytes, hexToBytes(digest));
+    node.hash = computeRadixMerkleLeafHashFromHex(node.keyBytes, digest);
     return node.hash;
   }
   for (let slot = 0; slot < node.children.length; slot += 1) {
@@ -258,12 +275,23 @@ const collapseFoldItems = <K, V>(
       key,
       keyBytes,
       path: radixPathSlots(keyBytes, options.radix),
-      hex,
       ...(mutation.kind === 'put' ? { value: options.ownValue(mutation.value) } : {}),
     });
   }
   return [...last.values()].sort((left, right) => compareBytes(left.keyBytes, right.keyBytes));
 };
+
+const prepareSortedFoldItems = <K, V>(
+  options: PersistentRadixValueMapOptions<K, V>,
+  mutations: readonly PreparedRadixFoldMutation<K, V>[],
+): FoldItem<K, V>[] =>
+  mutations.map(mutation => ({
+    kind: mutation.kind,
+    key: mutation.key,
+    keyBytes: mutation.keyBytes,
+    path: radixPathSlots(mutation.keyBytes, options.radix),
+    ...(mutation.kind === 'put' ? { value: options.ownValue(mutation.value) } : {}),
+  }));
 
 const splitBySlot = <K, V>(items: readonly FoldItem<K, V>[], depth: number): Map<number, FoldItem<K, V>[]> => {
   const buckets = new Map<number, FoldItem<K, V>[]>();
@@ -416,6 +444,22 @@ const foldItems = <K, V>(
   if (!node) return foldEmpty(options, items);
   if (node.kind === 'leaf') return foldLeaf(options, node, items);
   return foldBranch(options, node, items);
+};
+
+export const foldPreparedRadixMutations = <K, V>(
+  options: PersistentRadixValueMapOptions<K, V>,
+  root: ValueBranch<K, V> | null,
+  leafCount: number,
+  sortedMutations: readonly PreparedRadixFoldMutation<K, V>[],
+  reset: boolean,
+): Readonly<{ root: ValueBranch<K, V> | null; leafCount: number }> => {
+  if (!reset && sortedMutations.length === 0) return { root, leafCount };
+  const items = prepareSortedFoldItems(options, sortedMutations);
+  const folded = foldItems(options, reset ? null : root, items);
+  return {
+    root: ensureRadixRootBranch(options, folded.node),
+    leafCount: (reset ? 0 : leafCount) + folded.delta,
+  };
 };
 
 export const foldRadixMutations = <K, V>(

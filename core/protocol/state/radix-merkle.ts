@@ -4,7 +4,6 @@
  * Human-audit importance: 99/100 — roots bind large state without iteration ambiguity.
  */
 import { ethers } from 'ethers';
-import { hexToBytes } from '../../support/bytes/hex-bytes';
 import { computeIntegrityDigest } from '../../support/bytes/integrity-checksum';
 
 export const RADIX_MERKLE_RADICES = [2, 4, 16, 256] as const;
@@ -14,56 +13,64 @@ export type RadixMerkleHashAlgorithm = 'integrity' | 'keccak256';
 export const EMPTY_RADIX_MERKLE_ROOT = `0x${'00'.repeat(32)}`;
 
 const UTF8_ENCODER = new TextEncoder();
-const hashHexToBytes = (hex: string): Uint8Array => {
-  try {
-    const bytes = hexToBytes(hex);
-    if (bytes.length === 0) throw new Error('empty');
-    return bytes;
-  } catch {
+const HEX_NIBBLE = new Int8Array(128).fill(-1);
+for (let value = 0; value < 16; value += 1) {
+  HEX_NIBBLE['0123456789abcdef'.charCodeAt(value)] = value;
+  HEX_NIBBLE['0123456789ABCDEF'.charCodeAt(value)] = value;
+}
+
+const hexByteLength = (hex: string): number => {
+  if (
+    typeof hex !== 'string' ||
+    hex.length < 4 ||
+    (hex.length & 1) !== 0 ||
+    hex.charCodeAt(0) !== 0x30 ||
+    (hex.charCodeAt(1) | 0x20) !== 0x78
+  ) {
     throw new Error(`RADIX_MERKLE_HASH_HEX_INVALID:${hex}`);
   }
+  return (hex.length - 2) >> 1;
 };
 
-const concatBytes = (...parts: Uint8Array[]): Uint8Array => {
-  const joined = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    joined.set(part, offset);
-    offset += part.length;
+const writeHexInto = (target: Uint8Array, offset: number, hex: string): number => {
+  const byteLength = hexByteLength(hex);
+  let write = offset;
+  for (let index = 2; index < hex.length; index += 2) {
+    const high = HEX_NIBBLE[hex.charCodeAt(index)] ?? -1;
+    const low = HEX_NIBBLE[hex.charCodeAt(index + 1)] ?? -1;
+    if (high < 0 || low < 0) throw new Error(`RADIX_MERKLE_HASH_HEX_INVALID:${hex}`);
+    target[write++] = (high << 4) | low;
   }
-  return joined;
-};
-
-const uint16Bytes = (value: number): Uint8Array => {
-  if (!Number.isInteger(value) || value < 0 || value > 0xffff) {
-    throw new Error(`RADIX_MERKLE_UINT16_OUT_OF_RANGE: ${value}`);
-  }
-  return Uint8Array.of(value >>> 8, value & 0xff);
+  return byteLength;
 };
 
 const domainBytes = (tag: string): Uint8Array => {
   const raw = UTF8_ENCODER.encode(tag);
-  return concatBytes(uint16Bytes(raw.length), raw);
+  const out = new Uint8Array(2 + raw.length);
+  out[0] = raw.length >>> 8;
+  out[1] = raw.length & 0xff;
+  out.set(raw, 2);
+  return out;
 };
 
 const LEAF_DOMAIN = domainBytes('xln.storage.merkle.leaf.v1');
 const BRANCH_DOMAIN = domainBytes('xln.storage.merkle.branch.v1');
 const EXTENSION_DOMAIN = domainBytes('xln.storage.merkle.extension.v1');
 
-const hashParts = (
-  domain: Uint8Array,
-  parts: Uint8Array[],
+const hashPayload = (
+  payload: Uint8Array,
   hashAlgorithm: RadixMerkleHashAlgorithm = 'integrity',
-): string => {
-  const payload = concatBytes(domain, ...parts);
-  return hashAlgorithm === 'keccak256' ? ethers.keccak256(payload) : computeIntegrityDigest(payload);
-};
+): string => hashAlgorithm === 'keccak256' ? ethers.keccak256(payload) : computeIntegrityDigest(payload);
 
 /** Raw UTF-8 key with an explicit byte length; prefix-free and never hashed. */
 export const encodeRawRadixTextKey = (value: string): Uint8Array => {
   const raw = UTF8_ENCODER.encode(value);
   if (raw.length > 0xffff) throw new Error(`RADIX_MERKLE_TEXT_KEY_TOO_LONG:${raw.length}`);
-  return concatBytes(uint16Bytes(raw.length), raw);
+  const out = new Uint8Array(2 + raw.length);
+  out[0] = raw.length >>> 8;
+  out[1] = raw.length & 0xff;
+  out.set(raw, 2);
+  return out;
 };
 
 
@@ -101,37 +108,29 @@ export const computeRadixMerkleLeafHash = (
   key: Uint8Array,
   value: Uint8Array,
   hashAlgorithm: RadixMerkleHashAlgorithm = 'integrity',
-): string => hashParts(LEAF_DOMAIN, [key, value], hashAlgorithm);
-
-/** Decode `0x` hex straight into a preimage buffer; returns the byte count. */
-const writeHexInto = (target: Uint8Array, offset: number, hex: string): number => {
-  const bytes = hashHexToBytes(hex);
-  target.set(bytes, offset);
-  return bytes.length;
-};
-
-const branchHashOrdered = (
-  radix: RadixMerkleRadix,
-  children: Array<[number, string]>,
 ): string => {
-  if (children.length === 0) return EMPTY_RADIX_MERKLE_ROOT;
-  // One preimage buffer per branch: a Hub seals thousands of dirty branches a
-  // frame, and a part list plus concat allocated ~35 small arrays for each.
-  let size = BRANCH_DOMAIN.length + 1;
-  for (const [, hash] of children) size += 1 + (hash.length - 2) / 2;
-  const payload = new Uint8Array(size);
-  payload.set(BRANCH_DOMAIN, 0);
-  let offset = BRANCH_DOMAIN.length;
-  payload[offset++] = radixTag(radix);
-  for (const [slot, hash] of children) {
-    payload[offset++] = slot;
-    offset += writeHexInto(payload, offset, hash);
-  }
-  if (offset !== size) throw new Error('RADIX_MERKLE_BRANCH_PREIMAGE_SIZE');
-  return computeIntegrityDigest(payload);
+  const payload = new Uint8Array(LEAF_DOMAIN.length + key.length + value.length);
+  payload.set(LEAF_DOMAIN, 0);
+  payload.set(key, LEAF_DOMAIN.length);
+  payload.set(value, LEAF_DOMAIN.length + key.length);
+  return hashPayload(payload, hashAlgorithm);
 };
 
-/** Dense slot form used by the persistent Patricia hot path; no sort is needed. */
+/** Hash leaf straight from `0x`-prefixed value digest hex without an intermediate byte copy. */
+export const computeRadixMerkleLeafHashFromHex = (
+  key: Uint8Array,
+  valueHex: string,
+  hashAlgorithm: RadixMerkleHashAlgorithm = 'integrity',
+): string => {
+  const valueBytes = hexByteLength(valueHex);
+  const payload = new Uint8Array(LEAF_DOMAIN.length + key.length + valueBytes);
+  payload.set(LEAF_DOMAIN, 0);
+  payload.set(key, LEAF_DOMAIN.length);
+  writeHexInto(payload, LEAF_DOMAIN.length + key.length, valueHex);
+  return hashPayload(payload, hashAlgorithm);
+};
+
+/** Dense slot form used by the persistent Patricia hot path; zero intermediate arrays. */
 export const computeRadixMerkleBranchHashFromSlots = (
   radix: RadixMerkleRadix,
   children: readonly (string | undefined)[],
@@ -139,29 +138,45 @@ export const computeRadixMerkleBranchHashFromSlots = (
   if (children.length !== radix) {
     throw new Error(`RADIX_MERKLE_BRANCH_WIDTH_INVALID:${children.length}:${radix}`);
   }
-  const ordered: Array<[number, string]> = [];
+  let entriesBytes = 0;
   for (let slot = 0; slot < children.length; slot += 1) {
     const hash = children[slot];
-    if (hash !== undefined) ordered.push([slot, hash]);
+    if (hash !== undefined) entriesBytes += 1 + hexByteLength(hash);
   }
-  return branchHashOrdered(radix, ordered);
+  if (entriesBytes === 0) return EMPTY_RADIX_MERKLE_ROOT;
+  // One preimage buffer per branch directly from dense child slots.
+  const payload = new Uint8Array(BRANCH_DOMAIN.length + 1 + entriesBytes);
+  payload.set(BRANCH_DOMAIN, 0);
+  let offset = BRANCH_DOMAIN.length;
+  payload[offset++] = radixTag(radix);
+  for (let slot = 0; slot < children.length; slot += 1) {
+    const hash = children[slot];
+    if (hash === undefined) continue;
+    payload[offset++] = slot;
+    offset += writeHexInto(payload, offset, hash);
+  }
+  return computeIntegrityDigest(payload);
 };
 
 const encodePathSegment = (radix: RadixMerkleRadix, path: number[]): Uint8Array => {
-  const header = uint16Bytes(path.length);
+  if (path.length > 0xffff) {
+    throw new Error(`RADIX_MERKLE_UINT16_OUT_OF_RANGE: ${path.length}`);
+  }
   const bitsPerSlot = radixMerkleBitsPerSlot(radix);
   const slotsPerByte = 8 / bitsPerSlot;
-  const packed = new Uint8Array(Math.ceil(path.length / slotsPerByte));
+  const encoded = new Uint8Array(2 + Math.ceil(path.length / slotsPerByte));
+  encoded[0] = path.length >>> 8;
+  encoded[1] = path.length & 0xff;
   for (let index = 0; index < path.length; index += 1) {
     const slot = path[index] ?? 0;
     if (!Number.isSafeInteger(slot) || slot < 0 || slot >= radix) {
       throw new Error(`RADIX_MERKLE_INVALID_SLOT:${radix}:${slot}`);
     }
-    const byteIndex = Math.floor(index / slotsPerByte);
+    const byteIndex = 2 + Math.floor(index / slotsPerByte);
     const shift = 8 - bitsPerSlot * ((index % slotsPerByte) + 1);
-    packed[byteIndex] = (packed[byteIndex] ?? 0) | (slot << shift);
+    encoded[byteIndex] = (encoded[byteIndex] ?? 0) | (slot << shift);
   }
-  return concatBytes(header, packed);
+  return encoded;
 };
 
 export const packRadixMerklePath = (radix: RadixMerkleRadix, path: number[]): Uint8Array =>
@@ -196,12 +211,18 @@ const extensionHash = (
   radix: RadixMerkleRadix,
   path: number[],
   childHash: string,
-): string =>
-  hashParts(EXTENSION_DOMAIN, [
-    Uint8Array.of(radixTag(radix)),
-    encodePathSegment(radix, path),
-    hashHexToBytes(childHash),
-  ]);
+): string => {
+  const segment = encodePathSegment(radix, path);
+  const childBytes = hexByteLength(childHash);
+  const payload = new Uint8Array(EXTENSION_DOMAIN.length + 1 + segment.length + childBytes);
+  payload.set(EXTENSION_DOMAIN, 0);
+  let offset = EXTENSION_DOMAIN.length;
+  payload[offset++] = radixTag(radix);
+  payload.set(segment, offset);
+  offset += segment.length;
+  writeHexInto(payload, offset, childHash);
+  return computeIntegrityDigest(payload);
+};
 
 export const computeRadixMerkleEdgeHash = (
   radix: RadixMerkleRadix,

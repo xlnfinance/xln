@@ -162,12 +162,9 @@ class RadixOverlayTransaction<K, V> implements RadixOverlayOwner<K, V> {
     const base = this.#base;
     // An overlay that never wrote republishes its base by identity: no fold,
     // and identity-keyed root memos downstream keep hitting.
-    const values = !this.#reset && this.#mutations.size === 0 ? base : base.foldMutations(
-      this.sortedMutations().map(mutation => mutation.kind === 'put'
-        ? { kind: 'put', key: mutation.key, value: mutation.value }
-        : { kind: 'delete', key: mutation.key }),
-      this.#reset,
-    );
+    const values = !this.#reset && this.#mutations.size === 0
+      ? base
+      : base.foldPreparedMutations(this.sortedMutations(), this.#reset);
     this.#lifecycle = 'prepared';
     return Object.freeze({
       values,
