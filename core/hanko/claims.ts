@@ -114,8 +114,8 @@ const resolveClaim = (
   signatures: readonly HankoRecoveredSignature[],
   claimIndex: number,
 ): ResolvedClaim => {
-  const claim = envelope.claims[claimIndex]!;
-  if (claim.entityIndexes.length === 0 || claim.entityIndexes.length !== claim.weights.length) {
+  const claim = envelope.claims[claimIndex];
+  if (!claim || claim.entityIndexes.length === 0 || claim.entityIndexes.length !== claim.weights.length) {
     invalidHanko(`HANKO_CLAIM_SHAPE_INVALID:${claimIndex}`);
   }
   const threshold = asBoardPower(claim.threshold, `THRESHOLD:${claimIndex}`);
@@ -132,21 +132,28 @@ const resolveClaim = (
   const referenced: number[] = [];
   let votingPower = 0n;
   const members = indexes.map((entityIndex, memberIndex) => {
-    const weight = asBoardPower(claim.weights[memberIndex]!, `WEIGHT:${claimIndex}:${memberIndex}`);
+    const rawWeight = claim.weights[memberIndex];
+    if (rawWeight === undefined) invalidHanko(`HANKO_CLAIM_SHAPE_INVALID:${claimIndex}`);
+    const weight = asBoardPower(rawWeight, `WEIGHT:${claimIndex}:${memberIndex}`);
     let entityId: HankoHex;
     if (entityIndex < envelope.placeholders.length) {
-      entityId = envelope.placeholders[entityIndex]!;
+      const placeholder = envelope.placeholders[entityIndex];
+      if (!placeholder) invalidHanko(`HANKO_ENTITY_INDEX_OOB:${claimIndex}:${memberIndex}`);
+      entityId = placeholder;
       const earlierClaim = envelope.claims.findIndex((candidate, index) => (
         index < claimIndex && candidate.entityId === entityId
       ));
       if (earlierClaim >= 0) invalidHanko(`HANKO_NON_CANONICAL_PLACEHOLDER:${claimIndex}:${memberIndex}`);
     } else if (entityIndex < firstClaimIndex) {
-      entityId = signatures[entityIndex - envelope.placeholders.length]!.signerEntityId;
+      const recovered = signatures[entityIndex - envelope.placeholders.length];
+      if (!recovered) invalidHanko(`HANKO_ENTITY_INDEX_OOB:${claimIndex}:${memberIndex}`);
+      entityId = recovered.signerEntityId;
       votingPower += weight;
     } else {
       const nestedIndex = entityIndex - firstClaimIndex;
-      if (nestedIndex >= claimIndex) invalidHanko(`HANKO_CLAIM_ORDER_INVALID:${claimIndex}:${nestedIndex}`);
-      entityId = envelope.claims[nestedIndex]!.entityId;
+      const nestedClaim = envelope.claims[nestedIndex];
+      if (nestedIndex >= claimIndex || !nestedClaim) invalidHanko(`HANKO_CLAIM_ORDER_INVALID:${claimIndex}:${nestedIndex}`);
+      entityId = nestedClaim.entityId;
       votingPower += weight;
       referenced.push(nestedIndex);
     }
@@ -187,8 +194,9 @@ const assertMinimalReachability = (
 ): void => {
   const reachable = new Set<number>([claims.length - 1]);
   for (let index = claims.length - 1; index >= 0; index--) {
-    if (!reachable.has(index)) continue;
-    claims[index]!.referencedClaimIndexes.forEach((child) => reachable.add(child));
+    const resolved = claims[index];
+    if (!reachable.has(index) || !resolved) continue;
+    resolved.referencedClaimIndexes.forEach((child) => reachable.add(child));
   }
   if (reachable.size !== claims.length) invalidHanko('HANKO_UNUSED_CLAIM');
   const used = new Set(claims.flatMap((claim) => claim.usedIndexes));
@@ -250,6 +258,8 @@ const verifyCanonicalHankoStructure = (
     }
   });
   assertMinimalReachability(envelope, signatures, claims);
-  const target = claims[claims.length - 1]!.entityId;
+  const lastClaim = claims[claims.length - 1];
+  if (!lastClaim) invalidHanko('HANKO_CLAIMS_EMPTY');
+  const target = lastClaim.entityId;
   return { targetEntityId: target, envelope, signatures, claims };
 };

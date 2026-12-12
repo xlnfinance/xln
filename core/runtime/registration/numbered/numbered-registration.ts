@@ -38,13 +38,14 @@ export const getTrustedRegistrationAdapter = (
       adapter.addresses.entityRegistry,
     ) === expectedEntityRegistry
   );
-  if (matches.length !== 1) {
+  const [match] = matches;
+  if (matches.length !== 1 || !match) {
     throw new Error(
       `NUMBERED_REGISTRATION_TRUSTED_ADAPTER_${matches.length === 0 ? 'MISSING' : 'AMBIGUOUS'}` +
       `:chainId=${expectedChainId}:depository=${expectedDepository}:entityRegistry=${expectedEntityRegistry}`,
     );
   }
-  return matches[0]!;
+  return match;
 };
 
 export type NumberedEntityRegistration = Readonly<{
@@ -65,19 +66,24 @@ export const parseNumberedEntityRegistrationReceipt = (
   );
   const events = receipt.logs
     .filter((log) => ethers.getAddress(log.address) === entityRegistryAddress)
-    .map((log) => ({ log, event: jadapter.entityRegistry.interface.parseLog(log) }))
-    .filter(({ event }) => event?.name === 'EntityRegistered');
+    .flatMap((log) => {
+      const event = jadapter.entityRegistry.interface.parseLog(log);
+      return event?.name === 'EntityRegistered' ? [{ log, event }] : [];
+    });
   if (events.length !== expectedBoardHashes.length) {
     throw new Error(
       `NUMBERED_REGISTRATION_EVENT_COUNT_INVALID:expected=${expectedBoardHashes.length}:actual=${events.length}`,
     );
   }
   return events.map(({ event, log }, index) => {
-    const expectedBoardHash = expectedBoardHashes[index]!;
-    if (String(event!.args['boardHash']).toLowerCase() !== expectedBoardHash.toLowerCase()) {
+    const expectedBoardHash = expectedBoardHashes[index];
+    if (
+      expectedBoardHash === undefined ||
+      String(event.args['boardHash']).toLowerCase() !== expectedBoardHash.toLowerCase()
+    ) {
       throw new Error(`NUMBERED_REGISTRATION_EVENT_BOARD_HASH_MISMATCH:index=${index}`);
     }
-    const rawEntityNumber = event!.args['entityNumber'];
+    const rawEntityNumber = event.args['entityNumber'];
     const entityNumber = Number(rawEntityNumber);
     if (
       !Number.isSafeInteger(entityNumber) ||
@@ -86,14 +92,15 @@ export const parseNumberedEntityRegistrationReceipt = (
     ) {
       throw new Error(`NUMBERED_REGISTRATION_ENTITY_NUMBER_INVALID:${String(rawEntityNumber)}`);
     }
+    const previousEvent = index > 0 ? events[index - 1] : undefined;
     if (
-      index > 0 &&
-      entityNumber !== Number(events[index - 1]!.event!.args['entityNumber']) + 1
+      previousEvent &&
+      entityNumber !== Number(previousEvent.event.args['entityNumber']) + 1
     ) {
       throw new Error(`NUMBERED_REGISTRATION_EVENT_ORDER_INVALID:index=${index}`);
     }
     const entityId = generateNumberedEntityId(entityNumber);
-    if (String(event!.args['entityId']).toLowerCase() !== entityId) {
+    if (String(event.args['entityId']).toLowerCase() !== entityId) {
       throw new Error(`NUMBERED_REGISTRATION_EVENT_ENTITY_ID_MISMATCH:index=${index}`);
     }
     return { entityNumber, entityId, logIndex: log.index };

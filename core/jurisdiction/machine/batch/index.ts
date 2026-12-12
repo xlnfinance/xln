@@ -404,12 +404,11 @@ function detectPureC2R(
   }>,
 ): { isPureC2R: true; withdrawer: 'left' | 'right'; tokenId: number; amount: bigint } | { isPureC2R: false } {
   // Must have exactly 1 diff
-  if (diffs.length !== 1) return { isPureC2R: false };
+  const [diff] = diffs;
+  if (diffs.length !== 1 || !diff) return { isPureC2R: false };
 
   // Must have no debt forgiveness
   if (forgiveDebts.length > 0) return { isPureC2R: false };
-
-  const diff = diffs[0]!; // Safe: we checked length === 1
 
   // collateralDiff must be negative (withdrawing from collateral)
   if (diff.collateralDiff >= 0n) return { isPureC2R: false };
@@ -537,20 +536,17 @@ export function batchAddSettlement(
   // Compress pure C2R settlements into collateralToReserve (saves calldata)
   const c2rResult = detectPureC2R(diffs, forgiveDebts);
   const shortcutCounterparty = c2rResult.isPureC2R
-    ? c2rResult.withdrawer === 'left'
-      ? rightEntity
-      : leftEntity
+    ? (c2rResult.withdrawer === 'left' ? rightEntity : leftEntity)
     : undefined;
   const shortcutWithdrawer = c2rResult.isPureC2R
-    ? c2rResult.withdrawer === 'left'
-      ? leftEntity
-      : rightEntity
+    ? (c2rResult.withdrawer === 'left' ? leftEntity : rightEntity)
     : undefined;
   const shortcutAllowed =
-    c2rResult.isPureC2R &&
-    !!sig &&
+    shortcutCounterparty !== undefined &&
+    shortcutWithdrawer !== undefined &&
+    Boolean(sig) &&
     !disablePureC2RShortcut &&
-    (!initiatorEntity || toEntityId(initiatorEntity) === toEntityId(shortcutWithdrawer!));
+    (!initiatorEntity || toEntityId(initiatorEntity) === toEntityId(shortcutWithdrawer));
   const batchOwner = toEntityId(initiatorEntity ?? leftEntity);
   const pairCounterparty = shortcutAllowed
     ? shortcutCounterparty
@@ -567,21 +563,24 @@ export function batchAddSettlement(
   if (existingShortcut) {
     const exactShortcutRetry =
       shortcutAllowed &&
-      sameUnsignedInteger(existingShortcut.tokenId, c2rResult.tokenId) &&
+      Boolean(sig) &&
+      sameUnsignedInteger(existingShortcut.tokenId, c2rResult.isPureC2R ? c2rResult.tokenId : -1) &&
+      c2rResult.isPureC2R &&
       existingShortcut.amount === c2rResult.amount &&
       sameUnsignedInteger(existingShortcut.nonce, nonce) &&
-      sameHexBytes(existingShortcut.sig, sig!);
+      sig !== undefined &&
+      sameHexBytes(existingShortcut.sig, sig);
     if (exactShortcutRetry) return;
     throw new Error(`J_BATCH_SETTLEMENT_CONFLICT:${leftEntity.slice(-4)}:${rightEntity.slice(-4)}`);
   }
 
-  if (c2rResult.isPureC2R && sig && !disablePureC2RShortcut) {
-    if (initiatorEntity && toEntityId(initiatorEntity) !== toEntityId(shortcutWithdrawer!)) {
+  if (shortcutCounterparty !== undefined && shortcutWithdrawer !== undefined && sig && !disablePureC2RShortcut) {
+    if (initiatorEntity && toEntityId(initiatorEntity) !== toEntityId(shortcutWithdrawer)) {
       // Initiator isn't the withdrawer; keep full settlement to avoid C2R signature mismatch.
-    } else {
+    } else if (c2rResult.isPureC2R) {
       requireBatchRoom(jBatchState.batch, 'collateralToReserve');
       jBatchState.batch.collateralToReserve.push({
-        counterparty: shortcutCounterparty!,
+        counterparty: shortcutCounterparty,
         tokenId: c2rResult.tokenId,
         amount: c2rResult.amount,
         nonce,
@@ -823,8 +822,8 @@ function upsertHashLadderRegistration(
       existing.counterpartyEntity.toLowerCase() === registration.counterpartyEntity.toLowerCase() &&
       hashLadderRegistrationKey(existing) === ladderHash,
   );
-  if (existingIndex >= 0) {
-    const existing = registrations[existingIndex]!;
+  const existing = existingIndex >= 0 ? registrations[existingIndex] : undefined;
+  if (existing) {
     const existingRatio = existing.witness.fillRatio;
     if (existingRatio === registration.witness.fillRatio) return false;
     if (!registration.targetRole || registration.witness.fillRatio < existingRatio) {
@@ -856,8 +855,8 @@ export function batchAddCounterDispute(
   const existingIndex = jBatchState.batch.counterDisputes.findIndex(
     item => item.counterentity.toLowerCase() === counterparty,
   );
-  if (existingIndex >= 0) {
-    const existing = jBatchState.batch.counterDisputes[existingIndex]!;
+  const existing = existingIndex >= 0 ? jBatchState.batch.counterDisputes[existingIndex] : undefined;
+  if (existing) {
     const existingBodyHash = ethers
       .keccak256(ethers.AbiCoder.defaultAbiCoder().encode([PROOF_BODY_PARAM], [existing.counterProofbody]))
       .toLowerCase();

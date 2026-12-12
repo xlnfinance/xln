@@ -53,61 +53,58 @@ export type FinalProofPayload = {
   submitNotBeforeTimestamp?: number;
 };
 
-type CounterProofCandidate = Readonly<{
-  usable: boolean;
-  blocked: boolean;
-  nonce?: number;
-  proposerIsLeft?: boolean;
-  hash?: string;
-  hanko?: string;
-}>;
+type CounterProofCandidate =
+  | Readonly<{ usable: false; blocked: boolean }>
+  | Readonly<{
+      usable: true;
+      blocked: false;
+      nonce: number;
+      proposerIsLeft: boolean;
+      hash: string;
+      hanko: string;
+    }>;
 
 const resolveCounterProofCandidate = (
   state: EntityState,
   account: AccountReplica,
+  active: NonNullable<AccountReplica['activeDispute']>,
 ): CounterProofCandidate => {
-  const active = account.activeDispute!;
   const selectedNonce = active.selectedCounterNonce;
   if (selectedNonce !== undefined) {
     const hash = active.selectedCounterProofbodyHash;
     const proposerIsLeft = active.selectedCounterProposerIsLeft;
-    const usable =
-      typeof proposerIsLeft === 'boolean' &&
-      Boolean(hash);
-    if (!usable) {
-      addMessage(state, `⏳ Selected counter-proof N${selectedNonce} body is not locally available yet`);
+    if (typeof proposerIsLeft === 'boolean' && hash) {
+      return {
+        usable: true,
+        blocked: false,
+        nonce: selectedNonce,
+        proposerIsLeft,
+        hash,
+        hanko: '0x',
+      };
     }
-    return {
-      usable,
-      blocked: !usable,
-      nonce: selectedNonce,
-      ...(typeof proposerIsLeft === 'boolean' ? { proposerIsLeft } : {}),
-      ...(hash ? { hash } : {}),
-      hanko: '0x',
-    };
+    addMessage(state, `⏳ Selected counter-proof N${selectedNonce} body is not locally available yet`);
+    return { usable: false, blocked: true };
   }
   const nonce = account.counterpartyDisputeProofNonce;
   const proposerIsLeft = account.counterpartyDisputeProofProposerIsLeft;
   const hash = account.counterpartyDisputeProofBodyHash;
   const hanko = account.counterpartyDisputeProofHanko;
   const callerIsStarter = (account.state.leftEntity === state.entityId) === active.startedByLeft;
-  const usable =
+  if (
     !callerIsStarter &&
-    Boolean(hanko && hanko !== '0x') &&
+    hanko &&
+    hanko !== '0x' &&
     nonce !== undefined &&
     typeof proposerIsLeft === 'boolean' &&
+    hash &&
     (nonce > active.initialNonce || (
       nonce === active.initialNonce && proposerIsLeft && !active.initialProposerIsLeft
-    )) &&
-    Boolean(hash);
-  return {
-    usable,
-    blocked: false,
-    ...(nonce !== undefined ? { nonce } : {}),
-    ...(typeof proposerIsLeft === 'boolean' ? { proposerIsLeft } : {}),
-    ...(hash ? { hash } : {}),
-    ...(hanko ? { hanko } : {}),
-  };
+    ))
+  ) {
+    return { usable: true, blocked: false, nonce, proposerIsLeft, hash, hanko };
+  }
+  return { usable: false, blocked: false };
 };
 
 export const selectFinalProof = (
@@ -117,13 +114,16 @@ export const selectFinalProof = (
   counterpartyId: string,
   env: EntityRuntimeContext,
 ): FinalProofSelection | null => {
-  const activeDispute = account.activeDispute!;
+  const activeDispute = account.activeDispute;
+  if (!activeDispute) {
+    throw haltRuntimeFailure('DISPUTE_FINALIZE_ACTIVE_MISSING', `DISPUTE_FINALIZE_ACTIVE_MISSING:${counterpartyId}`);
+  }
   const currentProof = buildAccountProofBodyFromJurisdictions(env.state, account);
-  const counter = resolveCounterProofCandidate(state, account);
+  const counter = resolveCounterProofCandidate(state, account, activeDispute);
   if (counter.blocked) return null;
-  const finalNonce = counter.usable ? counter.nonce! : activeDispute.initialNonce;
+  const finalNonce = counter.usable ? counter.nonce : activeDispute.initialNonce;
   const proposerIsLeft = counter.usable
-    ? counter.proposerIsLeft!
+    ? counter.proposerIsLeft
     : activeDispute.initialProposerIsLeft;
   const finalNonceSource = counter.usable
     ? 'counterpartyDisputeProof'
@@ -143,7 +143,7 @@ export const selectFinalProof = (
     counterpartyId,
     'current',
   );
-  const finalProofbodyHash = counter.usable ? counter.hash! : activeDispute.initialProofbodyHash;
+  const finalProofbodyHash = counter.usable ? counter.hash : activeDispute.initialProofbodyHash;
   if (currentProof.proofBodyHash.toLowerCase() !== finalProofbodyHash.toLowerCase()) {
     // Only our stored counterparty proof must sign our committed body. A body
     // the chain chose (the starter's initial body or an on-chain selected
@@ -172,7 +172,7 @@ export const selectFinalProof = (
   return {
     finalNonce,
     finalNonceSource,
-    finalizeSig: counter.usable ? counter.hanko! : '0x',
+    finalizeSig: counter.usable ? counter.hanko : '0x',
     finalProofbody: currentBody,
     finalProofbodyHash,
     shouldUseCounterProof,
@@ -216,7 +216,10 @@ export const buildFinalProofPayload = (
   selection: FinalProofSelection,
   env: EntityRuntimeContext,
 ): FinalProofPayload => {
-  const activeDispute = account.activeDispute!;
+  const activeDispute = account.activeDispute;
+  if (!activeDispute) {
+    throw haltRuntimeFailure('DISPUTE_FINALIZE_ACTIVE_MISSING', `DISPUTE_FINALIZE_ACTIVE_MISSING:${counterpartyId}`);
+  }
   const callerIsStarter = selection.callerSide ===
     (activeDispute.startedByLeft ? 'left' : 'right');
   const builtArguments = callerIsStarter
