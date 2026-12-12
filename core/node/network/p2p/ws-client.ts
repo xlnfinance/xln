@@ -5,9 +5,9 @@ import {
   deriveRuntimeWsSessionKeys,
   deserializeWsMessage,
   hashHelloMessage,
-  hashRuntimeWsFrame,
-  macRuntimeWsFrame,
   makeMessageId,
+  MAX_OUTSTANDING_WS_OUTPUT_IDS,
+  readRecoveryLookupKey,
   serializeWsMessage,
   type RuntimeWsMessage,
   type RuntimeWsSessionKeys,
@@ -29,7 +29,7 @@ import { asFailFastPayload, failfastAssert } from './failfast';
 import { isRuntimeId, normalizeRuntimeId } from './auth/runtime-id';
 import { createStructuredLogger } from '../../../support/logger';
 import { decodeRuntimeEntityInputsEnvelope } from './auth/entity-input-envelope';
-import { verifyRuntimeWsFrameAuth } from './auth/hello-auth';
+import { buildRuntimeWsSessionAuth, verifyRuntimeWsFrameAuth } from './auth/hello-auth';
 import { safeStringify } from '../../../protocol/serialization';
 import { traceAccountDeliveryHop } from '../../../support/performance/account-delivery-trace';
 
@@ -166,9 +166,6 @@ export type RuntimeWsClientOptions = {
   onPeerSessionRejected?: (error: Error) => void;
 };
 
-/** Bounded like the server route: only a recent committed output can be rejected. */
-const MAX_OUTSTANDING_ENTITY_INPUT_IDS = 4096;
-
 const isBrowser = typeof window !== 'undefined' && typeof WebSocket !== 'undefined';
 let nodeWebSocketConstructor: Promise<typeof import('ws')['default']> | null = null;
 
@@ -194,11 +191,6 @@ const createWs = async (
   const instance = new NodeWebSocket(url);
   onCreated(instance as NodeWebSocket);
   return instance as NodeWebSocket;
-};
-
-const readRecoveryLookupKey = (payload: unknown): string => {
-  if (!payload || typeof payload !== 'object') return '';
-  return String((payload as { lookupKey?: unknown }).lookupKey || '').trim();
 };
 
 const DEFAULT_RECOVERY_BUNDLE_REQUEST_TIMEOUT_MS = 5_000;
@@ -461,7 +453,7 @@ export class RuntimeWsClient {
 
   private rememberOutstandingEntityInput(messageId: string, targetRuntimeId: string): void {
     this.outstandingEntityInputs.set(messageId, normalizeRuntimeId(targetRuntimeId));
-    while (this.outstandingEntityInputs.size > MAX_OUTSTANDING_ENTITY_INPUT_IDS) {
+    while (this.outstandingEntityInputs.size > MAX_OUTSTANDING_WS_OUTPUT_IDS) {
       const oldest = this.outstandingEntityInputs.keys().next();
       if (oldest.done) break;
       this.outstandingEntityInputs.delete(oldest.value);
@@ -1218,27 +1210,26 @@ export class RuntimeWsClient {
         );
       }
       if (outboundMsg.type !== 'hello') {
+        const { seed, signerId } = this.options;
+        const audience = this.helloAudience;
+        const nonce = this.helloNonce;
         failfastAssert(
-          !!this.options.seed && !!this.options.signerId && !!this.helloAudience && !!this.helloNonce,
+          !!seed && !!signerId && !!audience && !!nonce,
           'WS_SEND_SESSION_AUTH_MISSING',
           'Authenticated WS frame requires a completed bound hello',
         );
-        const authTimestamp = ++this.outboundAuthTimestamp;
-        outboundMsg.auth = this.sessionKeys
-          ? {
-              nonce: this.helloNonce!,
-              timestamp: authTimestamp,
-              mac: macRuntimeWsFrame(this.sessionKeys.c2s, outboundMsg, this.helloAudience!, this.helloNonce!, authTimestamp),
-            }
-          : {
-              nonce: this.helloNonce!,
-              timestamp: authTimestamp,
-              signature: signDigest(
-                this.options.seed!,
-                this.options.signerId!,
-                hashRuntimeWsFrame(outboundMsg, this.helloAudience!, this.helloNonce!, authTimestamp),
-              ),
-            };
+        if (!seed || !signerId || !audience || !nonce) {
+          throw new Error('WS_SEND_SESSION_AUTH_MISSING');
+        }
+        outboundMsg.auth = buildRuntimeWsSessionAuth({
+          message: outboundMsg,
+          audience,
+          nonce,
+          timestamp: ++this.outboundAuthTimestamp,
+          ...(this.sessionKeys ? { sessionMacKey: this.sessionKeys.c2s } : {}),
+          seed,
+          signerId,
+        });
       }
     } catch (error) {
       this.options.onError?.(error as Error);

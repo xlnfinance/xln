@@ -19,16 +19,16 @@ import {
   pubKeyToHex,
   x25519SharedSecret,
 } from '../../../protocol/crypto/p2p-crypto';
-import { deriveSignerAddressSync, signDigest } from '../../../account/crypto';
+import { deriveSignerAddressSync } from '../../../account/crypto';
 import {
   deserializeWsMessage,
   directRuntimeWsAudience,
-  hashRuntimeWsFrame,
   deriveRuntimeWsSessionKeys,
-  macRuntimeWsFrame,
+  MAX_OUTSTANDING_WS_OUTPUT_IDS,
   MAX_WS_PREAUTH_MESSAGE_BYTES,
   type RuntimeWsSessionKeys,
   makeMessageId,
+  readRecoveryLookupKey,
   resolveRuntimeWsMaxMessageBytes,
   serializeWsMessage,
   type RuntimeWsMessage,
@@ -36,7 +36,7 @@ import {
 import { countOp, OP_COUNTERS_ENABLED, recordOpEvent } from '../../../support/performance/op-counters';
 import { getPerfMs } from '../../../support/time';
 import { isRuntimeId, normalizeRuntimeId } from './auth/runtime-id';
-import { verifyHelloAuth, verifyRuntimeWsFrameAuth } from './auth/hello-auth';
+import { buildRuntimeWsSessionAuth, verifyHelloAuth, verifyRuntimeWsFrameAuth } from './auth/hello-auth';
 import { createHelloChallengeRegistry } from './auth/hello-challenge';
 import { decodeRuntimeEntityInputsEnvelope } from './auth/entity-input-envelope';
 import {
@@ -176,19 +176,12 @@ type DirectRuntimeWsContext = {
 };
 
 const DEFAULT_HELLO_SKEW_MS = 5 * 60 * 1000;
-/**
- * A peer may only reject an output this route actually sent it. The set is
- * bounded because there is no positive transport receipt to retire entries;
- * the oldest id is forgotten first, so a rejection can only ever correlate
- * with a recent committed output.
- */
-const MAX_OUTSTANDING_OUTPUT_IDS = 4096;
 const MAX_PENDING_INBOUND_FRAMES = 1024;
 const MAX_PENDING_INBOUND_BYTES = 32 * 1024 * 1024;
 
 const rememberOutstandingOutput = (session: DirectWsSession, messageId: string): void => {
   session.outstandingOutputIds.add(messageId);
-  while (session.outstandingOutputIds.size > MAX_OUTSTANDING_OUTPUT_IDS) {
+  while (session.outstandingOutputIds.size > MAX_OUTSTANDING_WS_OUTPUT_IDS) {
     const oldest = session.outstandingOutputIds.values().next();
     if (oldest.done) break;
     session.outstandingOutputIds.delete(oldest.value);
@@ -290,27 +283,23 @@ const signSessionFrame = (
   };
   // hello_ack carries the server ephemeral key and must be runtime-signed;
   // every later frame of a keyed session is authenticated by the s2c MAC.
-  if (session.sessionKeys && msg.type !== 'hello_ack') {
-    const macAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
-    const mac = macRuntimeWsFrame(session.sessionKeys.s2c, unsigned, session.authAudience, session.authNonce, timestamp);
+  const sessionMacKey = session.sessionKeys && msg.type !== 'hello_ack'
+    ? session.sessionKeys.s2c
+    : undefined;
+  const macAt = sessionMacKey && OP_COUNTERS_ENABLED ? getPerfMs() : 0;
+  const auth = buildRuntimeWsSessionAuth({
+    message: unsigned,
+    audience: session.authAudience,
+    nonce: session.authNonce,
+    timestamp,
+    ...(sessionMacKey ? { sessionMacKey } : {}),
+    seed: context.options.runtimeSeed,
+    signerId: '1',
+  });
+  if (sessionMacKey) {
     countOp('socket.directServer.out.mac', 0, OP_COUNTERS_ENABLED ? Math.round((getPerfMs() - macAt) * 1_000) : 0);
-    return {
-      ...unsigned,
-      auth: { nonce: session.authNonce, timestamp, mac },
-    };
   }
-  return {
-    ...unsigned,
-    auth: {
-      nonce: session.authNonce,
-      timestamp,
-      signature: signDigest(
-        context.options.runtimeSeed,
-        '1',
-        hashRuntimeWsFrame(unsigned, session.authAudience, session.authNonce, timestamp),
-      ),
-    },
-  };
+  return { ...unsigned, auth };
 };
 
 const sendSession = (
@@ -344,11 +333,6 @@ const trySend = (ws: DirectWebSocket, msg: RuntimeWsMessage): DirectSendAttempt 
   const disposition = classifyWebSocketSendResult(result);
   if (disposition === 'dropped') return { sent: false };
   return { sent: true, backpressured: disposition === 'backpressured' };
-};
-
-const readRecoveryLookupKey = (payload: unknown): string => {
-  if (!payload || typeof payload !== 'object') return '';
-  return String((payload as { lookupKey?: unknown }).lookupKey || '').trim();
 };
 
 const ensureSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): DirectWsSession => {

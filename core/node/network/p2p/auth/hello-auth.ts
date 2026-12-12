@@ -1,5 +1,6 @@
 import * as secp256k1 from '@noble/secp256k1';
 import { keccak256 } from 'ethers';
+import { signDigest } from '../../../../account/crypto';
 import {
   hashHelloMessage,
   hashRuntimeWsFrame,
@@ -57,6 +58,37 @@ export const verifyHelloAuth = (
   }
   return null;
 };
+
+export const buildRuntimeWsSessionAuth = (params: Readonly<{
+  message: RuntimeWsMessage;
+  audience: string;
+  nonce: string;
+  timestamp: number;
+  sessionMacKey?: Uint8Array;
+  seed: string | Uint8Array;
+  signerId: string;
+}>): RuntimeWsAuth =>
+  params.sessionMacKey
+    ? {
+        nonce: params.nonce,
+        timestamp: params.timestamp,
+        mac: macRuntimeWsFrame(
+          params.sessionMacKey,
+          params.message,
+          params.audience,
+          params.nonce,
+          params.timestamp,
+        ),
+      }
+    : {
+        nonce: params.nonce,
+        timestamp: params.timestamp,
+        signature: signDigest(
+          params.seed,
+          params.signerId,
+          hashRuntimeWsFrame(params.message, params.audience, params.nonce, params.timestamp),
+        ),
+      };
 
 export const verifyRuntimeWsFrameAuth = (
   runtimeId: string,

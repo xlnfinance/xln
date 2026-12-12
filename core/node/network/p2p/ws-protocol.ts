@@ -40,6 +40,12 @@ import {
  * shared direct/relay receiver cap needs room for both plus protocol metadata.
  */
 export const DEFAULT_MAX_WS_MESSAGE_BYTES = LIMITS.MAX_RUNTIME_WS_MESSAGE_BYTES;
+export const MAX_OUTSTANDING_WS_OUTPUT_IDS = 4096;
+
+export const readRecoveryLookupKey = (payload: unknown): string => {
+  if (!payload || typeof payload !== 'object') return '';
+  return String((payload as { lookupKey?: unknown }).lookupKey || '').trim();
+};
 const WS_STRING_FIELD_MAX_BYTES: Readonly<Record<string, number>> = {
   id: 128,
   from: 128,
