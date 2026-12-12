@@ -91,11 +91,12 @@ Run heavy stages one at a time. Tests create disposable accounts and isolated ch
 bun test ./custody core/__tests__/custody
 bun node_modules/typescript/bin/tsc -p custody/tsconfig.json --pretty false
 bun run --cwd ui check
-bun run stand:run --reason bitcoin -- bun custody/node-gateway/regtest.ts
-bun run stand:run --reason solana -- bun custody/node-gateway/validator.ts
-# Set BRIDGE_E2E_REGTEST=1 and BITCOIND to exercise the local Bitcoin node
-# inside the browser checkout, exchange and wallet test. Otherwise the native
-# boundary uses deterministic confirmation events on a private socket.
+bun run stand:run --reason bitcoin --timeout-ms 120000 -- bun custody/node-gateway/regtest.ts
+bun run stand:run --reason solana --timeout-ms 180000 -- bun custody/node-gateway/validator.ts
+# Prefix the next command with BRIDGE_E2E_REGTEST=1 for Bitcoin Core or
+# BRIDGE_E2E_SOLANA=1 for the local Solana validator. Run them separately.
+# Each run checks a native deposit, a five-USDC sale and delivery to XLN.
+# Without either flag the test uses deterministic BTC confirmation events.
 bun core/scripts/e2e/runners/run-e2e-parallel-isolated.ts --shards=1 --workers-per-shard=1 --pw-files=tests/e2e-custody.spec.ts --strict-browser-health --preserve-artifacts --max-failures=1
 bun core/scripts/e2e/runners/run-e2e-parallel-isolated.ts --shards=1 --workers-per-shard=1 --pw-files=tests/e2e/payments/e2e-three-hub-payment.spec.ts,tests/e2e/swap/e2e-three-hub-swap.spec.ts --strict-browser-health --preserve-artifacts --max-failures=1
 bun run check

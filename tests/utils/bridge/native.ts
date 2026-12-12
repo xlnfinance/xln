@@ -10,13 +10,23 @@ import { closeRuntimeContext } from '../runtime/e2e-runtime-shutdown.mts';
 import { openPayWorkspace } from '../runtime/e2e-pay-ui';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+// Both isolated markets have a five-USDC fill and a one-USDC maker remainder.
+export const nativeTrade =
+  process.env['BRIDGE_E2E_SOLANA'] === '1'
+    ? ({ symbol: 'SOL', amount: '0.05', price: '100' } as const)
+    : ({ symbol: 'BTC', amount: '0.0001', price: '50000' } as const);
+const { symbol, amount, price } = nativeTrade;
+const market = symbol + '-USDC';
+const solana = symbol === 'SOL';
+
 type Rail =
   | { addresses: Map<string, string>; events: Deposit[] }
   | { pool: string; step: (command: 'deposit' | 'finalize', owner: string) => Promise<string> };
 const rails = new Map<string, Rail>();
 
-async function startRegtest(tempRoot: string) {
-  const child = spawn('bun', ['custody/node-gateway/regtest.ts', '--browser'], { stdio: ['pipe', 'pipe', 'inherit'] });
+async function startLocalNode(tempRoot: string) {
+  const script = solana ? 'validator.ts' : 'regtest.ts';
+  const child = spawn('bun', ['custody/node-gateway/' + script, '--browser'], { stdio: ['pipe', 'pipe', 'inherit'] });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const closed = new Promise<number | null>(resolve => child.once('close', resolve));
   let failure: Error | undefined;
@@ -26,7 +36,7 @@ async function startRegtest(tempRoot: string) {
   child.stdin.on('error', e => {
     failure = e;
   });
-  async function report(stage: 'ready' | 5 | 6) {
+  async function report(stage: 'ready' | 'finalized' | 5 | 6) {
     const read = async () => {
       for (;;) {
         const line = await lines.next();
@@ -42,7 +52,10 @@ async function startRegtest(tempRoot: string) {
       return await Promise.race([
         read(),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('REGTEST_TIMEOUT_' + stage)), stage === 'ready' ? 60_000 : 30_000);
+          timer = setTimeout(
+            () => reject(new Error('REGTEST_TIMEOUT_' + stage)),
+            stage === 'ready' || solana ? 90_000 : 30_000,
+          );
         }),
       ]);
     } finally {
@@ -62,15 +75,15 @@ async function startRegtest(tempRoot: string) {
   }
   try {
     const { socket, pool } = await report('ready');
-    expect(pool).toMatch(/^bcrt1[a-z0-9]+$/);
+    expect(pool).toMatch(solana ? /^[1-9A-HJ-NP-Za-km-z]{32,44}$/ : /^bcrt1[a-z0-9]+$/);
     expect(socket).toMatch(/^\//);
     rails.set(tempRoot, {
       pool,
       async step(command, owner) {
         child.stdin.write(command + '\n');
-        const result = await report(command === 'deposit' ? 5 : 6);
+        const result = await report(solana ? 'finalized' : command === 'deposit' ? 5 : 6);
         expect(result.owner).toBe(owner);
-        expect(result.txId).toMatch(/^[0-9a-f]{64}$/);
+        expect(result.txId).toMatch(solana ? /^[1-9A-HJ-NP-Za-km-z]{64,88}$/ : /^[0-9a-f]{64}$/);
         return String(result.txId);
       },
     });
@@ -88,10 +101,11 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
   return JSON.parse(text);
 }
 
-/** Deterministic BTC fixture by default. An explicit regtest run always starts
- * its own isolated Bitcoin Core node and cannot fall back to the fixture. */
+/** Each explicit node runs alone. Neither can fall back to simulated deposits. */
 export async function startTestRail(tempRoot: string) {
-  if (process.env['BRIDGE_E2E_REGTEST'] === '1') return startRegtest(tempRoot);
+  const bitcoin = process.env['BRIDGE_E2E_REGTEST'] === '1';
+  if (bitcoin && solana) throw new Error('BRIDGE_CHOOSE_ONE_LOCAL_NODE');
+  if (bitcoin || solana) return startLocalNode(tempRoot);
   const socket = join(tempRoot, 'btc.sock');
   const fixture: Rail = { addresses: new Map(), events: [] };
   const sends = new Map<string, string>();
@@ -159,60 +173,70 @@ async function dashboard(page: Page, base: string) {
   return response.json();
 }
 
-async function receiveBitcoin(page: Page, base: string, rail: Rail) {
+async function receiveNative(page: Page, base: string, rail: Rail) {
   await page.bringToFront();
-  await page.goto(base + '/?market=BTC-USDC');
+  await page.goto(base + '/?market=' + market);
   await expect(page.locator('#logout-button')).toBeVisible();
   const owner = (await dashboard(page, base)).session.userId;
   const [response] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === '/api/address' && r.request().method() === 'POST'),
-    page.locator('#deposit-asset').selectOption('BTC'),
+    page.locator('#deposit-asset').selectOption(symbol),
   ]);
   expect(response.ok()).toBe(true);
   const address = 'pool' in rail ? rail.pool : rail.addresses.get(owner);
-  if (!address) throw new Error('MISSING_BITCOIN_DEPOSIT_ROUTE');
-  expect(await response.json()).toMatchObject({ address, memo: '', confirmations: 'pool' in rail ? 6 : 2 });
+  if (!address) throw new Error('MISSING_DEPOSIT_ROUTE:' + symbol);
+  expect(await response.json()).toMatchObject({
+    address,
+    memo: '',
+    confirmations: 'pool' in rail ? (solana ? 1 : 6) : 2,
+  });
   await expect(page.locator('#deposit-details')).toContainText(address);
   const txId = 'pool' in rail ? await rail.step('deposit', owner) : hash(address);
-  const event = { symbol: 'BTC', address, memo: '', txId, index: 0, amount: '0.0001' };
+  const event = { symbol, address, memo: '', txId, index: 0, amount };
   const observed = async () => {
     const state = await dashboard(page, base);
     return {
-      btc: state.portfolio.find((row: { symbol: string }) => row.symbol === 'BTC').available,
+      balance: state.portfolio.find((row: { symbol: string }) => row.symbol === symbol).available,
       states: state.transfers
         .filter((t: { txId: string }) => t.txId === event.txId)
         .map((t: { status: string }) => t.status),
     };
   };
   if ('pool' in rail) {
-    // Only outputs with six confirmations appear in the gateway journal.
-    expect(await observed()).toEqual({ btc: '0', states: [] });
-    expect(await rail.step('finalize', owner)).toBe(txId);
+    if (!solana) {
+      // Only outputs with six confirmations appear in the gateway journal.
+      expect(await observed()).toEqual({ balance: '0', states: [] });
+      expect(await rail.step('finalize', owner)).toBe(txId);
+    }
   } else {
     rail.events.push({ ...event, confirmations: 1, finalized: false });
-    await expect.poll(observed, { timeout: 20_000 }).toEqual({ btc: '0', states: ['confirming'] });
+    await expect.poll(observed, { timeout: 20_000 }).toEqual({ balance: '0', states: ['confirming'] });
     const final = { ...event, confirmations: 2, finalized: true };
     rail.events.push(final, final); // A repeated notification is still one credited output.
   }
-  await expect.poll(observed, { timeout: 20_000 }).toEqual({ btc: event.amount, states: ['finalized'] });
+  await expect.poll(observed, { timeout: 20_000 }).toEqual({ balance: event.amount, states: ['finalized'] });
   if ('pool' in rail) {
     const received = (await dashboard(page, base)).transfers.filter((t: { txId: string }) => t.txId === txId);
     expect(received).toEqual([
       expect.objectContaining({
-        symbol: 'BTC',
+        symbol,
         direction: 'deposit',
         address,
         amount: event.amount,
         status: 'finalized',
       }),
     ]);
-    await test.info().attach('bitcoin-regtest-confirmations', {
-      body: JSON.stringify({
-        network: 'bitcoin-regtest',
-        fiveConfirmations: '0',
-        sixConfirmations: event.amount,
-        received,
-      }),
+    await test.info().attach(solana ? 'solana-validator-finality' : 'bitcoin-regtest-confirmations', {
+      body: JSON.stringify(
+        solana
+          ? { network: 'solana-local-validator', commitment: 'finalized', amount, received }
+          : {
+              network: 'bitcoin-regtest',
+              fiveConfirmations: '0',
+              sixConfirmations: event.amount,
+              received,
+            },
+      ),
       contentType: 'application/json',
     });
   }
@@ -220,7 +244,7 @@ async function receiveBitcoin(page: Page, base: string, rail: Rail) {
 }
 
 async function loginMaker(maker: Page, base: string) {
-  await maker.goto(base + '/?market=BTC-USDC');
+  await maker.goto(base + '/?market=' + market);
   await maker.locator('#login-button').click();
   const code = await maker.locator('#login-code').innerText();
   const [app] = await Promise.all([maker.context().waitForEvent('page'), maker.locator('#wallet-link').click()]);
@@ -275,15 +299,15 @@ async function fundMaker(wallet: Page, maker: Page, base: string, owner: string)
   return makerId;
 }
 
-export async function seedBtcMarket(
+export async function seedNativeMarket(
   walletPage: Page,
   custodyPage: Page,
   custodyBaseUrl: string,
   tempRoot: string,
 ): Promise<string> {
   const fixture = rails.get(tempRoot);
-  if (!fixture) throw new Error('BTC_FIXTURE_NOT_RUNNING');
-  const owner = await receiveBitcoin(custodyPage, custodyBaseUrl, fixture);
+  if (!fixture) throw new Error('NATIVE_FIXTURE_NOT_RUNNING');
+  const owner = await receiveNative(custodyPage, custodyBaseUrl, fixture);
   const context = await custodyPage.context().browser()!.newContext({ ignoreHTTPSErrors: true });
   try {
     const maker = await context.newPage();
@@ -291,9 +315,9 @@ export async function seedBtcMarket(
     const makerId = await fundMaker(walletPage, maker, custodyBaseUrl, owner);
     await maker.locator('#buy').click();
     await maker.locator('#limit-mode').click();
-    await maker.locator('#price').fill('50000');
+    await maker.locator('#price').fill(price);
     await maker.locator('#post-only').check();
-    await maker.locator('#quantity').fill('0.0001');
+    await maker.locator('#quantity').fill(amount);
     await maker.locator('#review-order').click();
     await maker.locator('#confirm-order').click();
     await expect(maker.locator('#order-dialog')).toBeHidden();
@@ -301,16 +325,16 @@ export async function seedBtcMarket(
     expect(snapshot.orders).toContainEqual(
       expect.objectContaining({
         side: 'buy',
-        market: 'BTC-USDC',
-        price: '50000',
-        remaining: '0.0001',
+        market,
+        price,
+        remaining: amount,
         postOnly: true,
         status: 'open',
       }),
     );
     expect(snapshot.portfolio).toContainEqual(expect.objectContaining({ symbol: 'USDC', available: '1', held: '5' }));
     await custodyPage.bringToFront();
-    await expect(custodyPage.locator('#bids')).toContainText('50,000', { timeout: 15_000 });
+    await expect(custodyPage.locator('#bids')).toContainText(solana ? price : '50,000', { timeout: 15_000 });
     return makerId;
   } finally {
     await closeRuntimeContext(context);

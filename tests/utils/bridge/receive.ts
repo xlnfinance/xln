@@ -4,9 +4,11 @@ import { join } from 'node:path';
 import { parseUnits } from 'ethers';
 import { expect, test, type Page } from '../../global-setup.mts';
 
+import { nativeTrade } from './native';
+
 type Quote = {
   id: string;
-  source: 'USD' | 'BTC' | 'USDC';
+  source: 'USD' | typeof nativeTrade.symbol | 'USDC';
   asset: string;
   amount: string;
   gross: string;
@@ -52,7 +54,8 @@ async function screenshot(page: Page, name: string) {
 }
 
 async function review(page: Page, source: Quote['source'], account: Account): Promise<Quote> {
-  const amount = source === 'BTC' ? '0.0001' : source === 'USDC' ? available(account, 'USDC') : '0.50';
+  const amount =
+    source === nativeTrade.symbol ? nativeTrade.amount : source === 'USDC' ? available(account, 'USDC') : '0.50';
   await page.locator('#receive-xln').click();
   await page.locator('#receive-source').selectOption(source);
   await page.locator('#receive-asset').selectOption('USDC');
@@ -68,8 +71,8 @@ async function review(page: Page, source: Quote['source'], account: Account): Pr
     source,
     asset: 'USDC',
     amount,
-    ...(source === 'BTC'
-      ? { price: '50000', gross: '5', tradeFee: '0.005' }
+    ...(source === nativeTrade.symbol
+      ? { price: nativeTrade.price, gross: '5', tradeFee: '0.005' }
       : { price: '1', gross: source === 'USDC' ? amount : '0.5', tradeFee: '0' }),
   });
   expect(minor(q.net)).toBeGreaterThan(0n);
@@ -104,13 +107,13 @@ function assertPosted(before: Account, after: Account, q: Quote, orderId: string
     q.source === 'USDC' ? -debit : minor(q.gross) - minor(q.tradeFee) - debit,
   );
   const sells = after.orders.filter(order => order.clientOrderId === q.id);
-  if (q.source === 'BTC') {
-    expect(available(before, 'BTC')).toBe(q.amount);
-    expect(available(after, 'BTC')).toBe('0');
+  if (q.source === nativeTrade.symbol) {
+    expect(available(before, q.source)).toBe(q.amount);
+    expect(available(after, q.source)).toBe('0');
     expect(sells).toEqual([
       expect.objectContaining({
         id: orderId,
-        market: 'BTC-USDC',
+        market: q.source + '-USDC',
         side: 'sell',
         status: 'filled',
         amount: q.amount,
@@ -119,7 +122,7 @@ function assertPosted(before: Account, after: Account, q: Quote, orderId: string
     ]);
     expect(after.fills.filter(fill => fill.orderId === orderId)).toEqual([
       expect.objectContaining({
-        market: 'BTC-USDC',
+        market: q.source + '-USDC',
         side: 'sell',
         price: q.price,
         amount: q.amount,
@@ -146,7 +149,7 @@ export async function receiveInXln(
   const me = (): Promise<Account> => read(page, base + '/api/me');
   const status = page.locator('#receive-status');
   const evidence = [];
-  for (const source of ['BTC', 'USD', 'USDC'] as const) {
+  for (const source of [nativeTrade.symbol, 'USD', 'USDC'] as const) {
     const initial = BigInt(await capacity());
     const before = await me();
     expect(before.delivery).toMatchObject({ bankDemo: true, entityId: expect.stringMatching(/^0x[0-9a-f]{64}$/i) });

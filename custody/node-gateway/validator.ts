@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { Database } from 'bun:sqlite';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { createInterface } from 'node:readline';
+import { promisify } from 'node:util';
 import { CustodyStore } from '../store';
 import { Rails, SocketNetwork } from '../bridge/rails';
 import { Exchange } from '../exchange/exchange';
@@ -22,19 +24,92 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
   throw new Error('VALIDATOR_TIMEOUT');
 }
 
+// Only a fixed transfer to the validator's own assigned deposit address is
+// available to the parent. Neither stdin nor the socket accepts a payout.
+async function browserRail(
+  gateway: NodeGateway,
+  db: Database,
+  socket: string,
+  pool: string,
+  fund: () => Promise<string>,
+) {
+  const emit = (value: object) => console.log('XLN_REGTEST ' + JSON.stringify(value));
+  // The scanner owns a paginated cursor. Share one in-flight scan between the
+  // parent's finality check and the regular custody polls, including after it.
+  let scanning: Promise<void> | undefined;
+  const sync = () =>
+    (scanning ??= gateway.sync().finally(() => {
+      scanning = undefined;
+    }));
+  const server = Bun.serve({
+    unix: socket,
+    async fetch(request) {
+      await sync();
+      return gateway.handle(request);
+    },
+  });
+  const input = createInterface({ input: process.stdin });
+  const stop = () => input.close();
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  try {
+    emit({ stage: 'ready', socket, pool });
+    let submitted = false;
+    for await (const command of input) {
+      if (command === 'stop') break;
+      if (command !== 'deposit' || submitted) throw Error('UNEXPECTED_VALIDATOR_COMMAND');
+      const route = db
+        .query<{ owner: string }, [string]>("SELECT owner FROM routes WHERE symbol='SOL' AND address=?")
+        .get(pool);
+      assert.ok(route, 'No SOL address has been assigned by the gateway');
+      submitted = true;
+      const txId = await fund();
+      const events = await eventually(
+        async () => {
+          await sync();
+          return gateway.page(0, 100).events;
+        },
+        rows => rows.length > 0,
+      );
+      assert.equal(events.length, 1);
+      const [receipt] = events;
+      assert.equal(receipt?.txId, txId);
+      assert.equal(receipt?.address, pool);
+      assert.equal(receipt?.amount, '0.05');
+      assert.equal(receipt?.finalized, true);
+      emit({ stage: 'finalized', txId, owner: route.owner });
+    }
+  } finally {
+    process.off('SIGTERM', stop);
+    process.off('SIGINT', stop);
+    input.close();
+    await server.stop(true);
+    await scanning;
+  }
+}
+
 // A private validator with an ephemeral genesis mint and no external cluster URL.
 async function run() {
   const binary = process.env['SOLANA_VALIDATOR'] || Bun.which('solana-test-validator');
   if (!binary) throw new Error('Set SOLANA_VALIDATOR to solana-test-validator alongside solana and solana-keygen');
   const dir = mkdtempSync(join(tmpdir(), 'xln-sol-'));
+  try {
+    await isolatedValidator(binary, dir, Bun.argv.includes('--browser'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function isolatedValidator(binary: string, dir: string, browser: boolean) {
   const bin = dirname(binary);
+  const cliOptions = {
+    cwd: dir,
+    env: { PATH: process.env['PATH'], HOME: dir },
+    encoding: 'utf8' as const,
+    timeout: 40_000,
+  };
   function cli(file: string, args: string[]) {
-    return execFileSync(join(bin, file), args, {
-      cwd: dir,
-      env: { PATH: process.env['PATH'], HOME: dir },
-      encoding: 'utf8',
-      timeout: 40_000,
-    }).trim();
+    return execFileSync(join(bin, file), args, cliOptions).trim();
   }
   function account(name: string) {
     const path = join(dir, name + '.json');
@@ -74,7 +149,7 @@ async function run() {
     {
       cwd: dir,
       env: { PATH: process.env['PATH'], HOME: dir },
-      stdout: 'inherit',
+      stdout: browser ? 'ignore' : 'inherit',
       stderr: 'inherit',
     },
   );
@@ -110,31 +185,35 @@ async function run() {
     const scanner = solana(rpc, genesisId);
     const transfer = async (from: string, to: string, amount: string) => {
       assert.equal(await rpc('getGenesisHash'), genesisId);
-      const data = JSON.parse(
-        cli('solana', [
-          'transfer',
-          to,
-          amount,
-          '--allow-unfunded-recipient',
-          '--from',
-          from,
-          '--keypair',
-          mint.path,
-          '--fee-payer',
-          mint.path,
-          '--url',
-          url,
-          '--output',
-          'json',
-          '--commitment',
-          'confirmed',
-        ]),
-      );
+      const args = [
+        'transfer',
+        to,
+        amount,
+        '--allow-unfunded-recipient',
+        '--from',
+        from,
+        '--keypair',
+        mint.path,
+        '--fee-payer',
+        mint.path,
+        '--url',
+        url,
+        '--output',
+        'json',
+        '--commitment',
+        'confirmed',
+      ];
+      // Keep the gateway responsive while the CLI waits for confirmation.
+      const output = browser
+        ? (await promisify(execFile)(join(bin, 'solana'), args, cliOptions)).stdout
+        : cli('solana', args);
+      const data = JSON.parse(output);
       return base58(data.signature, 64);
     };
     let payout: string | undefined;
     let count = 0;
     const gateway = new NodeGateway(db, { SOL: { scanner, pool: [deposit.id] } }, async intent => {
+      if (browser) return { id: intent.id, status: 'rejected' };
       assert.equal(intent.address, destination.id);
       assert.equal(intent.amount, '0.1');
       assert.equal(intent.network, scanner.network);
@@ -146,6 +225,7 @@ async function run() {
       return { id: intent.id, txId: payout, status: settled ? 'finalized' : 'sent' };
     });
     await gateway.prepare();
+    if (browser) return await browserRail(gateway, db, path, deposit.id, () => transfer(mint.path, deposit.id, '0.05'));
     server = Bun.serve({ unix: path, fetch: req => gateway.handle(req) });
     const rails = new Rails(
       ledger,
@@ -189,12 +269,14 @@ async function run() {
       'Solana validator passed: 1000000001 lamports in, one payout of 100000000, ledger and node both 900000001',
     );
   } finally {
-    await server?.stop(true);
-    db.close();
-    ledger.close();
-    if (proc.exitCode === null) proc.kill('SIGTERM');
-    await proc.exited;
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      await server?.stop(true);
+      db.close();
+      ledger.close();
+    } finally {
+      if (proc.exitCode === null) proc.kill('SIGTERM');
+      await proc.exited;
+    }
   }
 }
 if (import.meta.main) await run();

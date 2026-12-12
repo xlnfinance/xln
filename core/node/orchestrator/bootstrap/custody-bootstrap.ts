@@ -157,7 +157,7 @@ export type StartCustodySupportOptions = {
   rpcUrl: string;
   walletUrl: string;
   dbRoot: string;
-  bridgeTestRail?: string;
+  bridgeTestRail?: { socket: string; symbol: 'BTC' | 'SOL' };
   seed: string;
   daemonRuntimeSeed?: string;
   signerLabel: string;
@@ -743,8 +743,8 @@ export const buildCustodyServiceLaunch = (
   args: ['custody/server.ts'],
   env: {
     ...(options.bridgeTestRail ? {
-      BRIDGE_NATIVE_ASSETS: 'BTC',
-      BRIDGE_NATIVE_SOCKET: options.bridgeTestRail,
+      BRIDGE_NATIVE_ASSETS: options.bridgeTestRail.symbol,
+      BRIDGE_NATIVE_SOCKET: options.bridgeTestRail.socket,
       BRIDGE_DEMO_BANK: '1',
     } : {}),
     CUSTODY_HOST: '127.0.0.1',

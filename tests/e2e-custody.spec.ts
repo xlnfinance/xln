@@ -15,7 +15,7 @@
 import { test, expect, type Page } from './global-setup.mts';
 import { payShop } from './utils/bridge/shop';
 import { receiveInXln } from './utils/bridge/receive';
-import { seedBtcMarket, startTestRail } from './utils/bridge/native';
+import { nativeTrade, seedNativeMarket, startTestRail } from './utils/bridge/native';
 import { loginWithWallet, runBridgeSimulation, verifyLedger } from './utils/bridge/wallet';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -559,7 +559,7 @@ test.describe('E2E Custody Flow', () => {
         rpcUrl: rpcProxyUrl,
         walletUrl: new URL('/ui/', APP_BASE_URL).toString(),
         dbRoot: tempRoot,
-        bridgeTestRail: rail.socket,
+        bridgeTestRail: { socket: rail.socket, symbol: nativeTrade.symbol },
         seed: 'xln-e2e-custody-seed',
         signerLabel: 'custody-e2e-1',
         profileName: 'Custody',
@@ -818,8 +818,10 @@ test.describe('E2E Custody Flow', () => {
       for (const [tokenId, balance] of custodyBalances) {
         await waitForCustodyTokenBalance(custodyPage, custodyBaseUrl, tokenId, balance);
       }
-      await timedStep('shop.qr_checkout',()=>payShop(walletPage,custodyPage,custodyBaseUrl));
-      const provider=await timedStep('bridge.seed_market',()=>seedBtcMarket(walletPage,custodyPage,custodyBaseUrl,tempRoot));
+      await timedStep('shop.qr_checkout', () => payShop(walletPage, custodyPage, custodyBaseUrl));
+      const provider = await timedStep('bridge.seed_market', () =>
+        seedNativeMarket(walletPage, custodyPage, custodyBaseUrl, tempRoot),
+      );
       await timedStep('bridge.receive_in_xln', () =>
         receiveInXln(custodyPage, custodyBaseUrl, tempRoot, provider, async () =>
           (await readOffchainOutboundCapacity(walletPage, alice.entityId, fundingHubId, usdcToken.tokenId)).capacity,
