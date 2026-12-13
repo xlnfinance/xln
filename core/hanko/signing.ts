@@ -130,10 +130,11 @@ export async function inspectHankoForHash(
 
   const claims = hanko.claims.map((claim, claimIndex) => {
     const boardEntityIds = claim.entityIndexes.map((index, memberIndex) => {
-      if (index > BigInt(Number.MAX_SAFE_INTEGER) || !entityIds[Number(index)]) {
+      const targetEntityId = entityIds[Number(index)];
+      if (index > BigInt(Number.MAX_SAFE_INTEGER) || !targetEntityId) {
         throw new Error(`HANKO_ENTITY_INDEX_OOB:${claimIndex}:${memberIndex}`);
       }
-      return entityIds[Number(index)]!;
+      return targetEntityId;
     });
     const delays = resolveHankoBoardDelays(claim);
     return {
@@ -146,7 +147,13 @@ export async function inspectHankoForHash(
       reconstructedBoardHash: hashHankoBoardClaim({
         entityId: claim.entityId,
         threshold: claim.threshold,
-        members: boardEntityIds.map((entityId, index) => ({ entityId, weight: claim.weights[index]! })),
+        members: boardEntityIds.map((entityId, index) => {
+          const weight = claim.weights[index];
+          if (weight === undefined) {
+            throw new Error(`HANKO_CLAIM_WEIGHT_MISSING:${claimIndex}:${index}`);
+          }
+          return { entityId, weight };
+        }),
         delays,
       }),
     };
@@ -424,7 +431,11 @@ const resolveQuorumBoard = (
       throw new Error(`BUILD_QUORUM_HANKO_DUPLICATE_VALIDATOR_ADDRESS: address=${address}`);
     }
     addresses.add(address);
-    return { signerId, signerKey, address, share: shares.get(signerKey)! };
+    const share = shares.get(signerKey);
+    if (share === undefined) {
+      throw new Error(`BUILD_QUORUM_HANKO_SHARE_MISSING: signerId=${signerId}`);
+    }
+    return { signerId, signerKey, address, share };
   });
 };
 
@@ -591,15 +602,24 @@ export async function buildQuorumHanko(
   const signingValidators = validators.filter((validator) => signaturesByKey.has(validator.signerKey)).sort(byAddress);
   const nonSigningValidators = validators.filter((validator) => !signaturesByKey.has(validator.signerKey)).sort(byAddress);
   const placeholders = nonSigningValidators.map((validator) => ethers.zeroPadValue(validator.address, 32).toLowerCase() as `0x${string}`);
-  const sigBuffers = signingValidators.map((validator) => signaturesByKey.get(validator.signerKey)!);
+  const sigBuffers = signingValidators.map((validator) => {
+    const signature = signaturesByKey.get(validator.signerKey);
+    if (!signature) {
+      throw new Error(`BUILD_QUORUM_HANKO_SIGNATURE_MISSING: signerKey=${validator.signerKey}`);
+    }
+    return signature;
+  });
   const packedSignatures = packHankoSignatures(sigBuffers);
   const signerIndexes = new Map(signingValidators.map((validator, index) => [validator.signerKey, index]));
   const placeholderIndexes = new Map(nonSigningValidators.map((validator, index) => [validator.signerKey, index]));
   const entityIndexes = validators.map((validator) => {
     const signerIndex = signerIndexes.get(validator.signerKey);
-    return signerIndex === undefined
-      ? placeholderIndexes.get(validator.signerKey)!
-      : placeholders.length + signerIndex;
+    if (signerIndex !== undefined) return placeholders.length + signerIndex;
+    const placeholderIndex = placeholderIndexes.get(validator.signerKey);
+    if (placeholderIndex === undefined) {
+      throw new Error(`BUILD_QUORUM_HANKO_INDEX_MISSING: signerKey=${validator.signerKey}`);
+    }
+    return placeholderIndex;
   });
   return encodeHankoEnvelope({
     placeholders,

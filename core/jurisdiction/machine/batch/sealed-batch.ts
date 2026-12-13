@@ -34,14 +34,15 @@ const normalizedHex = (value: string): string => value.trim().toLowerCase();
  */
 export function assertSealedJBatchBinding(jTx: BatchJTx, domain: SealedJBatchDomain): asserts jTx is SealedBatchJTx {
   const { data } = jTx;
+  const { hankoSignature, batchHash, encodedBatch, entityNonce } = data;
   const missing: string[] = [];
-  if (!data.hankoSignature) missing.push('hankoSignature');
-  if (!data.batchHash) missing.push('batchHash');
-  if (!data.encodedBatch) missing.push('encodedBatch');
-  if (!Number.isSafeInteger(data.entityNonce) || Number(data.entityNonce) < 1) {
+  if (!hankoSignature) missing.push('hankoSignature');
+  if (!batchHash) missing.push('batchHash');
+  if (!encodedBatch) missing.push('encodedBatch');
+  if (!Number.isSafeInteger(entityNonce) || Number(entityNonce) < 1) {
     missing.push('entityNonce');
   }
-  if (missing.length > 0) {
+  if (missing.length > 0 || !hankoSignature || !batchHash || !encodedBatch || entityNonce === undefined) {
     throw new Error(`J_BATCH_SEALED_FIELD_MISSING:${jTx.entityId}:${missing.join(',')}`);
   }
 
@@ -53,12 +54,12 @@ export function assertSealedJBatchBinding(jTx: BatchJTx, domain: SealedJBatchDom
   }
 
   const expectedEncodedBatch = encodeJBatch(data.batch);
-  if (normalizedHex(data.encodedBatch!) !== normalizedHex(expectedEncodedBatch)) {
+  if (normalizedHex(encodedBatch) !== normalizedHex(expectedEncodedBatch)) {
     throw new Error(
       `J_BATCH_ENCODING_MISMATCH:` +
-        `storedHash=${keccak256(data.encodedBatch!)}:` +
+        `storedHash=${keccak256(encodedBatch)}:` +
         `encodedHash=${keccak256(expectedEncodedBatch)}:` +
-        `storedBytes=${(data.encodedBatch!.length - 2) / 2}:` +
+        `storedBytes=${(encodedBatch.length - 2) / 2}:` +
         `encodedBytes=${(expectedEncodedBatch.length - 2) / 2}:` +
         `ops=${batchOpCount(data.batch)}`,
     );
@@ -69,9 +70,9 @@ export function assertSealedJBatchBinding(jTx: BatchJTx, domain: SealedJBatchDom
     domain.depositoryAddress,
     toEntityId(jTx.entityId),
     expectedEncodedBatch,
-    BigInt(data.entityNonce!),
+    BigInt(entityNonce),
   );
-  if (normalizedHex(data.batchHash!) !== normalizedHex(expectedBatchHash)) {
-    throw new Error(`J_BATCH_HASH_MISMATCH:${data.batchHash}:${expectedBatchHash}`);
+  if (normalizedHex(batchHash) !== normalizedHex(expectedBatchHash)) {
+    throw new Error(`J_BATCH_HASH_MISMATCH:${batchHash}:${expectedBatchHash}`);
   }
 }

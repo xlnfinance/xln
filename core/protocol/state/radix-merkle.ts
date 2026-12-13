@@ -84,7 +84,8 @@ const pathSlots = (key: Uint8Array, radix: RadixMerkleRadix): number[] => {
     // Hot radix: two nibbles per byte, preallocated.
     const slots: number[] = new Array(key.length * 2);
     for (let index = 0; index < key.length; index += 1) {
-      const byte = key[index]!;
+      const byte = key[index];
+      if (byte === undefined) continue;
       slots[index * 2] = byte >>> 4;
       slots[index * 2 + 1] = byte & 0x0f;
     }
@@ -187,21 +188,27 @@ export const unpackRadixMerklePath = (
   radix: RadixMerkleRadix,
   encoded: Uint8Array,
 ): number[] => {
-  if (encoded.byteLength < 2) throw new Error('RADIX_MERKLE_PATH_TRUNCATED');
-  const length = (encoded[0]! << 8) | encoded[1]!;
+  const highLength = encoded[0];
+  const lowLength = encoded[1];
+  if (highLength === undefined || lowLength === undefined) {
+    throw new Error('RADIX_MERKLE_PATH_TRUNCATED');
+  }
+  const length = (highLength << 8) | lowLength;
   const bitsPerSlot = radixMerkleBitsPerSlot(radix);
   const slotsPerByte = 8 / bitsPerSlot;
   const byteLength = Math.ceil(length / slotsPerByte);
   if (encoded.byteLength !== byteLength + 2) throw new Error('RADIX_MERKLE_PATH_LENGTH_INVALID');
   const path: number[] = [];
   for (let index = 0; index < length; index += 1) {
-    const byte = encoded[2 + Math.floor(index / slotsPerByte)]!;
+    const byte = encoded[2 + Math.floor(index / slotsPerByte)];
+    if (byte === undefined) throw new Error('RADIX_MERKLE_PATH_LENGTH_INVALID');
     const shift = 8 - bitsPerSlot * ((index % slotsPerByte) + 1);
     path.push((byte >>> shift) & (radix - 1));
   }
   const usedBits = length * bitsPerSlot;
   const paddingBits = byteLength * 8 - usedBits;
-  if (paddingBits > 0 && (encoded.at(-1)! & ((1 << paddingBits) - 1)) !== 0) {
+  const lastByte = encoded[encoded.byteLength - 1];
+  if (paddingBits > 0 && lastByte !== undefined && (lastByte & ((1 << paddingBits) - 1)) !== 0) {
     throw new Error('RADIX_MERKLE_PATH_PADDING_INVALID');
   }
   return path;

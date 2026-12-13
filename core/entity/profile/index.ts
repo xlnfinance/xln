@@ -642,8 +642,15 @@ const canonicalizeProfileMetadata = (
   const swapTakerFeeBps = metadata['swapTakerFeeBps'] !== undefined
     ? parseUint16(metadata['swapTakerFeeBps'], 'GOSSIP_PROFILE_SWAP_TAKER_FEE_BPS_INVALID', entityId)
     : undefined;
-  const optionalText = (key: 'rebalanceBaseFee' | 'rebalanceLiquidityFeeBps' | 'rebalanceGasFee') =>
-    typeof metadata[key] === 'string' && metadata[key]!.trim() ? metadata[key]!.trim() : undefined;
+  const optionalText = (key: 'rebalanceBaseFee' | 'rebalanceLiquidityFeeBps' | 'rebalanceGasFee'): string | undefined => {
+    const raw = metadata[key];
+    if (typeof raw !== 'string') return undefined;
+    const trimmed = raw.trim();
+    return trimmed ? trimmed : undefined;
+  };
+  const rebalanceBaseFee = optionalText('rebalanceBaseFee');
+  const rebalanceLiquidityFeeBps = optionalText('rebalanceLiquidityFeeBps');
+  const rebalanceGasFee = optionalText('rebalanceGasFee');
   const entityKind = parseProfileEntityKind(metadata['entityKind'], entityId);
   const sectors = parseProfileEntitySectors(metadata['sectors'], entityId);
   return {
@@ -656,9 +663,9 @@ const canonicalizeProfileMetadata = (
     ...(jurisdiction ? { jurisdiction } : {}),
     ...(mirrors ? { mirrors } : {}),
     ...(typeof metadata['policyVersion'] === 'number' && Number.isFinite(metadata['policyVersion']) ? { policyVersion: Math.floor(metadata['policyVersion']) } : {}),
-    ...(optionalText('rebalanceBaseFee') ? { rebalanceBaseFee: optionalText('rebalanceBaseFee')! } : {}),
-    ...(optionalText('rebalanceLiquidityFeeBps') ? { rebalanceLiquidityFeeBps: optionalText('rebalanceLiquidityFeeBps')! } : {}),
-    ...(optionalText('rebalanceGasFee') ? { rebalanceGasFee: optionalText('rebalanceGasFee')! } : {}),
+    ...(rebalanceBaseFee ? { rebalanceBaseFee } : {}),
+    ...(rebalanceLiquidityFeeBps ? { rebalanceLiquidityFeeBps } : {}),
+    ...(rebalanceGasFee ? { rebalanceGasFee } : {}),
     ...(typeof metadata['rebalanceTimeoutMs'] === 'number' && Number.isFinite(metadata['rebalanceTimeoutMs']) ? { rebalanceTimeoutMs: Math.floor(metadata['rebalanceTimeoutMs']) } : {}),
     ...(typeof metadata['profileHanko'] === 'string' && metadata['profileHanko'].trim() ? { profileHanko: metadata['profileHanko'].trim() } : {}),
     isHub: metadata['isHub'] === true,

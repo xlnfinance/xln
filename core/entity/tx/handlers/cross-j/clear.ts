@@ -121,13 +121,18 @@ const requestPureCancel = (
     return { newState, outputs, accountTxs };
   }
   const proof = buildCrossJurisdictionCloseProof(route, '0x');
-  if (!accountId || !account?.state.pulls?.has(route.sourcePull!.pullId)) {
+  const sourcePull = route.sourcePull;
+  if (!accountId || !sourcePull || !account?.state.pulls?.has(sourcePull.pullId)) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} waiting for source close proof`);
     return { newState, outputs, accountTxs };
   }
+  const targetPull = route.targetPull;
+  if (!targetPull) {
+    throw new Error(`CROSS_J_CLEAR_TARGET_PULL_MISSING:${orderId}`);
+  }
   accountTxs.push({
     accountId,
-    tx: { type: 'cross_pull_close', data: { pullId: route.sourcePull!.pullId, binary: '0x', proof } },
+    tx: { type: 'cross_pull_close', data: { pullId: sourcePull.pullId, binary: '0x', proof } },
   });
   const requestedAt = deterministicEntityTimestamp(newState, env);
   const targetCommandRoute = cloneCrossJurisdictionRoute(route);
@@ -140,7 +145,7 @@ const requestPureCancel = (
       type: 'crossPullClose',
       data: {
         counterpartyEntityId: route.target.counterpartyEntityId,
-        pullId: route.targetPull!.pullId,
+        pullId: targetPull.pullId,
         binary: '0x',
         proof,
         route: targetCommandRoute,
@@ -172,11 +177,12 @@ const requestFilledRouteReveal = (
     addMessage(newState, `❌ Cross-j clear ${orderId} blocked: no source account with ${route.source.entityId}`);
     return { newState, outputs, accountTxs };
   }
-  if (!account.state.pulls?.has(route.sourcePull!.pullId)) {
+  const sourcePull = route.sourcePull;
+  if (!sourcePull || !account.state.pulls?.has(sourcePull.pullId)) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: source pull already closed`);
     return { newState, outputs, accountTxs };
   }
-  if (accountHasCrossPullCloseQueued(account, route.sourcePull!.pullId)) {
+  if (accountHasCrossPullCloseQueued(account, sourcePull.pullId)) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: source pull close already queued`);
     return { newState, outputs, accountTxs };
   }
