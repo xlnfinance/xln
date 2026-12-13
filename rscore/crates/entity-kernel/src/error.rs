@@ -51,33 +51,6 @@ pub enum EntityKernelError {
     HubRebalanceHandlerMissing,
 }
 
-/// Owner canon 2026-09-05, mirrored in TS `rejectFailFast`: a rejected
-/// inbound AccountInput halts by default (tests/dev) and is only logged+dropped in
-/// production. `XLN_REJECT_FAIL_FAST=0|false|off` forces log-and-drop, `=1`
-/// forces fail-fast; otherwise `NODE_ENV=production` means log-and-drop.
-///
-/// This is Runtime-loop policy only. No RJEA transition inside this crate
-/// consults it: the kernel always returns the typed reject (local tx) or
-/// records it on the round result (inbound Account input), and the Runtime
-/// applies halt-vs-drop exactly once, outside the state machine, so replay
-/// never depends on process env.
-pub fn reject_fail_fast() -> bool {
-    static POLICY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *POLICY.get_or_init(|| {
-        if let Ok(raw) = std::env::var("XLN_REJECT_FAIL_FAST")
-            && !raw.trim().is_empty()
-        {
-            return !matches!(
-                raw.trim().to_ascii_lowercase().as_str(),
-                "0" | "false" | "off" | "no"
-            );
-        }
-        std::env::var("NODE_ENV")
-            .map(|value| value != "production")
-            .unwrap_or(true)
-    })
-}
-
 /// Handler-level validation of a user-authored local Entity tx: the sender's
 /// own fields, or the sender's request against committed state where the
 /// committed side cannot itself be a kernel invariant. Everything else under

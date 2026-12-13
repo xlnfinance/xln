@@ -199,7 +199,7 @@ export function Lending() {
 				actions={
 					<details className="ux-help">
 						<summary>?</summary>
-						<p className="note">{walletHelp.lendingBalance}</p>
+						<p className="note">{walletHelp['lendingBalance']}</p>
 					</details>
 				}
 			/>

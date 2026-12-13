@@ -26,11 +26,11 @@ export const tutorialTradeFilled = (trade: TutorialTrade, page: RuntimeAdapterFr
       receipt.logs.some(
         log =>
           log.message === 'SwapFilled' &&
-          log.data?.entityId === trade.entityId &&
-          log.data.counterpartyId === trade.counterpartyId &&
-          log.data.offerId === trade.offerId &&
-          positive(log.data.executionGiveAmount) &&
-          positive(log.data.executionWantAmount),
+          log.data?.['entityId'] === trade.entityId &&
+          log.data?.['counterpartyId'] === trade.counterpartyId &&
+          log.data?.['offerId'] === trade.offerId &&
+          positive(log.data?.['executionGiveAmount']) &&
+          positive(log.data?.['executionWantAmount']),
       ),
   );
 

@@ -78,10 +78,10 @@ export const signedBalance = (wallet: WalletView, tokenId = 1) =>
 export function invoicePaid(invoice: TourContext['invoice'], event: TourContext['incoming']): boolean {
   if (!invoice || !event) return false;
   return event.name === 'HtlcReceived' && event.runtimeId === invoice.runtimeId && event.height >= invoice.fromHeight &&
-    event.data.entityId === invoice.entityId && event.data.toEntity === invoice.entityId &&
-    event.data.tokenId === invoice.tokenId && event.data.amount === invoice.amount.toString() &&
-    (event.data.description ?? '') === invoice.description &&
-    (!invoice.hashlock || event.data.hashlock === invoice.hashlock) && (!invoice.id || event.data.invoiceId === invoice.id);
+    event.data['entityId'] === invoice.entityId && event.data['toEntity'] === invoice.entityId &&
+    event.data['tokenId'] === invoice.tokenId && event.data['amount'] === invoice.amount.toString() &&
+    (event.data['description'] ?? '') === invoice.description &&
+    (!invoice.hashlock || event.data['hashlock'] === invoice.hashlock) && (!invoice.id || event.data['invoiceId'] === invoice.id);
 }
 
 export const received = (ctx: TourContext): boolean =>
@@ -102,14 +102,14 @@ export function committedPayment(ctx: TourContext, afterHeight = ctx.before?.fra
   return Boolean(committed(ctx) &&
     event?.runtimeId === ctx.runtimeId && event.name === 'HtlcFinalized' &&
     event.height > baseline && event.height <= ctx.wallet.frameHeight &&
-    event.data.entityId === ctx.wallet.entityId && event.data.fromEntity === ctx.wallet.entityId &&
-    event.data.tokenId === 1 && /^\d+$/.test(String(event.data.amount)) && BigInt(String(event.data.amount)) >= 1_000_000n &&
-    typeof event.data.hashlock === 'string' && /^0x[0-9a-f]{64}$/i.test(event.data.hashlock) &&
+    event.data['entityId'] === ctx.wallet.entityId && event.data['fromEntity'] === ctx.wallet.entityId &&
+    event.data['tokenId'] === 1 && /^\d+$/.test(String(event.data['amount'])) && BigInt(String(event.data['amount'])) >= 1_000_000n &&
+    typeof event.data['hashlock'] === 'string' && /^0x[0-9a-f]{64}$/i.test(event.data['hashlock']) &&
     ctx.initiations?.some(initiated => initiated.name === 'HtlcInitiated' &&
       initiated.height > baseline && initiated.height <= event.height &&
-      initiated.runtimeId === event.runtimeId && initiated.data.entityId === event.data.entityId &&
-      initiated.data.fromEntity === event.data.fromEntity && initiated.data.hashlock === event.data.hashlock &&
-      initiated.data.tokenId === event.data.tokenId && initiated.data.amount === event.data.amount));
+      initiated.runtimeId === event.runtimeId && initiated.data['entityId'] === event.data['entityId'] &&
+      initiated.data['fromEntity'] === event.data['fromEntity'] && initiated.data['hashlock'] === event.data['hashlock'] &&
+      initiated.data['tokenId'] === event.data['tokenId'] && initiated.data['amount'] === event.data['amount']));
 }
 
 export const recovered = (ctx: TourContext): boolean =>

@@ -102,7 +102,7 @@ pub use debt::{
     DebtDirection, DebtEntry, DebtEventType, DebtLedger, canonical_debt_entry,
     canonical_debt_ledger, decode_canonical_debt_entry, decode_canonical_debt_ledger,
 };
-pub use error::{EntityKernelError, reject_fail_fast};
+pub use error::EntityKernelError;
 pub use external_wallet::{
     ExternalWalletAllowanceRecord, ExternalWalletBalanceRecord, ExternalWalletState,
     canonical_external_wallet, decode_canonical_external_wallet,

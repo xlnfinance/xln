@@ -460,7 +460,11 @@ The outer supervisor MUST:
 
 Unknown exceptions halt the affected Runtime. They MUST NOT be guessed to be
 "nonfinancial" and swallowed. Expected peer failures are modeled as reject or
-retry results and never reach this boundary.
+retry results and never reach this boundary. In Entity pre-commit proposal
+application, an uncategorized error under explicit `plainTxErrorPolicy = 'reject'`
+is downgraded to an atomic tx eviction with `tx.unexpected_error_downgraded_to_reject`
+so a peer cannot remotely halt a Hub, whereas catch-up replay and post-commit
+invariant violations always halt.
 
 ### 9.3 Never swallow errors
 
@@ -938,19 +942,19 @@ follows financial authority and irreversible effects, not directory size:
    `core/types/account.ts`: bilateral authorization, Delta math, locks,
    settlement, lending, replay, collision, and Account root ownership.
 2. `core/protocol/dispute`, `core/protocol/settlement`,
-   `jurisdictions/contracts`: exact off-chain/on-chain parity, ProofBody,
+   `jurisdictions/solidity`: exact off-chain/on-chain parity, ProofBody,
    transformer execution, deadlines, nonces, and Hanko domains.
-3. `core/entity/consensus`, `core/entity/tx`, `core/entity/auth`:
+3. `core/entity/consensus`, `core/entity/tx`, `core/entity/profile`:
    validator authority, candidate isolation, child Account inputs, frame
    certification, and single-signer versus threshold application.
-4. `core/hanko`, `core/board-registry`: current/previous board authority,
+4. `core/hanko`, `core/jurisdiction/machine/board-registry`: current/previous board authority,
    nested claims, observer-root binding, signer roles, and grace windows.
-5. `core/runtime`, `core/frame`, `core/storage`: single-writer ordering,
+5. `core/runtime`, `core/runtime/frame`, `core/node/storage`: single-writer ordering,
    WAL-before-effects, crash recovery, cache healing, replay, and publication.
-6. `core/extensions/cross-j`, `core/routing`, `core/network`:
+6. `core/extensions/cross-j`, `core/runtime/delivery`, `core/node/network`:
    two-leg atomic groups, reliable delivery, retry bounds, authenticated
    transport, gossip evidence, and unverified online assertions.
-7. `core/entity/profile`, `core/orchestrator`, `core/api`: route/profile
+7. `core/entity/profile`, `core/node/orchestrator`, `core/node/api`: route/profile
    certification and ingress boundaries. Review UI/CLI last; they must not own
    protocol calculations or financial authority.
 

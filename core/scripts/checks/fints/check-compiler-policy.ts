@@ -47,6 +47,7 @@ const failures: string[] = [];
 for (const [configPath, trackedOnly] of [
   ['tsconfig.runtime.json', false],
   ['frontend/tsconfig.json', true],
+  ['ui/tsconfig.json', false],
 ] as const) {
   const options = readOptions(configPath, trackedOnly);
   for (const name of REQUIRED_TRUE) {
@@ -60,4 +61,4 @@ for (const [configPath, trackedOnly] of [
 if (failures.length > 0) {
   throw new Error(`FINTS_COMPILER_POLICY_FAILED\n${failures.join('\n')}`);
 }
-console.log('FINTS_COMPILER_POLICY_OK configs=2');
+console.log('FINTS_COMPILER_POLICY_OK configs=3');
