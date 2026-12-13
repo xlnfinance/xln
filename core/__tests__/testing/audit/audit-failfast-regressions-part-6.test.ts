@@ -4,96 +4,57 @@ import { DEFAULT_SPREAD_DISTRIBUTION } from '../../../books/swap/types';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
-import { describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 
-import { x25519 } from '@noble/curves/ed25519.js';
 
-import {
-  applyAccountInput,
-  proposeAccountFrame,
-} from '../../../account/consensus/index';
+import { proposeAccountFrame } from '../../../account/consensus/index';
 
-import { computeAccountStateRoot, computeAccountStateRootCold } from '../../../account/commitment/state-root';
 
-import { resolveCertifiedAccountCounterpartyProposer } from '../../../runtime/delivery/topology/account-counterparty-route';
 
 import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 
-import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../account/crypto';
+import {
+  deriveSignerAddressSync,
+  deriveSignerKeySync,
+  registerSignerKey,
+} from '../../../account/crypto';
 
 import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
 
-import { applyAccountTx } from '../../../account/tx/apply';
 
 
-import { handleHtlcLock } from '../../../account/tx/handlers/htlc/lock';
-
-import { handleHtlcResolve } from '../../../account/tx/handlers/htlc/resolve';
-
-import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
-
-import { hashHtlcSecret } from '../../../protocol/htlc/utils';
-
-import { buildHashLadderProof, revealHashLadder } from '../../../protocol/htlc/hash-ladder';
 
 
-import { checkAutoRebalance, handleRequestCollateral } from '../../../account/tx/handlers/rebalance/request-collateral';
 
-import { handleSwapOffer } from '../../../account/tx/handlers/swap/offer/index';
 
-import { computeFrameHash, MAX_ACCOUNT_FRAME_TXS } from '../../../account/consensus/frame/hash';
 
-import { resolveAutoRebalanceFeePolicy, runPostFrameAutoRebalanceCheck } from '../../../account/consensus/helpers';
 
-import { HTLC, LIMITS } from '../../../config/constants';
 
-import { executeCrontab, initCrontab } from '../../../entity/scheduler';
 
-import { encodeBoard, generateLazyEntityId, generateNumberedEntityId, hashBoard } from '../../../entity/factory';
 
-import { isLeftEntity } from '../../../entity/id';
+
+
+import { initCrontab } from '../../../entity/scheduler';
+
+import { generateLazyEntityId } from '../../../entity/factory';
+
+
+
+
+
+
+
+
+
+import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 
 import {
-  applyEntityInput,
-} from '../../../entity/consensus/index';
-import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
-
-import { createEntityFrameHash } from '../../../entity/consensus/frame';
-
-import { buildSignedEntityCommand, prepareLocallyAuthoredEntityTxs } from '../../../entity/command';
-
-import { signedEntityCommandTx } from '../../../entity/command/command-codec';
-
-import { buildCollectiveEntityProposalTx } from '../../../entity/auth/authorization';
-
-import { generateProposalId } from '../../../entity/tx/processing/proposals';
-
-import { buildEntityHashesToSign } from '../../../entity/consensus/input/hanko-witness';
-import {
-  applyStorageChanges,
-  publishEntityCandidateEffects,
-} from '../../../runtime/observability/env-events';
-
-import {
-  buildEntityFrameAuthority,
-  computeCanonicalEntityConsensusStateHash,
-  computeCanonicalEntityConsensusStateHashCold,
-  computeEntityAccountValueHash,
-  computeEntityFrameAuthorityRoot,
-} from '../../../entity/consensus/state-root';
-
-import {
-  assertCrossJurisdictionOrderAdmissible,
   findCrossJurisdictionBookAdmissionForAck,
 } from '../../../books/swap/cross-j/orderbook';
 
-import {
-  buildCrossJurisdictionMarketOffer,
-  getCrossJurisdictionBookAdmissionError,
-  mergeCrossJurisdictionBookAdmission,
-} from '../../../extensions/cross-j/orderbook';
+import { mergeCrossJurisdictionBookAdmission } from '../../../extensions/cross-j/orderbook';
 
 import {
   buildCrossJurisdictionPullBinding,
@@ -101,137 +62,71 @@ import {
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
-  withCanonicalCrossJurisdictionRouteHash,
 } from '../../../extensions/cross-j/index';
 
-import { applyEntityTx } from '../../../entity/tx/apply';
 
-import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../entity/tx/handlers/account-cross-j-followups';
 
 import { buildCrossJurisdictionEntityOutput } from '../../../entity/tx/j-events-htlc/cross-j-outputs';
 
 
-import {
-  handleAdmitCrossJurisdictionBookOrderEntityTx,
-} from '../../../entity/tx/handlers/cross-j/book-order';
 import { handleCrossJurisdictionBookOrderRemovedEntityTx } from '../../../entity/tx/handlers/cross-j/book-removal-ack';
 
-import type { SwapOfferEvent } from '../../../entity/tx/handlers/account/index';
 
 import { handleDisputeFinalize, handleDisputeStart, handlePrepareDispute } from '../../../entity/tx/handlers/dispute/index';
 
-import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
-
-import { handleJRebroadcast } from '../../../entity/tx/handlers/j-batch/j-rebroadcast';
-
-import { handleSetHubConfigEntityTx, handleSetRebalancePolicyEntityTx } from '../../../entity/tx/handlers/account/lifecycle/admin';
-
-import { buildSettlementHankoDraft, processCommittedSettlementTransitionFollowup } from '../../../entity/tx/handlers/payments/settle';
-
-import { applyJEvent } from '../../../entity/tx/j-events';
-
-import { applyJEventRange, buildJEventRangeData } from '../../helpers/j-history';
 
 
-import { queueCrossJurisdictionSalvageFromFinalizedArguments } from '../../../entity/tx/j-events-htlc';
-
-import {
-  canonicalDisputeFinalizationEvidenceHash,
-  canonicalJurisdictionEventsHash,
-  getJEventJurisdictionRef,
-} from '../../../jurisdiction/machine/event-observation';
 
 
-import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 
-import { buildLocalJPrefixAttestation } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 
-import { createEmptyBatch, encodeJBatch } from '../../../jurisdiction/machine/batch';
 
-import {
-  getCertifiedBoardNodeStore,
-  resolveCertifiedRegisteredBoardHash,
-  resolveObserverCertifiedBoardRecord,
-} from '../../../jurisdiction/machine/board-registry';
+
+
+
+
+
+
 
 import {
   applyCommand,
   createBook,
   getBookOrder,
-  getSwapLotScale,
-  ORDERBOOK_PRICE_SCALE,
   SWAP_LOT_SCALE,
   type OrderbookExtState,
 } from '../../../books/swap';
 
-import {
-  createEmptyEnv,
-  processRuntime,
-  registerEntityRuntimeHint,
-  sendEntityInput,
-  validateRuntimeInputAdmission,
-} from '../../../runtime';
+import { createEmptyEnv } from '../../../runtime';
 
-import { createJReplica } from '../../../scenarios/harness/boot';
 
-import { applyMergedEntityInputs, RuntimeEntityInputApplyError } from '../../../runtime/mempool/entity-inputs';
 
-import { MalformedEntityFrameInputError } from '../../../entity/tx/processing/invariant-errors';
 
-import { submitRuntimeJOutbox } from '../../../runtime/j-submit/j-submit';
 
-import { registerStructuredLogSink } from '../../../support/logger';
 
-import { buildJSubmitAttemptId, registerPendingCommittedJOutbox } from '../../../runtime/j-submit/j-submit-state';
 
-import { buffersEqual, safeStringify } from '../../../protocol/serialization';
 
-import type { ProofBodyStruct } from '../../../protocol/dispute/proof-body';
 
-import { hydrateAccountDocFromStorage, projectAccountDoc } from '../../../node/storage/read/projections';
 
-import { validateStorageAccountDocValue } from '../../../node/storage/schema/authoritative-schema';
 
-import { decodeValidatedBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 
 import { createDefaultDelta } from '../../../account/state/delta';
 
 
-import {
-  buildAccountProofBody,
-  createDisputeProofHashWithNonce,
-  hashProofBodyStruct,
-} from '../../../protocol/dispute/proof-builder';
+import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
 
-import { encodeSignedHanko } from '../../../hanko/codec';
 
 import { resolveHankoBoardDelays } from '../../../hanko/claims';
 
-import { signEntityHashes, verifyHankoForHash } from '../../../hanko/signing';
 
 
-import { handleMeshBootstrapLoopError } from '../../../node/orchestrator/mesh/mesh-bootstrap-fail-fast';
 
-import { fitCrossAmountsToOrderbook } from '../../../node/orchestrator/mm-node';
-import {
-  clearReplayOutputSignerHints,
-  installReplayOutputSignerHints,
-  resolveEntityProposerId,
-} from '../../../runtime/delivery/entity-output-signer';
 
-import { QUOTE_EXPIRY_MS } from '../../../types/finance/rebalance';
 
-import type { AccountFrame, AccountInput, AccountReplica, AccountState, AccountTx } from '../../../types/account';
-import type { ConsensusConfig, EntityInput, EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
-import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';
-import type { JInput } from '../../../jurisdiction/machine/input';
-import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import type { DisputeFinalizationEvidence, JurisdictionEvent } from '../../../types/jurisdiction-events';
+import type { AccountReplica, AccountTx } from '../../../types/account';
+import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { EntityTx } from '../../../types/entity-tx';
 
-import { installCanonicalRegisteredBoardAuthority } from '../../helpers/registration-evidence';
 
-import { ethers } from 'ethers';
 import {
   isProposedAccountFrame,
 } from '../../../account/consensus/result';
