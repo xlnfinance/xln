@@ -9,7 +9,7 @@ export type MppJsonValue =
   | MppJsonValue[]
   | { [key: string]: MppJsonValue };
 
-export type MppJsonRecord = { [key: string]: MppJsonValue };
+type MppJsonRecord = { [key: string]: MppJsonValue };
 
 export type MppChallenge = {
   id: string;

@@ -26,14 +26,7 @@ export async function getXLN(): Promise<XLNModule> {
 		const runtimeUrl = new URL(`/runtime.js?v=${tag}`, window.location.origin).href;
 		const loaded: unknown = await import(/* @vite-ignore */ runtimeUrl);
 		if (!isXLNModuleLoaded(loaded)) {
-			throw new Error('RUNTIME_API_MISMATCH: runtime.js is missing required bootstrap exports');
-		}
-		const runtimeMeta = loaded as XLNModule & { RUNTIME_SCHEMA_VERSION?: number };
-		const loadedSchema = Number(runtimeMeta.RUNTIME_SCHEMA_VERSION ?? NaN);
-		if (!Number.isFinite(loadedSchema) || loadedSchema < 1) {
-			throw new Error(
-				`RUNTIME_VERSION_MISMATCH: invalid runtime schema=${String(runtimeMeta.RUNTIME_SCHEMA_VERSION ?? 'undefined')}`,
-			);
+			throw new Error('RUNTIME_API_MISMATCH: runtime.js is missing required bootstrap exports or valid RUNTIME_SCHEMA_VERSION');
 		}
 		XLN = loaded;
 		xlnInstance.set(XLN);

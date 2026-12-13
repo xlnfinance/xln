@@ -34,14 +34,3 @@ export const buildJAdapterConfigFromJurisdiction = (jurisdiction: JurisdictionCo
 
 export const connectJurisdictionAdapter = async (jurisdiction: JurisdictionConfig): Promise<JAdapter> =>
   createJAdapter(buildJAdapterConfigFromJurisdiction(jurisdiction));
-
-export const connectJurisdictionContracts = async (jurisdiction: JurisdictionConfig) => {
-  const jadapter = await connectJurisdictionAdapter(jurisdiction);
-  return {
-    jadapter,
-    provider: jadapter.provider,
-    signer: jadapter.signer,
-    entityRegistry: jadapter.entityRegistry,
-    depository: jadapter.depository,
-  };
-};

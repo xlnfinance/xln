@@ -68,7 +68,7 @@ const normalizeSigner = (signer: RuntimeRecoverySignerV1): RuntimeRecoverySigner
   ...(signer.jurisdiction ? { jurisdiction: String(signer.jurisdiction).trim() } : {}),
 });
 
-export const computeRuntimeRecoveryCheckpointHash = (checkpoint: Record<string, unknown>): string =>
+const computeRuntimeRecoveryCheckpointHash = (checkpoint: Record<string, unknown>): string =>
   keccakTextHash(serializeTaggedJson(checkpoint));
 
 export const computeRuntimeRecoveryBundleHash = (bundle: RuntimeRecoveryBundleV1): string =>

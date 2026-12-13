@@ -8,10 +8,18 @@ describe('browser runtime API boundary', () => {
     expect(isXLNModuleLoaded(runtime)).toBe(true);
   });
 
-  test('rejects a runtime module with a missing bootstrap function', () => {
+  test('rejects a runtime module with a missing bootstrap function or invalid schema version', () => {
     expect(isXLNModuleLoaded({
       ...runtime,
       enqueueRuntimeInput: undefined,
+    })).toBe(false);
+    expect(isXLNModuleLoaded({
+      ...runtime,
+      RUNTIME_SCHEMA_VERSION: 0,
+    })).toBe(false);
+    expect(isXLNModuleLoaded({
+      ...runtime,
+      RUNTIME_SCHEMA_VERSION: '1',
     })).toBe(false);
   });
 

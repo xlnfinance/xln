@@ -74,18 +74,6 @@ export type { AccountLendingBalanceSource } from '../runtime-adapter/read/lendin
 export { getBestBid, getBestAsk, getBookSideLevels } from '../../../books/swap';
 export { isTronChainId } from '../../../jurisdiction/adapter/chain-ids';
 export {
-  buildMppChallengeHeader,
-  buildMppCredentialHeader,
-  buildMppReceiptHeader,
-  canonicalizeMppJson,
-  computeMppChallengeId,
-  decodeMppJson,
-  encodeMppJson,
-  parseMppChallengeHeader,
-  parseMppCredentialHeader,
-  parseMppReceiptHeader,
-} from '../../../protocol/payments/mpp';
-export {
   deriveCanonicalCrossJurisdictionBookOwnerForLegs,
   deriveCanonicalCrossJurisdictionMarketForLegs,
 } from '../../../extensions/cross-j/market';

@@ -19,11 +19,8 @@ export type {
   AccountFundingPlanInput,
 } from '../../../account/capacity-plan';
 export {
-  assertCrossJurisdictionSwapTargetReady,
-  buildDeterministicSwapOfferId,
   planSwapCommand,
 } from '../../../runtime/swap-cmd/swap-command-plan';
-export { assertCrossJurisdictionSwapTargetReadyInEnv } from '../../../runtime/swap-cmd/swap-target-readiness';
 export type {
   CrossJurisdictionSwapCommandPlan,
   SameJurisdictionSwapCommandPlan,
@@ -32,7 +29,7 @@ export type {
   SwapCommandPreparedOrder,
 } from '../../../runtime/swap-cmd/swap-command-plan';
 export { enqueueRuntimeInput } from '../../../runtime/mempool/input-queue';
-export { resolveRuntimeAdapterRead, EmbeddedRuntimeAdapter, RemoteRuntimeAdapter } from '../runtime-adapter';
+export { EmbeddedRuntimeAdapter, RemoteRuntimeAdapter } from '../runtime-adapter';
 export { readRuntimeFrameReceipts } from '../runtime-adapter/frame-receipts';
 export { findPaymentRoutes } from '../runtime-adapter/read/payment-routes';
 export type {
@@ -56,11 +53,7 @@ export {
   registerSignerKey,
   prewarmNumericSigners,
   clearSignerKeys,
-  signAccountFrame,
-  verifyAccountSignature,
-  getSignerPublicKey,
 } from '../../../account/crypto.js';
-export { canonicalJurisdictionEventsHash } from '../../../jurisdiction/machine/event-observation';
 export type {
   EncryptedRuntimeRecoveryBundleV1,
   RuntimeRecording,
@@ -77,12 +70,8 @@ export type {
 } from '../../storage/recovery/bundle/types';
 export {
   buildRuntimeRecoveryBundle,
-  buildRuntimeRecoveryCheckpointBundle,
-  computeRuntimeRecoveryBundleHash,
-  computeRuntimeRecoveryCheckpointHash,
   validateRuntimeRecoveryBundle,
 } from '../../storage/recovery/bundle';
-export { decodeTowerProofBody } from '../../storage/recovery/tower-proof-body';
 export { encodeTowerCounterDisputeRemedy } from '../../watchtower/action';
 // Restoring a lost device from a watchtower, and appointing one to answer a
 // dispute, are wallet-independent. Both wallets consume them from here.
@@ -101,10 +90,9 @@ export type {
   LastResortEntityContext,
   LastResortTowerAppointmentUpload,
 } from '../../watchtower/last-resort-appointment';
-export { buildRuntimeRecording, validateRuntimeRecording } from '../../storage/recovery/bundle/recording';
+export { buildRuntimeRecording } from '../../storage/recovery/bundle/recording';
 export {
   buildTowerAppointmentOwnerMessage,
-  computeWatchtowerCounterDisputeAuthorizationHash,
   decryptRuntimeRecoveryBundle,
   decryptTowerPayloadWithWatchSeed,
   deriveRuntimeRecoveryActionLookupKey,
@@ -113,29 +101,6 @@ export {
   encryptRuntimeRecoveryBundle,
 } from '../../storage/recovery/bundle/crypto';
 export { buildSingleSignerHanko } from '../../../hanko/batch';
-export { buildCrossJurisdictionPullReveal, getCrossJurisdictionPrivateSeed } from '../../../extensions/cross-j/index';
-export { buildDisputeArgumentsForCurrentState } from '../../../entity/dispute-arguments';
-export { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
-export {
-  buildMppChallengeHeader,
-  buildMppCredentialHeader,
-  buildMppReceiptHeader,
-  canonicalizeMppJson,
-  computeMppChallengeId,
-  decodeMppJson,
-  encodeMppJson,
-  parseMppChallengeHeader,
-  parseMppCredentialHeader,
-  parseMppReceiptHeader,
-} from '../../../protocol/payments/mpp';
-export type {
-  MppChallenge,
-  MppChallengeBindingInput,
-  MppCredential,
-  MppJsonRecord,
-  MppJsonValue,
-  MppReceipt,
-} from '../../../protocol/payments/mpp';
 export { createJAdapter } from '../../../jurisdiction/adapter';
 export { replaceJurisdictionRpc } from '../../../runtime/recovery/j-rpc-replace';
 export type { JAdapter, JAdapterConfig, JAdapterMode, JEvent } from '../../../jurisdiction/adapter';
@@ -155,4 +120,3 @@ export type {
   DebtEnforcementProjectionRuntimeInputParams,
   DebtEnforcementRuntimeInputParams,
 } from '../../../runtime/j-submit/api';
-export { compareEntityIds, isLeftEntity, createProviderScopedEntityId } from '../../../entity/id';

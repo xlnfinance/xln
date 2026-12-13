@@ -21,7 +21,6 @@ import {
   defaultAccountDisputeConfigForRoleEvidence,
   type AccountRoleEvidence,
 } from '../../account/config/dispute-config';
-export { buildDeterministicSwapOfferId } from '../../account/swap/swap-command-route';
 
 type SwapCommandParty = Readonly<{
   entityId: string;

@@ -56,11 +56,7 @@ export async function getXLN(): Promise<XLNModule> {
 		// (worker pool); an inline-only shim here produced bilateral prev-hash mismatches against the hub.
 		const module: unknown = await import(/* @vite-ignore */ resolveRuntimeUrl());
 		if (!isXLNModuleLoaded(module)) {
-			throw new Error('RUNTIME_API_MISMATCH: runtime.js is missing required bootstrap exports');
-		}
-		const schema = Number((module as { RUNTIME_SCHEMA_VERSION?: unknown }).RUNTIME_SCHEMA_VERSION ?? NaN);
-		if (!Number.isFinite(schema) || schema < 1) {
-			throw new Error(`RUNTIME_VERSION_MISMATCH: invalid runtime schema=${String(schema)}`);
+			throw new Error('RUNTIME_API_MISMATCH: runtime.js is missing required bootstrap exports or valid RUNTIME_SCHEMA_VERSION');
 		}
 		loaded = module;
 		return module;
