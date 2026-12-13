@@ -3,6 +3,8 @@ import { toEntityId, type EntityId } from '../../protocol/identity';
 import { toRuntimeHeight, type RuntimeHeight } from '../../protocol/units';
 import { INTEGRITY_DIGEST_ALGORITHM_ID } from '../../support/bytes/integrity-checksum';
 
+const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+
 /**
  * xln testnet has one canonical storage format. We deliberately do not carry
  * migration readers: an incompatible database is rejected and the operator
@@ -165,9 +167,25 @@ export const textBytes = (value: string): Buffer => {
 };
 
 const readText = (buffer: Buffer, offset: number): { value: string; nextOffset: number } => {
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset + 2 > buffer.length) {
+    throw new Error(`STORAGE_TEXT_KEY_TRUNCATED:offset=${offset}:length=${buffer.length}`);
+  }
   const len = buffer.readUInt16BE(offset);
+  if (len === 0) {
+    throw new Error(`STORAGE_TEXT_KEY_EMPTY:offset=${offset}`);
+  }
   const start = offset + 2;
-  return { value: buffer.subarray(start, start + len).toString('utf8'), nextOffset: start + len };
+  if (start + len > buffer.length) {
+    throw new Error(`STORAGE_TEXT_KEY_TRUNCATED:offset=${offset}:len=${len}:length=${buffer.length}`);
+  }
+  try {
+    return {
+      value: strictUtf8Decoder.decode(buffer.subarray(start, start + len)),
+      nextOffset: start + len,
+    };
+  } catch {
+    throw new Error(`STORAGE_TEXT_KEY_INVALID_UTF8:offset=${offset}:len=${len}`);
+  }
 };
 
 export const keyFrame = (height: number): Buffer => Buffer.concat([Buffer.from([KEY_FRAME]), encodeHeight(height)]);
@@ -974,6 +992,9 @@ export const parseLiveBookKey = (key: Buffer, offset = 1): { entityId: string; p
   }
   if (offset === 9 && key[0] !== KEY_SNAPSHOT_BOOK) {
     throw new Error(`STORAGE_SNAPSHOT_BOOK_KEY_INVALID:${key.toString('hex')}`);
+  }
+  if (key.length < offset + 34) {
+    throw new Error(`STORAGE_TEXT_KEY_TRUNCATED:offset=${offset}:length=${key.length}`);
   }
   const entityId = decodeEntityId(key.subarray(offset, offset + 32));
   const { value, nextOffset } = readText(key, offset + 32);

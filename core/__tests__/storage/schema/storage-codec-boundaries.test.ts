@@ -96,6 +96,15 @@ describe('canonical binary codec', () => {
     expect(parseLiveBookKey(bookKey).pairId).toBe('ethereum:2/tron:1');
     expect(() => parseLiveBookKey(bookKey.subarray(0, bookKey.length - 1))).toThrow();
     expect(() => parseLiveBookKey(Buffer.concat([bookKey, Buffer.from([0])]))).toThrow();
+    const bookPrefix = bookKey.subarray(0, 33);
+    expect(() => parseLiveBookKey(Buffer.concat([bookPrefix, Buffer.from('0000', 'hex')])))
+      .toThrow('STORAGE_TEXT_KEY_EMPTY');
+    expect(() => parseLiveBookKey(Buffer.concat([bookPrefix, Buffer.from('0001ff', 'hex')])))
+      .toThrow('STORAGE_TEXT_KEY_INVALID_UTF8');
+    expect(() => parseLiveBookKey(Buffer.concat([bookPrefix, Buffer.from('0001fe', 'hex')])))
+      .toThrow('STORAGE_TEXT_KEY_INVALID_UTF8');
+    expect(() => parseLiveBookKey(Buffer.concat([bookPrefix, Buffer.from('00056162', 'hex')])))
+      .toThrow('STORAGE_TEXT_KEY_TRUNCATED');
   });
 
   test('explicit rebuildable-cache writes do not request an fsync', async () => {

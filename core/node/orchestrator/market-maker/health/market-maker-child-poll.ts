@@ -1,12 +1,9 @@
 import type { ChildProcess } from 'node:child_process';
 import type { MarketMakerChild, MarketMakerHealthPayload, MarketMakerInfoPayload } from '../../orchestrator-types';
-import {
-  normalizeMarketMakerHealthPayload,
-  type RawMarketMakerHealthPayload,
-} from './market-maker-health-payload';
+import { normalizeMarketMakerHealthPayload } from './market-maker-health-payload';
 import { parseRuntimeSecurityIncidentTelemetry } from '../../health/runtime-security-telemetry';
 
-type FetchJson = <T>(url: string, timeoutMs?: number) => Promise<T | null>;
+type FetchJson = (url: string, timeoutMs?: number) => Promise<Record<string, unknown> | null>;
 
 type MarketMakerChildPollerOptions = {
   child: MarketMakerChild;
@@ -85,7 +82,8 @@ export const createMarketMakerChildPoller = ({
     if (!isCurrentProc(proc)) return;
     let health: MarketMakerHealthPayload | null = null;
     try {
-      health = await fetchJson<MarketMakerHealthPayload>(`${apiBase()}/api/health`, healthTimeoutMs);
+      const rawHealth = await fetchJson(`${apiBase()}/api/health`, healthTimeoutMs);
+      health = normalizeMarketMakerHealthPayload(rawHealth);
       if (health) applyHealth(health, proc);
     } finally {
       if (!health && isCurrentProc(proc)) child.lastHealth = null;
@@ -103,7 +101,7 @@ export const createMarketMakerChildPoller = ({
   const fetchFullHealthForResponse = async (): Promise<MarketMakerHealthPayload | null> => {
     const proc = child.proc;
     if (!isCurrentProc(proc)) return null;
-    const health = await fetchJson<MarketMakerHealthPayload | RawMarketMakerHealthPayload>(
+    const health = await fetchJson(
       `${apiBase()}/api/health/full`,
       fullHealthTimeoutMs,
     );

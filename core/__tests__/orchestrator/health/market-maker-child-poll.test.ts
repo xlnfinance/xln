@@ -48,10 +48,10 @@ describe('market maker child poller', () => {
       host: '127.0.0.1',
       healthTimeoutMs: 30_000,
       fullHealthTimeoutMs: 50,
-      fetchJson: async <T>(url: string): Promise<T | null> => {
+      fetchJson: async (url: string): Promise<Record<string, unknown> | null> => {
         calls.push(url);
         if (url.endsWith('/api/health')) {
-          return await health.promise as T | null;
+          return await health.promise as Record<string, unknown> | null;
         }
         throw new Error(`Unexpected URL: ${url}`);
       },

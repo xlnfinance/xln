@@ -87,6 +87,14 @@ const inspectSource = (file: string, text: string): string[] => {
     return Boolean((name && RAW_DECODER.test(name)) || isJsonParseCall(call) || isResponseJsonCall(call));
   };
   const visit = (node: ts.Node): void => {
+    if (
+      ts.isBinaryExpression(node)
+      && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      && ts.isIdentifier(node.left)
+    ) {
+      const call = unwrapCall(node.right);
+      if (call && isUntrustedCall(call)) untrustedBindings.add(node.left.text);
+    }
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       const call = unwrapCall(node.initializer);
       if (call && isUntrustedCall(call)) untrustedBindings.add(node.name.text);

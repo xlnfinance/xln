@@ -17,3 +17,24 @@ test('typed arrays round trip; unknown and inherited constructor names reject', 
       .toThrow('SERIALIZATION_TYPED_ARRAY_KIND_INVALID');
   }
 });
+
+test('strict tagged JSON rejects ambiguous, duplicate, or out-of-range containers', () => {
+  expect(() => deserializeTaggedJson('{"__xlnType":"Map","value":[["a",1],["a",2]]}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:Map.duplicate');
+  expect(() => deserializeTaggedJson('{"__xlnType":"Map","value":[[{"k":1},1],[{"k":1},2]]}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:Map.duplicate');
+  expect(() => deserializeTaggedJson('{"__xlnType":"Set","value":[1,1]}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:Set.duplicate');
+  expect(() => deserializeTaggedJson('{"__xlnType":"Buffer","value":[256,-1]}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:Buffer.byte');
+  expect(() => deserializeTaggedJson('{"__xlnType":"BigInt","value":"001"}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:BigInt');
+  expect(() => deserializeTaggedJson('{"__xlnType":"BigInt","value":"-0"}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:BigInt');
+  expect(() => deserializeTaggedJson('{"__xlnType":"Date","value":"not-a-date"}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:Date.value');
+  expect(() => deserializeTaggedJson('{"__xlnType":"BigInt","value":"1","extra":true}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:BigInt');
+  expect(() => deserializeTaggedJson('{"__xlnType":"UnknownTag","value":"1"}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:unknown:UnknownTag');
+});

@@ -41,7 +41,7 @@ type NativeH1BootstrapDeps = Readonly<{
   nativeH1MeshPairs: Map<string, NativeH1MeshPair>;
   setNativeH1ReserveTargets(targets: readonly NativeH1ReserveTarget[]): void;
   pollHubHealth(child: HubChild): Promise<void>;
-  fetchJson<T>(url: string, timeoutMs?: number): Promise<T | null>;
+  fetchJson(url: string, timeoutMs?: number): Promise<Record<string, unknown> | null>;
   getMarketMakerIdentities(): ManagedPeerIdentity[];
   resolveLocalMarketMakerRpcUrl(rpcUrl: string): string;
 }>;
@@ -58,7 +58,7 @@ const publishNativeHubProfile = async (deps: NativeH1BootstrapDeps, child: HubCh
   if (!/^0x[0-9a-f]{64}$/.test(entityId)) {
     throw new Error(`RUST_HUB_PROFILE_ENTITY_ID_MISSING:${child.name}`);
   }
-  const payload = await fetchJson<Record<string, unknown>>(
+  const payload = await fetchJson(
     `http://${args.host}:${String(child.apiPort)}/api/gossip/profile?entityId=${encodeURIComponent(entityId)}`,
     CHILD_HEALTH_TIMEOUT_MS,
   );
@@ -110,7 +110,7 @@ const readNativeAccountStatus = async (
   url.searchParams.set('hubEntityId', hubEntityId);
   url.searchParams.set('counterpartyEntityId', counterpartyEntityId);
   url.searchParams.set('tokenIds', tokenIds.join(','));
-  const payload = await fetchJson<Record<string, unknown>>(url.toString(), CHILD_HEALTH_TIMEOUT_MS);
+  const payload = await fetchJson(url.toString(), CHILD_HEALTH_TIMEOUT_MS);
   if (!payload) return null;
   if (payload['success'] !== true || !Array.isArray(payload['tokens'])) {
     throw new Error(`RUST_HUB_ACCOUNT_STATUS_INVALID:${counterpartyEntityId}`);

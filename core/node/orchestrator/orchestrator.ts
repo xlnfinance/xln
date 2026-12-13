@@ -516,11 +516,11 @@ const recordFetchFailure = (
   }
 };
 
-const fetchJson = async <T>(
+const fetchJson = async (
   url: string,
   timeoutMs = 2_000,
   expectedPending = false,
-): Promise<T | null> => {
+): Promise<Record<string, unknown> | null> => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -536,7 +536,7 @@ const fetchJson = async <T>(
       recordFetchFailure(url, 'decode', errorMessage(error), expectedPending);
       return null;
     }
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    if (!isRecord(payload)) {
       recordFetchFailure(
         url,
         'payload',
@@ -546,7 +546,7 @@ const fetchJson = async <T>(
       return null;
     }
     fetchFailureLog.delete(url);
-    return payload as T;
+    return payload;
   } catch (error) {
     recordFetchFailure(url, 'transport', errorMessage(error), expectedPending);
     return null;
@@ -651,8 +651,8 @@ const pollHubHealth = async (child: HubChild): Promise<void> => {
   const healthUrl = `${apiBase}/api/health`;
   const awaitingFirstHealth = child.lastInfo === null && child.lastHealth === null;
   const [rawInfo, rawHealth] = await Promise.all([
-    fetchJson<unknown>(infoUrl, CHILD_HEALTH_TIMEOUT_MS, awaitingFirstHealth),
-    fetchJson<unknown>(healthUrl, CHILD_HEALTH_TIMEOUT_MS, awaitingFirstHealth),
+    fetchJson(infoUrl, CHILD_HEALTH_TIMEOUT_MS, awaitingFirstHealth),
+    fetchJson(healthUrl, CHILD_HEALTH_TIMEOUT_MS, awaitingFirstHealth),
   ]);
   if (
     child.proc !== proc ||
@@ -712,8 +712,8 @@ const marketMakerPoller = createMarketMakerChildPoller({
   host: args.host,
   healthTimeoutMs: CHILD_HEALTH_TIMEOUT_MS,
   fullHealthTimeoutMs: MARKET_MAKER_FULL_HEALTH_TIMEOUT_MS,
-  fetchJson: <T>(url: string, timeoutMs?: number) =>
-    fetchJson<T>(url, timeoutMs, marketMakerChild.lastHealth === null),
+  fetchJson: (url: string, timeoutMs?: number) =>
+    fetchJson(url, timeoutMs, marketMakerChild.lastHealth === null),
 });
 
 const pollMarketMakerHealth = async (): Promise<void> => {
@@ -1368,12 +1368,6 @@ const enrichMarketMakerFromHubSnapshots = async (health: AggregatedHealth): Prom
   return recomputeHealthWithMarketMaker({ ...health, marketMaker }, marketMaker);
 };
 
-type CustodyMePayload = {
-  custody?: {
-    entityId?: string | null;
-  };
-};
-
 const buildAggregatedHealthResponse = async (
   options: {
     includeMarketSnapshots?: boolean;
@@ -1392,17 +1386,19 @@ const buildAggregatedHealthResponse = async (
 
   const custodyBootstrapPending = custodySupport === null;
   const liveCustody =
-    await fetchJson<CustodyMePayload>(
+    await fetchJson(
       `https://127.0.0.1:${health.custody.servicePort}/api/health`,
       1_500,
       custodyBootstrapPending,
     )
-    ?? await fetchJson<CustodyMePayload>(
+    ?? await fetchJson(
       `http://127.0.0.1:${health.custody.servicePort}/api/health`,
       1_500,
       custodyBootstrapPending,
     );
-  const liveEntityId = String(liveCustody?.custody?.entityId || '').trim();
+  const custodyRecord = liveCustody && isRecord(liveCustody['custody']) ? liveCustody['custody'] : null;
+  const rawEntityId = custodyRecord?.['entityId'];
+  const liveEntityId = typeof rawEntityId === 'string' ? rawEntityId.trim() : '';
   if (!liveEntityId) {
     return health;
   }

@@ -31,8 +31,6 @@ type TaggedJsonValue =
   | TaggedJsonValue[]
   | TaggedJsonRecord;
 
-type TaggedEnvelope = TaggedBigInt | TaggedMap | TaggedSet | TaggedTypedArray | TaggedBuffer | TaggedDate;
-
 type SerializeOptions = {
   excludeKeys?: ReadonlySet<string>;
   space?: number;
@@ -75,25 +73,17 @@ const TYPED_ARRAY_CTORS: Record<TypedArrayKind, TypedArrayCtor> = {
   BigUint64Array,
 };
 
-const isTaggedEnvelope = (value: unknown): value is TaggedEnvelope => {
-  if (!isRecord(value) || typeof value['__xlnType'] !== 'string') return false;
-  switch (value['__xlnType']) {
-    case 'BigInt':
-      return typeof value['value'] === 'string';
-    case 'Map':
-      return Array.isArray(value['value']);
-    case 'Set':
-      return Array.isArray(value['value']);
-    case 'TypedArray':
-      return typeof value['kind'] === 'string' && typeof value['value'] === 'string';
-    case 'Buffer':
-      return Array.isArray(value['value']);
-    case 'Date':
-      return typeof value['value'] === 'string';
-    default:
-      return false;
-  }
+const TAGGED_ENVELOPE_KEYS_DEFAULT = ['__xlnType', 'value'] as const;
+const TAGGED_ENVELOPE_KEYS_TYPED_ARRAY = ['__xlnType', 'kind', 'value'] as const;
+const CANONICAL_TAGGED_BIGINT = /^(?:0|-?[1-9][0-9]*)$/;
+
+const hasExactKeys = (record: Record<string, unknown>, allowed: readonly string[]): boolean => {
+  const keys = Object.keys(record);
+  return keys.length === allowed.length && allowed.every(key => Object.hasOwn(record, key));
 };
+
+const taggedJsonError = (detail: string): FailureDispositionError =>
+  rejectFailure('SERIALIZATION_TAGGED_JSON_INVALID', `SERIALIZATION_TAGGED_JSON_INVALID:${detail}`);
 
 const isBufferValue = (value: unknown): value is Buffer =>
   typeof Buffer !== 'undefined' && Buffer.isBuffer(value);
@@ -218,32 +208,104 @@ const stringifyCanonical = (input: unknown, options: SerializeOptions = {}): str
 };
 
 const decodeTaggedJson = (value: unknown): unknown => {
-  if (!isTaggedEnvelope(value)) {
+  if (!isRecord(value) || !Object.hasOwn(value, '__xlnType')) {
     return value;
   }
 
-  switch (value.__xlnType) {
-    case 'BigInt':
-      return BigInt(value.value);
-    case 'Map':
-      return new Map(value.value);
-    case 'Set':
-      return new Set(value.value);
-    case 'TypedArray': {
-      if (!Object.hasOwn(TYPED_ARRAY_CTORS, value.kind)) {
-        throw rejectFailure('SERIALIZATION_TYPED_ARRAY_KIND_INVALID', `SERIALIZATION_TYPED_ARRAY_KIND_INVALID:${value.kind}`);
+  const tag = value['__xlnType'];
+  if (typeof tag !== 'string') throw taggedJsonError('tag');
+
+  switch (tag) {
+    case 'BigInt': {
+      const raw = value['value'];
+      if (!hasExactKeys(value, TAGGED_ENVELOPE_KEYS_DEFAULT) || typeof raw !== 'string' || !CANONICAL_TAGGED_BIGINT.test(raw)) {
+        throw taggedJsonError('BigInt');
       }
-      const ctor = TYPED_ARRAY_CTORS[value.kind];
-      return new ctor(cloneArrayBuffer(decodeBase64Bytes(value.value)));
+      return BigInt(raw);
     }
-    case 'Buffer':
+    case 'Map': {
+      const raw = value['value'];
+      if (!hasExactKeys(value, TAGGED_ENVELOPE_KEYS_DEFAULT) || !Array.isArray(raw)) {
+        throw taggedJsonError('Map');
+      }
+      const map = new Map<unknown, unknown>();
+      const seenObjectKeys = new Set<string>();
+      for (const entry of raw) {
+        if (!Array.isArray(entry) || entry.length !== 2) throw taggedJsonError('Map.entry');
+        const [entryKey, entryValue] = entry as [unknown, unknown];
+        if (map.has(entryKey)) throw taggedJsonError('Map.duplicate');
+        if (typeof entryKey === 'object' && entryKey !== null) {
+          const encodedKey = stringifyCanonical(entryKey);
+          if (seenObjectKeys.has(encodedKey)) throw taggedJsonError('Map.duplicate');
+          seenObjectKeys.add(encodedKey);
+        }
+        map.set(entryKey, entryValue);
+      }
+      return map;
+    }
+    case 'Set': {
+      const raw = value['value'];
+      if (!hasExactKeys(value, TAGGED_ENVELOPE_KEYS_DEFAULT) || !Array.isArray(raw)) {
+        throw taggedJsonError('Set');
+      }
+      const set = new Set<unknown>();
+      const seenObjectItems = new Set<string>();
+      for (const item of raw) {
+        if (set.has(item)) throw taggedJsonError('Set.duplicate');
+        if (typeof item === 'object' && item !== null) {
+          const encodedItem = stringifyCanonical(item);
+          if (seenObjectItems.has(encodedItem)) throw taggedJsonError('Set.duplicate');
+          seenObjectItems.add(encodedItem);
+        }
+        set.add(item);
+      }
+      return set;
+    }
+    case 'TypedArray': {
+      if (
+        !hasExactKeys(value, TAGGED_ENVELOPE_KEYS_TYPED_ARRAY) ||
+        typeof value['kind'] !== 'string' ||
+        typeof value['value'] !== 'string'
+      ) {
+        throw taggedJsonError('TypedArray');
+      }
+      const kind = value['kind'];
+      const encoded = value['value'];
+      if (!Object.hasOwn(TYPED_ARRAY_CTORS, kind)) {
+        throw rejectFailure('SERIALIZATION_TYPED_ARRAY_KIND_INVALID', `SERIALIZATION_TYPED_ARRAY_KIND_INVALID:${kind}`);
+      }
+      const ctor = TYPED_ARRAY_CTORS[kind as TypedArrayKind];
+      const bytes = decodeBase64Bytes(encoded, 'SERIALIZATION_TAGGED_JSON_INVALID');
+      if (bytes.byteLength % ctor.BYTES_PER_ELEMENT !== 0) {
+        throw taggedJsonError('TypedArray.alignment');
+      }
+      return new ctor(cloneArrayBuffer(bytes));
+    }
+    case 'Buffer': {
+      const raw = value['value'];
+      if (!hasExactKeys(value, TAGGED_ENVELOPE_KEYS_DEFAULT) || !Array.isArray(raw)) {
+        throw taggedJsonError('Buffer');
+      }
+      for (const byte of raw) {
+        if (typeof byte !== 'number' || !Number.isSafeInteger(byte) || byte < 0 || byte > 255) {
+          throw taggedJsonError('Buffer.byte');
+        }
+      }
       return typeof Buffer !== 'undefined'
-        ? Buffer.from(value.value)
-        : Uint8Array.from(value.value);
-    case 'Date':
-      return new Date(value.value);
+        ? Buffer.from(raw as number[])
+        : Uint8Array.from(raw as number[]);
+    }
+    case 'Date': {
+      const raw = value['value'];
+      if (!hasExactKeys(value, TAGGED_ENVELOPE_KEYS_DEFAULT) || typeof raw !== 'string') {
+        throw taggedJsonError('Date');
+      }
+      const parsed = new Date(raw);
+      if (!Number.isFinite(parsed.getTime())) throw taggedJsonError('Date.value');
+      return parsed;
+    }
     default:
-      return value;
+      throw taggedJsonError(`unknown:${tag}`);
   }
 };
 

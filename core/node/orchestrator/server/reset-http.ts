@@ -1,4 +1,5 @@
 import { safeStringify } from '../../../protocol/serialization';
+import { isRecord } from '../../../support/boundary-guards';
 import {
   assertOrchestratorResetAllowed,
   ORCHESTRATOR_RESET_CONFIRMATION,
@@ -35,10 +36,16 @@ const readResetBody = async (request: Request): Promise<OrchestratorResetBody | 
   } catch {
     throw new OrchestratorResetRejectedError('RESET_BODY_INVALID', 400);
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+  if (!isRecord(parsed)) {
     throw new OrchestratorResetRejectedError('RESET_BODY_INVALID', 400);
   }
-  return parsed as OrchestratorResetBody;
+  return {
+    ...(Object.hasOwn(parsed, 'confirm') ? { confirm: parsed['confirm'] } : {}),
+    ...(Object.hasOwn(parsed, 'requireMarketMaker') ? { requireMarketMaker: parsed['requireMarketMaker'] } : {}),
+    ...(Object.hasOwn(parsed, 'enableMarketMaker') ? { enableMarketMaker: parsed['enableMarketMaker'] } : {}),
+    ...(Object.hasOwn(parsed, 'requireCustody') ? { requireCustody: parsed['requireCustody'] } : {}),
+    ...(Object.hasOwn(parsed, 'enableCustody') ? { enableCustody: parsed['enableCustody'] } : {}),
+  };
 };
 
 export const handleResetHttpRequest = async (
