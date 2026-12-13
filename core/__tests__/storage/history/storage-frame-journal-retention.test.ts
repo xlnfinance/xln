@@ -39,7 +39,7 @@ import {
   verifyStorageTailIntegrity,
 } from '../../../node/storage';
 import { getPerfMs } from '../../../support/time';
-import { decodeBuffer, decodeValidatedBuffer, encodeBuffer, writeBatch } from '../../../node/storage/codec/codec';
+import { decodeBuffer, encodeBuffer, writeBatch } from '../../../node/storage/codec/codec';
 import { iterateKeys, readRawOrNull } from '../../../node/storage/database/level';
 import {
   KEY_HEAD,
@@ -51,7 +51,6 @@ import {
   keyLiveEntityField,
   keyLiveReplicaMeta,
   keySnapshotGraph,
-  keySnapshotEntity,
   keySnapshotManifest,
   keySnapshotReplicaMeta,
 } from '../../../node/storage/keys';

@@ -78,7 +78,7 @@ export const prepareJEventInput = (
   };
 };
 
-export const makeConfig = (signerId: string, jurisdiction: JurisdictionConfig): ConsensusConfig => ({
+const makeConfig = (signerId: string, jurisdiction: JurisdictionConfig): ConsensusConfig => ({
   mode: 'proposer-based',
   threshold: 1n,
   validators: [signerId],

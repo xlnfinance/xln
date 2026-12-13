@@ -5,7 +5,6 @@ import { converge, convergeWithOffline, processWithOffline } from '../../../scen
 import { deliveryDeferred } from '../../../protocol/payments/delivery-result';
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 import type { DeliverableEntityInput, RuntimeReplica } from '../../../runtime/types';
-import type { JPrefixAttestation } from '../../../types/jurisdiction-events';
 import { htlcRouteConvergenceCycleBudget } from '../../../scenarios/payments/test-economy';
 
 const entityId = `0x${'11'.repeat(32)}`;

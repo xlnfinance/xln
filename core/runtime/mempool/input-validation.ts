@@ -7,7 +7,7 @@ import type { JInput } from '../../jurisdiction/machine/input';
 import { isCheckpointBarrierRuntimeTx } from '../checkpoint/barrier';
 
 export const MAX_RUNTIME_J_INPUTS = 256;
-export const MAX_RUNTIME_J_TXS = 1_024;
+const MAX_RUNTIME_J_TXS = 1_024;
 export const MAX_RUNTIME_J_TXS_PER_JURISDICTION = 512;
 // Runtime must be able to ingest any one atomic Entity J-range. ProofBody
 // calldata enrichment can legitimately make a single EVM block several MiB;

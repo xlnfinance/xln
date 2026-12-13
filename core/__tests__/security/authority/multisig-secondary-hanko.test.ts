@@ -26,7 +26,7 @@ import { createEmptyEnv } from '../../../runtime';
 import { safeStringify } from '../../../protocol/serialization';
 import type { AccountReplica, AccountInput, AccountTx } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
-import type { EntityInput, EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
+import type { EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';

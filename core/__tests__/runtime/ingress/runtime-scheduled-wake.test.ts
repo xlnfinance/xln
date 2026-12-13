@@ -25,11 +25,7 @@ import {
   getNextScheduledWakeTimestamp,
   refreshScheduledWakeIndex,
 } from '../../../runtime/mempool/scheduled-wake';
-import {
-  MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS,
-  assertScheduledWakeMatchesState,
-  type ScheduledWakeTx,
-} from '../../../entity/scheduler/wake/scheduled-wake-validation';
+import { MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS, type ScheduledWakeTx } from '../../../entity/scheduler/wake/scheduled-wake-validation';
 import { safeStringify } from '../../../protocol/serialization';
 import { computeCanonicalEntityHash } from '../../../node/storage/canonical-hash';
 import type { EntityReplica, EntityState } from '../../../entity/types';

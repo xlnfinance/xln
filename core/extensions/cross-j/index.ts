@@ -244,17 +244,6 @@ export function getCrossJurisdictionCommittedFillAmounts(route: CrossJurisdictio
   };
 }
 
-const committedFillAmountsHaveProgress = (
-  committedFill: Pick<ReturnType<typeof getCrossJurisdictionCommittedFillAmounts>, 'fillRatio' | 'filledSourceAmount' | 'filledTargetAmount'>,
-): boolean => (
-  committedFill.fillRatio > 0 ||
-  committedFill.filledSourceAmount > 0n ||
-  committedFill.filledTargetAmount > 0n
-);
-
-export const hasCrossJurisdictionCommittedFill = (route: CrossJurisdictionSwapRoute): boolean =>
-  committedFillAmountsHaveProgress(getCrossJurisdictionCommittedFillAmounts(route));
-
 /** Terminal test for Hub-internal fill progress, shared by book owner and source Hub. */
 export const isCrossJurisdictionFillTerminal = (
   route: CrossJurisdictionSwapRoute,

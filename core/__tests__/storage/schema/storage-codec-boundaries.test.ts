@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
-import { decodeBuffer, encodeBuffer, writeBatch } from '../../../node/storage/codec/codec';
+import { decodeBuffer, writeBatch } from '../../../node/storage/codec/codec';
 import {
   decodeEntityId,
   hexBytes,

@@ -10,7 +10,7 @@ import {
 } from '../../../jurisdiction/machine/batch';
 import { LIMITS } from '../../../config/constants';
 import { buildCanonicalProofBatches } from '../../../protocol/dispute/proof-builder';
-import type { AccountReplica, AccountTx, SwapOffer } from '../../../types/account';
+import type { AccountReplica, SwapOffer } from '../../../types/account';
 const TEST_WATCH_SEED = `0x${'d1'.repeat(32)}`;
 
 function offer(offerId: string, makerIsLeft: boolean, giveTokenId: number, wantTokenId: number): SwapOffer {

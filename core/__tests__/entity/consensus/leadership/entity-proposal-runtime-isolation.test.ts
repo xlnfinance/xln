@@ -3,7 +3,6 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import {
   signAccountFrame,
 } from '../../../../account/crypto';
-import { applyEntityInput } from '../../../../entity/consensus';
 import {
   buildEntityLeaderVoteBody,
   hashEntityLeaderVoteBody,

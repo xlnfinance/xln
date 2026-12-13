@@ -2,8 +2,6 @@ import { describe, expect, test } from 'bun:test';
 
 import type { AccountReplica } from '../../../types/account';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
-import type { EntityReplica } from '../../../entity/types';
-import type { RuntimeReplica } from '../../../runtime/types';
 import { makeAccount } from '../../helpers/cross-j';
 
 const id = (suffix: string): string => `0x${suffix.padStart(64, '0')}`;

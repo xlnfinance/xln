@@ -13,7 +13,6 @@ import {
 } from '../../../node/storage/hashes';
 import { encodeBuffer } from '../../../node/storage/codec/codec';
 import { buildStorageLiveReplicaMetaCommitment } from '../../../node/storage/replica/replicas';
-import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
 import { applyCommand, createBook, replaceOrderbookPair } from '../../../books/swap';

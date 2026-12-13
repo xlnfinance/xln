@@ -22,7 +22,6 @@ import {
   makeAccount,
   makeJurisdiction,
   makeState,
-  partialBinary,
   getTestAccountForWrite,
   putTestAccountDelta,
   putTestAccountPull,

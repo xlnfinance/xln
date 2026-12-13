@@ -25,10 +25,6 @@ import { projectAccountDoc } from '../../../node/storage/read/projections';
 import type { AccountInput } from '../../../types/account';
 import type { EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
-import {
-  buildDurableRuntimeMachineSnapshot,
-  restoreDurableRuntimeSnapshot,
-} from '../../../node/storage/wal/snapshot';
 import { applyJEventRange } from '../../helpers/j-history';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import {

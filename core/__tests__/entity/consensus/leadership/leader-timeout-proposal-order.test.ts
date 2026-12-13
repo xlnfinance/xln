@@ -6,7 +6,6 @@ import { emptyEntityAccountMap } from '../../../helpers/entity-account-map';
 import { deriveSignerAddressSync, signAccountFrame } from '../../../../account/crypto';
 import { buildSignedEntityCommand } from '../../../../entity/command';
 import { signedEntityCommandTx } from '../../../../entity/command/command-codec';
-import { deliverBftOutputs } from '../../../helpers/entity-proposal-fixture';
 import { applyEntityInput, mergeEntityInputs } from '../../../../entity/consensus';
 import { hasVerifiedEntityCommitPrecertificate } from '../../../../entity/consensus/commit/precheck';
 import { prioritizeEntityConsensusInputs } from '../../../../entity/consensus/input/merge';
@@ -19,7 +18,13 @@ import {
 import { encodeBoard, hashBoard } from '../../../../entity/factory';
 import { initCrontab } from '../../../../entity/scheduler';
 import { applyRuntimeInput, createEmptyEnv, processRuntime } from '../../../../runtime';
-import type { ConsensusConfig, EntityInput, EntityLeaderTimeoutVote, EntityReplica, EntityState, EntityFrame } from '../../../../entity/types';
+import type {
+  ConsensusConfig,
+  EntityInput,
+  EntityLeaderTimeoutVote,
+  EntityReplica,
+  EntityState,
+} from '../../../../entity/types';
 import type { RuntimeReplica, RoutedEntityInput } from '../../../../runtime/types';
 
 const RUN_ID = `${process.pid}-${Date.now()}`;

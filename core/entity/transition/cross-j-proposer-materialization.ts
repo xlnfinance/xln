@@ -44,7 +44,7 @@ export const entityTxContainsAccountTransition = (tx: EntityTx): boolean =>
       nested.type === 'accountInput',
   );
 
-export const entityTxContainsCrossJMaterialization = (tx: EntityTx): boolean =>
+const entityTxContainsCrossJMaterialization = (tx: EntityTx): boolean =>
   nestedTxs(tx).some(
     nested => nested.type === 'materializeCrossJurisdictionSwap' || nested.type === 'materializeCrossJurisdictionClear',
   );

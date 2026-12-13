@@ -30,7 +30,6 @@ import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonica
 import { buildCertifiedEntityHeadPlan } from '../../../entity/consensus/certified-head-plan';
 import {
   readStorageHead,
-  resolveStorageRuntimeConfig,
   readStorageFrameRecord,
   loadEntityStateFromStorage,
   recoverStorageDbFromWal,

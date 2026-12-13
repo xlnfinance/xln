@@ -1,22 +1,4 @@
-/** Market-maker node facade and executable entry point. */
-export {
-  buildMarketMakerCrossOfferSpecs,
-  buildMarketMakerOfferSpecs,
-  deriveMarketMakerCrossExpiryAt,
-  fitCrossAmountsToOrderbook,
-  hasFinalizedMarketMakerCrossOffer,
-  readVisibleHubProfiles,
-  waitForJurisdictionAdapter,
-  type MarketMakerHubProfile,
-  type MarketMakerEntityContext,
-  type MarketMakerHealth,
-  type MarketMakerTokenIdsByContext,
-} from './market-maker/node/mm-node-core';
-export {
-  buildMarketMakerBootstrapFingerprint,
-  buildMarketMakerCrossHealth,
-  getMarketMakerHealth,
-} from './market-maker/node/mm-node-health';
+/** Market-maker node executable entry point. */
 import { resetMeshJurisdictionsCache } from './mesh/mesh-jurisdictions';
 import { runMarketMakerNode } from './market-maker/node/mm-node-run';
 import { configureCryptoPoolEntry } from '../../protocol/crypto/crypto-pool';

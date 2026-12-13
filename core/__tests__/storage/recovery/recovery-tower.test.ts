@@ -18,11 +18,7 @@ import {
   restoreEnvFromRecoveryBundles,
   readPersistedFrameJournal,
 } from '../../../runtime.ts';
-import {
-  buildRuntimeRecoveryBundle,
-  computeRuntimeRecoveryCheckpointHash,
-  validateRuntimeRecoveryBundle,
-} from '../../../node/storage/recovery/bundle';
+import { buildRuntimeRecoveryBundle, validateRuntimeRecoveryBundle } from '../../../node/storage/recovery/bundle';
 import { buildRuntimeRecording, validateRuntimeRecording } from '../../../node/storage/recovery/bundle/recording';
 import {
   buildTowerAppointmentOwnerMessage,

@@ -37,7 +37,6 @@ import { installCanonicalRegistrationEvidence } from '../../helpers/registration
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { createTestJReplica } from '../../helpers/j-replica';
 import { resolveDbPath } from '../../../node/storage/runtime-dbs';
-import { SigningKey, computeAddress } from 'ethers';
 import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 
 const addr = (byte: string): string => `0x${byte.repeat(20)}`;

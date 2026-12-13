@@ -31,7 +31,6 @@ import type { EntityReplica, EntityState, JurisdictionConfig } from '../../../en
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 import type { EntityTx } from '../../../types/entity-tx';
 import { validateAccountReplica } from '../../../account/validation/state-validation';
-import { validateEntityState } from '../../../entity/state/state-validation';
 import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { appendAccountMempoolTxs } from '../../../account/input/mempool';

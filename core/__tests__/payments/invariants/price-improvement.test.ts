@@ -20,7 +20,7 @@ import { beginAccountStateDraft, type AccountDraftReplica } from '../../../accou
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { makeAccount } from '../../helpers/cross-j';
 import { createBook, applyCommand, type BookState, type BookEvent } from '../../../books/swap/core';
-import { ORDERBOOK_PRICE_SCALE, SWAP_LOT_SCALE, computeSwapPriceTicks, deriveSide } from '../../../books/swap/types';
+import { ORDERBOOK_PRICE_SCALE, SWAP_LOT_SCALE, computeSwapPriceTicks } from '../../../books/swap/types';
 import { handleSwapResolve } from '../../../account/tx/handlers/swap/resolve/index';
 import { deriveCanonicalSwapFillRatio } from '../../../books/swap/swap-execution';
 import type { AccountTx, SwapOffer } from '../../../types/account';

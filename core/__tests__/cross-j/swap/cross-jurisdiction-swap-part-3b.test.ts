@@ -1,76 +1,22 @@
 import { describe, expect, test } from 'bun:test';
-import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 
 import { ethers } from 'ethers';
 
 import { applyEntityTx } from '../../../entity/tx/apply';
 
-import { applyAccountTxToMutableReplica as applyAccountTx } from '../../../account/tx/apply';
+import { createEmptyEnv } from '../../../runtime';
 
-import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
-
-import { accountInputAck, accountInputProposal } from '../../../account/consensus/flush';
-
-import { computeAccountStateRoot } from '../../../account/commitment/state-root';
-
-import {
-  processOrderbookCancels,
-  routeRemoteCrossJurisdictionBookCancels,
-} from '../../../entity/tx/handlers/account/index';
-
-import { applyEntityInput, mergeEntityInputs } from '../../../entity/consensus/index';
-
-import {
-  appendDefaultProposerCrossJMaterializations,
-  entityTxContainsCrossJMaterialization,
-  selectCrossJCommitPhaseTxs,
-  selectCrossJOpeningAccountProposalTxs,
-} from '../../../entity/transition/cross-j-proposer-materialization';
-
-import { prepareLocallyAuthoredEntityTxs } from '../../../entity/command';
-
-import {
-  createEmptyEnv,
-  handleInboundP2PEntityInputs,
-  admitAtomicCrossJAccountInputs,
-  submitCrossJurisdictionIntent,
-  submitCrossJurisdictionSwap,
-} from '../../../runtime';
-
-import { buildCrossJurisdictionSwapSubmission } from '../../../runtime/j-submit/api';
-
-import { hashHtlcSecret } from '../../../protocol/htlc/utils';
-
-import type { AccountTx } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import type { EntityInput, EntityReplica, EntityState } from '../../../entity/types';
-import type { RuntimeEntityInputsEnvelope, RoutedEntityInput } from '../../../runtime/types';
-import type { EntityTx } from '../../../types/entity-tx';
+import type { EntityState } from '../../../entity/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 
 import { generateLazyEntityId } from '../../../entity/factory';
 
-import { createDefaultDelta } from '../../../account/state/delta';
-
-import { cloneEntityReplica } from '../../../entity/replica/replica-clone';
-
-import { projectAccountDoc, projectEntityCoreDoc } from '../../../node/storage/read/projections';
-
-import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../entity/tx/handlers/account-cross-j-followups';
-
 import {
-  buildCrossJurisdictionCloseProof,
   buildCrossJurisdictionPullBinding,
   buildCrossJurisdictionPullReveal,
   buildPreparedCrossJurisdictionRoute as buildPreparedCrossJurisdictionRouteCanonical,
   deriveCrossJurisdictionPrivateSeed,
-  deriveCrossJurisdictionRouteHash,
-  hasCrossJurisdictionCommittedFill,
-  hashCrossJurisdictionCloseBinary,
-  isCrossJurisdictionRouteTransitionAllowed,
-  validateCrossJurisdictionFillProgress,
-  withCanonicalCrossJurisdictionRouteHash,
-  withCrossJurisdictionCloseProofProgress,
   cloneCrossJurisdictionRoute,
 } from '../../../extensions/cross-j/index';
 
@@ -92,64 +38,14 @@ const buildPreparedCrossJurisdictionRoute = (
     options,
   );
 
-import {
-  buildCrossJurisdictionMarketOffer,
-  getCrossJurisdictionRouteRemainingAmounts,
-  mergeCrossJurisdictionBookAdmission,
-  resolveCrossJurisdictionExecutionPriceTicks,
-} from '../../../extensions/cross-j/orderbook';
+import { createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 
-
-import {
-  deriveCanonicalCrossJurisdictionBookOwnerForLegs,
-  deriveCanonicalCrossJurisdictionMarketForLegs,
-} from '../../../extensions/cross-j/market';
-
-import { getSwapPairOrientation, getSwapPairPolicyByBaseQuote, getTokenIdsForJurisdiction } from '../../../account/utils';
-
-import { normalizeEntitySwapTradingPairs } from '../../../runtime/swap-cmd/swap-pairs';
-
-import { verifyHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
-
-import { ORDERBOOK_PRICE_SCALE, SWAP_LOT_SCALE, quoteAmountAtPrice } from '../../../books/swap/types';
-import { cloneJBatch, createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
-import { applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
-
-import { buildAccountProofBody, createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
+import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 
-import { signEntityHashes } from '../../../hanko/signing';
+import { countDeferredHashLadderReveals, flushDeferredHashLadderReveals } from '../../../entity/tx/j-events-htlc';
 
-
-import {
-  countDeferredHashLadderReveals,
-  flushDeferredHashLadderReveals,
-  planCrossJurisdictionTargetRecovery,
-  queueCrossJurisdictionRevealPorts,
-} from '../../../entity/tx/j-events-htlc';
-
-import { applyMergedEntityInputs } from '../../../runtime/mempool/entity-inputs';
-
-import { crossBookQtyLots } from '../../../entity/tx/handlers/account/orderbook';
-import { buildFinalProofPayload } from '../../../entity/tx/handlers/dispute/finalize-proof';
-
-import {
-  createRuntimeOutputRoutingDeps,
-  registerEntityRuntimeHintWithDeps,
-  selectPotentialCrossJAccountInputPairs,
-  selectMatchedCrossJAccountInputPairs,
-  validateInboundP2PEntityInputsEnvelope,
-  type RuntimeEntityRoutingDeps,
-} from '../../../runtime/delivery/topology/entity-routing';
-
-import {
-  buildPendingNetworkOutputs,
-  buildRouteOutputKey,
-  dispatchEntityOutputs,
-  planEntityOutputs,
-} from '../../../runtime/delivery/topology/output-routing';
-
-import { deliveryAccepted, deliveryDeferred } from '../../../protocol/payments/delivery-result';
+import { type RuntimeEntityRoutingDeps } from '../../../runtime/delivery/topology/entity-routing';
 
 import {
   addReplica,
@@ -157,7 +53,6 @@ import {
   entity,
   installJurisdictions,
   jref,
-  makeAccount,
   makeJurisdiction,
   makeState,
   openWritableEntityAccounts,
@@ -170,16 +65,6 @@ import {
 import { applyJEventRange, buildJEventRangeData } from '../../helpers/j-history';
 
 import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
-import { canonicalDisputeFinalizationEvidenceHash } from '../../../jurisdiction/machine/event-observation';
-
-import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
-
-
-import { LIMITS } from '../../../config/constants';
-
-import { getEffectiveEntityInputTxs } from '../../../entity/consensus/output/envelope';
-
-import { assertRuntimeOutputAuthorization } from '../../../entity/auth/authorization';
 
 const makeLocalCrossJRoutingDeps = (): RuntimeEntityRoutingDeps => ({
   ensureRuntimeInfrastructure: current => {

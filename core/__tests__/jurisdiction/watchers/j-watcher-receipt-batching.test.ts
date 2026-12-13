@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { ethers } from 'ethers';
 import { BLOCKCHAIN } from '../../../config/constants';
 
 import { readAuthenticatedReceiptRange, type RpcBatchCall } from '../../../jurisdiction/adapter/receipt-root';

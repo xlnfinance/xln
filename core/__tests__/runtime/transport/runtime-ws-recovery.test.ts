@@ -1,4 +1,9 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import {
+  afterEach,
+  describe,
+  expect,
+  test,
+} from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deriveSignerAddressSync } from '../../../account/crypto';
@@ -10,8 +15,6 @@ import {
   serializeWsMessage,
 } from '../../../node/network/p2p/ws-protocol';
 import { startStandaloneRelayServer, type StandaloneRelayServer } from '../../../node/network/relay/standalone-server';
-import { createEmptyEnv } from '../../../runtime';
-import { signRuntimeEntityInputsEnvelope } from '../../../runtime/admit/entity-input-envelope-auth.ts';
 
 const SERVER_RUNTIME_ID = '0x9999999999999999999999999999999999999999';
 const SEED_A = 'runtime-ws-recovery-client-a';

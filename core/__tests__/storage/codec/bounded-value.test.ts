@@ -9,7 +9,7 @@ import {
   readBoundedEncodedValue,
   readBoundedValidatedValue,
 } from '../../../node/storage/codec/bounded-value';
-import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
 import { keyBoundedValueChunk } from '../../../node/storage/keys';
 import type { RuntimeDbLike } from '../../../node/storage/types';
 

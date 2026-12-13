@@ -1,16 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { discoverHubIds } from '../../../node/orchestrator/bootstrap/custody-bootstrap';
-import { createOrchestratorProxyHandlers } from '../../../node/orchestrator/proxy';
-import { MAX_WALLET_SNAPSHOT_BODY_BYTES } from '../../../node/api/public/external-wallet/http';
-import {
-  E2E_FATAL_LOG_TAIL_LINES,
-  findFirstRuntimeFatalLogHit,
-  tailLog,
-} from '../../../scripts/e2e/harness/e2e-fatal-log-monitor';
-import { expandPlaywrightTargets } from '../../../scripts/e2e/runners/run-e2e-parallel-isolated';
 
 const repoRoot = process.cwd();
 const readPlatformDeploy = (): string => readFileSync(join(repoRoot, 'scripts/deployment/deploy-platform.sh'), 'utf8');
@@ -699,19 +689,16 @@ describe('production startup wiring', () => {
     expect(marketMakerPoller).toContain('let healthPollInFlight: Promise<void> | null = null;');
     expect(marketMakerPoller).toContain('if (healthPollInFlight) return healthPollInFlight;');
     expect(marketMakerPoller).toContain(
-      'fetchJson<MarketMakerHealthPayload>(`${apiBase()}/api/health`, healthTimeoutMs)',
+      'const rawHealth = await fetchJson(`${apiBase()}/api/health`, healthTimeoutMs);',
     );
+    expect(marketMakerPoller).toContain('health = normalizeMarketMakerHealthPayload(rawHealth);');
     expect(orchestrator).not.toContain('const [health, info] = await Promise.all([');
     expect(marketMakerPoller).not.toContain('/api/info');
     expect(orchestrator).not.toContain('pollMarketMakerInfo');
     expect(marketMakerPoller).toContain('child.lastInfo = nextInfo;');
     expect(marketMakerPoller).toContain('if (!isCurrentProc(proc)) return;');
     expect(orchestrator).toContain('normalizeMarketMakerHealthPayload');
-    expect(marketMakerPoller).toContain('type RawMarketMakerHealthPayload');
-    expect(marketMakerPoller).toContain(
-      'const health = await fetchJson<MarketMakerHealthPayload | RawMarketMakerHealthPayload>',
-    );
-    expect(marketMakerPoller).toContain('return normalizeMarketMakerHealthPayload(health);');
+    expect(marketMakerPoller).toContain('normalizeMarketMakerHealthPayload(health);');
     expect(orchestrator).toContain(
       'const marketMakerHealth = normalizeMarketMakerHealthPayload(options.marketMakerHealthOverride ?? marketMakerChild.lastHealth);',
     );

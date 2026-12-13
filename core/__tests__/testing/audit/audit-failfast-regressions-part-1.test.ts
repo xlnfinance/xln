@@ -162,7 +162,7 @@ import { verifyHankoForHash } from '../../../hanko/signing';
 
 import { handleMeshBootstrapLoopError } from '../../../node/orchestrator/mesh/mesh-bootstrap-fail-fast';
 
-import { fitCrossAmountsToOrderbook } from '../../../node/orchestrator/mm-node';
+import { fitCrossAmountsToOrderbook } from '../../../node/orchestrator/market-maker/node/mm-node-core';
 import {
   clearReplayOutputSignerHints,
   installReplayOutputSignerHints,

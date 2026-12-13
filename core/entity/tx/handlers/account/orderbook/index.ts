@@ -10,7 +10,6 @@ import type { MatchResult } from './offers';
 import { sortSwapOffersForOrderbook } from '../../../../../books/swap/swap-execution';
 import { splitWorkingOrderbookOffers, type OrderbookProcessOptions } from './helpers';
 import { finalizeCrossOrderbookFills } from './cross/fills';
-import { crossBookQtyLots } from './cross/book';
 import { processCrossOrderbookOffer } from './cross/offer';
 import { createCrossOrderbookPass } from './cross/pass';
 import type { CrossOrderbookProcessInput } from './cross/types';
@@ -18,8 +17,6 @@ import { createSameOrderbookPass, zeroFillCancelTotal, type SameOrderbookProcess
 import { processSameOrderbookOffer, resumeCrossedSameOrderbookPair } from './same/offer';
 
 const orderbookSameLog = createStructuredLogger('orderbook.same');
-
-export { crossBookQtyLots };
 
 const finalBookUpdates = (
   updates: readonly { pairId: string; book: BookState }[],

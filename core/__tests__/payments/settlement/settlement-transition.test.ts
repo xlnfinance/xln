@@ -10,7 +10,6 @@ import {
   getAccountJClaimNodeStore,
 } from '../../../entity/account/account-j-claim-node-store';
 import { prepareAccountJClaimTx } from '../../../account/j-claims/j-claim-transition';
-import { handleJEventClaim } from '../../../account/tx/handlers/j-events/claim';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { waitForJurisdictionAdapter } from '../../../node/orchestrator/mm-node';
+import { waitForJurisdictionAdapter } from '../../../node/orchestrator/market-maker/node/mm-node-core';
 import { createEmptyEnv } from '../../../runtime';
 import { bindScenarioJReplica, createJReplica, ensureJAdapter } from '../../../scenarios/harness/boot';
 import { createBrowserVMAdapter } from '../../../jurisdiction/adapter/browservm/browservm';

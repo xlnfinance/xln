@@ -22,7 +22,6 @@ import {
   signedEntityCommandTx,
 } from '../../../entity/command/command-codec';
 import {
-  assertRuntimeOutputAuthorization,
   buildCollectiveEntityProposalTx,
   buildEntityTransactionProposalAction,
   hashEntityProposalAction,
@@ -40,8 +39,6 @@ import {
 } from '../../../entity/consensus/frame';
 import { provisionTestEntityEncryptionKey } from '../../helpers/cross-j';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
-import { withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
-import { crossJurisdictionRouteSigner } from '../../../extensions/cross-j/boundary';
 import { routeInboundP2PEntityInput } from '../../../runtime/delivery/topology/entity-routing';
 import {
   applyCertifiedBoardRegistryEvent,
@@ -53,7 +50,6 @@ import { hydrateEntityStateFromStorage } from '../../../node/storage/read/hydrat
 import { projectEntityCoreDoc } from '../../../node/storage/read/projections';
 import type { ConsensusConfig, EntityReplica, EntityState, Proposal } from '../../../entity/types';
 import type { RuntimeReplica, RoutedEntityInput } from '../../../runtime/types';
-import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 

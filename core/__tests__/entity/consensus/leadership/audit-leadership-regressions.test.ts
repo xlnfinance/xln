@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { deriveSignerAddressSync, signAccountFrame } from '../../../../account/crypto';
+import { signAccountFrame } from '../../../../account/crypto';
 import { buildSignedEntityCommand } from '../../../../entity/command';
 import { signedEntityCommandTx } from '../../../../entity/command/command-codec';
 import { applyEntityInput } from '../../../../entity/consensus';

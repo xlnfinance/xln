@@ -3,7 +3,6 @@ import { haltRuntimeFailure } from "../../../../../../protocol/errors/failure-ta
 import {
   applyCommand,
   commitBookOverlay,
-  crossJurisdictionExecutableQtyLots,
   crossJurisdictionExecutableQtyLotsForDimensions,
   getBookOrder,
   getSwapPairDimensions,
@@ -20,8 +19,6 @@ import { committedCrossRouteStatus } from './pass';
 import type { CrossOrderbookPass } from './types';
 
 const orderbookCrossLog = createStructuredLogger('orderbook.cross');
-
-export const crossBookQtyLots = crossJurisdictionExecutableQtyLots;
 
 const isWorkingCrossRouteStatus = (status: string | undefined): boolean =>
   status === 'resting' || status === 'partially_filled';

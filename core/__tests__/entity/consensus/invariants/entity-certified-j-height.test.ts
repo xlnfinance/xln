@@ -1,11 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { SigningKey, ZeroHash, computeAddress } from 'ethers';
 
-import {
-  clearSignerKeys,
-  deriveSignerKeySync,
-  registerSignerKey,
-} from '../../../../account/crypto';
+import { deriveSignerKeySync, registerSignerKey } from '../../../../account/crypto';
 import { handleScheduledWakeEntityTx } from '../../../../entity/tx/handlers/system/scheduled-wake';
 import { handleJBroadcast } from '../../../../entity/tx/handlers/j-batch/j-broadcast';
 import { handleDisputeFinalize, handleDisputeStart } from '../../../../entity/tx/handlers/dispute/index';

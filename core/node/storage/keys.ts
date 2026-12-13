@@ -156,7 +156,7 @@ export const decodeHeight = (buffer: Buffer, offset = 1): number => {
   return Number(raw);
 };
 
-export const textBytes = (value: string): Buffer => {
+const textBytes = (value: string): Buffer => {
   const raw = Buffer.from(value, 'utf8');
   if (raw.byteLength === 0 || raw.byteLength > 0xffff) {
     throw new Error(`STORAGE_TEXT_BYTES_INVALID:${raw.byteLength}`);
