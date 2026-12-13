@@ -141,8 +141,8 @@ const buildProfileAccounts = (state: EntityState): {
     // that opened an Account pins it, so the advertised graph stays hub-to-hub.
     if (account.publicPinned !== true) continue;
     const ranked = rankedLiquidProfileCapacities(state, account);
-    if (ranked.length === 0) continue;
-    const first = ranked[0]!;
+    const [first] = ranked;
+    if (!first) continue;
     const capacities = { [first.tokenId]: first.capacity };
     extras.push(...ranked.slice(1).map(candidate => ({ counterpartyId, ...candidate })));
     const hasInboundCapacity = Object.values(capacities).some(capacity => capacity.inCapacity > 0n);
@@ -164,8 +164,11 @@ const buildProfileAccounts = (state: EntityState): {
       ]),
     );
     accounts.sort((left, right) => {
-      const leftLiquidity = liquidityByCounterparty.get(left.counterpartyId)!;
-      const rightLiquidity = liquidityByCounterparty.get(right.counterpartyId)!;
+      const leftLiquidity = liquidityByCounterparty.get(left.counterpartyId);
+      const rightLiquidity = liquidityByCounterparty.get(right.counterpartyId);
+      if (leftLiquidity === undefined || rightLiquidity === undefined) {
+        throw new Error('ENTITY_PROFILE_LIQUIDITY_SORT_KEY_MISSING');
+      }
       if (leftLiquidity !== rightLiquidity) return leftLiquidity > rightLiquidity ? -1 : 1;
       return compareStableText(left.counterpartyId, right.counterpartyId);
     });
@@ -226,7 +229,9 @@ export const buildEntityProfileDescriptor = (
       tokenCapacities: { ...(account.tokenCapacities as Record<string, ProfileTokenCapacity>) },
     }]));
     for (const extra of extras.slice(0, count)) {
-      (byCounterparty.get(extra.counterpartyId)!.tokenCapacities as Record<string, ProfileTokenCapacity>)[extra.tokenId] = extra.capacity;
+      const entry = byCounterparty.get(extra.counterpartyId);
+      if (!entry) throw new Error(`ENTITY_PROFILE_EXTRA_COUNTERPARTY_MISSING:${extra.counterpartyId}`);
+      (entry.tokenCapacities as Record<string, ProfileTokenCapacity>)[extra.tokenId] = extra.capacity;
     }
     return { ...base, accounts: [...byCounterparty.values()].map(account => ({
       ...account,

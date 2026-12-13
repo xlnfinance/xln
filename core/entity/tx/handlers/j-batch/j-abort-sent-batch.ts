@@ -20,12 +20,13 @@ const dropDisputeFinalizations = (
   state: EntityState,
   dropped: Set<string>,
 ): void => {
-  const finalizations = state.jBatchState?.sentBatch?.batch.disputeFinalizations;
-  if (!finalizations?.length) return;
+  const sentBatch = state.jBatchState?.sentBatch;
+  const finalizations = sentBatch?.batch.disputeFinalizations;
+  if (!sentBatch || !finalizations?.length) return;
   for (const operation of finalizations) {
     dropped.add(String(operation.counterentity).toLowerCase());
   }
-  state.jBatchState!.sentBatch!.batch.disputeFinalizations = [];
+  sentBatch.batch.disputeFinalizations = [];
   // Dispute finality is watcher-authoritative. An abort must never resurrect a
   // finalize operation: if it landed, replay would poison the next batch; if
   // it did not, crontab/manual flow drafts fresh evidence from current state.
@@ -39,8 +40,9 @@ const accountByCounterparty = (state: EntityState, counterparty: string) =>
   state.accounts.get(counterparty) ?? state.accounts.get(counterparty.toLowerCase());
 
 const dropStaleCollateralToReserve = (state: EntityState): void => {
-  const operations = state.jBatchState?.sentBatch?.batch.collateralToReserve;
-  if (!operations?.length) return;
+  const sentBatch = state.jBatchState?.sentBatch;
+  const operations = sentBatch?.batch.collateralToReserve;
+  if (!sentBatch || !operations?.length) return;
   const retained = operations.filter(operation => {
     const counterparty = String(operation.counterparty).toLowerCase();
     const account = accountByCounterparty(state, counterparty);
@@ -56,7 +58,7 @@ const dropStaleCollateralToReserve = (state: EntityState): void => {
     // may name an older workspace, so abort cannot delete the current one.
     return false;
   });
-  state.jBatchState!.sentBatch!.batch.collateralToReserve = retained;
+  sentBatch.batch.collateralToReserve = retained;
   if (retained.length !== operations.length) {
     jBatchActionLog.debug('abort.filtered_c2r', {
       entity: shortId(state.entityId),

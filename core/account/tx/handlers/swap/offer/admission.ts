@@ -15,14 +15,20 @@ export type SwapOfferAdmission = {
   makerIsLeft: boolean;
 };
 
+const requireSwapOffers = (account: AccountState): NonNullable<AccountState['swapOffers']> => {
+  if (!account.swapOffers) throw new Error('ACCOUNT_SWAP_OFFERS_MISSING');
+  return account.swapOffers;
+};
+
 const validateOfferCapacityLimits = (account: AccountState, tx: SwapOfferTx): string | null => {
   const { offerId, crossJurisdiction } = tx.data;
   if (!isCanonicalOfferId(offerId)) return SWAP_OFFER_ID_REJECTION;
-  if (account.swapOffers!.has(offerId)) return `Offer ${offerId} already exists`;
-  if (account.swapOffers!.size >= LIMITS.MAX_ACCOUNT_SWAP_OFFERS) {
+  const swapOffers = requireSwapOffers(account);
+  if (swapOffers.has(offerId)) return `Offer ${offerId} already exists`;
+  if (swapOffers.size >= LIMITS.MAX_ACCOUNT_SWAP_OFFERS) {
     return `Too many open swap offers: max ${LIMITS.MAX_ACCOUNT_SWAP_OFFERS}`;
   }
-  const offers = Array.from(account.swapOffers!.values());
+  const offers = Array.from(swapOffers.values());
   const sameJurisdictionCount = offers.filter(offer => !offer.crossJurisdiction).length;
   if (!crossJurisdiction && sameJurisdictionCount >= LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS) {
     return `Too many open same-j swap offers: max ${LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS}`;
@@ -129,7 +135,7 @@ export const validateSwapOfferAdmission = (
   ) {
     return { ok: false, message: 'Cross-j swap proposer must be the maker or source hub' };
   }
-  const marketLimitError = getAccountSwapMarketLimitError(account.swapOffers!.values(), {
+  const marketLimitError = getAccountSwapMarketLimitError(requireSwapOffers(account).values(), {
     giveTokenId: tx.data.giveTokenId,
     wantTokenId: tx.data.wantTokenId,
     ...(route ? { crossJurisdiction: route } : {}),

@@ -50,10 +50,10 @@ const buildOutboundAccountInput = (
 ): Extract<AccountInput, { kind: 'ack_frame' }> => {
   const reusableAck = account.lastOutboundAckFrame;
   const bundleAck =
-    Boolean(reusableAck) &&
-    reusableAck!.counterpartyEntityId.toLowerCase() === account.proofHeader.toEntity.toLowerCase() &&
-    Number(reusableAck!.height) === Number(frame.height) - 1 &&
-    Number(account.currentHeight) === Number(reusableAck!.height);
+    reusableAck !== undefined &&
+    reusableAck.counterpartyEntityId.toLowerCase() === account.proofHeader.toEntity.toLowerCase() &&
+    Number(reusableAck.height) === Number(frame.height) - 1 &&
+    Number(account.currentHeight) === Number(reusableAck.height);
   const disputeHanko = resolveDisputeHanko(account, candidate, proof);
   const proposal = {
     frame: cloneIsolatedAccountFrame(frame),
@@ -67,11 +67,11 @@ const buildOutboundAccountInput = (
     watchSeed: account.state.watchSeed,
     proposal,
   };
-  if (bundleAck) {
+  if (reusableAck && bundleAck) {
     return {
       kind: 'ack_frame',
       ...shared,
-      ack: structuredClone(reusableAck!.response.ack),
+      ack: structuredClone(reusableAck.response.ack),
     };
   }
   if (reusableAck && Number(reusableAck.height) < Number(account.currentHeight)) {

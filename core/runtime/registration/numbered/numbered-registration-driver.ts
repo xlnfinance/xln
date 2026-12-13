@@ -107,6 +107,12 @@ const commitRuntimeTxs = async (
   return 'accepted';
 };
 
+const primaryRegistrationJurisdiction = (request: NumberedRegistrationRequest) => {
+  const jurisdiction = request.entities[0]?.config.jurisdiction;
+  if (!jurisdiction) throw new Error('NUMBERED_REGISTRATION_PRIMARY_JURISDICTION_MISSING');
+  return jurisdiction;
+};
+
 const waitForCertifiedSubmission = async (
   env: RuntimeReplica,
   request: NumberedRegistrationRequest,
@@ -128,7 +134,7 @@ const waitForCertifiedSubmission = async (
     );
   }),
   async () => {
-    const adapter = getTrustedRegistrationAdapter(env, request.entities[0]!.config.jurisdiction!);
+    const adapter = getTrustedRegistrationAdapter(env, primaryRegistrationJurisdiction(request));
     await adapter.pollNow?.();
   },
 );
@@ -137,7 +143,7 @@ const executeRequest = async (
   env: RuntimeReplica,
   request: NumberedRegistrationRequest,
 ): Promise<NumberedRegistrationCommandResult> => {
-  const adapter = getTrustedRegistrationAdapter(env, request.entities[0]!.config.jurisdiction!);
+  const adapter = getTrustedRegistrationAdapter(env, primaryRegistrationJurisdiction(request));
   const results = await runNumberedRegistrationIntent(
     env,
     adapter,
@@ -154,7 +160,8 @@ const executeRequest = async (
     transactionHash: completed.transactionHash,
     committedHeight: env.state.height,
     entities: results.map((result, index) => {
-      const planned = request.entities[index]!;
+      const planned = request.entities[index];
+      if (!planned) throw new Error(`NUMBERED_REGISTRATION_PLANNED_ENTITY_MISSING:${index}`);
       const localSignerId = planned.localSignerId;
       const boardIndex = localSignerId === null
         ? -1

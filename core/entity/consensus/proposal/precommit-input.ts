@@ -24,17 +24,21 @@ import {
 } from '../replica-validation';
 import { tryFinalizeMultiSignerCommit } from '../leader/bft-round';
 
+const requireActivePrecommitTarget = (workingReplica: ApplyEntityInputContext['workingReplica']) => {
+  const proposal = workingReplica.proposal ?? workingReplica.lockedFrame;
+  if (!proposal) throw new Error('ENTITY_PRECOMMIT_PROPOSAL_OR_LOCKED_FRAME_MISSING');
+  const execution = getValidatorExecutionForFrame(workingReplica, proposal);
+  if (!execution) {
+    throw new Error(`ENTITY_VALIDATOR_EXECUTION_MISSING:${proposal.height}:${proposal.hash}`);
+  }
+  return { proposal, execution };
+};
+
 const validateActivePrecommitTarget = (
   context: ApplyEntityInputContext,
 ): ApplyEntityInputResult | null => {
   const { entityInput, workingReplica } = context;
-  const proposal = workingReplica.proposal ?? workingReplica.lockedFrame!;
-  const execution = getValidatorExecutionForFrame(workingReplica, proposal);
-  if (!execution) {
-    throw new Error(
-      `ENTITY_VALIDATOR_EXECUTION_MISSING:${proposal.height}:${proposal.hash}`,
-    );
-  }
+  const { proposal, execution } = requireActivePrecommitTarget(workingReplica);
   if (getEntityHashManifestMismatch(execution.hashesToSign, proposal.hashesToSign)) {
     return rejectEntityConsensusInput(context, 'PRECOMMIT_LOCAL_MANIFEST_MISMATCH');
   }
@@ -60,13 +64,7 @@ const normalizeIncomingPrecommits = (
   context: ApplyEntityInputContext,
 ): Map<string, string[]> | ApplyEntityInputResult => {
   const { entityInput, workingReplica } = context;
-  const proposal = workingReplica.proposal ?? workingReplica.lockedFrame!;
-  const execution = getValidatorExecutionForFrame(workingReplica, proposal);
-  if (!execution) {
-    throw new Error(
-      `ENTITY_VALIDATOR_EXECUTION_MISSING:${proposal.height}:${proposal.hash}`,
-    );
-  }
+  const { proposal, execution } = requireActivePrecommitTarget(workingReplica);
   try {
     proposal.collectedSigs = normalizePrecommitBundles(
       execution.state.config,
@@ -100,8 +98,7 @@ const mergeVerifiedPrecommits = (
   incoming: Map<string, string[]>,
 ): ApplyEntityInputResult | null => {
   const { env, workingReplica } = context;
-  const proposal = workingReplica.proposal ?? workingReplica.lockedFrame!;
-  const execution = getValidatorExecutionForFrame(workingReplica, proposal)!;
+  const { proposal, execution } = requireActivePrecommitTarget(workingReplica);
   const collectedSigs = proposal.collectedSigs;
   if (!collectedSigs) {
     throw new Error(

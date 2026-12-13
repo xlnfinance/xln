@@ -160,8 +160,7 @@ const buildReceiptTrie = async (receipts: readonly CanonicalRpcReceipt[]) => {
     Number(parseReceiptQuantity(right.transactionIndex, 'TRANSACTION_INDEX')));
   const trie = await createMPT();
   const encoded = new Map<number, Uint8Array>();
-  for (let index = 0; index < ordered.length; index += 1) {
-    const receipt = ordered[index]!;
+  for (const [index, receipt] of ordered.entries()) {
     const transactionIndex = parseReceiptQuantity(receipt.transactionIndex, 'TRANSACTION_INDEX');
     if (transactionIndex !== BigInt(index)) {
       throw new Error(`J_RECEIPT_TRANSACTION_INDEX_GAP:expected=${index}:actual=${transactionIndex}`);
@@ -194,12 +193,14 @@ export const createCanonicalReceiptProofs = async (
   }
   const proofs = new Map<number, Omit<CanonicalReceiptMptProof, 'receiptLogIndex'>>();
   for (let index = 0; index < encoded.size; index += 1) {
+    const receiptBytes = encoded.get(index);
+    if (!receiptBytes) throw new Error(`J_RECEIPT_ENCODED_MISSING:${index}`);
     const key = RLP.encode(BigInt(index));
     const proofNodes = await createMerkleProof(trie, key);
     proofs.set(index, {
       receiptsRoot,
       transactionIndex: index,
-      encodedReceipt: ethers.hexlify(encoded.get(index)!).toLowerCase(),
+      encodedReceipt: ethers.hexlify(receiptBytes).toLowerCase(),
       proofNodes: proofNodes.map(node => ethers.hexlify(node).toLowerCase()),
     });
   }
@@ -245,13 +246,21 @@ const bloomValueBits = (value: string): number[] => {
   const digest = ethers.getBytes(ethers.keccak256(parseReceiptHex(value, 'BLOOM_VALUE')));
   const bits: number[] = [];
   for (let offset = 0; offset < 6; offset += 2) {
-    bits.push(((digest[offset]! << 8) | digest[offset + 1]!) & 2047);
+    const hi = digest[offset];
+    const lo = digest[offset + 1];
+    if (hi === undefined || lo === undefined) {
+      throw new Error(`J_RECEIPT_BLOOM_DIGEST_SHORT:${offset}`);
+    }
+    bits.push(((hi << 8) | lo) & 2047);
   }
   return bits;
 };
 
 const bloomContainsBits = (bloom: Uint8Array, bits: readonly number[]): boolean =>
-  bits.every(bit => (bloom[255 - Math.floor(bit / 8)]! & (1 << (bit % 8))) !== 0);
+  bits.every(bit => {
+    const byte = bloom[255 - Math.floor(bit / 8)];
+    return byte !== undefined && (byte & (1 << (bit % 8))) !== 0;
+  });
 
 /** Ethereum log bloom membership has false positives but never false negatives. */
 export const bloomMayContain = (logsBloom: string, value: string): boolean => {

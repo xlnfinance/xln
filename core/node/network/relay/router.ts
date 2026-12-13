@@ -309,17 +309,20 @@ const handleHello = (context: RelayRouteContext): boolean => {
       challenge: context.msg.auth?.nonce,
       audience: context.msg.audience,
     }) ?? null;
-  const authError = binding
-    ? verifyHelloAuth(
-        fromKey,
-        fromEncryptionPubKey!,
-        context.msg.auth,
-        config.helloSkewMs ?? DEFAULT_HELLO_SKEW_MS,
-        binding.audience,
-        typeof context.msg.sessionPubKey === 'string' ? context.msg.sessionPubKey : undefined,
-      )
-    : 'Hello challenge missing, expired, or already consumed';
-  if (authError) {
+  const authError = !binding
+    ? 'Hello challenge missing, expired, or already consumed'
+    : !fromEncryptionPubKey
+      ? 'Missing fromEncryptionPubKey'
+      : verifyHelloAuth(
+          fromKey,
+          fromEncryptionPubKey,
+          context.msg.auth,
+          config.helloSkewMs ?? DEFAULT_HELLO_SKEW_MS,
+          binding.audience,
+          typeof context.msg.sessionPubKey === 'string' ? context.msg.sessionPubKey : undefined,
+        );
+  if (!binding || !fromEncryptionPubKey || authError) {
+    const errorMessage = authError || 'Hello auth failed';
     pushDebugEvent(store, {
       event: 'hello',
       runtimeId: from,
@@ -327,14 +330,14 @@ const handleHello = (context: RelayRouteContext): boolean => {
       msgType: type,
       status: 'rejected',
       reason: 'HELLO_AUTH_INVALID',
-      details: { traceId, authError },
+      details: { traceId, authError: errorMessage },
     });
-    send(ws, serializeWsMessage({ type: 'error', error: authError }));
+    send(ws, serializeWsMessage({ type: 'error', error: errorMessage }));
     return true;
   }
   rememberSocketAuthBinding(ws, {
-    ...binding!,
-    encryptionPubKey: fromEncryptionPubKey!,
+    ...binding,
+    encryptionPubKey: fromEncryptionPubKey,
     lastAuthTimestamp: 0,
   });
   // Match the direct Account transport's single-writer admission: possessing
@@ -779,7 +782,7 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
               authBinding.challenge,
               authBinding.lastAuthTimestamp,
             );
-    if (verifiedError) {
+    if (verifiedError || !authBinding || !msg.auth) {
       pushDebugEvent(store, {
         event: 'error',
         from,
@@ -787,13 +790,13 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
         msgType: type,
         status: 'rejected',
         reason: 'RELAY_SESSION_AUTH_INVALID',
-        details: { traceId, authError: verifiedError },
+        details: { traceId, authError: verifiedError || 'Relay session authentication missing' },
       }, { persistIncident: authenticated });
-      send(ws, serializeWsMessage({ type: 'error', error: verifiedError }));
+      send(ws, serializeWsMessage({ type: 'error', error: verifiedError || 'Relay session authentication missing' }));
       closeInvalidRelaySession(store, ws);
       return false;
     }
-    authBinding!.lastAuthTimestamp = msg.auth!.timestamp;
+    authBinding.lastAuthTimestamp = msg.auth.timestamp;
   }
   if (rememberedRuntimeId && fromKey && rememberedRuntimeId === fromKey) {
     const existing = store.clients.get(rememberedRuntimeId);

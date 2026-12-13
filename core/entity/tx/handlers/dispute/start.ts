@@ -50,11 +50,19 @@ const applyStartEvidenceBoundary = <T>(operation: () => T): T => {
   }
 };
 
+const requireJBatchState = (state: EntityState): NonNullable<EntityState['jBatchState']> => {
+  if (!state.jBatchState) {
+    throw haltRuntimeFailure('DISPUTE_START_JBATCH_STATE_MISSING', 'DISPUTE_START_JBATCH_STATE_MISSING');
+  }
+  return state.jBatchState;
+};
+
 // A latch only resumes after a sent receipt. An idle dirty draft needs a
 // signed self-output now, or its retry hook waits forever on the same draft.
 const requestPullDraftBroadcast = (state: EntityState, outputs: EntityInput[]): void => {
-  state.jBatchState!.autoBroadcastDraft = true;
-  if (state.jBatchState!.sentBatch) return;
+  const jBatchState = requireJBatchState(state);
+  jBatchState.autoBroadcastDraft = true;
+  if (jBatchState.sentBatch) return;
   if (!state.config.validators[0]) throw haltRuntimeFailure("DISPUTE_START_CROSS_J_BROADCAST_SIGNER_MISSING", 'DISPUTE_START_CROSS_J_BROADCAST_SIGNER_MISSING');
   const signerId = getEntityLeaderState(state).activeValidatorId;
   outputs.push({
@@ -85,7 +93,7 @@ const queuePullDisputeRegistrations = (
       throw haltRuntimeFailure("DISPUTE_START_SOURCE_CLAIM_WINDOW_IMPOSSIBLE", `DISPUTE_START_SOURCE_CLAIM_WINDOW_IMPOSSIBLE:${sourceClaim.routeId}`);
     }
     if (sourceClaim.result === 'already-queued') continue;
-    if (sourceClaim.result === 'deferred-batch-pending' && !state.jBatchState!.sentBatch) {
+    if (sourceClaim.result === 'deferred-batch-pending' && !requireJBatchState(state).sentBatch) {
       throw haltRuntimeFailure("DISPUTE_START_SOURCE_CLAIM_NOT_ATOMIC", `DISPUTE_START_SOURCE_CLAIM_NOT_ATOMIC:${sourceClaim.routeId}`);
     }
     addMessage(
@@ -109,7 +117,7 @@ const queueDisputeStart = (
   runtimeSeed: string | undefined,
   canonicalClauseEvaluatorAddress: string,
 ): boolean => {
-  const batchState = state.jBatchState!;
+  const batchState = requireJBatchState(state);
   const batch = batchState.batch;
   const hasPulls = proofBodyHasPulls(evidence.initialProofbody, canonicalClauseEvaluatorAddress);
   // Pull starts and their registrations need one clean draft. Another

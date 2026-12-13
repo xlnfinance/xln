@@ -714,13 +714,13 @@ const handleHandshake = async (
         peerSessionPubKey,
       )
     : 'Hello challenge missing, expired, or already consumed';
-  if (authError) {
-    send(ws, { type: 'error', error: authError });
+  if (!binding || authError) {
+    send(ws, { type: 'error', error: authError || 'Hello challenge missing, expired, or already consumed' });
     ws.close();
     return true;
   }
-  session.authAudience = binding!.audience;
-  session.authNonce = binding!.challenge;
+  session.authAudience = binding.audience;
+  session.authNonce = binding.challenge;
   session.lastAuthTimestamp = 0;
   session.outboundAuthTimestamp = 0;
   session.outboundEncSeq = 0;
@@ -737,8 +737,8 @@ const handleHandshake = async (
       const ephemeral = generateEphemeralKeyPair();
       session.sessionKeys = deriveRuntimeWsSessionKeys(
         x25519SharedSecret(ephemeral.privateKey, hexToPubKey(peerSessionPubKey)),
-        binding!.challenge,
-        binding!.audience,
+        binding.challenge,
+        binding.audience,
       );
       ackSessionPubKey = pubKeyToHex(ephemeral.publicKey);
     } catch {
@@ -1068,12 +1068,12 @@ const handleDirectMessage = async (
         session.sessionKeys?.c2s,
       );
   countOp('socket.directServer.in.verifyAuth', 0, OP_COUNTERS_ENABLED ? Math.round((getPerfMs() - verifyAt) * 1_000) : 0);
-  if (verifiedError) {
-    rejectDirectMessage(context, session, msg, verifiedError);
+  if (verifiedError || !msg.auth) {
+    rejectDirectMessage(context, session, msg, verifiedError || 'Direct session authentication missing');
     closePeerSession(context, session, 4003, 'session-auth-invalid');
     return;
   }
-  session.lastAuthTimestamp = msg.auth!.timestamp;
+  session.lastAuthTimestamp = msg.auth.timestamp;
   if (msg.type === 'delivery_ready') {
     if (!validateMessageRoute(context, session, msg, 'Direct readiness')) return;
     // Readiness belongs to this hello challenge and its authenticated sequence.
