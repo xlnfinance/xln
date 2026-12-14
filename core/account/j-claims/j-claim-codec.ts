@@ -149,18 +149,10 @@ export const hashAccountJClaimNode = (nodeValue: AccountJClaimNode): string => {
   )).toLowerCase();
 };
 
-export const accountJClaimKeyBit = (key: string, bit: number): 0 | 1 => {
-  const offset = 2 + Math.floor(bit / 8) * 2;
-  const byte = Number.parseInt(key.slice(offset, offset + 2), 16);
-  return ((byte >> (7 - (bit % 8))) & 1) as 0 | 1;
-};
-
-export const firstDifferentAccountJClaimBit = (left: string, right: string): number => {
-  for (let bit = 0; bit < 256; bit += 1) {
-    if (accountJClaimKeyBit(left, bit) !== accountJClaimKeyBit(right, bit)) return bit;
-  }
-  return -1;
-};
+export {
+  binaryPatriciaKeyBit as accountJClaimKeyBit,
+  firstDifferentBinaryPatriciaBit as firstDifferentAccountJClaimBit,
+} from '../../protocol/state/binary-patricia';
 
 export type AccountJClaimProofPath = Array<Readonly<{
   hash: string;

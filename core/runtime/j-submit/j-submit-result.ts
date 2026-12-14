@@ -5,6 +5,13 @@ import type { JTx } from '../../types/jurisdiction-runtime';
 import { classifyRuntimeJBatchFailure } from '../../protocol/errors/failure-taxonomy';
 import { safeStringify } from '../../protocol/serialization';
 import {
+  assertValidSubmitAdapterFailure,
+  buildBoundedSubmitResultJournal,
+  findPendingSubmitJTx,
+  findRecordedSubmitFingerprint,
+  removePendingSubmitJTx,
+} from '../command/submit-result-journal';
+import {
   buildJSubmitAttemptId,
   findJSubmitReplica,
   isMatchingJSubmitBatch,
@@ -13,6 +20,15 @@ import {
 type RecordJSubmitResultTx = Extract<RuntimeTx, { type: 'recordJSubmitResult' }>;
 type BatchJTx = Extract<JTx, { type: 'batch' }>;
 type PendingAttempt = { jurisdictionName: string; jTx: BatchJTx };
+const isBatchJTx = (jTx: JTx): jTx is BatchJTx => jTx.type === 'batch';
+const J_SUBMIT_JOURNAL_CODES = {
+  fingerprintMissing: 'J_SUBMIT_RESULT_FINGERPRINT_MISSING',
+  recordedConflict: 'J_SUBMIT_RESULT_RECORDED_CONFLICT',
+  orderDuplicate: 'J_SUBMIT_RESULT_JOURNAL_ORDER_DUPLICATE',
+  orderUnknown: 'J_SUBMIT_RESULT_JOURNAL_ORDER_UNKNOWN',
+  orderIncomplete: 'J_SUBMIT_RESULT_JOURNAL_ORDER_INCOMPLETE',
+  capacityExceeded: 'J_SUBMIT_ACTIVE_ATTEMPT_CAPACITY_EXCEEDED',
+} as const;
 
 /**
  * At the default 60-second retry cadence this retains 4h16m of conflicting
@@ -21,33 +37,8 @@ type PendingAttempt = { jurisdictionName: string; jTx: BatchJTx };
  */
 export const J_SUBMIT_RESULT_FINGERPRINT_LIMIT = 256;
 
-const assertValidAdapterFailure = (data: RecordJSubmitResultTx['data']): void => {
-  const failure = data.adapterFailure;
-  if (!failure) return;
-  if (!['transient', 'terminal'].includes(failure.category)) {
-    throw new Error(`J_SUBMIT_ADAPTER_FAILURE_CATEGORY_INVALID:${String(failure.category)}`);
-  }
-  if (!String(failure.code || '').trim()) throw new Error('J_SUBMIT_ADAPTER_FAILURE_CODE_MISSING');
-  if (!String(failure.message || '').trim()) throw new Error('J_SUBMIT_ADAPTER_FAILURE_MESSAGE_MISSING');
-  if (failure.message !== data.message) throw new Error('J_SUBMIT_ADAPTER_FAILURE_MESSAGE_MISMATCH');
-  const expectedOutcome = failure.category === 'transient' ? 'transientFailure' : 'terminalFailure';
-  if (data.outcome !== expectedOutcome) {
-    throw new Error(`J_SUBMIT_ADAPTER_FAILURE_OUTCOME_MISMATCH:${failure.category}:${data.outcome}`);
-  }
-};
-
-const findPendingAttempt = (env: RuntimeReplica, attemptId: string): PendingAttempt | null => {
-  const matches: PendingAttempt[] = [];
-  for (const input of env.infrastructure?.pendingCommittedJOutbox ?? []) {
-    for (const jTx of input.jTxs) {
-      if (jTx.type === 'batch' && jTx.data.runtimeSubmitAttempt?.attemptId === attemptId) {
-        matches.push({ jurisdictionName: input.jurisdictionName, jTx });
-      }
-    }
-  }
-  if (matches.length > 1) throw new Error(`J_SUBMIT_PENDING_ATTEMPT_DUPLICATED:${attemptId}`);
-  return matches[0] ?? null;
-};
+const findPendingAttempt = (env: RuntimeReplica, attemptId: string): PendingAttempt | null =>
+  findPendingSubmitJTx(env, attemptId, isBatchJTx, 'J_SUBMIT_PENDING_ATTEMPT_DUPLICATED');
 
 const pendingAttemptMatchesResult = (
   pending: PendingAttempt,
@@ -101,78 +92,14 @@ const assertValidJSubmitResult = (data: RecordJSubmitResultTx['data']): void => 
   if (!['submitted', 'eventBarrier', 'transientFailure', 'terminalFailure', 'reconciled'].includes(data.outcome)) {
     throw new Error(`J_SUBMIT_RESULT_OUTCOME_INVALID:${String(data.outcome)}`);
   }
-  assertValidAdapterFailure(data);
+  assertValidSubmitAdapterFailure('J_SUBMIT_ADAPTER_FAILURE', data.outcome, data.message, data.adapterFailure);
 };
 
-const findRecordedResultFingerprint = (env: RuntimeReplica, attemptId: string): string | null => {
-  let fingerprint: string | null = null;
-  for (const replica of env.state.eReplicas.values()) {
-    const local = replica.jSubmitState;
-    if (!local) continue;
-    const journalFingerprint = Object.prototype.hasOwnProperty.call(local.resultFingerprints ?? {}, attemptId)
-      ? local.resultFingerprints?.[attemptId]
-      : undefined;
-    const lastFingerprint = local.lastResultAttemptId === attemptId
-      ? local.lastResultFingerprint
-      : undefined;
-    if (local.lastResultAttemptId === attemptId && !lastFingerprint) {
-      throw new Error(`J_SUBMIT_RESULT_FINGERPRINT_MISSING:${attemptId}`);
-    }
-    if (journalFingerprint !== undefined && lastFingerprint !== undefined && journalFingerprint !== lastFingerprint) {
-      throw new Error(`J_SUBMIT_RESULT_RECORDED_CONFLICT:${attemptId}`);
-    }
-    const recorded = journalFingerprint ?? lastFingerprint;
-    if (recorded === undefined) continue;
-    if (fingerprint !== null && fingerprint !== recorded) {
-      throw new Error(`J_SUBMIT_RESULT_RECORDED_CONFLICT:${attemptId}`);
-    }
-    fingerprint = recorded;
-  }
-  return fingerprint;
-};
+const findRecordedResultFingerprint = (env: RuntimeReplica, attemptId: string): string | null =>
+  findRecordedSubmitFingerprint(env, attemptId, (replica) => replica.jSubmitState, J_SUBMIT_JOURNAL_CODES);
 
-const removePendingAttempt = (env: RuntimeReplica, attemptId: string): void => {
-  const pending = env.infrastructure?.pendingCommittedJOutbox ?? [];
-  const remaining = pending.flatMap((input) => {
-    const jTxs = input.jTxs.filter((jTx) => (
-      jTx.type !== 'batch' || jTx.data.runtimeSubmitAttempt?.attemptId !== attemptId
-    ));
-    return jTxs.length > 0 ? [{ jurisdictionName: input.jurisdictionName, jTxs }] : [];
-  });
-  if (env.infrastructure) env.infrastructure.pendingCommittedJOutbox = remaining;
-};
-
-const activePendingAttemptIds = (env: RuntimeReplica, replica: EntityReplica): Set<string> => {
-  const active = new Set<string>();
-  for (const input of env.infrastructure?.pendingCommittedJOutbox ?? []) {
-    for (const jTx of input.jTxs) {
-      if (
-        jTx.type === 'batch' &&
-        normalizeSubmitId(jTx.entityId) === normalizeSubmitId(replica.entityId) &&
-        normalizeSubmitId(jTx.data.signerId) === normalizeSubmitId(replica.signerId) &&
-        jTx.data.runtimeSubmitAttempt
-      ) active.add(jTx.data.runtimeSubmitAttempt.attemptId);
-    }
-  }
-  return active;
-};
-
-const orderedRecordedAttemptIds = (local: NonNullable<EntityReplica['jSubmitState']>): string[] => {
-  const fingerprints = local.resultFingerprints ?? {};
-  const order = local.resultFingerprintOrder ?? Object.keys(fingerprints);
-  const seen = new Set<string>();
-  for (const attemptId of order) {
-    if (seen.has(attemptId)) throw new Error(`J_SUBMIT_RESULT_JOURNAL_ORDER_DUPLICATE:${attemptId}`);
-    if (!Object.prototype.hasOwnProperty.call(fingerprints, attemptId)) {
-      throw new Error(`J_SUBMIT_RESULT_JOURNAL_ORDER_UNKNOWN:${attemptId}`);
-    }
-    seen.add(attemptId);
-  }
-  if (seen.size !== Object.keys(fingerprints).length) {
-    throw new Error('J_SUBMIT_RESULT_JOURNAL_ORDER_INCOMPLETE');
-  }
-  return [...order];
-};
+const removePendingAttempt = (env: RuntimeReplica, attemptId: string): void =>
+  removePendingSubmitJTx(env, attemptId, isBatchJTx);
 
 const buildBoundedResultJournal = (
   env: RuntimeReplica,
@@ -182,22 +109,16 @@ const buildBoundedResultJournal = (
 ): Pick<NonNullable<EntityReplica['jSubmitState']>, 'resultFingerprints' | 'resultFingerprintOrder'> => {
   const local = replica.jSubmitState;
   if (!local) throw new Error(`J_SUBMIT_RESULT_ATTEMPT_MISMATCH:${attemptId}`);
-  const order = [...orderedRecordedAttemptIds(local).filter((id) => id !== attemptId), attemptId];
-  const retained = activePendingAttemptIds(env, replica);
-  if (retained.size > J_SUBMIT_RESULT_FINGERPRINT_LIMIT) {
-    throw new Error(`J_SUBMIT_ACTIVE_ATTEMPT_CAPACITY_EXCEEDED:${retained.size}`);
-  }
-  for (let index = order.length - 1; index >= 0 && retained.size < J_SUBMIT_RESULT_FINGERPRINT_LIMIT; index -= 1) {
-    const entryId = order[index];
-    if (entryId) retained.add(entryId);
-  }
-  const resultFingerprintOrder = order.filter((id) => retained.has(id));
-  const all = { ...(local.resultFingerprints ?? {}), [attemptId]: fingerprint };
-  const resultFingerprints = Object.fromEntries(resultFingerprintOrder.map((id) => {
-    if (all[id] === undefined) throw new Error(`J_SUBMIT_RESULT_FINGERPRINT_MISSING:${id}`);
-    return [id, all[id]];
-  }));
-  return { resultFingerprints, resultFingerprintOrder };
+  return buildBoundedSubmitResultJournal(
+    env,
+    replica,
+    local,
+    attemptId,
+    fingerprint,
+    J_SUBMIT_RESULT_FINGERPRINT_LIMIT,
+    isBatchJTx,
+    J_SUBMIT_JOURNAL_CODES,
+  );
 };
 
 const nextJSubmitState = (

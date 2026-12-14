@@ -1,4 +1,7 @@
-import { ethers } from 'ethers';
+import {
+  binaryPatriciaKeyBit as keyBit,
+  firstDifferentBinaryPatriciaBit as firstDifferentBit,
+} from '../../../protocol/state/binary-patricia';
 
 import type { EntityState, JurisdictionConfig } from '../../../entity/types';
 import type { EntityRuntimeContext } from '../../../entity/runtime-context';
@@ -11,6 +14,8 @@ import type {
   CertifiedBoardRegistryState,
   CertifiedBoardSource,
 } from '../../../types/entity-board-registry';
+
+import { ethers } from 'ethers';
 
 const ABI = ethers.AbiCoder.defaultAbiCoder();
 const domain = (label: string): string => ethers.keccak256(ethers.toUtf8Bytes(label));
@@ -188,16 +193,6 @@ const readNode = (store: ReadonlyMap<string, CertifiedBoardPatriciaNode>, hash: 
   if (node.type === 'leaf') Object.freeze(node.record);
   Object.freeze(node);
   return node;
-};
-
-const keyBit = (key: string, bit: number): 0 | 1 => {
-  const byte = Number.parseInt(key.slice(2 + Math.floor(bit / 8) * 2, 4 + Math.floor(bit / 8) * 2), 16);
-  return ((byte >> (7 - (bit % 8))) & 1) as 0 | 1;
-};
-
-const firstDifferentBit = (left: string, right: string): number => {
-  for (let bit = 0; bit < 256; bit += 1) if (keyBit(left, bit) !== keyBit(right, bit)) return bit;
-  return -1;
 };
 
 type PatriciaPath = Array<{ hash: string; node: Extract<CertifiedBoardPatriciaNode, { type: 'branch' }>; direction: 0 | 1 }>;

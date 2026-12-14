@@ -4,6 +4,13 @@ import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 import type { EntityRegistryActionSubmitState } from '../../types/entity-registry-actions';
 import {
+  assertValidSubmitAdapterFailure,
+  buildBoundedSubmitResultJournal,
+  findPendingSubmitJTx,
+  findRecordedSubmitFingerprint,
+  removePendingSubmitJTx,
+} from '../command/submit-result-journal';
+import {
   type ActionJTx,
   buildEntityRegistryActionAttemptId,
   findEntityRegistryActionReplica,
@@ -16,21 +23,14 @@ type PendingActionAttempt = { jurisdictionName: string; jTx: ActionJTx };
 
 const ENTITY_REGISTRY_ACTION_RESULT_FINGERPRINT_LIMIT = 256;
 const MAX_UINT256 = (1n << 256n) - 1n;
-
-const assertValidAdapterFailure = (data: RecordActionResultTx['data']): void => {
-  const failure = data.adapterFailure;
-  if (!failure) return;
-  if (failure.category !== 'transient' && failure.category !== 'terminal') {
-    throw new Error(`ENTITY_REGISTRY_ACTION_ADAPTER_FAILURE_CATEGORY_INVALID:${String(failure.category)}`);
-  }
-  if (!String(failure.code ?? '').trim()) throw new Error('ENTITY_REGISTRY_ACTION_ADAPTER_FAILURE_CODE_MISSING');
-  if (!String(failure.message ?? '').trim()) throw new Error('ENTITY_REGISTRY_ACTION_ADAPTER_FAILURE_MESSAGE_MISSING');
-  if (failure.message !== data.message) throw new Error('ENTITY_REGISTRY_ACTION_ADAPTER_FAILURE_MESSAGE_MISMATCH');
-  const expected = failure.category === 'transient' ? 'transientFailure' : 'terminalFailure';
-  if (data.outcome !== expected) {
-    throw new Error(`ENTITY_REGISTRY_ACTION_ADAPTER_FAILURE_OUTCOME_MISMATCH:${failure.category}:${data.outcome}`);
-  }
-};
+const ACTION_JOURNAL_CODES = {
+  fingerprintMissing: 'ENTITY_REGISTRY_ACTION_RESULT_FINGERPRINT_MISSING',
+  recordedConflict: 'ENTITY_REGISTRY_ACTION_RESULT_RECORDED_CONFLICT',
+  orderDuplicate: 'ENTITY_REGISTRY_ACTION_RESULT_JOURNAL_ORDER_DUPLICATE',
+  orderUnknown: 'ENTITY_REGISTRY_ACTION_RESULT_JOURNAL_ORDER_INVALID',
+  orderIncomplete: 'ENTITY_REGISTRY_ACTION_RESULT_JOURNAL_ORDER_INVALID',
+  capacityExceeded: 'ENTITY_REGISTRY_ACTION_ACTIVE_ATTEMPT_CAPACITY_EXCEEDED',
+} as const;
 
 const assertValidActionResult = (data: RecordActionResultTx['data']): void => {
   if (!normalizeSubmitId(data.entityId)) throw new Error('ENTITY_REGISTRY_ACTION_RESULT_ENTITY_MISSING');
@@ -68,22 +68,16 @@ const assertValidActionResult = (data: RecordActionResultTx['data']): void => {
   if (data.attemptId !== expectedAttemptId) {
     throw new Error(`ENTITY_REGISTRY_ACTION_RESULT_ATTEMPT_ID_MISMATCH:${data.attemptId}:${expectedAttemptId}`);
   }
-  assertValidAdapterFailure(data);
+  assertValidSubmitAdapterFailure(
+    'ENTITY_REGISTRY_ACTION_ADAPTER_FAILURE',
+    data.outcome,
+    data.message,
+    data.adapterFailure,
+  );
 };
 
-const findPendingAttempt = (env: RuntimeReplica, attemptId: string): PendingActionAttempt | null => {
-  const matches: PendingActionAttempt[] = [];
-  for (const input of env.infrastructure?.pendingCommittedJOutbox ?? []) {
-    for (const jTx of input.jTxs) {
-      if (
-        isEntityRegistryActionJTx(jTx) &&
-        jTx.data.runtimeSubmitAttempt?.attemptId === attemptId
-      ) matches.push({ jurisdictionName: input.jurisdictionName, jTx });
-    }
-  }
-  if (matches.length > 1) throw new Error(`ENTITY_REGISTRY_ACTION_PENDING_ATTEMPT_DUPLICATED:${attemptId}`);
-  return matches[0] ?? null;
-};
+const findPendingAttempt = (env: RuntimeReplica, attemptId: string): PendingActionAttempt | null =>
+  findPendingSubmitJTx(env, attemptId, isEntityRegistryActionJTx, 'ENTITY_REGISTRY_ACTION_PENDING_ATTEMPT_DUPLICATED');
 
 const pendingMatchesResult = (
   pending: PendingActionAttempt,
@@ -105,54 +99,11 @@ const pendingMatchesResult = (
   );
 };
 
-const findRecordedFingerprint = (env: RuntimeReplica, attemptId: string): string | null => {
-  let found: string | null = null;
-  for (const replica of env.state.eReplicas.values()) {
-    const local = replica.entityRegistryActionSubmitState;
-    if (!local) continue;
-    const journal = local.resultFingerprints?.[attemptId];
-    const last = local.lastResultAttemptId === attemptId ? local.lastResultFingerprint : undefined;
-    if (local.lastResultAttemptId === attemptId && !last) {
-      throw new Error(`ENTITY_REGISTRY_ACTION_RESULT_FINGERPRINT_MISSING:${attemptId}`);
-    }
-    if (journal !== undefined && last !== undefined && journal !== last) {
-      throw new Error(`ENTITY_REGISTRY_ACTION_RESULT_RECORDED_CONFLICT:${attemptId}`);
-    }
-    const fingerprint = journal ?? last;
-    if (fingerprint === undefined) continue;
-    if (found !== null && found !== fingerprint) {
-      throw new Error(`ENTITY_REGISTRY_ACTION_RESULT_RECORDED_CONFLICT:${attemptId}`);
-    }
-    found = fingerprint;
-  }
-  return found;
-};
+const findRecordedFingerprint = (env: RuntimeReplica, attemptId: string): string | null =>
+  findRecordedSubmitFingerprint(env, attemptId, (replica) => replica.entityRegistryActionSubmitState, ACTION_JOURNAL_CODES);
 
-const removePendingEntityRegistryActionAttempt = (env: RuntimeReplica, attemptId: string): void => {
-  const remaining = (env.infrastructure?.pendingCommittedJOutbox ?? []).flatMap((input) => {
-    const jTxs = input.jTxs.filter((jTx) => !(
-      isEntityRegistryActionJTx(jTx) &&
-      jTx.data.runtimeSubmitAttempt?.attemptId === attemptId
-    ));
-    return jTxs.length > 0 ? [{ jurisdictionName: input.jurisdictionName, jTxs }] : [];
-  });
-  if (env.infrastructure) env.infrastructure.pendingCommittedJOutbox = remaining;
-};
-
-const activePendingAttemptIds = (env: RuntimeReplica, replica: EntityReplica): Set<string> => {
-  const active = new Set<string>();
-  for (const input of env.infrastructure?.pendingCommittedJOutbox ?? []) {
-    for (const jTx of input.jTxs) {
-      if (
-        isEntityRegistryActionJTx(jTx) &&
-        normalizeSubmitId(jTx.entityId) === normalizeSubmitId(replica.entityId) &&
-        normalizeSubmitId(jTx.data.signerId) === normalizeSubmitId(replica.signerId) &&
-        jTx.data.runtimeSubmitAttempt
-      ) active.add(jTx.data.runtimeSubmitAttempt.attemptId);
-    }
-  }
-  return active;
-};
+const removePendingEntityRegistryActionAttempt = (env: RuntimeReplica, attemptId: string): void =>
+  removePendingSubmitJTx(env, attemptId, isEntityRegistryActionJTx);
 
 const buildResultJournal = (
   env: RuntimeReplica,
@@ -162,31 +113,16 @@ const buildResultJournal = (
 ): Pick<EntityRegistryActionSubmitState, 'resultFingerprints' | 'resultFingerprintOrder'> => {
   const local = replica.entityRegistryActionSubmitState;
   if (!local) throw new Error(`ENTITY_REGISTRY_ACTION_RESULT_ATTEMPT_MISMATCH:${attemptId}`);
-  const existing = local.resultFingerprints ?? {};
-  const order = local.resultFingerprintOrder ?? Object.keys(existing);
-  if (new Set(order).size !== order.length) throw new Error('ENTITY_REGISTRY_ACTION_RESULT_JOURNAL_ORDER_DUPLICATE');
-  if (order.some((id) => existing[id] === undefined) || order.length !== Object.keys(existing).length) {
-    throw new Error('ENTITY_REGISTRY_ACTION_RESULT_JOURNAL_ORDER_INVALID');
-  }
-  const nextOrder = [...order.filter((id) => id !== attemptId), attemptId];
-  const retained = activePendingAttemptIds(env, replica);
-  if (retained.size > ENTITY_REGISTRY_ACTION_RESULT_FINGERPRINT_LIMIT) {
-    throw new Error(`ENTITY_REGISTRY_ACTION_ACTIVE_ATTEMPT_CAPACITY_EXCEEDED:${retained.size}`);
-  }
-  for (let index = nextOrder.length - 1; index >= 0 && retained.size < ENTITY_REGISTRY_ACTION_RESULT_FINGERPRINT_LIMIT; index -= 1) {
-    const entryId = nextOrder[index];
-    if (entryId) retained.add(entryId);
-  }
-  const resultFingerprintOrder = nextOrder.filter((id) => retained.has(id));
-  const all: Record<string, string> = { ...existing, [attemptId]: fingerprint };
-  return {
-    resultFingerprintOrder,
-    resultFingerprints: Object.fromEntries(resultFingerprintOrder.map((id) => {
-      const value = all[id];
-      if (value === undefined) throw new Error(`ENTITY_REGISTRY_ACTION_RESULT_FINGERPRINT_MISSING:${id}`);
-      return [id, value];
-    })),
-  };
+  return buildBoundedSubmitResultJournal(
+    env,
+    replica,
+    local,
+    attemptId,
+    fingerprint,
+    ENTITY_REGISTRY_ACTION_RESULT_FINGERPRINT_LIMIT,
+    isEntityRegistryActionJTx,
+    ACTION_JOURNAL_CODES,
+  );
 };
 
 export const makeEntityRegistryActionResultRuntimeTx = (
