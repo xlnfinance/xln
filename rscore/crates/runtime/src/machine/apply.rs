@@ -2623,6 +2623,26 @@ fn account_input_wire_digest(work: &EntityPendingWork) -> Option<[u8; 32]> {
     }
 }
 
+// The scheduler selects against frame-start state. Match TS
+// prioritizeScheduledWakeTransactions even with an existing mempool.
+fn enqueue_scheduled_wake(
+    mempool: &mut VecDeque<EntityPendingWork>,
+    work: EntityPendingWork,
+) -> Result<(), RuntimeMachineError> {
+    if let Some(existing) = mempool.iter().find_map(EntityPendingWork::scheduled_wake) {
+        if Some(existing) != work.scheduled_wake() {
+            return Err(RuntimeMachineError::Scheduler(
+                SchedulerError::InvalidWake {
+                    detail: "SCHEDULED_WAKE_CONFLICTING_INPUTS".into(),
+                },
+            ));
+        }
+        mempool.retain(|item| item.scheduled_wake().is_none());
+    }
+    mempool.push_front(work);
+    Ok(())
+}
+
 pub(super) fn append_entity_pending_work(
     mempool: &mut VecDeque<EntityPendingWork>,
     pending: Vec<EntityPendingWork>,
@@ -2637,6 +2657,10 @@ pub(super) fn append_entity_pending_work(
         .filter_map(account_input_wire_digest)
         .collect::<BTreeSet<_>>();
     for work in pending {
+        if work.scheduled_wake().is_some() {
+            enqueue_scheduled_wake(mempool, work)?;
+            continue;
+        }
         let Some(wire) = account_input_wire_digest(&work) else {
             mempool.push_back(work);
             continue;
@@ -3238,6 +3262,26 @@ fn apply_runtime_inner(
             });
             group.recorded_scheduled_wake = true;
         }
+        if j_prefix_attestation.is_some() {
+            // TS isProposalDeferrableEntityInput commits a J-prefix inline.
+            // Admit all earlier inputs, propose only this owner now, and keep
+            // other owners queued in their original deferred proposal order.
+            let group = deferred_groups.remove(group_index);
+            deferred_indexes.retain(|_, index| {
+                if *index == group_index {
+                    return false;
+                }
+                if *index > group_index {
+                    *index -= 1;
+                }
+                true
+            });
+            segments.push(PendingEntitySegment {
+                groups: vec![group],
+                derived: false,
+                admission: SegmentAdmission::Deferred(std::mem::take(&mut deferred_admissions)),
+            });
+        }
         position += 1;
     }
     flush_deferred_entity_groups(
@@ -3369,6 +3413,7 @@ fn apply_runtime_inner(
     };
     let mut account_commits = Vec::new();
     let mut synthetic_inputs = Vec::new();
+    let mut prefix_wakes = BTreeMap::new();
     let mut segments = VecDeque::from(segments);
     let mut cascade_round = 0_usize;
     let mut local_event_count = 0_usize;
@@ -3501,6 +3546,12 @@ fn apply_runtime_inner(
                 }
                 continue;
             }
+            // A selected wake runs before the inline J-prefix. Preserve that
+            // order in the live WAL so replay sees one proposal for both.
+            let wake_before = group
+                .j_observation
+                .as_ref()
+                .and_then(|_| group.input_positions.first().copied());
             let mut applied = apply_entity_group(
                 slot,
                 group,
@@ -3584,7 +3635,15 @@ fn apply_runtime_inner(
                     .canonical_wire_bytes
                     .checked_add(wire_bytes)
                     .ok_or(RuntimeMachineError::WireBytesOverflow)?;
-                synthetic_inputs.push(canonical);
+                if let Some(index) = wake_before {
+                    if prefix_wakes.insert(index, canonical).is_some() {
+                        return Err(RuntimeMachineError::EntityStateMap(
+                            "DUPLICATE_PREFIX_WAKE".into(),
+                        ));
+                    }
+                } else {
+                    synthetic_inputs.push(canonical);
+                }
             }
             account_commits.extend(applied.account_commits);
             for action in &applied.post_commit_j_actions {
@@ -3766,10 +3825,16 @@ fn apply_runtime_inner(
     replica.state.timestamp = frame.frame.timestamp;
     replica.state.finalized_j_height = frame.frame.finalized_j_height;
 
-    let mut canonical_entity_inputs = canonical_slots
-        .into_iter()
-        .collect::<Option<Vec<_>>>()
-        .ok_or(RuntimeMachineError::InputCountOverflow)?;
+    let mut canonical_entity_inputs =
+        Vec::with_capacity(canonical_slots.len() + prefix_wakes.len() + synthetic_inputs.len());
+    for (index, slot) in canonical_slots.into_iter().enumerate() {
+        if !prefix_wakes.is_empty()
+            && let Some(wake) = prefix_wakes.remove(&index)
+        {
+            canonical_entity_inputs.push(wake);
+        }
+        canonical_entity_inputs.push(slot.ok_or(RuntimeMachineError::InputCountOverflow)?);
+    }
     canonical_entity_inputs.extend(synthetic_inputs);
     let entity_frame_count = outputs.entities.len();
     Ok(RuntimeApplyResult {
@@ -3875,9 +3940,10 @@ fn apply_entity_group(
     if let Some(scheduled) = group.wake.as_ref().and_then(|wake| wake.scheduled.as_ref()) {
         if !group.recorded_scheduled_wake {
             let (tx, canonical) = scheduled_wake_entity_input(group.entity_id, scheduled)?;
-            slot.replica
-                .entity_mempool
-                .push_front(EntityPendingWork::Projected(tx));
+            enqueue_scheduled_wake(
+                &mut slot.replica.entity_mempool,
+                EntityPendingWork::Projected(tx),
+            )?;
             synthetic_input = Some(canonical);
         }
     } else if group.input_positions.is_empty() && group.wake.is_some() {
@@ -6722,7 +6788,46 @@ mod tests {
     }
 
     #[test]
+    fn j_prefix_commits_before_later_inputs_but_includes_earlier_admissions() {
+        for prefix_first in [true, false] {
+            let (runtime, mut input) = ordered_observation_fixture();
+            let signer = crate::machine::tests::entity_signer_id();
+            let chat = RuntimeEntityInput::decode(serde_json::json!({
+                "entityId": super::render_word(&crate::machine::tests::owner_bytes()),
+                "signerId": signer,
+                "entityTxs": [{"type": "chat", "data": {"from": signer, "message": "after observation"}}],
+            })).unwrap();
+            input.entity_inputs.insert(usize::from(prefix_first), chat);
+            let live = super::apply_runtime_live(
+                runtime,
+                crate::RuntimeLiveInput {
+                    runtime_txs: input.runtime_txs,
+                    entity_inputs: input.entity_inputs,
+                    timestamp: input.frame.timestamp,
+                    finalized_j_height: input.frame.finalized_j_height,
+                },
+                &mut crate::CanonicalEntityInfraMaterializer::new(),
+            )
+            .expect("live prefix boundary");
+            let rounds = &live.outputs.entities;
+            assert_eq!(rounds.len(), if prefix_first { 2 } else { 1 });
+            assert_eq!(live.applied_frame.as_ref().unwrap().entity_inputs.len(), 2);
+            if prefix_first {
+                assert_eq!(
+                    rounds[1].entity_frame_height,
+                    rounds[0].entity_frame_height + 1
+                );
+            }
+        }
+    }
+
+    #[test]
     fn live_due_wake_and_observed_j_prefix_share_one_entity_round_and_replay_exactly() {
+        check_due_wake_j_prefix(false);
+        check_due_wake_j_prefix(true);
+    }
+
+    fn check_due_wake_j_prefix(retained: bool) {
         let setup = || {
             let (mut runtime, input) = ordered_observation_fixture();
             let key = crate::RuntimeEntityKey::new(
@@ -6750,6 +6855,19 @@ mod tests {
                 )]))
                 .unwrap(),
             });
+            if retained {
+                let chat = RuntimeEntityInput::decode(serde_json::json!({
+                    "entityId": super::render_word(&key.entity_id),
+                    "signerId": key.signer_id,
+                    "entityTxs": [{"type": "chat", "data": {"from": key.signer_id, "message": "retained"}}],
+                })).unwrap();
+                runtime
+                    .e_replicas
+                    .get_mut(&key)
+                    .unwrap()
+                    .entity_mempool
+                    .extend(chat.into_parts().1);
+            }
             (runtime, input, key)
         };
         let (runtime, input, key) = setup();
@@ -6775,7 +6893,15 @@ mod tests {
             .frame;
         assert_eq!(
             head.txs.iter().map(|tx| tx.kind).collect::<Vec<_>>(),
-            vec![EntityTxKind::ScheduledWake, EntityTxKind::JEvent]
+            if retained {
+                vec![
+                    EntityTxKind::ScheduledWake,
+                    EntityTxKind::JEvent,
+                    EntityTxKind::EntityCommand,
+                ]
+            } else {
+                vec![EntityTxKind::ScheduledWake, EntityTxKind::JEvent]
+            }
         );
         assert_eq!(
             live.replica.state.e_replicas[&key]

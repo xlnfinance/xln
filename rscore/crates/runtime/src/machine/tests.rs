@@ -1569,6 +1569,26 @@ fn rejected_apply(
 }
 
 #[test]
+fn retained_wake_is_deduplicated_and_conflicting_jobs_are_rejected()
+-> Result<(), RuntimeMachineError> {
+    let mut pending = VecDeque::new();
+    for _ in 0..2 {
+        let work = recorded_due_wake_input(150)?.into_parts().1;
+        super::apply::append_entity_pending_work(&mut pending, work)?;
+    }
+    assert_eq!(pending.len(), 1);
+    let work = recorded_due_wake_input(151)?.into_parts().1;
+    let error = super::apply::append_entity_pending_work(&mut pending, work).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("SCHEDULED_WAKE_CONFLICTING_INPUTS")
+    );
+    assert_eq!(pending.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn exact_replay_rejects_invalid_or_duplicate_recorded_wake() -> Result<(), RuntimeMachineError> {
     let invalid = rejected_apply(apply_runtime(
         runtime_with_due_hook()?,
