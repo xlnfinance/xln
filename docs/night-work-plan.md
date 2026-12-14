@@ -1,10 +1,26 @@
 # Release handoff
 
-The [release queue](../todo.md) remains open. Local results on 2026-12-13 cover test funds only.
+The [release queue](../todo.md) remains open. All December 14 measurements used
+local test funds. Only a fresh full run on the same clean candidate can certify it.
 
-- **Candidate** — `95c0c0c23` is the last revision with a complete local contract run. The subsequent Merkle change `fcbc2ffc0` passed 41 focused tests. It requires fresh release evidence.
-- **Last green run** — On clean `95c0c0c23`, `bun run check`, 311 Hardhat tests, 213 Foundry tests, 90 focused TypeScript tests, 97 custody tests, six recovery tests and two watchtower cases passed. A signed mixed-token batch matched the old contract on all 13 logs, balances, nonce and two revert codes. All 3,240 settlement comparisons agreed.
+- **Exchange** — The [measurement receipt](evidence/exchange-local-20261214.json)
+  separates in-memory matching, signed Account operations and live settlement.
+  The 10,000 settled trades/s target remains open. Use [the stand commands](parallel.md#7-commands).
+- **Runtime** — The [exception inventory](security/failure-taxonomy-scan.md) covers
+  928 explicit sites. Invalid signatures are rejected before broadcast and chain
+  read errors remain retryable. The [review brief](security/external-audit-brief.md)
+  links the contract and consensus reviews. A packet does not constitute sign-off.
+- **Recovery** — All nine native TRON phases passed in sequence on a fresh private
+  chain, including same-J restore and the offline watchtower replay. The standalone
+  watchtower smoke passed. Re-run with the candidate to seal its evidence.
+- **Compatibility** — Deploy the optional Rust process and its client together at
+  ABI 41. TypeScript remains the launch engine. Keep signed commitments on recovery.
+- **First external blocker** — The existing testnet fails Hub journal replay.
+  Compare the recovered outbox on an isolated copy before considering a release.
+  Preserve the original WAL, commitments and operator diagnostics.
+- **Next command** — Run `bun run gate:mainnet --include-soak --include-scale` on a clean
+  revision. Retain the first failed step, source identity and test receipts.
+
+## Earlier local evidence
+
 - **Artifact** — [Local stack receipt](evidence/local-stack-95c0c0c23.json) records the seven EVM and TVM sizes, private java-tron deployment hashes, deposit and signed withdrawal. Minimum runtime headroom was 531 bytes. The receipt covers two native phases only.
-- **First open gate** — Full single-revision release certification is pending. No current green CI streak or production activation is claimed. The [archived Sepolia check](evidence/evm-bytecode-sepolia-20261210.json) refers to the retired stack.
-- **Next command** — Run `bun run gate:release` on the frozen candidate before the full mainnet rehearsal.
-- **Remaining gates** — Both wallets' financial journeys, the remaining native TRON phases, scale and one-hour soak, controlled real-clock disputes and exits, production health, the [operations drill](deployment/ops-runbook.md), exception taxonomy, ten green CI runs and broader TypeScript/Solidity parity remain in [todo.md](../todo.md).

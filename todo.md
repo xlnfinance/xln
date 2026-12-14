@@ -15,24 +15,23 @@ evidence never authorizes real-funds activation.
 
 ## Mainnet v1 blockers, in order
 
-1. Clean single-SHA certification on Mac Studio / prod (never run heavy suites on the laptop; owner 2026-12-05) of stages 5–10 of `bun run gate:mainnet --include-soak --include-scale`: `test:e2e:full` (160/160), native TRON seven financial phases plus watchtower and watchtower restore, `test:watchtower:smoke`, `prod:health:capped-testnet`, `bench:radapter:hub100k:hot10k`, and uninterrupted 1h soak, with durable evidence under `docs/evidence/` (`gate:release` 43/43, `check` 45/45, `security:audit-pack`, and `DisputeGasAdmissionTest` 43/43 are green on `0e20b6cf7`).
+1. Certify one clean SHA with `bun run gate:mainnet --include-soak --include-scale` and
+   retain receipts under `docs/evidence/`. Full local testing on this MacBook is authorized
+   for this run (owner, 2026-12-14). Include all browser tests, nine native TRON phases,
+   watchtower recovery, production health, 100k storage and uninterrupted 1h soak.
 2. Self-hosted controlled EVM (up to 3 EVM chains) and native TRON testnets on our production
    server (owner-controlled funds; no external public testnet faucets needed) on current bytecode
    with a real clock: three disputes (own collateral; counterparty owes beyond collateral -> exact
    payout plus debt row; stale dispute against an offline wallet -> watchtower counters) and
    secured/unsecured exits.
-4. Production server upgrade (`xln.finance` -> 8 vCPU / 32 GB NVMe), deploy final green SHA, and
-   pass post-deploy `bun run prod:health:capped-testnet`.
+4. Resolve the testnet Hub replay divergence on an isolated copy. The persisted outbox
+   matches the recorded commitment. Keep the replay integrity check and restore health access.
+   The 8 vCPU / 32 GB upgrade is on hold (owner, 2026-12-14, no paid changes).
+   Deploy a separately approved green SHA and pass `bun run prod:health:capped-testnet`.
 5. Real mainnet operations runbook drilled: chain/RPC, operator keys, watchtower gas policy,
    backup/restore and last-resort dispute drills, monitoring thresholds, rollback
    (`bun run deploy:mainnet` fail-closed non-destructive guard active since `daf591940`).
-6. Runtime exception taxonomy closure: classify every remaining runtime exception as `drop`,
-   `defer`, `debug-assert` or `fatal` with cited evidence (`A1` pre-commit reject, `B12`
-   typed J-batch errors, `B5` coded error matching and `check-failure-taxonomy-scan.ts` active).
 7. Honest GitHub CI green on `main` for 10 consecutive runs (`push: [main]` enabled in `aaa0e1d64`).
-8. Expand `TS = Solidity` entitlement differential harness beyond HTLC timestamp and swap-dispute
-   vectors (`a20d8e5ab`) and include consensus/Hanko + contract-governance manual-review packets
-   for authorized reviewers.
 9. Optional pre-mainnet ABI polish (owner sign-off if doing one final contract redeploy): relax
    `Court.sol` counter-dispute `ResponseSeconds` equality and drop dead ABI fields (`cooperative`,
    `starterCounterArguments`; `DepositoryOps` double Hanko decode/ecrecover already closed via
@@ -42,8 +41,10 @@ evidence never authorizes real-funds activation.
 
 - Rust (`rscore/`) H1 financial parity and history-reader counterexamples (post-launch high-TPS
   accelerator; TS is the sole v1 launch engine).
-- Valid 1,000-user live TPS certification run on dedicated hardware under AGENTS.md rules
-  (latest local run on `64689e03f`: 20,000/20,000 payments, 0 pending ACKs, 25.46s vs 25.00s).
+- Certify live H1 payments and same-J exchange. The [local results](docs/evidence/exchange-local-20261214.json)
+  show 20,000 deliveries in 26.197 s including drain (limit 25 s) and 10,000 bilateral trades
+  in 23.279 s (429.57/s, target 10,000/s). Investigate the three unmatched trades with the
+  optional 1,000-input frame limit before enabling it. See [reproduction](docs/parallel.md#7-commands).
 - Architecture type-tightening wave (post-v1.1 zero-hurry refactor): expand branded IDs (`B1`),
   eliminate optional fields on `EntityState` (`B2`, state-root change) and schema-derived `AccountTx`/
   `EntityTx` unified hashing (`A3`, consensus-hash change), split `RuntimeReplica` (`B3`), unify
@@ -60,7 +61,7 @@ A candidate is publishable only after all of the following are green on the same
 and the independent contract/runtime audit reports no blocker:
 
 - `bun run check`
-- `bun run gate:release` (all 43 steps from step 1)
+- `bun run gate:release` (all 45 steps from step 1)
 - `bun run gate:mainnet` (includes 1h uninterrupted soak + native TRON)
 - post-deploy `bun run prod:health`
 - green unit tests, deterministic scenarios and React + Svelte browser E2E on the same bytes
