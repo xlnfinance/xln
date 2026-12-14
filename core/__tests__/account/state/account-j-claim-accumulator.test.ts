@@ -184,4 +184,20 @@ describe('account J-claim authenticated retention', () => {
     expect(() => collectReachableAccountJClaimNodes(malformed, [{ version: 1, root, count: 2n }]))
       .toThrow('ACCOUNT_J_CLAIM_TREE_NON_CANONICAL_PATH');
   });
+
+  test('delete rejects inconsistent count === 1n against branch-or-leaf path depth', () => {
+    const store = new Map<string, AccountJClaimNode>();
+    const first = record('left', 1, '1');
+    const second = record('left', 2, '2');
+    const step1 = insert(store, createEmptyAccountJClaimAccumulator(), first);
+    const step2 = insert(store, step1.state, second);
+
+    const proofForTwo = createAccountJClaimProof(store, step2.state.root, first);
+    expect(() => applyAccountJClaimDelete({ ...step2.state, count: 1n }, first, proofForTwo))
+      .toThrow('ACCOUNT_J_CLAIM_TREE_COUNT_MISMATCH');
+
+    const proofForOne = createAccountJClaimProof(store, step1.state.root, first);
+    expect(() => applyAccountJClaimDelete({ ...step1.state, count: 2n }, first, proofForOne))
+      .toThrow('ACCOUNT_J_CLAIM_TREE_COUNT_MISMATCH');
+  });
 });

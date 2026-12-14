@@ -48,15 +48,28 @@ const sealEntityCollectionValue = <Value>(value: Value): Value => {
   return Object.freeze(copy) as Value;
 };
 
-const options = <Value>(keyCodec: EntityCollectionKeyCodec): PersistentRadixValueMapOptions<string, Value> => ({
+const TEXT_KEY_COLLECTION_OPTIONS: PersistentRadixValueMapOptions<string, unknown> = {
   radix: 16 as const,
   ownKey: (key: string): string => key,
-  keyBytes: keyCodec === 'paybookHashlock' ? encodePaybookHashlockKey : encodeRawRadixTextKey,
-  valueHash: (value: Value): string => valueHash(value),
+  keyBytes: encodeRawRadixTextKey,
+  valueHash: (value: unknown): string => valueHash(value),
   // A leaf and every nested record are immutable behind the committed root.
   // Candidate mutation must first fork this one bounded (<10 KiB) leaf.
-  ownValue: (value: Value): Value => sealEntityCollectionValue(value),
-});
+  ownValue: (value: unknown): unknown => sealEntityCollectionValue(value),
+};
+
+const PAYBOOK_HASHLOCK_COLLECTION_OPTIONS: PersistentRadixValueMapOptions<string, unknown> = {
+  radix: 16 as const,
+  ownKey: (key: string): string => key,
+  keyBytes: encodePaybookHashlockKey,
+  valueHash: (value: unknown): string => valueHash(value),
+  ownValue: (value: unknown): unknown => sealEntityCollectionValue(value),
+};
+
+const options = <Value>(keyCodec: EntityCollectionKeyCodec): PersistentRadixValueMapOptions<string, Value> =>
+  (keyCodec === 'paybookHashlock'
+    ? PAYBOOK_HASHLOCK_COLLECTION_OPTIONS
+    : TEXT_KEY_COLLECTION_OPTIONS) as PersistentRadixValueMapOptions<string, Value>;
 
 /** Committed map: raw keys and typed values in leaves; hashes exist only on branches. */
 export class PersistentEntityCollectionMap<Value> implements Map<string, Value> {
@@ -231,13 +244,15 @@ export class EntityCollectionCandidateMap<Value> implements Map<string, Value> {
   /** Claim one exact leaf for mutation; ordinary reads never dirty the root. */
   getForWrite(key: string): Value | undefined {
     this.#requireActive();
+    // Always invalidate any cached seal projection at claim time: callers mutate
+    // already-claimed mutable drafts in place without calling `.set()` again.
+    this.#projection = undefined;
     if (this.#deleted.has(key)) return undefined;
-    const changed = this.#changes.get(key);
-    if (changed !== undefined) {
+    if (this.#changes.has(key)) {
+      const changed = this.#changes.get(key);
       if (typeof changed === 'object' && changed !== null && Object.isFrozen(changed)) {
         const forked = this.#forkValue(changed);
         this.#changes.set(key, forked);
-        this.#projection = undefined;
         return forked;
       }
       return changed;
@@ -297,7 +312,8 @@ export class EntityCollectionCandidateMap<Value> implements Map<string, Value> {
   *entries(): MapIterator<[string, Value]> {
     if (!this.#cleared) {
       for (const [key, value] of this.#base) {
-        if (!this.#deleted.has(key)) yield [key, this.#changes.get(key) ?? value];
+        if (this.#deleted.has(key)) continue;
+        yield [key, this.#changes.has(key) ? (this.#changes.get(key) as Value) : value];
       }
     }
     for (const [key, value] of this.#changes) {

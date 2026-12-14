@@ -67,4 +67,36 @@ describe('persistent Entity collection radix', () => {
       'paybookHashlock',
     )).toThrow('PAYBOOK_HASHLOCK_KEY_INVALID');
   });
+
+  test('diffing candidate seals reuses singleton options and invalidates #projection on in-place draft claims', () => {
+    for (const codec of ['text', 'paybookHashlock'] as const) {
+      const keyA = codec === 'paybookHashlock' ? `0x${'11'.repeat(32)}` : 'lock-a';
+      const keyB = codec === 'paybookHashlock' ? `0x${'22'.repeat(32)}` : 'lock-b';
+      const base = PersistentEntityCollectionMap.from(
+        new Map([[keyA, { amount: 1n }], [keyB, { amount: 2n }]]),
+        codec,
+      );
+      const candidate = new EntityCollectionCandidateMap(base, value => ({ ...value }));
+      const draft = candidate.getForWrite(keyA);
+      if (!draft) throw new Error('TEST_DRAFT_MISSING');
+      draft.amount = 5n;
+      // Inspect rootHash halfway through, then re-claim the same already-mutable draft and mutate in place.
+      const midRoot = candidate.rootHash();
+      const draftAgain = candidate.getForWrite(keyA);
+      if (!draftAgain) throw new Error('TEST_DRAFT_MISSING_AGAIN');
+      draftAgain.amount = 9n;
+      const committed = candidate.sealCandidate();
+      expect(committed.rootHash()).not.toBe(midRoot);
+      expect(committed.get(keyA)?.amount).toBe(9n);
+      const diff = committed.nodeChangesSince(base);
+      expect(diff.puts.some(record => record.kind === 'leaf' && record.key === keyA)).toBe(true);
+    }
+  });
+
+  test('entries() yields explicit null values rather than falling back to base', () => {
+    const base = PersistentEntityCollectionMap.from<number | null>(new Map([['k', 1]]));
+    const candidate = new EntityCollectionCandidateMap<number | null>(base, value => value);
+    candidate.set('k', null);
+    expect([...candidate.entries()]).toEqual([['k', null]]);
+  });
 });

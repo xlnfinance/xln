@@ -107,8 +107,6 @@ export { computeStorageFrameHash, computeStoragePostStateHash } from './hashes';
 export { verifyStorageSnapshotAtHeight } from './read/verify';
 export {
   findStorageLatestSnapshotAtOrBelow,
-  hydrateAccountJClaimRootNodesFromStorage,
-  hydrateCertifiedBoardRootNodesFromStorage,
   listStorageSnapshotEntityIds,
   listStorageSnapshotHeights,
   listStorageSnapshotReplicaMetas,

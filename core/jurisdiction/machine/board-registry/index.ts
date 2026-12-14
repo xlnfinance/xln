@@ -650,6 +650,9 @@ export const verifyCertifiedBoardProof = (
     if (actualHash !== expectedHash) throw new Error(`CERTIFIED_BOARD_PROOF_LINK_INVALID:${index}`);
     if (node.type === 'leaf') {
       if (index !== proof.nodes.length - 1) throw new Error('CERTIFIED_BOARD_PROOF_TRAILING_NODES');
+      if (node.key !== normalizeBytes32(node.key, 'NODE_KEY')) {
+        throw new Error('CERTIFIED_BOARD_NODE_KEY_NON_CANONICAL');
+      }
       return node.key === key ? { ...node.record } : null;
     }
     if (node.bit <= previousBit) throw new Error(`CERTIFIED_BOARD_BRANCH_ORDER_INVALID:${previousBit}:${node.bit}`);

@@ -98,4 +98,26 @@ describe('Account collection overlay', () => {
     expect(base.rootHash()).toBe(beforeRoot);
     expect(base.coldRootHash()).toBe(beforeRoot);
   });
+
+  test('pendingWithdrawals signature update preserves commitment root while emitting LevelDB leaf put', () => {
+    const unsigned = {
+      entityId: `0x${'11'.repeat(32)}`,
+      chainId: 31_337,
+      depository: `0x${'22'.repeat(20)}`,
+      tokenId: 1,
+      amount: 100n,
+      nonce: 1,
+      signature: '',
+    };
+    const base = PersistentAccountStateMap.fromEntries<string, typeof unsigned>(
+      'pendingWithdrawals',
+      [['w1', unsigned], ['w2', { ...unsigned, nonce: 2 }]],
+    );
+    const owner = beginAccountCollectionOverlay(base);
+    owner.view.put('w1', { ...unsigned, signature: `0x${'ab'.repeat(65)}` });
+    const prepared = prepareAccountCollectionOverlay(owner);
+    expect(prepared.values.rootHash()).toBe(base.rootHash());
+    expect(prepared.nodeChanges.dels).toHaveLength(0);
+    expect(prepared.nodeChanges.puts.some(record => record.kind === 'leaf' && record.key === 'w1')).toBe(true);
+  });
 });

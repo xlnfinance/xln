@@ -512,4 +512,48 @@ describe('PersistentRadixValueMap', () => {
       }
     }
   });
+
+  test('rejects relinked branch children whose path violates parent prefix or slot', () => {
+    const treeOptions = { ...options, keyBytes: encodeRawRadixTextKey };
+    const source = fromMap([['aa', '1'], ['ab', '2'], ['bb', '3']], treeOptions);
+    const records = [...source.nodeRecords()];
+    const rootIndex = records.findIndex(record => record.kind === 'branch' && record.path.length === 0);
+    const root = records[rootIndex];
+    if (!root || root.kind !== 'branch' || !root.children[0]) {
+      throw new Error('TEST_BRANCH_MISSING');
+    }
+    const invalidChild = {
+      ...root,
+      children: root.children.map((child, idx) =>
+        idx === 0 ? { ...child, slot: (child.slot + 1) % 16 } : child),
+    };
+    const tampered = records.map((record, idx) => (idx === rootIndex ? invalidChild : record));
+    expect(() => PersistentRadixValueMap.fromNodeRecords(tampered, treeOptions))
+      .toThrow('PERSISTENT_RADIX_CHILD_PATH_INVALID');
+  });
+
+  test('emits storage leaf puts when hashes match but storageValueEqual returns false', () => {
+    const storageOptions = {
+      radix: 16 as const,
+      ownKey: (key: string): string => key,
+      keyBytes: encodeRawRadixTextKey,
+      valueHash: (value: Readonly<{ committed: number; sig: string }>): string =>
+        ethers.keccak256(new TextEncoder().encode(String(value.committed))),
+      ownValue: (value: Readonly<{ committed: number; sig: string }>) => value,
+      storageValueEqual: (
+        left: Readonly<{ committed: number; sig: string }>,
+        right: Readonly<{ committed: number; sig: string }>,
+      ): boolean => left.sig === right.sig,
+    };
+    const base = PersistentRadixValueMap.fromMap(
+      [['a', { committed: 1, sig: '' }], ['b', { committed: 2, sig: '' }]],
+      storageOptions,
+    );
+    const updated = base.updated('a', { committed: 1, sig: '0xsigned' });
+    expect(updated.rootHash()).toBe(base.rootHash());
+    const diff = updated.nodeChangesSince(base);
+    expect(diff.dels).toHaveLength(0);
+    expect(diff.puts).toHaveLength(1);
+    expect(diff.puts[0]).toMatchObject({ kind: 'leaf', key: 'a', value: { committed: 1, sig: '0xsigned' } });
+  });
 });

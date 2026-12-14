@@ -36,8 +36,9 @@ const ZERO_VALUE_HASH = `0x${'00'.repeat(32)}`;
 // key bytes copy them (makeRadixLeaf / fold), lookups only read.
 const ACCOUNT_KEY_BYTES_MEMO_MAX = 8192;
 const accountKeyBytesMemo = new Map<string, Uint8Array>();
+const normalizeAccountKey = (entityId: string): string => entityId.trim().toLowerCase();
 const accountKeyBytes = (entityId: string): Uint8Array => {
-  const normalized = entityId.trim().toLowerCase();
+  const normalized = normalizeAccountKey(entityId);
   const cached = accountKeyBytesMemo.get(normalized);
   if (cached) return cached;
   if (!/^0x[0-9a-f]{64}$/.test(normalized)) {
@@ -51,7 +52,7 @@ const accountKeyBytes = (entityId: string): Uint8Array => {
 
 const accountMapOptions = (valueHash: AccountValueHash) => ({
   radix: ACCOUNT_RADIX,
-  ownKey: (entityId: string): string => entityId.trim().toLowerCase(),
+  ownKey: normalizeAccountKey,
   keyBytes: accountKeyBytes,
   valueHash,
   ownValue: sealCommittedAccountValue,
@@ -372,68 +373,73 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
 
   get(entityId: string): AccountReplica | undefined {
     this.#requireActive();
-    if (this.#deleted.has(entityId)) return undefined;
-    const shell = this.#shells.get(entityId);
+    const key = normalizeAccountKey(entityId);
+    if (this.#deleted.has(key)) return undefined;
+    const shell = this.#shells.get(key);
     if (shell) return shell;
-    return this.#cleared ? undefined : this.#base.get(entityId);
+    return this.#cleared ? undefined : this.#base.get(key);
   }
 
   getForWrite(entityId: string): AccountReplica | undefined {
     this.#requireActive();
+    const key = normalizeAccountKey(entityId);
     this.#projection = undefined;
     this.#hashProjection = undefined;
     // A leaf the engine computed certifies bytes this caller is about to
     // change. Drop it here, at the one boundary every write passes through.
-    forgetEngineAccountLeaf(this.#base.ownerEntityId, entityId);
-    if (this.#deleted.has(entityId)) return undefined;
-    const existing = this.#shells.get(entityId);
+    forgetEngineAccountLeaf(this.#base.ownerEntityId, key);
+    if (this.#deleted.has(key)) return undefined;
+    const existing = this.#shells.get(key);
     if (existing) {
-      this.#bumpRevision(entityId);
-      if (existing === this.#base.get(entityId) || Object.isFrozen(existing)) {
+      this.#bumpRevision(key);
+      if (existing === this.#base.get(key) || Object.isFrozen(existing)) {
         const shell = forkAccountReplicaShell(existing);
-        this.#shells.set(entityId, shell);
-        candidateLog.debug('account.claimed_resealed', { entityId: entityId.slice(-8) });
+        this.#shells.set(key, shell);
+        candidateLog.debug('account.claimed_resealed', { entityId: key.slice(-8) });
         return shell;
       }
       return existing;
     }
     if (this.#cleared) return undefined;
-    const committed = this.#base.get(entityId);
+    const committed = this.#base.get(key);
     if (!committed) return undefined;
-    this.#bumpRevision(entityId);
+    this.#bumpRevision(key);
     const shell = forkAccountReplicaShell(committed);
-    this.#shells.set(entityId, shell);
-    candidateLog.debug('account.claimed', { entityId: entityId.slice(-8), height: shell.currentHeight });
+    this.#shells.set(key, shell);
+    candidateLog.debug('account.claimed', { entityId: key.slice(-8), height: shell.currentHeight });
     return shell;
   }
 
   has(entityId: string): boolean {
     this.#requireActive();
-    if (this.#deleted.has(entityId)) return false;
-    return this.#shells.has(entityId) || (!this.#cleared && this.#base.has(entityId));
+    const key = normalizeAccountKey(entityId);
+    if (this.#deleted.has(key)) return false;
+    return this.#shells.has(key) || (!this.#cleared && this.#base.has(key));
   }
 
   set(entityId: string, account: AccountReplica): this {
     this.#requireActive();
+    const key = normalizeAccountKey(entityId);
     this.#projection = undefined;
     this.#hashProjection = undefined;
-    forgetEngineAccountLeaf(this.#base.ownerEntityId, entityId);
-    this.#deleted.delete(entityId);
-    this.#shells.set(entityId, account);
-    this.#bumpRevision(entityId);
-    candidateLog.debug('account.replaced', { entityId: entityId.slice(-8), height: account.currentHeight });
+    forgetEngineAccountLeaf(this.#base.ownerEntityId, key);
+    this.#deleted.delete(key);
+    this.#shells.set(key, account);
+    this.#bumpRevision(key);
+    candidateLog.debug('account.replaced', { entityId: key.slice(-8), height: account.currentHeight });
     return this;
   }
 
   delete(entityId: string): boolean {
     this.#requireActive();
-    forgetEngineAccountLeaf(this.#base.ownerEntityId, entityId);
+    const key = normalizeAccountKey(entityId);
+    forgetEngineAccountLeaf(this.#base.ownerEntityId, key);
     this.#projection = undefined;
     this.#hashProjection = undefined;
-    const existed = this.has(entityId);
-    this.#shells.delete(entityId);
-    if (!this.#cleared && this.#base.has(entityId)) this.#deleted.add(entityId);
-    if (existed) this.#bumpRevision(entityId);
+    const existed = this.has(key);
+    this.#shells.delete(key);
+    if (!this.#cleared && this.#base.has(key)) this.#deleted.add(key);
+    if (existed) this.#bumpRevision(key);
     return existed;
   }
 
@@ -507,7 +513,8 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
   }
 
   getCertifiedBase(entityId: string): AccountReplica | undefined {
-    return this.#cleared ? undefined : this.#base.get(entityId);
+    const key = normalizeAccountKey(entityId);
+    return this.#cleared ? undefined : this.#base.get(key);
   }
 
   sealCandidate(): PersistentEntityAccountMap {
@@ -534,14 +541,16 @@ export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountRep
   /** Exact frame-local revision used only to reject stale worker results. */
   revision(entityId: string): number {
     this.#requireActive();
-    return Math.max(this.#clearRevision, this.#revisions.get(entityId) ?? 0);
+    const key = normalizeAccountKey(entityId);
+    return Math.max(this.#clearRevision, this.#revisions.get(key) ?? 0);
   }
 
   workMask(entityId: string): AccountWorkMask | undefined {
-    if (this.#deleted.has(entityId)) return undefined;
-    const account = this.#shells.get(entityId);
-    if (account) return classifyAccountWork(this.#base.ownerEntityId, entityId, account) || undefined;
-    return this.#cleared ? undefined : this.#base.workMask(entityId);
+    const key = normalizeAccountKey(entityId);
+    if (this.#deleted.has(key)) return undefined;
+    const account = this.#shells.get(key);
+    if (account) return classifyAccountWork(this.#base.ownerEntityId, key, account) || undefined;
+    return this.#cleared ? undefined : this.#base.workMask(key);
   }
 
   workCount(flag: AccountWorkFlag): number {

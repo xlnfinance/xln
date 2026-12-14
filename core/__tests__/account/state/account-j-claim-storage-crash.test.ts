@@ -148,7 +148,9 @@ describe('Account J-claim real storage crash recovery', () => {
           missingBatch.del(pathKey);
           await missingBatch.write();
           await expect(hydrateAccountJClaimRootNodesFromStorage(
-            createEmptyEnv(`${seed}:missing`), currentDb, [state],
+            createEmptyEnv(`${seed}:missing`),
+            currentDb,
+            [{ entityId, counterpartyId, side: side === 'left' ? 0 : 1, state }],
           )).rejects.toThrow(`ACCOUNT_J_CLAIM_PATH_NODE_MISSING:${state.root}`);
 
           const corruptNode: AccountJClaimNode = persistedNode.type === 'leaf'
@@ -161,7 +163,9 @@ describe('Account J-claim real storage crash recovery', () => {
           corruptBatch.put(pathKey, encodeBuffer({ ...persistedRow, node: corruptNode }));
           await corruptBatch.write();
           await expect(hydrateAccountJClaimRootNodesFromStorage(
-            createEmptyEnv(`${seed}:corrupt`), currentDb, [state],
+            createEmptyEnv(`${seed}:corrupt`),
+            currentDb,
+            [{ entityId, counterpartyId, side: side === 'left' ? 0 : 1, state }],
           )).rejects.toThrow('ACCOUNT_J_CLAIM_PATH_NODE_CORRUPT');
 
           const restoreBatch = currentDb.batch();

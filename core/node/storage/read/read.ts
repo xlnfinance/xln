@@ -191,16 +191,24 @@ const hydratePathNodeRoot = <TNode extends StoredBinaryPatriciaNode>(options: {
   }
 };
 
+export type ScopedAccountJClaimRoot = Readonly<{
+  entityId: string;
+  counterpartyId: string;
+  side: 0 | 1;
+  state: AccountJClaimAccumulatorState;
+}>;
+
 export const hydrateCertifiedBoardRootNodesFromStorage = async (
   env: RuntimeReplica,
   db: RuntimeDbLike,
+  ownerEntityId: string,
   root: string | undefined,
   snapshotHeight?: number,
 ): Promise<void> => {
   if (!root || root === EMPTY_CERTIFIED_BOARD_ROOT) return;
   const groups = await readPathNodeGroups({
     db,
-    livePrefix: keyCertifiedBoardNodePrefix(),
+    livePrefix: keyCertifiedBoardNodePrefix(ownerEntityId),
     scopeBytes: 33,
     ...(snapshotHeight === undefined ? {} : { snapshotHeight }),
     validate: validatePersistedCertifiedBoardPathNode,
@@ -220,24 +228,26 @@ export const hydrateCertifiedBoardRootNodesFromStorage = async (
 export const hydrateAccountJClaimRootNodesFromStorage = async (
   env: RuntimeReplica,
   db: RuntimeDbLike,
-  states: readonly AccountJClaimAccumulatorState[],
+  targets: readonly ScopedAccountJClaimRoot[],
   snapshotHeight?: number,
 ): Promise<void> => {
-  const groups = await readPathNodeGroups({
-    db,
-    livePrefix: keyAccountJClaimNodePrefix(),
-    scopeBytes: 66,
-    ...(snapshotHeight === undefined ? {} : { snapshotHeight }),
-    validate: validatePersistedAccountJClaimPathNode,
-    hashNode: hashAccountJClaimNode,
-    code: 'ACCOUNT_J_CLAIM_PATH_NODE',
-  });
   const store = getAccountJClaimNodeStore(env) as Map<string, AccountJClaimNode>;
-  for (const state of states) {
-    if (state.root === EMPTY_ACCOUNT_J_CLAIM_ROOT) continue;
+  const nonEmptyStates: AccountJClaimAccumulatorState[] = [];
+  for (const target of targets) {
+    if (target.state.root === EMPTY_ACCOUNT_J_CLAIM_ROOT) continue;
+    nonEmptyStates.push(target.state);
+    const groups = await readPathNodeGroups({
+      db,
+      livePrefix: keyAccountJClaimNodePrefix(target.entityId, target.counterpartyId, target.side),
+      scopeBytes: 66,
+      ...(snapshotHeight === undefined ? {} : { snapshotHeight }),
+      validate: validatePersistedAccountJClaimPathNode,
+      hashNode: hashAccountJClaimNode,
+      code: 'ACCOUNT_J_CLAIM_PATH_NODE',
+    });
     hydratePathNodeRoot({
       groups,
-      root: state.root,
+      root: target.state.root,
       target: store,
       keyForPath: (scope, path) => {
         const side = scope[65];
@@ -253,7 +263,7 @@ export const hydrateAccountJClaimRootNodesFromStorage = async (
       code: 'ACCOUNT_J_CLAIM_PATH_NODE',
     });
   }
-  collectReachableAccountJClaimNodes(store, states);
+  collectReachableAccountJClaimNodes(store, nonEmptyStates);
 };
 
 const hydrateEntityWithCertifiedBoardNodes = async (
@@ -266,13 +276,23 @@ const hydrateEntityWithCertifiedBoardNodes = async (
 ): Promise<EntityState> => {
   const state = hydrateEntityStateFromStorage({ core, accounts, books });
   const root = state.certifiedBoardState?.boardRegistryRoot;
-  await hydrateCertifiedBoardRootNodesFromStorage(env, db, root, snapshotHeight);
+  await hydrateCertifiedBoardRootNodesFromStorage(env, db, state.entityId, root, snapshotHeight);
   await hydrateAccountJClaimRootNodesFromStorage(
     env,
     db,
-    Array.from(state.accounts.values()).flatMap(account => [
-      account.state.leftPendingJClaims,
-      account.state.rightPendingJClaims,
+    Array.from(state.accounts.entries()).flatMap(([counterpartyId, account]) => [
+      {
+        entityId: state.entityId,
+        counterpartyId,
+        side: 0 as const,
+        state: account.state.leftPendingJClaims,
+      },
+      {
+        entityId: state.entityId,
+        counterpartyId,
+        side: 1 as const,
+        state: account.state.rightPendingJClaims,
+      },
     ]),
     snapshotHeight,
   );

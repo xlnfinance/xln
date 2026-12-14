@@ -1,4 +1,3 @@
-import { getLiveAccountJClaimAccumulatorStates } from '../../../entity/account/account-j-claim-node-store';
 import { createReplicaKey, formatReplicaKey } from '../../../protocol/identity';
 import {
   assertCertifiedJHistoryIntegrity,
@@ -18,13 +17,8 @@ import {
   applyCertifiedEntityHeadPlan,
   buildCertifiedEntityHeadPlan,
 } from '../../../entity/consensus/certified-head-plan';
-import {
-  hydrateAccountJClaimRootNodesFromStorage,
-  hydrateCertifiedBoardRootNodesFromStorage,
-} from '..';
 import { computeCanonicalEntityHash } from '../canonical-hash';
 import type { PersistedStorageReadApi } from '../read/persisted-read';
-import type { RuntimeStorageApiDeps } from '../runtime-storage-deps';
 import { assertPersistedJurisdictionsAvailable, resolvePersistedReplicaIdentity } from './identity';
 import { assertCrossJLocalCohorts } from '../../../runtime/delivery/topology/cross-j-topology';
 
@@ -170,29 +164,6 @@ const installPersistedEntityReplicas = async (
   }
 };
 
-const hydrateRestoredEntityTrees = async (
-  deps: RuntimeStorageApiDeps,
-  env: RuntimeReplica,
-  snapshotHeight?: number,
-): Promise<void> => {
-  const walDb = deps.getRuntimeWalDb(env);
-  const boardRoots = new Set(
-    Array.from(
-      env.state.eReplicas.values(),
-      replica => replica.state.certifiedBoardState?.boardRegistryRoot,
-    ).filter((value): value is string => Boolean(value)),
-  );
-  for (const root of boardRoots) {
-    await hydrateCertifiedBoardRootNodesFromStorage(env, walDb, root, snapshotHeight);
-  }
-  await hydrateAccountJClaimRootNodesFromStorage(
-    env,
-    walDb,
-    getLiveAccountJClaimAccumulatorStates(env),
-    snapshotHeight,
-  );
-};
-
 const seedPersistedBookRoots = (env: RuntimeReplica): void => {
   env.infrastructure ??= {};
   const roots = new Map<string, import('../../../books/swap/core').BookState>();
@@ -259,7 +230,6 @@ const verifyRestoredEntityLineage = (
 };
 
 export const restorePersistedEntityGraph = async (
-  deps: RuntimeStorageApiDeps,
   reads: PersistedStorageReadApi,
   env: RuntimeReplica,
   restoredStates: Map<string, EntityState>,
@@ -278,13 +248,6 @@ export const restorePersistedEntityGraph = async (
     usesLiveMaterializedCheckpoint,
   );
   assertCrossJLocalCohorts(env);
-  await hydrateRestoredEntityTrees(
-    deps,
-    env,
-    !usesLiveMaterializedCheckpoint && targetHeight === selectedSnapshotHeight
-      ? selectedSnapshotHeight
-      : undefined,
-  );
   // Keep the exact hydrated roots as the next materialization baseline.
   // Identity-sharing is what lets nodeChangesSince emit only dirty Patricia
   // paths after restart; reading the same bytes into a second tree would make

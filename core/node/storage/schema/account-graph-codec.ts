@@ -33,12 +33,20 @@ import {
 } from '../keys';
 import type { RuntimeDbLike } from '../types';
 
-export const ACCOUNT_TREE_NAMESPACE_TAG = Object.freeze(
-  Object.fromEntries(ACCOUNT_STATE_MAP_NAMESPACES.map((namespace, index) => [namespace, index + 1])) as Record<
-    AccountStateMapNamespace,
-    number
-  >,
-);
+export const ACCOUNT_TREE_NAMESPACE_TAG = Object.freeze({
+  deltas: 1,
+  locks: 2,
+  pulls: 3,
+  swapOffers: 4,
+  subcontracts: 5,
+  lendingIntents: 6,
+  requestedRebalance: 7,
+  requestedRebalanceFeeState: 8,
+  rebalanceFeePolicies: 9,
+  pendingWithdrawals: 10,
+  rebalanceShadowPolicy: 11,
+  rebalanceShadowSubmitted: 12,
+} as const satisfies Record<AccountStateMapNamespace, number>);
 
 const ACCOUNT_TREE_NAMESPACE_BY_TAG = new Map<number, AccountStateMapNamespace>(
   Object.entries(ACCOUNT_TREE_NAMESPACE_TAG).map(([namespace, tag]) => [tag, namespace as AccountStateMapNamespace]),

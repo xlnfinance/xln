@@ -135,6 +135,9 @@ export const applyAccountJClaimDelete = (
   if (!sameRecord(inspected.result.record, record)) throw new Error(`ACCOUNT_J_CLAIM_EQUIVOCATION:${key}`);
   if (!inspected.terminalHash) throw new Error('ACCOUNT_J_CLAIM_TERMINAL_HASH_MISSING');
   const replaced = [inspected.terminalHash, ...inspected.path.map((entry) => entry.hash)];
+  if ((state.count === 1n) !== (inspected.path.length === 0)) {
+    throw new Error('ACCOUNT_J_CLAIM_TREE_COUNT_MISMATCH');
+  }
   if (state.count === 1n) {
     return Object.freeze({ status: 'deleted', state: createEmptyAccountJClaimAccumulator(), newNodes: Object.freeze([]), replacedNodeHashes: Object.freeze(replaced) });
   }

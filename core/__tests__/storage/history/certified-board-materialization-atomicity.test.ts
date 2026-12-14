@@ -164,9 +164,9 @@ test('materializes certified-board root and path nodes atomically', async () => 
 
     const beforeCadence = await readEntityStorageLayout(walDb, entityId, keyLiveEntity(entityId));
     expect(beforeCadence?.doc.certifiedBoardState?.boardRegistryRoot).toBe(rootA);
-    await hydrateCertifiedBoardRootNodesFromStorage(createEmptyEnv(`${seed}:a`), walDb, rootA);
+    await hydrateCertifiedBoardRootNodesFromStorage(createEmptyEnv(`${seed}:a`), walDb, entityId, rootA);
     await expect(
-      hydrateCertifiedBoardRootNodesFromStorage(createEmptyEnv(`${seed}:b-missing`), walDb, rootB),
+      hydrateCertifiedBoardRootNodesFromStorage(createEmptyEnv(`${seed}:b-missing`), walDb, entityId, rootB),
     ).rejects.toThrow(`CERTIFIED_BOARD_PATH_NODE_MISSING:${rootB}`);
 
     env.state.height += 1;
@@ -174,7 +174,7 @@ test('materializes certified-board root and path nodes atomically', async () => 
     expect((await save()).materialized).toBe(true);
     const atCadence = await readEntityStorageLayout(walDb, entityId, keyLiveEntity(entityId));
     expect(atCadence?.doc.certifiedBoardState?.boardRegistryRoot).toBe(rootB);
-    await hydrateCertifiedBoardRootNodesFromStorage(createEmptyEnv(`${seed}:b`), walDb, rootB);
+    await hydrateCertifiedBoardRootNodesFromStorage(createEmptyEnv(`${seed}:b`), walDb, entityId, rootB);
     expect(env.infrastructure?.pendingCertifiedBoardNodes?.size ?? 0).toBe(0);
   } finally {
     try {

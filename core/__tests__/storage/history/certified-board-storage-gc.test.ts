@@ -12,6 +12,7 @@ import {
   getCertifiedBoardStackKey,
   lookupCertifiedBoardRecord,
   putCertifiedBoardRecord,
+  verifyCertifiedBoardProof,
 } from '../../../jurisdiction/machine/board-registry';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
@@ -233,11 +234,165 @@ test('retained checkpoint roots preserve board witnesses until snapshot pruning 
     expect((await readStorageHead(historyDb))?.retainedWalBytes).toBe(await measureRetainedBytes());
     for (const index of [1, 2]) {
       const restored = createEmptyEnv(`certified board gc restore ${index} alpha beta gamma`);
-      await hydrateCertifiedBoardRootNodesFromStorage(restored, historyDb, roots[index], index + 1);
+      await hydrateCertifiedBoardRootNodesFromStorage(restored, historyDb, entityId, roots[index], index + 1);
       expect(lookupCertifiedBoardRecord(
         getCertifiedBoardNodeStore(restored), roots[index]!, stackKey, entityId,
       )).toEqual(records[index]);
     }
+  } finally {
+    try {
+      await currentDb.close();
+    } finally {
+      await historyDb.close();
+      rmSync(dbRoot, { recursive: true, force: true });
+    }
+  }
+});
+
+test('owner-scoped certified board hydration prevents subtree collision when one entity has {F, B} and another has {F}', async () => {
+  const seed = 'certified board owner isolation alpha beta';
+  const signer1 = deriveSignerAddressSync(seed, '1').toLowerCase();
+  const signer2 = deriveSignerAddressSync(seed, '2').toLowerCase();
+  registerSignerKey(seed, signer1, deriveSignerKeySync(seed, '1'));
+  registerSignerKey(seed, signer2, deriveSignerKeySync(seed, '2'));
+  const entity1 = generateLazyEntityId([signer1], 1n).toLowerCase();
+  const entity2 = generateLazyEntityId([signer2], 1n).toLowerCase();
+  const jurisdiction: JurisdictionConfig = {
+    name: 'certified-board-owner-isolation',
+    address: 'browservm://certified-board-owner-isolation',
+    chainId: 31_337,
+    depositoryAddress: `0x${'21'.repeat(20)}`,
+    entityRegistryAddress: `0x${'22'.repeat(20)}`,
+  };
+  const env = createEmptyEnv(seed);
+  env.quietRuntimeLogs = true;
+  env.runtimeConfig = { ...env.runtimeConfig, storage: { enabled: false } };
+  env.activeJurisdiction = jurisdiction.name;
+  env.state.jReplicas.set(jurisdiction.name, {
+    ...jurisdiction,
+    blockNumber: 0n,
+    stateRoot: new Uint8Array(32),
+    mempool: [],
+    blockDelayMs: 0,
+    lastBlockTimestamp: 0,
+    rpcs: [jurisdiction.address!],
+    position: { x: 0, y: 0, z: 0 },
+    contracts: {
+      depository: jurisdiction.depositoryAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
+    },
+  } as JReplica);
+  for (const [id, signer] of [[entity1, signer1], [entity2, signer2]] as const) {
+    enqueueRuntimeInput(env, {
+      runtimeTxs: [createTestEntityImportRuntimeTx(env, {
+        entityId: id,
+        signerId: signer,
+        data: {
+          isProposer: true,
+          config: {
+            mode: 'proposer-based', threshold: 1n, validators: [signer],
+            shares: { [signer]: 1n }, jurisdiction,
+          },
+        },
+      })],
+      entityInputs: [],
+    });
+  }
+  await processRuntime(env, []);
+  const replicas = new Map(Array.from(env.state.eReplicas.values()).map(r => [r.entityId.toLowerCase(), r]));
+  const stackKey = getCertifiedBoardStackKey(jurisdiction);
+  const sharedFoundationId = `0x${'aa'.repeat(32)}`;
+  const sharedFoundation: CertifiedBoardRecord = {
+    stackKey,
+    entityId: sharedFoundationId,
+    boardHash: `0x${'11'.repeat(32)}`,
+    boardEpoch: 1,
+    previousBoardHash: `0x${'00'.repeat(32)}`,
+    previousBoardValidUntil: 0,
+    previousBoardHash2: `0x${'00'.repeat(32)}`,
+    previousBoardValidUntil2: 0,
+    source: 'FoundationBootstrapped',
+  };
+  const extraBoard: CertifiedBoardRecord = {
+    stackKey,
+    entityId: entity1,
+    boardHash: `0x${'22'.repeat(32)}`,
+    boardEpoch: 1,
+    previousBoardHash: `0x${'00'.repeat(32)}`,
+    previousBoardValidUntil: 0,
+    previousBoardHash2: `0x${'00'.repeat(32)}`,
+    previousBoardValidUntil2: 0,
+    source: 'EntityRegistered',
+  };
+  const applyBoard = (id: string, record: CertifiedBoardRecord): string => {
+    const replica = replicas.get(id);
+    if (!replica) throw new Error(`TEST_REPLICA_MISSING:${id}`);
+    const previous = replica.state.certifiedBoardState ?? createEmptyCertifiedBoardRegistryState(jurisdiction);
+    const updated = putCertifiedBoardRecord(getCertifiedBoardNodeStore(env), previous.boardRegistryRoot, record);
+    cacheCertifiedBoardNodes(env, updated.newNodes);
+    replica.state = {
+      ...replica.state,
+      certifiedBoardState: { ...previous, boardRegistryRoot: updated.root },
+    };
+    refreshGenesisAnchor(replica);
+    return updated.root;
+  };
+  const root2 = applyBoard(entity2, sharedFoundation);
+  applyBoard(entity1, sharedFoundation);
+  const root1 = applyBoard(entity1, extraBoard);
+
+  const dbRoot = mkdtempSync(join(tmpdir(), 'xln-certified-board-owners-'));
+  const currentDb = new Level<Buffer, Buffer>(join(dbRoot, 'current'), { keyEncoding: 'buffer', valueEncoding: 'buffer' });
+  const historyDb = new Level<Buffer, Buffer>(join(dbRoot, 'history'), { keyEncoding: 'buffer', valueEncoding: 'buffer' });
+  await Promise.all([currentDb.open(), historyDb.open()]);
+  env.runtimeConfig = {
+    ...env.runtimeConfig,
+    storage: { enabled: true, materializePeriodFrames: 1, snapshotPeriodFrames: 1, retainSnapshots: 2, canonicalHashPeriodFrames: 1 },
+  };
+  try {
+    applyRuntimeStorageChanges(env, [{ family: 'entity', entityId: entity1 }, { family: 'entity', entityId: entity2 }]);
+    await saveRuntimeFrameToStorage({
+      entityContexts: new Map(),
+      env,
+      tryOpenDb: async () => true,
+      getRuntimeDb: () => currentDb,
+      tryOpenRuntimeWalDb: async () => true,
+      getRuntimeWalDb: () => historyDb,
+      getPerfMs,
+      formatPerfMs: value => value.toFixed(2),
+    });
+
+    for (const [label, targetId, targetRoot, expectedRecord] of [
+      ['live-e1', entity1, root1, extraBoard],
+      ['live-e2', entity2, root2, sharedFoundation],
+      ['live-e2-reverse', entity2, root2, sharedFoundation],
+      ['live-e1-reverse', entity1, root1, extraBoard],
+    ] as const) {
+      const restored = createEmptyEnv(`certified board ${label} ${seed}`);
+      await hydrateCertifiedBoardRootNodesFromStorage(restored, historyDb, targetId, targetRoot);
+      expect(lookupCertifiedBoardRecord(getCertifiedBoardNodeStore(restored), targetRoot, stackKey, expectedRecord.entityId)).toEqual(expectedRecord);
+      await hydrateCertifiedBoardRootNodesFromStorage(restored, historyDb, targetId, targetRoot, 1);
+    }
+
+    const proof = {
+      version: 1 as const,
+      stackKey,
+      entityId: sharedFoundationId,
+      nodes: [{
+        version: 1 as const,
+        type: 'leaf' as const,
+        key: '',
+        record: sharedFoundation,
+      }],
+    };
+    const e2Store = createEmptyEnv(`certified board proof ${seed}`);
+    await hydrateCertifiedBoardRootNodesFromStorage(e2Store, historyDb, entity2, root2);
+    const leafNode = getCertifiedBoardNodeStore(e2Store).get(root2);
+    if (!leafNode || leafNode.type !== 'leaf') throw new Error('TEST_LEAF_NODE_MISSING');
+    expect(() => verifyCertifiedBoardProof(root2, {
+      ...proof,
+      nodes: [{ ...leafNode, key: leafNode.key.toUpperCase() }],
+    })).toThrow('CERTIFIED_BOARD_NODE_KEY_NON_CANONICAL');
   } finally {
     try {
       await currentDb.close();

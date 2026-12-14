@@ -10,6 +10,12 @@ export type PersistentRadixValueMapOptions<K, V> = Readonly<{
   ownValue(value: V): V;
   /** Derived indexes may reuse the path-copy trie without paying for a second commitment. */
   commitment?: boolean;
+  /**
+   * Optional storage-only equality check for leaf fields excluded from `valueHash`
+   * (e.g., pendingWithdrawal signature). When provided and false on equal leaf hashes,
+   * `nodeChangesSince` still emits the leaf put so LevelDB stays exact.
+   */
+  storageValueEqual?: (left: V, right: V) => boolean;
 }>;
 
 export type RadixFoldMutation<K, V> =

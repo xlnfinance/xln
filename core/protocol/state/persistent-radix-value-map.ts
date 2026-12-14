@@ -76,6 +76,36 @@ export type PersistentRadixNodeChanges<K, V> = Readonly<{
 
 const radixLog = createStructuredLogger('persistent-radix');
 
+const radix16SlotAt = (keyBytes: Uint8Array, depth: number): number | undefined => {
+  const byte = keyBytes[depth >>> 1];
+  if (byte === undefined) return undefined;
+  return (depth & 1) === 0 ? byte >>> 4 : byte & 0x0f;
+};
+
+const radix16PathMatches = (
+  keyBytes: Uint8Array,
+  nodePath: readonly number[],
+  start: number,
+): boolean => {
+  for (let index = start; index < nodePath.length; index += 1) {
+    if (radix16SlotAt(keyBytes, index) !== nodePath[index]) return false;
+  }
+  return true;
+};
+
+const getLeafRadix16 = <K, V>(
+  node: ValueNode<K, V> | null,
+  keyBytes: Uint8Array,
+  matched = 0,
+): ValueLeaf<K, V> | undefined => {
+  if (!node || !radix16PathMatches(keyBytes, node.path, matched)) return undefined;
+  if (node.kind === 'leaf') return radixBytesEqual(node.keyBytes, keyBytes) ? node : undefined;
+  const slot = radix16SlotAt(keyBytes, node.path.length);
+  return slot === undefined
+    ? undefined
+    : getLeafRadix16(node.children[slot] ?? null, keyBytes, node.path.length + 1);
+};
+
 // Descent already matched every slot up to the parent's path plus the child
 // slot; only the child's compressed extension needs comparing.
 const getLeaf = <K, V>(
@@ -235,8 +265,17 @@ const relinkNodeRecords = <K, V>(
       leafCount += 1;
     } else {
       const children = record.children.map(child => {
+        if (
+          child.path.length <= record.path.length
+          || !radixPathStartsWith(child.path, record.path)
+          || child.path[record.path.length] !== child.slot
+        ) {
+          throw new Error(`PERSISTENT_RADIX_CHILD_PATH_INVALID:${recordKey}:${child.slot}`);
+        }
         const target = indexed.get(nodePathKey(child.kind, child.path));
-        if (!target) throw new Error(`PERSISTENT_RADIX_CHILD_MISSING:${recordKey}:${child.slot}`);
+        if (!target || target.kind !== child.kind || !samePath(target.path, child.path)) {
+          throw new Error(`PERSISTENT_RADIX_CHILD_MISSING:${recordKey}:${child.slot}`);
+        }
         return link(target);
       });
       node = makeRadixBranch(options, record.path, children);
@@ -324,6 +363,7 @@ const diffRadixSubtrees = <K, V>(
   prev: ValueNode<K, V> | null,
   puts: PersistentRadixNodeRecord<K, V>[],
   dels: PersistentRadixNodeRef[],
+  storageValueEqual?: (left: V, right: V) => boolean,
 ): void => {
   if (next === prev) return;
   if (!prev) {
@@ -335,14 +375,26 @@ const diffRadixSubtrees = <K, V>(
     return;
   }
   if (next.kind === prev.kind && samePath(next.path, prev.path)) {
-    if (next.hash !== undefined && prev.hash !== undefined && next.hash === prev.hash) return;
-    puts.push(nodeRecord(next));
-    if (next.kind === 'branch' && prev.kind === 'branch') {
-      for (let slot = 0; slot < next.children.length; slot += 1) {
-        diffRadixSubtrees(next.children[slot] ?? null, prev.children[slot] ?? null, puts, dels);
-      }
+    const hashesEqual = next.hash !== undefined && prev.hash !== undefined && next.hash === prev.hash;
+    if (next.kind === 'leaf' && prev.kind === 'leaf') {
+      if (hashesEqual && (!storageValueEqual || storageValueEqual(next.value, prev.value))) return;
+      puts.push(nodeRecord(next));
+      return;
     }
-    return;
+    if (next.kind === 'branch' && prev.kind === 'branch') {
+      if (hashesEqual && !storageValueEqual) return;
+      if (!hashesEqual) puts.push(nodeRecord(next));
+      for (let slot = 0; slot < next.children.length; slot += 1) {
+        diffRadixSubtrees(
+          next.children[slot] ?? null,
+          prev.children[slot] ?? null,
+          puts,
+          dels,
+          storageValueEqual,
+        );
+      }
+      return;
+    }
   }
   if (next.kind === 'branch' && next.path.length < prev.path.length && radixPathStartsWith(prev.path, next.path)) {
     puts.push(nodeRecord(next));
@@ -350,7 +402,7 @@ const diffRadixSubtrees = <K, V>(
     if (targetSlot === undefined) throw new Error('PERSISTENT_RADIX_DIFF_SLOT_MISSING');
     for (let slot = 0; slot < next.children.length; slot += 1) {
       const child = next.children[slot];
-      if (slot === targetSlot) diffRadixSubtrees(child ?? null, prev, puts, dels);
+      if (slot === targetSlot) diffRadixSubtrees(child ?? null, prev, puts, dels, storageValueEqual);
       else if (child) collectAllNodePuts(child, puts);
     }
     return;
@@ -361,7 +413,7 @@ const diffRadixSubtrees = <K, V>(
     if (targetSlot === undefined) throw new Error('PERSISTENT_RADIX_DIFF_SLOT_MISSING');
     for (let slot = 0; slot < prev.children.length; slot += 1) {
       const child = prev.children[slot];
-      if (slot === targetSlot) diffRadixSubtrees(next, child ?? null, puts, dels);
+      if (slot === targetSlot) diffRadixSubtrees(next, child ?? null, puts, dels, storageValueEqual);
       else if (child) collectAllNodeDels(child, dels);
     }
     return;
@@ -444,15 +496,20 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
     return this.#leafCount;
   }
 
-  get(key: K): V | undefined {
+  #lookupLeaf(key: K): ValueLeaf<K, V> | undefined {
     const keyBytes = this.#options.keyBytes(key);
-    return getLeaf(this.#root, radixPathSlots(keyBytes, this.#options.radix), keyBytes)?.value;
+    return this.#options.radix === 16
+      ? getLeafRadix16(this.#root, keyBytes)
+      : getLeaf(this.#root, radixPathSlots(keyBytes, this.#options.radix), keyBytes);
+  }
+
+  get(key: K): V | undefined {
+    return this.#lookupLeaf(key)?.value;
   }
 
   /** Presence-preserving lookup for collections whose value domain includes undefined. */
   getEntry(key: K): readonly [K, V] | undefined {
-    const keyBytes = this.#options.keyBytes(key);
-    const leaf = getLeaf(this.#root, radixPathSlots(keyBytes, this.#options.radix), keyBytes);
+    const leaf = this.#lookupLeaf(key);
     return leaf ? [leaf.key, leaf.value] : undefined;
   }
 
@@ -461,8 +518,7 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
    * undefined leaf is a stored value, not a missing key.
    */
   has(key: K): boolean {
-    const keyBytes = this.#options.keyBytes(key);
-    return getLeaf(this.#root, radixPathSlots(keyBytes, this.#options.radix), keyBytes) !== undefined;
+    return this.#lookupLeaf(key) !== undefined;
   }
 
   /** Exact committed value digest, reusing the leaf seal's RAM cache. */
@@ -470,8 +526,7 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
     if (this.#options.commitment === false) {
       throw new Error('PERSISTENT_RADIX_COMMITMENT_DISABLED');
     }
-    const keyBytes = this.#options.keyBytes(key);
-    const leaf = getLeaf(this.#root, radixPathSlots(keyBytes, this.#options.radix), keyBytes);
+    const leaf = this.#lookupLeaf(key);
     if (!leaf) return undefined;
     if (leaf.valueHash === undefined) {
       leaf.valueHash = this.#options.valueHash(leaf.value);
@@ -641,7 +696,7 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
     if (this.#root === previous.#root) return { puts: [], dels: [] };
     const puts: PersistentRadixNodeRecord<K, V>[] = [];
     const dels: PersistentRadixNodeRef[] = [];
-    diffRadixSubtrees(this.#root, previous.#root, puts, dels);
+    diffRadixSubtrees(this.#root, previous.#root, puts, dels, this.#options.storageValueEqual);
     puts.sort(compareNodeOrder);
     dels.sort(compareNodeOrder);
     // Replacement keeps the physical `(kind,path)` key as a put. A del at that

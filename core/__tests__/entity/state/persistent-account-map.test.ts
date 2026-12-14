@@ -403,4 +403,32 @@ describe('PersistentEntityAccountMap', () => {
     overlay.clear();
     expect(overlay.revision(RIGHT)).toBeGreaterThan(beforeClear);
   });
+
+  test('candidate map normalizes mixed-case entityId across read, write, delete, and metadata lookups', () => {
+    const base = PersistentEntityAccountMap.fromMap(
+      new Map([[RIGHT, productionAccount()]]),
+      LEFT,
+      computeEntityAccountValueHash,
+    );
+    const mixed = RIGHT.toUpperCase().replace(/^0X/, '0x');
+    const overlay = new EntityAccountCandidateMap(base);
+    expect(overlay.has(mixed)).toBe(true);
+    expect(overlay.get(mixed)).toBe(overlay.get(RIGHT));
+    expect(overlay.getCertifiedBase(mixed)).toBe(overlay.getCertifiedBase(RIGHT));
+
+    const claimed = overlay.getForWrite(mixed);
+    if (!claimed) throw new Error('TEST_MIXED_CLAIM_MISSING');
+    expect(overlay.getForWrite(RIGHT)).toBe(claimed);
+    expect(overlay.revision(mixed)).toBe(overlay.revision(RIGHT));
+    expect(overlay.workMask(mixed)).toBe(overlay.workMask(RIGHT));
+
+    const committed = overlay.sealCandidate();
+    expect(committed.size).toBe(1);
+    expect(committed.get(RIGHT)).toBeDefined();
+
+    const delOverlay = new EntityAccountCandidateMap(committed);
+    expect(delOverlay.delete(mixed)).toBe(true);
+    expect(delOverlay.has(RIGHT)).toBe(false);
+    expect(delOverlay.size).toBe(0);
+  });
 });

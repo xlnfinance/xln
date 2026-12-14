@@ -57,7 +57,8 @@ interface ReadonlyAccountStateMap<K extends AccountStateMapKey, V>
 
 const MAX_ACCOUNT_STATE_LEAF_BYTES = 10_000;
 
-const tokenKeyBytes = (tokenId: number): Uint8Array => {
+const SMALL_TOKEN_KEY_LIMIT = 256;
+const buildTokenKeyBytes = (tokenId: number): Uint8Array => {
   if (!Number.isSafeInteger(tokenId) || tokenId < 0) {
     throw new Error(`ACCOUNT_STATE_TOKEN_KEY_INVALID:${String(tokenId)}`);
   }
@@ -68,6 +69,16 @@ const tokenKeyBytes = (tokenId: number): Uint8Array => {
     remaining >>= 8n;
   }
   return output;
+};
+const SMALL_TOKEN_KEY_BYTES: readonly Uint8Array[] = Array.from(
+  { length: SMALL_TOKEN_KEY_LIMIT },
+  (_, index) => buildTokenKeyBytes(index),
+);
+const tokenKeyBytes = (tokenId: number): Uint8Array => {
+  const cached = Number.isInteger(tokenId) && tokenId >= 0 && tokenId < SMALL_TOKEN_KEY_LIMIT
+    ? SMALL_TOKEN_KEY_BYTES[tokenId]
+    : undefined;
+  return cached ?? buildTokenKeyBytes(tokenId);
 };
 
 /** Prefix-free raw key bytes: uint256 tokens or length-prefixed UTF-8 IDs. */
@@ -125,6 +136,11 @@ const valueHash = (namespace: AccountStateMapNamespace, value: unknown): string 
   return encodeLeafForCommit(namespace, value);
 };
 
+const readSignatureField = (value: unknown): unknown =>
+  value !== null && typeof value === 'object' && 'signature' in value
+    ? (value as { readonly signature?: unknown }).signature
+    : undefined;
+
 const createNamespaceOptions = <K extends AccountStateMapKey, V>(
   namespace: AccountStateMapNamespace,
 ): PersistentRadixValueMapOptions<K, V> => ({
@@ -138,6 +154,12 @@ const createNamespaceOptions = <K extends AccountStateMapKey, V>(
     valueHash(namespace, sealed);
     return sealed;
   },
+  ...(namespace === 'pendingWithdrawals'
+    ? {
+        storageValueEqual: (left: V, right: V): boolean =>
+          readSignatureField(left) === readSignatureField(right),
+      }
+    : {}),
 });
 
 type NamespaceOptionsOwner = PersistentRadixValueMapOptions<AccountStateMapKey, unknown>;

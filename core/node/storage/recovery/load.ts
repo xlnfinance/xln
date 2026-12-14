@@ -145,7 +145,6 @@ export const loadPersistedRuntime = async (
     restoreDurableRuntimeSnapshot(env, source.payloads.runtimeMachine);
   }
   await restorePersistedEntityGraph(
-    deps,
     reads,
     env,
     source.restoredStates,
