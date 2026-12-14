@@ -29,6 +29,10 @@ const assertNoHorizontalOverflow = async (page: Page): Promise<void> => {
 
 const assertInstallContent = async (page: Page): Promise<void> => {
   await expect(page.getByRole('heading', { name: /Download xln/ })).toBeVisible();
+  const firstOption = page.locator('[data-testid="install-primary-command"], [data-testid^="install-channel-"]').first();
+  await expect(firstOption).toHaveAttribute('data-testid', 'install-primary-command');
+  await expect(firstOption.locator('code')).toBeVisible();
+  await expect(firstOption.locator('code')).toHaveText('bunx --bun xlnfinance');
   await expect(page.locator('[data-testid^="install-channel-"]')).toHaveCount(5);
   await expect(page.getByTestId('install-channel-web')).toContainText('fundamental');
   await expect(page.getByTestId('install-channel-cli')).toContainText('Recommended');
