@@ -2,7 +2,7 @@ import { haltRuntimeFailure } from "../../protocol/errors/failure-taxonomy";
 
 import type { BookState } from './core';
 import {
-  computeIntegrityChecksum,
+  computeIntegrityDigest,
 } from '../../support/bytes/integrity-checksum';
 
 const UTF8 = new TextEncoder();
@@ -34,7 +34,7 @@ const number = (value: number): Uint8Array => {
 
 const hashParts = (domain: string, parts: readonly Uint8Array[]): string => {
   const framed = [text(domain), ...parts].map((part) => concat([u32(part.byteLength), part]));
-  return computeIntegrityChecksum(concat(framed));
+  return computeIntegrityDigest(concat(framed));
 };
 
 export const computeBookCommitmentHash = (book: BookState): string => {

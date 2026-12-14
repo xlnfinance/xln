@@ -149,7 +149,7 @@ fn decode_book(value: &AbiValue) -> Result<BookStateSnapshot, ProcessError> {
             .collect::<Result<_, _>>()?,
         expected_bid_pages_root: hex_fixed(&row[11], "bidPagesRoot", 32)?,
         expected_ask_pages_root: hex_fixed(&row[12], "askPagesRoot", 32)?,
-        expected_commitment_hash: hex_fixed(&row[13], "bookCommitment", 16)?,
+        expected_commitment_hash: hex_fixed(&row[13], "bookCommitment", 32)?,
     })
 }
 

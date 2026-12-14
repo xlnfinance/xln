@@ -9,7 +9,7 @@
       "steps": [
         {
           "expected": {
-            "bookCommitmentHash": "0xe282fcb25b01823a9fac73b8d5caec64",
+            "bookCommitmentHash": "0xe282fcb25b01823a9fac73b8d5caec643ee17e1ef0567ad98862b95475e15fde",
             "eventHash": "9007197614209365",
             "events": [
               "ACK"
@@ -34,7 +34,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x9c1e13b296ffe414ffefdd4214b3eed4",
+            "bookCommitmentHash": "0x9c1e13b296ffe414ffefdd4214b3eed4fecbe9d5ed2b7b61032afea1dcf5ebe4",
             "eventHash": "8505240276890282",
             "events": [
               "ACK"
@@ -62,7 +62,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x0a4a3bb98413943051c68dd548b0370f",
+            "bookCommitmentHash": "0x0a4a3bb98413943051c68dd548b0370f3775392143b2cbca25c763f14cefc454",
             "eventHash": "4405104526774971",
             "events": [
               "REJECT:STP cancel taker:x:ask"
@@ -87,7 +87,7 @@
       "steps": [
         {
           "expected": {
-            "bookCommitmentHash": "0xa20a5b032c02af619e4eeee5d7211bb7",
+            "bookCommitmentHash": "0xa20a5b032c02af619e4eeee5d7211bb7d4246f204a0d9902e6182b745625d1ed",
             "eventHash": "9007197614209365",
             "events": [
               "ACK"
@@ -112,7 +112,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad98",
+            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad9887f5dc4d1831588f2ea447849b02420c",
             "eventHash": "8505240276890282",
             "events": [
               "ACK"
@@ -140,7 +140,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad98",
+            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad9887f5dc4d1831588f2ea447849b02420c",
             "eventHash": "8505240276890282",
             "events": [],
             "orderIds": [
@@ -166,7 +166,7 @@
       "steps": [
         {
           "expected": {
-            "bookCommitmentHash": "0xa20a5b032c02af619e4eeee5d7211bb7",
+            "bookCommitmentHash": "0xa20a5b032c02af619e4eeee5d7211bb7d4246f204a0d9902e6182b745625d1ed",
             "eventHash": "9007197614209365",
             "events": [
               "ACK"
@@ -191,7 +191,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad98",
+            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad9887f5dc4d1831588f2ea447849b02420c",
             "eventHash": "8505240276890282",
             "events": [
               "ACK"
@@ -219,7 +219,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad98",
+            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad9887f5dc4d1831588f2ea447849b02420c",
             "eventHash": "8505240276890282",
             "events": [],
             "orderIds": [
@@ -240,7 +240,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad98",
+            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad9887f5dc4d1831588f2ea447849b02420c",
             "eventHash": "8505240276890282",
             "events": [
               "REJECT:FOK cannot fill entirely:-"
@@ -269,7 +269,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x0c090a8c47dc3e72db501f42c4e3dc53",
+            "bookCommitmentHash": "0x0c090a8c47dc3e72db501f42c4e3dc53afd687ed7cc31f105205a47cd619be3a",
             "eventHash": "609944071818256",
             "events": [
               "ACK"
@@ -308,7 +308,7 @@
       "steps": [
         {
           "expected": {
-            "bookCommitmentHash": "0xdc73015c66d5f64a5b928695f4756cdc",
+            "bookCommitmentHash": "0xdc73015c66d5f64a5b928695f4756cdc252ac6b9947e350635f66229650de7f0",
             "eventHash": "9007197633219056",
             "events": [
               "ACK"
@@ -333,7 +333,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0xb04082bff8ada84ae28f4c5ceeeacce7",
+            "bookCommitmentHash": "0xb04082bff8ada84ae28f4c5ceeeacce73b637322caedb17212e0863abf39b6f4",
             "eventHash": "8824170006909920",
             "events": [
               "ACK"
@@ -359,7 +359,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x5eb6187296e38e40f06a22ae4142b1a3",
+            "bookCommitmentHash": "0x5eb6187296e38e40f06a22ae4142b1a34634bfe16da061fdf7bdcd2491bf3513",
             "eventHash": "3954516747016657",
             "events": [
               "ACK"
@@ -386,7 +386,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x5eb6187296e38e40f06a22ae4142b1a3",
+            "bookCommitmentHash": "0x5eb6187296e38e40f06a22ae4142b1a34634bfe16da061fdf7bdcd2491bf3513",
             "eventHash": "3954516747016657",
             "events": [],
             "orderIds": [
@@ -408,7 +408,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0xa2df2d8f7083310d4bdc24c9b636aadc",
+            "bookCommitmentHash": "0xa2df2d8f7083310d4bdc24c9b636aadcab8530e1688cf5c10b90762fabaf9980",
             "eventHash": "7885105196081090",
             "events": [
               "ACK"
@@ -436,7 +436,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0xd83ecbca99f879a9bd60e9e0d445723e",
+            "bookCommitmentHash": "0xd83ecbca99f879a9bd60e9e0d445723e222e25f4a85461116f90cecb990daffd",
             "eventHash": "4750774063434057",
             "events": [
               "TRADE:25000000:5000:d:bid:c:ask:5000:5000"
@@ -464,7 +464,7 @@
       "steps": [
         {
           "expected": {
-            "bookCommitmentHash": "0x2d291574ce2265857cfa56cefd2ac7dc",
+            "bookCommitmentHash": "0x2d291574ce2265857cfa56cefd2ac7dcd190681b081675df2b73cafaf19a8720",
             "eventHash": "9007197614209362",
             "events": [
               "ACK"
@@ -489,7 +489,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x4f4113323873cc033d5fe9c81e5c1b51",
+            "bookCommitmentHash": "0x4f4113323873cc033d5fe9c81e5c1b5178ab0dd9bda38014778fa2ba7c731dbd",
             "eventHash": "8505240226558630",
             "events": [
               "ACK"
@@ -517,7 +517,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x3bdfc0496643375913b49839414be526",
+            "bookCommitmentHash": "0x3bdfc0496643375913b49839414be526a2f1b8fb92425f3dbeed0f4c46cdc2c5",
             "eventHash": "3560677451394043",
             "events": [
               "ACK"
@@ -546,7 +546,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0xa4699f3519ae02123cd0a0f4adad40df",
+            "bookCommitmentHash": "0xa4699f3519ae02123cd0a0f4adad40df76d3854129388d0460a3d7943b17157b",
             "eventHash": "8810209108351473",
             "events": [
               "TRADE:101:1:b:bid:a2:ask:1:1"
@@ -573,7 +573,7 @@
       "steps": [
         {
           "expected": {
-            "bookCommitmentHash": "0x355022976680ffe22958a8cba9dc4285",
+            "bookCommitmentHash": "0x355022976680ffe22958a8cba9dc4285daa0be4da053f9f3333a514444d5824c",
             "eventHash": "9007197614209380",
             "events": [
               "ACK"
@@ -598,7 +598,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x26cb4a921a2b4adac302e130533929f3",
+            "bookCommitmentHash": "0x26cb4a921a2b4adac302e130533929f346f4c6b5c68c765670807fa30e4a1be9",
             "eventHash": "8505240528548537",
             "events": [
               "ACK"
@@ -624,7 +624,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0xca748103bc43dbddcbaca15c11c085c0",
+            "bookCommitmentHash": "0xca748103bc43dbddcbaca15c11c085c061d365f4734c7fc7b59b0adcc1cee613",
             "eventHash": "8627227652942877",
             "events": [
               "ACK"
@@ -651,7 +651,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x574991ed3efa91d071f748e87a8250b2",
+            "bookCommitmentHash": "0x574991ed3efa91d071f748e87a8250b280b6f287c7f1d744d6de958154ef5794",
             "eventHash": "6276934495233416",
             "events": [
               "ACK"
@@ -679,7 +679,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x948e7d8c34eb82ebc7f03c0801ef9f1e",
+            "bookCommitmentHash": "0x948e7d8c34eb82ebc7f03c0801ef9f1e272ccaca802ac924bfc40c5b8910d491",
             "eventHash": "2580261079703343",
             "events": [
               "ACK"
@@ -708,7 +708,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0xad6edb5407b6d9e74e962b8bc309f2d6",
+            "bookCommitmentHash": "0xad6edb5407b6d9e74e962b8bc309f2d604180020f877dbc3012792d6da4026f8",
             "eventHash": "633433156802834",
             "events": [
               "ACK"
@@ -738,7 +738,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0xe55968d9256ce188049668815f94a0f1",
+            "bookCommitmentHash": "0xe55968d9256ce188049668815f94a0f1014f550d70e9501dbc13489dc0ae5428",
             "eventHash": "2406776570139403",
             "events": [
               "ACK"
@@ -769,7 +769,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x0aad0136fe74792f06dfe4e622abc160",
+            "bookCommitmentHash": "0x0aad0136fe74792f06dfe4e622abc160131233021d874b632d34b51a0627561d",
             "eventHash": "8744716618943726",
             "events": [
               "ACK"
@@ -801,7 +801,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x5265b773ba0619618388456170527774",
+            "bookCommitmentHash": "0x5265b773ba06196183884561705277741220db4021f74387eb2ab4604a8c2ff8",
             "eventHash": "8669728842401275",
             "events": [
               "ACK"
@@ -834,7 +834,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x219bf3ccd2cf6432c0c9d0a2e0df2dc9",
+            "bookCommitmentHash": "0x219bf3ccd2cf6432c0c9d0a2e0df2dc952dc302829861d6b3d299027d6b7905a",
             "eventHash": "3026234580319998",
             "events": [
               "ACK"
@@ -868,7 +868,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0xeacbaa60caed7bb7711fb87ad9a46acd",
+            "bookCommitmentHash": "0xeacbaa60caed7bb7711fb87ad9a46acd71cb017a51a3b653152431aa13de385a",
             "eventHash": "4480607616907275",
             "events": [
               "ACK"
@@ -903,7 +903,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0xeccc26f6803301eb8323ad4ecd1f4d3b",
+            "bookCommitmentHash": "0xeccc26f6803301eb8323ad4ecd1f4d3b5b839b5cd3835d74d6869cdd8aa06613",
             "eventHash": "4870073795326364",
             "events": [
               "ACK"
@@ -939,7 +939,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0xf64730b2d571c378c4844c28d9751031",
+            "bookCommitmentHash": "0xf64730b2d571c378c4844c28d97510316cedd4ee8cbe36d0c07453ce93c6d0ee",
             "eventHash": "7853810027407801",
             "events": [
               "ACK"
@@ -976,7 +976,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x2c6bd15b15dc8ae72357273cea052bd1",
+            "bookCommitmentHash": "0x2c6bd15b15dc8ae72357273cea052bd17670bd0a08007e9fb263f4528ba1d553",
             "eventHash": "202486166626752",
             "events": [
               "ACK"
@@ -1014,7 +1014,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x98edf9c8fb982e1bc2b7ef6c7c38cb9c",
+            "bookCommitmentHash": "0x98edf9c8fb982e1bc2b7ef6c7c38cb9cb36f43abc8ae69b6b4eb9710d8493fd4",
             "eventHash": "8093274677975517",
             "events": [
               "ACK"
@@ -1053,7 +1053,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x3bfed4b92f7f4e44b7e12603db2db646",
+            "bookCommitmentHash": "0x3bfed4b92f7f4e44b7e12603db2db646621df3b873fd08c9ce0cb9ab123385db",
             "eventHash": "7746568477606198",
             "events": [],
             "orderIds": [
@@ -1092,7 +1092,7 @@
       "steps": [
         {
           "expected": {
-            "bookCommitmentHash": "0xff39d703a461f4d255aa16c3abed7c71",
+            "bookCommitmentHash": "0xff39d703a461f4d255aa16c3abed7c713b8dce3f16af7c909a83c197185d6390",
             "eventHash": "9007197614209365",
             "events": [
               "ACK"
@@ -1117,7 +1117,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x8240fa7cdb3c6de967cbe58603370623",
+            "bookCommitmentHash": "0x8240fa7cdb3c6de967cbe5860337062327ac986ec067cc0251e419e751f992fe",
             "eventHash": "8505240276890292",
             "events": [
               "ACK"
@@ -1143,7 +1143,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x8240fa7cdb3c6de967cbe58603370623",
+            "bookCommitmentHash": "0x8240fa7cdb3c6de967cbe5860337062327ac986ec067cc0251e419e751f992fe",
             "eventHash": "8505240276890292",
             "events": [],
             "orderIds": [
@@ -1167,7 +1167,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x8240fa7cdb3c6de967cbe58603370623",
+            "bookCommitmentHash": "0x8240fa7cdb3c6de967cbe5860337062327ac986ec067cc0251e419e751f992fe",
             "eventHash": "8505240276890292",
             "events": [
               "REJECT:no fill:-"
@@ -1193,7 +1193,7 @@
         },
         {
           "expected": {
-            "bookCommitmentHash": "0x77687e33c4576f055c56e20b8dc2b44a",
+            "bookCommitmentHash": "0x77687e33c4576f055c56e20b8dc2b44ae1733be2704c6ea55cf0c5a4a26aec43",
             "eventHash": "4428606970059264",
             "events": [
               "TRADE:100:1:a:ask:e:bid:1:2",

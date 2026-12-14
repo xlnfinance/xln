@@ -20,11 +20,11 @@ fn framed(part: &[u8], output: &mut Vec<u8>) -> Result<(), EntityKernelError> {
     Ok(())
 }
 
-fn hex_checksum(bytes: &[u8]) -> String {
+fn hex_digest(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(34);
+    let mut output = String::with_capacity(2 + bytes.len() * 2);
     output.push_str("0x");
-    for byte in bytes.iter().take(16) {
+    for byte in bytes {
         output.push(char::from(DIGITS[usize::from(byte >> 4)]));
         output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
     }
@@ -51,5 +51,5 @@ pub fn compute_book_commitment_hash(book: &BookState) -> Result<String, EntityKe
     for part in &parts {
         framed(part.as_bytes(), &mut encoded)?;
     }
-    Ok(hex_checksum(&Sha256::digest(encoded)))
+    Ok(hex_digest(&Sha256::digest(encoded)))
 }

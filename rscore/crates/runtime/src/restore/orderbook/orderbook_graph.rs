@@ -437,7 +437,7 @@ fn header(
             expected_ask_pages_root: ask_root.clone(),
             expected_commitment_hash: digest_text(
                 &value["commitmentHash"],
-                16,
+                32,
                 "header.commitmentHash",
             )?,
         },

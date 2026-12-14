@@ -14,7 +14,7 @@
       "takerUnits": 1,
       "tif": 1,
       "resting": [],
-      "bookCommitmentHash": "0xcfffea1f11733a711c6764e6aede020c",
+      "bookCommitmentHash": "0xcfffea1f11733a711c6764e6aede020cd63b979b1194f5f890c73c7ed500ae96",
       "tradeCount": 0,
       "resolves": [
         {
@@ -75,7 +75,7 @@
         "first",
         "second"
       ],
-      "bookCommitmentHash": "0x4357f4ab6477f9a603b61c56ba35e1d2",
+      "bookCommitmentHash": "0x4357f4ab6477f9a603b61c56ba35e1d2f413110faee52e114eb7f9b29a7cbb7e",
       "tradeCount": 0,
       "resolves": [
         {
@@ -112,7 +112,7 @@
       "takerUnits": 1,
       "tif": 2,
       "resting": [],
-      "bookCommitmentHash": "0xcfffea1f11733a711c6764e6aede020c",
+      "bookCommitmentHash": "0xcfffea1f11733a711c6764e6aede020cd63b979b1194f5f890c73c7ed500ae96",
       "tradeCount": 0,
       "resolves": [
         {
@@ -172,7 +172,7 @@
       "resting": [
         "first"
       ],
-      "bookCommitmentHash": "0xf2a6c20be4dfe89330921bea12b0d307",
+      "bookCommitmentHash": "0xf2a6c20be4dfe89330921bea12b0d3079f9431b9c16f1f62cdb261b01bbfab24",
       "tradeCount": 0,
       "resolves": [
         {
@@ -232,7 +232,7 @@
       "resting": [
         "funded"
       ],
-      "bookCommitmentHash": "0x5f6b41f23fede98e3bf7646034b9b9b1",
+      "bookCommitmentHash": "0x5f6b41f23fede98e3bf7646034b9b9b10c4d9b9f9f0ea2f66cf225752038a170",
       "tradeCount": 0,
       "resolves": [
         {
@@ -292,7 +292,7 @@
       "resting": [
         "second"
       ],
-      "bookCommitmentHash": "0xc5cd94c31ee9c49569eb2b04a1f6eaec",
+      "bookCommitmentHash": "0xc5cd94c31ee9c49569eb2b04a1f6eaec99724c9393bf62755360bdbb8e61394e",
       "tradeCount": 1,
       "resolves": [
         {

@@ -8,7 +8,8 @@ import {
 import { applyCommand, createBook, type BookState } from '../../../books/swap/core';
 import { commitBookOverlay } from '../../../books/swap/book-overlay';
 import { getPerfMs } from '../../../support/time';
-import { computeIntegrityChecksum, computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
+import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
+import { safeStringify } from '../../../protocol/serialization';
 import {
   decodeBookPricePageTree,
   projectBookPricePageTree,
@@ -38,11 +39,11 @@ const coldBookProjection = (book: BookState): BookState => ({
   askPages: decodeBookPricePageTree(projectBookPricePageTree(book.askPages), 'TEST_ASKS'),
 });
 
-test('integrity checksum matches the portable SHA-256 golden prefix', () => {
-  expect(computeIntegrityChecksum(new TextEncoder().encode('abc')))
-    .toBe('0xba7816bf8f01cfea414140de5dae2223');
+test('integrity digest matches the portable SHA-256 golden vector', () => {
   expect(computeIntegrityDigest(new TextEncoder().encode('abc')))
     .toBe('0xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  expect(computeBookCommitmentHash(createBook({ bucketWidthTicks: 10n, maxOrders: 16, stpPolicy: 1 })))
+    .toMatch(/^0x[0-9a-f]{64}$/);
 });
 
 test('10k-order book rehashes only the dirty order ancestry', () => {
@@ -82,7 +83,7 @@ test('10k-order book rehashes only the dirty order ancestry', () => {
   const rebuiltRoot = computeBookCommitmentHash(coldClone);
   expect(rebuiltRoot).toBe(incrementalRoot);
 
-  console.log(JSON.stringify({
+  console.log(safeStringify({
     benchmark: 'orderbook-incremental-commitment',
     orders: 10_000,
     coldMs: Number(coldMs.toFixed(3)),
@@ -97,7 +98,7 @@ test('10k-order book rehashes only the dirty order ancestry', () => {
 test('persisted book commitment is cold-verified before its cache is trusted', () => {
   const book = buildFatBook(100);
   computeBookCommitmentHash(book);
-  book.commitmentHash = `0x${'ff'.repeat(16)}`;
+  book.commitmentHash = `0x${'ff'.repeat(32)}`;
   expect(() => verifyAndWarmBookCommitment(book, 'RESTORE_BOOK'))
     .toThrow('RESTORE_BOOK_MISMATCH');
 });

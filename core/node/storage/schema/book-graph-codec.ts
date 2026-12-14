@@ -72,11 +72,6 @@ const hash = (value: unknown, code: string): string => {
   return value;
 };
 
-const checksum = (value: unknown, code: string): string => {
-  if (typeof value !== 'string' || !/^0x[0-9a-f]{32}$/.test(value)) throw new Error(code);
-  return value;
-};
-
 const boundedRow = (key: Buffer, value: unknown): StorageBookGraphRow =>
   boundedStorageRow(key, value, (bytes, keyHex) => `STORAGE_RECORD_BYTES_EXCEEDED:${keyHex}:${bytes}`);
 
@@ -204,7 +199,7 @@ export const decodeStorageBookHeader = (value: unknown): StorageBookHeader => {
     lastTradePriceTicks: bigintValue(value['lastTradePriceTicks'], `${code}_LAST_TRADE_PRICE`),
     lastAcceptedUsdAskPriceTicks: bigintValue(value['lastAcceptedUsdAskPriceTicks'], `${code}_LAST_USD_ASK`),
     eventHash: bigintValue(value['eventHash'], `${code}_EVENT_HASH`),
-    commitmentHash: checksum(value['commitmentHash'], `${code}_COMMITMENT`),
+    commitmentHash: hash(value['commitmentHash'], `${code}_COMMITMENT`),
   };
 };
 

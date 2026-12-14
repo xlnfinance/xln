@@ -84,7 +84,7 @@ const bookWire = (book: EntityState['orderbookExt'] extends infer Ext
   pageTreeWire(book.askPages),
   bytes32(book.bidPages.rootHash(), 'RSCORE_ENTITY_BID_ROOT'),
   bytes32(book.askPages.rootHash(), 'RSCORE_ENTITY_ASK_ROOT'),
-  hexToWireBytes(computeBookCommitmentHash(book), 16, 'RSCORE_ENTITY_BOOK_COMMITMENT'),
+  bytes32(computeBookCommitmentHash(book), 'RSCORE_ENTITY_BOOK_COMMITMENT'),
 ];
 
 const orderbookWire = (state: EntityState): RscoreWireValue[] | null => {

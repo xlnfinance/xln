@@ -43,7 +43,7 @@
     "eventHash": "7115638073480840",
     "expectedAskPagesRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
     "expectedBidPagesRoot": "0x90cc158cf6fb64af9bc56e937111e69184968a053fde71bb5f6f1e74fde70a26",
-    "expectedCommitmentHash": "0xa8435b1112b346d6c99318c7e3fd0ac5",
+    "expectedCommitmentHash": "0xa8435b1112b346d6c99318c7e3fd0ac551f16336706ae8e806fb562487934c8c",
     "lastAcceptedUsdAskPriceTicks": "0",
     "lastTradePriceTicks": "0",
     "maxOrders": 100,
@@ -137,11 +137,11 @@
   "sameJFullMatch": {
     "askPagesRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
     "bidPagesRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
-    "bookCommitmentHash": "0x6f30610314bcc9c27be280ba7297635a",
+    "bookCommitmentHash": "0x6f30610314bcc9c27be280ba7297635a358143bd592c73c1d3e17053fa90ac85",
     "canonicalEntity": {
       "accountCount": 2,
       "accountsRoot": "0xffb3118f3c10f3f8aa20f1cb5061dc8907abfedf88724e55e98939e392d85c50",
-      "root": "0xd1f0c382a73e91d2f660758e9cb73308a55358b3ca79c40ba87b10b2c1467328",
+      "root": "0xc3611c9c58e447f732e68fb84830f4612a91a499885edb65fab148c8bc67d2df",
       "sections": [
         {
           "digest": "0x57119c5c60591f043283d4b713cd80598405fa0d85435fceeda73409ebf4eb87",
@@ -180,7 +180,7 @@
           "field": "nonces"
         },
         {
-          "digest": "0x1e1084d48c0d7f9207a8c300a92fe8b97fd402dcb6c8d367bce938ea254a1c6c",
+          "digest": "0x94639616d748dee1edc001084a99d49224aa3397b4208cce03b03244819177ca",
           "field": "orderbookExt"
         },
         {
@@ -217,7 +217,7 @@
   "sameJPartialMatch": {
     "askPagesRoot": "0x4277ef4170a81d265b38ff875c14a7d8d91f113fb520f0f47231be8dd9244a1c",
     "bidPagesRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
-    "bookCommitmentHash": "0xdc83073139c423b8bc61d13a092fcbf7",
+    "bookCommitmentHash": "0xdc83073139c423b8bc61d13a092fcbf75637ff02619ac2fc2f9b2da0efd02c18",
     "makerResolveDigest": "0x0f024d8087602d6decb1da841e41f1728b93bb6973bcfa3c2aa0071f29df2b55",
     "orderbookRoot": "0x89f29f5a34c13c821ed69697772bd00a63894753d5aa82538e10774d30bf4cab",
     "orderedOutboxDigest": "0xa0cc0d548d583f460c77f73bd360c6b4e765a8e725d10a805377bc50338e46ce",
@@ -227,7 +227,7 @@
   "sameJSweepMatch": {
     "askPagesRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
     "bidPagesRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
-    "bookCommitmentHash": "0x4538fffbc753928a6c83370caa1be94d",
+    "bookCommitmentHash": "0x4538fffbc753928a6c83370caa1be94d2dc81de13f5c036b9f905e784aa5de62",
     "eventHash": "3679022324825608",
     "highMakerResolveDigest": "0xde11ab77e6e6b538af2e7fdce73d8d2cf04e90888f5f3accb96dd3d24e8e981c",
     "lowMakerResolveDigest": "0xbc902060075a8a6c26b25954d942f31c13255546d454e6e911e3a7c361f4431e",
@@ -238,7 +238,7 @@
     "tradeQtyLots": "2000000"
   },
   "usdQuoteAuthorityAsk": {
-    "bookCommitmentHash": "0x5c179a092387a810bcb7bde01744c639",
+    "bookCommitmentHash": "0x5c179a092387a810bcb7bde01744c6399429a5fd5476fe2ca9d032ed398c0e21",
     "eventHash": "7013930761961589",
     "lastAcceptedUsdAskPriceTicks": "25000000"
   },
