@@ -11,7 +11,11 @@ import { safeStringify } from '../../../protocol/serialization';
 import { deriveSignerAddressSync, getSignerPrivateKey } from '../../../account/crypto';
 import { encodeSingleSignerBoard, generateLazyEntityId, hashBoard } from '../../../entity/factory';
 import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../jurisdiction/adapter';
+import { readAuthenticatedReceiptRange } from '../../../jurisdiction/adapter/receipt-root';
+import { prepareAuthenticatedWatcherIngress } from '../../../jurisdiction/adapter/rpc-public';
+import { decodeAuthenticatedWatcherEvents } from '../../../jurisdiction/adapter/rpc-watcher-events';
 import { getWatcherStartBlock } from '../../../jurisdiction/adapter/watcher';
+import { requireWatcherJurisdictionReplica } from '../../../jurisdiction/adapter/watcher/observe/watcher-replica';
 import { createJReplica, createJurisdictionConfig } from '../../../scenarios/harness/boot';
 import {
   getCertifiedBoardNodeStore,
@@ -42,6 +46,31 @@ const RESERVE_AMOUNT = 123_456n;
 
 const singleSignerEncodedBoard = (privateKey: Uint8Array): string =>
   encodeSingleSignerBoard(new ethers.Wallet(ethers.hexlify(privateKey)).address);
+
+// Polling intentionally does nothing before the first local Entity exists.
+// Commit only its authenticated registration proof before numbered import.
+// The watcher must still drain the entire history from its original cursor.
+const authenticateRegistration = async (
+  env: ReturnType<typeof createEmptyEnv>, adapter: JAdapter, height: number,
+) => {
+  const provider = adapter.provider as ethers.JsonRpcProvider;
+  const depositoryAddress = adapter.addresses.depository.toLowerCase();
+  const entityProviderAddress = adapter.addresses.entityProvider.toLowerCase();
+  const watcherReplica = requireWatcherJurisdictionReplica(env, depositoryAddress, CHAIN_ID, 'backlog-registration');
+  const range = await readAuthenticatedReceiptRange(
+    (method, params) => provider.send(method, params), height, height, [entityProviderAddress],
+  );
+  const { logs, tipBlockHash } = prepareAuthenticatedWatcherIngress(range);
+  const { authorityTxsByBlock } = await decodeAuthenticatedWatcherEvents({
+    env, watcherReplica, logs, depositoryAddress, entityProviderAddress,
+    tokenByAddress: new Map(), trackedOwners: new Map(),
+    observedThroughHeight: height, observedTipBlockHash: tipBlockHash,
+    observedHeadHeight: Number(await provider.send('eth_blockNumber', [])), confirmationDepth: 0,
+  });
+  const runtimeTxs = authorityTxsByBlock.get(height);
+  if (runtimeTxs?.length !== 1) throw new Error('J_WATCHER_BACKLOG_REGISTRATION_PROOF_MISSING');
+  await commitRuntimeInput(env, { runtimeTxs, entityInputs: [] });
+};
 
 type ManagedAnvil = {
   rpcUrl: string;
@@ -376,7 +405,7 @@ describe('RPC J-watcher backlog drain', () => {
       // backlog uses the full-history path of a registered numbered Entity:
       // the watcher authenticates its EntityRegistered receipt, then the
       // replica is imported with that receipt block, as the numbered intent does.
-      await processJEvents(env);
+      await authenticateRegistration(env, adapter, registerReceipt.blockNumber);
       const entityId = registeredEntityId;
       await commitRuntimeInput(env, {
         runtimeTxs: [
@@ -843,7 +872,7 @@ describe('RPC J-watcher backlog drain', () => {
         // (a lone fresh lazy import starts from the storage anchor instead).
         // As the numbered intent does, the watcher first authenticates its
         // EntityRegistered receipt, then the replica is imported.
-        await processJEvents(env);
+        await authenticateRegistration(env, adapter, prepared.registrationBlock);
         await commitRuntimeInput(env, {
           runtimeTxs: [
             createTestEntityImportRuntimeTx(env, {

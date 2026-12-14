@@ -10,6 +10,8 @@ import {
   sessionArgs,
   type SessionConfig,
 } from '../../../../jurisdictions/scripts/usdc-cross-j-preflight/operators/session/config';
+import { receiptSession } from '../../../../jurisdictions/scripts/usdc-cross-j-preflight/operators/gateway/access';
+import { exhaustReceiptCache } from './usdc-session/receipt-outage';
 import { createUsdcFixture, freePort, stopFixtureChildren, until } from './usdc-session/fixture';
 
 const record = (path: string): Record<string, unknown> =>
@@ -43,12 +45,14 @@ test('funded user, Hub and MM restore exact WAL state, reject conflicts and stop
   };
   const providers = fixture.chains.map(chain => new JsonRpcProvider(chain.rpc));
   const observations: unknown[] = [];
+  const receipts = receiptSession(root);
   const launch = (name: string, selected = config) =>
     fixture.launch(
       name,
       'jurisdictions/scripts/usdc-cross-j-preflight/operators/session/index.ts',
       sessionArgs(selected),
       {
+        ...(selected.externalGateway ? {} : receipts.gateway),
         PATH: process.env['PATH'],
         HOME: process.env['HOME'],
         TMPDIR: process.env['TMPDIR'],
@@ -207,6 +211,16 @@ test('funded user, Hub and MM restore exact WAL state, reject conflicts and stop
     const sessionRecord = record(join(directory, 'session.json'));
     if (!Array.isArray(sessionRecord['children'])) throw new Error('TEST_SESSION_CHILDREN');
     const owned = sessionRecord['children'].map(value => requireBoundaryRecord(value, 'TEST_CHILD'));
+    expect(owned.map(child => child['name'])).toEqual(['gateway', 'hub', 'mm', 'user']);
+    await exhaustReceiptCache(
+      directory,
+      protectedApi,
+      receipts.watcher('user').XLN_J_WATCHER_RECEIPT_TOKEN!,
+      providers[0]!,
+      fixture.chains[0]!.tokens.USDC.address,
+      () => owned.every(child => alive(Number(child['pid']))),
+    );
+    expect((await fixture.health())?.['ready']).toBeTrue();
     const failed = owned.find(value => value['name'] === 'user')!;
     process.kill(Number(failed['pid']), 'SIGKILL');
     await exited(session);

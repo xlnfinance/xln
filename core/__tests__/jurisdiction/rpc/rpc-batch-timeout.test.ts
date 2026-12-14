@@ -2,6 +2,59 @@ import { describe, expect, test } from 'bun:test';
 import { sendRpcBatch } from '../../../jurisdiction/adapter/rpc-utils';
 import { asRpcTxResponse } from '../../../jurisdiction/adapter/rpc/rpc-boundary';
 import { RpcTransportUnavailableError } from '../../../jurisdiction/adapter/kernel/failure';
+import { createRpcReceiptBatch } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-block-range';
+
+describe('watcher receipt confirmation authority', () => {
+  const token = 'ab'.repeat(32);
+  const blocks = [{ height: 7, blockHash: `0x${'cd'.repeat(32)}` }];
+
+  test('requires a loopback Gateway and closes each cancelled range independently', async () => {
+    const url = 'http://127.0.0.1:8080/rpc';
+    const create = (endpoint: string, credential: string) =>
+      createRpcReceiptBatch(endpoint, 'individual', undefined, undefined, credential);
+    for (const endpoint of [
+      'http://127.0.0.1.example/rpc',
+      'http://localhost@external.example/rpc',
+      'http://user:pass@127.0.0.1/rpc',
+      'http://0.0.0.0/rpc',
+      'file:///rpc',
+    ]) {
+      expect(() => create(endpoint, token)).toThrow('J_WATCHER_RECEIPT_AUTH_INVALID');
+    }
+    for (const invalid of ['', token.slice(1), token.toUpperCase(), token + '0'])
+      expect(() => create(url, invalid)).toThrow('J_WATCHER_RECEIPT_AUTH_INVALID');
+    const scope = create(url, token).openRange!();
+    await scope.settle(false);
+    await expect(scope.batch.read(blocks)).rejects.toThrow('J_WATCHER_RECEIPT_SCOPE_CLOSED');
+    await scope.settle(true);
+  });
+
+  test('a 307 cannot forward the capability and each range has a distinct owner', async () => {
+    const arrivals: Array<{ path: string; watcher: string | null }> = [];
+    const redirect = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(request) {
+        const path = new URL(request.url).pathname;
+        arrivals.push({ path, watcher: request.headers.get('x-xln-watcher') });
+        return path === '/rpc' ? Response.redirect(new URL('/other', request.url), 307) : new Response(null);
+      },
+    });
+    try {
+      const reader = createRpcReceiptBatch(redirect.url.origin + '/rpc', 2, undefined, undefined, token);
+      for (let i = 0; i < 2; i++) {
+        const scope = reader.openRange!();
+        await expect(scope.batch.read(blocks)).rejects.toBeInstanceOf(RpcTransportUnavailableError);
+        await scope.settle(false);
+      }
+      expect(arrivals.map(item => item.path)).toEqual(['/rpc', '/rpc']);
+      expect(new Set(arrivals.map(item => item.watcher)).size).toBe(2);
+      expect(arrivals.every(item => item.watcher?.startsWith(token + '.'))).toBe(true);
+    } finally {
+      await redirect.stop(true);
+    }
+  });
+});
 
 describe('RPC batch transport timeouts', () => {
   test('preserves the provider transaction receiver when awaiting a receipt', async () => {
