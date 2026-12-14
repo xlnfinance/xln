@@ -231,15 +231,22 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
   const report = join(input.workDir, 'wallet-results.json');
   const towerPort = input.rpcPort + 3;
   const towerOrigin = `http://127.0.0.1:${towerPort}`;
-  const rpcUrl = `http://127.0.0.1:${input.rpcPort}`;
-  const provider = new JsonRpcProvider(rpcUrl);
+  // Both default Accounts can appoint this stand's tower. Pin each local
+  // network before funding the ephemeral signer or accepting a remedy.
+  const networks = [
+    { rpcUrl: `http://127.0.0.1:${input.rpcPort}`, route: '/rpc', chainId: 31337n },
+    { rpcUrl: `http://127.0.0.1:${input.rpcPort + 1}`, route: '/rpc2', chainId: 31338n },
+  ];
   const towerSigner = Wallet.createRandom();
-  try {
-    if ((await provider.getNetwork()).chainId !== 31337n) throw new Error('WALLET_TOWER_PRIVATE_CHAIN_REQUIRED');
-    const funder = await provider.getSigner(0);
-    await (await funder.sendTransaction({ to: towerSigner.address, value: parseEther('1') })).wait();
-  } finally {
-    provider.destroy();
+  for (const { rpcUrl, chainId } of networks) {
+    const provider = new JsonRpcProvider(rpcUrl);
+    try {
+      if ((await provider.getNetwork()).chainId !== chainId) throw new Error('WALLET_TOWER_PRIVATE_CHAIN_REQUIRED');
+      const funder = await provider.getSigner(0);
+      await (await funder.sendTransaction({ to: towerSigner.address, value: parseEther('1') })).wait();
+    } finally {
+      provider.destroy();
+    }
   }
   const tower = input.start(
     'wallet-tower',
@@ -262,7 +269,11 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
     ],
     {
       XLN_WATCHTOWER_PRIVATE_KEY: towerSigner.privateKey,
-      XLN_WATCHTOWER_ALLOWED_RPC_URLS: [rpcUrl, `${origin}/rpc`, `http://127.0.0.1:${input.apiPort}/rpc`].join(','),
+      XLN_WATCHTOWER_ALLOWED_RPC_URLS: networks.flatMap(({ rpcUrl, route }) => [
+        rpcUrl,
+        `${origin}${route}`,
+        `http://127.0.0.1:${input.apiPort}${route}`,
+      ]).join(','),
     },
   );
   await waitForService(tower, `${towerOrigin}/api/tower/healthz`);

@@ -62,7 +62,7 @@ test(
       await page.getByTestId('watchtower-add').click();
       await expect(page.getByTestId('sovereignty-watchtower')).toHaveAttribute('data-covered', 'yes', WAIT);
       await page.getByTestId('protection-appoint').click();
-      await expect(page.getByTestId('protection-state')).toContainText('1 account appointment receipts received', WAIT);
+      await expect(page.getByTestId('protection-state')).toContainText('2 account appointment receipts received', WAIT);
       await expect(page.getByRole('alert')).toHaveCount(0);
       const ownerNonce = await provider.getTransactionCount(before.signerId);
       await page.close();

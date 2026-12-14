@@ -72,6 +72,9 @@ export {
   buildRuntimeRecoveryBundle,
   validateRuntimeRecoveryBundle,
 } from '../../storage/recovery/bundle';
+// Wallet and external recovery drills capture the signed body at a committed
+// Account head, before a later payment advances it.
+export { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 export { encodeTowerCounterDisputeRemedy } from '../../watchtower/action';
 // Restoring a lost device from a watchtower, and appointing one to answer a
 // dispute, are wallet-independent. Both wallets consume them from here.
