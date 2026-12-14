@@ -1,0 +1,185 @@
+{
+  "scope": "Local functional parity of two distinct TS H1 mixed recordings replayed separately on TypeScript and Rust. Each engine used isolated WAL copies with 1, 4 and 8 workers. End-to-end exchange TPS and mainnet readiness remain unverified.",
+  "candidate": "2bee3f7086cca57c852132daa115e33c650705fa",
+  "machine": "Apple M5 Max, 18 CPU cores, 64 GB RAM",
+  "tree": "Release inputs and tracked HLT paths clean. Whole-workspace rust build banner reports +dirty for unrelated untracked files in brainvault/ and design/.",
+  "reproduction": "docs/parallel.md, Exact mixed H1 replay across TypeScript and Rust",
+  "coverage": "Every worker replay matched TS w1 at every height. Runtime frames, post-state and canonical state, ordered outbox, Entity events and effects, continuations, payment and swap outcomes were checked. Timings include each replay process but exclude the WAL copy and shared checkpoint import. Apply and disk phases can overlap.",
+  "hashSeries": "SHA-256 of UTF-8 compact JSON array, one row per height in ascending order. Keys in order: canonicalStateHash, frameHash, height, postStateHash. Digest values are lowercase 0x-prefixed hex.",
+  "runs": [
+    {
+      "source": "17c94b4d35fde6a03835750b9ab5e4fabe7cabc6",
+      "toolchain": {
+        "arch": "arm64",
+        "bun": "1.4.3",
+        "platform": "darwin"
+      },
+      "cleanReleaseSource": true,
+      "exclusiveStandLockVerified": true,
+      "manifestSha256": "0xfb1e936e492224c10b0201cc0b4196e15d982848bf103beedfccf5ce0406c123",
+      "manifestHash": "0xb5bb876a48b37e8755193f73678566878f9f97d29c696167653c3e3c1609065b",
+      "binarySha256": "0xdc2170175bdeb9699c46cf863e6c92d2372bd314fddce53f4ad0270f0a5d989f",
+      "users": 130,
+      "checkpointHeight": 10,
+      "firstHeight": 11,
+      "lastHeight": 748,
+      "frames": 738,
+      "tripletsChecked": 4428,
+      "mismatches": 0,
+      "orderedEventEffectOutboxAndContinuationChecksPerRustRun": 738,
+      "finalPendingOutbox": 1,
+      "matchedEconomicSwaps": 1040,
+      "deliveredPayments": 2600,
+      "runtimeEntityInputs": 9718,
+      "outboxEnvelopes": 9535,
+      "accountInputs": 9704,
+      "accountTxs": 9081,
+      "engines": {
+        "ts-w1": {
+          "wallMs": 25543.659,
+          "applyMs": 21937,
+          "recordedSwapsPerWallSecond": 40.71,
+          "hashSeriesSha256": "0xcf87bba9ff15ff6010647b9964d4ec2f4b8ff7d04b863b2f1f96ffde2cb4a4ff"
+        },
+        "rust-w1": {
+          "wallMs": 3921.23,
+          "applyMs": 1683.657,
+          "recordedSwapsPerWallSecond": 265.22,
+          "hashSeriesSha256": "0xcf87bba9ff15ff6010647b9964d4ec2f4b8ff7d04b863b2f1f96ffde2cb4a4ff",
+          "elapsedMs": 3626.981,
+          "storageDbWriteSyncMs": 2679.18,
+          "barrierWaitForPreviousCommitMs": 1375.304,
+          "storageMs": 2737.323,
+          "projectionMs": 354.294
+        },
+        "ts-w4": {
+          "wallMs": 22837.829,
+          "applyMs": 19160,
+          "recordedSwapsPerWallSecond": 45.54,
+          "hashSeriesSha256": "0xcf87bba9ff15ff6010647b9964d4ec2f4b8ff7d04b863b2f1f96ffde2cb4a4ff"
+        },
+        "rust-w4": {
+          "wallMs": 3561.122,
+          "applyMs": 1110.702,
+          "recordedSwapsPerWallSecond": 292.04,
+          "hashSeriesSha256": "0xcf87bba9ff15ff6010647b9964d4ec2f4b8ff7d04b863b2f1f96ffde2cb4a4ff",
+          "elapsedMs": 3263.779,
+          "storageDbWriteSyncMs": 2710.798,
+          "barrierWaitForPreviousCommitMs": 1577.612,
+          "storageMs": 2766.76,
+          "projectionMs": 337.629
+        },
+        "ts-w8": {
+          "wallMs": 22788.833,
+          "applyMs": 19089,
+          "recordedSwapsPerWallSecond": 45.64,
+          "hashSeriesSha256": "0xcf87bba9ff15ff6010647b9964d4ec2f4b8ff7d04b863b2f1f96ffde2cb4a4ff"
+        },
+        "rust-w8": {
+          "wallMs": 3543.266,
+          "applyMs": 1065.489,
+          "recordedSwapsPerWallSecond": 293.51,
+          "hashSeriesSha256": "0xcf87bba9ff15ff6010647b9964d4ec2f4b8ff7d04b863b2f1f96ffde2cb4a4ff",
+          "elapsedMs": 3246.023,
+          "storageDbWriteSyncMs": 2709.714,
+          "barrierWaitForPreviousCommitMs": 1585.544,
+          "storageMs": 2761.496,
+          "projectionMs": 353.076
+        }
+      },
+      "lastFrame": {
+        "height": 748,
+        "frameHash": "0x126aba0e9116e14bbba863d7f42ad0cc39f49bec423aadf18110d9b6e1eef031",
+        "canonicalStateHash": "0xb7086010b4d02d13a8f08527869e5e70a546782cc5a807d62394b998b84404e8",
+        "postStateHash": "0xf435ac16d03a95c391d707f3201acd21e77db9705436b0c3db0149a80ec912e4"
+      }
+    },
+    {
+      "source": "1677e674c263ebbdc4d4b961c26b3589d135301d",
+      "toolchain": {
+        "arch": "arm64",
+        "bun": "1.4.3",
+        "platform": "darwin"
+      },
+      "cleanReleaseSource": true,
+      "exclusiveStandLockVerified": true,
+      "manifestSha256": "0x71f1f2af86d18b108651adea8a3c35bffc76a0d14bcf412907bb83f9ae872160",
+      "manifestHash": "0x1cb4a81b3014bd3ed877f35bd8b531c8006685cdd3862c2447ddfa0eb66350d9",
+      "binarySha256": "0xdc2170175bdeb9699c46cf863e6c92d2372bd314fddce53f4ad0270f0a5d989f",
+      "users": 130,
+      "checkpointHeight": 10,
+      "firstHeight": 11,
+      "lastHeight": 730,
+      "frames": 720,
+      "tripletsChecked": 4320,
+      "mismatches": 0,
+      "orderedEventEffectOutboxAndContinuationChecksPerRustRun": 720,
+      "finalPendingOutbox": 1,
+      "matchedEconomicSwaps": 1040,
+      "deliveredPayments": 2600,
+      "runtimeEntityInputs": 9720,
+      "outboxEnvelopes": 9517,
+      "accountInputs": 9705,
+      "accountTxs": 9106,
+      "engines": {
+        "ts-w1": {
+          "wallMs": 25381.211,
+          "applyMs": 21721,
+          "recordedSwapsPerWallSecond": 40.98,
+          "hashSeriesSha256": "0x5f06b24c094b8cd2b5b08ba3c37810e4579ae42db9751a5225d8d7293c4670c7"
+        },
+        "rust-w1": {
+          "wallMs": 3938.162,
+          "applyMs": 1680.3,
+          "recordedSwapsPerWallSecond": 264.08,
+          "hashSeriesSha256": "0x5f06b24c094b8cd2b5b08ba3c37810e4579ae42db9751a5225d8d7293c4670c7",
+          "elapsedMs": 3652.851,
+          "storageDbWriteSyncMs": 2642.497,
+          "barrierWaitForPreviousCommitMs": 1401.927,
+          "storageMs": 2748.921,
+          "projectionMs": 357.367
+        },
+        "ts-w4": {
+          "wallMs": 22858.162,
+          "applyMs": 19183,
+          "recordedSwapsPerWallSecond": 45.5,
+          "hashSeriesSha256": "0x5f06b24c094b8cd2b5b08ba3c37810e4579ae42db9751a5225d8d7293c4670c7"
+        },
+        "rust-w4": {
+          "wallMs": 3517.444,
+          "applyMs": 1113.479,
+          "recordedSwapsPerWallSecond": 295.67,
+          "hashSeriesSha256": "0x5f06b24c094b8cd2b5b08ba3c37810e4579ae42db9751a5225d8d7293c4670c7",
+          "elapsedMs": 3230.198,
+          "storageDbWriteSyncMs": 2644.672,
+          "barrierWaitForPreviousCommitMs": 1546.121,
+          "storageMs": 2728.166,
+          "projectionMs": 336.098
+        },
+        "ts-w8": {
+          "wallMs": 22873.695,
+          "applyMs": 19161,
+          "recordedSwapsPerWallSecond": 45.47,
+          "hashSeriesSha256": "0x5f06b24c094b8cd2b5b08ba3c37810e4579ae42db9751a5225d8d7293c4670c7"
+        },
+        "rust-w8": {
+          "wallMs": 3498.085,
+          "applyMs": 1055.149,
+          "recordedSwapsPerWallSecond": 297.31,
+          "hashSeriesSha256": "0x5f06b24c094b8cd2b5b08ba3c37810e4579ae42db9751a5225d8d7293c4670c7",
+          "elapsedMs": 3212.986,
+          "storageDbWriteSyncMs": 2660.831,
+          "barrierWaitForPreviousCommitMs": 1571.282,
+          "storageMs": 2726.969,
+          "projectionMs": 348.329
+        }
+      },
+      "lastFrame": {
+        "height": 730,
+        "frameHash": "0x865f28fca1310c2da66e6f188460981596143047f881cac0cbd3a88d37c1e26d",
+        "canonicalStateHash": "0x3f18db0fb947b92104421a680ed8f3c4ea648d362523e5ce562e962f4cc45f22",
+        "postStateHash": "0x35a68c166d6c5a4378b9c4e0992019f6201e650a9ff3d5dc980c045da24e2ae3"
+      }
+    }
+  ]
+}

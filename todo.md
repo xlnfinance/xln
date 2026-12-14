@@ -40,13 +40,17 @@ evidence never authorizes real-funds activation.
 
 ## Post-launch v1.1 (not Mainnet v1 blockers)
 
-- Rust (`rscore/`) H1 financial parity and history-reader counterexamples (post-launch high-TPS
-  accelerator; TS is the sole v1 launch engine).
+- Extend Rust H1 coverage to other histories and combinations of simultaneous accounts.
+  [Two mixed H1 recordings](docs/evidence/runtime-parity-2bee3f708.json) matched on all
+  1,458 frames with 1, 4 and 8 workers on each engine. Check history-reader counterexamples
+  separately. TS remains the sole v1 launch engine.
 - Certify H1 payments and same-J exchange on a clean revision. The [local results](docs/evidence/exchange-local-20261214.json)
   include 20,000 payment deliveries and a best drain time of 26.046 s (limit 25 s). After
   deferred hashing, 2,000 users settled 20,000 trades in 27.871 s with four Account
   workers and 27.777 s with eight (718–720/s, target 10,000/s). The one-second
-  10,000-pair burst took 7.534 s to settle. It cannot certify a 20 s rate. See [reproduction](docs/parallel.md#7-commands).
+  10,000-pair burst took 7.534 s to settle. It cannot certify a 20 s rate. The local Rust
+  target of 5,000 completed trades/s remains unverified. Reproduce [live and replay runs](docs/parallel.md#7-commands)
+  separately. The live H1 launcher currently supports TS only.
 - Architecture type-tightening wave (post-v1.1 zero-hurry refactor): expand branded IDs (`B1`),
   eliminate optional fields on `EntityState` (`B2`, state-root change) and schema-derived `AccountTx`/
   `EntityTx` unified hashing (`A3`, consensus-hash change), split `RuntimeReplica` (`B3`), unify
