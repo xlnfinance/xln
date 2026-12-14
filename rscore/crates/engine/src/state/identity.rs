@@ -228,6 +228,19 @@ impl AccountIdentity {
         &self.right
     }
 
+    /// Mirror rotatePostDisputeWatchSeed in core/protocol/identity/account-watch-seed.ts.
+    /// A seed revealed to a jurisdiction must never authorize a later epoch.
+    pub(super) fn rotate_watch_seed(&mut self, finalized_j_nonce: u64) {
+        use ethabi::Token;
+        use sha3::{Digest, Keccak256};
+        let encoded = ethabi::encode(&[
+            Token::FixedBytes(self.watch_seed.bytes().to_vec()),
+            Token::Uint(finalized_j_nonce.into()),
+            Token::String("XLN_WATCH_SEED_EPOCH".into()),
+        ]);
+        self.watch_seed = WatchSeed(Keccak256::digest(encoded).into());
+    }
+
     pub const fn watch_seed(&self) -> &WatchSeed {
         &self.watch_seed
     }

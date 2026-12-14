@@ -97,7 +97,9 @@ pub use state::identity::{
 pub use state::{
     AccountDisputeConfig, AccountReplica, AccountState, AccountStateSeed, LendingIntentKind,
 };
-pub use swap::{SwapMarketPolicy, SwapOffer, SwapOfferSnapshot, SwapToken};
+pub use swap::{
+    SwapMarketPolicy, SwapOffer, SwapOfferSnapshot, SwapToken, canonical_pair_orientation,
+};
 pub use tx::apply_result::AccountOutput;
 pub use tx::handlers::htlc::{
     HTLC_OPAQUE_CIPHERTEXT_VERSION, HtlcBoundaryError, HtlcDeliveryMode, HtlcHashlock, HtlcLock,

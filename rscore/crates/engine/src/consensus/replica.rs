@@ -455,12 +455,11 @@ impl AccountConsensus {
         self.mempool
             .retain(|tx| !matches!(tx, AccountTx::SettleTransition { .. }));
         let finalized = finality.finalized_token_ids.into_iter().collect();
-        self.replica
-            .state_mut()
-            .apply_dispute_finality(&finalized)?;
-        self.replica
-            .state_mut()
-            .set_j_nonce(finality.finalized_j_nonce);
+        self.replica.state_mut().apply_dispute_finality(
+            &finalized,
+            finality.finalized_j_nonce,
+            had_active_dispute,
+        )?;
         self.next_proof_nonce = self.next_proof_nonce.max(
             finality
                 .finalized_j_nonce
@@ -795,6 +794,20 @@ impl AccountConsensus {
         Ok(())
     }
 
+    /// A neutral policy change still needs a new proof when the proposer
+    /// changes sides or the peer has already signed at this nonce or higher.
+    fn needs_dispute_proof(&self, body: [u8; 32], proposer_is_left: bool, j_nonce: u64) -> bool {
+        self.dispute.as_ref().is_none_or(|draft| {
+            draft.proof_body_hash != body
+                || draft.proposer_is_left != proposer_is_left
+                || draft.nonce <= j_nonce
+                || self
+                    .counterparty_dispute
+                    .as_ref()
+                    .is_some_and(|peer| draft.nonce <= peer.nonce)
+        })
+    }
+
     /// The proof this side sends with the acknowledgement of a frame it just
     /// committed, and the draft it stands behind afterwards.
     ///
@@ -810,17 +823,12 @@ impl AccountConsensus {
     ) -> Result<Option<DisputeDraft>, StateError> {
         let proof_body_hash = crate::dispute::proof_body_hash(committed, clause_evaluator)?;
         let j_nonce = self.replica.state().j_nonce();
-        let changed = self.dispute.as_ref().is_none_or(|draft| {
-            draft.proof_body_hash != proof_body_hash
-                || draft.proposer_is_left != proposer_is_left
-                || draft.nonce <= j_nonce
-        });
-        let nonce = self.minimum_safe_settlement_nonce(j_nonce);
-        if !changed {
+        if !self.needs_dispute_proof(proof_body_hash, proposer_is_left, j_nonce) {
             // Nothing new to sign; a proof already certified for exactly this
             // body travels with the acknowledgement instead.
             return Ok(self.dispute.clone().filter(|draft| draft.hanko.is_some()));
         }
+        let nonce = self.minimum_safe_settlement_nonce(j_nonce);
         let identity = self.replica.state().identity();
         let draft = DisputeDraft {
             hanko: None,
@@ -1245,10 +1253,7 @@ impl AccountConsensus {
     /// Stand behind a new recovery proof for the state this frame commits to.
     ///
     /// Parity target: `buildDisputeProjection` + `persistDisputeProjection`
-    /// (core/account/consensus/proposal/proof.ts). A body identical to the one
-    /// already signed, at a nonce the jurisdiction has not consumed, needs no
-    /// new proof — and spending a nonce for nothing is what would make the two
-    /// sides disagree about which proof is current.
+    /// (core/account/consensus/proposal/proof.ts).
     pub(crate) fn refresh_dispute_draft(
         &mut self,
         candidate: &AccountReplica,
@@ -1257,27 +1262,9 @@ impl AccountConsensus {
     ) -> Result<Option<DisputeDraft>, StateError> {
         let proof_body_hash = crate::dispute::proof_body_hash(candidate, clause_evaluator)?;
         let j_nonce = candidate.state().j_nonce();
-        let body_changed = self
-            .dispute
-            .as_ref()
-            .is_none_or(|draft| draft.proof_body_hash != proof_body_hash);
-        let nonce_consumed = self
-            .dispute
-            .as_ref()
-            .is_none_or(|draft| draft.nonce <= j_nonce);
         let proposer_is_left = candidate.owner_side() == crate::state::identity::Side::Left;
-        if !body_changed && !nonce_consumed {
-            // Nothing new to sign, but a proof already certified for exactly
-            // this body still travels with the frame.
-            //
-            // Parity target: the second branch of `resolveDisputeHanko`
-            // (core/account/consensus/proposal/finalize.ts).
-            return Ok(self.dispute.clone().filter(|draft| {
-                draft.hanko.is_some()
-                    && draft.proof_body_hash == proof_body_hash
-                    && draft.proposer_is_left == proposer_is_left
-                    && draft.nonce > j_nonce
-            }));
+        if !self.needs_dispute_proof(proof_body_hash, proposer_is_left, j_nonce) {
+            return Ok(self.dispute.clone().filter(|draft| draft.hanko.is_some()));
         }
         let nonce = self
             .minimum_safe_settlement_nonce(j_nonce)

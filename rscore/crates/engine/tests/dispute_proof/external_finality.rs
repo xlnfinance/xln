@@ -69,6 +69,32 @@ fn external_dispute_finality_matches_ts_token_scope_and_clears_epoch() {
             .is_none()
     );
 
+    // core/protocol/identity/account-watch-seed.ts, initial seed 0x99 repeated 32 times.
+    let watch = |a: &AccountConsensus| a.replica().state().identity().watch_seed().as_hex();
+    assert_eq!(
+        watch(&account),
+        "0x6ec939fcd8a6cf5bfe59a2f21ce81f6150a217abff3e21c0060fa913de90cf2a"
+    );
+    let rotated = watch(&account);
+    let duplicate = account
+        .apply_entity_dispute_finality(AccountDisputeFinality {
+            finalized_j_nonce: 8,
+            finalized_token_ids: vec![token(1)],
+        })
+        .expect("repeat finality");
+    assert!(!duplicate.had_active_dispute);
+    assert_eq!(watch(&account), rotated);
+    account
+        .apply_entity_dispute_finality(AccountDisputeFinality {
+            finalized_j_nonce: 1 << 40,
+            finalized_token_ids: vec![token(1)],
+        })
+        .expect("new epoch without observing the start");
+    assert_eq!(
+        watch(&account),
+        "0x7cbd6392a4182d7c718abc55b637bd27da536f92abd01ee6fdbe7e7b4bd07bf7"
+    );
+
     let finalized = account.replica().state().delta(token(1)).expect("token 1");
     assert_eq!(finalized.collateral(), &BigInt::from(0));
     assert_eq!(finalized.ondelta(), &BigInt::from(0));

@@ -31,6 +31,19 @@ pub struct SwapMarketPolicy {
     steps: BTreeMap<(u32, u32), u32>,
 }
 
+fn orient_pair(a: u32, b: u32, liquid: impl Fn(u32) -> bool) -> (u32, u32) {
+    match (liquid(a), liquid(b)) {
+        (true, false) => (b, a),
+        (false, true) => (a, b),
+        _ => (a.min(b), a.max(b)),
+    }
+}
+
+/// Registry pair direction shared by the book and the signed dispute batch.
+pub fn canonical_pair_orientation(a: u32, b: u32) -> (u32, u32) {
+    orient_pair(a, b, crate::cross_j_route::is_canonical_liquid_token)
+}
+
 impl SwapMarketPolicy {
     pub fn new(tokens: Vec<SwapToken>, steps: Vec<((u32, u32), u32)>) -> Self {
         Self {
@@ -56,13 +69,7 @@ impl SwapMarketPolicy {
 
     /// The liquid asset quotes the pair; otherwise the lower id is the base.
     pub fn canonical_pair(&self, token_a: u32, token_b: u32) -> (u32, u32) {
-        let low = token_a.min(token_b);
-        let high = token_a.max(token_b);
-        match (self.liquid(token_a), self.liquid(token_b)) {
-            (true, false) => (token_b, token_a),
-            (false, true) => (token_a, token_b),
-            _ => (low, high),
-        }
+        orient_pair(token_a, token_b, |token| self.liquid(token))
     }
 
     /// 1 = sell base, 0 = buy base.

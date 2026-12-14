@@ -265,7 +265,7 @@ pub fn apply_standalone_dispute(
         &dispute,
         authority,
         clock.entity_timestamp,
-        true,
+        false,
     ) {
         return Ok(standalone_rejected(error.to_string()));
     }
@@ -274,6 +274,7 @@ pub fn apply_standalone_dispute(
         account.counterparty_dispute(),
         account.replica().state().j_nonce(),
         Some(&dispute),
+        account.dispute(),
     ) {
         return Ok(standalone_rejected(reason));
     }
@@ -586,7 +587,7 @@ pub fn apply_incoming_frame_with_authority(
             dispute,
             peer_authority,
             clock.entity_timestamp,
-            true,
+            false,
         )
     {
         return Ok(rejected(error.to_string()));
@@ -703,6 +704,7 @@ pub fn apply_incoming_frame_with_authority(
         effect_preview.counterparty,
         candidate.state().j_nonce(),
         dispute.as_ref(),
+        effect_preview.local,
     ) {
         return Ok(rejected(reason));
     }
@@ -1056,13 +1058,35 @@ fn apply_incoming_ack_with_authority_mode(
     let pending = account.pending().ok_or_else(|| {
         StateError::TransitionFailed("ACCOUNT_PENDING_DISAPPEARED_DURING_ACK".to_string())
     })?;
+    // Pending ACKs must certify the local proposal and strictly advance
+    // its live nonce, even if its body is unchanged (verifyPendingAckCertificate).
+    let j_nonce = account.replica().state().j_nonce();
+    if let Some(proof) = dispute.as_ref() {
+        let expected = account.replica().owner_side() == Side::Left;
+        if proof.proposer_is_left != expected {
+            return Ok(ack_rejected(format!(
+                "DISPUTE_HANKO_PROPOSER_ROLE_MISMATCH: expected={expected} received={}",
+                proof.proposer_is_left
+            )));
+        }
+        if let Some(local) = account.dispute()
+            && local.nonce > j_nonce
+            && proof.nonce <= local.nonce
+        {
+            return Ok(ack_rejected(format!(
+                "DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF: received={} local={}",
+                proof.nonce, local.nonce
+            )));
+        }
+    }
     if let Some(reason) = counterparty_dispute_requirement_error(
         account.dispute().map(|draft| &draft.proof_body_hash),
         account.counterparty_dispute(),
-        account.replica().state().j_nonce(),
+        j_nonce,
         dispute.as_ref(),
+        account.dispute(),
     ) {
-        return Ok(AckOutcome::Rejected { reason });
+        return Ok(ack_rejected(reason));
     }
     if pending.state_hash != frame_hash {
         return Ok(AckOutcome::Rejected {

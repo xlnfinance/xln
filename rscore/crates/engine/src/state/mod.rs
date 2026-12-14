@@ -862,6 +862,8 @@ impl AccountState {
     pub(crate) fn apply_dispute_finality(
         &mut self,
         finalized_token_ids: &BTreeSet<TokenId>,
+        finalized_j_nonce: u64,
+        had_active_dispute: bool,
     ) -> Result<(), StateError> {
         let mut deltas = self.deltas.clone();
         for (_, current) in self.deltas.iter() {
@@ -875,6 +877,10 @@ impl AccountState {
             self.put_intent(format!("dispute:{id}"), LendingIntentKind::DisputeClose)?;
             self.remove_lending_claim(&id)?;
         }
+        if had_active_dispute || self.j_nonce < finalized_j_nonce {
+            self.identity.rotate_watch_seed(finalized_j_nonce);
+        }
+        self.j_nonce = finalized_j_nonce;
         self.deltas = deltas;
         self.settlement_workspace = None;
         self.swap_offers = PersistentRadixMap::empty();

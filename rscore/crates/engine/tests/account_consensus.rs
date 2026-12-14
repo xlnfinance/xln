@@ -4082,14 +4082,129 @@ fn counterparty_dispute_hankos_are_verified_on_frame_and_ack() {
     );
 }
 
-/// Parent certification is not another Account IPC message. The outbound
-/// candidate records that its fresh recovery draft will be certified by the
-/// Entity manifest; only a candidate selected by the next accounts root can
-/// reach this second proposal. A proof-body-neutral policy update must then
-/// reuse the exact draft, matching TypeScript's `resolveDisputeHanko` branch.
+fn propose_recovery_frame(proposer: &mut Party, tx: AccountTx) -> Box<ProposedFrame> {
+    proposer.account.admit_txs(vec![tx], "test").expect("admit");
+    let timestamp = CLOCK.entity_timestamp - 10 + proposer.account.current_height();
+    let outcome = propose_account_frame(
+        &mut proposer.account,
+        &proposer.identity,
+        timestamp,
+        CLOCK.finalized_j_height,
+        &market(),
+    )
+    .expect("propose");
+    let ProposalOutcome::Proposed(proposed) = outcome else {
+        panic!("expected proposal, got {outcome:?}");
+    };
+    proposed
+}
+
+/// A neutral credit or policy change leaves the proof body unchanged. With
+/// jNonce zero, the two signers take successive nonces starting at one.
+fn certified_recovery_round(proposer: &mut Party, peer: &mut Party, tx: AccountTx) -> [u8; 32] {
+    let height = proposer.account.current_height() + 1;
+    let proposer_is_left = proposer.identity.entity_id() < peer.identity.entity_id();
+    let previous_ack = proposer.account.outbound_ack().cloned();
+    let proposed = propose_recovery_frame(proposer, tx);
+    assert_eq!(proposed.frame.height, height);
+    assert_eq!(
+        proposed.bundled_ack,
+        previous_ack.filter(|a| a.height + 1 == height)
+    );
+    let proof = proposer
+        .account
+        .pending()
+        .and_then(|p| p.proposal_dispute())
+        .expect("pending proposal retains the presigned recovery proof");
+    assert_eq!(proof.nonce, height * 2 - 1);
+    assert_eq!(proof.proposer_is_left, proposer_is_left);
+    assert_eq!(proof.hanko, proposed.dispute_hanko);
+    assert!(proposed.dispute_signature.is_some());
+    let incoming = incoming_with_dispute(&proposed, &proposer.identity);
+    assert_eq!(
+        incoming.dispute.as_ref().and_then(|d| d.hanko.as_ref()),
+        proof.hanko.as_ref()
+    );
+    let body = proof.proof_body_hash;
+    let committed = apply_incoming_frame(
+        &mut peer.account,
+        &peer.identity,
+        proposer.identity.entity_id(),
+        CLOCK,
+        incoming.clone(),
+        &market(),
+    )
+    .expect("accept signed proposal");
+    let IncomingOutcome::Committed {
+        ack_hanko,
+        ack_dispute_signature: Some(_),
+        ack_dispute_hanko: Some(ack_proof_hanko),
+        ..
+    } = committed
+    else {
+        panic!("expected fresh ACK proof, got {committed:?}");
+    };
+    assert_eq!(
+        peer.account.counterparty_dispute(),
+        incoming.dispute.as_ref()
+    );
+    let ack = peer
+        .account
+        .outbound_ack()
+        .and_then(|a| a.dispute.clone())
+        .expect("ACK proof");
+    assert_eq!(ack.nonce, proof.nonce + 1);
+    assert_eq!(ack.proposer_is_left, proposer_is_left);
+    assert_eq!(ack.proof_body_hash, body);
+    assert_eq!(ack.hanko.as_ref(), Some(&ack_proof_hanko));
+    let signed_ack = certify_dispute(&peer.identity, &ack);
+    assert_eq!(signed_ack.hanko, ack.hanko);
+    let result = apply_incoming_ack(
+        &mut proposer.account,
+        peer.identity.entity_id(),
+        height,
+        &proposed.state_hash,
+        &ack_hanko,
+        Some(signed_ack.clone()),
+    )
+    .expect("accept signed ACK");
+    assert!(
+        matches!(result, xln_rscore_engine::AckOutcome::Committed { .. }),
+        "{result:?}"
+    );
+    assert_eq!(proposer.account.counterparty_dispute(), Some(&signed_ack));
+    assert_eq!(proposer.account.current_height(), height);
+    assert_eq!(peer.account.current_height(), height);
+
+    // At-least-once delivery must resend the exact certified ACK, even
+    // though a new proposal for the same proof body now needs a fresh nonce.
+    let cursor = peer.account.next_proof_nonce();
+    let retried = apply_incoming_frame(
+        &mut peer.account,
+        &peer.identity,
+        proposer.identity.entity_id(),
+        CLOCK,
+        incoming,
+        &market(),
+    )
+    .expect("duplicate proposal");
+    let IncomingOutcome::Duplicate {
+        ack_hanko: replayed,
+        ack_dispute,
+        ..
+    } = retried
+    else {
+        panic!("expected cached ACK, got {retried:?}");
+    };
+    assert_eq!(replayed, ack_hanko);
+    assert_eq!(ack_dispute.as_deref(), Some(&ack));
+    assert_eq!(peer.account.next_proof_nonce(), cursor);
+    body
+}
+
 #[test]
-fn a_parent_selected_candidate_reuses_its_certified_recovery_draft() {
-    let (mut left, mut right) = parties_with_transformer(Some([0x77_u8; 20]));
+fn a_parent_selected_candidate_supersedes_the_peer_ack_on_a_neutral_policy_update() {
+    let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
     let policy = |version| AccountTx::RebalancePolicy {
         notice_period_seconds: None,
         token_id: 1,
@@ -4098,81 +4213,312 @@ fn a_parent_selected_candidate_reuses_its_certified_recovery_draft() {
         liquidity_fee_bps: BigInt::from(375),
         gas_fee: BigInt::from(23),
     };
-    left.account
-        .admit_txs(vec![policy(1)], "test")
-        .expect("admit first policy");
-    let ProposalOutcome::Proposed(first) = propose_account_frame(
-        &mut left.account,
-        &left.identity,
-        1_700_000_000_000,
-        7,
-        &market(),
-    )
-    .expect("first proposal") else {
-        panic!("expected first proposal");
-    };
-    let first = *first;
-    first.dispute.as_ref().expect("first recovery draft");
-    let first_dispute_hanko = first
-        .dispute_hanko
-        .clone()
-        .expect("proposal presigned recovery draft");
-    assert!(
-        left.account
-            .consensus_snapshot()
-            .pending
-            .and_then(|pending| pending.proposal_dispute)
-            .and_then(|draft| draft.hanko)
-            .is_some_and(|hanko| hanko == first_dispute_hanko)
+    let body = certified_recovery_round(&mut left, &mut right, policy(1));
+    assert_eq!(
+        certified_recovery_round(&mut left, &mut right, policy(2)),
+        body
     );
+}
 
+fn credit_limit(amount: i64) -> AccountTx {
+    AccountTx::SetCreditLimit {
+        token_id: TokenId::new(1).expect("token"),
+        amount: BigInt::from(amount),
+    }
+}
+
+/// Mirror both three-frame sequences in account-role-evidence.test.ts.
+/// After A -> B, B holds the higher nonce but its ACK names A as proposer.
+/// Reversing direction therefore exercises the role check in isolation.
+#[test]
+fn ack_and_proposal_supersede_peer_proofs_for_both_proposer_roles() {
+    for starts_left in [true, false] {
+        for reverse_again in [true, false] {
+            let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
+            let (a, b) = if starts_left {
+                (&mut left, &mut right)
+            } else {
+                (&mut right, &mut left)
+            };
+            let body = certified_recovery_round(a, b, credit_limit(10_000));
+            assert_eq!(certified_recovery_round(b, a, credit_limit(20_000)), body);
+            let (proposer, peer) = if reverse_again { (a, b) } else { (b, a) };
+            assert_eq!(
+                certified_recovery_round(proposer, peer, credit_limit(30_000)),
+                body
+            );
+        }
+    }
+}
+
+#[test]
+fn pending_ack_requires_the_local_proposer_role_and_a_strictly_higher_nonce() {
+    use xln_rscore_engine::AckOutcome;
+    for local_is_left in [true, false] {
+        let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
+        let (local, peer) = if local_is_left {
+            (&mut left, &mut right)
+        } else {
+            (&mut right, &mut left)
+        };
+        let old_body = certified_recovery_round(peer, local, credit_limit(10_000));
+        let pay = payment(&local.entity_id, &peer.entity_id, 1);
+        let proposed = propose_recovery_frame(local, pay);
+        let draft = proposed.dispute.as_ref().expect("new proposal proof");
+        assert_ne!(draft.proof_body_hash, old_body);
+        assert_eq!(draft.nonce, 3);
+        let outcome = apply_incoming_frame(
+            &mut peer.account,
+            &peer.identity,
+            local.identity.entity_id(),
+            CLOCK,
+            incoming_with_dispute(&proposed, &local.identity),
+            &market(),
+        )
+        .expect("peer accepts proposal");
+        let IncomingOutcome::Committed {
+            ack_hanko,
+            ack_dispute: Some(ack),
+            ..
+        } = outcome
+        else {
+            panic!("expected certified ACK, got {outcome:?}");
+        };
+        let honest = certify_dispute(&peer.identity, &ack);
+        let submit = |local: &mut Party, proof| {
+            apply_incoming_ack(
+                &mut local.account,
+                peer.identity.entity_id(),
+                proposed.frame.height,
+                &proposed.state_hash,
+                &ack_hanko,
+                proof,
+            )
+            .expect("ACK verdict")
+        };
+        let before = local.account.entity_account_leaf().expect("before");
+        // Each alternative carries a valid peer signature over its own digest.
+        for (nonce, role, reason) in [
+            (4, !local_is_left, "DISPUTE_HANKO_PROPOSER_ROLE_MISMATCH"),
+            (
+                3,
+                local_is_left,
+                "DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF",
+            ),
+            (
+                2,
+                local_is_left,
+                "DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF",
+            ),
+        ] {
+            let mut proof = honest.clone();
+            proof.nonce = nonce;
+            proof.proposer_is_left = role;
+            resign_dispute(&local.account, &peer.identity, &mut proof);
+            let verdict = submit(local, Some(proof));
+            assert!(
+                matches!(&verdict, AckOutcome::Rejected { reason: error } if error.starts_with(reason)),
+                "{verdict:?}"
+            );
+        }
+        assert!(
+            matches!(submit(local, None), AckOutcome::Rejected { reason } if reason.starts_with("DISPUTE_HANKO_REQUIRED:"))
+        );
+        assert_eq!(local.account.entity_account_leaf().expect("after"), before);
+        assert_eq!(
+            local.account.pending().expect("still pending").state_hash,
+            proposed.state_hash
+        );
+        assert!(matches!(
+            submit(local, Some(honest.clone())),
+            AckOutcome::Committed { height: 2, .. }
+        ));
+        assert!(matches!(
+            submit(local, Some(honest)),
+            AckOutcome::Accepted { height: 2 }
+        ));
+    }
+}
+
+#[test]
+fn conflicting_proposal_must_beat_the_live_proof_before_rolling_back_right() {
+    let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
+    let previous = certified_recovery_round(&mut left, &mut right, credit_limit(10_000));
+    let pay = payment(&right.entity_id, &left.entity_id, 1);
+    let pending = propose_recovery_frame(&mut right, pay);
+    let local = pending.dispute.as_ref().expect("RIGHT proof");
+    assert_ne!(local.proof_body_hash, previous);
+    assert_eq!((local.nonce, local.proposer_is_left), (3, false));
+    let proposed = propose_recovery_frame(&mut left, credit_limit(20_000));
+    let incoming = incoming_with_dispute(&proposed, &left.identity);
+    let peer = incoming.dispute.as_ref().expect("LEFT proof");
+    assert_eq!(peer.proof_body_hash, previous);
+    assert_eq!((peer.nonce, peer.proposer_is_left), (3, true));
+    let submit = |right: &mut Party, frame| {
+        apply_incoming_frame(
+            &mut right.account,
+            &right.identity,
+            left.identity.entity_id(),
+            CLOCK,
+            frame,
+            &market(),
+        )
+        .expect("frame verdict")
+    };
+    let before = right.account.entity_account_leaf().expect("before");
+    // The previously stored peer proof still covers this body, but cannot
+    // displace the different local proof already signed for the losing frame.
+    let mut missing = incoming.clone();
+    missing.dispute = None;
+    assert!(
+        matches!(submit(&mut right, missing), IncomingOutcome::Rejected { reason }
+        if reason.starts_with("DISPUTE_HANKO_REQUIRED_TO_SUPERSEDE_LOCAL_PROOF"))
+    );
+    for (nonce, role) in [(2, true), (3, false)] {
+        let mut conflicting = incoming.clone();
+        let dispute = conflicting.dispute.as_mut().expect("peer proof");
+        dispute.nonce = nonce;
+        dispute.proposer_is_left = role;
+        resign_dispute(&right.account, &left.identity, dispute);
+        let verdict = submit(&mut right, conflicting);
+        assert!(
+            matches!(&verdict, IncomingOutcome::Rejected { reason }
+            if reason.starts_with("DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF")),
+            "{verdict:?}"
+        );
+    }
+    assert_eq!(right.account.entity_account_leaf().expect("after"), before);
+    assert_eq!(
+        right.account.pending().expect("intact").state_hash,
+        pending.state_hash
+    );
+    assert_eq!(right.account.rollback_count(), 0);
+    assert!(matches!(
+        submit(&mut right, incoming),
+        IncomingOutcome::Committed {
+            height: 2,
+            rolled_back: Some(_),
+            ..
+        }
+    ));
+    assert_eq!(right.account.rollback_count(), 1);
+}
+
+#[test]
+fn unchanged_body_allows_an_omitted_ack_proof_and_reuses_the_newer_local_certificate() {
+    let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
+    certified_recovery_round(&mut left, &mut right, credit_limit(10_000));
+    let proposal = propose_recovery_frame(&mut left, credit_limit(20_000));
     let IncomingOutcome::Committed { ack_hanko, .. } = apply_incoming_frame(
         &mut right.account,
         &right.identity,
         left.identity.entity_id(),
         CLOCK,
-        incoming_with_dispute(&first, &left.identity),
-        &market(),
-    )
-    .expect("peer commits first proposal") else {
-        panic!("expected first commit");
-    };
-    let ack_draft = right
-        .account
-        .consensus_snapshot()
-        .last_outbound_ack
-        .and_then(|ack| ack.dispute)
-        .expect("ack recovery draft");
-    apply_incoming_ack(
-        &mut left.account,
-        right.identity.entity_id(),
-        first.frame.height,
-        &first.state_hash,
-        &ack_hanko,
-        Some(certify_dispute(&right.identity, &ack_draft)),
-    )
-    .expect("commit first proposal ack");
-
-    left.account
-        .admit_txs(vec![policy(2)], "test")
-        .expect("admit second policy");
-    let ProposalOutcome::Proposed(second) = propose_account_frame(
-        &mut left.account,
-        &left.identity,
-        1_700_000_000_001,
-        8,
+        incoming_with_dispute(&proposal, &left.identity),
         &market(),
     )
     .expect("second proposal") else {
-        panic!("expected second proposal");
+        panic!("expected ACK");
     };
-    assert_eq!(
-        second
-            .dispute
-            .as_ref()
-            .and_then(|draft| draft.hanko.as_ref()),
-        Some(&first_dispute_hanko)
+    let ack = apply_incoming_ack(
+        &mut left.account,
+        right.identity.entity_id(),
+        2,
+        &proposal.state_hash,
+        &ack_hanko,
+        None,
+    )
+    .expect("same body ACK");
+    assert!(
+        matches!(
+            ack,
+            xln_rscore_engine::AckOutcome::Committed { height: 2, .. }
+        ),
+        "{ack:?}"
     );
+    let newer = left
+        .account
+        .dispute()
+        .expect("retained local proof")
+        .clone();
+    assert_eq!(newer.nonce, 3);
+    assert!(newer.hanko.is_some());
+    assert_eq!(
+        left.account
+            .counterparty_dispute()
+            .expect("older peer proof")
+            .nonce,
+        2
+    );
+    let cursor = left.account.next_proof_nonce();
+    let next = propose_recovery_frame(&mut left, credit_limit(30_000));
+    assert_eq!(next.dispute.as_ref(), Some(&newer));
+    assert!(next.dispute_signature.is_none());
+    assert!(next.dispute_hanko.is_none());
+    assert_eq!(left.account.next_proof_nonce(), cursor);
+}
+
+#[test]
+fn a_fresh_proposal_cannot_pair_a_current_frame_with_a_retired_dispute_signer() {
+    let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
+    let proposed = propose_recovery_frame(&mut left, credit_limit(10_000));
+    let mut incoming = incoming_with_dispute(&proposed, &left.identity);
+    let old_key = [0x35; 32];
+    let old_board =
+        SigningIdentity::lazy_from_key(old_key, "old", 1, 1, BoardDelays::default()).unwrap();
+    let owner = *left.identity.entity_id();
+    let authority = CertifiedBoardAuthority {
+        entity_id: owner,
+        registered_board_hash: owner,
+        previous_board_hash: *old_board.entity_id(),
+        previous_board_valid_until: CLOCK.entity_timestamp / 1_000 + 1,
+        previous_board_hash_2: [0; 32],
+        previous_board_valid_until_2: 0,
+        board_epoch: 2,
+    };
+    let proof = incoming.dispute.as_mut().expect("proposal proof");
+    let old_hanko =
+        build_single_signer_hanko(&owner, &proof.hash, &old_key, 1, 1, BoardDelays::default())
+            .unwrap();
+    xln_rscore_engine::verify_dispute_hanko_with_authority(
+        &old_hanko,
+        &proof.hash,
+        &owner,
+        Some(&authority),
+        CLOCK.entity_timestamp,
+        true,
+    )
+    .expect("a historical ACK could still use this signature");
+    proof.hanko = Some(old_hanko);
+    let context = xln_rscore_engine::IncomingFrameSecurityContext {
+        clock: CLOCK,
+        owning_entity_is_hub: false,
+        peer_certified_board_authority: Some(&authority),
+        local_certified_board_authority: None,
+    };
+    let envelope = envelope(&right.account, &owner);
+    let submit = |right: &mut Party, input| {
+        xln_rscore_engine::apply_incoming_frame_with_authority(
+            &mut right.account,
+            &right.identity,
+            &envelope,
+            input,
+            &market(),
+            context,
+        )
+        .expect("proposal verdict")
+    };
+    let rejected = submit(&mut right, incoming);
+    assert!(
+        matches!(&rejected, IncomingOutcome::Rejected { reason }
+        if reason == &StateError::BoardAuthorityUnavailable.to_string()),
+        "{rejected:?}"
+    );
+    assert_eq!(right.account.current_height(), 0);
+    assert!(matches!(
+        submit(&mut right, incoming_with_dispute(&proposed, &left.identity)),
+        IncomingOutcome::Committed { height: 1, .. }
+    ));
 }
 
 /// A valid frame certificate does not bless its attached dispute witness. A

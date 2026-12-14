@@ -14,7 +14,7 @@
 use num_bigint::{BigInt, Sign};
 use sha3::{Digest, Keccak256};
 
-use crate::consensus::replica::CounterpartyDispute;
+use crate::consensus::replica::{CounterpartyDispute, DisputeDraft};
 use crate::consensus::signing::{CertifiedBoardAuthority, verify_dispute_hanko_with_authority};
 use crate::error::StateError;
 use crate::state::AccountReplica;
@@ -35,6 +35,8 @@ struct Payment {
 /// One `ClauseEvaluator.Batch` swap clause.
 struct Swap {
     owner_is_left: bool,
+    fill_or_kill: bool,
+    give_is_base: bool,
     add_delta_index: usize,
     add_amount: BigInt,
     sub_delta_index: usize,
@@ -301,14 +303,14 @@ pub(crate) fn validate_counterparty_dispute_hash(
 /// post-frame body.
 ///
 /// Parity target: `getDisputeHankoRequirementError`
-/// (core/account/consensus/dispute/hanko.ts). `proposer_is_left` is bound into
-/// the reconstructed Solidity digest above; TypeScript does not separately
-/// compare it with a locally inferred side, so neither does this predicate.
+/// (core/account/consensus/dispute/hanko.ts). A pending ACK additionally
+/// checks its proposer role and strictly increasing nonce before this call.
 pub(crate) fn counterparty_dispute_requirement_error(
     expected_proof_body_hash: Option<&[u8; 32]>,
     previous: Option<&CounterpartyDispute>,
     j_nonce: u64,
     received: Option<&CounterpartyDispute>,
+    local: Option<&DisputeDraft>,
 ) -> Option<String> {
     let Some(expected) = expected_proof_body_hash else {
         return received
@@ -343,6 +345,24 @@ pub(crate) fn counterparty_dispute_requirement_error(
                 "DISPUTE_HANKO_PROOFBODY_MISMATCH: expected={} received={}",
                 prefixed_hex(expected),
                 prefixed_hex(&dispute.proof_body_hash)
+            ));
+        }
+    }
+    // The peer can still submit our live signature over a different body.
+    // Account.sol breaks a tie at the same nonce in favor of LEFT.
+    if let Some(local) =
+        local.filter(|proof| proof.nonce > j_nonce && &proof.proof_body_hash != expected)
+    {
+        let Some(incoming) = received else {
+            return Some(format!(
+                "DISPUTE_HANKO_REQUIRED_TO_SUPERSEDE_LOCAL_PROOF: localNonce={}",
+                local.nonce
+            ));
+        };
+        if (incoming.nonce, incoming.proposer_is_left) <= (local.nonce, local.proposer_is_left) {
+            return Some(format!(
+                "DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF: received=({},{}) local=({},{})",
+                incoming.nonce, incoming.proposer_is_left, local.nonce, local.proposer_is_left
             ));
         }
     }
@@ -468,6 +488,12 @@ pub fn build_dispute_proof_body(
         }
         swaps.push(Swap {
             owner_is_left: offer.maker_is_left(),
+            fill_or_kill: offer.time_in_force() == Some(2),
+            give_is_base: crate::canonical_pair_orientation(
+                offer.give_token_id(),
+                offer.want_token_id(),
+            )
+            .0 == offer.give_token_id(),
             add_delta_index: index_of(offer.give_token_id(), "swapGiveToken")?,
             add_amount: offer.give_amount().clone(),
             sub_delta_index: index_of(offer.want_token_id(), "swapWantToken")?,
@@ -603,10 +629,14 @@ impl DisputeTransformerClause {
     /// rerun a second chunking formula in Entity. Solidity restarts each side's
     /// counterparty-owned swap index for every transformer invocation.
     pub fn argument_counts(&self) -> Result<(usize, usize, usize), StateError> {
+        let at = |base: usize, offset: usize| {
+            base.checked_add(offset)
+                .ok_or_else(|| StateError::DisputeProof("batch:argumentOffset".into()))
+        };
         let read = |offset: usize| -> Result<usize, StateError> {
             let word = self
                 .encoded_batch
-                .get(offset..offset + 32)
+                .get(offset..at(offset, 32)?)
                 .ok_or_else(|| StateError::DisputeProof("batch:argumentOffset".into()))?;
             if word[..24].iter().any(|byte| *byte != 0) {
                 return Err(StateError::DisputeProof("batch:argumentCount".into()));
@@ -615,16 +645,24 @@ impl DisputeTransformerClause {
                 .map_err(|_| StateError::DisputeProof("batch:argumentCount".into()))
         };
         let base = read(0)?;
-        let payment_count = read(base + read(base)?)?;
-        let swap_base = base + read(base + 32)?;
+        let payment_count = read(at(base, read(base)?)?)?;
+        let swap_base = at(base, read(at(base, 32)?)?)?;
         let swap_count = read(swap_base)?;
+        let swap_start = at(swap_base, 32)?;
+        if swap_count > (self.encoded_batch.len() - swap_start) / 160 {
+            return Err(StateError::DisputeProof("batch:swapCount".into()));
+        }
         let mut left_count = 0;
         let mut right_count = 0;
         for index in 0..swap_count {
-            match read(swap_base + 32 + index * 160)? {
-                0 => left_count += 1,
-                1 => right_count += 1,
-                _ => return Err(StateError::DisputeProof("batch:swapOwner".into())),
+            let flags = read(swap_start + index * 160)?;
+            if flags & !7 != 0 {
+                return Err(StateError::DisputeProof("batch:swapFlags".into()));
+            }
+            if flags & 1 == 0 {
+                left_count += 1;
+            } else {
+                right_count += 1;
             }
         }
         Ok((payment_count, left_count, right_count))
@@ -724,7 +762,11 @@ fn encode_batch(
     let mut swap_bytes = Vec::new();
     swap_bytes.extend_from_slice(&word_from_u64(swaps.len() as u64));
     for swap in swaps {
-        swap_bytes.extend_from_slice(&word_from_u64(u64::from(swap.owner_is_left)));
+        // ClauseEvaluator.Swap.flags binds ownership, FOK and the base side.
+        let flags = u64::from(swap.owner_is_left)
+            | (u64::from(swap.fill_or_kill) << 1)
+            | (u64::from(swap.give_is_base) << 2);
+        swap_bytes.extend_from_slice(&word_from_u64(flags));
         swap_bytes.extend_from_slice(&word_from_u64(swap.add_delta_index as u64));
         swap_bytes.extend_from_slice(&word_from_uint(&swap.add_amount, "swapAddAmount")?);
         swap_bytes.extend_from_slice(&word_from_u64(swap.sub_delta_index as u64));
@@ -902,15 +944,21 @@ mod counterparty_requirement_tests {
         let body = [0x11; 32];
         let fresh = dispute(5, body);
         assert_eq!(
-            counterparty_dispute_requirement_error(Some(&body), None, 4, Some(&fresh)),
+            counterparty_dispute_requirement_error(Some(&body), None, 4, Some(&fresh), None),
             None,
         );
         assert_eq!(
-            counterparty_dispute_requirement_error(Some(&body), Some(&fresh), 4, Some(&fresh)),
+            counterparty_dispute_requirement_error(
+                Some(&body),
+                Some(&fresh),
+                4,
+                Some(&fresh),
+                None
+            ),
             None,
         );
         assert_eq!(
-            counterparty_dispute_requirement_error(Some(&body), Some(&fresh), 4, None),
+            counterparty_dispute_requirement_error(Some(&body), Some(&fresh), 4, None, None),
             None,
         );
     }
@@ -926,6 +974,7 @@ mod counterparty_requirement_tests {
                 Some(&previous),
                 5,
                 Some(&previous),
+                None,
             )
             .as_deref(),
             Some("DISPUTE_HANKO_NONCE_ALREADY_FINALIZED: received=5 jNonce=5"),
@@ -937,6 +986,7 @@ mod counterparty_requirement_tests {
                 Some(&previous),
                 3,
                 Some(&regressing),
+                None,
             )
             .as_deref(),
             Some("DISPUTE_HANKO_NONCE_REGRESSION: received=4 previous=5"),
@@ -948,6 +998,7 @@ mod counterparty_requirement_tests {
                 Some(&previous),
                 3,
                 Some(&retargeted),
+                None,
             )
             .as_deref(),
             Some("DISPUTE_HANKO_NONCE_REUSE: nonce=5"),
@@ -966,22 +1017,23 @@ mod counterparty_requirement_tests {
                 Some(&previous),
                 3,
                 Some(&wrong_body),
+                None,
             )
             .expect("body mismatch")
             .starts_with("DISPUTE_HANKO_PROOFBODY_MISMATCH"),
         );
         assert!(
-            counterparty_dispute_requirement_error(Some(&other), Some(&previous), 3, None)
+            counterparty_dispute_requirement_error(Some(&other), Some(&previous), 3, None, None)
                 .expect("changed proof requires witness")
                 .starts_with("DISPUTE_HANKO_REQUIRED"),
         );
         assert!(
-            counterparty_dispute_requirement_error(Some(&body), Some(&previous), 5, None)
+            counterparty_dispute_requirement_error(Some(&body), Some(&previous), 5, None, None)
                 .expect("consumed proof requires witness")
                 .starts_with("DISPUTE_HANKO_REQUIRED"),
         );
         assert_eq!(
-            counterparty_dispute_requirement_error(None, None, 0, Some(&previous)).as_deref(),
+            counterparty_dispute_requirement_error(None, None, 0, Some(&previous), None).as_deref(),
             Some("DISPUTE_HANKO_UNEXPECTED_WITHOUT_LOCAL_PROOF"),
         );
     }
@@ -990,6 +1042,43 @@ mod counterparty_requirement_tests {
 #[cfg(test)]
 mod chunk_parity_tests {
     use super::*;
+
+    #[test]
+    fn swap_flags_bind_all_three_bits_but_only_ownership_selects_arguments() {
+        let swaps = (0..8)
+            .map(|flags| Swap {
+                owner_is_left: flags & 1 != 0,
+                fill_or_kill: flags & 2 != 0,
+                give_is_base: flags & 4 != 0,
+                add_delta_index: 0,
+                add_amount: BigInt::from(100),
+                sub_delta_index: 1,
+                sub_amount: BigInt::from(200),
+            })
+            .collect::<Vec<_>>();
+        let mut clause = DisputeTransformerClause {
+            transformer_address: [0x22; 20],
+            encoded_batch: encode_batch(&[], &swaps, &[], &[]).unwrap(),
+            allowances: swap_allowances(&swaps).unwrap(),
+        };
+        // ABI tuple offset, four array offsets, empty payments length, swaps length.
+        const FIRST: usize = 7 * 32;
+        for index in 0..8 {
+            let start = FIRST + index * 160;
+            assert_eq!(
+                &clause.encoded_batch[start..start + 32],
+                &word_from_u64(index as u64)
+            );
+        }
+        assert_eq!(clause.argument_counts().unwrap(), (0, 4, 4));
+        clause.encoded_batch[FIRST + 31] = 8;
+        assert!(
+            matches!(clause.argument_counts(), Err(StateError::DisputeProof(reason)) if reason == "batch:swapFlags")
+        );
+        clause.encoded_batch[FIRST + 31] = 0;
+        clause.encoded_batch[..32].copy_from_slice(&word_from_u64(u64::MAX));
+        assert!(clause.argument_counts().is_err());
+    }
 
     #[test]
     fn dispute_chunks_match_ts_32_payments_34_swaps_proof_hash() {
@@ -1008,6 +1097,8 @@ mod chunk_parity_tests {
         let swaps = (0..34)
             .map(|index| Swap {
                 owner_is_left: index % 2 == 0,
+                fill_or_kill: false,
+                give_is_base: false,
                 add_delta_index: 0,
                 add_amount: BigInt::from(100),
                 sub_delta_index: 1,
