@@ -214,6 +214,42 @@ fn financial_evidence(value: &Value) -> Result<Vec<u8>, String> {
     bytes(&evidence)
 }
 
+type PriorRows = BTreeMap<Vec<u8>, (usize, Value, Vec<u8>)>;
+
+fn rebound(verified: &Value, current: &Value) -> Value {
+    let mut retained = verified.clone();
+    retained["runtimeId"] = current["runtimeId"].clone();
+    retained
+}
+
+// New keys append. Before a retained row, a current proposal can only
+// replace a prior slot. Gaps between those slots reflect transport delivery.
+// Never take new evidence from the recording, even on a route change.
+fn select_reissued_slots(
+    prior: &PriorRows,
+    gap: &[Vec<u8>],
+    height: u64,
+    mut left: Option<usize>,
+    right: usize,
+) -> Result<Vec<Value>, String> {
+    let mut slots = Vec::with_capacity(gap.len());
+    for row in gap {
+        let current = decode(row, height)?;
+        let Some((index, verified, _)) = prior.get(&route_identity(&current)?) else {
+            return Ok(Vec::new());
+        };
+        if !has_account_proposals(&current)
+            || left.is_some_and(|start| *index <= start)
+            || *index >= right
+        {
+            return Ok(Vec::new());
+        }
+        slots.push(rebound(verified, &current));
+        left = Some(*index);
+    }
+    Ok(slots)
+}
+
 /// Previous is the actual immediately preceding native WAL frame. A recorded
 /// old row can only select a strictly ordered subset of that evidence. Only
 /// runtimeId may change: signer, ACK/proposal, payload and origin stay exact.
@@ -239,7 +275,8 @@ pub(crate) fn select_retained_replay_outbox(
     }
     let mut rows = Vec::new();
     let mut prior_index = None;
-    for row in recorded {
+    let mut gap_start = 0;
+    for (position, row) in recorded.iter().enumerate() {
         let value = decode(row, height)?;
         if number(&value["sourceRuntimeFrame"], "height")? == height {
             continue;
@@ -253,10 +290,18 @@ pub(crate) fn select_retained_replay_outbox(
         if prior_index.is_some_and(|prior| *index <= prior) {
             return Err(invalid("RETAINED_ORDER_INVALID"));
         }
+        if gap_start < position {
+            rows.extend(select_reissued_slots(
+                &prior,
+                &recorded[gap_start..position],
+                height,
+                prior_index,
+                *index,
+            )?);
+        }
+        gap_start = position + 1;
         prior_index = Some(*index);
-        let mut retained = verified.clone();
-        retained["runtimeId"] = value["runtimeId"].clone();
-        rows.push(retained);
+        rows.push(rebound(verified, &value));
     }
     Ok(RetainedReplayOutbox { rows })
 }
@@ -479,6 +524,59 @@ mod tests {
             outputs: encoded(values),
             entity_contexts: Default::default(),
         }
+    }
+
+    #[test]
+    fn reissued_proposals_keep_slots_across_transport_retirement() {
+        let first = output(71, 5);
+        let second = output(71, 7);
+        let anchor = output(71, 8);
+        let prior = previous(&[
+            output(71, 4),
+            first.clone(),
+            output(71, 6),
+            second.clone(),
+            anchor.clone(),
+        ]);
+        let live = vec![output(72, 5), output(72, 7), anchor.clone()];
+        let selected = select_retained_replay_outbox(72, &prior, &encoded(&live))
+            .unwrap()
+            .into_values();
+        assert_eq!(selected, vec![first, second, anchor.clone()]);
+        assert_ne!(merge_replay_outbox(selected.clone()).unwrap(), live);
+        let mut replay = selected;
+        replay.extend([output(72, 7), output(72, 5)]);
+        assert_eq!(merge_replay_outbox(replay).unwrap(), live);
+        for rows in [
+            vec![output(72, 7), output(72, 5), anchor.clone()],
+            vec![output(72, 5), output(72, 5), anchor.clone()],
+            vec![output(72, 9), anchor.clone()],
+        ] {
+            let retained = select_retained_replay_outbox(72, &prior, &encoded(&rows))
+                .unwrap()
+                .into_values();
+            assert_eq!(retained, vec![anchor.clone()]);
+        }
+    }
+
+    #[test]
+    fn reissued_slot_rebinds_transport_without_importing_the_new_signature() {
+        let old = output(71, 5);
+        let anchor = output(71, 6);
+        let prior = previous(&[old.clone(), anchor.clone()]);
+        let mut retry = output(72, 5);
+        let mut rebound = old;
+        let route = json!(format!("0x{}", "aa".repeat(20)));
+        retry["runtimeId"] = route.clone();
+        rebound["runtimeId"] = route;
+        retry["entityTxs"][0]["data"]["proposal"]["frameHanko"] = json!("replacement");
+        let live = vec![retry.clone(), anchor.clone()];
+        let mut retained = select_retained_replay_outbox(72, &prior, &encoded(&live))
+            .unwrap()
+            .into_values();
+        assert_eq!(retained, vec![rebound, anchor]);
+        retained.push(retry);
+        assert_eq!(merge_replay_outbox(retained).unwrap(), live);
     }
 
     #[test]

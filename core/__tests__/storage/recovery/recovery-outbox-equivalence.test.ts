@@ -98,8 +98,40 @@ test('a proposal reissued before a retained row must merge in its original slot 
   }
 });
 
-test('retired proposals stay retired and ambiguous or mixed gaps cannot authorize a replacement', () => {
+test('reissue keeps its verified slot when other proposals retire in the same frame', () => {
+  const first = proposal('1b', 7);
+  const second = proposal('1d', 7);
+  const anchor = output('1e');
+  const previous = [proposal('1a', 7), first, output('1c'), second, anchor];
+  const issued = [proposal('1d', 8), proposal('1b', 8)];
+  const live = buildPendingNetworkOutputs([first, second, anchor, ...issued]);
+  const commitment = prepareRuntimeOutputRows(8, live).commitment;
+  const selected = selectRetainedRecoveryOutbox(previous, live, 8);
+  expect(selected).toEqual([first, second, anchor]);
+  expect(selected[0]).toBe(first);
+  expect(selected[1]).toBe(second);
+  assertRecoveryOutboxMatches(live, buildPendingNetworkOutputs([...selected, ...issued]), commitment, 8);
+  for (const bad of [[], [issued[0]!], [issued[0]!, proposal('1b', 8, 'dd')]]) {
+    const replay = buildPendingNetworkOutputs([...selected, ...bad]);
+    expect(() => assertRecoveryOutboxMatches(live, replay, commitment, 8))
+      .toThrow('RECOVERY_JOURNAL_OUTBOX_HASH_MISMATCH');
+  }
+});
+
+test('reissued rows may rebind transport, never the prior signature or an ambiguous identity', () => {
+  const prior = proposal('1b', 7);
+  const anchor = output('1c');
+  const runtimeId = `0x${'1d'.repeat(20)}`;
+  const retry = { ...proposal('1b', 8, 'dd'), runtimeId };
+  const selected = selectRetainedRecoveryOutbox([prior, anchor], [retry, anchor], 8);
+  expect(selected).toEqual([{ ...prior, runtimeId }, anchor]);
+  expect(() => selectRetainedRecoveryOutbox([prior, { ...prior, runtimeId }, anchor], [retry, anchor], 8))
+    .toThrow('RECOVERY_OUTBOX_PRIOR_IDENTITY_AMBIGUOUS');
+});
+
+test('a replacement cannot invent a prior identity, reorder slots or reclaim a retired suffix', () => {
   const old = proposal('1b', 7);
+  const other = proposal('1d', 7);
   const anchor = output('1c');
   const retry = proposal('1b', 8);
   const live = buildPendingNetworkOutputs([anchor, retry]);
@@ -107,12 +139,14 @@ test('retired proposals stay retired and ambiguous or mixed gaps cannot authoriz
   expect(selected).toEqual([anchor]);
   assertRecoveryOutboxMatches(live, buildPendingNetworkOutputs([...selected, retry]), prepareRuntimeOutputRows(8, live).commitment, 8);
   for (const [previous, recorded] of [
-    [[old, proposal('1d', 7), anchor], [retry, anchor]],
+    [[old, other, anchor], [proposal('1e', 8), anchor]],
+    [[old, other, anchor], [proposal('1d', 8), retry, anchor]],
     [[old, output('1d'), anchor], [retry, proposal('1d', 8), anchor]],
+    [[old, other, anchor], [retry, retry, anchor]],
   ] as const) {
     const prior = selectRetainedRecoveryOutbox(previous, recorded, 8);
     expect(prior).toEqual([anchor]);
-    const actual = buildPendingNetworkOutputs([...prior, retry]);
+    const actual = buildPendingNetworkOutputs([...prior, ...recorded.slice(0, -1)]);
     expect(() => assertRecoveryOutboxMatches(recorded, actual, prepareRuntimeOutputRows(8, recorded).commitment, 8))
       .toThrow('RECOVERY_JOURNAL_OUTBOX_HASH_MISMATCH');
   }

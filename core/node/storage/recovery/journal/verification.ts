@@ -70,49 +70,79 @@ export const collectCurrentOutputSignerHints = (
   return hints;
 };
 
+type PriorOutput = { output: RoutedEntityInput; index: number };
+
+const financialEvidence = (output: RoutedEntityInput): RoutedEntityInput => ({ ...output, runtimeId: '' });
+
+const withRuntimeRoute = (previous: RoutedEntityInput, runtimeId: string): RoutedEntityInput =>
+  previous.runtimeId === runtimeId ? previous : { ...previous, runtimeId };
+
+type RecordedOutput = RoutedEntityInput & {
+  runtimeId: string;
+  sourceRuntimeFrame: NonNullable<RoutedEntityInput['sourceRuntimeFrame']>;
+};
+
+function assertRecordedRoutes(rows: readonly RoutedEntityInput[], height: number): asserts rows is readonly RecordedOutput[] {
+  for (const row of rows) {
+    if (!row.sourceRuntimeFrame || row.sourceRuntimeFrame.height > height || !row.runtimeId) {
+      throw new Error(`RECOVERY_OUTBOX_SOURCE_FRAME_INVALID:height=${height}`);
+    }
+  }
+}
+
+// Only a reissued proposal can occupy a slot before the next retained row.
+// Other rows in the gap may already have been delivered. Use current IDs to
+// locate prior slots only. Replay must independently regenerate their contents.
+const selectReissuedSlots = (
+  prior: ReadonlyMap<string, PriorOutput>,
+  current: readonly RecordedOutput[],
+  left: number,
+  right: number,
+): RoutedEntityInput[] => {
+  const slots: RoutedEntityInput[] = [];
+  for (const row of current) {
+    const key = accountProposalOutputIdentity(financialEvidence(row));
+    const slot = key === null ? undefined : prior.get(key);
+    if (!slot || slot.index <= left || slot.index >= right) return [];
+    slots.push(withRuntimeRoute(slot.output, row.runtimeId));
+    left = slot.index;
+  }
+  return slots;
+};
+
 /** Transport retirement is external; retained rows must be exact prior verified outputs. */
 export const selectRetainedRecoveryOutbox = (
   previous: readonly RoutedEntityInput[],
   recorded: readonly RoutedEntityInput[],
   height: number,
 ): RoutedEntityInput[] => {
-  const financialEvidence = (output: RoutedEntityInput): RoutedEntityInput => ({ ...output, runtimeId: '' });
-  const prior = new Map(previous.map((output, index) => [buildRouteOutputKey(financialEvidence(output)), { output, index }]));
+  assertRecordedRoutes(recorded, height);
+  const prior = new Map<string, PriorOutput>();
+  for (const [index, output] of previous.entries()) {
+    const key = buildRouteOutputKey(financialEvidence(output));
+    if (prior.has(key)) throw new Error(`RECOVERY_OUTBOX_PRIOR_IDENTITY_AMBIGUOUS:height=${height}`);
+    prior.set(key, { output, index });
+  }
   const retained: RoutedEntityInput[] = [];
   let priorIndex = -1;
-  let currentRun = 0;
-  for (const output of recorded) {
-    const source = output.sourceRuntimeFrame;
-    if (!source || source.height > height || !output.runtimeId) {
-      throw new Error(`RECOVERY_OUTBOX_SOURCE_FRAME_INVALID:height=${height}`);
-    }
-    if (source.height === height) {
-      currentRun += 1;
-      continue;
-    }
+  let gapStart = 0;
+  for (const [position, output] of recorded.entries()) {
+    if (output.sourceRuntimeFrame.height === height) continue;
     const verified = prior.get(buildRouteOutputKey(financialEvidence(output)));
     if (!verified || !canonicalConsensusValuesEqual(financialEvidence(verified.output), financialEvidence(output))) {
       throw new Error(`RECOVERY_OUTBOX_RETAINED_OUTPUT_UNPROVEN:height=${height}`);
     }
     if (verified.index <= priorIndex) throw new Error(`RECOVERY_OUTBOX_RETAINED_ORDER_INVALID:height=${height}`);
-    // New keys append. Only a reissued Account proposal can replace a prior
-    // slot before this verified row. If every intervening slot is accounted
-    // for, replay the old proposals in place. The ordinary merge must still
-    // regenerate every replacement and satisfy the ordered WAL commitment.
-    if (currentRun > 0 && currentRun === verified.index - priorIndex - 1) {
-      const slots = previous.slice(priorIndex + 1, verified.index);
-      if (slots.every(row => accountProposalOutputIdentity(row) !== null)) {
-        retained.push(...slots);
-      }
+    if (gapStart < position) {
+      retained.push(...selectReissuedSlots(prior, recorded.slice(gapStart, position), priorIndex, verified.index));
     }
-    currentRun = 0;
+    gapStart = position + 1;
     priorIndex = verified.index;
     // Reuse prior verified evidence; recorded bytes cannot manufacture a new
     // financial output by declaring an older source frame or changing a signature.
     // Verified route rebinding changes only the transport destination; the
     // frame's committed route map and complete digest are checked during replay.
-    retained.push(verified.output.runtimeId === output.runtimeId
-      ? verified.output : { ...verified.output, runtimeId: output.runtimeId });
+    retained.push(withRuntimeRoute(verified.output, output.runtimeId));
   }
   return retained;
 };
