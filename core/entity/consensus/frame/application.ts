@@ -95,6 +95,7 @@ import { invalidateEntityAccountCommitment } from '../state-root';
 import type { ApplyEntityTxsInOrderContext } from './application-types';
 import { validateEntityInfraContext } from './infra-context-validation';
 import { filterEntityFrameBroadcastContinuations } from '../j-prefix/broadcast-continuation';
+import { releasedSamePairs } from '../../tx/handlers/account/orderbook/same/ack-resume';
 import { applyEntityTxReturnedEffects, applyLocalAccountEffects } from './tx-effects';
 import { demandSavingsRenewals } from '../../../books/lend/renewals';
 import { collectLendingWithdrawals } from '../../../books/lend/withdrawals';
@@ -325,6 +326,7 @@ const applyRegularEntityTx = async (
     accountJClaimNodeStore: context.accountJClaimNodeStore,
     accountConsensusContext: context.accountConsensusContext,
     bookIntentSlot: context.bookIntents.openSlot(),
+    acknowledgedBookFrames: context.acknowledgedBookFrames,
     ...(context.authorizedBoardHandoverConfig
       ? { authorizedBoardHandoverConfig: context.authorizedBoardHandoverConfig }
       : {}),
@@ -428,6 +430,7 @@ const createStagedContinuationContext = (
   allSwapOffersCreated: [],
   allSwapCancelRequests: [],
   allSwapOffersCancelled: [],
+  acknowledgedBookFrames: new Map(),
   accountJClaimNewNodes: new Map(),
   accountJClaimReplacedNodeHashes: new Set(),
   candidateEffects: [],
@@ -448,6 +451,7 @@ const commitStagedContinuationEffects = (
   parent.allSwapOffersCreated.push(...staged.allSwapOffersCreated);
   parent.allSwapCancelRequests.push(...staged.allSwapCancelRequests);
   parent.allSwapOffersCancelled.push(...staged.allSwapOffersCancelled);
+  for (const [id, hash] of staged.acknowledgedBookFrames) parent.acknowledgedBookFrames.set(id, hash);
   for (const [hash, node] of staged.accountJClaimNewNodes) {
     parent.accountJClaimNewNodes.set(hash, node);
     parent.accountJClaimReplacedNodeHashes.delete(hash);
@@ -1219,6 +1223,7 @@ const createEntityFrameApplyContext = (
     allSwapOffersCreated: [],
     allSwapCancelRequests: [],
     allSwapOffersCancelled: [],
+    acknowledgedBookFrames: new Map(),
     frameProfileTxTotals: new Map(),
     accountJClaimNewNodes,
     accountJClaimReplacedNodeHashes: new Set(),
@@ -1459,7 +1464,10 @@ const drainPostOrderbookAccountWork = async (
   );
 };
 
-const applyPostEntityTxPhases = async (working: EntityFrameWorkingSet): Promise<PostEntityTxPhases> => {
+const applyPostEntityTxPhases = async (
+  working: EntityFrameWorkingSet,
+  initialState: EntityState,
+): Promise<PostEntityTxPhases> => {
   const { context, crossJSetupPhase, markFrameProfile } = working;
   let currentEntityState = working.currentEntityState;
   let resumeSamePairIds: readonly string[] = [];
@@ -1483,6 +1491,7 @@ const applyPostEntityTxPhases = async (working: EntityFrameWorkingSet): Promise<
   });
   markFrameProfile('cancels');
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.orderbook');
+  resumeSamePairIds = releasedSamePairs(initialState, currentEntityState, context.acknowledgedBookFrames, resumeSamePairIds);
   const orderbookStats = await applyOrderbookMatching({
     env: context.env,
     accountConsensusContext: context.accountConsensusContext,
@@ -1674,7 +1683,7 @@ const applyEntityFrameWithIsolation = async (
   const authorityOnlyResult = await finishAuthorityTransitionOnly(working, entityTxs, entityContext);
   if (authorityOnlyResult) return authorityOnlyResult;
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.post');
-  const post = await applyPostEntityTxPhases(working);
+  const post = await applyPostEntityTxPhases(working, entityState);
   appendFinalProfileHash(working, entityState, post.currentEntityState, previousProfileHash, previousProfileHashMs);
   logEntityFrameProfile(working, entityTxs, post);
   return buildEntityFrameResult(post.currentEntityState, working.context, post.accountsToProposeFramesCount);

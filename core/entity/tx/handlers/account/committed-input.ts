@@ -330,6 +330,9 @@ const applyCommittedFrameTransactions = async (
   const sameJurisdictionCancels = classifyCommittedSwapCancels(account, committedAccountTxs);
   let committedAccountTxIndex = 0;
   for (const { frame, proposerIsLeft, committedViaNewFrame } of result.committedFrames ?? []) {
+    if (!committedViaNewFrame && state.orderbookExt && account.state.swapOffers.size > 0) {
+      options?.acknowledgedBookFrames?.set(counterpartyId, frame.stateHash);
+    }
     applyCommittedAccountFrameFollowups(
       state,
       counterpartyId,

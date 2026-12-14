@@ -13,12 +13,11 @@ import {
 /** Command-local reservations disappear with a rejected FOK/fee preview. */
 export const sameMatchCapacity = (pass: SameOrderbookPass): NonNullable<ApplyCommandOptions['admitMatch']> => {
   const consumed = new Map<string, bigint>();
-  const queuedDebits = new Map<string, bigint>();
-  let scannedTxCount = 0;
+  const { queuedDebits } = pass;
 
   const syncQueuedDebits = (): void => {
-    for (; scannedTxCount < pass.accountTxs.length; scannedTxCount += 1) {
-      const entry = pass.accountTxs[scannedTxCount];
+    for (; pass.nextDebitTx < pass.accountTxs.length; pass.nextDebitTx += 1) {
+      const entry = pass.accountTxs[pass.nextDebitTx];
       if (!entry) continue;
       const { accountId, tx } = entry;
       if (tx.type !== 'swap_resolve' || tx.data.fillRatio === 0) continue;

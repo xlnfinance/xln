@@ -37,6 +37,7 @@ export type ApplyEntityTxsInOrderContext = {
   allSwapOffersCreated: SwapOfferEvent[];
   allSwapCancelRequests: SwapCancelRequestEvent[];
   allSwapOffersCancelled: SwapCancelEvent[];
+  acknowledgedBookFrames: Map<string, string>;
   frameProfileTxTotals: Map<string, { count: number; elapsedMs: number }>;
   accountJClaimNewNodes: Map<string, AccountJClaimNode>;
   accountJClaimReplacedNodeHashes: Set<string>;

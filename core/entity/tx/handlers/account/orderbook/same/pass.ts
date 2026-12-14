@@ -49,6 +49,10 @@ export type SameOrderbookProcessInput = {
 
 export type SameOrderbookPass = SameOrderbookProcessInput & {
   orderbookOfferMeta: Map<string, NormalizedOrderbookOffer>;
+  // Only published resolves consume capacity across commands and resumed pairs.
+  // The queue is append-only and Account state stays fixed until matching ends.
+  queuedDebits: Map<string, bigint>;
+  nextDebitTx: number;
   suspendedSameOrderIds: Set<string>;
   sweptPairs: Set<string>;
   pairSweepCount: number;
@@ -58,6 +62,8 @@ export type SameOrderbookPass = SameOrderbookProcessInput & {
 export const createSameOrderbookPass = (input: SameOrderbookProcessInput): SameOrderbookPass => ({
   ...input,
   orderbookOfferMeta: new Map(),
+  queuedDebits: new Map(),
+  nextDebitTx: 0,
   suspendedSameOrderIds: new Set(),
   sweptPairs: new Set(),
   pairSweepCount: 0,
@@ -141,7 +147,7 @@ export const buildLiveSameOfferMeta = (
   );
 };
 
-const pendingTxMayDebitToken = (account: AccountReplica, tx: AccountTx, tokenId: number): boolean => {
+export const pendingDebitToken = (account: AccountReplica, tx: AccountTx): number | 'all' | undefined => {
   switch (tx.type) {
     case 'direct_payment':
     case 'htlc_lock':
@@ -152,21 +158,24 @@ const pendingTxMayDebitToken = (account: AccountReplica, tx: AccountTx, tokenId:
     case 'request_collateral':
     case 'set_credit_limit':
     case 'cross_pull_lock':
-      return Number(tx.data.tokenId) === tokenId;
+      return Number(tx.data.tokenId);
     case 'swap_resolve': {
       const queuedOffer = account.state.swapOffers.get(tx.data.offerId);
-      return queuedOffer === undefined || queuedOffer.wantTokenId === tokenId;
+      return queuedOffer === undefined ? 'all' : queuedOffer.wantTokenId;
     }
     case 'settle_transition':
-      return true;
+      return 'all';
     default:
-      return false;
+      return undefined;
   }
 };
 
 /** True when an un-ACKed outbound frame on this Account may reduce outCapacity for tokenId. */
 export const hasPendingFrameTokenDebit = (account: AccountReplica, tokenId: number): boolean =>
-  Boolean(account.pendingFrame?.accountTxs.some(tx => pendingTxMayDebitToken(account, tx, tokenId)));
+  Boolean(account.pendingFrame?.accountTxs.some(tx => {
+    const debit = pendingDebitToken(account, tx);
+    return debit === 'all' || debit === tokenId;
+  }));
 
 export const classifySameBookMaker = (
   pass: SameOrderbookPass,

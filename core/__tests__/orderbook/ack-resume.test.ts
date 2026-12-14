@@ -1,0 +1,297 @@
+import assert from 'node:assert/strict';
+import { expect, test } from 'bun:test';
+import { applyAccountInput, proposeAccountFrame } from '../../account/consensus';
+import { isProposedAccountFrame } from '../../account/consensus/result';
+import { createAccountConsensusContext } from '../../entity/account/account-consensus-context';
+import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../account/crypto';
+import { generateLazyEntityId } from '../../entity/factory';
+import { signEntityHashes } from '../../hanko/signing';
+import { createEmptyEnv } from '../../runtime';
+import {
+  installJurisdictions,
+  makeAccount,
+  makeJurisdiction,
+  makeState,
+  putTestAccountDelta,
+  putTestAccountSwapOffer,
+  openWritableEntityAccounts,
+  getTestAccountForWrite,
+} from '../helpers/cross-j';
+import { catalogTokenRegistry } from '../helpers/j-replica';
+import { createDefaultDelta } from '../../account/state/delta';
+import { buildIndependentMakerTakerPlan } from '../../scripts/operations/hlt/workload/worker-same-plan';
+import {
+  createOrderbookExtState,
+  DEFAULT_SPREAD_DISTRIBUTION,
+  getBestAsk,
+  getBestBid,
+  replaceOrderbookPair,
+  rebuildOrderbookPairIndex,
+} from '../../books/swap';
+import {
+  markWorkingOrderbookOffer,
+  normalizeSwapOfferForOrderbook,
+  buildSwapResolveDataFromOrderbookFill,
+} from '../../books/swap/swap-execution';
+import { processOrderbookSwaps } from '../../entity/tx/handlers/account/orderbook';
+import { hasPendingFrameTokenDebit } from '../../entity/tx/handlers/account/orderbook/same/pass';
+import type { AccountReplica, SwapOffer, AccountInput } from '../../types/account';
+import type { EntityTx } from '../../types/entity-tx';
+import type { EntityState } from '../../entity/types';
+import { applyEntityFrameWithMaterializedTestInfraContext } from '../helpers/entity-frame';
+import { accountInputAck } from '../../account/consensus/flush';
+import { releasedSamePairs } from '../../entity/tx/handlers/account/orderbook/same/ack-resume';
+import { createEntityFrameCandidateState } from '../../entity/state-clone';
+
+const price = 25_000_000n;
+const setup = () => {
+  const seed = 'xln-h1-ack-resume';
+  const env = createEmptyEnv(seed);
+  const j = makeJurisdiction('h1', 31337, 'dd', 'ee');
+  installJurisdictions(env, j);
+  const jurisdiction = env.state.jReplicas.get(j.name);
+  assert(jurisdiction, 'Missing H1 jurisdiction');
+  jurisdiction.tokenRegistry = catalogTokenRegistry.map(token => ({ ...token, tokenType: 1 }));
+  env.quietRuntimeLogs = true;
+  env.state.timestamp = 10000;
+  const identity = (name: string) => {
+    const signer = deriveSignerAddressSync(seed, name).toLowerCase();
+    registerSignerKey(env, signer, deriveSignerKeySync(seed, name));
+    return { signer, id: generateLazyEntityId([signer], 1n).toLowerCase() };
+  };
+  const hub = identity('hub'),
+    maker = identity('maker'),
+    taker = identity('taker');
+  const certify = async (owner: typeof hub, input: AccountInput) => {
+    const msg = structuredClone(input);
+    const sign = async (hash: string) => {
+      const [signature] = await signEntityHashes(env, owner.id, owner.signer, [hash]);
+      assert(signature, `Missing Account signature from ${owner.id}`);
+      return signature;
+    };
+    if (msg.kind === 'ack_frame') {
+      msg.proposal.frameHanko = await sign(msg.proposal.frame.stateHash);
+      if (msg.proposal.disputeHanko) msg.proposal.disputeHanko.hanko = await sign(msg.proposal.disputeHanko.hash);
+    }
+    const ack = accountInputAck(msg);
+    if (ack) {
+      ack.frameHanko = await sign(ack.frameHash);
+      if (ack.disputeHanko) ack.disputeHanko.hanko = await sign(ack.disputeHanko.hash);
+    }
+    return msg;
+  };
+  return { env, hub, j, maker, taker, certify };
+};
+
+const install = (account: AccountReplica, id: string, tx: EntityTx) => {
+  assert(tx.type === 'placeSwapOffer', `Expected a swap offer, received ${tx.type}`);
+  const { counterpartyEntityId, ...terms } = tx.data;
+  const offer: SwapOffer = {
+    ...terms,
+    makerIsLeft: account.state.leftEntity === id,
+    createdHeight: 1,
+    priceTicks: price,
+    timeInForce: 0,
+    quantizedGive: terms.giveAmount,
+    quantizedWant: terms.wantAmount,
+  };
+  putTestAccountSwapOffer(account, offer);
+  for (const tokenId of [1, 2]) {
+    const delta = {
+      ...(account.state.deltas.get(tokenId) ?? createDefaultDelta(tokenId)),
+      leftCreditLimit: 10n ** 30n,
+      rightCreditLimit: 10n ** 30n,
+    };
+    if (tokenId === offer.giveTokenId) delta[offer.makerIsLeft ? 'leftHold' : 'rightHold'] += offer.giveAmount;
+    putTestAccountDelta(account, delta);
+  }
+  return offer;
+};
+
+const crossed = async (exhaustCredit = false) => {
+  const { env, hub, j, maker, taker, certify } = setup();
+  const plan = buildIndependentMakerTakerPlan(hub.id, 'prod-load-0', 20, 1, 10_000_000n, price, price);
+  const priorAsk = plan.makerPlans[0]?.offers[18];
+  const nextAsk = plan.makerPlans[0]?.offers[19];
+  const nextBid = plan.takerPlans[0]?.offers[19];
+  assert(priorAsk && nextAsk && nextBid, 'Expected asks 19 and 20 and bid 20 in the H1 plan');
+  const a = makeAccount(hub.id, maker.id);
+  const peer = makeAccount(maker.id, hub.id);
+  const b = makeAccount(hub.id, taker.id);
+  const prior = install(a, maker.id, priorAsk);
+  const ask = install(a, maker.id, nextAsk);
+  install(peer, maker.id, priorAsk);
+  install(peer, maker.id, nextAsk);
+  const bid = install(b, taker.id, nextBid);
+  if (exhaustCredit) {
+    for (const account of [a, peer]) {
+      const delta = account.state.deltas.get(ask.wantTokenId);
+      assert(delta, `Missing maker delta for token ${ask.wantTokenId}`);
+      const hubCredit = ask.makerIsLeft ? 'rightCreditLimit' : 'leftCreditLimit';
+      putTestAccountDelta(account, { ...delta, [hubCredit]: prior.wantAmount });
+    }
+  }
+  const before = makeState(hub.id, hub.signer, j);
+  const ext = createOrderbookExtState({
+    entityId: hub.id,
+    name: 'Hub',
+    usdQuoteAuthorityEntityId: hub.id,
+    minTradeSize: 0n,
+    spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
+    referenceTokenId: 2,
+    supportedPairs: ['1/2'],
+  });
+  before.orderbookExt = ext;
+  const accounts = openWritableEntityAccounts(before);
+  accounts.set(maker.id, a);
+  accounts.set(taker.id, b);
+  const add = (id: string, account: AccountReplica, offer: SwapOffer) => {
+    const { leftEntity: fromEntity, rightEntity: toEntity } = account.state;
+    const normalized = normalizeSwapOfferForOrderbook({ ...offer, fromEntity, toEntity }, id);
+    const working = markWorkingOrderbookOffer(normalized);
+    const result = processOrderbookSwaps(before, [working], { tokenRegistry: catalogTokenRegistry });
+    expect(result.accountTxs).toHaveLength(0);
+    for (const { pairId, book } of result.bookUpdates) replaceOrderbookPair(ext, pairId, book);
+  };
+  add(maker.id, a, ask);
+  const oneSided = ext.books.get('1/2');
+  assert(oneSided, 'Missing 1/2 book after the resting ask');
+  a.mempool = [
+    {
+      type: 'swap_resolve',
+      data: {
+        offerId: prior.offerId,
+        ...buildSwapResolveDataFromOrderbookFill(prior, prior.giveAmount, prior.wantAmount, false),
+      },
+    },
+  ];
+  const context = () => createAccountConsensusContext(env);
+  const proposal = await proposeAccountFrame(context(), a, 10000, 0);
+  assert(isProposedAccountFrame(proposal), 'Missing resolution proposal for ask 19');
+  const pending = a.pendingFrame;
+  assert(pending, 'Missing pending resolution for ask 19');
+  expect(hasPendingFrameTokenDebit(a, ask.wantTokenId)).toBe(true);
+  add(taker.id, b, bid);
+  const book = ext.books.get('1/2');
+  assert(book, 'Missing 1/2 book after bid 20');
+  expect(getBestBid(book)).toBe(price);
+  expect(getBestAsk(book)).toBe(price);
+  expect(book.tradeCount).toBe(0);
+  expect([...book.orders.values()].map(o => o.qtyLots)).toEqual([4000n, 4000n]);
+  const recovered = rebuildOrderbookPairIndex({ ...ext });
+  expect(ext.orderPairs).toEqual(recovered);
+  expect(recovered.size).toBe(2);
+  const received = await applyAccountInput(context(), peer, await certify(hub, proposal.accountInput));
+  assert(received.ok && received.response?.kind === 'ack', 'Expected an ACK for ask 19');
+  const ack = received.response;
+  const input = async (combined = false): Promise<EntityTx> => {
+    let message: AccountInput = ack;
+    if (combined) {
+      peer.mempool = [{ type: 'set_credit_limit', data: { tokenId: 2, amount: 10n ** 29n } }];
+      const proposed = await proposeAccountFrame(context(), peer, 10000, 0);
+      assert(isProposedAccountFrame(proposed), 'Missing successor proposal for a combined ACK');
+      message = proposed.accountInput;
+      expect(message.kind).toBe('ack_frame');
+    }
+    expect(accountInputAck(message)?.frameHash).toBe(pending.stateHash);
+    return { type: 'accountInput', data: await certify(maker, message) };
+  };
+  return { env, before, book, maker, taker, ask, bid, prior, input, oneSided };
+};
+
+const matchedBook = (state: EntityState) => {
+  const ext = state.orderbookExt;
+  assert(ext, 'Missing H1 orderbook after ACK');
+  const updated = ext.books.get('1/2');
+  assert(updated, 'Missing 1/2 book after ACK');
+  return { ext, updated };
+};
+
+test.each(['ack', 'ack_frame', 'duplicate'])('signed %s releases the next crossed offer exactly once', async kind => {
+  const { env, before, book, maker, taker, prior, ask, bid, input } = await crossed();
+  const tx = await input(kind === 'ack_frame');
+  const batch = kind === 'duplicate' ? [tx, tx] : [tx];
+  const { newState } = await applyEntityFrameWithMaterializedTestInfraContext(env, before, batch);
+  const committed = newState.accounts.get(maker.id);
+  assert(committed, 'Missing maker account after ACK');
+  expect(committed.currentHeight).toBe(kind === 'ack_frame' ? 2 : 1);
+  expect(committed.state.swapOffers.has(prior.offerId)).toBe(false);
+  const { ext, updated } = matchedBook(newState);
+  expect(updated.tradeCount).toBe(1);
+  expect(updated.orders.size).toBe(0);
+  expect(ext.orderPairs.size).toBe(0);
+  expect(book.tradeCount).toBe(0);
+  const resolves = [maker, taker].map(({ id }) => {
+    const frame = newState.accounts.get(id)?.pendingFrame;
+    assert(frame, `Missing pending resolution frame for ${id}`);
+    return frame.accountTxs.filter(tx => tx.type === 'swap_resolve').map(tx => tx.data.offerId);
+  });
+  expect(resolves).toEqual([[ask.offerId], [bid.offerId]]);
+});
+
+test('resumed matching respects capacity consumed by the acknowledged fill', async () => {
+  const { env, before, maker, taker, ask, input } = await crossed(true);
+  const { newState } = await applyEntityFrameWithMaterializedTestInfraContext(env, before, [await input()]);
+  const { ext, updated } = matchedBook(newState);
+  expect(updated.tradeCount).toBe(0);
+  expect(updated.orders.size).toBe(1);
+  expect([...ext.orderPairs]).toEqual([...rebuildOrderbookPairIndex({ ...ext })]);
+  const buyer = newState.accounts.get(taker.id);
+  const cancellation = newState.accounts.get(maker.id)?.pendingFrame;
+  assert(buyer, 'Missing taker account after capacity rejection');
+  assert(cancellation, 'Missing maker cancellation after capacity rejection');
+  expect(buyer.pendingFrame).toBeUndefined();
+  expect(cancellation.accountTxs).toMatchObject([
+    { type: 'swap_resolve', data: { offerId: ask.offerId, fillRatio: 0, cancelRemainder: true } },
+  ]);
+});
+
+// Any enumeration of accounts, books or resting rows should fail this test.
+const indexedOnly = <T extends object>(map: T): T =>
+  new Proxy(map, {
+    get(target, property) {
+      assert(property === 'get' || property === 'has', `Unexpected full scan via ${String(property)}`);
+      const read: unknown = Reflect.get(target, property);
+      assert(typeof read === 'function', `Missing index method ${property}`);
+      return read.bind(target);
+    },
+  });
+
+test('only a released debit with a live crossing schedules its indexed pair', async () => {
+  const { env, before, maker, taker, ask, input, book, oneSided } = await crossed();
+  const pending = before.accounts.get(maker.id)?.pendingFrame;
+  assert(pending, 'Missing pending maker frame before ACK');
+  const hash = pending.stateHash;
+  const acknowledged = new Map([[maker.id, hash]]);
+  const after = createEntityFrameCandidateState(before);
+  const current = getTestAccountForWrite(after, maker.id);
+  const tx = await input();
+  assert(tx.type === 'accountInput', 'Expected the signed Account input');
+  const accepted = await applyAccountInput(createAccountConsensusContext(env), current, tx.data);
+  expect(accepted.ok).toBe(true);
+  const project = (state: EntityState, pair: typeof book) => {
+    const ext = state.orderbookExt;
+    assert(ext, 'Missing indexed H1 orderbook');
+    return {
+      ...state,
+      accounts: indexedOnly(state.accounts),
+      orderbookExt: {
+        ...ext,
+        orderPairs: indexedOnly(ext.orderPairs),
+        books: indexedOnly(new Map([['1/2', { ...pair, orders: indexedOnly(pair.orders) }]])),
+      },
+    };
+  };
+  const initial = project(before, book);
+  const committed = project(after, book);
+  expect(releasedSamePairs(initial, committed, new Map([[taker.id, hash]]))).toEqual([]);
+  expect(releasedSamePairs(initial, committed, new Map([[maker.id, 'stale']]))).toEqual([]);
+  expect(releasedSamePairs(initial, initial, acknowledged)).toEqual([]);
+  expect(releasedSamePairs(initial, project(after, oneSided), acknowledged)).toEqual([]);
+  expect(releasedSamePairs(initial, committed, acknowledged)).toEqual(['1/2']);
+  const missing = project(after, book);
+  missing.orderbookExt.books = new Map();
+  expect(() => releasedSamePairs(initial, missing, acknowledged)).toThrow('ORDERBOOK_CACHE_MISMATCH');
+  current.mempool = [{ type: 'swap_resolve', data: { offerId: ask.offerId, fillRatio: 0, cancelRemainder: true } }];
+  expect(releasedSamePairs(initial, committed, acknowledged)).toEqual([]);
+});

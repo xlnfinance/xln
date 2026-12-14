@@ -140,6 +140,8 @@ export interface ApplyEntityTxOptions {
   accountJClaimNodeStore?: AccountJClaimNodeStore;
   /** Reducer-local collector; interpreted only after the enclosing Entity frame commits. */
   storageChanges?: RuntimeOverlayRecord[];
+  /** Account id and frame hash confirmed by the Account machine in this candidate. */
+  acknowledgedBookFrames?: Map<string, string>;
   /** Notification collector bound to the same candidate frame. */
   candidateEffects?: EntityCandidateEffect[];
   /** Exact authority resolved from this frame's contiguous BoardActivated chain. */
