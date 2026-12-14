@@ -2,7 +2,6 @@ import type { RuntimeReplica } from '../core/runtime/types';
 import type { XLNModule } from '../core/node/api/public/runtime-module';
 import { HDNodeWallet, Mnemonic, getIndexedAccountPath } from 'ethers';
 import { deriveDelta, getTokenInfo } from '../core/account/utils';
-import { defaultAccountDisputeConfigForParties } from '../core/account/config/dispute-config';
 import { deriveJurisdictionSignerIndex } from '../core/jurisdiction/machine/config/signer-derivation';
 import type { MarketSnapshotPayload } from '../core/node/network/relay/market/snapshot';
 import { expect, type Page } from './global-setup.mts';
@@ -632,29 +631,8 @@ export async function ensureDirectHubAccount(
   timeoutMs = 75_000,
 ): Promise<void> {
   await waitForHubProfile(page, hubId);
-  const hasAccount = await page.evaluate(
-    ({ identity, hubId }) => {
-      const env = (window as CrossRuntimeWindow).__xln?.env();
-      const replica = env?.state.eReplicas?.get(`${identity.entityId}:${identity.signerId}`.toLowerCase());
-      return Boolean(replica?.state?.accounts?.get(hubId));
-    },
-    { identity, hubId },
-  );
-
-  if (!hasAccount) {
-    await enqueueEntityTxs(page, identity.entityId, identity.signerId, [
-      {
-        type: 'openAccount',
-        data: {
-          targetEntityId: hubId,
-          tokenId: USDC,
-          creditAmount: tokenAmount(USDC, 10_000n),
-          disputeConfig: defaultAccountDisputeConfigForParties(identity.entityId, false, hubId, true),
-        },
-      },
-    ]);
-    await flushRuntime(page, 8);
-  }
+  // Onboarding opens H1 on both networks. A live sibling can appear before
+  // its opening frame is committed. Sending a second open races the wallet.
   await waitForAccountReady(page, identity, hubId, [USDC], timeoutMs);
 
   const hasGrantedHubCredit = async (tokenId: number): Promise<boolean> =>
@@ -675,7 +653,7 @@ export async function ensureDirectHubAccount(
     );
 
   for (const tokenId of tokenIds) {
-    if (!(await hasGrantedHubCredit(tokenId))) {
+    if (tokenId !== USDC && !(await hasGrantedHubCredit(tokenId))) {
       await enqueueEntityTxs(page, identity.entityId, identity.signerId, [
         {
           type: 'extendCredit',
