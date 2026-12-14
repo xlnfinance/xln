@@ -31,7 +31,15 @@ struct Fixture {
 struct Case {
     name: String,
     max_orders: usize,
+    dimensions: Option<Dimensions>,
     steps: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Dimensions {
+    base_token_decimals: u32,
+    quote_token_decimals: u32,
 }
 
 #[derive(Deserialize)]
@@ -238,7 +246,7 @@ fn typescript_book_operations_replay_with_identical_events_and_commitments() {
     let fixture: Fixture = serde_json::from_str(FIXTURE).expect("orderbook book fixture");
     assert_eq!(fixture.version, 1);
     assert_eq!(fixture.canonical_source, "TypeScript core/swapbook/core.ts");
-    let dimensions = PairDimensions {
+    let default_dimensions = PairDimensions {
         base_token_decimals: fixture.base_token_decimals,
         quote_token_decimals: fixture.quote_token_decimals,
     };
@@ -251,6 +259,13 @@ fn typescript_book_operations_replay_with_identical_events_and_commitments() {
             case.name
         );
         let mut book = BookState::empty(case.max_orders, fixture.bucket_width_ticks);
+        let dimensions = case
+            .dimensions
+            .as_ref()
+            .map_or(default_dimensions, |d| PairDimensions {
+                base_token_decimals: d.base_token_decimals,
+                quote_token_decimals: d.quote_token_decimals,
+            });
         for (index, step) in case.steps.iter().enumerate() {
             match apply_step(&mut book, dimensions, &step.step) {
                 Ok(actual) if actual == step.expected => {}
@@ -276,6 +291,7 @@ fn typescript_book_operations_replay_with_identical_events_and_commitments() {
         names.into_iter().collect::<Vec<_>>(),
         [
             "full-book-cancels-resting-remainder",
+            "idle-resume-retains-inactive-bid-before-dust",
             "out-of-band-sweep-cancel-order",
             "resume-skips-inactive-bid-and-prunes-on-incoming-ask",
             "resume-skips-suspended-taker",

@@ -18,6 +18,7 @@ test('orderbook book operations match the shared TypeScript book vector', () => 
     'resume-stp-cancels-resting-taker',
     'resume-skips-suspended-taker',
     'resume-skips-inactive-bid-and-prunes-on-incoming-ask',
+    'idle-resume-retains-inactive-bid-before-dust',
     'resume-takes-newest-eligible-order',
     'out-of-band-sweep-cancel-order',
     'full-book-cancels-resting-remainder',

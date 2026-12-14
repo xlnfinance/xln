@@ -299,6 +299,166 @@
       ]
     },
     {
+      "dimensions": {
+        "baseTokenDecimals": 18,
+        "quoteTokenDecimals": 6
+      },
+      "maxOrders": 16,
+      "name": "idle-resume-retains-inactive-bid-before-dust",
+      "steps": [
+        {
+          "expected": {
+            "bookCommitmentHash": "0xdc73015c66d5f64a5b928695f4756cdc",
+            "eventHash": "9007197633219056",
+            "events": [
+              "ACK"
+            ],
+            "orderIds": [
+              "a:bid"
+            ],
+            "outcome": "applied",
+            "sweptOrderIds": [],
+            "takerOrderId": null
+          },
+          "step": {
+            "kind": "add",
+            "orderId": "a:bid",
+            "ownerId": "a",
+            "priceTicks": "25000001",
+            "qtyLots": "10000",
+            "side": "bid",
+            "suspended": [],
+            "timeInForce": 0
+          }
+        },
+        {
+          "expected": {
+            "bookCommitmentHash": "0xb04082bff8ada84ae28f4c5ceeeacce7",
+            "eventHash": "8824170006909920",
+            "events": [
+              "ACK"
+            ],
+            "orderIds": [
+              "a:bid",
+              "b:bid"
+            ],
+            "outcome": "applied",
+            "sweptOrderIds": [],
+            "takerOrderId": null
+          },
+          "step": {
+            "kind": "add",
+            "orderId": "b:bid",
+            "ownerId": "b",
+            "priceTicks": "25000001",
+            "qtyLots": "10000",
+            "side": "bid",
+            "suspended": [],
+            "timeInForce": 0
+          }
+        },
+        {
+          "expected": {
+            "bookCommitmentHash": "0x5eb6187296e38e40f06a22ae4142b1a3",
+            "eventHash": "3954516747016657",
+            "events": [
+              "ACK"
+            ],
+            "orderIds": [
+              "a:bid",
+              "b:bid",
+              "c:ask"
+            ],
+            "outcome": "applied",
+            "sweptOrderIds": [],
+            "takerOrderId": null
+          },
+          "step": {
+            "kind": "add",
+            "orderId": "c:ask",
+            "ownerId": "c",
+            "priceTicks": "25000000",
+            "qtyLots": "5000",
+            "side": "ask",
+            "suspended": "all",
+            "timeInForce": 0
+          }
+        },
+        {
+          "expected": {
+            "bookCommitmentHash": "0x5eb6187296e38e40f06a22ae4142b1a3",
+            "eventHash": "3954516747016657",
+            "events": [],
+            "orderIds": [
+              "a:bid",
+              "b:bid",
+              "c:ask"
+            ],
+            "outcome": "idle",
+            "sweptOrderIds": [],
+            "takerOrderId": null
+          },
+          "step": {
+            "inactive": [
+              "a:bid"
+            ],
+            "kind": "resume",
+            "suspended": []
+          }
+        },
+        {
+          "expected": {
+            "bookCommitmentHash": "0xa2df2d8f7083310d4bdc24c9b636aadc",
+            "eventHash": "7885105196081090",
+            "events": [
+              "ACK"
+            ],
+            "orderIds": [
+              "a:bid",
+              "b:bid",
+              "c:ask",
+              "d:bid"
+            ],
+            "outcome": "applied",
+            "sweptOrderIds": [],
+            "takerOrderId": null
+          },
+          "step": {
+            "kind": "add",
+            "orderId": "d:bid",
+            "ownerId": "d",
+            "priceTicks": "25000000",
+            "qtyLots": "5000",
+            "side": "bid",
+            "suspended": "all",
+            "timeInForce": 0
+          }
+        },
+        {
+          "expected": {
+            "bookCommitmentHash": "0xd83ecbca99f879a9bd60e9e0d445723e",
+            "eventHash": "4750774063434057",
+            "events": [
+              "TRADE:25000000:5000:d:bid:c:ask:5000:5000"
+            ],
+            "orderIds": [
+              "b:bid"
+            ],
+            "outcome": "applied",
+            "sweptOrderIds": [],
+            "takerOrderId": "c:ask"
+          },
+          "step": {
+            "inactive": [
+              "a:bid"
+            ],
+            "kind": "resume",
+            "suspended": []
+          }
+        }
+      ]
+    },
+    {
       "maxOrders": 16,
       "name": "resume-takes-newest-eligible-order",
       "steps": [

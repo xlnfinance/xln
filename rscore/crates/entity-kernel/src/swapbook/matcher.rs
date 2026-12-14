@@ -2101,6 +2101,51 @@ mod tests {
     }
 
     #[test]
+    fn idle_ack_resume_preserves_inactive_bid_and_pair_index_before_dust() {
+        let context = DeterministicContext::hlt_default();
+        let mut state = OrderbookState::empty(20_000);
+        // The canonical 1/2 market has 18/6 decimals. The bids are each
+        // 10,000 lots at 25,000,001 ticks (minimum exact fill 10,000 lots).
+        // The incoming ask is 5,000 lots at 25,000,000 (minimum one lot).
+        let scale = |mut offer: SameJOffer, divisor: u32| {
+            offer.give_amount /= divisor;
+            offer.want_amount /= divisor;
+            offer.quantized_give = offer.give_amount.clone();
+            offer.quantized_want = offer.want_amount.clone();
+            offer.max_fee = &offer.want_amount / 100_u32;
+            offer.min_net_receive = &offer.want_amount - &offer.max_fee;
+            offer
+        };
+        let first = scale(resting_bid_at("a", "bid", 25_000_001, 1), 100);
+        let second = scale(resting_bid_at("b", "bid", 25_000_001, 2), 100);
+        let ask = scale(resting_ask("c", "ask", 2, 18, 25_000_000, 3), 200);
+        let bids = [upsert("a", &first), upsert("b", &second)];
+        apply_orderbook_outputs(&mut state, &bids, &context, "hub").unwrap();
+        let mut debits = super::super::OrderbookDebits::default();
+        debits.pending.insert(("a".into(), first.want_token_id));
+        debits.pending.insert(("b".into(), second.want_token_id));
+        let held =
+            apply_with_debits(&mut state, &[upsert("c", &ask)], &context, "hub", &debits).unwrap();
+        assert!(held.account_txs.is_empty());
+        assert_eq!(state.books["1/2"].orders.len(), 3);
+
+        debits.pending.clear();
+        debits.observe_account("a", false, BTreeSet::new());
+        debits.released.insert(("b".into(), "bid".into()));
+        assert!(
+            released_crossed_pairs(&state, &debits)
+                .unwrap()
+                .contains("1/2")
+        );
+        let before = state.clone();
+        let result = apply_with_debits(&mut state, &[], &context, "hub", &debits).unwrap();
+        assert!(result.account_txs.is_empty());
+        assert_eq!(result.matched_swaps, 0);
+        assert_eq!(state.pair_by_order, before.pair_by_order);
+        assert_eq!(state.books, before.books);
+    }
+
+    #[test]
     fn incoming_bid_prunes_inactive_ask_without_a_resolve() {
         let context = DeterministicContext::hlt_default();
         let mut state = OrderbookState::empty(20_000);

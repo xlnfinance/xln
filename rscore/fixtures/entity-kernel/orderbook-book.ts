@@ -25,7 +25,10 @@ import {
   type BookEvent,
   type BookState,
 } from '../../../core/books/swap/core';
-import { getSwapExactQuoteLotMultipleAtPriceForDimensions } from '../../../core/books/swap/types';
+import {
+  getSwapExactQuoteLotMultipleAtPriceForDimensions,
+  type SwapPairDimensions,
+} from '../../../core/books/swap/types';
 import { safeStringify } from '../../../core/protocol/serialization';
 
 const BASE_TOKEN_DECIMALS = 6;
@@ -74,14 +77,17 @@ const projectEvent = (event: BookEvent): string => {
   }
 };
 
-const options = ({ suspended, inactive }: AddStep | ResumeStep): ApplyCommandOptions => ({
+const options = (
+  { suspended, inactive }: AddStep | ResumeStep,
+  dimensions?: SwapPairDimensions,
+): ApplyCommandOptions => ({
   makerDisposition: maker => {
     if (inactive?.includes(maker.orderId)) return 'cancel';
     return suspended === 'all' || suspended.includes(maker.orderId) ? 'suspended' : 'eligible';
   },
   executionQtyMultipleAtPrice: priceTicks => getSwapExactQuoteLotMultipleAtPriceForDimensions(
-    BASE_TOKEN_DECIMALS,
-    QUOTE_TOKEN_DECIMALS,
+    dimensions?.baseTokenDecimals ?? BASE_TOKEN_DECIMALS,
+    dimensions?.quoteTokenDecimals ?? QUOTE_TOKEN_DECIMALS,
     priceTicks,
   ),
 });
@@ -101,7 +107,7 @@ const snapshot = (
   bookCommitmentHash: computeBookCommitmentHash(book),
 });
 
-const applyAdd = (book: BookState, step: AddStep): [BookState, StepResult] => {
+const applyAdd = (book: BookState, step: AddStep, dimensions?: SwapPairDimensions): [BookState, StepResult] => {
   try {
     const result = applyCommand(book, {
       kind: 0,
@@ -112,7 +118,7 @@ const applyAdd = (book: BookState, step: AddStep): [BookState, StepResult] => {
       postOnly: false,
       priceTicks: BigInt(step.priceTicks),
       qtyLots: BigInt(step.qtyLots),
-    }, options(step));
+    }, options(step, dimensions));
     const next = commitBookOverlay(result.state);
     return [next, snapshot(next, 'applied', result.events)];
   } catch (error) {
@@ -123,8 +129,8 @@ const applyAdd = (book: BookState, step: AddStep): [BookState, StepResult] => {
   }
 };
 
-const applyResume = (book: BookState, step: ResumeStep): [BookState, StepResult] => {
-  const resumed = resumeCrossedBook(book, options(step));
+const applyResume = (book: BookState, step: ResumeStep, dimensions?: SwapPairDimensions): [BookState, StepResult] => {
+  const resumed = resumeCrossedBook(book, options(step, dimensions));
   if (!resumed) return [book, snapshot(book, 'idle', [])];
   const next = commitBookOverlay(resumed.state);
   return [next, snapshot(next, 'applied', resumed.events, { takerOrderId: resumed.takerOrderId })];
@@ -148,9 +154,9 @@ const applySweep = (book: BookState, step: SweepStep): [BookState, StepResult] =
   return [next, snapshot(next, 'applied', [], { sweptOrderIds: swept.map(order => order.orderId) })];
 };
 
-const applyStep = (book: BookState, step: BookStep): [BookState, StepResult] => {
-  if (step.kind === 'add') return applyAdd(book, step);
-  if (step.kind === 'resume') return applyResume(book, step);
+const applyStep = (book: BookState, step: BookStep, dimensions?: SwapPairDimensions): [BookState, StepResult] => {
+  if (step.kind === 'add') return applyAdd(book, step, dimensions);
+  if (step.kind === 'resume') return applyResume(book, step, dimensions);
   return applySweep(book, step);
 };
 
@@ -172,7 +178,12 @@ const add = (
   suspended,
 });
 
-type BookCase = Readonly<{ name: string; maxOrders: number; steps: readonly BookStep[] }>;
+type BookCase = Readonly<{
+  name: string;
+  maxOrders: number;
+  dimensions?: SwapPairDimensions;
+  steps: readonly BookStep[];
+}>;
 
 const cases: readonly BookCase[] = [
   {
@@ -207,6 +218,22 @@ const cases: readonly BookCase[] = [
       // An unfilled FOK rolls back the tentative removal, including the event hash.
       { ...add('c:fok', 'owner-c', 'ask', 100n), timeInForce: 2, inactive: ['b:bid'] },
       { ...add('c:ask', 'owner-c', 'ask', 100n), inactive: ['b:bid'] },
+    ],
+  },
+  {
+    name: 'idle-resume-retains-inactive-bid-before-dust',
+    maxOrders: 16,
+    dimensions: { baseTokenDecimals: 18, quoteTokenDecimals: 6 },
+    steps: [
+      add('a:bid', 'a', 'bid', 25_000_001n, [], 10_000n),
+      add('b:bid', 'b', 'bid', 25_000_001n, [], 10_000n),
+      add('c:ask', 'c', 'ask', 25_000_000n, 'all', 5_000n),
+      // The eligible bid needs 10,000 lots. No event means no silent pruning either.
+      { kind: 'resume', suspended: [], inactive: ['a:bid'] },
+      // At the next price the ask executes. The deferred removal must now
+      // precede the trade in the event hash, with b:bid still on the book.
+      add('d:bid', 'd', 'bid', 25_000_000n, 'all', 5_000n),
+      { kind: 'resume', suspended: [], inactive: ['a:bid'] },
     ],
   },
   {
@@ -268,13 +295,14 @@ const executeCase = (testCase: BookCase) => {
   });
   const results: StepResult[] = [];
   for (const step of testCase.steps) {
-    const [next, result] = applyStep(book, step);
+    const [next, result] = applyStep(book, step, testCase.dimensions);
     book = next;
     results.push(result);
   }
   return {
     name: testCase.name,
     maxOrders: testCase.maxOrders,
+    ...(testCase.dimensions ? { dimensions: testCase.dimensions } : {}),
     steps: testCase.steps.map((step, index) => ({ step, expected: results[index] })),
   };
 };

@@ -1810,10 +1810,33 @@ impl EntityTransitionAccumulator {
     }
 }
 
+// Account envelopes are committed after the mixed book stage. Match against
+// the effective lifecycle of this frame, including a just-finalized J range.
+fn orderbook_activity<'a>(
+    mutations: impl Iterator<Item = &'a (String, crate::AccountEnvelopeMutation)>,
+) -> BTreeMap<&'a str, bool> {
+    use crate::AccountEnvelopeMutation as Mutation;
+    mutations
+        .filter_map(|(id, mutation)| {
+            let active = match mutation {
+                Mutation::ReplaceDisputeLifecycle { status, .. } => status == "active",
+                Mutation::ApplyDisputeStarted(_) | Mutation::ApplyDisputeFinality(_) => false,
+                Mutation::ClearRebalanceActiveQuote
+                | Mutation::SetRejectedFrameEvidence { .. }
+                | Mutation::SetRebalancePolicy { .. }
+                | Mutation::SetRebalanceSubmittedAt { .. }
+                | Mutation::ConfirmDisputeBookRemoval { .. } => return None,
+            };
+            Some((id.as_str(), active))
+        })
+        .collect()
+}
+
 fn orderbook_capacity(
     accounts: &mut ResidentConsensusEngine,
     kernel: &crate::kernel::EntityTransitionResult,
     debits: &mut crate::swapbook::OrderbookDebits,
+    activity: &BTreeMap<&str, bool>,
 ) -> Result<crate::OrderbookCapacity, ResidentEntityError> {
     let mut requested = BTreeMap::<String, BTreeSet<u32>>::new();
     let mut add = |account: &String, offer: &crate::SameJOffer| {
@@ -1856,7 +1879,11 @@ fn orderbook_capacity(
         .into_iter()
         .flat_map(|(account, view)| {
             let account = account_text(account);
-            debits.observe_account(&account, view.active, view.pending_debit_tokens);
+            let active = activity
+                .get(account.as_str())
+                .copied()
+                .unwrap_or(view.active);
+            debits.observe_account(&account, active, view.pending_debit_tokens);
             view.owner_out_capacity
                 .into_iter()
                 .map(move |(token, amount)| ((account.clone(), u32::from(token.get())), amount))
@@ -3514,12 +3541,6 @@ fn apply_resident_entity_round_core_attempt(
         paybook_changes: std::mem::take(&mut accumulated.paybook_changes),
         orderbook_deltas: std::mem::take(&mut accumulated.orderbook_deltas),
     };
-    // Prepare the coordinator-owned Orderbook candidate before J ingress, as
-    // before, but defer every independent pair job to the one mixed Book
-    // worker dispatch shared with active Paybook radix slots.
-    let capacity = orderbook_capacity(accounts, &kernel, &mut book_debits)?;
-    let prepared_book_stage =
-        prepare_orderbook_stage(&mut kernel, context, &capacity, &book_debits)?;
     let j_ingress_started = Instant::now();
     let mut deferred_j_ingress = None;
     if let Some(j_events) = request.finalized_j_events.as_ref() {
@@ -3629,6 +3650,16 @@ fn apply_resident_entity_round_core_attempt(
     }
     let j_ingress_micros = j_ingress_started.elapsed().as_micros();
     let book_stage_started = Instant::now();
+    let activity = orderbook_activity(
+        kernel.account_envelope_mutations.iter().chain(
+            deferred_j_ingress
+                .iter()
+                .flat_map(|ingress| &ingress.account_envelope_mutations),
+        ),
+    );
+    let capacity = orderbook_capacity(accounts, &kernel, &mut book_debits, &activity)?;
+    let prepared_book_stage =
+        prepare_orderbook_stage(&mut kernel, context, &capacity, &book_debits)?;
     let paybook_changes = std::mem::take(&mut kernel.paybook_changes);
     commit_book_stage(
         accounts,
@@ -4136,6 +4167,50 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn same_frame_j_dispute_overrides_earlier_active_book_view() {
+        use crate::AccountEnvelopeMutation as Mutation;
+        let local = [
+            (
+                "bid".to_owned(),
+                Mutation::ReplaceDisputeLifecycle {
+                    status: "active".into(),
+                    dispute_prepare: None,
+                    active_dispute: None,
+                },
+            ),
+            (
+                "ask".to_owned(),
+                Mutation::ReplaceDisputeLifecycle {
+                    status: "dispute_preparing".into(),
+                    dispute_prepare: None,
+                    active_dispute: None,
+                },
+            ),
+        ];
+        let ingress = [
+            (
+                "bid".to_owned(),
+                Mutation::ApplyDisputeStarted(xln_rscore_engine::AccountDisputeStartedFinality {
+                    j_nonce: 2,
+                    active_dispute: xln_rscore_protocol::CanonicalValue::Null,
+                }),
+            ),
+            (
+                "final".to_owned(),
+                Mutation::ApplyDisputeFinality(xln_rscore_engine::AccountDisputeFinality {
+                    finalized_j_nonce: 2,
+                    finalized_token_ids: vec![],
+                }),
+            ),
+            ("peer".to_owned(), Mutation::ClearRebalanceActiveQuote),
+        ];
+        assert_eq!(
+            orderbook_activity(local.iter().chain(&ingress)),
+            BTreeMap::from([("bid", false), ("ask", false), ("final", false)])
+        );
+    }
 
     #[test]
     fn lending_view_requests_never_truncate_peer_tokens() {

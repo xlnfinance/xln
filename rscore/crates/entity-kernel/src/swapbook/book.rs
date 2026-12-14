@@ -207,14 +207,19 @@ pub(crate) fn cancel_order(
     Ok(true)
 }
 
+enum MakerStep {
+    SelfTrade(BookOrder),
+    Execute(BookOrder, BigInt, BigInt),
+}
+
 fn next_indexed_maker<'a, F, I>(
     state: &BookState,
     taker: &AddOrder,
     order_ids: I,
-    classify: &mut F,
-) -> Result<Option<(BookOrder, MakerDisposition)>, EntityKernelError>
+    visit: &mut F,
+) -> Result<Option<MakerStep>, EntityKernelError>
 where
-    F: FnMut(&BookOrder) -> Result<MakerDisposition, EntityKernelError>,
+    F: FnMut(&BookOrder) -> Result<Option<MakerStep>, EntityKernelError>,
     I: Iterator<Item = &'a String>,
 {
     for order_id in order_ids {
@@ -223,42 +228,13 @@ where
             .get(order_id)
             .ok_or_else(|| EntityKernelError::orderbook("BOOK_ORDER_INDEX_MISSING"))?;
         if !crosses(taker.side, &taker.price_ticks, &order.price_ticks) {
-            return Ok(None);
+            break;
         }
-        let disposition = classify(order)?;
-        if disposition != MakerDisposition::Suspended {
-            return Ok(Some((order.clone(), disposition)));
+        if let Some(step) = visit(order)? {
+            return Ok(Some(step));
         }
     }
     Ok(None)
-}
-
-fn next_maker<F>(
-    state: &mut BookState,
-    taker: &AddOrder,
-    classify: &mut F,
-) -> Result<Option<BookOrder>, EntityKernelError>
-where
-    F: FnMut(&BookOrder) -> Result<MakerDisposition, EntityKernelError>,
-{
-    let maker_side = match taker.side {
-        Side::Bid => Side::Ask,
-        Side::Ask => Side::Bid,
-    };
-    loop {
-        let next = match maker_side {
-            Side::Bid => next_indexed_maker(state, taker, state.bids.values(), classify),
-            Side::Ask => next_indexed_maker(state, taker, state.asks.values(), classify),
-        }?;
-        match next {
-            None => return Ok(None),
-            Some((maker, MakerDisposition::Cancel)) => {
-                // TS matchPricePages drops this row without emitting a financial resolution.
-                cancel_order(state, &maker.order_id)?;
-            }
-            Some((maker, _)) => return Ok(Some(maker)),
-        }
-    }
 }
 
 fn execution_qty(candidate: &BigInt, multiple: &BigInt) -> BigInt {
@@ -326,37 +302,61 @@ where
 {
     let mut remaining = taker.qty_lots.clone();
     let mut capacity_cancels = Vec::new();
-    let mut dust = std::collections::BTreeSet::new();
+    let mut inactive = Vec::new();
     while remaining > BigInt::from(0) {
-        let Some(maker) = next_maker(state, taker, &mut |maker| {
-            if dust.contains(&maker.order_id) {
-                return Ok(MakerDisposition::Suspended);
+        let mut visit = |maker: &BookOrder| {
+            match classify(maker)? {
+                MakerDisposition::Suspended => return Ok(None),
+                MakerDisposition::Cancel => {
+                    inactive.push(maker.order_id.clone());
+                    return Ok(None);
+                }
+                MakerDisposition::Eligible => {}
             }
-            classify(maker)
-        })?
-        else {
-            break;
+            if maker.owner_id == taker.owner_id && state.stp_policy == 1 {
+                return Ok(Some(MakerStep::SelfTrade(maker.clone())));
+            }
+            let candidate = maker.qty_lots.clone().min(remaining.clone());
+            let price = execution_price(maker, taker);
+            let multiple = exact_quote_lot_multiple(dimensions, &price)?;
+            let fill = execution_qty(&candidate, &multiple);
+            if fill <= BigInt::from(0) {
+                return Ok(None);
+            }
+            Ok(Some(MakerStep::Execute(maker.clone(), price, fill)))
         };
-        if maker.owner_id == taker.owner_id && state.stp_policy == 1 {
-            events.push(BookEvent::Reject {
-                reason: "STP cancel taker",
-                blocking_order_id: Some(maker.order_id.clone()),
-            });
-            return Ok(MatchResult {
-                remaining,
-                blocking_order_id: Some(maker.order_id),
-                capacity_cancels,
-            });
+        let step = match taker.side {
+            Side::Ask => next_indexed_maker(state, taker, state.bids.values(), &mut visit),
+            Side::Bid => next_indexed_maker(state, taker, state.asks.values(), &mut visit),
+        }?;
+        // Only a resumed taker already rests in the book. TS drops its whole
+        // overlay if the scan produces no event. Stage just the silent removals
+        // and publish them in price-time order before the next event.
+        if step.is_none()
+            && events.is_empty()
+            && !inactive.is_empty()
+            && state.orders.contains_key(&taker.order_id)
+        {
+            break;
         }
-        let candidate = maker.qty_lots.clone().min(remaining.clone());
-        let price = execution_price(&maker, taker);
-        let multiple = exact_quote_lot_multiple(dimensions, &price)?;
-        let fill = execution_qty(&candidate, &multiple);
-        if fill <= BigInt::from(0) {
-            // Skip this unexecutable row without deleting its resting liquidity.
-            dust.insert(maker.order_id.clone());
-            continue;
+        for id in inactive.drain(..) {
+            cancel_order(state, &id)?;
         }
+        let (maker, price, fill) = match step {
+            None => break,
+            Some(MakerStep::SelfTrade(maker)) => {
+                events.push(BookEvent::Reject {
+                    reason: "STP cancel taker",
+                    blocking_order_id: Some(maker.order_id.clone()),
+                });
+                return Ok(MatchResult {
+                    remaining,
+                    blocking_order_id: Some(maker.order_id),
+                    capacity_cancels,
+                });
+            }
+            Some(MakerStep::Execute(maker, price, fill)) => (maker, price, fill),
+        };
         let verdict = match admission.as_deref_mut() {
             Some(admit) => admit(&maker, taker, &price, &fill, true)?,
             None => MatchAdmission::Fill,
