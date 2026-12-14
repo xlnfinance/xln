@@ -22,6 +22,7 @@ const OWNED_FIELDS = new Set([
   'externalWallet',
   'deferredAccountProposals',
   'settlementContinuations',
+  'pendingSelfContinuations',
   'entityEncryptionPublicKey',
   'profile',
   'jBatchState',
@@ -286,5 +287,10 @@ export const entitySnapshotWire = (state: EntityState): RscoreWireValue[] => {
     crossJurisdictionCollectionWire(state.deferredAccountProposals),
     crossJurisdictionCollectionWire(state.settlementContinuations),
     bytes32(state.entityEncryptionPublicKey, 'RSCORE_ENTITY_ENCRYPTION_PUBLIC_KEY'),
+    state.pendingSelfContinuations === undefined
+      ? null
+      : [...state.pendingSelfContinuations]
+        .sort(([left], [right]) => compareStableText(left, right))
+        .map(([hash, count]) => [bytes32(hash, 'RSCORE_ENTITY_SELF_CONTINUATION_HASH'), count]),
   ];
 };

@@ -26,7 +26,7 @@ const FIELD_CHUNK_BYTES: usize = MAX_FIELD_BYTES - 1;
 // leaves a stale imported value beside a newer signed Entity root.
 const OWNED_FIELD_TAGS: &[u8] = &[
     1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 26, 27, 29, 34, 35,
-    36, 37, 38,
+    36, 37, 38, 39,
 ];
 const OWNED_TREE_TAGS: &[u8] = &[1, 3, 4, 5, 6, 7, 8, 9];
 const ORDERBOOK_GRAPH_TAGS: &[u8] = &[0x23, 0x2d, 0x2e];

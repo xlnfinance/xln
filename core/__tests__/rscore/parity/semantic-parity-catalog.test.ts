@@ -37,13 +37,10 @@ describe('shared transaction semantic parity catalog', () => {
     }
   });
 
-  test.skipIf(Bun.env['RSCORE_REQUIRE_SEMANTIC_COMPLETENESS'] !== '1')(
-    'has execution evidence for every canonical transaction kind',
-    () => {
-      const missing = missingSemanticEvidence();
-      expect(missing, `SEMANTIC_EVIDENCE_MISSING:\n${missing.join('\n')}`).toEqual([]);
-    },
-  );
+  test('has execution evidence for every canonical transaction kind', () => {
+    const missing = missingSemanticEvidence();
+    expect(missing, `SEMANTIC_EVIDENCE_MISSING:\n${missing.join('\n')}`).toEqual([]);
+  });
 });
 
 test('Rust lending coverage names differential execution evidence', () => {

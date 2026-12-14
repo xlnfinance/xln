@@ -25,6 +25,9 @@ pub struct CertifiedBoardAuthority {
     /// Exclusive Unix-second boundary, exactly like
     /// `CertifiedBoardRecord.previousBoardValidUntil` in TypeScript.
     pub previous_board_valid_until: u64,
+    /// The next older retired board has its own exclusive grace period.
+    pub previous_board_hash_2: [u8; 32],
+    pub previous_board_valid_until_2: u64,
     /// `EntityRegistry.boardEpochs`, exactly like `CertifiedBoardRecord.boardEpoch`.
     pub board_epoch: u64,
 }
@@ -324,8 +327,8 @@ pub fn verify_frame_hanko_with_authority(
 /// Verify the second half of an already-authored bilateral frame certificate.
 ///
 /// Unlike a fresh proposal, an ACK may have been issued before a certified
-/// board rotation and delivered afterwards. The exact previous board remains
-/// valid only until the registry's exclusive grace boundary; the digest and
+/// board rotation and delivered afterwards. Each of the two retired boards
+/// remains valid until its own exclusive grace boundary. The digest and
 /// peer Entity binding are unchanged.
 pub fn verify_ack_hanko_with_authority(
     hanko: &[u8],
@@ -345,8 +348,8 @@ pub fn verify_ack_hanko_with_authority(
 }
 
 /// Verify historical dispute evidence. Like the ACK-certificate lane above,
-/// it may use the exact previous certified board only before the exclusive
-/// seven-day expiry; fresh frames and board refreshes stay current-board-only.
+/// it may use either retired board only before that board's exclusive expiry.
+/// Fresh frames and board refreshes stay current-board-only.
 pub fn verify_dispute_hanko_with_authority(
     hanko: &[u8],
     digest: &[u8; 32],
@@ -386,9 +389,20 @@ fn verify_peer_hanko_with_authority(
                 return true;
             }
             previous_board_at_seconds.is_some_and(|timestamp| {
-                authority.previous_board_hash != [0_u8; 32]
-                    && board_hash == &authority.previous_board_hash
-                    && timestamp < authority.previous_board_valid_until
+                [
+                    (
+                        &authority.previous_board_hash,
+                        authority.previous_board_valid_until,
+                    ),
+                    (
+                        &authority.previous_board_hash_2,
+                        authority.previous_board_valid_until_2,
+                    ),
+                ]
+                .into_iter()
+                .any(|(retired, until)| {
+                    *retired != [0_u8; 32] && board_hash == retired && timestamp < until
+                })
             })
         };
     match verify_canonical_hanko(

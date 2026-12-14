@@ -15,8 +15,8 @@ use serde_json::json;
 use xln_rscore_engine::{
     BoardActivatedEvent, CounterDisputeRegisteredEvent, DebtCreatedEvent, DebtEnforcedEvent,
     DebtForgivenEvent, DisputeFinalizationEvidence, DisputeFinalizedEvent, DisputeStartedEvent,
-    EntityId, EntityRegistryActionCancelledEvent, EntityRegistryActionExecutedEvent,
-    EntityRegisteredEvent, ExternalWalletDeltaEvent, FoundationBootstrappedEvent,
+    EntityId, EntityRegisteredEvent, EntityRegistryActionCancelledEvent,
+    EntityRegistryActionExecutedEvent, ExternalWalletDeltaEvent, FoundationBootstrappedEvent,
     HankoBatchProcessedEvent, HashLadderRevealRegisteredEvent, JEventMetadata, JurisdictionEvent,
     ProofAllowance, ProofBody, ProofTransformerClause, ReserveUpdatedEvent, SecretRevealedEvent,
 };

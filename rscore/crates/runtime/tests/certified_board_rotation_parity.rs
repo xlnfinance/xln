@@ -242,6 +242,16 @@ fn board_rotation_committed_by_an_earlier_frame_is_resolved_without_restore() {
                         .expect("previousBoardValidUntil"),
                 );
                 assert_eq!(
+                    actual.previous_board_hash_2,
+                    word(text(&expected["previousBoardHash2"])),
+                );
+                assert_eq!(
+                    actual.previous_board_valid_until_2,
+                    expected["previousBoardValidUntil2"]
+                        .as_u64()
+                        .expect("previousBoardValidUntil2"),
+                );
+                assert_eq!(
                     actual.board_epoch,
                     expected["boardEpoch"].as_u64().expect("boardEpoch"),
                 );
@@ -635,6 +645,8 @@ fn the_two_frame_orders_resolve_different_counterparty_boards() {
             registered_board_hash: word(&format!("0x{}", "c3".repeat(32))),
             previous_board_hash: word(&format!("0x{}", "b2".repeat(32))),
             previous_board_valid_until: 1_700_604_800,
+            previous_board_hash_2: [0; 32],
+            previous_board_valid_until_2: 0,
             board_epoch: 1,
         }),
         "the board this frame activated",

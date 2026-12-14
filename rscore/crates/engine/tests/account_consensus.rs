@@ -3970,6 +3970,8 @@ fn counterparty_dispute_hankos_are_verified_on_frame_and_ack() {
         registered_board_hash: rotated_board_hash,
         previous_board_hash: [0_u8; 32],
         previous_board_valid_until: 0,
+        previous_board_hash_2: [0; 32],
+        previous_board_valid_until_2: 0,
         board_epoch: 3,
     };
     let leaf_before_refresh = right

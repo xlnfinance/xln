@@ -197,6 +197,40 @@ fn hex32_bytes(value: &Value, path: &str) -> Result<[u8; 32], EntitySnapshotRest
     Ok(bytes)
 }
 
+fn pending_self_continuations(
+    value: Option<&Value>,
+) -> Result<BTreeMap<String, u64>, EntitySnapshotRestoreError> {
+    let mut pending = BTreeMap::new();
+    let Some(value) = value else {
+        return Ok(pending);
+    };
+    for (index, entry) in tagged_rows(value, "pendingSelfContinuations")?
+        .iter()
+        .enumerate()
+    {
+        let row = entry
+            .as_array()
+            .filter(|row| row.len() == 2)
+            .ok_or_else(|| invalid(format!("PENDING_SELF_CONTINUATION_ROW:{index}")))?;
+        let hash = hex32(&row[0], "pendingSelfContinuations.hash")?;
+        let count = unsigned(&row[1], "pendingSelfContinuations.count")?;
+        if count == 0 {
+            return Err(invalid(format!("PENDING_SELF_CONTINUATION_ZERO:{index}")));
+        }
+        if pending.insert(hash, count).is_some() {
+            return Err(invalid(format!(
+                "PENDING_SELF_CONTINUATION_DUPLICATE:{index}"
+            )));
+        }
+    }
+    // The last consumption deletes the field from the signed state. Accepting
+    // a present empty map would silently change the root on the next write.
+    if pending.is_empty() {
+        return Err(invalid("PENDING_SELF_CONTINUATIONS_EMPTY"));
+    }
+    Ok(pending)
+}
+
 fn command_nonces(
     value: Option<&Value>,
 ) -> Result<Option<EntityCommandNonceState>, EntitySnapshotRestoreError> {
@@ -470,6 +504,9 @@ pub fn entity_snapshot_from_graph(
         height: unsigned(required(core, "height", "core")?, "core.height")?,
         timestamp: unsigned(required(core, "timestamp", "core")?, "core.timestamp")?,
         entity_command_nonces: command_nonces(core.get("entityCommandNonces"))?,
+        pending_self_continuations: pending_self_continuations(
+            core.get("pendingSelfContinuations"),
+        )?,
         proposals: xln_rscore_entity_kernel::decode_canonical_entity_proposals(
             &canonical_value_from_tagged_json(required(core, "proposals", "core")?)
                 .map_err(|error| invalid(format!("PROPOSALS:{error}")))?,
@@ -602,6 +639,7 @@ pub fn entity_snapshot_from_graph(
         height: state.height,
         timestamp: state.timestamp,
         entity_command_nonces: state.entity_command_nonces,
+        pending_self_continuations: state.pending_self_continuations,
         proposals: state.proposals,
         last_finalized_j_height: state.last_finalized_j_height,
         reserves: state.reserves,
@@ -629,4 +667,29 @@ pub fn entity_snapshot_from_graph(
         j_history_finality: state.j_history_finality,
         expected_owned_sections,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pending_self_continuations;
+    use serde_json::json;
+
+    #[test]
+    fn pending_self_continuations_reject_ambiguous_or_noncanonical_counts() {
+        assert!(pending_self_continuations(None).expect("absent").is_empty());
+        let hash = format!("0x{}", "5f".repeat(32));
+        for rows in [
+            json!([]),
+            json!([[hash, 1], [hash, 2]]),
+            json!([[hash, 0]]),
+            json!([[hash, -1]]),
+            json!([[hash, 9_007_199_254_740_992_u64]]),
+            json!([[hash, "1"]]),
+            json!([[hash.to_uppercase(), 1]]),
+            json!([[hash, 1, 2]]),
+        ] {
+            let map = json!({"__xlnType":"Map", "value":rows});
+            assert!(pending_self_continuations(Some(&map)).is_err(), "{rows}");
+        }
+    }
 }

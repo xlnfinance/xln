@@ -65,6 +65,7 @@ pub const ENTITY_OWNED_CONSENSUS_FIELDS: &[&str] = &[
     "hubRebalanceConfig",
     "deferredAccountProposals",
     "settlementContinuations",
+    "pendingSelfContinuations",
     "crossJurisdictionSwaps",
     "crossJurisdictionAuthorizations",
     "crossJurisdictionBookAdmissions",

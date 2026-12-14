@@ -18,8 +18,11 @@ test('production TS lending edges reproduce the Rust differential oracle', async
 });
 
 test('production TS bank commands, lifecycle and snapshots reproduce the Rust oracle', async () => {
-  expect(oracleDigest(await executeLendingBookVectors())).toBe(
-    '8be74ded2d8f5f6ee9a4a6ab7a9cdbdaa174ffd4adfefe481ef88fb6d6162575',
+  // ABI 41 appends pendingSelfContinuations. All seven lending snapshots have none.
+  const vectors = await executeLendingBookVectors();
+  expect(vectors.snapshots).toHaveLength(7);
+  expect(oracleDigest(vectors)).toBe(
+    '9446bc238c542b23cc24dab7bd62e64d03ac41d784eff1004c34e8f3eb5405e4',
   );
 });
 

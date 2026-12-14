@@ -11,6 +11,15 @@ test('runtime and J routing EntityTx kinds match the shared TypeScript semantic 
     'utf8',
   ));
   expect(actual).toEqual(expected);
+  const { initialSection, steps } = actual.selfContinuation;
+  expect(steps.map(step => step.remaining)).toEqual([2, 1, 1, 0, 0]);
+  expect(steps.map(step => step.rejection?.split(':').at(-1) ?? null))
+    .toEqual(['0<1', null, '1<2', null, '0<1']);
+  expect(steps[0]?.section).toBe(initialSection);
+  expect(steps[1]?.section).not.toBe(initialSection);
+  expect(steps[2]?.section).toBe(steps[1]?.section);
+  expect(steps[3]?.section).toBeNull();
+  expect(steps[4]?.section).toBeNull();
   expect(actual.cases.map(row => row.txType)).toEqual([
     'e2r',
     'r2e',

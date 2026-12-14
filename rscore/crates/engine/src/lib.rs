@@ -70,8 +70,8 @@ pub use input::mempool::ACCOUNT_MEMPOOL_SIZE;
 pub use j_claims::{
     AccountSettledEvent, BoardActivatedEvent, CounterDisputeRegisteredEvent, DebtCreatedEvent,
     DebtEnforcedEvent, DebtForgivenEvent, DisputeFinalizationEvidence, DisputeFinalizedEvent,
-    DisputeStartedEvent, EMPTY_J_CLAIM_ROOT, EntityRegistryActionCancelledEvent,
-    EntityRegistryActionExecutedEvent, EntityRegisteredEvent, ExternalAllowance,
+    DisputeStartedEvent, EMPTY_J_CLAIM_ROOT, EntityRegisteredEvent,
+    EntityRegistryActionCancelledEvent, EntityRegistryActionExecutedEvent, ExternalAllowance,
     ExternalTokenBalance, ExternalWalletDeltaEvent, ExternalWalletSnapshotEvent,
     FoundationBootstrappedEvent, HankoBatchProcessedEvent, HashLadderRevealRegisteredEvent,
     JClaimMutation, JClaimNode, JClaimNodeChanges, JClaimProof, JClaimRecord, JClaimSide,
@@ -122,8 +122,7 @@ pub fn decode_hash_ladder_ratio(binary: &str) -> Result<u64, String> {
 pub use tx::handlers::rebalance::{BilateralRebalanceFeePolicy, RebalanceFeePolicySnapshot};
 pub use tx::handlers::settlement::{
     PreparedDebtForgiveness, PreparedSettlementDiff, PreparedSettlementExecution,
-    SettlementHankoDraft,
-    attach_settlement_hanko_witnesses, build_settlement_hanko_draft,
+    SettlementHankoDraft, attach_settlement_hanko_witnesses, build_settlement_hanko_draft,
     can_auto_approve_settlement_ops, prepare_settlement_execution, settlement_workspace_body_hash,
     validate_settlement_ops,
 };

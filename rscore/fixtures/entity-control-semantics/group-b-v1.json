@@ -3,14 +3,14 @@
   "cases": [
     {
       "after": {
-        "root": "0x05ec38f27642eebc19081b42d816d42cc82c876309fe8d8051263f85b968b9e4",
+        "root": "0x51447a7c9b6832a6f4fe3373223d2cbee7bd5081f2b0f96ae2b5a948372b13a2",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x355f56f1c364b06c09ddae8eb19fdfab3e35a7f5c8596d99626ac56b027e714e",
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
             "field": "config"
           },
           {
@@ -64,14 +64,14 @@
         ]
       },
       "before": {
-        "root": "0x05ec38f27642eebc19081b42d816d42cc82c876309fe8d8051263f85b968b9e4",
+        "root": "0x51447a7c9b6832a6f4fe3373223d2cbee7bd5081f2b0f96ae2b5a948372b13a2",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x355f56f1c364b06c09ddae8eb19fdfab3e35a7f5c8596d99626ac56b027e714e",
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
             "field": "config"
           },
           {
@@ -179,14 +179,14 @@
     },
     {
       "after": {
-        "root": "0x05ec38f27642eebc19081b42d816d42cc82c876309fe8d8051263f85b968b9e4",
+        "root": "0x51447a7c9b6832a6f4fe3373223d2cbee7bd5081f2b0f96ae2b5a948372b13a2",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x355f56f1c364b06c09ddae8eb19fdfab3e35a7f5c8596d99626ac56b027e714e",
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
             "field": "config"
           },
           {
@@ -240,14 +240,14 @@
         ]
       },
       "before": {
-        "root": "0x05ec38f27642eebc19081b42d816d42cc82c876309fe8d8051263f85b968b9e4",
+        "root": "0x51447a7c9b6832a6f4fe3373223d2cbee7bd5081f2b0f96ae2b5a948372b13a2",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x355f56f1c364b06c09ddae8eb19fdfab3e35a7f5c8596d99626ac56b027e714e",
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
             "field": "config"
           },
           {
@@ -354,14 +354,14 @@
     },
     {
       "after": {
-        "root": "0x74c03555c219f22f94e819a2424701694155483af9770ddafd79b626ddf1c8ed",
+        "root": "0xeeae7a94136b76585b5849d1c5f4d66231e2a99a25e557d3c8d742c96496dd42",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x355f56f1c364b06c09ddae8eb19fdfab3e35a7f5c8596d99626ac56b027e714e",
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
             "field": "config"
           },
           {
@@ -415,14 +415,14 @@
         ]
       },
       "before": {
-        "root": "0x05ec38f27642eebc19081b42d816d42cc82c876309fe8d8051263f85b968b9e4",
+        "root": "0x51447a7c9b6832a6f4fe3373223d2cbee7bd5081f2b0f96ae2b5a948372b13a2",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x355f56f1c364b06c09ddae8eb19fdfab3e35a7f5c8596d99626ac56b027e714e",
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
             "field": "config"
           },
           {
@@ -535,14 +535,14 @@
     },
     {
       "after": {
-        "root": "0x1dc6441e4f8c78d4caf634ef7c332844e444ed28e6485da15a24ef88b1d185c1",
+        "root": "0xbeebeba1b0e27933194faf2505b255b41b7a75ef0c3ab0ba4fd6e5176048e47c",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x355f56f1c364b06c09ddae8eb19fdfab3e35a7f5c8596d99626ac56b027e714e",
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
             "field": "config"
           },
           {
@@ -600,14 +600,14 @@
         ]
       },
       "before": {
-        "root": "0x05ec38f27642eebc19081b42d816d42cc82c876309fe8d8051263f85b968b9e4",
+        "root": "0x51447a7c9b6832a6f4fe3373223d2cbee7bd5081f2b0f96ae2b5a948372b13a2",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x355f56f1c364b06c09ddae8eb19fdfab3e35a7f5c8596d99626ac56b027e714e",
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
             "field": "config"
           },
           {
@@ -726,14 +726,14 @@
     },
     {
       "after": {
-        "root": "0x68a1443d2445c3d0f639b987d56b87931b94ae4682eedcee66e1ae2fa7528c4d",
+        "root": "0x44d8053f421fa27290d5966900c622123670fb52e9a4aca3607abe61711bc456",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x355f56f1c364b06c09ddae8eb19fdfab3e35a7f5c8596d99626ac56b027e714e",
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
             "field": "config"
           },
           {
@@ -787,14 +787,14 @@
         ]
       },
       "before": {
-        "root": "0x05ec38f27642eebc19081b42d816d42cc82c876309fe8d8051263f85b968b9e4",
+        "root": "0x51447a7c9b6832a6f4fe3373223d2cbee7bd5081f2b0f96ae2b5a948372b13a2",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x355f56f1c364b06c09ddae8eb19fdfab3e35a7f5c8596d99626ac56b027e714e",
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
             "field": "config"
           },
           {
@@ -920,14 +920,14 @@
     },
     {
       "after": {
-        "root": "0x05ec38f27642eebc19081b42d816d42cc82c876309fe8d8051263f85b968b9e4",
+        "root": "0x51447a7c9b6832a6f4fe3373223d2cbee7bd5081f2b0f96ae2b5a948372b13a2",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x355f56f1c364b06c09ddae8eb19fdfab3e35a7f5c8596d99626ac56b027e714e",
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
             "field": "config"
           },
           {
@@ -981,14 +981,14 @@
         ]
       },
       "before": {
-        "root": "0x05ec38f27642eebc19081b42d816d42cc82c876309fe8d8051263f85b968b9e4",
+        "root": "0x51447a7c9b6832a6f4fe3373223d2cbee7bd5081f2b0f96ae2b5a948372b13a2",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x355f56f1c364b06c09ddae8eb19fdfab3e35a7f5c8596d99626ac56b027e714e",
+            "digest": "0x6ad680b502ecbb4be4325a01be61f3759752aff8cdc52148892fd6e926793c88",
             "field": "config"
           },
           {
@@ -1657,18 +1657,18 @@
     },
     {
       "after": {
-        "root": "0xcc9b9152fa22a6a79e3e571df5867df8243105fc7eb84dfe4b1b7b90521ec4d9",
+        "root": "0x747f7982c9d2818666bb0e371fe441e1569ef22f8dce7caa17c3ccc228fdad5a",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x691ac0a1893ce998cdbb1093b3ebd2ae68c5fed787c35e6c12f6c785bc63f22e",
+            "digest": "0xe932aeaf716d693d8af6fb5fecc73f52d6fd7a69265754569c361bfb28a71f02",
             "field": "certifiedBoardState"
           },
           {
-            "digest": "0x7400b7b9fbca64a0c8314370d64365351ea7c35d4ca29e70e9af10920b81db10",
+            "digest": "0x99eb610ad72927e3af7c053f96e13f2fb804110a908be184a241e3968e44c93c",
             "field": "config"
           },
           {
@@ -1684,7 +1684,7 @@
             "field": "entityId"
           },
           {
-            "digest": "0x0baf3594526ad0ba2486eb4c6ea92f9e82b6e5cd41c01320bdea39d0688f966c",
+            "digest": "0x002161e6bbb256dfa1af0a97fe2b27b44224c0e1315d6ff03fbe494741215c1f",
             "field": "entityRegistryActionState"
           },
           {
@@ -1726,18 +1726,18 @@
         ]
       },
       "before": {
-        "root": "0x990ce29ec9dc9e97f13cb156e93ec5c1172b9ce9d0a16f83a6fa48a725827a37",
+        "root": "0x94613d8b59126c325a891206a6994f15ca02568c89deee7b5326e4882a096d3f",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x691ac0a1893ce998cdbb1093b3ebd2ae68c5fed787c35e6c12f6c785bc63f22e",
+            "digest": "0xe932aeaf716d693d8af6fb5fecc73f52d6fd7a69265754569c361bfb28a71f02",
             "field": "certifiedBoardState"
           },
           {
-            "digest": "0x7400b7b9fbca64a0c8314370d64365351ea7c35d4ca29e70e9af10920b81db10",
+            "digest": "0x99eb610ad72927e3af7c053f96e13f2fb804110a908be184a241e3968e44c93c",
             "field": "config"
           },
           {
@@ -1864,7 +1864,7 @@
         ],
         "outputs": []
       },
-      "evidenceDigest": "0x7b4fe49aab4fe1cb81f3e2180fac4f8f98ec39985672f832e2a284dfe1a63c7f",
+      "evidenceDigest": "0x250c465a0452d1ca960e591f3cbdda98835bd506af7f7c802cbd725bdf29491b",
       "name": "entityRegistryTransfer",
       "setup": {
         "config": {
@@ -1911,18 +1911,18 @@
     },
     {
       "after": {
-        "root": "0x50da90e45614c89d43442df9cdf9c69862765cc717a53291e63a9163d48bd8f7",
+        "root": "0x50d320148ce64636cdb86d0e0469d9e2b89ee94dd25c6fbe83363dfe9834d504",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x2165ac19f7da1175f3ac66fa99df4708dad0ec8554bb4fb057e216a2ffe19db9",
+            "digest": "0xd4a17e8b4923caf69ae12174753a9e15e6d6d8a202fcbed3026ed1600fe926d9",
             "field": "certifiedBoardState"
           },
           {
-            "digest": "0xd0f29c2fbdf8d18a56a6e6df89a5a60f16885f04ef392044d2f07d5ab2d85162",
+            "digest": "0x95ca3efcf82993dba1e2945af81bbaef7509cf09006476d345264b629b24c056",
             "field": "config"
           },
           {
@@ -1938,7 +1938,7 @@
             "field": "entityId"
           },
           {
-            "digest": "0x634e0693d9274eba3eab437bc5e742dfc4d04f1a67d89215ea30eb334c391615",
+            "digest": "0x614f3c031b0b7aeb23a873fd84b665e2bd3f70f9a856b637a4bd269ae04b4209",
             "field": "entityRegistryActionState"
           },
           {
@@ -1980,18 +1980,18 @@
         ]
       },
       "before": {
-        "root": "0xef88ef07013820a5b5b1cd85161fa01678b08f68c291d15a37864751a1155052",
+        "root": "0x856459e414c1b957bea19632332f99d133a738062f87cd0842ad9d4cd7a195c0",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x2165ac19f7da1175f3ac66fa99df4708dad0ec8554bb4fb057e216a2ffe19db9",
+            "digest": "0xd4a17e8b4923caf69ae12174753a9e15e6d6d8a202fcbed3026ed1600fe926d9",
             "field": "certifiedBoardState"
           },
           {
-            "digest": "0xd0f29c2fbdf8d18a56a6e6df89a5a60f16885f04ef392044d2f07d5ab2d85162",
+            "digest": "0x95ca3efcf82993dba1e2945af81bbaef7509cf09006476d345264b629b24c056",
             "field": "config"
           },
           {
@@ -2119,7 +2119,7 @@
         ],
         "outputs": []
       },
-      "evidenceDigest": "0x56bf8dc6bc1f913b840692cc1e888625caeffaecf4defa0ff7f77690b2db80dd",
+      "evidenceDigest": "0x76e849a294c2236d46bf93ac6cbfeb84bc7f128feecebd1684705f8d66e983f6",
       "name": "entityRegistryReleaseControlShares",
       "setup": {
         "config": {
@@ -2167,18 +2167,18 @@
     },
     {
       "after": {
-        "root": "0x9ec6a36a4880c11a861872ec1d456a8ebd71892b01f607acf4060e99db6e1018",
+        "root": "0xa23a15e4b882fbb1743074bb226d6ca7d7de514982dad046081d1f4483eb6b2b",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x0d2b21bc651d1e6b52d6afa8d61de7f693187bc16365d2471fae666bcf225f60",
+            "digest": "0x91803d92c0761800e09efb460783623145f2d9c4a683001fb4c9d9e80152f22f",
             "field": "certifiedBoardState"
           },
           {
-            "digest": "0x580f113ceddecea41eda0578df926fcebe9db0c5c49d4a1dddf25ced65182f72",
+            "digest": "0x392d8c81fd4d9044781b6cf6c16d049b023a933907e9340c1d0a8342b1db9744",
             "field": "config"
           },
           {
@@ -2194,7 +2194,7 @@
             "field": "entityId"
           },
           {
-            "digest": "0x94d48af75444364efde606072fbfd8aa016fa11c26dffe9abf298a6810717d32",
+            "digest": "0xcbdc058ce28d33c4d1b0a42bf77694ead16b51ce8233f50ac58363264236b1ce",
             "field": "entityRegistryActionState"
           },
           {
@@ -2236,18 +2236,18 @@
         ]
       },
       "before": {
-        "root": "0x2ef17721b436fa495ddfa772da6013fcc7f992291bddbe1d3ceae4669262142f",
+        "root": "0x44cf3293dc601b183846282a4faa32c3f3cb6e07171e617d243d38dd51368ac5",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x0d2b21bc651d1e6b52d6afa8d61de7f693187bc16365d2471fae666bcf225f60",
+            "digest": "0x91803d92c0761800e09efb460783623145f2d9c4a683001fb4c9d9e80152f22f",
             "field": "certifiedBoardState"
           },
           {
-            "digest": "0x580f113ceddecea41eda0578df926fcebe9db0c5c49d4a1dddf25ced65182f72",
+            "digest": "0x392d8c81fd4d9044781b6cf6c16d049b023a933907e9340c1d0a8342b1db9744",
             "field": "config"
           },
           {
@@ -2263,7 +2263,7 @@
             "field": "entityId"
           },
           {
-            "digest": "0x0baf3594526ad0ba2486eb4c6ea92f9e82b6e5cd41c01320bdea39d0688f966c",
+            "digest": "0x002161e6bbb256dfa1af0a97fe2b27b44224c0e1315d6ff03fbe494741215c1f",
             "field": "entityRegistryActionState"
           },
           {
@@ -2371,7 +2371,7 @@
         ],
         "outputs": []
       },
-      "evidenceDigest": "0x34d9bf610550e028ed7f27bdba9f473eeddb4b6bf50edbdf15be6628e30b9fa0",
+      "evidenceDigest": "0x9cbfbe95a8e87499757f0f762fee53d49cdc184ae5b19d9c32a132dbdf44550e",
       "name": "entityRegistryCancelAction",
       "setup": {
         "config": {
@@ -2410,18 +2410,18 @@
     },
     {
       "after": {
-        "root": "0x2333cfb42ca968f587df454fa69ff5632824e236db2f49fd30041499d1cb867e",
+        "root": "0x4cb13705d6f472b47cabc45b494b2db8543d663c7ccaf854c087e88a3e0fca17",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x99f5c73d55dac9b1835380ae6f666dc062770eb51539b0fdf14853b271e3b036",
+            "digest": "0xb075d88b041ff59a46f6e58b4e72b46968580e791886fe932a2aadb3301b1dc7",
             "field": "certifiedBoardState"
           },
           {
-            "digest": "0xe401265876826b53cc474ab7d351ccdba23c69535da297b5a588143679a48892",
+            "digest": "0x6ec591ff6b679f77834b4697d872c215f9fbfff72964976f5d9c3b690a3d6bbe",
             "field": "config"
           },
           {
@@ -2475,18 +2475,18 @@
         ]
       },
       "before": {
-        "root": "0x2333cfb42ca968f587df454fa69ff5632824e236db2f49fd30041499d1cb867e",
+        "root": "0x4cb13705d6f472b47cabc45b494b2db8543d663c7ccaf854c087e88a3e0fca17",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x99f5c73d55dac9b1835380ae6f666dc062770eb51539b0fdf14853b271e3b036",
+            "digest": "0xb075d88b041ff59a46f6e58b4e72b46968580e791886fe932a2aadb3301b1dc7",
             "field": "certifiedBoardState"
           },
           {
-            "digest": "0xe401265876826b53cc474ab7d351ccdba23c69535da297b5a588143679a48892",
+            "digest": "0x6ec591ff6b679f77834b4697d872c215f9fbfff72964976f5d9c3b690a3d6bbe",
             "field": "config"
           },
           {
@@ -2589,7 +2589,7 @@
         ],
         "outputs": []
       },
-      "evidenceDigest": "0x63728aea1150134d0908287e9a8aac8879f6c5a539bbbb61aa24ab113bb92cfa",
+      "evidenceDigest": "0x17734980a2604226af72ef7dc5cded2ac1590d37cfd0c9331f7ff222919e3644",
       "name": "entityRegistryProposeControlBoard",
       "setup": {
         "config": {
@@ -2633,18 +2633,18 @@
     },
     {
       "after": {
-        "root": "0x02b72934ff7ec99f61ac8e679e2145955b97f2ccf4861c9d65ad7e603ec7e845",
+        "root": "0x48ba9da0e7c61287549f6c9ed47c97ac88b896f79b8df0db797fe1dfced72def",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x746bef065c848782f0364e207ef44233018c60534a3af4c5eb6ef520a5f33a99",
+            "digest": "0x3f3b409ce02317766872da93a8b8542afe8d0a42892a8a809580849a3bc10bc5",
             "field": "certifiedBoardState"
           },
           {
-            "digest": "0x556d4f7e87f551990874f0bde60cd3cdb70ca49df8018513d1db52e21f6e677f",
+            "digest": "0x531a07b10e4accc539c279910e7a53e630c1a0f86e5674705a167c798733eefe",
             "field": "config"
           },
           {
@@ -2698,18 +2698,18 @@
         ]
       },
       "before": {
-        "root": "0x02b72934ff7ec99f61ac8e679e2145955b97f2ccf4861c9d65ad7e603ec7e845",
+        "root": "0x48ba9da0e7c61287549f6c9ed47c97ac88b896f79b8df0db797fe1dfced72def",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x746bef065c848782f0364e207ef44233018c60534a3af4c5eb6ef520a5f33a99",
+            "digest": "0x3f3b409ce02317766872da93a8b8542afe8d0a42892a8a809580849a3bc10bc5",
             "field": "certifiedBoardState"
           },
           {
-            "digest": "0x556d4f7e87f551990874f0bde60cd3cdb70ca49df8018513d1db52e21f6e677f",
+            "digest": "0x531a07b10e4accc539c279910e7a53e630c1a0f86e5674705a167c798733eefe",
             "field": "config"
           },
           {
@@ -2791,7 +2791,7 @@
         ],
         "outputs": []
       },
-      "evidenceDigest": "0xd1ad88a99ce6863431ae271f858256ff9a7d6ac83120290be38ddddae8d79424",
+      "evidenceDigest": "0x55a038e2af7127d03e2f4bcc8bcc83afde7316d2fd246a6b7c359f52399d16e6",
       "name": "entityRegistryActivateBoard",
       "setup": {
         "config": {
@@ -2830,18 +2830,18 @@
     },
     {
       "after": {
-        "root": "0xb90f0d650d586cd1488e40fb5c5151c0bd9f8a41f757df83227552c2b48748c5",
+        "root": "0x421cae62bb8e5489c5e47b8288ede23a26d2bd45617f7b2c39f4270539da0515",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x25a1239b663e3a33ff090817e62828110194e70c0be66aee71f9f2bb86afe609",
+            "digest": "0xf362fb3004ed83539c61cbdb311f5629a923198ebcc9e00330fc7d3a1a543c77",
             "field": "certifiedBoardState"
           },
           {
-            "digest": "0x38808582be6433631cf666f84f41a3815e93ae429d4d3ce6206f98cb2c16e6e1",
+            "digest": "0x9e2fe3e24a2715acb5093ca9bfc55d618e6bcb61ef268c6ac570d5bb891d34dd",
             "field": "config"
           },
           {
@@ -2899,18 +2899,18 @@
         ]
       },
       "before": {
-        "root": "0xac0eb1b67a220edbbe7e2a8cf72096670a3cc677a41b47c9833482122f78b0fb",
+        "root": "0xf20024f0bc3ac50c11d014c0dcb69c3a3e7dd7e70b49f6f1759129f68160ef8f",
         "sections": [
           {
             "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
             "field": "accounts"
           },
           {
-            "digest": "0x25a1239b663e3a33ff090817e62828110194e70c0be66aee71f9f2bb86afe609",
+            "digest": "0xf362fb3004ed83539c61cbdb311f5629a923198ebcc9e00330fc7d3a1a543c77",
             "field": "certifiedBoardState"
           },
           {
-            "digest": "0x149fea280471bb234eb838745ded320476d7133973cbcd4537bb002fbe927842",
+            "digest": "0xb85cb786a382f46e24940c767786aa36c4a76a035033a6765c2c6546c08f8e76",
             "field": "config"
           },
           {

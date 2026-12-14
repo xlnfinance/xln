@@ -107,16 +107,37 @@ const RSCORE_ABI_VERSION = 1;
 // loaded root, so an idle Runtime persists one canonical restore base.
 // 39: one explicit checkpoint barrier exports the accepted Account forest
 // without manufacturing an Entity round.
-export const RSCORE_PROCESS_ABI_VERSION = 40;
+// 41: both certified authorities carry the second retired board and its own expiry.
+// Entity snapshots include outstanding self-continuation counts.
+export const RSCORE_PROCESS_ABI_VERSION = 41;
 export const RSCORE_PROCESS_PROFILE = 'payment-v1';
 const RSCORE_PROTOCOL_VERSION = 2;
 const RSCORE_STORAGE_SCHEMA_VERSION = 1;
 // Reject both pre-integration tag-7 interpretations before decoding checkpoint rows.
-// sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=40:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
+// sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=41:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
 export const RSCORE_PROTOCOL_FINGERPRINT = Buffer.from(
-  '4def305bfbff4575150ea9c6e50c90c0014bc96efa54aa939ac9694ab9bd6937',
+  '0e03831cfa8f87456fa67d319508908752181556f18fe04aefdc2ac4032f381f',
   'hex',
 );
+
+// The account envelope binds each authority to its peer or local Entity ID.
+// Null denotes authenticated absence. The two historical slots never collapse.
+type BoardAuthorityWire = [
+  boardHash: Uint8Array,
+  previousBoardHash: Uint8Array,
+  previousBoardValidUntil: number,
+  previousBoardHash2: Uint8Array,
+  previousBoardValidUntil2: number,
+  boardEpoch: number,
+] | null;
+
+type AccountInputRowWire = [
+  operationIndex: number,
+  accountId: Uint8Array,
+  input: RscoreWireValue[],
+  genesisPolicy: RscoreWireValue[] | null,
+  authorities: [peer: BoardAuthorityWire, local: BoardAuthorityWire],
+];
 
 export const RSCORE_OP = {
   hello: 0,
@@ -629,7 +650,7 @@ export class RscoreProcessClient {
     expectedAccountsRoot: Uint8Array;
     inboundTimestamp: number;
     inboundJHeight: number;
-    inboundRows: readonly RscoreWireValue[];
+    inboundRows: readonly AccountInputRowWire[];
     owningEntityIsHub: boolean;
     inboundPostAccounts?: boolean;
     entityHeight: number;

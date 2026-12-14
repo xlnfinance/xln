@@ -591,7 +591,7 @@ mod tests {
         }]]);
         let error =
             derive_policy(&jurisdiction, &j_replicas, false).expect_err("missing full stack");
-        assert!(format!("{error:?}").contains("J_STACK_ENTITYPROVIDER_REQUIRED"));
+        assert!(format!("{error:?}").contains("J_STACK_ENTITYREGISTRY_REQUIRED"));
     }
 
     fn floor(text: &str) -> Result<BigInt, super::RuntimeMachineError> {

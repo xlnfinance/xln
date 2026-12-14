@@ -36,7 +36,7 @@ struct ValidatedBatch {
 
 const NATIVE_EXTERNAL_TOKEN_ADDRESS: [u8; 20] = [0; 20];
 
-fn invalid(detail: impl Into<String>) -> EntityKernelError {
+pub(super) fn invalid(detail: impl Into<String>) -> EntityKernelError {
     EntityKernelError::JEventInvalid {
         detail: detail.into(),
     }
@@ -60,7 +60,7 @@ fn push_status(events: &mut Vec<EntityFrameEvent>, message: impl Into<String>) {
     });
 }
 
-fn number(value: u64, field: &'static str) -> Result<CanonicalValue, EntityKernelError> {
+pub(super) fn number(value: u64, field: &'static str) -> Result<CanonicalValue, EntityKernelError> {
     CanonicalNumber::try_from_u64(value)
         .map(CanonicalValue::Number)
         .map_err(|_| invalid(format!("{field}:SAFE_INTEGER")))
@@ -99,7 +99,10 @@ fn hex_word(value: &str, field: &'static str) -> Result<[u8; 32], EntityKernelEr
     Ok(output)
 }
 
-fn object_field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a CanonicalValue> {
+pub(super) fn object_field<'a>(
+    value: &'a CanonicalValue,
+    name: &str,
+) -> Option<&'a CanonicalValue> {
     let CanonicalValue::Object(fields) = value else {
         return None;
     };
@@ -108,7 +111,7 @@ fn object_field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a Canonic
         .find_map(|(field, value)| (field == name).then_some(value))
 }
 
-fn object_u64(value: &CanonicalValue, name: &str) -> Option<u64> {
+pub(super) fn object_u64(value: &CanonicalValue, name: &str) -> Option<u64> {
     match object_field(value, name) {
         Some(CanonicalValue::Number(value)) => value.as_str().parse().ok(),
         _ => None,
@@ -122,7 +125,7 @@ fn object_bool(value: &CanonicalValue, name: &str) -> Option<bool> {
     }
 }
 
-fn object_text<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a str> {
+pub(super) fn object_text<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a str> {
     match object_field(value, name) {
         Some(CanonicalValue::String(value)) => Some(value),
         _ => None,

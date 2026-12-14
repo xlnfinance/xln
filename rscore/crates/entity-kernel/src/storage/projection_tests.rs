@@ -95,6 +95,9 @@ fn state() -> EntityStateSlice {
     let mut state = EntityStateSlice::empty(ENTITY, 101);
     state.height = 9;
     state.last_finalized_j_height = 8;
+    state
+        .pending_self_continuations
+        .insert(format!("0x{}", "5f".repeat(32)), 2);
     state.j_history_finality = Some(CanonicalValue::String("finality".into()));
     state.certified_board_state = Some(crate::CertifiedBoardState::empty([0x45; 32]));
     state.j_batch_state = Some(crate::JBatchState::default());
@@ -219,6 +222,13 @@ fn storage_projection_values_reproduce_owned_consensus_digests() {
         ("height", &projection.height),
         ("timestamp", &projection.timestamp),
         ("reserves", &projection.reserves),
+        (
+            "pendingSelfContinuations",
+            projection
+                .pending_self_continuations
+                .as_ref()
+                .expect("pending continuations"),
+        ),
         ("lastFinalizedJHeight", &projection.last_finalized_j_height),
         (
             "jHistoryFinality",
@@ -340,7 +350,7 @@ fn storage_projection_values_reproduce_owned_consensus_digests() {
             .map(|(tag, _)| tag)
             .collect::<Vec<_>>(),
         vec![
-            1, 2, 3, 6, 7, 9, 10, 14, 15, 16, 17, 18, 20, 21, 22, 34, 35, 36, 37,
+            1, 2, 3, 6, 7, 9, 10, 14, 15, 16, 17, 18, 20, 21, 22, 34, 35, 36, 37, 39,
         ],
     );
 }

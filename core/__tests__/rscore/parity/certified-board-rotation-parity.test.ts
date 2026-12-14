@@ -12,11 +12,28 @@ import {
   withoutCounterpartyBoardActivationConflicts,
 } from '../../../entity/consensus/proposal/policy';
 import { safeStringify } from '../../../protocol/serialization';
+import {
+  packWireValue,
+  RSCORE_PROCESS_ABI_VERSION,
+  RSCORE_PROTOCOL_FINGERPRINT,
+  type RscoreProcessClient,
+} from '../../../rscore/client';
 
 const fixturePath = join(
   import.meta.dir,
   '../../../../rscore/fixtures/certified-board-rotation/rotation-v1.json',
 );
+
+test('the process ABI binds both retired boards for the peer and the local signer', () => {
+  type InputRow = Parameters<RscoreProcessClient['entityRound']>[0]['inboundRows'][number];
+  const authorities: InputRow[4] = [
+    [Buffer.alloc(32, 0xa3), Buffer.alloc(32, 0xa2), 1_700_604_800, Buffer.alloc(32, 0xa1), 1_700_604_700, 2],
+    [Buffer.alloc(32, 0xb3), Buffer.alloc(32, 0xb2), 1_700_604_800, Buffer.alloc(32, 0xb1), 1_700_604_700, 2],
+  ];
+  const wire = packWireValue([RSCORE_PROCESS_ABI_VERSION, RSCORE_PROTOCOL_FINGERPRINT, authorities]);
+  const fixture = join(import.meta.dir, '../../../../rscore/fixtures/certified-board-rotation/authorities-v41.hex');
+  expect(wire.toString('hex')).toBe(readFileSync(fixture, 'utf8').trim());
+});
 
 test('certified board rotation vector matches the committed Rust/TypeScript fixture', () => {
   const actual = JSON.parse(safeStringify(executeCertifiedBoardRotationVector()));

@@ -139,13 +139,15 @@ pub fn encode_resident_entity_round(
 // loaded root, so an idle Runtime persists one canonical restore base.
 // 39: one explicit checkpoint barrier exports the accepted Account forest
 // without manufacturing an Entity round.
-pub const PROCESS_ABI_VERSION: u64 = 40;
+// 41: both certified authorities carry the second retired board and its own expiry.
+// Entity snapshots include outstanding self-continuation counts.
+pub const PROCESS_ABI_VERSION: u64 = 41;
 pub const PROCESS_PROFILE: &str = "payment-v1";
 pub const PAYMENT_PROFILE_BINDING: xln_rscore_abi::ProtocolBinding =
     xln_rscore_abi::ProtocolBinding {
         protocol_version: 2,
         storage_schema_version: 1,
-        // sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=40:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
+        // sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=41:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
         // wire=36: Entity snapshots carry the exact bounded command nonce
         // fence, so process restart preserves retry/equivocation semantics.
         // wire=35: Account input rows carry full peer/local board authority;
@@ -217,11 +219,10 @@ pub const PAYMENT_PROFILE_BINDING: xln_rscore_abi::ProtocolBinding =
         // prepared reply reports the engine's own execution microseconds. The fingerprint exists to
         // reject a binary built for the older shapes at Hello, so it moves
         // with every request/reply shape change.
-        // sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=40:disburse=7:credit-request=8")
         protocol_fingerprint: [
-            0x4d, 0xef, 0x30, 0x5b, 0xfb, 0xff, 0x45, 0x75, 0x15, 0x0e, 0xa9, 0xc6, 0xe5, 0x0c,
-            0x90, 0xc0, 0x01, 0x4b, 0xc9, 0x6e, 0xfa, 0x54, 0xaa, 0x93, 0x9a, 0xc9, 0x69, 0x4a,
-            0xb9, 0xbd, 0x69, 0x37,
+            0x0e, 0x03, 0x83, 0x1c, 0xfa, 0x8f, 0x87, 0x45, 0x6f, 0xa6, 0x7d, 0x31, 0x95, 0x08,
+            0x90, 0x87, 0x52, 0x18, 0x15, 0x56, 0xf1, 0x8f, 0xe0, 0x4a, 0xef, 0xdc, 0x2a, 0xc4,
+            0x03, 0x2f, 0x38, 0x1f,
         ],
     };
 

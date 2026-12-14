@@ -33,6 +33,8 @@ fn certified_authority(record: &CertifiedBoardRecord) -> CertifiedBoardAuthority
         registered_board_hash: record.board_hash,
         previous_board_hash: record.previous_board_hash,
         previous_board_valid_until: record.previous_board_valid_until,
+        previous_board_hash_2: record.previous_board_hash_2,
+        previous_board_valid_until_2: record.previous_board_valid_until_2,
         board_epoch: record.board_epoch,
     }
 }

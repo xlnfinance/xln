@@ -1371,6 +1371,8 @@ mod authority_tests {
             registered_board_hash: board_hash(registered_entity, &current_key),
             previous_board_hash: board_hash(registered_entity, &previous_key),
             previous_board_valid_until: valid_until,
+            previous_board_hash_2: [0; 32],
+            previous_board_valid_until_2: 0,
             board_epoch: 2,
         };
         let clock = |entity_timestamp| ReceiverClock {
@@ -1439,6 +1441,8 @@ mod authority_tests {
                 registered_board_hash,
                 previous_board_hash: [0_u8; 32],
                 previous_board_valid_until: 0,
+                previous_board_hash_2: [0; 32],
+                previous_board_valid_until_2: 0,
                 board_epoch: 1,
             }),
         )
@@ -1453,6 +1457,8 @@ mod authority_tests {
                     registered_board_hash: [0x55_u8; 32],
                     previous_board_hash: [0_u8; 32],
                     previous_board_valid_until: 0,
+                    previous_board_hash_2: [0; 32],
+                    previous_board_valid_until_2: 0,
                     board_epoch: 1,
                 }),
             ),
@@ -1463,6 +1469,8 @@ mod authority_tests {
             registered_board_hash,
             previous_board_hash: [0_u8; 32],
             previous_board_valid_until: 0,
+            previous_board_hash_2: [0; 32],
+            previous_board_valid_until_2: 0,
             board_epoch: 1,
         };
         assert!(matches!(
@@ -1498,74 +1506,81 @@ mod authority_tests {
             registered_board_hash: board_hash(registered_entity, &current_key),
             previous_board_hash: board_hash(registered_entity, &previous_key),
             previous_board_valid_until: valid_until,
+            previous_board_hash_2: [0; 32],
+            previous_board_valid_until_2: 0,
             board_epoch: 4,
         };
 
-        assert!(matches!(
-            verify_frame_hanko_with_authority(
-                &previous_hanko,
-                &digest,
-                &registered_entity,
-                Some(&authority),
-            ),
-            Err(StateError::BoardAuthorityUnavailable),
-        ));
-        verify_ack_hanko_with_authority(
-            &previous_hanko,
-            &digest,
-            &registered_entity,
-            Some(&authority),
-            valid_until * 1_000 - 1,
-        )
-        .expect("historical ACK inside grace");
+        let retired_twice = CertifiedBoardAuthority {
+            previous_board_hash_2: authority.previous_board_hash,
+            previous_board_valid_until_2: valid_until,
+            previous_board_hash: [0x77; 32],
+            previous_board_valid_until: valid_until + 100,
+            ..authority
+        };
+        let boundary_ms = valid_until * 1_000;
+        for authority in [authority, retired_twice] {
+            let ack = |ms| {
+                verify_ack_hanko_with_authority(
+                    &previous_hanko,
+                    &digest,
+                    &registered_entity,
+                    Some(&authority),
+                    ms,
+                )
+            };
+            let dispute = |ms, allow_previous| {
+                verify_dispute_hanko_with_authority(
+                    &previous_hanko,
+                    &digest,
+                    &registered_entity,
+                    Some(&authority),
+                    ms,
+                    allow_previous,
+                )
+            };
+            assert!(matches!(
+                verify_frame_hanko_with_authority(
+                    &previous_hanko,
+                    &digest,
+                    &registered_entity,
+                    Some(&authority),
+                ),
+                Err(StateError::BoardAuthorityUnavailable),
+            ));
+            ack(boundary_ms - 1).expect("historical ACK inside grace");
+            dispute(boundary_ms - 1, true).expect("historical proof inside grace");
+            assert!(matches!(
+                dispute(boundary_ms - 1, false),
+                Err(StateError::BoardAuthorityUnavailable),
+            ));
+            // A later expiry on the other slot cannot extend this board's window.
+            for ms in [boundary_ms, boundary_ms + 1_000] {
+                assert!(matches!(
+                    ack(ms),
+                    Err(StateError::BoardAuthorityUnavailable),
+                ));
+                assert!(matches!(
+                    dispute(ms, true),
+                    Err(StateError::BoardAuthorityUnavailable),
+                ));
+            }
+        }
+        // A third rotation evicts this key even before its old expiry.
+        let evicted = CertifiedBoardAuthority {
+            previous_board_hash: [0x88; 32],
+            previous_board_valid_until: valid_until + 200,
+            previous_board_hash_2: retired_twice.previous_board_hash,
+            previous_board_valid_until_2: retired_twice.previous_board_valid_until,
+            ..authority
+        };
         assert!(matches!(
             verify_ack_hanko_with_authority(
                 &previous_hanko,
                 &digest,
                 &registered_entity,
-                Some(&authority),
-                valid_until * 1_000,
-            ),
-            Err(StateError::BoardAuthorityUnavailable),
-        ));
-        assert!(matches!(
-            verify_ack_hanko_with_authority(
-                &previous_hanko,
-                &digest,
-                &registered_entity,
-                Some(&authority),
-                (valid_until + 1) * 1_000,
-            ),
-            Err(StateError::BoardAuthorityUnavailable),
-        ));
-        verify_dispute_hanko_with_authority(
-            &previous_hanko,
-            &digest,
-            &registered_entity,
-            Some(&authority),
-            valid_until * 1_000 - 1,
-            true,
-        )
-        .expect("historical proof inside grace");
-        assert!(matches!(
-            verify_dispute_hanko_with_authority(
-                &previous_hanko,
-                &digest,
-                &registered_entity,
-                Some(&authority),
-                valid_until * 1_000,
-                true,
-            ),
-            Err(StateError::BoardAuthorityUnavailable),
-        ));
-        assert!(matches!(
-            verify_dispute_hanko_with_authority(
-                &previous_hanko,
-                &digest,
-                &registered_entity,
-                Some(&authority),
-                valid_until * 1_000 - 1,
-                false,
+                Some(&evicted),
+                boundary_ms - 1,
             ),
             Err(StateError::BoardAuthorityUnavailable),
         ));

@@ -212,7 +212,9 @@ pub(crate) fn batch_token(batch: &JBatch) -> Result<Token, JSubmitError> {
                                 .iter()
                                 .map(|f| -> Result<Token, JSubmitError> {
                                     if f.created_seq.bits() > 192 {
-                                        return Err(JSubmitError::Batch("forgive-created-seq-width"));
+                                        return Err(JSubmitError::Batch(
+                                            "forgive-created-seq-width",
+                                        ));
                                     }
                                     Ok(tuple([
                                         Token::Bool(f.left_is_debtor),

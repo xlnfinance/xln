@@ -24,6 +24,7 @@ pub struct EntityStorageProjection {
     pub height: CanonicalValue,
     pub timestamp: CanonicalValue,
     pub entity_command_nonces: Option<CanonicalValue>,
+    pub pending_self_continuations: Option<CanonicalValue>,
     pub proposals: CanonicalValue,
     pub entity_registry_action_state: Option<CanonicalValue>,
     pub entity_encryption_public_key: CanonicalValue,
@@ -96,6 +97,9 @@ impl EntityStorageProjection {
                 .as_ref()
                 .map(|value| (37, value)),
             self.lending.as_ref().map(|value| (38, value)),
+            self.pending_self_continuations
+                .as_ref()
+                .map(|value| (39, value)),
         ]
         .into_iter()
         .flatten()
@@ -198,6 +202,9 @@ pub fn project_entity_storage(
             .map_err(|error| EntityKernelError::CommitmentEncoding {
                 detail: error.to_string(),
             })?,
+        pending_self_continuations: (!state.pending_self_continuations.is_empty())
+            .then(|| crate::canonical_pending_self_continuations(&state.pending_self_continuations))
+            .transpose()?,
         proposals: crate::canonical_entity_proposals(&state.proposals)?,
         entity_registry_action_state: state
             .entity_registry_action_state

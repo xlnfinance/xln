@@ -678,8 +678,7 @@ fn add_settlement_to_batch(
     }
 
     let zero = num_bigint::BigInt::from(0);
-    let pure_c2r = if candidate.diffs.len() == 1 && candidate.forgive_debts.is_empty()
-    {
+    let pure_c2r = if candidate.diffs.len() == 1 && candidate.forgive_debts.is_empty() {
         let diff = &candidate.diffs[0];
         if diff.collateral_diff < zero {
             let amount = -&diff.collateral_diff;

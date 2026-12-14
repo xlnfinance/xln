@@ -242,15 +242,11 @@ fn all_eighteen_events_round_trip_and_match_typescript_hash() {
             *event
         );
     }
-    // Re-derived from the TypeScript oracle (`normalizeJurisdictionEvent` +
-    // `canonicalJurisdictionEventsHash`) over this exact catalog. The previous
-    // constant predated the Int512 ProofBody offsets: `validateProofBody`
-    // rejects a flat offdelta outright, so no TypeScript event ever hashed the
-    // shape the old value pinned. Re-derived again when BoardActivated gained
-    // boardEpoch and DebtCreated gained debtSeq.
+    // TypeScript normalizes all 18 payloads before canonicalJurisdictionEventsHash.
+    // Action names (EntityRegistryActionExecuted/Cancelled) are part of the key.
     assert_eq!(
         hex_bytes(&canonical_events_hash(&events).expect("events hash")),
-        "0xbe88a33acbe8ad98df1ec1e26cf407c65d3aaee0f53913cad0d15dadcec745ff",
+        "0xed56a055a7ce15c0b6fda58a59bc54f13041abd15be9b81d3ddfbaadb25edd1d",
     );
 }
 

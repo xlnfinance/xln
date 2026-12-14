@@ -775,7 +775,7 @@ mod tests {
         assert_eq!(encode_import_request(&request)["ticker"], "LOC");
         assert_eq!(
             hex32(&request_hash(&request).expect("hash")),
-            "0x9fe2f50ff1c0877f6ff21fd868fea6d56977721571a8887873d4844c37f5b436"
+            "0xe70be0109130ddaa3e2ed810c632bd8d98a01c031e47f9cf7fc6d080a4b75131"
         );
     }
 }

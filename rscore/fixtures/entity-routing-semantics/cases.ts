@@ -4,7 +4,8 @@ import { createEmptyAccountJClaimAccumulator } from '../../../core/account/j-cla
 import { encodeAccountStateValue } from '../../../core/account/commitment/state-root';
 import { createDefaultDelta } from '../../../core/account/state/delta';
 import { PersistentAccountStateMap } from '../../../core/account/state/persistent-state-map';
-import { computeCanonicalEntityConsensusStateHashCold, computeEntityAccountValueHash } from '../../../core/entity/consensus/state-root';
+import { hashSelfContinuationTx } from '../../../core/entity/auth/authorization';
+import { computeCanonicalEntityConsensusStateHashCold, computeEntityAccountValueHash, computeEntityConsensusSectionDigestsCold } from '../../../core/entity/consensus/state-root';
 import { readEntityFrameEvents } from '../../../core/entity/frame-events';
 import type { EntityRuntimeContext } from '../../../core/entity/runtime-context';
 import { PersistentEntityAccountMap } from '../../../core/entity/state/persistent-account-map';
@@ -63,6 +64,68 @@ const env: EntityRuntimeContext = {
   info: () => undefined,
 };
 
+const abort = (reason: string): EntityTx => ({
+  type: 'j_abort_sent_batch',
+  data: { reason, requeueToCurrent: true },
+});
+const runtimeOutput = (...reasons: string[]): Extract<EntityTx, { type: 'runtimeOutput' }> => ({
+  type: 'runtimeOutput',
+  data: {
+    protocol: 'cross-j',
+    sourceEntityId: HUB,
+    sourceSignerId: HUB,
+    targetEntityId: HUB,
+    entityTxs: reasons.map(abort),
+  },
+});
+
+const applyRuntimeOutput = (initial: EntityState, tx: Extract<EntityTx, { type: 'runtimeOutput' }>) =>
+  applyEntityFrame(env, initial, {
+    version: 1,
+    proposerReplicaId: `${HUB}:${HUB}`,
+    entityId: HUB,
+    proposerSignerId: HUB,
+    parentFrameHash: 'genesis',
+    height: initial.height + 1,
+    gossipProfiles: [],
+    peerAssertions: [],
+    htlc: { version: 1, entries: [], originated: [] },
+  }, [tx], 2_000, true);
+
+const committedHash = hashSelfContinuationTx(abort('runtime-output'));
+const continuationSection = (current: EntityState) =>
+  computeEntityConsensusSectionDigestsCold(current).find(({ field }) => field === 'pendingSelfContinuations')?.digest ?? null;
+
+// Authenticate the exact bytes and multiplicity. Failed wrappers must leave
+// enough authority for the next valid operation, including a partial spend.
+const selfContinuationVector = async () => {
+  let current = state();
+  current.pendingSelfContinuations = new Map([[committedHash, 2]]);
+  const initialSection = continuationSection(current);
+  const steps = [];
+  for (const reasons of [
+    ['runtime-output', 'different'],
+    ['runtime-output'],
+    ['runtime-output', 'runtime-output'],
+    ['runtime-output'],
+    ['runtime-output'],
+  ]) {
+    let rejection: string | null = null;
+    try {
+      current = (await applyRuntimeOutput(current, runtimeOutput(...reasons))).newState;
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.startsWith('RUNTIME_OUTPUT_SELF_CONTINUATION_UNCOMMITTED:')) throw error;
+      rejection = error.message;
+    }
+    steps.push({
+      reasons, rejection,
+      remaining: current.pendingSelfContinuations?.get(committedHash) ?? 0,
+      section: continuationSection(current),
+    });
+  }
+  return { committedHash, initialSection, steps };
+};
+
 const CASES: readonly Readonly<{ name: string; tx: EntityTx }>[] = [
   {
     name: 'e2r-queues-external-token-deposit',
@@ -85,16 +148,7 @@ const CASES: readonly Readonly<{ name: string; tx: EntityTx }>[] = [
   { name: 'j-clear-without-batch-is-a-signed-warning', tx: { type: 'j_clear_batch', data: { reason: 'fixture' } } },
   {
     name: 'runtime-output-reenters-the-canonical-reducer',
-    tx: {
-      type: 'runtimeOutput',
-      data: {
-        protocol: 'cross-j',
-        sourceEntityId: HUB,
-        sourceSignerId: HUB,
-        targetEntityId: HUB,
-        entityTxs: [{ type: 'j_abort_sent_batch', data: { reason: 'runtime-output', requeueToCurrent: true } }],
-      },
-    },
+    tx: runtimeOutput('runtime-output'),
   },
   {
     name: 'process-htlc-timeouts-preserves-input-order',
@@ -114,18 +168,11 @@ export const executeEntityRoutingSemanticVectors = async () => {
   const cases = [];
   for (const spec of CASES) {
     const initial = state();
+    if (spec.tx.type === 'runtimeOutput') {
+      initial.pendingSelfContinuations = new Map([[committedHash, 1]]);
+    }
     const result = spec.tx.type === 'runtimeOutput'
-      ? await applyEntityFrame(env, initial, {
-          version: 1,
-          proposerReplicaId: `${HUB}:${HUB}`,
-          entityId: HUB,
-          proposerSignerId: HUB,
-          parentFrameHash: 'genesis',
-          height: 1,
-          gossipProfiles: [],
-          peerAssertions: [],
-          htlc: { version: 1, entries: [], originated: [] },
-        }, [spec.tx], 2_000, true)
+      ? await applyRuntimeOutput(initial, spec.tx)
       : await applyEntityTx(env, initial, spec.tx);
     const outbox = {
       outputs: result.outputs,
@@ -190,5 +237,8 @@ export const executeEntityRoutingSemanticVectors = async () => {
     outbox: jOutbox,
     outboxDigest: digest(jOutbox),
   });
-  return { version: 1, canonicalSource: 'TypeScript production EntityTx reducers', cases };
+  return {
+    version: 1, canonicalSource: 'TypeScript production EntityTx reducers', cases,
+    selfContinuation: await selfContinuationVector(),
+  };
 };

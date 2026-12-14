@@ -39,6 +39,14 @@ fn current_typescript_storage_schema_round_trip() {
     let graph = crate::restore::hydrate_entity_graph(&rows)
         .expect("current TS Entity graph must hydrate in Rust");
     assert_eq!(graph.entity_id, key.entity_id);
+    let pending_key = [vec![0x36], key.entity_id.to_vec(), vec![39]].concat();
+    let pending_bytes = rows[&pending_key].clone();
+    let mut tampered = rows.clone();
+    tampered.get_mut(&pending_key).unwrap()[0] ^= 1;
+    assert!(matches!(
+        crate::restore::hydrate_entity_graph(&tampered),
+        Err(error) if error.to_string() == "RRS_RESTORE_ENTITY_GRAPH:FIELD_INTEGRITY:39"
+    ));
     let manifest_key = [vec![0x21], key.entity_id.to_vec()].concat();
     let mut obsolete = rows.clone();
     obsolete.insert(
@@ -62,6 +70,16 @@ fn current_typescript_storage_schema_round_trip() {
         None,
     )
     .expect("restore actual TS Entity fields");
+    assert_eq!(
+        snapshot.pending_self_continuations,
+        BTreeMap::from([(format!("0x{}", "5f".repeat(32)), 2)])
+    );
+    assert!(
+        !graph
+            .carried_sections
+            .iter()
+            .any(|s| s.field == "pendingSelfContinuations")
+    );
     state.entity = xln_rscore_entity_kernel::restore_entity_state(
         snapshot,
         state.accounts_root,
@@ -92,22 +110,34 @@ fn current_typescript_storage_schema_round_trip() {
         .concat(),
         value: crate::transport::msgpack::encode_framed(&live.replica_metadata).unwrap(),
     };
-    let projected = super::super::entity_checkpoint_projection::prepare_entity_checkpoint(
-        state, live, &meta, &rows,
-    )
-    .expect("project hydrated current Entity through production checkpoint writer");
-    for row in projected.changes {
-        match row.value {
-            Some(value) => {
-                rows.insert(row.key.into_bytes(), value);
-            }
-            None => {
-                rows.remove(row.key.as_bytes());
+    let write_checkpoint = |state: &crate::RuntimeEntityState,
+                            rows: &mut BTreeMap<Vec<u8>, Vec<u8>>| {
+        let projected = super::super::entity_checkpoint_projection::prepare_entity_checkpoint(
+            state, live, &meta, rows,
+        )
+        .expect("project hydrated current Entity through production checkpoint writer");
+        for row in projected.changes {
+            match row.value {
+                Some(value) => {
+                    rows.insert(row.key.into_bytes(), value);
+                }
+                None => {
+                    rows.remove(row.key.as_bytes());
+                }
             }
         }
-    }
+    };
+    write_checkpoint(state, &mut rows);
     let projected_graph =
         crate::restore::hydrate_entity_graph(&rows).expect("rehydrate projected graph");
+    assert_eq!(
+        rows[&pending_key], pending_bytes,
+        "exact TS continuation bytes"
+    );
+    assert_eq!(
+        projected_graph.core["pendingSelfContinuations"],
+        graph.core["pendingSelfContinuations"],
+    );
     assert_eq!(projected_graph.core["reserves"], graph.core["reserves"]);
     assert_eq!(projected_graph.core["profile"], graph.core["profile"]);
     assert_eq!(projected_graph.core["entityId"], graph.core["entityId"]);
@@ -140,4 +170,11 @@ fn current_typescript_storage_schema_round_trip() {
         String::from_utf8(output.stdout).unwrap().trim(),
         "TS_CURRENT_MANIFEST_ACCEPTED"
     );
+
+    // Reusing a prior field after the last consumption would restore spent authority.
+    state.entity.pending_self_continuations.clear();
+    write_checkpoint(state, &mut rows);
+    assert!(!rows.contains_key(&pending_key));
+    let graph = crate::restore::hydrate_entity_graph(&rows).expect("rehydrate spent authority");
+    assert!(graph.core.get("pendingSelfContinuations").is_none());
 }

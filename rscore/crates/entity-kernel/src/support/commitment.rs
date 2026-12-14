@@ -523,6 +523,12 @@ pub fn compute_entity_owned_sections(
     if let Some(finality) = &state.j_history_finality {
         values.push(("jHistoryFinality", finality.clone()));
     }
+    if !state.pending_self_continuations.is_empty() {
+        values.push((
+            "pendingSelfContinuations",
+            crate::canonical_pending_self_continuations(&state.pending_self_continuations)?,
+        ));
+    }
     if let Some(command_nonces) = &state.entity_command_nonces {
         values.push((
             "entityCommandNonces",

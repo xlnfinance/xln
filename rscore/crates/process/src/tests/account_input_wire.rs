@@ -158,19 +158,21 @@ fn inbound_genesis_policy_is_typed_exact_and_not_peer_derived() {
 
 #[test]
 fn certified_board_authority_is_typed_local_context() {
-    let authority = |current: u8, previous: u8| {
-        tuple(vec![
-            AbiValue::Bytes(vec![current; 32]),
-            AbiValue::Bytes(vec![previous; 32]),
-            AbiValue::Integer(1_700_604_800),
-            AbiValue::Integer(2),
-        ])
-    };
-    let value = replace_at(
-        &ack_frame_row(),
-        &[4],
-        tuple(vec![authority(0xa3, 0xa2), authority(0xb3, 0xb2)]),
+    // The TS client serializes the same bindings in certified-board-rotation-parity.test.ts.
+    let bytes = hex::decode(
+        include_str!("../../../../fixtures/certified-board-rotation/authorities-v41.hex").trim(),
+    )
+    .expect("TypeScript process fixture");
+    let wire = xln_rscore_abi::decode_value(&bytes).expect("canonical MessagePack");
+    assert_eq!(
+        at(&wire, &[0]),
+        &AbiValue::Integer(i128::from(crate::PROCESS_ABI_VERSION))
     );
+    assert_eq!(
+        at(&wire, &[1]),
+        &AbiValue::Bytes(crate::PAYMENT_PROFILE_BINDING.protocol_fingerprint.to_vec())
+    );
+    let value = replace_at(&ack_frame_row(), &[4], at(&wire, &[2]).clone());
     let row = decode_input_row(&value).expect("decode certified board authority");
     let xln_rscore_batch::AccountInputBoardAuthority::Certified(authority) =
         row.certified_board_authority
@@ -179,6 +181,8 @@ fn certified_board_authority_is_typed_local_context() {
     };
     assert_eq!(authority.registered_board_hash, [0xa3; 32]);
     assert_eq!(authority.previous_board_hash, [0xa2; 32]);
+    assert_eq!(authority.previous_board_hash_2, [0xa1; 32]);
+    assert_eq!(authority.previous_board_valid_until_2, 1_700_604_700);
     assert_eq!(authority.board_epoch, 2);
     let xln_rscore_batch::AccountInputBoardAuthority::Certified(local) =
         row.local_certified_board_authority
@@ -189,6 +193,17 @@ fn certified_board_authority_is_typed_local_context() {
     assert_eq!(local.registered_board_hash, [0xb3; 32]);
     assert_eq!(local.previous_board_hash, [0xb2; 32]);
     assert_eq!(local.previous_board_valid_until, 1_700_604_800);
+    assert_eq!(local.previous_board_hash_2, [0xb1; 32]);
+    assert_eq!(local.previous_board_valid_until_2, 1_700_604_700);
+    assert!(decode_input_row(&width_at(&value, &[4, 0, 3], 31)).is_err());
+    assert!(decode_input_row(&replace_at(&value, &[4, 1, 4], AbiValue::Integer(-1))).is_err());
+    let legacy = tuple(vec![
+        AbiValue::Bytes(vec![0xa3; 32]),
+        AbiValue::Bytes(vec![0xa2; 32]),
+        AbiValue::Integer(1_700_604_800),
+        AbiValue::Integer(2),
+    ]);
+    assert!(decode_input_row(&replace_at(&value, &[4, 0], legacy)).is_err());
     assert!(decode_input_row(&width_at(&value, &[4, 0, 0], 31)).is_err());
     assert!(decode_input_row(&width_at(&value, &[4, 1, 1], 31)).is_err());
 }

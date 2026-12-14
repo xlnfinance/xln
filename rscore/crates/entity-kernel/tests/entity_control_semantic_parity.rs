@@ -96,6 +96,8 @@ fn provider_registry(case: &Value, target: bool) -> CertifiedBoardState {
             board_epoch: 0,
             previous_board_hash: [0; 32],
             previous_board_valid_until: 0,
+            previous_board_hash_2: [0; 32],
+            previous_board_valid_until_2: 0,
             source: CertifiedBoardSource::EntityRegistered,
         })
         .expect("current record");
@@ -112,6 +114,8 @@ fn provider_registry(case: &Value, target: bool) -> CertifiedBoardState {
                 board_epoch: 1,
                 previous_board_hash: [0x44; 32],
                 previous_board_valid_until: 1_700_604_800,
+                previous_board_hash_2: [0; 32],
+                previous_board_valid_until_2: 0,
                 source: CertifiedBoardSource::BoardActivated,
             })
             .expect("target record");

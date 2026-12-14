@@ -25,7 +25,7 @@ import { selectPotentialCrossJAccountInputPairs } from '../../../core/runtime/de
 import { computeCanonicalStateHashFromEnv } from '../../../core/node/storage/canonical-hash';
 import { TsAccountWorkerAuthority } from '../../../core/runtime/workers/account/provider';
 import { prepareRuntimeOutputRows } from '../../../core/node/storage/wal/outbox-payload';
-import { applyCertifiedEntityHeadPlan, buildCertifiedEntityHeadPlan } from '../../../core/node/storage/replica/entity-head';
+import { applyCertifiedEntityHeadPlan, buildCertifiedEntityHeadPlan } from '../../../core/entity/consensus/certified-head-plan';
 import type { EntityInput } from '../../../core/entity/types';
 import type { RoutedEntityInput, RuntimeReplica } from '../../../core/runtime/types';
 import type { CrossJurisdictionSwapRoute } from '../../../core/types/cross-jurisdiction';

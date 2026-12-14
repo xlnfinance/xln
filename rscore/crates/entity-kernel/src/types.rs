@@ -474,6 +474,8 @@ pub struct EntityStateSlice {
     /// Entity State, not replica admission metadata: retry/cancel semantics
     /// must survive checkpoint restore and remain in the certified root.
     pub entity_command_nonces: Option<crate::EntityCommandNonceState>,
+    /// Hash to remaining multiplicity of control outputs from certified frames.
+    pub pending_self_continuations: BTreeMap<String, u64>,
     /// Bounded live governance proposals. Executed/rejected proposals are
     /// removed; the certified Runtime WAL is their historical record.
     pub proposals: crate::EntityProposals,
@@ -543,6 +545,7 @@ impl EntityStateSlice {
             height: 0,
             timestamp,
             entity_command_nonces: None,
+            pending_self_continuations: BTreeMap::new(),
             proposals: BTreeMap::new(),
             last_finalized_j_height: 0,
             reserves: BTreeMap::new(),

@@ -5,9 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 use sha3::{Digest as _, Keccak256};
 use thiserror::Error;
-use xln_rscore_entity_kernel::{
-    CertifiedBoardRecord as EntityCertifiedBoardRecord, CertifiedBoardSource,
-};
+use xln_rscore_entity_kernel::{CertifiedBoardRecord, CertifiedBoardSource};
 use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 
 use crate::{StorageMessagePackError, decode_storage_payload};
@@ -29,17 +27,6 @@ pub enum CertifiedBoardRegistryRestoreError {
 enum PhysicalPath {
     Branch { bit: u16, prefix: [u8; 32] },
     Leaf([u8; 32]),
-}
-
-#[derive(Clone, Copy, Debug)]
-struct CertifiedBoardRecord {
-    stack_key: [u8; 32],
-    entity_id: [u8; 32],
-    board_hash: [u8; 32],
-    board_epoch: u64,
-    previous_board_hash: [u8; 32],
-    previous_board_valid_until: u64,
-    source: u8,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,26 +127,13 @@ fn certified_board_entity_key(stack_key: [u8; 32], entity_id: [u8; 32]) -> [u8; 
     hash_slots(&[domain(b"xln.certified-board.key.v1"), stack_key, entity_id])
 }
 
-fn record_hash(record: &CertifiedBoardRecord) -> [u8; 32] {
-    hash_slots(&[
-        domain(b"xln.certified-board.record.v2"),
-        record.stack_key,
-        record.entity_id,
-        record.board_hash,
-        uint_slot(record.board_epoch),
-        record.previous_board_hash,
-        uint_slot(record.previous_board_valid_until),
-        uint_slot(u64::from(record.source)),
-    ])
-}
-
 fn node_hash(node: &CertifiedBoardNode) -> [u8; 32] {
     match node {
         CertifiedBoardNode::Leaf { key, record } => hash_slots(&[
             domain(b"xln.certified-board.leaf.v1"),
             uint_slot(1),
             *key,
-            record_hash(record),
+            record.commitment_hash(),
         ]),
         CertifiedBoardNode::Branch { bit, left, right } => hash_slots(&[
             domain(b"xln.certified-board.branch.v1"),
@@ -242,14 +216,16 @@ fn parse_record(value: &Value) -> Result<CertifiedBoardRecord, CertifiedBoardReg
             "boardEpoch",
             "previousBoardHash",
             "previousBoardValidUntil",
+            "previousBoardHash2",
+            "previousBoardValidUntil2",
             "source",
         ],
         "node.record",
     )?;
     let source = match record["source"].as_str() {
-        Some("FoundationBootstrapped") => 1,
-        Some("EntityRegistered") => 2,
-        Some("BoardActivated") => 3,
+        Some("FoundationBootstrapped") => CertifiedBoardSource::FoundationBootstrapped,
+        Some("EntityRegistered") => CertifiedBoardSource::EntityRegistered,
+        Some("BoardActivated") => CertifiedBoardSource::BoardActivated,
         _ => return Err(invalid("RECORD_SOURCE")),
     };
     let record = CertifiedBoardRecord {
@@ -262,9 +238,14 @@ fn parse_record(value: &Value) -> Result<CertifiedBoardRecord, CertifiedBoardReg
             &record["previousBoardValidUntil"],
             "record.previousBoardValidUntil",
         )?,
+        previous_board_hash_2: word(&record["previousBoardHash2"], "record.previousBoardHash2")?,
+        previous_board_valid_until_2: safe_u64(
+            &record["previousBoardValidUntil2"],
+            "record.previousBoardValidUntil2",
+        )?,
         source,
     };
-    let rotation = record.source == 3;
+    let rotation = record.source == CertifiedBoardSource::BoardActivated;
     if rotation != (record.board_epoch > 0)
         || rotation
             != (record.previous_board_hash != [0_u8; 32] && record.previous_board_valid_until > 0)
@@ -363,7 +344,7 @@ struct Walker<'a> {
     active: BTreeSet<[u8; 32]>,
     used: BTreeSet<[u8; 32]>,
     entities: BTreeSet<[u8; 32]>,
-    records: Vec<EntityCertifiedBoardRecord>,
+    records: Vec<CertifiedBoardRecord>,
 }
 
 impl Walker<'_> {
@@ -393,24 +374,10 @@ impl Walker<'_> {
                 if certified_board_entity_key(record.stack_key, record.entity_id) != key {
                     return Err(invalid("RECORD_KEY_MISMATCH"));
                 }
-                let source = match record.source {
-                    1 => CertifiedBoardSource::FoundationBootstrapped,
-                    2 => CertifiedBoardSource::EntityRegistered,
-                    3 => CertifiedBoardSource::BoardActivated,
-                    _ => return Err(invalid("RECORD_SOURCE")),
-                };
                 if !self.entities.insert(record.entity_id) {
                     return Err(invalid("RECORD_ENTITY_DUPLICATE"));
                 }
-                self.records.push(EntityCertifiedBoardRecord {
-                    stack_key: record.stack_key,
-                    entity_id: record.entity_id,
-                    board_hash: record.board_hash,
-                    board_epoch: record.board_epoch,
-                    previous_board_hash: record.previous_board_hash,
-                    previous_board_valid_until: record.previous_board_valid_until,
-                    source,
-                });
+                self.records.push(record);
                 key
             }
             CertifiedBoardNode::Branch { bit, left, right } => {
@@ -447,7 +414,7 @@ impl Walker<'_> {
 pub fn hydrate_certified_board_state(
     rows: &BTreeMap<Vec<u8>, Vec<u8>>,
     graph: &HydratedEntityGraph,
-) -> Result<Vec<EntityCertifiedBoardRecord>, CertifiedBoardRegistryRestoreError> {
+) -> Result<Vec<CertifiedBoardRecord>, CertifiedBoardRegistryRestoreError> {
     let board_rows = rows
         .iter()
         .filter(|(key, _)| key.first() == Some(&CERTIFIED_BOARD_TAG))
@@ -501,7 +468,7 @@ mod tests {
     /// process reads. There is no second registry to install beside it.
     fn board_state_of(
         stack_key: [u8; 32],
-        records: Vec<EntityCertifiedBoardRecord>,
+        records: Vec<CertifiedBoardRecord>,
     ) -> CertifiedBoardState {
         let mut state = CertifiedBoardState::empty(stack_key);
         for record in records {
@@ -522,6 +489,8 @@ mod tests {
             "boardEpoch": 7,
             "previousBoardHash": word_text(0x44),
             "previousBoardValidUntil": 1_700_604_800_u64,
+            "previousBoardHash2": word_text(0x55),
+            "previousBoardValidUntil2": 1_700_604_700_u64,
             "source": "BoardActivated"
         })
     }
@@ -584,7 +553,7 @@ mod tests {
         );
         assert_eq!(
             hex(&root),
-            "f74a3694c314b2513761da3cea718295b8bda51f13f89b588a6b529c87bce485"
+            "ac86d97234d88fee31437ea48b31c33ff44f99d17b335bb918185c304f6f2ff9"
         );
         let records = hydrate_certified_board_state(&BTreeMap::from([(key, value)]), &core(root))
             .expect("restored Entity records");
@@ -606,6 +575,8 @@ mod tests {
                     && authority.registered_board_hash == [0x33; 32]
                     && authority.previous_board_hash == [0x44; 32]
                     && authority.previous_board_valid_until == 1_700_604_800
+                    && authority.previous_board_hash_2 == [0x55; 32]
+                    && authority.previous_board_valid_until_2 == 1_700_604_700
                     && authority.board_epoch == 7
         ));
         assert_eq!(
@@ -634,15 +605,16 @@ mod tests {
                 if detail == "NODE_MISSING"
         ));
 
-        let mut corrupt_value = decode_storage_payload(&value).expect("decode fixture");
-        corrupt_value["node"]["record"]["boardHash"] = Value::String(word_text(0x34));
-        let corrupt_rows = BTreeMap::from([(key.clone(), encode(&corrupt_value))]);
-        assert!(matches!(
-            hydrate_certified_board_state(&corrupt_rows, &core(root)),
-            Err(CertifiedBoardRegistryRestoreError::Invalid(detail))
-                if detail == "ROW_HASH_MISMATCH"
-        ));
-
+        for field in ["boardHash", "previousBoardHash", "previousBoardHash2"] {
+            let mut corrupt_value = decode_storage_payload(&value).expect("decode fixture");
+            corrupt_value["node"]["record"][field] = Value::String(word_text(0x34));
+            let corrupt_rows = BTreeMap::from([(key.clone(), encode(&corrupt_value))]);
+            assert!(matches!(
+                hydrate_certified_board_state(&corrupt_rows, &core(root)),
+                Err(CertifiedBoardRegistryRestoreError::Invalid(detail))
+                    if detail == "ROW_HASH_MISMATCH"
+            ));
+        }
         let (orphan_key, orphan_value, _) = leaf_row(0x23, 0x35);
         let orphan_rows = BTreeMap::from([(key, value), (orphan_key, orphan_value)]);
         assert!(matches!(

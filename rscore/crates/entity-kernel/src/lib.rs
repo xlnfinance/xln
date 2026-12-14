@@ -41,6 +41,8 @@ mod provider_action;
 mod resident;
 mod scheduler;
 mod scheduler_runtime;
+#[path = "support/self_continuation.rs"]
+mod self_continuation;
 mod snapshot;
 #[path = "storage/projection.rs"]
 mod storage_projection;
@@ -116,9 +118,9 @@ pub use j_batch::{
 pub use j_events::{
     CanonicalJEventBlock, EMPTY_J_HISTORY_ROOT, EntityJEventIngress, FinalizedJEventBatch,
     JClaimIngress, JEventClaimQueued, JHistoryStorageAnchor, JReserveUpdate,
-    apply_finalized_j_event_batches, canonical_j_event_blocks, canonical_j_event_range_hash,
-    fold_j_history_root, j_event_range_digest, j_history_anchor_claim_digest,
-    j_history_anchor_root, project_finalized_j_event_batch,
+    apply_finalized_j_event_batches, apply_j_history_anchor, canonical_j_event_blocks,
+    canonical_j_event_range_hash, fold_j_history_root, j_event_range_digest,
+    j_history_anchor_claim_digest, j_history_anchor_root, project_finalized_j_event_batch,
 };
 pub use kernel::apply_entity_kernel;
 pub use lendbook::{
@@ -172,6 +174,7 @@ pub use scheduler_runtime::{
     ScheduledWakeJobKind, SchedulerCommand, SchedulerError, SchedulerExecution,
     collect_due_scheduled_wake_jobs, execute_crontab, scheduled_wake_entity_tx,
 };
+pub use self_continuation::canonical_pending_self_continuations;
 pub use snapshot::{
     EntityStateSnapshot, capture_entity_state, hydrate_cross_jurisdiction_offers,
     restore_entity_state,
@@ -191,11 +194,11 @@ pub use swapbook::{OrderbookBenchmarkResult, run_orderbook_benchmark};
 pub use types::{
     AccountProposalWork, CommittedAccountTransition, ControlBoardSupporterVote,
     DeterministicContext, EntityCanonicalCollection, EntityJOutput, EntityKernelCommitments,
-    EntityKernelOutput, EntityKernelResult, EntityProfile, EntityRegistryGovernanceIntent,
-    EntityReferral, EntityStateSlice, EntitySwapPair, HtlcPreparedBinding, HtlcPreparedOutcome,
-    HubProfile, JurisdictionScope, KnownAccounts, OrderbookConsensusMetadata, OrderedAccountCommit,
-    OriginatedHtlcDeliveryMode, PaybookEntry, PaybookState, PreparedHtlcEntry,
-    PreparedOriginatedHtlcPayment, SpreadDistribution,
+    EntityKernelOutput, EntityKernelResult, EntityProfile, EntityReferral,
+    EntityRegistryGovernanceIntent, EntityStateSlice, EntitySwapPair, HtlcPreparedBinding,
+    HtlcPreparedOutcome, HubProfile, JurisdictionScope, KnownAccounts, OrderbookConsensusMetadata,
+    OrderedAccountCommit, OriginatedHtlcDeliveryMode, PaybookEntry, PaybookState,
+    PreparedHtlcEntry, PreparedOriginatedHtlcPayment, SpreadDistribution,
 };
 
 pub use prepared_context::{

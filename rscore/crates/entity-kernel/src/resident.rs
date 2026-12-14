@@ -4089,6 +4089,9 @@ fn apply_resident_entity_round_core_attempt(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
+    kernel
+        .state
+        .record_emitted_self_continuations(&routed_entity_outputs)?;
     Ok(ResidentEntityCoreResult {
         state: kernel.state,
         outputs: kernel.outputs,

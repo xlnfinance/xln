@@ -287,7 +287,7 @@ const installProviderTarget = (fixture: ReturnType<typeof providerSetup>) => {
   applyBoardEvent(fixture.context, fixture.state, {
     type: 'BoardActivated',
     data: { entityId: targetEntityId, previousBoardHash: initialBoardHash,
-      newBoardHash: blockHash('55'), previousBoardValidUntil: '1700604800' },
+      newBoardHash: blockHash('55'), previousBoardValidUntil: '1700604800', boardEpoch: '1' },
     blockNumber: 4, blockHash: blockHash('14'), transactionHash: blockHash('24'), logIndex: 0,
   });
   return targetEntityId;
@@ -353,6 +353,7 @@ const boardHandoverCase = async () => {
       previousBoardHash,
       newBoardHash: nextBoardHash,
       previousBoardValidUntil: '1700604800',
+      boardEpoch: '1',
     },
     blockNumber: 3, blockHash: blockHash('15'), transactionHash: blockHash('25'), logIndex: 0,
   });

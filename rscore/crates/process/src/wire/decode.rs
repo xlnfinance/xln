@@ -275,14 +275,16 @@ fn decode_board_authority(
     if matches!(value, AbiValue::Nil) {
         return Ok(xln_rscore_batch::AccountInputBoardAuthority::Lazy);
     }
-    let fields = exact(tuple(value)?, 4, label)?;
+    let fields = exact(tuple(value)?, 6, label)?;
     Ok(xln_rscore_batch::AccountInputBoardAuthority::Certified(
         xln_rscore_engine::CertifiedBoardAuthority {
             entity_id,
             registered_board_hash: fixed_bytes(&fields[0], "registeredBoardHash")?,
             previous_board_hash: fixed_bytes(&fields[1], "previousBoardHash")?,
             previous_board_valid_until: js_number(&fields[2], "previousBoardValidUntil")?,
-            board_epoch: js_number(&fields[3], "boardEpoch")?,
+            previous_board_hash_2: fixed_bytes(&fields[3], "previousBoardHash2")?,
+            previous_board_valid_until_2: js_number(&fields[4], "previousBoardValidUntil2")?,
+            board_epoch: js_number(&fields[5], "boardEpoch")?,
         },
     ))
 }

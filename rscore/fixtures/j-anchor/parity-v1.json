@@ -1,0 +1,479 @@
+{
+  "after": {
+    "root": "0x24f422bd1dce77285cb48a01ffd4963fba9accdd8d39d43a5750a60c3bf5b01e",
+    "sections": [
+      {
+        "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
+        "field": "accounts"
+      },
+      {
+        "digest": "0xb5dbc22f76f9877f6c36c33c408d90d3527b80553a06848b2ed71928e7053446",
+        "field": "certifiedBoardState"
+      },
+      {
+        "digest": "0x6947a7ffe47d8a73a448fc7cba488a832b0889dd9667e62ac713c8fe389b2dc4",
+        "field": "config"
+      },
+      {
+        "digest": "0x5e65d3813e8e3d52d7c18b0d27f1c8e6cd0ab26b12c4ac64e1440a6fed7906da",
+        "field": "crontabState"
+      },
+      {
+        "digest": "0x1b0120d80201974235ec684cdeae809cb79f095afec7aec14c63a82a7af335c4",
+        "field": "entityEncryptionPublicKey"
+      },
+      {
+        "digest": "0x602f7dfe2abb3a5930fa78952f42418e510caec603eddb937db253518d6d17f1",
+        "field": "entityId"
+      },
+      {
+        "digest": "0xf61e16ac20e2a0d1b89353d24dce00af403c2121d129a66eb1345396a2bf1519",
+        "field": "entityRegistryActionState"
+      },
+      {
+        "digest": "0xe77b9a9ae9e30b0dbdb6f510a264ef9de781501d7b6b92ae89eb059c5ab743db",
+        "field": "height"
+      },
+      {
+        "digest": "0x8f9f2439594a04bc453a6dbea683b13947c16fe4998fc99022431c3fba17a1df",
+        "field": "jBatchState"
+      },
+      {
+        "digest": "0x0ad3e6fd58ef1ff6ccb84582977a4bcb353396a05a727d090504b99a604bc9be",
+        "field": "jHistoryFinality"
+      },
+      {
+        "digest": "0xbfed28121b0d0cfe47649effcf73fe0ca2c673226de72de7108c55ad869edf70",
+        "field": "lastFinalizedJHeight"
+      },
+      {
+        "digest": "0xe0f6211322efcfb5c08744c37a61011ccc099e6a7d490d16577148aa38e7473d",
+        "field": "leaderState"
+      },
+      {
+        "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+        "field": "nonces"
+      },
+      {
+        "digest": "0x102e542f25cf8b52ee024185deb49b2d140bc3033ffc1dd798e94faf771585e4",
+        "field": "paybook"
+      },
+      {
+        "digest": "0xe9e4a7d75028a7653039c49e4bdfe2c298cec6efd36b573d44e6277a57457bc3",
+        "field": "profile"
+      },
+      {
+        "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+        "field": "proposals"
+      },
+      {
+        "digest": "0x304455e4333c0e9b5d6d26bd590aa80f09afe2f47eacf55ca8c59136387caf20",
+        "field": "reserves"
+      },
+      {
+        "digest": "0x24d8d2f50d118c35b885179a875d7c945e47fb2db3860d8284f5456b70410246",
+        "field": "timestamp"
+      }
+    ]
+  },
+  "before": {
+    "root": "0x9bed17359f93e6b2da91cfc4453bef295a114a7a684dfa31245fe2a224857e85",
+    "sections": [
+      {
+        "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
+        "field": "accounts"
+      },
+      {
+        "digest": "0x6947a7ffe47d8a73a448fc7cba488a832b0889dd9667e62ac713c8fe389b2dc4",
+        "field": "config"
+      },
+      {
+        "digest": "0x5e65d3813e8e3d52d7c18b0d27f1c8e6cd0ab26b12c4ac64e1440a6fed7906da",
+        "field": "crontabState"
+      },
+      {
+        "digest": "0x1b0120d80201974235ec684cdeae809cb79f095afec7aec14c63a82a7af335c4",
+        "field": "entityEncryptionPublicKey"
+      },
+      {
+        "digest": "0x602f7dfe2abb3a5930fa78952f42418e510caec603eddb937db253518d6d17f1",
+        "field": "entityId"
+      },
+      {
+        "digest": "0xc2552c393ab60816bd33f92f306145ca70be53839c94a85244fb41c84b4f6237",
+        "field": "entityRegistryActionState"
+      },
+      {
+        "digest": "0xe77b9a9ae9e30b0dbdb6f510a264ef9de781501d7b6b92ae89eb059c5ab743db",
+        "field": "height"
+      },
+      {
+        "digest": "0x2b4c342f5433ebe591a1da77e013d1b72475562d48578dca8b84bac6651c3cb9",
+        "field": "lastFinalizedJHeight"
+      },
+      {
+        "digest": "0xe0f6211322efcfb5c08744c37a61011ccc099e6a7d490d16577148aa38e7473d",
+        "field": "leaderState"
+      },
+      {
+        "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+        "field": "nonces"
+      },
+      {
+        "digest": "0x102e542f25cf8b52ee024185deb49b2d140bc3033ffc1dd798e94faf771585e4",
+        "field": "paybook"
+      },
+      {
+        "digest": "0xe9e4a7d75028a7653039c49e4bdfe2c298cec6efd36b573d44e6277a57457bc3",
+        "field": "profile"
+      },
+      {
+        "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+        "field": "proposals"
+      },
+      {
+        "digest": "0x7b8221f90a5b5689b1f0f2d0bee4af10c1ebffb66a2feedcd03630b2e6f8aeb0",
+        "field": "reserves"
+      },
+      {
+        "digest": "0x24d8d2f50d118c35b885179a875d7c945e47fb2db3860d8284f5456b70410246",
+        "field": "timestamp"
+      }
+    ]
+  },
+  "entityId": "0x000000000000000000000000000000000000000000000000000000000000002a",
+  "jurisdiction": {
+    "address": "rpc://anchor",
+    "blockTimeMs": 1000,
+    "chainId": 31337,
+    "depositoryAddress": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "entityRegistryAddress": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "entityRegistryDeploymentBlock": 10,
+    "name": "Anchor"
+  },
+  "rejections": [
+    {
+      "basis": "before",
+      "patch": {
+        "values": {
+          "actionNonce": {
+            "__xlnType": "BigInt",
+            "value": "7"
+          },
+          "batchNonce": {
+            "__xlnType": "BigInt",
+            "value": "4"
+          },
+          "boardRecords": [
+            {
+              "boardEpoch": 2,
+              "boardHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+              "entityId": "0x000000000000000000000000000000000000000000000000000000000000002a",
+              "previousBoardHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+              "previousBoardHash2": "0x1111111111111111111111111111111111111111111111111111111111111111",
+              "previousBoardValidUntil": 2000,
+              "previousBoardValidUntil2": 1900,
+              "source": "BoardActivated",
+              "stackKey": "0xdfe2c19629bfb10b9858a0e70386fdf0becf13a61f841f136a48309160424c08"
+            }
+          ],
+          "reserves": {
+            "__xlnType": "Map",
+            "value": [
+              [
+                1,
+                {
+                  "__xlnType": "BigInt",
+                  "value": "501"
+                }
+              ]
+            ]
+          },
+          "tokenCount": {
+            "__xlnType": "BigInt",
+            "value": "4"
+          }
+        }
+      },
+      "reason": "J_ANCHOR_VALUES_ROOT_MISMATCH"
+    },
+    {
+      "basis": "before",
+      "patch": {
+        "values": {
+          "actionNonce": {
+            "__xlnType": "BigInt",
+            "value": "7"
+          },
+          "batchNonce": {
+            "__xlnType": "BigInt",
+            "value": "4"
+          },
+          "boardRecords": [],
+          "reserves": {
+            "__xlnType": "Map",
+            "value": [
+              [
+                1,
+                {
+                  "__xlnType": "BigInt",
+                  "value": "500"
+                }
+              ],
+              [
+                2,
+                {
+                  "__xlnType": "BigInt",
+                  "value": "0"
+                }
+              ],
+              [
+                3,
+                {
+                  "__xlnType": "BigInt",
+                  "value": "1267650600228229401496703205376"
+                }
+              ]
+            ]
+          },
+          "tokenCount": {
+            "__xlnType": "BigInt",
+            "value": "4"
+          }
+        }
+      },
+      "reason": "J_ANCHOR_VALUES_ROOT_MISMATCH"
+    },
+    {
+      "basis": "before",
+      "patch": {
+        "values": {
+          "actionNonce": {
+            "__xlnType": "BigInt",
+            "value": "8"
+          },
+          "batchNonce": {
+            "__xlnType": "BigInt",
+            "value": "4"
+          },
+          "boardRecords": [
+            {
+              "boardEpoch": 2,
+              "boardHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+              "entityId": "0x000000000000000000000000000000000000000000000000000000000000002a",
+              "previousBoardHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+              "previousBoardHash2": "0x1111111111111111111111111111111111111111111111111111111111111111",
+              "previousBoardValidUntil": 2000,
+              "previousBoardValidUntil2": 1900,
+              "source": "BoardActivated",
+              "stackKey": "0xdfe2c19629bfb10b9858a0e70386fdf0becf13a61f841f136a48309160424c08"
+            }
+          ],
+          "reserves": {
+            "__xlnType": "Map",
+            "value": [
+              [
+                1,
+                {
+                  "__xlnType": "BigInt",
+                  "value": "500"
+                }
+              ],
+              [
+                2,
+                {
+                  "__xlnType": "BigInt",
+                  "value": "0"
+                }
+              ],
+              [
+                3,
+                {
+                  "__xlnType": "BigInt",
+                  "value": "1267650600228229401496703205376"
+                }
+              ]
+            ]
+          },
+          "tokenCount": {
+            "__xlnType": "BigInt",
+            "value": "4"
+          }
+        }
+      },
+      "reason": "J_ANCHOR_VALUES_ROOT_MISMATCH"
+    },
+    {
+      "basis": "before",
+      "patch": {
+        "baseHeight": 8
+      },
+      "reason": "J_ANCHOR_BASE_MISMATCH"
+    },
+    {
+      "basis": "before",
+      "patch": {
+        "from": "0x5555555555555555555555555555555555555555"
+      },
+      "reason": "J_ANCHOR_NOT_ACTIVE_PROPOSER"
+    },
+    {
+      "basis": "before",
+      "patch": {
+        "jurisdictionRef": "stack:9:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "reason": "J_ANCHOR_JURISDICTION_MISMATCH"
+    },
+    {
+      "basis": "multiple",
+      "patch": {},
+      "reason": "J_ANCHOR_SINGLE_SIGNER_ONLY"
+    },
+    {
+      "basis": "ahead",
+      "patch": {},
+      "reason": "J_ANCHOR_APPLY_VALUES_ROOT_MISMATCH"
+    },
+    {
+      "basis": "after",
+      "patch": {
+        "signature": "0x7022948989f17da526ee948df6efd62a78223c4652c687a907f113f035b942384f2b9e69f2b6fa22fbfed16862357bae988629a920c70828cba11637b852b46101"
+      },
+      "reason": "J_ANCHOR_PROPOSER_SIGNATURE_INVALID"
+    },
+    {
+      "basis": "after",
+      "patch": {
+        "anchorBlockHash": "0x4444444444444444444444444444444444444444444444444444444444444444",
+        "anchorHeight": 2050,
+        "baseHeight": 9,
+        "from": "0xae3ffdd90d7c7ce92430ce72dffb47eed820f203",
+        "jurisdictionRef": "stack:31337:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "provenValuesRoot": "0xb5b7082f558642e02243cac7e8f25d00af7670329470f7c2ff9ef01d8b4fafd4",
+        "signature": "0x7022948989f17da526ee948df6efd62a78223c4652c687a907f113f035b942384f2b9e69f2b6fa22fbfed16862357bae988629a920c70828cba11637b852b46101",
+        "stateRoot": "0x5555555555555555555555555555555555555555555555555555555555555555",
+        "values": {
+          "actionNonce": {
+            "__xlnType": "BigInt",
+            "value": "7"
+          },
+          "batchNonce": {
+            "__xlnType": "BigInt",
+            "value": "4"
+          },
+          "boardRecords": [
+            {
+              "boardEpoch": 2,
+              "boardHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+              "entityId": "0x000000000000000000000000000000000000000000000000000000000000002a",
+              "previousBoardHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+              "previousBoardHash2": "0x1111111111111111111111111111111111111111111111111111111111111111",
+              "previousBoardValidUntil": 2000,
+              "previousBoardValidUntil2": 1900,
+              "source": "BoardActivated",
+              "stackKey": "0xdfe2c19629bfb10b9858a0e70386fdf0becf13a61f841f136a48309160424c08"
+            }
+          ],
+          "reserves": {
+            "__xlnType": "Map",
+            "value": [
+              [
+                1,
+                {
+                  "__xlnType": "BigInt",
+                  "value": "500"
+                }
+              ],
+              [
+                2,
+                {
+                  "__xlnType": "BigInt",
+                  "value": "0"
+                }
+              ],
+              [
+                3,
+                {
+                  "__xlnType": "BigInt",
+                  "value": "1267650600228229401496703205376"
+                }
+              ]
+            ]
+          },
+          "tokenCount": {
+            "__xlnType": "BigInt",
+            "value": "4"
+          }
+        }
+      },
+      "reason": "J_ANCHOR_FINALITY_EXISTS"
+    }
+  ],
+  "signer": "0xae3ffdd90d7c7ce92430ce72dffb47eed820f203",
+  "tx": {
+    "data": {
+      "anchorBlockHash": "0x4444444444444444444444444444444444444444444444444444444444444444",
+      "anchorHeight": 2049,
+      "baseHeight": 9,
+      "from": "0xae3ffdd90d7c7ce92430ce72dffb47eed820f203",
+      "jurisdictionRef": "stack:31337:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "provenValuesRoot": "0xb1e5106cd029564133a204aaea7cf730845ecdf8bbc42fa287bf1632ce17922d",
+      "signature": "0x58a01a7177d07298ef93e929bfd7bacb1d21327301fce0fe2b2160f10b026517479a2704aed62b6a6aa4a9c90042e1c98c749837fed90b971be9136a83ebcfd001",
+      "stateRoot": "0x5555555555555555555555555555555555555555555555555555555555555555",
+      "values": {
+        "actionNonce": {
+          "__xlnType": "BigInt",
+          "value": "7"
+        },
+        "batchNonce": {
+          "__xlnType": "BigInt",
+          "value": "4"
+        },
+        "boardRecords": [
+          {
+            "boardEpoch": 2,
+            "boardHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+            "entityId": "0x000000000000000000000000000000000000000000000000000000000000002a",
+            "previousBoardHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+            "previousBoardHash2": "0x1111111111111111111111111111111111111111111111111111111111111111",
+            "previousBoardValidUntil": 2000,
+            "previousBoardValidUntil2": 1900,
+            "source": "BoardActivated",
+            "stackKey": "0xdfe2c19629bfb10b9858a0e70386fdf0becf13a61f841f136a48309160424c08"
+          }
+        ],
+        "reserves": {
+          "__xlnType": "Map",
+          "value": [
+            [
+              1,
+              {
+                "__xlnType": "BigInt",
+                "value": "500"
+              }
+            ],
+            [
+              2,
+              {
+                "__xlnType": "BigInt",
+                "value": "0"
+              }
+            ],
+            [
+              3,
+              {
+                "__xlnType": "BigInt",
+                "value": "1267650600228229401496703205376"
+              }
+            ]
+          ]
+        },
+        "tokenCount": {
+          "__xlnType": "BigInt",
+          "value": "4"
+        }
+      }
+    },
+    "type": "j_anchor"
+  }
+}

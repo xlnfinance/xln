@@ -219,7 +219,10 @@ mod tests {
     /// Matches core/__tests__/payments/invariants/credit-request.test.ts fail-closed $0 cap.
     #[test]
     fn hub_fails_closed_when_cap_is_zero() {
-        assert_eq!(credit_request_cap(usdc()).expect("cap"), Some(BigInt::from(0)));
+        assert_eq!(
+            credit_request_cap(usdc()).expect("cap"),
+            Some(BigInt::from(0))
+        );
         assert!(answer(true, true, 25 * WHOLE, 0).is_empty());
         assert!(answer(true, true, 5_000 * WHOLE, 0).is_empty());
     }

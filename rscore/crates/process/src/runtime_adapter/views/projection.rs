@@ -58,6 +58,7 @@ pub fn entity_core(
     }
     for (name, value) in [
         ("entityCommandNonces", &p.entity_command_nonces),
+        ("pendingSelfContinuations", &p.pending_self_continuations),
         ("externalWallet", &p.external_wallet),
         ("leaderState", &p.leader_state),
         ("jBatchState", &p.j_batch_state),

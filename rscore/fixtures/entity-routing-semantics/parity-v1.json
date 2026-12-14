@@ -218,9 +218,57 @@
         "outputs": []
       },
       "outboxDigest": "0x52bc6e18a252ef009c4f52a849ffc421fb2e135c6ea675dfe62a7d129cd7df3d",
-      "stateRoot": "0x0f46a827978bcb6e7799606bd95995c290d08569fa444681ae1ccf09c3e85fd5",
+      "stateRoot": "0xd24719e513b8d8224bca5ff1f4534c3e540d127e42766b406dcd668bce24bbb2",
       "txType": "j_event"
     }
   ],
+  "selfContinuation": {
+    "committedHash": "0x682c2aca2978f34efc3200b6e613179a7fd178ec003fe07ab4e76d20fcb2701c",
+    "initialSection": "0x5b4b191888bee8319f5e3dc1e9847badfa999170576f8f142dee526dd2f7530d",
+    "steps": [
+      {
+        "reasons": [
+          "runtime-output",
+          "different"
+        ],
+        "rejection": "RUNTIME_OUTPUT_SELF_CONTINUATION_UNCOMMITTED:j_abort_sent_batch:0xef05a25004f2e2052be59244b63fbedba040a2600ffa484419be2b662f9208a0:0<1",
+        "remaining": 2,
+        "section": "0x5b4b191888bee8319f5e3dc1e9847badfa999170576f8f142dee526dd2f7530d"
+      },
+      {
+        "reasons": [
+          "runtime-output"
+        ],
+        "rejection": null,
+        "remaining": 1,
+        "section": "0x6b1135355e59231b8c0d144ee17193e09ebb48abe634f0fb4c8cceea3d31c210"
+      },
+      {
+        "reasons": [
+          "runtime-output",
+          "runtime-output"
+        ],
+        "rejection": "RUNTIME_OUTPUT_SELF_CONTINUATION_UNCOMMITTED:j_abort_sent_batch:0x682c2aca2978f34efc3200b6e613179a7fd178ec003fe07ab4e76d20fcb2701c:1<2",
+        "remaining": 1,
+        "section": "0x6b1135355e59231b8c0d144ee17193e09ebb48abe634f0fb4c8cceea3d31c210"
+      },
+      {
+        "reasons": [
+          "runtime-output"
+        ],
+        "rejection": null,
+        "remaining": 0,
+        "section": null
+      },
+      {
+        "reasons": [
+          "runtime-output"
+        ],
+        "rejection": "RUNTIME_OUTPUT_SELF_CONTINUATION_UNCOMMITTED:j_abort_sent_batch:0x682c2aca2978f34efc3200b6e613179a7fd178ec003fe07ab4e76d20fcb2701c:0<1",
+        "remaining": 0,
+        "section": null
+      }
+    ]
+  },
   "version": 1
 }

@@ -7,6 +7,7 @@ import { Level } from 'level';
 import { deriveSignerAddressSync, deriveSignerKeySync } from '../../../account/crypto';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { generateLazyEntityId } from '../../../entity/factory';
+import { hashSelfContinuationTx } from '../../../entity/auth/authorization';
 import { applyCommand, createBook } from '../../../books/swap/core';
 import { replaceOrderbookPair } from '../../../books/swap/order-index';
 import {
@@ -56,6 +57,9 @@ describe.skipIf(!existsSync(BINARY))('resident Rust Entity process', () => {
     const jurisdiction = makeJurisdiction('resident-entity', 31_337, '11', '12');
     const state = makeState(owner, signerAddress, jurisdiction);
     const account = makeAccount(owner, counterparty, jurisdiction);
+    state.pendingSelfContinuations = new Map([
+      [hashSelfContinuationTx({ type: 'j_abort_sent_batch', data: { reason: 'retry', requeueToCurrent: true } }), 2],
+    ]);
 
     const dimensions = getStaticSwapTokenDimensions(2, 1);
     const lotScale = getSwapLotScaleForDecimals(dimensions.giveTokenDecimals);
@@ -167,6 +171,7 @@ describe.skipIf(!existsSync(BINARY))('resident Rust Entity process', () => {
       const entityLoaded = await client.bootstrapEntity(entitySnapshotWire(state));
       expect(entityLoaded.accountsRoot).toBe(state.accounts.rootHash());
       expect(entityLoaded.ownedSections).toEqual(entityOwnedSectionDigests(state));
+      expect(entityLoaded.ownedSections.some(row => row.field === 'pendingSelfContinuations')).toBe(true);
 
       const context: EntityInfraContext = {
         version: 1,

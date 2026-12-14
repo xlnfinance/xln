@@ -1067,7 +1067,7 @@ pub(crate) fn apply_entity_transitions(
                 let authority = entity_authority.ok_or_else(|| {
                     EntityKernelError::local("runtimeOutput", "ENTITY_AUTHORITY_REQUIRED")
                 })?;
-                authorize_runtime_output(&state, &output, authority)?;
+                authorize_runtime_output(&mut state, &output, authority)?;
                 // Re-enter the one canonical Entity dispatcher. In particular,
                 // nested disputeStart is the same financial transition as a
                 // locally admitted disputeStart; sending the whole wrapper to
@@ -1271,6 +1271,9 @@ pub fn apply_entity_kernel(
         .collect();
     finish_orderbook_stage(&mut result, prepared, pair_results, &[])?;
     std::mem::take(&mut result.paybook_changes).commit_sequential(&mut result.state)?;
+    result
+        .state
+        .record_emitted_self_continuations(&result.routed_entity_outputs)?;
     let commitments = compute_commitments(&result.state, &result.proposal_work, &result.outputs)?;
     Ok(EntityKernelResult {
         state: result.state,

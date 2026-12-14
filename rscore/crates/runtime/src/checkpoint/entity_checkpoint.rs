@@ -33,6 +33,7 @@ const CONSENSUS_FIELDS: &[&str] = &[
     "externalWallet",
     "deferredAccountProposals",
     "settlementContinuations",
+    "pendingSelfContinuations",
     "lastFinalizedJHeight",
     "jHistoryFinality",
     "certifiedBoardState",
@@ -68,6 +69,7 @@ const STORAGE_CORE_FIELDS: &[&str] = &[
     "externalWallet",
     "deferredAccountProposals",
     "settlementContinuations",
+    "pendingSelfContinuations",
     "lastFinalizedJHeight",
     "jHistoryFinality",
     "certifiedBoardState",
@@ -441,6 +443,6 @@ mod tests {
 
     #[test]
     fn consensus_allowlist_matches_typescript_field_count() {
-        assert_eq!(CONSENSUS_FIELDS.len(), 31);
+        assert_eq!(CONSENSUS_FIELDS.len(), 32);
     }
 }

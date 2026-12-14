@@ -8,10 +8,11 @@ use support::{HUB, digest_bytes, entity_state};
 use xln_rscore_engine::{EntityId, JEventMetadata, JurisdictionEvent, ReserveUpdatedEvent};
 use xln_rscore_entity_kernel::{
     CanonicalEntityTx, ConsensusMode, CrossJurisdictionRuntimeOutput, EntityConsensusConfig,
-    EntityConsensusSection, EntityFrameAuthority, EntityFrameEvent, EntityLeaderState,
-    EntityStateSlice, EntityTxKind, FinalizedJEventBatch, JReserveUpdate, LocalEntityControlTx,
-    apply_finalized_j_event_batches, apply_local_entity_control_tx, authorize_runtime_output,
-    compute_entity_consensus_root, compute_entity_owned_sections, decode_local_entity_control_tx,
+    EntityConsensusSection, EntityFrameAuthority, EntityFrameEvent, EntityKernelError,
+    EntityLeaderState, EntityStateSlice, EntityTxKind, FinalizedJEventBatch, JReserveUpdate,
+    LocalEntityControlTx, LocalEntityOutput, LocalEntityOutputTx, apply_finalized_j_event_batches,
+    apply_local_entity_control_tx, authorize_runtime_output, compute_entity_consensus_root,
+    compute_entity_owned_sections, decode_local_entity_control_tx,
     project_entity_consensus_sections,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
@@ -189,34 +190,126 @@ fn reserve_and_j_batch_control_reducers_match_typescript_roots_events_effects_an
     );
 }
 
+fn nested_abort(reason: &str) -> CanonicalEntityTx {
+    CanonicalEntityTx::from_frame_projection(
+        EntityTxKind::JAbortSentBatch,
+        CanonicalValue::Object(vec![
+            ("reason".into(), CanonicalValue::String(reason.into())),
+            ("requeueToCurrent".into(), CanonicalValue::Bool(true)),
+        ]),
+    )
+    .expect("nested abort")
+}
+
+fn self_output(entity_txs: Vec<CanonicalEntityTx>) -> CrossJurisdictionRuntimeOutput {
+    CrossJurisdictionRuntimeOutput {
+        source_entity_id: HUB.into(),
+        source_signer_id: HUB.into(),
+        target_entity_id: HUB.into(),
+        entity_txs,
+    }
+}
+
+fn emitted_abort() -> LocalEntityOutput {
+    LocalEntityOutput {
+        entity_id: HUB.into(),
+        target_signer_id: Some(HUB.into()),
+        entity_txs: vec![LocalEntityOutputTx::Projected(nested_abort(
+            "runtime-output",
+        ))],
+    }
+}
+
+fn continuation_section(state: &EntityStateSlice) -> serde_json::Value {
+    compute_entity_owned_sections(state, [0; 32], 0)
+        .expect("sections")
+        .into_iter()
+        .find(|section| section.field == "pendingSelfContinuations")
+        .map(|section| serde_json::Value::String(section.digest))
+        .unwrap_or(serde_json::Value::Null)
+}
+
+#[test]
+fn self_continuation_counts_hashes_and_rejections_match_typescript() {
+    let fixture = fixture();
+    let expected = &fixture["selfContinuation"];
+    let hash = expected["committedHash"]
+        .as_str()
+        .expect("TS nested tx hash");
+    let mut state = entity_state(2_000);
+    let mut remote = emitted_abort();
+    remote.entity_id = format!("0x{}", "22".repeat(32));
+    let mut mixed = emitted_abort();
+    mixed.entity_txs.push(LocalEntityOutputTx::Projected(
+        CanonicalEntityTx::from_frame_projection(
+            EntityTxKind::SetHubConfig,
+            CanonicalValue::Object(vec![]),
+        )
+        .expect("non-continuation"),
+    ));
+    state
+        .record_emitted_self_continuations(&[remote, mixed])
+        .expect("only self-addressed control batches are recorded");
+    assert!(state.pending_self_continuations.is_empty());
+    state
+        .record_emitted_self_continuations(&[emitted_abort(), emitted_abort()])
+        .expect("two emitted continuations");
+    assert_eq!(state.pending_self_continuations.get(hash), Some(&2));
+    assert!(matches!(
+        authorize_runtime_output(&mut state, &self_output(Vec::new()), &authority()),
+        Err(EntityKernelError::InvalidLocalEntityTx { kind: "runtimeOutput", detail })
+            if detail == "RUNTIME_OUTPUT_TXS_MISSING"
+    ));
+    assert_eq!(continuation_section(&state), expected["initialSection"]);
+    for step in expected["steps"].as_array().expect("steps") {
+        let nested = step["reasons"]
+            .as_array()
+            .expect("reasons")
+            .iter()
+            .map(|reason| nested_abort(reason.as_str().expect("reason")))
+            .collect();
+        let before = state.pending_self_continuations.clone();
+        let result = authorize_runtime_output(&mut state, &self_output(nested), &authority());
+        match step["rejection"].as_str() {
+            None => result.expect("committed work"),
+            Some(want) => {
+                assert!(
+                    matches!(
+                        result,
+                        Err(EntityKernelError::InvalidLocalEntityTx { kind: "runtimeOutput", detail })
+                            if detail == want
+                    ),
+                    "TS rejection: {want}"
+                );
+                assert_eq!(state.pending_self_continuations, before);
+            }
+        }
+        assert_eq!(
+            state
+                .pending_self_continuations
+                .get(hash)
+                .copied()
+                .unwrap_or(0),
+            step["remaining"].as_u64().expect("remaining count")
+        );
+        assert_eq!(continuation_section(&state), step["section"]);
+    }
+    assert!(state.pending_self_continuations.is_empty());
+}
+
 #[test]
 fn runtime_output_authorizes_then_reenters_the_same_typescript_matched_reducer() {
     let fixture = fixture();
     let expected = case(&fixture, "runtime-output-reenters-the-canonical-reducer");
     let mut state = entity_state(2_000);
     state.reserves.insert(1, BigInt::from(100));
-    let nested = CanonicalEntityTx::from_frame_projection(
-        EntityTxKind::JAbortSentBatch,
-        CanonicalValue::Object(vec![
-            (
-                "reason".into(),
-                CanonicalValue::String("runtime-output".into()),
-            ),
-            ("requeueToCurrent".into(), CanonicalValue::Bool(true)),
-        ]),
-    )
-    .expect("nested abort");
-    authorize_runtime_output(
-        &state,
-        &CrossJurisdictionRuntimeOutput {
-            source_entity_id: HUB.into(),
-            source_signer_id: HUB.into(),
-            target_entity_id: HUB.into(),
-            entity_txs: vec![nested.clone()],
-        },
-        &authority(),
-    )
-    .expect("self Runtime output authority");
+    state
+        .record_emitted_self_continuations(&[emitted_abort()])
+        .expect("previous frame");
+    let nested = nested_abort("runtime-output");
+    authorize_runtime_output(&mut state, &self_output(vec![nested.clone()]), &authority())
+        .expect("self Runtime output authority");
+    assert!(state.pending_self_continuations.is_empty());
     let decoded = decode_local_entity_control_tx(&nested)
         .expect("decode nested tx")
         .expect("nested control tx");

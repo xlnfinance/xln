@@ -18,9 +18,9 @@
         "__xlnType": "Map",
         "value": [
           [
-            "0x19372cf43591c1cccd34cd103eaa19cb75c9e935e99dfa5e9a18c9d2327a83b8",
+            "0x8674267d404d1d4463dd5c164b1f137e98276d928d5ed77a4eccc04367cf3597",
             {
-              "importId": "0x19372cf43591c1cccd34cd103eaa19cb75c9e935e99dfa5e9a18c9d2327a83b8",
+              "importId": "0x8674267d404d1d4463dd5c164b1f137e98276d928d5ed77a4eccc04367cf3597",
               "request": {
                 "blockTimeMs": 3000,
                 "chainId": 2414086651,
@@ -37,13 +37,13 @@
                 ],
                 "ticker": "TRX"
               },
-              "requestHash": "0x19372cf43591c1cccd34cd103eaa19cb75c9e935e99dfa5e9a18c9d2327a83b8"
+              "requestHash": "0x8674267d404d1d4463dd5c164b1f137e98276d928d5ed77a4eccc04367cf3597"
             }
           ],
           [
-            "0xfa7900cdf6d162539afd79703d09fc6bfaf82e2798ca2acc80a9f8745c3c407e",
+            "0x1e76f9c4cf3e99eee28c098f654cf86345e6b8a5bce4b963f8092068a78fc921",
             {
-              "importId": "0xfa7900cdf6d162539afd79703d09fc6bfaf82e2798ca2acc80a9f8745c3c407e",
+              "importId": "0x1e76f9c4cf3e99eee28c098f654cf86345e6b8a5bce4b963f8092068a78fc921",
               "request": {
                 "blockTimeMs": 1000,
                 "chainId": 31337,
@@ -60,7 +60,7 @@
                 ],
                 "ticker": "ETH"
               },
-              "requestHash": "0xfa7900cdf6d162539afd79703d09fc6bfaf82e2798ca2acc80a9f8745c3c407e"
+              "requestHash": "0x1e76f9c4cf3e99eee28c098f654cf86345e6b8a5bce4b963f8092068a78fc921"
             }
           ]
         ]
@@ -81,9 +81,9 @@
           "entityRegistry": "0x4ee3b4b352750cef922df4bccc89ab3115cd8a01"
         },
         "entityRegistryDeploymentBlock": 10,
-        "importId": "0x19372cf43591c1cccd34cd103eaa19cb75c9e935e99dfa5e9a18c9d2327a83b8",
+        "importId": "0x8674267d404d1d4463dd5c164b1f137e98276d928d5ed77a4eccc04367cf3597",
         "name": "Native TVM",
-        "requestHash": "0x19372cf43591c1cccd34cd103eaa19cb75c9e935e99dfa5e9a18c9d2327a83b8",
+        "requestHash": "0x8674267d404d1d4463dd5c164b1f137e98276d928d5ed77a4eccc04367cf3597",
         "rpcs": [
           "http://127.0.0.1:18545/jsonrpc"
         ],
@@ -120,9 +120,9 @@
           "entityRegistry": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0"
         },
         "entityRegistryDeploymentBlock": 3,
-        "importId": "0xfa7900cdf6d162539afd79703d09fc6bfaf82e2798ca2acc80a9f8745c3c407e",
+        "importId": "0x1e76f9c4cf3e99eee28c098f654cf86345e6b8a5bce4b963f8092068a78fc921",
         "name": "Private Ethereum",
-        "requestHash": "0xfa7900cdf6d162539afd79703d09fc6bfaf82e2798ca2acc80a9f8745c3c407e",
+        "requestHash": "0x1e76f9c4cf3e99eee28c098f654cf86345e6b8a5bce4b963f8092068a78fc921",
         "rpcs": [
           "http://127.0.0.1:18546/"
         ],

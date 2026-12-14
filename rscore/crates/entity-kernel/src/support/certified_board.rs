@@ -34,7 +34,7 @@ impl CertifiedBoardSource {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CertifiedBoardRecord {
     pub stack_key: [u8; 32],
     pub entity_id: [u8; 32],
@@ -42,6 +42,8 @@ pub struct CertifiedBoardRecord {
     pub board_epoch: u64,
     pub previous_board_hash: [u8; 32],
     pub previous_board_valid_until: u64,
+    pub previous_board_hash_2: [u8; 32],
+    pub previous_board_valid_until_2: u64,
     pub source: CertifiedBoardSource,
 }
 
@@ -186,6 +188,14 @@ pub fn canonical_certified_board_record(
             number(record.previous_board_valid_until)?,
         ),
         (
+            "previousBoardHash2",
+            CanonicalValue::String(hex(&record.previous_board_hash_2)),
+        ),
+        (
+            "previousBoardValidUntil2",
+            number(record.previous_board_valid_until_2)?,
+        ),
+        (
             "source",
             CanonicalValue::String(record.source.text().to_string()),
         ),
@@ -317,17 +327,22 @@ fn hash_slots(slots: &[[u8; 32]]) -> [u8; 32] {
     hash.finalize().into()
 }
 
-fn record_hash(record: &CertifiedBoardRecord) -> [u8; 32] {
-    hash_slots(&[
-        domain(b"xln.certified-board.record.v2"),
-        record.stack_key,
-        record.entity_id,
-        record.board_hash,
-        uint_slot(record.board_epoch),
-        record.previous_board_hash,
-        uint_slot(record.previous_board_valid_until),
-        uint_slot(record.source.code()),
-    ])
+impl CertifiedBoardRecord {
+    /// The v3 ABI words committed by TypeScript hashCertifiedBoardRecord.
+    pub fn commitment_hash(&self) -> [u8; 32] {
+        hash_slots(&[
+            domain(b"xln.certified-board.record.v3"),
+            self.stack_key,
+            self.entity_id,
+            self.board_hash,
+            uint_slot(self.board_epoch),
+            self.previous_board_hash,
+            uint_slot(self.previous_board_valid_until),
+            self.previous_board_hash_2,
+            uint_slot(self.previous_board_valid_until_2),
+            uint_slot(self.source.code()),
+        ])
+    }
 }
 
 fn entity_key(stack_key: [u8; 32], entity_id: [u8; 32]) -> [u8; 32] {
@@ -360,7 +375,7 @@ fn project_subtree(
             domain(b"xln.certified-board.leaf.v1"),
             uint_slot(1),
             rows[0].0,
-            record_hash(rows[0].1),
+            rows[0].1.commitment_hash(),
         ]);
         nodes.push(CertifiedBoardStorageNode {
             path: CertifiedBoardStoragePath::Leaf(rows[0].0),
@@ -537,6 +552,8 @@ impl CertifiedBoardState {
                 board_epoch: 0,
                 previous_board_hash: [0; 32],
                 previous_board_valid_until: 0,
+                previous_board_hash_2: [0; 32],
+                previous_board_valid_until_2: 0,
                 source: CertifiedBoardSource::FoundationBootstrapped,
             },
             JurisdictionEvent::EntityRegistered(event) => {
@@ -555,6 +572,8 @@ impl CertifiedBoardState {
                     board_epoch: 0,
                     previous_board_hash: [0; 32],
                     previous_board_valid_until: 0,
+                    previous_board_hash_2: [0; 32],
+                    previous_board_valid_until_2: 0,
                     source: CertifiedBoardSource::EntityRegistered,
                 }
             }
@@ -562,7 +581,7 @@ impl CertifiedBoardState {
                 let entity_id = *event.entity_id.as_bytes();
                 let prior = self
                     .resolve(&entity_id)
-                    .cloned()
+                    .copied()
                     .ok_or_else(|| invalid("ACTIVATION_BEFORE_REGISTRATION"))?;
                 // EntityRegistry increments boardEpochs[entityId] once per
                 // activation and emits the result, so the epoch alone orders
@@ -586,6 +605,7 @@ impl CertifiedBoardState {
                 if previous_board_valid_until.0 == Sign::Minus
                     || previous_board_valid_until.1.len() != 1
                     || previous_board_valid_until.1[0] == 0
+                    || previous_board_valid_until.1[0] > 9_007_199_254_740_991
                 {
                     return Err(invalid("PREVIOUS_EXPIRY_INVALID"));
                 }
@@ -596,6 +616,17 @@ impl CertifiedBoardState {
                     board_epoch,
                     previous_board_hash: event.previous_board_hash,
                     previous_board_valid_until: previous_board_valid_until.1[0],
+                    // A duplicate activation must not advance the retirement window twice.
+                    previous_board_hash_2: if order.is_eq() {
+                        prior.previous_board_hash_2
+                    } else {
+                        prior.previous_board_hash
+                    },
+                    previous_board_valid_until_2: if order.is_eq() {
+                        prior.previous_board_valid_until_2
+                    } else {
+                        prior.previous_board_valid_until
+                    },
                     source: CertifiedBoardSource::BoardActivated,
                 };
                 if order.is_eq() {
@@ -650,16 +681,18 @@ mod tests {
             board_epoch: 0,
             previous_board_hash: [0; 32],
             previous_board_valid_until: 0,
+            previous_board_hash_2: [0; 32],
+            previous_board_valid_until_2: 0,
             source: CertifiedBoardSource::EntityRegistered,
         };
         assert_eq!(
-            record_hash(&record),
-            bytes("0x5efbf9bbd6071f5b3dc8cec178c4a12559c6b2487afde08aaf0a68afa842f279")
+            record.commitment_hash(),
+            bytes("0x34784f122723411f2c290f42789e3365b1ce6accc4d51ce5bf454ba6ea0828f2")
         );
         state.put(record).expect("insert");
         assert_eq!(
             state.board_registry_root,
-            bytes("0x5427fbbbeaad7a2e5dddc8deb3a6cea886c116c51f980a1cf6c6e85f121a47fa")
+            bytes("0xc0dcfb66a01f92e9d33794a9f9bbbbc6441026b664a9ca15b62f887fcf66ce57")
         );
         let nodes = project_certified_board_storage_nodes(&state).expect("project one leaf");
         assert_eq!(nodes.len(), 1);
@@ -669,7 +702,7 @@ mod tests {
         let expected_root = state.board_registry_root;
         let records = state
             .records()
-            .map(|(_, record)| record.clone())
+            .map(|(_, record)| *record)
             .collect::<Vec<_>>();
         let mut restored = CertifiedBoardState {
             stack_key: state.stack_key,
@@ -694,13 +727,15 @@ mod tests {
                     board_epoch: 0,
                     previous_board_hash: [0; 32],
                     previous_board_valid_until: 0,
+                    previous_board_hash_2: [0; 32],
+                    previous_board_valid_until_2: 0,
                     source: CertifiedBoardSource::EntityRegistered,
                 })
                 .expect("insert");
         }
         assert_eq!(
             multi.board_registry_root,
-            bytes("0x49e123523d1ca67412365d898c303d8e3c69de697ca19daffd7f877d0a51333d")
+            bytes("0xef1b0398337eae19f8bdd96e67c1e63c4021d711174f9d8837f7c734ad5eba08")
         );
         let nodes = project_certified_board_storage_nodes(&multi).expect("project tree");
         assert_eq!(nodes.len(), 5);
@@ -763,7 +798,7 @@ mod tests {
             .expect("registration");
         assert_eq!(
             state.board_registry_root,
-            bytes("0x198c607dbe3334e27bc452671a59aa9b948b2c5d3d738db25a7f601daf26faf9")
+            bytes("0x9e4c5551bac4f9289b490a3dbd46021dc546fce2f33f54fe6ccc23e8fa1b21e5")
         );
     }
 
@@ -843,11 +878,30 @@ mod tests {
             .expect("B->A at epoch 2");
         let record = state.resolve(entity_id.as_bytes()).expect("active");
         assert_eq!((record.board_hash, record.board_epoch), ([0xaa; 32], 2));
+        assert_eq!(record.previous_board_hash, [0xbb; 32]);
+        assert_eq!(record.previous_board_valid_until, 105);
+        assert_eq!(record.previous_board_hash_2, [0xaa; 32]);
+        assert_eq!(record.previous_board_valid_until_2, 103);
+        let after_second =
+            bytes("0x1468abc4f1aedb057d26978355c0c199d16044a1b367f007a2d8bf9c20058447");
+        assert_eq!(state.board_registry_root, after_second);
+        state
+            .apply_j_event(&activation(5, 0xb5, 0xbb, 0xaa, 2))
+            .expect("re-delivered epoch 2");
+        assert_eq!(state.board_registry_root, after_second);
         assert_ne!(state.board_registry_root, after_first);
         assert!(rejected(&mut state, &a_to_b).contains("ACTIVATION_STALE"));
         assert!(
             rejected(&mut state, &activation(6, 0xb6, 0xaa, 0xbb, 4))
                 .contains("ACTIVATION_EPOCH_GAP")
         );
+        state
+            .apply_j_event(&activation(7, 0xb7, 0xaa, 0xcc, 3))
+            .expect("A->C at epoch 3");
+        let record = state.resolve(entity_id.as_bytes()).expect("active");
+        assert_eq!(record.previous_board_hash, [0xaa; 32]);
+        assert_eq!(record.previous_board_valid_until, 107);
+        assert_eq!(record.previous_board_hash_2, [0xbb; 32]);
+        assert_eq!(record.previous_board_valid_until_2, 105);
     }
 }

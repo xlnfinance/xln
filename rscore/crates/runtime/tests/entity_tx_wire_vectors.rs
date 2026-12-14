@@ -121,8 +121,8 @@ fn every_typescript_entity_tx_decodes_and_reencodes_byte_identically() {
                 "lendingApprove" | "lendingSetTerms" => {
                     detail.starts_with("RUNTIME_ENTITY_TX_EXECUTION_UNSUPPORTED:")
                 }
-                // The anchor start has no native mirror yet; native ingress
-                // must reject it by name rather than skip it.
+                // Only an internal protocol proposal can carry the signed
+                // anchor. Public Runtime inputs remain forbidden.
                 "j_anchor" => detail == "RUNTIME_ENTITY_TX_EXECUTION_UNSUPPORTED:j_anchor",
                 // This vector deliberately places an ordinary action inside
                 // EntityCommand; collective actions must first be proposed.

@@ -2022,8 +2022,9 @@ fn authorize_semantic_role(
 /// Validate the exact TS Runtime-output boundary before any nested transition
 /// touches state. Source signer authority comes from the route, never from the
 /// target EntityInput envelope or from transport routing metadata.
+/// Successful self-addressed control work consumes its precommitted counts.
 pub fn authorize_runtime_output(
-    state: &EntityStateSlice,
+    state: &mut EntityStateSlice,
     output: &CrossJurisdictionRuntimeOutput,
     authority: &EntityFrameAuthority,
 ) -> Result<(), EntityKernelError> {
@@ -2039,6 +2040,9 @@ pub fn authorize_runtime_output(
             "RUNTIME_OUTPUT_TARGET_MISMATCH:{target}:{}",
             state.entity_id
         )));
+    }
+    if output.entity_txs.is_empty() {
+        return Err(runtime_invalid("RUNTIME_OUTPUT_TXS_MISSING"));
     }
     if source == target
         && output
@@ -2079,7 +2083,7 @@ pub fn authorize_runtime_output(
             }
             authorize_semantic_role(state, &source, &target, tx, route)?;
         }
-        return Ok(());
+        return state.consume_self_continuations(&output.entity_txs);
     }
     let authorize_sibling = || -> Result<(), EntityKernelError> {
         if source == target
@@ -6879,13 +6883,13 @@ mod tests {
 
     #[test]
     fn runtime_output_binds_source_signer_and_semantic_edge_before_apply() {
-        let state = EntityStateSlice::empty("source-hub", 1);
+        let mut state = EntityStateSlice::empty("source-hub", 1);
         let prepare = tx(
             EntityTxKind::PrepareCrossJurisdictionSwap,
             route("intent", false),
         );
         authorize_runtime_output(
-            &state,
+            &mut state,
             &CrossJurisdictionRuntimeOutput {
                 source_entity_id: "source-user".into(),
                 source_signer_id: "source-user-signer".into(),
@@ -6900,7 +6904,7 @@ mod tests {
         )
         .expect("authorized source-user -> source-hub edge");
         let error = authorize_runtime_output(
-            &state,
+            &mut state,
             &CrossJurisdictionRuntimeOutput {
                 source_entity_id: "source-user".into(),
                 source_signer_id: "attacker".into(),
@@ -6965,13 +6969,13 @@ mod tests {
                 "0x1111111111111111111111111111111111111111",
             );
             authorize_runtime_output(
-                &state,
+                &mut state,
                 &output(source, &format!("{source}-signer"), observed),
                 &board,
             )
             .expect("exact observer sibling edge");
             let wrong_account = authorize_runtime_output(
-                &state,
+                &mut state,
                 &output(source, &format!("{source}-signer"), target),
                 &board,
             )
@@ -6982,14 +6986,14 @@ mod tests {
                     .contains("SIBLING_DISPUTE_OBSERVED_MISMATCH")
             );
             let wrong_role = authorize_runtime_output(
-                &state,
+                &mut state,
                 &output(observed, &format!("{observed}-signer"), source),
                 &board,
             )
             .expect_err("wrong observer role");
             assert!(wrong_role.to_string().contains("SEMANTIC_TARGET_MISMATCH"));
             let wrong_signer =
-                authorize_runtime_output(&state, &output(source, "attacker", observed), &board)
+                authorize_runtime_output(&mut state, &output(source, "attacker", observed), &board)
                     .expect_err("wrong observer signer");
             assert!(wrong_signer.to_string().contains("SOURCE_SIGNER_MISMATCH"));
         }
@@ -7022,33 +7026,38 @@ mod tests {
             CanonicalEntityTx::from_frame_projection(kind, data).expect("canonical tx")
         };
 
+        let broadcast = projected(EntityTxKind::JBroadcast, obj(vec![]));
+        let clear = projected(
+            EntityTxKind::RequestCrossJurisdictionClear,
+            obj(vec![
+                ("orderId", string("order-1")),
+                ("cancelRemainder", CanonicalValue::Bool(true)),
+            ]),
+        );
+        state
+            .record_emitted_self_continuations(&[routed(
+                "source-hub",
+                None,
+                vec![broadcast.clone(), clear.clone()],
+            )])
+            .expect("previous frame outputs");
         authorize_runtime_output(
-            &state,
-            &output(
-                "source-hub-signer",
-                vec![projected(EntityTxKind::JBroadcast, obj(vec![]))],
-            ),
+            &mut state,
+            &output("source-hub-signer", vec![broadcast]),
             &current,
         )
         .expect("current validator may run the committed self continuation");
+        assert_eq!(state.pending_self_continuations.len(), 1);
         authorize_runtime_output(
-            &state,
-            &output(
-                "source-hub-signer",
-                vec![projected(
-                    EntityTxKind::RequestCrossJurisdictionClear,
-                    obj(vec![
-                        ("orderId", string("order-1")),
-                        ("cancelRemainder", CanonicalValue::Bool(true)),
-                    ]),
-                )],
-            ),
+            &mut state,
+            &output("source-hub-signer", vec![clear]),
             &current,
         )
         .expect("route signer may continue its own clear");
+        assert!(state.pending_self_continuations.is_empty());
 
         let attacker = authorize_runtime_output(
-            &state,
+            &mut state,
             &output(
                 "attacker",
                 vec![projected(EntityTxKind::JBroadcast, obj(vec![]))],
@@ -7071,7 +7080,7 @@ mod tests {
         ));
 
         let arbitrary = authorize_runtime_output(
-            &state,
+            &mut state,
             &output(
                 "source-hub-signer",
                 vec![projected(EntityTxKind::SetHubConfig, obj(vec![]))],

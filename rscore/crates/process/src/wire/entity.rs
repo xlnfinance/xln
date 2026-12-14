@@ -408,7 +408,7 @@ fn decode_entity_collection(
 }
 
 pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, ProcessError> {
-    let row = exact(tuple(value)?, 29, "entityStateSnapshot")?;
+    let row = exact(tuple(value)?, 30, "entityStateSnapshot")?;
     let mut reserves = BTreeMap::new();
     for value in tuple(&row[4])? {
         let entry = exact(tuple(value)?, 2, "entityReserve")?;
@@ -454,6 +454,7 @@ pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, P
         height: js_number(&row[1], "entityHeight")?,
         timestamp: js_number(&row[2], "entityTimestamp")?,
         entity_command_nonces: decode_entity_command_nonces(&row[11])?,
+        pending_self_continuations: decode_pending_self_continuations(&row[29])?,
         proposals: xln_rscore_entity_kernel::decode_canonical_entity_proposals(
             &crate::canonical::canonical_value(&row[19])?,
         )?,
@@ -562,6 +563,29 @@ pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, P
         // shape is a separate transport change.
         j_history_finality: None,
     })
+}
+
+fn decode_pending_self_continuations(
+    value: &AbiValue,
+) -> Result<BTreeMap<String, u64>, ProcessError> {
+    let mut counts = BTreeMap::new();
+    if matches!(value, AbiValue::Nil) {
+        return Ok(counts);
+    }
+    let entries = tuple(value)?;
+    if entries.is_empty() {
+        return Err(ProcessError::Expected("pendingSelfContinuations"));
+    }
+    for value in entries {
+        let row = exact(tuple(value)?, 2, "selfContinuation")?;
+        let hash = hex_fixed(&row[0], "selfContinuationHash", 32)?;
+        let count = js_number(&row[1], "selfContinuationCount")?;
+        if count == 0 {
+            return Err(ProcessError::Expected("selfContinuationCount"));
+        }
+        map_insert(&mut counts, hash, count, "selfContinuationDuplicate")?;
+    }
+    Ok(counts)
 }
 
 fn decode_entity_command_nonces(
@@ -768,6 +792,30 @@ mod prepared_context_wire_tests {
                 ..
             } if value == "canonical payment note"
         ));
+    }
+
+    #[test]
+    fn pending_self_continuations_wire_preserves_exact_nonzero_counts() {
+        let entry = |size, count| {
+            tuple(vec![
+                AbiValue::Bytes(vec![0xaa; size]),
+                AbiValue::Integer(count),
+            ])
+        };
+        let decode = decode_pending_self_continuations;
+        assert!(decode(&AbiValue::Nil).expect("absent").is_empty());
+        let counts = decode(&tuple(vec![entry(32, 2)])).expect("pending");
+        assert_eq!(counts[&format!("0x{}", "aa".repeat(32))], 2);
+        for invalid in [
+            tuple(vec![]),
+            tuple(vec![entry(31, 1)]),
+            tuple(vec![entry(32, 0)]),
+            tuple(vec![entry(32, -1)]),
+            tuple(vec![entry(32, 9_007_199_254_740_992)]),
+            tuple(vec![entry(32, 1), entry(32, 2)]),
+        ] {
+            assert!(decode(&invalid).is_err());
+        }
     }
 
     #[test]

@@ -1,3 +1,4 @@
+mod anchor;
 mod followups;
 mod history;
 mod ingress;
@@ -5,6 +6,7 @@ mod types;
 
 use xln_rscore_engine::AccountTx;
 
+pub use anchor::apply_j_history_anchor;
 pub(crate) use followups::apply_committed_j_event_claim;
 pub use history::{
     CanonicalJEventBlock, EMPTY_J_HISTORY_ROOT, JHistoryStorageAnchor, canonical_j_event_blocks,

@@ -15,8 +15,8 @@ use crate::LocalEntityTx;
 
 pub use authorization::{assert_signed_entity_command, current_entity_command_board_hash};
 pub use build::build_locally_authored_entity_command;
-pub(crate) use command_codec::decode_collective_action_txs;
 pub use command_codec::decode_signed_entity_command;
+pub(crate) use command_codec::{assert_canonical_signature, decode_collective_action_txs};
 pub use nonce::{
     advance_entity_command_nonce, canonical_entity_command_nonces, get_entity_command_disposition,
     normalize_entity_command_nonce_board,
