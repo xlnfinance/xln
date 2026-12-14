@@ -24,8 +24,9 @@ evidence never authorizes real-funds activation.
    with a real clock: three disputes (own collateral; counterparty owes beyond collateral -> exact
    payout plus debt row; stale dispute against an offline wallet -> watchtower counters) and
    secured/unsecured exits.
-4. Resolve the testnet Hub replay divergence on an isolated copy. The persisted outbox
-   matches the recorded commitment. Keep the replay integrity check and restore health access.
+4. Verify Hub replay and health on a fresh testnet generated from the candidate.
+   The synthetic signed replay now preserves all 21 outbox positions. Equivalence to the
+   deployed H2 failure remains unproven. Keep integrity checks and restore health access.
    The 8 vCPU / 32 GB upgrade is on hold (owner, 2026-12-14, no paid changes).
    Deploy a separately approved green SHA and pass `bun run prod:health:capped-testnet`.
 5. Real mainnet operations runbook drilled: chain/RPC, operator keys, watchtower gas policy,
@@ -42,10 +43,10 @@ evidence never authorizes real-funds activation.
 - Rust (`rscore/`) H1 financial parity and history-reader counterexamples (post-launch high-TPS
   accelerator; TS is the sole v1 launch engine).
 - Certify H1 payments and same-J exchange on a clean revision. The [local results](docs/evidence/exchange-local-20261214.json)
-  include 20,000 payment deliveries and a best drain time of 26.046 s (limit 25 s). Both
-  post-fix 2,000-user runs with the default frame budget settled 20,000 trades in
-  28.492–28.614 s (699–702/s, target 10,000/s). The 1,000-input limit also drained
-  every order in 28.320 s. See [reproduction](docs/parallel.md#7-commands).
+  include 20,000 payment deliveries and a best drain time of 26.046 s (limit 25 s). After
+  deferred hashing, 2,000 users settled 20,000 trades in 27.871 s with four Account
+  workers and 27.777 s with eight (718–720/s, target 10,000/s). The one-second
+  10,000-pair burst took 7.534 s to settle. It cannot certify a 20 s rate. See [reproduction](docs/parallel.md#7-commands).
 - Architecture type-tightening wave (post-v1.1 zero-hurry refactor): expand branded IDs (`B1`),
   eliminate optional fields on `EntityState` (`B2`, state-root change) and schema-derived `AccountTx`/
   `EntityTx` unified hashing (`A3`, consensus-hash change), split `RuntimeReplica` (`B3`), unify

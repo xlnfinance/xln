@@ -422,5 +422,108 @@
         }
       }
     ]
+  },
+  "diagnosticBurst": {
+    "meaning": "One second source schedule. Queue acceptance extended beyond one second. Rejected by the strict 20-second gate. No sustained capacity claim.",
+    "observations": {
+      "baseCommit": "04fde97df46248e945e94185b77831e89cb149da",
+      "trackedChanges": 0,
+      "schema": "xln-production-swap-load-sustained-v2",
+      "sourceReportSha256": "0d680cd185957d51222795561cc41d509f1b5cb48aaf047dbd561f5deb9c3fa6",
+      "accountWorkers": 4,
+      "configuredUsers": 1000,
+      "offeredWindowMs": 1000,
+      "offeredEconomicSwapRate": 10000,
+      "commandObservedElapsedMs": 1463,
+      "matchedElapsedMs": 5820,
+      "fullySettledElapsedMs": 7534,
+      "uniqueOffers": 20000,
+      "committedTrades": 10000,
+      "finalPending": 0,
+      "cancelledOffers": 0,
+      "walGrowthBytes": 6323702,
+      "observedTradesPerSecond": 1327.32,
+      "withinDrain": false,
+      "meets10000": false
+    }
+  },
+  "lazyAdmission": {
+    "meaning": "Same signed TS workload and durability with full equality on repeated senders. Separate runs, no isolation of individual improvements. All counts from local receipts.",
+    "replayedMerge": {
+      "frames": 17,
+      "messages": 14423,
+      "exactOrderContentsAndMultiplicity": true,
+      "referenceMs": 986.716,
+      "candidateMs": 281.089,
+      "sampleCount": 1
+    },
+    "sameJ": [
+      {
+        "baseCommit": "04fde97df46248e945e94185b77831e89cb149da",
+        "trackedChanges": 3,
+        "schema": "xln-production-swap-load-sustained-v2",
+        "sourceReportSha256": "93b6f8ff9ac07034201b85813f10f4b631c2fb8f8bcd954c5876e42e53db1aae",
+        "accountWorkers": 4,
+        "configuredUsers": 2000,
+        "offeredWindowMs": 20000,
+        "offeredEconomicSwapRate": 1000,
+        "commandObservedElapsedMs": 20079,
+        "matchedElapsedMs": 26218,
+        "fullySettledElapsedMs": 27871,
+        "uniqueOffers": 40000,
+        "committedTrades": 20000,
+        "finalPending": 0,
+        "cancelledOffers": 0,
+        "walGrowthBytes": 35621274,
+        "observedTradesPerSecond": 717.59,
+        "withinDrain": false,
+        "meets10000": false,
+        "submitWindowMs": 250
+      },
+      {
+        "baseCommit": "04fde97df46248e945e94185b77831e89cb149da",
+        "trackedChanges": 4,
+        "schema": "xln-production-swap-load-sustained-v2",
+        "sourceReportSha256": "b8b19600db4a6141a857eef9e0feead07ab6992275262c7c805597bd105a5d63",
+        "accountWorkers": 8,
+        "configuredUsers": 2000,
+        "offeredWindowMs": 20000,
+        "offeredEconomicSwapRate": 1000,
+        "commandObservedElapsedMs": 20081,
+        "matchedElapsedMs": 26216,
+        "fullySettledElapsedMs": 27777,
+        "uniqueOffers": 40000,
+        "committedTrades": 20000,
+        "finalPending": 0,
+        "cancelledOffers": 0,
+        "walGrowthBytes": 33011246,
+        "observedTradesPerSecond": 720.02,
+        "withinDrain": false,
+        "meets10000": false,
+        "submitWindowMs": 250
+      },
+      {
+        "baseCommit": "04fde97df46248e945e94185b77831e89cb149da",
+        "trackedChanges": 4,
+        "schema": "xln-production-swap-load-sustained-v2",
+        "sourceReportSha256": "b9d2f38ecf7fadb49fa744028150d638d88c6aeec3333a0b8fc199566d6b5950",
+        "accountWorkers": 4,
+        "configuredUsers": 2000,
+        "offeredWindowMs": 20000,
+        "offeredEconomicSwapRate": 1000,
+        "commandObservedElapsedMs": 20168,
+        "matchedElapsedMs": 26140,
+        "fullySettledElapsedMs": 28375,
+        "uniqueOffers": 40000,
+        "committedTrades": 20000,
+        "finalPending": 0,
+        "cancelledOffers": 0,
+        "walGrowthBytes": 34048611,
+        "observedTradesPerSecond": 704.85,
+        "withinDrain": false,
+        "meets10000": false,
+        "submitWindowMs": 1000
+      }
+    ]
   }
 }

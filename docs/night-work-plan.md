@@ -16,8 +16,8 @@ local test funds. Only a fresh full run on the same clean candidate can certify 
 - **Compatibility** — Deploy the optional Rust process and its client together at
   ABI 41. TypeScript remains the launch engine. Keep signed commitments on recovery.
 - **First external blocker** — The existing testnet fails Hub journal replay.
-  Compare the recovered outbox on an isolated copy before considering a release.
-  Preserve the original WAL, commitments and operator diagnostics.
+  On a fresh testnet check signed outbox order at cold restart before considering
+  a release. The synthetic test passes. The deployed H2 failure is unverified.
 - **Next command** — Run `bun run gate:mainnet --include-soak --include-scale` on a clean
   revision. Retain the first failed step, source identity and test receipts.
 

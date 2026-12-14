@@ -235,6 +235,13 @@ more if drain adds time. The optional check uses the longer of the full window a
 actual settlement duration. Smoke, replay and the two in-memory orderbook benchmarks
 cannot certify that rate.
 
+A separate burst diagnostic used 1,000 users at 20 orders/user/s for one second
+with the same four Account workers. The last enqueue was observed at 1,463 ms
+and settlement finished at 7,534 ms. The strict gate rejected the window. The
+open-loop generator reserves up to 32 offers per Account. With 2,000 users that
+allows 32,000 pairs without reusing settled slots. Keep the dispute proof bound
+intact when sizing a longer test.
+
 For a separate CPU profile set `XLN_HUB_ENGINE_ARGS_H1="--cpu-prof --cpu-prof-dir=$work"`
 inside the function. Use the stand's port lease. Keep the source unchanged while workers
 start. Compare a failed test against its recorded baseline without altering the shared tree.
