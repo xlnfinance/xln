@@ -36,6 +36,9 @@ export type MainnetPreflightStep = {
 const timestampForPath = (): string =>
   new Date().toISOString().replace(/[:.]/g, '-');
 
+export const nativeTronManifestPath = (report: string, stand: string): string =>
+  join(dirname(report), basename(stand) + '.manifest.json');
+
 const readFlagValue = (args: string[], index: number, flag: string): string => {
   const next = args[index + 1];
   if (!next || next.startsWith('--')) throw new Error(`Missing value for ${flag}`);
@@ -48,7 +51,8 @@ export const parseMainnetPreflightArgs = (argv = process.argv.slice(2)): Mainnet
   let includeSoak = false;
   let includeScale = false;
   let keepTestArtifacts = false;
-  let outPath = join('.logs', 'gates', `mainnet-preflight-${timestampForPath()}.json`);
+  // Watchtower and soak clean .logs/gates before the final native manifest verification.
+  let outPath = join('.logs', `mainnet-preflight-${timestampForPath()}.json`);
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -237,7 +241,7 @@ const main = async (): Promise<void> => {
         const step = done.at(-1);
         if (step?.category === 'native' && step.status === 'pass') {
           checkSource();
-          const output = join(dirname(args.outPath), basename(stand) + '.manifest.json');
+          const output = nativeTronManifestPath(args.outPath, stand);
           evidence = sealNativeTronEvidence(stand, output, source);
           generatedOutputs.push(output);
         }

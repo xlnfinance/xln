@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 
+import { assertSoakSourceUnchanged, computeCodeFingerprint } from '../../../scripts/release/run-soak-gate';
 import { MAINNET_GATE } from '../../../scripts/release/mainnet-gate-constants';
 
 import {
@@ -179,4 +180,17 @@ test('mainnet and release gates check disk before expensive browser/runtime gate
 test('CI source checks allow one cold Rust workspace build', () => {
   const releaseGate = readFileSync(join(repoRoot, 'core/scripts/release/run-release-gate.ts'), 'utf8');
   expect(releaseGate).toContain("{ name: 'source checks', command: 'bun run check:src', timeoutMs: 600_000 }");
+});
+
+test('release soak rejects source drift even when git status text stays unchanged', () => {
+  const start = computeCodeFingerprint('release');
+  expect(start.scope).toBe('release');
+  expect(start.gitHead).toBe(execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim());
+  expect(start.trackedFileCount).toBeGreaterThan(0);
+  expect(() => assertSoakSourceUnchanged(start, { ...start, workspaceDirty: !start.workspaceDirty })).not.toThrow();
+  for (const changed of [
+    { ...start, gitHead: 'other' },
+    { ...start, codeHash: 'other' },
+    { ...start, gitStatus: start.gitStatus + '?? core/a.ts' },
+  ]) expect(() => assertSoakSourceUnchanged(start, changed)).toThrow('SOAK_SOURCE_CHANGED');
 });

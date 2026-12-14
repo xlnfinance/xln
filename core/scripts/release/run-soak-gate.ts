@@ -6,6 +6,8 @@ import { dirname, join, resolve } from 'node:path';
 import { execFileSync, spawn, spawnSync, type ChildProcessByStdio } from 'node:child_process';
 import { freemem, loadavg, totalmem } from 'node:os';
 import type { Readable } from 'node:stream';
+import { XLN_RELEASE_PATHS } from '../../../tools/release-snapshot/scope';
+import { readGateSource } from './gate-child-process';
 import { sanitizeChildProcessEnv } from '../../node/api/server/child-process-env';
 import { safeStringify } from '../../protocol/serialization';
 import { isRecord } from '../../support/boundary-guards';
@@ -52,7 +54,9 @@ type SoakPerfSummary = {
 };
 
 type SoakCodeFingerprint = {
-  gitHead: string | null;
+  scope: 'release' | 'workspace';
+  workspaceDirty: boolean;
+  gitHead: string;
   gitBranch: string | null;
   gitStatus: string;
   dirty: boolean;
@@ -275,15 +279,24 @@ const spawnText = (cmd: string, args: string[]): string => {
     stdio: 'pipe',
     encoding: 'utf8',
   });
-  if (result.status !== 0) return '';
+  if (result.status !== 0) {
+    throw new Error(`SOAK_GIT_FAILED:${args.join(' ')}:${String(result.stderr).trim()}`);
+  }
   return String(result.stdout || '').trim();
 };
 
-const computeCodeFingerprint = (): SoakCodeFingerprint => {
-  const gitHead = spawnText('git', ['rev-parse', 'HEAD']) || null;
+// Release receipts bind the same source paths as preflight. Keep unrelated
+// working-tree changes visible without attributing them to the XLN candidate.
+export const computeCodeFingerprint = (profile: SoakProfile): SoakCodeFingerprint => {
+  const source = readGateSource();
   const gitBranch = spawnText('git', ['rev-parse', '--abbrev-ref', 'HEAD']) || null;
-  const gitStatus = spawnText('git', ['status', '--short', '--untracked-files=all']);
-  const sourceRaw = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+  const workspace = spawnText('git', ['status', '--short', '--untracked-files=all']);
+  const release = profile === 'release';
+  const gitStatus = release ? source.dirty : workspace;
+  const sourceRaw = spawnSync('git', [
+    'ls-files', '-z', '--cached', '--others', '--exclude-standard',
+    ...(release ? ['--', ...XLN_RELEASE_PATHS] : []),
+  ], {
     cwd: process.cwd(),
     env: sanitizeChildProcessEnv(process.env),
     stdio: 'pipe',
@@ -310,7 +323,9 @@ const computeCodeFingerprint = (): SoakCodeFingerprint => {
     hash.update('\0');
   }
   return {
-    gitHead,
+    scope: release ? 'release' : 'workspace',
+    workspaceDirty: workspace.length > 0,
+    gitHead: source.head,
     gitBranch,
     gitStatus,
     dirty: gitStatus.length > 0,
@@ -319,6 +334,13 @@ const computeCodeFingerprint = (): SoakCodeFingerprint => {
     trackedFileCount: files.length,
     trackedBytes,
   };
+};
+
+export const assertSoakSourceUnchanged = (start: SoakCodeFingerprint, end: SoakCodeFingerprint): void => {
+  if (start.gitHead !== end.gitHead || start.scope !== end.scope ||
+      start.gitStatus !== end.gitStatus || start.codeHash !== end.codeHash) {
+    throw new Error(`SOAK_SOURCE_CHANGED:${start.gitHead}:${end.gitHead}:${start.codeHash}:${end.codeHash}`);
+  }
 };
 
 const numberOf = (record: Record<string, unknown>, key: string): number | undefined => {
@@ -683,7 +705,7 @@ const main = async (): Promise<void> => {
   const startedAt = Date.now();
   const deadline = args.minutes === null ? null : startedAt + args.minutes * 60_000;
   const results: SoakResult[] = [];
-  const code = computeCodeFingerprint();
+  const code = computeCodeFingerprint(args.profile);
 
   console.log('');
   console.log('='.repeat(76));
@@ -733,6 +755,7 @@ const main = async (): Promise<void> => {
     }
   }
 
+  assertSoakSourceUnchanged(code, computeCodeFingerprint(args.profile));
   const payload = {
     profile: args.profile,
     code,
@@ -752,7 +775,7 @@ const main = async (): Promise<void> => {
   console.log('='.repeat(76));
 };
 
-main().catch((error) => {
+if (import.meta.main) main().catch((error) => {
   console.error('soak gate failed:', error instanceof Error ? error.stack || error.message : String(error));
   process.exit(1);
 });

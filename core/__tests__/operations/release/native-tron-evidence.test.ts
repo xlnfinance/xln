@@ -3,6 +3,8 @@ import { afterEach, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { cleanupTestArtifactsBeforeRun } from '../../../scripts/e2e/harness/test-artifact-cleanup';
+import { nativeTronManifestPath, parseMainnetPreflightArgs } from '../../../scripts/release/run-mainnet-preflight-gate';
 import { buildWatchtowerEvidence, NATIVE_WATCHTOWER_FILES } from '../../../scripts/release/native-watchtower-evidence';
 import {
   assertNativeTronSource, nativeTronArtifacts, reserveNativeTronStand, sealNativeTronEvidence, verifyNativeTronEvidence,
@@ -46,6 +48,22 @@ test('native evidence pins nine allowlisted artifacts to a fresh stand and a spe
   expect(bytes.toString()).not.toContain('private diagnostic');
   expect(() => verifyNativeTronEvidence(stand, evidence, source)).not.toThrow();
   expect(() => sealNativeTronEvidence(stand, output, source)).toThrow('EEXIST');
+});
+
+test('default preflight report and sealed native manifest survive watchtower and soak cleanup', () => {
+  const { root, stand } = fixture();
+  const report = join(root, parseMainnetPreflightArgs([]).outPath);
+  mkdirSync(dirname(report), { recursive: true });
+  const evidence = sealNativeTronEvidence(stand, nativeTronManifestPath(report, stand), source);
+  writeFileSync(report, safeStringify({ nativeEvidence: evidence }));
+  const env = {};
+  for (const reason of ['watchtower-smoke', 'release-gate:ci']) {
+    mkdirSync(join(root, '.logs/gates'), { recursive: true });
+    const cleanup = cleanupTestArtifactsBeforeRun({ cwd: root, env, reason, argv: [] });
+    expect(cleanup.removed).toContain('.logs/gates');
+    verifyNativeTronEvidence(stand, evidence, source);
+    expect(readFileSync(report, 'utf8')).toBe(safeStringify({ nativeEvidence: evidence }));
+  }
 });
 
 test('changed source, artifact, manifest or stand cannot satisfy the pinned evidence', () => {
