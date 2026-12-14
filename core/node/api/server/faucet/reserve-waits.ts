@@ -5,7 +5,7 @@ import { createStructuredLogger } from '../../../../support/logger';
 import { getPerfMs } from '../../../../support/time';
 import { getEntityReplicaById } from '../entities/lookup';
 import { withRuntimeCommittedRead } from '../../../../runtime/frame/lifecycle/writer-lock';
-import { createBoundedLock } from '../../../../support/bounded-lock';
+import { createBoundedLock } from '../../../../support/locks/bounded-lock';
 
 const faucetLog = createStructuredLogger('server.faucet');
 

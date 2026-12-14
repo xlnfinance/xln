@@ -1,5 +1,5 @@
-import type { SerialLock } from '../../support/serial-lock';
 import { errorMessage } from '../../support/boundary-guards';
+import type { SerialLock } from '../../support/locks/serial-lock';
 import type { createStructuredLogger } from '../../support/logger';
 
 type SweepHealthSnapshot = {
@@ -40,7 +40,7 @@ export const createSweepHealthTracker = (failureThreshold = 3): SweepHealthTrack
   };
 };
 
-export { createSerialLock, type SerialLock } from '../../support/serial-lock';
+export { createSerialLock, type SerialLock } from '../../support/locks/serial-lock';
 
 type SweepOutcome = {
   items: number;

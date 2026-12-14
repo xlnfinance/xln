@@ -5,7 +5,7 @@ import { DEV_CHAIN_IDS } from '../../../../jurisdiction/adapter/chain-ids';
 import type { JAdapter, JTokenInfo } from '../../../../jurisdiction/adapter/types';
 import { safeStringify } from '../../../../protocol/serialization';
 import { readPositiveIntegerEnv } from '../../../../config/environment';
-import { createBoundedLock, type BoundedLock } from '../../../../support/bounded-lock';
+import { createBoundedLock, type BoundedLock } from '../../../../support/locks/bounded-lock';
 import type { ExternalWalletApiContext } from './context';
 import { externalWalletLog } from './http';
 

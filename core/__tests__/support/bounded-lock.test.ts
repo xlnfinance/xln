@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { BoundedLockBusyError, createBoundedLock } from '../../support/bounded-lock';
+import { BoundedLockBusyError, createBoundedLock } from '../../support/locks/bounded-lock';
 
 describe('bounded lock', () => {
   test('hands the lock over in FIFO order and ignores a repeated release', async () => {

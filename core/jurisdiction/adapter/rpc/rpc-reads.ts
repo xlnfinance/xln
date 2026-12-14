@@ -1,4 +1,4 @@
-import { createSerialLock } from '../../../support/serial-lock';
+import { createSerialLock } from '../../../support/locks/serial-lock';
 import { toEntityId } from '../../../protocol/identity';
 import type { Provider } from 'ethers';
 import { ethers } from 'ethers';

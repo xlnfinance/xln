@@ -4,7 +4,7 @@ import { safeStringify } from '../../../../protocol/serialization';
 import { createStructuredLogger } from '../../../../support/logger';
 import { getErrorMessage } from '../utils';
 import { faucetFailureBody } from './failure';
-import { BoundedLockBusyError } from '../../../../support/bounded-lock';
+import { BoundedLockBusyError } from '../../../../support/locks/bounded-lock';
 import {
   reserveFaucetLock,
 } from './reserve-waits';

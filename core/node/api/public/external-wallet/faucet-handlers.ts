@@ -12,7 +12,7 @@ import {
 } from './faucet-wallet';
 import { createJsonResponse, externalWalletLog, readFaucetBody, readGasFaucetBody, RequestBodyError } from './http';
 import { parsePositiveDecimalUnits } from '../../../../protocol/boundary/positive-decimal';
-import { BoundedLockBusyError } from '../../../../support/bounded-lock';
+import { BoundedLockBusyError } from '../../../../support/locks/bounded-lock';
 
 /** Typed answers for the faucet's own known conditions; anything else stays a 500. */
 const faucetKnownFailureResponse = (context: ExternalWalletApiContext, error: unknown): Response | null => {
