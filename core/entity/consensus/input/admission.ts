@@ -19,26 +19,26 @@ import {
   getPendingBoardHandoverConfig,
   withBoardAuthority,
 } from '../authority/board-handover';
-import { txFingerprint } from '../../../protocol/state/tx-multiset';
+import { AccountInputReplayIndex } from './account-replays';
 import { RecencyMemo } from '../../../support/collections/recency-memo';
 
 type MempoolIndex = Readonly<{
   length: number;
-  fingerprints: Set<string>;
+  fingerprints: AccountInputReplayIndex;
   hasBoardHandover: boolean;
 }>;
 
 // Bounded identity memo for immutable EntityReplica.mempool snapshots.
-// Ownership of the Set transfers on append (old key deleted before mutating),
+// Ownership of the index transfers on append (old key deleted before mutating),
 // so repeated calls on the same snapshot stay pure while steady Hub ingress
-// drops from O(N^2) txFingerprint/Set rebuilds to O(1) per admitted tx.
+// drops from O(N^2) index rebuilds to O(1) per admitted tx.
 const mempoolIndexMemo = new RecencyMemo<readonly EntityTx[], MempoolIndex>(1_024);
 
 const buildMempoolIndex = (mempool: readonly EntityTx[]): MempoolIndex => {
-  const fingerprints = new Set<string>();
+  const fingerprints = new AccountInputReplayIndex();
   let hasBoardHandover = false;
   for (const tx of mempool) {
-    if (tx.type === 'accountInput') fingerprints.add(txFingerprint(tx));
+    if (tx.type === 'accountInput') fingerprints.admit(tx);
     else if (tx.type === 'boardHandover') hasBoardHandover = true;
   }
   return { length: mempool.length, fingerprints, hasBoardHandover };
@@ -46,7 +46,7 @@ const buildMempoolIndex = (mempool: readonly EntityTx[]): MempoolIndex => {
 
 const readMempoolIndex = (mempool: readonly EntityTx[]): MempoolIndex => {
   if (mempool.length === 0) {
-    return { length: 0, fingerprints: new Set<string>(), hasBoardHandover: false };
+    return { length: 0, fingerprints: new AccountInputReplayIndex(), hasBoardHandover: false };
   }
   const cached = mempoolIndexMemo.get(mempool);
   if (cached && cached.length === mempool.length) return cached;
@@ -55,8 +55,8 @@ const readMempoolIndex = (mempool: readonly EntityTx[]): MempoolIndex => {
   return built;
 };
 
-const takeMempoolIndex = (mempool: readonly EntityTx[]): { fingerprints: Set<string>; hasBoardHandover: boolean } => {
-  if (mempool.length === 0) return { fingerprints: new Set<string>(), hasBoardHandover: false };
+const takeMempoolIndex = (mempool: readonly EntityTx[]): { fingerprints: AccountInputReplayIndex; hasBoardHandover: boolean } => {
+  if (mempool.length === 0) return { fingerprints: new AccountInputReplayIndex(), hasBoardHandover: false };
   const cached = mempoolIndexMemo.get(mempool);
   if (cached && cached.length === mempool.length) {
     mempoolIndexMemo.delete(mempool);
@@ -108,10 +108,7 @@ export const appendEntityMempoolTransactions = (
       appended.push(tx);
       continue;
     }
-    const fingerprint = txFingerprint(tx);
-    if (seen.has(fingerprint)) continue;
-    seen.add(fingerprint);
-    appended.push(tx);
+    if (seen.admit(tx)) appended.push(tx);
   }
   mempoolIndexMemo.set(appended, { length: appended.length, fingerprints: seen, hasBoardHandover });
   return appended;

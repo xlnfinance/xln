@@ -8,6 +8,7 @@ import { hashJPrefixAttestation } from '../../../jurisdiction/machine/history/j-
 import { getEffectiveEntityInputTxs } from '../output/envelope';
 import { accountInputProposal } from '../../../account/consensus/flush';
 import { txFingerprint } from '../../../protocol/state/tx-multiset';
+import { AccountInputReplayIndex } from './account-replays';
 
 const entityInputMergeLog = createStructuredLogger('entity.input.merge');
 
@@ -46,19 +47,8 @@ const mergeJEventTxs = (txs: EntityTx[]): EntityTx[] => {
 };
 
 const mergeExactAccountInputReplays = (txs: EntityTx[]): EntityTx[] => {
-  const merged: EntityTx[] = [];
-  const seen = new Set<string>();
-  for (const tx of txs) {
-    if (tx.type !== 'accountInput') {
-      merged.push(tx);
-      continue;
-    }
-    const fingerprint = txFingerprint(tx);
-    if (seen.has(fingerprint)) continue;
-    seen.add(fingerprint);
-    merged.push(tx);
-  }
-  return merged;
+  const seen = new AccountInputReplayIndex();
+  return txs.filter(tx => tx.type !== 'accountInput' || seen.admit(tx));
 };
 
 export const prioritizeScheduledWakeTransactions = (txs: EntityTx[]): EntityTx[] => {
