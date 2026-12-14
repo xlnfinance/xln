@@ -64,8 +64,9 @@ const hasPinnedBody = (workspace: SettlementWorkspace): workspace is PinnedSettl
   Array.isArray(workspace.compiledDiffs)
     && Array.isArray(workspace.compiledForgiveDebts)
     && hasNonEmptyString(workspace.settlementHash)
+    && typeof workspace.nonceAtSign === 'number'
     && Number.isSafeInteger(workspace.nonceAtSign)
-    && workspace.nonceAtSign! > 0
+    && workspace.nonceAtSign > 0
     && workspace.postSettlementDisputeProof !== undefined;
 
 export const isUnsignedSettlementWorkspace = (

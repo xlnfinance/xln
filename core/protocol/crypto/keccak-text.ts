@@ -16,7 +16,7 @@ const HEX_BYTE = Array.from({ length: 256 }, (_, value) => value.toString(16).pa
 
 const toHexDigest = (digest: Uint8Array): string => {
   let hex = '0x';
-  for (let index = 0; index < digest.length; index += 1) hex += HEX_BYTE[digest[index]!];
+  for (const byte of digest) hex += HEX_BYTE[byte] ?? '';
   return hex;
 };
 

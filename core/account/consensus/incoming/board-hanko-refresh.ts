@@ -144,8 +144,12 @@ const verifyBoardHankoRefreshWitnesses = async (
   events: string[],
 ): Promise<
   HandleAccountInputResult
-  | { verifiedDispute?: ValidatedCounterpartyDisputeHanko }
+  | { frameHanko: string; verifiedDispute?: ValidatedCounterpartyDisputeHanko }
 > => {
+  const frameHanko = boardHankoRefresh.frameHanko;
+  if (!frameHanko) {
+    return rejectBoardHankoRefresh('ACCOUNT_BOARD_HANKO_REFRESH_FRAME_HANKO_INVALID', events);
+  }
   const frameAuthority = {
     ...(securityContext.counterpartyCertifiedBoard
       ? { registeredBoardHash: securityContext.counterpartyCertifiedBoard.boardHash }
@@ -153,7 +157,7 @@ const verifyBoardHankoRefreshWitnesses = async (
     allowPreviousBoard: false,
   };
   const verifiedFrame = await securityContext.verifyHanko(
-    boardHankoRefresh.frameHanko!,
+    frameHanko,
     metadata.currentFrameHash,
     input.fromEntityId,
     frameAuthority,
@@ -168,7 +172,7 @@ const verifyBoardHankoRefreshWitnesses = async (
     if (hasStoredCounterpartyDispute(account)) {
       return rejectBoardHankoRefresh('ACCOUNT_BOARD_HANKO_REFRESH_DISPUTE_HANKO_MISSING', events);
     }
-    return {};
+    return { frameHanko };
   }
 
   const expectedHash = account.counterpartyDisputeHash?.toLowerCase();
@@ -196,7 +200,7 @@ const verifyBoardHankoRefreshWitnesses = async (
       securityContext,
       false,
     );
-    return verifiedDispute ? { verifiedDispute } : {};
+    return verifiedDispute ? { frameHanko, verifiedDispute } : { frameHanko };
   } catch (error) {
     return rejectAccountInputEvidenceError(error, events);
   }
@@ -224,7 +228,7 @@ export const handleBoardHankoRefresh = async (
 
   // Witness rotation never changes bilateral money or the on-chain nonce.
   // Install authority metadata only after every supplied hash is verified.
-  account.counterpartyFrameHanko = boardHankoRefresh.frameHanko!;
+  account.counterpartyFrameHanko = witnesses.frameHanko;
   if (witnesses.verifiedDispute) {
     account.counterpartyDisputeProofHanko = witnesses.verifiedDispute.hanko;
   }

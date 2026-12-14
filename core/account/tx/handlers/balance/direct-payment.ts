@@ -204,8 +204,9 @@ export function handleDirectPayment(
   commitDeltaDraft(account.state, delta);
   appendPaymentEvent(account, accountTx.data, parties, byLeft, counterparty, events);
   if (forward) {
+    const finalHop = forward.route.at(-1) ?? '';
     events.push(
-      `↪️ Forwarding payment to ${forward.route.at(-1)!.slice(-4)} via ${forward.route.length - 1} more hops`,
+      `↪️ Forwarding payment to ${finalHop.slice(-4)} via ${forward.route.length - 1} more hops`,
     );
   }
   return withAccountTxCandidateEffects(accountTxApplied(events), forward ? [forward] : []);

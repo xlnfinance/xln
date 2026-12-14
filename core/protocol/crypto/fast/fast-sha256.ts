@@ -51,8 +51,9 @@ export const hmacSha256 = (key: Uint8Array, data: Uint8Array): Uint8Array => {
   const inner = new Uint8Array(BLOCK);
   const outer = new Uint8Array(BLOCK);
   for (let index = 0; index < BLOCK; index += 1) {
-    inner[index] = blockKey[index]! ^ 0x36;
-    outer[index] = blockKey[index]! ^ 0x5c;
+    const byte = blockKey[index] ?? 0;
+    inner[index] = byte ^ 0x36;
+    outer[index] = byte ^ 0x5c;
   }
   return wasmDigest(hasher, outer, wasmDigest(hasher, inner, data));
 };

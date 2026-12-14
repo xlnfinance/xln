@@ -122,7 +122,9 @@ export class BinaryReader {
   }
 
   u8(): number {
-    return this.raw(1)[0]!;
+    const byte = this.raw(1)[0];
+    if (byte === undefined) throw new Error(this.code);
+    return byte;
   }
 
   u16(): number {

@@ -136,15 +136,16 @@ export const applyAccountEnvelopeUpdate = (
       [...update.finality.finalizedTokenIds],
     );
   }
-  const pending = account.disputePrepare?.pendingOrderbookRemovalIds;
-  if (!pending?.includes(update.orderId)) {
+  const prepare = account.disputePrepare;
+  const pending = prepare?.pendingOrderbookRemovalIds;
+  if (!prepare || !pending?.includes(update.orderId)) {
     throw new Error(`DISPUTE_BOOK_REMOVAL_NOT_PENDING:${update.orderId}`);
   }
-  account.disputePrepare!.pendingOrderbookRemovalIds = pending.filter(
-    orderId => orderId !== update.orderId,
-  );
-  if (account.disputePrepare!.pendingOrderbookRemovalIds.length === 0) {
-    delete account.disputePrepare!.pendingOrderbookRemovalIds;
+  const remaining = pending.filter(orderId => orderId !== update.orderId);
+  if (remaining.length === 0) {
+    delete prepare.pendingOrderbookRemovalIds;
+  } else {
+    prepare.pendingOrderbookRemovalIds = remaining;
   }
   return undefined;
 };

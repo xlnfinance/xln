@@ -401,7 +401,9 @@ export const primeRecoveredHankoSignatures = async (
       const bytes = ethers.getBytes(signature);
       records.set(digestBytes, base);
       records.set(bytes.subarray(0, 64), base + 32);
-      records[base + 96] = bytes[64]! - 27;
+      const recovery = bytes[64];
+      if (recovery === undefined) throw new Error('SIGNATURE_LENGTH_INVALID');
+      records[base + 96] = recovery - 27;
     });
   }
   const addresses = await recoverAddressesBatch(records);

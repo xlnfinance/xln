@@ -208,7 +208,8 @@ const decryptInboundEnvelopeUncached = (
   accountTx: HtlcLockTx,
   contextHash: ReturnType<typeof computeHtlcEnvelopeContextHash>,
 ): DecryptedInboundEnvelope => {
-  const layer = encryptedHtlcLayer(accountTx.data.envelope)!;
+  const layer = encryptedHtlcLayer(accountTx.data.envelope);
+  if (!layer) return { rejectReason: 'decrypt_failed' };
   let plaintext: Uint8Array;
   try {
     plaintext = decryptOpaqueHtlcBytes(

@@ -68,7 +68,8 @@ export function persistVerifiedPaymentSecret(
   if (entry.tokenId !== undefined && entry.tokenId !== lock.tokenId) {
     throw new Error(`PAYBOOK_TOKEN_CONFLICT:${lock.hashlock}`);
   }
-  const account = state.accounts.get(counterpartyId)!;
+  const account = state.accounts.get(counterpartyId);
+  if (!account) throw new Error(`PAYBOOK_COUNTERPARTY_ACCOUNT_MISSING:${counterpartyId}`);
   const localSentLock = lock.senderIsLeft === (account.state.leftEntity.toLowerCase() === state.entityId.toLowerCase());
   // entry.amount is the inbound lock amount (forwarder, final recipient) or the
   // recipient amount (originator). Our own outbound lock carries that minus

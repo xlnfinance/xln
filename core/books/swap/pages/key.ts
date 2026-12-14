@@ -62,8 +62,13 @@ export const decodeBookPricePageKey = (bytes: Uint8Array): BookPricePageKey => {
   const priceBytes = bytes.subarray(1, 1 + priceLength);
   if (priceBytes[0] === 0) throw new Error('BOOK_PAGE_KEY_PRICE_NON_MINIMAL');
   const pageOffset = bytes.length - 2;
+  const highByte = bytes[pageOffset];
+  const lowByte = bytes[pageOffset + 1];
+  if (highByte === undefined || lowByte === undefined) {
+    throw new Error(`BOOK_PAGE_KEY_LENGTH_INVALID:${bytes.length}`);
+  }
   return {
     priceTicks: decodeUnsignedBytes(priceBytes),
-    pageSequence: (bytes[pageOffset]! << 8) | bytes[pageOffset + 1]!,
+    pageSequence: (highByte << 8) | lowByte,
   };
 };

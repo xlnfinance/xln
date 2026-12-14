@@ -64,7 +64,7 @@ const HEX_BYTE = Array.from({ length: 256 }, (_, value) => value.toString(16).pa
 const keyIdentity = (bytes: Uint8Array): string => {
   if (bytes.length === 0) throw new Error('RADIX_OVERLAY_KEY_EMPTY');
   let output = '';
-  for (let index = 0; index < bytes.length; index += 1) output += HEX_BYTE[bytes[index]!];
+  for (const byte of bytes) output += HEX_BYTE[byte] ?? '';
   return output;
 };
 

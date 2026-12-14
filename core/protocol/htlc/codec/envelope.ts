@@ -115,17 +115,24 @@ const contextAt = (
   binding: HtlcEnvelopeBinding,
   hopForwardAmounts: Map<string, bigint>,
   hopAccountDomains: readonly Readonly<{ chainId: number; depositoryAddress: string }>[],
-): HtlcEnvelopeContext => ({
-  fromEntityId: route[hopIndex - 1]!,
-  toEntityId: route[hopIndex]!,
-  domain: hopAccountDomains[hopIndex - 1] ?? (() => { throw new Error(`Missing Account domain for hop ${hopIndex}`); })(),
-  hashlock: binding.hashlock,
-  tokenId: binding.tokenId,
-  amount: inboundAmountAt(route, hopIndex, binding.senderLockAmount, hopForwardAmounts),
-  timelock: binding.timelock - BigInt(hopIndex - 1) * BigInt(resolveHtlcTimingProfile(binding.chainId).minTimelockDeltaMs),
-  revealBeforeHeight: binding.revealBeforeHeight
-    - (hopIndex - 1) * paymentRevealHeightDeltaBlocks(binding.blockTimeMs, binding.chainId),
-});
+): HtlcEnvelopeContext => {
+  const fromEntityId = route[hopIndex - 1];
+  const toEntityId = route[hopIndex];
+  const domain = hopAccountDomains[hopIndex - 1];
+  if (!fromEntityId || !toEntityId) throw new Error(`Missing Entity hop for index ${hopIndex}`);
+  if (!domain) throw new Error(`Missing Account domain for hop ${hopIndex}`);
+  return {
+    fromEntityId,
+    toEntityId,
+    domain,
+    hashlock: binding.hashlock,
+    tokenId: binding.tokenId,
+    amount: inboundAmountAt(route, hopIndex, binding.senderLockAmount, hopForwardAmounts),
+    timelock: binding.timelock - BigInt(hopIndex - 1) * BigInt(resolveHtlcTimingProfile(binding.chainId).minTimelockDeltaMs),
+    revealBeforeHeight: binding.revealBeforeHeight
+      - (hopIndex - 1) * paymentRevealHeightDeltaBlocks(binding.blockTimeMs, binding.chainId),
+  };
+};
 
 /**
  * Create layered onion envelopes from route

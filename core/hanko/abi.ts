@@ -46,8 +46,8 @@ const bytesArrayEnc = (values: readonly string[]): string => {
   let heads = '';
   let tails = '';
   let offset = 32 * values.length;
-  for (let index = 0; index < values.length; index += 1) {
-    const encoded = bytesEnc(values[index]!);
+  for (const value of values) {
+    const encoded = bytesEnc(value);
     heads += uintWord(BigInt(offset));
     tails += encoded;
     offset += encoded.length / 2;
@@ -57,7 +57,7 @@ const bytesArrayEnc = (values: readonly string[]): string => {
 
 const uintArray = (values: readonly bigint[]): string => {
   let out = uintWord(BigInt(values.length));
-  for (let index = 0; index < values.length; index += 1) out += uintWord(values[index]!);
+  for (const value of values) out += uintWord(value);
   return out;
 };
 
@@ -81,8 +81,8 @@ export const encodeHankoAbi = (envelope: HankoAbiEnvelope): string => {
   const [placeholders, packed, claims, memberSignatures] = envelope;
 
   let placeholdersEnc = uintWord(BigInt(placeholders.length));
-  for (let index = 0; index < placeholders.length; index += 1) {
-    placeholdersEnc += bytes32Word(placeholders[index]!);
+  for (const placeholder of placeholders) {
+    placeholdersEnc += bytes32Word(placeholder);
   }
   const packedEnc = bytesEnc(packed);
 
@@ -90,8 +90,7 @@ export const encodeHankoAbi = (envelope: HankoAbiEnvelope): string => {
   let claimsHeads = '';
   let claimsTails = '';
   let claimOffset = 32 * claims.length;
-  for (let index = 0; index < claimEncodings.length; index += 1) {
-    const encoded = claimEncodings[index]!;
+  for (const encoded of claimEncodings) {
     claimsHeads += uintWord(BigInt(claimOffset));
     claimsTails += encoded;
     claimOffset += encoded.length / 2;

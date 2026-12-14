@@ -44,7 +44,7 @@ export const recoverShortHankoEntityId = (hanko: string, digest: string): HankoH
 
 const packSingle = (signature: string): HankoHex => {
   const bytes = ethers.getBytes(signature);
-  const recovery = bytes[64]!;
+  const recovery = bytes[64];
   if (recovery !== 0 && recovery !== 1 && recovery !== 27 && recovery !== 28) {
     throw new Error('SHORT_HANKO_RECOVERY_INVALID');
   }
@@ -68,7 +68,8 @@ export const compactHankoForChain = (hanko: HankoString, digest: string): HankoS
     || envelope.memberSignatures.length !== 0
     || envelope.claims.length !== 1
   ) return hanko;
-  const claim = envelope.claims[0]!;
+  const claim = envelope.claims[0];
+  if (!claim) return hanko;
   if (
     claim.entityIndexes.length !== 1 || claim.entityIndexes[0] !== 0n
     || claim.weights.length !== 1 || claim.weights[0] !== 1n
@@ -79,8 +80,9 @@ export const compactHankoForChain = (hanko: HankoString, digest: string): HankoS
   if (signatures.length !== 1) return hanko;
   const recovered = recoverHankoSignatures(asHankoBytes32(digest, 'DIGEST'), envelope.packedSignatures);
   const signerId = recovered[0]?.signerEntityId;
-  if (!signerId || lazySingleSignerEntityId(`0x${signerId.slice(-40)}`) !== claim.entityId) return hanko;
-  return signatures[0]! as HankoString;
+  const firstSignature = signatures[0];
+  if (!firstSignature || !signerId || lazySingleSignerEntityId(`0x${signerId.slice(-40)}`) !== claim.entityId) return hanko;
+  return firstSignature as HankoString;
 };
 
 /** Target entity id of a chain-bound Hanko (short or full) without verifying it. */

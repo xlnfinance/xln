@@ -95,9 +95,11 @@ export function revealHashLadder(proof: HashLadderProof, fillRatio: number): Has
     return { fillRatio: ratio, binary: proof.fullSecret, fullSecret: proof.fullSecret };
   }
   const digits = nibbles(ratio);
-  const reveals = proof.nibbleBases.map((base, index) =>
-    hashSteps(base, HASHLADDER_MAX_NIBBLE - digits[index]!),
-  ) as [string, string, string, string];
+  const reveals = proof.nibbleBases.map((base, index) => {
+    const digit = digits[index];
+    if (digit === undefined) throw new Error('HASHLADDER_NIBBLE_INDEX_MISSING');
+    return hashSteps(base, HASHLADDER_MAX_NIBBLE - digit);
+  }) as [string, string, string, string];
   return {
     fillRatio: ratio,
     binary: encodeHashLadderPartialBinary(ratio, reveals),
@@ -158,7 +160,11 @@ function verifyHashLadderReveal(
   }
   if (!reveals || reveals.length !== HASHLADDER_NIBBLE_COUNT) return false;
   const digits = nibbles(ratio);
-  const roots = reveals.map((reveal, index) => hashSteps(reveal, digits[index]!));
+  const roots = reveals.map((reveal, index) => {
+    const digit = digits[index];
+    if (digit === undefined) throw new Error('HASHLADDER_NIBBLE_INDEX_MISSING');
+    return hashSteps(reveal, digit);
+  });
   return partialRootFromRoots(roots).toLowerCase() === commitment.partialRoot.toLowerCase();
 }
 

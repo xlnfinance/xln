@@ -69,8 +69,7 @@ export const inspectAccountJClaimProof = (
   let expectedHash = normalizedRoot;
   let previousBit = -1;
   const path: AccountJClaimProofPath = [];
-  for (let index = 0; index < proof.nodes.length; index += 1) {
-    const node = proof.nodes[index]!;
+  for (const [index, node] of proof.nodes.entries()) {
     const actualHash = hashAccountJClaimNode(node);
     if (actualHash !== expectedHash) throw new Error(`ACCOUNT_J_CLAIM_PROOF_LINK_INVALID:${index}`);
     if (node.type === 'leaf') {

@@ -736,8 +736,8 @@ const classifyIncomingValidationFailure = (
       ),
     };
   }
-  const proposal = accountInputProposal(input)!;
-  if (!proposal.frameHanko) {
+  const proposal = accountInputProposal(input);
+  if (!proposal?.frameHanko) {
     throw new Error('INBOUND_ACCOUNT_FRAME_HANKO_MISSING_AFTER_VALIDATION');
   }
   return {

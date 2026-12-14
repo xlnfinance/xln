@@ -227,7 +227,8 @@ const scanPathBytes = (targetPath: string): PathByteScan => {
 
   const stack = [targetPath];
   while (stack.length > 0 && canScanMore()) {
-    const current = stack.pop()!;
+    const current = stack.pop();
+    if (current === undefined) break;
     entries += 1;
     try {
       const stats = lstatSync(current);

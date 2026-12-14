@@ -173,13 +173,14 @@ export const resolveFinalizedCrossJurisdictionRouteLeg = (input: {
   }
   const localStack = input.localStack.toLowerCase();
   const exact = candidates.filter(role => input.route[role].jurisdiction.toLowerCase() === localStack);
-  if (exact.length !== 1) {
+  const [matchedRole] = exact;
+  if (!matchedRole || exact.length !== 1) {
     throw haltRuntimeFailure(
       'CROSS_J_FINALITY_LEG',
       `CROSS_J_FINALITY_LEG_${exact.length === 0 ? 'MISSING' : 'AMBIGUOUS'}:` + input.route.orderId,
     );
   }
-  return exact[0]!;
+  return matchedRole;
 };
 
 /**

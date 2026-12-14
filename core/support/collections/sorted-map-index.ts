@@ -5,7 +5,9 @@ const binarySearch = (keys: readonly string[], key: string): { found: boolean; i
   let hi = keys.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    const order = compareAscii(keys[mid]!, key);
+    const midKey = keys[mid];
+    if (midKey === undefined) break;
+    const order = compareAscii(midKey, key);
     if (order < 0) lo = mid + 1;
     else hi = mid;
   }

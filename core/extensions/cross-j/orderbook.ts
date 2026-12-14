@@ -115,8 +115,9 @@ export const getCrossJurisdictionLocalUsdCapError = (
     entityId === normalizeEntityRef(route.target.entityId)
     && localStack === String(route.target.jurisdiction).toLowerCase()
   ) roles.push('target');
-  if (roles.length === 1) {
-    return getCrossJurisdictionLegUsdCapError(state, route, roles[0]!);
+  const [soleRole] = roles;
+  if (roles.length === 1 && soleRole) {
+    return getCrossJurisdictionLegUsdCapError(state, route, soleRole);
   }
   return `CROSS_J_BOOK_USD_VALIDATOR_LEG_INVALID:order=${route.orderId}:entity=${entityId}:stack=${localStack}:matches=${roles.length}`;
 };

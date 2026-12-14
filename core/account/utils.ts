@@ -176,7 +176,7 @@ const TOKEN_REGISTRY: Record<number, { symbol: string; name: string; decimals: T
   Object.fromEntries(
     CATALOG_TOKENS.map(({ symbol, name, decimals }, index) => [
       index + 1,
-      { symbol, name, decimals, color: TOKEN_COLORS[index]! },
+      { symbol, name, decimals, color: TOKEN_COLORS[index] ?? TOKEN_COLORS[0] },
     ]),
   );
 
@@ -342,10 +342,11 @@ export function buildDefaultEntitySwapPairs(
   const uniqueTokenIds = Array.from(new Set(tokenIds.filter(id => Number.isFinite(id) && id > 0)));
 
   for (let i = 0; i < uniqueTokenIds.length; i++) {
+    const left = uniqueTokenIds[i];
+    if (left === undefined) continue;
     for (let j = i + 1; j < uniqueTokenIds.length; j++) {
-      const left = uniqueTokenIds[i]!;
-      const right = uniqueTokenIds[j]!;
-      if (left === right) continue;
+      const right = uniqueTokenIds[j];
+      if (right === undefined || left === right) continue;
       const oriented = getSwapPairOrientation(left, right);
       const key = `${oriented.baseTokenId}/${oriented.quoteTokenId}`;
       if (seen.has(key)) continue;

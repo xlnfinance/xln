@@ -45,7 +45,7 @@ const HEX_BYTE = Array.from({ length: 256 }, (_, value) => value.toString(16).pa
 
 export const radixBytesKey = (bytes: Uint8Array): string => {
   let output = '0x';
-  for (let index = 0; index < bytes.length; index += 1) output += HEX_BYTE[bytes[index]!];
+  for (const byte of bytes) output += HEX_BYTE[byte] ?? '';
   return output;
 };
 
@@ -201,8 +201,8 @@ export const deleteRadixNode = <K, V>(
     remainingCount += 1;
     survivor = entry;
   }
-  if (remainingCount === 0) return { node: null, deleted: true };
-  if (remainingCount === 1) return { node: survivor!, deleted: true };
+  if (remainingCount === 0 || !survivor) return { node: null, deleted: true };
+  if (remainingCount === 1) return { node: survivor, deleted: true };
   return { node: replaceRadixBranchChild(node, slot, updated.node ?? undefined), deleted: true };
 };
 
@@ -256,7 +256,8 @@ const collapseChildren = <K, V>(
   previous?: ValueBranch<K, V>,
 ): ValueNode<K, V> | null => {
   if (children.length === 0) return null;
-  if (children.length === 1) return children[0]!;
+  const [firstChild] = children;
+  if (children.length === 1 && firstChild) return firstChild;
   return makeRadixBranch(options, path, children, previous);
 };
 
@@ -321,7 +322,8 @@ const foldEmpty = <K, V>(
     });
   }
   if (leaves.length === 0) return { node: null, delta: 0 };
-  if (leaves.length === 1) return { node: leaves[0]!, delta: 1 };
+  const [firstLeaf] = leaves;
+  if (leaves.length === 1 && firstLeaf) return { node: firstLeaf, delta: 1 };
   return {
     node: buildRadixValueTree(
       leaves,

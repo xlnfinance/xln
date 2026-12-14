@@ -53,10 +53,11 @@ export function requireAccountClauseEvaluatorAddress(
   if (matches.length === 0) {
     throw new Error(`ACCOUNT_PROOF_JURISDICTION_NOT_FOUND:${domain.chainId}:${depository}`);
   }
-  if (matches.length > 1) {
+  const [match] = matches;
+  if (!match || matches.length > 1) {
     throw new Error(`ACCOUNT_PROOF_JURISDICTION_AMBIGUOUS:${domain.chainId}:${depository}`);
   }
-  return matches[0]!.clauseEvaluator;
+  return match.clauseEvaluator;
 }
 
 export const buildAccountProofBodyFromJurisdictions = (

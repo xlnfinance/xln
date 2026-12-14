@@ -28,9 +28,11 @@ export const isSecretAckPendingPayment = (
 ): entry is SecretAckPendingPayment => hasInboundPayment(entry)
   && hasNonEmptyString(entry.secret)
   && entry.secretAckPending === true
+  && typeof entry.secretAckStartedAt === 'number'
+  && typeof entry.secretAckDeadlineAt === 'number'
   && Number.isSafeInteger(entry.secretAckStartedAt)
   && Number.isSafeInteger(entry.secretAckDeadlineAt)
-  && entry.secretAckDeadlineAt! >= entry.secretAckStartedAt!;
+  && entry.secretAckDeadlineAt >= entry.secretAckStartedAt;
 
 export const isDisputeReadyPayment = (
   entry: PaybookEntry,

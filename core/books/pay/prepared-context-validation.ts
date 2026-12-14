@@ -101,9 +101,15 @@ const validateOriginRoute = (origin: HtlcPreparedInfraContext['originated'][numb
     throw new Error('HTLC_PREPARED_ORIGIN_ROUTE_INVALID');
   }
   origin.route.forEach((routeEntityId: string) => bytes32(routeEntityId, 'HTLC_PREPARED_ORIGIN_ROUTE_ENTITY_INVALID'));
-  if (origin.route[0] === origin.route.at(-1)) {
+  const originEntityId = origin.route[0];
+  if (originEntityId === origin.route.at(-1)) {
     const intermediates = origin.route.slice(1, -1);
-    if (intermediates.length < 2 || new Set(intermediates).size !== intermediates.length || intermediates.includes(origin.route[0]!)) {
+    if (
+      !originEntityId
+      || intermediates.length < 2
+      || new Set(intermediates).size !== intermediates.length
+      || intermediates.includes(originEntityId)
+    ) {
       throw new Error('HTLC_PREPARED_ORIGIN_ROUTE_LOOP');
     }
   } else if (new Set(origin.route).size !== origin.route.length) throw new Error('HTLC_PREPARED_ORIGIN_ROUTE_LOOP');

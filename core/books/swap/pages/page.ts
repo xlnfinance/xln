@@ -224,7 +224,9 @@ export const decodeBookPricePageTree = (value: unknown, code: string): BookPrice
     if (typeof rawKey !== 'string' || !/^0x(?:[0-9a-f]{2})+$/.test(rawKey)) {
       throw new Error(`${code}_KEY_INVALID`);
     }
-    const bytes = Uint8Array.from(rawKey.slice(2).match(/../g)!.map(hex => Number.parseInt(hex, 16)));
+    const hexBytes = rawKey.slice(2).match(/../g);
+    if (!hexBytes) throw new Error(`${code}_KEY_INVALID`);
+    const bytes = Uint8Array.from(hexBytes.map(hex => Number.parseInt(hex, 16)));
     const key = decodeBookPricePageKey(bytes);
     if (pageKeyHex(key) !== rawKey) throw new Error(`${code}_KEY_NON_CANONICAL`);
     entries.push([key, decodeBookPricePage(rawPage)]);

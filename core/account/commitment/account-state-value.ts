@@ -62,7 +62,8 @@ const concatBytes = (parts: readonly Uint8Array[], totalLength: number): Uint8Ar
 };
 
 const encodeRlpPayload = (payload: Uint8Array, list: boolean): Uint8Array => {
-  if (!list && payload.byteLength === 1 && payload[0]! < 0x80) return payload;
+  const firstByte = payload[0];
+  if (!list && payload.byteLength === 1 && firstByte !== undefined && firstByte < 0x80) return payload;
   const shortBase = list ? 0xc0 : 0x80;
   const longBase = list ? 0xf7 : 0xb7;
   if (payload.byteLength <= 55) {

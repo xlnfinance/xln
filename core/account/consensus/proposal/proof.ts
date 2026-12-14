@@ -79,11 +79,12 @@ const buildDisputeProjection = (
 
 const persistProofRecords = (
   target: AccountReplica,
+  hash: string,
   projection: DisputeProjection,
 ): void => {
   const proofBodyHash = projection.proof.proofBodyHash;
   replaceLocalDisputeDraft(target, {
-    hash: projection.hash!,
+    hash,
     nonce: projection.nonce,
     proofBodyHash,
     proposerIsLeft: projection.proposerIsLeft,
@@ -95,9 +96,10 @@ const persistDisputeProjection = (
   candidate: AccountReplica,
   projection: DisputeProjection,
 ): void => {
-  if (!projection.hash) return;
-  persistProofRecords(account, projection);
-  persistProofRecords(candidate, projection);
+  const { hash } = projection;
+  if (!hash) return;
+  persistProofRecords(account, hash, projection);
+  persistProofRecords(candidate, hash, projection);
 };
 
 export const prepareProposalProof = async (

@@ -31,10 +31,11 @@ export const buildRoutingProfileIndex = (profiles: readonly RoutingProfile[]): R
 export const lookupUniqueRoutingProfile = (index: RoutingProfileIndex, entityId: string): RoutingProfile => {
   const id = entityId.toLowerCase();
   const matches = index.get(id) ?? [];
-  if (matches.length !== 1) {
+  const [match] = matches;
+  if (!match || matches.length !== 1) {
     throw new CodedError('HTLC_PAYMENT_PROFILE_MATCH_COUNT', `HTLC_PAYMENT_PROFILE_MATCH_COUNT:${id}:${matches.length}`);
   }
-  return matches[0]!;
+  return match;
 };
 
 /**
@@ -105,8 +106,9 @@ export const quoteHtlcPaymentRouteWithIndex = (
   let inbound = recipientAmount;
   const hopForwardAmounts = new Map<string, bigint>();
   for (let index2 = route.length - 2; index2 >= 1; index2 -= 1) {
-    const intermediary = route[index2]!;
-    const nextHop = route[index2 + 1]!;
+    const intermediary = route[index2];
+    const nextHop = route[index2 + 1];
+    if (!intermediary || !nextHop) throw new Error(`HTLC_PAYMENT_ROUTE_INVALID:${index2}`);
     hopForwardAmounts.set(intermediary, inbound);
     const fee = feeForHop(index, intermediary, nextHop, tokenId);
     inbound = calculateRequiredInboundForDesiredForward(inbound, fee.feePpm, fee.baseFee);

@@ -28,13 +28,14 @@ export function readCliOption(
   if (equalsValues.length + indexes.length > 1) {
     throw new Error(`CLI_OPTION_DUPLICATE:${name}`);
   }
-  if (equalsValues.length === 1) {
-    const value = equalsValues[0]!;
-    if (value.length === 0) throw new Error(`CLI_OPTION_VALUE_MISSING:${name}`);
-    return value;
+  const [equalsValue] = equalsValues;
+  if (equalsValue !== undefined) {
+    if (equalsValue.length === 0) throw new Error(`CLI_OPTION_VALUE_MISSING:${name}`);
+    return equalsValue;
   }
-  if (indexes.length === 0) return defaultValue;
-  const value = args[indexes[0]! + 1];
+  const [flagIndex] = indexes;
+  if (flagIndex === undefined) return defaultValue;
+  const value = args[flagIndex + 1];
   if (!value || value.startsWith('--')) {
     throw new Error(`CLI_OPTION_VALUE_MISSING:${name}`);
   }
