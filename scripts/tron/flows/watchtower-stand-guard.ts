@@ -20,7 +20,7 @@ export const LOCAL_STAND = {
   solidityHost: 'http://127.0.0.1:19091',
 } as const;
 
-const STAND_KEY = '1'.padStart(64, '0'); // public disposable private-chain signer
+export const STAND_KEY = '1'.padStart(64, '0'); // public disposable private-chain signer
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const CONTRACT_KEYS = ['account', 'depository', 'entityRegistry', 'clauseEvaluator'] as const;
 const PUBLIC_OR_SIMULATED = new Set<number>([1, ...DEV_CHAIN_IDS, ...VALUELESS_CHAIN_IDS, ...TRON_CHAIN_IDS]);

@@ -24,7 +24,11 @@ import { lendingExitAmount } from '../../../core/protocol/dispute/lending-covena
 import { buildAccountProofBody } from '../../../core/protocol/dispute/proof-builder.ts';
 import { buildDisputeArgumentsFromState } from '../../../core/protocol/dispute/arguments.ts';
 import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
-import { deriveSwapOffdeltaChanges } from '../../../core/books/swap/swap-execution.ts';
+import { makeAccount } from '../../../core/__tests__/helpers/cross-j.ts';
+import { beginAccountStateDraft, prepareAccountStateDraft } from '../../../core/account/state/account-state-draft.ts';
+import { handleSwapOffer } from '../../../core/account/tx/handlers/swap/offer/index.ts';
+import { handleSwapResolve } from '../../../core/account/tx/handlers/swap/resolve/index.ts';
+import { buildSwapResolveDataFromOrderbookFill, deriveSwapOffdeltaChanges } from '../../../core/books/swap/swap-execution.ts';
 import { hashHtlcSecret } from '../../../core/protocol/htlc/utils.ts';
 import { createDefaultDelta } from '../../../core/account/state/delta.ts';
 import { encodeInt512 } from '../../../core/protocol/crypto/abi-money.ts';
@@ -160,6 +164,52 @@ const chunkBoundaryStates = (): EntitlementCase[] => [1000n, 325n].map(leftReser
   leftCreditLimit: 50n, rightCreditLimit: 0n, leftReserve, rightReserve: 7n,
   priorDebt: { side: 'left', creditor: 'third', amounts: Array.from({ length: 33 }, () => 10n) },
 }));
+
+const startAccountDispute = async (
+  stand: Stand,
+  pair: Pair,
+  account: AccountReplica,
+  args: ReturnType<typeof buildDisputeArgumentsFromState>,
+) => {
+  expect(args.warnings).to.deep.equal([]);
+  const proof = buildAccountProofBody(account, stand.clauseEvaluatorAddress);
+  const startHash = hashDisputeProofHankoPayload(stand.domain, pair.accountKey, 1n, false, proof.proofBodyHash, WATCH_SEED);
+  const startReceipt = await submit(stand, pair.left, emptyBatch({
+    disputeStarts: [{
+      counterentity: pair.right.entityId,
+      nonce: 1n,
+      proposerIsLeft: false,
+      proofbodyHash: proof.proofBodyHash,
+      initialProofbody: proof.proofBodyStruct,
+      watchSeed: WATCH_SEED,
+      sig: buildSingleSignerHanko(pair.right.entityId, startHash, pair.right.privateKey),
+      starterInitialArguments: args.leftArguments,
+      starterCounterArguments: '0x',
+      starterCounterProofCommitment: ethers.ZeroHash,
+    }],
+  }));
+
+  const startBlock = await ethers.provider.getBlock(startReceipt.blockNumber);
+  if (!startBlock) throw new Error(`Missing dispute start block ${startReceipt.blockNumber}`);
+  const disputeStartMs = Number(startBlock.timestamp) * 1000;
+  const timeout = (await stand.target._accounts(pair.accountKey)).disputeTimeout;
+  const finalize = () => submit(stand, pair.right, emptyBatch({
+    disputeFinalizations: [{
+      counterentity: pair.left.entityId,
+      initialNonce: 1n,
+      finalNonce: 1n,
+      proposerIsLeft: false,
+      initialProofbodyHash: proof.proofBodyHash,
+      finalProofbody: proof.proofBodyStruct,
+      starterArguments: args.leftArguments,
+      otherArguments: args.rightArguments,
+      sig: '0x',
+      startedByLeft: true,
+      cooperative: false,
+    }],
+  }));
+  return { disputeStartMs, timeout, finalize };
+};
 
 describe('Dispute entitlement: TS mirror == Depository finalization', () => {
   it('settles seeded single-token states exactly as deriveDisputeTokenFinalization', async function () {
@@ -328,46 +378,13 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
       revealSecrets: [{ transformer: stand.clauseEvaluatorAddress, secret }],
     }));
 
-    const proof = buildAccountProofBody(account, stand.clauseEvaluatorAddress);
     const args = buildDisputeArgumentsFromState(account, { secretsSide: 'right' }, [secret]);
-    const startHash = hashDisputeProofHankoPayload(stand.domain, pair.accountKey, 1n, false, proof.proofBodyHash, WATCH_SEED);
-    const startReceipt = await submit(stand, pair.left, emptyBatch({
-      disputeStarts: [{
-        counterentity: pair.right.entityId,
-        nonce: 1n,
-        proposerIsLeft: false,
-        proofbodyHash: proof.proofBodyHash,
-        initialProofbody: proof.proofBodyStruct,
-        watchSeed: WATCH_SEED,
-        sig: buildSingleSignerHanko(pair.right.entityId, startHash, pair.right.privateKey),
-        starterInitialArguments: args.leftArguments,
-        starterCounterArguments: '0x',
-        starterCounterProofCommitment: ethers.ZeroHash,
-      }],
-    }));
-
-    const startBlock = await ethers.provider.getBlock(startReceipt.blockNumber);
-    const disputeStartMs = Number(startBlock!.timestamp) * 1000;
-    const timeout = (await stand.target._accounts(pair.accountKey)).disputeTimeout;
+    const { disputeStartMs, timeout, finalize } = await startAccountDispute(stand, pair, account, args);
     const pullDeadline = BigInt(nowSec + 600);
     const finalizeAt = (timeout > pullDeadline ? timeout : pullDeadline) + 1n;
     await networkHelpers.time.increaseTo(Number(finalizeAt));
 
-    const finalizeReceipt = await submit(stand, pair.right, emptyBatch({
-      disputeFinalizations: [{
-        counterentity: pair.left.entityId,
-        initialNonce: 1n,
-        finalNonce: 1n,
-        proposerIsLeft: false,
-        initialProofbodyHash: proof.proofBodyHash,
-        finalProofbody: proof.proofBodyStruct,
-        starterArguments: args.leftArguments,
-        otherArguments: args.rightArguments,
-        sig: '0x',
-        startedByLeft: true,
-        cooperative: false,
-      }],
-    }));
+    const finalizeReceipt = await finalize();
 
     const swapDiff = deriveSwapOffdeltaChanges(false, 100n, 200n);
     const loanExit = lendingExitAmount(covenant, disputeStartMs);
@@ -565,50 +582,17 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
         }));
       }
 
-      const proof = buildAccountProofBody(account, stand.clauseEvaluatorAddress);
       const args = buildDisputeArgumentsFromState(account, { secretsSide }, revealHtlc ? [secret] : []);
-      const startHash = hashDisputeProofHankoPayload(stand.domain, pair.accountKey, 1n, false, proof.proofBodyHash, WATCH_SEED);
-      const startReceipt = await submit(stand, pair.left, emptyBatch({
-        disputeStarts: [{
-          counterentity: pair.right.entityId,
-          nonce: 1n,
-          proposerIsLeft: false,
-          proofbodyHash: proof.proofBodyHash,
-          initialProofbody: proof.proofBodyStruct,
-          watchSeed: WATCH_SEED,
-          sig: buildSingleSignerHanko(pair.right.entityId, startHash, pair.right.privateKey),
-          starterInitialArguments: args.leftArguments,
-          starterCounterArguments: '0x',
-          starterCounterProofCommitment: ethers.ZeroHash,
-        }],
-      }));
-
-      const startBlock = await ethers.provider.getBlock(startReceipt.blockNumber);
-      const disputeStartMs = Number(startBlock!.timestamp) * 1000;
+      const { disputeStartMs, timeout, finalize } = await startAccountDispute(stand, pair, account, args);
       if (pastTermDeadline) {
         expect(disputeStartMs).to.be.greaterThan(covenant.openedAt + covenant.termMs + covenant.lateMs);
       } else {
         expect(disputeStartMs).to.be.lessThan(covenant.openedAt + covenant.termMs);
       }
-      const timeout = (await stand.target._accounts(pair.accountKey)).disputeTimeout;
       const finalizeAt = index % 2 === 0 ? timeout : timeout + 1n;
       await networkHelpers.time.setNextBlockTimestamp(Number(finalizeAt));
 
-      const finalizeReceipt = await submit(stand, pair.right, emptyBatch({
-        disputeFinalizations: [{
-          counterentity: pair.left.entityId,
-          initialNonce: 1n,
-          finalNonce: 1n,
-          proposerIsLeft: false,
-          initialProofbodyHash: proof.proofBodyHash,
-          finalProofbody: proof.proofBodyStruct,
-          starterArguments: args.leftArguments,
-          otherArguments: args.rightArguments,
-          sig: '0x',
-          startedByLeft: true,
-          cooperative: false,
-        }],
-      }));
+      const finalizeReceipt = await finalize();
       const finalizeBlock = await ethers.provider.getBlock(finalizeReceipt.blockNumber);
       expect(Number(finalizeBlock!.timestamp)).to.equal(Number(finalizeAt));
 
@@ -669,6 +653,98 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
       });
     }
   });
+
+  for (const askIsLeft of [true, false]) {
+    it(`settles mixed swap slots and both debt rows with a ${askIsLeft ? 'LEFT' : 'RIGHT'} partial ask`, async () => {
+      const stand = await deployStand(SEED ^ 0x5a9n, false);
+      const pair = pairFor(stand, Number(askIsLeft));
+      const state: EntitlementCase = {
+        regime: 'inside', collateral: 100_000n, ondelta: 50_000n, offdelta: 0n,
+        leftCreditLimit: 1_000_000n, rightCreditLimit: 1_000_000n,
+        leftReserve: 10_000n, rightReserve: 10_000n, priorDebt: null,
+      };
+      const items = [1, 2].map(tokenId => ({ tokenId, state }));
+      await fundGroup(stand, pair, items);
+      const owner = beginAccountStateDraft(makeAccount(pair.left.entityId, pair.right.entityId, {
+        chainId: Number(stand.domain.chainId), depositoryAddress: stand.domain.depositoryAddress,
+      }));
+      const { draft } = owner;
+      draft.state.watchSeed = WATCH_SEED;
+      draft.state.disputeConfig = { leftResponseSeconds: 50, rightResponseSeconds: 50 };
+      for (const { tokenId } of items) {
+        draft.state.deltas.put(tokenId, {
+          ...createDefaultDelta(tokenId, { left: state.leftCreditLimit, right: state.rightCreditLimit }),
+          collateral: state.collateral, ondelta: state.ondelta, offdelta: state.offdelta,
+        });
+      }
+
+      // Insert out of proof order. Slot a gets no evidence. Slot b consumes the
+      // opposite side's argument list. Slots c and d have the same wire ratio.
+      const ask = { giveTokenId: 2, giveAmount: 100_000n, wantTokenId: 1, wantAmount: 200_000n };
+      const bid = { giveTokenId: 1, giveAmount: 200_000n, wantTokenId: 2, wantAmount: 100_000n };
+      const orders = [
+        { ...ask, offerId: 'd-fok', timeInForce: 2 },
+        { ...ask, offerId: 'c-gtc', timeInForce: 0 },
+        { ...bid, offerId: 'b-bid', timeInForce: 2 },
+        { ...ask, offerId: 'a-idle', timeInForce: 0, giveAmount: 10_000n, wantAmount: 20_000n },
+      ] as const;
+      for (const order of orders) {
+        const data = { ...order, giveTokenDecimals: 6, wantTokenDecimals: 6, maxFee: 0n, minNetReceive: order.wantAmount };
+        const byLeft = order.giveTokenId === 2 ? askIsLeft : !askIsLeft;
+        const admission = await handleSwapOffer(draft, { type: 'swap_offer', data }, byLeft, 1);
+        if (!admission.ok) throw new Error(admission.rejection.message);
+      }
+      const { account } = prepareAccountStateDraft(owner, draft);
+      const resolved = beginAccountStateDraft(account).draft;
+      const left: AccountReplica = { ...account, mempool: [] };
+      const right: AccountReplica = { ...account, mempool: [] };
+      for (const [offerId, base, quote] of [
+        ['d-fok', 99_999n, 200_000n],
+        ['b-bid', 100_000n, 180_000n],
+        ['c-gtc', 99_999n, 199_998n],
+      ] as const) {
+        const offer = account.state.swapOffers.get(offerId);
+        if (!offer) throw new Error(`Missing admitted offer ${offerId}`);
+        const fill = buildSwapResolveDataFromOrderbookFill(offer, base, quote, false);
+        if (offer.giveTokenId === 2) expect(fill.fillRatio).to.equal(65_535);
+        const tx = { type: 'swap_resolve' as const, data: { offerId, ...fill } };
+        (offer.makerIsLeft ? right : left).mempool.push(tx);
+        const result = await handleSwapResolve(resolved, tx, !offer.makerIsLeft, 2);
+        expect(result.ok, offerId).to.equal(offerId !== 'd-fok');
+        if (!result.ok) expect(result.rejection.message).to.contain('FOK');
+      }
+      expect(resolved.state.swapOffers.get('c-gtc')?.giveAmount).to.equal(1n);
+      expect(resolved.state.swapOffers.get('d-fok')?.giveAmount).to.equal(100_000n);
+      expect(resolved.state.swapOffers.has('b-bid')).to.equal(false);
+
+      // Sign the pre-resolution state. Solidity must consume only the valid
+      // exact fills and produce the payouts and debts from the TS transitions.
+      const starter = buildDisputeArgumentsFromState(left, { secretsSide: 'none' }, []);
+      const responder = buildDisputeArgumentsFromState(right, { secretsSide: 'none' }, []);
+      expect(starter.rightArguments).to.equal('0x');
+      expect(responder.leftArguments).to.equal('0x');
+      const args = {
+        leftArguments: starter.leftArguments,
+        rightArguments: responder.rightArguments,
+        warnings: [...starter.warnings, ...responder.warnings],
+      };
+      const { timeout, finalize } = await startAccountDispute(stand, pair, account, args);
+      await networkHelpers.time.setNextBlockTimestamp(Number(timeout));
+      const debtRows = createdDebtRows(stand, await finalize());
+      expect(debtRows.size).to.equal(2);
+      const [seller, buyer] = askIsLeft ? [pair.left, pair.right] : [pair.right, pair.left];
+      // Each debtor covers 50,000 from collateral and 10,000 from reserves.
+      expect(debtRows.get(1n)).to.equal(`0:${seller.entityId}:319998`);
+      expect(debtRows.get(2n)).to.equal(`0:${buyer.entityId}:139999`);
+      for (const item of items) {
+        const delta = resolved.state.deltas.get(item.tokenId);
+        if (!delta) throw new Error(`Missing settled token ${item.tokenId}`);
+        const expected = expectEntitlement({ ...state, offdelta: delta.offdelta }, item.tokenId);
+        expect(await readOutcome(stand, pair, item, debtRows), `token ${item.tokenId}`)
+          .to.deep.equal(expectedOutcome(pair, { ...item, expected }));
+      }
+    });
+  }
 
   it('matches sparse FIFO debt sweep with non-head forgiveDebt holes across the 32-slot chunk boundary', async function () {
     this.timeout(60_000);

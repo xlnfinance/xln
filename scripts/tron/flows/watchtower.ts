@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { getBytes, Wallet, ZeroHash } from 'ethers';
+import { Wallet, ZeroHash } from 'ethers';
 import { TronWeb } from 'tronweb';
 
 import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../core/jurisdiction/adapter';
@@ -30,7 +30,8 @@ import {
 } from './watchtower-appointment';
 import { buildWatchtowerEvidence, NATIVE_WATCHTOWER_FILES, assertWatchtowerEvidence } from '../../../core/scripts/release/native-watchtower-evidence';
 import { assertAccountNeverActivated, chainSeconds, normalizeTronTxid, readSolidifiedTransaction } from './watchtower-evidence';
-import { assertSyntheticRecipient, loadVerifiedStand } from './watchtower-stand-guard';
+import { assertSyntheticRecipient, loadVerifiedStand, STAND_KEY } from './watchtower-stand-guard';
+import { fundWatchedReserve, RESERVE, TOKEN_ID } from './watchtower-funding';
 
 // Native TVM watchtower drill: a stale dispute against an offline wallet on the real local java-tron
 // ledger, countered by the production standalone tower (TronSigner, real clock, tower restart in the
@@ -40,15 +41,12 @@ import { assertSyntheticRecipient, loadVerifiedStand } from './watchtower-stand-
 const data = resolve(process.env['XLN_TRON_STAND_PATH'] ?? '');
 assert(process.env['XLN_TRON_STAND_PATH'], 'NATIVE_WATCHTOWER_STAND_PATH_REQUIRED');
 const restore = process.argv.includes('--restore');
-const standKey = '1'.padStart(64, '0');
 const dir = `${data}/watchtower`;
 const evidencePath = `${data}/${NATIVE_WATCHTOWER_FILES.drill}`;
 const restorePath = `${data}/${NATIVE_WATCHTOWER_FILES.restore}`;
 // The candidate under test; the gate cross-checks this against the SHA it certifies.
 const gitHead = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: resolve(import.meta.dir, '../../..') }).stdout.toString().trim();
 const towerDb = `${dir}/tower.level`;
-const TOKEN_ID = 1;
-const RESERVE = 1_000n;
 const COLLATERAL = 300n;
 const FINALIZED_NONCE = 1n << 40n;
 
@@ -90,7 +88,7 @@ const relay = async (adapter: JAdapter, party: DrillParty, batch: JBatch): Promi
 };
 
 const fundTower = async (): Promise<void> => {
-  const tronWeb = new TronWeb({ fullHost, solidityNode: solidityHost, privateKey: standKey });
+  const tronWeb = new TronWeb({ fullHost, solidityNode: solidityHost, privateKey: STAND_KEY });
   const parameters = await tronWeb.trx.getChainParameters();
   const limit = parameters.find(item => item.key === 'getMaxFeeLimit')?.value;
   assert(Number.isSafeInteger(limit) && Number(limit) > 0, 'NATIVE_WATCHTOWER_FEE_LIMIT_MISSING');
@@ -116,13 +114,13 @@ const openAdapter = (): Promise<JAdapter> =>
     rpcUrl: rpc,
     tronFullHost: fullHost,
     tronSolidityHost: solidityHost,
-    privateKey: standKey,
+    privateKey: STAND_KEY,
     fromReplica: { contracts: stand.contracts, entityRegistryDeploymentBlock: stand.entityRegistryDeploymentBlock },
   });
 
 const setupStaleDispute = async (adapter: JAdapter): Promise<{ finalBodyHash: string; ownerHanko: string; finalSig: string }> => {
   const depository = adapter.addresses.depository;
-  await adapter.externalTokenToReserve(getBytes(`0x${standKey}`), watched.entityId, stand.tokenEvm, RESERVE, { internalTokenId: TOKEN_ID });
+  await fundWatchedReserve(adapter, stand);
   const collateral = createEmptyBatch();
   collateral.reserveToCollateral.push({
     tokenId: TOKEN_ID,

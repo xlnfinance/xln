@@ -1,18 +1,18 @@
 # XLN External Security Audit Brief
 
-This is the handoff brief for an independent reviewer before any open testnet or mainnet exposure. The goal is not a broad style review. The goal is to prove that runtime consensus, storage recovery, J-layer settlement, transport ingress, and cross-jurisdiction swaps fail closed under adversarial inputs.
+Review the candidate that will run in production. Use local test keys for the
+two review packets. Never include private keys, seeds for live wallets, or
+customer data in a report. Record the exact output of `git rev-parse HEAD` and
+`git status --porcelain`. Release evidence requires a clean tree.
 
-Last refreshed: 2026-07-09. Current internal evidence includes green
-`bun run security:audit-pack` and green `bun run check` on 2026-07-09, focused
-remote-runtime import/switch browser coverage on 2026-07-09, green
-`bun run security:contract-governance`, `bun run security:consensus-hanko`, and
-`bun run security:failure-taxonomy`, `bun run security:delivery-boundary`,
-`bun run security:canonical-identity`, `bun run security:canonical-fill`, and
-`bun run security:swap-cancel-canonical` on 2026-07-09, and a green
-`bun run test:all:fast` run on 2026-07-08 with
-scenarios exiting `0` and 95/95 isolated browser shards passing. The required
-current mainnet evidence is the operator-facing preflight gate plus its
-one-hour soak. This is handoff evidence only; it is not external audit sign-off.
+1. [Consensus and Hanko](consensus-hanko-scan.md) covers signed frames, duplicate
+   delivery, board authority and signature domains.
+2. [Contract governance and entitlement](contract-governance-scan.md) follows
+   that authority into the Depository, voting checkpoints and final payouts.
+
+For every row, record the reviewer, UTC date, observed result, relevant files,
+test receipt and any unresolved question. Flag unverified rows explicitly.
+The [release queue](../../todo.md) tracks the outstanding gates.
 
 ## Scope
 
@@ -28,7 +28,10 @@ Review these surfaces first:
 - Hub lending pools, loan credit-limit effects, repayment followups, and
   no-liquidity terminal behavior.
 - Production deploy, health, and release-gate scripts.
-- User-facing Pay, same-J Swap, Cross-J Swap, and Lending coverage across EVM and native TRON through both shared-runtime web wallet shells (React `ui/` at `/ui/` and Svelte `frontend/` at `/app`) and their owning E2E tests.
+- Pay, same-J Swap and Cross-J Swap on EVM and native TRON through both web wallets,
+  React at `/ui/` and Svelte at `/app`, including their browser tests.
+- User-facing Lending coverage on the same chains and wallets. Trace origination,
+  repayment and recovery against the shared Runtime.
 
 Out of scope unless a scoped issue depends on it:
 
@@ -39,13 +42,13 @@ Out of scope unless a scoped issue depends on it:
 ## Main Invariants
 
 - Every financial state transition is deterministic and replayable from persisted runtime frames.
-- Snapshot plus WAL plus frame history restores exactly the canonical runtime state, or startup fails before the loop begins.
+- A checkpoint and ordered runtime WAL inputs must restore the canonical runtime state exactly. Divergence stops startup before the loop begins.
 - Every externally accepted input is eventually committed, explicitly rejected, deferred with visible reason, or treated as a fatal invariant violation.
 - `runtime_input` and plaintext `entity_input` cannot enter runtime state from any network ingress.
 - J-events are authenticated validator observations over the canonical event set, and real RPC settlement logs normalize to the same event hash consumed by runtime.
 - Jurisdiction identity is stack identity (`chainId` plus depository address), never a text alias.
-- Exact bigint fill amounts are settlement truth; uint16 fill ratios are
-  one-way hash-ladder/dispute proof projections only.
+- Same-J swaps settle exact integer token amounts. A rounded uint16 ratio cannot
+  prove a full execution. Cross-J pulls use the verified hash-ladder reveal.
 - Cross-j routes are written by the route lifecycle only; direct account tx helpers cannot bypass filled-route clearing rules.
 - Direct same-chain and direct cross-j swaps are the executable swap surface.
   Multihop is a manual route recommendation only unless a future executable
@@ -101,22 +104,25 @@ operational evidence for restart/load stability, not unit-test substitutes.
 - `core/account/tx/handlers/swap/resolve/index.ts`
 - `core/extensions/cross-j/index.ts`
 - `core/extensions/cross-j/orderbook.ts`
-- `core/storage/read/read.ts`
-- `core/storage/read/projections.ts`
-- `core/storage/canonical-hash.ts`
-- `core/jurisdiction/adapter/rpc.ts`
+- `core/node/storage/read/read.ts`
+- `core/node/storage/read/projections.ts`
+- `core/node/storage/canonical-hash.ts`
+- `core/jurisdiction/adapter/rpc-public.ts`
 - `core/jurisdiction/adapter/watcher/index.ts`
 - `core/jurisdiction/adapter/events/event-observation.ts`
 - `core/jurisdiction/adapter/events/history-ingress.ts`
-- `core/extensions/lending.ts`
+- `core/books/lend/lifecycle.ts`
 - `core/types/finance/lending.ts`
 - `core/entity/tx/handlers/payments/lending.ts`
-- `core/api/server/entities/lending.ts`
-- `core/network/relay/router.ts`
-- `core/network/p2p/p2p.ts`
-- `core/network/p2p/direct-runtime-bun.ts`
-- `core/network/p2p/ws-client.ts`
+- `core/node/api/server/entities/lending.ts`
+- `core/node/network/relay/router.ts`
+- `core/node/network/p2p/p2p.ts`
+- `core/node/network/p2p/direct-runtime-bun.ts`
+- `core/node/network/p2p/ws-client.ts`
 - `jurisdictions/solidity/Depository.sol`
+- `jurisdictions/solidity/DepositoryOps.sol`
+- `jurisdictions/solidity/HankoVerifier.sol`
+- `jurisdictions/solidity/HashLadderRegistry.sol`
 - `jurisdictions/solidity/EntityRegistry.sol`
 - `jurisdictions/solidity/Court.sol`
 - `jurisdictions/solidity/ClauseEvaluator.sol`

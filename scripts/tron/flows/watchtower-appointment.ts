@@ -74,7 +74,7 @@ export const drillProofBody = (offdeltas: readonly bigint[], tokenId: bigint): D
 
 /** The ABI form the Depository decodes: Int512 offdeltas as `{ high, low }`. */
 export const proofBodyStruct = (body: DrillProofBody): ProofBodyStruct =>
-  ({ ...body, offdeltas: body.offdeltas.map(encodeInt512) }) as unknown as ProofBodyStruct;
+  ({ ...body, offdeltas: body.offdeltas.map(encodeInt512), tokenIds: [...body.tokenIds], transformers: [...body.transformers] });
 
 export const proofBodyHash = (body: DrillProofBody): string =>
   ethers.keccak256(abiCoder.encode([proofBodyParam], [proofBodyStruct(body)]));

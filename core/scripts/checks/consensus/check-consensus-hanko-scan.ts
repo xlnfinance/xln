@@ -388,7 +388,10 @@ assertNotMatches(
 
 for (const marker of [
   '# Consensus And Hanko Production Scan',
-  'Last refreshed: 2026-07-14',
+  '## Manual review for authorized reviewers',
+  'core/__tests__/account/consensus/account-duplicate-ack-reuse.test.ts',
+  'core/__tests__/security/hanko/hanko-quorum-canonical.test.ts',
+  'core/__tests__/security/hanko/onchain/domain-vectors.test.ts',
   'bun run security:consensus-hanko',
   'Account frame receive keeps `jHeight=0` valid',
   'Receiver validation runs on a clone before committing',

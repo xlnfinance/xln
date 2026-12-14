@@ -296,8 +296,22 @@ assertIncludes(
   'require(block.timestamp >= entity.activateAt, "Delay period not met");',
   `${entityRegistryPath}:activateBoard`,
 );
-assertIncludes(hankoVerifier, 'if (hanko.claims.length == 0) return (bytes32(0), false);', hankoVerifierPath);
-assertIncludes(hankoVerifier, 'if (signatureCount == 0 && memberCount == 0) return (bytes32(0), false);', hankoVerifierPath);
+// Both entry points share _verify. A rejected envelope must also clear
+// historical-board evidence so it cannot be used for a tower appointment.
+const verifyBody = getFunctionBody(hankoVerifier, '_verify', hankoVerifierPath);
+for (const guard of ['hanko.claims.length == 0', '!membersOk', 'signatureCount == 0 && memberCount == 0']) {
+  assertIncludes(verifyBody, `if (${guard}) return (bytes32(0), false, bytes32(0), 0);`, hankoVerifierPath);
+}
+assertIncludes(
+  getFunctionBody(hankoVerifier, 'verifyWithExpiry', hankoVerifierPath),
+  'return _verify(entities, hankoData, hash, false);',
+  hankoVerifierPath,
+);
+assertIncludes(
+  getFunctionBody(hankoVerifier, 'verify', hankoVerifierPath),
+  '(entityId, success,,) = _verify(entities, hankoData, hash, currentOnly);',
+  hankoVerifierPath,
+);
 assertIncludes(hankoVerifier, 'if (signer == address(0)) return new address[](0);', hankoVerifierPath);
 assertIncludes(hankoVerifier, 'if (nestedIndex >= claimIndex) revert InvalidHankoClaimOrder();', hankoVerifierPath);
 assertIncludes(hankoVerifier, 'revert DuplicateHankoClaimEntity();', hankoVerifierPath);
@@ -313,11 +327,14 @@ assertNotIncludes(entityRegistry, 'function recoverEntity(', entityRegistryPath)
 
 for (const marker of [
   '# Contract Governance And Access-Control Scan',
-  'Last refreshed: 2026-08-09',
+  '## Manual review for authorized reviewers',
+  'test/dispute/DisputeEntitlementParity.test.ts',
+  'test/governance/BoardRotationGrace.test.ts',
+  'test/governance/HankoMembers.test.ts',
   'bun run security:contract-governance',
   'Depository production write path is `processBatch()`',
   'Local-dev helpers are chain-gated',
-  'Foundation-only naming/quota functions require a replay-protected Hanko',
+  'Foundation listings require a replay-protected Hanko',
   'No `tx.origin`, `selfdestruct`, `Ownable`, or `onlyOwner` usage',
 ]) {
   assertIncludes(auditDoc, marker, auditDocPath);

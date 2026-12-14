@@ -1,48 +1,33 @@
 # Consensus And Hanko Production Scan
 
-Last refreshed: 2026-07-14.
+## Manual review for authorized reviewers
 
-Run:
+Use the clean candidate from the [audit brief](external-audit-brief.md).
+Record the SHA, exact command, result and evidence for each row. The source
+check verifies selected code paths. A reviewer must also trace a signed frame
+and explain why a retry or a rejected input cannot change a balance twice.
 
-```bash
+| Boundary | Check on the candidate | Evidence to retain |
+| --- | --- | --- |
+| [Account receive](../../core/account/consensus/incoming/preflight.ts) | Account frame receive keeps `jHeight=0` valid. Check the signer, frame hash, deadline and parent before accepting a proposal. Replay a duplicate at height H while H+1 is pending. | Frame hash, height and byte-identical H ACK. No second commit or new signature. |
+| [Account publication](../../core/account/consensus/index.ts) | Receiver validation runs on a clone before committing the validated overlay. Compare its root and reconstructed dispute body with the signed data. Check the [ACK path](../../core/account/consensus/incoming/ack-commit.ts) separately. | Before/after root, proof hash, proposer side and proof nonce. A rejected input leaves the committed state intact. |
+| [Entity admission](../../core/entity/consensus/input/admission.ts) and [frame](../../core/entity/consensus/frame.ts) | Entity mempool admission is checked before cloning. Trace the ordered binary transaction digest, context digest, state root and authority root into the header. Verify the signed proposal before replay. | Proposal hash, parent, leader, authenticated precommits and final quorum. Invalid votes must preserve honest work. |
+| [Hanko claims](../../core/hanko/claims.ts) and [quorum](../../core/hanko/signing.ts) | Resolve each child against its certified board, count each signer once and bind the final claim to the target. Compare reordered signatures, duplicates and threshold edges. | Board hash, signer indices, weight sum and threshold. Include the typed rejection for invalid material. |
+| [Batch authorization](../../core/hanko/onchain-domain.ts) | Batch Hanko domain is bound to `XLN_DEPOSITORY_HANKO_V1`, chain ID, Depository address, entity ID, encoded batch and nonce. Compare the exact bytes with [HankoEncoding](../../jurisdictions/solidity/HankoEncoding.sol) through [DepositoryOps](../../jurisdictions/solidity/DepositoryOps.sol). | Domain, digest, entity and nonce before/after. The verifier must use the committed stack identity. |
+
+From the repository root, run the source check and the local regression cases.
+
+```sh
 bun run security:consensus-hanko
+bun test core/__tests__/account/consensus/account-duplicate-ack-reuse.test.ts \
+  core/__tests__/account/consensus/account-hanko-domain-trust.test.ts \
+  core/__tests__/entity/consensus/leadership/entity-proposal-preauthentication.test.ts \
+  core/__tests__/security/hanko/hanko-quorum-canonical.test.ts \
+  core/__tests__/security/hanko/hanko-recursive-claims.test.ts \
+  core/__tests__/security/hanko/onchain/domain-vectors.test.ts
 ```
 
-This is an executable source-shape scan for current consensus and Hanko
-production-review invariants. It is not a replacement for adversarial protocol
-tests, formal vectors, or independent review.
-
-## Current Result
-
-- Account frame receive keeps `jHeight=0` valid by using nullish fallback, not
-  boolean `||`, across proposer, ACK, receiver validation, and receiver commit
-  paths.
-- Receiver validation runs on a clone before committing the same frame on real
-  state, and commit failure throws instead of silently accepting divergence.
-- Account frame hashes bind `jHeight`, canonical jurisdiction event bodies,
-  deltas, and tx data through the domain-separated canonical Merkle codec.
-- Entity mempool admission is checked before cloning and before
-  immutable scheduled-wake prioritization, so oversized batches fail before
-  the working mempool is rebuilt.
-- Proposer-only HTLC reveal materialization and deterministic cross-J
-  materialization run before locally authored transactions receive their
-  command envelope; validators never authorize proposer-supplied side effects.
-- Entity frame commits verify precommit signature bundles before applying the
-  signed frame, build quorum Hankos for signed hashes, attach Hanko witnesses to
-  entity/J outputs, and remove committed txs from the mempool.
-- Batch Hanko domain is bound to `XLN_DEPOSITORY_HANKO_V1`, chain ID,
-  depository, encoded batch, and nonce on both runtime and Solidity paths.
-- Hanko verification rejects zero-EOA envelopes and validates lazy-entity board
-  reconstruction before accepting the expected target entity.
-
-## Open Manual Review
-
-- `core/hanko/signing.ts` still uses dynamic imports inside signing and
-  verification helpers. Current consensus callers are statically imported, but
-  the helper internals should be reviewed before treating this path as fully
-  static.
-- Entity-frame v5 payloads and consensus state roots still use the tagged
-  canonical JSON codec. Binary canonical encoding remains a separate protocol
-  migration.
-- Multi-validator M-of-N Hanko collection should still be adversarially tested
-  against duplicate, reordered, invalid, and threshold-edge signature bundles.
+For handoff, compare the signed proof with the corresponding receipt using the
+[contract governance packet](contract-governance-scan.md). Flag missing
+evidence, a divergent root or an unexplained signature as unresolved. Report
+the first affected height and whether later committed work was preserved.
