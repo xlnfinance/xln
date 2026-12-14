@@ -2,6 +2,7 @@ import type { AccountTx } from '../../../../types/account';
 import type { EntityInput } from '../../../../entity/types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { PersistedFrameJournal } from '../../../../node/storage/types';
+import type { VerifiedRecoveryCommitments } from '../../../../node/storage/recovery/journal/verification';
 import type { RoutedEntityInput } from '../../../../runtime/types';
 import type { HltEntityEffectEvidence } from './entity-effect-evidence';
 import type { HltEntityFrameEventEvidence } from './entity-frame-event-evidence';
@@ -174,7 +175,7 @@ const inspectCanonicalScope = (frames: readonly PersistedFrameJournal[]): MixedC
 };
 
 export const buildHltAuthorityEvidence = (
-  frames: readonly PersistedFrameJournal[],
+  frames: readonly VerifiedRecoveryCommitments[],
 ): HltAuthorityEvidence => {
   return {
     expectations: {
@@ -191,6 +192,33 @@ export const buildHltAuthorityEvidence = (
       })),
     },
   };
+};
+
+/** Even an empty transition must contribute one row to every replay stream. */
+export const assertHltParityCoverage = (
+  observed: HltTsParityExpectations,
+  baseHeight: number,
+  targetHeight: number,
+): void => {
+  const count = targetHeight - baseHeight;
+  if (count < 1 || observed.runtimeFrames.length !== count) {
+    throw new Error(`HLT_REPLAY_PARITY_FRAME_COUNT:${observed.runtimeFrames.length}:${count}`);
+  }
+  for (let index = 0; index < count; index += 1) {
+    const height = baseHeight + index + 1;
+    const frame = observed.runtimeFrames[index];
+    if (frame?.height !== height || !frame.canonicalStateHash) {
+      throw new Error(`HLT_REPLAY_PARITY_FRAME_MISSING:${height}`);
+    }
+  }
+  for (const key of ['effects', 'entityFrameEvents', 'entityEffects', 'localContinuations'] as const) {
+    const rows = observed[key];
+    if (rows.length !== count) throw new Error(`HLT_REPLAY_PARITY_COUNT:${key}:${rows.length}:${count}`);
+    for (let index = 0; index < count; index += 1) {
+      const height = baseHeight + index + 1;
+      if (rows[index]?.runtimeHeight !== height) throw new Error(`HLT_REPLAY_PARITY_GAP:${key}:${height}`);
+    }
+  }
 };
 
 export const assertCompleteHltAuthorityEvidence = (evidence: HltAuthorityEvidence): void => {

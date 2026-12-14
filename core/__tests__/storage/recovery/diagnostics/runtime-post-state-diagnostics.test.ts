@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { applyRuntimeInput, createEmptyEnv } from '../../../../runtime';
 import { verifyRecoveryJournalFrame } from '../../../../node/storage/recovery/journal/verification';
+import { computeCanonicalStateHashFromEnv } from '../../../../node/storage/canonical-hash';
 import { buildStorageLiveReplicaMetaCommitment } from '../../../../node/storage/replica/replicas';
 import { computeRuntimePostStateComponentDigests, computeStoragePostStateHash } from '../../../../node/storage/hashes';
 import { buildReplayVerifiableRuntimePostStateView, buildStorageRuntimeMachineSnapshot } from '../../../../node/storage/wal/snapshot';
@@ -32,12 +33,15 @@ const prepareFrame = async (includeSecrets = true) => {
     runtimeInput: result.appliedRuntimeInput, entityContexts: result.entityContexts,
     runtimeOutputs: result.entityOutbox, logs: [],
   };
-  return { env, frame, result, actualHash, runtimeComponentDigests };
+  return { env, frame, result, actualHash, runtimeComponentDigests, outbox };
 };
+
+const verify = ({ env, frame, result, outbox }: Awaited<ReturnType<typeof prepareFrame>>) =>
+  verifyRecoveryJournalFrame(env, frame, 2, result, outbox);
 
 const readMismatch = (fixture: Awaited<ReturnType<typeof prepareFrame>>): { message: string; diagnostic: Record<string, unknown> } => {
   let failure: unknown;
-  try { verifyRecoveryJournalFrame(fixture.env, fixture.frame, 2, fixture.result); }
+  try { verify(fixture); }
   catch (error) { failure = error; }
   expect(failure).toBeInstanceOf(Error);
   if (!(failure instanceof Error)) throw new Error('TEST_MISMATCH_REQUIRED');
@@ -81,7 +85,29 @@ test('empty snapshot infrastructure is named as diagnostic evidence and never be
   const { diagnostic } = readMismatch(fixture);
   expect(diagnostic['componentMismatches']).toEqual(['infrastructure']);
   fixture.frame.postStateHash = fixture.actualHash;
-  expect(() => verifyRecoveryJournalFrame(fixture.env, fixture.frame, 2, fixture.result)).not.toThrow();
+  expect(verify(fixture)).not.toHaveProperty('canonicalStateHash');
+});
+
+test('verified evidence binds the regenerated outbox and canonical state before publication', async () => {
+  const fixture = await prepareFrame();
+  const canonicalStateHash = computeCanonicalStateHashFromEnv(fixture.env);
+  fixture.frame.postStateHash = fixture.actualHash;
+  fixture.frame.canonicalStateHash = canonicalStateHash;
+  const observed = verify(fixture);
+  expect(observed).toEqual({
+    height: 2,
+    timestamp: fixture.env.state.timestamp,
+    postStateHash: fixture.actualHash,
+    canonicalStateHash,
+    runtimeOutputCount: fixture.outbox.count,
+    runtimeOutputsDigest: fixture.outbox.digest,
+  });
+  // The stored journal stays intact. A different replay result must change the post-state preimage.
+  const outbox = prepareRuntimeOutputRows(2, [{ entityId: KEY_SENTINEL, signerId: '1', entityTxs: [] }]).commitment;
+  expect(() => verify({ ...fixture, outbox })).toThrow('RECOVERY_JOURNAL_POST_STATE_HASH_MISMATCH:height=2');
+  fixture.frame.canonicalStateHash = CORRUPTED_HASH;
+  expect(() => verify(fixture)).toThrow('RECOVERY_JOURNAL_STATE_HASH_MISMATCH:height=2');
+  expect(observed.canonicalStateHash).toBe(canonicalStateHash);
 });
 
 const PAYLOAD_SENTINEL = 'recovery-diagnostic-payload-sentinel';
@@ -100,7 +126,7 @@ test('an entity-context mismatch reports digests and the first differing key, ne
     gossipProfiles: [], peerAssertions: [], htlc: { version: 1, entries: [] },
   } as unknown as EntityInfraContext;
   fixture.result.entityContexts = new Map([[`${PAYLOAD_SENTINEL}:a:2`, context]]);
-  const message = captureMessage(() => verifyRecoveryJournalFrame(fixture.env, fixture.frame, 2, fixture.result));
+  const message = captureMessage(() => verify(fixture));
   expect(message).toStartWith('RECOVERY_JOURNAL_ENTITY_CONTEXTS_MISMATCH:height=2:');
   expect(message).toContain(`expectedCount=0:actualCount=1:firstDifferentKey=${PAYLOAD_SENTINEL}:a:2`);
   expect(message.split(PAYLOAD_SENTINEL)).toHaveLength(2);
@@ -113,7 +139,7 @@ test('a replica-meta mismatch reports input counts, never applied WAL inputs or 
     runtimeTxs: [], entityInputs: [{ entityId: PAYLOAD_SENTINEL, signerId: PAYLOAD_SENTINEL, entityTxs: [] }],
   } as unknown as typeof fixture.result.appliedRuntimeInput;
   fixture.result.entityOutbox = [{ runtimeId: PAYLOAD_SENTINEL, entityId: PAYLOAD_SENTINEL, entityTxs: [] }];
-  const message = captureMessage(() => verifyRecoveryJournalFrame(fixture.env, fixture.frame, 2, fixture.result));
+  const message = captureMessage(() => verify(fixture));
   expect(message).toStartWith(`RECOVERY_JOURNAL_REPLICA_META_DIGEST_MISMATCH:height=2:expected=${CORRUPTED_HASH}`);
   expect(message).toContain('"appliedEntityInputCount":1');
   expect(message).toContain('"entityOutboxCount":1');

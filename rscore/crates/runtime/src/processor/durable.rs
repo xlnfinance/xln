@@ -107,6 +107,8 @@ pub struct RuntimeProcessTimings {
 pub struct RuntimeDurableCommitments {
     pub height: u64,
     pub runtime_frame_hash: [u8; 32],
+    /// Present at the configured hash cadence. Exact mixed replay requires every height.
+    pub canonical_state_hash: Option<[u8; 32]>,
     pub post_state_hash: [u8; 32],
     pub entities: Vec<RuntimeDurableEntityCommitment>,
     pub entity_event_count: u64,

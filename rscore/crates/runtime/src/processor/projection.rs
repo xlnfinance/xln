@@ -919,6 +919,7 @@ pub(crate) fn project_durable_frame(
     let commitments = super::RuntimeDurableCommitments {
         height: result.replica.state.height,
         runtime_frame_hash: encoded.frame_hash,
+        canonical_state_hash: encoded.validated.canonical_state_hash,
         post_state_hash: encoded.post_state_hash,
         entities: entity_commitments,
         entity_event_count,

@@ -90,7 +90,18 @@ fn sole_entity_commitment(
     Ok(last)
 }
 
+/// Only projected hashes leave the interpreter. Formatting is outside the replay timer.
+pub struct VerifiedRuntimeFrame {
+    pub height: u64,
+    pub frame_hash: [u8; 32],
+    pub canonical_state_hash: [u8; 32],
+    pub post_state_hash: [u8; 32],
+}
+
 pub struct RuntimeReplayMetrics {
+    pub verified_frames: Vec<VerifiedRuntimeFrame>,
+    pub matched_swaps: u64,
+    pub completed_payments: u64,
     pub frames: u64,
     pub ingress: u64,
     /// Submitted directPayment txs decoded from the WAL. Fixture cardinality
@@ -667,9 +678,11 @@ pub fn replay_runtime_wal(
         local_continuations_compared: 0,
         outbox_digests_compared: 0,
         post_state_hashes_compared: 0,
-        // The independently verified materialized checkpoint graph is the one
-        // explicit canonical Runtime root in this below-cadence replay range.
+        // One verified checkpoint, then one projected root for every WAL height.
         runtime_roots_compared: 1,
+        verified_frames: Vec::new(),
+        matched_swaps: 0,
+        completed_payments: 0,
         accounts_roots: initial_accounts_roots,
         account_phase_metrics: Vec::new(),
     };
@@ -741,7 +754,6 @@ pub fn replay_runtime_wal(
                     hex(&source_root),
                 ));
             }
-            add(&mut metrics.runtime_roots_compared, 1, "runtimeRoots")?;
             let input = &mut decoded.input;
             add(
                 &mut metrics.direct_payments,
@@ -991,11 +1003,29 @@ pub fn replay_runtime_wal(
                     diagnostic.path.display(),
                 ));
             }
-            expectations.assert_durable(height, commitments)?;
+            let canonical_state_hash = expectations.assert_durable(height, commitments)?;
             expectations.assert_effects(height, commitments)?;
             expectations.assert_events(height, commitments)?;
             expectations.assert_local_continuations(height, &report.local_continuations)?;
 
+            metrics.verified_frames.push(VerifiedRuntimeFrame {
+                height,
+                frame_hash: commitments.runtime_frame_hash,
+                canonical_state_hash,
+                post_state_hash: commitments.post_state_hash,
+            });
+            add(&mut metrics.runtime_roots_compared, 1, "runtimeRoots")?;
+            add(
+                &mut metrics.matched_swaps,
+                u64::try_from(report.matched_swaps).map_err(|_| "RUNTIME_REPLAY_SWAP_OVERFLOW")?,
+                "matchedSwaps",
+            )?;
+            add(
+                &mut metrics.completed_payments,
+                u64::try_from(report.completed_payments)
+                    .map_err(|_| "RUNTIME_REPLAY_PAYMENT_OVERFLOW")?,
+                "completedPayments",
+            )?;
             add(&mut metrics.frames, 1, "frames")?;
             add(&mut metrics.ingress, ingress, "ingress")?;
             add(
@@ -1067,7 +1097,7 @@ pub fn replay_runtime_wal(
         || metrics.local_continuations_compared != expected_frames
         || metrics.outbox_digests_compared != expected_frames
         || metrics.post_state_hashes_compared != expected_frames
-        || metrics.runtime_roots_compared == 0
+        || metrics.runtime_roots_compared != expected_frames + 1
     {
         return Err(format!(
             "RUNTIME_REPLAY_PARITY_UNARMED:frames={}/{}:effects={}:events={}:localContinuations={}:outbox={}:postState={}:runtimeRoots={}",

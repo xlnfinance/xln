@@ -40,6 +40,7 @@ import {
   collectCurrentOutputSignerHints,
   selectRetainedRecoveryOutbox,
   verifyRecoveryJournalFrame,
+  type VerifiedRecoveryCommitments,
 } from './verification';
 import { assertCrossJLocalCohorts } from '../../../../runtime/delivery/topology/cross-j-topology';
 import { timePerfPhase } from '../../../../support/performance/profile';
@@ -100,6 +101,7 @@ export type RecoveryReplayOptions = Readonly<{
   onVerifiedFrame?: (
     frame: PersistedFrameJournal,
     events: readonly FrameLogEntry[],
+    commitments: VerifiedRecoveryCommitments,
   ) => void | Promise<void>;
 }>;
 
@@ -156,8 +158,8 @@ const replayOneFrame = async (
       result.entityOutbox,
       deps.getRuntimeOutputRoutingDeps(),
     ));
-    if (options.verify) {
-      timePerfPhase('recovery.frame.verifyOutbox', () => assertRecoveryOutboxMatches(
+    const verifiedOutbox = options.verify
+      ? timePerfPhase('recovery.frame.verifyOutbox', () => assertRecoveryOutboxMatches(
         frame.runtimeOutputs ?? [],
         env.pendingNetworkOutputs ?? [],
         {
@@ -165,20 +167,25 @@ const replayOneFrame = async (
           digest: frame.runtimeOutputsDigest,
         },
         height,
-      ));
-    }
+      ))
+      : null;
     const committedEvents = readRuntimeFrameEvents(env);
     captureRuntimeParityEffectLogs(env, committedEvents);
     clearPendingAuditEvents(env);
     env.runtimeMempool = { runtimeTxs: [], entityInputs: [] };
     env.pendingNetworkOutputs = frame.runtimeOutputs ?? [];
-    if (options.verify) {
-      timePerfPhase('recovery.frame.verifyJournal', () =>
-        verifyRecoveryJournalFrame(env, frame, height, result));
+    if (env.state.height !== height) {
+      throw new Error(
+        `RECOVERY_JOURNAL_REPLAY_HEIGHT_MISMATCH: ` +
+        `expected=${height} actual=${env.state.height}`,
+      );
     }
-    if (options.onVerifiedFrame) {
-      if (!options.verify) throw new Error('RECOVERY_FRAME_OBSERVER_REQUIRES_VERIFICATION');
-      await options.onVerifiedFrame(frame, committedEvents);
+    if (verifiedOutbox) {
+      const commitments = timePerfPhase('recovery.frame.verifyJournal', () =>
+        verifyRecoveryJournalFrame(env, frame, height, result, verifiedOutbox));
+      if (options.onVerifiedFrame) await options.onVerifiedFrame(frame, committedEvents, commitments);
+    } else if (options.onVerifiedFrame) {
+      throw new Error('RECOVERY_FRAME_OBSERVER_REQUIRES_VERIFICATION');
     }
     // Production consumes exactly one event buffer after each authoritative
     // WAL commit. Replay previously retained every earlier frame's events,
@@ -226,12 +233,6 @@ export const replayPersistedRuntimeJournals = async (
     for (const frame of frames) {
       const height = validateReplayFrameHeader(frame, expectedHeight);
       await replayOneFrame(deps, env, frame, height, options);
-      if (env.state.height !== height) {
-        throw new Error(
-          `RECOVERY_JOURNAL_REPLAY_HEIGHT_MISMATCH: ` +
-          `expected=${height} actual=${env.state.height}`,
-        );
-      }
       expectedHeight = requireBoundaryInteger(
         expectedHeight + 1,
         'RECOVERY_JOURNAL_HEIGHT_OVERFLOW',

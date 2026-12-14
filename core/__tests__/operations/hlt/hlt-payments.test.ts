@@ -20,7 +20,7 @@ import { buildPacedOperationSchedule } from '../../../scripts/operations/hlt/wor
 import {
   runParityGatedHltChild,
 } from '../../../scripts/operations/hlt/controller/live-economic-controller';
-import { summarizeRecordedPaymentWork } from '../../../scripts/operations/hlt/replay/payment-work-ledger';
+import { summarizeRecordedPaymentWork, summarizeReplayIngress } from '../../../scripts/operations/hlt/replay/payment-work-ledger';
 import type { PersistedFrameJournal } from '../../../node/storage/types';
 import {
   HLT_FAUCET_AMOUNT,
@@ -69,6 +69,7 @@ describe('hlt payment population', () => {
       }] },
       runtimeOutputs: [],
     }] as unknown as PersistedFrameJournal[];
+    expect(summarizeReplayIngress(frames)).toEqual({ accountInputs: 2, accountTxs: 4 });
     const ledger = summarizeRecordedPaymentWork(frames);
     expect(ledger.economicPayments).toBe(1);
     expect(ledger.uniqueLockLegs).toBe(2);

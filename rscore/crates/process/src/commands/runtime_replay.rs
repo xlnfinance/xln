@@ -163,6 +163,18 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
         workers,
         &PathBuf::from(format!("{recording_path}.w{workers}.diffs")),
     )?;
+    let verified_frames = metrics
+        .verified_frames
+        .iter()
+        .map(|frame| {
+            serde_json::json!({
+                "height": frame.height,
+                "frameHash": format!("0x{}", hex::encode(frame.frame_hash)),
+                "canonicalStateHash": format!("0x{}", hex::encode(frame.canonical_state_hash)),
+                "postStateHash": format!("0x{}", hex::encode(frame.post_state_hash)),
+            })
+        })
+        .collect::<Vec<_>>();
     let apply_profile = serde_json::json!({
         "fitMs": milliseconds(metrics.apply_profile.fit),
         "residentCoreMs": milliseconds(metrics.apply_profile.resident_core),
@@ -201,6 +213,9 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
             "outboxDigestsCompared": metrics.outbox_digests_compared,
             "postStateHashesCompared": metrics.post_state_hashes_compared,
             "runtimeRootsCompared": metrics.runtime_roots_compared,
+            "verifiedFrames": verified_frames,
+            "matchedEconomicSwaps": metrics.matched_swaps,
+            "deliveredPayments": metrics.completed_payments,
             "accountsRoots": metrics.accounts_roots,
             "setupMs": milliseconds(metrics.setup_elapsed),
             "elapsedMs": metrics.elapsed.as_secs_f64() * 1_000.0,

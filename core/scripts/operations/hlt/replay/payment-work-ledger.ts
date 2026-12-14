@@ -88,6 +88,22 @@ const inspectInputs = (
   }
 };
 
+/** Input appearances in the WAL, including retries. ACKs have no proposal transactions. */
+export const summarizeReplayIngress = (frames: readonly PersistedFrameJournal[]) => {
+  let accountInputs = 0;
+  let accountTxs = 0;
+  for (const frame of frames) {
+    for (const input of frame.runtimeInput.entityInputs) {
+      for (const tx of input.entityTxs ?? []) {
+        if (tx.type !== 'accountInput') continue;
+        accountInputs += 1;
+        if (tx.data.kind === 'ack_frame') accountTxs += tx.data.proposal.frame.accountTxs.length;
+      }
+    }
+  }
+  return { accountInputs, accountTxs };
+};
+
 const finalizeDirection = (ledger: MutableDirectionLedger): DirectionLedger => ({
   entityInputs: ledger.entityInputs,
   entityTxs: ledger.entityTxs,

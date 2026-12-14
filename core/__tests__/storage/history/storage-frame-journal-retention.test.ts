@@ -55,6 +55,7 @@ import {
   keySnapshotReplicaMeta,
 } from '../../../node/storage/keys';
 import { validateStorageFrameRecordValue } from '../../../node/storage/schema/authoritative-schema';
+import { readHltWalFrames } from '../../../scripts/operations/hlt/replay/recording-wal';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
 import type { RuntimeFrame } from '../../../node/storage/types';
@@ -390,6 +391,39 @@ describe('storage frame journal retention', () => {
     expect(frame?.frameHash).toBe(computeStorageFrameHash(frame!));
     await closeRuntimeDb(env);
     await closeInfraDb(env);
+  });
+
+  test('HLT verifies every WAL hash and the first tail link against the exported checkpoint', async () => {
+    const env = await createSavedEmptyEnv('hlt-verified-wal');
+    try {
+      for (const height of [2, 3]) {
+        env.state.height = height;
+        env.state.timestamp = height * 1_000;
+        await saveEnvToDB(env, { runtimeTxs: [], entityInputs: [] }, [], new Map());
+      }
+      const db = getRuntimeWalDb(env);
+      const base = await readStorageFrameRecord(db, 1);
+      const first = await readStorageFrameRecord(db, 2);
+      const last = await readStorageFrameRecord(db, 3);
+      if (!base?.runtimeMachineRoot || !first || !last) throw new Error('TEST_HLT_WAL_INCOMPLETE');
+      const checkpoint = {
+        height: base.height,
+        frameBytes: `0x${encodeBuffer(base).toString('hex')}`,
+        ...base.runtimeMachineRoot,
+      } as const;
+      const tail = await readHltWalFrames(db, checkpoint, 3);
+      expect(tail.runtimeFrameHashes).toEqual([computeStorageFrameHash(first), computeStorageFrameHash(last)]);
+      expect(tail.frames.map(frame => frame.height)).toEqual([2, 3]);
+      const stale = { ...last, timestamp: last.timestamp + 1 };
+      await db.put(keyFrame(3), encodeBuffer(stale));
+      await expect(readHltWalFrames(db, checkpoint, 3)).rejects.toThrow('STORAGE_RESTORE_FRAME_HASH_MISMATCH:height=3');
+      const broken = { ...first, prevFrameHash: computeStorageFrameHash(last) };
+      await db.put(keyFrame(2), encodeBuffer({ ...broken, frameHash: computeStorageFrameHash(broken) }));
+      await expect(readHltWalFrames(db, checkpoint, 3)).rejects.toThrow('STORAGE_RESTORE_FRAME_CHAIN_BROKEN:height=2');
+    } finally {
+      await closeRuntimeDb(env);
+      await closeInfraDb(env);
+    }
   });
 
   test('stores only the chained R-frame between sparse canonical checkpoints', async () => {

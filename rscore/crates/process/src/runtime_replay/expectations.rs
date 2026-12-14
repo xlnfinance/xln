@@ -31,6 +31,18 @@ pub(super) struct ReplayExpectations {
     local_continuations: BTreeMap<u64, Vec<Value>>,
 }
 
+// A map alone would silently reorder the transcript before validating it.
+fn require_next_height<T>(rows: &BTreeMap<u64, T>, height: u64, path: &str) -> Result<(), String> {
+    if let Some((&previous, _)) = rows.last_key_value()
+        && previous.checked_add(1) != Some(height)
+    {
+        return Err(format!(
+            "RUNTIME_REPLAY_EXPECTED_ORDER:{path}:{previous}:{height}"
+        ));
+    }
+    Ok(())
+}
+
 fn local_continuation_expectations(report: &Value) -> Result<BTreeMap<u64, Vec<Value>>, String> {
     let expectations = field(report, "authorityExpectations", "tsParityReport")?;
     let rows = array(
@@ -69,6 +81,7 @@ fn local_continuation_expectations(report: &Value) -> Result<BTreeMap<u64, Vec<V
             )?;
             canonical.push(decoded.canonical().clone());
         }
+        require_next_height(&output, height, &path)?;
         if output.insert(height, canonical).is_some() {
             return Err(format!(
                 "RUNTIME_REPLAY_EXPECTED_LOCAL_CONTINUATION_DUPLICATE:{height}"
@@ -107,6 +120,7 @@ fn entity_event_expectations(
                 &format!("{path}.orderedEventDigest"),
             )?,
         };
+        require_next_height(&output, height, &path)?;
         if output.insert(height, expectation).is_some() {
             return Err(format!("RUNTIME_REPLAY_EXPECTED_EVENT_DUPLICATE:{height}"));
         }
@@ -143,6 +157,7 @@ fn entity_effect_expectations(
                 &format!("{path}.orderedEffectDigest"),
             )?,
         };
+        require_next_height(&output, height, &path)?;
         if output.insert(height, expectation).is_some() {
             return Err(format!("RUNTIME_REPLAY_EXPECTED_EFFECT_DUPLICATE:{height}"));
         }
@@ -180,7 +195,7 @@ fn digest(value: &Value, path: &str) -> Result<[u8; 32], String> {
     let body = value
         .as_str()
         .and_then(|value| value.strip_prefix("0x"))
-        .filter(|value| value.len() == 64)
+        .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or_else(|| format!("RUNTIME_REPLAY_EXPECTED_DIGEST:{path}"))?;
     let mut output = [0_u8; 32];
     for (index, byte) in output.iter_mut().enumerate() {
@@ -249,6 +264,7 @@ fn runtime_expectations(root: &Value) -> Result<BTreeMap<u64, RuntimeFrameExpect
                 &format!("{effect_path}.orderedOutputDigest"),
             )?,
         };
+        require_next_height(&grouped, height, &path)?;
         if grouped.insert(height, expected).is_some() {
             return Err(format!("RUNTIME_REPLAY_EXPECTED_FRAME_DUPLICATE:{height}"));
         }
@@ -358,7 +374,7 @@ impl ReplayExpectations {
     }
 
     pub(super) fn assert_exact_range(&self, from: u64, to: u64) -> Result<(), String> {
-        if to < from {
+        if from == 0 || to < from {
             return Err("RUNTIME_REPLAY_EXPECTED_RANGE".into());
         }
         let expected = usize::try_from(to - from + 1)
@@ -367,13 +383,21 @@ impl ReplayExpectations {
         let entity_effects = self.entity_effects.range(from..=to).count();
         let entity_events = self.entity_events.range(from..=to).count();
         let local_continuations = self.local_continuations.range(from..=to).count();
-        if runtime_frames != expected
+        if self.runtime_frames.len() != expected
+            || self.entity_effects.len() != expected
+            || self.entity_events.len() != expected
+            || self.local_continuations.len() != expected
+            || runtime_frames != expected
             || entity_effects != expected
             || entity_events != expected
             || local_continuations != expected
         {
             return Err(format!(
-                "RUNTIME_REPLAY_EXPECTED_RANGE_MISMATCH:from={from}:to={to}:frames={runtime_frames}:effects={entity_effects}:events={entity_events}:localContinuations={local_continuations}",
+                "RUNTIME_REPLAY_EXPECTED_RANGE_MISMATCH:from={from}:to={to}:frames={runtime_frames}/{}:effects={entity_effects}/{}:events={entity_events}/{}:localContinuations={local_continuations}/{}",
+                self.runtime_frames.len(),
+                self.entity_effects.len(),
+                self.entity_events.len(),
+                self.local_continuations.len(),
             ));
         }
         Ok(())
@@ -451,8 +475,18 @@ impl ReplayExpectations {
         &self,
         height: u64,
         commitments: &RuntimeDurableCommitments,
-    ) -> Result<(), String> {
+    ) -> Result<[u8; 32], String> {
         let expected = self.runtime_frame(height)?;
+        let actual = commitments
+            .canonical_state_hash
+            .ok_or_else(|| format!("RUNTIME_REPLAY_PROJECTED_ROOT_MISSING:{height}"))?;
+        if actual != expected.canonical_state_hash {
+            return Err(format!(
+                "RUNTIME_REPLAY_PROJECTED_ROOT_MISMATCH:{height}:expected={}:actual={}",
+                hex(&expected.canonical_state_hash),
+                hex(&actual),
+            ));
+        }
         if commitments.height != height
             || commitments.post_state_hash != expected.post_state_hash
             || commitments.runtime_output_count != expected.output_count
@@ -468,7 +502,7 @@ impl ReplayExpectations {
                 hex(&commitments.runtime_outputs_digest),
             ));
         }
-        Ok(())
+        Ok(actual)
     }
 
     pub(super) fn assert_timestamp(&self, height: u64, timestamp: u64) -> Result<(), String> {
@@ -568,6 +602,39 @@ mod tests {
 
     fn recording_manifest_hash() -> String {
         format!("0x{}", "dd".repeat(32))
+    }
+
+    #[test]
+    fn malformed_multibyte_digest_is_rejected_without_slicing_utf8() {
+        let malformed = format!("0x1é{}", "0".repeat(61));
+        assert!(digest(&Value::String(malformed), "hash").is_err());
+    }
+
+    #[test]
+    fn expected_rows_must_be_in_order_and_exhaust_the_recording() {
+        for field in ["entityEffects", "entityFrameEvents", "localContinuations"] {
+            let mut report = parity_report_fixture();
+            let rows = report["authorityExpectations"][field]
+                .as_array_mut()
+                .unwrap();
+            let mut extra = rows[0].clone();
+            extra["runtimeHeight"] = json!(8);
+            rows.push(extra);
+            let read = |report: &Value| {
+                ReplayExpectations::from_sources(
+                    &recording_fixture(),
+                    report,
+                    &recording_manifest_hash(),
+                )
+            };
+            let expectations = read(&report).unwrap();
+            assert!(expectations.assert_exact_range(7, 7).is_err());
+            report["authorityExpectations"][field]
+                .as_array_mut()
+                .unwrap()
+                .reverse();
+            assert!(matches!(read(&report), Err(error) if error.contains("EXPECTED_ORDER")));
+        }
     }
 
     #[test]
@@ -694,9 +761,10 @@ mod tests {
             &recording_manifest_hash(),
         )
         .expect("fixture");
-        let commitments = RuntimeDurableCommitments {
+        let mut commitments = RuntimeDurableCommitments {
             height: 7,
             runtime_frame_hash: [0; 32],
+            canonical_state_hash: Some([0x77; 32]),
             post_state_hash: [0x55; 32],
             entities: vec![xln_rscore_runtime::RuntimeDurableEntityCommitment {
                 entity_id: [0x11; 32],
@@ -712,6 +780,30 @@ mod tests {
             runtime_output_count: 0,
             runtime_outputs_digest: [0x66; 32],
         };
+        assert_eq!(
+            expectations.assert_durable(7, &commitments).unwrap(),
+            [0x77; 32]
+        );
+        commitments.canonical_state_hash = None;
+        assert_eq!(
+            expectations.assert_durable(7, &commitments).unwrap_err(),
+            "RUNTIME_REPLAY_PROJECTED_ROOT_MISSING:7"
+        );
+        commitments.canonical_state_hash = Some([0x78; 32]);
+        assert!(
+            expectations
+                .assert_durable(7, &commitments)
+                .unwrap_err()
+                .contains("PROJECTED_ROOT_MISMATCH:7")
+        );
+        commitments.canonical_state_hash = Some([0x77; 32]);
+        commitments.post_state_hash[0] ^= 1;
+        assert!(
+            expectations
+                .assert_durable(7, &commitments)
+                .unwrap_err()
+                .contains("DURABLE_MISMATCH:7")
+        );
         assert!(
             expectations
                 .assert_effects(7, &commitments)

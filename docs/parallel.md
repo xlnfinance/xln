@@ -255,3 +255,39 @@ bun run stand:status && bun run stand:run --reason replay-h1 --timeout-ms 180000
   bun core/scripts/operations/hlt/replay/replay-hub-recording.ts \
   --recording "$recording/recording-manifest.json" --wal "$wal" --mode max
 ```
+
+### Exact mixed H1 replay across TypeScript and Rust
+
+Use a clean revision, the matching release binary and a fresh directory on local
+storage. The recorder creates new test identities and keeps the private seed with
+the closed WAL. Keep that directory private. The replay command verifies its
+binding, copies the WAL for each run and compares workers 1, 4 and 8 in sequence.
+
+```bash
+set -eu
+umask 077
+mkdir -p .logs
+work=$(mktemp -d "$PWD/.logs/h1-parity.XXXXXXXX")
+bun run stand:status
+bun run stand:run --reason native-parity --timeout-ms 180000 -- bun run rscore:check
+bun run stand:status
+XLN_RSCORE_EVIDENCE_DIR="$work/mixed" bun run stand:run --reason mixed-record --timeout-ms 180000 -- \
+  bun run rscore:evidence:record
+bun run stand:status
+bun run stand:run --reason mixed-replay --timeout-ms 180000 -- \
+  bun run rscore:evidence:replay --recording "$work/mixed/recording-manifest.json" \
+  --ts-report-dir "$work/oracles"
+```
+
+Require `HLT_MIXED_TS_RUST_PARITY_OK`. Keep the first divergent height and the
+original recording for a retest. The paired report in `mixed/replays/` covers
+every frame after the checkpoint. TypeScript revalidates the linked WAL frame
+hash and recomputes state and ordered outputs. Rust imports the checkpoint,
+applies the same inputs and builds the storage frames independently. The gate
+compares the frame, canonical state and post-state hashes at each height and
+checks ordered effects, events, local continuations, outbound messages and the
+economic totals. A recording can end with undelivered messages. Inspect
+`finalPendingOutbox` separately from pending Account acknowledgements.
+
+This measures replay of the recorded H1 workload. Timings exclude copying the WAL.
+Only a live run measures end-to-end settlement within the drain deadline.

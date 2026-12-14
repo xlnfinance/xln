@@ -49,6 +49,8 @@ import {
 import { computeRuntimePostStateComponentDigests } from '../../../../node/storage/hashes';
 import { buildReplayVerifiableRuntimePostStateView } from '../../../../node/storage/wal/snapshot';
 import type { RuntimeRecoveryBundleV1 } from '../../../../node/storage/recovery/bundle/types';
+import type { RecoveryReplayOptions } from '../../../../node/storage/recovery/journal';
+import type { VerifiedRecoveryCommitments } from '../../../../node/storage/recovery/journal/verification';
 import type { PersistedFrameJournal } from '../../../../node/storage/types';
 import { countEntityInputTxKinds } from '../../../../runtime/frame/process-profile';
 import {
@@ -63,9 +65,12 @@ import {
 } from '../../../../runtime/observability/parity-evidence';
 import { resolveHltHubRecordingPath } from './recording';
 import { loadHltHubRecording } from './recording-wal';
-import { summarizePaymentWork } from './payment-work-ledger';
+import { summarizePaymentWork, summarizeReplayIngress } from './payment-work-ledger';
 import {
+  assertCanonicalMixedCoverage,
   assertCompleteHltAuthorityEvidence,
+  assertHltParityCoverage,
+  buildHltAuthorityEvidence,
   type HltLocalContinuationEvidence,
   type HltTsParityExpectations,
 } from './authority-evidence';
@@ -218,7 +223,7 @@ type ReplayTrial = Readonly<{
   replaySwapsPerSecond: number;
   finalHeight: number;
   finalPendingOutbox: number;
-  equivalent: true;
+  equivalent: boolean;
   /** false = per-frame recovery equivalence checks were skipped (pure apply cost). */
   frameVerified: boolean;
   amplification: ReplayAmplification;
@@ -226,11 +231,7 @@ type ReplayTrial = Readonly<{
   operations: OpCounterSnapshot;
   perf: ReturnType<typeof snapshotPerfPhases>;
   accountWorkerTelemetry?: TsAccountWorkerTelemetry;
-  parityExpectations?: Readonly<{
-    entityFrameEvents: readonly HltEntityFrameEventEvidence[];
-    entityEffects: readonly HltEntityEffectEvidence[];
-    localContinuations: readonly HltLocalContinuationEvidence[];
-  }>;
+  parityExpectations?: HltTsParityExpectations;
 }>;
 
 const amplificationTotals = (operations: OpCounterSnapshot): ReplayAmplificationTotals => ({
@@ -344,6 +345,7 @@ const snapshot = artifact.recording.bundles.find(bundle => (bundle.kind ?? 'snap
 const tail = artifact.recording.bundles.find(bundle => bundle.kind === 'journal_tail');
 if (!snapshot || !tail) throw new Error('HLT_REPLAY_RECORDING_BUNDLES_MISSING');
 const frames = [...(tail.frames ?? [])];
+if (completeAuthorityEvidenceRequired && parityEvidence) assertCanonicalMixedCoverage(frames);
 const seedFileArgument = optionalArgument('seed-file');
 const runtimeSeedFileArgument = optionalArgument('runtime-seed-file');
 if (seedFileArgument && runtimeSeedFileArgument) {
@@ -420,7 +422,7 @@ const readEconomicCounters = (
     { deliveredPayments: 0, matchedEconomicSwaps: 0 },
   );
 
-const assertReplayTerminalEquivalent = (finalHeight: number): true => {
+const assertReplayTerminalEquivalent = (finalHeight: number): boolean => {
   if (finalHeight !== artifact.recording.targetHeight) {
     throw new Error(
       `HLT_REPLAY_TERMINAL_HEIGHT_MISMATCH:` +
@@ -434,10 +436,8 @@ const assertReplayTerminalEquivalent = (finalHeight: number): true => {
       `${finalHeight}:${String(finalFrame?.height ?? 'missing')}`,
     );
   }
-  // replayRecoveryFrameJournals already fails each frame on postStateHash,
-  // Runtime-machine state and exact ordered outbox refs. Reaching this terminal
-  // boundary proves the complete Build recording, not merely equal counters.
-  return true;
+  // The terminal height alone cannot certify a diagnostic --no-verify replay.
+  return recoveryVerifyEnabled;
 };
 
 const runTrial = async (offeredEntityInputsPerSecond: number): Promise<ReplayTrial> => {
@@ -467,6 +467,15 @@ const runTrial = async (offeredEntityInputsPerSecond: number): Promise<ReplayTri
   const cpuStarted = process.cpuUsage();
   let cumulativeUnits = 0;
   const frameProfile: ReplayFrameProfile[] = [];
+  const verifiedFrames: VerifiedRecoveryCommitments[] = [];
+  const replayOptions: RecoveryReplayOptions = parityEvidence
+    ? {
+        verify: true,
+        onVerifiedFrame(_journal, _events, commitments) {
+          verifiedFrames.push(commitments);
+        },
+      }
+    : { verify: recoveryVerifyEnabled };
   const entityFrameEvents: HltEntityFrameEventEvidence[] = [];
   const entityEffects: HltEntityEffectEvidence[] = [];
   const localContinuations: HltLocalContinuationEvidence[] = [];
@@ -489,7 +498,7 @@ const runTrial = async (offeredEntityInputsPerSecond: number): Promise<ReplayTri
         const frameStartedAt = performance.now();
         if (parityEvidence) beginRuntimeParityEvidence(env);
         try {
-          await replayRecoveryFrameJournals(env, [frame], { verify: recoveryVerifyEnabled });
+          await replayRecoveryFrameJournals(env, [frame], replayOptions);
           if (parityEvidence) {
             const capture = finishRuntimeParityEvidence(env);
             if (frame.height === diagnosticEventsHeight) {
@@ -633,6 +642,15 @@ const runTrial = async (offeredEntityInputsPerSecond: number): Promise<ReplayTri
     }
     const operations = diffOpCounters(operationsBefore);
     const accountWorkerTelemetry = await tsWorkerAuthority.telemetry();
+    const parityExpectations = parityEvidence ? {
+      ...buildHltAuthorityEvidence(verifiedFrames).expectations,
+      entityFrameEvents,
+      entityEffects,
+      localContinuations,
+    } : null;
+    if (parityExpectations) {
+      assertHltParityCoverage(parityExpectations, artifact.recording.baseHeight, artifact.recording.targetHeight);
+    }
     return {
       offeredEntityInputsPerSecond: offeredEntityInputsPerSecond > 0 ? offeredEntityInputsPerSecond : null,
       frames: artifact.totals.runtimeFrames,
@@ -665,9 +683,7 @@ const runTrial = async (offeredEntityInputsPerSecond: number): Promise<ReplayTri
       operations,
       perf: snapshotPerfPhases(),
       accountWorkerTelemetry,
-      ...(parityEvidence
-        ? { parityExpectations: { entityFrameEvents, entityEffects, localContinuations } }
-        : {}),
+      ...(parityExpectations ? { parityExpectations } : {}),
     };
   } finally {
     await tsWorkerAuthority.close();
@@ -739,16 +755,15 @@ const report = {
   recordingPath,
   recordingManifestHash: artifact.recording.manifestHash,
   recordingSourceBinding: artifact.source.binding,
+  ...(parityEvidence ? {
+    runtimeFrameHashes: artifact.runtimeFrameHashes,
+    replayIngress: summarizeReplayIngress(frames),
+  } : {}),
   authorityExpectations: parityEvidence
     ? (() => {
         const captured = trials[0]?.parityExpectations;
         if (!captured) throw new Error('HLT_REPLAY_PARITY_EXPECTATIONS_MISSING');
-        return {
-          ...artifact.authorityEvidence.expectations,
-          entityFrameEvents: captured.entityFrameEvents,
-          entityEffects: captured.entityEffects,
-          localContinuations: captured.localContinuations,
-        } satisfies HltTsParityExpectations;
+        return captured;
       })()
     : artifact.authorityEvidence.expectations,
   mode,

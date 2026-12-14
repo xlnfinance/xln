@@ -134,7 +134,7 @@ export const assertRecoveryOutboxMatches = (
   actualOutputs: readonly RoutedEntityInput[],
   expectedCommitment: RuntimeOutputCommitment,
   height: number,
-): void => {
+): RuntimeOutputCommitment => {
   const persisted = prepareRuntimeOutputRows(height, expectedOutputs).commitment;
   const actual = prepareRuntimeOutputRows(height, actualOutputs).commitment;
   if (
@@ -142,7 +142,7 @@ export const assertRecoveryOutboxMatches = (
     persisted.digest === expectedCommitment.digest &&
     actual.count === expectedCommitment.count &&
     actual.digest === expectedCommitment.digest
-  ) return;
+  ) return actual;
   throw new Error(
     `RECOVERY_JOURNAL_OUTBOX_HASH_MISMATCH:height=${height}:` +
     safeStringify({
@@ -194,12 +194,18 @@ const replicaMetaMismatchInputs = (env: RuntimeReplica, frame: PersistedFrameJou
   entityOutboxCount: result.entityOutbox.length,
 });
 
+/** Commitments derived from the replayed transition, including the regenerated outbox. */
+export type VerifiedRecoveryCommitments = Readonly<Pick<PersistedFrameJournal,
+  'height' | 'timestamp' | 'postStateHash' | 'canonicalStateHash' | 'runtimeOutputCount' | 'runtimeOutputsDigest'
+>>;
+
 export const verifyRecoveryJournalFrame = (
   env: RuntimeReplica,
   frame: PersistedFrameJournal,
   height: number,
   result: RuntimeInputApplyResult,
-): void => {
+  outbox: RuntimeOutputCommitment,
+): VerifiedRecoveryCommitments => {
   assertReplayEntityContexts(frame, height, result);
   const expectedRuntimeMachine = frame.runtimeMachine;
   if (expectedRuntimeMachine) {
@@ -246,8 +252,8 @@ export const verifyRecoveryJournalFrame = (
         timestamp: env.state.timestamp,
         replicaMetaDigest: commitment.digest,
         runtimeComponentDigests,
-        runtimeOutputCount: frame.runtimeOutputCount,
-        runtimeOutputsDigest: frame.runtimeOutputsDigest,
+        runtimeOutputCount: outbox.count,
+        runtimeOutputsDigest: outbox.digest,
       }),
     };
   });
@@ -284,10 +290,11 @@ export const verifyRecoveryJournalFrame = (
       })}`,
     );
   }
-  if (frame.canonicalStateHash) {
-    const stateHash = timePerfPhase('recovery.verify.runtimeState', () =>
+  let canonicalStateHash: string | undefined;
+  if (frame.canonicalStateHash !== undefined) {
+    canonicalStateHash = timePerfPhase('recovery.verify.runtimeState', () =>
       computeCanonicalStateHashFromEnv(env));
-    if (stateHash !== frame.canonicalStateHash) {
+    if (canonicalStateHash !== frame.canonicalStateHash) {
       const actualMachine = buildStorageRuntimeMachineSnapshot(env);
       const fields = frame.runtimeMachine
         ? listRecoveryRuntimeMachineMismatchFields(
@@ -297,10 +304,18 @@ export const verifyRecoveryJournalFrame = (
         : ['runtimeMachine'];
       throw new Error(
         `RECOVERY_JOURNAL_STATE_HASH_MISMATCH:height=${height}:` +
-        `expected=${frame.canonicalStateHash}:actual=${stateHash}:` +
+        `expected=${frame.canonicalStateHash}:actual=${canonicalStateHash}:` +
         `runtimeMachineDiff=${fields.join(',') || 'none'}`,
       );
     }
   }
   if (lineage) applyCertifiedEntityHeadPlan(env, lineage);
+  return {
+    height: env.state.height,
+    timestamp: env.state.timestamp,
+    postStateHash,
+    ...(canonicalStateHash !== undefined ? { canonicalStateHash } : {}),
+    runtimeOutputCount: outbox.count,
+    runtimeOutputsDigest: outbox.digest,
+  };
 };

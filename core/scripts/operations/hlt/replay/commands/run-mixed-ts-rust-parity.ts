@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-/** Prove one bound production TS transcript with isolated TS/Rust W1/W4 replays. */
+/** Prove one bound production TS transcript with isolated TS/Rust W1/W4/W8 replays. */
 
 import { spawnSync } from 'node:child_process';
 import { collectHltRunProvenance } from '../../boundary/environment-manifest';
@@ -9,14 +9,17 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { safeParse, safeStringify } from '../../../../../protocol/serialization';
-import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../../protocol/boundary-validation';
+import { requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../../protocol/boundary-validation';
 import { deriveMeshChildSeed } from '../../../../../node/orchestrator/mesh/mesh-seeds';
 import { AUTHORITY_EVIDENCE_GATE_BUDGET_MS, authorityEvidenceBinary } from '../evidence/gate-support';
 import { readHltHubRecordingManifest, resolveHltHubRecordingPath, writeHltHubRecording } from '../recording';
 import { importOfflineCheckpointAccounts } from '../import/offline-account-import';
 import { publishEvidenceBundleReplay } from '../evidence/bundle';
 import {
+  assertMixedReplayWork,
   assertRustParityAccountsRootsEqual,
+  assertRuntimeHashesEqual,
+  decodeTsRuntimeHashes,
   decodeRustParityReport,
   type RustParityReport,
 } from '../evidence/rust-parity-report';
@@ -91,6 +94,7 @@ const hasFlag = (name: string): boolean => process.argv.includes(`--${name}`);
 const recordingPath = resolve(recordingArgument());
 const artifact = readHltHubRecordingManifest(recordingPath);
 if (artifact.source.engine !== 'ts') throw new Error('HLT_MIXED_PARITY_SOURCE_NOT_TS');
+if (artifact.source.workload !== 'mixed') throw new Error('HLT_MIXED_PARITY_SOURCE_NOT_MIXED');
 const seedFile = resolveHltHubRecordingPath(recordingPath, artifact.source.meshSeedFile);
 const meshRoot = readFileSync(seedFile, 'utf8').trim();
 if (!meshRoot) throw new Error('HLT_MIXED_PARITY_MESH_SEED_MISSING');
@@ -151,27 +155,34 @@ const engineTiming = (engine: 'ts' | 'rust', workers: number, fields: Record<str
  * it where /qa/hlt already renders replay trials (.logs/qa/hlt/replays), one
  * trial per engine x workers, so the page shows TS vs Rust on one recording.
  */
-const publishQaReplayReport = (tsTrial: Record<string, unknown>): void => {
-  const number = (key: string): number => {
-    const value = tsTrial[key];
-    return typeof value === 'number' && Number.isFinite(value) ? value : 0;
-  };
-  const accountInputs = number('runtimeEntityInputs');
+const publishQaReplayReport = (trial: TsParityReport['trial']): void => {
+  const { accountInputs, accountTxs, deliveredPayments, matchedEconomicSwaps } = trial;
+  // Each Rust replay independently checked the final output count and digest
+  // against this same WAL row. A recording can end with an undelivered outbox.
+  const lastEffect = artifact.authorityEvidence.expectations.effects.at(-1);
+  if (!lastEffect || lastEffect.runtimeHeight !== artifact.tail.runtimeHeight ||
+      lastEffect.outputCount !== trial.finalPendingOutbox) {
+    throw new Error('HLT_MIXED_PARITY_TERMINAL_OUTBOX');
+  }
+  const verifiedRuntimeHashes = { ts: tsW1.verifiedFrames, rust: w1.verifiedFrames };
   const trials = engineTimings.map(timing => ({
     engine: timing.engine,
     workers: timing.workers,
     offeredTps: null,
-    frames: number('frames'),
+    frames: artifact.totals.runtimeFrames,
     accountInputs,
-    accountTxs: accountInputs,
-    outboxEnvelopes: number('outboxEnvelopes'),
+    accountTxs,
+    outboxEnvelopes: artifact.totals.outboxEnvelopes,
     elapsedMs: timing.wallMs,
+    // QA uses cpuMs for elapsed engine time.
+    applyMs: timing.applyMs,
     cpuMs: timing.applyMs,
     accountInputTps: timing.wallMs > 0 ? (accountInputs * 1_000) / timing.wallMs : 0,
-    accountTxTps: timing.applyMs > 0 ? (accountInputs * 1_000) / timing.applyMs : 0,
-    cpuAccountTxTps: timing.applyMs > 0 ? (accountInputs * 1_000) / timing.applyMs : 0,
-    finalHeight: number('finalHeight'),
-    finalPendingOutbox: number('finalPendingOutbox'),
+    accountTxTps: timing.wallMs > 0 ? (accountTxs * 1_000) / timing.wallMs : 0,
+    cpuAccountTxTps: timing.applyMs > 0 ? (accountTxs * 1_000) / timing.applyMs : 0,
+    finalHeight: artifact.tail.runtimeHeight,
+    finalPendingOutbox: lastEffect.outputCount,
+    frameVerified: true,
     equivalent: true,
   }));
   const directory = join(process.cwd(), '.logs', 'qa', 'hlt', 'replays');
@@ -188,6 +199,10 @@ const publishQaReplayReport = (tsTrial: Record<string, unknown>): void => {
         recordingManifestHash: artifact.runtimeRecordingManifestHash,
         mode: 'max',
         accountAuthority: 'parity-gate',
+        resumedTsReports: resumedTsReportDir !== null,
+        verifiedRuntimeHashes,
+        deliveredPayments,
+        matchedEconomicSwaps,
         accountsRoots: w1.accountsRoots,
         trials,
       },
@@ -200,6 +215,11 @@ const publishQaReplayReport = (tsTrial: Record<string, unknown>): void => {
     schema: 'xln-hlt-evidence-replay-v1',
     createdAt,
     gate: collectHltRunProvenance('rust'),
+    recordingManifestHash: artifact.runtimeRecordingManifestHash,
+    resumedTsReports: resumedTsReportDir !== null,
+    verifiedRuntimeHashes,
+    deliveredPayments,
+    matchedEconomicSwaps,
     accountsRoots: w1.accountsRoots,
     trials,
   });
@@ -207,7 +227,6 @@ const publishQaReplayReport = (tsTrial: Record<string, unknown>): void => {
 };
 
 const replayTypescript = async (workers: number): Promise<void> => {
-  const startedAt = performance.now();
   parityStage(`ts-w${workers}:copy-start`);
   const dbRoot = join(replayRoot, `ts-w${workers}`);
   const wal = join(replayRoot, `ts-w${workers}-wal`);
@@ -216,6 +235,7 @@ const replayTypescript = async (workers: number): Promise<void> => {
   // Every frame logs apply.profile so the engine time is a full sum, not the
   // slow-frame sample the default threshold keeps.
   const environment = { ...replayEnvironment(dbRoot), XLN_RUNTIME_APPLY_PROFILE: '1' };
+  const startedAt = performance.now();
   const { stdout } = runCaptured(
     process.execPath,
     [
@@ -253,6 +273,14 @@ const AUTHORITY_EXPECTATION_FIELDS = [
 ] as const;
 
 type TsParityReport = Readonly<{
+  verifiedFrames: RustParityReport['verifiedFrames'];
+  trial: Readonly<{
+    accountInputs: number;
+    accountTxs: number;
+    matchedEconomicSwaps: number;
+    deliveredPayments: number;
+    finalPendingOutbox: number;
+  }>;
   authorityExpectations: Record<(typeof AUTHORITY_EXPECTATION_FIELDS)[number], readonly unknown[]>;
   gate: Readonly<{ gitSha: string; gitDirtyFiles: number; standLockToken: string | null }>;
 }>;
@@ -310,6 +338,25 @@ const decodeAuthorityExpectations = (workers: number, value: unknown): TsParityR
   };
 };
 
+const decodeVerifiedTrial = (root: Record<string, unknown>, workers: number): TsParityReport['trial'] => {
+  const code = `HLT_MIXED_PARITY_TS_W${workers}_TRIAL`;
+  const trials = root['trials'];
+  if (root['mode'] !== 'max' || !Array.isArray(trials) || trials.length !== 1) throw new Error(code);
+  const row = requireBoundaryRecord(trials[0], code);
+  const ingress = requireBoundaryRecord(root['replayIngress'], code + '_INGRESS');
+  if (row['frameVerified'] !== true || row['equivalent'] !== true ||
+      row['frames'] !== artifact.totals.runtimeFrames || row['finalHeight'] !== artifact.tail.runtimeHeight ||
+      row['outboxEnvelopes'] !== artifact.totals.outboxEnvelopes ||
+      row['runtimeEntityInputs'] !== artifact.totals.runtimeEntityInputs) throw new Error(code + '_UNVERIFIED');
+  return {
+    accountInputs: requireBoundaryInteger(ingress['accountInputs'], code + '_INPUTS', 1),
+    accountTxs: requireBoundaryInteger(ingress['accountTxs'], code + '_TXS', 1),
+    matchedEconomicSwaps: requireBoundaryInteger(row['matchedEconomicSwaps'], code + '_SWAPS'),
+    deliveredPayments: requireBoundaryInteger(row['deliveredPayments'], code + '_PAYMENTS'),
+    finalPendingOutbox: requireBoundaryInteger(row['finalPendingOutbox'], code + '_OUTBOX'),
+  };
+};
+
 const decodeTsParityReport = (workers: number): TsParityReport => {
   const path = typescriptReportPath(workers);
   const root = requireBoundaryRecord(
@@ -331,16 +378,25 @@ const decodeTsParityReport = (workers: number): TsParityReport => {
   if (root['accountAuthority'] !== `typescript-workers:${workers}`) {
     throw new Error(`HLT_MIXED_PARITY_TS_W${workers}_REPORT_AUTHORITY`);
   }
+  const authorityExpectations = decodeAuthorityExpectations(workers, root['authorityExpectations']);
+  const trial = decodeVerifiedTrial(root, workers);
+  assertMixedReplayWork(trial);
   return {
-    authorityExpectations: decodeAuthorityExpectations(workers, root['authorityExpectations']),
+    authorityExpectations,
+    verifiedFrames: decodeTsRuntimeHashes(authorityExpectations.runtimeFrames, root['runtimeFrameHashes']),
+    trial,
     gate: decodeTsGate(workers, root['gate']),
   };
 };
 
-const assertTsParityReportsEqual = (w1: TsParityReport, w4: TsParityReport): void => {
+const assertTsParityReportsEqual = (w1: TsParityReport, other: TsParityReport, workers: number): void => {
+  assertRuntimeHashesEqual(w1.verifiedFrames, other.verifiedFrames, `ts-w${workers}`);
+  if (safeStringify(w1.trial) !== safeStringify(other.trial)) {
+    throw new Error(`HLT_MIXED_PARITY_TS_W1_W${workers}_TRIAL`);
+  }
   for (const field of AUTHORITY_EXPECTATION_FIELDS) {
-    if (safeStringify(w1.authorityExpectations[field]) !== safeStringify(w4.authorityExpectations[field])) {
-      throw new Error(`HLT_MIXED_PARITY_TS_W1_W4_AUTHORITY_EXPECTATIONS:${field}`);
+    if (safeStringify(w1.authorityExpectations[field]) !== safeStringify(other.authorityExpectations[field])) {
+      throw new Error(`HLT_MIXED_PARITY_TS_W1_W${workers}_AUTHORITY_EXPECTATIONS:${field}`);
     }
   }
   for (const field of ['runtimeFrames', 'effects'] as const) {
@@ -405,7 +461,22 @@ const replayRust = async (workers: number, tsParityReport: string): Promise<Rust
   parityStage(`rust-w${workers}:done`);
   const line = output.trim().split('\n').at(-1);
   const raw = safeParse(line ?? '');
-  const report = decodeRustParityReport(raw);
+  const report = decodeRustParityReport(raw, workers);
+  if (report.egress !== artifact.totals.outboxEnvelopes) {
+    throw new Error(`HLT_MIXED_PARITY_EGRESS:w${workers}:ts=${artifact.totals.outboxEnvelopes}:rust=${report.egress}`);
+  }
+  assertRuntimeHashesEqual(tsW1.verifiedFrames, report.verifiedFrames, `rust-w${workers}`);
+  for (const field of ['matchedEconomicSwaps', 'deliveredPayments'] as const) {
+    if (report[field] !== tsW1.trial[field]) {
+      throw new Error(`HLT_MIXED_PARITY_ECONOMIC:w${workers}:${field}:ts=${tsW1.trial[field]}:rust=${report[field]}`);
+    }
+  }
+  if (report.ingress !== tsW1.trial.accountInputs) {
+    throw new Error(`HLT_MIXED_PARITY_INGRESS:w${workers}:ts=${tsW1.trial.accountInputs}:rust=${report.ingress}`);
+  }
+  if (tsReportDir) {
+    writeFileSync(join(resolve(tsReportDir), `rust-w${workers}.json`), line + '\n', { mode: 0o600 });
+  }
   // Timing fields are diagnostics outside the typed parity report.
   const numeric = (key: string): number => {
     const value = typeof raw === 'object' && raw !== null ? Reflect.get(raw, key) : undefined;
@@ -432,8 +503,8 @@ if (resumedTsReportDir === null) {
 const tsW1 = decodeTsParityReport(1);
 const tsW4 = decodeTsParityReport(4);
 const tsW8 = decodeTsParityReport(8);
-assertTsParityReportsEqual(tsW1, tsW4);
-assertTsParityReportsEqual(tsW1, tsW8);
+assertTsParityReportsEqual(tsW1, tsW4, 4);
+assertTsParityReportsEqual(tsW1, tsW8, 8);
 assertResumedTsReportsMatchCurrentCode([tsW1, tsW4, tsW8]);
 if (tsOnly) {
   if (configuredTsReportDir === null) throw new Error('HLT_MIXED_PARITY_TS_ONLY_REPORT_DIR_REQUIRED');
@@ -522,16 +593,11 @@ for (const workers of benchWorkers) {
   }
   if ([1, 4, 8].includes(workers)) continue;
   await replayTypescript(workers);
-  assertTsParityReportsEqual(tsW1, decodeTsParityReport(workers));
+  assertTsParityReportsEqual(tsW1, decodeTsParityReport(workers), workers);
   const bench = await replayRust(workers, tsW1ReportPath);
   assertRustParityAccountsRootsEqual(w1.accountsRoots, bench.accountsRoots, `HLT_MIXED_PARITY_BENCH_ROOTS:w${workers}`);
 }
-{
-  const raw = safeParse(readFileSync(tsW1ReportPath, 'utf8'));
-  const trial = typeof raw === 'object' && raw !== null ? (Reflect.get(raw, 'trials') as unknown[])?.[0] : undefined;
-  if (typeof trial !== 'object' || trial === null) throw new Error('HLT_MIXED_PARITY_TS_TRIAL_MISSING');
-  publishQaReplayReport(trial as Record<string, unknown>);
-}
+publishQaReplayReport(tsW1.trial);
 const provenance = collectHltRunProvenance('rust');
 console.log(
   `HLT_MIXED_TS_RUST_PARITY_OK recording=${recordingPath} frames=${frames} ` +

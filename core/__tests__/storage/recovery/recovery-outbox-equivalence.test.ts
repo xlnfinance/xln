@@ -26,7 +26,9 @@ const output = (targetByte: string): RoutedEntityInput => ({
 test('recovery replay requires the exact ordered committed outbox bytes', () => {
   const expected = [output('1a'), output('1b')];
   const commitment = prepareRuntimeOutputRows(7, expected).commitment;
-  expect(() => assertRecoveryOutboxMatches(expected, expected, commitment, 7)).not.toThrow();
+  const actual = assertRecoveryOutboxMatches(expected, structuredClone(expected), commitment, 7);
+  expect(actual).toEqual(commitment);
+  expect(actual).not.toBe(commitment);
   expect(() => assertRecoveryOutboxMatches(expected, [...expected].reverse(), commitment, 7))
     .toThrow('RECOVERY_JOURNAL_OUTBOX_HASH_MISMATCH:height=7');
   expect(() => assertRecoveryOutboxMatches(expected, [output('1c'), expected[1]!], commitment, 7))
