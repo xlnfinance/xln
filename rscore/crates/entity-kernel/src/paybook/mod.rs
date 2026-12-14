@@ -1016,6 +1016,7 @@ mod key_tests {
             rebalance_active_quote: None,
             htlc_locks: BTreeMap::from([(lock.lock_id().to_string(), lock)]),
             pending_htlc_lock_ids: Default::default(),
+            pending_debit_tokens: Default::default(),
             pulls: BTreeMap::new(),
             swap_offers: BTreeMap::new(),
             pending_cross_pull_close_ids: BTreeSet::new(),

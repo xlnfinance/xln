@@ -29,6 +29,7 @@ fn match_routes(
         &entity_id,
         None,
         &Default::default(),
+        &Default::default(),
     )
     .expect("prepare production matcher");
     let results = prepared

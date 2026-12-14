@@ -62,3 +62,59 @@ pub(crate) fn admit_match(
     }
     Ok(MatchAdmission::Fill)
 }
+
+/// Transient matching facts. A pending debit suspends a maker without
+/// cancelling its signed order or setting a persistent resolving flag.
+#[derive(Default)]
+pub(crate) struct OrderbookDebits {
+    pub pending: std::collections::BTreeSet<(String, u32)>,
+    pub released: std::collections::BTreeSet<(String, String)>,
+}
+
+impl OrderbookDebits {
+    pub fn observe_acknowledgements(
+        &mut self,
+        book: &super::OrderbookState,
+        commits: &[crate::OrderedAccountCommit],
+    ) {
+        use xln_rscore_batch::{OrderbookDebit, orderbook_debit};
+        for commit in commits
+            .iter()
+            .filter(|commit| !commit.committed_via_new_frame)
+        {
+            let id = &commit.account_id;
+            let mut tokens = std::collections::BTreeSet::new();
+            let mut all = false;
+            for row in &commit.transitions {
+                match orderbook_debit(&row.tx) {
+                    None => continue,
+                    Some(OrderbookDebit::Token(token)) => {
+                        tokens.insert(token);
+                    }
+                    Some(OrderbookDebit::Offer(offer_id)) => {
+                        if let Some(offer) = book.offers.get(&(id.clone(), offer_id.to_owned())) {
+                            tokens.insert(offer.want_token_id);
+                        } else {
+                            all = true;
+                        }
+                    }
+                    Some(OrderbookDebit::All) => all = true,
+                }
+            }
+            if !all && tokens.is_empty() {
+                continue;
+            }
+            // Only pre-existing rows can be released by this ACK.
+            for (key, offer) in book.offers.range((id.clone(), String::new())..) {
+                if key.0 != *id {
+                    break;
+                }
+                if offer.cross_jurisdiction.is_none()
+                    && (all || tokens.contains(&offer.want_token_id))
+                {
+                    self.released.insert(key.clone());
+                }
+            }
+        }
+    }
+}

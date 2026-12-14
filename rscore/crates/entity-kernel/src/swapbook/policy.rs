@@ -3,22 +3,8 @@ use num_bigint::BigInt;
 use super::math::PRICE_SCALE;
 use super::{PairDimensions, PairPolicy};
 
-pub fn is_canonical_liquid_token(token_id: u32) -> bool {
-    matches!(token_id, 1 | 3)
-}
-
+pub use xln_rscore_engine::{canonical_pair_orientation, cross_j_route::is_canonical_liquid_token};
 pub use xln_rscore_protocol::canonical_token_decimals;
-
-pub fn canonical_pair_orientation(left: u32, right: u32) -> (u32, u32) {
-    match (
-        is_canonical_liquid_token(left),
-        is_canonical_liquid_token(right),
-    ) {
-        (true, false) => (right, left),
-        (false, true) => (left, right),
-        _ => (left, right),
-    }
-}
 
 /// Exact Rust calque of TypeScript `getSwapPairPolicyForDimensions` plus
 /// `hasSwapPairPolicyForDimensions`. Token ids alone never authorize a static

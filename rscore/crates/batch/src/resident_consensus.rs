@@ -166,7 +166,7 @@ impl PreparedEntityOutbound {
 
 /// The only Account-state projection local Entity financial admission needs.
 /// Account replicas and radix nodes remain resident on their owner workers;
-/// the coordinator receives one status bit and requested owner capacities.
+/// the coordinator receives requested owner capacities and pending debit tokens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResidentAccountFinancialView {
     pub lending: xln_rscore_engine::lending::LendingAccountView,
@@ -176,6 +176,8 @@ pub struct ResidentAccountFinancialView {
     pub owner_side: xln_rscore_engine::Side,
     pub owner_in_capacity: BTreeMap<TokenId, BigInt>,
     pub owner_out_capacity: BTreeMap<TokenId, BigInt>,
+    /// Requested tokens whose capacity may fall when the outstanding frame commits.
+    pub pending_debit_tokens: BTreeSet<u32>,
     pub owner_own_credit_limit: BTreeMap<TokenId, BigInt>,
     pub owner_peer_credit_limit: BTreeMap<TokenId, BigInt>,
     pub settlement_workspace: Option<CanonicalValue>,
@@ -259,6 +261,83 @@ fn cross_j_opening_txs(txs: &[AccountTx]) -> Vec<AccountTx> {
         })
         .cloned()
         .collect()
+}
+
+/// Mirrors pendingDebitToken in core/entity/tx/handlers/account/orderbook/same/pass.ts.
+/// The caller resolves an offer against the Account head that owns the frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderbookDebit<'a> {
+    Token(u32),
+    Offer(&'a str),
+    All,
+}
+
+pub fn orderbook_debit(tx: &AccountTx) -> Option<OrderbookDebit<'_>> {
+    use AccountTx::*;
+    use OrderbookDebit::*;
+
+    Some(match tx {
+        DirectPayment { token_id, .. }
+        | LendingFund { token_id, .. }
+        | LendingDisburse { token_id, .. }
+        | LendingClosePayout { token_id, .. }
+        | RequestCollateral { token_id, .. }
+        | SetCreditLimit { token_id, .. } => Token(u32::from(token_id.get())),
+        HtlcLock(lock) => Token(u32::from(lock.token_id.get())),
+        // A wider signed repayment ID cannot match any Account token. Never truncate it.
+        LendingRepay { token_id, .. } => Token(u32::try_from(*token_id).ok()?),
+        CrossPullLock { data } => {
+            let CanonicalValue::Object(fields) = data else {
+                return None;
+            };
+            let (_, CanonicalValue::Number(id)) =
+                fields.iter().find(|(key, _)| key == "tokenId")?
+            else {
+                return None;
+            };
+            Token(id.as_str().parse().ok()?)
+        }
+        SwapResolve { offer_id, .. } => Offer(offer_id),
+        SettleTransition { .. } => All,
+        JEventClaim(_)
+        | AddDelta { .. }
+        | RebalancePolicy { .. }
+        | SwapOffer { .. }
+        | SwapCancelRequest { .. }
+        | LendingRate { .. }
+        | LendingBorrowRequest { .. }
+        | LendingCloseRequest { .. }
+        | CreditRequest { .. }
+        | RebalanceRefund { .. }
+        | CrossPullClose { .. }
+        | HtlcResolve(_) => return None,
+    })
+}
+
+fn pending_debit_tokens(account: &AccountConsensus, requested: &[TokenId]) -> BTreeSet<u32> {
+    let mut tokens = BTreeSet::new();
+    let Some(pending) = account.pending().filter(|_| !requested.is_empty()) else {
+        return tokens;
+    };
+    // Only a proposed frame awaits the peer's ACK. The mempool has no such authority.
+    for debit in pending.frame.txs.iter().filter_map(orderbook_debit) {
+        let token = match debit {
+            OrderbookDebit::Token(id) => Some(id),
+            OrderbookDebit::Offer(id) => account
+                .replica()
+                .state()
+                .swap_offer(id)
+                .map(xln_rscore_engine::SwapOffer::want_token_id),
+            OrderbookDebit::All => None,
+        };
+        let Some(token) = token else {
+            return requested.iter().map(|id| u32::from(id.get())).collect();
+        };
+        if requested.iter().any(|id| u32::from(id.get()) == token) {
+            tokens.insert(token);
+        }
+    }
+    tokens
 }
 
 fn has_pending_htlc_lock(account: &AccountConsensus, id: &str) -> bool {
@@ -1239,6 +1318,7 @@ impl ResidentConsensusEngine {
                     .mempool()
                     .iter()
                     .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
+                let pending_debit_tokens = pending_debit_tokens(account, &token_ids);
                 let mut owner_in_capacity = BTreeMap::new();
                 let mut owner_out_capacity = BTreeMap::new();
                 let mut owner_own_credit_limit = BTreeMap::new();
@@ -1378,6 +1458,7 @@ impl ResidentConsensusEngine {
                     owner_side,
                     owner_in_capacity,
                     owner_out_capacity,
+                    pending_debit_tokens,
                     owner_own_credit_limit,
                     owner_peer_credit_limit,
                     settlement_workspace: account.replica().state().settlement_workspace().cloned(),

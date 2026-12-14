@@ -645,6 +645,7 @@ fn cross_quote_outside_same_j_anchor_uses_cross_admission() {
             &hub,
             None,
             &Default::default(),
+            &Default::default(),
         )
         .unwrap();
         let results = prepared

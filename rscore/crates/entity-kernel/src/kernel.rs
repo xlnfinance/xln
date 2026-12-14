@@ -497,6 +497,12 @@ fn apply_commit_transitions(
     } else {
         local_is_left
     };
+    // TS applyOrderbookMatching and local cancellation do no book work on
+    // a trader without orderbookExt. Its offer/cancel commits via ACK, its
+    // resolve via the peer frame. Still validate every Account output below
+    // and require the extension for a counterparty's offer at the matcher.
+    let project_offer = state.orderbook.is_some() || commit.committed_via_new_frame;
+    let project_resolve = state.orderbook.is_some() || !commit.committed_via_new_frame;
     for (transition_index, mut transition) in transitions.into_iter().enumerate() {
         if crate::local_financial::apply_committed_settlement_followup(
             state,
@@ -600,7 +606,8 @@ fn apply_commit_transitions(
                         &commit.account_id,
                         offer_id,
                         std::mem::take(&mut transition.outputs),
-                    )? {
+                    )? && project_offer
+                    {
                         deltas.push(delta);
                     }
                 }
@@ -611,7 +618,8 @@ fn apply_commit_transitions(
                     &commit.account_id,
                     offer_id,
                     std::mem::take(&mut transition.outputs),
-                )? {
+                )? && project_resolve
+                {
                     deltas.push(delta);
                 }
             }
@@ -643,11 +651,11 @@ fn apply_commit_transitions(
                             .extend(work.txs.into_iter().map(|tx| (work.account_id.clone(), tx)));
                     }
                 } else {
-                    deltas.push(swap_cancel_delta(
-                        &commit.account_id,
-                        offer_id,
-                        &transition.outputs,
-                    )?);
+                    let delta =
+                        swap_cancel_delta(&commit.account_id, offer_id, &transition.outputs)?;
+                    if project_offer {
+                        deltas.push(delta);
+                    }
                 }
             }
             AccountTx::JEventClaim(_) | AccountTx::RequestCollateral { .. } => {}
@@ -1162,6 +1170,7 @@ pub(crate) fn prepare_orderbook_stage(
     result: &mut EntityTransitionResult,
     context: &DeterministicContext,
     capacity: &crate::OrderbookCapacity,
+    debits: &crate::swapbook::OrderbookDebits,
 ) -> Result<PreparedEntityBookStage, EntityKernelError> {
     if !result.orderbook_deltas.is_empty() && result.state.orderbook.is_none() {
         return Err(EntityKernelError::orderbook("ORDERBOOK_EXTENSION_REQUIRED"));
@@ -1178,6 +1187,7 @@ pub(crate) fn prepare_orderbook_stage(
                 .as_ref()
                 .map(|metadata| &metadata.hub_profile),
             capacity,
+            debits,
         )?)
     } else {
         None
@@ -1263,7 +1273,8 @@ pub fn apply_entity_kernel(
         None,
         context,
     )?;
-    let mut prepared = prepare_orderbook_stage(&mut result, context, capacity)?;
+    let mut prepared =
+        prepare_orderbook_stage(&mut result, context, capacity, &Default::default())?;
     let pair_results = prepared
         .take_orderbook_jobs()
         .into_iter()

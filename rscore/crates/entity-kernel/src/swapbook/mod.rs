@@ -3,6 +3,7 @@ mod benchmark;
 mod book;
 mod capacity;
 pub use capacity::OrderbookCapacity;
+pub(crate) use capacity::OrderbookDebits;
 mod commitment;
 mod matcher;
 mod math;

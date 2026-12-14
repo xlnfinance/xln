@@ -38,12 +38,12 @@ pub use consensus::{
 pub use error::BatchError;
 pub use parallel::{AccountPhaseKind, AccountPhaseMetric, AccountShardMetric};
 pub use resident_consensus::{
-    CertifiedSettlementHankoDraft, DeferredSettlementApproval, PendingSettlementHankoDraft,
-    PreparedEntityOutbound, ResidentAccountDisputeView, ResidentAccountFinancialView,
-    ResidentAccountFinancialViewRequest, ResidentAccountStatusView, ResidentConsensusEngine,
-    ResidentCrossJMaterializationView, ResidentCrossJOpeningAccountView,
+    CertifiedSettlementHankoDraft, DeferredSettlementApproval, OrderbookDebit,
+    PendingSettlementHankoDraft, PreparedEntityOutbound, ResidentAccountDisputeView,
+    ResidentAccountFinancialView, ResidentAccountFinancialViewRequest, ResidentAccountStatusView,
+    ResidentConsensusEngine, ResidentCrossJMaterializationView, ResidentCrossJOpeningAccountView,
     ResidentHubRebalanceAccountView, ResidentHubRebalanceFeeState,
-    ResidentOrderbookAccountSnapshot,
+    ResidentOrderbookAccountSnapshot, orderbook_debit,
 };
 pub use round::{
     AccountEnvelopeUpdate, AccountResponseObligation, BatchAccountSelection,

@@ -217,6 +217,49 @@ fn proposal<'a>(
     &group.txs[0]
 }
 
+// TS core/entity/consensus/frame/application.ts returns before matching
+// and local-book cancellation on a trader without orderbookExt. Feed the
+// trader the very same matcher proposals checked against the TS fixture.
+fn assert_trader_without_book(trader: &str, txs: &[&AccountTx]) {
+    let mut state = EntityStateSlice::empty(trader, 2_000);
+    state.known_accounts.insert(HUB.into());
+    let peer = account(trader, &[1, 2]);
+    let mut local = AccountReplica::new(
+        xln_rscore_engine::EntityId::parse(trader).expect("trader id"),
+        peer.state().clone(),
+    )
+    .expect("trader Account");
+    let mut commits = Vec::new();
+    for (index, tx) in txs.iter().copied().enumerate() {
+        // Own offers/cancels commit via ACK. Only the counterparty can resolve.
+        let incoming = matches!(tx, AccountTx::SwapResolve { .. });
+        let proposer = if incoming { Side::Left } else { Side::Right };
+        let height = u64::try_from(index).expect("fixture height");
+        let (next, outputs) = apply_account(&local, proposer, tx, height, height + 1);
+        local = next;
+        let mut row = commit(
+            HUB,
+            u8::try_from(height + 1).expect("frame"),
+            height + 1,
+            tx.clone(),
+            outputs,
+        );
+        row.committed_via_new_frame = incoming;
+        commits.push(row);
+    }
+    let applied = apply_entity_kernel(
+        state,
+        &commits,
+        &DeterministicContext::hlt_default(),
+        &Default::default(),
+    )
+    .expect("bilateral commits on non-matching trader");
+    assert!(applied.state.orderbook.is_none());
+    assert!(applied.state.orderbook_metadata.is_none());
+    assert!(applied.proposal_work.is_empty());
+    assert!(applied.outputs.is_empty());
+}
+
 #[test]
 fn same_j_offer_match_and_committed_resolve_lifecycle() {
     let ask = offer_tx("maker-ask", true);
@@ -231,8 +274,8 @@ fn same_j_offer_match_and_committed_resolve_lifecycle() {
     let first = apply_entity_kernel(
         state,
         &[
-            commit(MAKER, 0x41, 1, ask, maker_outputs),
-            commit(TAKER, 0x42, 1, bid, taker_outputs),
+            commit(MAKER, 0x41, 1, ask.clone(), maker_outputs),
+            commit(TAKER, 0x42, 1, bid.clone(), taker_outputs),
         ],
         &DeterministicContext::hlt_default(),
         &support::orderbook_capacity(),
@@ -348,6 +391,8 @@ fn same_j_offer_match_and_committed_resolve_lifecycle() {
     };
     assert_eq!(*taker_fee_token, Some(2));
     assert_eq!(taker_fee.as_ref(), Some(&BigInt::from(10_u8).pow(14)));
+    assert_trader_without_book(MAKER, &[&ask, &maker_resolve]);
+    assert_trader_without_book(TAKER, &[&bid, &taker_resolve]);
     let (_, maker_remove) = apply_account(&maker_account, Side::Left, &maker_resolve, 1, 3);
     let (_, taker_remove) = apply_account(&taker_account, Side::Left, &taker_resolve, 1, 3);
     assert!(matches!(
@@ -389,7 +434,7 @@ fn same_j_partial_fill_rests_exact_remainder_after_committed_resolve() {
     let matched = apply_entity_kernel(
         state,
         &[
-            commit(MAKER, 0x61, 1, ask, maker_outputs),
+            commit(MAKER, 0x61, 1, ask.clone(), maker_outputs),
             commit(TAKER, 0x62, 1, bid, taker_outputs),
         ],
         &DeterministicContext::hlt_default(),
@@ -457,6 +502,7 @@ fn same_j_partial_fill_rests_exact_remainder_after_committed_resolve() {
         oracle["sameJPartialMatch"]["remainingMakerQtyLots"]
     );
 
+    assert_trader_without_book(MAKER, &[&ask, &maker_resolve]);
     let (_, maker_upsert) = apply_account(&maker_account, Side::Left, &maker_resolve, 1, 3);
     let (_, taker_remove) = apply_account(&taker_account, Side::Left, &taker_resolve, 1, 3);
     assert!(matches!(
@@ -614,7 +660,7 @@ fn same_j_cancel_request_is_resolved_then_removed() {
     state.orderbook = Some(OrderbookState::empty(10_000));
     let resting = apply_entity_kernel(
         state,
-        &[commit(MAKER, 0x51, 1, ask, offer_outputs)],
+        &[commit(MAKER, 0x51, 1, ask.clone(), offer_outputs)],
         &DeterministicContext::hlt_default(),
         &support::orderbook_capacity(),
     )
@@ -627,7 +673,7 @@ fn same_j_cancel_request_is_resolved_then_removed() {
     let (cancel_requested, cancel_outputs) = apply_account(&offered, Side::Right, &cancel, 1, 2);
     let cancel_pass = apply_entity_kernel(
         resting.state,
-        &[commit(MAKER, 0x52, 2, cancel, cancel_outputs)],
+        &[commit(MAKER, 0x52, 2, cancel.clone(), cancel_outputs)],
         &DeterministicContext::hlt_default(),
         &support::orderbook_capacity(),
     )
@@ -649,6 +695,7 @@ fn same_j_cancel_request_is_resolved_then_removed() {
         tx_digest(&resolve),
         fixture_text(&fixture(), &["sameJCancel", "resolveDigest"])
     );
+    assert_trader_without_book(MAKER, &[&ask, &cancel, &resolve]);
     let (_, removed) = apply_account(&cancel_requested, Side::Left, &resolve, 2, 3);
     let final_pass = apply_entity_kernel(
         cancel_pass.state,

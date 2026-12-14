@@ -6085,6 +6085,7 @@ mod tests {
                 "source-hub",
                 None,
                 &Default::default(),
+                &Default::default(),
             )
             .expect("prepare canonical matcher");
             let results = prepared

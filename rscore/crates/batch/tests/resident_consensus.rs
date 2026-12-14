@@ -147,6 +147,65 @@ fn empty_checkpoint_request(owner: [u8; 32]) -> EntityOutboundRequest {
 }
 
 #[test]
+fn orderbook_debit_distinguishes_payments_from_offers_and_settlement() {
+    use xln_rscore_batch::{OrderbookDebit, orderbook_debit};
+
+    let data = CanonicalValue::Object(vec![(
+        "tokenId".into(),
+        CanonicalValue::Number(CanonicalNumber::from_u32(7)),
+    )]);
+    let pull = AccountTx::CrossPullLock { data };
+    assert_eq!(orderbook_debit(&pull), Some(OrderbookDebit::Token(7)));
+    let settlement = AccountTx::SettleTransition {
+        data: CanonicalValue::Null,
+    };
+    assert_eq!(orderbook_debit(&settlement), Some(OrderbookDebit::All));
+    assert_eq!(
+        orderbook_debit(&fixture::swap_offer(&fixture::pair()).1[0]),
+        None
+    );
+}
+
+#[test]
+fn orderbook_debit_tracks_only_requested_tokens_in_the_pending_frame() {
+    use xln_rscore_batch::ResidentAccountFinancialViewRequest;
+
+    let payment = fixture::payment(&fixture::pair(), 25).1;
+    let (seed, pair) = funded_seed_with_mempool(payment);
+    let mut engine = resident(1, "payer-0", REVISION, fixture::market(), vec![seed]);
+    let one = TokenId::new(1).expect("payment token");
+    let two = TokenId::new(2).expect("other token");
+    let debits = |engine: &mut ResidentConsensusEngine, token_ids| {
+        let request = ResidentAccountFinancialViewRequest {
+            token_ids,
+            ..Default::default()
+        };
+        engine
+            .local_financial_views(vec![(pair.payer_account, request)])
+            .expect("read financial view")
+            .remove(0)
+            .1
+            .pending_debit_tokens
+    };
+
+    enter_resident(&mut engine, pair.payer_entity);
+    assert!(
+        debits(&mut engine, vec![one, two]).is_empty(),
+        "mempool only"
+    );
+    engine
+        .entity_outbound(outbound_request(
+            pair.payer_entity,
+            pair.payer_account,
+            vec![],
+        ))
+        .expect("propose payment");
+    enter_resident(&mut engine, pair.payer_entity);
+    assert_eq!(debits(&mut engine, vec![one, two]), [1].into());
+    assert!(debits(&mut engine, vec![two]).is_empty());
+}
+
+#[test]
 fn selected_window_admits_once_and_preserves_unselected_fifo() {
     let pair = fixture::pair();
     let old_first = fixture::payment(&pair, 11).1.remove(0);

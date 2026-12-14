@@ -90,7 +90,7 @@ enum BookStageJob {
     },
     Orderbook {
         position: usize,
-        job: OrderbookPairJob,
+        job: Box<OrderbookPairJob>,
     },
 }
 
@@ -179,7 +179,10 @@ fn dispatch_book_stage(
         orderbook_jobs
             .into_iter()
             .enumerate()
-            .map(|(position, job)| BookStageJob::Orderbook { position, job }),
+            .map(|(position, job)| BookStageJob::Orderbook {
+                position,
+                job: Box::new(job),
+            }),
     );
     let mut orderbook_outcomes = (0..orderbook_count)
         .map(|_| None)
@@ -1810,6 +1813,7 @@ impl EntityTransitionAccumulator {
 fn orderbook_capacity(
     accounts: &mut ResidentConsensusEngine,
     kernel: &crate::kernel::EntityTransitionResult,
+    debits: &mut crate::swapbook::OrderbookDebits,
 ) -> Result<crate::OrderbookCapacity, ResidentEntityError> {
     let mut requested = BTreeMap::<String, BTreeSet<u32>>::new();
     let mut add = |account: &String, offer: &crate::SameJOffer| {
@@ -1852,6 +1856,15 @@ fn orderbook_capacity(
         .into_iter()
         .flat_map(|(account, view)| {
             let account = account_text(account);
+            if view.active {
+                debits.pending.extend(
+                    view.pending_debit_tokens
+                        .into_iter()
+                        .map(|token| (account.clone(), token)),
+                );
+            } else {
+                debits.released.retain(|(owner, _)| *owner != account);
+            }
             view.owner_out_capacity
                 .into_iter()
                 .map(move |(token, amount)| ((account.clone(), u32::from(token.get())), amount))
@@ -2967,6 +2980,7 @@ fn apply_resident_entity_round_core_attempt(
     let mut entity_apply_micros = 0_u128;
     let mut book_stage_micros = 0_u128;
     let mut accumulated = EntityTransitionAccumulator::default();
+    let mut book_debits = crate::swapbook::OrderbookDebits::default();
     let mut ordered_events = Vec::new();
     let mut ordered_hashes = Vec::new();
     let mut ordered_presigned = PresignedManifest::new();
@@ -3269,6 +3283,9 @@ fn apply_resident_entity_round_core_attempt(
                     })
                     .collect::<Vec<_>>();
                 let mut commits = ordered_commits(&mut segment)?;
+                if let Some(book) = &state.orderbook {
+                    book_debits.observe_acknowledgements(book, &commits);
+                }
                 for account in &created_accounts {
                     state.known_accounts.insert(account.clone());
                 }
@@ -3508,8 +3525,9 @@ fn apply_resident_entity_round_core_attempt(
     // Prepare the coordinator-owned Orderbook candidate before J ingress, as
     // before, but defer every independent pair job to the one mixed Book
     // worker dispatch shared with active Paybook radix slots.
-    let capacity = orderbook_capacity(accounts, &kernel)?;
-    let prepared_book_stage = prepare_orderbook_stage(&mut kernel, context, &capacity)?;
+    let capacity = orderbook_capacity(accounts, &kernel, &mut book_debits)?;
+    let prepared_book_stage =
+        prepare_orderbook_stage(&mut kernel, context, &capacity, &book_debits)?;
     let j_ingress_started = Instant::now();
     let mut deferred_j_ingress = None;
     if let Some(j_events) = request.finalized_j_events.as_ref() {
