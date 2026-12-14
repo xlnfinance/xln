@@ -127,7 +127,7 @@ export const applySignerEntityExternalWalletDelta = (
   if (balanceDelta !== undefined) {
     const tokenKey = externalWalletBalanceKey(normalizedToken);
     const current = balancesByToken?.get(tokenKey);
-    if (!current) {
+    if (!balancesByToken || !current) {
       throw new Error(
         `EXTERNAL_WALLET_BASELINE_MISSING:balance entity=${String(entityId).slice(0, 12)} owner=${normalizedOwner} token=${normalizedToken}`,
       );
@@ -141,7 +141,7 @@ export const applySignerEntityExternalWalletDelta = (
     const nextTokenId = typeof tokenId === 'number' && Number.isInteger(tokenId) && tokenId >= 0
       ? tokenId
       : current.tokenId;
-    balancesByToken!.set(tokenKey, {
+    balancesByToken.set(tokenKey, {
       tokenAddress: normalizedToken,
       ...(nextTokenId !== undefined ? { tokenId: nextTokenId } : {}),
       balance: nextBalance,
@@ -154,12 +154,12 @@ export const applySignerEntityExternalWalletDelta = (
     const normalizedSpender = normalizeExternalWalletAddress(spender, 'spender');
     const allowanceKey = externalWalletAllowanceKey(normalizedToken, normalizedSpender);
     const current = allowancesBySpender?.get(allowanceKey);
-    if (!current) {
+    if (!allowancesBySpender || !current) {
       throw new Error(
         `EXTERNAL_WALLET_BASELINE_MISSING:allowance entity=${String(entityId).slice(0, 12)} owner=${normalizedOwner} token=${normalizedToken} spender=${normalizedSpender}`,
       );
     }
-    allowancesBySpender!.set(allowanceKey, {
+    allowancesBySpender.set(allowanceKey, {
       tokenAddress: normalizedToken,
       spender: normalizedSpender,
       allowance: allowance !== undefined ? BigInt(allowance) : current.allowance,

@@ -44,7 +44,8 @@ function appendReserveToCollateral(
     });
     return batch.reserveToCollateral.length - 1;
   }
-  const existing = batch.reserveToCollateral[existingIndex]!;
+  const existing = batch.reserveToCollateral[existingIndex];
+  if (!existing) throw new Error(`RESERVE_TO_COLLATERAL_MISSING:${existingIndex}`);
   const pair = existing.pairs.find((item) => item.entity === candidate.counterparty);
   if (pair) pair.amount += candidate.amount;
   else existing.pairs.push({ entity: candidate.counterparty, amount: candidate.amount });

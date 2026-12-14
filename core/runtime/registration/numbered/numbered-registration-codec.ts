@@ -140,7 +140,11 @@ export const parseNumberedRegistrationIntentTransaction = (pending: PendingNumbe
   if (!tx.from || address(tx.from, 'TX_FROM') !== pending.request.payerSignerId) {
     throw new Error('NUMBERED_REGISTRATION_TX_SIGNER_MISMATCH');
   }
-  const chainId = Number(pending.request.entities[0]!.config.jurisdiction!.chainId);
+  const firstJurisdiction = pending.request.entities[0]?.config.jurisdiction;
+  if (!firstJurisdiction) {
+    throw new Error('NUMBERED_REGISTRATION_JURISDICTION_MISSING');
+  }
+  const chainId = Number(firstJurisdiction.chainId);
   if ((!nativeTron && (!('chainId' in tx) || tx.chainId !== BigInt(chainId)))
     || tx.to?.toLowerCase() !== pending.request.entityRegistryAddress) {
     throw new Error('NUMBERED_REGISTRATION_TX_DOMAIN_MISMATCH');

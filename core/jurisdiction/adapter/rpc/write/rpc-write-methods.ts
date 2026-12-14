@@ -213,9 +213,9 @@ const createDebugWriteMethods = (
       if (!DEV_CHAIN_IDS.has(context.config.chainId)) {
         throw new Error('debugFundReservesBatch only available on configured dev chains');
       }
-      if (mints.length === 0) return [];
+      const [first] = mints;
+      if (!first) return [];
       if (context.mintDebugEnabled && !context.isQuiet()) {
-        const first = mints[0]!;
         console.log(
           `[JAdapter:rpc] mintToReserve loop start chainId=${context.config.chainId} count=${mints.length} ` +
             `first=${JSON.stringify({ ...first, amount: first.amount.toString() })}`,

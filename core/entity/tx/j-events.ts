@@ -565,7 +565,8 @@ const queueSelectedPullCounterProof = (
   account: AccountReplica,
   counterpartyId: string,
 ): boolean => {
-  const active = account.activeDispute!;
+  const active = account.activeDispute;
+  if (!active) return false;
   const callerIsLeft = account.state.leftEntity.toLowerCase() === context.newState.entityId.toLowerCase();
   const callerIsStarter = callerIsLeft === active.startedByLeft;
   if (
@@ -1709,8 +1710,8 @@ const applyHashLadderRevealRegisteredJEvent = (context: FinalizedJEventContext):
     if (!matches) continue;
     const observed = Math.floor(Number(data.fillRatio));
     let dirty = false;
-    const route = getEntityCollectionValueForWrite(routes!, found.orderId);
-    if (!route) {
+    const route = routes ? getEntityCollectionValueForWrite(routes, found.orderId) : undefined;
+    if (!routes || !route) {
       throw haltRuntimeFailure(
         'CROSS_J_REGISTRY_ROUTE_FORK_MISSING',
         `CROSS_J_REGISTRY_ROUTE_FORK_MISSING:${found.orderId}`,
@@ -1738,7 +1739,7 @@ const applyHashLadderRevealRegisteredJEvent = (context: FinalizedJEventContext):
       if (next !== route.sourceRegistryRecord) route.sourceRegistryRecord = next;
       dirty = true;
     }
-    if (dirty) routes!.set(route.orderId, route);
+    if (dirty) routes.set(route.orderId, route);
   }
 };
 

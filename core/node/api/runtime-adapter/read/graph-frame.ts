@@ -319,16 +319,20 @@ export const projectGraphFrame = async (
   // request is in flight, and the live RuntimeReplica is replaced at each committed frame.
   const capturedLive = isLiveQuery ? captureLiveGraph(ctx, query, entityLimit, accountsLimit) : null;
 
-  if (!isLiveQuery && !ctx.readHead) {
-    throw new RuntimeAdapterError('E_INTERNAL', 'storage head reader is required for historical graph reads');
+  let head: Awaited<ReturnType<typeof readBestHead>>;
+  if (isLiveQuery) {
+    head = await readBestHead(ctx);
+  } else {
+    if (!ctx.readHead || requestedHeight === null) {
+      throw new RuntimeAdapterError('E_INTERNAL', 'storage head reader is required for historical graph reads');
+    }
+    const persistedHead = await ctx.readHead();
+    if (!persistedHead) {
+      throw new RuntimeAdapterError('E_NOT_FOUND', `storage head not found at height ${requestedHeight}`);
+    }
+    assertRequestedHeightAvailable(requestedHeight, persistedHead, 'graph-frame');
+    head = persistedHead;
   }
-  const persistedHead = !isLiveQuery ? await ctx.readHead!() : null;
-  if (!isLiveQuery && !persistedHead) {
-    throw new RuntimeAdapterError('E_NOT_FOUND', `storage head not found at height ${requestedHeight}`);
-  }
-  if (!isLiveQuery) assertRequestedHeightAvailable(requestedHeight!, persistedHead!, 'graph-frame');
-
-  const head = persistedHead ?? (await readBestHead(ctx));
   const heightQuery = requestedHeight !== null && height > 0 ? { ...query, atHeight: height } : query;
   // All Entity pages share one exact committed Runtime replay, and each page
   // supplies both its summary and accounts. Never replay the same WAL once

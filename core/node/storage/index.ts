@@ -248,7 +248,7 @@ type AuxiliaryPathFamily = Readonly<{
   code: string;
 }>;
 
-const AUXILIARY_PATH_FAMILIES: readonly AuxiliaryPathFamily[] = [
+const AUXILIARY_PATH_FAMILIES = [
   {
     prefix: keyCertifiedBoardNodePrefix(),
     validate: validatePersistedCertifiedBoardPathNode,
@@ -261,7 +261,7 @@ const AUXILIARY_PATH_FAMILIES: readonly AuxiliaryPathFamily[] = [
     hashNode: hashAccountJClaimNode as (node: never) => string,
     code: 'ACCOUNT_J_CLAIM_PATH_NODE',
   },
-] as const;
+] as const satisfies readonly AuxiliaryPathFamily[];
 
 const validateAuxiliaryPathValue = (value: Buffer, family: AuxiliaryPathFamily): void => {
   const decoded = decodeValidatedBuffer(value, family.validate);
@@ -295,6 +295,8 @@ const synchronizeAuxiliaryPathFamily = async (
   return changed;
 };
 
+const [CERTIFIED_BOARD_PATH_FAMILY, ACCOUNT_J_CLAIM_PATH_FAMILY] = AUXILIARY_PATH_FAMILIES;
+
 const synchronizeCertifiedBoardNodes = (
   walDb: RuntimeDbLike,
   currentDb: RuntimeDbLike,
@@ -302,7 +304,7 @@ const synchronizeCertifiedBoardNodes = (
 ): Promise<boolean> => synchronizeAuxiliaryPathFamily(
   walDb,
   currentDb,
-  AUXILIARY_PATH_FAMILIES[0]!,
+  CERTIFIED_BOARD_PATH_FAMILY,
   batch,
 );
 
@@ -314,7 +316,7 @@ const synchronizeAccountJClaimNodes = (
 ): Promise<boolean> => synchronizeAuxiliaryPathFamily(
   walDb,
   currentDb,
-  AUXILIARY_PATH_FAMILIES[1]!,
+  ACCOUNT_J_CLAIM_PATH_FAMILY,
   batch,
 );
 
@@ -1089,12 +1091,13 @@ const prepareBookGraphWrites = async (
     .sort((left, right) => `${left.entityId}\u0000${left.pairId}`.localeCompare(`${right.entityId}\u0000${right.pairId}`));
   for (const doc of bookPuts) {
     const key = bookCacheKey(doc.entityId, doc.pairId);
+    const previous = cache.get(key);
     const planned = await prepareStorageBookGraphWrite({
       db: prepared.db,
       entityId: doc.entityId,
       pairId: doc.pairId,
       next: doc.value,
-      ...(cache.has(key) ? { previous: cache.get(key)! } : {}),
+      ...(previous !== undefined ? { previous } : {}),
     });
     puts.push(...planned.puts);
     dels.push(...planned.dels);
@@ -1105,12 +1108,13 @@ const prepareBookGraphWrites = async (
     (candidate): candidate is Extract<StorageDocRef, { family: 'book' }> => candidate.family === 'book',
   )) {
     const key = bookCacheKey(ref.entityId, ref.pairId);
+    const previous = cache.get(key);
     const planned = await prepareStorageBookGraphWrite({
       db: prepared.db,
       entityId: ref.entityId,
       pairId: ref.pairId,
       next: null,
-      ...(cache.has(key) ? { previous: cache.get(key)! } : {}),
+      ...(previous !== undefined ? { previous } : {}),
     });
     dels.push(...planned.dels);
     cachePuts.delete(key);

@@ -143,12 +143,14 @@ export const restoreRuntimeFromBundles = async (
   bundles: RuntimeRecoveryBundleV1[],
   options: RuntimeBundleRestoreOptions = {},
 ): Promise<RuntimeReplica> => {
-  if (!options.runtimeSeed) throw new Error('RECOVERY_BUNDLE_TRUSTED_SEED_REQUIRED');
+  const runtimeSeed = options.runtimeSeed;
+  if (!runtimeSeed) throw new Error('RECOVERY_BUNDLE_TRUSTED_SEED_REQUIRED');
   const validated = bundles.map(bundle =>
-    assertRuntimeRecoveryBundleAuthenticity(bundle, options.runtimeSeed!, options.runtimeId),
+    assertRuntimeRecoveryBundleAuthenticity(bundle, runtimeSeed, options.runtimeId),
   );
   const candidate = selectRecoveryCandidate(validated, options.targetHeight);
-  const { env, gossipProfiles } = await deps.restoreCheckpoint(candidate.snapshot.checkpoint!, options);
+  if (!candidate.snapshot.checkpoint) throw new Error('RECOVERY_BUNDLE_CHECKPOINT_MISSING');
+  const { env, gossipProfiles } = await deps.restoreCheckpoint(candidate.snapshot.checkpoint, options);
   try {
     restoreRecoveryCheckpointOutbox(env, candidate.snapshot);
     await replayCandidateTail(deps, env, candidate);

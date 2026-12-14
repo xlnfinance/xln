@@ -459,9 +459,10 @@ export const buildMarketMakerCrossDebugSummary = (
     const missingFinalized = group.specs
       .filter(spec => !hasFinalizedMarketMakerCrossOffer(env, spec))
       .slice(0, 8)
-      .map((spec) => {
-        const route = spec.crossJurisdiction!;
-        return {
+      .flatMap((spec) => {
+        const route = spec.crossJurisdiction;
+        if (!route) return [];
+        return [{
           orderId: route.orderId,
           pairId: spec.pairId,
           sourceStatus: getCrossRouteStatus(env, route.source.entityId, route.orderId),
@@ -469,7 +470,7 @@ export const buildMarketMakerCrossDebugSummary = (
           targetHubStatus: getCrossRouteStatus(env, route.target.entityId, route.orderId),
           targetStatus: getCrossRouteStatus(env, route.target.counterpartyEntityId, route.orderId),
           bookOrder: hasCrossBookOrder(env, route),
-        };
+        }];
       });
     return {
       sourceJurisdiction: group.sourceJurisdiction,
@@ -801,7 +802,8 @@ const maintainSteadyCrossQuotes = async (
       existingOfferIds,
     ).slice(0, allowedNewOffers);
     for (const spec of selected) {
-      await submitCrossJurisdictionIntent(env, spec.crossJurisdiction!);
+      if (!spec.crossJurisdiction) continue;
+      await submitCrossJurisdictionIntent(env, spec.crossJurisdiction);
       submittedIntentCount += 1;
     }
     remainingNewOffers -= selected.length;

@@ -24,9 +24,13 @@ const resolveSettlementBoardAuthority = async (
   if (configured.size !== 1) {
     throw new Error(`SETTLEMENT_HANKO_LOCAL_BOARD_DIVERGENCE:${sourceEntityId}`);
   }
-  const configuredBoardHash = [...configured][0]!;
+  const [configuredBoardHash] = configured;
+  const [firstState] = states;
+  if (!configuredBoardHash || !firstState) {
+    throw new Error(`SETTLEMENT_HANKO_LOCAL_BOARD_DIVERGENCE:${sourceEntityId}`);
+  }
   if (configuredBoardHash === source) return undefined;
-  const jurisdiction = states[0]!.config.jurisdiction;
+  const jurisdiction = firstState.config.jurisdiction;
   const certified = resolveSigningCertifiedBoardHash(
     env,
     sourceEntityId,

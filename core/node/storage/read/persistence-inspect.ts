@@ -226,7 +226,7 @@ export const inspectRecoveryBundleFile = (path?: string): PersistenceBundleSumma
         encrypted: false,
         runtimeId: bundle.runtimeId,
         height: bundle.runtimeHeight,
-        checkpointHash: bundle.checkpointHash!,
+        ...(bundle.checkpointHash ? { checkpointHash: bundle.checkpointHash } : {}),
       };
     }
     if (typeof parsed['bundleHash'] === 'string' && typeof parsed['ciphertext'] === 'string') {

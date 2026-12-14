@@ -14,8 +14,8 @@ export const DEFAULT_CONTROL_BODY_MAX_BYTES = 256 * 1024;
 const authLevelRank = (level: RuntimeAdapterAuthLevel): number => level === 'admin' ? 2 : 1;
 
 const extractBearerAuth = (header: string | null): string => {
-  const match = String(header || '').trim().match(/^Bearer\s+(.+)$/i);
-  return match ? match[1]!.trim() : '';
+  const token = String(header || '').trim().match(/^Bearer\s+(.+)$/i)?.[1];
+  return token ? token.trim() : '';
 };
 
 const verifyDaemonCapability = (

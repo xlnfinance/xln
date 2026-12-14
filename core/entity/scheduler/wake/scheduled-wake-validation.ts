@@ -46,8 +46,10 @@ export const assertScheduledWakeMatchesState = (
     Number.isSafeInteger(job.dueAt) &&
     job.dueAt >= 0 &&
     job.dueAt <= state.timestamp);
+  const [firstJob] = actual;
   if (
-    actual[0]!.dueAt !== tx.data.dueAt ||
+    !firstJob ||
+    firstJob.dueAt !== tx.data.dueAt ||
     !actualIsCanonical ||
     !actualIsUnique ||
     !actualIsStructurallyValid

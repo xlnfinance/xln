@@ -42,11 +42,16 @@ const verifySalvageFillRatio = (
     addMessage(state, `🌉 Cross-j reveal port ignored for ${routeId}: empty result`);
     return null;
   }
+  const { targetPull } = route;
+  if (!targetPull) {
+    addMessage(state, `❌ Cross-j reveal port ${routeId} missing target pull`);
+    return null;
+  }
   let verifiedFillRatio: number;
   try {
     verifiedFillRatio = verifyHashLadderBinary({
-      fullHash: route.targetPull!.fullHash,
-      partialRoot: route.targetPull!.partialRoot,
+      fullHash: targetPull.fullHash,
+      partialRoot: targetPull.partialRoot,
     }, binary).fillRatio;
   } catch (error) {
     addMessage(state, `❌ Cross-j reveal port ${routeId} invalid pull binary: ${error instanceof Error ? error.message : String(error)}`);

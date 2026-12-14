@@ -80,7 +80,11 @@ const resolveEntityBoardMembers = (
     if (/^0x[0-9a-f]{40}$/.test(signerId) && signer !== signerId) {
       throw new Error(`ENTITY_COMMAND_BOARD_EOA_ALIAS_MISMATCH:${signerId}:${signer}`);
     }
-    return { signerId, signer, share: canonicalShares.bySigner.get(signerId)! };
+    const share = canonicalShares.bySigner.get(signerId);
+    if (share === undefined) {
+      throw new Error(`ENTITY_COMMAND_BOARD_SHARE_MISSING:${signerId}`);
+    }
+    return { signerId, signer, share };
   });
   // ABI-encoding and hashing the board is a function of the resolved
   // members only; it ran several times per frame on every user Runtime.

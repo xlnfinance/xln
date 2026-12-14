@@ -135,7 +135,11 @@ export const groupAtomicCrossJAdmissionOutputs = <T extends RoutedEntityInput>(
     indexes.forEach(index => claimed.add(index));
     indexed.push({
       firstIndex: Math.min(...indexes),
-      outputs: indexes.map(index => outputs[index]!),
+      outputs: indexes.map((index) => {
+        const output = outputs[index];
+        if (!output) throw new Error(`PENDING_ATOMIC_OUTPUT_MISSING:${index}`);
+        return output;
+      }),
       atomic: true,
       complete: indexes.length === 2,
     });
@@ -151,11 +155,16 @@ export const groupAtomicCrossJAdmissionOutputs = <T extends RoutedEntityInput>(
     const indexes = [pair.sourceInputIndex, pair.targetInputIndex];
     if (indexes.some(index => claimed.has(index))) continue;
     indexes.forEach(index => claimed.add(index));
+    const sourceOutput = outputs[pair.sourceInputIndex];
+    const targetOutput = outputs[pair.targetInputIndex];
+    if (!sourceOutput || !targetOutput) {
+      throw new Error(`PENDING_CROSS_J_OUTPUT_MISSING:${pair.pairKey}`);
+    }
     indexed.push({
       firstIndex: Math.min(...indexes),
       // The structural selector returns the two original input positions.
       // Pairing establishes atomicity; it must not reverse committed outputs.
-      outputs: [outputs[pair.sourceInputIndex]!, outputs[pair.targetInputIndex]!],
+      outputs: [sourceOutput, targetOutput],
       atomic: true,
       complete: true,
     });

@@ -53,14 +53,15 @@ export const bindLocalJEventIngressSource = (
   const matches = [...(env.state.jReplicas?.entries() ?? [])].filter(([name, replica]) =>
     replica === source || getLiveJAdapter(env, name) === source
   );
-  if (matches.length === 0) {
+  const [matched] = matches;
+  if (!matched) {
     throw new Error(`J_EVENT_LOCAL_SOURCE_NOT_REGISTERED:${context}`);
   }
   if (matches.length !== 1) {
     throw new Error(`J_EVENT_LOCAL_SOURCE_AMBIGUOUS:${context}:${matches.map(([name]) => name).sort().join(',')}`);
   }
 
-  const [replicaName, replica] = matches[0]!;
+  const [replicaName, replica] = matched;
   const chainId = requireChainId(replica.chainId, context);
   const depositoryAddress = requireAddress(replicaDepository(replica), 'DEPOSITORY', context);
   const entityRegistryAddress = requireAddress(replicaEntityRegistry(replica), 'ENTITY_REGISTRY', context);

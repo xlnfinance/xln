@@ -187,7 +187,8 @@ const createDeferredProposalBatch = (
     if (staged.result.entityFrameCommitted) {
       replicas.delete(staged.replicaKey);
       for (const slot of outcomeSlots.get(staged.replicaKey) ?? []) {
-        context.inputOutcomes[slot]!.entityFrameCommitted = true;
+        const outcome = context.inputOutcomes[slot];
+        if (outcome) outcome.entityFrameCommitted = true;
       }
       outcomeSlots.delete(staged.replicaKey);
       for (const input of deferredInputs.get(staged.replicaKey) ?? []) {
@@ -294,7 +295,8 @@ export const applyMergedEntityInputs = async (
   // hundreds of user inputs yields one Entity frame per Entity, not hundreds.
   const deferred = createDeferredProposalBatch(env, inputs.length, options, context, rejectedIngress);
   for (let index = 0; index < inputs.length;) {
-    const input = inputs[index]!;
+    const input = inputs[index];
+    if (!input) break;
     const next = inputs[index + 1];
     if (atomicPairInputsMatch(input, next)) {
       // A tagged pair must see every earlier admission already framed, exactly

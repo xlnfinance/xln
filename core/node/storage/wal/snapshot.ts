@@ -552,6 +552,7 @@ export const buildCanonicalEnvSnapshot = (
   const browserVMState = core.browserVMState
     ? decodeBrowserVmSerializedState(core.browserVMState)
     : undefined;
+  const profiles = projectProfiles(options.gossipProfiles);
   return {
     state: {
       height: core.height,
@@ -564,9 +565,7 @@ export const buildCanonicalEnvSnapshot = (
     runtimeInput: projectRuntimeInput(options.runtimeInput),
     runtimeOutputs: projectRuntimeOutputs(options.runtimeOutputs),
     description: options.description,
-    ...(projectProfiles(options.gossipProfiles)
-      ? { gossip: { profiles: projectProfiles(options.gossipProfiles)! } }
-      : {}),
+    ...(profiles ? { gossip: { profiles } } : {}),
     ...(options.meta
       ? {
           meta: {

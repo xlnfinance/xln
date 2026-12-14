@@ -99,7 +99,8 @@ const buildRebroadcastJTx = (
   batchHash: string,
   encodedBatch: string,
 ): JTx => {
-  const sent = entityState.jBatchState!.sentBatch!;
+  const sent = entityState.jBatchState?.sentBatch;
+  if (!sent) throw new Error('J_REBROADCAST_SENT_BATCH_MISSING');
   return {
     type: 'batch',
     entityId: entityState.entityId,

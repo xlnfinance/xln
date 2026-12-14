@@ -33,7 +33,8 @@ const stableReasonCode = (reason: string): string => {
   // Parent failures include full nested health JSON for diagnosis. The first
   // stable code is the thrown top-level cause; later codes describe children
   // and must never reclassify the receipt or its fail-stop policy.
-  if (codes?.length) return codes[0]!;
+  const [firstCode] = codes ?? [];
+  if (firstCode) return firstCode;
   return clean.slice(-512) || 'UNREPORTED_CHILD_FAILURE';
 };
 

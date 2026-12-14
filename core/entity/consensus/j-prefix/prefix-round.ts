@@ -272,7 +272,8 @@ const advanceLocalJPrefixRoundAfterCommit = (
   clearCommittedJPrefixRound(replica);
   if (!hasDueLocalJPrefixAdvance(replica.state, replica.jHistory)) return;
   if (!ensureLocalJPrefixAttestation(env, replica, entityOutbox, false)) return;
-  const round = replica.jPrefixRound!;
+  const round = replica.jPrefixRound;
+  if (!round) return;
   if (
     isEntityActiveLeader(replica) &&
     round.certificate &&

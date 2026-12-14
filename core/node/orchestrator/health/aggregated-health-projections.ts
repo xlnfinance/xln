@@ -119,9 +119,10 @@ export const collectAggregatedHubMesh = (
       const right = String(pair.counterpartyId || '').toLowerCase();
       if (!left || !right) continue;
       const [pairLeft, pairRight] = [left, right].sort();
+      if (!pairLeft || !pairRight) continue;
       pairs.set(`${pairLeft}:${pairRight}`, {
-        left: pairLeft!,
-        right: pairRight!,
+        left: pairLeft,
+        right: pairRight,
         ok: pair.ready === true,
         expectedCreditAmount: expectedCreditAmount.toString(),
       });

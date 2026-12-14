@@ -145,7 +145,7 @@ const materializeFreshEntityInfraContext = async (
   const needsRouteResolution = htlcTxs.some(
     tx => tx.type === 'htlcPayment' && tx.data.route.length === 0,
   );
-  const allProfiles = needsRouteResolution ? getProfiles!() : [];
+  const allProfiles = needsRouteResolution && getProfiles ? getProfiles() : [];
   const selected = selectInfraProfiles(entityId, htlcTxs, getProfile ?? (() => undefined), allProfiles);
   const observeOnlineEntityIds = env.infrastructure?.observeOnlineEntityIds;
   if (needsHtlcInfra && !observeOnlineEntityIds) {
@@ -160,7 +160,8 @@ const materializeFreshEntityInfraContext = async (
   const resolveRoute = async (
     tx: Extract<EntityTx, { type: 'htlcPayment' }>,
   ): Promise<readonly string[]> => {
-    const routes = await graph!.findPaths(entityId, tx.data.targetEntityId, tx.data.amount, tx.data.tokenId);
+    if (!graph) throw new Error('ENTITY_INFRA_ROUTE_RESOLVER_UNAVAILABLE');
+    const routes = await graph.findPaths(entityId, tx.data.targetEntityId, tx.data.amount, tx.data.tokenId);
     const route = routes[0]?.path;
     if (!route) throw rejectFailure('HTLC_PAYMENT_INVALID', `HTLC_PAYMENT_ROUTE_NOT_FOUND:${entityId}:${tx.data.targetEntityId}`);
     return route;

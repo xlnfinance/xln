@@ -590,7 +590,7 @@ const areSettlementExecutionHankosCurrent = async (
     (await getSettlementHankoError(
       env,
       entityState,
-      prepared.postProof.leftHanko!,
+      prepared.postProof.leftHanko ?? '',
       prepared.expectedPostProof.disputeHash,
       account.state.leftEntity,
       'POST_SETTLEMENT_LEFT',
@@ -599,7 +599,7 @@ const areSettlementExecutionHankosCurrent = async (
     (await getSettlementHankoError(
       env,
       entityState,
-      prepared.postProof.rightHanko!,
+      prepared.postProof.rightHanko ?? '',
       prepared.expectedPostProof.disputeHash,
       account.state.rightEntity,
       'POST_SETTLEMENT_RIGHT',

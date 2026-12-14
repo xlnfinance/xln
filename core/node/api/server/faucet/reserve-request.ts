@@ -168,7 +168,8 @@ const admitRequest = async (
   if (token instanceof Response) return token;
   const localAdmission = await withRuntimeCommittedRead(deps.env, () => {
     const hubs = getFaucetHubProfiles(deps.env, resolved.activeHubEntityIds);
-    if (hubs.length === 0) {
+    const [firstHub] = hubs;
+    if (!firstHub) {
       return failure(
         deps.headers,
         503,
@@ -180,7 +181,7 @@ const admitRequest = async (
         },
       );
     }
-    const hubEntityId = hubs[0]!.entityId;
+    const hubEntityId = firstHub.entityId;
     const hubSignerId = resolveEntityProposerId(
       deps.env,
       hubEntityId,

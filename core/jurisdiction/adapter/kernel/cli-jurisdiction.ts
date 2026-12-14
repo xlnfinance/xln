@@ -74,7 +74,9 @@ const toCliJurisdiction = (
   entry: RawJurisdictionEntry,
   defaultRpcUrl: string,
 ): CliJurisdiction => {
-  if (!hasRequiredContracts(entry)) {
+  const depository = optionalContractAddress(entry.contracts?.['depository']);
+  const entityRegistry = optionalContractAddress(entry.contracts?.['entityRegistry']);
+  if (!hasRequiredContracts(entry) || !depository || !entityRegistry) {
     throw new Error(`CLI_JURISDICTION_CONTRACTS_INCOMPLETE:${key}`);
   }
   const chainId = Number(entry.chainId ?? 31337);
@@ -88,8 +90,8 @@ const toCliJurisdiction = (
     rpcUrl: resolveRpcUrl(entry.rpc, defaultRpcUrl),
     contracts: {
       account: optionalContractAddress(entry.contracts?.['account']),
-      depository: entry.contracts!['depository'] as string,
-      entityRegistry: entry.contracts!['entityRegistry'] as string,
+      depository,
+      entityRegistry,
       clauseEvaluator: optionalContractAddress(entry.contracts?.['clauseEvaluator']),
     },
   };

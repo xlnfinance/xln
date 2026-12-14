@@ -151,8 +151,11 @@ export class BrowserVMEthersProvider extends ethers.AbstractProvider {
       }
 
       case 'call': {
+        if (!req.transaction.to) {
+          throw new Error('BROWSERVM_CALL_TARGET_MISSING');
+        }
         const result = await this.browserVM.runReadOnlyCall({
-          to: createAddressFromString(ethers.getAddress(req.transaction.to!)),
+          to: createAddressFromString(ethers.getAddress(req.transaction.to)),
           caller: req.transaction.from
             ? createAddressFromString(ethers.getAddress(req.transaction.from))
             : this.browserVM.deployerAddress,

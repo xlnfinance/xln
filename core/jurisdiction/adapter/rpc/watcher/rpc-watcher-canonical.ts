@@ -661,7 +661,8 @@ const reconcileAuditedCanonicalTip = async (
       ))
       .filter((hash): hash is string => Boolean(hash)),
   );
-  if (expectedTipHashes.size === 0) return false;
+  const [expectedTipHash] = expectedTipHashes;
+  if (expectedTipHashes.size === 0 || !expectedTipHash) return false;
   if (expectedTipHashes.size !== 1) {
     throw new Error(`J_HISTORY_LOCAL_TIP_DIVERGENCE:height=${session.lastSyncedBlock}`);
   }
@@ -669,7 +670,6 @@ const reconcileAuditedCanonicalTip = async (
   if (!canonicalTipHash) {
     throw new Error(`J_HISTORY_HEADER_MISSING:height=${session.lastSyncedBlock}`);
   }
-  const expectedTipHash = [...expectedTipHashes][0]!;
   if (canonicalTipHash === expectedTipHash) return false;
   const mismatchingReplicaKeys = audit.relevantReplicaEntries.flatMap(([replicaKey, replica]) =>
     getValidatorJExpectedBlockHash(replica.state, replica.jHistory, session.lastSyncedBlock) === expectedTipHash

@@ -353,9 +353,10 @@ export const applyCrossJurisdictionBookFillToState = (
   // The source Hub owns its route mirror and applies the same progress right
   // after this (locally or from the fill notice); only a remote book owner
   // keeps its mirror coherent here for salvage/UI.
-  const mirrorRoute = newState.crossJurisdictionSwaps?.get(route.orderId);
-  if (mirrorRoute && normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(newState.entityId)) {
-    newState.crossJurisdictionSwaps!.set(route.orderId, mergeCrossJurisdictionRoute(mirrorRoute, nextRoute));
+  const mirrorRoutes = newState.crossJurisdictionSwaps;
+  const mirrorRoute = mirrorRoutes?.get(route.orderId);
+  if (mirrorRoutes && mirrorRoute && normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(newState.entityId)) {
+    mirrorRoutes.set(route.orderId, mergeCrossJurisdictionRoute(mirrorRoute, nextRoute));
   }
 
   updateBookOrderForProgress(newState, nextRoute, storageChanges);

@@ -186,11 +186,12 @@ const buildRuntimeEntityInputsEnvelope = (
   _targetRuntimeId: string,
   outputs: readonly DeliverableEntityInput[],
 ): RuntimeEntityInputsEnvelope => {
-  if (outputs.length === 0) throw new Error('ROUTE_ENTITY_INPUTS_ENVELOPE_EMPTY');
+  const [firstOutput] = outputs;
+  if (!firstOutput) throw new Error('ROUTE_ENTITY_INPUTS_ENVELOPE_EMPTY');
   const sourceRuntimeId = normalizeRuntimeId(String(env.runtimeId || ''));
   if (!sourceRuntimeId) throw new Error('ROUTE_SOURCE_RUNTIME_ID_INVALID');
-  const firstFrame = requireOutputRuntimeFrame(outputs[0]!);
-  const explicitPair = outputs[0]?.atomicCrossJurisdictionPair;
+  const firstFrame = requireOutputRuntimeFrame(firstOutput);
+  const explicitPair = firstOutput.atomicCrossJurisdictionPair;
   if (explicitPair && !outputs.every(output =>
     output.atomicCrossJurisdictionPair?.phase === explicitPair.phase &&
     output.atomicCrossJurisdictionPair.pairKey === explicitPair.pairKey)) {
@@ -199,11 +200,12 @@ const buildRuntimeEntityInputsEnvelope = (
   const structuralPairs = selectPotentialCrossJAccountInputPairs(outputs, {
     allowDifferentSourceRuntimeFrames: true,
   });
+  const [firstPair] = structuralPairs;
   const inferredProposalPair = !explicitPair && outputs.length === 2 && structuralPairs.length === 1;
-  const atomicCrossJurisdictionPair = explicitPair ?? (inferredProposalPair
+  const atomicCrossJurisdictionPair = explicitPair ?? (inferredProposalPair && firstPair
     ? {
         phase: 'proposal' as const,
-        pairKey: structuralPairs[0]!.pairKey,
+        pairKey: firstPair.pairKey,
       }
     : undefined);
   const envelopeFrame = atomicCrossJurisdictionPair
@@ -249,8 +251,13 @@ const buildOutputEnvelopeGroups = (
   for (const pair of selectPotentialCrossJAccountInputPairs(structuralOutputs, {
     allowDifferentSourceRuntimeFrames: true,
   })) {
-    const sourceRuntimeId = normalizeRuntimeId(outputs[pair.sourceInputIndex]!.targetRuntimeId);
-    const targetRuntimeId = normalizeRuntimeId(outputs[pair.targetInputIndex]!.targetRuntimeId);
+    const sourcePlanned = outputs[pair.sourceInputIndex];
+    const targetPlanned = outputs[pair.targetInputIndex];
+    if (!sourcePlanned || !targetPlanned) {
+      throw new Error(`CROSS_J_RUNTIME_PAIR_INDEX_MISSING:${pair.pairKey}`);
+    }
+    const sourceRuntimeId = normalizeRuntimeId(sourcePlanned.targetRuntimeId);
+    const targetRuntimeId = normalizeRuntimeId(targetPlanned.targetRuntimeId);
     if (sourceRuntimeId !== targetRuntimeId) {
       throw new Error(
         `CROSS_J_RUNTIME_TOPOLOGY_INVALID:${pair.pairKey}:SIBLING_RUNTIME_SPLIT:` +

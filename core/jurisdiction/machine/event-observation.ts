@@ -56,7 +56,9 @@ export const normalizeDisputeFinalizationEvidence = (
     .map((entry) => ({ key: canonicalDisputeFinalizationEvidenceKey(entry), entry: structuredClone(entry) }))
     .sort((left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
   for (let index = 1; index < ordered.length; index += 1) {
-    if (ordered[index - 1]!.key === ordered[index]!.key) {
+    const prev = ordered[index - 1];
+    const curr = ordered[index];
+    if (prev && curr && prev.key === curr.key) {
       throw new Error('J_DISPUTE_FINALIZATION_EVIDENCE_DUPLICATE');
     }
   }

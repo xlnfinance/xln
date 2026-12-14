@@ -40,7 +40,8 @@ export const startJurisdictionWatchers = (env: RuntimeReplica): void => {
   ) return;
   const owners = new Map<string, JAdapter>();
   for (const { name, adapter } of getLiveJAdapterEntries(env)) {
-    const replica = env.state.jReplicas.get(name)!;
+    const replica = env.state.jReplicas.get(name);
+    if (!replica) continue;
     const watcherKey = getWatcherKey(replica, adapter);
     const owner = owners.get(watcherKey);
     if (owner) {

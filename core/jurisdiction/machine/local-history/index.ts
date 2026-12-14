@@ -355,7 +355,7 @@ export const recordValidatorJHistory = (
     jurisdictionRef,
     scannedThroughHeight: nextScannedThroughHeight,
     contiguousThroughHeight,
-    tipBlockHash: scannedThroughHeight >= previousScanned ? tipBlockHash : current!.tipBlockHash,
+    tipBlockHash: current && scannedThroughHeight < previousScanned ? current.tipBlockHash : tipBlockHash,
     eventBlocks,
     blockHashes,
   };
@@ -554,9 +554,9 @@ export const getJEventRangeValidationError = (
     .sort((left, right) => left.jHeight - right.jHeight);
   if (localBlocks.length !== normalizedSuffixBlocks.length) return 'J_RANGE_EVENT_BLOCK_COUNT_MISMATCH';
   for (let index = 0; index < normalizedSuffixBlocks.length; index += 1) {
-    const normalized = normalizedSuffixBlocks[index]!;
-    const local = localBlocks[index]!;
-    if (normalized.jHeight !== local.jHeight || blockIdentity(normalized) !== blockIdentity(local)) {
+    const normalized = normalizedSuffixBlocks[index];
+    const local = localBlocks[index];
+    if (!normalized || !local || normalized.jHeight !== local.jHeight || blockIdentity(normalized) !== blockIdentity(local)) {
       return 'J_RANGE_EVENT_BLOCK_MISMATCH';
     }
   }

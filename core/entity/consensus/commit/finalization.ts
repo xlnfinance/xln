@@ -144,11 +144,12 @@ const attachCommitProofsAndOutputs = async (
   hankos: HankoString[],
 ): Promise<void> => {
   const { env, entityOutbox, jOutbox, workingReplica } = context;
-  if (!workingReplica.hankoWitness) workingReplica.hankoWitness = new Map();
+  const hankoWitness = workingReplica.hankoWitness ?? new Map();
+  workingReplica.hankoWitness = hankoWitness;
   execution.hashesToSign.forEach((hashInfo, index) => {
     const hanko = hankos[index];
     if (!hanko || !isWitnessHashType(hashInfo.type)) return;
-    workingReplica.hankoWitness!.set(hashInfo.hash, {
+    hankoWitness.set(hashInfo.hash, {
       hanko,
       type: hashInfo.type,
       entityHeight: frame.height,

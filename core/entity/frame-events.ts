@@ -9,7 +9,8 @@ type EntityStateWithFrameEvents = EntityState & {
 
 const mutableEntityFrameEvents = (state: EntityState): EntityFrameEvent[] => {
   const transient = state as EntityStateWithFrameEvents;
-  if (!transient[ENTITY_FRAME_EVENT_COLLECTOR]) {
+  let events = transient[ENTITY_FRAME_EVENT_COLLECTOR];
+  if (!events) {
     /*
      * This frame-local field is deliberately enumerable while a reducer runs.
      * Entity handlers use ordinary immutable object spreads; a Symbol or
@@ -18,9 +19,10 @@ const mutableEntityFrameEvents = (state: EntityState): EntityFrameEvent[] => {
      * and storage projections exclude the collector, and the next frame clears
      * it before apply, so it never becomes durable EntityState.
      */
-    transient[ENTITY_FRAME_EVENT_COLLECTOR] = [];
+    events = [];
+    transient[ENTITY_FRAME_EVENT_COLLECTOR] = events;
   }
-  return transient[ENTITY_FRAME_EVENT_COLLECTOR]!;
+  return events;
 };
 
 export const readEntityFrameEvents = (

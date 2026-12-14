@@ -52,14 +52,16 @@ const persistDisputeEvidenceSecrets = (context: UnsafeFrameContext): void => {
 const buildDisputeBroadcastOutput = (
   state: EntityState,
   disputeStarted: boolean,
-): EntityInput[] =>
-  disputeStarted && !state.jBatchState?.sentBatch
+): EntityInput[] => {
+  const [proposer] = state.config.validators;
+  return disputeStarted && !state.jBatchState?.sentBatch && proposer
     ? [{
         entityId: state.entityId,
-        signerId: state.config.validators[0]!,
+        signerId: proposer,
         entityTxs: [{ type: 'j_broadcast', data: {} }],
       }]
     : [];
+};
 
 export const handleUnsafeAccountFrame = async (
   context: UnsafeFrameContext,

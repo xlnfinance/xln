@@ -38,12 +38,14 @@ export const handleScheduledWakeEntityTx = async (
   });
   const approvedEntityTxs: EntityTx[] = [];
   const externalOutputs = outputs.filter((output) => {
+    const txs = output.entityTxs;
     const isLocalCollectiveAction =
       output.entityId.toLowerCase() === state.entityId.toLowerCase() &&
-      (output.entityTxs?.length ?? 0) > 0 &&
-      output.entityTxs!.every(isCollectiveEntityActionTx);
+      txs !== undefined &&
+      txs.length > 0 &&
+      txs.every(isCollectiveEntityActionTx);
     if (!isLocalCollectiveAction) return true;
-    approvedEntityTxs.push(...output.entityTxs!);
+    approvedEntityTxs.push(...txs);
     return false;
   });
   return {

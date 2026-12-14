@@ -44,9 +44,10 @@ export const getAccountOnlyEntityTx = (
   const accountTxs = (txs ?? []).filter(
     (tx): tx is Extract<EntityTx, { type: 'accountInput' }> => tx.type === 'accountInput',
   );
-  if (accountTxs.length === 0) return null;
+  const [accountTx] = accountTxs;
+  if (!accountTx) return null;
   if (accountTxs.length !== 1 || txs?.length !== 1) {
     throw new Error('ACCOUNT_OUTPUT_MUST_BE_ONE_RAW_ACCOUNT_INPUT');
   }
-  return accountTxs[0]!;
+  return accountTx;
 };

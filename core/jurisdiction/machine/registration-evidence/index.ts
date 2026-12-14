@@ -230,10 +230,10 @@ export const buildCertifiedRegistrationEvidence = (
 
 const assertExactLocalStack = (env: RuntimeReplica, evidence: CertifiedRegistrationEvidence): JReplica => {
   const matches = Array.from(env.state.jReplicas.values()).filter(replica => jReplicaStackKey(replica) === evidence.stackKey);
-  if (matches.length !== 1) {
+  const [replica] = matches;
+  if (matches.length !== 1 || !replica) {
     throw new Error(`J_AUTHORITY_STACK_LOCAL_MATCH_INVALID:${evidence.stackKey}:${matches.length}`);
   }
-  const replica = matches[0]!;
   const entityRegistry = replica.contracts?.entityRegistry;
   if (address(entityRegistry, 'LOCAL_ENTITY_REGISTRY') !== evidence.emitter) {
     throw new Error(`J_AUTHORITY_EMITTER_STACK_MISMATCH:${evidence.emitter}:${String(entityRegistry)}`);

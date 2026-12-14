@@ -62,13 +62,12 @@ export const handleWatchtowerProxy = async (req: Request): Promise<Response> => 
 
     const upstreamUrl = resolveLocalTowerUrl(target, path);
     const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.text();
+    const contentType = req.headers.get('content-type');
     const { response: upstream, text: payload } = await fetchRpcProxyText(upstreamUrl.toString(), {
       method: req.method,
       headers: {
         accept: req.headers.get('accept') || 'application/json',
-        ...(req.headers.get('content-type')
-          ? { 'content-type': req.headers.get('content-type')! }
-          : {}),
+        ...(contentType ? { 'content-type': contentType } : {}),
       },
       ...(body !== undefined ? { body } : {}),
     }, WATCHTOWER_PROXY_TIMEOUT_MS, 'WATCHTOWER_PROXY_TIMEOUT');

@@ -98,14 +98,18 @@ export const parseManagedProcessTable = (stdout: string): ManagedProcessTableEnt
     if (!line.trim()) return null;
     const match = line.match(/^\s*(\d+)\s+(\S+\s+\S+\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/);
     if (!match) throw new Error(`MANAGED_PROCESS_TABLE_ROW_INVALID:${line.trim()}`);
-    const pid = Number.parseInt(match[1]!, 10);
-    if (!Number.isFinite(pid) || pid <= 0) throw new Error(`MANAGED_PROCESS_TABLE_PID_INVALID:${match[1]}`);
-    if (pid === process.pid) return null;
-    const processStartedAt = Date.parse(match[2]!);
-    if (!Number.isFinite(processStartedAt) || processStartedAt <= 0) {
-      throw new Error(`MANAGED_PROCESS_TABLE_START_INVALID:pid=${pid}:value=${match[2]}`);
+    const [, pidText, startedText, commandText] = match;
+    if (!pidText || !startedText || commandText === undefined) {
+      throw new Error(`MANAGED_PROCESS_TABLE_ROW_INVALID:${line.trim()}`);
     }
-    return { pid, processStartedAt, command: match[3]!.trim() };
+    const pid = Number.parseInt(pidText, 10);
+    if (!Number.isFinite(pid) || pid <= 0) throw new Error(`MANAGED_PROCESS_TABLE_PID_INVALID:${pidText}`);
+    if (pid === process.pid) return null;
+    const processStartedAt = Date.parse(startedText);
+    if (!Number.isFinite(processStartedAt) || processStartedAt <= 0) {
+      throw new Error(`MANAGED_PROCESS_TABLE_START_INVALID:pid=${pid}:value=${startedText}`);
+    }
+    return { pid, processStartedAt, command: commandText.trim() };
   })
   .filter((row): row is ManagedProcessTableEntry => row !== null);
 

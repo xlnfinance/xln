@@ -94,7 +94,8 @@ export const applyCertifiedBoardJEvent = (
       );
     }
     if (pending.boardEpoch < certifiedEpoch) {
-      delete newState.entityRegistryActionState!.pending;
+      const actionState = newState.entityRegistryActionState;
+      if (actionState) delete actionState.pending;
       addMessage(newState, '🛑 Pending EntityRegistry action expired at board activation');
     }
   }

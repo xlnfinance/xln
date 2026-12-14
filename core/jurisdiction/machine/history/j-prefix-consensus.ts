@@ -443,7 +443,7 @@ const verifyJPrefixAttestation = (
 export const buildLocalJPrefixAttestation = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
-  history: ValidatorJHistory = replica.jHistory!,
+  history: ValidatorJHistory | undefined = replica.jHistory,
 ): JPrefixAttestation | null => {
   if (!history) return null;
   if (history.scannedThroughHeight < replica.state.lastFinalizedJHeight) {
@@ -653,8 +653,8 @@ export const selectHighestWeightedCommonJPrefix = (
       group => calculateJPrefixQuorumPower(state.config, group.signerIds) >= state.config.threshold,
     );
     if (certified.length > 1) throw new Error(`J_PREFIX_CONFLICTING_QUORUMS:${height}`);
-    if (certified.length === 1) {
-      const selected = certified[0]!;
+    const [selected] = certified;
+    if (certified.length === 1 && selected) {
       return {
         claim: clipAttestation(state, selected.clip.attestation, height),
         signerIds: selected.signerIds.sort(compareStableText),
@@ -993,8 +993,9 @@ export const assertFrameJPrefix = (
     }
     return;
   }
-  if (ranges.length !== 1) throw new Error(`J_PREFIX_RANGE_COUNT_INVALID:${ranges.length}`);
-  const range = ranges[0]!.data;
+  const [firstRange] = ranges;
+  if (ranges.length !== 1 || !firstRange) throw new Error(`J_PREFIX_RANGE_COUNT_INVALID:${ranges.length}`);
+  const range = firstRange.data;
   const receivedClaim: JPrefixClaim = {
     jurisdictionRef: range.jurisdictionRef,
     baseHeight: range.baseHeight,

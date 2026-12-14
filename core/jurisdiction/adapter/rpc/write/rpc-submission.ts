@@ -147,13 +147,13 @@ export const readFinalizationChainTimeGate = async (
     finalization => finalization.submitNotBeforeTimestamp !== undefined,
   );
   if (timed.length === 0) return null;
-  if (input.batch.disputeFinalizations.length !== 1 || timed.length !== 1) {
+  const [finalization] = timed;
+  if (input.batch.disputeFinalizations.length !== 1 || timed.length !== 1 || !finalization) {
     throw new Error(
       `DISPUTE_FINALIZATION_CHAIN_GATE_CARDINALITY_INVALID:`
       + `${timed.length}/${input.batch.disputeFinalizations.length}`,
     );
   }
-  const finalization = timed[0]!;
   const account = await input.readAccount(finalization);
   const chainTimestamp = await input.readLatestBlockTimestamp();
   return classifyFinalizationChainTimeGate(finalization, account, chainTimestamp);
@@ -268,10 +268,10 @@ export const reconcileCompetingFinalizationReceipt = async (
 
 export const selectCompetingFinalization = (
   batch: JBatch,
-): TimedFinalization | null =>
-  batch.disputeFinalizations.length === 1
-    ? batch.disputeFinalizations[0]!
-    : null;
+): TimedFinalization | null => {
+  const [finalization] = batch.disputeFinalizations;
+  return batch.disputeFinalizations.length === 1 && finalization ? finalization : null;
+};
 
 const resolveBatchSubmitter = async (
   context: SubmissionContext,

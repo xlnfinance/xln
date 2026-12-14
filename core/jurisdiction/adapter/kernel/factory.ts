@@ -102,8 +102,9 @@ class NonceTrackingWallet extends ethers.Wallet {
     }
 
     if (this.managedNonce === -1) {
+      if (!this.provider) throw new Error('NONCE_TRACKING_WALLET_PROVIDER_MISSING');
       const address = await this.getAddress();
-      this.managedNonce = await this.provider!.getTransactionCount(address, 'pending');
+      this.managedNonce = await this.provider.getTransactionCount(address, 'pending');
     }
     return super.populateTransaction({ ...tx, nonce: this.managedNonce++ });
   }

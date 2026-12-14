@@ -21,10 +21,10 @@ const validateRecordingBundles = (
   const validated = bundles.map(validateRuntimeRecoveryBundle);
   const snapshots = validated.filter(bundle => (bundle.kind ?? 'snapshot') === 'snapshot');
   const tails = validated.filter(bundle => bundle.kind === 'journal_tail');
-  if (snapshots.length !== 1 || tails.length > 1) {
+  const [snapshot] = snapshots;
+  if (snapshots.length !== 1 || !snapshot || tails.length > 1) {
     throw new Error(`RUNTIME_RECORDING_BUNDLE_SHAPE_INVALID:snapshots=${snapshots.length}:tails=${tails.length}`);
   }
-  const snapshot = snapshots[0]!;
   const tail = tails[0];
   if (tail) {
     if (

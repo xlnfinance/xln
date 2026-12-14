@@ -114,17 +114,20 @@ export const projectViewFrame = async (
   const requestedHeight = readAtHeight(query);
   const currentEnvHeight = envHeight(ctx.env);
   const isCurrentHeight = requestedHeight === null || requestedHeight === currentEnvHeight;
-  if (!isCurrentHeight && !ctx.readHead) {
-    throw new RuntimeAdapterError('E_INTERNAL', 'storage head reader is required for historical reads');
+  let head: Awaited<ReturnType<typeof readBestHead>>;
+  if (isCurrentHeight) {
+    head = await readBestHead(ctx);
+  } else {
+    if (!ctx.readHead || requestedHeight === null) {
+      throw new RuntimeAdapterError('E_INTERNAL', 'storage head reader is required for historical reads');
+    }
+    const persistedHead = await ctx.readHead();
+    if (!persistedHead) {
+      throw new RuntimeAdapterError('E_NOT_FOUND', `storage head not found at height ${requestedHeight}`);
+    }
+    assertRequestedHeightAvailable(requestedHeight, persistedHead, 'view-frame');
+    head = persistedHead;
   }
-  const persistedHead = !isCurrentHeight ? await ctx.readHead!() : null;
-  if (!isCurrentHeight && !persistedHead) {
-    throw new RuntimeAdapterError('E_NOT_FOUND', `storage head not found at height ${requestedHeight}`);
-  }
-  if (!isCurrentHeight) {
-    assertRequestedHeightAvailable(requestedHeight!, persistedHead!, 'view-frame');
-  }
-  const head = persistedHead ?? await readBestHead(ctx);
   const height = requestedHeight ?? currentEnvHeight;
   const heightQuery = requestedHeight !== null && height > 0 ? { ...query, atHeight: height } : query;
   const requestedEntityId = readEntityIdParam(query?.entityId, 'E_BAD_QUERY', 'entityId');

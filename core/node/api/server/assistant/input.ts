@@ -146,7 +146,10 @@ export const sanitizeAssistantCatalog = (
         : '';
     available.set(id, { id, name: name || id });
   }
-  return allowedModels.flatMap(model => (available.has(model) ? [available.get(model)!] : []));
+  return allowedModels.flatMap((model) => {
+    const found = available.get(model);
+    return found ? [found] : [];
+  });
 };
 
 export const readAssistantCatalogPayload = async (response: Response): Promise<unknown> => {

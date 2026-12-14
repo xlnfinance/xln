@@ -21,10 +21,11 @@ type BrowserVmSubmitContext = {
 type SubmitOptions = Parameters<JAdapter['submitTx']>[1];
 
 export const receiptFromEvents = (events: JEvent[]): JBatchReceipt => {
-  if (events.length === 0) {
+  const [firstEvent] = events;
+  if (!firstEvent) {
     throw new Error('J_ADAPTER_RECEIPT_EVENTS_EMPTY');
   }
-  const txHash = events[0]!.transactionHash;
+  const txHash = firstEvent.transactionHash;
   const blockNumber = events.reduce((maximum, event) => Math.max(maximum, event.blockNumber), 0);
   if (!txHash || txHash === '0x' || blockNumber < 1) {
     throw new Error(`J_ADAPTER_RECEIPT_COORDINATES_INVALID:${txHash}:${blockNumber}`);

@@ -166,13 +166,14 @@ const seedOpenAccountPolicies = async (
       'rebalanceShadowPolicy',
     ).updated(policyTokenId, { ...policy });
   }
+  const { hubRebalanceConfig } = state;
   const initialAccountTxs = [
     ...tokenIds.map(deltaTokenId => ({
       type: 'add_delta' as const,
       data: { tokenId: deltaTokenId },
     })),
-    ...(state.hubRebalanceConfig
-      ? tokenIds.map(policyTokenId => buildHubRebalancePolicyTx(state.hubRebalanceConfig!, policyTokenId))
+    ...(hubRebalanceConfig
+      ? tokenIds.map(policyTokenId => buildHubRebalancePolicyTx(hubRebalanceConfig, policyTokenId))
       : []),
     ...(tx.data.creditAmount && tx.data.creditAmount > 0n
       ? [{ type: 'set_credit_limit' as const, data: { tokenId, amount: tx.data.creditAmount } }]

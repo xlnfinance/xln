@@ -204,8 +204,8 @@ const routeCommittedEntityOutputs = (
         indexes.set(key, commands.length);
         commands.push(command);
       } else {
-        const existing = commands[index]!;
-        if (existing.kind !== 'entity-txs') {
+        const existing = commands[index];
+        if (!existing || existing.kind !== 'entity-txs') {
           throw new Error('RUNTIME_CROSS_J_COMMAND_KIND_COLLISION');
         }
         existing.entityTxs.push(...command.entityTxs);
@@ -403,7 +403,8 @@ export const drainImmediateCrossJurisdictionOutputs = async (
   const fingerprints = new Set<string>();
   let round = 0;
   while (context.crossJCommandQueue.length > 0) {
-    const command = context.crossJCommandQueue.shift()!;
+    const command = context.crossJCommandQueue.shift();
+    if (!command) break;
     round += 1;
     context.localEventCount += 1;
     assertImmediateCascadeWithinBudget(env, context, round);

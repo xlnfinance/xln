@@ -53,8 +53,10 @@ export const getHubMeshHealth = (env: RuntimeReplica | null, activeHubEntityIds:
 
   for (let i = 0; i < hubIds.length; i++) {
     for (let j = i + 1; j < hubIds.length; j++) {
-      const left = hubIds[i]!;
-      const right = hubIds[j]!;
+      const rawLeft = hubIds[i];
+      const rawRight = hubIds[j];
+      if (!rawLeft || !rawRight) continue;
+      const [left, right] = [rawLeft, rawRight];
       const leftAccount = getAccountReplica(env, left, right);
       const rightAccount = getAccountReplica(env, right, left);
       const leftHasAccount = hasAccount(env, left, right);

@@ -779,7 +779,11 @@ const keyBinaryPatriciaStoragePath = (path: BinaryPatriciaStoragePath): Buffer =
   if (remainder === 0) {
     prefix.fill(0, wholeBytes);
   } else {
-    prefix[wholeBytes] = prefix[wholeBytes]! & (0xff << (8 - remainder));
+    const currentByte = prefix[wholeBytes];
+    if (currentByte === undefined) {
+      throw new Error(`STORAGE_BINARY_PATRICIA_PREFIX_OOB:${wholeBytes}`);
+    }
+    prefix[wholeBytes] = currentByte & (0xff << (8 - remainder));
     prefix.fill(0, wholeBytes + 1);
   }
   const bit = Buffer.allocUnsafe(2);

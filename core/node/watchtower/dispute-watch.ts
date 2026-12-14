@@ -24,7 +24,9 @@ import type {
 } from './push/types';
 
 const DISPUTE_INTERFACE = Depository__factory.createInterface();
-const DISPUTE_STARTED_TOPIC = DISPUTE_INTERFACE.getEvent('DisputeStarted')!.topicHash;
+const DISPUTE_STARTED_EVENT = DISPUTE_INTERFACE.getEvent('DisputeStarted');
+if (!DISPUTE_STARTED_EVENT) throw new Error('WATCHTOWER_DISPUTE_STARTED_EVENT_MISSING');
+const DISPUTE_STARTED_TOPIC = DISPUTE_STARTED_EVENT.topicHash;
 const ENTITY_REGISTRY_INTERFACE = EntityRegistry__factory.createInterface();
 const BOARD_ACTIVATED_EVENT = ENTITY_REGISTRY_INTERFACE.getEvent('BoardActivated');
 if (!BOARD_ACTIVATED_EVENT) throw new Error('WATCHTOWER_BOARD_ACTIVATED_EVENT_MISSING');

@@ -225,8 +225,9 @@ export const buildHubBootstrapReserveHealth = (
     };
   });
   const primary = entries.findIndex(entry => entry.primary);
-  const primaryHealth = primary >= 0 && entities[primary]
-    ? { ok: entities[primary]!.ready, targetMet: entities[primary]!.targetMet, tokens: entities[primary]!.tokens }
+  const primaryEntity = primary >= 0 ? entities[primary] : undefined;
+  const primaryHealth = primaryEntity
+    ? { ok: primaryEntity.ready, targetMet: primaryEntity.targetMet, tokens: primaryEntity.tokens }
     : null;
   return buildAggregateReserveHealth(primaryHealth, entities);
 };

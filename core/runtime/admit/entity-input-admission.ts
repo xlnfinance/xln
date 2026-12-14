@@ -192,8 +192,9 @@ export const resolveEntityInputReplica = (
       details,
     );
   }
-  if (!replica && localReplicaKeys.length === 1 && txTypes.length === 0) {
-    replicaKey = localReplicaKeys[0]!;
+  const [singleReplicaKey] = localReplicaKeys;
+  if (!replica && localReplicaKeys.length === 1 && singleReplicaKey && txTypes.length === 0) {
+    replicaKey = singleReplicaKey;
     replica = env.state.eReplicas.get(replicaKey);
     env.warn(
       'network',

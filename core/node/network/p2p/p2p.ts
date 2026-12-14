@@ -2004,7 +2004,7 @@ export class RuntimeP2P {
       }
 
       if (this.closing || this.closed) return;
-      this.rememberVerifiedProfileRoute(sanitized, result.signerId!);
+      if (result.signerId) this.rememberVerifiedProfileRoute(sanitized, result.signerId);
       this.env.gossip?.announce?.(sanitized);
       acceptedProfiles.push(sanitized);
     }
@@ -2065,7 +2065,8 @@ export class RuntimeP2P {
     const results = await Promise.allSettled(entries.map(({ client }) => client.closeAndWait(timeoutMs)));
     const errors: Error[] = [];
     results.forEach((result, index) => {
-      const entry = entries[index]!;
+      const entry = entries[index];
+      if (!entry) return;
       if (result.status === 'rejected') {
         const cause = result.reason instanceof Error ? result.reason : new Error(String(result.reason));
         errors.push(

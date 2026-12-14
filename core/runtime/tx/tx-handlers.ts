@@ -353,7 +353,8 @@ const reuseExistingReplica = (
     // certified Entity state here would change its root without a quorum frame.
     applyReplicaLocalMetadata(replica, identity, runtimeTx.data.isProposer);
   } else {
-    backfillEntityJurisdictionBinding(env, identity.entityId, config.jurisdiction!);
+    if (!config.jurisdiction) throw new Error(`IMPORT_REPLICA_JURISDICTION_MISSING:${identity.entityId}`);
+    backfillEntityJurisdictionBinding(env, identity.entityId, config.jurisdiction);
     applyReplicaLocalMetadata(replica, identity, runtimeTx.data.isProposer);
     replica.state.entityId = identity.entityId;
     replica.state.config = config;
@@ -398,14 +399,15 @@ const buildCheckpointReplica = (
     isProposer: runtimeTx.data.isProposer,
     state,
     ...(runtimeTx.data.position
-      ? {
-          position: {
-            ...runtimeTx.data.position,
-            ...((runtimeTx.data.position.jurisdiction || config.jurisdiction?.name)
-              ? { jurisdiction: runtimeTx.data.position.jurisdiction || config.jurisdiction!.name }
-              : {}),
-          },
-        }
+      ? (() => {
+          const jurisdiction = runtimeTx.data.position.jurisdiction || config.jurisdiction?.name;
+          return {
+            position: {
+              ...runtimeTx.data.position,
+              ...(jurisdiction ? { jurisdiction } : {}),
+            },
+          };
+        })()
       : {}),
   };
 };
@@ -585,7 +587,8 @@ const importReplicaRuntimeTx = (env: RuntimeReplica, runtimeTx: ImportReplicaRun
     return finishImport(identity.entityId);
   }
 
-  backfillEntityJurisdictionBinding(env, identity.entityId, config.jurisdiction!);
+  if (!config.jurisdiction) throw new Error(`IMPORT_REPLICA_JURISDICTION_MISSING:${identity.entityId}`);
+  backfillEntityJurisdictionBinding(env, identity.entityId, config.jurisdiction);
   env.state.eReplicas.set(
     identity.replicaKey,
     buildGenesisReplica(env, runtimeTx, identity, config),

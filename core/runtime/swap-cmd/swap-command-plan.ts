@@ -223,30 +223,35 @@ const buildCrossIntent = (
   target: SwapCommandParty,
   offerId: string,
   preparedOrder: SwapCommandPreparedOrder,
-): CrossJurisdictionSwapRoute => buildCrossJurisdictionSwapIntent({
-  offerId,
-  logicalTimestamp: input.logicalTimestamp,
-  expiresInMs: input.expiresInMs ?? 24 * 60 * 60 * 1_000,
-  giveTokenId: input.giveTokenId,
-  wantTokenId: input.wantTokenId,
-  giveAmount: preparedOrder.effectiveGive,
-  wantAmount: preparedOrder.effectiveWant,
-  priceTicks: preparedOrder.priceTicks,
-  source: {
-    ...source,
-    disputeConfig: { ...source.account!.disputeConfig },
-  },
-  target: {
-    ...target,
-    disputeConfig: target.account
-      ? { ...target.account.disputeConfig }
-      : defaultAccountDisputeConfigForRoleEvidence(
-          target.entityRoleEvidence,
-          target.hubRoleEvidence,
-          target.committedRoles,
-        ),
-  },
-});
+): CrossJurisdictionSwapRoute => {
+  if (!source.account) {
+    throw new Error('SWAP_COMMAND_SOURCE_ACCOUNT_MISSING');
+  }
+  return buildCrossJurisdictionSwapIntent({
+    offerId,
+    logicalTimestamp: input.logicalTimestamp,
+    expiresInMs: input.expiresInMs ?? 24 * 60 * 60 * 1_000,
+    giveTokenId: input.giveTokenId,
+    wantTokenId: input.wantTokenId,
+    giveAmount: preparedOrder.effectiveGive,
+    wantAmount: preparedOrder.effectiveWant,
+    priceTicks: preparedOrder.priceTicks,
+    source: {
+      ...source,
+      disputeConfig: { ...source.account.disputeConfig },
+    },
+    target: {
+      ...target,
+      disputeConfig: target.account
+        ? { ...target.account.disputeConfig }
+        : defaultAccountDisputeConfigForRoleEvidence(
+            target.entityRoleEvidence,
+            target.hubRoleEvidence,
+            target.committedRoles,
+          ),
+    },
+  });
+};
 
 const buildSameJurisdictionPlan = (
   input: SwapCommandPlanInput,

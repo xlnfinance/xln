@@ -56,9 +56,10 @@ const assertHubJAdapterBinding = (
   rpcUrl: string,
 ): void => {
   // Restore selects transport by exact stack without rewriting committed rpcs.
+  const [singleReplicaRpc] = replica.rpcs ?? [];
   const boundRpc = env.infrastructure?.trustedJurisdictionRpcUrls
     ?.get(getJurisdictionIdentityRef(replica).toLowerCase()) ??
-    (replica.rpcs?.length === 1 ? replica.rpcs[0]! : '');
+    (replica.rpcs?.length === 1 && singleReplicaRpc ? singleReplicaRpc : '');
   const expectedRpc = boundRpc ? new URL(boundRpc).toString() : '';
   const actualRpc = new URL(rpcUrl).toString();
   const actualChainId = requireJurisdictionChainId(jadapter.chainId, 'HUB_JADAPTER_CHAIN_ID_INVALID');

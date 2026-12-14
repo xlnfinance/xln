@@ -345,8 +345,8 @@ const validateStorageAccountReplicaCore = (doc: Record<string, unknown>, code: s
   for (const frame of frames) {
     if (frame.height > 0) assertAccountFrameHash(frame, `${code}_FRAME_HASH`);
   }
-  const current = frames[0]!;
-  if (current.height !== currentHeight) throw new Error(`${code}_FRAME_HEIGHT`);
+  const [current] = frames;
+  if (!current || current.height !== currentHeight) throw new Error(`${code}_FRAME_HEIGHT`);
   const expectedPendingPrevHash = currentHeight === 0 ? 'genesis' : current.stateHash;
   if (frames[1] && (frames[1].height !== currentHeight + 1 || frames[1].prevFrameHash !== expectedPendingPrevHash)) {
     throw new Error(`${code}_PENDING_FRAME_LINK`);

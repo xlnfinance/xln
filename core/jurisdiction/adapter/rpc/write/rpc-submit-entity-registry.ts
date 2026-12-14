@@ -178,10 +178,11 @@ export const submitEntityRegistryAction = async (
       const exact = events.filter(
         event => event.name === 'EntityRegistryActionExecuted' || event.name === 'EntityRegistryActionCancelled',
       );
-      if (exact.length !== 1) {
+      const [exactEvent] = exact;
+      if (exact.length !== 1 || !exactEvent) {
         throw new Error(`ENTITY_REGISTRY_ACTION_RECEIPT_COUNT_INVALID:${exact.length}`);
       }
-      assertEntityRegistryActionResolutionReceipt(intent, exact[0]!);
+      assertEntityRegistryActionResolutionReceipt(intent, exactEvent);
       return {
         success: true,
         txHash: receipt.hash,

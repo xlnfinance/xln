@@ -188,7 +188,8 @@ const buildBoundedResultJournal = (
     throw new Error(`J_SUBMIT_ACTIVE_ATTEMPT_CAPACITY_EXCEEDED:${retained.size}`);
   }
   for (let index = order.length - 1; index >= 0 && retained.size < J_SUBMIT_RESULT_FINGERPRINT_LIMIT; index -= 1) {
-    if (order[index]) retained.add(order[index]!);
+    const entryId = order[index];
+    if (entryId) retained.add(entryId);
   }
   const resultFingerprintOrder = order.filter((id) => retained.has(id));
   const all = { ...(local.resultFingerprints ?? {}), [attemptId]: fingerprint };

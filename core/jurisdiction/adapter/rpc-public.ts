@@ -319,10 +319,11 @@ export const resolveApprovalReceiptLogIndex = (params: {
     }
     matchingIndices.push(Number(logIndex));
   }
-  if (matchingIndices.length !== 1) {
+  const [firstMatch] = matchingIndices;
+  if (matchingIndices.length !== 1 || firstMatch === undefined) {
     throw new Error(`APPROVAL_EVENT_MATCH_COUNT_INVALID:${params.receiptHash}:${matchingIndices.length}`);
   }
-  return matchingIndices[0]!;
+  return firstMatch;
 };
 
 /**

@@ -98,9 +98,9 @@ export const encodeBoard = (config: ConsensusConfig, env?: BoardSignerContext): 
     }
     normalizedValidators.add(normalized);
   }
-  const proposer = config.validators[0]!;
-  if (!/^0x[0-9a-f]{40}$/i.test(proposer)) {
-    throw new Error(`BOARD_PROPOSER_EOA_REQUIRED:${proposer}`);
+  const [proposer] = config.validators;
+  if (!proposer || !/^0x[0-9a-f]{40}$/i.test(proposer)) {
+    throw new Error(`BOARD_PROPOSER_EOA_REQUIRED:${proposer ?? ''}`);
   }
   cachedChecksumAddress(proposer);
   const normalizedShares = new Map<string, bigint>();

@@ -152,28 +152,27 @@ const hydratePathNodeRoot = <TNode extends StoredBinaryPatriciaNode>(options: {
     reached.add(hash);
     stack.add(hash);
     try {
-      let representativeKey: string;
-      const path =
+      const visited =
         node.type === 'leaf'
-          ? { kind: 'leaf' as const, key: node.key }
+          ? { path: { kind: 'leaf' as const, key: node.key }, key: node.key }
           : (() => {
               if (!Number.isSafeInteger(node.bit) || node.bit <= previousBit || node.bit > 255) {
                 throw new Error(`${options.code}_BRANCH_ORDER_INVALID:${previousBit}:${String(node.bit)}`);
               }
-              representativeKey = visit(node.left, node.bit);
+              const leftKey = visit(node.left, node.bit);
               const rightKey = visit(node.right, node.bit);
               const bitAt = (key: string): number => {
                 const offset = 2 + Math.floor(node.bit / 8) * 2;
                 const byte = Number.parseInt(key.slice(offset, offset + 2), 16);
                 return (byte >> (7 - (node.bit % 8))) & 1;
               };
-              if (bitAt(representativeKey) !== 0 || bitAt(rightKey) !== 1) {
+              if (bitAt(leftKey) !== 0 || bitAt(rightKey) !== 1) {
                 throw new Error(`${options.code}_BRANCH_DIRECTION_INVALID:${node.bit}`);
               }
-              return { kind: 'branch' as const, bit: node.bit, representativeKey };
+              return { path: { kind: 'branch' as const, bit: node.bit, representativeKey: leftKey }, key: leftKey };
             })();
       const storedKey = group.keys.get(hash);
-      const expectedKey = options.keyForPath(group.scope, path);
+      const expectedKey = options.keyForPath(group.scope, visited.path);
       if (!storedKey?.equals(expectedKey)) {
         throw new Error(
           `${options.code}_PATH_MISMATCH:${hash}:` +
@@ -181,7 +180,7 @@ const hydratePathNodeRoot = <TNode extends StoredBinaryPatriciaNode>(options: {
         );
       }
       options.target.set(hash, node);
-      return node.type === 'leaf' ? node.key : representativeKey!;
+      return visited.key;
     } finally {
       stack.delete(hash);
     }
@@ -472,7 +471,9 @@ const pushAccountCandidate = (
   const compare = (left: string, right: string): number =>
     direction === 'desc' ? compareAscii(right, left) : compareAscii(left, right);
   let insertAt = candidates.length;
-  while (insertAt > 0 && compare(normalized, candidates[insertAt - 1]!.counterpartyId) < 0) {
+  while (insertAt > 0) {
+    const prev = candidates[insertAt - 1];
+    if (!prev || compare(normalized, prev.counterpartyId) >= 0) break;
     insertAt -= 1;
   }
   candidates.splice(insertAt, 0, { counterpartyId: normalized, doc });
@@ -942,7 +943,9 @@ const pushBookCandidate = (
   const compare = (left: string, right: string): number =>
     direction === 'desc' ? compareBookPairKeyOrder(right, left) : compareBookPairKeyOrder(left, right);
   let insertAt = candidates.length;
-  while (insertAt > 0 && compare(pairId, candidates[insertAt - 1]!.pairId) < 0) {
+  while (insertAt > 0) {
+    const prev = candidates[insertAt - 1];
+    if (!prev || compare(pairId, prev.pairId) >= 0) break;
     insertAt -= 1;
   }
   candidates.splice(insertAt, 0, { pairId, book });

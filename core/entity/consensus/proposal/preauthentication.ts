@@ -74,13 +74,14 @@ const hasExactFrameManifestHead = (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
 ): boolean => {
-  const expected = buildEntityHashesToSign(
+  const [expected] = buildEntityHashesToSign(
     context.workingReplica.state.entityId,
     frame.height,
     frame.hash,
-  )[0]!;
+  );
   const received = frame.hashesToSign?.[0];
   return Boolean(
+    expected &&
     received &&
     received.hash === expected.hash &&
     received.type === expected.type &&

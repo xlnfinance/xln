@@ -58,7 +58,8 @@ export const normalizeBigNumberish = (value: unknown): string | null => {
   const text = value.trim();
   if (!text) return null;
   const wrapped = BIGINT_WRAPPER_RE.exec(text);
-  if (wrapped) return BigInt(wrapped[1]!).toString();
+  const inner = wrapped?.[1];
+  if (inner !== undefined) return BigInt(inner).toString();
   return /^-?\d+$/.test(text) ? BigInt(text).toString() : null;
 };
 
@@ -122,8 +123,8 @@ export const decodeFields = <T extends FieldSchema>(
   schema: T,
 ): DecodedFields<T> | null => {
   const decoded: Record<string, unknown> = {};
-  for (const key of Object.keys(schema)) {
-    const value = schema[key]!(data[key]);
+  for (const [key, decode] of Object.entries(schema)) {
+    const value = decode(data[key]);
     if (value === null) return null;
     decoded[key] = value;
   }

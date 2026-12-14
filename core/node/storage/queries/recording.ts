@@ -178,13 +178,16 @@ export const createPersistenceRecordingQueries = (
         `expected=${expectedFrameCount}:actual=${frames.length}`,
       );
     }
+    if (!snapshotBundle.checkpointHash) {
+      throw new Error('RUNTIME_RECORDING_SNAPSHOT_CHECKPOINT_HASH_MISSING');
+    }
     const tailBundle = buildRuntimeRecoveryBundle(env, {
       ...options,
       createdAt,
       kind: 'journal_tail',
       baseCheckpoint: {
         height: baseHeight,
-        hash: snapshotBundle.checkpointHash!,
+        hash: snapshotBundle.checkpointHash,
       },
       frames: await verifyRecordingFrames(deps, env, snapshotBundle, frames),
     });

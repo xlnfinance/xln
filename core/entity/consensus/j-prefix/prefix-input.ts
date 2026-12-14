@@ -31,7 +31,8 @@ const getJPrefixAuthorityReplica = (replica: EntityReplica): EntityReplica => {
 
 const verifyAttestationRound = (context: ApplyEntityInputContext): 'stale' | 'current' | 'future' => {
   const { env, entityInput, workingReplica } = context;
-  const incoming = entityInput.jPrefixAttestations!;
+  const incoming = entityInput.jPrefixAttestations;
+  if (!incoming) throw new Error('J_PREFIX_ATTESTATIONS_MISSING');
   const authorityReplica = getJPrefixAuthorityReplica(workingReplica);
   const authorityConfigs = [
     authorityReplica.state.config,
@@ -64,7 +65,8 @@ const rebroadcastLocalAttestation = (
 ): void => {
   const { entityInput, entityOutbox, workingReplica } = context;
   const authorityReplica = getJPrefixAuthorityReplica(workingReplica);
-  const incoming = entityInput.jPrefixAttestations!;
+  const incoming = entityInput.jPrefixAttestations;
+  if (!incoming) throw new Error('J_PREFIX_ATTESTATIONS_MISSING');
   for (const [signerId, attestation] of incoming) {
     const normalizedSignerId = signerId.trim().toLowerCase();
     if (normalizedSignerId !== workingReplica.signerId.trim().toLowerCase()) {

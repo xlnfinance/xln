@@ -73,7 +73,8 @@ const createRebalanceRun = (
   replica: EntityTransitionContext,
   execution: CrontabExecutionContext,
 ): RebalanceRun => {
-  const config = replica.state.hubRebalanceConfig!;
+  const config = replica.state.hubRebalanceConfig;
+  if (!config) throw new Error('HUB_REBALANCE_CONFIG_MISSING');
   const hubId = replica.entityId;
   const debug: RebalanceDebug = payload => {
     (execution.candidateEffects ??= []).push({
@@ -317,7 +318,8 @@ const queueR2CTargets = (
     }
     return 0;
   }
-  const current = run.replica.state.jBatchState!;
+  const current = run.replica.state.jBatchState;
+  if (!current) throw new Error('HUB_REBALANCE_JBATCH_STATE_MISSING');
   const submissions = targets.map(target => {
     const account = run.replica.state.accounts.get(target.counterpartyId);
     if (!account?.state.requestedRebalanceFeeState?.has(target.tokenId)) {

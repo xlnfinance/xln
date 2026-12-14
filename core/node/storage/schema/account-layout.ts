@@ -240,7 +240,10 @@ export const decodeAccountGraphManifest = (value: Buffer): AccountGraphManifest 
     throw new Error('STORAGE_ACCOUNT_MANIFEST_VERSION');
   }
   const fields = manifest['fields'].map((raw, index) => decodeFieldDescriptor(raw, index));
-  if (fields.some((field, index) => index > 0 && fields[index - 1]!.tag >= field.tag)) {
+  if (fields.some((field, index) => {
+    const prev = fields[index - 1];
+    return index > 0 && prev !== undefined && prev.tag >= field.tag;
+  })) {
     throw new Error('STORAGE_ACCOUNT_MANIFEST_FIELD_ORDER');
   }
   const trees = manifest['trees'].map((raw, index) => decodeTreeDescriptor(raw, index));

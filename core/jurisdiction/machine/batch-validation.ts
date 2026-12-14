@@ -26,11 +26,14 @@ const validateRecordArray = (
     const optionalKeys = Object.keys(optionalFields);
     requireExactBoundaryKeys(item, keys, optionalKeys, `${itemCode}_FIELDS`);
     for (const key of keys) {
-      item[key] = fields[key]!(item[key], `${itemCode}_${key.toUpperCase()}`);
+      const validate = fields[key];
+      if (!validate) throw new Error(`${itemCode}_${key.toUpperCase()}_VALIDATOR_MISSING`);
+      item[key] = validate(item[key], `${itemCode}_${key.toUpperCase()}`);
     }
     for (const key of optionalKeys) {
-      if (item[key] !== undefined) {
-        item[key] = optionalFields[key]!(item[key], `${itemCode}_${key.toUpperCase()}`);
+      const validate = optionalFields[key];
+      if (item[key] !== undefined && validate) {
+        item[key] = validate(item[key], `${itemCode}_${key.toUpperCase()}`);
       }
     }
   }

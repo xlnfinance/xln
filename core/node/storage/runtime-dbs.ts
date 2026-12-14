@@ -1032,16 +1032,16 @@ export const getRuntimeWalDb = (
 export const closeRuntimeWalDb = async (env: RuntimeReplica): Promise<void> => {
   const state = env.infrastructure;
   const db = state?.runtimeWalDb as Level<Buffer, Buffer> | undefined;
-  if (!db) return;
-  if (state?.runtimeWalDbBorrowed) {
+  if (!state || !db) return;
+  if (state.runtimeWalDbBorrowed) {
     state.runtimeWalDb = null;
     state.runtimeWalDbOpenPromise = null;
     delete state.runtimeWalDbBorrowed;
     return;
   }
   beginRuntimeDbClose(env, 'runtime-wal');
-  state!.runtimeWalDb = null;
-  state!.runtimeWalDbOpenPromise = null;
+  state.runtimeWalDb = null;
+  state.runtimeWalDbOpenPromise = null;
   try {
     await db.close();
   } catch (error) {

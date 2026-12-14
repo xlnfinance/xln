@@ -64,6 +64,10 @@ export function mergeJEventClaimOps(ops: JEventAccountTx[]): void {
   );
   let claimIndex = 0;
   for (let index = 0; index < ops.length; index += 1) {
-    if (isJEventClaimOp(ops[index]!)) ops[index] = claims[claimIndex++]!;
+    const op = ops[index];
+    if (!op || !isJEventClaimOp(op)) continue;
+    const sortedClaim = claims[claimIndex++];
+    if (!sortedClaim) throw new Error('ACCOUNT_J_CLAIM_SORT_MISMATCH');
+    ops[index] = sortedClaim;
   }
 }

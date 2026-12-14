@@ -328,8 +328,9 @@ const createHeaderReader = (
     };
   });
   for (let index = 1; index < headers.length; index += 1) {
-    const parent = headers[index - 1]!;
-    const child = headers[index]!;
+    const parent = headers[index - 1];
+    const child = headers[index];
+    if (!parent || !child) continue;
     if (child.jHeight === parent.jHeight + 1 && child.parentHash !== parent.jBlockHash) {
       throw new Error(
         `J_HISTORY_HEADER_PARENT_MISMATCH:height=${child.jHeight}:expected=${parent.jBlockHash}:actual=${child.parentHash}`,

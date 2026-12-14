@@ -811,7 +811,9 @@ const findActiveDisputeContext = async (
     anchorCache,
     anchorCacheKey,
   );
-  const topic0 = DEPOSITORY_INTERFACE.getEvent('DisputeStarted')!.topicHash;
+  const disputeStartedEvent = DEPOSITORY_INTERFACE.getEvent('DisputeStarted');
+  if (!disputeStartedEvent) throw new Error('WATCHTOWER_DISPUTE_STARTED_EVENT_MISSING');
+  const topic0 = disputeStartedEvent.topicHash;
   const watchedTopic = ethers.zeroPadValue(watch.watchedEntityId, 32).toLowerCase();
   const counterpartyTopic = ethers.zeroPadValue(watch.counterentity, 32).toLowerCase();
   const matching: ActiveDisputeContext[] = [];

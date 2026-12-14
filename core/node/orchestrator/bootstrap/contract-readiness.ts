@@ -180,8 +180,9 @@ const readLinkedLibraryAddress = (
     }
     return `0x${value.toLowerCase()}`;
   }));
-  if (addresses.size !== 1) throw new Error(`RPC_CANONICAL_LIBRARY_BINDING_INCONSISTENT:${libraryName}`);
-  return [...addresses][0]!;
+  const [address] = addresses;
+  if (addresses.size !== 1 || !address) throw new Error(`RPC_CANONICAL_LIBRARY_BINDING_INCONSISTENT:${libraryName}`);
+  return address;
 };
 
 const readRpcCodeAt = async (

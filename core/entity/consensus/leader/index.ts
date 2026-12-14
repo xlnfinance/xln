@@ -61,8 +61,8 @@ export const getEntityLeaderState = (state: EntityLeaderStateView): EntityLeader
 const getNextLeaderId = (order: readonly string[], currentLeaderId: string): string => {
   if (order.length < 2) return order[0] ?? '';
   const activeIndex = order.indexOf(normalizeEntityRef(currentLeaderId));
-  if (activeIndex <= 0) return order[1]!;
-  return order[1 + (activeIndex % (order.length - 1))]!;
+  const nextIndex = activeIndex <= 0 ? 1 : 1 + (activeIndex % (order.length - 1));
+  return order[nextIndex] ?? '';
 };
 
 const getLeaderIdForView = (state: EntityLeaderStateView, targetView: number): string => {

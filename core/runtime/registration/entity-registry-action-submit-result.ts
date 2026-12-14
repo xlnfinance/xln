@@ -174,13 +174,18 @@ const buildResultJournal = (
     throw new Error(`ENTITY_REGISTRY_ACTION_ACTIVE_ATTEMPT_CAPACITY_EXCEEDED:${retained.size}`);
   }
   for (let index = nextOrder.length - 1; index >= 0 && retained.size < ENTITY_REGISTRY_ACTION_RESULT_FINGERPRINT_LIMIT; index -= 1) {
-    retained.add(nextOrder[index]!);
+    const entryId = nextOrder[index];
+    if (entryId) retained.add(entryId);
   }
   const resultFingerprintOrder = nextOrder.filter((id) => retained.has(id));
-  const all = { ...existing, [attemptId]: fingerprint };
+  const all: Record<string, string> = { ...existing, [attemptId]: fingerprint };
   return {
     resultFingerprintOrder,
-    resultFingerprints: Object.fromEntries(resultFingerprintOrder.map((id) => [id, all[id]!])),
+    resultFingerprints: Object.fromEntries(resultFingerprintOrder.map((id) => {
+      const value = all[id];
+      if (value === undefined) throw new Error(`ENTITY_REGISTRY_ACTION_RESULT_FINGERPRINT_MISSING:${id}`);
+      return [id, value];
+    })),
   };
 };
 

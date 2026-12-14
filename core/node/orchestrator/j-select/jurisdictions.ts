@@ -465,9 +465,10 @@ const persistPrimaryRpcStack = (
   entityRegistryDeploymentBlock: number,
   tokenRegistry: PersistedJTokenInfo[],
 ): void => {
-  const jurisdiction = payload.jurisdictions?.[key];
-  if (!jurisdiction) throw new Error(`PRIMARY_RPC_JURISDICTION_MISSING:${key}`);
-  payload.jurisdictions![key] = {
+  const jurisdictions = payload.jurisdictions;
+  const jurisdiction = jurisdictions?.[key];
+  if (!jurisdictions || !jurisdiction) throw new Error(`PRIMARY_RPC_JURISDICTION_MISSING:${key}`);
+  jurisdictions[key] = {
     ...jurisdiction,
     chainId,
     entityRegistryDeploymentBlock,

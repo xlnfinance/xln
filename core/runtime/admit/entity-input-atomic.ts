@@ -191,10 +191,14 @@ const applyRetainedNonAtomicInputs = async (
       new Set([0]),
     )[0];
     if (!retained) continue;
+    const inputIndex = indexes[pairIndex];
+    if (inputIndex === undefined) {
+      throw new Error(`RUNTIME_ATOMIC_PAIR_INDEX_MISSING:${pairIndex}`);
+    }
     await applyExternalEntityInput(
       env,
       retained,
-      indexes[pairIndex]!,
+      inputIndex,
       options,
       context,
     );

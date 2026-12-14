@@ -26,10 +26,12 @@ const debtLedgerDivergence = (
 
 function ensureDebtMaps(state: EntityState, direction: 'out' | 'in'): Map<number, Map<string, DebtEntry>> {
   const key = direction === 'out' ? 'outDebtsByToken' : 'inDebtsByToken';
-  if (!state[key]) {
-    state[key] = new Map();
+  let ledger = state[key];
+  if (!ledger) {
+    ledger = new Map();
+    state[key] = ledger;
   }
-  return state[key]!;
+  return ledger;
 }
 
 function ensureDebtBucket(
@@ -62,11 +64,11 @@ function appendDebtEntry(state: EntityState, direction: 'out' | 'in', entry: Deb
 function retireDebtEntry(state: EntityState, direction: 'out' | 'in', entry: DebtEntry): void {
   const ledger = direction === 'out' ? state.outDebtsByToken : state.inDebtsByToken;
   const bucket = ledger?.get(entry.tokenId);
-  if (!bucket?.delete(entry.debtId)) {
+  if (!ledger || !bucket?.delete(entry.debtId)) {
     throw new Error(`DEBT_LEDGER_RETIRE_MISSING:${entry.debtId}`);
   }
-  if (bucket.size === 0) ledger!.delete(entry.tokenId);
-  if (ledger!.size > 0) return;
+  if (bucket.size === 0) ledger.delete(entry.tokenId);
+  if (ledger.size > 0) return;
   if (direction === 'out') delete state.outDebtsByToken;
   else delete state.inDebtsByToken;
 }

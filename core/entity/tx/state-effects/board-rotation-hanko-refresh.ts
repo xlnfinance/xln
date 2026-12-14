@@ -89,14 +89,20 @@ const exactBilateralDisputeHanko = (account: AccountReplica): DisputeHankoDraft 
     localProposerIsLeft !== remoteProposerIsLeft ||
     typeof localProposerIsLeft !== 'boolean'
   ) return { issue: 'bilateral-dispute-uncertified' };
-  if (!bytes32(localHash) || !bytes32(localBody) || !Number.isSafeInteger(localNonce) || localNonce! < 0) {
+  if (
+    !bytes32(localHash) ||
+    !bytes32(localBody) ||
+    typeof localNonce !== 'number' ||
+    !Number.isSafeInteger(localNonce) ||
+    localNonce < 0
+  ) {
     return { issue: 'certified-dispute-invalid' };
   }
   return {
     hanko: {
       hash: localHash,
       proofBodyHash: localBody,
-      proofNonce: localNonce!,
+      proofNonce: localNonce,
       proposerIsLeft: localProposerIsLeft,
     },
   };

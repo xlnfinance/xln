@@ -89,7 +89,9 @@ export const readLastMarketMakerBootstrapEvent = (
     .map(line => line.trim())
     .filter(Boolean);
   for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const event = decodeBootstrapEvent(deps, lines[index]!);
+    const line = lines[index];
+    if (!line) continue;
+    const event = decodeBootstrapEvent(deps, line);
     if (event) return event;
   }
   return null;

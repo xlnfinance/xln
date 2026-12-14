@@ -554,9 +554,9 @@ export const getEntityHashManifestMismatch = (
     return `length ${received.length} != ${expected.length}`;
   }
   for (let index = 0; index < expected.length; index += 1) {
-    const local = expected[index]!;
-    const remote = received[index]!;
-    if (local.hash !== remote.hash || local.type !== remote.type || local.context !== remote.context) {
+    const local = expected[index];
+    const remote = received[index];
+    if (!local || !remote || local.hash !== remote.hash || local.type !== remote.type || local.context !== remote.context) {
       return `entry ${index} differs`;
     }
   }
