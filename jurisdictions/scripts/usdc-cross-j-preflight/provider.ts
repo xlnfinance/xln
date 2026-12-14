@@ -13,7 +13,7 @@ const requestTimeoutMs = 10_000;
 export const preflightRpcError = (error: unknown): { code: number; message: string } => {
   if (isRpcTransportUnavailable(error)) return { code: 503, message: 'RPC_BATCH_HTTP_503' };
   if (isRecord(error)) {
-    if (error['code'] === 'TIMEOUT') return { code: -32000, message: `RPC_BATCH_TIMEOUT:${requestTimeoutMs}` };
+    if (error['code'] === 'TIMEOUT') return { code: 504, message: `RPC_BATCH_TIMEOUT:${requestTimeoutMs}` };
     let nested = error;
     if (error['code'] === 'UNKNOWN_ERROR' && isRecord(error['error'])) nested = error['error'];
     // ethers wraps every eth_call upstream rejection as CALL_EXCEPTION. A
@@ -57,12 +57,23 @@ export class PreflightProvider extends JsonRpcProvider {
     return super.send(method, params);
   }
 
-  async readForRequest(method: string, params: unknown[], chainId: number, signal: AbortSignal): Promise<unknown> {
+  async readForRequest(
+    method: string,
+    params: unknown[],
+    chainId: number,
+    signal: AbortSignal,
+    dispatched?: () => void,
+  ): Promise<unknown> {
     // A disconnected HTTP request must not cancel the unrelated calls on the
     // shared provider. The caller selects the already-bound gateway route.
-    const provider = new PreflightProvider(bindRpcReadCancellation(this._getConnection(), signal), chainId, {
-      cacheTimeout: -1, staticNetwork: true,
-    });
+    const provider = new PreflightProvider(
+      bindRpcReadCancellation(this._getConnection(), signal, dispatched),
+      chainId,
+      {
+        cacheTimeout: -1,
+        staticNetwork: true,
+      },
+    );
     try {
       return await provider.send(method, params);
     } finally {

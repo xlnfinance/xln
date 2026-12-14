@@ -204,7 +204,8 @@ test('upstream transient statuses stay transport failures while malformed and au
 test('captured provider request timeout stays retryable after gateway serialization', () => {
   const captured = { code: 'TIMEOUT', operation: 'request.send', reason: 'timeout', message: 'timeout' };
   const reply = preflightRpcError(captured);
-  expect(reply).toEqual({ code: -32000, message: 'RPC_BATCH_TIMEOUT:10000' });
+  expect(reply).toEqual({ code: 504, message: 'RPC_BATCH_TIMEOUT:10000' });
+  expect(preflightRpcError({ code: -32000, message: reply.message }).code).toBe(-32000);
   expect(isTransientRpcUnavailableError(new Error(reply.message))).toBe(true);
 });
 

@@ -20,17 +20,17 @@ export type RpcBatchSend = (calls: readonly RpcBatchCall[]) => Promise<unknown[]
  */
 export const MAX_RPC_BATCH_CALLS = 128;
 
-export const sendBatchInChunks = async (
-  sendBatch: RpcBatchSend,
-  calls: readonly RpcBatchCall[],
+export const sendBatchInChunks = async <T, R>(
+  sendBatch: (chunk: readonly T[]) => Promise<R[]>,
+  calls: readonly T[],
   concurrentChunks: 1 | 2 | 4 | 8,
   batchCalls = MAX_RPC_BATCH_CALLS,
-): Promise<unknown[]> => {
+): Promise<R[]> => {
   if (!Number.isSafeInteger(batchCalls) || batchCalls < 1 || batchCalls > MAX_RPC_BATCH_CALLS)
     throw new Error('RPC_BATCH_CALL_LIMIT_INVALID');
   if (calls.length <= batchCalls) return sendBatch(calls);
   const count = Math.ceil(calls.length / batchCalls);
-  const results = new Array<PromiseSettledResult<unknown[]>>(count);
+  const results = new Array<PromiseSettledResult<R[]>>(count);
   let next = 0;
   let failed = false;
   // Refill a free slot without waiting for unrelated slower chunks. A failed
@@ -111,15 +111,22 @@ const decodeRpcBatchResponse = (value: unknown): RpcBatchResponse => {
 const DEFAULT_RPC_BATCH_TIMEOUT_MS = 5_000;
 
 /** Keep the provider's RPC codecs while a read owner controls the HTTP lifetime. */
-export const bindRpcReadCancellation = (connection: ethers.FetchRequest, owner: AbortSignal): ethers.FetchRequest => {
+export const bindRpcReadCancellation = (
+  connection: ethers.FetchRequest,
+  owner: AbortSignal,
+  dispatched?: () => void,
+): ethers.FetchRequest => {
   connection.getUrlFunc = async request => {
     const protocol = new URL(request.url).protocol;
-    if ((protocol !== 'http:' && protocol !== 'https:') ||
-      (protocol !== 'https:' && request.credentials && !request.allowInsecureAuthentication))
+    if (
+      (protocol !== 'http:' && protocol !== 'https:') ||
+      (protocol !== 'https:' && request.credentials && !request.allowInsecureAuthentication)
+    )
       throw new Error('RPC_READ_TRANSPORT_UNSUPPORTED');
     const deadline = AbortSignal.timeout(request.timeout);
     const signal = AbortSignal.any([owner, deadline]);
     try {
+      if (!signal.aborted) dispatched?.();
       const response = await fetch(request.url, {
         method: request.method,
         headers: request.headers,
@@ -159,6 +166,8 @@ export const sendRpcBatch = async (
   batch: RpcBatchRequest[],
   timeoutMs = DEFAULT_RPC_BATCH_TIMEOUT_MS,
   owner?: AbortSignal,
+  replyPolicy?: 'exact',
+  watcher?: string,
 ): Promise<Map<number, RpcBatchResponse>> => {
   if (batch.length === 0) return new Map();
   const controller = new AbortController();
@@ -166,8 +175,11 @@ export const sendRpcBatch = async (
   const timeoutHandle = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
   const transportFailure = (error: unknown): RpcTransportUnavailableError =>
     new RpcTransportUnavailableError(
-      owner?.aborted ? 'RPC_BATCH_CANCELLED'
-        : (error as Error)?.name === 'AbortError' ? `RPC_BATCH_TIMEOUT:${timeoutMs}` : 'RPC_BATCH_UNREACHABLE',
+      owner?.aborted
+        ? 'RPC_BATCH_CANCELLED'
+        : (error as Error)?.name === 'AbortError'
+          ? `RPC_BATCH_TIMEOUT:${timeoutMs}`
+          : 'RPC_BATCH_UNREACHABLE',
       { cause: error },
     );
   let json: unknown;
@@ -178,7 +190,8 @@ export const sendRpcBatch = async (
     try {
       response = await fetch(rpcUrl, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...(watcher ? { 'x-xln-watcher': watcher } : {}) },
+        ...(watcher ? { redirect: 'error' } : {}),
         body: JSON.stringify(batch),
         signal,
       });
@@ -203,12 +216,19 @@ export const sendRpcBatch = async (
     throw new Error('RPC_BATCH_INVALID_RESPONSE');
   }
   const byId = new Map<number, RpcBatchResponse>();
+  const pending = replyPolicy === 'exact' ? new Set(batch.map(request => request.id)) : undefined;
   for (const rawItem of json) {
     const item = decodeRpcBatchResponse(rawItem);
+    if (
+      pending &&
+      (item.id === undefined || !pending.delete(item.id) || Object.hasOwn(item, 'result') === Boolean(item.error))
+    )
+      throw new Error('RPC_BATCH_INVALID_RESPONSE');
     if (item.id !== undefined) {
       byId.set(item.id, item);
     }
   }
+  if (pending?.size) throw new Error('RPC_BATCH_RESPONSE_MISSING');
   return byId;
 };
 
