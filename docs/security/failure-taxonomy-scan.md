@@ -1,8 +1,8 @@
 # Runtime Failure Taxonomy Scan
 
-Last refreshed: 2026-07-09.
+Last refreshed 2026-12-14.
 
-Run:
+Run the taxonomy checks from the repository root.
 
 ```bash
 bun run security:failure-taxonomy
@@ -12,6 +12,100 @@ This is an executable source-shape and behavior scan for runtime failure
 classification. It makes health/import/bootstrap/faucet/transport/settlement
 regressions fail loudly instead of drifting back to string parsing or hidden
 warnings.
+
+## Runtime exception sites
+
+The scan looks for TypeScript `throw` statements and calls named `reject` in
+`core/runtime.ts` and `core/runtime/**/*.ts`. The latter include Promise
+rejection callbacks and ingress validators. A rethrow counts as its own site.
+The scan cannot infer errors from dependencies, aliased callbacks or rejected
+awaits. It does not inspect Rust or the Node host.
+
+Run `bun run security:failure-taxonomy --runtime-sites` for a tab-separated
+list of source locations, enclosing declarations, decisions and test paths.
+Use `bun run security:failure-taxonomy --unreviewed` to list only open sites.
+
+| Review | Sites | Evidence to check |
+| --- | ---: | --- |
+| `drop` | 123 | The sender or caller can correct the rejected input. Unrelated accepted work survives. |
+| `defer` | 18 | Capacity, an RPC read or a commit is pending. Recheck state before retrying. |
+| `debug-assert` | 11 | Strict diagnostics, test captures and the loop's fail-fast rejection policy. |
+| `fatal` | 600 | The owning operation must stop on contradictory internal state, invalid authority, or a failed durability boundary. |
+| `drop/fatal` | 169 | The same check rejects invalid ingress but stops processing when committed or internally authorized data contradicts it. |
+| `defer/fatal` | 4 | A live writer or pending external read can recover. A halted writer or contradictory committed result requires recovery. |
+| `drop/defer` | 2 | A typed import contradiction rejects the request. Other materialization failures back off. |
+| `debug-assert/fatal` | 1 | The loop surfaces a fail-fast diagnostic or propagates an unhandled frame failure. |
+| Open | 0 | Any new site without a review fails the scan. |
+
+Each paired row represents two call paths with different actions. Of 928
+sites, 752 have one action and 176 depend on context.
+A test path identifies the relevant suite. It does not establish branch
+coverage or prove that the suite was run. In particular, a fatal decision
+for an operation does not authorize halting a Runtime on malformed peer messages.
+See [reject policy](../reject-policy.md) for loop policy and replay.
+
+The review table in
+[`runtime-exception-sites.ts`](../../core/scripts/checks/consensus/runtime-exception-sites.ts)
+pins each reviewed group by count and a SHA-256 prefix over
+source paths, declarations, local catch boundaries and printed expressions. Changing even one throw
+in a reviewed group requires inspecting the changed site and its callers,
+adding a regression when behavior changes and updating the relevant evidence
+and signature. A successful scan means the inventory matches the review.
+It cannot detect a changed caller or guard around an unchanged expression.
+
+### Verified behavior
+
+- A committed read waiting for a writer that halts with unpublished state
+  returns a non-retryable adapter error. A live publication race retains its
+  50 ms backoff. See [committed read barrier](../../core/__tests__/runtime/commit/runtime-committed-read-barrier.test.ts).
+- Fatal loop reports preserve typed disposition and coded error identifiers
+  even when the diagnostic starts with an unrelated code. See
+  [Runtime lifecycle](../../core/__tests__/runtime/lifecycle/runtime-lifecycle.test.ts).
+- The swap planner rejects invalid authorizations and insufficient source
+  capacity. It marks a pending cross-jurisdiction target as retryable. See
+  [swap command planning](../../core/__tests__/payments/swap/swap-command-plan.test.ts).
+
+### Signed J transactions
+
+The EVM parser accepts an unsigned signing payload. That payload has no
+transaction hash. [The signed transaction guard](../../core/protocol/wire/tron-transaction.ts#L178)
+requires a signature, a recovered payer and a 32-byte hash. TRON verifies
+the native protobuf signature and uses its own hash. The stored bytes and
+consensus inputs are unchanged.
+
+[The prepared transaction decoder](../../core/runtime/decode/prepared-j-wire.ts)
+checks the current wire and every competing EVM wire. Siblings must sign the
+same execution with the same payer and nonce, and have distinct hashes.
+An orphaned sibling cannot authorize a fresh attempt. The Runtime validates
+the set on [snapshot restore](../../core/runtime/decode/j-schema.ts#L41) and
+[before submission](../../core/runtime/j-submit/j-submit.ts#L438).
+An invalid snapshot fails validation. A live invalid attempt gets a typed
+terminal `J_PREPARED_WIRE_INVALID` result. The certified Entity batch stays
+intact. Only validated hashes enter fee replacement and receipt lookup.
+A temporarily unavailable RPC still yields a transient result and retains
+the signed wires for reconciliation. See [prepared J batch regressions](../../core/__tests__/jurisdiction/submission/recovery/j-submit-prepared-reconciliation.test.ts).
+
+### Decisions at propagation boundaries
+
+| Site in `core/runtime` | Caller and action |
+| --- | --- |
+| [executeNormalizedEntityInput](../../core/runtime/admit/entity-input-replica.ts#L192) | `RuntimeEntityInputApplyError` preserves the cause. `rejectMalformedEntityInput` drops malformed live ingress. Replay, storage and unknown mutations fail closed. Typed retry and signed-dispute evidence cannot enter the discard branch. See [recovery tests](../../core/__tests__/runtime/ingress/recovery/runtime-input-recovery.test.ts). |
+| [reducer](../../core/runtime/frame/intake/reducer.ts#L302) | Both rethrows leave `applyRuntimeInputPhases`. Strict scenarios suppress the second log. In live processing, `beginRuntimeFrameMutation` has already set the mutation flag. [handleRuntimeFrameFailure](../../core/runtime/frame/lifecycle/finish.ts#L35) restores undurable input and halts. Replay must stop at divergence. |
+| [processRuntimeFrameOnce](../../core/runtime/frame/process.ts#L609) | Discarded ingress has already returned. `applyRejectedIngressPolicy` can surface a sender rejection under fail-fast. Otherwise [runRuntimeLoop](../../core/runtime/loop/loop-lifecycle.ts#L141) reports an unhandled error and halts. |
+| [waitForPromiseBeforeTimeout](../../core/runtime/loop/loop-drain.ts#L29) | Shutdown waits for the loop or writer. Expiry returns false. A rejected promise aborts the drain and carries its original cause. |
+| [announceJurisdiction](../../core/runtime/envelope/gossip/layer.ts#L124) | [Incoming P2P announcements](../../core/node/network/p2p/p2p.ts#L1909) exceeding the cap are dropped individually. A local [discovery load](../../core/runtime/envelope/p2p-lifecycle.ts#L184) aborts P2P setup. |
+| [replaceJurisdictionRpc](../../core/runtime/recovery/j-rpc-replace.ts#L144) | Reject this owner command. Both a verification error and an aggregate containing a failed close reach [the caller](../../ui/src/components/NetworkRpcControls.tsx#L22). No automatic retry. The old adapter may already have been detached when ownership changes. |
+| [closePreparedAdapter](../../core/runtime/j-submit/jurisdiction-import.ts#L316) | [recordImportFailure](../../core/runtime/j-submit/jurisdiction-import.ts#L460) checks the primary error even when close also failed. A `JurisdictionImportRejectedError` stops the import. An unavailable adapter or untyped close failure uses capped backoff. |
+| [createJAdapterThroughPort](../../core/runtime/j-submit/live-jadapters.ts#L44) | A missing host port reaches the same materialization backoff. No result is committed. |
+| [ensureLiveJAdapterThroughPort](../../core/runtime/j-submit/live-jadapters.ts#L32) | The same missing port during submission reaches [queueKnownFailure](../../core/runtime/j-submit/j-submit.ts#L276). A journaled batch, registry action or governance attempt gets terminal failure. Maintenance logs the failed request for manual retry. An unhandled type escapes. |
+| [commitEvmFeeAuthorization](../../core/runtime/j-submit/evm/evm-fee-control.ts#L119) | The commit callback rejects a stale quote. A contradictory committed ceiling fails the operation. The separate enqueue catch releases its timer and callback. Persistence fencing or capacity can clear, a missing mempool is an invariant failure. |
+| [evmPayerSigner](../../core/runtime/j-submit/evm/evm-replacement.ts#L167) | Mismatched payer during a wallet authorization rejects the command before signing. During preparation the failure reaches [the preparation task](../../core/runtime/j-submit/preparation-driver.ts#L66) or a journaled attempt. Automatic replacement fails the affected attempt. |
+| [prepareEvmFeeReplacement](../../core/runtime/j-submit/evm/evm-replacement.ts#L106) | A different primary wire cannot authorize replacement. The submit loop records terminal failure for this attempt. RPC read failures have a separate retry branch. |
+| [reconcileKnownBatchTransaction](../../core/runtime/j-submit/j-submit.ts#L504) | A mismatched known receipt reaches the terminal attempt path. [nextJSubmitState](../../core/runtime/j-submit/j-submit-result.ts#L225) records the failure without mutating the certified Entity batch. |
+
+The inventory describes observed boundaries. A terminal J attempt stops
+that attempt only. A failed frame mutation halts its Runtime. A rejected
+wallet command reaches its caller. These scopes must remain distinct.
 
 ## Current Result
 
@@ -121,7 +215,7 @@ warnings.
   `mesh.marketMaker` logs, leaving `RUNTIME_IMPORT_READY` as the dev-facing
   readiness summary instead of repeated raw `[MESH-HUB]` / `[MESH-MM]` lines.
 
-## Open Manual Review
+## Scope of the result
 
 - The taxonomy is still intentionally small: `ExpectedEmpty`,
   `TransientRace`, and `Contradiction`. If new categories are added, they must

@@ -94,6 +94,12 @@ export const buildSettlementBookEvidence = (
     lastAcceptedUsdAskPriceTicks: book.lastAcceptedUsdAskPriceTicks,
     eventHash: book.eventHash,
   })));
+  // Stop at the wire limit even when a market has millions of resting orders.
+  const liveOrderSample: SettlementLiveOrder[] = [];
+  for (const { orderId, ownerId, side, priceTicks, qtyLots } of book.orders.values()) {
+    liveOrderSample.push({ orderId, ownerId, side, priceTicks, qtyLots });
+    if (liveOrderSample.length === SETTLEMENT_LIVE_ORDER_SAMPLE_LIMIT) break;
+  }
   return {
     entityId: request.entityId,
     pairId: request.pairId,
@@ -101,15 +107,7 @@ export const buildSettlementBookEvidence = (
     bestBidPriceTicks: getBestBid(book),
     bestAskPriceTicks: getBestAsk(book),
     liveOrderCount: book.orders.size,
-    liveOrderSample: [...book.orders.values()]
-      .slice(0, SETTLEMENT_LIVE_ORDER_SAMPLE_LIMIT)
-      .map(order => ({
-        orderId: order.orderId,
-        ownerId: order.ownerId,
-        side: order.side,
-        priceTicks: order.priceTicks,
-        qtyLots: order.qtyLots,
-      })),
+    liveOrderSample,
     digest,
   };
 };
@@ -150,14 +148,21 @@ export const decodeSettlementBookEvidence = (value: unknown): SettlementBookEvid
   if (typeof digest !== 'string' || !HASH.test(digest)) {
     throw new Error('RADAPTER_SETTLEMENT_BOOK_RESPONSE_DIGEST_INVALID');
   }
+  const liveOrderCount = requireBoundaryInteger(
+    evidence['liveOrderCount'], 'RADAPTER_SETTLEMENT_BOOK_RESPONSE_LIVE_COUNT_INVALID',
+  );
+  const liveOrderSample = decodeLiveOrderSample(evidence['liveOrderSample']);
+  if (liveOrderSample.length !== Math.min(liveOrderCount, SETTLEMENT_LIVE_ORDER_SAMPLE_LIMIT)) {
+    throw new Error('RADAPTER_SETTLEMENT_BOOK_RESPONSE_LIVE_SAMPLE_COUNT_MISMATCH');
+  }
   return {
     entityId: requireEntityId(evidence['entityId'], 'RADAPTER_SETTLEMENT_BOOK_RESPONSE_ENTITY_INVALID'),
     pairId: requirePairId(evidence['pairId'], 'RADAPTER_SETTLEMENT_BOOK_RESPONSE_PAIR_INVALID'),
     tradeCount: requireBoundaryInteger(evidence['tradeCount'], 'RADAPTER_SETTLEMENT_BOOK_RESPONSE_TRADE_COUNT_INVALID'),
     bestBidPriceTicks: requireNullableBigInt(evidence['bestBidPriceTicks'], 'RADAPTER_SETTLEMENT_BOOK_RESPONSE_BID_INVALID'),
     bestAskPriceTicks: requireNullableBigInt(evidence['bestAskPriceTicks'], 'RADAPTER_SETTLEMENT_BOOK_RESPONSE_ASK_INVALID'),
-    liveOrderCount: requireBoundaryInteger(evidence['liveOrderCount'], 'RADAPTER_SETTLEMENT_BOOK_RESPONSE_LIVE_COUNT_INVALID'),
-    liveOrderSample: decodeLiveOrderSample(evidence['liveOrderSample']),
+    liveOrderCount,
+    liveOrderSample,
     digest,
   };
 };

@@ -16,8 +16,18 @@ describe('swap Account-frame batching benchmark', () => {
       txsPerFrame: 5,
     });
     expect(result.txsPerFrame).toBe(5);
-    expect(result.accountFrames).toBe(2);
+    expect(result.offerFrames).toBe(2);
+    expect(result.resolveFrames).toBe(2);
+    expect(result.accountFrames).toBe(4);
     expect(result.sameSwaps).toBe(10);
+  });
+
+  test('admits and resolves more than 32 offers in bounded waves with a partial last frame', async () => {
+    const result = await runSwapRuntimeBenchmark({ swaps: 37, warmup: 3, minTps: 1, txsPerFrame: 5 });
+    expect(result.peakOpenOffers).toBe(5);
+    expect(result.accountFrames).toBe(16);
+    expect(result.sameOffdelta).toBe('-37000000000000');
+    expect(result.quoteOffdelta).toBe('111000');
   });
 
   test('rejects evidence that hides more than five transactions in a frame', async () => {

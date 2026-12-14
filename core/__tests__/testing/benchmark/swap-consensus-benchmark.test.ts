@@ -55,6 +55,8 @@ describe('swap consensus benchmark workload', () => {
   });
 
   test('rejects retired and unknown CLI flags instead of silently using defaults', () => {
+    expect(() => assertKnownSwapHubConsensusArgs(['--include-cross', '1']))
+      .toThrow('UNKNOWN_ARG:--include-cross');
     expect(() => assertKnownSwapHubConsensusArgs(['--min-tps', '100']))
       .toThrow('UNKNOWN_ARG:--min-tps');
     expect(() => assertKnownSwapHubConsensusArgs(['--independent-hub-cohorts']))

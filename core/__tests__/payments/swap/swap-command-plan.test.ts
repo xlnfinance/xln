@@ -5,6 +5,7 @@ import {
   prepareSwapOrderForDimensions,
   requantizeRemainingSwapAtPriceForDimensions,
 } from '../../../books/swap';
+import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { createDefaultDelta } from '../../../account/state/delta';
 import { UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
 import { entity, makeAccount, putTestAccountDelta } from '../../helpers/cross-j';
@@ -57,7 +58,34 @@ const baseInput = () => ({
   },
 });
 
+const expectSwapFailure = (run: () => void, disposition: 'reject' | 'retry', code: string): void => {
+  let failure: unknown;
+  try {
+    run();
+  } catch (error) {
+    failure = error;
+  }
+  expect(failure).toBeInstanceOf(FailureDispositionError);
+  expect(failure).toMatchObject({ disposition, code });
+};
+
 describe('runtime-owned swap command plan', () => {
+  test('invalid order terms reject before either wallet can submit a command', () => {
+    const base = { ...baseInput(), mode: 'same' as const };
+    expectSwapFailure(() => planSwapCommand({ ...base, giveTokenId: 0 }), 'reject', 'SWAP_COMMAND_GIVE_TOKEN_INVALID');
+    expectSwapFailure(() => planSwapCommand({ ...base, giveAmount: 0n }), 'reject', 'SWAP_COMMAND_GIVE_AMOUNT_INVALID');
+    expectSwapFailure(
+      () => planSwapCommand({ ...base, maxFee: 1_000n }),
+      'reject',
+      'SWAP_COMMAND_NET_AUTHORIZATION_INVALID',
+    );
+    expectSwapFailure(
+      () => planSwapCommand({ ...base, giveAmount: planSwapCommand(base).sourceOutCapacity + 1_000n }),
+      'reject',
+      'SWAP_COMMAND_SOURCE_CAPACITY_INSUFFICIENT',
+    );
+  });
+
   test('rejects unavailable inbound credit instead of treating its empty setup as ready', () => {
     const account = sourceAccount();
     putTestAccountDelta(account, {
@@ -202,6 +230,11 @@ describe('runtime-owned swap command plan', () => {
       rightCreditLimit: UINT256_MAX,
       rightHold: UINT256_MAX,
     });
+    expectSwapFailure(
+      () => assertCrossJurisdictionSwapTargetReady(planned.crossJurisdictionIntent, readyAccount.state),
+      'retry',
+      'CROSS_J_TARGET_INBOUND_NOT_READY',
+    );
     expect(() => assertCrossJurisdictionSwapTargetReady(planned.crossJurisdictionIntent, readyAccount.state)).toThrow(
       'CROSS_J_TARGET_INBOUND_NOT_READY',
     );

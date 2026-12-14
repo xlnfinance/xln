@@ -1,3 +1,4 @@
+import { decodePreparedJWires } from './prepared-j-wire';
 import { validateEvmFeeLimits } from '../j-submit/evm/evm-fee-authorization';
 import { validateDisputeReferences } from '../../protocol/dispute/reference-state';
 import { validateTargetRevealData } from './target-reveal';
@@ -38,17 +39,14 @@ const validateAttempt = (value: unknown, code: string): void => {
     ['rawTransaction', 'competingTransactions', 'feeBumpedAt', 'requestedGasBumpBps', 'evmFeeLimits'],
     `${code}_FIELDS`,
   );
-  if (attempt['rawTransaction'] !== undefined) {
-    const raw = requireString(attempt['rawTransaction'], `${code}_RAW`);
-    if (!/^0x(?:[0-9a-f]{2})+$/.test(raw) || raw.length > 524_290) throw new Error(`${code}_RAW_INVALID`);
-    if (raw.startsWith('0x02') && attempt['evmFeeLimits'] === undefined) throw new Error(`${code}_EVM_FEE_LIMITS_MISSING`);
+  const raw = attempt['rawTransaction'] === undefined ? undefined : requireString(attempt['rawTransaction'], `${code}_RAW`);
+  const siblings = attempt['competingTransactions'] === undefined
+    ? undefined : requireStringArray(attempt['competingTransactions'], `${code}_SIBLINGS`);
+  const wires = decodePreparedJWires(raw, siblings);
+  if (wires && 'chainId' in wires.active && attempt['evmFeeLimits'] === undefined) {
+    throw new Error(`${code}_EVM_FEE_LIMITS_MISSING`);
   }
   if (attempt['evmFeeLimits'] !== undefined) validateEvmFeeLimits(attempt['evmFeeLimits']);
-  if (attempt['competingTransactions'] !== undefined) {
-    for (const wire of requireStringArray(attempt['competingTransactions'], `${code}_SIBLINGS`)) {
-      if (!/^0x(?:[0-9a-f]{2})+$/.test(wire) || wire.length > 524_290) throw new Error(`${code}_SIBLING_INVALID`);
-    }
-  }
   for (const field of ['feeBumpedAt', 'requestedGasBumpBps']) {
     if (attempt[field] !== undefined) requireBoundaryInteger(attempt[field], `${code}_${field}`);
   }

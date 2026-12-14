@@ -15,6 +15,9 @@ import {
   waitForRuntimeProcessingIdle,
 } from '../../../runtime';
 import type { RuntimeReplica } from '../../../runtime/types';
+import { CodedError } from '../../../protocol/errors/coded-error';
+import { storageFailure } from '../../../protocol/errors/failure-taxonomy';
+import { waitForPromiseBeforeTimeout } from '../../../runtime/loop/loop-drain';
 import { reportFatalLoopError } from '../../../runtime/loop/loop-failure';
 import { registerRuntimePublishedCallback, type RuntimePublishedNotice } from '../../../runtime/loop/loop-environment';
 import { setRuntimeDeliveryReady } from '../../../runtime/envelope/p2p-lifecycle';
@@ -65,6 +68,28 @@ describe('runtime lifecycle', () => {
     expect(healthy.infrastructure?.lifecyclePhase).toBe('running');
     expect(healthy.infrastructure?.halted).not.toBe(true);
     expect(() => assertRuntimeCommandReady(healthy)).not.toThrow();
+  });
+
+  test('drain propagates the original failed writer cause instead of returning a timeout', async () => {
+    const cause = storageFailure('WAL_COMMIT_UNKNOWN');
+    await expect(waitForPromiseBeforeTimeout(Promise.reject(cause), 500)).rejects.toBe(cause);
+    await expect(waitForPromiseBeforeTimeout(Promise.resolve(), 500)).resolves.toBe(true);
+  });
+
+  test('fatal reports keep typed codes even when different faults share misleading text', async () => {
+    const message = 'J_SUBMIT_TRANSIENT: human diagnostic only';
+    const reports: string[] = [];
+    for (const error of [
+      storageFailure('WAL_APPEND_FAILED', message),
+      new CodedError('ROOT_CONFLICT', message),
+      new Error('RUNTIME_TX_UNKNOWN: invalid type'),
+    ]) {
+      const env = createEmptyEnv('runtime-fatal-codes');
+      await reportFatalLoopError(env, { onFatal: report => { reports.push(report.code); } }, error);
+      expect(env.infrastructure?.operatorStatus).toBe('HALTED_REQUIRES_OPERATOR');
+      expect(env.infrastructure?.fatalDebugPayload?.message).toBe(error.message);
+    }
+    expect(reports).toEqual(['WAL_APPEND_FAILED', 'ROOT_CONFLICT', 'RUNTIME_TX_UNKNOWN']);
   });
 
   test('a terminal halt publishes readiness without exposing the uncommitted next frame', () => {

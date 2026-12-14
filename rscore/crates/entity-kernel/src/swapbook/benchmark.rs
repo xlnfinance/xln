@@ -5,6 +5,7 @@ use num_bigint::BigInt;
 use crate::EntityKernelError;
 
 use super::book::{AddOrder, BookEvent, MakerDisposition, apply_gtc};
+use super::math::PRICE_SCALE;
 use super::{BookState, PairDimensions, Side, compute_book_commitment_hash};
 
 const BASE_PRICE_TICKS: u64 = 25_000_000;
@@ -34,7 +35,7 @@ fn order(
         side,
         price_ticks: BigInt::from(price_ticks),
         qty_lots: BigInt::from(1_u8),
-        time_in_force: 0,
+        time_in_force: if side == Side::Ask { 0 } else { 1 },
     })
 }
 
@@ -44,9 +45,15 @@ fn run_sweep(swaps: usize, levels: usize) -> Result<OrderbookBenchmarkResult, En
         .ok_or_else(|| EntityKernelError::orderbook("ORDERBOOK_BENCH_CAPACITY_OVERFLOW"))?;
     let level_count = u64::try_from(levels)
         .map_err(|_| EntityKernelError::orderbook("ORDERBOOK_BENCH_LEVELS_ENCODING"))?;
+    // Match TypeScript pair 2/1. One base lot requires whole-price levels
+    // to buy an integral number of raw quote units.
+    let limit = level_count
+        .checked_mul(PRICE_SCALE)
+        .and_then(|offset| BASE_PRICE_TICKS.checked_add(offset))
+        .ok_or_else(|| EntityKernelError::orderbook("ORDERBOOK_BENCH_PRICE_OVERFLOW"))?;
     let dimensions = PairDimensions {
-        base_token_decimals: 6,
-        quote_token_decimals: 18,
+        base_token_decimals: 18,
+        quote_token_decimals: 6,
     };
     let mut book = BookState::empty(max_orders, 100);
     for index in 0..swaps {
@@ -54,7 +61,12 @@ fn run_sweep(swaps: usize, levels: usize) -> Result<OrderbookBenchmarkResult, En
             .map_err(|_| EntityKernelError::orderbook("ORDERBOOK_BENCH_LEVEL_ENCODING"))?;
         let events = apply_gtc(
             &mut book,
-            order("ask", index, Side::Ask, BASE_PRICE_TICKS + level)?,
+            order(
+                "ask",
+                index,
+                Side::Ask,
+                BASE_PRICE_TICKS + level * PRICE_SCALE,
+            )?,
             dimensions,
             |_| Ok(MakerDisposition::Eligible),
             None,
@@ -72,7 +84,7 @@ fn run_sweep(swaps: usize, levels: usize) -> Result<OrderbookBenchmarkResult, En
     for index in 0..swaps {
         let events = apply_gtc(
             &mut book,
-            order("buy", index, Side::Bid, BASE_PRICE_TICKS + level_count)?,
+            order("buy", index, Side::Bid, limit)?,
             dimensions,
             |_| Ok(MakerDisposition::Eligible),
             None,
@@ -95,6 +107,11 @@ fn run_sweep(swaps: usize, levels: usize) -> Result<OrderbookBenchmarkResult, En
             "ORDERBOOK_BENCH_TRADE_MISMATCH:{trades}/{expected_trades}/{}",
             book.trade_count
         )));
+    }
+    if book.trade_qty_sum != BigInt::from(swaps) {
+        return Err(EntityKernelError::orderbook(
+            "ORDERBOOK_BENCH_QUANTITY_MISMATCH",
+        ));
     }
     if !book.orders.is_empty() || book.best_bid().is_some() || book.best_ask().is_some() {
         return Err(EntityKernelError::orderbook(format!(
@@ -147,6 +164,6 @@ mod tests {
         assert_eq!(result.trades, 1_000);
         assert_eq!(result.active_orders, 0);
         assert_eq!(result.trade_qty_sum, "1000");
-        assert_eq!(result.root, "0x1369151b7e178045ea4c6b6a1a150354");
+        assert_eq!(result.root, "0xc9bcfbea512b2cf6bef746573f631fb5");
     }
 }

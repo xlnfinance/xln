@@ -2,6 +2,9 @@
 
 import { readFileSync } from 'node:fs';
 
+import { readRuntimeExceptionSites, scanRuntimeExceptionSites } from './runtime-exception-sites';
+
+import { safeStringify } from '../../../protocol/serialization';
 import { deliveryFailure, isDeliveryResult } from '../../../protocol/payments/delivery-result';
 import {
   buildRuntimeFailureSignal,
@@ -140,7 +143,7 @@ const assertFailure = (
   failure: RuntimeFailureSignal,
   expected: Pick<RuntimeFailureSignal, 'category' | 'code' | 'retryable' | 'fatal'>,
 ): void => {
-  requireCondition(isRuntimeFailureSignal(failure), `invalid failure signal: ${JSON.stringify(failure)}`);
+  requireCondition(isRuntimeFailureSignal(failure), `invalid failure signal: ${safeStringify(failure)}`);
   requireCondition(
     failure.category === expected.category,
     `category mismatch: ${failure.category} !== ${expected.category}`,
@@ -310,7 +313,7 @@ const delivery = deliveryFailure({
   code: 'RPC_UPSTREAM_NOT_CONFIGURED',
   message: 'secret delivery detail',
 });
-requireCondition(isDeliveryResult(delivery), `invalid typed delivery result: ${JSON.stringify(delivery)}`);
+requireCondition(isDeliveryResult(delivery), `invalid typed delivery result: ${safeStringify(delivery)}`);
 requireCondition(delivery.failure?.code === 'RPC_UPSTREAM_NOT_CONFIGURED', 'delivery failure code was not propagated');
 requireCondition(delivery.terminal === true, 'contradiction delivery must be terminal');
 
@@ -397,7 +400,7 @@ const publicHealth = publicAggregatedHealth({
     ],
   },
 });
-const publicHealthText = JSON.stringify(publicHealth);
+const publicHealthText = safeStringify(publicHealth);
 assertNotIncludes(publicHealthText, 'secret-token-must-not-be-public', 'publicAggregatedHealth');
 assertNotIncludes(publicHealthText, 'secret timeline reason', 'publicAggregatedHealth');
 assertIncludes(publicHealthText, '"code":"OPERATOR_CONFIG_INVALID"', 'publicAggregatedHealth');
@@ -1044,7 +1047,7 @@ const auditDocPath = 'docs/security/failure-taxonomy-scan.md';
 const auditDoc = readText(auditDocPath);
 for (const marker of [
   '# Runtime Failure Taxonomy Scan',
-  'Last refreshed: 2026-07-09',
+  'Last refreshed 2026-12-14',
   'bun run security:failure-taxonomy',
   '`Contradiction` is fatal',
   '`TransientRace` is retryable',
@@ -1062,4 +1065,5 @@ for (const marker of [
   assertIncludes(auditDoc, marker, auditDocPath);
 }
 
+scanRuntimeExceptionSites(readRuntimeExceptionSites());
 console.log('runtime failure taxonomy scan check passed');

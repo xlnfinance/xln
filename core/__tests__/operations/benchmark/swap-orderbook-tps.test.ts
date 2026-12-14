@@ -15,3 +15,12 @@ test('orderbook TPS benchmark labels matcher overlay batching without claiming A
   expect('accountsPerEntityFrame' in result).toBe(false);
   expect('commandsPerEntityFrame' in result).toBe(false);
 });
+
+test('the exact-quote 2/1 ladder matches the Rust orderbook sweep', () => {
+  const result = runSwapOrderbookBenchmark({
+    swaps: 1000, warmup: 0, minTps: 1, levels: 32, bookCommandsPerOverlay: 160,
+  });
+  expect(result.tradeQtySum).toBe('1000');
+  expect(result.activeOrders).toBe(0);
+  expect(result.bookRoot).toBe('0xc9bcfbea512b2cf6bef746573f631fb5');
+});

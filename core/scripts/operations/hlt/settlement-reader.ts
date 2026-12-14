@@ -14,7 +14,16 @@ import {
 } from '../../../node/api/runtime-adapter/control/settlement-evidence';
 import { RuntimeAdapterError } from '../../../node/api/runtime-adapter/errors';
 import { safeStringify } from '../../../protocol/serialization';
-import { assertProductionSwapFullySettled, type ProductionSwapSettlementEvidence } from './settlement';
+import {
+  acceptedSwapOfferIds,
+  assertProductionSwapFullySettled,
+  type ProductionSwapSettlementEvidence,
+} from './settlement';
+import {
+  readLaneHostPaymentOperationLedgers,
+  requireConnectedLaneRuntime,
+  type LaneRuntime,
+} from './lanes/lane-runtimes';
 import {
   PRODUCTION_SWAP_LOAD_PAIR_ID,
   reconnectRuntimeControl,
@@ -83,7 +92,7 @@ const readEvidencePage = async (
       // That is an observation gap; the adapter reconnects.
       await sleep(Math.max(20, error.retryAfterMs ?? 200));
       if (request.book !== null) {
-        console.error('[load] hub evidence miss', JSON.stringify({
+        console.error('[load] hub evidence miss', safeStringify({
           code: error.code,
           retryable: error.retryable,
           message: error.message.slice(0, 160),
@@ -157,29 +166,21 @@ const runtimeEvidence = (
   accountMempoolTxs: response.queues.accountMempoolTxs.count,
 });
 
-const requireAccount = (
-  response: SettlementEvidenceResponse,
-  entityId: string,
-  counterpartyEntityId: string,
-): AccountResponse => {
-  const matches = response.accounts.filter(account =>
-    account.entityId === entityId && account.counterpartyEntityId === counterpartyEntityId);
-  if (matches.length !== 1) throw new Error(`PRODUCTION_SWAP_SETTLEMENT_ACCOUNT_RESPONSE_NOT_UNIQUE:${entityId}:${counterpartyEntityId}`);
-  const match = matches[0];
-  if (!match) throw new Error(`PRODUCTION_SWAP_SETTLEMENT_ACCOUNT_RESPONSE_MISSING:${entityId}:${counterpartyEntityId}`);
-  return match;
-};
-
 const sameOfferIds = (account: AccountResponse, ids: readonly string[]): boolean =>
   account.offers.length === ids.length && account.offers.every((offer, index) => offer.offerId === ids[index]);
 
 const combineAccount = (
   pair: SettlementAccountPair,
-  hub: SettlementEvidenceResponse,
-  load: SettlementEvidenceResponse,
+  hubAccount: AccountResponse | undefined,
+  loadAccount: AccountResponse | undefined,
 ): ProductionSwapSettlementEvidence['accounts'][number] | null => {
-  const hubAccount = requireAccount(hub, pair.hubEntityId, pair.loadEntityId);
-  const loadAccount = requireAccount(load, pair.loadEntityId, pair.hubEntityId);
+  // The adapter maps each request in order. Check the exact identities before
+  // comparing heads, including when many pages finish on different ticks.
+  if (!hubAccount || !loadAccount ||
+      hubAccount.entityId !== pair.hubEntityId || hubAccount.counterpartyEntityId !== pair.loadEntityId ||
+      loadAccount.entityId !== pair.loadEntityId || loadAccount.counterpartyEntityId !== pair.hubEntityId) {
+    throw new Error(`PRODUCTION_SWAP_SETTLEMENT_ACCOUNT_RESPONSE_MISMATCH:${pair.loadEntityId}`);
+  }
   if (!sameOfferIds(hubAccount, pair.offerIds) || !sameOfferIds(loadAccount, pair.offerIds)) {
     throw new Error(`PRODUCTION_SWAP_SETTLEMENT_OFFER_RESPONSE_MISMATCH:${hubAccount.accountKey}`);
   }
@@ -200,7 +201,21 @@ const combineAccount = (
 };
 
 /** One user Runtime per lane: each reads only its own bilateral Account with the Hub. */
-export type LoadRuntimeGroup = Readonly<{ runtime: ConnectedRuntime; pairs: readonly SettlementAccountPair[] }>;
+type LoadRuntimeGroup = Readonly<{ runtime: ConnectedRuntime; pairs: readonly SettlementAccountPair[] }>;
+
+const settlementGroups = (
+  lanes: readonly LaneRuntime[],
+  pairs: readonly SettlementAccountPair[],
+): LoadRuntimeGroup[] => {
+  if (lanes.length !== pairs.length) throw new Error('PRODUCTION_SWAP_SETTLEMENT_LANE_COUNT_MISMATCH');
+  return lanes.map((lane, index) => {
+    const pair = pairs[index];
+    if (!pair || pair.loadEntityId !== lane.identity.entityId) {
+      throw new Error(`PRODUCTION_SWAP_SETTLEMENT_LANE_ID_MISMATCH:${index}`);
+    }
+    return { runtime: requireConnectedLaneRuntime(lane), pairs: [pair] };
+  });
+};
 
 const sumQueues = (
   responses: readonly SettlementEvidenceResponse[],
@@ -282,7 +297,7 @@ const dumpStuckCounterpartyState = async (
     const group = load.find(candidate =>
       candidate.pairs.some(pair => pair.loadEntityId === entry.counterpartyEntityId));
     if (!group) {
-      console.error(JSON.stringify({ stuckDump: 'lane-not-found', counterparty: entry.counterpartyEntityId.slice(-8), hubPendingHeight: entry.height }));
+      console.error(safeStringify({ stuckDump: 'lane-not-found', counterparty: entry.counterpartyEntityId.slice(-8), hubPendingHeight: entry.height }));
       continue;
     }
     try {
@@ -294,14 +309,14 @@ const dumpStuckCounterpartyState = async (
         requestFor([pair], 'load', entry.entityId),
       );
       const account = response?.accounts[0];
-      console.error(JSON.stringify({
+      console.error(safeStringify({
         stuckDump: 'counterparty-view',
         counterparty: entry.counterpartyEntityId.slice(-8),
         hub: entry,
         user: account ?? null,
       }));
     } catch (error) {
-      console.error(JSON.stringify({
+      console.error(safeStringify({
         stuckDump: 'counterparty-read-failed',
         counterparty: entry.counterpartyEntityId.slice(-8),
         error: error instanceof Error ? error.message.slice(0, 120) : String(error),
@@ -312,6 +327,23 @@ const dumpStuckCounterpartyState = async (
 
 const queuesBusy = (response: SettlementEvidenceResponse): boolean =>
   Object.values(response.queues).some(queue => queue.count > 0);
+
+const logStuckBook = (book: SettlementEvidenceResponse['book'] | undefined, target: number): void => {
+  console.error(`[load] trade drain stuck ${safeStringify({
+    trades: book?.tradeCount ?? null,
+    target,
+    liveOrderCount: book?.liveOrderCount ?? null,
+    bestBid: book?.bestBidPriceTicks?.toString() ?? null,
+    bestAsk: book?.bestAskPriceTicks?.toString() ?? null,
+    liveOrders: (book?.liveOrderSample ?? []).map(order => ({
+      orderId: order.orderId,
+      owner: order.ownerId.slice(-8),
+      side: order.side === 0 ? 'bid' : 'ask',
+      price: order.priceTicks.toString(),
+      qty: order.qtyLots.toString(),
+    })),
+  })}`);
+};
 
 export const waitForExpectedMatchedTrades = async (options: Readonly<{
   hub: ConnectedRuntime;
@@ -385,17 +417,7 @@ export const waitForExpectedMatchedTrades = async (options: Readonly<{
   // Name the orders that are still resting. Without them the timeout cannot
   // distinguish a stranded counterparty from an uncrossed price.
   const stuck = await readEvidence(options.hub, request);
-  console.error(`[load] trade drain stuck ${safeStringify({
-    bestBid: stuck?.book?.bestBidPriceTicks?.toString() ?? null,
-    bestAsk: stuck?.book?.bestAskPriceTicks?.toString() ?? null,
-    liveOrders: (stuck?.book?.liveOrderSample ?? []).map(order => ({
-      orderId: order.orderId,
-      owner: order.ownerId.slice(-8),
-      side: order.side === 0 ? 'bid' : 'ask',
-      price: order.priceTicks.toString(),
-      qty: order.qtyLots.toString(),
-    })),
-  })}`);
+  logStuckBook(stuck?.book, target);
   throw new Error(
     `PRODUCTION_SWAP_LOAD_MATCH_TIMEOUT:actual=${String(lastTradeCount)}:target=${target}:` +
     `liveOrders=${String(lastLiveOrderCount)}`,
@@ -469,7 +491,7 @@ export const reportHubCommittedOffers = async (
 
 export const waitForFullySettledEvidence = async (options: {
   hub: ConnectedRuntime;
-  load: readonly LoadRuntimeGroup[];
+  lanes: readonly LaneRuntime[];
   marketMaker: ConnectedRuntime;
   hubBookEntityId: string;
   pairs: readonly SettlementAccountPair[];
@@ -491,9 +513,12 @@ export const waitForFullySettledEvidence = async (options: {
     accounts: [],
   };
   let lastProgressAt = 0;
+  const targetTradeCount = options.tradeCountBefore + options.expectedMatchedTrades;
+  let lastBook: SettlementEvidenceResponse['book'] = null;
   let lastTradeCount = options.tradeCountBefore;
   let matchedElapsedMs: number | null = options.matchedElapsedMs ?? null;
   let hubLiteLastSample: SettlementEvidenceResponse['pendingAccountSample'] = [];
+  const groups = settlementGroups(options.lanes, options.pairs);
   let loadControlConnected = false;
   while (performance.now() <= deadline) {
     // The Hub is the causal source for matching and every bilateral output.
@@ -503,7 +528,7 @@ export const waitForFullySettledEvidence = async (options: {
     const hubLite = await readEvidence(options.hub, hubLiteRequest);
     const liteBook = hubLite?.book;
     if (liteBook) {
-      const targetTradeCount = options.tradeCountBefore + options.expectedMatchedTrades;
+      lastBook = liteBook;
       if (liteBook.tradeCount > targetTradeCount) {
         throw new Error(
           `PRODUCTION_SWAP_LOAD_UNEXPECTED_CONCURRENT_TRADES:${liteBook.tradeCount}:${targetTradeCount}`,
@@ -523,7 +548,7 @@ export const waitForFullySettledEvidence = async (options: {
     if (hubLite === null) {
       const now = performance.now();
       if (now - lastProgressAt >= 10_000 || now + pollMs > deadline) {
-        console.error('[load] settlement evidence incomplete', JSON.stringify({
+        console.error('[load] settlement evidence incomplete', safeStringify({
           hub: false,
           pairs: options.pairs.length, elapsedMs: Math.round(now - options.startedAt),
           hubQueues: null,
@@ -535,12 +560,13 @@ export const waitForFullySettledEvidence = async (options: {
       await sleep(pollMs);
       continue;
     }
-    const targetTradeCount = options.tradeCountBefore + options.expectedMatchedTrades;
-    if (queuesBusy(hubLite) || liteBook?.tradeCount !== targetTradeCount) {
+    const busy = queuesBusy(hubLite);
+    if (busy || liteBook?.tradeCount !== targetTradeCount) {
       hubLiteLastSample = hubLite.pendingAccountSample;
       const now = performance.now();
       if (now - lastProgressAt >= 10_000 || now + pollMs > deadline) {
-        console.error('[load] settlement queues busy', JSON.stringify({
+        console.error(busy ? '[load] settlement queues busy' : '[load] settlement waiting for trades', safeStringify({
+          actual: liteBook?.tradeCount ?? null, target: targetTradeCount,
           elapsedMs: Math.round(now - options.startedAt),
           hubQueues: hubLite.queues,
           hubPendingSample: hubLite.pendingAccountSample,
@@ -555,11 +581,11 @@ export const waitForFullySettledEvidence = async (options: {
       // Sovereign users have no frontend during the measured phase. Their
       // RuntimeAdapter control sockets are opened only after Hub matching and
       // queue drain, when the auditor needs exact bilateral completion state.
-      await Promise.all(options.load.map(group => reconnectRuntimeControl(group.runtime)));
+      await Promise.all(groups.map(group => reconnectRuntimeControl(group.runtime)));
       loadControlConnected = true;
     }
     const [loadLite, marketMakerLite] = await Promise.all([
-      readLoadLite(options.load),
+      readLoadLite(groups),
       readEvidence(options.marketMaker, EMPTY_ACCOUNTS_REQUEST),
     ]);
     if (loadLite === null || marketMakerLite === null ||
@@ -580,13 +606,13 @@ export const waitForFullySettledEvidence = async (options: {
     }
     const [hub, load, marketMaker] = await Promise.all([
       readEvidence(options.hub, requestFor(options.pairs, 'hub', options.hubBookEntityId)),
-      readLoadEvidence(options.load, options.hubBookEntityId),
+      readLoadEvidence(groups, options.hubBookEntityId),
       Promise.resolve(marketMakerLite),
     ]);
     if (hub === null || load === null || marketMaker === null) {
       const now = performance.now();
       if (now - lastProgressAt >= 10_000 || now + pollMs > deadline) {
-        console.error('[load] settlement evidence incomplete', JSON.stringify({
+        console.error('[load] settlement evidence incomplete', safeStringify({
           hub: hub !== null, load: load !== null, marketMaker: marketMaker !== null,
           pairs: options.pairs.length, elapsedMs: Math.round(now - options.startedAt),
           hubQueues: hub?.queues ?? null,
@@ -601,15 +627,18 @@ export const waitForFullySettledEvidence = async (options: {
       continue;
     }
     const accounts: ProductionSwapSettlementEvidence['accounts'][number][] = [];
-    for (const pair of options.pairs) {
-      const account = combineAccount(pair, hub, load);
+    if (hub.accounts.length !== options.pairs.length || load.accounts.length !== options.pairs.length) {
+      throw new Error('PRODUCTION_SWAP_SETTLEMENT_ACCOUNT_RESPONSE_COUNT_MISMATCH');
+    }
+    for (const [index, pair] of options.pairs.entries()) {
+      const account = combineAccount(pair, hub.accounts[index], load.accounts[index]);
       if (account === null) break;
       accounts.push(account);
     }
     if (accounts.length !== options.pairs.length) {
       const now = performance.now();
       if (now - lastProgressAt >= 10_000 || now + pollMs > deadline) {
-        console.error('[load] settlement heads diverged', JSON.stringify({
+        console.error('[load] settlement heads diverged', safeStringify({
           assembled: accounts.length, pairs: options.pairs.length,
           elapsedMs: Math.round(now - options.startedAt),
         }));
@@ -628,40 +657,42 @@ export const waitForFullySettledEvidence = async (options: {
         `${options.tradeCountBefore + options.expectedMatchedTrades}:reached=${book.tradeCount}`,
       );
     }
-    const evidence: ProductionSwapSettlementEvidence = {
-      expectedSubmittedOffers: options.expectedSubmittedOffers,
-      expectedMatchedTrades: options.expectedMatchedTrades,
-      cancelledOffers: options.cancelledOffers,
-      tradeCountBefore: options.tradeCountBefore,
-      tradeCountAfter: book.tradeCount,
-      matchedElapsedMs,
-      fullySettledElapsedMs: Math.max(1, Math.ceil(performance.now() - options.startedAt)),
-      createdOfferIds: options.pairs.flatMap(pair => pair.offerIds),
-      accounts,
-      runtimes: [runtimeEvidence('hub', hub), runtimeEvidence('load', load), runtimeEvidence('market-maker', marketMaker)],
-      bestBidPriceTicks: book.bestBidPriceTicks,
-      bestAskPriceTicks: book.bestAskPriceTicks,
-    };
-    const accountsReady = evidence.accounts.every(account =>
+    const runtimes = [runtimeEvidence('hub', hub), runtimeEvidence('load', load), runtimeEvidence('market-maker', marketMaker)];
+    const accountsReady = accounts.every(account =>
       account.liveOfferIds.length === 0 && !account.pendingFrame &&
       !account.pendingProposal && account.mempoolTxs === 0);
-    const runtimesReady = evidence.runtimes.every(runtime => Object.entries(runtime)
+    const runtimesReady = runtimes.every(runtime => Object.entries(runtime)
       .every(([key, value]) => key === 'role' || value === 0));
     if (accountsReady && runtimesReady) {
+      const evidence: ProductionSwapSettlementEvidence = {
+        expectedSubmittedOffers: options.expectedSubmittedOffers,
+        expectedMatchedTrades: options.expectedMatchedTrades,
+        cancelledOffers: options.cancelledOffers,
+        tradeCountBefore: options.tradeCountBefore,
+        tradeCountAfter: book.tradeCount,
+        matchedElapsedMs,
+        fullySettledElapsedMs: Math.max(1, Math.ceil(performance.now() - options.startedAt)),
+        createdOfferIds: acceptedSwapOfferIds(await readLaneHostPaymentOperationLedgers(options.lanes)),
+        accounts,
+        runtimes,
+        bestBidPriceTicks: book.bestBidPriceTicks,
+        bestAskPriceTicks: book.bestAskPriceTicks,
+      };
       assertProductionSwapFullySettled(evidence);
       return evidence;
     }
     if (performance.now() + pollMs > deadline) {
-      console.error('[load] settlement not ready', JSON.stringify({
-        accounts: evidence.accounts.filter(account => account.liveOfferIds.length || account.pendingFrame ||
+      console.error('[load] settlement not ready', safeStringify({
+        accounts: accounts.filter(account => account.liveOfferIds.length || account.pendingFrame ||
           account.pendingProposal || account.mempoolTxs).slice(0, 3),
-        runtimes: evidence.runtimes,
+        runtimes,
         hubPendingSample: hub.pendingAccountSample,
         loadPendingSample: load.pendingAccountSample,
       }));
     }
     await sleep(pollMs);
   }
-  await dumpStuckCounterpartyState(options.load, hubLiteLastSample);
+  if (matchedElapsedMs === null) logStuckBook(lastBook, targetTradeCount);
+  await dumpStuckCounterpartyState(groups, hubLiteLastSample);
   throw new Error('PRODUCTION_SWAP_SETTLEMENT_TIMEOUT');
 };

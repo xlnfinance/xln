@@ -3,7 +3,7 @@ import { EvmFeeReadError, prepareEvmFeeReplacement } from './evm/evm-replacement
 import { ethers } from 'ethers';
 import { parseReceiptLogsToJEvents, eventCarriers, type JEventCarrier } from '../../jurisdiction/machine/events/log-decoder';
 import { beginJPreparation } from './preparation-driver';
-import { decodePreparedJTransaction } from './prepared-transaction';
+import { decodePreparedJWires, InvalidPreparedWireError, type PreparedJWires } from '../decode/prepared-j-wire';
 import { normalizeSubmitId } from '../command/submit-identity';
 import type { EntityInput } from '../../entity/types';
 import type { RuntimeReplica, RuntimeTx } from '../types';
@@ -440,29 +440,40 @@ const validateSubmitAttempt = (
   deps: RuntimeJSubmitDeps,
   jurisdictionName: string,
   jTx: JTx,
-): boolean => {
+  nativeTron: boolean,
+): { wires: PreparedJWires | null } | null => {
+  let wires: PreparedJWires | null = null;
   try {
     validateSealedBatchJTx(jTx);
+    if (jTx.type === 'batch') {
+      const attempt = jTx.data.runtimeSubmitAttempt;
+      wires = decodePreparedJWires(attempt?.rawTransaction, attempt?.competingTransactions, nativeTron);
+    }
     validateDurableEntityRegistryAction(jurisdictionName, jTx);
     if (isGovernanceJTx(jTx)) requireCanonicalGovernanceAttempt(jurisdictionName, jTx);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (jTx.type === 'batch') {
-      queueBatchResult(env, deps, jurisdictionName, jTx, 'terminalFailure', { message });
-      return false;
+      queueBatchResult(env, deps, jurisdictionName, jTx, 'terminalFailure', {
+        message,
+        ...(error instanceof InvalidPreparedWireError
+          ? { adapterFailure: { category: 'terminal', code: error.code, message } }
+          : {}),
+      });
+      return null;
     }
     if (isEntityRegistryActionJTx(jTx) && jTx.data.runtimeSubmitAttempt) {
       queueEntityRegistryActionResult(env, deps, jurisdictionName, jTx, 'terminalFailure', { message });
-      return false;
+      return null;
     }
     if (isGovernanceJTx(jTx) && jTx.data.runtimeSubmitAttempt) {
       queueGovernanceResult(env, deps, jurisdictionName, jTx, 'terminalFailure', { message });
-      return false;
+      return null;
     }
     throw error;
   }
 
-  if (shouldSubmitFromThisRuntime(env, jTx)) return true;
+  if (shouldSubmitFromThisRuntime(env, jTx)) return { wires };
   if (jTx.type === 'batch') {
     queueBatchResult(env, deps, jurisdictionName, jTx, 'terminalFailure', {
       message: 'sealed_batch_non_local_submitter',
@@ -476,7 +487,7 @@ const validateSubmitAttempt = (
       message: 'governance_non_local_submitter',
     });
   }
-  return false;
+  return null;
 };
 
 export const successfulJReceiptResult = (
@@ -555,16 +566,13 @@ const classifyPreparedRevert = async (
 // Only a contradiction or a finalized revert is terminal for a signed wire. A
 // read failure is retried: ethers reports most node errors ("header not found",
 // rate limits) as UNKNOWN_ERROR, which the generic classifier calls terminal.
-const submitPreparedJBatch = async (adapter: JAdapter, raw: string, siblings: string[]): Promise<JSubmitResult> => {
-  const transaction = decodePreparedJTransaction(raw, adapter.mode === 'tron');
-  if (!transaction.hash) throw new Error('J_PREPARED_HASH_MISSING');
-  const txHash = transaction.hash;
+const submitPreparedJBatch = async (adapter: JAdapter, wires: PreparedJWires): Promise<JSubmitResult> => {
+  const { active, raw, siblings } = wires;
+  const txHash = active.hash;
   try {
     const notMined = preparedWireFailure(txHash, 'J_SUBMIT_TRANSACTION_NOT_MINED', 'transient');
     let receipt: ethers.TransactionReceipt | null = null;
-    for (const wire of [...siblings, raw]) {
-      const hash = decodePreparedJTransaction(wire, adapter.mode === 'tron').hash;
-      if (!hash) throw new Error('J_PREPARED_HASH_MISSING');
+    for (const { hash } of [...siblings, active]) {
       receipt = await readPreparedWire(() => adapter.provider.getTransactionReceipt(hash));
       if (receipt) {
         if (receipt.hash.toLowerCase() !== hash.toLowerCase()) return preparedWireFailure(hash, 'J_PREPARED_RECEIPT_HASH_MISMATCH');
@@ -603,10 +611,9 @@ const submitJTxToAdapter = async (
   env: RuntimeReplica,
   adapter: JAdapter,
   jTx: JTx,
+  wires: PreparedJWires | null,
 ): Promise<JSubmitResult> => {
-  if (jTx.type === 'batch' && jTx.data.runtimeSubmitAttempt?.rawTransaction) {
-    return submitPreparedJBatch(adapter, jTx.data.runtimeSubmitAttempt.rawTransaction, jTx.data.runtimeSubmitAttempt.competingTransactions ?? []);
-  }
+  if (wires) return submitPreparedJBatch(adapter, wires);
   const known = await reconcileKnownBatchTransaction(env, adapter, jTx);
   if (known) return known;
   const submitData = jTx.data as { signerId?: unknown } | undefined;
@@ -715,7 +722,9 @@ const submitOneJTx = async (
     entityId: shortId(jTx.entityId),
     jurisdictionName,
   });
-  if (!validateSubmitAttempt(env, deps, jurisdictionName, jTx)) return;
+  const validated = validateSubmitAttempt(env, deps, jurisdictionName, jTx, adapter.mode === 'tron');
+  if (!validated) return;
+  const { wires } = validated;
 
   const finish = async (result: JSubmitResult): Promise<void> => {
     if (result.success) await recordSuccessfulSubmit(env, deps, jurisdictionName, adapter, jTx, result);
@@ -723,35 +732,35 @@ const submitOneJTx = async (
   };
   let result: JSubmitResult;
   try {
-  const raw = jTx.type === 'batch' ? jTx.data.runtimeSubmitAttempt?.rawTransaction : undefined;
-  if (raw && jTx.type === 'batch' && adapter.mode !== 'tron') {
-    const feeReplacement = await prepareEvmFeeReplacement(env, adapter, jurisdictionName, jTx);
-    if (feeReplacement) {
-      deps.enqueueRuntimeInputs(env, undefined, [feeReplacement], undefined, env.state.timestamp);
+    const raw = wires?.raw;
+    if (wires && jTx.type === 'batch' && adapter.mode !== 'tron') {
+      const feeReplacement = await prepareEvmFeeReplacement(env, adapter, jurisdictionName, jTx, wires);
+      if (feeReplacement) {
+        deps.enqueueRuntimeInputs(env, undefined, [feeReplacement], undefined, env.state.timestamp);
+        return;
+      }
+    }
+    const replacement = raw && adapter.mode === 'tron' && adapter.getTronExpiryEvidence
+      ? await adapter.getTronExpiryEvidence(raw) : null;
+    if (jTx.type === 'batch' && adapter.mode !== 'browservm' && (!raw || replacement)) {
+      const signerId = jTx.data.signerId;
+      const signerPrivateKey = signerId ? getLocalSignerPrivateKey(env, signerId) : null;
+      await beginJPreparation(env, adapter, jurisdictionName, jTx, { env,
+        ...(signerId ? { signerId } : {}), ...(signerPrivateKey ? { signerPrivateKey } : {}),
+        timestamp: jTx.timestamp ?? env.state.timestamp },
+        tx => deps.enqueueRuntimeInputs(env, undefined, [tx], undefined, env.state.timestamp), finish, replacement ?? undefined);
       return;
     }
-  }
-  const replacement = raw && adapter.mode === 'tron' && adapter.getTronExpiryEvidence
-    ? await adapter.getTronExpiryEvidence(raw) : null;
-  if (jTx.type === 'batch' && adapter.mode !== 'browservm' && (!raw || replacement)) {
-    const signerId = jTx.data.signerId;
-    const signerPrivateKey = signerId ? getLocalSignerPrivateKey(env, signerId) : null;
-    await beginJPreparation(env, adapter, jurisdictionName, jTx, { env,
-      ...(signerId ? { signerId } : {}), ...(signerPrivateKey ? { signerPrivateKey } : {}),
-      timestamp: jTx.timestamp ?? env.state.timestamp },
-      tx => deps.enqueueRuntimeInputs(env, undefined, [tx], undefined, env.state.timestamp), finish, replacement ?? undefined);
-    return;
-  }
-  if ((env.infrastructure?.jPreparationTasks?.size ?? 0) > 0) {
-    jSubmitLog.debug('tx.deferred_for_in_flight_preparation', {
-      type: jTx.type,
-      entityId: shortId(jTx.entityId),
-      jurisdictionName,
-      inFlightCount: env.infrastructure?.jPreparationTasks?.size ?? 0,
-    });
-    return;
-  }
-    result = await submitJTxToAdapter(env, adapter, jTx);
+    if ((env.infrastructure?.jPreparationTasks?.size ?? 0) > 0) {
+      jSubmitLog.debug('tx.deferred_for_in_flight_preparation', {
+        type: jTx.type,
+        entityId: shortId(jTx.entityId),
+        jurisdictionName,
+        inFlightCount: env.infrastructure?.jPreparationTasks?.size ?? 0,
+      });
+      return;
+    }
+    result = await submitJTxToAdapter(env, adapter, jTx, wires);
   } catch (error) {
     const failure = error instanceof EvmFeeReadError
       ? classifyJAdapterFailure(error, { category: 'transient', code: 'EVM_REPLACEMENT_RPC_UNAVAILABLE' })

@@ -1,3 +1,4 @@
+import { decodePreparedJTransaction } from './prepared-j-wire';
 import { validateEvmFeeAuthorization } from '../j-submit/evm/evm-fee-authorization';
 import { validateDisputeReferences } from '../../protocol/dispute/reference-state';
 import { validateRuntimeAdapterCommandMarker } from '../command/frontier';
@@ -281,8 +282,9 @@ const validateRuntimeTxData = (type: string, value: unknown, code: string): void
     if (type === 'replaceNumberedRegistrationIntent') for (const key of identity) requireBytes32(data[key], `${code}_${key}`);
     requireBytes32(data['previousTransactionHash'], `${code}_PREVIOUS_HASH`);
     const raw = requireString(data['rawTransaction'], `${code}_RAW`);
-    if (!/^0x(?:[0-9a-f]{2})+$/.test(raw) || raw.length > 524_290) throw new Error(`${code}_RAW`);
     const evidence = requireBoundaryRecord(data['evidence'], `${code}_EVIDENCE`);
+    if (type === 'replaceJPreparedTransaction') decodePreparedJTransaction(raw, evidence['kind'] !== 'evm-fee');
+    else if (!/^0x(?:[0-9a-f]{2})+$/.test(raw) || raw.length > 524_290) throw new Error(`${code}_RAW`);
     if (type === 'replaceJPreparedTransaction' && evidence['kind'] === 'evm-fee') {
       requireExactBoundaryKeys(evidence, ['kind', 'minimumBumpBps'], [], `${code}_EVIDENCE_FIELDS`);
       requireBoundaryInteger(evidence['minimumBumpBps'], `${code}_BUMP`, 1000);
@@ -319,7 +321,8 @@ const validateRuntimeTxData = (type: string, value: unknown, code: string): void
     const data = requireBoundaryRecord(value, code);
     requireExactBoundaryKeys(data, ['jurisdictionName', 'attemptId', 'rawTransaction'], ['feeAuthorization'], `${code}_FIELDS`);
     if (data['feeAuthorization'] !== undefined) validateEvmFeeAuthorization(data['feeAuthorization']);
-    for (const field of ['jurisdictionName', 'attemptId', 'rawTransaction']) requireString(data[field], `${code}_${field}`);
+    for (const field of ['jurisdictionName', 'attemptId']) requireString(data[field], `${code}_${field}`);
+    decodePreparedJTransaction(requireString(data['rawTransaction'], `${code}_RAW`));
   }
   else if (type === 'recordJSubmitResult') validateJSubmit(value, code, true);
   else if (type === 'retryEntityRegistryAction') validateEntityRegistrySubmit(value, code, false);

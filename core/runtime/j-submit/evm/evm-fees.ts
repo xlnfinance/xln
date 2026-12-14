@@ -1,5 +1,6 @@
 import { ethers } from 'ethers';
-import { safeStringify } from '../../../protocol/serialization';
+import { decodeSignedEvmTransaction, type SignedEvmTransaction } from '../../../protocol/wire/tron-transaction';
+import { sameEvmExecution } from '../../decode/prepared-j-wire';
 
 export type EvmFeeEvidence = { kind: 'evm-fee'; minimumBumpBps: number };
 const EVM_REPLACEMENT_BUMP_BPS = 1250;
@@ -32,24 +33,14 @@ export const suggestReplacementFees = (
 /** Same payer + nonce permits at most one competing transaction to execute.
  * Never allocate another nonce: that could execute the financial call twice.
  * Preserve the entire execution envelope, changing only the two fee caps. */
-export const validateEvmReplacement = (oldRaw: string, raw: string, previousHash: string, bps: number): void => {
-  const old = ethers.Transaction.from(oldRaw);
-  const next = ethers.Transaction.from(raw);
-  if (!old.isSigned() || !next.isSigned() || old.hash !== previousHash || old.hash === next.hash)
-    throw new Error('EVM_REPLACEMENT_HASH');
+export const validateEvmReplacement = (
+  previous: string | SignedEvmTransaction, replacement: string | SignedEvmTransaction, previousHash: string, bps: number,
+): void => {
+  const old = typeof previous === 'string' ? decodeSignedEvmTransaction(previous) : previous;
+  const next = typeof replacement === 'string' ? decodeSignedEvmTransaction(replacement) : replacement;
+  if (old.hash !== previousHash || old.hash === next.hash) throw new Error('EVM_REPLACEMENT_HASH');
   const required = suggestReplacementFees(old, {}, bps);
-  if (
-    next.type !== 2 ||
-    next.from !== old.from ||
-    next.nonce !== old.nonce ||
-    next.chainId !== old.chainId ||
-    next.to !== old.to ||
-    next.value !== old.value ||
-    next.data !== old.data ||
-    next.gasLimit !== old.gasLimit ||
-    safeStringify(next.accessList) !== safeStringify(old.accessList)
-  )
-    throw new Error('EVM_REPLACEMENT_INTENT');
+  if (!sameEvmExecution(old, next)) throw new Error('EVM_REPLACEMENT_INTENT');
   if (
     next.maxFeePerGas === null ||
     next.maxPriorityFeePerGas === null ||

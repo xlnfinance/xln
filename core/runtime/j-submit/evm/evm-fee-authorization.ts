@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { decodeSignedEvmTransaction, type SignedEvmTransaction } from '../../../protocol/wire/tron-transaction';
 import type { EvmFeeAuthorization, EvmFeeLimits } from '../../../types/jurisdiction-runtime';
 import {
   requireBoundaryRecord,
@@ -68,9 +69,12 @@ export const withinEvmFeeLimits = (
   fees.maxFeePerGas <= BigInt(limits.maxFeePerGasWei) &&
   fees.maxPriorityFeePerGas <= BigInt(limits.maxPriorityFeePerGasWei);
 
-export const signedEvmFeeLimits = (raw: string): EvmFeeLimits => {
-  const tx = ethers.Transaction.from(raw);
-  if (!tx.isSigned() || tx.type !== 2 || tx.maxFeePerGas === null || tx.maxPriorityFeePerGas === null)
+const signedWire = (value: string | SignedEvmTransaction): SignedEvmTransaction =>
+  typeof value === 'string' ? decodeSignedEvmTransaction(value) : value;
+
+export const signedEvmFeeLimits = (wire: string | SignedEvmTransaction): EvmFeeLimits => {
+  const tx = signedWire(wire);
+  if (tx.type !== 2 || tx.maxFeePerGas === null || tx.maxPriorityFeePerGas === null)
     throw new Error('EVM_FEE_LIMIT_WIRE');
   return validateEvmFeeLimits({
     maxFeePerGasWei: String(tx.maxFeePerGas),
@@ -81,15 +85,16 @@ export const signedEvmFeeLimits = (raw: string): EvmFeeLimits => {
 export const authorizedEvmFeeLimits = (
   jurisdiction: string,
   id: string,
-  raw: string,
+  wire: string | SignedEvmTransaction,
   auth?: EvmFeeAuthorization,
 ): EvmFeeLimits => {
-  const signed = signedEvmFeeLimits(raw);
+  const tx = signedWire(wire);
+  const signed = signedEvmFeeLimits(tx);
   if (!auth) return signed;
   const { signature, ...limits } = validateEvmFeeAuthorization(auth);
-  const payer = ethers.Transaction.from(raw).from;
+  const payer = tx.from;
   if (
-    ethers.verifyMessage(ethers.getBytes(evmFeeAuthorizationMessage(jurisdiction, id, raw, limits)), signature) !==
+    ethers.verifyMessage(ethers.getBytes(evmFeeAuthorizationMessage(jurisdiction, id, tx.serialized, limits)), signature) !==
     payer
   )
     throw new Error('EVM_FEE_AUTHORIZATION_PAYER');
@@ -106,9 +111,11 @@ export const authorizeEvmFeeLimits = async (
   signer: ethers.Signer,
   jurisdictionName: string,
   attemptId: string,
-  rawTransaction: string,
+  wire: string | SignedEvmTransaction,
   limits: EvmFeeLimits,
 ): Promise<Extract<RuntimeTx, { type: 'recordJPreparedTransaction' }>> => {
+  const tx = signedWire(wire);
+  const rawTransaction = tx.serialized;
   const validated = validateEvmFeeLimits(limits);
   const signature = (
     await signer.signMessage(
@@ -116,7 +123,7 @@ export const authorizeEvmFeeLimits = async (
     )
   ).toLowerCase();
   const feeAuthorization = { ...validated, signature };
-  authorizedEvmFeeLimits(jurisdictionName, attemptId, rawTransaction, feeAuthorization);
+  authorizedEvmFeeLimits(jurisdictionName, attemptId, tx, feeAuthorization);
   return markLocalJSubmitRuntimeTx({
     type: 'recordJPreparedTransaction',
     data: { jurisdictionName, attemptId, rawTransaction, feeAuthorization },
@@ -124,7 +131,7 @@ export const authorizeEvmFeeLimits = async (
 };
 
 /** One operator ceiling covers both EIP-1559 fields; default allows bounded bumps. */
-export const initialEvmFeeLimits = (raw: string, ceilingWei?: string): EvmFeeLimits => {
+export const initialEvmFeeLimits = (raw: string | SignedEvmTransaction, ceilingWei?: string): EvmFeeLimits => {
   const wire = signedEvmFeeLimits(raw);
   const maxFee = BigInt(wire.maxFeePerGasWei);
   const configured = BigInt(ceilingWei ?? maxFee * 4n);

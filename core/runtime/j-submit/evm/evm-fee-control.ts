@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { decodeSignedEvmTransaction } from '../../../protocol/wire/tron-transaction';
 import type { RuntimeInput, RuntimeReplica } from '../../types';
 import {
   requireBoundaryRecord,
@@ -85,8 +86,9 @@ export const commitEvmFeeAuthorization = async (
       throw new Error('EVM_FEE_CEILING_NOT_RAISED');
     return { ...current, batch: structuredClone(current.batch), raw: current.raw };
   });
-  const signer = await evmPayerSigner(env, pending.adapter, pending.batch, pending.raw);
-  const tx = await authorizeEvmFeeLimits(signer, pending.jurisdictionName, request.attemptId, pending.raw, {
+  const signed = decodeSignedEvmTransaction(pending.raw);
+  const signer = await evmPayerSigner(env, pending.adapter, pending.batch, signed);
+  const tx = await authorizeEvmFeeLimits(signer, pending.jurisdictionName, request.attemptId, signed, {
     maxFeePerGasWei: request.ceilingWei,
     maxPriorityFeePerGasWei: request.ceilingWei,
   });

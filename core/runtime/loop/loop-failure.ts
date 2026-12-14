@@ -1,5 +1,6 @@
 import { createStructuredLogger } from '../../support/logger.ts';
-import { normalizeRuntimeFailureCode } from '../../protocol/errors/failure-taxonomy';
+import { CodedError } from '../../protocol/errors/coded-error';
+import { FailureDispositionError, normalizeRuntimeFailureCode } from '../../protocol/errors/failure-taxonomy';
 import type { RuntimeReplica } from '../types.ts';
 import { haltRuntimeRequiresOperator } from '../replica/lifecycle.ts';
 
@@ -40,7 +41,11 @@ export const reportFatalLoopError = async (
   if (config?.onFatal) {
     try {
       await config.onFatal({
-        code: normalizeRuntimeFailureCode(message),
+        // The loop already halted. A message prefix is a diagnostic label
+        // only for errors without a machine code, never a retry decision.
+        code: normalizeRuntimeFailureCode(
+          error instanceof FailureDispositionError || error instanceof CodedError ? error.code : message,
+        ),
         message,
         height: Math.max(0, env.state.height ?? 0),
         timestamp: Math.max(0, env.state.timestamp ?? 0),

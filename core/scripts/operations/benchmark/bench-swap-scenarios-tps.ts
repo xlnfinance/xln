@@ -1,5 +1,6 @@
 import {
   applyCommand,
+  commitBookOverlay,
   computeBookHash,
   createBook,
   getBestAsk,
@@ -24,7 +25,7 @@ type ScenarioResult = {
   elapsedMs: number;
   tps: number;
   passed: boolean;
-  trades: number;
+  bookFills: number;
   rejects: number;
   cancels: number;
   activeOrders: number;
@@ -33,6 +34,7 @@ type ScenarioResult = {
 
 type ScenarioBenchmarkResult = {
   benchmark: 'swap-scenarios';
+  rateUnit: 'scenario_iterations_per_second';
   swaps: number;
   minTps: number;
   passed: boolean;
@@ -76,8 +78,12 @@ const makeBook = (maxOrders: number): BookState =>
     stpPolicy: 1,
   });
 
-const countEvents = (events: readonly BookEvent[], type: BookEvent['type']): number =>
-  events.reduce((sum, event) => sum + (event.type === type ? 1 : 0), 0);
+// applyCommand always forks. Publish the result before the next command
+// so locator lookups do not traverse the full chain of past commands.
+const applyBookCommand = (book: BookState, command: Parameters<typeof applyCommand>[1]) => {
+  const { state, events } = applyCommand(book, command);
+  return { state: commitBookOverlay(state), events };
+};
 
 const requireEvent = (events: readonly BookEvent[], type: BookEvent['type'], context: string): void => {
   if (events.some((event) => event.type === type)) return;
@@ -92,7 +98,7 @@ const priceFor = (side: Side, index: number, levels: number): bigint =>
 const seedSide = (count: number, side: Side, levels: number): BookState => {
   let book = makeBook(count);
   for (let index = 0; index < count; index += 1) {
-    const result = applyCommand(book, {
+    const result = applyBookCommand(book, {
       kind: 0,
       ownerId: `maker-${side}-${index % 4096}`,
       orderId: `${side === 1 ? 'ask' : 'bid'}-${index}`,
@@ -110,74 +116,58 @@ const seedSide = (count: number, side: Side, levels: number): BookState => {
   return book;
 };
 
+// One operation is a whole scenario iteration. A placement and its cancel
+// count once, as does a forward-and-reverse route spanning six books.
 const finishScenario = (
   name: string,
-  book: BookState,
+  books: readonly { book: BookState; name?: string }[],
   operations: number,
   elapsedMs: number,
   minTps: number,
-  stats: { trades?: number; rejects?: number; cancels?: number },
+  stats: { fillsPerBook: number; rejects?: number; cancels?: number },
 ): ScenarioResult => {
-  const elapsedSeconds = Math.max(elapsedMs / 1000, 0.001);
-  const tps = operations / elapsedSeconds;
+  for (const { book, name: leg } of books) {
+    if (book.orders.size || getBestAsk(book) !== null || getBestBid(book) !== null) {
+      throw new Error(`SCENARIO_BOOK_NOT_DRAINED:${leg ?? name}:${book.orders.size}`);
+    }
+    if (book.tradeCount !== stats.fillsPerBook || book.tradeQtySum !== BigInt(stats.fillsPerBook)) {
+      throw new Error(`SCENARIO_FILL_MISMATCH:${leg ?? name}:${book.tradeCount}/${stats.fillsPerBook}`);
+    }
+  }
+  const tps = operations / Math.max(elapsedMs / 1000, 0.001);
   return {
     name,
     operations,
     elapsedMs: Number(elapsedMs.toFixed(3)),
     tps: Number(tps.toFixed(2)),
     passed: tps >= minTps,
-    trades: stats.trades ?? 0,
+    bookFills: books.reduce((sum, { book }) => sum + book.tradeCount, 0),
     rejects: stats.rejects ?? 0,
     cancels: stats.cancels ?? 0,
-    activeOrders: book.orders.size,
-    bookHash: computeBookHash(book),
+    activeOrders: books.reduce((sum, { book }) => sum + book.orders.size, 0),
+    bookHash: books.map(({ book, name: leg }) => (leg ? `${leg}:` : '') + computeBookHash(book)).join('|'),
   };
 };
 
-const runAskFillScenario = (swaps: number, levels: number, minTps: number): ScenarioResult => {
-  let book = seedSide(swaps, 1, levels);
-  let trades = 0;
+const runFillScenario = (swaps: number, side: Side, levels: number, minTps: number): ScenarioResult => {
+  let book = seedSide(swaps, side, levels);
+  const label = side === 1 ? 'ask' : 'bid';
   const startedAt = getPerfMs();
   for (let index = 0; index < swaps; index += 1) {
-    const result = applyCommand(book, {
+    const result = applyBookCommand(book, {
       kind: 0,
-      ownerId: `buyer-${index % 4096}`,
-      orderId: `buy-ask-${index}`,
-      side: 0,
+      ownerId: `${side === 1 ? 'buyer' : 'seller'}-${index % 4096}`,
+      orderId: `${side === 1 ? 'buy-ask' : 'sell-bid'}-${index}`,
+      side: side === 1 ? 0 : 1,
       tif: 1,
       postOnly: false,
-      priceTicks: BASE_PRICE + BigInt(levels),
+      priceTicks: side === 1 ? BASE_PRICE + BigInt(levels) : BASE_PRICE - BigInt(levels),
       qtyLots: 1n,
     });
+    requireEvent(result.events, 'TRADE', `FILL_${label}:${index}`);
     book = result.state;
-    trades += countEvents(result.events, 'TRADE');
   }
-  if (trades !== swaps) throw new Error(`ASK_FILL_TRADE_MISMATCH:${trades}/${swaps}`);
-  if (getBestAsk(book) !== null) throw new Error(`ASK_FILL_ASKS_LEFT:${String(getBestAsk(book))}`);
-  return finishScenario('orderbook.ask_fill', book, swaps, getPerfMs() - startedAt, minTps, { trades });
-};
-
-const runBidFillScenario = (swaps: number, levels: number, minTps: number): ScenarioResult => {
-  let book = seedSide(swaps, 0, levels);
-  let trades = 0;
-  const startedAt = getPerfMs();
-  for (let index = 0; index < swaps; index += 1) {
-    const result = applyCommand(book, {
-      kind: 0,
-      ownerId: `seller-${index % 4096}`,
-      orderId: `sell-bid-${index}`,
-      side: 1,
-      tif: 1,
-      postOnly: false,
-      priceTicks: BASE_PRICE - BigInt(levels),
-      qtyLots: 1n,
-    });
-    book = result.state;
-    trades += countEvents(result.events, 'TRADE');
-  }
-  if (trades !== swaps) throw new Error(`BID_FILL_TRADE_MISMATCH:${trades}/${swaps}`);
-  if (getBestBid(book) !== null) throw new Error(`BID_FILL_BIDS_LEFT:${String(getBestBid(book))}`);
-  return finishScenario('orderbook.bid_fill', book, swaps, getPerfMs() - startedAt, minTps, { trades });
+  return finishScenario(`orderbook.${label}_fill`, [{ book }], swaps, getPerfMs() - startedAt, minTps, { fillsPerBook: swaps });
 };
 
 const runRestingCancelScenario = (swaps: number, side: Side, levels: number, minTps: number): ScenarioResult => {
@@ -188,7 +178,7 @@ const runRestingCancelScenario = (swaps: number, side: Side, levels: number, min
   for (let index = 0; index < swaps; index += 1) {
     const ownerId = `rest-${label}-${index % 4096}`;
     const orderId = `rest-${label}-${index}`;
-    const placed = applyCommand(book, {
+    const placed = applyBookCommand(book, {
       kind: 0,
       ownerId,
       orderId,
@@ -200,13 +190,14 @@ const runRestingCancelScenario = (swaps: number, side: Side, levels: number, min
     });
     requireEvent(placed.events, 'ACK', `REST_${label.toUpperCase()}_PLACE:${index}`);
     book = placed.state;
-    const canceled = applyCommand(book, { kind: 1, ownerId, orderId });
+    const canceled = applyBookCommand(book, { kind: 1, ownerId, orderId });
     requireEvent(canceled.events, 'CANCELED', `REST_${label.toUpperCase()}_CANCEL:${index}`);
     book = canceled.state;
     cancels += 1;
   }
-  if (book.orders.size !== 0) throw new Error(`REST_${label.toUpperCase()}_ORDERS_LEFT:${book.orders.size}`);
-  return finishScenario(`orderbook.resting_${label}_cancel`, book, swaps * 2, getPerfMs() - startedAt, minTps, { cancels });
+  return finishScenario(`orderbook.resting_${label}_cancel`, [{ book }], swaps, getPerfMs() - startedAt, minTps, {
+    fillsPerBook: 0, cancels,
+  });
 };
 
 const runSelfTradeScenario = (swaps: number, levels: number, minTps: number): ScenarioResult => {
@@ -217,7 +208,7 @@ const runSelfTradeScenario = (swaps: number, levels: number, minTps: number): Sc
   for (let index = 0; index < swaps; index += 1) {
     const ownerId = `self-${index % 4096}`;
     const makerOrderId = `self-ask-${index}`;
-    const placed = applyCommand(book, {
+    const placed = applyBookCommand(book, {
       kind: 0,
       ownerId,
       orderId: makerOrderId,
@@ -229,7 +220,7 @@ const runSelfTradeScenario = (swaps: number, levels: number, minTps: number): Sc
     });
     requireEvent(placed.events, 'ACK', `STP_PLACE:${index}`);
     book = placed.state;
-    const rejected = applyCommand(book, {
+    const rejected = applyBookCommand(book, {
       kind: 0,
       ownerId,
       orderId: `self-buy-${index}`,
@@ -245,14 +236,14 @@ const runSelfTradeScenario = (swaps: number, levels: number, minTps: number): Sc
     }
     book = rejected.state;
     rejects += 1;
-    const canceled = applyCommand(book, { kind: 1, ownerId, orderId: makerOrderId });
+    const canceled = applyBookCommand(book, { kind: 1, ownerId, orderId: makerOrderId });
     requireEvent(canceled.events, 'CANCELED', `STP_CANCEL_MAKER:${index}`);
     book = canceled.state;
     cancels += 1;
   }
-  if (book.tradeCount !== 0) throw new Error(`STP_TRADED:${book.tradeCount}`);
-  if (book.orders.size !== 0) throw new Error(`STP_ORDERS_LEFT:${book.orders.size}`);
-  return finishScenario('orderbook.self_trade_cancel_taker', book, swaps * 3, getPerfMs() - startedAt, minTps, { rejects, cancels });
+  return finishScenario('orderbook.self_trade_cancel_taker', [{ book }], swaps, getPerfMs() - startedAt, minTps, {
+    fillsPerBook: 0, rejects, cancels,
+  });
 };
 
 const runRoutedThreeHopScenario = (swaps: number, levels: number, minTps: number): ScenarioResult => {
@@ -268,11 +259,10 @@ const runRoutedThreeHopScenario = (swaps: number, levels: number, minTps: number
     book: seedSide(swaps, entry.seededSide, levels),
   }));
 
-  let trades = 0;
   const startedAt = getPerfMs();
   for (let index = 0; index < swaps; index += 1) {
     for (const routeBook of routeBooks) {
-      const result = applyCommand(routeBook.book, {
+      const result = applyBookCommand(routeBook.book, {
         kind: 0,
         ownerId: `route-${routeBook.name}-${index % 4096}`,
         orderId: `route-${routeBook.name}-${index}`,
@@ -284,42 +274,17 @@ const runRoutedThreeHopScenario = (swaps: number, levels: number, minTps: number
       });
       requireEvent(result.events, 'TRADE', `ROUTED_${routeBook.name}:${index}`);
       routeBook.book = result.state;
-      trades += countEvents(result.events, 'TRADE');
     }
   }
 
-  const activeOrders = routeBooks.reduce((sum, routeBook) => sum + routeBook.book.orders.size, 0);
-  if (activeOrders !== 0) throw new Error(`ROUTED_THREE_HOP_ORDERS_LEFT:${activeOrders}`);
-  for (const routeBook of routeBooks) {
-    if (routeBook.seededSide === 1 && getBestAsk(routeBook.book) !== null) {
-      throw new Error(`ROUTED_THREE_HOP_ASKS_LEFT:${routeBook.name}:${String(getBestAsk(routeBook.book))}`);
-    }
-    if (routeBook.seededSide === 0 && getBestBid(routeBook.book) !== null) {
-      throw new Error(`ROUTED_THREE_HOP_BIDS_LEFT:${routeBook.name}:${String(getBestBid(routeBook.book))}`);
-    }
-  }
-
-  const operations = swaps * routeBooks.length;
-  const elapsedMs = getPerfMs() - startedAt;
-  const elapsedSeconds = Math.max(elapsedMs / 1000, 0.001);
-  const tps = operations / elapsedSeconds;
-  return {
-    name: 'orderbook.routed_three_hop_roundtrip',
-    operations,
-    elapsedMs: Number(elapsedMs.toFixed(3)),
-    tps: Number(tps.toFixed(2)),
-    passed: tps >= minTps,
-    trades,
-    rejects: 0,
-    cancels: 0,
-    activeOrders,
-    bookHash: routeBooks.map((routeBook) => `${routeBook.name}:${computeBookHash(routeBook.book)}`).join('|'),
-  };
+  return finishScenario('orderbook.routed_three_hop_roundtrip', routeBooks, swaps, getPerfMs() - startedAt, minTps, {
+    fillsPerBook: swaps,
+  });
 };
 
 const runOrderbookScenarios = (cli: Cli): ScenarioResult[] => [
-  runAskFillScenario(cli.swaps, cli.levels, cli.minTps),
-  runBidFillScenario(cli.swaps, cli.levels, cli.minTps),
+  runFillScenario(cli.swaps, 1, cli.levels, cli.minTps),
+  runFillScenario(cli.swaps, 0, cli.levels, cli.minTps),
   runRestingCancelScenario(cli.swaps, 1, cli.levels, cli.minTps),
   runRestingCancelScenario(cli.swaps, 0, cli.levels, cli.minTps),
   runSelfTradeScenario(cli.swaps, cli.levels, cli.minTps),
@@ -341,6 +306,7 @@ export const runSwapScenarioBenchmark = async (cli: Cli): Promise<ScenarioBenchm
   const passed = scenarios.every((scenario) => scenario.passed) && runtime.passed;
   const output: ScenarioBenchmarkResult = {
     benchmark: 'swap-scenarios',
+    rateUnit: 'scenario_iterations_per_second',
     swaps: cli.swaps,
     minTps: cli.minTps,
     passed,

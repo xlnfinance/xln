@@ -10,6 +10,52 @@ import {
   type ProductionSwapLoadObservation,
 } from './schema';
 
+import type { LoadSustainedReport } from './boundary/worker-boundary';
+import { isProductionEquivalentHltEnvironment } from './boundary/environment-manifest';
+
+/** Optional same-J live threshold. Never inferred from submitted orders or matcher speed. */
+export const readSettledSwapTarget = (raw: string | undefined): number | undefined => {
+  if (raw === undefined) return undefined;
+  if (!/^[1-9][0-9]*$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+    throw new Error('HLT_SETTLED_SWAP_TARGET_INVALID');
+  }
+  return Number(raw);
+};
+
+type SettledSwapRun = Pick<LoadSustainedReport,
+  'engine' | 'configuredUsers' | 'configuredRounds' | 'cadenceMs' | 'environment' |
+  'walBytesBefore' | 'walBytesAfter' | 'durableBefore' | 'durableAfter' |
+  'tradeCountAfter' | 'tradeCountBefore' | 'fullySettledElapsedMs'>;
+
+/** Run after strict ledger, bilateral head, queue and trade-delta validation. */
+export const assertSettledSwapTarget = (
+  report: SettledSwapRun,
+  target: number,
+  userHosts: readonly (number | undefined)[],
+): void => {
+  const hosts = new Map<number, number>();
+  for (const pid of userHosts) {
+    if (!pid) throw new Error('HLT_SETTLED_SWAP_HOST_MISSING');
+    hosts.set(pid, (hosts.get(pid) ?? 0) + 1);
+  }
+  const windowMs = report.configuredRounds * report.cadenceMs;
+  const completed = report.tradeCountAfter - report.tradeCountBefore;
+  if (report.engine !== 'ts' || report.configuredUsers < 1_000 || windowMs !== 20_000 ||
+      userHosts.length !== report.configuredUsers || [...hosts.values()].some(count => count !== 200) ||
+      completed < 1_000) throw new Error('HLT_SETTLED_SWAP_POPULATION_INVALID');
+  if (!isProductionEquivalentHltEnvironment(report.environment) ||
+      !report.environment.provenance?.standLockToken || report.walBytesAfter <= report.walBytesBefore ||
+      report.durableAfter.height <= report.durableBefore.height ||
+      report.durableAfter.canonicalStateHash === report.durableBefore.canonicalStateHash) {
+    throw new Error('HLT_SETTLED_SWAP_DURABILITY_UNPROVEN');
+  }
+  const elapsed = Math.max(windowMs, report.fullySettledElapsedMs);
+  if (elapsed > windowMs + 5_000) throw new Error(`HLT_SETTLED_SWAP_DRAIN_EXCEEDED:${elapsed}`);
+  if (BigInt(completed) * 1_000n < BigInt(target) * BigInt(elapsed)) {
+    throw new Error(`HLT_SETTLED_SWAP_BELOW_TARGET:completed=${completed}:elapsedMs=${elapsed}:target=${target}`);
+  }
+};
+
 export const HLT_W4_TPS_POLICY = Object.freeze({
   ts: Object.freeze({ releaseFloor: 700, performanceTarget: 2_000 }),
   rust: Object.freeze({ releaseFloor: 5_000, performanceTarget: 8_000 }),

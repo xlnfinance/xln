@@ -4,6 +4,7 @@
  * drained; this boundary prevents matcher throughput from masquerading as TPS.
  */
 
+import type { HltPaymentOperationLedgerSnapshot } from '../../../support/performance/account-delivery-trace';
 import {
   requireBoundaryInteger,
   requireBoundaryRecord,
@@ -156,13 +157,34 @@ export const decodeProductionSwapSettlementEvidence = (
   };
 };
 
-const sameIds = (left: readonly string[], right: readonly string[]): boolean =>
-  left.length === right.length && left.every(id => right.includes(id));
+// An absent live offer can also mean the Account never accepted it. The
+// proposal ledger is independent of the request payload echoed by the reader.
+export const acceptedSwapOfferIds = (
+  ledgers: Readonly<Record<string, HltPaymentOperationLedgerSnapshot>>,
+): string[] => Object.values(ledgers).flatMap(({ swapProposals }) => {
+  const { acceptedOfferIds, rejectedOfferIds, deferredOfferIds } = swapProposals;
+  if (rejectedOfferIds.length || deferredOfferIds.length) {
+    throw new Error(
+      `PRODUCTION_SWAP_SETTLEMENT_PROPOSALS_UNACCEPTED:rejected=${rejectedOfferIds.length}:` +
+      `deferred=${deferredOfferIds.length}`,
+    );
+  }
+  return acceptedOfferIds;
+});
+
+// Each planned ID must match exactly once, even across different Accounts.
+// Deleting matches also rejects duplicate Runtime roles masking a missing peer.
+const sameUniqueIds = (left: readonly string[], right: readonly string[]): boolean => {
+  if (left.length !== right.length) return false;
+  const unmatched = new Set(left);
+  return right.every(id => unmatched.delete(id));
+};
 
 export const assertProductionSwapFullySettled = (
   evidence: ProductionSwapSettlementEvidence,
 ): ProductionSwapSettlementRates => {
-  if (evidence.tradeCountAfter - evidence.tradeCountBefore !== evidence.expectedMatchedTrades) {
+  const committedTrades = evidence.tradeCountAfter - evidence.tradeCountBefore;
+  if (committedTrades !== evidence.expectedMatchedTrades) {
     throw new Error('PRODUCTION_SWAP_SETTLEMENT_TRADE_DELTA_MISMATCH');
   }
   if (evidence.createdOfferIds.length !== evidence.expectedSubmittedOffers) {
@@ -172,7 +194,8 @@ export const assertProductionSwapFullySettled = (
     throw new Error('PRODUCTION_SWAP_SETTLEMENT_CANCELLED_COUNT_INVALID');
   }
   const accountIds = evidence.accounts.flatMap(account => account.createdOfferIds);
-  if (!sameIds(evidence.createdOfferIds, accountIds) || new Set(accountIds).size !== accountIds.length) {
+  if (!sameUniqueIds(evidence.createdOfferIds, accountIds) ||
+      new Set(evidence.accounts.map(account => account.accountKey)).size !== evidence.accounts.length) {
     throw new Error('PRODUCTION_SWAP_SETTLEMENT_ACCOUNT_COVERAGE_MISMATCH');
   }
   for (const account of evidence.accounts) {
@@ -181,7 +204,7 @@ export const assertProductionSwapFullySettled = (
     }
   }
   const roles = evidence.runtimes.map(runtime => runtime.role);
-  if (!sameIds(roles, ['hub', 'load', 'market-maker'])) {
+  if (!sameUniqueIds(roles, ['hub', 'load', 'market-maker'])) {
     throw new Error('PRODUCTION_SWAP_SETTLEMENT_RUNTIME_COVERAGE_MISMATCH');
   }
   for (const runtime of evidence.runtimes) {
@@ -198,7 +221,9 @@ export const assertProductionSwapFullySettled = (
     throw new Error('PRODUCTION_SWAP_SETTLEMENT_TIMING_ORDER_INVALID');
   }
   return {
-    matchedTps: evidence.expectedMatchedTrades * 1_000 / evidence.matchedElapsedMs,
-    fullySettledTps: evidence.expectedSubmittedOffers * 1_000 / evidence.fullySettledElapsedMs,
+    // The same committed fills are timed at matching and after bilateral drain.
+    // Maker/taker order counts, partial fills and cancellations need not be 2:1.
+    matchedTps: committedTrades * 1_000 / evidence.matchedElapsedMs,
+    fullySettledTps: committedTrades * 1_000 / evidence.fullySettledElapsedMs,
   };
 };

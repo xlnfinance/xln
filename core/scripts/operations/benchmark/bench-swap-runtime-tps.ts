@@ -6,8 +6,8 @@ import {
   publishAccountTransition,
 } from '../../../account/state/candidate-overlay';
 import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
-import { getStaticSwapTokenDimensions, ORDERBOOK_PRICE_SCALE, SWAP_LOT_SCALE } from '../../../books/swap';
-import type { AccountReplica, AccountTx, Delta, SwapOffer } from '../../../types/account';
+import { getStaticSwapTokenDimensions, ORDERBOOK_PRICE_SCALE, quoteAmountAtPrice, SWAP_LOT_SCALE } from '../../../books/swap';
+import type { AccountReplica, AccountTx } from '../../../types/account';
 import { getPerfMs } from '../../../support/time';
 import { createDefaultDelta } from '../../../account/state/delta';
 import {
@@ -31,6 +31,11 @@ type RuntimeSwapBenchmarkResult = {
   passed: boolean;
   sameTps: number;
   sameOffdelta: string;
+  quoteOffdelta: string;
+  scope: string;
+  peakOpenOffers: number;
+  offerFrames: number;
+  resolveFrames: number;
   txsPerFrame: number;
   accountFrames: number;
 };
@@ -101,7 +106,7 @@ const makeAccount = (leftEntity: string, rightEntity: string): AccountReplica =>
   } },
 });
 
-const installDelta = (account: AccountReplica, tokenId: number, credit = 10n ** 30n): Delta => {
+const installDelta = (account: AccountReplica, tokenId: number, credit = 10n ** 30n): void => {
   const delta = createDefaultDelta(tokenId);
   delta.leftCreditLimit = credit;
   delta.rightCreditLimit = credit;
@@ -111,44 +116,26 @@ const installDelta = (account: AccountReplica, tokenId: number, credit = 10n ** 
     account.state.deltas,
     'deltas',
   ).updated(tokenId, delta);
-  return delta;
 };
 
-const seedSameSwapAccount = (swaps: number): AccountReplica => {
-  const left = entity('11');
-  const right = entity('22');
-  const account = makeAccount(left, right);
-  const giveDelta = installDelta(account, 2);
-  installDelta(account, 1);
-  const giveAmount = SWAP_LOT_SCALE;
-  const wantAmount = 3_000n * SWAP_LOT_SCALE;
-  giveDelta.leftHold = giveAmount * BigInt(swaps);
-  account.state.deltas = requirePersistentAccountStateMap(account.state.deltas, 'deltas')
-    .updated(2, giveDelta);
-  for (let index = 0; index < swaps; index += 1) {
-    const offer: SwapOffer = {
-      offerId: `same-${index}`,
-      giveTokenId: 2,
-      ...getStaticSwapTokenDimensions(2, 1),
-      giveAmount,
-      wantTokenId: 1,
-      wantAmount,
-      maxFee: 0n,
-      minNetReceive: wantAmount,
-      priceTicks: 3_000n * ORDERBOOK_PRICE_SCALE,
-      timeInForce: 0,
-      makerIsLeft: true,
-      createdHeight: index,
-      quantizedGive: giveAmount,
-      quantizedWant: wantAmount,
-    };
-    account.state.swapOffers = requirePersistentAccountStateMap(
-      account.state.swapOffers,
-      'swapOffers',
-    ).updated(offer.offerId, offer);
-  }
-  return account;
-};
+const priceTicks = 3_000n * ORDERBOOK_PRICE_SCALE;
+const wantAmount = quoteAmountAtPrice(2, 1, SWAP_LOT_SCALE, priceTicks);
+
+const sameOfferTx = (index: number): AccountTx => ({
+  type: 'swap_offer',
+  data: {
+    offerId: `same-${index}`,
+    giveTokenId: 2,
+    wantTokenId: 1,
+    ...getStaticSwapTokenDimensions(2, 1),
+    giveAmount: SWAP_LOT_SCALE,
+    wantAmount,
+    maxFee: 0n,
+    minNetReceive: wantAmount,
+    priceTicks,
+    timeInForce: 0,
+  },
+});
 
 const sameResolveTx = (index: number): AccountTx => ({
   type: 'swap_resolve',
@@ -159,7 +146,7 @@ const sameResolveTx = (index: number): AccountTx => ({
     fillDenominator: 1n,
     cancelRemainder: true,
     executionGiveAmount: SWAP_LOT_SCALE,
-    executionWantAmount: 3_000n * SWAP_LOT_SCALE,
+    executionWantAmount: wantAmount,
   },
 });
 
@@ -167,14 +154,14 @@ const sameResolveTx = (index: number): AccountTx => ({
 const applyAccountFrame = async (
   account: AccountReplica,
   txs: readonly AccountTx[],
-  timestamp: number,
-  jHeight: number,
+  byLeft: boolean,
+  frame: number,
 ): Promise<void> => {
   const owner = beginAccountTransition(account);
   try {
     const draft = accountTransitionView(owner);
     for (const tx of txs) {
-      const result = await applyAccountTx(draft, tx, false, timestamp, jHeight);
+      const result = await applyAccountTx(draft, tx, byLeft, 2_000 + frame, 2 + frame);
       if (!result.ok) throw new Error(`SWAP_RUNTIME_BENCH_TX_REJECTED:${result.rejection.message}`);
     }
     publishAccountTransition(account, owner);
@@ -184,29 +171,44 @@ const applyAccountFrame = async (
   }
 };
 
-const runPass = async (
-  swaps: number,
-  txsPerFrame: number,
-): Promise<{ same: AccountReplica; elapsedMs: number }> => {
-  const same = seedSameSwapAccount(swaps);
-  let elapsedMs = 0;
+// Time both sides of the local transition. Seeding thousands of offers in
+// one map bypassed admission and measured a state a live Account cannot reach.
+const runPass = async (swaps: number, txsPerFrame: number) => {
+  const same = makeAccount(entity('11'), entity('22'));
+  installDelta(same, 2);
+  installDelta(same, 1);
+  let frames = 0;
+  let peakOpenOffers = 0;
+  const startedAt = getPerfMs();
   for (let index = 0; index < swaps; index += txsPerFrame) {
-    const txs = Array.from(
-      { length: Math.min(txsPerFrame, swaps - index) },
-      (_, offset) => sameResolveTx(index + offset),
-    );
-    const startedAt = getPerfMs();
-    await applyAccountFrame(same, txs, 2_000 + index, 2 + index);
-    elapsedMs += getPerfMs() - startedAt;
+    const length = Math.min(txsPerFrame, swaps - index);
+    const offers = Array.from({ length }, (_, offset) => sameOfferTx(index + offset));
+    await applyAccountFrame(same, offers, true, frames++);
+    const give = same.state.deltas.get(2);
+    if (same.state.swapOffers.size !== length || give?.leftHold !== BigInt(length) * SWAP_LOT_SCALE) {
+      throw new Error(`SWAP_RUNTIME_BENCH_OFFER_MISMATCH:${index}`);
+    }
+    peakOpenOffers = Math.max(peakOpenOffers, same.state.swapOffers.size);
+    const fills = Array.from({ length }, (_, offset) => sameResolveTx(index + offset));
+    await applyAccountFrame(same, fills, false, frames++);
+    if (same.state.swapOffers.size !== 0) throw new Error(`SAME_OFFERS_LEFT:${same.state.swapOffers.size}`);
   }
-  return { same, elapsedMs };
+  const elapsedMs = getPerfMs() - startedAt;
+  const base = same.state.deltas.get(2);
+  const quote = same.state.deltas.get(1);
+  if (base?.offdelta !== -BigInt(swaps) * SWAP_LOT_SCALE || quote?.offdelta !== BigInt(swaps) * wantAmount ||
+      base.leftHold !== 0n || base.rightHold !== 0n || quote.leftHold !== 0n || quote.rightHold !== 0n) {
+    throw new Error('SWAP_RUNTIME_BENCH_SETTLEMENT_MISMATCH');
+  }
+  return { elapsedMs, base, quote, frames, peakOpenOffers };
 };
 
 export const runSwapRuntimeBenchmark = async (cli: Cli): Promise<RuntimeSwapBenchmarkResult> => {
   if (cli.txsPerFrame > 5) throw new Error(`SWAP_RUNTIME_BENCH_FRAME_TOO_LARGE:${cli.txsPerFrame}:5`);
+  if (![cli.txsPerFrame, cli.swaps, cli.minTps].every(n => Number.isSafeInteger(n) && n > 0) ||
+      !Number.isSafeInteger(cli.warmup) || cli.warmup < 0) throw new Error('SWAP_RUNTIME_BENCH_ARGUMENT_INVALID');
   if (cli.warmup > 0) await runPass(cli.warmup, cli.txsPerFrame);
-  const { same, elapsedMs } = await runPass(cli.swaps, cli.txsPerFrame);
-  if (same.state.swapOffers.size !== 0) throw new Error(`SAME_OFFERS_LEFT:${same.state.swapOffers.size}`);
+  const { elapsedMs, base, quote, frames, peakOpenOffers } = await runPass(cli.swaps, cli.txsPerFrame);
   const elapsedSeconds = Math.max(elapsedMs / 1000, 0.001);
   const tps = cli.swaps / elapsedSeconds;
   const output: RuntimeSwapBenchmarkResult = {
@@ -217,9 +219,14 @@ export const runSwapRuntimeBenchmark = async (cli: Cli): Promise<RuntimeSwapBenc
     minTps: cli.minTps,
     passed: tps >= cli.minTps,
     sameTps: Number(tps.toFixed(2)),
-    sameOffdelta: String(same.state.deltas.get(2)?.offdelta ?? 0n),
+    sameOffdelta: base.offdelta.toString(),
+    quoteOffdelta: quote.offdelta.toString(),
+    scope: 'One local Account offer and fill per operation. Excludes matching, signatures, network and WAL.',
+    peakOpenOffers,
+    offerFrames: frames / 2,
+    resolveFrames: frames / 2,
     txsPerFrame: cli.txsPerFrame,
-    accountFrames: Math.ceil(cli.swaps / cli.txsPerFrame),
+    accountFrames: frames,
   };
   if (!output.passed) {
     throw new Error(`SWAP_RUNTIME_TPS_BELOW_TARGET:same=${tps.toFixed(2)}<${cli.minTps}`);

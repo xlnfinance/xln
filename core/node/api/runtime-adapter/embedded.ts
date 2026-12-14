@@ -26,7 +26,10 @@ import type { RuntimeAdapterResolveContext } from './read/context';
 import { getRuntimeCommandReadiness } from '../../../runtime/replica/lifecycle';
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 import type { RuntimePublishedNotice } from '../../../runtime/loop/loop-environment.ts';
-import { withRuntimeCommittedRead } from '../../../runtime/frame/lifecycle/writer-lock';
+import {
+  RuntimeCommittedStateUnavailableError,
+  withRuntimeCommittedRead,
+} from '../../../runtime/frame/lifecycle/writer-lock';
 import {
   ensurePendingNumberedRegistrationsResumed,
   registerNumberedEntities,
@@ -262,13 +265,8 @@ export class EmbeddedRuntimeAdapter implements RuntimeAdapter {
    * status must be a value snapshot so an uncommitted H+1 cannot leak.
    */
   private publishCommittedMetadata(env: RuntimeReplica): void {
-    if (ensureRuntimeInfrastructure(env).stateMutationInFlight) {
-      throw new RuntimeAdapterError(
-        'E_INTERNAL',
-        'RUNTIME_COMMITTED_STATE_UNAVAILABLE_RELOAD_REQUIRED',
-        true,
-      );
-    }
+    const state = ensureRuntimeInfrastructure(env);
+    if (state.stateMutationInFlight) throw new RuntimeCommittedStateUnavailableError(state);
     const readiness = getRuntimeCommandReadiness(env);
     this.publishedRuntimeId = String(env.runtimeId || this.configuredRuntimeId || 'embedded')
       .trim()

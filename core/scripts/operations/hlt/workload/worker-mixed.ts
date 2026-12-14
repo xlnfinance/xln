@@ -31,7 +31,6 @@ import {
 import {
   assertLaneHostSocketCounterCoverage,
   readLaneHostPaymentOperationLedgers,
-  requireConnectedLaneRuntime,
   resetLaneHostOpCounters,
   stopLaneRuntimes,
   waitForLaneQuiescence,
@@ -757,10 +756,7 @@ export const runMixedProductionLoad = async (args: WorkerArgs): Promise<void> =>
     const [settlementEvidence, paymentSettlement] = await Promise.all([
       waitForFullySettledEvidence({
         hub: requireHub(),
-        load: users.map(lane => ({
-          runtime: requireConnectedLaneRuntime(lane),
-          pairs: submitted.settlementPairs.filter(pair => pair.loadEntityId === lane.identity.entityId),
-        })),
+        lanes: users,
         marketMaker: requireMarketMaker(),
         hubBookEntityId: hubIdentity.entityId,
         pairs: submitted.settlementPairs,
@@ -875,7 +871,7 @@ export const runMixedProductionLoad = async (args: WorkerArgs): Promise<void> =>
     }
 
     const swapReport = mixedTpsAuthority ? decodeLoadSustainedReport({
-      schema: 'xln-production-swap-load-sustained-v1',
+      schema: 'xln-production-swap-load-sustained-v2',
       engine: 'ts',
       mode: 'same',
       schedule: 'resting_maker_aggressive_taker',
@@ -911,8 +907,6 @@ export const runMixedProductionLoad = async (args: WorkerArgs): Promise<void> =>
       crossedBookAfterRun: false,
       durableBefore: hubDurableBefore,
       durableAfter: hubDurableAfter,
-      loadDurableBefore: hubDurableBefore,
-      loadDurableAfter: hubDurableAfter,
       settlementEvidence,
       environment: collectHltEnvironmentManifest({ engine: 'ts', requireAccountWorkers: mixedTpsAuthority }),
     }) : null;

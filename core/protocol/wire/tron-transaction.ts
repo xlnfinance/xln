@@ -174,14 +174,33 @@ export const validateTronReplacement = (
   }
 };
 
+export type SignedEvmTransaction = ethers.Transaction & Readonly<{ hash: string; from: string }>;
+export type SignedTransaction = SignedEvmTransaction | ReturnType<typeof decodeSignedTronTransaction>;
+
+// ethers accepts unsigned signing payloads. Its isSigned() type guard narrows
+// the signature and payer, but leaves hash nullable. Check all three together.
+const hasSignedIdentity = (tx: ethers.Transaction): tx is SignedEvmTransaction =>
+  tx.isSigned() && ethers.isHexString(tx.hash, 32) && ethers.isAddress(tx.from);
+
+export const decodeSignedEvmTransaction = (raw: string): SignedEvmTransaction => {
+  const tx = ethers.Transaction.from(raw);
+  if (!hasSignedIdentity(tx)) throw new Error('DURABLE_TRANSACTION_SIGNATURE_INVALID');
+  return tx;
+};
+
+export const decodeSignedTransaction = (raw: string, nativeTron: boolean): SignedTransaction =>
+  nativeTron ? decodeSignedTronTransaction(raw) : decodeSignedEvmTransaction(raw);
+
+type ExpectedTransaction = {
+  nativeTron: boolean; from: string; to: string; data: string; value: bigint; nonce: number; chainId?: bigint;
+};
+
 /** Validate signed authority and exact call before accepting any durable wire. */
-export const validatePreparedTransaction = (
-  raw: string,
-  expected: { nativeTron: boolean; from: string; to: string; data: string; value: bigint; nonce: number; chainId?: bigint },
-): string => {
-  const transaction = expected.nativeTron ? decodeSignedTronTransaction(raw) : ethers.Transaction.from(raw);
-  if (!transaction.hash) throw new Error('DURABLE_TRANSACTION_HASH_MISSING');
-  if (transaction.from?.toLowerCase() !== expected.from.toLowerCase()) {
+export const validatePreparedTransaction = (raw: string, expected: ExpectedTransaction): string =>
+  validateDecodedTransaction(decodeSignedTransaction(raw, expected.nativeTron), expected);
+
+export const validateDecodedTransaction = (transaction: SignedTransaction, expected: ExpectedTransaction): string => {
+  if (transaction.from.toLowerCase() !== expected.from.toLowerCase()) {
     throw new Error('DURABLE_TRANSACTION_SIGNER_MISMATCH');
   }
   if (

@@ -6,14 +6,17 @@ import { nodeProcess } from '../../../support/process/runtime-process';
 type RuntimeLifecycleState = NonNullable<RuntimeReplica['infrastructure']>;
 
 /**
- * A halted writer left State mutated but not durable. Typed so API layers
- * classify it by instanceof rather than by comparing message text.
+ * Only a live writer can clear a read fence. Capture the status when the
+ * read fails so an adapter never polls a halted Runtime for publication.
  */
 export class RuntimeCommittedStateUnavailableError extends Error {
   readonly code = 'RUNTIME_COMMITTED_STATE_UNAVAILABLE_RELOAD_REQUIRED';
+  readonly retryable: boolean;
 
-  constructor() {
+  constructor(state: RuntimeLifecycleState) {
     super('RUNTIME_COMMITTED_STATE_UNAVAILABLE_RELOAD_REQUIRED');
+    this.retryable =
+      state.operatorStatus !== 'HALTED_REQUIRES_OPERATOR' && inferRuntimeLifecyclePhase(state) !== 'halted';
     this.name = 'RuntimeCommittedStateUnavailableError';
   }
 }
@@ -95,7 +98,7 @@ export const acquireRuntimeCommittedRead = async (
     }
     await state.frameWriterProgress;
   }
-  if (state.stateMutationInFlight) throw new RuntimeCommittedStateUnavailableError();
+  if (state.stateMutationInFlight) throw new RuntimeCommittedStateUnavailableError(state);
   state.activeCommittedReaders = (state.activeCommittedReaders ?? 0) + 1;
   if (state.activeCommittedReaders === 1) {
     let resolve!: () => void;

@@ -7,6 +7,8 @@ import {
   forkBookState,
   getBestAsk,
   getBestBid,
+  getSwapExactQuoteLotMultipleAtPriceForDimensions,
+  ORDERBOOK_PRICE_SCALE,
   type BookEvent,
   type BookState,
 } from '../../../books/swap';
@@ -69,6 +71,9 @@ export const runSwapOrderbookBenchmark = (cli: Cli): SwapOrderbookBenchmarkResul
 
   const result = runSweep(cli.swaps, cli.levels, cli.bookCommandsPerOverlay);
   if (result.trades !== cli.swaps) throw new Error(`TRADE_MISMATCH:${result.trades}/${cli.swaps}`);
+  if (result.book.tradeCount !== cli.swaps || result.book.tradeQtySum !== BigInt(cli.swaps)) {
+    throw new Error(`BOOK_TRADE_TOTAL_MISMATCH:${result.book.tradeCount}:${result.book.tradeQtySum}`);
+  }
   if (result.book.orders.size !== 0) throw new Error(`BOOK_NOT_DRAINED:${result.book.orders.size}`);
   if (getBestAsk(result.book) !== null) throw new Error(`ASKS_LEFT:${String(getBestAsk(result.book))}`);
   if (getBestBid(result.book) !== null) throw new Error(`BIDS_LEFT:${String(getBestBid(result.book))}`);
@@ -98,6 +103,12 @@ export const runSwapOrderbookBenchmark = (cli: Cli): SwapOrderbookBenchmarkResul
 const countTrades = (events: readonly BookEvent[]): number =>
   events.reduce((sum, event) => sum + (event.type === 'TRADE' ? 1 : 0), 0);
 
+// One lot of the 18-decimal base buys an integral quantity of the 6-decimal
+// quote only on whole-price levels. Rust sweeps the same 2/1 pair and ladder.
+const matchOptions = {
+  executionQtyMultipleAtPrice: (price: bigint) => getSwapExactQuoteLotMultipleAtPriceForDimensions(18, 6, price),
+};
+
 const applyFramedCommands = (
   initial: BookState,
   count: number,
@@ -109,7 +120,7 @@ const applyFramedCommands = (
   for (let offset = 0; offset < count; offset += commandsPerFrame) {
     const frame = forkBookState(published);
     for (let index = offset; index < Math.min(count, offset + commandsPerFrame); index += 1) {
-      const result = applyCommand(frame, commandAt(index));
+      const result = applyCommand(frame, commandAt(index), matchOptions);
       if (commitBookOverlay(result.state) !== frame) throw new Error('SWAP_FRAME_CHILD_MERGE_FAILED');
       observe(result.events);
     }
@@ -131,7 +142,7 @@ const seedAsks = (count: number, levels: number, commandsPerFrame: number): Book
       side: 1,
       tif: 0,
       postOnly: false,
-      priceTicks: 25_000_000n + BigInt(index % levels),
+      priceTicks: 25_000_000n + BigInt(index % levels) * ORDERBOOK_PRICE_SCALE,
       qtyLots: 1n,
     }), events => {
       if (events.some(event => event.type === 'REJECT')) {
@@ -156,7 +167,7 @@ const runSweep = (
     side: 0,
     tif: 1,
     postOnly: false,
-    priceTicks: 25_000_000n + BigInt(levels),
+    priceTicks: 25_000_000n + BigInt(levels) * ORDERBOOK_PRICE_SCALE,
     qtyLots: 1n,
   }), events => {
     trades += countTrades(events);

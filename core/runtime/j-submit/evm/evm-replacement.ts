@@ -1,6 +1,8 @@
 import { toUnixS, unixSToUnixMs, type UnixMs } from '../../../protocol/units';
 import { validateEvmFeeLimits, withinEvmFeeLimits } from './evm-fee-authorization';
 import { ethers } from 'ethers';
+import { decodePreparedJWires, type PreparedJWires } from '../../decode/prepared-j-wire';
+import { decodeSignedEvmTransaction, type SignedEvmTransaction } from '../../../protocol/wire/tron-transaction';
 import type { RuntimeReplica, RuntimeTx } from '../../types';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import type { JTx } from '../../../types/jurisdiction-runtime';
@@ -48,11 +50,11 @@ export const quoteJReplacement = async (
   if (!attempt?.rawTransaction || adapter.mode === 'tron') throw new Error('EVM_REPLACEMENT_WIRE_MISSING');
   const raw = attempt.rawTransaction;
   const limits = validateEvmFeeLimits(attempt.evmFeeLimits);
-  const old = ethers.Transaction.from(raw);
+  const old = decodeSignedEvmTransaction(raw);
   const fees = suggestReplacementFees(old, await adapter.provider.getFeeData(), Math.max(adapter.replacementMinimumBumpBps ?? 1250, 1250));
   return {
     attemptId: attempt.attemptId,
-    transactionHash: ethers.keccak256(raw),
+    transactionHash: old.hash,
     ceilingWei: String([BigInt(limits.maxFeePerGasWei) * 2n, fees.maxFeePerGas, fees.maxPriorityFeePerGas].reduce((a, b) => a > b ? a : b)),
     currentMaxFeeWei: String(old.maxFeePerGas),
     currentPriorityFeeWei: String(old.maxPriorityFeePerGas),
@@ -81,19 +83,19 @@ const signReplacement = async (
   env: RuntimeReplica,
   adapter: JAdapter,
   batch: Batch,
-  old: ethers.Transaction,
+  old: SignedEvmTransaction,
   fees: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint },
 ): Promise<string> => {
-  const signer = await evmPayerSigner(env, adapter, batch, old.serialized);
+  const signer = await evmPayerSigner(env, adapter, batch, old);
   const unsigned = ethers.Transaction.from({ ...old.toJSON(), signature: null, ...fees });
   return (await signer.signTransaction(unsigned)).toLowerCase();
 };
 
-const rejectedByNode = (env: RuntimeReplica, batch: Batch, raw: string): boolean => {
+const rejectedByNode = (env: RuntimeReplica, batch: Batch, hash: string): boolean => {
   const local = findJSubmitReplica(env, batch.entityId, batch.data.signerId ?? '')?.jSubmitState;
   // Feedback owns one exact wire; a rejected sibling cannot force endless bumps.
   return (
-    local?.txHash?.toLowerCase() === ethers.keccak256(raw) &&
+    local?.txHash?.toLowerCase() === hash &&
     /replacement.*underpriced|replacement fee too low/i.test(local.lastFailure?.message ?? '')
   );
 };
@@ -106,23 +108,27 @@ export const prepareEvmFeeReplacement = async (
   adapter: JAdapter,
   jurisdictionName: string,
   batch: Batch,
+  validated?: PreparedJWires,
 ): Promise<RuntimeTx | null> => {
   const attempt = batch.data.runtimeSubmitAttempt;
   if (!attempt?.rawTransaction || adapter.mode === 'tron') return null;
+  const wires = validated ?? decodePreparedJWires(attempt.rawTransaction, attempt.competingTransactions, false);
+  if (!wires || wires.raw !== attempt.rawTransaction || !(wires.active instanceof ethers.Transaction)) {
+    throw new Error('EVM_REPLACEMENT_WIRE_MISMATCH');
+  }
+  const old = wires.active;
   const now = env.state.timestamp;
   const last = attempt.feeBumpedAt ?? attempt.attemptedAt;
   const deadline = batchResponseDeadline(env, batch);
-  const nodeRejected = rejectedByNode(env, batch, attempt.rawTransaction);
+  const nodeRejected = rejectedByNode(env, batch, old.hash);
   const manual = (batch.data.feeOverrides?.gasBumpBps ?? 0) !== (attempt.requestedGasBumpBps ?? 0);
   const urgent = deadline !== null && deadline > now && deadline - now <= EVM_RESPONSE_BUMP_WINDOW_MS;
   if (!manual && deadline !== null && deadline <= now) return null;
   if (!manual && !nodeRejected && now - last < (urgent ? 30_000 : EVM_PENDING_BUMP_MS)) return null;
-  for (const raw of [...(attempt.competingTransactions ?? []), attempt.rawTransaction]) {
-    if (await readFeeRpc(() => adapter.provider.getTransactionReceipt(ethers.keccak256(raw)))) return null;
+  for (const { hash } of [...wires.siblings, old]) {
+    if (await readFeeRpc(() => adapter.provider.getTransactionReceipt(hash))) return null;
   }
-  const old = ethers.Transaction.from(attempt.rawTransaction);
   const previousTransactionHash = old.hash;
-  if (!previousTransactionHash) throw new Error('EVM_REPLACEMENT_UNSIGNED');
   const minimumBumpBps = Math.max(adapter.replacementMinimumBumpBps ?? 1250, batch.data.feeOverrides?.gasBumpBps ?? 0);
   const market = await readFeeRpc(() => adapter.provider.getFeeData());
   if (
@@ -144,7 +150,7 @@ export const prepareEvmFeeReplacement = async (
     old,
     fees,
   );
-  validateEvmReplacement(attempt.rawTransaction, rawTransaction, previousTransactionHash, minimumBumpBps);
+  validateEvmReplacement(old, rawTransaction, previousTransactionHash, minimumBumpBps);
   return markLocalJSubmitRuntimeTx({
     type: 'replaceJPreparedTransaction',
     data: {
@@ -158,11 +164,13 @@ export const prepareEvmFeeReplacement = async (
 };
 
 /** Select the actual signed wire's payer, never substitute an Entity signer. */
-export const evmPayerSigner = async (env: RuntimeReplica, adapter: JAdapter, batch: Batch, raw: string): Promise<ethers.Signer> => {
-  const payer = ethers.Transaction.from(raw).from;
+export const evmPayerSigner = async (
+  env: RuntimeReplica, adapter: JAdapter, batch: Batch, signed: SignedEvmTransaction,
+): Promise<ethers.Signer> => {
+  const payer = signed.from.toLowerCase();
   const key = batch.data.signerId ? getLocalSignerPrivateKey(env, batch.data.signerId) : null;
   const local = key ? new ethers.Wallet(ethers.hexlify(key)) : null;
-  const signer = local && local.address.toLowerCase() === payer?.toLowerCase() ? local : adapter.signer;
-  if ((await signer.getAddress()).toLowerCase() !== payer?.toLowerCase()) throw new Error('EVM_REPLACEMENT_PAYER_UNAVAILABLE');
+  const signer = local && local.address.toLowerCase() === payer ? local : adapter.signer;
+  if ((await signer.getAddress()).toLowerCase() !== payer) throw new Error('EVM_REPLACEMENT_PAYER_UNAVAILABLE');
   return signer;
 };

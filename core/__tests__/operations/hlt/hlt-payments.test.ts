@@ -405,7 +405,7 @@ describe('hlt payment population', () => {
         .reduce((sum, total) => sum + total, 0n));
   });
 
-  test('mix 1:1 on 1000 users offers 1000 payments/s and 1000 swaps/s', () => {
+  test('mix 1:1 on 1000 users offers 1000 payments/s and 1000 swap orders/s', () => {
     const plan = buildHltPlan({
       users: 1000,
       ratePerUserPerSecond: 1,
@@ -450,8 +450,9 @@ describe('hlt payment population', () => {
       marketMakerLabels: ['MM'],
     });
     expect(swaps.swapLanes).toBe(4);
-    expect(swaps.swapOrdersPerLaneRound).toBe(1);
-    expect(swaps.offeredSwapOrderRatePerSecond).toBe(4);
+    expect(swaps.swapOrdersPerLaneRound).toBe(2);
+    expect(swaps.offeredSwapOrderRatePerSecond).toBe(8);
+    expect(swaps.offeredOrderRatePerSecond).toBe(8);
     expect(swaps.offeredPaymentRatePerSecond).toBe(0);
   });
 

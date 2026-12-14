@@ -42,7 +42,7 @@ export type LoadAccountProjection = Readonly<{
   }>;
 }>;
 export type LoadSustainedReport = Readonly<{
-  schema: 'xln-production-swap-load-sustained-v1';
+  schema: 'xln-production-swap-load-sustained-v2';
   engine: 'ts' | 'rust';
   mode: 'same';
   schedule: 'one_order_per_account_per_round' | 'resting_maker_aggressive_taker' | 'balanced_role_rotation';
@@ -76,10 +76,10 @@ export type LoadSustainedReport = Readonly<{
   walBytesBefore: number;
   walBytesAfter: number;
   crossedBookAfterRun: false;
+  // One measured Hub. Sovereign users have separate RAM-only Runtime heads.
+  // Their completion comes from certified bilateral heads and queue evidence.
   durableBefore: LoadFrame;
   durableAfter: LoadFrame;
-  loadDurableBefore: LoadFrame;
-  loadDurableAfter: LoadFrame;
   settlementEvidence: ProductionSwapSettlementEvidence;
   environment: HltEnvironmentManifest;
 }>;
@@ -670,15 +670,13 @@ export const decodeLoadSustainedReport = (value: unknown): LoadSustainedReport =
       'crossedBookAfterRun',
       'durableBefore',
       'durableAfter',
-      'loadDurableBefore',
-      'loadDurableAfter',
       'settlementEvidence',
       'environment',
     ],
     [],
     'PRODUCTION_SWAP_LOAD_REPORT_FIELDS_INVALID',
   );
-  if (report['schema'] !== 'xln-production-swap-load-sustained-v1' || report['mode'] !== 'same')
+  if (report['schema'] !== 'xln-production-swap-load-sustained-v2' || report['mode'] !== 'same')
     throw new Error('PRODUCTION_SWAP_LOAD_REPORT_SCHEMA_INVALID');
   const engine = report['engine'];
   if (engine !== 'ts' && engine !== 'rust') throw new Error('PRODUCTION_SWAP_LOAD_REPORT_ENGINE_INVALID');
@@ -702,8 +700,6 @@ export const decodeLoadSustainedReport = (value: unknown): LoadSustainedReport =
   }
   const durableBefore = decodeReportLoadFrame(report['durableBefore']);
   const durableAfter = decodeReportLoadFrame(report['durableAfter']);
-  const loadDurableBefore = decodeReportLoadFrame(report['loadDurableBefore']);
-  const loadDurableAfter = decodeReportLoadFrame(report['loadDurableAfter']);
   const submitted = Number(report['expectedSubmittedOffers']);
   const matched = Number(report['expectedMatchedTrades']);
   const cancelled = Number(report['cancelledOffers']);
@@ -763,11 +759,13 @@ export const decodeLoadSustainedReport = (value: unknown): LoadSustainedReport =
   )
     throw new Error('PRODUCTION_SWAP_LOAD_REPORT_TIMING_ORDER_INVALID');
   if (durableAfter.height < durableBefore.height) throw new Error('PRODUCTION_SWAP_LOAD_REPORT_HEIGHT_REGRESSION');
-  if (loadDurableAfter.height < loadDurableBefore.height)
-    throw new Error('PRODUCTION_SWAP_LOAD_REPORT_LOAD_HEIGHT_REGRESSION');
   const settlementEvidence = decodeProductionSwapSettlementEvidence(report['settlementEvidence']);
   const exchangeDistribution = decodeLoadExchangeDistribution(report['exchangeDistribution']);
   const rates = assertProductionSwapFullySettled(settlementEvidence);
+  if (settlementEvidence.accounts.length !== participantAccounts ||
+      settlementEvidence.accounts.some(account => account.createdOfferIds.length !== rounds)) {
+    throw new Error('PRODUCTION_SWAP_LOAD_REPORT_ACCOUNT_COVERAGE_MISMATCH');
+  }
   if (
     settlementEvidence.expectedSubmittedOffers !== submitted ||
     settlementEvidence.expectedMatchedTrades !== matched ||
@@ -828,8 +826,6 @@ export const decodeLoadSustainedReport = (value: unknown): LoadSustainedReport =
     crossedBookAfterRun: false,
     durableBefore,
     durableAfter,
-    loadDurableBefore,
-    loadDurableAfter,
     settlementEvidence,
     environment,
   };

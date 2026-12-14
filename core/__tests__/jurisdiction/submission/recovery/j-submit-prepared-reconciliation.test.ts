@@ -560,6 +560,65 @@ for (const restart of [false, true]) test(`q57: RPC rejects every new hash; sibl
 });
 
 
+test('WAL record and replacement reject unsigned bytes before applying an attempt', async () => {
+  const { attempt, raw } = await canonicalAttempt();
+  const transaction = ethers.Transaction.from(raw);
+  const identity = { jurisdictionName, attemptId: attempt.attemptId };
+  const unsigned = transaction.unsignedSerialized;
+  const record = { type: 'recordJPreparedTransaction', data: { ...identity, rawTransaction: raw } };
+  const replacement = {
+    type: 'replaceJPreparedTransaction',
+    data: {
+      ...identity,
+      rawTransaction: unsigned,
+      previousTransactionHash: ethers.keccak256(raw),
+      evidence: { kind: 'evm-fee', minimumBumpBps: 1250 },
+    },
+  };
+  expect(validateRuntimeTx(record, 'WAL')).toEqual(record);
+  expect(() => validateRuntimeTx({
+    ...record, data: { ...record.data, rawTransaction: unsigned },
+  }, 'WAL')).toThrow('J_PREPARED_WIRE_INVALID');
+  expect(() => validateRuntimeTx(replacement, 'WAL')).toThrow('J_PREPARED_WIRE_INVALID');
+});
+
+for (const invalid of [
+  'unsigned primary', 'unsigned sibling', 'unrelated signed sibling', 'orphan sibling', 'identical sibling',
+]) {
+  test(`prepared wire validation rejects an ${invalid} on restore and quarantines the live attempt`, async () => {
+    const { env, attempt, raw, jOutbox, replica } = await canonicalAttempt();
+    const transaction = ethers.Transaction.from(raw);
+    const unsigned = transaction.unsignedSerialized;
+    if (invalid === 'unsigned primary') attempt.rawTransaction = unsigned;
+    if (invalid === 'unsigned sibling') attempt.competingTransactions = [unsigned];
+    if (invalid === 'identical sibling') attempt.competingTransactions = [raw];
+    if (invalid === 'unrelated signed sibling') {
+      transaction.signature = null;
+      transaction.nonce++;
+      attempt.competingTransactions = [await payer.signTransaction(transaction)];
+    }
+    if (invalid === 'orphan sibling') {
+      delete attempt.rawTransaction;
+      attempt.competingTransactions = [raw];
+    }
+    expect(() => restoreFeeAttempt(env)).toThrow('J_PREPARED_WIRE_INVALID');
+    // This age would normally trigger fee replacement before the receipt lookup.
+    env.state.timestamp += 180_000;
+    const queued = await submit(env, jOutbox);
+    expect(queued).toHaveLength(1);
+    const [result] = queued;
+    if (result?.type !== 'recordJSubmitResult') throw new Error('terminal result missing');
+    expect(result.data).toMatchObject({
+      outcome: 'terminalFailure',
+      adapterFailure: { category: 'terminal', code: 'J_PREPARED_WIRE_INVALID' },
+    });
+    expect(result.data.txHash).toBeUndefined();
+    await applyRuntimeTx(env, result, { isReplay: true });
+    expect(replica.jSubmitState?.terminalFailure?.adapterFailure?.code).toBe('J_PREPARED_WIRE_INVALID');
+    expect(replica.state.jBatchState?.sentBatch?.terminalFailure).toBeUndefined();
+  });
+}
+
 test('q57: recovery rejects an obsolete EVM wire without durable payer ceilings', async () => {
   const { env, attempt } = await canonicalAttempt();
   delete attempt.evmFeeLimits;

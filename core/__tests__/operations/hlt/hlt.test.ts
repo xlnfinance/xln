@@ -10,6 +10,8 @@ import {
 } from '../../../scripts/operations/hlt/schema';
 import {
   assertExactCrashRecovery,
+  assertSettledSwapTarget,
+  readSettledSwapTarget,
   assertHltW4ReleaseTpsFloor,
   assertHltPaymentDrainWindow,
   HLT_W4_TPS_POLICY,
@@ -582,6 +584,18 @@ describe('production swap load evidence', () => {
     );
   });
 
+  test('10k offered same-j trades per second require 20k distinct orders per second', () => {
+    const args = parseWorkerArgs([
+      '--work-dir', '/tmp/xln-load', '--port-base', '20000', '--mode', 'same',
+      '--users', '20000', '--rate-per-user', '1', '--duration-s', '20',
+    ]);
+    expect(() => assertOpenLoopOfferBudget(args.rounds)).not.toThrow();
+    expect(args.plan?.offeredSwapOrderRatePerSecond).toBe(20_000);
+    expect(args.plan?.offeredPaymentRatePerSecond).toBe(0);
+    expect(args.lanes * args.rounds).toBe(200_000);
+    expect(args.rounds * args.cadenceMs).toBe(20_000);
+  });
+
   test('same-j submitter can fold extra EntityTxs into the round command', () => {
     const source = readFileSync(new URL(
       '../../../scripts/operations/hlt/workload/worker-same-lanes.ts',
@@ -629,11 +643,11 @@ describe('production swap load evidence', () => {
       matchedElapsedMs: 250,
       fullySettledElapsedMs: 500,
       createdOfferIds: Array.from({ length: 20 }, (_, index) => `offer-${index}`),
-      accounts: [{
-        accountKey: 'load/hub',
-        createdOfferIds: Array.from({ length: 20 }, (_, index) => `offer-${index}`),
+      accounts: Array.from({ length: 4 }, (_, user) => ({
+        accountKey: `load-${user}/hub`,
+        createdOfferIds: Array.from({ length: 5 }, (_, index) => `offer-${user * 5 + index}`),
         liveOfferIds: [], pendingFrame: false, pendingProposal: false, mempoolTxs: 0,
-      }],
+      })),
       runtimes: [
         { role: 'hub', processing: 0, pendingOutputs: 0, pendingNetworkOutputs: 0, networkInbox: 0, runtimeEntityInputs: 0, runtimeTxs: 0, runtimeJInputs: 0, pendingAccountFrames: 0, accountMempoolTxs: 0 },
         { role: 'load', processing: 0, pendingOutputs: 0, pendingNetworkOutputs: 0, networkInbox: 0, runtimeEntityInputs: 0, runtimeTxs: 0, runtimeJInputs: 0, pendingAccountFrames: 0, accountMempoolTxs: 0 },
@@ -643,7 +657,7 @@ describe('production swap load evidence', () => {
       bestAskPriceTicks: 25_001_000n,
     };
     const report = decodeLoadSustainedReport({
-      schema: 'xln-production-swap-load-sustained-v1', engine: 'ts', mode: 'same',
+      schema: 'xln-production-swap-load-sustained-v2', engine: 'ts', mode: 'same',
       schedule: 'one_order_per_account_per_round', configuredUsers: 4,
       configuredRounds: 5, cadenceMs: 1_000,
       offeredOrderRate: 4, offeredEconomicSwapRate: 2,
@@ -661,23 +675,35 @@ describe('production swap load evidence', () => {
       completionAuthority: 'committed_trade_count_and_bilateral_runtime_quiescence',
       enqueueAckElapsedMs: 10, commandObservedElapsedMs: 20,
       matchedElapsedMs: 250, fullySettledElapsedMs: 500,
-      matchedTps: 40, fullySettledTps: 40,
+      matchedTps: 40, fullySettledTps: 20,
       tradeCountBefore: 5, tradeCountAfter: 15,
       driverRssBefore: 100, driverRssAfter: 110,
       walBytesBefore: 1_000, walBytesAfter: 2_000,
       crossedBookAfterRun: false,
       durableBefore: { height: 20, canonicalStateHash: root },
       durableAfter: { height: 21, canonicalStateHash: root },
-      loadDurableBefore: { height: 30, canonicalStateHash: root },
-      loadDurableAfter: { height: 31, canonicalStateHash: root },
       settlementEvidence,
       environment: {
         disputeHankos: 'always', hubWalSync: true, lanePersistence: false, laneWalSync: false,
         laneNice: 0, cryptoPoolWorkers: 'default', cryptoSignWorkers: 'default', accountWorkers: 4,
       },
     });
+    expect(() => decodeLoadSustainedReport({ ...report, schema: 'xln-production-swap-load-sustained-v1' }))
+      .toThrow('PRODUCTION_SWAP_LOAD_REPORT_SCHEMA_INVALID');
+    expect(() => decodeLoadSustainedReport({ ...report, loadDurableAfter: report.durableAfter }))
+      .toThrow('PRODUCTION_SWAP_LOAD_REPORT_FIELDS_INVALID');
     expect(report.matchedTps).toBe(40);
-    expect(report.fullySettledTps).toBe(40);
+    expect(report.fullySettledTps).toBe(20);
+    // Two orders settled per trade. Reject reports that charged both legs as swaps.
+    expect(() => decodeLoadSustainedReport({ ...report, fullySettledTps: 40 }))
+      .toThrow('PRODUCTION_SWAP_LOAD_REPORT_SETTLEMENT_EVIDENCE_MISMATCH');
+    expect(() => decodeLoadSustainedReport({
+      ...report,
+      settlementEvidence: {
+        ...settlementEvidence,
+        accounts: [{ ...settlementEvidence.accounts[0], createdOfferIds: settlementEvidence.createdOfferIds }],
+      },
+    })).toThrow('PRODUCTION_SWAP_LOAD_REPORT_ACCOUNT_COVERAGE_MISMATCH');
     expect(report.loadParticipantAccountCount).toBe(4);
     expect(report.offeredOrderRate).toBe(4);
     expect(report.walBytesAfter).toBe(2_000);
@@ -715,6 +741,31 @@ describe('production swap load evidence', () => {
     };
     expect(assertProductionSwapFullySettled(decodeProductionSwapSettlementEvidence(base)))
       .toEqual({ matchedTps: 100, fullySettledTps: 50 });
+    // One taker sweeps two makers. The fourth submitted offer was cancelled.
+    const ids = ['taker', 'maker-1', 'maker-2', 'cancelled'];
+    const sweep = {
+      ...base, expectedSubmittedOffers: 4, expectedMatchedTrades: 2, tradeCountAfter: 9,
+      cancelledOffers: 1, createdOfferIds: ids,
+      accounts: ids.map(id => ({ ...base.accounts[0], accountKey: id, createdOfferIds: [id] })),
+    };
+    expect(assertProductionSwapFullySettled(decodeProductionSwapSettlementEvidence(sweep)))
+      .toEqual({ matchedTps: 200, fullySettledTps: 100 });
+    expect(() => assertProductionSwapFullySettled(decodeProductionSwapSettlementEvidence({
+      ...sweep,
+      createdOfferIds: ['unrelated', 'maker-1', 'maker-2', 'cancelled'],
+    }))).toThrow('PRODUCTION_SWAP_SETTLEMENT_ACCOUNT_COVERAGE_MISMATCH');
+    expect(() => assertProductionSwapFullySettled(decodeProductionSwapSettlementEvidence({
+      ...sweep,
+      accounts: sweep.accounts.map(account => ({ ...account, accountKey: 'shared' })),
+    }))).toThrow('PRODUCTION_SWAP_SETTLEMENT_ACCOUNT_COVERAGE_MISMATCH');
+    expect(() => assertProductionSwapFullySettled(decodeProductionSwapSettlementEvidence({
+      ...sweep,
+      accounts: sweep.accounts.map(account => ({ ...account, createdOfferIds: ['maker-1'] })),
+    }))).toThrow('PRODUCTION_SWAP_SETTLEMENT_ACCOUNT_COVERAGE_MISMATCH');
+    expect(() => assertProductionSwapFullySettled(decodeProductionSwapSettlementEvidence({
+      ...base,
+      runtimes: base.runtimes.map(runtime => runtime.role === 'load' ? { ...runtime, role: 'hub' } : runtime),
+    }))).toThrow('PRODUCTION_SWAP_SETTLEMENT_RUNTIME_COVERAGE_MISMATCH');
     expect(() => decodeProductionSwapSettlementEvidence({ ...base, untrusted: true }))
       .toThrow('PRODUCTION_SWAP_SETTLEMENT_FIELDS_INVALID');
     expect(() => assertProductionSwapFullySettled(decodeProductionSwapSettlementEvidence({
@@ -1104,4 +1155,41 @@ test('payment TPS rejects late settlement even when the subsequent ACK drain is 
   expect(() => assertHltPaymentDrainWindow(20_000, 25_000)).not.toThrow();
   expect(() => assertHltPaymentDrainWindow(20_000, 25_001)).toThrow('HLT_PAYMENT_DRAIN_EXCEEDED');
   expect(() => assertHltPaymentDrainWindow(20_000, NaN)).toThrow('HLT_PAYMENT_DRAIN_TIMING_INVALID');
+});
+
+test('settled swap floor counts the full load window, durable progress and final ACK drain', () => {
+  expect(readSettledSwapTarget(undefined)).toBeUndefined();
+  expect(readSettledSwapTarget('10000')).toBe(10_000);
+  for (const raw of ['', '0', '-5', '0.5', '1e4', 'Infinity', '9007199254740992']) {
+    expect(() => readSettledSwapTarget(raw)).toThrow('HLT_SETTLED_SWAP_TARGET_INVALID');
+  }
+  const hosts = Array.from({ length: 1_000 }, (_, index) => 1 + Math.floor(index / 200));
+  const run: Parameters<typeof assertSettledSwapTarget>[0] = {
+    engine: 'ts', configuredUsers: 1_000, configuredRounds: 20, cadenceMs: 1_000,
+    environment: {
+      disputeHankos: 'always', hubWalSync: true, lanePersistence: false, laneWalSync: false,
+      laneNice: 0, cryptoPoolWorkers: 'default', cryptoSignWorkers: 'default', accountWorkers: 4,
+      provenance: {
+        standLockToken: 'test', gitDirtyFiles: 0, gitSha: 'a'.repeat(40),
+        parityRecordingSha256: null, rustBinarySha256: null,
+      },
+    },
+    walBytesBefore: 100, walBytesAfter: 101,
+    durableBefore: { height: 1, canonicalStateHash: '0x' + '11'.repeat(32) },
+    durableAfter: { height: 2, canonicalStateHash: '0x' + '22'.repeat(32) },
+    tradeCountBefore: 11, tradeCountAfter: 200_011, fullySettledElapsedMs: 20_000,
+  };
+  expect(() => assertSettledSwapTarget(run, 10_000, hosts)).not.toThrow();
+  expect(() => assertSettledSwapTarget({ ...run, fullySettledElapsedMs: 20_001 }, 10_000, hosts))
+    .toThrow('HLT_SETTLED_SWAP_BELOW_TARGET');
+  expect(() => assertSettledSwapTarget({ ...run, fullySettledElapsedMs: 19_000, tradeCountAfter: 200_010 }, 10_000, hosts))
+    .toThrow('HLT_SETTLED_SWAP_BELOW_TARGET');
+  expect(() => assertSettledSwapTarget({ ...run, fullySettledElapsedMs: 25_001 }, 1, hosts))
+    .toThrow('HLT_SETTLED_SWAP_DRAIN_EXCEEDED');
+  expect(() => assertSettledSwapTarget({ ...run, walBytesAfter: 100 }, 10_000, hosts))
+    .toThrow('HLT_SETTLED_SWAP_DURABILITY_UNPROVEN');
+  expect(() => assertSettledSwapTarget({ ...run, durableAfter: run.durableBefore }, 10_000, hosts))
+    .toThrow('HLT_SETTLED_SWAP_DURABILITY_UNPROVEN');
+  expect(() => assertSettledSwapTarget(run, 10_000, hosts.map(() => 1)))
+    .toThrow('HLT_SETTLED_SWAP_POPULATION_INVALID');
 });

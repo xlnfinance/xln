@@ -19,6 +19,7 @@ const head: StorageHead = {
 if (mode === 'emit') {
   const state: EntityState = {
     entityId, height: 0, timestamp: 100, nonces: new Map(), proposals: new Map(),
+    pendingSelfContinuations: new Map([['0x' + '5f'.repeat(32), 2]]),
     config: { mode: 'proposer-based', threshold: 1n, validators: [signerId], shares: { [signerId]: 1n } },
     leaderState: { activeValidatorId: signerId, view: 0, changedAtHeight: 0 },
     reserves: new Map([[1, 123n]]), accounts: PersistentEntityAccountMap.empty(entityId, computeEntityAccountValueHash),

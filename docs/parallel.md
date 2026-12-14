@@ -197,21 +197,54 @@ next wall; then dispatch.
    unmatched-tail bug).
 
 ## 7. Commands
+
+Use a fresh directory for each workload and hold the exclusive stand lock from startup
+through inspection of the final queue state. Run one workload at a time. Hub WAL sync is
+required. The load users have independent in-memory Runtimes, 200 per process.
+
 ```bash
-# live payments (authoritative): report at $D/hlt-payment-load-report.json
-XLN_HLT_USERS=1000 XLN_HLT_DURATION_S=10 XLN_HLT_RATE_PER_USER=1 XLN_HLT_MIX=0:1 \
-XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_SMOKE=1 XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE=payments \
-XLN_LOCAL_PROD_SMOKE_DIR=/tmp/x XLN_RUNTIME_OP_COUNTERS=1 XLN_RUNTIME_OP_COUNTERS_DIR=/tmp/x/op-counters \
-bun core/scripts/operations/production/local-prod-smoke.ts
-# swaps: XLN_HLT_MIX=1:0 XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE=same → production-swap-load-report.json
-# hub cpu profile: add XLN_HUB_ENGINE_ARGS_H1="--cpu-prof --cpu-prof-dir=/tmp/prof"
-# op-counter call sites: XLN_RUNTIME_OP_CALLSITES=1
-# recording + replay:
-XLN_HLT_USERS=1000 ... XLN_LOCAL_PROD_SMOKE_DIR=/tmp/xr bun core/scripts/operations/hlt/build-chains.ts
-bun core/scripts/operations/hlt/replay/replay-hub-recording.ts --recording /tmp/xr/recording-manifest.json --wal /tmp/xr/prod-mesh/h1/<runtime-id>-wal --mode max
+run_h1_load() {
+  local mode="$1" mix="$2" work
+  work=$(mktemp -d) || return 1
+  printf 'Local evidence in %s\n' "$work"
+  bun run stand:status || return 1
+  XLN_HLT_ENGINE=ts XLN_HLT_USERS=1000 XLN_HLT_RUNTIMES_PER_PROCESS=200 \
+  XLN_HLT_DURATION_S=20 XLN_HLT_RATE_PER_USER=1 XLN_HLT_MIX="$mix" XLN_HLT_HUBS=H1 \
+  XLN_TS_ACCOUNT_WORKERS=4 XLN_STORAGE_WAL_SYNC=1 XLN_MM_CROSS_J=0 \
+  XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_SMOKE=1 XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE="$mode" \
+  XLN_LOCAL_PROD_SMOKE_DIR="$work" \
+  bun run stand:run --reason "measure-$mode" --timeout-ms 180000 -- \
+    bun core/scripts/operations/production/local-prod-smoke.ts
+}
+
+run_h1_load payments 0:1
+run_h1_load same 1:0
 ```
-Never set `XLN_LOCAL_PROD_SMOKE_PORT_BASE`. Do not edit tracked files while a
-run is in progress (the lanes import source at spawn; a half-edited file fails
-the run). Baseline test failures on clean main exist (~98 across entity/account/
-storage/payments/protocol/network); always diff against `git stash` before
-blaming a change.
+
+Read `hlt-payment-load-report.json` for payments. The full window is 20 s plus at most
+5 s to drain. For same-J, `production-swap-load-report.json` v2 counts committed trades
+through bilateral drain. It carries the measured Hub's two durable heads. Earlier versions
+duplicated the Hub fields under the load-user names and counted orders in the rate.
+Never reuse those rates. The [local diagnostic](evidence/exchange-local-20261214.json)
+recomputes the trade delta from raw counts and omits the duplicate heads.
+
+Set `XLN_HLT_MIN_SETTLED_SWAP_TPS=10000 run_h1_load same 1:0` to exercise the rejection
+path. The above 1,000-user workload offers at most 500 paired trades/s. A positive
+10,000/s result would require at least 200,000 committed trades over the 20 s window,
+more if drain adds time. The optional check uses the longer of the full window and the
+actual settlement duration. Smoke, replay and the two in-memory orderbook benchmarks
+cannot certify that rate.
+
+For a separate CPU profile set `XLN_HUB_ENGINE_ARGS_H1="--cpu-prof --cpu-prof-dir=$work"`
+inside the function. Use the stand's port lease. Keep the source unchanged while workers
+start. Compare a failed test against its recorded baseline without altering the shared tree.
+
+For an exact replay, record with `core/scripts/operations/hlt/build-chains.ts` under the
+same stand lock and population settings, using a separate output directory. After it
+finishes, pass the resulting manifest and the matching H1 WAL to the replay command.
+
+```bash
+bun run stand:status && bun run stand:run --reason replay-h1 --timeout-ms 180000 -- \
+  bun core/scripts/operations/hlt/replay/replay-hub-recording.ts \
+  --recording "$recording/recording-manifest.json" --wal "$wal" --mode max
+```

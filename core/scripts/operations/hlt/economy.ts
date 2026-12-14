@@ -106,13 +106,12 @@ export const buildHltPlan = (economy: HltEconomy): HltPlan => {
   // One round is one action per enabled workload per user. Sub-millisecond cadence would make the
   // scheduler, not the Hub, the thing under test.
   if (ratePerUserPerSecond > 1_000) throw new Error(`HLT_RATE_PER_USER_TOO_HIGH:${ratePerUserPerSecond}`);
-  const bothWorkloads = mix.swap > 0 && mix.payment > 0;
   const swapLanes = mix.swap > 0 ? users / 2 : 0;
   const paymentLanes = mix.payment > 0 ? users : 0;
-  const swapOrdersPerLaneRound = bothWorkloads ? 2 : 1;
+  const swapOrdersPerLaneRound = swapLanes > 0 ? 2 : 0;
   const rounds = durationSeconds * ratePerUserPerSecond;
   const offeredSwapOrderRatePerSecond = swapLanes * ratePerUserPerSecond * swapOrdersPerLaneRound;
-  const offeredPaymentRatePerSecond = (bothWorkloads ? users : paymentLanes) * ratePerUserPerSecond;
+  const offeredPaymentRatePerSecond = paymentLanes * ratePerUserPerSecond;
   return {
     economy: {
       ...economy,
@@ -129,8 +128,7 @@ export const buildHltPlan = (economy: HltEconomy): HltPlan => {
     swapOrdersPerLaneRound,
     rounds,
     cadenceMs: Math.max(1, Math.round(1_000 / ratePerUserPerSecond)),
-    offeredOrderRatePerSecond:
-      offeredSwapOrderRatePerSecond * (bothWorkloads ? 1 : 2) + offeredPaymentRatePerSecond,
+    offeredOrderRatePerSecond: offeredSwapOrderRatePerSecond + offeredPaymentRatePerSecond,
     offeredSwapOrderRatePerSecond,
     offeredPaymentRatePerSecond,
     totalUserRuntimes: users,

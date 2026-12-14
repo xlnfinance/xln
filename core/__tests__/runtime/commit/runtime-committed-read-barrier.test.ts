@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { createEmptyEnv } from '../../../runtime';
+import { haltRuntimeRequiresOperator } from '../../../runtime/replica/lifecycle';
 import { deriveRuntimeAdapterCapabilityToken } from '../../../node/api/runtime-adapter/security/auth';
 import { decodeRuntimeAdapterBrowserMessage } from '../../../node/api/runtime-adapter/codec';
 import { handleRuntimeAdapterMessage } from '../../../node/api/runtime-adapter/server';
@@ -146,6 +147,26 @@ describe('runtime committed read barrier', () => {
     );
   });
 
+  test('a reader queued behind an undurable halted writer must wait for operator recovery', async () => {
+    const env = createEmptyEnv('read barrier halt is terminal');
+    const state = env.infrastructure;
+    if (!state) throw new Error('TEST_INFRASTRUCTURE_MISSING');
+    const releaseWriter = await acquireRuntimeFrameWriter(state);
+    state.stateMutationInFlight = true;
+    const reader = acquireRuntimeCommittedRead(env);
+    haltRuntimeRequiresOperator(env, new Error('WAL_COMMIT_UNKNOWN'));
+    releaseWriter();
+
+    const failure = await reader.catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RuntimeCommittedStateUnavailableError);
+    expect(toRuntimeAdapterErrorPayload(failure)).toEqual({
+      code: 'E_INTERNAL',
+      message: 'RUNTIME_COMMITTED_STATE_UNAVAILABLE_RELOAD_REQUIRED',
+      retryable: false,
+    });
+    expect(state.activeCommittedReaders ?? 0).toBe(0);
+  });
+
   test('the RAdapter classifies the unavailable-state error by type, not by message text', async () => {
     // errors.ts compared error.message to the code; any plain Error carrying
     // that text was answered as a retryable contention.
@@ -155,7 +176,7 @@ describe('runtime committed read barrier', () => {
     releaseWriter();
     const typed = await acquireRuntimeCommittedRead(env).catch((error: unknown) => error);
     expect(typed).toBeInstanceOf(RuntimeCommittedStateUnavailableError);
-    expect(toRuntimeAdapterErrorPayload(typed)).toMatchObject({ code: 'E_INTERNAL', retryable: true });
+    expect(toRuntimeAdapterErrorPayload(typed)).toMatchObject({ code: 'E_INTERNAL', retryable: true, retryAfterMs: 50 });
     expect(toRuntimeAdapterErrorPayload(new Error('RUNTIME_COMMITTED_STATE_UNAVAILABLE_RELOAD_REQUIRED')))
       .toMatchObject({ code: 'E_INTERNAL', retryable: false });
   });

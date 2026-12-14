@@ -6,6 +6,7 @@ import {
   traceAccountApplyHop,
   traceHltSwapProposalOutcomes,
 } from '../../../support/performance/account-delivery-trace';
+import { acceptedSwapOfferIds } from '../../../scripts/operations/hlt/settlement';
 import type { AccountInput, AccountTx } from '../../../types/account';
 
 const LEFT = `0x${'11'.repeat(32)}`;
@@ -109,6 +110,9 @@ test('RAM-only swap proposal ledger partitions accepted, rejected, and deferred 
       minNetReceive: 1_000_000n,
     },
   }));
+  traceHltSwapProposalOutcomes(offers.slice(0, 1), []);
+  expect(acceptedSwapOfferIds({ host: snapshotHltPaymentOperationLedger() })).toEqual(['accepted']);
+  resetHltPaymentOperationLedger();
   traceHltSwapProposalOutcomes(offers, [{
     index: 1,
     code: 'PRICE_BAND',
@@ -118,6 +122,8 @@ test('RAM-only swap proposal ledger partitions accepted, rejected, and deferred 
     code: 'CAPACITY',
     disposition: 'deferred',
   }]);
+  expect(() => acceptedSwapOfferIds({ host: snapshotHltPaymentOperationLedger() }))
+    .toThrow('PRODUCTION_SWAP_SETTLEMENT_PROPOSALS_UNACCEPTED:rejected=1:deferred=1');
   expect(snapshotHltPaymentOperationLedger().swapProposals).toEqual({
     acceptedOfferIds: ['accepted'],
     rejectedOfferIds: ['rejected'],

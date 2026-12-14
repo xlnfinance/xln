@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { MAX_ACCOUNT_FRAME_TXS } from '../../../account/consensus/frame/hash';
-import { getStaticSwapTokenDimensions, ORDERBOOK_PRICE_SCALE, SWAP_LOT_SCALE } from '../../../books/swap';
+import { getStaticSwapTokenDimensions, ORDERBOOK_PRICE_SCALE, quoteAmountAtPrice, SWAP_LOT_SCALE } from '../../../books/swap';
 import { createEmptyEnv } from '../../../runtime';
 import type { AccountReplica, AccountTx, Delta, SwapOffer } from '../../../types/account';
 import type { ConsensusConfig, EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
@@ -67,7 +67,6 @@ const CLI_FLAGS = new Set([
   '--batch-size',
   '--independent-hub-cohorts',
   '--users',
-  '--include-cross',
 ]);
 
 export const assertKnownSwapHubConsensusArgs = (args: string[]): void => {
@@ -321,7 +320,7 @@ const makeSameCase = (
   const giveDelta = installDelta(base, 2);
   installDelta(base, 1);
   const giveAmount = SWAP_LOT_SCALE;
-  const wantAmount = 3_000n * SWAP_LOT_SCALE;
+  const wantAmount = quoteAmountAtPrice(2, 1, giveAmount, 3_000n * ORDERBOOK_PRICE_SCALE);
   const makerIsLeft = isLeftEntity(userId, hubId);
   const totalGiveAmount = giveAmount * BigInt(count);
   if (makerIsLeft) giveDelta.leftHold = totalGiveAmount;

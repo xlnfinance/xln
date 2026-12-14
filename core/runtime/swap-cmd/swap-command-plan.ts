@@ -5,6 +5,7 @@ import type { AccountState } from '../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { EntityTx } from '../../types/entity-tx';
 import type { RuntimeInput } from '../types';
+import { rejectFailure, retryFailure } from '../../protocol/errors/failure-taxonomy';
 import { normalizeEntityRef } from '../../support/boundary-guards';
 import {
   planReceiveCapacity,
@@ -85,11 +86,11 @@ export type SwapCommandPlan =
   | CrossJurisdictionSwapCommandPlan;
 
 const requirePositiveInteger = (value: number, code: string): number => {
-  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${code}:${value}`);
+  if (!Number.isSafeInteger(value) || value <= 0) throw rejectFailure(code, `${code}:${value}`);
   return value;
 };
 
-const requireParty = (party: SwapCommandParty, label: string): SwapCommandParty => {
+const requireParty = (party: SwapCommandParty, label: 'SOURCE' | 'TARGET'): SwapCommandParty => {
   const normalized = {
     ...party,
     entityId: normalizeEntityRef(party.entityId),
@@ -109,7 +110,7 @@ const requireParty = (party: SwapCommandParty, label: string): SwapCommandParty 
     normalized.hubRoleEvidence?.isHub !== true ||
     normalized.entityId === normalized.hubEntityId
   ) {
-    throw new Error(`SWAP_COMMAND_${label}_PARTY_INVALID`);
+    throw rejectFailure(`SWAP_COMMAND_${label}_PARTY_INVALID`);
   }
   return normalized;
 };
@@ -117,8 +118,8 @@ const requireParty = (party: SwapCommandParty, label: string): SwapCommandParty 
 const prepareOrder = (input: SwapCommandPlanInput): SwapCommandPreparedOrder => {
   requirePositiveInteger(input.giveTokenId, 'SWAP_COMMAND_GIVE_TOKEN_INVALID');
   requirePositiveInteger(input.wantTokenId, 'SWAP_COMMAND_WANT_TOKEN_INVALID');
-  if (input.giveAmount <= 0n) throw new Error('SWAP_COMMAND_GIVE_AMOUNT_INVALID');
-  if (input.priceTicks <= 0n) throw new Error('SWAP_COMMAND_PRICE_TICKS_INVALID');
+  if (input.giveAmount <= 0n) throw rejectFailure('SWAP_COMMAND_GIVE_AMOUNT_INVALID');
+  if (input.priceTicks <= 0n) throw rejectFailure('SWAP_COMMAND_PRICE_TICKS_INVALID');
   const side: 0 | 1 | undefined = input.mode === 'cross' && input.target
     ? (deriveCanonicalCrossJurisdictionMarketForLegs(
         input.source.jurisdiction,
@@ -140,7 +141,7 @@ const prepareOrder = (input: SwapCommandPlanInput): SwapCommandPreparedOrder => 
       ...(side !== undefined ? { side } : {}),
     },
   );
-  if (!prepared) throw new Error('SWAP_COMMAND_ORDER_TOO_SMALL');
+  if (!prepared) throw rejectFailure('SWAP_COMMAND_ORDER_TOO_SMALL');
   return {
     priceTicks: input.priceTicks,
     effectiveGive: prepared.effectiveGive,
@@ -154,7 +155,7 @@ const requireSourceCapacity = (
   tokenId: number,
   amount: bigint,
 ): bigint => {
-  if (!source.account) throw new Error('SWAP_COMMAND_SOURCE_ACCOUNT_MISSING');
+  if (!source.account) throw rejectFailure('SWAP_COMMAND_SOURCE_ACCOUNT_MISSING');
   const capacity = readAccountCapacity({
     account: source.account,
     ownerEntityId: source.entityId,
@@ -162,7 +163,8 @@ const requireSourceCapacity = (
     tokenId,
   });
   if (!capacity.tokenActive || capacity.outCapacity < amount) {
-    throw new Error(
+    throw rejectFailure(
+      'SWAP_COMMAND_SOURCE_CAPACITY_INSUFFICIENT',
       `SWAP_COMMAND_SOURCE_CAPACITY_INSUFFICIENT:required=${amount}:available=${capacity.outCapacity}`,
     );
   }
@@ -195,7 +197,8 @@ const inboundPlan = (
         }),
   });
   if (plan.status === 'credit-unavailable') {
-    throw new Error(
+    throw rejectFailure(
+      'SWAP_COMMAND_INBOUND_CREDIT_LIMIT_EXCEEDED',
       `SWAP_COMMAND_INBOUND_CREDIT_LIMIT_EXCEEDED:required=${plan.requiredPeerCreditLimit}:maximum=${plan.maximumPeerCreditLimit}`,
     );
   }
@@ -253,14 +256,14 @@ const buildSameJurisdictionPlan = (
   sourceOutCapacity: bigint,
 ): SameJurisdictionSwapCommandPlan => {
   if (input.giveTokenId === input.wantTokenId) {
-    throw new Error('SWAP_COMMAND_SAME_J_TOKEN_PAIR_INVALID');
+    throw rejectFailure('SWAP_COMMAND_SAME_J_TOKEN_PAIR_INVALID');
   }
   if (
     input.maxFee < 0n ||
     input.minNetReceive <= 0n ||
     input.maxFee >= preparedOrder.effectiveWant ||
     input.minNetReceive > preparedOrder.effectiveWant
-  ) throw new Error('SWAP_COMMAND_NET_AUTHORIZATION_INVALID');
+  ) throw rejectFailure('SWAP_COMMAND_NET_AUTHORIZATION_INVALID');
   const capacityPlan = inboundPlan(source, input.wantTokenId, preparedOrder.effectiveWant, false);
   return {
     mode: 'same',
@@ -317,12 +320,12 @@ export const planSwapCommand = (input: SwapCommandPlanInput): SwapCommandPlan =>
   }
 
   const target = input.target ? requireParty(input.target, 'TARGET') : null;
-  if (!target) throw new Error('SWAP_COMMAND_TARGET_REQUIRED');
+  if (!target) throw rejectFailure('SWAP_COMMAND_TARGET_REQUIRED');
   if (input.maxFee !== 0n || input.minNetReceive !== preparedOrder.effectiveWant) {
-    throw new Error('SWAP_COMMAND_CROSS_J_NET_AUTHORIZATION_INVALID');
+    throw rejectFailure('SWAP_COMMAND_CROSS_J_NET_AUTHORIZATION_INVALID');
   }
   if (source.jurisdiction === target.jurisdiction) {
-    throw new Error('SWAP_COMMAND_CROSS_J_REQUIRES_DISTINCT_JURISDICTIONS');
+    throw rejectFailure('SWAP_COMMAND_CROSS_J_REQUIRES_DISTINCT_JURISDICTIONS');
   }
   const targetCapacityPlan = inboundPlan(
     target,
@@ -365,7 +368,8 @@ export const assertCrossJurisdictionSwapTargetReady = (
     allowOpenAccount: false,
   });
   if (plan.status !== 'ready') {
-    throw new Error(
+    throw retryFailure(
+      'CROSS_J_TARGET_INBOUND_NOT_READY',
       `CROSS_J_TARGET_INBOUND_NOT_READY:${route.orderId}:required=${route.target.amount}:` +
         `current=${plan.currentInboundCapacity}`,
     );

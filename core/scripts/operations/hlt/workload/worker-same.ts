@@ -3,6 +3,7 @@
 import { runRustH1SettlementRejectionSmoke } from '../rust/rust-h1-account-settlement-smoke';
 import { runRustH1FourHopSmoke } from '../rust/rust-h1-four-hop-smoke';
 import { runRustH1SwapPartialSmoke } from '../rust/rust-h1-swap-partial-smoke';
+import { assertSettledSwapTarget, readSettledSwapTarget } from '../metrics';
 import { collectHltEnvironmentManifest } from '../boundary/environment-manifest';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -233,7 +234,7 @@ const runRustSameProductionSwapLoad = async (args: WorkerArgs): Promise<void> =>
   }
 };
 
-const runTypescriptSameProductionSwapLoad = async (args: WorkerArgs): Promise<void> => {
+const runTypescriptSameProductionSwapLoad = async (args: WorkerArgs, target: number | undefined): Promise<void> => {
   const manifestPath = join(args.workDir, 'prod-mesh', 'runtime-import-manifest.json');
   const entries = decodeRuntimeManifestEntries(JSON.parse(readFileSync(manifestPath, 'utf8')) as unknown);
   // The mesh always boots H1..H3 and MM; an economy names which of them this
@@ -292,10 +293,7 @@ const runTypescriptSameProductionSwapLoad = async (args: WorkerArgs): Promise<vo
     });
     const settlementEvidence = await waitForFullySettledEvidence({
       hub,
-      load: laneRuntimes.map(lane => ({
-        runtime: requireConnectedLaneRuntime(lane),
-        pairs: submitted.settlementPairs.filter(pair => pair.loadEntityId === lane.identity.entityId),
-      })),
+      lanes: laneRuntimes,
       marketMaker,
       hubBookEntityId: hubIdentity.entityId,
       pairs: submitted.settlementPairs,
@@ -321,7 +319,7 @@ const runTypescriptSameProductionSwapLoad = async (args: WorkerArgs): Promise<vo
       `dirtyAccounts=${leftoverAccounts.length}`,
     );
     const report = decodeLoadSustainedReport({
-      schema: 'xln-production-swap-load-sustained-v1',
+      schema: 'xln-production-swap-load-sustained-v2',
       engine: 'ts',
       mode: 'same',
       schedule: 'one_order_per_account_per_round',
@@ -357,14 +355,15 @@ const runTypescriptSameProductionSwapLoad = async (args: WorkerArgs): Promise<vo
       crossedBookAfterRun,
       durableBefore: initialFrame,
       durableAfter: finalFrame,
-      loadDurableBefore: initialFrame,
-      loadDurableAfter: finalFrame,
       settlementEvidence,
       environment: collectHltEnvironmentManifest({ engine: 'ts', requireAccountWorkers: true }),
     });
     persistReport(join(args.workDir, 'production-swap-load-report.json'), report);
     publishHltDashboardReport('swap', report);
     publishHltDashboardPerfFromWorkDir(args.workDir);
+    if (target !== undefined) {
+      assertSettledSwapTarget(report, target, laneRuntimes.map(lane => lane.child.proc.pid));
+    }
     console.log(safeStringify(report));
   } finally {
     if (preparedParallel) {
@@ -377,7 +376,9 @@ const runTypescriptSameProductionSwapLoad = async (args: WorkerArgs): Promise<vo
 
 export const runSameProductionSwapLoad = async (args: WorkerArgs): Promise<void> => {
   const selection = parseHltEngineSelection(process.env);
+  const target = readSettledSwapTarget(process.env['XLN_HLT_MIN_SETTLED_SWAP_TPS']);
+  if (target !== undefined && selection.engine !== 'ts') throw new Error('HLT_SETTLED_SWAP_REQUIRES_TS_H1');
   return selection.engine === 'rust'
     ? runRustSameProductionSwapLoad(args)
-    : runTypescriptSameProductionSwapLoad(args);
+    : runTypescriptSameProductionSwapLoad(args, target);
 };

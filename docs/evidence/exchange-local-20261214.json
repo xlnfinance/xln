@@ -1,0 +1,255 @@
+{
+  "date": "2026-12-14",
+  "baseCommit": "662b699d366d91002d0153538410b844814c7124",
+  "cleanTree": false,
+  "releaseEvidence": false,
+  "host": "Apple M5 Max, 18 cores, 64 GiB, Bun 1.4.3, macOS arm64",
+  "scope": "Local development measurements. Separate runs on a changing tree under the exclusive stand lock. Raw reports stay private. No capacity certification.",
+  "live": {
+    "engine": "ts",
+    "accountWorkers": 4,
+    "hub": "H1",
+    "standLock": true,
+    "hubWalSync": true,
+    "usersPerProcess": 200,
+    "loadUserPersistence": false,
+    "offeredWindowMs": 20000,
+    "drainBudgetMs": 5000,
+    "swapTargetPerSecond": 10000,
+    "sameJ": [
+      {
+        "schema": "xln-production-swap-load-sustained-v1",
+        "sourceReportSha256": "b6ea45972b3ded7d6aee46b1f6d62c15f7fb5a145ccfb5a693bf843f721b5d6e",
+        "trackedChanges": 42,
+        "walGrowthBytes": 37792402,
+        "configuredUsers": 1000,
+        "offeredOrderRate": 1000,
+        "offeredEconomicSwapRate": 500,
+        "commandObservedElapsedMs": 20024,
+        "matchedElapsedMs": 22484,
+        "fullySettledElapsedMs": 23195,
+        "cancelledOffers": 0,
+        "hubFrames": 32,
+        "uniqueOffers": 20000,
+        "committedTrades": 10000,
+        "finalPending": 0,
+        "observedTradesPerSecond": 431.13,
+        "withinDrain": true,
+        "meets10000": false
+      },
+      {
+        "schema": "xln-production-swap-load-sustained-v1",
+        "sourceReportSha256": "8fa878ea18b5277761e885bcd62c96ad3273d9fa25b32da8aeb067cd03348137",
+        "trackedChanges": 53,
+        "walGrowthBytes": 23439212,
+        "configuredUsers": 2000,
+        "offeredOrderRate": 2000,
+        "offeredEconomicSwapRate": 1000,
+        "commandObservedElapsedMs": 20075,
+        "matchedElapsedMs": 71403,
+        "fullySettledElapsedMs": 73478,
+        "cancelledOffers": 0,
+        "hubFrames": 12,
+        "uniqueOffers": 40000,
+        "committedTrades": 20000,
+        "finalPending": 0,
+        "observedTradesPerSecond": 272.19,
+        "withinDrain": false,
+        "meets10000": false
+      },
+      {
+        "schema": "xln-production-swap-load-sustained-v2",
+        "sourceReportSha256": "3acd02cc21c066e621cde5a68a60027d42e32a839ffaded5f7d3f17fa9f22d27",
+        "trackedChanges": 96,
+        "walGrowthBytes": 34632004,
+        "configuredUsers": 1000,
+        "offeredOrderRate": 1000,
+        "offeredEconomicSwapRate": 500,
+        "commandObservedElapsedMs": 20042,
+        "matchedElapsedMs": 22485,
+        "fullySettledElapsedMs": 23279,
+        "cancelledOffers": 0,
+        "hubFrames": 30,
+        "uniqueOffers": 20000,
+        "committedTrades": 10000,
+        "finalPending": 0,
+        "observedTradesPerSecond": 429.57,
+        "withinDrain": true,
+        "meets10000": false
+      }
+    ],
+    "notes": [
+      "Two orders per trade in this workload. Count committed trade delta through bilateral drain. The active order rate never reached 20000 per second.",
+      "The v1 user frame fields duplicated the hub and were excluded. Only the final v2 run enabled XLN_HLT_MIN_SETTLED_SWAP_TPS=10000. It exited nonzero.",
+      "A separate 2000-user run capped at 1000 Entity inputs per frame timed out with 19997 of 20000 trades last observed. Do not use this setting."
+    ],
+    "payments": [
+      {
+        "schema": "xln-hlt-payment-load-v1",
+        "sourceReportSha256": "c75ad7cbd0bf0cb0a8ff2b58e06619356268ab896b5733faffd4b9fe6933f0cd",
+        "trackedChanges": 42,
+        "walGrowthBytes": 63362475,
+        "configuration": "mesh, 1000 ms submissions",
+        "configuredUsers": 1000,
+        "submittedPayments": 20000,
+        "deliveredPayments": 20000,
+        "commandObservedElapsedMs": 20297,
+        "hubIngressElapsedMs": 23765,
+        "deliveredElapsedMs": 26344,
+        "drainCompleteElapsedMs": 26429,
+        "laneQuiescence": {
+          "accountMempoolTxs": 0,
+          "openHubPeers": 1000,
+          "pendingAccountFrames": 0,
+          "pendingRuntimeWork": 0,
+          "runtimes": 1000
+        },
+        "withinDrain": false
+      },
+      {
+        "schema": "xln-hlt-payment-load-v1",
+        "sourceReportSha256": "09e9cb9d1d49d85a6deb0e1d048408d28ee4b22249e8d9b8fabe77027a348682",
+        "trackedChanges": 56,
+        "walGrowthBytes": 59072896,
+        "configuration": "mesh, 250 ms submissions",
+        "configuredUsers": 1000,
+        "submittedPayments": 20000,
+        "deliveredPayments": 20000,
+        "commandObservedElapsedMs": 20021,
+        "hubIngressElapsedMs": 23359,
+        "deliveredElapsedMs": 26129,
+        "drainCompleteElapsedMs": 26214,
+        "laneQuiescence": {
+          "accountMempoolTxs": 0,
+          "openHubPeers": 1000,
+          "pendingAccountFrames": 0,
+          "pendingRuntimeWork": 0,
+          "runtimes": 1000
+        },
+        "withinDrain": false
+      },
+      {
+        "schema": "xln-hlt-payment-load-v1",
+        "sourceReportSha256": "77b03aeb93bfca4c9620ec8a8c260aae58c542ef6ab09d758da7d9ca339db3a7",
+        "trackedChanges": 78,
+        "walGrowthBytes": 58150901,
+        "configuration": "H1 only, 1000 ms submissions",
+        "configuredUsers": 1000,
+        "submittedPayments": 20000,
+        "deliveredPayments": 20000,
+        "commandObservedElapsedMs": 20114,
+        "hubIngressElapsedMs": 23620,
+        "deliveredElapsedMs": 26107,
+        "drainCompleteElapsedMs": 26197,
+        "laneQuiescence": {
+          "accountMempoolTxs": 0,
+          "openHubPeers": 1000,
+          "pendingAccountFrames": 0,
+          "pendingRuntimeWork": 0,
+          "runtimes": 1000
+        },
+        "withinDrain": false
+      }
+    ]
+  },
+  "isolated": {
+    "scope": "No durable end-to-end completion. Order seeding and warm-up excluded from matcher timing. Account consensus excludes the Entity writer, WAL and network.",
+    "rustMatcher": {
+      "units": "matches/s",
+      "rates": [
+        547453.87,
+        554905.98,
+        536364.15
+      ],
+      "median": 547453.87,
+      "tradesPerRun": 100000,
+      "activeOrdersAfter": 0,
+      "root": "0xce16a1f104c70cce135915cee3a3ce26"
+    },
+    "tsMatcher": {
+      "units": "matches/s",
+      "rates": [
+        146933.01,
+        143462.26,
+        143244.68
+      ],
+      "median": 143462.26,
+      "tradesPerRun": 100000,
+      "activeOrdersAfter": 0,
+      "root": "0xce16a1f104c70cce135915cee3a3ce26"
+    },
+    "tsAccount": {
+      "units": "offer + resolve pairs/s",
+      "rates": [
+        32780.57,
+        32417.06,
+        32224.3
+      ],
+      "median": 32417.06,
+      "sameSwaps": 25000,
+      "sameOffdelta": "-25000000000000000",
+      "quoteOffdelta": "75000000",
+      "peakOpenOffers": 5
+    },
+    "tsOneCohort": {
+      "units": "signed Account operations/s",
+      "rates": [
+        8818.26,
+        8594.23,
+        8232.04
+      ],
+      "median": 8594.23,
+      "independentHubCohorts": 1,
+      "uniqueUserAccounts": 50,
+      "committedSwaps": 1000,
+      "committedFrames": 50
+    },
+    "tsAggregate": {
+      "units": "signed Account operations/s",
+      "rates": [
+        33682.28,
+        29273.49,
+        32592.72
+      ],
+      "median": 32592.72,
+      "independentHubCohorts": 16,
+      "uniqueUserAccounts": 1000,
+      "committedSwaps": 10000,
+      "committedFrames": 1000
+    }
+  },
+  "storage": {
+    "accounts": 100000,
+    "hotAccounts": 10000,
+    "memoryMode": "hot",
+    "dbBytes": 73440278,
+    "peakRss": 917538424,
+    "rssCapBytes": 2147483648,
+    "readLatencyMs": {
+      "count": 4,
+      "min": 1.035,
+      "p50": 5.029,
+      "p95": 6.123,
+      "p99": 6.123,
+      "max": 15.288
+    },
+    "touchDurableMs": {
+      "count": 11,
+      "min": 6.382,
+      "p50": 7.708,
+      "p95": 8.81,
+      "p99": 8.81,
+      "max": 11.177
+    },
+    "coldRestart": {
+      "openMs": 10.952,
+      "readFirstPageMs": 4.21,
+      "latestHeight": 14
+    }
+  },
+  "review": {
+    "model": "Gemini 4 Neon Medium",
+    "scope": "Second opinion on measurement code. Verified trade numerator, missed durability and token dimensions. Applied the open-offer limit per Account.",
+    "costUsd": null
+  }
+}

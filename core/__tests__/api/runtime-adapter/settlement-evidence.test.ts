@@ -26,17 +26,19 @@ const leftId = entity('11');
 const rightId = entity('22');
 const offerId = 'settlement-offer-1';
 
-const makeSettlementEnv = (pending = false) => {
+const makeSettlementEnv = (pending = false, orders = 1) => {
   const env = createEmptyEnv('settlement-evidence');
   const signerId = addr('aa');
   const jurisdiction = makeJurisdiction('J1', 31_337, 'dd', 'ee');
   const state = makeState(leftId, signerId, jurisdiction);
   const pairId = canonicalPair(1, 2).pairId;
-  let book = createBook({ bucketWidthTicks: 1n, maxOrders: 10, stpPolicy: 0 });
-  book = applyCommand(book, {
-    kind: 0, ownerId: rightId, orderId: 'resting-ask', side: 1, tif: 0,
-    postOnly: true, priceTicks: 2n, qtyLots: 1n,
-  }).state;
+  let book = createBook({ bucketWidthTicks: 1n, maxOrders: Math.max(10, orders), stpPolicy: 0 });
+  for (let index = 0; index < orders; index += 1) {
+    book = applyCommand(book, {
+      kind: 0, ownerId: rightId, orderId: index === 0 ? 'resting-ask' : `ask-${index}`, side: 1, tif: 0,
+      postOnly: true, priceTicks: 2n, qtyLots: 1n,
+    }).state;
+  }
   state.orderbookExt = {
     books: new Map([[pairId, book]]), orderPairs: new Map(), pairDimensions: new Map(), referrals: new Map(),
     hubProfile: {
@@ -157,6 +159,19 @@ test('settlement evidence returns exact queue digests and certified-frame lifecy
     ...response,
     book: { ...response.book, liveOrderCount: 'all' },
   })).toThrow('RADAPTER_SETTLEMENT_BOOK_RESPONSE_LIVE_COUNT_INVALID');
+});
+
+test('settlement bounds the resting-order sample and checks its count against the committed book', () => {
+  for (const orders of [0, 1, 64, 65]) {
+    const response = buildSettlementEvidence(makeSettlementEnv(false, orders), request);
+    const { book } = decodeSettlementEvidenceResponse(response);
+    expect(book?.liveOrderCount).toBe(orders);
+    expect(book?.liveOrderSample).toHaveLength(Math.min(64, orders));
+    expect(() => decodeSettlementEvidenceResponse({
+      ...response,
+      book: { ...book, liveOrderCount: orders === 0 ? 1 : 0 },
+    })).toThrow('RADAPTER_SETTLEMENT_BOOK_RESPONSE_LIVE_SAMPLE_COUNT_MISMATCH');
+  }
 });
 
 test('settlement evidence reports only the current committed Account head', () => {

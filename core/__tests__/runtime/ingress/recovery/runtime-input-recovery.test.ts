@@ -5,6 +5,7 @@ import { createFrameExecutionState } from '../../../../runtime/frame/intake/exec
 import { restoreUndurableRuntimeInput } from '../../../../runtime/frame/intake/recovery';
 import { discardRejectedEntityInput } from '../../../../runtime/frame/intake/discard';
 import { RuntimeEntityInputApplyError } from '../../../../runtime/mempool/entity-inputs';
+import { FailureDispositionError, retryFailure, storageFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { MalformedEntityFrameInputError } from '../../../../entity/tx/processing/invariant-errors';
 import { registerStructuredLogSink, type StructuredLogEvent } from '../../../../support/logger';
 import { rejectMalformedEntityInput } from '../../../../runtime/admit/entity-input-staging';
@@ -27,6 +28,31 @@ describe('Runtime undurable input recovery', () => {
   afterEach(() => {
     delete process.env['XLN_REJECT_FAIL_FAST'];
   });
+  test('only malformed live ingress may be dropped when the same diagnostic crosses the Entity boundary', () => {
+    const env = createEmptyEnv('runtime-entity-admission-dispositions');
+    const context = createRuntimeEntityInputBatchContext([]);
+    const routingDeps = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
+    const input = entityInput('66');
+    const malformed = new MalformedEntityFrameInputError('openAccount', 'PEER_INVALID');
+    const message = malformed.message;
+    for (const [cause, disposition] of [
+      [malformed, 'reject'],
+      [retryFailure('HEAD_STALE', message), 'retry'],
+      [new FailureDispositionError('dispute', 'SIGNED_REPLAY_UNSAFE', message), 'dispute'],
+      [storageFailure('WAL_APPEND_FAILED', message), 'halt_runtime'],
+      [new Error(message), 'halt_runtime'],
+    ] as const) {
+      const failure = new RuntimeEntityInputApplyError(input, false, cause);
+      expect(failure.disposition).toBe(disposition);
+      expect(failure.cause).toBe(cause);
+      expect(rejectMalformedEntityInput(env, failure, 0, context, { isReplay: true, routingDeps })).toBe(false);
+      expect(rejectMalformedEntityInput(env, failure, 0, context, { isReplay: false, routingDeps }))
+        .toBe(cause === malformed);
+    }
+    expect(context.inputOutcomes).toHaveLength(1);
+    expect(context.inputOutcomes[0]?.outcome).toEqual({ kind: 'rejected', code: 'PEER_INVALID' });
+  });
+
   test('Entity rejection remains observable under the production WARN threshold', () => {
     const env = createEmptyEnv('runtime-entity-reject-warn');
     env.scenarioMode = false;

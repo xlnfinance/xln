@@ -1,3 +1,4 @@
+import { ethers } from 'ethers';
 import { authorizeEvmFeeLimits, initialEvmFeeLimits } from './evm/evm-fee-authorization';
 import { evmPayerSigner } from './evm/evm-replacement';
 import {
@@ -36,11 +37,19 @@ export const beginJPreparation = async (
   let fail!: (error: unknown) => void;
   const started = new Promise<void>((resolve, reject) => { ready = resolve; fail = reject; });
   const task = adapter.submitTx(batch, { ...options, prepareOnly: async prepared => {
-    validatePreparedJBatch(env, jurisdictionName, batch, prepared.rawTransaction);
-    const record = adapter.mode === 'tron' ? markLocalJSubmitRuntimeTx({ type: 'recordJPreparedTransaction',
-      data: { jurisdictionName, attemptId: attempt.attemptId, rawTransaction: prepared.rawTransaction } })
-      : await authorizeEvmFeeLimits(await evmPayerSigner(env, adapter, batch, prepared.rawTransaction),
-        jurisdictionName, attempt.attemptId, prepared.rawTransaction, initialEvmFeeLimits(prepared.rawTransaction, adapter.evmFeeCeilingWei));
+    const decoded = validatePreparedJBatch(env, jurisdictionName, batch, prepared.rawTransaction);
+    if (
+      (adapter.mode === 'tron') !== !('chainId' in decoded) ||
+      decoded.hash !== prepared.transactionHash.toLowerCase() ||
+      decoded.nonce !== prepared.transactionNonce
+    ) {
+      throw new Error('J_PREPARATION_IDENTITY_MISMATCH');
+    }
+    const record = decoded instanceof ethers.Transaction
+      ? await authorizeEvmFeeLimits(await evmPayerSigner(env, adapter, batch, decoded),
+        jurisdictionName, attempt.attemptId, decoded, initialEvmFeeLimits(decoded, adapter.evmFeeCeilingWei))
+      : markLocalJSubmitRuntimeTx({ type: 'recordJPreparedTransaction',
+        data: { jurisdictionName, attemptId: attempt.attemptId, rawTransaction: prepared.rawTransaction } });
     const committed = new Promise<JPreparedTransactionAcceptance>((resolve, reject) => {
       const unsubscribe = registerRuntimeFrameCommitCallback(env, ({ runtimeInput }) => {
         if (!runtimeInput.runtimeTxs.some(tx => (tx.type === 'recordJPreparedTransaction' || tx.type === 'replaceJPreparedTransaction')

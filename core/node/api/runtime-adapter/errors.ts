@@ -29,9 +29,8 @@ export class RuntimeAdapterError extends Error {
 export const toRuntimeAdapterErrorPayload = (error: unknown): RuntimeAdapterErrorPayload => {
   if (error instanceof RuntimeAdapterError) return error.toPayload();
   const message = error instanceof Error ? error.message : String(error || 'Runtime adapter error');
-  // A committed-state read that races an in-flight frame writer is contention,
-  // not corruption: the very next read succeeds once the writer publishes.
-  if (error instanceof RuntimeCommittedStateUnavailableError) {
+  // A read blocked by a halted writer needs recovery before it can succeed.
+  if (error instanceof RuntimeCommittedStateUnavailableError && error.retryable) {
     return { code: 'E_INTERNAL', message, retryable: true, retryAfterMs: 50 };
   }
   return {
