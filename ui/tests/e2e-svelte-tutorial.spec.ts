@@ -1,3 +1,4 @@
+import { selectLocalVaultPreset } from './svelte-wallet';
 import { expect, test } from '@playwright/test';
 import { WALLET_LESSONS } from '../../frontend/src/lib/tutorial/curriculum';
 
@@ -11,6 +12,7 @@ test(
     await page.getByRole('button', { name: 'Create or restore a personal wallet', exact: true }).click();
     await page.locator('#name').fill(`tutorial-${crypto.randomUUID()}`);
     await page.getByLabel('Secret passphrase', { exact: true }).fill('Disposable tutorial test wallet 2026!');
+    await selectLocalVaultPreset(page);
     await page.getByRole('button', { name: 'Derive wallet', exact: true }).click();
     await page.getByRole('button', { name: 'Start', exact: true }).click();
     await expect(page.getByTestId('context-current')).toBeVisible();

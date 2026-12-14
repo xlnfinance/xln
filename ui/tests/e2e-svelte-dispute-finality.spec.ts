@@ -1,3 +1,4 @@
+import { selectLocalVaultPreset } from './svelte-wallet';
 import { expect, test, type Page } from '@playwright/test';
 import { ZeroHash } from 'ethers';
 import type { RuntimeReplica } from '../../core/runtime/types';
@@ -46,7 +47,7 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
     await page.getByLabel('Secret passphrase', { exact: true }).fill('Disposable local dispute E2E 2026!');
     // Exercise finalization with an explicitly persistent local authority lease.
     // The normal 10-minute auto-lock must not be bypassed by clock control.
-    await page.getByRole('button', { name: /^Advanced Standard/ }).click();
+    await selectLocalVaultPreset(page);
     await page.locator('#unlock-duration').selectOption('forever');
     await page.getByRole('button', { name: 'Derive wallet', exact: true }).click();
     await page.getByRole('button', { name: 'Start', exact: true }).click();

@@ -1,3 +1,4 @@
+import { selectLocalVaultPreset } from './svelte-wallet';
 import { expect, test, type Page } from '@playwright/test';
 import { deriveDelta } from '../../core/account/utils';
 import type { RuntimeReplica } from '../../core/runtime/types';
@@ -30,6 +31,7 @@ async function derive(page: Page, name: string) {
   await page.getByRole('button', { name: 'Create or restore a personal wallet', exact: true }).click();
   await page.locator('#name').fill(name);
   await page.getByLabel('Secret passphrase', { exact: true }).fill(SECRET);
+  await selectLocalVaultPreset(page);
   await page.getByRole('button', { name: 'Derive wallet', exact: true }).click();
 }
 

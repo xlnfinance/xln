@@ -1,3 +1,4 @@
+import { selectLocalVaultPreset } from './svelte-wallet';
 import { expect, test, type Page } from '@playwright/test';
 import { formatUnits, parseUnits } from 'ethers';
 import { deriveDelta } from '../../core/account/utils';
@@ -41,6 +42,7 @@ test('Svelte cross tutorial uses a visible quote and proves delivery with a pers
   const name = `cross-guide-${crypto.randomUUID()}`;
   await page.locator('#name').fill(name);
   await page.getByLabel('Secret passphrase', { exact: true }).fill('Disposable cross tutorial E2E 2026!');
+  await selectLocalVaultPreset(page);
   await page.getByRole('button', { name: 'Derive wallet', exact: true }).click();
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   const sourceId = await page.getByTestId('context-current').getAttribute('data-entity-id');

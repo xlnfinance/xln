@@ -15,14 +15,16 @@
  * - Future PQ note: when XLN adds PQ signing derived from BrainVault `root`, this local
  *   record can store `root` (or derived PQ seeds) alongside the mnemonic under the same AEAD.
  */
-import { argon2id } from 'hash-wasm';
+import {
+  ARGON2_HASH_BYTES,
+  ARGON2_ITERATIONS,
+  ARGON2_MEMORY_KIB,
+  ARGON2_PARALLELISM,
+  type PasswordKeyRequest,
+} from './passwordVaultParams';
 
 const PREFIX = 'xln-password-vault:';
 const VERSION = 2;
-const ARGON2_MEMORY_KIB = 65_536;
-const ARGON2_ITERATIONS = 3;
-const ARGON2_PARALLELISM = 1;
-const ARGON2_HASH_BYTES = 32;
 
 type PasswordVaultRecord = {
   version: typeof VERSION;
@@ -46,37 +48,33 @@ const identity = (id: string): string => id.trim().toLowerCase();
 const aad = (id: string, m: number, t: number, p: number): Uint8Array<ArrayBuffer> =>
   new TextEncoder().encode(`${PREFIX}${identity(id)}:${VERSION}:argon2id:${m}:${t}:${p}`);
 
-const keyFor = async (
-  password: string,
-  salt: Uint8Array<ArrayBuffer>,
-  m: number,
-  t: number,
-  p: number,
-): Promise<CryptoKey> => {
+// The wallet page prohibits dynamic code compilation. Load the Argon2id
+// WebAssembly in a dedicated same-origin worker, under the existing CSP.
+const keyFor = async (password: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> => {
+  const worker = new Worker(new URL('./passwordVault.worker.ts', import.meta.url), { type: 'module' });
   const bytes = new TextEncoder().encode(password.normalize('NFKD'));
-  let derived: Uint8Array | undefined;
+  let keyMaterial: Uint8Array<ArrayBuffer> | undefined;
   try {
-    derived = await argon2id({
-      password: bytes,
-      salt,
-      memorySize: m,
-      iterations: t,
-      parallelism: p,
-      hashLength: ARGON2_HASH_BYTES,
-      outputType: 'binary',
+    keyMaterial = await new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
+      worker.onmessage = ({ data }: MessageEvent<unknown>) => {
+        if (data instanceof Uint8Array && data.buffer instanceof ArrayBuffer && data.length === ARGON2_HASH_BYTES) {
+          resolve(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+        } else {
+          reject(new Error(data === 'PASSWORD_VAULT_DERIVATION_FAILED' ? data : 'PASSWORD_VAULT_RESULT_INVALID'));
+        }
+      };
+      worker.onerror = () => reject(new Error('PASSWORD_VAULT_WORKER_FAILED'));
+      worker.onmessageerror = () => reject(new Error('PASSWORD_VAULT_MESSAGE_FAILED'));
+      worker.postMessage({ password: bytes, salt } satisfies PasswordKeyRequest, [bytes.buffer]);
     });
-    const keyMaterial = new Uint8Array(derived);
-    try {
-      return await crypto.subtle.importKey('raw', keyMaterial, { name: 'AES-GCM', length: 256 }, false, [
-        'encrypt',
-        'decrypt',
-      ]);
-    } finally {
-      keyMaterial.fill(0);
-    }
+    return await crypto.subtle.importKey('raw', keyMaterial, { name: 'AES-GCM', length: 256 }, false, [
+      'encrypt',
+      'decrypt',
+    ]);
   } finally {
-    bytes.fill(0);
-    derived?.fill(0);
+    worker.terminate();
+    if (bytes.byteLength) bytes.fill(0);
+    keyMaterial?.fill(0);
   }
 };
 
@@ -87,7 +85,7 @@ export async function encryptPasswordVault(id: string, seed: string, password: s
   if (!seed.trim() || !identity(id)) throw new Error('Wallet is not unlocked.');
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await keyFor(password, salt, ARGON2_MEMORY_KIB, ARGON2_ITERATIONS, ARGON2_PARALLELISM);
+  const key = await keyFor(password, salt);
   const plaintext = new TextEncoder().encode(seed);
   try {
     const ciphertext = await crypto.subtle.encrypt(
@@ -132,7 +130,7 @@ export async function decryptPasswordVault(id: string, raw: string, password: st
     iv = decode(record['iv']),
     ciphertext = decode(record['ciphertext']);
   if (salt.length !== 16 || iv.length !== 12 || ciphertext.length < 17) throw new Error('Invalid encrypted wallet.');
-  const key = await keyFor(password, salt, ARGON2_MEMORY_KIB, ARGON2_ITERATIONS, ARGON2_PARALLELISM);
+  const key = await keyFor(password, salt);
   let plaintext: ArrayBuffer;
   try {
     plaintext = await crypto.subtle.decrypt(

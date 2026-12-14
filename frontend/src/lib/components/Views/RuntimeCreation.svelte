@@ -1252,12 +1252,12 @@
     };
     terminateWorkers();
 
-    const orderedResults = finalizeShards(runShardSlots);
-
     let masterKey: Uint8Array | null = null;
     let entropy: Uint8Array | null = null;
     try {
-      masterKey = await combineShardsWithParams(orderedResults, run.factor, {
+      // finalizeShards validates and returns the same slot array. Only
+      // wipeRunShards owns its buffers, including on failed validation.
+      masterKey = await combineShardsWithParams(finalizeShards(runShardSlots), run.factor, {
         algId: run.algId,
         shardMemoryKb: run.shardMemoryKb,
       });
@@ -1322,7 +1322,6 @@
     } finally {
       masterKey?.fill(0);
       entropy?.fill(0);
-      for (const shard of orderedResults) shard.fill(0);
       wipeRunShards();
       if (derivationRun === run) {
         passphrase = '';

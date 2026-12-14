@@ -176,7 +176,8 @@ describe('vault runtime creation lock', () => {
     expect(store).toContain('assertRuntimeAuthorityLease(runtime);');
     expect(store).toContain('VAULT_UNLOCK_EXPIRED:');
     expect(store).toContain('await vaultOperations.lockExpiredRuntimeLeases();');
-    expect(panel).toContain("const connected = status === 'connected' && !booting && Boolean(activeEntityId);");
+    expect(panel).toContain("useApp(s => s.adapterStatus === 'connected' && !s.booting && Boolean(s.activeEntityId))");
+    expect(panel).toContain('const connected = useWalletConnected();');
     expect(panel).toContain('if (!connected)');
     expect(panel).toContain('<Gate />');
     expect(adapter).toContain('useApp.getState().lockAll();');

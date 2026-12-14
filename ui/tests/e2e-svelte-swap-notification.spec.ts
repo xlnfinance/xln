@@ -1,3 +1,4 @@
+import { selectLocalVaultPreset } from './svelte-wallet';
 import { expect, test, type Page } from '@playwright/test';
 import { deriveDelta } from '../../core/account/utils';
 import type { RuntimeReplica } from '../../core/runtime/types';
@@ -27,6 +28,7 @@ for (const width of [1280, 390]) test(`Svelte swap completion leaves the form us
   await page.getByRole('button', { name: 'Create or restore a personal wallet', exact: true }).click();
   await page.locator('#name').fill(`swap-notice-${crypto.randomUUID()}`);
   await page.getByLabel('Secret passphrase', { exact: true }).fill('Disposable swap notification E2E 2026!');
+  await selectLocalVaultPreset(page);
   await page.getByRole('button', { name: 'Derive wallet', exact: true }).click();
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   await page.getByRole('button', { name: 'Accounts', exact: true }).click();

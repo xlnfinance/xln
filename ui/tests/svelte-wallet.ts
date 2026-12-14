@@ -27,3 +27,13 @@ export async function openSvelteWallet(page: Page) {
   await page.getByTestId('hub-discovery-card').filter({ hasText: 'H1' }).getByTestId('hub-connect-button').click();
   await expect(page.getByTestId('account-preview').first()).toBeVisible();
 }
+
+/** Select the disposable wallet preset explicitly, leaving production defaults intact. */
+export async function selectLocalVaultPreset(page: Page): Promise<void> {
+  const host = new URL(page.url()).hostname;
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(host)) throw new Error('SVELTE_TEST_VAULT_LOCAL_ONLY');
+  await page.getByRole('button', { name: /^Advanced Standard/ }).click();
+  await page.getByRole('button', { name: '1 Test', exact: true }).click();
+  await page.getByRole('button', { name: /^Advanced Test · 1 shard/ }).click();
+  await expect(page.getByText('Testing work factor (1 shard)', { exact: false })).toBeVisible();
+}

@@ -20,6 +20,12 @@ test('password vault roundtrips with Argon2id v2 and randomizes encryption witho
   expect(await decryptPasswordVault('wallet-1', first, password)).toBe(seed);
 }, 30_000);
 
+test('the worker decrypts an unchanged v2 wallet written before worker isolation', async () => {
+  const record =
+    '{"version":2,"kdf":"argon2id","m":65536,"t":3,"p":1,"salt":"S3xBjWeNuBcLmoFWVtm1DA==","iv":"1PWVfk5v5Nkfi4j3","ciphertext":"/fFWRZa50HCjG3JUa1KWlXV0hTp8g3KM0UurXhE/+KPmYwlJwrT5g/CgoZ2hLkU="}';
+  expect(await decryptPasswordVault('wallet-1', record, password)).toBe(seed);
+}, 30_000);
+
 test('password vault normalizes Unicode passwords with NFKD', async () => {
   const nfc = 'caf\u00e9-wallet-pw';
   const nfd = 'cafe\u0301-wallet-pw';
