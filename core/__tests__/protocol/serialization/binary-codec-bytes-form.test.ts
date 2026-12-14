@@ -34,6 +34,30 @@ describe('binary codec byte form', () => {
     }
   });
 
+  test('single-pass payload bytes match prepared packing for raw and shared nested values', () => {
+    const digest = `0x${'a1'.repeat(32)}`;
+    const other = `0x${'08'.repeat(32)}`;
+    const prepared = canonicalizeBinaryPayload({ digest, absent: undefined, buffer: Buffer.from([3, 1]) });
+    const duplicateKeys = new Map([[{ digest }, 7n], [{ digest }, 2n]]);
+    const payloads = [
+      [prepared, prepared], new Map([[digest, prepared], [other, prepared]]),
+      { z: prepared, a: new Set([other, digest, undefined]), q: duplicateKeys },
+      { nested: [{ [digest]: digest, amount: 1n << 160n }], at: new Date(1_000) },
+      { ['__proto__']: digest, empty: null, [Symbol('metadata')]: other },
+    ];
+    for (const value of payloads) {
+      const options = { omitSymbolKeys: true };
+      const reference = packPreorderedBinaryPayload(canonicalizeBinaryPayload(value, options));
+      expect(hex(encodeBinaryPayload(value, options))).toBe(hex(reference));
+      withSharedBinaryProjection(() => {
+        expect(hex(encodeBinaryPayload(value, options))).toBe(hex(reference));
+        expect(hex(encodeBinaryPayload(value, options))).toBe(hex(reference));
+      });
+    }
+    expect(() => encodeBinaryPayload({ [Symbol('metadata')]: digest })).toThrow('symbol-key');
+    expect(prepared.digest).toBe(digest);
+  });
+
   test('a payload preparation marker cannot admit undefined into consensus bytes', () => {
     for (const value of [{ missing: undefined }, [undefined], new Map([['missing', undefined]]), new Set([undefined])]) {
       expect(() => encodeCanonicalConsensusBytes(value)).toThrow('type=undefined');

@@ -244,7 +244,10 @@ const canonicalize = (
   // Payload preparation preserves undefined and leaves hex as text. Its
   // marker certifies key order, not the stricter consensus representation:
   // skipping this walk changed hashes and admitted undefined after preparation.
-  if (alreadyCanonical && preserveUndefined) return value;
+  if (alreadyCanonical && preserveUndefined) {
+    // Preparation marks key order only. Marked children still need hex projection.
+    return projectHex ? projectBinaryValue(value) : value;
+  }
   if (stack.has(value)) throw new Error(`XLN_BINARY_CODEC_CYCLE:path=${path}`);
 
   if (value instanceof Date) {
@@ -350,8 +353,7 @@ const canonicalize = (
   }
 };
 
-const packCanonical = (canonical: unknown): Uint8Array => {
-  const body = packBinaryValue(canonical);
+const frameBinaryBody = (body: Uint8Array): Uint8Array => {
   const encoded = new Uint8Array(1 + body.byteLength);
   encoded[0] = XLN_BINARY_MSGPACK_MAGIC;
   encoded.set(body, 1);
@@ -371,7 +373,7 @@ export const packTransportValue = (value: unknown): Uint8Array => packBinaryValu
  * values the caller has already put in canonical shape (sorted plain keys,
  * scalars and bytes): the bytes then equal encodeBinaryPayload's.
  */
-export const packPreorderedBinaryPayload = (value: unknown): Uint8Array => packCanonical(value);
+export const packPreorderedBinaryPayload = (value: unknown): Uint8Array => frameBinaryBody(packBinaryValue(value));
 export const unpackTransportValue = (bytes: Uint8Array): unknown => msgpackCodec.unpack(bytes);
 
 /**
@@ -442,9 +444,12 @@ export const canonicalConsensusValuesEqual = (left: unknown, right: unknown): bo
 export const encodeBinaryPayload = (
   value: unknown,
   options: { omitSymbolKeys?: boolean } = {},
-): Uint8Array => packCanonical(
-  canonicalize(value, '$', new Set(), true, options.omitSymbolKeys === true, false),
-);
+): Uint8Array => {
+  // Project new values during validation, preserving the framed payload's
+  // undefined policy. Avoid a second full-tree clone before packing.
+  const prepared = canonicalize(value, '$', new Set(), true, options.omitSymbolKeys === true, true);
+  return frameBinaryBody(asBytes(msgpackCodec.pack(prepared)));
+};
 
 export const decodeBinaryPayload = (
   bytes: Uint8Array,
