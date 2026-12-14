@@ -17,6 +17,7 @@ test('orderbook book operations match the shared TypeScript book vector', () => 
   expect(actual.cases.map(testCase => testCase.name)).toEqual([
     'resume-stp-cancels-resting-taker',
     'resume-skips-suspended-taker',
+    'resume-skips-inactive-bid-and-prunes-on-incoming-ask',
     'resume-takes-newest-eligible-order',
     'out-of-band-sweep-cancel-order',
     'full-book-cancels-resting-remainder',

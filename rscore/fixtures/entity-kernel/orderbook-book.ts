@@ -42,8 +42,9 @@ type AddStep = Readonly<{
   qtyLots: string;
   timeInForce: 0 | 1 | 2;
   suspended: Suspended;
+  inactive?: readonly string[];
 }>;
-type ResumeStep = Readonly<{ kind: 'resume'; suspended: Suspended }>;
+type ResumeStep = Readonly<{ kind: 'resume'; suspended: Suspended; inactive?: readonly string[] }>;
 type SweepStep = Readonly<{ kind: 'sweep'; minPriceTicks: string; maxPriceTicks: string }>;
 type BookStep = AddStep | ResumeStep | SweepStep;
 
@@ -73,9 +74,11 @@ const projectEvent = (event: BookEvent): string => {
   }
 };
 
-const options = (suspended: Suspended): ApplyCommandOptions => ({
-  makerDisposition: maker =>
-    suspended === 'all' || suspended.includes(maker.orderId) ? 'suspended' : 'eligible',
+const options = ({ suspended, inactive }: AddStep | ResumeStep): ApplyCommandOptions => ({
+  makerDisposition: maker => {
+    if (inactive?.includes(maker.orderId)) return 'cancel';
+    return suspended === 'all' || suspended.includes(maker.orderId) ? 'suspended' : 'eligible';
+  },
   executionQtyMultipleAtPrice: priceTicks => getSwapExactQuoteLotMultipleAtPriceForDimensions(
     BASE_TOKEN_DECIMALS,
     QUOTE_TOKEN_DECIMALS,
@@ -109,7 +112,7 @@ const applyAdd = (book: BookState, step: AddStep): [BookState, StepResult] => {
       postOnly: false,
       priceTicks: BigInt(step.priceTicks),
       qtyLots: BigInt(step.qtyLots),
-    }, options(step.suspended));
+    }, options(step));
     const next = commitBookOverlay(result.state);
     return [next, snapshot(next, 'applied', result.events)];
   } catch (error) {
@@ -121,7 +124,7 @@ const applyAdd = (book: BookState, step: AddStep): [BookState, StepResult] => {
 };
 
 const applyResume = (book: BookState, step: ResumeStep): [BookState, StepResult] => {
-  const resumed = resumeCrossedBook(book, options(step.suspended));
+  const resumed = resumeCrossedBook(book, options(step));
   if (!resumed) return [book, snapshot(book, 'idle', [])];
   const next = commitBookOverlay(resumed.state);
   return [next, snapshot(next, 'applied', resumed.events, { takerOrderId: resumed.takerOrderId })];
@@ -192,6 +195,18 @@ const cases: readonly BookCase[] = [
       add('a:ask', 'owner-a', 'ask', 100n),
       add('b:bid', 'owner-b', 'bid', 100n, ['a:ask']),
       { kind: 'resume', suspended: ['b:bid'] },
+    ],
+  },
+  {
+    name: 'resume-skips-inactive-bid-and-prunes-on-incoming-ask',
+    maxOrders: 16,
+    steps: [
+      add('a:ask', 'owner-a', 'ask', 100n),
+      add('b:bid', 'owner-b', 'bid', 100n, ['a:ask']),
+      { kind: 'resume', suspended: [], inactive: ['b:bid'] },
+      // An unfilled FOK rolls back the tentative removal, including the event hash.
+      { ...add('c:fok', 'owner-c', 'ask', 100n), timeInForce: 2, inactive: ['b:bid'] },
+      { ...add('c:ask', 'owner-c', 'ask', 100n), inactive: ['b:bid'] },
     ],
   },
   {

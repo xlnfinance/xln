@@ -59,9 +59,13 @@ enum Operation {
         qty_lots: String,
         time_in_force: u8,
         suspended: Suspended,
+        #[serde(default)]
+        inactive: Vec<String>,
     },
     Resume {
         suspended: Suspended,
+        #[serde(default)]
+        inactive: Vec<String>,
     },
     #[serde(rename_all = "camelCase")]
     Sweep {
@@ -86,10 +90,14 @@ fn bigint(value: &str) -> BigInt {
     value.parse().expect("fixture bigint")
 }
 
-fn classifier(
-    suspended: &Suspended,
-) -> impl FnMut(&BookOrder) -> Result<MakerDisposition, EntityKernelError> + '_ {
+fn classifier<'a>(
+    suspended: &'a Suspended,
+    inactive: &'a [String],
+) -> impl FnMut(&BookOrder) -> Result<MakerDisposition, EntityKernelError> + 'a {
     move |order| {
+        if inactive.contains(&order.order_id) {
+            return Ok(MakerDisposition::Cancel);
+        }
         let is_suspended = match suspended {
             Suspended::All(value) => {
                 assert_eq!(value, "all", "unknown suspension marker");
@@ -176,6 +184,7 @@ fn apply_step(
             qty_lots,
             time_in_force,
             suspended,
+            inactive,
         } => {
             let input = AddOrder {
                 order_id: order_id.clone(),
@@ -185,15 +194,24 @@ fn apply_step(
                 qty_lots: bigint(qty_lots),
                 time_in_force: *time_in_force,
             };
-            let events = apply_gtc(book, input, dimensions, classifier(suspended), None)?;
+            let events = apply_gtc(
+                book,
+                input,
+                dimensions,
+                classifier(suspended, inactive),
+                None,
+            )?;
             Ok(if is_book_full(&events) {
                 observe(book, "book-full", &[], None, Vec::new())
             } else {
                 observe(book, "applied", &events, None, Vec::new())
             })
         }
-        Operation::Resume { suspended } => Ok(
-            match resume_crossed(book, dimensions, classifier(suspended), None)? {
+        Operation::Resume {
+            suspended,
+            inactive,
+        } => Ok(
+            match resume_crossed(book, dimensions, classifier(suspended, inactive), None)? {
                 Some((taker, events)) => observe(book, "applied", &events, Some(taker), Vec::new()),
                 None => observe(book, "idle", &[], None, Vec::new()),
             },
@@ -259,6 +277,7 @@ fn typescript_book_operations_replay_with_identical_events_and_commitments() {
         [
             "full-book-cancels-resting-remainder",
             "out-of-band-sweep-cancel-order",
+            "resume-skips-inactive-bid-and-prunes-on-incoming-ask",
             "resume-skips-suspended-taker",
             "resume-stp-cancels-resting-taker",
             "resume-takes-newest-eligible-order",

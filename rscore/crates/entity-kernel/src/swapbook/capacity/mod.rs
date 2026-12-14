@@ -3,7 +3,7 @@ use super::math::{base_amount_from_lots, pair_dimensions, quote_amount_from_weig
 use super::{BookOrder, SameJOffer, Side};
 use crate::EntityKernelError;
 use num_bigint::BigInt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Transient post-inbound Account projection. Missing tokens have zero capacity.
 pub type OrderbookCapacity = BTreeMap<(String, u32), BigInt>;
@@ -67,11 +67,25 @@ pub(crate) fn admit_match(
 /// cancelling its signed order or setting a persistent resolving flag.
 #[derive(Default)]
 pub(crate) struct OrderbookDebits {
-    pub pending: std::collections::BTreeSet<(String, u32)>,
-    pub released: std::collections::BTreeSet<(String, String)>,
+    pub pending: BTreeSet<(String, u32)>,
+    // External DisputeStarted can freeze an Account with offers still on the book.
+    pub inactive: BTreeSet<String>,
+    pub released: BTreeSet<(String, String)>,
 }
 
 impl OrderbookDebits {
+    pub fn observe_account(&mut self, account: &str, active: bool, pending_tokens: BTreeSet<u32>) {
+        if active {
+            self.pending.extend(
+                pending_tokens
+                    .into_iter()
+                    .map(|token| (account.to_owned(), token)),
+            );
+        } else {
+            self.inactive.insert(account.to_owned());
+        }
+    }
+
     pub fn observe_acknowledgements(
         &mut self,
         book: &super::OrderbookState,
@@ -83,7 +97,7 @@ impl OrderbookDebits {
             .filter(|commit| !commit.committed_via_new_frame)
         {
             let id = &commit.account_id;
-            let mut tokens = std::collections::BTreeSet::new();
+            let mut tokens = BTreeSet::new();
             let mut all = false;
             for row in &commit.transitions {
                 match orderbook_debit(&row.tx) {

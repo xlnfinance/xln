@@ -1856,15 +1856,7 @@ fn orderbook_capacity(
         .into_iter()
         .flat_map(|(account, view)| {
             let account = account_text(account);
-            if view.active {
-                debits.pending.extend(
-                    view.pending_debit_tokens
-                        .into_iter()
-                        .map(|token| (account.clone(), token)),
-                );
-            } else {
-                debits.released.retain(|(owner, _)| *owner != account);
-            }
+            debits.observe_account(&account, view.active, view.pending_debit_tokens);
             view.owner_out_capacity
                 .into_iter()
                 .map(move |(token, amount)| ((account.clone(), u32::from(token.get())), amount))

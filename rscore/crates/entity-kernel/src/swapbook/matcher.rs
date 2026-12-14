@@ -55,9 +55,11 @@ pub(crate) struct OrderbookEffects {
     absorbed_cross_offers: Vec<(String, String)>,
 }
 
+type MakerOverrides = BTreeMap<(String, String), MakerDisposition>;
+
 pub(crate) struct OrderbookPairJob {
     capacity: OrderbookCapacity,
-    suspended: BTreeSet<(String, String)>,
+    overrides: MakerOverrides,
     resumes: Vec<(usize, String)>,
     pair_ids: Vec<String>,
     state: OrderbookState,
@@ -73,7 +75,7 @@ struct UsdQuoteAuthority {
 
 struct OfferExecutionContext<'a> {
     deterministic: &'a DeterministicContext,
-    suspended: &'a BTreeSet<(String, String)>,
+    overrides: &'a MakerOverrides,
     usd_quote_authority: Option<&'a UsdQuoteAuthority>,
 }
 
@@ -134,7 +136,7 @@ impl OrderbookPairJob {
         let mut cross_trade_previewed = false;
         let execution = OfferExecutionContext {
             deterministic: context,
-            suspended: &self.suspended,
+            overrides: &self.overrides,
             usd_quote_authority: self.usd_quote_authority.as_ref(),
         };
         for (ordinal, account_id, offer) in &self.commands {
@@ -196,6 +198,22 @@ impl OrderbookPairJob {
         if let Some((books, pair_by_order)) = published_cross_book {
             self.state.books = books;
             self.state.pair_by_order = pair_by_order;
+        }
+        // Silent maker removal has no trade event. Reconcile only inactive
+        // rows against the final book so a rejected FOK keeps its old index.
+        for ((account, offer), disposition) in &self.overrides {
+            if *disposition == MakerDisposition::Cancel {
+                let id = format!("{account}:{offer}");
+                if let Some(pair) = self.state.pair_by_order.get(&id)
+                    && !self
+                        .state
+                        .books
+                        .get(pair)
+                        .is_some_and(|book| book.orders.contains_key(&id))
+                {
+                    self.state.pair_by_order.remove(&id);
+                }
+            }
         }
         Ok(OrderbookPairOutcome {
             pair_ids: self.pair_ids,
@@ -619,7 +637,7 @@ fn materialize_committed(
 fn classify_maker(
     offers: &BTreeMap<(String, String), SameJOffer>,
     resolving: &BTreeSet<(String, String)>,
-    suspended: &BTreeSet<(String, String)>,
+    overrides: &MakerOverrides,
     order: &BookOrder,
 ) -> Result<MakerDisposition, EntityKernelError> {
     let (account_id, offer_id) = split_order_id(&order.order_id)?;
@@ -630,7 +648,10 @@ fn classify_maker(
             order.order_id
         ))
     })?;
-    if resolving.contains(&key) || suspended.contains(&key) {
+    if let Some(disposition) = overrides.get(&key) {
+        return Ok(*disposition);
+    }
+    if resolving.contains(&key) {
         return Ok(MakerDisposition::Suspended);
     }
     let canonical = materialize_committed(&account_id, offer)?;
@@ -659,7 +680,7 @@ pub(super) fn validate_restored_state(state: &OrderbookState) -> Result<(), Enti
             classify_maker(
                 &state.offers,
                 &state.resolving_offers,
-                &BTreeSet::new(),
+                &MakerOverrides::new(),
                 order,
             )?;
             let (account_id, offer_id) = split_order_id(&order.order_id)?;
@@ -748,7 +769,7 @@ fn sweep_pair(
     pair_id: &str,
     policy: &PairPolicy,
     has_explicit_policy: bool,
-    suspended: &BTreeSet<(String, String)>,
+    overrides: &MakerOverrides,
     effects: &mut OrderbookEffects,
 ) -> Result<(), EntityKernelError> {
     let Some(book) = state.books.get(pair_id) else {
@@ -772,7 +793,7 @@ fn sweep_pair(
         .collect::<Result<Vec<_>, _>>()?;
     for order in candidates {
         let disposition =
-            classify_maker(&state.offers, &state.resolving_offers, suspended, &order)?;
+            classify_maker(&state.offers, &state.resolving_offers, overrides, &order)?;
         if disposition == MakerDisposition::Suspended {
             continue;
         }
@@ -781,6 +802,9 @@ fn sweep_pair(
             && cancel_order(book, &order.order_id)?
         {
             unindex_order_pair(state, pair_id, &order.order_id);
+        }
+        if disposition == MakerDisposition::Cancel {
+            continue;
         }
         queue_cancel(
             state,
@@ -1154,7 +1178,7 @@ fn drain_crossed(
                 classify_maker(
                     &state.offers,
                     &state.resolving_offers,
-                    execution.suspended,
+                    execution.overrides,
                     maker,
                 )
             },
@@ -1208,7 +1232,7 @@ fn prepare_resume(
         if classify_maker(
             &state.offers,
             &state.resolving_offers,
-            execution.suspended,
+            execution.overrides,
             order,
         )? != MakerDisposition::Eligible
         {
@@ -1312,7 +1336,7 @@ fn prepare_offer(
             &materialized.pair_id,
             &policy,
             has_explicit_policy,
-            execution.suspended,
+            execution.overrides,
             effects,
         )?;
     }
@@ -1421,7 +1445,7 @@ fn process_one_offer<'a>(
                 book,
                 input,
                 materialized.dimensions,
-                |maker| classify_maker(offers, resolving, execution.suspended, maker),
+                |maker| classify_maker(offers, resolving, execution.overrides, maker),
                 |maker, taker| {
                     // Source savings: execution is always at the ask, never
                     // generic maker price when a bid rests first.
@@ -1438,7 +1462,7 @@ fn process_one_offer<'a>(
                 book,
                 input,
                 materialized.dimensions,
-                |maker| classify_maker(offers, resolving, execution.suspended, maker),
+                |maker| classify_maker(offers, resolving, execution.overrides, maker),
                 Some(&mut admit),
             )?
         };
@@ -1510,7 +1534,7 @@ fn group_capacity_jobs(jobs: Vec<OrderbookPairJob>) -> Vec<OrderbookPairJob> {
             job.pair_ids.extend(group.pair_ids);
             job.commands.extend(group.commands);
             job.capacity.extend(group.capacity);
-            job.suspended.extend(group.suspended);
+            job.overrides.extend(group.overrides);
             job.resumes.extend(group.resumes);
             job.state.books.extend(group.state.books);
             job.state.offers.extend(group.state.offers);
@@ -1541,6 +1565,7 @@ fn released_crossed_pairs(
             continue;
         };
         if state.resolving_offers.contains(key)
+            || debits.inactive.contains(&key.0)
             || offer.cross_jurisdiction.is_some()
             || debits
                 .pending
@@ -1676,19 +1701,28 @@ pub(crate) fn prepare_orderbook_outputs(
         pair_state.offers = offers;
         pair_state.resolving_offers = resolving_offers;
         pair_state.pair_by_order = pair_by_order;
-        let suspended = pair_state
+        let overrides = pair_state
             .offers
             .iter()
-            .filter(|(key, offer)| {
-                offer.cross_jurisdiction.is_none()
-                    && debits
-                        .pending
-                        .contains(&(key.0.clone(), offer.want_token_id))
+            .filter_map(|(key, offer)| {
+                if offer.cross_jurisdiction.is_some() {
+                    return None;
+                }
+                let disposition = if debits.inactive.contains(&key.0) {
+                    MakerDisposition::Cancel
+                } else if debits
+                    .pending
+                    .contains(&(key.0.clone(), offer.want_token_id))
+                {
+                    MakerDisposition::Suspended
+                } else {
+                    return None;
+                };
+                Some((key.clone(), disposition))
             })
-            .map(|(key, _)| key.clone())
             .collect();
         jobs.push(OrderbookPairJob {
-            suspended,
+            overrides,
             resumes: resumes
                 .remove(&pair_id)
                 .map(|ordinal| (ordinal, pair_id.clone()))
@@ -2040,6 +2074,52 @@ mod tests {
         assert_eq!(resumed.matched_swaps, 1);
         assert!(apply(&mut state, &[], &debits).account_txs.is_empty());
         assert_eq!(state.books.values().next().unwrap().trade_count, 1);
+    }
+
+    #[test]
+    fn ack_cannot_trade_with_an_inactive_counterparty_on_either_side() {
+        let context = DeterministicContext::hlt_default();
+        let ask = resting_ask("a", "ask", 2, 18, 25_000_000, 1);
+        let bid = resting_bid("b", "bid", 2);
+        for (inactive, released, offer) in [("a", "b", "bid"), ("b", "a", "ask")] {
+            let mut state = OrderbookState::empty(20_000);
+            apply_orderbook_outputs(&mut state, &[upsert("a", &ask)], &context, "hub").unwrap();
+            let mut held = super::super::OrderbookDebits::default();
+            held.pending.insert(("a".into(), ask.want_token_id));
+            apply_with_debits(&mut state, &[upsert("b", &bid)], &context, "hub", &held).unwrap();
+            let before = state.books.clone();
+            let mut debits = super::super::OrderbookDebits::default();
+            debits.released.insert((released.into(), offer.into()));
+            debits.observe_account(inactive, false, BTreeSet::new());
+            let result = apply_with_debits(&mut state, &[], &context, "hub", &debits).unwrap();
+            assert_eq!(result.matched_swaps, 0);
+            assert!(result.account_txs.is_empty());
+            assert!(state.resolving_offers.is_empty());
+            assert_eq!(state.books, before);
+            assert_eq!(state.pair_by_order.len(), 2);
+        }
+    }
+
+    #[test]
+    fn incoming_bid_prunes_inactive_ask_without_a_resolve() {
+        let context = DeterministicContext::hlt_default();
+        let mut state = OrderbookState::empty(20_000);
+        let ask = resting_ask("a", "ask", 2, 18, 25_000_000, 1);
+        let bid = resting_bid("b", "bid", 2);
+        apply_orderbook_outputs(&mut state, &[upsert("a", &ask)], &context, "hub").unwrap();
+        let mut debits = super::super::OrderbookDebits::default();
+        debits.observe_account("a", false, BTreeSet::new());
+        let result =
+            apply_with_debits(&mut state, &[upsert("b", &bid)], &context, "hub", &debits).unwrap();
+        assert_eq!(result.matched_swaps, 0);
+        assert!(result.account_txs.is_empty());
+        assert!(state.resolving_offers.is_empty());
+        let book = state.books.values().next().unwrap();
+        assert_eq!(book.trade_count, 0);
+        assert_eq!(book.orders.len(), 1);
+        assert!(book.orders.contains_key("b:bid"));
+        assert_eq!(state.pair_by_order.len(), 1);
+        assert!(state.pair_by_order.contains_key("b:bid"));
     }
 
     #[test]

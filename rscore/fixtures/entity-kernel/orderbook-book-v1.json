@@ -162,6 +162,144 @@
     },
     {
       "maxOrders": 16,
+      "name": "resume-skips-inactive-bid-and-prunes-on-incoming-ask",
+      "steps": [
+        {
+          "expected": {
+            "bookCommitmentHash": "0xa20a5b032c02af619e4eeee5d7211bb7",
+            "eventHash": "9007197614209365",
+            "events": [
+              "ACK"
+            ],
+            "orderIds": [
+              "a:ask"
+            ],
+            "outcome": "applied",
+            "sweptOrderIds": [],
+            "takerOrderId": null
+          },
+          "step": {
+            "kind": "add",
+            "orderId": "a:ask",
+            "ownerId": "owner-a",
+            "priceTicks": "100",
+            "qtyLots": "1",
+            "side": "ask",
+            "suspended": [],
+            "timeInForce": 0
+          }
+        },
+        {
+          "expected": {
+            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad98",
+            "eventHash": "8505240276890282",
+            "events": [
+              "ACK"
+            ],
+            "orderIds": [
+              "a:ask",
+              "b:bid"
+            ],
+            "outcome": "applied",
+            "sweptOrderIds": [],
+            "takerOrderId": null
+          },
+          "step": {
+            "kind": "add",
+            "orderId": "b:bid",
+            "ownerId": "owner-b",
+            "priceTicks": "100",
+            "qtyLots": "1",
+            "side": "bid",
+            "suspended": [
+              "a:ask"
+            ],
+            "timeInForce": 0
+          }
+        },
+        {
+          "expected": {
+            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad98",
+            "eventHash": "8505240276890282",
+            "events": [],
+            "orderIds": [
+              "a:ask",
+              "b:bid"
+            ],
+            "outcome": "idle",
+            "sweptOrderIds": [],
+            "takerOrderId": null
+          },
+          "step": {
+            "inactive": [
+              "b:bid"
+            ],
+            "kind": "resume",
+            "suspended": []
+          }
+        },
+        {
+          "expected": {
+            "bookCommitmentHash": "0x4353e7e61d7d38a81ed4a35bc869ad98",
+            "eventHash": "8505240276890282",
+            "events": [
+              "REJECT:FOK cannot fill entirely:-"
+            ],
+            "orderIds": [
+              "a:ask",
+              "b:bid"
+            ],
+            "outcome": "applied",
+            "sweptOrderIds": [],
+            "takerOrderId": null
+          },
+          "step": {
+            "inactive": [
+              "b:bid"
+            ],
+            "kind": "add",
+            "orderId": "c:fok",
+            "ownerId": "owner-c",
+            "priceTicks": "100",
+            "qtyLots": "1",
+            "side": "ask",
+            "suspended": [],
+            "timeInForce": 2
+          }
+        },
+        {
+          "expected": {
+            "bookCommitmentHash": "0x0c090a8c47dc3e72db501f42c4e3dc53",
+            "eventHash": "609944071818256",
+            "events": [
+              "ACK"
+            ],
+            "orderIds": [
+              "a:ask",
+              "c:ask"
+            ],
+            "outcome": "applied",
+            "sweptOrderIds": [],
+            "takerOrderId": null
+          },
+          "step": {
+            "inactive": [
+              "b:bid"
+            ],
+            "kind": "add",
+            "orderId": "c:ask",
+            "ownerId": "owner-c",
+            "priceTicks": "100",
+            "qtyLots": "1",
+            "side": "ask",
+            "suspended": [],
+            "timeInForce": 0
+          }
+        }
+      ]
+    },
+    {
+      "maxOrders": 16,
       "name": "resume-takes-newest-eligible-order",
       "steps": [
         {

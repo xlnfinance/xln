@@ -16,6 +16,8 @@ pub(crate) const BOOK_FULL_REJECT: &str = "book-full";
 pub(crate) enum MakerDisposition {
     Eligible,
     Suspended,
+    // Inactive Account. Skip in quote selection, prune only on an actual match scan.
+    Cancel,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,7 +212,7 @@ fn next_indexed_maker<'a, F, I>(
     taker: &AddOrder,
     order_ids: I,
     classify: &mut F,
-) -> Result<Option<BookOrder>, EntityKernelError>
+) -> Result<Option<(BookOrder, MakerDisposition)>, EntityKernelError>
 where
     F: FnMut(&BookOrder) -> Result<MakerDisposition, EntityKernelError>,
     I: Iterator<Item = &'a String>,
@@ -223,8 +225,9 @@ where
         if !crosses(taker.side, &taker.price_ticks, &order.price_ticks) {
             return Ok(None);
         }
-        if classify(order)? == MakerDisposition::Eligible {
-            return Ok(Some(order.clone()));
+        let disposition = classify(order)?;
+        if disposition != MakerDisposition::Suspended {
+            return Ok(Some((order.clone(), disposition)));
         }
     }
     Ok(None)
@@ -242,9 +245,19 @@ where
         Side::Bid => Side::Ask,
         Side::Ask => Side::Bid,
     };
-    match maker_side {
-        Side::Bid => next_indexed_maker(state, taker, state.bids.values(), classify),
-        Side::Ask => next_indexed_maker(state, taker, state.asks.values(), classify),
+    loop {
+        let next = match maker_side {
+            Side::Bid => next_indexed_maker(state, taker, state.bids.values(), classify),
+            Side::Ask => next_indexed_maker(state, taker, state.asks.values(), classify),
+        }?;
+        match next {
+            None => return Ok(None),
+            Some((maker, MakerDisposition::Cancel)) => {
+                // TS matchPricePages drops this row without emitting a financial resolution.
+                cancel_order(state, &maker.order_id)?;
+            }
+            Some((maker, _)) => return Ok(Some(maker)),
+        }
     }
 }
 

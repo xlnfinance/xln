@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { expect, test } from 'bun:test';
 import { applyAccountInput, proposeAccountFrame } from '../../account/consensus';
 import { isProposedAccountFrame } from '../../account/consensus/result';
+import { applyAccountDisputeStarted } from '../../account/settlement/j-finality';
 import { createAccountConsensusContext } from '../../entity/account/account-consensus-context';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../account/crypto';
 import { generateLazyEntityId } from '../../entity/factory';
@@ -227,6 +228,71 @@ test.each(['ack', 'ack_frame', 'duplicate'])('signed %s releases the next crosse
     return frame.accountTxs.filter(tx => tx.type === 'swap_resolve').map(tx => tx.data.offerId);
   });
   expect(resolves).toEqual([[ask.offerId], [bid.offerId]]);
+});
+
+test('signed ACK skips a disputed bid and the next incoming ask retires it without either fill', async () => {
+  const { env, before, book, maker, taker, prior, ask, bid, input } = await crossed();
+  const hash = before.accounts.get(maker.id)?.pendingFrame?.stateHash;
+  assert(hash, 'Missing pending maker frame before ACK');
+  const buyer = getTestAccountForWrite(before, taker.id);
+  const { leftResponseSeconds, rightResponseSeconds } = buyer.state.disputeConfig;
+  applyAccountDisputeStarted(buyer, {
+    kind: 'dispute_started',
+    starterEntityId: taker.id,
+    initialProofbodyHash: '0x' + '44'.repeat(32),
+    initialNonce: 1,
+    initialProposerIsLeft: bid.makerIsLeft,
+    disputeStartTimestamp: 9,
+    disputeTimeout: 9 + leftResponseSeconds + rightResponseSeconds,
+    leftResponseSeconds,
+    rightResponseSeconds,
+    jNonce: 1,
+    starterInitialArguments: '0x',
+    starterCounterArguments: '0x',
+    starterCounterProofCommitment: '0x' + '00'.repeat(32),
+    observedBlockNumber: 1,
+  });
+
+  const { newState } = await applyEntityFrameWithMaterializedTestInfraContext(env, before, [await input()]);
+  const seller = newState.accounts.get(maker.id);
+  const frozen = newState.accounts.get(taker.id);
+  assert(seller && frozen, 'Missing accounts after ACK');
+  expect(seller.currentHeight).toBe(1);
+  expect(seller.currentFrame.stateHash).toBe(hash);
+  expect(seller.state.swapOffers.has(prior.offerId)).toBe(false);
+  expect(seller.state.swapOffers.has(ask.offerId)).toBe(true);
+  expect(frozen.status).toBe('disputed');
+  expect(frozen.state.swapOffers.has(bid.offerId)).toBe(true);
+  for (const account of [seller, frozen]) {
+    expect(account.pendingFrame).toBeUndefined();
+    expect(account.mempool).toEqual([]);
+  }
+  expect(releasedSamePairs(before, newState, new Map([[maker.id, hash]]))).toEqual(['1/2']);
+  const { ext, updated } = matchedBook(newState);
+  expect(updated.tradeCount).toBe(0);
+  expect(updated.tradeQtySum).toBe(0n);
+  expect(updated.eventHash).toBe(book.eventHash);
+  expect([...updated.orders]).toEqual([...book.orders]);
+  expect(new Map(ext.orderPairs)).toEqual(rebuildOrderbookPairIndex({ ...ext }));
+
+  // Resume skips the frozen bid. A new ask encounters it as a resting maker and removes only its book row.
+  const next = createEntityFrameCandidateState(newState);
+  const account = getTestAccountForWrite(next, maker.id);
+  const plan = buildIndependentMakerTakerPlan(next.entityId, 'after-dispute', 1, 1, 10_000_000n, price, price);
+  const tx = plan.makerPlans[0]?.offers[0];
+  assert(tx, 'Missing incoming ask');
+  const incoming = install(account, maker.id, tx);
+  const { leftEntity: fromEntity, rightEntity: toEntity } = account.state;
+  const offer = normalizeSwapOfferForOrderbook({ ...incoming, fromEntity, toEntity }, maker.id);
+  const result = processOrderbookSwaps(next, [markWorkingOrderbookOffer(offer)], { tokenRegistry: catalogTokenRegistry });
+  expect(result.accountTxs).toEqual([]);
+  const after = result.bookUpdates.find(row => row.pairId === '1/2')?.book;
+  assert(after, 'Missing 1/2 book after incoming ask');
+  expect(after.tradeCount).toBe(0);
+  expect(getBestBid(after)).toBeNull();
+  expect(getBestAsk(after)).toBe(price);
+  expect([...after.orders.values()].map(row => row.ownerId)).toEqual([maker.id, maker.id]);
+  expect(next.accounts.get(taker.id)?.state.swapOffers.has(bid.offerId)).toBe(true);
 });
 
 test('resumed matching respects capacity consumed by the acknowledged fill', async () => {
