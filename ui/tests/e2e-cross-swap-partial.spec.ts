@@ -13,7 +13,7 @@ import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { getSwapLotScaleForDecimals, requantizeRemainingSwapAtPriceForDimensions } from '../../core/books/swap';
 import { safeStringify } from '../../core/protocol/serialization';
 import { enterStack, readWalletCheckpoint } from './stack';
-import { expectBilateralCommit } from './cross-account';
+import { expectBilateralCommit, waitForOpeningHub } from './cross-account';
 
 type DebugWindow = Window & {
   __xln?: { env(): RuntimeReplica | null; adapter(): RuntimeAdapter | null; xln(): Promise<XLNModule> };
@@ -56,6 +56,7 @@ const readLeg = (page: Page, leg: Leg, atHeight?: number) =>
       );
       return {
         height: account.currentHeight,
+        root: account.currentFrame.accountStateRoot,
         owned: derived ? String(derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit) : '0',
         inCapacity: derived ? String(derived.inCapacity) : '0',
         holds: derived ? String(derived.outTotalHold + derived.inTotalHold) : '0',
@@ -228,6 +229,23 @@ test(
     await page.getByTestId('home-swap').click();
     if (!opened) await page.locator('.chips').getByRole('button', { name: hubName, exact: true }).click();
     await page.getByRole('button', { name: 'Across networks', exact: true }).click();
+    const targetOwner = page.locator('.kv').filter({ hasText: 'Your other account' }).locator('select');
+    const targetEntityId = await targetOwner.inputValue();
+    expect(targetEntityId).not.toBe(wallet.entityId);
+    const openingHubId = await waitForOpeningHub(page, targetEntityId, receive.tokenId);
+    const openingLeg = { entityId: targetEntityId, hubId: openingHubId, tokenId: receive.tokenId };
+    const opening = await readLeg(page, openingLeg);
+    const initialCapacity = receive.tokenId === 1 ? 10_000n * 1_000_000n : 0n;
+    expect(opening).toMatchObject({
+      owned: '0',
+      inCapacity: String(initialCapacity),
+      holds: '0',
+      pending: false,
+      mempool: 0,
+      pulls: 0,
+      routes: [],
+    });
+    expect(take.effectiveWant).toBeGreaterThan(targetHubId === openingHubId ? initialCapacity : 0n);
     const givePicker = page.getByTestId('swap-give').locator('..').getByRole('button').first();
     const wantPicker = page.getByTestId('swap-want').locator('..').getByRole('button').first();
     // Cross Flip reverses both jurisdictions and owners. This scenario keeps
@@ -241,31 +259,26 @@ test(
     }
     await expect(wantPicker).toContainText(receive.symbol);
     expect((await readWalletCheckpoint(page)).entityId).toBe(wallet.entityId);
-    const targetEntityId = await page
-      .locator('.kv')
-      .filter({ hasText: 'Your other account' })
-      .locator('select')
-      .inputValue();
-    expect(targetEntityId).not.toBe(wallet.entityId);
+    await expect(targetOwner).toHaveValue(targetEntityId);
     await page.locator('.kv').filter({ hasText: 'Hub there' }).locator('select').selectOption(targetHubId);
     await page.getByTestId('swap-give').fill(formatUnits(take.effectiveGive, 18));
     await page.getByTestId('swap-want').fill(formatUnits(take.effectiveWant, 6));
     const target: Leg = { entityId: targetEntityId, hubId: targetHubId, tokenId: receive.tokenId };
-    // The current Swap command opens/prepares the target after explicit submit;
-    // merely filling the ticket must not grant credit or create an Account.
-    const targetExists = await page.evaluate(({ entityId, hubId }) => {
-      const env = (window as DebugWindow).__xln?.env();
-      const replica = env && [...env.state.eReplicas.values()].find(entry => entry.entityId === entityId);
-      if (!replica) throw new Error(`Target owner missing: ${entityId}`);
-      return replica.state.accounts.has(hubId);
-    }, target);
-    expect(targetExists).toBe(false);
     await expect(
       page.getByText(`Placing this order also prepares incoming capacity with ${hubName}.`, { exact: false }),
     ).toBeVisible();
     await expect(page.getByTestId('swap-submit')).toBeEnabled();
     const sourceBefore = await readLeg(page, source);
     expect(sourceBefore.routes).toEqual([]);
+    // Editing must neither raise the signed opening limit nor open another hub.
+    const hubsBeforeSubmit = await page.evaluate(entityId => {
+      const env = (window as DebugWindow).__xln?.env();
+      const replica = env && [...env.state.eReplicas.values()].find(entry => entry.entityId === entityId);
+      if (!replica) throw new Error(`Target owner missing: ${entityId}`);
+      return [...replica.state.accounts.keys()];
+    }, targetEntityId);
+    expect(hubsBeforeSubmit).toEqual([openingHubId]);
+    expect(await readLeg(page, openingLeg)).toEqual(opening);
     console.log('CROSS_PARTIAL_READY_MS', Date.now() - started);
     await page.getByTestId('swap-submit').click();
 

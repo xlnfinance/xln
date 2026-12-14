@@ -1,6 +1,6 @@
 import { expectCrossActivity } from './cross-activity';
 import { readMarketRoutes } from './cross-market';
-import { expectBilateralCommit } from './cross-account';
+import { expectBilateralCommit, waitForOpeningHub } from './cross-account';
 import { expect, test, type Page } from '@playwright/test';
 import { formatUnits } from 'ethers';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
@@ -268,32 +268,7 @@ for (const scenario of [
     expect(new Set(setup.owners.map(owner => owner.jurisdiction))).toEqual(new Set(setup.networks));
     const targetEntityId = await target.inputValue();
     expect(targetEntityId).not.toBe(sourceEntityId);
-    // Hosted onboarding opens one hub per Entity. Wait for the signed receiving
-    // account and the hub's tariff before the first edit of the order ticket.
-    const openedHub = await page.waitForFunction(
-      ({ entityId, tokenId }) => {
-        const runtime = (window as DebugWindow).__xln?.env();
-        if (!runtime) return null;
-        const owner = [...runtime.state.eReplicas.values()].find(replica => replica.entityId === entityId);
-        if (!owner || owner.state.accounts.size !== 1) return null;
-        for (const [hubId, account] of owner.state.accounts) {
-          const peer = account.state.leftEntity === entityId ? 'right' : 'left';
-          if (
-            account.currentHeight > 0 &&
-            !account.pendingFrame &&
-            !account.mempool.length &&
-            account.state.deltas.has(tokenId) &&
-            account.state.rebalanceFeePolicies?.get(tokenId)?.[peer]
-          )
-            return hubId;
-        }
-        return null;
-      },
-      { entityId: targetEntityId, tokenId: scenario.receiveTokenId },
-      { timeout: 15_000 },
-    );
-    const targetHubId = await openedHub.jsonValue();
-    if (!targetHubId) throw new Error('Receiving hub Account unavailable');
+    const targetHubId = await waitForOpeningHub(page, targetEntityId, scenario.receiveTokenId);
     const parties = {
       sourceEntityId,
       sourceHubId,
