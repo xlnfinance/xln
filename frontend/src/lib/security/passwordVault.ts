@@ -109,6 +109,8 @@ export async function encryptPasswordVault(id: string, seed: string, password: s
   }
 }
 
+const UNLOCK_FAILED = 'Incorrect password or damaged wallet.';
+
 export async function decryptPasswordVault(id: string, raw: string, password: string): Promise<string> {
   const value: unknown = JSON.parse(raw);
   if (!value || typeof value !== 'object') throw new Error('Invalid encrypted wallet.');
@@ -130,6 +132,7 @@ export async function decryptPasswordVault(id: string, raw: string, password: st
     iv = decode(record['iv']),
     ciphertext = decode(record['ciphertext']);
   if (salt.length !== 16 || iv.length !== 12 || ciphertext.length < 17) throw new Error('Invalid encrypted wallet.');
+  if (!password.length) throw new Error(UNLOCK_FAILED);
   const key = await keyFor(password, salt);
   let plaintext: ArrayBuffer;
   try {
@@ -139,7 +142,7 @@ export async function decryptPasswordVault(id: string, raw: string, password: st
       ciphertext,
     );
   } catch {
-    throw new Error('Incorrect password or damaged wallet.');
+    throw new Error(UNLOCK_FAILED);
   }
   const bytes = new Uint8Array(plaintext);
   try {

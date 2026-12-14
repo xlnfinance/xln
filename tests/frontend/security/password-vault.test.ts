@@ -35,7 +35,9 @@ test('password vault normalizes Unicode passwords with NFKD', async () => {
 
 test('password vault rejects wrong passwords, another wallet, tampered ciphertext, and tampered KDF params', async () => {
   const raw = await encryptPasswordVault('wallet-1', seed, password);
-  await expect(decryptPasswordVault('wallet-1', raw, 'wrong-password')).rejects.toThrow();
+  for (const incorrect of ['', 'wrong-password']) {
+    await expect(decryptPasswordVault('wallet-1', raw, incorrect)).rejects.toThrow('Incorrect password or damaged wallet.');
+  }
   await expect(decryptPasswordVault('wallet-2', raw, password)).rejects.toThrow();
   const record = JSON.parse(raw) as Record<string, unknown>;
   const ct = String(record['ciphertext']);
