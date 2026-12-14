@@ -1,6 +1,8 @@
 import { createEmptyEnv } from '../../../runtime';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { localOutputIncludedIn, retireAppliedLocalOutputs } from '../../../runtime/delivery/local-outbox';
+import { buildPendingNetworkOutputs } from '../../../runtime/delivery/pending';
+import { makeAccount } from '../../helpers/cross-j';
 import type { EntityInput } from '../../../entity/types';
 import type { EntityTx } from '../../../types/entity-tx';
 import { describe, expect, test } from 'bun:test';
@@ -59,6 +61,59 @@ test('deferred frame N output survives unrelated N+1 and retires independently i
   expect(() => assertRecoveryOutboxMatches(previous, next, commitment, 8)).not.toThrow();
   expect(selectRetainedRecoveryOutbox(next, [second], 9)).toEqual([second]);
   expect(selectRetainedRecoveryOutbox([second], [], 10)).toEqual([]);
+});
+
+const proposal = (target: string, height: number, signature = 'cc'): RoutedEntityInput => {
+  const row = output(target);
+  const fromEntityId = `0x${'ab'.repeat(32)}`;
+  const { state, currentFrame } = makeAccount(fromEntityId, row.entityId);
+  return {
+    ...row, sourceRuntimeFrame: { height, timestamp: 9_000 + height },
+    entityTxs: [{ type: 'accountInput', data: {
+      kind: 'ack_frame', fromEntityId, toEntityId: row.entityId,
+      domain: state.domain, disputeConfig: state.disputeConfig,
+      proposal: {
+        frame: { ...currentFrame, height: 1, prevFrameHash: `0x${'00'.repeat(32)}`, stateHash: `0x${'11'.repeat(32)}` },
+        frameHanko: `0x${signature.repeat(65)}`,
+      },
+    } }],
+  };
+};
+
+test('a proposal reissued before a retained row must merge in its original slot from prior evidence', () => {
+  const old = proposal('1b', 7);
+  const previous = [output('1a'), old, output('1c')];
+  const live = buildPendingNetworkOutputs([...previous, proposal('1b', 8)]);
+  const commitment = prepareRuntimeOutputRows(8, live).commitment;
+  const selected = selectRetainedRecoveryOutbox(previous, live, 8);
+  expect(selected[1]).toBe(old);
+  const replay = buildPendingNetworkOutputs([...selected, proposal('1b', 8)]);
+  assertRecoveryOutboxMatches(live, replay, commitment, 8);
+  for (const issued of [[], [proposal('1b', 8, 'dd')], [proposal('1d', 8)]]) {
+    const divergent = buildPendingNetworkOutputs([...selected, ...issued]);
+    expect(() => assertRecoveryOutboxMatches(live, divergent, commitment, 8))
+      .toThrow('RECOVERY_JOURNAL_OUTBOX_HASH_MISMATCH');
+  }
+});
+
+test('retired proposals stay retired and ambiguous or mixed gaps cannot authorize a replacement', () => {
+  const old = proposal('1b', 7);
+  const anchor = output('1c');
+  const retry = proposal('1b', 8);
+  const live = buildPendingNetworkOutputs([anchor, retry]);
+  const selected = selectRetainedRecoveryOutbox([old, anchor], live, 8);
+  expect(selected).toEqual([anchor]);
+  assertRecoveryOutboxMatches(live, buildPendingNetworkOutputs([...selected, retry]), prepareRuntimeOutputRows(8, live).commitment, 8);
+  for (const [previous, recorded] of [
+    [[old, proposal('1d', 7), anchor], [retry, anchor]],
+    [[old, output('1d'), anchor], [retry, proposal('1d', 8), anchor]],
+  ] as const) {
+    const prior = selectRetainedRecoveryOutbox(previous, recorded, 8);
+    expect(prior).toEqual([anchor]);
+    const actual = buildPendingNetworkOutputs([...prior, retry]);
+    expect(() => assertRecoveryOutboxMatches(recorded, actual, prepareRuntimeOutputRows(8, recorded).commitment, 8))
+      .toThrow('RECOVERY_JOURNAL_OUTBOX_HASH_MISMATCH');
+  }
 });
 
 test('retained WAL rows cannot fabricate, alter, repeat, or reorder previous output evidence', () => {

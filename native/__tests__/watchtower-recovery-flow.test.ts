@@ -3,6 +3,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AbiCoder, HDNodeWallet, Interface, Mnemonic, Wallet, getIndexedAccountPath, keccak256, solidityPacked, toUtf8Bytes } from 'ethers';
 
+import { buildAccountProofBodyFromJurisdictions } from '../../core/account/consensus/helpers';
 import { createEntityFrameCandidateState, commitEntityFrameCandidateState } from '../../core/entity/state-clone';
 import { putEntityAccountCandidate } from '../../core/entity/state/persistent-account-map';
 import * as xln from '../../core/runtime.ts';
@@ -73,9 +74,7 @@ const canonicalProofBodyHashOf = (
   env: ReturnType<typeof xln.createEmptyEnv>,
   account: AccountReplica,
 ): string =>
-  xln
-    .buildAccountProofBodyFromJurisdictions({ jReplicas: env.state.jReplicas }, account)
-    .proofBodyHash.toLowerCase();
+  buildAccountProofBodyFromJurisdictions(env.state, account).proofBodyHash.toLowerCase();
 
 const deriveFrontendWallet = (seed: string, index: number): HDNodeWallet =>
   HDNodeWallet.fromMnemonic(Mnemonic.fromPhrase(seed), getIndexedAccountPath(index));

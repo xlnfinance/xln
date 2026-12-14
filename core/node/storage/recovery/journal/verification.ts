@@ -29,7 +29,7 @@ import {
   listRecoveryRuntimeMachineMismatchFields,
 } from '../machine';
 import { canonicalConsensusValuesEqual, encodeCanonicalConsensusBytes } from '../../../../protocol/serialization/binary-codec';
-import { buildRouteOutputKey } from '../../../../runtime/delivery/identity';
+import { accountProposalOutputIdentity, buildRouteOutputKey } from '../../../../runtime/delivery/identity';
 import { keccakBytesHash } from '../../../../protocol/crypto/keccak-text';
 import {
   prepareRuntimeOutputRows,
@@ -80,17 +80,32 @@ export const selectRetainedRecoveryOutbox = (
   const prior = new Map(previous.map((output, index) => [buildRouteOutputKey(financialEvidence(output)), { output, index }]));
   const retained: RoutedEntityInput[] = [];
   let priorIndex = -1;
+  let currentRun = 0;
   for (const output of recorded) {
     const source = output.sourceRuntimeFrame;
     if (!source || source.height > height || !output.runtimeId) {
       throw new Error(`RECOVERY_OUTBOX_SOURCE_FRAME_INVALID:height=${height}`);
     }
-    if (source.height === height) continue;
+    if (source.height === height) {
+      currentRun += 1;
+      continue;
+    }
     const verified = prior.get(buildRouteOutputKey(financialEvidence(output)));
     if (!verified || !canonicalConsensusValuesEqual(financialEvidence(verified.output), financialEvidence(output))) {
       throw new Error(`RECOVERY_OUTBOX_RETAINED_OUTPUT_UNPROVEN:height=${height}`);
     }
     if (verified.index <= priorIndex) throw new Error(`RECOVERY_OUTBOX_RETAINED_ORDER_INVALID:height=${height}`);
+    // New keys append. Only a reissued Account proposal can replace a prior
+    // slot before this verified row. If every intervening slot is accounted
+    // for, replay the old proposals in place. The ordinary merge must still
+    // regenerate every replacement and satisfy the ordered WAL commitment.
+    if (currentRun > 0 && currentRun === verified.index - priorIndex - 1) {
+      const slots = previous.slice(priorIndex + 1, verified.index);
+      if (slots.every(row => accountProposalOutputIdentity(row) !== null)) {
+        retained.push(...slots);
+      }
+    }
+    currentRun = 0;
     priorIndex = verified.index;
     // Reuse prior verified evidence; recorded bytes cannot manufacture a new
     // financial output by declaring an older source frame or changing a signature.
