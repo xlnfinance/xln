@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   BIRD_VIEW_SETTINGS_STORAGE_KEY,
-  DEFAULT_BIRD_VIEW_SETTINGS,
   buildBirdViewSettings,
   readBirdViewSettings,
   writeBirdViewSettings,

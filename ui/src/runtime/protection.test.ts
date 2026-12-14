@@ -140,6 +140,22 @@ describe('acceptProtectionReceipt cryptographic signature binding', () => {
       const reactMissingReg = await resolveProtectedEntities(envNoRegistry, seed, seq5Fetch);
       expect(reactMissingReg.entities).toEqual([]);
       expect(reactMissingReg.errors[0]).toContain('WATCHTOWER_MIN_SEQUENCE_REGISTRY_MISSING');
+
+      // Malformed/non-object JSON RPC payloads and primitive receipts must fail closed.
+      for (const badBody of ['{broken', 'null', JSON.stringify({ jsonrpc: '2.0', id: 1, result: 123 })]) {
+        const badJsonFetch = (async () => new Response(badBody, { status: 200 })) as unknown as typeof fetch;
+        const badRes = await resolveProtectedEntities(env, seed, badJsonFetch);
+        expect(badRes.entities).toEqual([]);
+        expect(badRes.errors.length).toBe(1);
+      }
+      const dummyAppointment = {
+        lookupKey: `0x${'11'.repeat(32)}`,
+        bundle: { runtimeId: `0x${'33'.repeat(20)}`, bundleHash: `0x${'22'.repeat(32)}`, height: 1 },
+        lastResortPayload: { appointmentSequence: 1 },
+      } as unknown as LastResortTowerAppointmentUpload['appointment'];
+      expect(() => acceptProtectionReceipt(null, dummyAppointment)).toThrow('TOWER_RECEIPT_MISSING');
+      expect(() => acceptProtectionReceipt('bad', dummyAppointment)).toThrow('TOWER_RECEIPT_MISSING');
+      expect(() => acceptProtectionReceipt([], dummyAppointment)).toThrow('TOWER_PROTECTION_RECEIPT_MISMATCH_OR_EXPIRED');
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
     }

@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { rebalanceFeeFor } from '@xln/core/account/tx/handlers/rebalance/request-collateral';
+import { DEFAULT_DESIGN, DESIGN_KEY, readDesign } from '../design';
 import type { AccountView } from '../views';
+import { buildRequestCollateralTx, collateralFee } from './manage';
 import {
 	accountStatusCounts,
 	filterAccountViews,
@@ -65,5 +68,99 @@ describe('Hub admin manage accounts directory helpers', () => {
 		expect(disputed.map(a => a.counterpartyId)).toEqual([all[777]?.counterpartyId ?? '']);
 		expect(exact.map(a => a.counterpartyId)).toEqual([target.counterpartyId]);
 		expect(elapsedMs).toBeLessThan(100);
+	});
+});
+
+describe('collateralFee, buildRequestCollateralTx, and readDesign validation', () => {
+	test('collateralFee delegates identically to core rebalanceFeeFor across edge amounts', () => {
+		const policy = { policyVersion: 2, baseFee: 100n, gasFee: 50n, liquidityFeeBps: 15n };
+		for (const amount of [0n, 1n, 9_999n, 10_000n, 10_001n, 5_000_000_000n]) {
+			expect(collateralFee(policy, amount)).toBe(rebalanceFeeFor(policy, amount));
+		}
+	});
+
+	test('buildRequestCollateralTx enforces non-negative policy and fee < amount', () => {
+		const validPolicy = { policyVersion: 3, baseFee: 100n, gasFee: 50n, liquidityFeeBps: 10n };
+		const cp = `0x${'ab'.repeat(32)}`;
+		const built = buildRequestCollateralTx(cp, 1, 10_000n, validPolicy);
+		expect(built).toEqual({
+			type: 'requestCollateral',
+			data: {
+				counterpartyEntityId: cp,
+				tokenId: 1,
+				amount: 10_000n,
+				feeTokenId: 1,
+				feeAmount: 160n,
+				policyVersion: 3,
+			},
+		});
+
+		expect(() => buildRequestCollateralTx(cp, 1, 150n, validPolicy)).toThrow(
+			'The fee must be lower than the amount requested',
+		);
+		expect(buildRequestCollateralTx(cp, 1, 151n, validPolicy)).toEqual({
+			type: 'requestCollateral',
+			data: {
+				counterpartyEntityId: cp,
+				tokenId: 1,
+				amount: 151n,
+				feeTokenId: 1,
+				feeAmount: 150n,
+				policyVersion: 3,
+			},
+		});
+		expect(() => buildRequestCollateralTx(cp, 1, 10_000n, { ...validPolicy, baseFee: -1n })).toThrow(
+			'The counterparty fee policy contains negative values',
+		);
+		expect(() => buildRequestCollateralTx(cp, 1, 10_000n, { ...validPolicy, gasFee: -1n })).toThrow(
+			'The counterparty fee policy contains negative values',
+		);
+		expect(() => buildRequestCollateralTx(cp, 1, 10_000n, { ...validPolicy, liquidityFeeBps: -1n })).toThrow(
+			'The counterparty fee policy contains negative values',
+		);
+	});
+
+	test('readDesign rejects corrupt/non-object JSON and invalid enums, while preserving valid custom values', () => {
+		const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+		let stored: string | null = null;
+		(globalThis as { localStorage: Pick<Storage, 'getItem'> }).localStorage = {
+			getItem: key => (key === DESIGN_KEY ? stored : null),
+		};
+		try {
+			expect(readDesign()).toEqual(DEFAULT_DESIGN);
+			for (const bad of ['{not-json', 'null', '123', '["obsidian"]', '"terminal"']) {
+				stored = bad;
+				expect(readDesign()).toEqual(DEFAULT_DESIGN);
+			}
+			stored = JSON.stringify({
+				material: 'gold',
+				accent: 'rainbow',
+				accentHex: 'not-a-hex',
+				numbers: 'comic',
+				risk: 'green',
+			});
+			expect(readDesign()).toEqual(DEFAULT_DESIGN);
+
+			stored = JSON.stringify({
+				material: 'terminal',
+				accent: 'custom',
+				accentHex: '#ABCDEF',
+				numbers: 'tight',
+				risk: 'navy',
+			});
+			expect(readDesign()).toEqual({
+				material: 'terminal',
+				accent: 'custom',
+				accentHex: '#abcdef',
+				numbers: 'tight',
+				risk: 'navy',
+			});
+		} finally {
+			if (prevStorage === undefined) {
+				delete (globalThis as { localStorage?: Storage }).localStorage;
+			} else {
+				(globalThis as { localStorage: Storage }).localStorage = prevStorage;
+			}
+		}
 	});
 });
