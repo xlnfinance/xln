@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { safeStringify } from '../../../../../core/protocol/serialization';
 import { acquireStandLock, inheritedStandLock } from '../../../../../tools/stand-lock';
 import { runStandChild } from '../../../../../tools/stand/run';
+import { receiptSession } from '../../operators/gateway/access';
 import { sessionArgs, sessionWatcherEnv, type SessionConfig } from '../../operators/session/config';
 import {
   launchSessionChild,
@@ -19,7 +20,12 @@ import { reasonText, throwAfter, withCleanup } from './run-report';
 
 const entry = 'jurisdictions/scripts/usdc-cross-j-preflight/execution/index.ts';
 
-const launchExecution = (children: ManagedChild[], logs: string, config: ExecutionConfig): ManagedChild =>
+const launchExecution = (
+  children: ManagedChild[],
+  logs: string,
+  config: ExecutionConfig,
+  watcher: NodeJS.ProcessEnv,
+): ManagedChild =>
   launchSessionChild(
     children,
     logs,
@@ -49,6 +55,7 @@ const launchExecution = (children: ManagedChild[], logs: string, config: Executi
       XLN_ORCHESTRATOR_PID: String(process.pid),
       [supervisedExecutionEnv]: '1',
       ...sessionWatcherEnv(),
+      ...watcher,
     },
     { ipc: true },
   );
@@ -119,13 +126,14 @@ const supervise = async (config: ExecutionConfig, session: SessionConfig, expire
   await withCleanup(
     async () => {
       const startupDeadline = Math.min(Date.now() + session.startupTimeoutMs * 5, expiresAt);
+      const receipts = receiptSession(config.directory, session.externalGateway);
       const supervisor = launchSessionChild(
         children,
         logs,
         'supervisor',
         'jurisdictions/scripts/usdc-cross-j-preflight/operators/session/index.ts',
         sessionArgs({ ...session, runId: config.runId }),
-        process.env,
+        { ...process.env, ...receipts.gateway },
         // The supervisor must finish stopping MM, Hub and gateway before it releases the stores.
         { shutdownGraceMs: 3 * sessionChildShutdownGraceMs + 5_000 },
       );
@@ -142,7 +150,7 @@ const supervise = async (config: ExecutionConfig, session: SessionConfig, expire
         ),
       ]);
       requireUnexpired(expiresAt);
-      const runner = launchExecution(children, logs, config);
+      const runner = launchExecution(children, logs, config, receipts.watcher('user'));
       await Promise.race([interrupted, releaseWhenReady(children, runner, logs, startupDeadline, expiresAt)]);
       await Promise.race([
         interrupted,

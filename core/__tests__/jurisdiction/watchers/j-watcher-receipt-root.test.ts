@@ -368,26 +368,32 @@ describe('authenticated J watcher receipts', () => {
     const wallet = new ethers.Wallet(anvilPrivateKey, provider);
     const token = await new ERC20Mock__factory(wallet).deploy('Batch Token', 'BRT', 18, 1000n);
     const deployment = await token.deploymentTransaction()?.wait();
+    await provider.send('evm_mine', []);
     const transfer = await (await token.transfer('0x000000000000000000000000000000000000dEaD', 1n)).wait();
     if (!deployment || !transfer) throw new Error('J_RECEIPT_TEST_BATCH_FIXTURE_MISSING');
     const watched = [await token.getAddress()];
     const scalar = (method: string, params: unknown[]) => provider.send(method, params);
     const reference = await readAuthenticatedLogsForRange(scalar, deployment.blockNumber, transfer.blockNumber, watched);
-    const heights: number[][] = [];
+    const expected = [deployment, transfer].map(({ blockNumber: height, blockHash }) => ({ height, blockHash }));
+    const headers: number[] = [];
     const read = (omit: boolean) => readAuthenticatedLogsForRange(async (method, params) => {
       if (method !== 'eth_getBlockByNumber') throw new Error('UNEXPECTED_RECEIPT_TRANSPORT');
+      headers.push(Number(params[0]));
       return scalar(method, params);
     }, deployment.blockNumber, transfer.blockNumber, watched, {
       receiptBatch: { maxBlocks: 2, read: async blocks => {
-        heights.push([...blocks]);
+        expect(blocks).toEqual(expected);
         const selected = omit ? blocks.slice(0, 1) : blocks;
-        return Promise.all(selected.map(block => scalar('eth_getBlockReceipts', [ethers.toQuantity(block)])));
+        return Promise.all(selected.map(({ height }) => scalar('eth_getBlockReceipts', [ethers.toQuantity(height)])));
       } },
     });
     expect(await read(false)).toEqual(reference);
     expect(reference).toHaveLength(2);
+    expect(reference.every(log => log.receiptProof !== undefined)).toBe(true);
+    const pass = Array.from({ length: 4 }, (_, i) => deployment.blockNumber - 1 + i).filter(height => height > 0);
+    expect(headers).toEqual([...pass, ...pass]);
     await expect(read(true)).rejects.toThrow('J_RECEIPT_BLOCK_BATCH_LENGTH_MISMATCH');
-    expect(heights).toEqual(Array.from({ length: 2 }, () => [deployment.blockNumber, transfer.blockNumber]));
+    expect(headers).toEqual([...pass, ...pass, ...pass]);
   }, 20_000);
 
   test('an RPC that zeroes the bloom to hide a log fails the header hash instead of skipping the block', async () => {

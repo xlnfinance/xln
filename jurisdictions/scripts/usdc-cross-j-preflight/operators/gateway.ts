@@ -12,9 +12,15 @@ import { sendRpcBatch, type RpcBatchRequest } from '../../../../core/jurisdictio
 import { createHeaderReadQueue, HeaderReadCancelled, requireLiveHeaderClient } from './header-read-queue';
 import { createReadPacer, waitForReadDelay } from './read-pacing';
 import { readBooleanEnv, readPositiveIntegerEnv } from '../../../../core/config/environment';
-import { RPC_BLOCK_RANGE_METHOD, RPC_RECEIPT_BATCH_METHOD } from '../../../../core/jurisdiction/adapter/rpc/watcher/rpc-watcher-block-range';
+import {
+  RPC_BLOCK_RANGE_METHOD,
+  RPC_RECEIPT_BATCH_METHOD,
+  RPC_RECEIPT_SETTLE_METHOD,
+} from '../../../../core/jurisdiction/adapter/rpc/watcher/rpc-watcher-block-range';
 import { createHyperSyncHeaderReader } from './hypersync-headers';
-import { createHyperRpcReceiptReader } from './hyperrpc-receipts';
+import { beginHeaderTiming } from './gateway/header-timing';
+import { CacheIntegrityError } from './gateway/cache/rows';
+import { createWatcherReceiptReader } from './gateway/watcher-receipts';
 import { createArbitrumHeaderRouter, parseSecondaryHeaderRpc, verifySecondaryHeaderRpc } from './arbitrum-header-rpc';
 
 const requestedApi = readCliOption(process.argv.slice(2), '--api-base', 'http://localhost:8080');
@@ -52,47 +58,12 @@ const currentHeaderMethods = new Set(['eth_chainId', 'eth_blockNumber', 'eth_get
 const readArbitrumRange = readBooleanEnv('POC_HYPERSYNC_ARBITRUM_HEADERS', false)
   ? createHyperSyncHeaderReader(process.env['POC_HYPERSYNC_TOKEN'] ?? '')
   : undefined;
-const readEthereumReceipts = createHyperRpcReceiptReader();
 type GatewayCall = { id: unknown; method: string; params: unknown[] };
 const primaryHeaderLane = { queue: createHeaderReadQueue(), cooldownUntilMs: 0 };
 const secondaryHeaderLane = { queue: createHeaderReadQueue(), cooldownUntilMs: 0 };
-const traceHeaderTiming = process.env['POC_HEADER_BATCH_TIMING'] === '1';
 const paceRead = process.env['POC_RPC_READ_PACING'] === '1' ? createReadPacer() : null;
 const headerIntervalMs = readPositiveIntegerEnv('POC_RPC_HEADER_INTERVAL_MS', 500);
 const receiptIntervalMs = readPositiveIntegerEnv('POC_RPC_RECEIPT_INTERVAL_MS', 1_000);
-let headerBatchSequence = 0;
-
-const beginHeaderTiming = (
-  calls: GatewayCall[], chainId: number, rpc: string, lane: typeof primaryHeaderLane, signal: AbortSignal,
-) => {
-  if (!traceHeaderTiming || !calls.length || !calls.every(call => call.method === 'eth_getBlockByNumber')) return;
-  const id = ++headerBatchSequence;
-  const startedAt = performance.now();
-  const { active, waiting } = lane.queue.size();
-  const meta = {
-    id,
-    chainId,
-    rpcHost: new URL(rpc).host,
-    items: calls.length,
-    positionIds: calls.every((call, index) => call.id === index + 1),
-    activeAtArrival: active,
-    waitingAtArrival: waiting,
-  };
-  const mark = (phase: string, failure?: string) => {
-    const now = performance.now();
-    const event = { ...meta, phase, atMs: Math.round(now), elapsedMs: Math.round(now - startedAt), failure };
-    process.stderr.write(`USDC_PREFLIGHT_HEADER_TIMING:${safeStringify(event)}\n`);
-  };
-  const abort = () => mark('client-abort');
-  mark('queued');
-  if (signal.aborted) abort();
-  else signal.addEventListener('abort', abort, { once: true });
-  const finish = () => {
-    signal.removeEventListener('abort', abort);
-    mark('finished');
-  };
-  return { mark, finish };
-};
 
 const readHeaderBatch = async (calls: GatewayCall[], primaryRpc: string, chainId: number, signal: AbortSignal) => {
   const secondary = secondaryHeaderRpc !== undefined && useSecondaryHeaderRpc?.(chainId, calls) === true;
@@ -164,27 +135,50 @@ const readPacedReceipt = async (
   chainId: number,
   signal: AbortSignal,
   pace: ReturnType<typeof createReadPacer>,
+  replyPolicy?: 'exact',
+  dispatched?: () => void,
 ) => {
   await pace(rpc, receiptIntervalMs, signal);
   requireLiveHeaderClient(signal);
   const sentAt = Math.round(performance.now());
-  const report = (result: number | string) => process.stderr.write(
-    `USDC_PREFLIGHT_PACED_RECEIPT:${safeStringify({ chainId, sentAt, ms: Math.round(performance.now()) - sentAt, result })}\n`,
-  );
+  const report = (result: number | string) =>
+    process.stderr.write(
+      `USDC_PREFLIGHT_PACED_RECEIPT:${safeStringify({ chainId, sentAt, ms: Math.round(performance.now()) - sentAt, result })}\n`,
+    );
   // Explicit one-call transport here prevents provider-internal HTTP retries
   // from starting a second upstream read outside the configured pacing.
   try {
-    const responses = await sendRpcBatch(rpc, [{ id: 1, jsonrpc: '2.0', method: call.method, params: call.params }], 10_000, signal);
+    const request = { id: 1, jsonrpc: '2.0' as const, method: call.method, params: call.params };
+    dispatched?.();
+    const responses = await sendRpcBatch(rpc, [request], 10_000, signal, replyPolicy);
     const reply = responses.get(1);
     if (!reply || (!reply.error && !Object.hasOwn(reply, 'result')))
       throw new Error('USDC_PREFLIGHT_RECEIPT_RESPONSE_MISSING');
-    report(reply.error ? reply.error.code ?? 'rpc-error' : 'reply');
-    return { jsonrpc: '2.0', id: call.id, ...(reply.error ? { error: preflightRpcError(reply.error) } : { result: reply.result }) };
+    report(reply.error ? (reply.error.code ?? 'rpc-error') : 'reply');
+    return reply;
   } catch (error) {
     report(error instanceof Error && error.message === 'RPC_BATCH_HTTP_429' ? 429 : 'transport-error');
     throw error;
   }
 };
+
+const readWatcherReceipts = createWatcherReceiptReader(async (chain, call, signal, dispatched) => {
+  if (paceRead) {
+    const reply = await readPacedReceipt(
+      call,
+      process.env[chain.env]!,
+      chain.chainId,
+      signal,
+      paceRead,
+      'exact',
+      dispatched,
+    );
+    if ('error' in reply) throw reply.error;
+    return reply.result;
+  }
+  const archive = providers.get('/history' + chain.path)!;
+  return archive.readForRequest(call.method, call.params, chain.chainId, signal, dispatched);
+});
 
 const relay = startStandaloneRelayServer({
   host: '127.0.0.1',
@@ -212,12 +206,15 @@ const relay = startStandaloneRelayServer({
         : await Promise.all(
             calls.map(async call => {
               try {
-                if (call.method === RPC_BLOCK_RANGE_METHOD || call.method === RPC_RECEIPT_BATCH_METHOD) {
-                  const read = call.method === RPC_BLOCK_RANGE_METHOD
-                    ? chain?.chainId === 421614 && readArbitrumRange
-                    : chain?.chainId === 11155111 && readEthereumReceipts;
-                  if (calls.length !== 1 || !read) throw new Error('USDC_PREFLIGHT_WATCHER_READ_NOT_CONFIGURED');
-                  const result = await read(call.params, request.signal);
+                if ([RPC_BLOCK_RANGE_METHOD, RPC_RECEIPT_BATCH_METHOD, RPC_RECEIPT_SETTLE_METHOD].includes(call.method)) {
+                  if (calls.length !== 1 || !chain) throw new Error('USDC_PREFLIGHT_WATCHER_READ_NOT_CONFIGURED');
+                  if (call.method !== RPC_BLOCK_RANGE_METHOD) {
+                    const result = await readWatcherReceipts.handle(chain, call.params, request, call.method === RPC_RECEIPT_SETTLE_METHOD);
+                    return { jsonrpc: '2.0', id: call.id, result };
+                  }
+                  if (chain.chainId !== 421614 || !readArbitrumRange)
+                    throw new Error('USDC_PREFLIGHT_WATCHER_READ_NOT_CONFIGURED');
+                  const result = await readArbitrumRange(call.params, request.signal);
                   return { jsonrpc: '2.0', id: call.id, result };
                 }
                 if (writer && call.method === 'xln_executionAuthority')
@@ -240,11 +237,14 @@ const relay = startStandaloneRelayServer({
                     : provider;
                 if (paceRead && call.method === 'eth_getBlockReceipts') {
                   const receiptChain = chain ?? networks.find(value => '/history' + value.path === path)!;
-                  return await readPacedReceipt(call, process.env[receiptChain.env]!, receiptChain.chainId, request.signal, paceRead);
+                  const reply = await readPacedReceipt(call, process.env[receiptChain.env]!, receiptChain.chainId, request.signal, paceRead);
+                  return { jsonrpc: '2.0', id: call.id, ...(reply.error ? { error: preflightRpcError(reply.error) } : { result: reply.result }) };
                 }
                 const result = await reader.readForRequest(call.method, call.params, readChain.chainId, request.signal);
                 return { jsonrpc: '2.0', id: call.id, result };
               } catch (error) {
+                if (error instanceof CacheIntegrityError)
+                  return { jsonrpc: '2.0', id: call.id, error: { code: -32090, message: 'USDC_RECEIPT_CACHE_INTEGRITY' } };
                 if (error instanceof HeaderReadCancelled)
                   return { jsonrpc: '2.0', id: call['id'], error: preflightRpcError(error) };
                 const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'RPC_ERROR';
@@ -269,11 +269,15 @@ const relay = startStandaloneRelayServer({
   },
 });
 
-const close = () => {
+let stopping = false;
+const close = async () => {
+  if (stopping) return;
+  stopping = true;
   stopParentWatch();
   relay.close();
   for (const provider of new Set(providers.values())) provider.destroy();
   for (const writer of executionWriters.values()) writer.close();
+  await readWatcherReceipts.close();
   process.exit(0);
 };
 const stopParentWatch = process.env['XLN_ORCHESTRATOR_PID']

@@ -4,7 +4,12 @@ import { isLoopbackUrl } from '../../../../../core/network/p2p/loopback-url';
 import { readExistingIdentities } from '../../identities';
 
 export const roles = ['hub', 'mm', 'user'] as const;
+export const gatewayReceiptEnv = {
+  XLN_J_WATCHER_RPC_RECEIPT_GATEWAY_11155111: '1',
+  XLN_J_WATCHER_RPC_RECEIPT_GATEWAY_421614: '1',
+};
 export const sessionWatcherEnv = (): NodeJS.ProcessEnv => ({
+  ...gatewayReceiptEnv,
   XLN_J_WATCHER_RPC_MAX_BLOCKS_PER_POLL: process.env['XLN_J_WATCHER_RPC_MAX_BLOCKS_PER_POLL'],
   XLN_J_WATCHER_RPC_MAX_BLOCKS_PER_POLL_11155111: process.env['XLN_J_WATCHER_RPC_MAX_BLOCKS_PER_POLL_11155111'],
   XLN_J_WATCHER_RPC_MAX_BLOCKS_PER_POLL_421614: process.env['XLN_J_WATCHER_RPC_MAX_BLOCKS_PER_POLL_421614'],

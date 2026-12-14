@@ -7,8 +7,11 @@ import { prepareIdentities } from '../identities';
 import { candidateSources } from '../budget';
 import { assertUnfundedPreparation } from '../chain';
 import { getAvailableJurisdictions } from '../../../../core/jurisdiction/adapter/kernel/config';
+import { receiptSession } from './gateway/access';
+import { gatewayReceiptEnv } from './session/config';
 
 const directory = resolve('.logs/ts-usdc-cross-j-poc/public');
+const receipts = receiptSession(directory);
 const sources = candidateSources();
 process.env['XLN_JURISDICTIONS_PATH'] = join(directory, 'jurisdictions.json');
 const jurisdictions = await getAvailableJurisdictions();
@@ -43,10 +46,11 @@ const launch = (name: string, entry: string, args: string[], env: NodeJS.Process
   return child;
 };
 const cleanEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => !/PRIVATE_KEY|MNEMONIC|SEED|RPC/.test(key)),
+  Object.entries(process.env).filter(([key]) => !/PRIVATE_KEY|MNEMONIC|SEED|RPC|RECEIPT/.test(key)),
 );
 const baseEnv = {
   ...cleanEnv,
+  ...gatewayReceiptEnv,
   XLN_HLT_ENGINE: 'ts',
   XLN_JURISDICTIONS_PATH: join(directory, 'jurisdictions.json'),
   XLN_ORCHESTRATOR_PID: String(process.pid),
@@ -58,13 +62,14 @@ const baseEnv = {
 
 launch('gateway', 'jurisdictions/scripts/usdc-cross-j-preflight/operators/gateway.ts', [], {
   ...cleanEnv,
+  ...receipts.gateway,
   XLN_ORCHESTRATOR_PID: String(process.pid),
   ETH_SEPOLIA_RPC: process.env['ETH_SEPOLIA_RPC'],
   ARB_SEPOLIA_RPC: process.env['ARB_SEPOLIA_RPC'],
   POC_RUNTIME_421614_RPC: process.env['POC_RUNTIME_421614_RPC'],
 });
 await Bun.sleep(500);
-for (const role of ['hub', 'mm']) {
+for (const role of ['hub', 'mm'] as const) {
   const root = join(directory, role);
   const runtimeRoot = join(root, `attempt-${Date.now()}`);
   mkdirSync(runtimeRoot, { recursive: true, mode: 0o700 });
@@ -98,6 +103,7 @@ for (const role of ['hub', 'mm']) {
     ],
     {
       ...baseEnv,
+      ...receipts.watcher(role),
       XLN_RUNTIME_SEED: readFileSync(join(root, 'vault.seed'), 'utf8'),
       XLN_RADAPTER_AUTH_SEED: readFileSync(join(root, 'vault.seed'), 'utf8'),
       XLN_RADAPTER_AUDIENCE: 'poc-usdc',
@@ -124,6 +130,7 @@ try {
   mkdirSync(userRoot, { recursive: true, mode: 0o700 });
   const client = launch('user', 'jurisdictions/scripts/usdc-cross-j-preflight/operators/transport.ts', [], {
     ...baseEnv,
+    ...receipts.watcher('user'),
     XLN_RDB_ROOT: userRoot,
     XLN_DB_PATH: join(userRoot, 'db'),
   });

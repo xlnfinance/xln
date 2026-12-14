@@ -29,7 +29,11 @@ type CanonicalRpcBlock = {
 
 type RpcSend = (method: string, params: unknown[]) => Promise<unknown>;
 export type RpcBlockRangeReader = (from: number, to: number) => Promise<unknown[]>;
-export type RpcReceiptBatch = { maxBlocks: number; read(heights: readonly number[]): Promise<unknown[]> };
+export type ReceiptBlock = { height: number; blockHash: string };
+export type RpcReceiptBatch = {
+  maxBlocks: number | 'individual';
+  read(blocks: readonly ReceiptBlock[]): Promise<unknown[]>;
+};
 
 export type ReceiptReadProfile = {
   commitment?: 'ethereum-trie' | 'tron-complete-receipts';
@@ -403,16 +407,19 @@ const authenticateBlockReceipts = async (
 const readBatchedBlockLogs = async (
   blocks: readonly CanonicalRpcBlock[], batch: RpcReceiptBatch, addresses: ReadonlySet<string>,
 ): Promise<AuthenticatedRpcLog[][]> => {
-  if (!Number.isSafeInteger(batch.maxBlocks) || batch.maxBlocks < 1) throw new Error('J_RECEIPT_BATCH_SIZE_INVALID');
-  const logs: AuthenticatedRpcLog[][] = [];
-  for (let offset = 0; offset < blocks.length; offset += batch.maxBlocks) {
-    const chunk = blocks.slice(offset, offset + batch.maxBlocks);
-    const receipts = await batch.read(chunk.map(block => block.number));
+  const read = async (chunk: readonly CanonicalRpcBlock[]) => {
+    const receipts = await batch.read(chunk.map(({ number: height, hash: blockHash }) => ({ height, blockHash })));
     if (receipts.length !== chunk.length) throw new Error('J_RECEIPT_BLOCK_BATCH_LENGTH_MISMATCH');
-    logs.push(...await mapConcurrent(chunk, 4, async (block, index) =>
-      authenticateBlockReceipts(block, await parseBlockReceipts(block, receipts[index]), addresses)));
-  }
-  return logs;
+    return mapConcurrent(chunk, 4, async (block, index) =>
+      authenticateBlockReceipts(block, await parseBlockReceipts(block, receipts[index]), addresses),
+    );
+  };
+  if (!blocks.length) return [];
+  // Refill four independent archive slots, but serialize provider batches.
+  // Both paths drain started requests before the controller retries a range.
+  return batch.maxBlocks === 'individual'
+    ? sendBatchInChunks(read, blocks, 4, 1)
+    : sendBatchInChunks(read, blocks, 1, batch.maxBlocks);
 };
 
 /**

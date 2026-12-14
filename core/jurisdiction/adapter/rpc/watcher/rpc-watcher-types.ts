@@ -12,7 +12,8 @@ import type {
 } from '../../watcher';
 import type { WatchedErc20Token } from '../../rpc-watcher-inputs';
 import type { JAdapterMode } from '../../types';
-import type { RpcBlockRangeReader, RpcReceiptBatch } from '../../receipt/reader';
+import type { RpcBlockRangeReader } from '../../receipt/reader';
+import type { WatcherReceiptBatch } from './rpc-watcher-block-range';
 
 type RpcWatcherScanProgress = {
   scannedThroughHeight: number;
@@ -36,7 +37,7 @@ export type RpcWatcherServices = {
   pollWindowLimit?: number;
   headerBatchCalls?: number;
   readReceiptBlockRange?: RpcBlockRangeReader;
-  receiptBatch?: RpcReceiptBatch;
+  receiptBatch?: WatcherReceiptBatch;
   depositoryAddress: string;
   entityProviderAddress: string;
   getDepository(): Depository;

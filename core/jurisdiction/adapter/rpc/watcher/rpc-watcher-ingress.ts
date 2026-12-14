@@ -11,28 +11,14 @@ import {
   settleSeenLogs,
   stageSeenLogs,
 } from '../../watcher';
-import { prepareAuthenticatedWatcherIngress } from '../../rpc-public';
-import { readAuthenticatedReceiptRange } from '../../receipt-root';
+import type { prepareAuthenticatedWatcherIngress } from '../../rpc-public';
+import { readPollIngress } from './rpc-watcher-read-scope';
 import { buildTrackedExternalOwners } from '../../rpc-watcher-inputs';
 import { decodeAuthenticatedWatcherEvents } from '../../rpc-watcher-events';
-import type {
-  RpcWatcherServices,
-  RpcWatcherSession,
-} from './rpc-watcher-types';
+import type { RpcWatcherServices, RpcWatcherSession } from './rpc-watcher-types';
 import type { JEvent } from '../../types';
 
 type WatcherReplica = NonNullable<ReturnType<typeof findWatcherJurisdictionReplica>>;
-
-const requireNativeRpcUrl = (services: RpcWatcherServices): string => {
-  if (!services.rpcUrl) throw new Error('J_AUTHORITY_NATIVE_RPC_SOURCE_MISSING');
-  return services.rpcUrl;
-};
-
-const requireNativeSolidifiedHeight = (request: AuthenticatedWatcherRangeRequest): number => {
-  const height = request.nativeSolidifiedThroughHeight;
-  if (height === undefined || height < request.toBlock) throw new Error('J_AUTHORITY_NATIVE_UNSOLIDIFIED_RANGE');
-  return height;
-};
 
 export type AuthenticatedWatcherRangeRequest = {
   activeEnv: RuntimeReplica;
@@ -52,18 +38,13 @@ export type AuthenticatedWatcherRangeRequest = {
   setStep(step: string): void;
 };
 
-const requireWatcherBlockHash = (
-  events: readonly JEvent[],
-  blockNumber: number,
-): string => {
+const requireWatcherBlockHash = (events: readonly JEvent[], blockNumber: number): string => {
   const blockHash = events[0]?.blockHash;
   if (!blockHash) throw new Error(`J_EVENT_WATCHER_BLOCK_HASH_MISSING:${blockNumber}`);
   return blockHash;
 };
 
-const groupEventsByBlock = (
-  events: readonly JEvent[],
-): Map<number, JEvent[]> => {
+const groupEventsByBlock = (events: readonly JEvent[]): Map<number, JEvent[]> => {
   const byBlock = new Map<number, JEvent[]>();
   for (const event of events) {
     const blockNumber = event.blockNumber;
@@ -141,11 +122,7 @@ const commitAuthenticatedRange = (
     headers,
     request.services.chainId,
   );
-  rememberPendingWatcherJBlock(
-    request.session.pendingBlocks,
-    request.toBlock,
-    replicaKeys.finalityReplicaKeys,
-  );
+  rememberPendingWatcherJBlock(request.session.pendingBlocks, request.toBlock, replicaKeys.finalityReplicaKeys);
   if (replicaKeys.scannedReplicaKeys.length > 0) {
     rememberPendingHistoryRange(request.session, {
       fromBlock: request.fromBlock,
@@ -154,10 +131,7 @@ const commitAuthenticatedRange = (
       replicaKeys: new Set(replicaKeys.scannedReplicaKeys),
     });
   }
-  request.session.lastSyncedBlock = Math.max(
-    request.session.lastSyncedBlock,
-    request.toBlock,
-  );
+  request.session.lastSyncedBlock = Math.max(request.session.lastSyncedBlock, request.toBlock);
 };
 
 /**
@@ -175,40 +149,12 @@ export const applyAuthenticatedWatcherRange = async (
   request.setStep('resolveErc20Registry');
   const watchedTokens = await request.session.readWatchedErc20Tokens();
   request.setStep('authenticatedReceipts');
-  const authenticatedRange = await readAuthenticatedReceiptRange(
-    (method, params) => request.services.provider.send(method, params),
-    request.fromBlock,
-    request.toBlock,
-    [
-      depositoryAddress,
-      entityProviderAddress,
-      ...watchedTokens.map(token => token.address),
-    ],
-    {
-      ...(request.services.headerBatchCalls === undefined ? {} : { headerBatchCalls: request.services.headerBatchCalls }),
-      ...(request.services.readReceiptBlockRange ? { readBlockRange: request.services.readReceiptBlockRange } : {}),
-      ...(request.services.receiptBatch ? { receiptBatch: request.services.receiptBatch } : {}),
-      commitment: request.services.mode === 'tron'
-        ? 'tron-complete-receipts'
-        : 'ethereum-trie',
-      ...(request.services.mode === 'tron' ? {
-        nativeRpc: { chainId: request.services.chainId, rpcUrl: requireNativeRpcUrl(request.services),
-          solidifiedThroughHeight: requireNativeSolidifiedHeight(request) },
-      } : {}),
-    },
-    request.services.sendAuthenticatedBatch,
-  );
-  if (request.isCancelled()) return false;
-  const authenticatedIngress = prepareAuthenticatedWatcherIngress(
-    authenticatedRange,
-    request.expectedParentHash
-      ? {
-          height: request.fromBlock - 1,
-          hash: request.expectedParentHash,
-          finalized: request.expectedParentFinalized,
-        }
-      : undefined,
-  );
+  const authenticatedIngress = await readPollIngress(request, [
+    depositoryAddress,
+    entityProviderAddress,
+    ...watchedTokens.map(token => token.address),
+  ]);
+  if (!authenticatedIngress || request.isCancelled()) return false;
   const tokenByAddress = new Map(watchedTokens.map(token => [token.address, token]));
   const decoded = await decodeAuthenticatedWatcherEvents({
     env: request.activeEnv,

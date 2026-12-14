@@ -6,13 +6,16 @@ import { watcherPollWindowLimit } from '../../watcher/observe/watcher-poll-polic
 import { createRpcChainIo } from '../rpc-chain-io';
 import type { RpcContractStack } from '../rpc-contract-stack';
 import { createRpcBlockRangeReader, createRpcReceiptBatch } from './rpc-watcher-block-range';
-import type { RpcWatcherReadScope } from './rpc-watcher-types';
+import type { RpcReceiptBatch } from '../../receipt/reader';
+import { readAuthenticatedReceiptRange } from '../../receipt-root';
+import { prepareAuthenticatedWatcherIngress } from '../../rpc-public';
+import type { RpcWatcherReadScope, RpcWatcherServices } from './rpc-watcher-types';
 
 type WatchProfile = {
   pollWindowLimit?: number;
   headerBatchCalls?: number;
   blockRange?: boolean;
-  receiptBatchCalls?: number;
+  gatewayReceipts?: number | 'individual';
 };
 
 export const readRpcWatcherProfile = (config: JAdapterConfig): WatchProfile => {
@@ -24,15 +27,17 @@ export const readRpcWatcherProfile = (config: JAdapterConfig): WatchProfile => {
     ? undefined : readPositiveIntegerEnv(batchLimitName, MAX_RPC_BATCH_CALLS);
   if (headerBatchCalls !== undefined && headerBatchCalls > MAX_RPC_BATCH_CALLS)
     throw new Error('RPC_BATCH_CALL_LIMIT_INVALID');
+  const gateway = readBooleanEnv(`XLN_J_WATCHER_RPC_RECEIPT_GATEWAY_${config.chainId}`, false);
   const receiptSizeName = `XLN_J_WATCHER_RPC_RECEIPT_BATCH_CALLS_${config.chainId}`;
   const receiptBatchCalls = process.env[receiptSizeName] === undefined
     ? undefined : readPositiveIntegerEnv(receiptSizeName, MAX_RPC_BATCH_CALLS);
   if (receiptBatchCalls !== undefined && receiptBatchCalls > MAX_RPC_BATCH_CALLS)
     throw new Error('RPC_RECEIPT_BATCH_CALL_LIMIT_INVALID');
+  if (receiptBatchCalls !== undefined && !gateway) throw new Error('RPC_RECEIPT_BATCH_REQUIRES_GATEWAY');
   return {
     ...(configuredLimit === undefined ? {} : { pollWindowLimit: watcherPollWindowLimit(config.mode, configuredLimit) }),
     ...(headerBatchCalls === undefined ? {} : { headerBatchCalls }),
-    ...(receiptBatchCalls === undefined ? {} : { receiptBatchCalls }),
+    ...(gateway ? { gatewayReceipts: receiptBatchCalls ?? 'individual' } : {}),
     blockRange: readBooleanEnv(`XLN_J_WATCHER_RPC_BLOCK_RANGE_${config.chainId}`, false),
   };
 };
@@ -46,7 +51,7 @@ export const openRpcWatcherReadScope = (
   signal: AbortSignal,
   isTransientRpcUnavailable: (error: unknown) => boolean,
 ): RpcWatcherReadScope => {
-  const { blockRange, receiptBatchCalls, ...window } = profile;
+  const { blockRange, gatewayReceipts, ...window } = profile;
   const chainIo = createRpcChainIo(config, provider, signer, window.headerBatchCalls, signal);
   return {
     close: () => provider.destroy(),
@@ -58,10 +63,22 @@ export const openRpcWatcherReadScope = (
       ...(config.watchPollMs === undefined ? {} : { watchPollMs: config.watchPollMs }),
       ...window,
       ...(blockRange ? { readReceiptBlockRange: createRpcBlockRangeReader(config.rpcUrl ?? '', signal) } : {}),
-      ...(receiptBatchCalls === undefined ? {}
-        : { receiptBatch: createRpcReceiptBatch(config.rpcUrl ?? '', receiptBatchCalls, signal) }),
-      get depositoryAddress() { return stack.addresses.depository; },
-      get entityProviderAddress() { return stack.addresses.entityProvider; },
+      ...(gatewayReceipts === undefined
+        ? {}
+        : {
+            receiptBatch: createRpcReceiptBatch(
+              config.rpcUrl ?? '',
+              gatewayReceipts,
+              signal,
+              provider._getConnection().timeout,
+            ),
+          }),
+      get depositoryAddress() {
+        return stack.addresses.depository;
+      },
+      get entityProviderAddress() {
+        return stack.addresses.entityProvider;
+      },
       getDepository: () => stack.depository.connect(provider),
       getEntityProvider: () => stack.entityProvider.connect(provider),
       getLiveDepositoryAddress: stack.getDepositoryAddress,
@@ -77,4 +94,85 @@ export const openRpcWatcherReadScope = (
       isTransientRpcUnavailable,
     },
   };
+};
+
+type PollRead = {
+  services: Pick<
+    RpcWatcherServices,
+    | 'provider'
+    | 'mode'
+    | 'chainId'
+    | 'rpcUrl'
+    | 'headerBatchCalls'
+    | 'readReceiptBlockRange'
+    | 'receiptBatch'
+    | 'sendAuthenticatedBatch'
+  >;
+  fromBlock: number;
+  toBlock: number;
+  expectedParentHash?: string;
+  expectedParentFinalized: boolean;
+  nativeSolidifiedThroughHeight?: number;
+  isCancelled(): boolean;
+  isPaused(): boolean;
+};
+
+const requireNativeRpcUrl = (services: PollRead['services']): string => {
+  if (!services.rpcUrl) throw new Error('J_AUTHORITY_NATIVE_RPC_SOURCE_MISSING');
+  return services.rpcUrl;
+};
+
+const requireNativeSolidifiedHeight = (request: PollRead): number => {
+  const height = request.nativeSolidifiedThroughHeight;
+  if (height === undefined || height < request.toBlock) throw new Error('J_AUTHORITY_NATIVE_UNSOLIDIFIED_RANGE');
+  return height;
+};
+
+const readPollRange = (request: PollRead, addresses: string[], receiptBatch?: RpcReceiptBatch) =>
+  readAuthenticatedReceiptRange(
+    (method, params) => request.services.provider.send(method, params),
+    request.fromBlock,
+    request.toBlock,
+    addresses,
+    {
+      ...(request.services.headerBatchCalls === undefined
+        ? {}
+        : { headerBatchCalls: request.services.headerBatchCalls }),
+      ...(request.services.readReceiptBlockRange ? { readBlockRange: request.services.readReceiptBlockRange } : {}),
+      ...(receiptBatch ? { receiptBatch } : {}),
+      commitment: request.services.mode === 'tron' ? 'tron-complete-receipts' : 'ethereum-trie',
+      ...(request.services.mode === 'tron'
+        ? {
+            nativeRpc: {
+              chainId: request.services.chainId,
+              rpcUrl: requireNativeRpcUrl(request.services),
+              solidifiedThroughHeight: requireNativeSolidifiedHeight(request),
+            },
+          }
+        : {}),
+    },
+    request.services.sendAuthenticatedBatch,
+  );
+
+export const readPollIngress = async (request: PollRead, addresses: string[]) => {
+  const scope = request.services.receiptBatch?.openRange?.();
+  let verified = false;
+  try {
+    const range = await readPollRange(request, addresses, scope?.batch ?? request.services.receiptBatch);
+    if (request.isCancelled()) return null;
+    const ingress = prepareAuthenticatedWatcherIngress(
+      range,
+      request.expectedParentHash
+        ? {
+            height: request.fromBlock - 1,
+            hash: request.expectedParentHash,
+            finalized: request.expectedParentFinalized,
+          }
+        : undefined,
+    );
+    verified = true;
+    return ingress;
+  } finally {
+    if (scope) await scope.settle(verified && !request.isCancelled() && !request.isPaused());
+  }
 };

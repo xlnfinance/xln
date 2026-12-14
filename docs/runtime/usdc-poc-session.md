@@ -64,6 +64,17 @@ dispatches per history binding. `POC_RPC_HEADER_INTERVAL_MS` and
 `POC_RPC_RECEIPT_INTERVAL_MS` set those intervals. Paced receipts use one
 explicit read request to keep upstream retries in the watcher.
 
+The session sets `XLN_J_WATCHER_RPC_RECEIPT_GATEWAY_11155111=1` and
+`XLN_J_WATCHER_RPC_RECEIPT_GATEWAY_421614=1` for its Runtime processes.
+Use [sessionWatcherEnv](../../jurisdictions/scripts/usdc-cross-j-preflight/operators/session/config.ts)
+for a separately launched Hosted server as well. A custom launcher must pass
+both settings to Hosted, Hub and MM. An external PoC Gateway must implement
+`xln_getReceiptBatch` on both `/rpc` and `/rpc2`. Its single parameter is
+an ordered array of `{height, blockHash}` pairs from the first verified header
+pass. The route selects the chain. Archive reads send one pair per request
+with up to four requests in flight per watcher. Ethereum HyperRPC uses the
+configured batch size. Never enable the internal method for a public RPC URL.
+
 For a smaller EVM RPC watcher page, set
 `XLN_J_WATCHER_RPC_MAX_BLOCKS_PER_POLL=31`. Append the chain ID to override
 the page limit for one chain, for example
@@ -239,3 +250,53 @@ submission. Such a failure is not permission to discard the effect or replace
 the Runtime. The finite normal-flow authority implemented in ticket 08 is not
 public spending approval. The capital packet, actual operator funding and full
 journey/recovery preparation remain tickets 10, 11 and 05 respectively.
+
+## Shared historical receipts
+
+A managed Gateway starts one private Bun child. Only that child opens
+`<directory>/watcher-receipts/receipts.level`. The two Sepolia networks
+share the process and have separate compressed payload budgets of 512 MiB
+and 32 MiB respectively. Set `POC_RECEIPT_CACHE_DIR` to choose another
+dedicated parent directory on local SSD outside all Runtime stores. To run
+the managed control with sharing and storage disabled, set
+`POC_RECEIPT_CACHE=0`. Keep the same watcher and provider settings.
+The cache is disposable. Stop the owning Gateway before moving its directory.
+
+For an external Gateway or a separately launched Hosted process, call
+[receiptSession](../../jurisdictions/scripts/usdc-cross-j-preflight/operators/gateway/access.ts)
+once in the parent launcher. Pass its `gateway` environment to the Gateway
+and the external session supervisor. Pass only `watcher('user')` alongside
+`sessionWatcherEnv()` to Hosted. The supervisor selects `watcher('hub')`
+and `watcher('mm')` for the operators. A standalone Gateway with no cache
+directory serves the uncached transport. Keep all three random tokens
+out of logs, the cache child and the other roles' environments. Redact
+`x-xln-watcher` and settlement IDs in any HTTP tracing.
+
+Each authenticated range has a fresh random scope. The Gateway returns
+`[orderedSets, confirmationIds]` on the scoped receipt method. The watcher
+uses `xln_settleReceipts` on the same route and scope to confirm or cancel
+the retained responses. Both header passes and proof checks run on hits.
+Polling also checks the expected parent. Recovery links all pages and
+checks the supplied tip before confirmation. An acknowledgement counts
+accepted and skipped IDs. Only the child's write result establishes
+storage. A lost acknowledgement is logged without retry. Cache integrity
+errors fail the observation. A process outage leaves paced reads available.
+
+The trial defaults are 64 MiB retained JSON including queued payloads,
+4,096 live IDs, 180 s lifetime and 96 outstanding writes. The Gateway
+accepts `POC_RECEIPT_PENDING_BYTES`, `POC_RECEIPT_PENDING_IDS` (up to 4,096),
+`POC_RECEIPT_PENDING_MS` and `POC_RECEIPT_WRITE_LIMIT`. Exhaustion skips
+the store immediately. Disk entries have no TTL. The child serializes
+reads with mutations, checks lengths and digests, and evicts whole sets
+in ascending height order within each network.
+
+In `gateway.log`, count `USDC_RECEIPT_CACHE` events by network. Join
+`read` and `shared` consumers to each `upstream` dispatch by request number.
+Count one dispatch per HTTP attempt and one method per block. Control
+dispatches have no shared request numbers. Separate `accepted`, `completed`,
+`skipped` and `writeFailed`. The `USDC_RECEIPT_CACHE_IPC` events report
+disk lookup outcomes, durations including queue time, evictions, payload
+bytes, file sizes, allocated space, peak RSS and child generations.
+The operation timeout is 3 s, startup allows 15 s, and the Gateway makes
+three restart attempts over its lifetime after delays of 100, 200 and
+400 ms. An exhausted Gateway continues serving RPC and relay traffic.

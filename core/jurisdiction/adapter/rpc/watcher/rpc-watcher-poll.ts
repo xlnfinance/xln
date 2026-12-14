@@ -85,11 +85,7 @@ const waitForPendingHistory = (request: PollRequest): boolean => {
   return false;
 };
 
-const rememberScanProgress = (
-  session: RpcWatcherSession,
-  services: RpcWatcherServices,
-  scannedThroughHeight: number,
-): void => {
+const rememberScanProgress = (session: RpcWatcherSession, services: RpcWatcherServices, scannedThroughHeight: number): void => {
   const watcherReplica = findWatcherJurisdictionReplica(session.env, services.depositoryAddress, services.chainId);
   if (!watcherReplica) return;
   const byReplica = new Map(Object.entries(session.scanProgress.replicaScannedThrough));
@@ -125,13 +121,7 @@ const auditCanonicalStateWhenDue = async (
   session.lastObservedHead = currentBlock;
   if (!auditDue) return false;
   request.trace.step = `verifyCanonicalState:${currentBlock}:${session.lastSyncedBlock}`;
-  const rewound = await auditWatcherCanonicalState(
-    session,
-    session.env,
-    currentBlock,
-    request.services,
-    request.emitDebug,
-  );
+  const rewound = await auditWatcherCanonicalState(session, session.env, currentBlock, request.services, request.emitDebug);
   session.lastCanonicalAuditAtMs = nowMs;
   if (!rewound) return false;
   session.pendingHistoryRange = null;
@@ -234,7 +224,8 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
       env: session.env, watcherReplica, fromBlock, toBlock: target, tipBlockHash: anchor.hash ?? '', targetFinalized: anchor.finalized,
       isCancelled: () => request.isCancelled() || isIngressPaused(session.env),
       references: referencesThrough(watcherReplica.disputeReferences ?? emptyDisputeReferences(), target),
-      readRange: (from, to) => readAuthenticatedReceiptRange(
+      ...(services.receiptBatch ? { receiptBatch: services.receiptBatch } : {}),
+      readRange: (from, to, receiptBatch) => readAuthenticatedReceiptRange(
         (method, params) => services.provider.send(method, params), from, to, [services.depositoryAddress],
         services.mode === 'tron'
           ? { commitment: 'tron-complete-receipts', nativeRpc: { chainId: services.chainId,
@@ -243,7 +234,7 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
               commitment: 'ethereum-trie',
               ...(services.headerBatchCalls === undefined ? {} : { headerBatchCalls: services.headerBatchCalls }),
               ...(services.readReceiptBlockRange ? { readBlockRange: services.readReceiptBlockRange } : {}),
-              ...(services.receiptBatch ? { receiptBatch: services.receiptBatch } : {}),
+              ...(receiptBatch ? { receiptBatch } : {}),
             }, services.sendAuthenticatedBatch),
     });
     if (!references || request.isCancelled() || isIngressPaused(session.env)) return;

@@ -5,6 +5,7 @@ import { safeStringify } from '../../../../../core/protocol/serialization';
 import { requireBoundaryRecord } from '../../../../../core/protocol/boundary-validation';
 import { decodeJurisdictionsData } from '../../../../../core/jurisdiction/adapter/kernel/jurisdiction-loader';
 import { readExistingIdentities, readVaultSeed } from '../../identities';
+import { receiptSession } from '../gateway/access';
 import { readSessionConfig, sessionRoles, sessionWatcherEnv, type Role } from './config';
 import { acquireSessionStores, assertCommittedSessionStores } from './stores';
 import {
@@ -18,6 +19,7 @@ import {
 } from './processes';
 
 const config = readSessionConfig(process.argv.slice(2));
+const receipts = receiptSession(config.directory, config.externalGateway);
 const selectedRoles = sessionRoles(config);
 const release = acquireSessionStores(config);
 const children: ManagedChild[] = [];
@@ -64,6 +66,7 @@ try {
       ],
       {
         ...baseEnv,
+        ...receipts.gateway,
         XLN_JURISDICTIONS_PATH: originalCatalogPath,
         ETH_SEPOLIA_RPC: process.env['ETH_SEPOLIA_RPC'],
         ARB_SEPOLIA_RPC: process.env['ARB_SEPOLIA_RPC'],
@@ -112,6 +115,7 @@ try {
   const identities = readExistingIdentities(config.directory);
   const roleEnv = (role: Role): NodeJS.ProcessEnv => ({
     ...baseEnv,
+    ...receipts.watcher(role),
     ...(role === 'mm' ? { XLN_MARKET_MAKER_HUB_READY_TIMEOUT_MS: String(config.startupTimeoutMs) } : {}),
     XLN_RUNTIME_SEED: readVaultSeed(join(config.directory, role)),
     XLN_RADAPTER_AUTH_SEED: readVaultSeed(join(config.directory, role)),

@@ -35,6 +35,7 @@
     "jurisdictions/scripts/usdc-cross-j-preflight/operators/local-operators.ts",
     "jurisdictions/scripts/usdc-cross-j-preflight/operators/transport.ts",
     "jurisdictions/scripts/usdc-cross-j-preflight/operators/gateway.ts",
+    "jurisdictions/scripts/usdc-cross-j-preflight/operators/gateway/cache/child.ts",
     "jurisdictions/scripts/usdc-cross-j-preflight/operators/session/index.ts",
     "jurisdictions/scripts/usdc-cross-j-preflight/operators/session/progress.ts",
     "jurisdictions/scripts/usdc-cross-j-preflight/operators/session/user.ts",
