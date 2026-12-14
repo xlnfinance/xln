@@ -164,6 +164,9 @@ mod tests {
         assert_eq!(result.trades, 1_000);
         assert_eq!(result.active_orders, 0);
         assert_eq!(result.trade_qty_sum, "1000");
-        assert_eq!(result.root, "0xc9bcfbea512b2cf6bef746573f631fb5");
+        assert_eq!(
+            result.root,
+            "0xc9bcfbea512b2cf6bef746573f631fb5c1b876a01f3f927065dc6a98b1319fe0"
+        );
     }
 }
