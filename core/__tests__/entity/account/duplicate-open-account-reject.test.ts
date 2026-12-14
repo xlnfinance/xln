@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 
+import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
+import { applyEntityTx } from '../../../entity/tx/apply';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../../runtime';
 import { createTestJReplica } from '../../helpers/j-replica';
@@ -46,13 +48,14 @@ test('a duplicate openAccount is rejected without halting the Runtime', async ()
   await processRuntime(env, []);
   const openAccount = (creditAmount: bigint) => ({ type: 'openAccount' as const, data: {
     targetEntityId: hub.entityId, creditAmount, tokenId: 1,
-    disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+    disputeConfig: defaultAccountDisputeConfigForParties(user.entityId, false, hub.entityId, false),
   } });
   enqueueRuntimeInput(env, { runtimeTxs: [], entityInputs: [{ ...user, entityTxs: [openAccount(1000n)] }] });
   await drain();
   const userReplica = () => [...env.state.eReplicas.values()].find(replica => replica.entityId === user.entityId);
   const opened = userReplica()?.state.accounts.get(hub.entityId);
   expect(opened).toBeDefined();
+  expect(opened?.currentHeight).toBeGreaterThan(0);
 
   enqueueRuntimeInput(env, { runtimeTxs: [], entityInputs: [{ ...user, entityTxs: [openAccount(5n)] }] });
   await drain();
@@ -73,10 +76,11 @@ test('openAccount rejects non-canonical uppercase hex entityId and uses canonica
     registerSignerKey(env, s, deriveSignerKeySync(seed, String(index)));
     return { signerId: s, entityId: generateLazyEntityId([s], 1n).toLowerCase() };
   }).sort((a, b) => (a.entityId < b.entityId ? -1 : 1));
-  const user = entries[0]!;
-  const counterparty = entries[1]!;
+  const [user, counterparty] = entries;
+  if (!user || !counterparty) throw new Error('MIXED_CASE_OPEN_OWNERS_MISSING');
   expect(user.entityId < counterparty.entityId).toBe(true);
   const counterpartyUpper = `0x${counterparty.entityId.slice(2).toUpperCase()}`;
+  expect(counterpartyUpper).not.toBe(counterparty.entityId);
   const jurisdiction = {
     name: 'mixed-case-open', address: 'browservm://mixed-case-open', chainId: 31337,
     depositoryAddress: '0x000000000000000000000000000000000000dEaD',
@@ -98,16 +102,38 @@ test('openAccount rejects non-canonical uppercase hex entityId and uses canonica
     entityInputs: [],
   });
   await processRuntime(env, []);
-  enqueueRuntimeInput(env, {
-    runtimeTxs: [],
-    entityInputs: [{
-      entityId: user.entityId, signerId: user.signerId,
-      entityTxs: [{ type: 'openAccount', data: {
-        targetEntityId: counterpartyUpper, creditAmount: 100n, tokenId: 1,
-        disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
-      } }],
-    }],
-  });
-  await expect(processRuntime(env, [])).rejects.toThrow('INVALID_ENTITY_ID');
-  expect([...env.state.eReplicas.values()].find(r => r.entityId === user.entityId)?.state.accounts.size).toBe(0);
+  const current = () => {
+    const replica = env.state.eReplicas.get(`${user.entityId}:${user.signerId}`);
+    if (!replica) throw new Error('MIXED_CASE_OPEN_REPLICA_MISSING');
+    return replica;
+  };
+  const openAccount = (targetEntityId: string) => ({ type: 'openAccount' as const, data: {
+    targetEntityId, creditAmount: 100n, tokenId: 1,
+    disputeConfig: defaultAccountDisputeConfigForParties(user.entityId, false, counterparty.entityId, false),
+  } });
+
+  // The reducer owns the rejection. The Runtime evicts only the local command.
+  const invalid = openAccount(counterpartyUpper);
+  const before = current().state;
+  const rejected = await applyEntityTx(env, before, invalid, { mutableFrameState: true });
+  expect(rejected.skippedError).toBe(
+    `INVALID_ENTITY_ID: openAccount targetEntityId must be bytes32 hex, got "${counterpartyUpper}"`,
+  );
+  expect(rejected.newState).toBe(before);
+  expect(rejected.outputs).toEqual([]);
+  expect(rejected.storageChanges).toEqual([]);
+  expect(rejected.candidateEffects).toEqual([]);
+  expect(before.accounts.size).toBe(0);
+
+  await processRuntime(env, [{ ...user, entityTxs: [invalid] }]);
+  expect(env.infrastructure?.halted).toBeFalsy();
+  expect(current().mempool).toHaveLength(0);
+  expect(current().state.accounts.size).toBe(0);
+
+  await processRuntime(env, [{ ...user, entityTxs: [openAccount(counterparty.entityId)] }]);
+  const accounts = current().state.accounts;
+  expect(accounts.size).toBe(1);
+  const opened = accounts.get(counterparty.entityId);
+  expect(opened?.state.leftEntity).toBe(user.entityId);
+  expect(opened?.state.rightEntity).toBe(counterparty.entityId);
 }, 30_000);

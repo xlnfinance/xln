@@ -1,3 +1,4 @@
+import { rejectFailure } from '../../../../../protocol/errors/failure-taxonomy';
 import { asTokenId } from '../../../../../protocol/units';
 import { isLeftEntity } from '../../../../id';
 import { isValidEntityId } from '../../../../../protocol/identity';
@@ -196,7 +197,8 @@ export const handleOpenAccountEntityTx = async (
 ): Promise<OpenAccountResult> => {
   const targetEntityId = entityTx.data.targetEntityId;
   if (!isValidEntityId(targetEntityId)) {
-    throw new Error(
+    throw rejectFailure(
+      'INVALID_ENTITY_ID',
       `INVALID_ENTITY_ID: openAccount targetEntityId must be bytes32 hex, got "${String(targetEntityId)}"`,
     );
   }
