@@ -12,11 +12,16 @@ import {
   saveEnvToDB,
   tryOpenStorageDb,
 } from '../../../runtime';
-import { deriveSignerAddressSync } from '../../../account/crypto';
+import { deriveSignerAddressSync, verifyAccountSignature } from '../../../account/crypto';
 import { requireEntityEncryptionPrivateKey } from '../../../entity/auth/crypto';
 import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
 import { ENTITY_FRAME_EVENT_COLLECTOR } from '../../../entity/frame-events';
-import { getEntityLeaderState } from '../../../entity/consensus/leader';
+import {
+  buildEntityLeaderCertificate,
+  buildEntityLeaderVoteBody,
+  getEntityLeaderState,
+  hashEntityLeaderVoteBody,
+} from '../../../entity/consensus/leader';
 import { buildJPrefixCertificate } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { generateNumberedEntityId } from '../../../entity/factory';
 import { verifyHankoForHash } from '../../../hanko/signing';
@@ -151,6 +156,52 @@ describe('real process storage crash recovery', () => {
     }
   }, 30_000);
 
+  test('a SIGKILL with a pending leader certificate restores both signed votes from the WAL tail', async () => {
+    const dbRoot = dbRootPath;
+    mkdirSync(dbRoot, { recursive: true });
+    const seed = `storage leader votes ${process.pid} deterministic seed`;
+    const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
+    namespaces.push({ dbRoot, runtimeId });
+    cleanupRuntimeStorage(dbRoot, runtimeId);
+    const child = Bun.spawn({
+      cmd: [process.execPath, fixture, seed, 'after-leader-certificate'],
+      cwd: join(import.meta.dir, '..', '..', '..', '..'),
+      env: { ...process.env, XLN_DB_PATH: dbRoot },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const exitCode = await child.exited;
+    const stderr = await new Response(child.stderr).text();
+    expect(exitCode, stderr).toBe(137);
+    expect(child.signalCode, stderr).toBe('SIGKILL');
+    const restored = await loadEnvFromDB(runtimeId, seed);
+    if (!restored) throw new Error('leader vote crash fixture did not restore');
+    try {
+      const head = await readStorageHead(getRuntimeWalDb(restored));
+      expect(head?.latestHeight).toBe(3);
+      expect(head?.latestMaterializedHeight).toBe(1);
+      expect(head?.latestSnapshotHeight).toBe(1);
+      const entityId = generateNumberedEntityId(2).toLowerCase();
+      const signerB = deriveSignerAddressSync(seed, '2').toLowerCase();
+      const replica = restored.state.eReplicas.get(`${entityId}:${signerB}`);
+      if (!replica?.leaderVotes) throw new Error('signed leader votes missing after restart');
+      expect(replica.leaderVotes.size).toBe(2);
+      expect(replica.pendingLeaderCertificate?.toView).toBe(1);
+      expect(replica.pendingLeaderCertificate?.votes.size).toBe(2);
+      const body = buildEntityLeaderVoteBody(replica.state);
+      for (const voterId of [runtimeId, signerB]) {
+        const vote = replica.leaderVotes.get(voterId);
+        if (!vote) throw new Error('expected validator vote missing');
+        expect(verifyAccountSignature(restored, voterId, hashEntityLeaderVoteBody(body), vote.signature)).toBe(true);
+      }
+      expect(replica.pendingLeaderCertificate).toEqual(buildEntityLeaderCertificate(body, replica.leaderVotes));
+      expect(replica.lastConsensusProgressAt).toBe(restored.state.timestamp);
+    } finally {
+      await closeRuntimeDb(restored);
+      await closeInfraDb(restored);
+    }
+  }, 30_000);
+
   for (const boundary of [
     'after-authoritative-commit',
     'after-current-cache-commit',
@@ -212,9 +263,8 @@ describe('real process storage crash recovery', () => {
           view: 0,
           changedAtHeight: 0,
         });
-        expect(replica?.leaderVotes?.size).toBe(2);
-        expect(replica?.pendingLeaderCertificate?.toView).toBe(1);
-        expect(replica?.pendingLeaderCertificate?.votes.size).toBe(2);
+        expect(replica?.leaderVotes?.size ?? 0).toBe(0);
+        expect(replica?.pendingLeaderCertificate).toBeUndefined();
         expect(replica?.lastConsensusProgressAt).toBe(12_345);
         expect(replica?.jPrefixRound?.targetEntityHeight).toBe(2);
         expect(replica?.jPrefixRound?.attestations.size).toBe(2);

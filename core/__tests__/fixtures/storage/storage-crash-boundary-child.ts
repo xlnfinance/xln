@@ -31,7 +31,6 @@ import {
 } from '../../../entity/consensus/state-root';
 import { buildEntityHashesToSign } from '../../../entity/consensus/input/hanko-witness';
 import {
-  buildEntityLeaderCertificate,
   buildEntityLeaderVoteBody,
   getEntityLeaderState,
   hashEntityLeaderVoteBody,
@@ -76,9 +75,8 @@ import {
   installCanonicalRegistrationEvidence,
 } from '../../helpers/registration-evidence';
 
-const [seed, requestedBoundary] = Bun.argv.slice(2);
-if (!seed || !requestedBoundary) throw new Error('seed and persistence boundary are required');
-const boundary = requestedBoundary as StoragePersistenceBoundary;
+const [seed, boundary] = Bun.argv.slice(2);
+if (!seed || !boundary) throw new Error('seed and persistence boundary are required');
 const crashOnFirstFrame = process.env['XLN_STORAGE_CRASH_ON_FIRST_FRAME'] === '1';
 
 const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
@@ -395,11 +393,7 @@ const certifiedHeightOne = await certifyNextFrame(
   ],
 );
 
-// A quorum-certified Entity frame reaches local replicas over later reliable
-// R-wal. Persist the legal transient where the proposer already committed
-// height 1 while the second validator is still durably catching up from 0.
-// Shared storage must materialize the highest committed state, while replica
-// metadata must retain each validator's exact local state for crash recovery.
+// A checkpoint needs a quiescent certified head on both local validators.
 firstReplica.state = certifiedHeightOne.state;
 firstReplica.certifiedFrameHead = certifiedHeightOne.link;
 
@@ -412,16 +406,6 @@ if (!replica) throw new Error('crash fixture replica missing');
 // this fixture must not smuggle a second EntityState into replica metadata.
 replica.state = certifiedHeightOne.state;
 replica.certifiedFrameHead = certifiedHeightOne.link;
-const voteBody = buildEntityLeaderVoteBody(replica.state);
-const votes = new Map([signerA, signerB].map((voterId) => {
-  const unsigned = { ...voteBody, voterId, signature: '' };
-  return [voterId, {
-    ...unsigned,
-    signature: signAccountFrame(env, voterId, hashEntityLeaderVoteBody(unsigned)),
-  }];
-}));
-replica.leaderVotes = votes;
-replica.pendingLeaderCertificate = buildEntityLeaderCertificate(voteBody, votes);
 replica.lastConsensusProgressAt = 12_345;
 const observedBlockHash = `0x${'ab'.repeat(32)}`;
 replica.jHistory = pruneFinalizedValidatorJHistory({
@@ -506,6 +490,25 @@ if (crashOnFirstFrame) {
 const historyHead = await readStorageHead(getRuntimeWalDb(env));
 const currentHead = await readStorageHead(getRuntimeStorageDb(env));
 if (!historyHead || !currentHead) throw new Error('crash fixture epoch head missing');
+if (historyHead.latestMaterializedHeight !== 1 || historyHead.latestSnapshotHeight !== 1) {
+  throw new Error('crash fixture requires a published first checkpoint');
+}
+// Timeout votes are replayable WAL inputs. A pending certificate prevents a
+// new checkpoint, so exercise a process death with those inputs in the tail.
+if (boundary === 'after-leader-certificate') {
+  const body = buildEntityLeaderVoteBody(replica.state);
+  for (const voterId of [signerA, signerB]) {
+    const signature = signAccountFrame(env, voterId, hashEntityLeaderVoteBody(body));
+    enqueueRuntimeInput(env, {
+      runtimeTxs: [],
+      entityInputs: [{ entityId, signerId: signerB, leaderTimeoutVote: { ...body, voterId, signature } }],
+    });
+    await processRuntime(env, []);
+  }
+  const voted = env.state.eReplicas.get(`${entityId}:${signerB}`);
+  if (voted?.pendingLeaderCertificate?.votes.size !== 2) throw new Error('crash fixture quorum not reached');
+  process.kill(process.pid, 'SIGKILL');
+}
 await getRuntimeWalDb(env).put(
     KEY_HEAD,
     encodeBuffer({ ...historyHead, epochReplayBytes: historyHead.epochMaxBytes }),
