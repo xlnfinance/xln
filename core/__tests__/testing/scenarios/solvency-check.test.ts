@@ -3,7 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import { createDefaultDelta } from '../../../account/state/delta';
 import type { AccountReplica } from '../../../entity/types';
 import {
+  assertOnchainDepositoryParity,
   checkAccountConservation,
+  checkFullFinancialConservation,
   checkSolvency,
   checkTokenSolvency,
   computeTokenSupply,
@@ -21,6 +23,7 @@ function makeAccount(deltas: Array<[number, DeltaOverride]>): AccountReplica {
       leftEntity: LEFT_ID,
       rightEntity: RIGHT_ID,
       deltas: new Map(deltas.map(([tokenId, patch]) => [tokenId, { ...createDefaultDelta(tokenId), ...patch }])),
+      locks: new Map(),
     },
   } as AccountReplica;
 }
@@ -176,5 +179,44 @@ describe('solvency-check invariants', () => {
     expect(() => checkAccountConservation(threeSignerEnv, 'three-signer-height-1-2-2')).toThrow(
       'CONSERVATION_REPLICA_ACCOUNT_MISSING:three-signer-height-1-2-2',
     );
+  });
+
+  test('checkFullFinancialConservation tracks bilateral credit equity and detects stranded holds/locks', async () => {
+    const creditEnv = makeEnv({
+      leftReserves: [[1, 100n]],
+      rightReserves: [[1, 25n]],
+      leftDeltas: [[1, { collateral: 50n, offdelta: 75n, rightCreditLimit: 50n }]],
+      rightDeltas: [[1, { collateral: 50n, offdelta: 75n, rightCreditLimit: 50n }]],
+    });
+    const equity = checkFullFinancialConservation(creditEnv, new Map([[1, 175n]]), 'credit-equity', {
+      requireZeroStrandedHolds: true,
+    });
+    expect(equity.get(LEFT_ID)?.get(1)).toBe(175n);
+    expect(equity.get(RIGHT_ID)?.get(1)).toBe(0n);
+
+    const strandedHold = makeEnv({
+      leftDeltas: [[1, { collateral: 50n, leftHold: 10n }]],
+      rightDeltas: [[1, { collateral: 50n, leftHold: 10n }]],
+    });
+    expect(() =>
+      checkFullFinancialConservation(strandedHold, new Map([[1, 175n]]), 'stranded-hold', {
+        requireZeroStrandedHolds: true,
+      }),
+    ).toThrow('CONSERVATION_STRANDED_HOLD:stranded-hold');
+
+    await assertOnchainDepositoryParity(
+      creditEnv,
+      { getReserves: async (entityId) => (entityId.toLowerCase() === LEFT_ID ? 100n : 25n) },
+      [1],
+      'parity-ok',
+    );
+    await expect(
+      assertOnchainDepositoryParity(
+        creditEnv,
+        { getReserves: async (entityId) => (entityId.toLowerCase() === LEFT_ID ? 99n : 25n) },
+        [1],
+        'parity-drift',
+      ),
+    ).rejects.toThrow('CONSERVATION_ONCHAIN_RESERVE_MISMATCH:parity-drift');
   });
 });

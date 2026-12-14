@@ -3,6 +3,8 @@
  */
 
 import type { RuntimeReplica } from '../../runtime/types';
+import type { JAdapter } from '../../jurisdiction/adapter/types';
+import { deriveDelta } from '../../account/utils';
 import { isLeftEntity } from '../../entity/id';
 
 function assertSettledPairEqual(
@@ -144,5 +146,98 @@ export function checkSolvency(env: RuntimeReplica, expected: bigint, label: stri
   for (const amount of computeTokenSupply(env).values()) total += amount;
   if (total !== expected) {
     throw new Error(`SOLVENCY VIOLATION at "${label}": got ${total}, expected ${expected}`);
+  }
+}
+
+/** Per-entity net claim per tokenId: reserves + sum(outCollateral + outPeerCredit - inOwnCredit). */
+export function computeEntityNetEquityByToken(env: RuntimeReplica): Map<string, Map<number, bigint>> {
+  const byEntity = new Map<string, Map<number, bigint>>();
+  for (const replica of env.state.eReplicas.values()) {
+    const entityKey = replica.state.entityId.toLowerCase();
+    if (byEntity.has(entityKey)) continue;
+    const totals = new Map<number, bigint>();
+    for (const [tokenId, amount] of replica.state.reserves) {
+      totals.set(tokenId, (totals.get(tokenId) ?? 0n) + amount);
+    }
+    for (const [counterpartyId, account] of replica.state.accounts) {
+      const isLeft = isLeftEntity(replica.state.entityId, counterpartyId);
+      for (const [tokenId, delta] of account.state.deltas) {
+        const view = deriveDelta(delta, isLeft);
+        const share = view.outCollateral + view.outPeerCredit - view.inOwnCredit;
+        totals.set(tokenId, (totals.get(tokenId) ?? 0n) + share);
+      }
+    }
+    byEntity.set(entityKey, totals);
+  }
+  return byEntity;
+}
+
+/** Verify token supply conservation, zero-sum entity equity conservation, and settled hold cleanup. */
+export function checkFullFinancialConservation(
+  env: RuntimeReplica,
+  expectedByToken: ReadonlyMap<number, bigint>,
+  label: string,
+  options: { requireZeroStrandedHolds?: boolean } = {},
+): Map<string, Map<number, bigint>> {
+  checkTokenSolvency(env, expectedByToken, label);
+  const byEntity = computeEntityNetEquityByToken(env);
+  const sumByToken = new Map<number, bigint>();
+  for (const totals of byEntity.values()) {
+    for (const [tokenId, amount] of totals) {
+      sumByToken.set(tokenId, (sumByToken.get(tokenId) ?? 0n) + amount);
+    }
+  }
+  for (const tokenId of new Set<number>([...sumByToken.keys(), ...expectedByToken.keys()])) {
+    const got = sumByToken.get(tokenId) ?? 0n;
+    const expected = expectedByToken.get(tokenId) ?? 0n;
+    if (got !== expected) {
+      throw new Error(`EQUITY_SUM_VIOLATION at "${label}" token=${tokenId}: got ${got}, expected ${expected}`);
+    }
+  }
+  if (options.requireZeroStrandedHolds) {
+    for (const [replicaKey, replica] of env.state.eReplicas) {
+      for (const [counterpartyId, account] of replica.state.accounts) {
+        if (account.state.locks.size > 0) {
+          throw new Error(`CONSERVATION_STRANDED_LOCK:${label}:${replicaKey}:${counterpartyId}:${account.state.locks.size}`);
+        }
+        if (account.state.settlementWorkspace) {
+          throw new Error(`CONSERVATION_PENDING_WORKSPACE:${label}:${replicaKey}:${counterpartyId}`);
+        }
+        for (const [tokenId, delta] of account.state.deltas) {
+          if (delta.leftHold !== 0n || delta.rightHold !== 0n) {
+            throw new Error(`CONSERVATION_STRANDED_HOLD:${label}:${replicaKey}:${counterpartyId}:${tokenId}`);
+          }
+        }
+      }
+    }
+  }
+  return byEntity;
+}
+
+/** Verify live Entity reserve state matches on-chain Depository reserves for every unique entity. */
+export async function assertOnchainDepositoryParity(
+  env: RuntimeReplica,
+  jadapter: Pick<JAdapter, 'getReserves'>,
+  tokenIds: readonly number[],
+  label: string,
+  options?: { jurisdictionName?: string },
+): Promise<void> {
+  const seen = new Set<string>();
+  for (const replica of env.state.eReplicas.values()) {
+    if (options?.jurisdictionName && replica.state.config.jurisdiction?.name !== options.jurisdictionName) {
+      continue;
+    }
+    const entityKey = replica.state.entityId.toLowerCase();
+    if (seen.has(entityKey)) continue;
+    seen.add(entityKey);
+    for (const tokenId of tokenIds) {
+      const onchain = await jadapter.getReserves(replica.state.entityId, tokenId);
+      const local = replica.state.reserves.get(tokenId) ?? 0n;
+      if (onchain !== local) {
+        throw new Error(
+          `CONSERVATION_ONCHAIN_RESERVE_MISMATCH:${label}:${entityKey.slice(0, 10)}:token=${tokenId}:onchain=${onchain}:local=${local}`,
+        );
+      }
+    }
   }
 }
