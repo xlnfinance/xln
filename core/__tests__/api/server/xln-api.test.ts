@@ -5,6 +5,7 @@ import { isXLNModuleLoaded } from '../../../node/api/public/runtime-module-guard
 
 describe('browser runtime API boundary', () => {
   test('accepts the actual runtime module', () => {
+    expect(runtime.RUNTIME_SCHEMA_VERSION).toBe(1);
     expect(isXLNModuleLoaded(runtime)).toBe(true);
   });
 
@@ -15,7 +16,15 @@ describe('browser runtime API boundary', () => {
     })).toBe(false);
     expect(isXLNModuleLoaded({
       ...runtime,
+      planSwapCommand: undefined,
+    })).toBe(false);
+    expect(isXLNModuleLoaded({
+      ...runtime,
       RUNTIME_SCHEMA_VERSION: 0,
+    })).toBe(false);
+    expect(isXLNModuleLoaded({
+      ...runtime,
+      RUNTIME_SCHEMA_VERSION: 2,
     })).toBe(false);
     expect(isXLNModuleLoaded({
       ...runtime,

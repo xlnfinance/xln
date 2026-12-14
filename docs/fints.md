@@ -633,8 +633,8 @@ Runtime compiler options MUST retain:
 - `noUnusedLocals` and `noUnusedParameters`;
 - unreachable-code and unused-label rejection.
 
-Frontend enables the same options incrementally by directory. A frontend
-unused-code cleanup is a standalone change, never bundled with consensus types.
+Both wallet shells (`ui/tsconfig.json` and `frontend/tsconfig.json`) enforce the
+full FinTS compiler flag set alongside `tsconfig.runtime.json` (`check:fints:compiler`).
 
 Required AST/static ratchets:
 
@@ -855,7 +855,7 @@ required behavioral regressions.
 
 ### Milestone 11: remaining strictness
 
-- Enable frontend unused checks directory by directory.
+- Verify compiler policy across runtime, Svelte frontend, and React UI (`check:fints:compiler`).
 - Ratchet type coverage for Account, Entity, Runtime, protocol, and storage.
 - Remove newly exposed dead adapters and exports.
 - Run scoped mutation testing on changed financial reducers.

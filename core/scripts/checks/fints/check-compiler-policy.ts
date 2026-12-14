@@ -9,6 +9,7 @@ const REQUIRED_TRUE = [
   'exactOptionalPropertyTypes',
   'noImplicitReturns',
   'noPropertyAccessFromIndexSignature',
+  'noFallthroughCasesInSwitch',
   'noUnusedLocals',
   'noUnusedParameters',
   'useUnknownInCatchVariables',

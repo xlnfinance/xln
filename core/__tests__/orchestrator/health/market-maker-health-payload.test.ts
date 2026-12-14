@@ -71,4 +71,11 @@ describe('market maker health payload normalization', () => {
 
     expect(normalizeMarketMakerHealthPayload(wrapped)).toBe(wrapped);
   });
+
+  test('rejects malformed scalar or partial nested market maker health payloads', () => {
+    expect(normalizeMarketMakerHealthPayload('bad')).toBeNull();
+    expect(normalizeMarketMakerHealthPayload({ entityId: 42 })).toBeNull();
+    expect(normalizeMarketMakerHealthPayload({ hubs: 'invalid', cross: {} })).toBeNull();
+    expect(normalizeMarketMakerHealthPayload({ marketMaker: { enabled: true, ok: 'yes' } })).toBeNull();
+  });
 });

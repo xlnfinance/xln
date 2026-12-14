@@ -95,3 +95,14 @@ test('failed health poll invalidates previously healthy cached evidence', async 
   await poller.pollHealthOnce();
   expect(child.lastHealth).toBeNull();
 });
+
+test('malformed health payload is rejected and clears cached health', async () => {
+  const child = createChild();
+  child.lastHealth = { marketMaker: { enabled: true, ok: true, entityId: null, expectedOffersPerHub: 1, hubs: [] } };
+  const poller = createMarketMakerChildPoller({
+    child, host: '127.0.0.1', healthTimeoutMs: 30, fullHealthTimeoutMs: 30,
+    fetchJson: async () => ({ entityId: 999 }),
+  });
+  await poller.pollHealthOnce();
+  expect(child.lastHealth).toBeNull();
+});

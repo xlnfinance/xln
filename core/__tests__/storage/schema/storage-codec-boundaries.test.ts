@@ -105,6 +105,10 @@ describe('canonical binary codec', () => {
       .toThrow('STORAGE_TEXT_KEY_INVALID_UTF8');
     expect(() => parseLiveBookKey(Buffer.concat([bookPrefix, Buffer.from('00056162', 'hex')])))
       .toThrow('STORAGE_TEXT_KEY_TRUNCATED');
+    expect(
+      parseLiveBookKey(Buffer.concat([bookPrefix, Buffer.from('0004efbbbf61', 'hex')])).pairId,
+    ).toBe('\uFEFFa');
+    expect(() => parseLiveBookKey(bookKey, 0 as 1)).toThrow('STORAGE_BOOK_KEY_OFFSET_INVALID:0');
   });
 
   test('explicit rebuildable-cache writes do not request an fsync', async () => {

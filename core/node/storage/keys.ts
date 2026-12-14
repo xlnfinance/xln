@@ -3,7 +3,7 @@ import { toEntityId, type EntityId } from '../../protocol/identity';
 import { toRuntimeHeight, type RuntimeHeight } from '../../protocol/units';
 import { INTEGRITY_DIGEST_ALGORITHM_ID } from '../../support/bytes/integrity-checksum';
 
-const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /**
  * xln testnet has one canonical storage format. We deliberately do not carry
@@ -986,7 +986,10 @@ export const parseLiveAccountKey = (key: Buffer): { entityId: EntityId; counterp
   };
 };
 
-export const parseLiveBookKey = (key: Buffer, offset = 1): { entityId: string; pairId: string } => {
+export const parseLiveBookKey = (key: Buffer, offset: 1 | 9 = 1): { entityId: string; pairId: string } => {
+  if (offset !== 1 && offset !== 9) {
+    throw new Error(`STORAGE_BOOK_KEY_OFFSET_INVALID:${offset}`);
+  }
   if (offset === 1 && key[0] !== KEY_LIVE_BOOK) {
     throw new Error(`STORAGE_LIVE_BOOK_KEY_INVALID:${key.toString('hex')}`);
   }

@@ -1,6 +1,8 @@
 import { isRecord } from '../../../support/boundary-guards';
 import type { XLNModule } from './runtime-module';
 
+const EXPECTED_RUNTIME_SCHEMA_VERSION = 1;
+
 const REQUIRED_BOOTSTRAP_FUNCTIONS = [
   'main',
   'processRuntime',
@@ -20,12 +22,17 @@ const REQUIRED_BOOTSTRAP_FUNCTIONS = [
   'formatTokenAmount',
   'deriveDelta',
   'safeStringify',
+  'planSwapCommand',
+  'planReceiveCapacity',
+  'planAccountFunding',
+  'readAccountCapacity',
+  'findPaymentRoutes',
+  'submitCrossJurisdictionIntent',
 ] as const satisfies readonly (keyof XLNModule)[];
 
 export function isXLNModuleLoaded(module: unknown): module is XLNModule {
   if (!isRecord(module)) return false;
-  const schema = module['RUNTIME_SCHEMA_VERSION'];
-  if (typeof schema !== 'number' || !Number.isSafeInteger(schema) || schema < 1) {
+  if (module['RUNTIME_SCHEMA_VERSION'] !== EXPECTED_RUNTIME_SCHEMA_VERSION) {
     return false;
   }
 

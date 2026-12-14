@@ -1,3 +1,4 @@
+import { isRecord } from '@xln/core/support/boundary-guards';
 import { asTokenId, type TokenId } from '@xln/core/protocol/units';
 import { deleteVaultDeviceKey, type ProtectedVaultSecrets } from '../../../frontend/src/lib/security/vaultProtection';
 import type { ChainSyncView } from './chain-catchup';
@@ -174,11 +175,12 @@ function readInitialPlaces(): PlaceVisibility {
   try {
     const raw = localStorage.getItem(PLACES_KEY);
     if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<Record<PlaceKey, unknown>>;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return defaults;
     return {
-      onchain: parsed.onchain !== false,
-      reserve: parsed.reserve !== false,
-      accounts: parsed.accounts !== false,
+      onchain: parsed['onchain'] !== false,
+      reserve: parsed['reserve'] !== false,
+      accounts: parsed['accounts'] !== false,
     };
   } catch {
     return defaults;
@@ -310,11 +312,13 @@ export const useApp = create<AppState>((set, get) => ({
 
   tour: (() => {
     try {
-      const raw = JSON.parse(localStorage.getItem(TOUR_KEY) || '{}') as { index?: number; completed?: boolean };
+      const raw: unknown = JSON.parse(localStorage.getItem(TOUR_KEY) || '{}');
+      if (!isRecord(raw)) return { active: false, index: 0, completed: false };
+      const index = raw['index'];
       return {
         active: false,
-        index: Number.isInteger(raw.index) ? Number(raw.index) : 0,
-        completed: raw.completed === true,
+        index: typeof index === 'number' && Number.isInteger(index) ? index : 0,
+        completed: raw['completed'] === true,
       };
     } catch {
       return { active: false, index: 0, completed: false };

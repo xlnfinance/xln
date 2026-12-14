@@ -4,6 +4,8 @@
  * re-renders. Persisted per device; the inline script in index.html restores
  * them before first paint so nothing flashes.
  */
+import { isRecord } from '@xln/core/support/boundary-guards';
+
 export type Material = 'obsidian' | 'bank' | 'terminal';
 export type Accent = 'sage' | 'indigo' | 'mono' | 'brass' | 'custom';
 export type NumberFont = 'sans' | 'serif' | 'tight';
@@ -50,17 +52,25 @@ export const RISK_COLORS: Array<{ id: RiskColor; title: string; hint: string; sw
 
 const isHex = (value: string): boolean => /^#[0-9a-f]{6}$/i.test(value);
 
+const findOptionId = <T extends string>(
+	options: ReadonlyArray<{ id: T }>,
+	value: unknown,
+	fallback: T,
+): T => options.find(entry => entry.id === value)?.id ?? fallback;
+
 export function readDesign(): DesignPrefs {
 	try {
 		const raw = localStorage.getItem(DESIGN_KEY);
 		if (!raw) return DEFAULT_DESIGN;
-		const parsed = JSON.parse(raw) as Partial<DesignPrefs>;
+		const parsed: unknown = JSON.parse(raw);
+		if (!isRecord(parsed)) return DEFAULT_DESIGN;
+		const accentHex = parsed['accentHex'];
 		return {
-			material: MATERIALS.some(entry => entry.id === parsed.material) ? (parsed.material as Material) : DEFAULT_DESIGN.material,
-			accent: ACCENTS.some(entry => entry.id === parsed.accent) ? (parsed.accent as Accent) : DEFAULT_DESIGN.accent,
-			accentHex: typeof parsed.accentHex === 'string' && isHex(parsed.accentHex) ? parsed.accentHex.toLowerCase() : DEFAULT_DESIGN.accentHex,
-			numbers: NUMBER_FONTS.some(entry => entry.id === parsed.numbers) ? (parsed.numbers as NumberFont) : DEFAULT_DESIGN.numbers,
-			risk: RISK_COLORS.some(entry => entry.id === parsed.risk) ? (parsed.risk as RiskColor) : DEFAULT_DESIGN.risk,
+			material: findOptionId(MATERIALS, parsed['material'], DEFAULT_DESIGN.material),
+			accent: findOptionId(ACCENTS, parsed['accent'], DEFAULT_DESIGN.accent),
+			accentHex: typeof accentHex === 'string' && isHex(accentHex) ? accentHex.toLowerCase() : DEFAULT_DESIGN.accentHex,
+			numbers: findOptionId(NUMBER_FONTS, parsed['numbers'], DEFAULT_DESIGN.numbers),
+			risk: findOptionId(RISK_COLORS, parsed['risk'], DEFAULT_DESIGN.risk),
 		};
 	} catch {
 		return DEFAULT_DESIGN;

@@ -33,6 +33,18 @@ test('strict tagged JSON rejects ambiguous, duplicate, or out-of-range container
     .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:BigInt');
   expect(() => deserializeTaggedJson('{"__xlnType":"Date","value":"not-a-date"}'))
     .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:Date.value');
+  expect(() => deserializeTaggedJson('{"__xlnType":"Date","value":"2026-02-30T00:00:00.000Z"}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:Date.value');
+  expect(() => deserializeTaggedJson('{"__xlnType":"Date","value":"2026-02-15"}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:Date.value');
+  expect(() => deserializeTaggedJson('{"__xlnType":"Date","value":"2026-02-15T00:00:00.000+07:00"}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:Date.value');
+  expect(() => deserializeTaggedJson('{"__xlnType":"BigInt","value":"1","value":"2"}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:duplicate_key');
+  expect(() => deserializeTaggedJson('{"a":1,"\\u0061":2}'))
+    .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:duplicate_key');
+  const validDate = new Date('2026-02-15T12:34:56.789Z');
+  expect(deserializeTaggedJson(serializeTaggedJson(validDate))).toEqual(validDate);
   expect(() => deserializeTaggedJson('{"__xlnType":"BigInt","value":"1","extra":true}'))
     .toThrow('SERIALIZATION_TAGGED_JSON_INVALID:BigInt');
   expect(() => deserializeTaggedJson('{"__xlnType":"UnknownTag","value":"1"}'))

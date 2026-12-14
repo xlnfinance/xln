@@ -149,6 +149,7 @@ const inputs = stdinMode
   : [
       ...collectFiles('core', true),
       ...collectFiles('frontend/src', false),
+      ...collectFiles('ui/src', false),
       ...collectFiles('core/scripts/deployment', false),
     ].map(file => ({ file, text: fs.readFileSync(file, 'utf8') }));
 const errors = inputs.flatMap(input => inspectSource(input.file, input.text));

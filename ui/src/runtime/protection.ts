@@ -1,3 +1,4 @@
+import { isRecord } from '@xln/core/support/boundary-guards';
 import { isAddress, verifyMessage } from 'ethers';
 import type { RuntimeReplica, TowerReceiptV1, XLNModule } from '@xln/core/node/api/public/runtime-module';
 import { withRuntimeCommittedRead } from '@xln/core/runtime/frame/lifecycle/writer-lock';
@@ -172,9 +173,14 @@ export async function appointProtection(
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(appointment),
         });
-        const payload = (await response.json()) as { ok?: boolean; receipt?: unknown; error?: string };
-        if (!response.ok || payload.ok !== true) throw new Error(payload.error || `HTTP_${response.status}`);
-        const receipt = acceptProtectionReceipt(payload.receipt, appointment, health.signerAddress);
+        const rawPayload: unknown = await response.json();
+        const errorText = isRecord(rawPayload) && typeof rawPayload['error'] === 'string'
+          ? rawPayload['error']
+          : '';
+        if (!response.ok || !isRecord(rawPayload) || rawPayload['ok'] !== true) {
+          throw new Error(errorText || `HTTP_${response.status}`);
+        }
+        const receipt = acceptProtectionReceipt(rawPayload['receipt'], appointment, health.signerAddress);
         const scope = appointment.lastResortPayload;
         if (!scope) throw new Error('APPOINTMENT_LAST_RESORT_PAYLOAD_MISSING');
         result.receipts.push({

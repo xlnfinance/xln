@@ -76,6 +76,7 @@ const TYPED_ARRAY_CTORS: Record<TypedArrayKind, TypedArrayCtor> = {
 const TAGGED_ENVELOPE_KEYS_DEFAULT = ['__xlnType', 'value'] as const;
 const TAGGED_ENVELOPE_KEYS_TYPED_ARRAY = ['__xlnType', 'kind', 'value'] as const;
 const CANONICAL_TAGGED_BIGINT = /^(?:0|-?[1-9][0-9]*)$/;
+const CANONICAL_ISO_DATE = /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 const hasExactKeys = (record: Record<string, unknown>, allowed: readonly string[]): boolean => {
   const keys = Object.keys(record);
@@ -300,12 +301,69 @@ const decodeTaggedJson = (value: unknown): unknown => {
       if (!hasExactKeys(value, TAGGED_ENVELOPE_KEYS_DEFAULT) || typeof raw !== 'string') {
         throw taggedJsonError('Date');
       }
+      if (!CANONICAL_ISO_DATE.test(raw)) throw taggedJsonError('Date.value');
       const parsed = new Date(raw);
-      if (!Number.isFinite(parsed.getTime())) throw taggedJsonError('Date.value');
+      if (!Number.isFinite(parsed.getTime()) || parsed.toISOString() !== raw) {
+        throw taggedJsonError('Date.value');
+      }
       return parsed;
     }
     default:
       throw taggedJsonError(`unknown:${tag}`);
+  }
+};
+
+type JsonKeyFrame =
+  | { kind: 'object'; keys: Set<string>; expectKey: boolean }
+  | { kind: 'array' };
+
+const scanJsonStringEnd = (input: string, start: number): { end: number; hasEscape: boolean } => {
+  let hasEscape = false;
+  for (let i = start + 1; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    if (ch === 92) {
+      hasEscape = true;
+      i += 1;
+    } else if (ch === 34) {
+      return { end: i, hasEscape };
+    }
+  }
+  return { end: input.length, hasEscape };
+};
+
+const assertNoDuplicateJsonObjectKeys = (input: string): void => {
+  const stack: JsonKeyFrame[] = [];
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    if (ch === 34) {
+      const { end, hasEscape } = scanJsonStringEnd(input, i);
+      const top = stack[stack.length - 1];
+      if (top?.kind === 'object' && top.expectKey) {
+        const rawSlice = input.slice(i, end + 1);
+        let key = input.slice(i + 1, end);
+        if (hasEscape) {
+          const decoded: unknown = JSON.parse(rawSlice);
+          if (typeof decoded !== 'string') throw taggedJsonError('key');
+          key = decoded;
+        }
+        if (top.keys.has(key)) throw taggedJsonError('duplicate_key');
+        top.keys.add(key);
+        top.expectKey = false;
+      }
+      i = end;
+    } else if (ch === 123) {
+      stack.push({ kind: 'object', keys: new Set(), expectKey: true });
+    } else if (ch === 91) {
+      stack.push({ kind: 'array' });
+    } else if (ch === 125 || ch === 93) {
+      stack.pop();
+    } else if (ch === 58) {
+      const top = stack[stack.length - 1];
+      if (top?.kind === 'object') top.expectKey = false;
+    } else if (ch === 44) {
+      const top = stack[stack.length - 1];
+      if (top?.kind === 'object') top.expectKey = true;
+    }
   }
 };
 
@@ -327,6 +385,7 @@ export function safeStringify(obj: unknown, space?: number): string {
  */
 export function safeParse(jsonString: string): unknown {
   try {
+    assertNoDuplicateJsonObjectKeys(jsonString);
     return JSON.parse(jsonString, (_key, value) => decodeTaggedJson(value)) as unknown;
   } catch (err) {
     if (err instanceof FailureDispositionError) throw err;

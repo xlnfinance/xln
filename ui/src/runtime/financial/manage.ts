@@ -8,6 +8,7 @@ import type { TokenDecimals } from '@xln/core/account/tx/units';
 import type { EntityTx, JBatch, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import type { SettlementOp } from '@xln/core/types/account';
 import { effectiveRebalanceTerms } from '@xln/core/account/config/term-notice';
+import { rebalanceFeeFor, type RebalanceFeePolicy } from '@xln/core/account/tx/handlers/rebalance/request-collateral';
 import type { BilateralRebalanceFeePolicy } from '@xln/core/types/finance/rebalance';
 import type { TokenCatalogEntry } from '../token-meta';
 import { tokenCatalogMeta } from './swap-assets/metadata';
@@ -19,7 +20,7 @@ type DisputeAccountDoc = Pick<AccountDoc, 'status' | 'activeDispute' | 'disputeP
 };
 type DisputeBatch = { disputeStarts: ReadonlyArray<Pick<JBatch['disputeStarts'][number], 'counterentity'>> };
 
-export type FeePolicy = { policyVersion: number; baseFee: bigint; gasFee: bigint; liquidityFeeBps: bigint };
+export type FeePolicy = RebalanceFeePolicy;
 
 /**
  * The counterparty's committed rebalance fee policy for a token. We are on one
@@ -36,9 +37,7 @@ export function counterpartyFeePolicy(
 	return { policyVersion: policy.policyVersion, baseFee: policy.baseFee, gasFee: policy.gasFee, liquidityFeeBps: policy.liquidityFeeBps };
 }
 
-export function collateralFee(policy: FeePolicy, amount: bigint): bigint {
-	return policy.baseFee + policy.gasFee + (amount * policy.liquidityFeeBps) / 10_000n;
-}
+export const collateralFee = rebalanceFeeFor;
 
 export function buildRequestCollateralTx(counterpartyEntityId: string, tokenId: number, amount: bigint, policy: FeePolicy): EntityTx {
 	if (policy.baseFee < 0n || policy.gasFee < 0n || policy.liquidityFeeBps < 0n) throw new Error('The counterparty fee policy contains negative values');

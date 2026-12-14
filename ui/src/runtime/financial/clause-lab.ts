@@ -1,3 +1,4 @@
+import { isRecord } from '@xln/core/support/boundary-guards';
 import type { CompiledClause } from '@xln/core/runtime/clause-lab/types';
 import { getJson, postJson } from '../http';
 
@@ -26,9 +27,19 @@ export const generateClauseSource = async (rules: string, model: string, templat
     const lines = pending.split('\n'); pending = lines.pop() ?? '';
     for (const line of lines) {
       if (!line.startsWith('data: ') || line === 'data: [DONE]') continue;
-      const data = JSON.parse(line.slice(6)) as { error?: { message?: string }; choices?: Array<{ delta?: { content?: string } }> };
-      if (data.error) throw new Error(data.error.message || 'AI stream failed');
-      source += data.choices?.[0]?.delta?.content ?? '';
+      const data: unknown = JSON.parse(line.slice(6));
+      if (!isRecord(data)) continue;
+      const errObj = data['error'];
+      if (isRecord(errObj)) {
+        const message = typeof errObj['message'] === 'string' ? errObj['message'] : '';
+        throw new Error(message || 'AI stream failed');
+      }
+      const choices = data['choices'];
+      const firstChoice = Array.isArray(choices) ? choices[0] : undefined;
+      const delta = isRecord(firstChoice) ? firstChoice['delta'] : undefined;
+      if (isRecord(delta) && typeof delta['content'] === 'string') {
+        source += delta['content'];
+      }
     }
   }
   source = source.trim().replace(/^```(?:solidity)?\s*/, '').replace(/\s*```$/, '');
