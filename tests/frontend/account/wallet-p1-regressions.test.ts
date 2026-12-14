@@ -297,10 +297,13 @@ describe('wallet P1 regressions', () => {
         await expect(fetchExternalTokenCatalog('http://127.0.0.1:8080')).rejects.toThrow('TOKEN_CATALOG_TOKEN_ID_INVALID:0:');
       }
 
-      for (const badDecimals of [
-        { __xlnType: 'BigInt', value: '' },
-        { __xlnType: 'BigInt', value: '6' },
-      ]) {
+      // Reject malformed tags during decoding and canonical BigInts at the HTTP catalog boundary.
+      for (const [value, expected] of [
+        ['', /^SERIALIZATION_TAGGED_JSON_INVALID:BigInt$/],
+        ['06', /^SERIALIZATION_TAGGED_JSON_INVALID:BigInt$/],
+        ['6', /^TOKEN_CATALOG_DECIMALS_INVALID:1:6$/],
+      ] as const) {
+        const badDecimals = { __xlnType: 'BigInt', value };
         globalThis.fetch = (() =>
           Promise.resolve(
             new Response(
@@ -310,7 +313,7 @@ describe('wallet P1 regressions', () => {
               { status: 200 },
             ),
           )) as typeof fetch;
-        await expect(fetchExternalTokenCatalog('http://127.0.0.1:8080')).rejects.toThrow('TOKEN_CATALOG_DECIMALS_INVALID:');
+        await expect(fetchExternalTokenCatalog('http://127.0.0.1:8080')).rejects.toThrow(expected);
       }
     } finally {
       globalThis.fetch = originalFetch;

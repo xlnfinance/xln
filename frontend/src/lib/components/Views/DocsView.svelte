@@ -1129,6 +1129,7 @@
       width: min(320px, 86vw);
       height: calc(100dvh - 64px);
       max-height: calc(100dvh - 64px);
+      overscroll-behavior: contain;
       border-right: 1px solid #e5e7eb;
       background: #fafafa;
       transform: translateX(-105%);

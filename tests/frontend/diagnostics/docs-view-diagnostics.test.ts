@@ -20,7 +20,13 @@ test('docs view exposes only canonical docs and keeps responsive scroll local', 
   expect(source).not.toContain('Live + Archive');
   expect(source).not.toContain('archive-toggle');
   expect(source).not.toContain('showArchive');
-  expect(source).toContain('height: calc(100dvh - 56px);');
-  expect(source).toContain('overscroll-behavior: contain;');
+  const topbar = readFileSync('frontend/src/lib/components/Topbar.svelte', 'utf8');
+  expect(topbar).toMatch(/\.topbar\.editorial\s*\{[^}]*\bheight: 64px;/);
+  const mobile = source.split('@media (max-width: 980px)')[1];
+  const sidebar = mobile?.match(/\.docs-sidebar\s*\{([^}]*)\}/)?.[1]?.split(';').map(rule => rule.trim());
+  expect(sidebar).toContain('top: 64px');
+  expect(sidebar).toContain('height: calc(100dvh - 64px)');
+  expect(sidebar).toContain('max-height: calc(100dvh - 64px)');
+  expect(sidebar).toContain('overscroll-behavior: contain');
   expect(source).toContain('overscroll-behavior-inline: contain;');
 });
