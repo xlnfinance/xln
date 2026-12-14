@@ -64,6 +64,17 @@ function appendCandidate(batch: JBatch, candidate: ReserveCandidate): number {
   return operations.length - 1;
 }
 
+// A new transfer can invalidate a different operation later in the batch.
+// Describe the simulated failure, including its own token and amount.
+export const describeReserveIssue = (issue: DraftBatchReserveIssue): string => {
+  if (issue.unresolvedDebtIndex !== undefined) {
+    return `❌ Settlement ${issue.opIndex} cannot forgive debt ${issue.unresolvedDebtIndex} for token ${issue.tokenId}`;
+  }
+  const purpose = issue.opType === 'reserveToCollateral' ? ' for collateral deposit' : '';
+  return `❌ Insufficient spendable reserve${purpose}: have ${issue.availableAfterDebt}, ` +
+    `need ${issue.requiredAmount} token ${issue.tokenId} (${issue.opType}[${issue.opIndex}])`;
+};
+
 export function getReserveCandidateIssue(
   state: EntityState,
   candidate: ReserveCandidate,

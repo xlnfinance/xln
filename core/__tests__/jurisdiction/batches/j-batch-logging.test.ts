@@ -131,6 +131,22 @@ test('restored draft admits a withdrawal after signed forgiveness and rejects an
   expect(restored.jBatchState?.batch).toEqual(state.jBatchState.batch);
 });
 
+test('a funded transfer reports the invalidated debt slot instead of a fictitious shortfall', async () => {
+  const state = makeDebtorState();
+  state.reserves.set(1, 500n);
+  state.jBatchState = initJBatch();
+  state.jBatchState.batch.settlements.push({
+    leftEntity: entityId, rightEntity: counterpartyId, diffs: [], nonce: 1, sig: '0x1234',
+    forgiveDebts: [{ leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
+  });
+  await expect(handleR2R(state, {
+    type: 'r2r',
+    data: { toEntityId: counterpartyId, tokenId: 1, amount: 100n },
+  })).rejects.toThrow('Settlement 0 cannot forgive debt 0 for token 1');
+  expect(state.jBatchState.batch.reserveToReserve).toEqual([]);
+  expect(state.reserves.get(1)).toBe(500n);
+});
+
 test('compact reserve preview retains all 51 and 64 collateral pairs through the contract limit', () => {
   const state = makeEntityState();
   state.jBatchState = initJBatch();

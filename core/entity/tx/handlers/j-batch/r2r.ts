@@ -17,7 +17,7 @@ import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import { initJBatch, batchAddReserveToReserve } from '../../../../jurisdiction/machine/batch';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
-import { getReserveCandidateIssue } from './j-batch-reserve-admission';
+import { describeReserveIssue, getReserveCandidateIssue } from './j-batch-reserve-admission';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
 
 const jBatchActionLog = createStructuredLogger('entity.jbatch');
@@ -39,13 +39,16 @@ export async function handleR2R(
     amount,
   });
   if (reserveIssue) {
-    const msg = `❌ Insufficient spendable reserve: have ${reserveIssue.availableAfterDebt}, need ${amount} token ${tokenId}`;
+    const msg = describeReserveIssue(reserveIssue);
     addMessage(newState, msg);
-    jBatchActionLog.error('r2r.insufficient_reserve', {
+    jBatchActionLog.error('r2r.reserve_admission_failed', {
       entity: shortId(entityState.entityId),
-      tokenId,
+      tokenId: reserveIssue.tokenId,
+      operation: reserveIssue.opType,
+      operationIndex: reserveIssue.opIndex,
+      unresolvedDebtIndex: reserveIssue.unresolvedDebtIndex,
       currentReserve: reserveIssue.availableAfterDebt.toString(),
-      amount: amount.toString(),
+      amount: reserveIssue.requiredAmount.toString(),
     });
     throw new MalformedEntityFrameInputError('r2r', msg);
   }

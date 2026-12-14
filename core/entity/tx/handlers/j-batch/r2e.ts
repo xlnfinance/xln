@@ -12,7 +12,7 @@ import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
 import { batchAddReserveToExternal, initJBatch } from '../../../../jurisdiction/machine/batch';
-import { getReserveCandidateIssue } from './j-batch-reserve-admission';
+import { describeReserveIssue, getReserveCandidateIssue } from './j-batch-reserve-admission';
 
 export async function handleR2E(
   entityState: EntityState,
@@ -30,7 +30,7 @@ export async function handleR2E(
     amount,
   });
   if (reserveIssue) {
-    const message = `❌ Insufficient spendable reserve: have ${reserveIssue.availableAfterDebt}, need ${amount} token ${tokenId}`;
+    const message = describeReserveIssue(reserveIssue);
     addMessage(newState, message);
     throw new MalformedEntityFrameInputError('r2e', message);
   }

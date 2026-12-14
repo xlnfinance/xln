@@ -10,6 +10,7 @@ import { computeCanonicalEntityConsensusStateHash } from '../../../entity/consen
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { getEntityAccountForWrite } from '../../../entity/state/persistent-account-map';
 import { handleSettleExecute } from '../../../entity/tx/handlers/payments/settle';
+import { applyDebtCreated } from '../../../entity/tx/j-events-observations/debt';
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 
 test('initially ready settle_execute is idempotent within one and across two signed outer commands', async () => {
@@ -115,14 +116,15 @@ test('stale-hanko settle_execute defers atomically without queuing dependent r2r
       accountAuthorityEntityStageProvider: undefined,
     };
     const reservesWithFree = new Map(state.reserves);
-    // Give left enough free reserve so an unguarded dependent r2r WOULD otherwise queue on its own.
-    reservesWithFree.set(1, 500n);
+    // R2R runs before settlement and would sweep the signed token-1 debt slot.
+    // Fund token 2 so the transfer is independently spendable even with a stale Hanko.
+    reservesWithFree.set(2, 500n);
     const continuations = new Map([
       [
         right.entityId,
         {
           workspaceHash,
-          actions: [{ type: 'r2r' as const, toEntityId: right.entityId, tokenId: 1, amount: 100n }],
+          actions: [{ type: 'r2r' as const, toEntityId: right.entityId, tokenId: 2, amount: 100n }],
           broadcast: false,
         },
       ],
@@ -143,6 +145,12 @@ test('stale-hanko settle_execute defers atomically without queuing dependent r2r
         }),
       },
     };
+    applyDebtCreated(staleReplica.state, {
+      type: 'DebtCreated',
+      blockNumber: 1,
+      transactionHash: `0x${'01'.repeat(32)}`,
+      data: { debtor: left.entityId, creditor: right.entityId, tokenId: 1, amount: '50', debtIndex: 0, debtSeq: '1' },
+    });
 
     const chatTx = [{ type: 'chat' as const, data: { from: left.signerId, message: 'wake' } }];
     const deferred = await applyEntityInput(sovereignEnv, staleReplica, {
@@ -177,7 +185,12 @@ test('stale-hanko settle_execute defers atomically without queuing dependent r2r
     });
     expect(applied.outcome.kind).toBe('committed');
     expect(applied.workingReplica.state.jBatchState?.batch.settlements).toHaveLength(1);
-    expect(applied.workingReplica.state.jBatchState?.batch.reserveToReserve).toHaveLength(1);
+    expect(applied.workingReplica.state.jBatchState?.batch.settlements[0]?.forgiveDebts).toEqual([
+      { leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n },
+    ]);
+    expect(applied.workingReplica.state.jBatchState?.batch.reserveToReserve).toEqual([
+      { receivingEntity: right.entityId, tokenId: 2, amount: 100n },
+    ]);
     expect(applied.workingReplica.state.settlementContinuations?.has(right.entityId)).toBe(false);
   });
 });

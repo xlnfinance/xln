@@ -25,7 +25,7 @@ import { addMessage } from '../../../frame-events';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
 import { batchAddReserveToCollateral, initJBatch } from '../../../../jurisdiction/machine/batch';
 import { createStructuredLogger, formatAmount, shortId } from '../../../../support/logger';
-import { getReserveCandidateIssue } from './j-batch-reserve-admission';
+import { describeReserveIssue, getReserveCandidateIssue } from './j-batch-reserve-admission';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 
@@ -205,15 +205,16 @@ export async function handleR2C(
     amount,
   });
   if (reserveIssue) {
-    r2cLog.debug('reserve.insufficient', {
+    r2cLog.debug('reserve.admission_failed', {
       entity: shortId(entityState.entityId),
-      tokenId,
+      tokenId: reserveIssue.tokenId,
+      operation: reserveIssue.opType,
+      operationIndex: reserveIssue.opIndex,
+      unresolvedDebtIndex: reserveIssue.unresolvedDebtIndex,
       currentReserve: formatAmount(reserveIssue.availableAfterDebt),
-      amount: formatAmount(amount),
+      amount: formatAmount(reserveIssue.requiredAmount),
     });
-    addMessage(newState,
-      `❌ Insufficient spendable reserve for collateral deposit: have ${reserveIssue.availableAfterDebt}, need ${amount} token ${tokenId}`
-    );
+    addMessage(newState, describeReserveIssue(reserveIssue));
     return { newState, outputs, jBatchQueued: false };
   }
 
