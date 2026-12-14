@@ -1,3 +1,4 @@
+import { createSerialLock } from '../../../support/serial-lock';
 import { toEntityId } from '../../../protocol/identity';
 import type { Provider } from 'ethers';
 import { ethers } from 'ethers';
@@ -141,7 +142,10 @@ export const createRpcReadMethods = (deps: RpcReadDeps): ReadMethods => {
   // Depository._tokens is append-only on-chain (tokenId 1..length-1 never mutate);
   // caching verified entries avoids re-fetching ERC-20 metadata every poll while
   // immediately picking up newly registered share classes when length grows.
-  let cachedTokenRegistry: JTokenInfo[] = [];
+  // Bootstrap and wallet requests can race. Read length under the same lock as
+  // publication so every caller sees a fresh snapshot and appends each ID once.
+  const withRegistryLock = createSerialLock();
+  let cachedTokenRegistry: readonly JTokenInfo[] = [];
   const methods: ReadMethods = {
     async getReserves(entityId: string, tokenId: number): Promise<bigint> {
       return deps.depository._reserves(entityId, tokenId);
@@ -186,32 +190,33 @@ export const createRpcReadMethods = (deps: RpcReadDeps): ReadMethods => {
       return info.registrationBlock !== 0n;
     },
 
-    async getTokenRegistry(): Promise<JTokenInfo[]> {
-      try {
-        const length = Number(await deps.depository.getTokensLength());
-        if (!Number.isSafeInteger(length) || length < 1) {
-          throw new TokenRegistryReadError(`TOKEN_REGISTRY_LENGTH_INVALID:${String(length)}`);
+    getTokenRegistry: () =>
+      withRegistryLock(async () => {
+        try {
+          const length = Number(await deps.depository.getTokensLength());
+          if (!Number.isSafeInteger(length) || length < 1) {
+            throw new TokenRegistryReadError(`TOKEN_REGISTRY_LENGTH_INVALID:${String(length)}`);
+          }
+          const expectedCount = length - 1;
+          if (expectedCount < cachedTokenRegistry.length) {
+            cachedTokenRegistry = [];
+          }
+          if (expectedCount > cachedTokenRegistry.length) {
+            const startId = cachedTokenRegistry.length + 1;
+            const tokenIds = Array.from(
+              { length: expectedCount - cachedTokenRegistry.length },
+              (_, index) => startId + index,
+            );
+            const added = await settleInOrder(tokenIds.map(tokenId => () => readTokenRegistryEntry(deps, tokenId)));
+            cachedTokenRegistry = [...cachedTokenRegistry, ...added];
+          }
+          return cachedTokenRegistry.map(token => ({ ...token }));
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (err instanceof TokenRegistryReadError) throw err;
+          throw new TokenRegistryReadError(`TOKEN_REGISTRY_FETCH_FAILED:${message}`, err);
         }
-        const expectedCount = length - 1;
-        if (expectedCount < cachedTokenRegistry.length) {
-          cachedTokenRegistry = [];
-        }
-        if (expectedCount > cachedTokenRegistry.length) {
-          const startId = cachedTokenRegistry.length + 1;
-          const tokenIds = Array.from(
-            { length: expectedCount - cachedTokenRegistry.length },
-            (_, index) => startId + index,
-          );
-          const added = await settleInOrder(tokenIds.map(tokenId => () => readTokenRegistryEntry(deps, tokenId)));
-          cachedTokenRegistry = [...cachedTokenRegistry, ...added];
-        }
-        return [...cachedTokenRegistry];
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (err instanceof TokenRegistryReadError) throw err;
-        throw new TokenRegistryReadError(`TOKEN_REGISTRY_FETCH_FAILED:${message}`, err);
-      }
-    },
+      }),
 
     async readWalletSnapshot(request: JWalletSnapshotRequest): Promise<JWalletSnapshot> {
       if (deps.config.mode === 'tron') return readNativeTronWalletSnapshot(deps.config, provider, request);

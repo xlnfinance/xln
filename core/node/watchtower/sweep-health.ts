@@ -1,3 +1,4 @@
+import type { SerialLock } from '../../support/serial-lock';
 import { errorMessage } from '../../support/boundary-guards';
 import type { createStructuredLogger } from '../../support/logger';
 
@@ -39,23 +40,7 @@ export const createSweepHealthTracker = (failureThreshold = 3): SweepHealthTrack
   };
 };
 
-/** Runs one operation at a time, in call order. */
-export type SerialLock = <T>(run: () => Promise<T>) => Promise<T>;
-
-export const createSerialLock = (): SerialLock => {
-  let queue = Promise.resolve();
-  return async run => {
-    const predecessor = queue;
-    let release = (): void => undefined;
-    queue = new Promise<void>(resolve => { release = resolve; });
-    await predecessor;
-    try {
-      return await run();
-    } finally {
-      release();
-    }
-  };
-};
+export { createSerialLock, type SerialLock } from '../../support/serial-lock';
 
 type SweepOutcome = {
   items: number;

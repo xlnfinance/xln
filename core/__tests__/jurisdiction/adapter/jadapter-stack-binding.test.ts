@@ -416,7 +416,10 @@ test('RPC getTokenRegistry caches verified entries incrementally and picks up ne
     readEntityRegistryActionReceipt: async () => null,
   });
 
-  expect((await reads.getTokenRegistry()).map(t => t.symbol)).toEqual(['CONTROL-2']);
+  const [first, parallel] = await Promise.all([reads.getTokenRegistry(), reads.getTokenRegistry()]);
+  expect(first.map(t => t.symbol)).toEqual(['CONTROL-2']);
+  expect(parallel).toEqual(first);
+  expect(parallel).not.toBe(first);
   expect(readIds).toEqual([1]);
 
   // Unchanged length reuses cached entries without re-reading _tokens.
@@ -425,11 +428,22 @@ test('RPC getTokenRegistry caches verified entries incrementally and picks up ne
 
   // Newly registered share class appends incrementally.
   entries.push([EP_ADDRESS, DIVIDEND_BIT | 2n, 2n]);
-  expect((await reads.getTokenRegistry()).map(t => t.symbol)).toEqual(['CONTROL-2', 'DIVIDEND-2']);
+  const [grown, concurrent] = await Promise.all([reads.getTokenRegistry(), reads.getTokenRegistry()]);
+  expect(grown.map(t => t.symbol)).toEqual(['CONTROL-2', 'DIVIDEND-2']);
+  expect(concurrent).toEqual(grown);
+  expect(concurrent).not.toBe(grown);
+  expect(first).toHaveLength(1);
   expect(readIds).toEqual([1, 2]);
 
   // Shrinking length (chain reset) clears cache and reloads cleanly.
   entries.splice(0, entries.length, [EP_ADDRESS, 3n, 2n]);
   expect((await reads.getTokenRegistry()).map(t => t.symbol)).toEqual(['CONTROL-3']);
   expect(readIds).toEqual([1, 2, 1]);
+
+  // A failed refresh must not publish a partial suffix or block the next read.
+  entries.push([EP_ADDRESS, 4n, 2n], [ethers.ZeroAddress, 5n, 2n]);
+  await expect(reads.getTokenRegistry()).rejects.toThrow('TOKEN_REGISTRY_ENTRY_ADDRESS_INVALID:3');
+  entries[2] = [EP_ADDRESS, 5n, 2n];
+  expect((await reads.getTokenRegistry()).map(t => t.symbol)).toEqual(['CONTROL-3', 'CONTROL-4', 'CONTROL-5']);
+  expect(readIds).toEqual([1, 2, 1, 2, 3, 2, 3]);
 });
