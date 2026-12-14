@@ -41,10 +41,11 @@ evidence never authorizes real-funds activation.
 
 - Rust (`rscore/`) H1 financial parity and history-reader counterexamples (post-launch high-TPS
   accelerator; TS is the sole v1 launch engine).
-- Certify live H1 payments and same-J exchange. The [local results](docs/evidence/exchange-local-20261214.json)
-  show 20,000 deliveries in 26.197 s including drain (limit 25 s) and 10,000 bilateral trades
-  in 23.279 s (429.57/s, target 10,000/s). Investigate the three unmatched trades with the
-  optional 1,000-input frame limit before enabling it. See [reproduction](docs/parallel.md#7-commands).
+- Certify H1 payments and same-J exchange on a clean revision. The [local results](docs/evidence/exchange-local-20261214.json)
+  include 20,000 payment deliveries and a best drain time of 26.046 s (limit 25 s). Both
+  post-fix 2,000-user runs with the default frame budget settled 20,000 trades in
+  28.492–28.614 s (699–702/s, target 10,000/s). The 1,000-input limit also drained
+  every order in 28.320 s. See [reproduction](docs/parallel.md#7-commands).
 - Architecture type-tightening wave (post-v1.1 zero-hurry refactor): expand branded IDs (`B1`),
   eliminate optional fields on `EntityState` (`B2`, state-root change) and schema-derived `AccountTx`/
   `EntityTx` unified hashing (`A3`, consensus-hash change), split `RuntimeReplica` (`B3`), unify

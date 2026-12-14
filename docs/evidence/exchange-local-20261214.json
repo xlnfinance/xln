@@ -251,5 +251,176 @@
     "model": "Gemini 4 Neon Medium",
     "scope": "Second opinion on measurement code. Verified trade numerator, missed durability and token dimensions. Applied the open-offer limit per Account.",
     "costUsd": null
+  },
+  "afterChanges": {
+    "baseCommit": "f09198b8f860f3596840d7380c23a56f2cb30f73",
+    "cleanTree": false,
+    "releaseEvidence": false,
+    "scope": "Same host and workload. Signed acknowledgement resumes only affected crossed pairs. Debit accounting visits each queued resolution once per pass. Payload projection runs during validation. Results cannot attribute speed changes to any one edit.",
+    "targetTradesPerSecond": 10000,
+    "runs": [
+      {
+        "maxEntityInputsPerFrame": 0,
+        "schema": "xln-production-swap-load-sustained-v2",
+        "sourceReportSha256": "e9c7bcec2aedf6b5518855fc0c08844c9be4fce32f4b2eecea146edc9b2567a4",
+        "trackedChanges": 8,
+        "walGrowthBytes": 34466466,
+        "configuredUsers": 1000,
+        "offeredOrderRate": 1000,
+        "offeredEconomicSwapRate": 500,
+        "commandObservedElapsedMs": 20036,
+        "matchedElapsedMs": 22246,
+        "fullySettledElapsedMs": 23089,
+        "cancelledOffers": 0,
+        "hubFrames": 31,
+        "uniqueOffers": 20000,
+        "committedTrades": 10000,
+        "finalPending": 0,
+        "observedTradesPerSecond": 433.11,
+        "withinDrain": true,
+        "meets10000": false
+      },
+      {
+        "maxEntityInputsPerFrame": 0,
+        "schema": "xln-production-swap-load-sustained-v2",
+        "sourceReportSha256": "8411c2e0361ed57a6b39f362f54a50bf961c93bc5d487ad9b1cbe8330c95364e",
+        "trackedChanges": 8,
+        "walGrowthBytes": 30314650,
+        "configuredUsers": 2000,
+        "offeredOrderRate": 2000,
+        "offeredEconomicSwapRate": 1000,
+        "commandObservedElapsedMs": 20329,
+        "matchedElapsedMs": 27096,
+        "fullySettledElapsedMs": 28492,
+        "cancelledOffers": 0,
+        "hubFrames": 18,
+        "uniqueOffers": 40000,
+        "committedTrades": 20000,
+        "finalPending": 0,
+        "observedTradesPerSecond": 701.95,
+        "withinDrain": false,
+        "meets10000": false
+      },
+      {
+        "maxEntityInputsPerFrame": 1000,
+        "schema": "xln-production-swap-load-sustained-v2",
+        "sourceReportSha256": "93f8c7993a9b6dd1c2b6275243b438b09b5d3d0a081b6d666b62b67636c55912",
+        "trackedChanges": 8,
+        "walGrowthBytes": 30218561,
+        "configuredUsers": 2000,
+        "offeredOrderRate": 2000,
+        "offeredEconomicSwapRate": 1000,
+        "commandObservedElapsedMs": 20326,
+        "matchedElapsedMs": 26802,
+        "fullySettledElapsedMs": 28320,
+        "cancelledOffers": 0,
+        "hubFrames": 18,
+        "uniqueOffers": 40000,
+        "committedTrades": 20000,
+        "finalPending": 0,
+        "observedTradesPerSecond": 706.21,
+        "withinDrain": false,
+        "meets10000": false
+      },
+      {
+        "maxEntityInputsPerFrame": 0,
+        "schema": "xln-production-swap-load-sustained-v2",
+        "sourceReportSha256": "28e7e77310d3947bdc2a5396c50d6c8412038917fac4ecd0aa50bfb53a4d0162",
+        "trackedChanges": 8,
+        "walGrowthBytes": 31804933,
+        "configuredUsers": 2000,
+        "offeredOrderRate": 2000,
+        "offeredEconomicSwapRate": 1000,
+        "commandObservedElapsedMs": 20260,
+        "matchedElapsedMs": 27205,
+        "fullySettledElapsedMs": 28614,
+        "cancelledOffers": 0,
+        "hubFrames": 17,
+        "uniqueOffers": 40000,
+        "committedTrades": 20000,
+        "finalPending": 0,
+        "observedTradesPerSecond": 698.96,
+        "withinDrain": false,
+        "meets10000": false
+      }
+    ],
+    "before": "A separate 1000-user run with CPU profiling stopped at 9999 trades with equal best prices and two eligible opposite orders remaining. Do not use that run as a throughput baseline.",
+    "isolatedEncoding": {
+      "source": "42 synthetic signed outbox rows times 200 per run, alternating order",
+      "oldMedianMs": 89.6435,
+      "newMedianMs": 80.045,
+      "runs": [
+        {
+          "old": 93.339,
+          "next": 81.802,
+          "bytes": 20202000
+        },
+        {
+          "old": 90.416,
+          "next": 81.118,
+          "bytes": 20202000
+        },
+        {
+          "old": 89.763,
+          "next": 80.071,
+          "bytes": 20202000
+        },
+        {
+          "old": 88.357,
+          "next": 80.019,
+          "bytes": 20202000
+        },
+        {
+          "old": 89.524,
+          "next": 79.446,
+          "bytes": 20202000
+        },
+        {
+          "old": 88.222,
+          "next": 79.009,
+          "bytes": 20202000
+        }
+      ]
+    },
+    "paymentComparisons": [
+      {
+        "baseCommit": "ac57bcdd5e3bd51d6f9ccf40b0388d746bc1a3b8",
+        "workers": 8,
+        "mode": "H1 only",
+        "submissionBatch": "1000 ms",
+        "reportSha256": "272bc9fd6b47b467e1b71e7132e295ae145495d45dadd5ce47945a6f732423cc",
+        "deliveredPayments": 20000,
+        "commandObservedElapsedMs": 20532,
+        "hubIngressElapsedMs": 23856,
+        "deliveredElapsedMs": 25962,
+        "drainCompleteElapsedMs": 26046,
+        "laneQuiescence": {
+          "accountMempoolTxs": 0,
+          "openHubPeers": 1000,
+          "pendingAccountFrames": 0,
+          "pendingRuntimeWork": 0,
+          "runtimes": 1000
+        }
+      },
+      {
+        "baseCommit": "f09198b8f860f3596840d7380c23a56f2cb30f73",
+        "workers": 8,
+        "mode": "H1 only",
+        "submissionBatch": "250 ms",
+        "reportSha256": "af91aa78ee914454170a7aa8729efe89731c444829fd56f69cff44c16481be8f",
+        "deliveredPayments": 20000,
+        "commandObservedElapsedMs": 20093,
+        "hubIngressElapsedMs": 23910,
+        "deliveredElapsedMs": 26348,
+        "drainCompleteElapsedMs": 26433,
+        "laneQuiescence": {
+          "accountMempoolTxs": 0,
+          "openHubPeers": 1000,
+          "pendingAccountFrames": 0,
+          "pendingRuntimeWork": 0,
+          "runtimes": 1000
+        }
+      }
+    ]
   }
 }
