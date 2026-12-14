@@ -67,9 +67,12 @@ pub(crate) fn recorded_outbox_needs_prior(
     recorded: &[Vec<u8>],
 ) -> Result<bool, String> {
     let mut needs_prior = false;
-    for row in recorded {
+    for (position, row) in recorded.iter().enumerate() {
         let value = decode(row, height)?;
-        needs_prior |= number(&value["sourceRuntimeFrame"], "height")? < height;
+        // Without an older anchor only a leading proposal can occupy a
+        // previous slot. Genesis has no durable frame zero to consult.
+        needs_prior |= number(&value["sourceRuntimeFrame"], "height")? < height
+            || (position == 0 && height > 1 && has_account_proposals(&value));
     }
     Ok(needs_prior)
 }
@@ -230,22 +233,28 @@ fn select_reissued_slots(
     gap: &[Vec<u8>],
     height: u64,
     mut left: Option<usize>,
-    right: usize,
+    right: Option<usize>,
 ) -> Result<Vec<Value>, String> {
-    let mut slots = Vec::with_capacity(gap.len());
+    let mut slots = Vec::new();
     for row in gap {
         let current = decode(row, height)?;
         let Some((index, verified, _)) = prior.get(&route_identity(&current)?) else {
-            return Ok(Vec::new());
+            break;
         };
         if !has_account_proposals(&current)
             || left.is_some_and(|start| *index <= start)
-            || *index >= right
+            || right.is_some_and(|end| *index >= end)
+            || proposal_rank(&current) < proposal_rank(verified)
         {
-            return Ok(Vec::new());
+            break;
         }
         slots.push(rebound(verified, &current));
         left = Some(*index);
+    }
+    // A bounded gap consists entirely of replacements. In the final gap
+    // only the increasing prefix can be retained before fresh appends.
+    if right.is_some() && slots.len() != gap.len() {
+        slots.clear();
     }
     Ok(slots)
 }
@@ -296,12 +305,21 @@ pub(crate) fn select_retained_replay_outbox(
                 &recorded[gap_start..position],
                 height,
                 prior_index,
-                *index,
+                Some(*index),
             )?);
         }
         gap_start = position + 1;
         prior_index = Some(*index);
         rows.push(rebound(verified, &value));
+    }
+    if gap_start < recorded.len() && prior_index.map_or(0, |i| i + 1) < prior.len() {
+        rows.extend(select_reissued_slots(
+            &prior,
+            &recorded[gap_start..],
+            height,
+            prior_index,
+            None,
+        )?);
     }
     Ok(RetainedReplayOutbox { rows })
 }
@@ -560,6 +578,44 @@ mod tests {
     }
 
     #[test]
+    fn reissued_tail_keeps_slots_before_new_rows_even_without_an_anchor() {
+        for mut prior in [vec![], vec![output(71, 3)]] {
+            prior.push(output(71, 5));
+            for count in 1..=2 {
+                if count == 2 {
+                    prior.push(output(71, 7));
+                }
+                let mut issued = vec![output(72, 9)];
+                if count == 2 {
+                    issued.push(output(72, 7));
+                }
+                let mut retry = output(72, 5);
+                retry["entityTxs"][0]["data"]["proposal"]["frameHanko"] = json!("new-proof");
+                issued.push(retry);
+                let mut inputs = prior.clone();
+                inputs.extend(issued.clone());
+                let live = merge_replay_outbox(inputs).unwrap();
+                let rows = encoded(&live);
+                let retained = select_retained_replay_outbox(72, &previous(&prior), &rows)
+                    .unwrap()
+                    .into_values();
+                assert_eq!(retained, prior);
+                assert!(recorded_outbox_needs_prior(72, &rows).unwrap());
+                let replay = |issued: &[Value]| {
+                    let mut inputs = retained.clone();
+                    inputs.extend_from_slice(issued);
+                    merge_replay_outbox(inputs).unwrap()
+                };
+                assert_eq!(replay(&issued), live);
+                issued.pop();
+                assert_ne!(replay(&issued), live);
+                issued.push(output(72, 5));
+                assert_ne!(replay(&issued), live);
+            }
+        }
+    }
+
+    #[test]
     fn reissued_slot_rebinds_transport_without_importing_the_new_signature() {
         let old = output(71, 5);
         let anchor = output(71, 6);
@@ -659,9 +715,8 @@ mod tests {
         let prior = previous(&[]);
         let current = output(72, 6);
         assert!(!recorded_outbox_needs_prior(1, &[]).unwrap());
-        assert!(
-            !recorded_outbox_needs_prior(72, &encoded(std::slice::from_ref(&current))).unwrap()
-        );
+        assert!(!recorded_outbox_needs_prior(1, &encoded(&[output(1, 6)])).unwrap());
+        assert!(recorded_outbox_needs_prior(72, &encoded(std::slice::from_ref(&current))).unwrap());
         assert!(recorded_outbox_needs_prior(72, &encoded(&[output(71, 6)])).unwrap());
         let origin_zero = output(0, 6);
         assert_eq!(

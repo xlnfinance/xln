@@ -118,6 +118,34 @@ test('reissue keeps its verified slot when other proposals retire in the same fr
   }
 });
 
+test('a reissued tail keeps its slots before fresh rows, with or without an older anchor', () => {
+  const a = proposal('1a', 7);
+  const b = proposal('1b', 7);
+  const fresh = proposal('1c', 8);
+  const retry = proposal('1a', 8, 'dd');
+  for (const prefix of [[], [output('1e')]]) {
+    for (const [tail, issued] of [
+      [[a], [fresh, retry]],
+      [[a, b], [proposal('1b', 8), retry, fresh]],
+    ] as const) {
+      const prior = [...prefix, ...tail];
+      const live = buildPendingNetworkOutputs([...prior, ...issued]);
+      const committed = prepareRuntimeOutputRows(8, live).commitment;
+      const slots = selectRetainedRecoveryOutbox(prior, live, 8);
+      expect(slots).toEqual(prior);
+      const replay = (rows: readonly RoutedEntityInput[]) =>
+        assertRecoveryOutboxMatches(live, buildPendingNetworkOutputs([...slots, ...rows]), committed, 8);
+      replay(issued);
+      expect(() => replay(issued.filter(row => row !== retry))).toThrow('RECOVERY_JOURNAL_OUTBOX_HASH_MISMATCH');
+      expect(() => replay(issued.map(row => row === retry ? proposal('1a', 8) : row)))
+        .toThrow('RECOVERY_JOURNAL_OUTBOX_HASH_MISMATCH');
+    }
+  }
+  // A delivered key can be issued again after a genuinely new key.
+  expect(selectRetainedRecoveryOutbox([a], [fresh, retry], 8)).toEqual([]);
+  expect(selectRetainedRecoveryOutbox([a, b], [proposal('1b', 8), retry], 8)).toEqual([b]);
+});
+
 test('reissued rows may rebind transport, never the prior signature or an ambiguous identity', () => {
   const prior = proposal('1b', 7);
   const anchor = output('1c');

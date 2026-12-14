@@ -29,7 +29,7 @@ import {
   listRecoveryRuntimeMachineMismatchFields,
 } from '../machine';
 import { canonicalConsensusValuesEqual, encodeCanonicalConsensusBytes } from '../../../../protocol/serialization/binary-codec';
-import { accountProposalOutputIdentity, buildRouteOutputKey } from '../../../../runtime/delivery/identity';
+import { accountProposalEvidenceRank, accountProposalOutputIdentity, buildRouteOutputKey } from '../../../../runtime/delivery/identity';
 import { keccakBytesHash } from '../../../../protocol/crypto/keccak-text';
 import {
   prepareRuntimeOutputRows,
@@ -97,13 +97,18 @@ const selectReissuedSlots = (
   prior: ReadonlyMap<string, PriorOutput>,
   current: readonly RecordedOutput[],
   left: number,
-  right: number,
+  right?: number,
 ): RoutedEntityInput[] => {
   const slots: RoutedEntityInput[] = [];
   for (const row of current) {
     const key = accountProposalOutputIdentity(financialEvidence(row));
     const slot = key === null ? undefined : prior.get(key);
-    if (!slot || slot.index <= left || slot.index >= right) return [];
+    if (!slot || slot.index <= left || (right !== undefined && slot.index >= right) ||
+        accountProposalEvidenceRank(row) < accountProposalEvidenceRank(slot.output)) {
+      // A bounded gap must consist entirely of replacements. After the last
+      // retained row, the first fresh key starts the append-only suffix.
+      return right === undefined ? slots : [];
+    }
     slots.push(withRuntimeRoute(slot.output, row.runtimeId));
     left = slot.index;
   }
@@ -143,6 +148,9 @@ export const selectRetainedRecoveryOutbox = (
     // Verified route rebinding changes only the transport destination; the
     // frame's committed route map and complete digest are checked during replay.
     retained.push(withRuntimeRoute(verified.output, output.runtimeId));
+  }
+  if (gapStart < recorded.length && priorIndex + 1 < previous.length) {
+    retained.push(...selectReissuedSlots(prior, recorded.slice(gapStart), priorIndex));
   }
   return retained;
 };
