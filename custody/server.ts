@@ -8,6 +8,7 @@ import { Delivery } from './bridge/delivery';
 import { Payouts } from './bridge/payouts';
 import { Shop } from './bridge/shop';
 import { requestId } from './bridge/rails';
+import { requireWithdrawals } from './bridge/listing';
 import { atoms, units, XLN_ASSETS } from './bridge/markets';
 import { XlnLogin } from './login/xln-login';
 import { DEFAULT_TOKENS } from '../core/jurisdiction/machine/config/default-tokens';
@@ -30,7 +31,7 @@ import {
   isLoopbackCustodyPeer,
   resolveCustodySessionClientId,
 } from './session-admission';
-import { applyJournalPage, JOURNAL_EVENTS, journalHeight } from './journal';
+import { applyJournalPage, askAboutUnanswered, JOURNAL_EVENTS, JournalGate, journalHeight } from './journal';
 import { rejectUnsafeCustodyMutation } from './http-security';
 import { claimLedger } from './node-gateway/process-lock';
 
@@ -149,6 +150,7 @@ let stopping = false;
 let syncInFlight = false;
 let lastSyncOkAt = 0;
 let lastSyncError: string | null = null;
+const journal = new JournalGate();
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 
 const bankDemo = localDemo && process.env['BRIDGE_DEMO_BANK'] === '1';
@@ -230,7 +232,7 @@ const serializeActivity = (activity: ActivityRecord[]) => {
       return {
         kind: 'deposit' as const,
         id: item.eventKey,
-        status: 'finalized' as const,
+        status: item.credited ? ('finalized' as const) : ('held' as const),
         tokenId: item.tokenId,
         amountMinor: item.amountMinor.toString(),
         amountDisplay: formatAmount(item.tokenId, item.amountMinor),
@@ -240,7 +242,7 @@ const serializeActivity = (activity: ActivityRecord[]) => {
         frameHeight: item.frameHeight,
         createdAt: item.createdAt,
         updatedAt: item.createdAt,
-        finalizedAt: item.createdAt,
+        finalizedAt: item.credited ? item.createdAt : null,
         startedAtMs: item.startedAtMs,
       };
     }
@@ -320,23 +322,35 @@ const buildDashboardPayload = (session: SessionRecord) =>
     })
     .immediate();
 
-const syncJournal = async (): Promise<void> => {
-  if (syncInFlight || stopping) return;
-  syncInFlight = true;
+const readJournal = async () => {
   try {
-    const response = await daemon.getFrameReceipts({
+    const page = await daemon.getFrameReceipts({
       fromHeight: journalHeight(store) + 1,
       limit: 250,
       entityId: CUSTODY_ENTITY_ID,
       eventNames: JOURNAL_EVENTS,
     });
-    applyJournalPage(store, CUSTODY_ENTITY_ID, response);
+    applyJournalPage(store, CUSTODY_ENTITY_ID, page);
     lastSyncOkAt = Date.now();
+    journal.passed();
+    return page;
+  } catch (error) {
+    journal.failed(error);
+    throw error;
+  }
+};
+
+const syncJournal = async (): Promise<void> => {
+  if (syncInFlight || stopping) return;
+  syncInFlight = true;
+  try {
+    const response = await readJournal();
+    await askAboutUnanswered(store, description => daemon.queuedPayment(CUSTODY_ENTITY_ID, description));
     lastSyncError = null;
     scheduleJournalSync(response.returned > 0 ? JOURNAL_ACTIVE_SYNC_MS : JOURNAL_IDLE_SYNC_MS);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    if (reason !== lastSyncError) custodyLog.error('journal.sync_failed', { reason });
+    if (reason !== lastSyncError) custodyLog.error('journal.sync_failed', { reason, stopped: journal.stopped });
     lastSyncError = reason;
     scheduleJournalSync(JOURNAL_ERROR_SYNC_MS);
   } finally {
@@ -379,10 +393,16 @@ const routeFromWithdrawal = (withdrawal: WithdrawalRecord): string[] => {
   return decoded;
 };
 
+const JOURNAL_STOPPED = 'JOURNAL_STOPPED';
+/** A reserved withdrawal waits without noise. The journal and the listing log already name the reason. */
+const HELD_BACK = new Set([JOURNAL_STOPPED, 'WITHDRAWALS_PAUSED']);
+
 const submitWithdrawal = async (snapshot: WithdrawalRecord) =>
   await withPaymentSubmissionLock(async () => {
     const withdrawal = store.getWithdrawalForSubmission(snapshot.id);
     if (!withdrawal) return null;
+    // Nothing new leaves while the journal has a gap. A prepared command may have run already and is followed.
+    if (journal.stopped && withdrawal.commandSequence === null) throw new Error(JOURNAL_STOPPED);
     const route = routeFromWithdrawal(withdrawal);
     const queued = await daemon.queuePayment({
       sourceEntityId: CUSTODY_ENTITY_ID,
@@ -466,6 +486,7 @@ const resumeSubmittingWithdrawals = async (): Promise<void> => {
           });
           continue;
         }
+        if (error instanceof Error && HELD_BACK.has(error.message)) continue;
         // Retry the lane on the next poll. A stale daemon cursor cannot fund any later command.
         if (error instanceof Error && error.message.startsWith('CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_CONFLICT:')) {
           custodyLog.error('withdrawal.sequence_resync_required', {
@@ -582,7 +603,7 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
     };
     const prior = replay();
     if (prior) return prior;
-    if (!bridge.listing.asset(token).withdrawals) throw new Error('WITHDRAWALS_PAUSED');
+    requireWithdrawals(store.db, token);
     const currentBalanceMinor = store.getBalanceAmount(session.userId, tokenId);
     if (currentBalanceMinor < amountMinor) {
       return json({ ok: false, error: 'Insufficient custody balance' }, { status: 400 });
@@ -726,7 +747,8 @@ const server = Bun.serve({
       return html(Bun.file(new URL('./shop/index.html', staticDir)));
     if (shop && /^\/shop\/[a-z-]+\.(css|js|svg)$/.test(pathname)) return asset('.' + pathname);
     if (shop && (pathname === '/api/shop' || pathname.startsWith('/api/shop/'))) {
-      const available = !simulation && daemon.isConnected() && !!lastSyncOkAt && Date.now() - lastSyncOkAt < 30000;
+      const fresh = !!lastSyncOkAt && Date.now() - lastSyncOkAt < 30000;
+      const available = !simulation && daemon.isConnected() && fresh && !journal.stopped;
       try {
         if (req.method === 'GET' && pathname === '/api/shop') return json(shop.catalog(available));
         if (req.method === 'GET' && pathname === '/api/shop/orders')
@@ -781,7 +803,12 @@ const server = Bun.serve({
       return json({
         ok: true,
         mode: config.mode,
-        custody: { entityId: CUSTODY_ENTITY_ID, connected: daemon.isConnected(), lastSyncOkAt: lastSyncOkAt || null },
+        custody: {
+          entityId: CUSTODY_ENTITY_ID,
+          connected: daemon.isConnected(),
+          lastSyncOkAt: lastSyncOkAt || null,
+          stopped: simulation ? null : journal.stopped,
+        },
       });
     if (req.method === 'GET' && pathname === '/api/markets') return json({ ...bridge.catalog(), shop: shop !== null });
     if (req.method === 'GET' && pathname === '/api/book') {
@@ -815,6 +842,9 @@ const server = Bun.serve({
     const unsafeMutation = rejectUnsafeCustodyMutation(req, login.origin);
     if (unsafeMutation) return json({ ok: false, error: unsafeMutation.code }, { status: unsafeMutation.status });
     if (!admitMutation(session.userId)) return json({ ok: false, error: 'TOO_MANY_REQUESTS' }, { status: 429 });
+
+    if (!simulation && journal.stopped && pathname !== '/api/cancel')
+      return json({ ok: false, error: JOURNAL_STOPPED }, { status: 503 });
 
     if (pathname === '/api/withdraw' || pathname === '/api/withdraw/quote')
       return submitOrQuote(req, session, pathname === '/api/withdraw/quote');

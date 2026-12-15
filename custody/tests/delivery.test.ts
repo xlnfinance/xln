@@ -124,3 +124,29 @@ test('direct max covers its own fee, survives replay and is checked against the 
   store.db.run("UPDATE withdrawals SET target_entity_id='wrong'");
   expect(() => reconcile(store.db)).toThrow('DELIVERY_PAYOUT_MISMATCH');
 });
+
+test('a delivery that took a cheaper route than quoted still reconciles', async () => {
+  const { store, delivery, user } = env();
+  fundLedger(store, user.userId, 1, 1000000n);
+  const quote = await delivery.quote(user, { source: 'USDC', asset: 'USDC', amount: '1' });
+  delivery.confirm(user, quote.id);
+  const [payout] = store.listSubmittingWithdrawals();
+  const { id, commandId, routeJson } = payout!;
+  store.setWithdrawalCommandSequence(id, commandId, 1);
+  const setFee = (fee: number) =>
+    store.db.run('UPDATE withdrawals SET fee_minor=?,amount_minor=? WHERE id=?', [
+      String(fee),
+      String(999_900 + fee),
+      id,
+    ]);
+  // Before the payment starts nothing may have changed the reserved fee.
+  setFee(40);
+  expect(() => reconcile(store.db)).toThrow('DELIVERY_PAYOUT_MISMATCH');
+  setFee(100);
+  store.markWithdrawalSent({ id, hashlock: 'lock', routeJson: routeJson!, updatedAt: 1 });
+  store.settleWithdrawalDebit(id, 999_940n);
+  expect(store.getBalanceAmount(user.userId, 1)).toBe(60n);
+  expect(reconcile(store.db)).toMatchObject({ ok: true, deliveries: 1 });
+  setFee(101);
+  expect(() => reconcile(store.db)).toThrow('DELIVERY_PAYOUT_MISMATCH');
+});

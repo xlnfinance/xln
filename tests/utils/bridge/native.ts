@@ -153,6 +153,7 @@ export async function startTestRail(tempRoot: string) {
           return reply(400, {});
         return reply(200, {
           networks: { BTC: 'bitcoin-e2e' },
+          offline: [],
           cursor: fixture.events.length,
           events: fixture.events.slice(cursor),
         });
@@ -235,7 +236,7 @@ async function receiveNative(page: Page, base: string, rail: Rail) {
   });
   await expect(page.locator('#deposit-details')).toContainText(address);
   const txId = 'pool' in rail ? await rail.step('deposit', owner) : hash(address);
-  const event = { symbol, address, memo: '', txId, index: 0, amount };
+  const event = { symbol, address, memo: '', owner, txId, index: 0, amount };
   const observed = async () => {
     const state = await dashboard(page, base);
     return {

@@ -32,11 +32,52 @@ function checkAsset(asset: Asset, rule: AssetRule) {
   // The recipient must get something after the network fee.
   if (asset.network !== 'XLN' && atomsOrZero(rule.minWithdrawal, asset) <= atomsOrZero(rule.withdrawalFee, asset))
     throw new Error('MINIMUM_BELOW_FEE');
+  // An XLN route quotes its own fee and nothing enforces these here. A limit that does nothing must be refused.
+  if (asset.network === 'XLN' && [rule.minWithdrawal, rule.withdrawalFee, rule.dailyWithdrawal].some(v => v !== '0'))
+    throw new Error('XLN_LIMIT_UNSUPPORTED');
 }
 function checkMarket(market: Market, rule: MarketRule) {
   if (!isPhase(rule.phase)) throw new Error('INVALID_PHASE');
   atomsOrZero(rule.minNotional, market.quote);
   if (!Number.isSafeInteger(rule.bandBps) || rule.bandBps < 1 || rule.bandBps > 10_000) throw new Error('INVALID_BAND');
+}
+
+/** Part of the ledger's own schema, because the ledger asks the rules before it moves money. */
+export function initListing(db: Database) {
+  db.exec(`CREATE TABLE IF NOT EXISTS listing_rules(
+    seq INTEGER PRIMARY KEY, subject TEXT NOT NULL, starts INTEGER NOT NULL, rule TEXT NOT NULL,
+    actor TEXT NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0
+  ); CREATE INDEX IF NOT EXISTS listing_subject ON listing_rules(subject, seq)`);
+}
+
+function stored(db: Database, subject: string, now: number): string | undefined {
+  return db
+    .query<{ rule: string }, [string, number]>(
+      'SELECT rule FROM listing_rules WHERE subject=? AND starts<=? ORDER BY seq DESC LIMIT 1',
+    )
+    .get(subject, now)?.rule;
+}
+
+function assetRule(db: Database, asset: Asset, now: number): AssetRule {
+  const rule = stored(db, asset.symbol, now);
+  if (rule) return JSON.parse(rule) as AssetRule;
+  const fees = launchFees(asset);
+  // A deposit below the withdrawal fee could never leave again.
+  return { deposits: true, withdrawals: true, minDeposit: fees.withdrawalFee, dailyWithdrawal: '0', ...fees };
+}
+
+/**
+ * The only two answers to "may this asset move customer money now", for both rails. Ask inside the transaction
+ * that credits or reserves: then no operation that read the rule earlier can slip past a pause.
+ */
+export function depositFloor(db: Database, asset: Asset): bigint | null {
+  const rule = assetRule(db, asset, Date.now());
+  return rule.deposits ? atomsOrZero(rule.minDeposit, asset) : null;
+}
+export function requireWithdrawals(db: Database, asset: Asset): AssetRule {
+  const rule = assetRule(db, asset, Date.now());
+  if (!rule.withdrawals) throw new Error('WITHDRAWALS_PAUSED');
+  return rule;
 }
 
 /**
@@ -49,51 +90,39 @@ export class Listing {
   constructor(
     private readonly db: Database,
     private readonly open: boolean,
-  ) {
-    db.exec(`CREATE TABLE IF NOT EXISTS listing_rules(
-      seq INTEGER PRIMARY KEY, subject TEXT NOT NULL, starts INTEGER NOT NULL, rule TEXT NOT NULL,
-      actor TEXT NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL
-    ); CREATE INDEX IF NOT EXISTS listing_subject ON listing_rules(subject, seq)`);
-  }
-
-  private stored(subject: string, now: number): string | undefined {
-    return this.db
-      .query<{ rule: string }, [string, number]>(
-        'SELECT rule FROM listing_rules WHERE subject=? AND starts<=? ORDER BY seq DESC LIMIT 1',
-      )
-      .get(subject, now)?.rule;
-  }
+  ) {}
 
   asset(asset: Asset, now = Date.now()): AssetRule {
-    const stored = this.stored(asset.symbol, now);
-    if (stored) return JSON.parse(stored) as AssetRule;
-    const fees = launchFees(asset);
-    // A deposit below the withdrawal fee could never leave again.
-    return { deposits: true, withdrawals: true, minDeposit: fees.withdrawalFee, dailyWithdrawal: '0', ...fees };
+    return assetRule(this.db, asset, now);
   }
 
   /** Real markets start in the first launch phase. Only an operator opens trading. */
   market(market: Market, now = Date.now()): MarketRule {
-    const stored = this.stored(market.id, now);
-    if (stored) return JSON.parse(stored) as MarketRule;
+    const rule = stored(this.db, market.id, now);
+    if (rule) return JSON.parse(rule) as MarketRule;
     const minNotional = market.quote.symbol === 'WETH' ? '0.0005' : '1';
     return { phase: this.open ? 'full' : 'transfer', minNotional, bandBps: 1000 };
   }
 
   /**
-   * Markets that were delisted at some moment, with the last such moment. An order from before it is closed even
-   * when the market has opened again since. A delisting that a newer decision replaced in time never happened.
+   * Markets delisted since the last exchange transaction. Each such transaction takes this list first and closes
+   * their open orders, so the cut is its own place in the ledger and no order time is compared. The orders end
+   * even when the market has opened again since. A scheduled delisting replaced before its start never happened.
    */
-  delistings(now: number): { market: string; at: number }[] {
-    return this.db
-      .query<{ market: string; at: number }, [number]>(
-        `WITH rules AS (SELECT *, MAX(starts,created) AS at FROM listing_rules)
-         SELECT subject AS market, MAX(at) AS at FROM rules r
-         WHERE at<=? AND json_extract(rule,'$.phase')='delisted' AND NOT EXISTS (
-           SELECT 1 FROM rules n WHERE n.subject=r.subject AND n.seq>r.seq AND n.starts<=r.at AND n.created<r.at
-         ) GROUP BY subject`,
+  takeDelisted(now: number): string[] {
+    const rows = this.db
+      .query<{ seq: number; subject: string }, [number]>(
+        `SELECT seq,subject FROM listing_rules r
+         WHERE closed=0 AND starts<=? AND json_extract(rule,'$.phase')='delisted' AND NOT EXISTS (
+           SELECT 1 FROM listing_rules n WHERE r.starts>r.created AND n.subject=r.subject AND n.seq>r.seq
+             AND n.starts<=r.starts AND n.created<r.starts)`,
       )
       .all(now);
+    if (rows.length)
+      this.db.run('UPDATE listing_rules SET closed=1 WHERE seq IN (SELECT value FROM json_each(?))', [
+        JSON.stringify(rows.map(row => row.seq)),
+      ]);
+    return [...new Set(rows.map(row => row.subject))];
   }
 
   /** The next scheduled rule, unless a newer decision already replaced it. */
@@ -109,30 +138,35 @@ export class Listing {
 
   change(subject: string, patch: Partial<AssetRule> | Partial<MarketRule>, { actor, note, starts }: ListingChange) {
     if (!actor || !note) throw new Error('ACTOR_AND_NOTE_REQUIRED');
-    const now = Date.now();
     const asset = ASSETS.find(item => item.symbol === subject);
     const market = MARKETS.find(item => item.id === subject);
-    const current = asset ? this.asset(asset, now) : market ? this.market(market, now) : null;
-    if (!current) throw new Error('UNKNOWN_LISTING');
-    if (Object.keys(patch).some(key => !Object.hasOwn(current, key))) throw new Error('UNKNOWN_RULE');
-    const rule = { ...current, ...patch };
-    if (asset) checkAsset(asset, rule as AssetRule);
-    else checkMarket(market!, rule as MarketRule);
-    this.db.run('INSERT INTO listing_rules(subject,starts,rule,actor,note,created) VALUES(?,?,?,?,?,?)', [
-      subject,
-      starts ?? now,
-      JSON.stringify(rule),
-      actor,
-      note,
-      now,
-    ]);
-    return rule;
+    // The service and the operator command change rules in two processes. The rule is read, dated and written
+    // under one lock, otherwise an operator's small edit could write back "open" over a pause made meanwhile.
+    return this.db
+      .transaction(() => {
+        const now = Date.now();
+        const current = asset ? this.asset(asset, now) : market ? this.market(market, now) : null;
+        if (!current) throw new Error('UNKNOWN_LISTING');
+        if (Object.keys(patch).some(key => !Object.hasOwn(current, key))) throw new Error('UNKNOWN_RULE');
+        const rule = { ...current, ...patch };
+        if (asset) checkAsset(asset, rule as AssetRule);
+        else checkMarket(market!, rule as MarketRule);
+        this.db.run('INSERT INTO listing_rules(subject,starts,rule,actor,note,created) VALUES(?,?,?,?,?,?)', [
+          subject,
+          starts ?? now,
+          JSON.stringify(rule),
+          actor,
+          note,
+          now,
+        ]);
+        return rule;
+      })
+      .immediate();
   }
 
   /** Splits a requested withdrawal into the network fee and what the recipient gets. */
   withdrawal(asset: Asset, gross: bigint, spentToday: bigint) {
-    const rule = this.asset(asset);
-    if (!rule.withdrawals) throw new Error('WITHDRAWALS_PAUSED');
+    const rule = requireWithdrawals(this.db, asset);
     if (gross < atomsOrZero(rule.minWithdrawal, asset)) throw new Error('BELOW_MINIMUM_WITHDRAWAL');
     const daily = atomsOrZero(rule.dailyWithdrawal, asset);
     if (daily && spentToday + gross > daily) throw new Error('DAILY_WITHDRAWAL_LIMIT');

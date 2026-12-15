@@ -3,7 +3,8 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyJournalPage, journalHeight } from '../journal';
+import { RuntimeAdapterError } from '../../core/node/api/runtime-adapter/errors';
+import { applyJournalPage, askAboutUnanswered, JournalGate, journalHeight } from '../journal';
 import { Bridge } from '../bridge/bridge-api';
 import type { DaemonFrameLog } from '../daemon-client';
 import { reconcile } from '../reconcile';
@@ -129,7 +130,46 @@ const lockA = '0x' + '7'.repeat(64);
 const lockB = '0x' + '8'.repeat(64);
 const [A, B] = ['wd_first_0001', 'wd_second_0001'];
 
-test('a rejected command gives its number to the next withdrawal and is refunded once that one starts', () => {
+/** A daemon that holds the payments listed in `queued` at this height, and is asked about nothing else. */
+const daemonAt =
+  (height: number, ...queued: string[]) =>
+  async (description: string) => ({ height, queued: queued.some(id => description.includes(id)) });
+
+test('the last withdrawal of a quiet service is refunded once the daemon proves that its payment cannot start', async () => {
+  const store = open(':memory:');
+  const only = reserve(store, A);
+  store.setWithdrawalCommandSequence(only.id, only.commandId, 3);
+  await askAboutUnanswered(store, () => Promise.reject(new Error('a command without an answer is not asked about')));
+  store.failWithdrawalById({ id: only.id, restoreBalance: false, updatedAt: 3, error: 'rejected' });
+  const balance = () => store.getBalanceAmount(only.userId, 1);
+  await askAboutUnanswered(store, daemonAt(7, A));
+  page(store, 20);
+  // Still queued there, whatever the time or the height: both could pay.
+  expect(balance()).toBe(30n);
+  await askAboutUnanswered(store, daemonAt(25));
+  page(store, 24);
+  expect(balance()).toBe(30n);
+  page(store, 25);
+  page(store, 25);
+  expect(balance()).toBe(100n);
+  expect(audited(store)).toBe(true);
+});
+
+test('a payment that started before the daemon was asked is never refunded', async () => {
+  const store = open(':memory:');
+  const first = reserve(store, A);
+  store.setWithdrawalCommandSequence(first.id, first.commandId, 3);
+  store.failWithdrawalById({ id: first.id, restoreBalance: false, updatedAt: 3, error: 'no reply' });
+  await askAboutUnanswered(store, daemonAt(10));
+  page(store, 10, started(A, lockA, 1));
+  expect(store.getBalanceAmount(first.userId, 1)).toBe(30n);
+  expect(store.getWithdrawalById(first.id)?.status).toBe('sent');
+  page(store, 11, ended('HtlcFailed', lockA, 2));
+  expect(store.getBalanceAmount(first.userId, 1)).toBe(100n);
+  expect(audited(store)).toBe(true);
+});
+
+test('a rejected command gives its number to the next withdrawal and is refunded by its own answer', async () => {
   const store = open(':memory:');
   const first = reserve(store, A);
   const next = reserve(store, B);
@@ -137,9 +177,11 @@ test('a rejected command gives its number to the next withdrawal and is refunded
   store.failWithdrawalById({ id: first.id, restoreBalance: false, updatedAt: 3, error: 'rejected' });
   expect(() => store.setWithdrawalCommandSequence(next.id, next.commandId, 2)).toThrow('SEQUENCE_CONFLICT');
   expect(store.setWithdrawalCommandSequence(next.id, next.commandId, 3).commandSequence).toBe(3);
-  page(store, 5);
-  expect(store.getBalanceAmount(first.userId, 1)).toBe(30n);
   page(store, 10, started(B, lockB, 1));
+  // Another payment under the same number says nothing about this one.
+  expect(store.getBalanceAmount(first.userId, 1)).toBe(30n);
+  await askAboutUnanswered(store, daemonAt(10));
+  page(store, 10);
   expect(store.getBalanceAmount(first.userId, 1)).toBe(100n);
   expect(store.getBalanceAmount(next.userId, 1)).toBe(30n);
   expect(audited(store)).toBe(true);
@@ -150,7 +192,7 @@ test('a rejected command gives its number to the next withdrawal and is refunded
   expect(journalHeight(store)).toBe(15);
 });
 
-test('a command that started after it was set aside keeps its number and refunds the one sent in its place', () => {
+test('a command that started after it was set aside keeps its number, and the one sent in its place is refunded', async () => {
   const store = open(':memory:');
   const first = reserve(store, A);
   const next = reserve(store, B);
@@ -160,6 +202,7 @@ test('a command that started after it was set aside keeps its number and refunds
   page(store, 10, started(A, lockA, 1));
   expect(store.getWithdrawalById(first.id)?.status).toBe('sent');
   store.failWithdrawalById({ id: next.id, restoreBalance: false, updatedAt: 4, error: 'number taken' });
+  await askAboutUnanswered(store, daemonAt(11));
   page(store, 11);
   expect(store.getBalanceAmount(first.userId, 1)).toBe(30n);
   expect(store.getBalanceAmount(next.userId, 1)).toBe(100n);
@@ -190,7 +233,9 @@ test('a cheaper route returns the difference, and a foreign payment of the same 
   store.setWithdrawalCommandSequence(first.id, first.commandId, 1);
   const { description: _, ...foreign } = started('', lockB, 1).data!;
   const cheaper = { ...started(A, lockA, 2), data: { ...started(A, lockA, 2).data!, senderAmount: '67' } };
-  page(store, 10, { ...started('', lockB, 1), data: foreign }, cheaper);
+  // Our own prefix proves nothing either: whoever pays from this Entity writes the reference.
+  const forged = ['', 'x', 'wd_never_reserved'].map((id, index) => started(id, lockB, 3 + index));
+  page(store, 10, { ...started('', lockB, 1), data: foreign }, ...forged, cheaper);
   expect(store.getBalanceAmount(first.userId, 1)).toBe(33n);
   expect(store.getWithdrawalById(first.id)).toMatchObject({ amountMinor: 67n, feeMinor: 2n, status: 'sent' });
   expect(audited(store)).toBe(true);
@@ -213,6 +258,35 @@ test('a payment cannot be both refunded and paid', () => {
   page(store, 10, started(A, lockA, 1), ended('HtlcFailed', lockA, 2));
   expect(() => page(store, 20, ended('HtlcFinalized', lockA, 3))).toThrow('failed->finalized');
   expect(journalHeight(store)).toBe(10);
+});
+
+test('a gap in the history stops new work until a page continues the ledger, a lost connection does not', () => {
+  const store = open(':memory:');
+  const gate = new JournalGate();
+  const read = (action: () => void) => {
+    try {
+      action();
+      gate.passed();
+    } catch (error) {
+      gate.failed(error);
+    }
+    return gate.stopped;
+  };
+  const refuse = (error: Error) => () => {
+    throw error;
+  };
+  expect(gate.stopped).toBe('CUSTODY_JOURNAL_NOT_READ_YET');
+  expect(read(() => page(store, 500))).toBeNull();
+  expect(read(refuse(new RuntimeAdapterError('E_INTERNAL', 'socket closed', true)))).toBeNull();
+  // What the daemon answers after its Runtime was recovered at height 600: the frames before it are gone.
+  const gap = new RuntimeAdapterError('E_INTERNAL', 'RUNTIME_ACTIVITY_VIEW_UNAVAILABLE:height=501:through=501');
+  expect(read(refuse(gap))).toContain('VIEW_UNAVAILABLE');
+  // Neither an outage nor a page that skips the gap reopens the service, and the cursor stays.
+  expect(read(refuse(new RuntimeAdapterError('E_INTERNAL', 'socket closed', true)))).toContain('VIEW_UNAVAILABLE');
+  const skipping = { fromHeight: 600, toHeight: 610, returned: 0, receipts: [] };
+  expect(read(() => applyJournalPage(store, custody, skipping))).toBe('CUSTODY_JOURNAL_CURSOR_CHANGED');
+  expect(journalHeight(store)).toBe(500);
+  expect(read(() => page(store, 501))).toBeNull();
 });
 
 test('a daemon restored from an older copy stops the journal instead of rewinding it', () => {

@@ -27,18 +27,20 @@ afterEach(() => {
 const page = (id: string, intent = 'pay alice 1') => repeatable('withdraw', intent, { id })();
 
 test('after a lost reply a reloaded page repeats the first request instead of paying twice', async () => {
-  for (const lost of [() => Promise.reject(new Error('offline')), () => Response.json({}, { status: 502 })]) {
+  const silent = [401, 403, 429, 502, 503].map(status => () => Response.json({}, { status }));
+  for (const lost of [() => Promise.reject(new Error('offline')), ...silent]) {
     sent = [];
     reply = lost as () => Response;
     await page('first').catch(() => null);
     reply = () => Response.json({ ok: true });
-    await page('other', 'pay bob 1').catch(() => null);
+    // Another payment in between, even by another account in the same browser, must not erase the open one.
+    await page('other', 'pay bob 1');
     reply = lost as () => Response;
-    await page('first').catch(() => null);
+    await page('second').catch(() => null);
     reply = () => Response.json({ ok: true });
-    await page('second');
     await page('third');
-    expect(sent.map(body => body.id)).toEqual(['first', 'other', 'first', 'first', 'third']);
+    await page('fourth');
+    expect(sent.map(body => body.id)).toEqual(['first', 'other', 'first', 'first', 'fourth']);
   }
 });
 

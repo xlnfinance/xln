@@ -1,0 +1,70 @@
+import { afterEach, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CustodyStore } from '../../store';
+
+const root = mkdtempSync(join(tmpdir(), 'xln-custody-server-'));
+let service: ReturnType<typeof Bun.spawn> | null = null;
+afterEach(async () => {
+  service?.kill('SIGKILL');
+  await service?.exited;
+  rmSync(root, { recursive: true, force: true });
+});
+
+const freePort = () =>
+  new Promise<number>(resolve => {
+    const probe = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = probe.address() as { port: number };
+      probe.close(() => resolve(port));
+    });
+  });
+
+test('while the journal cannot be followed the service takes no new work, says why, and still cancels', async () => {
+  const path = join(root, 'custody.sqlite');
+  const store = new CustodyStore(path);
+  const cookie = 'c'.repeat(64);
+  store.openWalletSession('0x' + '51'.repeat(20), createHash('sha256').update(cookie).digest('hex'));
+  store.close();
+  const [port, closed] = [await freePort(), await freePort()];
+  const seed = 'test test test test test test test test test test test junk';
+  service = Bun.spawn([process.execPath, join(import.meta.dir, '../../server.ts')], {
+    env: {
+      PATH: process.env['PATH'] ?? '',
+      CUSTODY_HOST: '127.0.0.1',
+      CUSTODY_PORT: String(port),
+      CUSTODY_HTTPS: '0',
+      CUSTODY_DB_PATH: path,
+      CUSTODY_DAEMON_WS: `ws://127.0.0.1:${closed}/rpc`,
+      CUSTODY_DAEMON_AUTH_AUDIENCE: '0x' + '61'.repeat(20),
+      CUSTODY_ENTITY_ID: '0x' + '71'.repeat(32),
+      CUSTODY_SIGNER_ID: '0x' + '81'.repeat(20),
+      CUSTODY_JURISDICTION_ID: 'testnet',
+      XLN_CHILD_SECRET_FD: '0',
+    },
+    stdin: new Blob([JSON.stringify({ daemonRuntimeSeed: seed, daemonAuthSeed: seed })]),
+    stdout: 'ignore',
+    stderr: 'ignore',
+  });
+  const origin = `http://127.0.0.1:${port}`;
+  const health = async () => {
+    for (let tries = 0; tries < 100; tries++) {
+      const response = await fetch(origin + '/api/health').catch(() => null);
+      if (response) return response.json();
+      await Bun.sleep(100);
+    }
+    throw new Error('The service did not start');
+  };
+  expect(await health()).toMatchObject({ ok: true, custody: { stopped: 'CUSTODY_JOURNAL_NOT_READ_YET' } });
+  const headers = { origin, 'content-type': 'application/json', cookie: `xln_bridge_${port}=${cookie}` };
+  const post = async (name: string) => {
+    const response = await fetch(`${origin}/api/${name}`, { method: 'POST', headers, body: '{}' });
+    return [response.status, (await response.json()).error];
+  };
+  for (const name of ['withdraw', 'native-withdraw', 'orders', 'address', 'delivery', 'withdraw/quote'])
+    expect(await post(name)).toEqual([503, 'JOURNAL_STOPPED']);
+  // Cancelling only frees money inside this ledger.
+  expect((await post('cancel'))[0]).not.toBe(503);
+}, 20_000);

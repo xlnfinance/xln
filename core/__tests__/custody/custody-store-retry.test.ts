@@ -92,7 +92,7 @@ describe('custody withdrawal retry journal', () => {
       createdAt: 2,
     });
 
-    expect(bindCustodyWithdrawalInitiation(store, custodyEntityId, {
+    bindCustodyWithdrawalInitiation(store, custodyEntityId, {
       id: 1,
       timestamp: 3,
       level: 'info',
@@ -108,7 +108,7 @@ describe('custody withdrawal retry journal', () => {
         route,
         hashlock,
       },
-    })).toBeNull();
+    });
     store.finalizeWithdrawalByHashlock({ hashlock, frameHeight: 4, updatedAt: 4 });
     expect(store.markWithdrawalSent({ id: withdrawalId, hashlock, routeJson, updatedAt: 5 })?.status).toBe('finalized');
     expect(store.getWithdrawalById(withdrawalId)?.status).toBe('finalized');

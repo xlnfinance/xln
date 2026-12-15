@@ -69,7 +69,7 @@ async function env(reject = false) {
     fees: store.getBalances(FEE_ACCOUNT),
     book: bridge.exchange.book('BTC-USDC'),
   });
-  return { store, bridge, rails, requests, payouts, owner, maker, other, ask, snapshot };
+  return { store, bridge, rails, network, requests, payouts, owner, maker, other, ask, snapshot };
 }
 
 test('payout reserves only the purchased net BTC and replays one order and withdrawal through finality', async () => {
@@ -152,6 +152,23 @@ test('a pre-broadcast rejection returns the net BTC exactly once without undoing
   expect(store.getBalanceAmount(maker, 1)).toBe(5_000_000n);
   expect(store.getBalanceAmount(FEE_ACCOUNT, 10001)).toBe(10n);
   expect(reconcile(store.db).payouts).toBe(1);
+});
+
+test('a payout that died after its broadcast keeps its transaction id and still reconciles', async () => {
+  const { store, rails, network, payouts, owner } = await env();
+  const q = await payouts.quote(owner, input);
+  payouts.confirm(owner, q.id);
+  await rails.sync();
+  network.submit = async ({ id }) => ({ id, status: 'failed', txId });
+  await rails.sync();
+  expect(payouts.status(owner, q.id)).toMatchObject({ status: 'failed', txId });
+  expect(store.getBalanceAmount(owner, 10001)).toBe(137n + 9_990n);
+  expect(reconcile(store.db).payouts).toBe(1);
+  // A reservation never has one, and a broadcast always does.
+  for (const change of ["status='reserved'", "status='sent',txId=''"]) {
+    store.db.run(`UPDATE bridge_transfers SET ${change} WHERE direction='withdrawal'`);
+    expect(() => reconcile(store.db)).toThrow();
+  }
 });
 
 test('an invalid gateway destination cannot create a payout', async () => {

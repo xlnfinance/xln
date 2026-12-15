@@ -2,9 +2,10 @@ import { Database } from 'bun:sqlite';
 import { getAsset, atoms, units } from '../bridge/markets';
 import type { Deposit, Page } from '../bridge/rails';
 import { base58, chain, field, hash, object, position, type Chain } from './rpc';
-import type { Checkpoint, Scanner } from './scanners';
+import type { Checkpoint, Receipt, Scanner } from './scanners';
 
-type Route = Checkpoint & { symbol: Chain; address: string; owner: string };
+/** `since` is the newest block or slot when the owner got this address. An older payment is not the owner's. */
+type Route = Checkpoint & { symbol: Chain; address: string; owner: string; since: number };
 type Assignment = { address: string; memo: string; confirmations: number };
 type JournalRow = { serial: number; event: string };
 type Intent = {
@@ -22,6 +23,8 @@ export type Approve = (intent: Intent, release: boolean) => Promise<unknown>;
 export type Nodes = Partial<Record<Chain, { scanner: Scanner; pool: string[] }>>;
 const owner = (value: unknown) => field(value, /^[\w.-]{1,96}$/);
 const networks: Chain[] = ['BTC', 'SOL'];
+/** Raised with every table change. Deposits published in an older format are never read as new ones. */
+const SCHEMA_VERSION = 1;
 const reason = (error: unknown) => (error instanceof Error ? error.message : 'UNKNOWN_FAILURE');
 
 export class NodeGateway {
@@ -34,13 +37,16 @@ export class NodeGateway {
     private readonly nodes: Nodes,
     private readonly approve: Approve,
   ) {
+    const version = db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version;
+    const used = db.query("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").get();
+    if (used && version !== SCHEMA_VERSION) throw Error(`GATEWAY_SCHEMA_CHANGED:${version}->${SCHEMA_VERSION}`);
     db.exec(`
       PRAGMA journal_mode=WAL;
       PRAGMA synchronous=FULL;
       PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS identity(symbol TEXT PRIMARY KEY, network TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS routes(
-        symbol TEXT, address TEXT, owner TEXT, height INTEGER, anchor TEXT, ceiling INTEGER, before TEXT,
+        symbol TEXT, address TEXT, owner TEXT, height INTEGER, anchor TEXT, ceiling INTEGER, before TEXT, since INTEGER,
         PRIMARY KEY(symbol,address), UNIQUE(symbol,owner)
       );
       CREATE TABLE IF NOT EXISTS journal(
@@ -48,6 +54,7 @@ export class NodeGateway {
         UNIQUE(symbol,tx,idx)
       );
       CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, intent TEXT NOT NULL, receipt TEXT);
+      PRAGMA user_version=${SCHEMA_VERSION};
     `);
     const enabled = networks.filter(symbol => nodes[symbol]);
     if (!enabled.length) throw Error('NETWORKS_REQUIRED');
@@ -107,6 +114,7 @@ export class NodeGateway {
     const found = assigned();
     if (found) return route(found);
     const start = await scanner.head();
+    const since = await scanner.tip();
     return this.db
       .transaction(() => {
         const prior = assigned();
@@ -118,13 +126,13 @@ export class NodeGateway {
         );
         const address = this.nodes[symbol]!.pool.find(item => !used.has(item));
         if (!address) throw Error('POOL_EMPTY');
-        this.db.run('INSERT INTO routes VALUES (?,?,?,?,?,0,?)', [
+        this.db.run("INSERT INTO routes VALUES (?,?,?,?,?,0,'',?)", [
           symbol,
           address,
           user,
           start.height,
           start.anchor,
-          '',
+          since,
         ]);
         return route(address);
       })
@@ -144,17 +152,24 @@ export class NodeGateway {
     this.db.run('INSERT INTO journal(symbol,tx,idx,event) VALUES(?,?,?,?)', [...key, JSON.stringify(event)]);
   }
 
-  // The server schedules one sync at a time. Journal writes and each page's
-  // resume point share a commit. Errors leave the in-flight page retryable.
+  // The server schedules one sync at a time. A pass over all addresses of an asset is published whole, and only
+  // after its head is proven to be on the chain still. Any error leaves the pass unpublished and retryable.
   private async scan(symbol: Chain) {
-    const node = this.nodes[symbol]!;
-    const head = await node.scanner.head();
-    await this.checkPool(symbol, node.scanner, node.pool);
-    for (const row of this.routes().filter(route => route.symbol === symbol)) {
-      const { next, events } = await node.scanner.scan(row.address, row, head);
-      this.db
-        .transaction(() => {
-          for (const event of events) this.append(event);
+    const { scanner, pool } = this.nodes[symbol]!;
+    const head = await scanner.head();
+    await this.checkPool(symbol, scanner, pool);
+    const pass: { row: Route; next: Checkpoint; events: Receipt[] }[] = [];
+    for (const row of this.routes().filter(route => route.symbol === symbol))
+      pass.push({ row, ...(await scanner.scan(row.address, row, head)) });
+    await scanner.confirm(
+      head,
+      pass.map(({ next }) => next),
+    );
+    this.db
+      .transaction(() => {
+        for (const { row, next, events } of pass) {
+          for (const { height, ...event } of events)
+            this.append({ ...event, owner: height > row.since ? row.owner : '' });
           this.db.run('UPDATE routes SET height=?,anchor=?,ceiling=?,before=? WHERE symbol=? AND address=?', [
             next.height,
             next.anchor,
@@ -163,9 +178,9 @@ export class NodeGateway {
             row.symbol,
             row.address,
           ]);
-        })
-        .immediate();
-    }
+        }
+      })
+      .immediate();
     this.healthy.set(symbol, Date.now());
   }
 

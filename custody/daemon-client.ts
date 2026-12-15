@@ -248,6 +248,16 @@ export class DaemonRpcClient {
     return await this.withAdapter(false, adapter => adapter.read('frame-receipts', params));
   }
 
+  /** Whether this exact payment still waits to start, at the committed Runtime height named in the answer. */
+  async queuedPayment(entityId: string, description: string): Promise<{ height: number; queued: boolean }> {
+    const answer = await this.withAdapter(false, adapter =>
+      adapter.read<{ height: unknown; queued: unknown }>(`entity/${entityId}/queued-payment`, { q: description }),
+    );
+    if (typeof answer.queued !== 'boolean')
+      throw new RuntimeAdapterError('E_INTERNAL', 'queued payment answer invalid');
+    return { height: normalizePositiveInteger(answer.height, 'queued payment height invalid'), queued: answer.queued };
+  }
+
   async findRoutes(params: {
     sourceEntityId: string;
     targetEntityId: string;

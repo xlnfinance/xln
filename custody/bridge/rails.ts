@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { BridgeConfig } from './bridge-config';
 import { FEE_ACCOUNT } from '../exchange/exchange-model';
-import { Listing } from './listing';
+import { depositFloor, Listing } from './listing';
 import { ASSETS, getAsset, atoms, atomsOrZero, units, type Asset } from './markets';
 import { CustodyStore } from '../store';
 
@@ -32,6 +32,8 @@ type Transfer = Destination & {
   createdAt: number;
 };
 export type Deposit = Destination & {
+  /** Who held this address and memo when the payment was made, by the gateway that hands them out. Empty: nobody. */
+  owner: string;
   symbol: string;
   txId: string;
   index: number;
@@ -197,7 +199,7 @@ export class Rails {
   async address(user: string, symbol: string): Promise<Route> {
     const asset = this.native(symbol);
     if (!this.network || !this.available(asset)) throw new Error('NATIVE_NETWORK_DISABLED');
-    if (!this.listing.asset(asset).deposits) throw new Error('DEPOSITS_PAUSED');
+    if (depositFloor(this.db, asset) === null) throw new Error('DEPOSITS_PAUSED');
     const existing = this.db.query<Route, [string, string]>(
       'SELECT address,memo,confirmations FROM bridge_addresses WHERE owner=? AND symbol=?',
     );
@@ -352,6 +354,8 @@ export class Rails {
       .get(asset.symbol, address, memo);
     const user = owner ?? route?.owner;
     if (!user) throw new Unmatched('DEPOSIT_ROUTE_MISSING');
+    // A route given out after the payment proves nothing: the money belongs to whoever sent it.
+    if (owner === undefined && event.owner !== user) throw new Unmatched('DEPOSIT_BEFORE_ROUTE');
     // Only an operator assigns an owner by hand, and only to a final payment.
     const final =
       event.finalized === true && (owner !== undefined || confirmations >= (route?.confirmations ?? Infinity));
@@ -405,9 +409,9 @@ export class Rails {
       .all(JSON.stringify(this.config.enabled.filter(symbol => !offline.includes(symbol))));
     for (const row of rows) {
       const asset = this.native(row.symbol);
-      const rule = this.listing.asset(asset);
+      const floor = depositFloor(this.db, asset);
       const value = atoms(row.amount, asset);
-      const open = rule.deposits && value >= atomsOrZero(rule.minDeposit, asset);
+      const open = floor !== null && value >= floor;
       this.db.run('UPDATE bridge_transfers SET checked=?,status=? WHERE id=?', [
         Date.now(),
         open ? 'finalized' : 'held',
@@ -417,16 +421,20 @@ export class Rails {
     }
   }
 
+  /** Payments of both rails that wait for an operator to name their owner. */
   unmatched() {
     return this.db
       .query<{ id: string; reason: string; event: string; created: number }, []>(
-        'SELECT id,reason,event,created FROM bridge_unmatched ORDER BY created LIMIT 200',
+        'SELECT id,reason,event,created FROM bridge_unmatched ORDER BY created',
       )
-      .all();
+      .all()
+      .concat(this.store.unassignedDeposits());
   }
 
-  /** Operator decision for a final payment without a route, for example a missing memo. */
+  /** Operator decision for a final payment without an owner, for example a missing memo or reference. */
   assign(id: string, owner: string) {
+    // The journal names its deposits `deposit:HEIGHT:LOG`. A native id is a JSON list.
+    if (id.startsWith('deposit:')) return this.store.assignDeposit(id, owner);
     if (!this.store.userExists(owner)) throw new Error('UNKNOWN_OWNER');
     return this.db
       .transaction(() => {
@@ -530,7 +538,10 @@ export class Rails {
         throw error;
       }
       this.networks = page.networks;
-      for (const symbol of this.config.enabled) if (!page.offline.includes(symbol)) this.seen.set(symbol, Date.now());
+      // An asset reported offline stops now. The freshness window only bridges a missing page.
+      for (const symbol of this.config.enabled)
+        if (page.offline.includes(symbol)) this.seen.delete(symbol);
+        else this.seen.set(symbol, Date.now());
       await Promise.all(this.payable().map(transfer => this.push(this.network!, transfer)));
     } finally {
       this.pending = false;

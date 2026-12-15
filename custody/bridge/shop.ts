@@ -1,4 +1,5 @@
 import type { CustodyStore } from '../store';
+import { depositFloor } from './listing';
 import { atoms, getAsset, units } from './markets';
 import { requestId } from './rails';
 
@@ -60,12 +61,16 @@ export class Shop {
           if (prior.product !== product.id || prior.quantity !== quantity) throw new Error('CHECKOUT_CONFLICT');
           return this.view(prior);
         }
+        const amount = atoms(product.amount, asset) * BigInt(quantity);
+        const floor = depositFloor(db, asset);
+        // An invoice whose payment would only wait must not be issued.
+        if (floor === null || amount < floor) throw new Error('DEPOSITS_PAUSED');
         const created = Date.now();
         const row = {
           id: 'inv_' + crypto.randomUUID().replaceAll('-', ''),
           product: product.id,
           quantity,
-          amount: String(atoms(product.amount, asset) * BigInt(quantity)),
+          amount: String(amount),
           merchant,
           label: 'Daybreak Coffee · ' + quantity + ' × ' + product.name,
           created,
@@ -96,7 +101,7 @@ export class Shop {
     const desc = row.label + ' · ' + id;
     const receipt = this.store.db
       .query(
-        `SELECT 1 FROM deposits WHERE description=? AND user_id=? AND token_id=? AND amount_minor=?
+        `SELECT 1 FROM deposits WHERE description=? AND user_id=? AND token_id=? AND amount_minor=? AND credited=1
       AND created_at>=? AND COALESCE(started_at_ms,created_at)<=? LIMIT 1`,
       )
       .get(desc + ' | uid:' + merchant, merchant, asset.tokenId, row.amount, row.created, expiresAt);

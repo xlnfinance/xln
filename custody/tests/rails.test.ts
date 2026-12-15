@@ -1,10 +1,15 @@
 import { allow } from './fund-ledger';
 import { describe, expect, test } from 'bun:test';
 import { CustodyStore } from '../store';
+import { Exchange } from '../exchange/exchange';
 import { FEE_ACCOUNT } from '../exchange/exchange-model';
 import { Rails, SocketNetwork, type Network, type Deposit } from '../bridge/rails';
+
+/** The gateway names the test user as the holder of the address, unless a case says otherwise. */
+type Payment = Omit<Deposit, 'owner'> & { owner?: string };
 import { bridgeConfig } from '../bridge/bridge-config';
 import { Bridge } from '../bridge/bridge-api';
+import { reconcile } from '../reconcile';
 import { atoms, getAsset } from '../bridge/markets';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +18,7 @@ import { join } from 'node:path';
 const sim = bridgeConfig({ BRIDGE_MODE: 'simulation' });
 const config = bridgeConfig({ BRIDGE_NATIVE_SOCKET: '/tmp/unused', BRIDGE_NATIVE_ASSETS: 'BTC,XRP' });
 const runtime = '0x' + '51'.repeat(20);
-const event: Deposit = {
+const event: Payment = {
   symbol: 'BTC',
   address: 'regtest_address',
   memo: '',
@@ -37,8 +42,8 @@ function environment(store = new CustodyStore(':memory:')) {
   const { userId: user } = store.openWalletSession(runtime, crypto.randomUUID());
   for (const address of [input.address, 'another', event.address, 'invalid']) allow(store, user, 'BTC', address);
   const available = () => store.getBalanceAmount(user, getAsset('BTC').tokenId);
-  const page = async (...items: Deposit[]) => {
-    events = items;
+  const page = async (...items: Payment[]) => {
+    events = items.map(item => ({ owner: user, ...item }));
     await rails.sync();
   };
   const fund = async () => {
@@ -127,6 +132,38 @@ describe('Native transfer reconciliation', () => {
     expect(rails.unmatched()).toHaveLength(0);
     await page(final);
     await page(final);
+    expect(available()).toBe(700000n);
+    store.close();
+  });
+  test('a payment older than its address goes to the operator, not to the later holder of the address', async () => {
+    const { store, rails, user, page, available } = environment();
+    new Exchange(store.db, rails.listing);
+    await page();
+    const stray = { ...event, owner: '', confirmations: 2, finalized: true };
+    await page(stray);
+    await rails.address(user, 'BTC');
+    // Neither the new route, nor a repeated notice, nor a fresh one makes it the holder's money.
+    await page(stray, { ...stray, index: 1 });
+    expect(available()).toBe(0n);
+    expect(rails.unmatched().map(row => row.reason)).toEqual(['DEPOSIT_BEFORE_ROUTE', 'DEPOSIT_BEFORE_ROUTE']);
+    expect(reconcile(store.db).assets['BTC']).toMatchObject({ unassignedDeposits: '0.014', deposits: '0' });
+    expect(rails.listing.asset(getAsset('BTC')).deposits).toBeTrue();
+    const { userId: payer } = store.openWalletSession('0x' + '52'.repeat(20), 'payer');
+    rails.assign(rails.unmatched()[0]!.id, payer);
+    await page(stray);
+    expect(store.getBalanceAmount(payer, getAsset('BTC').tokenId)).toBe(700000n);
+    expect(available()).toBe(0n);
+    expect(reconcile(store.db).assets['BTC']).toMatchObject({ unassignedDeposits: '0.007', deposits: '0.007' });
+    store.close();
+  });
+  test('an asset reported offline accepts nothing new from that page on', async () => {
+    const { store, rails, user, page, offline, fund, available } = environment();
+    await fund();
+    expect(rails.available(getAsset('BTC'))).toBeTrue();
+    offline.push('BTC');
+    await page();
+    expect(rails.available(getAsset('BTC'))).toBeFalse();
+    expect(() => rails.request(user, 'withdrawal', input)).toThrow('NATIVE_NETWORK_DISABLED');
     expect(available()).toBe(700000n);
     store.close();
   });
@@ -310,7 +347,7 @@ describe('Native transfer reconciliation', () => {
       networks: { XRP: networks.XRP },
       offline: [],
       cursor: cursor + 1,
-      events: [{ ...final, index: 1 }],
+      events: [{ ...final, owner: user, index: 1 }],
     });
     await narrow.sync();
     expect(available()).toBe(0n);
@@ -344,16 +381,17 @@ describe('Native transfer reconciliation', () => {
   test('Unix transport submits the requested cursor over the private channel', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'bridge-socket-'));
     const path = join(dir, 'signer.sock');
+    const answer = { networks, offline: [], cursor: 4, events: [{ ...event, owner: 'first' }] };
     const server = Bun.serve({
       unix: path,
       async fetch(req) {
         expect(new URL(req.url).pathname).toBe('/v1/deposits');
         expect(await req.json()).toEqual({ cursor: 3, limit: 100 });
-        return Response.json({ networks, offline: [], cursor: 4, events: [event] });
+        return Response.json(answer);
       },
     });
     try {
-      expect(await new SocketNetwork(path).poll(3)).toEqual({ networks, offline: [], cursor: 4, events: [event] });
+      expect(await new SocketNetwork(path).poll(3)).toEqual(answer);
     } finally {
       await server.stop(true);
       rmSync(dir, { recursive: true, force: true });

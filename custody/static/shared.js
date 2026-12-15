@@ -112,23 +112,27 @@ export async function api(path, body) {
   return payload;
 }
 
+/** These refuse one attempt before the service looks the request up. An earlier attempt may still have worked. */
+const NO_ANSWER = [401, 403, 429];
+
 /**
  * A request whose reply was lost is kept for an hour, across a reload. Confirming the same thing again then
  * repeats that very request, so the service returns the first result instead of paying or trading twice.
+ * Each intent, which names its account, has its own entry: another payment in between must not erase it.
  */
 export function repeatable(path, intent, body) {
-  const key = 'xln-unanswered:' + path;
-  const [saved, first, at] = JSON.parse(localStorage.getItem(key) ?? '[]');
-  const request = saved === intent && Date.now() - at < 3_600_000 ? first : body;
+  const key = 'xln-unanswered:' + path + ':' + intent;
+  const [first, at] = JSON.parse(localStorage.getItem(key) ?? '[]');
+  const request = first && Date.now() - at < 3_600_000 ? first : body;
   return async () => {
-    localStorage.setItem(key, JSON.stringify([intent, request, Date.now()]));
+    localStorage.setItem(key, JSON.stringify([request, Date.now()]));
     try {
       const reply = await api(path, request);
       localStorage.removeItem(key);
       return reply;
     } catch (error) {
       // A refusal is an answer. A timeout or a failing proxy says nothing about what the service did.
-      if (error.status < 500) localStorage.removeItem(key);
+      if (error.status < 500 && !NO_ANSWER.includes(error.status)) localStorage.removeItem(key);
       throw error;
     }
   };
@@ -146,6 +150,7 @@ const MESSAGES = {
   FEE_CHANGED_REVIEW_AGAIN: 'The network fee changed. Close this window and review the withdrawal again.',
   FEE_INCREASED_REVIEW_AGAIN: 'The route fee increased. Close this window and review the withdrawal again.',
   INVALID_DESTINATION: 'This address cannot receive this withdrawal.',
+  JOURNAL_STOPPED: 'Only cancelling orders works until an operator has checked the service.',
   MARKET_CANCEL_ONLY: 'This market is closing. Orders can only be cancelled.',
   MARKET_LIMIT_ONLY: 'Only limit orders are accepted right now.',
   MARKET_NOT_OPEN: 'Trading in this market has not started.',

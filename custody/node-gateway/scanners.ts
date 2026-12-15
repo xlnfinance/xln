@@ -3,14 +3,20 @@ import type { Deposit } from '../bridge/rails';
 import { base58, field, hash, list, MAINNET, object, position, type Rpc } from './rpc';
 
 export type Checkpoint = { height: number; anchor: string; ceiling: number; before: string };
-export type Batch = { next: Checkpoint; events: Deposit[] };
+/** `height` is the block or slot of the payment. The gateway turns it into the owner of the route at that moment. */
+export type Receipt = Omit<Deposit, 'owner'> & { height: number };
+export type Batch = { next: Checkpoint; events: Receipt[] };
 export type Scanner = {
   network: string;
   confirmations: number;
   /** The last final block or slot. A route starts here, so a reorg at the tip cannot strand it. */
   head(): Promise<Checkpoint>;
+  /** The newest block or slot, final or not. What it contains was paid before this call. */
+  tip(): Promise<number>;
   validate(address: string): Promise<void>;
   scan(address: string, cursor: Checkpoint, head: Checkpoint): Promise<Batch>;
+  /** Throws unless every reached checkpoint and the head itself still lie on one chain. */
+  confirm(head: Checkpoint, reached: Checkpoint[]): Promise<void>;
 };
 const point = (height: number, anchor = ''): Checkpoint => ({ height, anchor, ceiling: 0, before: '' });
 const depth = 6;
@@ -28,8 +34,8 @@ function satoshis(value: unknown): bigint {
   return amount;
 }
 
-function outputs(block: Record<string, unknown>, address: string, confirmations: number): Deposit[] {
-  const events: Deposit[] = [];
+function outputs(block: Record<string, unknown>, address: string, height: number, confirmations: number): Receipt[] {
+  const events: Receipt[] = [];
   for (const tx of list(block['tx']).map(object)) {
     const txId = hash(tx['txid']);
     if ('coinbase' in object(list(tx['vin'])[0])) continue;
@@ -47,6 +53,7 @@ function outputs(block: Record<string, unknown>, address: string, confirmations:
         amount: formatUnits(value, 8),
         confirmations,
         finalized: true,
+        height,
       });
     }
   }
@@ -55,13 +62,17 @@ function outputs(block: Record<string, unknown>, address: string, confirmations:
 
 export function bitcoin(rpc: Rpc): Scanner {
   const blockHash = async (height: number) => hash(await rpc('getblockhash', [height]));
+  const tip = async () => {
+    const info = object(await rpc('getblockchaininfo'));
+    if (info['chain'] !== 'regtest' || info['initialblockdownload'] !== false) throw Error('BTC_REGTEST_REQUIRED');
+    return position(info['blocks']);
+  };
   return {
     network: 'bitcoin-regtest',
     confirmations: depth,
+    tip,
     async head() {
-      const info = object(await rpc('getblockchaininfo'));
-      if (info['chain'] !== 'regtest' || info['initialblockdownload'] !== false) throw Error('BTC_REGTEST_REQUIRED');
-      const height = Math.max(0, position(info['blocks']) - depth + 1);
+      const height = Math.max(0, (await tip()) - depth + 1);
       return point(height, await blockHash(height));
     },
     async validate(address) {
@@ -73,7 +84,7 @@ export function bitcoin(rpc: Rpc): Scanner {
       if (cursor.height > head.height || (await blockHash(cursor.height)) !== cursor.anchor)
         throw Error('BTC_CHECKPOINT_CHANGED');
       let next = cursor;
-      const events: Deposit[] = [];
+      const events: Receipt[] = [];
       const end = Math.min(head.height, cursor.height + 64);
       for (let height = cursor.height + 1; height <= end; height++) {
         const key = await blockHash(height);
@@ -87,11 +98,18 @@ export function bitcoin(rpc: Rpc): Scanner {
         ) {
           throw Error('BTC_CHAIN_CHANGED');
         }
-        events.push(...outputs(block, address, count));
+        events.push(...outputs(block, address, height, count));
         next = point(height, key);
       }
       if (next !== cursor && (await blockHash(next.height)) !== next.anchor) throw Error('BTC_CHAIN_CHANGED');
       return { next, events };
+    },
+    async confirm(head, reached) {
+      // Addresses are read one after another. A reorganization in between leaves them on different chains.
+      for (const { height, anchor } of reached)
+        if ((height === head.height ? head.anchor : await blockHash(height)) !== anchor)
+          throw Error('BTC_CHAIN_CHANGED');
+      if ((await blockHash(head.height)) !== head.anchor) throw Error('BTC_CHAIN_CHANGED');
     },
   };
 }
@@ -104,7 +122,7 @@ function lamports(value: unknown): bigint {
   return amount;
 }
 
-async function receipt(rpc: Rpc, address: string, txId: string, slot: number): Promise<Deposit | null> {
+async function receipt(rpc: Rpc, address: string, txId: string, slot: number): Promise<Receipt | null> {
   const row = object(
     await rpc('getTransaction', [txId, { ...finality, encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }]),
   );
@@ -129,6 +147,7 @@ async function receipt(rpc: Rpc, address: string, txId: string, slot: number): P
     amount: formatUnits(delta, 9),
     confirmations: 1,
     finalized: true,
+    height: slot,
   };
 }
 
@@ -140,6 +159,9 @@ export function solana(rpc: Rpc, genesis: string): Scanner {
     async head() {
       if ((await rpc('getGenesisHash')) !== genesis) throw Error('SOL_GENESIS_CHANGED');
       return point(position(await rpc('getSlot', [finality])));
+    },
+    async tip() {
+      return position(await rpc('getSlot', [{ commitment: 'processed' }]));
     },
     async validate(address) {
       base58(address, 32);
@@ -156,7 +178,7 @@ export function solana(rpc: Rpc, genesis: string): Scanner {
         ...(cursor.before ? { before: cursor.before } : {}),
       };
       const rows = list(await rpc('getSignaturesForAddress', [address, params])).map(object);
-      const events: Deposit[] = [];
+      const events: Receipt[] = [];
       let last = Number.MAX_SAFE_INTEGER;
       let before = '';
       for (const row of rows) {
@@ -174,5 +196,7 @@ export function solana(rpc: Rpc, genesis: string): Scanner {
       // boundary or a subsequent empty page completes the pinned slot range.
       return { next: before ? { ...cursor, ceiling, before } : point(ceiling), events };
     },
+    // A finalized slot is never replaced, so every address was read from the same history.
+    async confirm() {},
   };
 }

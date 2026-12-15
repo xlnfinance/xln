@@ -109,13 +109,11 @@ export class Exchange {
       .all(now);
     for (const row of expired) release(books, ledger, row, 'expired');
     const delisted = this.listing
-      .delistings(now)
-      .flatMap(({ market, at }) =>
+      .takeDelisted(now)
+      .flatMap(market =>
         this.db
-          .query<OrderRow, [string, number]>(
-            "SELECT * FROM exchange_orders WHERE status='open' AND market=? AND created_at<=? ORDER BY seq",
-          )
-          .all(market, at),
+          .query<OrderRow, [string]>("SELECT * FROM exchange_orders WHERE status='open' AND market=? ORDER BY seq")
+          .all(market),
       );
     for (const row of delisted) release(books, ledger, row, 'cancelled');
     return expired.length + delisted.length;

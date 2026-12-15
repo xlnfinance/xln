@@ -35,7 +35,7 @@ The simulation has BTC, SOL, XRP, ZEC, DOGE, XMR, ADA, XLM, BCH, NEAR, LTC and T
 Use the custody dashboard on port 8087. Sign in from the wallet with the receiving entity selected. The wallet displays that entity and includes it in the signed approval. The destination belongs to this session. Sign in again to change it. A wallet without a selected entity can use the exchange but cannot request automatic delivery.
 
 - Choose **Receive in XLN**, a confirmed native balance and USDC, USDT or WETH. The preview shows the minimum fill price, proceeds, exchange fee, routing fee, final wallet amount and destination. A native quote lasts 30 seconds. A market must have a healthy deposit gateway, sufficient bids and an XLN payment route.
-- **Convert and send** runs an all-or-nothing sale and reserves a single outgoing payment in one SQLite transaction. A shortfall rolls everything back even if the user already owns enough of the output token. Price improvements and rounding remainders stay in custody. After commit, failure to deliver does not reverse the trade. A definitive payment failure returns the reserve in the output token. An unresolved prepared command stays reserved in **review** for operator reconciliation.
+- **Convert and send** runs an all-or-nothing sale and reserves a single outgoing payment in one SQLite transaction. A shortfall rolls everything back even if the user already owns enough of the output token. Price improvements and rounding remainders stay in custody. After commit, failure to deliver does not reverse the trade. A definitive payment failure returns the reserve in the output token. A command whose outcome is unknown stays reserved in **review**. The service asks the daemon about exactly that payment and returns the reserve only when it can no longer start.
 - Select an existing XLN balance and **Max** for a fee-inclusive transfer to the approved wallet without a trade. EVM-to-EVM swaps remain in the wallet.
 - Reopening an in-progress delivery retrieves its server status. Repeating confirmation with the same quote ID returns the recorded result. The daemon resumes reserved commands on restart. The reconciliation report links each delivery to its withdrawal and its funding source. It does not attest to external reserves.
 
@@ -71,12 +71,12 @@ The operator debit, user credit and payout reserve commit together. A browser re
 | `bun custody/server.ts`              | Serves the exchange, approves requests via XLN, follows daemon receipts and polls the private network service. Start through the existing custody launcher for inherited daemon configuration. |
 | `bun custody/market-maker.ts`        | Quotes from an independent pre-funded wallet in the same local WAL. No public quoting route exists.                                                                                            |
 | `bun custody/node-gateway/server.ts` | Allocates addresses and follows finalized chain receipts. See [network configuration and external approval protocol](node-gateway/readme.md).                                                  |
-| `bun custody/operator.ts`           | Opens, limits, pauses and delists assets and markets, and assigns final deposits that arrived without a valid memo. Run it without arguments for the syntax. |
-| `bun custody/reconcile.ts PATH`      | Reads a consistent snapshot, checks holds, trade legs and fees, and reports internal liabilities including outstanding withdrawals. A nonzero exit blocks release.                             |
+| `bun custody/operator.ts`           | Opens, limits, pauses and delists assets and markets, and gives final deposits of both rails without an owner to one. Run it without arguments for the syntax. |
+| `bun custody/reconcile.ts PATH`      | Reads a consistent snapshot, checks holds, trade legs and fees, and reports internal liabilities including outstanding withdrawals. Held and unassigned deposits are listed beside them. A nonzero exit blocks release.                             |
 
 The single API process owns three-minute login requests. The XLN wallet signs a fixed identification message after consent. Approval alone opens no session. The wallet receives a one-time code, and only the initiating browser can exchange it, through the wallet's return link or typed in after a QR scan, for an eight-hour HTTP-only session. The account is associated with the runtime address. A new approval replaces the previous session. A restart expires outstanding login requests. Existing anonymous accounts remain separate. Reconcile their ownership and balances before any cutover. Never assign them to the next wallet that signs in.
 
-For a test deployment set `BRIDGE_MODE=custody`, `BRIDGE_ORIGIN=https://bridge.xln.finance` and `CUSTODY_WALLET_URL=https://xln.finance/ui/` or matching test origins. The public wallet build accepts the bridge origin compiled in `VITE_XLN_BRIDGE_ORIGIN` and defaults to the above domain. A TLS proxy must preserve the public Host and HTTPS scheme and connect over loopback. Only expose the web API. Keep node RPC, SQLite and signing sockets private. Use a separate database per environment. `/api/health` checks service liveness. Operators must also confirm the daemon connection, journal progress, enabled markets, funded inventory and both sides of each intended book.
+For a test deployment set `BRIDGE_MODE=custody`, `BRIDGE_ORIGIN=https://bridge.xln.finance` and `CUSTODY_WALLET_URL=https://xln.finance/ui/` or matching test origins. The public wallet build accepts the bridge origin compiled in `VITE_XLN_BRIDGE_ORIGIN` and defaults to the above domain. A TLS proxy must preserve the public Host and HTTPS scheme and connect over loopback. Only expose the web API. Keep node RPC, SQLite and signing sockets private. Use a separate database per environment. `/api/health` checks service liveness, and `custody.stopped` names the reason while the service takes no new work. Operators must also confirm the daemon connection, enabled markets, funded inventory and both sides of each intended book.
 
 Set identical `CUSTODY_DB_PATH` and `BRIDGE_NATIVE_ASSETS` on the API and maker. Configure `BRIDGE_NATIVE_SOCKET` for the gateway. Its deposit pages include a `networks` map from asset symbol to immutable network ID. The configured list must match exactly. The first accepted map binds the custody database to those chains. Preserve both databases and the signing service's durable outbox together. Stop submissions during recovery and reconcile before reopening.
 
@@ -90,10 +90,22 @@ bun custody/operator.ts set SOL withdrawals=false --by alice --note "node upgrad
 ```
 
 - Deposits and withdrawals pause separately. Trading continues while a node is offline because both sides are already in custody.
-- A deposit below the minimum, or during a pause, is recorded as held and credited when the rule allows it. A payment without a valid memo waits in `unmatched` and blocks nobody.
+- A deposit below the minimum, or during a pause, is recorded as held and credited when the rule allows it. A withdrawal that was not sent before a pause waits. One that was sent is followed to its end.
+- `unmatched` lists final payments without an owner: a wrong or missing memo, an XLN payment without a known user, or a payment made before its address was given to anyone. They block nobody, and `assign` credits each one once.
+- XLN assets take only `deposits`, `withdrawals` and `minDeposit`. Their route quotes its own fee.
 - The gateway contradicting an earlier report of the same transaction pauses that asset alone.
 - A user approves one exact network fee. If it changes before confirmation the withdrawal must be reviewed again.
 - One process serves a ledger. A second one refuses to start, and a killed one leaves no lock behind.
+
+### When the journal stops
+
+The service credits XLN deposits and settles XLN withdrawals by reading every daemon frame in order. If it cannot read the next one, receipts may be missing, so it answers `JOURNAL_STOPPED` to everything except cancelling an order, and sends no new XLN payment. Payments already sent are still followed. `custody.stopped` in `/api/health` and the `journal.sync_failed` log line carry the reason. Work resumes by itself with the next frame that continues the ledger.
+
+- `CUSTODY_JOURNAL_NOT_READ_YET`: the daemon has not answered since the start. Check its address, its credentials and its log.
+- `RUNTIME_ACTIVITY_VIEW_UNAVAILABLE`, `frame receipt history is unavailable` or `CUSTODY_JOURNAL_REGRESSED`: the daemon was restored from a backup without the frames after this ledger's cursor. Start it from a copy that still has them. Never edit `journal_cursor`: a skipped frame is a lost deposit or a payment with an unknown result. If no copy has the frames, keep the service stopped, compare `reconcile.ts` with the balances of the custody Entity's Accounts, and settle the difference with the counterparties before opening a new ledger.
+- Any other code is a contradiction between a frame and this ledger. Nothing of that page was applied. Investigate before restarting.
+
+`withdrawal.unknown_payment` in the log means that the custody Entity paid with a withdrawal reference that this ledger never reserved. It stops nothing, but money left outside the ledger, so look at who can sign for the Entity.
 
 ### Market maker
 

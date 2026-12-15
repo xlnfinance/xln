@@ -1,4 +1,6 @@
 import { Database } from 'bun:sqlite';
+import { depositFloor, initListing, requireWithdrawals } from './bridge/listing';
+import { XLN_ASSETS } from './bridge/markets';
 import type { XlnDestination } from './login/xln-login-message';
 
 type Destination = Omit<XlnDestination, 'owner'>;
@@ -28,6 +30,8 @@ type DepositRecord = {
   frameHeight: number;
   createdAt: number;
   startedAtMs: number | null;
+  /** False while the asset's deposits are paused or the amount is below its minimum. */
+  credited: boolean;
 };
 
 type WithdrawalStatus = 'submitting' | 'sent' | 'finalized' | 'failed';
@@ -103,8 +107,14 @@ export function moveAvailable(
   writeAvailable(db, userId, tokenId, next, updatedAt);
 }
 
+function xlnAsset(tokenId: number) {
+  const asset = XLN_ASSETS.find(item => item.tokenId === tokenId);
+  if (!asset) throw new Error('INVALID_XLN_ASSET');
+  return asset;
+}
+
 /** Raised with every table change: an older ledger must be migrated on purpose, never opened as is. */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 export class CustodyStore {
   readonly db: Database;
@@ -171,8 +181,11 @@ export class CustodyStore {
         hashlock TEXT NOT NULL,
         frame_height INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
-        started_at_ms INTEGER
+        started_at_ms INTEGER,
+        credited INTEGER NOT NULL DEFAULT 0
       );
+      CREATE INDEX IF NOT EXISTS deposit_waiting
+        ON deposits(token_id, length(amount_minor), amount_minor) WHERE credited = 0;
 
       CREATE TABLE IF NOT EXISTS withdrawals (
         id TEXT PRIMARY KEY,
@@ -211,6 +224,7 @@ export class CustodyStore {
       );
       PRAGMA user_version = ${SCHEMA_VERSION};
     `);
+    initListing(this.db);
   }
 
   close(): void {
@@ -367,6 +381,57 @@ export class CustodyStore {
     return readAvailable(this.db, userId, tokenId);
   }
 
+  /**
+   * Credits every owned deposit that its asset accepts right now. Called when one arrives, when an operator names
+   * an owner, and after each journal page, so a deposit made during a pause follows as soon as the pause ends.
+   */
+  creditWaitingDeposits(): void {
+    this.db
+      .transaction(() => {
+        for (const asset of XLN_ASSETS) {
+          const floor = depositFloor(this.db, asset)?.toString();
+          if (floor === undefined) continue;
+          const open = this.db
+            .query<{ user_id: string; amount_minor: string }, [number, number, string]>(
+              `UPDATE deposits SET credited = 1 WHERE credited = 0 AND user_id IS NOT NULL AND token_id = ?
+                AND (length(amount_minor), amount_minor) >= (?, ?) RETURNING user_id, amount_minor`,
+            )
+            .all(asset.tokenId, floor.length, floor);
+          for (const row of open) this.moveAvailable(row.user_id, asset.tokenId, BigInt(row.amount_minor));
+        }
+      })
+      .immediate();
+  }
+
+  /** XLN deposits whose reference names no known user. They wait for `assignDeposit`. */
+  unassignedDeposits(): { id: string; reason: string; event: string; created: number }[] {
+    return this.db
+      .query<{ id: string; reason: string; event: string; created: number }, []>(
+        `SELECT event_key AS id, 'DEPOSIT_OWNER_MISSING' AS reason, created_at AS created, json_object(
+           'tokenId', token_id, 'amountMinor', amount_minor, 'description', description,
+           'fromEntityId', from_entity_id, 'hashlock', hashlock) AS event
+         FROM deposits WHERE credited = 0 AND user_id IS NULL ORDER BY frame_height, event_key`,
+      )
+      .all();
+  }
+
+  /** Operator decision. A deposit gets an owner once and is then credited by the same rules as any other. */
+  assignDeposit(eventKey: string, userId: string): void {
+    this.db
+      .transaction(() => {
+        if (!this.userExists(userId)) throw new Error('UNKNOWN_OWNER');
+        const row = this.db
+          .query<{ token_id: number }, [string, string]>(
+            'UPDATE deposits SET user_id = ? WHERE event_key = ? AND user_id IS NULL RETURNING token_id',
+          )
+          .get(userId, eventKey);
+        if (!row) throw new Error('UNKNOWN_DEPOSIT');
+        xlnAsset(row.token_id);
+        this.creditWaitingDeposits();
+      })
+      .immediate();
+  }
+
   private setBalanceAmount(userId: string, tokenId: number, amountMinor: bigint, updatedAt: number): void {
     writeAvailable(this.db, userId, tokenId, amountMinor, updatedAt);
   }
@@ -393,7 +458,7 @@ export class CustodyStore {
     const txn = this.db.transaction((input: typeof params) => {
       const result = insertDeposit.run(
         input.eventKey,
-        input.userId,
+        input.userId && this.userExists(input.userId) ? input.userId : null,
         input.tokenId,
         input.amountMinor.toString(),
         input.description,
@@ -408,7 +473,6 @@ export class CustodyStore {
         const existing = this.db
           .query<
             {
-              user_id: string | null;
               token_id: number;
               amount_minor: string;
               description: string;
@@ -421,15 +485,15 @@ export class CustodyStore {
             [string]
           >(
             `
-          SELECT user_id, token_id, amount_minor, description, from_entity_id,
+          SELECT token_id, amount_minor, description, from_entity_id,
                  hashlock, frame_height, created_at, started_at_ms
           FROM deposits WHERE event_key = ?1
         `,
           )
           .get(input.eventKey);
+        // The owner is this ledger's decision, possibly an operator's. All other fields are the daemon's facts.
         const exactReplay =
           existing !== null &&
-          existing.user_id === input.userId &&
           existing.token_id === input.tokenId &&
           existing.amount_minor === input.amountMinor.toString() &&
           existing.description === input.description &&
@@ -441,12 +505,11 @@ export class CustodyStore {
         if (!exactReplay) throw new Error(`CUSTODY_DEPOSIT_EVENT_CONFLICT:${input.eventKey}`);
         return { inserted: false, credited: false };
       }
-      if (input.userId && this.userExists(input.userId)) {
-        const current = this.getBalanceAmount(input.userId, input.tokenId);
-        this.setBalanceAmount(input.userId, input.tokenId, current + input.amountMinor, input.createdAt);
-        return { inserted: true, credited: true };
-      }
-      return { inserted: true, credited: false };
+      this.creditWaitingDeposits();
+      const { credited } = this.db
+        .query<{ credited: number }, [string]>('SELECT credited FROM deposits WHERE event_key = ?')
+        .get(input.eventKey)!;
+      return { inserted: true, credited: credited === 1 };
     });
 
     return txn.immediate(params);
@@ -469,6 +532,7 @@ export class CustodyStore {
     const txn = this.db.transaction((input: typeof params) => {
       if (!this.destinationApproved(input.userId, { network: 'XLN', address: input.targetEntityId, memo: '' }))
         throw new Error('WITHDRAWAL_ADDRESS_NOT_APPROVED');
+      requireWithdrawals(this.db, xlnAsset(input.tokenId));
       const current = this.getBalanceAmount(input.userId, input.tokenId);
       if (current < input.amountMinor) {
         throw new Error('Insufficient custody balance');
@@ -512,6 +576,8 @@ export class CustodyStore {
     const withdrawal = this.getWithdrawalById(id);
     if (!withdrawal) throw new Error('WITHDRAWAL_MISSING');
     if (withdrawal.status !== 'submitting') return null;
+    // A pause holds back what was never sent. A prepared command may already have run, so it is followed to its end.
+    if (withdrawal.commandSequence === null) requireWithdrawals(this.db, xlnAsset(withdrawal.tokenId));
     // Until the previous command is observed, the daemon can still advertise
     // its sequence as next. Only its original intent may retry in that window.
     const prepared = this.db
@@ -597,7 +663,8 @@ export class CustodyStore {
       const updated = this.db
         .query(
           `UPDATE withdrawals
-           SET status = 'sent', hashlock = ?2, route_json = ?3, updated_at = ?4, daemon_error = NULL, finalized_at = NULL
+           SET status = 'sent', hashlock = ?2, route_json = ?3, updated_at = ?4, daemon_error = NULL, finalized_at = NULL,
+               frame_height = NULL
            WHERE id = ?1 AND hashlock IS NULL`,
         )
         .run(input.id, hashlock, input.routeJson, input.updatedAt);
@@ -672,17 +739,34 @@ export class CustodyStore {
     return txn.immediate(params);
   }
 
-  /**
-   * The daemon runs commands in number order. Once number `started` ran, every
-   * unresolved withdrawal at or below it never did, so its funds go back.
-   */
-  refundSkippedWithdrawals(started: number): void {
-    const skipped = this.db
-      .query<{ id: string }, [number]>(
-        "SELECT id FROM withdrawals WHERE status = 'failed' AND hashlock IS NULL AND command_sequence <= ?",
+  /** Withdrawals whose command number is used up without a sign of their payment, and no answer about it yet. */
+  listUnansweredWithdrawals(): { id: string; description: string }[] {
+    return this.db
+      .query<{ id: string; description: string }, []>(
+        `SELECT id, description FROM withdrawals WHERE status = 'failed' AND hashlock IS NULL
+          AND command_sequence IS NOT NULL AND frame_height IS NULL`,
       )
-      .all(started);
-    for (const { id } of skipped) {
+      .all();
+  }
+
+  /** The daemon no longer held this payment at `height`. It started by then, as the journal will show, or never will. */
+  markWithdrawalAbsent(id: string, height: number): void {
+    this.db.run(
+      `UPDATE withdrawals SET frame_height = ?, updated_at = ?
+        WHERE id = ? AND status = 'failed' AND hashlock IS NULL AND command_sequence IS NOT NULL`,
+      [height, now(), id],
+    );
+  }
+
+  /** Returns the whole debit of payments absent at a height the journal has now reached without seeing them start. */
+  refundAbsentWithdrawals(through: number): void {
+    const absent = this.db
+      .query<{ id: string }, [number]>(
+        `SELECT id FROM withdrawals WHERE status = 'failed' AND hashlock IS NULL
+          AND command_sequence IS NOT NULL AND frame_height <= ?`,
+      )
+      .all(through);
+    for (const { id } of absent) {
       const withdrawal = this.getWithdrawalById(id)!;
       moveAvailable(this.db, withdrawal.userId, withdrawal.tokenId, withdrawal.amountMinor);
       this.db.run('UPDATE withdrawals SET command_sequence = NULL, updated_at = ? WHERE id = ?', [now(), id]);
@@ -815,10 +899,11 @@ export class CustodyStore {
           frame_height: number;
           created_at: number;
           started_at_ms: number | null;
+          credited: number;
         },
         [string, number]
       >(
-        `SELECT event_key, user_id, token_id, amount_minor, description, from_entity_id, hashlock, frame_height, created_at, started_at_ms
+        `SELECT event_key, user_id, token_id, amount_minor, description, from_entity_id, hashlock, frame_height, created_at, started_at_ms, credited
          FROM deposits WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ?2`,
       )
       .all(userId, limit);
@@ -867,6 +952,7 @@ export class CustodyStore {
         frameHeight: row.frame_height,
         createdAt: row.created_at,
         startedAtMs: row.started_at_ms,
+        credited: row.credited === 1,
       })),
       ...withdrawalRows.map(row => ({
         kind: 'withdrawal' as const,

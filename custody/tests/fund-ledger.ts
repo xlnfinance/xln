@@ -13,8 +13,8 @@ export function fundLedger(store: CustodyStore, owner: string, tokenId: number, 
       if (asset.network === 'XLN') {
         store.db.run(
           `INSERT INTO deposits
-        (event_key,user_id,token_id,amount_minor,description,from_entity_id,hashlock,frame_height,created_at)
-        VALUES (?,?,?,?,'fixture','fixture',?,1,?)`,
+        (event_key,user_id,token_id,amount_minor,description,from_entity_id,hashlock,frame_height,created_at,credited)
+        VALUES (?,?,?,?,'fixture','fixture',?,1,?,1)`,
           [id, owner, tokenId, String(value), id, now],
         );
       } else {

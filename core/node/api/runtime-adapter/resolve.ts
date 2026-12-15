@@ -1,4 +1,5 @@
 import { toEntityId, toRuntimeId, isValidEntityId } from '../../../protocol/identity';
+import { safeStringify } from '../../../protocol/serialization';
 import { batchResponseDeadline, quoteJReplacement } from '../../../runtime/j-submit/evm/evm-replacement';
 import { readLendingEvidence } from './read/lending-evidence';
 import type { EntityReplica, EntityState } from '../../../entity/types';
@@ -56,6 +57,32 @@ import { readCommittedCrossOrder } from './read/cross-order';
 import { calculateSolvency } from '../../../runtime/swap-cmd/solvency';
 import { acquireRuntimeCommittedRead, withRuntimeCommittedRead } from '../../../runtime/frame/lifecycle/writer-lock';
 import { ensureGossipProfiles } from '../../../runtime/composition';
+
+/**
+ * Whether a payment with this description could still start. A rejected payment leaves no event, so its sender may
+ * take the money back only after `false` here: a wrong `false` pays twice, a wrong `true` only asks again. Another
+ * validator can hold the payment where this Runtime cannot see it, and an open frame is not decided yet.
+ */
+const mayStillStart = (env: RuntimeReplica, replica: EntityReplica, description: string): boolean => {
+  if (replica.state.config.validators.length !== 1) return true;
+  if (replica.proposal || replica.lockedFrame || replica.candidate) return true;
+  const queues = [
+    replica.mempool,
+    env.runtimeMempool,
+    env.pendingOutputs,
+    env.networkInbox,
+    env.pendingNetworkOutputs,
+  ];
+  return safeStringify(queues).includes(JSON.stringify(description).slice(1, -1));
+};
+
+const readQueuedPayment = (ctx: RuntimeAdapterResolveContext, entityId: string, query?: RuntimeAdapterReadQuery) => {
+  if (readAtHeight(query) !== null) throw new RuntimeAdapterError('E_BAD_QUERY', 'queued payments have no history');
+  if (!query?.q) throw new RuntimeAdapterError('E_BAD_QUERY', 'q must be the payment description');
+  const replica = findReplica(ctx.env, entityId);
+  if (!replica) throw new RuntimeAdapterError('E_NOT_FOUND', `entity not found: ${toEntityId(entityId)}`);
+  return { height: envHeight(ctx.env), queued: mayStillStart(ctx.env, replica, query.q) };
+};
 
 export type RuntimeAdapterFrameSummary = {
   height: number;
@@ -407,6 +434,8 @@ const resolveScopedRuntimeAdapterRead = async <T>(
         metrics: readRuntimeEntityMetricStats(ctx.env, entityId),
       } as T;
     }
+
+    if (parts.length === 3 && parts[2] === 'queued-payment') return readQueuedPayment(ctx, entityId, query) as T;
 
     if (parts.length === 3 && (parts[2] === 'accounts' || parts[2] === 'books' || parts[2] === 'book-docs')) {
       const height = readAtHeight(query);

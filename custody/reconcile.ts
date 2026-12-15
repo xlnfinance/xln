@@ -28,6 +28,9 @@ function totals() {
     pendingWithdrawals: 0n,
     feesIncluded: 0n,
     unresolvedIncluded: 0n,
+    // Received, but in no user's balance yet. These two are outside the total.
+    unassignedDeposits: 0n,
+    heldDeposits: 0n,
   };
 }
 type Totals = ReturnType<typeof totals>;
@@ -166,15 +169,18 @@ function auditTrades(db: Database) {
 }
 
 function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post, fees: Map<number, bigint>) {
-  // Only assigned XLN receipts and finalized native deposits credit spendable funds.
-  type Deposit = { user_id: string; token_id: number; amount_minor: string };
-  for (const row of db
-    .query<Deposit, []>('SELECT user_id,token_id,amount_minor FROM deposits WHERE user_id IS NOT NULL')
-    .iterate()) {
-    const credited = amount(row.amount_minor);
-    check(credited > 0n, 'INVALID_XLN_DEPOSIT');
-    bucket(row.token_id).deposits += credited;
-    post(row.user_id, row.token_id, credited);
+  // Only credited XLN receipts and finalized native deposits are spendable funds.
+  type Deposit = { user_id: string | null; token_id: number; amount_minor: string; credited: number };
+  let unsupportedDeposits = 0;
+  for (const row of db.query<Deposit, []>('SELECT user_id,token_id,amount_minor,credited FROM deposits').iterate()) {
+    const value = amount(row.amount_minor);
+    check(value > 0n && (row.user_id !== null || row.credited === 0), 'INVALID_XLN_DEPOSIT');
+    if (row.credited) {
+      bucket(row.token_id).deposits += value;
+      post(row.user_id!, row.token_id, value);
+    } else if (!ASSETS.some(asset => asset.tokenId === row.token_id))
+      unsupportedDeposits++; // A token the exchange does not list. Anyone can send one.
+    else bucket(row.token_id)[row.user_id === null ? 'unassignedDeposits' : 'heldDeposits'] += value;
   }
   type Xln = {
     user_id: string;
@@ -217,7 +223,7 @@ function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post, fe
       if (row.status === 'finalized') {
         bucket(asset.tokenId).deposits += value;
         post(row.owner, asset.tokenId, value);
-      }
+      } else if (row.status === 'held') bucket(asset.tokenId).heldDeposits += value;
       continue;
     }
     check(
@@ -235,7 +241,16 @@ function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post, fe
     post(FEE_ACCOUNT, asset.tokenId, fee);
     fees.set(asset.tokenId, (fees.get(asset.tokenId) ?? 0n) + fee);
   }
-  return { withdrawalsWithoutFeeBreakdown, unresolved };
+  // A repeated notice of a payment that already has an owner is not another payment.
+  for (const { symbol, amount: value } of db
+    .query<{ symbol: string; amount: string }, []>(
+      `SELECT symbol, json_extract(event,'$.amount') AS amount FROM bridge_unmatched
+        WHERE reason IN ('DEPOSIT_ROUTE_MISSING','DEPOSIT_BEFORE_ROUTE') AND json_extract(event,'$.finalized')
+          AND id NOT IN (SELECT id FROM bridge_transfers)`,
+    )
+    .iterate())
+    bucket(getAsset(symbol).tokenId).unassignedDeposits += atoms(value, getAsset(symbol));
+  return { withdrawalsWithoutFeeBreakdown, unresolved, unsupportedDeposits };
 }
 
 function auditDeliveries(db: Database, post: Post) {
@@ -260,6 +275,7 @@ function auditDeliveries(db: Database, post: Post) {
     fee_minor: string;
     amount_minor: string;
     command_id: string;
+    hashlock: string | null;
   };
   const payout = db.query<Payout, [string]>('SELECT * FROM withdrawals WHERE id=?');
   const orders = db.query<OrderRow, [string, string]>('SELECT * FROM exchange_orders WHERE owner=? AND client_id=?');
@@ -291,6 +307,8 @@ function auditDeliveries(db: Database, post: Post) {
     const fee = q.routeFee === '0' ? 0n : atoms(q.routeFee, token);
     const trade = q.tradeFee === '0' ? 0n : atoms(q.tradeFee, token);
     const w = payoutRow;
+    // The quote promises the highest route fee. A started payment keeps only what the route really took.
+    const paid = w ? amount(w.fee_minor) : 0n;
     const path: unknown = JSON.parse(d.path);
     check(
       w &&
@@ -303,8 +321,8 @@ function auditDeliveries(db: Database, post: Post) {
         path.length >= 2 &&
         path.at(-1) === w.target_entity_id &&
         amount(w.requested_amount_minor) === net &&
-        amount(w.fee_minor) === fee &&
-        amount(w.amount_minor) === net + fee &&
+        (w.hashlock ? paid <= fee : paid === fee) &&
+        amount(w.amount_minor) === net + paid &&
         net + fee + trade <= gross,
       'DELIVERY_PAYOUT_MISMATCH',
     );
@@ -386,7 +404,7 @@ function auditPayouts(db: Database) {
   const fills = db.query<TradeRow, [string, string]>('SELECT * FROM exchange_trades WHERE taker=? AND taker_id=?');
   const transfer = db.query(`SELECT 1 FROM bridge_transfers
     WHERE id=? AND owner=? AND symbol=? AND address=? AND amount=? AND fee=? AND memo='' AND direction='withdrawal'
-    AND ((status IN ('reserved','failed') AND txId='') OR (status IN ('sent','finalized') AND txId<>''))`);
+    AND (status='failed' OR (status='reserved') = (txId=''))`); // A failed payment may have been broadcast before.
   const confirmed = db.query<Payout, []>(
     'SELECT * FROM payouts WHERE order_id IS NOT NULL OR transfer_id IS NOT NULL OR spent IS NOT NULL',
   );
@@ -516,7 +534,7 @@ export function reconcile(db: Database) {
         scope:
           'Internal liabilities only. Includes market maker inventory and fees once. External reserves unverified.',
         assumptions:
-          'Unassigned deposits do not credit a user. XLN pending uses the full debit including route fees. Failed withdrawals with hashlock or no prepared sequence are treated as refunded. Unresolved prepared failures remain pending.',
+          'Unassigned and held deposits do not credit a user. XLN pending uses the full debit including route fees. Failed withdrawals with hashlock or no prepared sequence are treated as refunded. Unresolved prepared failures remain pending.',
       };
     })
     .deferred();

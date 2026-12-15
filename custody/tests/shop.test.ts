@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { parseXlnInvoice } from '../../frontend/src/lib/utils/xlnInvoice';
+import { Bridge } from '../bridge/bridge-api';
 import { Shop } from '../bridge/shop';
 import { CustodyStore } from '../store';
 
@@ -127,5 +128,20 @@ describe('shop checkout', () => {
     expect(shop.order(first.id).status).toBe('paid');
     expect(shop.order(second.id).status).toBe('expired');
     expect(shop.order(third.id).status).toBe('expired');
+  });
+
+  test('an order is paid only when its receipt is credited, and a pause issues no new invoice', () => {
+    const { listing } = new Bridge(store, { mode: 'custody', dbPath: ':memory:', enabled: [] }, 'http://localhost/');
+    const pause = (deposits: boolean) => listing.change('USDC', { deposits }, { actor: 'test', note: 'incident' });
+    const order = shop.checkout(cart);
+    pause(false);
+    expect(() => shop.checkout({ ...cart, clientId: 'fixture-cart-002' })).toThrow('DEPOSITS_PAUSED');
+    expect(shop.checkout(cart)).toEqual(order);
+    store.creditDeposit(receipt(order.id));
+    expect(shop.order(order.id).status).toBe('pending');
+    pause(true);
+    store.creditWaitingDeposits();
+    expect(shop.order(order.id).status).toBe('paid');
+    expect(store.getBalanceAmount(merchant, 1)).toBe(4_000_000n);
   });
 });

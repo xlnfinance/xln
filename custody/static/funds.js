@@ -327,7 +327,9 @@ export function createFunds(state, refresh, askWallet) {
       const data = xln
         ? { ...account, maxFee: quote.fee }
         : { symbol: asset.symbol, amount, fee: native.fee, address, ...(memo ? { memo } : {}) };
-      const intent = JSON.stringify([identity, asset.symbol, asset.rail, to, amount, memo]);
+      // Compared in minor units: 1 and 1.0 are the same payment.
+      const units = money(amount, asset.decimals).toString();
+      const intent = JSON.stringify([identity, asset.symbol, asset.rail, to, units, memo]);
       request = repeatable(xln ? 'withdraw' : 'native-withdraw', intent, { ...data, clientId: crypto.randomUUID() });
       byId('withdraw-review').innerHTML = list(rows);
       text('withdraw-result', '');

@@ -1,10 +1,20 @@
-import { expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { afterEach, expect, setSystemTime, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Bridge } from './bridge-api';
 import { bridgeConfig } from './bridge-config';
 import type { OrderInput } from '../exchange/exchange';
 import { operate } from '../operator';
 import { CustodyStore } from '../store';
 import { fundLedger } from '../tests/fund-ledger';
+import { Listing } from './listing';
+import { getAsset } from './markets';
+
+afterEach(() => {
+  setSystemTime();
+});
 
 const signed = ['--by', 'alice', '--note', 'launch plan'];
 const sell: OrderInput = {
@@ -71,4 +81,76 @@ test('a market opens phase by phase, refuses mistakes, and delisting returns eve
   } finally {
     store.close();
   }
+});
+
+test('a delisting ends exactly the orders placed before it, whatever the clocks say', () => {
+  const store = new CustodyStore(':memory:');
+  const bridge = new Bridge(
+    store,
+    bridgeConfig({ BRIDGE_NATIVE_SOCKET: '/tmp/unused', BRIDGE_NATIVE_ASSETS: 'BTC' }),
+    'http://localhost/',
+  );
+  const phase = (value: string) => operate(bridge.rails, ['set', 'BTC-USDC', 'phase=' + value, ...signed]);
+  const place = () => bridge.exchange.place('maker', { ...sell, clientOrderId: crypto.randomUUID() });
+  const status = (id: string) => bridge.exchange.account('maker').orders.find(order => order.id === id)?.status;
+  fundLedger(store, 'maker', 10001, 3_000_000n);
+  try {
+    const start = Date.now();
+    setSystemTime(start);
+    phase('full');
+    setSystemTime(start + 5);
+    const before = place();
+    // The operator command runs in another process and may carry an earlier time than the last order.
+    setSystemTime(start);
+    phase('delisted');
+    phase('full');
+    const after = place();
+    expect([status(before.id), status(after.id)]).toEqual(['cancelled', 'open']);
+    expect(bridge.exchange.sweep()).toBe(0);
+    expect(status(after.id)).toBe('open');
+  } finally {
+    store.close();
+  }
+});
+
+test('an operator edit cannot write back an older rule over a pause made meanwhile', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xln-listing-'));
+  const store = new CustodyStore(join(root, 'custody.db'));
+  const other = new Database(join(root, 'custody.db'), { strict: true });
+  const btc = getAsset('BTC');
+  const service = new Listing(store.db, false);
+  const operator = new Listing(other, false);
+  const now = Date.now;
+  let pausing = true;
+  const pause = () => service.change('BTC', { withdrawals: false }, { actor: 'rails', note: 'contradiction' });
+  try {
+    store.db.run('PRAGMA busy_timeout=0');
+    // The clock is read between the old rule and the new row: the service tries to pause in that very moment.
+    Date.now = () => {
+      if (pausing) {
+        pausing = false;
+        expect(pause).toThrow('database is locked');
+      }
+      return now();
+    };
+    operator.change('BTC', { minDeposit: '0.001' }, { actor: 'operator', note: 'raise the minimum' });
+    Date.now = now;
+    pause();
+    expect(operator.asset(btc)).toMatchObject({ minDeposit: '0.001', withdrawals: false });
+    operator.change('BTC', { minDeposit: '0.002' }, { actor: 'operator', note: 'raise it again' });
+    expect(service.asset(btc)).toMatchObject({ minDeposit: '0.002', withdrawals: false });
+  } finally {
+    Date.now = now;
+    other.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a limit that nothing enforces is refused', () => {
+  const store = new CustodyStore(':memory:');
+  const listing = new Listing(store.db, false);
+  for (const patch of [{ minWithdrawal: '5' }, { withdrawalFee: '1' }, { dailyWithdrawal: '100' }])
+    expect(() => listing.change('USDC', patch, { actor: 'test', note: 'limit' })).toThrow('XLN_LIMIT_UNSUPPORTED');
+  store.close();
 });

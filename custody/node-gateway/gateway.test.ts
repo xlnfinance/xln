@@ -78,7 +78,74 @@ function fixture() {
   };
 }
 
+const second = 'bcrt1qsecondsecondsecondsecond';
+/** One payment of one satoshi per block to each address. Every hash above `forked` belongs to another branch. */
+function chain() {
+  const state = { tip: 100, forked: Infinity, reading: (_height: number) => {} };
+  const key = (height: number) => hex(height >= state.forked ? height + 1000 : height);
+  const rpc: Rpc = async (method, params = []) => {
+    if (method === 'getblockchaininfo') return { chain: 'regtest', initialblockdownload: false, blocks: state.tip };
+    if (method === 'validateaddress') return { isvalid: true, address: params[0] };
+    if (method === 'getblockhash') return key(Number(params[0]));
+    expect(method).toBe('getblock');
+    const height = parseInt(String(params[0]), 16) % 1000;
+    const vout = [btc, second].map((address, n) => ({ n, value: '0.00000001', scriptPubKey: { address } }));
+    const block = {
+      height,
+      hash: params[0],
+      previousblockhash: key(height - 1),
+      confirmations: state.tip - height + 1,
+      tx: [{ txid: 'b'.repeat(58) + String(params[0]).slice(-6), vin: [{ txid: hex(1) }], vout }],
+    };
+    state.reading(height);
+    return block;
+  };
+  return { state, nodes: { BTC: { scanner: bitcoin(rpc), pool: [btc, second] } } };
+}
+
 describe('node gateway', () => {
+  test('a payment made before the address was given out names no owner', async () => {
+    const store = db();
+    const { state, nodes } = chain();
+    const gateway = new NodeGateway(store, nodes, disabled);
+    await gateway.sync();
+    await gateway.address('first', 'BTC'); // At block 100. Blocks 96 to 100 are not final yet, but they are paid.
+    state.tip = 107;
+    await gateway.sync();
+    expect(gateway.page(0, 100).events.map(event => event.owner)).toEqual(['', '', '', '', '', 'first', 'first']);
+    store.close();
+  });
+
+  test('a reorganization between two addresses of one pass publishes nothing of that pass', async () => {
+    const store = db();
+    const { state, nodes } = chain();
+    const gateway = new NodeGateway(store, nodes, disabled);
+    await gateway.sync();
+    await gateway.address('first', 'BTC');
+    await gateway.address('second', 'BTC');
+    state.tip = 107;
+    let reads = 0;
+    state.reading = height => {
+      // The first address has seen block 102. The second one then reads the other branch from block 101 on.
+      if (height === 100 && ++reads === 2) state.forked = 101;
+    };
+    expect(await gateway.sync()).toEqual({ BTC: 'BTC_CHAIN_CHANGED' });
+    expect(gateway.page(0, 100)).toMatchObject({ events: [], cursor: 0 });
+    expect(await gateway.sync()).toEqual({});
+    const published = gateway.page(0, 100).events;
+    expect(published).toHaveLength(14);
+    // Both addresses were read from the same branch.
+    expect(new Set(published.map(event => event.txId)).size).toBe(7);
+    store.close();
+  });
+
+  test('a gateway journal of another format is refused', () => {
+    const store = db();
+    store.exec('CREATE TABLE routes(symbol TEXT)');
+    expect(() => new NodeGateway(store, fixture().nodes, disabled)).toThrow('GATEWAY_SCHEMA_CHANGED:0->1');
+    store.close();
+  });
+
   test('regtest block checkpoint + immutable allocation survive restart and journal pagination', async () => {
     const store = db();
     const { nodes, setTip, fork } = fixture();
