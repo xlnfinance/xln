@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { deriveSignerAddressSync } from '../../account/crypto';
 import { decodeRuntimeAdapterRequest, encodeRuntimeAdapterMessageForBrowser } from '../../node/api/runtime-adapter/codec';
 import { signRuntimeAdapterServerIdentity } from '../../node/api/runtime-adapter/security/server-identity-signer';
-import type { RuntimeAdapterRequest } from '../../node/api/runtime-adapter/types';
+import type { RuntimeAdapterRequest, RuntimeAdapterSendResult } from '../../node/api/runtime-adapter/types';
 import type { RuntimeReplica } from '../../runtime/types';
 import { DaemonRpcClient } from '../../../custody/daemon-client';
 
@@ -258,5 +258,27 @@ describe('custody daemon rAdapter transport', () => {
     expect(retried).toMatchObject({ hashlock, startedAtMs: 700, commandSequence: 9 });
     expect(sendCount).toBe(2);
     await client.close();
+  });
+
+  test('the payment in the very first frame of a fresh daemon is found', async () => {
+    const sourceEntityId = `0x${'11'.repeat(32)}`;
+    const targetEntityId = `0x${'22'.repeat(32)}`;
+    const route = [sourceEntityId, targetEntityId];
+    const hashlock = `0x${'44'.repeat(32)}`;
+    const data = { entityId: sourceEntityId, toEntity: targetEntityId, tokenId: 1, amount: '25', route, hashlock };
+    const log = { id: 0, timestamp: 100, level: 'info', category: 'system', message: 'HtlcInitiated', data } as const;
+    const client = new DaemonRpcClient('ws://127.0.0.1/rpc', 'capability');
+    const asked: number[] = [];
+    client.getFrameReceipts = async ({ fromHeight }) => {
+      asked.push(fromHeight);
+      if (fromHeight > 1) throw new Error('FIRST_FRAME_SKIPPED');
+      return { fromHeight, toHeight: 1, returned: 1, receipts: [{ height: 1, timestamp: 100, logs: [log] }] };
+    };
+    const expected = { sourceEntityId, targetEntityId, tokenId: 1, amount: '25', route };
+    for (const status of ['pending', 'observed'] as const) {
+      const accepted = { height: 0, status, commandSequence: 1 } as RuntimeAdapterSendResult;
+      expect(await client['waitForInitiatedEvent'](accepted, 'custody:wd_first', expected)).toEqual({ hashlock });
+    }
+    expect(asked).toEqual([1, 1]);
   });
 });

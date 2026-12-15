@@ -2,6 +2,8 @@ import { atoms, getMarket, units, type Market } from '../bridge/markets';
 
 export const TAKER_BPS = 10;
 export const FEE_ACCOUNT = '@exchange-fees';
+/** The lease or the market phase ended while the maker was quoting. Nothing is wrong: the next tick decides anew. */
+export class QuoteRefused extends Error {}
 
 export type OrderInput = {
   market: string;

@@ -29,7 +29,7 @@ Omit a chain to disable it. Keep every previously assigned address in the file w
 | `SOL_VALIDATOR_RPC`       | For a validator, a loopback HTTP origin such as `http://127.0.0.1:8899`                                                                                                    |
 | `SOL_VALIDATOR_GENESIS`   | For a validator, the independently recorded base58 genesis hash of that local cluster                                                                                      |
 
-Start the configured gateway with `bun custody/node-gateway/server.ts`. The bridge needs `BRIDGE_MODE=custody`, the same `BRIDGE_NATIVE_SOCKET`, and `BRIDGE_NATIVE_ASSETS=BTC,SOL` matching the enabled pool keys exactly. Keep these settings separate from simulation. The gateway checks network identity, validates the pools and completes an initial scan before listening. Configure all test nodes to retain full transaction history for the entire interval between scans.
+Start the configured gateway with `bun custody/node-gateway/server.ts`. The bridge needs `BRIDGE_MODE=custody`, the same `BRIDGE_NATIVE_SOCKET`, and `BRIDGE_NATIVE_ASSETS=BTC,SOL`, where every name needs an enabled pool. A pool may stay enabled for an asset the bridge has switched off. Keep these settings separate from simulation. The gateway checks network identity, validates the pools and completes an initial scan before listening. Configure all test nodes to retain full transaction history for the entire interval between scans.
 
 ## Deposit semantics
 

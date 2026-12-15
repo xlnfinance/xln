@@ -3,6 +3,7 @@ import { getBookSideLevels } from '../../core/books/swap/core';
 import { type Books, ExchangeTransactions } from './exchange-books';
 import {
   FEE_ACCOUNT,
+  QuoteRefused,
   fillView,
   orderView,
   prepare,
@@ -36,7 +37,7 @@ function release(books: Books, ledger: Settlement, row: OrderRow, status: 'cance
 
 function admit(books: Books, ledger: Settlement, userId: string, command: Prepared, now: number): Order {
   const { market, amount, price, input, expiry } = command;
-  if (expiry !== null && expiry <= now) throw new Error('Quote lease expired');
+  if (expiry !== null && expiry <= now) throw new QuoteRefused('Quote lease expired');
   const id = crypto.randomUUID();
   const events = books.apply(market, {
     kind: 0,
@@ -204,7 +205,7 @@ export class Exchange {
     }
     return this.tx.run((books, now) => {
       this.closeEnded(books, now);
-      if (commands.some(c => !this.listing.quoting(c.market))) throw new Error('MARKET_NOT_OPEN');
+      if (commands.some(c => !this.listing.quoting(c.market))) throw new QuoteRefused('MARKET_NOT_OPEN');
       const previous = commands.map(c => this.replay(userId, c)).filter((row): row is Order => row !== null);
       if (previous.length === commands.length && previous.length) return previous;
       if (previous.length) throw new Error('Quote batch mixes old and new clientOrderIds');
@@ -223,7 +224,8 @@ export class Exchange {
   renewQuotes(userId: string, expiresAt: number): number {
     requireTrader(userId);
     return this.tx.run((books, now) => {
-      if (!Number.isSafeInteger(expiresAt) || expiresAt <= now) throw new Error('Invalid quote lease');
+      if (!Number.isSafeInteger(expiresAt)) throw new Error('Quote lease required');
+      if (expiresAt <= now) throw new QuoteRefused('Quote lease expired');
       this.closeEnded(books, now);
       return this.db
         .query("UPDATE exchange_orders SET expires_at=? WHERE owner=? AND status='open' AND expires_at IS NOT NULL")

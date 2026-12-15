@@ -120,9 +120,9 @@ export class Rails {
   }
 
   private checkNetworks(networks: Record<string, string>) {
+    // The gateway may serve more. An asset switched off here waits without stopping the others.
     const keys = [...this.config.enabled].sort();
-    if (!networks || Object.keys(networks).length !== keys.length || !keys.every(k => Object.hasOwn(networks, k)))
-      throw new Error('GATEWAY_ASSET_MISMATCH');
+    if (!networks || !keys.every(k => Object.hasOwn(networks, k))) throw new Error('GATEWAY_ASSET_MISMATCH');
     // Each asset is bound to its chain once. A new asset may join later; none may move.
     for (const symbol of keys) this.store.bind('native_network:' + symbol, field(networks[symbol]));
   }
@@ -343,8 +343,10 @@ export class Rails {
     if (asset.network === 'XLN' || !this.enabled(asset)) throw new Unmatched(SWITCHED_OFF);
     const txId = field(event.txId);
     const id = JSON.stringify([asset.symbol, txId, integer(event.index)]);
-    const address = field(event.address),
-      memo = field(event.memo, true);
+    const address = field(event.address);
+    // The payer writes the memo and picks the amount. Any text is valid here: it only fails to match a route.
+    const memo = String(event.memo ?? '');
+    if (/^0(\.0+)?$/.test(event.amount)) return;
     const amount = units(atoms(event.amount, asset), asset);
     const confirmations = integer(event.confirmations);
     const route = this.db
@@ -356,7 +358,7 @@ export class Rails {
     if (!user) throw new Unmatched('DEPOSIT_ROUTE_MISSING');
     // A route given out after the payment proves nothing: the money belongs to whoever sent it.
     if (owner === undefined && event.owner !== user) throw new Unmatched('DEPOSIT_BEFORE_ROUTE');
-    // Only an operator assigns an owner by hand, and only to a final payment.
+    // `assign` has already checked the finality of a payment whose owner an operator names.
     const final =
       event.finalized === true && (owner !== undefined || confirmations >= (route?.confirmations ?? Infinity));
     const previous = this.get(id);
@@ -443,7 +445,16 @@ export class Rails {
           .get(id);
         if (!row) throw new Error('UNKNOWN_DEPOSIT');
         const event = JSON.parse(row.event) as Deposit;
-        if (event.finalized !== true) throw new Error('DEPOSIT_NOT_FINAL');
+        // The operator names an unknown payer. He cannot overrule the gateway, shorten finality or credit a payment
+        // to a foreign address.
+        if (event.owner && event.owner !== owner) throw new Error('DEPOSIT_HAS_OWNER');
+        const { required } = this.db
+          .query<{ required: number | null }, [string, string]>(
+            'SELECT MAX(confirmations) AS required FROM bridge_addresses WHERE symbol=? AND address=?',
+          )
+          .get(event.symbol, event.address)!;
+        if (required === null) throw new Error('DEPOSIT_ADDRESS_UNKNOWN');
+        if (event.finalized !== true || event.confirmations < required) throw new Error('DEPOSIT_NOT_FINAL');
         this.ingest(event, owner);
       })
       .immediate();

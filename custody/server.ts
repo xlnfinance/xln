@@ -326,7 +326,7 @@ const readJournal = async () => {
   try {
     const page = await daemon.getFrameReceipts({
       fromHeight: journalHeight(store) + 1,
-      limit: 250,
+      limit: journal.frames,
       entityId: CUSTODY_ENTITY_ID,
       eventNames: JOURNAL_EVENTS,
     });

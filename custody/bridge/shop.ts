@@ -99,12 +99,12 @@ export class Shop {
   private view(row: Row) {
     const { id, merchant, expires: expiresAt } = row;
     const desc = row.label + ' · ' + id;
+    // The reference is unique to this order. Credited money settles it at any time, whatever the clocks say.
     const receipt = this.store.db
       .query(
-        `SELECT 1 FROM deposits WHERE description=? AND user_id=? AND token_id=? AND amount_minor=? AND credited=1
-      AND created_at>=? AND COALESCE(started_at_ms,created_at)<=? LIMIT 1`,
+        'SELECT 1 FROM deposits WHERE description=? AND user_id=? AND token_id=? AND amount_minor=? AND credited=1 LIMIT 1',
       )
-      .get(desc + ' | uid:' + merchant, merchant, asset.tokenId, row.amount, row.created, expiresAt);
+      .get(desc + ' | uid:' + merchant, merchant, asset.tokenId, row.amount);
     const amount = units(BigInt(row.amount), asset);
     const params = new URLSearchParams({
       token: String(asset.tokenId),

@@ -114,7 +114,7 @@ function tick() {
   const seconds = Math.max(0, Math.ceil((order.expiresAt - Date.now()) / 1000));
   const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
   text('expires', 'Scan with XLN · ' + time + ' remaining');
-  // Only the server decides whether a payment arrived before expiry.
+  // Only the server decides whether a payment arrived.
   show('instructions', seconds > 0);
   setStatus('pending', seconds ? 'Awaiting payment' : 'Pending · checking expiry…');
 }

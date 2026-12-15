@@ -92,7 +92,7 @@ describe('shop checkout', () => {
     expect(store.getBalanceAmount(merchant, 1)).toBe(4_000_000n);
   });
 
-  test('other assets, amounts, references, beneficiaries and pre-existing receipts do not settle an order', () => {
+  test('other assets, amounts, references, and beneficiaries do not settle an order', () => {
     const order = shop.checkout(cart);
     const other = store.openWalletSession('0x' + 'd'.repeat(40), 'other-fixture').userId;
     const { description } = receipt(order.id);
@@ -105,7 +105,6 @@ describe('shop checkout', () => {
       { description: description.replace(order.id, 'inv_other') },
       { userId: other },
       { userId: null },
-      { createdAt: now - 1, startedAtMs: now - 2 },
     ];
     for (const [index, change] of changes.entries()) {
       store.creditDeposit({ ...receipt(order.id, index), ...change });
@@ -113,7 +112,7 @@ describe('shop checkout', () => {
     }
   });
 
-  test('a payment initiated in time can settle late, while one started after expiry cannot', () => {
+  test('a credited payment settles its order whatever the clocks say, also after expiry', () => {
     const first = shop.checkout(cart);
     const second = shop.checkout({ ...cart, clientId: 'fixture-cart-002' });
     const third = shop.checkout({ ...cart, clientId: 'fixture-cart-003' });
@@ -126,8 +125,12 @@ describe('shop checkout', () => {
     store.creditDeposit({ ...receipt(second.id, 2), createdAt: Date.now(), startedAtMs: second.expiresAt + 1 });
     store.creditDeposit({ ...receipt(third.id, 3), createdAt: Date.now(), startedAtMs: null });
     expect(shop.order(first.id).status).toBe('paid');
-    expect(shop.order(second.id).status).toBe('expired');
-    expect(shop.order(third.id).status).toBe('expired');
+    expect(shop.order(second.id).status).toBe('paid');
+    expect(shop.order(third.id).status).toBe('paid');
+    // The daemon's clock may run behind ours: its receipt then seems older than the order.
+    const fourth = shop.checkout({ ...cart, clientId: 'fixture-cart-004' });
+    store.creditDeposit({ ...receipt(fourth.id, 4), createdAt: now - 1, startedAtMs: now - 2 });
+    expect(shop.order(fourth.id).status).toBe('paid');
   });
 
   test('an order is paid only when its receipt is credited, and a pause issues no new invoice', () => {

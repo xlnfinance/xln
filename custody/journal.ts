@@ -123,6 +123,12 @@ const creditDeposit = (store: CustodyStore, height: number, log: DaemonFrameLog)
   ) {
     throw new Error(`CUSTODY_DEPOSIT_EVENT_INVALID:height=${height}:log=${log.id}`);
   }
+  // The payee of our own payment knows its hash and may send any amount back under it. The Entity then reports our
+  // description and our amount, so this proves no deposit.
+  if (store.getWithdrawalByHashlock(hashlock)?.description === description) {
+    journalLog.error('deposit.own_payment_hash', { description, hashlock, fromEntityId, height });
+    return;
+  }
   store.creditDeposit({
     // Frame height + log id is the exact committed event identity. Hashlocks
     // may be intentionally reused by distinct valid payments.
@@ -141,7 +147,7 @@ const creditDeposit = (store: CustodyStore, height: number, log: DaemonFrameLog)
 
 const applyOutcome = (store: CustodyStore, custodyEntityId: string, height: number, log: DaemonFrameLog): void => {
   const data = logData(log);
-  if (text(data['entityId']).toLowerCase() !== custodyEntityId) return;
+  if (text(data['entityId']).toLowerCase() !== custodyEntityId.toLowerCase()) return;
   if (log.message === 'HtlcReceived') return creditDeposit(store, height, log);
   const hashlock = text(data['hashlock']).toLowerCase();
   if (!hashlock) return;
@@ -152,6 +158,8 @@ const applyOutcome = (store: CustodyStore, custodyEntityId: string, height: numb
   }
 };
 
+const MAX_PAGE_FRAMES = 250;
+
 /**
  * Whether this ledger may take on new financial work. A daemon restored from a backup cannot show the frames before
  * its restore point, so receipts and payment results may be missing here. The cursor never jumps over them: new
@@ -159,10 +167,14 @@ const applyOutcome = (store: CustodyStore, custodyEntityId: string, height: numb
  */
 export class JournalGate {
   stopped: string | null = 'CUSTODY_JOURNAL_NOT_READ_YET';
+  /** Frames to ask for. Strangers' receipts can make a page too large for one message, and a smaller one fits. */
+  frames = MAX_PAGE_FRAMES;
   passed(): void {
     this.stopped = null;
+    this.frames = Math.min(MAX_PAGE_FRAMES, this.frames * 2);
   }
   failed(error: unknown): void {
+    this.frames = Math.max(1, this.frames >> 1);
     // A lost connection or a busy daemon says nothing about the history. The next read decides.
     if (error instanceof RuntimeAdapterError && error.retryable) return;
     this.stopped = error instanceof Error ? error.message : String(error);

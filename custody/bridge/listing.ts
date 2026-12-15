@@ -145,7 +145,9 @@ export class Listing {
     return this.db
       .transaction(() => {
         const now = Date.now();
-        const current = asset ? this.asset(asset, now) : market ? this.market(market, now) : null;
+        // A scheduled change builds on the rule in force at its own start, not on today's.
+        const at = Math.max(now, starts ?? now);
+        const current = asset ? this.asset(asset, at) : market ? this.market(market, at) : null;
         if (!current) throw new Error('UNKNOWN_LISTING');
         if (Object.keys(patch).some(key => !Object.hasOwn(current, key))) throw new Error('UNKNOWN_RULE');
         const rule = { ...current, ...patch };

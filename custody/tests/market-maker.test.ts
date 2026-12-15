@@ -197,6 +197,36 @@ describe('bridge market maker', () => {
     maker.stop();
   });
 
+  test.each([
+    ['a renewed lease', '90000', 29_999, false],
+    ['the lease of a new quote', '91000', 29_999, false],
+    ['the market phase', '91000', 0, true],
+  ])('%s may end between any two clock reads of a tick without stopping the maker', (_, price, age, closing) => {
+    const userId = existingAccount();
+    const maker = new MarketMaker(store, config, env);
+    const signed = { actor: 'test', note: 'schedule' };
+    const states = new Set<string>();
+    let left = 0;
+    // One more clock read happens before the end each time, until a whole tick fits before it.
+    for (let reads = 1; left <= 0; reads++) {
+      now += 100_000;
+      listing.change(pair, { phase: 'full' }, signed);
+      store.setStateNumber('native_last_poll', now);
+      marks();
+      expect(maker.tick()).toBe('quoting');
+      marks(price, now - age);
+      if (closing) listing.change(pair, { phase: 'cancel' }, { ...signed, starts: now + 1 });
+      left = reads;
+      Date.now = () => (left-- > 0 ? now : now + 1);
+      states.add(maker.tick());
+      Date.now = () => now;
+    }
+    expect([...states].sort()).toEqual(['quoting', 'waiting']);
+    maker.stop();
+    expect(exchange.account(userId).held).toEqual({});
+    expect(store.getBalanceAmount(userId, getAsset('USDC').tokenId)).toBe(atoms('500', getAsset('USDC')));
+  });
+
   test('stale process cannot disturb a replacement and the exchange expires abandoned native quotes independently', () => {
     existingAccount();
     const old = new MarketMaker(store, config, env);

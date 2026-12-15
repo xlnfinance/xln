@@ -10,6 +10,7 @@ import {
   SIMULATION_ACCOUNT,
   validPlan,
 } from './exchange/exchange-maker-plan';
+import { QuoteRefused } from './exchange/exchange-model';
 import { Listing } from './bridge/listing';
 import { ASSETS } from './bridge/markets';
 import { CustodyStore } from './store';
@@ -110,22 +111,24 @@ export class MarketMaker {
   tick() {
     const db = this.store.db;
     const prices = this.feed(); // Never read the external marks file while holding the SQLite writer lock.
-    this.cycle = db
-      .transaction(() => {
-        const now = Date.now();
-        if (
-          !db.query('UPDATE exchange_maker_lock SET deadline=? WHERE token=?').run(now + LOCK_TTL, this.token).changes
-        )
-          throw new Error('Market maker lease lost');
-        const marks = validPlan(prices, this.store, now);
-        const plan = marks && { ...marks, pairs: marks.pairs.filter(pair => this.listing.quoting(pair.market)) };
-        if (!plan?.pairs.length) {
-          this.exchange.replaceQuotes(this.owner, [], 0);
-          return null;
-        }
-        return this.refresh(plan, now);
-      })
-      .immediate();
+    const quote = db.transaction(() => {
+      const now = Date.now();
+      if (!db.query('UPDATE exchange_maker_lock SET deadline=? WHERE token=?').run(now + LOCK_TTL, this.token).changes)
+        throw new Error('Market maker lease lost');
+      const marks = validPlan(prices, this.store, now);
+      const plan = marks && { ...marks, pairs: marks.pairs.filter(pair => this.listing.quoting(pair.market)) };
+      if (!plan?.pairs.length) {
+        this.exchange.replaceQuotes(this.owner, [], 0);
+        return null;
+      }
+      return this.refresh(plan, now);
+    });
+    try {
+      this.cycle = quote.immediate();
+    } catch (error) {
+      if (error instanceof QuoteRefused) return 'waiting';
+      throw error;
+    }
     if (!this.cycle) return 'waiting';
     return [...this.cycle.markets.values()].some(p => p.count) ? 'quoting' : 'no liquidity';
   }

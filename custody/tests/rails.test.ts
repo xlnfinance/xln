@@ -122,6 +122,49 @@ describe('Native transfer reconciliation', () => {
     expect(balance()).toBe(10_000_000n);
     store.close();
   });
+  test('nothing a stranger writes into a payment stops its asset, and the operator can assign it', async () => {
+    const { store, rails, user, network, page } = environment();
+    new Exchange(store.db, rails.listing);
+    const balance = () => store.getBalanceAmount(user, getAsset('XRP').tokenId);
+    network.address = async () => ({ address: 'rDestination', memo: '123', confirmations: 1 });
+    await page();
+    await rails.address(user, 'XRP');
+    const payment = { ...event, symbol: 'XRP', address: 'rDestination', amount: '5', finalized: true };
+    const memos = ['memo 123', ' 123', '\u00fc\u4e2d', '\u0000\ud800', 'x'.repeat(5000)];
+    const odd = memos.map((memo, index) => ({ ...payment, owner: '', memo, index }));
+    // Some networks carry transfers of nothing. There is nothing to credit and nothing to assign.
+    await page(...odd, { ...payment, memo: '123', index: 8, amount: '0' }, { ...payment, memo: '123', index: 9 });
+    expect(rails.listing.asset(getAsset('XRP'))).toMatchObject({ deposits: true, withdrawals: true });
+    expect(balance()).toBe(5_000_000n);
+    const waiting = rails.unmatched();
+    expect(waiting.map(row => row.reason)).toEqual(memos.map(() => 'DEPOSIT_ROUTE_MISSING'));
+    expect(reconcile(store.db).assets['XRP']).toMatchObject({ unassignedDeposits: '25', deposits: '5' });
+    for (const { id } of waiting) rails.assign(id, user);
+    await page();
+    expect(balance()).toBe(30_000_000n);
+    expect(rails.unmatched()).toHaveLength(0);
+    store.close();
+  });
+  test('an operator cannot overrule the gateway, shorten finality or take a payment to a foreign address', async () => {
+    const { store, rails, user, network, page, available } = environment();
+    const { userId: other } = store.openWalletSession('0x' + '52'.repeat(20), 'other');
+    const owned = { ...event, confirmations: 2, finalized: true };
+    const early = { ...owned, index: 1, owner: '', memo: 'typo', confirmations: 1 };
+    await page(owned, early, { ...owned, index: 2, owner: '', address: 'elsewhere' });
+    const [proven, young, foreign] = rails.unmatched().map(row => row.id);
+    // The gateway gave this address to the user. Only the record here was lost in a crash.
+    expect(() => rails.assign(proven!, other)).toThrow('DEPOSIT_HAS_OWNER');
+    await rails.address(user, 'BTC');
+    expect(() => rails.assign(young!, other)).toThrow('DEPOSIT_NOT_FINAL');
+    expect(() => rails.assign(foreign!, other)).toThrow('DEPOSIT_ADDRESS_UNKNOWN');
+    expect(rails.unmatched().map(row => row.id)).toEqual([young!, foreign!]);
+    network.address = async () => ({ address: 'unused', memo: '', confirmations: 2 });
+    await page({ ...early, confirmations: 2 });
+    rails.assign(young!, other);
+    await page();
+    expect([available(), store.getBalanceAmount(other, getAsset('BTC').tokenId)]).toEqual([700000n, 700000n]);
+    store.close();
+  });
   test('a deposit that arrives before its address is recorded here is credited once', async () => {
     const { store, rails, user, page, available } = environment();
     await page();
@@ -214,6 +257,20 @@ describe('Native transfer reconciliation', () => {
     first.network.poll = async () => page({ LTC: 'litecoin-main' });
     await expect(new Rails(first.store, wider, first.network).sync()).rejects.toThrow('LEDGER_BOUND_ELSEWHERE');
     first.store.close();
+  });
+  test('switching one asset off here leaves the others online with the same gateway', async () => {
+    const { store, user, network, page, available, rails } = environment();
+    await page();
+    await rails.address(user, 'BTC');
+    const narrow = new Rails(store, { ...config, enabled: ['BTC'] }, network);
+    const final = { ...event, owner: user, confirmations: 2, finalized: true };
+    const events = [final, { ...final, symbol: 'XRP', address: 'rDestination', amount: '5' }];
+    network.poll = async cursor => ({ networks, offline: [], cursor: cursor + 2, events });
+    await narrow.sync();
+    expect([narrow.available(getAsset('BTC')), narrow.available(getAsset('XRP'))]).toEqual([true, false]);
+    expect(available()).toBe(700000n);
+    expect(narrow.unmatched().map(row => row.reason)).toEqual(['NATIVE_NETWORK_DISABLED']);
+    store.close();
   });
   test('validates new external destinations before reserving funds and preserves receipt retries', async () => {
     const { store, user, network, rails, fund, available } = environment();

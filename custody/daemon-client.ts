@@ -287,8 +287,9 @@ export class DaemonRpcClient {
       description?: string;
     },
   ): Promise<{ hashlock: string; startedAtMs?: number }> {
-    const acceptedHeight = Math.max(1, Math.floor(Number(accepted.height || 0)));
-    let cursor = accepted.status === 'observed' ? acceptedHeight : acceptedHeight + 1;
+    const height = Math.floor(Number(accepted.height || 0));
+    // A fresh daemon accepts at height 0 and may start the payment in frame 1.
+    let cursor = Math.max(1, accepted.status === 'observed' ? height : height + 1);
     const deadline = Date.now() + COMMIT_WAIT_MS;
     while (Date.now() < deadline) {
       const page = await this.getFrameReceipts({

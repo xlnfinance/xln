@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { applyJournalPage, journalHeight } from '../../journal';
+import { RuntimeAdapterError } from '../../../core/node/api/runtime-adapter/errors';
+import { applyJournalPage, JournalGate, journalHeight } from '../../journal';
 import { Bridge } from '../../bridge/bridge-api';
 import type { DaemonFrameLog } from '../../daemon-client';
 import { operate } from '../../operator';
@@ -85,6 +86,53 @@ test('the operator gives a receipt without a user to its owner exactly once', ()
   bridge.listing.change('USDC', { deposits: true }, because);
   page();
   expect(balance(other)).toBe(5_000_000n);
+});
+
+test('receipts too large for one message are read in smaller pages instead of stopping the service for good', () => {
+  const gate = new JournalGate();
+  // Anyone may send many small payments while this service is down. Here at most 40 frames fit into one message.
+  const tooLarge = new RuntimeAdapterError('E_INTERNAL', 'runtime adapter response too large', true);
+  const read = () => (gate.frames > 40 ? gate.failed(tooLarge) : gate.passed());
+  const asked: number[] = [];
+  for (let tries = 0; tries < 7; tries++) {
+    asked.push(gate.frames);
+    read();
+  }
+  expect(asked).toEqual([250, 125, 62, 31, 62, 31, 62]);
+  for (let tries = 0; tries < 9; tries++) gate.failed(tooLarge);
+  expect(gate.frames).toBe(1);
+});
+
+test('the Entity id is compared without regard to letter case', () => {
+  const log = receive('uid:' + user);
+  const receipts = [{ height: 1, timestamp: 9, logs: [log] }];
+  applyJournalPage(store, '0x' + 'B'.repeat(64), { fromHeight: 1, toHeight: 1, returned: 1, receipts });
+  expect(balance()).toBe(5_000_000n);
+});
+
+test('a receipt under the hash of our own withdrawal is no deposit, because its amount is our payment', () => {
+  page(receive('uid:' + user));
+  allow(store, user, 'XLN', payer);
+  const description = 'custody-withdrawal:wd_mine_00001';
+  const sent = store.reserveWithdrawal({
+    id: 'wd_mine_00001',
+    userId: user,
+    tokenId: 1,
+    amountMinor: 4_000_000n,
+    requestedAmountMinor: 4_000_000n,
+    feeMinor: 0n,
+    targetEntityId: payer,
+    description,
+    routeJson: JSON.stringify([custody, payer]),
+    commandId: 'custody:wd_mine_00001',
+    createdAt: Date.now(),
+  });
+  store.setWithdrawalCommandSequence(sent.id, sent.commandId, 1);
+  store.markWithdrawalSent({ id: sent.id, hashlock: '0xaa', routeJson: sent.routeJson!, updatedAt: 1 });
+  // The payee knows the hash and sent one unit back under it. The Entity reports our own description and amount.
+  page(receive(description, '4000000'), receive('uid:' + user, '1'));
+  expect(operate(bridge.rails, ['unmatched'])).toEqual([]);
+  expect(balance()).toBe(1_000_001n);
 });
 
 test('a withdrawal pause holds at the reservation and at the first send, and a sent one is followed', () => {

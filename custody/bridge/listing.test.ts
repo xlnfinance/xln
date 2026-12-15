@@ -10,7 +10,7 @@ import { operate } from '../operator';
 import { CustodyStore } from '../store';
 import { fundLedger } from '../tests/fund-ledger';
 import { Listing } from './listing';
-import { getAsset } from './markets';
+import { getAsset, getMarket } from './markets';
 
 afterEach(() => {
   setSystemTime();
@@ -145,6 +145,21 @@ test('an operator edit cannot write back an older rule over a pause made meanwhi
     store.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a scheduled change builds on the rule in force at its start, and a later stop still wins', () => {
+  const store = new CustodyStore(':memory:');
+  const listing = new Listing(store.db, false);
+  const market = getMarket('BTC-USDC');
+  const hour = 3_600_000;
+  const now = Date.now();
+  const at = (hours: number) => ({ actor: 'operator', note: 'launch plan', starts: now + hours * hour });
+  listing.change(market.id, { phase: 'post', minNotional: '10', bandBps: 500 }, at(1));
+  listing.change(market.id, { phase: 'limit' }, at(2));
+  expect(listing.market(market, now + 2 * hour)).toEqual({ phase: 'limit', minNotional: '10', bandBps: 500 });
+  listing.change(market.id, { phase: 'cancel' }, { actor: 'operator', note: 'incident' });
+  expect(listing.market(market, now + 3 * hour)).toEqual({ phase: 'cancel', minNotional: '1', bandBps: 1000 });
+  store.close();
 });
 
 test('a limit that nothing enforces is refused', () => {
