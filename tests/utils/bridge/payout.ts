@@ -4,7 +4,7 @@ import { fundUsdc, nativeTrade, type Payee } from './native';
 const { symbol, amount, price } = nativeTrade;
 const market = symbol + '-USDC';
 const fee = symbol === 'BTC' ? '0.0000001' : '0.00005';
-const net = symbol === 'BTC' ? '0.0000999' : '0.04995';
+const net = symbol === 'BTC' ? '0.0000899' : '0.04895';
 
 async function snapshot(page: Page, base: string) {
   const response = await page.request.get(base + '/api/me');

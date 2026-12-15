@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type BridgeConfig } from '../bridge/bridge-config';
+import { Listing } from '../bridge/listing';
 import { Exchange } from '../exchange/exchange';
 import { SIMULATION_ACCOUNT } from '../exchange/exchange-maker-plan';
 import { MarketMaker } from '../market-maker';
@@ -25,7 +26,9 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'xln-maker-'));
   config = { dbPath: join(dir, 'test.sqlite'), mode: 'custody', enabled: ['BTC'] };
   store = new CustodyStore(config.dbPath);
-  exchange = new Exchange(store.db);
+  const listing = new Listing(store.db, false);
+  listing.change(pair, { phase: 'full', minNotional: '0' }, { actor: 'test', note: 'open' });
+  exchange = new Exchange(store.db, listing);
   env = {
     BRIDGE_MM_MARKS: join(dir, 'marks.json'),
     BRIDGE_MM_RUNTIME: runtime,

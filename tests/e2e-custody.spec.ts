@@ -17,7 +17,7 @@ import { payShop } from './utils/bridge/shop';
 import { receiveInXln } from './utils/bridge/receive';
 import { nativeTrade, withNativeMarket, startTestRail } from './utils/bridge/native';
 import { payOutToChain } from './utils/bridge/payout';
-import { loginWithWallet, runBridgeSimulation, verifyLedger } from './utils/bridge/wallet';
+import { loginWithWallet, runBridgeSimulation, openMarket, verifyLedger } from './utils/bridge/wallet';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -569,6 +569,7 @@ test.describe('E2E Custody Flow', () => {
       daemonChild = custodySupport.daemonChild;
       custodyChild = custodySupport.custodyChild;
       custodyBaseUrl = custodySupport.custodyBaseUrl;
+      openMarket(tempRoot, rail.socket, nativeTrade.symbol);
       daemonClient = new DaemonRpcClient(`ws://127.0.0.1:${daemonPort}/rpc`, custodySupport.daemonAuthKey);
       const custodyIdentity = custodySupport.identity;
       const senderHubIds = custodySupport.hubIds.slice(0, 2);
@@ -614,7 +615,7 @@ test.describe('E2E Custody Flow', () => {
       expect(account.runtimeId).toBe(alice.runtimeId);
       await expect(custodyPage.getByRole('heading', { name: 'Deposit' })).toBeVisible({ timeout: 15_000 });
       await expect(custodyPage.locator('.deposit-qr-image').first()).toBeVisible({ timeout: 60_000 });
-      await expect(custodyPage.getByRole('button', { name: /^Local Wallet$/i })).toBeVisible({ timeout: 60_000 });
+      await expect(custodyPage.getByRole('button', { name: /^Open XLN wallet/i })).toBeVisible({ timeout: 60_000 });
       await custodyPage.screenshot({ path: test.info().outputPath('custody-dashboard-initial.png'), fullPage: true });
 
       let browserWithdrawalRequests = 0;
@@ -682,16 +683,12 @@ test.describe('E2E Custody Flow', () => {
           const invoice = (await custodyPage.locator('.deposit-invoice-string').first().textContent())?.trim() || '';
           const walletHref = (await custodyPage.locator('[data-open-wallet-href]').first().getAttribute('data-open-wallet-href'))?.trim() || '';
           expect(invoice).toMatch(/^0x[0-9a-f]{64}(?:\?|$)/i);
-          expect(walletHref).toContain('/app#pay/');
           const params = new URLSearchParams(invoice.slice(invoice.indexOf('?') + 1));
           expect(invoice.startsWith(custodyIdentity.entityId)).toBe(true);
           expect(params.get('token')).toBe(String(cycle.tokenId));
           expect(params.get('amount')).toBe(cycle.whole.toString());
-          // The public link intentionally targets xln.finance. The isolated chain's
-          // funds stay in its local wallet; exercise the original invoice-paste flow.
           const publicWallet = new URL(walletHref);
-          expect(publicWallet.origin).toBe('https://xln.finance');
-          expect(publicWallet.pathname).toBe('/app');
+          expect(publicWallet.origin + publicWallet.pathname).toBe(new URL('/ui/', APP_BASE_URL).toString());
           expect(decodeURIComponent(publicWallet.hash.slice('#pay/'.length))).toBe(invoice);
           if (cycleIndex === 1) {
             const copyButton = custodyPage.locator('[data-copy-invoice]').first();

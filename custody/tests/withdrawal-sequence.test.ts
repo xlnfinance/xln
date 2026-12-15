@@ -2,6 +2,10 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { applyJournalPage, journalHeight } from '../journal';
+import { Bridge } from '../bridge/bridge-api';
+import type { DaemonFrameLog } from '../daemon-client';
+import { reconcile } from '../reconcile';
 import { CustodyStore } from '../store';
 
 const stores = new Set<CustodyStore>();
@@ -28,7 +32,7 @@ function reserve(store: CustodyStore, id: string) {
     amountMinor: 100n,
     description: 'seed',
     fromEntityId: target,
-    hashlock: '0x' + (id === 'a' ? '1' : '2').repeat(64),
+    hashlock: '0x' + (id === 'a' || id === 'wd_first_0001' ? '1' : '2').repeat(64),
     frameHeight: 1,
     createdAt: 1,
   });
@@ -85,16 +89,112 @@ test('recovery retries the prepared withdrawal before another user, even with ti
   for (const user of [first.userId, next.userId]) expect(store.getBalanceAmount(user, 1)).toBe(30n);
 });
 
-test('an unresolved rejection retains both its reserve and its command number', () => {
+const custody = '0x' + 'b'.repeat(64);
+const started = (id: string, hashlock: string, logId: number): DaemonFrameLog => ({
+  id: logId,
+  timestamp: logId,
+  level: 'info' as const,
+  category: 'system' as const,
+  message: 'HtlcInitiated',
+  data: {
+    entityId: custody,
+    toEntity: '0x' + 'a'.repeat(64),
+    tokenId: 1,
+    amount: '65',
+    description: 'custody-withdrawal:' + id,
+    route: [custody, '0x' + 'a'.repeat(64)],
+    hashlock,
+  },
+});
+const ended = (message: 'HtlcFinalized' | 'HtlcFailed', hashlock: string, logId: number): DaemonFrameLog => ({
+  ...started('', hashlock, logId),
+  message,
+  data: { entityId: custody, hashlock },
+});
+const page = (store: CustodyStore, height: number, ...logs: DaemonFrameLog[]) =>
+  applyJournalPage(store, custody, {
+    fromHeight: journalHeight(store) + 1,
+    toHeight: height,
+    returned: logs.length,
+    receipts: logs.map((log, index) => ({ height: journalHeight(store) + 1 + index, timestamp: 1, logs: [log] })),
+  });
+const audited = (store: CustodyStore) => {
+  new Bridge(store, { mode: 'custody', dbPath: ':memory:', enabled: [] }, 'http://localhost/');
+  return reconcile(store.db).ok;
+};
+const lockA = '0x' + '7'.repeat(64);
+const lockB = '0x' + '8'.repeat(64);
+const [A, B] = ['wd_first_0001', 'wd_second_0001'];
+
+test('a rejected command gives its number to the next withdrawal and is refunded once that one starts', () => {
   const store = open(':memory:');
-  const first = reserve(store, 'a');
-  const next = reserve(store, 'b');
+  const first = reserve(store, A);
+  const next = reserve(store, B);
   store.setWithdrawalCommandSequence(first.id, first.commandId, 3);
-  store.failWithdrawalById({ id: first.id, restoreBalance: false, updatedAt: 3, error: 'review' });
-  for (const stale of [2, 3]) {
-    expect(() => store.setWithdrawalCommandSequence(next.id, next.commandId, stale)).toThrow('SEQUENCE_CONFLICT');
-  }
-  expect(store.getWithdrawalById(next.id)?.commandSequence).toBeNull();
+  store.failWithdrawalById({ id: first.id, restoreBalance: false, updatedAt: 3, error: 'rejected' });
+  expect(() => store.setWithdrawalCommandSequence(next.id, next.commandId, 2)).toThrow('SEQUENCE_CONFLICT');
+  expect(store.setWithdrawalCommandSequence(next.id, next.commandId, 3).commandSequence).toBe(3);
+  page(store, 5);
   expect(store.getBalanceAmount(first.userId, 1)).toBe(30n);
-  expect(store.setWithdrawalCommandSequence(next.id, next.commandId, 4).commandSequence).toBe(4);
+  page(store, 10, started(B, lockB, 1));
+  expect(store.getBalanceAmount(first.userId, 1)).toBe(100n);
+  expect(store.getBalanceAmount(next.userId, 1)).toBe(30n);
+  expect(audited(store)).toBe(true);
+  // The refund happens once, and the refunded payment can never start afterwards.
+  page(store, 15);
+  expect(store.getBalanceAmount(first.userId, 1)).toBe(100n);
+  expect(() => page(store, 20, started(A, lockA, 2))).toThrow('TERMINAL_CONFLICT');
+  expect(journalHeight(store)).toBe(15);
+});
+
+test('a command that started after it was set aside keeps its number and refunds the one sent in its place', () => {
+  const store = open(':memory:');
+  const first = reserve(store, A);
+  const next = reserve(store, B);
+  store.setWithdrawalCommandSequence(first.id, first.commandId, 3);
+  store.failWithdrawalById({ id: first.id, restoreBalance: false, updatedAt: 3, error: 'no reply' });
+  store.setWithdrawalCommandSequence(next.id, next.commandId, 3);
+  page(store, 10, started(A, lockA, 1));
+  expect(store.getWithdrawalById(first.id)?.status).toBe('sent');
+  store.failWithdrawalById({ id: next.id, restoreBalance: false, updatedAt: 4, error: 'number taken' });
+  page(store, 11);
+  expect(store.getBalanceAmount(first.userId, 1)).toBe(30n);
+  expect(store.getBalanceAmount(next.userId, 1)).toBe(100n);
+  expect(audited(store)).toBe(true);
+});
+
+test('a journal page is applied whole or not at all', () => {
+  const store = open(':memory:');
+  const first = reserve(store, A);
+  const next = reserve(store, B);
+  store.setWithdrawalCommandSequence(first.id, first.commandId, 1);
+  const before = store.getBalanceAmount(first.userId, 1);
+  const bad = { ...started(B, lockB, 3), data: { ...started(B, lockB, 3).data!, amount: '66' } };
+  expect(() => page(store, 10, started(A, lockA, 1), ended('HtlcFailed', lockA, 2), bad)).toThrow(
+    'INITIATION_MISMATCH',
+  );
+  expect(store.getWithdrawalById(first.id)?.status).toBe('submitting');
+  expect(store.getBalanceAmount(first.userId, 1)).toBe(before);
+  expect(journalHeight(store)).toBe(0);
+  page(store, 10, started(A, lockA, 1), ended('HtlcFailed', lockA, 2));
+  expect(store.getBalanceAmount(first.userId, 1)).toBe(100n);
+  expect(store.getWithdrawalById(next.id)?.status).toBe('submitting');
+});
+
+test('a payment cannot be both refunded and paid', () => {
+  const store = open(':memory:');
+  const first = reserve(store, A);
+  store.setWithdrawalCommandSequence(first.id, first.commandId, 1);
+  page(store, 10, started(A, lockA, 1), ended('HtlcFailed', lockA, 2));
+  expect(() => page(store, 20, ended('HtlcFinalized', lockA, 3))).toThrow('failed->finalized');
+  expect(journalHeight(store)).toBe(10);
+});
+
+test('a daemon restored from an older copy stops the journal instead of rewinding it', () => {
+  const store = open(':memory:');
+  page(store, 500);
+  expect(() => page(store, 0)).toThrow('JOURNAL_REGRESSED');
+  expect(journalHeight(store)).toBe(500);
+  page(store, 500);
+  expect(journalHeight(store)).toBe(500);
 });

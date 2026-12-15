@@ -184,6 +184,7 @@ export function createPayout(state, refresh, fund) {
     text('payout-size', format(record.amount, unit));
     text('payout-price', format(record.price) + ' / ' + unit);
     text('payout-fee', format(record.fee, unit));
+    text('payout-network-fee', format(record.networkFee, unit));
     text('payout-cost', format(record.cost));
     text('payout-max-cost', format(record.maxCost));
     show('payout-actual', spent);
@@ -224,7 +225,7 @@ export function createPayout(state, refresh, fund) {
       if (current === generation) display(result);
     } catch (error) {
       if (current !== generation) return;
-      if (!submit && (error.status === 404 || error.message === 'INVALID_PAYOUT')) {
+      if (!submit && error.status === 404) {
         edit();
         warn('The saved request could not be found. Check transfer history before submitting again.');
       } else {

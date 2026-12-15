@@ -7,12 +7,15 @@ export function pairFor(config, id) {
   const pair = config.markets.find(row => row.id === id);
   const base = config.assets.find(row => row.symbol === pair.base);
   const quote = config.assets.find(row => row.symbol === pair.quote);
-  const enabled = pair.enabled !== false && (config.mode === 'simulation' || (base.enabled && quote.enabled));
   return {
     id,
     base,
     quote,
-    enabled,
+    // Both sides of a trade are already in custody, so an offline network does not stop the market.
+    enabled: pair.enabled,
+    phase: pair.phase,
+    opens: pair.upcoming,
+    minNotional: pair.minNotional,
     tick: money(pair.tick, quote.decimals),
     lot: money(pair.lot, base.decimals),
     feeBps: BigInt(config.feeBps),
@@ -32,6 +35,20 @@ function levels(rows, pair, ascending) {
       cumulative += row.amount;
       return { ...row, cumulative };
     });
+}
+
+/** Why the server would refuse this order in the current launch phase, or an empty string. */
+export function phaseNote(pair, form) {
+  if (pair.phase === 'transfer') {
+    const at = pair.opens && new Date(pair.opens.starts).toLocaleString();
+    return 'Deposits are open. Trading ' + (at ? 'changes at ' + at + '.' : 'has not started yet.');
+  }
+  if (pair.phase === 'cancel' || pair.phase === 'delisted') {
+    return 'This market is closed. You can still cancel orders and withdraw.';
+  }
+  if (pair.phase === 'post' && !form.postOnly) return 'Before the opening only post-only limit orders are accepted.';
+  if (pair.phase === 'limit' && form.quick) return 'Only limit orders are accepted right now.';
+  return '';
 }
 
 export function readBook(data, pair) {
@@ -107,6 +124,8 @@ export function preview(pair, book, form, me) {
   if (form.postOnly && result.fills.length)
     throw new Error('Post only would trade immediately. Adjust your limit price.');
   if ((size * limit) % pair.unit) throw new Error('Order value cannot settle exactly.');
+  if (pair.minNotional !== '0' && (size * limit) / pair.unit < money(pair.minNotional, quote.decimals))
+    throw new Error('The minimum order value is ' + pair.minNotional + ' ' + quote.symbol + '.');
   const pay = buy ? quote : base;
   const receive = buy ? base : quote;
   const reserved = buy ? (size * limit) / pair.unit : size;

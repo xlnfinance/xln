@@ -20,13 +20,16 @@ async function env(reject = false) {
   stores.push(store);
   const config = { mode: 'custody' as const, dbPath: ':memory:', enabled: ['BTC'] };
   const bridge = new Bridge(store, config, 'http://localhost/');
+  const opened = { actor: 'test', note: 'open' };
+  bridge.listing.change('BTC-USDC', { phase: 'full' }, opened);
+  bridge.listing.change('BTC', { withdrawalFee: '0.00001', minWithdrawal: '0.00005' }, opened);
   const requests: Parameters<Network['submit']>[0][] = [];
   const network: Network = {
     async destination(symbol, address) {
       return { valid: symbol === 'BTC' && address === input.address, address, network: 'bitcoin-regtest' };
     },
     async poll(cursor) {
-      return { cursor, events: [], networks: { BTC: 'bitcoin-regtest' } };
+      return { cursor, offline: [], events: [], networks: { BTC: 'bitcoin-regtest' } };
     },
     async address() {
       throw new Error('Payouts never allocate deposit addresses');
@@ -80,7 +83,8 @@ test('payout reserves only the purchased net BTC and replays one order and withd
     cost: '5',
     maxCost: '5',
     fee: '0.0000001',
-    net: '0.0000999',
+    networkFee: '0.00001',
+    net: '0.0000899',
   });
   expect(q.expiresAt).toBeGreaterThan(Date.now());
   expect(snapshot()).toEqual(before);
@@ -206,7 +210,7 @@ test('a better ask reduces actual USDC spend and preserves the quoted BTC payout
   ask('49000');
   const result = payouts.confirm(owner, q.id);
   expect(result).toMatchObject({ status: 'reserved', spent: '4.9', net: q.net });
-  expect(rails.list(owner).filter(t => t.direction === 'withdrawal')[0]?.amount).toBe('0.0000999');
+  expect(rails.list(owner).filter(t => t.direction === 'withdrawal')[0]?.amount).toBe('0.0000899');
   expect(store.getBalanceAmount(owner, 1)).toBe(6_100_000n);
   expect(store.getBalanceAmount(owner, 10001)).toBe(137n);
   expect(reconcile(store.db).payouts).toBe(1);
@@ -224,13 +228,37 @@ test('a fill within the price limit but above the quoted cost rolls back both th
   expect(snapshot()).toEqual(before);
 });
 
+test('a quote lease that expires during confirmation cannot hide the real cost', async () => {
+  const { store, bridge, payouts, maker, owner, ask, snapshot } = await env();
+  const cheap = ask('49000');
+  const q = await payouts.quote(owner, { ...input, amount: '0.0002' });
+  bridge.exchange.cancel(maker, cheap.id);
+  ask();
+  // The buyer is also quoting: its own leased bid frees 0.1 USDC inside the same transaction.
+  fundLedger(store, owner, 1, 1_000_000n);
+  const bid = {
+    market: 'BTC-USDC',
+    side: 'buy',
+    clientOrderId: 'leased-bid',
+    amount: '0.0001',
+    price: '1000',
+  } as const;
+  const lease = Date.now() + 1000;
+  bridge.listing.change('BTC-USDC', { minNotional: '0' }, { actor: 'test', note: 'small bid' });
+  bridge.exchange.replaceQuotes(owner, [{ ...bid, postOnly: true, timeInForce: 'GTC' }], lease);
+  setSystemTime(lease + 1);
+  const before = snapshot();
+  expect(() => payouts.confirm(owner, q.id)).toThrow('PRICE_CHANGED_REVIEW_AGAIN');
+  expect(snapshot()).toEqual(before);
+});
+
 test('reconciliation checks every fill and ties the withdrawal destination to the confirmed quote', async () => {
   const { store, payouts, owner, ask } = await env();
   ask('49000');
   const q = await payouts.quote(owner, { ...input, amount: '0.0002' });
   expect(reconcile(store.db).payouts).toBe(0);
   const accepted = payouts.confirm(owner, q.id);
-  expect(accepted).toMatchObject({ spent: '9.9', fee: '0.0000002', net: '0.0001998' });
+  expect(accepted).toMatchObject({ spent: '9.9', fee: '0.0000002', net: '0.0001898' });
   expect(reconcile(store.db)).toMatchObject({ payouts: 1, trades: 2 });
   store.db.run("UPDATE bridge_transfers SET address='different' WHERE id=?", [accepted.transferId]);
   expect(() => reconcile(store.db)).toThrow('PAYOUT_TRANSFER_MISMATCH');

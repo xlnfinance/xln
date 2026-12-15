@@ -28,6 +28,7 @@ const call = async (gateway: NodeGateway, method: string, body: object) => {
 function fixture() {
   let tip = 100;
   let reorg = false;
+  let orphaned = 0;
   const rpc: Rpc = async (method, params = []) => {
     const h = Number(params[0]);
     switch (method) {
@@ -36,14 +37,15 @@ function fixture() {
       case 'validateaddress':
         return { isvalid: true, address: params[0] };
       case 'getblockhash':
-        return hex(reorg ? h + 1 : h);
+        return hex(reorg || (orphaned && h >= orphaned) ? h + 1000 : h);
       case 'getblock': {
         const height = parseInt(String(params[0]), 16);
         expect(params[1]).toBe(2);
         const vout = Array.from({ length: 103 }, (_, n) => ({
           n,
           value: '0.00000001',
-          scriptPubKey: { address: btc },
+          // The address is handed out at height 100: nobody could pay it earlier.
+          scriptPubKey: { address: height > 100 ? btc : 'bcrt1qsomebodyelse' },
         }));
         vout[0]!.value = String(object(rpcJson('{"value":12345678.12345678}'))['value']);
         vout[1]!.value = String(object(rpcJson('{"value":1e-8}'))['value']);
@@ -70,6 +72,9 @@ function fixture() {
     fork: () => {
       reorg = true;
     },
+    orphan: (height: number) => {
+      orphaned = height;
+    },
   };
 }
 
@@ -78,7 +83,7 @@ describe('node gateway', () => {
     const store = db();
     const { nodes, setTip, fork } = fixture();
     const gateway = new NodeGateway(store, nodes, disabled);
-    await gateway.prepare();
+    await gateway.sync();
     const assigned = await call(gateway, 'address', { owner: 'first', symbol: 'BTC' });
     expect(assigned).toEqual({ address: btc, memo: '', confirmations: 6 });
     expect(await gateway.address('first', 'BTC')).toEqual(assigned);
@@ -100,16 +105,65 @@ describe('node gateway', () => {
     });
     expect(page.events[1]!.amount).toBe('0.00000001');
     const restart = new NodeGateway(store, nodes, disabled);
-    await restart.prepare();
+    await restart.sync();
     expect(await restart.address('first', 'BTC')).toEqual(assigned);
     expect(await call(restart, 'deposits', { cursor: 0, limit: 100 })).toEqual(page);
     const tail = restart.page(page.cursor, 100);
     expect(tail.events.map(row => row.index)).toEqual([100, 101, 102]);
-    expect(restart.page(tail.cursor, 100)).toEqual({ networks: { BTC: 'bitcoin-regtest' }, cursor: 103, events: [] });
+    expect(restart.page(tail.cursor, 100)).toEqual({
+      networks: { BTC: 'bitcoin-regtest' },
+      offline: [],
+      cursor: 103,
+      events: [],
+    });
     expect(() => restart.page(104, 100)).toThrow('UNKNOWN_CURSOR');
     fork();
-    await expect(restart.sync()).rejects.toThrow('BTC_CHECKPOINT_CHANGED');
-    expect(() => restart.page(0, 100)).toThrow('NODES_OFFLINE');
+    expect(await restart.sync()).toEqual({ BTC: 'BTC_CHECKPOINT_CHANGED' });
+    expect(restart.page(0, 100).offline).toEqual(['BTC']);
+    store.close();
+  });
+
+  test('an orphaned block at the tip never strands an address handed out on top of it', async () => {
+    const store = db();
+    const { nodes, orphan, setTip } = fixture();
+    const gateway = new NodeGateway(store, nodes, disabled);
+    await gateway.sync();
+    await gateway.address('first', 'BTC');
+    orphan(100);
+    expect(await gateway.sync()).toEqual({});
+    orphan(0);
+    setTip(106);
+    expect(await gateway.sync()).toEqual({});
+    expect(gateway.page(0, 100).events).toHaveLength(100);
+    store.close();
+  });
+
+  test('a withdrawal to our own deposit address is refused, and a storage failure is never hidden', async () => {
+    const store = db();
+    const { nodes } = fixture();
+    const calls: unknown[] = [];
+    const gateway = new NodeGateway(store, nodes, async intent => {
+      calls.push(intent);
+      return { id: intent.id, status: 'sent', txId: hex(5) };
+    });
+    await gateway.sync();
+    const id = 'tr_' + '2'.repeat(32);
+    const body = {
+      id,
+      direction: 'withdrawal',
+      status: 'reserved',
+      owner: 'first',
+      symbol: 'BTC',
+      amount: '1',
+      memo: '',
+    };
+    expect(await call(gateway, 'withdrawal', { ...body, address: btc })).toEqual({ id, status: 'rejected' });
+    expect(calls).toHaveLength(0);
+    const other = { ...body, id: 'tr_' + '3'.repeat(32), address: 'bcrt1qsomebodyelse' };
+    store.exec("CREATE TRIGGER full BEFORE UPDATE ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    expect(await call(gateway, 'withdrawal', other)).toEqual({ error: 'GATEWAY_UNAVAILABLE' });
+    store.exec('DROP TRIGGER full');
+    expect(await call(gateway, 'withdrawal', other)).toEqual({ id: other.id, status: 'sent', txId: hex(5) });
     store.close();
   });
 
@@ -127,7 +181,8 @@ describe('node gateway', () => {
     };
     try {
       const rails = new Rails(store, { mode: 'custody', enabled: ['BTC'], dbPath: ':memory:' }, network);
-      await service.prepare();
+      rails.listing.change('BTC', { minDeposit: '0' }, { actor: 'test', note: 'count single satoshis' });
+      await service.sync();
       await rails.sync();
       await rails.address('first', 'BTC');
       setTip(106);
@@ -137,11 +192,11 @@ describe('node gateway', () => {
       disk.close();
       disk = new Database(file, { strict: true });
       service = new NodeGateway(disk, nodes, disabled);
-      await service.prepare();
+      await service.sync();
       await rails.sync();
       await rails.sync();
       expect(store.getBalanceAmount('first', 10001)).toBe(1234567812345678n + 102n);
-      const payout = { symbol: 'BTC', clientId: 'approval-test', amount: '1' };
+      const payout = { symbol: 'BTC', clientId: 'approval-test', amount: '1', fee: '0.00005' };
       expect(() => rails.request('first', 'withdrawal', { ...payout, address: btc })).toThrow('INVALID_DESTINATION');
       rails.request('first', 'withdrawal', { ...payout, address: 'bcrt1qoutsideoutsideoutside' });
       await rails.sync();
@@ -196,16 +251,16 @@ describe('node gateway', () => {
     };
     const nodes = { SOL: { scanner: solana(rpc, DEVNET), pool: [sol] } };
     const first = new NodeGateway(store, nodes, disabled);
-    await first.prepare();
+    await first.sync();
     await first.address('first', 'SOL');
     tip = 110;
     await first.sync();
     expect(first.page(0, 100).events[0]).toMatchObject({ txId: sig(4), amount: '0.000000001' });
     tip = 112;
-    await expect(first.sync()).rejects.toThrow('EXPECTED_OBJECT');
+    expect(await first.sync()).toEqual({ SOL: 'EXPECTED_OBJECT' });
     absent = false;
     const second = new NodeGateway(store, nodes, disabled);
-    await second.prepare();
+    await second.sync();
     await second.sync();
     expect(second.page(0, 100).events.map(row => row.txId)).toEqual([sig(4), sig(2), sig(5)]);
     expect(seen).toEqual([sig(4), sig(2), sig(2), sig(5)]);
@@ -234,7 +289,7 @@ describe('node gateway', () => {
       symbol: 'BTC',
       amount: '1',
       memo: '',
-      address: btc,
+      address: 'bcrt1qsomebodyelse',
       txId: '',
     };
     const calls: unknown[] = [];
@@ -246,12 +301,12 @@ describe('node gateway', () => {
       return { id, status: 'finalized', txId: hex(5) };
     };
     const first = new NodeGateway(store, nodes, approve);
-    await first.prepare();
+    await first.sync();
     const pending = { id, status: 'pending' };
     expect(await call(first, 'withdrawal', body)).toEqual(pending);
     expect(await call(first, 'withdrawal', { ...body, amount: '2' })).toEqual(pending);
     const second = new NodeGateway(store, nodes, approve);
-    await second.prepare();
+    await second.sync();
     expect(await call(second, 'withdrawal', body)).toEqual({ id, status: 'sent', txId: hex(5) });
     const sent = { ...body, status: 'sent', txId: hex(5) };
     expect(await call(second, 'withdrawal', sent)).toEqual(pending);

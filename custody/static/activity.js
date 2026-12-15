@@ -20,16 +20,15 @@ function balances(state) {
     const token = me.tokens?.find(row => row.symbol === asset.symbol);
     const available = held?.available ?? '0';
     const displayed = token?.amountDisplay ?? group(available);
-    const disabled = !asset.enabled && config.mode !== 'simulation';
+    const online = asset.enabled || config.mode === 'simulation';
     const symbol = esc(asset.symbol);
-    const action = disabled
-      ? '<small>Settlement offline</small>'
-      : '<button class="link" data-fund="deposit" aria-label="Deposit ' +
-        symbol +
-        '">Deposit</button>' +
-        '<button class="link" data-fund="withdraw" aria-label="Withdraw ' +
-        symbol +
-        '">Withdraw</button>';
+    const link = (open, action, title) =>
+      open
+        ? `<button class="link" data-fund="${action}" aria-label="${title} ${symbol}">${title}</button>`
+        : `<small>${title} paused</small> `;
+    const action = online
+      ? link(asset.deposits, 'deposit', 'Deposit') + link(asset.withdrawals, 'withdraw', 'Withdraw')
+      : '<small>Network offline</small>';
     return (
       '<tr class="token-card" data-asset="' +
       symbol +
@@ -163,6 +162,9 @@ function transfers(me) {
         timestamp(item.createdAt) +
         '</td><td>' +
         status(item.status) +
+        (item.status === 'held'
+          ? '<div class="error">Not credited. The deposit is below the minimum, or deposits are paused.</div>'
+          : '') +
         (item.error ? '<div class="error">' + esc(item.error) + '</div>' : '') +
         '</td></tr>',
     );

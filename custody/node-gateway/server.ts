@@ -3,6 +3,7 @@ import { chmodSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { NodeGateway, type Nodes, type Approve } from './gateway';
 import { bitcoin, solana } from './scanners';
+import { claimLedger, clearSocket } from './process-lock';
 import { chain, DEVNET, field, jsonRpc, list, object } from './rpc';
 
 function required(name: string): string {
@@ -71,19 +72,23 @@ if (import.meta.main) {
   const out = absolutePath('GATEWAY_APPROVER_SOCKET');
   const file = absolutePath('GATEWAY_DB');
   if (new Set([unix, out, file]).size !== 3) throw Error('SEPARATE_GATEWAY_PATHS_REQUIRED');
+  const lock = claimLedger(file);
   const nodes = await configure();
-  const service = new NodeGateway(new Database(file, { create: true, strict: true }), nodes, approver(out));
-  await service.prepare();
-  Bun.serve({ unix, maxRequestBodySize: 8192, fetch: req => service.handle(req) });
+  const db = new Database(file, { create: true, strict: true });
+  const service = new NodeGateway(db, nodes, approver(out));
+  clearSocket(unix);
+  const server = Bun.serve({ unix, maxRequestBodySize: 8192, fetch: req => service.handle(req) });
   chmodSync(unix, 0o600);
-  async function tick() {
-    try {
-      await service.sync();
-    } catch (error) {
-      console.error('node-gateway scan stopped', error instanceof Error ? error.message : 'RPC_FAILURE');
-    } finally {
-      setTimeout(tick, 3000);
-    }
+  const stop = new AbortController();
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => stop.abort());
+  while (!stop.signal.aborted) {
+    const failed = await service.sync();
+    for (const [symbol, reason] of Object.entries(failed)) console.error('node-gateway scan failed', symbol, reason);
+    await Promise.race([Bun.sleep(3000), new Promise(done => stop.signal.addEventListener('abort', done))]);
   }
-  setTimeout(tick, 3000);
+  // Finish every accepted withdrawal request before the ledger closes.
+  await server.stop(false);
+  db.close();
+  lock.close();
+  process.exit(0);
 }

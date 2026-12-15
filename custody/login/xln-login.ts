@@ -65,7 +65,7 @@ export class XlnLogin {
     maxTrackedClients: 4096,
   });
   private readonly wallet: URL;
-  private readonly origin: string;
+  readonly origin: string;
   private readonly sessionName: string;
   private readonly pendingName: string;
 

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CustodyStore } from '../store';
 import { Exchange, FEE_ACCOUNT } from '../exchange/exchange';
+import { Listing } from '../bridge/listing';
 import { getAsset, atoms } from '../bridge/markets';
 import { Rails } from '../bridge/rails';
 import { reconcileFile } from '../reconcile';
@@ -35,7 +36,7 @@ beforeEach(() => {
   path = join(dir, 'db.sqlite');
   store = new CustodyStore(path);
   new Rails(store, { mode: 'custody', dbPath: path, enabled: ['BTC'] });
-  const exchange = new Exchange(store.db);
+  const exchange = new Exchange(store.db, new Listing(store.db, true));
   fundLedger(store, 'maker', btc.tokenId, atoms('1', btc));
   fundLedger(store, 'buyer', usd.tokenId, atoms('100', usd));
   const order = {
@@ -60,8 +61,8 @@ test('read-only WAL snapshot accounts for both pending rails, fee balance and pa
   store.db.transaction(() => {
     store.moveAvailable('maker', btc.tokenId, -atoms('0.1', btc));
     store.db.exec(`INSERT INTO bridge_transfers VALUES
-      ('native','maker','BTC','withdrawal','0.1','sent','dest','','tx',1,0),
-      ('incoming','maker','BTC','deposit','0.9','confirming','dest','','tx2',1,0)`);
+      ('native','maker','BTC','withdrawal','0.1','0','sent','dest','','tx',1,0,''),
+      ('incoming','maker','BTC','deposit','0.9','0','confirming','dest','','tx2',1,0,'')`);
   })();
   const version = () => store.db.query('PRAGMA data_version').get();
   const before = version();
@@ -187,7 +188,7 @@ test('the one-time simulation maker grant is accounted separately from customer 
   const demo = new CustodyStore(temp);
   try {
     new Rails(demo, { mode: 'simulation', dbPath: temp, enabled: ['BTC'] });
-    new Exchange(demo.db);
+    new Exchange(demo.db, new Listing(demo.db, true));
     demo.db
       .transaction(() => {
         seedSimulation(demo);

@@ -37,6 +37,7 @@ function initExchangeSchema(db: Database) {
     CREATE INDEX IF NOT EXISTS exchange_recent ON exchange_trades(market, seq);
     CREATE INDEX IF NOT EXISTS exchange_maker ON exchange_trades(maker, seq);
     CREATE INDEX IF NOT EXISTS exchange_taker ON exchange_trades(taker, seq);
+    CREATE INDEX IF NOT EXISTS exchange_taken ON exchange_trades(taker_id);
     CREATE TABLE IF NOT EXISTS exchange_ledger (
       seq INTEGER PRIMARY KEY, market TEXT NOT NULL, owner TEXT NOT NULL, token_id INTEGER NOT NULL,
       order_id TEXT NOT NULL, trade_id TEXT, reason TEXT NOT NULL, created_at INTEGER NOT NULL,
@@ -143,6 +144,20 @@ export class ExchangeTransactions {
   private readonly cache = new Map<string, Snapshot>();
   constructor(private readonly db: Database) {
     initExchangeSchema(db);
+  }
+
+  /** One consistent snapshot. Public readers never take the writer lock, so they cannot delay a trade. */
+  read<T>(work: (books: Books) => T): T {
+    const nested = this.db.inTransaction;
+    const { result, updates } = this.db
+      .transaction(() => {
+        const books = new Books(this.db, this.cache);
+        const result = work(books);
+        return { result, updates: books.snapshots() };
+      })
+      .deferred();
+    if (!nested) for (const [id, snapshot] of updates) this.cache.set(id, snapshot);
+    return result;
   }
 
   run<T>(work: (books: Books, now: number) => T): T {

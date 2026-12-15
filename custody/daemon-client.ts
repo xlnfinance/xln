@@ -58,9 +58,19 @@ const ENTITY_ID_PATTERN = /^0x[0-9a-f]{64}$/;
 const SIGNER_ID_PATTERN = /^0x[0-9a-f]{40}$/;
 const HASHLOCK_PATTERN = /^0x[0-9a-f]{64}$/;
 
+/** The daemon committed the command, yet its payment never started. Nothing proves it will not start later. */
+export class PaymentNotStarted extends Error {
+  constructor(commandId: string) {
+    super(`CUSTODY_PAYMENT_NOT_STARTED:${commandId}`);
+    this.name = 'PaymentNotStarted';
+  }
+}
+
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 const normalizeEntityId = (value: unknown, code: string): string => {
-  const entityId = String(value || '').trim().toLowerCase();
+  const entityId = String(value || '')
+    .trim()
+    .toLowerCase();
   if (!ENTITY_ID_PATTERN.test(entityId)) throw new RuntimeAdapterError('E_BAD_QUERY', code);
   return entityId;
 };
@@ -72,7 +82,9 @@ const normalizePositiveInteger = (value: unknown, code: string): number => {
 };
 
 const normalizeSignerId = (value: unknown): string => {
-  const signerId = String(value || '').trim().toLowerCase();
+  const signerId = String(value || '')
+    .trim()
+    .toLowerCase();
   if (!SIGNER_ID_PATTERN.test(signerId)) {
     throw new RuntimeAdapterError('E_BAD_QUERY', 'custody payment signer must be an EOA address');
   }
@@ -98,7 +110,9 @@ const normalizeRoute = (route: string[] | undefined, source: string, target: str
   if (!Array.isArray(route) || route.length < 2) {
     throw new RuntimeAdapterError('E_BAD_QUERY', 'custody payment route must contain source and target');
   }
-  const normalized = route.map((entry, index) => normalizeEntityId(entry, `custody payment route[${index}] is invalid`));
+  const normalized = route.map((entry, index) =>
+    normalizeEntityId(entry, `custody payment route[${index}] is invalid`),
+  );
   if (normalized[0] !== source || normalized.at(-1) !== target) {
     throw new RuntimeAdapterError('E_BAD_QUERY', 'custody payment route endpoints do not match the request');
   }
@@ -181,27 +195,30 @@ export class DaemonRpcClient {
 
     const adapter = new RemoteRuntimeAdapter();
     const authKey = this.currentAuthKey();
-    this.connectPromise = adapter.connect({
-      mode: 'remote',
-      wsUrl: this.url,
-      authKey,
-      ...(this.ownerRuntimeId ? { runtimeId: this.ownerRuntimeId } : {}),
-      ...(this.ownerRuntimeId && this.ownerSigningKey
-        ? {
-            ownerBindingSigner: ({ runtimeId, challenge, capability }) =>
-              this.ownerSigningKey!.sign(
-                buildRuntimeAdapterOwnerBindingDigest(runtimeId, challenge, capability),
-              ).serialized.toLowerCase(),
-          }
-        : {}),
-      requestTimeoutMs: 12_000,
-    }).then(async () => {
-      if (requireOwner) await adapter.ensureOwnerCommandLane();
-      this.adapter = adapter;
-      return adapter;
-    }).finally(() => {
-      this.connectPromise = null;
-    });
+    this.connectPromise = adapter
+      .connect({
+        mode: 'remote',
+        wsUrl: this.url,
+        authKey,
+        ...(this.ownerRuntimeId ? { runtimeId: this.ownerRuntimeId } : {}),
+        ...(this.ownerRuntimeId && this.ownerSigningKey
+          ? {
+              ownerBindingSigner: ({ runtimeId, challenge, capability }) =>
+                this.ownerSigningKey!.sign(
+                  buildRuntimeAdapterOwnerBindingDigest(runtimeId, challenge, capability),
+                ).serialized.toLowerCase(),
+            }
+          : {}),
+        requestTimeoutMs: 12_000,
+      })
+      .then(async () => {
+        if (requireOwner) await adapter.ensureOwnerCommandLane();
+        this.adapter = adapter;
+        return adapter;
+      })
+      .finally(() => {
+        this.connectPromise = null;
+      });
     return await this.connectPromise;
   }
 
@@ -243,11 +260,14 @@ export class DaemonRpcClient {
       tokenId: normalizePositiveInteger(params.tokenId, 'custody route tokenId must be positive'),
       amount: normalizePositiveAmount(params.amount),
     };
-    return await this.withAdapter(false, adapter => adapter.read<RuntimeAdapterPaymentRoutesResponse>('payment-routes', query));
+    return await this.withAdapter(false, adapter =>
+      adapter.read<RuntimeAdapterPaymentRoutesResponse>('payment-routes', query),
+    );
   }
 
   private async waitForInitiatedEvent(
     accepted: RuntimeAdapterSendResult,
+    commandId: string,
     expected: {
       sourceEntityId: string;
       targetEntityId: string;
@@ -271,16 +291,23 @@ export class DaemonRpcClient {
         for (const log of frame.logs) {
           const data = eventData(log);
           if (
-            log.message !== 'HtlcInitiated'
-            || String(data['entityId'] ?? data['fromEntity'] ?? '').toLowerCase() !== expected.sourceEntityId
-            || String(data['toEntity'] ?? '').toLowerCase() !== expected.targetEntityId
-            || Number(data['tokenId']) !== expected.tokenId
-            || String(data['amount'] ?? '') !== expected.amount
-            || String(data['description'] ?? '') !== String(expected.description ?? '')
-          ) continue;
+            log.message !== 'HtlcInitiated' ||
+            String(data['entityId'] ?? data['fromEntity'] ?? '').toLowerCase() !== expected.sourceEntityId ||
+            String(data['toEntity'] ?? '').toLowerCase() !== expected.targetEntityId ||
+            Number(data['tokenId']) !== expected.tokenId ||
+            String(data['amount'] ?? '') !== expected.amount ||
+            String(data['description'] ?? '') !== String(expected.description ?? '')
+          )
+            continue;
           const route = Array.isArray(data['route']) ? data['route'].map(String) : [];
-          if (route.length !== expected.route.length || route.some((entry, index) => entry.toLowerCase() !== expected.route[index])) {
-            throw new RuntimeAdapterError('E_INTERNAL', 'committed custody payment route does not match durable intent');
+          if (
+            route.length !== expected.route.length ||
+            route.some((entry, index) => entry.toLowerCase() !== expected.route[index])
+          ) {
+            throw new RuntimeAdapterError(
+              'E_INTERNAL',
+              'committed custody payment route does not match durable intent',
+            );
           }
           const hashlock = String(data['hashlock'] ?? '').toLowerCase();
           if (!HASHLOCK_PATTERN.test(hashlock)) {
@@ -296,7 +323,13 @@ export class DaemonRpcClient {
       if (page.toHeight >= cursor) cursor = page.toHeight + 1;
       await sleep(COMMIT_POLL_MS);
     }
-    throw new RuntimeAdapterError('E_COMMAND_PENDING', 'custody payment is not durably committed yet', true, COMMIT_POLL_MS);
+    if (accepted.status === 'observed') throw new PaymentNotStarted(commandId);
+    throw new RuntimeAdapterError(
+      'E_COMMAND_PENDING',
+      'custody payment is not durably committed yet',
+      true,
+      COMMIT_POLL_MS,
+    );
   }
 
   async queuePayment(params: DaemonQueuePaymentParams): Promise<DaemonQueuePaymentResult> {
@@ -324,24 +357,26 @@ export class DaemonRpcClient {
     }
 
     const data = { targetEntityId, tokenId, amount: BigInt(amount), route, ...(description ? { description } : {}) };
-    const entityTx: EntityTx = mode === 'instant' || mode === 'async'
-      ? { type: 'htlcPayment', data: { ...data, maxSenderDebit: BigInt(maxSenderDebit), deliveryMode: mode } }
-      : {
-          type: 'directPayment',
-          data: {
-            ...data,
-            deliveryMode: mode,
-            ...(mode === 'trusted' ? { trustedGatewayEntityId: route[1]! } : {}),
-          },
-        };
+    const entityTx: EntityTx =
+      mode === 'instant' || mode === 'async'
+        ? { type: 'htlcPayment', data: { ...data, maxSenderDebit: BigInt(maxSenderDebit), deliveryMode: mode } }
+        : {
+            type: 'directPayment',
+            data: {
+              ...data,
+              deliveryMode: mode,
+              ...(mode === 'trusted' ? { trustedGatewayEntityId: route[1]! } : {}),
+            },
+          };
     const input: RuntimeInput = {
       runtimeTxs: [],
       entityInputs: [{ entityId: sourceEntityId, signerId, entityTxs: [entityTx] }],
     };
 
     const accepted = await this.withAdapter(true, async adapter => {
-      const commandSequence = params.commandSequence
-        ?? normalizePositiveInteger(adapter.nextCommandSequence, 'custody owner command frontier is unavailable');
+      const commandSequence =
+        params.commandSequence ??
+        normalizePositiveInteger(adapter.nextCommandSequence, 'custody owner command frontier is unavailable');
       await params.onCommandPrepared?.(commandSequence);
       daemonLog.info('payment.send', { commandId, commandSequence, status: 'sending' });
       const result = await adapter.send(input, { commandId, commandSequence });
@@ -353,16 +388,17 @@ export class DaemonRpcClient {
       status: accepted.result.status ?? 'pending',
     });
 
-    const committed = mode === 'instant' || mode === 'async'
-      ? await this.waitForInitiatedEvent(accepted.result, {
-          sourceEntityId,
-          targetEntityId,
-          tokenId,
-          amount,
-          route,
-          ...(description ? { description } : {}),
-        })
-      : {};
+    const committed =
+      mode === 'instant' || mode === 'async'
+        ? await this.waitForInitiatedEvent(accepted.result, commandId, {
+            sourceEntityId,
+            targetEntityId,
+            tokenId,
+            amount,
+            route,
+            ...(description ? { description } : {}),
+          })
+        : {};
     return {
       sourceEntityId,
       signerId,

@@ -117,4 +117,25 @@ export function note(id, message, failed = false) {
   text(id, message);
 }
 
+const MESSAGES = {
+  BELOW_MINIMUM_WITHDRAWAL: 'The amount is below the minimum withdrawal.',
+  DAILY_WITHDRAWAL_LIMIT: 'This exceeds the limit for 24 hours. Reduce the amount or try later.',
+  DEPOSITS_PAUSED: 'Deposits of this asset are paused.',
+  FEE_CHANGED_REVIEW_AGAIN: 'The network fee changed. Close this window and review the withdrawal again.',
+  FEE_INCREASED_REVIEW_AGAIN: 'The route fee increased. Close this window and review the withdrawal again.',
+  INVALID_DESTINATION: 'This address cannot receive this withdrawal.',
+  MARKET_CANCEL_ONLY: 'This market is closing. Orders can only be cancelled.',
+  MARKET_LIMIT_ONLY: 'Only limit orders are accepted right now.',
+  MARKET_NOT_OPEN: 'Trading in this market has not started.',
+  MARKET_POST_ONLY: 'Only post-only orders are accepted before the opening.',
+  NATIVE_NETWORK_DISABLED: 'This network is unavailable right now. Your balance is safe.',
+  ORDER_BELOW_MINIMUM: 'The order value is below the minimum.',
+  PRICE_OUTSIDE_BAND: 'This price is too far from the market. Check it for a typing mistake.',
+  TOO_MANY_OPEN_ORDERS: 'Too many open orders. Cancel some first.',
+  TOO_MANY_REQUESTS: 'Too many requests. Wait a few seconds.',
+  TRANSFER_IN_REVIEW: 'Funds are held for reconciliation. Check Activity before making another withdrawal.',
+  WITHDRAWALS_PAUSED: 'Withdrawals of this asset are paused.',
+};
+export const explain = error => (Object.hasOwn(MESSAGES, error.message) ? MESSAGES[error.message] : error.message);
+
 export const empty = message => '<div class="empty">' + esc(message) + '</div>';

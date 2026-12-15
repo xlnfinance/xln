@@ -1,8 +1,21 @@
-import { api, byId, esc, group, list, lockDialog, money, note, notify, show, symbolBalance, text } from './shared.js';
+import {
+  api,
+  byId,
+  decimal,
+  esc,
+  explain,
+  group,
+  list,
+  lockDialog,
+  money,
+  note,
+  notify,
+  show,
+  symbolBalance,
+  text,
+} from './shared.js';
 import { assertWithdrawalWithinDisplayedBalance } from './withdrawal-preflight.js';
 
-const publicWallet = 'https://xln.finance/app';
-const walletOrigins = new Set(['https://xln.finance', 'https://localhost:8084', 'https://127.0.0.1:8084']);
 const isEntity = id => /^0x[0-9a-f]{64}$/i.test(id);
 const optionId = asset => (asset.rail === 'xln' ? String(asset.tokenId) : asset.symbol);
 const qr = value =>
@@ -15,7 +28,7 @@ function paymentIntent(value) {
   if (!raw.startsWith('0x')) {
     try {
       const url = new URL(raw);
-      if (!walletOrigins.has(url.origin) || !url.hash.startsWith('#pay/')) return null;
+      if (!url.hash.startsWith('#pay/')) return null;
       raw = decodeURIComponent(url.hash.slice(5));
     } catch {
       return null;
@@ -34,7 +47,7 @@ export function xlnWithdrawal(address, amount, tokenId) {
   return { targetEntityId: to, amount, tokenId };
 }
 
-function invoiceMarkup(me, tokenId, amount) {
+function invoiceMarkup(me, tokenId, amount, walletUrl) {
   const invoiceId = 'inv_' + crypto.randomUUID().replaceAll('-', '').slice(0, 18);
   const params = new URLSearchParams({
     token: String(tokenId),
@@ -44,7 +57,7 @@ function invoiceMarkup(me, tokenId, amount) {
   });
   if (me.custody.jurisdictionId) params.set('jId', me.custody.jurisdictionId);
   const invoice = me.custody.entityId + '?' + params;
-  const href = publicWallet + '#pay/' + encodeURIComponent(invoice);
+  const href = walletUrl + '#pay/' + encodeURIComponent(invoice);
   return (
     '<div class="invoice">' +
     qr(href) +
@@ -54,7 +67,7 @@ function invoiceMarkup(me, tokenId, amount) {
     '</div></div></div>' +
     '<div class="actions"><button type="button" class="primary" data-open-wallet-href="' +
     esc(href) +
-    '">Local Wallet</button>' +
+    '">Open XLN wallet</button>' +
     '<button type="button" class="soft" data-copy-invoice="' +
     esc(invoice) +
     '">Copy invoice</button></div>'
@@ -71,6 +84,11 @@ function addressMarkup(asset, result) {
     '. Required confirmations · ' +
     esc(result.confirmations) +
     '</p>' +
+    (asset.minDeposit === '0'
+      ? ''
+      : '<p>Minimum deposit · ' +
+        esc(asset.minDeposit + ' ' + asset.symbol) +
+        '. A smaller deposit is not credited.</p>') +
     tag +
     '<div class="deposit-invoice-string">' +
     address +
@@ -81,9 +99,22 @@ function addressMarkup(asset, result) {
   );
 }
 
+/** The exact fee the server will ask for, and what is left for the recipient. */
+function networkFee(amount, asset) {
+  const gross = money(amount, asset.decimals);
+  const fee = money(asset.withdrawalFee, asset.decimals);
+  if (gross <= fee || gross < money(asset.minWithdrawal, asset.decimals))
+    throw new Error('The minimum withdrawal is ' + asset.minWithdrawal + ' ' + asset.symbol + '.');
+  return { fee: decimal(fee, asset.decimals), net: decimal(gross - fee, asset.decimals) };
+}
+
 function checkAmount(value, asset) {
   if (!value || money(value, asset.decimals) <= 0n) throw new Error('Enter a positive amount.');
 }
+
+const terms = asset =>
+  asset &&
+  [asset.enabled, asset.deposits, asset.withdrawals, asset.minDeposit, asset.minWithdrawal, asset.withdrawalFee].join();
 
 export function createFunds(state, refresh) {
   const depositAsset = byId('deposit-asset');
@@ -100,21 +131,25 @@ export function createFunds(state, refresh) {
   let lastDeposit;
   let activeUser;
   let lastWithdrawalAsset;
-  const assetLabel = asset => asset.symbol + ' · ' + asset.network + (!asset.enabled && !sim() ? ' (offline)' : '');
+  const online = asset => sim() || asset.enabled;
+  const assetLabel = asset => asset.symbol + ' · ' + asset.network + (online(asset) ? '' : ' (offline)');
 
   function onDeposit() {
     const asset = selected(depositAsset);
     const me = state.me;
     const mock = sim();
     const amount = byId('deposit-amount').value.trim();
-    const enabled = mock || asset.enabled;
+    const enabled = online(asset) && asset.deposits;
     const key = ++depositKey;
     text('deposit-result', '');
     text('deposit-network', mock ? 'Simulation' : asset.network);
     details.replaceChildren();
     show('deposit-input', enabled && (mock || asset.rail === 'xln'));
     show('test-deposit', mock);
-    if (!enabled) return note('deposit-result', 'Deposits on this network are unavailable.');
+    if (!enabled) {
+      const why = asset.deposits ? 'This network is offline.' : 'Deposits of this asset are paused.';
+      return note('deposit-result', why + ' Do not send funds to an old address.');
+    }
     if (mock) return note('deposit-result', 'Only test balances change. No real funds are accepted.');
     if (asset.rail === 'native') {
       note('deposit-result', 'Requesting deposit address…');
@@ -125,13 +160,13 @@ export function createFunds(state, refresh) {
           text('deposit-result', '');
         })
         .catch(error => {
-          if (depositKey === key) note('deposit-result', error.message, true);
+          if (depositKey === key) note('deposit-result', explain(error), true);
         });
       return;
     }
     try {
       checkAmount(amount, asset);
-      details.innerHTML = invoiceMarkup(me, asset.tokenId, amount);
+      details.innerHTML = invoiceMarkup(me, asset.tokenId, amount, state.config.walletUrl);
     } catch (error) {
       note('deposit-result', error.message, true);
     }
@@ -147,19 +182,24 @@ export function createFunds(state, refresh) {
     target.placeholder = xln ? 'Paste an invoice or 0x…' : sim() ? 'test:alice' : 'Paste an address';
     show('memo-field', !sim() && !xln);
     text('withdraw-result', '');
-    text(
-      'withdraw-hint',
-      sim()
-        ? 'Use a test destination such as test:alice. No funds leave the simulator.'
-        : !asset.enabled
-          ? 'Withdrawals on this network are unavailable.'
-          : xln
-            ? 'Review the route fee and total before confirming.'
-            : 'Check the network and any required memo before continuing.',
-    );
+    text('withdraw-hint', withdrawHint(asset, xln));
     text('withdraw-submit', sim() ? 'Simulate withdrawal' : 'Withdraw');
-    byId('withdraw-submit').disabled = !sim() && !asset.enabled;
+    byId('withdraw-submit').disabled = !online(asset) || !asset.withdrawals;
     refreshAvailable();
+  }
+
+  function withdrawHint(asset, xln) {
+    if (!asset.withdrawals) return 'Withdrawals of this asset are paused. Your balance is safe.';
+    if (!online(asset)) return 'This network is offline. Your balance is safe.';
+    if (xln) return 'Review the route fee and total before confirming.';
+    const terms =
+      'Network fee ' + asset.withdrawalFee + ' · minimum ' + asset.minWithdrawal + ' ' + asset.symbol + '. ';
+    return (
+      terms +
+      (sim()
+        ? 'Use a test destination such as test:alice. No funds leave the simulator.'
+        : 'Check the network and any required memo.')
+    );
   }
 
   function refreshAvailable() {
@@ -251,6 +291,7 @@ export function createFunds(state, refresh) {
       fields.forEach(field => {
         field.disabled = true;
       });
+      const native = xln ? null : networkFee(amount, asset);
       const quote = xln ? await api('withdraw/quote', account) : null;
       if (identity !== activeUser) return;
       if (
@@ -266,13 +307,16 @@ export function createFunds(state, refresh) {
         ['Amount', amount + ' ' + asset.symbol],
       ];
       if (!xln && memo) rows.push(['Memo', memo]);
-      if (!xln && !sim())
-        rows.push(['Network fee', 'Paid by the operator'], ['Recipient gets', amount + ' ' + asset.symbol]);
+      if (native)
+        rows.push(
+          ['Network fee', native.fee + ' ' + asset.symbol],
+          ['Recipient gets', native.net + ' ' + asset.symbol],
+        );
       if (quote)
         rows.push(['Route fee', quote.fee + ' ' + asset.symbol], ['Total debit', quote.total + ' ' + asset.symbol]);
       const data = xln
         ? { ...account, maxFee: quote.fee }
-        : { symbol: asset.symbol, amount, address, ...(memo ? { memo } : {}) };
+        : { symbol: asset.symbol, amount, fee: native.fee, address, ...(memo ? { memo } : {}) };
       request = { path: xln ? 'withdraw' : 'native-withdraw', body: { ...data, clientId: crypto.randomUUID() } };
       byId('withdraw-review').innerHTML = list(rows);
       text('withdraw-result', '');
@@ -280,7 +324,7 @@ export function createFunds(state, refresh) {
       confirm.disabled = false;
       dialog.showModal();
     } catch (error) {
-      note('withdraw-result', error.message, true);
+      note('withdraw-result', explain(error), true);
     } finally {
       fields.forEach(field => {
         field.disabled = false;
@@ -311,12 +355,7 @@ export function createFunds(state, refresh) {
       dialog.close();
     } catch (error) {
       if (current === request) {
-        text(
-          'confirm-error',
-          error.message === 'TRANSFER_IN_REVIEW'
-            ? 'Funds are held for reconciliation. Check Activity before making another withdrawal.'
-            : error.message,
-        );
+        text('confirm-error', explain(error));
         confirm.disabled = Boolean(error.status);
       }
     } finally {
@@ -360,7 +399,7 @@ export function createFunds(state, refresh) {
           const asset = state.config.assets.find(row => optionId(row) === option.value);
           if (asset) option.textContent = assetLabel(asset);
         }
-        if (before?.enabled === selected(field)?.enabled) continue;
+        if (terms(before) === terms(selected(field))) continue;
         if (field === depositAsset) onDeposit();
         else {
           if (!confirm.disabled) dialog.close();

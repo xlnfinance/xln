@@ -105,6 +105,21 @@ async function tradeWithNewWallet(buyer: Page) {
   }
 }
 
+/** Opens a native market the way an operator does, next to the running service. */
+export function openMarket(root: string, socket: string, symbol: string) {
+  const env = {
+    ...process.env,
+    CUSTODY_DB_PATH: join(root, 'custody.sqlite'),
+    BRIDGE_NATIVE_SOCKET: socket,
+    BRIDGE_NATIVE_ASSETS: symbol,
+  };
+  const set = (...args: string[]) =>
+    execFileSync('bun', ['custody/operator.ts', 'set', ...args, '--by', 'e2e', '--note', 'open for the test'], { env });
+  // The test moves less bitcoin than the launch minimum allows.
+  if (symbol === 'BTC') set('BTC', 'withdrawalFee=0.00001', 'minWithdrawal=0.00005');
+  set(symbol + '-USDC', 'phase=full');
+}
+
 export async function verifyLedger(path: string, label: string) {
   const report = execFileSync('bun', ['custody/reconcile.ts', path], { encoding: 'utf8' });
   expect(JSON.parse(report)).toMatchObject({ ok: true, mode: label });

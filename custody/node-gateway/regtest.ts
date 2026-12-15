@@ -11,6 +11,7 @@ import { browserPayout, type BrowserPayout } from './browser-payout';
 import { bitcoin } from './scanners';
 import { jsonRpc, field, object } from './rpc';
 import { Exchange } from '../exchange/exchange';
+import { Listing } from '../bridge/listing';
 import { reconcile } from '../reconcile';
 import { getAsset } from '../bridge/markets';
 
@@ -181,7 +182,7 @@ async function isolatedChain(binary: string, dir: string, browser: boolean) {
     console.info('Checking confirmed outputs');
     const scanner = bitcoin(rpc);
     const outgoing = browser
-      ? browserPayout(scanner, 'BTC', receiver, '0.0000999', async amount => {
+      ? browserPayout(scanner, 'BTC', receiver, '0.0000899', async amount => {
           const txId = field(await send(receiver, amount), /^[0-9a-f]{64}$/);
           await mine(scanner.confirmations);
           return txId;
@@ -193,15 +194,15 @@ async function isolatedChain(binary: string, dir: string, browser: boolean) {
       if (outgoing) return outgoing.approve(intent);
       assert.equal(intent.network, 'bitcoin-regtest');
       assert.equal(intent.address, receiver);
-      assert.equal(intent.amount, '0.001');
+      assert.equal(intent.amount, '0.00095');
       if (!payout) {
         ++broadcasts;
-        payout = field(await send(receiver, '0.001'), /^[0-9a-f]{64}$/);
+        payout = field(await send(receiver, '0.00095'), /^[0-9a-f]{64}$/);
       }
       const count = Number(object(await rpc('gettransaction', [payout]))['confirmations']);
       return { id: intent.id, txId: payout, status: count >= 6 ? 'finalized' : 'sent' };
     });
-    await gateway.prepare();
+    await gateway.sync();
     if (outgoing) {
       return await browserRail(
         gateway,
@@ -237,8 +238,14 @@ async function isolatedChain(binary: string, dir: string, browser: boolean) {
     await sync();
     await sync();
     assert.equal(amount(), 1_000_001n);
-    new Exchange(ledger.db);
-    const request = { address: receiver, amount: '0.001', clientId: crypto.randomUUID(), symbol: 'BTC' };
+    new Exchange(ledger.db, new Listing(ledger.db, false));
+    const request = {
+      address: receiver,
+      amount: '0.001',
+      fee: '0.00005',
+      clientId: crypto.randomUUID(),
+      symbol: 'BTC',
+    };
     const issue = () => rails.request(trader, 'withdrawal', request);
     assert.equal(issue().status, 'reserved');
     await sync();
@@ -250,7 +257,7 @@ async function isolatedChain(binary: string, dir: string, browser: boolean) {
     assert.equal(broadcasts, 1);
     assert.equal(reconcile(ledger.db).ok, true);
     console.log(
-      'BTC regtest passed: 5 blocks = 0, 6 blocks = 1000001 sat, one payout = 100000 sat, balance = 900001 sat',
+      'BTC regtest passed: 5 blocks = 0, 6 blocks = 1000001 sat, one payout = 95000 sat + 5000 sat fee, balance = 900001 sat',
     );
   } finally {
     try {

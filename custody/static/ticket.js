@@ -11,10 +11,11 @@ import {
   pressed,
   api,
   notify,
+  explain,
   group,
   symbolBalance,
 } from './shared.js';
-import { preview, px, qty, maxSize, rates } from './market.js';
+import { preview, px, qty, maxSize, phaseNote, rates } from './market.js';
 
 export function createTicket(state, refresh, login, fund) {
   const quick = byId('quick-mode');
@@ -68,7 +69,11 @@ export function createTicket(state, refresh, login, fund) {
       ['Trading fee', '—'],
       ['Est. receive', '—'],
     ];
-    if (state.ready && form.amount) {
+    const closed = phaseNote(pair, form);
+    if (closed) {
+      text('order-error', closed);
+      if (me) review.disabled = true;
+    } else if (state.ready && form.amount) {
       try {
         const result = preview(pair, state.book, form, me);
         rows = result.rows;
@@ -81,7 +86,7 @@ export function createTicket(state, refresh, login, fund) {
         if (me) review.disabled = true;
       }
     } else if (me && !state.ready)
-      text('order-error', pair.enabled ? 'Waiting for a current order book.' : 'Native settlement offline');
+      text('order-error', pair.enabled ? 'Waiting for a current order book.' : 'Not listed on this exchange.');
     byId('summary').innerHTML = rows
       .map(([key, value]) => '<div><dt>' + esc(key) + '</dt><dd>' + esc(value) + '</dd></div>')
       .join('');
@@ -190,7 +195,7 @@ export function createTicket(state, refresh, login, fund) {
       }
     } catch (error) {
       if (pending === request) {
-        text('review-error', error.message);
+        text('review-error', explain(error));
         confirm.disabled = Boolean(error.status);
         if (!error.status) confirm.textContent = 'Retry same order';
       }

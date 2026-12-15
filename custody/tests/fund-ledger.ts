@@ -20,8 +20,8 @@ export function fundLedger(store: CustodyStore, owner: string, tokenId: number, 
       } else {
         store.db.run(
           `INSERT INTO bridge_transfers
-        (id,owner,symbol,direction,amount,status,address,memo,txId,createdAt)
-        VALUES (?,?,?,'deposit',?,'finalized','fixture','',?,?)`,
+        (id,owner,symbol,direction,amount,fee,status,address,memo,txId,createdAt)
+        VALUES (?,?,?,'deposit',?,'0','finalized','fixture','',?,?)`,
           [id, owner, asset.symbol, units(value, asset), id, now],
         );
       }

@@ -235,7 +235,6 @@ export class Delivery {
           }
           const m = getMarket(q.source + '-' + q.asset);
           if (!this.bridge.rails.available(m.base)) throw new Error('MARKET_OFFLINE');
-          const start = this.store.getBalanceAmount(row.owner, m.quote.tokenId);
           const order = this.bridge.exchange.place(row.owner, {
             market: m.id,
             side: 'sell',
@@ -245,7 +244,8 @@ export class Delivery {
             price: q.price,
             amount: q.amount,
           });
-          const gained = this.store.getBalanceAmount(row.owner, m.quote.tokenId) - start;
+          const { value, fee } = this.bridge.exchange.taken(order);
+          const gained = value - fee;
           const expected = atoms(q.gross, m.quote) - (q.tradeFee === '0' ? 0n : atoms(q.tradeFee, m.quote));
           if (order.status !== 'filled' || gained < expected) throw new Error('PRICE_CHANGED_REVIEW_AGAIN');
           this.store.db.run('UPDATE deliveries SET order_id=? WHERE id=?', [order.id, q.id]);

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CustodyStore } from '../store';
 import { Exchange, FEE_ACCOUNT, type OrderInput } from '../exchange/exchange';
+import { Listing } from '../bridge/listing';
 import { ASSETS, atoms, getAsset, MARKETS, units } from '../bridge/markets';
 
 const pair = 'BTC-USDC';
@@ -17,7 +18,7 @@ const initial = new Map<string, bigint>();
 
 function reopen() {
   db = new Database(path, { strict: true });
-  exchange = new Exchange(db);
+  exchange = new Exchange(db, new Listing(db, true));
 }
 
 beforeEach(() => {
@@ -26,6 +27,10 @@ beforeEach(() => {
   path = join(dir, 'custody.db');
   store = new CustodyStore(path);
   reopen();
+  // Matching rules are tested here without the listing's price band and minimum.
+  const listing = new Listing(db, true);
+  for (const { id } of MARKETS)
+    listing.change(id, { minNotional: '0', bandBps: 10_000 }, { actor: 'test', note: 'open' });
 });
 afterEach(() => {
   db.close();
@@ -215,7 +220,7 @@ describe('custody spot', () => {
     const request = order('buy', '1', '100');
     const second = new Database(path, { strict: true });
     try {
-      const peer = new Exchange(second);
+      const peer = new Exchange(second, new Listing(second, true));
       expect(peer.book(pair).bids).toHaveLength(0);
       const first = exchange.place('trader', request);
       expect(peer.place('trader', request)).toEqual(first);

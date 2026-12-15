@@ -1,25 +1,11 @@
-import { isLoopbackCustodyPeer } from './session-admission';
-
 type CustodyMutationRejection = {
   status: 403 | 415;
   code: 'CUSTODY_ORIGIN_FORBIDDEN' | 'CUSTODY_FETCH_SITE_FORBIDDEN' | 'CUSTODY_JSON_REQUIRED';
 };
 
-const externalRequestOrigin = (request: Request, directAddress: string): string => {
-  const url = new URL(request.url);
-  const forwardedProto = isLoopbackCustodyPeer(directAddress)
-    ? request.headers.get('x-forwarded-proto')?.trim().toLowerCase()
-    : undefined;
-  return forwardedProto === 'http' || forwardedProto === 'https'
-    ? `${forwardedProto}://${url.host}`
-    : url.origin;
-};
-
-export const rejectUnsafeCustodyMutation = (
-  request: Request,
-  directAddress = '',
-): CustodyMutationRejection | null => {
-  if (request.headers.get('origin') !== externalRequestOrigin(request, directAddress)) {
+/** `origin` is the configured public origin. Nothing in the request, forwarded headers included, can change it. */
+export const rejectUnsafeCustodyMutation = (request: Request, origin: string): CustodyMutationRejection | null => {
+  if (request.headers.get('origin') !== origin) {
     return { status: 403, code: 'CUSTODY_ORIGIN_FORBIDDEN' };
   }
   const fetchSite = request.headers.get('sec-fetch-site');

@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { CustodyStore } from '../store';
 import { Rails, SocketNetwork } from '../bridge/rails';
 import { Exchange } from '../exchange/exchange';
+import { Listing } from '../bridge/listing';
 import { reconcile } from '../reconcile';
 import { getAsset } from '../bridge/markets';
 import { NodeGateway } from './gateway';
@@ -37,7 +38,7 @@ async function browserRail(
   const emit = (value: object) => console.log('XLN_REGTEST ' + JSON.stringify(value));
   // The scanner owns a paginated cursor. Share one in-flight scan between the
   // parent's finality check and the regular custody polls, including after it.
-  let scanning: Promise<void> | undefined;
+  let scanning: ReturnType<typeof gateway.sync> | undefined;
   const sync = () =>
     (scanning ??= gateway.sync().finally(() => {
       scanning = undefined;
@@ -219,23 +220,23 @@ async function isolatedValidator(binary: string, dir: string, browser: boolean) 
     // The temporary mint covers the transfer and fees. Paying from the
     // deposit would leave a balance below Solana's rent-exempt minimum.
     const outgoing = browser
-      ? browserPayout(scanner, 'SOL', destination.id, '0.04995', amount => transfer(mint.path, destination.id, amount))
+      ? browserPayout(scanner, 'SOL', destination.id, '0.04895', amount => transfer(mint.path, destination.id, amount))
       : undefined;
     let payout: string | undefined;
     let count = 0;
     const gateway = new NodeGateway(db, { SOL: { scanner, pool: [deposit.id] } }, async intent => {
       if (outgoing) return outgoing.approve(intent);
       assert.equal(intent.address, destination.id);
-      assert.equal(intent.amount, '0.1');
+      assert.equal(intent.amount, '0.099');
       assert.equal(intent.network, scanner.network);
       if (!payout) {
         assert.equal(++count, 1);
-        payout = await transfer(deposit.path, destination.id, '0.1');
+        payout = await transfer(deposit.path, destination.id, '0.099');
       }
-      const settled = (await balance(destination.id)) === 100_000_000n;
+      const settled = (await balance(destination.id)) === 99_000_000n;
       return { id: intent.id, txId: payout, status: settled ? 'finalized' : 'sent' };
     });
-    await gateway.prepare();
+    await gateway.sync();
     if (outgoing)
       return await browserRail(gateway, db, path, deposit.id, outgoing, () => transfer(mint.path, deposit.id, '0.05'));
     server = Bun.serve({ unix: path, fetch: req => gateway.handle(req) });
@@ -250,7 +251,7 @@ async function isolatedValidator(binary: string, dir: string, browser: boolean) 
       await rails.sync();
     };
     const available = () => ledger.getBalanceAmount(trader, getAsset('SOL').tokenId);
-    new Exchange(ledger.db);
+    new Exchange(ledger.db, new Listing(ledger.db, false));
     await sync();
     assert.equal((await rails.address(trader, 'SOL')).address, deposit.id);
     console.info('Checking SOL finality');
@@ -263,7 +264,13 @@ async function isolatedValidator(binary: string, dir: string, browser: boolean) 
       n => n === 1_000_000_001n,
     );
     assert.equal(rails.list(trader)[0]?.txId, txId);
-    const intent = { clientId: crypto.randomUUID(), address: destination.id, amount: '0.1', symbol: 'SOL' };
+    const intent = {
+      clientId: crypto.randomUUID(),
+      address: destination.id,
+      amount: '0.1',
+      fee: '0.001',
+      symbol: 'SOL',
+    };
     const issue = () => rails.request(trader, 'withdrawal', intent);
     assert.equal(issue().status, 'reserved');
     await eventually(
@@ -275,10 +282,11 @@ async function isolatedValidator(binary: string, dir: string, browser: boolean) 
     );
     assert.equal(count, 1);
     assert.equal(available(), 900_000_001n);
-    assert.equal(await balance(deposit.id), 900_000_001n);
+    // The exchange keeps the 0.001 SOL fee: the node holds it on top of what the user still owns.
+    assert.equal(await balance(deposit.id), 901_000_001n);
     assert.equal(reconcile(ledger.db).ok, true);
     console.log(
-      'Solana validator passed: 1000000001 lamports in, one payout of 100000000, ledger and node both 900000001',
+      'Solana validator passed: 1000000001 lamports in, one payout of 99000000 + 1000000 fee, user balance 900000001',
     );
   } finally {
     try {

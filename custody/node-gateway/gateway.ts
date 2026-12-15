@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { getAsset, atoms, units } from '../bridge/markets';
-import type { Deposit } from '../bridge/rails';
+import type { Deposit, Page } from '../bridge/rails';
 import { base58, chain, field, hash, object, position, type Chain } from './rpc';
 import type { Checkpoint, Scanner } from './scanners';
 
@@ -21,9 +21,12 @@ export type Approve = (intent: Intent) => Promise<unknown>;
 export type Nodes = Partial<Record<Chain, { scanner: Scanner; pool: string[] }>>;
 const owner = (value: unknown) => field(value, /^[\w.-]{1,96}$/);
 const networks: Chain[] = ['BTC', 'SOL'];
+const reason = (error: unknown) => (error instanceof Error ? error.message : 'UNKNOWN_FAILURE');
 
 export class NodeGateway {
-  private healthy = 0;
+  /** Last complete scan of each network. One dead node never hides the deposits of another. */
+  private readonly healthy = new Map<Chain, number>();
+  private readonly checkedPools = new Set<Chain>();
   private readonly active = new Set<string>();
   constructor(
     private readonly db: Database,
@@ -33,7 +36,8 @@ export class NodeGateway {
     db.exec(`
       PRAGMA journal_mode=WAL;
       PRAGMA synchronous=FULL;
-      CREATE TABLE IF NOT EXISTS identity(networks TEXT PRIMARY KEY);
+      PRAGMA busy_timeout=5000;
+      CREATE TABLE IF NOT EXISTS identity(symbol TEXT PRIMARY KEY, network TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS routes(
         symbol TEXT, address TEXT, owner TEXT, height INTEGER, anchor TEXT, ceiling INTEGER, before TEXT,
         PRIMARY KEY(symbol,address), UNIQUE(symbol,owner)
@@ -44,16 +48,18 @@ export class NodeGateway {
       );
       CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, intent TEXT NOT NULL, receipt TEXT);
     `);
-    const identity = networks
-      .filter(s => nodes[s])
-      .map(s => nodes[s]!.scanner.network)
-      .join(',');
-    if (!identity) throw Error('NETWORKS_REQUIRED');
-    const prior = db.query<{ networks: string }, []>('SELECT networks FROM identity').get();
-    if (prior && identity !== prior.networks) throw Error('NETWORKS_CHANGED');
-    if (!prior) db.run('INSERT INTO identity VALUES(?)', [identity]);
+    const enabled = networks.filter(symbol => nodes[symbol]);
+    if (!enabled.length) throw Error('NETWORKS_REQUIRED');
+    // Each asset is bound to its chain once. A new asset may join later; none may move.
+    for (const symbol of enabled) {
+      const { network } = nodes[symbol]!.scanner;
+      db.run('INSERT OR IGNORE INTO identity VALUES(?,?)', [symbol, network]);
+      const bound = db.query<{ network: string }, [string]>('SELECT network FROM identity WHERE symbol=?').get(symbol);
+      if (bound?.network !== network) throw Error('NETWORKS_CHANGED');
+    }
     for (const route of this.routes()) {
-      if (!this.nodes[route.symbol]?.pool.includes(route.address)) throw Error('ASSIGNED_ADDRESS_REMOVED');
+      const node = this.nodes[route.symbol];
+      if (node && !node.pool.includes(route.address)) throw Error('ASSIGNED_ADDRESS_REMOVED');
     }
   }
 
@@ -67,23 +73,30 @@ export class NodeGateway {
     return node.scanner;
   }
 
-  private ready() {
-    if (!this.healthy || Date.now() - this.healthy > 25_000) throw Error('NODES_OFFLINE');
+  private online(symbol: Chain) {
+    return Date.now() - (this.healthy.get(symbol) ?? 0) <= 25_000;
+  }
+  private ready(symbol: Chain) {
+    if (!this.online(symbol)) throw Error('NODE_OFFLINE');
   }
 
-  async prepare() {
-    for (const symbol of networks) {
-      const node = this.nodes[symbol];
-      if (!node) continue;
-      await node.scanner.head();
-      if (!node.pool.length || new Set(node.pool).size !== node.pool.length) throw Error('INVALID_POOL');
-      for (const address of node.pool) await node.scanner.validate(address);
-    }
-    await this.sync();
+  /** Our own deposit address. Paying it would only move coins between our pockets. */
+  private ours(symbol: Chain, address: string) {
+    return (
+      this.nodes[symbol]!.pool.includes(address) ||
+      this.db.query('SELECT 1 FROM routes WHERE symbol=? AND address=?').get(symbol, address) !== null
+    );
+  }
+
+  private async checkPool(symbol: Chain, scanner: Scanner, pool: string[]) {
+    if (this.checkedPools.has(symbol)) return;
+    if (!pool.length || new Set(pool).size !== pool.length) throw Error('INVALID_POOL');
+    for (const address of pool) await scanner.validate(address);
+    this.checkedPools.add(symbol);
   }
 
   async address(user: string, symbol: Chain): Promise<Assignment> {
-    this.ready();
+    this.ready(symbol);
     const scanner = this.scanner(symbol);
     const assigned = () =>
       this.db
@@ -132,39 +145,45 @@ export class NodeGateway {
 
   // The server schedules one sync at a time. Journal writes and each page's
   // resume point share a commit. Errors leave the in-flight page retryable.
-  async sync() {
-    try {
-      for (const symbol of networks) {
-        const node = this.nodes[symbol];
-        if (!node) continue;
-        const routes = this.routes().filter(row => row.symbol === symbol);
-        const head = await node.scanner.head();
-        for (const row of routes) {
-          const { next, events } = await node.scanner.scan(row.address, row, head);
-          this.db
-            .transaction(() => {
-              for (const event of events) this.append(event);
-              this.db.run('UPDATE routes SET height=?,anchor=?,ceiling=?,before=? WHERE symbol=? AND address=?', [
-                next.height,
-                next.anchor,
-                next.ceiling,
-                next.before,
-                row.symbol,
-                row.address,
-              ]);
-            })
-            .immediate();
-        }
-      }
-      this.healthy = Date.now();
-    } catch (error) {
-      this.healthy = 0;
-      throw error;
+  private async scan(symbol: Chain) {
+    const node = this.nodes[symbol]!;
+    const head = await node.scanner.head();
+    await this.checkPool(symbol, node.scanner, node.pool);
+    for (const row of this.routes().filter(route => route.symbol === symbol)) {
+      const { next, events } = await node.scanner.scan(row.address, row, head);
+      this.db
+        .transaction(() => {
+          for (const event of events) this.append(event);
+          this.db.run('UPDATE routes SET height=?,anchor=?,ceiling=?,before=? WHERE symbol=? AND address=?', [
+            next.height,
+            next.anchor,
+            next.ceiling,
+            next.before,
+            row.symbol,
+            row.address,
+          ]);
+        })
+        .immediate();
     }
+    this.healthy.set(symbol, Date.now());
   }
 
-  page(cursor: number, limit: number) {
-    this.ready();
+  /** Scans every network and returns the ones that failed, with the reason. */
+  async sync(): Promise<Partial<Record<Chain, string>>> {
+    const failed: Partial<Record<Chain, string>> = {};
+    const scan = async (symbol: Chain) => {
+      try {
+        await this.scan(symbol);
+      } catch (error) {
+        this.healthy.delete(symbol);
+        failed[symbol] = reason(error);
+      }
+    };
+    await Promise.all(networks.filter(symbol => this.nodes[symbol]).map(scan));
+    return failed;
+  }
+
+  page(cursor: number, limit: number): Page {
     if (position(limit) < 1 || limit > 100) throw Error('INVALID_LIMIT');
     if (position(cursor) > 0 && !this.db.query('SELECT 1 FROM journal WHERE serial=?').get(cursor))
       throw Error('UNKNOWN_CURSOR');
@@ -176,9 +195,20 @@ export class NodeGateway {
     );
     return {
       networks: supported,
+      offline: networks.filter(symbol => this.nodes[symbol] && !this.online(symbol)),
       cursor: rows.at(-1)?.serial ?? cursor,
       events: rows.map(row => JSON.parse(row.event) as Deposit),
     };
+  }
+
+  /** No reply proves nothing: the approver may have signed. The same intent is asked again later. */
+  private async ask(intent: Intent): Promise<Record<string, unknown> | null> {
+    try {
+      return object(await this.approve(intent));
+    } catch (error) {
+      console.error('node-gateway approver gave no answer', intent.id, reason(error));
+      return null;
+    }
   }
 
   private async withdrawal(body: Record<string, unknown>) {
@@ -187,8 +217,8 @@ export class NodeGateway {
     if (this.active.has(id)) return pending;
     this.active.add(id);
     try {
-      this.ready();
       const symbol = chain(body['symbol']);
+      this.ready(symbol);
       const scanner = this.scanner(symbol);
       const asset = getAsset(symbol);
       if (body['direction'] !== 'withdrawal' || !['reserved', 'sent'].includes(String(body['status']))) return pending;
@@ -212,8 +242,8 @@ export class NodeGateway {
       const sent = body['status'] === 'sent';
       if (sent && (!body['txId'] || last?.['txId'] !== body['txId'])) return pending;
       if (last && last['status'] !== 'sent') return last;
-      const reply = object(await this.approve(intent));
-      if (reply['id'] !== id) return pending;
+      const reply = this.ours(symbol, intent.address) ? { id, status: 'rejected' } : await this.ask(intent);
+      if (reply?.['id'] !== id) return pending;
       const status = reply['status'];
       const txId = reply['txId'];
       let receipt;
@@ -224,8 +254,6 @@ export class NodeGateway {
       } else return pending;
       this.db.run('UPDATE outbox SET receipt=? WHERE id=?', [JSON.stringify(receipt), id]);
       return receipt;
-    } catch {
-      return pending;
     } finally {
       this.active.delete(id);
     }
@@ -237,13 +265,11 @@ export class NodeGateway {
       const body = object(await request.json());
       switch (new URL(request.url).pathname) {
         case '/v1/destination': {
-          this.ready();
           const symbol = chain(body['symbol']);
+          this.ready(symbol);
           const scanner = this.scanner(symbol);
           const address = field(body['address'], /^[!-~]{1,220}$/);
-          const pool = this.nodes[symbol]!.pool;
-          const assigned = this.db.query('SELECT 1 FROM routes WHERE symbol=? AND address=?').get(symbol, address);
-          if (assigned || pool.includes(address)) return Response.json({ valid: false });
+          if (this.ours(symbol, address)) return Response.json({ valid: false });
           try {
             await scanner.validate(address);
           } catch {
@@ -260,7 +286,8 @@ export class NodeGateway {
         default:
           return new Response(null, { status: 404 });
       }
-    } catch {
+    } catch (error) {
+      console.error('node-gateway request failed', new URL(request.url).pathname, reason(error));
       return Response.json({ error: 'GATEWAY_UNAVAILABLE' }, { status: 503 });
     }
   }

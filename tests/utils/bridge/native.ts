@@ -194,7 +194,7 @@ export async function startTestRail(tempRoot: string) {
         return {
           txId: [...sends.values()][0]!,
           destination: fixtureDestination,
-          amount: '0.0000999',
+          amount: '0.0000899',
           confirmations: 2,
           submissions: 1,
         };

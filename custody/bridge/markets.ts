@@ -13,19 +13,21 @@ export const XLN_ASSETS: Asset[] = DEFAULT_TOKENS.map(({ symbol, name, decimals 
 }));
 
 // Local-only ledger IDs, never accepted as XLN daemon token IDs. Do not renumber.
-const listed: [number, string, string, number, number][] = [
-  [10001, 'BTC', 'Bitcoin', 8, 4],
-  [10002, 'SOL', 'Solana', 9, 3],
-  [10003, 'XRP', 'XRP Ledger', 6, 1],
-  [10004, 'ZEC', 'Zcash', 8, 3],
-  [10005, 'DOGE', 'Dogecoin', 8, 0],
-  [10006, 'XMR', 'Monero', 12, 3],
-  [10007, 'ADA', 'Cardano', 6, 1],
-  [10008, 'XLM', 'Stellar', 7, 1],
-  [10009, 'BCH', 'Bitcoin Cash', 8, 3],
-  [10010, 'NEAR', 'NEAR Protocol', 24, 1],
-  [10011, 'LTC', 'Litecoin', 8, 3],
-  [10012, 'TRX', 'TRON', 6, 1],
+// The last two columns are the network fee charged to the user and the smallest
+// withdrawal. Operators change them in the listing log, never here after launch.
+const listed: [number, string, string, number, number, string, string][] = [
+  [10001, 'BTC', 'Bitcoin', 8, 4, '0.00005', '0.0002'],
+  [10002, 'SOL', 'Solana', 9, 3, '0.001', '0.01'],
+  [10003, 'XRP', 'XRP Ledger', 6, 1, '0.2', '2'],
+  [10004, 'ZEC', 'Zcash', 8, 3, '0.0005', '0.005'],
+  [10005, 'DOGE', 'Dogecoin', 8, 0, '2', '10'],
+  [10006, 'XMR', 'Monero', 12, 3, '0.0003', '0.01'],
+  [10007, 'ADA', 'Cardano', 6, 1, '0.8', '3'],
+  [10008, 'XLM', 'Stellar', 7, 1, '0.1', '5'],
+  [10009, 'BCH', 'Bitcoin Cash', 8, 3, '0.0005', '0.002'],
+  [10010, 'NEAR', 'NEAR Protocol', 24, 1, '0.05', '0.5'],
+  [10011, 'LTC', 'Litecoin', 8, 3, '0.0005', '0.005'],
+  [10012, 'TRX', 'TRON', 6, 1, '1', '5'],
 ];
 
 export const NATIVE_ASSETS: Asset[] = listed.map(([tokenId, symbol, name, decimals]) => ({
@@ -47,6 +49,12 @@ export const MARKETS: Market[] = NATIVE_ASSETS.flatMap((base, i) => {
   }));
 });
 
+/** Launch fee and minimum of a native asset. XLN routes quote their own fee. */
+export function launchFees(asset: Asset) {
+  const row = listed.find(([, symbol]) => symbol === asset.symbol);
+  return { withdrawalFee: row?.[5] ?? '0', minWithdrawal: row?.[6] ?? '0' };
+}
+
 export function getMarket(id: string): Market {
   const market = MARKETS.find(m => m.id === id);
   if (!market) throw new Error('UNKNOWN_MARKET');
@@ -58,6 +66,8 @@ export function getAsset(symbol: string): Asset {
   return asset;
 }
 export const units = (amount: bigint, asset: Asset): string => formatUnits(amount, asset.decimals).replace(/\.0$/, '');
+/** A configured amount or a fee, where zero is a valid value. */
+export const atomsOrZero = (amount: unknown, asset: Asset): bigint => (amount === '0' ? 0n : atoms(amount, asset));
 export function atoms(amount: unknown, asset: Asset): bigint {
   if (
     typeof amount !== 'string' ||

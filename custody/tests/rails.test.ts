@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { CustodyStore } from '../store';
+import { FEE_ACCOUNT } from '../exchange/exchange-model';
 import { Rails, SocketNetwork, type Network, type Deposit } from '../bridge/rails';
 import { bridgeConfig } from '../bridge/bridge-config';
 import { Bridge } from '../bridge/bridge-api';
@@ -22,12 +23,13 @@ const event: Deposit = {
   finalized: false,
 };
 const networks = { BTC: 'bitcoin-regtest', XRP: 'xrpl-test' };
-const input = { symbol: 'BTC', amount: '0.005', address: 'destination', clientId: 'test-request-1' };
+const input = { symbol: 'BTC', amount: '0.005', fee: '0.00005', address: 'destination', clientId: 'test-request-1' };
 function environment(store = new CustodyStore(':memory:')) {
   let events: Deposit[] = [];
+  const offline: string[] = [];
   const network: Network = {
     address: async () => ({ address: event.address, memo: '', confirmations: 2 }),
-    poll: async cursor => ({ networks, cursor: cursor + events.length, events }),
+    poll: async cursor => ({ networks, offline, cursor: cursor + events.length, events }),
     submit: async t => ({ id: t.id, status: 'pending' }),
   };
   const rails = new Rails(store, config, network);
@@ -42,16 +44,16 @@ function environment(store = new CustodyStore(':memory:')) {
     await rails.address(user, 'BTC');
     await page({ ...event, confirmations: 3, finalized: true });
   };
-  return { store, user, network, rails, page, available, fund };
+  return { store, user, network, rails, page, available, fund, offline };
 }
 
 describe('Native transfer reconciliation', () => {
   test('a wrong asset list or a replacement chain cannot reuse the same custody database', async () => {
     const { store, network, page, rails } = environment();
     await page();
-    network.poll = async () => ({ cursor: 0, events: [], networks: { BTC: 'bitcoin-regtest' } });
+    network.poll = async () => ({ cursor: 0, offline: [], events: [], networks: { BTC: 'bitcoin-regtest' } });
     await expect(rails.sync()).rejects.toThrow('GATEWAY_ASSET_MISMATCH');
-    network.poll = async () => ({ cursor: 0, events: [], networks: { ...networks, BTC: 'changed' } });
+    network.poll = async () => ({ cursor: 0, offline: [], events: [], networks: { ...networks, BTC: 'changed' } });
     await expect(rails.sync()).rejects.toThrow('GATEWAY_NETWORK_CHANGED');
     expect(rails.available(getAsset('BTC'))).toBeFalse();
     store.close();
@@ -71,27 +73,108 @@ describe('Native transfer reconciliation', () => {
     expect(rails.list(user)).toHaveLength(2);
     store.close();
   });
-  test('conflicting event aborts the whole cursor page, including earlier credits', async () => {
-    const { store, rails, user, page, available } = environment();
+  test('a contradicting event stops only its own asset, and the rest of the page is kept', async () => {
+    const { store, rails, user, network, page, available } = environment();
     await page();
     await rails.address(user, 'BTC');
+    network.address = async () => ({ address: 'rDestination', memo: '123', confirmations: 1 });
+    await rails.address(user, 'XRP');
     const final = { ...event, confirmations: 2, finalized: true };
-    await expect(page(final, { ...final, amount: '0.07' })).rejects.toThrow('DEPOSIT_CONFLICT');
+    const xrp = { ...final, symbol: 'XRP', address: 'rDestination', memo: '123', amount: '5' };
+    await page(final, { ...final, amount: '0.07' }, xrp);
+    expect(store.getStateNumber('native_deposits_cursor')).toBe(3);
+    expect(store.getBalanceAmount(user, getAsset('XRP').tokenId)).toBe(5_000_000n);
+    expect(rails.unmatched()).toHaveLength(1);
+    expect(rails.listing.asset(getAsset('BTC'))).toMatchObject({ deposits: false, withdrawals: false });
+    expect(rails.listing.asset(getAsset('XRP'))).toMatchObject({ deposits: true, withdrawals: true });
+    // The first, uncontested amount waits for the operator instead of being credited or lost.
     expect(available()).toBe(0n);
-    expect(store.getStateNumber('native_deposits_cursor')).toBe(0);
-    expect(rails.available(getAsset('BTC'))).toBeFalse();
+    rails.listing.change('BTC', { deposits: true }, { actor: 'operator', note: 'checked on chain' });
+    await page();
+    expect(available()).toBe(700000n);
     store.close();
   });
-  test('mapping includes destination tag and never infers a recipient', async () => {
+  test('a payment with a wrong memo waits for the operator and blocks nobody', async () => {
     const { store, rails, user, network, page } = environment();
+    const balance = () => store.getBalanceAmount(user, getAsset('XRP').tokenId);
     network.address = async () => ({ address: 'rDestination', memo: '123', confirmations: 1 });
     await page();
     await rails.address(user, 'XRP');
-    const payment = { ...event, symbol: 'XRP', address: 'rDestination', finalized: true };
-    await expect(page(payment)).rejects.toThrow('DEPOSIT_ROUTE_MISSING');
-    await page({ ...payment, memo: '123' });
-    expect(store.getBalanceAmount(user, getAsset('XRP').tokenId)).toBe(7000n);
+    const payment = { ...event, symbol: 'XRP', address: 'rDestination', amount: '5', finalized: true };
+    await page({ ...payment, memo: '999' }, { ...payment, memo: '123', index: 1 }, { ...payment, memo: '999' });
+    expect(balance()).toBe(5_000_000n);
+    expect(rails.listing.asset(getAsset('XRP')).deposits).toBeTrue();
+    const [lost, ...rest] = rails.unmatched();
+    expect(rest).toHaveLength(0);
+    expect(lost?.reason).toBe('DEPOSIT_ROUTE_MISSING');
+    expect(() => rails.assign(lost!.id, 'nobody')).toThrow('UNKNOWN_OWNER');
+    rails.assign(lost!.id, user);
+    expect(() => rails.assign(lost!.id, user)).toThrow('UNKNOWN_DEPOSIT');
+    await page();
+    await page({ ...payment, memo: '999' });
+    expect(balance()).toBe(10_000_000n);
     store.close();
+  });
+  test('a deposit that arrives before its address is recorded here is credited once', async () => {
+    const { store, rails, user, page, available } = environment();
+    await page();
+    const final = { ...event, confirmations: 2, finalized: true };
+    await page(final);
+    expect(available()).toBe(0n);
+    await rails.address(user, 'BTC');
+    expect(rails.unmatched()).toHaveLength(0);
+    await page(final);
+    await page(final);
+    expect(available()).toBe(700000n);
+    store.close();
+  });
+  test('a dead node stops its own asset only', async () => {
+    const { store, rails, user, network, page, offline, fund } = environment();
+    await fund();
+    rails.request(user, 'withdrawal', input);
+    const sent: string[] = [];
+    network.submit = async t => {
+      sent.push(t.symbol);
+      return { id: t.id, status: 'pending' };
+    };
+    offline.push('XRP');
+    const now = Date.now;
+    try {
+      Date.now = () => now() + 60_000;
+      await page();
+      expect(rails.available(getAsset('BTC'))).toBeTrue();
+      expect(rails.available(getAsset('XRP'))).toBeFalse();
+      expect(sent).toEqual(['BTC']);
+      await expect(rails.address(user, 'XRP')).rejects.toThrow('NATIVE_NETWORK_DISABLED');
+    } finally {
+      Date.now = now;
+    }
+    store.close();
+  });
+  test('a deposit below the minimum waits, and is credited when the operator lowers it', async () => {
+    const { store, rails, user, page, available } = environment();
+    await page();
+    await rails.address(user, 'BTC');
+    const dust = { ...event, amount: '0.00001', confirmations: 2, finalized: true };
+    await page(dust);
+    expect(available()).toBe(0n);
+    expect(rails.list(user)[0]?.status).toBe('held');
+    rails.listing.change('BTC', { minDeposit: '0.00001' }, { actor: 'operator', note: 'lower minimum' });
+    await page();
+    await page();
+    expect(available()).toBe(1000n);
+    store.close();
+  });
+  test('a new asset may join an existing ledger, and an old one may not move to another chain', async () => {
+    const first = environment();
+    await first.page();
+    const wider = { ...config, enabled: ['BTC', 'XRP', 'LTC'] };
+    const page = (more: object) => ({ cursor: 0, offline: [], events: [], networks: { ...networks, ...more } });
+    first.network.poll = async () => page({ LTC: 'litecoin-test' });
+    await new Rails(first.store, wider, first.network).sync();
+    first.network.poll = async () => page({ LTC: 'litecoin-main' });
+    await expect(new Rails(first.store, wider, first.network).sync()).rejects.toThrow('GATEWAY_NETWORK_CHANGED');
+    first.store.close();
   });
   test('validates new external destinations before reserving funds and preserves receipt retries', async () => {
     const { store, user, network, rails, fund, available } = environment();
@@ -102,7 +185,9 @@ describe('Native transfer reconciliation', () => {
       for (const address of [event.address, 'invalid']) {
         await expect(rails.withdraw(user, { ...input, address })).rejects.toThrow('INVALID_DESTINATION');
       }
-      expect(() => rails.request(user, 'withdrawal', { ...input, address: event.address })).toThrow('INVALID_DESTINATION');
+      expect(() => rails.request(user, 'withdrawal', { ...input, address: event.address })).toThrow(
+        'INVALID_DESTINATION',
+      );
       expect(available()).toBe(before);
       const receipt = await rails.withdraw(user, input);
       expect(receipt.status).toBe('reserved');
@@ -123,7 +208,9 @@ describe('Native transfer reconciliation', () => {
       a.network.submit = async () => {
         throw new Error('NO_REPLY');
       };
-      await expect(a.page()).rejects.toThrow('NO_REPLY');
+      await a.page();
+      const issue = () =>
+        b.store.db.query<{ issue: string }, [string]>('SELECT issue FROM bridge_transfers WHERE id=?').get(initial.id);
       expect(a.available()).toBe(200000n);
       a.store.close();
       const b = environment(new CustodyStore(path));
@@ -131,8 +218,12 @@ describe('Native transfer reconciliation', () => {
       expect(b.rails.request(b.user, 'withdrawal', input)).toEqual(initial);
       b.network.submit = async t => ({ id: t.id, status: 'sent', txId: 'chain-id' });
       await b.page();
+      expect(issue()).toEqual({ issue: '' });
       b.network.submit = async t => ({ id: t.id, status: 'rejected' });
-      await expect(b.page()).rejects.toThrow('INCONSISTENT_REJECTION');
+      await b.page();
+      expect(issue()).toEqual({ issue: 'INCONSISTENT_REJECTION' });
+      expect(b.rails.listing.asset(getAsset('BTC')).withdrawals).toBeFalse();
+      // The pause releases nothing new, yet the payment already broadcast is followed to its end.
       b.network.submit = async t => ({ id: t.id, status: 'finalized', txId: 'chain-id' });
       await b.page();
       expect(b.rails.request(b.user, 'withdrawal', input).status).toBe('finalized');
@@ -154,7 +245,52 @@ describe('Native transfer reconciliation', () => {
     await page();
     await page();
     expect(available()).toBe(700000n);
+    expect(store.getBalanceAmount(FEE_ACCOUNT, getAsset('BTC').tokenId)).toBe(0n);
     expect(rails.request(user, 'withdrawal', input).status).toBe('failed');
+    store.close();
+  });
+  test('the recipient gets the amount minus the approved fee, and the exchange earns it only at finality', async () => {
+    const { store, rails, user, network, page, available, fund } = environment();
+    const earned = () => store.getBalanceAmount(FEE_ACCOUNT, getAsset('BTC').tokenId);
+    await fund();
+    expect(() => rails.request(user, 'withdrawal', { ...input, fee: '0.00001' })).toThrow('FEE_CHANGED_REVIEW_AGAIN');
+    expect(() => rails.request(user, 'withdrawal', { ...input, amount: '0.00006' })).toThrow(
+      'BELOW_MINIMUM_WITHDRAWAL',
+    );
+    expect(rails.request(user, 'withdrawal', input)).toMatchObject({ amount: '0.00495', fee: '0.00005' });
+    const asked: string[] = [];
+    network.submit = async t => {
+      asked.push(t.amount);
+      return { id: t.id, status: 'sent', txId: 'chain-id' };
+    };
+    await page();
+    expect([available(), earned()]).toEqual([200000n, 0n]);
+    network.submit = async t => ({ id: t.id, status: 'finalized', txId: 'chain-id' });
+    await page();
+    await page();
+    expect([available(), earned()]).toEqual([200000n, 5000n]);
+    expect(asked).toEqual(['0.00495']);
+    store.close();
+  });
+  test('a paused or capped asset releases no new withdrawal, and everything waiting resumes later', async () => {
+    const { store, rails, user, network, page, fund } = environment();
+    const operator = { actor: 'operator', note: 'node upgrade' };
+    await fund();
+    rails.request(user, 'withdrawal', { ...input, amount: '0.003' });
+    rails.listing.change('BTC', { withdrawals: false }, operator);
+    let asked = 0;
+    network.submit = async t => {
+      asked++;
+      return { id: t.id, status: 'finalized', txId: 'chain-id' };
+    };
+    await page();
+    expect(asked).toBe(0);
+    const more = { ...input, amount: '0.003', clientId: 'test-request-2' };
+    expect(() => rails.request(user, 'withdrawal', more)).toThrow('WITHDRAWALS_PAUSED');
+    rails.listing.change('BTC', { withdrawals: true, dailyWithdrawal: '0.005' }, operator);
+    expect(() => rails.request(user, 'withdrawal', more)).toThrow('DAILY_WITHDRAWAL_LIMIT');
+    await page();
+    expect(asked).toBe(1);
     store.close();
   });
   test('Unix transport submits the requested cursor over the private channel', async () => {
@@ -165,11 +301,11 @@ describe('Native transfer reconciliation', () => {
       async fetch(req) {
         expect(new URL(req.url).pathname).toBe('/v1/deposits');
         expect(await req.json()).toEqual({ cursor: 3, limit: 100 });
-        return Response.json({ networks, cursor: 4, events: [event] });
+        return Response.json({ networks, offline: [], cursor: 4, events: [event] });
       },
     });
     try {
-      expect(await new SocketNetwork(path).poll(3)).toEqual({ networks, cursor: 4, events: [event] });
+      expect(await new SocketNetwork(path).poll(3)).toEqual({ networks, offline: [], cursor: 4, events: [event] });
     } finally {
       await server.stop(true);
       rmSync(dir, { recursive: true, force: true });

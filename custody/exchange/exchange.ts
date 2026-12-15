@@ -14,11 +14,15 @@ import {
   type OrderRow,
   type Prepared,
   type TradeRow,
+  notional,
 } from './exchange-model';
 import { Settlement } from './exchange-settlement';
-import { getAsset, getMarket, units } from '../bridge/markets';
+import type { Listing } from '../bridge/listing';
+import { getAsset, getMarket, MARKETS, units } from '../bridge/markets';
 
 export { FEE_ACCOUNT, TAKER_BPS, type Fill, type Order, type OrderInput } from './exchange-model';
+
+const MAX_OPEN_ORDERS = 200;
 
 function requireTrader(userId: string) {
   if (!userId || typeof userId !== 'string' || userId === FEE_ACCOUNT) throw new Error('Invalid trading account');
@@ -81,7 +85,10 @@ function heldBalances(open: OrderRow[]): Record<string, string> {
 export class Exchange {
   private readonly tx: ExchangeTransactions;
 
-  constructor(private readonly db: Database) {
+  constructor(
+    private readonly db: Database,
+    private readonly listing: Listing,
+  ) {
     this.tx = new ExchangeTransactions(db);
     this.expire();
   }
@@ -103,9 +110,46 @@ export class Exchange {
     return due.length;
   }
 
+  /** Lets readers hide dead quotes without taking the writer lock on every request. */
+  private expireOverdue() {
+    const overdue = "SELECT 1 FROM exchange_orders WHERE status='open' AND expires_at <= ? LIMIT 1";
+    if (this.db.query(overdue).get(Date.now())) this.expire();
+  }
+
   expire(now?: number): number {
     if (now !== undefined && !Number.isSafeInteger(now)) throw new Error('Invalid exchange clock');
     return this.tx.run((books, clock) => this.expireIn(books, now ?? clock));
+  }
+
+  /** A new user order. A lost reply is replayed before this, so closing a market never breaks a retry. */
+  private checkUserOrder(books: Books, owner: string, command: Prepared) {
+    const { market, input } = command;
+    const best = getBookSideLevels(books.read(market), input.side === 'buy' ? 1 : 0, 1)[0];
+    this.listing.admit(command, best && best.priceTicks * market.tick);
+    const open = this.db
+      .query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM exchange_orders WHERE owner=? AND status='open'")
+      .get(owner)!.n;
+    if (open >= MAX_OPEN_ORDERS) throw new Error('TOO_MANY_OPEN_ORDERS');
+  }
+
+  /** Returns the reservations of expired quotes and of delisted markets. The server calls it every second. */
+  sweep(): number {
+    return this.expire() + this.closeDelisted();
+  }
+
+  private closeDelisted(): number {
+    const delisted = MARKETS.filter(market => this.listing.market(market).phase === 'delisted').map(m => m.id);
+    if (!delisted.length) return 0;
+    return this.tx.run((books, now) => {
+      const rows = this.db
+        .query<OrderRow, [string]>(
+          "SELECT * FROM exchange_orders WHERE status='open' AND market IN (SELECT value FROM json_each(?)) ORDER BY seq",
+        )
+        .all(JSON.stringify(delisted));
+      const ledger = new Settlement(this.db, now);
+      for (const row of rows) release(books, ledger, row, 'cancelled');
+      return rows.length;
+    });
   }
 
   private replay(owner: string, command: Prepared): Order | null {
@@ -133,7 +177,10 @@ export class Exchange {
     const command = prepare(input, expiresAt);
     return this.tx.run((books, now) => {
       this.expireIn(books, now);
-      return this.replay(userId, command) ?? admit(books, new Settlement(this.db, now), userId, command, now);
+      const prior = this.replay(userId, command);
+      if (prior) return prior;
+      this.checkUserOrder(books, userId, command);
+      return admit(books, new Settlement(this.db, now), userId, command, now);
     });
   }
 
@@ -167,6 +214,7 @@ export class Exchange {
     }
     return this.tx.run((books, now) => {
       this.expireIn(books, now);
+      if (commands.some(c => !this.listing.quoting(c.market))) throw new Error('MARKET_NOT_OPEN');
       const previous = commands.map(c => this.replay(userId, c)).filter((row): row is Order => row !== null);
       if (previous.length === commands.length && previous.length) return previous;
       if (previous.length) throw new Error('Quote batch mixes old and new clientOrderIds');
@@ -195,8 +243,8 @@ export class Exchange {
 
   book(marketId: string) {
     const market = getMarket(marketId);
-    return this.tx.run((books, now) => {
-      this.expireIn(books, now);
+    this.expireOverdue();
+    return this.tx.read(books => {
       const state = books.read(market);
       const levels = (side: 0 | 1) =>
         getBookSideLevels(state, side, 60).map(level => ({
@@ -210,9 +258,22 @@ export class Exchange {
     });
   }
 
+  /** What an immediate order really traded. Balances also move for other reasons, such as an expiring quote. */
+  taken(order: Order): { size: bigint; value: bigint; fee: bigint } {
+    const market = getMarket(order.market);
+    const total = { size: 0n, value: 0n, fee: 0n };
+    const trades = this.db.query<TradeRow, [string]>('SELECT * FROM exchange_trades WHERE taker_id=?').all(order.id);
+    for (const trade of trades) {
+      total.size += BigInt(trade.amount);
+      total.value += notional(market, BigInt(trade.amount), BigInt(trade.price));
+      total.fee += BigInt(trade.fee);
+    }
+    return total;
+  }
+
   account(userId: string): { orders: Order[]; fills: Fill[]; held: Record<string, string> } {
-    return this.tx.run((books, now) => {
-      this.expireIn(books, now);
+    this.expireOverdue();
+    return this.tx.read(() => {
       const open = this.open(userId);
       const history = this.db
         .query<OrderRow, [string]>(

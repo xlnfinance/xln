@@ -42,10 +42,10 @@ Use the custody dashboard on port 8087. Sign in from the wallet with the receivi
 
 Open the custody dashboard, sign in with XLN and choose **Send to chain**. Choose an enabled BTC or SOL network, enter the gross purchase quantity in the native asset and paste the external destination. **Deposit USDC** opens the XLN invoice for this account. Approve it in the wallet and use **Return to Send to chain** after custody has credited the deposit. Account funding and final withdrawal need separate confirmations.
 
-- The gateway checks the destination on the configured network and excludes its deposit pool. The 30-second review shows the network, full address, expected USDC cost, maximum USDC reservation at the worst ask, trading fee in the purchased coin and exact amount to the recipient. A confirming order can spend less than the quote. Any deterioration beyond the displayed cost cancels the operation.
-- The order must fill completely. The exchange buy and native withdrawal reservation commit together. A failure before commit leaves both balances unchanged. After commit a definitive refusal before broadcast restores the net native asset to the custody balance. A pending or sent transfer remains reserved while the service reconciles the same request. The operator pays the network fee separately.
+- The gateway checks the destination on the configured network and excludes its deposit pool. The 30-second review shows the network, full address, expected USDC cost, maximum USDC reservation at the worst ask, trading fee and network fee in the purchased coin, and the exact amount to the recipient. A confirming order can spend less than the quote. Any deterioration beyond the displayed cost cancels the operation.
+- The order must fill completely. The exchange buy and native withdrawal reservation commit together. A failure before commit leaves both balances unchanged. After commit a definitive refusal before broadcast restores the native asset and its network fee to the custody balance. A pending or sent transfer remains reserved while the service reconciles the same request. The network fee is fixed in the listing and stays with the operator, who pays the miner or validator.
 - Refreshing the tab resumes the same withdrawal ID. Check the transaction and destination before creating another order. Reconciliation ties each confirmed purchase to its fill, charged fee, actual spend and native transfer. Network confirmation still depends on the external approval service.
-- In the isolated browser runs the separate maker first buys the incoming BTC or SOL, then posts that inventory for sale. The buyer pays a new 5 USDC invoice from the wallet, buys the inventory, and receives 0.0000999 BTC or 0.04995 SOL on an independent test address. Test senders and destinations are created for each run. A normal development launch has no native gateway or automatically funded operator.
+- In the isolated browser runs the separate maker first buys the incoming BTC or SOL, then posts that inventory for sale. The buyer pays a new 5 USDC invoice from the wallet, buys the inventory, and receives 0.0000899 BTC or 0.04895 SOL on an independent test address. Test senders and destinations are created for each run. A normal development launch has no native gateway or automatically funded operator.
 
 ### Daybreak Coffee
 
@@ -70,6 +70,7 @@ The operator debit, user credit and payout reserve commit together. A browser re
 | `bun custody/server.ts`              | Serves the exchange, approves requests via XLN, follows daemon receipts and polls the private network service. Start through the existing custody launcher for inherited daemon configuration. |
 | `bun custody/market-maker.ts`        | Quotes from an independent pre-funded wallet in the same local WAL. No public quoting route exists.                                                                                            |
 | `bun custody/node-gateway/server.ts` | Allocates addresses and follows finalized chain receipts. See [network configuration and external approval protocol](node-gateway/readme.md).                                                  |
+| `bun custody/operator.ts`           | Opens, limits, pauses and delists assets and markets, and assigns final deposits that arrived without a valid memo. Run it without arguments for the syntax. |
 | `bun custody/reconcile.ts PATH`      | Reads a consistent snapshot, checks holds, trade legs and fees, and reports internal liabilities including outstanding withdrawals. A nonzero exit blocks release.                             |
 
 The single API process owns three-minute login requests. The XLN wallet signs a fixed identification message after consent. Approval alone opens no session. The wallet receives a one-time code, and only the initiating browser can exchange it, through the wallet's return link or typed in after a QR scan, for an eight-hour HTTP-only session. The account is associated with the runtime address. A new approval replaces the previous session. A restart expires outstanding login requests. Existing anonymous accounts remain separate. Reconcile their ownership and balances before any cutover. Never assign them to the next wallet that signs in.
@@ -77,6 +78,21 @@ The single API process owns three-minute login requests. The XLN wallet signs a 
 For a test deployment set `BRIDGE_MODE=custody`, `BRIDGE_ORIGIN=https://bridge.xln.finance` and `CUSTODY_WALLET_URL=https://xln.finance/ui/` or matching test origins. The public wallet build accepts the bridge origin compiled in `VITE_XLN_BRIDGE_ORIGIN` and defaults to the above domain. A TLS proxy must preserve the public Host and HTTPS scheme and connect over loopback. Only expose the web API. Keep node RPC, SQLite and signing sockets private. Use a separate database per environment. `/api/health` checks service liveness. Operators must also confirm the daemon connection, journal progress, enabled markets, funded inventory and both sides of each intended book.
 
 Set identical `CUSTODY_DB_PATH` and `BRIDGE_NATIVE_ASSETS` on the API and maker. Configure `BRIDGE_NATIVE_SOCKET` for the gateway. Its deposit pages include a `networks` map from asset symbol to immutable network ID. The configured list must match exactly. The first accepted map binds the custody database to those chains. Preserve both databases and the signing service's durable outbox together. Stop submissions during recovery and reconcile before reopening.
+
+### Listing an asset
+
+Every market starts in `transfer`: deposits and withdrawals only. An operator moves it through `post` (resting orders only), `limit`, then `full`. `cancel` refuses new orders and `delisted` also returns every reservation. Each change is one row in an append-only log with a name, a reason and an optional start time. The newest decision always wins, so an emergency stop cannot be undone by an opening that was scheduled earlier.
+
+```sh
+bun custody/operator.ts set BTC-USDC phase=full --at 2027-01-15T12:00:00Z --by alice --note "launch"
+bun custody/operator.ts set SOL withdrawals=false --by alice --note "node upgrade"
+```
+
+- Deposits and withdrawals pause separately. Trading continues while a node is offline because both sides are already in custody.
+- A deposit below the minimum, or during a pause, is recorded as held and credited when the rule allows it. A payment without a valid memo waits in `unmatched` and blocks nobody.
+- The gateway contradicting an earlier report of the same transaction pauses that asset alone.
+- A user approves one exact network fee. If it changes before confirmation the withdrawal must be reviewed again.
+- One process serves a ledger. A second one refuses to start, and a killed one leaves no lock behind.
 
 ### Market maker
 

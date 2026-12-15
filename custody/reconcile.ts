@@ -5,7 +5,7 @@ import { requestId } from './bridge/rails';
 import { Database } from 'bun:sqlite';
 import { bridgeConfig } from './bridge/bridge-config';
 import { FEE_ACCOUNT, TAKER_BPS, notional, reservation, type OrderRow, type TradeRow } from './exchange/exchange-model';
-import { ASSETS, atoms, getAsset, getMarket, units } from './bridge/markets';
+import { ASSETS, atoms, atomsOrZero, getAsset, getMarket, units } from './bridge/markets';
 
 function check(condition: unknown, code: string): asserts condition {
   if (!condition) throw new Error(code);
@@ -165,7 +165,7 @@ function auditTrades(db: Database) {
   return { count, fees };
 }
 
-function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post) {
+function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post, fees: Map<number, bigint>) {
   // Only assigned XLN receipts and finalized native deposits credit spendable funds.
   type Deposit = { user_id: string; token_id: number; amount_minor: string };
   for (const row of db
@@ -205,14 +205,15 @@ function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post) {
     if (row.status === 'finalized') account.finalizedWithdrawals += total;
     else account.pendingWithdrawals += total;
   }
-  type Native = { owner: string; direction: string; status: string; symbol: string; amount: string };
+  type Native = { owner: string; direction: string; status: string; symbol: string; amount: string; fee: string };
   for (const row of db
-    .query<Native, []>('SELECT owner,direction,status,symbol,amount FROM bridge_transfers')
+    .query<Native, []>('SELECT owner,direction,status,symbol,amount,fee FROM bridge_transfers')
     .iterate()) {
     const asset = getAsset(row.symbol);
-    const value = atoms(row.amount, asset);
+    const value = atoms(row.amount, asset),
+      fee = atomsOrZero(row.fee, asset);
     if (row.direction === 'deposit') {
-      check(['confirming', 'finalized'].includes(row.status), 'INVALID_DEPOSIT_STATUS');
+      check(['confirming', 'held', 'finalized'].includes(row.status) && !fee, 'INVALID_DEPOSIT_STATUS');
       if (row.status === 'finalized') {
         bucket(asset.tokenId).deposits += value;
         post(row.owner, asset.tokenId, value);
@@ -224,9 +225,15 @@ function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post) {
       'INVALID_WITHDRAWAL_STATUS',
     );
     if (row.status === 'failed') continue;
-    post(row.owner, asset.tokenId, -value);
-    if (row.status === 'finalized') bucket(asset.tokenId).finalizedWithdrawals += value;
-    else bucket(asset.tokenId).pendingWithdrawals += value;
+    post(row.owner, asset.tokenId, -value - fee);
+    if (row.status !== 'finalized') {
+      bucket(asset.tokenId).pendingWithdrawals += value + fee;
+      continue;
+    }
+    // The exchange earns the network fee only when the payment is final.
+    bucket(asset.tokenId).finalizedWithdrawals += value;
+    post(FEE_ACCOUNT, asset.tokenId, fee);
+    fees.set(asset.tokenId, (fees.get(asset.tokenId) ?? 0n) + fee);
   }
   return { withdrawalsWithoutFeeBreakdown, unresolved };
 }
@@ -378,7 +385,7 @@ function auditPayouts(db: Database) {
   const orders = db.query<OrderRow, [string]>('SELECT * FROM exchange_orders WHERE id=?');
   const fills = db.query<TradeRow, [string, string]>('SELECT * FROM exchange_trades WHERE taker=? AND taker_id=?');
   const transfer = db.query(`SELECT 1 FROM bridge_transfers
-    WHERE id=? AND owner=? AND symbol=? AND address=? AND amount=? AND memo='' AND direction='withdrawal'
+    WHERE id=? AND owner=? AND symbol=? AND address=? AND amount=? AND fee=? AND memo='' AND direction='withdrawal'
     AND ((status IN ('reserved','failed') AND txId='') OR (status IN ('sent','finalized') AND txId<>''))`);
   const confirmed = db.query<Payout, []>(
     'SELECT * FROM payouts WHERE order_id IS NOT NULL OR transfer_id IS NOT NULL OR spent IS NOT NULL',
@@ -421,7 +428,7 @@ function auditPayouts(db: Database) {
       bought === size &&
         fee === (size * BigInt(TAKER_BPS)) / 10_000n &&
         q.fee === units(fee, base) &&
-        q.net === units(bought - fee, base) &&
+        atoms(q.net, base) + atomsOrZero(q.networkFee, base) === bought - fee &&
         p.spent === units(spent, quote) &&
         spent <= cost &&
         cost <= maxCost &&
@@ -430,7 +437,7 @@ function auditPayouts(db: Database) {
     );
     check(
       p.transfer_id === 'tr_' + requestId(p.owner, p.id) &&
-        transfer.get(p.transfer_id, p.owner, q.symbol, q.address, q.net),
+        transfer.get(p.transfer_id, p.owner, q.symbol, q.address, q.net, q.networkFee),
       'PAYOUT_TRANSFER_MISMATCH',
     );
     count++;
@@ -478,7 +485,7 @@ export function reconcile(db: Database) {
       }
       const openOrders = auditOrders(db, bucket, post);
       const { count: trades, fees } = auditTrades(db);
-      const pending = auditFlows(db, bucket, post);
+      const pending = auditFlows(db, bucket, post, fees);
       const deliveries = auditDeliveries(db, post);
       const payouts = auditPayouts(db);
       const assets = Object.fromEntries(

@@ -17,7 +17,7 @@ import { createStructuredLogger } from '../core/support/logger';
 import { deserializeTaggedJson, serializeTaggedJson } from '../core/protocol/serialization';
 import { readInheritedChildSecrets, resolveChildSecret } from '../core/support/process/child-secrets';
 import { startParentLivenessWatch } from '../core/support/process/parent-watch';
-import { DaemonRpcClient, type DaemonFrameLog } from './daemon-client';
+import { DaemonRpcClient, PaymentNotStarted } from './daemon-client';
 import {
   CustodyStore,
   publicWithdrawalStatus,
@@ -25,9 +25,14 @@ import {
   type SessionRecord,
   type WithdrawalRecord,
 } from './store';
-import { isLoopbackCustodyPeer, resolveCustodySessionClientId } from './session-admission';
-import { bindCustodyWithdrawalInitiation } from './withdrawal-journal';
+import {
+  createSessionCreationLimiter,
+  isLoopbackCustodyPeer,
+  resolveCustodySessionClientId,
+} from './session-admission';
+import { applyJournalPage, JOURNAL_EVENTS, journalHeight } from './journal';
 import { rejectUnsafeCustodyMutation } from './http-security';
+import { claimLedger } from './node-gateway/process-lock';
 
 const config = bridgeConfig();
 const simulation = config.mode === 'simulation';
@@ -73,7 +78,6 @@ const CUSTODY_ENTITY_ID = String(process.env['CUSTODY_ENTITY_ID'] || '')
 const CUSTODY_SIGNER_ID = String(process.env['CUSTODY_SIGNER_ID'] || '')
   .trim()
   .toLowerCase();
-const JOURNAL_CURSOR_KEY = 'journal_cursor';
 const JOURNAL_ACTIVE_SYNC_MS = 1000;
 const JOURNAL_IDLE_SYNC_MS = 1000;
 const JOURNAL_ERROR_SYNC_MS = 1000;
@@ -104,6 +108,7 @@ const TOKENS = DEFAULT_TOKENS.map((token, index) => ({
 }));
 
 mkdirSync(dirname(config.dbPath), { recursive: true });
+const ledgerLock = claimLedger(config.dbPath);
 const store = new CustodyStore(config.dbPath);
 const bridge = new Bridge(store, config, WALLET_URL);
 const localDemo = !simulation && !ORIGIN && loopback(HOST) && loopback(new URL(WALLET_URL).hostname);
@@ -111,18 +116,21 @@ const merchant = process.env['BRIDGE_SHOP_RUNTIME']?.toLowerCase();
 const demoMerchant = 'usr_daybreak_local';
 if (localDemo && !merchant)
   store.db.run("INSERT OR IGNORE INTO service_state(key,value) VALUES('demo_merchant',?)", [demoMerchant]);
-const shop = new Shop(store, {
-  walletUrl: WALLET_URL,
-  entity: CUSTODY_ENTITY_ID,
-  jurisdiction: CUSTODY_JURISDICTION,
-  merchant: merchant
-    ? (store.db
-        .query<{ user_id: string }, [string]>('SELECT user_id FROM wallet_owners WHERE runtime_id=?')
-        .get(merchant)?.user_id ?? '')
-    : localDemo
-      ? demoMerchant
-      : '',
-});
+const shop =
+  !merchant && !localDemo
+    ? null
+    : new Shop(store, {
+        walletUrl: WALLET_URL,
+        entity: CUSTODY_ENTITY_ID,
+        jurisdiction: CUSTODY_JURISDICTION,
+        merchant: merchant
+          ? (store.db
+              .query<{ user_id: string }, [string]>('SELECT user_id FROM wallet_owners WHERE runtime_id=?')
+              .get(merchant)?.user_id ?? '')
+          : localDemo
+            ? demoMerchant
+            : '',
+      });
 const custodyLog = createStructuredLogger('custody.service');
 const daemon = new DaemonRpcClient(
   DAEMON_WS_URL,
@@ -213,34 +221,6 @@ const formatAmount = (tokenId: number, amountMinor: bigint): string => {
   const token = XLN_ASSETS.find(asset => asset.tokenId === tokenId);
   return token ? units(amountMinor, token) : amountMinor.toString();
 };
-
-const parseUidFromDescription = (description: string): string | null => {
-  const source = String(description || '');
-  for (let index = 0; index < source.length; index += 1) {
-    const isBoundary = index === 0 || source[index - 1] === ' ' || source[index - 1] === '|';
-    if (!isBoundary) continue;
-    if (source.slice(index, index + 4) !== 'uid:') continue;
-    let cursor = index + 4;
-    let value = '';
-    while (cursor < source.length) {
-      const char = source[cursor]!;
-      const code = char.charCodeAt(0);
-      const isUpper = code >= 65 && code <= 90;
-      const isLower = code >= 97 && code <= 122;
-      const isDigit = code >= 48 && code <= 57;
-      if (isUpper || isLower || isDigit || char === '_' || char === '-') {
-        value += char;
-        cursor += 1;
-        continue;
-      }
-      break;
-    }
-    return value || null;
-  }
-  return null;
-};
-
-const getLogString = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 const serializeActivity = (activity: ActivityRecord[]) => {
   return activity.map(item => {
@@ -338,127 +318,26 @@ const buildDashboardPayload = (session: SessionRecord) =>
     })
     .immediate();
 
-const creditDepositFromLog = (height: number, log: DaemonFrameLog): void => {
-  const data = log.data || {};
-  const entityId = getLogString(data['entityId']).toLowerCase();
-  if (entityId !== CUSTODY_ENTITY_ID) return;
-
-  const description = getLogString(data['description']);
-  const userId = parseUidFromDescription(description);
-  const tokenId = Number(data['tokenId'] || 0);
-  const amountMinor = BigInt(getLogString(data['amount']) || '0');
-  const hashlock = getLogString(data['hashlock']).toLowerCase();
-  const lockId = getLogString(data['lockId']);
-  const fromEntityId = (getLogString(data['inboundEntity']) || getLogString(data['fromEntity'])).toLowerCase();
-  const startedAtMs = Number(data['startedAtMs'] || 0);
-  if (
-    !Number.isSafeInteger(height) ||
-    height <= 0 ||
-    !Number.isSafeInteger(log.id) ||
-    log.id < 0 ||
-    !Number.isSafeInteger(log.timestamp) ||
-    log.timestamp <= 0 ||
-    tokenId <= 0 ||
-    amountMinor <= 0n ||
-    !hashlock ||
-    !lockId ||
-    !fromEntityId
-  ) {
-    throw new Error(`CUSTODY_DEPOSIT_EVENT_INVALID:height=${height}:log=${log.id}`);
-  }
-
-  store.creditDeposit({
-    // Frame height + log id is the exact committed event identity. Hashlocks
-    // may be intentionally reused by distinct valid payments.
-    eventKey: `deposit:${height}:${log.id}`,
-    userId: userId && store.userExists(userId) && TOKENS.some(token => token.tokenId === tokenId) ? userId : null,
-    tokenId,
-    amountMinor,
-    description,
-    fromEntityId,
-    hashlock,
-    frameHeight: height,
-    createdAt: log.timestamp,
-    startedAtMs: Number.isFinite(startedAtMs) && startedAtMs > 0 ? startedAtMs : null,
-  });
-};
-
-const processFrameLog = (height: number, log: DaemonFrameLog): void => {
-  if (log.message === 'HtlcInitiated') {
-    bindCustodyWithdrawalInitiation(store, CUSTODY_ENTITY_ID, log);
-    return;
-  }
-
-  if (log.message === 'HtlcReceived') {
-    creditDepositFromLog(height, log);
-    return;
-  }
-
-  if (log.message === 'HtlcFinalized') {
-    const data = log.data || {};
-    const entityId = getLogString(data['entityId']).toLowerCase();
-    if (entityId !== CUSTODY_ENTITY_ID) return;
-    const hashlock = getLogString(data['hashlock']).toLowerCase();
-    if (hashlock) {
-      store.finalizeWithdrawalByHashlock({
-        hashlock,
-        frameHeight: height,
-        updatedAt: log.timestamp || Date.now(),
-      });
-    }
-    return;
-  }
-
-  if (log.message === 'HtlcFailed') {
-    const data = log.data || {};
-    const entityId = getLogString(data['entityId']).toLowerCase();
-    if (entityId !== CUSTODY_ENTITY_ID) return;
-    const hashlock = getLogString(data['hashlock']).toLowerCase();
-    if (!hashlock) return;
-    const reason = getLogString(data['reason']) || 'payment failed';
-    store.failWithdrawalByHashlock({
-      hashlock,
-      error: reason,
-      frameHeight: height,
-      updatedAt: log.timestamp || Date.now(),
-    });
-  }
-};
-
 const syncJournal = async (): Promise<void> => {
   if (syncInFlight || stopping) return;
   syncInFlight = true;
   try {
-    const fromHeight = store.getStateNumber(JOURNAL_CURSOR_KEY, 0) + 1;
     const response = await daemon.getFrameReceipts({
-      fromHeight,
+      fromHeight: journalHeight(store) + 1,
       limit: 250,
       entityId: CUSTODY_ENTITY_ID,
-      eventNames: ['HtlcInitiated', 'HtlcReceived', 'HtlcFinalized', 'HtlcFailed'],
+      eventNames: JOURNAL_EVENTS,
     });
-
-    // Bind every locally initiated withdrawal before consuming terminal events
-    // from the same page. A fast route may initiate and finalize before the
-    // submit HTTP response returns and updates SQLite.
-    for (const receipt of response.receipts) {
-      for (const log of receipt.logs) {
-        if (log.message === 'HtlcInitiated') processFrameLog(receipt.height, log);
-      }
-    }
-    for (const receipt of response.receipts) {
-      for (const log of receipt.logs) {
-        if (log.message !== 'HtlcInitiated') processFrameLog(receipt.height, log);
-      }
-    }
-
-    store.setStateNumber(JOURNAL_CURSOR_KEY, response.toHeight);
+    applyJournalPage(store, CUSTODY_ENTITY_ID, response);
     if (response.returned > 0 || lastSyncOkAt === 0 || lastSyncError) {
       lastSyncOkAt = Date.now();
     }
     lastSyncError = null;
     scheduleJournalSync(response.returned > 0 ? JOURNAL_ACTIVE_SYNC_MS : JOURNAL_IDLE_SYNC_MS);
   } catch (error) {
-    lastSyncError = error instanceof Error ? error.message : String(error);
+    const reason = error instanceof Error ? error.message : String(error);
+    if (reason !== lastSyncError) custodyLog.error('journal.sync_failed', { reason });
+    lastSyncError = reason;
     scheduleJournalSync(JOURNAL_ERROR_SYNC_MS);
   } finally {
     syncInFlight = false;
@@ -536,7 +415,8 @@ const submitWithdrawal = async (snapshot: WithdrawalRecord) =>
   });
 
 const isTerminalSubmissionRejection = (error: unknown): boolean =>
-  error instanceof RuntimeAdapterError && error.code === 'E_BAD_QUERY' && error.retryable !== true;
+  error instanceof PaymentNotStarted ||
+  (error instanceof RuntimeAdapterError && error.code === 'E_BAD_QUERY' && error.retryable !== true);
 
 const recordTerminalSubmissionRejection = (withdrawalId: string, error: unknown): boolean => {
   const current = store.getWithdrawalById(withdrawalId);
@@ -622,6 +502,22 @@ if (!simulation) {
 }
 const syncNative = () =>
   bridge.rails.sync().catch(error => custodyLog.error('bridge.network.offline', { reason: publicMessage(error) }));
+// Funds of an expired quote or a delisted market must come back even when nobody trades.
+const sweepTimer = setInterval(() => {
+  try {
+    const released = bridge.exchange.sweep();
+    if (released) custodyLog.info('exchange.orders_released', { released });
+  } catch (error) {
+    custodyLog.error('exchange.sweep_failed', { reason: error instanceof Error ? error.message : String(error) });
+  }
+}, 1000);
+/** One account may send at most ten changes a second on average, as on the large exchanges. */
+const admitMutation = createSessionCreationLimiter({
+  windowMs: 10_000,
+  perClientLimit: 100,
+  globalLimit: 20_000,
+  maxTrackedClients: 20_000,
+});
 const networkTimer = config.enabled.length && !simulation ? setInterval(syncNative, 2500) : null;
 if (networkTimer) void syncNative();
 
@@ -686,6 +582,7 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
     };
     const prior = replay();
     if (prior) return prior;
+    if (!bridge.listing.asset(token).withdrawals) throw new Error('WITHDRAWALS_PAUSED');
     const currentBalanceMinor = store.getBalanceAmount(session.userId, tokenId);
     if (currentBalanceMinor < amountMinor) {
       return json({ ok: false, error: 'Insufficient custody balance' }, { status: 400 });
@@ -792,6 +689,15 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
   }
 }
 
+/** Longer than every link this site makes: a login, an invoice or a deposit address. */
+const MAX_QR_LENGTH = 1024;
+/** An id the server has never issued. The page must stop asking for it. */
+const UNKNOWN_IDS = new Set(['INVALID_DELIVERY', 'INVALID_PAYOUT', 'ORDER_NOT_FOUND', 'Order not found']);
+const rejected = (error: unknown): Response => {
+  const message = publicMessage(error);
+  return json({ ok: false, error: message }, { status: UNKNOWN_IDS.has(message) ? 404 : 400 });
+};
+
 const server = Bun.serve({
   hostname: HOST,
   port: PORT,
@@ -816,23 +722,24 @@ const server = Bun.serve({
     if (authResponse) return authResponse;
 
     if (/^\/delivery\/(?:delivery|payout)\.(css|js)$/.test(pathname)) return asset('.' + pathname);
-    if (pathname === '/shop/' || pathname === '/shop') return html(Bun.file(new URL('./shop/index.html', staticDir)));
-    if (/^\/shop\/[a-z-]+\.(css|js|svg)$/.test(pathname)) return asset('.' + pathname);
-    if (pathname === '/api/shop' || pathname.startsWith('/api/shop/')) {
+    if (shop && (pathname === '/shop/' || pathname === '/shop'))
+      return html(Bun.file(new URL('./shop/index.html', staticDir)));
+    if (shop && /^\/shop\/[a-z-]+\.(css|js|svg)$/.test(pathname)) return asset('.' + pathname);
+    if (shop && (pathname === '/api/shop' || pathname.startsWith('/api/shop/'))) {
       const available = !simulation && daemon.isConnected() && !!lastSyncOkAt && Date.now() - lastSyncOkAt < 30000;
       try {
         if (req.method === 'GET' && pathname === '/api/shop') return json(shop.catalog(available));
         if (req.method === 'GET' && pathname === '/api/shop/orders')
           return json(shop.order(url.searchParams.get('id') ?? ''));
         if (req.method === 'POST' && pathname === '/api/shop/checkout') {
-          const unsafe = rejectUnsafeCustodyMutation(req, directAddress);
+          const unsafe = rejectUnsafeCustodyMutation(req, login.origin);
           if (unsafe) return json({ error: unsafe.code }, { status: unsafe.status });
           if (!available) return json({ error: 'SHOP_OFFLINE' }, { status: 503 });
           return json(shop.checkout(await req.json()));
         }
         return json({ error: 'NOT_FOUND' }, { status: 404 });
       } catch (error) {
-        return json({ error: publicMessage(error) }, { status: 400 });
+        return rejected(error);
       }
     }
     if (pathname === '/') {
@@ -850,8 +757,8 @@ const server = Bun.serve({
 
     if (pathname === '/api/qr') {
       const data = String(url.searchParams.get('data') || '').trim();
-      if (!data) {
-        return json({ ok: false, error: 'data is required' }, { status: 400 });
+      if (!data || data.length > MAX_QR_LENGTH) {
+        return json({ ok: false, error: 'INVALID_QR_DATA' }, { status: 400 });
       }
       try {
         const markup = await QRCode.toString(data, {
@@ -866,7 +773,7 @@ const server = Bun.serve({
         });
         return svg(markup);
       } catch (error) {
-        return json({ ok: false, error: publicMessage(error) }, { status: 400 });
+        return rejected(error);
       }
     }
 
@@ -876,12 +783,12 @@ const server = Bun.serve({
         mode: config.mode,
         custody: { entityId: CUSTODY_ENTITY_ID, connected: daemon.isConnected(), lastSyncOkAt: lastSyncOkAt || null },
       });
-    if (req.method === 'GET' && pathname === '/api/markets') return json(bridge.catalog());
+    if (req.method === 'GET' && pathname === '/api/markets') return json({ ...bridge.catalog(), shop: shop !== null });
     if (req.method === 'GET' && pathname === '/api/book') {
       try {
         return json(bridge.exchange.book(url.searchParams.get('market') ?? ''));
       } catch (error) {
-        return json({ error: publicMessage(error) }, { status: 400 });
+        return rejected(error);
       }
     }
 
@@ -894,19 +801,20 @@ const server = Bun.serve({
       try {
         return json(payouts.status(session.userId, url.searchParams.get('id')));
       } catch (error) {
-        return json({ error: publicMessage(error) }, { status: 400 });
+        return rejected(error);
       }
     }
     if (req.method === 'GET' && pathname === '/api/delivery' && !simulation) {
       try {
         return json(delivery.status(session, url.searchParams.get('id')));
       } catch (error) {
-        return json({ error: publicMessage(error) }, { status: 400 });
+        return rejected(error);
       }
     }
     if (req.method !== 'POST') return json({ error: 'NOT_FOUND' }, { status: 404 });
-    const unsafeMutation = rejectUnsafeCustodyMutation(req, directAddress);
+    const unsafeMutation = rejectUnsafeCustodyMutation(req, login.origin);
     if (unsafeMutation) return json({ ok: false, error: unsafeMutation.code }, { status: unsafeMutation.status });
+    if (!admitMutation(session.userId)) return json({ ok: false, error: 'TOO_MANY_REQUESTS' }, { status: 429 });
 
     if (pathname === '/api/withdraw' || pathname === '/api/withdraw/quote')
       return submitOrQuote(req, session, pathname === '/api/withdraw/quote');
@@ -928,7 +836,7 @@ const server = Bun.serve({
       }
       return json(await bridge.post(pathname, session.userId, req));
     } catch (error) {
-      return json({ ok: false, error: publicMessage(error) }, { status: 400 });
+      return rejected(error);
     }
   },
 });
@@ -939,11 +847,13 @@ const shutdown = async (): Promise<void> => {
   if (syncTimer) clearTimeout(syncTimer);
   if (resumeTimer) clearTimeout(resumeTimer);
   if (networkTimer) clearInterval(networkTimer);
+  clearInterval(sweepTimer);
   if (demoTimer) clearInterval(demoTimer);
   await stopped;
   await activePaymentSubmission;
   await daemon.close();
   store.close();
+  ledgerLock.close();
 };
 
 const managedParentPid = process.env['XLN_MANAGED_PARENT_PID'];

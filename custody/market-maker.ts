@@ -10,6 +10,7 @@ import {
   SIMULATION_ACCOUNT,
   validPlan,
 } from './exchange/exchange-maker-plan';
+import { Listing } from './bridge/listing';
 import { ASSETS } from './bridge/markets';
 import { CustodyStore } from './store';
 
@@ -33,6 +34,7 @@ function lookup(store: CustodyStore, runtime: string | undefined) {
 export class MarketMaker {
   private readonly token = crypto.randomUUID();
   private readonly exchange: Exchange;
+  private readonly listing: Listing;
   private readonly feed: Feed;
   private readonly owner: string;
   private cycle: Cycle | null = null;
@@ -45,7 +47,8 @@ export class MarketMaker {
     this.feed = makerFeed(config, env);
     store.bindMode(config.mode);
     this.owner = config.mode === 'simulation' ? SIMULATION_ACCOUNT : lookup(store, env['BRIDGE_MM_RUNTIME']);
-    this.exchange = new Exchange(store.db);
+    this.listing = new Listing(store.db, config.mode === 'simulation');
+    this.exchange = new Exchange(store.db, this.listing);
     store.db.exec(`CREATE TABLE IF NOT EXISTS exchange_maker_lock (
       id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL, owner TEXT NOT NULL, deadline INTEGER NOT NULL
     )`);
@@ -112,8 +115,9 @@ export class MarketMaker {
           !db.query('UPDATE exchange_maker_lock SET deadline=? WHERE token=?').run(now + LOCK_TTL, this.token).changes
         )
           throw new Error('Market maker lease lost');
-        const plan = validPlan(prices, this.store, now);
-        if (!plan) {
+        const marks = validPlan(prices, this.store, now);
+        const plan = marks && { ...marks, pairs: marks.pairs.filter(pair => this.listing.quoting(pair.market)) };
+        if (!plan?.pairs.length) {
           this.exchange.replaceQuotes(this.owner, [], 0);
           return null;
         }
@@ -154,6 +158,11 @@ function main() {
       if (result !== state) console.info('Bridge market maker', config.mode, result);
       state = result;
     } catch (error) {
+      // Another writer held the ledger for longer than the busy timeout. Quotes carry their own expiry: try again.
+      if (error instanceof Error && 'code' in error && error.code === 'SQLITE_BUSY') {
+        console.warn('Bridge market maker waits for the ledger');
+        return;
+      }
       console.error('Stopping bridge market maker', error);
       process.exitCode = 1;
       stop();

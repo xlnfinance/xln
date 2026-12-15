@@ -100,6 +100,9 @@ export function moveAvailable(
   writeAvailable(db, userId, tokenId, next, updatedAt);
 }
 
+/** Raised with every table change: an older ledger must be migrated on purpose, never opened as is. */
+const SCHEMA_VERSION = 2;
+
 export class CustodyStore {
   readonly db: Database;
   private readonly maxSessions: number;
@@ -119,6 +122,9 @@ export class CustodyStore {
   }
 
   private initSchema(): void {
+    const version = this.db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version;
+    const used = this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get();
+    if (used && version !== SCHEMA_VERSION) throw new Error(`CUSTODY_SCHEMA_CHANGED:${version}->${SCHEMA_VERSION}`);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS wallet_owners (
         runtime_id TEXT PRIMARY KEY,
@@ -129,7 +135,8 @@ export class CustodyStore {
         token TEXT PRIMARY KEY,
         user_id TEXT NOT NULL UNIQUE,
         created_at INTEGER NOT NULL,
-        last_seen_at INTEGER NOT NULL
+        last_seen_at INTEGER NOT NULL,
+        entity_id TEXT
       );
 
       CREATE INDEX IF NOT EXISTS session_expiry ON sessions(created_at);
@@ -177,55 +184,21 @@ export class CustodyStore {
         started_at_ms INTEGER
       );
 
+      -- The daemon runs one command per number, so at most one withdrawal that
+      -- really started may hold it. A rejected one gives its number to the next.
+      CREATE UNIQUE INDEX IF NOT EXISTS withdrawal_started_command
+        ON withdrawals(command_sequence) WHERE hashlock IS NOT NULL AND command_sequence IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS withdrawal_command ON withdrawals(command_sequence);
+      CREATE UNIQUE INDEX IF NOT EXISTS withdrawal_hashlock ON withdrawals(hashlock);
+      CREATE INDEX IF NOT EXISTS withdrawal_submitting
+        ON withdrawals(command_sequence, created_at, id) WHERE status = 'submitting';
+
       CREATE TABLE IF NOT EXISTS service_state (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+      PRAGMA user_version = ${SCHEMA_VERSION};
     `);
-    if (
-      !this.db
-        .query<{ name: string }, []>('PRAGMA table_info(sessions)')
-        .all()
-        .some(c => c.name === 'entity_id')
-    )
-      this.db.exec('ALTER TABLE sessions ADD COLUMN entity_id TEXT');
-    this.ensureDepositColumn('started_at_ms', 'ALTER TABLE deposits ADD COLUMN started_at_ms INTEGER');
-    this.ensureWithdrawalColumn(
-      'requested_amount_minor',
-      "ALTER TABLE withdrawals ADD COLUMN requested_amount_minor TEXT NOT NULL DEFAULT '0'",
-    );
-    this.ensureWithdrawalColumn('fee_minor', "ALTER TABLE withdrawals ADD COLUMN fee_minor TEXT NOT NULL DEFAULT '0'");
-    this.ensureWithdrawalColumn('started_at_ms', 'ALTER TABLE withdrawals ADD COLUMN started_at_ms INTEGER');
-    this.ensureWithdrawalColumn('command_id', 'ALTER TABLE withdrawals ADD COLUMN command_id TEXT');
-    this.ensureWithdrawalColumn('command_sequence', 'ALTER TABLE withdrawals ADD COLUMN command_sequence INTEGER');
-    // One custody database owns one daemon command lane. A sent or failed
-    // intent keeps its number forever, including while awaiting review.
-    this.db.exec(`
-      CREATE UNIQUE INDEX IF NOT EXISTS withdrawal_command_sequence
-        ON withdrawals(command_sequence) WHERE command_sequence IS NOT NULL;
-      CREATE INDEX IF NOT EXISTS withdrawal_submitting
-        ON withdrawals(command_sequence, created_at, id) WHERE status = 'submitting';
-    `);
-  }
-
-  private ensureDepositColumn(columnName: string, alterSql: string): void {
-    const columns = this.db
-      .query<{ name: string }, []>('PRAGMA table_info(deposits)')
-      .all()
-      .map(row => row.name);
-    if (!columns.includes(columnName)) {
-      this.db.exec(alterSql);
-    }
-  }
-
-  private ensureWithdrawalColumn(columnName: string, alterSql: string): void {
-    const columns = this.db
-      .query<{ name: string }, []>('PRAGMA table_info(withdrawals)')
-      .all()
-      .map(row => row.name);
-    if (!columns.includes(columnName)) {
-      this.db.exec(alterSql);
-    }
   }
 
   close(): void {
@@ -519,25 +492,34 @@ export class CustodyStore {
       throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_INVALID:${String(commandSequence)}`);
     }
     // Recheck under a SQLite write lock after the async daemon handshake.
-    return this.db.transaction(() => {
-      const withdrawal = this.getWithdrawalForSubmission(id);
-      if (!withdrawal) throw new Error(`CUSTODY_WITHDRAWAL_NOT_SUBMITTING:${id}`);
-      if (withdrawal.commandId !== commandId) throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_ID_CONFLICT:${id}`);
-      if (withdrawal.commandSequence === commandSequence) return withdrawal;
-      if (
-        withdrawal.commandSequence !== null ||
-        this.db.query('SELECT 1 FROM withdrawals WHERE command_sequence >= ? LIMIT 1').get(commandSequence)
-      ) {
-        throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_CONFLICT:${id}`);
-      }
-      this.db.query('UPDATE withdrawals SET command_sequence = ?, updated_at = ? WHERE id = ?')
-        .run(commandSequence, now(), id);
-      const updated = this.getWithdrawalById(id);
-      if (!updated || updated.commandSequence !== commandSequence) {
-        throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_WRITE_FAILED:${id}`);
-      }
-      return updated;
-    }).immediate();
+    return this.db
+      .transaction(() => {
+        const withdrawal = this.getWithdrawalForSubmission(id);
+        if (!withdrawal) throw new Error(`CUSTODY_WITHDRAWAL_NOT_SUBMITTING:${id}`);
+        if (withdrawal.commandId !== commandId) throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_ID_CONFLICT:${id}`);
+        if (withdrawal.commandSequence === commandSequence) return withdrawal;
+        if (
+          withdrawal.commandSequence !== null ||
+          this.db
+            .query(
+              // A rejected command never ran, and the daemon offers its number again.
+              `SELECT 1 FROM withdrawals WHERE command_sequence > ?1
+             OR (command_sequence = ?1 AND NOT (status = 'failed' AND hashlock IS NULL)) LIMIT 1`,
+            )
+            .get(commandSequence)
+        ) {
+          throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_CONFLICT:${id}`);
+        }
+        this.db
+          .query('UPDATE withdrawals SET command_sequence = ?, updated_at = ? WHERE id = ?')
+          .run(commandSequence, now(), id);
+        const updated = this.getWithdrawalById(id);
+        if (!updated || updated.commandSequence !== commandSequence) {
+          throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_WRITE_FAILED:${id}`);
+        }
+        return updated;
+      })
+      .immediate();
   }
 
   listSubmittingWithdrawals(): WithdrawalRecord[] {
@@ -570,14 +552,16 @@ export class CustodyStore {
         }
         return current;
       }
-      if (current.status !== 'submitting') {
+      // Set aside for review with its funds still reserved: the payment did start.
+      const unresolved = publicWithdrawalStatus(current) === 'review';
+      if (current.status !== 'submitting' && !unresolved) {
         throw new Error(`CUSTODY_WITHDRAWAL_TERMINAL_CONFLICT:${input.id}:${current.status}->sent`);
       }
       const updated = this.db
         .query(
           `UPDATE withdrawals
-           SET status = 'sent', hashlock = ?2, route_json = ?3, updated_at = ?4, daemon_error = NULL
-           WHERE id = ?1 AND status = 'submitting'`,
+           SET status = 'sent', hashlock = ?2, route_json = ?3, updated_at = ?4, daemon_error = NULL, finalized_at = NULL
+           WHERE id = ?1 AND hashlock IS NULL`,
         )
         .run(input.id, hashlock, input.routeJson, input.updatedAt);
       if (Number(updated.changes) !== 1) {
@@ -634,19 +618,37 @@ export class CustodyStore {
     return txn.immediate(params);
   }
 
-  finalizeWithdrawalByHashlock(params: {
-    hashlock: string;
-    frameHeight: number;
-    updatedAt: number;
-  }): WithdrawalRecord | null {
-    this.db
-      .query(
-        `UPDATE withdrawals
-         SET status = 'finalized', frame_height = ?2, updated_at = ?3, finalized_at = ?3
-         WHERE hashlock = ?1 AND status IN ('submitting', 'sent')`,
+  /**
+   * The daemon runs commands in number order. Once number `started` ran, every
+   * unresolved withdrawal at or below it never did, so its funds go back.
+   */
+  refundSkippedWithdrawals(started: number): void {
+    const skipped = this.db
+      .query<{ id: string }, [number]>(
+        "SELECT id FROM withdrawals WHERE status = 'failed' AND hashlock IS NULL AND command_sequence <= ?",
       )
-      .run(params.hashlock, params.frameHeight, params.updatedAt);
-    return this.getWithdrawalByHashlock(params.hashlock);
+      .all(started);
+    for (const { id } of skipped) {
+      const withdrawal = this.getWithdrawalById(id)!;
+      moveAvailable(this.db, withdrawal.userId, withdrawal.tokenId, withdrawal.amountMinor);
+      this.db.run('UPDATE withdrawals SET command_sequence = NULL, updated_at = ? WHERE id = ?', [now(), id]);
+    }
+  }
+
+  finalizeWithdrawalByHashlock(params: { hashlock: string; frameHeight: number; updatedAt: number }): void {
+    this.db
+      .transaction(() => {
+        const withdrawal = this.getWithdrawalByHashlock(params.hashlock);
+        if (!withdrawal || withdrawal.status === 'finalized') return;
+        if (withdrawal.status !== 'sent') {
+          throw new Error(`CUSTODY_WITHDRAWAL_TERMINAL_CONFLICT:${withdrawal.id}:${withdrawal.status}->finalized`);
+        }
+        this.db.run(
+          "UPDATE withdrawals SET status = 'finalized', frame_height = ?, updated_at = ?, finalized_at = ? WHERE id = ?",
+          [params.frameHeight, params.updatedAt, params.updatedAt, withdrawal.id],
+        );
+      })
+      .immediate();
   }
 
   failWithdrawalByHashlock(params: {

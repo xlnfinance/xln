@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { CustodyStore } from '../../../custody/store';
-import { bindCustodyWithdrawalInitiation } from '../../../custody/withdrawal-journal';
+import { bindCustodyWithdrawalInitiation } from '../../../custody/journal';
 
 const roots: string[] = [];
 
@@ -106,7 +106,7 @@ describe('custody withdrawal retry journal', () => {
         route,
         hashlock,
       },
-    })).toBe(true);
+    })).toBeNull();
     store.finalizeWithdrawalByHashlock({ hashlock, frameHeight: 4, updatedAt: 4 });
     expect(store.markWithdrawalSent({ id: withdrawalId, hashlock, routeJson, updatedAt: 5 })?.status).toBe('finalized');
     expect(store.getWithdrawalById(withdrawalId)?.status).toBe('finalized');

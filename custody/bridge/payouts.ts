@@ -1,7 +1,7 @@
 import type { CustodyStore } from '../store';
 import { TAKER_BPS, notional } from '../exchange/exchange-model';
 import type { Bridge } from './bridge-api';
-import { atoms, getMarket, units } from './markets';
+import { atoms, atomsOrZero, getMarket, units } from './markets';
 
 export type PayoutQuote = {
   id: string;
@@ -13,6 +13,7 @@ export type PayoutQuote = {
   cost: string;
   maxCost: string;
   fee: string;
+  networkFee: string;
   net: string;
   expiresAt: number;
 };
@@ -26,7 +27,7 @@ type Row = {
 };
 
 // Preflight uses the same gateway and network that will submit the payment.
-// The signer pays the miner/validator fee. Net is exactly what it must send.
+// The signer pays the miner/validator fee out of the listed network fee. Net is exactly what it must send.
 export class Payouts {
   constructor(
     private readonly store: CustodyStore,
@@ -64,6 +65,7 @@ export class Payouts {
     const maxCost = notional(market, size, limit);
     if (this.store.getBalanceAmount(owner, quote.tokenId) < maxCost) throw Error('Insufficient custody balance');
     const fee = (size * BigInt(TAKER_BPS)) / 10000n;
+    const payout = this.bridge.rails.quote(owner, base, size - fee);
     const now = Date.now();
     const q: PayoutQuote = {
       id: 'po_' + crypto.randomUUID().replaceAll('-', ''),
@@ -72,7 +74,8 @@ export class Payouts {
       network,
       price: units(limit, quote),
       amount: units(size, base),
-      net: units(size - fee, base),
+      net: units(payout.net, base),
+      networkFee: units(payout.fee, base),
       fee: units(fee, base),
       cost: units(cost, quote),
       maxCost: units(maxCost, quote),
@@ -115,8 +118,6 @@ export class Payouts {
         const { base, quote, id: market } = getMarket(q.symbol + '-USDC');
         const { rails, exchange } = this.bridge;
         if (!rails.available(base) || rails.networkName(base) !== q.network) throw Error('MARKET_OFFLINE');
-        const before = this.store.getBalanceAmount(owner, base.tokenId);
-        const usdc = this.store.getBalanceAmount(owner, quote.tokenId);
         const order = exchange.place(owner, {
           side: 'buy',
           market,
@@ -126,20 +127,21 @@ export class Payouts {
           timeInForce: 'FOK',
           postOnly: false,
         });
-        const spent = usdc - this.store.getBalanceAmount(owner, quote.tokenId);
-        const received = this.store.getBalanceAmount(owner, base.tokenId) - before;
-        if (order.status !== 'filled' || spent <= 0n || spent > atoms(q.cost, quote) || received !== atoms(q.net, base))
+        const { size, value: spent, fee } = exchange.taken(order);
+        const received = size - fee;
+        const expected = atoms(q.net, base) + atomsOrZero(q.networkFee, base);
+        if (order.status !== 'filled' || spent <= 0n || spent > atoms(q.cost, quote) || received !== expected)
           throw Error('PRICE_CHANGED_REVIEW_AGAIN');
         // Commit the buy, native reserve and durable outbox reference together.
         // The existing rails worker handles broadcast and polling after commit.
         const transfer = rails.request(owner, 'withdrawal', {
           clientId: q.id,
           symbol: q.symbol,
-          amount: q.net,
+          amount: units(received, base),
+          fee: q.networkFee,
           address: q.address,
         });
-        if (transfer.status !== 'reserved' || this.store.getBalanceAmount(owner, base.tokenId) !== before)
-          throw Error('PAYOUT_RESERVE_FAILED');
+        if (transfer.status !== 'reserved') throw Error('PAYOUT_RESERVE_FAILED');
         db.run('UPDATE payouts SET order_id=?,transfer_id=?,spent=? WHERE id=?', [
           order.id,
           transfer.id,

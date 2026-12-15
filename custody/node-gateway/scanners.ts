@@ -7,6 +7,7 @@ export type Batch = { next: Checkpoint; events: Deposit[] };
 export type Scanner = {
   network: string;
   confirmations: number;
+  /** The last final block or slot. A route starts here, so a reorg at the tip cannot strand it. */
   head(): Promise<Checkpoint>;
   validate(address: string): Promise<void>;
   scan(address: string, cursor: Checkpoint, head: Checkpoint): Promise<Batch>;
@@ -60,7 +61,8 @@ export function bitcoin(rpc: Rpc): Scanner {
     async head() {
       const info = object(await rpc('getblockchaininfo'));
       if (info['chain'] !== 'regtest' || info['initialblockdownload'] !== false) throw Error('BTC_REGTEST_REQUIRED');
-      return point(position(info['blocks']), hash(info['bestblockhash']));
+      const height = Math.max(0, position(info['blocks']) - depth + 1);
+      return point(height, await blockHash(height));
     },
     async validate(address) {
       field(address, /^bcrt1[a-z0-9]{10,80}$/);
@@ -72,7 +74,7 @@ export function bitcoin(rpc: Rpc): Scanner {
         throw Error('BTC_CHECKPOINT_CHANGED');
       let next = cursor;
       const events: Deposit[] = [];
-      const end = Math.min(head.height - depth + 1, cursor.height + 64);
+      const end = Math.min(head.height, cursor.height + 64);
       for (let height = cursor.height + 1; height <= end; height++) {
         const key = await blockHash(height);
         const block = object(await rpc('getblock', [key, 2]));

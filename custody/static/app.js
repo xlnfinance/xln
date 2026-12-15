@@ -150,7 +150,7 @@ function listMarkets() {
           esc(base.symbol + ' / ' + quote.symbol) +
           '</strong>' +
           '<small>' +
-          esc(enabled ? base.network : 'Native settlement offline') +
+          esc(enabled ? base.network : 'Not listed on this exchange') +
           '</small></button>',
       )
       .join('') || '<div class="empty">No matching markets.</div>';
@@ -301,6 +301,7 @@ async function boot() {
       sim ? 'Test balances only. No real deposits or withdrawals.' : 'Orders settle to your custody balance.',
     );
     show('environment', true);
+    show('shop-link', config.shop);
     if (config.swapUrl) {
       byId('swap-link').href = validLink(config.swapUrl);
       show('swap-link', true);

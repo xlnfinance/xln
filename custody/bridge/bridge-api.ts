@@ -1,5 +1,6 @@
 import type { BridgeConfig } from './bridge-config';
 import { Exchange, TAKER_BPS, type OrderInput } from '../exchange/exchange';
+import { Listing } from './listing';
 import { ASSETS, MARKETS, getMarket, units } from './markets';
 import { Rails, SocketNetwork } from './rails';
 import type { CustodyStore } from '../store';
@@ -7,14 +8,17 @@ import type { CustodyStore } from '../store';
 export class Bridge {
   readonly rails: Rails;
   readonly exchange: Exchange;
+  readonly listing: Listing;
 
   constructor(
     private readonly store: CustodyStore,
     private readonly config: BridgeConfig,
     private readonly walletUrl: string,
   ) {
-    this.rails = new Rails(store, config, config.socket ? new SocketNetwork(config.socket) : undefined);
-    this.exchange = new Exchange(store.db);
+    this.listing = new Listing(store.db, config.mode === 'simulation');
+    const network = config.socket ? new SocketNetwork(config.socket) : undefined;
+    this.rails = new Rails(store, config, network, this.listing);
+    this.exchange = new Exchange(store.db, this.listing);
   }
 
   catalog() {
@@ -23,16 +27,19 @@ export class Bridge {
       walletUrl: this.walletUrl,
       swapUrl: new URL('/ui/swap?mode=same', this.walletUrl).href,
       feeBps: TAKER_BPS,
-      markets: MARKETS.map(({ id, base, quote, lot, tick }) => ({
-        id,
-        base: base.symbol,
-        quote: quote.symbol,
-        lot: units(lot, base),
-        tick: units(tick, quote),
-        enabled: this.rails.available(base),
+      markets: MARKETS.map(market => ({
+        id: market.id,
+        base: market.base.symbol,
+        quote: market.quote.symbol,
+        lot: units(market.lot, market.base),
+        tick: units(market.tick, market.quote),
+        enabled: this.rails.enabled(market.base),
+        ...this.listing.market(market),
+        upcoming: this.listing.upcoming(market.id),
       })),
       assets: ASSETS.map(asset => ({
         ...asset,
+        ...this.listing.asset(asset),
         network: this.rails.networkName(asset),
         rail: asset.network === 'XLN' ? 'xln' : 'native',
         enabled: this.rails.available(asset),
@@ -63,7 +70,8 @@ export class Bridge {
     switch (path) {
       case '/api/orders': {
         const order = body as OrderInput;
-        if (!this.rails.available(getMarket(order.market).base)) throw new Error('MARKET_OFFLINE');
+        // Trading needs no live node: both sides are already inside the ledger.
+        if (!this.rails.enabled(getMarket(order.market).base)) throw new Error('MARKET_OFFLINE');
         return { order: this.exchange.place(user, order) };
       }
       case '/api/cancel': {
