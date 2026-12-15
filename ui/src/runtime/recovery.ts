@@ -78,6 +78,12 @@ export function readRecovery(vaultId: string | null): RecoveryConfig {
   return vaultId ? (readAll()[vaultId] ?? EMPTY) : EMPTY;
 }
 
+/** Towers receiving backups now. "This device only" keeps the list but uploads nothing, so an old copy there is not protection. */
+export function activeTowers(vaultId: string | null): string[] {
+  const { mode, towers } = readRecovery(vaultId);
+  return mode === 'tower' ? towers : [];
+}
+
 export function saveRecovery(vaultId: string, config: RecoveryConfig): RecoveryConfig {
   const next = validateRecovery(config);
   localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...readAll(), [vaultId]: next }));

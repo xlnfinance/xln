@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { classifyRuntimeRecoveryDiscoveryFailure, recoveryFailureErrorText } from '@xln/core/node/storage/recovery/discovery/failures';
 import { finalizeHostedBoot, rollbackFailedBoot } from './boot-transaction';
 import { savePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
-import { assertBackupTowerReceipt } from './recovery';
+import { activeTowers, assertBackupTowerReceipt, readRecovery, saveRecovery } from './recovery';
 import { recoveryDiscoveryError } from './recovery-failure';
 
 function explain(...messages: string[]): string {
@@ -219,6 +219,26 @@ test('savePasswordVault fails closed when session ownership is lost before local
     expect(backing.size).toBe(0);
   } finally {
     if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
+
+test('"This device only" keeps the tower list but claims no tower protection', () => {
+  const stored = new Map<string, string>();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) },
+  });
+  try {
+    const towers = ['https://tower.example'];
+    saveRecovery('vault', { mode: 'tower', towers });
+    expect(activeTowers('vault')).toEqual(towers);
+    saveRecovery('vault', { mode: 'local', towers });
+    expect(readRecovery('vault').towers).toEqual(towers);
+    expect(activeTowers('vault')).toEqual([]);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
     else Reflect.deleteProperty(globalThis, 'localStorage');
   }
 });

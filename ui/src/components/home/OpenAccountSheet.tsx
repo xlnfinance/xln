@@ -3,16 +3,18 @@ import {
   readSavedCollateralPolicy,
 } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
+import { hasTokenUsdRate } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { useState } from 'react';
 import { Sheet } from '../Sheet';
 import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
 import { accountDisputeConfig, gossipProfile } from '../../runtime/financial/roles';
+import { collateralPolicyInputs } from '../../runtime/financial/collateral-policy';
 import { parseAmount, shortId, amountInputText } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { WalletView } from '../../runtime/views';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
-import { useAdapterRead } from '../../runtime/hooks';
+import { useAdapterRead, useSubmission } from '../../runtime/hooks';
 import { getEmbeddedEnv } from '../../runtime/adapter';
 import { accountOpenedOrPending } from '../../runtime/hosted';
 import { prepareAccountRoutes } from '../../runtime/account-routes';
@@ -28,14 +30,16 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
     { entityId: targetId },
   );
   const summaries = peerRead.data ?? wallet.summaries;
-  const [creditText, setCreditText] = useState('');
+  const [typedCredit, setTypedCredit] = useState<string | null>(null);
   const [policy] = useState(readSavedCollateralPolicy);
   const [autoCollateral, setAutoCollateral] = useState(policy.mode === 'autopilot');
-  const [softText, setSoftText] = useState(String(policy.softLimitUsd));
-  const [hardText, setHardText] = useState(String(policy.hardLimitUsd));
-  const [feeText, setFeeText] = useState(String(policy.maxFeeUsd));
-  const [submitting, setSubmitting] = useState(false);
+  const [edited, setEdited] = useState<Partial<ReturnType<typeof collateralPolicyInputs>>>({});
+  const { busy, submit } = useSubmission<'open'>();
   const meta = getTokenMeta(selectedTokenId);
+  // Dollars on this device, token units in the signed Account: derived on render, since the catalog loads late.
+  const limits = { ...collateralPolicyInputs(policy, selectedTokenId, meta.decimals), ...edited };
+  const hubCredit = wallet.hubs.has(targetId) && hasTokenUsdRate(selectedTokenId) ? getHubOpeningCredit(selectedTokenId) : 0n;
+  const creditText = typedCredit ?? (targetId ? amountInputText(hubCredit, meta.decimals) : '');
   const existing = new Set(wallet.accounts.map(account => account.counterpartyId));
   const jurisdiction = wallet.frame?.activeEntity?.core.config.jurisdiction;
   const targetJurisdiction = summaries.find(summary => summary.entityId.toLowerCase() === targetId)?.jurisdiction;
@@ -51,16 +55,16 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       toast('Choose a counterparty in the same jurisdiction and contract stack.', 'danger');
       return;
     }
-    setSubmitting(true);
-    try {
+    await submit('open', async () => {
+      if (meta.verified !== true) throw new Error('Token metadata unavailable from Depository');
       const creditAmount = creditText.trim() ? parseAmount(creditText, meta.decimals) : 0n;
       // Same optional policy the SvelteKit hub onboarding attaches: the hub tops up
       // collateral on its own once the soft limit is crossed, up to the hard limit.
       let rebalancePolicy: { r2cRequestSoftLimit: bigint; hardLimit: bigint; maxAcceptableFee: bigint } | null = null;
       if (autoCollateral && wallet.hubs.has(targetId)) {
-        const r2cRequestSoftLimit = parseAmount(softText || '0', meta.decimals);
-        const hardLimit = parseAmount(hardText || '0', meta.decimals);
-        const maxAcceptableFee = parseAmount(feeText || '0', meta.decimals);
+        const r2cRequestSoftLimit = parseAmount(limits.soft || '0', meta.decimals);
+        const hardLimit = parseAmount(limits.hard || '0', meta.decimals);
+        const maxAcceptableFee = parseAmount(limits.fee || '0', meta.decimals);
         if (r2cRequestSoftLimit <= 0n || hardLimit < r2cRequestSoftLimit || maxAcceptableFee < 0n)
           throw new Error('Soft limit must be positive and the hard limit at least as large');
         rebalancePolicy = { r2cRequestSoftLimit, hardLimit, maxAcceptableFee };
@@ -100,11 +104,12 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       ]);
       toast('Account proposed');
       onClose();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : String(error), 'danger');
-    } finally {
-      setSubmitting(false);
-    }
+    });
+  };
+
+  const chooseTarget = (id: string): void => {
+    setTargetId(id);
+    setTypedCredit(null);
   };
 
   /** Routing fee, swap fee and jurisdiction, straight off the signed profile. */
@@ -129,10 +134,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
             type="button"
             className={`picker-option${targetId === id ? ' active' : ''}`}
             style={{ padding: '10px 10px' }}
-            onClick={() => {
-              setTargetId(id);
-              setCreditText(wallet.hubs.has(id) ? amountInputText(getHubOpeningCredit(selectedTokenId), meta.decimals) : '0');
-            }}
+            onClick={() => chooseTarget(id)}
           >
             <span className="t">
               {wallet.names.get(id) || 'Entity'}
@@ -148,11 +150,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
           className="input mono"
           placeholder="or paste an entity id, 0x…"
           value={targetId}
-          onChange={event => {
-            const id = event.target.value.trim().toLowerCase();
-            setTargetId(id);
-            setCreditText(wallet.hubs.has(id) ? amountInputText(getHubOpeningCredit(selectedTokenId), meta.decimals) : '0');
-          }}
+          onChange={event => chooseTarget(event.target.value.trim().toLowerCase())}
           spellCheck={false}
           data-testid="open-account-target"
         />
@@ -180,12 +178,17 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
             placeholder="0.00"
             inputMode="decimal"
             value={creditText}
-            onChange={event => setCreditText(event.target.value)}
+            onChange={event => setTypedCredit(event.target.value)}
             data-testid="open-account-credit"
           />
           <span className="muted">{meta.symbol}</span>
         </div>
         <p className="note">Credit lets them owe you up to this amount, so they can pay you without pre-funding.</p>
+        {meta.verified !== true ? (
+          <p className="note" role="alert">
+            Token metadata unavailable from Depository for token #{selectedTokenId}.
+          </p>
+        ) : null}
       </div>
       {wallet.hubs.has(targetId) ? (
         <div className="field">
@@ -205,27 +208,27 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
                   className="input"
                   placeholder="Soft limit"
                   inputMode="decimal"
-                  value={softText}
-                  onChange={event => setSoftText(event.target.value)}
+                  value={limits.soft}
+                  onChange={event => setEdited(current => ({ ...current, soft: event.target.value }))}
                 />
                 <input
                   className="input"
                   placeholder="Hard limit"
                   inputMode="decimal"
-                  value={hardText}
-                  onChange={event => setHardText(event.target.value)}
+                  value={limits.hard}
+                  onChange={event => setEdited(current => ({ ...current, hard: event.target.value }))}
                 />
                 <input
                   className="input"
                   placeholder="Max fee"
                   inputMode="decimal"
-                  value={feeText}
-                  onChange={event => setFeeText(event.target.value)}
+                  value={limits.fee}
+                  onChange={event => setEdited(current => ({ ...current, fee: event.target.value }))}
                 />
               </div>
               <p className="note">
                 When what the hub owes you passes the soft limit, it locks collateral for you (up to the hard limit) and
-                charges at most this fee per top-up.
+                charges at most this fee per top-up. Amounts are in {meta.symbol}.
               </p>
             </div>
           ) : null}
@@ -234,11 +237,11 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       <button
         type="button"
         className="btn"
-        disabled={!commandReady || !/^0x[0-9a-f]{64}$/.test(targetId) || !compatibleTarget || submitting}
+        disabled={!commandReady || !/^0x[0-9a-f]{64}$/.test(targetId) || !compatibleTarget || meta.verified !== true || busy !== null}
         onClick={() => void openAccount()}
         data-testid="open-account-submit"
       >
-        {submitting ? 'Proposing…' : 'Propose account'}
+        {busy ? 'Proposing…' : 'Propose account'}
       </button>
     </Sheet>
   );

@@ -9,7 +9,7 @@ import { formatAmount, formatLimit, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { walletLendingBalance } from '../../runtime/financial/lending-balance';
 import { usdOf } from '../../runtime/financial/prices';
-import { readRecovery } from '../../runtime/recovery';
+import { activeTowers } from '../../runtime/recovery';
 import type { TokenTotals, WalletView } from '../../runtime/views';
 import { UnifiedCapacityBar } from './UnifiedCapacityBar';
 
@@ -68,7 +68,7 @@ export function BalancePanel({
   const blocked = !commandReady || !wallet.frame || Boolean(wallet.error);
   const all = places.onchain && places.reserve && places.accounts;
   const disputedCount = wallet.accounts.filter(account => account.disputed).length;
-  const towerCount = readRecovery(activeVaultId).towers.length;
+  const towerCount = activeTowers(activeVaultId).length;
   const protectionTone = disputedCount > 0 ? 'danger' : towerCount > 0 ? 'protected' : 'warn';
 
   return (

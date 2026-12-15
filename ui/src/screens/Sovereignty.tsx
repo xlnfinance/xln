@@ -8,7 +8,7 @@ import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
 import { Watchtower } from '../components/Watchtower';
 import { getAdapter, getEmbeddedEnv } from '../runtime/adapter';
-import { readRecovery } from '../runtime/recovery';
+import { activeTowers } from '../runtime/recovery';
 import { useApp } from '../runtime/store';
 import { formatUsd, shortId, timeAgo } from '../runtime/format';
 import { useWallet } from '../runtime/views';
@@ -44,6 +44,7 @@ export function Sovereignty() {
 		return () => window.removeEventListener('xln-recovery-updated', onUpdated);
 	}, [refreshDesktopBackup]);
 	const toast = useApp(s => s.toast);
+	const assetsLoaded = useApp(s => s.externalWallet !== null);
 	const wallet = useWallet(entityId);
 	const vault = vaults.find(entry => entry.id === activeVaultId) ?? null;
 	const adapter = getAdapter();
@@ -88,7 +89,7 @@ export function Sovereignty() {
 		} finally { setExporting(false); }
 	};
 
-	const towers = readRecovery(activeVaultId).towers;
+	const towers = activeTowers(activeVaultId);
 	const focusTowerInput = () => {
 		const el = document.querySelector<HTMLInputElement>('[data-testid="watchtower-url"]');
 		el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -115,7 +116,8 @@ export function Sovereignty() {
 			) : null}
 			<div className="two-col sovereignty-col">
 				<div>
-					<div className="hero" data-testid="sovereignty-hero">
+					{/* This page opens without a balance read; a total with the on-chain part missing would be wrong. */}
+					{assetsLoaded ? <div className="hero" data-testid="sovereignty-hero">
 						<div className="hero-pair">
 							<div>
 								<div className="hero-label">Backed on-chain</div>
@@ -157,7 +159,7 @@ export function Sovereignty() {
 								Keep your wallet online or add a watchtower. Unsecured promises are not guaranteed if a counterparty defaults.
 							</p>
 						</details>
-					</div>
+					</div> : null}
 
 					<div className="card" data-testid="sovereignty-keys">
 						<h3 className="caps">Keys</h3>

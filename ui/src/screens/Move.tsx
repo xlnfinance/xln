@@ -6,9 +6,10 @@ import { Icon } from '../components/Icons';
 import { PendingBatch } from '../components/PendingBatch';
 import { TokenPicker } from '../components/TokenPicker';
 import { useApp } from '../runtime/store';
+import { useSubmission } from '../runtime/hooks';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { peekXLN } from '../runtime/xln-loader';
-import { formatMoney, parseAmount, amountInputText } from '../runtime/format';
+import { formatMoney, amountInputText, signableAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { usdOf } from '../runtime/financial/prices';
 import {
@@ -62,7 +63,7 @@ export function Move() {
 	const [targetEntityId, setTargetEntityId] = useState('');
 	const [reserveRecipientId, setReserveRecipientId] = useState('');
 	const [externalRecipient, setExternalRecipient] = useState('');
-	const [busy, setBusy] = useState<MoveMode | 'approve' | 'direct' | null>(null);
+	const { busy, submit } = useSubmission<MoveMode | 'approve' | 'direct'>();
 	const fundingRequest = useMemo(() => {
 		try { return { funding: readPaymentFunding(params), error: '' }; }
 		catch (error) { return { funding: null, error: error instanceof Error ? error.message : String(error) }; }
@@ -107,13 +108,7 @@ export function Move() {
 		if (!targetHubId && firstAccount && recipientId === wallet.entityId) setTargetHubId(firstAccount);
 	}, [firstAccount, sourceAccountId, targetHubId, recipientId, wallet.entityId]);
 
-	const amount = useMemo(() => {
-		try {
-			return parseAmount(amountText, meta.decimals);
-		} catch {
-			return 0n;
-		}
-	}, [amountText, meta.decimals]);
+	const amount = signableAmount(amountText, meta) ?? 0n;
 	// Local runtimes expose J-adapter mode directly; remote wallets fall back to jurisdiction chainId.
 	const env = getEmbeddedEnv();
 	const xln = peekXLN();
@@ -154,7 +149,8 @@ export function Move() {
 			targetAccountHasToken,
 		});
 	const draftIssue = check('draft');
-	const nowIssue = fundingRequest.error || (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)
+	const nowIssue = fundingRequest.error || (meta.verified ? null : 'Token metadata unavailable from Depository')
+		|| (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)
 		|| (funding && hasSentBatch(wallet.frame) ? 'Wait for your on-chain batch to be confirmed.' : null) || check('now');
 	const needsAllowance = from === 'external' && !direct && amount > 0n && (externalRow?.allowance ?? 0n) < amount;
 	const destination = to === 'reserve' ? intent.reserveRecipientId : recipientId;
@@ -166,48 +162,36 @@ export function Move() {
 	});
 
 	const go = async (mode: MoveMode): Promise<void> => {
-		if (!wallet.signerId || busy || fundingSubmitted || !fundingOwnerMatches || fundingRequest.error) return;
-		setBusy(mode);
-		let claimed = false;
-		try {
-			if (funding) { claimFundingSubmission(fundingKey); claimed = true; }
-			await submitMove(wallet.entityId, wallet.signerId, intent, mode);
-			toast(mode === 'draft' ? 'Added to the on-chain batch' : from === 'account' ? 'Settlement proposed to the counterparty' : 'Signed and sent to the chain');
+		if (!wallet.signerId || fundingSubmitted || !fundingOwnerMatches || fundingRequest.error) return;
+		await submit(mode, async () => {
+			if (funding) claimFundingSubmission(fundingKey);
+			try {
+				await submitMove(wallet.entityId, wallet.signerId, intent, mode);
+			} catch (error) {
+				if (funding) releaseFundingSubmission(fundingKey);
+				throw error;
+			}
+			toast(mode === 'draft' ? 'Added to the on-chain batch' : from === 'account' ? 'Settlement proposed to the counterparty' : 'Submitted; waiting for the chain to confirm');
 			if (!funding) {
 				setAmountText('');
 				if (mode === 'now') navigate('/');
 			}
-		} catch (error) {
-			if (claimed) releaseFundingSubmission(fundingKey);
-			toast(error instanceof Error ? error.message : String(error), 'danger');
-		} finally {
-			setBusy(null);
-		}
+		});
 	};
 	const approve = async (): Promise<void> => {
 		if (!wallet.signerId || !externalRow) return;
-		setBusy('approve');
-		try {
+		await submit('approve', async () => {
 			await approveDepository(wallet.entityId, wallet.signerId, externalRow.tokenAddress, amount, tokenId);
 			toast(`Depository may now pull ${formatMoney(amount, meta.decimals)} ${meta.symbol}`);
-		} catch (error) {
-			toast(error instanceof Error ? error.message : String(error), 'danger');
-		} finally {
-			setBusy(null);
-		}
+		});
 	};
 	const sendDirect = async (): Promise<void> => {
 		if (!wallet.signerId || !externalRow) return;
-		setBusy('direct');
-		try {
+		await submit('direct', async () => {
 			const hash = await sendExternal(wallet.entityId, wallet.signerId, externalRow.tokenAddress, intent.externalRecipient, amount);
 			toast(`Sent on-chain · ${hash.slice(0, 10)}…`);
 			setAmountText('');
-		} catch (error) {
-			toast(error instanceof Error ? error.message : String(error), 'danger');
-		} finally {
-			setBusy(null);
-		}
+		});
 	};
 
 	const accountIdFor = (side: 'from' | 'to'): string =>

@@ -8,6 +8,7 @@ import {
 } from '../../../frontend/src/lib/utils/xlnInvoice';
 import {
   buildHandleDirectoryMessage,
+  resolveHandleFromProfiles,
   resolveXlnHandle,
   type SignedHandleDirectoryRecord,
 } from '../runtime/handles';
@@ -38,8 +39,12 @@ test('a picked recipient retains its identity despite duplicate or changed gossi
 });
 
 test('editing a selection to an ambiguous typed name refuses payment until an explicit pick', () => {
-  expect(resolvePayRecipient(' ALICE ', null, known)).toEqual({ target: '', ambiguous: true });
-  expect(resolvePayRecipient('Alice', null, [{ entityId: first, label: 'Alice' }])).toEqual({
+  expect(resolvePayRecipient(' ALICE ', null, known, resolveHandleFromProfiles('alice', known))).toEqual({
+    target: '',
+    ambiguous: true,
+  });
+  const alone = [{ entityId: first, label: 'Alice' }];
+  expect(resolvePayRecipient('Alice', null, alone, resolveHandleFromProfiles('alice', alone))).toEqual({
     target: first,
     ambiguous: false,
   });
@@ -134,14 +139,11 @@ test('resolveXlnHandle verifies Foundation signed directory records before falli
     target: first,
     ambiguous: false,
   });
-  expect(resolvePayRecipient('homakov', null, [{ entityId: second, label: 'homakov' }])).toEqual({
-    target: second,
-    ambiguous: false,
-  });
-  expect(resolvePayRecipient('homakov', null, gossipClashes)).toEqual({
-    target: '',
-    ambiguous: true,
-  });
+  // While the directory has not answered for this handle, a gossip name is not a recipient.
+  const impostorOnly = [{ entityId: second, label: 'homakov' }];
+  const pending = { target: '', ambiguous: false };
+  expect(resolvePayRecipient('homakov', null, impostorOnly)).toEqual(pending);
+  expect(resolvePayRecipient('homakov', null, impostorOnly, resolveHandleFromProfiles('other', impostorOnly))).toEqual(pending);
 
   // Untrusted signer, tampered payload, or expired record resolves through gossip and refuses to guess.
   const untrusted = await signDirectoryRecord(impostor, 'homakov', second);
@@ -164,6 +166,15 @@ test('resolveXlnHandle verifies Foundation signed directory records before falli
     verified: false,
     ambiguous: false,
   });
+});
+
+test('a self-signed directory record is worth nothing when no trusted signer is configured', async () => {
+  const impostor = Wallet.createRandom();
+  const record = await signDirectoryRecord(impostor, 'homakov', second);
+  for (const trustedSigners of [[], undefined]) {
+    const resolved = await resolveXlnHandle('@homakov', [], { lookup: () => record, trustedSigners });
+    expect(resolved).toMatchObject({ entityId: '', source: 'none', verified: false });
+  }
 });
 
 test('resolveXlnHandle fetches configured directory URL cleanly and falls back on network failure', async () => {

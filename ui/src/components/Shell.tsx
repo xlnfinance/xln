@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
-import { NavLink, useLocation, useNavigationType } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigationType } from 'react-router-dom';
 import { useApp } from '../runtime/store';
 import type { ComponentType, ReactNode } from 'react';
 import { Icon, type IconName } from './Icons';
@@ -55,6 +55,9 @@ const NAV: Array<{ to: string; label: string; icon: IconName; match: (pathname: 
 /** Screens with their own back control and one primary action; the tab bar would compete with them on a phone. */
 const FLOW_ROUTES = new Set(['/pay', '/receive', '/swap', '/move']);
 
+/** Screens that stay open while the chain RPC is down: keys, backups and the RPC setting itself must never wait for balances. */
+const OPEN_WITHOUT_ASSETS = new Set(['/lend', '/settings', '/sovereignty']);
+
 export type WalletLayoutProps = { wallet: WalletView; children: ReactNode };
 
 export function Shell({ children, layout: Layout }: {
@@ -76,7 +79,7 @@ export function Shell({ children, layout: Layout }: {
     wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress,
     wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId,
   );
-  const showContent = assets.ready || pathname.startsWith('/lend');
+  const showContent = assets.ready || OPEN_WITHOUT_ASSETS.has(pathname);
   const [contentMounted, setContentMounted] = useState(false);
   useEffect(() => {
     if (showContent) setContentMounted(true);
@@ -123,6 +126,7 @@ export function Shell({ children, layout: Layout }: {
               <button className="btn" onClick={assets.retry}>
                 Retry
               </button>
+              <Link className="btn quiet" to="/sovereignty">Keys and backup</Link>
               <AssetRpcRecovery name={wallet.jurisdiction} onReplaced={assets.retry} />
             </>
           )}

@@ -1,0 +1,46 @@
+import { expect, test } from 'bun:test';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { AccountView, WalletView } from '../../runtime/views';
+
+const ensureDom = () => {
+  const g = globalThis as Record<string, unknown>;
+  g['__XLN_UI_DIAGNOSTICS__'] ??= false;
+  g['document'] ??= {
+    documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
+    head: { appendChild: () => {} },
+    querySelector: () => null,
+    createElement: () => ({ rel: '', href: '' }),
+  };
+  g['localStorage'] ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+};
+
+const hubOn = (chainId: number): AccountView =>
+  ({
+    counterpartyId: '0xdfcb'.padEnd(66, '0'),
+    label: 'Hub 1',
+    isHub: true,
+    isLeft: true,
+    tokens: [],
+    disputed: false,
+    dispute: 'none',
+    settlement: 'none',
+    doc: { state: { domain: { chainId, depositoryAddress: '' } } },
+  }) as unknown as AccountView;
+const wallet = { entityId: '0x11'.padEnd(66, '0'), signerId: '0x11'.padEnd(42, '0'), summaries: [] } as unknown as WalletView;
+
+test('load testing exists only for an account signed on a valueless chain, even when opened by tab id', async () => {
+  ensureDom();
+  const { ManageSheet } = await import('./ManageSheet');
+  const render = (chainId: number) =>
+    renderToStaticMarkup(
+      <ManageSheet account={hubOn(chainId)} wallet={wallet} onClose={() => {}} initialTab="load-testing" />,
+    );
+  const testnet = render(31337);
+  expect(testnet).toContain('manage-tab-load-testing');
+  expect(testnet).toContain('load-test-start');
+  for (const valuable of [1, 8453, 728126428]) {
+    const html = render(valuable);
+    expect(html).toContain('manage-tab-collateral');
+    expect(html).not.toContain('load-test');
+  }
+});

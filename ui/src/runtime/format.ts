@@ -97,6 +97,17 @@ export function parseAmount(input: string, decimals: TokenDecimals): bigint {
 	return whole * 10n ** BigInt(decimals) + fraction;
 }
 
+/** A typed amount a person may sign, or null: unconfirmed decimals must refuse, since guessing 18 multiplies USDC by 10^12. */
+export function signableAmount(text: string, meta: { decimals: TokenDecimals; verified?: boolean }): bigint | null {
+	if (meta.verified !== true) return null;
+	try {
+		const value = parseAmount(text, meta.decimals);
+		return value > 0n ? value : null;
+	} catch {
+		return null;
+	}
+}
+
 /** Exact input text for a bigint amount: "730.5" (no grouping, no trailing zeros). */
 export function amountInputText(value: bigint, decimals: TokenDecimals): string {
 	const base = 10n ** BigInt(decimals);

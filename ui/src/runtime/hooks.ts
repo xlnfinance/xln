@@ -3,6 +3,7 @@ import type { RuntimeAdapter, RuntimeAdapterReadQuery } from '@xln/core/node/api
 import { getAdapter } from './adapter';
 import { useApp } from './store';
 import { createActivityPageReader } from './financial/activity-reader';
+import { createSubmissionGuard } from './submission';
 
 export type ReadState<T> = {
   data: T | null;
@@ -10,6 +11,15 @@ export type ReadState<T> = {
   loading: boolean;
   refresh: () => void;
 };
+
+/** The one way a form sends a command: `busy` names the action in flight, and a failure is always shown. */
+export function useSubmission<Action extends string>(onError?: (message: string) => void) {
+  const [busy, setBusy] = useState<Action | null>(null);
+  const [submit] = useState(() =>
+    createSubmissionGuard<Action>(setBusy, onError ?? (message => useApp.getState().toast(message, 'danger'))),
+  );
+  return { busy, submit };
+}
 
 type SharedInFlight = { key: string; height: number; promise: Promise<unknown> };
 type SharedCacheEntry = { height: number; value: unknown };

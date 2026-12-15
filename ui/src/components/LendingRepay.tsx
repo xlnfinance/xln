@@ -5,6 +5,7 @@ import { parseAmount } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { sendEntityTxs } from '../runtime/tx';
 import { getAdapter } from '../runtime/adapter';
+import { useSubmission } from '../runtime/hooks';
 import { useApp } from '../runtime/store';
 
 export function LendingRepay({
@@ -17,7 +18,7 @@ export function LendingRepay({
   onSubmitted: () => void;
 }) {
   const [amount, setAmount] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { busy, submit } = useSubmission<'repay'>();
   const toast = useApp(s => s.toast);
   const commandReady = useApp(s => s.commandReady);
   const externalWallet = useApp(s => s.externalWallet);
@@ -30,15 +31,14 @@ export function LendingRepay({
   const meta = getTokenMeta(loan.tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
   const isPartial = amount.trim().length > 0;
-  const baseDisabled = busy || !wallet.signerId || !commandReady;
+  const baseDisabled = busy !== null || !wallet.signerId || !commandReady;
   const inputDisabled = baseDisabled || (!tokenMetadataVerified && !isPartial);
   const buttonDisabled = baseDisabled || (isPartial && !tokenMetadataVerified);
   const repay = async () => {
     if (buttonDisabled) return;
     const capturedAdapter = getAdapter();
     if (!capturedAdapter) return;
-    setBusy(true);
-    try {
+    await submit('repay', async () => {
       const liveState = useApp.getState();
       if (String(liveState.activeEntityId ?? '').trim().toLowerCase() !== wallet.entityId.toLowerCase()) {
         throw new Error('Active entity changed before repayment. Review and retry.');
@@ -59,11 +59,7 @@ export function LendingRepay({
       setAmount('');
       toast('Repayment sent');
       onSubmitted();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : String(error), 'danger');
-    } finally {
-      setBusy(false);
-    }
+    });
   };
   return (
     <div className="stack">

@@ -9,8 +9,9 @@ import { createTestJReplica } from '@xln/core/__tests__/helpers/j-replica';
 import { computeCanonicalStateHashFromEnv } from '@xln/core/node/storage/canonical-hash';
 import { readRuntimeMetadata } from '@xln/core/runtime/loop/loop-environment';
 import type { RuntimeInput, RuntimeReplica } from '@xln/core/runtime/types';
-import { prepareWalletSignerKeys } from './wallet-signers';
-import { deriveAddress } from './keys';
+import { prepareWalletSignerKeys, walletSignerOn } from './wallet-signers';
+import { deriveAddress, walletSignerIndex } from './keys';
+import { recoverySigners } from './recovery';
 
 for (const materializePeriodFrames of [1, 100]) {
   test(`offline wallet restores a secondary signer before signing: materialize every ${materializePeriodFrames}`, async () => {
@@ -166,4 +167,26 @@ test('wallet signer preparation proves exact EOA, jurisdiction path and seed sco
     clearSignerKeys(seed);
     clearSignerKeys(otherSeed);
   }
+});
+
+test('a new entity is signed by the address its network derives, so backups stay possible', () => {
+  const seed = HDNodeWallet.createRandom().mnemonic!.phrase;
+  const primary = deriveAddress(seed, 0);
+  const secondary = deriveAddress(seed, deriveJurisdictionSignerIndex('Secondary'));
+  const walletWith = (...owners: [signerId: string, name: string][]) => {
+    const replicas = owners.map(([signerId, name]) => [
+      `${name}:${signerId}`,
+      { entityId: generateLazyEntityId([signerId], 1n), signerId, state: { config: { jurisdiction: { name } } } },
+    ]);
+    return { state: { eReplicas: new Map(replicas as [string, unknown][]) } } as unknown as RuntimeReplica;
+  };
+  const wallet = walletWith([primary, 'Primary'], [secondary, 'Secondary']);
+  expect(walletSignerOn(wallet, seed, 'Primary')).toBe(primary);
+  expect(walletSignerOn(wallet, seed, 'Secondary')).toBe(secondary);
+  const third = walletSignerOn(wallet, seed, 'Third');
+  expect(walletSignerIndex(seed, third, 'Third')).toBe(deriveJurisdictionSignerIndex('Third'));
+
+  // The defect: the Secondary signer carried into an Entity on Third cannot be re-derived, and one is enough to stop every backup.
+  expect(() => recoverySigners(walletWith([primary, 'Primary'], [secondary, 'Third']), seed)).toThrow('RECOVERY_SIGNER_DERIVATION_UNKNOWN');
+  expect(recoverySigners(walletWith([primary, 'Primary'], [third, 'Third']), seed)).toHaveLength(2);
 });

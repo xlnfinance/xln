@@ -4,7 +4,7 @@ import { isTronChainId } from '@xln/core/node/api/public/runtime-module';
 import { getEmbeddedEnv, requireAdapter } from '../adapter';
 import { getXLN } from '../xln-loader';
 import { useApp } from '../store';
-import { runtimeIdForSeed } from '../keys';
+import { runtimeIdForSeed, walletSignerIndex } from '../keys';
 
 export type BoardMember = { name: string; weight: number };
 export type FormationDraft = { name: string; jurisdiction: string; kind: 'lazy' | 'numbered'; members: BoardMember[]; threshold: number; signerId: string };
@@ -31,7 +31,11 @@ export async function formEntity(draft: FormationDraft): Promise<{ entityId: str
   const depository = network.contracts?.depository;
   const entityRegistry = network.contracts?.entityRegistry;
   if (!depository || !entityRegistry) throw new Error('This network has no configured xln contracts.');
+  // Backups re-derive every signer from the seed and the network; one they cannot prove stops all later backups.
+  const signerIndex = walletSignerIndex(seed, draft.signerId.toLowerCase(), network.name);
+  if (signerIndex === null) throw new Error('This signing address does not belong to your wallet on the selected network.');
   const xln = await getXLN();
+  xln.prewarmNumericSigners(seed, [String(signerIndex + 1)]);
   const members = draft.members.map(member => ({ ...member, name: member.name.trim().toLowerCase() }));
   const localSignerId = members.some(member => member.name === draft.signerId.toLowerCase()) ? draft.signerId.toLowerCase() : null;
   await adapter.ensureOwnerCommandLane();

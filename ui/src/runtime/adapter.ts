@@ -264,10 +264,10 @@ export async function connectEmbedded(
 }
 
 export async function connectRemote(wsUrl: string, authKey?: string): Promise<RuntimeAdapter> {
-  await closing;
+  if (useApp.getState().booting) throw new Error('A wallet is still opening on this device. Try again in a moment.');
+  // An embedded Runtime that is only forgotten keeps signing with no way to lock it: close it and clear its keys first.
+  await lockEmbeddedRuntime();
   const xln = await getXLN();
-  disconnectAdapter();
-
   const adapter = new xln.RemoteRuntimeAdapter();
   const config: RuntimeAdapterConfig = {
     mode: 'remote',

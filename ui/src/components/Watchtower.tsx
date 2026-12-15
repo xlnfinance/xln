@@ -70,7 +70,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
   }, [config.towers, refresh]);
 
   const protecting = coverage.filter(row => row.protecting);
-  const covered = protecting.length > 0;
+  const covered = config.mode === 'tower' && protecting.length > 0;
 
   const setMode = async (mode: RecoveryMode): Promise<void> => {
     if (!activeVaultId) return;

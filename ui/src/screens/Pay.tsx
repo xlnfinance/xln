@@ -23,7 +23,7 @@ import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { useApp } from '../runtime/store';
 import { peekXLN } from '../runtime/xln-loader';
 import { DELIVERY_OPTIONS, eligibleRoutes, quotePaymentRoutes, routeModeError, submitPayment, type PaymentRouteQuote } from '../runtime/financial/payments';
-import { amountInputText, formatAmount, formatExactMoney, formatMoney, formatLimit, parseAmount, shortId } from '../runtime/format';
+import { amountInputText, formatAmount, formatExactMoney, formatMoney, formatLimit, parseAmount, shortId, signableAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { displayEntityName, useWallet, type AccountView } from '../runtime/views';
 
@@ -198,15 +198,7 @@ export function Pay() {
 		return known.filter(entry => entry.label.toLowerCase().includes(clean) || entry.entityId.includes(query));
 	}, [known, query, validTarget]);
 
-	const parsedAmount = useMemo(() => {
-		if (checkout && !meta.verified) return null;
-		try {
-			const value = parseAmount(amountText || '0', meta.decimals);
-			return value > 0n ? value : null;
-		} catch {
-			return null;
-		}
-	}, [amountText, meta.decimals, meta.verified, checkout]);
+	const parsedAmount = signableAmount(amountText, meta);
 
 	// PaymentPanel semantics: the largest single-account capacity, since one route uses one first hop.
 	const capacity = useMemo(() => new Map(wallet.accounts
@@ -530,9 +522,9 @@ export function Pay() {
 						) : null}
 					</div>
 
-					{checkout && !parsedAmount && (
+					{(!meta.verified || (checkout && !parsedAmount)) && (
 						<p className="note" role="status">
-							{meta.verified ? 'The invoice amount is invalid for this asset.' : 'Waiting for the invoice asset on this network.'}
+							{meta.verified ? 'The invoice amount is invalid for this asset.' : `Waiting for the ${checkout ? 'invoice ' : ''}asset on this network.`}
 						</p>
 					)}
 					{quoting && (

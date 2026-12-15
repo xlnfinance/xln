@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { LoadTestingPanel } from './load-testing/Panel';
+import { loadTestAllowed } from './load-testing/runtime';
 import { Icon } from '../Icons';
 import { ClausesPanel } from './ClausesPanel';
 import { DisputeControls } from './DisputeControls';
+import { useSubmission } from '../../runtime/hooks';
 import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
 import { formatMoney, parseAmount, amountInputText } from '../../runtime/format';
@@ -49,7 +51,8 @@ export function ManageSheet({
   const [amountText, setAmountText] = useState('');
   const [creditText, setCreditText] = useState('');
   const [addTokenId, setAddTokenId] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy: sending, submit } = useSubmission<'manage'>();
+  const busy = sending !== null;
 
   useEffect(() => {
     if (initialTab) setTab(initialTab);
@@ -101,31 +104,26 @@ export function ManageSheet({
       : 0n;
   const excess = amount > uncoveredPromise ? amount - uncoveredPromise : 0n;
 
-  const run = async (label: string, work: () => Promise<void>): Promise<void> => {
-    setBusy(true);
-    try {
+  const run = (label: string, work: () => Promise<void>): Promise<void> =>
+    submit('manage', async () => {
       await work();
       toast(label);
       onClose();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : String(error), 'danger');
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   const send = (txs: Parameters<typeof sendEntityTxs>[2]): Promise<unknown> => {
     if (!wallet.signerId) throw new Error('No signer for this entity');
     return sendEntityTxs(wallet.entityId, wallet.signerId, txs);
   };
 
   const proMode = useApp(s => s.proMode);
+  const loadTestable = account.isHub && proMode && loadTestAllowed(account.doc);
   const tabs: Array<{ id: ManageTab; label: string }> = [
     { id: 'collateral', label: 'Collateral' },
     ...(account.isHub ? [{ id: 'credit' as const, label: 'Credit' }] : []),
     { id: 'token', label: 'Add token' },
     { id: 'clauses', label: 'Clauses' },
     { id: 'dispute', label: 'Dispute' },
-    ...(account.isHub && proMode ? [{ id: 'load-testing' as const, label: 'Load Testing' }] : []),
+    ...(loadTestable ? [{ id: 'load-testing' as const, label: 'Load Testing' }] : []),
   ];
 
   return (
@@ -158,7 +156,7 @@ export function ManageSheet({
         ))}
       </div>
 
-      {tab === 'load-testing' ? (
+      {tab === 'load-testing' && loadTestable ? (
         <LoadTestingPanel
           key={`${wallet.entityId}:${counterpartyId}`}
           entityId={wallet.entityId}

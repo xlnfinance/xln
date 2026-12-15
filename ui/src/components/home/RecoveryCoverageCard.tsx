@@ -4,7 +4,7 @@ import { Icon } from '../Icons';
 import { getEmbeddedEnv } from '../../runtime/adapter';
 import { peekXLN } from '../../runtime/xln-loader';
 import { useApp } from '../../runtime/store';
-import { readRecovery, readTowerCoverage, recoveryLookupKey, type TowerCoverage } from '../../runtime/recovery';
+import { activeTowers, readTowerCoverage, recoveryLookupKey, type TowerCoverage } from '../../runtime/recovery';
 import { timeAgo } from '../../runtime/format';
 
 /**
@@ -24,11 +24,11 @@ export function RecoveryCoverageCard({
   const runtimeHeight = useApp(s => s.height);
   const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
   const [coverage, setCoverage] = useState<TowerCoverage[]>([]);
-  const [towers, setTowers] = useState<string[]>(() => readRecovery(activeVaultId).towers);
+  const [towers, setTowers] = useState<string[]>(() => activeTowers(activeVaultId));
   const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
-    setTowers(readRecovery(activeVaultId).towers);
+    setTowers(activeTowers(activeVaultId));
   }, [activeVaultId]);
 
   const xln = peekXLN();
@@ -54,7 +54,7 @@ export function RecoveryCoverageCard({
 
   useEffect(() => {
     const onUpdated = (): void => {
-      setTowers(readRecovery(activeVaultId).towers);
+      setTowers(activeTowers(activeVaultId));
       setRefreshTick(tick => tick + 1);
     };
     window.addEventListener('xln-recovery-updated', onUpdated);

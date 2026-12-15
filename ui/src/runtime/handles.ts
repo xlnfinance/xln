@@ -109,7 +109,8 @@ export function verifyHandleDirectoryRecord(
   if (!recovered || recovered !== signerId) return null;
 
   const allowlist = (options.trustedSigners ?? configuredDirectorySigners()).map(entry => entry.trim().toLowerCase());
-  if (allowlist.length > 0 && !allowlist.includes(recovered)) return null;
+  // A record that only proves its own signature proves nothing: with no trusted signers configured, none is accepted.
+  if (!allowlist.includes(recovered)) return null;
 
   return { handle, entityId, foundationSig, signerId, expiresAt };
 }

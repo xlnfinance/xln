@@ -7,10 +7,15 @@ import {
   paymentRecipientProfiles,
 } from '@xln/frontend/lib/components/Entity/payments/payment-panel-view';
 import { buildSwapPanelRuntimeView } from '@xln/frontend/lib/components/Entity/swap/swap-panel-helpers';
+import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
 import { getEmbeddedEnv } from '../../../runtime/adapter';
 import { sendRuntimeInput } from '../../../runtime/commands';
 import { useApp } from '../../../runtime/store';
 import { peekXLN } from '../../../runtime/xln-loader';
+
+/** A load test spends without asking, so only an Account signed for a valueless chain may carry one. */
+export const loadTestAllowed = (account: { state: { domain: { chainId: number } } } | undefined): boolean =>
+  account !== undefined && VALUELESS_CHAIN_IDS.has(account.state.domain.chainId);
 
 export function createWalletLoadController(input: {
   entityId: string;
@@ -44,6 +49,8 @@ export function createWalletLoadController(input: {
     if (!resolved) throw new Error(`LOAD_TEST_SIGNER_UNAVAILABLE:${entityId}`);
     return resolved;
   };
+  const sourceReplica = () =>
+    swapView().localReplicaEntries.find(entry => entry.entityId === input.entityId)?.replica ?? null;
   const controller = createLoadTestingController({
     sourceEntityId: () => input.entityId,
     selectedHubEntityId: () => input.hubId,
@@ -55,13 +62,14 @@ export function createWalletLoadController(input: {
         networkGraph: env.gossip.getNetworkGraph(),
       }),
     swapView,
-    sourceReplica: () =>
-      swapView().localReplicaEntries.find(entry => entry.entityId === input.entityId)?.replica ?? null,
+    sourceReplica,
     runtimeFunctions: peekXLN,
     resolveSignerId: signer,
     // Identity and snapshot ownership are checked immediately before admission, even after an async route read.
     submitRuntimeInput: value => {
       if (!current()) throw new Error('LOAD_TEST_WALLET_CHANGED');
+      if (!loadTestAllowed(sourceReplica()?.state.accounts.get(input.hubId)))
+        throw new Error('LOAD_TEST_VALUELESS_CHAIN_REQUIRED');
       return sendRuntimeInput(value);
     },
     bestSwapLevel: input.bestSwapLevel,

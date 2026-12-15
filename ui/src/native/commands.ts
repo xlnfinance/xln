@@ -46,10 +46,15 @@ const text = (command: Record<string, unknown>, key: string): string => {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`Enter ${key}.`);
   return value.trim();
 };
+const decimalsOf = (token: number) => {
+  const meta = getTokenMeta(token);
+  if (meta.verified !== true) throw new Error('Token metadata unavailable from Depository');
+  return meta.decimals;
+};
 const amount = (command: Record<string, unknown>, token: number): bigint => {
   const value = parseAmount(
     nativeAmountText(text(command, 'amount'), command['decimalSeparator']),
-    getTokenMeta(token).decimals,
+    decimalsOf(token),
   );
   if (value <= 0n) throw new Error('Amount must be greater than zero.');
   return value;
@@ -113,7 +118,7 @@ async function readPaymentRequest(command: Record<string, unknown>, wallet: Wall
 async function swap(command: Record<string, unknown>, wallet: WalletView, book: BookView) {
   const limit = command['type'] === 'quoteOrder'
     ? nativeLimitAmounts(command, book.baseTokenId, book.quoteTokenId,
-      getTokenMeta(book.baseTokenId).decimals, getTokenMeta(book.quoteTokenId).decimals)
+      decimalsOf(book.baseTokenId), decimalsOf(book.quoteTokenId))
     : null;
   const giveToken = limit ? limit.giveToken : Number(command['token']);
   const wantToken = limit ? limit.wantToken : giveToken === 1 ? 2 : 1;
@@ -126,8 +131,8 @@ async function swap(command: Record<string, unknown>, wallet: WalletView, book: 
     giveToken,
     wantToken,
     give,
-    getTokenMeta(book.baseTokenId).decimals,
-    getTokenMeta(book.quoteTokenId).decimals,
+    decimalsOf(book.baseTokenId),
+    decimalsOf(book.quoteTokenId),
   );
   if (!limit && !quote) throw new Error('There is no liquidity for this swap.');
   if (quote && give > quote.availableGive) throw new Error('This amount exceeds the best available price. Try a smaller swap.');
@@ -194,9 +199,9 @@ async function swap(command: Record<string, unknown>, wallet: WalletView, book: 
       account,
     },
     giveTokenId: giveToken,
-    giveTokenDecimals: getTokenMeta(giveToken).decimals,
+    giveTokenDecimals: decimalsOf(giveToken),
     wantTokenId: wantToken,
-    wantTokenDecimals: getTokenMeta(wantToken).decimals,
+    wantTokenDecimals: decimalsOf(wantToken),
     giveAmount: prepared.effectiveGive,
     priceTicks: prepared.priceTicks,
     expectedWantAmount: prepared.effectiveWant,

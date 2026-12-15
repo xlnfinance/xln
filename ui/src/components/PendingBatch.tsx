@@ -2,6 +2,7 @@ import { requestBatchSpeedUp } from '../runtime/financial/batch-fees';
 import { requireAdapter } from '../runtime/adapter';
 import { BatchFeeWarning, useBatchFeeQuote } from './BatchFeeWarning';
 import { useState } from 'react';
+import { useSubmission } from '../runtime/hooks';
 import type { JBatch } from '@xln/core/node/api/public/runtime-module';
 import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
@@ -63,7 +64,7 @@ export function batchItems(batch: JBatch, self: string, names: Map<string, strin
 export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; compact?: boolean }) {
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
-	const [busy, setBusy] = useState<string | null>(null);
+	const { busy, submit } = useSubmission<'clear' | 'broadcast' | 'rebroadcast'>();
 	const [open, setOpen] = useState(!compact);
 	const state = wallet.frame?.activeEntity?.core?.jBatchState;
 	const draft = state?.batch ?? null;
@@ -80,8 +81,7 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 	const run = async (action: 'clear' | 'broadcast' | 'rebroadcast'): Promise<void> => {
 		const signerId = wallet.signerId;
 		if (!signerId || (action === 'clear' && clearBlocked)) return;
-		setBusy(action);
-		try {
+		await submit(action, async () => {
 			if (action === 'rebroadcast' && feeRead.data) {
 				const sent = await requestBatchSpeedUp({ adapter: requireAdapter(), entityId: wallet.entityId, signerId,
 					quote: feeRead.data, confirm: message => window.confirm(message),
@@ -97,14 +97,10 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 				action === 'clear'
 					? 'Batch cleared'
 					: action === 'broadcast'
-						? 'Batch signed and sent to the chain'
+						? 'Batch submitted; waiting for the chain to confirm'
 						: 'Fee replacement requested',
 			);
-		} catch (error) {
-			toast(error instanceof Error ? error.message : String(error), 'danger');
-		} finally {
-			setBusy(null);
-		}
+		});
 	};
 
 	return (
@@ -146,11 +142,13 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 							Clear
 						</button>
 					</>
-				) : (
+				) : null}
+				{/* A stalled sent batch blocks the draft behind it, so its fee control stays even while a draft waits. */}
+				{sentCount > 0 ? (
 					<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || feeRead.loading || Boolean(feeRead.error)} onClick={() => void run('rebroadcast')}>
 						{busy === 'rebroadcast' ? 'Signing…' : feeRead.data ? `Speed up · ceiling ${feeRead.data.ceilingWei} wei/gas` : 'Re-send'}
 					</button>
-				)}
+				) : null}
 			</div>
 			<p className="note" style={{ marginTop: 8 }}>
 				{mode === 'draft'

@@ -1,6 +1,6 @@
 import type { ParsedXlnInvoice } from '$lib/utils/xlnInvoice';
 import { isFullEntityId } from '../../../frontend/src/lib/components/Entity/workspace/entity-panel-options';
-import { normalizeXlnHandle, resolveHandleFromProfiles, type HandleResolution } from '../runtime/handles';
+import { normalizeXlnHandle, type HandleResolution } from '../runtime/handles';
 
 /** Names are discovery hints, never the identity of a picked recipient. */
 export function resolvePayRecipient(
@@ -15,15 +15,10 @@ export function resolvePayRecipient(
   if (isFullEntityId(query)) return { target: query, ambiguous: false };
   const handle = !query.startsWith('0x') ? normalizeXlnHandle(trimmed) : null;
   if (handle) {
-    if (resolvedHandle && resolvedHandle.handle === handle) {
-      if (resolvedHandle.verified && resolvedHandle.entityId) {
-        return { target: resolvedHandle.entityId, ambiguous: false };
-      }
-      if (resolvedHandle.ambiguous) return { target: '', ambiguous: true };
-      if (resolvedHandle.entityId) return { target: resolvedHandle.entityId, ambiguous: false };
-    }
-    const fromGossip = resolveHandleFromProfiles(handle, known);
-    return { target: fromGossip.entityId, ambiguous: fromGossip.ambiguous };
+    // `resolveXlnHandle` asks the signed directory before gossip. Until it answers for this exact
+    // handle there is no recipient: a gossip name alone could be an impostor the directory corrects.
+    if (resolvedHandle?.handle !== handle) return { target: '', ambiguous: false };
+    return { target: resolvedHandle.entityId, ambiguous: resolvedHandle.ambiguous };
   }
   const matches = new Set(
     known.filter(entry => query && entry.label.toLowerCase() === query).map(entry => entry.entityId),

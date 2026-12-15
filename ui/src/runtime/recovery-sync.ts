@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { getEmbeddedEnv } from './adapter';
 import { getDesktopBridge } from './desktop';
-import { backupToTowers, encryptTip, readRecovery } from './recovery';
+import { activeTowers, backupToTowers, encryptTip } from './recovery';
 import { useApp } from './store';
 import { peekXLN } from './xln-loader';
 
@@ -18,14 +18,14 @@ export function useRecoverySync(): void {
 		let lastError = '';
 		const sync = async (): Promise<void> => {
 			try {
-				const config = readRecovery(vaultId);
+				const towers = activeTowers(vaultId);
 				const height = useApp.getState().height;
-				const towerKey = `${height}:${config.towers.join(',')}`;
+				const towerKey = `${height}:${towers.join(',')}`;
 				const desktop = getDesktopBridge();
 				const xln = peekXLN();
 				const env = getEmbeddedEnv();
 				if (xln && env && height > 0) {
-					const needsTower = config.mode === 'tower' && towerKey !== savedTowerKey;
+					const needsTower = towers.length > 0 && towerKey !== savedTowerKey;
 					const needsDesktop = Boolean(desktop?.saveRecoveryBundle) && height > savedDesktopHeight;
 					const errors: string[] = [];
 					if (needsDesktop && desktop?.saveRecoveryBundle) {
@@ -46,7 +46,7 @@ export function useRecoverySync(): void {
 					}
 					if (needsTower) {
 						try {
-							const results = await backupToTowers(xln, env, seed, config.towers);
+							const results = await backupToTowers(xln, env, seed, towers);
 							const towerErrors = results.filter(row => row.error).map(row => `${row.url}: ${row.error}`);
 							if (towerErrors.length) throw new Error(towerErrors.join(' · '));
 							savedTowerKey = towerKey;

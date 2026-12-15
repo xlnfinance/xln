@@ -1,6 +1,6 @@
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { expect, test } from 'bun:test';
-import { formatExactMoney, formatLimit, formatMoney, parseAmount } from './format';
+import { formatExactMoney, formatLimit, formatMoney, parseAmount, signableAmount } from './format';
 
 test('amount input never reinterprets a comma', () => {
   expect(parseAmount('1.5', asTokenDecimals(6))).toBe(1_500_000n);
@@ -30,4 +30,11 @@ test('exact money preserves every sub-cent digit and keeps two cents for whole a
   expect(formatExactMoney(1_500_000n, asTokenDecimals(6))).toBe('1.50');
   expect(formatExactMoney(1_004_999n, asTokenDecimals(6))).toBe('1.004999');
   expect(formatExactMoney(0n, asTokenDecimals(6))).toBe('0.00');
+});
+
+test('an amount of a token with unconfirmed decimals cannot be signed', () => {
+  // 5 USDC read with the placeholder 18 decimals would be 5,000,000,000,000 USDC.
+  expect(signableAmount('5', { decimals: asTokenDecimals(18), verified: false })).toBeNull();
+  expect(signableAmount('5', { decimals: asTokenDecimals(6), verified: true })).toBe(5_000_000n);
+  for (const text of ['', '0', 'five']) expect(signableAmount(text, { decimals: asTokenDecimals(6), verified: true })).toBeNull();
 });
