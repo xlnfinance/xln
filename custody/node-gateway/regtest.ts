@@ -190,8 +190,8 @@ async function isolatedChain(binary: string, dir: string, browser: boolean) {
       : undefined;
     let payout: string | undefined;
     let broadcasts = 0;
-    const gateway = new NodeGateway(db, { BTC: { pool: [pool], scanner } }, async intent => {
-      if (outgoing) return outgoing.approve(intent);
+    const gateway = new NodeGateway(db, { BTC: { pool: [pool], scanner } }, async (intent, release) => {
+      if (outgoing) return outgoing.approve(intent, release);
       assert.equal(intent.network, 'bitcoin-regtest');
       assert.equal(intent.address, receiver);
       assert.equal(intent.amount, '0.00095');

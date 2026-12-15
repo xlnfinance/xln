@@ -10,6 +10,7 @@ import {
   money,
   note,
   notify,
+  repeatable,
   show,
   symbolBalance,
   text,
@@ -37,13 +38,20 @@ function paymentIntent(value) {
   const [entity, query] = raw.split('?', 2);
   if (!isEntity(entity)) return null;
   const params = new URLSearchParams(query);
-  return { entity: entity.toLowerCase(), token: params.get('token'), amount: params.get('amount') };
+  return {
+    entity: entity.toLowerCase(),
+    token: params.get('token'),
+    amount: params.get('amount'),
+    user: params.get('u'),
+  };
 }
 
 // The pasted intent prefills the form once. Explicit edits remain authoritative.
 export function xlnWithdrawal(address, amount, tokenId) {
-  const to = paymentIntent(address)?.entity;
+  const { entity: to, user } = paymentIntent(address) ?? {};
   if (!to) throw new Error('Enter a valid XLN invoice or destination entity id');
+  // A shared account finds its customer by this reference, and a withdrawal cannot carry it.
+  if (user) throw new Error('This invoice credits a customer of a shared account. Pay it from your XLN wallet.');
   return { targetEntityId: to, amount, tokenId };
 }
 
@@ -319,7 +327,8 @@ export function createFunds(state, refresh, askWallet) {
       const data = xln
         ? { ...account, maxFee: quote.fee }
         : { symbol: asset.symbol, amount, fee: native.fee, address, ...(memo ? { memo } : {}) };
-      request = { path: xln ? 'withdraw' : 'native-withdraw', body: { ...data, clientId: crypto.randomUUID() } };
+      const intent = JSON.stringify([identity, asset.symbol, asset.rail, to, amount, memo]);
+      request = repeatable(xln ? 'withdraw' : 'native-withdraw', intent, { ...data, clientId: crypto.randomUUID() });
       byId('withdraw-review').innerHTML = list(rows);
       text('withdraw-result', '');
       text('confirm-error', '');
@@ -341,7 +350,7 @@ export function createFunds(state, refresh, askWallet) {
     lockDialog(dialog, true);
     text('confirm-error', '');
     try {
-      const reply = await api(current.path, current.body);
+      const reply = await current();
       if (current !== request) return;
       const message = reply.transfer
         ? 'Withdrawal · ' + reply.transfer.status

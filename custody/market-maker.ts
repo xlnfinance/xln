@@ -72,7 +72,7 @@ export class MarketMaker {
     this.exchange.replaceQuotes(this.owner, [], 0, scope);
     const funds = new Map(ASSETS.map(asset => [asset.symbol, this.store.getBalanceAmount(this.owner, asset.tokenId)]));
     const quotes: OrderInput[] = [];
-    const markets = new Map(this.cycle?.markets);
+    const markets = new Map(scope && this.cycle?.markets);
     for (const pair of plan.pairs) {
       if (scope && !scope.has(pair.market.id)) continue;
       const book = this.exchange.book(pair.market.id);
@@ -87,7 +87,9 @@ export class MarketMaker {
 
   private refresh(plan: Plan, now: number): Cycle {
     const cycle = this.cycle;
-    if (!cycle || now >= cycle.expiresAt) return this.quote(plan, undefined);
+    // A market that left the plan must lose its quotes, never have their lease renewed.
+    const same = plan.pairs.length === cycle?.markets.size && plan.pairs.every(p => cycle.markets.has(p.market.id));
+    if (!cycle || !same || now >= cycle.expiresAt) return this.quote(plan, undefined);
     const current = this.store.db
       .query<{ market: string; n: number }, [string]>(
         "SELECT market, COUNT(*) AS n FROM exchange_orders WHERE owner=? AND status='open' AND expires_at IS NOT NULL GROUP BY market",

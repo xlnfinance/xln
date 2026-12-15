@@ -19,6 +19,7 @@ let config: BridgeConfig;
 let env: { BRIDGE_MM_MARKS: string; BRIDGE_MM_RUNTIME: string; BRIDGE_MM_LIMITS: string };
 const clock = Date.now;
 let now = 0;
+let listing: Listing;
 
 beforeEach(() => {
   now = clock();
@@ -26,7 +27,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'xln-maker-'));
   config = { dbPath: join(dir, 'test.sqlite'), mode: 'custody', enabled: ['BTC'] };
   store = new CustodyStore(config.dbPath);
-  const listing = new Listing(store.db, false);
+  listing = new Listing(store.db, false);
   listing.change(pair, { phase: 'full', minNotional: '0' }, { actor: 'test', note: 'open' });
   exchange = new Exchange(store.db, listing);
   env = {
@@ -176,6 +177,24 @@ describe('bridge market maker', () => {
     expect(exchange.book(pair).asks).toEqual([{ amount: manual.amount, price: manual.price }]);
     expect(store.getBalanceAmount(userId, base.tokenId)).toBe(atoms('0.9', base));
     expect(store.getBalanceAmount(userId, quote.tokenId)).toBe(atoms('500', quote));
+  });
+
+  test('a market that leaves the plan loses its quotes while another keeps trading', () => {
+    existingAccount();
+    const other = 'BTC-USDT';
+    listing.change(other, { phase: 'full', minNotional: '0' }, { actor: 'test', note: 'open' });
+    const maker = new MarketMaker(store, config, { ...env, BRIDGE_MM_LIMITS: `{"${pair}":"250","${other}":"250"}` });
+    store.setStateNumber('native_last_poll', now);
+    writeFileSync(
+      env.BRIDGE_MM_MARKS,
+      JSON.stringify({ timestamp: now, prices: { [pair]: '90000', [other]: '90000' } }),
+    );
+    expect(maker.tick()).toBe('quoting');
+    listing.change(pair, { phase: 'cancel' }, { actor: 'test', note: 'stop' });
+    expect(maker.tick()).toBe('quoting');
+    expect(exchange.book(pair).asks).toEqual([]);
+    expect(exchange.book(other).asks).not.toEqual([]);
+    maker.stop();
   });
 
   test('stale process cannot disturb a replacement and the exchange expires abandoned native quotes independently', () => {

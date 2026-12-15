@@ -55,6 +55,18 @@ test('a market opens phase by phase, refuses mistakes, and delisting returns eve
     expect(bridge.exchange.sweep()).toBe(199);
     expect(bridge.exchange.sweep()).toBe(0);
     expect(store.getBalanceAmount('maker', 10001)).toBe(3_000_000n);
+    // Reopening before the next sweep must not revive an order that the delisting ended.
+    phase('full');
+    const old = place();
+    phase('delisted');
+    phase('full');
+    const buy = bridge.exchange.place('taker', { ...sell, side: 'buy' });
+    expect(buy.status).toBe('open');
+    expect(bridge.exchange.cancel('maker', old.id).status).toBe('cancelled');
+    expect(store.getBalanceAmount('maker', 10001)).toBe(3_000_000n);
+    phase('delisted');
+    bridge.exchange.sweep();
+    expect(store.getBalanceAmount('taker', 1)).toBe(1_000_000_000n);
     expect(operate(bridge.rails, ['show', 'BTC-USDC'])).toMatchObject([{ rule: { phase: 'delisted' } }]);
   } finally {
     store.close();

@@ -245,6 +245,13 @@ export class CustodyStore {
       .immediate();
   }
 
+  /** Ties this ledger to one outside identity for good. A wrong setting must stop the start, not skip deposits. */
+  bind(key: string, value: string): void {
+    this.db.run('INSERT OR IGNORE INTO service_state(key,value) VALUES (?,?)', [key, value]);
+    const bound = this.db.query<{ value: string }, [string]>('SELECT value FROM service_state WHERE key=?').get(key);
+    if (bound?.value !== value) throw new Error(`LEDGER_BOUND_ELSEWHERE:${key}`);
+  }
+
   openWalletSession(runtimeId: string, token: string, entityId?: string): SessionRecord {
     if (!/^0x[0-9a-f]{40}$/.test(runtimeId)) throw new Error('INVALID_RUNTIME');
     return this.db
@@ -604,6 +611,23 @@ export class CustodyStore {
       return sent;
     });
     return txn.immediate(params);
+  }
+
+  /** The route may cost less than the approved maximum. What was not spent goes back to the user. */
+  settleWithdrawalDebit(id: string, spent: bigint): void {
+    this.db
+      .transaction(() => {
+        const { userId, tokenId, amountMinor, requestedAmountMinor } = this.getWithdrawalById(id)!;
+        if (spent > amountMinor || spent < requestedAmountMinor) throw new Error(`CUSTODY_WITHDRAWAL_DEBIT:${id}`);
+        if (spent === amountMinor) return;
+        moveAvailable(this.db, userId, tokenId, amountMinor - spent);
+        this.db.run('UPDATE withdrawals SET amount_minor = ?, fee_minor = ? WHERE id = ?', [
+          spent.toString(),
+          (spent - requestedAmountMinor).toString(),
+          id,
+        ]);
+      })
+      .immediate();
   }
 
   failWithdrawalById(params: {

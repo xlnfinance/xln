@@ -18,7 +18,7 @@ import {
 } from './exchange-model';
 import { Settlement } from './exchange-settlement';
 import type { Listing } from '../bridge/listing';
-import { getAsset, getMarket, MARKETS, units } from '../bridge/markets';
+import { getAsset, getMarket, units } from '../bridge/markets';
 
 export { FEE_ACCOUNT, TAKER_BPS, type Fill, type Order, type OrderInput } from './exchange-model';
 
@@ -90,7 +90,7 @@ export class Exchange {
     private readonly listing: Listing,
   ) {
     this.tx = new ExchangeTransactions(db);
-    this.expire();
+    this.sweep();
   }
 
   private open(userId: string): OrderRow[] {
@@ -99,26 +99,38 @@ export class Exchange {
       .all(userId);
   }
 
-  private expireIn(books: Books, now: number) {
-    const due = this.db
+  /** Returns the reservations of expired quotes and of orders that a delisting has ended. */
+  private closeEnded(books: Books, now: number) {
+    const ledger = new Settlement(this.db, now);
+    const expired = this.db
       .query<OrderRow, [number]>(
         "SELECT * FROM exchange_orders WHERE status='open' AND expires_at <= ? ORDER BY expires_at,seq",
       )
       .all(now);
-    const ledger = new Settlement(this.db, now);
-    for (const row of due) release(books, ledger, row, 'expired');
-    return due.length;
+    for (const row of expired) release(books, ledger, row, 'expired');
+    const delisted = this.listing
+      .delistings(now)
+      .flatMap(({ market, at }) =>
+        this.db
+          .query<OrderRow, [string, number]>(
+            "SELECT * FROM exchange_orders WHERE status='open' AND market=? AND created_at<=? ORDER BY seq",
+          )
+          .all(market, at),
+      );
+    for (const row of delisted) release(books, ledger, row, 'cancelled');
+    return expired.length + delisted.length;
   }
 
   /** Lets readers hide dead quotes without taking the writer lock on every request. */
   private expireOverdue() {
     const overdue = "SELECT 1 FROM exchange_orders WHERE status='open' AND expires_at <= ? LIMIT 1";
-    if (this.db.query(overdue).get(Date.now())) this.expire();
+    if (this.db.query(overdue).get(Date.now())) this.sweep();
   }
 
-  expire(now?: number): number {
+  /** The server calls this every second, so reservations come back even when nobody trades. */
+  sweep(now?: number): number {
     if (now !== undefined && !Number.isSafeInteger(now)) throw new Error('Invalid exchange clock');
-    return this.tx.run((books, clock) => this.expireIn(books, now ?? clock));
+    return this.tx.run((books, clock) => this.closeEnded(books, now ?? clock));
   }
 
   /** A new user order. A lost reply is replayed before this, so closing a market never breaks a retry. */
@@ -130,26 +142,6 @@ export class Exchange {
       .query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM exchange_orders WHERE owner=? AND status='open'")
       .get(owner)!.n;
     if (open >= MAX_OPEN_ORDERS) throw new Error('TOO_MANY_OPEN_ORDERS');
-  }
-
-  /** Returns the reservations of expired quotes and of delisted markets. The server calls it every second. */
-  sweep(): number {
-    return this.expire() + this.closeDelisted();
-  }
-
-  private closeDelisted(): number {
-    const delisted = MARKETS.filter(market => this.listing.market(market).phase === 'delisted').map(m => m.id);
-    if (!delisted.length) return 0;
-    return this.tx.run((books, now) => {
-      const rows = this.db
-        .query<OrderRow, [string]>(
-          "SELECT * FROM exchange_orders WHERE status='open' AND market IN (SELECT value FROM json_each(?)) ORDER BY seq",
-        )
-        .all(JSON.stringify(delisted));
-      const ledger = new Settlement(this.db, now);
-      for (const row of rows) release(books, ledger, row, 'cancelled');
-      return rows.length;
-    });
   }
 
   private replay(owner: string, command: Prepared): Order | null {
@@ -176,7 +168,7 @@ export class Exchange {
     requireTrader(userId);
     const command = prepare(input, expiresAt);
     return this.tx.run((books, now) => {
-      this.expireIn(books, now);
+      this.closeEnded(books, now);
       const prior = this.replay(userId, command);
       if (prior) return prior;
       this.checkUserOrder(books, userId, command);
@@ -187,7 +179,7 @@ export class Exchange {
   cancel(userId: string, id: string): Order {
     requireTrader(userId);
     return this.tx.run((books, now) => {
-      this.expireIn(books, now);
+      this.closeEnded(books, now);
       const row = this.db
         .query<OrderRow, [string, string]>('SELECT * FROM exchange_orders WHERE id=? AND owner=?')
         .get(id, userId);
@@ -213,7 +205,7 @@ export class Exchange {
       throw new Error('Duplicate clientOrderId in quote batch');
     }
     return this.tx.run((books, now) => {
-      this.expireIn(books, now);
+      this.closeEnded(books, now);
       if (commands.some(c => !this.listing.quoting(c.market))) throw new Error('MARKET_NOT_OPEN');
       const previous = commands.map(c => this.replay(userId, c)).filter((row): row is Order => row !== null);
       if (previous.length === commands.length && previous.length) return previous;
@@ -234,7 +226,7 @@ export class Exchange {
     requireTrader(userId);
     return this.tx.run((books, now) => {
       if (!Number.isSafeInteger(expiresAt) || expiresAt <= now) throw new Error('Invalid quote lease');
-      this.expireIn(books, now);
+      this.closeEnded(books, now);
       return this.db
         .query("UPDATE exchange_orders SET expires_at=? WHERE owner=? AND status='open' AND expires_at IS NOT NULL")
         .run(expiresAt, userId).changes;

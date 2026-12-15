@@ -318,6 +318,19 @@ describe('node gateway', () => {
       expect(await call(second, 'withdrawal', sent)).toEqual({ id, status: 'finalized', txId: hex(5) });
     expect(calls).toHaveLength(4);
     for (const intent of calls) expect(intent).toEqual(calls[0]);
+    // A broadcast payment that can never execute ends with its own transaction id, and is final.
+    const dead = 'tr_' + '2'.repeat(32);
+    const asked: boolean[] = [];
+    const third = new NodeGateway(store, nodes, async (_, release) => {
+      asked.push(release);
+      return release ? { id: dead, status: 'failed', txId: hex(6) } : { id: dead, status: 'pending' };
+    });
+    await third.sync();
+    expect(await call(third, 'withdrawal', { ...body, id: dead })).toEqual({ id: dead, status: 'pending' });
+    const failed = { id: dead, status: 'failed', txId: hex(6) };
+    for (let i = 0; i < 2; i++)
+      expect(await call(third, 'withdrawal', { ...body, id: dead, release: true })).toEqual(failed);
+    expect(asked).toEqual([false, true]);
     store.close();
   });
 });

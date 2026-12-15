@@ -103,6 +103,7 @@ const started = (id: string, hashlock: string, logId: number): DaemonFrameLog =>
     toEntity: '0x' + 'a'.repeat(64),
     tokenId: 1,
     amount: '65',
+    senderAmount: '70',
     description: 'custody-withdrawal:' + id,
     route: [custody, '0x' + 'a'.repeat(64)],
     hashlock,
@@ -181,6 +182,28 @@ test('a journal page is applied whole or not at all', () => {
   page(store, 10, started(A, lockA, 1), ended('HtlcFailed', lockA, 2));
   expect(store.getBalanceAmount(first.userId, 1)).toBe(100n);
   expect(store.getWithdrawalById(next.id)?.status).toBe('submitting');
+});
+
+test('a cheaper route returns the difference, and a foreign payment of the same Entity blocks nothing', () => {
+  const store = open(':memory:');
+  const first = reserve(store, A);
+  store.setWithdrawalCommandSequence(first.id, first.commandId, 1);
+  const { description: _, ...foreign } = started('', lockB, 1).data!;
+  const cheaper = { ...started(A, lockA, 2), data: { ...started(A, lockA, 2).data!, senderAmount: '67' } };
+  page(store, 10, { ...started('', lockB, 1), data: foreign }, cheaper);
+  expect(store.getBalanceAmount(first.userId, 1)).toBe(33n);
+  expect(store.getWithdrawalById(first.id)).toMatchObject({ amountMinor: 67n, feeMinor: 2n, status: 'sent' });
+  expect(audited(store)).toBe(true);
+  page(store, 11, ended('HtlcFailed', lockA, 3));
+  expect(store.getBalanceAmount(first.userId, 1)).toBe(100n);
+  expect(audited(store)).toBe(true);
+});
+
+test('a ledger never follows the journal of another Entity', () => {
+  const store = open(':memory:');
+  store.bind('custody_entity', 'testnet:' + custody);
+  store.bind('custody_entity', 'testnet:' + custody);
+  expect(() => store.bind('custody_entity', 'testnet:0x' + 'c'.repeat(64))).toThrow('LEDGER_BOUND_ELSEWHERE');
 });
 
 test('a payment cannot be both refunded and paid', () => {

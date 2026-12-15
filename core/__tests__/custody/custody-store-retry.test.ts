@@ -103,6 +103,7 @@ describe('custody withdrawal retry journal', () => {
         toEntity: targetEntityId,
         tokenId: 1,
         amount: '65',
+        senderAmount: '70',
         description,
         route,
         hashlock,

@@ -140,7 +140,7 @@ const eventData = (log: DaemonFrameLog): Record<string, unknown> =>
 export class DaemonRpcClient {
   private adapter: RemoteRuntimeAdapter | null = null;
   private connectPromise: Promise<RemoteRuntimeAdapter> | null = null;
-  private readonly ownerRuntimeId: string | null;
+  readonly ownerRuntimeId: string | null;
   private readonly ownerSigningKey: SigningKey | null;
 
   constructor(

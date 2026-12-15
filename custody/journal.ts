@@ -55,7 +55,8 @@ export const bindCustodyWithdrawalInitiation = (
   const entityId = requiredString(data['entityId'] ?? data['fromEntity'], 'ENTITY').toLowerCase();
   if (entityId !== custodyEntityId.toLowerCase()) return null;
 
-  const description = requiredString(data['description'], 'DESCRIPTION');
+  // The Entity may also pay for other reasons; only our own reference makes it a withdrawal.
+  const description = text(data['description']);
   const withdrawalId = parseWithdrawalId(description);
   if (!withdrawalId) return null;
 
@@ -87,6 +88,7 @@ export const bindCustodyWithdrawalInitiation = (
     routeJson: withdrawal.routeJson!,
     updatedAt: log.timestamp || Date.now(),
   });
+  store.settleWithdrawalDebit(withdrawalId, BigInt(requiredString(data['senderAmount'], 'DEBIT')));
   return withdrawal.commandSequence;
 };
 

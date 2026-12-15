@@ -17,7 +17,8 @@ type Intent = {
   memo: string;
   amount: string;
 };
-export type Approve = (intent: Intent) => Promise<unknown>;
+/** `release:false` asks only about an earlier payment: the approver must not broadcast a new one. */
+export type Approve = (intent: Intent, release: boolean) => Promise<unknown>;
 export type Nodes = Partial<Record<Chain, { scanner: Scanner; pool: string[] }>>;
 const owner = (value: unknown) => field(value, /^[\w.-]{1,96}$/);
 const networks: Chain[] = ['BTC', 'SOL'];
@@ -202,9 +203,9 @@ export class NodeGateway {
   }
 
   /** No reply proves nothing: the approver may have signed. The same intent is asked again later. */
-  private async ask(intent: Intent): Promise<Record<string, unknown> | null> {
+  private async ask(intent: Intent, release: boolean): Promise<Record<string, unknown> | null> {
     try {
-      return object(await this.approve(intent));
+      return object(await this.approve(intent, release));
     } catch (error) {
       console.error('node-gateway approver gave no answer', intent.id, reason(error));
       return null;
@@ -242,13 +243,15 @@ export class NodeGateway {
       const sent = body['status'] === 'sent';
       if (sent && (!body['txId'] || last?.['txId'] !== body['txId'])) return pending;
       if (last && last['status'] !== 'sent') return last;
-      const reply = this.ours(symbol, intent.address) ? { id, status: 'rejected' } : await this.ask(intent);
+      const reply = this.ours(symbol, intent.address)
+        ? { id, status: 'rejected' }
+        : await this.ask(intent, body['release'] === true);
       if (reply?.['id'] !== id) return pending;
       const status = reply['status'];
       const txId = reply['txId'];
       let receipt;
       if (status === 'rejected' && !last && !sent && !txId && !body['txId']) receipt = { id, status };
-      else if (status === 'sent' || status === 'finalized') {
+      else if (status === 'sent' || status === 'finalized' || status === 'failed') {
         if (last && txId !== last['txId']) return pending;
         receipt = { id, status, txId: symbol === 'BTC' ? hash(txId) : base58(txId, 64) };
       } else return pending;

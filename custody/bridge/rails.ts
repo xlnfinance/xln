@@ -41,12 +41,13 @@ export type Deposit = Destination & {
 };
 /** `offline` names the assets whose node cannot be trusted right now. The others keep working. */
 export type Page = { cursor: number; networks: Record<string, string>; offline: string[]; events: Deposit[] };
-type Result = { id: string; status: 'sent' | 'finalized' | 'rejected' | 'pending'; txId?: string };
+type Result = { id: string; status: 'sent' | 'finalized' | 'rejected' | 'failed' | 'pending'; txId?: string };
 export interface Network {
   destination?(symbol: string, address: string): Promise<{ valid: boolean; address?: string; network?: string }>;
   address(owner: string, symbol: string): Promise<Route>;
   poll(cursor: number): Promise<Page>;
-  submit(transfer: Transfer): Promise<Result>;
+  /** `release:false` only asks about an earlier payment. The signer must not broadcast a new one. */
+  submit(transfer: Transfer & { release: boolean }): Promise<Result>;
 }
 
 // The signing service owns network-specific validation, finality and an idempotent
@@ -75,7 +76,7 @@ export class SocketNetwork implements Network {
   poll(cursor: number) {
     return this.post<Page>('deposits', { cursor, limit: 100 });
   }
-  submit(transfer: Transfer) {
+  submit(transfer: Transfer & { release: boolean }) {
     return this.post<Result>('withdrawal', transfer);
   }
 }
@@ -86,6 +87,7 @@ class Contradiction extends Error {}
 // A real payment that belongs to nobody yet, such as a wrong memo. Anyone can
 // cause it, so it must never stop the network.
 class Unmatched extends Error {}
+const SWITCHED_OFF = 'NATIVE_NETWORK_DISABLED';
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : 'NETWORK_FAILURE');
 function field(value: unknown, optional = false): string {
@@ -120,13 +122,7 @@ export class Rails {
     if (!networks || Object.keys(networks).length !== keys.length || !keys.every(k => Object.hasOwn(networks, k)))
       throw new Error('GATEWAY_ASSET_MISMATCH');
     // Each asset is bound to its chain once. A new asset may join later; none may move.
-    for (const symbol of keys) {
-      const key = 'native_network:' + symbol;
-      const network = field(networks[symbol]);
-      this.db.run('INSERT OR IGNORE INTO service_state(key,value) VALUES(?,?)', [key, network]);
-      const bound = this.db.query<{ value: string }, [string]>('SELECT value FROM service_state WHERE key=?').get(key);
-      if (bound?.value !== network) throw new Error('GATEWAY_NETWORK_CHANGED');
-    }
+    for (const symbol of keys) this.store.bind('native_network:' + symbol, field(networks[symbol]));
   }
   private pending = false;
   private readonly db;
@@ -173,7 +169,7 @@ export class Rails {
   }
   private native(symbol: string) {
     const asset = getAsset(symbol);
-    if (asset.network === 'XLN' || !this.enabled(asset)) throw new Error('NATIVE_NETWORK_DISABLED');
+    if (asset.network === 'XLN' || !this.enabled(asset)) throw new Error(SWITCHED_OFF);
     return asset;
   }
   private requireExternalAddress(symbol: string, address: string) {
@@ -234,6 +230,15 @@ export class Rails {
         'DELETE FROM bridge_unmatched WHERE symbol=? AND address=? AND memo=? RETURNING event',
       )
       .all(symbol, address, memo);
+    for (const { event } of rows) this.accept(JSON.parse(event) as Deposit);
+  }
+  /** Deposits that arrived while their asset was switched off here. */
+  private matchReturned() {
+    const rows = this.db
+      .query<{ event: string }, [string, string]>(
+        'DELETE FROM bridge_unmatched WHERE reason=? AND symbol IN (SELECT value FROM json_each(?)) RETURNING event',
+      )
+      .all(SWITCHED_OFF, JSON.stringify(this.config.enabled));
     for (const { event } of rows) this.accept(JSON.parse(event) as Deposit);
   }
   private get(id: string) {
@@ -332,7 +337,8 @@ export class Rails {
 
   /** Stores one network event. A deposit becomes spendable only in `creditHeld`. */
   private ingest(event: Deposit, owner?: string) {
-    const asset = this.native(event.symbol);
+    const asset = getAsset(event.symbol);
+    if (asset.network === 'XLN' || !this.enabled(asset)) throw new Unmatched(SWITCHED_OFF);
     const txId = field(event.txId);
     const id = JSON.stringify([asset.symbol, txId, integer(event.index)]);
     const address = field(event.address),
@@ -386,14 +392,17 @@ export class Rails {
       this.listing.change(symbol, { deposits: false, withdrawals: false }, { actor: 'rails', note });
   }
 
-  /** Credits final deposits of open assets. Rotates so that dust cannot starve a later deposit. */
-  private creditHeld() {
+  /**
+   * Credits final deposits of open assets. Rotates so that dust cannot starve a later deposit. An asset whose
+   * gateway is in doubt, for example after a chain reorganization, credits nothing until it is healthy again.
+   */
+  private creditHeld(offline: readonly string[]) {
     const rows = this.db
       .query<Transfer, [string]>(
         `SELECT * FROM bridge_transfers WHERE status='held' AND symbol IN (SELECT value FROM json_each(?))
           ORDER BY checked,rowid LIMIT 200`,
       )
-      .all(JSON.stringify(this.config.enabled));
+      .all(JSON.stringify(this.config.enabled.filter(symbol => !offline.includes(symbol))));
     for (const row of rows) {
       const asset = this.native(row.symbol);
       const rule = this.listing.asset(asset);
@@ -437,12 +446,14 @@ export class Rails {
     const current = this.get(transfer.id);
     if (!current || !['reserved', 'sent'].includes(current.status) || result.status === 'pending') return;
     const asset = this.native(current.symbol);
-    if (result.status === 'rejected') {
-      // Rejected means the signer durably refused the request BEFORE broadcast.
-      if (current.status !== 'reserved' || current.txId || result.txId)
-        throw new Contradiction('INCONSISTENT_REJECTION');
+    if (result.status === 'rejected' || result.status === 'failed') {
+      // Rejected: the signer durably refused BEFORE broadcast. Failed: it broadcast this transaction and has
+      // proof that it can never execute any more. Nothing else may release a reservation.
+      const refused = result.status === 'rejected' && current.status === 'reserved' && !current.txId && !result.txId;
+      const dead = result.status === 'failed' && field(result.txId) === (current.txId || result.txId);
+      if (!refused && !dead) throw new Contradiction('INCONSISTENT_REJECTION');
       this.store.moveAvailable(current.owner, asset.tokenId, this.debit(current));
-      this.db.run("UPDATE bridge_transfers SET status='failed' WHERE id=?", [current.id]);
+      this.db.run("UPDATE bridge_transfers SET status='failed',txId=? WHERE id=?", [result.txId ?? '', current.id]);
     } else {
       const txId = field(result.txId);
       if (!['sent', 'finalized'].includes(result.status) || (current.txId && current.txId !== txId))
@@ -456,7 +467,8 @@ export class Rails {
   private async push(network: Network, transfer: Transfer) {
     this.db.run('UPDATE bridge_transfers SET checked=? WHERE id=?', [Date.now(), transfer.id]);
     try {
-      const result = await network.submit(transfer);
+      const release = this.listing.asset(getAsset(transfer.symbol)).withdrawals;
+      const result = await network.submit({ ...transfer, release });
       this.db.transaction(() => this.settle(transfer, result)).immediate();
     } catch (error) {
       this.db.run('UPDATE bridge_transfers SET issue=? WHERE id=?', [reasonOf(error), transfer.id]);
@@ -464,7 +476,7 @@ export class Rails {
     }
   }
 
-  /** A paused asset keeps tracking what was broadcast but releases nothing new. */
+  /** A paused asset still asks about every payment that may have left, because a reply can be lost. */
   private payable() {
     const online = this.config.enabled.map(getAsset).filter(asset => this.available(asset));
     const releasing = online.filter(asset => this.listing.asset(asset).withdrawals);
@@ -472,7 +484,7 @@ export class Rails {
     return this.db
       .query<Transfer, [string, string]>(
         `SELECT * FROM bridge_transfers WHERE status IN ('reserved','sent') AND symbol IN
-          (SELECT value FROM json_each(CASE status WHEN 'sent' THEN ? ELSE ? END)) ORDER BY checked,rowid LIMIT 16`,
+          (SELECT value FROM json_each(CASE WHEN checked THEN ? ELSE ? END)) ORDER BY checked,rowid LIMIT 16`,
       )
       .all(names(online), names(releasing));
   }
@@ -494,8 +506,9 @@ export class Rails {
       .transaction(() => {
         if (this.store.getStateNumber(key, 0) !== cursor) throw new Error('NETWORK_CURSOR_CHANGED');
         this.checkNetworks(page.networks);
+        this.matchReturned();
         for (const event of page.events) this.accept(event);
-        this.creditHeld();
+        this.creditHeld(page.offline);
         this.store.setStateNumber(key, page.cursor);
         this.store.setStateNumber('native_last_poll', Date.now());
       })

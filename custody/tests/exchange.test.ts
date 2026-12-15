@@ -279,9 +279,9 @@ describe('custody exchange controls', () => {
     );
     expect(exchange.replaceQuotes('maker', batch, expiry).every(q => q.status === 'cancelled')).toBe(true);
     expect(exchange.account('maker').held).toEqual({ BTC: '1.1', USDC: '91' });
-    expect(exchange.expire(expiry)).toBe(0);
-    expect(exchange.expire(expiry + 1)).toBe(2);
-    expect(exchange.expire(expiry + 1)).toBe(0);
+    expect(exchange.sweep(expiry)).toBe(0);
+    expect(exchange.sweep(expiry + 1)).toBe(2);
+    expect(exchange.sweep(expiry + 1)).toBe(0);
     for (const q of next) expect(exchange.cancel('maker', q.id).status).toBe('expired');
     exchange.replaceQuotes('maker', [order('buy', '1', '90', { postOnly: true })], expiry + 2);
     exchange.replaceQuotes('maker', [], 0);

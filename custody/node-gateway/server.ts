@@ -34,12 +34,12 @@ function local(name: string) {
 }
 
 function approver(unix: string): Approve {
-  return async intent => {
+  return async (intent, release) => {
     const response = await fetch('http://localhost/v1/withdrawal', {
       unix,
       method: 'POST',
       headers: { 'content-type': 'application/json', 'idempotency-key': intent.id },
-      body: JSON.stringify(intent),
+      body: JSON.stringify({ ...intent, release }),
       redirect: 'error',
       signal: AbortSignal.timeout(3000),
     });

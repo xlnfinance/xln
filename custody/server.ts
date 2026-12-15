@@ -142,6 +142,8 @@ const daemon = new DaemonRpcClient(
     }),
   DAEMON_RUNTIME_SEED,
 );
+if (!simulation)
+  store.bind('custody_entity', [CUSTODY_JURISDICTION, CUSTODY_ENTITY_ID, daemon.ownerRuntimeId].join(':'));
 
 let stopping = false;
 let syncInFlight = false;
@@ -329,9 +331,7 @@ const syncJournal = async (): Promise<void> => {
       eventNames: JOURNAL_EVENTS,
     });
     applyJournalPage(store, CUSTODY_ENTITY_ID, response);
-    if (response.returned > 0 || lastSyncOkAt === 0 || lastSyncError) {
-      lastSyncOkAt = Date.now();
-    }
+    lastSyncOkAt = Date.now();
     lastSyncError = null;
     scheduleJournalSync(response.returned > 0 ? JOURNAL_ACTIVE_SYNC_MS : JOURNAL_IDLE_SYNC_MS);
   } catch (error) {

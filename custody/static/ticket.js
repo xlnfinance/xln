@@ -1,19 +1,19 @@
 import {
   byId,
+  decimal,
   each,
   esc,
-  list,
-  pretty,
-  decimal,
-  lockDialog,
-  text,
-  show,
-  pressed,
-  api,
-  notify,
   explain,
   group,
+  list,
+  lockDialog,
+  notify,
+  pressed,
+  pretty,
+  repeatable,
+  show,
   symbolBalance,
+  text,
 } from './shared.js';
 import { preview, px, qty, maxSize, phaseNote, rates } from './market.js';
 
@@ -147,10 +147,11 @@ export function createTicket(state, refresh, login, fund) {
     try {
       const result = preview(state.pair, state.book, read(), state.me);
       if (!result.enough) return fund(result.pay.symbol, 'deposit');
-      pending = { ...result.order, clientOrderId: crypto.randomUUID() };
+      const intent = JSON.stringify([state.me.runtimeId, result.order]);
+      pending = repeatable('orders', intent, { ...result.order, clientOrderId: crypto.randomUUID() });
       byId('review-content').innerHTML = reviewContent(result);
       confirm.textContent = state.config.mode === 'simulation' ? 'Confirm test order' : 'Confirm order';
-      confirm.classList.toggle('sell-action', pending.side === 'sell');
+      confirm.classList.toggle('sell-action', result.order.side === 'sell');
       confirm.disabled = false;
       text('review-error', '');
       dialog.showModal();
@@ -170,7 +171,7 @@ export function createTicket(state, refresh, login, fund) {
     lockDialog(dialog, true);
     text('review-error', '');
     try {
-      const { order } = await api('orders', request);
+      const { order } = await request();
       if (state.me?.runtimeId !== owner) return;
       const label =
         order.status === 'filled'

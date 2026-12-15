@@ -80,6 +80,22 @@ export class Listing {
     return { phase: this.open ? 'full' : 'transfer', minNotional, bandBps: 1000 };
   }
 
+  /**
+   * Markets that were delisted at some moment, with the last such moment. An order from before it is closed even
+   * when the market has opened again since. A delisting that a newer decision replaced in time never happened.
+   */
+  delistings(now: number): { market: string; at: number }[] {
+    return this.db
+      .query<{ market: string; at: number }, [number]>(
+        `WITH rules AS (SELECT *, MAX(starts,created) AS at FROM listing_rules)
+         SELECT subject AS market, MAX(at) AS at FROM rules r
+         WHERE at<=? AND json_extract(rule,'$.phase')='delisted' AND NOT EXISTS (
+           SELECT 1 FROM rules n WHERE n.subject=r.subject AND n.seq>r.seq AND n.starts<=r.at AND n.created<r.at
+         ) GROUP BY subject`,
+      )
+      .all(now);
+  }
+
   /** The next scheduled rule, unless a newer decision already replaced it. */
   upcoming(subject: string, now = Date.now()) {
     const row = this.db

@@ -42,7 +42,7 @@ Start the configured gateway with `bun custody/node-gateway/server.ts`. The brid
 
 ## Withdrawal approval contract
 
-The gateway accepts Rails requests at `POST /v1/withdrawal`. Before forwarding, it durably binds the transfer ID to the canonical intent. It calls the separate approval socket at the same path with `Idempotency-Key` equal to the unchanged transfer ID. The JSON fields are `id`, `owner`, `direction` (withdrawal), `symbol`, `network` (bitcoin-regtest or solana- followed by the pinned genesis hash), `address`, `memo` and `amount` in decimal coin units.
+The gateway accepts Rails requests at `POST /v1/withdrawal`. Before forwarding, it durably binds the transfer ID to the canonical intent. It calls the separate approval socket at the same path with `Idempotency-Key` equal to the unchanged transfer ID. The JSON fields are `id`, `owner`, `direction` (withdrawal), `symbol`, `network` (bitcoin-regtest or solana- followed by the pinned genesis hash), `address`, `memo` and `amount` in decimal coin units. `release` is `false` while withdrawals of the asset are paused: report the receipt of an earlier broadcast or `pending`, and never start a new payment.
 
 **The recipient receives the full amount. The operator pays network fees from its own budget. If the operator cannot cover the fees, the approval service must durably reject the request before broadcast.** The service must validate the destination, memo, test network, available funds and approval policy. It must independently persist each ID and intent before any send, never broadcast twice for the same ID, and return the current receipt for retries. A timeout may occur after the external system acted.
 
@@ -50,6 +50,9 @@ Return the same `id` and one of these statuses.
 
 - `pending` keeps the reservation in place. Missing approval service, errors, timeout, changed intent and inconsistent receipts also keep the transfer pending.
 - `sent` or `finalized` requires the same chain transaction ID in `txId` throughout. The approval service determines withdrawal finality.
-- `rejected` without a transaction ID is an irreversible refusal before any broadcast. Only this refusal can release the reservation.
+- `rejected` without a transaction ID is an irreversible refusal before any broadcast.
+- `failed` with the broadcast `txId` states that this transaction can never execute any more, for example because its Solana blockhash has expired or its Bitcoin inputs were spent by another final transaction. The service must have final proof and must never pay this ID again.
+
+Only `rejected` and `failed` release the reservation.
 
 The external approval service is a deployment prerequisite for actual test withdrawals. This directory includes no signer. Run `bun test custody/node-gateway/gateway.test.ts` for offline RPC fixtures, SQLite restart, Rails crediting and withdrawal retries. These tests do not start nodes or contact a live network.

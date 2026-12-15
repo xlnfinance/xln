@@ -56,7 +56,7 @@ describe('Native transfer reconciliation', () => {
     network.poll = async () => ({ cursor: 0, offline: [], events: [], networks: { BTC: 'bitcoin-regtest' } });
     await expect(rails.sync()).rejects.toThrow('GATEWAY_ASSET_MISMATCH');
     network.poll = async () => ({ cursor: 0, offline: [], events: [], networks: { ...networks, BTC: 'changed' } });
-    await expect(rails.sync()).rejects.toThrow('GATEWAY_NETWORK_CHANGED');
+    await expect(rails.sync()).rejects.toThrow('LEDGER_BOUND_ELSEWHERE');
     expect(rails.available(getAsset('BTC'))).toBeFalse();
     store.close();
   });
@@ -175,7 +175,7 @@ describe('Native transfer reconciliation', () => {
     first.network.poll = async () => page({ LTC: 'litecoin-test' });
     await new Rails(first.store, wider, first.network).sync();
     first.network.poll = async () => page({ LTC: 'litecoin-main' });
-    await expect(new Rails(first.store, wider, first.network).sync()).rejects.toThrow('GATEWAY_NETWORK_CHANGED');
+    await expect(new Rails(first.store, wider, first.network).sync()).rejects.toThrow('LEDGER_BOUND_ELSEWHERE');
     first.store.close();
   });
   test('validates new external destinations before reserving funds and preserves receipt retries', async () => {
@@ -272,6 +272,52 @@ describe('Native transfer reconciliation', () => {
     await page();
     expect([available(), earned()]).toEqual([200000n, 5000n]);
     expect(asked).toEqual(['0.00495']);
+    store.close();
+  });
+  test('a paused asset still learns the fate of a payment whose reply was lost, without releasing a new one', async () => {
+    const { store, rails, user, network, page, fund, available } = environment();
+    await fund();
+    rails.request(user, 'withdrawal', input);
+    network.submit = async () => {
+      throw new Error('reply lost');
+    };
+    await page();
+    rails.request(user, 'withdrawal', { ...input, clientId: 'test-request-2', amount: '0.001' });
+    rails.listing.change('BTC', { withdrawals: false }, { actor: 'operator', note: 'incident' });
+    const asked: unknown[] = [];
+    network.submit = async t => {
+      asked.push([t.amount, t.release]);
+      return { id: t.id, status: 'failed', txId: 'chain-id' };
+    };
+    await page();
+    await page();
+    // The broadcast payment can never execute, so its whole debit returns once. The second one never left.
+    expect(asked).toEqual([['0.00495', false]]);
+    expect(rails.list(user).map(t => t.status)).toEqual(['reserved', 'failed', 'finalized']);
+    expect(available()).toBe(600000n);
+    store.close();
+  });
+  test('deposits wait while their chain is in doubt or their asset is switched off here', async () => {
+    const { store, rails, user, network, page, available, offline } = environment();
+    await page();
+    await rails.address(user, 'BTC');
+    const final = { ...event, confirmations: 3, finalized: true };
+    offline.push('BTC');
+    await page(final);
+    expect([available(), rails.list(user)[0]?.status]).toEqual([0n, 'held']);
+    const narrow = new Rails(store, { ...config, enabled: ['XRP'] }, network);
+    network.poll = async cursor => ({
+      networks: { XRP: networks.XRP },
+      offline: [],
+      cursor: cursor + 1,
+      events: [{ ...final, index: 1 }],
+    });
+    await narrow.sync();
+    expect(available()).toBe(0n);
+    expect(narrow.listing.asset(getAsset('BTC')).deposits).toBeTrue();
+    network.poll = async cursor => ({ networks, offline: [], cursor, events: [] });
+    await new Rails(store, config, network).sync();
+    expect(available()).toBe(1400000n);
     store.close();
   });
   test('a paused or capped asset releases no new withdrawal, and everything waiting resumes later', async () => {

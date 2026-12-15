@@ -224,8 +224,8 @@ async function isolatedValidator(binary: string, dir: string, browser: boolean) 
       : undefined;
     let payout: string | undefined;
     let count = 0;
-    const gateway = new NodeGateway(db, { SOL: { scanner, pool: [deposit.id] } }, async intent => {
-      if (outgoing) return outgoing.approve(intent);
+    const gateway = new NodeGateway(db, { SOL: { scanner, pool: [deposit.id] } }, async (intent, release) => {
+      if (outgoing) return outgoing.approve(intent, release);
       assert.equal(intent.address, destination.id);
       assert.equal(intent.amount, '0.099');
       assert.equal(intent.network, scanner.network);

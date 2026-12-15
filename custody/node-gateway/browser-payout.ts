@@ -50,7 +50,7 @@ export function browserPayout(
     };
   }
 
-  const approve: Approve = async intent => {
+  const approve: Approve = async (intent, release) => {
     const { id } = intent;
     if (
       intent.owner !== owner ||
@@ -62,6 +62,7 @@ export function browserPayout(
       (acceptedId && acceptedId !== id)
     )
       return { id, status: 'rejected' };
+    if (!submission && !release) return { id, status: 'pending' };
     // Retain even a timed-out attempt. A poll must never resubmit the payment.
     const first = !submission;
     acceptedId = id;
