@@ -34,6 +34,7 @@ export function SettingsScreen() {
           loopActive: infra?.loopActive,
           halted: infra?.halted,
           fatal: infra?.fatalDebugPayload?.message,
+          lastFailure: useApp.getState().lastFailure || undefined,
           paused: infra?.persistencePaused,
           quiescing: infra?.persistenceQuiescing,
           inputsReady: infra?.entityInputsReady,

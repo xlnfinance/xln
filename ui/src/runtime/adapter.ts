@@ -114,9 +114,18 @@ export function lockEmbeddedRuntime(): Promise<void> {
   // Keep a failed close rejected until reload; adopting this lease again must
   // never bypass a Runtime that failed to quiesce.
   if (!closing)
-    closing = closeAndLockRuntime().then(() => {
-      closing = null;
-    });
+    closing = closeAndLockRuntime().then(
+      () => {
+        closing = null;
+      },
+      cause => {
+        console.error('[adapter] runtime close failed', cause);
+        throw new Error(
+          'The wallet is locked, but its last session did not close cleanly. Reload this page before opening it again.',
+          { cause },
+        );
+      },
+    );
   return closing;
 }
 

@@ -8,6 +8,15 @@ import { formEntity, type BoardMember } from '../runtime/financial/formation';
 import { walletSignerOn } from '../runtime/wallet-signers';
 import { CopyId } from './CopyId';
 
+/** Ethers puts the whole reverted call in its message; that belongs in the diagnostics, not here. */
+export function FormationError({ error }: { error: string }) {
+  return <p className="note" role="alert" style={{ color: 'var(--dispute)', overflowWrap: 'anywhere', wordBreak: 'break-word', maxHeight: 140, overflowY: 'auto' }}>
+    {/estimateGas|missing revert data|insufficient funds|execution reverted|CALL_EXCEPTION/i.test(error)
+      ? <>The network did not accept this registration, most likely because your signer has too little ETH for gas. Fund it in <Link to="/assets">Manage → Assets</Link> and try again.</>
+      : explainWalletError(error)}
+  </p>;
+}
+
 export function Formation() {
   const entityId = useApp(state => state.activeEntityId);
   const commandReady = useApp(state => state.commandReady);
@@ -37,7 +46,11 @@ export function Formation() {
   const submit = async () => {
     setBusy(true); setError(''); setResult(null);
     try { setResult(await formEntity({ name, jurisdiction: chosen, kind, members: board, threshold: shared ? threshold : 1, signerId })); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(message);
+      useApp.getState().setLastFailure(message);
+    }
     finally { setBusy(false); }
   };
   return <details className="card" data-testid="entity-formation">
@@ -63,7 +76,7 @@ export function Formation() {
         <button className="btn primary" disabled={!signerId || (kind === 'numbered' && !commandReady)} data-testid="formation-submit">{busy ? 'Creating…' : kind === 'numbered' ? 'Register on-chain' : 'Create entity'}</button>
       </fieldset>
     </form>}
-    {error && <p className="note" role="alert" style={{ color: 'var(--dispute)', overflowWrap: 'anywhere', wordBreak: 'break-word', maxHeight: 140, overflowY: 'auto' }}>{/estimateGas|missing revert data|insufficient funds/i.test(error) ? <>Not enough ETH for registration gas. Fund your signer first in <Link to="/assets">Manage → Assets</Link>. ({explainWalletError(error)})</> : explainWalletError(error)}</p>}
+    {error && <FormationError error={error} />}
     {result && <div role="status" data-testid="formation-result" data-entity-id={result.entityId}><p>{result.imported ? 'Entity created. Select it in your entity switcher.' : 'Board registered. Its members can import the configuration.'}</p><CopyId value={result.entityId} label="Created entity id" />{result.transactionHash && <p><CopyId value={result.transactionHash} label="Registration transaction" /></p>}</div>}
   </details>;
 }

@@ -27,7 +27,7 @@ export function Vault() {
   const lock = (): void => {
     setManualGateFlag();
     void lockEmbeddedRuntime().catch(error =>
-      toast(`Wallet stopped with an error: ${error instanceof Error ? error.message : String(error)}`),
+      toast(error instanceof Error ? error.message : String(error), 'danger'),
     );
   };
 

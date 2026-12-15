@@ -269,6 +269,9 @@ type AppState = {
 
   toasts: Toast[];
   toast: (text: string, kind?: Toast['kind'], key?: string) => void;
+  /** Exact text of the last failure shown as a sentence, for Connection diagnostics. */
+  lastFailure: string;
+  setLastFailure: (message: string) => void;
   dismissToast: (id: number) => void;
   /** Drop every toast: a route change or a committed receipt supersedes them. */
   clearToasts: () => void;
@@ -462,6 +465,9 @@ export const useApp = create<AppState>((set, get) => ({
 
   selectedTokenId: asTokenId(1),
   setSelectedTokenId: tokenId => set({ selectedTokenId: asTokenId(tokenId) }),
+
+  lastFailure: '',
+  setLastFailure: lastFailure => set({ lastFailure }),
 
   toasts: [],
   toast: (text, kind = 'info', key) => {

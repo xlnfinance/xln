@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { loadRuntimeIncident, type IncidentLookup } from '@xln/frontend/lib/debug/runtime-incident';
+import { getEmbeddedEnv } from '../runtime/adapter';
+import { haltSentence } from '../runtime/commands';
 import { useApp } from '../runtime/store';
 import './runtime-command-gate.css';
 
@@ -49,10 +51,14 @@ export function RuntimeCommandGate() {
   const entityId = useApp(s => s.activeEntityId);
   const runtimeId = useApp(s => s.operatorRuntimeId);
   if (!entityId || ready) return null;
+  const halted = reason === 'HALTED_REQUIRES_OPERATOR';
   return (
     <aside className="runtime-command-gate" data-testid="runtime-command-gate" role="status">
       <strong>Runtime paused · financial actions disabled</strong>
-      <span data-testid="runtime-command-gate-reason">{reason || 'readiness unavailable'}</span>
+      <span data-testid="runtime-command-gate-reason">{halted ? haltSentence() : reason || 'readiness unavailable'}</span>
+      {halted && getEmbeddedEnv() && (
+        <button type="button" className="btn sm" onClick={() => window.location.reload()}>Reload wallet</button>
+      )}
       {reason === 'j-catchup' && <Link to="/settings#networks">Review RPCs for every network</Link>}
       {runtimeId && <IncidentEvidence key={`${runtimeId}|${reason}`} runtimeId={runtimeId} />}
     </aside>

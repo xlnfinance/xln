@@ -315,12 +315,6 @@ const numberFlag = (name: string): number => {
   return value;
 };
 
-const waitForShutdown = (): Promise<void> =>
-  new Promise(resolve => {
-    process.once('SIGINT', resolve);
-    process.once('SIGTERM', resolve);
-  });
-
 if (import.meta.main) {
   const input: DevReadyProbe = {
     apiUrl: stringFlag('--api-url').replace(/\/$/, ''),
@@ -349,5 +343,7 @@ if (import.meta.main) {
     `DEV_READY totalElapsedMs=${outcome.totalElapsedMs} ` +
       `probeElapsedMs=${outcome.probeElapsedMs} wallet=${input.webUrl}/ui/ api=${input.apiUrl}`,
   );
-  await waitForShutdown();
+  // The supervisor expects this role to end. Left alive, its closed probe
+  // sockets kept one CPU core busy for as long as the stand ran.
+  process.exit(0);
 }

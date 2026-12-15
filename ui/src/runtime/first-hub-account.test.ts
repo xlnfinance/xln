@@ -11,6 +11,7 @@ mock.module('./store', () => ({
 }));
 const sends: unknown[] = [];
 mock.module('./commands', () => ({
+  haltSentence: () => 'halted',
   sendRuntimeInput: async (input: unknown) => {
     sends.push(input);
     return { ok: true };

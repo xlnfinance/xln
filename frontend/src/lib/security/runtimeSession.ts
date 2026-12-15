@@ -28,17 +28,15 @@ export async function suspendRuntimeActivity(env: RuntimeReplica, xln: XLNModule
     failures.push(`watchers:${error instanceof Error ? error.message : String(error)}`);
   }
 
-  // The runtime and transport must both remain active for this drain.
-  try {
-    const drained = await xln.waitForRuntimeWorkDrained(env, 30_000);
-    if (!drained) {
-      failures.push(`runtime_work:drain_timeout:${JSON.stringify(runtimeQuiesceWorkSummary(env))}`);
+  // The runtime and transport must both remain active for this drain. A halted
+  // Runtime finishes nothing more: its last committed frame is already durable.
+  if (!env.infrastructure?.halted) {
+    try {
+      const drained = await xln.waitForRuntimeWorkDrained(env, 30_000);
+      if (!drained) failures.push('runtime_work:drain_timeout');
+    } catch (error) {
+      failures.push(`runtime_work:${error instanceof Error ? error.message : String(error)}`);
     }
-  } catch (error) {
-    failures.push(
-      `runtime_work:${error instanceof Error ? error.message : String(error)}` +
-        `:${JSON.stringify(runtimeQuiesceWorkSummary(env))}`,
-    );
   }
 
   if (env.infrastructure) {
@@ -61,6 +59,7 @@ export async function suspendRuntimeActivity(env: RuntimeReplica, xln: XLNModule
   }
 
   if (failures.length > 0) {
-    throw new Error(`RUNTIME_QUIESCE_FAILED:${failures.join('|')}`);
+    // The work summary can hold hundreds of rows: it is evidence, never the message.
+    throw new Error(`RUNTIME_QUIESCE_FAILED:${failures.join('|')}`, { cause: runtimeQuiesceWorkSummary(env) });
   }
 }

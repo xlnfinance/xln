@@ -251,14 +251,8 @@ test('dev readiness uses canonical runtime-import readiness and every browser si
     let stderr = '';
     child.stdout.on('data', chunk => { stdout += String(chunk); });
     child.stderr.on('data', chunk => { stderr += String(chunk); });
-    const deadline = Date.now() + 1_500;
-    while (!stdout.includes('DEV_READY') && child.exitCode === null && Date.now() < deadline) {
-      await Bun.sleep(20);
-    }
+    const exitCode = await new Promise<number | null>(resolveExit => child.once('close', resolveExit));
     expect(stdout, stderr).toContain('DEV_READY');
-    expect(child.exitCode).toBeNull();
-    child.kill('SIGTERM');
-    const exitCode = await new Promise<number | null>(resolveExit => child.once('exit', resolveExit));
     expect(exitCode).toBe(0);
   } finally {
     api.stop(true);

@@ -6,7 +6,7 @@ import {
 } from '@xln/frontend/lib/stores/commands/runtimeCommandBus';
 import { isRuntimeCommandJournalUnlocked } from '@xln/frontend/lib/stores/commands/runtimeCommandJournalKeyring';
 import { waitForObservedRemoteCommand } from '@xln/frontend/lib/stores/commands/remote-command-observation';
-import { getAdapter, requireAdapter } from './adapter';
+import { getAdapter, getEmbeddedEnv, requireAdapter } from './adapter';
 
 /** The j-catchup fence admits only chain joins (Runtime isJCatchupBootstrapInput). */
 const isBootstrapOnlyInput = (input: RuntimeInput): boolean =>
@@ -15,12 +15,24 @@ const isBootstrapOnlyInput = (input: RuntimeInput): boolean =>
   input.runtimeTxs.length > 0 &&
   input.runtimeTxs.every(tx => tx.type === 'importJ' || tx.type === 'importReplica');
 
+/** A stopped Runtime in the user's words. Settings, Connection diagnostics has the exact cause. */
+export function haltSentence(): string {
+  const env = getEmbeddedEnv();
+  if (!env) return 'The node that runs this wallet has stopped. Its operator must restart it.';
+  const cause = env.infrastructure?.fatalDebugPayload?.message ?? '';
+  return /DUPLICATE_RUNTIME_CONNECTION|DIRECT_DUPLICATE_RUNTIME_SESSION/.test(cause)
+    ? 'This wallet is already open elsewhere. Close the other wallet before reopening here.'
+    : 'This wallet hit an error and stopped before signing anything else. Confirmed payments are saved on this device. Reload to continue.';
+}
+
 /** A command refused before dispatch; `code` keeps the Runtime readiness reason. */
 export class WalletCommandsPausedError extends Error {
   readonly code: string;
   constructor(reason: string) {
     super(
-      reason === 'j-catchup' || reason === 'persistence-fenced'
+      reason === 'HALTED_REQUIRES_OPERATOR'
+        ? haltSentence()
+        : reason === 'j-catchup' || reason === 'persistence-fenced'
         ? `Wallet is syncing (${reason}). Payments open when sync completes.`
         : `Wallet commands are paused (${reason}).`,
     );

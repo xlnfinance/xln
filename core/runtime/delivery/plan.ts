@@ -20,15 +20,67 @@ type PlannedEntityOutput =
   | { kind: 'local'; output: RoutedEntityInput }
   | { kind: 'remote'; output: PlannedRemoteOutput };
 
+const sameRecipient = (left: RoutedEntityInput, right: RoutedEntityInput): boolean =>
+  left.entityId.toLowerCase() === right.entityId.toLowerCase() &&
+  left.signerId.toLowerCase() === right.signerId.toLowerCase();
+
+/**
+ * Entity consensus between the members of one board, one of whom is hosted here.
+ * Proposals, votes and precommits are addressed to nobody else. A follower also
+ * forwards commands to its leader, and the leader may come from a pending board.
+ */
+const isBoardMessage = (env: RuntimeReplica, output: RoutedEntityInput): boolean => {
+  if (isTriggerOnlyOutput(output)) return false;
+  if (!isTxBearingOutput(output)) return true;
+  if (entityInputHasCrossJurisdictionIntraRuntimeTx(output)) return false;
+  const isMember = (board: { validators: readonly string[] }): boolean =>
+    board.validators.some(validator => validator.toLowerCase() === output.signerId.toLowerCase());
+  return [...env.state.eReplicas.values()].some(({ entityId, state, mempool }) =>
+    entityId.toLowerCase() === output.entityId.toLowerCase() &&
+    (isMember(state.config) || mempool.some(tx => tx.type === 'boardHandover' && isMember(tx.data.board))));
+};
+
+/**
+ * A co-signer normally runs its own wallet, and may never have opened it. Its
+ * route must name that exact signer: an Entity-level route names this Runtime.
+ * Without one the message is dropped, not parked and not a halt. BFT already
+ * tolerates a silent member, the follower keeps each forwarded command in its
+ * mempool and an Account keeps its unacknowledged proposal, so nothing is lost.
+ * The choice is made for the whole plan at once from evidence that replay has too.
+ */
+const planBoardMessage = (
+  env: RuntimeReplica,
+  output: RoutedEntityInput,
+  outputs: readonly RoutedEntityInput[],
+  deps: RuntimeOutputRoutingDeps,
+): PlannedEntityOutput | { kind: 'unreachable' } => {
+  const retained = outputs.find(other => other.runtimeId && sameRecipient(other, output));
+  const targetRuntimeId = normalizeRuntimeId(
+    resolveReplayOutputRuntimeRoute(env, output.entityId, output.signerId) ??
+    deps.resolveRuntimeIdForCrossJurisdictionEntity(env, output.entityId, output.signerId) ??
+    retained?.runtimeId ?? '',
+  );
+  if (targetRuntimeId && targetRuntimeId !== normalizeRuntimeId(String(env.runtimeId || ''))) {
+    return { kind: 'remote', output: { output: toDeliverableEntityInput(output, targetRuntimeId), targetRuntimeId } };
+  }
+  env.warn('network', 'ROUTE_BOARD_MEMBER_UNREACHABLE', {
+    entityId: output.entityId,
+    signerId: output.signerId,
+  }, output.entityId);
+  return { kind: 'unreachable' };
+};
+
 const resolveLocalEntityOutput = (
   env: RuntimeReplica,
   output: RoutedEntityInput,
+  outputs: readonly RoutedEntityInput[],
   deps: RuntimeOutputRoutingDeps,
-): PlannedEntityOutput | null => {
+): PlannedEntityOutput | { kind: 'unreachable' } | null => {
   if (deps.hasLocalSignerForEntitySigner(env, output.entityId, output.signerId)) {
     return { kind: 'local', output };
   }
   if (!deps.hasLocalSignerForEntity(env, output.entityId)) return null;
+  if (isBoardMessage(env, output)) return planBoardMessage(env, output, outputs, deps);
 
   const resolvedSignerId = deps.resolveSoleLocalSignerForEntity(env, output.entityId);
   if (!resolvedSignerId) return null;
@@ -42,20 +94,6 @@ const resolveLocalEntityOutput = (
   }
 
   const txTypes = (output.entityTxs || []).map(tx => tx.type);
-  if (!isTxBearingOutput(output)) {
-    env.error?.('network', 'ROUTE_LOCAL_SIGNER_MISMATCH', {
-      entityId: output.entityId,
-      signerId: output.signerId,
-      resolvedSignerId,
-      hasProposedFrame: Boolean(output.proposedFrame),
-      hasHashPrecommits: Boolean(output.hashPrecommits && output.hashPrecommits.size > 0),
-    }, output.entityId);
-    throw new Error(
-      'ROUTE_LOCAL_SIGNER_MISMATCH: entity=' + output.entityId +
-      ' signer=' + output.signerId + ' resolved=' + resolvedSignerId +
-      ' consensusOnly=true',
-    );
-  }
   env.error?.('network', 'ROUTE_LOCAL_SIGNER_MISMATCH', {
     entityId: output.entityId,
     signerId: output.signerId,
@@ -252,7 +290,7 @@ export const planEntityOutputs = (
   const remoteOutputs: PlannedRemoteOutput[] = [];
   const orderedOutputs: RoutedEntityInput[] = [];
   for (const output of dedupeEntityOutputs(outputs, graph)) {
-    const decision = resolveLocalEntityOutput(env, output, deps) ??
+    const decision = resolveLocalEntityOutput(env, output, outputs, deps) ??
       planRemoteEntityOutput(env, output, deps);
     if (decision.kind === 'local') {
       const runtimeId = normalizeRuntimeId(String(env.runtimeId ?? ''));

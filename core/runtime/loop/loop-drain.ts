@@ -5,6 +5,7 @@ import { requestRuntimeLoopWake } from '../mempool/input-queue.ts';
 import { getRemainingRuntimeFrameDelayMs } from './loop-work.ts';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope.ts';
 import { hasQueuedOrPendingAccountWork } from '../../entity/consensus/account/work-index';
+import { calculateQuorumPower } from '../../entity/consensus/config-validation';
 import { ACCOUNT_WORK_PENDING, ACCOUNT_WORK_QUEUED } from '../../entity/account/account-work-flags';
 import { sleep } from '../../support/boundary-guards';
 
@@ -81,12 +82,26 @@ const hasUnparkedAccountWork = (
   return false;
 };
 
+/**
+ * A board short of votes that only unrouted members can give has nothing in
+ * flight: the planner dropped its messages, and its mempool is in the WAL.
+ * Waiting for it would keep a wallet with such a company from ever locking.
+ */
+const waitsForUnreachableBoard = (env: RuntimeReplica, { entityId, state }: EntityReplica): boolean => {
+  const id = entityId.toLowerCase();
+  const routed = env.infrastructure?.verifiedProfileRoutes?.get(id)?.runtimeSignerId?.toLowerCase();
+  const reachable = state.config.validators.filter(signer =>
+    signer.toLowerCase() === routed || env.state.eReplicas.has(`${id}:${signer.toLowerCase()}`));
+  return calculateQuorumPower(state.config, reachable) < state.config.threshold;
+};
+
 const hasRuntimeDrainBlocker = (env: RuntimeReplica, options: RuntimeDrainOptions): boolean => {
   // A proposal awaiting its peer has no local wake work, but is not drained.
   // Otherwise the quiet window can expire before the ACK arrives and a wallet
   // lock closes the only transport carrying that accepted financial work.
   const parked = options.parkUndeliveredPeerFrames ? undeliveredAccountEdges(env) : null;
   for (const replica of env.state.eReplicas.values()) {
+    if (waitsForUnreachableBoard(env, replica)) continue;
     if (replica.mempool.length > 0 || replica.proposal || replica.lockedFrame) return true;
     if (parked ? hasUnparkedAccountWork(replica, parked) : hasQueuedOrPendingAccountWork(replica.state)) return true;
   }
