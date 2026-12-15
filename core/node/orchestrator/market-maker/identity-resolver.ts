@@ -1,7 +1,6 @@
 import { deriveSignerAddressSync } from '../../../account/crypto';
-import { DEFAULT_ACCOUNT_TOKEN_IDS } from '../../../account/config/defaults';
-import { getTokenIdsForJurisdiction } from '../../../account/utils';
 import {
+  jurisdictionTokenIds,
   requireJurisdictionBlockTimeMs,
   resetMeshJurisdictionsCache,
   resolveMeshJurisdictionConfig,
@@ -30,7 +29,6 @@ type IdentityResolverDeps = {
   args: Pick<Args, 'host' | 'rpcUrl' | 'rpcUrls'>;
   marketMakerChild: Pick<MarketMakerChild, 'apiPort' | 'name' | 'seed' | 'signerLabel'>;
   hubChildren: readonly Pick<HubChild, 'name' | 'seed' | 'signerLabel'>[];
-  requiredTokenCount: number;
 };
 
 export const createMarketMakerIdentityResolver = (deps: IdentityResolverDeps) => {
@@ -83,17 +81,9 @@ export const createMarketMakerIdentityResolver = (deps: IdentityResolverDeps) =>
     jurisdiction: ResolvedMeshJurisdictionConfig,
     signerLabel: string,
     name: string,
-  ): ManagedPeerIdentity[] => {
-    const configuredTokenIds = getTokenIdsForJurisdiction({
-      name: jurisdiction.name,
-      chainId: jurisdiction.chainId,
-    });
-    const tokenIds = configuredTokenIds.length >= deps.requiredTokenCount
-      ? configuredTokenIds
-      : [...DEFAULT_ACCOUNT_TOKEN_IDS];
-    return planMarketMakerIdentityLabels(signerLabel, name, tokenIds).map(plan =>
+  ): ManagedPeerIdentity[] =>
+    planMarketMakerIdentityLabels(signerLabel, name, jurisdictionTokenIds(jurisdiction)).map(plan =>
       buildIdentity(jurisdiction, plan.signerLabel, plan.profileName));
-  };
 
   const getMarketMakerIdentities = (): ManagedPeerIdentity[] => {
     resetMeshJurisdictionsCache();

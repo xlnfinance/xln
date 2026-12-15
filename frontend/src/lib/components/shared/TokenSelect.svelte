@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
-  import { getKnownTokenIds, getTokenInfo } from '@xln/core/account/utils';
+  import { xlnFunctions } from '../../stores/xlnStore';
 
   export let value: number = 1;
   export let disabled: boolean = false;
@@ -14,10 +14,10 @@
 
   const dispatch = createEventDispatcher();
 
-  const tokens = getKnownTokenIds().map(id => {
-    const meta = getTokenInfo(id);
+  $: tokens = $xlnFunctions.isReady ? $xlnFunctions.getKnownTokenIds().map(id => {
+    const meta = $xlnFunctions.getTokenInfo(id);
     return { id, ...meta, icon: meta.symbol === 'USDC' || meta.symbol === 'USDT' ? '$' : meta.symbol[0] };
-  });
+  }) : [];
 
   let showDropdown = false;
 
@@ -59,7 +59,7 @@
       {selectedToken.icon}
     </span>
     <span class="token-symbol">{selectedToken.symbol}</span>
-    {:else}<span role="alert">Unknown token #{value}</span>{/if}
+    {:else if tokens.length > 0}<span role="alert">Unknown token #{value}</span>{/if}
     <svg class="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none">
       <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
     </svg>

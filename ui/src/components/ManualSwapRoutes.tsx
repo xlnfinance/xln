@@ -2,11 +2,10 @@ import { useMemo } from 'react';
 import {
   getDefaultSwapTradingPairs,
   getSwapPairOrientation,
-  getTokenIdsForJurisdiction,
-  getTokenInfo,
   isLiquidSwapToken,
 } from '@xln/core/account/utils';
 import { buildRoutedRoutePaths } from '@xln/frontend/lib/components/Entity/routed-swap-planner';
+import { getTokenMeta, knownTokenIds, type TokenCatalogEntry } from '../runtime/token-meta';
 
 export function ManualSwapRoutes(props: {
   sourceHubId: string;
@@ -17,9 +16,11 @@ export function ManualSwapRoutes(props: {
   targetNetwork: string;
   sourceToken: number;
   targetToken: number;
+  sourceTokens: readonly TokenCatalogEntry[];
+  targetTokens: readonly TokenCatalogEntry[];
 }) {
   const routes = useMemo(() => {
-    const targetTokens = new Set(getTokenIdsForJurisdiction(props.targetNetwork));
+    const targetTokens = new Set<number>(knownTokenIds(props.targetTokens));
     return buildRoutedRoutePaths({
       mode: 'cross',
       target: {
@@ -32,12 +33,12 @@ export function ManualSwapRoutes(props: {
       sourceJurisdiction: props.sourceNetwork,
       sourceToken: props.sourceToken,
       targetToken: props.targetToken,
-      allowedSwapTokenIds: getTokenIdsForJurisdiction(props.sourceNetwork).filter(id => targetTokens.has(id)),
+      allowedSwapTokenIds: knownTokenIds(props.sourceTokens).filter(id => targetTokens.has(id)),
       resolvePairOrientation: getSwapPairOrientation,
       // The canonical pair catalog describes possible steps, never available liquidity.
       tradingPairsForHub: getDefaultSwapTradingPairs,
       isLiquidToken: isLiquidSwapToken,
-      tokenSymbol: id => getTokenInfo(id).symbol,
+      tokenSymbol: id => getTokenMeta(id, [...props.sourceTokens, ...props.targetTokens]).symbol,
       compareStableText: (a, b) => (a < b ? -1 : a > b ? 1 : 0),
     })
       .filter(route => route.hops.length > 1 && route.id !== 'direct-cross')
@@ -51,6 +52,8 @@ export function ManualSwapRoutes(props: {
     props.targetNetwork,
     props.sourceToken,
     props.targetToken,
+    props.sourceTokens,
+    props.targetTokens,
   ]);
   if (routes.length === 0) return null;
   return (

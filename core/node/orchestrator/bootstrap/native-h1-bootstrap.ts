@@ -3,8 +3,6 @@ import { ethers } from 'ethers';
 import { safeStringify } from '../../../protocol/serialization';
 import { requireBoundaryRecord } from '../../../protocol/boundary-validation';
 import { createStructuredLogger } from '../../../support/logger';
-import { getTokenIdsForJurisdiction } from '../../../account/utils';
-import { DEFAULT_ACCOUNT_TOKEN_IDS } from '../../../account/config/defaults';
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../../books/swap';
 import { parseProfile } from '../../../entity/profile';
 import { verifyProfileSignature } from '../../../entity/profile/profile-signing';
@@ -16,7 +14,7 @@ import type { JAdapter, JTokenInfo } from '../../../jurisdiction/adapter/types';
 import { getBootstrapTokenAmount } from '../../../jurisdiction/machine/config/bootstrap-economy';
 import { canDeployHubDefaultTokens, requiredHubTokenCount, selectHubTokenCatalog } from '../hub/node/token-catalog';
 import type { Args, HubChild, ResetState } from '../orchestrator-types';
-import { CHILD_HEALTH_TIMEOUT_MS, HUB_REQUIRED_TOKEN_COUNT } from '../orchestrator-config';
+import { CHILD_HEALTH_TIMEOUT_MS } from '../orchestrator-config';
 import { fetchLoopback } from '../server/loopback-fetch';
 import { requireHubBootstrapOwners } from './bootstrap-health-validation';
 import {
@@ -25,6 +23,7 @@ import {
   getBootstrapCreditAmount,
 } from '../mesh/mesh-common';
 import {
+  jurisdictionTokenIds,
   resolveMeshJurisdictionConfig,
   resolveSecondaryJurisdictions,
 } from '../mesh/mesh-jurisdictions';
@@ -349,12 +348,7 @@ const fundH1OwnedBootstrapReserves = async (
       jurisdiction: jurisdiction.name,
       tokens: catalog.length,
     });
-    const configured = getTokenIdsForJurisdiction({
-      name: jurisdiction.name,
-      chainId: jurisdiction.chainId,
-    });
-    const bootstrapCatalog = selectHubTokenCatalog(catalog, jurisdiction.chainId,
-      configured.length >= HUB_REQUIRED_TOKEN_COUNT ? configured : DEFAULT_ACCOUNT_TOKEN_IDS);
+    const bootstrapCatalog = selectHubTokenCatalog(catalog, jurisdiction.chainId, jurisdictionTokenIds(jurisdiction));
     const required = requiredHubTokenCount(jurisdiction.chainId);
     if (bootstrapCatalog.length < required) throw new Error(`H1_BOOTSTRAP_TOKEN_CATALOG_INCOMPLETE:required=${required}:actual=${bootstrapCatalog.length}`);
     if (jurisdiction.name === primary.name) {

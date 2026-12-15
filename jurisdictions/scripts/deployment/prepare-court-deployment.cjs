@@ -4,7 +4,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { parseArgs } = require('node:util');
 const ethers = require('ethers');
-const { ContractFactory, ZeroAddress, getAddress, getCreateAddress, getUint, keccak256, toQuantity } = ethers;
+const { ContractFactory, ZeroAddress, getAddress, getCreateAddress, getUint, isAddress, keccak256, toQuantity } = ethers;
 const { linkBytecode } = require('solc/linker');
 const {
   computeFoundationActionHash, foundationEntityId, foundationRegisterTokenAction,
@@ -116,27 +116,35 @@ const prepareFoundationDeployments = async ({ chainId, from, nonce, foundation, 
   };
 };
 
-const requireToken = (config, decimals, allowTestToken = false) => {
-  if (!config || config.decimals !== decimals) throw new Error('DEPLOYMENT_TOKEN_DECIMALS_INVALID');
-  if (allowTestToken && config.deployTestToken === true && Object.keys(config).every(k => ['decimals', 'deployTestToken'].includes(k))) {
-    return { decimals, deployTestToken: true };
+// The array order is the listing order, so it fixes the token ids. USDT must be
+// id 1: signed jurisdiction announcements and the market cap read it there.
+const requireTokenList = (tokens, chainId) => {
+  if (!Array.isArray(tokens) || tokens[0]?.symbol !== 'USDT' || tokens[0].decimals !== 6) {
+    throw new Error('LISTED_TOKENS_USDT_FIRST_REQUIRED');
   }
-  if (!Object.keys(config).every(k => ['address', 'decimals'].includes(k))) throw new Error('DEPLOYMENT_TOKEN_FIELDS_INVALID');
-  const address = getAddress(config.address);
-  if (address === ZeroAddress) throw new Error('DEPLOYMENT_TOKEN_ADDRESS_INVALID');
-  return { decimals, address };
+  const seen = new Set();
+  return tokens.map(({ symbol, decimals, ...source }, index) => {
+    if (typeof symbol !== 'string' || !/^[A-Z0-9]+$/.test(symbol) || !Number.isInteger(decimals)) {
+      throw new Error(`LISTED_TOKEN_INVALID:${index + 1}`);
+    }
+    const deployTestToken = source.deployTestToken === true;
+    if (deployTestToken && (index !== 0 || getUint(chainId) === 1n)) throw new Error(`LISTED_TOKEN_ADDRESS_REQUIRED:${symbol}`);
+    if (Object.keys(source).join() !== (deployTestToken ? 'deployTestToken' : 'address')) throw new Error(`LISTED_TOKEN_FIELDS_INVALID:${symbol}`);
+    if (!deployTestToken && (!isAddress(source.address) || getAddress(source.address) === ZeroAddress)) {
+      throw new Error(`LISTED_TOKEN_ADDRESS_INVALID:${symbol}`);
+    }
+    const token = deployTestToken ? { symbol, decimals, deployTestToken } : { symbol, decimals, address: getAddress(source.address) };
+    if (seen.has(symbol) || seen.has(token.address)) throw new Error(`LISTED_TOKEN_DUPLICATE:${symbol}`);
+    seen.add(symbol).add(token.address);
+    return token;
+  });
 };
 
 const prepareStackDeployment = async inputs => {
-  const { chainId, from, nonce, foundation, tokens } = inputs;
+  const { chainId, from, nonce, foundation } = inputs;
   const sender = getAddress(from);
   if (getAddress(foundation) !== sender) throw new Error('FOUNDATION_BINDING_SIGNER_MISMATCH');
-  if (!tokens || !Object.keys(tokens).every(k => k === 'stablecoin' || k === 'wrappedNative')) {
-    throw new Error('DEPLOYMENT_TOKEN_FIELDS_INVALID');
-  }
-  if (tokens.stablecoin?.deployTestToken === true && getUint(chainId) === 1n) throw new Error('XLN_STABLECOIN_ADDRESS_REQUIRED');
-  const stable = requireToken(tokens.stablecoin, 6, true);
-  const wrapped = tokens.wrappedNative === undefined ? undefined : requireToken(tokens.wrappedNative, 18);
+  const tokens = requireTokenList(inputs.tokens, chainId);
   const { genesis, drafts } = await prepareFoundationDeployments(inputs);
   const start = getUint(nonce, 'nonce');
   const next = (offset = 0) => ({ chainId, from: sender, nonce: start + BigInt(drafts.length + offset) });
@@ -161,17 +169,14 @@ const prepareStackDeployment = async inputs => {
     contract: REGISTRY_ARTIFACT, method: 'bindShareDepository', calldataKeccak256: keccak256(data), gasQuote: null,
     transaction: { ...transactionEnvelope(next(), REGISTRY_ARTIFACT), to: registry, value: '0x0', data },
   });
-  const stableAddress = stable.deployTestToken ? await create('solidity/ERC20Mock.sol:ERC20Mock', {},
-    ['Tether USD Test', 'USDT', 6, ethers.parseUnits('1000000', 6)]) : stable.address;
-  if (wrapped?.address === stableAddress) throw new Error('WRAPPED_NATIVE_DUPLICATES_USDT');
-  const created = drafts.filter(draft => draft.predictedAddress).map(draft => draft.predictedAddress);
-  if (created.includes(stable.address) || created.includes(wrapped?.address)) {
+  const testTokenAddress = tokens[0].deployTestToken ? await create('solidity/ERC20Mock.sol:ERC20Mock', {},
+    ['Tether USD Test', 'USDT', 6, ethers.parseUnits('1000000', 6)]) : undefined;
+  if (tokens.some(({ address }) => address && drafts.some(draft => draft.predictedAddress === address))) {
     throw new Error('DEPLOYMENT_EXISTING_TOKEN_COLLIDES_WITH_CREATE');
   }
 
   // Fresh registry: entity #1 starts at action nonce zero. Binding consumes an EOA nonce only.
-  const listingAssets = [{ address: stableAddress, decimals: stable.decimals }, ...(wrapped ? [wrapped] : [])];
-  const listings = listingAssets.map(({ address, decimals }, i) => {
+  const listings = tokens.map(({ address = testTokenAddress, decimals }, i) => {
     const actionNonce = BigInt(i + 1);
     const actionType = foundationRegisterTokenAction(ethers);
     const argumentsHash = tokenListingArgumentsHash(ethers, { depository, tokenType: 0, contractAddress: address, externalTokenId: 0 });
@@ -187,7 +192,9 @@ const prepareStackDeployment = async inputs => {
   return { scope: 'evm_stack_and_binding', genesis, drafts, listings };
 };
 
-module.exports = { COURT_ARTIFACT, courtFactory, prepareCourtDeployment, prepareFoundationDeployments, prepareStackDeployment };
+module.exports = {
+  COURT_ARTIFACT, courtFactory, requireTokenList, prepareCourtDeployment, prepareFoundationDeployments, prepareStackDeployment,
+};
 
 if (require.main === module) {
   (async () => {

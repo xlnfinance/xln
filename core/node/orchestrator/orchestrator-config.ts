@@ -48,7 +48,6 @@ export const RELAY_MARKET_MAX_SUBSCRIPTION_CELLS = readPositiveIntegerEnv('XLN_R
 export const RELAY_MARKET_MAX_SUBSCRIPTIONS_PER_IP = readPositiveIntegerEnv('XLN_RELAY_MARKET_MAX_SUBSCRIPTIONS_PER_IP', 8);
 export const CHILD_LOG_RING_MAX = 200;
 export { HUB_COUNT, HUB_NAMES } from '../../config/constants';
-export const HUB_REQUIRED_TOKEN_COUNT = 3;
 const RPC_PROXY_INDEXES = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 const normalizeWsBaseUrl = (raw: string, defaultHost: string, defaultPort: number): string => {

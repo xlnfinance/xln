@@ -137,7 +137,7 @@ describe('unsigned full EVM graph matches the ordinary deployment CLI', function
   const hardhat = fileURLToPath(new URL(JSON.parse(readFileSync(hardhatManifest, 'utf8')).bin.hardhat, hardhatManifest));
 
   for (const testStable of [false, true]) {
-    it(`matches mined CREATEs, binding and listings with ${testStable ? 'a new test stablecoin' : 'two existing assets'}`, async function () {
+    it(`matches mined CREATEs, binding and listings with ${testStable ? 'a new test stablecoin' : 'three existing assets'}`, async function () {
       this.timeout(45_000);
       const dir = mkdtempSync(join(root, '.unsigned-graph-'));
       const server = await hre.network.createServer('hardhat', '127.0.0.1', 0);
@@ -152,11 +152,11 @@ describe('unsigned full EVM graph matches the ordinary deployment CLI', function
         const deployToken = async (symbol, decimals) => {
           const token = await factory.deploy(symbol, symbol, decimals, 1n);
           await token.waitForDeployment();
-          return { address: await token.getAddress(), decimals };
+          return { symbol, decimals, address: await token.getAddress() };
         };
         const tokens = testStable
-          ? { stablecoin: { deployTestToken: true, decimals: 6 } }
-          : { stablecoin: await deployToken('USDT', 6), wrappedNative: await deployToken('WETH', 18) };
+          ? [{ symbol: 'USDT', decimals: 6, deployTestToken: true }]
+          : [await deployToken('USDT', 6), await deployToken('WETH', 18), await deployToken('USDC', 6)];
         const start = await signer.getNonce();
         const tokensFile = join(dir, 'tokens.json');
         writeFileSync(tokensFile, JSON.stringify(tokens));
@@ -166,7 +166,7 @@ describe('unsigned full EVM graph matches the ordinary deployment CLI', function
         expect(packet.drafts).to.have.length(testStable ? 9 : 8);
         expect(packet.drafts[4].contract).to.equal('solidity/DepositoryOps.sol:DepositoryOps');
         expect(packet.drafts[7].method).to.equal('bindShareDepository');
-        expect(packet.listings).to.have.length(testStable ? 1 : 2);
+        expect(packet.listings).to.have.length(tokens.length);
 
         // Use unlocked EDR accounts and an isolated port. Run the actual Hardhat entry point in a clean process.
         const config = join(dir, 'hardhat.config.mjs');
@@ -179,9 +179,7 @@ export default { ...base, paths: { artifacts: ${JSON.stringify(join(root, 'artif
           '--no-compile', join(root, 'scripts/deploy-stack.cjs')], {
           cwd: root, timeout: 30_000, env: {
             PATH: process.env.PATH, HOME: dir, HARDHAT_DISABLE_TELEMETRY: '1', XLN_DEPLOY_OUTPUT: record,
-            ...(testStable ? { XLN_DEPLOY_TEST_STABLECOIN: '1' } : {
-              XLN_STABLECOIN_ADDRESS: tokens.stablecoin.address, XLN_WRAPPED_NATIVE_ADDRESS: tokens.wrappedNative.address,
-            }),
+            XLN_LISTED_TOKENS: JSON.stringify(tokens),
           },
         });
         const result = JSON.parse(readFileSync(record, 'utf8'));
@@ -234,7 +232,7 @@ export default { ...base, paths: { artifacts: ${JSON.stringify(join(root, 'artif
           ])).to.equal(tx.data);
           expect(await registry.computeFoundationActionHash(intent.actionType, intent.argumentsHash, intent.actionNonce)).to.equal(intent.actionHash);
           expect(await registry.verifyCurrentHankoSignature(args[4], intent.actionHash)).to.deep.equal([foundation, true]);
-          const listed = result.registeredTokens[i === 0 ? 'USDT' : 'WETH'];
+          const listed = result.registeredTokens[tokens[i].symbol];
           expect(listed).to.deep.equal({ address: intent.contractAddress, tokenId: intent.expectedTokenId, decimals: intent.expectedDecimals });
           expect((await depository._tokens(listed.tokenId)).contractAddress).to.equal(intent.contractAddress);
         }
@@ -247,15 +245,19 @@ export default { ...base, paths: { artifacts: ${JSON.stringify(join(root, 'artif
   }
 
   it('refuses unusable binding, token policy and unreservable listing nonces', async () => {
-    const inputs = { chainId: 31337, from: sender, nonce: 0, foundation: sender, tokens: {
-      stablecoin: { address: sender, decimals: 6 }, wrappedNative: { address: ethers.getCreateAddress({ from: sender, nonce: 0 }), decimals: 18 },
-    } };
+    const usdt = { symbol: 'USDT', decimals: 6, address: sender };
+    const weth = { symbol: 'WETH', decimals: 18, address: ethers.getCreateAddress({ from: sender, nonce: 0 }) };
+    const inputs = { chainId: 31337, from: sender, nonce: 0, foundation: sender, tokens: [usdt, weth] };
     for (const [change, reason] of [
       [{ foundation: ethers.ZeroAddress }, /BINDING_SIGNER_MISMATCH/],
-      [{ chainId: 1, tokens: { stablecoin: { deployTestToken: true, decimals: 6 } } }, /STABLECOIN_ADDRESS_REQUIRED/],
-      [{ tokens: { stablecoin: { address: sender, decimals: 18 } } }, /DECIMALS_INVALID/],
-      [{ tokens: { stablecoin: { decimals: 6, address: ethers.ZeroAddress } } }, /TOKEN_ADDRESS_INVALID/],
-      [{ tokens: { ...inputs.tokens, wrappedNative: { address: sender, decimals: 18 } } }, /DUPLICATES_USDT/],
+      [{ chainId: 1, tokens: [{ symbol: 'USDT', decimals: 6, deployTestToken: true }] }, /TOKEN_ADDRESS_REQUIRED:USDT/],
+      [{ tokens: [usdt, { symbol: 'WETH', decimals: 18, deployTestToken: true }] }, /TOKEN_ADDRESS_REQUIRED:WETH/],
+      [{ tokens: [{ ...usdt, decimals: 18 }] }, /USDT_FIRST_REQUIRED/],
+      [{ tokens: [weth, usdt] }, /USDT_FIRST_REQUIRED/],
+      [{ tokens: [{ ...usdt, address: ethers.ZeroAddress }] }, /TOKEN_ADDRESS_INVALID:USDT/],
+      [{ tokens: [{ ...usdt, deployTestToken: true }] }, /TOKEN_FIELDS_INVALID:USDT/],
+      [{ tokens: [usdt, { ...weth, address: sender }] }, /TOKEN_DUPLICATE:WETH/],
+      [{ tokens: [usdt, weth, { ...weth, address: weth.address.toLowerCase(), symbol: 'USDC' }] }, /TOKEN_DUPLICATE:USDC/],
       [{}, /EXISTING_TOKEN_COLLIDES_WITH_CREATE/],
       [{ nonce: (1n << 64n) - 10n }, /NONCE_INVALID/],
     ]) await rejects(deployment.prepareStackDeployment({ ...inputs, ...change }), reason);

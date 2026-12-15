@@ -1052,6 +1052,8 @@ export function Swap() {
               targetNetwork={targetEntity.jurisdiction?.name ?? ''}
               sourceToken={giveTokenId}
               targetToken={wantTokenId}
+              sourceTokens={sourceTokens.catalog}
+              targetTokens={receiveTokens.catalog}
             />
           ) : null}
           {disabledReason && (giveText || wantText) ? (

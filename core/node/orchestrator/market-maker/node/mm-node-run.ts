@@ -140,9 +140,9 @@ import {
   resolvedArgs,
   sameJurisdiction,
   waitForJurisdictionAdapter,
-  waitForTokenCatalog,
   yieldMarketMakerApi,
 } from './mm-node-core';
+import { waitForTokenCatalog } from '../../hub/node/token-catalog';
 import { readBooleanEnv } from '../../../../config/environment';
 import {
   assertMarketMakerBootstrapFinalized,

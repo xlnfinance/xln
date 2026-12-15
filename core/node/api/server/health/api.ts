@@ -4,13 +4,13 @@ import type { JTokenInfo } from '../../../../jurisdiction/adapter/types';
 import { buildDiskSummary, getStorageHealthSnapshotSync } from '../../../../support/storage-monitor';
 import { getAllGossipProfiles, normalizeRuntimeKey, type RelayStore } from '../../../network/relay/store';
 import type { Profile } from '../../../../entity/profile';
+import { HUB_REQUIRED_TOKEN_COUNT } from '../../../../config/constants';
 import { publicRuntimeHealthBody } from './redaction';
 import { getReplicaAccountCount, getReplicaReserveSnapshot } from '../entities/lookup';
 import {
   HUB_MESH_CREDIT_AMOUNT,
   HUB_MESH_REQUIRED_HUBS,
   HUB_MESH_TOKEN_ID,
-  HUB_REQUIRED_TOKEN_COUNT,
   getBootstrapReserveHealth,
   getHubMeshHealth,
 } from './hub';

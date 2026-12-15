@@ -79,10 +79,9 @@ test.each([
           ...process.env,
           DEPLOYER_PRIVATE_KEY: key,
           XLN_FOUNDATION_ADDRESS: '',
-          XLN_STABLECOIN_ADDRESS: '',
           XLN_STACK_MANAGER_RPC_URL: rpc,
           XLN_STACK_MANAGER_CHAIN_ID: '31337',
-          XLN_DEPLOY_TEST_STABLECOIN: '1',
+          XLN_LISTED_TOKENS: safeStringify([{ symbol: 'USDT', decimals: 6, deployTestToken: true }]),
           XLN_DEPLOY_OUTPUT: deploymentPath,
         },
       );

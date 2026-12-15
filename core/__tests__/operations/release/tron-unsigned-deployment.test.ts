@@ -154,7 +154,7 @@ describe('native graph operator CLI', () => {
     expect(packet.network).toBe('tron-nile');
     expect(packet.chainId).toBe(3448148188);
     expect(packet.activation).toBe('not_started');
-    expect(packet.remaining).toEqual(['confirm_create_receipts_and_runtime', 'bind_share_depository', 'list_USDT_and_WTRX_with_foundation_hankos']);
+    expect(packet.remaining).toEqual(['confirm_create_receipts_and_runtime', 'bind_share_depository', 'list_USDT_with_foundation_hankos']);
     expect(packet.blockHeader).toEqual({ ...header, ref_block_bytes: '2345', expiration: input.expiration });
     expect(packet.drafts.map(d => d.contract)).toEqual([
       'Court', 'DepositoryOps', 'HashLadderRegistry', 'ClauseEvaluator', 'HankoVerifier', 'EntityRegistry', 'Depository',

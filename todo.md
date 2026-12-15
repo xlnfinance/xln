@@ -32,8 +32,6 @@ evidence never authorizes real-funds activation.
 5. Real mainnet operations runbook drilled: chain/RPC, operator keys, watchtower gas policy,
    backup/restore and last-resort dispute drills, monitoring thresholds, rollback. `bun run deploy:mainnet`
    starts and updates the stack; it still needs a record, a separate host, secrets and funds from the owner.
-   The token catalog (ids, decimals, USD rates) must match the tokens listed on each chain first: hubs refuse
-   to start on the listing that `deploy-chain-matrix.cjs` makes today.
 7. Honest GitHub CI green on `main` for 10 consecutive runs (`push: [main]` enabled in `aaa0e1d64`).
 9. Optional pre-mainnet ABI polish (owner sign-off if doing one final contract redeploy): relax
    `Court.sol` counter-dispute `ResponseSeconds` equality and drop dead ABI fields (`cooperative`,

@@ -79,7 +79,6 @@ import {
   HEALTH_RESPONSE_REFRESH_TIMEOUT_MS,
   HUB_COUNT,
   HUB_NAMES,
-  HUB_REQUIRED_TOKEN_COUNT,
   RELAY_MARKET_MAX_SUBSCRIPTION_CELLS,
   RELAY_MARKET_MAX_SUBSCRIPTIONS,
   RELAY_MARKET_MAX_SUBSCRIPTIONS_PER_IP,
@@ -370,7 +369,6 @@ const projectNativeH1ReserveHealthForMesh = (health: HubHealthPayload): HubHealt
     relayStore,
     nativeH1ReserveTargets,
     nativeH1MeshPairs,
-    HUB_REQUIRED_TOKEN_COUNT,
   );
 
 const marketMakerChild: MarketMakerChild = {
@@ -761,7 +759,6 @@ const {
   args,
   marketMakerChild,
   hubChildren,
-  requiredTokenCount: HUB_REQUIRED_TOKEN_COUNT,
 });
 
 const { publishNativeHubProfile, driveH1Bootstrap } = createNativeH1Bootstrap({

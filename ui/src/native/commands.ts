@@ -122,7 +122,7 @@ async function swap(command: Record<string, unknown>, wallet: WalletView, book: 
     : null;
   const giveToken = limit ? limit.giveToken : Number(command['token']);
   const wantToken = limit ? limit.wantToken : giveToken === 1 ? 2 : 1;
-  if (![1, 2].includes(giveToken)) throw new Error('Choose USDC or WETH.');
+  if (![1, 2].includes(giveToken)) throw new Error(`Choose ${getTokenMeta(1).symbol} or ${getTokenMeta(2).symbol}.`);
   if (!wallet.frame || book.status !== 'live' || Date.now() - book.updatedAt > 30_000)
     throw new Error('Waiting for a fresh market price.');
   const give = limit ? limit.give : amount(command, giveToken);

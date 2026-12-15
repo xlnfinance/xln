@@ -351,8 +351,10 @@ try {
         defaultRpc: 'http://127.0.0.1:18545/jsonrpc',
         defaultFullHost: 'http://127.0.0.1:19090',
         defaultSolidityHost: 'http://127.0.0.1:19091',
-        usdtAddress: token.base58,
-        wrappedNativeAddress: wrapped.base58,
+        tokens: [
+          { symbol: 'USDT', decimals: 6, address: token.base58 },
+          { symbol: 'WTRX', decimals: 6, address: wrapped.base58 },
+        ],
       };
       if (!verify && (await Bun.file(`${data}/graph.json`).exists())) throw new Error('NATIVE_GRAPH_ALREADY_DEPLOYED');
       const graph = verify

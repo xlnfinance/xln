@@ -432,3 +432,5 @@ export const QA = {
  */
 export const HUB_COUNT = readPositiveIntegerEnv('XLN_HUB_COUNT', 3);
 export const HUB_NAMES: readonly string[] = Array.from({ length: HUB_COUNT }, (_unused, index) => `H${index + 1}`);
+/** Assets a development chain must list before its hubs start. */
+export const HUB_REQUIRED_TOKEN_COUNT = 3;

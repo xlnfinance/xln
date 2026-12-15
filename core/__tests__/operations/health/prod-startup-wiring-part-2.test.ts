@@ -1515,8 +1515,7 @@ describe('production startup wiring', () => {
 
   test('hub support-peer provisioning uses full jurisdiction token sets', () => {
     const hubNode = readHubNodeSource();
-    expect(hubNode).toContain("import { getTokenIdsForJurisdiction } from '../../../../account/utils';");
-    expect(hubNode).toContain('const tokenIdsForHubJurisdiction = (');
+    expect(hubNode).toContain('jurisdictionTokenIds({ name: hub.jurisdictionName, chainId: hub.chainId ?? null })');
     expect(hubNode).toContain('const tokenCatalogForHubJurisdiction = (');
 
     const planSupportStart = hubNode.indexOf('const planSupportAccountSetupInputs = (');

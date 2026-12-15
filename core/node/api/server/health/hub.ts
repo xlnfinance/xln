@@ -1,4 +1,5 @@
 import { getTokenInfo } from '../../../../account/utils';
+import { HUB_REQUIRED_TOKEN_COUNT } from '../../../../config/constants';
 import { type RuntimeReplica } from '../../../../runtime/types';
 import type { JTokenInfo } from '../../../../jurisdiction/adapter/types';
 import { getBootstrapTokenAmount } from '../../../../jurisdiction/machine/config/bootstrap-economy';
@@ -15,7 +16,6 @@ export const HUB_MESH_CREDIT_AMOUNT = getBootstrapTokenAmount(
   getTokenInfo(HUB_MESH_TOKEN_ID).decimals,
 );
 export const HUB_MESH_REQUIRED_HUBS = 3;
-export const HUB_REQUIRED_TOKEN_COUNT = 3;
 
 export const getHubMeshHealth = (env: RuntimeReplica | null, activeHubEntityIds: readonly string[]) => {
   if (!env) {

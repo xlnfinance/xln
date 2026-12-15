@@ -5,7 +5,7 @@ import { defaultTokensForJurisdiction } from '../../../../jurisdiction/machine/c
 import { deployMissingDefaultTokens } from '../../../../jurisdiction/adapter/operations/dev-token-deployment';
 import { createStructuredLogger } from '../../../../support/logger';
 import { readPositiveIntegerEnv } from '../../../../config/environment';
-import { HUB_REQUIRED_TOKEN_COUNT } from '../health/hub';
+import { HUB_REQUIRED_TOKEN_COUNT } from '../../../../config/constants';
 
 const serverLog = createStructuredLogger('server');
 const TOKEN_CATALOG_TIMEOUT_MS = Math.max(1000, readPositiveIntegerEnv('TOKEN_CATALOG_TIMEOUT_MS', 6_000));

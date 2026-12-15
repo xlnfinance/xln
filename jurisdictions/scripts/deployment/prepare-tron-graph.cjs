@@ -59,7 +59,7 @@ const prepareTronGraph = async (chain, input, { createTronStack, prepareTronCont
     referenceBlock: native, blockHeader, resources, deployer: owner,
     genesis: { foundationRecipient: owner, board, boardHash: ethers.keccak256(genesisBoard) },
     drafts: Object.values(graph),
-    remaining: ['confirm_create_receipts_and_runtime', 'bind_share_depository', 'list_USDT_and_WTRX_with_foundation_hankos'],
+    remaining: ['confirm_create_receipts_and_runtime', 'bind_share_depository', `list_${chain.tokens.map(token => token.symbol).join('_and_')}_with_foundation_hankos`],
     activation: 'not_started',
   };
 };

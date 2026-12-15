@@ -15,6 +15,7 @@ import {
   persistVerifiedJurisdictionStack,
 } from './persistence';
 import { verifyJurisdictionStack } from './verification';
+import { safeStringify } from '../../../protocol/serialization';
 import { createJurisdictionGossipAnnouncement, type JurisdictionGossipAnnouncement } from '../../../protocol/gossip-announcement';
 import type {
   DeployJurisdictionStackRequest,
@@ -75,8 +76,7 @@ export const buildStackManagerChildEnv = (
     chainId: number;
     signerPrivateKeyHex: string;
     foundationRecipient: string;
-    stablecoinAddress: string;
-    deployTestStablecoin: boolean;
+    stablecoin: DeployJurisdictionStackRequest['stablecoin'];
     outputPath: string;
   }>,
 ): Record<string, string> => {
@@ -92,8 +92,11 @@ export const buildStackManagerChildEnv = (
     XLN_STACK_MANAGER_CHAIN_ID: String(deployment.chainId),
     DEPLOYER_PRIVATE_KEY: deployment.signerPrivateKeyHex,
     XLN_FOUNDATION_ADDRESS: deployment.foundationRecipient,
-    XLN_STABLECOIN_ADDRESS: deployment.stablecoinAddress,
-    XLN_DEPLOY_TEST_STABLECOIN: deployment.deployTestStablecoin ? '1' : '0',
+    XLN_LISTED_TOKENS: safeStringify([{
+      symbol: 'USDT',
+      decimals: 6,
+      ...(deployment.stablecoin.kind === 'existing' ? { address: deployment.stablecoin.address } : { deployTestToken: true }),
+    }]),
     XLN_DEPLOY_OUTPUT: deployment.outputPath,
   };
 };
@@ -156,8 +159,7 @@ export const deployJurisdictionStack = async (
         chainId: request.expectedChainId,
         signerPrivateKeyHex,
         foundationRecipient: request.foundationRecipient,
-        stablecoinAddress: request.stablecoin.kind === 'existing' ? request.stablecoin.address : '',
-        deployTestStablecoin: request.stablecoin.kind === 'test',
+        stablecoin: request.stablecoin,
         outputPath,
       }),
       stdout: 'pipe',

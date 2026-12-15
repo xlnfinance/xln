@@ -124,9 +124,12 @@ describe('Stack Manager real Anvil deployment', () => {
         env: {
           ...buildStackManagerChildEnv({
             rpcUrl, chainId: 31337, signerPrivateKeyHex: ANVIL_PRIVATE_KEY,
-            foundationRecipient: signer.address, stablecoinAddress, deployTestStablecoin: false, outputPath: path,
+            foundationRecipient: signer.address, stablecoin: { kind: 'existing', address: stablecoinAddress }, outputPath: path,
           }),
-          XLN_WRAPPED_NATIVE_ADDRESS: wrappedAddress,
+          XLN_LISTED_TOKENS: safeStringify([
+            { symbol: 'USDT', decimals: 6, address: stablecoinAddress },
+            { symbol: 'WETH', decimals: 18, address: wrappedAddress },
+          ]),
         },
         stdout: 'ignore', stderr: 'inherit',
       });

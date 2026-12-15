@@ -1,16 +1,18 @@
-import { getTokenIdsForJurisdiction } from '../../../../account/utils';
+import { HUB_REQUIRED_TOKEN_COUNT } from '../../../../config/constants';
 import { DEV_CHAIN_IDS } from '../../../../jurisdiction/adapter/chain-ids';
 import { deployMissingDefaultTokens } from '../../../../jurisdiction/adapter/operations/dev-token-deployment';
 import type { JAdapter, JTokenInfo } from '../../../../jurisdiction/adapter/types';
 import { defaultTokensForJurisdiction } from '../../../../jurisdiction/machine/config/default-tokens';
-import { DEFAULT_ACCOUNT_TOKEN_IDS, HUB_REQUIRED_TOKEN_COUNT, sleep } from '../../mesh/mesh-common';
+import { sleep } from '../../mesh/mesh-common';
+import { attachedTokenIds, jurisdictionTokenIds } from '../../mesh/mesh-jurisdictions';
 import type { HubBootstrapEntry } from './hub-node-types';
 
-/** Real networks use their registered assets; development defaults are not a deployment requirement. */
-export const requiredHubTokenCount = (chainId: number): number => DEV_CHAIN_IDS.has(chainId) ? 3 : 1;
+/** An attached chain needs exactly its pinned list; development defaults are not a deployment requirement. */
+export const requiredHubTokenCount = (chainId: number): number =>
+  attachedTokenIds(chainId)?.length ?? (DEV_CHAIN_IDS.has(chainId) ? HUB_REQUIRED_TOKEN_COUNT : 1);
 export const canDeployHubDefaultTokens = (chainId: number): boolean => DEV_CHAIN_IDS.has(chainId);
 export const selectHubTokenCatalog = (catalog: JTokenInfo[], chainId: number, desiredTokenIds: readonly number[]): JTokenInfo[] => {
-  if (!DEV_CHAIN_IDS.has(chainId)) return catalog;
+  if (!DEV_CHAIN_IDS.has(chainId) && !attachedTokenIds(chainId)) return catalog;
   const desired = new Set(desiredTokenIds);
   const selected = catalog.filter(token => desired.has(Number(token.tokenId)));
   const present = new Set(selected.map(token => Number(token.tokenId)));
@@ -20,21 +22,9 @@ export const selectHubTokenCatalog = (catalog: JTokenInfo[], chainId: number, de
   return selected;
 };
 
-const normalizePositiveTokenIds = (tokenIds: readonly number[]): number[] =>
-  Array.from(new Set(tokenIds.filter(tokenId => Number.isFinite(tokenId) && tokenId > 0).map(tokenId => Math.floor(tokenId))))
-    .sort((a, b) => a - b);
-
 export const tokenIdsForHubJurisdiction = (
   hub: Pick<HubBootstrapEntry, 'jurisdictionName' | 'chainId'>,
-): number[] => {
-  const jurisdictionTokenIds = normalizePositiveTokenIds(getTokenIdsForJurisdiction({
-    name: hub.jurisdictionName,
-    chainId: hub.chainId ?? null,
-  }));
-  return jurisdictionTokenIds.length >= HUB_REQUIRED_TOKEN_COUNT
-    ? jurisdictionTokenIds
-    : [...DEFAULT_ACCOUNT_TOKEN_IDS];
-};
+): number[] => jurisdictionTokenIds({ name: hub.jurisdictionName, chainId: hub.chainId ?? null });
 
 export const tokenCatalogForHubJurisdiction = (
   tokenCatalog: JTokenInfo[],

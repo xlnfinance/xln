@@ -55,6 +55,8 @@ type LoadedJurisdictionConfig = {
   explorer: string;
   currency: string;
   status: string;
+  /** Registry ids of the assets a deployment record lists for this chain. */
+  listedTokenIds?: number[];
 } & JurisdictionTransport;
 
 export interface JurisdictionsData {
@@ -136,6 +138,16 @@ export const decodeJurisdictionTransport = (value: Record<string, unknown>, code
   };
 };
 
+const decodeListedTokenIds = (value: unknown, code: string): number[] => {
+  const ids = Object.entries(requireBoundaryRecord(value, code))
+    .map(([symbol, token]) =>
+      requireBoundaryInteger(requireBoundaryRecord(token, `${code}_${symbol}`)['tokenId'], `${code}_${symbol}_ID`, 1))
+    .sort((left, right) => left - right);
+  // The registry numbers assets from 1 without gaps, so a gap or a repeat means a damaged record.
+  if (ids.some((id, index) => id !== index + 1)) throw new Error(`${code}_IDS_INVALID`);
+  return ids;
+};
+
 const decodeJurisdiction = (
   value: unknown,
   code: string,
@@ -210,6 +222,9 @@ const decodeJurisdiction = (
     explorer: requireText(entry['explorer'], `${code}_EXPLORER`),
     currency: requireString(entry['currency'], `${code}_CURRENCY`),
     status: requireString(entry['status'], `${code}_STATUS`),
+    ...(entry['tokens'] === undefined
+      ? {}
+      : { listedTokenIds: decodeListedTokenIds(entry['tokens'], `${code}_TOKENS`) }),
     ...(entry['primary'] === undefined
       ? {}
       : { primary: requireBoolean(entry['primary'], `${code}_PRIMARY`) }),

@@ -307,13 +307,13 @@ describe('Stack Manager exact boundaries', () => {
         chainId: 31337,
         signerPrivateKeyHex: `0x${'11'.repeat(32)}`,
         foundationRecipient: foundation,
-        stablecoinAddress: '',
-        deployTestStablecoin: true,
+        stablecoin: { kind: 'test' },
         outputPath: '/tmp/manifest.json',
       });
       expect(env['XLN_STACK_MANAGER_CANARY_SECRET']).toBeUndefined();
       expect(env['DEPLOYER_PRIVATE_KEY']).toBe(`0x${'11'.repeat(32)}`);
       expect(env['XLN_STACK_MANAGER_RPC_URL']).toBe('http://127.0.0.1:8545');
+      expect(env['XLN_LISTED_TOKENS']).toBe('[{"decimals":6,"deployTestToken":true,"symbol":"USDT"}]');
     } finally {
       delete process.env['XLN_STACK_MANAGER_CANARY_SECRET'];
     }

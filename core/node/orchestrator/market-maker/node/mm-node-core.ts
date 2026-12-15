@@ -9,7 +9,6 @@ import {
   buildDefaultEntitySwapPairs,
   getSwapPairOrientation,
   getSwapPairPolicyByBaseQuote,
-  getTokenIdsForJurisdiction,
   getTokenInfo,
   hasSwapPairPolicyForDimensions,
   isLiquidSwapToken,
@@ -35,7 +34,7 @@ import {
 } from '../../../../extensions/cross-j/index';
 import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/orderbook';
 import { createStructuredLogger } from '../../../../support/logger';
-import type { JAdapter, JTokenInfo } from '../../../../jurisdiction/adapter/types';
+import type { JAdapter } from '../../../../jurisdiction/adapter/types';
 import { assertJStackAddressMatch } from '../../../../jurisdiction/adapter/operations/stack-binding';
 import {
   attachLiveJAdapter,
@@ -73,7 +72,6 @@ import {
   BOOTSTRAP_POLL_MS,
   buildMarketMakerConsensusConfig,
   collectQueuedSwapOfferIds,
-  DEFAULT_ACCOUNT_TOKEN_IDS,
   deriveMarketMakerEntityId,
   getAccountReplica,
   getBootstrapCreditAmount,
@@ -83,7 +81,6 @@ import {
   hasPairMutualCredit,
   hasQueuedExtendCredit,
   hasQueuedOpenAccount,
-  HUB_REQUIRED_TOKEN_COUNT,
   isAccountWriteLaneIdle,
   planMarketMakerIdentityLabels,
   settleRuntimeFor,
@@ -92,6 +89,7 @@ import {
   type MarketMakerEntityJurisdictionConfig,
 } from '../../mesh/mesh-common';
 import {
+  jurisdictionTokenIds,
   requireJurisdictionBlockTimeMs,
   resolveMeshJurisdictionConfig,
   resolveSecondaryJurisdictions,
@@ -528,11 +526,7 @@ export const buildLocalMarketMakerSignerLabels = (): string[] => {
     const label = index === 0
       ? resolvedArgs.signerLabel
       : `${resolvedArgs.signerLabel}:${jurisdiction.name.trim()}`;
-    const tokenIds = normalizePositiveTokenIds(getTokenIdsForJurisdiction({
-      name: jurisdiction.name,
-      chainId: jurisdiction.chainId,
-    }));
-    return planMarketMakerIdentityLabels(label, resolvedArgs.name, tokenIds)
+    return planMarketMakerIdentityLabels(label, resolvedArgs.name, jurisdictionTokenIds(jurisdiction))
       .map(plan => plan.signerLabel);
   });
 };
@@ -659,25 +653,6 @@ export const createMarketMakerEntityContext = async (
     roleEvidence,
     samePairIndex,
   };
-};
-
-export const waitForTokenCatalog = async (jadapter: JAdapter, rounds = 80): Promise<JTokenInfo[]> => {
-  let lastReadError: unknown = null;
-  for (let i = 0; i < rounds; i += 1) {
-    try {
-      const tokens = await jadapter.getTokenRegistry();
-      if (tokens.length >= HUB_REQUIRED_TOKEN_COUNT) return tokens;
-      lastReadError = null;
-    } catch (error) {
-      lastReadError = error;
-    }
-    await sleep(250);
-  }
-  if (lastReadError) {
-    const message = lastReadError instanceof Error ? lastReadError.message : String(lastReadError);
-    throw new Error(`TOKEN_CATALOG_READ_FAILED:${message}`, { cause: lastReadError });
-  }
-  throw new Error('TOKEN_CATALOG_EMPTY');
 };
 
 const findJurisdictionAdapters = (env: RuntimeReplica, jurisdiction: ResolvedMeshJurisdictionConfig): JAdapter[] =>
@@ -1072,26 +1047,22 @@ const isWithinPairBand = (anchorTicks: bigint, priceTicks: bigint): boolean => {
 export const marketMakerContextKey = (context: Pick<MarketMakerEntityContext, 'entityId'>): string =>
   normalizeEntityRef(context.entityId);
 
-/** Every jurisdiction token set already carries the three default tokens. */
+const contextTokenIds = (context: MarketMakerEntityContext): number[] =>
+  jurisdictionTokenIds({ name: context.jurisdictionName, chainId: context.chainId });
+
 export const buildMarketMakerTokenIdsByContext = (
   contexts: readonly MarketMakerEntityContext[],
 ): Map<string, number[]> => new Map(contexts.map(context => [
   marketMakerContextKey(context),
-  normalizePositiveTokenIds(getTokenIdsForJurisdiction({
-    name: context.jurisdictionName,
-    chainId: context.chainId,
-  })),
+  contextTokenIds(context),
 ]));
 
 // Health can be read while contexts are still being created, before the token
-// map is published; that window reports the default token set.
+// map is published; that window reads the chain's list directly.
 export const getMarketMakerTokenIds = (
   tokenIdsByContext: MarketMakerTokenIdsByContext,
   context: MarketMakerEntityContext,
-): number[] => {
-  const ids = tokenIdsByContext.get(marketMakerContextKey(context));
-  return ids && ids.length >= HUB_REQUIRED_TOKEN_COUNT ? ids : [...DEFAULT_ACCOUNT_TOKEN_IDS];
-};
+): number[] => tokenIdsByContext.get(marketMakerContextKey(context)) ?? contextTokenIds(context);
 
 /** Offers this side proposed and that still await their Account frame. */
 const collectProposedOfferIds = (account: AccountReplica): string[] =>
@@ -2014,7 +1985,7 @@ export const planMarketMakerQuoteEntityInputs = (
   maxNewOffersTotal = MARKET_MAKER_MAX_NEW_OFFERS_PER_TICK,
   samePairIndex?: number,
 ): EntityInput[] => {
-  if (hubEntityIds.length === 0 || tokenIds.length < 3) return [];
+  if (hubEntityIds.length === 0) return [];
   const quoteReadyHubEntityIds = selectMarketMakerRoutedHubEntityIds(env, hubEntityIds).filter(hubEntityId =>
     isMarketMakerConnectivityReady(env, mmEntityId, [hubEntityId], tokenIds),
   );
@@ -2134,7 +2105,7 @@ export const maintainMarketMakerQuotes = async (
   shouldContinue: () => boolean = () => true,
   samePairIndex?: number,
 ): Promise<boolean> => {
-  if (hubEntityIds.length === 0 || tokenIds.length < 3) return false;
+  if (hubEntityIds.length === 0) return false;
   if (!shouldContinue()) return false;
   if (await ensureMarketMakerHubConnectivity(env, mmEntityId, mmSignerId, hubEntityIds, tokenIds, connectivityBudget)) {
     return true;

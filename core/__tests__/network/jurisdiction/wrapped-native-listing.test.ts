@@ -15,6 +15,9 @@ const requireString = (value: unknown, code: string): string => {
   return value;
 };
 
+type ListedToken = { symbol: string; decimals: number; address?: string; deployTestToken?: true };
+const listed = (...tokens: ListedToken[]) => ({ XLN_LISTED_TOKENS: safeStringify(tokens) });
+
 const deployStack = async (rpc: string, chainId: number, key: string, env: Record<string, string>) => {
   const child = Bun.spawn(['bunx', 'hardhat', 'run', 'scripts/deploy-stack.cjs', '--network', 'stack-manager', '--no-compile'], {
     cwd: join(process.cwd(), 'jurisdictions'),
@@ -30,9 +33,7 @@ const deployStack = async (rpc: string, chainId: number, key: string, env: Recor
       XLN_FOUNDATION_BOARD_JSON: '',
       XLN_FOUNDATION_SIGNER_KEYS: '',
       XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON: '',
-      XLN_STABLECOIN_ADDRESS: '',
-      XLN_WRAPPED_NATIVE_ADDRESS: '',
-      XLN_DEPLOY_TEST_STABLECOIN: '',
+      XLN_LISTED_TOKENS: '',
       XLN_DEPLOY_OUTPUT: '',
       ...env,
     },
@@ -67,14 +68,18 @@ test('stack-manager CLI rejects invalid genesis inputs before consuming a nonce 
       XLN_FOUNDATION_BOARD_JSON: board,
       XLN_FOUNDATION_SIGNER_KEYS: [wallet.privateKey, cosigner.privateKey].join(','),
     };
+    const usdt = { symbol: 'USDT', decimals: 6, address: stablecoin };
+    const weth = { symbol: 'WETH', decimals: 18, address: await wrapped.getAddress() };
     const cases: Array<[Record<string, string>, string]> = [
-      [{ XLN_STABLECOIN_ADDRESS: '' }, 'XLN_STABLECOIN_ADDRESS_REQUIRED'],
-      [{ XLN_STABLECOIN_ADDRESS: '', XLN_DEPLOY_TEST_STABLECOIN: '1' }, 'XLN_STABLECOIN_ADDRESS_REQUIRED'],
-      [{ XLN_STABLECOIN_ADDRESS: other }, 'STABLECOIN_CODE_MISSING'],
-      [{ XLN_STABLECOIN_ADDRESS: await wrapped.getAddress() }, 'STABLECOIN_DECIMALS_MISMATCH'],
-      [{ XLN_WRAPPED_NATIVE_ADDRESS: stablecoin }, 'WRAPPED_NATIVE_DUPLICATES_USDT'],
-      [{ XLN_WRAPPED_NATIVE_ADDRESS: other }, 'WRAPPED_NATIVE_CODE_MISSING'],
-      [{ XLN_WRAPPED_NATIVE_ADDRESS: await otherUsd.getAddress() }, 'WRAPPED_NATIVE_DECIMALS_MISMATCH'],
+      [{ XLN_LISTED_TOKENS: '' }, 'LISTED_TOKENS_USDT_FIRST_REQUIRED'],
+      [listed(weth, usdt), 'LISTED_TOKENS_USDT_FIRST_REQUIRED'],
+      [listed({ symbol: 'USDT', decimals: 6, deployTestToken: true }), 'LISTED_TOKEN_ADDRESS_REQUIRED:USDT'],
+      [listed({ ...usdt, address: other }), 'USDT_CODE_MISSING'],
+      [listed({ ...usdt, address: weth.address }), 'USDT_DECIMALS_MISMATCH'],
+      [listed(usdt, { ...weth, address: stablecoin }), 'LISTED_TOKEN_DUPLICATE:WETH'],
+      [listed(usdt, { ...weth, address: other }), 'WETH_CODE_MISSING'],
+      [listed(usdt, { ...weth, address: await otherUsd.getAddress() }), 'WETH_DECIMALS_MISMATCH'],
+      [listed(usdt, weth, { symbol: 'USDC', decimals: 6, address: other }), 'USDC_CODE_MISSING'],
       [{ XLN_FOUNDATION_BOARD_JSON: '{}' }, 'FOUNDATION_BOARD_ENTITY_IDS_REQUIRED'],
       [{ XLN_FOUNDATION_ADDRESS: other }, 'FOUNDATION_BINDING_SIGNER_MISMATCH'],
       [{ ...quorum, XLN_FOUNDATION_ADDRESS: other }, 'FOUNDATION_BINDING_SIGNER_MISMATCH'],
@@ -87,7 +92,7 @@ test('stack-manager CLI rejects invalid genesis inputs before consuming a nonce 
     const output = join(work, 'deployment.json');
     for (const [inputs, expected] of cases) {
       const { code, stderr } = await deployStack(rpc, 1, wallet.privateKey, {
-        XLN_STABLECOIN_ADDRESS: stablecoin, XLN_DEPLOY_OUTPUT: output, ...inputs,
+        ...listed(usdt), XLN_DEPLOY_OUTPUT: output, ...inputs,
       });
       expect(code).not.toBe(0);
       expect(stderr).toContain(expected);
@@ -95,7 +100,7 @@ test('stack-manager CLI rejects invalid genesis inputs before consuming a nonce 
       expect(await Bun.file(output).exists()).toBe(false);
     }
     const valid = await deployStack(rpc, 1, wallet.privateKey, {
-      XLN_STABLECOIN_ADDRESS: stablecoin,
+      ...listed(usdt),
       ...quorum,
       XLN_DEPLOY_OUTPUT: output,
     });
@@ -144,27 +149,36 @@ test('real WETH backing and Foundation listings retain exact assets and sequenti
     expect(await wrapped.getFunction('balanceOf')(owner)).toBe(10n ** 18n);
     expect(await wrapped.getFunction('totalSupply')()).toBe(10n ** 18n);
 
+    const usdc = await new ERC20Mock__factory(signer).deploy('USD Coin', 'USDC', 6, 1);
+    await usdc.waitForDeployment();
+    const usdcAddress = await usdc.getAddress();
+
     const output = join(work, 'deployment.json');
     const { code, stdout, stderr } = await deployStack(rpc, 31337, key, {
-      XLN_WRAPPED_NATIVE_ADDRESS: address,
-      XLN_DEPLOY_TEST_STABLECOIN: '1',
+      ...listed(
+        { symbol: 'USDT', decimals: 6, deployTestToken: true },
+        { symbol: 'WETH', decimals: 18, address },
+        { symbol: 'USDC', decimals: 6, address: usdcAddress },
+      ),
       XLN_DEPLOY_OUTPUT: output,
     });
     if (code !== 0) throw new Error(`WRAPPED_LISTING_DEPLOY_FAILED:${code}\n${stdout}\n${stderr}`);
     const deployment = requireBoundaryRecord(await Bun.file(output).json(), 'WRAPPED_DEPLOYMENT_INVALID');
     const registered = requireBoundaryRecord(deployment['registeredTokens'], 'WRAPPED_REGISTRY_MISSING');
     expect(registered['WETH']).toEqual({ address, tokenId: 2, decimals: 18 });
+    expect(registered['USDC']).toEqual({ address: usdcAddress, tokenId: 3, decimals: 6 });
     const contracts = requireBoundaryRecord(deployment['contracts'], 'WRAPPED_CONTRACTS_MISSING');
     const ep = EntityRegistry__factory.connect(requireString(contracts['entityRegistry'], 'WRAPPED_EP'), provider);
     const dep = Depository__factory.connect(requireString(contracts['depository'], 'WRAPPED_DEP'), provider);
     expect(await ep.shareDepository()).toBe(await dep.getAddress());
-    // Genesis authority lists USDT first and WETH second. A stale/replayed
-    // Foundation Hanko cannot authorize another asset or consume a third nonce.
-    expect(await ep.entityActionNonces(zeroPadValue(toBeHex(1), 32))).toBe(2n);
-    expect(await dep.getTokensLength()).toBe(3n);
+    // Genesis authority lists USDT, WETH and USDC in this order. A stale/replayed
+    // Foundation Hanko cannot authorize another asset or consume a fourth nonce.
+    expect(await ep.entityActionNonces(zeroPadValue(toBeHex(1), 32))).toBe(3n);
+    expect(await dep.getTokensLength()).toBe(4n);
     for (const [symbol, tokenId] of [
       ['USDT', 1],
       ['WETH', 2],
+      ['USDC', 3],
     ] as const) {
       const metadata = requireBoundaryRecord(registered[symbol], `WRAPPED_${symbol}_MISSING`);
       const token = await dep._tokens(tokenId);
@@ -174,10 +188,13 @@ test('real WETH backing and Foundation listings retain exact assets and sequenti
       expect(token.externalTokenId).toBe(0n);
     }
     const evidence = requireBoundaryRecord(deployment['evmContracts'], 'WRAPPED_RECEIPTS_MISSING');
-    for (const name of ['stablecoinRegistration', 'wrappedNativeRegistration']) {
-      const entry = requireBoundaryRecord(evidence[name], `WRAPPED_${name}_MISSING`);
+    const later = evidence['laterRegistrations'];
+    if (!Array.isArray(later)) throw new Error('WRAPPED_LATER_REGISTRATIONS_MISSING');
+    expect(later).toHaveLength(2);
+    for (const [index, value] of [evidence['stablecoinRegistration'], ...later].entries()) {
+      const entry = requireBoundaryRecord(value, `WRAPPED_REGISTRATION_${index + 1}_MISSING`);
       const receipt = await provider.getTransactionReceipt(requireString(entry['transactionHash'], 'WRAPPED_TX'));
-      if (!receipt) throw new Error(`WRAPPED_RECEIPT_MISSING:${name}`);
+      if (!receipt) throw new Error(`WRAPPED_RECEIPT_MISSING:${index + 1}`);
       expect(receipt.status).toBe(1);
       expect(receipt.blockNumber).toBe(entry['blockNumber']);
     }
@@ -189,7 +206,7 @@ test('real WETH backing and Foundation listings retain exact assets and sequenti
           withdrawn: withdrawn.hash,
           retainedSupply: 10n ** 18n,
           registeredTokens: registered,
-          foundationNonce: 2,
+          foundationNonce: 3,
           evidence,
         }),
     );

@@ -23,7 +23,6 @@ export const getBootstrapCreditAmount = (
 ): bigint => getBootstrapTokenAmount(tokenId, decimals);
 
 export const HUB_MESH_CREDIT_AMOUNT = getBootstrapCreditAmount(HUB_MESH_TOKEN_ID);
-export const HUB_REQUIRED_TOKEN_COUNT = 3;
 export const HUB_DEFAULT_SUPPORTED_PAIRS = ['1/2', '1/3', '2/3'] as const;
 export const HUB_DEFAULT_MIN_TRADE_SIZE = 10n * 10n ** BigInt(getTokenInfo(HUB_MESH_TOKEN_ID).decimals);
 
@@ -33,13 +32,16 @@ export type MarketMakerIdentityLabelPlan = Readonly<{
   profileName: string;
 }>;
 
-/** Hub allowlists and the MM process must derive the exact same pair shards. */
+/**
+ * Hub allowlists and the MM process must derive the exact same pair shards.
+ * A chain with one asset has no pair, yet its first identity still quotes cross-chain.
+ */
 export const planMarketMakerIdentityLabels = (
   signerLabel: string,
   profileName: string,
   tokenIds: readonly number[],
 ): readonly MarketMakerIdentityLabelPlan[] =>
-  buildDefaultEntitySwapPairs(tokenIds).map((_pair, samePairIndex) => Object.freeze({
+  Array.from({ length: Math.max(1, buildDefaultEntitySwapPairs(tokenIds).length) }, (_unused, samePairIndex) => Object.freeze({
     samePairIndex,
     signerLabel: samePairIndex === 0 ? signerLabel : `${signerLabel}:pair:${samePairIndex + 1}`,
     profileName: samePairIndex === 0 ? profileName : `${profileName} Pair ${samePairIndex + 1}`,

@@ -14,7 +14,6 @@ import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdi
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { SwapOffer } from '../../../../types/account';
 import {
-HUB_REQUIRED_TOKEN_COUNT,
 getAccountReplica,
 getBootstrapCreditAmount,
 getCreditGrantedByEntity,
@@ -178,7 +177,7 @@ const buildExpectedMarketMakerCrossRouteGroups = (
   for (const sourceContext of crossContexts) {
     const sourceJurisdictionRef = sourceContext.jurisdictionRef;
     const sourceTokenIds = getMarketMakerTokenIds(tokenIdsByContext, sourceContext);
-    if (!sourceJurisdictionRef || sourceTokenIds.length < HUB_REQUIRED_TOKEN_COUNT) continue;
+    if (!sourceJurisdictionRef) continue;
     const sourceHubs = visibleHubs.filter(profile => sameJurisdiction(sourceContext, profile));
     if (sourceHubs.length === 0) continue;
     for (const targetContext of crossContexts) {
@@ -191,7 +190,6 @@ const buildExpectedMarketMakerCrossRouteGroups = (
         continue;
       }
       const targetTokenIds = getMarketMakerTokenIds(tokenIdsByContext, targetContext);
-      if (targetTokenIds.length < HUB_REQUIRED_TOKEN_COUNT) continue;
       const targetHubs = visibleHubs.filter(profile => sameJurisdiction(targetContext, profile));
       if (targetHubs.length === 0) continue;
 
@@ -265,7 +263,7 @@ export const buildMarketMakerCrossPlanSummary = (
   for (const sourceContext of crossContexts) {
     const sourceJurisdictionRef = sourceContext.jurisdictionRef;
     const sourceTokenIds = getMarketMakerTokenIds(tokenIdsByContext, sourceContext);
-    if (!sourceJurisdictionRef || sourceTokenIds.length < HUB_REQUIRED_TOKEN_COUNT) continue;
+    if (!sourceJurisdictionRef) continue;
     const sourceHubs = visibleHubs.filter(profile => sameJurisdiction(sourceContext, profile));
     if (sourceHubs.length === 0) continue;
     for (const targetContext of crossContexts) {
@@ -278,7 +276,6 @@ export const buildMarketMakerCrossPlanSummary = (
         continue;
       }
       const targetTokenIds = getMarketMakerTokenIds(tokenIdsByContext, targetContext);
-      if (targetTokenIds.length < HUB_REQUIRED_TOKEN_COUNT) continue;
       const targetHubs = visibleHubs.filter(profile => sameJurisdiction(targetContext, profile));
       if (targetHubs.length === 0) continue;
       const targetByBaseName = new Map(targetHubs.map(hub => [hubRoleName(hub), hub] as const));
@@ -850,8 +847,6 @@ export const maintainMarketMakerCrossQuotes = async (
   if (
     routedSourceHubs.length === 0 ||
     routedTargetHubs.length === 0 ||
-    sourceTokenIds.length < HUB_REQUIRED_TOKEN_COUNT ||
-    targetTokenIds.length < HUB_REQUIRED_TOKEN_COUNT ||
     sourceContext.entityId === targetContext.entityId ||
     sameJurisdiction(sourceContext, targetContext)
   ) {

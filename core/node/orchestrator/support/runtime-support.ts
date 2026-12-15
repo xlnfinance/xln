@@ -86,7 +86,6 @@ export const projectNativeH1ReserveHealth = (
   relayStore: Pick<RelayStore, 'gossipProfiles'>,
   reserveTargets: readonly NativeH1ReserveTarget[],
   meshPairs: ReadonlyMap<string, NativeH1MeshPair>,
-  requiredTokenCount: number,
 ): HubHealthPayload => {
   const expectedHubs = hubChildren.map(child => ({
     name: child.name,
@@ -154,8 +153,8 @@ export const projectNativeH1ReserveHealth = (
   return {
     ...common,
     bootstrapReserves: {
-      ok: tokens.length >= requiredTokenCount && tokens.every(token => token.operational),
-      targetMet: tokens.length >= requiredTokenCount && tokens.every(token => token.targetMet),
+      ok: tokens.every(token => token.operational),
+      targetMet: tokens.every(token => token.targetMet),
       tokens,
     },
   };

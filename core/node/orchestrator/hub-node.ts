@@ -34,7 +34,6 @@ import { readJurisdictionsText, resolveJurisdictionsJsonPath } from '../../juris
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../books/swap';
 import { buildDefaultBankTermsTxs } from '../../books/lend/default-terms';
 import { accountStateDomainFromJurisdiction } from '../../account/commitment/state-root';
-import { getTokenIdsForJurisdiction } from '../../account/utils';
 import { toPublicRpcUrl } from '../network/p2p/loopback-url';
 import { startParentLivenessWatch } from '../../support/process/parent-watch';
 import { createHttpDrainTracker, stopServerGracefully } from './graceful-server';
@@ -112,6 +111,7 @@ import {
   waitUntil,
 } from './mesh/mesh-common';
 import {
+  jurisdictionTokenIds,
   resetMeshJurisdictionsCache,
   resolveMeshJurisdictionConfig,
   resolveMeshJurisdictionRpcBindings,
@@ -637,7 +637,7 @@ const ensureLendingTerms = async (env: RuntimeReplica, entityId: string, signerI
   const domain = accountStateDomainFromJurisdiction(jurisdiction);
   enqueueRuntimeInput(env, {
     runtimeTxs: [],
-    entityInputs: [{ entityId, signerId, entityTxs: buildDefaultBankTermsTxs(domain, getTokenIdsForJurisdiction(jurisdiction), env.state.timestamp) }],
+    entityInputs: [{ entityId, signerId, entityTxs: buildDefaultBankTermsTxs(domain, jurisdictionTokenIds(jurisdiction), env.state.timestamp) }],
   });
   if (!(await waitForRuntimeWorkDrained(env, LENDING_TERMS_INIT_DRAIN_TIMEOUT_MS, 0))) {
     throw new Error(`LENDING_TERMS_INIT_DRAIN_TIMEOUT:${entityId}`);

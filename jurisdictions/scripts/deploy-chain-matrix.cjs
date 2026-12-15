@@ -12,6 +12,7 @@ const {
   preflightFoundationListingAuth,
   resolveInitialFoundationBoard,
 } = require('./foundation-hanko.cjs');
+const { requireTokenList } = require('./deployment/prepare-court-deployment.cjs');
 const { broadcastTronTransaction } = require('../../core/jurisdiction/adapter/operations/tron-broadcast.ts');
 const { readBoundTronSolidHeader } = require('../../core/jurisdiction/adapter/operations/tron-authority.ts');
 
@@ -19,7 +20,16 @@ const repoRoot = path.resolve(__dirname, '..');
 const deploymentsDir = path.join(repoRoot, 'deployments');
 const jurisdictionsPath = path.join(repoRoot, 'jurisdictions.json');
 
-const ETH_MAINNET_USDT = '0xdAC17F958D2ee523a2206206994597C13D831ec7';
+// Listing order is the token id on chain: USDT 1, WETH 2, USDC 3.
+const ethereumTokens = (usdt, weth, usdc) => [
+  { symbol: 'USDT', decimals: 6, ...usdt },
+  { symbol: 'WETH', decimals: 18, address: weth },
+  { symbol: 'USDC', decimals: 6, address: usdc },
+];
+// TRON lists USDT alone. Its id 2 would be WTRX with 6 decimals, but the shared
+// token catalog reads id 2 as 18-decimal WETH, so USD amounts would be wrong.
+const tronTokens = address => [{ symbol: 'USDT', decimals: 6, address }];
+
 const TRON_MAINNET_USDT = {
   base58: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
   hex41: '0x41a614f803b6fd780986a42c78ec9c7f77e6ded13c',
@@ -42,8 +52,11 @@ const profiles = {
       rpcEnv: 'ETH_SEPOLIA_RPC',
       currency: 'ETH',
       explorer: 'https://sepolia.etherscan.io',
-      usdtEnv: 'ETH_SEPOLIA_USDT',
-      wrappedNativeAddress: '0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14',
+      tokens: ethereumTokens(
+        { addressEnv: 'ETH_SEPOLIA_USDT' },
+        '0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14',
+        '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238',
+      ),
     },
     tron: {
       id: 'tron-nile',
@@ -56,8 +69,7 @@ const profiles = {
       defaultFullHost: 'https://nile.trongrid.io',
       currency: 'TRX',
       explorer: 'https://nile.tronscan.org',
-      usdtAddress: TRON_NILE_USDT,
-      wrappedNativeAddress: 'TYsbWxNnyTgsZaTFaue9hqpxkU3Fkco94a',
+      tokens: tronTokens(TRON_NILE_USDT),
     },
   },
   mainnet: {
@@ -70,8 +82,11 @@ const profiles = {
       rpcEnv: 'ETH_MAINNET_RPC',
       currency: 'ETH',
       explorer: 'https://etherscan.io',
-      usdtAddress: ETH_MAINNET_USDT,
-      wrappedNativeAddress: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+      tokens: ethereumTokens(
+        { address: '0xdAC17F958D2ee523a2206206994597C13D831ec7' },
+        '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+        '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+      ),
     },
     tron: {
       id: 'tron-mainnet',
@@ -84,8 +99,7 @@ const profiles = {
       defaultFullHost: 'https://api.trongrid.io',
       currency: 'TRX',
       explorer: 'https://tronscan.org',
-      usdtAddress: TRON_MAINNET_USDT,
-      wrappedNativeAddress: 'TNUC9Qb1rRpS5CbWLmNMxXBjyFoydXjWFR',
+      tokens: tronTokens(TRON_MAINNET_USDT),
     },
   },
 };
@@ -163,43 +177,27 @@ const rpc = async (url, method, params = [], extraHeaders = {}) => {
   return payload.result;
 };
 
-const evmStablecoinFor = (chain, env = process.env) => {
-  const fromProfile = typeof chain.usdtAddress === 'string' ? chain.usdtAddress.trim() : '';
-  const fromEnvironment = chain.usdtEnv ? String(env[chain.usdtEnv] || '').trim() : '';
-  const address = fromProfile || fromEnvironment;
-  if (!address) {
-    if (chain.id === 'ethereum-sepolia') return { address: '', deployTestStablecoin: true };
-    throw new Error(`EVM_STABLECOIN_ADDRESS_REQUIRED:${chain.id}`);
-  }
-  if (!/^0x[0-9a-fA-F]{40}$/.test(address) || /^0x0{40}$/i.test(address)) {
-    throw new Error(`EVM_STABLECOIN_ADDRESS_INVALID:${chain.id}:${address}`);
-  }
-  return { address, deployTestStablecoin: false };
-};
+// Only Sepolia takes its USDT from the environment. Without one it deploys a test token.
+const evmTokensFor = (chain, env = process.env) =>
+  requireTokenList(chain.tokens.map(({ addressEnv, ...token }) => {
+    const address = addressEnv ? String(env[addressEnv] || '').trim() : token.address;
+    return address ? { ...token, address } : { ...token, deployTestToken: true };
+  }), chain.chainId);
 
-const preflightEvmToken = async (chain, url, token, symbol, expectedDecimals, rpcCall = rpc) => {
-  const code = await rpcCall(url, 'eth_getCode', [token.address, 'latest']);
+const preflightEvmToken = async (chain, url, token, rpcCall = rpc) => {
+  const { symbol, address, decimals: expectedDecimals } = token;
+  const code = await rpcCall(url, 'eth_getCode', [address, 'latest']);
   if (typeof code !== 'string' || !/^0x[0-9a-fA-F]+$/.test(code) || code === '0x') {
-    throw new Error(`EVM_${symbol}_CODE_MISSING:${chain.id}:${token.address}`);
+    throw new Error(`EVM_${symbol}_CODE_MISSING:${chain.id}:${address}`);
   }
-  const encodedDecimals = await rpcCall(url, 'eth_call', [
-    {
-      to: token.address,
-      data: '0x313ce567',
-    },
-    'latest',
-  ]);
+  const encodedDecimals = await rpcCall(url, 'eth_call', [{ to: address, data: '0x313ce567' }, 'latest']);
   if (typeof encodedDecimals !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(encodedDecimals)) {
-    throw new Error(`EVM_${symbol}_DECIMALS_RESPONSE_INVALID:${chain.id}:${token.address}`);
+    throw new Error(`EVM_${symbol}_DECIMALS_RESPONSE_INVALID:${chain.id}:${address}`);
   }
   const decimals = Number(BigInt(encodedDecimals));
   if (decimals !== expectedDecimals) {
     throw new Error(`EVM_${symbol}_DECIMALS_MISMATCH:${chain.id}:expected=${expectedDecimals}:actual=${decimals}`);
   }
-};
-
-const preflightEvmStablecoin = async (chain, url, stablecoin, rpcCall = rpc) => {
-  if (!stablecoin.deployTestStablecoin) await preflightEvmToken(chain, url, stablecoin, 'STABLECOIN', 6, rpcCall);
 };
 
 const preflightChain = async chain => {
@@ -227,12 +225,9 @@ const run = (command, args, options = {}) => {
 };
 
 const deployEvm = async (chain, options) => {
-  const stablecoin = evmStablecoinFor(chain);
+  const tokens = evmTokensFor(chain);
   const preflight = await preflightChain(chain);
-  await preflightEvmStablecoin(chain, preflight.url, stablecoin);
-  const wrapped = require('ethers').getAddress(chain.wrappedNativeAddress);
-  if (wrapped.toLowerCase() === stablecoin.address.toLowerCase()) throw new Error('WRAPPED_NATIVE_DUPLICATES_USDT');
-  await preflightEvmToken(chain, preflight.url, { address: wrapped }, 'WETH', 18);
+  for (const token of tokens) if (token.address) await preflightEvmToken(chain, preflight.url, token);
   if (options.dryRun) {
     return { chain, preflight, dryRun: true };
   }
@@ -245,9 +240,7 @@ const deployEvm = async (chain, options) => {
   run('bunx', ['hardhat', 'run', 'scripts/deploy-stack.cjs', '--network', chain.hardhatNetwork], {
     env: {
       XLN_DEPLOY_OUTPUT: outputPath,
-      XLN_STABLECOIN_ADDRESS: stablecoin.address,
-      XLN_WRAPPED_NATIVE_ADDRESS: wrapped,
-      XLN_DEPLOY_TEST_STABLECOIN: stablecoin.deployTestStablecoin ? '1' : '0',
+      XLN_LISTED_TOKENS: JSON.stringify(tokens),
     },
   });
   const deployed = JSON.parse(readFileSync(outputPath, 'utf8'));
@@ -297,7 +290,24 @@ const tronAddressInfo = (tronWeb, address) => {
   };
 };
 
-const preflightTronToken = async (chain, tronWeb, token, symbol, reader = {}) => {
+const tronTokensFor = (chain, tronWeb) => {
+  const tokens = chain.tokens.map(({ address, ...token }) => {
+    const info = tronAddressInfo(tronWeb, typeof address === 'string' ? address : address.base58);
+    if (typeof address === 'object') {
+      for (const field of ['base58', 'hex41', 'evm']) {
+        if (String(address[field]).toLowerCase() !== String(info[field]).toLowerCase()) {
+          throw new Error(`TRON_TOKEN_ADDRESS_MISMATCH:${chain.id}:${field}`);
+        }
+      }
+    }
+    return { ...token, ...info };
+  });
+  requireTokenList(tokens.map(({ symbol, decimals, evm }) => ({ symbol, decimals, address: evm })), chain.chainId);
+  return tokens;
+};
+
+const preflightTronToken = async (chain, tronWeb, token, reader = {}) => {
+  const { symbol, decimals: expectedDecimals } = token;
   const getContract = reader.getContract || (address => tronWeb.trx.getContract(address));
   const readDecimals =
     reader.readDecimals ||
@@ -328,8 +338,8 @@ const preflightTronToken = async (chain, tronWeb, token, symbol, reader = {}) =>
     throw new Error(`TRON_${symbol}_DECIMALS_RESPONSE_INVALID:${chain.id}:${token.base58}`);
   }
   const decimals = Number(BigInt(`0x${encodedDecimals}`));
-  if (decimals !== 6) {
-    throw new Error(`TRON_${symbol}_DECIMALS_MISMATCH:${chain.id}:expected=6:actual=${decimals}`);
+  if (decimals !== expectedDecimals) {
+    throw new Error(`TRON_${symbol}_DECIMALS_MISMATCH:${chain.id}:expected=${expectedDecimals}:actual=${decimals}`);
   }
 };
 
@@ -470,23 +480,8 @@ const deployTron = async (chain, options) => {
     send: (method, params) => rpc(preflight.url, method, params, tronGridHeaders()),
   });
 
-  const rawUsdtAddress = chain.usdtAddress || (chain.usdtEnv ? process.env[chain.usdtEnv] : undefined);
-  if (!rawUsdtAddress) throw new Error(`${chain.usdtEnv || `${chain.id} USDT address`} is required`);
-  const usdt = tronAddressInfo(
-    readOnlyTronWeb,
-    typeof rawUsdtAddress === 'string' ? rawUsdtAddress : rawUsdtAddress.base58,
-  );
-  if (typeof rawUsdtAddress === 'object') {
-    for (const field of ['base58', 'hex41', 'evm']) {
-      if (String(rawUsdtAddress[field]).toLowerCase() !== String(usdt[field]).toLowerCase()) {
-        throw new Error(`TRON_TOKEN_ADDRESS_MISMATCH:${chain.id}:${field}`);
-      }
-    }
-  }
-  await preflightTronToken(chain, readOnlyTronWeb, usdt, 'USDT');
-  const wrapped = tronAddressInfo(readOnlyTronWeb, chain.wrappedNativeAddress);
-  if (wrapped.evm.toLowerCase() === usdt.evm.toLowerCase()) throw new Error('WRAPPED_NATIVE_DUPLICATES_USDT');
-  await preflightTronToken(chain, readOnlyTronWeb, wrapped, 'WTRX');
+  const tokens = tronTokensFor(chain, readOnlyTronWeb);
+  for (const token of tokens) await preflightTronToken(chain, readOnlyTronWeb, token);
   if (options.dryRun) {
     return { chain, preflight, dryRun: true };
   }
@@ -501,7 +496,7 @@ const deployTron = async (chain, options) => {
   const recipientEvm = tronAddressInfo(tronWeb, foundationRecipient).evm;
   const tronBoardSpec = parseFoundationBoardSpec(tronBoardEthers, recipientEvm);
   const initialFoundationBoard = resolveInitialFoundationBoard(tronBoardEthers, recipientEvm, tronBoardSpec);
-  preflightFoundationListingAuth(tronBoardEthers, chain.chainId, [usdt.evm, wrapped.evm], tronBoardSpec, privateKey);
+  preflightFoundationListingAuth(tronBoardEthers, chain.chainId, tokens.map(token => token.evm), tronBoardSpec, privateKey);
   if (!options.skipCompile) run('bun', ['scripts/compile-tron.cjs', '--all', '--quiet']);
   const deploy = (name, parameters = [], libraries = {}) =>
     deployTronContract(tronWeb, name, parameters, libraries, options.preparedTransactions?.[name]);
@@ -522,7 +517,7 @@ const deployTron = async (chain, options) => {
   const depositoryArtifact = loadTronArtifact('Depository');
   const depositoryContract = await tronWeb.contract(depositoryArtifact.abi, depository.base58);
   // Depository.registerExternalToken is callable only by the
-  // EntityRegistry, so USDT is listed through
+  // EntityRegistry, so tokens are listed through
   // EntityRegistry.foundationRegisterExternalToken under a Foundation Hanko
   // signed by the deployer key (the genesis 1-of-1 Foundation board). The
   // action hash binds block.chainid (TRON EVM chain id) and the EVM-form
@@ -532,10 +527,7 @@ const deployTron = async (chain, options) => {
     (await entityRegistryContract.entityActionNonces(foundationEntityId(tronEthers)).call()).toString(),
   );
   const registeredTokens = {};
-  for (const [index, [symbol, address]] of [
-    ['USDT', usdt],
-    ['WTRX', wrapped],
-  ].entries()) {
+  for (const [index, { symbol, decimals, ...address }] of tokens.entries()) {
     const committedNonce = BigInt(
       (await entityRegistryContract.entityActionNonces(foundationEntityId(tronEthers)).call()).toString(),
     );
@@ -591,7 +583,7 @@ const deployTron = async (chain, options) => {
       (await entityRegistryContract.entityActionNonces(foundationEntityId(tronEthers)).call()).toString(),
     );
     if (afterNonce !== listing.actionNonce) throw new Error('TRON_FOUNDATION_LISTING_NONCE_MISMATCH');
-    registeredTokens[symbol] = { ...address, tokenId, decimals: 6 };
+    registeredTokens[symbol] = { ...address, tokenId, decimals };
   }
   if (
     tronAddressInfo(tronWeb, await entityRegistryContract.shareDepository().call()).evm.toLowerCase() !==
@@ -798,8 +790,8 @@ module.exports = {
   prepareTronContract,
   deployTronContract,
   tronRuntimeCodeHash,
-  evmStablecoinFor,
-  preflightEvmStablecoin,
+  evmTokensFor,
+  preflightEvmToken,
   preflightTronToken,
   profiles,
 };

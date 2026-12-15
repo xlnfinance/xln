@@ -8,40 +8,32 @@ import { validateRuntimeTx } from '../../../runtime/decode/runtime-tx';
 
 const repoRoot = process.cwd();
 const require = createRequire(import.meta.url);
+type EvmToken = { symbol: string; decimals: number; address?: string; deployTestToken?: true };
 const chainMatrix = require('../../../../jurisdictions/scripts/deploy-chain-matrix.cjs') as {
   jurisdictionEntry(result: Record<string, unknown>): Record<string, unknown>;
-  evmStablecoinFor(
-    chain: Record<string, unknown>,
-    env?: Record<string, string | undefined>,
-  ): {
-    address: string;
-    deployTestStablecoin: boolean;
-  };
-  preflightEvmStablecoin(
+  evmTokensFor(chain: Record<string, unknown>, env?: Record<string, string | undefined>): EvmToken[];
+  preflightEvmToken(
     chain: Record<string, unknown>,
     url: string,
-    stablecoin: { address: string; deployTestStablecoin: boolean },
+    token: EvmToken,
     rpcCall: (url: string, method: string, params: unknown[]) => Promise<unknown>,
   ): Promise<void>;
   preflightTronToken(
     chain: Record<string, unknown>,
     tronWeb: { address: { toHex(value: string): string; fromHex(value: string): string } },
-    stablecoin: { base58: string; hex41: string; evm: string },
-    symbol: string,
+    token: { symbol: string; decimals: number; base58: string; hex41: string; evm: string },
     reader: {
       getContract(address: string): Promise<Record<string, unknown>>;
       readDecimals(address: string): Promise<Record<string, unknown>>;
     },
   ): Promise<void>;
-  profiles: {
-    mainnet: {
-      ethereum: Record<string, unknown>;
-      tron: Record<string, unknown> & {
-        id: string;
-        usdtAddress: { base58: string; hex41: string; evm: string };
-      };
+  profiles: Record<'testnet' | 'mainnet', {
+    ethereum: Record<string, unknown> & { tokens: EvmToken[] };
+    tron: Record<string, unknown> & {
+      id: string;
+      tokens: [{ symbol: string; decimals: number; address: { base58: string; hex41: string; evm: string } }];
     };
-  };
+  }>;
 };
 const readRpcAdapterSource = (): string =>
   [
@@ -98,13 +90,13 @@ describe('mainnet chain deployment wiring', () => {
     });
   });
 
-  test('deployment configuration preserves both confirmed token listings and rejects absent registry evidence', () => {
+  test('deployment configuration preserves every confirmed token listing and rejects absent registry evidence', () => {
     const deployment = JSON.parse(
       readFileSync(join(repoRoot, 'jurisdictions/deployments/ethereum-sepolia.json'), 'utf8'),
     );
     const chain = chainMatrix.profiles.mainnet.ethereum;
-    const wrapped = { address: chain.wrappedNativeAddress, tokenId: 2, decimals: 18 };
-    const registeredTokens = { ...deployment.registeredTokens, WETH: wrapped };
+    const registeredTokens = Object.fromEntries(chain.tokens.map(({ symbol, ...token }, index) =>
+      [symbol, { ...token, tokenId: index + 1 }]));
     const result = { ...deployment, chain, preflight: { url: 'https://rpc.invalid' }, registeredTokens };
     const entry = chainMatrix.jurisdictionEntry(result);
     expect(entry.tokens).toEqual(
@@ -119,8 +111,26 @@ describe('mainnet chain deployment wiring', () => {
     expect(() => chainMatrix.jurisdictionEntry({ ...result, registeredTokens: undefined })).toThrow(
       'DEPLOYED_TOKEN_REGISTRY_MISSING',
     );
-    expect(chain.wrappedNativeAddress).toBe('0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2');
-    expect(chainMatrix.profiles.mainnet.tron.wrappedNativeAddress).toBe('TNUC9Qb1rRpS5CbWLmNMxXBjyFoydXjWFR');
+  });
+
+  test('lists USDT, WETH and USDC in this order on Ethereum and USDT alone on TRON', () => {
+    const { mainnet, testnet } = chainMatrix.profiles;
+    expect(chainMatrix.evmTokensFor(mainnet.ethereum, {})).toEqual([
+      { symbol: 'USDT', decimals: 6, address: '0xdAC17F958D2ee523a2206206994597C13D831ec7' },
+      { symbol: 'WETH', decimals: 18, address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2' },
+      { symbol: 'USDC', decimals: 6, address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48' },
+    ]);
+    expect(chainMatrix.evmTokensFor(testnet.ethereum, {})).toEqual([
+      { symbol: 'USDT', decimals: 6, deployTestToken: true },
+      { symbol: 'WETH', decimals: 18, address: '0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14' },
+      { symbol: 'USDC', decimals: 6, address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238' },
+    ]);
+    const configured = '0x1000000000000000000000000000000000000001';
+    expect(chainMatrix.evmTokensFor(testnet.ethereum, { ETH_SEPOLIA_USDT: configured })[0]).toEqual(
+      { symbol: 'USDT', decimals: 6, address: configured },
+    );
+    expect([mainnet.tron, testnet.tron].map(chain => chain.tokens.map(token => [token.symbol, token.decimals])))
+      .toEqual([[['USDT', 6]], [['USDT', 6]]]);
   });
 
   test('root scripts expose the chain matrix and alias', () => {
@@ -166,47 +176,49 @@ describe('mainnet chain deployment wiring', () => {
     const script = readFileSync(join(repoRoot, 'jurisdictions/scripts/deploy-stack.cjs'), 'utf8');
     expect(script).not.toContain('ID will be assigned on first use');
     expect(script).toMatch(/getTokensLength\s*\(/);
-    expect(script).toMatch(/stablecoinTokenId\s*!==\s*1n/);
+    expect(script).toMatch(/tokenId\s*!==\s*index \+ 1/);
   });
 
-  test('mainnet stablecoin is validated before the first deployment command', async () => {
+  test('every mainnet token is validated before the first deployment command', async () => {
     const script = readFileSync(join(repoRoot, 'jurisdictions/scripts/deploy-chain-matrix.cjs'), 'utf8');
     const chain = chainMatrix.profiles.mainnet.ethereum;
-    const stablecoin = chainMatrix.evmStablecoinFor(chain, {});
-    expect(stablecoin).toEqual({
-      address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
-      deployTestStablecoin: false,
-    });
+    const usdt = chainMatrix.evmTokensFor(chain, {})[0]!;
 
     const calls: Array<{ method: string; params: unknown[] }> = [];
-    await chainMatrix.preflightEvmStablecoin(chain, 'https://rpc.invalid', stablecoin, async (_url, method, params) => {
+    await chainMatrix.preflightEvmToken(chain, 'https://rpc.invalid', usdt, async (_url, method, params) => {
       calls.push({ method, params });
       if (method === 'eth_getCode') return '0x6000';
       if (method === 'eth_call') return `0x${'6'.padStart(64, '0')}`;
       throw new Error(`unexpected method ${method}`);
     });
     expect(calls).toEqual([
-      { method: 'eth_getCode', params: [stablecoin.address, 'latest'] },
-      { method: 'eth_call', params: [{ to: stablecoin.address, data: '0x313ce567' }, 'latest'] },
+      { method: 'eth_getCode', params: [usdt.address, 'latest'] },
+      { method: 'eth_call', params: [{ to: usdt.address, data: '0x313ce567' }, 'latest'] },
     ]);
-    expect(script.indexOf('await preflightEvmStablecoin(chain, preflight.url, stablecoin);')).toBeLessThan(
+    expect(script.indexOf('await preflightEvmToken(chain, preflight.url, token);')).toBeLessThan(
       script.indexOf("run('bunx', ['hardhat', 'compile'])"),
     );
-    expect(script).toContain('XLN_STABLECOIN_ADDRESS: stablecoin.address');
+    expect(script).toContain('await preflightEvmToken(chain, preflight.url, token);');
+    expect(script).toContain('XLN_LISTED_TOKENS: JSON.stringify(tokens)');
 
     const missingCodeCalls: string[] = [];
     await expect(
-      chainMatrix.preflightEvmStablecoin(chain, 'https://rpc.invalid', stablecoin, async (_url, method) => {
+      chainMatrix.preflightEvmToken(chain, 'https://rpc.invalid', usdt, async (_url, method) => {
         missingCodeCalls.push(method);
         return '0x';
       }),
-    ).rejects.toThrow(`EVM_STABLECOIN_CODE_MISSING:ethereum-mainnet:${stablecoin.address}`);
+    ).rejects.toThrow(`EVM_USDT_CODE_MISSING:ethereum-mainnet:${usdt.address}`);
     expect(missingCodeCalls).toEqual(['eth_getCode']);
 
-    const invalid = { ...chain, usdtAddress: 'not-an-address' };
-    expect(() => chainMatrix.evmStablecoinFor(invalid, {})).toThrow(
-      'EVM_STABLECOIN_ADDRESS_INVALID:ethereum-mainnet:not-an-address',
-    );
+    const [, weth, usdc] = chain.tokens;
+    for (const [tokens, refusal] of [
+      [[{ ...usdt, address: 'not-an-address' }, weth, usdc], 'LISTED_TOKEN_ADDRESS_INVALID:USDT'],
+      [[{ symbol: 'USDT', decimals: 6 }, weth, usdc], 'LISTED_TOKEN_ADDRESS_REQUIRED:USDT'],
+      [[usdt, weth, { ...usdc, address: usdt.address }], 'LISTED_TOKEN_DUPLICATE:USDC'],
+      [[usdc, weth, usdt], 'LISTED_TOKENS_USDT_FIRST_REQUIRED'],
+    ] as const) {
+      expect(() => chainMatrix.evmTokensFor({ ...chain, tokens }, {})).toThrow(refusal);
+    }
   });
 
   test('EVM deployment evidence retains every linked contract receipt and watcher start block', () => {
@@ -217,10 +229,9 @@ describe('mainnet chain deployment wiring', () => {
     expect(stack).toContain('entityRegistryDeploymentBlock: entityRegistryDeployment.deploymentBlock');
     expect(stack).toContain('evmContracts:');
     expect(stack).toContain('transactionHash: transaction.hash');
-    expect(stack).toContain('STABLECOIN_TOKEN_ID_MISMATCH');
+    expect(stack).toContain('LISTED_TOKEN_ID_MISMATCH');
     expect(stack).toMatch(/\bregisteredTokens\s*[:,]/);
     expect(matrix).toContain('result.evmContracts ? { evmContracts: result.evmContracts }');
-    expect(matrix).toContain("XLN_DEPLOY_TEST_STABLECOIN: stablecoin.deployTestStablecoin ? '1' : '0'");
     expect(matrix).toContain('...existingDeployments');
     expect(matrix).toContain("run('bunx', ['hardhat', 'compile'])");
     expect(matrix).toContain("run('bunx', ['hardhat', 'run'");
@@ -283,7 +294,8 @@ describe('mainnet chain deployment wiring', () => {
   test('TRON stablecoin is read-only validated before dry-run, key access, compile, or broadcast', async () => {
     const script = readFileSync(join(repoRoot, 'jurisdictions/scripts/deploy-chain-matrix.cjs'), 'utf8');
     const chain = chainMatrix.profiles.mainnet.tron;
-    const stablecoin = chain.usdtAddress;
+    const { address, ...token } = chain.tokens[0];
+    const stablecoin = { ...token, ...address };
     const tronWeb = {
       address: {
         toHex: (value: string) => (value === stablecoin.base58 ? stablecoin.hex41.slice(2) : value.replace(/^0x/, '')),
@@ -306,22 +318,22 @@ describe('mainnet chain deployment wiring', () => {
       },
     };
 
-    await chainMatrix.preflightTronToken(chain, tronWeb, stablecoin, 'USDT', reader);
+    await chainMatrix.preflightTronToken(chain, tronWeb, stablecoin, reader);
     expect(calls).toEqual([`contract:${stablecoin.base58}`, `decimals:${stablecoin.base58}`]);
     await expect(
-      chainMatrix.preflightTronToken(chain, tronWeb, stablecoin, 'USDT', {
+      chainMatrix.preflightTronToken(chain, tronWeb, stablecoin, {
         ...reader,
         getContract: async () => ({ contract_address: stablecoin.hex41.slice(2), bytecode: '' }),
       }),
     ).rejects.toThrow(`TRON_USDT_CODE_MISSING:${chain.id}:${stablecoin.base58}`);
     await expect(
-      chainMatrix.preflightTronToken(chain, tronWeb, stablecoin, 'USDT', {
+      chainMatrix.preflightTronToken(chain, tronWeb, stablecoin, {
         ...reader,
         getContract: async () => ({ contract_address: `41${'00'.repeat(20)}`, bytecode: '6000' }),
       }),
     ).rejects.toThrow(`TRON_USDT_CONTRACT_IDENTITY_MISMATCH:${chain.id}`);
     await expect(
-      chainMatrix.preflightTronToken(chain, tronWeb, stablecoin, 'USDT', {
+      chainMatrix.preflightTronToken(chain, tronWeb, stablecoin, {
         ...reader,
         readDecimals: async () => ({
           result: { result: true },
@@ -330,7 +342,7 @@ describe('mainnet chain deployment wiring', () => {
       }),
     ).rejects.toThrow(`TRON_USDT_DECIMALS_MISMATCH:${chain.id}:expected=6:actual=18`);
     await expect(
-      chainMatrix.preflightTronToken(chain, tronWeb, stablecoin, 'USDT', {
+      chainMatrix.preflightTronToken(chain, tronWeb, stablecoin, {
         ...reader,
         readDecimals: async () => ({
           result: { result: false },
@@ -339,7 +351,7 @@ describe('mainnet chain deployment wiring', () => {
       }),
     ).rejects.toThrow(`TRON_USDT_DECIMALS_CALL_FAILED:${chain.id}:${stablecoin.base58}`);
     await expect(
-      chainMatrix.preflightTronToken(chain, tronWeb, stablecoin, 'USDT', {
+      chainMatrix.preflightTronToken(chain, tronWeb, stablecoin, {
         ...reader,
         readDecimals: async () => ({
           result: { result: true },
@@ -348,7 +360,7 @@ describe('mainnet chain deployment wiring', () => {
       }),
     ).rejects.toThrow(`TRON_USDT_DECIMALS_RESPONSE_INVALID:${chain.id}:${stablecoin.base58}`);
 
-    const preflightIndex = script.indexOf("await preflightTronToken(chain, readOnlyTronWeb, usdt, 'USDT');");
+    const preflightIndex = script.indexOf("await preflightTronToken(chain, readOnlyTronWeb, token);");
     expect(preflightIndex).toBeGreaterThan(-1);
     expect(preflightIndex).toBeLessThan(script.indexOf('if (options.dryRun)', preflightIndex));
     expect(preflightIndex).toBeLessThan(script.indexOf('const privateKey = requireHexPrivateKey()', preflightIndex));

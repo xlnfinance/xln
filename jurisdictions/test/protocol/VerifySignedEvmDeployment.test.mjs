@@ -22,9 +22,9 @@ const cli = fileURLToPath(new URL('../../scripts/deployment/verify-signed-evm.cj
 
 describe('offline owner-signed EVM deployment packet', function () {
   it('verifies every CREATE and the binding from the full generator through the operator CLI', async () => {
-    const packet = await deployment.prepareStackDeployment({ ...inputs, tokens: {
-      stablecoin: { decimals: 6, address: '0x1000000000000000000000000000000000000001' },
-    } });
+    const packet = await deployment.prepareStackDeployment({ ...inputs, tokens: [
+      { symbol: 'USDT', decimals: 6, address: '0x1000000000000000000000000000000000000001' },
+    ] });
     packet.drafts = packet.drafts.map(draft => ({ ...draft, gasQuote: quote }));
     const wires = await Promise.all(packet.drafts.map(draft => operator.signTransaction(toSign(draft))));
     const bytes = encode(packet);

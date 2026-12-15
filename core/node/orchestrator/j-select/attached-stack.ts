@@ -62,7 +62,6 @@ export const planAttachedStack = async (args: readonly string[], env: NodeJS.Pro
     args: { host: '127.0.0.1', rpcUrl: plan.primary.rpc, rpcUrls: { 1: plan.primary.rpc, 2: plan.native.rpc } },
     marketMakerChild: { apiPort: 1, name: 'MM', seed: runtimeSeed('MM'), signerLabel: 'mm-1' },
     hubChildren: HUB_NAMES.map(name => ({ name, seed: runtimeSeed(name), signerLabel: `${name.toLowerCase()}-hub` })),
-    requiredTokenCount: 1,
   });
   const { TronWeb } = await import('tronweb');
   const tronAddress = (address: string): string => TronWeb.address.fromHex(`41${address.slice(2)}`);

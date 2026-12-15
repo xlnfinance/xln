@@ -1,9 +1,9 @@
 import { scheduler } from 'node:timers/promises';
 import type { HubChild, ResetState } from '../orchestrator-types';
-import { HUB_BASELINE_TIMEOUT_MS, HUB_REQUIRED_TOKEN_COUNT } from '../orchestrator-config';
+import { HUB_BASELINE_TIMEOUT_MS } from '../orchestrator-config';
 import { captureAuthorityEvidenceBase } from './authority-evidence-base';
 import { DEFAULT_ACCOUNT_TOKEN_IDS } from '../../../account/config/defaults';
-import { getTokenIdsForJurisdiction } from '../../../account/utils';
+import { jurisdictionTokenIds } from '../mesh/mesh-jurisdictions';
 import type { ManagedPeerIdentity } from '../market-maker/identity-resolver';
 
 type BootstrapOwner = { entityId: string; signerId: string; jurisdictionName: string };
@@ -22,10 +22,10 @@ export const planNativeHubBootstrapPeers = (
     .map(entity => ({ name: peer.name, isHub: true, entityId: entity.entityId, tokenIds: [...DEFAULT_ACCOUNT_TOKEN_IDS] as number[] }))) : [];
   const supportPeers = supportIdentities
     .filter(peer => peer.jurisdictionName === owner.jurisdictionName)
-    .map(peer => {
-      const configured = getTokenIdsForJurisdiction({ name: peer.jurisdictionName, chainId: peer.chainId });
-      return { name: peer.name, isHub: false, entityId: peer.entityId, tokenIds: configured.length >= HUB_REQUIRED_TOKEN_COUNT ? configured : [...DEFAULT_ACCOUNT_TOKEN_IDS] };
-    });
+    .map(peer => ({
+      name: peer.name, isHub: false, entityId: peer.entityId,
+      tokenIds: jurisdictionTokenIds({ name: peer.jurisdictionName, chainId: peer.chainId }),
+    }));
   return [...hubPeers, ...supportPeers].map(peer => ({ ...peer, ownerEntityId: owner.entityId, ownerSignerId: owner.signerId }));
 });
 

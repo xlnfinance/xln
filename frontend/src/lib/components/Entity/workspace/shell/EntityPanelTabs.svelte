@@ -15,7 +15,7 @@ import { getXLN, xlnInstance, resolveConfiguredApiBase } from "../../../../store
 import { settings } from "../../../../stores/settingsStore";
 import { runtimes } from "../../../../stores/runtimeStore";
 import { activeRuntime } from "#lib/stores/vault/vaultStore.ts";
-import { submitEntityInputs, submitRuntimeInput, xlnFunctions, type SubmitRuntimeInputOptions } from "../../../../stores/xlnStore";
+import { chainTokens, submitEntityInputs, submitRuntimeInput, xlnFunctions, type SubmitRuntimeInputOptions } from "../../../../stores/xlnStore";
 import { runtimeControllerHandle } from "../../../../stores/runtimeControllerStore";
 import { runtimeQueryClient } from "../../../../stores/runtimeQueryClient";
 import { toasts } from "../../../../stores/ui/toastStore";
@@ -717,6 +717,10 @@ $: heroDisplayName = (() => {
 $: entityJurisdictionBadge = getJurisdictionBadgeInfo(replica?.state?.config?.jurisdiction?.name || selectedJurisdictionName || tab.jurisdiction || null, replica?.state?.config?.jurisdiction?.chainId ?? null);
 $: activeXlnFunctions = $xlnFunctions;
 $: liveRuntimeEnv = getRuntimeEnv(actionRuntimeEnv);
+// An embedded runtime holds its chain's registry; a remote one serves it as the token catalog.
+$: listedTokens = liveRuntimeEnv?.state.jReplicas.get(currentEntityJurisdictionName ?? "")?.tokenRegistry ?? externalTokens;
+// A store notifies on every object it is given, so an unchanged list must not be set again each frame.
+$: if (listedTokens !== $chainTokens) chainTokens.set(listedTokens);
 $: canOpenAccounts = canSubmitHubOpenAccount({
   adapterMode: $runtimeControllerHandle.mode,
   authLevel: $runtimeControllerHandle.authLevel,

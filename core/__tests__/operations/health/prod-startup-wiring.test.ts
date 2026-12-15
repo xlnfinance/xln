@@ -1063,7 +1063,7 @@ describe('production startup wiring', () => {
     expect(rpcAdapter).toContain('getCurrentBlockNumber: chainIo.readSafeBlockNumber');
     expect(rpcAdapter).toContain('getFinalityDepth: () => chainIo.resolveFinalityDepth(false)');
     // The MM quotes every token of its jurisdiction, never a truncated catalog.
-    expect(mmNode).toContain('normalizePositiveTokenIds(getTokenIdsForJurisdiction({');
+    expect(mmNode).toContain('jurisdictionTokenIds({ name: context.jurisdictionName, chainId: context.chainId })');
     expect(mmNode).not.toContain('unique.slice(0, HUB_REQUIRED_TOKEN_COUNT)');
     expect(mmNode).toContain('const hasCrossSpecBootstrapProgress = (');
     expect(mmNode).toContain('const computeCrossOrderbookPriceTicks = (');

@@ -180,13 +180,16 @@ so they never change after the first start.
   After each chain completes it records local deployment evidence. After all selected chains succeed,
   `--write-jurisdictions` merges the profile's records into the local registry and updates its version.
   Newly deployed entries are pending. **[code]**
-- Free, key-less preflight (checks `eth_chainId` equals the profile, USDT/wrapped-native code and decimals (6 for USDT/WTRX, 18 for WETH)):
+- Free, key-less preflight (checks `eth_chainId` equals the profile, the code and decimals of every asset it would list: USDT 6, WETH 18, USDC 6 on Ethereum, USDT 6 on TRON):
 
   ```bash
   export ETH_MAINNET_RPC=https://<ethereum-rpc>      # slot name only; use your own endpoint
   export TRON_MAINNET_RPC=https://<tron-jsonrpc>
   cd jurisdictions && bun scripts/deploy-chain-matrix.cjs --profile=mainnet --dry-run
   ```
+
+  The listing order fixes the token ids: USDT 1, WETH 2, USDC 3 on Ethereum and USDT 1 alone on TRON. The record
+  carries that list, and hubs, market maker and watchtower use exactly those assets.
 
   **Observed on 2026-12-10.** The read-only deployment path verified USDT and the wrapped native token on
   Ethereum mainnet and TRON mainnet. On TRON it matched the same solidified block across FullNode,
@@ -245,10 +248,18 @@ Then, from a clean checkout of a published commit:
    bash scripts/operations/start-mainnet.sh --plan <record.json> <record-sha256> https://<host>
    ```
 
-3. Fund them. Each listed `entityId` needs a reserve of every listed token on its chain; until then health stays
-   red with `bootstrapReserves` and the command fails. Deposits made later are picked up. One `processBatch` call
-   holds 50 `externalTokenToReserve` deposits. Each `signerId` (`signerTronAddress` on TRON) and the watchtower
-   address need ETH or TRX for fees.
+3. Fund them. The `entityId` of each hub (H1, H2, H3) needs a reserve above zero of every listed token on its chain;
+   the market maker's needs none. Until then health stays red with `bootstrapReserves` and the command fails.
+   Deposits made later are picked up. Each `signerId` (`signerTronAddress` on TRON) and the watchtower address need
+   ETH or TRX for fees.
+
+   **No command makes these deposits.** A deposit is an `externalTokenToReserve` entry in a batch that some Entity
+   signs, so a plain token transfer to the Depository or to an `entityId` does not work and would lose the money.
+   The one existing way is a wallet. Run step 4 first: it fails on `bootstrapReserves` and leaves the stack and the
+   site running. Put the tokens and fee money on the address of your own wallet there, and on its Move screen send
+   each token from Wallet to Reserve with the `entityId` as "Recipient entity ID". That is 9 deposits on Ethereum
+   and 3 on TRON. Try one small deposit first: this route has not been rehearsed on this stack.
+   `jurisdictions/scripts/fund-demo-wallet.ts` funds a test wallet and must not be used here.
 4. Run the command. It checks the record, builds and uploads the web files, moves the host to this commit, validates
    every secret, replaces the `xln-mainnet` pm2 process and waits for health.
 
@@ -319,20 +330,20 @@ base units and recorded 50 as debt. Actual fees are the sum of each receipt's `g
   This packet ends before ClauseEvaluator, Depository libraries, Depository, binding and token listings.
 - To prepare the full EVM graph, supply the public deployer as both `--from` and `--foundation` and add
   `--full-stack /path/to/tokens.json`. The live binding is sent by that EOA. Pass the same optional
-  `--foundation-board` used for genesis. Provide the canonical token addresses and expected decimals:
+  `--foundation-board` used for genesis. Give the assets in listing order, USDT first, with their decimals:
 
   ```json
-  {
-    "stablecoin": { "address": "<public stablecoin address>", "decimals": 6 },
-    "wrappedNative": { "address": "<public wrapped-native address>", "decimals": 18 }
-  }
+  [
+    { "symbol": "USDT", "decimals": 6, "address": "<public USDT address>" },
+    { "symbol": "WETH", "decimals": 18, "address": "<public WETH address>" },
+    { "symbol": "USDC", "decimals": 6, "address": "<public USDC address>" }
+  ]
   ```
 
-  Omit `wrappedNative` when the deployment lists only the stablecoin. The draft contains seven CREATEs
-  followed by `bindShareDepository`. On a test network the explicit stablecoin option
-  `{"deployTestToken":true,"decimals":6}` adds the test ERC20 CREATE after binding. Ethereum mainnet
-  requires an existing stablecoin address. The offline command cannot check on-chain code or decimals.
-  Check both external assets at the intended chain and quote gas before signing.
+  The draft contains seven CREATEs followed by `bindShareDepository`. On a test network the first entry may be
+  `{"symbol":"USDT","decimals":6,"deployTestToken":true}`, which adds the test ERC20 CREATE after binding. Ethereum
+  mainnet requires existing addresses. The offline command cannot check on-chain code or decimals.
+  Check every asset at the intended chain and quote gas before signing.
   Each `listings` entry reserves the next EOA nonce and identifies the expected token ID, Foundation
   action nonce and chain-bound action digest. Obtain the configured board's Hanko for each digest
   before building the listing calldata. The packet contains no signatures.
@@ -382,8 +393,8 @@ base units and recorded 50 as debt. Actual fees are the sum of each receipt's `g
   The first six contracts are independent. Link EntityRegistry after HankoVerifier and Depository
   after its dependencies. Changing TAPOS or resources changes the txIDs and addresses. Regenerate
   dependent drafts when predecessor addresses change. The packet carries unsigned CREATEs only.
-  Check their confirmed receipts and runtime code before binding the Registry and listing USDT and
-  WTRX under the approved Foundation board. The CLI writes its preparation result to stdout.
+  Check their confirmed receipts and runtime code before binding the Registry and listing USDT
+  under the approved Foundation board. The CLI writes its preparation result to stdout.
 - Enter the key without argv, history or files in the repo, and drop it afterwards:
 
   ```bash

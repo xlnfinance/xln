@@ -89,7 +89,7 @@ test('native deployment checks node identity and Foundation authority before req
       expect(error).toContain(reason);
       const headerRequests = ['/jsonrpc', '/walletsolidity/getnowblock', '/wallet/getblockbynum', '/jsonrpc'];
       expect(requests).toEqual(mismatch ? headerRequests : [...headerRequests,
-        '/wallet/getcontract', '/wallet/triggerconstantcontract', '/wallet/getcontract', '/wallet/triggerconstantcontract']);
+        '/wallet/getcontract', '/wallet/triggerconstantcontract']);
     }
   } finally {
     node.stop(true);

@@ -1826,9 +1826,15 @@ registerDebugSurface('runtimeIngress', () => ({
   waitForDrained: waitForActiveRuntimeDrained,
 }));
 
+/**
+ * Assets that the open entity's chain lists. Ids are numbered per chain (1 is USDT on a
+ * real network and USDC on the local one), so only this list may name them.
+ */
+export const chainTokens = writable<readonly { tokenId?: number | undefined; symbol: string }[]>([]);
+
 // === FRONTEND UTILITY FUNCTIONS ===
 // Derived store that provides utility functions for components
-export const xlnFunctions = derived([xlnInstance, settings], ([$xlnInstance, $settings]): FrontendXlnFunctions => {
+export const xlnFunctions = derived([xlnInstance, settings, chainTokens], ([$xlnInstance, $settings, $chainTokens]): FrontendXlnFunctions => {
   const clampPrecision = (value: number): number => Math.max(2, Math.min(18, Math.floor(Number(value) || 2)));
   const settingPrecision = clampPrecision(Number($settings?.tokenPrecision ?? 4));
   const formatRawAmount = (rawAmount: bigint, decimals: number, precisionLimit: number): string => {
@@ -1902,8 +1908,19 @@ export const xlnFunctions = derived([xlnInstance, settings], ([$xlnInstance, $se
     } as FrontendXlnFunctions;
   }
 
+  const getTokenInfo: FrontendXlnFunctions['getTokenInfo'] = tokenId => {
+    const info = $xlnInstance.getTokenInfo(tokenId);
+    const listed = $chainTokens.find(token => token.tokenId === tokenId);
+    return listed ? { ...info, symbol: listed.symbol, name: listed.symbol } : info;
+  };
+
+  const getKnownTokenIds = (): number[] => {
+    const known = $xlnInstance.getKnownTokenIds();
+    return $chainTokens.length > 0 ? known.filter(id => $chainTokens.some(token => token.tokenId === id)) : known;
+  };
+
   const formatTokenAmountUi = (tokenId: number, amount: bigint | null | undefined): string => {
-    const tokenInfo = $xlnInstance.getTokenInfo(tokenId);
+    const tokenInfo = getTokenInfo(tokenId);
     const decimals = requireTokenDecimals(tokenInfo.decimals, `token:${tokenId}`);
     const numeric = formatRawAmount(amount ?? 0n, decimals, settingPrecision);
     return `${numeric} ${tokenInfo.symbol}`;
@@ -1919,8 +1936,8 @@ export const xlnFunctions = derived([xlnInstance, settings], ([$xlnInstance, $se
     // Frontend display formatter with configurable precision from Settings.
     // Signature used across UI: formatTokenAmount(tokenId, amount).
     formatTokenAmount: formatTokenAmountUi,
-    getTokenInfo: $xlnInstance.getTokenInfo,
-    getKnownTokenIds: $xlnInstance.getKnownTokenIds,
+    getTokenInfo,
+    getKnownTokenIds,
     getTokenIdsForJurisdiction: $xlnInstance.getTokenIdsForJurisdiction,
     isLiquidSwapToken: $xlnInstance.isLiquidSwapToken,
     getSwapPairOrientation: $xlnInstance.getSwapPairOrientation,

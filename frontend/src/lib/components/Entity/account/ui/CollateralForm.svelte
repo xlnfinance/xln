@@ -49,7 +49,7 @@ import type { AccountReadView } from '#lib/components/Entity/core/entity-panel-t
 
   $: effectiveCounterparty = counterpartyId || selectedCounterparty;
   $: tokenList = activeXlnFunctions
-    ? [1, 2, 3].map((id) => ({ id, symbol: activeXlnFunctions.getTokenInfo(id).symbol }))
+    ? activeXlnFunctions.getKnownTokenIds().map((id) => ({ id, symbol: activeXlnFunctions.getTokenInfo(id).symbol }))
     : [];
   let derivationError = '';
   $: userDerivedDelta = (() => {

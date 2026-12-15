@@ -8,10 +8,13 @@ import { prepareHubProcess } from '../../../node/orchestrator/process/spawn/hub'
 
 const contracts = { account: '0x' + '11'.repeat(20), depository: '0x' + '22'.repeat(20),
   entityRegistry: '0x' + '33'.repeat(20), clauseEvaluator: '0x' + '44'.repeat(20) };
+const token = (symbol: string, tokenId: number) => ({ [symbol]: { symbol, tokenId, decimals: 6, address: '0x' + '55'.repeat(20) } });
 const base = { status: 'active', blockTimeMs: 1000, entityRegistryDeploymentBlock: 2, explorer: '', currency: 'USD', contracts };
-const evm = { ...base, name: 'North', chainId: 1, mode: 'rpc', rpc: 'https://evm.example/rpc?key=fixture-secret' };
+const evm = { ...base, name: 'North', chainId: 1, mode: 'rpc', rpc: 'https://evm.example/rpc?key=fixture-secret',
+  tokens: { ...token('USDT', 1), ...token('WETH', 2), ...token('USDC', 3) } };
 const native = { ...base, name: 'South', chainId: 728126428, mode: 'tron', rpc: 'https://native.example/jsonrpc',
-  tronFullHost: 'https://native.example', tronSolidityHost: 'https://solid.example' };
+  tronFullHost: 'https://native.example', tronSolidityHost: 'https://solid.example',
+  tokens: token('USDT', 1) };
 const text = safeStringify({ version: '1', lastUpdated: '2026-01-01T00:00:00Z',
   defaults: { timeout: 1000, retryAttempts: 1, gasLimit: 100000 }, jurisdictions: { eth: evm, trx: native } });
 const digest = createHash('sha256').update(text).digest('hex');
@@ -64,6 +67,9 @@ test('offline CLI plans exactly the operator pair consumed by every supervised h
     expect(preview.out).not.toContain('fixture-runtime-seed');
     expect(report.accounts.filter((row: { name: string }) => row.name === 'H2').map((row: { chainId: number }) => row.chainId))
       .toEqual([1, native.chainId]);
+    // One market maker per pair of listed assets; a chain with one asset keeps the maker that quotes cross-chain.
+    expect(report.accounts.filter((row: { name: string }) => row.name.startsWith('MM')).map((row: { chainId: number }) => row.chainId))
+      .toEqual([1, 1, 1, native.chainId]);
     for (const name of ['H2', 'H3']) {
       const sibling = prepareHubProcess({ ...child, name }, deps, {});
       expect(sibling.env).toMatchObject(report.jurisdictionEnv);

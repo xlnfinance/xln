@@ -1,3 +1,4 @@
+import { getTokenIdsForJurisdiction } from '../../../account/utils';
 import { clearJurisdictionsCache, loadJurisdictions, type JurisdictionsData } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { getJurisdictionIdentityRef } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { isLoopbackUrl, normalizeLoopbackUrl, toPublicRpcUrl } from '../../network/p2p/loopback-url';
@@ -70,6 +71,20 @@ const attachedJurisdiction = (map: JurisdictionsData['jurisdictions'], role: 'PR
   }
   return entry;
 };
+
+/** Ids the pinned record lists for this chain; undefined when no real chain is attached. */
+export const attachedTokenIds = (chainId: number | null | undefined): number[] | undefined => {
+  if (process.env['XLN_JURISDICTIONS_SHA256'] === undefined) return undefined;
+  const map = loadJurisdictions().jurisdictions;
+  const listed = [attachedJurisdiction(map, 'PRIMARY'), attachedJurisdiction(map, 'NATIVE')]
+    .find(entry => entry?.chainId === chainId)?.listedTokenIds;
+  if (!listed?.length) throw new Error(`ATTACHED_TOKEN_LIST_MISSING:${String(chainId)}`);
+  return [...listed];
+};
+
+/** Assets that hubs and the market maker use on one chain. The catalog speaks only for local chains. */
+export const jurisdictionTokenIds = (jurisdiction: { name?: string | null; chainId?: number | null }): number[] =>
+  attachedTokenIds(jurisdiction.chainId) ?? getTokenIdsForJurisdiction(jurisdiction);
 
 export const resolveMeshJurisdictionConfig = (
   rpcUrlOverride: string,
