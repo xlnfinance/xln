@@ -28,11 +28,12 @@ import {
   resetRuntimeActivityViewAtFloor,
 } from '../../../node/storage/history/runtime-activity-view';
 import { deriveSignerAddressSync, deriveSignerKeySync, clearSignerKeys } from '../../../account/crypto';
+import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { readStorageFrameRecord, readStorageHead } from '../../../node/storage';
 import { resolveDbPath } from '../../../node/storage/runtime-dbs';
 import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
-import type { RuntimeReplica } from '../../../runtime/types';
+import type { RuntimeInput, RuntimeReplica } from '../../../runtime/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 
@@ -135,6 +136,11 @@ const createRecoveryEnv = async (
   const replica = Array.from(env.state.eReplicas.values())[0];
   if (!replica) throw new Error('restore import policy replica missing');
   return { env, entityId, signerId, replica };
+};
+
+const processRuntimeInput = async (env: RuntimeReplica, input: RuntimeInput): Promise<void> => {
+  enqueueRuntimeInput(env, input);
+  await processRuntime(env, []);
 };
 
 const closeRecoveryEnv = async (env: RuntimeReplica): Promise<void> => {
@@ -366,6 +372,55 @@ describe('restored checkpoint conflict policy', () => {
     await assertFreshState(seed, { height: 2, progress: 1_111, profileName: 'canonical-base' });
   });
 
+  test('a restored wallet keeps running and reopens after its pending Account frame commits', async () => {
+    // A tower restore continues on the same Runtime it just imported. The next
+    // materialized frame must delete the rows of fields that became absent, so
+    // the imported base has to be the baseline of that diff.
+    const seed = `restore then continue ${process.pid} deterministic seed`;
+    const { env, entityId, signerId } = await createRecoveryEnv(seed);
+    cleanupPaths.push(resolveDbPath(env, 'core'));
+    const peerSigner = deriveSignerAddressSync(seed, '2').toLowerCase();
+    registerSignerKey(env, peerSigner, deriveSignerKeySync(seed, '2'));
+    const peer = { signerId: peerSigner, entityId: generateLazyEntityId([peerSigner], 1n).toLowerCase() };
+    const config = [...env.state.eReplicas.values()][0]!.state.config;
+    await processRuntimeInput(env, {
+      runtimeTxs: [createTestEntityImportRuntimeTx(env, { ...peer, data: {
+        isProposer: true,
+        config: { ...config, validators: [peerSigner], shares: { [peerSigner]: 1n } },
+      } })],
+      entityInputs: [],
+    });
+    const disputeConfig = defaultAccountDisputeConfigForParties(entityId, false, peer.entityId, false);
+    await processRuntimeInput(env, { runtimeTxs: [], entityInputs: [{ entityId, signerId, entityTxs: [{
+      type: 'openAccount',
+      data: { targetEntityId: peer.entityId, tokenId: 1, creditAmount: 1_000n, disputeConfig },
+    }] }] });
+    const account = () => env.state.eReplicas.get(`${entityId}:${signerId}`)!.state.accounts.get(peer.entityId)!;
+    expect(account().pendingFrame).toBeDefined();
+    await persistRestoredEnvToDB(env);
+
+    env.runtimeConfig = {
+      ...env.runtimeConfig,
+      storage: { ...env.runtimeConfig?.storage, enabled: true },
+    };
+    for (let step = 0; step < 12; step += 1) await processRuntime(env, []);
+    await processRuntimeInput(env, { runtimeTxs: [createCheckpointBarrierRuntimeTx()], entityInputs: [] });
+    expect(account().pendingFrame).toBeUndefined();
+    const expectedHash = computeCanonicalStateHashFromEnv(env);
+    const head = await readStorageHead(getRuntimeWalDb(env));
+    expect(head).toMatchObject({ latestMaterializedHeight: env.state.height });
+    await closeRecoveryEnv(env);
+    const reopened = await loadEnvFromDB(env.runtimeId, seed);
+    try {
+      expect(computeCanonicalStateHashFromEnv(reopened!)).toBe(expectedHash);
+      // The first commit after a restart verifies the whole durable graph.
+      await processRuntimeInput(reopened!, { runtimeTxs: [createCheckpointBarrierRuntimeTx()], entityInputs: [] });
+      expect(reopened!.state.height).toBe(env.state.height + 1);
+    } finally {
+      await closeRecoveryEnv(reopened!);
+    }
+  });
+
   test('treats an exact same-height canonical frame as idempotent', async () => {
     const seed = `restore idempotent ${process.pid} deterministic seed`;
     const current = await createRecoveryEnv(seed, true);
@@ -376,6 +431,28 @@ describe('restored checkpoint conflict policy', () => {
     const after = await readStorageFrameRecord(getRuntimeWalDb(current.env), current.env.state.height);
     expect(after?.frameHash).toBe(before?.frameHash);
     await closeRecoveryEnv(current.env);
+  });
+
+  test('a restored Runtime without durable infrastructure re-imports and reopens', async () => {
+    // The saved frame commits no infrastructure component when there is none;
+    // the import derived an empty one from the snapshot and so another hash.
+    const seed = `restore without infrastructure ${process.pid} deterministic seed`;
+    const env = createEmptyEnv(seed);
+    env.runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
+    env.dbNamespace = env.runtimeId;
+    env.quietRuntimeLogs = true;
+    cleanupPaths.push(resolveDbPath(env, 'core'));
+    await processRuntimeInput(env, { runtimeTxs: [createCheckpointBarrierRuntimeTx()], entityInputs: [] });
+    const committed = await readStorageFrameRecord(getRuntimeWalDb(env), env.state.height);
+    await persistRestoredEnvToDB(env);
+    expect((await readStorageFrameRecord(getRuntimeWalDb(env), env.state.height))?.frameHash).toBe(committed?.frameHash);
+    await closeRecoveryEnv(env);
+    cleanup(resolveDbPath(env, 'core'));
+    await persistRestoredEnvToDB(env);
+    await closeRecoveryEnv(env);
+    const reopened = await loadEnvFromDB(env.runtimeId, seed);
+    expect(reopened?.state.height).toBe(env.state.height);
+    await closeRecoveryEnv(reopened!);
   });
 
   test('a committed profile kind and sectors survive a restart', async () => {

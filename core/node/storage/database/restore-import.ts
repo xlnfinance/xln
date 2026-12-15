@@ -12,7 +12,7 @@ import {
 } from '../hashes';
 import { prepareLiveStateGraph } from '../commit/live-state-graph';
 import { prepareStorageBookGraphWrite } from '../commit/book-graph';
-import { hydrateEntityStateFromStorage } from '../read/projections';
+import { hydrateEntityStatesFromDocs } from '../read/hydration';
 import { computeStorageReplicaMetaDigest } from '../replica/replica-meta-digest';
 import { readRequiredRaw, deleteKeyRange, iterateKeys } from './level';
 import { createPreparedRowsView } from './prepared-rows-view';
@@ -84,24 +84,6 @@ export type RestoredStorageBaseOptions = {
 };
 
 type PhysicalRow = Readonly<{ key: Buffer; value: Buffer }>;
-type RestoredAccountDoc = Extract<StorageDoc, { family: 'account' }>['value'];
-type RestoredBookState = Extract<StorageDoc, { family: 'book' }>['value'];
-
-const collectRestoredAccounts = (docs: readonly StorageDoc[], entityId: string): Map<string, RestoredAccountDoc> => {
-  const accounts = new Map<string, RestoredAccountDoc>();
-  for (const doc of docs) {
-    if (doc.family === 'account' && doc.entityId === entityId) accounts.set(doc.counterpartyId, doc.value);
-  }
-  return accounts;
-};
-
-const collectRestoredBooks = (docs: readonly StorageDoc[], entityId: string): Map<string, RestoredBookState> => {
-  const books = new Map<string, RestoredBookState>();
-  for (const doc of docs) {
-    if (doc.family === 'book' && doc.entityId === entityId) books.set(doc.pairId, doc.value);
-  }
-  return books;
-};
 
 const snapshotKeyForLiveRow = (height: number, key: Buffer): Buffer => {
   if (key[0] === KEY_LIVE_ENTITY) {
@@ -394,17 +376,10 @@ export const replaceRestoredStorageBase = async (
   const nodes = prepareCertifiedNodes(options);
   const existing = await decideExistingWal(options);
   await invalidateCurrentCache(options.currentDb, options.onPersistenceBoundary);
-  const entityStates = options.docs
-    .filter((doc): doc is Extract<StorageDoc, { family: 'entity' }> => doc.family === 'entity')
-    .map(entity => hydrateEntityStateFromStorage({
-      core: entity.value,
-      accounts: collectRestoredAccounts(options.docs, entity.entityId),
-      books: collectRestoredBooks(options.docs, entity.entityId),
-    }));
   const liveStateGraph = await prepareLiveStateGraph({
     db: options.currentDb,
     puts: options.docs.filter(doc => doc.family !== 'entity'),
-    entityStates,
+    entityStates: hydrateEntityStatesFromDocs(options.docs),
     dels: [],
   });
   const bookRows: PhysicalRow[] = [];

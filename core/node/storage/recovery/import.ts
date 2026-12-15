@@ -27,6 +27,7 @@ import { replaceRestoredStorageBase } from '../index';
 import { type StorageDbRole, withStorageWriterLock } from '../runtime-dbs';
 import type { StorageDoc, StoragePersistenceBoundaryHook } from '../types';
 import { buildStorageRuntimeMachineSnapshot } from '../wal/snapshot';
+import { seedPersistedStorageRoots } from './entities';
 import { resetRuntimeActivityViewAtFloor } from '../history/runtime-activity-view';
 
 export interface PersistRestoredRuntimeDeps {
@@ -154,6 +155,7 @@ const persistRestoredRuntimeStateUnlocked = async (
   // Publish the same full current heads in RAM only after the atomic storage
   // swap succeeds. No separate Entity/Account history is persisted.
   applyCertifiedEntityHeadPlan(env, headPlan);
+  seedPersistedStorageRoots(env, Array.from(headPlan.lookup.values(), ({ state }) => state));
   if (await deps.tryOpenStorageDb(env, 'previous')) {
     await clearDatabase(deps.getStorageDb(env, 'previous'));
   }

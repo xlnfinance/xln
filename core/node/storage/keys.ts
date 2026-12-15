@@ -10,9 +10,9 @@ const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: tru
  * migration readers: an incompatible database is rejected and the operator
  * starts a new network instead of replaying ambiguous historical bytes.
  */
-// Version 6 rejects both pre-integration checkpoint tag-7 interpretations and
-// the retired opaque external-subcontract shape before current checkpoint/WAL recovery.
-export const STORAGE_SCHEMA_VERSION = 6;
+// Version 7 rejects Books committed under the shorter pre-256-bit root, which would otherwise
+// fail deep inside recovery instead of at the door.
+export const STORAGE_SCHEMA_VERSION = 7;
 
 export const STORAGE_FRAME_FORMAT = Object.freeze({
   schemaVersion: STORAGE_SCHEMA_VERSION,

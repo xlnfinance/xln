@@ -14,6 +14,8 @@ import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from 
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { deleteKeyRange } from '../../../node/storage/database/level';
+import { readStorageHead } from '../../../node/storage';
+import type { RuntimeDbLike } from '../../../node/storage/types';
 import { readSnapshotDocs } from '../../../node/storage/database/lifecycle';
 import {
   KEY_LIVE_ENTITY,
@@ -78,15 +80,32 @@ const buildSnapshottingEnv = async () => {
   return { env, entityId };
 };
 
+const deleteLiveEntities = async (db: RuntimeDbLike): Promise<void> => {
+  for (const tag of [KEY_LIVE_ENTITY, KEY_LIVE_ENTITY_FIELD, KEY_LIVE_ENTITY_BRANCH, KEY_LIVE_ENTITY_LEAF]) {
+    await deleteKeyRange(db, { prefix: Buffer.from([tag]) });
+  }
+};
+
+test('a snapshot that lost committed Entities is never published over the previous one', async () => {
+  // The check before pruning compared the frame's hash list with itself and
+  // ignored the hydrated Entities, so an incomplete copy retired the last
+  // loadable recovery base.
+  const { env } = await buildSnapshottingEnv();
+  const walDb = getRuntimeWalDb(env);
+  await deleteLiveEntities(walDb);
+  env.state.height += 1;
+  env.state.timestamp += 1;
+  await expect(saveEnvToDB(env, { runtimeTxs: [], entityInputs: [] }, [], new Map()))
+    .rejects.toThrow('STORAGE_VERIFY_SNAPSHOT_CANONICAL_HASH_MISMATCH');
+  expect(await readStorageHead(walDb)).toMatchObject({ latestHeight: 2, latestSnapshotHeight: 1 });
+});
+
 test('a snapshot is copied from the authoritative WAL, never from a divergent current cache', async () => {
   // createSnapshot read live Entity/Account/Book rows from the disposable
   // current cache. Under matching heads the pre-snapshot check is structural,
   // so a cache that lost rows froze that loss into the durable snapshot.
   const { env, entityId } = await buildSnapshottingEnv();
-  const current = getRuntimeStorageDb(env);
-  for (const tag of [KEY_LIVE_ENTITY, KEY_LIVE_ENTITY_FIELD, KEY_LIVE_ENTITY_BRANCH, KEY_LIVE_ENTITY_LEAF]) {
-    await deleteKeyRange(current, { prefix: Buffer.from([tag]) });
-  }
+  await deleteLiveEntities(getRuntimeStorageDb(env));
   env.state.height += 1;
   env.state.timestamp += 1;
   await saveEnvToDB(env, { runtimeTxs: [], entityInputs: [] }, [], new Map());

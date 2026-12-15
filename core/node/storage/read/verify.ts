@@ -1,5 +1,5 @@
 import { assertTypeScriptStorageNamespaces } from './integrity/native-authority';
-import { computeCanonicalRuntimeStateHash } from '../canonical-hash';
+import { computeCanonicalEntityStateHash, computeCanonicalRuntimeStateHash } from '../canonical-hash';
 import { computeStorageFrameHash } from '../hashes';
 import { computeStorageReplicaMetaDigest } from '../replica/replica-meta-digest';
 import { readSnapshotDocs } from '../database/lifecycle';
@@ -16,6 +16,7 @@ import {
 } from '../keys';
 import { readRequiredRaw, countKeys, iterateKeys, readValidatedOrNull } from '../database/level';
 import { validateStorageSnapshotManifestValue } from '../schema/authoritative-schema';
+import { hydrateEntityStatesFromDocs } from './hydration';
 import { inspectSnapshotGraphRows } from './integrity/snapshot-graph';
 import { readStorageFramePayloads, readStorageFrameRecord, readStorageHead } from './read';
 import type { RuntimeDbLike, RuntimeFrame, StorageHead } from '../types';
@@ -93,10 +94,10 @@ export const verifyStorageSnapshotAtHeight = async (
       `STORAGE_VERIFY_SNAPSHOT_DOC_COUNT_MISMATCH: height=${snapshotHeight} expected=${expectedDocCount} actual=${actualDocCount}`,
     );
   }
-  // This hydrates and verifies every declared Account/Book Patricia root.
-  // The replay loader then compares the reconstructed Entity roots with the
-  // frame's canonical roots; no parallel document-Merkle is consulted.
-  await readSnapshotDocs(db, snapshotHeight);
+  // Older recovery bases are pruned on the strength of this check, so the
+  // hydrated Entities themselves must reproduce the frame's canonical root.
+  const snapshotEntityHashes = hydrateEntityStatesFromDocs(await readSnapshotDocs(db, snapshotHeight))
+    .map(computeCanonicalEntityStateHash);
   if (!snapshotFrame.canonicalStateHash || !snapshotFrame.canonicalEntityHashes) {
     throw new Error(`STORAGE_VERIFY_SNAPSHOT_CANONICAL_ROOTS_MISSING:height=${snapshotHeight}`);
   }
@@ -106,7 +107,7 @@ export const verifyStorageSnapshotAtHeight = async (
   const snapshotStateHash = computeCanonicalRuntimeStateHash(
     snapshotFrame.height,
     snapshotFrame.timestamp,
-    snapshotFrame.canonicalEntityHashes,
+    snapshotEntityHashes,
   );
   if (snapshotFrame.canonicalStateHash !== snapshotStateHash) {
     throw new Error(

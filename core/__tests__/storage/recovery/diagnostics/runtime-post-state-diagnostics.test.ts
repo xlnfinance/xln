@@ -79,11 +79,11 @@ test('h2 mismatch compares recorded component digests without leaking persisted 
   expect(diagnostic['componentMismatches']).toEqual([]);
 });
 
-test('empty snapshot infrastructure is named as diagnostic evidence and never becomes an acceptance oracle', async () => {
+test('an empty snapshot infrastructure is the absent component the live view commits', async () => {
   const fixture = await prepareFrame(false);
   fixture.frame.runtimeMachine = buildStorageRuntimeMachineSnapshot(fixture.env);
   const { diagnostic } = readMismatch(fixture);
-  expect(diagnostic['componentMismatches']).toEqual(['infrastructure']);
+  expect(diagnostic['componentMismatches']).toEqual([]);
   fixture.frame.postStateHash = fixture.actualHash;
   expect(verify(fixture)).not.toHaveProperty('canonicalStateHash');
 });

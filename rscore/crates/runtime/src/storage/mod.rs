@@ -3,4 +3,4 @@
 pub mod native;
 
 /// Current disposable-testnet database format, shared by HEAD and Entity manifests.
-pub(crate) const STORAGE_SCHEMA_VERSION: u64 = 6;
+pub(crate) const STORAGE_SCHEMA_VERSION: u64 = 7;

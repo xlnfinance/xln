@@ -6,7 +6,7 @@
 import { ethers } from 'ethers';
 import { computeCanonicalEntityConsensusStateHash } from '../../entity/consensus/state-root';
 import { compareStableText } from '../../protocol/serialization';
-import type { EntityReplica } from '../../entity/types';
+import type { EntityReplica, EntityState } from '../../entity/types';
 import type { RuntimeReplica } from '../../runtime/types';
 import { buildCertifiedEntityHeadPlan } from '../../entity/consensus/certified-head-plan';
 import { normalizeEntityRef } from '../../support/boundary-guards';
@@ -106,18 +106,20 @@ const canonicalizeStorageAuditValueAt = (value: unknown, stack: object[], path: 
 export const canonicalizeStorageAuditValue = (value: unknown): unknown =>
   canonicalizeStorageAuditValueAt(value, [], '$');
 
-export const computeCanonicalEntityHash = (replica: EntityReplica): CanonicalFrameEntityHash => {
-  const entityId = normalizeEntityRef(replica.entityId || replica.state?.entityId || '');
-  return {
-    entityId,
-    cellCount: 1,
-    // The Entity consensus root is already the bounded parent commitment over
-    // Account Patricia roots, Book roots, and the remaining Entity sections.
-    // Re-serializing the complete Entity here would create a second authority
-    // and turn one dirty Account into an O(all Accounts) storage checkpoint.
-    hash: computeCanonicalEntityConsensusStateHash(replica.state),
-  };
-};
+export const computeCanonicalEntityStateHash = (state: EntityState): CanonicalFrameEntityHash => ({
+  entityId: normalizeEntityRef(state.entityId),
+  cellCount: 1,
+  // The Entity consensus root is already the bounded parent commitment over
+  // Account Patricia roots, Book roots, and the remaining Entity sections.
+  // Re-serializing the complete Entity here would create a second authority
+  // and turn one dirty Account into an O(all Accounts) storage checkpoint.
+  hash: computeCanonicalEntityConsensusStateHash(state),
+});
+
+export const computeCanonicalEntityHash = (replica: EntityReplica): CanonicalFrameEntityHash => ({
+  ...computeCanonicalEntityStateHash(replica.state),
+  entityId: normalizeEntityRef(replica.entityId || replica.state?.entityId || ''),
+});
 
 export const computeCanonicalEntityHashesFromEnv = (env: RuntimeReplica): CanonicalFrameEntityHash[] => {
   const headPlan = buildCertifiedEntityHeadPlan(env);

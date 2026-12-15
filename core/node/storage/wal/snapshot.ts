@@ -382,6 +382,8 @@ export const projectReplayVerifiableRuntimePostStateView = (
   snapshot: Record<string, unknown>,
 ): Record<string, unknown> => {
   const projected = projectReplayVerifiableRuntimeMachine(snapshot);
+  // A frame commits no infrastructure component while there is none, in TS and Rust.
+  if (!hasDurableEntries(projected['infrastructure'])) delete projected['infrastructure'];
   const browserVMState = projected['browserVMState'];
   if (browserVMState && typeof browserVMState === 'object' && !Array.isArray(browserVMState)) {
     const { trieData: _committedByStateRoot, ...header } = browserVMState as Record<string, unknown>;

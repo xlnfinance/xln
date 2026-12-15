@@ -12,6 +12,8 @@ import {
   verifyRestoredEntityLockedQC,
 } from '../../../entity/consensus/leader/bft-votes';
 import type { EntityReplica, EntityState } from '../../../entity/types';
+import type { AccountReplica } from '../../../types/account';
+import type { BookState } from '../../../books/swap/core';
 import type { RuntimeReplica } from '../../../runtime/types';
 import {
   applyCertifiedEntityHeadPlan,
@@ -164,44 +166,27 @@ const installPersistedEntityReplicas = async (
   }
 };
 
-const seedPersistedBookRoots = (env: RuntimeReplica): void => {
-  env.infrastructure ??= {};
-  const roots = new Map<string, import('../../../books/swap/core').BookState>();
-  const seenEntities = new Set<string>();
-  for (const replica of env.state.eReplicas.values()) {
-    const entityId = replica.entityId.toLowerCase();
-    if (seenEntities.has(entityId)) continue;
-    seenEntities.add(entityId);
-    for (const [pairId, book] of replica.state.orderbookExt?.books ?? []) {
-      roots.set(`${entityId}\u0000${pairId}`, book);
+/**
+ * Make the durable live graph the baseline of the next materialization diff.
+ * Only a known previous root can name the rows that a change must delete, so
+ * every path that installs or replaces that graph seeds it with these roots.
+ */
+export const seedPersistedStorageRoots = (env: RuntimeReplica, states: Iterable<EntityState>): void => {
+  const entities = new Map<string, EntityState>();
+  const accounts = new Map<string, AccountReplica>();
+  const books = new Map<string, BookState>();
+  for (const state of states) {
+    const entityId = state.entityId.toLowerCase();
+    entities.set(entityId, state);
+    for (const [counterpartyId, account] of state.accounts) {
+      accounts.set(`${entityId}\u0000${counterpartyId.toLowerCase()}`, account);
     }
+    for (const [pairId, book] of state.orderbookExt?.books ?? []) books.set(`${entityId}\u0000${pairId}`, book);
   }
-  env.infrastructure.storagePersistedBooks = roots;
-};
-
-const seedPersistedAccountRoots = (env: RuntimeReplica): void => {
   env.infrastructure ??= {};
-  const roots = new Map<string, import('../../../types/account').AccountReplica>();
-  const seenEntities = new Set<string>();
-  for (const replica of env.state.eReplicas.values()) {
-    const entityId = replica.entityId.toLowerCase();
-    if (seenEntities.has(entityId)) continue;
-    seenEntities.add(entityId);
-    for (const [counterpartyId, account] of replica.state.accounts) {
-      roots.set(`${entityId}\u0000${counterpartyId.toLowerCase()}`, account);
-    }
-  }
-  env.infrastructure.storagePersistedAccounts = roots;
-};
-
-const seedPersistedEntityRoots = (env: RuntimeReplica): void => {
-  env.infrastructure ??= {};
-  const roots = new Map<string, EntityState>();
-  for (const replica of env.state.eReplicas.values()) {
-    const entityId = replica.entityId.toLowerCase();
-    if (!roots.has(entityId)) roots.set(entityId, replica.state);
-  }
-  env.infrastructure.storagePersistedEntities = roots;
+  env.infrastructure.storagePersistedEntities = entities;
+  env.infrastructure.storagePersistedAccounts = accounts;
+  env.infrastructure.storagePersistedBooks = books;
 };
 
 const verifyRestoredEntityLineage = (
@@ -252,9 +237,7 @@ export const restorePersistedEntityGraph = async (
   // Identity-sharing is what lets nodeChangesSince emit only dirty Patricia
   // paths after restart; reading the same bytes into a second tree would make
   // the first update look like an O(all pages) rewrite.
-  seedPersistedBookRoots(env);
-  seedPersistedAccountRoots(env);
-  seedPersistedEntityRoots(env);
+  seedPersistedStorageRoots(env, restoredStates.values());
   assertPersistedJurisdictionsAvailable(env);
   await assertCertifiedRegistrationEvidenceStore(env);
   if (targetHeight === latestHeight) {

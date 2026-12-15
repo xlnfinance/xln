@@ -2,7 +2,7 @@ import { engineAccountValueHash } from '../../../entity/state/engine-leaf/leaf-c
 import { rebuildOrderbookPairIndex, type BookState, type OrderbookExtState } from '../../../books/swap';
 import type { AccountReplica } from '../../../types/account';
 import type { EntityState } from '../../../entity/types';
-import type { StorageAccountDoc, StorageEntityCoreDoc } from '../types';
+import type { StorageAccountDoc, StorageDoc, StorageEntityCoreDoc } from '../types';
 import { assertAccountMempoolWithinLimit } from '../../../account/input/mempool';
 import { assertAccountJClaimAccumulatorState } from '../../../account/j-claims/j-claim-accumulator';
 import { assertJBatchWithinContractLimits } from '../../../jurisdiction/machine/batch';
@@ -280,6 +280,19 @@ export const hydrateEntityStateFromStorage = (options: {
     ...withDefinedProperty('hubRebalanceConfig', core.hubRebalanceConfig),
     ...withDefinedProperty('lending', core.lending),
   };
+};
+
+/** Reassemble every Entity of one complete checkpoint from its typed docs. */
+export const hydrateEntityStatesFromDocs = (docs: readonly StorageDoc[]): EntityState[] => {
+  const owners = new Map<string, Parameters<typeof hydrateEntityStateFromStorage>[0]>();
+  for (const doc of docs) {
+    if (doc.family === 'entity') owners.set(doc.entityId, { core: doc.value, accounts: new Map(), books: new Map() });
+  }
+  for (const doc of docs) {
+    if (doc.family === 'account') owners.get(doc.entityId)?.accounts.set(doc.counterpartyId, doc.value);
+    if (doc.family === 'book') owners.get(doc.entityId)?.books.set(doc.pairId, doc.value);
+  }
+  return Array.from(owners.values(), hydrateEntityStateFromStorage);
 };
 
 export type { BookState };
