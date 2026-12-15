@@ -1550,7 +1550,8 @@ const submitCounterDisputeTx = async (
         remedy.lastResortWindowSeconds,
         remedy.appointmentSequence,
         remedy.ownerAuthorizationHanko,
-        { gasLimit: BigInt(BLOCKCHAIN.PROCESS_BATCH_GAS_LIMIT) },
+        // The opponent chooses up to 64 KiB of evidence, so only the network cap is safe here.
+        { gasLimit: BigInt(BLOCKCHAIN.TRANSACTION_GAS_LIMIT) },
       )
     : depository.watchtowerCounterDispute(
         remedy.watchedEntityId,
