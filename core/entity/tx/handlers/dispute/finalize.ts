@@ -4,18 +4,17 @@ import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
-import {
-  batchAddRevealSecret,
-  encodeJBatch,
-  batchOpCount,
-  J_BATCH_CONTRACT_LIMITS,
-} from '../../../../jurisdiction/machine/batch';
+import { batchAddRevealSecret } from '../../../../jurisdiction/machine/batch';
 import { requireAccountClauseEvaluatorAddress } from '../../../../account/consensus/helpers';
 import { collectKnownDisputeSecretsForState } from '../../../dispute-arguments';
 import { isUsableContractAddress } from '../../../../jurisdiction/machine/contract-address';
 import { shortId } from '../../../../support/logger';
 import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
-import { disputeLog, warnDisputeUnlessQuiet } from './shared';
+import {
+  disputeLog,
+  replaceDisputeRecovery,
+  warnDisputeUnlessQuiet,
+} from './shared';
 import { admitDisputeFinalize } from './finalize-admission';
 import { proofBodyPullDeadline } from './start-admission';
 import { scheduleHook } from '../../../scheduler';
@@ -170,36 +169,17 @@ const queueDisputeFinalize = (
   if (!jBatchState) {
     throw haltRuntimeFailure('DISPUTE_FINALIZE_BATCH_STATE_MISSING', 'DISPUTE_FINALIZE_BATCH_STATE_MISSING');
   }
-  const batch = jBatchState.batch;
-  if (
-    batch.disputeFinalizations.length >=
-    J_BATCH_CONTRACT_LIMITS.maxDisputeFinalizations
-  ) {
-    throw haltRuntimeFailure(
-      'J_BATCH_LIMIT_EXCEEDED',
-      `J_BATCH_LIMIT_EXCEEDED: disputeFinalizations ` +
-        `${batch.disputeFinalizations.length + 1}/` +
-        `${J_BATCH_CONTRACT_LIMITS.maxDisputeFinalizations}`,
-    );
-  }
-  if (batchOpCount(batch) + 1 > J_BATCH_CONTRACT_LIMITS.maxTotalOps) {
-    throw haltRuntimeFailure(
-      'J_BATCH_LIMIT_EXCEEDED',
-      `J_BATCH_LIMIT_EXCEEDED: disputeFinalize would exceed total ops ` +
-        `${batchOpCount(batch) + 1}/${J_BATCH_CONTRACT_LIMITS.maxTotalOps}`,
-    );
-  }
   for (const secret of registry.secrets) {
     batchAddRevealSecret(jBatchState, registry.transformerAddress, secret);
   }
-  batch.disputeFinalizations.push({
+  jBatchState.batch.disputeFinalizations.push({
     ...proof,
     ...(submitNotBeforeTimestamp === null ? {} : { submitNotBeforeTimestamp }),
   });
-  encodeJBatch(batch);
 };
 
 const selectedCrossJurisdictionRecoveryIsReady = (
+  env: EntityRuntimeContext,
   state: EntityState,
   account: AccountReplica,
   counterpartyId: string,
@@ -216,11 +196,8 @@ const selectedCrossJurisdictionRecoveryIsReady = (
     counterpartyId,
     current,
   );
-  if (!plan) {
-    delete active.crossJurisdictionRecovery;
-    return true;
-  }
-  active.crossJurisdictionRecovery = plan.recovery;
+  replaceDisputeRecovery(env, counterpartyId, account, plan?.recovery);
+  if (!plan) return true;
   const missing = plan.recovery.requiredPullIds.filter(
     (pullId) => !Object.hasOwn(plan.recovery.resultsByPullId, pullId),
   );
@@ -314,6 +291,7 @@ export const handleDisputeFinalize = async (
   );
   if (!selection) return { newState, outputs };
   if (!selectedCrossJurisdictionRecoveryIsReady(
+    env,
     newState,
     account,
     counterpartyId,

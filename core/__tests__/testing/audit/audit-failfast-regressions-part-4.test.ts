@@ -37,7 +37,7 @@ import { handleSwapOffer } from '../../../account/tx/handlers/swap/offer/index';
 import { computeFrameHash, MAX_ACCOUNT_FRAME_TXS } from '../../../account/consensus/frame/hash';
 
 
-import { HTLC_ENFORCEMENT_RESERVE_MS, LIMITS } from '../../../config/constants';
+import { LIMITS } from '../../../config/constants';
 
 import { executeCrontab, initCrontab } from '../../../entity/scheduler';
 
@@ -2136,7 +2136,7 @@ describe('audit fail-fast regressions', () => {
           data: {
             lockId: 'unsafe-lock',
             hashlock: `0x${'51'.repeat(32)}`,
-            timelock: BigInt(env.state.timestamp + HTLC_ENFORCEMENT_RESERVE_MS),
+            timelock: BigInt(env.state.timestamp),
             revealBeforeHeight: 100,
             amount: 1n,
             tokenId: 1,
@@ -2169,7 +2169,7 @@ describe('audit fail-fast regressions', () => {
     );
 
     expect(rejected.ok).toBe(false);
-    expect(accountInputFailureMessage(rejected)).toContain('HTLC_LOCK_ENFORCEMENT_WINDOW_TOO_SHORT');
+    expect(accountInputFailureMessage(rejected)).toContain('HTLC_LOCK_FRAME_CLOCK_EXPIRED');
     expect(safeStringify(receiver)).toBe(beforeState);
     expect(buffersEqual(encodeBuffer(projectPortableAccountDoc(receiver)), beforeBytes)).toBeTrue();
     expect(receiver.pendingFrame).toEqual(localPending.accountInput.proposal.frame);

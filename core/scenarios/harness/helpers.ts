@@ -538,7 +538,7 @@ export async function converge(env: RuntimeReplica, maxCycles = 10): Promise<voi
       }
       // Check account-level work (bilateral consensus)
       for (const [, account] of replica.state.accounts) {
-        if (account.pendingFrame || accountHasProposableMempool(account, replica.state)) {
+        if (account.pendingFrame || accountHasProposableMempool(account)) {
           hasWork = true;
           break;
         }
@@ -620,7 +620,7 @@ export async function convergeWithOffline(
       }
       // Check account-level work (bilateral consensus)
       for (const [, account] of replica.state.accounts) {
-        if (account.pendingFrame || accountHasProposableMempool(account, replica.state)) {
+        if (account.pendingFrame || accountHasProposableMempool(account)) {
           hasWork = true;
           break;
         }
@@ -654,7 +654,7 @@ const throwScenarioConvergenceTimeout = (
   const entityBacklog = [...env.state.eReplicas.values()]
     .flatMap(replica => {
       const pendingAccounts = [...replica.state.accounts.values()]
-        .filter(account => account.pendingFrame || accountHasProposableMempool(account, replica.state))
+        .filter(account => account.pendingFrame || accountHasProposableMempool(account))
         .length;
       if (!replica.mempool.length && !replica.proposal && !replica.lockedFrame && pendingAccounts === 0) return [];
       const txTypes = replica.mempool.map(tx => tx.type).join(',');

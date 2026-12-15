@@ -665,7 +665,7 @@ const proposeAccountFrameCandidate = async (
   const { currentEntityState: state, collectedHashes, proposableAccounts, storageChanges } = context;
   const authorityPrepared =
     context.accountConsensusContext.accountAuthorityExecutionScope?.hasPreparedAccountProposal?.(accountKey) === true;
-  if (!authorityPrepared && !accountHasProposableMempool(account, state)) return undefined;
+  if (!authorityPrepared && !accountHasProposableMempool(account)) return undefined;
   const proposal = await proposeAccountFrame(
     context.accountConsensusContext,
     account,
@@ -846,7 +846,7 @@ async function proposePendingAccountFrames(context: ProposePendingAccountFramesC
       throw new Error(`ACCOUNT_FORCED_RESPONSE_MISSING:${accountKey}:${account.currentHeight}`);
     }
     traceAccountFlushHop('entity-flush-start', currentEntityState.entityId, accountKey, account, requiredResponse, {
-      proposable: accountHasProposableMempool(account, currentEntityState),
+      proposable: accountHasProposableMempool(account),
     });
 
     const proposal =

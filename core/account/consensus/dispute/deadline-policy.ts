@@ -113,15 +113,15 @@ const inspectHtlcDeadline = (
   const { enforcementReserveMs } = resolveHtlcTimingProfile(scan.context.chainId);
   if (tx.type === 'htlc_lock') {
     if (scan.locks.has(tx.data.lockId)) return undefined;
-    const localTimestampUnsafe =
-      tx.data.timelock <= BigInt(scan.context.entityTimestamp + enforcementReserveMs);
-    const localHeightUnsafe = tx.data.revealBeforeHeight <= scan.context.finalizedJHeight;
-    const frameTimestampUnsafe = isHtlcTimelockExpired(scan.frame.timestamp, tx.data.timelock);
-    const frameHeightUnsafe = tx.data.revealBeforeHeight <= scan.frame.jHeight;
-    if (localTimestampUnsafe || localHeightUnsafe || frameTimestampUnsafe || frameHeightUnsafe) {
+    // Only the payer's signed frame clock may refuse a lock. Counterexample:
+    // the payer signs F at H+1, the peer returns 20s later and refuses F by its
+    // own clock. No ACK exists, the payer cannot withdraw F, and both
+    // directions freeze. A lock costs its beneficiary nothing, so one that is
+    // late here commits and is cancelled unrevealed with `deadline_unsafe`.
+    if (isHtlcTimelockExpired(scan.frame.timestamp, tx.data.timelock)
+      || tx.data.revealBeforeHeight <= scan.frame.jHeight) {
       return rejectedDeadline(
-        `HTLC_LOCK_ENFORCEMENT_WINDOW_TOO_SHORT: lock=${tx.data.lockId} `
-        + `localTimestamp=${scan.context.entityTimestamp} localJHeight=${scan.context.finalizedJHeight} `
+        `HTLC_LOCK_FRAME_CLOCK_EXPIRED: lock=${tx.data.lockId} `
         + `frameTimestamp=${scan.frame.timestamp} frameJHeight=${scan.frame.jHeight}`,
       );
     }

@@ -131,8 +131,8 @@ const applyJEventClaim = (context: MutationContext): ApplyAccountTxResult => {
 /**
  * This is the only transaction router inside Account consensus. Each handler
  * receives the signed frame timestamp/J-height and mutates only this Account.
- * Incoming HTLCs alone receive the parent Entity enforcement clock already
- * used by peer-frame preflight, so admission and mutation cannot disagree.
+ * An incoming htlc_resolve alone receives the parent Entity enforcement clock
+ * already used by peer-frame preflight, so admission and mutation cannot disagree.
  * Never substitute `account.currentHeight`: HTLC and cross-j expiry domains
  * use finalized jurisdiction height.
  */
@@ -195,17 +195,7 @@ export const applyAccountTxMutation = async (
     case 'rebalance_refund': return handleRebalanceRefund(account, tx, byLeft);
     case 'rebalance_policy': return handleRebalancePolicy(account.state, tx, byLeft, timestamp);
     case 'j_event_claim': return applyJEventClaim(context);
-    case 'htlc_lock':
-      return handleHtlcLock(
-        account,
-        tx,
-        byLeft,
-        {
-          committedTimestamp: timestamp,
-          enforcementTimestamp: context.htlcEnforcementClock?.timestamp ?? timestamp,
-          enforcementJHeight: context.htlcEnforcementClock?.jHeight ?? jHeight,
-        },
-      );
+    case 'htlc_lock': return handleHtlcLock(account, tx, byLeft, jHeight, timestamp);
     case 'htlc_resolve': return applyHtlcResolve(context);
     case 'cross_pull_lock': return handlePullLock(account.state, tx, byLeft, jHeight, timestamp);
     case 'cross_pull_close': return handleCrossPullClose(account.state, tx, byLeft, timestamp);

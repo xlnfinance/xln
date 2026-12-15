@@ -1,7 +1,7 @@
 import { decodeInt512, encodeInt512 } from '../../../../protocol/crypto/abi-money';
 import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
 
-import type { AccountReplica } from '../../../../types/account';
+import type { AccountReplica, CrossJurisdictionDisputeRecovery } from '../../../../types/account';
 import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { ProofBodyStruct } from '../../../../../jurisdictions/typechain-types/Depository.sol/Depository';
@@ -9,6 +9,7 @@ import { isUsableContractAddress } from '../../../../jurisdiction/machine/contra
 import { type OptionalDisputeArgumentWarning } from '../../../../jurisdiction/machine/batch';
 import { type DepositoryHankoDomain } from '../../../../protocol/dispute/proof-builder';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
+import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 
 export const disputeLog = createStructuredLogger('entity.dispute');
 
@@ -19,6 +20,32 @@ export const warnDisputeUnlessQuiet = (
 ): void => {
   if (env.quietRuntimeLogs === true) return;
   disputeLog.warn(message, fields);
+};
+
+/**
+ * Publish the dispute with this cross-j recovery, or without one.
+ *
+ * The recovery is hashed in the Account leaf that the Account workers own.
+ * Counterexample: a direct write here on a worker Hub was either overwritten by
+ * the worker's copy, so the finalizer stopped waiting for Source results, or it
+ * made the two Accounts roots differ, which halts the Hub.
+ */
+export const replaceDisputeRecovery = (
+  env: EntityRuntimeContext,
+  counterpartyId: string,
+  account: AccountReplica,
+  recovery: CrossJurisdictionDisputeRecovery | undefined,
+): void => {
+  if (!account.activeDispute) {
+    throw haltRuntimeFailure('DISPUTE_RECOVERY_ACTIVE_MISSING', `DISPUTE_RECOVERY_ACTIVE_MISSING:${counterpartyId}`);
+  }
+  const { crossJurisdictionRecovery: _replaced, ...activeDispute } = account.activeDispute;
+  applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, {
+    type: 'replaceDisputeLifecycle',
+    status: account.status,
+    ...(account.disputePrepare ? { disputePrepare: account.disputePrepare } : {}),
+    activeDispute: { ...activeDispute, ...(recovery ? { crossJurisdictionRecovery: recovery } : {}) },
+  });
 };
 
 export const reportOptionalArgumentWarnings = (

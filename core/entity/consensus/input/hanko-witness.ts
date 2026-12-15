@@ -247,23 +247,12 @@ const attachAccountInputHankos = (
 
 const attachSettlementAccountTxHankos = (
   tx: AccountTx,
-  account: AccountReplica,
-  state: AccountHankoWitnessState,
   witness: Map<string, HankoWitnessEntry>,
   entityHeight: number,
 ): number => {
   if (tx.type !== 'settle_transition' || tx.data.kind !== 'hanko') return 0;
-  const localIsLeft = state.entityId.toLowerCase() === account.state.leftEntity.toLowerCase();
-  if (!localIsLeft && state.entityId.toLowerCase() !== account.state.rightEntity.toLowerCase()) {
-    throw new Error(`SETTLEMENT_HANKO_LOCAL_ENTITY_MISMATCH:${state.entityId}`);
-  }
-  let attached = 0;
-  const workspace = account.state.settlementWorkspace;
-  if (!workspace) throw new Error('SETTLEMENT_HANKO_WORKSPACE_MISSING');
-  const localIsExecutor = workspace.executorIsLeft === localIsLeft;
-  if (localIsExecutor) {
-    if (tx.data.settlementHanko !== undefined) throw new Error('SETTLEMENT_EXECUTOR_HANKO_FORBIDDEN');
-  } else {
+  let attached = 1;
+  if (tx.data.settlementHash !== undefined) {
     tx.data.settlementHanko = requireDraftWitness(
       witness,
       tx.data.settlementHash,
@@ -280,12 +269,11 @@ const attachSettlementAccountTxHankos = (
     entityHeight,
     tx.data.postProof.hanko,
   );
-  return attached + 1;
+  return attached;
 };
 
 const attachSettlementAccountMempoolHankos = (
   account: AccountReplica,
-  state: AccountHankoWitnessState,
   witness: Map<string, HankoWitnessEntry>,
   entityHeight: number,
 ): number => {
@@ -298,7 +286,7 @@ const attachSettlementAccountMempoolHankos = (
     // Persistent projection may freeze the array and its bounded values. Fork
     // only the touched tx; post-commit Hankos are excluded from its leaf hash.
     const writableTx = cloneIsolatedAccountTx(tx);
-    attached += attachSettlementAccountTxHankos(writableTx, account, state, witness, entityHeight);
+    attached += attachSettlementAccountTxHankos(writableTx, witness, entityHeight);
     return writableTx;
   });
   return attached;
@@ -310,20 +298,9 @@ const attachSettlementAccountMempoolHankos = (
  * draft into bilateral Account consensus in the same frame would consume it
  * as an invalid transaction before the commit path can attach the witness.
  */
-export const accountTxAwaitsPostCommitHanko = (
-  tx: AccountTx,
-  account: AccountReplica,
-  state: Pick<AccountHankoWitnessState, 'entityId'>,
-): boolean => {
-  if (tx.type !== 'settle_transition' || tx.data.kind !== 'hanko') return false;
-  if (!tx.data.postProof.hanko) return true;
-  const workspace = account.state.settlementWorkspace;
-  if (!workspace) return false;
-  const localIsLeft = state.entityId.toLowerCase() === account.state.leftEntity.toLowerCase();
-  if (!localIsLeft && state.entityId.toLowerCase() !== account.state.rightEntity.toLowerCase()) return false;
-  const localIsExecutor = workspace.executorIsLeft === localIsLeft;
-  return !localIsExecutor && !tx.data.settlementHanko;
-};
+export const accountTxAwaitsPostCommitHanko = (tx: AccountTx): boolean =>
+  tx.type === 'settle_transition' && tx.data.kind === 'hanko' &&
+  (!tx.data.postProof.hanko || (tx.data.settlementHash !== undefined && !tx.data.settlementHanko));
 
 export const attachHankoWitnessToOutputs = (
   outputs: EntityOutput[],
@@ -429,7 +406,7 @@ export const attachHankoWitnessesToState = (
     // change bytes behind the already cached leaf hash.
     const account = getEntityAccountForWrite(state.accounts, accountId);
     if (!account) throw new Error(`HANKO_ATTACHMENT_TOUCHED_ACCOUNT_MISSING:${accountId}`);
-    attached += attachSettlementAccountMempoolHankos(account, state, hankoWitness, entityHeight);
+    attached += attachSettlementAccountMempoolHankos(account, hankoWitness, entityHeight);
     // Attach the reusable ACK cache first. A bundled pending ack_frame is newer
     // and must leave currentFrameHanko on its proposal, not on the old ACK.
     if (account.lastOutboundAckFrame) {

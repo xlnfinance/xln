@@ -7,6 +7,8 @@ import { applyEntityTx } from '../../../entity/tx/apply';
 import { createEmptyEnv } from '../../../runtime';
 
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
+import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
+import type { AccountAuthorityEntityStageCapability } from '../../../entity/runtime-context';
 import type { EntityState } from '../../../entity/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 
@@ -665,6 +667,10 @@ describe('cross-jurisdiction hashledger swap', () => {
       events: [revealEvent],
       jurisdictionRef: jref(base),
     });
+    const workerUpdates: AccountEnvelopeUpdate[] = [];
+    env.accountAuthorityEntityStage = {
+      recordAccountEnvelopeUpdate: (_accountId, update) => workerUpdates.push(update),
+    } as AccountAuthorityEntityStageCapability;
     const result = await applyJEventRange(
       state,
       {
@@ -683,6 +689,11 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(recovery?.resultsByPullId).toEqual({
       [route.targetPull!.pullId]: String(0x1234),
     });
+    // The recovery is in the Account leaf: a worker that is not told keeps the old root.
+    expect(workerUpdates).toMatchObject([{
+      type: 'replaceDisputeLifecycle',
+      activeDispute: { crossJurisdictionRecovery: recovery },
+    }]);
   });
 
   test('crossJurisdictionSalvage ignores forged target pull binary', async () => {

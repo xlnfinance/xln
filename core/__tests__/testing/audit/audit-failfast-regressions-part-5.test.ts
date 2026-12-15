@@ -1478,11 +1478,8 @@ describe('audit fail-fast regressions', () => {
         },
       },
       true,
-      {
-        committedTimestamp: 0,
-        enforcementTimestamp: 0,
-        enforcementJHeight: 1,
-      },
+      1,
+      0,
     );
 
     expect(result.ok).toBe(false);

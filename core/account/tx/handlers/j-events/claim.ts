@@ -5,7 +5,7 @@ import {
   applyAccountJClaimTransition,
   validateAccountJEventClaimAdmission,
 } from '../../../j-claims/j-claim-transition';
-import { applyFinalizedAccountJEventsOnView } from './finality';
+import { applyFinalizedAccountJEventsOnView, findSkippedSettlementToken } from './finality';
 import {
   getAccountStateDomain,
   requireAccountClauseEvaluatorAddress,
@@ -13,7 +13,12 @@ import {
 } from '../../../consensus/helpers';
 import { createStructuredLogger, shortHash } from '../../../../support/logger';
 import type { ApplyAccountTxResult } from '../../apply-types';
-import { accountTxApplied, accountTxValidationRejected } from '../../apply-result';
+import {
+  accountTxApplied,
+  accountTxRejected,
+  accountTxValidationRejected,
+  settlementFrozenRejection,
+} from '../../apply-result';
 import type { AccountDraftReplica } from '../../../state/account-state-draft';
 
 const jEventClaimLog = createStructuredLogger('account.j_event');
@@ -37,6 +42,14 @@ export function handleJEventClaim(
     getAccountStateDomain(account.state),
   );
   if (!admission.ok) return accountTxValidationRejected(admission.message, []);
+  const { leftResult, rightResult, events } = admission.admission;
+  const finalizes = jHeight > account.state.lastFinalizedJHeight
+    && (byLeft ? rightResult : leftResult).status === 'member';
+  const skippedToken = finalizes ? findSkippedSettlementToken(account, events) : undefined;
+  if (skippedToken !== undefined) {
+    const message = `J_CLAIM_SKIPS_SETTLEMENT:jHeight=${jHeight}:token=${skippedToken}`;
+    return accountTxRejected(settlementFrozenRejection('j_event_claim', message), []);
+  }
   const transition = applyAccountJClaimTransition(
     account.state,
     accountTx,

@@ -111,6 +111,7 @@ import {
 
 import { getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../../books/swap';
 
+import { mergeOverlayRecordsIntoEnv } from '../../../node/storage/schema/overlay-docs';
 import {
   createEmptyEnv,
   processRuntime,
@@ -855,6 +856,8 @@ describe('audit fail-fast regressions', () => {
         isProposer: true,
         state,
       });
+      // The import that normally adds an Entity also marks it for the first checkpoint.
+      mergeOverlayRecordsIntoEnv(env, [{ family: 'entity', entityId }]);
       return { env, entityId, signerId, state };
     };
     const invalidEntityTx = {

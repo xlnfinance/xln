@@ -183,11 +183,7 @@ describe('ApplyAccountTxResult payment/HTLC/settlement dispositions', () => {
         amount: 7n,
         tokenId: 1,
       },
-    }, true, {
-      committedTimestamp: 1_000,
-      enforcementTimestamp: 1_000,
-      enforcementJHeight: 0,
-    });
+    }, true, 0, 1_000);
     expect(locked.ok).toBe(true);
     expect(draft.state.locks.has(lockId)).toBe(true);
     expect(draft.state.deltas.get(1)?.leftHold).toBe(7n);

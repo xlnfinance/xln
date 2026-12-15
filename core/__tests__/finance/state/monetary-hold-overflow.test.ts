@@ -77,7 +77,8 @@ describe('aggregate holds remain exactly representable', () => {
           data: { lockId: hashlock, hashlock, timelock: 60_000n, revealBeforeHeight: 10, amount: 1n, tokenId: 1 },
         },
         senderIsLeft,
-        { committedTimestamp: 1_000, enforcementTimestamp: 1_000, enforcementJHeight: 0 },
+        0,
+        1_000,
       );
       expectHoldOverflow(result, senderIsLeft);
       expect(draft.state.deltas.get(1)).toEqual(before);

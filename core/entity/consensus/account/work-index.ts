@@ -60,7 +60,7 @@ export const getProposableAccountIds = (state: EntityState): string[] => {
   const accountIds: string[] = [];
   for (const accountId of state.accounts.workKeys(ACCOUNT_WORK_QUEUED)) {
     const account = state.accounts.get(accountId);
-    if (account && accountHasProposableMempool(account, state)) accountIds.push(accountId);
+    if (account && accountHasProposableMempool(account)) accountIds.push(accountId);
   }
   return accountIds;
 };
@@ -68,7 +68,7 @@ export const getProposableAccountIds = (state: EntityState): string[] => {
 export const hasProposableAccount = (state: EntityState): boolean => {
   for (const accountId of state.accounts.workKeys(ACCOUNT_WORK_QUEUED)) {
     const account = state.accounts.get(accountId);
-    if (account && accountHasProposableMempool(account, state)) return true;
+    if (account && accountHasProposableMempool(account)) return true;
   }
   return false;
 };

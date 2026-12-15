@@ -34,7 +34,6 @@ import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/he
 import {
   assertDisputeProofBodyWithinContractLimits,
   batchAddCounterDispute,
-  encodeJBatch,
   cloneJBatch,
   hasJBatchWork,
   initJBatch,
@@ -42,6 +41,7 @@ import {
   prependRecoveryBatch,
 } from '../../jurisdiction/machine/batch';
 import { canonicalizeProofBodyStruct } from './handlers/dispute';
+import { replaceDisputeRecovery } from './handlers/dispute/shared';
 import { createStructuredLogger, shortHash, shortId } from '../../support/logger';
 import {
   applyKnownHtlcSecret,
@@ -819,7 +819,6 @@ const queueStartedProposalExit = (
     cooperative: false,
     ...(hasPulls || callerIsStarter ? { submitNotBeforeTimestamp } : {}),
   });
-  encodeJBatch(state.jBatchState.batch);
   // The existing deadline hook drains this draft; no pending candidate survives.
 };
 
@@ -982,7 +981,7 @@ const applyStartedDisputeFollowups = (
       if (!account?.activeDispute) {
         throw haltRuntimeFailure('CROSS_J_TARGET_ACTIVE_DISPUTE_WRITE_MISSING', `CROSS_J_TARGET_ACTIVE_DISPUTE_WRITE_MISSING:${counterpartyId}`);
       }
-      account.activeDispute.crossJurisdictionRecovery = plan.recovery;
+      replaceDisputeRecovery(context.env, counterpartyId, account, plan.recovery);
     }
   }
   // Never publish the obsolete initial body while superseding it. The selected
@@ -1119,16 +1118,8 @@ const selectObservedCounterDispute = (
         resolved.counterpartyId,
         {},
       );
-  if (recoveryPlan) active.crossJurisdictionRecovery = recoveryPlan.recovery;
-  else delete active.crossJurisdictionRecovery;
-  // Counter selection is Entity-owned envelope state. Send the same update to
-  // the resident Account before its root is sealed, including when no tx is queued.
-  applyEntityAccountEnvelopeUpdate(context.env, resolved.counterpartyId, account, {
-    type: 'replaceDisputeLifecycle',
-    status: account.status,
-    ...(account.disputePrepare ? { disputePrepare: account.disputePrepare } : {}),
-    activeDispute: active,
-  });
+  // Publishes the counter selection above together with its recovery.
+  replaceDisputeRecovery(context.env, resolved.counterpartyId, account, recoveryPlan?.recovery);
   return { account, proofbody: selectedProofbody };
 };
 
@@ -1687,8 +1678,11 @@ const applyHashLadderRevealRegisteredJEvent = (context: FinalizedJEventContext):
         if (data.targetRole !== expectedTargetRole) continue;
         const account = getEntityAccountForWrite(newState.accounts, accountId);
         const recovery = account?.activeDispute?.crossJurisdictionRecovery;
-        if (!recovery) throw new Error(`HASH_LADDER_RECOVERY_WRITE_ACCOUNT_MISSING:${accountId}`);
-        recovery.resultsByPullId = { ...recovery.resultsByPullId, [pullId]: String(data.fillRatio) };
+        if (!account || !recovery) throw new Error(`HASH_LADDER_RECOVERY_WRITE_ACCOUNT_MISSING:${accountId}`);
+        replaceDisputeRecovery(context.env, accountId, account, {
+          ...recovery,
+          resultsByPullId: { ...recovery.resultsByPullId, [pullId]: String(data.fillRatio) },
+        });
         dirtyAccounts.add(accountId);
       }
     }

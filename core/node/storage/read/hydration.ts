@@ -199,20 +199,13 @@ export const hydrateEntityStateFromStorage = (options: {
     rebuildOrderbookPairIndex(orderbookExt);
   }
 
-  if (core.jBatchState) {
-    assertJBatchWithinContractLimits(core.jBatchState.batch, 'storage.entity.jBatchState.batch');
-    if (core.jBatchState.sentBatch) {
-      assertJBatchWithinContractLimits(
-        core.jBatchState.sentBatch.batch,
-        'storage.entity.jBatchState.sentBatch.batch',
-      );
-    }
-    for (const [index, recoveryBatch] of (core.jBatchState.recoveryBatches ?? []).entries()) {
-      assertJBatchWithinContractLimits(
-        recoveryBatch,
-        `storage.entity.jBatchState.recoveryBatches[${index}]`,
-      );
-    }
+  // Only a sent batch must fit the contract. The draft is a queue: two disputes of
+  // our own park two exits in it, and a check here kept that Hub from reopening.
+  if (core.jBatchState?.sentBatch) {
+    assertJBatchWithinContractLimits(
+      core.jBatchState.sentBatch.batch,
+      'storage.entity.jBatchState.sentBatch.batch',
+    );
   }
 
   return {

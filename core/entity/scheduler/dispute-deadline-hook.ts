@@ -17,7 +17,6 @@ import {
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import {
   batchAddRevealSecret,
-  encodeJBatch,
   initJBatch,
 } from '../../jurisdiction/machine/batch';
 import { collectKnownDisputeSecretsForState } from '../dispute-arguments';
@@ -109,7 +108,6 @@ const queueKnownDisputeSecretsForEarlyReveal = (
     queued += 1;
   }
   if (queued === 0) return false;
-  encodeJBatch(replica.state.jBatchState.batch);
   plan.shouldBroadcastQueuedDisputeFinalizations = true;
   return true;
 };

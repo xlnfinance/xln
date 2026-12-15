@@ -19,7 +19,7 @@ import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
 import { applyAccountInput } from '../../../account/consensus';
 import { commitAccountFrameTransition } from '../../../account/consensus/frame/commit-transition';
-import { accountInputFailureMessage } from '../../../account/consensus/result';
+import { accountInputFailureMessage, accountInputPeerRejectionCode } from '../../../account/consensus/result';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { safeStringify } from '../../../protocol/serialization';
@@ -392,8 +392,28 @@ const attachSettlementHankoWitness = async (
   });
   const account = writableAccount(state, counterpartyId);
   account.mempool.push(tx);
-  expect(attachHankoWitnessesToState(state, witness, entityHeight, [counterpartyId])).toBe(hashesToSign.length);
+  const releases = tx.data.kind === 'hanko' && tx.data.settlementHash !== undefined;
+  expect(attachHankoWitnessesToState(state, witness, entityHeight, [counterpartyId])).toBe(releases ? 2 : 1);
   return account.mempool.at(-1) as Extract<AccountTx, { type: 'settle_transition' }>;
+};
+
+/** Draft, sign and commit one side's next settlement step in both replicas. */
+const commitHankoStep = async (env: RuntimeReplica, source: EntityState, peer: EntityState, timestamp: number) => {
+  const sourceIsLeft = source.entityId < peer.entityId;
+  const { tx, hashesToSign } = buildSettlementHankoDraft(
+    source.accounts.get(peer.entityId)!, source, peer.entityId, env,
+  );
+  const signed = await attachSettlementHankoWitness(env, source, peer.entityId, tx, hashesToSign, timestamp);
+  writableAccount(source, peer.entityId).mempool.pop();
+  if (signed.data.kind !== 'hanko') throw new Error('TEST_SETTLEMENT_HANKO_STEP_INVALID');
+  for (const [state, counterparty] of [[source, peer.entityId], [peer, source.entityId]] as const) {
+    const context = createAccountConsensusContext(env);
+    expect((await applyEntityAccountTx(state, counterparty, signed, sourceIsLeft, timestamp, context)).ok).toBe(true);
+    const account = writableAccount(state, counterparty);
+    const frame = { ...account.currentFrame, height: 1, timestamp, accountTxs: [signed] };
+    await processCommittedSettlementTransitionFollowup(account, signed, frame, sourceIsLeft, counterparty, state, env);
+  }
+  return { data: signed.data, signs: hashesToSign.map(({ type }) => type) };
 };
 
 describe('atomic settlement Account transition', () => {
@@ -596,9 +616,9 @@ describe('atomic settlement Account transition', () => {
     );
     const queued = execution.newState.accounts.get(leftEntity)!;
 
-    // The genesis Entity frame also certifies its public profile; all three
-    // hashes participate in quorum signing, but only two authorize Account work.
-    expect(execution.collectedHashes?.map(({ type }) => type)).toEqual(['settlement', 'dispute', 'profile']);
+    // The genesis Entity frame also certifies its public profile. The executor's
+    // proof is not pinned yet, so this side signs its own proof and nothing more.
+    expect(execution.collectedHashes?.map(({ type }) => type)).toEqual(['dispute', 'profile']);
     expect(queued.mempool).toHaveLength(1);
     expect(queued.mempool[0]).toMatchObject({
       type: 'settle_transition',
@@ -633,12 +653,12 @@ describe('atomic settlement Account transition', () => {
         createdAt: 2_000,
       });
     });
-    expect(attachHankoWitnessesToState(execution.newState, witness, 1, [leftEntity])).toBe(2);
+    expect(attachHankoWitnessesToState(execution.newState, witness, 1, [leftEntity])).toBe(1);
     const attached = execution.newState.accounts.get(leftEntity)?.mempool[0];
     if (attached?.type !== 'settle_transition' || attached.data.kind !== 'hanko') {
       throw new Error('TEST_ATTACHED_SETTLEMENT_HANKO_MISSING');
     }
-    expect(attached.data.settlementHanko).toBeDefined();
+    expect(attached.data.settlementHanko).toBeUndefined();
     expect(attached.data.postProof.hanko).toBeDefined();
     expect(computeCanonicalEntityConsensusStateHash(execution.newState)).toBe(unsignedEntityStateRoot);
 
@@ -695,7 +715,7 @@ describe('atomic settlement Account transition', () => {
     const materialized = await applyEntityFrameWithMaterializedTestInfraContext(env, approved.newState, [], 2_000);
     const hankoTx = materialized.newState.accounts.get(counterparty)?.mempool[0];
     expect(materialized.newState.deferredAccountProposals?.has(counterparty)).toBe(false);
-    expect(materialized.collectedHashes?.map(({ type }) => type)).toEqual(['settlement', 'dispute', 'profile']);
+    expect(materialized.collectedHashes?.map(({ type }) => type)).toEqual(['dispute', 'profile']);
     expect(hankoTx).toMatchObject({
       type: 'settle_transition',
       data: { kind: 'hanko', settlementNonce: 6, postProof: { nonce: 7 } },
@@ -715,7 +735,7 @@ describe('atomic settlement Account transition', () => {
     const refreshed = await applyEntityFrameWithMaterializedTestInfraContext(env, materialized.newState, [], 2_001);
     const refreshedAccount = refreshed.newState.accounts.get(counterparty)!;
     expect(refreshed.newState.deferredAccountProposals?.has(counterparty)).toBe(false);
-    expect(refreshed.collectedHashes?.map(({ type }) => type)).toEqual(['settlement', 'dispute', 'profile']);
+    expect(refreshed.collectedHashes?.map(({ type }) => type)).toEqual(['dispute', 'profile']);
     expect(refreshedAccount.mempool).toHaveLength(1);
     expect(refreshedAccount.mempool[0]).toMatchObject({
       type: 'settle_transition',
@@ -767,7 +787,7 @@ describe('atomic settlement Account transition', () => {
       createAccountConsensusContext(env),
     )).ok).toBe(true);
     const leftAccountAfterHanko = writableAccount(leftState, rightEntity);
-    expect(leftAccountAfterHanko.state.settlementWorkspace?.rightHanko).toBeDefined();
+    expect(leftAccountAfterHanko.state.settlementWorkspace?.rightHanko).toBeUndefined();
     expect(leftAccountAfterHanko.state.settlementWorkspace?.postSettlementDisputeProof?.rightHanko).toBeDefined();
 
     await processCommittedSettlementTransitionFollowup(
@@ -1594,7 +1614,7 @@ describe('atomic settlement Account transition', () => {
     expect(account.mempool).toHaveLength(0);
   });
 
-  test('bilateral Account Hankos carry role-aware settlement and post-proof Hankos', async () => {
+  test('the executor receives the settlement Hanko only after its own new proof is pinned', async () => {
     const rightEnv = createEmptyEnv('settlement-transition-post-proof-wire');
     const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');
     const signerA = registerTestSigner(rightEnv, 'settlement-transition-post-proof-wire', '1');
@@ -1617,126 +1637,48 @@ describe('atomic settlement Account transition', () => {
     });
     expect((await applyEntityAccountTx(rightState, leftEntity, tx, true, 1_000)).ok).toBe(true);
     expect((await applyEntityAccountTx(leftState, rightEntity, tx, true, 1_000)).ok).toBe(true);
-    const rightAccount = writableAccount(rightState, leftEntity);
-    const leftAccount = writableAccount(leftState, rightEntity);
+    const workspaceOf = (state: EntityState, peer: string) => state.accounts.get(peer)!.state.settlementWorkspace!;
+    const workspaceHash = workspaceOf(leftState, rightEntity).workspaceHash;
 
-    const rightApproval = await handleSettleApprove(
-      rightState,
-      {
-        type: 'settle_approve',
-        data: { counterpartyEntityId: leftEntity, workspaceHash: rightAccount.state.settlementWorkspace!.workspaceHash },
-      },
-      rightEnv,
-    );
-    expect(rightApproval.outputs).toEqual([]);
-    expect(rightApproval.newState.deferredAccountProposals?.get(leftEntity))
-      .toBe(rightAccount.state.settlementWorkspace!.workspaceHash);
-    const rightHankoDraft = buildSettlementHankoDraft(
-      rightApproval.newState.accounts.get(leftEntity)!,
-      rightApproval.newState,
-      leftEntity,
-      rightEnv,
-    );
-    expect(rightHankoDraft.hashesToSign.map(({ type }) => type)).toEqual(['settlement', 'dispute']);
-    const rightDraft = rightHankoDraft.tx;
-    if (rightDraft?.type !== 'settle_transition' || rightDraft.data.kind !== 'hanko') {
-      throw new Error('TEST_RIGHT_SETTLEMENT_HANKO_MISSING');
+    const approval = await commitHankoStep(rightEnv, rightState, leftState, 2_000);
+    expect(approval.signs).toEqual(['dispute']);
+    expect(approval.data).toMatchObject({ settlementNonce: 1, postProof: { nonce: 2 } });
+    expect(approval.data.postProof.hanko).toBeDefined();
+    // An executor that falls silent here holds nothing it can broadcast.
+    expect(approval.data.settlementHash).toBeUndefined();
+    expect(workspaceOf(leftState, rightEntity)).toMatchObject({ status: 'awaiting_counterparty' });
+    expect(workspaceOf(leftState, rightEntity).rightHanko).toBeUndefined();
+    const { settlementHash } = workspaceOf(leftState, rightEntity);
+    const [settlementHanko] = await signEntityHashes(rightEnv, rightEntity, rightSigner, [settlementHash!]);
+    const early = transition({ ...approval.data, settlementHash, settlementHanko });
+    for (const [state, peer] of [[leftState, rightEntity], [rightState, leftEntity]] as const) {
+      const context = createAccountConsensusContext(rightEnv);
+      expect(await applyEntityAccountTx(state, peer, early, false, 2_001, context)).toMatchObject({
+        ok: false,
+        rejection: { message: expect.stringContaining('SETTLEMENT_RELEASE_BEFORE_EXECUTOR_PROOF') },
+      });
     }
-    expect(rightDraft.data).toMatchObject({
-      settlementNonce: 1,
-      postProof: { nonce: 2 },
-    });
-    expect(rightDraft.data.settlementHanko).toBeUndefined();
-    expect(rightDraft.data.postProof.hanko).toBeUndefined();
-    const rightHankoState = rightApproval.newState;
-    const rightHankoTx = await attachSettlementHankoWitness(
-      rightEnv,
-      rightHankoState,
-      leftEntity,
-      rightDraft,
-      rightHankoDraft.hashesToSign,
-      1,
-    );
-    if (rightHankoTx.data.kind !== 'hanko') throw new Error('TEST_RIGHT_SETTLEMENT_HANKO_INVALID');
-    expect(rightHankoTx.data.settlementHanko).toBeDefined();
-    expect(rightHankoTx.data.postProof.hanko).toBeDefined();
-    expect((await applyEntityAccountTx(
-      rightHankoState,
-      leftEntity,
-      rightHankoTx,
-      false,
-      2_000,
-      createAccountConsensusContext(rightEnv),
-    )).ok).toBe(true);
-    expect((await applyEntityAccountTx(
-      leftState,
-      rightEntity,
-      rightHankoTx,
-      false,
-      2_000,
-      createAccountConsensusContext(rightEnv),
-    )).ok).toBe(true);
 
-    const leftApproval = await handleSettleApprove(
-      leftState,
-      {
-        type: 'settle_approve',
-        data: {
-          counterpartyEntityId: rightEntity,
-          workspaceHash: leftState.accounts.get(rightEntity)!.state.settlementWorkspace!.workspaceHash,
-        },
-      },
-      rightEnv,
-    );
-    const leftHankoDraft = buildSettlementHankoDraft(
-      leftApproval.newState.accounts.get(rightEntity)!,
-      leftApproval.newState,
-      rightEntity,
-      rightEnv,
-    );
-    expect(leftHankoDraft.hashesToSign.map(({ type }) => type)).toEqual(['dispute']);
-    const leftDraft = leftHankoDraft.tx;
-    if (leftDraft?.type !== 'settle_transition' || leftDraft.data.kind !== 'hanko') {
-      throw new Error('TEST_LEFT_SETTLEMENT_HANKO_MISSING');
-    }
-    const leftHankoState = leftApproval.newState;
-    const leftHankoTx = await attachSettlementHankoWitness(
-      rightEnv,
-      leftHankoState,
-      rightEntity,
-      leftDraft,
-      leftHankoDraft.hashesToSign,
-      2,
-    );
-    if (leftHankoTx.data.kind !== 'hanko') throw new Error('TEST_LEFT_SETTLEMENT_HANKO_INVALID');
-    expect(leftHankoTx.data.settlementHanko).toBeUndefined();
-    expect(leftHankoTx.data.postProof.hanko).toBeDefined();
-    expect((await applyEntityAccountTx(
-      leftHankoState,
-      rightEntity,
-      leftHankoTx,
-      true,
-      3_000,
-      createAccountConsensusContext(rightEnv),
-    )).ok).toBe(true);
-    expect((await applyEntityAccountTx(
-      rightHankoState,
-      leftEntity,
-      leftHankoTx,
-      true,
-      3_000,
-      createAccountConsensusContext(rightEnv),
-    )).ok).toBe(true);
+    expect(leftState.deferredAccountProposals?.get(rightEntity)).toBe(workspaceHash);
+    expect(rightState.deferredAccountProposals?.has(leftEntity) ?? false).toBe(false);
+    const executor = await commitHankoStep(rightEnv, leftState, rightState, 3_000);
+    expect(executor.signs).toEqual(['dispute']);
+    expect(executor.data.settlementHash).toBeUndefined();
+    expect(workspaceOf(rightState, leftEntity).status).toBe('awaiting_counterparty');
 
-    const finalizedLeftWorkspace = leftHankoState.accounts.get(rightEntity)!.state.settlementWorkspace!;
-    const finalizedRightWorkspace = rightHankoState.accounts.get(leftEntity)!.state.settlementWorkspace!;
-    expect(finalizedLeftWorkspace.status).toBe('ready_to_submit');
-    expect(finalizedRightWorkspace.status).toBe('ready_to_submit');
-    expect(finalizedLeftWorkspace.leftHanko).toBeUndefined();
-    expect(finalizedLeftWorkspace.rightHanko).toBeDefined();
-    expect(finalizedLeftWorkspace.postSettlementDisputeProof?.leftHanko).toBeDefined();
-    expect(finalizedLeftWorkspace.postSettlementDisputeProof?.rightHanko).toBeDefined();
-    expect(finalizedRightWorkspace).toEqual(finalizedLeftWorkspace);
+    expect(rightState.deferredAccountProposals?.get(leftEntity)).toBe(workspaceHash);
+    const release = await commitHankoStep(rightEnv, rightState, leftState, 4_000);
+    expect(release.signs).toEqual(['settlement']);
+    expect(release.data.settlementHanko).toBeDefined();
+    expect(release.data.postProof.hanko).toBe(approval.data.postProof.hanko);
+
+    const finalized = workspaceOf(leftState, rightEntity);
+    expect(finalized.status).toBe('ready_to_submit');
+    expect(finalized.leftHanko).toBeUndefined();
+    expect(finalized.rightHanko).toBeDefined();
+    expect(finalized.postSettlementDisputeProof?.leftHanko).toBeDefined();
+    expect(finalized.postSettlementDisputeProof?.rightHanko).toBeDefined();
+    expect(workspaceOf(rightState, leftEntity)).toEqual(finalized);
   });
 
   test('a registered local proposer verifies its Hanko against certified board authority', async () => {
@@ -1780,28 +1722,14 @@ describe('atomic settlement Account transition', () => {
     expect((await applyEntityAccountTx(leftState, rightEntity, upsertTx, false, 1_000)).ok).toBe(true);
     expect((await applyEntityAccountTx(rightState, leftEntity, upsertTx, false, 1_000)).ok).toBe(true);
 
-    const approval = await handleSettleApprove(
-      leftState,
-      {
-        type: 'settle_approve',
-        data: {
-          counterpartyEntityId: rightEntity,
-          workspaceHash: leftState.accounts.get(rightEntity)!.state.settlementWorkspace!.workspaceHash,
-        },
-      },
-      env,
-    );
-    const hankoDraft = buildSettlementHankoDraft(
-      approval.newState.accounts.get(rightEntity)!,
-      approval.newState,
-      rightEntity,
-      env,
-    );
+    await commitHankoStep(env, rightState, leftState, 1_500);
+    const hankoDraft = buildSettlementHankoDraft(leftState.accounts.get(rightEntity)!, leftState, rightEntity, env);
+    expect(hankoDraft.hashesToSign.map(({ type }) => type)).toEqual(['settlement', 'dispute']);
     const draft = hankoDraft.tx;
     if (draft?.type !== 'settle_transition' || draft.data.kind !== 'hanko') {
       throw new Error('TEST_REGISTERED_SETTLEMENT_HANKO_MISSING');
     }
-    const hankoState = approval.newState;
+    const hankoState = leftState;
     const hankoTx = await attachSettlementHankoWitness(
       env,
       hankoState,
@@ -2143,8 +2071,9 @@ describe('atomic settlement Account transition', () => {
     expect(account.state.jNonce).toBe(1);
   });
 
-  test('bilaterally finalized AccountSettled claim deletes the submitted optional workspace', async () => {
-    const env = createEmptyEnv('settlement-transition-finalized-claim-delete');
+  /** A submitted token-1 settlement at nonce 1, and a claim of one block by both sides. */
+  const submittedSettlement = async () => {
+    const env = createEmptyEnv('settlement-transition-finalized-claim');
     const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');
     const signer = addr('37');
     const state = makeState(LEFT, signer, jurisdiction, RIGHT);
@@ -2167,61 +2096,107 @@ describe('atomic settlement Account transition', () => {
       proofBodyHash: buildAccountProofBody(account, TEST_CLAUSE_EVALUATOR).proofBodyHash,
       nonce: 2,
     };
-    const rawClaim = {
-      type: 'j_event_claim' as const,
-      data: {
-        jHeight: 7,
-        jBlockHash: `0x${'71'.repeat(32)}`,
-        events: [{
-          type: 'AccountSettled' as const,
-          data: {
-            leftEntity: LEFT,
-            rightEntity: RIGHT,
-            tokenId: 1,
-            leftReserve: '0',
-            rightReserve: '0',
-            collateral: '0',
-            ondelta: '0',
-            nonce: 1,
-          },
-        }],
-      },
-    };
     const domain = {
       chainId: Number(jurisdiction.chainId),
       depositoryAddress: jurisdiction.depositoryAddress,
     };
-    const firstSession = createAccountJClaimSession(getAccountJClaimNodeStore(env));
-    const leftClaim = prepareAccountJClaimTx(account.state, rawClaim, domain, firstSession);
-    const claimContext = createAccountConsensusContext(env);
-    expect((await applyAccountTxToMutableReplica(
-      account,
-      leftClaim,
-      true,
-      2_000,
-      0,
-      false,
-      claimContext,
-      firstSession,
-    )).ok).toBe(true);
-    cacheCommittedAccountJClaimNodeChanges(env, firstSession.changes());
-    const secondSession = createAccountJClaimSession(getAccountJClaimNodeStore(env));
-    const rightClaim = prepareAccountJClaimTx(account.state, rawClaim, domain, secondSession);
-    expect((await applyAccountTxToMutableReplica(
-      account,
-      rightClaim,
-      false,
-      2_001,
-      0,
-      false,
-      claimContext,
-      secondSession,
-    )).ok).toBe(true);
+    const prepareClaim = (
+      jHeight: number,
+      tokenIds: number[],
+      session = createAccountJClaimSession(getAccountJClaimNodeStore(env)),
+    ) => prepareAccountJClaimTx(account.state, {
+      type: 'j_event_claim' as const,
+      data: {
+        jHeight,
+        jBlockHash: `0x${String(jHeight).padStart(64, '0')}`,
+        events: tokenIds.map(tokenId => ({
+          type: 'AccountSettled' as const,
+          data: {
+            leftEntity: LEFT,
+            rightEntity: RIGHT,
+            tokenId,
+            leftReserve: '0',
+            rightReserve: '0',
+            collateral: tokenId === 1 ? '0' : '1',
+            ondelta: '0',
+            nonce: 1,
+          },
+        })),
+      },
+    }, domain, session);
+    const claimBlock = async (byLeft: boolean, jHeight: number, tokenIds: number[]) => {
+      const session = createAccountJClaimSession(getAccountJClaimNodeStore(env));
+      const claim = prepareClaim(jHeight, tokenIds, session);
+      const result = await applyAccountTxToMutableReplica(
+        account, claim, byLeft, 2_000, 0, false, createAccountConsensusContext(env), session,
+      );
+      if (result.ok) cacheCommittedAccountJClaimNodeChanges(env, session.changes());
+      return result;
+    };
+    return { env, account, prepareClaim, claimBlock };
+  };
+
+  test('bilaterally finalized AccountSettled claim deletes the submitted optional workspace', async () => {
+    const { account, claimBlock } = await submittedSettlement();
+    expect((await claimBlock(true, 7, [1])).ok).toBe(true);
+    expect((await claimBlock(false, 7, [1])).ok).toBe(true);
 
     expect(account.state.lastFinalizedJHeight).toBe(7);
     expect(account.state.leftPendingJClaims.count).toBe(0n);
     expect(account.state.rightPendingJClaims.count).toBe(0n);
     expect(account.state.settlementWorkspace).toBeUndefined();
+  });
+
+  test('a later 1-wei deposit of another token cannot finalize before the settlement itself', async () => {
+    const { account, claimBlock } = await submittedSettlement();
+    expect((await claimBlock(true, 7, [1])).ok).toBe(true);
+    expect((await claimBlock(true, 8, [2])).ok).toBe(true);
+    // Block 8 carries the same nonce 1. Its finality would prune the claim of
+    // block 7, so token 1 would keep collateral that the chain already paid out.
+    const skipped = await claimBlock(false, 8, [2]);
+    expect(skipped.ok).toBe(false);
+    expect(!skipped.ok && skipped.rejection.message).toContain('J_CLAIM_SKIPS_SETTLEMENT:jHeight=8:token=1');
+    expect(account.state.settlementWorkspace?.status).toBe('submitted');
+    expect(account.state.lastFinalizedJHeight).toBe(0);
+
+    expect((await claimBlock(false, 7, [1])).ok).toBe(true);
+    expect(account.state.settlementWorkspace).toBeUndefined();
+    expect((await claimBlock(false, 8, [2])).ok).toBe(true);
+    expect(account.state.lastFinalizedJHeight).toBe(8);
+  });
+
+  test('a signed peer frame with such a claim is dropped, not disputed with a spent nonce', async () => {
+    const { env, account, prepareClaim, claimBlock } = await submittedSettlement();
+    expect((await claimBlock(true, 8, [2])).ok).toBe(true);
+    account.currentHeight = 1;
+    account.currentFrame = { ...account.currentFrame, height: 1, stateHash: `0x${'91'.repeat(32)}` };
+    account.currentFrame.accountStateRoot = computeAccountStateRoot(account.state);
+    const frame = {
+      height: 2,
+      timestamp: 2_000,
+      jHeight: 0,
+      accountTxs: [prepareClaim(8, [2])],
+      prevFrameHash: account.currentFrame.stateHash,
+      accountStateRoot: computeAccountStateRoot(account.state),
+      stateHash: '',
+    };
+    frame.stateHash = computeFrameHash(frame);
+    const before = safeStringify(account);
+    const result = await applyAccountInput({
+      ...createAccountConsensusContext(env),
+      verifyHanko: async (_hanko: string, _hash: string, expectedEntityId: string) =>
+        ({ valid: true, entityId: expectedEntityId }),
+    }, account, {
+      kind: 'ack_frame',
+      fromEntityId: RIGHT,
+      toEntityId: LEFT,
+      domain: { ...account.state.domain },
+      disputeConfig: { ...account.state.disputeConfig },
+      watchSeed: account.state.watchSeed,
+      proposal: { frame, frameHanko: `0x${'66'.repeat(65)}` },
+    });
+    expect(accountInputPeerRejectionCode(result)).toBe('ACCOUNT_INPUT_FRAME_J_CLAIM_SKIPS_SETTLEMENT');
+    expect(safeStringify(account)).toBe(before);
   });
 
   test('older AccountSettled nonce retains a newer signed workspace and does not activate its proof', async () => {
@@ -2301,6 +2276,23 @@ describe('atomic settlement Account transition', () => {
     expect(account.currentDisputeProofHanko).toBe('0x9abc');
     expect(account.counterpartyDisputeProofHanko).toBe('0xdef0');
     expect(account.proofHeader.nextProofNonce).toBe(12);
+  });
+
+  test('an executor that withholds its N+1 proof half cannot halt finality of its settlement', async () => {
+    const account = await signedWorkspaceAccount(10);
+    const proof = account.state.settlementWorkspace!.postSettlementDisputeProof!;
+    expect(account.state.settlementWorkspace!.executorIsLeft).toBe(false);
+    const ownHanko = proof.leftHanko;
+    delete proof.rightHanko;
+
+    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(10)], TEST_CLAUSE_EVALUATOR);
+
+    expect(account.state.settlementWorkspace).toBeUndefined();
+    expect(account.state.jNonce).toBe(10);
+    expect(account.currentDisputeProofNonce).toBe(11);
+    expect(account.currentDisputeProofHanko).toBe(ownHanko);
+    expect(account.counterpartyDisputeProofNonce ?? 0).toBeLessThan(11);
+    expect(account.proofHeader.nextProofNonce).toBeGreaterThan(11);
   });
 
   test('matching AccountSettled finality never rolls a newer signed proof frontier backward', async () => {

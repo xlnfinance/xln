@@ -40,7 +40,7 @@ import type {
   TsAccountWorkerResponseEnvelope,
   TsAccountWorkerSubroot,
 } from './protocol';
-import { accountHasProposableMempoolForEntity } from '../../../entity/consensus/account/mempool-eligibility';
+import { accountHasProposableMempool } from '../../../entity/consensus/account/mempool-eligibility';
 
 type WorkerScope = {
   postMessage(value: unknown, transfer?: Transferable[]): void;
@@ -213,7 +213,6 @@ const applyOutboundEnvelopeUpdates = (
 };
 
 const applyOutboundProposals = async (
-  ownerEntityId: string,
   context: AccountConsensusContext,
   input: TsAccountWorkerOutboundPayload,
   workspace: PhaseWorkspace,
@@ -225,7 +224,7 @@ const applyOutboundProposals = async (
   const skippedProposals: Array<Readonly<{ order: number; accountId: string }>> = [];
   assertIncreasingOrders(input.proposals, 'TS_ACCOUNT_WORKER_OUTBOUND_PROPOSAL_ORDER');
   for (const item of input.proposals) {
-    if (!accountHasProposableMempoolForEntity(workspace.forRead(item.accountId), ownerEntityId)) {
+    if (!accountHasProposableMempool(workspace.forRead(item.accountId))) {
       skippedProposals.push({ order: item.order, accountId: item.accountId });
       continue;
     }
@@ -323,7 +322,6 @@ const processPhase = async (worker: TsAccountWorkerState, value: unknown): Promi
     transitionUs = Math.round((getPerfMs() - transitionStartedAt) * 1_000);
     const proposalStartedAt = getPerfMs();
     const proposals = await applyOutboundProposals(
-      worker.ownerEntityId,
       createWorkerConsensusContext(
         worker, input.timestamp, input.jHeight, jClaims.store, certifiedBoards,
       ),

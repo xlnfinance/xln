@@ -40,6 +40,7 @@ import {
   assertSettlementOps,
   createSettlementWorkspaceHash,
   hasPendingSettlementTransition,
+  nonexecutorMayRelease,
 } from '../../../../account/tx/handlers/settlement/transition';
 import { projectSettlementDeltaOverrides } from '../../../../account/settlement/settlement-projection';
 import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
@@ -101,7 +102,10 @@ export const buildSettlementHankoDraft = (
   const existingPostHanko = iAmLeft
     ? workspace.postSettlementDisputeProof?.leftHanko
     : workspace.postSettlementDisputeProof?.rightHanko;
-  if (existingPostHanko) throw new Error('SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED');
+  const releasesSettlement = nonexecutorMayRelease(workspace, iAmLeft);
+  if (existingPostHanko && (!releasesSettlement || (iAmLeft ? workspace.leftHanko : workspace.rightHanko))) {
+    throw new Error('SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED');
+  }
 
   const settlementNonce = workspace.nonceAtSign ?? getNextSettlementNonce(account);
   if (!Number.isSafeInteger(settlementNonce) || settlementNonce < 1 || settlementNonce >= Number.MAX_SAFE_INTEGER - 1) {
@@ -141,28 +145,29 @@ export const buildSettlementHankoDraft = (
     throw new Error('POST_SETTLEMENT_PROOF_PIN_MISMATCH');
   }
 
-  const sourceIsExecutor = workspace.executorIsLeft === iAmLeft;
   const data: SettlementHankoTx = {
     kind: 'hanko',
     revision: workspace.revision,
     workspaceHash,
     settlementNonce,
-    settlementHash,
-    postProof,
+    ...(releasesSettlement ? { settlementHash } : {}),
+    postProof: { ...postProof, ...(existingPostHanko ? { hanko: existingPostHanko } : {}) },
   };
   const hashesToSign: SettlementHashToSign[] = [
-    ...(!sourceIsExecutor
+    ...(releasesSettlement
       ? [{
           hash: settlementHash,
           type: 'settlement' as const,
           context: `settlement:${counterpartyEntityId.slice(-8)}:nonce:${settlementNonce}`,
         }]
       : []),
-    {
-      hash: postProof.disputeHash,
-      type: 'dispute',
-      context: `settlement:${counterpartyEntityId.slice(-8)}:post-dispute:nonce:${postProof.nonce}`,
-    },
+    ...(!existingPostHanko
+      ? [{
+          hash: postProof.disputeHash,
+          type: 'dispute' as const,
+          context: `settlement:${counterpartyEntityId.slice(-8)}:post-dispute:nonce:${postProof.nonce}`,
+        }]
+      : []),
   ];
   return { tx: { type: 'settle_transition', data }, hashesToSign };
 };
@@ -831,17 +836,21 @@ export async function processCommittedSettlementTransitionFollowup(
     throw new Error(`SETTLEMENT_COMMITTED_VERSION_MISMATCH:${workspace.revision}:${accountTx.data.revision}`);
   }
   const { iAmLeft } = getAccountPerspective(account.state, entityState.entityId);
-  if (proposerIsLeft === iAmLeft) return empty();
+  if (hasPendingSettlementTransition(account)) return empty();
   const localPostHanko = iAmLeft
     ? workspace.postSettlementDisputeProof?.leftHanko
     : workspace.postSettlementDisputeProof?.rightHanko;
-  if (localPostHanko || hasPendingSettlementTransition(account)) return empty();
+  // Our own proof already approved this exact frozen workspace; the executor's
+  // proof is what the settlement Hanko was still waiting for.
+  const releaseDue = Boolean(localPostHanko) && nonexecutorMayRelease(workspace, iAmLeft)
+    && !(iAmLeft ? workspace.leftHanko : workspace.rightHanko);
+  if (!releaseDue && (localPostHanko || proposerIsLeft === iAmLeft)) return empty();
 
   // A side may attach its Hanko automatically only when the exact ops are locally safe, or
   // when that side authored the already-committed workspace body. Forgiveness
   // therefore always waits for one explicit counterparty approval.
   const locallyAuthored = workspace.lastModifiedByLeft === iAmLeft;
-  if (!locallyAuthored && !canAutoApproveWorkspace(workspace, iAmLeft)) return empty();
+  if (!releaseDue && !locallyAuthored && !canAutoApproveWorkspace(workspace, iAmLeft)) return empty();
 
   settleLog.debug('committed.auto_hanko.start', {
     from: shortId(counterpartyEntityId),

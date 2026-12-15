@@ -24,7 +24,8 @@ import { requireUsableContractAddress } from '../../../../jurisdiction/machine/c
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import {
-  isBatchEmpty, batchOpCount, cloneJBatch, encodeJBatch,
+  J_BATCH_CONTRACT_LIMITS,
+  isBatchEmpty, batchOpCount, cloneJBatch, encodeJBatch, encodedJBatchBytes,
   computeBatchHankoHash, createEmptyBatch,
   hasJBatchWork,
   assertJBatchWithinContractLimits,
@@ -78,6 +79,36 @@ const hasTimeCriticalJBatchOps = (batch: JBatch): boolean =>
   || batch.revealSecrets.length > 0
   || batch.hashLadderRegistrations.length > 0;
 
+type DisputeFamily = 'disputeStarts' | 'counterDisputes' | 'disputeFinalizations' | 'hashLadderRegistrations' | 'revealSecrets';
+
+/** Move every op of one family after the first `keep` to the front of `to`. */
+const moveOps = <F extends DisputeFamily>(from: JBatch, to: JBatch, family: F, keep: number): void => {
+  const moved = from[family].splice(keep) as JBatch[F][number][];
+  to[family] = [...moved, ...to[family]] as JBatch[F];
+};
+
+/**
+ * Peers decide how many disputes run at once and how large their proofs are, so
+ * the draft is a queue that can exceed one contract batch. The newest ops wait
+ * for the next batch; a throw here or at queueing time would halt the Hub on
+ * demand. Reveals yield to the registrations that must travel with their start.
+ */
+const cutToContractLimits = (selected: JBatch, remainder: JBatch): void => {
+  const limits = J_BATCH_CONTRACT_LIMITS;
+  moveOps(selected, remainder, 'disputeStarts', limits.maxDisputeStarts);
+  moveOps(selected, remainder, 'counterDisputes', limits.maxCounterDisputes);
+  const otherOps = batchOpCount(selected) - selected.revealSecrets.length;
+  moveOps(selected, remainder, 'revealSecrets', Math.min(limits.maxSecretReveals, limits.maxTotalOps - otherOps));
+  // The chain judges a finalization's payments by the secrets revealed so far.
+  if (remainder.revealSecrets.length > 0) moveOps(selected, remainder, 'disputeFinalizations', 0);
+  for (const family of ['disputeFinalizations', 'disputeStarts', 'counterDisputes'] as const) {
+    while (selected[family].length > 0 && batchOpCount(selected) > 1
+      && encodedJBatchBytes(selected) > limits.maxEncodedBatchBytes) {
+      moveOps(selected, remainder, family, selected[family].length - 1);
+    }
+  }
+};
+
 /**
  * One processBatch is atomic. A reverting ERC-20 withdrawal
  * (`reserveToExternalToken` → Depository E3/E11) must never share the
@@ -104,36 +135,25 @@ export const takeBroadcastBatch = (current: JBatch, nowSec: number): {
   }
   const remainder = cloneJBatch(current);
   const priority = createEmptyBatch();
-  if (selected.hashLadderRegistrations.length > 0) {
-    // Registry writes are independent public evidence, but an accepted reveal
-    // must still be mined before a queued finalization: the transformer in that
-    // finalization reads the registry synchronously. Starts may share the batch;
-    // Depository processes starts, then registrations, then finalizations.
-    priority.disputeStarts = selected.disputeStarts;
-    priority.counterDisputes = selected.counterDisputes;
-    priority.hashLadderRegistrations = selected.hashLadderRegistrations;
-    priority.revealSecrets = selected.revealSecrets;
-    remainder.disputeStarts = [];
-    remainder.counterDisputes = [];
-    remainder.hashLadderRegistrations = [];
-    remainder.revealSecrets = [];
-    return { selected: priority, remainder, disputePriority: true };
+  for (const family of ['disputeStarts', 'counterDisputes', 'hashLadderRegistrations', 'revealSecrets'] as const) {
+    moveOps(selected, priority, family, 0);
+    remainder[family] = [];
   }
-  priority.disputeStarts = selected.disputeStarts;
-  priority.counterDisputes = selected.counterDisputes;
-  // A finalization executes adversarial transformer evidence and can consume
-  // roughly 8M gas. Sending the protocol maximum of eight exceeds the 60M
-  // Sepolia/anvil block limit. FIFO one-at-a-time keeps every broadcast valid;
-  // finality below automatically releases the next parked operation.
-  priority.disputeFinalizations = selected.disputeFinalizations.slice(0, 1);
-  priority.revealSecrets = selected.revealSecrets;
-  remainder.disputeStarts = [];
-  remainder.counterDisputes = [];
-  const readyIndex = current.disputeFinalizations.findIndex(
-    proof => proof.submitNotBeforeTimestamp === undefined || proof.submitNotBeforeTimestamp <= nowSec,
-  );
-  remainder.disputeFinalizations = remainder.disputeFinalizations.filter((_, index) => index !== readyIndex);
-  remainder.revealSecrets = [];
+  // Registry writes are independent public evidence, but an accepted reveal
+  // must still be mined before a queued finalization: the transformer in that
+  // finalization reads the registry synchronously. Starts may share the batch;
+  // Depository processes starts, then registrations, then finalizations.
+  if (priority.hashLadderRegistrations.length === 0) {
+    // A finalization executes adversarial transformer evidence and can consume
+    // roughly 8M gas. FIFO one-at-a-time keeps every broadcast valid; finality
+    // below automatically releases the next parked operation.
+    priority.disputeFinalizations = selected.disputeFinalizations.slice(0, 1);
+    const readyIndex = current.disputeFinalizations.findIndex(
+      proof => proof.submitNotBeforeTimestamp === undefined || proof.submitNotBeforeTimestamp <= nowSec,
+    );
+    remainder.disputeFinalizations = remainder.disputeFinalizations.filter((_, index) => index !== readyIndex);
+  }
+  cutToContractLimits(priority, remainder);
   return { selected: priority, remainder, disputePriority: true };
 };
 

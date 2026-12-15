@@ -1,3 +1,5 @@
+import type { AccountFrame, AccountInput, AccountReplica } from '../../types/account';
+import { accountInputProposal } from './flush';
 import type { AccountInputRejectionCode } from '../input/input-rejection';
 import { AccountInputEvidenceError } from '../input/input-rejection';
 import type { AccountTxRejection } from '../tx/apply-types';
@@ -56,15 +58,29 @@ export const accountInputValidationRejected = (
 ): HandleAccountInputRejected =>
   accountInputRejected({ kind: 'validation', message }, events);
 
-export const accountInputDisputeRequired = (
-  disputeRequired: AccountInputDisputeRequired,
+/**
+ * A signed peer frame we refuse is evidence for a dispute. Before H=1 there is
+ * no signed state to dispute, so a stranger's bad first frame only evicts its
+ * tx; any other answer would let that stranger halt the Runtime.
+ */
+export const disputeIncomingFrame = (
+  account: AccountReplica,
+  input: AccountInput,
+  receivedFrame: AccountFrame,
+  reason: string,
+  evidenceSecrets: AccountInputDisputeRequired['evidenceSecrets'],
   events: string[],
-): HandleAccountInputDispute => ({
-  ok: false,
-  disposition: 'dispute',
-  disputeRequired,
-  events,
-});
+): HandleAccountInputRejected | HandleAccountInputDispute => {
+  if (account.currentHeight === 0) return rejectAccountInput('ACCOUNT_INPUT_FRAME_GENESIS_INVALID', reason, events);
+  const frameHanko = accountInputProposal(input)?.frameHanko;
+  if (!frameHanko) throw new Error('INBOUND_ACCOUNT_FRAME_HANKO_MISSING_AFTER_VALIDATION');
+  return {
+    ok: false,
+    disposition: 'dispute',
+    disputeRequired: { reason, evidenceSecrets, signedFrame: { frame: structuredClone(receivedFrame), frameHanko } },
+    events,
+  };
+};
 
 export const proposeAccountFrameProposed = (
   payload: Omit<ProposeAccountFrameProposed, 'ok' | 'outcome'>,

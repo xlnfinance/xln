@@ -110,7 +110,7 @@ const markTxAccountsProposable = (
 ): void => {
   const addIfReady = (accountId: string): void => {
     const account = state.accounts.get(accountId);
-    if (account && accountHasProposableMempool(account, state)) {
+    if (account && accountHasProposableMempool(account)) {
       markProposableAccount(context.proposableAccounts, accountId);
     }
   };

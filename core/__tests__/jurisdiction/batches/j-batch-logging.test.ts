@@ -7,7 +7,7 @@ import { applyEntityTx } from '../../../entity/tx/apply';
 import { handleMintReserves } from '../../../entity/tx/handlers/j-batch/mint-reserves';
 import { handleR2R } from '../../../entity/tx/handlers/j-batch/r2r';
 import { getReserveCandidateIssue } from '../../../entity/tx/handlers/j-batch/j-batch-reserve-admission';
-import { cloneJBatch, initJBatch, simulateDraftBatchReserveAvailability } from '../../../jurisdiction/machine/batch';
+import { cloneJBatch, createEmptyBatch, initJBatch, simulateDraftBatchReserveAvailability } from '../../../jurisdiction/machine/batch';
 import { compactEntityCoreForRemote } from '../../../node/api/runtime-adapter/read/compact-view';
 import { createEmptyEnv } from '../../../runtime';
 import { hydrateEntityStateFromStorage } from '../../../node/storage/read/hydration';
@@ -194,7 +194,16 @@ test('removed retired settlement commands cannot mutate the jurisdiction batch',
 test('storage restore rejects an oversized settlement forgiveness list', () => {
   const state = makeEntityState();
   state.jBatchState = initJBatch();
-  state.jBatchState.batch.settlements.push({
+  // Two disputes of our own park two exits in the draft: that Hub must reopen.
+  state.jBatchState.batch.disputeFinalizations = [counterpartyId, entityId].map(counterentity => ({ counterentity })) as never;
+  const reopen = () => hydrateEntityStateFromStorage({
+    core: projectEntityCoreDoc(state),
+    accounts: new Map(),
+    books: new Map(),
+  });
+  expect(reopen().jBatchState!.batch.disputeFinalizations).toHaveLength(2);
+  const sent = createEmptyBatch();
+  sent.settlements.push({
     leftEntity: entityId,
     rightEntity: counterpartyId,
     diffs: [],
@@ -210,12 +219,12 @@ test('storage restore rejects an oversized settlement forgiveness list', () => {
     nonce: 1,
   });
 
-  expect(() => hydrateEntityStateFromStorage({
-    core: projectEntityCoreDoc(state),
-    accounts: new Map(),
-    books: new Map(),
-  })).toThrow(
-    'J_BATCH_LIMIT_EXCEEDED: storage.entity.jBatchState.batch: '
+  state.jBatchState.sentBatch = {
+    batch: sent, batchHash: `0x${'22'.repeat(32)}`, encodedBatch: '0x', entityNonce: 1,
+    firstSubmittedAt: 1, lastSubmittedAt: 0, submitAttempts: 0,
+  };
+  expect(reopen).toThrow(
+    'J_BATCH_LIMIT_EXCEEDED: storage.entity.jBatchState.sentBatch.batch: '
     + 'settlements[0].forgiveDebts 33/32',
   );
 });

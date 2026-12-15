@@ -16,7 +16,7 @@ import { getIncomingAccountDeadlineViolation, type AccountInputSecurityContext }
 import { resolveSameHeightIncomingFrame } from './collision';
 import { describeAccountState } from './replay';
 import type { AccountCommittedFrame, HandleAccountInputResult } from '../types';
-import { accountInputApplied, accountInputDisputeRequired, rejectAccountInput } from '../result';
+import { accountInputApplied, disputeIncomingFrame, rejectAccountInput } from '../result';
 import { timePerfPhase } from '../../../support/performance/profile';
 
 const preflightLog = createStructuredLogger('account.preflight');
@@ -251,21 +251,7 @@ const validateIncomingFrameDeadline = (
       events,
     );
   }
-  const proposal = accountInputProposal(input);
-  if (!proposal?.frameHanko) {
-    throw new Error('INBOUND_ACCOUNT_FRAME_HANKO_MISSING_AFTER_PREFLIGHT');
-  }
-  return accountInputDisputeRequired(
-    {
-      reason: violation.reason,
-      evidenceSecrets: violation.evidenceSecrets,
-      signedFrame: {
-        frame: structuredClone(receivedFrame),
-        frameHanko: proposal.frameHanko,
-      },
-    },
-    events,
-  );
+  return disputeIncomingFrame(account, input, receivedFrame, violation.reason, violation.evidenceSecrets, events);
 };
 
 export const preflightIncomingAccountFrame = async (

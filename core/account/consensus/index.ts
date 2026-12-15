@@ -85,7 +85,7 @@ import { applySameHeightIncomingFrameRollback, handleUnmatchedAck, resolveAccoun
 import { preflightIncomingAccountFrame } from './incoming/preflight';
 import {
   accountInputApplied,
-  accountInputDisputeRequired,
+  disputeIncomingFrame,
   accountInputFailureMessage,
   accountInputTxRejected,
   accountInputValidationRejected,
@@ -736,24 +736,17 @@ const classifyIncomingValidationFailure = (
       ),
     };
   }
-  const proposal = accountInputProposal(input);
-  if (!proposal?.frameHanko) {
-    throw new Error('INBOUND_ACCOUNT_FRAME_HANKO_MISSING_AFTER_VALIDATION');
+  // The settlement already moved the chain nonce, so a dispute with our stored
+  // proof would revert the whole batch. Dropping the frame costs nothing: the
+  // peer only withholds a claim that its next honest frame can still carry.
+  if (txRejection?.kind === 'settlement_signed_account_frozen' && txRejection.txType === 'j_event_claim') {
+    return {
+      kind: 'return',
+      result: rejectAccountInput('ACCOUNT_INPUT_FRAME_J_CLAIM_SKIPS_SETTLEMENT', failureMessage, result.events),
+    };
   }
-  return {
-    kind: 'return',
-    result: accountInputDisputeRequired(
-      {
-        reason: failureMessage || 'Signed account frame failed deterministic replay',
-        evidenceSecrets: [],
-        signedFrame: {
-          frame: structuredClone(receivedFrame),
-          frameHanko: proposal.frameHanko,
-        },
-      },
-      result.events,
-    ),
-  };
+  const reason = failureMessage || 'Signed account frame failed deterministic replay';
+  return { kind: 'return', result: disputeIncomingFrame(account, input, receivedFrame, reason, [], result.events) };
 };
 
 async function handleIncomingAccountFrame(
@@ -882,7 +875,14 @@ const finishAccountInput = (
   session: AccountInputSession,
   result: HandleAccountInputResult,
 ): HandleAccountInputResult => {
-  if (!result.ok && result.disposition !== 'dispute') return result;
+  if (!result.ok) {
+    if (result.disposition !== 'dispute') return result;
+    // The Account leaf hashes this evidence, so the stage that owns the Account
+    // writes it. A later Entity write was lost on a worker Hub: its root then
+    // differed from the same frame replayed without workers.
+    const { reason, signedFrame } = result.disputeRequired;
+    if (signedFrame) session.account.shadow.rejectedFrameEvidence = { reason, ...structuredClone(signedFrame) };
+  }
   const accountJClaimNodeChanges = session.committedJClaims.changes();
   return {
     ...result,
@@ -965,6 +965,18 @@ const handleStandaloneDispute = async (
   securityContext: AccountInputSecurityContext,
   events: string[],
 ): Promise<HandleAccountInputResult> => {
+  // Our pending frame and a signed settlement both hold nonces chosen above the
+  // peer proof stored at that moment. Counterexample: we propose a settlement
+  // Hanko at N+1, the peer replaces its proof N with N+2 here, then sends a
+  // valid ACK. The frame no longer replays, so it could never commit, and the
+  // signed settlement nonce is already behind the peer's exit proof.
+  if (account.pendingFrame || account.state.settlementWorkspace?.nonceAtSign !== undefined) {
+    return rejectAccountInput(
+      'ACCOUNT_INPUT_DISPUTE_HANKO_INVALID',
+      'ACCOUNT_DISPUTE:DISPUTE_HANKO_WHILE_NONCE_RESERVED',
+      events,
+    );
+  }
   try {
     const disputeHanko = await validateCounterpartyDisputeHanko(
       account,

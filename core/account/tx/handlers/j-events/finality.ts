@@ -99,7 +99,6 @@ const activatePostSettlementProof = (
   if (proof.nonce !== signedNonce + 1) {
     throw new Error(`POST_SETTLEMENT_PROOF_NONCE_MISMATCH:${proof.nonce}:${signedNonce + 1}`);
   }
-  if (!proof.leftHanko || !proof.rightHanko) throw new Error(`POST_SETTLEMENT_PROOF_HANKO_MISSING:${counterpartyId}`);
   if (!proof.disputeHash) throw new Error(`POST_SETTLEMENT_DISPUTE_HASH_MISSING:${counterpartyId}`);
   if (!proof.proofBodyHash) throw new Error(`POST_SETTLEMENT_PROOF_BODY_HASH_MISSING:${counterpartyId}`);
   const finalizedProofBodyHash = buildAccountProofBody(account, clauseEvaluatorAddress).proofBodyHash;
@@ -110,6 +109,10 @@ const activatePostSettlementProof = (
   }
 
   const localIsLeft = account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
+  // The chain needs only the settlement Hanko, so the executor can reach nonce N
+  // and withhold its own half of proof N+1. That is the peer's choice, never a
+  // halt here: install the halves that exist. A side left with a proof at or
+  // below N then refuses peer frames until one carries a fresh dispute Hanko.
   const localHanko = localIsLeft ? proof.leftHanko : proof.rightHanko;
   const counterpartyHanko = localIsLeft ? proof.rightHanko : proof.leftHanko;
   const localNonce = Number(account.currentDisputeProofNonce ?? 0);
@@ -120,7 +123,7 @@ const activatePostSettlementProof = (
       account.currentDisputeProofProposerIsLeft !== proof.proposerIsLeft ||
       account.currentDisputeHash?.toLowerCase() !== proof.disputeHash.toLowerCase()
     ) throw new Error(`POST_SETTLEMENT_LOCAL_PROOF_EQUIVOCATION:${proof.nonce}`);
-  } else if (localNonce < proof.nonce) {
+  } else if (localHanko && localNonce < proof.nonce) {
     account.currentDisputeProofHanko = localHanko;
     account.currentDisputeProofNonce = proof.nonce;
     account.currentDisputeProofProposerIsLeft = proof.proposerIsLeft;
@@ -133,7 +136,7 @@ const activatePostSettlementProof = (
       account.counterpartyDisputeProofProposerIsLeft !== proof.proposerIsLeft ||
       account.counterpartyDisputeHash?.toLowerCase() !== proof.disputeHash.toLowerCase()
     ) throw new Error(`POST_SETTLEMENT_COUNTERPARTY_PROOF_EQUIVOCATION:${proof.nonce}`);
-  } else if (counterpartyNonce < proof.nonce) {
+  } else if (counterpartyHanko && counterpartyNonce < proof.nonce) {
     account.counterpartyDisputeProofHanko = counterpartyHanko;
     account.counterpartyDisputeProofNonce = proof.nonce;
     account.counterpartyDisputeProofProposerIsLeft = proof.proposerIsLeft;
@@ -151,6 +154,28 @@ const activatePostSettlementProof = (
     finalizedNonce + 1,
   );
   clearFinalizedSettlementWorkspace(account);
+};
+
+/**
+ * The token of a signed settlement that this claim would leave behind, if any.
+ *
+ * Finality of block H prunes every older claim, and any wallet can add 1 wei of
+ * another token to the pair right after the settlement: that event carries the
+ * same nonce N. Counterexample: the settlement withdraws token 1 in block 100;
+ * the peer claims only block 101. Nonce N then looked final, the holds were
+ * released and token 1 kept its withdrawn collateral in the Account forever.
+ * The contract reports every token of the settlement in the event that sets N,
+ * so old state (signed, frozen) becomes new state (cleared) only on that event.
+ */
+export const findSkippedSettlementToken = (
+  account: AccountReplica,
+  events: readonly JurisdictionEvent[],
+): number | undefined => {
+  const workspace = account.state.settlementWorkspace;
+  if (workspace?.nonceAtSign === undefined) return undefined;
+  const settled = events.filter(event => event.type === 'AccountSettled');
+  if (!settled.some(event => event.data.nonce === workspace.nonceAtSign)) return undefined;
+  return workspace.ops.find(op => !settled.some(event => event.data.tokenId === op.tokenId))?.tokenId;
 };
 
 const collectSettledEvents = (

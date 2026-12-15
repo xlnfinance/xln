@@ -49,7 +49,7 @@ describe('per-chain HTLC timing and finality bounds (S2-5)', () => {
     expect(() => assertSafeMainnetHtlcTiming(chainId, profile.minTimelockDeltaMs, profile.enforcementReserveMs)).not.toThrow();
   });
 
-  test('deadline-policy enforces mainnet reserve against inbound HTLC lock', () => {
+  test('no chain reserve refuses a signed HTLC lock; only its own frame clock does', () => {
     const left = entity('11');
     const right = entity('22');
     const j = makeJurisdiction('anvil', 31_337, '33', '44');
@@ -94,11 +94,19 @@ describe('per-chain HTLC timing and finality bounds (S2-5)', () => {
       verifyHanko: async () => ({ valid: true, entityId: account.leftEntity }),
     };
 
-    // Dev timing allows 45s (> 30s), Ethereum mainnet rejects (< 600s).
-    expect(getIncomingAccountDeadlineViolation(account, frame, true, { ...baseContext, chainId: 31_337 })).toBeUndefined();
-    const mainnetViolation = getIncomingAccountDeadlineViolation(account, frame, true, { ...baseContext, chainId: 1 });
-    expect(mainnetViolation?.disposition).toBe('reject');
-    expect(mainnetViolation?.reason).toContain('HTLC_LOCK_ENFORCEMENT_WINDOW_TOO_SHORT');
+    // 45s is inside the mainnet reserve (600s). The receiver still ACKs it and
+    // cancels without a reveal; refusing the frame would freeze the Account.
+    for (const chainId of [31_337, 1]) {
+      for (const entityTimestamp of [1_000_000, 1_045_000, 9_000_000]) {
+        expect(getIncomingAccountDeadlineViolation(account, frame, true, {
+          ...baseContext, chainId, entityTimestamp, finalizedJHeight: 500,
+        })).toBeUndefined();
+      }
+      const expired = { ...frame, timestamp: 1_045_000 };
+      expect(getIncomingAccountDeadlineViolation(account, expired, true, { ...baseContext, chainId })).toMatchObject({
+        disposition: 'reject', reason: expect.stringContaining('HTLC_LOCK_FRAME_CLOCK_EXPIRED'),
+      });
+    }
   });
 
   test('htlc_lock enforces chain-specific maxHtlcHorizonMs (mainnet allows mainnet hop ladder, simnet rejects it)', async () => {

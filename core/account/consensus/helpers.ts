@@ -6,7 +6,7 @@ import {
   resolveAutoRebalanceFeePolicy,
 } from '../tx/handlers/rebalance/request-collateral';
 import { normalizeAccountStateDomain, type AccountStateDomain } from '../commitment/state-root';
-import { assertAccountMempoolWithinLimit } from '../input/mempool';
+import { accountMempoolHeadroom, assertAccountMempoolWithinLimit } from '../input/mempool';
 import {
   firstUsableContractAddress,
   requireDurableJurisdictionStack,
@@ -159,7 +159,9 @@ export function runPostFrameAutoRebalanceCheck(
   const hasCounterpartyPolicy = Array.from(account.shadow.rebalance.policy.keys())
     .some((tokenId) => resolveAutoRebalanceFeePolicy(account, ourEntityId, tokenId, frameTimestamp));
   if (!hasCounterpartyPolicy) return [];
-  const rebalanceTxs = checkAutoRebalance(account, ourEntityId, counterpartyEntityId, frameTimestamp);
+  // A full mempool drops the request; the next committed frame asks again.
+  const rebalanceTxs = checkAutoRebalance(account, ourEntityId, counterpartyEntityId, frameTimestamp)
+    .slice(0, accountMempoolHeadroom(account));
   if (rebalanceTxs.length === 0) return [];
   candidateEffects.push({
     kind: 'debug',

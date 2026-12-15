@@ -25,7 +25,7 @@ const funded = () => {
 };
 const secret = entity('44');
 const hashlock = hashHtlcSecret(secret);
-const clock = { committedTimestamp: 1_000, enforcementTimestamp: 1_000, enforcementJHeight: 0 };
+const clock = [0, 1_000] as const; // J height, timestamp
 const lockTx = (amount: bigint) => ({
   type: 'htlc_lock' as const,
   data: { lockId: hashlock, hashlock, timelock: 60_000n, revealBeforeHeight: 10, amount, tokenId: 1 },
@@ -93,7 +93,7 @@ describe('conditional payment amounts use their exact signed ABI domain', () => 
     for (const senderIsLeft of [true, false]) {
       const transition = beginAccountTransition(funded());
       const draft = accountTransitionView(transition);
-      expect((await handleHtlcLock(draft, lockTx(amount), senderIsLeft, clock)).ok).toBe(true);
+      expect((await handleHtlcLock(draft, lockTx(amount), senderIsLeft, ...clock)).ok).toBe(true);
       const result = await handleHtlcResolve(
         draft.state,
         {
@@ -126,7 +126,7 @@ describe('conditional payment amounts use their exact signed ABI domain', () => 
       const transition = beginAccountTransition(account);
       const draft = accountTransitionView(transition);
       const beforeDelta = draft.state.deltas.get(1);
-      const result = await handleHtlcLock(draft, lockTx(1n), senderIsLeft, clock);
+      const result = await handleHtlcLock(draft, lockTx(1n), senderIsLeft, ...clock);
       expect(result.ok).toBe(false);
       expect(draft.state.deltas.get(1)).toEqual(beforeDelta);
       expect(draft.state.locks.size).toBe(0);
@@ -146,7 +146,7 @@ describe('conditional payment amounts use their exact signed ABI domain', () => 
       });
       const transition = beginAccountTransition(account);
       const draft = accountTransitionView(transition);
-      expect((await handleHtlcLock(draft, lockTx(1n), senderIsLeft, clock)).ok).toBe(true);
+      expect((await handleHtlcLock(draft, lockTx(1n), senderIsLeft, ...clock)).ok).toBe(true);
       const beforeDelta = draft.state.deltas.get(1);
       const beforeLock = draft.state.locks.get(hashlock);
       const payment = handleDirectPayment(
@@ -186,7 +186,7 @@ describe('conditional payment amounts use their exact signed ABI domain', () => 
       const transition = beginAccountTransition(funded());
       const draft = accountTransitionView(transition);
       const maximum = UINT256_MAX;
-      expect((await handleHtlcLock(draft, lockTx(maximum + 1n), senderIsLeft, clock)).ok).toBe(false);
+      expect((await handleHtlcLock(draft, lockTx(maximum + 1n), senderIsLeft, ...clock)).ok).toBe(false);
       expect(draft.state.locks.size).toBe(0);
       expect(draft.state.deltas.get(1)?.leftHold).toBe(0n);
       expect(draft.state.deltas.get(1)?.rightHold).toBe(0n);
@@ -206,7 +206,7 @@ describe('conditional payment amounts use their exact signed ABI domain', () => 
       });
       const transition = beginAccountTransition(account);
       const draft = accountTransitionView(transition);
-      expect((await handleHtlcLock(draft, lockTx(1n), !senderIsLeft, clock)).ok).toBe(true);
+      expect((await handleHtlcLock(draft, lockTx(1n), !senderIsLeft, ...clock)).ok).toBe(true);
       const beforeDelta = draft.state.deltas.get(1);
       const otherHash = hashHtlcSecret(entity('55'));
       const result = await handleHtlcLock(
@@ -216,7 +216,7 @@ describe('conditional payment amounts use their exact signed ABI domain', () => 
           data: { ...lockTx(1n).data, lockId: otherHash, hashlock: otherHash },
         },
         senderIsLeft,
-        clock,
+        ...clock,
       );
       expect(result.ok).toBe(false);
       expect(draft.state.deltas.get(1)).toEqual(beforeDelta);
@@ -236,7 +236,7 @@ describe('conditional payment amounts use their exact signed ABI domain', () => 
     });
     const transition = beginAccountTransition(account);
     const draft = accountTransitionView(transition);
-    expect((await handleHtlcLock(draft, lockTx(1n), false, clock)).ok).toBe(true);
+    expect((await handleHtlcLock(draft, lockTx(1n), false, ...clock)).ok).toBe(true);
     expect(draft.state.deltas.get(1)?.leftHold).toBe(1n);
     expect(draft.state.deltas.get(1)?.rightHold).toBe(1n);
     discardAccountTransition(transition);
@@ -251,7 +251,7 @@ describe('conditional payment amounts use their exact signed ABI domain', () => 
     });
     const transition = beginAccountTransition(account);
     const draft = accountTransitionView(transition);
-    expect((await handleHtlcLock(draft, lockTx(1n), false, clock)).ok).toBe(true);
+    expect((await handleHtlcLock(draft, lockTx(1n), false, ...clock)).ok).toBe(true);
     expect(
       (
         await handleHtlcResolve(

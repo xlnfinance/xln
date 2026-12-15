@@ -20,7 +20,7 @@ const getDepositoryBatchParam = (): ethers.ParamType => {
 
 const DEPOSITORY_BATCH_PARAM = getDepositoryBatchParam();
 
-export const encodeJBatch = (batch: JBatch): string => {
+const abiEncodeJBatch = (batch: JBatch): string => {
   const contractBatch = {
     ...batch,
     settlements: batch.settlements.map(settlement => ({
@@ -29,7 +29,13 @@ export const encodeJBatch = (batch: JBatch): string => {
       forgiveDebts: settlement.forgiveDebts.map(encodeCooperativeUpdateForgiveness),
     })),
   };
-  const encoded = ethers.AbiCoder.defaultAbiCoder().encode([DEPOSITORY_BATCH_PARAM], [contractBatch]);
+  return ethers.AbiCoder.defaultAbiCoder().encode([DEPOSITORY_BATCH_PARAM], [contractBatch]);
+};
+
+export const encodedJBatchBytes = (batch: JBatch): number => encodedHexBytes(abiEncodeJBatch(batch), 'encodedBatch');
+
+export const encodeJBatch = (batch: JBatch): string => {
+  const encoded = abiEncodeJBatch(batch);
   const size = encodedHexBytes(encoded, 'encodedBatch');
   if (size > J_BATCH_CONTRACT_LIMITS.maxEncodedBatchBytes) {
     throw new Error(`J_BATCH_ENCODED_BYTES_EXCEEDED:${size}/${J_BATCH_CONTRACT_LIMITS.maxEncodedBatchBytes}`);

@@ -144,6 +144,7 @@ import { safeStringify } from '../../../protocol/serialization';
 
 
 import { decodeAccountInput } from '../../../account/validation/input-validation';
+import { mergeOverlayRecordsIntoEnv } from '../../../node/storage/schema/overlay-docs';
 import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import { createDefaultDelta } from '../../../account/state/delta';
 
@@ -570,6 +571,14 @@ describe('audit fail-fast regressions', () => {
         createdTimestamp: 0,
       });
     }
+    // A committed lock implies a committed frame: H=1 is the last signed state.
+    proposer.currentHeight = 1;
+    proposer.currentFrame.height = 1;
+    proposer.currentFrame.prevFrameHash = 'genesis';
+    proposer.currentFrame.accountStateRoot = computeAccountStateRoot(proposer.state);
+    proposer.currentFrame.stateHash = computeFrameHash(proposer.currentFrame);
+    receiver.currentHeight = 1;
+    receiver.currentFrame = structuredClone(proposer.currentFrame);
     const proposal = await proposeAccountFrame(createAccountConsensusContext(env), proposer, env.state.timestamp, 1);
     if (!isProposedAccountFrame(proposal)) throw new Error(proposeAccountFrameMessage(proposal) || 'proposal failed');
     const hankoAttachedProposal = await attachAccountDraftHankosAsEntity(env, left.entityId, left.signerId, proposal);
@@ -628,7 +637,7 @@ describe('audit fail-fast regressions', () => {
     applyBookIntentProgram(applied.newState, bookIntents);
 
     const rejectedAccount = applied.newState.accounts.get(left.entityId)!;
-    expect(rejectedAccount.currentHeight).toBe(0);
+    expect(rejectedAccount.currentHeight).toBe(1);
     expect(rejectedAccount.status).toBe('dispute_preparing');
     expect(rejectedAccount.counterpartyFrameHanko).toBeUndefined();
     expect(applied.newState.paybook.entries.get(hashlock)).toMatchObject({
@@ -823,6 +832,8 @@ describe('audit fail-fast regressions', () => {
     try {
       live.scenarioMode = true;
       live.quietRuntimeLogs = true;
+      // The durable restore that normally precedes a live Runtime has stored the peer Entity already.
+      mergeOverlayRecordsIntoEnv(live, [{ family: 'entity', entityId: right.entityId }]);
       await processRuntime(live, [
         {
           entityId: left.entityId,
@@ -871,6 +882,9 @@ describe('audit fail-fast regressions', () => {
 
     const receiver = makeProposalAccount([], left.entityId, right.entityId);
     receiver.proofHeader = { fromEntity: right.entityId, toEntity: left.entityId, nextProofNonce: 0 };
+    // Before H=1 there is no signed state to dispute, so this Account is past it.
+    receiver.currentHeight = 1;
+    receiver.currentFrame = { ...receiver.currentFrame, height: 1, stateHash: `0x${'91'.repeat(32)}` };
     const invalidFrame = makeIncomingAccountFrame(
       receiver,
       { type: 'set_credit_limit', data: { tokenId: 1, amount: -1n } },
@@ -878,7 +892,7 @@ describe('audit fail-fast regressions', () => {
       env.state.timestamp,
       0,
     );
-    invalidFrame.prevFrameHash = 'genesis';
+    invalidFrame.prevFrameHash = receiver.currentFrame.stateHash;
     invalidFrame.stateHash = computeFrameHash(invalidFrame);
     const [frameHanko] = await signEntityHashes(env, left.entityId, left.signerId, [invalidFrame.stateHash]);
     if (!frameHanko) throw new Error('SIGNED_INVALID_FRAME_HANKO_MISSING');
@@ -908,7 +922,7 @@ describe('audit fail-fast regressions', () => {
       data: accountInput,
     });
     const rejectedAccount = applied.newState.accounts.get(left.entityId)!;
-    expect(rejectedAccount.currentHeight).toBe(0);
+    expect(rejectedAccount.currentHeight).toBe(1);
     expect(rejectedAccount.state.deltas.size).toBe(0);
     expect(rejectedAccount.status).toBe('dispute_preparing');
     expect(rejectedAccount).not.toHaveProperty('rejectedFrameEvidence');
@@ -1015,7 +1029,7 @@ describe('audit fail-fast regressions', () => {
     expect(applied.newState.jBatchState?.batch.disputeStarts ?? []).toHaveLength(0);
   });
 
-  test('receiver-local preflight rejects stale creation of unenforceable HTLC locks', () => {
+  test('preflight rejects an HTLC lock already dead on its own frame clock', () => {
     const account = makeProposalAccount([], 'alice', 'hub');
     const context = { entityTimestamp: 100_000, finalizedJHeight: 50 };
     const htlcTx: AccountTx = {
@@ -1031,8 +1045,8 @@ describe('audit fail-fast regressions', () => {
     };
 
     expect(
-      getIncomingAccountDeadlineViolation(account.state, makeIncomingAccountFrame(account, htlcTx, true), true, context)?.reason,
-    ).toContain('HTLC_LOCK_ENFORCEMENT_WINDOW_TOO_SHORT');
+      getIncomingAccountDeadlineViolation(account.state, makeIncomingAccountFrame(account, htlcTx, true, 10_000, 50), true, context)?.reason,
+    ).toContain('HTLC_LOCK_FRAME_CLOCK_EXPIRED');
   });
 
   test('receiver-local preflight does not wall-clock-gate cross-j pull close', () => {
@@ -1252,7 +1266,7 @@ describe('audit fail-fast regressions', () => {
       data: {
         lockId: 'reused-lock',
         hashlock: `0x${'43'.repeat(32)}`,
-        timelock: 120_000n,
+        timelock: 10_000n,
         revealBeforeHeight: 51,
         amount: 100n,
         tokenId: 1,
@@ -1261,7 +1275,7 @@ describe('audit fail-fast regressions', () => {
 
     expect(
       getIncomingAccountDeadlineViolation(account.state, frame, frame.byLeft, { entityTimestamp: 100_000, finalizedJHeight: 50 })?.reason,
-    ).toContain('HTLC_LOCK_ENFORCEMENT_WINDOW_TOO_SHORT');
+    ).toContain('HTLC_LOCK_FRAME_CLOCK_EXPIRED');
   });
 
   test('failed account tx mutations do not leak into later valid txs in the same proposal', async () => {

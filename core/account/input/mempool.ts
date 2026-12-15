@@ -9,6 +9,10 @@ type AccountMempoolSubject = Pick<AccountReplica, 'mempool'> & {
 const pendingAccountTxCount = (account: AccountMempoolSubject): number =>
   account.pendingFrame?.accountTxs.length ?? 0;
 
+/** Free slots for optional local work. It must fit here, never fail the peer's valid frame or ACK that triggered it. */
+export const accountMempoolHeadroom = (account: AccountMempoolSubject): number =>
+  Math.max(0, LIMITS.ACCOUNT_MEMPOOL_SIZE - account.mempool.length - pendingAccountTxCount(account));
+
 export const assertAccountMempoolWithinLimit = (
   account: AccountMempoolSubject,
   context: string,

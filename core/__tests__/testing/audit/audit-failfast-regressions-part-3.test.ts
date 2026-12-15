@@ -1469,6 +1469,14 @@ describe('audit fail-fast regressions', () => {
 
     expect(withResult).toEqual(withoutResult);
     expect(withResult[0]?.data.feeAmount).toBe(48n);
+
+    // A full mempool skips the request. Queueing it would throw inside the commit
+    // of the peer's valid ACK and take the whole Runtime down.
+    const full = forkAccountReplicaShell(account);
+    full.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, (_, index) => ({
+      type: 'swap_cancel_request', data: { offerId: `offer-${index}` },
+    }));
+    expect(runPostFrameAutoRebalanceCheck(full, entityId, hubId, 1, account.currentFrame.timestamp, false)).toEqual([]);
   });
 
   test('private rebalance policy immediately queues collateral for existing exposure', () => {
@@ -1722,6 +1730,50 @@ describe('audit fail-fast regressions', () => {
 
     expect(result.appliedEntityInputs).toEqual([]);
     expect(env.infrastructure.entityRuntimeHints.has(remoteEntityId)).toBe(false);
+  });
+
+  test('a peer atomic pair with two Account inputs per leg is rejected, not a Runtime halt', async () => {
+    const env = createEmptyEnv('entity-input-atomic-pair-account-count');
+    env.scenarioMode = true;
+    env.quietRuntimeLogs = true;
+    env.runtimeId = `0x${'51'.repeat(20)}`;
+    const legs = ['61', '62'].map(byte => {
+      const replica = makeReplicaMissingPrevFrameHash();
+      replica.entityId = `0x${byte.repeat(32)}`;
+      replica.state.entityId = replica.entityId;
+      replica.mempool = Array.from({ length: LIMITS.MEMPOOL_SIZE }, () => (
+        { type: 'chatMessage', data: { message: 'full' } } as EntityTx
+      ));
+      env.state.eReplicas.set(`${replica.entityId}:${replica.signerId}`, replica);
+      const accountInput = (sender: string): EntityTx => ({
+        type: 'accountInput',
+        data: { kind: 'ack', fromEntityId: `0x${sender.repeat(32)}`, toEntityId: replica.entityId },
+      } as never);
+      return {
+        from: `0x${'53'.repeat(20)}`,
+        entityId: replica.entityId,
+        signerId: replica.signerId,
+        sourceRuntimeFrame: { height: 1, timestamp: 1 },
+        atomicCrossJurisdictionPair: { phase: 'ack' as const, pairKey: 'pair' },
+        entityTxs: [accountInput('71'), accountInput('72')],
+      };
+    });
+
+    const result = await applyMergedEntityInputs(env, legs, [], {
+      isReplay: false,
+      routingDeps: {
+        ensureRuntimeInfrastructure: targetEnv => targetEnv.infrastructure!,
+        enqueueRuntimeInputs: () => {},
+        hasLocalSignerForEntity: () => true,
+        hasLocalSignerForEntitySigner: () => true,
+        resolveSoleLocalSignerForEntity: () => legs[0]!.signerId,
+        getP2P: () => null,
+      },
+    });
+
+    expect(result.rejectedAtomicPairs.map(rejection => rejection.code))
+      .toEqual(['CROSS_J_ACCOUNT_PAIR_PROTOCOL_REJECTED']);
+    expect(result.appliedEntityInputs).toEqual([]);
   });
 
   test('entity commit catch-up derives committed state only from local replay', async () => {

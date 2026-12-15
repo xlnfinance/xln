@@ -333,9 +333,22 @@ const assertSettlementHankoNonce = (
   }
 };
 
+/**
+ * The executor can broadcast as soon as it holds the peer's settlement Hanko,
+ * and the settlement voids every older dispute proof. The peer therefore hands
+ * it over only after Account consensus pinned the executor's new proof;
+ * otherwise an executor that then falls silent leaves the peer with no exit.
+ */
+export const nonexecutorMayRelease = (workspace: SettlementWorkspace, sourceIsLeft: boolean): boolean =>
+  workspace.executorIsLeft !== sourceIsLeft &&
+  Boolean(workspace.executorIsLeft
+    ? workspace.postSettlementDisputeProof?.leftHanko
+    : workspace.postSettlementDisputeProof?.rightHanko);
+
 const prepareSettlementHanko = (
   draft: AccountReplica,
   transition: Extract<SettleTransitionTx['data'], { kind: 'hanko' }>,
+  byLeft: boolean,
   context: AccountConsensusContext,
 ) => {
   const workspace = assertCurrentWorkspace(draft, transition.revision, transition.workspaceHash);
@@ -355,12 +368,12 @@ const prepareSettlementHanko = (
     domain,
     settlementNonce,
   );
-  const suppliedSettlementHash = assertWorkspaceHash(
-    transition.settlementHash,
-    'SETTLEMENT_HANKO_HASH_INVALID',
-  );
-  if (suppliedSettlementHash !== expectedSettlementHash.toLowerCase()) {
-    throw new Error(`SETTLEMENT_HANKO_HASH_MISMATCH:${suppliedSettlementHash}:${expectedSettlementHash}`);
+  if (transition.settlementHash !== undefined) {
+    const supplied = assertWorkspaceHash(transition.settlementHash, 'SETTLEMENT_HANKO_HASH_INVALID');
+    if (supplied !== expectedSettlementHash.toLowerCase()) {
+      throw new Error(`SETTLEMENT_HANKO_HASH_MISMATCH:${supplied}:${expectedSettlementHash}`);
+    }
+    if (!nonexecutorMayRelease(workspace, byLeft)) throw new Error('SETTLEMENT_RELEASE_BEFORE_EXECUTOR_PROOF');
   }
   if (
     workspace.settlementHash !== undefined &&
@@ -489,17 +502,11 @@ const verifySettlementHankoHankos = async (
     throw new Error('POST_SETTLEMENT_PROOF_HANKO_INVALID');
   }
 
-  const sourceIsExecutor = prepared.workspace.executorIsLeft === byLeft;
   let settlementHanko: string | undefined;
-  if (sourceIsExecutor) {
-    if (transition.settlementHanko !== undefined) {
-      throw new Error('SETTLEMENT_EXECUTOR_HANKO_FORBIDDEN');
-    }
+  if (transition.settlementHash === undefined) {
+    if (transition.settlementHanko !== undefined) throw new Error('SETTLEMENT_HANKO_WITHOUT_HASH');
   } else {
-    settlementHanko = assertExactHanko(
-      transition.settlementHanko,
-      'SETTLEMENT_NONEXECUTOR_HANKO_MISSING',
-    );
+    settlementHanko = assertExactHanko(transition.settlementHanko, 'SETTLEMENT_NONEXECUTOR_HANKO_MISSING');
     // Cooperative settlement creates fresh financial state. `Account.sol:894`
     // verifies it with `verifyCurrentHankoSignature`, so a rotated-out board
     // must not attach it here either - otherwise the bilateral state advances
@@ -600,7 +607,7 @@ const applySettlementHanko = async (
   registeredBoardHash?: string,
 ): Promise<void> => {
   if (!context) throw new Error('SETTLEMENT_HANKO_CONTEXT_MISSING');
-  const prepared = prepareSettlementHanko(draft, transition, context);
+  const prepared = prepareSettlementHanko(draft, transition, byLeft, context);
   const verified = await verifySettlementHankoHankos(
     draft,
     transition,

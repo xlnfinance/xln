@@ -39,8 +39,20 @@ export const batchOpCount = (batch: JBatch): number =>
   batch.revealSecrets.length +
   batch.hashLadderRegistrations.length;
 
+/**
+ * Dispute work and public evidence. Peers decide how much of it exists, so the
+ * draft holds any number of these ops and takeBroadcastBatch sends what fits.
+ */
+const disputeOpCount = (batch: JBatch): number =>
+  batch.disputeStarts.length +
+  batch.counterDisputes.length +
+  batch.disputeFinalizations.length +
+  batch.revealSecrets.length +
+  batch.hashLadderRegistrations.length;
+
+/** Room for our own ordinary work, which never shares a broadcast with dispute work. */
 export const requireBatchRoom = (batch: JBatch, operation: string, addedOps = 1): void => {
-  const nextSize = batchOpCount(batch) + Math.max(0, addedOps);
+  const nextSize = batchOpCount(batch) - disputeOpCount(batch) + Math.max(0, addedOps);
   if (nextSize <= J_BATCH_CONTRACT_LIMITS.maxTotalOps) return;
   throw new Error(
     `J_BATCH_LIMIT_EXCEEDED: ${operation} would exceed total ops ` +

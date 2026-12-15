@@ -141,9 +141,9 @@ const validateSettlementTransition = (value: unknown, code: string): void => {
   validateAccountTxDataFields(data, {
     required: {
       kind: 'string', revision: 'integer', workspaceHash: 'string',
-      settlementNonce: 'integer', settlementHash: 'string', postProof: 'record',
+      settlementNonce: 'integer', postProof: 'record',
     },
-    optional: { settlementHanko: 'string' },
+    optional: { settlementHash: 'string', settlementHanko: 'string' },
   }, code);
   validatePostProof(data['postProof'], `${code}_POST_PROOF`);
 };

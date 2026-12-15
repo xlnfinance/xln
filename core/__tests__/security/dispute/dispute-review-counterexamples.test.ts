@@ -10,7 +10,7 @@ import { resolveHankoBoardDelays } from '../../../hanko/claims';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { handleDisputeFinalize, handleDisputeStart, handlePrepareDispute } from '../../../entity/tx/handlers/dispute';
-import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
+import { handleJBroadcast, takeBroadcastBatch } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
 import { createEmptyBatch, encodeJBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { addReplica, registerTestSigner, addr, entity, installJurisdictions, makeJurisdiction, makeState, openWritableEntityAccounts, putTestAccountPull } from '../../helpers/cross-j';
@@ -19,6 +19,7 @@ const peerSigner = new Wallet(`0x${'12'.repeat(32)}`);
 const peer = generateLazyEntityId([peerSigner.address.toLowerCase()], 1n);
 const owner = entity('01');
 const jurisdiction = makeJurisdiction('test', 31337, '21', '22');
+const peerHanko = (digest: string) => encodeSignedHanko({ digest, privateKeys: [new Uint8Array(Buffer.from(peerSigner.privateKey.slice(2), 'hex'))], placeholders: [], claims: [{ entityId: peer as `0x${string}`, entityIndexes: [0n], weights: [1n], threshold: 1n, ...resolveHankoBoardDelays() }], memberSignatures: [] });
 function setup() {
   const env = createEmptyEnv('dispute-review');
   installJurisdictions(env, jurisdiction);
@@ -40,7 +41,7 @@ function setup() {
     chainId: 31337, depositoryAddress: addr('21'),
   }, 8, false);
   account.counterpartyDisputeHash = hash;
-  account.counterpartyDisputeProofHanko = encodeSignedHanko({ digest: hash, privateKeys: [new Uint8Array(Buffer.from(peerSigner.privateKey.slice(2), 'hex'))], placeholders: [], claims: [{ entityId: peer as `0x${string}`, entityIndexes: [0n], weights: [1n], threshold: 1n, ...resolveHankoBoardDelays() }], memberSignatures: [] });
+  account.counterpartyDisputeProofHanko = peerHanko(hash);
   return { env, state, account, proof };
 }
 
@@ -251,4 +252,48 @@ test.each(['exact', 'nonce', 'role', 'body', 'hash'] as const)(
     starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: false, cooperative: false,
   });
   expect(encodeJBatch(result.newState.jBatchState!.batch)).toBe(encodeJBatch(expected));
+});
+
+/** Another peer's queued exit, parked: no batch takes it before its time. */
+const foreignExit = (proof: ReturnType<typeof setup>['proof'], submitNotBeforeTimestamp: number) => ({
+  counterentity: entity('77'), initialNonce: 1, finalNonce: 1, initialProposerIsLeft: true, finalProposerIsLeft: true,
+  initialProofbodyHash: proof.proofBodyHash, finalProofbody: proof.proofBodyStruct,
+  starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: true, cooperative: false,
+  submitNotBeforeTimestamp,
+}) as never;
+
+test("a Pull start does not wait for another peer's exit, which may be parked for a day", async () => {
+  const { env, state, account, proof } = setup();
+  account.status = 'dispute_preparing';
+  account.disputePrepare = { startedAt: 1000, readyAfter: 1000, reason: 'test' };
+  state.jBatchState = initJBatch();
+  state.jBatchState.batch.disputeFinalizations.push(foreignExit(proof, 100_000));
+  const { newState } = await handleDisputeStart(
+    state, { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env,
+  );
+  expect(newState.jBatchState!.batch.disputeStarts).toHaveLength(1);
+  expect(newState.jBatchState!.batch.disputeFinalizations).toHaveLength(1);
+});
+
+test("a finalize joins the queue beside another peer's parked exit and leaves first", async () => {
+  // With one slot for the whole draft, a peer's exit parked for a day held back every
+  // other dispute of the Entity, or halted it.
+  const { env, state, account, proof } = setup();
+  account.status = 'disputed';
+  account.activeDispute = {
+    startedByLeft: false, initialNonce: 7, initialProposerIsLeft: true,
+    initialProofbodyHash: proof.proofBodyHash, disputeTimeout: 100, jNonce: 0,
+    observedOnChain: true, finalizeQueued: false, starterInitialArguments: '0x',
+    starterCounterArguments: '0x', starterCounterProofCommitment: ZeroHash,
+    selectedCounterNonce: 8, selectedCounterProposerIsLeft: false, selectedCounterProofbodyHash: proof.proofBodyHash,
+  };
+  state.jBatchState = initJBatch();
+  state.jBatchState.batch.disputeFinalizations.push(foreignExit(proof, 100_000));
+  const { newState } = await handleDisputeFinalize(
+    state, { type: 'disputeFinalize', data: { counterpartyEntityId: peer } }, env,
+  );
+  expect(newState.accounts.get(peer)!.activeDispute!.finalizeQueued).toBe(true);
+  const { selected, remainder } = takeBroadcastBatch(newState.jBatchState!.batch, Math.floor(state.timestamp / 1000));
+  expect(selected.disputeFinalizations.map(exit => exit.counterentity)).toEqual([peer]);
+  expect(remainder.disputeFinalizations.map(exit => exit.counterentity)).toEqual([entity('77')]);
 });

@@ -19,7 +19,6 @@ import { createStructuredLogger, shortHash, shortId } from '../../../support/log
 import { PROOF_BODY_ABI } from '../../../protocol/dispute/proof-body';
 import {
   J_BATCH_CONTRACT_LIMITS,
-  batchOpCount,
   requireArrayRoom,
   requireBatchRoom,
 } from './limits';
@@ -51,6 +50,7 @@ export {
   computeBatchHankoHash,
   decodeJBatch,
   encodeJBatch,
+  encodedJBatchBytes,
   materializeAbiValue,
 } from './codec';
 
@@ -710,13 +710,6 @@ export function batchAddRevealSecret(jBatchState: JBatchState, transformer: stri
   if (exists) {
     return;
   }
-  requireBatchRoom(jBatchState.batch, 'revealSecret');
-  requireArrayRoom(
-    'revealSecrets',
-    jBatchState.batch.revealSecrets.length,
-    1,
-    J_BATCH_CONTRACT_LIMITS.maxSecretReveals,
-  );
   jBatchState.batch.revealSecrets.push({ transformer, secret });
   if (jBatchState.status === 'empty') jBatchState.status = 'accumulating';
   jBatchLog.debug('secret_reveal.added', {
@@ -750,7 +743,6 @@ export function batchAddHashLadderRegistration(
   assertBatchNotPending(jBatchState, 'hash-ladder reveal');
   const ladderHash = hashLadderRegistrationKey(registration);
   const changed = upsertHashLadderRegistration(jBatchState.batch.hashLadderRegistrations, registration, () => {
-    requireBatchRoom(jBatchState.batch, 'hashLadderRegistration');
     requireArrayRoom(
       'hashLadderRegistrations',
       jBatchState.batch.hashLadderRegistrations.length,
@@ -782,8 +774,7 @@ const hashLadderRegistrationKey = (
 
 /**
  * Whether one Account-scoped registration can enter this mutable draft.
- * Replacing an existing Target slot consumes no new contract array/total-op
- * capacity; every new slot must satisfy both independent limits.
+ * Replacing an existing Target slot consumes no new contract array capacity.
  */
 export const hasHashLadderRegistrationRoom = (batch: JBatch, registration: HashLadderRegistration): boolean => {
   const slotExists = batch.hashLadderRegistrations.some(
@@ -792,10 +783,7 @@ export const hasHashLadderRegistrationRoom = (batch: JBatch, registration: HashL
       hashLadderRegistrationKey(existing) === hashLadderRegistrationKey(registration),
   );
   if (slotExists) return true;
-  return (
-    batch.hashLadderRegistrations.length < J_BATCH_CONTRACT_LIMITS.maxHashLadderRegistrations &&
-    batchOpCount(batch) < J_BATCH_CONTRACT_LIMITS.maxTotalOps
-  );
+  return batch.hashLadderRegistrations.length < J_BATCH_CONTRACT_LIMITS.maxHashLadderRegistrations;
 };
 
 /** One canonical dedupe/replacement policy for normal queueing and recovery merges. */
@@ -882,13 +870,6 @@ export function batchAddCounterDispute(
     }
     jBatchState.batch.counterDisputes[existingIndex] = structuredClone(counterProof);
   } else {
-    requireBatchRoom(jBatchState.batch, 'counterDispute');
-    requireArrayRoom(
-      'counterDisputes',
-      jBatchState.batch.counterDisputes.length,
-      1,
-      J_BATCH_CONTRACT_LIMITS.maxCounterDisputes,
-    );
     jBatchState.batch.counterDisputes.push(structuredClone(counterProof));
   }
   if (jBatchState.status === 'empty') jBatchState.status = 'accumulating';

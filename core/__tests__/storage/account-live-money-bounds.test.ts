@@ -26,7 +26,7 @@ import { entity, makeAccount, putTestAccountDelta, putTestAccountPull } from '..
 const left = entity('11');
 const right = entity('22');
 const CLAUSE_EVALUATOR = '0x00000000000000000000000000000000000000f1';
-const clock = { committedTimestamp: 1_000, enforcementTimestamp: 1_000, enforcementJHeight: 0 };
+const clock = [0, 1_000] as const; // J height, timestamp
 
 const lockTx = (secret: string) => {
   const hashlock = hashHtlcSecret(secret);
@@ -62,8 +62,8 @@ const liveBoundaryAccount = async (): Promise<AccountReplica> => {
   putTestAccountDelta(account, { ...createDefaultDelta(1), leftCreditLimit: UINT256_MAX, rightCreditLimit: UINT256_MAX });
   const transition = beginAccountTransition(account);
   const draft = accountTransitionView(transition);
-  expect((await handleHtlcLock(draft, lockTx(entity('41')), true, clock)).ok).toBe(true);
-  expect((await handleHtlcLock(draft, lockTx(entity('42')), false, clock)).ok).toBe(true);
+  expect((await handleHtlcLock(draft, lockTx(entity('41')), true, ...clock)).ok).toBe(true);
+  expect((await handleHtlcLock(draft, lockTx(entity('42')), false, ...clock)).ok).toBe(true);
   const committed = commitAccountTransition(transition, 'storage-live-bounds').account;
   putTestAccountDelta(committed, { ...createDefaultDelta(2), ondelta: INT512_MIN, offdelta: INT512_MAX });
   putTestAccountPull(committed, 'pull-left', pull('pull-left', UINT256_MAX, 'a'));

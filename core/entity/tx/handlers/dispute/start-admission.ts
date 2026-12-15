@@ -10,7 +10,6 @@ import { addMessage } from '../../../frame-events';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
 import { initJBatch } from '../../../../jurisdiction/machine/batch';
 import { isCrossJurisdictionTerminalStatus } from '../../../../extensions/cross-j';
-import { freezeAccountForDispute } from '../../../../account/consensus/dispute/policy';
 import { BATCH_ABI } from '../../../../protocol/dispute/proof-body';
 import {
   collectDisputeEvidenceReadinessIssues,
@@ -152,7 +151,6 @@ export const admitDisputeStart = (
   }
   const account = getEntityAccountForWrite(state.accounts, counterpartyId);
   if (!account) return null;
-  freezeAccountForDispute(account, true);
   const readinessIssues = collectDisputeEvidenceReadinessIssues(
     account,
     Number(state.timestamp ?? 0),

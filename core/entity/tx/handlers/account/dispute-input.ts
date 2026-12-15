@@ -66,18 +66,9 @@ const buildDisputeBroadcastOutput = (
 export const handleUnsafeAccountFrame = async (
   context: UnsafeFrameContext,
 ): Promise<UnsafeFrameOutcome> => {
-  const { env, state, account, counterpartyId, createdAccount, dispute, effects } = context;
-  if (createdAccount) {
-    addMessage(state, `⚠️ Rejected uncommitted account genesis from ${counterpartyId.slice(-8)}`);
-    return { newState: state, outputs: effects.outputs };
-  }
-  if (dispute.signedFrame) {
-    account.shadow.rejectedFrameEvidence = {
-      reason: dispute.reason,
-      frame: structuredClone(dispute.signedFrame.frame),
-      frameHanko: dispute.signedFrame.frameHanko,
-    };
-  }
+  const { env, state, counterpartyId, createdAccount, dispute, effects } = context;
+  // The Account stage rejects a failed first frame, so no dispute can create an Account.
+  if (createdAccount) throw new Error(`ACCOUNT_GENESIS_DISPUTE_UNREACHABLE:${counterpartyId}`);
   persistDisputeEvidenceSecrets(context);
 
   const startsBefore = state.jBatchState?.batch.disputeStarts.length ?? 0;

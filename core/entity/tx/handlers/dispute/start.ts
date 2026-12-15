@@ -7,9 +7,7 @@ import { prepareEntityTxState } from '../../../state-clone';
 import { getEntityLeaderState } from '../../../consensus/leader';
 import { addMessage } from '../../../frame-events';
 import {
-  encodeJBatch,
   batchOpCount,
-  J_BATCH_CONTRACT_LIMITS,
 } from '../../../../jurisdiction/machine/batch';
 import { shortHash, shortId } from '../../../../support/logger';
 import {
@@ -59,15 +57,14 @@ const requireJBatchState = (state: EntityState): NonNullable<EntityState['jBatch
 
 // A latch only resumes after a sent receipt. An idle dirty draft needs a
 // signed self-output now, or its retry hook waits forever on the same draft.
-const requestPullDraftBroadcast = (state: EntityState, outputs: EntityInput[]): void => {
+const requestDisputeDraftBroadcast = (state: EntityState, outputs: EntityInput[]): void => {
   const jBatchState = requireJBatchState(state);
   jBatchState.autoBroadcastDraft = true;
   if (jBatchState.sentBatch) return;
   if (!state.config.validators[0]) throw haltRuntimeFailure("DISPUTE_START_CROSS_J_BROADCAST_SIGNER_MISSING", 'DISPUTE_START_CROSS_J_BROADCAST_SIGNER_MISSING');
-  const signerId = getEntityLeaderState(state).activeValidatorId;
   outputs.push({
     entityId: state.entityId,
-    signerId,
+    signerId: getEntityLeaderState(state).activeValidatorId,
     entityTxs: [{ type: 'j_broadcast', data: {} }],
   });
 };
@@ -103,7 +100,7 @@ const queuePullDisputeRegistrations = (
         : `⏳ Cross-j claim ${sourceClaim.routeId}: start/reveal held behind immutable jBatch`,
     );
   }
-  requestPullDraftBroadcast(state, outputs);
+  requestDisputeDraftBroadcast(state, outputs);
 };
 
 const queueDisputeStart = (
@@ -120,11 +117,11 @@ const queueDisputeStart = (
   const batchState = requireJBatchState(state);
   const batch = batchState.batch;
   const hasPulls = proofBodyHasPulls(evidence.initialProofbody, canonicalClauseEvaluatorAddress);
-  // Pull starts and their registrations need one clean draft. Another
-  // account's scheduled start must defer, never halt or leave preparation.
-  if (hasPulls && batchOpCount(batch) !== 0) {
+  // A Pull start and its registrations need one clean draft. Queued exits leave
+  // in batches of their own and may be parked for a day, so they do not count.
+  if (hasPulls && batchOpCount(batch) !== batch.disputeFinalizations.length) {
     addMessage(state, '⏳ Pull dispute start waiting for an empty jBatch draft');
-    requestPullDraftBroadcast(state, outputs);
+    requestDisputeDraftBroadcast(state, outputs);
     state.crontabState ??= initCrontab();
     scheduleHook(state.crontabState, {
       id: `dispute-deadline:${tx.data.counterpartyEntityId.toLowerCase()}`,
@@ -132,20 +129,6 @@ const queueDisputeStart = (
       data: { accountId: tx.data.counterpartyEntityId },
     });
     return false;
-  }
-  if (batch.disputeStarts.length >= J_BATCH_CONTRACT_LIMITS.maxDisputeStarts) {
-    throw haltRuntimeFailure(
-      'J_BATCH_LIMIT_EXCEEDED',
-      `J_BATCH_LIMIT_EXCEEDED: disputeStarts ${batch.disputeStarts.length + 1}/` +
-        `${J_BATCH_CONTRACT_LIMITS.maxDisputeStarts}`,
-    );
-  }
-  if (batchOpCount(batch) + 1 > J_BATCH_CONTRACT_LIMITS.maxTotalOps) {
-    throw haltRuntimeFailure(
-      'J_BATCH_LIMIT_EXCEEDED',
-      `J_BATCH_LIMIT_EXCEEDED: disputeStart would exceed total ops ${batchOpCount(batch) + 1}/` +
-        `${J_BATCH_CONTRACT_LIMITS.maxTotalOps}`,
-    );
   }
   batch.disputeStarts.push({
     counterentity: tx.data.counterpartyEntityId,
@@ -198,7 +181,6 @@ const queueDisputeStart = (
       canonicalClauseEvaluatorAddress,
     );
   }
-  encodeJBatch(batch);
   return true;
 };
 

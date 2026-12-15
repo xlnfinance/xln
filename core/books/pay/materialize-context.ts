@@ -231,6 +231,17 @@ const decryptInboundEnvelopeUncached = (
   }
 };
 
+/**
+ * True when a secret revealed now may reach the payer inside its enforcement
+ * reserve. One hop delta covers that trip. Counterexample without it: the
+ * recipient reveals at timelock - reserve - 1ms, the payer reads the secret 1ms
+ * later and must dispute an Account that both sides were settling.
+ */
+const revealTooLate = (state: EntityState, timelock: bigint): boolean => {
+  const { enforcementReserveMs, minTimelockDeltaMs } = resolveHtlcTimingProfile(state.config.jurisdiction?.chainId);
+  return timelock <= BigInt(state.timestamp + enforcementReserveMs + minTimelockDeltaMs);
+};
+
 const materializeForwardOutcome = (
   input: MaterializeHtlcPreparedContextInput,
   binding: PreparedHtlcEntry['binding'],
@@ -258,11 +269,9 @@ const materializeForwardOutcome = (
   );
   if (binding.amount - forwardAmount < requiredFee) return reject(binding, 'fee_below_policy');
   const jurisdiction = input.state.config.jurisdiction;
-  const timingProfile = resolveHtlcTimingProfile(jurisdiction?.chainId);
   if (
     binding.timelock > BigInt(input.state.timestamp) + BigInt(maxHtlcHorizonMs(jurisdiction?.chainId))
-    || binding.timelock - BigInt(timingProfile.minTimelockDeltaMs)
-      <= BigInt(input.state.timestamp) + BigInt(timingProfile.enforcementReserveMs)
+    || revealTooLate(input.state, binding.timelock)
     || binding.revealBeforeHeight - paymentRevealHeightDeltaBlocks(jurisdiction?.blockTimeMs, jurisdiction?.chainId)
       <= input.state.lastFinalizedJHeight
   ) return reject(binding, 'deadline_unsafe');
@@ -292,6 +301,11 @@ const materializeInboundEntry = (
   if ('finalRecipient' in envelope) {
     // Ciphertext authentication proves its sender, not that its preimage pays this lock.
     if (hashHtlcSecret(envelope.secret) !== binding.hashlock) return reject(binding, 'ciphertext_invalid');
+    // A late lock is already committed. Keep its secret: the payer gets the
+    // cancel, its upstream is refunded, and no reveal can land out of time.
+    if (revealTooLate(input.state, binding.timelock) || binding.revealBeforeHeight <= input.state.lastFinalizedJHeight) {
+      return reject(binding, 'deadline_unsafe');
+    }
     return {
       binding,
       outcome: {

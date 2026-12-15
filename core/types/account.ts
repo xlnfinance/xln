@@ -949,14 +949,14 @@ export type AccountTx =
         | {
             /**
              * One side's exact authorization, ordered by bilateral Account
-             * consensus. The elected executor never signs settlementHash; it
-             * signs only the post-settlement dispute proof.
+             * consensus: the post-settlement dispute proof, and settlementHash
+             * only when this step also hands the settlement to its executor.
              */
             kind: 'hanko';
             revision: number;
             workspaceHash: string;
             settlementNonce: number;
-            settlementHash: string;
+            settlementHash?: string;
             settlementHanko?: HankoString;
             postProof: {
               nonce: number;

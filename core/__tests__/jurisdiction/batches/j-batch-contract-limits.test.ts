@@ -15,6 +15,7 @@ import {
   getJBatchContractLimitIssue,
   initJBatch,
 } from '../../../jurisdiction/machine/batch';
+import { takeBroadcastBatch } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 
 const transformer = `0x${'11'.repeat(20)}`;
 const secret = (index: number): string => `0x${index.toString(16).padStart(64, '0')}`;
@@ -28,6 +29,11 @@ const settlementDiff = {
   collateralDiff: 0n,
   ondeltaDiff: 0n,
 };
+
+const proofbody = (bytes: number) => ({
+  watchSeed: secret(1), tokenIds: [], offdeltas: [], leftResponseSeconds: 0, rightResponseSeconds: 0,
+  transformers: [{ transformerAddress: transformer, encodedBatch: `0x${'11'.repeat(bytes)}`, allowances: [] }],
+});
 
 const addSettlement = (
   state: ReturnType<typeof initJBatch>,
@@ -213,17 +219,58 @@ describe('j-batch contract limits', () => {
     );
   });
 
-  test('batchAddRevealSecret rejects the 33rd unique reveal even though total ops allows it', () => {
+  test('a 33rd known secret waits in the draft, and the finalization waits with it', () => {
+    // A peer decides how many paid locks stay open. The 33rd reveal used to throw
+    // inside the scheduled wake and halt the Hub that was about to collect them.
     const state = initJBatch();
-    for (let index = 0; index < J_BATCH_CONTRACT_LIMITS.maxSecretReveals; index += 1) {
-      batchAddRevealSecret(state, transformer, secret(index + 1));
-    }
+    for (let index = 0; index < 33; index += 1) batchAddRevealSecret(state, transformer, secret(index + 1));
+    const exit = {
+      counterentity: secret(70), initialNonce: 1, finalNonce: 1, proposerIsLeft: true, initialProofbodyHash: secret(2),
+      finalProofbody: proofbody(32), starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: true,
+      cooperative: false as const,
+    };
+    state.batch.disputeFinalizations.push(exit);
 
-    expect(state.batch.revealSecrets).toHaveLength(32);
-    expect(() => batchAddRevealSecret(state, transformer, secret(33))).toThrow(
-      'J_BATCH_LIMIT_EXCEEDED: revealSecrets 33/32',
-    );
-    expect(state.batch.revealSecrets).toHaveLength(32);
+    const first = takeBroadcastBatch(state.batch, 1);
+    expect(getJBatchContractLimitIssue(first.selected)).toBeNull();
+    expect(first.selected.revealSecrets).toEqual(state.batch.revealSecrets.slice(0, 32));
+    expect(first.selected.disputeFinalizations).toEqual([]);
+
+    const second = takeBroadcastBatch(first.remainder, 1);
+    expect(second.selected.revealSecrets).toEqual(state.batch.revealSecrets.slice(32));
+    expect(second.selected.disputeFinalizations).toEqual([exit]);
+  });
+
+  test('oversized and too many dispute ops leave in several valid batches, oldest first', () => {
+    const draft = createEmptyBatch();
+    const counter = (index: number, bytes: number) => ({
+      counterentity: secret(index), initialNonce: 1, initialProofbodyHash: secret(2), counterNonce: 2,
+      proposerIsLeft: true, counterProofbody: proofbody(bytes), sig: '0x',
+    });
+    draft.counterDisputes = [
+      ...Array.from({ length: 7 }, (_, index) => counter(100 + index, 32)),
+      counter(107, 150_000), counter(108, 150_000),
+    ] as never;
+    const sent: number[] = [];
+    let rest = draft;
+    while (rest.counterDisputes.length > 0) {
+      const { selected, remainder } = takeBroadcastBatch(rest, 1);
+      expect(getJBatchContractLimitIssue(selected)).toBeNull();
+      encodeJBatch(selected);
+      sent.push(selected.counterDisputes.length);
+      expect([...selected.counterDisputes, ...remainder.counterDisputes]).toEqual(rest.counterDisputes);
+      rest = remainder;
+    }
+    expect(sent).toEqual([8, 1]);
+    draft.counterDisputes = [counter(107, 150_000), counter(108, 150_000)] as never;
+    expect(takeBroadcastBatch(draft, 1).selected.counterDisputes).toHaveLength(1);
+  });
+
+  test("queued dispute work never takes the room of the Hub's own operations", () => {
+    const state = initJBatch();
+    state.batch.disputeFinalizations = Array.from({ length: 60 }, (_, index) => ({ counterentity: secret(index) })) as never;
+    addSettlement(state);
+    expect(state.batch.settlements).toHaveLength(1);
   });
 
   test('exact signed settlement retry is an idempotent no-op', () => {

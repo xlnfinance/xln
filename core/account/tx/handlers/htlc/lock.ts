@@ -24,11 +24,6 @@ import type { ApplyAccountTxResult } from '../../apply-types';
 import { accountTxApplied, accountTxHtlcLockCapacityRejected, accountTxValidationRejected } from '../../apply-result';
 
 type HtlcLockTx = Extract<AccountTx, { type: 'htlc_lock' }>;
-type HtlcLockClock = Readonly<{
-  committedTimestamp: number;
-  enforcementTimestamp: number;
-  enforcementJHeight: number;
-}>;
 
 const MAX_HTLC_TIMELOCK_MS = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -71,17 +66,13 @@ export async function handleHtlcLock(
   account: AccountDraftReplica,
   accountTx: HtlcLockTx,
   byLeft: boolean,
-  clock: HtlcLockClock,
+  currentJHeight: number,
+  currentTimestamp: number,
 ): Promise<ApplyAccountTxResult> {
   const { lockId, hashlock, timelock, revealBeforeHeight, amount, tokenId } = accountTx.data;
   const events: string[] = [];
 
-  const validationError = validateHtlcLock(
-    account,
-    accountTx,
-    clock.enforcementTimestamp,
-    clock.enforcementJHeight,
-  );
+  const validationError = validateHtlcLock(account, accountTx, currentTimestamp, currentJHeight);
   if (validationError) return accountTxValidationRejected(validationError, events);
   if (account.state.locks.size >= LIMITS.MAX_ACCOUNT_HTLC_LOCKS) {
     // Not a bad lock: the account is full. Proposal keeps it queued and
@@ -129,9 +120,8 @@ export async function handleHtlcLock(
     tokenId,
     senderIsLeft,
     createdHeight: account.currentHeight,
-    // Root metadata is signed-frame data. The parent Entity clock is only an
-    // admission oracle; committing it here would make honest skew fork roots.
-    createdTimestamp: clock.committedTimestamp,
+    // Signed-frame data: any local clock here would make honest skew fork roots.
+    createdTimestamp: currentTimestamp,
     ...(encryptedLayer ? { envelopeHash: hashEncryptedHtlcLayer(encryptedLayer) } : {}),
   };
 

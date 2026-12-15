@@ -24,3 +24,5 @@ The A-machine is bilateral state between two entities. `leftEntity` is always th
 ## Invariant
 
 The receiver validates against local entity time and finalized J-height where financial enforcement windows matter. Counterparty-controlled frame time is ordering metadata, not authority over local deadlines.
+
+An `htlc_lock` is the exception: only its signed frame clock can refuse it. A lock that is too late for the receiver costs the receiver nothing, so it is ACKed and then cancelled unrevealed with `deadline_unsafe`; the payer refunds its upstream. A final recipient reveals only while `timelock > now + reserve + one hop delta`, the same rule as a forward.

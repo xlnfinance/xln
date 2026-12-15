@@ -108,6 +108,42 @@ describe('counterparty dispute Hanko monotonicity', () => {
     expect(getMinimumSafeSettlementNonce(account)).toBeGreaterThan(proofNonce);
   });
 
+  test.each(['pending frame', 'signed settlement'] as const)(
+    'a standalone proof cannot overtake the nonce of a %s',
+    async (reservation) => {
+      const account = makeAccount(entity('aa'), entity('bb'));
+      account.currentDisputeProofBodyHash = body;
+      // Nonce 5 is already chosen. Accepting the peer's 7 would make the exact
+      // pending frame impossible to replay, so no later ACK could commit it.
+      if (reservation === 'pending frame') account.pendingFrame = { ...account.currentFrame, height: 1 };
+      else account.state.settlementWorkspace = { nonceAtSign: 5 } as typeof account.state.settlementWorkspace;
+      const context = {
+        ...createAccountConsensusContext(createEmptyEnv('standalone-dispute-reserved-nonce')),
+        verifyHanko: async (_hanko: string, _hash: string, expectedEntityId: string) => ({
+          valid: true,
+          entityId: expectedEntityId,
+        }),
+      };
+      const result = await applyAccountInput(context, account, {
+        kind: 'dispute',
+        fromEntityId: entity('bb'),
+        toEntityId: entity('aa'),
+        domain: account.state.domain,
+        disputeConfig: account.state.disputeConfig,
+        watchSeed: account.state.watchSeed,
+        disputeHanko: {
+          hanko: '0x01',
+          hash: createDisputeProofHashWithNonce(account.state, body, account.state.domain, 7, true),
+          proofBodyHash: body,
+          proofNonce: 7,
+          proposerIsLeft: true,
+        },
+      });
+      expect(accountInputPeerRejectionCode(result)).toBe('ACCOUNT_INPUT_DISPUTE_HANKO_INVALID');
+      expect(account.counterpartyDisputeProofNonce).toBeUndefined();
+    },
+  );
+
   test('rejects the contract-reserved nonce before advancing the local reservation', async () => {
     const leftEntity = entity('aa');
     const rightEntity = entity('bb');
