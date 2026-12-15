@@ -18,6 +18,9 @@ import type { EntityTx } from '../../types/entity-tx';
 import { findAccountKey, normalizeEntityRef } from '../tx/account-key';
 import { isSourceRevealWindowExpired } from '../tx/j-events-htlc';
 import { accountHasCrossPullCloseQueued } from '../tx/j-events-htlc/cross-jurisdiction-helpers';
+import { getAccountPerspective } from '../../account/state/perspective';
+import { queuedTokenDebit } from '../tx/handlers/account/orderbook/same/pass';
+import { getPullCapacityError } from '../../account/tx/handlers/settlement/pull';
 
 const nestedTxs = (tx: EntityTx): readonly EntityTx[] =>
   tx.type === 'entityCommand'
@@ -150,6 +153,25 @@ const pairedCrossJSiblingAccount = (localEntityId: string, route: CrossJurisdict
 const siblingKey = (sibling: CrossJSiblingAccount): string =>
   `${sibling.entityId}:${sibling.signerId}:${sibling.accountId}`;
 
+const siblingState = (env: EntityRuntimeContext, entityId: string, signerId: string): EntityState | undefined =>
+  [...env.state.eReplicas.values()].find(candidate =>
+    normalizeEntityRef(candidate.entityId) === entityId && normalizeEntityRef(candidate.signerId) === signerId)?.state;
+
+const accountOf = (state: EntityState, counterpartyId: string): AccountReplica | undefined => {
+  const key = findAccountKey(state, counterpartyId);
+  return key ? state.accounts.get(key) : undefined;
+};
+
+/**
+ * Admission saw room for this lock, but the payer may spend or revoke it before the proposal.
+ * Both siblings must then skip the order, or one proposes a leg its pair can never join.
+ * Admission never queues a lock without a funded row, so a missing row is not that race.
+ */
+const openingStillFits = (account: AccountReplica, openingTxs: readonly AccountTx[]): boolean =>
+  openingTxs.every(tx => tx.type !== 'cross_pull_lock'
+    || account.state.deltas.get(tx.data.tokenId) === undefined
+    || getPullCapacityError(account.state, tx.data.tokenId, tx.data.amount) === null);
+
 const crossJOpeningOrderId = (tx: AccountTx): string | undefined => {
   if (tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction) {
     const orderId = normalizeEntityRef(tx.data.crossJurisdiction.orderId);
@@ -196,15 +218,16 @@ type CrossJOpeningGroup = Readonly<{
 // One order per cohort keeps both Accounts on the same proof-gas boundary;
 // later arrivals cannot change a sibling's already selected opening.
 const fitOpeningCohort = (
-  localTxs: readonly AccountTx[],
-  siblingTxs: readonly AccountTx[],
+  localAccount: AccountReplica,
+  siblingAccount: AccountReplica,
   candidateOrderIds: readonly string[],
 ): Set<string> => {
   for (const orderId of candidateOrderIds) {
     const oneOrder = new Set([orderId]);
-    const local = selectOpeningTxs(localTxs, oneOrder);
-    const sibling = selectOpeningTxs(siblingTxs, oneOrder);
+    const local = selectOpeningTxs(localAccount.mempool, oneOrder);
+    const sibling = selectOpeningTxs(siblingAccount.mempool, oneOrder);
     if (local.length === 0 || sibling.length === 0) continue;
+    if (!openingStillFits(localAccount, local) || !openingStillFits(siblingAccount, sibling)) continue;
     if (local.length > MAX_ACCOUNT_FRAME_TXS || sibling.length > MAX_ACCOUNT_FRAME_TXS) break;
     return oneOrder;
   }
@@ -219,8 +242,9 @@ const fitOpeningCohort = (
  * this partition, a new route appended between the two proposals permanently
  * prevents equality even though the already-signed pair is complete.
  *
- * `undefined` means this is an ordinary Account proposal. `null` means a
- * cross-j opening exists but its reciprocal leg is not available yet.
+ * `undefined` means this is an ordinary Account proposal. An opening that
+ * cannot go yet never holds back other work: closes are what free its capacity.
+ * `null` means nothing but such openings is queued.
  */
 export const selectCrossJOpeningAccountProposalTxs = (
   env: EntityRuntimeContext,
@@ -249,13 +273,9 @@ export const selectCrossJOpeningAccountProposalTxs = (
   for (const [, { sibling, orderIds }] of [...localGroups.entries()].sort(([left], [right]) =>
     compareStableText(left, right),
   )) {
-    const replica = [...env.state.eReplicas.values()].find(
-      candidate =>
-        normalizeEntityRef(candidate.entityId) === sibling.entityId && normalizeEntityRef(candidate.signerId) === sibling.signerId,
-    );
-    if (!replica) throw haltRuntimeFailure("CROSS_J_OPENING_SIBLING_REPLICA_MISSING", `CROSS_J_OPENING_SIBLING_REPLICA_MISSING:${siblingKey(sibling)}`);
-    const siblingAccountKey = findAccountKey(replica.state, sibling.accountId);
-    const siblingAccount = siblingAccountKey ? replica.state.accounts.get(siblingAccountKey) : undefined;
+    const reciprocalState = siblingState(env, sibling.entityId, sibling.signerId);
+    if (!reciprocalState) throw haltRuntimeFailure("CROSS_J_OPENING_SIBLING_REPLICA_MISSING", `CROSS_J_OPENING_SIBLING_REPLICA_MISSING:${siblingKey(sibling)}`);
+    const siblingAccount = accountOf(reciprocalState, sibling.accountId);
     // A sibling with no Account to the route's user can never post the
     // reciprocal leg: the user chose that counterparty, so wait (the route
     // expires and sweeps) instead of a Runtime halt. Rust waits too.
@@ -269,7 +289,7 @@ export const selectCrossJOpeningAccountProposalTxs = (
     const siblingTxs = siblingPendingOpening.length > 0 ? siblingPendingTxs : siblingAccount.mempool;
     const reciprocalOrderIds = reciprocalOpeningOrderIds(
       siblingTxs,
-      replica.state.entityId,
+      reciprocalState.entityId,
       state.entityId,
       localAccountCounterparty,
     );
@@ -284,16 +304,48 @@ export const selectCrossJOpeningAccountProposalTxs = (
       if (reciprocalOrderIds.size !== commonOrderIds.length) continue;
       const selectedOrderIds = new Set(commonOrderIds);
       const selected = selectOpeningTxs(account.mempool, selectedOrderIds);
+      if (!openingStillFits(account, selected)) continue;
       if (selected.length > MAX_ACCOUNT_FRAME_TXS) {
         throw haltRuntimeFailure("CROSS_J_OPENING_RECIPROCAL_COHORT_TOO_LARGE", `CROSS_J_OPENING_RECIPROCAL_COHORT_TOO_LARGE:${selected.length}`);
       }
       return selected;
     }
 
-    const selectedOrderIds = fitOpeningCohort(account.mempool, siblingAccount.mempool, commonOrderIds);
+    const selectedOrderIds = fitOpeningCohort(account, siblingAccount, commonOrderIds);
     if (selectedOrderIds.size > 0) return selectOpeningTxs(account.mempool, selectedOrderIds);
   }
-  return null;
+  const unrelated = account.mempool.filter(tx => crossJOpeningOrderId(tx) === undefined);
+  return unrelated.length > 0 ? unrelated : null;
+};
+
+/**
+ * Registration refuses a leg without room, and the pair's other leg would then wait alone forever.
+ * So an intent is materialized only while both legs fit beside every queued debit and every
+ * opening already on its way to registration. The user names the target Hub: an unknown one has no room.
+ */
+const createOpeningRoom = (env: EntityRuntimeContext, state: EntityState) => {
+  const planned = new Map<string, bigint>();
+  const legs = ({ source, target, targetHubSignerId }: CrossJurisdictionSwapRoute) => [
+    { state, peer: source.entityId, payer: source.entityId, ...source },
+    {
+      state: siblingState(env, normalizeEntityRef(target.entityId), normalizeEntityRef(targetHubSignerId)),
+      peer: target.counterpartyEntityId, payer: target.entityId, ...target,
+    },
+  ].map(({ state: owner, peer, payer, tokenId, amount }) => ({
+    account: owner && accountOf(owner, peer), payer, tokenId, amount, key: `${payer}:${peer}:${tokenId}`,
+  }));
+  return {
+    reserve: (route: CrossJurisdictionSwapRoute): void => {
+      for (const { key, amount } of legs(route)) planned.set(key, (planned.get(key) ?? 0n) + amount);
+    },
+    fits: (route: CrossJurisdictionSwapRoute): boolean => legs(route).every(({ account, payer, tokenId, amount, key }) => {
+      if (!account) return false;
+      const payerIsLeft = getAccountPerspective(account.state, normalizeEntityRef(payer)).iAmLeft;
+      const uncommitted = [...(account.pendingFrame?.accountTxs ?? []), ...account.mempool];
+      const reserved = queuedTokenDebit(account, uncommitted, tokenId, payerIsLeft) + (planned.get(key) ?? 0n);
+      return getPullCapacityError(account.state, tokenId, payerIsLeft ? -amount : amount, reserved) === null;
+    }),
+  };
 };
 
 /**
@@ -326,6 +378,11 @@ export const appendDefaultProposerCrossJMaterializations = (
   const additions: EntityTx[] = [];
   const routes = [...(replica.state.crossJurisdictionSwaps?.values() ?? [])]
     .sort((left, right) => compareStableText(left.orderId, right.orderId));
+  const room = createOpeningRoom(env, replica.state);
+  for (const route of routes) {
+    const registering = route.status === 'target_prepared' || (route.status === 'intent' && pending.has(`setup:${route.orderId}`));
+    if (registering && !isCrossJurisdictionRouteExpired(route, env.state.timestamp)) room.reserve(route);
+  }
   for (const route of routes) {
     if (
       route.status !== 'intent' ||
@@ -335,8 +392,10 @@ export const appendDefaultProposerCrossJMaterializations = (
       normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(replica.entityId) ||
       // A peer chooses expiresAt; an intent past it can no longer be prepared
       // (CROSS_J_EXPIRES_AT_INVALID halted the hub on the next wake).
-      isCrossJurisdictionRouteExpired(route, env.state.timestamp)
+      isCrossJurisdictionRouteExpired(route, env.state.timestamp) ||
+      !room.fits(route)
     ) continue;
+    room.reserve(route);
     const preparedRoute = buildPreparedCrossJurisdictionRoute(route, {
       runtimeSeed: env.runtimeSeed,
       now: env.state.timestamp,

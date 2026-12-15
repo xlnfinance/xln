@@ -228,9 +228,10 @@ describe('TS worker cross-j opening cohort', () => {
           account, timestamp: 1_000, jHeight: 0, entityTimestamp: 1_000, finalizedJHeight: 0,
         })), envelopeUpdates: [], materializeAccountIds: [] });
       expect(result.generatedAdmissions).toHaveLength(1);
-      expect(result.proposals.map(row => row.accountId)).toEqual([downstream]);
-      expect(account.pendingFrame).toBeUndefined();
-      expect(account.mempool.map(tx => tx.type)).toEqual([...txs.map(tx => tx.type), 'htlc_resolve']);
+      expect(result.proposals.map(row => row.accountId)).toEqual([downstream, accountId]);
+      // The refund does not wait for the opening's reciprocal leg.
+      expect(account.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['htlc_resolve']);
+      expect(account.mempool).toEqual(txs);
     } finally {
       await authority.close();
     }

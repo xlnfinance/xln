@@ -255,6 +255,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   private inboundResults: HandleAccountInputResult[] = [];
   private inboundCursor = 0;
   private admissionRequests: AccountAuthorityInputRequest[] = [];
+  private readonly stagedTxs = new Map<string, AccountTx[]>();
   private envelopeUpdates: Array<Readonly<{
     accountId: string;
     update: AccountEnvelopeUpdate;
@@ -317,6 +318,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     this.inboundResults = [];
     this.inboundCursor = 0;
     this.admissionRequests = [];
+    this.stagedTxs.clear();
     this.envelopeUpdates = [];
     this.preparedProposalIds = [];
     this.proposalResults = [];
@@ -612,11 +614,8 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     assertNoTypeScriptAccountExecution(this);
   }
 
-  hasQueuedSettlementTransition(accountId: string): boolean {
-    return this.admissionRequests.some(request =>
-      toEntityId(request.account.proofHeader.toEntity) === toEntityId(accountId)
-      && request.input.kind === 'enqueue'
-      && request.input.txs.some(tx => tx.type === 'settle_transition'));
+  stagedAccountTxs(accountId: string): readonly AccountTx[] {
+    return this.stagedTxs.get(toEntityId(accountId)) ?? [];
   }
 
   peekInboundPreState(
@@ -652,6 +651,10 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         return prepared.result;
       }
       this.admissionRequests.push(request);
+      const stagedId = toEntityId(request.account.proofHeader.toEntity);
+      const staged = this.stagedTxs.get(stagedId);
+      if (staged) staged.push(...request.input.txs);
+      else this.stagedTxs.set(stagedId, [...request.input.txs]);
       return accountInputApplied({ events: [], admittedAccountTxCount: request.input.txs.length });
     }
     const expected = this.inboundRequests[this.inboundCursor];

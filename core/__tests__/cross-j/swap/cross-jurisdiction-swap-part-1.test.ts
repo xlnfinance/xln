@@ -82,6 +82,8 @@ import {
 } from '../../../runtime/delivery/topology/entity-routing';
 
 import {
+  putTestAccountDelta,
+  getTestAccountForWrite,
   addReplica,
   addr,
   entity,
@@ -532,6 +534,8 @@ describe('cross-jurisdiction hashledger swap', () => {
     const proposerTargetHubState = makeState(targetHub, targetHubSigner, targetJ, targetUser);
     proposerState.timestamp = 10_000;
     proposerTargetHubState.timestamp = 10_000;
+    const targetAccount = getTestAccountForWrite(proposerTargetHubState, targetUser);
+    putTestAccountDelta(targetAccount, { ...targetAccount.state.deltas.get(1)!, tokenId: 2 });
     const validatorState = createEntityFrameCandidateState(proposerState);
     const validatorTargetHubState = createEntityFrameCandidateState(proposerTargetHubState);
     installJurisdictions(proposerEnv, sourceJ, targetJ);

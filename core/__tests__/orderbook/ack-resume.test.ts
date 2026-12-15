@@ -43,6 +43,9 @@ import { applyEntityFrameWithMaterializedTestInfraContext } from '../helpers/ent
 import { accountInputAck } from '../../account/consensus/flush';
 import { releasedSamePairs } from '../../entity/tx/handlers/account/orderbook/same/ack-resume';
 import { createEntityFrameCandidateState } from '../../entity/state-clone';
+import { prepareLocallyAuthoredEntityTxs } from '../../entity/command';
+import { runAccountAuthorityEntityStage } from '../../entity/consensus/account/execution-stage';
+import { TsAccountWorkerAuthority } from '../../runtime/workers/account';
 
 const price = 25_000_000n;
 const setup = () => {
@@ -406,4 +409,33 @@ test('only a released debit with a live crossing schedules its indexed pair', as
   expect(() => releasedSamePairs(initial, missing, acknowledged)).toThrow('ORDERBOOK_CACHE_MISMATCH');
   current.mempool = [{ type: 'swap_resolve', data: { offerId: ask.offerId, fillRatio: 0, cancelRemainder: true } }];
   expect(releasedSamePairs(initial, committed, acknowledged)).toEqual([]);
+});
+
+// The worker executor keeps same-frame Account work out of `mempool` until the frame ends.
+test.each([0, 1])('a payment queued in the same frame takes its capacity before matching, workers=%d', async workers => {
+  const { env, before, hub, maker, ask, input } = await crossed(offer => offer.wantAmount);
+  for (const replica of env.state.jReplicas.values()) {
+    Object.assign(replica, {
+      blockNumber: 0n, stateRoot: null, mempool: [], blockDelayMs: 0, lastBlockTimestamp: 0, position: { x: 0, y: 0, z: 0 },
+    });
+  }
+  const payment = prepareLocallyAuthoredEntityTxs(env, before, hub.signer, [{
+    type: 'directPayment',
+    data: { targetEntityId: maker.id, tokenId: ask.wantTokenId, amount: 1n, route: [hub.id, maker.id], deliveryMode: 'direct' },
+  }]);
+  const batch = [...payment, await input()];
+  const apply = () => applyEntityFrameWithMaterializedTestInfraContext(env, before, batch);
+  const authority = workers > 0 ? new TsAccountWorkerAuthority(env, workers) : undefined;
+  try {
+    const { newState } = await runAccountAuthorityEntityStage(env, authority ? {
+      ownerEntityId: hub.id, ownerSignerId: hub.signer, provider: authority.provider,
+      occurrence: { kind: 'runtime-input', inputIndex: 0 }, deferProposal: false,
+    } : null, apply);
+    expect(matchedBook(newState).updated.tradeCount).toBe(0);
+    const account = newState.accounts.get(maker.id);
+    expect(account?.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['direct_payment', 'swap_resolve']);
+    expect(account?.mempool).toEqual([]);
+  } finally {
+    await authority?.close();
+  }
 });

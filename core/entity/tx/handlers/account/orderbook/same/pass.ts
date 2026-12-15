@@ -15,6 +15,7 @@ import {
   type BookOrderState,
   type OrderbookExtState,
 } from '../../../../../../books/swap';
+import { getAccountPerspective } from '../../../../../../account/state/perspective';
 import { hasPendingSettlementTransition } from '../../../../../../account/tx/handlers/settlement/transition';
 import { SWAP_CONSTANTS } from '../../../../../../config/constants';
 import type { SwapPairPolicy } from '../../../../../../account/utils';
@@ -46,6 +47,7 @@ export type SameOrderbookProcessInput = {
   bookUpdates: { pairId: string; book: BookState }[];
   accountTxs: AccountTxTarget[];
   queuedSwapResolutions: Set<string>;
+  stagedAccountTxs: (accountId: string) => readonly AccountTx[];
 };
 
 export type SameOrderbookPass = SameOrderbookProcessInput & {
@@ -161,13 +163,13 @@ export const buildLiveSameOfferMeta = (
 };
 
 /**
- * Most our outbound tx can take from this Account's outCapacity. 'all' means its data bounds neither
- * the token nor the amount.
+ * Most our outbound tx can take from this Account's outCapacity. We pay unless it names the payer.
+ * 'all' means its data bounds neither the token nor the amount.
  */
 export const outboundDebit = (
   account: AccountReplica,
   tx: AccountTx,
-): { tokenId: number; amount: bigint } | 'all' | undefined => {
+): { tokenId: number; amount: bigint; payerIsLeft?: boolean } | 'all' | undefined => {
   switch (tx.type) {
     case 'direct_payment':
     case 'htlc_lock':
@@ -177,16 +179,16 @@ export const outboundDebit = (
     case 'lending_close_payout':
       return { tokenId: tx.data.tokenId, amount: tx.data.amount };
     case 'cross_pull_lock': {
-      // The source lock holds the peer's funds. The sign of a target lock only names the side that pays.
-      const { tokenId, amount, crossJurisdiction: { leg } } = tx.data;
-      return { tokenId, amount: leg === 'source' ? 0n : amount < 0n ? -amount : amount };
+      const { tokenId, amount } = tx.data;
+      return { tokenId, amount: amount < 0n ? -amount : amount, payerIsLeft: amount < 0n };
     }
     case 'request_collateral':
       return { tokenId: tx.data.tokenId, amount: tx.data.feeAmount };
     case 'set_credit_limit':
       return { tokenId: tx.data.tokenId, amount: 0n };
     case 'swap_offer':
-      return { tokenId: tx.data.giveTokenId, amount: tx.data.giveAmount };
+      // The cross-j source lock already holds its offer's funds.
+      return { tokenId: tx.data.giveTokenId, amount: tx.data.crossJurisdiction ? 0n : tx.data.giveAmount };
     case 'swap_resolve': {
       const queuedOffer = account.state.swapOffers.get(tx.data.offerId);
       const amount = tx.data.fillRatio === 0 ? 0n : tx.data.executionWantAmount;
@@ -208,9 +210,29 @@ export const hasPendingFrameTokenDebit = (account: AccountReplica, tokenId: numb
     return debit === 'all' || debit?.tokenId === tokenId;
   }));
 
+/** What these uncommitted txs can still take from one side's outCapacity in tokenId. */
+export const queuedTokenDebit = (
+  account: AccountReplica,
+  txs: readonly AccountTx[],
+  tokenId: number,
+  payerIsLeft: boolean,
+): bigint => {
+  const { iAmLeft } = getAccountPerspective(account.state, account.proofHeader.fromEntity);
+  let total = 0n;
+  for (const tx of txs) {
+    const debit = outboundDebit(account, tx);
+    if (debit && debit !== 'all' && debit.tokenId === tokenId && (debit.payerIsLeft ?? iAmLeft) === payerIsLeft) {
+      total += debit.amount;
+    }
+  }
+  return total;
+};
+
 /** Only an ACK can tell how much of tokenId is left; a settlement has no fixed debit even while queued. */
-export const awaitsTokenDebit = (account: AccountReplica, tokenId: number): boolean =>
-  hasPendingSettlementTransition(account) || hasPendingFrameTokenDebit(account, tokenId);
+export const awaitsTokenDebit = (pass: SameOrderbookPass, accountId: string, account: AccountReplica, tokenId: number): boolean =>
+  hasPendingSettlementTransition(account)
+  || pass.stagedAccountTxs(accountId).some(tx => tx.type === 'settle_transition')
+  || hasPendingFrameTokenDebit(account, tokenId);
 
 export const classifySameBookMaker = (
   pass: SameOrderbookPass,
@@ -235,7 +257,7 @@ export const classifySameBookMaker = (
   }
   if (
     hasQueuedSwapResolveForEntityState(pass.hubState, pass.queuedSwapResolutions, meta.accountId, meta.offerId)
-    || awaitsTokenDebit(account, meta.wantTokenId)
+    || awaitsTokenDebit(pass, accountId, account, meta.wantTokenId)
   )
     return 'suspended';
   pass.orderbookOfferMeta.set(order.orderId, meta);

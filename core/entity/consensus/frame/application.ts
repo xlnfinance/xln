@@ -480,7 +480,7 @@ const materializeSettlementContinuation = async (
   const stage = context.env.accountAuthorityEntityStage;
   const disposition = selectSettlementContinuation(
     state,
-    stage ? accountId => stage.hasQueuedSettlementTransition(accountId) : undefined,
+    stage ? accountId => stage.stagedAccountTxs(accountId).some(tx => tx.type === 'settle_transition') : undefined,
   );
   if (disposition.kind === 'none' || disposition.kind === 'wait') return state;
   if (disposition.kind === 'discard') {
@@ -954,7 +954,7 @@ const collectOffersForMatching = (
 type OrderbookMatchResult = ReturnType<typeof processOrderbookSwaps>;
 
 const applyOrderbookAccountTxs = async (
-  context: ApplyOrderbookMatchingContext,
+  context: Pick<ApplyOrderbookMatchingContext, 'accountConsensusContext' | 'currentEntityState' | 'proposableAccounts' | 'storageChanges'>,
   result: OrderbookMatchResult,
   accountOutputVerifiedOffers: ReadonlySet<string>,
 ): Promise<void> => {
@@ -1082,6 +1082,7 @@ async function applyOrderbookMatching(context: ApplyOrderbookMatchingContext): P
     tokenRegistry: registry,
     candidateEffects: context.candidateEffects,
     resumeSamePairIds,
+    stagedAccountTxs: accountId => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [],
   });
   stats.orderbookMatched = true;
   stats.orderbookMempoolOps = matchResult.accountTxs.length;
@@ -1107,10 +1108,8 @@ type ApplySwapCancelRequestsContext = {
 async function applySwapCancelRequests(context: ApplySwapCancelRequestsContext): Promise<void> {
   const {
     env,
-    accountConsensusContext,
     currentEntityState,
     allSwapCancelRequests,
-    proposableAccounts,
     allOutputs,
     storageChanges,
   } = context;
@@ -1127,14 +1126,7 @@ async function applySwapCancelRequests(context: ApplySwapCancelRequestsContext):
   if (!currentEntityState.orderbookExt) return;
 
   const cancelResult = processOrderbookCancels(currentEntityState, localBookCancels);
-  for (const { accountId, tx } of cancelResult.accountTxs) {
-    const account = getEntityAccountForWrite(currentEntityState.accounts, accountId);
-    if (!account) continue;
-    const admission = await applyAccountInput(accountConsensusContext, account, { kind: 'enqueue', txs: [tx] });
-    if (!admission.ok || admission.admittedAccountTxCount === 0) continue;
-    markProposableAccount(proposableAccounts, accountId);
-    recordFrameAccountChange(storageChanges, currentEntityState.entityId, accountId);
-  }
+  await applyOrderbookAccountTxs(context, cancelResult, new Set());
   for (const fill of cancelResult.crossJurisdictionFills) {
     applyCrossJurisdictionOrderbookFill(env, currentEntityState, fill, allOutputs, storageChanges);
   }

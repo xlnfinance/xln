@@ -11,7 +11,8 @@ import { flushDeferredHashLadderReveals, queueHashLadderRevealRegistration } fro
 import { handleCrossJurisdictionSalvageEntityTx } from '../../../entity/tx/handlers/cross-j/salvage';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { AccountTx } from '../../../types/account';
-import { addr, entity, makeJurisdiction, jref, makeState, installJurisdictions, getTestAccountForWrite } from '../../helpers/cross-j';
+import { addReplica, addr, entity, makeJurisdiction, jref, makeState, installJurisdictions, getTestAccountForWrite, putTestAccountDelta } from '../../helpers/cross-j';
+import { selectCrossJOpeningAccountProposalTxs } from '../../../entity/transition/cross-j-proposer-materialization';
 import { clearEntityFrameEvents, readEntityFrameEvents } from '../../../entity/frame-events';
 import { createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { computeEntityConsensusSectionDigestsCold } from '../../../entity/consensus/state-root';
@@ -74,30 +75,47 @@ test('review 2: target hub refuses registration of different ladders', async () 
   expect(readEntityFrameEvents(result.newState)).toEqual([{ type: 'status', message: `❌ Cross-j register ${route.orderId} rejected before Account queue: Cross-j pull ladders do not match` }]);
 });
 
-// Registration checks committed capacity only, so one user can queue two openings that spend it twice.
-test('an opening that no longer fits the Account waits with its offer, never halts the Hub', async () => {
+test('an opening counts queued openings, and one that lost its capacity holds back no other work', async () => {
   const { state, env } = context('sourceHub');
+  const target = context('targetHub').state;
+  addReplica(env, state, addr('32'));
+  addReplica(env, target, addr('33'));
   const consensus = createAccountConsensusContext(env);
-  const capacity = deriveDelta(state.accounts.get(entity('01'))!.state.deltas.get(1)!, true).outCapacity;
-  let current = state;
-  for (const orderId of ['first', 'second']) {
-    const { source, target, ...rest } = intent();
+  const funded = state.accounts.get(entity('01'))!.state.deltas.get(1)!;
+  const amount = deriveDelta(funded, true).outCapacity;
+  const register = async (hub: typeof state, peer: string, orderId: string) => {
+    const { source, target: payout, ...rest } = intent();
     const route = buildPreparedCrossJurisdictionRoute({
-      ...rest, orderId, source: { ...source, amount: capacity }, target: { ...target, amount: capacity },
+      ...rest, orderId, source: { ...source, amount }, target: { ...payout, amount },
     }, { runtimeSeed: 'review-seed', now: 1000 });
-    const registered = await applyEntityTx(env, current, {
+    const result = await applyEntityTx(env, hub, {
       type: 'registerCrossJurisdictionSwap', data: { route: { ...route, status: 'resting' } },
     });
-    current = registered.newState;
-    const txs = (registered.accountTxs ?? []).map(({ tx }) => tx);
-    expect(txs.map(tx => tx.type)).toEqual(['cross_pull_lock', 'swap_offer']);
-    await applyAccountInput(consensus, getTestAccountForWrite(current, entity('01')), { kind: 'enqueue', txs });
+    const txs = (result.accountTxs ?? []).map(({ tx }) => tx);
+    if (txs.length > 0) await applyAccountInput(consensus, getTestAccountForWrite(hub, peer), { kind: 'enqueue', txs });
+    return { txs: txs.map(tx => tx.type), events: readEntityFrameEvents(result.newState) };
+  };
+  expect((await register(state, entity('01'), 'first')).txs).toEqual(['cross_pull_lock', 'swap_offer']);
+  expect((await register(target, entity('04'), 'first')).txs).toEqual(['cross_pull_lock']);
+  const second = await register(state, entity('01'), 'second');
+  expect(second.txs).toEqual([]);
+  expect(second.events.at(-1)).toEqual({ type: 'status',
+    message: `❌ Cross-j register second rejected before Account queue: Insufficient pull capacity: need ${amount}, available 0` });
+
+  // The user revokes the capacity after admission, while both Hub Accounts hold unrelated work.
+  const work: AccountTx = { type: 'set_credit_limit', data: { tokenId: 1, amount: 5n } };
+  for (const [hub, peer] of [[state, '01'], [target, '04']] as const) {
+    await applyAccountInput(consensus, getTestAccountForWrite(hub, entity(peer)), { kind: 'enqueue', txs: [work] });
   }
-  const account = getTestAccountForWrite(current, entity('01'));
-  const waiting = account.mempool.slice(2);
+  const account = getTestAccountForWrite(state, entity('01'));
+  const opening = account.mempool.slice(0, 2);
+  expect(selectCrossJOpeningAccountProposalTxs(env, state, account)).toEqual(opening);
+  putTestAccountDelta(account, { ...funded, leftCreditLimit: 0n });
+  expect(selectCrossJOpeningAccountProposalTxs(env, state, account)).toEqual([work]);
+  expect(selectCrossJOpeningAccountProposalTxs(env, target, target.accounts.get(entity('04'))!)).toEqual([work]);
   await proposeAccountFrame(consensus, account, 1000, 0);
-  expect(account.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['cross_pull_lock', 'swap_offer']);
-  expect(account.mempool).toEqual(waiting);
+  expect(account.pendingFrame?.accountTxs).toEqual([work]);
+  expect(account.mempool).toEqual(opening);
 });
 
 for (const role of ['sourceHub', 'targetHub', 'sourceUser', 'targetUser'] as const) {

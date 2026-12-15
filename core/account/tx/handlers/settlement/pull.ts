@@ -212,10 +212,11 @@ const validatePullHashMaterial = (
   return null;
 };
 
-const getPullCapacityError = (account: AccountState, tokenId: number, amount: bigint): string | null => {
+/** `reserved` is what the payer's uncommitted openings already take from the same token. */
+export const getPullCapacityError = (account: AccountState, tokenId: number, amount: bigint, reserved = 0n): string | null => {
   const delta = account.deltas.get(tokenId) ?? createDefaultDelta(tokenId);
   const absAmount = absBigInt(amount);
-  const loserCapacity = deriveDelta(delta, amount < 0n).outCapacity;
+  const loserCapacity = deriveDelta(delta, amount < 0n).outCapacity - reserved;
   return absAmount > loserCapacity ? `Insufficient pull capacity: need ${absAmount}, available ${loserCapacity}` : null;
 };
 
@@ -248,9 +249,9 @@ const getPullLockDisputeGasError = (account: AccountState, accountTx: PullLockTx
 
 /** Non-mutating preflight shared by Entity and Account; reserve one new clause
  * for a pull before queueing. Account apply checks the actual resulting proof. */
-export const getPullLockAdmissionError = (account: AccountState, accountTx: PullLockTx): string | null =>
+export const getPullLockAdmissionError = (account: AccountState, accountTx: PullLockTx, reserved = 0n): string | null =>
   getPullLockCoreAdmissionError(account, accountTx) ??
-  getPullCapacityError(account, accountTx.data.tokenId, accountTx.data.amount) ??
+  getPullCapacityError(account, accountTx.data.tokenId, accountTx.data.amount, reserved) ??
   getPullLockDisputeGasError(account, accountTx);
 
 export async function handlePullLock(

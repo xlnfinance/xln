@@ -67,7 +67,8 @@ export type AccountAuthorityInboundPreState = Readonly<{
 
 /** Narrow child-machine capability; lifecycle ownership remains in Runtime. */
 export interface AccountAuthorityEntityStageCapability extends AccountAuthorityExecutionScope {
-  hasQueuedSettlementTransition(accountId: string): boolean;
+  /** Account work queued in this Entity frame; it reaches `mempool` only when the workers apply it. */
+  stagedAccountTxs(accountId: string): readonly import('../types/account').AccountTx[];
   peekInboundPreState?(
     accountId: string,
     input: import('../types/account').AccountInput,

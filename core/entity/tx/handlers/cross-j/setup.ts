@@ -42,6 +42,7 @@ import {
   isCrossJurisdictionBookRiskRejection,
 } from '../../../../extensions/cross-j/orderbook';
 import { getPullLockAdmissionError } from '../../../../account/tx/handlers/settlement/pull';
+import { queuedTokenDebit } from '../account/orderbook/same/pass';
 
 type EntityTxOf<T extends EntityTx['type']> = Extract<EntityTx, { type: T }>;
 
@@ -549,7 +550,14 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
       if (!pullTx || pullTx.type !== 'cross_pull_lock') {
         throw haltRuntimeFailure("CROSS_J_REGISTER_PULL_TX_MISSING", `CROSS_J_REGISTER_PULL_TX_MISSING:${route.orderId}`);
       }
-      const admissionError = getPullLockAdmissionError(account.state, pullTx);
+      // Every opening and payment we queued earlier takes its capacity first.
+      const queued = [
+        ...(account.pendingFrame?.accountTxs ?? []),
+        ...account.mempool,
+        ...(env.accountAuthorityEntityStage?.stagedAccountTxs(localPeer) ?? []),
+      ];
+      const reserved = queuedTokenDebit(account, queued, pullTx.data.tokenId, pullTx.data.amount < 0n);
+      const admissionError = getPullLockAdmissionError(account.state, pullTx, reserved);
       if (admissionError) {
         addMessage(newState, `❌ Cross-j register ${route.orderId} rejected before Account queue: ${admissionError}`);
         return { newState, outputs: [] };

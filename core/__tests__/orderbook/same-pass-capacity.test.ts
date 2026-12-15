@@ -111,6 +111,7 @@ const match = (
     bookUpdates: [],
     accountTxs,
     queuedSwapResolutions: new Set(),
+    stagedAccountTxs: () => [],
   });
   prepare?.(accounts);
   for (const offer of offers) processSameOrderbookOffer(pass, offer);

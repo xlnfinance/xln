@@ -137,6 +137,7 @@ export function processOrderbookSwaps(
       bookUpdates,
       accountTxs,
       queuedSwapResolutions,
+      stagedAccountTxs: options.stagedAccountTxs ?? (() => []),
     },
     options.resumeSamePairIds ?? [],
   );

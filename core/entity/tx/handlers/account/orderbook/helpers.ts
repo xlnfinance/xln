@@ -45,6 +45,7 @@ import {
   getCrossJurisdictionRouteRemainingAmounts,
   type CrossMarketOffer,
 } from '../../../../../extensions/cross-j/orderbook';
+import type { AccountTx } from '../../../../../types/account';
 import type { EntityCandidateEffect, EntityState } from '../../../../types';
 import { normalizeSwapOfferForOrderbook } from '../../../../../books/swap/swap-execution';
 import { resolveStoredOfferEntityRefs } from './offers';
@@ -54,6 +55,7 @@ export type OrderbookProcessOptions = {
   tokenRegistry: readonly Readonly<{ tokenId: number; decimals: number }>[];
   candidateEffects?: EntityCandidateEffect[];
   resumeSamePairIds?: readonly string[];
+  stagedAccountTxs?: (accountId: string) => readonly AccountTx[];
 };
 
 type NamespacedOrderRef = {
