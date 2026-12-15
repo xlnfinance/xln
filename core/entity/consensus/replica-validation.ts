@@ -1,5 +1,5 @@
 import { LIMITS } from '../../config/constants';
-import { log } from '../../support/diagnostics';
+import { entityLog } from './entity-log';
 import {
   FinancialDataCorruptionError,
   rejectUnexpectedKeys,
@@ -79,18 +79,18 @@ export const validateEntityInputPayload = (input: Record<string, unknown>, conte
 export const isEntityInputWellFormed = (input: EntityInput): boolean => {
   try {
     if (!input.entityId || typeof input.entityId !== 'string') {
-      log.error(`❌ Invalid entityId: ${input.entityId}`);
+      entityLog.warn('input.rejected', { reason: 'ENTITY_ID_INVALID', entityId: String(input.entityId) });
       return false;
     }
     const phaseError = getEntityInputPhaseCombinationError(input);
     if (phaseError) {
-      log.error(`❌ Invalid EntityInput phase combination: ${phaseError}`);
+      entityLog.warn('input.rejected', { reason: 'PHASE_COMBINATION_INVALID', detail: phaseError });
       return false;
     }
     validateEntityInputPayload({ ...input }, 'EntityInput');
     return true;
   } catch (error) {
-    log.error(`❌ Input validation error: ${error}`);
+    entityLog.warn('input.rejected', { reason: 'SHAPE_INVALID', detail: String(error) });
     return false;
   }
 };
@@ -128,18 +128,7 @@ export const getEntityMempoolAdmissionError = (
 };
 
 export const validateVotingPower = (power: bigint): boolean => {
-  try {
-    if (power < 0n) {
-      log.error(`❌ Negative voting power: ${power}`);
-      return false;
-    }
-    if (power > BigInt(Number.MAX_SAFE_INTEGER)) {
-      log.error(`❌ Voting power overflow: ${power} > ${Number.MAX_SAFE_INTEGER}`);
-      return false;
-    }
-    return true;
-  } catch (error) {
-    log.error(`❌ Voting power validation error: ${error}`);
-    return false;
-  }
+  if (power >= 0n && power <= BigInt(Number.MAX_SAFE_INTEGER)) return true;
+  entityLog.error('voting_power.out_of_range', { power: power.toString() });
+  return false;
 };

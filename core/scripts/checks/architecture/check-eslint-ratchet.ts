@@ -16,8 +16,8 @@ type EslintFile = {
 
 const DEBT_RULES = new Set(['import/no-duplicates', 'no-restricted-properties']);
 // Exact debt decreases when audited code is removed (failure scan and settlement diagnostics use safeStringify); new violations remain forbidden.
-const DEBT_COUNT = 267;
-const DEBT_SHA256 = '4226abb94ecf00d83f49198af3b462d612b5eaf45926f31c70f1cd83da13eae1';
+const DEBT_COUNT = 259;
+const DEBT_SHA256 = '0184efca63bde874b640c6ce374576e4898b39a13aab1decd49490b0a942455d';
 const outputPath = `${tmpdir()}/xln-eslint-${String(process.pid)}.json`;
 
 const result = spawnSync('bunx', ['eslint', 'core', '--ext', '.ts', '--format', 'json', '--output-file', outputPath], {

@@ -245,8 +245,9 @@ const selectAtomicPrefix = (
 ): number => {
   let cursor = 0;
   let selectedWeight = 0;
-  while (cursor < inputs.length && (cursor === 0 || selectedWeight < limit)) {
-    const input = inputs[cursor]!;
+  while (cursor === 0 || selectedWeight < limit) {
+    const input = inputs[cursor];
+    if (!input) break;
     const next = inputs[cursor + 1];
     const unit = atomicPairInputsMatch(input, next) ? [input, next] : [input];
     const unitWeight = unit.reduce((total, leg) => total + weightOf(leg), 0);

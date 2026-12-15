@@ -6,7 +6,6 @@ import { forkEntityReplicaForInput } from '../../replica/replica-clone';
 import type { EntityInput, EntityReplica } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
-import { log } from '../../../support/diagnostics';
 import { copyLocalEntityLeaderTimeoutVoteAuthorization } from '../leader';
 import {
   type ApplyEntityInputContext,
@@ -96,19 +95,13 @@ export const prepareEntityInputIngress = (
     trustedLocalCrossJurisdiction,
   );
   if (admissionError) {
-    log.error(
-      `❌ Entity mempool admission rejected for ${ingressInput.entityId}: ${admissionError}`,
-    );
+    entityLog.warn('input.mempool_admission_rejected', { entityId: ingressInput.entityId, reason: admissionError });
     return rejectIngress('ENTITY_MEMPOOL_ADMISSION_REJECTED', replica);
   }
 
   // Validate the exact wire bytes before canonical clone normalization can
   // discard forbidden fields or coerce malformed signature containers.
   if (!isEntityInputWellFormed(ingressInput)) {
-    const detail =
-      `entityId=${ingressInput.entityId} ` +
-      `txs=${ingressInput.entityTxs?.map(tx => tx.type).join(',') || 'none'}`;
-    log.error(`❌ Invalid ingress input for ${ingressInput.entityId}: ${detail}`);
     return rejectIngress('ENTITY_INPUT_INVALID', replica);
   }
   const accountInputOnly = Boolean(

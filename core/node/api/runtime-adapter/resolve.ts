@@ -73,7 +73,7 @@ const mayStillStart = (env: RuntimeReplica, replica: EntityReplica, description:
     env.networkInbox,
     env.pendingNetworkOutputs,
   ];
-  return safeStringify(queues).includes(JSON.stringify(description).slice(1, -1));
+  return safeStringify(queues).includes(safeStringify(description).slice(1, -1));
 };
 
 const readQueuedPayment = (ctx: RuntimeAdapterResolveContext, entityId: string, query?: RuntimeAdapterReadQuery) => {

@@ -7,7 +7,7 @@ import type {
   AccountTx,
   HtlcLock,
 } from '../../../../types/account';
-import type { EntityCandidateEffect, EntityInput, EntityState } from '../../../types';
+import type { EntityCandidateEffect, EntityInput, EntityState, PaybookEntry } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import { HEAVY_LOGS } from '../../../../support/debug-flags';
 import { encryptedHtlcLayer, hashEncryptedHtlcLayer } from '../../../../protocol/htlc/codec/onion-layer';
@@ -90,6 +90,13 @@ const requirePreparedHtlcEntry = (
   return prepared;
 };
 
+// The payee knows our hashlock and secret. Without equal token and amount it
+// could send one unit back and have our full payment reported as received.
+const closesOwnCircularPayment = (
+  route: PaybookEntry | undefined, lock: HtlcLock, outcome: PreparedHtlcEntry['outcome'],
+): boolean => outcome.kind === 'final' && route?.originated === true && !hasInboundPayment(route)
+  && route.tokenId === lock.tokenId && route.amount === lock.amount;
+
 const applyPreparedHtlcOutcome = (
   ctx: HtlcFollowupContext,
   lock: HtlcLock,
@@ -102,13 +109,7 @@ const applyPreparedHtlcOutcome = (
     throw new Error(`PAYBOOK_LOCK_ID_MUST_EQUAL_HASHLOCK:${lock.lockId}:${lock.hashlock}`);
   }
   const existingRoute = bookIntentSlot.getPaybookEntry(ctx.newState, lock.hashlock);
-  // The payee knows our hashlock and secret. Without equal token and amount it
-  // could send one unit back and have our full payment reported as received.
-  const closesOriginatedSelfCycle = prepared.outcome.kind === 'final'
-    && existingRoute?.originated === true
-    && !hasInboundPayment(existingRoute)
-    && existingRoute.tokenId === lock.tokenId
-    && existingRoute.amount === lock.amount;
+  const closesOriginatedSelfCycle = closesOwnCircularPayment(existingRoute, lock, prepared.outcome);
   if ((existingRoute && !closesOriginatedSelfCycle) || prepared.outcome.kind === 'reject') {
     const reason = existingRoute
       ? 'hashlock_already_active'

@@ -1,6 +1,4 @@
 import { shortHash, shortId } from '../../../support/logger';
-import { DEBUG } from '../../../support/debug-flags';
-import { log } from '../../../support/diagnostics';
 import { finalizeCommitNotification } from '../commit/finalization';
 import { getEntityHashManifestMismatch } from '../input/hanko-witness';
 import {
@@ -189,15 +187,6 @@ export const handleHashPrecommits = async (
   const power = calculateQuorumPower(authorityConfig, signers);
   if (!validateVotingPower(power)) {
     throw new Error(`ENTITY_CONSENSUS_FATAL_INVALID_VOTING_POWER:${power}`);
-  }
-  if (DEBUG) {
-    const totalShares = Object.values(
-      authorityConfig.shares,
-    ).reduce((sum, value) => sum + value, 0n);
-    log.info(
-      `    🔍 Threshold check: ${power} / ${totalShares} ` +
-        `[${((Number(power) / Number(authorityConfig.threshold)) * 100).toFixed(1)}%]`,
-    );
   }
   if (power < authorityConfig.threshold) return null;
 

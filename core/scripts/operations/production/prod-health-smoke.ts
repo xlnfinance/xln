@@ -2,6 +2,7 @@
 
 import { readFileSync } from 'node:fs';
 import { isRecord } from '../../../support/boundary-guards';
+import { safeStringify } from '../../../protocol/serialization';
 
 type HealthSmokeArgs = {
   baseUrl: string;
@@ -81,14 +82,14 @@ export const parseExpectedChainIds = (raw: string | true | undefined): number[] 
 export const validateAttachedChains = (source: { attachedChainIds?: unknown } | undefined, expected: number[]): string[] => {
   const actual = source?.attachedChainIds;
   return Array.isArray(actual) && actual.length === expected.length && expected.every((chainId, index) => actual[index] === chainId)
-    ? [] : [`ATTACHED_CHAIN_IDS_MISMATCH:expected=${expected.join(',')}:actual=${JSON.stringify(actual ?? null)}`];
+    ? [] : [`ATTACHED_CHAIN_IDS_MISMATCH:expected=${expected.join(',')}:actual=${safeStringify(actual ?? null)}`];
 };
 
 const readPublicChainId = async (url: string, timeoutMs: number): Promise<number> => {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
+    body: safeStringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
     signal: AbortSignal.timeout(timeoutMs),
   });
   const payload = await response.json() as { result?: unknown };
@@ -295,8 +296,8 @@ const validateTowerHealth = async (towerUrl: string, timeoutMs: number): Promise
   const response = await fetchWithTimeout(healthUrl, timeoutMs);
   requireCondition(response.ok, `tower health HTTP ${response.status}: ${healthUrl}`);
   const payload = await response.json() as Record<string, unknown>;
-  requireCondition(payload['ok'] === true, `tower health ok is not true: ${JSON.stringify(payload)}`);
-  requireCondition(payload['service'] === 'xln-watchtower', `tower service is not xln-watchtower: ${JSON.stringify(payload)}`);
+  requireCondition(payload['ok'] === true, `tower health ok is not true: ${safeStringify(payload)}`);
+  requireCondition(payload['service'] === 'xln-watchtower', `tower service is not xln-watchtower: ${safeStringify(payload)}`);
   return payload;
 };
 
@@ -314,7 +315,7 @@ export const buildProdHealthFailureSummary = (
     hubs?: Array<{ name?: string; online?: boolean; selfRelayPresence?: boolean }>;
   },
   metrics = '',
-): string => JSON.stringify({
+): string => safeStringify({
   coreOk: health.coreOk,
   systemOk: health.systemOk,
   degraded: health.degraded,
@@ -413,7 +414,7 @@ const main = async (): Promise<void> => {
   const blockingIncidents = getBlockingOpenIncidents(incidentsPayload.incidents);
   requireCondition(
     blockingIncidents.length === 0,
-    `OPEN_DEBUG_INCIDENTS_BLOCK_RELEASE:${JSON.stringify(blockingIncidents)}`,
+    `OPEN_DEBUG_INCIDENTS_BLOCK_RELEASE:${safeStringify(blockingIncidents)}`,
   );
 
   const healthRes = await fetchWithTimeout(`${args.baseUrl}/api/health`, args.timeoutMs, operatorToken);
@@ -464,13 +465,13 @@ const main = async (): Promise<void> => {
   const fatalFailures = getFatalHealthFailures(health.failures);
   requireCondition(
     fatalFailures.length === 0,
-    `health.failures has fatal entries: ${JSON.stringify(fatalFailures)} ${healthSummary}`,
+    `health.failures has fatal entries: ${safeStringify(fatalFailures)} ${healthSummary}`,
   );
   if (!args.allowDegraded) {
     const fatalDegraded = getFatalDegradedReasons(health.degraded);
     requireCondition(
       fatalDegraded.length === 0,
-      `health.degraded has fatal entries: ${JSON.stringify(fatalDegraded)} (full=${JSON.stringify(health.degraded)})`,
+      `health.degraded has fatal entries: ${safeStringify(fatalDegraded)} (full=${safeStringify(health.degraded)})`,
     );
   }
 
@@ -502,7 +503,7 @@ const main = async (): Promise<void> => {
   }
 
   console.log('✅ prod-health-smoke passed');
-  console.log(JSON.stringify({
+  console.log(safeStringify({
     baseUrl: args.baseUrl,
     coreOk: health.coreOk,
     systemOk: health.systemOk,
@@ -518,7 +519,7 @@ const main = async (): Promise<void> => {
     towerCount: towerHealth.length,
     openIncidents: blockingIncidents.length,
     source: health.source ?? null,
-  }, null, 2));
+  }, 2));
 };
 
 if (import.meta.main) {

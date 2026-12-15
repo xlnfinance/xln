@@ -4,7 +4,6 @@ import { createOrderbookExtState, spreadDistributionTotal, validateSpreadDistrib
 import type { EntityInput, EntityState, Proposal } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
-import { log } from '../../../../support/diagnostics';
 import {
   isProfileEntityKind,
   isProfileEntitySector,
@@ -29,18 +28,6 @@ import { normalizeEntityRef } from '../../account-key';
 
 const basicLog = createStructuredLogger('entity.basic');
 
-const validateMessage = (message: string): boolean => {
-  if (message.length > 1000) {
-    log.error(`❌ Message too long: ${message.length} > 1000 chars`);
-    return false;
-  }
-  if (message.length === 0) {
-    log.error('❌ Empty message not allowed');
-    return false;
-  }
-  return true;
-};
-
 type BasicEntityTxResult = {
   newState: EntityState;
   outputs: EntityInput[];
@@ -56,8 +43,8 @@ export const handleChatEntityTx = (
 ): BasicEntityTxResult => {
   const { from, message } = entityTx.data;
 
-  if (!validateMessage(message)) {
-    log.error(`❌ Invalid chat message from ${from}`);
+  if (message.length === 0 || message.length > 1000) {
+    basicLog.warn('chat.rejected', { from, length: message.length });
     return { newState: entityState, outputs: [] };
   }
 

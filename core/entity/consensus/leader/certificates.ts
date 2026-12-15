@@ -7,7 +7,6 @@
  * prepared frames.
  */
 import { verifyAccountSignature } from '../../../account/crypto';
-import { log } from '../../../support/diagnostics';
 import type { ConsensusConfig, EntityBftQC, EntityCandidate, EntityLeaderCertificate, EntityLeaderTimeoutVote, EntityReplica, EntityState, HashToSign, EntityFrame } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import { entityLog } from '../entity-log';
@@ -62,23 +61,22 @@ export const verifyHashPrecommitSignatures = (
     throw new Error(`${context}:EMPTY_HASH_MANIFEST`);
   }
   if (sigs.length !== hashesToSign.length) {
-    log.error(
-      `❌ ${context}: signature count mismatch from ${signerId}: got ${sigs.length}, expected ${hashesToSign.length}`,
-    );
+    entityLog.warn('precommit.signature_count_mismatch', {
+      context, signerId, received: sigs.length, expected: hashesToSign.length,
+    });
     return false;
   }
   for (let i = 0; i < hashesToSign.length; i++) {
     const hashInfo = hashesToSign[i];
     const sig = sigs[i];
     if (!hashInfo || !sig) {
-      log.error(`❌ ${context}: missing signature[${i}] from ${signerId}`);
+      entityLog.warn('precommit.signature_missing', { context, signerId, index: i });
       return false;
     }
     if (!verifyAccountSignature(env, signerId, hashInfo.hash, sig)) {
-      log.error(
-        `❌ ${context}: invalid ${hashInfo.type} signature[${i}] from ${signerId} ` +
-          `hash=${hashInfo.hash.slice(0, 30)}... context=${hashInfo.context}`,
-      );
+      entityLog.warn('precommit.signature_invalid', {
+        context, signerId, index: i, type: hashInfo.type, hash: hashInfo.hash, hashContext: hashInfo.context,
+      });
       return false;
     }
   }
