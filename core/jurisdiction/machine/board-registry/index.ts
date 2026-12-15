@@ -1,7 +1,4 @@
-import {
-  binaryPatriciaKeyBit as keyBit,
-  firstDifferentBinaryPatriciaBit as firstDifferentBit,
-} from '../../../protocol/state/binary-patricia';
+import { binaryPatriciaKeyBit, firstDifferentBinaryPatriciaBit } from '../../../protocol/state/binary-patricia';
 
 import type { EntityState, JurisdictionConfig } from '../../../entity/types';
 import type { EntityRuntimeContext } from '../../../entity/runtime-context';
@@ -214,7 +211,7 @@ const walkToLeaf = (
     if (node.type === 'leaf') return { path, hash, leaf: node };
     if (node.bit <= previousBit) throw new Error(`CERTIFIED_BOARD_BRANCH_ORDER_INVALID:${previousBit}:${node.bit}`);
     previousBit = node.bit;
-    const direction = keyBit(key, node.bit);
+    const direction = binaryPatriciaKeyBit(key, node.bit);
     path.push({ hash, node, direction });
     hash = direction === 0 ? node.left : node.right;
   }
@@ -283,7 +280,7 @@ export const putCertifiedBoardRecord = (
     return { root: rebuildAncestors(newNodes, walked.path, leafHash), newNodes };
   }
 
-  const differingBit = firstDifferentBit(key, walked.leaf.key);
+  const differingBit = firstDifferentBinaryPatriciaBit(key, walked.leaf.key);
   if (differingBit < 0) throw new Error(`CERTIFIED_BOARD_KEY_COLLISION:${key}`);
   const insertionIndex = walked.path.findIndex((entry) => entry.node.bit >= differingBit);
   const prefixLength = insertionIndex < 0 ? walked.path.length : insertionIndex;
@@ -294,8 +291,8 @@ export const putCertifiedBoardRecord = (
     version: 1,
     type: 'branch',
     bit: differingBit,
-    left: keyBit(key, differingBit) === 0 ? leafHash : subtreeHash,
-    right: keyBit(key, differingBit) === 1 ? leafHash : subtreeHash,
+    left: binaryPatriciaKeyBit(key, differingBit) === 0 ? leafHash : subtreeHash,
+    right: binaryPatriciaKeyBit(key, differingBit) === 1 ? leafHash : subtreeHash,
   });
   return { root: rebuildAncestors(newNodes, prefix, branchHash), newNodes };
 };
@@ -652,7 +649,7 @@ export const verifyCertifiedBoardProof = (
     }
     if (node.bit <= previousBit) throw new Error(`CERTIFIED_BOARD_BRANCH_ORDER_INVALID:${previousBit}:${node.bit}`);
     previousBit = node.bit;
-    expectedHash = keyBit(key, node.bit) === 0 ? node.left : node.right;
+    expectedHash = binaryPatriciaKeyBit(key, node.bit) === 0 ? node.left : node.right;
   }
   throw new Error('CERTIFIED_BOARD_PROOF_TERMINAL_LEAF_MISSING');
 };

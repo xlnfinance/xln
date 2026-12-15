@@ -27,7 +27,7 @@ evidence never authorizes real-funds activation.
 4. Verify Hub replay and health on a fresh testnet generated from the candidate.
    The synthetic signed replay now preserves all 21 outbox positions. Equivalence to the
    deployed H2 failure remains unproven. Keep integrity checks and restore health access.
-   The 8 vCPU / 32 GB upgrade is on hold (owner, 2026-12-14, no paid changes).
+   The server is upgraded to 32 GB RAM and 160 GB disk and may run heavy E2E (owner, 2026-12-16).
    Deploy a separately approved green SHA and pass `bun run prod:health:capped-testnet`.
 5. Real mainnet operations runbook drilled: chain/RPC, operator keys, watchtower gas policy,
    backup/restore and last-resort dispute drills, monitoring thresholds, rollback

@@ -30,15 +30,15 @@ Use `bun run security:failure-taxonomy --unreviewed` to list only open sites.
 | `drop` | 123 | The sender or caller can correct the rejected input. Unrelated accepted work survives. |
 | `defer` | 18 | Capacity, an RPC read or a commit is pending. Recheck state before retrying. |
 | `debug-assert` | 11 | Strict diagnostics, test captures and the loop's fail-fast rejection policy. |
-| `fatal` | 600 | The owning operation must stop on contradictory internal state, invalid authority, or a failed durability boundary. |
-| `drop/fatal` | 169 | The same check rejects invalid ingress but stops processing when committed or internally authorized data contradicts it. |
+| `fatal` | 594 | The owning operation must stop on contradictory internal state, invalid authority, or a failed durability boundary. |
+| `drop/fatal` | 170 | The same check rejects invalid ingress but stops processing when committed or internally authorized data contradicts it. |
 | `defer/fatal` | 4 | A live writer or pending external read can recover. A halted writer or contradictory committed result requires recovery. |
 | `drop/defer` | 2 | A typed import contradiction rejects the request. Other materialization failures back off. |
 | `debug-assert/fatal` | 1 | The loop surfaces a fail-fast diagnostic or propagates an unhandled frame failure. |
 | Open | 0 | Any new site without a review fails the scan. |
 
-Each paired row represents two call paths with different actions. Of 928
-sites, 752 have one action and 176 depend on context.
+Each paired row represents two call paths with different actions. Of 923
+sites, 746 have one action and 177 depend on context.
 A test path identifies the relevant suite. It does not establish branch
 coverage or prove that the suite was run. In particular, a fatal decision
 for an operation does not authorize halting a Runtime on malformed peer messages.

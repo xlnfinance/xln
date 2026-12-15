@@ -23,6 +23,8 @@ import {
   type AccountRoleEvidence,
 } from '../../account/config/dispute-config';
 
+type SwapSourceAccount = AccountCapacitySource & Pick<AccountState, 'disputeConfig'>;
+
 type SwapCommandParty = Readonly<{
   entityId: string;
   signerId: string;
@@ -32,7 +34,7 @@ type SwapCommandParty = Readonly<{
   entityRoleEvidence: AccountRoleEvidence;
   hubRoleEvidence: AccountRoleEvidence;
   committedRoles: ReadonlyMap<string, boolean>;
-  account: (AccountCapacitySource & Pick<AccountState, 'disputeConfig'>) | null;
+  account: SwapSourceAccount | null;
 }>;
 
 export type SwapCommandPlanInput = Readonly<{
@@ -152,12 +154,12 @@ const prepareOrder = (input: SwapCommandPlanInput): SwapCommandPreparedOrder => 
 
 const requireSourceCapacity = (
   source: SwapCommandParty,
+  account: SwapSourceAccount,
   tokenId: number,
   amount: bigint,
 ): bigint => {
-  if (!source.account) throw rejectFailure('SWAP_COMMAND_SOURCE_ACCOUNT_MISSING');
   const capacity = readAccountCapacity({
-    account: source.account,
+    account,
     ownerEntityId: source.entityId,
     counterpartyEntityId: source.hubEntityId,
     tokenId,
@@ -220,13 +222,11 @@ const runtimeInputFor = (
 const buildCrossIntent = (
   input: SwapCommandPlanInput,
   source: SwapCommandParty,
+  sourceAccount: SwapSourceAccount,
   target: SwapCommandParty,
   offerId: string,
   preparedOrder: SwapCommandPreparedOrder,
 ): CrossJurisdictionSwapRoute => {
-  if (!source.account) {
-    throw new Error('SWAP_COMMAND_SOURCE_ACCOUNT_MISSING');
-  }
   return buildCrossJurisdictionSwapIntent({
     offerId,
     logicalTimestamp: input.logicalTimestamp,
@@ -238,7 +238,7 @@ const buildCrossIntent = (
     priceTicks: preparedOrder.priceTicks,
     source: {
       ...source,
-      disputeConfig: { ...source.account.disputeConfig },
+      disputeConfig: { ...sourceAccount.disputeConfig },
     },
     target: {
       ...target,
@@ -302,8 +302,10 @@ const buildSameJurisdictionPlan = (
 export const planSwapCommand = (input: SwapCommandPlanInput): SwapCommandPlan => {
   const source = requireParty(input.source, 'SOURCE');
   const preparedOrder = prepareOrder(input);
+  if (!source.account) throw rejectFailure('SWAP_COMMAND_SOURCE_ACCOUNT_MISSING');
   const sourceOutCapacity = requireSourceCapacity(
     source,
+    source.account,
     input.giveTokenId,
     preparedOrder.effectiveGive,
   );
@@ -341,6 +343,7 @@ export const planSwapCommand = (input: SwapCommandPlanInput): SwapCommandPlan =>
   const crossJurisdictionIntent = buildCrossIntent(
     input,
     source,
+    source.account,
     target,
     offerId,
     preparedOrder,

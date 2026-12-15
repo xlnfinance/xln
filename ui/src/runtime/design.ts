@@ -55,8 +55,8 @@ const isHex = (value: string): boolean => /^#[0-9a-f]{6}$/i.test(value);
 const findOptionId = <T extends string>(
 	options: ReadonlyArray<{ id: T }>,
 	value: unknown,
-	fallback: T,
-): T => options.find(entry => entry.id === value)?.id ?? fallback;
+	defaultId: T,
+): T => options.find(entry => entry.id === value)?.id ?? defaultId;
 
 export function readDesign(): DesignPrefs {
 	try {
