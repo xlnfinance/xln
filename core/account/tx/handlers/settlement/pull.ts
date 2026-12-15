@@ -20,10 +20,12 @@ import { addHold, releaseHold } from '../../hold-utils';
 import { commitDeltaDraft, createDeltaDraft, getOffdeltaRepresentationError } from '../../delta-utils';
 import { deriveTransferOffdeltaChange } from '../../../../protocol/transform/delta-movement';
 import { createDefaultDelta } from '../../../state/delta';
-import type { ApplyAccountTxResult } from '../../apply-types';
+import { ACCOUNT_TX_REJECTION_CODES, type ApplyAccountTxResult } from '../../apply-types';
 import {
   accountTxApplied,
   accountTxDisputeGasBudgetRejected,
+  accountTxExposureCapacityRejected,
+  accountTxRejected,
   accountTxValidationRejected,
 } from '../../apply-result';
 import { crossJurisdictionPullBindingError } from '../../../../extensions/cross-j/pull-binding';
@@ -210,6 +212,13 @@ const validatePullHashMaterial = (
   return null;
 };
 
+const getPullCapacityError = (account: AccountState, tokenId: number, amount: bigint): string | null => {
+  const delta = account.deltas.get(tokenId) ?? createDefaultDelta(tokenId);
+  const absAmount = absBigInt(amount);
+  const loserCapacity = deriveDelta(delta, amount < 0n).outCapacity;
+  return absAmount > loserCapacity ? `Insufficient pull capacity: need ${absAmount}, available ${loserCapacity}` : null;
+};
+
 const getPullLockCoreAdmissionError = (account: AccountState, accountTx: PullLockTx): string | null => {
   const { pullId, tokenId, amount, fullHash, partialRoot, crossJurisdiction } = accountTx.data;
   const routeError = validateCrossJurisdictionPullRoute(account, accountTx);
@@ -227,9 +236,6 @@ const getPullLockCoreAdmissionError = (account: AccountState, accountTx: PullLoc
   if (absAmount > UINT256_MAX) {
     return `Pull amount out of bounds: ${absAmount}`;
   }
-  const delta = account.deltas.get(tokenId) ?? createDefaultDelta(tokenId);
-  const loserCapacity = deriveDelta(delta, amount < 0n).outCapacity;
-  if (absAmount > loserCapacity) return `Insufficient pull capacity: need ${absAmount}, available ${loserCapacity}`;
   return null;
 };
 
@@ -243,7 +249,9 @@ const getPullLockDisputeGasError = (account: AccountState, accountTx: PullLockTx
 /** Non-mutating preflight shared by Entity and Account; reserve one new clause
  * for a pull before queueing. Account apply checks the actual resulting proof. */
 export const getPullLockAdmissionError = (account: AccountState, accountTx: PullLockTx): string | null =>
-  getPullLockCoreAdmissionError(account, accountTx) ?? getPullLockDisputeGasError(account, accountTx);
+  getPullLockCoreAdmissionError(account, accountTx) ??
+  getPullCapacityError(account, accountTx.data.tokenId, accountTx.data.amount) ??
+  getPullLockDisputeGasError(account, accountTx);
 
 export async function handlePullLock(
   account: AccountDraftState,
@@ -257,6 +265,8 @@ export async function handlePullLock(
 
   const coreError = getPullLockCoreAdmissionError(account, accountTx);
   if (coreError) return accountTxValidationRejected(coreError, events);
+  const capacityError = getPullCapacityError(account, tokenId, amount);
+  if (capacityError) return accountTxExposureCapacityRejected(capacityError, events);
   const gasBudgetError = getPullLockDisputeGasError(account, accountTx);
   if (gasBudgetError) return accountTxDisputeGasBudgetRejected(gasBudgetError, events);
   const absAmount = absBigInt(amount);
@@ -311,7 +321,11 @@ export async function handleCrossPullClose(
   // A late Source signature pays the Hub after the Target port can no longer settle.
   // Target closes pay the user and retain their cooperative late-close authority.
   if (binding.leg === 'source' && unixMsToUnixSFloor(toUnixMs(currentTimestamp)) > pull.deadline) {
-    return accountTxValidationRejected('Cross-j source close deadline exceeded', events);
+    return accountTxRejected({
+      kind: 'cross_j_source_close_expired',
+      code: ACCOUNT_TX_REJECTION_CODES.crossJSourceCloseExpired,
+      message: 'Cross-j source close deadline exceeded',
+    }, events);
   }
   const evidence = validateCrossPullCloseEvidence(pull, binding, accountTx);
   if (!evidence.ok) return accountTxValidationRejected(evidence.error, events);

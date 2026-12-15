@@ -1,3 +1,4 @@
+import type { AccountReplica } from '../../../../../../types/account';
 import { deriveDelta } from '../../../../../../account/utils';
 import { createDefaultDelta } from '../../../../../../account/state/delta';
 import {
@@ -5,8 +6,9 @@ import {
   type ApplyCommandOptions,
 } from '../../../../../../books/swap';
 import {
+  awaitsTokenDebit,
   buildLiveSameOfferMeta,
-  hasPendingFrameTokenDebit,
+  outboundDebit,
   type SameOrderbookPass,
 } from './pass';
 
@@ -14,6 +16,22 @@ import {
 export const sameMatchCapacity = (pass: SameOrderbookPass): NonNullable<ApplyCommandOptions['admitMatch']> => {
   const consumed = new Map<string, bigint>();
   const { queuedDebits } = pass;
+
+  // Our resolve is appended behind everything already in this mempool, and the proposal applies it
+  // in that order. An earlier debit the resolve ignores would fail it, and a failed resolve halts
+  // the Hub; a debit that gets dropped instead only leaves spare room.
+  const queuedDebit = (account: AccountReplica, key: string, tokenId: number): bigint => {
+    let total = queuedDebits.get(key);
+    if (total === undefined) {
+      total = 0n;
+      for (const tx of account.mempool) {
+        const debit = outboundDebit(account, tx);
+        if (debit && debit !== 'all' && debit.tokenId === tokenId) total += debit.amount;
+      }
+      queuedDebits.set(key, total);
+    }
+    return total;
+  };
 
   const syncQueuedDebits = (): void => {
     for (; pass.nextDebitTx < pass.accountTxs.length; pass.nextDebitTx += 1) {
@@ -23,11 +41,11 @@ export const sameMatchCapacity = (pass: SameOrderbookPass): NonNullable<ApplyCom
       if (tx.type !== 'swap_resolve' || tx.data.fillRatio === 0) continue;
       const account = pass.hubState.accounts.get(accountId);
       const queuedOffer = account?.state.swapOffers.get(tx.data.offerId);
-      if (!queuedOffer) continue;
+      if (!account || !queuedOffer) continue;
       // Matcher resolutions always bind exact execution amounts.
       if (tx.data.executionWantAmount === undefined) throw new Error('ORDERBOOK_RESOLVE_EXECUTION_MISSING');
       const debitKey = `${accountId}:${queuedOffer.wantTokenId}`;
-      queuedDebits.set(debitKey, (queuedDebits.get(debitKey) ?? 0n) + tx.data.executionWantAmount);
+      queuedDebits.set(debitKey, queuedDebit(account, debitKey, queuedOffer.wantTokenId) + tx.data.executionWantAmount);
     }
   };
 
@@ -43,12 +61,12 @@ export const sameMatchCapacity = (pass: SameOrderbookPass): NonNullable<ApplyCom
       ? quoteAmountFromWeightedLotsForDecimals(baseDecimals, quoteDecimals, price * qty)
       : baseAmountFromLotsForDecimals(baseDecimals, qty);
     const key = `${offer.accountId}:${offer.wantTokenId}`;
-    const available = hasPendingFrameTokenDebit(account, offer.wantTokenId)
+    const available = awaitsTokenDebit(account, offer.wantTokenId)
       ? 0n
       : deriveDelta(
           account.state.deltas.get(offer.wantTokenId) ?? createDefaultDelta(offer.wantTokenId),
           !offer.makerIsLeft,
-        ).outCapacity - (queuedDebits.get(key) ?? 0n);
+        ).outCapacity - queuedDebit(account, key, offer.wantTokenId);
     return { key, amount, available: available - (reserve ? consumed.get(key) ?? 0n : 0n) };
   };
   return (maker, takerOrderId, price, qty, reserve = true) => {

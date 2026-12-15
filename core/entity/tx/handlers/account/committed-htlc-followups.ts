@@ -153,7 +153,9 @@ const applyPreparedHtlcOutcome = (
     );
   }
   const nextHopAccount = ctx.newState.accounts.get(prepared.outcome.nextHopEntityId);
-  const nextHopOutstanding =
+  // Work staged by this Account frame enters a mempool only after its last tx; overflowing there rejects the whole
+  // Entity proposal. All staged work counts against this hop, so the bound needs no scan per lock.
+  const nextHopOutstanding = ctx.accountTxs.length +
     (nextHopAccount?.mempool.length ?? 0) + (nextHopAccount?.pendingFrame?.accountTxs.length ?? 0);
   if (nextHopOutstanding >= LIMITS.ACCOUNT_MEMPOOL_SIZE) {
     ctx.accountTxs.push({

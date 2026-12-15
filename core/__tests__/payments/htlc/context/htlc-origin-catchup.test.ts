@@ -33,7 +33,7 @@ import { entity, makeJurisdiction, makeState } from '../../../helpers/cross-j';
 // Exercise actual onion preparation and validator economics, with a catch-up
 // greater than the complete instant-payment enforcement window.
 test('htlcPayment uses preceding certified catch-up height for preparation and validation', async () => {
-  const source = entity('11');
+  const source = entity('1a');
   const target = entity('22');
   const jurisdiction = makeJurisdiction('catchup', 31337, '33', '44');
   const state = makeState(source, entity('55'), jurisdiction, target);
@@ -94,6 +94,8 @@ test('htlcPayment uses preceding certified catch-up height for preparation and v
     return { input, originated };
   };
   const before = await prepare([payment]);
+  // The leader signs the normalized route, so a co-validator must accept the raw casing the leader accepted.
+  await prepare([{ ...payment, data: { ...payment.data, route: [`0x${source.slice(2).toUpperCase()}`, target] } }]);
   const duplicatePayment: EntityTx = { ...payment, data: { ...payment.data } };
   await expect(
     materializeOriginatedHtlcPayments({

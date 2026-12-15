@@ -382,6 +382,19 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(invalidProposalAccount.mempool).toEqual([invalidClose]);
     expect(invalidProposalAccount.pendingFrame).toBeUndefined();
 
+    // A peer that withholds one ACK past D_source must not halt the Hub, and a clear that starts late queues no leg.
+    const lateAt = (route.sourcePull!.deadline + 1) * 1_000;
+    const lateAccount = forkAccountReplicaShell(accountAfterClear);
+    lateAccount.mempool = [validClose];
+    await proposeAccountFrame(createAccountConsensusContext(env), lateAccount, lateAt, state.lastFinalizedJHeight);
+    expect(lateAccount.mempool).toEqual([]);
+    expect(lateAccount.state.pulls.has(route.sourcePull!.pullId)).toBe(true);
+    result.newState.timestamp = lateAt;
+    const lateClear = await applyEntityTx(env, result.newState, {
+      type: 'requestCrossJurisdictionClear', data: { orderId: route.orderId, cancelRemainder: true },
+    });
+    expect([lateClear.accountTxs, lateClear.outputs]).toEqual([[], []]);
+
     const bySourceHub = sourceHub.toLowerCase() < sourceUser.toLowerCase();
     const resolveResult = await applyAccountTx(
       accountAfterClear,

@@ -78,13 +78,14 @@ export const handleProcessHtlcTimeoutsEntityTx = (
   entityState: EntityState,
   entityTx: EntityTxOf<'processHtlcTimeouts'>,
   mutableFrameState = false,
+  bookIntentSlot?: BookIntentSlotWriter,
 ): HtlcEntityTxResult => {
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
   const accountTxs: AccountTxTarget[] = [];
 
   for (const { accountId, lockId } of entityTx.data.expiredLocks || []) {
-    if (inboundPaymentTimeoutError(newState, accountId, lockId)) continue;
+    if (inboundPaymentTimeoutError(newState, accountId, lockId, bookIntentSlot)) continue;
     accountTxs.push({
       accountId,
       tx: {

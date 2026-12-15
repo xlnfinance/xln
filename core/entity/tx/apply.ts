@@ -340,7 +340,7 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
   resolveHtlcLock: (_env, state, tx, options) =>
     handleResolveHtlcLockEntityTx(state, tx, options?.mutableFrameState, options?.bookIntentSlot),
   processHtlcTimeouts: (_env, state, tx, options) =>
-    handleProcessHtlcTimeoutsEntityTx(state, tx, options?.mutableFrameState),
+    handleProcessHtlcTimeoutsEntityTx(state, tx, options?.mutableFrameState, options?.bookIntentSlot),
   directPayment: (env, state, tx, options) =>
     handleDirectPaymentEntityTx(env, state, tx, options?.candidateEffects ?? [], options?.mutableFrameState),
   r2c: (env, state, tx, options) => handleR2C(env, state, tx, options?.mutableFrameState),

@@ -3,9 +3,11 @@ import { commitBookOverlayInto, getBookOrders } from '../../../../../../books/sw
 import { markWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
 import { SwapNetAuthorizationError } from '../../../../../../account/swap/swap-net-authorization';
+import { deriveSameOrderbookMaterialization } from '../helpers';
 import {
   keepIdenticalRestingOrder,
   materializeSameOffer,
+  openSweptSameBook,
   prepareSameOffer,
 } from './admission';
 import { applySameOfferCommand, resumeCrossedSameBook } from './command';
@@ -56,34 +58,29 @@ const commitSameCommandResult = (
   }
 };
 
-const prepareCrossedRestingTaker = (
+/**
+ * An admitted row passed the entry gates once. A partial fill may leave it under the minimum size and
+ * other trades may move the band away from it, so neither gate may judge it again; the matcher has
+ * already compared the row with its committed offer in classifySameBookMaker.
+ */
+const prepareRestingOrder = (
   pass: SameOrderbookPass,
-  trigger: PreparedSameOffer,
-  takerOrderId: string,
+  pairId: string,
+  orderId: string,
 ): PreparedSameOffer => {
-  const live = buildLiveSameOfferMeta(pass, takerOrderId);
-  if (!live) {
-    throw haltRuntimeFailure(
-      'ORDERBOOK_SAME_SNAPSHOT_MISSING',
-      `ORDERBOOK_SAME_SNAPSHOT_MISSING: pair=${trigger.bookKey} order=${takerOrderId}`,
-    );
-  }
-  const working = markWorkingOrderbookOffer(live);
-  if (working.orderbookKind !== 'same-jurisdiction') {
-    throw haltRuntimeFailure(
-      'ORDERBOOK_SAME_SNAPSHOT_MISSING',
-      `ORDERBOOK_SAME_SNAPSHOT_MISSING: pair=${trigger.bookKey} cross-order=${takerOrderId}`,
-    );
-  }
-  const materialized = materializeSameOffer(pass, working);
-  const prepared = materialized ? prepareSameOffer(pass, materialized) : null;
-  if (!prepared || !keepIdenticalRestingOrder(pass, prepared)) {
+  const live = buildLiveSameOfferMeta(pass, orderId);
+  const working = live && markWorkingOrderbookOffer(live);
+  const materialized = working?.orderbookKind === 'same-jurisdiction'
+    ? deriveSameOrderbookMaterialization(working, 0n)
+    : null;
+  if (!working || working.orderbookKind !== 'same-jurisdiction' || materialized?.kind !== 'ok') {
     throw haltRuntimeFailure(
       'ORDERBOOK_CACHE_MISMATCH',
-      `ORDERBOOK_CACHE_MISMATCH: pair=${trigger.bookKey} order=${takerOrderId}`,
+      `ORDERBOOK_CACHE_MISMATCH: pair=${pairId} order=${orderId}`,
     );
   }
-  return prepared;
+  const offer = { ...materialized.order, offer: working, accountId: working.accountId, bookKey: pairId };
+  return { ...offer, ...openSweptSameBook(pass, offer) };
 };
 
 const drainCrossedSameBook = (
@@ -101,7 +98,7 @@ const drainCrossedSameBook = (
         `ORDERBOOK_SAME_DRAIN_NON_TERMINATING: pair=${seed.bookKey} limit=${limit}`,
       );
     }
-    const taker = prepareCrossedRestingTaker(pass, current, resumed.takerOrderId);
+    const taker = prepareRestingOrder(pass, seed.bookKey, resumed.takerOrderId);
     commitSameCommandResult(pass, taker, resumed);
     const nextBook = pass.bookCache.get(seed.bookKey);
     if (!nextBook) {
@@ -114,36 +111,14 @@ const drainCrossedSameBook = (
   }
 };
 
-const findSamePairResumeSeed = (
-  pass: SameOrderbookPass,
-  pairId: string,
-): PreparedSameOffer | null => {
-  const book = pass.bookCache.get(pairId) ?? pass.ext.books.get(pairId);
-  if (!book) return null;
-  for (const order of getBookOrders(book)) {
-    if (classifySameBookMaker(pass, pairId, order) !== 'eligible') continue;
-    const live = buildLiveSameOfferMeta(pass, order.orderId);
-    if (!live) continue;
-    const working = markWorkingOrderbookOffer(live);
-    if (working.orderbookKind !== 'same-jurisdiction') {
-      throw haltRuntimeFailure(
-        'ORDERBOOK_CACHE_MISMATCH',
-        `ORDERBOOK_CACHE_MISMATCH: pair=${pairId} cross-order=${order.orderId}`,
-      );
-    }
-    const materialized = materializeSameOffer(pass, working);
-    const prepared = materialized ? prepareSameOffer(pass, materialized) : null;
-    if (prepared && keepIdenticalRestingOrder(pass, prepared)) return prepared;
-  }
-  return null;
-};
-
 export const resumeCrossedSameOrderbookPair = (
   pass: SameOrderbookPass,
   pairId: string,
 ): void => {
-  const seed = findSamePairResumeSeed(pass, pairId);
-  if (seed) drainCrossedSameBook(pass, seed);
+  const book = pass.bookCache.get(pairId) ?? pass.ext.books.get(pairId);
+  if (!book) return;
+  const seed = getBookOrders(book).find(order => classifySameBookMaker(pass, pairId, order) === 'eligible');
+  if (seed) drainCrossedSameBook(pass, prepareRestingOrder(pass, pairId, seed.orderId));
 };
 
 export const processSameOrderbookOffer = (

@@ -15,6 +15,7 @@ import {
   type BookOrderState,
   type OrderbookExtState,
 } from '../../../../../../books/swap';
+import { hasPendingSettlementTransition } from '../../../../../../account/tx/handlers/settlement/transition';
 import { SWAP_CONSTANTS } from '../../../../../../config/constants';
 import type { SwapPairPolicy } from '../../../../../../account/utils';
 import { createStructuredLogger, shortId, shortOrder } from '../../../../../../support/logger';
@@ -49,8 +50,8 @@ export type SameOrderbookProcessInput = {
 
 export type SameOrderbookPass = SameOrderbookProcessInput & {
   orderbookOfferMeta: Map<string, NormalizedOrderbookOffer>;
-  // Only published resolves consume capacity across commands and resumed pairs.
-  // The queue is append-only and Account state stays fixed until matching ends.
+  // Only the Account mempool and published resolves consume capacity across commands and
+  // resumed pairs. Both are append-only and Account state stays fixed until matching ends.
   queuedDebits: Map<string, bigint>;
   nextDebitTx: number;
   suspendedSameOrderIds: Set<string>;
@@ -82,7 +83,7 @@ export const createSameOrderbookPass = (input: SameOrderbookProcessInput): SameO
  * count). Only the prefix is a category, so the key is bounded and two passes
  * with the same failure mode aggregate into one counter.
  */
-export const recordZeroFillCancel = (pass: SameOrderbookPass, reason: string): void => {
+const recordZeroFillCancel = (pass: SameOrderbookPass, reason: string): void => {
   const category = reason.split(':')[0] || 'unknown';
   pass.zeroFillCancels.set(category, (pass.zeroFillCancels.get(category) ?? 0) + 1);
 };
@@ -116,6 +117,18 @@ export const queueSameSwapResolve = (
   return queued;
 };
 
+/** Cancel a committed offer without a fill. `reason` names its telemetry category when the signed comment does not. */
+export const cancelSameOffer = (
+  pass: SameOrderbookPass,
+  accountId: string,
+  offerId: string,
+  comment: string,
+  reason = comment,
+): boolean => {
+  recordZeroFillCancel(pass, reason);
+  return queueSameSwapResolve(pass, accountId, { offerId, fillRatio: 0, cancelRemainder: true, comment });
+};
+
 export const buildLiveSameOfferMeta = (
   pass: SameOrderbookPass,
   namespacedOrderId: string,
@@ -147,7 +160,14 @@ export const buildLiveSameOfferMeta = (
   );
 };
 
-export const pendingDebitToken = (account: AccountReplica, tx: AccountTx): number | 'all' | undefined => {
+/**
+ * Most our outbound tx can take from this Account's outCapacity. 'all' means its data bounds neither
+ * the token nor the amount.
+ */
+export const outboundDebit = (
+  account: AccountReplica,
+  tx: AccountTx,
+): { tokenId: number; amount: bigint } | 'all' | undefined => {
   switch (tx.type) {
     case 'direct_payment':
     case 'htlc_lock':
@@ -155,13 +175,24 @@ export const pendingDebitToken = (account: AccountReplica, tx: AccountTx): numbe
     case 'lending_disburse':
     case 'lending_repay':
     case 'lending_close_payout':
+      return { tokenId: tx.data.tokenId, amount: tx.data.amount };
+    case 'cross_pull_lock': {
+      // The source lock holds the peer's funds. The sign of a target lock only names the side that pays.
+      const { tokenId, amount, crossJurisdiction: { leg } } = tx.data;
+      return { tokenId, amount: leg === 'source' ? 0n : amount < 0n ? -amount : amount };
+    }
     case 'request_collateral':
+      return { tokenId: tx.data.tokenId, amount: tx.data.feeAmount };
     case 'set_credit_limit':
-    case 'cross_pull_lock':
-      return Number(tx.data.tokenId);
+      return { tokenId: tx.data.tokenId, amount: 0n };
+    case 'swap_offer':
+      return { tokenId: tx.data.giveTokenId, amount: tx.data.giveAmount };
     case 'swap_resolve': {
       const queuedOffer = account.state.swapOffers.get(tx.data.offerId);
-      return queuedOffer === undefined ? 'all' : queuedOffer.wantTokenId;
+      const amount = tx.data.fillRatio === 0 ? 0n : tx.data.executionWantAmount;
+      return queuedOffer === undefined || amount === undefined
+        ? 'all'
+        : { tokenId: queuedOffer.wantTokenId, amount };
     }
     case 'settle_transition':
       return 'all';
@@ -173,9 +204,13 @@ export const pendingDebitToken = (account: AccountReplica, tx: AccountTx): numbe
 /** True when an un-ACKed outbound frame on this Account may reduce outCapacity for tokenId. */
 export const hasPendingFrameTokenDebit = (account: AccountReplica, tokenId: number): boolean =>
   Boolean(account.pendingFrame?.accountTxs.some(tx => {
-    const debit = pendingDebitToken(account, tx);
-    return debit === 'all' || debit === tokenId;
+    const debit = outboundDebit(account, tx);
+    return debit === 'all' || debit?.tokenId === tokenId;
   }));
+
+/** Only an ACK can tell how much of tokenId is left; a settlement has no fixed debit even while queued. */
+export const awaitsTokenDebit = (account: AccountReplica, tokenId: number): boolean =>
+  hasPendingSettlementTransition(account) || hasPendingFrameTokenDebit(account, tokenId);
 
 export const classifySameBookMaker = (
   pass: SameOrderbookPass,
@@ -200,7 +235,7 @@ export const classifySameBookMaker = (
   }
   if (
     hasQueuedSwapResolveForEntityState(pass.hubState, pass.queuedSwapResolutions, meta.accountId, meta.offerId)
-    || hasPendingFrameTokenDebit(account, meta.wantTokenId)
+    || awaitsTokenDebit(account, meta.wantTokenId)
   )
     return 'suspended';
   pass.orderbookOfferMeta.set(order.orderId, meta);

@@ -11,6 +11,7 @@ import { summarizeLendingState } from '../../../books/lend/state';
 import type { AccountTx } from '../../../types/account';
 import type { AccountTxTarget } from '../../../entity/tx/handlers/account/orderbook/queue';
 import { settleOverdueLendingLoan } from '../../../books/lend/lifecycle';
+import { validateLendingPolicies } from '../../../books/lend/policy';
 
 for (const saverIsLeft of [true, false]) for (const overdue of [false, true]) {
   test(`authenticated DisputeFinalized retires both bank claims, left=${saverIsLeft}, overdue=${overdue}`, async () => {
@@ -143,4 +144,23 @@ test.each([true, false])('borrower J finality releases an undisbursed reservatio
   expect(newState.accounts.get(borrower)?.state.lendingIntents?.has(`repay:${disburse.data.loanId}`)).toBe(false);
   expect(newState.reserves).toEqual(state.reserves);
   expect(state.lending?.loans.get(disburse.data.loanId)?.status).toBe('opening');
+});
+
+// A peer frame may run ahead of the bank clock by the allowed skew, and a later payment frame may step back,
+// so a close can be stamped before the open. The bank must still restore that committed row.
+test('a savings close stamped before its open restores', () => {
+  const saver = entity('22');
+  const bank = entity('11');
+  const state = makeState(bank, addr('33'), makeJurisdiction('savings-clock', 31_337, 'dd', 'ee'), saver);
+  state.profile = { name: 'Bank', isHub: true, avatar: '', bio: '', website: '' };
+  const row = { positionId: 'lend-1111111111111111', hubEntityId: bank, lenderEntityId: saver };
+  const steps: [AccountTx, number][] = [
+    [{ type: 'lending_fund', data: { ...row, tokenId: 1, amount: 10_000n, interestBps: 100, termId: '1d' } }, 15_000],
+    [{ type: 'lending_close_request', data: row }, 0],
+  ];
+  for (const [tx, skew] of steps) {
+    const frame = { ...state.accounts.get(saver)!.currentFrame, timestamp: state.timestamp + skew, accountTxs: [tx] };
+    applyCommittedLendingFollowup(state, saver, tx, frame, false, []);
+  }
+  expect(() => validateLendingPolicies({ ...state.lending! })).not.toThrow();
 });

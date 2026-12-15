@@ -12,8 +12,7 @@ import type { SameJurisdictionWorkingOrderbookOffer } from '../../../../../../bo
 import { createEmptyPairBook, deriveSameOrderbookMaterialization, evaluateSameOrderbookPriceBand } from '../helpers';
 import { hasQueuedSwapResolveForEntityState } from '../queue';
 import {
-  queueSameSwapResolve,
-  recordZeroFillCancel,
+  cancelSameOffer,
   sweepSamePairOutOfBandOffers,
   type SameOrderbookPass,
 } from './pass';
@@ -39,46 +38,28 @@ export const materializeSameOffer = (
     pass.tokenDecimals.get(offer.giveTokenId) !== offer.giveTokenDecimals ||
     pass.tokenDecimals.get(offer.wantTokenId) !== offer.wantTokenDecimals
   ) {
-    recordZeroFillCancel(pass, 'token-decimals-mismatch');
-    queueSameSwapResolve(pass, accountId, {
-      offerId: offer.offerId,
-      fillRatio: 0,
-      cancelRemainder: true,
-      comment: 'token-decimals-mismatch',
-    });
+    cancelSameOffer(pass, accountId, offer.offerId, 'token-decimals-mismatch');
     return null;
   }
   const materialized = deriveSameOrderbookMaterialization(offer, pass.minTradeSize);
   if (materialized.kind === 'reject') {
-    recordZeroFillCancel(pass, `materialization-${materialized.reason}`);
     orderbookSameLog.debug('offer.reject_materialization', {
       offer: shortOrder(offer.offerId, 8),
       account: shortId(accountId, 8),
       reason: materialized.reason,
       message: materialized.message,
     });
-    queueSameSwapResolve(pass, accountId, {
-      offerId: offer.offerId,
-      fillRatio: 0,
-      cancelRemainder: true,
-      comment: materialized.reason,
-    });
+    cancelSameOffer(pass, accountId, offer.offerId, materialized.reason, `materialization-${materialized.reason}`);
     return null;
   }
   const order = materialized.order;
   const committedDimensions = pass.ext.pairDimensions.get(order.pairId);
   if (committedDimensions && !equalSwapPairDimensions(committedDimensions, order)) {
-    recordZeroFillCancel(pass, 'pair-decimals-mismatch');
     orderbookSameLog.debug('offer.reject_pair_decimals', {
       offer: shortOrder(offer.offerId, 8),
       account: shortId(accountId, 8),
     });
-    queueSameSwapResolve(pass, accountId, {
-      offerId: offer.offerId,
-      fillRatio: 0,
-      cancelRemainder: true,
-      comment: 'pair-decimals-mismatch',
-    });
+    cancelSameOffer(pass, accountId, offer.offerId, 'pair-decimals-mismatch');
     return null;
   }
   return {
@@ -98,16 +79,11 @@ export const materializeSameOffer = (
   };
 };
 
-const rejectOutsidePriceBand = (pass: SameOrderbookPass, offer: MaterializedSameOffer, reason: string): void => {
-  queueSameSwapResolve(pass, offer.accountId, {
-    offerId: offer.offer.offerId,
-    fillRatio: 0,
-    cancelRemainder: true,
-    comment: reason,
-  });
-};
-
-export const prepareSameOffer = (pass: SameOrderbookPass, offer: MaterializedSameOffer): PreparedSameOffer | null => {
+/** Working book for the pair, swept of out-of-band rows once per pass. */
+export const openSweptSameBook = (
+  pass: SameOrderbookPass,
+  offer: Pick<MaterializedSameOffer, 'bookKey' | 'bucketWidthTicks' | 'pairPolicy' | 'hasExplicitPairPolicy'>,
+): Pick<PreparedSameOffer, 'book' | 'bestBid' | 'bestAsk'> => {
   let book = pass.bookCache.get(offer.bookKey);
   if (!book) {
     const committed = pass.ext.books.get(offer.bookKey);
@@ -130,25 +106,27 @@ export const prepareSameOffer = (pass: SameOrderbookPass, offer: MaterializedSam
       pass.bookUpdates.push({ pairId: offer.bookKey, book });
     }
   }
-  const bestBid = getBestBid(book);
-  const bestAsk = getBestAsk(book);
+  return { book, bestBid: getBestBid(book), bestAsk: getBestAsk(book) };
+};
+
+export const prepareSameOffer = (pass: SameOrderbookPass, offer: MaterializedSameOffer): PreparedSameOffer | null => {
+  const opened = openSweptSameBook(pass, offer);
   const band = evaluateSameOrderbookPriceBand({
     priceTicks: offer.priceTicks,
     side: offer.side,
-    bestBid,
-    bestAsk,
+    bestBid: opened.bestBid,
+    bestAsk: opened.bestAsk,
     pairPolicy: offer.pairPolicy,
     hasExplicitPairPolicy: offer.hasExplicitPairPolicy,
   });
   if (band.rejectReason) {
-    recordZeroFillCancel(pass, band.rejectReason);
     orderbookSameLog.debug('offer.reject_price_band', {
       offer: shortOrder(offer.offer.offerId, 8),
       account: shortId(offer.accountId, 8),
       reason: band.rejectReason,
       message: band.rejectMessage,
     });
-    rejectOutsidePriceBand(pass, offer, band.rejectReason);
+    cancelSameOffer(pass, offer.accountId, offer.offer.offerId, band.rejectReason);
     return null;
   }
   if (band.warnMessage) {
@@ -163,7 +141,7 @@ export const prepareSameOffer = (pass: SameOrderbookPass, offer: MaterializedSam
     accountId: offer.accountId,
     priceTicks: offer.priceTicks,
   });
-  return { ...offer, book, bestBid, bestAsk };
+  return { ...offer, ...opened };
 };
 
 export const keepIdenticalRestingOrder = (pass: SameOrderbookPass, prepared: PreparedSameOffer): boolean => {

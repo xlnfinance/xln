@@ -3,14 +3,14 @@ import type { EntityState } from '../../../../../types';
 import { getBestAsk, getBestBid, type OrderbookExtState } from '../../../../../../books/swap';
 import { swapKey } from '../../../../../../books/swap/swap-execution';
 import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
-import { pendingDebitToken } from './pass';
+import { outboundDebit } from './pass';
 
 const pendingDebits = (account: AccountReplica): Set<number | 'all'> => {
   const debits = new Set<number | 'all'>();
   if (!account.pendingFrame) return debits;
   for (const tx of account.pendingFrame.accountTxs) {
-    const token = pendingDebitToken(account, tx);
-    if (token !== undefined) debits.add(token);
+    const debit = outboundDebit(account, tx);
+    if (debit) debits.add(debit === 'all' ? debit : debit.tokenId);
   }
   return debits;
 };

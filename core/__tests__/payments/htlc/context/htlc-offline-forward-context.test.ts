@@ -270,7 +270,8 @@ test('fixpay-3 final recovery evidence must hash to the committed lock before it
   expect((mismatch as MalformedEntityFrameInputError).rejection).toContain('HTLC_PREPARED_INBOUND_REPLAY_MISMATCH');
 });
 
-test('htlc forwarding rejects with next_hop_busy before Paybook mutation when next-hop mempool is full', async () => {
+// `staged` locks of the same Account frame are not in the next-hop mempool yet; they take its last slots.
+test.each([0, 1])('htlc forwarding rejects with next_hop_busy before Paybook mutation when next-hop mempool is full, staged=%i', async staged => {
   const source = entity('11');
   const hub = entity('22');
   const target = entity('33');
@@ -278,7 +279,7 @@ test('htlc forwarding rejects with next_hop_busy before Paybook mutation when ne
   const state = makeState(hub, entity('66'), jurisdiction, source);
   const targetAccount = makeAccount(hub, target, jurisdiction);
   targetAccount.mempool = Array.from(
-    { length: LIMITS.ACCOUNT_MEMPOOL_SIZE },
+    { length: LIMITS.ACCOUNT_MEMPOOL_SIZE - staged },
     (_, index) => ({ type: 'add_delta', data: { tokenId: index + 1 } }),
   );
   openWritableEntityAccounts(state).set(target, targetAccount);
@@ -335,7 +336,7 @@ test('htlc forwarding rejects with next_hop_busy before Paybook mutation when ne
   expect(prepared.entries).toHaveLength(1);
   expect(prepared.entries[0]?.outcome.kind).toBe('forward');
 
-  const accountTxs: Array<{ accountId: string; tx: unknown }> = [];
+  const accountTxs: Array<{ accountId: string; tx: unknown }> = Array.from({ length: staged }, () => ({ accountId: target, tx: lock }));
   const bookIntents = createBookIntentProgram();
   await applyCommittedHtlcLockFollowup({
     env: {},
@@ -360,7 +361,7 @@ test('htlc forwarding rejects with next_hop_busy before Paybook mutation when ne
   } as never, lock, frame, source < hub, true);
   applyBookIntentProgram(state, bookIntents);
 
-  expect(accountTxs).toEqual([{
+  expect(accountTxs.slice(staged)).toEqual([{
     accountId: source,
     tx: {
       type: 'htlc_resolve',

@@ -44,6 +44,8 @@ export const ACCOUNT_TX_REJECTION_CODES = {
   deltaRowLimitExceeded: 'ACCOUNT_DELTA_ROW_LIMIT_EXCEEDED',
   htlcLockCapacity: 'ACCOUNT_HTLC_LOCK_CAPACITY',
   disputeGasBudgetExceeded: 'ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED',
+  crossJSourceCloseExpired: 'CROSS_J_SOURCE_CLOSE_EXPIRED',
+  exposureCapacity: 'ACCOUNT_EXPOSURE_CAPACITY',
 } as const satisfies Record<string, string>;
 
 export type AccountTxRejection =
@@ -93,6 +95,17 @@ export type AccountTxRejection =
   | Readonly<{
       kind: 'dispute_gas_budget_exceeded';
       code: typeof ACCOUNT_TX_REJECTION_CODES.disputeGasBudgetExceeded;
+      message: string;
+    }>
+  | Readonly<{
+      /** The payer's current capacity or lending exposure cannot carry this debit. */
+      kind: 'exposure_capacity';
+      code: typeof ACCOUNT_TX_REJECTION_CODES.exposureCapacity;
+      message: string;
+    }>
+  | Readonly<{
+      kind: 'cross_j_source_close_expired';
+      code: typeof ACCOUNT_TX_REJECTION_CODES.crossJSourceCloseExpired;
       message: string;
     }>;
 

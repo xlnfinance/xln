@@ -8,10 +8,13 @@ import {
 import { createDefaultDelta } from '../../account/state/delta';
 import { handleSwapResolve } from '../../account/tx/handlers/swap/resolve';
 import { markWorkingOrderbookOffer, normalizeSwapOfferForOrderbook } from '../../books/swap/swap-execution';
+import { replaceOrderbookPair } from '../../books/swap';
 import { createOrderbookExtState, getStaticSwapTokenDimensions } from '../../books/swap/types';
+import { processOrderbookSwaps } from '../../entity/tx/handlers/account/orderbook';
 import type { AccountTxTarget } from '../../entity/tx/handlers/account/orderbook/queue';
 import { processSameOrderbookOffer } from '../../entity/tx/handlers/account/orderbook/same/offer';
 import { createSameOrderbookPass } from '../../entity/tx/handlers/account/orderbook/same/pass';
+import type { AccountReplica } from '../../types/account';
 import {
   addr,
   entity,
@@ -28,17 +31,24 @@ const hub = entity('11');
 const seller = entity('22');
 const buyer = entity('33');
 const otherBuyer = entity('44');
+const otherSeller = entity('55');
 const base = 10n ** 18n;
 const quote = 2500_000000n;
 type Order = readonly [id: string, account: string, quoteToken: 1 | 3, units?: bigint, tif?: 0 | 1 | 2];
 
-const match = (orders: Order[], capacity: bigint, accountTxs: AccountTxTarget[] = []) => {
+type MatchOptions = { minTradeSize?: bigint; prepare?: (accounts: Map<string, AccountReplica>) => void };
+const match = (
+  orders: Order[],
+  capacity: bigint,
+  accountTxs: AccountTxTarget[] = [],
+  { minTradeSize = 0n, prepare }: MatchOptions = {},
+) => {
   const jurisdiction = makeJurisdiction('Testnet', 31337, 'dd', 'ee');
   const hubState = makeState(hub, addr('11'), jurisdiction);
   const ext = createOrderbookExtState({
     entityId: hub,
     name: 'Hub',
-    minTradeSize: 0n,
+    minTradeSize,
     referenceTokenId: 1,
     usdQuoteAuthorityEntityId: hub,
     supportedPairs: ['1/2', '2/3'],
@@ -47,7 +57,7 @@ const match = (orders: Order[], capacity: bigint, accountTxs: AccountTxTarget[] 
   hubState.orderbookExt = ext;
   const accounts = openWritableEntityAccounts(hubState);
   const offers = orders.map(([offerId, accountId, token, units = 1n, timeInForce = 0], index) => {
-    const ask = accountId === seller;
+    const ask = accountId === seller || accountId === otherSeller;
     const giveTokenId = ask ? 2 : token;
     const wantTokenId = ask ? token : 2;
     const giveAmount = units * (ask ? base : quote);
@@ -94,7 +104,7 @@ const match = (orders: Order[], capacity: bigint, accountTxs: AccountTxTarget[] 
     hubState,
     ext,
     sameAccountSwapOffers: offers,
-    minTradeSize: 0n,
+    minTradeSize,
     swapTakerFeeBps: 0,
     tokenDecimals: new Map(catalogTokenRegistry.map(t => [t.tokenId, t.decimals])),
     bookCache: new Map(),
@@ -102,8 +112,19 @@ const match = (orders: Order[], capacity: bigint, accountTxs: AccountTxTarget[] 
     accountTxs,
     queuedSwapResolutions: new Set(),
   });
+  prepare?.(accounts);
   for (const offer of offers) processSameOrderbookOffer(pass, offer);
-  return { accounts, books: pass.bookCache, accountTxs };
+  return { hubState, ext, accounts, books: pass.bookCache, accountTxs };
+};
+
+const settle = async (accounts: Map<string, AccountReplica>, { accountId, tx }: AccountTxTarget) => {
+  assert(tx.type === 'swap_resolve', `Expected a swap resolution for ${accountId}`);
+  const account = accounts.get(accountId);
+  assert(account, `Missing account for resolution of ${tx.data.offerId}`);
+  const transition = beginAccountTransition(account);
+  expect((await handleSwapResolve(accountTransitionView(transition), tx, true, 2)).ok).toBe(true);
+  publishAccountTransition(account, transition);
+  return tx;
 };
 
 test('FOK releases both reservations, queued debits follow account and token across pairs', async () => {
@@ -125,14 +146,9 @@ test('FOK releases both reservations, queued debits follow account and token acr
   expect(primary.tradeCount).toBe(1);
   expect(secondary.tradeCount).toBe(1);
   const resolved: [string, bigint | string | undefined][] = [];
-  for (const { accountId, tx } of accountTxs) {
-    assert(tx.type === 'swap_resolve', `Expected a swap resolution for ${accountId}`);
-    resolved.push([tx.data.offerId, tx.data.executionWantAmount ?? tx.data.comment]);
-    const account = accounts.get(accountId);
-    assert(account, `Missing account for resolution of ${tx.data.offerId}`);
-    const transition = beginAccountTransition(account);
-    expect((await handleSwapResolve(accountTransitionView(transition), tx, true, 2)).ok).toBe(true);
-    publishAccountTransition(account, transition);
+  for (const entry of accountTxs) {
+    const { data } = await settle(accounts, entry);
+    resolved.push([data.offerId, data.executionWantAmount ?? data.comment]);
   }
   expect(resolved).toStrictEqual([
     ['fok', 'post-only-reject:FOK cannot fill entirely'],
@@ -166,6 +182,46 @@ test('FOK releases both reservations, queued debits follow account and token acr
       });
     }
   }
+});
+
+// Entry gates (minimum size, price band) bind new offers only. A partial fill may rest below the
+// minimum, and re-judging that committed row when its counterparty is released would halt the Hub.
+test('a resumed resting order trades after a partial fill left it below the minimum trade size', async () => {
+  const { hubState, ext, accounts, books, accountTxs } = match(
+    [
+      ['held', seller, 1, 2n],
+      ['filler', otherSeller, 1, 2n],
+      ['bid', buyer, 1, 3n],
+    ],
+    5n,
+    [],
+    {
+      minTradeSize: 2n * quote,
+      prepare: accounts => {
+        const held = accounts.get(seller);
+        assert(held, 'Missing seller account before matching');
+        held.pendingFrame = {
+          ...held.currentFrame,
+          accountTxs: [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 0n } }],
+        };
+      },
+    },
+  );
+  for (const entry of accountTxs) await settle(accounts, entry);
+  const book = books.get('1/2');
+  assert(book, 'Missing 1/2 book after the partial fill');
+  expect([...book.orders.values()].map(row => row.orderId)).toEqual([`${seller}:held`, `${buyer}:bid`]);
+  expect(accounts.get(buyer)?.state.swapOffers.get('bid')?.giveAmount).toBe(quote);
+  replaceOrderbookPair(ext, '1/2', book);
+
+  delete accounts.get(seller)?.pendingFrame;
+  const resumed = processOrderbookSwaps(hubState, [], {
+    tokenRegistry: catalogTokenRegistry,
+    resumeSamePairIds: ['1/2'],
+  });
+  expect(resumed.accountTxs.map(({ accountId, tx }) => [accountId, tx.type === 'swap_resolve' && tx.data.executionWantAmount]))
+    .toEqual([[seller, quote], [buyer, base]]);
+  expect([...(resumed.bookUpdates[0]?.book.orders.keys() ?? [])]).toEqual([`${seller}:held`]);
 });
 
 test('successive commands read each published resolve once and never double-charge a preview', () => {

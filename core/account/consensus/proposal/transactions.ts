@@ -210,9 +210,18 @@ const throwCriticalProposalFailure = (
   if (tx.type === 'swap_offer' && tx.data.crossJurisdiction) {
     throw haltRuntimeFailure("CROSS_J_SWAP_OFFER_PROPOSAL_FAILED", `CROSS_J_SWAP_OFFER_PROPOSAL_FAILED: offer=${tx.data.offerId} error=${reason}`);
   }
-  if (tx.type === 'cross_pull_close') {
+  // The peer chooses when its ACK arrives, so a close queued in time can come up after D_source. From then on
+  // only a dispute settles the pull; the close is dropped, never a reason to halt.
+  if (tx.type === 'cross_pull_close' && rejection.kind !== 'cross_j_source_close_expired') {
     throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_PROPOSAL_FAILED", `CROSS_J_PULL_CLOSE_PROPOSAL_FAILED: pull=${tx.data.pullId} error=${reason}`);
   }
+};
+
+/** A source lock that waits keeps its offer waiting: dropping either one loses the paired cohort. */
+const offerAwaitsDeferredPull = (account: AccountReplica, tx: AccountTx): boolean => {
+  const pullId = tx.type === 'swap_offer' ? tx.data.crossJurisdiction?.sourcePull?.pullId : undefined;
+  return pullId !== undefined && !account.state.pulls?.has(pullId) &&
+    account.mempool.some(queued => queued.type === 'cross_pull_lock' && queued.data.pullId === pullId);
 };
 
 const proposalFailureDisposition = (
@@ -223,6 +232,9 @@ const proposalFailureDisposition = (
   if (
     rejection.kind === 'settlement_signed_account_frozen' ||
     rejection.kind === 'htlc_lock_capacity' ||
+    // The peer can spend or revoke the capacity a queued fill or opening was admitted on. Both wait for it to return.
+    (rejection.kind === 'exposure_capacity' && (tx.type === 'swap_resolve' || tx.type === 'cross_pull_lock')) ||
+    offerAwaitsDeferredPull(account, tx) ||
     disputeGasOpeningDeferred(tx, rejection) ||
     isRefreshableStaleSettlementHanko(account, tx, rejection)
   ) {

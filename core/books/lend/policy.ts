@@ -76,7 +76,8 @@ export const validateLendingPolicies = (lending: Record<string, unknown>): void 
       if (savings['status'] === 'open' || withdrawalOrders.has(order)) throw new Error('LENDING_WITHDRAWAL_ORDER_INVALID');
       withdrawalOrders.add(order);
       const opened = requireBoundaryInteger(savings['createdAt'], 'LENDING_WITHDRAWAL_CLOCK_INVALID', 0);
-      requireBoundaryInteger(savings['updatedAt'], 'LENDING_WITHDRAWAL_CLOCK_INVALID', opened);
+      // Never compared with createdAt: an Account clock may step back between two frames.
+      requireBoundaryInteger(savings['updatedAt'], 'LENDING_WITHDRAWAL_CLOCK_INVALID');
       requireBoundaryInteger(opened + requireBoundaryInteger(savings['termMs'], 'LENDING_WITHDRAWAL_CLOCK_INVALID', 1), 'LENDING_WITHDRAWAL_CLOCK_INVALID');
     }
   }

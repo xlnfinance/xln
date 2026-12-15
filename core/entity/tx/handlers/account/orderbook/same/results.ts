@@ -14,7 +14,7 @@ import {
 import {
   hasQueuedSwapResolveForEntityState,
 } from '../queue';
-import { queueSameSwapResolve, recordZeroFillCancel, type SameOrderbookPass } from './pass';
+import { cancelSameOffer, queueSameSwapResolve, type SameOrderbookPass } from './pass';
 import type { PreparedSameOffer } from './offer-types';
 import { normalizeEntityRef } from '../../../../account-key';
 
@@ -130,7 +130,6 @@ const rejectUnfilledOffer = (
   // The single funnel for "a committed offer left the book with a zero fill",
   // self-trade prevention included. Each of those is a legitimate market
   // outcome, so the pass counts them by reason and reports one summary.
-  recordZeroFillCancel(pass, reasons || 'unknown');
   orderbookSameLog.debug('offer.reject_post_only', {
     offer: shortOrder(offer.offer.offerId, 8),
     account: shortId(offer.accountId, 8),
@@ -141,17 +140,7 @@ const rejectUnfilledOffer = (
     bestAsk: String(offer.bestAsk),
     reason: reasons || 'unknown',
   });
-  const queued = queueSameSwapResolve(
-    pass,
-    offer.accountId,
-    {
-      offerId: offer.offer.offerId,
-      fillRatio: 0,
-      cancelRemainder: true,
-      comment: resolveComment ?? reason,
-    },
-  );
-  if (queued) {
+  if (cancelSameOffer(pass, offer.accountId, offer.offer.offerId, resolveComment ?? reason, reasons || 'unknown')) {
     orderbookSameLog.debug('resolve.queued_cancel_reject', {
       offer: shortOrder(offer.offer.offerId, 8),
       account: shortId(offer.accountId, 8),
@@ -164,8 +153,7 @@ const queueCapacityCancels = (pass: SameOrderbookPass, events: Parameters<typeof
   for (const event of events) {
     if (event.type !== 'CANCELED' || event.reason !== 'counterparty-capacity') continue;
     const { accountId, offerId } = parseNamespacedOrderId(event.orderId, 'ORDERBOOK_FILL_LOOKUP_FAILED');
-    recordZeroFillCancel(pass, event.reason);
-    queueSameSwapResolve(pass, accountId, { offerId, fillRatio: 0, cancelRemainder: true, comment: event.reason });
+    cancelSameOffer(pass, accountId, offerId, event.reason);
   }
 };
 

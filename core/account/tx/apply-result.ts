@@ -140,6 +140,12 @@ export const accountTxHtlcLockCapacityRejected = (
     events,
   );
 
+export const accountTxExposureCapacityRejected = (
+  message: string,
+  events: readonly string[],
+): ApplyAccountTxRejected =>
+  accountTxRejected({ kind: 'exposure_capacity', code: ACCOUNT_TX_REJECTION_CODES.exposureCapacity, message }, events);
+
 export const accountTxDisputeGasBudgetRejected = (
   message: string,
   events: readonly string[],

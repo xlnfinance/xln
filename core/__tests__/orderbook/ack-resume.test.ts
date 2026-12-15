@@ -109,7 +109,8 @@ const install = (account: AccountReplica, id: string, tx: EntityTx) => {
   return offer;
 };
 
-const crossed = async (exhaustCredit = false) => {
+/** `spareCredit` caps what the Hub can still send the maker once the pending fill commits. */
+const crossed = async (spareCredit?: (ask: SwapOffer) => bigint) => {
   const { env, hub, j, maker, taker, certify } = setup();
   const plan = buildIndependentMakerTakerPlan(hub.id, 'prod-load-0', 20, 1, 10_000_000n, price, price);
   const priorAsk = plan.makerPlans[0]?.offers[18];
@@ -124,12 +125,12 @@ const crossed = async (exhaustCredit = false) => {
   install(peer, maker.id, priorAsk);
   install(peer, maker.id, nextAsk);
   const bid = install(b, taker.id, nextBid);
-  if (exhaustCredit) {
+  if (spareCredit) {
     for (const account of [a, peer]) {
       const delta = account.state.deltas.get(ask.wantTokenId);
       assert(delta, `Missing maker delta for token ${ask.wantTokenId}`);
       const hubCredit = ask.makerIsLeft ? 'rightCreditLimit' : 'leftCreditLimit';
-      putTestAccountDelta(account, { ...delta, [hubCredit]: prior.wantAmount });
+      putTestAccountDelta(account, { ...delta, [hubCredit]: prior.wantAmount + spareCredit(ask) });
     }
   }
   const before = makeState(hub.id, hub.signer, j);
@@ -185,10 +186,10 @@ const crossed = async (exhaustCredit = false) => {
   const received = await applyAccountInput(context(), peer, await certify(hub, proposal.accountInput));
   assert(received.ok && received.response?.kind === 'ack', 'Expected an ACK for ask 19');
   const ack = received.response;
-  const input = async (combined = false): Promise<EntityTx> => {
+  const input = async (credit?: { tokenId: number; amount: bigint }): Promise<EntityTx> => {
     let message: AccountInput = ack;
-    if (combined) {
-      peer.mempool = [{ type: 'set_credit_limit', data: { tokenId: 2, amount: 10n ** 29n } }];
+    if (credit) {
+      peer.mempool = [{ type: 'set_credit_limit', data: credit }];
       const proposed = await proposeAccountFrame(context(), peer, 10000, 0);
       assert(isProposedAccountFrame(proposed), 'Missing successor proposal for a combined ACK');
       message = proposed.accountInput;
@@ -197,7 +198,7 @@ const crossed = async (exhaustCredit = false) => {
     expect(accountInputAck(message)?.frameHash).toBe(pending.stateHash);
     return { type: 'accountInput', data: await certify(maker, message) };
   };
-  return { env, before, book, maker, taker, ask, bid, prior, input, oneSided };
+  return { env, before, book, hub, maker, taker, ask, bid, prior, input, oneSided };
 };
 
 const matchedBook = (state: EntityState) => {
@@ -210,7 +211,7 @@ const matchedBook = (state: EntityState) => {
 
 test.each(['ack', 'ack_frame', 'duplicate'])('signed %s releases the next crossed offer exactly once', async kind => {
   const { env, before, book, maker, taker, prior, ask, bid, input } = await crossed();
-  const tx = await input(kind === 'ack_frame');
+  const tx = await input(kind === 'ack_frame' ? { tokenId: 2, amount: 10n ** 29n } : undefined);
   const batch = kind === 'duplicate' ? [tx, tx] : [tx];
   const { newState } = await applyEntityFrameWithMaterializedTestInfraContext(env, before, batch);
   const committed = newState.accounts.get(maker.id);
@@ -296,7 +297,7 @@ test('signed ACK skips a disputed bid and the next incoming ask retires it witho
 });
 
 test('resumed matching respects capacity consumed by the acknowledged fill', async () => {
-  const { env, before, maker, taker, ask, input } = await crossed(true);
+  const { env, before, maker, taker, ask, input } = await crossed(() => 0n);
   const { newState } = await applyEntityFrameWithMaterializedTestInfraContext(env, before, [await input()]);
   const { ext, updated } = matchedBook(newState);
   expect(updated.tradeCount).toBe(0);
@@ -310,6 +311,51 @@ test('resumed matching respects capacity consumed by the acknowledged fill', asy
   expect(cancellation.accountTxs).toMatchObject([
     { type: 'swap_resolve', data: { offerId: ask.offerId, fillRatio: 0, cancelRemainder: true } },
   ]);
+});
+
+// A resolve always lands behind debits the Hub queued earlier in the same Account mempool. Sizing the
+// match from committed capacity alone makes the Hub's own proposal reject the resolve, and a rejected
+// swap_resolve halts the Runtime.
+test('a fill never overspends the capacity a queued payment to the maker already takes', async () => {
+  const payment = 1_000_000n;
+  const { env, before, hub, maker, ask, input } = await crossed(offer => offer.wantAmount);
+  const account = getTestAccountForWrite(before, maker.id);
+  const queued = await applyAccountInput(createAccountConsensusContext(env), account, {
+    kind: 'enqueue',
+    txs: [{
+      type: 'direct_payment',
+      data: {
+        tokenId: ask.wantTokenId,
+        amount: payment,
+        route: [maker.id],
+        fromEntityId: hub.id,
+        toEntityId: maker.id,
+        deliveryMode: 'direct',
+      },
+    }],
+  });
+  expect(queued.ok).toBe(true);
+  const { newState } = await applyEntityFrameWithMaterializedTestInfraContext(env, before, [await input()]);
+  expect(matchedBook(newState).updated.tradeCount).toBe(0);
+  const frame = newState.accounts.get(maker.id)?.pendingFrame;
+  assert(frame, 'Missing maker frame after the payment and the resolve');
+  expect(frame.accountTxs).toMatchObject([
+    { type: 'direct_payment', data: { amount: payment } },
+    { type: 'swap_resolve', data: { offerId: ask.offerId, cancelRemainder: true } },
+  ]);
+});
+
+test('a maker that revokes credit under a queued fill delays its own settlement, never halts the Hub', async () => {
+  const { env, before, maker, ask, input } = await crossed();
+  const account = getTestAccountForWrite(before, maker.id);
+  const fill = {
+    type: 'swap_resolve' as const,
+    data: { offerId: ask.offerId, ...buildSwapResolveDataFromOrderbookFill(ask, ask.giveAmount, ask.wantAmount, false) },
+  };
+  expect((await applyAccountInput(createAccountConsensusContext(env), account, { kind: 'enqueue', txs: [fill] })).ok).toBe(true);
+  const revoke = await input({ tokenId: ask.wantTokenId, amount: 0n });
+  const { newState } = await applyEntityFrameWithMaterializedTestInfraContext(env, before, [revoke]);
+  expect(newState.accounts.get(maker.id)?.mempool).toEqual([fill]);
 });
 
 // Any enumeration of accounts, books or resting rows should fail this test.

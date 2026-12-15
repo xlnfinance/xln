@@ -8,6 +8,9 @@ import { PersistentAccountStateMap } from '../../../../account/state/persistent-
 import { createAccountConsensusContext } from '../../../../entity/account/account-consensus-context';
 import { proposeAccountFrame } from '../../../../account/consensus';
 import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
+import { applyEntityTx } from '../../../../entity/tx/apply';
+import { applyKnownHtlcSecret } from '../../../../entity/tx/j-events-htlc';
+import { createBookIntentProgram } from '../../../../entity/books/book-intents';
 
 const alice = entity('11');
 const hub = entity('22');
@@ -100,6 +103,23 @@ test('fixpay-2 the local scheduler cannot refund the same unsafe inbound lock', 
       data: { expiredLocks: [{ accountId: alice, lockId: hashlock }] },
     }).accountTxs,
   ).toHaveLength(1);
+});
+
+// Paybook writes stay in the frame's Book program until every Entity tx ran. A timeout judged from the
+// committed Paybook alone would refund Alice in the frame that just learned Bob was paid on-chain.
+test('fixpay-2 a secret revealed earlier in the same Entity frame blocks the timeout refund', async () => {
+  const { state } = fixture(111, false, false);
+  const env = createEmptyEnv('fixpay-same-frame-reveal');
+  const books = createBookIntentProgram();
+  const revealed: Parameters<typeof applyKnownHtlcSecret>[1] = [];
+  applyKnownHtlcSecret(state, revealed, [], hashlock, secret, 111, 'SecretRevealed', books.openSlot());
+  expect(revealed).toMatchObject([{ accountId: alice, tx: { type: 'htlc_resolve', data: { outcome: 'secret' } } }]);
+  expect(state.paybook.entries.get(hashlock)?.secret).toBeUndefined();
+  const { accountTxs } = await applyEntityTx(env, state, {
+    type: 'processHtlcTimeouts',
+    data: { expiredLocks: [{ accountId: alice, lockId: hashlock }] },
+  }, { accountConsensusContext: createAccountConsensusContext(env), mutableFrameState: true, bookIntentSlot: books.openSlot() });
+  expect(accountTxs).toEqual([]);
 });
 
 // Bob can commit our signed proposal even if his ACK never reaches us.

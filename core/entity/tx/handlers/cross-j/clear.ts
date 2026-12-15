@@ -28,6 +28,7 @@ import {
   accountHasCrossPullCloseQueued,
   findCrossJurisdictionOfferRoute,
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
+import { isSourceRevealWindowExpired } from '../../j-events-htlc';
 import { pushCrossJurisdictionEntityOutput } from '../../j-events-htlc/cross-j-outputs';
 import type { AccountTxTarget } from '../account';
 
@@ -264,6 +265,12 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   // only a still-resting local book row has to leave before the reveal.
   if (accountId && cancelOrderbookOfferIfPresent(newState, accountId, orderId, storageChanges)) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} removed live book order`);
+  }
+  // From here only a dispute settles the source pull. A target close without its source leg never leaves the
+  // outbox and would freeze the target Account, so neither leg is queued.
+  if (isSourceRevealWindowExpired(deterministicEntityTimestamp(newState, env), canonicalRoute.sourcePull.deadline)) {
+    addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: source deadline passed`);
+    return { newState, outputs, accountTxs };
   }
   if (ratio <= 0) return requestPureCancel(context, canonicalRoute, accountId);
   return requestFilledRouteReveal(context, canonicalRoute, accountId, ratio);

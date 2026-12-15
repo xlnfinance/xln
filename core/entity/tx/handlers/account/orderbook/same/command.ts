@@ -9,8 +9,7 @@ import { createStructuredLogger, shortId, shortOrder } from '../../../../../../s
 import {
   classifySameBookMaker,
   containSamePairFailure,
-  queueSameSwapResolve,
-  recordZeroFillCancel,
+  cancelSameOffer,
   type SameOrderbookPass,
 } from './pass';
 import type { PreparedSameOffer } from './offer-types';
@@ -21,25 +20,13 @@ const rejectFullBook = (
   pass: SameOrderbookPass,
   offer: PreparedSameOffer,
 ): void => {
-  recordZeroFillCancel(pass, 'book-full');
   orderbookSameLog.debug('book.full', {
     pair: offer.bookKey,
     maxOrders: offer.book.params.maxOrders,
     offer: shortOrder(offer.offer.offerId, 8),
     account: shortId(offer.accountId, 8),
   });
-  const reason = `book-full:${offer.book.params.maxOrders}`;
-  const queued = queueSameSwapResolve(
-    pass,
-    offer.accountId,
-    {
-      offerId: offer.offer.offerId,
-      fillRatio: 0,
-      cancelRemainder: true,
-      comment: reason,
-    },
-  );
-  if (queued) {
+  if (cancelSameOffer(pass, offer.accountId, offer.offer.offerId, `book-full:${offer.book.params.maxOrders}`)) {
     orderbookSameLog.debug('resolve.queued_cancel_full_book', {
       offer: shortOrder(offer.offer.offerId, 8),
       account: shortId(offer.accountId, 8),

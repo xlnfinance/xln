@@ -19,7 +19,7 @@ import { applyAccountTxMutation } from './mutation';
 import {
   accountTxDisputeGasBudgetRejected,
   accountTxRejected,
-  accountTxValidationRejected,
+  accountTxExposureCapacityRejected,
   senderDeltaRejection,
   senderFailureRejection,
   withAccountTxCandidateEffects,
@@ -73,7 +73,7 @@ export async function applyAccountTx(
   }
   if (result.ok) {
     const riskError = previousLendingRisk && lendingRiskAdmissionError(previousLendingRisk, accountLendingRisk(account));
-    if (riskError) return accountTxValidationRejected(riskError, [riskError]);
+    if (riskError) return accountTxExposureCapacityRejected(riskError, [riskError]);
     const budgetError = disputeGasAdmissionError(previousDisputeGas, accountDisputeGasCharge(account.state), accountTx);
     if (budgetError) return accountTxDisputeGasBudgetRejected(budgetError, [budgetError]);
     candidateEffects.push(...collectSameJurisdictionSwapOutputs(account, accountTx));

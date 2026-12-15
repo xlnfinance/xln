@@ -3,6 +3,9 @@ import { applyEntityTx } from '../../../entity/tx/apply';
 import { createEmptyEnv } from '../../../runtime';
 import { buildPreparedCrossJurisdictionRoute, buildCrossJurisdictionPullBinding, cloneCrossJurisdictionRoute, deriveCrossJurisdictionPrivateSeed, buildCrossJurisdictionPullReveal, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
 import { getPullLockAdmissionError } from '../../../account/tx/handlers/settlement/pull';
+import { applyAccountInput, proposeAccountFrame } from '../../../account/consensus';
+import { deriveDelta } from '../../../account/utils';
+import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { applySourceHubCrossJurisdictionFillProgress } from '../../../entity/tx/handlers/account-cross-j-followups';
 import { flushDeferredHashLadderReveals, queueHashLadderRevealRegistration } from '../../../entity/tx/j-events-htlc';
 import { handleCrossJurisdictionSalvageEntityTx } from '../../../entity/tx/handlers/cross-j/salvage';
@@ -69,6 +72,32 @@ test('review 2: target hub refuses registration of different ladders', async () 
   expect(result.skippedError).toBeUndefined();
   expect(result.outputs).toEqual([]);
   expect(readEntityFrameEvents(result.newState)).toEqual([{ type: 'status', message: `❌ Cross-j register ${route.orderId} rejected before Account queue: Cross-j pull ladders do not match` }]);
+});
+
+// Registration checks committed capacity only, so one user can queue two openings that spend it twice.
+test('an opening that no longer fits the Account waits with its offer, never halts the Hub', async () => {
+  const { state, env } = context('sourceHub');
+  const consensus = createAccountConsensusContext(env);
+  const capacity = deriveDelta(state.accounts.get(entity('01'))!.state.deltas.get(1)!, true).outCapacity;
+  let current = state;
+  for (const orderId of ['first', 'second']) {
+    const { source, target, ...rest } = intent();
+    const route = buildPreparedCrossJurisdictionRoute({
+      ...rest, orderId, source: { ...source, amount: capacity }, target: { ...target, amount: capacity },
+    }, { runtimeSeed: 'review-seed', now: 1000 });
+    const registered = await applyEntityTx(env, current, {
+      type: 'registerCrossJurisdictionSwap', data: { route: { ...route, status: 'resting' } },
+    });
+    current = registered.newState;
+    const txs = (registered.accountTxs ?? []).map(({ tx }) => tx);
+    expect(txs.map(tx => tx.type)).toEqual(['cross_pull_lock', 'swap_offer']);
+    await applyAccountInput(consensus, getTestAccountForWrite(current, entity('01')), { kind: 'enqueue', txs });
+  }
+  const account = getTestAccountForWrite(current, entity('01'));
+  const waiting = account.mempool.slice(2);
+  await proposeAccountFrame(consensus, account, 1000, 0);
+  expect(account.pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['cross_pull_lock', 'swap_offer']);
+  expect(account.mempool).toEqual(waiting);
 });
 
 for (const role of ['sourceHub', 'targetHub', 'sourceUser', 'targetUser'] as const) {

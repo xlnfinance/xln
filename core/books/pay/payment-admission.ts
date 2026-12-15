@@ -319,7 +319,7 @@ const assertOriginRouteEvidence = (
   const source = entityId(input.state.entityId, 'HTLC_PAYMENT_SOURCE_INVALID');
   const target = entityId(tx.data.targetEntityId, 'HTLC_PAYMENT_TARGET_INVALID');
   const route = normalizeRoute(origin.route, source, target);
-  if (tx.data.route.length > 0 && !canonicalConsensusValuesEqual(route, tx.data.route)) {
+  if (tx.data.route.length > 0 && !canonicalConsensusValuesEqual(route, normalizeRoute(tx.data.route, source, target))) {
     rejectHtlcPayment(`HTLC_PAYMENT_PREPARED_ROUTE_MISMATCH:${origin.txHash}`);
   }
   const sourceProfile = uniqueProfile(profileIndex, source);

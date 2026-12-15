@@ -6,7 +6,7 @@ import { deriveSwapOffdeltaChanges } from '../../../../../books/swap/swap-execut
 import { getHold, releaseHold } from '../../../hold-utils';
 import { createDeltaDraft, getOffdeltaRepresentationError } from '../../../delta-utils';
 import { deriveTransferOffdeltaChange } from '../../../../../protocol/transform/delta-movement';
-import { accountTxValidationRejected } from '../../../apply-result';
+import { accountTxExposureCapacityRejected, accountTxValidationRejected } from '../../../apply-result';
 import type { AppliedSwapResolve, SwapResolveFailure, ValidatedSwapResolve } from './types';
 
 const failure = (events: string[], error: string): SwapResolveFailure => accountTxValidationRejected(error, events);
@@ -21,9 +21,9 @@ const validateCounterpartyCapacity = (
   const delta = account.deltas.get(tokenId) ?? createDefaultDelta(tokenId);
   const capacity = deriveDelta(delta, !resolve.offer.makerIsLeft).outCapacity;
   return resolve.filledWant > capacity
-    ? failure(
+    ? accountTxExposureCapacityRejected(
+        `Counterparty insufficient capacity on token ${tokenId}: needs ${resolve.filledWant}, has ${capacity}`,
         events,
-        `Counterparty insufficient capacity on token ${tokenId}: ` + `needs ${resolve.filledWant}, has ${capacity}`,
       )
     : null;
 };
