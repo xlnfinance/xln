@@ -1,6 +1,6 @@
 import {
   requireArray,
-  requireBigInt,
+  requireChainAmount,
   requireBoolean,
   requireBoundaryInteger,
   requireBoundaryRecord,
@@ -8,6 +8,7 @@ import {
   requireString,
   requireStringArray,
 } from '../../protocol/boundary-validation';
+import { asTokenId } from '../../protocol/units';
 
 type EntityTxFieldKind =
   | 'array'
@@ -16,7 +17,8 @@ type EntityTxFieldKind =
   | 'integer'
   | 'record'
   | 'string'
-  | 'stringArray';
+  | 'stringArray'
+  | 'tokenId';
 
 export type EntityTxDataSchema = Readonly<{
   required?: Readonly<Record<string, EntityTxFieldKind>>;
@@ -34,7 +36,7 @@ const validateField = (
       requireArray(value, code);
       return;
     case 'bigint':
-      requireBigInt(value, code);
+      requireChainAmount(value, code);
       return;
     case 'boolean':
       requireBoolean(value, code);
@@ -50,6 +52,9 @@ const validateField = (
       return;
     case 'stringArray':
       requireStringArray(value, code);
+      return;
+    case 'tokenId':
+      asTokenId(value, `${code}_DOMAIN`);
       return;
   }
 };

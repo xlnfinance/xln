@@ -1,10 +1,10 @@
 import {
   requireBoundaryInteger,
   requireBoundaryRecord,
+  requireChainAmount,
   requireExactBoundaryKeys,
 } from '../../protocol/boundary-validation';
-import { TOKENS } from '../../config/constants';
-import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
+import { asTokenId } from '../../protocol/units';
 import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
 
 type AccountTxFieldKind =
@@ -34,18 +34,17 @@ const validateField = (value: unknown, kind: AccountTxFieldKind, code: string): 
     return;
   }
   if (kind === 'array' && Array.isArray(value)) return;
-  // Money is a 256-bit word on chain. A longer number from a peer passed every
-  // handler that charges no fee on it and halted the commit as an oversized leaf.
-  if (kind === 'bigint' && typeof value === 'bigint' && value <= UINT256_MAX && value >= -UINT256_MAX) return;
+  if (kind === 'bigint') {
+    requireChainAmount(value, code);
+    return;
+  }
   if (kind === 'boolean' && typeof value === 'boolean') return;
   if (kind === 'integer') {
     requireBoundaryInteger(value, code);
     return;
   }
-  // Rust decodes every token id as u16. Without the upper bound a peer frame
-  // reached createDeltaDraft with id 65536 and failed inside the transition.
   if (kind === 'tokenId') {
-    if (requireBoundaryInteger(value, code) > TOKENS.MAX_TOKEN_ID) throw new Error(`${code}_DOMAIN`);
+    asTokenId(value, `${code}_DOMAIN`);
     return;
   }
   if (kind === 'record') {

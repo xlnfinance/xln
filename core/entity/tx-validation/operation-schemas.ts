@@ -17,22 +17,22 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     required: { targetEntityId: 'string', disputeConfig: 'record' },
     optional: {
       accountDomain: 'record', watchSeed: 'string', creditAmount: 'bigint',
-      tokenId: 'integer', rebalancePolicy: 'record',
+      tokenId: 'tokenId', rebalancePolicy: 'record',
     },
   },
   e2r: {
     required: { contractAddress: 'string', amount: 'bigint' },
-    optional: { tokenType: 'integer', externalTokenId: 'bigint', internalTokenId: 'integer' },
+    optional: { tokenType: 'integer', externalTokenId: 'bigint', internalTokenId: 'tokenId' },
   },
   r2c: {
-    required: { counterpartyId: 'string', tokenId: 'integer', amount: 'bigint' },
+    required: { counterpartyId: 'string', tokenId: 'tokenId', amount: 'bigint' },
     optional: {
       receivingEntityId: 'string', rebalanceQuoteId: 'integer',
-      rebalanceFeeTokenId: 'integer', rebalanceFeeAmount: 'bigint',
+      rebalanceFeeTokenId: 'tokenId', rebalanceFeeAmount: 'bigint',
     },
   },
-  r2r: { required: { toEntityId: 'string', tokenId: 'integer', amount: 'bigint' } },
-  r2e: { required: { receivingEntity: 'string', tokenId: 'integer', amount: 'bigint' } },
+  r2r: { required: { toEntityId: 'string', tokenId: 'tokenId', amount: 'bigint' } },
+  r2e: { required: { receivingEntity: 'string', tokenId: 'tokenId', amount: 'bigint' } },
   j_broadcast: { optional: { hankoSignature: 'string', feeOverrides: 'record' } },
   entityRegistryTransfer: { required: { to: 'string', tokenId: 'bigint', amount: 'bigint' } },
   entityRegistryReleaseControlShares: {
@@ -51,43 +51,43 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   j_abort_sent_batch: { optional: { reason: 'string', requeueToCurrent: 'boolean' } },
   j_clear_batch: { optional: { reason: 'string' } },
   extendCredit: {
-    required: { counterpartyEntityId: 'string', tokenId: 'integer', amount: 'bigint' },
+    required: { counterpartyEntityId: 'string', tokenId: 'tokenId', amount: 'bigint' },
   },
   requestCredit: {
     required: {
-      counterpartyEntityId: 'string', tokenId: 'integer', amount: 'bigint', requestId: 'string',
+      counterpartyEntityId: 'string', tokenId: 'tokenId', amount: 'bigint', requestId: 'string',
     },
   },
   lendingOffer: {
     required: {
-      positionId: 'string', hubEntityId: 'string', tokenId: 'integer',
+      positionId: 'string', hubEntityId: 'string', tokenId: 'tokenId',
       amount: 'bigint', termId: 'string', interestBps: 'integer',
     },
     literals: { termId: ['1h', '1d', '1m', 'demand'] },
   },
   lendingSetTerms: {
     required: {
-      chainId: 'integer', depositoryAddress: 'string', tokenId: 'integer', termId: 'string',
+      chainId: 'integer', depositoryAddress: 'string', tokenId: 'tokenId', termId: 'string',
       savingsInterestBps: 'integer', loanInterestBps: 'integer', loanLateMs: 'integer', expiresAt: 'integer',
     },
     literals: { termId: ['1h', '1d', '1m', 'demand'] },
   },
   lendingApprove: {
     required: {
-      borrowerEntityId: 'string', tokenId: 'integer', termId: 'string', maxPrincipal: 'bigint', expiresAt: 'integer',
+      borrowerEntityId: 'string', tokenId: 'tokenId', termId: 'string', maxPrincipal: 'bigint', expiresAt: 'integer',
     },
     optional: { expectedJNonce: 'integer' },
     literals: { termId: ['1h', '1d', '1m'] },
   },
   lendingBorrow: {
     required: {
-      requestId: 'string', hubEntityId: 'string', tokenId: 'integer',
+      requestId: 'string', hubEntityId: 'string', tokenId: 'tokenId',
       amount: 'bigint', termId: 'string', maxInterestBps: 'integer', maxLateMs: 'integer', expiresAt: 'integer',
     },
     literals: { termId: ['1h', '1d', '1m'] },
   },
   lendingRepay: {
-    required: { hubEntityId: 'string', loanId: 'string', tokenId: 'integer', amount: 'bigint' },
+    required: { hubEntityId: 'string', loanId: 'string', tokenId: 'tokenId', amount: 'bigint' },
   },
   lendingClosePosition: { required: { hubEntityId: 'string', positionId: 'string' } },
   setHubConfig: {
@@ -107,14 +107,14 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   },
   setRebalancePolicy: {
     required: {
-      counterpartyEntityId: 'string', tokenId: 'integer', r2cRequestSoftLimit: 'bigint',
+      counterpartyEntityId: 'string', tokenId: 'tokenId', r2cRequestSoftLimit: 'bigint',
       hardLimit: 'bigint', maxAcceptableFee: 'bigint',
     },
   },
   placeSwapOffer: {
     required: {
-      counterpartyEntityId: 'string', offerId: 'string', giveTokenId: 'integer',
-      giveTokenDecimals: 'integer', giveAmount: 'bigint', wantTokenId: 'integer',
+      counterpartyEntityId: 'string', offerId: 'string', giveTokenId: 'tokenId',
+      giveTokenDecimals: 'integer', giveAmount: 'bigint', wantTokenId: 'tokenId',
       wantTokenDecimals: 'integer', wantAmount: 'bigint',
       maxFee: 'bigint', minNetReceive: 'bigint',
     },
@@ -124,11 +124,11 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   proposeCancelSwap: { required: { counterpartyEntityId: 'string', offerId: 'string' } },
   initOrderbookExt: {
     required: {
-      name: 'string', spreadDistribution: 'record', referenceTokenId: 'integer',
+      name: 'string', spreadDistribution: 'record', referenceTokenId: 'tokenId',
       usdQuoteAuthorityEntityId: 'string', minTradeSize: 'bigint', supportedPairs: 'stringArray',
     },
   },
-  mintReserves: { required: { tokenId: 'integer', amount: 'bigint' } },
+  mintReserves: { required: { tokenId: 'tokenId', amount: 'bigint' } },
   settle_propose: {
     required: { counterpartyEntityId: 'string', ops: 'array' },
     optional: { executorIsLeft: 'boolean', memo: 'string', continuation: 'record' },

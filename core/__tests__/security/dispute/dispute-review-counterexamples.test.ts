@@ -297,3 +297,12 @@ test("a finalize joins the queue beside another peer's parked exit and leaves fi
   expect(selected.disputeFinalizations.map(exit => exit.counterentity)).toEqual([peer]);
   expect(remainder.disputeFinalizations.map(exit => exit.counterentity)).toEqual([entity('77')]);
 });
+
+test('a wake that broadcasts before any draft exists is a no-op, not a rejected frame', async () => {
+  const env = createEmptyEnv('broadcast-without-draft');
+  const state = makeState(entity('11'), addr('31'), makeJurisdiction('no-draft', 31_337, '21', '22'), entity('22'));
+  delete state.jBatchState;
+  const result = await handleJBroadcast(state, { type: 'j_broadcast', data: {} }, env);
+  expect(result.jOutputs ?? []).toEqual([]);
+  expect(result.newState.jBatchState).toBeUndefined();
+});

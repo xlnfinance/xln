@@ -276,16 +276,10 @@ export async function handleJBroadcast(
   const outputs: EntityInput[] = [];
   const jOutputs: JInput[] = [];
 
-  if (!newState.jBatchState) {
-    const msg = '❌ No jBatchState found for j_broadcast';
-    addMessage(newState, msg);
-    throw new Error(msg);
-  }
-
   // A user retry may race a real receipt. Reject before mutating the draft;
   // the immutable sent batch and the remaining user queue must survive.
-  if (newState.jBatchState.sentBatch) {
-    const sent = newState.jBatchState.sentBatch;
+  const sent = newState.jBatchState?.sentBatch;
+  if (sent) {
     throw rejectFailure('SENT_BATCH_PENDING',
       `SENT_BATCH_PENDING:nonce=${sent.entityNonce}:attempts=${sent.submitAttempts}`);
   }
@@ -296,8 +290,9 @@ export async function handleJBroadcast(
     addMessage(newState, `🌉 Flushed ${flushed} deferred hash-ladder reveal(s) into jBatch`);
   }
 
-  // ── Validate: jBatch exists and is non-empty ──
-  if (!hasJBatchWork(newState.jBatchState)) {
+  // An Entity's own wake can broadcast before it ever had a draft: no draft is an empty draft.
+  const jBatchState = newState.jBatchState;
+  if (!jBatchState || !hasJBatchWork(jBatchState)) {
     const msg = 'ℹ️ j_broadcast skipped: jBatch is empty';
     addMessage(newState, msg);
     return { newState, outputs, jOutputs };
@@ -321,7 +316,6 @@ export async function handleJBroadcast(
     return { newState, outputs, jOutputs };
   }
 
-  const jBatchState = newState.jBatchState;
   const recoveryHead = jBatchState.recoveryBatches?.[0];
   const fromRecovery = Boolean(recoveryHead && !isBatchEmpty(recoveryHead));
   const sourceBatch = recoveryHead && fromRecovery ? recoveryHead : jBatchState.batch;

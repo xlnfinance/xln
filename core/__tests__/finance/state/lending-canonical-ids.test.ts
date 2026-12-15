@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { decodeAccountTx } from '../../../account/tx-validation';
+import { validateEntityTx } from '../../../entity/tx-validation';
 import { ACCOUNT_TX_LENDING_SCHEMAS } from '../../../account/tx-validation/lending-schemas';
 import { UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
 
@@ -35,6 +36,15 @@ test('a peer cannot commit an amount above uint256 or a token id above uint16', 
     expect(() => decodeAccountTx({ ...collateral, data: { ...collateral.data, amount } }, 'TEST')).toThrow();
   }
   expect(() => decodeAccountTx({ ...fund, data: { ...fund.data, tokenId: 65_536 } }, 'TEST')).toThrow();
+});
+
+// The wallet must refuse its own bad command: once signed, the Hub refuses the
+// frame at decode, never acknowledges it, and the Account stays blocked.
+test('an Entity cannot sign a command its counterparty must refuse to decode', () => {
+  const repay = { type: 'lendingRepay', data: { hubEntityId: hub, loanId: 'loan-1', tokenId: 1, amount: UINT256_MAX } };
+  expect(validateEntityTx(repay, 'TEST')).toEqual(repay as never);
+  expect(() => validateEntityTx({ ...repay, data: { ...repay.data, tokenId: 65_536 } }, 'TEST')).toThrow();
+  expect(() => validateEntityTx({ ...repay, data: { ...repay.data, amount: UINT256_MAX + 1n } }, 'TEST')).toThrow();
 });
 
 test('noncanonical lending identity has a typed sender-reject disposition', () => {

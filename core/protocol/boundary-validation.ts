@@ -1,3 +1,5 @@
+import { UINT256_MAX } from './boundary/integer-ranges';
+
 export const requireBoundaryRecord = (
   value: unknown,
   code: string,
@@ -105,6 +107,13 @@ export const requireBigInt = (
 ): bigint => {
   if (typeof value !== 'bigint' || (minimum !== undefined && value < minimum)) throw new Error(code);
   return value;
+};
+
+/** Money is a 256-bit word on chain; a wider number only fails later, inside a commit. */
+export const requireChainAmount = (value: unknown, code: string): bigint => {
+  const amount = requireBigInt(value, code);
+  if (amount > UINT256_MAX || amount < -UINT256_MAX) throw new Error(`${code}_DOMAIN`);
+  return amount;
 };
 
 export const requireBytes = (value: unknown, code: string, length?: number): Uint8Array => {

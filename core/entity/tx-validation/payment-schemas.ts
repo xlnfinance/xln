@@ -3,7 +3,7 @@ import type { EntityTxDataSchema } from './fields';
 export const ENTITY_TX_PAYMENT_SCHEMAS = {
   directPayment: {
     required: {
-      targetEntityId: 'string', tokenId: 'integer', amount: 'bigint', route: 'stringArray',
+      targetEntityId: 'string', tokenId: 'tokenId', amount: 'bigint', route: 'stringArray',
       deliveryMode: 'string',
     },
     optional: { description: 'string', trustedGatewayEntityId: 'string' },
@@ -19,10 +19,10 @@ export const ENTITY_TX_PAYMENT_SCHEMAS = {
   },
   requestCollateral: {
     required: {
-      counterpartyEntityId: 'string', tokenId: 'integer', amount: 'bigint',
+      counterpartyEntityId: 'string', tokenId: 'tokenId', amount: 'bigint',
       feeAmount: 'bigint', policyVersion: 'integer',
     },
-    optional: { feeTokenId: 'integer' },
+    optional: { feeTokenId: 'tokenId' },
   },
   prepareDispute: {
     required: { counterpartyEntityId: 'string' },
