@@ -284,7 +284,7 @@ const logEntityInputBatchProfile = (
  * candidates together; all other inputs consume one position.
  *
  * A rejected pair ends the frame. It leaves no WAL row, so replay cannot repeat
- * the proposal flush it forced: with peer inputs on both sides, live would
+ * the proposal flush it forced: with a peer's work on both sides, live would
  * commit two Entity frames where replay derives one, and the Hub would not
  * restart. Nothing may follow that flush in the same Runtime frame.
  */
