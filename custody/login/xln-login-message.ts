@@ -1,7 +1,6 @@
 /** Shared, closed message format. The wallet never signs server-supplied text. */
 export type XlnLoginRequest = {
   id: string;
-  code: string;
   expiresAt: number;
   origin: string;
   walletOrigin: string;
@@ -45,7 +44,6 @@ export function xlnLoginMessage(
     `Bridge: ${request.origin}`,
     `Wallet: ${request.walletOrigin}`,
     `Request: ${request.id}`,
-    `Code: ${request.code}`,
     `Expires: ${new Date(request.expiresAt).toISOString()}`,
     `Runtime: ${runtimeId}`,
     ...(entityId ? [`Receive in XLN: ${entityId}`] : []),

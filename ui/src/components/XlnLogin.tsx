@@ -14,6 +14,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
   const canSign = useApp(s => Boolean(runtimeId && s.sessionSeeds[runtimeId]));
   const [request, setRequest] = useState<XlnLoginRequest | null>(null);
   const [result, setResult] = useState<XlnLoginDecision | null>(null);
+  const [code, setCode] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [remaining, setRemaining] = useState(0);
@@ -50,7 +51,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
     setBusy(true);
     try {
       const signal = AbortSignal.any([lifetime.current.signal, AbortSignal.timeout(12_000)]);
-      await answerBridgeRequest(request, runtimeId, decision, signal, entityId);
+      setCode(await answerBridgeRequest(request, runtimeId, decision, signal, entityId));
       setResult(decision);
     } catch (failure) {
       setError(notice(failure));
@@ -65,9 +66,38 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
       {result ? (
         <>
           <strong role="status" data-testid="xln-login-complete">
-            {result === 'approved' ? 'Login approved. Return to XLN Bridge.' : 'Login declined.'}
+            {code ? 'Approved. Finish login on XLN Bridge.' : 'Login declined.'}
           </strong>
-          <button className="btn primary" type="button" onClick={onClose}>
+          {request && code && (
+            <>
+              <a
+                className="btn primary"
+                href={`${request.origin}/#login=${request.id}.${code}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="xln-login-return"
+              >
+                Return to XLN Bridge
+              </a>
+              <div className="card" style={{ textAlign: 'center', padding: 18 }}>
+                <span className="caps">Or enter this code on the device where you started</span>
+                <div
+                  className="mono"
+                  style={{ fontSize: 32, letterSpacing: '0.12em', margin: '8px 0' }}
+                  data-testid="xln-login-code"
+                >
+                  {code}
+                </div>
+                <div className="note" style={{ overflowWrap: 'anywhere' }}>
+                  Only at {request.origin}
+                </div>
+              </div>
+              <p className="note">
+                Never send this code to anyone. Whoever enters it gets access to your custodial account.
+              </p>
+            </>
+          )}
+          <button className="btn" type="button" onClick={onClose}>
             Done
           </button>
         </>
@@ -100,20 +130,10 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
               </span>
             </div>
           )}
-          <div className="card" style={{ textAlign: 'center', padding: 18 }}>
-            <span className="caps">Match this code on the bridge</span>
-            <div
-              className="mono"
-              style={{ fontSize: 32, letterSpacing: '0.12em', margin: '8px 0' }}
-              data-testid="xln-login-code"
-            >
-              {request.code}
-            </div>
-            <div className="note">Expires in {remaining} s</div>
-          </div>
+          <div className="note">Expires in {remaining} s</div>
           <p className="note">
-            Approve only a login you started. The requesting browser will have access to your custodial account. This
-            signature shares your identity and receiving address. Your XLN wallet stays under your control.
+            Approve only a login you started. This signature shares your identity and receiving address. Your XLN wallet
+            stays under your control.
           </p>
           <button
             className="btn primary"

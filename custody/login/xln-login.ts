@@ -5,6 +5,7 @@ import { createSessionCreationLimiter } from '../session-admission';
 import { xlnLoginMessage, type XlnLoginRequest } from './xln-login-message';
 
 const REQUEST_SECONDS = 180;
+const MAX_CODE_ATTEMPTS = 5;
 const randomId = (): string => randomBytes(32).toString('hex');
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 const isId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
@@ -15,6 +16,8 @@ type Login = {
   status: 'pending' | 'approved' | 'denied';
   runtimeId?: string;
   entityId?: string;
+  code?: string;
+  attempts: number;
 };
 
 function readCookie(req: Request, name: string): string | null {
@@ -111,13 +114,12 @@ export class XlnLogin {
     this.cancelPending(req);
     const id = randomId();
     const browser = randomId();
-    const code = randomInt(1_000_000).toString().padStart(6, '0');
     const expiresAt = Date.now() + REQUEST_SECONDS * 1000;
-    const request = { id, code, expiresAt, origin: this.origin, walletOrigin: this.wallet.origin };
-    this.logins.set(id, { request, browser: digest(browser), status: 'pending' });
+    const request = { id, expiresAt, origin: this.origin, walletOrigin: this.wallet.origin };
+    this.logins.set(id, { request, browser: digest(browser), status: 'pending', attempts: 0 });
     const walletUrl = new URL(this.wallet);
     walletUrl.hash = 'xln-login?' + new URLSearchParams({ bridge: this.origin, id });
-    const response = reply({ id, code, expiresAt, walletUrl: walletUrl.href });
+    const response = reply({ id, expiresAt, walletUrl: walletUrl.href });
     this.cookie(response, this.pendingName, browser, REQUEST_SECONDS);
     return response;
   }
@@ -125,20 +127,36 @@ export class XlnLogin {
   private status(req: Request, login: Login): Response {
     if (login.browser !== readCookie(req, this.pendingName)) return failure('XLN_LOGIN_BROWSER_REQUIRED', 403);
     const response = reply({ status: login.status });
-    if (login.status === 'pending') return response;
-    if (login.status === 'approved' && login.runtimeId) {
-      const token = randomId();
-      try {
-        this.store.openWalletSession(login.runtimeId, digest(token), login.entityId);
-      } catch (error) {
-        if (error instanceof Error && error.message === 'CUSTODY_SESSION_CAPACITY_REACHED') {
-          return failure(error.message, 503);
-        }
-        throw error;
+    if (login.status !== 'denied') return response;
+    this.logins.delete(login.request.id);
+    this.cookie(response, this.pendingName, '', 0);
+    return response;
+  }
+
+  /**
+   * Approval alone never opens a session. An attacker can start a login and send its link to a victim, so the
+   * initiating browser must also present the code that only the approving wallet received.
+   */
+  private finish(req: Request, login: Login, code: unknown): Response {
+    if (login.browser !== readCookie(req, this.pendingName)) return failure('XLN_LOGIN_BROWSER_REQUIRED', 403);
+    if (login.status !== 'approved' || !login.runtimeId) return failure('XLN_LOGIN_APPROVAL_REQUIRED', 409);
+    if (code !== login.code) {
+      login.attempts += 1;
+      if (login.attempts >= MAX_CODE_ATTEMPTS) this.logins.delete(login.request.id);
+      return failure('XLN_LOGIN_CODE_INVALID', 403);
+    }
+    const token = randomId();
+    try {
+      this.store.openWalletSession(login.runtimeId, digest(token), login.entityId);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'CUSTODY_SESSION_CAPACITY_REACHED') {
+        return failure(error.message, 503);
       }
-      this.cookie(response, this.sessionName, token, SESSION_SECONDS);
+      throw error;
     }
     this.logins.delete(login.request.id);
+    const response = reply({ ok: true });
+    this.cookie(response, this.sessionName, token, SESSION_SECONDS);
     this.cookie(response, this.pendingName, '', 0);
     return response;
   }
@@ -171,7 +189,9 @@ export class XlnLogin {
     login.runtimeId = runtimeId;
     if (entityId) login.entityId = entityId;
     login.status = decision;
-    return reply({ status: decision });
+    if (decision === 'denied') return reply({ status: decision });
+    login.code = randomInt(1_000_000).toString().padStart(6, '0');
+    return reply({ status: decision, code: login.code });
   }
 
   private async post(req: Request, path: string, clientId: string): Promise<Response> {
@@ -198,6 +218,7 @@ export class XlnLogin {
       return path === '/api/login/status' ? reply({ status: 'expired' }) : failure('XLN_LOGIN_EXPIRED', 410);
     }
     if (path === '/api/login/status') return this.status(req, login);
+    if (path === '/api/login/finish') return this.finish(req, login, body['code']);
     if (login.status !== 'pending') return failure('XLN_LOGIN_FINISHED', 409);
     if (path === '/api/login/request') return reply(login.request);
     return this.walletDecision(login, body);
@@ -206,7 +227,8 @@ export class XlnLogin {
   async handle(req: Request, clientId: string): Promise<Response | null> {
     const path = new URL(req.url).pathname;
     const wallet = path === '/api/login/request' || path === '/api/login/decision';
-    if (!wallet && !['/api/login/start', '/api/login/status', '/api/logout'].includes(path)) return null;
+    if (!wallet && !['/api/login/start', '/api/login/status', '/api/login/finish', '/api/logout'].includes(path))
+      return null;
     const origin = wallet ? this.wallet.origin : this.origin;
     if (req.headers.get('origin') !== origin) return failure('XLN_LOGIN_ORIGIN_FORBIDDEN', 403);
     const site = req.headers.get('sec-fetch-site');

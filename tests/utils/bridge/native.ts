@@ -8,6 +8,7 @@ import type { Deposit } from '../../../custody/bridge/rails';
 import { expect, test, type Page } from '../../global-setup.mts';
 import { closeRuntimeContext } from '../runtime/e2e-runtime-shutdown.mts';
 import { openPayWorkspace } from '../runtime/e2e-pay-ui';
+import { returnToBridge } from './wallet';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 // Both isolated markets have a five-USDC fill and a one-USDC maker remainder.
@@ -288,12 +289,11 @@ async function receiveNative(page: Page, base: string, rail: Rail) {
 async function loginMaker(maker: Page, base: string) {
   await maker.goto(base + '/?market=' + market);
   await maker.locator('#login-button').click();
-  const code = await maker.locator('#login-code').innerText();
   const [app] = await Promise.all([maker.context().waitForEvent('page'), maker.locator('#wallet-link').click()]);
   await app.getByTestId('gate-learn').click({ timeout: 20_000 });
-  await expect(app.getByTestId('xln-login-code')).toHaveText(code, { timeout: 90_000 });
-  await expect(app.getByTestId('xln-login-origin')).toHaveText(new URL(base).origin);
+  await expect(app.getByTestId('xln-login-origin')).toHaveText(new URL(base).origin, { timeout: 90_000 });
   await app.getByTestId('xln-login-approve').click();
+  await returnToBridge(app);
   await maker.bringToFront();
   await expect(maker.locator('#logout-button')).toBeVisible({ timeout: 15_000 });
 }

@@ -9,28 +9,41 @@ export async function loginWithWallet(wallet: Page, page: Page, decision: 'appro
   const link = page.locator('#wallet-link');
   await expect(link).toHaveAttribute('href', /#xln-login\?/);
   const url = new URL((await link.getAttribute('href'))!);
-  const code = await page.locator('#login-code').innerText();
   expect(url.origin).toBe(new URL(wallet.url()).origin);
   expect(url.pathname).toBe('/ui/');
-  expect(code).toMatch(/^\d{6}$/);
   await wallet.bringToFront();
   // The same wallet may already own the active Runtime. Apply the link to its
   // current route as a scanner does, without starting a second wallet instance.
   await wallet.evaluate(hash => {
     window.location.hash = hash;
   }, url.hash);
-  await expect(wallet.getByTestId('xln-login-code')).toHaveText(code, { timeout: 15_000 });
-  await expect(wallet.getByTestId('xln-login-origin')).toHaveText(new URL(page.url()).origin);
+  await expect(wallet.getByTestId('xln-login-origin')).toHaveText(new URL(page.url()).origin, { timeout: 15_000 });
   await wallet.getByTestId('xln-login-' + decision).click();
   await expect(wallet.getByTestId('xln-login-complete')).toBeVisible();
+  const code = decision === 'approve' ? await wallet.getByTestId('xln-login-code').innerText() : null;
   await wallet.getByRole('button', { name: 'Done', exact: true }).click();
   await page.bringToFront();
-  if (decision === 'approve') await expect(page.locator('#logout-button')).toBeVisible({ timeout: 15_000 });
-  else {
+  if (code) {
+    // Approval alone must not log the browser in. This path is the cross-device one: the user types the code.
+    await expect(page.locator('#logout-button')).toBeHidden();
+    await page.locator('#login-code').fill(code);
+    await page.locator('#login-confirm button').click();
+    await expect(page.locator('#logout-button')).toBeVisible({ timeout: 15_000 });
+  } else {
     await expect(page.locator('#login .error')).toBeVisible();
     await page.locator('#login [data-close]').click();
     await expect(page.locator('#login-button')).toBeVisible();
   }
+}
+
+/** The same-browser path: the wallet's return link finishes the login in a new tab for every bridge tab. */
+export async function returnToBridge(wallet: Page) {
+  const [bridge] = await Promise.all([
+    wallet.context().waitForEvent('page'),
+    wallet.getByTestId('xln-login-return').click(),
+  ]);
+  await expect(bridge.locator('#logout-button')).toBeVisible({ timeout: 15_000 });
+  await bridge.close();
 }
 
 async function trade(page: Page, amount: string, price?: string) {
@@ -51,13 +64,12 @@ async function tradeWithNewWallet(buyer: Page) {
     const seller = await context.newPage();
     await seller.goto(buyer.url());
     await seller.locator('#login-button').click();
-    const code = await seller.locator('#login-code').innerText();
     const [app] = await Promise.all([context.waitForEvent('page'), seller.locator('#wallet-link').click()]);
     await app.getByTestId('gate-learn').click({ timeout: 20_000 });
-    await expect(app.getByTestId('xln-login-code')).toHaveText(code, { timeout: 90_000 });
-    await expect(app.getByTestId('xln-login-origin')).toHaveText(new URL(seller.url()).origin);
+    await expect(app.getByTestId('xln-login-origin')).toHaveText(new URL(seller.url()).origin, { timeout: 90_000 });
     await app.screenshot({ path: test.info().outputPath('bridge-consent.png') });
     await app.getByTestId('xln-login-approve').click();
+    await returnToBridge(app);
     await seller.bringToFront();
     await expect(seller.locator('#logout-button')).toBeVisible({ timeout: 15_000 });
     await expect(seller.locator('[data-asset="BTC"] .token-balance')).toHaveAttribute('data-available', '0');

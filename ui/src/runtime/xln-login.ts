@@ -32,13 +32,11 @@ export async function loadBridgeRequest(hash: string, signal: AbortSignal): Prom
   const walletOrigin = window.location.origin;
   const { bridge, id } = parseXlnLoginLink(hash, walletOrigin, import.meta.env['VITE_XLN_BRIDGE_ORIGIN'] || undefined);
   const data = await send(bridge, 'request', { id }, signal);
-  const { code, expiresAt } = data;
+  const { expiresAt } = data;
   if (
     data['origin'] !== bridge ||
     data['walletOrigin'] !== walletOrigin ||
     data['id'] !== id ||
-    typeof code !== 'string' ||
-    !/^\d{6}$/.test(code) ||
     typeof expiresAt !== 'number' ||
     !Number.isSafeInteger(expiresAt) ||
     expiresAt <= Date.now() ||
@@ -46,16 +44,17 @@ export async function loadBridgeRequest(hash: string, signal: AbortSignal): Prom
   ) {
     throw new Error('Check your device time and request a new login on XLN Bridge.');
   }
-  return { origin: bridge, walletOrigin, id, code, expiresAt };
+  return { origin: bridge, walletOrigin, id, expiresAt };
 }
 
+/** Returns the one-time code that finishes an approved login in the browser that started it. */
 export async function answerBridgeRequest(
   request: XlnLoginRequest,
   runtimeId: string,
   decision: XlnLoginDecision,
   signal: AbortSignal,
   recipient?: string,
-): Promise<void> {
+): Promise<string | null> {
   const env = getEmbeddedEnv();
   const state = useApp.getState();
   const vault = state.activeVaultId;
@@ -80,4 +79,8 @@ export async function answerBridgeRequest(
   const body = { id: request.id, runtimeId, decision, signature, entityId };
   const result = await send(request.origin, 'decision', body, signal);
   if (result['status'] !== decision) throw new Error('The bridge did not confirm this decision.');
+  if (decision === 'denied') return null;
+  const { code } = result;
+  if (typeof code !== 'string' || !/^\d{6}$/.test(code)) throw new Error('Invalid reply from XLN Bridge.');
+  return code;
 }

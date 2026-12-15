@@ -37,12 +37,12 @@ function fixture() {
   const start = async () => {
     const response = await call('/api/login/start', {});
     expect(response.status).toBe(200);
-    const started = (await response.json()) as { id: string; code: string; expiresAt: number; walletUrl: string };
+    const started = (await response.json()) as { id: string; expiresAt: number; walletUrl: string };
     const pending = cookieFor(response, '__Host-xln_bridge_31415_pending');
     const read = await call('/api/login/request', { id: started.id }, '', walletOrigin);
     expect(read.headers.get('access-control-allow-origin')).toBe(walletOrigin);
     const request = (await read.json()) as XlnLoginRequest;
-    expect(request).toEqual({ id: started.id, code: started.code, expiresAt: started.expiresAt, origin, walletOrigin });
+    expect(request).toEqual({ id: started.id, expiresAt: started.expiresAt, origin, walletOrigin });
     return { pending, request, walletLink: new URL(started.walletUrl) };
   };
   const proof = async (request: XlnLoginRequest, decision: 'approved' | 'denied' = 'approved') => ({
@@ -52,8 +52,16 @@ function fixture() {
     signature: await owner.signMessage(xlnLoginMessage(request, runtimeId, decision)),
   });
   const decision = (body: object) => call('/api/login/decision', body, '', walletOrigin);
+  const approve = async (body: object) => {
+    const response = await decision(body);
+    expect(response.ok).toBe(true);
+    const { code } = (await response.json()) as { code: string };
+    expect(code).toMatch(/^\d{6}$/);
+    return code;
+  };
   const poll = (id: string, cookie: string) => call('/api/login/status', { id }, cookie);
-  return { start, me, login, call, poll, proof, decision };
+  const finish = (id: string, code: string, cookie: string) => call('/api/login/finish', { id, code }, cookie);
+  return { start, me, login, call, poll, finish, proof, decision, approve };
 }
 
 function cookieFor(response: Response, name: string): string {
@@ -65,8 +73,8 @@ function cookieFor(response: Response, name: string): string {
 }
 
 describe('Login with XLN', () => {
-  test('the link opens the wallet and approval completes only in the initiating browser, once', async () => {
-    const { start, me, poll, decision, proof } = fixture();
+  test('the link opens the wallet and the code completes the login only in the initiating browser, once', async () => {
+    const { start, me, poll, finish, decision, approve, proof } = fixture();
     const { pending, request, walletLink } = await start();
     const { id } = request;
     expect(walletLink.origin + walletLink.pathname).toBe(walletUrl);
@@ -76,19 +84,38 @@ describe('Login with XLN', () => {
     expect(me(pending)).toBeNull();
     expect(await (await poll(id, pending)).json()).toEqual({ status: 'pending' });
     const approval = await proof(request);
-    const reply = await decision(approval);
-    expect(await reply.json()).toEqual({ status: 'approved' });
-    expect(reply.headers.has('set-cookie')).toBe(false);
+    const code = await approve(approval);
     expect((await poll(id, '')).status).toBe(403);
+    expect((await finish(id, code, '')).status).toBe(403);
     expect((await decision(approval)).status).toBe(409);
-    const finished = await poll(id, pending);
-    expect(await finished.json()).toEqual({ status: 'approved' });
+    const finished = await finish(id, code, pending);
+    expect(finished.ok).toBe(true);
     expect(me(cookieFor(finished, '__Host-xln_bridge_31415'))?.userId).toBeTruthy();
+    expect((await finish(id, code, pending)).status).toBe(410);
     expect(await (await poll(id, pending)).json()).toEqual({ status: 'expired' });
   });
 
+  test('a victim who approves a forwarded link does not log in the attacker who started it', async () => {
+    const { start, poll, finish, approve, proof } = fixture();
+    const { request, pending } = await start();
+    const { id } = request;
+    expect((await finish(id, '000000', pending)).status).toBe(409);
+    const code = await approve(await proof(request));
+    const status = await poll(id, pending);
+    // The attacker learns that the victim approved, but neither the code nor a session.
+    expect(await status.json()).toEqual({ status: 'approved' });
+    expect(status.headers.has('set-cookie')).toBe(false);
+    const wrong = code === '000000' ? '000001' : '000000';
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const guess = await finish(id, wrong, pending);
+      expect(guess.status).toBe(403);
+      expect(guess.headers.has('set-cookie')).toBe(false);
+    }
+    expect((await finish(id, code, pending)).status).toBe(410);
+  });
+
   test('the active receiving entity is part of wallet consent and follows only the resulting session', async () => {
-    const { start, poll, decision, me, proof } = fixture();
+    const { start, poll, finish, decision, approve, me, proof } = fixture();
     const first = '0x' + '1'.repeat(64);
     const second = '0x' + '2'.repeat(64);
     const open = async (entityId: string, other: string) => {
@@ -99,8 +126,8 @@ describe('Login with XLN', () => {
       expect((await decision({ ...signed, entityId: other })).status).toBe(403);
       expect((await decision(signed)).status).toBe(403);
       expect(await (await poll(request.id, pending)).json()).toEqual({ status: 'pending' });
-      expect((await decision({ ...signed, entityId })).ok).toBe(true);
-      const cookie = cookieFor(await poll(request.id, pending), '__Host-xln_bridge_31415');
+      const code = await approve({ ...signed, entityId });
+      const cookie = cookieFor(await finish(request.id, code, pending), '__Host-xln_bridge_31415');
       expect(me(cookie)?.entityId).toBe(entityId);
       return cookie;
     };
@@ -110,22 +137,22 @@ describe('Login with XLN', () => {
     expect(me(previous)).toBeNull();
     expect(me(current)?.userId).toBe(userId);
     const { request, pending } = await start();
-    expect((await decision(await proof(request))).ok).toBe(true);
-    const next = cookieFor(await poll(request.id, pending), '__Host-xln_bridge_31415');
+    const code = await approve(await proof(request));
+    const next = cookieFor(await finish(request.id, code, pending), '__Host-xln_bridge_31415');
     expect(me(next)?.userId).toBe(userId);
     expect(me(next)?.entityId).toBeUndefined();
   });
 
   test('a throwaway demo runtime uses the same index-zero owner as the Learn gate', async () => {
-    const { start, poll, decision, me } = fixture();
+    const { start, finish, approve, me } = fixture();
     const { request, pending } = await start();
     const seed = Wallet.createRandom().mnemonic?.phrase;
     if (!seed) throw new Error('Expected a demo mnemonic');
     const demo = deriveRuntimeSignerAddress(seed, 0);
     const signer = new Wallet(deriveRuntimeSignerPrivateKey(seed, 0));
     const signature = await signer.signMessage(xlnLoginMessage(request, demo, 'approved'));
-    expect((await decision({ id: request.id, decision: 'approved', runtimeId: demo, signature })).ok).toBe(true);
-    const cookie = cookieFor(await poll(request.id, pending), '__Host-xln_bridge_31415');
+    const code = await approve({ id: request.id, decision: 'approved', runtimeId: demo, signature });
+    const cookie = cookieFor(await finish(request.id, code, pending), '__Host-xln_bridge_31415');
     expect(me(cookie)?.userId).toBeTruthy();
   });
 
@@ -147,11 +174,11 @@ describe('Login with XLN', () => {
   });
 
   test('logout keeps the account identity, while browser sessions expire on the server', async () => {
-    const { start, decision, proof, me, poll, call } = fixture();
+    const { start, approve, proof, me, finish, call } = fixture();
     const open = async () => {
       const { request, pending } = await start();
-      await decision(await proof(request));
-      return cookieFor(await poll(request.id, pending), '__Host-xln_bridge_31415');
+      const code = await approve(await proof(request));
+      return cookieFor(await finish(request.id, code, pending), '__Host-xln_bridge_31415');
     };
     const first = await open();
     const user = me(first)?.userId;
@@ -206,13 +233,14 @@ describe('Login with XLN', () => {
   });
 
   test('a pending approval is cancelled on logout and cannot be completed after its deadline', async () => {
-    const { start, call, decision, proof, poll } = fixture();
+    const { start, call, decision, approve, finish, proof, poll } = fixture();
     const first = await start();
     await call('/api/logout', {}, first.pending);
     expect((await decision(await proof(first.request))).status).toBe(410);
     const { request, pending } = await start();
-    expect((await decision(await proof(request))).status).toBe(200);
+    const code = await approve(await proof(request));
     setSystemTime(request.expiresAt + 1);
+    expect((await finish(request.id, code, pending)).status).toBe(410);
     expect(await (await poll(request.id, pending)).json()).toEqual({ status: 'expired' });
   });
 });

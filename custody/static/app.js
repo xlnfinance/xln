@@ -172,6 +172,56 @@ byId('market-results').onclick = event => {
   if (market) chooseMarket(market);
 };
 
+const LOGIN_ERRORS = {
+  XLN_LOGIN_BROWSER_REQUIRED: 'This login was started in another browser. Never share its code with anyone.',
+  XLN_LOGIN_CODE_INVALID: 'Wrong code. Check the code in your XLN app.',
+  XLN_LOGIN_EXPIRED: 'Login request expired.',
+};
+
+async function finishLogin(id, code) {
+  try {
+    await api('login/finish', { id, code });
+  } catch (error) {
+    throw new Error(LOGIN_ERRORS[error.message] ?? error.message);
+  }
+  loginDialog.close();
+  await refresh();
+}
+
+function askLoginCode(id) {
+  byId('login-content').innerHTML =
+    '<form id="login-confirm"><label for="login-code">Enter the code shown in your XLN app</label>' +
+    '<input id="login-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>' +
+    '<button class="primary">Log in</button></form>' +
+    '<p class="error" id="login-error" role="alert"></p><p class="note" id="login-status"></p>';
+  byId('login-code').focus();
+  byId('login-confirm').onsubmit = async event => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('button');
+    button.disabled = true;
+    try {
+      await finishLogin(id, byId('login-code').value);
+    } catch (error) {
+      if (!byId('login-error')) return;
+      text('login-error', error.message);
+      button.disabled = false;
+    }
+  };
+}
+
+/** The wallet returns here with the code in the fragment, which never reaches a server log. */
+async function resumeLogin() {
+  const match = /^#login=([0-9a-f]{64})\.(\d{6})$/.exec(location.hash);
+  if (!match) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    await finishLogin(match[1], match[2]);
+  } catch (error) {
+    byId('login-content').innerHTML = '<p class="error" role="alert">' + esc(error.message) + '</p>';
+    loginDialog.showModal();
+  }
+}
+
 async function login() {
   const attempt = ++loginAttempt;
   const active = () => loginDialog.open && attempt === loginAttempt;
@@ -179,36 +229,38 @@ async function login() {
   content.textContent = 'Connecting to XLN…';
   if (!loginDialog.open) loginDialog.showModal();
   try {
-    const { id, code, expiresAt, walletUrl } = await api('login/start', {});
+    const { id, expiresAt, walletUrl } = await api('login/start', {});
     if (!active()) return;
     const href = validLink(walletUrl);
     content.innerHTML =
-      '<p>Scan with your XLN wallet or open the app. Check the site and matching code before approving.</p>' +
+      '<p>Scan with your XLN wallet or open the app. Check the site before approving.</p>' +
       '<img class="login-qr" width="212" height="212" alt="Scan to log in with XLN">' +
       '<strong>' +
       esc(location.host) +
-      '</strong><div id="login-code">' +
-      esc(code) +
-      '</div>' +
+      '</strong>' +
       '<a id="wallet-link" class="primary" target="_blank" rel="noopener noreferrer">Open XLN app ↗</a>' +
       '<p class="note" id="login-status"></p>';
     byId('wallet-link').href = href;
     content.querySelector('img').src = '/api/qr?data=' + encodeURIComponent(href);
+    let approved = false;
     while (active()) {
       const seconds = Math.ceil((expiresAt - Date.now()) / 1000);
       if (seconds <= 0) throw new Error('Login request expired.');
-      text('login-status', 'Waiting for approval · ' + seconds + 's');
+      text('login-status', (approved ? 'Code expires in ' : 'Waiting for approval · ') + seconds + 's');
       await new Promise(resolve => setTimeout(resolve, 1000));
       if (!active()) return;
       const { status } = await api('login/status', { id });
       if (!active()) return;
-      if (status === 'pending') continue;
-      if (status !== 'approved')
-        throw new Error(status === 'denied' ? 'Login denied in XLN.' : 'Login request expired.');
-      loginDialog.close();
+      if (status === 'approved' && !approved) {
+        approved = true;
+        askLoginCode(id);
+      }
+      if (status === 'pending' || status === 'approved') continue;
+      // The wallet's return link may have finished this login in another tab.
       await refresh();
-
-      return;
+      if (!active()) return;
+      if (!state.me) throw new Error(status === 'denied' ? 'Login denied in XLN.' : 'Login request expired.');
+      loginDialog.close();
     }
   } catch (error) {
     if (!active()) return;
@@ -261,6 +313,7 @@ async function boot() {
       button.disabled = false;
     });
     await chooseMarket(initial.id);
+    await resumeLogin();
   } catch (error) {
     text('load-error', 'Could not load markets · ' + error.message + '. Retrying…');
     show('load-error', true);

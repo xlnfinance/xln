@@ -19,16 +19,16 @@ export async function localTestRecipient() {
     ) {
       throw new Error('LOCAL_XLN_WALLET_REQUIRED');
     }
-    const code = await page.locator('#login-code').innerText();
     const wallet = await context.newPage();
     await wallet.goto(href.href);
     await wallet.getByTestId('gate-learn').click();
-    const label = wallet.getByTestId('xln-login-code');
-    await label.waitFor({ timeout: 90_000 });
-    if ((await label.innerText()) !== code || (await wallet.getByTestId('xln-login-origin').innerText()) !== origin) {
-      throw new Error('CUSTODY_QR_APPROVAL_MISMATCH');
-    }
+    const site = wallet.getByTestId('xln-login-origin');
+    await site.waitFor({ timeout: 90_000 });
+    if ((await site.innerText()) !== origin) throw new Error('CUSTODY_QR_APPROVAL_MISMATCH');
     await wallet.getByTestId('xln-login-approve').click();
+    const code = await wallet.getByTestId('xln-login-code').innerText();
+    await page.locator('#login-code').fill(code);
+    await page.locator('#login-confirm button').click();
     await page.locator('#logout-button').waitFor();
     await wallet.close();
     return {
