@@ -4,6 +4,7 @@ import {
   requireExactBoundaryKeys,
 } from '../../protocol/boundary-validation';
 import { TOKENS } from '../../config/constants';
+import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
 
 type AccountTxFieldKind =
@@ -33,7 +34,9 @@ const validateField = (value: unknown, kind: AccountTxFieldKind, code: string): 
     return;
   }
   if (kind === 'array' && Array.isArray(value)) return;
-  if (kind === 'bigint' && typeof value === 'bigint') return;
+  // Money is a 256-bit word on chain. A longer number from a peer passed every
+  // handler that charges no fee on it and halted the commit as an oversized leaf.
+  if (kind === 'bigint' && typeof value === 'bigint' && value <= UINT256_MAX && value >= -UINT256_MAX) return;
   if (kind === 'boolean' && typeof value === 'boolean') return;
   if (kind === 'integer') {
     requireBoundaryInteger(value, code);
