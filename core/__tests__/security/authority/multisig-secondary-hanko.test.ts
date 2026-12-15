@@ -602,7 +602,7 @@ describe('multisig secondary Hanko production', () => {
         height: proposed.workingReplica.proposal.height,
         frameHash: digest('f'),
       },
-      hashPrecommits: new Map([[validators[1]!, ['0xwrong-frame-signature']]]),
+      hashPrecommits: new Map([[validators[1]!, [`0x${'ee'.repeat(65)}`]]]),
     });
     expect(wrongFrame.outcome).toEqual({ kind: 'rejected', code: 'PRECOMMIT_FRAME_MISMATCH' });
     expect(wrongFrame.workingReplica.state.height).toBe(0);

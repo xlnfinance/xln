@@ -17,7 +17,9 @@ const hashlock = entity('04');
 const signer = addr('31');
 const jurisdiction = makeJurisdiction('mixed-deadlines', 31337, '21', '22');
 
-async function runMixedWake(queuedStarts: number, hookAt = 1000, ackAt = 1000) {
+const finalizePeer = entity('06');
+
+async function runMixedWake(queuedStarts: number, hookAt = 1000, ackAt = 1000, { finalize = false, sentPending = false } = {}) {
   const env = createEmptyEnv('mixed-deadlines');
   installJurisdictions(env, jurisdiction);
   const state = makeState(owner, signer, jurisdiction, pullPeer);
@@ -48,13 +50,30 @@ async function runMixedWake(queuedStarts: number, hookAt = 1000, ackAt = 1000) {
     watchSeed: proof.proofBodyStruct.watchSeed, sig: '0x', starterInitialArguments: '0x',
     starterCounterArguments: '0x', starterCounterProofCommitment: entity('00'),
   });
+  if (finalize) {
+    const account = openWritableEntityAccounts(makeState(owner, signer, jurisdiction, finalizePeer)).getForWrite(finalizePeer)!;
+    account.status = 'disputed';
+    account.activeDispute = {
+      startedByLeft: true, initialProofbodyHash: entity('07'), initialNonce: 1, initialProposerIsLeft: true,
+      disputeTimeout: 1, observedOnChain: true, starterInitialArguments: '0x', starterCounterArguments: '0x',
+    } as NonNullable<typeof account.activeDispute>;
+    accounts.set(finalizePeer, account);
+    scheduleHook(state.crontabState, { id: `dispute-deadline:${finalizePeer}`, triggerAt: hookAt,
+      type: 'dispute_deadline', data: { accountId: finalizePeer } });
+  }
+  if (sentPending) state.jBatchState.sentBatch = {
+    batch: initJBatch().batch, encodedBatch: '0x', batchHash: entity('08'),
+    entityNonce: 1, firstSubmittedAt: 1, lastSubmittedAt: 1, submitAttempts: 1,
+  };
   const book = createBookIntentProgram().openSlot();
   const result = await handleScheduledWakeEntityTx(env, state, {
     type: 'scheduledWake', data: { version: 1, proposerSignerId: signer,
       dueAt: Math.min(hookAt, ackAt), jobs: [{ kind: 'hook', id: ackAt < hookAt ? `htlc-secret-ack:${hashlock}` : `dispute-deadline:${pullPeer}`, dueAt: Math.min(hookAt, ackAt) }] },
   }, false, book);
   const peers = result.approvedEntityTxs?.flatMap(tx => tx.type === 'prepareDispute' ? [tx.data.counterpartyEntityId] : []) ?? [];
-  return { peers, deadline: book.getPaybookEntry(state, hashlock)!.secretAckDeadlineAt };
+  return { peers, txTypes: result.approvedEntityTxs?.map(tx => tx.type) ?? [],
+    resumesAfterReceipt: state.jBatchState.autoBroadcastDraft === true,
+    deadline: book.getPaybookEntry(state, hashlock)!.secretAckDeadlineAt };
 }
 
 test('mixed dispute deadlines use (triggerAt, id) for one wake', async () => {
@@ -64,5 +83,16 @@ test('mixed dispute deadlines use (triggerAt, id) for one wake', async () => {
 });
 
 test('mixed dispute deadlines count the hook prepare before deferring a secret ACK', async () => {
-  expect(await runMixedWake(7)).toEqual({ peers: [pullPeer], deadline: 1001 });
+  expect(await runMixedWake(7)).toMatchObject({ peers: [pullPeer], deadline: 1001 });
+});
+
+test('a start and a finalization due in one wake share one trailing broadcast', async () => {
+  const { txTypes } = await runMixedWake(0, 1000, 1000, { finalize: true });
+  expect(txTypes).toEqual(['prepareDispute', 'prepareDispute', 'disputeFinalize', 'j_broadcast']);
+});
+
+test('a dispute start due behind a pending batch waits for its receipt instead of rejecting the wake', async () => {
+  const wake = await runMixedWake(0, 1000, 1000, { sentPending: true });
+  expect(wake.txTypes).toEqual(['prepareDispute', 'prepareDispute']);
+  expect(wake.resumesAfterReceipt).toBe(true);
 });

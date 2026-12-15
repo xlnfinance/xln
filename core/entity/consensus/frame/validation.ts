@@ -8,6 +8,7 @@ import {
   validateString,
 } from '../../../protocol/boundary/validation-primitives';
 import type { EntityLeaderTimeoutVote, EntityFrame } from '../../types';
+import { isLocalEntityLeaderTimeoutVote } from '../leader';
 import { validateEntityBftQCShape } from '../leader/bft-votes';
 import { validateEntityTxs } from '../../tx-validation';
 import { assertEntityFrameEventByteBudget } from './events';
@@ -73,7 +74,11 @@ export const validateEntityLeaderVote = (
 ): void => {
   const vote = validateLeaderVoteBody(value, context);
   validateString(vote['voterId'], `${context}.voterId`);
-  validateString(vote['signature'], `${context}.signature`);
+  // The local scheduler intent is signed only inside the Entity transition. Its
+  // marker is an in-process Symbol, so no wire or WAL value can carry it.
+  if (!isLocalEntityLeaderTimeoutVote(value as EntityLeaderTimeoutVote)) {
+    validateString(vote['signature'], `${context}.signature`);
+  }
   if (vote['preparedFrame'] !== undefined) {
     validateProposedEntityFrame(
       vote['preparedFrame'],
@@ -263,6 +268,29 @@ const validateFrameLeader = (
   }
 };
 
+/**
+ * One precommit bundle per signer. Every entry must be a 65-byte compact
+ * signature before anything reads it: a peer's `[null]` (or a scalar in place
+ * of the array) threw a TypeError in the commit precheck or in the input merge,
+ * halting the Runtime.
+ */
+export const validateCompactSignatureBundles = (value: unknown, context: string): void => {
+  const bundles = validateMapInstance(value, context);
+  if (bundles.size > LIMITS.MAX_VALIDATORS) {
+    throw new FinancialDataCorruptionError(`${context} has more signers than a board: ${bundles.size}`);
+  }
+  for (const [signerId, values] of bundles) {
+    validateString(signerId, `${context}.signer`);
+    validateArray(values, `${context}[${String(signerId)}]`).forEach((signature, index) => {
+      if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(signature)) {
+        throw new FinancialDataCorruptionError(
+          `${context}[${String(signerId)}][${index}] must be a compact signature`,
+        );
+      }
+    });
+  }
+};
+
 const validateFrameOptionalEvidence = (
   frame: Record<string, unknown>,
   context: string,
@@ -283,27 +311,7 @@ const validateFrameOptionalEvidence = (
   }
   validateHashManifest(frame['hashesToSign'], context);
   if (frame['collectedSigs'] !== undefined) {
-    const signatures = validateMapInstance(
-      frame['collectedSigs'],
-      `${context}.collectedSigs`,
-    );
-    for (const [signerId, values] of signatures) {
-      if (typeof signerId !== 'string' || signerId.length === 0) {
-        throw new FinancialDataCorruptionError(
-          `${context}.collectedSigs signer must be string`,
-        );
-      }
-      // Each entry must be a 65-byte compact signature before anything reads
-      // it: a peer's `[null]` passed here and threw a TypeError in the commit
-      // precheck (isLockedEntityFrame), halting the Runtime during frame prep.
-      validateArray(values, `${context}.collectedSigs[${signerId}]`).forEach((value, index) => {
-        if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(value)) {
-          throw new FinancialDataCorruptionError(
-            `${context}.collectedSigs[${signerId}][${index}] must be a compact signature`,
-          );
-        }
-      });
-    }
+    validateCompactSignatureBundles(frame['collectedSigs'], `${context}.collectedSigs`);
   }
   if (frame['hankos'] !== undefined) {
     const hankos = validateArray(frame['hankos'], `${context}.hankos`);

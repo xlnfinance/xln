@@ -6,17 +6,13 @@ import {
   verifyReplayedEntityFrame,
 } from './replay-verify';
 import {
-  deferEntityConsensusInput,
   rejectEntityConsensusInput,
   type ApplyEntityInputContext,
   type ApplyEntityInputResult,
 } from '../input/types';
 import { getValidatorExecutionForFrame } from '../leader/certificates';
 import { entityLog } from '../entity-log';
-import {
-  getFrameJPrefixValidationError,
-  getReplicaJRangeValidationError,
-} from '../j-prefix/prefix-round';
+import { validateFrameJRange } from '../j-prefix/prefix-round';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
 import { assertHtlcPreparedInfraContext } from '../../../books/pay/materialize-context';
@@ -26,50 +22,6 @@ import { assertEntityInfraContextAuthority } from '../frame/infra-context-valida
 export type CommitExecutionResolution =
   | { kind: 'execution'; execution: EntityCandidate }
   | { kind: 'result'; result: ApplyEntityInputResult };
-
-const validateCatchUpJRange = (
-  context: ApplyEntityInputContext,
-  frame: EntityFrame,
-  expectedProposerId: string,
-): ApplyEntityInputResult | null => {
-  const { env, workingReplica } = context;
-  const rangeError = getReplicaJRangeValidationError(
-    env,
-    workingReplica,
-    frame.txs,
-    expectedProposerId,
-  );
-  if (rangeError) {
-    entityLog.error('commit.catch_up_j_range_rejected', { error: rangeError });
-    return rejectEntityConsensusInput(context, 'COMMIT_J_RANGE_MISMATCH');
-  }
-  const prefixError = getFrameJPrefixValidationError(env, workingReplica, frame);
-  if (!prefixError) return null;
-  if (prefixError.code === 'J_PREFIX_LOCAL_HISTORY_BEHIND') {
-    return deferEntityConsensusInput(context, 'COMMIT_J_PREFIX_HISTORY_WAIT');
-  }
-  if (prefixError.disposition !== 'retry') {
-    entityLog.error('commit.j_prefix_rejected', {
-      error: prefixError.message,
-      frame: shortHash(frame.hash),
-      frameHeight: frame.height,
-      localHeight: workingReplica.state.height,
-      certificateSigners: [...(frame.jPrefixCertificate?.attestations.keys() ?? [])],
-      frameTxs: frame.txs.map(tx => tx.type),
-    });
-    return rejectEntityConsensusInput(context, 'COMMIT_J_RANGE_MISMATCH');
-  }
-  // Catch-up must apply H before reaching H+1, which finalizes the newer local
-  // observation. Intrinsic range, root and signature checks remain mandatory.
-  entityLog.info('commit.catch_up_local_j_prefix_ahead', {
-    error: prefixError.message,
-    frameHeight: frame.height,
-    localFinalizedJHeight: workingReplica.state.lastFinalizedJHeight,
-    localScannedThroughHeight:
-      workingReplica.jHistory?.scannedThroughHeight ?? null,
-  });
-  return null;
-};
 
 export const replayCommitFrame = async (
   context: ApplyEntityInputContext,
@@ -83,7 +35,7 @@ export const replayCommitFrame = async (
     frame,
   );
   if (!options.skipJRangeCheck) {
-    const jValidationResult = validateCatchUpJRange(context, frame, frameLeader.activeValidatorId);
+    const jValidationResult = validateFrameJRange(context, frame, frameLeader.activeValidatorId, 'COMMIT');
     if (jValidationResult) return { kind: 'result', result: jValidationResult };
   }
   let applied: Awaited<ReturnType<typeof applyEntityFrame>>;

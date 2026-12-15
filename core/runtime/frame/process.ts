@@ -408,7 +408,7 @@ const applyRuntimeFrameCandidate = async (
   candidate.state.runtimeFramePhase = 'candidate.mutate';
   beginRuntimeFrameMutation(candidate, frame, deps);
   candidate.state.runtimeFramePhase = 'apply';
-  return applyPreparedRuntimeFrame(
+  const applied = await applyPreparedRuntimeFrame(
     env,
     candidate.runtimeInput,
     prepared.hasInput,
@@ -418,6 +418,13 @@ const applyRuntimeFrameCandidate = async (
     profile,
     { applyRuntimeInput: deps.applyRuntimeInput },
   );
+  if (applied.deferredEntityInputs.length > 0) {
+    // They precede the inputs a frame cap or height barrier left behind: one
+    // peer's Account frames must reach the next frame in their wire order.
+    candidate.mempool.entityInputs = [...applied.deferredEntityInputs, ...candidate.mempool.entityInputs];
+    candidate.mempool.queuedAt ??= candidate.frameTimestamp;
+  }
+  return applied;
 };
 
 const planAppliedRuntimeOutputs = (

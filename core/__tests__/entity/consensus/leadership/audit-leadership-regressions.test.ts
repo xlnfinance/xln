@@ -771,6 +771,13 @@ describe('audit entity consensus and leadership regressions', () => {
     });
     expect(v4OverrideRes.outcome).toEqual({ kind: 'committed' });
     expect(v4OverrideRes.workingReplica.proposal?.hash.toLowerCase()).toBe(fView1.hash.toLowerCase());
+    // The same lock together with the frame it locked must yield as well.
+    const v4WithStaleFrame = await applyEntityInput(v4.env, {
+      ...v4WithStaleLock,
+      lockedFrame: { ...structuredClone(f0), hash: stalePrepHash },
+    }, { entityId: four.entityId, signerId: v4.signerId, proposedFrame: structuredClone(relayedFrame) });
+    expect(v4WithStaleFrame.outcome).toEqual({ kind: 'committed' });
+    expect(v4WithStaleFrame.workingReplica.proposal?.hash.toLowerCase()).toBe(fView1.hash.toLowerCase());
 
     // 5) Multi-signer commit with empty hankos cannot override conflicting lockedFrame OR frame-less lockedQC without CommitQC.
     const commitNoHankos = structuredClone(f0);

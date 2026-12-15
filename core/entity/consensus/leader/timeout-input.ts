@@ -71,10 +71,10 @@ const installLeaderCertificate = (
   vote: EntityLeaderTimeoutVote,
 ): ApplyEntityInputResult | null => {
   const { env, workingReplica } = context;
-  const votes = workingReplica.leaderVotes;
-  if (!votes) return null;
-  const signers = [...votes.keys()];
-  const power = calculateQuorumPower(workingReplica.state.config, signers);
+  const collectionKey = leaderVoteCollectionKey(vote);
+  const votes = new Map([...workingReplica.leaderVotes ?? []]
+    .filter(([, other]) => leaderVoteCollectionKey(other) === collectionKey));
+  const power = calculateQuorumPower(workingReplica.state.config, [...votes.keys()]);
   if (power < workingReplica.state.config.threshold) return null;
   const existingCertificate = workingReplica.pendingLeaderCertificate;
   if (
@@ -195,27 +195,32 @@ export const handleLeaderTimeoutVote = async (
     return rejectEntityConsensusInput(context, 'LEADER_TIMEOUT_EVIDENCE_INCOMPLETE');
   }
 
-  const collectionKey = leaderVoteCollectionKey(vote);
-  const previous = workingReplica.leaderVotes?.values().next().value;
-  if (previous && leaderVoteCollectionKey(previous) !== collectionKey) {
-    if (
-      vote.targetHeight < previous.targetHeight ||
-      (vote.targetHeight === previous.targetHeight && vote.toView < previous.toView)
-    ) {
-      return null;
-    }
-    workingReplica.leaderVotes = new Map();
+  // One slot per voter, holding its highest view. A validator may sign any future
+  // view, so a vote for view 10^8 must not displace or outrank the honest votes
+  // for the next view: it only withholds that voter's own power.
+  const votes = workingReplica.leaderVotes ??= new Map();
+  const previousVote = votes.get(voterId);
+  if (previousVote?.targetHeight === vote.targetHeight && vote.toView <= previousVote.toView) {
+    if (vote.toView < previousVote.toView || canonicalConsensusValuesEqual(previousVote, vote)) return null;
+    entityLog.error('leader.vote_equivocation', { voter: shortId(voterId) });
+    return rejectEntityConsensusInput(context, 'ENTITY_LEADER_VOTE_EQUIVOCATION');
   }
-  if (!workingReplica.leaderVotes) workingReplica.leaderVotes = new Map();
-  const previousVote = workingReplica.leaderVotes.get(voterId);
-  if (previousVote) {
-    if (!canonicalConsensusValuesEqual(previousVote, vote)) {
-      entityLog.error('leader.vote_equivocation', { voter: shortId(voterId) });
-      return rejectEntityConsensusInput(context, 'ENTITY_LEADER_VOTE_EQUIVOCATION');
-    }
-    return null;
+  // Evidence is judged when its own signer submits it. Judged only at quorum, a
+  // forged highQC would stay stored and reject the honest vote that completes it.
+  try {
+    selectPreparedFrameFromCertificate(
+      env,
+      workingReplica.state,
+      buildEntityLeaderCertificate(vote, new Map([[voterId, vote]])),
+    );
+  } catch (error) {
+    entityLog.warn('leader.vote_evidence_rejected', {
+      voter: shortId(voterId),
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return rejectEntityConsensusInput(context, 'LEADER_TIMEOUT_EVIDENCE_INVALID');
   }
-  workingReplica.leaderVotes.set(voterId, vote);
+  votes.set(voterId, vote);
   if (voterId === workingReplica.signerId.toLowerCase()) {
     const prevFence = workingReplica.localLeaderTimeoutView;
     if (!prevFence || vote.targetHeight > prevFence.targetHeight) {

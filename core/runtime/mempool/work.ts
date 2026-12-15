@@ -22,6 +22,8 @@ import { hasDueJurisdictionImport } from '../j-submit/jurisdiction-import.ts';
 import type { EntityInput, EntityReplica } from '../../entity/types.ts';
 import type { RoutedEntityInput, RuntimeReplica, RuntimeInput, RuntimeTx } from '../types.ts';
 import type { JInput } from '../../jurisdiction/machine/input';
+import { isCertifiedPrefixBeyondLocalHistory } from '../../entity/consensus/j-prefix/prefix-round.ts';
+import { atomicPairInputsMatch } from '../admit/entity-input-atomic.ts';
 import { atomicCrossJInputCohortKey } from '../delivery/topology/entity-routing.ts';
 import { hasDeliverableCommittedOutputs } from '../delivery/dispatch.ts';
 
@@ -32,6 +34,7 @@ export type RuntimeWorkDeps = {
 };
 
 const entityJPrefixReadyForWake = (replica: EntityReplica): boolean => {
+  if (isCertifiedPrefixBeyondLocalHistory(replica, replica.jPrefixRound?.certificate)) return false;
   const prefixNeeded =
     entityRequiresJPrefixCertificate(replica.state) ||
     hasPendingLocalJEvent(replica.state, replica.jHistory);
@@ -228,42 +231,28 @@ export const applyEntityInputFrameCap = (
   return true;
 };
 
-type AtomicCapInput = EntityInput & Pick<
-  RoutedEntityInput,
-  'atomicCrossJurisdictionPair' | 'sourceRuntimeFrame'
->;
-
-const atomicCrossJFrameKey = (input: AtomicCapInput): string | null => {
-  return atomicCrossJInputCohortKey(input);
-};
-
+/**
+ * Longest input prefix within `limit` that does not split an atomic pair.
+ *
+ * Pairs follow the same rule as the apply loop: two adjacent legs. Holding every
+ * input of one pairKey together let a peer repeat the key across its envelopes
+ * and grow the first unit past the Runtime input limit, which halted the Hub.
+ */
 const selectAtomicPrefix = (
-  inputs: readonly AtomicCapInput[],
+  inputs: readonly RoutedEntityInput[],
   limit: number,
-  weightOf: (input: AtomicCapInput) => number,
+  weightOf: (input: RoutedEntityInput) => number,
 ): number => {
-  const lastIndexByKey = new Map<string, number>();
-  for (const [index, input] of inputs.entries()) {
-    const key = atomicCrossJFrameKey(input);
-    if (key) lastIndexByKey.set(key, index);
-  }
-
   let cursor = 0;
   let selectedWeight = 0;
-  while (cursor < inputs.length) {
-    let end = cursor;
-    let unitWeight = 0;
-    for (let index = cursor; index <= end; index += 1) {
-      const input = inputs[index];
-      if (!input) continue;
-      const key = atomicCrossJFrameKey(input);
-      if (key) end = Math.max(end, lastIndexByKey.get(key) ?? index);
-      unitWeight += weightOf(input);
-    }
+  while (cursor < inputs.length && (cursor === 0 || selectedWeight < limit)) {
+    const input = inputs[cursor]!;
+    const next = inputs[cursor + 1];
+    const unit = atomicPairInputsMatch(input, next) ? [input, next] : [input];
+    const unitWeight = unit.reduce((total, leg) => total + weightOf(leg), 0);
     if (selectedWeight > 0 && selectedWeight + unitWeight > limit) break;
-    cursor = end + 1;
+    cursor += unit.length;
     selectedWeight += unitWeight;
-    if (selectedWeight >= limit) break;
   }
   return cursor;
 };

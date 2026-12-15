@@ -8,24 +8,18 @@ import {
   type RuntimeId,
   type SignerId,
 } from '../../../protocol/identity';
-import {
-  validateMapInstance,
-  validateObject,
-} from '../../../protocol/boundary/validation-primitives';
-import {
-  validateJPrefixAttestation,
-} from '../../../entity/consensus/j-prefix/prefix-validation';
-import { validateProposedEntityFrame } from '../../../entity/consensus/frame/validation';
-import { validateEntityBftMessageShape } from '../../../entity/consensus/leader/bft-votes';
-import { requireKnownEntityTxType } from '../../../entity/tx/processing/catalog';
+import { validateObject } from '../../../protocol/boundary/validation-primitives';
+import { validateEntityInputPayload } from '../../../entity/consensus/replica-validation';
+import { entityInputMergeKey } from '../../../entity/consensus/input/merge';
 import { getEntityInputPhaseCombinationError } from '../../../entity/consensus/input/phase-views';
+import { validateEntityTx } from '../../../entity/tx-validation';
+import { canonicalizeBinaryPayload } from '../../../protocol/serialization/binary-codec';
 import {
   requireBoundaryInteger,
   requireExactBoundaryKeys,
 } from '../../../protocol/boundary-validation';
-import { toFrameHash, type FrameHash } from '../../../protocol/hashes';
+import type { FrameHash } from '../../../protocol/hashes';
 import {
-  toEntityHeight,
   toRuntimeHeight,
   toUnixMs,
   type EntityHeight,
@@ -48,72 +42,7 @@ const assertEntityMessagePayload: (
       'FINANCIAL-SAFETY: entityTxs, proposedFrame, bftMessage, hashPrecommits, jPrefixAttestations, or leaderTimeoutVote required',
     );
   }
-  if (input['bftMessage'] !== undefined) {
-    validateEntityBftMessageShape(input['bftMessage'], 'EntityInput.bftMessage');
-  }
-  if (input['entityTxs'] !== undefined && !Array.isArray(input['entityTxs'])) {
-    throw new Error('FINANCIAL-SAFETY: entityTxs must be array');
-  }
-  if (input['entityTxs'] !== undefined) {
-    input['entityTxs'].forEach((tx, index) => {
-      requireKnownEntityTxType(tx, `EntityInput.entityTxs_${index}`);
-    });
-  }
-  if (input['proposedFrame'] !== undefined) {
-    validateProposedEntityFrame(
-      input['proposedFrame'],
-      'EntityInput.proposedFrame',
-    );
-  }
-  if (input['hashPrecommitFrame'] !== undefined) {
-    const reference = validateObject(
-      input['hashPrecommitFrame'],
-      'EntityInput.hashPrecommitFrame',
-    );
-    requireExactBoundaryKeys(
-      reference,
-      ['height', 'frameHash'],
-      [],
-      'ENTITY_INPUT_HASH_PRECOMMIT_FRAME_FIELDS_INVALID',
-    );
-    if (typeof reference['frameHash'] !== 'string') {
-      throw new Error(
-        'FINANCIAL-SAFETY: hashPrecommits require exact hashPrecommitFrame',
-      );
-    }
-    toEntityHeight(requireBoundaryInteger(
-      reference['height'],
-      'ENTITY_INPUT_HASH_PRECOMMIT_HEIGHT_INVALID',
-    ));
-    toFrameHash(reference['frameHash']);
-  }
-  if (input['hashPrecommits'] !== undefined && input['hashPrecommitFrame'] === undefined) {
-    throw new Error(
-      'FINANCIAL-SAFETY: hashPrecommits require exact hashPrecommitFrame',
-    );
-  }
-  if (input['jPrefixAttestations'] !== undefined) {
-    const attestations = validateMapInstance(
-      input['jPrefixAttestations'],
-      'EntityInput.jPrefixAttestations',
-    );
-    if (attestations.size === 0) {
-      throw new Error(
-        'FINANCIAL-SAFETY: jPrefixAttestations cannot be empty',
-      );
-    }
-    for (const [signerId, attestation] of attestations) {
-      if (typeof signerId !== 'string' || signerId.trim().length === 0) {
-        throw new Error(
-          'FINANCIAL-SAFETY: jPrefixAttestations signer must be non-empty string',
-        );
-      }
-      validateJPrefixAttestation(
-        attestation,
-        `EntityInput.jPrefixAttestations[${signerId}]`,
-      );
-    }
-  }
+  validateEntityInputPayload(input, 'EntityInput');
 };
 
 export type ValidatedRoutedEntityInput = RoutedEntityInput & Readonly<{
@@ -214,6 +143,19 @@ export const decodeEntityOutput = (
   }
   assertEntityMessagePayload(value);
   return value;
+};
+
+/**
+ * Wire bytes decode to values no local code builds: `-0`, a DataView, an
+ * `undefined` inside signed evidence. Field checks accept them, but the input
+ * merge encodes and hashes the same bytes after the Runtime frame started to
+ * mutate, where a throw is a halt. Run the exact EntityTx decoder, the codec
+ * walk and the merge identity here, while a throw refuses only this message.
+ */
+export const assertWireEntityInput = (input: RoutedEntityInput, code: string): void => {
+  input.entityTxs?.forEach((tx, index) => validateEntityTx(tx, `${code}_TX_${index}`));
+  canonicalizeBinaryPayload(input);
+  entityInputMergeKey(input);
 };
 
 /** Network delivery additionally requires an already resolved Runtime. */

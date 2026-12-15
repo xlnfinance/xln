@@ -30,6 +30,7 @@ export type RuntimeInputApplyResult = {
   appliedRuntimeInput: RuntimeInput;
   /** Typed rejections the transition recorded; the loop applies the policy. */
   rejectedIngress: readonly RejectedEntityIngressEvidence[];
+  deferredEntityInputs: readonly RoutedEntityInput[];
 };
 
 export type RuntimeFrameApplyDeps = {
@@ -48,6 +49,7 @@ export type RuntimeFrameApplyOutput = {
    * per frame by the Runtime loop, after this frame has settled.
    */
   rejectedIngress: readonly RejectedEntityIngressEvidence[];
+  deferredEntityInputs: readonly RoutedEntityInput[];
 };
 
 const collectChangedEntityIds = (
@@ -89,6 +91,7 @@ export const applyPreparedRuntimeFrame = async (
   let queuedJSubmitRetries: RuntimeTx[] = [];
   let changedEntityIds = new Set<string>();
   let rejectedIngress: readonly RejectedEntityIngressEvidence[] = [];
+  let deferredEntityInputs: readonly RoutedEntityInput[] = [];
   if (hasInput) {
     if (!quietLogs) {
       runtimeLog.debug('tick.input.processing', {
@@ -125,6 +128,7 @@ export const applyPreparedRuntimeFrame = async (
       jOutbox = split.maintenance;
       appliedInput = result.appliedRuntimeInput;
       rejectedIngress = result.rejectedIngress;
+      deferredEntityInputs = result.deferredEntityInputs;
       frame.entityContexts = result.entityContexts;
       changedEntityIds = collectChangedEntityIds(input, result.appliedRuntimeInput);
       // Output planning runs due hooks before publish performs its full rebuild.
@@ -144,5 +148,6 @@ export const applyPreparedRuntimeFrame = async (
     queuedJSubmitRetries,
     changedEntityIds,
     rejectedIngress,
+    deferredEntityInputs,
   };
 };

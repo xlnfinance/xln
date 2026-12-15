@@ -1,122 +1,78 @@
 import { LIMITS } from '../../config/constants';
 import { log } from '../../support/diagnostics';
-import { safeStringify } from '../../protocol/serialization';
+import {
+  FinancialDataCorruptionError,
+  rejectUnexpectedKeys,
+  validateArray,
+  validateMapInstance,
+  validateNumber,
+  validateObject,
+  validateString,
+} from '../../protocol/boundary/validation-primitives';
+import { toFrameHash } from '../../protocol/hashes';
+import { toEntityHeight } from '../../protocol/units';
 import type { EntityTx } from '../../types/entity-tx';
+import { requireKnownEntityTxType } from '../tx/processing/catalog';
 import type { EntityInput, EntityReplica, EntityState } from '../types';
-import { validateProposedEntityFrame } from './frame/validation';
+import {
+  validateCompactSignatureBundles,
+  validateEntityLeaderVote,
+  validateProposedEntityFrame,
+} from './frame/validation';
 import { getEntityInputPhaseCombinationError } from './input/phase-views';
+import { validateJPrefixAttestation } from './j-prefix/prefix-validation';
 import { validateEntityBftMessageShape } from './leader/bft-votes';
 import { calculateQuorumPower, isSingleSignerBoard } from './config-validation';
 
-const hasWellFormedEntityTxs = (input: EntityInput): boolean => {
-  if (!input.entityTxs) return true;
-  if (!Array.isArray(input.entityTxs)) {
-    log.error(`❌ EntityTxs must be array, got: ${typeof input.entityTxs}`);
-    return false;
-  }
-  if (input.entityTxs.length > LIMITS.MEMPOOL_SIZE) {
-    log.error(`❌ Too many transactions: ${input.entityTxs.length} > ${LIMITS.MEMPOOL_SIZE}`);
-    return false;
-  }
-  const invalid = input.entityTxs.find(tx => !tx.type || !tx.data);
-  if (!invalid) return true;
-  log.error(`❌ Invalid transaction: ${safeStringify(invalid)}`);
-  return false;
+const validateHashPrecommits = (reference: unknown, bundles: unknown, context: string): void => {
+  const frame = validateObject(reference, `${context}.hashPrecommitFrame`);
+  rejectUnexpectedKeys(frame, ['height', 'frameHash'], `${context}.hashPrecommitFrame`);
+  toEntityHeight(validateNumber(frame['height'], `${context}.hashPrecommitFrame.height`));
+  toFrameHash(validateString(frame['frameHash'], `${context}.hashPrecommitFrame.frameHash`));
+  if (bundles !== undefined) validateCompactSignatureBundles(bundles, `${context}.hashPrecommits`);
 };
 
-const hasWellFormedHashPrecommits = (input: EntityInput): boolean => {
-  if (!input.hashPrecommits) return true;
-  if (!(input.hashPrecommits instanceof Map)) {
-    log.error(`❌ HashPrecommits must be Map, got: ${typeof input.hashPrecommits}`);
-    return false;
+const validateJPrefixAttestations = (value: unknown, context: string): void => {
+  const attestations = validateMapInstance(value, context);
+  if (attestations.size === 0 || attestations.size > LIMITS.MAX_VALIDATORS) {
+    throw new FinancialDataCorruptionError(`${context} size out of range: ${attestations.size}`);
   }
-  if (input.hashPrecommits.size > LIMITS.MAX_VALIDATORS) {
-    log.error(`❌ Too many hashPrecommits: ${input.hashPrecommits.size} > ${LIMITS.MAX_VALIDATORS}`);
-    return false;
+  for (const [signerId, attestation] of attestations) {
+    validateString(signerId, `${context}.signer`);
+    validateJPrefixAttestation(attestation, `${context}[${String(signerId)}]`);
   }
-  const reference = input.hashPrecommitFrame;
-  if (
-    !reference ||
-    !Number.isSafeInteger(reference.height) ||
-    reference.height < 0 ||
-    typeof reference.frameHash !== 'string' ||
-    reference.frameHash.trim().length === 0
-  ) {
-    log.error(`❌ Invalid hashPrecommitFrame: ${safeStringify(reference)}`);
-    return false;
-  }
-  for (const [signerId, sigs] of input.hashPrecommits) {
-    if (typeof signerId === 'string' && Array.isArray(sigs)) continue;
-    log.error(`❌ Invalid hashPrecommit format: ${signerId} -> ${typeof sigs}`);
-    return false;
-  }
-  return true;
 };
 
-const hasWellFormedJPrefixAttestations = (input: EntityInput): boolean => {
-  if (!input.jPrefixAttestations) return true;
-  if (!(input.jPrefixAttestations instanceof Map) || input.jPrefixAttestations.size === 0) {
-    log.error('❌ J-prefix attestations must be a non-empty Map');
-    return false;
+/**
+ * The one shape check of every consensus lane of an EntityInput: the peer
+ * transport, Runtime admission and the Entity transition all run it. The input
+ * merge reads these fields after the Runtime frame started to mutate, so a lane
+ * missing here lets any connected peer halt the Runtime with
+ * `leaderTimeoutVote: {}` or `hashPrecommits: Map(signer => 123)`.
+ */
+export const validateEntityInputPayload = (input: Record<string, unknown>, context: string): void => {
+  if (input['entityTxs'] !== undefined) {
+    const txs = validateArray(input['entityTxs'], `${context}.entityTxs`);
+    if (txs.length > LIMITS.MEMPOOL_SIZE) {
+      throw new FinancialDataCorruptionError(`${context}.entityTxs overflow: ${txs.length} > ${LIMITS.MEMPOOL_SIZE}`);
+    }
+    txs.forEach((tx, index) => requireKnownEntityTxType(tx, `${context}.entityTxs_${index}`));
   }
-  if (input.jPrefixAttestations.size > LIMITS.MAX_VALIDATORS) {
-    log.error(`❌ Too many J-prefix attestations: ${input.jPrefixAttestations.size}`);
-    return false;
+  if (input['proposedFrame'] !== undefined) {
+    validateProposedEntityFrame(input['proposedFrame'], `${context}.proposedFrame`);
   }
-  for (const [signerId, attestation] of input.jPrefixAttestations) {
-    if (typeof signerId === 'string' && attestation && typeof attestation === 'object') continue;
-    log.error('❌ Invalid J-prefix attestation entry');
-    return false;
+  if (input['hashPrecommitFrame'] !== undefined || input['hashPrecommits'] !== undefined) {
+    validateHashPrecommits(input['hashPrecommitFrame'], input['hashPrecommits'], context);
   }
-  return true;
-};
-
-const hasWellFormedProposedFrame = (input: EntityInput): boolean => {
-  if (!input.proposedFrame) return true;
-  const frame = input.proposedFrame;
-  validateProposedEntityFrame(frame, 'EntityInput.proposedFrame');
-  if (typeof frame.height !== 'number' || frame.height < 0) {
-    log.error(`❌ Invalid frame height: ${frame.height}`);
-    return false;
+  if (input['jPrefixAttestations'] !== undefined) {
+    validateJPrefixAttestations(input['jPrefixAttestations'], `${context}.jPrefixAttestations`);
   }
-  if (!Array.isArray(frame.txs)) {
-    log.error('❌ Frame txs must be array');
-    return false;
+  if (input['leaderTimeoutVote'] !== undefined) {
+    validateEntityLeaderVote(input['leaderTimeoutVote'], `${context}.leaderTimeoutVote`);
   }
-  if (!frame.hash || typeof frame.hash !== 'string') {
-    log.error(`❌ Invalid frame hash: ${frame.hash}`);
-    return false;
+  if (input['bftMessage'] !== undefined) {
+    validateEntityBftMessageShape(input['bftMessage'], `${context}.bftMessage`);
   }
-  if (
-    !frame.leader ||
-    typeof frame.leader.proposerSignerId !== 'string' ||
-    !Number.isSafeInteger(frame.leader.view) ||
-    frame.leader.view < 0
-  ) {
-    log.error('❌ Invalid frame leader metadata');
-    return false;
-  }
-  return true;
-};
-
-const hasWellFormedLeaderTimeoutVote = (input: EntityInput): boolean => {
-  if (!input.leaderTimeoutVote) return true;
-  const vote = input.leaderTimeoutVote;
-  const valid =
-    typeof vote.entityId === 'string' &&
-    typeof vote.voterId === 'string' &&
-    typeof vote.signature === 'string' &&
-    Number.isSafeInteger(vote.targetHeight) &&
-    Number.isSafeInteger(vote.fromView) &&
-    Number.isSafeInteger(vote.toView);
-  if (!valid) log.error('❌ Invalid leader timeout vote');
-  return valid;
-};
-
-const hasWellFormedBftMessage = (input: EntityInput): boolean => {
-  if (!input.bftMessage) return true;
-  validateEntityBftMessageShape(input.bftMessage, 'EntityInput.bftMessage');
-  return true;
 };
 
 /** Reject malformed transport data before it can enter the Entity mempool. */
@@ -131,14 +87,8 @@ export const isEntityInputWellFormed = (input: EntityInput): boolean => {
       log.error(`❌ Invalid EntityInput phase combination: ${phaseError}`);
       return false;
     }
-    return (
-      hasWellFormedEntityTxs(input) &&
-      hasWellFormedHashPrecommits(input) &&
-      hasWellFormedJPrefixAttestations(input) &&
-      hasWellFormedProposedFrame(input) &&
-      hasWellFormedLeaderTimeoutVote(input) &&
-      hasWellFormedBftMessage(input)
-    );
+    validateEntityInputPayload({ ...input }, 'EntityInput');
+    return true;
   } catch (error) {
     log.error(`❌ Input validation error: ${error}`);
     return false;

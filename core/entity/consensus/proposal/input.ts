@@ -11,10 +11,7 @@ import {
 import { replayProposedEntityFrame } from './replay';
 import { expectedCommittedLeaderState } from '../leader/certificates';
 import { entityLog } from '../entity-log';
-import {
-  getFrameJPrefixValidationError,
-  getReplicaJRangeValidationError,
-} from '../j-prefix/prefix-round';
+import { validateFrameJRange } from '../j-prefix/prefix-round';
 import { preauthenticateEntityProposal } from './preauthentication';
 import { isSingleSignerBoard } from '../replica-validation';
 import {
@@ -47,6 +44,9 @@ const validateProposalEnvelope = (
       : rejectEntityConsensusInput(context, 'PROPOSAL_HEIGHT_HASH_CONFLICT');
   }
   const existingFrame = workingReplica.proposal ?? workingReplica.lockedFrame;
+  // A relayed frame keeps its original certificate; the quorum that moved it to
+  // the current view, with its PrepareQC, is the relay certificate.
+  const certificate = frame.leader.relayCertificate ?? frame.leader.certificate;
   if (existingFrame) {
     if (existingFrame.hash === frame.hash) {
       if (effectiveProposalView(frame) <= effectiveProposalView(existingFrame)) {
@@ -58,8 +58,8 @@ const validateProposalEnvelope = (
     } else if (
       workingReplica.lockedQC &&
       workingReplica.lockedQC.height === frame.height &&
-      frame.leader.certificate?.highQC &&
-      frame.leader.certificate.highQC.view > workingReplica.lockedQC.view
+      certificate?.highQC &&
+      certificate.highQC.view > workingReplica.lockedQC.view
     ) {
       // Authorized by a strictly higher PrepareQC from a valid timeout certificate.
     } else if (!workingReplica.lockedQC && !workingReplica.proposal) {
@@ -68,7 +68,7 @@ const validateProposalEnvelope = (
       workingReplica.proposal &&
       !workingReplica.lockedQC &&
       effectiveProposalView(frame) > effectiveProposalView(workingReplica.proposal) &&
-      frame.leader.certificate
+      certificate
     ) {
       // Certified higher view safely replaces un-locked previous-view proposal.
     } else {
@@ -102,7 +102,7 @@ const validateProposalViewAndJRange = (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
 ): ApplyEntityInputResult | null => {
-  const { env, workingReplica } = context;
+  const { workingReplica } = context;
   const effectiveView = Math.max(
     frame.leader.view,
     frame.leader.certificate?.toView ?? -1,
@@ -130,27 +130,7 @@ const validateProposalViewAndJRange = (
     }
   }
   const expectedProposerId = expectedCommittedLeaderState(workingReplica.state, frame).activeValidatorId;
-  const rangeError = getReplicaJRangeValidationError(
-    env,
-    workingReplica,
-    frame.txs,
-    expectedProposerId,
-  );
-  if (rangeError) {
-    entityLog.error('proposal.j_range_rejected', { error: rangeError });
-    return rejectEntityConsensusInput(context, 'PROPOSAL_J_RANGE_MISMATCH');
-  }
-  const prefixError = getFrameJPrefixValidationError(env, workingReplica, frame);
-  if (!prefixError) return null;
-  if (prefixError.code === 'J_PREFIX_LOCAL_HISTORY_BEHIND') {
-    return deferEntityConsensusInput(context, 'PROPOSAL_J_PREFIX_HISTORY_WAIT');
-  }
-  if (prefixError.disposition === 'retry') {
-    entityLog.info('proposal.j_prefix_stale', { error: prefixError.message });
-  } else {
-    entityLog.error('proposal.j_prefix_rejected', { error: prefixError.message });
-  }
-  return rejectEntityConsensusInput(context, 'PROPOSAL_J_RANGE_MISMATCH');
+  return validateFrameJRange(context, frame, expectedProposerId, 'PROPOSAL');
 };
 
 const broadcastPrepareVote = (

@@ -17,7 +17,6 @@ import {
   type RuntimeEntityInputBatchContext,
 } from './entity-input-contract.ts';
 import {
-  applyExternalEntityInput,
   collectCommittedAccountFrames,
   collectStagedEntityInput,
   publishStagedEntityNodeChanges,
@@ -98,16 +97,24 @@ const stagedAtomicLegCommitted = (staged: StagedEntityInput): boolean => {
   );
 };
 
-const requiredAtomicAccountInputIndex = (input: RoutedEntityInput): number => {
+/**
+ * A peer chooses how many Account inputs ride in one leg: a valid ACK pair plus
+ * one unrelated accountInput reaches this point. That is the sender's malformed
+ * cohort, so it cancels the pair instead of halting the Runtime.
+ */
+const requiredAtomicAccountInputIndex = (input: RoutedEntityInput, inputIndex: number): number => {
   const indexes = (input.entityTxs ?? []).flatMap((tx, index) =>
     tx.type === 'accountInput' ? [index] : []);
-  if (indexes.length !== 1) {
-    throw new Error(
-      `RUNTIME_CROSS_J_ATOMIC_ACCOUNT_INPUT_COUNT_INVALID:${input.entityId}:${indexes.length}`,
+  const [onlyIndex, ...extra] = indexes;
+  if (onlyIndex === undefined || extra.length > 0) {
+    throw new RuntimeEntityInputApplyError(
+      input,
+      false,
+      new Error(`RUNTIME_CROSS_J_ATOMIC_ACCOUNT_INPUT_COUNT_INVALID:${input.entityId}:${indexes.length}`),
+      'malformed-ingress',
+      inputIndex,
     );
   }
-  const [onlyIndex] = indexes;
-  if (onlyIndex === undefined) throw new Error('RUNTIME_CROSS_J_ATOMIC_ACCOUNT_INPUT_INDEX_MISSING');
   return onlyIndex;
 };
 
@@ -174,36 +181,17 @@ const recordAtomicPairRejection = (
 
 /**
  * Both Account legs of a failed atomic cohort are cancelled together. Any other
- * Entity payload in those inputs is re-applied without the violating
- * accountInputs — never a one-sided Account settle of the broken pair.
+ * Entity payload in those inputs survives without the violating accountInputs
+ * and without the marker, so the same pair can never form again — never a
+ * one-sided Account settle of the broken pair.
  */
-const applyRetainedNonAtomicInputs = async (
+const retainedNonAtomicInputs = (
   env: RuntimeReplica,
   pair: readonly [RoutedEntityInput, RoutedEntityInput],
-  indexes: readonly [number, number],
-  options: RuntimeEntityInputApplyOptions,
-  context: RuntimeEntityInputBatchContext,
-): Promise<void> => {
-  for (const [pairIndex, input] of pair.entries()) {
-    const retained = removeRejectedCrossJAccountInputsByIndex(
-      env,
-      [input],
-      new Set([0]),
-    )[0];
-    if (!retained) continue;
-    const inputIndex = indexes[pairIndex];
-    if (inputIndex === undefined) {
-      throw new Error(`RUNTIME_ATOMIC_PAIR_INDEX_MISSING:${pairIndex}`);
-    }
-    await applyExternalEntityInput(
-      env,
-      retained,
-      inputIndex,
-      options,
-      context,
-    );
-  }
-};
+): RoutedEntityInput[] =>
+  pair
+    .flatMap(input => removeRejectedCrossJAccountInputsByIndex(env, [input], new Set([0])))
+    .map(({ atomicCrossJurisdictionPair: _marker, ...input }) => input);
 
 const assertAtomicPairEligibility = (
   pair: readonly [RoutedEntityInput, RoutedEntityInput],
@@ -231,13 +219,14 @@ const publishCommittedAtomicPair = async (
   publishStagedEntityNodeChanges(env, staged);
 };
 
+/** Commits both legs and returns null, or commits neither and returns their unrelated payload. */
 export const applyAtomicEntityInputPair = async (
   env: RuntimeReplica,
   pair: readonly [RoutedEntityInput, RoutedEntityInput],
   firstInputIndex: number,
   options: RuntimeEntityInputApplyOptions,
   context: RuntimeEntityInputBatchContext,
-): Promise<void> => {
+): Promise<RoutedEntityInput[] | null> => {
   assertAtomicPairEligibility(pair);
   const entityIds: [string, string] = [pair[0].entityId, pair[1].entityId];
   const indexes: [number, number] = [
@@ -247,8 +236,8 @@ export const applyAtomicEntityInputPair = async (
   let staged: [StagedEntityInput, StagedEntityInput];
   try {
     const requiredIndexes: [number, number] = [
-      requiredAtomicAccountInputIndex(pair[0]),
-      requiredAtomicAccountInputIndex(pair[1]),
+      requiredAtomicAccountInputIndex(pair[0], indexes[0]),
+      requiredAtomicAccountInputIndex(pair[1], indexes[1]),
     ];
     const firstStage = await stageExternalEntityInput(
       env,
@@ -279,8 +268,7 @@ export const applyAtomicEntityInputPair = async (
       rejection.message,
       entityIds,
     );
-    await applyRetainedNonAtomicInputs(env, pair, indexes, options, context);
-    return;
+    return retainedNonAtomicInputs(env, pair);
   }
 
   if (!staged.every(stagedAtomicLegCommitted)) {
@@ -297,9 +285,9 @@ export const applyAtomicEntityInputPair = async (
       }),
       entityIds,
     );
-    await applyRetainedNonAtomicInputs(env, pair, indexes, options, context);
-    return;
+    return retainedNonAtomicInputs(env, pair);
   }
 
   await publishCommittedAtomicPair(env, staged, options, context);
+  return null;
 };

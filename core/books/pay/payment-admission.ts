@@ -103,6 +103,22 @@ const uniqueProfile = (index: RoutingProfileIndex, id: string): RoutingProfile =
 };
 
 /**
+ * Proposer and co-validators price a route through this one boundary. The
+ * leader picks both the route and the Profiles, so a hop that never advertised
+ * the token must reject the proposal; a plain Error would halt every honest
+ * co-validator that replays it.
+ */
+const quoteOriginRoute = (index: RoutingProfileIndex, route: readonly string[], tx: HtlcPaymentTx) => {
+  try {
+    return quoteHtlcPaymentRouteWithIndex(index, [...route], tx.data.tokenId, tx.data.amount);
+  } catch (error) {
+    const code = getErrorCode(error);
+    if (code && HTLC_PROFILE_ERROR_CODES.has(code) && error instanceof Error) return rejectHtlcPayment(error.message);
+    throw error;
+  }
+};
+
+/**
  * Domain of the `from -> to` lane as both Profiles describe it.
  *
  * Only the side that opened an Account advertises it, so a routed hop normally
@@ -216,16 +232,7 @@ export const materializeOriginatedHtlcPayments = async (
       proposalHashlocks.add(hashlock);
       const startedAtMs = candidate.data.startedAtMs ?? input.state.timestamp;
       if (!Number.isSafeInteger(startedAtMs) || startedAtMs !== input.state.timestamp) rejectHtlcPayment('HTLC_PAYMENT_STARTED_AT_INVALID');
-      let quote: ReturnType<typeof quoteHtlcPaymentRouteWithIndex>;
-      try {
-        quote = quoteHtlcPaymentRouteWithIndex(profileIndex, route, candidate.data.tokenId, candidate.data.amount);
-      } catch (error) {
-        const code = getErrorCode(error);
-        if (code && HTLC_PROFILE_ERROR_CODES.has(code) && error instanceof Error) {
-          rejectHtlcPayment(error.message);
-        }
-        throw error;
-      }
+      const quote = quoteOriginRoute(profileIndex, route, candidate);
       if (quote.senderLockAmount > candidate.data.maxSenderDebit) rejectHtlcPayment('HTLC_PAYMENT_MAX_SENDER_DEBIT_EXCEEDED');
       const jurisdiction = input.state.config.jurisdiction;
       const window = resolvePaymentDeadlineWindow({
@@ -349,7 +356,7 @@ const assertOriginEconomics = (
 ): void => {
   const startedAtMs = tx.data.startedAtMs ?? input.state.timestamp;
   if (!Number.isSafeInteger(startedAtMs) || startedAtMs !== input.state.timestamp) rejectHtlcPayment('HTLC_PAYMENT_STARTED_AT_INVALID');
-  const quote = quoteHtlcPaymentRouteWithIndex(profileIndex, [...origin.route], tx.data.tokenId, tx.data.amount);
+  const quote = quoteOriginRoute(profileIndex, origin.route, tx);
   if (quote.senderLockAmount > tx.data.maxSenderDebit) rejectHtlcPayment('HTLC_PAYMENT_MAX_SENDER_DEBIT_EXCEEDED');
   const jurisdiction = input.state.config.jurisdiction;
   const window = resolvePaymentDeadlineWindow({

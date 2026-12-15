@@ -39,7 +39,16 @@ const validateClaim = (
       );
     }
   }
-  validateArray(claim['blocks'], `${context}.blocks`);
+  // Input cloning and hashing walk both lists of every block before the round
+  // verifies the claim.
+  validateArray(claim['blocks'], `${context}.blocks`).forEach((value, index) => {
+    const item = `${context}.blocks[${index}]`;
+    const block = validateObject(value, item);
+    validateArray(block['events'], `${item}.events`);
+    if (block['disputeFinalizationEvidence'] !== undefined) {
+      validateArray(block['disputeFinalizationEvidence'], `${item}.disputeFinalizationEvidence`);
+    }
+  });
   return claim;
 };
 

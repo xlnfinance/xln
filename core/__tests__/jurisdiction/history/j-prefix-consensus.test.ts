@@ -36,6 +36,7 @@ import {
 } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { createEmptyEnv, hasRuntimeWork } from '../../../runtime';
+import { collectReplicaMempoolWakeInputs } from '../../../runtime/mempool/work';
 import type { EntityReplica, EntityState, EntityFrame } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -1626,6 +1627,47 @@ describe('validator J-prefix consensus', () => {
       expect(result.outputs).toHaveLength(0);
       expect(result.workingReplica.lockedFrame).toBeUndefined();
     }
+  });
+
+  // Watchers read the chain at their own pace. Two validators certify block 11
+  // while the leader's watcher is still at block 10: the leader cannot sign the
+  // range yet, and an ordinary delay must not throw out of its Entity step.
+  test('a leader whose watcher is behind the certified prefix waits and proposes after catching up', async () => {
+    const envs = ['leader', 'second', 'third'].map(name => createEmptyEnv(`j-prefix-lagging-leader-${name}`));
+    envs.forEach(env => { env.state.timestamp = 2_000; });
+    const signers = envs.map((env, index) => installOwnKey(env, `lagging-leader-${index}`));
+    entityId = generateLazyEntityId(signers, 2n);
+    const state = makeState(signers);
+    state.config.threshold = 2n;
+    envs.forEach(env => {
+      state.entityEncryptionPublicKey = provisionTestEntityEncryptionKey(env, entityId).publicKey;
+    });
+    const replicaAt = (index: number, height: number, hasEvent: boolean): EntityReplica => ({
+      entityId, signerId: signers[index]!, state: cloneEntityState(state), mempool: [],
+      isProposer: index === 0, jHistory: observedThrough(height, hasEvent),
+    });
+    const [leaderEnv, leaderId] = [envs[0]!, signers[0]!];
+    let leader = replicaAt(0, 10, false);
+    for (const index of [1, 2]) {
+      const ahead = replicaAt(index, 11, true);
+      const head = buildLocalJPrefixAttestation(envs[index]!, ahead, ahead.jHistory!)!;
+      const waiting = await applyEntityInput(leaderEnv, leader, {
+        entityId, signerId: leaderId, jPrefixAttestations: new Map([[signers[index]!, head]]),
+      });
+      expect(waiting.outcome).toEqual({ kind: 'committed' });
+      expect(waiting.workingReplica.proposal).toBeUndefined();
+      leader = waiting.workingReplica;
+    }
+
+    // The Runtime must not spin on a wait, and must wake once the scan arrives.
+    leaderEnv.state.eReplicas.set(`${entityId}:${leaderId}`, leader);
+    expect(collectReplicaMempoolWakeInputs(leaderEnv).entityInputs).toEqual([]);
+    leader.jHistory = observedThrough(11, true);
+    expect(collectReplicaMempoolWakeInputs(leaderEnv).entityInputs).toHaveLength(1);
+    const caughtUp = await applyEntityInput(leaderEnv, leader, {
+      entityId, signerId: leaderId, entityTxs: [],
+    });
+    expect(caughtUp.workingReplica.proposal?.jPrefixCertificate?.selected.scannedThroughHeight).toBe(11);
   });
 
   test('wave3: projectCommittedJPrefixRound drops under-threshold pending cert and duplicate attestation admits companion entityTxs', async () => {

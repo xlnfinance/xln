@@ -6,11 +6,11 @@ import {
 import type { RuntimeInput } from '../types';
 import { toUnixMs, type UnixMs } from '../../protocol/units';
 import {
+  assertWireEntityInput,
   decodeRoutedEntityInput,
   type ValidatedRoutedEntityInput,
 } from '../delivery/topology/routing-validation';
 import { validateRuntimeTx } from './runtime-tx';
-import { validateEntityTx } from '../../entity/tx-validation';
 import { validateJInputs } from './j-schema';
 
 const requireInputArray = (
@@ -113,11 +113,8 @@ export const decodeLocalRuntimeInput = (
   code: string,
 ): DecodedRuntimeInput => {
   const input = decodeRuntimeInput(value, code);
-  input.entityInputs.forEach((entityInput, index) => {
-    entityInput.entityTxs?.forEach((tx, txIndex) => {
-      validateEntityTx(tx, `${code}_ENTITY_INPUT_${index}_TX_${txIndex}`);
-    });
-  });
+  input.entityInputs.forEach((entityInput, index) =>
+    assertWireEntityInput(entityInput, `${code}_ENTITY_INPUT_${index}`));
   if (input.jInputs) validateJInputs(input.jInputs, `${code}_J_INPUTS`);
   return input;
 };

@@ -164,12 +164,14 @@ test('cross-J retry fixture passes the authenticated plaintext decoder with sign
       validateDeliverableEntityInput(decodeBuffer(Buffer.from(row, 'base64'))));
     const source = entityInputs[0]?.sourceRuntimeFrame;
     if (!source) throw new Error('CROSS_J_RETRY_SOURCE_FRAME_MISSING');
+    // Dispatch moves the source frame and the cohort marker onto the envelope.
+    const wireInputs = entityInputs.map(({ sourceRuntimeFrame: _frame, atomicCrossJurisdictionPair: _pair, ...input }) => input);
     expect(decodeRuntimeEntityInputsEnvelope({
       sourceRuntimeId: retryVector.runtimeId,
       sourceRuntimeHeight: source.height,
       sourceRuntimeTimestamp: source.timestamp,
-      entityInputs,
-    }).entityInputs).toEqual(entityInputs);
+      entityInputs: wireInputs,
+    }).entityInputs).toEqual(wireInputs);
   }
 });
 

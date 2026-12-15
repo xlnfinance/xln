@@ -23,7 +23,7 @@ import {
   getPendingBoardHandoverConfig,
   withBoardAuthority,
 } from '../authority/board-handover';
-import { projectCommittedJPrefixRound } from '../j-prefix/prefix-round';
+import { isCertifiedPrefixBeyondLocalHistory, projectCommittedJPrefixRound } from '../j-prefix/prefix-round';
 
 export type EntityProposalSelection = {
   accountWorkOnly: boolean;
@@ -183,10 +183,12 @@ export const selectEntityProposal = async (
     ? { ...replica, state: withBoardAuthority(replica.state, pendingConfig) }
     : replica;
   const hasProposableAccountMempool = hasProposableAccount(replica.state);
-  const proposalJPrefixCertificate =
+  const quorumJPrefixCertificate =
     options.localCanPropose && replica.jPrefixRound
       ? buildJPrefixCertificate(authorityReplica.state, replica.jPrefixRound.attestations)
       : null;
+  const awaitingLocalHistory = isCertifiedPrefixBeyondLocalHistory(replica, quorumJPrefixCertificate);
+  const proposalJPrefixCertificate = awaitingLocalHistory ? null : quorumJPrefixCertificate;
   const certifiedJRange = proposalJPrefixCertificate
     ? addCertifiedJRange(
         env,
@@ -199,7 +201,8 @@ export const selectEntityProposal = async (
   const jPrefixProposalBlocked =
     options.localCanPropose &&
     !proposalJPrefixCertificate &&
-    (entityRequiresJPrefixCertificate(authorityReplica.state) ||
+    (awaitingLocalHistory ||
+      entityRequiresJPrefixCertificate(authorityReplica.state) ||
       hasPendingLocalJEvent(replica.state, replica.jHistory));
   if (options.localCanPropose) dropLocallyRefusedJAnchors(replica);
   const preliminaryRoll = isFrozenBaseJPrefixRollAuthorized(

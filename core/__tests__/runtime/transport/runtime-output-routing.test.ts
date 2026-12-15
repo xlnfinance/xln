@@ -1341,7 +1341,7 @@ describe('runtime output routing', () => {
       entityId: targetEntityId,
       signerId: secondarySignerId,
       hashPrecommitFrame: { height: 7, frameHash: proposalHash },
-      hashPrecommits: new Map([[primarySignerId, ['0xsig']]]),
+      hashPrecommits: new Map([[primarySignerId, [`0x${'11'.repeat(65)}`]]]),
     }], {
       ensureRuntimeInfrastructure: (targetEnv) => targetEnv.infrastructure!,
       getP2P: () => null,
@@ -1417,6 +1417,7 @@ describe('runtime output routing', () => {
       runtimeId: runtimeId('11'),
       warn: () => {},
       error: (_scope: string, code: string) => errors.push(code),
+      state: { eReplicas: new Map() },
       infrastructure: {},
     } as unknown as RuntimeReplica;
 
@@ -1454,6 +1455,7 @@ describe('runtime output routing', () => {
       runtimeId: runtimeId('11'),
       warn: () => {},
       error: (_scope: string, code: string) => errors.push(code),
+      state: { eReplicas: new Map() },
       infrastructure: {},
     } as unknown as RuntimeReplica;
 
@@ -1487,44 +1489,41 @@ describe('runtime output routing', () => {
     expect(errors).not.toContain('ROUTE_LOCAL_SIGNER_MISMATCH');
   });
 
-  test('fails fast on unavailable consensus-only local signer', () => {
-    const localEntityId = entityId('78');
-    const missingSignerId = runtimeId('79');
-    const actualSignerId = runtimeId('7a');
-    const warnings: string[] = [];
-    const errors: string[] = [];
-    const env = {
-      runtimeId: runtimeId('11'),
-      warn: (_scope: string, code: string) => warnings.push(code),
-      error: (_scope: string, code: string) => errors.push(code),
+  test('board consensus goes to the runtime of that exact co-signer, or nowhere', () => {
+    const boardEntityId = entityId('78');
+    const coSignerId = runtimeId('79');
+    const localSignerId = runtimeId('7a');
+    const coSignerRuntimeId = runtimeId('7b');
+    const localRuntimeId = runtimeId('11');
+    const plan = (coSignerRoute: string | null, extra: Partial<RoutedEntityInput> = {}) => planEntityOutputs({
+      runtimeId: localRuntimeId,
+      warn: () => {},
+      state: { eReplicas: new Map() },
       infrastructure: {},
-    } as unknown as RuntimeReplica;
-
-    expect(() => planEntityOutputs(env, [{
-      entityId: localEntityId,
-      signerId: missingSignerId,
-      proposedFrame: {
-        height: 7,
-        timestamp: 7,
-        hash: '0xproposal',
-        txs: [],
-        leader: { proposerSignerId: actualSignerId, view: 0 },
-        hashesToSign: [{ hash: '0xproposal', type: 'entityFrame', context: 'entity-frame:7' }],
-        collectedSigs: new Map(),
-      } as any,
-    }], {
+    } as unknown as RuntimeReplica, [{
+      entityId: boardEntityId,
+      signerId: coSignerId,
+      hashPrecommitFrame: { height: 7, frameHash: `0x${'77'.repeat(32)}` },
+      hashPrecommits: new Map([[localSignerId, [`0x${'66'.repeat(65)}`]]]),
+      ...extra,
+    } as unknown as RoutedEntityInput], {
       ensureRuntimeInfrastructure: (targetEnv) => targetEnv.infrastructure!,
       getP2P: () => null,
       enqueueRuntimeInputs: () => {},
       hasLocalSignerForEntity: () => true,
-      hasLocalSignerForEntitySigner: (_env, _entity, signerId) => signerId === actualSignerId,
-      resolveSoleLocalSignerForEntity: () => actualSignerId,
-      resolveRuntimeIdForEntity: () => null,
-      resolveRuntimeIdForCrossJurisdictionEntity: () => null,
-    })).toThrow('ROUTE_LOCAL_SIGNER_MISMATCH');
+      hasLocalSignerForEntitySigner: (_env, _entity, signerId) => signerId === localSignerId,
+      resolveSoleLocalSignerForEntity: () => localSignerId,
+      // The Entity-level route of a board hosted here is this runtime itself.
+      resolveRuntimeIdForEntity: () => localRuntimeId,
+      resolveRuntimeIdForCrossJurisdictionEntity: () => coSignerRoute,
+    });
+    const targets = (result: ReturnType<typeof plan>) => result.remoteOutputs.map(output => output.targetRuntimeId);
 
-    expect(warnings).not.toContain('ROUTE_CONSENSUS_SIGNER_UNAVAILABLE');
-    expect(errors).toContain('ROUTE_LOCAL_SIGNER_MISMATCH');
+    expect(targets(plan(coSignerRuntimeId))).toEqual([coSignerRuntimeId]);
+    // A retained output stays bound to the runtime that the WAL recorded for it.
+    expect(targets(plan(null, { runtimeId: coSignerRuntimeId }))).toEqual([coSignerRuntimeId]);
+    const dropped = plan(null);
+    expect([dropped.localOutputs, dropped.remoteOutputs, dropped.orderedOutputs]).toEqual([[], [], []]);
   });
 
   test('fails fast on inbound tx-bearing P2P input with stale signer', () => {

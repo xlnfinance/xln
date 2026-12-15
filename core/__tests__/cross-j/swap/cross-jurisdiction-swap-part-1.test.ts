@@ -265,6 +265,8 @@ describe('cross-jurisdiction hashledger swap', () => {
     };
     const victim = await fixture();
     const control = await fixture();
+    const live = await fixture();
+    const replayed = await fixture();
     try {
       const before = victim.snapshot();
       expect(before).toBe(control.snapshot());
@@ -306,7 +308,31 @@ describe('cross-jurisdiction hashledger swap', () => {
       for (const replica of victim.env.state.eReplicas.values()) {
         expect(replica.state.accounts.get(victim.sender)?.currentHeight).toBe(1);
       }
+
+      // The WAL has no row for a rejected pair. Two peers whose inputs surround
+      // it must still commit the Entity frames that replay of those rows derives.
+      const [leg] = live.inputs;
+      if (!leg) throw new Error('ATOMIC_PAIR_LEG_MISSING');
+      const chat = (peer: string): RoutedEntityInput => ({
+        entityId: leg.entityId, signerId: leg.signerId, from: addr(peer),
+        sourceRuntimeFrame: { height: 1, timestamp: live.env.state.timestamp },
+        entityTxs: [{ type: 'chat', data: { from: leg.signerId, message: peer } }],
+      });
+      let batch: readonly RoutedEntityInput[] = [chat('a1'), ...invalid, chat('a2')];
+      for (let frames = 0; batch.length > 0; frames += 1) {
+        expect(frames).toBeLessThan(3);
+        const committed = await applyMergedEntityInputs(live.env, [...batch], [], options);
+        const replay = await applyMergedEntityInputs(replayed.env, structuredClone(committed.appliedEntityInputs), [],
+          { ...options, isReplay: true });
+        expect([...replay.entityContexts.keys()]).toEqual([...committed.entityContexts.keys()]);
+        expect(safeStringify(replay.entityOutbox)).toBe(safeStringify(committed.entityOutbox));
+        expect(replayed.snapshot()).toBe(live.snapshot());
+        batch = committed.deferredEntityInputs;
+      }
+      expect(live.env.state.eReplicas.get(`${leg.entityId}:${leg.signerId}`)?.state.height).toBe(2);
     } finally {
+      await live.authority.close();
+      await replayed.authority.close();
       await victim.authority.close();
       await control.authority.close();
     }

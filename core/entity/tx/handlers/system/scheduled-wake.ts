@@ -37,6 +37,7 @@ export const handleScheduledWakeEntityTx = async (
     accountTxs,
   });
   const approvedEntityTxs: EntityTx[] = [];
+  let broadcastRequested = false;
   const externalOutputs = outputs.filter((output) => {
     const txs = output.entityTxs;
     const isLocalCollectiveAction =
@@ -45,9 +46,18 @@ export const handleScheduledWakeEntityTx = async (
       txs.length > 0 &&
       txs.every(isCollectiveEntityActionTx);
     if (!isLocalCollectiveAction) return true;
-    approvedEntityTxs.push(...txs);
+    approvedEntityTxs.push(...txs.filter(tx => tx.type !== 'j_broadcast'));
+    broadcastRequested ||= txs.some(tx => tx.type === 'j_broadcast');
     return false;
   });
+  // All due work shares one draft, so it shares one trailing broadcast. Two of
+  // them, or one behind a pending sentBatch, reject the wake itself: its hooks
+  // never fire, and a peer that times two deadlines together blocks every later
+  // dispute start and finalization of this Entity.
+  if (broadcastRequested && !manualBroadcastInInput) {
+    if (state.jBatchState?.sentBatch) state.jBatchState.autoBroadcastDraft = true;
+    else approvedEntityTxs.push({ type: 'j_broadcast', data: {} });
+  }
   return {
     newState: transition.state,
     outputs: externalOutputs,

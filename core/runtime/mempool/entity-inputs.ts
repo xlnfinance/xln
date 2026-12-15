@@ -56,6 +56,8 @@ const MAX_REPLICA_FLUSH_EVICTIONS = 8;
 export type RuntimeEntityInputBatchResult = RuntimeEntityInputApplyResult & {
   /** Typed rejections decided inside this frame; the Runtime loop applies the policy once. */
   rejectedIngress: readonly RejectedEntityIngressEvidence[];
+  /** Inputs after a rejected atomic pair, in order: they open the next Runtime frame. */
+  deferredEntityInputs: readonly RoutedEntityInput[];
 };
 
 const rejectedInputEvidence = (
@@ -280,6 +282,11 @@ const logEntityInputBatchProfile = (
  * Each list item is admitted, applied, and drained before the next item.
  * A tagged Cross-J pair consumes two adjacent inputs and promotes both touched
  * candidates together; all other inputs consume one position.
+ *
+ * A rejected pair ends the frame. It leaves no WAL row, so replay cannot repeat
+ * the proposal flush it forced: with peer inputs on both sides, live would
+ * commit two Entity frames where replay derives one, and the Hub would not
+ * restart. Nothing may follow that flush in the same Runtime frame.
  */
 export const applyMergedEntityInputs = async (
   env: RuntimeReplica,
@@ -289,6 +296,7 @@ export const applyMergedEntityInputs = async (
 ): Promise<RuntimeEntityInputBatchResult> => {
   const context = createRuntimeEntityInputBatchContext(initialJOutbox);
   const rejectedIngress: RejectedEntityIngressEvidence[] = [];
+  let deferredEntityInputs: readonly RoutedEntityInput[] = [];
   const startedAt = getPerfMs();
   // R → E → A cascade: plain transaction inputs only fill their replica's
   // mempool; each touched replica then proposes once, so a Runtime frame with
@@ -302,14 +310,12 @@ export const applyMergedEntityInputs = async (
       // A tagged pair must see every earlier admission already framed, exactly
       // as when each input framed on its own.
       await deferred.flush();
-      await applyAtomicEntityInputPair(
-        env,
-        [input, next],
-        index,
-        options,
-        context,
-      );
+      const retained = await applyAtomicEntityInputPair(env, [input, next], index, options, context);
       index += 2;
+      if (retained) {
+        deferredEntityInputs = [...retained, ...inputs.slice(index)];
+        break;
+      }
     } else {
       const deferProposal = isProposalDeferrableEntityInput(input);
       try {
@@ -334,5 +340,5 @@ export const applyMergedEntityInputs = async (
 
   const elapsedMs = Math.round(getPerfMs() - startedAt);
   logEntityInputBatchProfile(env, inputs, context, elapsedMs);
-  return { ...context, rejectedIngress };
+  return { ...context, rejectedIngress, deferredEntityInputs };
 };

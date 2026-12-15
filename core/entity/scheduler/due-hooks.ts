@@ -172,7 +172,6 @@ const processDueHook = (
 
 const appendBatchedHookOutputs = (
   replica: EntityTransitionContext,
-  context: CrontabExecutionContext,
   plan: DueHookPlan,
   firstValidator: string,
 ): void => {
@@ -201,7 +200,7 @@ const appendBatchedHookOutputs = (
             description,
           },
         })),
-        ...(!context.manualBroadcastInInput ? [{ type: 'j_broadcast' as const, data: {} }] : []),
+        { type: 'j_broadcast', data: {} },
       ],
     });
     crontabLog.debug('dispute_prepare.queued', {
@@ -229,10 +228,7 @@ const appendBatchedHookOutputs = (
     });
     return;
   }
-  if (
-    plan.shouldBroadcastQueuedDisputeFinalizations &&
-    !context.manualBroadcastInInput
-  ) {
+  if (plan.shouldBroadcastQueuedDisputeFinalizations) {
     plan.outputs.push({
       entityId: replica.entityId,
       signerId: firstValidator,
@@ -263,6 +259,6 @@ export const processDueHooks = (
       currentJBlock,
     );
   }
-  appendBatchedHookOutputs(replica, context, plan, firstValidator);
+  appendBatchedHookOutputs(replica, plan, firstValidator);
   return plan.outputs;
 };

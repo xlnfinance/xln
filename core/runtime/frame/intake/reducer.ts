@@ -55,6 +55,8 @@ type AppliedRuntimeInput = {
    * policy read may reach it.
    */
   rejectedIngress: readonly RejectedEntityIngressEvidence[];
+  /** Inputs this frame did not attempt; the frame owner requeues them first. */
+  deferredEntityInputs: readonly RoutedEntityInput[];
 };
 
 export type RuntimeInputReducer = {
@@ -162,34 +164,25 @@ const applyRuntimeEntityBatch = async (
     isReplay,
     routingDeps,
   });
-  const rejectedIndexes = new Set(batch.rejectedAtomicPairs.flatMap(rejection => rejection.inputIndexes));
-  type AtomicRejection = (typeof batch.rejectedAtomicPairs)[number];
-  const rejectionGroups = new Map<AtomicRejection['code'], AtomicRejection[]>();
-  for (const rejection of batch.rejectedAtomicPairs) {
-    const group = rejectionGroups.get(rejection.code) ?? [];
-    group.push(rejection);
-    rejectionGroups.set(rejection.code, group);
-  }
-  for (const [code, rejections] of rejectionGroups) {
-    const inputIndexes = rejections.flatMap(rejection => rejection.inputIndexes);
+  const [rejection] = batch.rejectedAtomicPairs;
+  if (rejection) {
     // entityIds are always a cross-J atomic pair's own two legs (see the
     // atomicCrossJurisdictionPair assertion in applyAtomicEntityInputPair) —
     // surfaced here so this incident is directly verifiable as scoped to
     // cross-jurisdiction swap entities, never a payment sender/receiver.
-    env.warn('network', code, {
-      rejectedPairCount: rejections.length,
-      rejectedInputCount: inputIndexes.length,
-      rejectedInputIndexes: inputIndexes.slice(0, 8),
-      rejectedEntityIds: rejections.slice(0, 8).map(rejection => rejection.entityIds),
-      detail: rejections[0]?.detail ?? code,
+    env.warn('network', rejection.code, {
+      rejectedInputIndexes: rejection.inputIndexes,
+      rejectedEntityIds: rejection.entityIds,
+      detail: rejection.detail,
     });
-    recordRejectedAtomicCrossJInputs(env, code, rejections[0]?.detail ?? code);
+    recordRejectedAtomicCrossJInputs(env, rejection.code, rejection.detail);
   }
+  // A rejected pair ends the frame, so no later pair was attempted either.
   const accepted = {
     ...prepared,
-    pairs: prepared.pairs.filter(
-      pair => !rejectedIndexes.has(pair.sourceInputIndex) && !rejectedIndexes.has(pair.targetInputIndex),
-    ),
+    pairs: rejection
+      ? prepared.pairs.filter(pair => pair.sourceInputIndex < rejection.inputIndexes[0])
+      : prepared.pairs,
   };
   logAtomicCrossJCommit(accepted, batch);
   profile.mark('entityApply');
@@ -230,6 +223,7 @@ const finalizeRuntimeInputApply = (
     jOutbox: batch.jOutbox,
     appliedRuntimeInput,
     rejectedIngress: isReplay ? [] : batch.rejectedIngress,
+    deferredEntityInputs: batch.deferredEntityInputs,
   };
 };
 

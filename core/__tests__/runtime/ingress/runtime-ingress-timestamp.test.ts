@@ -30,6 +30,7 @@ import {
 import { enqueueRuntimeContinuation } from '../../../runtime/loop/loop-envelope';
 import { generateHookPings } from '../../../runtime/loop/loop-work';
 import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
+import { mergeOverlayRecordsIntoEnv } from '../../../node/storage/schema/overlay-docs';
 import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
@@ -122,6 +123,8 @@ const addTestJurisdiction = (env: RuntimeReplica, name = TEST_JURISDICTION.name,
 
 const makeReplica = (entityId: string, timestamp: number, signerId = '1', env?: RuntimeReplica): EntityReplica => {
   const keys = env ? provisionTestEntityEncryptionKey(env, entityId) : { publicKey: '', privateKey: '' };
+  // The import that normally adds an Entity also marks it for the first checkpoint.
+  if (env) mergeOverlayRecordsIntoEnv(env, [{ family: 'entity', entityId }]);
   return {
     entityId,
     signerId,
@@ -412,8 +415,29 @@ describe('runtime ingress timestamp', () => {
     const malformedHead = { runtimeTxs: [], entityInputs: structuredClone([...inputs.slice(1, 3), third, inputs[3]!]) };
     const malformedMempool = { runtimeTxs: [], entityInputs: [] };
     expect(applyEntityInputFrameCap(malformedHead, malformedMempool, 1, 1_000)).toBe(true);
-    expect(malformedHead.entityInputs.map(input => input.entityId)).toEqual(['source', 'target', 'third']);
-    expect(malformedMempool.entityInputs.map(input => input.entityId)).toEqual(['tail']);
+    expect(malformedHead.entityInputs.map(input => input.entityId)).toEqual(['source', 'target']);
+    expect(malformedMempool.entityInputs.map(input => input.entityId)).toEqual(['third', 'tail']);
+  });
+
+  test('a pair key repeated across a full mempool cannot push a frame past the input limit', () => {
+    // A peer may reuse one pairKey in every envelope of one source frame. Local
+    // wakes then lift the drained mempool above the limit, and one indivisible
+    // cohort from its first to its last input failed frame validation: a halt.
+    const leg = (entityId: string) => ({
+      entityId, signerId: entityId, from: 'hub-runtime', entityTxs: [],
+      sourceRuntimeFrame: { height: 7, timestamp: 1_000 },
+      atomicCrossJurisdictionPair: { phase: 'proposal' as const, pairKey: 'repeated-pair' },
+    });
+    const limit = LIMITS.MAX_RUNTIME_INPUT_ENTITY_INPUTS;
+    const fillers = Array.from({ length: limit - 3 }, (_, index) => ({
+      entityId: `wake-${index}`, signerId: `wake-${index}`, entityTxs: [],
+    }));
+    const entityInputs = [leg('source'), leg('target'), ...fillers, leg('source-2'), leg('target-2')];
+    const input = { runtimeTxs: [], entityInputs: [...entityInputs] };
+    const mempool = { runtimeTxs: [], entityInputs: [] };
+    expect(applyEntityInputFrameCap(input, mempool, limit, 1_000)).toBe(true);
+    expect(input.entityInputs).toHaveLength(limit - 1);
+    expect(mempool.entityInputs.map((deferred: { entityId: string }) => deferred.entityId)).toEqual(['source-2', 'target-2']);
   });
 
   test('stale queuedAt without payload cannot spin empty Runtime cycles', () => {

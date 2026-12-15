@@ -2,7 +2,7 @@
 const isRuntimeHalt = (error: unknown): boolean =>
   error instanceof FailureDispositionError && error.disposition === 'halt_runtime';
 
-export const getReplicaJRangeValidationError = (
+const getReplicaJRangeValidationError = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   txs: EntityTx[],
@@ -46,13 +46,13 @@ export const assertProposerJRangesMatchLocalHistory = (
   if (error) throw new Error(`ENTITY_PROPOSER_J_RANGE_INVALID:${error}`);
 };
 
-export type JPrefixValidationFailure = Readonly<{
+type JPrefixValidationFailure = Readonly<{
   disposition: 'reject' | 'retry';
   code: string;
   message: string;
 }>;
 
-export const getFrameJPrefixValidationError = (
+const getFrameJPrefixValidationError = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   frame: EntityFrame,
@@ -79,6 +79,55 @@ export const getFrameJPrefixValidationError = (
       message: error instanceof Error ? error.message : String(error),
     };
   }
+};
+
+/**
+ * Judge a frame's J evidence against this validator's own watcher.
+ *
+ * A quorum-backed frame (a relay of its PrepareQC, or a commit) was already
+ * checked by its signers. A watcher that has since seen a newer event must still
+ * carry it: one deposit arriving during a leader failure would otherwise leave
+ * the locked frame neither committable nor replaceable, and the Entity frozen.
+ * A watcher that is behind waits for its own history.
+ */
+export const validateFrameJRange = (
+  context: ApplyEntityInputContext,
+  frame: EntityFrame,
+  expectedProposerId: string,
+  stage: 'PROPOSAL' | 'RELAY' | 'COMMIT',
+): ApplyEntityInputResult | null => {
+  const { env, workingReplica } = context;
+  const rangeError = getReplicaJRangeValidationError(env, workingReplica, frame.txs, expectedProposerId);
+  const prefixError = rangeError ? null : getFrameJPrefixValidationError(env, workingReplica, frame);
+  if (!rangeError && !prefixError) return null;
+  if (prefixError?.code === 'J_PREFIX_LOCAL_HISTORY_BEHIND') {
+    return deferEntityConsensusInput(context, `${stage}_J_PREFIX_HISTORY_WAIT`);
+  }
+  const localAhead = prefixError?.disposition === 'retry';
+  entityLog[localAhead ? 'info' : 'error'](localAhead ? 'frame.j_prefix_local_ahead' : 'frame.j_range_rejected', {
+    stage,
+    error: rangeError ?? prefixError?.message,
+    frame: shortHash(frame.hash),
+    frameHeight: frame.height,
+    localFinalizedJHeight: workingReplica.state.lastFinalizedJHeight,
+    localScannedThroughHeight: workingReplica.jHistory?.scannedThroughHeight ?? null,
+  });
+  const quorumBacked = stage !== 'PROPOSAL' || frame.leader.relayCertificate?.preparedFrameHash === frame.hash;
+  return localAhead && quorumBacked ? null : rejectEntityConsensusInput(context, `${stage}_J_RANGE_MISMATCH`);
+};
+
+/**
+ * The quorum certified a prefix that this validator's own watcher has not
+ * scanned yet. Watchers run at their own pace, so a leader one block behind is
+ * ordinary: it cannot sign that range, and must wait for its history instead of
+ * failing its Runtime frame or proposing without the certified events.
+ */
+export const isCertifiedPrefixBeyondLocalHistory = (
+  replica: EntityReplica,
+  certificate: JPrefixCertificate | null | undefined,
+): boolean => {
+  const certified = certificate?.selected.scannedThroughHeight ?? 0;
+  return certified > replica.state.lastFinalizedJHeight && certified > (replica.jHistory?.scannedThroughHeight ?? 0);
 };
 
 /**
@@ -293,7 +342,7 @@ export const runLocalPostCommitHooks = async (
   advanceLocalJPrefixRoundAfterCommit(env, replica, entityOutbox);
 };
 import { verifyAccountSignature } from '../../../account/crypto';
-import { shortId } from '../../../support/logger';
+import { shortHash, shortId } from '../../../support/logger';
 import {
   assertFrameJPrefix,
   buildJPrefixCertificate,
@@ -313,9 +362,16 @@ import {
 } from '../../../jurisdiction/machine/local-history';
 import { getEntityFrameJRangeBudgetError } from '../../../jurisdiction/machine/range-budget';
 import type { EntityTx } from '../../../types/entity-tx';
+import type { JPrefixCertificate } from '../../../types/jurisdiction-events';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityOutput, EntityReplica, EntityFrame } from '../../types';
 import { getReplicaProposalLeader, isEntityActiveLeader } from '../leader';
+import {
+  deferEntityConsensusInput,
+  rejectEntityConsensusInput,
+  type ApplyEntityInputContext,
+  type ApplyEntityInputResult,
+} from '../input/types';
 import { entityLog } from '../entity-log';
 import { FailureDispositionError, retryFailure } from '../../../protocol/errors/failure-taxonomy';
 import {

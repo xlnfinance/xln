@@ -1,4 +1,4 @@
-import { prepareLocallyAuthoredEntityTxs, advanceEntityCommandNonce } from '../../../../entity/command';
+import { advanceEntityCommandNonce, buildSignedEntityCommand, prepareLocallyAuthoredEntityTxs } from '../../../../entity/command';
 import { setFailFastErrors } from '../../../../support/logger';
 import {
   createEmptyEnv,
@@ -7,7 +7,14 @@ import {
   loadEnvFromDB,
   readPersistedFrameJournal,
 } from '../../../../runtime';
-import { deriveSignerAddressSync } from '../../../../account/crypto';
+import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../../account/crypto';
+import { hexlify } from 'ethers';
+import { applyEntityInput } from '../../../../entity/consensus';
+import { signedEntityCommandTx } from '../../../../entity/command/command-codec';
+import { deriveEntityEncryptionPublicKey } from '../../../../entity/auth/crypto';
+import { computeProfileHash, signProfileRuntimeRoute } from '../../../../entity/profile/profile-signing';
+import { buildQuorumHanko } from '../../../../hanko/signing';
+import { createEntityProposalFixture } from '../../../helpers/entity-proposal-fixture';
 import { generateLazyEntityId } from '../../../../entity/factory';
 import { resolveScenarioBoardSigner } from '../../../../scenarios/harness/boot';
 import { htlcLazy } from '../../../../scenarios/payments/htlc-lazy';
@@ -27,7 +34,7 @@ import {
 } from '../../../../books/pay/payment-admission';
 import type { Profile } from '../../../../entity/profile';
 import type { EntityTx } from '../../../../types/entity-tx';
-import { entity, makeJurisdiction, makeState } from '../../../helpers/cross-j';
+import { entity, makeAccount, makeJurisdiction, makeState } from '../../../helpers/cross-j';
 
 // The range certificate is checked by Entity consensus before this boundary.
 // Exercise actual onion preparation and validator economics, with a catch-up
@@ -138,6 +145,81 @@ test('htlcPayment uses preceding certified catch-up height for preparation and v
   );
   const later = await prepare([payment, range]);
   expect(later.originated[0]!.revealBeforeHeight).toBe(before.originated[0]!.revealBeforeHeight);
+});
+
+// The board leader picks the route and the Profiles in its frame. Both are
+// genuine here: the hub simply never advertised the token. That proposal is the
+// leader's fault, so it must not halt the co-validators that judge it.
+test('co-validators reject a proposed payment over a hop that does not advertise the token', async () => {
+  const board = createEntityProposalFixture('origin-unadvertised-token', 2n);
+  const { frame, proposer } = await board.buildHonestProposal();
+  const validator = board.createValidator('2');
+  const jurisdiction = makeJurisdiction('unadvertised', 31337, '33', '44');
+  const domain = { chainId: jurisdiction.chainId!, depositoryAddress: jurisdiction.depositoryAddress! };
+  const keys = createEmptyEnv('origin-unadvertised-token:profiles');
+  const key = (label: string) => deriveSignerKeySync('origin-unadvertised-token', label);
+  const register = (label: string): string => {
+    const signerId = deriveSignerAddressSync('origin-unadvertised-token', label).toLowerCase();
+    registerSignerKey(keys, signerId, key(label));
+    return signerId;
+  };
+  const boardSigners = ['1', '2', '3'].map(register);
+  const [hubSigner, targetSigner] = [register('hub'), register('target')];
+  const hub = generateLazyEntityId([hubSigner], 1n).toLowerCase();
+  const target = generateLazyEntityId([targetSigner], 1n).toLowerCase();
+  const certify = async (id: string, signers: string[], threshold: bigint, peers: string[], tokenId: number) => {
+    const profile: Profile = {
+      entityId: id,
+      entityEncryptionPublicKey: id === board.entityId
+        ? validator.replica.state.entityEncryptionPublicKey
+        : deriveEntityEncryptionPublicKey(hexlify(key(id)), id),
+      name: 'member', avatar: '', bio: '', website: '', lastUpdated: 1,
+      runtimeId: signers[0]!, runtimeEncPubKey: `0x${'12'.repeat(32)}`,
+      publicAccounts: [], wsUrl: null, relays: [], metadata: { isHub: true, routingFeePPM: 1, baseFee: 0n },
+      accounts: peers.map(counterpartyId => ({
+        counterpartyId, domain, tokenCapacities: { [tokenId]: { inCapacity: 1000n, outCapacity: 1000n } },
+      })),
+    };
+    const digest = computeProfileHash(profile);
+    profile.metadata.profileHanko = await buildQuorumHanko(keys, id, digest,
+      signers.slice(0, Number(threshold)).map(signerId => ({ signerId, signature: signAccountFrame(keys, signerId, digest) })),
+      { mode: 'proposer-based', threshold, validators: signers, shares: Object.fromEntries(signers.map(s => [s, 1n])) });
+    return signProfileRuntimeRoute(keys, profile, signers[0]!);
+  };
+  const profilesWith = async (hubTokenId: number) => (await Promise.all([
+    certify(board.entityId, boardSigners, 2n, [hub], 1),
+    certify(hub, [hubSigner], 1n, [target], hubTokenId),
+    certify(target, [targetSigner], 1n, [], 1),
+  ])).sort((left, right) => left.entityId < right.entityId ? -1 : 1);
+
+  const payment: EntityTx = { type: 'htlcPayment', data: {
+    targetEntityId: target, tokenId: 1, amount: 10n, maxSenderDebit: 1_000n,
+    route: [board.entityId, hub, target], deliveryMode: 'instant',
+  } };
+  validator.replica.state.config.jurisdiction = jurisdiction;
+  validator.replica.state.accounts = validator.replica.state.accounts
+    .updated(hub, makeAccount(board.entityId, hub, jurisdiction));
+  // The board approves the payment; the leader's own vote completes the quorum.
+  const voterId = proposer.signerId;
+  validator.replica.state.proposals = new Map([['payment', {
+    id: 'payment', proposer: validator.signerId, boardHash: '', boardEpoch: 0, actionHash: '', created: 0,
+    action: { type: 'entity_transaction', data: { txs: [payment] } },
+    votes: new Map([[validator.signerId, 'yes']]),
+  }]]);
+  frame.txs = [signedEntityCommandTx(buildSignedEntityCommand(proposer.env, validator.replica.state, voterId, [
+    { type: 'vote', data: { proposalId: 'payment', voter: voterId, choice: 'yes' } },
+  ]))];
+  frame.entityContext.gossipProfiles = await profilesWith(2);
+  frame.entityContext.htlc.originated = await materializeOriginatedHtlcPayments({
+    state: { ...validator.replica.state, timestamp: frame.timestamp }, proposalTxs: [payment],
+    profiles: await profilesWith(1), height: 1, resolveRoute: async () => [],
+  });
+  board.bindMutatedFrame(frame, proposer, false);
+  const rejected = await applyEntityInput(validator.env, validator.replica, {
+    entityId: board.entityId, signerId: validator.signerId, proposedFrame: frame,
+  });
+  expect(rejected.outcome).toEqual({ kind: 'rejected', code: 'PROPOSAL_FRAME_INPUT_REJECTED' });
+  expect(rejected.workingReplica.state.height).toBe(0);
 });
 
 test.each(['hashlock', 'no-route', 'duplicate'] as const)('rejected %s signed HTLC command and future nonce leave runtime live for valid-next payment and exact WAL recovery', async rejection => {

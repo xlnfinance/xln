@@ -48,8 +48,8 @@ import {
 import { entityLog } from '../entity-log';
 import {
   assertProposerJRangesMatchLocalHistory,
-  getReplicaJRangeValidationError,
   projectCommittedJPrefixRound,
+  validateFrameJRange,
 } from '../j-prefix/prefix-round';
 import {
   assertFrameParentMatchesState,
@@ -114,9 +114,6 @@ const replayPreparedFrameForRelay = async (
   const shapeError = getEntityFrameShapeError(replica.state, frame.entityContext, frame.txs);
   if (shapeError) throw new Error(`ENTITY_PREPARED_FRAME_SHAPE_INVALID:${shapeError}`);
   const frameLeader = expectedCommittedLeaderState(replica.state, frame);
-  const jRangeError = getReplicaJRangeValidationError(env, replica, frame.txs, frameLeader.activeValidatorId);
-  if (jRangeError) throw new Error(`ENTITY_PREPARED_J_RANGE_MISMATCH:${jRangeError}`);
-  assertFrameJPrefix(env, replica, frame);
   await assertEntityInfraContextAuthority(env, frame.entityContext, replica.state, frame.txs);
   await assertHtlcPreparedInfraContext({
     state: { ...replica.state, timestamp: frame.timestamp },
@@ -226,6 +223,10 @@ export const relayPreparedFrameIfReady = async (
         `actual=${workingReplica.lockedFrame?.hash ?? 'none'}`,
     );
   }
+  // The certificate stays pending: this leader relays once its watcher agrees,
+  // or the next view picks another leader. A lagging watcher is not corruption.
+  const proposerId = expectedCommittedLeaderState(workingReplica.state, preparedFrame).activeValidatorId;
+  if (validateFrameJRange(context, preparedFrame, proposerId, 'RELAY')) return;
   const candidate = await replayPreparedFrameForRelay(
     env,
     workingReplica,

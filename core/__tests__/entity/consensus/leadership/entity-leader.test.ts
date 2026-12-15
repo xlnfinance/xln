@@ -18,6 +18,7 @@ import {
   getEntityQuorumSafetyWarning,
   getNextEntityFailoverLeader,
   getReplicaProposalLeader,
+  markLocalEntityLeaderTimeoutVote,
 } from '../../../../entity/consensus/leader';
 import {
   buildEntityBftQC,
@@ -166,11 +167,11 @@ describe('entity leader policy', () => {
       voterId: 'alice',
       signature: '',
     };
-    expect(decodeRoutedEntityInput({
-      entityId: routedState.entityId,
-      signerId: 'alice',
-      leaderTimeoutVote: vote,
-    }).leaderTimeoutVote).toEqual(vote);
+    const route = { entityId: routedState.entityId, signerId: 'alice' };
+    expect(() => decodeRoutedEntityInput({ ...route, leaderTimeoutVote: vote })).toThrow('signature');
+    // Only the scheduler's in-process intent may still wait for its signature.
+    markLocalEntityLeaderTimeoutVote(vote);
+    expect(decodeRoutedEntityInput({ ...route, leaderTimeoutVote: vote }).leaderTimeoutVote).toEqual(vote);
   });
 
   test('separates Entity-addressed output from Runtime-routed input', () => {
@@ -602,6 +603,19 @@ describe('entity leader policy', () => {
         leaderTimeoutVote: vote,
       });
     }
+    // The same certificate on a leader whose watcher has not reached block 11.
+    const lagging = await applyEntityInput(failoverEnv, {
+      ...forkEntityReplicaForInput(failoverReplica),
+      pendingLeaderCertificate: structuredClone(failover.workingReplica.pendingLeaderCertificate!),
+      jHistory: recordValidatorJHistory(undefined, {
+        jurisdictionRef, scannedThroughHeight: 10, tipBlockHash: jBlockHash(10),
+        headers: [{ jHeight: 10, jBlockHash: jBlockHash(10) }], blocks: [],
+      }),
+    }, { entityId: base.entityId, signerId: failoverId, entityTxs: [] });
+    expect(lagging.outcome).toEqual({ kind: 'committed' });
+    expect(lagging.outputs.some(output => output.proposedFrame)).toBe(false);
+    expect(lagging.workingReplica.pendingLeaderCertificate?.preparedFrameHash).toBe(preparedHash);
+
     const relayed = failover.outputs.find((output) =>
       output.signerId === validatorId && output.proposedFrame?.hash === preparedHash
     );
@@ -881,41 +895,43 @@ describe('entity leader policy', () => {
     expect(conflictAttempt.workingReplica.state.height).toBe(0);
     expect(conflictAttempt.workingReplica.pendingLeaderCertificate).toBeUndefined();
 
-    const poisonedPrepared = structuredClone(preparedEvidence);
-    const poisonedCommand = poisonedPrepared.txs[0];
-    const poisonedTx = poisonedCommand?.type === 'entityCommand'
-      ? poisonedCommand.data.txs[0]
-      : undefined;
-    if (poisonedTx?.type !== 'chat') {
-      throw new Error('TEST_POISONED_CHAT_MISSING');
-    }
-    poisonedTx.data.message = 'poisoned payload beta';
-    const poisonedVotes = [
-      { ...commonVote, voterId: '2', signature: '' },
-      { ...commonVote, voterId: '3', preparedFrame: poisonedPrepared, highQC: structuredClone(prepareQC), signature: '' },
-      { ...commonVote, voterId: '4', signature: '' },
-    ];
-    for (const poisonedVote of poisonedVotes) {
-      poisonedVote.signature = signAccountFrame(
-        env,
-        poisonedVote.voterId,
-        hashEntityLeaderVoteBody(poisonedVote),
-      );
-    }
-    let poisonedAttempt = { workingReplica: forkEntityReplicaForInput(replica) };
-    for (const poisonedVote of poisonedVotes) {
-      poisonedAttempt = await applyEntityInput(env, poisonedAttempt.workingReplica, {
-        entityId: base.entityId,
-        signerId: '2',
-        leaderTimeoutVote: poisonedVote,
+    const forgedQC = structuredClone(prepareQC);
+    forgedQC.votes.set('2', forgedQC.votes.get('3')!);
+    const forgedVote = {
+      ...commonVote, voterId: '3', preparedFrame: structuredClone(preparedEvidence), highQC: forgedQC, signature: '',
+    };
+    forgedVote.signature = signAccountFrame(env, '3', hashEntityLeaderVoteBody(forgedVote));
+    // One validator's forged evidence or far-future view costs only its own vote:
+    // the honest votes for the next view still certify it.
+    const farView = { ...commonVote, fromView: 99_999_999, toView: 100_000_000 };
+    const farVote = {
+      ...farView,
+      previousLeaderId: ['2', '3', '4'][(farView.fromView - 1) % 3]!,
+      nextLeaderId: ['2', '3', '4'][(farView.toView - 1) % 3]!,
+      voterId: '3',
+      signature: '',
+    };
+    farVote.signature = signAccountFrame(env, '3', hashEntityLeaderVoteBody(farVote));
+    const proposerVote = { ...commonVote, voterId: proposerId, signature: '' };
+    proposerVote.signature = signAccountFrame(env, proposerId, hashEntityLeaderVoteBody(proposerVote));
+    for (const [hostile, outcome] of [
+      [forgedVote, { kind: 'rejected', code: 'LEADER_TIMEOUT_EVIDENCE_INVALID' }],
+      [farVote, { kind: 'committed' }],
+    ] as const) {
+      let attempt = await applyEntityInput(env, forkEntityReplicaForInput(replica), {
+        entityId: base.entityId, signerId: '2', leaderTimeoutVote: hostile,
       });
+      expect(attempt.outcome).toEqual(outcome);
+      for (const honest of [vote2, vote4, proposerVote]) {
+        attempt = await applyEntityInput(env, attempt.workingReplica, {
+          entityId: base.entityId, signerId: '2', leaderTimeoutVote: structuredClone(honest),
+        });
+        expect(attempt.outcome).toEqual({ kind: 'committed' });
+      }
+      expect(attempt.workingReplica.pendingLeaderCertificate?.toView).toBe(1);
+      expect([...attempt.workingReplica.pendingLeaderCertificate?.votes.keys() ?? []])
+        .toEqual([proposerId, '2', '4'].sort());
     }
-    expect(poisonedAttempt.outcome).toEqual({
-      kind: 'rejected',
-      code: 'LEADER_PREPARED_CERTIFICATE_REJECTED',
-    });
-    expect(poisonedAttempt.workingReplica.state.height).toBe(0);
-    expect(poisonedAttempt.workingReplica.pendingLeaderCertificate).toBeUndefined();
 
     const first = await applyEntityInput(env, replica, {
       entityId: base.entityId,
@@ -971,6 +987,40 @@ describe('entity leader policy', () => {
       committedTwo.state,
       preparedResult.entityContext,
     )).toBe(preparedHash);
+
+    // Every watcher sees a deposit after F0 got its PrepareQC. F0 must still be
+    // relayed and committed, or no later frame can ever carry the deposit.
+    const jurisdictionRef = `stack:${leaderTestJurisdiction.chainId}:${leaderTestJurisdiction.depositoryAddress}`;
+    const depositHeight = base.lastFinalizedJHeight + 1;
+    const depositHash = `0x${'d7'.repeat(32)}`;
+    const deposit: JurisdictionEvent = {
+      blockNumber: depositHeight, blockHash: depositHash, transactionHash: `0x${'d8'.repeat(32)}`, logIndex: 0,
+      type: 'ReserveUpdated', data: { entity: base.entityId, tokenId: 1, newBalance: '111' },
+    };
+    const sawDeposit = (observer: EntityReplica): EntityReplica => ({
+      ...observer,
+      jHistory: recordValidatorJHistory(undefined, {
+        jurisdictionRef, scannedThroughHeight: depositHeight, tipBlockHash: depositHash,
+        headers: [{ jHeight: depositHeight, jBlockHash: depositHash }],
+        blocks: [{
+          jurisdictionRef, jHeight: depositHeight, jBlockHash: depositHash,
+          eventsHash: canonicalJurisdictionEventsHash([deposit]), events: [deposit],
+        }],
+      }),
+    });
+    let ahead = { workingReplica: sawDeposit(forkEntityReplicaForInput(replica)), outputs: [] as EntityInput[] };
+    for (const vote of [vote2, vote3, vote4]) {
+      ahead = await applyEntityInput(env, ahead.workingReplica, {
+        entityId: base.entityId, signerId: '2', leaderTimeoutVote: structuredClone(vote),
+      });
+    }
+    const aheadNodes = new Map([
+      ['2', { env, replica: ahead.workingReplica }],
+      ['3', { env, replica: sawDeposit(replicaAt('3')) }],
+      ['4', { env, replica: sawDeposit(replicaAt('4')) }],
+    ]);
+    await deliverBftOutputs(aheadNodes, ahead.outputs);
+    for (const node of aheadNodes.values()) expect(node.replica.state.prevFrameHash).toBe(preparedHash);
 
     let reordered = { workingReplica: forkEntityReplicaForInput(replica) };
     for (const vote of [vote4, vote2, vote3]) {
