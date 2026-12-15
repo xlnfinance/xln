@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { verifyMessage } from 'ethers';
 import { SESSION_SECONDS, type CustodyStore, type SessionRecord } from '../store';
 import { createSessionCreationLimiter } from '../session-admission';
-import { xlnLoginMessage, type XlnLoginRequest } from './xln-login-message';
+import { readDestination, xlnLoginMessage, type XlnDestination, type XlnLoginRequest } from './xln-login-message';
 
 const REQUEST_SECONDS = 180;
 const MAX_CODE_ATTEMPTS = 5;
@@ -18,6 +18,8 @@ type Login = {
   entityId?: string;
   code?: string;
   attempts: number;
+  /** The account that asked its wallet to allow a withdrawal address. */
+  userId?: string;
 };
 
 function readCookie(req: Request, name: string): string | null {
@@ -109,14 +111,38 @@ export class XlnLogin {
     }
   }
 
-  private start(req: Request, clientId: string): Response {
+  /** Without a destination this starts a login; with one it asks the wallet of the open session to allow it. */
+  private start(req: Request, clientId: string, wanted: unknown): Response {
     if (!this.admit(clientId)) return failure('XLN_LOGIN_RATE_LIMITED', 429);
+    const userId = wanted === undefined ? undefined : this.session(req)?.userId;
+    let destination: XlnDestination | undefined;
+    if (wanted !== undefined) {
+      if (!userId) return failure('LOGIN_REQUIRED', 401);
+      try {
+        destination = readDestination({ ...(wanted as object), owner: this.store.runtimeId(userId) });
+      } catch {
+        return failure('INVALID_DESTINATION', 400);
+      }
+      if (this.store.destinationApproved(userId, destination)) return reply({ approved: true });
+    }
     this.cancelPending(req);
     const id = randomId();
     const browser = randomId();
     const expiresAt = Date.now() + REQUEST_SECONDS * 1000;
-    const request = { id, expiresAt, origin: this.origin, walletOrigin: this.wallet.origin };
-    this.logins.set(id, { request, browser: digest(browser), status: 'pending', attempts: 0 });
+    const request = {
+      id,
+      expiresAt,
+      origin: this.origin,
+      walletOrigin: this.wallet.origin,
+      ...(destination ? { destination } : {}),
+    };
+    this.logins.set(id, {
+      request,
+      browser: digest(browser),
+      status: 'pending',
+      attempts: 0,
+      ...(userId ? { userId } : {}),
+    });
     const walletUrl = new URL(this.wallet);
     walletUrl.hash = 'xln-login?' + new URLSearchParams({ bridge: this.origin, id });
     const response = reply({ id, expiresAt, walletUrl: walletUrl.href });
@@ -139,7 +165,8 @@ export class XlnLogin {
    */
   private finish(req: Request, login: Login, code: unknown): Response {
     if (login.browser !== readCookie(req, this.pendingName)) return failure('XLN_LOGIN_BROWSER_REQUIRED', 403);
-    if (login.status !== 'approved' || !login.runtimeId) return failure('XLN_LOGIN_APPROVAL_REQUIRED', 409);
+    if (login.status !== 'approved' || !login.runtimeId || !login.code)
+      return failure('XLN_LOGIN_APPROVAL_REQUIRED', 409);
     if (code !== login.code) {
       login.attempts += 1;
       if (login.attempts >= MAX_CODE_ATTEMPTS) this.logins.delete(login.request.id);
@@ -186,6 +213,14 @@ export class XlnLogin {
       return failure('XLN_LOGIN_PROOF_INVALID', 400);
     }
     if (signer !== runtimeId) return failure('XLN_LOGIN_PROOF_INVALID', 403);
+    const { destination } = login.request;
+    if (destination) {
+      if (!login.userId || runtimeId !== destination.owner || entityId) return failure('XLN_LOGIN_PROOF_INVALID', 403);
+      if (decision === 'approved')
+        this.store.approveDestination(login.userId, destination, JSON.stringify({ message, signature }));
+      login.status = decision;
+      return reply({ status: decision });
+    }
     login.runtimeId = runtimeId;
     if (entityId) login.entityId = entityId;
     login.status = decision;
@@ -200,7 +235,7 @@ export class XlnLogin {
     }
     const body = await readBody(req);
     if (!body) return failure('XLN_LOGIN_REQUEST_INVALID', 400);
-    if (path === '/api/login/start') return this.start(req, clientId);
+    if (path === '/api/login/start') return this.start(req, clientId, body['destination']);
     if (path === '/api/logout') {
       this.cancelPending(req);
       const token = readCookie(req, this.sessionName);

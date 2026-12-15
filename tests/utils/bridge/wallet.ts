@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '../../global-setup.mts';
 import { spawnBunChild, stopManagedChild } from '../../../core/node/orchestrator/bootstrap/custody-bootstrap';
 
-export async function loginWithWallet(wallet: Page, page: Page, decision: 'approve' | 'deny' = 'approve') {
-  await page.locator('#login-button').click();
+/** Carries the request shown on the bridge to the wallet that is already open, as a scanner does. */
+async function openInWallet(wallet: Page, page: Page) {
   const link = page.locator('#wallet-link');
   await expect(link).toHaveAttribute('href', /#xln-login\?/);
   const url = new URL((await link.getAttribute('href'))!);
@@ -18,6 +18,21 @@ export async function loginWithWallet(wallet: Page, page: Page, decision: 'appro
     window.location.hash = hash;
   }, url.hash);
   await expect(wallet.getByTestId('xln-login-origin')).toHaveText(new URL(page.url()).origin, { timeout: 15_000 });
+}
+
+/** A new withdrawal address needs one approval in the wallet; the review opens by itself afterwards. */
+export async function allowAddress(wallet: Page, page: Page, address: string) {
+  await openInWallet(wallet, page);
+  await expect(wallet.getByTestId('xln-login-destination')).toHaveText(address);
+  await wallet.getByTestId('xln-login-approve').click();
+  await expect(wallet.getByTestId('xln-login-complete')).toBeVisible();
+  await wallet.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.bringToFront();
+}
+
+export async function loginWithWallet(wallet: Page, page: Page, decision: 'approve' | 'deny' = 'approve') {
+  await page.locator('#login-button').click();
+  await openInWallet(wallet, page);
   await wallet.getByTestId('xln-login-' + decision).click();
   await expect(wallet.getByTestId('xln-login-complete')).toBeVisible();
   const code = decision === 'approve' ? await wallet.getByTestId('xln-login-code').innerText() : null;
@@ -181,6 +196,7 @@ export async function runBridgeSimulation(wallet: Page, page: Page, port: number
     await page.locator('#withdraw-amount').fill('0.001');
     await page.locator('#destination').fill('test:alice');
     await page.locator('#withdraw-submit').click();
+    await allowAddress(wallet, page, 'test:alice');
     await page.locator('#confirm-withdraw').click();
     await expect(btc).toHaveAttribute('data-available', '0.00699');
     await page.locator('#logout-button').click();

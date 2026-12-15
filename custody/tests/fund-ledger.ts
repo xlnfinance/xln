@@ -29,3 +29,7 @@ export function fundLedger(store: CustodyStore, owner: string, tokenId: number, 
     })
     .immediate();
 }
+
+/** Stands in for the owner's wallet, which signs each withdrawal address once. */
+export const allow = (store: CustodyStore, user: string, network: string, address: string, memo = ''): void =>
+  store.approveDestination(user, { network, address, memo }, 'fixture');

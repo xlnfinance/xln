@@ -271,6 +271,7 @@ async function isolatedValidator(binary: string, dir: string, browser: boolean) 
       fee: '0.001',
       symbol: 'SOL',
     };
+    ledger.approveDestination(trader, { network: 'SOL', address: destination.id, memo: '' }, 'validator');
     const issue = () => rails.request(trader, 'withdrawal', intent);
     assert.equal(issue().status, 'reserved');
     await eventually(

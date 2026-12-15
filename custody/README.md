@@ -27,6 +27,7 @@ The simulation has BTC, SOL, XRP, ZEC, DOGE, XMR, ADA, XLM, BCH, NEAR, LTC and T
 - Quick swap submits a fill-or-kill order with a user-reviewed worst price. Limit orders rest until filled or cancelled. The book uses XLN price/time priority, rejects self-trading and enforces post-only. Depth is capped at 60 price levels per side.
 - A buy reserves the full limit cost. A sell reserves the base amount. Settlement releases price improvement immediately. The taker pays 10 basis points on the received asset with rounding carried between fills of the same order. Maker fees are zero. These are RC settings.
 - SQLite WAL with full synchronous writes owns balances, holds, individual trades, fees and transfer state. Order retries reuse the original client order ID. Withdrawal retries reuse the same client ID. On ambiguous submission keep the reservation until a durable receipt resolves it.
+- Money leaves only to an address that the account's wallet has signed once, with its network and memo. The XLN address approved at login counts as signed. A stolen session can therefore trade but cannot withdraw to a new address.
 - XLN withdrawals use an explicit fee quote and a maximum approved fee. For native test payouts the operator pays network costs separately. The recipient gets the full reviewed amount.
 
 ## Receive in XLN

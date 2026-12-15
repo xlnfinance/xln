@@ -1,4 +1,4 @@
-import { fundLedger } from './fund-ledger';
+import { allow, fundLedger } from './fund-ledger';
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { Bridge } from '../bridge/bridge-api';
 import { Payouts } from '../bridge/payouts';
@@ -48,6 +48,7 @@ async function env(reject = false) {
   const owner = store.openWalletSession('0x' + 'a'.repeat(40), 'buyer').userId;
   const maker = store.openWalletSession('0x' + 'b'.repeat(40), 'maker').userId;
   const other = store.openWalletSession('0x' + 'c'.repeat(40), 'other').userId;
+  allow(store, owner, 'BTC', input.address);
   fundLedger(store, owner, 1, 11_000_000n);
   fundLedger(store, owner, 10001, 137n); // Existing BTC must survive the payout.
   fundLedger(store, maker, 10001, 20_000n);

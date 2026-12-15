@@ -61,7 +61,7 @@ function fixture() {
   };
   const poll = (id: string, cookie: string) => call('/api/login/status', { id }, cookie);
   const finish = (id: string, code: string, cookie: string) => call('/api/login/finish', { id, code }, cookie);
-  return { start, me, login, call, poll, finish, proof, decision, approve };
+  return { store, start, me, login, call, poll, finish, proof, decision, approve };
 }
 
 function cookieFor(response: Response, name: string): string {
@@ -141,6 +141,48 @@ describe('Login with XLN', () => {
     const next = cookieFor(await finish(request.id, code, pending), '__Host-xln_bridge_31415');
     expect(me(next)?.userId).toBe(userId);
     expect(me(next)?.entityId).toBeUndefined();
+  });
+
+  test('a session alone cannot allow a withdrawal address: only the wallet that owns the account can', async () => {
+    const { start, call, decision, approve, finish, poll, me, proof, store } = fixture();
+    const address = { network: 'BTC', address: 'bc1qthief', memo: '' };
+    expect((await call('/api/login/start', { destination: address })).status).toBe(401);
+    const first = await start();
+    const code = await approve(await proof(first.request));
+    const cookie = cookieFor(await finish(first.request.id, code, first.pending), '__Host-xln_bridge_31415');
+    const userId = me(cookie)!.userId;
+
+    const wanted = await call('/api/login/start', { destination: address }, cookie);
+    const { id } = (await wanted.json()) as { id: string };
+    const pending = cookieFor(wanted, '__Host-xln_bridge_31415_pending');
+    const request = (await (await call('/api/login/request', { id }, '', walletOrigin)).json()) as XlnLoginRequest;
+    expect(request.destination).toEqual({ owner: runtimeId, ...address });
+    const message = xlnLoginMessage(request, runtimeId, 'approved');
+    expect(message).toContain('Network: BTC\nAddress: bc1qthief');
+
+    // Neither the thief's own wallet, nor a login signature, nor the approval of another address is accepted.
+    const thief = Wallet.createRandom();
+    const other = thief.address.toLowerCase();
+    const signedBy = async (signer: { signMessage(text: string): Promise<string> }, by: string, text: string) =>
+      (await decision({ id, decision: 'approved', runtimeId: by, signature: await signer.signMessage(text) })).status;
+    expect(await signedBy(thief, other, xlnLoginMessage(request, other, 'approved'))).toBe(403);
+    const { destination: _, ...login } = request;
+    expect(await signedBy(owner, runtimeId, xlnLoginMessage(login, runtimeId, 'approved'))).toBe(403);
+    const swapped = { ...request, destination: { ...request.destination!, address: 'bc1qfriend' } };
+    expect(await signedBy(owner, runtimeId, xlnLoginMessage(swapped, runtimeId, 'approved'))).toBe(403);
+    expect(store.destinationApproved(userId, address)).toBe(false);
+
+    const allowed = await decision(await proof(request));
+    // The approval opens no session, so there is no code to finish a login with.
+    expect(await allowed.json()).toEqual({ status: 'approved' });
+    expect(await (await poll(id, pending)).json()).toEqual({ status: 'approved' });
+    const finished = await call('/api/login/finish', { id }, pending);
+    expect(finished.status).toBe(409);
+    expect(finished.headers.has('set-cookie')).toBe(false);
+    expect(store.destinationApproved(userId, address)).toBe(true);
+    expect(store.destinationApproved(userId, { ...address, memo: '7' })).toBe(false);
+    const again = await call('/api/login/start', { destination: address }, cookie);
+    expect(await again.json()).toEqual({ approved: true });
   });
 
   test('a throwaway demo runtime uses the same index-zero owner as the Learn gate', async () => {

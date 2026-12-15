@@ -197,8 +197,12 @@ describe('node gateway', () => {
       await rails.sync();
       expect(store.getBalanceAmount('first', 10001)).toBe(1234567812345678n + 102n);
       const payout = { symbol: 'BTC', clientId: 'approval-test', amount: '1', fee: '0.00005' };
+      store.approveDestination('first', { network: 'BTC', address: btc, memo: '' }, 'fixture');
       expect(() => rails.request('first', 'withdrawal', { ...payout, address: btc })).toThrow('INVALID_DESTINATION');
-      rails.request('first', 'withdrawal', { ...payout, address: 'bcrt1qoutsideoutsideoutside' });
+      const outside = { ...payout, address: 'bcrt1qoutsideoutsideoutside' };
+      expect(() => rails.request('first', 'withdrawal', outside)).toThrow('WITHDRAWAL_ADDRESS_NOT_APPROVED');
+      store.approveDestination('first', { network: 'BTC', address: outside.address, memo: '' }, 'fixture');
+      rails.request('first', 'withdrawal', outside);
       await rails.sync();
       expect(rails.list('first')[0]?.status).toBe('reserved');
       expect(store.getBalanceAmount('first', 10001)).toBe(1234567812345678n + 102n - 100000000n);

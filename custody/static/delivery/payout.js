@@ -43,7 +43,7 @@ function explanation({ symbol, status }) {
   }
 }
 
-export function createPayout(state, refresh, fund) {
+export function createPayout(state, refresh, fund, askWallet) {
   const trigger = byId('send-chain');
   const dialog = byId('payout-dialog');
   const form = byId('payout-form');
@@ -251,6 +251,8 @@ export function createPayout(state, refresh, fund) {
     setBusy(true);
     warn('');
     try {
+      // The quote lives for seconds, so the wallet allows a new address before it.
+      if (!(await askWallet({ network: symbol, address: input.address, memo: '' })) || current !== generation) return;
       const result = await api('payout/quote', input);
       if (current !== generation) return;
       if (result.status !== 'quoted' || result.symbol !== symbol || result.address !== input.address ||

@@ -134,6 +134,7 @@ const MESSAGES = {
   TOO_MANY_OPEN_ORDERS: 'Too many open orders. Cancel some first.',
   TOO_MANY_REQUESTS: 'Too many requests. Wait a few seconds.',
   TRANSFER_IN_REVIEW: 'Funds are held for reconciliation. Check Activity before making another withdrawal.',
+  WITHDRAWAL_ADDRESS_NOT_APPROVED: 'Allow this address in your XLN wallet first.',
   WITHDRAWALS_PAUSED: 'Withdrawals of this asset are paused.',
 };
 export const explain = error => (Object.hasOwn(MESSAGES, error.message) ? MESSAGES[error.message] : error.message);

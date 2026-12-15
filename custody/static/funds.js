@@ -116,7 +116,7 @@ const terms = asset =>
   asset &&
   [asset.enabled, asset.deposits, asset.withdrawals, asset.minDeposit, asset.minWithdrawal, asset.withdrawalFee].join();
 
-export function createFunds(state, refresh) {
+export function createFunds(state, refresh, askWallet) {
   const depositAsset = byId('deposit-asset');
   const withdrawAsset = byId('withdraw-asset');
   const target = byId('destination');
@@ -301,6 +301,8 @@ export function createFunds(state, refresh) {
       ) {
         throw new Error('Insufficient custody balance including route fee · ' + quote.total + ' ' + asset.symbol);
       }
+      const network = xln ? 'XLN' : asset.symbol;
+      if (!(await askWallet({ network, address: to, memo: xln ? '' : memo })) || identity !== activeUser) return;
       const rows = [
         ['Network', sim() ? 'Test only' : asset.network],
         ['Destination', to],

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '../../global-setup.mts';
 import { fundUsdc, nativeTrade, type Payee } from './native';
+import { allowAddress } from './wallet';
 
 const { symbol, amount, price } = nativeTrade;
 const market = symbol + '-USDC';
@@ -81,7 +82,9 @@ export async function payOutToChain(
   await page.locator('#payout-return').click();
   await expect(page.locator('#payout-address')).toHaveValue(payee.destination);
   await expect(page.locator('#payout-amount')).toHaveValue(amount);
-  const q = await submit(page, '#payout-quote', '/api/payout/quote');
+  const quoted = submit(page, '#payout-quote', '/api/payout/quote');
+  await allowAddress(wallet, page, payee.destination);
+  const q = await quoted;
   expect(q).toMatchObject({
     symbol,
     address: payee.destination,

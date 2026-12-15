@@ -1,4 +1,4 @@
-import { api, byId, each, esc, mark, notify, short, show, text, validLink } from './shared.js';
+import { api, byId, each, esc, explain, mark, notify, short, show, text, validLink } from './shared.js';
 import { pairFor, readBook } from './market.js';
 import { renderBook, renderPair } from './depth.js';
 import { createTicket } from './ticket.js';
@@ -9,11 +9,11 @@ import { createPayout } from './delivery/payout.js';
 
 const emptyBook = { asks: [], bids: [], trades: [] };
 const state = { config: null, pair: null, book: emptyBook, me: null, ready: false };
-const funds = createFunds(state, refresh);
+const funds = createFunds(state, refresh, askWallet);
 const ticket = createTicket(state, refresh, login, funds.select);
 const activity = createHistory(state, refresh, funds.select);
 const delivery = createDelivery(state, refresh, funds.select);
-const payout = createPayout(state, refresh, funds.select);
+const payout = createPayout(state, refresh, funds.select, askWallet);
 const loginDialog = byId('login');
 const marketDialog = byId('markets');
 const search = byId('market-search');
@@ -222,21 +222,33 @@ async function resumeLogin() {
   }
 }
 
-async function login() {
+function login() {
+  void askWallet();
+}
+
+/** Logs in, or lets the wallet allow one withdrawal address. True once the wallet has allowed the address. */
+async function askWallet(destination) {
   const attempt = ++loginAttempt;
   const active = () => loginDialog.open && attempt === loginAttempt;
   const content = byId('login-content');
+  text('login-title', destination ? 'Allow this address' : 'Login with XLN');
   content.textContent = 'Connecting to XLN…';
-  if (!loginDialog.open) loginDialog.showModal();
+  // An address that is already allowed needs no window at all.
+  if (!destination && !loginDialog.open) loginDialog.showModal();
   try {
-    const { id, expiresAt, walletUrl } = await api('login/start', {});
-    if (!active()) return;
+    const request = await api('login/start', destination ? { destination } : {});
+    if (request.approved) return true;
+    if (destination && attempt === loginAttempt) loginDialog.showModal();
+    if (!active()) return false;
+    const { id, expiresAt, walletUrl } = request;
     const href = validLink(walletUrl);
     content.innerHTML =
-      '<p>Scan with your XLN wallet or open the app. Check the site before approving.</p>' +
-      '<img class="login-qr" width="212" height="212" alt="Scan to log in with XLN">' +
+      (destination
+        ? '<p>Your wallet must allow every new address once. Compare it there before you approve.</p>'
+        : '<p>Scan with your XLN wallet or open the app. Check the site before approving.</p>') +
+      '<img class="login-qr" width="212" height="212" alt="Scan with your XLN wallet">' +
       '<strong>' +
-      esc(location.host) +
+      esc(destination ? destination.address : location.host) +
       '</strong>' +
       '<a id="wallet-link" class="primary" target="_blank" rel="noopener noreferrer">Open XLN app ↗</a>' +
       '<p class="note" id="login-status"></p>';
@@ -248,25 +260,37 @@ async function login() {
       if (seconds <= 0) throw new Error('Login request expired.');
       text('login-status', (approved ? 'Code expires in ' : 'Waiting for approval · ') + seconds + 's');
       await new Promise(resolve => setTimeout(resolve, 1000));
-      if (!active()) return;
+      if (!active()) return false;
       const { status } = await api('login/status', { id });
-      if (!active()) return;
+      if (!active()) return false;
+      if (destination && status === 'approved') {
+        loginDialog.close();
+        return true;
+      }
       if (status === 'approved' && !approved) {
         approved = true;
         askLoginCode(id);
       }
       if (status === 'pending' || status === 'approved') continue;
       // The wallet's return link may have finished this login in another tab.
-      await refresh();
-      if (!active()) return;
-      if (!state.me) throw new Error(status === 'denied' ? 'Login denied in XLN.' : 'Login request expired.');
+      if (!destination) await refresh();
+      if (!active()) return false;
+      if (destination || !state.me)
+        throw new Error(status === 'denied' ? 'Denied in your XLN wallet.' : 'The request expired.');
       loginDialog.close();
     }
   } catch (error) {
-    if (!active()) return;
-    content.innerHTML = '<p class="error">' + esc(error.message) + '</p><button class="primary">Try again</button>';
-    content.querySelector('button').onclick = login;
+    if (destination && !loginDialog.open) throw error;
+    if (!active()) return false;
+    content.innerHTML =
+      '<p class="error">' +
+      esc(explain(error)) +
+      '</p><button class="primary">' +
+      (destination ? 'Close' : 'Try again') +
+      '</button>';
+    content.querySelector('button').onclick = destination ? () => loginDialog.close() : login;
   }
+  return false;
 }
 
 each('[data-close]', button => {

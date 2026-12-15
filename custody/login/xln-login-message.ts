@@ -4,7 +4,30 @@ export type XlnLoginRequest = {
   expiresAt: number;
   origin: string;
   walletOrigin: string;
+  destination?: XlnDestination;
 };
+
+/**
+ * One address outside the exchange. A session alone can pay only to addresses that the wallet has signed, so a
+ * stolen session cannot take money out.
+ */
+export type XlnDestination = { owner: string; network: string; address: string; memo: string };
+
+export function readDestination(value: unknown): XlnDestination {
+  const { owner, network, address, memo } = (value ?? {}) as Record<string, unknown>;
+  if (
+    typeof owner !== 'string' ||
+    !/^0x[0-9a-f]{40}$/.test(owner) ||
+    typeof network !== 'string' ||
+    !/^[A-Z]{2,8}$/.test(network) ||
+    typeof address !== 'string' ||
+    !/^[!-~]{1,220}$/.test(address) ||
+    typeof memo !== 'string' ||
+    !/^[!-~]{0,220}$/.test(memo)
+  )
+    throw new Error('INVALID_DESTINATION');
+  return { owner, network, address, memo };
+}
 
 export type XlnLoginDecision = 'approved' | 'denied';
 
@@ -38,15 +61,19 @@ export function xlnLoginMessage(
   decision: XlnLoginDecision,
   entityId?: string,
 ): string {
+  const { destination } = request;
   return [
-    'XLN Bridge Sign-in v1',
-    'Scope: identify this XLN wallet only',
+    ...(destination
+      ? ['XLN Bridge Withdrawal Address v1', 'Scope: allow withdrawals from this account to one address']
+      : ['XLN Bridge Sign-in v1', 'Scope: identify this XLN wallet only']),
     `Bridge: ${request.origin}`,
     `Wallet: ${request.walletOrigin}`,
     `Request: ${request.id}`,
     `Expires: ${new Date(request.expiresAt).toISOString()}`,
     `Runtime: ${runtimeId}`,
     ...(entityId ? [`Receive in XLN: ${entityId}`] : []),
+    ...(destination ? [`Network: ${destination.network}`, `Address: ${destination.address}`] : []),
+    ...(destination?.memo ? [`Memo: ${destination.memo}`] : []),
     `Decision: ${decision}`,
   ].join('\n');
 }

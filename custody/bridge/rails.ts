@@ -301,6 +301,8 @@ export class Rails {
           return visible(prior);
         }
         if (!this.available(asset)) throw new Error('NATIVE_NETWORK_DISABLED');
+        if (direction === 'withdrawal' && !this.store.destinationApproved(owner, { network: symbol, address, memo }))
+          throw new Error('WITHDRAWAL_ADDRESS_NOT_APPROVED');
         // A quote or a network lookup may predate a newly allocated deposit address.
         if (!simulation) this.requireExternalAddress(symbol, address);
         const { fee, net } = direction === 'deposit' ? { fee: 0n, net: amount } : this.quote(owner, asset, amount);

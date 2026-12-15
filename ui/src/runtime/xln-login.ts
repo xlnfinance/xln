@@ -1,6 +1,7 @@
 import { Wallet } from 'ethers';
 import {
   parseXlnLoginLink,
+  readDestination,
   xlnLoginMessage,
   type XlnLoginDecision,
   type XlnLoginRequest,
@@ -33,6 +34,7 @@ export async function loadBridgeRequest(hash: string, signal: AbortSignal): Prom
   const { bridge, id } = parseXlnLoginLink(hash, walletOrigin, import.meta.env['VITE_XLN_BRIDGE_ORIGIN'] || undefined);
   const data = await send(bridge, 'request', { id }, signal);
   const { expiresAt } = data;
+  const destination = data['destination'] === undefined ? undefined : readDestination(data['destination']);
   if (
     data['origin'] !== bridge ||
     data['walletOrigin'] !== walletOrigin ||
@@ -44,7 +46,7 @@ export async function loadBridgeRequest(hash: string, signal: AbortSignal): Prom
   ) {
     throw new Error('Check your device time and request a new login on XLN Bridge.');
   }
-  return { origin: bridge, walletOrigin, id, expiresAt };
+  return { origin: bridge, walletOrigin, id, expiresAt, ...(destination ? { destination } : {}) };
 }
 
 /** Returns the one-time code that finishes an approved login in the browser that started it. */
@@ -64,7 +66,7 @@ export async function answerBridgeRequest(
   }
   const signer = new Wallet(derivePrivateKey(seed, 0));
   if (signer.address.toLowerCase() !== runtimeId) throw new Error('The active wallet changed. Start again.');
-  const entityId = decision === 'approved' ? recipient : undefined;
+  const entityId = decision === 'approved' && !request.destination ? recipient : undefined;
   const signature = await signer.signMessage(xlnLoginMessage(request, runtimeId, decision, entityId));
   const current = useApp.getState();
   if (
@@ -79,7 +81,7 @@ export async function answerBridgeRequest(
   const body = { id: request.id, runtimeId, decision, signature, entityId };
   const result = await send(request.origin, 'decision', body, signal);
   if (result['status'] !== decision) throw new Error('The bridge did not confirm this decision.');
-  if (decision === 'denied') return null;
+  if (decision === 'denied' || request.destination) return null;
   const { code } = result;
   if (typeof code !== 'string' || !/^\d{6}$/.test(code)) throw new Error('Invalid reply from XLN Bridge.');
   return code;

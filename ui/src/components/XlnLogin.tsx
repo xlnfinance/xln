@@ -61,12 +61,22 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
   }
 
   const expired = request && remaining <= 0 && !busy;
+  const destination = request?.destination;
+  const foreign = destination && destination.owner !== runtimeId;
   return (
-    <Sheet title="Login with XLN" testId="xln-login" onClose={() => !busy && onClose()}>
+    <Sheet
+      title={destination ? 'Allow withdrawals' : 'Login with XLN'}
+      testId="xln-login"
+      onClose={() => !busy && onClose()}
+    >
       {result ? (
         <>
           <strong role="status" data-testid="xln-login-complete">
-            {code ? 'Approved. Finish login on XLN Bridge.' : 'Login declined.'}
+            {result === 'denied'
+              ? 'Declined.'
+              : code
+                ? 'Approved. Finish login on XLN Bridge.'
+                : 'Address allowed. Continue on XLN Bridge.'}
           </strong>
           {request && code && (
             <>
@@ -101,10 +111,15 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
             Done
           </button>
         </>
-      ) : error || expired || !canSign ? (
+      ) : error || expired || !canSign || foreign ? (
         <>
           <div role="alert">
-            {error || (expired ? 'Login expired. Start again on XLN Bridge.' : 'Unlock a local wallet to sign in.')}
+            {error ||
+              (expired
+                ? 'This request expired. Start again on XLN Bridge.'
+                : foreign
+                  ? 'This exchange account belongs to another wallet. Open that wallet to approve.'
+                  : 'Unlock a local wallet to approve.')}
           </div>
           <button className="btn" type="button" onClick={onClose}>
             Close
@@ -122,7 +137,17 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
               {vault?.name} · {runtimeId?.slice(0, 8)}…{runtimeId?.slice(-6)}
             </span>
           </div>
-          {entityId && (
+          {destination && (
+            <>
+              <div className="caps">
+                Pay out on {destination.network} to{destination.memo ? ` (memo ${destination.memo})` : ''}
+              </div>
+              <strong className="mono" style={{ overflowWrap: 'anywhere' }} data-testid="xln-login-destination">
+                {destination.address}
+              </strong>
+            </>
+          )}
+          {entityId && !destination && (
             <div className="kv">
               <span className="k">Receive in XLN</span>
               <span className="v mono" title={entityId}>
@@ -132,8 +157,9 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
           )}
           <div className="note">Expires in {remaining} s</div>
           <p className="note">
-            Approve only a login you started. This signature shares your identity and receiving address. Your XLN wallet
-            stays under your control.
+            {destination
+              ? 'Compare every character with the address you were given. Once allowed, this exchange account can send money there without asking again.'
+              : 'Approve only a login you started. This signature shares your identity and receiving address. Your XLN wallet stays under your control.'}
           </p>
           <button
             className="btn primary"
@@ -142,7 +168,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
             data-testid="xln-login-approve"
             onClick={() => void answer('approved')}
           >
-            Approve login
+            {destination ? 'Allow this address' : 'Approve login'}
           </button>
           <button
             className="btn"

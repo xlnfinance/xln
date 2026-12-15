@@ -1,3 +1,4 @@
+import { allow } from './fund-ledger';
 import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,6 +26,7 @@ function open(path: string) {
 function reserve(store: CustodyStore, id: string) {
   const target = '0x' + 'a'.repeat(64);
   store.createSession('owner-' + id, id);
+  allow(store, id, 'XLN', target);
   store.creditDeposit({
     eventKey: 'deposit-' + id,
     userId: id,

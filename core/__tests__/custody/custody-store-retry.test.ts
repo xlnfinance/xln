@@ -66,6 +66,7 @@ describe('custody withdrawal retry journal', () => {
     const route = [custodyEntityId, targetEntityId];
     const routeJson = JSON.stringify(route);
     store.createSession('race-session', 'race-user');
+    store.approveDestination('race-user', { network: 'XLN', address: targetEntityId, memo: '' }, 'fixture');
     store.creditDeposit({
       eventKey: 'race-deposit',
       userId: 'race-user',
@@ -129,6 +130,7 @@ describe('custody withdrawal retry journal', () => {
 
     let store = new CustodyStore(path);
     store.createSession(sessionToken, userId);
+    store.approveDestination(userId, { network: 'XLN', address: route[1]!, memo: '' }, 'fixture');
     store.creditDeposit({
       eventKey: 'deposit-1',
       userId,
@@ -187,6 +189,7 @@ describe('custody withdrawal retry journal', () => {
     const userId = 'prepared-user';
     const targetEntityId = `0x${'44'.repeat(32)}`;
     store.createSession('prepared-session', userId);
+    store.approveDestination(userId, { network: 'XLN', address: targetEntityId, memo: '' }, 'fixture');
     store.creditDeposit({
       eventKey: 'prepared-deposit',
       userId,
@@ -250,6 +253,7 @@ describe('custody withdrawal retry journal', () => {
     const targetEntityId = `0x${'66'.repeat(32)}`;
     const hashlock = `0x${'77'.repeat(32)}`;
     store.createSession('terminal-session', userId);
+    store.approveDestination(userId, { network: 'XLN', address: targetEntityId, memo: '' }, 'fixture');
     store.creditDeposit({
       eventKey: 'terminal-deposit',
       userId,

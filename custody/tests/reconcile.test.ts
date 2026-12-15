@@ -1,4 +1,4 @@
-import { fundLedger } from './fund-ledger';
+import { allow, fundLedger } from './fund-ledger';
 import { seedSimulation } from '../exchange/exchange-maker-plan';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
@@ -16,6 +16,7 @@ const usd = getAsset('USDC');
 const btc = getAsset('BTC');
 
 function withdraw(id: string) {
+  allow(store, 'buyer', 'XLN', 'destination');
   store.reserveWithdrawal({
     id,
     userId: 'buyer',

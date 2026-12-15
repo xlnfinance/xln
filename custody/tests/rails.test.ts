@@ -1,3 +1,4 @@
+import { allow } from './fund-ledger';
 import { describe, expect, test } from 'bun:test';
 import { CustodyStore } from '../store';
 import { FEE_ACCOUNT } from '../exchange/exchange-model';
@@ -34,6 +35,7 @@ function environment(store = new CustodyStore(':memory:')) {
   };
   const rails = new Rails(store, config, network);
   const { userId: user } = store.openWalletSession(runtime, crypto.randomUUID());
+  for (const address of [input.address, 'another', event.address, 'invalid']) allow(store, user, 'BTC', address);
   const available = () => store.getBalanceAmount(user, getAsset('BTC').tokenId);
   const page = async (...items: Deposit[]) => {
     events = items;

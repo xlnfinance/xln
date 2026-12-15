@@ -246,6 +246,7 @@ async function isolatedChain(binary: string, dir: string, browser: boolean) {
       clientId: crypto.randomUUID(),
       symbol: 'BTC',
     };
+    ledger.approveDestination(trader, { network: 'BTC', address: receiver, memo: '' }, 'regtest');
     const issue = () => rails.request(trader, 'withdrawal', request);
     assert.equal(issue().status, 'reserved');
     await sync();

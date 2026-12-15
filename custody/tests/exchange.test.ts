@@ -1,3 +1,4 @@
+import { allow } from './fund-ledger';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -217,6 +218,7 @@ describe('custody spot', () => {
   test('separate SQLite writers observe custody reservations, fills and client retries', () => {
     fund('trader', 'USDC', '100');
     fund('maker', 'BTC', '1');
+    allow(store, 'trader', 'XLN', 'destination');
     const request = order('buy', '1', '100');
     const second = new Database(path, { strict: true });
     try {

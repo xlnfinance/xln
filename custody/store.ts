@@ -1,4 +1,7 @@
 import { Database } from 'bun:sqlite';
+import type { XlnDestination } from './login/xln-login-message';
+
+type Destination = Omit<XlnDestination, 'owner'>;
 
 export type SessionRecord = {
   token: string;
@@ -101,7 +104,7 @@ export function moveAvailable(
 }
 
 /** Raised with every table change: an older ledger must be migrated on purpose, never opened as is. */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 export class CustodyStore {
   readonly db: Database;
@@ -140,6 +143,15 @@ export class CustodyStore {
       );
 
       CREATE INDEX IF NOT EXISTS session_expiry ON sessions(created_at);
+
+      CREATE TABLE IF NOT EXISTS destinations (
+        user_id TEXT NOT NULL,
+        network TEXT NOT NULL,
+        address TEXT NOT NULL,
+        memo TEXT NOT NULL,
+        proof TEXT NOT NULL,
+        PRIMARY KEY (user_id, network, address, memo)
+      );
 
       CREATE TABLE IF NOT EXISTS balances (
         user_id TEXT NOT NULL,
@@ -250,10 +262,26 @@ export class CustodyStore {
         if (entityId) {
           this.db.run('UPDATE sessions SET entity_id=? WHERE token=?', [entityId, token]);
           session.entityId = entityId;
+          this.approveDestination(userId, { network: 'XLN', address: entityId, memo: '' }, 'login');
         }
         return session;
       })
       .immediate();
+  }
+
+  /** `proof` is what the owner's wallet signed; the operator can show it in a dispute. */
+  approveDestination(userId: string, { network, address, memo }: Destination, proof: string): void {
+    this.db
+      .query('INSERT OR IGNORE INTO destinations(user_id,network,address,memo,proof) VALUES (?,?,?,?,?)')
+      .run(userId, network, address, memo, proof);
+  }
+
+  destinationApproved(userId: string, { network, address, memo }: Destination): boolean {
+    return Boolean(
+      this.db
+        .query('SELECT 1 FROM destinations WHERE user_id=? AND network=? AND address=? AND memo=?')
+        .get(userId, network, address, memo),
+    );
   }
 
   runtimeId(userId: string): string | null {
@@ -432,6 +460,8 @@ export class CustodyStore {
     startedAtMs?: number | null;
   }): WithdrawalRecord {
     const txn = this.db.transaction((input: typeof params) => {
+      if (!this.destinationApproved(input.userId, { network: 'XLN', address: input.targetEntityId, memo: '' }))
+        throw new Error('WITHDRAWAL_ADDRESS_NOT_APPROVED');
       const current = this.getBalanceAmount(input.userId, input.tokenId);
       if (current < input.amountMinor) {
         throw new Error('Insufficient custody balance');
