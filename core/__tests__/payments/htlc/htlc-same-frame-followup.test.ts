@@ -164,13 +164,28 @@ describe('same-frame incoming HTLC followup', () => {
   });
 
   test('final self-cycle leg augments only its own originated payment', async () => {
-    const state = paymentState([[hashlock, { hashlock, tokenId: 1, amount: 8n, originated: true, outboundEntity: id('9'), createdTimestamp: 1 }]]);
+    const state = paymentState([[hashlock, { hashlock, tokenId: 1, amount: 10n, originated: true, outboundEntity: id('9'), createdTimestamp: 1 }]]);
     const fixture = setup('final', { state });
     await applyLock(fixture);
     expect(fixture.accountTxs).toEqual([secretResolve(fixture.from)]);
     applyBookIntentProgram(state, fixture.program);
-    expect(state.paybook.entries.get(hashlock)).toMatchObject({ originated: true, outboundEntity: id('9'), inboundEntity: fixture.from, amount: 8n });
+    expect(state.paybook.entries.get(hashlock)).toMatchObject({ originated: true, outboundEntity: id('9'), inboundEntity: fixture.from, amount: 10n });
   });
+
+  test.each([{ tokenId: 1, amount: 1_000n }, { tokenId: 2, amount: 10n }])(
+    'a payee sending $amount of token $tokenId back as 10 of token 1 proves no receipt of our payment',
+    async sent => {
+      const state = paymentState([[hashlock, { hashlock, ...sent, originated: true, outboundEntity: id('9'), createdTimestamp: 1 }]]);
+      const fixture = setup('final', { state });
+      await applyLock(fixture);
+      expect(fixture.accountTxs).toEqual([{
+        accountId: fixture.from,
+        tx: { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'error', reason: 'hashlock_already_active' } },
+      }]);
+      applyBookIntentProgram(state, fixture.program);
+      expect(state.paybook.entries.get(hashlock)?.inboundEntity).toBeUndefined();
+    },
+  );
 
   test('queues reject and refuses consuming one prepared binding twice', async () => {
     const fixture = setup('reject');

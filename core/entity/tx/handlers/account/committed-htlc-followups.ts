@@ -102,9 +102,13 @@ const applyPreparedHtlcOutcome = (
     throw new Error(`PAYBOOK_LOCK_ID_MUST_EQUAL_HASHLOCK:${lock.lockId}:${lock.hashlock}`);
   }
   const existingRoute = bookIntentSlot.getPaybookEntry(ctx.newState, lock.hashlock);
+  // The payee knows our hashlock and secret. Without equal token and amount it
+  // could send one unit back and have our full payment reported as received.
   const closesOriginatedSelfCycle = prepared.outcome.kind === 'final'
     && existingRoute?.originated === true
-    && !hasInboundPayment(existingRoute);
+    && !hasInboundPayment(existingRoute)
+    && existingRoute.tokenId === lock.tokenId
+    && existingRoute.amount === lock.amount;
   if ((existingRoute && !closesOriginatedSelfCycle) || prepared.outcome.kind === 'reject') {
     const reason = existingRoute
       ? 'hashlock_already_active'
