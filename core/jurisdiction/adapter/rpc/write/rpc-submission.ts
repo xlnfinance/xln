@@ -325,17 +325,11 @@ const executeBatchSubmission = async (
   context: SubmissionContext,
   planned: Extract<ReturnType<typeof planRpcBatchSubmission>, { kind: 'submit' }>,
   options: SubmitOptions,
+  submitter: Signer | null,
 ): Promise<JSubmitResult> => {
   const plan = planned.plan;
   const chainTimeGate = await readSubmissionFinalizationChainTimeGate(context, planned);
   if (chainTimeGate) return chainTimeGate;
-  const submitter = await resolveBatchSubmitter(
-    context,
-    options.signerPrivateKey,
-    plan.requiresExternalSubmitter,
-    plan.normalizedEntityId,
-    plan.expectedExternalSignerId,
-  );
   const depository = submitter
     ? context.stack.depository.connect(submitter)
     : context.stack.depository;
@@ -475,9 +469,16 @@ const submitBatch = async (
       issues: planned.plan.preflightIssues,
     });
   }
-  return options.prepareOnly
-    ? executeBatchSubmission(context, planned, options)
-    : context.sequencer.run(() => executeBatchSubmission(context, planned, options));
+  const submitter = await resolveBatchSubmitter(
+    context,
+    options.signerPrivateKey,
+    planned.plan.requiresExternalSubmitter,
+    planned.plan.normalizedEntityId,
+    planned.plan.expectedExternalSignerId,
+  );
+  const execute = () => executeBatchSubmission(context, planned, options, submitter);
+  // One lane per sending EOA: two lanes for one signer hand out the same nonce.
+  return options.prepareOnly ? execute() : context.sequencer.runFor(submitter ?? context.signer, execute);
 };
 
 export const createRpcSubmitTx = (
@@ -503,7 +504,7 @@ export const createRpcSubmitTx = (
         getEntityRegistryAddress: () => context.stack.getEntityRegistryAddress(),
         signerForPrivateKey: context.chainIo.signerForPrivateKey,
         readActionReceipt: context.receipts.readEntityRegistryActionReceipt,
-        runSerialized: context.sequencer.run,
+        runSerializedFor: context.sequencer.runFor,
         estimateGas: context.chainIo.estimateGas,
         send: context.sequencer.send,
       },
@@ -523,7 +524,7 @@ export const createRpcSubmitTx = (
         getEntityRegistryAddress: () => context.stack.getEntityRegistryAddress(),
         signerForPrivateKey: context.chainIo.signerForPrivateKey,
         readActionReceipt: context.receipts.readEntityRegistryActionReceipt,
-        runSerialized: context.sequencer.run,
+        runSerializedFor: context.sequencer.runFor,
         estimateGas: context.chainIo.estimateGas,
         send: context.sequencer.send,
       },
@@ -543,7 +544,7 @@ export const createRpcSubmitTx = (
         getEntityRegistryAddress: () => context.stack.getEntityRegistryAddress(),
         signerForPrivateKey: context.chainIo.signerForPrivateKey,
         readActionReceipt: context.receipts.readEntityRegistryActionReceipt,
-        runSerialized: context.sequencer.run,
+        runSerializedFor: context.sequencer.runFor,
         estimateGas: context.chainIo.estimateGas,
         send: context.sequencer.send,
       },

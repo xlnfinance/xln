@@ -42,16 +42,14 @@ describe('processBatch transformer gas limit', () => {
       .toBe(PROCESS_BATCH_TRANSFORMER_GAS_LIMIT);
   });
 
-  test('uses the portable limit exactly and rejects an estimate above it', () => {
+  // Hostile starter evidence raised the measured finalization above the 5M
+  // admission budget; refusing to send it left the Account locked.
+  test('submits a finalization whose estimate exceeds the admission budget', () => {
     const batch = createEmptyBatch();
     batch.disputeFinalizations.push(finalization());
-    expect(resolveProcessBatchGasLimit(PROCESS_BATCH_TRANSFORMER_GAS_LIMIT, batch, 'rpc'))
-      .toBe(PROCESS_BATCH_TRANSFORMER_GAS_LIMIT);
-    expect(() => resolveProcessBatchGasLimit(
-      PROCESS_BATCH_TRANSFORMER_GAS_LIMIT + 1n,
-      batch,
-      'rpc',
-    )).toThrow('J_TRANSFORMER_FINALIZATION_GAS_LIMIT');
+    expect(resolveProcessBatchGasLimit(8_600_000n, batch, 'rpc')).toBe(8_600_000n);
+    expect(resolveProcessBatchGasLimit(8_600_000n, batch, 'tron')).toBe(8_600_000n);
+    expect(resolveProcessBatchGasLimit(20_000_000n, batch, 'rpc')).toBe(1n << 24n);
   });
 
   test('does not over-reserve gas when no finalization executes transformers', () => {
@@ -60,11 +58,11 @@ describe('processBatch transformer gas limit', () => {
     expect(resolveProcessBatchGasLimit(267_000n, batch, 'rpc')).toBe(267_000n);
   });
 
-  test('a plain dispute cannot bypass the shared budget', () => {
+  test('a plain dispute is limited only by the network transaction cap', () => {
     const batch = createEmptyBatch();
     batch.disputeFinalizations.push(finalization(false));
-    expect(resolveProcessBatchGasLimit(5_000_000n, batch, 'rpc')).toBe(5_000_000n);
-    expect(() => resolveProcessBatchGasLimit(5_000_001n, batch, 'rpc')).toThrow('J_DISPUTE_GAS_LIMIT');
+    expect(resolveProcessBatchGasLimit(5_000_001n, batch, 'rpc')).toBe(5_000_001n);
+    expect(resolveProcessBatchGasLimit(20_000_000n, batch, 'rpc')).toBe(1n << 24n);
   });
 
   test('rejects multiple transformer finalizations that cannot fit the tx gas cap', () => {

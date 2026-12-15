@@ -1,9 +1,15 @@
 import { toEntityId } from '../../../protocol/identity';
 import { ethers } from 'ethers';
 
+import { BLOCKCHAIN } from '../../../config/constants';
 import type { JEvent } from '../types';
 import type { RpcContractStack } from './rpc-contract-stack';
 import { extractCanonicalDepositoryEventArgs, validateDisputeFinalizationLog } from '../../machine/events/depository-event-codec';
+import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
+import { computeAccountKey } from '../events/contract-codec';
+
+const MAX_LOG_PAGES = 50;
+
 type DisputeFinalizationReceipt = {
   blockNumber: number;
   transactionHash: string;
@@ -20,6 +26,32 @@ export type RpcReceiptReaders = {
   ): Promise<DisputeFinalizationReceipt | null>;
 };
 
+/**
+ * Newest matching log, read backwards in bounded pages. Providers refuse a wide
+ * range, and that refusal used to turn a retryable submission into a terminal
+ * one. Callers first prove from contract state that the nonce was consumed, so
+ * the log is normally in the first pages. An older one is an unknown outcome:
+ * the submission stays retryable until the watcher authenticates the event.
+ */
+const findNewestLog = async (
+  provider: ethers.JsonRpcProvider,
+  stack: RpcContractStack,
+  filter: { address: string; topics: Array<string | string[]> },
+  matches: (log: ethers.Log) => boolean = () => true,
+): Promise<ethers.Log | null> => {
+  const firstBlock = Math.max(0, stack.entityRegistryDeploymentBlock);
+  let toBlock = await provider.getBlockNumber();
+  for (let page = 0; page < MAX_LOG_PAGES; page += 1) {
+    const fromBlock = Math.max(firstBlock, toBlock - BLOCKCHAIN.LOG_PAGE_BLOCKS + 1);
+    const found = (await provider.getLogs({ ...filter, fromBlock, toBlock })).filter(matches);
+    if (found.length > 1) throw new Error(`RECEIPT_LOG_DUPLICATE:${filter.topics.join(':')}`);
+    if (found[0]) return found[0];
+    if (fromBlock === firstBlock) return null;
+    toBlock = fromBlock - 1;
+  }
+  throw new RpcTransportUnavailableError(`RECEIPT_LOG_BEYOND_LOOKBACK:${toBlock}`);
+};
+
 export const createRpcReceiptReaders = (
   provider: ethers.JsonRpcProvider,
   stack: RpcContractStack,
@@ -29,28 +61,15 @@ export const createRpcReceiptReaders = (
     if (actionNonce <= 0n || actionNonce > ethers.MaxUint256) {
       throw new Error(`ENTITY_REGISTRY_ACTION_RECEIPT_NONCE_INVALID:${actionNonce.toString()}`);
     }
-    const providerAddress = await stack.getEntityRegistryAddress();
-    const logs = (
-      await Promise.all(
-        (['EntityRegistryActionExecuted', 'EntityRegistryActionCancelled'] as const).map(async eventName => {
-          const event = stack.entityRegistry.interface.getEvent(eventName);
-          return provider.getLogs({
-            address: providerAddress,
-            fromBlock: stack.entityRegistryDeploymentBlock,
-            toBlock: 'latest',
-            topics: [
-              event.topicHash,
-              ethers.zeroPadValue(normalizedEntityId, 32),
-              ethers.zeroPadValue(ethers.toBeHex(actionNonce), 32),
-            ],
-          });
-        }),
-      )
-    ).flat();
-    if (logs.length > 1) {
-      throw new Error(`ENTITY_REGISTRY_ACTION_RECEIPT_DUPLICATE:${normalizedEntityId}:${actionNonce.toString()}`);
-    }
-    const log = logs[0];
+    const log = await findNewestLog(provider, stack, {
+      address: await stack.getEntityRegistryAddress(),
+      topics: [
+        (['EntityRegistryActionExecuted', 'EntityRegistryActionCancelled'] as const)
+          .map(eventName => stack.entityRegistry.interface.getEvent(eventName).topicHash),
+        ethers.zeroPadValue(normalizedEntityId, 32),
+        ethers.zeroPadValue(ethers.toBeHex(actionNonce), 32),
+      ],
+    });
     if (!log) return null;
     const parsed = stack.entityRegistry.interface.parseLog({ topics: [...log.topics], data: log.data });
     if (!parsed || (parsed.name !== 'EntityRegistryActionExecuted' && parsed.name !== 'EntityRegistryActionCancelled')) {
@@ -74,20 +93,14 @@ export const createRpcReceiptReaders = (
     }
     const event = stack.depository.interface.getEvent('HankoBatchProcessed');
     if (!event) throw new Error('HANKO_BATCH_EVENT_ABI_MISSING');
-    const logs = await provider.getLogs({
+    if (await stack.depository.entityNonces(normalizedEntityId) < entityNonce) return false;
+    const log = await findNewestLog(provider, stack, {
       address: await stack.getDepositoryAddress(),
-      fromBlock: Math.max(0, stack.entityRegistryDeploymentBlock),
-      toBlock: 'latest',
-      topics: [event.topicHash, ethers.zeroPadValue(normalizedEntityId, 32), ethers.zeroPadValue(batchHash, 32)],
-    });
-    const exact = logs.filter(log => {
-      const parsed = stack.depository.interface.parseLog({ topics: [...log.topics], data: log.data });
-      return parsed?.name === 'HankoBatchProcessed' && BigInt(parsed.args['nonce']) === entityNonce;
-    });
-    if (exact.length > 1) {
-      throw new Error(`HANKO_BATCH_RECEIPT_DUPLICATE:${normalizedEntityId}:${batchHash}:${entityNonce.toString()}`);
-    }
-    return exact.length === 1;
+      topics: [event.topicHash, ethers.zeroPadValue(normalizedEntityId, 32)],
+    }, candidate => BigInt(stack.depository.interface.parseLog(candidate)?.args['nonce'] ?? 0n) === entityNonce);
+    // The contract consumed this nonce, so a missing log is an incomplete read.
+    if (!log) throw new RpcTransportUnavailableError(`HANKO_BATCH_RECEIPT_NOT_VISIBLE:${normalizedEntityId}:${entityNonce}`);
+    return log.topics[2]?.toLowerCase() === batchHash.toLowerCase();
   },
 
   async readDisputeFinalizationReceipt(entityId, counterentity, initialNonce, initialProofbodyHash) {
@@ -101,23 +114,13 @@ export const createRpcReceiptReaders = (
     }
     const event = stack.depository.interface.getEvent('DisputeFinalized');
     if (!event) throw new Error('DISPUTE_FINALIZATION_EVENT_ABI_MISSING');
-    const pairTopics = [[entity, counter], [counter, entity]] as const;
-    const depositoryAddress = await stack.getDepositoryAddress();
-    const logs = (await Promise.all(pairTopics.map(([sender, peer]) => provider.getLogs({
-      address: depositoryAddress,
-      fromBlock: Math.max(0, stack.entityRegistryDeploymentBlock),
-      toBlock: 'latest',
-      topics: [
-        event.topicHash,
-        ethers.zeroPadValue(sender, 32),
-        ethers.zeroPadValue(peer, 32),
-        ethers.zeroPadValue(ethers.toBeHex(initialNonce), 32),
-      ],
-    })))).flat();
-    if (logs.length > 1) {
-      throw new Error(`DISPUTE_FINALIZATION_RECEIPT_DUPLICATE:${entity}:${counter}:${initialNonce}`);
-    }
-    const log = logs[0];
+    const account = await stack.depository._accounts(computeAccountKey(entity, counter));
+    if (account.nonce < initialNonce) return null;
+    const pair = [ethers.zeroPadValue(entity, 32), ethers.zeroPadValue(counter, 32)];
+    const log = await findNewestLog(provider, stack, {
+      address: await stack.getDepositoryAddress(),
+      topics: [event.topicHash, pair, pair, ethers.zeroPadValue(ethers.toBeHex(initialNonce), 32)],
+    });
     if (!log) return null;
     const parsed = stack.depository.interface.parseLog({ topics: [...log.topics], data: log.data });
     if (!parsed || parsed.name !== 'DisputeFinalized') {

@@ -41,7 +41,7 @@ export type RpcWatcherServices = {
   assertStackBindingVerified(): void;
   readCurrentBlockNumber(): Promise<number>;
   readSafeBlockNumber(): Promise<number>;
-  readTokenRegistry?: () => Promise<JTokenInfo[]>;
+  readTokenRegistry?: (refresh?: boolean) => Promise<JTokenInfo[]>;
   readBlockHeaders(heights: number[]): Promise<Array<{ jHeight: number; jBlockHash: string }>>;
   sendAuthenticatedBatch(
     calls: readonly { method: string; params: unknown[] }[],

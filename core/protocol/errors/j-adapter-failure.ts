@@ -123,7 +123,9 @@ export const classifyJAdapterFailure = (
 ): JAdapterFailure => {
   const message = String(override.message ?? jAdapterFailureMessage(error));
   const extractedCode = errorCode(error);
-  const category = override.category ?? classifyCategory(extractedCode, failureSearchText(error, message));
+  const category = override.category ?? (isRpcTransportUnavailable(error)
+    ? 'transient'
+    : classifyCategory(extractedCode, failureSearchText(error, message)));
   const code = String(
     override.code || extractedCode || (category === 'transient' ? 'J_ADAPTER_TRANSIENT' : 'J_ADAPTER_TERMINAL'),
   )

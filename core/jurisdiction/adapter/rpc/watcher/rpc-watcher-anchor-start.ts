@@ -26,6 +26,10 @@ type AnchorStartRequest = {
 const hasEntries = (ledger: EntityReplica['state']['outDebtsByToken']): boolean =>
   [...(ledger?.values() ?? [])].some((byId) => byId.size > 0);
 
+/** A live lock or pull may already be revealed on chain, and only history carries that reveal. */
+const hasOpenCondition = (state: EntityReplica['state']): boolean =>
+  [...state.accounts.values()].some(({ state: account }) => Boolean(account.locks?.size || account.pulls?.size));
+
 /**
  * A fresh import its own signer certifies alone: lazy (no registration fence,
  * which needs a J-prefix certificate), no J finality and no scanned history,
@@ -40,7 +44,7 @@ const isAnchorCandidate = (env: RuntimeReplica, replicaKey: string, replica: Ent
     && state.config.validators.length === 1 && normalizeEntityRef(state.config.validators[0]) === normalizeEntityRef(replica.signerId)
     && !getJScanHistory(env, replicaKey, replica)
     && !state.jBatchState?.sentBatch && !state.entityRegistryActionState?.pending
-    && !hasEntries(state.outDebtsByToken) && !hasEntries(state.inDebtsByToken);
+    && !hasEntries(state.outDebtsByToken) && !hasEntries(state.inDebtsByToken) && !hasOpenCondition(state);
 };
 
 const isAnchorTxAt = (height: number) => (tx: EntityTx): boolean =>
@@ -124,6 +128,8 @@ export const startWatcherFromStorageAnchor = async (request: AnchorStartRequest)
       entityId: replica.state.entityId,
       blockNumber: request.safeToBlock,
       authenticatedBlockHash: header.jBlockHash,
+      accounts: new Map([...replica.state.accounts].map(([counterpartyId, account]) =>
+        [counterpartyId, [...account.state.deltas.keys()]])),
     });
     if (start.kind === 'history') {
       request.emitDebug({ event: 'j_watch_anchor_history', replica: replicaKey, reason: start.reason });

@@ -594,7 +594,8 @@ test('watcher canonical audit proves the finalized registry against storage and 
   // the same stack: history delivers the creditor-side DebtCreated and the audit
   // proves the in-count and the entry's creation. A halted watcher stays halted,
   // so each forged ledger gets its own cold runtime.
-  const coldCreditorHalt = async (forge: (state: ReturnType<typeof replicaState>) => () => void): Promise<string> => {
+  type ColdCreditor = ReturnType<typeof followChain> & { adapter: JAdapter; state: () => ReturnType<typeof replicaState> };
+  const withColdCreditor = async <T>(run: (cold: ColdCreditor) => Promise<T>): Promise<T> => {
     const coldAdapter = await createJAdapter({
       mode: 'rpc',
       chainId: CHAIN_ID,
@@ -612,23 +613,30 @@ test('watcher canonical audit proves the finalized registry against storage and 
       expect([...(coldState().inDebtsByToken?.get(1)?.values() ?? [])]
         .map(entry => [entry.direction, entry.debtor, entry.creditor, entry.remainingAmount, entry.createdDebtIndex]))
         .toEqual([['in', entityId, creditorId, 300n, 0]]);
-      await provider.send('evm_mine', []);
-      await processJEvents(cold.env);
-      expect(coldAdapter.isWatching()).toBe(true);
-      const restore = forge(coldState());
-      const coldFatal = await captureFatalPoll(cold.env, async () => {
-        if (!coldAdapter.pollNow) throw new Error('WATCHER_ANCHOR_POLL_NOW_MISSING');
-        await provider.send('evm_mine', []);
-        await coldAdapter.pollNow();
-      }).finally(restore);
-      expect(coldFatal).toContain('exit:1');
-      expect(coldAdapter.isWatching()).toBe(false);
-      return coldFatal.join('\n');
+      return await run({ ...cold, adapter: coldAdapter, state: coldState });
     } finally {
       await coldAdapter.stopWatchingAndWait();
       await coldAdapter.close();
     }
   };
+  const auditOnce = async (cold: ColdCreditor): Promise<void> => {
+    await provider.send('evm_mine', []);
+    await processJEvents(cold.env);
+  };
+  const coldCreditorHalt = (forge: (state: ReturnType<typeof replicaState>) => () => void): Promise<string> =>
+    withColdCreditor(async cold => {
+      await auditOnce(cold);
+      expect(cold.adapter.isWatching()).toBe(true);
+      const restore = forge(cold.state());
+      const coldFatal = await captureFatalPoll(cold.env, async () => {
+        if (!cold.adapter.pollNow) throw new Error('WATCHER_ANCHOR_POLL_NOW_MISSING');
+        await provider.send('evm_mine', []);
+        await cold.adapter.pollNow();
+      }).finally(restore);
+      expect(coldFatal).toContain('exit:1');
+      expect(cold.adapter.isWatching()).toBe(false);
+      return coldFatal.join('\n');
+    });
   // A ledger that dropped the in-entry halts it.
   expect(await coldCreditorHalt(state => {
     const genuineIn = state.inDebtsByToken;
@@ -645,5 +653,30 @@ test('watcher canonical audit proves the finalized registry against storage and 
     bucket.set(debtId, { ...genuine, createdTxHash: ethers.keccak256(ethers.toUtf8Bytes('forged-created-tx')) });
     return () => { bucket.set(debtId, genuine); };
   })).toContain('DEBT_PROVENANCE_TRANSACTION_NOT_IN_BLOCK');
+  // Any counterparty can create a debt, so a provider that serves no raw
+  // transactions leaves it on history: it contradicts nothing and stops nobody.
+  let refusals = 0;
+  const servedFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+    if (!Array.isArray(body) || body[0]?.method !== 'eth_getRawTransactionByBlockHashAndIndex') return servedFetch(input, init);
+    refusals += 1;
+    return Response.json(body.map(({ id }) => ({
+      jsonrpc: '2.0', id, error: { code: -32611, message: 'rejected due to request filter settings' },
+    })));
+  }) as typeof fetch;
+  const refusedExit = spyOn(process, 'exit').mockImplementation((() => undefined) as unknown as typeof process.exit);
+  try {
+    await withColdCreditor(async cold => {
+      await auditOnce(cold);
+      expect(cold.adapter.isWatching()).toBe(true);
+    });
+    expect(refusedExit).not.toHaveBeenCalled();
+    // Asked once per open debt, not again on every poll.
+    expect(refusals).toBe(1);
+  } finally {
+    refusedExit.mockRestore();
+    globalThis.fetch = servedFetch;
+  }
   provider.send = originalSend;
 }, 60_000);

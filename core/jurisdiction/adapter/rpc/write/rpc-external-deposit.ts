@@ -49,24 +49,22 @@ export const createRpcExternalDeposit = (
       throw new Error(`Insufficient external token balance: have ${balance}, need ${amount} at ${tokenAddress}`);
     }
     const depositoryAddress = await context.stack.getDepositoryAddress();
-    const allowance = await (
-      erc20.getFunction('allowance') as (owner: string, spender: string) => Promise<bigint>
-    )(signerAddress, depositoryAddress);
+    const readAllowance = erc20.getFunction('allowance') as (owner: string, spender: string) => Promise<bigint>;
     const approve = erc20.getFunction('approve') as (
       spender: string,
       amount: bigint,
       overrides?: TxOverrides,
     ) => Promise<unknown>;
-    if (allowance < amount) {
-      await context.sequencer.runFor(wallet, async () => {
-        if (allowance > 0n) {
-          await context.sequencer.send(wallet, 'erc20ApproveReset', (nonce, fees) =>
-            approve(depositoryAddress, 0n, { ...fees, nonce }));
-        }
-        await context.sequencer.send(wallet, 'erc20ApproveMax', (nonce, fees) =>
-          approve(depositoryAddress, ethers.MaxUint256, { ...fees, nonce }));
-      });
-    }
+    await context.sequencer.runFor(wallet, async () => {
+      const allowance = await readAllowance(signerAddress, depositoryAddress);
+      if (allowance >= amount) return;
+      if (allowance > 0n) {
+        await context.sequencer.send(wallet, 'erc20ApproveReset', (nonce, fees) =>
+          approve(depositoryAddress, 0n, { ...fees, nonce }));
+      }
+      await context.sequencer.send(wallet, 'erc20ApproveMax', (nonce, fees) =>
+        approve(depositoryAddress, ethers.MaxUint256, { ...fees, nonce }));
+    });
     const batch = buildExternalTokenToReserveBatch({
       entityId,
       tokenAddress,

@@ -6,6 +6,7 @@ import {
   submitBoardActivation,
   type RpcEntityRegistrySubmitContext,
 } from '../../../jurisdiction/adapter/rpc/write/rpc-submit-entity-registry';
+import { createSignerNonceSequencer } from '../../../jurisdiction/adapter/rpc/write/rpc-transaction-sequencer';
 import { createRpcWalletWriteMethods } from '../../../jurisdiction/adapter/rpc/wallet/rpc-wallet-writes';
 
 const ethersError = (code: string, message: string): Error & { code: string } =>
@@ -71,7 +72,7 @@ describe('structured J-adapter failure taxonomy', () => {
 });
 
 test('a broadcast that times out inside the submit lane keeps its typed failure and txHash', async () => {
-  // `return context.runSerialized(...)` inside try had no await: the lane's
+  // `return context.runSerializedFor(...)` inside try had no await: the lane's
   // rejection skipped the catch, so the caller got a raw throw and lost the
   // hash of a transaction that was already broadcast.
   const txHash = `0x${'ab'.repeat(32)}`;
@@ -79,7 +80,7 @@ test('a broadcast that times out inside the submit lane keeps its typed failure 
     watchOnly: false,
     signer: {},
     entityRegistry: { connect: () => ({}) },
-    runSerialized: async () => {
+    runSerializedFor: async () => {
       throw new JBroadcastReceiptError(txHash, new Error('receipt wait timed out'));
     },
   } as unknown as RpcEntityRegistrySubmitContext;
@@ -91,6 +92,43 @@ test('a broadcast that times out inside the submit lane keeps its typed failure 
     undefined,
   );
   expect(result).toMatchObject({ success: false, txHash });
+});
+
+test('a submission waits in the lane of the EOA that sends it', async () => {
+  // Every submission used to queue behind the adapter's own signer, so one for
+  // an imported key could reset or reuse the nonce of that key's other sends.
+  const wallet = (byte: string) => ({ getAddress: async () => `0x${byte.repeat(20)}` }) as never;
+  const imported = wallet('12');
+  const sequencer = createSignerNonceSequencer({} as never, true);
+  let finishTransfer = (): void => {};
+  const transfer = sequencer.runFor(imported, () => new Promise<void>(resolve => { finishTransfer = resolve; }));
+  let chainReads = 0;
+  const context = {
+    watchOnly: true,
+    signer: wallet('34'),
+    signerForPrivateKey: async () => imported,
+    entityRegistry: {
+      connect: () => ({}),
+      entities: async () => {
+        chainReads += 1;
+        return { proposedBoardHash: `0x${'00'.repeat(32)}` };
+      },
+    },
+    runSerializedFor: sequencer.runFor,
+  } as unknown as RpcEntityRegistrySubmitContext;
+  const activation = submitBoardActivation(
+    context,
+    { type: 'entityRegistryActivateBoard', data: { targetEntityId: `0x${'11'.repeat(32)}` } } as unknown as Parameters<
+      typeof submitBoardActivation
+    >[1],
+    new Uint8Array(32).fill(1),
+  );
+  await Bun.sleep(5);
+  expect(chainReads).toBe(0);
+  finishTransfer();
+  await transfer;
+  expect(await activation).toEqual({ success: true });
+  expect(chainReads).toBe(1);
 });
 
 test('external wallet transfers take the signer lane and its explicit nonce', async () => {

@@ -166,6 +166,7 @@ test('an anchor start proven from storage admits the same values the history fol
     entityId,
     blockNumber: anchorHeight,
     authenticatedBlockHash: block.hash,
+    accounts: new Map(),
   });
   if (start.kind !== 'anchor') throw new Error(`ANCHOR_START_FELL_BACK:${start.reason}`);
   expect(start.header.anchorBlockHash).toBe(block.hash.toLowerCase());
@@ -234,6 +235,7 @@ test('an anchor start proven from storage admits the same values the history fol
     entityId: `0x${'00'.repeat(31)}01`,
     blockNumber: anchorHeight,
     authenticatedBlockHash: block.hash,
+    accounts: new Map(),
   });
   expect(foundation).toEqual({ kind: 'history', reason: 'ACTION_NONCE_UNPROVEN' });
 }, 60_000);
@@ -255,6 +257,21 @@ test('an open debt in either direction keeps both parties on full history', asyn
   // An unlisted token: the per-token queues cannot enumerate it, only the global counts see it.
   const unlisted = BigInt(await jAdapter.depository.getTokensLength()) + 3n;
   const finalize = await startShortfallDispute(jAdapter, CHAIN_ID, debtor, creditor, -55n, 'd5', unlisted);
+  // No debt exists yet, but the anchor carries no DisputeStarted: a party that
+  // already holds this Account must read the running dispute from history.
+  const disputed = await provider.getBlock('latest');
+  if (!disputed?.hash) throw new Error('ANCHOR_START_BLOCK_MISSING');
+  const startWith = (accounts: ReadonlyMap<string, readonly number[]>) => readJHistoryAnchorStartFromStorage({
+    send: (method, params) => provider.send(method, params),
+    jurisdiction,
+    entityId: debtor.entityId,
+    blockNumber: disputed.number,
+    authenticatedBlockHash: String(disputed.hash),
+    accounts,
+  });
+  expect(await startWith(new Map([[creditor.entityId, [Number(unlisted)]]])))
+    .toEqual({ kind: 'history', reason: 'ACCOUNT_HISTORY_PRESENT' });
+  expect((await startWith(new Map())).kind).toBe('anchor');
   await provider.send('evm_increaseTime', [120]);
   await provider.send('evm_mine', []);
   await finalize();
@@ -270,6 +287,7 @@ test('an open debt in either direction keeps both parties on full history', asyn
       entityId: party.entityId,
       blockNumber,
       authenticatedBlockHash: block.hash,
+      accounts: new Map(),
     });
     expect(start).toEqual({ kind: 'history', reason: 'DEBT_PRESENT' });
   }

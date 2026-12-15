@@ -6,6 +6,8 @@ import { ethers } from 'ethers';
 // test compares every derived slot with the contract getter.
 const DEPOSITORY_SLOTS = {
   reserves: 1n,
+  accounts: 2n,
+  collaterals: 3n,
   debts: 5n,
   debtIndex: 6n,
   debtOutstanding: 7n,
@@ -61,12 +63,26 @@ export const requireAnchorEntityKey = (
 const bytes32MappingSlot = (key: string, slot: bigint): bigint =>
   BigInt(ethers.keccak256(ABI.encode(['bytes32', 'uint256'], [bytes32Key(key), word(slot)])));
 
+/** Slot of `mapping(bytes => V)` at `slot`, keyed by the 64-byte Account key. */
+const accountMappingSlot = (accountKey: string, slot: bigint): bigint => {
+  if (!ethers.isHexString(accountKey, 64)) throw new Error(`STORAGE_SLOT_ACCOUNT_KEY_INVALID:${accountKey}`);
+  return BigInt(ethers.solidityPackedKeccak256(['bytes', 'uint256'], [accountKey, word(slot)]));
+};
+
 /** Slot of `mapping(uint256 => V)` at `slot`. */
 const uintMappingSlot = (key: bigint, slot: bigint): bigint =>
   BigInt(ethers.keccak256(ABI.encode(['uint256', 'uint256'], [word(key), word(slot)])));
 
 export const depositoryReserveSlot = (entityId: string, tokenId: bigint): bigint =>
   uintMappingSlot(tokenId, bytes32MappingSlot(entityId, DEPOSITORY_SLOTS.reserves));
+
+/** Word 0 of `_accounts[key]`: the packed Account nonce and open dispute clock. */
+export const depositoryAccountSlot = (accountKey: string): bigint =>
+  accountMappingSlot(accountKey, DEPOSITORY_SLOTS.accounts);
+
+/** Word 0 of `_collaterals[key][tokenId]`: the collateral amount. */
+export const depositoryCollateralSlot = (accountKey: string, tokenId: bigint): bigint =>
+  uintMappingSlot(tokenId, accountMappingSlot(accountKey, DEPOSITORY_SLOTS.collaterals));
 
 /** Length slot of `_debts[debtor][tokenId]`; elements start at keccak256(lengthSlot). */
 export const depositoryDebtQueueSlot = (debtor: string, tokenId: bigint): bigint =>

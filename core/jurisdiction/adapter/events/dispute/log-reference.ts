@@ -1,5 +1,6 @@
 import { disputePair, earlierReferenceBytes, rememberDisputeReference, type DisputeReferenceState } from '../../../../protocol/dispute/reference-state';
 import { ethers } from 'ethers';
+import { BLOCKCHAIN } from '../../../../config/constants';
 import { Depository__factory } from '../../../../../jurisdictions/typechain-types';
 import { decodeDisputeLogBody, decodeDisputeFinalizationLog, extractCanonicalDepositoryEventArgs, validateDisputeFinalizationLog } from '../../../machine/events/depository-event-codec';
 import type { JEvent } from '../../types';
@@ -57,8 +58,8 @@ export const resolveDisputeLogReferences = async (event: JEvent, readLogs: ReadD
     if (state && start === undefined) throw new DisputeEvidenceUnavailableError('J_DISPUTE_EVENT_START_BLOCK_MISSING');
     // RPC pages are bounded even when a dispute remains open for years. Local VM
     // callers have their complete in-memory logs and do not perform network I/O.
-    for (let from = start; ; from = Number(from) + 256) {
-      const to = from === undefined ? undefined : Math.min(from + 255, event.blockNumber);
+    for (let from = start; ; from = Number(from) + BLOCKCHAIN.LOG_PAGE_BLOCKS) {
+      const to = from === undefined ? undefined : Math.min(from + BLOCKCHAIN.LOG_PAGE_BLOCKS - 1, event.blockNumber);
       const logs = await readLogs(event, from, to).catch(cause => {
         throw new DisputeEvidenceUnavailableError('J_DISPUTE_EVENT_REFERENCE_READ_FAILED', { cause });
       });

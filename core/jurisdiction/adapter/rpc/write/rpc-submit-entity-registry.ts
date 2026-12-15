@@ -34,7 +34,7 @@ export type RpcEntityRegistrySubmitContext = {
   getEntityRegistryAddress(): Promise<string>;
   signerForPrivateKey(privateKey: string): Promise<Signer>;
   readActionReceipt(entityId: string, actionNonce: bigint): Promise<JEvent | null>;
-  runSerialized<T>(work: () => Promise<T>): Promise<T>;
+  runSerializedFor<T>(signer: Signer, work: () => Promise<T>): Promise<T>;
   estimateGas(estimate: () => Promise<bigint>): Promise<bigint>;
   send(
     signer: Signer,
@@ -142,7 +142,7 @@ export const submitEntityRegistryAction = async (
       entityRegistryAddress: await context.getEntityRegistryAddress(),
       depositoryAddress: await context.getDepositoryAddress(),
     });
-    return await context.runSerialized(async () => {
+    return await context.runSerializedFor(signer, async () => {
       const chainNonce = await context.entityRegistry.entityActionNonces(intent.entityId);
       if (chainNonce >= intent.actionNonce) {
         const receipt = await context.readActionReceipt(intent.entityId, intent.actionNonce);
@@ -229,7 +229,7 @@ export const submitControlBoardProposal = async (
       ? await context.signerForPrivateKey(ethers.hexlify(signerPrivateKey))
       : context.signer;
     const contract = context.entityRegistry.connect(signer);
-    return await context.runSerialized(async () => {
+    return await context.runSerializedFor(signer, async () => {
       const chainNonce = authority === 0
         ? await context.entityRegistry.boardActionNonces(jTx.data.targetEntityId)
         : await context.entityRegistry.controlActionNonces(jTx.data.targetEntityId);
@@ -294,7 +294,7 @@ export const submitBoardActivation = async (
       ? await context.signerForPrivateKey(ethers.hexlify(signerPrivateKey))
       : context.signer;
     const contract = context.entityRegistry.connect(signer);
-    return await context.runSerialized(async () => {
+    return await context.runSerializedFor(signer, async () => {
       const entity = await context.entityRegistry.entities(jTx.data.targetEntityId);
       if (String(entity.proposedBoardHash).toLowerCase() === ethers.ZeroHash) return { success: true };
       try {

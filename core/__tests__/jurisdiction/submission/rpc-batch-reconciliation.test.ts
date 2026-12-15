@@ -295,7 +295,8 @@ test('receipt reader authenticates DisputeFinalized evidence entirely from the l
     finalization,
   ]);
   const provider = {
-    getLogs: async ({ topics }: { topics: readonly string[] }) => topics[1]?.toLowerCase() === entityId.toLowerCase()
+    getBlockNumber: async () => 100,
+    getLogs: async ({ topics }: { topics: ReadonlyArray<string | string[]> }) => topics[1]?.includes(entityId.toLowerCase())
       ? [{
           topics: encodedLog.topics,
           data: encodedLog.data,
@@ -308,7 +309,7 @@ test('receipt reader authenticates DisputeFinalized evidence entirely from the l
     getTransaction: async () => { throw new Error("transaction lookup must not occur"); },
   } as unknown as ethers.JsonRpcProvider;
   const stack = {
-    depository: { interface: iface },
+    depository: { interface: iface, _accounts: async () => ({ nonce: 11n }) },
     entityRegistryDeploymentBlock: 0,
     getDepositoryAddress: async () => ethers.ZeroAddress,
   } as unknown as RpcContractStack;
@@ -319,6 +320,39 @@ test('receipt reader authenticates DisputeFinalized evidence entirely from the l
     7n,
     initialProofbodyHash,
   )).resolves.toEqual({ blockNumber: 100, transactionHash });
+});
+
+test('a processed batch is found through a provider that refuses wide log ranges', async () => {
+  const entityId = bytes32('11');
+  const batchHash = bytes32('22');
+  const iface = Depository__factory.createInterface();
+  const ranges: number[] = [];
+  const provider = {
+    getBlockNumber: async () => 5_000_000,
+    getLogs: async ({ fromBlock, toBlock }: { fromBlock: number; toBlock: number }) => {
+      ranges.push(toBlock - fromBlock + 1);
+      if (toBlock - fromBlock >= 200) throw new Error('query exceeds max block range 200');
+      return [8n, 7n].map((nonce, index) => ({
+        ...iface.encodeEventLog('HankoBatchProcessed', [entityId, nonce === 7n ? batchHash : bytes32('33'), nonce]),
+        blockNumber: 4_999_500 - index,
+      })).filter(log => log.blockNumber >= fromBlock && log.blockNumber <= toBlock);
+    },
+  } as unknown as ethers.JsonRpcProvider;
+  const readers = (consumedNonce: bigint) => createRpcReceiptReaders(provider, {
+    depository: { interface: iface, entityNonces: async () => consumedNonce },
+    entityRegistryDeploymentBlock: 4_000_000,
+    getDepositoryAddress: async () => ethers.ZeroAddress,
+  } as unknown as RpcContractStack);
+
+  expect(await readers(8n).hasProcessedBatch(entityId, batchHash, 7n)).toBe(true);
+  expect(await readers(8n).hasProcessedBatch(entityId, batchHash, 8n)).toBe(false);
+  ranges.length = 0;
+  // An unconsumed nonce is answered by contract state alone.
+  expect(await readers(8n).hasProcessedBatch(entityId, batchHash, 9n)).toBe(false);
+  expect(ranges).toEqual([]);
+  // A consumed nonce without a visible log is an unknown outcome, never "not processed".
+  const unseen = await readers(9n).hasProcessedBatch(entityId, batchHash, 9n).catch((error: unknown) => error);
+  expect(classifyJAdapterFailure(unseen).category).toBe('transient');
 });
 
 test('a simulation revert from one RPC stays retryable; only a mined receipt revert is terminal', async () => {

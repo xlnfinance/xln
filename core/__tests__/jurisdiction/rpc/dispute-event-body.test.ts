@@ -314,9 +314,9 @@ test('cache miss queries bounded pages from recorded start, never genesis', asyn
   const pages: Array<[number | undefined, number | undefined]> = [];
   const resolved = await resolveDisputeLogReferences(event, async (_, from, to) => {
     pages.push([from, to]);
-    return from === 956 ? [reference('DisputeStarted', start, 960)] : [];
+    return from === 900 ? [reference('DisputeStarted', start, 960)] : [];
   }, state);
-  expect(pages).toEqual([[700, 955], [956, 1000]]);
+  expect(pages).toEqual([[700, 899], [900, 1000]]);
   expect(resolved.args['finalProofbody']).toEqual(body);
 });
 
@@ -365,10 +365,10 @@ test('fresh storage-anchored import resolves pre-anchor start from bounded deplo
     logs: [{ ...watcherLog(input.depositoryAddress, 'DisputeFinalized', final), blockNumber: 1000 }],
     readDisputeReferenceLogs: async (_, from, to) => {
       pages.push([from, to]);
-      return from === 956 ? [reference('DisputeStarted', values, 960)] : [];
+      return from === 900 ? [reference('DisputeStarted', values, 960)] : [];
     },
   });
-  expect(pages).toEqual([[700, 955], [956, 1000]]);
+  expect(pages).toEqual([[700, 899], [900, 1000]]);
   expect(decoded.events[0]?.args['finalProofbody']).toEqual(body);
   expect(Object.values(decoded.disputeReferences.startBlocks)).toEqual([960]);
 });

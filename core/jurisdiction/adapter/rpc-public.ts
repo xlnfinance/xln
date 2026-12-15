@@ -20,29 +20,30 @@ import type { JAdapterMode } from './types';
 
 /**
  * A signed transformer is the dispute program, so finalization forwards every
- * available unit except the contract's bounded per-token settlement reserve. Use one portable
- * 5M ceiling shared with Account proof admission across EVM jurisdictions.
+ * available unit except the contract's bounded per-token settlement reserve and
+ * never asks for less than the budget shared with Account proof admission.
  */
 export const PROCESS_BATCH_TRANSFORMER_GAS_LIMIT = BigInt(BLOCKCHAIN.PROCESS_BATCH_GAS_LIMIT);
 
+/**
+ * Admission prices the signed body only. The counterparty also chooses up to
+ * 64 KiB of evidence that the finalizer must pay to decode, so a dispute above
+ * the admission budget is still submitted: refusing it would lock the Account.
+ * Only the network's own transaction cap limits it, and preflight decides there.
+ */
 export const resolveProcessBatchGasLimit = (estimatedGasLimit: bigint, batch: JBatch, mode: JAdapterMode): bigint => {
   const transformerFinalizationCount =
     batch.disputeFinalizations.filter(finalization => finalization.finalProofbody.transformers.length > 0).length;
   if (transformerFinalizationCount > 1) {
     throw new Error('J_TRANSFORMER_FINALIZATION_BATCH_LIMIT');
   }
-  if (transformerFinalizationCount === 0) {
-    const hasDispute =
-      batch.disputeStarts.length + batch.counterDisputes.length + batch.disputeFinalizations.length > 0;
-    if (mode !== 'tron' && hasDispute && estimatedGasLimit > PROCESS_BATCH_TRANSFORMER_GAS_LIMIT) {
-      throw new Error('J_DISPUTE_GAS_LIMIT');
-    }
-    return estimatedGasLimit;
-  }
-  if (estimatedGasLimit > PROCESS_BATCH_TRANSFORMER_GAS_LIMIT) {
-    throw new Error('J_TRANSFORMER_FINALIZATION_GAS_LIMIT');
-  }
-  return PROCESS_BATCH_TRANSFORMER_GAS_LIMIT;
+  const required = transformerFinalizationCount === 1 && estimatedGasLimit < PROCESS_BATCH_TRANSFORMER_GAS_LIMIT
+    ? PROCESS_BATCH_TRANSFORMER_GAS_LIMIT
+    : estimatedGasLimit;
+  const hasDispute =
+    batch.disputeStarts.length + batch.counterDisputes.length + batch.disputeFinalizations.length > 0;
+  const networkCap = BigInt(BLOCKCHAIN.TRANSACTION_GAS_LIMIT);
+  return mode !== 'tron' && hasDispute && required > networkCap ? networkCap : required;
 };
 
 export const rpcLog = createStructuredLogger('jadapter.rpc');

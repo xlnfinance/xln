@@ -44,7 +44,7 @@ type WatcherEventDecodeInput = {
   confirmationDepth: number;
   disputeReferences?: DisputeReferenceState;
   readDisputeReferenceLogs?: ReadDisputeReferenceLogs;
-  readTokenRegistry?: () => Promise<JTokenInfo[]>;
+  readTokenRegistry?: (refresh?: boolean) => Promise<JTokenInfo[]>;
 };
 
 export type WatcherEventDecodeResult = {
@@ -64,6 +64,17 @@ const TRACKED_ERC20_EVENT_TOPICS = new Set([
   ethers.id('Transfer(address,address,uint256)').toLowerCase(),
   ethers.id('Approval(address,address,uint256)').toLowerCase(),
 ]);
+
+/**
+ * The topic alone does not make an ERC-20 log: ERC-721 indexes the third field
+ * and some listed tokens index none. Such a log is no wallet evidence, and a
+ * token contract must never be able to stop the watcher of every Entity.
+ */
+const isErc20WalletLog = (log: AuthenticatedRpcLog): boolean =>
+  TRACKED_ERC20_EVENT_TOPICS.has(String(log.topics[0] ?? '').toLowerCase())
+  && log.topics.length === 3
+  && log.topics.slice(1).every(topic => /^0x0{24}[0-9a-f]{40}$/i.test(topic))
+  && ethers.dataLength(log.data) === 32;
 
 const requireErc20Amount = (value: unknown, eventName: string): bigint => {
   if (typeof value !== 'bigint' || value < 0n) {
@@ -183,16 +194,11 @@ const decodeWatcherLog = async (
   input: WatcherEventDecodeInput,
   log: PreparedAuthenticatedWatcherLog,
   result: WatcherEventDecodeResult,
-  readRegistryOnce: () => Promise<JTokenInfo[]>,
+  readRegistryOnce: (refresh: boolean) => Promise<JTokenInfo[]>,
 ): Promise<void> => {
   const kind = classifyWatcherLog(log, input);
   if (kind === 'erc20') {
-    // Token contracts may emit arbitrary custom events. Receipt authentication
-    // proves the log is canonical, not that every log at a watched address is
-    // part of the wallet projection. Skip unknown signatures; keep malformed
-    // Transfer/Approval payloads fail-loud because those mutate wallet state.
-    const topic0 = String(log.topics[0] ?? '').toLowerCase();
-    if (!TRACKED_ERC20_EVENT_TOPICS.has(topic0)) return;
+    if (!isErc20WalletLog(log)) return;
     const parsed = erc20Interface.parseLog({
       topics: [...log.topics],
       data: log.data,
@@ -220,11 +226,12 @@ const decodeWatcherLog = async (
     if (!Number.isSafeInteger(chainId) || chainId <= 0) {
       throw new Error(`J_WATCHER_CHAIN_ID_MISSING:token-registered:${String(input.watcherReplica.chainId)}`);
     }
-    appendAuthorityTx(
-      result.authorityTxsByBlock,
-      log.blockNumber,
-      buildRegisteredTokenCursorTx(event.args, input.depositoryAddress, chainId, await readRegistryOnce()),
-    );
+    const buildCursorTx = async (refresh: boolean): Promise<RuntimeTx> =>
+      buildRegisteredTokenCursorTx(event.args, input.depositoryAddress, chainId, await readRegistryOnce(refresh));
+    // The adapter caches rows it read at the chain tip, where a reorg may have
+    // replaced them. Only a mismatch with a fresh read contradicts our contract.
+    const cursorTx = await buildCursorTx(false).catch(() => buildCursorTx(true));
+    appendAuthorityTx(result.authorityTxsByBlock, log.blockNumber, cursorTx);
     return;
   }
   if (!CANONICAL_J_EVENTS.some(name => name === event.name)) return;
@@ -278,9 +285,9 @@ export const decodeAuthenticatedWatcherEvents = async (
     authorityTxsByBlock: new Map(),
   };
   let registryPromise: Promise<JTokenInfo[]> | null = null;
-  const readRegistryOnce = (): Promise<JTokenInfo[]> => {
+  const readRegistryOnce = (refresh: boolean): Promise<JTokenInfo[]> => {
     if (!input.readTokenRegistry) throw new Error('J_WATCHER_TOKEN_REGISTRY_READER_MISSING');
-    registryPromise ??= input.readTokenRegistry();
+    if (refresh || !registryPromise) registryPromise = input.readTokenRegistry(refresh);
     return registryPromise;
   };
   for (const log of input.logs) {

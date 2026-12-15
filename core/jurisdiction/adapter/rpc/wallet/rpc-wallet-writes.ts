@@ -116,8 +116,6 @@ export const createRpcWalletWriteMethods = (deps: RpcWalletWriteDeps): WalletMet
       if (!spenderCode || spenderCode === '0x') {
         throw new Error(`approveErc20 invalid spender contract: ${spender}`);
       }
-      const currentAllowance = await allowanceFn(signerAddress, spender);
-      if (currentAllowance === amount) return [];
       const approvalContext: ApprovalDeltaContext = {
         entityId,
         tokenId: options?.tokenId,
@@ -127,8 +125,11 @@ export const createRpcWalletWriteMethods = (deps: RpcWalletWriteDeps): WalletMet
       };
       try {
         return await runSerializedBatchFor(signerWallet, async () => {
+          // Read inside the lane: USDT refuses to change one non-zero allowance to another.
+          const currentAllowance = await allowanceFn(signerAddress, spender);
+          if (currentAllowance === amount) return [];
           const events: JEvent[] = [];
-          if (currentAllowance > 0n && currentAllowance !== amount) {
+          if (currentAllowance > 0n && amount > 0n) {
             const resetReceipt = await sendSignerTxWithExplicitNonce(
               signerWallet,
               'approveErc20Reset',
@@ -153,7 +154,7 @@ export const createRpcWalletWriteMethods = (deps: RpcWalletWriteDeps): WalletMet
         const message = error instanceof Error ? error.message : String(error);
         const nativeBalance = await provider.getBalance(signerAddress).catch(() => null);
         throw new Error(
-          `approveErc20 failed owner=${signerAddress} token=${tokenAddress} spender=${spender} currentAllowance=${currentAllowance} requested=${amount} nativeBalance=${nativeBalance ?? 'unknown'} cause=${message}`,
+          `approveErc20 failed owner=${signerAddress} token=${tokenAddress} spender=${spender} requested=${amount} nativeBalance=${nativeBalance ?? 'unknown'} cause=${message}`,
         );
       }
     },

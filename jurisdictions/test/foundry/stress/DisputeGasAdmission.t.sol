@@ -10,11 +10,13 @@ import {ClauseEvaluator} from "../../../solidity/ClauseEvaluator.sol";
 /// Real signed starts/finalizations with a hard transaction allowance, not gas estimates.
 abstract contract DisputeGasFixture is XlnFixture {
   uint256 internal constant BUDGET = 5_000_000;
+  uint256 internal budget = BUDGET;
 
   uint16 internal pullRatio = 65535;
   uint256 internal chunkSize = 8;
   bool internal maximalStarter;
   bool internal irrelevantSecrets;
+  bytes internal hostileStarter;
   uint256 internal savingsCount;
   bool internal wideSavings;
 
@@ -29,16 +31,16 @@ abstract contract DisputeGasFixture is XlnFixture {
     // additional execution charge: max(intrinsic + execution, calldata floor).
     uint256 overhead = 21_000 + data.length * 16;
     uint256 floor = 21_000 + data.length * 40;
-    require(overhead < BUDGET, "calldata exceeds gas budget");
+    require(overhead < budget, "calldata exceeds gas budget");
     vm.cool(address(dep));
     vm.cool(address(ep));
     vm.cool(address(clauseEvaluator));
     uint256 before = gasleft();
-    (bool ok,) = address(dep).call{gas: BUDGET - overhead}(data);
+    (bool ok,) = address(dep).call{gas: budget - overhead}(data);
     used = before - gasleft() + overhead;
     if (used < floor) used = floor;
-    assertTrue(ok, "signed dispute must execute within 5M including calldata");
-    assertLt(used, BUDGET, "total dispute budget");
+    assertTrue(ok, "signed dispute must execute within its budget including calldata");
+    assertLt(used, budget, "total dispute budget");
   }
 
   function _ladder(uint256 index) internal view returns (bytes32 fullHash, bytes32 root, HashLadderWitness memory witness) {
@@ -130,6 +132,8 @@ abstract contract DisputeGasFixture is XlnFixture {
       clauses[0] = abi.encode(noise);
       starter = abi.encode(clauses);
     }
+    // The finalizer knows no preimage, so every payment reads the whole hostile list.
+    if (hostileStarter.length > 0) (starter, args) = (hostileStarter, bytes(""));
     bytes32 hash = keccak256(abi.encode(pb));
     bool proposerIsLeft = entity[1] < entity[0];
     Batch memory start = XlnHanko.emptyBatch();
@@ -166,6 +170,20 @@ contract DisputeGasAdmissionTest is DisputeGasFixture {
   function test_budget5m_mixedWithRevealedPulls() public { _exercise(3, 8, 8, 14, true); }
 
   function test_budget5m_irrelevantSecrets() public { irrelevantSecrets = true; chunkSize = 32; _exercise(7, 32, 0, 0, true); }
+
+  /// The 5M charge prices the signed body. Hostile evidence is extra, but it must
+  /// never push the finalization past one transaction (EIP-7825), or the Account is locked.
+  function test_transactionCap_aliasedSecrets() public {
+    budget = 16_777_216;
+    chunkSize = 16;
+    ClauseEvaluator.Arguments memory noise;
+    noise.secrets = new bytes32[](2030);
+    for (uint256 i; i < noise.secrets.length; i++) noise.secrets[i] = keccak256(abi.encode("irrelevant", i));
+    bytes memory blob = abi.encode(noise);
+    // Both bytes[] offsets share one tail, so 64 KiB of calldata is charged twice.
+    hostileStarter = abi.encodePacked(uint256(0x20), uint256(2), uint256(0x40), uint256(0x40), blob.length, blob);
+    _exercise(5, 32, 0, 0, true);
+  }
 
   function test_budget5m_maxStarterTenDebts() public { maximalStarter = true; _exercise(10, 0, 0, 0, true); }
   function test_budget5m_maxStarterMmFrontier() public { maximalStarter = true; _exercise(5, 0, 32, 18, true); }

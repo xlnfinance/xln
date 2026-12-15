@@ -20,6 +20,18 @@ import { readVerifiedGetProof } from './rpc-state-proof';
 
 type RpcSend = (method: string, params: unknown[]) => Promise<unknown>;
 
+/**
+ * The provider did not serve the raw transactions (public Base Sepolia refuses
+ * the method). Nothing is contradicted: any counterparty can create a debt, and
+ * a missing RPC method must not stop the watcher over it.
+ */
+export class RawTransactionsRefusedError extends Error {
+  constructor(cause: unknown) {
+    super('DEBT_PROVENANCE_RAW_TRANSACTIONS_REFUSED', { cause });
+    this.name = 'RawTransactionsRefusedError';
+  }
+}
+
 const DEBT_CREATED_TOPIC = ethers.id('DebtCreated(bytes32,bytes32,uint256,(uint256,uint256),uint256,uint256)').toLowerCase();
 
 const rawHex = (value: unknown, field: string): string => {
@@ -50,9 +62,14 @@ const proveTransactionIndex = async (
   // A mainnet block holds hundreds of transactions: one batch per 128 instead
   // of one round trip each. Answers come back in input order and every one is
   // still a leaf of the transactionsRoot checked below.
-  let raws: unknown[] = [];
-  if (sendBatch) raws = await sendBatchInChunks(sendBatch, calls, 4);
-  else for (const call of calls) raws.push(await send(call.method, call.params));
+  const readRaws = async (): Promise<unknown[]> => {
+    if (sendBatch) return sendBatchInChunks(sendBatch, calls, 4);
+    const answers: unknown[] = [];
+    for (const call of calls) answers.push(await send(call.method, call.params));
+    return answers;
+  };
+  const raws = await readRaws().catch(cause => { throw new RawTransactionsRefusedError(cause); });
+  if (raws.some(raw => raw === null)) throw new RawTransactionsRefusedError('null');
   if (raws.length !== count) raisePrefixedError('DEBT_PROVENANCE', 'FIELD_INVALID', `rawTransactions:${raws.length}:${count}`);
   const trie = await createMPT();
   let found = -1;

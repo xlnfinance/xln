@@ -354,7 +354,7 @@ describe('JAdapter watcher ingress', () => {
     expect(await readWatchedTokens()).toEqual(refreshed);
   });
 
-  test('custom token events do not wedge wallet log projection', async () => {
+  test('no token log layout wedges wallet log projection', async () => {
     const env = createEmptyEnv('jadapter-custom-token-event');
     const tokenAddress = `0x${'61'.repeat(20)}`;
     const recipient = `0x${'72'.repeat(20)}`;
@@ -406,12 +406,18 @@ describe('JAdapter watcher ingress', () => {
       }),
     ]);
 
-    await expect(
-      decodeAuthenticatedWatcherEvents({
-        ...input,
-        logs: [{ ...baseLog, topics: transfer.topics, data: '0x01', index: 2 }],
-      }),
-    ).rejects.toThrow();
+    // ERC-721 shares the topic but indexes the third field; another token may
+    // put any word or payload there. None is an ERC-20 transfer.
+    const nonStandard = await decodeAuthenticatedWatcherEvents({
+      ...input,
+      logs: [
+        { ...baseLog, topics: [...transfer.topics, `0x${'00'.repeat(31)}07`], data: '0x', index: 2 },
+        { ...baseLog, topics: transfer.topics.slice(0, 1), data: `0x${'00'.repeat(96)}`, index: 3 },
+        { ...baseLog, topics: [transfer.topics[0]!, `0x${'ff'.repeat(32)}`, transfer.topics[2]!], data: transfer.data, index: 4 },
+        { ...baseLog, topics: transfer.topics, data: '0x01', index: 5 },
+      ],
+    });
+    expect(nonStandard.events).toEqual([]);
   });
 
   test('J-event observation diagnostics use structured logging only', () => {

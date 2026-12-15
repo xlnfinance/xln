@@ -36,6 +36,18 @@ export type CertifiedBoardStorageAnchor = {
   newNodes: Map<string, CertifiedBoardPatriciaNode>;
 };
 
+/**
+ * Registration is permissionless, and one proof costs about 2 MB per 64 numbered
+ * Entities. Above its caller's limit the registry stays on the history fold, so
+ * strangers can neither stall a watcher nor oversize a wallet's anchor frame.
+ */
+export class BoardRegistryTooLargeError extends Error {
+  constructor(entityCount: number, maxEntities: number) {
+    super(`BOARD_ANCHOR_REGISTRY_TOO_LARGE:${entityCount}:${maxEntities}`);
+    this.name = 'BoardRegistryTooLargeError';
+  }
+}
+
 const DEFAULT_ENTITIES_PER_PROOF = 64;
 const DEFAULT_CONCURRENCY = 4;
 const EMPTY_CODE_HASH = ethers.keccak256('0x').toLowerCase();
@@ -62,6 +74,7 @@ export const readCertifiedBoardAnchor = async (input: {
   jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>;
   blockNumber: number;
   authenticatedStateRoot: string;
+  maxEntities: number;
   entitiesPerProof?: number;
   concurrency?: number;
 }): Promise<CertifiedBoardStorageAnchor> => {
@@ -83,6 +96,7 @@ export const readCertifiedBoardAnchor = async (input: {
   // The constructor initializes nextNumber = 1; zero means a non-EntityRegistry.
   if (nextNumber < 1n) raisePrefixedError('BOARD_ANCHOR', 'NEXT_NUMBER_INVALID', nextNumber.toString());
   const entityCount = safeNumber(nextNumber - 1n, 'NEXT_NUMBER_INVALID');
+  if (entityCount > input.maxEntities) throw new BoardRegistryTooLargeError(entityCount, input.maxEntities);
   const entityIds = Array.from({ length: entityCount }, (_, index) => ethers.toBeHex(BigInt(index + 1), 32).toLowerCase());
 
   const perProof = input.entitiesPerProof ?? DEFAULT_ENTITIES_PER_PROOF;
@@ -143,6 +157,7 @@ export const assertCertifiedBoardRegistryMatchesAnchor = async (input: {
   jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>;
   registry: CertifiedBoardRegistryState;
   authenticatedBlockHash: string;
+  maxEntities: number;
   entitiesPerProof?: number;
   concurrency?: number;
 }): Promise<CertifiedBoardStorageAnchor> => {
@@ -158,6 +173,7 @@ export const assertCertifiedBoardRegistryMatchesAnchor = async (input: {
     jurisdiction: input.jurisdiction,
     blockNumber: registry.finalizedJHeight,
     authenticatedStateRoot: stateRoot,
+    maxEntities: input.maxEntities,
     ...(input.entitiesPerProof === undefined ? {} : { entitiesPerProof: input.entitiesPerProof }),
     ...(input.concurrency === undefined ? {} : { concurrency: input.concurrency }),
   });

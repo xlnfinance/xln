@@ -8,6 +8,7 @@ import { ethers } from 'ethers';
 
 import { encodeSingleSignerFoundationBoardPayload } from '../../../hanko/onchain-domain';
 import {
+  Depository__factory,
   EntityRegistry__factory,
   HankoVerifier__factory,
   ERC721Mock__factory,
@@ -17,6 +18,7 @@ import {
 } from '../../../../jurisdictions/typechain-types/index.ts';
 import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../jurisdiction/adapter';
 import { createRpcReadMethods } from '../../../jurisdiction/adapter/rpc/rpc-reads';
+import { decodeAuthenticatedWatcherEvents } from '../../../jurisdiction/adapter/rpc-watcher-events';
 import { DEFAULT_PRIVATE_KEY } from '../../../jurisdiction/adapter/kernel/factory';
 import { foundationRegisterExternalToken } from '../../../jurisdiction/adapter/operations/foundation-token-listing';
 import { createEmptyEnv } from '../../../runtime';
@@ -446,4 +448,53 @@ test('RPC getTokenRegistry caches verified entries incrementally and picks up ne
   entries[2] = [EP_ADDRESS, 5n, 2n];
   expect((await reads.getTokenRegistry()).map(t => t.symbol)).toEqual(['CONTROL-3', 'CONTROL-4', 'CONTROL-5']);
   expect(readIds).toEqual([1, 2, 1, 2, 3, 2, 3]);
+});
+
+test('a reorged TokenRegistered row is re-read instead of stopping the watcher', async () => {
+  const registry = `0x${'e1'.repeat(20)}`;
+  const depositoryAddress = `0x${'d1'.repeat(20)}`;
+  let row: [string, bigint, bigint] = [registry, 2n, 2n];
+  const reads = createRpcReadMethods({
+    config: { mode: 'rpc', chainId: CHAIN_ID, rpcUrl: 'http://127.0.0.1:8545' },
+    provider: {} as ethers.Provider,
+    depository: {
+      getTokensLength: async () => 2n,
+      _tokens: async () => row,
+    } as unknown as Depository,
+    entityRegistry: { getAddress: async () => registry } as unknown as EntityRegistry,
+    hasProcessedBatch: async () => false,
+    readEntityRegistryActionReceipt: async () => null,
+  });
+  // A wallet read caches the row from an unconfirmed block that the chain drops.
+  expect((await reads.getTokenRegistry()).map(token => token.symbol)).toEqual(['CONTROL-2']);
+  row = [registry, 3n, 2n];
+
+  const env = createEmptyEnv('reorged-token-registration');
+  const event = Depository__factory.createInterface().encodeEventLog('TokenRegistered', [1n, 2n, registry, 3n]);
+  const decode = (readTokenRegistry: (refresh?: boolean) => ReturnType<typeof reads.getTokenRegistry>) =>
+    decodeAuthenticatedWatcherEvents({
+      env,
+      watcherReplica: { name: 'reorg', chainId: CHAIN_ID, contracts: { depository: depositoryAddress } } as unknown as JReplica,
+      depositoryAddress,
+      entityRegistryAddress: registry,
+      tokenByAddress: new Map(),
+      trackedOwners: new Map(),
+      observedThroughHeight: 10,
+      observedTipBlockHash: `0x${'81'.repeat(32)}`,
+      observedHeadHeight: 10,
+      confirmationDepth: 0,
+      readTokenRegistry,
+      logs: [{
+        address: depositoryAddress, blockNumber: 10, blockHash: `0x${'81'.repeat(32)}`,
+        transactionHash: `0x${'82'.repeat(32)}`, index: 0, ...event,
+      }],
+    });
+  const decoded = await decode(reads.getTokenRegistry);
+  expect(decoded.authorityTxsByBlock.get(10)).toEqual([expect.objectContaining({
+    data: expect.objectContaining({ registeredTokens: [expect.objectContaining({ tokenId: 1, symbol: 'CONTROL-3' })] }),
+  })]);
+  // A fresh read that still contradicts the event is a contradiction in our own contract.
+  const stale = await reads.getTokenRegistry(true);
+  await expect(decode(async () => stale.map(token => ({ ...token, externalTokenId: 9n }))))
+    .rejects.toThrow('J_TOKEN_REGISTERED_METADATA_MISMATCH');
 });

@@ -26,9 +26,11 @@ type ReadMethods = Omit<
     | 'getErc20Balance'
     | 'getErc20Balances'
   >,
-  'hasProcessedBatch'
+  'hasProcessedBatch' | 'getTokenRegistry'
 > & {
   hasProcessedBatch: NonNullable<JAdapter['hasProcessedBatch']>;
+  /** `refresh` drops rows cached from a chain tip that may have been reorged. */
+  getTokenRegistry(refresh?: boolean): Promise<JTokenInfo[]>;
 };
 
 type RpcReadDeps = {
@@ -190,9 +192,10 @@ export const createRpcReadMethods = (deps: RpcReadDeps): ReadMethods => {
       return info.registrationBlock !== 0n;
     },
 
-    getTokenRegistry: () =>
+    getTokenRegistry: (refresh = false) =>
       withRegistryLock(async () => {
         try {
+          if (refresh) cachedTokenRegistry = [];
           const length = Number(await deps.depository.getTokensLength());
           if (!Number.isSafeInteger(length) || length < 1) {
             throw new TokenRegistryReadError(`TOKEN_REGISTRY_LENGTH_INVALID:${String(length)}`);

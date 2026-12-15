@@ -49,6 +49,10 @@ contract ClauseEvaluator {
   error InvalidLendingCovenant();
   error ArgumentDecodeGasBudgetUnavailable();
 
+  // An Account holds at most 32 payments (LIMITS.MAX_ACCOUNT_HTLC_LOCKS). Evidence
+  // frozen for one signed body may be extended once for a newer one: 32 + 32.
+  uint256 private constant MAX_CLAUSE_SECRETS = 64;
+
   struct Batch {
     Payment[] payment;
     Swap[] swap;
@@ -212,8 +216,10 @@ contract ClauseEvaluator {
     Arguments memory left = _decodeArguments(leftArguments);
     Arguments memory right = _decodeArguments(rightArguments);
     
+    bytes32[] memory leftHashes = _hashSecrets(left.secrets);
+    bytes32[] memory rightHashes = _hashSecrets(right.secrets);
     for (uint i = 0; i < decodedBatch.payment.length; i++) {
-      applyPayment(deltas, decodedBatch.payment[i], left.secrets, right.secrets, leftArgumentsTimestamp, rightArgumentsTimestamp);
+      applyPayment(deltas, decodedBatch.payment[i], leftHashes, rightHashes, leftArgumentsTimestamp, rightArgumentsTimestamp);
     }
 
     uint leftSwaps = 0;
@@ -318,8 +324,8 @@ contract ClauseEvaluator {
   function applyPayment(
     Int768[] memory deltas,
     Payment memory payment,
-    bytes32[] memory lSecrets,
-    bytes32[] memory rSecrets,
+    bytes32[] memory leftHashes,
+    bytes32[] memory rightHashes,
     uint leftArgumentsTimestamp,
     uint rightArgumentsTimestamp
   ) private view {
@@ -345,10 +351,10 @@ contract ClauseEvaluator {
       revealed = true;
     }
     if (!revealed) {
-      if (leftArgumentsTimestamp <= payment.revealedUntilTimestamp && matchesSecret(payment.hash, lSecrets)) {
+      if (leftArgumentsTimestamp <= payment.revealedUntilTimestamp && _contains(leftHashes, payment.hash)) {
         revealed = true;
       }
-      if (!revealed && rightArgumentsTimestamp <= payment.revealedUntilTimestamp && matchesSecret(payment.hash, rSecrets)) {
+      if (!revealed && rightArgumentsTimestamp <= payment.revealedUntilTimestamp && _contains(rightHashes, payment.hash)) {
         revealed = true;
       }
     }
@@ -357,11 +363,17 @@ contract ClauseEvaluator {
     deltas[payment.deltaIndex] = WideMath.add(deltas[payment.deltaIndex], amount);
   }
 
-  function matchesSecret(bytes32 hashlock, bytes32[] memory secrets) private pure returns (bool) {
-    for (uint i = 0; i < secrets.length; i++) {
-      if (keccak256(abi.encode(secrets[i])) == hashlock) {
-        return true;
-      }
+  /// @dev The adversary chooses its own list, up to 64 KiB. Hash each entry once
+  /// and ignore the excess, or 32 payments scan past the per-transaction gas cap
+  /// and the Account can never be finalized.
+  function _hashSecrets(bytes32[] memory secrets) private pure returns (bytes32[] memory hashes) {
+    hashes = new bytes32[](Math.min(secrets.length, MAX_CLAUSE_SECRETS));
+    for (uint i = 0; i < hashes.length; i++) hashes[i] = keccak256(abi.encode(secrets[i]));
+  }
+
+  function _contains(bytes32[] memory hashes, bytes32 hashlock) private pure returns (bool) {
+    for (uint i = 0; i < hashes.length; i++) {
+      if (hashes[i] == hashlock) return true;
     }
     return false;
   }

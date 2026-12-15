@@ -13,6 +13,7 @@ import { rawEventToJEvents } from '../../../../jurisdiction/adapter/events/j-eve
 import { decodeJEventLog } from '../../../../jurisdiction/machine/events/log-decoder';
 import {
   assertCertifiedBoardRegistryMatchesAnchor,
+  BoardRegistryTooLargeError,
   readCertifiedBoardAnchor,
   type CertifiedBoardStorageAnchor,
 } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-board-anchor';
@@ -86,6 +87,7 @@ const foldHistory = async (toBlock: number): Promise<Fold> => {
 };
 
 type StorageAnchor = CertifiedBoardStorageAnchor;
+const maxEntities = 64;
 
 const send = (method: string, params: unknown[]): Promise<unknown> => provider.send(method, params);
 
@@ -96,6 +98,7 @@ const anchorFromStorage = async (blockNumber: number, entitiesPerProof?: number)
   readCertifiedBoardAnchor({
     send,
     jurisdiction,
+    maxEntities,
     blockNumber,
     authenticatedStateRoot: await blockStateRoot(blockNumber),
     ...(entitiesPerProof === undefined ? {} : { entitiesPerProof }),
@@ -222,11 +225,19 @@ test('history fold and eth_getProof storage give the same board leaves and root 
 
   // The anchor is only as good as its stateRoot and contract address.
   const otherRoot = await blockStateRoot(registeredAt);
-  await expect(readCertifiedBoardAnchor({ send, jurisdiction, blockNumber: backToA, authenticatedStateRoot: otherRoot }))
+  await expect(readCertifiedBoardAnchor({ send, jurisdiction, maxEntities, blockNumber: backToA, authenticatedStateRoot: otherRoot }))
     .rejects.toThrow('STATE_PROOF_NODE_HASH_MISMATCH');
+  // Anyone can register Entities: past the limit the read stops after the count,
+  // before one proof per registered Entity.
+  const limitedCalls: string[] = [];
+  await expect(readCertifiedBoardAnchor({
+    send: (method, params) => { limitedCalls.push(method); return send(method, params); },
+    jurisdiction, maxEntities: 1, blockNumber: backToA, authenticatedStateRoot: await blockStateRoot(backToA),
+  })).rejects.toThrow(BoardRegistryTooLargeError);
+  expect(limitedCalls).toEqual(['eth_getProof']);
   const codeless = { ...jurisdiction, entityRegistryAddress: ethers.Wallet.createRandom().address };
   await expect(readCertifiedBoardAnchor({
-    send, jurisdiction: codeless, blockNumber: backToA, authenticatedStateRoot: await blockStateRoot(backToA),
+    send, jurisdiction: codeless, maxEntities, blockNumber: backToA, authenticatedStateRoot: await blockStateRoot(backToA),
   })).rejects.toThrow('BOARD_ANCHOR_CONTRACT_MISSING');
 
   // Finalized Entity registry vs storage at its own finalized block.
@@ -236,24 +247,24 @@ test('history fold and eth_getProof storage give the same board leaves and root 
   const finalized = advanceCertifiedBoardFinality(fold.state, jurisdiction, backToA, tipBlock.hash, ethers.ZeroHash);
   const startedAt = performance.now();
   const verified = await assertCertifiedBoardRegistryMatchesAnchor({
-    send, jurisdiction, registry: finalized,
+    send, jurisdiction, maxEntities, registry: finalized,
     authenticatedBlockHash: tipBlock.hash,
   });
   console.log(`[board-anchor] finalized equality ${verified.records.size} entities ${(performance.now() - startedAt).toFixed(1)}ms`);
   expect(verified.root).toBe(finalized.boardRegistryRoot);
   // The registry must claim the exact authenticated block.
   await expect(assertCertifiedBoardRegistryMatchesAnchor({
-    send, jurisdiction, registry: finalized,
+    send, jurisdiction, maxEntities, registry: finalized,
     authenticatedBlockHash: (await provider.getBlock(registeredAt))!.hash!,
   })).rejects.toThrow('BOARD_ANCHOR_BLOCK_HASH_MISMATCH');
   // A fold that missed the rotations but claims the tip is caught by storage.
   const lagging = advanceCertifiedBoardFinality(registered.fold.state, jurisdiction, backToA, tipBlock.hash, ethers.ZeroHash);
   await expect(assertCertifiedBoardRegistryMatchesAnchor({
-    send, jurisdiction, registry: lagging,
+    send, jurisdiction, maxEntities, registry: lagging,
     authenticatedBlockHash: tipBlock.hash,
   })).rejects.toThrow('BOARD_ANCHOR_ROOT_MISMATCH');
   await expect(assertCertifiedBoardRegistryMatchesAnchor({
-    send, jurisdiction: codeless, registry: finalized,
+    send, jurisdiction: codeless, maxEntities, registry: finalized,
     authenticatedBlockHash: tipBlock.hash,
   })).rejects.toThrow('BOARD_ANCHOR_STACK_MISMATCH');
   // An RPC that serves a real but older stateRoot under the unchanged tip hash,
@@ -267,7 +278,7 @@ test('history fold and eth_getProof storage give the same board leaves and root 
     return method === 'eth_getBlockByNumber' ? { ...(result as object), stateRoot: staleRoot } : result;
   };
   await expect(assertCertifiedBoardRegistryMatchesAnchor({
-    send: forgingSend, jurisdiction, registry: finalized, authenticatedBlockHash: tipBlock.hash,
+    send: forgingSend, jurisdiction, maxEntities, registry: finalized, authenticatedBlockHash: tipBlock.hash,
   })).rejects.toThrow('STATE_ANCHOR_HEADER_HASH_MISMATCH');
 
   // Anchor-start history base: two independent hash-bound reads of the same

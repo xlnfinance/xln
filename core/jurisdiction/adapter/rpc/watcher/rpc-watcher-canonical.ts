@@ -9,7 +9,7 @@ import type { EntityReplica } from '../../../../entity/types';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { CertifiedBoardRegistryState } from '../../../../types/entity-board-registry';
 import type { CertifiedRegistrationEvidence } from '../../../../types/jurisdiction-runtime';
-import { assertCertifiedBoardRegistryMatchesAnchor } from '../state-anchor/rpc-board-anchor';
+import { assertCertifiedBoardRegistryMatchesAnchor, BoardRegistryTooLargeError } from '../state-anchor/rpc-board-anchor';
 import { assertEntityReservesMatchAnchor, buildReserveAnchorRoot, projectNonZeroReserves } from '../state-anchor/rpc-reserve-anchor';
 import { assertEntityOutDebtsMatchAnchor, describeOutDebts, projectOutDebts } from '../state-anchor/rpc-debt-anchor';
 import { readDepositoryAnchorBase, type DepositoryAnchorBase } from '../state-anchor/rpc-depository-base';
@@ -23,6 +23,7 @@ import {
   assertBlockHashInAnchorHistory,
   assertDebtCreationProvenance,
   HISTORY_SERVE_WINDOW,
+  RawTransactionsRefusedError,
 } from '../state-anchor/rpc-debt-provenance';
 import {
   buildDebtAnchorRoot,
@@ -46,6 +47,9 @@ import type {
   RpcWatcherServices,
   RpcWatcherSession,
 } from './rpc-watcher-types';
+
+/** Every finalized height repeats this audit, so its limit is below the one-time anchor start's. */
+const MAX_AUDITED_BOARD_ENTITIES = 1024;
 
 type EmitWatcherDebug = (payload: Record<string, unknown>) => void;
 
@@ -189,6 +193,7 @@ const assertBoardRegistriesMatchStorage = async (
   replicas: readonly EntityReplica[],
   canonicalHeaders: ReadonlyMap<number, string>,
   services: RpcWatcherServices,
+  emitWatcherDebug: EmitWatcherDebug,
   unavailable: UnavailableStateHeights,
 ): Promise<Map<EntityReplica, string>> => {
   const replicaKeys = new Map<EntityReplica, string>();
@@ -215,14 +220,19 @@ const assertBoardRegistriesMatchStorage = async (
     }
     const canonicalHash = canonicalHeaders.get(registry.finalizedJHeight);
     if (!canonicalHash) throw new Error(`J_BOARD_ANCHOR_HEADER_MISSING:height=${registry.finalizedJHeight}`);
-    const anchor = await observeUnlessStateUnavailable(unavailable, registry.finalizedJHeight, () =>
+    const root = await observeUnlessStateUnavailable(unavailable, registry.finalizedJHeight, () =>
       assertCertifiedBoardRegistryMatchesAnchor({
         send: (method, params) => services.provider.send(method, params),
         jurisdiction,
         registry,
         authenticatedBlockHash: canonicalHash,
+        maxEntities: MAX_AUDITED_BOARD_ENTITIES,
+      }).then(anchor => anchor.root, error => {
+        if (!(error instanceof BoardRegistryTooLargeError)) throw error;
+        emitWatcherDebug({ event: 'j_watch_board_audit_skipped', reason: error.message });
+        return registry.boardRegistryRoot;
       }));
-    if (anchor) audits.set(auditKey, anchor.root);
+    if (root) audits.set(auditKey, root);
   }
   session.boardAnchorAudits = audits;
   return replicaKeys;
@@ -444,8 +454,8 @@ const readEntityActionNoncesFromStorage = async (
  * Each open DebtEntry's creation (createdTxHash at a transactionsRoot index, its
  * receipt and the one DebtCreated carrying createdSeq) is proven under the
  * creation header, whose hash the certified anchor's EIP-2935 history slot
- * records. Entries older than that window stay history-only. Observation, the
- * history fold stays authoritative.
+ * records. Entries older than that window, or on a provider that refuses raw
+ * transactions, stay history-only. Observation, the history fold stays authoritative.
  */
 const assertEntityDebtProvenance = async (
   session: RpcWatcherSession,
@@ -460,6 +470,7 @@ const assertEntityDebtProvenance = async (
   const audits = new Set<string>();
   let proven = 0;
   let outOfWindow = 0;
+  let refused = 0;
   for (const replica of replicas) {
     const anchor = getEntityCertifiedJAnchor(replica.state);
     if (!anchor || unavailable.has(anchor.height)) continue;
@@ -493,14 +504,17 @@ const assertEntityDebtProvenance = async (
         await assertDebtCreationProvenance({
           send, sendBatch: calls => services.sendAuthenticatedBatch(calls),
           depository: services.depositoryAddress, authenticatedBlockHash: blockHash, entry,
+        }).then(() => { proven += 1; }, error => {
+          if (!(error instanceof RawTransactionsRefusedError)) throw error;
+          if (services.isTransientRpcUnavailable(error.cause)) throw error.cause;
+          refused += 1;
         });
-        proven += 1;
       }
       audits.add(creationKey);
     }
   }
   session.debtProvenanceAudits = audits;
-  if (proven > 0 || outOfWindow > 0) emitWatcherDebug({ event: 'j_watch_debt_provenance', proven, outOfWindow });
+  if (proven + outOfWindow + refused > 0) emitWatcherDebug({ event: 'j_watch_debt_provenance', proven, outOfWindow, refused });
 };
 
 /**
@@ -623,7 +637,7 @@ const reconcileAuditedCanonicalTip = async (
   assertFinalizedWatcherAnchors(audit, canonicalHeaders, services.chainId);
   const unavailable: UnavailableStateHeights = new Set();
   const replicas = audit.relevantReplicas;
-  const board = await assertBoardRegistriesMatchStorage(session, replicas, canonicalHeaders, services, unavailable);
+  const board = await assertBoardRegistriesMatchStorage(session, replicas, canonicalHeaders, services, emitWatcherDebug, unavailable);
   const depositoryBases = createDepositoryBases(services);
   const reserve = await assertEntityReservesMatchStorage(session, replicas, canonicalHeaders, services, depositoryBases, unavailable);
   const debt = await assertEntityOutDebtsMatchStorage(session, replicas, canonicalHeaders, services, depositoryBases, unavailable);

@@ -140,6 +140,25 @@ for (const initial of [0n, 5n])
     }
   });
 
+test('a revoke is one transaction and concurrent approvals never change one non-zero allowance to another', async () => {
+  const { adapter, tokenAddress, owner, key } = await approvalFixture(5n);
+  const observer = createXlnJsonRpcProvider(rpcUrl, 31337);
+  const sentBy = async (work: () => Promise<unknown>): Promise<number> => {
+    const before = Number(await observer.send('eth_getTransactionCount', [owner, 'latest']));
+    await work();
+    return Number(await observer.send('eth_getTransactionCount', [owner, 'latest'])) - before;
+  };
+  try {
+    expect(await sentBy(() => adapter.approveErc20(key, tokenAddress, tokenAddress, 0n))).toBe(1);
+    // USDT reverts a change between two non-zero allowances: the second approval must reset first.
+    expect(await sentBy(() => Promise.all([100n, 200n].map(amount =>
+      adapter.approveErc20(key, tokenAddress, tokenAddress, amount))))).toBe(3);
+  } finally {
+    await observer.destroy();
+    await adapter.close();
+  }
+});
+
 test('supplied noncanonical approval identity is rejected before nonce or allowance mutation', async () => {
   const { adapter, tokenAddress, owner, key } = await approvalFixture(5n);
   const observer = createXlnJsonRpcProvider(rpcUrl, 31337);

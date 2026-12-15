@@ -1,3 +1,5 @@
+import { ethers } from 'ethers';
+
 import type { JurisdictionConfig } from '../../../../entity/types';
 import { raisePrefixedError } from '../../../../support/boundary-guards';
 import type { CertifiedBoardRecord } from '../../../../types/entity-board-registry';
@@ -12,11 +14,14 @@ import {
   type JHistoryAnchorValues,
 } from '../../../machine/state-anchor/proven-values-root';
 import { buildNonceAnchorRoot, nonceViewFromStorage } from '../../../machine/state-anchor/nonce-root';
-import { readCertifiedBoardAnchor } from './rpc-board-anchor';
+import { computeAccountKey } from '../../events/contract-codec';
+import { BoardRegistryTooLargeError, readCertifiedBoardAnchor } from './rpc-board-anchor';
 import { readOutDebtAnchor, type OutDebtStorageAnchor, type OutDebtStorageView } from './rpc-debt-anchor';
 import { readDepositoryAnchorBase } from './rpc-depository-base';
 import { readEntityActionNonces } from './rpc-nonce-anchor';
 import { readReserveAnchor } from './rpc-reserve-anchor';
+import { readVerifiedGetProof } from './rpc-state-proof';
+import { depositoryAccountSlot, depositoryCollateralSlot } from './rpc-storage-slots';
 
 // One root per Entity over every value the storage anchors prove at its
 // certified J block: the B1 certified-board registry root, the E1 reserves,
@@ -47,6 +52,9 @@ export {
 } from '../../../machine/state-anchor/proven-values-root';
 
 type RpcSend = (method: string, params: unknown[]) => Promise<unknown>;
+
+/** One start reads the registry once; its carried records stay far below the 10 MiB frame limit. */
+const MAX_ANCHOR_START_BOARD_ENTITIES = 4096;
 
 /** The storage-side root plus the proven values it was built from. */
 type StorageProvenValues = {
@@ -113,6 +121,7 @@ export const readEntityProvenValuesFromStorage = async (input: {
       jurisdiction: input.jurisdiction,
       blockNumber: input.blockNumber,
       authenticatedStateRoot: base.stateRoot,
+      maxEntities: MAX_ANCHOR_START_BOARD_ENTITIES,
     }),
     readReserveAnchor({
       send: input.send,
@@ -165,15 +174,39 @@ export const readEntityProvenValuesFromStorage = async (input: {
 
 export type JHistoryAnchorStart =
   | { kind: 'anchor'; header: StorageProvenValues['header']; values: JHistoryAnchorValues }
-  | { kind: 'history'; reason: 'DEBT_PRESENT' | 'ACTION_NONCE_UNPROVEN' };
+  | { kind: 'history'; reason: 'DEBT_PRESENT' | 'ACTION_NONCE_UNPROVEN' | 'ACCOUNT_HISTORY_PRESENT' | 'BOARD_REGISTRY_TOO_LARGE' };
+
+const ACCOUNT_SLOTS_PER_PROOF = 256;
+
+/** True when the Depository already holds a nonce, a dispute or collateral for any of these Accounts. */
+const hasAccountHistory = async (input: {
+  send: RpcSend;
+  jurisdiction: JurisdictionConfig;
+  entityId: string;
+  blockNumber: number;
+  accounts: ReadonlyMap<string, readonly number[]>;
+}, stateRoot: string): Promise<boolean> => {
+  const depository = ethers.getAddress(String(input.jurisdiction.depositoryAddress ?? ''));
+  const slots = [...input.accounts].flatMap(([counterpartyId, tokenIds]) => {
+    const key = computeAccountKey(input.entityId, counterpartyId);
+    return [depositoryAccountSlot(key), ...tokenIds.map(tokenId => depositoryCollateralSlot(key, BigInt(tokenId)))];
+  });
+  for (let start = 0; start < slots.length; start += ACCOUNT_SLOTS_PER_PROOF) {
+    const chunk = slots.slice(start, start + ACCOUNT_SLOTS_PER_PROOF);
+    const proven = await readVerifiedGetProof(input.send, stateRoot, depository, chunk, input.blockNumber);
+    if ([...proven.storage.values()].some(value => value !== 0n)) return true;
+  }
+  return false;
+};
 
 /**
  * Producer side of a 'j_anchor' start for an Entity with no J finality: the
  * carried values come only from the storage read above, and their root must
  * equal its storage root. What the anchor cannot admit stays on full history:
  * any open debt in either direction (in-debts are non-enumerable and debt
- * identity/provenance is history-only) and the Foundation, whose action nonce
- * is not fold-derivable. Reserves outside _tokens.length are not enumerable
+ * identity/provenance is history-only), any Account that the chain already knows
+ * (the anchor carries no DisputeStarted, so it would hide a running dispute) and
+ * the Foundation, whose action nonce is not fold-derivable. Reserves outside _tokens.length are not enumerable
  * here (E1 limit); a caller must not rely on this read where they can exist.
  */
 export const readJHistoryAnchorStartFromStorage = async (input: {
@@ -182,9 +215,16 @@ export const readJHistoryAnchorStartFromStorage = async (input: {
   entityId: string;
   blockNumber: number;
   authenticatedBlockHash: string;
+  /** Token ids of every Account this Entity already holds, by counterparty. */
+  accounts: ReadonlyMap<string, readonly number[]>;
 }): Promise<JHistoryAnchorStart> => {
-  const read = await readEntityProvenValuesFromStorage({ ...input, inDebtorIds: [] });
+  const read = await readEntityProvenValuesFromStorage({ ...input, inDebtorIds: [] }).catch(error => {
+    if (error instanceof BoardRegistryTooLargeError) return null;
+    throw error;
+  });
+  if (!read) return { kind: 'history', reason: 'BOARD_REGISTRY_TOO_LARGE' };
   if (read.debts.activeDebts !== 0n || read.debts.inActiveDebts !== 0n) return { kind: 'history', reason: 'DEBT_PRESENT' };
+  if (await hasAccountHistory(input, read.header.stateRoot)) return { kind: 'history', reason: 'ACCOUNT_HISTORY_PRESENT' };
   const { actionNonce } = nonceViewFromStorage(input.entityId, read.batchNonce, read.storedActionNonce);
   if (actionNonce === null) return { kind: 'history', reason: 'ACTION_NONCE_UNPROVEN' };
   const values: JHistoryAnchorValues = {
