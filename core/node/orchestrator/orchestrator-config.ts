@@ -5,6 +5,7 @@ import { hasCliFlag, readCliOption } from '../../config/cli';
 import { HUB_NAMES } from '../../config/constants';
 import type { Args } from './orchestrator-types';
 import { relayAudienceFromWebUrl } from './mesh/relay-audience';
+import { buildAttachedPlan } from './j-select/operator-pair';
 
 export const STARTUP_TIMEOUT_MS = readPositiveIntegerEnv('XLN_ORCHESTRATOR_STARTUP_TIMEOUT_MS', 180_000);
 export const CHILD_HEALTH_TIMEOUT_MS = Math.max(
@@ -77,6 +78,23 @@ const normalizeWsUrl = (raw: string, defaultValue: string, label: string): strin
   return parsed.toString();
 };
 
+// Custody's launcher still builds a development daemon, so it stays off here as well.
+const ATTACHED_FORBIDDEN_FLAGS = [
+  '--allow-reset', '--defer-initial-reset', '--manual-dispute-hub', '--custody',
+  ...RPC_PROXY_INDEXES.map(index => index === 1 ? '--rpc-url' : `--rpc${index}-url`),
+];
+
+/** The pinned record is the only source of chains; a flag that could replace it or clear state stops the start. */
+const readAttachedArgs = (argv: readonly string[], recordPath: string, recordSha256: string) => {
+  if (!recordPath && !recordSha256) return null;
+  if (!recordPath || !recordSha256) throw new Error('ATTACHED_RECORD_AND_SHA256_REQUIRED');
+  const forbidden = ATTACHED_FORBIDDEN_FLAGS.find(flag => argv.some(arg => arg === flag || arg.startsWith(`${flag}=`)));
+  if (forbidden) throw new Error(`ATTACHED_FORBIDDEN_FLAG:${forbidden}`);
+  const attached = { recordPath: resolve(recordPath), recordSha256 };
+  const { primary, native } = buildAttachedPlan(attached, process.env);
+  return { attached, rpcUrl: primary.rpc, rpc2Url: native.rpc, rpcUrls: { 1: primary.rpc, 2: native.rpc } };
+};
+
 export const parseArgs = (argv: readonly string[] = process.argv.slice(2)): Args => {
   // Consume original positions so stripping one option cannot join another option to the wrong value.
   const consumed = new Set<number>();
@@ -133,6 +151,7 @@ export const parseArgs = (argv: readonly string[] = process.argv.slice(2)): Args
     const raw = getArg(flag, index === 2 ? (process.env['ANVIL_RPC2'] || process.env['RPC_TRON'] || defaultRpcUrl) : defaultRpcUrl);
     rpcUrls[index] = raw ? normalizeLoopbackUrl(raw) : '';
   }
+  const attached = readAttachedArgs(argv, getArg('--attached-record'), getArg('--attached-record-sha256'));
   const manualDisputeHub = getArg('--manual-dispute-hub', '');
   if (manualDisputeHub && !HUB_NAMES.includes(manualDisputeHub)) {
     throw new Error(`MANUAL_DISPUTE_HUB_UNKNOWN:${manualDisputeHub}`);
@@ -159,6 +178,7 @@ export const parseArgs = (argv: readonly string[] = process.argv.slice(2)): Args
     custodyDbRoot: resolve(getArg('--custody-db-root', join(dbRoot, 'custody'))),
     walletUrl: getArg('--wallet-url', `https://localhost:${port + 4}/app`),
     manualDisputeHub,
+    ...attached,
   };
   const unexpected = argv.findIndex((_, index) => !consumed.has(index));
   if (unexpected !== -1) throw new Error(`CLI_ARGUMENT_UNEXPECTED_AT:${unexpected + 1}`);

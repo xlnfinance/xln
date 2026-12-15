@@ -31,6 +31,8 @@ const MANAGED_RUNTIME_PARENT_SECRET_ENV = [
   // must never hold them.
   'XLN_ORCHESTRATOR_OPERATOR_TOKEN',
   'XLN_MESH_RESET_TOKEN',
+  // Tower identity and the account that pays for last-resort disputes.
+  'XLN_WATCHTOWER_PRIVATE_KEY',
 ] as const;
 
 export const buildManagedRuntimeChildSecretEnv = (

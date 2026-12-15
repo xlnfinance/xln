@@ -294,6 +294,7 @@ const writeJurisdictionsFileAtomic = (path: string, body: string): void => {
 };
 
 export const readShardJurisdictions = (config: OrchestratorJurisdictionsConfig): string => {
+  if (config.attachExisting?.recordText) return config.attachExisting.recordText;
   if (!existsSync(config.shardJurisdictionsPath)) {
     throw new Error(`JURISDICTIONS_JSON_MISSING path=${config.shardJurisdictionsPath}`);
   }
@@ -731,9 +732,19 @@ export const toPublicJurisdictionsPayload = (
     || (chainIds.length > 0 && chainIds.every(chainId => VALUELESS_CHAIN_IDS.has(chainId)));
   for (const [key, jurisdiction] of Object.entries(parsed.jurisdictions)) {
     if (!jurisdiction || typeof jurisdiction !== 'object') continue;
+    const pair = config.attachExisting;
+    if (pair && key !== pair.primaryKey && key !== pair.nativeKey) {
+      delete parsed.jurisdictions[key];
+      continue;
+    }
     assertPublicActiveRpcDeploymentMetadata(key, jurisdiction);
-    const defaultRpcPath = resolvePublicRpcPath(config, key, jurisdiction);
-    jurisdiction.rpc = toPublicRpcUrl(String(jurisdiction.rpc || defaultRpcPath), defaultRpcPath);
+    if (pair) {
+      // An operator's endpoint may carry a paid key, so wallets reach both chains through this server.
+      jurisdiction.rpc = rpcPublicPath(key === pair.primaryKey ? 1 : 2);
+    } else {
+      const defaultRpcPath = resolvePublicRpcPath(config, key, jurisdiction);
+      jurisdiction.rpc = toPublicRpcUrl(String(jurisdiction.rpc || defaultRpcPath), defaultRpcPath);
+    }
     if (jurisdiction['mode'] === 'tron') {
       const host = nativeRestProxyHost(Number(jurisdiction.chainId));
       jurisdiction['tronFullHost'] = host;

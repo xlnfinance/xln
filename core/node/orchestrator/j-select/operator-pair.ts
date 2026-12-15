@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { decodeJurisdictionsData } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
+import { DEV_CHAIN_IDS } from '../../../jurisdiction/adapter/chain-ids';
 import { parseShardJurisdictions } from './jurisdictions';
 
 const requireEndpoint = (value: unknown, code: string): string => {
@@ -35,50 +36,64 @@ export const readOperatorPair = (bytes: Uint8Array, expectedSha256?: string) => 
   };
 };
 
-export type AttachedHubRecord = Readonly<{ recordPath: string; recordSha256: string }>;
+export type AttachedRecord = Readonly<{ recordPath: string; recordSha256: string }>;
 
-export const buildAttachedHubJurisdictionPlan = (record: AttachedHubRecord, source: NodeJS.ProcessEnv) => {
-  if (!/^[0-9a-f]{64}$/.test(record.recordSha256)) throw new Error('ATTACHED_H1_SHA256_REQUIRED');
+/**
+ * An attached deployment holds real funds on chains it does not own. Each of
+ * these switches resets or skips saved state, invents money, or replaces the
+ * pinned chains, so a process that carries one must not start.
+ */
+const FORBIDDEN_SWITCHES = [
+  'USE_ANVIL', 'XLN_LOCAL_SIMULATION', 'XLN_EPHEMERAL_TESTNET', 'XLN_USE_PREDEPLOYED_ADDRESSES',
+  'XLN_PUBLIC_FAUCET', 'XLN_AUTO_PROVISION_EXTERNAL_FAUCET', 'XLN_CREDIT_OFFICER_TESTNET',
+  'XLN_MESH_RESET_ALLOWED', 'XLN_MESH_DEFER_INITIAL_RESET', 'XLN_MESH_PRIMARY_JURISDICTION_ONLY',
+  'XLN_DISABLE_RUNTIME_RESTORE', 'XLN_MARKET_MAKER_DISABLE_RESTORE', 'XLN_ALLOW_UNSAFE_RPC_PROXY',
+  'XLN_HLT_AUTHORITY_EVIDENCE', 'XLN_HLT_NATIVE_H1',
+] as const;
+const FORBIDDEN_VALUES = [
+  'JADAPTER_DEV_PRIVATE_KEY', 'ANVIL_MNEMONIC', 'XLN_MESH_ROOT_SEED', 'XLN_MESH_RESET_TOKEN', 'RPC_TRON',
+  ...Array.from({ length: 8 }, (_, index) => index === 0 ? 'ANVIL_RPC' : `ANVIL_RPC${index + 1}`),
+] as const;
+
+const refuseTestnetEnvironment = (source: NodeJS.ProcessEnv): void => {
+  for (const key of FORBIDDEN_SWITCHES) {
+    const value = source[key]?.trim();
+    if (value && value !== 'false' && value !== '0') throw new Error(`ATTACHED_FORBIDDEN_ENV:${key}`);
+  }
+  for (const key of FORBIDDEN_VALUES) {
+    if (source[key]?.trim()) throw new Error(`ATTACHED_FORBIDDEN_ENV:${key}`);
+  }
+};
+
+export const buildAttachedPlan = (record: AttachedRecord, source: NodeJS.ProcessEnv) => {
+  if (!/^[0-9a-f]{64}$/.test(record.recordSha256)) throw new Error('ATTACHED_RECORD_SHA256_REQUIRED');
+  refuseTestnetEnvironment(source);
   const recordPath = resolve(record.recordPath);
   const pair = readOperatorPair(readFileSync(recordPath), record.recordSha256);
-  // Read-only chain preflight accepts minimal binding records. A Hub also
+  // Read-only chain preflight accepts minimal binding records. The stack also
   // consumes the full runtime registry; validate its own schema for this plan.
   const { jurisdictions } = decodeJurisdictionsData(JSON.parse(pair.recordText));
   const primary = jurisdictions[pair.primaryKey];
   const native = jurisdictions[pair.nativeKey];
   if (!primary || !native || primary.name === native.name || !primary.entityRegistryDeploymentBlock || !native.entityRegistryDeploymentBlock) {
-    throw new Error('ATTACHED_H1_RUNTIME_JURISDICTION_INVALID');
+    throw new Error('ATTACHED_RUNTIME_JURISDICTION_INVALID');
   }
-  const simFlags = ['USE_ANVIL', 'XLN_LOCAL_SIMULATION', 'XLN_PUBLIC_FAUCET', 'XLN_USE_PREDEPLOYED_ADDRESSES'];
-  for (const key of simFlags) {
-    const value = source[key]?.trim();
-    if (value && value !== 'false' && value !== '0') throw new Error(`ATTACHED_HUB_FORBIDDEN_ENV:${key}`);
+  for (const { chainId } of [primary, native]) {
+    if (DEV_CHAIN_IDS.has(Number(chainId))) throw new Error(`ATTACHED_DEV_CHAIN_FORBIDDEN:${chainId}`);
   }
-  const rpcOverrides = ['RPC_TRON', ...Array.from({ length: 8 }, (_, i) => i === 0 ? 'ANVIL_RPC' : `ANVIL_RPC${i + 1}`)];
-  for (const key of rpcOverrides) {
-    if (source[key]?.trim()) throw new Error(`ATTACHED_HUB_FORBIDDEN_ENV:${key}`);
-  }
-  const primaryOnly = source['XLN_MESH_PRIMARY_JURISDICTION_ONLY']?.trim();
-  if (primaryOnly && primaryOnly !== '0') throw new Error('ATTACHED_HUB_PRIMARY_ONLY_FORBIDDEN');
   return {
     argv: ['--rpc-url', primary.rpc, '--rpc2-url', native.rpc],
+    primary, native,
+    attachExisting: { primaryKey: pair.primaryKey, nativeKey: pair.nativeKey, recordText: pair.recordText },
     env: {
       XLN_JURISDICTIONS_PATH: recordPath, XLN_JURISDICTIONS_SHA256: record.recordSha256,
       XLN_ATTACHED_PRIMARY_KEY: pair.primaryKey, XLN_ATTACHED_PRIMARY_CHAIN_ID: String(primary.chainId),
       XLN_ATTACHED_NATIVE_KEY: pair.nativeKey, XLN_ATTACHED_NATIVE_CHAIN_ID: String(native.chainId),
-      XLN_AUTO_PROVISION_EXTERNAL_FAUCET: '0',
+      XLN_AUTO_PROVISION_EXTERNAL_FAUCET: '0', XLN_MESH_PRESERVE_STATE_ON_RESET: '1',
+      // Storage refuses its unsafe write and verification overrides only in production.
+      NODE_ENV: 'production',
     },
   };
 };
 
-export type AttachedHubPlan = ReturnType<typeof buildAttachedHubJurisdictionPlan>;
-
-export const planAttachedH1 = (args: string[], source: NodeJS.ProcessEnv) => {
-  const [mode, path, digestFlag, digest] = args;
-  if (args.length !== 4 || mode !== '--plan-attached-h1' || !path || path.startsWith('-') ||
-      digestFlag !== '--record-sha256' || !digest) throw new Error('ATTACHED_H1_PLAN_EXPECTED_RECORD_AND_SHA256');
-  const plan = buildAttachedHubJurisdictionPlan({ recordPath: path, recordSha256: digest }, source);
-  // RPC paths and query strings may contain operator credentials.
-  return { activation: 'not_started', jurisdictionArgvOrigins: plan.argv.map((arg, i) => i % 2 ? new URL(arg).origin : arg),
-    jurisdictionEnv: plan.env };
-};
+export type AttachedPlan = ReturnType<typeof buildAttachedPlan>;

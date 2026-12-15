@@ -4,7 +4,8 @@ This is the canonical deployment document for xln.
 
 The commands below deploy the public **testnet**. `deploy:prod` resets Anvil
 and runtime data; it is not a mainnet rollout or rollback procedure. Do not use
-it for a funded network. A mainnet release still requires an immutable verified
+it for a funded network. The real-funds stack has its own command, host, state and
+secrets: [ops-runbook.md](ops-runbook.md#start-and-update-the-real-funds-stack). A mainnet release still requires an immutable verified
 candidate, explicit network/contracts/signing authority, preserved WAL and a
 recovery drill against that candidate. Reverting an executable alone does not
 prove that its storage format can read the current WAL.
@@ -204,11 +205,12 @@ Runtime recovery bundles and scoped tower appointments. The BrainVault node
 custody path deliberately persists its mnemonic on the node; it must not be
 used to derive the cold owner/infrastructure vaults.
 
-Still required: the local exporter and owner provisioning flow; root-free
-production secret loading (the current orchestrator requires a mesh root even
-with overrides); complete service credential loading including tower; enforced
+The real-funds start reads one secret file per service and no root seed
+([ops-runbook.md](ops-runbook.md#start-and-update-the-real-funds-stack)).
+
+Still required: the local exporter and owner provisioning flow; enforced
 preparation/activation permissions and owner approval verification; and a
-state-preserving mainnet rollout/recovery path. Existing `deploy:prod` remains
+recovery drill for the mainnet stack. Existing `deploy:prod` remains
 public-testnet-only and must not be used to implement this plan with real funds.
 
 ## Scope

@@ -175,6 +175,7 @@ export const publicAggregatedHealth = (health: unknown): Record<string, unknown>
         dirty: valueOf(source, 'dirty') === true,
         computedAt: valueOf(source, 'computedAt'),
         owner: valueOf(source, 'owner'),
+        ...(source['attachedChainIds'] === undefined ? {} : { attachedChainIds: source['attachedChainIds'] }),
       }
       : undefined,
     coreOk: valueOf(root, 'coreOk'),

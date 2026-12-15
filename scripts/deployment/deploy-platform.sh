@@ -11,8 +11,8 @@
 # Canonical commands
 #   bun run deploy                    Build locally; restart PM2 when available.
 #   bun run deploy:fresh              Delete local db/log state, then rebuild.
-#   bun run deploy:mainnet            Validate the profile; deployment awaits mainnet target wiring.
-#   bun run deploy:mainnet:frontend   Same gate applies to mainnet web artifacts and proxy settings.
+#   bun run deploy:mainnet --remote <user@host> --origin https://<public host>
+#                                     Start or update the real-funds stack; never clears state.
 #   bun run deploy:prod               Full remote public-testnet reset/rollout.
 #   bun run deploy:prod:frontend      Upload frontend without restarting Runtime.
 #   bun run deploy:prod:runtime       Runtime-only public-testnet reset/rollout.
@@ -28,6 +28,9 @@
 #   --production           Enable production paths, health gates, and state roots.
 #   --code-only            Preserve existing production JDB/RDB mesh state.
 #   --reset-mesh           Delete and bootstrap production mesh state explicitly.
+#   --mainnet              Roll out the stack attached to the pinned real-funds record
+#                          (`XLN_MAINNET_PROFILE`, default jurisdictions/deployments/mainnet.json).
+#   --origin <https url>   Public origin of the mainnet stack; required with `--mainnet`.
 #
 # Safety boundaries
 #   * Remote `--push` refuses non-main, tracked changes, and untracked files.
@@ -82,8 +85,9 @@ Options:
   --runtime-only        Skip frontend build; production requires an artifact.
   --rpc-proxy-only      Validate/reload only production RPC proxy settings.
   --production          Enable production state paths and health gates.
-  --mainnet             Validate the real-funds profile. All rollout modes remain blocked until
-                        a mainnet target is wired. Refuses --reset-mesh and --fresh.
+  --mainnet             Start or update the real-funds stack on --remote and prove its commit and
+                        both chain ids through --origin. Refuses --reset-mesh and --fresh.
+  --origin <https url>  Public origin of the mainnet stack.
   --code-only           Preserve production mesh state.
   --reset-mesh          Explicitly reset production mesh state.
   -h, --help            Print this help without changing state.
@@ -98,8 +102,10 @@ FRONTEND_ONLY=0
 RPC_PROXY_ONLY=0
 PRODUCTION=0
 MAINNET="${XLN_MAINNET:-0}"
+MAINNET_ORIGIN=""
 RESET_PRODUCTION_MESH=0
 PREBUILT_FRONTEND_ARCHIVE=""
+PREBUILT_TVM_ARCHIVE=""
 pause_production_explorer_backend() {
   command -v docker >/dev/null 2>&1 || return 0
   local container
@@ -113,9 +119,10 @@ pause_production_explorer_backend() {
 }
 
 cleanup_local_deploy_artifacts() {
-  if [ -n "$PREBUILT_FRONTEND_ARCHIVE" ]; then
-    rm -f "$PREBUILT_FRONTEND_ARCHIVE"
-  fi
+  local archive
+  for archive in "$PREBUILT_FRONTEND_ARCHIVE" "$PREBUILT_TVM_ARCHIVE"; do
+    if [ -n "$archive" ]; then rm -f "$archive"; fi
+  done
 }
 
 trap cleanup_local_deploy_artifacts EXIT
@@ -170,6 +177,10 @@ while [ $# -gt 0 ]; do
       PRODUCTION=1
       shift
       ;;
+    --origin)
+      MAINNET_ORIGIN="${2:-}"
+      shift "$(( $# > 1 ? 2 : 1 ))"
+      ;;
     --reset-mesh)
       RESET_PRODUCTION_MESH=1
       shift
@@ -191,12 +202,26 @@ if [ "$MAINNET" = "1" ]; then
     echo "DEPLOY_MAINNET_RESET_FORBIDDEN: real-funds deployments must never pass --reset-mesh or --fresh" >&2
     exit 1
   fi
+  # Web files and the Runtime are one release here: a wallet from another commit can sign wrong state.
+  if [ "$BUILD_FRONTEND" != "1" ] || [ "$FRONTEND_ONLY" = "1" ] || [ "$RPC_PROXY_ONLY" = "1" ]; then
+    echo "DEPLOY_MAINNET_PARTIAL_ROLLOUT_FORBIDDEN: mainnet rolls out web files and Runtime together" >&2
+    exit 1
+  fi
+  if ! [[ "$REMOTE_HOST" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]]; then
+    echo "DEPLOY_MAINNET_TARGET_REQUIRED: pass --remote <user@host>" >&2
+    exit 1
+  fi
+  if ! [[ "$MAINNET_ORIGIN" =~ ^https://[a-z0-9.-]+$ ]]; then
+    echo "DEPLOY_MAINNET_ORIGIN_REQUIRED: pass --origin https://<public host>" >&2
+    exit 1
+  fi
   xln_require_pinned_bun "$REPO_ROOT"
-  bun core/scripts/operations/production/assert-mainnet-profile.ts \
-    "${XLN_MAINNET_PROFILE:-jurisdictions/deployments/mainnet.json}"
-  # The record identifies chains, not the target host, frontend or RPC proxy. Every target
-  # wired below still serves the Anvil testnet. Reject before local or remote dispatch.
-  echo "DEPLOY_MAINNET_RUNTIME_TOPOLOGY_NOT_WIRED: no mainnet deployment target is configured" >&2
+  MAINNET_RECORD="${XLN_MAINNET_PROFILE:-jurisdictions/deployments/mainnet.json}"
+  MAINNET_PROFILE_RESULT="$(bun core/scripts/operations/production/assert-mainnet-profile.ts "$MAINNET_RECORD")"
+  echo "$MAINNET_PROFILE_RESULT"
+  MAINNET_RECORD_SHA256="${MAINNET_PROFILE_RESULT##*sha256=}"
+elif [ -n "$MAINNET_ORIGIN" ]; then
+  echo "DEPLOY_ORIGIN_REQUIRES_MAINNET" >&2
   exit 1
 fi
 
@@ -246,6 +271,64 @@ build_hosted_wallet() {
     bun install --frozen-lockfile
     NODE_ENV=production XLN_UI_STACK_ORIGIN= bun run build:hosted
   )
+}
+
+# A testnet rollout ends every orchestrator process on its host by name, so the two stacks never share one.
+refuse_mainnet_host() {
+  if pm2 pid xln-mainnet 2>/dev/null | grep -Eq '^[1-9][0-9]*$'; then
+    echo "DEPLOY_TESTNET_HOST_RUNS_MAINNET: a testnet rollout would end the real-funds processes" >&2
+    exit 1
+  fi
+}
+
+# Runs on the target host before anything there changes.
+MAINNET_STATE_ROOT=/var/lib/xln-mainnet
+MAINNET_HOST_PREFLIGHT='set -eu
+PATH="$PATH:$HOME/.bun/bin"
+command -v pm2 >/dev/null || { echo DEPLOY_MAINNET_PM2_MISSING >&2; exit 1; }
+for service in xln-server anvil anvil2; do
+  if pm2 pid "$service" 2>/dev/null | grep -Eq "^[1-9][0-9]*$"; then
+    echo "DEPLOY_MAINNET_HOST_RUNS_TESTNET:$service" >&2; exit 1
+  fi
+done
+[ -d "$STATE_ROOT" ] || { echo "DEPLOY_MAINNET_STATE_ROOT_MISSING:$STATE_ROOT" >&2; exit 1; }
+umask 077
+mkdir -p "$STATE_ROOT/records"
+cat > "$STATE_ROOT/records/$RECORD_SHA256.json"'
+# The plan reads every secret and the record before the web files and the running stack are replaced.
+MAINNET_HOST_PLAN='record="$STATE_ROOT/records/$RECORD_SHA256.json"
+bun install --frozen-lockfile
+bash scripts/operations/start-mainnet.sh --plan "$record" "$RECORD_SHA256" "$ORIGIN"
+'
+MAINNET_HOST_ROLLOUT='
+export XLN_PROD_DEPLOY_STARTED_AT_MS="$(bun -e "console.log(Date.now())")"
+pm2 delete xln-mainnet >/dev/null 2>&1 || true
+pm2 start scripts/operations/start-mainnet.sh --name xln-mainnet --interpreter bash --max-memory-restart 900M --no-treekill --kill-timeout 60000 --restart-delay 5000 -- "$record" "$RECORD_SHA256" "$ORIGIN"
+pm2 save
+XLN_CHILD_FAILURE_RECEIPT_PATH="$STATE_ROOT/.control-plane/diagnostics/last-fatal.json" bun scripts/deployment/watch-prod-bootstrap.ts http://127.0.0.1:28080/api/health 900000'
+
+upload_mainnet_inputs() {
+  ssh "$REMOTE_HOST" "STATE_ROOT='$MAINNET_STATE_ROOT'; RECORD_SHA256='$MAINNET_RECORD_SHA256'; $MAINNET_HOST_PREFLIGHT" < "$MAINNET_RECORD"
+  # The host compares TRON contract code with this build. It is not committed, so it travels beside the web files.
+  bun run contracts:tron:compile
+  PREBUILT_TVM_ARCHIVE="$(mktemp "${TMPDIR:-/tmp}/xln-tvm-build.XXXXXX")"
+  COPYFILE_DISABLE=1 tar -czf "$PREBUILT_TVM_ARCHIVE" jurisdictions/build-tron
+  scp "$PREBUILT_TVM_ARCHIVE" "$REMOTE_HOST:/tmp/$(basename "$PREBUILT_TVM_ARCHIVE")"
+}
+
+# Everything below is read from outside the host, through the address wallets use.
+prove_mainnet_origin() {
+  local port
+  bun core/scripts/operations/production/prod-health-smoke.ts "$MAINNET_ORIGIN" \
+    --expected-git-head "$EXPECTED_DEPLOY_SHA" --require-clean-source --expected-hubs 3 \
+    --expected-chain-ids 1,728126428 --expected-towers 1 --tower-url "$MAINNET_ORIGIN/api/tower/healthz"
+  for port in 8090 8091 8092 8093; do
+    wait_for_public_ws "wss://${MAINNET_ORIGIN#https://}:$port/ws" "$((SECONDS + 30))" || {
+      echo "DEPLOY_MAINNET_DIRECT_WS_UNREACHABLE:$port" >&2
+      return 1
+    }
+  done
+  echo "DEPLOY_MAINNET_OK commit=$EXPECTED_DEPLOY_SHA record=$MAINNET_RECORD_SHA256 origin=$MAINNET_ORIGIN"
 }
 
 build_remote_frontend_archive() {
@@ -1145,6 +1228,7 @@ fi
 }
 
 run_local_deploy() {
+  refuse_mainnet_host
   xln_require_pinned_bun "$REPO_ROOT"
 
   if [ "$FRESH" = "1" ]; then
@@ -1309,6 +1393,11 @@ if [ -n "$REMOTE_HOST" ]; then
     exit 1
   fi
 
+  if [ "$MAINNET" = "1" ]; then
+    upload_mainnet_inputs
+    # Without it a wallet on another domain would send its recovery bundles to the testnet tower.
+    export VITE_XLN_WATCHTOWER_URL="$MAINNET_ORIGIN"
+  fi
   remote_frontend_archive=""
   if [ "$BUILD_FRONTEND" = "1" ]; then
     build_remote_frontend_archive
@@ -1334,15 +1423,26 @@ if [ -n "$REMOTE_HOST" ]; then
     echo "DEPLOY_PINNED_BUN_INVALID:$pinned_bun" >&2
     exit 1
   fi
+  remote_guard=""
+  if [ "$MAINNET" != "1" ]; then remote_guard="$(declare -f refuse_mainnet_host)
+refuse_mainnet_host"; fi
   # The same preservation guard runs in real-Git regression fixtures. Inline its
   # current bytes because the remote checkout still contains the previous release.
   remote_cmd="set -e; XLN_DIR=\"\"; if [ -d /root/xln ]; then XLN_DIR=/root/xln; elif [ -d \"\$HOME/xln\" ]; then XLN_DIR=\"\$HOME/xln\"; else echo 'REMOTE_DEPLOY_CHECKOUT_MISSING' >&2; exit 1; fi; cd \"\$XLN_DIR\"; PATH=\"\$PATH:\$HOME/.bun/bin\"; XLN_PINNED_BUN_DIR=\"\$HOME/.local/share/xln/toolchains/bun-${pinned_bun#bun@}\"; if [ -x \"\$XLN_PINNED_BUN_DIR/bun\" ]; then PATH=\"\$XLN_PINNED_BUN_DIR:\$PATH\"; fi; EXPECTED_DEPLOY_SHA='$EXPECTED_DEPLOY_SHA';
+$remote_guard
 $(cat "$SCRIPT_DIR/prepare-remote-main.sh")
 "
+  if [ "$MAINNET" = "1" ]; then
+    remote_tvm_archive="/tmp/$(basename "$PREBUILT_TVM_ARCHIVE")"
+    remote_cmd="$remote_cmd tar -xzf '$remote_tvm_archive'; rm -f '$remote_tvm_archive';
+STATE_ROOT='$MAINNET_STATE_ROOT'; RECORD_SHA256='$MAINNET_RECORD_SHA256'; ORIGIN='$MAINNET_ORIGIN'; $MAINNET_HOST_PLAN"
+  fi
   if [ -n "$remote_frontend_archive" ]; then
     remote_cmd="$remote_cmd bash scripts/deployment/web-artifacts.sh install '$remote_frontend_archive'; rm -f '$remote_frontend_archive';"
   fi
-  if [ "$RPC_PROXY_ONLY" = "1" ]; then
+  if [ "$MAINNET" = "1" ]; then
+    remote_cmd="$remote_cmd $MAINNET_HOST_ROLLOUT"
+  elif [ "$RPC_PROXY_ONLY" = "1" ]; then
     remote_cmd="$remote_cmd ./scripts/deployment/deploy-platform.sh --rpc-proxy-only --production;"
   elif [ "$FRONTEND_ONLY" = "1" ]; then
     if [ "$PRODUCTION" = "1" ]; then
@@ -1351,11 +1451,6 @@ $(cat "$SCRIPT_DIR/prepare-remote-main.sh")
     remote_cmd="$remote_cmd test -s frontend/build/index.html; test -s ui/dist/index.html; echo '[deploy] web artifact installed without runtime restart';"
   else
     remote_cmd="$remote_cmd XLN_DEPLOY_USE_COMMITTED_CONTRACTS=1 ./scripts/deployment/deploy-platform.sh --runtime-only"
-    if [ "$MAINNET" = "1" ]; then
-      # The remote checkout must enforce the real-funds topology gate itself; a dropped flag
-      # would silently roll the Anvil testnet stack out under the mainnet command.
-      remote_cmd="$remote_cmd --mainnet"
-    fi
     if [ "$FRESH" = "1" ]; then
       remote_cmd="$remote_cmd --fresh"
     fi
@@ -1371,6 +1466,7 @@ $(cat "$SCRIPT_DIR/prepare-remote-main.sh")
 
   echo "[deploy] running remote deploy on $REMOTE_HOST"
   ssh "$REMOTE_HOST" "$remote_cmd"
+  if [ "$MAINNET" = "1" ]; then prove_mainnet_origin; fi
   exit 0
 fi
 

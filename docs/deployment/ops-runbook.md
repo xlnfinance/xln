@@ -163,21 +163,14 @@ prints the input file's SHA-256, both checked bindings, the solidified header, a
 `activation: "not_started"`. The declared deployment heights are not historical proofs.
 Run this command on its own. It exits before the orchestrator starts its runtime services.
 
-Use the reported digest and the full runtime registry to preview H1's jurisdiction arguments and environment offline.
-
-```bash
-bun core/node/orchestrator/orchestrator.ts --plan-attached-h1 /path/to/operator-jurisdictions.json --record-sha256 "$PREFLIGHT_SHA256"
-```
-
-The preview prints the RPC origins and exact registry keys and chain IDs. It requires the Hub runtime registry schema,
-including display names, timing and defaults. H1 activation also requires the operator's runtime identity and signer setup.
+The same record starts the stack. It also needs `name`, `blockTimeMs`, `currency` and `explorer` per entry and
+`version`, `lastUpdated` and `defaults` at the root. Display names are part of the hub and market-maker identities,
+so they never change after the first start.
 
 ### 2. Deploy surfaces
 
-- `bun run deploy:mainnet` and `bun run deploy:mainnet:frontend` validate the production profile.
-  A reset request exits with `DEPLOY_MAINNET_RESET_FORBIDDEN`. A valid profile exits with
-  `DEPLOY_MAINNET_RUNTIME_TOPOLOGY_NOT_WIRED` before the first local or remote rollout step.
-  H1, the gateway and the web roots still need a funded-network target and owner approval.
+- `bun run deploy:mainnet --remote <user@host> --origin https://<host>` starts the stack or updates its code; see
+  [Start and update the real-funds stack](#start-and-update-the-real-funds-stack).
 - `deploy:prod`, `deploy:prod:full`, `deploy:prod:fresh`, `deploy:prod:runtime`, `deploy:fresh` reset testnet
   state. Never use them with real funds.
 - The bare `bun run deploy:chains:mainnet` exits before checking RPCs or broadcasting.
@@ -201,6 +194,77 @@ including display names, timing and defaults. H1 activation also requires the op
   attempts. All eight requests succeeded with 2.2 seconds between requests to that endpoint.
   TRON mainnet matched at block 88,740,588 and Nile matched at block 73,449,450.
   [RPC observations](../evidence/public-deployment-preflight-20261210.json)
+
+### Start and update the real-funds stack
+
+One command does both. The first run starts three hubs, the market maker and the watchtower on the two chains in
+the record. Every later run replaces the code and keeps all state. There is no reset, faucet, mint, Anvil,
+development key or predeployed address in this mode: such a flag or variable stops the start with `ATTACHED_FORBIDDEN_*`.
+
+Prepare the host once. It must not be the testnet host: the testnet rollout ends every orchestrator on its machine,
+so each command refuses a host that runs the other stack.
+
+1. Install the pinned Bun, pm2 and nginx, clone the repository to `$HOME/xln` on a clean `main` and run
+   `bun install --frozen-lockfile` there.
+2. Create two directories with mode 0700 that belong to the service user (the `--remote` user):
+   `/var/lib/xln-mainnet` for all state and `/etc/xln-mainnet` for secrets. A missing state directory stops the
+   start, because an unmounted disk must never look like a new bank.
+3. Write ten files into `/etc/xln-mainnet`, each with mode 0600 and 64 lowercase hex characters from its own
+   `openssl rand -hex 32`. Back them up offline first. Nothing creates or changes them, and no value may repeat.
+
+   | File | What it controls |
+   |---|---|
+   | `h1.seed`, `h2.seed`, `h3.seed` | All money of that hub on both chains: its signing keys and its identity. |
+   | `mm.seed` | All money of the market maker. |
+   | `h1.access`, `h2.access`, `h3.access`, `mm.access` | Remote administration of that process. Its holder can send it financial commands. |
+   | `watchtower.key` | The chain account that pays fees for last-resort dispute answers. Keep only fee money on it. |
+   | `operator.token` | The operator API of the orchestrator: incidents, diagnostics and full health. |
+
+4. Terminate TLS in nginx for the public host. Use the locations in
+   [deployment.md](deployment.md#required-proxy-surfaces) with these upstreams, all on `127.0.0.1`:
+
+   | Public address | Upstream |
+   |---|---|
+   | `/api/tower/`, `/api/recovery/` | `28100` (watchtower) |
+   | `/api/`, `/ws`, `/relay`, `/rpc`, `/rpc2` | `28080` (orchestrator) |
+   | `/ws` and `/rpc` on `wss://<host>:8090` to `8093`, nothing else there | `28090` to `28093` (H1, H2, H3, market maker) |
+
+   The hubs open accounts with each other through these direct ports, so DNS, the certificate and nginx must work,
+   from the host itself too, before the first start.
+
+5. Give both RPC endpoints an IP allowlist for this host. Do not put a key into an RPC URL: the record travels into
+   process arguments and Entity configuration.
+
+Then, from a clean checkout of a published commit:
+
+1. Keep the record outside the checkout and export its path as `XLN_MAINNET_PROFILE`. The default path,
+   `jurisdictions/deployments/mainnet.json`, works only for a committed file: an untracked one fails the clean-source check.
+2. Copy it to the host with mode 0600 and list the accounts to fund. This opens no connection and no store.
+
+   ```bash
+   bash scripts/operations/start-mainnet.sh --plan <record.json> <record-sha256> https://<host>
+   ```
+
+3. Fund them. Each listed `entityId` needs a reserve of every listed token on its chain; until then health stays
+   red with `bootstrapReserves` and the command fails. Deposits made later are picked up. One `processBatch` call
+   holds 50 `externalTokenToReserve` deposits. Each `signerId` (`signerTronAddress` on TRON) and the watchtower
+   address need ETH or TRX for fees.
+4. Run the command. It checks the record, builds and uploads the web files, moves the host to this commit, validates
+   every secret, replaces the `xln-mainnet` pm2 process and waits for health.
+
+   ```bash
+   bun run deploy:mainnet --remote <user@host> --origin https://<host>
+   ```
+
+It prints `DEPLOY_MAINNET_OK` only after the public origin reports this commit from a clean tree, three hubs, the
+watchtower, chain ids `1` and `728126428` from both the running processes and the public RPC paths, and all four
+direct WebSocket ports. On any other result the command exits non-zero and leaves the new process and its state in place.
+A failed start records an incident, and an open incident fails the proof: remove the cause, resolve the incident
+through the operator API and run the command again.
+Take the [store copy](#5-recovery-rehearsal) before every update.
+
+The exchange in `custody/` is not part of this mode. `--custody` stops the start with
+`ATTACHED_FORBIDDEN_FLAG:--custody`, because its launcher still builds a local development daemon.
 
 ### Local EVM gas measurements
 
@@ -336,7 +400,7 @@ base units and recorded 50 as debt. Actual fees are the sum of each receipt's `g
   authorize the actual listing digests.
 - Runtime policy is the signing boundary; an HSM is optional custody, not a gate ([mainnet.md](../mainnet.md)).
   Tower uses its own funded `XLN_WATCHTOWER_PRIVATE_KEY`, never a wallet mnemonic
-  ([watchtower-services.md](../watchtower-services.md)). Hub/MM keys derive from `XLN_MESH_ROOT_SEED`, which the orchestrator requires at startup (`requireMeshRootSeed`), so root-free production secret loading is **[open]**.
+  ([watchtower-services.md](../watchtower-services.md)). The real-funds stack has no root seed: each hub and the market maker has its own (`requireAttachedSeeds`).
 - The BrainVault provisioning package (`public.json`, `release.json`, exporter) is design only: no exporter exists
   in the tree.
 
@@ -347,7 +411,7 @@ Record the public identities alongside the approval packet so the operator can c
 | Ethereum deployment owner | Match the hardware wallet's public EOA to `--from` and verify the chain ID and nonce for each deployment or binding. |
 | Native TRON deployment owner | Match the Base58Check address (or its `41`-prefixed hex equivalent) to the packet's `deployer`. This address receives genesis Foundation authority on that chain. |
 | Foundation board | Compare the genesis board hash, weights and threshold to the reviewed packet. Check each listing Hanko against its token listing digest. |
-| H1 runtime operator | Compare the independently approved H1 runtime address to the identity restored on the release host. Mesh provisioning resolves the H1 override or derives the `runtime:H1` child. The read-only H1 plan records chain configuration only. |
+| H1 runtime operator | Compare the independently approved H1 runtime address to the identity restored on the release host. Mesh provisioning resolves the H1 override or derives the `runtime:H1` child. `start-mainnet.sh --plan` prints it. |
 | Native TRON runtime operator | Compare the approved native owner address to the Base58Check address derived by the configured TRON signer. Record this separately from the deployment owner and H1 identity. |
 | Official jurisdiction announcement | When publishing with `scope=official`, the recovered signer must match the announcement's deployer, Foundation recipient and trusted official signer ID. This signature authenticates the announcement. |
 
@@ -449,7 +513,8 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
 | Unsigned deployment packet / hardware signing for EVM | All stack CREATEs, binding and listing digests available. Signed Foundation Hankos and hardware signing **[open]** |
 | Foundation board hardening after genesis (M-of-N, TRON) | **[open]** |
 | EVM on-chain bytecode comparison | **[code]** Read-only protocol verification above. Mainnet receipts and comparison output are pending deployment. |
-| Root-free service secret loading, preparation/activation permission split | **[open]** ([deployment.md](deployment.md)) |
+| Preparation/activation permission split | **[open]** ([deployment.md](deployment.md)) |
+| Operator tool that deposits the listed reserves in one signed batch per chain | **[open]** |
 | Store restore drill on mainnet-format data, monitoring thresholds for mainnet, rollback target | **[open]** |
 | Production activation | **[open]** Public RPC preflight passed. Signing, deployment and canary receipts are pending. |
 

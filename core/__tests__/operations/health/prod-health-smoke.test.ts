@@ -15,7 +15,21 @@ import {
   getFatalHealthFailures,
   validateHubTopology,
   validateDeployedSource,
+  parseExpectedChainIds,
+  validateAttachedChains,
 } from '../../../scripts/operations/production/prod-health-smoke';
+
+test('a mainnet smoke accepts only the two chain ids the stack itself verified', () => {
+  const expected = parseExpectedChainIds('1,728126428');
+  expect(expected).toEqual([1, 728126428]);
+  expect(validateAttachedChains({ attachedChainIds: [1, 728126428] }, expected!)).toEqual([]);
+  for (const attachedChainIds of [undefined, [], [1], [728126428, 1], [31337, 31338], ['1', '728126428']]) {
+    expect(validateAttachedChains({ attachedChainIds }, expected!)[0]).toContain('ATTACHED_CHAIN_IDS_MISMATCH:expected=1,728126428');
+  }
+  expect(validateAttachedChains(undefined, expected!)).toHaveLength(1);
+  expect(() => parseExpectedChainIds('1,x')).toThrow('Invalid --expected-chain-ids');
+  expect(parseExpectedChainIds(undefined)).toBeNull();
+});
 
 test('prod health smoke ignores advisory bootstrap reserve target drift', () => {
   expect(getFatalDegradedReasons(['bootstrapReserveTargets'])).toEqual([]);

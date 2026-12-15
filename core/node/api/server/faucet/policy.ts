@@ -41,6 +41,10 @@ export const enforceFaucetPolicy = async (
 ): Promise<Response | null> => {
   const pathname = new URL(request.url).pathname;
   if (request.method !== 'POST' || !FAUCET_PATHS.has(pathname)) return null;
+  // Pinned chains carry real funds: there is nobody, operator included, who may hand them out on request.
+  if (env['XLN_JURISDICTIONS_SHA256'] !== undefined) {
+    return errorResponse(403, 'ATTACHED_FAUCET_FORBIDDEN', 'This deployment has no faucet', headers);
+  }
   if (!operatorAuthorized && env['XLN_PUBLIC_FAUCET'] !== '1') {
     return errorResponse(404, 'PUBLIC_FAUCET_DISABLED', 'Not found', headers);
   }

@@ -3,7 +3,7 @@ import { buildManagedRuntimeChildSecretEnv } from '../../../support/process/chil
 import { buildRuntimeChildGcEnv } from '../../../support/process/runtime-gc-env';
 import { resolveRuntimeMinFrameDelayMs } from '../../../runtime/config/frame-cadence';
 import { canonicalHubEngine } from './hub-engine-plan';
-import type { AttachedHubPlan } from '../j-select/operator-pair';
+import type { AttachedPlan } from '../j-select/operator-pair';
 
 const RUNTIME_FRAME_DELAY_KEY = 'XLN_RUNTIME_MIN_FRAME_DELAY_MS';
 
@@ -59,7 +59,7 @@ type HubChildProcessEnvOptions = Readonly<{
   brainvaultOwnerPath: string;
   jurisdictionsPath: string;
   rpcEnv: Readonly<Record<string, string>>;
-  attached?: AttachedHubPlan;
+  attached?: AttachedPlan;
   orchestratorPid: number;
   orchestratorOwnerId: string;
   startupTimeoutMs: number;

@@ -16,8 +16,8 @@ const text = safeStringify({ version: '1', lastUpdated: '2026-01-01T00:00:00Z',
   defaults: { timeout: 1000, retryAttempts: 1, gasLimit: 100000 }, jurisdictions: { eth: evm, trx: native } });
 const digest = createHash('sha256').update(text).digest('hex');
 
-test('offline CLI plans exactly the operator pair consumed by the supervised H1 launch', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'xln-attached-h1-'));
+test('offline CLI plans exactly the operator pair consumed by every supervised hub launch', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xln-attached-hub-'));
   const recordPath = join(dir, 'operator.json');
   const guard = join(dir, 'no-services.cjs');
   writeFileSync(recordPath, text);
@@ -31,8 +31,12 @@ test('offline CLI plans exactly the operator pair consumed by the supervised H1 
   `);
   const root = resolve(import.meta.dir, '../../../..');
   const cli = join(root, 'core/node/orchestrator/orchestrator.ts');
-  const flags = ['--plan-attached-h1', recordPath, '--record-sha256', digest];
-  const run = async (args: string[], env: NodeJS.ProcessEnv = {}) => {
+  const flags = ['--plan-attached', recordPath, '--record-sha256', digest];
+  const seeds = (kind: string) => safeStringify(Object.fromEntries(
+    ['H1', 'H2', 'H3', 'MM'].map(name => [name, `fixture-${kind}-seed-for-${name}`.padEnd(40, '.')])));
+  const seedEnv = { XLN_MESH_RUNTIME_SEEDS_JSON: seeds('runtime'), XLN_MESH_RADAPTER_AUTH_SEEDS_JSON: seeds('access'),
+    XLN_WATCHTOWER_PRIVATE_KEY: '0x' + '5a'.repeat(32), XLN_WATCHTOWER_PORT: '28100' };
+  const run = async (args: string[], env: NodeJS.ProcessEnv = seedEnv) => {
     const child = Bun.spawn([process.execPath, '--preload', guard, ...args], {
       cwd: dir, env: { PATH: '', ...env }, stdout: 'pipe', stderr: 'pipe', timeout: 6_000,
     });
@@ -57,9 +61,16 @@ test('offline CLI plans exactly the operator pair consumed by the supervised H1 
       getHubIdentities: () => [], getMarketMakerIdentities: () => [], buildSecondaryRpcArgs: fail, buildRpcChildEnv: fail,
     };
     const invocation = prepareHubProcess(child, deps, {});
-    expect(() => prepareHubProcess({ ...child, name: 'H2' }, deps, {})).toThrow('ATTACHED_H1_LAUNCH_CONTEXT_MISMATCH');
+    expect(preview.out).not.toContain('fixture-runtime-seed');
+    expect(report.accounts.filter((row: { name: string }) => row.name === 'H2').map((row: { chainId: number }) => row.chainId))
+      .toEqual([1, native.chainId]);
+    for (const name of ['H2', 'H3']) {
+      const sibling = prepareHubProcess({ ...child, name }, deps, {});
+      expect(sibling.env).toMatchObject(report.jurisdictionEnv);
+      expect(sibling.processArgs).toContain(native.rpc);
+    }
     expect(() => prepareHubProcess(child, { ...deps, shardJurisdictionsPath: '/other.json' }, {}))
-      .toThrow('ATTACHED_H1_LAUNCH_CONTEXT_MISMATCH');
+      .toThrow('ATTACHED_HUB_LAUNCH_CONTEXT_MISMATCH');
     expect(invocation.processArgs.slice(invocation.processArgs.indexOf('--rpc-url'), invocation.processArgs.indexOf('--rpc-url') + 4))
       .toEqual(['--rpc-url', evm.rpc, '--rpc2-url', native.rpc]);
     expect(invocation.processArgs).not.toContain('--deploy-tokens');
@@ -76,8 +87,13 @@ test('offline CLI plans exactly the operator pair consumed by the supervised H1 
     const wrongChain = await run(['-e', select], { ...invocation.env, XLN_ATTACHED_NATIVE_CHAIN_ID: '2' });
     expect(wrongChain.code).toBe(1);
     expect(wrongChain.err).toContain('ATTACHED_HUB_NATIVE_BINDING_MISMATCH');
-    expect(await run([cli, ...flags, '--reset'])).toEqual({ code: 1, out: '', err: 'ATTACHED_H1_PLAN_EXPECTED_RECORD_AND_SHA256' });
-    expect(await run([cli, ...flags], { USE_ANVIL: 'true' })).toEqual({ code: 1, out: '', err: 'ATTACHED_HUB_FORBIDDEN_ENV' });
+    expect(await run([cli, ...flags, '--reset'])).toEqual({ code: 1, out: '', err: 'ATTACHED_PLAN_EXPECTED_RECORD_AND_SHA256' });
+    expect(await run([cli, ...flags], { ...seedEnv, USE_ANVIL: 'true' })).toEqual({ code: 1, out: '', err: 'ATTACHED_FORBIDDEN_ENV' });
+    expect(await run([cli, ...flags], {})).toEqual({ code: 1, out: '', err: 'ATTACHED_SEED_REQUIRED' });
+    expect(await run([cli, ...flags], { ...seedEnv, XLN_WATCHTOWER_PRIVATE_KEY: '' }))
+      .toEqual({ code: 1, out: '', err: 'ATTACHED_WATCHTOWER_KEY_REQUIRED' });
+    expect(report.watchtower.tronAddress).toMatch(/^T[1-9A-HJ-NP-Za-km-z]{33}$/);
+    expect(preview.out).not.toContain('5a'.repeat(32));
     writeFileSync(recordPath, text.replace('https://native.example/jsonrpc', 'https://changed.example/jsonrpc'));
     const drift = await run(['-e', select], invocation.env);
     expect(drift.code).toBe(1);

@@ -5,6 +5,7 @@ import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';
 import { buildManagedRuntimeChildSecretEnv, writeInheritedChildSecrets } from '../../../../support/process/child-secrets';
 import { buildRuntimeChildGcEnv } from '../../../../support/process/runtime-gc-env';
 import type { Args, ManagedRuntimeSpec, MarketMakerChild } from '../../orchestrator-types';
+import { buildAttachedPlan, type AttachedRecord } from '../../j-select/operator-pair';
 import { buildPublicDirectWsUrl } from '../../replica-import/runtime-import-manifest';
 import {
   flushPrefixedLogChunk,
@@ -28,6 +29,7 @@ type MarketMakerSpawnerDeps = {
   args: Pick<Args, 'host' | 'publicWsBaseUrl' | 'rpcUrl'>;
   relayUrl: string;
   shardJurisdictionsPath: string;
+  attached?: AttachedRecord | undefined;
   orchestratorOwnerId: string;
   startupTimeoutMs: number;
   marketMakerChild: MarketMakerChild;
@@ -97,6 +99,7 @@ export const createMarketMakerSpawner = (deps: MarketMakerSpawnerDeps) => async 
   if (child.restartTimer) clearTimeout(child.restartTimer);
   child.restartTimer = null;
   const spec = deps.managedSpecForMarketMaker();
+  const attached = deps.attached ? buildAttachedPlan(deps.attached, process.env) : undefined;
   const command = [
     'core/node/orchestrator/mm-node.ts',
     '--name',
@@ -111,9 +114,7 @@ export const createMarketMakerSpawner = (deps: MarketMakerSpawnerDeps) => async 
     String(child.apiPort),
     '--direct-ws-url',
     buildPublicDirectWsUrl(deps.args.publicWsBaseUrl, child.publicPort),
-    '--rpc-url',
-    deps.args.rpcUrl,
-    ...deps.buildSecondaryRpcArgs(),
+    ...(attached?.argv ?? ['--rpc-url', deps.args.rpcUrl, ...deps.buildSecondaryRpcArgs()]),
     '--hub-identities-json',
     safeStringify(deps.getHubIdentities()),
     '--db-path',
@@ -128,9 +129,11 @@ export const createMarketMakerSpawner = (deps: MarketMakerSpawnerDeps) => async 
       ...buildManagedRuntimeChildSecretEnv(process.env),
       ...buildRuntimeChildGcEnv(process.env),
       XLN_DB_PATH: child.dbPath,
-      XLN_JURISDICTIONS_PATH: deps.shardJurisdictionsPath,
-      ...deps.buildRpcChildEnv(),
-      USE_ANVIL: process.env['USE_ANVIL'] ?? 'true',
+      ...(attached?.env ?? {
+        XLN_JURISDICTIONS_PATH: deps.shardJurisdictionsPath,
+        ...deps.buildRpcChildEnv(),
+        USE_ANVIL: process.env['USE_ANVIL'] ?? 'true',
+      }),
       XLN_ORCHESTRATOR_PID: String(process.pid),
       XLN_ORCHESTRATOR_OWNER_ID: deps.orchestratorOwnerId,
       XLN_ORCHESTRATOR_STARTUP_TIMEOUT_MS: String(deps.startupTimeoutMs),

@@ -25,6 +25,7 @@ import { createWatchtowerStore, type WatchtowerStore } from './store';
 import { createPushStore, type PushStore } from './push/store';
 import { createPushSender, type PushSenderConfig } from './push/sender';
 import { createStructuredLogger } from '../../support/logger';
+import { startParentLivenessWatch } from '../../support/process/parent-watch';
 import {
   createSerialLock,
   disabledIntervalSweep,
@@ -415,6 +416,10 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
 };
 
 if (import.meta.main) {
+  // A tower that outlives its orchestrator would keep the port and block the next start.
+  if (process.env['XLN_ORCHESTRATOR_PID']) {
+    startParentLivenessWatch('WATCHTOWER', process.env['XLN_ORCHESTRATOR_PID'], () => process.exit(1));
+  }
   const args = process.argv;
   const portArgIdx = args.indexOf('--port');
   const hostArgIdx = args.indexOf('--host');

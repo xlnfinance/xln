@@ -12,6 +12,9 @@ import { errorMessage, isRecord } from '../../support/boundary-guards';
 import { createStructuredLogger, registerStructuredLogSink } from '../../support/logger';
 import { createHubSpawner } from './process/spawn/hub';
 import { createMarketMakerSpawner } from './process/spawn/market-maker';
+import { createWatchtowerChild } from './process/spawn/watchtower';
+import { buildAttachedPlan } from './j-select/operator-pair';
+import { planAttachedStack, requireAttachedSeeds, requireAttachedStateRoot } from './j-select/attached-stack';
 import { canonicalHubEngine } from './process/hub-engine-plan';
 import { requestChildQuiesce } from './process/node-runtime-quiesce';
 import { startCustodySupport, stopManagedChild } from './bootstrap/custody-bootstrap';
@@ -170,12 +173,12 @@ import { createChildFailureRecords } from './process/supervisor/child-failure-re
 import { createOrchestratorRelaySocketHandlers } from './server/relay-socket';
 
 const cli = process.argv.slice(2);
-const jurisdictionAction = cli.find(arg => /^--(?:preflight-jurisdictions|plan-attached-h1)(?:=|$)/.test(arg));
+const jurisdictionAction = cli.find(arg => /^--(?:preflight-jurisdictions|plan-attached)(?:=|$)/.test(arg));
 if (jurisdictionAction) {
   try {
     const { runJurisdictionPreflight } = await import('./j-select/preflight');
-    const report = jurisdictionAction.startsWith('--plan-attached-h1')
-      ? (await import('./j-select/operator-pair')).planAttachedH1(cli, process.env)
+    const report = jurisdictionAction.startsWith('--plan-attached')
+      ? await planAttachedStack(cli, process.env)
       : await runJurisdictionPreflight(cli);
     console.log(safeStringify(report));
     process.exit(0);
@@ -188,6 +191,14 @@ if (jurisdictionAction) {
 }
 
 const args = parseArgs();
+const attached = args.attached ? buildAttachedPlan(args.attached, process.env) : null;
+if (attached) {
+  requireAttachedSeeds(process.env);
+  requireAttachedStateRoot(args.dbRoot);
+  // Jurisdiction lookups in this process read the pinned record from the environment, as its children do.
+  Object.assign(process.env, attached.env);
+}
+let attachedChainIds: number[] = [];
 await installGlobalOpCounters('orchestrator');
 const orchestratorOwnerId = `${process.pid}:${Date.now()}:${randomUUID()}`;
 const orchestratorCodeFingerprint = readOrchestratorCodeFingerprint();
@@ -213,7 +224,7 @@ const resolveRelayUpgradeData = (
   peerAddress: string | null,
 ): OrchestratorWebSocket['data'] | null =>
   resolveOrchestratorRelayUpgradeData(request, url, peerAddress, relayAudiences);
-const shardJurisdictionsPath = join(args.dbRoot, 'jurisdictions.json');
+const shardJurisdictionsPath = args.attached?.recordPath ?? join(args.dbRoot, 'jurisdictions.json');
 const controlPlaneDir = join(args.dbRoot, '.control-plane');
 const childDiagnosticsDir = join(controlPlaneDir, 'diagnostics');
 const debugIncidentJournalPath = String(
@@ -231,6 +242,7 @@ const jurisdictionsConfig: OrchestratorJurisdictionsConfig = {
   // Reset authority and network isolation are different capabilities. Dev is
   // resettable but must still expose configured public jurisdictions.
   ephemeralTestnet: process.env['XLN_EPHEMERAL_TESTNET'] === '1',
+  ...(attached ? { attachExisting: attached.attachExisting } : {}),
 };
 
 const officialFoundationSignerId = getConfiguredOfficialFoundationSignerId();
@@ -298,7 +310,7 @@ let activeResetOptions: OrchestratorResetOptions = {
 };
 let pendingResetOptions: OrchestratorResetOptions | null = null;
 
-const meshRootSeed = requireMeshRootSeed();
+const meshRootSeed = attached ? '' : requireMeshRootSeed();
 const runtimeSeedOverrides = readMeshSeedOverrides(
   process.env['XLN_MESH_RUNTIME_SEEDS_JSON'],
   'XLN_MESH_RUNTIME_SEEDS_JSON',
@@ -410,6 +422,9 @@ const runtimeImportManifestPath = process.env['XLN_RUNTIME_IMPORT_MANIFEST_PATH'
   || join(args.dbRoot, 'runtime-import-manifest.json');
 const runtimeImportLogUrlEnabled = readBooleanEnv('XLN_RUNTIME_IMPORT_LOG_URL', false);
 const creditOfficerChild = createCreditOfficerChild(args.dbRoot, args.port + 9);
+const watchtowerChild = attached ? createWatchtowerChild({
+  plan: attached, dbRoot: args.dbRoot, publicOrigin: new URL(args.walletUrl).origin, stopProcess: proc => stopProcess(proc),
+}) : null;
 process.env['XLN_CREDIT_OFFICER_PORT'] = String(args.port + 9);
 
 const custodyPublicRpcUrlEnv = String(process.env['XLN_CUSTODY_PUBLIC_RPC_URL'] || '').trim();
@@ -1056,6 +1071,7 @@ const spawnHub = createHubSpawner({
   args,
   relayUrl,
   shardJurisdictionsPath,
+  attached: args.attached,
   orchestratorOwnerId,
   startupTimeoutMs: STARTUP_TIMEOUT_MS,
   getHubIdentities,
@@ -1076,6 +1092,7 @@ const spawnMarketMaker = createMarketMakerSpawner({
   args,
   relayUrl,
   shardJurisdictionsPath,
+  attached: args.attached,
   orchestratorOwnerId,
   startupTimeoutMs: STARTUP_TIMEOUT_MS,
   marketMakerChild,
@@ -1095,6 +1112,7 @@ const spawnMarketMaker = createMarketMakerSpawner({
 
 const stopAllChildren = async (options: StopAllChildrenOptions = {}): Promise<void> => {
   await creditOfficerChild.stop();
+  await watchtowerChild?.stop();
   for (const child of hubChildren) {
     clearChildRestartTimer(child);
     child.recoveryInProgress = false;
@@ -1309,6 +1327,7 @@ const computeAggregatedHealth = (options: {
       height: sourceHeights.length > 0 ? Math.max(...sourceHeights) : null,
       ...orchestratorCodeFingerprint,
       owner: 'orchestrator',
+      ...(attached ? { attachedChainIds } : {}),
     },
     coreOk,
     systemOk,
@@ -1463,8 +1482,51 @@ const {
   isOrchestratorShutdownStarted: () => orchestratorShutdownStarted,
 });
 
+/** Clear and redeploy the disposable chains, or keep every saved byte of a preserved testnet. */
+const prepareTestnetState = async (preserveState: boolean): Promise<void> => {
+  if (!preserveState && process.env['USE_ANVIL'] === 'true') {
+    await resetLocalAnvilChains(jurisdictionsConfig);
+    meshLog.info('local_anvil.reset_complete', {
+      rpcUrls: Object.values(jurisdictionsConfig.rpcUrls ?? {}).filter(Boolean).length,
+    });
+  }
+  if (preserveState) {
+    if (!existsSync(args.dbRoot)) {
+      throw new Error(`PRESERVE_STATE_DB_ROOT_MISSING:${args.dbRoot}`);
+    }
+    if (!existsSync(shardJurisdictionsPath)) {
+      throw new Error(`PRESERVE_STATE_JURISDICTIONS_MISSING:${shardJurisdictionsPath}`);
+    }
+  } else if (existsSync(args.dbRoot)) {
+    rmSync(args.dbRoot, { recursive: true, force: true });
+  }
+  mkdirSync(args.dbRoot, { recursive: true });
+  if (!preserveState) {
+    seedShardJurisdictions(jurisdictionsConfig);
+    const primaryProvision = await provisionPrimaryRpcJurisdictionStack(jurisdictionsConfig);
+    meshLog.info('primary_jurisdiction.ready', {
+      chainId: primaryProvision.chainId,
+      deployed: primaryProvision.deployed,
+      jurisdiction: primaryProvision.key,
+    });
+    await deployRpc2JurisdictionStack(jurisdictionsConfig);
+    syncCanonicalJurisdictionsFromShard(jurisdictionsConfig);
+  }
+};
+
+/** Read both pinned chains and nothing else: an attached start owns neither the contracts nor a way to clear state. */
+const verifyAttachedChains = async (attachExisting: NonNullable<OrchestratorJurisdictionsConfig['attachExisting']>): Promise<void> => {
+  const stacks = await Promise.all([
+    provisionPrimaryRpcJurisdictionStack(jurisdictionsConfig),
+    deployRpc2JurisdictionStack({ ...jurisdictionsConfig, attachExisting }),
+  ]);
+  attachedChainIds = stacks.map(stack => stack.chainId);
+  meshLog.info('attached_chains.verified', { chainIds: attachedChainIds });
+  watchtowerChild?.start();
+};
+
 const runReset = async (options: OrchestratorResetOptions = configuredResetOptions): Promise<void> => {
-  if (jurisdictionsConfig.attachExisting) throw new Error('ATTACH_EXISTING_RESET_FORBIDDEN');
+  if (attached && resetState.startedAt !== null) throw new Error('ATTACH_EXISTING_RESET_FORBIDDEN');
   if (options.enableMarketMaker && !configuredResetOptions.enableMarketMaker) {
     throw new Error('RESET_MARKET_MAKER_NOT_CONFIGURED');
   }
@@ -1492,43 +1554,21 @@ const runReset = async (options: OrchestratorResetOptions = configuredResetOptio
     const clearStartedAt = startTiming('reset_clear_state');
     clearRelayState();
     await reapStaleManagedChildren();
-    if (!preserveState && process.env['USE_ANVIL'] === 'true') {
-      await resetLocalAnvilChains(jurisdictionsConfig);
-      meshLog.info('local_anvil.reset_complete', {
-        rpcUrls: Object.values(jurisdictionsConfig.rpcUrls ?? {}).filter(Boolean).length,
-      });
-    }
-    if (preserveState) {
-      if (!existsSync(args.dbRoot)) {
-        throw new Error(`PRESERVE_STATE_DB_ROOT_MISSING:${args.dbRoot}`);
-      }
-      if (!existsSync(shardJurisdictionsPath)) {
-        throw new Error(`PRESERVE_STATE_JURISDICTIONS_MISSING:${shardJurisdictionsPath}`);
-      }
-    } else if (existsSync(args.dbRoot)) {
-      rmSync(args.dbRoot, { recursive: true, force: true });
-    }
-    mkdirSync(args.dbRoot, { recursive: true });
-    if (!preserveState) {
-      seedShardJurisdictions(jurisdictionsConfig);
-      const primaryProvision = await provisionPrimaryRpcJurisdictionStack(jurisdictionsConfig);
-      meshLog.info('primary_jurisdiction.ready', {
-        chainId: primaryProvision.chainId,
-        deployed: primaryProvision.deployed,
-        jurisdiction: primaryProvision.key,
-      });
-      await deployRpc2JurisdictionStack(jurisdictionsConfig);
-      syncCanonicalJurisdictionsFromShard(jurisdictionsConfig);
-    }
+    if (jurisdictionsConfig.attachExisting) await verifyAttachedChains(jurisdictionsConfig.attachExisting);
+    else await prepareTestnetState(preserveState);
     finishTiming('reset_clear_state', clearStartedAt);
 
     const h1 = hubChildren[0]!;
     const h23 = hubChildren.slice(1);
 
     const spawnH1StartedAt = startTiming('reset_spawn_h1');
+    const h1Spawned = spawnHub(h1).finally(() => finishTiming('reset_spawn_h1', spawnH1StartedAt));
+    // The relay verifies profiles at H1. Restored hubs announce theirs at once, so without this wait
+    // every update would record an incident, and an open incident fails the release proof.
+    if (attached) await h1Spawned.then(() => waitForHubSelfReady(h1));
     const spawnH23StartedAt = startTiming('reset_spawn_h23');
     await Promise.all([
-      spawnHub(h1).finally(() => finishTiming('reset_spawn_h1', spawnH1StartedAt)),
+      h1Spawned,
       Promise.all(h23.map(child => spawnHub(child)))
         .finally(() => finishTiming('reset_spawn_h23', spawnH23StartedAt)),
     ]);
@@ -1733,7 +1773,7 @@ const handleMetadataRequest = (
       safeStringify({
         name: 'mesh-control',
         relayUrl,
-        rpcUrl: args.rpcUrl,
+        rpcUrl: attached ? '/rpc' : args.rpcUrl,
         host: args.host,
         port: args.port,
         mmEnabled: args.mmEnabled,
@@ -1969,7 +2009,7 @@ const requestShutdown = (signal: NodeJS.Signals): void => {
 process.on('SIGTERM', () => { requestShutdown('SIGTERM'); });
 process.on('SIGINT', () => { requestShutdown('SIGINT'); });
 console.log(
-  `CONTROL_READY host=${args.host} port=${args.port} relay=${relayUrl} rpc=${args.rpcUrl} mm=${args.mmEnabled ? 'on' : 'off'} custody=${args.custodyEnabled ? 'on' : 'off'} reset=${args.resetAllowed ? 'on' : 'off'} deferInitialReset=${args.deferInitialReset ? 'on' : 'off'}`,
+  `CONTROL_READY host=${args.host} port=${args.port} relay=${relayUrl} rpc=${attached ? new URL(args.rpcUrl).origin : args.rpcUrl} mm=${args.mmEnabled ? 'on' : 'off'} custody=${args.custodyEnabled ? 'on' : 'off'} reset=${args.resetAllowed ? 'on' : 'off'} deferInitialReset=${args.deferInitialReset ? 'on' : 'off'}`,
 );
 
 assertMinDiskFree();

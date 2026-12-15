@@ -5,6 +5,7 @@ import type { RuntimeSecurityIncidentTelemetry } from '../../protocol/errors/sec
 import type { ManagedChild, ManagedIdentity } from './bootstrap/custody-bootstrap';
 import type { ChildFailureHistory } from './process/child-recovery-policy';
 import type { StorageHealth } from '../../support/storage-monitor';
+import type { AttachedRecord } from './j-select/operator-pair';
 
 export type Args = {
   host: string;
@@ -29,6 +30,8 @@ export type Args = {
   walletUrl: string;
   /** Hub whose own disputes are never auto-finalized; set only by the E2E dispute stand. */
   manualDisputeHub: string;
+  /** Pinned operator record of two existing chains. Nothing in this mode may reset, mint or fund. */
+  attached?: AttachedRecord;
 };
 
 export type OrchestratorSocketType = 'relay' | 'market';
@@ -376,6 +379,8 @@ export type AggregatedHealth = {
     dirty: boolean;
     computedAt: number;
     owner: string;
+    /** Chain ids the attached RPC endpoints answered with at this start. */
+    attachedChainIds?: number[];
   };
   coreOk: boolean;
   systemOk: boolean;

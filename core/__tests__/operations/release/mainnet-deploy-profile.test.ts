@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -14,14 +15,18 @@ const stack = (byte: string) => ({
   entityRegistry: address('c'),
   clauseEvaluator: address('d'),
 });
-const ethereum = { chainId: 1, rpc: 'https://eth.example/rpc', status: 'active', contracts: stack('a') };
-const tron = { chainId: 728126428, rpc: 'https://tron.example/jsonrpc', status: 'active', contracts: stack('e') };
+const runtime = { status: 'active', blockTimeMs: 1000, entityRegistryDeploymentBlock: 2, explorer: '', currency: 'USD' };
+const ethereum = { ...runtime, name: 'Ethereum', mode: 'rpc', chainId: 1, rpc: 'https://eth.example/rpc', contracts: stack('a') };
+const tron = { ...runtime, name: 'TRON', mode: 'tron', chainId: 728126428, rpc: 'https://tron.example/jsonrpc', contracts: stack('e'),
+  tronFullHost: 'https://tron.example', tronSolidityHost: 'https://solid.example' };
+const recordText = (jurisdictions: Record<string, unknown>): string => safeStringify({ version: '1', lastUpdated: '2026-01-01T00:00:00Z',
+  defaults: { timeout: 1000, retryAttempts: 1, gasLimit: 100000 }, jurisdictions });
 
 const runGuard = (jurisdictions: Record<string, unknown>): { code: number; text: string } => {
   const dir = mkdtempSync(join(tmpdir(), 'xln-mainnet-profile-'));
   try {
     const file = join(dir, 'mainnet.json');
-    writeFileSync(file, safeStringify({ jurisdictions }));
+    writeFileSync(file, recordText(jurisdictions));
     const run = Bun.spawnSync({ cmd: ['bun', GUARD, file], cwd: repoRoot, stdout: 'pipe', stderr: 'pipe' });
     return { code: run.exitCode, text: `${run.stdout.toString()}${run.stderr.toString()}` };
   } finally {
@@ -32,7 +37,10 @@ const runGuard = (jurisdictions: Record<string, unknown>): { code: number; text:
 test('a real-funds EVM + native TRON record is accepted without any chain access', () => {
   const result = runGuard({ 'ethereum-mainnet': ethereum, 'tron-mainnet': tron });
   expect(result.code, result.text).toBe(0);
-  expect(result.text).toContain('MAINNET_PROFILE_OK active=ethereum-mainnet+tron-mainnet');
+  expect(result.text).toContain('MAINNET_PROFILE_OK active=ethereum-mainnet+tron-mainnet sha256=');
+  const incomplete = runGuard({ 'ethereum-mainnet': ethereum, 'tron-mainnet': { ...tron, tronSolidityHost: undefined } });
+  expect(incomplete.code).toBe(1);
+  expect(incomplete.text).toContain('PREFLIGHT_TRON_SOLIDITY_HOST_REQUIRED');
 });
 
 test('the wrong network is refused: local, valueless, self-hosted and unknown chains never pass as mainnet', () => {
@@ -80,7 +88,7 @@ test('deploy CLI checks mainnet profiles before any local or remote deployment a
   try {
     const calls = join(dir, 'calls');
     const valid = join(dir, 'mainnet.json');
-    writeFileSync(valid, safeStringify({ jurisdictions: { ethereum, tron } }));
+    writeFileSync(valid, recordText({ ethereum, tron }));
     writeFileSync(calls, '');
     // Only the real, read-only profile and Bun version checks may run in this PATH.
     const stub = join(dir, 'refuse-deploy-command');
@@ -101,31 +109,37 @@ exit 97
       env: { PATH: dir, TEST_BUN: process.execPath, DEPLOY_CALLS: calls, XLN_MAINNET_PROFILE: profile, XLN_MAINNET: mainnetEnv },
       stdout: 'pipe', stderr: 'pipe',
     });
-    const remote = ['--remote', 'unused.invalid', '--push'];
-    const profiles = [
-      [join(dir, 'absent.json'), 'ENOENT'],
-      [join(repoRoot, 'jurisdictions/deployments/testnet.json'), 'DEPLOY_MAINNET_PROFILE_INVALID'],
-      [valid, 'DEPLOY_MAINNET_RUNTIME_TOPOLOGY_NOT_WIRED'],
-    ] as const;
-    for (const [profile, error] of profiles) {
-      for (const mode of [[], ['--frontend', '--code-only'], ['--runtime-only'], ['--frontend-only'], ['--rpc-proxy-only']]) {
-        for (const target of [remote, []]) {
-          const args = ['--mainnet', ...target, ...mode];
-          const result = run(args, profile);
-          expect(result.exitCode, args.join(' ')).toBe(1);
-          expect(result.stderr.toString(), args.join(' ')).toContain(error);
-          expect(readFileSync(calls, 'utf8'), args.join(' ')).toBe('');
-        }
+    const remote = ['--remote', 'root@unused.invalid', '--push'];
+    const origin = ['--origin', 'https://bank.example'];
+    const refused: Array<[string[], string, string]> = [
+      [[...remote, ...origin], join(dir, 'absent.json'), 'ENOENT'],
+      [[...remote, ...origin], join(repoRoot, 'jurisdictions/deployments/testnet.json'), 'DEPLOY_MAINNET_PROFILE_INVALID'],
+      [[...origin], valid, 'DEPLOY_MAINNET_TARGET_REQUIRED'],
+      [[...origin, '--remote', 'host; id'], valid, 'DEPLOY_MAINNET_TARGET_REQUIRED'],
+      [[...remote], valid, 'DEPLOY_MAINNET_ORIGIN_REQUIRED'],
+      [[...remote, '--origin'], valid, 'DEPLOY_MAINNET_ORIGIN_REQUIRED'],
+      [[...remote, '--origin', 'http://bank.example'], valid, 'DEPLOY_MAINNET_ORIGIN_REQUIRED'],
+      [[...remote, '--origin', "https://bank.example'; id"], valid, 'DEPLOY_MAINNET_ORIGIN_REQUIRED'],
+      ...['--runtime-only', '--frontend-only', '--rpc-proxy-only'].map((mode): [string[], string, string] =>
+        [[...remote, ...origin, mode], valid, 'DEPLOY_MAINNET_PARTIAL_ROLLOUT_FORBIDDEN']),
+      ...['--reset-mesh', '--fresh'].map((mode): [string[], string, string] =>
+        [[...remote, ...origin, mode], valid, 'DEPLOY_MAINNET_RESET_FORBIDDEN']),
+    ];
+    for (const [args, profile, error] of refused) {
+      for (const [flags, env] of [[['--mainnet', ...args], '0'], [args, '1']] as const) {
+        const result = run([...flags], profile, env);
+        expect(result.exitCode, args.join(' ')).toBe(1);
+        expect(result.stderr.toString(), args.join(' ')).toContain(error);
+        expect(readFileSync(calls, 'utf8'), args.join(' ')).toBe('');
       }
     }
-    const envMainnet = run([...remote, '--frontend-only'], valid, '1');
-    expect(envMainnet.exitCode).toBe(1);
-    expect(envMainnet.stderr.toString()).toContain('DEPLOY_MAINNET_RUNTIME_TOPOLOGY_NOT_WIRED');
-    expect(readFileSync(calls, 'utf8')).toBe('');
+    const misplaced = run([...remote, ...origin], valid);
+    expect(misplaced.exitCode).toBe(1);
+    expect(misplaced.stderr.toString()).toContain('DEPLOY_ORIGIN_REQUIRES_MAINNET');
 
     // An ordinary testnet runtime still reaches dependency installation, intercepted here.
     expect(run(['--runtime-only'], valid).exitCode).toBe(97);
-    expect(readFileSync(calls, 'utf8')).toBe('bun:install\n');
+    expect(readFileSync(calls, 'utf8')).toBe('pm2:pid\nbun:install\n');
     writeFileSync(calls, '');
     expect(run([...remote, '--production', '--frontend-only'], valid).exitCode).toBe(97);
     expect(readFileSync(calls, 'utf8')).toContain('tools/release-snapshot/assert-clean.ts');
@@ -133,6 +147,145 @@ exit 97
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** A checkout with only the deploy script in it; every command it calls is recorded and never reaches a host. */
+const createRollout = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xln-mainnet-rollout-'));
+  const root = join(dir, 'repo');
+  const bin = join(dir, 'bin');
+  const calls = join(dir, 'calls');
+  for (const path of [bin, join(root, 'scripts/lib'), join(root, 'scripts/deployment'), ...['core', 'frontend', 'ui', 'jurisdictions/build-tron'].map(name => join(root, name))]) {
+    mkdirSync(path, { recursive: true });
+  }
+  for (const file of ['package.json', 'scripts/lib/start-common.sh', 'scripts/deployment/deploy-platform.sh', 'scripts/deployment/prepare-remote-main.sh']) {
+    copyFileSync(join(repoRoot, file), join(root, file));
+  }
+  for (const file of ['scripts/sync-contract-artifacts.sh', 'scripts/build-runtime.sh', 'scripts/deployment/web-artifacts.sh']) {
+    writeFileSync(join(root, file), '#!/bin/sh\n', { mode: 0o755 });
+  }
+  const record = join(dir, 'mainnet.json');
+  writeFileSync(record, recordText({ ethereum, tron }));
+  const stub = join(dir, 'stub');
+  writeFileSync(stub, `#!/bin/sh
+name="\${0##*/}"
+case "$name:$1" in
+  bun:-p|bun:--version) exec "$TEST_BUN" "$@" ;;
+  bun:${GUARD}) exec "$TEST_BUN" "$REAL_ROOT/$1" "$2" ;;
+  git:rev-parse) case "$*" in *verify*) echo ${'a1'.repeat(20)} ;; *) echo a1a1a1 ;; esac; exit 0 ;;
+  git:status) exit 0 ;;
+esac
+printf '%s\\0' "$name $*" >> "$CALLS"
+if [ "$name" = ssh ]; then cat >> "$CALLS.stdin"; fi
+case "$name $*" in $FAIL_AT) exit 41 ;; esac
+`, { mode: 0o755 });
+  for (const name of ['bun', 'git', 'ssh', 'scp', 'tar', 'pm2']) symlinkSync(stub, join(bin, name));
+  for (const name of ['bash', 'dirname', 'basename', 'mktemp', 'rm', 'date', 'cat', 'sleep']) symlinkSync(Bun.which(name)!, join(bin, name));
+  const run = (failAt = 'never', mode = ['--mainnet', '--code-only', '--origin', 'https://bank.example']) => {
+    for (const file of [calls, `${calls}.stdin`]) writeFileSync(file, '');
+    const result = Bun.spawnSync({
+      cmd: ['/bin/bash', join(root, 'scripts/deployment/deploy-platform.sh'), ...mode, '--remote', 'bank@host.example'],
+      cwd: dir, stdout: 'pipe', stderr: 'pipe',
+      env: { PATH: bin, TMPDIR: dir, TEST_BUN: process.execPath, REAL_ROOT: repoRoot, CALLS: calls, FAIL_AT: failAt, XLN_MAINNET_PROFILE: record },
+    });
+    return { code: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString(),
+      calls: readFileSync(calls, 'utf8').split('\0').filter(Boolean), stdin: readFileSync(`${calls}.stdin`, 'utf8') };
+  };
+  return { dir, record, run };
+};
+
+test('one command uploads, plans, replaces only the mainnet process and then proves the commit and both chains', () => {
+  const rollout = createRollout();
+  try {
+    const result = rollout.run();
+    expect(result.code, result.err).toBe(0);
+    const sha256 = createHash('sha256').update(readFileSync(rollout.record)).digest('hex');
+    expect(result.out).toContain(`DEPLOY_MAINNET_OK commit=${'a1'.repeat(20)} record=${sha256} origin=https://bank.example`);
+    expect(result.stdin).toBe(readFileSync(rollout.record, 'utf8'));
+    const at = (text: string) => result.calls.findIndex(call => call.includes(text));
+    const order = ['release-snapshot/assert-clean.ts', 'DEPLOY_MAINNET_HOST_RUNS_TESTNET', 'contracts:tron:compile', 'scp ', 'pm2 start', 'prod-health-smoke.ts', ':8093/ws'].map(at);
+    expect(order.every(index => index >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((left, right) => left - right));
+
+    const host = result.calls[at('pm2 start')]!;
+    const steps = ['REMOTE_DEPLOY_DIRTY_SOURCE', 'bun install --frozen-lockfile', 'start-mainnet.sh --plan', 'web-artifacts.sh install', 'pm2 delete xln-mainnet',
+      'pm2 start scripts/operations/start-mainnet.sh --name xln-mainnet', 'pm2 save', 'watch-prod-bootstrap.ts http://127.0.0.1:28080/api/health'].map(step => host.indexOf(step));
+    expect(steps.every(index => index >= 0)).toBe(true);
+    expect(steps).toEqual([...steps].sort((left, right) => left - right));
+    for (const word of ['reset-mesh', '--fresh', 'start-server.sh', 'start-anvil', 'pkill', './scripts/deployment/deploy-platform.sh', 'rm -rf']) expect(host).not.toContain(word);
+    const smoke = result.calls[at('prod-health-smoke.ts')]!;
+    expect(smoke).toContain(`https://bank.example --expected-git-head ${'a1'.repeat(20)} --require-clean-source --expected-hubs 3`);
+    expect(smoke).toContain('--expected-chain-ids 1,728126428 --expected-towers 1 --tower-url https://bank.example/api/tower/healthz');
+  } finally {
+    rmSync(rollout.dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test('a testnet rollout to the mainnet host stops before it changes that host', () => {
+  const rollout = createRollout();
+  try {
+    const result = rollout.run('never', ['--runtime-only', '--production', '--reset-mesh']);
+    const host = result.calls.find(call => call.startsWith('ssh '))!.replace('ssh bank@host.example ', '');
+    const marker = 'assert_remote_main_clean() {';
+    expect(host).toContain(marker);
+    const bin = join(rollout.dir, 'host-bin');
+    mkdirSync(join(rollout.dir, 'xln'));
+    mkdirSync(bin);
+    const guard = `${host.slice(0, host.indexOf(marker))}\necho REACHED_CHECKOUT\n`;
+    for (const [running, reached] of [['xln-mainnet', false], ['xln-server', true]] as const) {
+      writeFileSync(join(bin, 'pm2'), `#!/bin/sh\n[ "$2" = "${running}" ] && echo 4242\nexit 0\n`, { mode: 0o755 });
+      const guarded = Bun.spawnSync({ cmd: ['/bin/bash', '-c', guard], env: { PATH: `${bin}:/usr/bin:/bin`, HOME: rollout.dir }, stdout: 'pipe', stderr: 'pipe' });
+      expect(guarded.stdout.toString().includes('REACHED_CHECKOUT')).toBe(reached);
+      expect(guarded.stderr.toString().includes('DEPLOY_TESTNET_HOST_RUNS_MAINNET')).toBe(!reached);
+    }
+  } finally {
+    rmSync(rollout.dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test('the command fails when the host refuses, the rollout fails or the public health proof fails', () => {
+  const rollout = createRollout();
+  try {
+    for (const [failAt, last] of [['ssh*HOST_RUNS_TESTNET*', 'ssh'], ['ssh*pm2*start*', 'ssh'], ['*prod-health-smoke*', 'bun']] as const) {
+      const result = rollout.run(failAt);
+      expect(result.code, failAt).not.toBe(0);
+      expect(result.out, failAt).not.toContain('DEPLOY_MAINNET_OK');
+      if (last === 'ssh') expect(result.calls.at(-1)!.startsWith('ssh '), failAt).toBe(true);
+    }
+  } finally {
+    rmSync(rollout.dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test('the host check refuses a testnet host and a missing state root before it writes the record', () => {
+  const rollout = createRollout();
+  try {
+    const preflight = rollout.run().calls.find(call => call.includes('DEPLOY_MAINNET_HOST_RUNS_TESTNET'))!.replace('ssh bank@host.example ', '');
+    const state = join(rollout.dir, 'state');
+    const bin = join(rollout.dir, 'host-bin');
+    mkdirSync(bin);
+    const check = (runningService: string) => {
+      writeFileSync(join(bin, 'pm2'), `#!/bin/sh\n[ "$2" = "${runningService}" ] && echo 4242\nexit 0\n`, { mode: 0o755 });
+      chmodSync(join(bin, 'pm2'), 0o755);
+      return Bun.spawnSync({ cmd: ['/bin/sh', '-c', preflight.replace('/var/lib/xln-mainnet', state)], stdin: Buffer.from('record-bytes'),
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: rollout.dir }, stdout: 'pipe', stderr: 'pipe' });
+    };
+    expect(check('none').stderr.toString()).toContain('DEPLOY_MAINNET_STATE_ROOT_MISSING');
+    expect(existsSync(state)).toBe(false);
+    mkdirSync(state);
+    for (const service of ['xln-server', 'anvil', 'anvil2']) {
+      const result = check(service);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain(`DEPLOY_MAINNET_HOST_RUNS_TESTNET:${service}`);
+      expect(existsSync(join(state, 'records'))).toBe(false);
+    }
+    expect(check('xln-mainnet').exitCode).toBe(0);
+    const written = join(state, 'records', `${createHash('sha256').update(readFileSync(rollout.record)).digest('hex')}.json`);
+    expect(readFileSync(written, 'utf8')).toBe('record-bytes');
+    expect(statSync(written).mode & 0o777).toBe(0o600);
+  } finally {
+    rmSync(rollout.dir, { recursive: true, force: true });
+  }
+}, 30_000);
 
 test('the mainnet package command still carries --mainnet and never a reset', () => {
   const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { scripts: Record<string, string> };

@@ -5,7 +5,7 @@ import { safeStringify } from '../../../../protocol/serialization';
 import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';
 import { writeInheritedChildSecrets } from '../../../../support/process/child-secrets';
 import type { ManagedPeerIdentity } from '../../market-maker/identity-resolver';
-import { buildAttachedHubJurisdictionPlan, type AttachedHubRecord, type AttachedHubPlan } from '../../j-select/operator-pair';
+import { buildAttachedPlan, type AttachedRecord, type AttachedPlan } from '../../j-select/operator-pair';
 import type { Args, HubChild, ManagedRuntimeSpec } from '../../orchestrator-types';
 import { buildPublicDirectWsUrl } from '../../replica-import/runtime-import-manifest';
 import {
@@ -30,7 +30,7 @@ export type HubSpawnerDeps = {
   args: Pick<Args, 'host' | 'publicWsBaseUrl' | 'rpcUrl' | 'rpcUrls' | 'manualDisputeHub'>;
   relayUrl: string;
   shardJurisdictionsPath: string;
-  attached?: AttachedHubRecord;
+  attached?: AttachedRecord | undefined;
   orchestratorOwnerId: string;
   startupTimeoutMs: number;
   getHubIdentities(): ManagedPeerIdentity[];
@@ -59,7 +59,7 @@ type HubLaunchDeps = Pick<HubSpawnerDeps, 'args' | 'relayUrl' | 'attached' | 'sh
   'buildSecondaryRpcArgs' | 'buildRpcChildEnv'>;
 
 const buildHubInvocation = (
-  child: HubLaunchChild, deps: HubLaunchDeps, source: NodeJS.ProcessEnv, attached?: AttachedHubPlan,
+  child: HubLaunchChild, deps: HubLaunchDeps, source: NodeJS.ProcessEnv, attached?: AttachedPlan,
 ): HubInvocation => {
   const engineArgs = buildHubEngineArgs(child.name, source);
   const processArgs = [
@@ -93,10 +93,10 @@ const buildHubInvocation = (
 };
 
 export const prepareHubProcess = (child: HubLaunchChild, deps: HubLaunchDeps, source = process.env) => {
-  if (deps.attached && (child.name !== 'H1' || resolve(deps.shardJurisdictionsPath) !== resolve(deps.attached.recordPath))) {
-    throw new Error('ATTACHED_H1_LAUNCH_CONTEXT_MISMATCH');
+  if (deps.attached && resolve(deps.shardJurisdictionsPath) !== resolve(deps.attached.recordPath)) {
+    throw new Error('ATTACHED_HUB_LAUNCH_CONTEXT_MISMATCH');
   }
-  const attached = deps.attached ? buildAttachedHubJurisdictionPlan(deps.attached, source) : undefined;
+  const attached = deps.attached ? buildAttachedPlan(deps.attached, source) : undefined;
   return {
     ...buildHubInvocation(child, deps, source, attached),
     env: sanitizeChildProcessEnv(buildHubChildProcessEnv({

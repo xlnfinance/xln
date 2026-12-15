@@ -12,8 +12,10 @@
  *
  * Usage: bun assert-mainnet-profile.ts <deployment-record.json>
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DEV_CHAIN_IDS, TRON_CHAIN_IDS, VALUELESS_CHAIN_IDS } from '../../../jurisdiction/adapter/chain-ids';
+import { buildAttachedPlan } from '../../../node/orchestrator/j-select/operator-pair';
 
 const REAL_FUNDS_EVM_CHAIN_ID = 1;
 const REAL_FUNDS_TRON_CHAIN_ID = 728126428;
@@ -62,7 +64,8 @@ const problemsOf = (id: string, record: JurisdictionRecord): string[] =>
 const main = (): void => {
   const file = process.argv[2];
   if (!file) throw new Error('MAINNET_PROFILE_PATH_REQUIRED');
-  const parsed = JSON.parse(readFileSync(file, 'utf8')) as { jurisdictions?: Record<string, JurisdictionRecord> };
+  const bytes = readFileSync(file);
+  const parsed = JSON.parse(bytes.toString('utf8')) as { jurisdictions?: Record<string, JurisdictionRecord> };
   const entries = Object.entries(parsed.jurisdictions ?? {});
   const active = entries.filter(([, record]) => record.status === 'active');
   const problems = active.flatMap(([id, record]) => problemsOf(id, record));
@@ -70,7 +73,10 @@ const main = (): void => {
   if (!chains.has(REAL_FUNDS_EVM_CHAIN_ID)) problems.push('missing_active_ethereum_mainnet:1');
   if (!chains.has(REAL_FUNDS_TRON_CHAIN_ID)) problems.push('missing_active_tron_mainnet:728126428');
   if (problems.length > 0) throw new Error(`DEPLOY_MAINNET_PROFILE_INVALID:${problems.join(',')}`);
-  console.log(`MAINNET_PROFILE_OK active=${active.map(([id]) => id).join('+')}`);
+  // The stack starts from these exact bytes, so a record it would refuse is refused here as well.
+  const recordSha256 = createHash('sha256').update(bytes).digest('hex');
+  buildAttachedPlan({ recordPath: file, recordSha256 }, {});
+  console.log(`MAINNET_PROFILE_OK active=${active.map(([id]) => id).join('+')} sha256=${recordSha256}`);
 };
 
 try {

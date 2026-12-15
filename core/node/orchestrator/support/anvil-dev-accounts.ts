@@ -43,3 +43,10 @@ export const deriveAnvilDevPrivateKey = (index: number): string => {
   const mnemonic = Mnemonic.fromPhrase(process.env['ANVIL_MNEMONIC'] || DEFAULT_ANVIL_MNEMONIC);
   return HDNodeWallet.fromMnemonic(mnemonic, getIndexedAccountPath(index)).privateKey;
 };
+
+/** Anvil publishes its mnemonic, so a key derived from it protects nothing. */
+export const isPublicDevPrivateKey = (privateKey: string): boolean => {
+  const mnemonic = Mnemonic.fromPhrase(DEFAULT_ANVIL_MNEMONIC);
+  return Array.from({ length: 20 }, (_, index) =>
+    HDNodeWallet.fromMnemonic(mnemonic, getIndexedAccountPath(index)).privateKey).includes(privateKey.toLowerCase());
+};

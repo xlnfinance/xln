@@ -14,6 +14,7 @@ type HealthSmokeArgs = {
   expectedGitHead: string | null;
   expectedCodeHash: string | null;
   requireCleanSource: boolean;
+  expectedChainIds: number[] | null;
   towerUrls: string[];
 };
 
@@ -66,6 +67,33 @@ const splitUrlList = (value: string | undefined): string[] =>
     .split(',')
     .map(part => part.trim())
     .filter(Boolean);
+
+export const parseExpectedChainIds = (raw: string | true | undefined): number[] | null => {
+  if (raw === undefined) return null;
+  const chainIds = String(raw).split(',').map(Number);
+  if (chainIds.some(chainId => !Number.isSafeInteger(chainId) || chainId <= 0)) {
+    throw new Error(`Invalid --expected-chain-ids=${String(raw)}`);
+  }
+  return chainIds;
+};
+
+/** An attached stack reports the ids its endpoints answered with; a testnet stack reports none and fails here. */
+export const validateAttachedChains = (source: { attachedChainIds?: unknown } | undefined, expected: number[]): string[] => {
+  const actual = source?.attachedChainIds;
+  return Array.isArray(actual) && actual.length === expected.length && expected.every((chainId, index) => actual[index] === chainId)
+    ? [] : [`ATTACHED_CHAIN_IDS_MISMATCH:expected=${expected.join(',')}:actual=${JSON.stringify(actual ?? null)}`];
+};
+
+const readPublicChainId = async (url: string, timeoutMs: number): Promise<number> => {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const payload = await response.json() as { result?: unknown };
+  return Number(payload.result);
+};
 
 const parseArgs = (): HealthSmokeArgs => {
   const flags = new Map<string, string | true>();
@@ -138,6 +166,7 @@ const parseArgs = (): HealthSmokeArgs => {
     expectedGitHead,
     expectedCodeHash,
     requireCleanSource: flags.has('--require-clean-source') || process.env['XLN_REQUIRE_CLEAN_SOURCE'] === '1',
+    expectedChainIds: parseExpectedChainIds(flags.get('--expected-chain-ids')),
     towerUrls: [
       ...towerUrls,
       ...splitUrlList(process.env['XLN_CAPPED_TESTNET_TOWER_URLS']),
@@ -400,7 +429,7 @@ const main = async (): Promise<void> => {
     custody?: { ok?: boolean };
     hubs?: Array<{ name?: string; online?: boolean; selfRelayPresence?: boolean }>;
     relay?: { clientCount?: number; activeClientCount?: number };
-    source?: { gitHead?: unknown; codeHash?: unknown; dirty?: unknown };
+    source?: { gitHead?: unknown; codeHash?: unknown; dirty?: unknown; attachedChainIds?: unknown };
   };
 
   let metrics = '';
@@ -420,6 +449,15 @@ const main = async (): Promise<void> => {
     requireClean: args.requireCleanSource,
   });
   requireCondition(sourceErrors.length === 0, sourceErrors.join(';'));
+  if (args.expectedChainIds !== null) {
+    const chainErrors = validateAttachedChains(health.source, args.expectedChainIds);
+    requireCondition(chainErrors.length === 0, chainErrors.join(';'));
+    for (const [index, chainId] of args.expectedChainIds.entries()) {
+      const path = index === 0 ? '/rpc' : `/rpc${index + 1}`;
+      const actual = await readPublicChainId(`${args.baseUrl}${path}`, args.timeoutMs);
+      requireCondition(actual === chainId, `PUBLIC_RPC_CHAIN_ID_MISMATCH:${path}:expected=${chainId}:actual=${actual}`);
+    }
+  }
 
   requireCondition(health.coreOk === true, `health.coreOk is not true: ${healthSummary}`);
   requireCondition(health.systemOk === true, `health.systemOk is not true: ${healthSummary}`);
