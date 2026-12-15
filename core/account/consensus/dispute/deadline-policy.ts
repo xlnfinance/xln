@@ -29,7 +29,8 @@ export type AccountInputSecurityContext = {
 
 export type IncomingDeadlineViolation = {
   reason: string;
-  disposition: 'reject' | 'dispute';
+  /** `stale` can only get worse: our clock grows and the committed state does not change. */
+  disposition: 'reject' | 'stale' | 'dispute';
   evidenceSecrets: Array<{ hashlock: string; secret: string }>;
 };
 
@@ -46,11 +47,10 @@ export function isHtlcSecretEnforcementWindowClosed(
   );
 }
 
-const rejectedDeadline = (reason: string): IncomingDeadlineViolation => ({
-  reason,
-  disposition: 'reject',
-  evidenceSecrets: [],
-});
+const rejectedDeadline = (
+  reason: string,
+  disposition: 'reject' | 'stale' = 'reject',
+): IncomingDeadlineViolation => ({ reason, disposition, evidenceSecrets: [] });
 
 const frameClockExpired = (lock: Pick<HtlcLock, 'timelock' | 'revealBeforeHeight'>, frame: AccountFrame): boolean =>
   isHtlcDeadlineExpired(lock, { timestamp: frame.timestamp, jHeight: frame.jHeight });
@@ -100,6 +100,7 @@ const inspectPolicyNotice = (
     < scan.context.entityTimestamp + next.previous.noticePeriodSeconds * 1000) {
     return rejectedDeadline(
       `REBALANCE_POLICY_NOTICE_TOO_SHORT: token=${tx.data.tokenId} version=${tx.data.policyVersion}`,
+      'stale',
     );
   }
   scan.policies.set(tx.data.tokenId, next);
@@ -150,6 +151,14 @@ const inspectHtlcDeadline = (
     const rawSecret = tx.data.secret;
     const verifiedSecret = validHtlcSecret(lock, rawSecret);
     if (verifiedSecret && isHtlcSecretEnforcementWindowClosed(lock, scan.context)) {
+      // Only the beneficiary's late reveal threatens us: we owe that lock and
+      // must enforce it on chain. The payer of a lock can only give its own
+      // money away, so refusing costs nobody. Counterexample: the payer signs
+      // [htlc_lock, htlc_resolve(secret)]; a dispute would need evidence for a
+      // lock that the last signed state does not hold.
+      if (scan.proposerIsLeft === lock.senderIsLeft) {
+        return rejectedDeadline(`HTLC_SECRET_REVEALED_BY_PAYER: lock=${tx.data.lockId}`);
+      }
       return {
         reason: `HTLC_SECRET_ENFORCEMENT_WINDOW_TOO_SHORT: lock=${tx.data.lockId} reserve=${enforcementReserveMs}ms localTimestamp=${scan.context.entityTimestamp}`,
         disposition: 'dispute',
@@ -206,6 +215,15 @@ const isClockPricedAccountTx = (tx: AccountTx): boolean =>
   || tx.type === 'lending_close_request'
   || tx.type === 'lending_close_payout';
 
+/**
+ * A receiver clock can refuse these for good, and the proposer then withdraws
+ * the whole frame. They never share one with other work. Counterexample:
+ * [settle_transition(hanko), request_collateral] is withdrawn, but the peer
+ * keeps the settlement Hanko and the next frame signs a second one.
+ */
+export const isClockRefusableAccountTx = (tx: AccountTx): boolean =>
+  isClockPricedAccountTx(tx) || tx.type === 'rebalance_policy';
+
 const inspectClockPricedTx = (
   tx: AccountTx,
   frame: AccountFrame,
@@ -219,6 +237,7 @@ const inspectClockPricedTx = (
   if (frame.timestamp + ACCOUNT_NETWORK_ALLOWANCE_MS < context.entityTimestamp) {
     return rejectedDeadline(
       `ACCOUNT_CLOCK_BACKDATED_FOR_TERMS: type=${tx.type} frame=${frame.timestamp} receiver=${context.entityTimestamp}`,
+      'stale',
     );
   }
   if (previousFrameTimestamp !== undefined && frame.timestamp < previousFrameTimestamp) {

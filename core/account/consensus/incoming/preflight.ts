@@ -12,7 +12,11 @@ import {
   accountTxAdmissionInputCode,
 } from '../../tx/admission-policy';
 import { accountInputProposal } from '../flush';
-import { getIncomingAccountDeadlineViolation, type AccountInputSecurityContext } from '../dispute/deadline-policy';
+import {
+  getIncomingAccountDeadlineViolation,
+  isClockRefusableAccountTx,
+  type AccountInputSecurityContext,
+} from '../dispute/deadline-policy';
 import { resolveSameHeightIncomingFrame } from './collision';
 import { describeAccountState } from './replay';
 import type { AccountCommittedFrame, HandleAccountInputResult } from '../types';
@@ -31,6 +35,7 @@ export type IncomingFramePreflightResult =
       frameJHeight: number;
       rollbackPendingFrame: boolean;
     }
+  | { kind: 'stale'; receivedFrame: AccountFrame; proposerIsLeft: boolean; reason: string }
   | { kind: 'return'; result: HandleAccountInputResult };
 
 const verifyIncomingFrameHanko = async (
@@ -214,6 +219,14 @@ const validateIncomingFrameTxAdmission = (
       return rejectAccountInput(accountTxAdmissionInputCode(error), error.message, events);
     }
   }
+  const refusable = receivedFrame.accountTxs.filter(isClockRefusableAccountTx).length;
+  if (refusable > 0 && refusable < receivedFrame.accountTxs.length) {
+    return rejectAccountInput(
+      'ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID',
+      `CLOCK_REFUSABLE_TX_NOT_ISOLATED: ${receivedFrame.accountTxs.map(tx => tx.type).join(',')}`,
+      events,
+    );
+  }
   return undefined;
 };
 
@@ -224,7 +237,7 @@ const validateIncomingFrameDeadline = (
   proposerIsLeft: boolean,
   securityContext: AccountInputSecurityContext,
   events: string[],
-): HandleAccountInputResult | undefined => {
+): { staleReason: string } | { result: HandleAccountInputResult } | undefined => {
   const staleByMs = securityContext.entityTimestamp - receivedFrame.timestamp;
   const collateralPriorityRisk = staleByMs > 0 && receivedFrame.accountTxs.some(tx => tx.type === 'request_collateral');
   if (staleByMs > STALE_ACCOUNT_FRAME_WARNING_MS || collateralPriorityRisk) {
@@ -244,14 +257,12 @@ const validateIncomingFrameDeadline = (
     account.currentFrame?.timestamp,
   );
   if (!violation) return undefined;
-  if (violation.disposition === 'reject') {
-    return rejectAccountInput(
-      'ACCOUNT_INPUT_FRAME_DEADLINE_INVALID',
-      violation.reason,
-      events,
-    );
-  }
-  return disputeIncomingFrame(account, input, receivedFrame, violation.reason, violation.evidenceSecrets, events);
+  if (violation.disposition === 'stale') return { staleReason: violation.reason };
+  return {
+    result: violation.disposition === 'reject'
+      ? rejectAccountInput('ACCOUNT_INPUT_FRAME_DEADLINE_INVALID', violation.reason, events)
+      : disputeIncomingFrame(account, input, receivedFrame, violation.reason, violation.evidenceSecrets, events),
+  };
 };
 
 export const preflightIncomingAccountFrame = async (
@@ -314,7 +325,7 @@ export const preflightIncomingAccountFrame = async (
     };
   }
 
-  const deadlineError = validateIncomingFrameDeadline(
+  const deadline = validateIncomingFrameDeadline(
     account,
     input,
     receivedFrame,
@@ -322,7 +333,7 @@ export const preflightIncomingAccountFrame = async (
     securityContext,
     events,
   );
-  if (deadlineError) return { kind: 'return', result: deadlineError };
+  if (deadline && 'result' in deadline) return { kind: 'return', result: deadline.result };
 
   /*
    * Resolve collisions only after authenticating the peer frame. RIGHT's live
@@ -337,6 +348,9 @@ export const preflightIncomingAccountFrame = async (
   );
   if (sameHeightResolution !== true && sameHeightResolution) {
     return { kind: 'return', result: sameHeightResolution };
+  }
+  if (deadline) {
+    return { kind: 'stale', receivedFrame, proposerIsLeft: proposer.proposerIsLeft, reason: deadline.staleReason };
   }
 
   return {

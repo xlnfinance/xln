@@ -26,3 +26,7 @@ The A-machine is bilateral state between two entities. `leftEntity` is always th
 The receiver validates against local entity time and finalized J-height where financial enforcement windows matter. Counterparty-controlled frame time is ordering metadata, not authority over local deadlines.
 
 An `htlc_lock` is the exception: only its signed frame clock can refuse it. A lock that is too late for the receiver costs the receiver nothing, so it is ACKed and then cancelled unrevealed with `deadline_unsafe`; the payer refunds its upstream. A final recipient reveals only while `timelock > now + reserve + one hop delta`, the same rule as a forward.
+
+A frame that a receiver clock has refused for good (`ACCOUNT_CLOCK_BACKDATED_FOR_TERMS`, `REBALANCE_POLICY_NOTICE_TOO_SHORT`) is withdrawn, not left pending. The receiver signs the unchanged committed state at the refused proof nonce plus one and sends it as a `dispute` input; with that proof the proposer drops the frame, queues its transactions again and signs a fresh one. Such transactions never share a frame with any other kind, so a withdrawn frame never takes a payment or a settlement Hanko with it. See `core/account/consensus/incoming/refused-frame.ts`.
+
+The originator of an HTLC never signs its timeout. The next hop refuses one while its own downstream lock is live, and cancels by its own wake once that lock is gone.

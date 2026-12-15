@@ -1,4 +1,4 @@
-import type { EntityCandidateEffect, EntityInput, EntityState } from '../../../../types';
+import type { EntityCandidateEffect, EntityOutput, EntityState } from '../../../../types';
 import type { AccountInput } from '../../../../../types/account';
 import type { AccountJClaimNodeChanges } from '../../../../../types/finance/account-j-claims';
 import type { AccountTxTarget } from '../orderbook/queue';
@@ -11,7 +11,7 @@ import type { CommittedAccountEffects } from '../committed-input';
 
 export interface AccountHandlerResult {
   newState: EntityState;
-  outputs: EntityInput[];
+  outputs: EntityOutput[];
   accountTxs: AccountTxTarget[];
   swapOffersCreated: SwapOfferEvent[];
   swapCancelRequests: SwapCancelRequestEvent[];
@@ -38,7 +38,9 @@ export const buildAccountHandlerResult = (
   forcedAccountInput?: AccountInput,
 ): AccountHandlerResult => ({
   newState,
-  outputs: effects.outputs,
+  outputs: effects.refusal
+    ? [...effects.outputs, { entityId: effects.refusal.toEntityId, entityTxs: [{ type: 'accountInput', data: effects.refusal }] }]
+    : effects.outputs,
   accountTxs: effects.accountTxs,
   swapOffersCreated: effects.swapOffersCreated,
   swapCancelRequests: effects.swapCancelRequests,

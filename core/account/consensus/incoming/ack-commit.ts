@@ -57,7 +57,12 @@ const repeatedAckMaterial = (
   if (!ack.frameHanko || ack.frameHanko.toLowerCase() !== account.counterpartyFrameHanko?.toLowerCase()) {
     return { ok: false, error: 'ACK current Hanko conflict' };
   }
-  if (dispute && (
+  // After a refusal we hold a newer proof of this same state. The peer's next
+  // frame still carries its older ACK proof: it adds nothing and is no conflict.
+  const superseded = dispute
+    && dispute.nonce < Number(account.counterpartyDisputeProofNonce ?? 0)
+    && dispute.proofBodyHash.toLowerCase() === account.counterpartyDisputeProofBodyHash?.toLowerCase();
+  if (dispute && !superseded && (
     dispute.hanko.toLowerCase() !== account.counterpartyDisputeProofHanko?.toLowerCase()
     || dispute.hash.toLowerCase() !== account.counterpartyDisputeHash?.toLowerCase()
     || dispute.proofBodyHash.toLowerCase() !== account.counterpartyDisputeProofBodyHash?.toLowerCase()

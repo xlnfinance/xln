@@ -222,7 +222,7 @@ export type LocalIssuedDisputeProof = Readonly<{
   proposerIsLeft?: boolean | undefined;
 }>;
 
-const beatsDisputeProof = (
+export const beatsDisputeProof = (
   incoming: Readonly<{ nonce: number; proposerIsLeft: boolean }>,
   existing: Readonly<{ nonce: number; proposerIsLeft?: boolean | undefined }>,
 ): boolean =>

@@ -83,6 +83,7 @@ import {
 } from './incoming/replay';
 import { applySameHeightIncomingFrameRollback, handleUnmatchedAck, resolveAccountAckTarget } from './incoming/collision';
 import { preflightIncomingAccountFrame } from './incoming/preflight';
+import { refuseStaleFrame, withdrawRefusedFrame } from './incoming/refused-frame';
 import {
   accountInputApplied,
   disputeIncomingFrame,
@@ -777,6 +778,14 @@ async function handleIncomingAccountFrame(
   if (preflight.kind === 'return') {
     return { kind: 'return', result: preflight.result };
   }
+  if (preflight.kind === 'stale') {
+    return {
+      kind: 'return',
+      result: refuseStaleFrame(
+        context, account, input, preflight.proposerIsLeft, validatedCounterpartyDisputeHanko, preflight.reason, events,
+      ),
+    };
+  }
 
   const validationResult = await validateIncomingFrameOnDraft(
     context,
@@ -960,23 +969,12 @@ const handleAccountAckPhase = async (
 };
 
 const handleStandaloneDispute = async (
+  context: AccountConsensusContext,
   account: AccountReplica,
   input: Extract<AccountInput, { kind: 'dispute' }>,
   securityContext: AccountInputSecurityContext,
   events: string[],
 ): Promise<HandleAccountInputResult> => {
-  // Our pending frame and a signed settlement both hold nonces chosen above the
-  // peer proof stored at that moment. Counterexample: we propose a settlement
-  // Hanko at N+1, the peer replaces its proof N with N+2 here, then sends a
-  // valid ACK. The frame no longer replays, so it could never commit, and the
-  // signed settlement nonce is already behind the peer's exit proof.
-  if (account.pendingFrame || account.state.settlementWorkspace?.nonceAtSign !== undefined) {
-    return rejectAccountInput(
-      'ACCOUNT_INPUT_DISPUTE_HANKO_INVALID',
-      'ACCOUNT_DISPUTE:DISPUTE_HANKO_WHILE_NONCE_RESERVED',
-      events,
-    );
-  }
   try {
     const disputeHanko = await validateCounterpartyDisputeHanko(
       account,
@@ -986,6 +984,29 @@ const handleStandaloneDispute = async (
       securityContext,
       false,
     );
+    // The transport may repeat or reorder an honest refusal. A proof we hold, one
+    // below it, or one not above our pending frame changes nothing and is no fault.
+    if (disputeHanko && (
+      disputeHanko.hash === account.counterpartyDisputeHash
+      || disputeHanko.nonce < Number(account.counterpartyDisputeProofNonce ?? 0)
+      || (account.pendingFrame && disputeHanko.nonce <= Number(account.currentDisputeProofNonce ?? 0))
+    )) return accountInputApplied({ events });
+    const withdrawn = disputeHanko && withdrawRefusedFrame(
+      context, account, disputeHanko, securityContext.entityTimestamp, events,
+    );
+    if (withdrawn) return withdrawn;
+    // Our pending frame and a signed settlement both hold nonces chosen above the
+    // peer proof stored at that moment. Counterexample: we propose a settlement
+    // Hanko at N+1, the peer replaces its proof N with N+2 here, then sends a
+    // valid ACK. The frame no longer replays, so it could never commit, and the
+    // signed settlement nonce is already behind the peer's exit proof.
+    if (account.pendingFrame || account.state.settlementWorkspace?.nonceAtSign !== undefined) {
+      return rejectAccountInput(
+        'ACCOUNT_INPUT_DISPUTE_HANKO_INVALID',
+        'ACCOUNT_DISPUTE:DISPUTE_HANKO_WHILE_NONCE_RESERVED',
+        events,
+      );
+    }
     const hankoError = getDisputeHankoRequirementError(
       account.currentDisputeProofBodyHash,
       account.counterpartyDisputeProofBodyHash,
@@ -1142,7 +1163,7 @@ const applyAccountConsensusInput = async (
     // by an Account frame height. Route it before frame-height normalization so
     // adversarial Account input evidence can only be accepted or rejected, never turn a
     // valid heightless protocol lane into a local-bug Runtime halt.
-    return handleStandaloneDispute(account, input, securityContext, events);
+    return handleStandaloneDispute(context, account, input, securityContext, events);
   }
   const heightNormalization = normalizeAccountInputHeight(input);
   if (!heightNormalization.ok) {

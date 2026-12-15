@@ -172,11 +172,13 @@ const seedOpenAccountPolicies = async (
       type: 'add_delta' as const,
       data: { tokenId: deltaTokenId },
     })),
-    ...(hubRebalanceConfig
-      ? tokenIds.map(policyTokenId => buildHubRebalancePolicyTx(hubRebalanceConfig, policyTokenId))
-      : []),
     ...(tx.data.creditAmount && tx.data.creditAmount > 0n
       ? [{ type: 'set_credit_limit' as const, data: { tokenId, amount: tx.data.creditAmount } }]
+      : []),
+    // Last, because a receiver clock can refuse a policy: the opening frame
+    // ends before it, so a peer that was offline can still open the Account.
+    ...(hubRebalanceConfig
+      ? tokenIds.map(policyTokenId => buildHubRebalancePolicyTx(hubRebalanceConfig, policyTokenId))
       : []),
   ];
   const admission = await applyAccountInput(

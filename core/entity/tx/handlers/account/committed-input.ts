@@ -66,6 +66,8 @@ type HubRebalanceConfig = NonNullable<EntityState['hubRebalanceConfig']>;
 
 export type CommittedAccountEffects = {
   outputs: EntityInput[];
+  /** Our refusal of the peer's frame. Never the forced response: our own next proposal would replace it. */
+  refusal?: AccountInput;
   accountTxs: AccountTxTarget[];
   swapOffersCreated: SwapOfferEvent[];
   swapCancelRequests: SwapCancelRequestEvent[];
@@ -552,6 +554,10 @@ export const applyCommittedAccountInput = async (
   context.checkpointProfile('committedFollowups');
   logCommittedSwapEffects(effects);
 
+  if (result.response?.kind === 'dispute') {
+    effects.refusal = result.response;
+    return undefined;
+  }
   if (!result.response) {
     // Only the pure ACK that actually commits our pending frame may clear a
     // previous forced response in this Entity batch. Exact repeated ACKs

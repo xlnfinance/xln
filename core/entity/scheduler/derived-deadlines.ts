@@ -1,5 +1,5 @@
 import { resolveHtlcTimingProfile } from '../../config/constants';
-import { inboundPaymentTimeoutError } from '../../books/pay/lifecycle';
+import { paymentTimeoutHoldReason } from '../../books/pay/lifecycle';
 /**
  * Per-payment deadlines are not crontab hooks. Every HTLC lock already
  * carries its `timelock` in Account state and every secret-ack wait carries
@@ -89,7 +89,7 @@ export const collectDerivedDeadlines = (state: EntityState, now?: number): Deriv
   for (const [accountId, account] of state.accounts.entries()) {
     if (!canProcessAccountTxForDisputeStatus(account.status)) continue;
     for (const lock of account.state.locks.values()) {
-      if (hasQueuedResolve(account, lock.lockId) || inboundPaymentTimeoutError(state, accountId, lock.hashlock)) continue;
+      if (hasQueuedResolve(account, lock.lockId) || paymentTimeoutHoldReason(state, accountId, lock.hashlock)) continue;
       const triggerAt = htlcTimeoutAt(state, lock);
       if (triggerAt === null || (now !== undefined && triggerAt > now)) continue;
       due.push({
@@ -138,7 +138,7 @@ export const earliestDerivedDeadline = (state: EntityState): number | null => {
   for (const [accountId, account] of state.accounts.entries()) {
     if (!canProcessAccountTxForDisputeStatus(account.status)) continue;
     for (const lock of account.state.locks.values()) {
-      if (hasQueuedResolve(account, lock.lockId) || inboundPaymentTimeoutError(state, accountId, lock.hashlock)) continue;
+      if (hasQueuedResolve(account, lock.lockId) || paymentTimeoutHoldReason(state, accountId, lock.hashlock)) continue;
       const triggerAt = htlcTimeoutAt(state, lock);
       if (triggerAt !== null && triggerAt < earliest) earliest = triggerAt;
     }

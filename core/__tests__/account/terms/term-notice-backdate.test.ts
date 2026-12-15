@@ -89,7 +89,7 @@ test.each([true, false])('idle receiver rejects stale adverse notice for announc
   const frame = await makeFrame(account, [policy(2, 30n)], 2000, byLeft);
   const root = computeAccountStateRoot(account.state);
   const violation = getIncomingAccountDeadlineViolation(account.state, frame, byLeft, receiverClock(40_001));
-  expect(violation?.disposition).toBe('reject');
+  expect(violation?.disposition).toBe('stale');
   expect(violation?.reason).toContain('REBALANCE_POLICY_NOTICE_TOO_SHORT');
   expect(computeAccountStateRoot(account.state)).toBe(root);
   const replay = restore(account);
@@ -100,7 +100,7 @@ test.each([true, false])('idle receiver rejects stale adverse notice for announc
     expect(getIncomingAccountDeadlineViolation(account.state, fresh, byLeft, receiverClock(10_000 + ahead))).toBeUndefined();
   }
   expect(getIncomingAccountDeadlineViolation(account.state, fresh, byLeft,
-    receiverClock(10_001 + ACCOUNT_NETWORK_ALLOWANCE_MS))?.disposition).toBe('reject');
+    receiverClock(10_001 + ACCOUNT_NETWORK_ALLOWANCE_MS))?.disposition).toBe('stale');
 });
 
 test('receiver notice admission follows ordered policies, including a shortened notice', async () => {
@@ -112,7 +112,7 @@ test('receiver notice admission follows ordered policies, including a shortened 
   expect(violation?.reason).toContain('version=3');
   const initial = makeAccount(entity('11'), entity('22'));
   const bundled = await makeFrame(initial, [policy(1, 10n), policy(2, 30n)], 2000);
-  expect(getIncomingAccountDeadlineViolation(initial.state, bundled, true, receiverClock(40_001))?.disposition).toBe('reject');
+  expect(getIncomingAccountDeadlineViolation(initial.state, bundled, true, receiverClock(40_001))?.disposition).toBe('stale');
 });
 
 test('exact policy retries, stale versions, initial terms and improvements stay idempotent', async () => {
@@ -168,12 +168,13 @@ test('authenticated receiver rejects, restarts, accepts re-proposal and retries 
   );
   for (const restart of [false, true]) {
     if (restart) account = restore(account);
-    const result = await preflight(stale);
-    expect(result.kind).toBe('return');
-    if (result.kind !== 'return') throw new Error('stale notice accepted');
-    expect(result.result).toMatchObject({ ok: false, disposition: 'rejected', rejection: {
-      code: 'ACCOUNT_INPUT_FRAME_DEADLINE_INVALID',
-    } });
+    expect(await preflight(stale)).toMatchObject({
+      kind: 'stale', proposerIsLeft: true, reason: expect.stringContaining('REBALANCE_POLICY_NOTICE_TOO_SHORT'),
+    });
+    // This frame carries no dispute proof, so there is no nonce to refuse it at.
+    expect(await applyAccountInput(signedContext, account, stale, clock)).toMatchObject({
+      ok: false, disposition: 'rejected', rejection: { code: 'ACCOUNT_INPUT_FRAME_DEADLINE_INVALID' },
+    });
     expect(computeAccountStateRoot(account.state)).toBe(root);
   }
   const fresh = await makeFrame(account, [policy(2, 30n)], 10_000);

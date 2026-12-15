@@ -4,200 +4,20 @@
  * Both Entities run their full signed consensus; nothing is delivered early.
  */
 import { describe, expect, test } from 'bun:test';
-import { hexlify } from 'ethers';
 
-import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
-import { lendingTermsKey } from '../../../books/lend/policy';
-import { ensureLendingState, LENDING_TERM_MS } from '../../../books/lend/state';
+import { lendingCovenantHash, assertLendingCovenant } from '../../../protocol/dispute/lending-covenant';
 import { HTLC, HTLC_ENFORCEMENT_RESERVE_MS } from '../../../config/constants';
-import { prepareLocallyAuthoredEntityTxs } from '../../../entity/command';
-import { applyEntityInput } from '../../../entity/consensus';
-import { generateLazyEntityId } from '../../../entity/factory';
-import { collectDerivedDeadlines } from '../../../entity/scheduler/derived-deadlines';
-import { commitEntityFrameCandidateState } from '../../../entity/state-clone';
-import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
-import type { EntityOutput, EntityReplica } from '../../../entity/types';
-import { assertLendingCovenant, lendingCovenantHash } from '../../../protocol/dispute/lending-covenant';
-import { createOnionEnvelopes } from '../../../protocol/htlc/codec/envelope';
-import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { safeStringify } from '../../../protocol/serialization';
-import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
-import { createEmptyEnv } from '../../../runtime';
-import type { RuntimeReplica } from '../../../runtime/types';
-import type { AccountReplica, AccountTx } from '../../../types/account';
+import type { AccountTx } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
-import { installJurisdictions, makeAccount, makeJurisdiction, makeState, putTestAccountDelta } from '../../helpers/cross-j';
+import {
+  accountOf, balance, deliver, expectActive, expectBothDirectionsPay, HASHLOCK, heights, hubPolicy, local, lockTx,
+  type Net, openNet, pay, propose, SECRET, type Sent, settle, START,
+} from '../../helpers/consensus/entity-net';
 
-const START = 1_000_000;
 const DAY = 24 * 60 * 60 * 1000;
-const SECRET = `0x${'5e'.repeat(32)}`;
-const HASHLOCK = hashHtlcSecret(SECRET);
 const POSITION = 'lend-1111111111111111';
 const HOP_MS = HTLC.MIN_TIMELOCK_DELTA_MS;
-
-type Party = { id: string; signer: string; replica: EntityReplica; sent: string };
-type Net = { env: RuntimeReplica; hub: Party; user: Party; payer: Party };
-type Sent = { to: string; txs: EntityTx[] };
-
-const jurisdiction = makeJurisdiction('LateFrame', 31_337, '91', '92');
-const domain = { chainId: jurisdiction.chainId!, depositoryAddress: jurisdiction.depositoryAddress! };
-
-const createParty = (env: RuntimeReplica, slot: string): Party => {
-  const seed = env.runtimeSeed;
-  if (!seed) throw new Error('TEST_RUNTIME_SEED_REQUIRED');
-  const signer = deriveSignerAddressSync(seed, slot).toLowerCase();
-  registerSignerKey(env, signer, deriveSignerKeySync(seed, slot));
-  const id = generateLazyEntityId([signer], 1n).toLowerCase();
-  const state = makeState(id, signer, jurisdiction);
-  state.timestamp = START;
-  state.entityEncryptionPublicKey = provisionTestEntityEncryptionKey(env, id).publicKey;
-  commitEntityFrameCandidateState(state);
-  // Hydrate the live cache only; `announce` would also persist the profile.
-  env.gossip.setProfiles?.([...env.gossip.getProfiles(), {
-    entityId: id, entityEncryptionPublicKey: state.entityEncryptionPublicKey, name: `party-${slot}`, avatar: '', bio: '', website: '',
-    lastUpdated: START, runtimeId: signer, runtimeEncPubKey: `0x${'12'.repeat(32)}`, publicAccounts: [], wsUrl: null, relays: [], metadata: { isHub: false, routingFeePPM: 1, baseFee: 0n }, accounts: [],
-  }]);
-  return { id, signer, sent: '', replica: { entityId: id, signerId: signer, state, mempool: [], isProposer: true } };
-};
-
-const accountOf = (owner: Party, peer: Party): AccountReplica => {
-  const account = owner.replica.state.accounts.get(peer.id);
-  if (!account) throw new Error('TEST_ACCOUNT_MISSING');
-  return account;
-};
-
-const putAccount = (owner: Party, peer: Party, account: AccountReplica): void => {
-  const accounts = owner.replica.state.accounts;
-  if (!(accounts instanceof PersistentEntityAccountMap)) throw new Error('TEST_ACCOUNTS_NOT_COMMITTED');
-  owner.replica.state.accounts = accounts.updated(peer.id, account);
-};
-
-/** One single-signer Entity step: proposal, own precommit, commit. */
-const step = async (env: RuntimeReplica, party: Party, entityTxs: EntityTx[], timestamp: number): Promise<Sent[]> => {
-  env.state.timestamp = timestamp;
-  const outputs: EntityOutput[] = [];
-  const queue: Parameters<typeof applyEntityInput>[2][] = [{ entityId: party.id, signerId: party.signer, entityTxs }];
-  for (let input = queue.shift(); input; input = queue.shift()) {
-    const result = await applyEntityInput(env, party.replica, input, timestamp);
-    party.replica = result.workingReplica;
-    outputs.push(...result.outputs);
-    queue.push(...result.outputs.filter(output => output.signerId === party.signer && output.hashPrecommits));
-  }
-  const sent = outputs.flatMap(output => {
-    const txs = (output.entityTxs ?? []).filter(tx => tx.type === 'accountInput');
-    return output.entityId !== party.id && txs.length > 0 ? [{ to: output.entityId, txs }] : [];
-  });
-  party.sent += safeStringify(sent);
-  return sent;
-};
-
-const local = (env: RuntimeReplica, party: Party, txs: EntityTx[], timestamp: number): Promise<Sent[]> =>
-  step(env, party, prepareLocallyAuthoredEntityTxs(env, party.replica.state, party.signer, txs), timestamp);
-
-const deliver = async (net: Net, sent: readonly Sent[], timestamp: number): Promise<Sent[]> => {
-  const replies: Sent[] = [];
-  for (const { to, txs } of sent) {
-    const party = [net.hub, net.user, net.payer].find(candidate => candidate.id === to);
-    if (!party) throw new Error(`TEST_RECIPIENT_UNKNOWN:${to}`);
-    replies.push(...await step(net.env, party, txs, timestamp));
-  }
-  return replies;
-};
-
-/** Exchange every reply until all sides are silent. */
-const settle = async (net: Net, sent: readonly Sent[], timestamp: number): Promise<void> => {
-  let wave = [...sent];
-  for (let round = 0; wave.length > 0; round += 1) {
-    if (round > 16) throw new Error('TEST_EXCHANGE_DID_NOT_SETTLE');
-    wave = await deliver(net, wave, timestamp);
-  }
-};
-
-const openNet = async (userIsLeft: boolean): Promise<Net> => {
-  const env = createEmptyEnv(`late-frame-${userIsLeft}`);
-  env.state.timestamp = START;
-  installJurisdictions(env, jurisdiction);
-  env.infrastructure ??= {};
-  env.infrastructure.observeOnlineEntityIds = ids => new Set(ids);
-  const [left, right] = ['1', '2'].map(slot => createParty(env, slot)).sort((a, b) => a.id < b.id ? -1 : 1);
-  if (!left || !right) throw new Error('TEST_PARTIES_MISSING');
-  const net: Net = { env, hub: userIsLeft ? right : left, user: userIsLeft ? left : right, payer: createParty(env, '3') };
-  const { hub, user, payer } = net;
-  hub.replica.state.profile.isHub = true;
-  const terms = {
-    ...domain, tokenId: 1, termId: 'demand' as const,
-    savingsInterestBps: 500, loanInterestBps: 0, loanLateMs: 0, expiresAt: START + LENDING_TERM_MS.demand,
-  };
-  ensureLendingState(hub.replica.state).terms = new Map([[lendingTermsKey(terms), terms]]);
-  for (const [owner, peer] of [[hub, user], [user, hub], [hub, payer], [payer, hub]] as const) {
-    const account = makeAccount(owner.id, peer.id, jurisdiction);
-    putTestAccountDelta(account, { ...account.state.deltas.get(1)!, collateral: 40_000n, ondelta: 20_000n });
-    putAccount(owner, peer, account);
-  }
-  // Height 1 is certified on both Accounts: a failed first frame is a different path.
-  await settle(net, await pay(net, hub, user, 1n, START), START);
-  await settle(net, await pay(net, payer, hub, 1n, START), START);
-  expect(heights(net)).toEqual([1, 1]);
-  return net;
-};
-
-const pay = ({ env }: Net, from: Party, to: Party, amount: bigint, timestamp: number): Promise<Sent[]> =>
-  local(env, from, [{ type: 'directPayment', data: {
-    targetEntityId: to.id, tokenId: 1, amount, route: [from.id, to.id], deliveryMode: 'direct',
-  } }], timestamp);
-
-const heights = ({ hub, user }: Net): [number, number] =>
-  [accountOf(hub, user).currentHeight, accountOf(user, hub).currentHeight];
-
-/** Token 1 balance of `owner` towards `peer`, as `owner`'s own replica sees it. */
-const balance = (owner: Party, peer: Party): bigint => {
-  const account = accountOf(owner, peer);
-  const { offdelta } = account.state.deltas.get(1)!;
-  return owner.id === account.state.leftEntity ? offdelta : -offdelta;
-};
-
-/** Queue exact Account work, then let an ordinary Entity frame propose it. */
-const propose = (net: Net, from: Party, to: Party, txs: AccountTx[], timestamp: number): Promise<Sent[]> => {
-  putAccount(from, to, { ...accountOf(from, to), mempool: txs });
-  return local(net.env, from, [{ type: 'chatMessage', data: { message: 'wake', timestamp } }], timestamp);
-};
-
-const lockTx = async (route: Party[], timelock: number, amount: bigint, forward?: bigint): Promise<AccountTx> => {
-  const data = { lockId: HASHLOCK, hashlock: HASHLOCK, tokenId: 1, amount, timelock: BigInt(timelock), revealBeforeHeight: 1_000 };
-  const envelope = await createOnionEnvelopes(
-    route.map(party => party.id), SECRET,
-    new Map(route.map(party => [party.id, party.replica.state.entityEncryptionPublicKey])),
-    route.slice(1).map(() => domain), new Map<string, bigint>(forward === undefined ? [] : [[route[1]!.id, forward]]), undefined, START,
-    { hashlock: HASHLOCK, tokenId: 1, senderLockAmount: amount, timelock: data.timelock, revealBeforeHeight: 1_000, blockTimeMs: 1_000 },
-    hop => hexlify(deriveSignerKeySync(route[0]!.id, `onion-${hop}`)),
-  );
-  return { type: 'htlc_lock', data: { ...data, envelope } };
-};
-
-const resend = ({ env, hub, user }: Net, timestamp: number): Promise<Sent[]> => step(env, hub, [{
-  type: 'proposeAccountsNow', data: { version: 1, proposerSignerId: hub.signer, counterparties: [user.id] },
-}], timestamp);
-
-const hubPolicy = ({ env, hub }: Net, feeBps: bigint, timestamp: number): Promise<Sent[]> =>
-  local(env, hub, [{ type: 'setHubConfig', data: { rebalanceLiquidityFeeBps: feeBps } }], timestamp);
-
-const expectActive = ({ hub, user }: Net): void => {
-  expect([accountOf(hub, user).status, accountOf(user, hub).status]).toEqual(['active', 'active']);
-  for (const party of [hub, user]) expect(party.replica.state.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
-};
-
-/** The Account is free again: one more payment commits on both sides in each direction. */
-const expectBothDirectionsPay = async (net: Net, timestamp: number): Promise<void> => {
-  const { hub, user } = net;
-  const before = balance(user, hub);
-  await settle(net, await pay(net, user, hub, 5n, timestamp), timestamp);
-  await settle(net, await pay(net, hub, user, 7n, timestamp + 1), timestamp + 1);
-  expect([balance(user, hub), balance(hub, user)]).toEqual([before + 2n, -before - 2n]);
-  for (const account of [accountOf(hub, user), accountOf(user, hub)]) {
-    expect([account.pendingFrame, account.mempool.length]).toEqual([undefined, 0]);
-  }
-  expectActive(net);
-};
 
 const expectLockReleased = ({ hub, user, payer }: Net): void => {
   for (const [owner, peer] of [[hub, user], [user, hub], [hub, payer], [payer, hub]] as const) {
@@ -392,62 +212,63 @@ const CLOCK_PRICED: ClockPriced[] = [{
   queue: async net => (await hubPolicy(net, 9n, START + 1)).filter(message => message.to === net.user.id),
 }];
 
-// Records the open defect: the receiver refuses these frames by its own clock,
-// sends no ACK, and the proposer can never withdraw its one pending frame.
-describe.each(CLOCK_PRICED)('$name delivered 31 s late', ({ signedAt, prepare, queue }) => {
+// The receiver refuses these frames by its own clock. Its fresh proof of the
+// committed state withdraws the frame, and the Hub signs the same work again.
+describe.each(CLOCK_PRICED)('$name delivered 31 s late', ({ name, signedAt, prepare, queue }) => {
   const late = signedAt + 31_000;
 
-  const refuse = async (net: Net, sent: readonly Sent[], timestamp: number): Promise<void> => {
-    const before = heights(net);
-    await expect(settle(net, sent, timestamp)).rejects.toThrow('ACCOUNT_INPUT_FRAME_DEADLINE_INVALID');
-    expect(heights(net)).toEqual(before);
+  const expectCommitted = (net: Net, height: number, timestamp: number): void => {
+    expect(heights(net)).toEqual([height, height]);
+    for (const { currentFrame } of [accountOf(net.hub, net.user), accountOf(net.user, net.hub)]) {
+      expect([currentFrame.timestamp, ...currentFrame.accountTxs.map(tx => tx.type)]).toEqual([timestamp, name]);
+    }
+    expectActive(net);
   };
 
-  test('a RIGHT user freezes both directions and no local mechanism recovers', async () => {
-    const net = await openNet(false);
-    const { hub, user } = net;
-    await prepare(net);
-    const sent = await queue(net);
-    const before = { heights: heights(net), user: balance(user, hub), hub: balance(hub, user) };
-    await refuse(net, sent, late);
-    await settle(net, await pay(net, user, hub, 5n, late + 1), late + 1);
-    await settle(net, await pay(net, hub, user, 7n, late + 2), late + 2);
-    await refuse(net, await resend(net, late + 3), late + 3);
-    expect({ heights: heights(net), user: balance(user, hub), hub: balance(hub, user) }).toEqual(before);
-    expect(accountOf(user, hub).pendingFrame?.accountTxs.map(tx => tx.type)).toEqual(['direct_payment']);
-    expect(accountOf(hub, user).mempool.map(tx => tx.type)).toEqual(['direct_payment']);
-    expect(collectDerivedDeadlines(hub.replica.state, late + DAY)).toEqual([]);
-    expect(collectDerivedDeadlines(user.replica.state, late + DAY)).toEqual([]);
-    expectActive(net);
+  describe.each([{ side: 'RIGHT', userIsLeft: false }, { side: 'LEFT', userIsLeft: true }])('to a $side user', ({ userIsLeft }) => {
+    test('is withdrawn and committed with a fresh timestamp', async () => {
+      const net = await openNet(userIsLeft);
+      await prepare(net);
+      const [height] = heights(net);
+      await settle(net, await queue(net), late);
+      expectCommitted(net, height + 1, late);
+      await expectBothDirectionsPay(net, late + 1);
+    });
+
+    test('does not hold back payments signed in either direction while it waited', async () => {
+      const net = await openNet(userIsLeft);
+      const { hub, user } = net;
+      await prepare(net);
+      const before = balance(user, hub);
+      const waiting = [
+        ...await queue(net),
+        ...await pay(net, user, hub, 5n, late - 1),
+        ...await pay(net, hub, user, 7n, late - 1),
+      ];
+      await settle(net, waiting, late);
+      expect([balance(user, hub), balance(hub, user)]).toEqual([before + 2n, -before - 2n]);
+      await expectBothDirectionsPay(net, late + 1);
+    });
   });
 
-  test('a LEFT user is freed by its own next payment, never by the Hub', async () => {
+  test('keeps the ACK it carries: the payment commits exactly once', async () => {
     const net = await openNet(true);
     const { hub, user } = net;
     await prepare(net);
-    const sent = await queue(net);
-    await refuse(net, sent, late);
-    await settle(net, await pay(net, hub, user, 7n, late + 1), late + 1);
-    expect(accountOf(hub, user).mempool.map(tx => tx.type)).toEqual(['direct_payment']);
-    await settle(net, await pay(net, user, hub, 5n, late + 2), late + 2);
-    expect(accountOf(hub, user).pendingFrame).toBeUndefined();
-    await expectBothDirectionsPay(net, late + 3);
-  });
-
-  test('a LEFT user freezes too when the late frame carries the ACK of its own payment', async () => {
-    const net = await openNet(true);
-    const { hub, user } = net;
-    await prepare(net);
+    const before = balance(user, hub);
     await queue(net); // F itself never arrives.
-    // The user pays while F is in flight: LEFT wins, the Hub re-proposes F with the ACK.
+    // The user pays while F is in flight: LEFT wins, the Hub signs F again with the ACK.
     const reply = await deliver(net, await pay(net, user, hub, 5n, signedAt + 1), signedAt + 1);
-    const before = heights(net);
-    expect(before[0]).toBe(before[1] + 1);
-    await refuse(net, reply, late + 1);
-    await refuse(net, await resend(net, late + 2), late + 2);
-    await settle(net, await pay(net, user, hub, 5n, late + 3), late + 3);
-    expect(heights(net)).toEqual(before);
-    // The Hub already holds the 5; the user's replica still shows them as its own.
-    expect(balance(user, hub)).toBe(5n - balance(hub, user));
+    const [height] = heights(net);
+    expect(heights(net)).toEqual([height, height - 1]);
+    const refusal = await deliver(net, reply, late + 1);
+    expect(heights(net)).toEqual([height, height]);
+    expect([balance(user, hub), balance(hub, user)]).toEqual([before - 5n, 5n - before]);
+    // The same bytes again: the ACK is a duplicate, the refusal is the same proof.
+    expect(await deliver(net, reply, late + 2)).toEqual(refusal);
+    await settle(net, refusal, late + 3);
+    expectCommitted(net, height + 1, late + 3);
+    expect([balance(user, hub), balance(hub, user)]).toEqual([before - 5n, 5n - before]);
+    await expectBothDirectionsPay(net, late + 4);
   });
 });

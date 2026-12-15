@@ -29,6 +29,7 @@ import {
 } from '../../tx/apply-types';
 import { accountTxRejectionMessage, assertNever, isLocallySentHtlcFailure } from '../../tx/apply-result';
 import { accountTxFrameDigest } from '../frame/hash';
+import { isClockRefusableAccountTx } from '../dispute/deadline-policy';
 
 const accountLog = createStructuredLogger('account');
 
@@ -336,6 +337,10 @@ export const validateProposalTransactions = async (
 
   let clonedMachine = context.account;
   for (const [index, tx] of context.proposalWindow.entries()) {
+    // The first valid tx decides the kind of frame. Stopping here, and not
+    // skipping, keeps the queue order; the rest waits for the next frame.
+    const [first] = validTxs;
+    if (first && isClockRefusableAccountTx(first) !== isClockRefusableAccountTx(tx)) break;
     if (HEAVY_LOGS) accountLog.debug('tx.process', { type: tx.type });
     const transition = beginAccountTransition(clonedMachine);
     const txMachine = accountTransitionView(transition);

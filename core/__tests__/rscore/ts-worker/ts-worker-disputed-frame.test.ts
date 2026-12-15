@@ -139,13 +139,13 @@ describe('a peer frame that fails replay has one result for every worker count',
     { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'secret', secret: SECRET } },
   ];
   test.each([
-    ['fails replay', UNKNOWN_OFFER],
-    ['misses a deadline', lateSecret],
-  ])("a stranger's first frame that %s is a typed reject", async (_label, accountTxs) => {
+    ['fails replay', UNKNOWN_OFFER, 'ACCOUNT_INPUT_FRAME_GENESIS_INVALID'],
+    ['misses a deadline', lateSecret, 'ACCOUNT_INPUT_FRAME_DEADLINE_INVALID:HTLC_SECRET_REVEALED_BY_PAYER'],
+  ])("a stranger's first frame that %s is a typed reject", async (_label, accountTxs, code) => {
     for (const workers of [0, 1, 4]) {
       const error = await runDisputedFrame(workers, false, accountTxs).then(() => undefined, (thrown: unknown) => thrown);
       expect(error).toBeInstanceOf(MalformedEntityFrameInputError);
-      expect(String(error)).toContain('ACCOUNT_INPUT_FRAME_GENESIS_INVALID');
+      expect(String(error)).toContain(code);
     }
   });
 });

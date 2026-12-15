@@ -155,6 +155,17 @@ export const resolveSameHeightIncomingFrame = (
   return true;
 };
 
+/** Put the txs of our own unaccepted frame back at the head of the queue, in order. */
+export const rollbackPendingFrame = (account: AccountReplica, events: string[]): void => {
+  if (!account.pendingFrame) return;
+  const { height, accountTxs } = account.pendingFrame;
+  const restoredCount = prependUniqueMempoolTxs(account, accountTxs);
+  events.push(`🔄 ROLLBACK: Discarded our frame ${height}, restored ${restoredCount}/${accountTxs.length} txs to mempool`);
+  delete account.pendingFrame;
+  delete account.pendingAccountInput;
+  account.rollbackCount += 1;
+};
+
 export const applySameHeightIncomingFrameRollback = (
   account: AccountReplica,
   receivedFrame: AccountFrame,
@@ -169,18 +180,7 @@ export const applySameHeightIncomingFrameRollback = (
    *
    * Never invoke this because time elapsed: a sent Hanko does not expire.
    */
-  let restoredCount = 0;
-  if (account.pendingFrame) {
-    const pendingTxs = account.pendingFrame.accountTxs;
-    restoredCount = prependUniqueMempoolTxs(account, pendingTxs);
-    events.push(
-      `🔄 ROLLBACK: Discarded our frame ${account.pendingFrame.height}, ` +
-        `restored ${restoredCount}/${pendingTxs.length} txs to mempool`,
-    );
-  }
-  delete account.pendingFrame;
-  delete account.pendingAccountInput;
-  account.rollbackCount = Math.max(1, account.rollbackCount + 1);
+  rollbackPendingFrame(account, events);
   account.lastRollbackFrameHash = receivedFrameHash;
   if (account.rollbackCount > 1) {
     collisionLog.warn('rollback.retry', {
