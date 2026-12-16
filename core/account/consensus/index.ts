@@ -69,6 +69,7 @@ import { handleBoardHankoRefresh } from './incoming/board-hanko-refresh';
 import { handleImmediatePredecessorAck, handlePendingAckFrame } from './incoming/ack-commit';
 import {
   advanceCounterpartyBoardHankoRefresh,
+  beatsDisputeProof,
   getDisputeHankoRequirementError,
   replaceLocalDisputeDraft,
   storeCounterpartyDisputeHanko,
@@ -311,18 +312,27 @@ const getIncomingFrameDisputeHankoError = (
   account: AccountReplica,
   localProofBodyHash: string,
   validated: ValidatedCounterpartyDisputeHanko | undefined,
-): string | undefined => getDisputeHankoRequirementError(
-  localProofBodyHash,
-  account.counterpartyDisputeProofBodyHash,
-  account.counterpartyDisputeProofNonce,
-  Number(account.state.jNonce ?? 0),
-  validated,
-  {
+): string | undefined => {
+  const own = {
     proofBodyHash: account.currentDisputeProofBodyHash,
     nonce: account.currentDisputeProofNonce,
     proposerIsLeft: account.currentDisputeProofProposerIsLeft,
-  },
-);
+  };
+  // The peer holds our Hanko on the pending frame that this one replaces, and on
+  // every older state. Equal proof bodies are no excuse: LEFT could copy our
+  // reveal with a proof no higher than the old state, then dispute with that state.
+  if (account.pendingFrame && !(validated && beatsDisputeProof(validated, { ...own, nonce: Number(own.nonce ?? 0) }))) {
+    return `DISPUTE_HANKO_REQUIRED_TO_REPLACE_PENDING_FRAME: localNonce=${String(own.nonce)}`;
+  }
+  return getDisputeHankoRequirementError(
+    localProofBodyHash,
+    account.counterpartyDisputeProofBodyHash,
+    account.counterpartyDisputeProofNonce,
+    Number(account.state.jNonce ?? 0),
+    validated,
+    own,
+  );
+};
 
 async function validateIncomingFrameOnDraft(
   context: AccountConsensusContext,

@@ -10,7 +10,7 @@ import { buildAccountProofBodyFromJurisdictions } from '../../../account/consens
 import { selectFinalProof } from '../../../entity/tx/handlers/dispute/finalize-proof';
 import { classifyEntityInputApplyFailure } from '../../../entity/tx/processing/invariant-errors';
 import { safeStringify } from '../../../protocol/serialization';
-import type { AccountDisputeHanko, AccountFrame, AccountTx } from '../../../types/account';
+import type { AccountDisputeHanko, AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
 import {
   accountOf, balance, createParty, deliver, expectActive, expectBothDirectionsPay, HASHLOCK, heights, hubPolicy, local, lockTx,
   type Net, openNet, type Party, pay, propose, putAccount, resend, restart, SECRET, type Sent, settle, START, wake,
@@ -28,6 +28,12 @@ const refusalKind = async (net: Net, sent: readonly Sent[], timestamp: number): 
     return `${classifyEntityInputApplyFailure(error)}:${(error as Error).message}`;
   }
 };
+
+const onlyAck = (sent: readonly Sent[]): Sent[] => sent.map(({ to, txs }) => ({ to, txs: txs.map(tx => {
+  if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') return tx;
+  const { proposal: _proposal, ...ack } = tx.data;
+  return { ...tx, data: { ...ack, kind: 'ack' } } as typeof tx;
+}) }));
 
 describe.each([
   { side: 'RIGHT', userIsLeft: false }, { side: 'LEFT', userIsLeft: true },
@@ -48,12 +54,7 @@ describe.each([
     const answer = await deliver(net, await propose(net, hub, user, [await lockTx([hub, user], TIMELOCK, 100n)], START), START);
     // The user's answer carries its ACK and its own reveal. Keep only the ACK,
     // so the lock stays committed and the payer is the first to reveal.
-    const bare = answer.map(({ to, txs }) => ({ to, txs: txs.map(tx => {
-      if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') return tx;
-      const { proposal: _proposal, ...ack } = tx.data;
-      return { ...tx, data: { ...ack, kind: 'ack' } } as typeof tx;
-    }) }));
-    await deliver(net, bare, START);
+    await deliver(net, onlyAck(answer), START);
     expect(accountOf(hub, user).state.locks.size).toBe(1);
     const sent = await propose(net, hub, user, [revealTx], START + 1);
     expect(sent).toHaveLength(1);
@@ -399,11 +400,17 @@ test('RIGHT signs its frame again when LEFT has nothing left to propose', async 
 });
 
 /** RIGHT refused a frame of LEFT and keeps its own payment, which now can never commit. */
-const refusedAboveOwnPayment = async (): Promise<{ net: Net; payment: AccountFrame; toLeft: Sent[]; ack: Sent[] }> => {
+const refusedAboveOwnPayment = async (sameNonce = false): Promise<{ net: Net; payment: AccountFrame; toLeft: Sent[]; ack: Sent[] }> => {
   const net = await openNet(false);
   const { hub, user } = net;
   await settle(net, await hubPolicy(net, 1n, START), START);
   const beforeOwnFrame = accountOf(hub, user);
+  // One nonce lower, so that our refusal and our payment meet at one nonce.
+  const last = Math.max(beforeOwnFrame.currentDisputeProofNonce!, beforeOwnFrame.counterpartyDisputeProofNonce!) - 1;
+  if (sameNonce) putAccount(hub, user, {
+    ...beforeOwnFrame, currentDisputeProofNonce: last, counterpartyDisputeProofNonce: last,
+    proofHeader: { ...beforeOwnFrame.proofHeader, nextProofNonce: last + 1 },
+  });
   const sent = toUser(net, await hubPolicy(net, 9n, START + 1));
   const own = await pay(net, user, hub, 5n, START + 2);
   // A lying LEFT signs both: its own frame, and an ACK as if it had none.
@@ -413,9 +420,14 @@ const refusedAboveOwnPayment = async (): Promise<{ net: Net; payment: AccountFra
   expect(ack).toHaveLength(1);
   putAccount(hub, user, honest);
   const toLeft = await deliver(net, sent, LATE);
-  expect(refusals(toLeft)).toHaveLength(1);
+  const signed = accountOf(user, hub).pendingAccountInput;
+  const paymentNonce = signed?.kind === 'ack_frame' ? signed.proposal.disputeHanko!.proofNonce : 0;
+  expect(refusals(toLeft).map(proof => proof.proofNonce)).toEqual([paymentNonce + (sameNonce ? 0 : 1)]);
   return { net, payment: accountOf(user, hub).pendingFrame!, toLeft, ack };
 };
+/** LEFT won the height with a frame we cannot defend: we dispute and never commit it. */
+const expectDisputedBelow = (account: AccountReplica, signed: AccountFrame): void =>
+  expect([account.status, account.currentHeight]).toEqual(['disputed', signed.height - 1]);
 const withAckProof = (sent: Sent[], disputeHanko?: AccountDisputeHanko): Sent[] => structuredClone(sent).map(({ to, txs }) => ({ to, txs: txs.map(tx => {
   if (tx.type !== 'accountInput' || tx.data.kind !== 'ack') throw new Error('TEST_ACK_REQUIRED');
   const { disputeHanko: _proof, ...ack } = tx.data.ack;
@@ -424,8 +436,10 @@ const withAckProof = (sent: Sent[], disputeHanko?: AccountDisputeHanko): Sent[] 
 
 // Counterexample: LEFT holds our newer Hanko for the old state. If we commit the
 // payment now, LEFT disputes with the old state and our proof is the older one.
-test.each(['its own', 'no', 'an old-state'])('an ACK with %s proof never commits a frame below our refusal', async kind => {
-  const { net, payment, toLeft, ack } = await refusedAboveOwnPayment();
+test.each([
+  ['its own', false], ['no', false], ['an old-state', false], ['no', true], ['an old-state', true],
+] as const)('an ACK with %s proof never commits a frame below our refusal (same nonce: %p)', async (kind, sameNonce) => {
+  const { net, payment, toLeft, ack } = await refusedAboveOwnPayment(sameNonce);
   const { hub, user } = net;
   let forged = ack;
   if (kind === 'no') forged = withAckProof(ack);
@@ -453,12 +467,30 @@ test('a frame of LEFT without a proof never replaces our frame below a refusal',
   for (const tx of stripped.flatMap(({ txs }) => txs)) {
     if (tx.type === 'accountInput' && tx.data.kind === 'ack_frame') delete tx.data.proposal.disputeHanko;
   }
-  const before = safeStringify(accountOf(user, hub));
-  expect(await refusalKind(net, stripped, LATE + 2)).toMatch(/^malformed-ingress:/);
-  expect(safeStringify(accountOf(user, hub))).toBe(before);
-  expect(accountOf(user, hub).pendingFrame?.stateHash).toBe(payment.stateHash);
-  await settle(net, fresh, LATE + 3);
-  expectConverged(net);
+  await deliver(net, stripped, LATE + 2);
+  expectDisputedBelow(accountOf(user, hub), payment);
+});
+
+// Counterexample: LEFT copies the reveal that RIGHT just signed, so both frames
+// have one proof body, and signs it no higher than the old state it already holds
+// from us. After the timelock LEFT disputes with that old state and takes the lock.
+test('LEFT never replaces our frame with the same state under a weaker proof', async () => {
+  const net = await openNet(false);
+  const { hub, user } = net;
+  const answer = await deliver(net, await propose(net, hub, user, [await lockTx([hub, user], TIMELOCK, 100n)], START), START);
+  expect(frames(answer).map(frameTypes)).toEqual([['htlc_resolve']]);
+  await deliver(net, onlyAck(answer), START);
+  const oldState = accountOf(hub, user).counterpartyDisputeProofNonce!;
+  const lock = accountOf(hub, user);
+  putAccount(hub, user, {
+    ...lock, currentDisputeProofNonce: oldState - 1, counterpartyDisputeProofNonce: oldState - 1,
+    proofHeader: { ...lock.proofHeader, nextProofNonce: oldState },
+  });
+  const copy = await propose(net, hub, user, [revealTx], START + 2);
+  expect(frames(copy).map(frameTypes)).toEqual([['htlc_resolve']]);
+  const signed = accountOf(user, hub).pendingFrame!;
+  await deliver(net, copy, START + 3);
+  expectDisputedBelow(accountOf(user, hub), signed);
 });
 
 // Runtime may place every queued input of one peer in one Entity frame. A frame

@@ -558,10 +558,11 @@ export const applyCommittedAccountInput = async (
   if (result.response?.kind === 'dispute') {
     effects.refusal = result.response;
     // LEFT ignored our own frame while its frame was pending. It must see ours
-    // again after the refusal, else neither side ever answers it.
+    // again after the refusal, else neither side ever answers it. Without one
+    // nothing is owed: a peer that proposes H+1 holds our ACK for H.
     return account.pendingAccountInput
       ? { force: true, response: cloneIsolatedAccountInput(account.pendingAccountInput) }
-      : undefined;
+      : { force: false };
   }
   if (!result.response) {
     // Only the input that ends our pending frame (the pure ACK that commits it,

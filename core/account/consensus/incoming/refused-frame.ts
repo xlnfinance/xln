@@ -17,7 +17,7 @@
  * below the refusal that Q signed and can never commit. The same rule applies in
  * the other direction: LEFT signs H above both, and Q drops G.
  */
-import type { AccountFrame, AccountInput, AccountReplica } from '../../../types/account';
+import type { AccountDisputeHanko, AccountFrame, AccountInput, AccountReplica } from '../../../types/account';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { copyAccountDisputeConfig, copyAccountStateDomain } from '../../../protocol/state/account-input-clone';
 import { getMinimumSafeSettlementNonce, isExecutableAccountNonce } from '../../../protocol/settlement/operations';
@@ -43,9 +43,15 @@ const hasSignedSettlement = (account: AccountReplica): boolean =>
   account.state.settlementWorkspace?.nonceAtSign !== undefined
   || Boolean(account.pendingFrame?.accountTxs.some(tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko'));
 
-/** RIGHT signed this frame and then refused a frame of LEFT with a higher proof. */
-export const isBelowOwnRefusal = (account: AccountReplica, proofNonce: number | undefined, proposerIsLeft: boolean): boolean =>
-  !proposerIsLeft && proofNonce !== undefined && proofNonce < Number(account.counterpartyDisputeProofNonce ?? 0);
+/** RIGHT signed this frame and then refused a frame of LEFT with a stronger proof. */
+export const isBelowOwnRefusal = (
+  account: AccountReplica,
+  frameProof: AccountDisputeHanko | undefined,
+  proposerIsLeft: boolean,
+): boolean => !proposerIsLeft && frameProof !== undefined && beatsDisputeProof({
+  nonce: Number(account.counterpartyDisputeProofNonce ?? 0),
+  proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft === true,
+}, { nonce: frameProof.proofNonce, proposerIsLeft });
 
 /**
  * We signed H above our own pending frame G, and the peer may hold both Hankos.
@@ -54,7 +60,10 @@ export const isBelowOwnRefusal = (account: AccountReplica, proofNonce: number | 
  */
 export const isPendingBelowOwnProof = (account: AccountReplica): boolean => {
   const signed = account.pendingAccountInput && accountInputProposal(account.pendingAccountInput)?.disputeHanko;
-  return signed !== undefined && signed.proofNonce < Number(account.currentDisputeProofNonce ?? 0);
+  return signed !== undefined && beatsDisputeProof(
+    { nonce: Number(account.currentDisputeProofNonce ?? 0), proposerIsLeft: account.currentDisputeProofProposerIsLeft === true },
+    { nonce: signed.proofNonce, proposerIsLeft: signed.proposerIsLeft },
+  );
 };
 
 export const refuseStaleFrame = (
@@ -77,9 +86,8 @@ export const refuseStaleFrame = (
     || frameProof.nonce > getMinimumSafeSettlementNonce(account) + MAX_REFUSED_PROOF_NONCE_STEP
   ) return reject();
 
-  const nonce = 1 + (isBelowOwnRefusal(account, frameProof.nonce, proposerIsLeft)
-    ? Number(account.counterpartyDisputeProofNonce)
-    : frameProof.nonce);
+  // Above every proof of P: F itself, and a refusal that P signed after F.
+  const nonce = 1 + Math.max(frameProof.nonce, Number(account.counterpartyDisputeProofNonce ?? 0));
   if (!isExecutableAccountNonce(nonce + 1)) return reject();
   const { proofBodyHash } = buildAccountProofBodyFromJurisdictions(jurisdictions, account);
   const hash = createDisputeProofHashWithNonce(
