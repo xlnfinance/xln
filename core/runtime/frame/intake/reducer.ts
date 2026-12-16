@@ -173,12 +173,16 @@ const applyRuntimeEntityBatch = async (
     // atomicCrossJurisdictionPair assertion in applyAtomicEntityInputPair) —
     // surfaced here so this incident is directly verifiable as scoped to
     // cross-jurisdiction swap entities, never a payment sender/receiver.
-    env.warn('network', rejection.code, {
+    const evidence = {
       rejectedInputIndexes: rejection.inputIndexes,
       rejectedEntityIds: rejection.entityIds,
       detail: rejection.detail,
-    });
-    if (rejection.code !== 'CROSS_J_ACCOUNT_PAIR_HEIGHT_CONTESTED') {
+    };
+    if (rejection.code === 'CROSS_J_ACCOUNT_PAIR_HEIGHT_CONTESTED') {
+      // Both sides proposed the same height: ordinary traffic that the peer sends again, not an incident.
+      env.info('network', rejection.code, evidence);
+    } else {
+      env.warn('network', rejection.code, evidence);
       recordRejectedAtomicCrossJInputs(env, rejection.code, rejection.detail);
     }
   }
