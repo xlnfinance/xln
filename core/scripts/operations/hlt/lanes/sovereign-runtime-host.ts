@@ -1179,6 +1179,7 @@ let stopping = false;
 const stop = async (exitCode: number): Promise<void> => {
   if (stopping) return;
   stopping = true;
+  boundedSame?.reportProfile('interrupted');
   for (const server of activeServers) server.stop(true);
   activeServers.length = 0;
   const envs = [...runtimes.values()];

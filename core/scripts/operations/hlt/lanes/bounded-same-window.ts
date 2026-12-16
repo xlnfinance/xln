@@ -4,6 +4,8 @@ import { LIMITS } from '../../../../config/constants';
 import type { RuntimeInput } from '../../../../runtime/types';
 import type { AccountAckFrame, AccountFrame, AccountTx } from '../../../../types/account';
 import type { EntityTx } from '../../../../types/entity-tx';
+import { BoundedPerfMetric } from '../../../../support/performance/profile';
+import { getPerfMs } from '../../../../support/time';
 
 type Offer = Extract<EntityTx, { type: 'placeSwapOffer' }>['data'];
 type Fill = Extract<AccountTx, { type: 'swap_resolve' }>['data'];
@@ -39,6 +41,7 @@ export class BoundedSameWindow {
     private readonly ids: readonly string[],
     initial: Point,
     pending?: AccountFrame,
+    private readonly timing?: SlotTiming,
   ) {
     if (!ids.length || ids.some(id => !id) || new Set(ids).size !== ids.length) {
       throw new Error('HLT_BOUNDED_SAME_PLAN_IDS');
@@ -59,11 +62,13 @@ export class BoundedSameWindow {
       throw new Error(`HLT_BOUNDED_SAME_ORDER_SEQUENCE:${this.trader}:${this.#reserved}`);
     }
     if (this.#active.size >= LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS) {
+      this.timing?.exhausted();
       throw new Error(`HLT_BOUNDED_SAME_EXHAUSTED:${this.trader}:round=${this.#reserved + 1}:open=${this.#active.size}`);
     }
     return () => {
       this.#active.set(tx.data.offerId, tx.data);
       this.#reserved++;
+      this.timing?.admitted(tx.data.offerId);
     };
   }
 
@@ -129,6 +134,7 @@ export class BoundedSameWindow {
     }
     if (count !== placed.size) throw new Error('HLT_BOUNDED_SAME_OPEN_MISSING');
     for (const id of filled) this.#active.delete(id);
+    this.timing?.released(filled);
     this.#placed = placed;
     this.#pending = pending;
     this.#head = { height: frame.height, stateHash: frame.stateHash };
@@ -139,4 +145,71 @@ export class BoundedSameWindow {
       throw new Error(`HLT_BOUNDED_SAME_INCOMPLETE:${this.trader}:received=${this.#reserved}:open=${this.#active.size}`);
     }
   }
+}
+
+/** Per-worker diagnostics only. Reservations and releases belong to BoundedSameWindow. */
+type SlotTiming = Readonly<{
+  admitted(id: string): void;
+  released(ids: ReadonlySet<string>): void;
+  exhausted(): void;
+}>;
+
+export function createBoundedSameProfile(
+  flag: string | undefined, users: number, rounds: number, clock = getPerfMs,
+) {
+  if (flag === undefined || flag === '0') return undefined;
+  if (flag !== '1') throw new Error('HLT_BOUNDED_SAME_PROFILE_INVALID');
+  // The validated plan bounds the sample count. Keep every completion, including
+  // early waves that would fall out of the default rolling percentile window.
+  const latency = new BoundedPerfMetric(users * rounds);
+  let admitted = 0, peakPerTrader = 0, reachedLimit = 0;
+  let maxOldestAtLimitMs: number | null = null;
+  let oldestAtRejectionMs: number | null = null;
+  let reported = false;
+
+  function account(): SlotTiming {
+    const starts = new Map<string, number>();
+    // Called only on a full window. Map insertion order survives out-of-order fills.
+    const age = (at: number, start: number | undefined) => {
+      if (start === undefined) throw new Error('HLT_BOUNDED_SAME_PROFILE_START_MISSING');
+      return Math.ceil(at - start);
+    };
+    const oldest = (at: number) => age(at, starts.values().next().value);
+    return {
+      admitted(id) {
+        const at = clock();
+        starts.set(id, at);
+        admitted++;
+        peakPerTrader = Math.max(peakPerTrader, starts.size);
+        if (starts.size === LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS) {
+          reachedLimit++;
+          maxOldestAtLimitMs = Math.max(maxOldestAtLimitMs ?? 0, oldest(at));
+        }
+      },
+      released(ids) {
+        if (!ids.size) return;
+        const at = clock();
+        for (const id of ids) {
+          latency.observe(age(at, starts.get(id)));
+          starts.delete(id);
+        }
+      },
+      exhausted() {
+        oldestAtRejectionMs = oldest(clock());
+      },
+    };
+  }
+
+  function finish(status: 'complete' | 'interrupted') {
+    if (reported) return;
+    reported = true;
+    const { count, p50Ms, p95Ms, p99Ms, maxMs } = latency.summary();
+    return {
+      status, users, rounds, admitted, released: count, outstanding: admitted - count,
+      peakPerTrader, reachedLimit, maxOldestAtLimitMs, oldestAtRejectionMs,
+      admissionToRelease: count ? { p50Ms, p95Ms, p99Ms, maxMs } : null,
+    };
+  }
+
+  return { account, finish };
 }

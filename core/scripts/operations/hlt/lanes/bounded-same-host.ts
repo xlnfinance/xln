@@ -4,9 +4,10 @@ import {
   requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys, requireString,
 } from '../../../../protocol/boundary-validation';
 import { isValidEntityId, isValidRuntimeId } from '../../../../protocol/identity';
+import { safeStringify } from '../../../../protocol/serialization';
 import { registerRuntimeFrameCommitCallback } from '../../../../runtime/loop/loop-environment';
 import type { RuntimeInput, RuntimeReplica } from '../../../../runtime/types';
-import { BoundedSameWindow } from './bounded-same-window';
+import { BoundedSameWindow, createBoundedSameProfile } from './bounded-same-window';
 
 function readBoundedAccount(env: RuntimeReplica, trader: string, hub: string) {
   if (env.infrastructure?.stateMutationInFlight) throw new Error('HLT_BOUNDED_SAME_UNPUBLISHED');
@@ -26,6 +27,12 @@ export function createBoundedSameHost(raw: unknown, runtimes: ReadonlyMap<string
   const entries = body['entries'];
   if (!isValidEntityId(hub) || !Array.isArray(entries) || !entries.length || entries.length !== runtimes.size ||
       rounds % 20 !== 0 || 20_000 % rounds !== 0) throw new Error('HLT_BOUNDED_SAME_CONFIGURATION');
+
+  const profile = createBoundedSameProfile(process.env['XLN_HLT_BOUNDED_SAME_PROFILE'], runtimes.size, rounds);
+  function reportProfile(status: 'complete' | 'interrupted') {
+    const report = profile?.finish(status);
+    if (report) console.log(`HLT_BOUNDED_SAME_PROFILE ${safeStringify(report)}`);
+  }
 
   const windows = new Map<RuntimeReplica, BoundedSameWindow>();
   const traders = new Set<string>();
@@ -57,7 +64,9 @@ export function createBoundedSameHost(raw: unknown, runtimes: ReadonlyMap<string
           initial.pendingFrame?.accountTxs.some(tx => tx.type === 'swap_offer')) {
         throw new Error('HLT_BOUNDED_SAME_DIRTY_START');
       }
-      const window = new BoundedSameWindow(trader, hub, offerIds, initial.currentFrame, initial.pendingFrame);
+      const window = new BoundedSameWindow(
+        trader, hub, offerIds, initial.currentFrame, initial.pendingFrame, profile?.account(),
+      );
       windows.set(env, window);
       registerRuntimeFrameCommitCallback(env, () => {
         if (failure) return;
@@ -70,6 +79,7 @@ export function createBoundedSameHost(raw: unknown, runtimes: ReadonlyMap<string
           // Runtime notifications isolate observers. Latch failures for both
           // the next host admission and the mandatory bilateral readback.
           failure = cause instanceof Error ? cause : new Error(String(cause));
+          reportProfile('interrupted');
         }
       });
     } catch (cause) {
@@ -101,6 +111,7 @@ export function createBoundedSameHost(raw: unknown, runtimes: ReadonlyMap<string
       for (const admit of staged) admit();
     } catch (cause) {
       failure = cause instanceof Error ? cause : new Error(String(cause));
+      reportProfile('interrupted');
       throw failure;
     }
   }
@@ -113,7 +124,8 @@ export function createBoundedSameHost(raw: unknown, runtimes: ReadonlyMap<string
   function assertComplete(hubEntityId: string) {
     assertHealthy(hubEntityId);
     for (const window of windows.values()) window.assertComplete();
+    reportProfile('complete');
   }
 
-  return { rounds, arm, reserve, assertHealthy, assertComplete };
+  return { rounds, arm, reserve, assertHealthy, assertComplete, reportProfile };
 }

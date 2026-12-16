@@ -9,7 +9,7 @@ import { readBoundedSamePlan, readOfferBatchMs, verifyBoundedSameComplete } from
 import { HostBatchSockets, serveHostControl } from '../../../../scripts/operations/hlt/lanes/host-batch';
 import type { LaneRuntime } from '../../../../scripts/operations/hlt/lanes/lane-runtimes';
 import { serializeTaggedJson } from '../../../../protocol/serialization';
-import { BoundedSameWindow } from '../../../../scripts/operations/hlt/lanes/bounded-same-window';
+import { BoundedSameWindow, createBoundedSameProfile } from '../../../../scripts/operations/hlt/lanes/bounded-same-window';
 import {
   buildIndependentMakerTakerPlan, requiredReceiveCreditForOffers,
 } from '../../../../scripts/operations/hlt/workload/worker-same-plan';
@@ -228,4 +228,68 @@ test('verifyBoundedSameComplete validates sharded worker counts across a 200-use
     serverB.stop(true);
     sockets.close();
   }
+});
+
+test('worker timing starts at actual reservation and samples each verified release once', () => {
+  let now = 0;
+  const profile = createBoundedSameProfile('1', 1, 2, () => now)!;
+  const window = new BoundedSameWindow(trader, hub, ids.slice(0, 2), start, undefined, profile.account());
+  const reserve = window.stage(input(0));
+  now = 50;
+  reserve();
+  now = 70;
+  window.stage(input(1))();
+  const placed = placement(start, 0, 2);
+  window.committed(start, placed, undefined, []);
+  const resolved = frame(6, placed.stateHash, [fill(1), fill(0)]);
+  now = 100;
+  expect(() => window.committed(resolved, undefined, undefined, [])).toThrow('ACK_INVALID');
+  expect(() => window.committed(resolved, undefined, ack(resolved), ids.slice(0, 1))).toThrow('OPEN_INVALID');
+  now = 120;
+  window.committed(resolved, undefined, ack(resolved), []);
+  window.committed(resolved, undefined, ack(resolved), []);
+  window.assertComplete();
+  expect(profile.finish('complete')).toEqual({
+    status: 'complete', users: 1, rounds: 2, admitted: 2, released: 2, outstanding: 0,
+    peakPerTrader: 2, reachedLimit: 0, maxOldestAtLimitMs: null, oldestAtRejectionMs: null,
+    admissionToRelease: { p50Ms: 50, p95Ms: 70, p99Ms: 70, maxMs: 70 },
+  });
+  expect(profile.finish('interrupted')).toBeUndefined();
+});
+
+test('a full trader records oldest ages separately from completed latencies and other traders', () => {
+  let now = 0;
+  const profile = createBoundedSameProfile('1', 2, ids.length, () => now)!;
+  profile.account().admitted('other');
+  const window = new BoundedSameWindow(trader, hub, ids, start, undefined, profile.account());
+  for (let i = 0; i < cap; i++) {
+    now += 10;
+    window.stage(input(i))();
+  }
+  now += 100;
+  expect(() => window.stage(input(cap))).toThrow('EXHAUSTED');
+  expect(profile.finish('interrupted')).toEqual({
+    status: 'interrupted', users: 2, rounds: ids.length, admitted: cap + 1, released: 0, outstanding: cap + 1,
+    peakPerTrader: cap, reachedLimit: 1, maxOldestAtLimitMs: 310, oldestAtRejectionMs: 410,
+    admissionToRelease: null,
+  });
+});
+
+test('worker profile is opt-in and percentiles include more than the default 4096 samples', () => {
+  for (const flag of [undefined, '0']) expect(createBoundedSameProfile(flag, 1, 1)).toBeUndefined();
+  expect(() => createBoundedSameProfile('true', 1, 1)).toThrow('PROFILE_INVALID');
+  let now = 0;
+  const profile = createBoundedSameProfile('1', 25, 200, () => now)!;
+  for (let trader = 0; trader < 25; trader++) {
+    const timing = profile.account();
+    for (let i = 0; i < 200; i++) {
+      const id = String(i);
+      timing.admitted(id);
+      now += trader * 200 + i + 1;
+      timing.released(new Set([id]));
+    }
+  }
+  expect(profile.finish('complete')?.admissionToRelease).toEqual({
+    p50Ms: 2500, p95Ms: 4750, p99Ms: 4950, maxMs: 5000,
+  });
 });
