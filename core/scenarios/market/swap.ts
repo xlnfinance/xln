@@ -761,9 +761,10 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
         `wallMs=${bobWallMs.toFixed(2)} cpuUserMs=${bobCpu ? (bobCpu.user / 1_000).toFixed(2) : 'n/a'} ` +
         `cpuSystemMs=${bobCpu ? (bobCpu.system / 1_000).toFixed(2) : 'n/a'}`,
     );
+    // The frames are exact on every machine. The time above is not, so it is only printed.
     assert(
-      bobWallMs <= 500,
-      `Resting-book order reaches fully settled state within 500ms (got ${bobWallMs.toFixed(2)}ms)`,
+      bobTrace.length <= 4,
+      `Resting-book order settles in four Runtime frames (got ${bobTrace.length})`,
     );
 
     // Verify the trades occurred via RJEA flow by checking bilateral accounts
