@@ -380,10 +380,12 @@ export async function resumeWalletChainCatchup(env: RuntimeReplica, stack: Stack
         const depth = Number(adapter.getFinalityDepth());
         if (!Number.isSafeInteger(head) || head < 0 || !Number.isSafeInteger(depth) || depth < 0)
           throw new Error(`J_WATCHER_TARGET_INVALID:${head}:${depth}`);
-        // A local development chain stands still between transactions; no other chain does.
+        const targetBlock = Math.max(0, head - depth);
+        // A local development chain stands still between transactions; no other chain does. The final
+        // block is asked for, since a public node behind a load balancer may not know the newest one yet.
         if (!DEV_CHAIN_IDS.has(adapter.chainId))
-          assertNodeFollowsChain(nameOf(adapter.chainId), (await adapter.provider.getBlock(head))?.timestamp ?? 0);
-        return { adapter, targetBlock: Math.max(0, head - depth) };
+          assertNodeFollowsChain(nameOf(adapter.chainId), (await adapter.provider.getBlock(targetBlock))?.timestamp ?? 0);
+        return { adapter, targetBlock };
       }),
     );
     // A lock or a replacement session detaches this env; its catch-up then ends silently.

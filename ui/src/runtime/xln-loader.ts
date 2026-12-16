@@ -17,7 +17,7 @@ export function peekXLN(): XLNModule | null {
  */
 declare const __XLN_RUNTIME_DIGEST__: string;
 const runtimeUrl = (): string =>
-	new URL(`${import.meta.env.BASE_URL}runtime.js?v=${__XLN_RUNTIME_DIGEST__ || Date.now()}`, window.location.origin).href;
+	new URL(import.meta.env.BASE_URL + (__XLN_RUNTIME_DIGEST__ ? `assets/runtime-${__XLN_RUNTIME_DIGEST__}.js` : `runtime.js?v=${Date.now()}`), window.location.origin).href;
 
 /**
  * Evaluate the bundle before the caller needs it (while Gate is shown), so the

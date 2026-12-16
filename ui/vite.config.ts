@@ -64,7 +64,8 @@ const stackOrigin = process.env['XLN_UI_STACK_ORIGIN'] ?? (process.env['API_PORT
 const publicDir = fileURLToPath(new URL('./public', import.meta.url));
 
 export default defineConfig(({ command, mode }) => {
-	const runtimeVersion = command === 'build' ? runtimeDigest(publicDir) : '';
+	// The iPhone app carries its own files and is never half a release.
+	const runtimeVersion = command === 'build' && mode !== 'ios' ? runtimeDigest(publicDir) : '';
 	const base = configuredBase ?? (mode === 'ui2' ? '/ui2/' : '/');
 	const runtimeDir = sharedBundleDir ?? (mode === 'ui2' ? publicDir : undefined);
 	return {
@@ -83,7 +84,7 @@ export default defineConfig(({ command, mode }) => {
 			__XLN_RUNTIME_DIGEST__: JSON.stringify(runtimeVersion),
 			'process.env.NODE_ENV': JSON.stringify(process.env['NODE_ENV'] ?? 'development'),
 		},
-		plugins: [react(), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : []), ...(mode === 'ios' ? [] : [offlineCopy(publicDir, runtimeVersion)])],
+		plugins: [react(), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : []), ...(runtimeVersion ? [offlineCopy(publicDir, runtimeVersion)] : [])],
 		server: {
 			port: 5183,
 			strictPort: true,

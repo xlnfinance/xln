@@ -28,7 +28,7 @@ describe('browser Runtime bundle', () => {
 
     const bundle = readFileSync(outputPath, 'utf8');
     expect(bundle).not.toMatch(/(?:from\s*|import\s*\()\s*["'](?:node:)?crypto["']/u);
-    expect(bundle).toContain('/account-worker.js');
+    expect(bundle).toContain('"account-worker"');
     expect(bundle).toMatch(/type:["']module["']/u);
     expect(existsSync(accountWorkerPath)).toBe(true);
     const accountWorker = readFileSync(accountWorkerPath, 'utf8');
