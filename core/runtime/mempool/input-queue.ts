@@ -156,9 +156,13 @@ export const enqueueRuntimeInputsWithDeps = (
   if (inputs && inputs.length > 0) {
     // queuedAt is the latest ingress timestamp and may use the scenario clock.
     // Only a newly opened FIFO starts a new wallet batching window.
-    const first = inputs[0];
-    if (state.offerBatchClock && first && mempool.entityInputs.length === 0) {
-      state.offerBatchClock.head = { input: first, enqueuedAtMs: getPerfMs() };
+    const clock = state.offerBatchClock;
+    if (clock) {
+      if (mempool.entityInputs.length === 0) {
+        clock.firstEnqueuedAtMs = getPerfMs();
+        clock.admitted = 0;
+      }
+      clock.admitted += inputs.length;
     }
     mempool.entityInputs.push(...inputs);
     primeEntityInputsAtIngress(env, inputs);

@@ -534,8 +534,8 @@ interface RuntimeInfrastructure {
   stopLoop?: (() => void) | null;
   wakeLoop?: (() => void) | null;
   wakeRequested?: boolean;
-  /** Process-local monotonic time of the first Entity input in the current FIFO. */
-  offerBatchClock?: { head: { input: EntityInput; enqueuedAtMs: number } | null };
+  /** Local wallet scheduling only. Count admissions so a restored prefix is detectable. */
+  offerBatchClock?: { admitted: number; firstEnqueuedAtMs: number };
   /** Process-local ingress fence owned by startup/catchup, never WAL State. */
   entityInputsReady?: boolean;
   /** Ephemeral keys owned by the active storage writer; never persisted. */

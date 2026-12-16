@@ -139,11 +139,11 @@ test('the offer window overlaps the frame interval and starts at the first ingre
   }
 });
 
-test('a deferred prefix never inherits the window of an arrival during a frame', async () => {
+test.each([false, true])('a deferred prefix cannot inherit a new window (same input object %s)', async reuse => {
   const run = recorder({ offerBatchMs: 600 });
   try {
     const older = command(offer('deferred'));
-    const newer = command(offer('during-frame'));
+    const newer = reuse ? older : command(offer('during-frame'));
     enqueueRuntimeInput(run.env, older);
     const frame = createRuntimeFrameTransaction(run.env);
     enqueueRuntimeInput(run.env, newer);
