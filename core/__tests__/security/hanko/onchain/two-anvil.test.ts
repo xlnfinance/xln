@@ -271,6 +271,12 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       adapterA.entityRegistry.registerNumberedEntity(actionEncodedBoard).then((tx) => tx.wait()),
       adapterB.entityRegistry.registerNumberedEntity(actionEncodedBoard).then((tx) => tx.wait()),
     ]);
+    // The anti-dilution rule also reads the shares one second back. Anvil may give the next block the
+    // registration's own second, which no public chain does.
+    for (const { provider } of [adapterA, adapterB]) {
+      await provider.send('evm_increaseTime', [2]);
+      await provider.send('evm_mine', []);
+    }
     const numberedEntityId = ethers.zeroPadValue(ethers.toBeHex(2n), 32);
     // Entity treasuries are namespaced: funding lands in entityTreasury(lazyId-as-number),
     // which is exactly where entityTransferTokens(entityNumber = lazyId) debits from.
