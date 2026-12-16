@@ -3,6 +3,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
 
   import type { Profile as GossipProfile } from '@xln/core/node/api/public/runtime-module';
   import type { Tab } from '#lib/types/ui.ts';
+  import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
   import AssetFaucetCard from './AssetFaucetCard.svelte';
   import AssetLedgerTable from './AssetLedgerTable.svelte';
   import AssetWalletMeta from './AssetWalletMeta.svelte';
@@ -141,6 +142,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
   </div>
 </div>
 
+{#if VALUELESS_CHAIN_IDS.has(Number(replica.state.config.jurisdiction?.chainId))}
 <AssetFaucetCard
   rows={assetLedgerRows}
   bind:selectedSymbol={faucetAssetSymbol}
@@ -150,6 +152,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
   submitting={assetFaucetSubmitting}
   submitFaucet={submitAssetFaucet}
 />
+{/if}
 <AssetWalletMeta
   externalEoaValue={currentExternalEoaValue}
   copied={copiedMetaField === 'external'}

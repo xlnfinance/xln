@@ -10,6 +10,7 @@ import type { AccountReadView, EntityReadView } from '#lib/components/Entity/cor
   import AccountTokenDetails from '../../shared/AccountTokenDetails.svelte';
   import { buildAccountTokenDetails, isAccountLeftPerspective } from '../../shared/account-token-details';
   import { compareStableText } from '#lib/utils/stableSort.ts';
+  import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
   import { faucetPendingKey } from '../account-faucet';
 
   export let account: AccountReadView;
@@ -517,14 +518,14 @@ import type { AccountReadView, EntityReadView } from '#lib/components/Entity/cor
               on:bartoggle={() => toggleTokenDetails(td.tokenId)}
             >
               <svelte:fragment slot="actions">
-                <button
+                {#if VALUELESS_CHAIN_IDS.has(Number(replica?.state.config.jurisdiction?.chainId))}<button
                   class="delta-faucet"
                   disabled={!commandsReady || isFaucetPending(td.tokenId)}
                   title={commandsReady ? 'Request faucet funds' : 'Runtime is not ready for financial actions'}
                   on:click|stopPropagation={() => handleFaucet(td.tokenId)}
                 >
                   {isFaucetPending(td.tokenId) ? 'Funding...' : 'Faucet'}
-                </button>
+                </button>{/if}
               </svelte:fragment>
             </DeltaTokenSummary>
           </div>

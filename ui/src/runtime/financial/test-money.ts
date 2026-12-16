@@ -1,4 +1,5 @@
 import type { AccountReplica } from '@xln/core/types/account';
+import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
 import type { WalletView } from '../views';
 import { requireAdapter } from '../adapter';
 import { peekXLN } from '../xln-loader';
@@ -9,6 +10,9 @@ import { formatAmount, parseAmount } from '../format';
 import { CreditLimitFullError } from './credit-limit';
 import { collateralFee, counterpartyFeePolicy } from './manage';
 import { getTokenMeta, knownTokenIds } from '../token-meta';
+
+/** Only a network whose money is worthless may offer test money; elsewhere the words would describe real funds. */
+export const offersTestMoney = (chainId: number | undefined): boolean => VALUELESS_CHAIN_IDS.has(Number(chainId));
 
 const hasOpeningOrPendingFrame = (doc: AccountReplica): boolean =>
   doc.currentHeight === 0 || Boolean(doc.pendingFrame) || doc.mempool.length > 0;

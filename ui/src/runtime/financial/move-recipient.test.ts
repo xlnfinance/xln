@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { buildMoveTxs, nativeGasAsset, normalizeMoveRecipient, resolveMoveJurisdictionMode, validateMove, type MoveIntent } from './move';
+import { buildMoveTxs, nativeGasAsset, networkAddress, normalizeMoveRecipient, resolveMoveJurisdictionMode, validateMove, type MoveIntent } from './move';
 
 const tron = 'TMVQGm1qAQYVdetCeGRRkTWYYrLXuHK2HC';
 const hex = '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf';
@@ -24,6 +24,11 @@ test('a TRON Base58 recipient normalized at the canonical boundary pays the same
 	const recipient = normalizeMoveRecipient(tron, 'tron');
 	expect(check(recipient)).toBeNull();
 	expect(buildMoveTxs(self, intent(recipient), 'now')).toEqual(buildMoveTxs(self, intent(hex), 'now'));
+});
+
+test('a TRON wallet shows the T address of the same account, every other network keeps hex', () => {
+	expect(networkAddress(hex, 728126428)).toBe(tron);
+	expect(networkAddress(hex, 1)).toBe(hex);
 });
 
 test('without a TRON J-adapter, Base58 is rejected rather than reinterpreted', () => {

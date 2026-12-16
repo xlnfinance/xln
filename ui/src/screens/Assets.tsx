@@ -12,7 +12,8 @@ import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
 import { usdOf } from '../runtime/financial/prices';
 import { useWallet } from '../runtime/views';
 import { requestFaucet, requestExternalWalletRefresh, type FaucetKind } from '../runtime/financial/external';
-import { nativeGasAsset } from '../runtime/financial/move';
+import { nativeGasAsset, networkAddress } from '../runtime/financial/move';
+import { offersTestMoney } from '../runtime/financial/test-money';
 import { debtGroups, enforceDebts, type DebtGroup } from '../runtime/financial/debts';
 import { getAdapter } from '../runtime/adapter';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
@@ -41,7 +42,8 @@ export function Assets() {
   const [faucetHubId, setFaucetHubId] = useState('');
   const faucetHub = hubs.find(account => account.counterpartyId === faucetHubId) ?? hubs[0];
   const faucetMeta = getTokenMeta(faucetTokenId);
-  const gasAsset = nativeGasAsset(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
+  const chainId = wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
+  const gasAsset = nativeGasAsset(chainId);
   let faucetRequired = 0n;
   try {
     faucetRequired = parseAmount(faucetAmount, faucetMeta.decimals);
@@ -115,7 +117,7 @@ export function Assets() {
               <div className="kv">
                 <span className="k">Signer</span>
                 <span className="v" style={{ fontWeight: 400 }}>
-                  <CopyId value={wallet.signerId} label="Signer address" />
+                  <CopyId value={networkAddress(wallet.signerId, chainId)} label="Signer address" />
                 </span>
               </div>
               <p className="note">
@@ -215,7 +217,7 @@ export function Assets() {
           </div>
         )}
         <div className="aside">
-          <div className="card" id="faucets" data-testid="faucets" style={{ scrollMarginTop: 20 }}>
+          {offersTestMoney(chainId) ? <div className="card" id="faucets" data-testid="faucets" style={{ scrollMarginTop: 20 }}>
             <h3 className="caps">Test network funds</h3>
             <p className="note" style={{ marginTop: 8 }}>
               Receive test funds to try payments and swaps. These tokens have no monetary value.
@@ -363,7 +365,7 @@ export function Assets() {
                 {faucetNotice.text}
               </p>
             ) : null}
-          </div>
+          </div> : null}
         </div>
       </div>
     </div>

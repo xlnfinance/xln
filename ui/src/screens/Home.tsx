@@ -15,6 +15,7 @@ import { Sheet } from '../components/Sheet';
 import { getTokenMeta } from '../runtime/token-meta';
 import { CreditDetails } from '../components/home/CreditDetails';
 import { useApp } from '../runtime/store';
+import { offersTestMoney } from '../runtime/financial/test-money';
 import { useWallet } from '../runtime/views';
 import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
 import { ActivityHead, ActivityRow } from '../components/history/ActivityRow';
@@ -26,6 +27,7 @@ export function Home() {
   const proMode = useApp(s => s.proMode);
   const setProMode = useApp(s => s.setProMode);
   const wallet = useWallet(entityId);
+  const testMoney = offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(() => new Set());
   const [showZero, setShowZero] = useState(false);
@@ -111,7 +113,7 @@ export function Home() {
               </select>
             }
           />
-          <TestMoney key={wallet.entityId} wallet={wallet} />
+          {testMoney ? <TestMoney key={wallet.entityId} wallet={wallet} /> : null}
           {proMode ? (
             <div className="pro-flow-strip" aria-label="Pro flows" data-testid="home-pro-flows">
               <button type="button" className="pro-flow-chip" onClick={() => navigate('/lend')}>
@@ -155,7 +157,7 @@ export function Home() {
                 />
               ))}
               {totals.length === 0 && !wallet.loading && !wallet.error && (
-                <p className="note wallet-empty">No funds yet. Get test money above to make your first payment.</p>
+                <p className="note wallet-empty">{testMoney ? 'No funds yet. Get test money above to make your first payment.' : 'No funds yet. Deposit from the blockchain or receive a payment.'}</p>
               )}
               {emptyCount > 0 && (
                 <button
@@ -221,7 +223,7 @@ export function Home() {
       {addingMoney && (
         <Sheet title="Add money" onClose={() => setAddingMoney(false)}>
           <div className="stack">
-            <button
+            {testMoney ? <button
               type="button"
               className="btn"
               data-testid="add-money-hub"
@@ -231,7 +233,7 @@ export function Home() {
               }}
             >
               Get test USDC
-            </button>
+            </button> : null}
             <button type="button" className="btn" data-testid="add-money-request" onClick={() => navigate('/receive')}>
               Receive a payment
             </button>

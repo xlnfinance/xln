@@ -1,4 +1,4 @@
-import { isAddress } from 'ethers';
+import { concat, dataSlice, encodeBase58, isAddress, sha256 } from 'ethers';
 import { asTokenDecimals, type TokenDecimals } from '@xln/core/account/tx/units';
 import { isTronChainId, type EntityTx, type JBatch, type RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import {
@@ -139,6 +139,13 @@ export function nativeGasAsset(chainId: number | undefined): { symbol: 'TRX' | '
 	return isTronChainId(Number(chainId ?? 0))
 		? { symbol: 'TRX', decimals: asTokenDecimals(6) }
 		: { symbol: 'ETH', decimals: asTokenDecimals(18) };
+}
+
+/** The form of a blockchain address its own network accepts: exchanges and wallets send TRC-20 only to a T address. */
+export function networkAddress(address: string, chainId: number | undefined): string {
+	if (!isTronChainId(Number(chainId ?? 0)) || !isAddress(address)) return address;
+	const payload = concat(['0x41', address]);
+	return encodeBase58(concat([payload, dataSlice(sha256(sha256(payload)), 0, 4)]));
 }
 
 export function resolveMoveJurisdictionMode(

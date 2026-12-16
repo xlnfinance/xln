@@ -5,7 +5,7 @@ import { MovementDetail } from './history/MovementDetail';
 import { useApp } from '../runtime/store';
 import { formatAmount, formatExactMoney } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { nativeGasAsset, type MoveIntent } from '../runtime/financial/move';
+import { nativeGasAsset, networkAddress, type MoveIntent } from '../runtime/financial/move';
 import { useMovements } from '../runtime/financial/movements';
 import type { WalletView } from '../runtime/views';
 
@@ -41,7 +41,8 @@ export function WithdrawSheet({ wallet, intent, busy, onConfirm, onClose }: {
 	const [reviewed] = useState(intent);
 	const native = useApp(s => s.externalWallet?.native ?? null);
 	const meta = getTokenMeta(reviewed.tokenId);
-	const gas = nativeGasAsset(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
+	const chainId = wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
+	const gas = nativeGasAsset(chainId);
 	const confirm = async (): Promise<void> => {
 		const height = useApp.getState().height;
 		if (await onConfirm()) setSentAtHeight(height);
@@ -54,7 +55,7 @@ export function WithdrawSheet({ wallet, intent, busy, onConfirm, onClose }: {
 	return (
 		<Sheet title="Review withdrawal" testId="withdraw-review" onClose={() => onClose(false)}>
 			<div className="kv"><span className="k">Amount</span><span className="v num">{formatExactMoney(reviewed.amount, meta.decimals)} {meta.symbol}</span></div>
-			<div className="kv stack"><span className="k">To address</span><span className="v" style={{ overflowWrap: 'anywhere' }}><CopyId value={reviewed.externalRecipient} label="Address" full /></span></div>
+			<div className="kv stack"><span className="k">To address</span><span className="v" style={{ overflowWrap: 'anywhere' }}><CopyId value={networkAddress(reviewed.externalRecipient, chainId)} label="Address" full /></span></div>
 			<div className="kv"><span className="k">Network</span><span className="v">{wallet.jurisdiction || 'Unknown'}</span></div>
 			<div className="kv">
 				<span className="k">Gas</span>
