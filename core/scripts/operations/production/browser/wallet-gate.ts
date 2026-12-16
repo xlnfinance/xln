@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { Database } from 'bun:sqlite';
-import { JsonRpcProvider, Wallet, parseEther } from 'ethers';
+import { Wallet, parseEther } from 'ethers';
+import { createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter/kernel/factory';
 import { requireBoundaryInteger, requireBoundaryRecord } from '../../../../protocol/boundary-validation';
 import { safeStringify } from '../../../../protocol/serialization';
 
@@ -239,13 +240,13 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
   ];
   const towerSigner = Wallet.createRandom();
   for (const { rpcUrl, chainId } of networks) {
-    const provider = new JsonRpcProvider(rpcUrl);
+    const provider = createXlnJsonRpcProvider(rpcUrl);
     try {
       if ((await provider.getNetwork()).chainId !== chainId) throw new Error('WALLET_TOWER_PRIVATE_CHAIN_REQUIRED');
       const funder = await provider.getSigner(0);
       await (await funder.sendTransaction({ to: towerSigner.address, value: parseEther('1') })).wait();
     } finally {
-      provider.destroy();
+      await provider.destroy();
     }
   }
   const tower = input.start(

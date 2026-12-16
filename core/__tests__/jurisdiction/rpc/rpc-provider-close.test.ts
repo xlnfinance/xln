@@ -176,3 +176,65 @@ test('supplied noncanonical approval identity is rejected before nonce or allowa
     await adapter.close();
   }
 });
+
+test('a transaction mined before the first block poll is still reported on a chain that makes no other block', async () => {
+  let unseen = 2; // wait() asks once itself and once when it subscribes.
+  const proxy = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const body = await request.text();
+      const response = await fetch(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+      if (!body.includes('"eth_getTransactionReceipt"') || unseen === 0) return response;
+      unseen -= 1;
+      return Response.json({ ...await response.json() as object, result: null });
+    },
+  });
+  const provider = createXlnJsonRpcProvider(`http://127.0.0.1:${proxy.port}`, 31337);
+  provider.pollingInterval = 20;
+  try {
+    const wallet = new ethers.Wallet(DEFAULT_PRIVATE_KEY, provider);
+    const sent = await wallet.sendTransaction({ to: wallet.address, value: 1n });
+    expect((await sent.wait(1, 2_000))?.hash).toBe(sent.hash);
+    expect(unseen).toBe(0);
+  } finally {
+    await provider.destroy();
+    await proxy.stop(true);
+  }
+});
+
+test('a block poll that outlives its subscription hides no block from the next one, and a lower tip is reported', async () => {
+  const held = Promise.withResolvers<void>();
+  const tips = [10, 10, 8];
+  let polls = 0;
+  const node = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const { id } = await request.json() as { id: number };
+      const tip = tips[Math.min(polls, 2)]!;
+      polls += 1;
+      if (polls === 1) await held.promise;
+      return Response.json({ jsonrpc: '2.0', id, result: `0x${tip.toString(16)}` });
+    },
+  });
+  const provider = createXlnJsonRpcProvider(`http://127.0.0.1:${node.port}`, 31337);
+  provider.pollingInterval = 20;
+  try {
+    const stale: number[] = [];
+    const seen: number[] = [];
+    const old = (block: number): void => void stale.push(block);
+    await provider.on('block', old);
+    while (polls < 1) await Bun.sleep(1);
+    await provider.off('block', old);
+    held.resolve();
+    await provider.on('block', (block: number) => void seen.push(block));
+    while (polls < 5) await Bun.sleep(5);
+    expect(stale).toEqual([]);
+    expect(seen).toEqual([10, 8]);
+  } finally {
+    held.resolve();
+    await provider.destroy();
+    await node.stop(true);
+  }
+});

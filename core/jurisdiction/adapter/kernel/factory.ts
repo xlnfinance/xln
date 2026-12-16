@@ -4,10 +4,59 @@ import { normalizeLoopbackUrl } from '../../../support/net/loopback-url';
 import { createBrowserVMAdapter } from '../browservm/browservm';
 import { DEV_CHAIN_IDS, TRON_CHAIN_IDS, sponsorsWithPublicDevKey } from '../chain-ids';
 import { createRpcAdapter } from '../rpc/rpc-adapter';
+import { rpcLog } from '../rpc-public';
 import type { JAdapter, JAdapterConfig } from '../types';
 
 const DEFAULT_RPC_POLLING_INTERVAL_MS = 1_000;
 const DEV_RPC_POLLING_INTERVAL_MS = 100;
+
+/**
+ * Ethers never reports the block that its first poll finds. A transaction mined just before that poll then waits for the
+ * next block, and a chain that makes blocks only for transactions may never have one.
+ */
+class BlockSubscriber implements ethers.Subscriber {
+  // A poll that outlives its session keeps its own count and reports nothing.
+  private session: { timer: number | null; reported: number | null } | null = null;
+
+  constructor(private readonly provider: ethers.JsonRpcProvider) {}
+
+  start(): void {
+    if (this.session) return;
+    this.session = { timer: null, reported: null };
+    void this.poll(this.session);
+  }
+
+  stop(): void {
+    const timer = this.session?.timer ?? null;
+    this.session = null;
+    if (timer !== null) this.provider._clearTimeout(timer);
+  }
+
+  pause(): void {
+    this.stop();
+  }
+
+  resume(): void {
+    this.start();
+  }
+
+  private async poll(session: NonNullable<BlockSubscriber['session']>): Promise<void> {
+    try {
+      const latest = await this.provider.getBlockNumber();
+      // A lower number means that the chain went back, so its tip is new again.
+      const next = session.reported === null || latest < session.reported ? latest : session.reported + 1;
+      for (let block = next; block <= latest && this.session === session; block += 1) {
+        session.reported = block;
+        await this.provider.emit('block', block);
+      }
+    } catch (error) {
+      // The next poll asks the same endpoint again; whoever waits owns the timeout.
+      rpcLog.debug('block_poll.failed', { error: error instanceof Error ? error.message : String(error) });
+    }
+    if (this.session !== session) return;
+    session.timer = this.provider._setTimeout(() => void this.poll(session), this.provider.pollingInterval);
+  }
+}
 
 /** External RPC lifetime only; no observation becomes committed J state here. */
 class XlnJsonRpcProvider extends ethers.JsonRpcProvider {
@@ -27,6 +76,10 @@ class XlnJsonRpcProvider extends ethers.JsonRpcProvider {
   /** TRON sends an empty stateRoot ("0x"), and Ethers refuses the whole block for it. */
   override _wrapBlock(value: ethers.BlockParams, network: ethers.Network): ethers.Block {
     return super._wrapBlock(value.stateRoot === '0x' ? { ...value, stateRoot: null } : value, network);
+  }
+
+  override _getSubscriber(subscription: ethers.Subscription): ethers.Subscriber {
+    return subscription.type === 'block' ? new BlockSubscriber(this) : super._getSubscriber(subscription);
   }
 
   override destroy(): Promise<void> {
