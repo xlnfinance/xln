@@ -145,6 +145,15 @@ const buildLaneAccountInputs = (
       tokenId,
       amount,
     },
+  })), ...Array.from(receiveWindows, ([tokenId, amount]) => ({
+    type: 'setRebalancePolicy' as const,
+    data: {
+      counterpartyEntityId: hubEntityId,
+      tokenId,
+      r2cRequestSoftLimit: amount,
+      hardLimit: amount,
+      maxAcceptableFee: 0n,
+    },
   }))],
   };
 });
@@ -345,6 +354,7 @@ export const provisionParallelLoadTraderAccounts = async (options: Readonly<{
   runtimes: readonly LaneRuntime[];
   receiveWindows: readonly (readonly LoadReceiveWindow[])[];
   faucetAmounts?: readonly bigint[];
+  faucetBatchUsers?: number;
   commitHubInput: (commandId: string, input: RuntimeInput) => Promise<unknown>;
 }>): Promise<void> => {
   if (
@@ -362,6 +372,7 @@ export const provisionParallelLoadTraderAccounts = async (options: Readonly<{
         ? {}
         : { faucetAmount: options.faucetAmounts[index] }),
     })),
+    ...(options.faucetBatchUsers === undefined ? {} : { faucetBatchUsers: options.faucetBatchUsers }),
     commitHubInput: options.commitHubInput,
   });
 };
@@ -531,10 +542,13 @@ const connectLoadPopulationNetwork = async (options: {
 const provisionLoadPopulationFinancial = async (options: Readonly<{
   hubIdentity: LoadIdentity;
   population: readonly PopulationLane[];
+  faucetBatchUsers?: number;
   commitHubInput: (commandId: string, input: RuntimeInput) => Promise<unknown>;
 }>): Promise<void> => {
   const { population } = options;
   if (population.length < 1) throw new Error('PRODUCTION_SWAP_LOAD_POPULATION_EMPTY');
+  const batchUsers = options.faucetBatchUsers ?? population.length;
+  if (!Number.isSafeInteger(batchUsers) || batchUsers < 1) throw new Error('HLT_FAUCET_BATCH_USERS_INVALID');
   const setupStartedAt = performance.now();
   const phase = (name: string): void => console.log(
     `[load] population-phase=${name} users=${population.length} elapsedMs=${Math.ceil(performance.now() - setupStartedAt)}`,
@@ -571,35 +585,40 @@ const provisionLoadPopulationFinancial = async (options: Readonly<{
   // Every user receives the real token-1 faucet. Ask-side token-2 capacity is
   // ordinary bilateral credit granted by H1, not a hidden user swap or a
   // second payment delivery. Both are setup Account transactions.
-  const setupTxs = population.flatMap(entry => [{
-      type: 'directPayment' as const,
-      data: {
-        targetEntityId: entry.lane.identity.entityId,
-        tokenId: HLT_FAUCET_TOKEN_ID,
-        amount: entry.faucetAmount ?? HLT_FAUCET_AMOUNT,
-        route: [options.hubIdentity.entityId, entry.lane.identity.entityId],
-        deliveryMode: 'direct' as const,
-        description: 'HLT token-1 faucet',
-      },
-    }, ...entry.receiveWindows.flatMap(window => {
-      const amount = window.initialAmount ?? 0n;
-      return amount > 0n ? [{
-        type: 'extendCredit' as const,
+  // Keep each user's funding and credit together. Await each durable receipt
+  // before submitting the next chunk, then verify the entire population.
+  for (let start = 0; start < population.length; start += batchUsers) {
+    const setupTxs = population.slice(start, start + batchUsers).flatMap(entry => [{
+        type: 'directPayment' as const,
         data: {
-          counterpartyEntityId: entry.lane.identity.entityId,
-          tokenId: window.tokenId,
-          amount,
+          targetEntityId: entry.lane.identity.entityId,
+          tokenId: HLT_FAUCET_TOKEN_ID,
+          amount: entry.faucetAmount ?? HLT_FAUCET_AMOUNT,
+          route: [options.hubIdentity.entityId, entry.lane.identity.entityId],
+          deliveryMode: 'direct' as const,
+          description: 'HLT token-1 faucet',
         },
-      }] : [];
-    })]);
-  await options.commitHubInput(`prod-load-faucet-population-${population.length}`, {
-    runtimeTxs: [],
-    entityInputs: [{
-      entityId: options.hubIdentity.entityId,
-      signerId: options.hubIdentity.signerId,
-      entityTxs: setupTxs,
-    }],
-  });
+      }, ...entry.receiveWindows.flatMap(window => {
+        const amount = window.initialAmount ?? 0n;
+        return amount > 0n ? [{
+          type: 'extendCredit' as const,
+          data: {
+            counterpartyEntityId: entry.lane.identity.entityId,
+            tokenId: window.tokenId,
+            amount,
+          },
+        }] : [];
+      })]);
+    const id = `prod-load-faucet-population-${population.length}`;
+    await options.commitHubInput(batchUsers >= population.length ? id : `${id}-offset-${start}`, {
+      runtimeTxs: [],
+      entityInputs: [{
+        entityId: options.hubIdentity.entityId,
+        signerId: options.hubIdentity.signerId,
+        entityTxs: setupTxs,
+      }],
+    });
+  }
   phase('faucet-input-committed');
 
   // Final readiness is population-wide and financial: both credit directions

@@ -5,6 +5,7 @@ import { connectCrossRuntimes } from './cross-hub';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { withCanonicalCrossJurisdictionRouteHash } from '../../../../extensions/cross-j';
+import { loadJurisdictions } from '../../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { getJurisdictionStackId } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import type { JurisdictionConfig } from '../../../../protocol/config/jurisdiction-config';
 import { safeStringify } from '../../../../protocol/serialization';
@@ -45,14 +46,12 @@ export const resolveLoadJurisdictionRpc = (rpc: string, apiBaseUrl: string): str
   return resolved.toString();
 };
 
-export const toEntityJurisdiction = (value: ResolvedMeshJurisdictionConfig): JurisdictionConfig => ({
-  // Entity authority binds the deployed stack, never a catalog alias. Runtime
-  // imports may key the same stack as "arrakis", "Testnet", or another display
-  // name; the chain-qualified Depository identity survives those local names.
-  name: getJurisdictionStackId({
-    chainId: value.chainId,
-    depositoryAddress: value.contracts.depository,
-  }),
+/** The Runtime finds a stack by the name it registered, then requires the same chain and contracts. */
+export const toEntityJurisdiction = (
+  value: ResolvedMeshJurisdictionConfig,
+  registeredName: string,
+): JurisdictionConfig => ({
+  name: registeredName,
   address: value.rpc,
   chainId: value.chainId,
   depositoryAddress: value.contracts.depository,
@@ -132,14 +131,18 @@ export const runCrossProductionSwapLoad = async (args: WorkerArgs): Promise<void
     console.log(`[load] cross pairs available=${pairLevels.length} burst=${burstSize}`);
     const apiBaseUrl = `http://127.0.0.1:${args.portBase + 4}`;
     const sourceJ = resolveMeshJurisdictionConfig(`${apiBaseUrl}/rpc`);
+    // The daemon registers its own chain under the key of the jurisdictions file.
+    const sourceKey = Object.entries(loadJurisdictions().jurisdictions)
+      .find(([, value]) => value.chainId === SOURCE_CHAIN_ID)?.[0];
+    if (!sourceKey) throw new Error('PRODUCTION_SWAP_LOAD_SOURCE_JURISDICTION_MISSING');
     const targetJConfig = resolveSecondaryJurisdictions(sourceJ.rpc).find(value => value.chainId === TARGET_CHAIN_ID);
     if (!targetJConfig) throw new Error('PRODUCTION_SWAP_LOAD_TARGET_JURISDICTION_MISSING');
     const targetJ = {
       ...targetJConfig,
       rpc: resolveLoadJurisdictionRpc(targetJConfig.rpc, apiBaseUrl),
     };
-    const sourceJurisdiction = toEntityJurisdiction(sourceJ);
-    const targetJurisdiction = toEntityJurisdiction(targetJ);
+    const sourceJurisdiction = toEntityJurisdiction(sourceJ, sourceKey);
+    const targetJurisdiction = toEntityJurisdiction(targetJ, targetJ.name);
     if (
       getJurisdictionStackId(sourceJurisdiction) !== marketMakerRoute.source.jurisdiction ||
       getJurisdictionStackId(targetJurisdiction) !== marketMakerRoute.target.jurisdiction

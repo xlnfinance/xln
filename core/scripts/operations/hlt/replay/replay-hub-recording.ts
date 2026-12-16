@@ -67,7 +67,7 @@ import { resolveHltHubRecordingPath } from './recording';
 import { loadHltHubRecording } from './recording-wal';
 import { summarizePaymentWork, summarizeReplayIngress } from './payment-work-ledger';
 import {
-  assertCanonicalMixedCoverage,
+  assertCanonicalCoverage,
   assertCompleteHltAuthorityEvidence,
   assertHltParityCoverage,
   buildHltAuthorityEvidence,
@@ -345,7 +345,7 @@ const snapshot = artifact.recording.bundles.find(bundle => (bundle.kind ?? 'snap
 const tail = artifact.recording.bundles.find(bundle => bundle.kind === 'journal_tail');
 if (!snapshot || !tail) throw new Error('HLT_REPLAY_RECORDING_BUNDLES_MISSING');
 const frames = [...(tail.frames ?? [])];
-if (completeAuthorityEvidenceRequired && parityEvidence) assertCanonicalMixedCoverage(frames);
+if (completeAuthorityEvidenceRequired && parityEvidence) assertCanonicalCoverage(frames, artifact.source.workload);
 const seedFileArgument = optionalArgument('seed-file');
 const runtimeSeedFileArgument = optionalArgument('runtime-seed-file');
 if (seedFileArgument && runtimeSeedFileArgument) {

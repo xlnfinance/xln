@@ -1,0 +1,219 @@
+import { expect, test } from 'bun:test';
+import { computeFrameHash, MAX_ACCOUNT_FRAME_TXS } from '../../../../account/consensus/frame/hash';
+import { MAX_SWAP_FILL_RATIO } from '../../../../books/swap/swap-execution';
+import { LIMITS } from '../../../../config/constants';
+import type { RuntimeInput } from '../../../../runtime/types';
+import type { AccountFrame, AccountTx } from '../../../../types/account';
+import { buildHltPlan } from '../../../../scripts/operations/hlt/economy';
+import { readBoundedSamePlan, verifyBoundedSameComplete } from '../../../../scripts/operations/hlt/lanes/bounded-same';
+import { HostBatchSockets, serveHostControl } from '../../../../scripts/operations/hlt/lanes/host-batch';
+import type { LaneRuntime } from '../../../../scripts/operations/hlt/lanes/lane-runtimes';
+import { serializeTaggedJson } from '../../../../protocol/serialization';
+import { BoundedSameWindow } from '../../../../scripts/operations/hlt/lanes/bounded-same-window';
+import {
+  buildIndependentMakerTakerPlan, requiredReceiveCreditForOffers,
+} from '../../../../scripts/operations/hlt/workload/worker-same-plan';
+import { HLT_FAUCET_AMOUNT } from '../../../../scripts/operations/hlt/lanes/worker-lanes';
+
+const trader = '0x' + '11'.repeat(32);
+const hub = '0x' + '22'.repeat(32);
+const signerId = '0x' + '33'.repeat(20);
+const cap = LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS;
+const orders = buildIndependentMakerTakerPlan(hub, 'test', 200, 1, 10_000_000n, 25_000_000n, 25_000_000n);
+const offers = orders.makerPlans.flatMap(plan => plan.offers).map(tx => {
+  if (tx.type !== 'placeSwapOffer') throw new Error('HLT_BOUNDED_TEST_OFFER');
+  return tx;
+});
+const ids = offers.map(tx => tx.data.offerId);
+function input(index: number): RuntimeInput {
+  const tx = offers[index];
+  if (!tx) throw new Error('HLT_BOUNDED_TEST_INDEX');
+  return { runtimeTxs: [], entityInputs: [{ entityId: trader, signerId, entityTxs: [tx] }] };
+}
+
+function frame(height: number, prevFrameHash: string, accountTxs: AccountTx[]): AccountFrame {
+  const value = {
+    height, timestamp: height, jHeight: 0, accountTxs, prevFrameHash,
+    accountStateRoot: '0x' + '44'.repeat(32), stateHash: '',
+  };
+  value.stateHash = computeFrameHash(value);
+  return value;
+}
+const start = frame(4, '0x' + '55'.repeat(32), []);
+function placement(parent: AccountFrame, first: number, count: number) {
+  const rows = offers.slice(first, first + count).map(({ data }) => {
+    const { counterpartyEntityId, ...terms } = data;
+    if (counterpartyEntityId !== hub) throw new Error('HLT_BOUNDED_TEST_HUB');
+    return { type: 'swap_offer' as const, data: terms };
+  });
+  return frame(parent.height + 1, parent.stateHash, rows);
+}
+function fill(index: number): Extract<AccountTx, { type: 'swap_resolve' }> {
+  const data = offers[index]?.data;
+  if (!data) throw new Error('HLT_BOUNDED_TEST_FILL');
+  return {
+    type: 'swap_resolve',
+    data: {
+      offerId: data.offerId, fillRatio: MAX_SWAP_FILL_RATIO, fillNumerator: 1n, fillDenominator: 1n,
+      executionGiveAmount: data.giveAmount, executionWantAmount: data.wantAmount, cancelRemainder: true,
+      restingGiveTokenId: data.giveTokenId, restingWantTokenId: data.wantTokenId,
+    },
+  };
+}
+
+function ack(head: AccountFrame) {
+  return {
+    height: head.height, counterpartyEntityId: hub,
+    response: {
+      fromEntityId: trader, toEntityId: hub,
+      ack: { frameHanko: 'signed-in-published-envelope', frameHash: head.stateHash, height: head.height },
+    },
+  };
+}
+
+function config(users: number, rate: number, seconds = 20, baseTokenId = 2, quoteTokenId = 1) {
+  const plan = buildHltPlan({
+    users, ratePerUserPerSecond: rate, durationSeconds: seconds,
+    mix: { swap: 1, payment: 0 }, baseTokenId, quoteTokenId, hubLabels: ['H1'], marketMakerLabels: ['MM'],
+  });
+  return {
+    mode: 'same', plan, swaps: plan.swapLanes, lanes: plan.swapLanes, rounds: plan.rounds, cadenceMs: plan.cadenceMs,
+  };
+}
+
+test('continuous mode requires explicit Rust same, real process density and exact 20 s cadence', () => {
+  const args = config(1_200, 10);
+  expect(readBoundedSamePlan(undefined, 'rust', args)).toBeUndefined();
+  expect(readBoundedSamePlan('0', 'rust', args)).toBeUndefined();
+  expect(() => readBoundedSamePlan('yes', 'rust', args)).toThrow('FLAG_INVALID');
+  expect(() => readBoundedSamePlan('1', 'ts', args)).toThrow('REQUIRES_RUST_SAME');
+  for (const profile of [
+    config(1_100, 10),
+    config(1_200, 12),
+    config(1_000, 1, 5),
+    { ...args, rounds: 199 },
+    config(1_200, 10, 20, 3, 1),
+    config(1_200, 10, 20, 2, 3),
+  ]) {
+    expect(() => readBoundedSamePlan('1', 'rust', profile)).toThrow('PLAN_INVALID');
+  }
+  for (const users of [1_200, 2_000, 2_400]) {
+    for (const rate of [5, 10]) {
+      expect(readBoundedSamePlan('1', 'rust', config(users, rate))).toEqual({ users, rounds: rate * 20 });
+    }
+  }
+});
+
+test('queue admission and offer-only commits cannot recycle any of the 32 Account slots', () => {
+  expect(cap).toBe(32);
+  const window = new BoundedSameWindow(trader, hub, ids, start);
+  for (let i = 0; i < cap; i++) window.stage(input(i))();
+  expect(() => window.stage(input(cap))).toThrow('EXHAUSTED');
+  const placed = placement(start, 0, cap);
+  window.committed(start, placed, undefined, []);
+  window.committed(placed, undefined, undefined, ids.slice(0, cap));
+  expect(() => window.stage(input(cap))).toThrow('EXHAUSTED');
+  expect(() => window.assertComplete()).toThrow('INCOMPLETE');
+});
+
+test('one signed resolution releases exactly one slot, including a combined ACK + successor', () => {
+  const window = new BoundedSameWindow(trader, hub, ids, start);
+  for (let i = 0; i < cap; i++) window.stage(input(i))();
+  const placed = placement(start, 0, cap);
+  window.committed(start, placed, undefined, []);
+  const resolved = frame(6, placed.stateHash, [fill(0)]);
+  window.committed(resolved, undefined, ack(resolved), ids.slice(1, cap));
+  window.stage(input(cap))();
+  window.committed(resolved, undefined, ack(resolved), ids.slice(1, cap));
+  expect(() => window.stage(input(cap + 1))).toThrow('EXHAUSTED');
+  expect(() => window.stage(input(0))).toThrow('ORDER_SEQUENCE');
+});
+
+test('wrong, missing, unsigned or misrouted ACK and partial fills cannot retire an obligation', () => {
+  const window = new BoundedSameWindow(trader, hub, ids.slice(0, 1), start);
+  window.stage(input(0))();
+  const unpaired = frame(5, start.stateHash, [fill(0)]);
+  expect(() => window.committed(unpaired, undefined, ack(unpaired), [])).toThrow('UNPAIRED_FILL');
+  const placed = placement(start, 0, 1);
+  window.committed(start, placed, undefined, []);
+  window.committed(placed, undefined, undefined, ids.slice(0, 1));
+  const resolved = frame(6, placed.stateHash, [fill(0)]);
+  const good = ack(resolved);
+  for (const invalid of [
+    undefined, { ...good, counterpartyEntityId: trader },
+    { ...good, response: { ...good.response, toEntityId: trader } },
+    ...[{ frameHash: start.stateHash }, { height: 4 }, { frameHanko: '' }].map(fields => ({
+      ...good, response: { ...good.response, ack: { ...good.response.ack, ...fields } },
+    })),
+  ]) {
+    expect(() => window.committed(resolved, undefined, invalid, [])).toThrow('ACK_INVALID');
+    expect(() => window.assertComplete()).toThrow('INCOMPLETE');
+  }
+  const partial = fill(0);
+  partial.data.fillDenominator = 2n;
+  const head = frame(6, placed.stateHash, [partial]);
+  expect(() => window.committed(head, undefined, ack(head), [])).toThrow('FILL_INVALID');
+  expect(() => window.committed(resolved, undefined, good, ids.slice(0, 1))).toThrow('OPEN_INVALID');
+  window.committed(resolved, undefined, good, []);
+  window.assertComplete();
+});
+
+test('200 rounds fund all debit and receive windows and drain without enlarging Account frames', () => {
+  for (const plan of [...orders.makerPlans, ...orders.takerPlans]) {
+    expect(plan.offers.length).toBe(200);
+    for (const [token, credit] of [[1, plan.quoteCredit], [2, plan.baseCredit]] as const) {
+      let give = 0n, want = 0n;
+      for (const tx of plan.offers) {
+        if (tx.type !== 'placeSwapOffer') throw new Error('HLT_BOUNDED_TEST_ORDER_TYPE');
+        if (token === tx.data.giveTokenId) give += tx.data.giveAmount;
+        if (token === tx.data.wantTokenId) want += tx.data.wantAmount;
+      }
+      expect(credit).toBe(give + want);
+      const initial = token === 1 && credit < HLT_FAUCET_AMOUNT ? HLT_FAUCET_AMOUNT : credit;
+      expect(initial >= give).toBe(true);
+      expect(requiredReceiveCreditForOffers(initial, token, plan.offers)).toBe(initial + want);
+    }
+  }
+  const window = new BoundedSameWindow(trader, hub, ids, start);
+  let head = start;
+  for (let i = 0; i < ids.length; i += cap) {
+    const txs: AccountTx[] = [];
+    for (let j = i; j < Math.min(ids.length, i + cap); j++) {
+      window.stage(input(j))();
+      txs.push(fill(j));
+    }
+    expect(txs.length).toBeLessThanOrEqual(MAX_ACCOUNT_FRAME_TXS);
+    const placed = placement(head, i, txs.length);
+    window.committed(head, placed, undefined, []);
+    head = frame(placed.height + 1, placed.stateHash, txs);
+    window.committed(head, undefined, ack(head), []);
+  }
+  window.assertComplete();
+});
+
+test('verifyBoundedSameComplete validates sharded worker counts across a 200-user OS process', async () => {
+  const sockets = new HostBatchSockets();
+  let reportedFirstWorkerUsers = 100;
+  const serverA = serveHostControl(sockets.directory, 29001, () =>
+    new Response(serializeTaggedJson({ ok: true, pid: process.pid, users: reportedFirstWorkerUsers, rounds: 10 })));
+  const serverB = serveHostControl(sockets.directory, 29002, () =>
+    new Response(serializeTaggedJson({ ok: true, pid: process.pid, users: 100, rounds: 10 })));
+  try {
+    const hostA = sockets.createIngress({ id: 'load-host-0:worker-0', authKey: 'a', port: 29001 });
+    const hostB = sockets.createIngress({ id: 'load-host-0:worker-100', authKey: 'b', port: 29002 });
+    const lane = (hostIngress: typeof hostA) =>
+      ({ child: { proc: { pid: process.pid } }, hostIngress } as unknown as LaneRuntime);
+    const lanes = [
+      ...Array.from({ length: 100 }, () => lane(hostA)),
+      ...Array.from({ length: 100 }, () => lane(hostB)),
+    ];
+    await verifyBoundedSameComplete({ users: 200, rounds: 10 }, hub, lanes);
+    reportedFirstWorkerUsers = 200;
+    await expect(verifyBoundedSameComplete({ users: 200, rounds: 10 }, hub, lanes))
+      .rejects.toThrow('HLT_BOUNDED_SAME_COMPLETE_MISMATCH:load-host-0:worker-0');
+  } finally {
+    serverA.stop(true);
+    serverB.stop(true);
+    sockets.close();
+  }
+});

@@ -197,7 +197,7 @@ describe('production cross-j swap load boundaries', () => {
     expect(identity.consensusConfig.jurisdiction).toEqual(jurisdiction);
   });
 
-  test('Entity jurisdiction authority binds the stack instead of a local catalog alias', () => {
+  test('a user Entity keeps the jurisdiction name its stack registered', () => {
     const jurisdiction = toEntityJurisdiction({
       name: 'Testnet',
       rpc: 'http://127.0.0.1:20004/rpc',
@@ -210,8 +210,9 @@ describe('production cross-j swap load boundaries', () => {
         entityRegistry: signer('b'),
       },
       entityRegistryDeploymentBlock: 3,
-    });
-    expect(jurisdiction.name).toBe(`stack:31337:${signer('a')}`);
+    }, 'arrakis');
+    expect(jurisdiction.name).toBe('arrakis');
+    expect(jurisdiction.depositoryAddress).toBe(signer('a'));
   });
 
   test('committed route decoder validates bytes and selects the canonical MM route', () => {

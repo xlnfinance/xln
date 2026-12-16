@@ -15,6 +15,7 @@ import {
   handleKnownProfileRequest,
 } from '../../../../node/api/server/network/gossip-profiles';
 import { decodeRuntimeAdapterRequest, runtimeAdapterMaxMessageBytes } from '../../../../node/api/runtime-adapter/codec';
+import { decodeSettlementEvidenceResponse } from '../../../../node/api/runtime-adapter/control/settlement-evidence';
 import {
   attachRuntimeAdapterTicker,
   closeInvalidRuntimeAdapterMessage,
@@ -77,12 +78,14 @@ import { getEntityReplicaById } from '../../../../entity/replica/replica-lookup'
 import { startIdleShutdownWatch } from '../../../../support/process/idle-shutdown';
 import { summarizeRuntimeQuiescence } from '../../../../node/orchestrator/mesh/mesh-common';
 import { parseProfile } from '../../../../entity/profile';
-import { toEntityId } from '../../../../protocol/identity';
+import { isValidEntityId, isValidRuntimeId, toEntityId } from '../../../../protocol/identity';
 import {
   resetHltPaymentOperationLedger,
   snapshotHltPaymentOperationLedger,
 } from '../../../../support/performance/account-delivery-trace';
 import { hltAuthorityEvidenceRelayUrls } from '../authority-evidence-policy';
+import { HostAdmissionQueue, dispatchHostControl, serveHostControl, type HostControlRoute } from './host-batch';
+import { createBoundedSameHost } from './bounded-same-host';
 
 type HostSocketData = Readonly<{ type: 'rpc'; runtimeId: string }>;
 type HostSocket = ServerWebSocket<HostSocketData>;
@@ -191,125 +194,123 @@ const installHltJurisdiction = (env: RuntimeReplica): void => {
 const response = (payload: unknown, status = 200): Response =>
   new Response(serializeTaggedJson(payload), { status, headers: JSON_HEADERS });
 
-type PendingHostBatch = Readonly<{
+type HostBatch = Readonly<{
   entries: ReadonlyArray<Readonly<{ env: RuntimeReplica; input: ReturnType<typeof decodeRuntimeInput> }>>;
-  resolve: (value: Response) => void;
   waitForCommit: boolean;
   wave: number;
 }>;
 
-const pendingHostBatches = new Map<number, PendingHostBatch>();
-let nextHostBatchWave = 0;
-let drainingHostBatches = false;
-
-const drainHostBatches = async (): Promise<void> => {
-  if (drainingHostBatches) return;
-  drainingHostBatches = true;
-  try {
-    while (true) {
-      const batch = pendingHostBatches.get(nextHostBatchWave);
-      if (!batch) return;
-      pendingHostBatches.delete(nextHostBatchWave);
-      try {
-      // Validate the complete host wave before mutating any Runtime queue.
-      // Queue acceptance is not a protocol receipt: bilateral Account state
-      // and ACK drain remain the only financial completion evidence.
-      for (const entry of batch.entries) {
-        try {
-          validateRuntimeInputAdmission(entry.env, entry.input);
-        } catch (error) {
-          throw new Error(
-            `HLT_HOST_RUNTIME_INPUT_ADMISSION_FAILED:runtime=${entry.env.runtimeId}:` +
-            `cause=${error instanceof Error ? error.message : String(error)}:` +
-            `fatal=${safeStringify(entry.env.infrastructure?.fatalDebugPayload ?? null)}`,
-          );
-        }
-      }
-        if (batch.waitForCommit) {
-          // Preparation is explicitly outside the offered window. Limit each
-          // worker to a bounded bootstrap group and do not admit the next group
-          // until these canonical Runtime transitions have committed in RAM.
-          const commitStartedAt = performance.now();
-          const priorHeights = batch.entries.map(entry => Number(entry.env.state.height));
-          for (const entry of batch.entries) enqueueRuntimeInput(entry.env, entry.input);
-          const phaseProbe = setTimeout(() => {
-            const phases = new Map<string, number>();
-            for (const entry of batch.entries) {
-              const phase = entry.env.infrastructure?.runtimeFramePhase ?? 'idle';
-              phases.set(phase, (phases.get(phase) ?? 0) + 1);
-            }
-            console.log(
-              `HLT_HOST_SETUP_PHASE wave=${batch.wave} elapsedMs=${Math.ceil(performance.now() - commitStartedAt)} ` +
-              `phases=${safeStringify(Object.fromEntries([...phases].sort()))}`,
-            );
-          }, 3_000);
-          const committed = await Promise.all(batch.entries.map((entry, index) => waitForCommittedCondition(
-            entry.env,
-            () => {
-              return entry.env.infrastructure?.stateMutationInFlight !== true &&
-                Number(entry.env.state.height) > priorHeights[index]!;
-            },
-            20_000,
-          ))).finally(() => clearTimeout(phaseProbe));
-          if (committed.some(value => !value)) {
-            const heights = batch.entries.map((entry, index) => ({
-              runtimeId: entry.env.runtimeId,
-              before: priorHeights[index],
-              after: Number(entry.env.state.height),
-              lifecycle: entry.env.infrastructure?.lifecyclePhase ?? null,
-              loopActive: entry.env.infrastructure?.loopActive ?? null,
-              loopPromise: Boolean(entry.env.infrastructure?.loopPromise),
-              processing: Boolean(entry.env.infrastructure?.processingPromise),
-              phase: entry.env.infrastructure?.runtimeFramePhase ?? null,
-              stateMutationInFlight: entry.env.infrastructure?.stateMutationInFlight ?? false,
-              inFlightEntityInputs: entry.env.infrastructure?.inFlightEntityInputs ?? 0,
-              wakeRequested: entry.env.infrastructure?.wakeRequested ?? null,
-              hasWakeWaiter: Boolean(entry.env.infrastructure?.wakeLoop),
-              watchersPaused: entry.env.infrastructure?.jurisdictionWatchersPaused ?? false,
-              queuedAt: entry.env.runtimeMempool.queuedAt ?? null,
-              runtimeTxs: entry.env.runtimeMempool.runtimeTxs.length,
-              entityInputs: entry.env.runtimeMempool.entityInputs.length,
-              jInputs: entry.env.runtimeMempool.jInputs?.length ?? 0,
-              fatal: entry.env.infrastructure?.fatalDebugPayload ?? null,
-            }));
-            throw new Error(
-              `HLT_HOST_RUNTIME_INPUT_COMMIT_TIMEOUT:wave=${batch.wave}:heights=${safeStringify(heights)}`,
-            );
-          }
-          console.log(
-            `HLT_HOST_SETUP_BATCH_COMMITTED wave=${batch.wave} entries=${batch.entries.length} ` +
-            `elapsedMs=${Math.ceil(performance.now() - commitStartedAt)}`,
-          );
-          batch.resolve(response({ ok: true, wave: batch.wave, accepted: batch.entries.length }));
-        } else {
-          // Offered load measures queue admission separately from financial
-          // completion, which is proven by the Account ledger and ACK drain.
-          batch.resolve(response({ ok: true, wave: batch.wave, accepted: batch.entries.length }));
-          setTimeout(() => {
-            try {
-              for (const entry of batch.entries) enqueueRuntimeInput(entry.env, entry.input);
-            } catch (error) {
-              const message = `HLT_HOST_ACCEPTED_BATCH_ENQUEUE_FATAL:wave=${batch.wave}:` +
-                (error instanceof Error ? error.message : String(error));
-              console.error(message);
-              if (isShardWorker) postShardStatus({ type: 'fatal', error: message });
-              void stop(1);
-            }
-          }, 0);
-        }
-      } catch (error) {
-        batch.resolve(response({
-          ok: false,
-          wave: batch.wave,
-          error: error instanceof Error ? error.message : String(error),
-        }, 400));
-      }
-      nextHostBatchWave += 1;
-    }
-  } finally {
-    drainingHostBatches = false;
-    if (pendingHostBatches.has(nextHostBatchWave)) void drainHostBatches();
+const hostBatches = new HostAdmissionQueue();
+let boundedSame: ReturnType<typeof createBoundedSameHost> | undefined;
+let offeredCadenceApplied = false;
+const laneMinFrameDelayMs: number | undefined = (() => {
+  const raw = process.env['XLN_HLT_LANE_MIN_FRAME_DELAY_MS'];
+  if (raw === undefined || raw === '') return undefined;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`HLT_LANE_MIN_FRAME_DELAY_MS_INVALID:${raw}`);
   }
+  return value;
+})();
+
+const enqueueHostBatch = (batch: HostBatch): void => {
+  try {
+    for (const entry of batch.entries) enqueueRuntimeInput(entry.env, entry.input);
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    const error = new Error(`HLT_HOST_BATCH_ENQUEUE_FATAL:wave=${batch.wave}:${detail}`);
+    // A prefix may already be queued. Fail the FIFO now and allow its error
+    // responses one turn before closing the worker's active sockets.
+    console.error(error.message);
+    setTimeout(() => {
+      if (isShardWorker) postShardStatus({ type: 'fatal', error: error.message });
+      void stop(1);
+    }, 0);
+    throw error;
+  }
+};
+
+// Setup must wait for every Runtime to publish the new local state.
+const commitHostSetup = async (batch: HostBatch): Promise<void> => {
+  const commitStartedAt = performance.now();
+  const priorHeights = batch.entries.map(entry => Number(entry.env.state.height));
+  enqueueHostBatch(batch);
+  const phaseProbe = setTimeout(() => {
+    const phases = new Map<string, number>();
+    for (const entry of batch.entries) {
+      const phase = entry.env.infrastructure?.runtimeFramePhase ?? 'idle';
+      phases.set(phase, (phases.get(phase) ?? 0) + 1);
+    }
+    console.log(
+      `HLT_HOST_SETUP_PHASE wave=${batch.wave} elapsedMs=${Math.ceil(performance.now() - commitStartedAt)} ` +
+      `phases=${safeStringify(Object.fromEntries([...phases].sort()))}`,
+    );
+  }, 3_000);
+  const committed = await Promise.all(batch.entries.map((entry, index) => waitForCommittedCondition(
+    entry.env,
+    () => {
+      return entry.env.infrastructure?.stateMutationInFlight !== true &&
+        Number(entry.env.state.height) > priorHeights[index]!;
+    },
+    20_000,
+  ))).finally(() => clearTimeout(phaseProbe));
+  if (committed.some(value => !value)) {
+    const heights = batch.entries.map((entry, index) => ({
+      runtimeId: entry.env.runtimeId,
+      before: priorHeights[index],
+      after: Number(entry.env.state.height),
+      lifecycle: entry.env.infrastructure?.lifecyclePhase ?? null,
+      loopActive: entry.env.infrastructure?.loopActive ?? null,
+      loopPromise: Boolean(entry.env.infrastructure?.loopPromise),
+      processing: Boolean(entry.env.infrastructure?.processingPromise),
+      phase: entry.env.infrastructure?.runtimeFramePhase ?? null,
+      stateMutationInFlight: entry.env.infrastructure?.stateMutationInFlight ?? false,
+      inFlightEntityInputs: entry.env.infrastructure?.inFlightEntityInputs ?? 0,
+      wakeRequested: entry.env.infrastructure?.wakeRequested ?? null,
+      hasWakeWaiter: Boolean(entry.env.infrastructure?.wakeLoop),
+      watchersPaused: entry.env.infrastructure?.jurisdictionWatchersPaused ?? false,
+      queuedAt: entry.env.runtimeMempool.queuedAt ?? null,
+      runtimeTxs: entry.env.runtimeMempool.runtimeTxs.length,
+      entityInputs: entry.env.runtimeMempool.entityInputs.length,
+      jInputs: entry.env.runtimeMempool.jInputs?.length ?? 0,
+      fatal: entry.env.infrastructure?.fatalDebugPayload ?? null,
+    }));
+    throw new Error(
+      `HLT_HOST_RUNTIME_INPUT_COMMIT_TIMEOUT:wave=${batch.wave}:heights=${safeStringify(heights)}`,
+    );
+  }
+  console.log(
+    `HLT_HOST_SETUP_BATCH_COMMITTED wave=${batch.wave} entries=${batch.entries.length} ` +
+    `elapsedMs=${Math.ceil(performance.now() - commitStartedAt)}`,
+  );
+};
+
+const admitHostBatch = (batch: HostBatch): void | Promise<void> => {
+  // Validate the complete host wave before mutating any Runtime queue.
+  // Queue acceptance is not a protocol receipt: bilateral Account state
+  // and ACK drain remain the only financial completion evidence.
+  for (const entry of batch.entries) {
+    try {
+      validateRuntimeInputAdmission(entry.env, entry.input);
+    } catch (error) {
+      throw new Error(
+        `HLT_HOST_RUNTIME_INPUT_ADMISSION_FAILED:runtime=${entry.env.runtimeId}:` +
+        `cause=${error instanceof Error ? error.message : String(error)}:` +
+        `fatal=${safeStringify(entry.env.infrastructure?.fatalDebugPayload ?? null)}`,
+      );
+    }
+  }
+  boundedSame?.reserve(batch);
+  if (batch.waitForCommit) return commitHostSetup(batch);
+  if (!offeredCadenceApplied) {
+    offeredCadenceApplied = true;
+    if (laneMinFrameDelayMs !== undefined) {
+      for (const runtime of runtimes.values()) {
+        runtime.runtimeConfig.minFrameDelayMs = laneMinFrameDelayMs;
+      }
+    }
+  }
+  enqueueHostBatch(batch);
 };
 
 const handleHostRuntimeInputBatch = async (
@@ -369,22 +370,15 @@ const handleHostRuntimeInputBatch = async (
       }
       return { env, input };
     });
-    if (wave < nextHostBatchWave || pendingHostBatches.has(wave)) {
-      throw new Error(
-        `HLT_HOST_RUNTIME_INPUT_BATCH_WAVE_REPLAY:wave=${wave}:next=${nextHostBatchWave}`,
-      );
-    }
-    return await new Promise<Response>(resolve => {
-      pendingHostBatches.set(wave, { entries, resolve, waitForCommit, wave });
-      // A later HTTP request may finish parsing first. Hold it until every
-      // earlier wave arrives so each sovereign Runtime sees exact user order.
-      void drainHostBatches();
-    });
-  } catch (error) {
-    return response({
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    }, 400);
+    return hostBatches.submit(wave, () => admitHostBatch({ entries, waitForCommit, wave }), request.signal).then(
+      () => response({ ok: true, wave, accepted: entries.length }),
+      (cause: unknown) => response({ ok: false, wave, error: cause instanceof Error ? cause.message : String(cause) }, 400),
+    );
+  } catch (cause) {
+    // A malformed authenticated request may be the missing predecessor of
+    // already parsed waves. No later admission may skip that gap.
+    const error = hostBatches.fail(cause);
+    return response({ ok: false, error: error.message }, 400);
   }
 };
 
@@ -768,6 +762,47 @@ const handleHostDiagnostics = (request: Request, authEnv: RuntimeReplica): Respo
     },
     totals,
   });
+};
+
+/** Compact HLT hosts have one authenticated control port per worker. Read each
+ * requested Runtime under the same committed lease as the individual adapter. */
+const handleHostAccountHeads = async (request: Request, authEnv: RuntimeReplica): Promise<Response> => {
+  const authError = requireDaemonControlAuth(request, authEnv);
+  if (authError) return authError;
+  try {
+    const body = requireBoundaryRecord(await parseTaggedControlBody(request), 'HLT_HOST_HEADS_BODY');
+    requireExactBoundaryKeys(body, ['hubEntityId', 'entries'], [], 'HLT_HOST_HEADS_FIELDS');
+    const hub = body['hubEntityId'], entries = body['entries'];
+    if (typeof hub !== 'string' || !isValidEntityId(hub) || !Array.isArray(entries) ||
+        entries.length < 1 || entries.length > runtimes.size) throw new Error('HLT_HOST_HEADS_REQUEST');
+    const seen = new Set<string>();
+    boundedSame?.assertHealthy(hub);
+    const accounts = await Promise.all(entries.map(async raw => {
+      const entry = requireBoundaryRecord(raw, 'HLT_HOST_HEADS_ENTRY');
+      requireExactBoundaryKeys(entry, ['runtimeId', 'entityId'], [], 'HLT_HOST_HEADS_ENTRY_FIELDS');
+      const runtimeId = entry['runtimeId'], entityId = entry['entityId'];
+      if (typeof runtimeId !== 'string' || !isValidRuntimeId(runtimeId) || seen.has(runtimeId) ||
+          typeof entityId !== 'string' || !isValidEntityId(entityId) || entityId === hub) {
+        throw new Error('HLT_HOST_HEADS_IDENTITY');
+      }
+      seen.add(runtimeId);
+      const env = runtimes.get(runtimeId);
+      if (!env || env.runtimeId !== runtimeId) throw new Error('HLT_HOST_HEADS_RUNTIME_MISSING');
+      const evidence = decodeSettlementEvidenceResponse(await resolveRuntimeAdminControl(env, {
+        type: 'settlement-evidence', book: null, accounts: [{ entityId, counterpartyEntityId: hub, offerIds: [] }],
+      }));
+      const [account] = evidence.accounts;
+      if (!account || evidence.accounts.length !== 1 || Object.values(evidence.queues).some(queue => queue.count !== 0)) {
+        throw new Error(`HLT_HOST_HEADS_NOT_SETTLED:${runtimeId}`);
+      }
+      return { runtimeId: env.runtimeId, entityId: account.entityId, counterpartyEntityId: account.counterpartyEntityId,
+        accountKey: account.accountKey, currentHeight: account.currentHeight, currentStateHash: account.currentStateHash,
+        pendingFrame: account.pendingFrame, pendingProposal: account.pendingProposal, mempool: account.mempool.count };
+    }));
+    return response({ ok: true, accounts });
+  } catch (error) {
+    return response({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
+  }
 };
 
 /** One resident scan per OS host after the measured phase. This proves every
@@ -1181,6 +1216,80 @@ const idleWatch = startIdleShutdownWatch(
   },
 );
 
+const hostControls: Readonly<Record<HostControlRoute,
+  (request: Request, env: RuntimeReplica) => Response | Promise<Response>
+>> = {
+  'runtime-input-batch': handleHostRuntimeInputBatch,
+  'bounded-same': async (request, env) => {
+    const authError = requireDaemonControlAuth(request, env);
+    if (authError) return authError;
+    try {
+      const body = await parseTaggedControlBody(request, HLT_HOST_BATCH_MAX_BODY_BYTES);
+      if (boundedSame || hostBatches.busy) throw new Error('HLT_BOUNDED_SAME_BUSY');
+      boundedSame = createBoundedSameHost(body, runtimes);
+      await boundedSame.arm(waitForCommittedCondition);
+      return response({
+        ok: true, pid: process.pid, users: runtimes.size, rounds: boundedSame.rounds, nextWave: hostBatches.nextWave,
+      });
+    } catch (error) {
+      return response({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
+    }
+  },
+  'bounded-same-complete': async (request, env) => {
+    const authError = requireDaemonControlAuth(request, env);
+    if (authError) return authError;
+    try {
+      const body = requireBoundaryRecord(await parseTaggedControlBody(request), 'HLT_BOUNDED_SAME_COMPLETE_BODY');
+      requireExactBoundaryKeys(body, ['hubEntityId'], [], 'HLT_BOUNDED_SAME_COMPLETE_FIELDS');
+      const hub = body['hubEntityId'];
+      if (typeof hub !== 'string' || !boundedSame) throw new Error('HLT_BOUNDED_SAME_NOT_ARMED');
+      boundedSame.assertComplete(hub);
+      return response({ ok: true, pid: process.pid, users: runtimes.size, rounds: boundedSame.rounds });
+    } catch (error) {
+      return response({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
+    }
+  },
+  'readiness': handleHostReadiness,
+  'population-configure': handleHostPopulationConfigure,
+  'population-p2p-stop': handleHostPopulationP2PStop,
+  'route-readiness': handleHostRouteReadiness,
+  'local-profiles': handleHostLocalProfiles,
+  'diagnostics': handleHostDiagnostics,
+  'op-counters/reset': (request, env) => {
+    const authError = requireDaemonControlAuth(request, env);
+    if (authError) return authError;
+    resetOpCounters();
+    resetHltPaymentOperationLedger();
+    return response({ ok: true });
+  },
+  'op-counters': (request, env) => {
+    const authError = requireDaemonControlAuth(request, env);
+    if (authError) return authError;
+    return response({ counters: snapshotOpCounters() });
+  },
+  'payment-ledger': (request, env) => {
+    const authError = requireDaemonControlAuth(request, env);
+    if (authError) return authError;
+    const json = serializeTaggedJson(snapshotHltPaymentOperationLedger());
+    if (!json.endsWith('}')) {
+      throw new Error(`HLT_PAYMENT_LEDGER_SERVER_JSON_INVALID:len=${json.length}:tail=${json.slice(-40)}`);
+    }
+    const compressed = Bun.gzipSync(new TextEncoder().encode(json));
+    return new Response(compressed, {
+      status: 200,
+      headers: {
+        ...JSON_HEADERS,
+        'content-encoding': 'gzip',
+        'content-length': String(compressed.byteLength),
+      },
+    });
+  },
+  'financial-readiness': handleHostFinancialReadiness,
+  'quiescence': handleHostQuiescence,
+  'account-heads': handleHostAccountHeads,
+  'jurisdiction-watcher-start': handleHostJurisdictionWatcherStart,
+};
+
 const run = async (): Promise<void> => {
   await installGlobalOpCounters(opCounterLabel);
   if (await startRuntimeSamplingProfiler(opCounterLabel)) {
@@ -1199,6 +1308,14 @@ const run = async (): Promise<void> => {
   const controlSlots = process.env['XLN_HLT_PER_RUNTIME_CONTROL'] === '1'
     ? runtimeSlots
     : runtimeSlots.slice(0, 1);
+  const primary = controlSlots[0];
+  const directory = process.env['XLN_HLT_BATCH_DIRECTORY'];
+  if (!primary || primary.port !== firstPort || !directory) throw new Error('HLT_HOST_BATCH_ENDPOINT_MISSING');
+  const control = (request: Request, route: HostControlRoute) => hostControls[route](request, primary.env);
+  activeServers.push(serveHostControl(directory, firstPort, (request, route) => {
+    idleWatch.noteActivity();
+    return control(request, route);
+  }));
   const servers = controlSlots.map(({ env, runtimeId, port }) => Bun.serve<HostSocketData>({
     port,
     hostname: '127.0.0.1',
@@ -1221,77 +1338,9 @@ const run = async (): Promise<void> => {
         }
         return undefined;
       }
-      if (pathname === '/api/hlt/runtime-input-batch' && request.method === 'POST') {
+      if (pathname.startsWith('/api/hlt/')) {
         if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        return handleHostRuntimeInputBatch(request, env);
-      }
-      if (pathname === '/api/hlt/readiness' && request.method === 'POST') {
-        if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        return handleHostReadiness(request, env);
-      }
-      if (pathname === '/api/hlt/population-configure' && request.method === 'POST') {
-        if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        return handleHostPopulationConfigure(request, env);
-      }
-      if (pathname === '/api/hlt/population-p2p-stop' && request.method === 'POST') {
-        if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        return handleHostPopulationP2PStop(request, env);
-      }
-      if (pathname === '/api/hlt/route-readiness' && request.method === 'POST') {
-        if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        return handleHostRouteReadiness(request, env);
-      }
-      if (pathname === '/api/hlt/local-profiles' && request.method === 'POST') {
-        if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        return handleHostLocalProfiles(request, env);
-      }
-      if (pathname === '/api/hlt/diagnostics' && request.method === 'GET') {
-        if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        return handleHostDiagnostics(request, env);
-      }
-      if (pathname === '/api/hlt/op-counters/reset' && request.method === 'POST') {
-        if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        const authError = requireDaemonControlAuth(request, env);
-        if (authError) return authError;
-        resetOpCounters();
-        resetHltPaymentOperationLedger();
-        return response({ ok: true });
-      }
-      if (pathname === '/api/hlt/op-counters' && request.method === 'GET') {
-        if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        const authError = requireDaemonControlAuth(request, env);
-        if (authError) return authError;
-        return response({ counters: snapshotOpCounters() });
-      }
-      if (pathname === '/api/hlt/payment-ledger' && request.method === 'GET') {
-        if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        const authError = requireDaemonControlAuth(request, env);
-        if (authError) return authError;
-        const json = serializeTaggedJson(snapshotHltPaymentOperationLedger());
-        if (!json.endsWith('}')) {
-          throw new Error(`HLT_PAYMENT_LEDGER_SERVER_JSON_INVALID:len=${json.length}:tail=${json.slice(-40)}`);
-        }
-        const compressed = Bun.gzipSync(new TextEncoder().encode(json));
-        return new Response(compressed, {
-          status: 200,
-          headers: {
-            ...JSON_HEADERS,
-            'content-encoding': 'gzip',
-            'content-length': String(compressed.byteLength),
-          },
-        });
-      }
-      if (pathname === '/api/hlt/financial-readiness' && request.method === 'POST') {
-        if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        return handleHostFinancialReadiness(request, env);
-      }
-      if (pathname === '/api/hlt/quiescence' && request.method === 'POST') {
-        if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        return handleHostQuiescence(request, env);
-      }
-      if (pathname === '/api/hlt/jurisdiction-watcher-start' && request.method === 'POST') {
-        if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
-        return handleHostJurisdictionWatcherStart(request, env);
+        return dispatchHostControl(request, control);
       }
       return handleControl(request, env, pathname);
     },

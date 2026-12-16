@@ -94,7 +94,9 @@ const hasFlag = (name: string): boolean => process.argv.includes(`--${name}`);
 const recordingPath = resolve(recordingArgument());
 const artifact = readHltHubRecordingManifest(recordingPath);
 if (artifact.source.engine !== 'ts') throw new Error('HLT_MIXED_PARITY_SOURCE_NOT_TS');
-if (artifact.source.workload !== 'mixed') throw new Error('HLT_MIXED_PARITY_SOURCE_NOT_MIXED');
+if (!['mixed', 'cross'].includes(artifact.source.workload)) {
+  throw new Error(`HLT_MIXED_PARITY_SOURCE_WORKLOAD:${artifact.source.workload}`);
+}
 const seedFile = resolveHltHubRecordingPath(recordingPath, artifact.source.meshSeedFile);
 const meshRoot = readFileSync(seedFile, 'utf8').trim();
 if (!meshRoot) throw new Error('HLT_MIXED_PARITY_MESH_SEED_MISSING');
@@ -380,7 +382,7 @@ const decodeTsParityReport = (workers: number): TsParityReport => {
   }
   const authorityExpectations = decodeAuthorityExpectations(workers, root['authorityExpectations']);
   const trial = decodeVerifiedTrial(root, workers);
-  assertMixedReplayWork(trial);
+  if (artifact.source.workload === 'mixed') assertMixedReplayWork(trial);
   return {
     authorityExpectations,
     verifiedFrames: decodeTsRuntimeHashes(authorityExpectations.runtimeFrames, root['runtimeFrameHashes']),

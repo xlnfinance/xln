@@ -251,6 +251,7 @@ export type HubInfoPayload = {
     entityRegistryAddress?: string;
     primary?: boolean;
     isHub?: boolean;
+    hubConfigured?: boolean;
   }>;
   runtimeId?: string;
   apiUrl?: string;

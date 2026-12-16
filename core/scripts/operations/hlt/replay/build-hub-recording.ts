@@ -46,6 +46,7 @@ const [meshSeeds, runtime, { deriveRuntimeIdFromSeed }, recordingApi] = await Pr
   import('./recording'),
 ]);
 const { prewarmSignerLabels } = await import('../../../../account/crypto');
+const { validateJReplicas } = await import('../../../../node/storage/wal/runtime-machine-schema/j');
 const { deriveMeshChildSeed } = meshSeeds;
 const {
   buildRuntimeRecording,
@@ -64,7 +65,7 @@ const {
 } = runtime;
 const { HLT_HUB_RECORDING_SCHEMA, writeHltHubRecording } = recordingApi;
 const { summarizeHltHubFrames } = await import('./recording-wal');
-const { buildHltAuthorityEvidence, assertCompleteHltAuthorityEvidence, assertCanonicalMixedCoverage } =
+const { buildHltAuthorityEvidence, assertCompleteHltAuthorityEvidence, assertCanonicalCoverage } =
   await import('./authority-evidence');
 const { HLT_AUTHORITY_CHECKPOINT_PERIOD_FRAMES } = await import('../authority-evidence-policy');
 const { buildHltAuthoritySourceBinding } = await import('./source-binding');
@@ -73,12 +74,14 @@ if (!meshRootSeed) throw new Error('HLT_HUB_RECORDING_MESH_ROOT_SEED_MISSING');
 const runtimeSeed = deriveMeshChildSeed(meshRootSeed, 'runtime:h1');
 const runtimeId = deriveRuntimeIdFromSeed(runtimeSeed);
 if (!runtimeId) throw new Error('HLT_HUB_RECORDING_RUNTIME_ID_MISSING');
+const snapshot = validateRuntimeRecoveryBundle(safeParse(readFileSync(snapshotPath, 'utf8')));
+if (!snapshot.checkpoint) throw new Error('HLT_HUB_RECORDING_SNAPSHOT_CHECKPOINT_MISSING');
 // Detached replay executes the same Entity consensus transitions as the live
 // H1. Its signer cache is process-local and therefore is not part of a
-// recovery bundle; restore the deterministic H1 label before replaying any
-// frame that may create J-prefix or Entity Hanko evidence.
-prewarmSignerLabels(runtimeSeed, ['h1-hub']);
-const snapshot = validateRuntimeRecoveryBundle(safeParse(readFileSync(snapshotPath, 'utf8')));
+// recovery bundle; restore the deterministic H1 labels, one Entity per chain,
+// before replaying any frame that may create J-prefix or Entity Hanko evidence.
+const chains = validateJReplicas(snapshot.checkpoint['jReplicas'], 'HLT_HUB_RECORDING_J');
+prewarmSignerLabels(runtimeSeed, ['h1-hub', ...chains.map(([name]) => `h1-hub:${name}`)]);
 const checkpoint = safeParse(readFileSync(checkpointPath, 'utf8')) as ConcreteCheckpointSourceExport;
 const baseHeight = checkpoint.height;
 if (!Number.isSafeInteger(baseHeight) || baseHeight < 1 || !/^0x[0-9a-f]{64}$/.test(checkpoint.rootHash)) {
@@ -172,7 +175,7 @@ try {
   const authorityEvidence = buildHltAuthorityEvidence(frames);
   if (requireCompleteAuthorityEvidence) {
     assertCompleteHltAuthorityEvidence(authorityEvidence);
-    assertCanonicalMixedCoverage(frames);
+    assertCanonicalCoverage(frames, workload);
   }
   // Bind only a closed WAL. Opening LevelDB may update its LOG/LOCK files;
   // hashing before close would bind bytes that no replay can later observe.

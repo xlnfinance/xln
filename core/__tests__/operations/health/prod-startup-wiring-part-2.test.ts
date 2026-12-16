@@ -843,7 +843,9 @@ describe('production startup wiring', () => {
     expect(smoke).toContain("recordStage('storage-epoch:verified', epochRotations);");
     expect(smoke).toContain('LOCAL_PROD_SMOKE_STORAGE_POST_ROTATION_FRAME_MISSING');
     expect(smoke).toContain('await acquireLocalTestPortLease({');
-    expect(smoke).toContain('requiredOffsets: [0, 1, 2, 3, 4, 7, 8, 10, 11, 12, 13]');
+    // Three hubs, the market maker and H1's separate native direct listener.
+    expect(smoke).toContain('requiredOffsets: [0, 1, 2, 3, 4, 7, 8, 10, 11, 12, 13, 14]');
+    expect(smoke).toContain('Array.from({ length: HUB_COUNT + 2 }, (_unused, index) => nodePortBase + index)');
     expect(smoke).toContain('buildInheritedLocalTestLeaseEnv(localTestLease, repoRoot)');
     expect(smoke).toContain('assertLocalTestPortsFree(localTestLease.ports);');
     expect(smoke).toContain('LOCAL_PROD_SMOKE_PORT_OVERRIDE_FORBIDDEN');

@@ -21,6 +21,7 @@ import {
   type ConnectedRuntime,
 } from '../worker-runtime';
 import { decodeHubCoreRecord } from '../boundary/worker-boundary';
+import { LENDING_TERM_MS } from '../../../../books/lend/state';
 import { hltAuthorityEvidenceRecording } from '../authority-evidence-policy';
 
 const DISPUTE_EVIDENCE_TIMEOUT_MS = 10_000;
@@ -550,4 +551,93 @@ export const materializeCollateralRequestEvidence = async (options: Readonly<{
     `HLT_AUTHORITY_COLLATERAL_REQUEST_EVIDENCE_OK hub=${hubEntityId} counterparty=${counterpartyEntityId} ` +
     `accountHeights=${before.currentHeight}->${committed.currentHeight}`,
   );
+};
+
+/** Live lending claims on one hub Account, keyed by position or loan id. */
+const waitForLendingClaims = async (
+  hub: ConnectedRuntime,
+  hubEntityId: string,
+  counterpartyEntityId: string,
+  code: string,
+  predicate: (claims: ReadonlyMap<string, Record<string, unknown>>) => boolean,
+): Promise<ReadonlyMap<string, Record<string, unknown>>> => {
+  const deadline = Date.now() + SETTLEMENT_EVIDENCE_TIMEOUT_MS;
+  let claims = new Map<string, Record<string, unknown>>();
+  while (Date.now() <= deadline) {
+    const doc = requireBoundaryRecord(
+      await hub.adapter.read<unknown>(`entity/${hubEntityId}/account/${counterpartyEntityId}`), code);
+    const subcontracts = requireBoundaryRecord(doc['state'], code)['subcontracts'];
+    claims = new Map(subcontracts instanceof Map
+      ? [...subcontracts].map(([id, claim]) => [String(id), requireBoundaryRecord(claim, code)]) : []);
+    if (predicate(claims)) return claims;
+    await Bun.sleep(25);
+  }
+  throw new Error(`${code}:${safeStringify(claims)}`);
+};
+
+/** One bank lifecycle on two Accounts: signed terms and facility, a demand
+ * deposit, a loan repaid in two parts, and the deposit withdrawn. */
+export const materializeLendingEvidence = async (options: Readonly<{
+  hub: ConnectedRuntime;
+  hubIdentity: LoadIdentity;
+  saver: LaneRuntime;
+  borrower: LaneRuntime;
+  tokenId: number;
+}>): Promise<void> => {
+  const { hub, hubIdentity, saver, borrower, tokenId } = options;
+  const hubEntityId = hubIdentity.entityId;
+  const laneCommand = (lane: LaneRuntime, entityTx: EntityTx): Promise<void> => queueLaneRuntimeInputWave(0, [{
+    lane,
+    input: { runtimeTxs: [], entityInputs: [{
+      entityId: lane.identity.entityId, signerId: lane.identity.signerId, entityTxs: [entityTx],
+    }] },
+  }], { waitForCommit: true });
+  const claimsOf = (lane: LaneRuntime, code: string, predicate: Parameters<typeof waitForLendingClaims>[4]) =>
+    waitForLendingClaims(hub, hubEntityId, lane.identity.entityId, `HLT_AUTHORITY_LENDING_${code}_TIMEOUT`, predicate);
+  const account = requireBoundaryRecord(
+    await hub.adapter.read<unknown>(`entity/${hubEntityId}/account/${borrower.identity.entityId}`),
+    'HLT_AUTHORITY_LENDING_ACCOUNT_INVALID',
+  );
+  const domain = requireBoundaryRecord(
+    requireBoundaryRecord(account['state'], 'HLT_AUTHORITY_LENDING_STATE_INVALID')['domain'],
+    'HLT_AUTHORITY_LENDING_DOMAIN_INVALID',
+  );
+  const stack = {
+    chainId: requireBoundaryInteger(domain['chainId'], 'HLT_AUTHORITY_LENDING_CHAIN_INVALID', 1),
+    depositoryAddress: String(domain['depositoryAddress']),
+    tokenId,
+  };
+  const before = await readHubAccountSettlementView(hub, hubEntityId, borrower.identity.entityId);
+  const expiresAt = Date.now() + LENDING_TERM_MS['1d'];
+  await sendObserved(hub, 'hlt-authority-lending-terms', {
+    runtimeTxs: [],
+    entityInputs: [{ entityId: hubEntityId, signerId: hubIdentity.signerId, entityTxs: [
+      { type: 'lendingSetTerms', data: {
+        ...stack, termId: 'demand', savingsInterestBps: 300, loanInterestBps: 0, loanLateMs: 0, expiresAt } },
+      { type: 'lendingSetTerms', data: {
+        ...stack, termId: '1h', savingsInterestBps: 100, loanInterestBps: 200, loanLateMs: LENDING_TERM_MS['1h'], expiresAt } },
+      { type: 'lendingApprove', data: {
+        borrowerEntityId: borrower.identity.entityId, tokenId, termId: '1h', maxPrincipal: 2_500n, expiresAt } },
+    ] }],
+  });
+  await waitForHubAccountQuiescence(hub, hubEntityId, borrower.identity.entityId, before.currentHeight,
+    'HLT_AUTHORITY_LENDING_FACILITY_TIMEOUT');
+  const positionId = 'lend-1111111111111111';
+  await laneCommand(saver, { type: 'lendingOffer', data: {
+    positionId, hubEntityId, tokenId, amount: 5_000n, termId: 'demand', interestBps: 300 } });
+  await claimsOf(saver, 'DEPOSIT', claims => claims.size === 1);
+  await laneCommand(borrower, { type: 'lendingBorrow', data: {
+    requestId: 'borrow-2222222222222222', hubEntityId, tokenId, amount: 2_500n, termId: '1h',
+    maxInterestBps: 200, maxLateMs: LENDING_TERM_MS['1h'], expiresAt: Date.now() + 300_000 } });
+  const [loan] = [...await claimsOf(borrower, 'LOAN', claims => claims.size === 1)];
+  if (!loan) throw new Error('HLT_AUTHORITY_LENDING_LOAN_MISSING');
+  const repay = (amount: bigint): Promise<void> => laneCommand(borrower, {
+    type: 'lendingRepay', data: { hubEntityId, loanId: loan[0], tokenId, amount } });
+  await repay(1_000n);
+  await claimsOf(borrower, 'PART_REPAY', claims => claims.get(loan[0])?.['principal'] !== loan[1]['principal']);
+  await repay(20_000n);
+  await claimsOf(borrower, 'REPAY', claims => claims.size === 0);
+  await laneCommand(saver, { type: 'lendingClosePosition', data: { hubEntityId, positionId } });
+  await claimsOf(saver, 'WITHDRAW', claims => claims.size === 0);
+  console.log(`HLT_AUTHORITY_LENDING_EVIDENCE_OK hub=${hubEntityId} loan=${loan[0]} position=${positionId}`);
 };

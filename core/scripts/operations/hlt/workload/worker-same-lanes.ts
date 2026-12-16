@@ -1,5 +1,6 @@
 /** Parallel same-j load submission across independently signed Entity/Account lanes. */
 
+import { scheduler } from 'node:timers/promises';
 import type { RuntimeInput } from '../../../../runtime/types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { LIMITS } from '../../../../config/constants';
@@ -14,9 +15,12 @@ import {
 import {
   queueLaneRuntimeInputWave,
   requireConnectedLaneRuntime,
+  stopLaneRuntimes,
   waitForLaneFinancialReadiness,
   type LaneRuntime,
 } from '../lanes/lane-runtimes';
+import { armBoundedSame, type BoundedSamePlan } from '../lanes/bounded-same';
+import { HostWaveTracker } from '../lanes/host-batch';
 import {
   buildBalancedExchangePlan,
   buildIndependentMakerTakerPlan,
@@ -168,9 +172,16 @@ export const prepareParallelSameLoad = async (options: {
   execution: 'peer' | 'realistic' | 'balanced';
   compactSettlement?: boolean;
   nativeAuthority?: SameLoadNativeAuthority;
+  bounded?: BoundedSamePlan;
   additionalQuoteDebits?: readonly bigint[];
 }): Promise<PreparedParallelSameLoad> => {
-  assertOpenLoopOfferBudget(options.rounds);
+  if (!options.bounded) {
+    assertOpenLoopOfferBudget(options.rounds);
+  } else if (!options.nativeAuthority || !options.compactSettlement || options.execution !== 'peer' ||
+      options.additionalQuoteDebits || options.swapsPerRound !== options.lanes ||
+      options.bounded.users !== 2 * options.lanes || options.bounded.rounds !== options.rounds) {
+    throw new Error('HLT_BOUNDED_SAME_PREPARATION_INVALID');
+  }
   const highestVisibleAsk = options.initialBook.executableAskPriceTicks.at(-1);
   const bestVisibleAsk = options.initialBook.executableAskPriceTicks[0];
   const bestBid = options.initialBook.bestBidPriceTicks;
@@ -316,6 +327,17 @@ export const prepareParallelSameLoad = async (options: {
       throw new Error(`HLT_SWAP_POPULATION_NOT_READY:missing=${unready.length}:users=${unready.join(',')}`);
     }
   }
+  if (options.bounded) {
+    try {
+      await armBoundedSame(
+        options.bounded, options.hubIdentity.entityId, traders.runtimes,
+        settlementPairs(options.hubIdentity.entityId, traders.identities, traderPlans),
+      );
+    } catch (error) {
+      await stopLaneRuntimes(traders.runtimes);
+      throw error;
+    }
+  }
   console.log(`[load] swap population ready users=${traders.runtimes.length}`);
   return {
     hubEntityId: options.hubIdentity.entityId,
@@ -369,21 +391,8 @@ export const submitPreparedParallelSameLoad = async (options: {
   }
   // Offered load is open-loop and evenly paced across sovereign users. It
   // never waits for Hub progress, Runtime commit, or an earlier Account ACK.
-  const pendingWaves: Array<Promise<Readonly<{ elapsedMs: number; error: unknown | null }>>> = [];
-  let streamFailure: unknown | null = null;
+  const waves = new HostWaveTracker();
   let waveIndex = 0;
-  const trackWave = (
-    wave: Promise<void>,
-    waveStartedAt: number,
-  ): void => {
-    pendingWaves.push(wave.then(
-      () => ({ elapsedMs: Math.max(0, Math.ceil(performance.now() - waveStartedAt)), error: null }),
-      error => {
-        streamFailure ??= error;
-        return { elapsedMs: Math.max(0, Math.ceil(performance.now() - waveStartedAt)), error };
-      },
-    ));
-  };
   const schedule = buildPacedOperationSchedule({
     participants: options.prepared.traderRuntimes.length,
     rounds: options.rounds,
@@ -419,8 +428,15 @@ export const submitPreparedParallelSameLoad = async (options: {
     const batchRounds = 1;
     const dueAt = startedAt + operation.dueOffsetMs;
     const remainingMs = dueAt - performance.now();
-    if (remainingMs > 0) await new Promise(resolve => setTimeout(resolve, remainingMs));
-    if (streamFailure !== null) throw streamFailure;
+    if (remainingMs > 0) {
+      try {
+        await scheduler.wait(remainingMs, { signal: waves.signal });
+      } catch (error) {
+        waves.signal.throwIfAborted();
+        throw error;
+      }
+    }
+    waves.signal.throwIfAborted();
     const lagMs = Math.max(0, Math.ceil(performance.now() - dueAt));
     for (let index = 0; index < batch.length; index += 1) roundSubmissionLagMs.push(lagMs);
     const traderInputs = batch.map(entry => {
@@ -441,15 +457,10 @@ export const submitPreparedParallelSameLoad = async (options: {
       };
     });
     const waveStartedAt = performance.now();
-    const queue = (laneInputs: typeof traderInputs): Promise<void> =>
-      queueLaneRuntimeInputWave(waveIndex++, laneInputs.map(({ lane, inputs }) => ({
-      lane,
-      input: {
-        runtimeTxs: [],
-        entityInputs: inputs,
-      },
-    })));
-    trackWave(queue(traderInputs), waveStartedAt);
+    const request = queueLaneRuntimeInputWave(waveIndex++, traderInputs.map(({ lane, inputs }) => ({
+      lane, input: { runtimeTxs: [], entityInputs: inputs },
+    })), { cancel: waves.signal });
+    waves.track(request, waveStartedAt);
     if ((operation.ordinal + 1) % options.prepared.traderRuntimes.length === 0) {
       console.log(
         `[load] stream dispatched=${operation.ordinal + 1}/${schedule.length} ` +
@@ -459,17 +470,17 @@ export const submitPreparedParallelSameLoad = async (options: {
   }
   console.log(`[load] stream ingress actions=${schedule.length} waves=${batches.length} windowMs=${submitWindowMs}`);
   const sourceDispatchFinishedElapsedMs = Math.max(1, Math.ceil(performance.now() - startedAt));
-  const waveResults = await Promise.all(pendingWaves);
-  const failedWave = waveResults.find(result => result.error !== null);
-  if (failedWave) throw failedWave.error;
+  const maxWaveAckMs = await waves.finish();
   const sourceLateRound = roundSubmissionLagMs.findIndex(lagMs => lagMs >= options.cadenceMs);
   if (sourceLateRound >= 0) {
+    const late = requireIndex(schedule, sourceLateRound, 'HLT_SOURCE_SCHEDULE_MISSING');
     throw new Error(
-      `HLT_SOURCE_CADENCE_MISSED:round=${sourceLateRound}:` +
+      `HLT_SOURCE_CADENCE_MISSED:round=${late.round + 1}:` +
       `lagMs=${roundSubmissionLagMs[sourceLateRound]}:cadenceMs=${options.cadenceMs}`,
     );
   }
-  const maxWaveAckMs = Math.max(0, ...waveResults.map(result => result.elapsedMs));
+  // A 12k-user run has 240k entries. Keep those off the argument stack.
+  const maxLagMs = roundSubmissionLagMs.reduce((max, lag) => Math.max(max, lag), 0);
   const sourceAllAckedElapsedMs = Math.max(
     sourceDispatchFinishedElapsedMs,
     Math.ceil(performance.now() - startedAt),
@@ -477,7 +488,7 @@ export const submitPreparedParallelSameLoad = async (options: {
   console.log(
     `[load] source asserted users=${options.prepared.traderRuntimes.length} rounds=${options.rounds} ` +
     `actions=${options.prepared.traderRuntimes.length * options.rounds} ` +
-    `maxLagMs=${Math.max(0, ...roundSubmissionLagMs)} maxQueueAckMs=${maxWaveAckMs}`,
+    `maxLagMs=${maxLagMs} maxQueueAckMs=${maxWaveAckMs}`,
   );
   return {
     runtimeInputBatches: schedule.length,

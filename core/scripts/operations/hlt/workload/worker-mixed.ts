@@ -79,6 +79,7 @@ import {
   materializeCompleteDisputeEvidence,
   materializeCompleteSettlementEvidence,
   materializeCollateralRequestEvidence,
+  materializeLendingEvidence,
   materializeSettlementRevisionEvidence,
 } from './worker-authority-evidence';
 import {
@@ -819,6 +820,12 @@ export const runMixedProductionLoad = async (args: WorkerArgs): Promise<void> =>
         hubIdentity,
         lane: collateralUser,
         tokenId: PAYMENT_TOKEN_ID,
+      });
+      const saver = users[5];
+      const borrower = users[6];
+      if (!saver || !borrower) throw new Error('HLT_AUTHORITY_EVIDENCE_LENDING_USER_MISSING');
+      await materializeLendingEvidence({
+        hub: requireHub(), hubIdentity, saver, borrower, tokenId: PAYMENT_TOKEN_ID,
       });
     }
     const [hubIo, laneIo] = await Promise.all([

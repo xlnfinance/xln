@@ -1,5 +1,8 @@
 /** Same-j production workload and durable economic completion report. */
 
+import { readSameSwapOperationLedger } from '../lanes/worker-same-ledger';
+import { createRustBilateralRestartPlan } from '../rust/rust-h1-bilateral';
+import { assertFreshRustReconnect, reconnectRustSameUsers } from '../rust/rust-h1-reconnect';
 import { runRustH1SettlementRejectionSmoke } from '../rust/rust-h1-account-settlement-smoke';
 import { runRustH1FourHopSmoke } from '../rust/rust-h1-four-hop-smoke';
 import { runRustH1SwapPartialSmoke } from '../rust/rust-h1-swap-partial-smoke';
@@ -56,19 +59,24 @@ import {
 import {
   createRustSameLoadNativeAuthority,
   readRustH1LoadBook,
-  rustH1SessionPopulationReady,
-  waitForRustH1Metrics,
+  readRustSameBaseline,
   waitForRustSameSettlement,
 } from '../rust/rust-h1-settlement';
 import { waitForHltEconomicStartGate } from './worker-payments';
+import { readBoundedSamePlan, verifyBoundedSameComplete, type BoundedSamePlan } from '../lanes/bounded-same';
 
-const runRustSameProductionSwapLoad = async (args: WorkerArgs): Promise<void> => {
+const runRustSameProductionSwapLoad = async (
+  args: WorkerArgs, target: number | undefined, bounded: BoundedSamePlan | undefined,
+): Promise<void> => {
   const plan = args.plan;
   if (!plan) throw new Error('HLT_RUST_SAME_PLAN_REQUIRED');
   const hubLabel = plan.economy.hubLabels[0] ?? 'H1';
   if (plan.economy.hubLabels.length !== 1 || hubLabel !== 'H1') {
     throw new Error('HLT_RUST_SAME_REQUIRES_SINGLE_H1');
   }
+  const restart = process.env['XLN_LOCAL_PROD_SMOKE_AUTHORITY_RESTART'] === '1' &&
+    plan.economy.durationSeconds === 20;
+  if (restart) assertFreshRustReconnect(args.workDir);
   let rustH1: RustH1Handle | null = await attachRustH1(
     `http://127.0.0.1:${String(args.portBase + 10)}`,
   );
@@ -108,21 +116,14 @@ const runRustSameProductionSwapLoad = async (args: WorkerArgs): Promise<void> =>
       execution: 'peer',
       compactSettlement: true,
       nativeAuthority,
+      ...(bounded ? { bounded } : {}),
     });
     const users = [...preparedParallel.traderRuntimes];
     if (users.length !== plan.totalUserRuntimes) {
       throw new Error(`HLT_RUST_SAME_USER_CARDINALITY:${users.length}:${plan.totalUserRuntimes}`);
     }
+    const { metricsBefore, baselineHeads } = await readRustSameBaseline(requireRustH1(), users, existingOpenSessions);
     await resetLaneHostOpCounters(users);
-    const metricsBefore = await waitForRustH1Metrics(
-      requireRustH1(),
-      metrics => existingOpenSessions !== null && rustH1SessionPopulationReady(
-        metrics.openSessions,
-        existingOpenSessions,
-        users.length,
-      ),
-      'HLT_RUST_SAME_METRICS_BASELINE_MISSING',
-    );
     if (metricsBefore.orderbookTradeCount !== preparedParallel.setupTradeCount) {
       throw new Error(
         `PRODUCTION_SWAP_LOAD_SETUP_TRADE_COUNT_MISMATCH:` +
@@ -131,7 +132,7 @@ const runRustSameProductionSwapLoad = async (args: WorkerArgs): Promise<void> =>
     }
     const hubDurableBefore = {
       height: metricsBefore.height,
-      canonicalStateHash: metricsBefore.postStateHash,
+      postStateHash: metricsBefore.postStateHash,
     };
     const walPath = join(args.workDir, 'prod-mesh', hubLabel.toLowerCase(), 'rscore-native');
     const walBytesBefore = directoryBytes(walPath);
@@ -157,13 +158,20 @@ const runRustSameProductionSwapLoad = async (args: WorkerArgs): Promise<void> =>
       economicStartedAt: startedAt,
       metricsBefore,
     });
+    if (bounded) {
+      await verifyBoundedSameComplete(bounded, hubIdentity.entityId, users);
+    }
+    const swapOperationLedger = await readSameSwapOperationLedger({
+      lanes: users, pairs: submitted.settlementPairs, hubEntityId: hubIdentity.entityId,
+      rounds: args.rounds, expectedSubmittedOffers,
+    });
     const matchedEconomicSwaps = settlement.metrics.matchedSwaps - metricsBefore.matchedSwaps;
     const evidence = classifyRustLiveSameRun({
       users: users.length,
       orders: expectedSubmittedOffers,
       offeredOrdersPerSecond: plan.offeredOrderRatePerSecond,
       durationSeconds: plan.economy.durationSeconds,
-    });
+    }, settlement.fullySettledElapsedMs);
     const rateEvidence = rustLiveSameRateEvidence(evidence, {
       offeredOrdersPerSecond: plan.offeredOrderRatePerSecond,
       matchedEconomicSwaps,
@@ -178,11 +186,14 @@ const runRustSameProductionSwapLoad = async (args: WorkerArgs): Promise<void> =>
       engine: 'rust',
       workload: 'same',
       evidence,
-      completionAuthority: 'committed_trade_count_and_bilateral_runtime_quiescence',
+      completionAuthority: 'committed_trade_count_and_bilateral_account_heads',
+      bilateralHeads: settlement.bilateralHeads,
+      postReadbackSample: settlement.postReadbackSample,
       users: users.length,
       perUser: { swapOrders: args.rounds },
       submittedSwapOrders: expectedSubmittedOffers,
-      processedSwapOrders: expectedSubmittedOffers,
+      swapOperationLedger,
+      processedSwapOrders: swapOperationLedger.accepted,
       matchedEconomicSwaps,
       offeredWindowMs: args.rounds * args.cadenceMs,
       matchedElapsedMs: settlement.matchedElapsedMs,
@@ -196,11 +207,12 @@ const runRustSameProductionSwapLoad = async (args: WorkerArgs): Promise<void> =>
       hubDurableBefore,
       hubDurableAfter: {
         height: settlement.metrics.height,
-        canonicalStateHash: settlement.metrics.postStateHash,
+        postStateHash: settlement.metrics.postStateHash,
       },
       workers: requireRustH1().ready.workers,
       minFrameDelayMs: requireRustH1().ready.minFrameDelayMs,
       metricsBefore,
+      baselineHeads,
       metrics: settlement.metrics,
       economicPhaseMetrics: settlement.economicPhaseMetrics,
       laneQuiescence: settlement.laneQuiescence,
@@ -214,6 +226,32 @@ const runRustSameProductionSwapLoad = async (args: WorkerArgs): Promise<void> =>
       ...rateEvidence,
     };
     writeFileSync(join(args.workDir, 'hlt-rust-h1-live.json'), `${safeStringify(live, 2)}\n`);
+    if (evidence === 'drain-exceeded') {
+      throw new Error(`HLT_SETTLED_SWAP_DRAIN_EXCEEDED:${settlement.fullySettledElapsedMs}`);
+    }
+    if (evidence === 'tps-authority' && restart) {
+      const plan = createRustBilateralRestartPlan(hubIdentity.entityId, users, settlement.bilateralHeads);
+      writeFileSync(join(args.workDir, 'hlt-rust-bilateral-restart.json'), safeStringify(plan), { mode: 0o600, flag: 'wx' });
+    }
+    if (target !== undefined) {
+      assertSettledSwapTarget({
+        engine: 'rust', configuredUsers: live.users, configuredRounds: args.rounds,
+        cadenceMs: args.cadenceMs, environment: live.environment,
+        walBytesBefore, walBytesAfter: live.walBytesAfter,
+        durableBefore: hubDurableBefore, durableAfter: live.hubDurableAfter,
+        bilateralHeads: live.bilateralHeads,
+        tradeCountBefore: metricsBefore.orderbookTradeCount,
+        tradeCountAfter: settlement.metrics.orderbookTradeCount,
+        fullySettledElapsedMs: settlement.fullySettledElapsedMs,
+      }, target, users.map(lane => lane.child.proc.pid));
+    }
+    if (evidence === 'tps-authority' && restart) {
+      await reconnectRustSameUsers({
+        workDir: args.workDir, portBase: args.portBase, rust: requireRustH1(), lanes: users,
+        pairs: submitted.settlementPairs, rounds: args.rounds, heads: settlement.bilateralHeads,
+        ledger: swapOperationLedger, live: settlement.metrics,
+      });
+    }
     if (evidence === 'functional-smoke') {
       await runRustH1SwapPartialSmoke({ prepared: preparedParallel, rust: requireRustH1(), portBase: args.portBase, workDir: args.workDir });
       await runRustH1FourHopSmoke({ prepared: preparedParallel, rust: requireRustH1(), portBase: args.portBase, workDir: args.workDir });
@@ -376,9 +414,9 @@ const runTypescriptSameProductionSwapLoad = async (args: WorkerArgs, target: num
 
 export const runSameProductionSwapLoad = async (args: WorkerArgs): Promise<void> => {
   const selection = parseHltEngineSelection(process.env);
+  const bounded = readBoundedSamePlan(process.env['XLN_HLT_BOUNDED_SAME'], selection.engine, args);
   const target = readSettledSwapTarget(process.env['XLN_HLT_MIN_SETTLED_SWAP_TPS']);
-  if (target !== undefined && selection.engine !== 'ts') throw new Error('HLT_SETTLED_SWAP_REQUIRES_TS_H1');
   return selection.engine === 'rust'
-    ? runRustSameProductionSwapLoad(args)
+    ? runRustSameProductionSwapLoad(args, target, bounded)
     : runTypescriptSameProductionSwapLoad(args, target);
 };

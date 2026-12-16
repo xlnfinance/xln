@@ -166,6 +166,7 @@ export const validateHubInfoPayload = (value: unknown): HubInfoPayload => {
     optionalSafeInteger(entity, 'chainId', path);
     optionalField(entity, 'primary', 'boolean', path);
     optionalField(entity, 'isHub', 'boolean', path);
+    optionalField(entity, 'hubConfigured', 'boolean', path);
   }
   return info as HubInfoPayload;
 };
@@ -184,6 +185,11 @@ export const requireHubBootstrapOwners = (child: HubChild) => {
     if (!/^0x[0-9a-f]{64}$/.test(entityId) || !/^0x[0-9a-f]{40}$/.test(signerId) || !jurisdictionName) {
       throw new Error(`RUST_HUB_BOOTSTRAP_OWNER_AUTHORITY:${child.name}`);
     }
-    return { entityId, signerId, jurisdictionName };
+    return {
+      entityId,
+      signerId,
+      jurisdictionName,
+      hubConfigured: owner.hubConfigured === true,
+    };
   });
 };

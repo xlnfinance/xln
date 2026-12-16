@@ -419,6 +419,7 @@ const driveH1Bootstrap = async (
     await waitForNativeH1DeliveryReady(h1, resetState, pollHubHealth);
     const owners = requireHubBootstrapOwners(h1);
     for (const owner of owners) {
+      if (owner.hubConfigured) continue;
       await configureNativeH1Entity(deps, h1, owner.entityId, owner.signerId, owner.jurisdictionName);
     }
     await publishNativeHubProfile(deps, h1);

@@ -1179,6 +1179,31 @@ test('settled swap floor counts the full load window, durable progress and final
     durableAfter: { height: 2, canonicalStateHash: '0x' + '22'.repeat(32) },
     tradeCountBefore: 11, tradeCountAfter: 200_011, fullySettledElapsedMs: 20_000,
   };
+  const native = {
+    ...run, engine: 'rust' as const,
+    environment: { ...run.environment, provenance: {
+      ...run.environment.provenance!, rustBinarySha256: '0x' + '44'.repeat(32),
+    } },
+    durableBefore: { height: 1, postStateHash: '0x' + '11'.repeat(32) },
+    durableAfter: { height: 2, postStateHash: '0x' + '22'.repeat(32) },
+    bilateralHeads: {
+      firstRuntimeHeight: 2, runtimeHeight: 2, accounts: 1000, pages: 4,
+      headsHash: '0x' + '55'.repeat(32), accountsRoot: '0x' + '66'.repeat(32), runtimeFrameHash: '0x' + '77'.repeat(32),
+    },
+  };
+  expect(() => assertSettledSwapTarget(native, 10_000, hosts)).not.toThrow();
+  expect(() => assertSettledSwapTarget({ ...native, fullySettledElapsedMs: 20_001 }, 10_000, hosts))
+    .toThrow('HLT_SETTLED_SWAP_BELOW_TARGET');
+  for (const broken of [
+    { ...native, environment: run.environment },
+    { ...native, durableAfter: native.durableBefore },
+    { ...native, bilateralHeads: { ...native.bilateralHeads, firstRuntimeHeight: 1 } },
+    { ...native, bilateralHeads: { ...native.bilateralHeads, accounts: 999 } },
+    { ...native, bilateralHeads: { ...native.bilateralHeads, headsHash: '' } },
+    { ...run, engine: 'rust' as const },
+  ]) {
+    expect(() => assertSettledSwapTarget(broken, 5_000, hosts)).toThrow('HLT_RUST_SETTLED_SWAP_EVIDENCE_INVALID');
+  }
   expect(() => assertSettledSwapTarget(run, 10_000, hosts)).not.toThrow();
   expect(() => assertSettledSwapTarget({ ...run, fullySettledElapsedMs: 20_001 }, 10_000, hosts))
     .toThrow('HLT_SETTLED_SWAP_BELOW_TARGET');

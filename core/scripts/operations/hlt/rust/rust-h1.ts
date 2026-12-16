@@ -26,7 +26,7 @@ export type RustLiveSameCounts = Readonly<{
   durationSeconds: number;
 }>;
 
-export type RustLiveSameEvidence = 'functional-smoke' | 'tps-authority';
+export type RustLiveSameEvidence = 'functional-smoke' | 'tps-authority' | 'drain-exceeded';
 
 /**
  * Live TPS authority (docs/fints/AGENTS): one sovereign H1 run,
@@ -115,10 +115,10 @@ const isRustLiveSameSmoke = (counts: RustLiveSameCounts): boolean =>
   counts.offeredOrdersPerSecond === 1_000 &&
   counts.durationSeconds === 5;
 
-/** Same-chain functional smoke is real production execution but never TPS evidence. */
-export const classifyRustLiveSameRun = (
+/** Scheduling alone can establish eligibility but cannot certify the drain. */
+export const classifyRustLiveSamePlan = (
   counts: RustLiveSameCounts,
-): RustLiveSameEvidence => {
+): 'functional-smoke' | 'sustained' => {
   if (isRustLiveSameSmoke(counts)) return 'functional-smoke';
   if (!isRustLiveSameTpsAuthority(counts)) {
     throw new Error(
@@ -126,10 +126,21 @@ export const classifyRustLiveSameRun = (
       `offered=${counts.offeredOrdersPerSecond}:duration=${counts.durationSeconds}:requiredDuration=20`,
     );
   }
-  return 'tps-authority';
+  return 'sustained';
 };
 
-/** Rate fields are absent from the five-second functional smoke by construction. */
+export const classifyRustLiveSameRun = (
+  counts: RustLiveSameCounts, fullySettledElapsedMs: number,
+): RustLiveSameEvidence => {
+  const plan = classifyRustLiveSamePlan(counts);
+  if (!Number.isSafeInteger(fullySettledElapsedMs) || fullySettledElapsedMs <= 0) {
+    throw new Error('HLT_RUST_SAME_SETTLEMENT_TIME_INVALID');
+  }
+  if (plan === 'functional-smoke') return plan;
+  return fullySettledElapsedMs > counts.durationSeconds * 1_000 + 5_000 ? 'drain-exceeded' : 'tps-authority';
+};
+
+/** Keep diagnostics for missed drains without publishing rate fields. */
 export const rustLiveSameRateEvidence = (
   evidence: RustLiveSameEvidence,
   counts: Readonly<{
@@ -142,11 +153,11 @@ export const rustLiveSameRateEvidence = (
   offeredOrderRate: number;
   matchedTps: number;
   fullySettledTps: number;
-}> | Readonly<Record<never, never>> => evidence === 'tps-authority'
+}> | Readonly<Record<never, never>> => evidence === 'tps-authority' && counts.fullySettledElapsedMs <= 25_000
   ? {
       offeredOrderRate: counts.offeredOrdersPerSecond,
       matchedTps: counts.matchedEconomicSwaps * 1_000 / counts.matchedElapsedMs,
-      fullySettledTps: counts.matchedEconomicSwaps * 1_000 / counts.fullySettledElapsedMs,
+      fullySettledTps: counts.matchedEconomicSwaps * 1_000 / Math.max(20_000, counts.fullySettledElapsedMs),
     }
   : {};
 
@@ -203,6 +214,7 @@ export type RustH1Ready = Readonly<{
   restoreMicros?: number;
 }>;
 export type RustH1Metrics = Readonly<{
+  sampledAtUnixMicros: number;
   windowMs: number;
   height: number;
   frames: number;
@@ -585,6 +597,7 @@ export const summarizeRustH1WorkerExecution = (
 };
 
 export type RustH1Handle = Readonly<{
+  apiBaseUrl: string;
   ready: RustH1Ready;
   pid: number | null;
   stop: () => Promise<void>;
@@ -603,6 +616,10 @@ export const parseMetricsLine = (line: string): RustH1Metrics | null => {
   if (!line.includes('"status":"metrics"')) return null;
   const record = JSON.parse(line) as Record<string, unknown>;
   if (record['status'] !== 'metrics') return null;
+  const sampledAtUnixMicros = record['sampledAtUnixMicros'];
+  if (typeof sampledAtUnixMicros !== 'number' || !Number.isSafeInteger(sampledAtUnixMicros) || sampledAtUnixMicros < 1) {
+    throw new Error('HLT_RUST_H1_METRIC_INVALID:sampledAtUnixMicros');
+  }
   const fields = [
     'windowMs', 'height', 'frames', 'acceptedBatches', 'acceptedEntityInputs',
     'pendingBatches', 'pendingBatchesHighWater', 'backpressureEvents',
@@ -732,6 +749,7 @@ export const parseMetricsLine = (line: string): RustH1Metrics | null => {
   });
   return {
     ...values,
+    sampledAtUnixMicros,
     postStateHash,
     paybookFeesEarned,
     lastSessionError,
@@ -836,6 +854,7 @@ export const attachRustH1 = async (apiBaseUrl: string): Promise<RustH1Handle> =>
       runtimeId, entityId, signerId, listen, workers, height,
       minFrameDelayMs, runtimeFrameHash, accountsRoot, orderbookMinTradeSize,
     },
+    apiBaseUrl: apiBase,
     pid: null,
     errorTail: () => lastError,
     metrics: () => latestMetrics,

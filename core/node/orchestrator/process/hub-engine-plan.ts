@@ -34,7 +34,24 @@ export const canonicalHubEngine = (
     throw new Error(`HUB_ENGINE_NAME_INVALID:${hubName}`);
   }
   assertTypeScriptAccountExecution(env);
-  return 'typescript';
+  // Only the local HLT stand (same-J swaps or payments) can run an independent native process.
+  // This never selects Rust as the Account executor inside a TS Runtime.
+  if (env['XLN_HLT_NATIVE_H1'] === undefined || env['XLN_HLT_NATIVE_H1'] === '0') return 'typescript';
+  const mode = env['XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE'];
+  const singleHub = env['XLN_HLT_DURATION_S'] === '20' && env['XLN_HLT_H1_ONLY'] === '1' &&
+    env['XLN_HUB_COUNT'] === '1' && normalized === 'H1' &&
+    (mode === 'same' || mode === 'payments');
+  const fourHopSmoke = env['XLN_HLT_DURATION_S'] === '5' && env['XLN_HLT_USERS'] === '1000' &&
+    env['XLN_HLT_RATE_PER_USER'] === '1' && env['XLN_HLT_H1_ONLY'] === '0' &&
+    env['XLN_HUB_COUNT'] === '3' && ['H1', 'H2', 'H3'].includes(normalized) &&
+    mode === 'same';
+  if (env['XLN_HLT_NATIVE_H1'] !== '1' || env['XLN_HLT_ENGINE'] !== 'ts' || !env['XLN_STAND_LOCK_TOKEN'] ||
+      !(singleHub || fourHopSmoke) || env['XLN_MM_CROSS_J'] !== '0' ||
+      env['XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_SMOKE'] !== '1' ||
+      env['XLN_MESH_PRIMARY_JURISDICTION_ONLY'] !== '1') {
+    throw new Error('NATIVE_H1_STAND_REQUIRED');
+  }
+  return normalized === 'H1' ? 'rust' : 'typescript';
 };
 
 export type RustHubProcessConfig = Readonly<{
@@ -44,8 +61,6 @@ export type RustHubProcessConfig = Readonly<{
   directHost: string;
   directPort: number;
   dbPath: string;
-  runtimeSeedFile: string;
-  entityKeyFile: string;
   routesFile: string;
   genesisFile: string;
   jurisdictionsPath: string;
@@ -55,7 +70,10 @@ export type RustHubProcessConfig = Readonly<{
   workers: number;
   metricsMs?: number;
   binary?: string;
-}>;
+}> & (
+  | Readonly<{ managedStdin: true; runtimeSeedFile?: never; entityKeyFile?: never }>
+  | Readonly<{ managedStdin?: false; runtimeSeedFile: string; entityKeyFile: string }>
+);
 
 export type RustHubProcessPlan = Readonly<{
   executable: string;
@@ -144,8 +162,10 @@ export const buildRustHubProcessPlan = (config: RustHubProcessConfig): RustHubPr
       '--api-port', String(config.apiPort),
       '--db-path', resolve(config.dbPath),
       '--native-db', nativeDb,
-      '--runtime-seed-file', resolve(config.runtimeSeedFile),
-      '--entity-encryption-private-key-file', resolve(config.entityKeyFile),
+      ...(config.managedStdin ? ['--managed-stdin'] : [
+        '--runtime-seed-file', resolve(config.runtimeSeedFile),
+        '--entity-encryption-private-key-file', resolve(config.entityKeyFile),
+      ]),
       '--runtime-signer-label', config.runtimeSignerLabel,
       '--entity-signer-label', config.entitySignerLabel,
       '--primary-entity-id', primaryEntityId,

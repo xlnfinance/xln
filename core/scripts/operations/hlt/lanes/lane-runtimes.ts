@@ -44,18 +44,14 @@ import {
   type ConnectedRuntime,
 } from '../worker-runtime';
 import { hltAuthorityEvidenceRecording } from '../authority-evidence-policy';
+import { fetchHostControl, HostBatchSockets, postHostRuntimeInputBatch, type LaneRuntimeHostIngress } from './host-batch';
 import {
   encodeSovereignRuntimeSeeds,
   SOVEREIGN_RUNTIMES_PER_WORKER,
   sovereignRuntimeWorkerStart,
 } from './sovereign-runtime-sharding';
 
-export type LaneRuntimeHostIngress = Readonly<{
-  authKey: string;
-  baseUrl: string;
-  id: string;
-  sequence: { nextWave: number };
-}>;
+export type { LaneRuntimeHostIngress } from './host-batch';
 
 export type LaneRuntime = Readonly<{
   identity: ManagedEntityIdentity;
@@ -72,75 +68,8 @@ export type LaneRuntime = Readonly<{
 
 export type LaneRuntimeInputSubmission = Readonly<{
   input: RuntimeInput;
-  lane: LaneRuntime;
+  lane: Pick<LaneRuntime, 'runtimeId' | 'hostIngress'>;
 }>;
-
-const postHostRuntimeInputBatch = async (
-  host: LaneRuntimeHostIngress,
-  wave: number,
-  entries: ReadonlyArray<Readonly<{ runtimeId: string; input: RuntimeInput }>>,
-  waitForCommit: boolean,
-): Promise<void> => {
-  const payload = { wave, entries, waitForCommit };
-  const body = serializeTaggedJson(payload);
-  const controller = new AbortController();
-  // An open-loop command submitted near second 20 may receive its process-local
-  // queue ACK during the separately authorized drain. Thirty seconds is still
-  // the global hard ceiling; committed Account completion remains the result.
-  const timer = setTimeout(() => controller.abort(`HLT host batch timed out: ${host.id}:${wave}`), 30_000);
-  try {
-    const response = await fetch(`${host.baseUrl}/api/hlt/runtime-input-batch`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${host.authKey}`,
-        'content-type': 'application/json',
-      },
-      body,
-      signal: controller.signal,
-    });
-    const raw = await response.text();
-    const decoded = requireBoundaryRecord(
-      raw.trim() ? deserializeTaggedJson(raw) : {},
-      'HLT_HOST_RUNTIME_INPUT_BATCH_RESPONSE_INVALID',
-    );
-    if (!response.ok) {
-      throw new Error(
-        `HLT_HOST_RUNTIME_INPUT_BATCH_REJECTED:status=${response.status}:body=${safeStringify(decoded)}`,
-      );
-    }
-    requireExactBoundaryKeys(
-      decoded,
-      ['ok', 'wave', 'accepted'],
-      [],
-      'HLT_HOST_RUNTIME_INPUT_BATCH_RESPONSE_FIELDS_INVALID',
-    );
-    const accepted = requireBoundaryInteger(
-      decoded['accepted'],
-      'HLT_HOST_RUNTIME_INPUT_BATCH_RESPONSE_ACCEPTED_INVALID',
-    );
-    const acceptedWave = requireBoundaryInteger(
-      decoded['wave'],
-      'HLT_HOST_RUNTIME_INPUT_BATCH_RESPONSE_WAVE_INVALID',
-    );
-    if (decoded['ok'] !== true || acceptedWave !== wave || accepted !== entries.length) {
-      throw new Error(
-        `HLT_HOST_RUNTIME_INPUT_BATCH_RESPONSE_MISMATCH:${safeStringify(decoded)}`,
-      );
-    }
-  } catch (error) {
-    // Never retry an ambiguous queue admission. The HLT stops with the exact
-    // host and wave; a fresh run starts from a fresh Runtime/WAL. Dumping the
-    // complete population payload hid the actual cause behind megabytes of
-    // diagnostics and could itself exhaust the parent control channel.
-    throw new Error(
-      `HLT_HOST_RUNTIME_INPUT_BATCH_TRANSPORT_FAILED:host=${host.id}:wave=${wave}:` +
-      `entries=${entries.length}:bytes=${Buffer.byteLength(body)}:` +
-      `cause=${error instanceof Error ? error.stack || error.message : String(error)}`,
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-};
 
 /** Bound setup work per event-loop turn; each chunk returns after commit. */
 export const HLT_SETUP_RUNTIME_INPUT_CHUNK_ENTRIES = 10;
@@ -157,6 +86,7 @@ export const queueLaneRuntimeInputWave = async (
   options: Readonly<{
     maxEntriesPerHostRequest?: number;
     waitForCommit?: boolean;
+    cancel?: AbortSignal;
   }> = {},
 ): Promise<void> => {
   if (!Number.isSafeInteger(wave) || wave < 0) throw new Error(`HLT_RUNTIME_INPUT_WAVE_INVALID:${wave}`);
@@ -200,6 +130,7 @@ export const queueLaneRuntimeInputWave = async (
         chunk.wave,
         chunk.entries,
         options.waitForCommit === true,
+        options.cancel,
       );
     }
   }));
@@ -207,12 +138,8 @@ export const queueLaneRuntimeInputWave = async (
 
 /** Enable the production Jurisdiction watcher for one sovereign Runtime. */
 export const startLaneJurisdictionWatcher = async (lane: LaneRuntime): Promise<void> => {
-  const response = await fetch(`${lane.hostIngress.baseUrl}/api/hlt/jurisdiction-watcher-start`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${lane.hostIngress.authKey}`,
-      'content-type': 'application/json',
-    },
+  const response = await fetchHostControl(lane.hostIngress, {
+    route: 'jurisdiction-watcher-start',
     body: serializeTaggedJson({ runtimeId: lane.runtimeId }),
   });
   const payload = requireBoundaryRecord(
@@ -232,12 +159,8 @@ export const readLaneAccountDetails = async (
   lane: LaneRuntime,
   hubRuntimeId: string,
 ): Promise<readonly unknown[]> => {
-  const response = await fetch(`${lane.hostIngress.baseUrl}/api/hlt/quiescence`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${lane.hostIngress.authKey}`,
-      'content-type': 'application/json',
-    },
+  const response = await fetchHostControl(lane.hostIngress, {
+    route: 'quiescence',
     body: serializeTaggedJson({ hubRuntimeId, runtimeIds: [lane.runtimeId] }),
   });
   const payload = requireBoundaryRecord(
@@ -276,12 +199,8 @@ export const configureLanePopulationP2P = async (
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(`HLT population configure timed out: ${group.host.id}`), 20_000);
     try {
-      const response = await fetch(`${group.host.baseUrl}/api/hlt/population-configure`, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${group.host.authKey}`,
-          'content-type': 'application/json',
-        },
+      const response = await fetchHostControl(group.host, {
+        route: 'population-configure',
         body: serializeTaggedJson({
           targets: group.targets,
           announceProfiles: options.announceProfiles ?? true,
@@ -344,12 +263,8 @@ export const stopLanePopulationP2P = async (
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(`HLT population P2P stop timed out: ${group.host.id}`), 5_000);
     try {
-      const response = await fetch(`${group.host.baseUrl}/api/hlt/population-p2p-stop`, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${group.host.authKey}`,
-          'content-type': 'application/json',
-        },
+      const response = await fetchHostControl(group.host, {
+        route: 'population-p2p-stop',
         body: serializeTaggedJson({ runtimeIds: group.runtimeIds }),
         signal: controller.signal,
       });
@@ -405,12 +320,8 @@ export const readLaneRouteReadiness = async (
   });
   const entityIdByRuntimeId = new Map(lanes.map(lane => [lane.runtimeId, lane.identity.entityId]));
   const profileRows = await Promise.all([...groups.values()].map(async group => {
-    const response = await fetch(`${group.host.baseUrl}/api/hlt/local-profiles`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${group.host.authKey}`,
-        'content-type': 'application/json',
-      },
+    const response = await fetchHostControl(group.host, {
+      route: 'local-profiles',
       body: serializeTaggedJson({
         targets: group.targets.map(target => ({
           runtimeId: target.runtimeId,
@@ -440,12 +351,8 @@ export const readLaneRouteReadiness = async (
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(`HLT route readiness timed out: ${group.host.id}`), 20_000);
     try {
-      const response = await fetch(`${group.host.baseUrl}/api/hlt/route-readiness`, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${group.host.authKey}`,
-          'content-type': 'application/json',
-        },
+      const response = await fetchHostControl(group.host, {
+        route: 'route-readiness',
         body: serializeTaggedJson({ hubEntityId, targets: group.targets, profiles: requiredProfiles }),
         signal: controller.signal,
       });
@@ -473,9 +380,8 @@ export const readLaneRouteReadiness = async (
 export const resetLaneHostOpCounters = async (lanes: readonly LaneRuntime[]): Promise<void> => {
   const hosts = new Map(lanes.map(lane => [lane.hostIngress.id, lane.hostIngress]));
   await Promise.all([...hosts.values()].map(async host => {
-    const response = await fetch(`${host.baseUrl}/api/hlt/op-counters/reset`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${host.authKey}` },
+    const response = await fetchHostControl(host, {
+      route: 'op-counters/reset',
     });
     const raw = await response.text();
     const decoded = requireBoundaryRecord(
@@ -494,8 +400,8 @@ export const assertLaneHostSocketCounterCoverage = async (
 ): Promise<Readonly<Record<string, Readonly<Record<string, HltOpCounter>>>>> => {
   const hosts = new Map(lanes.map(lane => [lane.hostIngress.id, lane.hostIngress]));
   const snapshots = await Promise.all([...hosts.values()].map(async host => {
-    const response = await fetch(`${host.baseUrl}/api/hlt/op-counters`, {
-      headers: { authorization: `Bearer ${host.authKey}` },
+    const response = await fetchHostControl(host, {
+      route: 'op-counters',
     });
     const raw = await response.text();
     const decoded = raw.trim() ? deserializeTaggedJson(raw) : {};
@@ -641,8 +547,8 @@ export const readLaneHostPaymentOperationLedgers = async (
 ): Promise<Readonly<Record<string, HltPaymentOperationLedgerSnapshot>>> => {
   const hosts = new Map(lanes.map(lane => [lane.hostIngress.id, lane.hostIngress]));
   const rows = await Promise.all([...hosts.values()].map(async host => {
-    const response = await fetch(`${host.baseUrl}/api/hlt/payment-ledger`, {
-      headers: { authorization: `Bearer ${host.authKey}` },
+    const response = await fetchHostControl(host, {
+      route: 'payment-ledger',
     });
     const raw = await response.text();
     if (!response.ok) throw new Error(`HLT_PAYMENT_LEDGER_READ_FAILED:${host.id}:${response.status}`);
@@ -669,12 +575,8 @@ const readHostReadiness = async (
   signal?: AbortSignal,
   hubProfile?: Profile,
 ): Promise<string[]> => {
-  const response = await fetch(`${host.baseUrl}/api/hlt/readiness`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${host.authKey}`,
-      'content-type': 'application/json',
-    },
+  const response = await fetchHostControl(host, {
+    route: 'readiness',
     body: serializeTaggedJson({
       hubEntityId,
       hubRuntimeId,
@@ -703,12 +605,6 @@ const readHostReadiness = async (
 };
 
 const HOST_READINESS_POLL_GAP_MS = 100;
-const TRANSIENT_HOST_CONNECT_CODES = new Set([
-  'FailedToOpenSocket', 'ConnectionRefused', 'ConnectionClosed', 'ECONNREFUSED', 'ECONNRESET', 'EADDRNOTAVAIL',
-]);
-const isTransientHostConnectError = (error: unknown): boolean =>
-  typeof error === 'object' && error !== null
-  && TRANSIENT_HOST_CONNECT_CODES.has(String((error as { code?: unknown }).code));
 
 /** Five host-wide polls for 1,000 users; no per-port HTTP readiness storm. */
 export const waitForLaneHostReadiness = async (
@@ -730,28 +626,12 @@ export const waitForLaneHostReadiness = async (
     const deadline = Date.now() + timeoutMs;
     let pending = [...groups.values()];
     while (pending.length > 0 && Date.now() < deadline) {
-      const results = await Promise.all(pending.map(async group => {
-        try {
-          return {
-            host: group.host,
-            runtimeIds: await readHostReadiness(
-              group.host,
-              group.runtimeIds,
-              hubEntityId,
-              hubRuntimeId,
-              controller.signal,
-              hubProfile,
-            ),
-          };
-        } catch (error) {
-          // Every poll opens a fresh connection to each worker ingress; at
-          // 3,000 users (120 ingresses) the client side can run out of
-          // ephemeral ports (TIME_WAIT) and fail to open a socket. The host
-          // is not unready for that; poll it again inside the deadline.
-          if (!isTransientHostConnectError(error)) throw error;
-          return { host: group.host, runtimeIds: [...group.runtimeIds] };
-        }
-      }));
+      const results = await Promise.all(pending.map(async group => ({
+        host: group.host,
+        runtimeIds: await readHostReadiness(
+          group.host, group.runtimeIds, hubEntityId, hubRuntimeId, controller.signal, hubProfile,
+        ),
+      })));
       pending = results.filter(group => group.runtimeIds.length > 0);
       if (pending.length > 0) await new Promise(resolve => setTimeout(resolve, HOST_READINESS_POLL_GAP_MS));
     }
@@ -765,7 +645,7 @@ export const waitForLaneHostReadiness = async (
 };
 
 export type LaneFinancialReadinessTarget = Readonly<{
-  lane: LaneRuntime;
+  lane: Pick<LaneRuntime, 'runtimeId' | 'hostIngress'> & { identity: Pick<ManagedEntityIdentity, 'entityId'> };
   hubEntityId: string;
   windows: readonly Readonly<{ tokenId: number; minimum: bigint }>[];
 }>;
@@ -782,15 +662,13 @@ export const waitForLaneFinancialReadiness = async (
     groups.set(target.lane.hostIngress.id, group);
   }
   const deadline = Date.now() + 20_000;
+  const signal = AbortSignal.timeout(20_000);
   let previousProgress = '';
   for (;;) {
     const results = await Promise.all([...groups.values()].map(async group => {
-      const response = await fetch(`${group.host.baseUrl}/api/hlt/financial-readiness`, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${group.host.authKey}`,
-          'content-type': 'application/json',
-        },
+      const response = await fetchHostControl(group.host, {
+        route: 'financial-readiness',
+        signal,
         body: serializeTaggedJson({
           perspective,
           requireProfile,
@@ -858,12 +736,8 @@ const readHostQuiescence = async (
   runtimeIds: readonly string[],
   hubRuntimeId: string,
 ): Promise<LaneQuiescence> => {
-  const response = await fetch(`${host.baseUrl}/api/hlt/quiescence`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${host.authKey}`,
-      'content-type': 'application/json',
-    },
+  const response = await fetchHostControl(host, {
+    route: 'quiescence',
     body: serializeTaggedJson({ hubRuntimeId, runtimeIds }),
   });
   const raw = await response.text();
@@ -1019,6 +893,8 @@ const connectSovereignRuntimeAdapters = async <T>(
 ): Promise<LaneRuntime[]> => Promise.all(values.map(connect));
 
 const spawnSovereignRuntimeHost = async (options: {
+  batchSockets: HostBatchSockets;
+  started: Set<ManagedChild>;
   workDir: string;
   portBase: number;
   identities: readonly ManagedEntityIdentity[];
@@ -1042,6 +918,7 @@ const spawnSovereignRuntimeHost = async (options: {
     ['core/scripts/operations/hlt/lanes/sovereign-runtime-host.ts', '--first-port', String(firstPort)],
     {
       XLN_RADAPTER_REQUIRE_STRONG_AUTH_SEED: '1',
+      XLN_HLT_BATCH_DIRECTORY: options.batchSockets.directory,
       XLN_PORT_BASE: String(options.portBase),
       XLN_DB_PATH: join(dbRoot, 'db'),
       XLN_RDB_ROOT: dbRoot,
@@ -1062,6 +939,8 @@ const spawnSovereignRuntimeHost = async (options: {
       // OS workers. A second 8-thread Account pool per Runtime would create up
       // to 8,000 workers at 1,000 users and stalls bootstrap before live load.
       XLN_TS_ACCOUNT_WORKERS: '0',
+      // The tested Hub can be native. These sovereign users always run TS.
+      XLN_HLT_ENGINE: 'ts',
       XLN_HLT_PER_RUNTIME_CONTROL: options.connectRuntimeAdapters ? '1' : '0',
       XLN_STORAGE_WAL_SYNC: '0',
       ...(process.env['XLN_P2P_DELIVERY_TRACE'] === '1' ? { XLN_P2P_DELIVERY_TRACE: '1' } : {}),
@@ -1082,6 +961,10 @@ const spawnSovereignRuntimeHost = async (options: {
       ...(process.env['XLN_HLT_LANE_MAX_ENTITY_INPUTS_PER_FRAME']
         ? { XLN_MAX_ENTITY_INPUTS_PER_RUNTIME_FRAME: process.env['XLN_HLT_LANE_MAX_ENTITY_INPUTS_PER_FRAME'] }
         : {}),
+      ...(process.env['XLN_HLT_LANE_MIN_FRAME_DELAY_MS'] !== undefined &&
+          process.env['XLN_HLT_LANE_MIN_FRAME_DELAY_MS'] !== ''
+        ? { XLN_HLT_LANE_MIN_FRAME_DELAY_MS: process.env['XLN_HLT_LANE_MIN_FRAME_DELAY_MS'] }
+        : {}),
       XLN_RADAPTER_SEND_BURST: '200',
       XLN_RADAPTER_SEND_PER_SEC: '100',
       XLN_RADAPTER_READ_BURST: '200',
@@ -1097,6 +980,10 @@ const spawnSovereignRuntimeHost = async (options: {
     },
     { authSeed, laneSeedsBase64: encodeSovereignRuntimeSeeds(options.laneSeeds) },
   );
+  options.started.add(child);
+  // Covers normal stopLaneRuntimes, worker failure and forced SIGKILL.
+  const { batchSockets } = options;
+  child.proc.once('exit', () => batchSockets.close());
   const daemonLog = createWriteStream(join(dbRoot, 'daemon.log'), { flags: 'a' });
   child.proc.stdout.on('data', (chunk: Buffer) => daemonLog.write(chunk));
   child.proc.stderr.on('data', (chunk: Buffer) => daemonLog.write(chunk));
@@ -1148,16 +1035,15 @@ const spawnSovereignRuntimeHost = async (options: {
     if (!workerRuntimeId) {
       throw new Error(`HLT_SOVEREIGN_WORKER_RUNTIME_ID_MISSING:${workerStart}`);
     }
-    const ingress: LaneRuntimeHostIngress = {
+    const ingress = batchSockets.createIngress({
       id: `${child.name}:worker-${workerStart}:${workerRuntimeId}`,
-      baseUrl: `http://127.0.0.1:${firstPort + workerStart}`,
-      sequence: { nextWave: 0 },
+      port: firstPort + workerStart,
       authKey: deriveRuntimeAdapterCapabilityToken(authSeed, 'full', Date.now() + 60 * 60_000, {
         audience: workerRuntimeId,
         keyId: 'load-host-worker-batch',
         tokenId: randomBytes(16).toString('hex'),
       }),
-    };
+    });
     workerIngress.set(workerStart, ingress);
     return ingress;
   };
@@ -1210,20 +1096,29 @@ export const spawnLaneRuntimes = async (options: {
       seeds: [...options.laneSeeds.slice(start, start + RUNTIMES_PER_PROCESS)],
     });
   }
-  const lanes: LaneRuntime[] = [];
+  const started = new Set<ManagedChild>();
+  const directories: HostBatchSockets[] = [];
   try {
-    const spawned = await Promise.all(groups.map(group => spawnSovereignRuntimeHost({
-      workDir: options.workDir,
-      portBase: options.portBase,
-      identities: group.identities,
-      laneSeeds: group.seeds,
-      laneIndex: options.laneIndexOffset + group.start,
-      connectRuntimeAdapters: options.connectRuntimeAdapters !== false,
-    })));
-    lanes.push(...spawned.flat());
-    return lanes;
+    const spawned = await Promise.all(groups.map(async group => {
+      const batchSockets = new HostBatchSockets();
+      directories.push(batchSockets);
+      return spawnSovereignRuntimeHost({
+        batchSockets, started,
+        workDir: options.workDir,
+        portBase: options.portBase,
+        identities: group.identities,
+        laneSeeds: group.seeds,
+        laneIndex: options.laneIndexOffset + group.start,
+        connectRuntimeAdapters: options.connectRuntimeAdapters !== false,
+      });
+    }));
+    return spawned.flat();
   } catch (error) {
-    await stopLaneRuntimes(lanes);
+    try {
+      await Promise.all([...started].map(child => stopManagedChild(child)));
+    } finally {
+      for (const directory of directories) directory.close();
+    }
     throw error;
   }
 };

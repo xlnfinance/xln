@@ -15,6 +15,7 @@ import {
   diffRustH1EconomicMetrics,
   isRustLiveMixedTpsAuthority,
   parseHltEngineSelection,
+  parseMetricsLine,
   hltLivePaymentRateEvidence,
   rustLiveSameRateEvidence,
   summarizeRustH1WorkerExecution,
@@ -25,8 +26,10 @@ import {
   decodeNativeProfileResponse,
   rustH1SessionPopulationIntact,
   rustH1SessionPopulationReady,
+  rustSameBaselineIdle,
   rustPaymentSettlementComplete,
   rustMixedOpenOffersMatch,
+  rustSampleAfterReadback,
 } from '../../../../scripts/operations/hlt/rust/rust-h1-settlement';
 import { hltLanePortsPerSlot } from '../../../../scripts/operations/hlt/lanes/lane-port-capacity';
 import { hltWorkloadFingerprint } from '../../../../scripts/operations/hlt/workload/workload-fingerprint';
@@ -58,7 +61,7 @@ const accountPhase = (
 });
 
 const rustMetrics = (overrides: Partial<RustH1Metrics> = {}): RustH1Metrics => ({
-  windowMs: 100, height: 1, frames: 0, acceptedBatches: 0, acceptedEntityInputs: 0,
+  sampledAtUnixMicros: 1_000_000, windowMs: 100, height: 1, frames: 0, acceptedBatches: 0, acceptedEntityInputs: 0,
   pendingBatches: 0, pendingBatchesHighWater: 0, backpressureEvents: 0,
   backpressureWaitMicros: 0, backpressureWaitMaxMicros: 0,
   acceptedConnections: 0, authenticatedSessions: 0, rejectedSessions: 0,
@@ -140,6 +143,22 @@ test('Rust payment settlement fails closed while any authority queue remains', (
   }
 });
 
+test('native drain requires a new publisher sample after the full readback, even at idle height', () => {
+  const previous = { height: 7, sampledAtUnixMicros: 1_000_000 };
+  const fresh = { ...previous, sampledAtUnixMicros: 1_002_000 };
+  const line = safeStringify({ status: 'metrics', ...rustMetrics(fresh) });
+  expect(parseMetricsLine(line)).toMatchObject(fresh);
+  expect(rustSampleAfterReadback({ ...previous }, previous, 1_001, 7)).toBe(false);
+  expect(rustSampleAfterReadback({ ...fresh, sampledAtUnixMicros: 1_001_999 }, previous, 1_001, 7)).toBe(false);
+  expect(rustSampleAfterReadback(fresh, previous, 1_001, 7)).toBe(true);
+  expect(rustSampleAfterReadback(fresh, previous, 1_001, 8)).toBe(false);
+  expect(rustSampleAfterReadback({ ...fresh, height: 8 }, previous, 1_001, 8)).toBe(true);
+  for (const sampledAtUnixMicros of [undefined, null, '1000000', 0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const invalid = safeStringify({ status: 'metrics', sampledAtUnixMicros });
+    expect(() => parseMetricsLine(invalid)).toThrow('HLT_RUST_H1_METRIC_INVALID:sampledAtUnixMicros');
+  }
+});
+
 test('profile plan encodes the canonical medium packing and heavy target', () => {
   expect(HLT_PROFILE_PLAN['medium']).toEqual({ users: 1_000, runtimesPerProcess: 200 });
   expect(HLT_PROFILE_PLAN['heavy'].users).toBe(10_000);
@@ -215,27 +234,40 @@ test('Rust same-chain five-second smoke exposes counts but no rate fields', () =
     offeredOrdersPerSecond: 1_000,
     durationSeconds: 5,
   };
-  expect(classifyRustLiveSameRun(smoke)).toBe('functional-smoke');
+  expect(classifyRustLiveSameRun(smoke, 6_000)).toBe('functional-smoke');
   expect(rustLiveSameRateEvidence('functional-smoke', {
     offeredOrdersPerSecond: 1_000,
     matchedEconomicSwaps: 2_500,
     matchedElapsedMs: 5_500,
     fullySettledElapsedMs: 6_000,
   })).toEqual({});
-  expect(() => classifyRustLiveSameRun({ ...smoke, users: 998, orders: 4_990 }))
+  expect(() => classifyRustLiveSameRun({ ...smoke, users: 998, orders: 4_990 }, 6_000))
     .toThrow('HLT_RUST_SAME_CARDINALITY_INVALID');
   expect(classifyRustLiveSameRun({
     users: 1_000,
     orders: 20_000,
     offeredOrdersPerSecond: 1_000,
     durationSeconds: 20,
-  })).toBe('tps-authority');
+  }, 25_000)).toBe('tps-authority');
   expect(rustLiveSameRateEvidence('tps-authority', {
     offeredOrdersPerSecond: 1_000,
     matchedEconomicSwaps: 10_000,
     matchedElapsedMs: 20_000,
     fullySettledElapsedMs: 25_000,
   })).toEqual({ offeredOrderRate: 1_000, matchedTps: 500, fullySettledTps: 400 });
+});
+
+test('Rust same-chain late drains reject authority even when all pairs settled', () => {
+  const counts = { users: 4_000, orders: 80_000, offeredOrdersPerSecond: 4_000, durationSeconds: 20 };
+  expect(classifyRustLiveSameRun(counts, 25_000)).toBe('tps-authority');
+  expect(() => classifyRustLiveSameRun(counts, Number.NaN)).toThrow('HLT_RUST_SAME_SETTLEMENT_TIME_INVALID');
+  for (const fullySettledElapsedMs of [25_001, 37_768]) {
+    const evidence = classifyRustLiveSameRun(counts, fullySettledElapsedMs);
+    expect(evidence).toBe('drain-exceeded');
+    expect(rustLiveSameRateEvidence(evidence, {
+      offeredOrdersPerSecond: 4_000, matchedEconomicSwaps: 40_000, matchedElapsedMs: 20_000, fullySettledElapsedMs,
+    })).toEqual({});
+  }
 });
 
 test('Rust mixed authority forbids repeated operations per user', () => {
@@ -401,4 +433,14 @@ test('Rust mixed cancellation waits for committed IDs and preserves baseline off
   expect(rustMixedOpenOffersMatch({ ...committed, openBookOrders: 2 }, baseline)).toBe(false);
   expect(rustMixedOpenOffersMatch({ ...queued, openSwapOfferIds: ['baseline-maker', 'resting-ask', 'resting-ask'] },
     new Set([...baseline, ...resting]))).toBe(false);
+});
+
+test('funding ACKs cannot leak past the Rust same-J baseline even with every peer online', () => {
+  const ready = rustMetrics({ openSessions: 1001 });
+  expect(rustSameBaselineIdle(ready, 1, 1000)).toBe(true);
+  expect(rustSameBaselineIdle({ ...ready, activeShards: 880, outboxRowsPending: 500 }, 1, 1000)).toBe(false);
+  for (const field of ['pendingBatches', 'activeShards', 'entityTxsPending', 'outboxTargetsPending',
+    'outboxBytesPending', 'outboxRowsPending', 'outboxFailures', 'resolvingSwapOffers']) {
+    expect(rustSameBaselineIdle({ ...ready, [field]: 1 }, 1, 1000)).toBe(false);
+  }
 });

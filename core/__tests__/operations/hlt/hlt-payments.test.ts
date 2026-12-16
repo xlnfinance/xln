@@ -188,7 +188,7 @@ describe('hlt payment population', () => {
     expect(source).toContain('resolve(parityRecording)');
     expect(source).toContain("selection.engine === 'ts' && workload === 'payments'");
     expect(source).toContain("XLN_HLT_H1_ONLY: '1'");
-    expect(source).toContain("authorityEvidence ? remainingAuthorityBudget('live') : 30_000");
+    expect(source).toContain("authorityEvidence || selection.engine === 'rust' ? remainingAuthorityBudget('live') : 30_000");
     expect(source).not.toContain('timeout: 50_000');
     expect(source).not.toContain('XLN_HLT_RUNTIMES_PER_WORKER:');
   });
@@ -532,7 +532,9 @@ describe('hlt payment population', () => {
       join(import.meta.dir, '../../../scripts/operations/hlt/lanes/worker-lanes.ts'),
       'utf8',
     );
-    expect(populationSource).toContain('const setupTxs = population.flatMap');
+    expect(populationSource).toContain('start < population.length; start += batchUsers');
+    expect(populationSource).toContain('const setupTxs = population.slice(start, start + batchUsers).flatMap');
+    expect(populationSource).toContain('await options.commitHubInput(');
     expect(populationSource).toContain("description: 'HLT token-1 faucet'");
     expect(laneSource).toContain('plan.quoteCredit + (options.additionalQuoteDebits?.[index] ?? 0n)');
     expect(source).toContain(

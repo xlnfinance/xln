@@ -74,6 +74,57 @@ test('TS-only launch rejects retired engine activation before configuration', ()
   }
 });
 
+test('native same-J HLT selects only the isolated local H1, with TS still owning client accounts', () => {
+  const env = {
+    XLN_HLT_ENGINE: 'ts',
+    XLN_HLT_NATIVE_H1: '1',
+    XLN_HLT_DURATION_S: '20',
+    XLN_HLT_H1_ONLY: '1',
+    XLN_HUB_COUNT: '1',
+    XLN_MM_CROSS_J: '0',
+    XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_SMOKE: '1',
+    XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE: 'same',
+    XLN_MESH_PRIMARY_JURISDICTION_ONLY: '1',
+    XLN_STAND_LOCK_TOKEN: 'held',
+  };
+  expect(canonicalHubEngine('H1', env)).toBe('rust');
+  expect(canonicalHubEngine('H1', { ...env, XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE: 'payments' })).toBe('rust');
+  expect(() => canonicalHubEngine('H2', { ...env, XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE: 'payments' })).toThrow('NATIVE_H1_STAND_REQUIRED');
+  expect(() => canonicalHubEngine('H1', { ...env, XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE: 'mixed' })).toThrow('NATIVE_H1_STAND_REQUIRED');
+  expect(() => canonicalHubEngine('H2', env)).toThrow('NATIVE_H1_STAND_REQUIRED');
+  expect(() => canonicalHubEngine('H1', { ...env, XLN_HLT_DURATION_S: '5' })).toThrow('NATIVE_H1_STAND_REQUIRED');
+  for (const key of Object.keys(env)) {
+    if (key === 'XLN_HLT_NATIVE_H1') continue;
+    expect(() => canonicalHubEngine('H1', { ...env, [key]: '' })).toThrow('NATIVE_H1_STAND_REQUIRED');
+  }
+  expect(() => canonicalHubEngine('H1', { ...env, XLN_RSCORE_AUTHORITY: '1' })).toThrow('RUNTIME_ACCOUNT_ENGINE_RETIRED');
+  expect(canonicalHubEngine('H1', { ...env, XLN_HLT_NATIVE_H1: '0' })).toBe('typescript');
+});
+
+test('only the exact native same-J smoke admits two TS forwarding hubs beside Rust H1', () => {
+  const env = {
+    XLN_HLT_ENGINE: 'ts', XLN_HLT_NATIVE_H1: '1', XLN_STAND_LOCK_TOKEN: 'held',
+    XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_SMOKE: '1', XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE: 'same',
+    XLN_MESH_PRIMARY_JURISDICTION_ONLY: '1', XLN_MM_CROSS_J: '0',
+    XLN_HLT_DURATION_S: '5', XLN_HLT_USERS: '1000', XLN_HLT_RATE_PER_USER: '1',
+    XLN_HLT_H1_ONLY: '0', XLN_HUB_COUNT: '3',
+  };
+  expect(['H1', 'H2', 'H3'].map(name => canonicalHubEngine(name, env))).toEqual(['rust', 'typescript', 'typescript']);
+  expect(() => canonicalHubEngine('H4', env)).toThrow('NATIVE_H1_STAND_REQUIRED');
+  for (const invalid of [
+    { XLN_HLT_DURATION_S: '20' }, { XLN_HLT_USERS: '1002' }, { XLN_HLT_RATE_PER_USER: '2' },
+    { XLN_HLT_H1_ONLY: '1' }, { XLN_HUB_COUNT: '2' }, { XLN_MM_CROSS_J: '1' },
+    { XLN_HLT_H1_ONLY: '1', XLN_HUB_COUNT: '1' }, { XLN_STAND_LOCK_TOKEN: '' },
+    { XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE: 'mixed' }, { XLN_MESH_PRIMARY_JURISDICTION_ONLY: '0' },
+  ]) {
+    for (const name of ['H1', 'H2', 'H3']) {
+      expect(() => canonicalHubEngine(name, { ...env, ...invalid })).toThrow('NATIVE_H1_STAND_REQUIRED');
+    }
+  }
+  expect(() => canonicalHubEngine('H2', { ...env, XLN_HUB_RSCORE_AUTHORITY_H2: '1' }))
+    .toThrow('RUNTIME_ACCOUNT_ENGINE_RETIRED');
+});
+
 test('mesh supervisor dispatches canonical per-hub process kinds', () => {
   const supervisor = ['orchestrator.ts', 'bootstrap/native-h1-bootstrap.ts', 'bootstrap/readiness-waits.ts']
     .map(file => readFileSync(join(import.meta.dir, '../../../node/orchestrator', file), 'utf8'))
@@ -85,7 +136,8 @@ test('mesh supervisor dispatches canonical per-hub process kinds', () => {
   expect(hubSpawner).not.toContain("child.engine === 'rust'");
   expect(hubSpawner).toContain("{ executable: 'bun', processArgs }");
   expect(supervisor).toContain("? 'rscore/target/release/xlnrs'");
-  expect(hubSpawner).toContain("stdio: ['pipe', 'pipe', 'pipe', 'ipc']");
+  expect(hubSpawner).toContain("stdio: native ? ['pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe', 'ipc']");
+  expect(hubSpawner).toContain("if (!native) attachManagedChildFatalIpc");
   const spawnEntry = hubSpawner.slice(hubSpawner.indexOf('export const createHubSpawner'));
   expect(spawnEntry.indexOf('canonicalHubEngine(child.name)'))
     .toBeLessThan(spawnEntry.indexOf('await deps.reapStaleHubProcess(child)'));
@@ -122,15 +174,13 @@ test('Rust H1 process plan has no TS bootstrap/import/handoff path', () => {
   const binary = join(root, 'xlnrs');
   writeFileSync(binary, 'binary');
   try {
-    const plan = buildRustHubProcessPlan({
+    const config = {
       name: 'H1',
       apiHost: '127.0.0.1',
       apiPort: 18090,
       directHost: '127.0.0.1',
       directPort: readPositiveIntegerEnv('XLN_RSCORE_DIRECT_PORT', 8090, { XLN_RSCORE_DIRECT_PORT: '18094' }),
       dbPath: join(root, 'h1'),
-      runtimeSeedFile: join(root, 'seed'),
-      entityKeyFile: join(root, 'entity-key'),
       routesFile: join(root, 'routes.json'),
       genesisFile: join(root, 'genesis.json'),
       jurisdictionsPath: join(root, 'jurisdictions.json'),
@@ -139,7 +189,19 @@ test('Rust H1 process plan has no TS bootstrap/import/handoff path', () => {
       primaryEntityId: `0x${'11'.repeat(32)}`,
       workers: 8,
       binary,
+    };
+    const plan = buildRustHubProcessPlan({
+      ...config, runtimeSeedFile: join(root, 'seed'), entityKeyFile: join(root, 'entity-key'),
     });
+    expect(plan.args).not.toContain('--managed-stdin');
+    expect(plan.args).toContain('--runtime-seed-file');
+    expect(plan.args).toContain('--entity-encryption-private-key-file');
+    const managed = buildRustHubProcessPlan({ ...config, managedStdin: true });
+    expect(managed.args).toContain('--managed-stdin');
+    expect(managed.args).not.toContain('--runtime-seed-file');
+    expect(managed.args).not.toContain('--entity-encryption-private-key-file');
+    expect(managed.args).not.toContain(join(root, 'seed'));
+    expect(managed.args).not.toContain(join(root, 'entity-key'));
     expect(plan.executable).toBe(binary);
     expect(plan.args[plan.args.indexOf('--api-bind') + 1]).toBe('127.0.0.1:18090');
     expect(plan.args[plan.args.indexOf('--bind') + 1]).toBe('127.0.0.1:18094');

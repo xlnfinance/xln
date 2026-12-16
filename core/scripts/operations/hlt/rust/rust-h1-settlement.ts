@@ -16,6 +16,7 @@ import {
 } from "../lanes/lane-runtimes";
 import { provisionParallelLoadTraderAccounts } from "../lanes/worker-lanes";
 import type { SameLoadNativeAuthority } from "../workload/worker-same-lanes";
+import { readRustBilateralHeads, type BilateralHeads } from "./rust-h1-bilateral";
 import {
   attachRustH1,
   diffRustH1EconomicMetrics,
@@ -109,6 +110,7 @@ export const createRustSameLoadNativeAuthority = (options: Readonly<{
       hubIdentity: options.hubIdentity,
       runtimes,
       receiveWindows,
+      faucetBatchUsers: 500,
       ...(faucetAmounts === undefined ? {} : { faucetAmounts }),
       commitHubInput: async (commandId, input) => {
         if (input.runtimeTxs.length !== 0) {
@@ -215,15 +217,22 @@ export const connectRustH1 = async (options: Readonly<{
     );
   }
   const profile = await fetchNativeProfile(apiBase, options.expectedEntityId);
-  await configureLanePopulationP2P(options.lanes, { announceProfiles: true });
-  const readyBudgetMs = Math.max(5_000, Math.ceil(options.lanes.length / 500) * 1_200);
-  await waitForLaneHostReadiness(
-    options.lanes,
-    options.expectedEntityId,
-    rust.ready.runtimeId,
-    readyBudgetMs,
-    profile,
-  );
+  // A single acceptor must complete the transport handshake while replaying
+  // a cold outbox. Bound outstanding handshakes across all hosts, not only
+  // inside each shard worker. Every session stays open for the load window.
+  const deadline = Date.now() + Math.max(20_000, Math.ceil(options.lanes.length / 500) * 4_000);
+  try {
+    for (let start = 0; start < options.lanes.length; start += 400) {
+      const batch = options.lanes.slice(start, start + 400);
+      await configureLanePopulationP2P(batch, { announceProfiles: true });
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error('HLT_RUST_CONNECT_TIMEOUT');
+      await waitForLaneHostReadiness(batch, options.expectedEntityId, rust.ready.runtimeId, remaining, profile);
+    }
+  } catch (error) {
+    await rust.stop();
+    throw error;
+  }
   return rust;
 };
 
@@ -361,6 +370,48 @@ export const rustMixedOpenOffersMatch = (
   new Set(metrics.openSwapOfferIds).size === expected.size &&
   metrics.openSwapOfferIds.every(id => expected.has(id));
 
+type PostReadbackSample = Pick<RustH1Metrics, 'height' | 'sampledAtUnixMicros'>;
+
+/** The native publisher samples on its existing cadence. A new HTTP response
+ * can repeat an old snapshot. An idle H1 can legitimately retain its height. */
+export const rustSampleAfterReadback = (
+  sample: PostReadbackSample, previous: PostReadbackSample, readbackUnixMs: number, minimumHeight: number,
+): boolean => sample.height >= minimumHeight && sample.height >= previous.height &&
+  sample.sampledAtUnixMicros > previous.sampledAtUnixMicros &&
+  sample.sampledAtUnixMicros >= (readbackUnixMs + 1) * 1_000;
+
+// An open connection does not imply that the last funding proposal
+// reached both account heads. Do not charge setup ACKs to the first trade.
+export const rustSameBaselineIdle = (
+  sample: RustH1Metrics, existing: number, users: number,
+): boolean =>
+  rustH1SessionPopulationReady(sample.openSessions, existing, users) &&
+  sample.pendingBatches === 0 && sample.activeShards === 0 && sample.entityTxsPending === 0 &&
+  sample.outboxTargetsPending === 0 && sample.outboxRowsPending === 0 && sample.outboxBytesPending === 0 &&
+  sample.outboxFailures === 0 && sample.resolvingSwapOffers === 0;
+
+export const readRustSameBaseline = async (
+  rust: RustH1Handle, lanes: readonly LaneRuntime[], existing: number | null,
+) => {
+  if (existing === null) throw new Error('HLT_RUST_SAME_SESSIONS_MISSING');
+  await waitForLaneQuiescence(lanes, rust.ready.runtimeId, 5_000);
+  const quiescentAt = Date.now();
+  const idle = (sample: RustH1Metrics) => rustSameBaselineIdle(sample, existing, lanes.length);
+  const first = await waitForRustH1Metrics(rust,
+    sample => idle(sample) && sample.sampledAtUnixMicros >= (quiescentAt + 1) * 1_000,
+    'HLT_RUST_SAME_METRICS_BASELINE_MISSING');
+  const baselineHeads = await readRustBilateralHeads(rust, lanes, first.height);
+  const readback = Date.now();
+  const metricsBefore = await waitForRustH1Metrics(rust,
+    sample => idle(sample) && rustSampleAfterReadback(sample, first, readback, baselineHeads.runtimeHeight),
+    'HLT_RUST_SAME_METRICS_BASELINE_STALE');
+  if (metricsBefore.totalAccountInputs !== first.totalAccountInputs ||
+      metricsBefore.orderbookTradeCount !== first.orderbookTradeCount) {
+    throw new Error('HLT_RUST_SAME_BASELINE_MOVED');
+  }
+  return { metricsBefore, baselineHeads };
+};
+
 /**
  * Rust-native mixed drain authority. Swap commands may terminate as matched,
  * rejected/cancelled, or resting; the caller proves that exact partition from
@@ -373,9 +424,10 @@ export const waitForRustMixedSettlement = async (options: Readonly<{
   expectedMatchedSwaps: number;
   expectedOpenSwapOfferIds: ReadonlySet<string>;
   requireExpectedMatchedSwaps?: boolean;
+  confirmBilateral?: true;
   economicStartedAt: number;
   metricsBefore: RustH1Metrics;
-}>): Promise<RustMixedSettlement> => {
+}>): Promise<RustMixedSettlement & { bilateralHeads?: BilateralHeads; postReadbackSample: PostReadbackSample }> => {
   // The owner explicitly grants one additional 20-second drain window for
   // the 5,000-user mixed authority run. This changes only the fail deadline;
   // TPS still uses the exact native commit timestamps below.
@@ -427,16 +479,26 @@ export const waitForRustMixedSettlement = async (options: Readonly<{
           options.rust.ready.runtimeId,
           5_000,
         );
-        // A quiet lane can have just flushed its final socket bytes. Re-read
-        // the economic counters and queues after that scan before partitioning
-        // terminal offers. Do not require an identical Runtime height or
-        // accepted-batch count: committed crontab wakes legitimately advance
-        // an otherwise economically idle H1 and made this drain gate
-        // impossible to satisfy.
-        await sleep(50);
-        const stable = options.rust.metrics();
+        const bilateralHeads = options.confirmBilateral
+          ? await readRustBilateralHeads(options.rust, options.lanes, metrics.height)
+          : undefined;
+        // Include the actual drain and bilateral proof. A delayed telemetry
+        // confirmation can invalidate this endpoint, never move it earlier.
+        const drainedElapsedMs = Math.ceil(performance.now() - options.economicStartedAt);
+        const readbackUnixMs = Date.now();
+        const stable = await waitForRustH1Metrics(options.rust,
+          sample => rustSampleAfterReadback(sample, metrics, readbackUnixMs, bilateralHeads?.runtimeHeight ?? metrics.height),
+          'HLT_RUST_SETTLEMENT_STALE_SAMPLE');
+        if (stable.queueRejections !== options.metricsBefore.queueRejections || stable.outboxFailures > 0 ||
+            stable.rejectedSessions !== options.metricsBefore.rejectedSessions) {
+          throw new Error(`HLT_RUST_MIXED_TRANSPORT_REJECTED:${safeStringify(stable)}`);
+        }
         if (
-          !stable || !rustMixedOpenOffersMatch(stable, options.expectedOpenSwapOfferIds) ||
+          !rustMixedOpenOffersMatch(stable, options.expectedOpenSwapOfferIds) ||
+          !rustH1SessionPopulationIntact(stable.openSessions, options.metricsBefore.openSessions, options.lanes.length) ||
+          stable.acceptedPayments !== metrics.acceptedPayments || stable.completedPayments !== metrics.completedPayments ||
+          stable.paybookOpen !== metrics.paybookOpen || stable.orderbookTradeCount !== metrics.orderbookTradeCount ||
+          stable.outboxTargetsPending !== 0 ||
           stable.matchedSwaps !== metrics.matchedSwaps ||
           stable.zeroFillSwapCancels !== metrics.zeroFillSwapCancels ||
           stable.openSwapOffers !== metrics.openSwapOffers ||
@@ -449,9 +511,12 @@ export const waitForRustMixedSettlement = async (options: Readonly<{
         const deliveredElapsedMs = options.expectedPayments === 0
           ? matchedElapsedMs
           : elapsed(stable.lastCompletedAtUnixMicros, 'lastCompletedAtUnixMicros');
+        const endpoint = bilateralHeads ? metrics : stable;
         return {
-          metrics: stable,
-          economicPhaseMetrics: diffRustH1EconomicMetrics(options.metricsBefore, stable),
+          ...(bilateralHeads ? { bilateralHeads } : {}),
+          postReadbackSample: { height: stable.height, sampledAtUnixMicros: stable.sampledAtUnixMicros },
+          metrics: endpoint,
+          economicPhaseMetrics: diffRustH1EconomicMetrics(options.metricsBefore, endpoint),
           laneQuiescence,
           hubIngressElapsedMs: options.expectedPayments === 0
             ? matchedElapsedMs
@@ -461,7 +526,7 @@ export const waitForRustMixedSettlement = async (options: Readonly<{
           fullySettledElapsedMs: Math.max(
             deliveredElapsedMs,
             matchedElapsedMs,
-            Math.ceil(performance.now() - options.economicStartedAt),
+            drainedElapsedMs,
           ),
         };
       }
@@ -482,12 +547,13 @@ export const waitForRustSameSettlement = async (options: Readonly<{
   expectedMatchedSwaps: number;
   economicStartedAt: number;
   metricsBefore: RustH1Metrics;
-}>): Promise<RustMixedSettlement> => {
+}>): Promise<RustMixedSettlement & Readonly<{ bilateralHeads: BilateralHeads; postReadbackSample: PostReadbackSample }>> => {
   const settlement = await waitForRustMixedSettlement({
     ...options,
     expectedPayments: 0,
     expectedOpenSwapOfferIds: new Set(options.metricsBefore.openSwapOfferIds),
     requireExpectedMatchedSwaps: true,
+    confirmBilateral: true,
   });
   const matched = settlement.metrics.matchedSwaps - options.metricsBefore.matchedSwaps;
   const trades = settlement.metrics.orderbookTradeCount - options.metricsBefore.orderbookTradeCount;
@@ -510,5 +576,6 @@ export const waitForRustSameSettlement = async (options: Readonly<{
       resolvingSwapOffersAfter: settlement.metrics.resolvingSwapOffers,
     })}`);
   }
-  return settlement;
+  if (!settlement.bilateralHeads) throw new Error('HLT_RUST_SAME_BILATERAL_MISSING');
+  return { ...settlement, bilateralHeads: settlement.bilateralHeads };
 };

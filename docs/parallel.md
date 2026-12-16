@@ -291,3 +291,27 @@ economic totals. A recording can end with undelivered messages. Inspect
 
 This measures replay of the recorded H1 workload. Timings exclude copying the WAL.
 Only a live run measures end-to-end settlement within the drain deadline.
+
+### Full native H1 WAL after reconnect
+
+Keep the synthetic work directory of the local Rust same-J HLT, including the
+before-restart snapshot and the final database. Run the TypeScript oracle in
+`core/__tests__/fixtures/hlt/parity/native-wal/replay.ts` under the stand lock
+with `--work-dir` and `--workers` set to 1, 4 and 8 in separate processes.
+Supply the synthetic mesh seed on standard input. Independently run
+`xlnrs native-replay` on a fresh copy of the complete H1 database for each
+worker count, with a new destination and the same genesis and H1 identity.
+Keep secrets and raw databases local. Capture the six JSON results on stdout.
+
+```sh
+bun --no-env-file core/__tests__/fixtures/hlt/parity/native-wal/compare.ts \
+  ts/w1.json ts/w4.json ts/w8.json rust/w1.json rust/w4.json rust/w8.json
+```
+
+The full comparison requires a common final height and an actual reconnect
+tail. A shorter sampled range cannot certify a longer on-disk history.
+Each engine checks every transition against its source. The shared
+`frameSequenceDigest` hashes the frame hash, post-state hash and ordered
+outbox digest at every height. Separate commitments cover events, effects
+and replica metadata. Only trades from the original offered workload count.
+Use the live bilateral settlement time for throughput.

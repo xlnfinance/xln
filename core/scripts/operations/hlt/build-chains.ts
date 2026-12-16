@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 
 import {
   classifyHltLivePaymentRun,
-  classifyRustLiveSameRun,
+  classifyRustLiveSamePlan,
   parseHltEngineSelection,
 } from './rust/rust-h1';
 import { hltLanePortsPerSlot } from './lanes/lane-port-capacity';
@@ -34,8 +34,8 @@ const remainingAuthorityBudget = (phase: string): number => {
   if (remaining <= 0) throw new Error(`HLT_AUTHORITY_EVIDENCE_BUDGET_EXHAUSTED:${phase}`);
   return remaining;
 };
-if (authorityEvidence && (workload !== 'mixed' || process.env['XLN_MM_CROSS_J'] !== '0')) {
-  throw new Error('HLT_AUTHORITY_EVIDENCE_REQUIRES_MIXED_SAME_J');
+if (authorityEvidence && !(workload === 'cross' || (workload === 'mixed' && process.env['XLN_MM_CROSS_J'] === '0'))) {
+  throw new Error('HLT_AUTHORITY_EVIDENCE_REQUIRES_MIXED_SAME_J_OR_CROSS');
 }
 const selection = parseHltEngineSelection(process.env);
 if (selection.engine === 'rust' && workload !== 'payments' && workload !== 'same' && workload !== 'mixed') {
@@ -43,6 +43,7 @@ if (selection.engine === 'rust' && workload !== 'payments' && workload !== 'same
 }
 const rustRatePerUser = Number(process.env['XLN_HLT_RATE_PER_USER'] || '1');
 const rustDurationSeconds = Number(process.env['XLN_HLT_DURATION_S'] || '20');
+let nativeFourHopSmoke = false;
 if (selection.engine === 'rust') {
   const offeredPayments = users * rustRatePerUser;
   const submittedPayments = offeredPayments * rustDurationSeconds;
@@ -56,12 +57,12 @@ if (selection.engine === 'rust') {
       durationSeconds: rustDurationSeconds,
     });
   } else if (workload === 'same') {
-    classifyRustLiveSameRun({
+    nativeFourHopSmoke = classifyRustLiveSamePlan({
       users,
       orders: submittedPayments,
       offeredOrdersPerSecond: offeredPayments,
       durationSeconds: rustDurationSeconds,
-    });
+    }) === 'functional-smoke';
   }
 }
 
@@ -86,17 +87,17 @@ const buildEnv = {
   ...(selection.engine === 'rust' ? {
     // Pin the exact plan already validated above. The child must not derive a
     // second default that could drift from the launcher's cardinality gate.
+    XLN_HLT_USERS: String(users),
     XLN_HLT_RATE_PER_USER: String(rustRatePerUser),
     XLN_HLT_DURATION_S: String(rustDurationSeconds),
-    // H2/H3, market maker and custody own no stage of the single-H1 payment
-    // authority path. Keep production orchestrator/relay/H1, but do not spend
-    // the 30-second live gate booting unrelated products.
-    XLN_HLT_H1_ONLY: '1',
-    XLN_HUB_COUNT: '1',
+    // The five-second same-J smoke sends a real payment via H1, H2 and H3
+    // after swap settlement. The measured twenty-second workload owns H1 alone.
+    XLN_HLT_H1_ONLY: nativeFourHopSmoke ? '0' : '1',
+    XLN_HUB_COUNT: nativeFourHopSmoke ? '3' : '1',
     XLN_MM_CROSS_J: '0',
     XLN_MESH_PRIMARY_JURISDICTION_ONLY: '1',
   } : {}),
-  ...(authorityEvidence ? { XLN_MESH_PRIMARY_JURISDICTION_ONLY: '1' } : {}),
+  ...(authorityEvidence && workload === 'mixed' ? { XLN_MESH_PRIMARY_JURISDICTION_ONLY: '1' } : {}),
 };
 const economicGateDir = String(process.env['XLN_HLT_ECONOMIC_GATE_DIR'] ?? '').trim();
 const parityRecording = String(process.env['XLN_HLT_PARITY_RECORDING'] ?? '').trim();
@@ -120,7 +121,9 @@ const smokeStatus = economicGateDir
       cwd: process.cwd(),
       env: buildEnv,
       stdio: 'inherit',
-      timeout: authorityEvidence ? remainingAuthorityBudget('live') : 30_000,
+      // Native H1 includes genesis, the measured window and a cold WAL
+      // restart under the single stand lease. The drain stays capped at 5s.
+      timeout: authorityEvidence || selection.engine === 'rust' ? remainingAuthorityBudget('live') : 30_000,
     }).status;
 if (smokeStatus !== 0) throw new Error(`HLT_BUILD_SMOKE_FAILED:${String(smokeStatus)}`);
 
@@ -141,6 +144,9 @@ if (selection.engine === 'rust') {
   const nativeDb = join(workDir, 'prod-mesh', 'h1', 'rscore-native');
   if (!existsSync(liveReport)) throw new Error(`HLT_RUST_H1_LIVE_REPORT_MISSING:${liveReport}`);
   if (!existsSync(nativeDb)) throw new Error(`HLT_RUST_H1_NATIVE_DB_MISSING:${nativeDb}`);
+  if (nativeFourHopSmoke && !existsSync(join(workDir, 'native-four-hop.json'))) {
+    throw new Error('HLT_RUST_FOUR_HOP_REPORT_MISSING');
+  }
   // Rust owns every economic frame after cutover. Reading the retired TS H1
   // database here produced a plausible but stale recording. The canonical
   // replay source is the native checkpoint + ordered native WAL itself.

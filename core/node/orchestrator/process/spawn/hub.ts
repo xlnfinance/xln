@@ -21,6 +21,7 @@ import {
 } from '../child-recovery-policy';
 import { attachManagedChildFatalIpc, type ManagedChildFatalReport } from '../managed-child-fatal-ipc';
 import { buildHubChildProcessEnv, buildHubEngineArgs } from '../hub-runtime-env';
+import { prepareNativeH1, type nativeH1PeerRoutes } from './native-h1';
 import { canonicalHubEngine } from '../hub-engine-plan';
 import { createManagedRuntimeLeaseManager } from '../managed-runtime-leases';
 
@@ -35,6 +36,8 @@ export type HubSpawnerDeps = {
   startupTimeoutMs: number;
   getHubIdentities(): ManagedPeerIdentity[];
   getMarketMakerIdentities(): ManagedPeerIdentity[];
+  getMarketMakerRuntimeId(): string;
+  getNativePeerRoutes(): ReturnType<typeof nativeH1PeerRoutes>;
   buildSecondaryRpcArgs(): string[];
   buildRpcChildEnv(): Record<string, string>;
   managedSpecForHub(child: HubChild): ManagedRuntimeSpec;
@@ -167,20 +170,22 @@ export const createHubSpawner =
     if (child.restartTimer) clearTimeout(child.restartTimer);
     child.restartTimer = null;
     const spec = deps.managedSpecForHub(child);
-    const invocation = prepareHubProcess(child, deps);
+    const native = engine === 'rust' ? prepareNativeH1(child, deps) : undefined;
+    const invocation = native ?? prepareHubProcess(child, deps);
     deps.resetSupervisedChildForSpawn(child);
     const proc = spawn(invocation.executable, invocation.processArgs, {
       cwd: process.cwd(),
-      stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
+      stdio: native ? ['pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe', 'ipc'],
       env: invocation.env,
     });
     child.proc = proc;
     if (!proc.pid) throw new Error(`${child.name}_SPAWN_FAILED_NO_PID`);
-    attachManagedChildFatalIpc(proc, report => deps.persistManagedChildFatalReport(child, report));
+    if (!native) attachManagedChildFatalIpc(proc, report => deps.persistManagedChildFatalReport(child, report));
     attachHubProcess(child, proc, spec, deps);
     await deps.managedRuntimeLeases.writeLease(spec, proc.pid, child.startedAt ?? Date.now());
     await writeInheritedChildSecrets(proc, {
       runtimeSeed: child.seed,
+      ...(native ? { entityEncryptionPrivateKey: native.entityEncryptionPrivateKey } : {}),
       radapterAuthSeed: child.authSeed,
     });
   };

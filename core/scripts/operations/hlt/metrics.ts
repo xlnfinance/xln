@@ -10,6 +10,7 @@ import {
   type ProductionSwapLoadObservation,
 } from './schema';
 
+import type { BilateralHeads } from './rust/rust-h1-bilateral';
 import type { LoadSustainedReport } from './boundary/worker-boundary';
 import { isProductionEquivalentHltEnvironment } from './boundary/environment-manifest';
 
@@ -27,9 +28,20 @@ type SettledSwapRun = Pick<LoadSustainedReport,
   'walBytesBefore' | 'walBytesAfter' | 'durableBefore' | 'durableAfter' |
   'tradeCountAfter' | 'tradeCountBefore' | 'fullySettledElapsedMs'>;
 
+type NativeSwapHead = Readonly<{ height: number; postStateHash: string }>;
+type NativeSettledSwapRun = Omit<SettledSwapRun, 'engine' | 'durableBefore' | 'durableAfter'> & Readonly<{
+  engine: 'rust';
+  durableBefore: NativeSwapHead;
+  durableAfter: NativeSwapHead;
+  bilateralHeads: BilateralHeads;
+}>;
+
+const nonzeroDigest = (hash: string | undefined | null): boolean =>
+  typeof hash === 'string' && /^0x[0-9a-f]{64}$/.test(hash) && !/^0x0{64}$/.test(hash);
+
 /** Run after strict ledger, bilateral head, queue and trade-delta validation. */
 export const assertSettledSwapTarget = (
-  report: SettledSwapRun,
+  report: SettledSwapRun | NativeSettledSwapRun,
   target: number,
   userHosts: readonly (number | undefined)[],
 ): void => {
@@ -40,13 +52,29 @@ export const assertSettledSwapTarget = (
   }
   const windowMs = report.configuredRounds * report.cadenceMs;
   const completed = report.tradeCountAfter - report.tradeCountBefore;
-  if (report.engine !== 'ts' || report.configuredUsers < 1_000 || windowMs !== 20_000 ||
+  if (!Number.isSafeInteger(completed) || !Number.isSafeInteger(report.fullySettledElapsedMs) ||
+      report.fullySettledElapsedMs <= 0 || report.configuredUsers < 1_000 || windowMs !== 20_000 ||
       userHosts.length !== report.configuredUsers || [...hosts.values()].some(count => count !== 200) ||
       completed < 1_000) throw new Error('HLT_SETTLED_SWAP_POPULATION_INVALID');
+  if (report.engine === 'rust') {
+    const source = report.environment.provenance;
+    if (!('bilateralHeads' in report) || !nonzeroDigest(source?.rustBinarySha256) ||
+        source?.gitDirtyFiles !== 0 || !/^[0-9a-f]{40}$/.test(source.gitSha) ||
+        report.bilateralHeads.accounts !== report.configuredUsers ||
+        report.bilateralHeads.firstRuntimeHeight < report.durableAfter.height ||
+        report.bilateralHeads.runtimeHeight < report.bilateralHeads.firstRuntimeHeight ||
+        !nonzeroDigest(report.bilateralHeads.headsHash) || !nonzeroDigest(report.bilateralHeads.accountsRoot) ||
+        !nonzeroDigest(report.bilateralHeads.runtimeFrameHash) || !nonzeroDigest(report.durableBefore.postStateHash) ||
+        !nonzeroDigest(report.durableAfter.postStateHash) ||
+        report.durableBefore.postStateHash === report.durableAfter.postStateHash) {
+      throw new Error('HLT_RUST_SETTLED_SWAP_EVIDENCE_INVALID');
+    }
+  } else if (report.engine !== 'ts' || report.durableAfter.canonicalStateHash === report.durableBefore.canonicalStateHash) {
+    throw new Error('HLT_SETTLED_SWAP_DURABILITY_UNPROVEN');
+  }
   if (!isProductionEquivalentHltEnvironment(report.environment) ||
       !report.environment.provenance?.standLockToken || report.walBytesAfter <= report.walBytesBefore ||
-      report.durableAfter.height <= report.durableBefore.height ||
-      report.durableAfter.canonicalStateHash === report.durableBefore.canonicalStateHash) {
+      report.durableAfter.height <= report.durableBefore.height) {
     throw new Error('HLT_SETTLED_SWAP_DURABILITY_UNPROVEN');
   }
   const elapsed = Math.max(windowMs, report.fullySettledElapsedMs);

@@ -6,6 +6,7 @@ import type { VerifiedRecoveryCommitments } from '../../../../node/storage/recov
 import type { RoutedEntityInput } from '../../../../runtime/types';
 import type { HltEntityEffectEvidence } from './entity-effect-evidence';
 import type { HltEntityFrameEventEvidence } from './entity-frame-event-evidence';
+import { safeStringify } from '../../../../protocol/serialization';
 import { HLT_AUTHORITY_MIN_RUNTIME_FRAMES } from '../authority-evidence-policy';
 
 // Production framing coalesces a busy second into a handful of Runtime
@@ -75,7 +76,15 @@ type MixedCoverage = {
   jEventClaims: number;
   accountSettledEvent: number;
   collateralRequests: number;
+  lendingCommands: number;
+  lendingAccountTxs: number;
+  crossOffers: number;
+  crossAccountTxs: number;
+  crossCommands: number;
 };
+
+/** A one-chain recording cannot carry these; a cross-market recording must. */
+const CROSS_COVERAGE: readonly (keyof MixedCoverage)[] = ['crossOffers', 'crossAccountTxs', 'crossCommands'];
 
 const countDisputeEvent = (eventType: string, coverage: MixedCoverage): void => {
   if (eventType === 'DisputeStarted') coverage.disputeStartedEvent += 1;
@@ -91,15 +100,12 @@ const inspectJPrefixScope = (input: EntityInput, coverage: MixedCoverage): void 
   }
 };
 
-const assertAccountScope = (tx: AccountTx, coverage: MixedCoverage): void => {
-  if (
-    tx.type.startsWith('lending_') || tx.type.startsWith('cross_') ||
-    false
-  ) throw new Error(`HLT_AUTHORITY_SCOPE_ACCOUNT_TX_FORBIDDEN:${tx.type}`);
-  if (tx.type === 'swap_offer' && tx.data.crossJurisdiction !== undefined) {
-    throw new Error('HLT_AUTHORITY_SCOPE_CROSS_J_SWAP_FORBIDDEN');
+const countAccountTx = (tx: AccountTx, coverage: MixedCoverage): void => {
+  if (tx.type.startsWith('lending_')) coverage.lendingAccountTxs += 1;
+  if (tx.type.startsWith('cross_')) coverage.crossAccountTxs += 1;
+  if (tx.type === 'swap_offer') {
+    coverage[tx.data.crossJurisdiction === undefined ? 'sameChainSwapOffers' : 'crossOffers'] += 1;
   }
-  if (tx.type === 'swap_offer') coverage.sameChainSwapOffers += 1;
   if (tx.type === 'swap_resolve') coverage.sameChainSwapResolves += 1;
   if (tx.type === 'swap_cancel_request') coverage.sameChainSwapCancels += 1;
   if (tx.type === 'direct_payment') coverage.directAccountPayments += 1;
@@ -109,11 +115,9 @@ const assertAccountScope = (tx: AccountTx, coverage: MixedCoverage): void => {
   if (tx.type === 'request_collateral') coverage.collateralRequests += 1;
 };
 
-const assertEntityScope = (tx: EntityTx, coverage: MixedCoverage): void => {
-  if (
-    tx.type === 'crossPullClose' || tx.type.startsWith('crossJurisdiction') ||
-    tx.type.startsWith('lending')
-  ) throw new Error(`HLT_AUTHORITY_SCOPE_ENTITY_TX_FORBIDDEN:${tx.type}`);
+const countEntityTx = (tx: EntityTx, coverage: MixedCoverage): void => {
+  if (tx.type.startsWith('lending')) coverage.lendingCommands += 1;
+  if (/crossJurisdiction|crossPullClose/i.test(tx.type)) coverage.crossCommands += 1;
   if (tx.type === 'directPayment' || tx.type === 'htlcPayment') coverage.payments += 1;
   if (tx.type === 'accountInput') coverage.accountInputs += 1;
   if (tx.type === 'directPayment') coverage.directEntityPayments += 1;
@@ -131,9 +135,9 @@ const assertEntityScope = (tx: EntityTx, coverage: MixedCoverage): void => {
     }
   }
   if (tx.type === 'accountInput' && tx.data.kind === 'ack_frame') {
-    for (const accountTx of tx.data.proposal.frame.accountTxs) assertAccountScope(accountTx, coverage);
+    for (const accountTx of tx.data.proposal.frame.accountTxs) countAccountTx(accountTx, coverage);
   }
-  for (const nested of nestedEntityTxs(tx)) assertEntityScope(nested, coverage);
+  for (const nested of nestedEntityTxs(tx)) countEntityTx(nested, coverage);
 };
 
 const inspectCanonicalScope = (frames: readonly PersistedFrameJournal[]): MixedCoverage => {
@@ -160,15 +164,20 @@ const inspectCanonicalScope = (frames: readonly PersistedFrameJournal[]): MixedC
     jEventClaims: 0,
     accountSettledEvent: 0,
     collateralRequests: 0,
+    lendingCommands: 0,
+    lendingAccountTxs: 0,
+    crossOffers: 0,
+    crossAccountTxs: 0,
+    crossCommands: 0,
   };
   for (const frame of frames) {
     for (const input of frame.runtimeInput.entityInputs) {
       inspectJPrefixScope(input, coverage);
-      for (const tx of input.entityTxs ?? []) assertEntityScope(tx, coverage);
-      for (const tx of input.proposedFrame?.txs ?? []) assertEntityScope(tx, coverage);
+      for (const tx of input.entityTxs ?? []) countEntityTx(tx, coverage);
+      for (const tx of input.proposedFrame?.txs ?? []) countEntityTx(tx, coverage);
     }
     for (const output of frame.runtimeOutputs ?? []) {
-      for (const tx of output.entityTxs ?? []) assertEntityScope(tx, coverage);
+      for (const tx of output.entityTxs ?? []) countEntityTx(tx, coverage);
     }
   }
   return coverage;
@@ -251,11 +260,16 @@ export const assertCompleteHltAuthorityEvidence = (evidence: HltAuthorityEvidenc
   }
 };
 
-export const assertCanonicalMixedCoverage = (frames: readonly PersistedFrameJournal[]): void => {
+export const assertCanonicalCoverage = (frames: readonly PersistedFrameJournal[], workload: string): void => {
   const coverage = inspectCanonicalScope(frames);
-  for (const [field, count] of Object.entries(coverage)) {
-    if (count < 1) throw new Error(`HLT_AUTHORITY_EVIDENCE_MIXED_COVERAGE_MISSING:${field}`);
+  const cross = workload === 'cross';
+  for (const field of Object.keys(coverage) as (keyof MixedCoverage)[]) {
+    if (CROSS_COVERAGE.includes(field) === cross && coverage[field] < 1) {
+      throw new Error(`HLT_AUTHORITY_EVIDENCE_COVERAGE_MISSING:${workload}:${field}`);
+    }
   }
+  console.log(`HLT_AUTHORITY_EVIDENCE_COVERAGE workload=${workload} ${safeStringify(coverage)}`);
+  if (cross) return;
   // A scaled recorder still needs at least one admitted Account input per
   // recorded payment. Large release runs retain the original 10k floor.
   const minimumAccountInputs = Math.min(MAX_MIN_EXACT_REPLAY_ACCOUNT_INPUTS, coverage.payments);

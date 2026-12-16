@@ -15,6 +15,7 @@ import { createMarketMakerSpawner } from './process/spawn/market-maker';
 import { createWatchtowerChild } from './process/spawn/watchtower';
 import { buildAttachedPlan } from './j-select/operator-pair';
 import { planAttachedStack, requireAttachedSeeds, requireAttachedStateRoot } from './j-select/attached-stack';
+import { deriveSignerAddressSync } from '../../account/crypto';
 import { canonicalHubEngine } from './process/hub-engine-plan';
 import { requestChildQuiesce } from './process/node-runtime-quiesce';
 import { startCustodySupport, stopManagedChild } from './bootstrap/custody-bootstrap';
@@ -40,7 +41,7 @@ import {
   listConnectedMarketHubEntityIds,
 } from './hub/market-client';
 import { handleMarketCapRequest } from './hub/market-cap-http';
-import { verifyManagedHubProfile } from './hub/node/profile-verifier';
+import { selectManagedProfileAuthority, verifyManagedHubProfile } from './hub/node/profile-verifier';
 import {
   assertMinDiskFree,
   buildDiskSummary,
@@ -166,6 +167,7 @@ import {
   type NativeH1MeshPair,
   type NativeH1ReserveTarget,
 } from './support/runtime-support';
+import { nativeH1PeerRoutes } from './process/spawn/native-h1';
 import { createNativeH1Bootstrap } from './bootstrap/native-h1-bootstrap';
 import { createReadinessWaits } from './bootstrap/readiness-waits';
 import { createChildFailureRecords } from './process/supervisor/child-failure-records';
@@ -272,11 +274,7 @@ const routerConfig: RelayRouterConfig = {
   localRuntimeId: 'mesh-relay',
   send: (ws, data) => ws.send(data),
   consumeHelloChallenge: (ws, challenge) => relayHelloChallenges.consume(ws, challenge),
-  verifyProfile: profile => {
-    const authorityHub = hubChildren.find(child => child.proc !== null && child.lastHealth?.ok === true) ?? hubChildren[0];
-    if (!authorityHub) throw new Error('RELAY_PROFILE_AUTHORITY_H1_MISSING');
-    return verifyManagedHubProfile(authorityHub, args.host, profile);
-  },
+  verifyProfile: profile => verifyManagedHubProfile(selectManagedProfileAuthority(hubChildren), args.host, profile),
 };
 
 const timings: TimingMap = {
@@ -1066,6 +1064,8 @@ const resetSupervisedChildForSpawn = (child: HubChild | MarketMakerChild): void 
 
 const spawnHub = createHubSpawner({
   args,
+  getNativePeerRoutes: () => nativeH1PeerRoutes(hubChildren, args.custodyEnabled ? runtimeSeedFor('CUSTODY') : undefined),
+  getMarketMakerRuntimeId: () => deriveSignerAddressSync(marketMakerChild.seed, '1').toLowerCase(),
   relayUrl,
   shardJurisdictionsPath,
   attached: args.attached,

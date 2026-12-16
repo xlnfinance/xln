@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { runNativeRestartWorker } from './native-restart';
 import { runWalletBrowserGate } from './browser/wallet-gate';
 import { appendFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, closeSync, readFileSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
@@ -41,6 +42,8 @@ import {
   runAdversaryProfile,
   type MeshHealthPayload,
 } from '../../../scenarios/cross-j/mm-mesh-adversary';
+import { requireBoundaryRecord } from '../../../protocol/boundary-validation';
+import { assertRestartMatchesLive, readRestoredRustBilateralHeads } from '../hlt/rust/rust-h1-bilateral';
 import { parseSameLoadSchedule } from '../hlt/workload/load-schedule';
 import { hltLanePortsPerSlot } from '../hlt/lanes/lane-port-capacity';
 import { hltAuthorityEvidenceRecording } from '../hlt/authority-evidence-policy';
@@ -48,6 +51,7 @@ import {
   STAND_LOCK_DISABLE_ENV,
   STAND_LOCK_TOKEN_ENV,
   acquireStandLock,
+  inheritedStandLock,
   releaseStandLock,
   type StandLockGrant,
 } from '../../../../tools/stand-lock';
@@ -219,8 +223,11 @@ if (standLock) {
   process.env[STAND_LOCK_TOKEN_ENV] = standLock.token;
   process.on('exit', () => releaseStandLock(standLock));
 }
+if (process.env['XLN_HLT_ENGINE'] === 'rust' && !standLock && !inheritedStandLock()) {
+  throw new Error('NATIVE_H1_STAND_REQUIRED');
+}
 const localTestLease = await acquireLocalTestPortLease({
-  requiredOffsets: [0, 1, 2, 3, 4, 7, 8, 10, 11, 12, 13],
+  requiredOffsets: [0, 1, 2, 3, 4, 7, 8, 10, 11, 12, 13, 14],
 });
 const inheritedProcessEnv = stripAmbientLocalStackEnv(process.env);
 const hltUsers = Number(process.env['XLN_HLT_USERS'] || '0');
@@ -274,6 +281,9 @@ if (readBooleanEnv('XLN_HLT_WARM_TOPOLOGY', false) || readBooleanEnv('XLN_HLT_LA
   throw new Error('LOCAL_PROD_SMOKE_LOAD_USERS_MUST_BE_EPHEMERAL');
 }
 const children: ManagedProcess[] = [];
+// Load drivers inherit the launcher's stdout/stderr. They have a process
+// group to clean up but no separate daemon log for the fatal-log scanner.
+const activeLoadDrivers = new Set<ChildProcess>();
 const marketMakerInfoLatencyMaxMs = Math.max(
   250,
   Number(process.env['XLN_LOCAL_PROD_SMOKE_MM_INFO_MAX_MS'] || '5000'),
@@ -354,7 +364,11 @@ const hltEconomyArgs = (): string[] => {
   return ['--users', users, ...optional];
 };
 
-const runProductionSwapWorker = (
+const restartNativeUsers = hltH1Only && process.env['XLN_HLT_ENGINE'] === 'rust' &&
+  hltWorkloadMode === 'same' && process.env['XLN_HLT_DURATION_S'] === '20' &&
+  process.env['XLN_LOCAL_PROD_SMOKE_AUTHORITY_RESTART'] === '1';
+
+const runProductionSwapWorker = async (
   mode: string,
   swaps: string,
   lanes: string,
@@ -362,13 +376,13 @@ const runProductionSwapWorker = (
   cadenceMs: string,
   laneOffset = '0',
   restartProcessIds?: RestartProcessIds,
-): void => {
+): Promise<void> => {
   const worker = join(
     repoRoot,
     'core/scripts/operations/hlt/hlt.ts',
   );
   const economy = mode === 'same' || mode === 'payments' || mode === 'mixed' ? hltEconomyArgs() : [];
-  const result = spawnSync(process.execPath, [
+  const args = [
     worker,
     '--work-dir', workDir,
     '--port-base', String(portBase),
@@ -384,7 +398,20 @@ const runProductionSwapWorker = (
       '--server-pid-before-restart', String(restartProcessIds.before),
       '--server-pid-after-restart', String(restartProcessIds.after),
     ] : []),
-  ], { cwd: repoRoot, env: inheritedProcessEnv, stdio: 'inherit' });
+  ];
+  if (restartNativeUsers) {
+    await runNativeRestartWorker({
+      args, cwd: repoRoot, env: inheritedProcessEnv, workDir, users: hltUsers,
+      restart: runAuthorityCheckpointRestart,
+      track: proc => {
+        activeLoadDrivers.add(proc);
+        return () => { activeLoadDrivers.delete(proc); };
+      },
+    });
+    recordStage('rscore-authority-restart:reconnected', { users: hltUsers });
+    return;
+  }
+  const result = spawnSync(process.execPath, args, { cwd: repoRoot, env: inheritedProcessEnv, stdio: 'inherit' });
   if (result.status !== 0) {
     throw new Error(`LOCAL_PROD_SMOKE_SWAP_LOAD_FAILED:${mode}:${String(result.status)}`);
   }
@@ -406,7 +433,7 @@ const runProductionSwapLoadSmoke = async (): Promise<void> => {
     if (process.env['XLN_HLT_USERS']) throw new Error('LOCAL_PROD_SMOKE_SWAP_LOAD_SCHEDULE_CONFLICTS_WITH_ECONOMY');
     for (const stage of parseSameLoadSchedule(scheduleRaw)) {
       recordStage('production-swap-load:start', stage);
-      runProductionSwapWorker(mode, String(stage.swaps), String(stage.lanes), rounds, cadenceMs, String(stage.laneOffset));
+      await runProductionSwapWorker(mode, String(stage.swaps), String(stage.lanes), rounds, cadenceMs, String(stage.laneOffset));
       const source = join(workDir, 'production-swap-load-report.json');
       const target = join(workDir, `production-swap-load-report-${stage.swaps}-${stage.lanes}.json`);
       renameSync(source, target);
@@ -415,7 +442,7 @@ const runProductionSwapLoadSmoke = async (): Promise<void> => {
     return;
   }
   recordStage('production-swap-load:start', { mode, burstSize: swaps, lanes });
-  runProductionSwapWorker(mode, swaps, lanes, rounds, cadenceMs);
+  await runProductionSwapWorker(mode, swaps, lanes, rounds, cadenceMs);
   recordStage('production-swap-load:complete', { mode, burstSize: swaps, lanes });
   if (process.env['XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_RECOVERY'] !== '1') return;
   if (mode !== 'cross' || swaps !== '1') {
@@ -425,7 +452,7 @@ const runProductionSwapLoadSmoke = async (): Promise<void> => {
   const restartProcessIds = await restartManaged('server');
   await waitForHealth();
   recordStage('production-swap-load:restart-ready');
-  runProductionSwapWorker('cross-recovery', '1', '1', '1', '1000', '0', restartProcessIds);
+  await runProductionSwapWorker('cross-recovery', '1', '1', '1', '1000', '0', restartProcessIds);
   recordStage('production-swap-load:recovery-complete');
 };
 
@@ -567,6 +594,12 @@ const restartManaged = async (name: string): Promise<RestartProcessIds> => {
     killTimeoutMs: 5_000,
     timeoutError: `LOCAL_PROD_SMOKE_RESTART_TIMEOUT:name=${name}:pid=${current.proc.pid}`,
   });
+  if (name === 'server' && restartNativeUsers) {
+    // The new writer may commit while its supervisor is still booting.
+    // Preserve the closed WAL at the exact pre-restart head for TS replay.
+    cpSync(join(workDir, 'prod-mesh', 'h1', 'rscore-native'), join(workDir, 'hlt-rust-wal-before-restart'),
+      { recursive: true, force: false, errorOnExist: true });
+  }
   const restarted = startManaged(current.name, current.command, current.args, current.env);
   const after = restarted.proc.pid;
   if (!after || after === before) throw new Error(`LOCAL_PROD_SMOKE_PROCESS_NOT_REPLACED:${name}:${before}`);
@@ -593,16 +626,17 @@ const readH1AuthorityFrame = async (height: number | 'latest'): Promise<LoadFram
   }
 };
 
-const readRustH1AuthorityHead = (): RustAuthorityHead => {
-  const info = fetchJsonWithCurl<Record<string, unknown>>(
+const readRustH1AuthorityHead = (view: 'startup' | 'live'): RustAuthorityHead => {
+  const current = fetchJsonWithCurl<Record<string, unknown>>(
     `http://127.0.0.1:${String(nodePortBase)}/api/info`,
     2_000,
     'RUST_H1_AUTHORITY_HEAD',
   );
-  const height = Number(info['height']);
+  const info = view === 'startup' ? requireBoundaryRecord(current['startupHead'], 'RUST_STARTUP_HEAD') : current;
+  const height = info['height'];
   const runtimeFrameHash = String(info['runtimeFrameHash'] ?? '');
   const accountsRoot = String(info['accountsRoot'] ?? '');
-  if (!Number.isSafeInteger(height) || height < 1) {
+  if (typeof height !== 'number' || !Number.isSafeInteger(height) || height < 1) {
     throw new Error(`RUST_H1_AUTHORITY_HEIGHT_INVALID:${String(info['height'])}`);
   }
   if (!isHash64(runtimeFrameHash) || !isHash64(accountsRoot)) {
@@ -633,12 +667,23 @@ const quiesceRuntime = (port: number, label: string): void => {
   }
 };
 
+const assertServerRunning = (): void => {
+  const server = children.findLast(child => child.name === 'server');
+  if (!server) throw new Error('LOCAL_PROD_SMOKE_SERVER_MISSING');
+  if (server.proc.exitCode !== null || server.proc.signalCode !== null) {
+    throw new Error(`LOCAL_PROD_SMOKE_SERVER_EXITED:code=${server.proc.exitCode}:signal=${server.proc.signalCode}:log=${logPath('server')}`);
+  }
+};
+
 const waitForRustH1AuthorityHead = async (): Promise<RustAuthorityHead> => {
-  const deadline = Date.now() + 10_000;
+  // Replay a cold database under the stand's startup budget. At 20k swaps
+  // the WAL alone may take more than ten seconds to restore on this host.
+  const deadline = Date.now() + 60_000;
   let lastError = 'RUST_H1_AUTHORITY_NOT_READY';
   while (Date.now() < deadline) {
+    assertServerRunning();
     try {
-      return readRustH1AuthorityHead();
+      return readRustH1AuthorityHead('startup');
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
     }
@@ -652,7 +697,7 @@ const waitForStableRustH1AuthorityHead = async (): Promise<RustAuthorityHead> =>
   let previous: RustAuthorityHead | null = null;
   let stableSamples = 0;
   while (Date.now() < deadline) {
-    const current = readRustH1AuthorityHead();
+    const current = readRustH1AuthorityHead('live');
     if (
       previous?.height === current.height &&
       previous.runtimeFrameHash === current.runtimeFrameHash &&
@@ -690,6 +735,21 @@ const runAuthorityCheckpointRestart = async (): Promise<void> => {
         `${safeStringify(before)}:${safeStringify(restored)}`,
       );
     }
+    if (hltWorkloadMode === 'same' && process.env['XLN_HLT_DURATION_S'] === '20') {
+      const rawPlan: unknown = JSON.parse(readFileSync(join(workDir, 'hlt-rust-bilateral-restart.json'), 'utf8'));
+      const bilateralRestored = await readRestoredRustBilateralHeads(
+        `http://127.0.0.1:${nodePortBase}`, rawPlan, restored,
+      );
+      const live: unknown = JSON.parse(readFileSync(join(workDir, 'hlt-rust-h1-live.json'), 'utf8'));
+      assertRestartMatchesLive(bilateralRestored, live, hltUsers);
+      const evidence = join(workDir, 'hlt-rust-restart-head.json');
+      writeFileSync(`${evidence}.tmp`, safeStringify(restored), { flag: 'wx', mode: 0o600 });
+      renameSync(`${evidence}.tmp`, evidence);
+      recordStage('rscore-authority-restart:accounts-verified', bilateralRestored);
+    }
+    // Compare the original durable head first, then let the supervisor finish
+    // reconnecting the other processes before declaring restart complete.
+    await waitForHealth();
     recordStage('rscore-authority-restart:complete', { processIds, before, restored });
     console.log(
       `HLT_RSCORE_RESTART_CHECKPOINT_OK beforePid=${processIds.before} ` +
@@ -873,7 +933,8 @@ const copySnapshotTemplate = (sourceDir: string, targetDir: string): void => {
 const performStopManaged = async (): Promise<void> => {
   // Mark intentional cleanup so induced child exits never overwrite the original root cause.
   emitDebugEvent('cleanup', { stage: 'stop-managed', intentional: true });
-  await Promise.all([...children].reverse().map(({ name, proc }) => (
+  const drivers = [...activeLoadDrivers].map(proc => ({ name: 'hlt-clients', proc }));
+  await Promise.all([...children, ...drivers].reverse().map(({ name, proc }) => (
     proc.pid
       ? stopProcessGroup({
         pid: proc.pid,
@@ -1294,8 +1355,9 @@ const waitForHealth = async (): Promise<HealthPayload> => {
   let lastMarketMakerPhase: string | null = null;
   let causalProgress: CausalProgressState | null = null;
   while (Date.now() < deadline) {
+    assertServerRunning();
+    assertNoFatalChildLogs('health-poll');
     try {
-      assertNoFatalChildLogs('health-poll');
       const health = await fetchHealth();
       const marketMakerProbe = fetchMarketMakerHealthProbe(health);
       const directMarketMakerHealth = marketMakerProbe.payload;
@@ -1406,7 +1468,7 @@ const main = async (): Promise<void> => {
     apiPort,
     custodyPort,
     custodyDaemonPort,
-    ...Array.from({ length: HUB_COUNT + 1 }, (_unused, index) => nodePortBase + index),
+    ...Array.from({ length: HUB_COUNT + 2 }, (_unused, index) => nodePortBase + index),
   ]);
   resetOwnedLocalRunRoot(workDir, repoRoot, 'local-prod-smoke');
 
@@ -1452,6 +1514,9 @@ const main = async (): Promise<void> => {
   await waitForRpc(rpc2Port, '0x7a6a', 'Tron');
 
   startManaged('server', 'scripts/operations/start-server.sh', [], {
+    // The HLT driver selects a Hub process. The supervisor, MM and load users
+    // continue to execute their own TS accounts with no native authority flags.
+    ...(process.env['XLN_HLT_ENGINE'] === 'rust' ? { XLN_HLT_ENGINE: 'ts', XLN_HLT_NATIVE_H1: '1' } : {}),
     XLN_WATCHTOWER_PROXY_PORTS: String(rpcPort + 3),
     ...buildInheritedLocalTestLeaseEnv(localTestLease, repoRoot),
     // Perf-diagnostics passthrough: explicit allowlist only, so a polluted
@@ -1545,7 +1610,7 @@ const main = async (): Promise<void> => {
       throw new Error('LOCAL_PROD_SMOKE_H1_ONLY_REQUIRES_LIVE_WORKLOAD');
     }
     await runProductionSwapLoadSmoke();
-    await runAuthorityCheckpointRestart();
+    if (!restartNativeUsers) await runAuthorityCheckpointRestart();
     // This launcher also runs smaller diagnostics. The workload validator is
     // the sole authority for TPS evidence, so the outer process reports only
     // that the production path and its drain/restart gates completed.

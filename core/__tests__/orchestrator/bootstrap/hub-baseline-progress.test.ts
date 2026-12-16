@@ -45,6 +45,13 @@ describe('hub baseline progress', () => {
       .toThrow('RUST_HUB_BOOTSTRAP_OWNER_ROLE:H1');
     expect(() => validateHubInfoPayload({ hubEntities: [{ ...hub, isHub: 'true' }] }))
       .toThrow('BOOTSTRAP_HEALTH_PAYLOAD_INVALID:path=info.hubEntities[0].isHub:expected=boolean');
+    expect(() => validateHubInfoPayload({ hubEntities: [{ ...hub, hubConfigured: 'yes' }] }))
+      .toThrow('BOOTSTRAP_HEALTH_PAYLOAD_INVALID:path=info.hubEntities[0].hubConfigured:expected=boolean');
+    expect(requireHubBootstrapOwners({
+      ...child,
+      lastInfo: { hubEntities: [{ ...hub, hubConfigured: true }] },
+    })[0]?.hubConfigured).toBe(true);
+    expect(requireHubBootstrapOwners(child)[0]?.hubConfigured).toBe(false);
   });
 
   test('native identity alone does not imply financial delivery readiness', () => {
