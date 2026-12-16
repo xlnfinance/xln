@@ -61,8 +61,7 @@ export const recordFailedEntityProposal = (
   txs: readonly EntityTx[],
   error: unknown,
 ): void => {
-  if (!(error instanceof MalformedEntityFrameInputError) || !proposalNeedsHtlcInfra(replica.state, txs)) return;
-  const rejectedIndex = txs.indexOf(error.frameTx as EntityTx);
+  const rejectedIndex = error instanceof MalformedEntityFrameInputError ? txs.indexOf(error.frameTx as EntityTx) : -1;
   if (rejectedIndex < 0) return;
   env.infrastructure?.failedEntityProposals?.recorded.push({
     entityId: replica.entityId, signerId: replica.signerId, height: replica.state.height + 1,

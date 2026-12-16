@@ -33,6 +33,7 @@ import {
   materializeOriginatedHtlcPayments,
 } from '../../../../books/pay/payment-admission';
 import type { Profile } from '../../../../entity/profile';
+import type { AccountTx } from '../../../../types/account';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { entity, makeAccount, makeJurisdiction, makeState } from '../../../helpers/cross-j';
 
@@ -383,33 +384,40 @@ test.each(['hashlock', 'no-route', 'duplicate'] as const)('rejected %s signed HT
   }), 60_000);
 
 // A peer needs no signature for this: the context of an inbound lock is prepared before its Account frame is verified.
-test.each(['forged', 'conflicting'] as const)('a Hub restarts after a %s HTLC frame was rejected beside honest work', kind =>
-  withHtlcWal(`inbound-wal-${kind}`, async ({ env, source, hub, restart }) => {
+test.each(['forged', 'conflicting', 'forged beside a forged payment'] as const)('a Hub restarts after a %s HTLC frame was rejected', kind =>
+  withHtlcWal(`inbound-wal-${kind.replaceAll(' ', '-')}`, async ({ env, source, hub, restart }) => {
     const signerId = resolveScenarioBoardSigner(env, '3');
     const { state } = findReplica(env, hub)[1];
     const account = state.accounts.get(source)!;
     const hashlock = `0x${'81'.repeat(32)}`;
-    const inbound = (amount: bigint): EntityTx => ({ type: 'accountInput', data: {
+    const inbound = (...accountTxs: AccountTx[]): EntityTx => ({ type: 'accountInput', data: {
       kind: 'ack_frame', fromEntityId: source, toEntityId: hub,
       domain: structuredClone(account.state.domain), disputeConfig: structuredClone(account.state.disputeConfig),
       proposal: { frameHanko: `0x${'93'.repeat(32)}`, frame: {
         height: account.currentFrame.height + 1, timestamp: env.state.timestamp, jHeight: 0,
-        accountTxs: [{ type: 'htlc_lock', data: {
-          lockId: hashlock, hashlock, tokenId: 1, amount, timelock: BigInt(env.state.timestamp + 100_000), revealBeforeHeight: 100,
-          envelope: { version: 'xln:htlc-opaque:aes-gcm', ciphertext: 'A'.repeat(64) },
-        } }],
+        accountTxs,
         prevFrameHash: account.currentFrame.stateHash, accountStateRoot: `0x${'91'.repeat(32)}`, stateHash: `0x${'92'.repeat(32)}`,
       } },
     } });
+    const lock = (amount: bigint): AccountTx => ({ type: 'htlc_lock', data: {
+      lockId: hashlock, hashlock, tokenId: 1, amount, timelock: BigInt(env.state.timestamp + 100_000), revealBeforeHeight: 100,
+      envelope: { version: 'xln:htlc-opaque:aes-gcm', ciphertext: 'A'.repeat(64) },
+    } });
+    const payment: AccountTx = { type: 'direct_payment', data: {
+      tokenId: 1, amount: 1n, route: [source, hub], fromEntityId: source, toEntityId: hub, deliveryMode: 'direct',
+    } };
     const honest = prepareLocallyAuthoredEntityTxs(env, state, signerId, [
       { type: 'chatMessage', data: { message: 'honest work', timestamp: env.state.timestamp } },
     ]);
     const peer = `0x${'77'.repeat(20)}`;
+    // Without honest work the lone payment fails in an attempt that reads State alone, between two attempts with the lock.
+    const lone = kind === 'forged beside a forged payment';
+    const entityTxs = lone ? [inbound(lock(10n)), inbound(payment)]
+      : kind === 'forged' ? [inbound(lock(10n))] : [inbound(lock(10n)), inbound(lock(11n))];
     await commitRuntimeInput(env, { runtimeTxs: [], entityInputs: [
-      { entityId: hub, signerId, from: peer, entityTxs: kind === 'forged' ? [inbound(10n)] : [inbound(10n), inbound(11n)] },
-      { entityId: hub, signerId, entityTxs: honest },
+      { entityId: hub, signerId, from: peer, entityTxs }, ...(lone ? [] : [{ entityId: hub, signerId, entityTxs: honest }]),
     ] });
-    expect(findReplica(env, hub)[1].state.height).toBe(state.height + 1);
+    expect(findReplica(env, hub)[1].state.height).toBe(state.height + (lone ? 0 : 1));
     expect(findReplica(env, hub)[1].mempool).toEqual([]);
     const { height } = env.state;
     expect((await restart()).state.height).toBe(height);

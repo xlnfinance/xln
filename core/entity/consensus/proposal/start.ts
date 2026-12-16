@@ -69,7 +69,7 @@ import { cumulativeMarksToPhases, snapshotPerfPhases } from '../../../support/pe
 import { assertHtlcPreparedInfraContext, startInboundLayerPriming } from '../../../books/pay/materialize-context';
 import { requireEntityEncryptionPrivateKey } from '../../auth/crypto';
 import { assertEntityInfraContextAuthority } from '../frame/infra-context-validation';
-import { recordFailedEntityProposal, repeatFailedEntityProposal } from './infra-context';
+import { proposalNeedsHtlcInfra, recordFailedEntityProposal, repeatFailedEntityProposal } from './infra-context';
 import {
   getBoardHandoverFrameConfig,
   getBoardHandoverLeaderState,
@@ -717,12 +717,14 @@ const buildEntityProposal = async (
   profile: ProposalProfile,
 ): Promise<CertifiedEntityProposal | null> => {
   const { env, workingReplica } = context;
+  // Asked before the wire budget cuts the attempt, so live and replay pair the same attempts with the same records.
+  const readsOutsideState = proposalNeedsHtlcInfra(workingReplica.state, selection.proposalTxs);
   let prepared: PreparedEntityProposal | null;
   try {
-    repeatFailedEntityProposal(env, workingReplica, selection);
+    if (readsOutsideState) repeatFailedEntityProposal(env, workingReplica, selection);
     prepared = await fitAndApplyEntityProposal(context, selection, profile);
   } catch (error) {
-    recordFailedEntityProposal(env, workingReplica, selection.proposalTxs, error);
+    if (readsOutsideState) recordFailedEntityProposal(env, workingReplica, selection.proposalTxs, error);
     throw error;
   }
   return prepared ? certifyEntityProposal(context, selection, prepared, profile) : null;
