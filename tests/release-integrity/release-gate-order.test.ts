@@ -225,7 +225,11 @@ describe('release gate ordering', () => {
     expect(workflow).toContain('RELEASE_TAG: ${{ github.ref_name }}');
     expect(workflow).toContain('test "$RELEASE_REF_TYPE" = tag');
     expect(workflow).toContain('test "$(git rev-parse HEAD)" = "$RELEASE_SHA"');
-    expect(workflow).toContain('- run: bun run check');
+    const installChromium = workflow.indexOf(
+      '- run: bunx playwright install --with-deps --only-shell chromium\n        working-directory: ui',
+    );
+    expect(installChromium).toBeGreaterThanOrEqual(0);
+    expect(workflow.indexOf('- run: bun run check\n')).toBeGreaterThan(installChromium);
     expect(workflow).toContain('- run: bun run test:release-integrity');
     expect(workflow).toContain('git ls-remote --exit-code origin "refs/tags/$RELEASE_TAG^{}"');
     expect(workflow).toContain('test "$remote_sha" = "$RELEASE_SHA"');
