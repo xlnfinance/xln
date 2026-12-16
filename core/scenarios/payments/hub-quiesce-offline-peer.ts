@@ -1,12 +1,11 @@
 /**
- * Hub shutdown quiesce with a signed Account frame owed to an offline peer.
+ * Hub shutdown quiesce with signed Account frames that two peers have not answered.
  *
- * Active peer: a pendingFrame whose proposal reached the peer keeps both the
- * wallet-lock drain and the node drain open until the real ACK commits.
- * Offline peer: the same frame retained undelivered still blocks a wallet
- * lock, but the node quiesce completes; its checkpoint rebuilds
- * the exact signed frame and the whole ordered outbox, and the peer commits it
- * exactly once on reconnect.
+ * Bob has received his frame, Alice is offline. Both frames block a wallet lock,
+ * but not the node quiesce: a stopping Hub refuses the answer anyway. Its
+ * checkpoint rebuilds the exact signed frames and the whole ordered outbox.
+ * Bob answers while the Hub is down, so his answer is lost; each peer still
+ * commits its frame exactly once after the restart.
  */
 import {
   closeRuntimeDb,
@@ -18,6 +17,7 @@ import {
 } from '../../runtime';
 import type { RuntimeReplica } from '../../runtime/types';
 import { getLiveJAdapter } from '../../runtime/j-submit/live-jadapters';
+import { enqueuePeerReadyProposeAccountsNow } from '../../runtime/mempool/propose-accounts-now';
 import { safeStringify } from '../../protocol/serialization';
 import { quiesceNodeRuntime } from '../../node/orchestrator/process/node-runtime-quiesce';
 import { bootScenario } from '../harness/boot';
@@ -32,7 +32,7 @@ import {
 
 const BLOCKED_DRAIN_MS = 600;
 
-const payHubToAlice = async (hub: RecoveryActor, alice: RecoveryActor, description: string) => {
+const payFromHub = async (hub: RecoveryActor, peer: RecoveryActor, description: string) => {
   await processRuntime(hub.env, [
     {
       entityId: hub.id,
@@ -41,10 +41,10 @@ const payHubToAlice = async (hub: RecoveryActor, alice: RecoveryActor, descripti
         {
           type: 'directPayment',
           data: {
-            targetEntityId: alice.id,
+            targetEntityId: peer.id,
             tokenId: 1,
             amount: 1n,
-            route: [hub.id, alice.id],
+            route: [hub.id, peer.id],
             deliveryMode: 'direct',
             description,
           },
@@ -76,11 +76,12 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
   jReplica.rpcs = [jurisdiction.address];
   env.state.timestamp = (await readScenarioJurisdictionUnix(jadapter)) * 1_000;
   const network = await createRecoveryNetwork(env, jadapter, jurisdiction);
-  const { hub, alice, actors, route } = network;
+  const { hub, alice, bob, actors, route } = network;
   const aliceClient = network.clients[0];
   if (!aliceClient) throw new Error('HUB_QUIESCE_ALICE_SOCKET_MISSING');
-  const hubAccount = () => recoveryReplica(hub).state.accounts.get(alice.id);
+  const hubAccount = (peer = alice) => recoveryReplica(hub).state.accounts.get(peer.id);
   const aliceAccount = () => recoveryReplica(alice).state.accounts.get(hub.id);
+  const bobAccount = () => recoveryReplica(bob).state.accounts.get(hub.id);
   const committedBoth = () => {
     const h = hubAccount();
     const a = aliceAccount();
@@ -88,25 +89,19 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
   };
   try {
     await openRecoveryAccount(hub, alice, actors);
+    await openRecoveryAccount(hub, bob, actors);
 
-    // 1. Active peer: the proposal reached Alice, whose Runtime has not run.
-    // Neither drain may report quiet before her real ACK commits the frame.
-    await payHubToAlice(hub, alice, 'active peer ACK in flight');
+    // 1. The proposal reached Bob, whose Runtime has not run. A wallet lock waits for his answer.
+    await payFromHub(hub, bob, 'answer in flight');
     await pumpRecoveryActors(
       [hub],
-      () => !!hubAccount()?.pendingFrame && (hub.env.pendingNetworkOutputs?.length ?? 0) === 0,
-      'active proposal delivered',
+      () => !!hubAccount(bob)?.pendingFrame && (hub.env.pendingNetworkOutputs?.length ?? 0) === 0,
+      'proposal delivered to Bob',
     );
-    const activeHeight = hubAccount()?.pendingFrame?.height ?? -1;
+    const bobPending = hubAccount(bob)?.pendingFrame;
+    if (!bobPending) throw new Error('HUB_QUIESCE_BOB_FRAME_MISSING');
     const walletActive = await waitForRuntimeWorkDrained(hub.env, BLOCKED_DRAIN_MS, 50);
-    const nodeActive = await waitForRuntimeWorkDrained(hub.env, BLOCKED_DRAIN_MS, 50, {
-      parkUndeliveredPeerFrames: true,
-    });
-    assert(!walletActive && !nodeActive, `active ACK blocks drains wallet=${walletActive} node=${nodeActive}`, hub.env);
-    await pumpRecoveryActors(actors, committedBoth, 'active frame committed');
-    assert(hubAccount()?.currentHeight === activeHeight, `active frame ${activeHeight} committed once`, hub.env);
-    const nodeQuiet = await waitForRuntimeWorkDrained(hub.env, 5_000, 50, { parkUndeliveredPeerFrames: true });
-    assert(nodeQuiet, 'node drain quiet after the real ACK', hub.env);
+    assert(!walletActive, 'a frame in flight blocks the wallet-lock drain', hub.env);
 
     // 2. Offline peer: the next signed frame is retained undelivered.
     aliceClient.setReady(false);
@@ -123,7 +118,7 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
       await tick();
       if (hub.env.state.height !== height) committedOutbox = safeStringify(hub.env.pendingNetworkOutputs ?? []);
     };
-    await recordCommit(() => payHubToAlice(hub, alice, 'retained while Alice is offline'));
+    await recordCommit(() => payFromHub(hub, alice, 'retained while Alice is offline'));
     for (let i = 0; i < 4; i++) await recordCommit();
     if (!committedOutbox) throw new Error('HUB_QUIESCE_COMMITTED_OUTBOX_MISSING');
     const pendingBefore = hubAccount()?.pendingFrame;
@@ -163,6 +158,7 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
     await hub.adapter.close();
     await closeRuntimeDb(hub.env);
     await closeInfraDb(hub.env);
+    await pumpRecoveryActors([bob], () => bobAccount()?.currentHeight === bobPending.height, 'Bob answers a stopped Hub');
     const restored = await loadEnvFromDB(hub.signer, hub.seed);
     if (!restored) throw new Error('HUB_QUIESCE_WAL_REOPEN_FAILED');
     hub.env = restored;
@@ -188,7 +184,7 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
     // the committed outbox), reaching the exact live pre-shutdown outbox
     // without appending a Runtime frame.
     await processRuntime(restored);
-    const restoredQuiet = await waitForRuntimeWorkDrained(restored, 5_000, 50, { parkUndeliveredPeerFrames: true });
+    const restoredQuiet = await waitForRuntimeWorkDrained(restored, 5_000, 50, { parkPeerFrames: true });
     assert(restoredQuiet, 'restored Runtime quiet after its first tick', restored);
     const outboxDrained = safeStringify(restored.pendingNetworkOutputs ?? []);
     assert(
@@ -204,6 +200,15 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
     aliceClient.setReady(true);
     await pumpRecoveryActors([], () => route.canDeliver(alice.signer), 'Alice rejoined');
     await pumpRecoveryActors(actors, committedBoth, 'retained frame committed after reconnect');
+    // Every Hub transport makes this call when a peer comes back, and a Hub restart breaks every connection.
+    enqueuePeerReadyProposeAccountsNow(restored, bob.signer, true);
+    await pumpRecoveryActors(actors, () => !hubAccount(bob)?.pendingFrame, 'the frame Bob answered to a stopped Hub');
+    assert(
+      hubAccount(bob)?.currentHeight === bobPending.height && bobAccount()?.currentHeight === bobPending.height &&
+        hubAccount(bob)?.currentFrame?.stateHash === bobPending.stateHash,
+      'Bob and the Hub committed the original frame once',
+      restored,
+    );
     const hubCommitted = hubAccount();
     assert(
       !!hubCommitted?.currentFrame && frameKey(hubCommitted.currentFrame) === frameKey(pendingBefore),
@@ -220,7 +225,7 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
     assert(moved === 1n || moved === -1n, `exactly one unit moved: ${moved}`, restored);
     network.assertHealthy();
     console.log(
-      `HUB_QUIESCE_OFFLINE_PEER_OK:activeHeight=${activeHeight} pendingHeight=${pendingBefore.height} ` +
+      `HUB_QUIESCE_OFFLINE_PEER_OK:bobHeight=${bobPending.height} pendingHeight=${pendingBefore.height} ` +
         `runtimeHeight=${heightBefore} committedOutbox=${committedOutbox.length}B liveOutbox=${outboxBefore.length}B ` +
         `moved=${moved}`,
     );

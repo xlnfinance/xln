@@ -103,11 +103,9 @@ export const quiesceNodeRuntime = async (
   const failures: string[] = [];
   let runtimeDrained = false;
   let runtimeIdle = false;
-  // A node stops with a WAL-backed Runtime: an Account frame whose output is
-  // still retained for an unreachable peer is recovered, not drained.
   const drainOptions = {
     allowPersistencePaused: options.allowPersistencePausedDrain === true,
-    parkUndeliveredPeerFrames: true,
+    parkPeerFrames: true,
   };
 
   // Establish the ingress fence first. The runtime loop remains alive long
