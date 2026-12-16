@@ -27,6 +27,8 @@ function toRel(abs: string): string {
   return path.relative(ROOT, abs).replace(/\\/g, '/');
 }
 
+const isGenerated = (rel: string): boolean => GENERATED_PATH_PARTS.some(part => `/${rel}`.includes(part));
+
 async function walk(absPath: string): Promise<string[]> {
   const stat = await promises.stat(absPath);
   if (stat.isFile()) return [absPath];
@@ -36,7 +38,8 @@ async function walk(absPath: string): Promise<string[]> {
   for (const entry of entries) {
     const abs = path.join(absPath, entry.name);
     if (entry.isDirectory()) {
-      // Skip Hardhat output and the temporary TypeChain publish tree before descending.
+      // Parallel contract builds replace these trees while the scan is running.
+      if (isGenerated(`${toRel(abs)}/`)) continue;
       if (toRel(absPath) === 'jurisdictions' && /^\.typechain-(?:hardhat|types-build-\d+)$/.test(entry.name)) continue;
       out.push(...(await walk(abs)));
       continue;
@@ -57,7 +60,7 @@ async function main(): Promise<void> {
     .map(toRel)
     .filter(rel => CODE_FILE_RE.test(rel))
     .filter(rel => !rel.endsWith('.d.ts'))
-    .filter(rel => !GENERATED_PATH_PARTS.some(part => `/${rel}`.includes(part)));
+    .filter(rel => !isGenerated(rel));
 
   const violations: FileSizeViolation[] = [];
   for (const rel of files) {
