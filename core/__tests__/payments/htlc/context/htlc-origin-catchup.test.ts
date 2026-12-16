@@ -170,7 +170,8 @@ test('co-validators reject a proposed payment over a hop that does not advertise
   const [hubSigner, targetSigner] = [register('hub'), register('target')];
   const hub = generateLazyEntityId([hubSigner], 1n).toLowerCase();
   const target = generateLazyEntityId([targetSigner], 1n).toLowerCase();
-  const certify = async (id: string, signers: string[], threshold: bigint, peers: string[], tokenId: number) => {
+  const certify = async (id: string, signers: string[], threshold: bigint, peers: Record<string, number>) => {
+    const rows = Object.entries(peers).sort(([a], [b]) => a < b ? -1 : 1);
     const profile: Profile = {
       entityId: id,
       entityEncryptionPublicKey: id === board.entityId
@@ -178,8 +179,9 @@ test('co-validators reject a proposed payment over a hop that does not advertise
         : deriveEntityEncryptionPublicKey(hexlify(key(id)), id),
       name: 'member', avatar: '', bio: '', website: '', lastUpdated: 1,
       runtimeId: signers[0]!, runtimeEncPubKey: `0x${'12'.repeat(32)}`,
-      publicAccounts: [], wsUrl: null, relays: [], metadata: { isHub: true, routingFeePPM: 1, baseFee: 0n },
-      accounts: peers.map(counterpartyId => ({
+      publicAccounts: rows.map(([peer]) => peer), wsUrl: null, relays: [],
+      metadata: { isHub: true, routingFeePPM: 1, baseFee: 0n, jurisdiction: { name: jurisdiction.name, ...domain } },
+      accounts: rows.map(([counterpartyId, tokenId]) => ({
         counterpartyId, domain, tokenCapacities: { [tokenId]: { inCapacity: 1000n, outCapacity: 1000n } },
       })),
     };
@@ -190,9 +192,9 @@ test('co-validators reject a proposed payment over a hop that does not advertise
     return signProfileRuntimeRoute(keys, profile, signers[0]!);
   };
   const profilesWith = async (hubTokenId: number) => (await Promise.all([
-    certify(board.entityId, boardSigners, 2n, [hub], 1),
-    certify(hub, [hubSigner], 1n, [target], hubTokenId),
-    certify(target, [targetSigner], 1n, [], 1),
+    certify(board.entityId, boardSigners, 2n, { [hub]: 1 }),
+    certify(hub, [hubSigner], 1n, { [board.entityId]: 1, [target]: hubTokenId }),
+    certify(target, [targetSigner], 1n, { [hub]: 1 }),
   ])).sort((left, right) => left.entityId < right.entityId ? -1 : 1);
 
   const payment: EntityTx = { type: 'htlcPayment', data: {
@@ -213,15 +215,18 @@ test('co-validators reject a proposed payment over a hop that does not advertise
     { type: 'vote', data: { proposalId: 'payment', voter: voterId, choice: 'yes' } },
   ]))];
   frame.entityContext.gossipProfiles = await profilesWith(2);
+  expect(() => quoteHtlcPaymentRoute(frame.entityContext.gossipProfiles, payment.data.route, 1, payment.data.amount))
+    .toThrow(`HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${hub}:${target}:1`);
+  const advertisedProfiles = await profilesWith(1);
   frame.entityContext.htlc.originated = await materializeOriginatedHtlcPayments({
     state: { ...validator.replica.state, timestamp: frame.timestamp }, proposalTxs: [payment],
-    profiles: await profilesWith(1), height: 1, resolveRoute: async () => [],
+    profiles: advertisedProfiles, height: 1, resolveRoute: async () => [],
   });
   // Replay has only the context of the committed frame, which is smaller than the one live measured.
   // The payments that context prepared must bound the prefix, or replay takes the deferred tail too.
   const infrastructure = proposer.env.infrastructure!;
   infrastructure.replayEntityContexts = new Map([[`${board.entityId}:${voterId}:1`,
-    { ...frame.entityContext, gossipProfiles: await profilesWith(1) }]]);
+    { ...frame.entityContext, gossipProfiles: advertisedProfiles }]]);
   const deferred: EntityTx = { ...payment, data: { ...payment.data, amount: 11n } };
   const replayed = await fitEntityProposalToWireBudget({
     env: proposer.env, replica: { ...validator.replica, signerId: voterId },

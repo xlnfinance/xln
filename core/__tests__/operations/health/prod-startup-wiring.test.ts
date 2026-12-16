@@ -828,20 +828,20 @@ describe('production startup wiring', () => {
       "XLN_LOG_LEVEL: process.env['XLN_MARKET_MAKER_LOG_LEVEL'] ?? process.env['XLN_LOG_LEVEL'] ?? 'warn'",
     );
     expect(orchestrator).not.toContain('XLN_MARKET_MAKER_SKIP_CROSS_BOOTSTRAP');
-    expect(orchestrator).toContain('const getMarketMakerIdentities = (): ManagedPeerIdentity[] => {');
-    const identities = orchestrator.slice(
-      orchestrator.indexOf('const getMarketMakerIdentities = (): ManagedPeerIdentity[] => {'),
+    // Check the maker resolver itself: the hub resolver also resets this cache.
+    const profiles = extractSourceBlock(orchestrator, 'const getMarketMakerProfiles =', 'return identities;');
+    expect(profiles).toMatch(
+      /resetMeshJurisdictionsCache\(\);\s*const primary = resolveMeshJurisdictionConfig\(deps\.args\.rpcUrl\);/,
     );
-    expect(identities.indexOf('resetMeshJurisdictionsCache();')).toBeLessThan(
-      identities.indexOf('resolveMeshJurisdictionConfig(deps.args.rpcUrl)'),
-    );
-    expect(orchestrator).toMatch(
-      /resetMeshJurisdictionsCache\(\);\s*const primary = resolveMeshJurisdictionConfig\(deps.args.rpcUrl\);/,
+    expect(profiles).toMatch(/const identities = buildJurisdictionIdentities\(\s*primary,/);
+    expect(profiles).toContain('resolveSecondaryJurisdictions(primary.rpc)');
+    expect(profiles).toMatch(/identities\.push\(\.\.\.buildJurisdictionIdentities\(\s*secondary,/);
+    expect(profiles).toContain('`${deps.marketMakerChild.signerLabel}:${secondaryName}`');
+    expect(orchestrator.replace(/\s+/g, '')).toContain(
+      'getMarketMakerIdentities:()=>getMarketMakerProfiles().map(({producerId,samePairIndex,...identity})=>identity)',
     );
     expect(orchestrator).toContain('deriveMarketMakerEntityId(signerId, toJurisdictionConfig(jurisdiction))');
     expect(orchestrator).toContain('blockTimeMs: requireJurisdictionBlockTimeMs(jurisdiction)');
-    expect(orchestrator).toContain('resolveSecondaryJurisdictions(primary.rpc)');
-    expect(orchestrator).toContain('`${deps.marketMakerChild.signerLabel}:${secondaryName}`');
     expect(orchestrator).toContain('jurisdictionName: jurisdiction.name');
     expect(orchestrator).toContain('chainId: Number(jurisdiction.chainId || 0)');
     expect(orchestrator).toContain('depositoryAddress: jurisdiction.contracts.depository');
@@ -1230,9 +1230,20 @@ describe('production startup wiring', () => {
     expect(mmNode).toContain('cross.routes.every((route) => route.depthReady)');
     expect(mmNode).toContain('ok: hubsDepthReady && crossDepthReady');
     expect(mmNode).toContain('countCommittedMarketMakerOffersForHub(env, context.entityId, hubEntityId)');
-    expect(mmNode).toContain('countCommittedMarketMakerOffersForHubPair(env, context.entityId, hubEntityId, pair)');
     expect(mmNode).toContain('return blocker ? [blocker] : [];');
-    expect(mmNode).toContain('accountReady && expectedPairOffers > 0');
+    // One maker's extra offers must not mask an empty or blocked peer on the same pair.
+    const pairHealth = extractSourceBlock(mmNode, 'const pairHealth = pairs.map(', 'pairs: pairHealth,');
+    expect(pairHealth).toContain('contextsForHub.filter(candidate => candidate.samePairIndex === samePairIndex)');
+    expect(pairHealth).toContain('makers.map(({ entityId }) =>');
+    expect(pairHealth).toContain('!describeMarketMakerSameHubBlocker(env, entityId, hubEntityId)');
+    expect(pairHealth).toContain('hasCommittedAccountState(getAccountReplica(env, entityId, hubEntityId))');
+    expect(pairHealth).toContain('countCommittedMarketMakerOffersForHubPair(env, entityId, hubEntityId, pair)');
+    expect(pairHealth).toContain(
+      'counts.length > 0 && expectedOffers > 0 && counts.every(row => row.ready && row.offers > 0)',
+    );
+    expect(pairHealth).toContain(
+      'depthReady: ready && counts.every(row => row.offers * counts.length === expectedOffers)',
+    );
     expect(mmNode).toContain('MARKET_MAKER_BOOTSTRAP_INCOMPLETE');
     expect(mmNode).toContain("nodeLog.info('bootstrap.ready_hash'");
     expect(mmNode).toContain('const health = assertMarketMakerBootstrapFinalized(');

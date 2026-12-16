@@ -104,11 +104,19 @@ describe('cold committed Runtime outbox', () => {
       expect(p2p.enqueueEntityInputsDelivery(hub.runtimeId, envelope).outcome).toBe('delivered');
       await waitFor(() => hub.received.length === 1);
       expect(hub.order).toEqual(['gossip_announce', 'entity_inputs']);
-      const payload = hub.announcements[0] as { profiles: unknown[] };
-      const profile = parseProfile(payload.profiles[0]);
+      const announcedProfile = async (index: number) => {
+        const payload = hub.announcements[index];
+        if (!payload || typeof payload !== 'object' || !('profiles' in payload)
+          || !Array.isArray(payload.profiles) || payload.profiles.length !== 1) {
+          throw new Error(`TEST_EXPECTED_ONE_ANNOUNCED_PROFILE:${index}`);
+        }
+        const signed = parseProfile(payload.profiles[0]);
+        expect((await verifyProfileSignature(signed)).valid).toBe(true);
+        return signed;
+      };
+      const profile = await announcedProfile(0);
       expect(profile.entityId).toBe(local.entityId);
       expect(profile.runtimeId).toBe(env.runtimeId);
-      expect((await verifyProfileSignature(profile)).valid).toBe(true);
       await p2p.announceProfilesForEntitiesNow([local.entityId]);
       expect(p2p.enqueueEntityInputsDelivery(hub.runtimeId, envelope).outcome).toBe('delivered');
       await waitFor(() => hub.received.length === 2);
@@ -116,10 +124,10 @@ describe('cold committed Runtime outbox', () => {
       expect(hub.announcements).toHaveLength(1);
       expect(hub.failures).toEqual([]);
       const owner = [...env.state.eReplicas.values()].find(replica => replica.entityId === local.entityId)!;
-      const installCertifiedAccount = (limit: bigint, offdelta = 0n) => {
+      const installCertifiedAccount = (limit: bigint, offdelta = 0n, publicPinned = true) => {
         const [left, right] = [local.entityId, hub.profile.entityId].sort();
         const account = makeAccount(left!, right!);
-        account.publicPinned = true;
+        if (publicPinned) account.publicPinned = true;
         putTestAccountDelta(account, { ...account.state.deltas.get(1)!,
           collateral: 0n, ondelta: 0n, offdelta, leftCreditLimit: limit, rightCreditLimit: limit });
         owner.state.accounts = owner.state.accounts.updated(hub.profile.entityId, account);
@@ -129,19 +137,35 @@ describe('cold committed Runtime outbox', () => {
         owner.hankoWitness.set(computeEntityProfileHash(owner.state), {
           hanko, type: 'profile', entityHeight: owner.state.height, createdAt: env.state.timestamp,
         });
+        return signed;
       };
+      const privateProfile = installCertifiedAccount(100_000_000n, 0n, false);
+      expect(privateProfile.accounts).toEqual([]);
+      expect(privateProfile.publicAccounts).toEqual([]);
+      await p2p.announceProfilesForEntitiesNow([local.entityId]);
       installCertifiedAccount(100_000_000n);
       await p2p.announceProfilesForEntitiesNow([local.entityId]);
       await waitFor(() => hub.announcements.length === 2);
-      // A signed policy increase must be visible before the one-hour heartbeat.
-      installCertifiedAccount(103_000_000n);
+      const initial = await announcedProfile(1);
+      expect(initial.accounts[0]?.counterpartyId).toBe(hub.profile.entityId);
+      expect(initial.accounts[0]?.tokenCapacities).toEqual({ '1': { inCapacity: 100_000_000n, outCapacity: 100_000_000n } });
+      // Two public digits leave this certified increase in the same bucket.
+      const sameBucket = installCertifiedAccount(103_000_000n);
+      expect(sameBucket.accounts).toEqual(initial.accounts);
+      await p2p.announceProfilesForEntitiesNow([local.entityId]);
+      // The first visible increase must reach the socket before the heartbeat.
+      installCertifiedAccount(110_000_000n);
       await p2p.announceProfilesForEntitiesNow([local.entityId]);
       await waitFor(() => hub.announcements.length === 3);
-      const updated = parseProfile((hub.announcements[2] as { profiles: unknown[] }).profiles[0]);
-      expect((await verifyProfileSignature(updated)).valid).toBe(true);
-      expect(updated.accounts[0]?.tokenCapacities).toEqual({ '1': { inCapacity: 103_000_000n, outCapacity: 103_000_000n } });
-      installCertifiedAccount(103_000_000n, 1n);
+      const updated = await announcedProfile(2);
+      expect(updated.accounts[0]?.tokenCapacities).toEqual({ '1': { inCapacity: 110_000_000n, outCapacity: 110_000_000n } });
+      // One atom changes a rounded balance at this boundary, but not the policy.
+      const payment = installCertifiedAccount(110_000_000n, 1n);
+      expect(payment.accounts[0]?.tokenCapacities).not.toEqual(updated.accounts[0]?.tokenCapacities);
       await p2p.announceProfilesForEntitiesNow([local.entityId]);
+      // Drain the same socket before asserting that the payment sent no profile.
+      expect(p2p.enqueueEntityInputsDelivery(hub.runtimeId, envelope).outcome).toBe('delivered');
+      await waitFor(() => hub.received.length === 3);
       expect(hub.announcements).toHaveLength(3);
       // Restore an idle receiver: no outgoing payment may be required to
       // recreate the authenticated inbound route for an existing Account.
@@ -157,7 +181,7 @@ describe('cold committed Runtime outbox', () => {
       await restored.admitSharedProfiles([hub.profile]);
       await waitFor(() => hub.route.canDeliver(env.runtimeId!));
       expect(env.pendingNetworkOutputs).toEqual([]);
-      expect(hub.received).toHaveLength(2);
+      expect(hub.received).toHaveLength(3);
 
     } finally {
       await stopRuntimeLoopAndWait(env, 1_000);

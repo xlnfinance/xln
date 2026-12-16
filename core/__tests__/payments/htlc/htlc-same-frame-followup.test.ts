@@ -114,10 +114,18 @@ describe('same-frame incoming HTLC followup', () => {
   });
 
   test('explicit route cannot quote an omitted token capacity', () => {
-    expect(() => quoteHtlcPaymentRoute([{
-      entityId: id('2'), entityEncryptionPublicKey: id('9'), metadata: { routingFeePPM: 1, baseFee: 0n },
-      accounts: [{ counterpartyId: id('3'), domain, tokenCapacities: {} }],
-    }], [id('1'), id('2'), id('3')], 7, 10n)).toThrow(`HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${id('2')}:${id('3')}:7`);
+    const metadata = { routingFeePPM: 1, baseFee: 0n };
+    const profiles = [
+      {
+        entityId: id('2'), entityEncryptionPublicKey: id('9'), metadata,
+        accounts: [{ counterpartyId: id('3'), domain, tokenCapacities: { 1: { inCapacity: 100n, outCapacity: 100n } } }],
+      },
+      { entityId: id('3'), entityEncryptionPublicKey: id('8'), metadata, accounts: [] },
+    ];
+    const route = [id('1'), id('2'), id('3')];
+    expect(quoteHtlcPaymentRoute(profiles, route, 1, 10n).hopForwardAmounts.get(id('2'))).toBe(10n);
+    expect(() => quoteHtlcPaymentRoute(profiles, route, 7, 10n))
+      .toThrow(`HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${id('2')}:${id('3')}:7`);
   });
 
   test('queues the outbound Account proposal without an onion-advance frame', async () => {
