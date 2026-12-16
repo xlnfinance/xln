@@ -140,7 +140,7 @@ const findFailedSpecDetail = (suites: readonly PwSuite[] | undefined, repoRoot: 
         const bad = testItem.results?.find(r => (r.status && r.status !== 'expected' && r.status !== 'passed' && r.status !== 'skipped') || r.error?.message || r.errors?.length);
         const msg = bad?.error?.message ?? bad?.errors?.[0]?.message;
         if (bad || msg) {
-          const clean = stripAnsi(String(msg ?? bad?.status ?? 'failed')).replace(/\s+/g, ' ').trim().slice(0, 220);
+          const clean = stripAnsi(String(msg ?? bad?.status ?? 'failed')).replace(/\s+/g, ' ').trim().slice(0, 600);
           const stdoutTail = (bad?.stdout ?? [])
             .map(entry => stripAnsi(entry.text ?? '').replace(/\s+/g, ' ').trim())
             .filter(Boolean)

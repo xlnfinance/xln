@@ -1,5 +1,20 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import type { RuntimeReplica } from '../../core/runtime/types';
 import { enterStack } from './stack';
+
+/** What the wallet itself knows about the share release: the only explanation that a failed CI run can give. */
+const releaseState = (page: Page, entityId: string): Promise<string> => page.evaluate(id => {
+  const env = (window as Window & { __xln?: { env: () => RuntimeReplica | null } }).__xln?.env();
+  const replica = [...env?.state.eReplicas.values() ?? []].find(candidate => candidate.entityId === id);
+  const pending = replica?.state.entityRegistryActionState?.pending;
+  const submit = replica?.entityRegistryActionSubmitState;
+  return JSON.stringify({
+    failure: submit?.lastFailure?.message ?? submit?.terminalFailure?.message, outcome: submit?.lastResultOutcome, attempts: submit?.submitAttempts,
+    pending: pending && String(pending.actionNonce), now: env?.state.timestamp, sentAt: submit?.lastSubmittedAt, resultAt: submit?.lastResultAt,
+    notices: [...document.querySelectorAll('.toast')].map(node => node.textContent?.slice(0, 120)),
+    preparing: env?.infrastructure?.jPreparationTasks?.size, height: env?.state.height, jHeight: replica?.state.lastFinalizedJHeight,
+  });
+}, entityId);
 
 test(
   'company lesson registers a real Entity, releases both share classes, then another wallet can open',
@@ -32,7 +47,8 @@ test(
     await page.getByTestId('tour-chapter').selectOption('shares');
     await expect(page.getByTestId('board')).toContainText('1 of 1 voting weight');
     await page.getByTestId('release-shares').click();
-    await expect(page.getByTestId('shares-control')).toHaveText('100,000,000,000', { timeout: 20_000 });
+    await expect(page.getByTestId('shares-control')).toHaveText('100,000,000,000', { timeout: 20_000 })
+      .catch(async (error: Error) => { throw new Error(`SHARES_NOT_ISSUED:${await releaseState(page, entityId!)}`, { cause: error }); });
     await expect(page.getByTestId('shares-dividend')).toHaveText('100,000,000,000');
     // The full registry, not ERC20 wallet balances, defines every screen's units.
     await page.getByTestId('nav-home').locator('visible=true').first().click();
