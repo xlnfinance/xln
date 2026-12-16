@@ -20,14 +20,20 @@ type Group = {
 };
 
 const mesh = /^(core\/(pathfinding\/|entity\/profile\/|books\/pay\/)|frontend\/src\/lib\/utils\/onboarding\/hub-directory\.ts)/;
-const pay = /^(core\/.*(htlc|payment|paybook)|frontend\/src\/lib\/.*(xlnInvoice|paymentTerminalMonitor))/i;
+const pay = /^(core\/(?!__tests__\/).*(htlc|payment|paybook)|frontend\/src\/lib\/.*(xlnInvoice|paymentTerminalMonitor))/i;
 const swap = /^core\/.*(swap|orderbook|market-maker)/i;
 const stand = /^(core\/scripts\/operations\/production\/(local-prod-smoke|browser\/wallet-gate)\.ts|scripts\/operations\/start-server\.sh)$/;
 const skins = /^(frontend\/src\/lib\/wallet-shells\/|ui\/src\/runtime\/wallet-skin\.)/;
-const skinReact = /^ui\/(ui2\/Ledger|src\/(bootstrap|screens\/Desk|components\/(home\/(WalletActions|BalancePanel)|settings\/Appearance)))\./;
+const skinReact = /^ui\/(ui2\/Ledger|src\/(bootstrap|screens\/Desk|components\/(home\/(WalletActions|useWalletSkin|BalancePanel)|settings\/Appearance)))\./;
 const timeoutMs = 60_000;
+const shortCoreTests = [
+  'core/__tests__/operations/health/prod-startup-wiring.test.ts',
+  'core/__tests__/runtime/transport/runtime-cold-outbox.test.ts',
+  'core/__tests__/payments/htlc/context/htlc-origin-catchup.test.ts',
+  'core/__tests__/payments/htlc/htlc-same-frame-followup.test.ts',
+];
 // A file that writes state for a later test (notably swap + unlock) is indivisible.
-const groups: Group[] = [
+const suites: Group[] = [
   { name: 'pay-react', ui: 'react', files: ['e2e-payment.spec.ts'], grep: 'a stranger pays',
     paths: [mesh, pay, /^ui\/(src\/.*(payment|\/pay\.|receive|invoice|scansheet)|tests\/payment-evidence)/i] },
   { name: 'pay-svelte', ui: 'svelte', files: ['e2e-svelte-pay.spec.ts'],
@@ -37,14 +43,27 @@ const groups: Group[] = [
       /^ui\/(tests\/bridge\.ts|src\/.*(xlnlogin|scansheet|\/pay\.tsx))|\/xlnInvoice\.ts$/i] },
   { name: 'faucet', ui: 'react', files: ['e2e-demo-sync.spec.ts', 'e2e-home-faucet.spec.ts'],
     paths: [/^(ui\/src\/.*(test-money|testmoney|gatewelcome|\/gate\.|\/home\.)|core\/.*faucet)/i] },
+  { name: 'wallet-entry', ui: 'react', files: ['e2e-wallet-entry.spec.ts'], grep: 'a new wallet shows',
+    paths: [/^ui\/src\/(components\/(gate\/CreateWallet|home\/BackupFileCheck)|screens\/Sovereignty)\.tsx$/, /^ui\/src\/runtime\/backup-(file|records|state)\.ts$/] },
+  { name: 'backup-records', ui: 'unit', files: ['ui/src/runtime/backup-records.test.ts'],
+    paths: [/^ui\/src\/runtime\/backup-records\.ts$/] },
+  { name: 'wallet-restore', ui: 'react', files: ['e2e-production-wallet.spec.ts'], grep: 'production wallet imports',
+    paths: [/^ui\/src\/components\/home\/(HomeAside|RecoveryCoverageCard|BackupFileCheck)\.tsx$/, /^ui\/src\/runtime\/backup-file\.ts$/] },
+  { name: 'wallet-tour', ui: 'react', files: ['e2e-tour.spec.ts'], grep: 'a fresh wallet finishes',
+    paths: [/^ui\/src\/(tour\/first-steps\.ts|components\/history\/MovementDetail\.tsx)$/] },
+  { name: 'history', ui: 'unit', files: ['ui/src/components/history/ActivityRow.test.ts', 'ui/src/runtime/format.test.ts'],
+    paths: [/^ui\/src\/(runtime\/format\.ts|components\/history\/ActivityRow\.tsx)$/] },
+  { name: 'custody-preview', ui: 'unit', files: ['custody/exchange/order-preview.test.ts'],
+    paths: [/^custody\/static\/(market|ticket|delivery\/delivery)\.js$/] },
   { name: 'swap-react', ui: 'react', files: ['e2e-swap.spec.ts'],
     paths: [swap, /^ui\/(src\/.*(swap|orderbook)|tests\/swap-evidence)/i] },
   { name: 'swap-svelte', ui: 'svelte', files: ['e2e-svelte-swap-notification.spec.ts'],
     paths: [swap, /^frontend\/src\/.*(swap|orderbook)/i] },
   { name: 'skins-react', ui: 'react', files: ['e2e-wallet-skins.spec.ts'], paths: [skins, skinReact] },
   { name: 'skins-svelte', ui: 'svelte', files: ['e2e-wallet-skins.spec.ts'],
-    paths: [skins, /^frontend\/src\/(routes\/app\/\+page|lib\/components\/Entity\/workspace\/AccountWorkspaceView)\.svelte$/] },
-  { name: 'ledger', ui: 'react', files: ['e2e-ledger-entry.spec.ts'], paths: [skins, skinReact] },
+    paths: [skins, /^frontend\/src\/(routes\/app\/\+page|lib\/tutorial\/WalletGuide|lib\/components\/Landing\/LandingPage|lib\/components\/Entity\/workspace\/(shell\/EntityPanelTabs|AccountWorkspaceView))\.svelte$/] },
+  { name: 'ledger', ui: 'react', files: ['e2e-ledger-entry.spec.ts'],
+    paths: [skins, skinReact, /^ui\/src\/(runtime\/views\.ts|components\/history\/ActivityRow\.tsx)$/] },
   { name: 'skin-format', ui: 'unit', files: ['ui/src/runtime/wallet-skin.test.ts'],
     paths: [skins, /^docs\/wallet-skins\.md$/] },
   { name: 'qa-selector', ui: 'unit', files: ['core/__tests__/operations/qa/changed.test.ts'],
@@ -54,6 +73,7 @@ const groups: Group[] = [
 ];
 
 export function selectGroups(paths: string[], shard = '1/1') {
+  const groups: Group[] = [...suites, { name: 'core', ui: 'unit', paths: [], files: shortCoreTests.filter(file => paths.includes(file)) }];
   if (!/^[1-9]\d*\/[1-9]\d*$/.test(shard)) throw new Error('QA_SHARD_INVALID');
   const [index, total] = shard.split('/').map(Number);
   if (!index || !total || index > total || total > groups.length) throw new Error('QA_SHARD_INVALID');

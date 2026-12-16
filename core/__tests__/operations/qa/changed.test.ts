@@ -98,3 +98,12 @@ test('the QA selector maps its own source and test to one focused local check', 
   expect(groups.uncovered).toEqual([]);
   expect(groups.local.map(group => group.name)).toEqual(['qa-selector']);
 });
+
+test('a changed unit fixture selects just itself while a backup change covers restore and entry', () => {
+  const file = 'core/__tests__/payments/htlc/context/htlc-origin-catchup.test.ts';
+  const result = selectGroups([file, 'ui/src/runtime/backup-file.ts']);
+  expect(result.uncovered).toEqual([]);
+  expect(result.local.filter(group => group.ui === 'unit').map(group => group.files)).toEqual([[file]]);
+  expect(result.local.filter(group => group.ui === 'react').map(group => group.name)).toEqual(['wallet-entry', 'wallet-restore']);
+  expect(selectGroups(['core/__tests__/payments/htlc/other.test.ts']).uncovered).toHaveLength(1);
+});
