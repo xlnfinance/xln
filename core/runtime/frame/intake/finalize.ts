@@ -39,6 +39,7 @@ export const advanceAppliedRuntimeFrame = (
   entityFrameCommitted: boolean,
   entityOutbox: readonly RoutedEntityInput[],
   jOutbox: readonly JInput[],
+  queuedTxRefused: boolean,
 ): number => {
   emitQueuedJBatches(env, jOutbox);
   const meaningfulInputs = countMeaningfulEntityInputs(appliedEntityInputs);
@@ -51,7 +52,9 @@ export const advanceAppliedRuntimeFrame = (
     runtimeTxs.length > 0 ||
     entityInputCount > 0 ||
     entityOutbox.length > 0 ||
-    jOutbox.length > 0;
+    jOutbox.length > 0 ||
+    // The queue is part of the state a restart rebuilds: a refusal without a frame stays in it on replay.
+    queuedTxRefused;
 
   if (advances) {
     env.emit('RuntimeTick', {

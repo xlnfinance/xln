@@ -57,6 +57,8 @@ export type RuntimeEntityInputBatchResult = RuntimeEntityInputApplyResult & {
   deferredEntityInputs: readonly RoutedEntityInput[];
   /** Failed attempts that replay must repeat; they go into the applied input of the WAL. */
   failedEntityProposals: FailedEntityProposal[];
+  /** A flush took a transaction out of an Entity queue without framing it. */
+  queuedTxRefused: boolean;
 };
 
 const rejectedInputEvidence = (
@@ -156,6 +158,7 @@ const createDeferredProposalBatch = (
   const outcomeSlots = new Map<string, number[]>();
   const deferredInputs = new Map<string, RoutedEntityInput[]>();
   let flushIndex = initialFlushIndex;
+  let refused = false;
   const noteStaged = (staged: StagedEntityInput, deferred: boolean): void => {
     if (staged.result.entityFrameCommitted) {
       replicas.delete(staged.replicaKey);
@@ -195,7 +198,9 @@ const createDeferredProposalBatch = (
         noteStaged(staged, false);
         break;
       } catch (error) {
-        if (!evictRejectedProposalTx(env, input, error, eviction, flushIndex, rejectedIngress)) break;
+        const again = evictRejectedProposalTx(env, input, error, eviction, flushIndex, rejectedIngress);
+        refused = true;
+        if (!again) break;
       }
     }
     flushIndex += 1;
@@ -207,7 +212,7 @@ const createDeferredProposalBatch = (
     }
     replicas.clear();
   };
-  return { noteStaged, flush };
+  return { noteStaged, flush, refused: () => refused };
 };
 
 const logEntityInputBatchProfile = (
@@ -306,5 +311,5 @@ export const applyMergedEntityInputs = async (
 
   const elapsedMs = Math.round(getPerfMs() - startedAt);
   logEntityInputBatchProfile(env, inputs, context, elapsedMs);
-  return { ...context, rejectedIngress, deferredEntityInputs };
+  return { ...context, rejectedIngress, deferredEntityInputs, queuedTxRefused: deferred.refused() };
 };

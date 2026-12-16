@@ -6,6 +6,7 @@ import {
   closeInfraDb,
   loadEnvFromDB,
   readPersistedFrameJournal,
+  processRuntime,
 } from '../../../../runtime';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../../account/crypto';
 import { hexlify } from 'ethers';
@@ -432,6 +433,36 @@ test.each(['forged', 'conflicting', 'forged beside a forged payment'] as const)(
     ] });
     expect(findReplica(env, hub)[1].state.height).toBe(state.height + (lone ? 0 : 1));
     expect(findReplica(env, hub)[1].mempool).toEqual([]);
+    const { height } = env.state;
+    expect((await restart()).state.height).toBe(height);
+  }), 60_000);
+
+// One frame refuses eight. The Runtime then wakes the Hub itself, and the ninth leaves the queue in an attempt without a frame.
+test('a Hub restarts after nine forged HTLC frames from a stranger', () =>
+  withHtlcWal('nine-forged', async ({ env, source, hub, restart }) => {
+    const signerId = resolveScenarioBoardSigner(env, '3');
+    const account = findReplica(env, hub)[1].state.accounts.get(source)!;
+    const hashlock = `0x${'81'.repeat(32)}`;
+    const entityTxs = Array.from({ length: 9 }, (_, index): EntityTx => ({ type: 'accountInput', data: {
+      kind: 'ack_frame', fromEntityId: source, toEntityId: hub,
+      domain: structuredClone(account.state.domain), disputeConfig: structuredClone(account.state.disputeConfig),
+      proposal: { frameHanko: `0x${'93'.repeat(32)}`, frame: {
+        height: account.currentFrame.height + 1, timestamp: env.state.timestamp, jHeight: 0,
+        accountTxs: [{ type: 'htlc_lock', data: {
+          lockId: hashlock, hashlock, tokenId: 1, amount: BigInt(10 + index), timelock: BigInt(env.state.timestamp + 100_000),
+          revealBeforeHeight: 100, envelope: { version: 'xln:htlc-opaque:aes-gcm', ciphertext: 'A'.repeat(64) },
+        } }],
+        prevFrameHash: account.currentFrame.stateHash, accountStateRoot: `0x${'91'.repeat(32)}`, stateHash: `0x${'92'.repeat(32)}`,
+      } },
+    } }));
+    await commitRuntimeInput(env, { runtimeTxs: [], entityInputs: [{ entityId: hub, signerId, from: `0x${'77'.repeat(20)}`, entityTxs }] });
+    expect(findReplica(env, hub)[1].mempool).toHaveLength(1);
+    await processRuntime(env);
+    expect(findReplica(env, hub)[1].mempool).toEqual([]);
+    await commitRuntimeInput(env, { runtimeTxs: [], entityInputs: [{ entityId: hub, signerId, entityTxs:
+      prepareLocallyAuthoredEntityTxs(env, findReplica(env, hub)[1].state, signerId, [
+        { type: 'chatMessage', data: { message: 'honest work', timestamp: env.state.timestamp } },
+      ]) }] });
     const { height } = env.state;
     expect((await restart()).state.height).toBe(height);
   }), 60_000);

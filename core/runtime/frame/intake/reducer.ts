@@ -214,6 +214,7 @@ const finalizeRuntimeInputApply = (
     batch.entityFrameCommitted,
     batch.entityOutbox,
     batch.jOutbox,
+    batch.queuedTxRefused,
   );
   profile.mark('finalize');
   const appliedRuntimeInput = buildAppliedRuntimeInput(
