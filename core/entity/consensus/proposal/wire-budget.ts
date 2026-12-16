@@ -16,7 +16,7 @@ import { entityLog } from '../entity-log';
 import { timePerfPhase } from '../../../support/performance/profile';
 import { countOp } from '../../../support/performance/op-counters';
 import { preparedHtlcBindingKey } from '../../../types/entity/htlc-infra-context';
-import { collectInboundHtlcBindingKeys } from '../../../books/pay/materialize-context';
+import { collectHtlcContextKeys } from '../../../books/pay/materialize-context';
 import { materializeEntityInfraContext, proposalNeedsHtlcInfra, replayEntityContextsInstalled } from './infra-context';
 
 const DUMMY_ROOT = `0x${'00'.repeat(32)}`;
@@ -115,16 +115,17 @@ const fitTxsToPersistedWireContext = (
       requiredPrefixCount,
     ),
   );
-  const persistedKeys = new Set(
-    entityContext.htlc.entries.map(entry => preparedHtlcBindingKey(entry.binding)),
-  );
+  const persistedKeys = new Set([
+    ...entityContext.htlc.entries.map(entry => preparedHtlcBindingKey(entry.binding)),
+    ...entityContext.htlc.originated.map(payment => payment.txHash),
+  ]);
   const observedKeys = new Set<string>();
   let compatiblePrefixCount = 0;
   let completePrefixCount = persistedKeys.size === 0 ? 0 : -1;
   for (let index = 0; index < allTxs.length; index += 1) {
     const tx = allTxs[index];
     if (!tx) throw new Error(`ENTITY_REPLAY_TX_PREFIX_GAP:${index}`);
-    const keys = collectInboundHtlcBindingKeys(replica.state, [tx]);
+    const keys = collectHtlcContextKeys(replica.state, [tx]);
     if (keys.some(key => !persistedKeys.has(key))) break;
     for (const key of keys) observedKeys.add(key);
     compatiblePrefixCount = index + 1;

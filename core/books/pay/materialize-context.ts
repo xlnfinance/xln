@@ -28,7 +28,7 @@ import { findAccountKey } from '../../entity/tx/account-key';
 import { resolveHtlcTimingProfile } from '../../config/constants';
 import { calculateDirectionalFeePPM, calculateHopFee, sanitizeBaseFee, sanitizeFeePPM } from '../../pathfinding/fees';
 import type { Profile } from '../../entity/profile';
-import { assertOriginatedHtlcPayments, materializeOriginatedHtlcPayments } from './payment-admission';
+import { assertOriginatedHtlcPayments, hashRawHtlcPaymentTx, materializeOriginatedHtlcPayments } from './payment-admission';
 import type { EntityInfraContext } from '../../types/entity/infra-context';
 import { canonicalConsensusValuesEqual } from '../../protocol/serialization/binary-codec';
 import { validateHtlcPreparedInfraContext, validatePreparedHtlcBinding } from './prepared-context-validation';
@@ -337,11 +337,13 @@ const collectInboundEntries = (
  * X25519 decryption. A persisted context can only describe a FIFO proposal
  * prefix whose inbound binding set is exactly this set.
  */
-export const collectInboundHtlcBindingKeys = (
+/** Every HTLC fact of the infra context that these transactions need: inbound locks and originated payments. */
+export const collectHtlcContextKeys = (
   state: EntityState,
   proposalTxs: readonly EntityTx[],
 ): string[] => {
   const keys = getEffectiveHtlcFrameTxs(state, proposalTxs).flatMap(tx => {
+    if (tx.type === 'htlcPayment') return [hashRawHtlcPaymentTx(tx)];
     if (tx.type !== 'accountInput') return [];
     const proposal = accountInputProposal(tx.data);
     if (!proposal) return [];

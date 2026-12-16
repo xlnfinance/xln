@@ -14,6 +14,7 @@ import { signedEntityCommandTx } from '../../../../entity/command/command-codec'
 import { deriveEntityEncryptionPublicKey } from '../../../../entity/auth/crypto';
 import { computeProfileHash, signProfileRuntimeRoute } from '../../../../entity/profile/profile-signing';
 import { buildQuorumHanko } from '../../../../hanko/signing';
+import { fitEntityProposalToWireBudget } from '../../../../entity/consensus/proposal/wire-budget';
 import { createEntityProposalFixture } from '../../../helpers/entity-proposal-fixture';
 import { generateLazyEntityId } from '../../../../entity/factory';
 import { resolveScenarioBoardSigner } from '../../../../scenarios/harness/boot';
@@ -215,6 +216,18 @@ test('co-validators reject a proposed payment over a hop that does not advertise
     state: { ...validator.replica.state, timestamp: frame.timestamp }, proposalTxs: [payment],
     profiles: await profilesWith(1), height: 1, resolveRoute: async () => [],
   });
+  // Replay has only the context of the committed frame, which is smaller than the one live measured.
+  // The payments that context prepared must bound the prefix, or replay takes the deferred tail too.
+  const infrastructure = proposer.env.infrastructure!;
+  infrastructure.replayEntityContexts = new Map([[`${board.entityId}:${voterId}:1`,
+    { ...frame.entityContext, gossipProfiles: await profilesWith(1) }]]);
+  const deferred: EntityTx = { ...payment, data: { ...payment.data, amount: 11n } };
+  const replayed = await fitEntityProposalToWireBudget({
+    env: proposer.env, replica: { ...validator.replica, signerId: voterId },
+    proposalTxs: [payment, deferred], usePersistedReplayContext: true,
+  });
+  expect(replayed.txs).toEqual([payment]);
+  delete infrastructure.replayEntityContexts;
   board.bindMutatedFrame(frame, proposer, false);
   const rejected = await applyEntityInput(validator.env, validator.replica, {
     entityId: board.entityId, signerId: validator.signerId, proposedFrame: frame,

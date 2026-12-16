@@ -89,6 +89,9 @@ to MML; counting accounts or gross turnover does not replace GDP attribution.
   companies should carry the theme without implying film endorsement. The
   current control handover requires a synced minority validator as successor;
   arbitrary outsider recovery is not proved by that flow.
+  The previous board must also still commit frames: a validator votes for one
+  chain height per Entity frame, so a successor that voted before the activation
+  cannot take over from a board that has already stopped.
 - Owner 2026-10-15 requests a self-improving working process. Use the existing
   two-level [execution review](improvement-loop.md#reviewing-the-review), with
   bounded reflection time and explicit evidence. Improve methods and retained
