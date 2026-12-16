@@ -151,7 +151,8 @@ abstract contract DisputeGasFixture is XlnFixture {
       }
       console.log("reveal total conservative gas", _submitBudget(beneficiary, reveal));
     }
-    vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS + 1);
+    // An unrevealed payment keeps the dispute open for 100 seconds more.
+    vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS + (hostileStarter.length > 0 ? 101 : 1));
     Batch memory finish = XlnHanko.emptyBatch();
     finish.disputeFinalizations = new FinalDisputeProof[](1);
     finish.disputeFinalizations[0] = FinalDisputeProof(entity[0], 1, 1, proposerIsLeft, hash, pb, starter, args, "", entity[0] < entity[1], false);

@@ -57,7 +57,7 @@ const CASES = [
   { type: 'crossJurisdictionSalvage', data: { routeId: 'route-1', binary: '0x01', fillRatio: 1, sourceEntityId: A, sourceCounterpartyEntityId: B, observedAt: 100 } },
   { type: 'crossPullClose', data: { counterpartyEntityId: B, pullId: 'pull-1', binary: '0x01', proof, route, description: 'close' } },
   { type: 'directPayment', data: { targetEntityId: B, tokenId: 1, amount: 5n, route: [A, B], description: 'pay', deliveryMode: 'direct' } },
-  { type: 'disputeFinalize', data: { counterpartyEntityId: B, useOnchainRegistry: true, description: 'finalize' } },
+  { type: 'disputeFinalize', data: { counterpartyEntityId: B, description: 'finalize' } },
   { type: 'disputeStart', data: { counterpartyEntityId: B, crossJurisdictionRouteId: 'route-1', starterInitialArguments: '0x', starterCounterArguments: '0x', description: 'start' } },
   { type: 'e2r', data: { contractAddress: ADDRESS, tokenType: 20, externalTokenId: 1n, internalTokenId: 1, amount: 5n } },
   { type: 'entityCommand', data: { version: 1, entityId: A, stackKey: H, boardHash: H2, boardEpoch: 0, authorSignerId: 'owner', authorSigner: SIGNER, nonce: 1n, txsHash: hashEntityCommandTxs(nestedCommandTxs), txs: nestedCommandTxs, signature: SIGNATURE } },

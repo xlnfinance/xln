@@ -59,7 +59,7 @@ test('review 1: unregistered Pull counter-proof cannot queue finalization after 
   }, env);
   expect(result.newState.jBatchState?.batch.disputeFinalizations ?? []).toHaveLength(0);
   expect(result.newState.accounts.get(peer)!.activeDispute!.finalizeQueued).toBe(false);
-  expect(readEntityFrameEventMessages(result.newState)).toContain('⏳ Pull counter-proof must be locked on-chain before finalization');
+  expect(readEntityFrameEventMessages(result.newState)).toContain('⏳ Counter-proof must be locked on-chain before finalization');
   const registered = openWritableEntityAccounts(result.newState).getForWrite(peer)!;
   registered.activeDispute!.selectedCounterNonce = 8;
   registered.activeDispute!.selectedCounterProposerIsLeft = false;

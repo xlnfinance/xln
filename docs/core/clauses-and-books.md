@@ -146,7 +146,7 @@ In Lendbook ([lend.md](../lend.md)), Saver S holds a TermLoan Clause on `(S, Ban
 
 ### 4.1 Dispute clock and nonce epochs (`Court.sol`)
 
-Let $S$ denote `disputeStartTimestamp`, $T = S + W_L + W_R$ the counter-proof deadline, $W_{\text{nonStarter}} \in \{W_L, W_R\}$ the non-starter's signed response window, $D$ the max Pull deadline on the winning state, and $\bar{t} = \max(T, D) + 1$ the Pull barrier:
+Let $S$ denote `disputeStartTimestamp`, $T = S + W_L + W_R$ the counter-proof deadline, $W_{\text{nonStarter}} \in \{W_L, W_R\}$ the non-starter's signed response window, $D$ the last reveal deadline of a Payment or Pull on the winning state, and $\bar{t} = \max(T, D) + 1$ the reveal barrier. A proof without Payments and Pulls is *reveal-free*. An unrevealed Payment returns to its payer, and a Hub pays a forwarded one until its deadline, so nobody may finalize before $D$ has passed:
 
 ```xln-sim
 kind: dispute-timeline
@@ -154,12 +154,12 @@ kind: dispute-timeline
 
 | Finalizing role and case (`Court.sol`) | Counter-proof required `< T` | Earliest `block.timestamp` |
 |---|---|---|
-| Non-starter, Pull-free (no registered counter-proof) | No (may pass newer Pull-free proof in `FinalDisputeProof`) | $S$ |
-| Non-starter, Pull-free with registered counter-proof | Yes (`< T`) | $T = S + W_L + W_R$ |
-| Starter, Pull-free initial state, no counter-proof | No | $T = S + W_L + W_R$ |
-| Starter, Pull-free with registered counter-proof | Yes (`< T`, or Watchtower in `lastResortWindowSeconds`) | $T + W_{\text{nonStarter}}$ (`Court._starterMinFinalizeTime`) |
-| Non-starter, Pull-bearing winning state | Yes (`< T`) if newer than initial | $\bar{t} = \max(T, D) + 1$ |
-| Starter, Pull-bearing winning state | Yes (`< T`) if newer than initial | $\max(T, D) + 1 + W_{\text{nonStarter}}$ |
+| Non-starter, reveal-free (no registered counter-proof) | No (may pass newer reveal-free proof in `FinalDisputeProof`) | $S$ |
+| Non-starter, reveal-free with registered counter-proof | Yes (`< T`) | $T = S + W_L + W_R$ |
+| Starter, reveal-free initial state, no counter-proof | No | $T = S + W_L + W_R$ |
+| Starter, reveal-free with registered counter-proof | Yes (`< T`, or Watchtower in `lastResortWindowSeconds`) | $T + W_{\text{nonStarter}}$ (`Court._starterMinFinalizeTime`) |
+| Non-starter, winning state with a Payment or Pull | Yes (`< T`) if newer than initial | $\bar{t} = \max(T, D) + 1$ |
+| Starter, winning state with a Payment or Pull | Yes (`< T`) if newer than initial | $\max(T, D) + 1 + W_{\text{nonStarter}}$ |
 
 Unit harnesses may test zero response windows on `Court`; production Runtime enforces $W_L, W_R \ge 1\text{ s}$ and `MAX_BATCH_DISPUTE_FINALIZATIONS = 1` per `processBatch`.
 
@@ -174,5 +174,6 @@ Unit harnesses may test zero response windows on `Court`; production Runtime enf
 
 | Account pair & challenge horizon $\Delta t = t_{\text{finalize}} - S$ | Option value at $\sigma = 60\%$ annualized | Operational mitigation |
 |---|---|---|
-| `25 h` (`1 h` + `24 h`, every default pair, initial proof) | `~128 bps` of notional | Fold matched `(give, want)` fills into `offdelta` upon execution |
+| `2 h` (`1 h + 1 h` hub ↔ hub) | `~36 bps` of notional (`~26 bps` per `1 h` leg) | Short off-chain quote TTL cancellations |
+| `25 h` (`1 h` hub + `24 h` user, initial proof) | `~128 bps` of notional | Fold matched `(give, want)` fills into `offdelta` upon execution |
 | `49 h` (`T + W_{\text{user}} = 25\text{ h} + 24\text{ h}` when hub starts and user registers counter-proof) | `~180 bps` of notional | Avoid hub-initiated disputes on open resting quotes; fold fills immediately |

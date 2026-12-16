@@ -43,7 +43,7 @@ Subcontracts - Stateless Programmable Delta Transformers
 contract ClauseEvaluator {
   error InvalidDeltaIndex();
   error ContextLengthMismatch();
-  error PullRevealWindowActive(uint256 disputeTimeout);
+  error RevealWindowActive(uint256 disputeTimeout);
   error PullRevealRegistryUnavailable(address caller);
   error InvalidPullAmount();
   error InvalidLendingCovenant();
@@ -125,17 +125,24 @@ contract ClauseEvaluator {
     return abi.encode(b);
   }
 
-  /// @notice Return the maximum Pull reveal deadline in this batch, or 0 if no Pulls exist.
-  /// @dev Only Pull reads evidence that may arrive after disputeStart. Returning
-  /// the maximum deadline (clamped >= 1 when any Pull exists) lets Account enforce
-  /// both the pull-free fast path (`== 0`) and the post-Pull non-starter grace
+  /// @notice Return the last reveal deadline of a Payment or Pull in this batch, or 0 if it holds neither.
+  /// @dev Both read evidence that may arrive after disputeStart. A Hub pays a forwarded Payment
+  /// downstream until that deadline: were its payer, as the non-starter, able to close at once, the
+  /// unrevealed Payment would return to the payer and the Hub would pay it alone. Returning
+  /// the maximum deadline (clamped >= 1) lets Account enforce
+  /// both the fast path (`== 0`) and the non-starter grace
   /// window (`max(T, D + 1) + nonStarterGrace`) in one single STATICCALL.
   /// Decoding is deliberately strict: malformed signed executable state must
-  /// fail the dispute, never be reclassified as pull-free.
-  function maxPullDeadline(bytes calldata encodedBatch) external pure returns (uint256 maxDeadline) {
+  /// fail the dispute, never be reclassified as reveal-free.
+  function maxRevealDeadline(bytes calldata encodedBatch) external pure returns (uint256 maxDeadline) {
     Batch memory decodedBatch = abi.decode(encodedBatch, (Batch));
-    if (decodedBatch.pull.length == 0) return 0;
+    if (decodedBatch.pull.length == 0 && decodedBatch.payment.length == 0) return 0;
     maxDeadline = 1;
+    for (uint256 i = 0; i < decodedBatch.payment.length; i++) {
+      if (decodedBatch.payment[i].revealedUntilTimestamp > maxDeadline) {
+        maxDeadline = decodedBatch.payment[i].revealedUntilTimestamp;
+      }
+    }
     for (uint256 i = 0; i < decodedBatch.pull.length; i++) {
       if (decodedBatch.pull[i].deadline > maxDeadline) {
         maxDeadline = decodedBatch.pull[i].deadline;
@@ -358,7 +365,10 @@ contract ClauseEvaluator {
         revealed = true;
       }
     }
-    if (!revealed) return;
+    if (!revealed) {
+      if (block.timestamp <= payment.revealedUntilTimestamp) revert RevealWindowActive(payment.revealedUntilTimestamp);
+      return;
+    }
 
     deltas[payment.deltaIndex] = WideMath.add(deltas[payment.deltaIndex], amount);
   }
@@ -428,7 +438,7 @@ contract ClauseEvaluator {
     uint256 finalizeAfter = pull.deadline > disputeTimeout ? pull.deadline : disputeTimeout;
     if (pull.deadline == 0 || disputeStartTimestamp == 0 ||
         disputeTimeout != disputeStartTimestamp + uint256(leftResponseSeconds) + uint256(rightResponseSeconds) ||
-        block.timestamp <= finalizeAfter) revert PullRevealWindowActive(finalizeAfter);
+        block.timestamp <= finalizeAfter) revert RevealWindowActive(finalizeAfter);
 
     // Pulls settle exclusively from independent public registry evidence,
     // never dispute calldata. Signed left/right entities derive the exact

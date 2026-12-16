@@ -72,15 +72,12 @@ export const accountDisputeOwnFloorSeconds = (
   ? (isHub ? HUB_RESPONSE_SECONDS : USER_RESPONSE_SECONDS)
   : canonicalAccountDisputeFloorSeconds(configuredFloorSeconds);
 
-/**
- * Defaults are materialized once at account creation and then signed. One side always has the long window, also
- * between two Hubs: no Hub forwards a payment that outlives a dispute with its payer, and an async one lives a day.
- */
+/** Defaults are materialized once at account creation and then signed. */
 const defaultAccountDisputeConfig = (
   leftIsHub: boolean,
   rightIsHub: boolean,
 ): AccountDisputeConfig => ({
-  leftResponseSeconds: leftIsHub && !rightIsHub ? HUB_RESPONSE_SECONDS : USER_RESPONSE_SECONDS,
+  leftResponseSeconds: leftIsHub ? HUB_RESPONSE_SECONDS : USER_RESPONSE_SECONDS,
   rightResponseSeconds: rightIsHub ? HUB_RESPONSE_SECONDS : USER_RESPONSE_SECONDS,
 });
 

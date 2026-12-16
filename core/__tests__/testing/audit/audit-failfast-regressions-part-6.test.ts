@@ -924,14 +924,16 @@ describe('audit fail-fast regressions', () => {
     });
 
 
-    const result = await handleDisputeFinalize(
+    const finalize = () => handleDisputeFinalize(
       hubState,
-      {
-        type: 'disputeFinalize',
-        data: { counterpartyEntityId: userId },
-      },
+      { type: 'disputeFinalize', data: { counterpartyEntityId: userId } },
       env,
     );
+    // The secret may still appear, so nobody closes before the payment's deadline.
+    expect((await finalize()).newState.jBatchState?.batch.disputeFinalizations ?? []).toEqual([]);
+    hubState.timestamp = 1_700_000_021_000;
+
+    const result = await finalize();
 
     const finalization = result.newState.jBatchState?.batch.disputeFinalizations[0];
     const nextAccount = result.newState.accounts.get(userId)!;

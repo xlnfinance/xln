@@ -65,10 +65,10 @@ where `ladderHash = keccak256(abi.encodePacked(fullHash, partialRoot))`. The par
 
 ## 4. Dispute clocks and finalization (`ClauseEvaluator.applyPull`)
 
-Let $T = S + W_L + W_R$ be the active dispute timeout and $D = \max_k D_k$ be the largest `pull.deadline` in the finalized `ProofBody`:
+Let $T = S + W_L + W_R$ be the active dispute timeout and $D = \max_k D_k$ be the largest `pull.deadline` or `payment.revealedUntilTimestamp` in the finalized `ProofBody`:
 
-1. **Reveal admissibility vs. finalization barrier:** For every `Pull`, `ClauseEvaluator.applyPull` requires `block.timestamp > max(T, pull.deadline)`, i.e., `block.timestamp >= max(T, D) + 1`. At timestamp $D$ itself, registry evidence remains admissible (`0 < revealedAt <= D`) while finalization reverts with `PullRevealWindowActive(max(T, D))`, eliminating same-block miner-ordering races between a reveal at $D$ and finalization at $D$.
-2. **Starter post-Pull response guard (`Court._starterMinFinalizeTime`):** When the dispute starter finalizes its own initial `Pull`-bearing `ProofBody`, `Court.sol` requires `block.timestamp >= max(T, D) + 1 + W_nonStarter`, granting the non-starter an exclusive post-deadline response window so the starter cannot zero-fill peer swaps immediately at `max(T, D) + 1`. A registered `Pull`-bearing counter-proof must be locked via `processCounterDisputes` strictly before $T$.
+1. **Reveal admissibility vs. finalization barrier:** For every `Pull`, `ClauseEvaluator.applyPull` requires `block.timestamp > max(T, pull.deadline)`, i.e., `block.timestamp >= max(T, D) + 1`. At timestamp $D$ itself, registry evidence remains admissible (`0 < revealedAt <= D`) while finalization reverts with `RevealWindowActive(max(T, D))`, eliminating same-block miner-ordering races between a reveal at $D$ and finalization at $D$.
+2. **Starter post-Pull response guard (`Court._starterMinFinalizeTime`):** When the dispute starter finalizes its own initial `ProofBody` with a `Pull` or `Payment`, `Court.sol` requires `block.timestamp >= max(T, D) + 1 + W_nonStarter`, granting the non-starter an exclusive post-deadline response window so the starter cannot zero-fill peer swaps immediately at `max(T, D) + 1`. A counter-proof with a `Pull` or `Payment` must be locked via `processCounterDisputes` strictly before $T$.
 3. **Incremental payout:** With `fillRatio = (revealedAt != 0 && revealedAt <= pull.deadline) ? ratio : 0`, if `fillRatio > pull.claimedRatio`, `applyPull` credits the signed beneficiary by:
 
 $$\Delta_{\text{pull}} = \max\!\left(0,\; \left\lfloor \frac{|V| \cdot \text{fillRatio}}{65535} \right\rfloor - \left\lfloor \frac{|V| \cdot \text{claimedRatio}}{65535} \right\rfloor\right)$$

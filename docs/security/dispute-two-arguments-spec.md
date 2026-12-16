@@ -40,11 +40,11 @@ At finalization (`FinalDisputeProof`), `Court.sol` selects starter arguments det
 All Jurisdiction clocks are Unix seconds; Runtime schedules in milliseconds and floors to seconds at the contract boundary.
 
 - **Contract ABI ceiling vs. Runtime admission:** Raw `Court.sol` accepts $0 \le W_L + W_R \le 365\text{ days}$ (`uint64` overflow checked). Canonical Runtime Account admission configures strictly positive response windows (`W_hub = 3,600 s`, `W_user = 86,400 s`): the Unilateral Exit Theorem requires $W_{\text{own}} \ge 1\text{ s}$ (and $W_{\text{own}} > W_{\text{lastResort}}$ for Watchtower delegation).
-- **Four-regime `minFinalizeTime` (`Court.sol:710-802` & `ClauseEvaluator.sol:416-420`):** Let $D = \max_k D_k$ be `_proofBodyMaxPullDeadline(finalProofbody)` ($D = 0$ when `Pull`-free):
+- **Four-regime `minFinalizeTime` (`Court.sol:710-802` & `ClauseEvaluator.sol:416-420`):** Let $D = \max_k D_k$ be `_proofBodyMaxRevealDeadline(finalProofbody)`, the last deadline of a `Payment` or `Pull` ($D = 0$ when the proof holds neither and is *reveal-free*):
 
-| Finalizing party & proof | `Pull`-free ($D = 0$) | `Pull`-bearing ($D > 0$) | Rationale |
+| Finalizing party & proof | Reveal-free ($D = 0$) | With a `Payment` or `Pull` ($D > 0$) | Rationale |
 |---|---|---|---|
-| **Non-starter** on `Pull`-free / initial proof (no pre-locked counter-proof) | $S$ | $\max(T, D) + 1$ | At $\ge S$, non-starter may accept starter's initial proof or pass a higher-nonce `Pull`-free `FinalDisputeProof` directly; if $D > 0$, `applyPull` waits past $\max(T, D)$. |
+| **Non-starter** on reveal-free / initial proof (no pre-locked counter-proof) | $S$ | $\max(T, D) + 1$ | At $\ge S$, non-starter may accept starter's initial proof or pass a higher-nonce reveal-free `FinalDisputeProof` directly; if $D > 0$, `applyPull` waits past $\max(T, D)$ and `applyPayment` refuses an unrevealed `Payment` until $D$ has passed. |
 | **Non-starter** finalizing a registered counter-proof (`< T`) | $T = S + W_L + W_R$ | $\max(T, D) + 1$ | Counter-proof must be locked via `processCounterDisputes` before $T$ to prevent miner-ordering races at $T$. |
 | **Starter** finalizing own initial proof (no counter-proof) | $T = S + W_L + W_R$ | $\max(T, D) + 1 + W_{\text{nonStarter}}$ | `_starterMinFinalizeTime` grants the non-starter an exclusive response window after $\max(T, D) + 1$. |
 | **Starter** finalizing a registered counter-proof (`< T`) | $T + W_{\text{nonStarter}}$ | $\max(T, D) + 1 + W_{\text{nonStarter}}$ | `Court._starterMinFinalizeTime(..., true)` (`Court.sol:799`) adds $W_{\text{nonStarter}}$ so the non-starter can supply `otherArguments`. |

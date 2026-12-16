@@ -259,7 +259,7 @@ describe('runtime-owned swap command plan', () => {
     expect(plan.targetSetupInput?.entityInputs[0]?.entityTxs[0]).toMatchObject({
       type: 'openAccount',
       data: {
-        disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 },
+        disputeConfig: { leftResponseSeconds: 3_600, rightResponseSeconds: 3_600 },
       },
     });
   });

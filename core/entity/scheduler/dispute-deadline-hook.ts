@@ -14,15 +14,8 @@ import {
   unixMsToUnixSFloor,
   unixSToUnixMsClamped,
 } from '../../protocol/units';
-import { resolveHtlcTimingProfile } from '../../config/constants';
-import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
-import {
-  batchAddRevealSecret,
-  initJBatch,
-} from '../../jurisdiction/machine/batch';
-import { collectKnownDisputeSecretsForState } from '../dispute-arguments';
-import { proofBodyPullDeadline } from '../tx/handlers/dispute/start-admission';
+import { proofBodyRevealDeadline } from '../tx/handlers/dispute/start-admission';
 import { selectFinalProof } from '../tx/handlers/dispute/finalize-proof';
 import type { EntityRuntimeContext } from '../runtime-context';
 import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
@@ -89,104 +82,26 @@ const findQueuedDisputeFinalizations = (
   return { draftHasFinalize, sentHasFinalize, recoveryHasFinalize, queuedReadyAtSec };
 };
 
-/**
- * Reveal each secret on chain once. A batch in flight does not hold it back: the draft goes out right after it.
- * Without the on-chain mark every recheck paid for one more transaction until the dispute ended.
- */
-const queueKnownDisputeSecretsForEarlyReveal = (
-  replica: EntityTransitionContext,
-  clauseEvaluator: string,
-  knownSecrets: readonly string[],
-  plan: DueHookPlan,
-): void => {
-  const jBatchState = (replica.state.jBatchState ??= initJBatch());
-  const inFlight = new Set(jBatchState.sentBatch?.batch.revealSecrets.map(entry => entry.secret.toLowerCase()));
-  for (const secret of knownSecrets) {
-    if (inFlight.has(secret.toLowerCase())) continue;
-    if (replica.state.paybook.entries.get(hashHtlcSecret(secret))?.revealedOnChain) continue;
-    batchAddRevealSecret(jBatchState, clauseEvaluator, secret);
-    plan.shouldBroadcastQueuedDisputeFinalizations = true;
-  }
-};
-
-const evaluatePreTimeoutDisputeAction = (
+/** The non-starter closes before T when its newer proof changes the outcome and no Payment or Pull may still be revealed. */
+const mayCloseAtOnce = (
   env: EntityRuntimeContext,
   replica: EntityTransitionContext,
   visible: AccountReplica,
   accountId: string,
-  weAreStarter: boolean,
-  timeoutSec: number,
-  plan: DueHookPlan,
 ): boolean => {
   const activeDispute = visible.activeDispute;
-  if (
-    timeoutSec <= 0
-    || !activeDispute
-    || activeDispute.selectedCounterNonce !== undefined
-    || env.state.jReplicas.size === 0
-  ) {
-    return false;
-  }
-  const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, visible.state);
-  const knownSecrets = collectKnownDisputeSecretsForState(visible, replica.state, accountId);
+  if (!activeDispute || activeDispute.crossJurisdictionRecovery || activeDispute.selectedCounterNonce !== undefined) return false;
+  if ((visible.state.leftEntity === replica.state.entityId) === activeDispute.startedByLeft) return false;
+  if (env.state.jReplicas.size === 0) return false;
   const selection = selectFinalProof(replica.state, replica.state, visible, accountId, env);
-  const hasPulls = Boolean(activeDispute.crossJurisdictionRecovery)
-    || (selection ? proofBodyPullDeadline(selection.finalProofbody, clauseEvaluator) !== undefined : false);
-  // Authority: the non-starter entity. When the starter opened with our latest
-  // clause-free proposal (2h-1) and our ACK (2h) has the exact same proofbodyHash
-  // and no active transformers or HTLC secrets, settling at disputeTimeout gives
-  // the identical outcome while preventing immediate L1 gas-griefing.
-  const counterProofChangesState = Boolean(
-    selection?.shouldUseCounterProof
-    && (
-      selection.finalProofbodyHash.toLowerCase() !== activeDispute.initialProofbodyHash.toLowerCase()
-      || selection.finalProofbody.transformers.length > 0
-    ),
-  );
-  if (!weAreStarter && !hasPulls && (counterProofChangesState || knownSecrets.length > 0)) {
-    return true;
-  }
-  if (knownSecrets.length > 0) {
-    queueKnownDisputeSecretsForEarlyReveal(replica, clauseEvaluator, knownSecrets, plan);
-  }
-  return false;
-};
-
-const shouldDeferBeforeDisputeTimeout = (
-  env: EntityRuntimeContext,
-  hook: ScheduledHook & { type: 'dispute_deadline' },
-  replica: EntityTransitionContext,
-  visible: AccountReplica,
-  accountId: string,
-  weAreStarter: boolean,
-  nowSec: number,
-  timeoutSec: number,
-  currentJBlock: number,
-  plan: DueHookPlan,
-): boolean => {
-  if (timeoutSec > 0 && nowSec >= timeoutSec) return false;
-  if (evaluatePreTimeoutDisputeAction(env, replica, visible, accountId, weAreStarter, timeoutSec, plan)) {
-    return false;
-  }
-  const recovery = visible.activeDispute?.crossJurisdictionRecovery;
-  const missingRecoveryResults = recovery
-    ? recovery.requiredPullIds.filter((pullId) => !Object.hasOwn(recovery.resultsByPullId, pullId)).length
-    : 0;
-  // Every recheck writes an Entity frame for the whole dispute window, yet only a secret learnt meanwhile
-  // needs one. A twentieth of the enforcement reserve keeps its reveal in time.
-  const recheckMs = resolveHtlcTimingProfile(replica.state.config.jurisdiction?.chainId).enforcementReserveMs / 20;
-  const retryMs = timeoutSec > 0 ? Math.min(recheckMs, timeoutSec * 1000 - Number(replica.state.timestamp)) : recheckMs;
-  retryDisputeDeadline(replica, hook, retryMs);
-  crontabLog.debug('dispute.retry_until_timeout', {
-    account: shortId(accountId),
-    nowSec,
-    timeoutSec,
-    currentJBlock,
-    weAreStarter,
-    missingRecoveryResults,
-    retryMs,
-  });
-  return true;
+  // When the starter opened with our latest clause-free proposal and our ACK has the exact same proofbodyHash,
+  // settling at T gives the identical outcome while preventing immediate L1 gas-griefing.
+  if (!selection?.shouldUseCounterProof || (
+    selection.finalProofbodyHash.toLowerCase() === activeDispute.initialProofbodyHash.toLowerCase()
+    && selection.finalProofbody.transformers.length === 0
+  )) return false;
+  const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, visible.state);
+  return proofBodyRevealDeadline(selection.finalProofbody, clauseEvaluator) === undefined;
 };
 
 const tryHandleQueuedDisputeFinalization = (
@@ -253,12 +168,10 @@ export const processDisputeDeadlineHook = (
   }
   if (!visible?.activeDispute) return;
   if (replica.state.hubRebalanceConfig?.disputeAutoFinalizeMode === 'ignore') return;
-  const weAreLeft = visible.state.leftEntity === replica.state.entityId;
-  const weAreStarter = weAreLeft === visible.activeDispute.startedByLeft;
   const timeoutSec = Number(visible.activeDispute.disputeTimeout || 0);
   const nowMs = toUnixMs(Number(replica.state.timestamp || 0));
   const nowSec = unixMsToUnixSFloor(nowMs);
-  if (visible.activeDispute.observedOnChain !== true) {
+  if (visible.activeDispute.observedOnChain !== true || timeoutSec <= 0) {
     retryDisputeDeadline(replica, hook, 5000);
     crontabLog.debug('dispute.wait_onchain_start', {
       account: shortId(accountId),
@@ -266,22 +179,10 @@ export const processDisputeDeadlineHook = (
     });
     return;
   }
-  // Wait for the on-chain challenge end unless an immediate non-starter close
-  // or urgent HTLC secret reveal applies; sibling fanout has no extra margin.
-  if (
-    shouldDeferBeforeDisputeTimeout(
-      env,
-      hook,
-      replica,
-      visible,
-      accountId,
-      weAreStarter,
-      nowSec,
-      timeoutSec,
-      currentJBlock,
-      plan,
-    )
-  ) {
+  // One wake at T: a secret learnt meanwhile goes on chain by its own derived deadline.
+  if (nowSec < timeoutSec && !mayCloseAtOnce(env, replica, visible, accountId)) {
+    retryDisputeDeadline(replica, hook, timeoutSec * 1000 - nowMs);
+    crontabLog.debug('dispute.wait_timeout', { account: shortId(accountId), nowSec, timeoutSec, currentJBlock });
     return;
   }
   const account = getEntityAccountForWrite(replica.state.accounts, accountId);

@@ -8,8 +8,9 @@ import type {
 import { getEntityCertifiedJurisdictionHeight } from '../../jurisdiction/machine/history/height';
 import { createStructuredLogger, shortHash, shortId } from '../../support/logger';
 import { programPaymentTermination } from '../../books/pay/lifecycle';
-import type { DerivedDeadline, DerivedSecretAckTimeout } from './derived-deadlines';
-import { J_BATCH_CONTRACT_LIMITS } from '../../jurisdiction/machine/batch';
+import { awaitsOnChainReveal, type DerivedDeadline, type DerivedSecretAckTimeout } from './derived-deadlines';
+import { J_BATCH_CONTRACT_LIMITS, batchAddRevealSecret, initJBatch } from '../../jurisdiction/machine/batch';
+import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import { createDueHookPlan, type DueHookPlan } from './due-hook-types';
 import { processDisputeDeadlineHook } from './dispute-deadline-hook';
 import { processBoardHankoRefreshHook } from './board-hanko-refresh-hook';
@@ -34,6 +35,7 @@ const disputeStartsFull = (
 };
 
 const processSecretAckTimeout = (
+  env: EntityRuntimeContext,
   hook: DerivedSecretAckTimeout,
   replica: EntityTransitionContext,
   context: CrontabExecutionContext,
@@ -56,7 +58,16 @@ const processSecretAckTimeout = (
     programPaymentTermination(replica.state, hashlock, bookIntentSlot);
     return;
   }
-  if (account.activeDispute) return;
+  if (account.activeDispute) {
+    if (!awaitsOnChainReveal(replica.state, account, route)) return;
+    batchAddRevealSecret(
+      replica.state.jBatchState ??= initJBatch(),
+      requireAccountClauseEvaluatorAddress(env.state, account.state),
+      route.secret,
+    );
+    plan.shouldBroadcastQueuedDisputeFinalizations = true;
+    return;
+  }
   if (disputeStartsFull(replica, plan, counterpartyEntityId)) {
     // The deadline is the entry's own field; pushing it re-arms the derived wake.
     const pending = bookIntentSlot.getPaybookEntryForWrite(replica.state, hashlock);
@@ -99,7 +110,7 @@ const processDueHook = (
       processDisputeDeadlineHook(env, hook, replica, context, currentJBlock, plan);
       return;
     case 'htlc_secret_ack_timeout':
-      processSecretAckTimeout(hook, replica, context, plan);
+      processSecretAckTimeout(env, hook, replica, context, plan);
       return;
     case 'lending_renewal':
       // Wake the Entity; post-book servicing owns Account rate admission, after withdrawals.
@@ -217,7 +228,6 @@ const appendBatchedHookOutputs = (
           data: {
             counterpartyEntityId,
             description: 'auto-finalize-after-timeout',
-            useOnchainRegistry: true,
           },
         })),
         { type: 'j_broadcast', data: {} },

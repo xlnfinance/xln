@@ -483,7 +483,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     const deadline = (await time.latest()) + 200;
     const dispute = await openPullDispute({ label: 'absolute-finalize', fillRatio: 291, deadline });
     await time.setNextBlockTimestamp(deadline);
-    await expect(finalizeDispute(dispute, dispute.left)).to.be.revertedWithCustomError(dispute.transformer, 'PullRevealWindowActive');
+    await expect(finalizeDispute(dispute, dispute.left)).to.be.revertedWithCustomError(dispute.transformer, 'RevealWindowActive');
     await time.setNextBlockTimestamp(deadline + 1);
     await finalizeDispute(dispute, dispute.left);
     expect(await dispute.depository._reserves(dispute.right.entityId, 1n)).to.equal(0n);

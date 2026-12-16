@@ -112,7 +112,7 @@ import {
   selectFinalProof,
   verifyCounterProofIdentity,
 } from './handlers/dispute/finalize-proof';
-import { proofBodyHasPulls, proofBodyPullDeadline } from './handlers/dispute/start-admission';
+import { proofBodyRevealDeadline } from './handlers/dispute/start-admission';
 import type { BookIntentSlotWriter } from '../books/book-intents';
 import { retireDisputedLendingClaims } from '../../books/lend/lifecycle';
 
@@ -560,7 +560,7 @@ type StartedDispute = {
   canonicalClauseEvaluatorAddress: string;
 };
 
-const queueSelectedPullCounterProof = (
+const queueSelectedCounterProof = (
   context: FinalizedJEventContext,
   account: AccountReplica,
   counterpartyId: string,
@@ -599,7 +599,7 @@ const queueSelectedPullCounterProof = (
     context.env.state,
     account.state,
   );
-  if (!proofBodyHasPulls(selection.finalProofbody, clauseEvaluator)) return false;
+  if (proofBodyRevealDeadline(selection.finalProofbody, clauseEvaluator) === undefined) return false;
   verifyCounterProofIdentity(context.newState, account, counterpartyId, selection);
   const nowSec = unixMsToUnixSFloor(toUnixMs(Number(context.newState.timestamp || 0)));
   if (nowSec >= active.disputeTimeout) {
@@ -607,7 +607,7 @@ const queueSelectedPullCounterProof = (
     // to reject the authoritative DisputeStarted J event and halt the replica.
     addMessage(
       context.newState,
-      `❌ Pull counter-proof ${selection.finalNonce} missed T=${active.disputeTimeout}`,
+      `❌ Counter-proof ${selection.finalNonce} missed T=${active.disputeTimeout}`,
     );
     jEventLog.error('counter_dispute.deadline_missed', {
       counterparty: shortId(counterpartyId),
@@ -646,7 +646,7 @@ const queueSelectedPullCounterProof = (
   );
   addMessage(
     context.newState,
-    `🛡️ Locked newer Pull state N${selection.finalNonce} before dispute T`,
+    `🛡️ Locked newer state N${selection.finalNonce} before dispute T`,
   );
   return true;
 };
@@ -792,11 +792,10 @@ const queueStartedProposalExit = (
   const state = context.newState;
   state.jBatchState ??= initJBatch();
   const clauseEvaluator = requireAccountClauseEvaluatorAddress(context.env.state, account.state);
-  const pullDeadline = proofBodyPullDeadline(initialProofbody, clauseEvaluator);
-  const hasPulls = pullDeadline !== undefined;
+  const revealDeadline = proofBodyRevealDeadline(initialProofbody, clauseEvaluator);
   const callerIsStarter = (account.state.leftEntity === state.entityId) === active.startedByLeft;
-  const baseSubmitAt = hasPulls ? Math.max(active.disputeTimeout, pullDeadline) + 1 : active.disputeTimeout;
-  const nonStarterGrace = callerIsStarter && hasPulls
+  const baseSubmitAt = revealDeadline !== undefined ? Math.max(active.disputeTimeout, revealDeadline) + 1 : active.disputeTimeout;
+  const nonStarterGrace = callerIsStarter && revealDeadline !== undefined
     ? (active.startedByLeft
         ? Number(initialProofbody.rightResponseSeconds || 0)
         : Number(initialProofbody.leftResponseSeconds || 0))
@@ -817,7 +816,7 @@ const queueStartedProposalExit = (
     sig: '0x',
     startedByLeft: active.startedByLeft,
     cooperative: false,
-    ...(hasPulls || callerIsStarter ? { submitNotBeforeTimestamp } : {}),
+    ...(revealDeadline !== undefined || callerIsStarter ? { submitNotBeforeTimestamp } : {}),
   });
   // The existing deadline hook drains this draft; no pending candidate survives.
 };
@@ -879,7 +878,7 @@ const initializeStartedDispute = async (
     weAreStarter,
     context.outputs,
   );
-  const counterProofQueued = queueSelectedPullCounterProof(context, account, counterpartyId);
+  const counterProofQueued = queueSelectedCounterProof(context, account, counterpartyId);
   if (ownPendingSelected && !counterProofQueued) {
     queueStartedProposalExit(context, account, counterpartyId, initialProofbody);
   }

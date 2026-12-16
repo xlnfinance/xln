@@ -57,6 +57,6 @@ caption: Step through Alice → Hub → Bob across collateral and credit legs in
 
 ## 5. Three mechanisms and their boundaries
 
-1. Proof: retained bilateral Hanko signatures prove the latest agreed state and permit unilateral J exit if a counterparty stops cooperating (after the response window on timeouts, or immediately at $S$ for direct Pull-free non-starter finalization without a registered counter-proof; [clauses-and-books.md §4.1](core/clauses-and-books.md#41-dispute-clock-and-nonce-epochs-courtsol)).
+1. Proof: retained bilateral Hanko signatures prove the latest agreed state and permit unilateral J exit if a counterparty stops cooperating (after the response window on timeouts, or immediately at $S$ for direct non-starter finalization of a proof without Payments and Pulls without a registered counter-proof; [clauses-and-books.md §4.1](core/clauses-and-books.md#41-dispute-clock-and-nonce-epochs-courtsol)).
 2. Collateral ($C$): only balances inside `[0, C]` are backed 1:1 by locked on-chain collateral; unsecured shortfalls receive FIFO `createdSeq` priority at on-chain dispute finalization after senior `_debts` service ([uft.md §4](core/uft.md#4-isolating-run-dynamics-under-the-reservecredit-bound)).
 3. Clauses: stateless conditional terms (Payment, Pull, Swap, TermLoan) update off-chain at zero gas and evaluate on J (`ClauseEvaluator.sol`) within signed Allowances and a pre-sign gas budget only during dispute ([clauses-and-books.md](core/clauses-and-books.md)).

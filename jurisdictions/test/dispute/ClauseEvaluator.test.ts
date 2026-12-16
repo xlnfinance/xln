@@ -467,7 +467,7 @@ describe("ClauseEvaluator", function () {
         startTs: openStart,
         timeoutTs: openTimeout,
       }),
-    ).to.be.revertedWithCustomError(transformer, "PullRevealWindowActive");
+    ).to.be.revertedWithCustomError(transformer, "RevealWindowActive");
 
     // Past full T: same timely records settle.
     const result = await applyViaRegistry(registry, transformer, [0, 0], encodedBatch, "0x", "0x", [1, 2], {
@@ -669,7 +669,17 @@ describe("ClauseEvaluator", function () {
       deadline + 1,
     );
     expect(beforeDeadline[0]).to.equal(7n);
+    // Unrevealed, the payment holds the dispute open until its deadline has passed.
+    await expect(
+      applyCanonical(transformer, [0], encodedBatch, "0x", "0x"),
+    ).to.be.revertedWithCustomError(transformer, "RevealWindowActive");
 
+    await registry.revealSecret(secretValue);
+    const revealedAt = await registry.secretReveals(hash);
+    expect(revealedAt > 0n).to.equal(true);
+    expect(revealedAt <= BigInt(deadline)).to.equal(true);
+
+    await time.increaseTo(deadline + 1);
     const afterDeadline = await applyCanonical(
       transformer,
       [0],
@@ -680,11 +690,6 @@ describe("ClauseEvaluator", function () {
       deadline + 1,
     );
     expect(afterDeadline[0]).to.equal(0n);
-
-    await registry.revealSecret(secretValue);
-    const revealedAt = await registry.secretReveals(hash);
-    expect(revealedAt > 0n).to.equal(true);
-    expect(revealedAt <= BigInt(deadline)).to.equal(true);
 
     const onChainReveal = (await registry.applyBatchViaRegistry.staticCall(
       await transformer.getAddress(),
@@ -947,6 +952,7 @@ describe("ClauseEvaluator", function () {
       expiredClock.timestamp,
     );
     expect(lateTs.ok).to.equal(false);
+    await time.increaseTo(deadlineSec + 1);
     const solAfter = await applyCanonical(
       transformer,
       [0n],

@@ -47,19 +47,38 @@ contract WideTransformerTest is Test {
 
   /// Each hash grants one signed movement. Revealing only one must preserve
   /// its full amount, even though revealing both cancels their net effect.
-  function test_oppositeFullUint256HtlcsPreserveIndependentOutcomes() public view {
+  function test_oppositeFullUint256HtlcsPreserveIndependentOutcomes() public {
+    vm.warp(11);
     _assertDelta(_oppositePayments(false, false, 1), 0, 0, 7);
     _assertDelta(_oppositePayments(true, false, 1), 0, 1, 6);
     _assertDelta(_oppositePayments(false, true, 1), -1, MAX, 8);
     _assertDelta(_oppositePayments(true, true, 1), 0, 0, 7);
   }
 
-  function test_lateSecretsDoNotApplyEitherFullWidthHtlc() public view {
+  function test_lateSecretsDoNotApplyEitherFullWidthHtlc() public {
+    vm.warp(11);
     _assertDelta(_oppositePayments(true, false, 11), 0, 0, 7);
     _assertDelta(_oppositePayments(false, true, 11), 0, 0, 7);
   }
 
+  /// A forwarded payment is paid downstream until its deadline: nobody may settle it as unpaid before.
+  function test_unrevealedHtlcBlocksUntilItsDeadlineHasPassed() public {
+    vm.warp(10);
+    vm.expectRevert(abi.encodeWithSelector(ClauseEvaluator.RevealWindowActive.selector, 10));
+    this.oppositePayments(true, false, 1);
+    _assertDelta(_oppositePayments(true, true, 1), 0, 0, 7);
+    vm.warp(11);
+    _assertDelta(_oppositePayments(true, false, 1), 0, 1, 6);
+  }
+
+  function oppositePayments(bool positiveRevealed, bool negativeRevealed, uint256 argumentTimestamp)
+    external view returns (Int768 memory)
+  {
+    return _oppositePayments(positiveRevealed, negativeRevealed, argumentTimestamp);
+  }
+
   function test_unrevealedHtlcRejectsNegativeZeroAndPreservesPositiveZero() public {
+    vm.warp(11);
     ClauseEvaluator.Batch memory batch;
     batch.payment = new ClauseEvaluator.Payment[](1);
     batch.payment[0] = ClauseEvaluator.Payment(0, SignedAmount(false, 0), 10, bytes32("unrevealed-zero"));

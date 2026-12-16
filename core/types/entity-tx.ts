@@ -421,7 +421,6 @@ type EntityTxPayload =
       type: 'disputeFinalize';
       data: {
         counterpartyEntityId: string;
-        useOnchainRegistry?: boolean; // Optional HTLC reveal via on-chain registry
         description?: string;
       };
     }

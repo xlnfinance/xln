@@ -60,9 +60,27 @@ const hasQueuedResolve = (account: AccountReplica, lockId: string): boolean => {
   return account.mempool.some(resolvesLock) || Boolean(account.pendingFrame?.accountTxs.some(resolvesLock));
 };
 
-const actionableSecretAckAccount = (state: EntityState, entry: SecretAckPendingPayment): AccountReplica | undefined => {
+/**
+ * A payment owed to us in a disputed Account counts only if its secret is on chain before its deadline. It leaves this
+ * set once it waits in the draft or in flight, so each secret is paid for once and nothing polls for a new one.
+ */
+export const awaitsOnChainReveal = (state: EntityState, account: AccountReplica, entry: SecretAckPendingPayment): boolean => {
+  const lock = account.state.locks.get(entry.hashlock);
+  if (!account.activeDispute?.observedOnChain || entry.revealedOnChain) return false;
+  if (!lock || lock.timelock <= BigInt(state.timestamp)) return false;
+  const { batch, sentBatch } = state.jBatchState ?? {};
+  return ![batch, sentBatch?.batch].some(queued =>
+    queued?.revealSecrets.some(reveal => reveal.secret.toLowerCase() === entry.secret.toLowerCase()));
+};
+
+/** When a known secret must act: its peer withholds the ACK, or the Account is in a dispute. */
+const secretDueAt = (state: EntityState, entry: SecretAckPendingPayment): number | null => {
   const account = state.accounts.get(entry.inboundEntity);
-  return account && canProcessAccountTxForDisputeStatus(account.status) && !account.activeDispute ? account : undefined;
+  if (!account) return null;
+  if (canProcessAccountTxForDisputeStatus(account.status) && !account.activeDispute) {
+    return secretAckTriggerAt(state, account, entry);
+  }
+  return awaitsOnChainReveal(state, account, entry) ? entry.secretAckStartedAt : null;
 };
 
 const htlcTimeoutAt = (_state: EntityState, lock: HtlcLock): number | null => {
@@ -102,10 +120,8 @@ export const collectDerivedDeadlines = (state: EntityState, now?: number): Deriv
   }
   for (const entry of state.paybook.entries.values()) {
     if (!isSecretAckPendingPayment(entry)) continue;
-    const account = actionableSecretAckAccount(state, entry);
-    if (!account) continue;
-    const triggerAt = secretAckTriggerAt(state, account, entry);
-    if (now !== undefined && triggerAt > now) continue;
+    const triggerAt = secretDueAt(state, entry);
+    if (triggerAt === null || (now !== undefined && triggerAt > now)) continue;
     due.push({
       id: `htlc-secret-ack:${entry.hashlock}`,
       triggerAt,
@@ -144,10 +160,7 @@ export const earliestDerivedDeadline = (state: EntityState): number | null => {
     }
   }
   for (const entry of state.paybook.entries.values()) {
-    if (isSecretAckPendingPayment(entry)) {
-      const account = actionableSecretAckAccount(state, entry);
-      if (account) earliest = Math.min(earliest, secretAckTriggerAt(state, account, entry));
-    }
+    if (isSecretAckPendingPayment(entry)) earliest = Math.min(earliest, secretDueAt(state, entry) ?? Infinity);
   }
   for (const loan of state.lending?.loans.values() ?? []) {
     if (loan.status === 'active' && loan.dueAt < earliest) earliest = loan.dueAt;

@@ -13,6 +13,7 @@ import { BLOCKCHAIN } from '../../config/constants';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/serialization';
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
 import { computeAccountKey } from '../../jurisdiction/adapter/events/contract-codec';
+import { proofBodyRevealDeadline } from '../../entity/tx/handlers/dispute/start-admission';
 import { PROOF_BODY_ABI } from '../../protocol/dispute/proof-body';
 import { assertInt512, encodeInt512 } from '../../protocol/crypto/abi-money';
 import type {
@@ -1675,7 +1676,12 @@ const processLastResortAppointment = async (
     await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
     return 'skipped';
   }
-  if (await hasPendingSubmission(context, provider, appointment)) {
+  // From T the call finalizes, and that reverts at the tower's cost while a Payment or Pull may still be revealed.
+  const { finalProofbody } = remedy.latestProof;
+  const evaluator = finalProofbody.transformers[0]?.transformerAddress;
+  const revealDeadline = evaluator ? proofBodyRevealDeadline(towerProofBodyForAbi(finalProofbody), evaluator) : undefined;
+  const awaitsReveal = currentTimestamp >= disputeTimeout && currentTimestamp <= BigInt(revealDeadline ?? 0);
+  if (awaitsReveal || await hasPendingSubmission(context, provider, appointment)) {
     await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
     return 'skipped';
   }

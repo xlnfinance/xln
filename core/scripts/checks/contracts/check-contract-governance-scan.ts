@@ -119,7 +119,7 @@ assertFunctionAllowlist(depository, depositoryPath, [
 
 assertFunctionAllowlist(clauseEvaluator, clauseEvaluatorPath, [
   'applyBatch',
-  'maxPullDeadline',
+  'maxRevealDeadline',
   'validateArgumentsStrict',
   'decodeTransformerArgumentListStrict',
   'encodeBatch',

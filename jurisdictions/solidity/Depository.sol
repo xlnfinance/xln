@@ -403,7 +403,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
 
     // At/after T, wipe sig only when a pre-T counter registration already
     // authenticated the selected proofbody without needing an inner signature;
-    // post-T Pull-free rescue without pre-T counter still carries counterparty sig.
+    // post-T rescue of a reveal-free proof without pre-T counter still carries counterparty sig.
     FinalDisputeProof memory executable = params;
     if (_accounts[orderedAccountKey(entityId, params.counterentity)].disputeCounterProofbodyHash != bytes32(0)) {
       executable.sig = "";

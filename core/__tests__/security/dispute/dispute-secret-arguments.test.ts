@@ -4,6 +4,7 @@ import { PersistentAccountStateMap } from '../../../account/state/persistent-sta
 import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import { findExactSignedProofBodyPull } from '../../../account/pull-registry-settlement';
 import { executeCrontab, initCrontab, scheduleHook } from '../../../entity/scheduler';
+import { earliestDerivedDeadline } from '../../../entity/scheduler/derived-deadlines';
 import { applyBookIntentProgram, createBookIntentProgram } from '../../../entity/books/book-intents';
 import { getEntityLeaderState } from '../../../entity/consensus/leader';
 import { refreshDisputeSecretArguments } from '../../../entity/dispute-secret-arguments';
@@ -114,6 +115,20 @@ test('a broadcast carries a preimage that the same Entity frame learned before i
   expect(newState.jBatchState!.sentBatch!.batch.disputeFinalizations[0]!.otherArguments).toContain(preimage.slice(2));
 });
 
+test('a reveal leaves before an aborted batch that may keep reverting', async () => {
+  const env = createEmptyEnv('reveal-before-recovery');
+  const jurisdiction = makeJurisdiction('reveal-before-recovery', 31_337, '31', '32');
+  installJurisdictions(env, jurisdiction);
+  const state = makeState(entity('11'), addr('31'), jurisdiction, entity('22'));
+  const aborted = { ...initJBatch().batch, reserveToReserve: [{ receivingEntity: entity('22'), tokenId: 1, amount: 5n }] };
+  const revealSecrets = [{ transformer: addr('51'), secret: secret('61') }];
+  state.jBatchState = { ...initJBatch(), recoveryBatches: [aborted] };
+  state.jBatchState.batch.revealSecrets = revealSecrets;
+  const { newState } = await handleJBroadcast(state, { type: 'j_broadcast', data: {} }, env);
+  expect(newState.jBatchState!.sentBatch!.batch).toEqual({ ...initJBatch().batch, revealSecrets });
+  expect(newState.jBatchState!.recoveryBatches).toEqual([aborted]);
+});
+
 const auditJurisdiction = makeJurisdiction('audit-dispute-reg', 31_337, '31', '32');
 const auditHubId = entity('11');
 const auditPeerId = entity('22');
@@ -122,73 +137,7 @@ const auditTransformerAddress = addr('51');
 const auditLockId = `0x${'71'.repeat(32)}`;
 
 describe('audit dispute and HTLC regressions', () => {
-  test('S1-1 & S1-2: non-starter schedules immediate finalize + j_broadcast before timeout when secret or counter-proof exists', async () => {
-    const env = createEmptyEnv('s1-1-s1-2');
-    env.quietRuntimeLogs = true;
-    installJurisdictions(env, auditJurisdiction);
-    const replica = env.state.jReplicas.get(auditJurisdiction.name);
-    if (!replica) throw new Error('TEST_J_REPLICA_MISSING');
-    replica.contracts.clauseEvaluator = auditTransformerAddress;
-
-    const state = makeState(auditHubId, auditSignerId, auditJurisdiction, auditPeerId);
-    state.timestamp = 900_000;
-    state.crontabState = initCrontab();
-    const preimage = secret('61');
-    const hashlock = hashHtlcSecret(preimage);
-    const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
-    if (!account) throw new Error('TEST_ACCOUNT_MISSING');
-    account.state.locks = account.state.locks.updated(auditLockId, {
-      lockId: auditLockId,
-      hashlock,
-      timelock: 1_000_000n,
-      revealBeforeHeight: 1_000,
-      amount: 10n,
-      tokenId: 1,
-      senderIsLeft: false,
-      createdHeight: 1,
-      createdTimestamp: state.timestamp,
-    });
-    account.proofHeader.nextProofNonce = 2;
-    const proof = buildAccountProofBody(account, auditTransformerAddress);
-    account.status = 'disputed';
-    account.activeDispute = {
-      startedByLeft: false,
-      initialProofbodyHash: proof.proofBodyHash,
-      initialNonce: 1,
-      initialProposerIsLeft: false,
-      disputeTimeout: 2_000,
-      disputeStartTimestamp: 500,
-      observedOnChain: true,
-      observedBlockNumber: 1,
-      starterInitialArguments: '0x',
-      starterCounterArguments: '0x',
-      starterCounterProofCommitment: ethers.ZeroHash,
-    };
-    state.paybook.entries.set(hashlock, {
-      hashlock,
-      secret: preimage,
-      tokenId: 1,
-      amount: 10n,
-      inboundEntity: auditPeerId,
-      inboundLockId: auditLockId,
-      inboundRevealedUntilSec: Number(exclusiveUnixMsBigIntToUnixS(1_000_000n)),
-      createdTimestamp: state.timestamp,
-    });
-    scheduleHook(state.crontabState, {
-      id: `dispute-deadline:${auditPeerId}`,
-      triggerAt: 900_000,
-      type: 'dispute_deadline',
-      data: { accountId: auditPeerId },
-    });
-
-    const outputs = await executeCrontab(env, { entityId: state.entityId, state }, state.crontabState, {
-      manualBroadcastInInput: false,
-    });
-    const txTypes = outputs.flatMap(output => (output.entityTxs ?? []).map(tx => tx.type));
-    expect(txTypes).toEqual(['disputeFinalize', 'j_broadcast']);
-  });
-
-  test('a disputing starter reveals a secret on chain once, right behind a batch in flight', async () => {
+  test.each([true, false])('each side reveals a secret on chain once, until the deadline of the payment (we started: %p)', async weStarted => {
     const env = createEmptyEnv('reveal-once');
     env.quietRuntimeLogs = true;
     installJurisdictions(env, auditJurisdiction);
@@ -196,48 +145,66 @@ describe('audit dispute and HTLC regressions', () => {
     const state = makeState(auditHubId, auditSignerId, auditJurisdiction, auditPeerId);
     state.timestamp = 900_000;
     state.crontabState = initCrontab();
+    state.jBatchState = initJBatch();
     const preimage = secret('61');
     const hashlock = hashHtlcSecret(preimage);
     const account = openWritableEntityAccounts(state).getForWrite(auditPeerId)!;
     account.state.locks = account.state.locks.updated(hashlock, {
-      lockId: hashlock, hashlock, timelock: 1_000_000n, revealBeforeHeight: 1_000, amount: 10n, tokenId: 1,
+      lockId: hashlock, hashlock, timelock: 5_000_000n, revealBeforeHeight: 1_000, amount: 10n, tokenId: 1,
       senderIsLeft: false, createdHeight: 1, createdTimestamp: state.timestamp,
     });
     account.status = 'disputed';
     account.activeDispute = {
-      startedByLeft: true, initialNonce: 1, initialProposerIsLeft: false, jNonce: 0,
+      startedByLeft: weStarted, initialNonce: 1, initialProposerIsLeft: false, jNonce: 0,
       initialProofbodyHash: buildAccountProofBody(account, auditTransformerAddress).proofBodyHash,
       disputeTimeout: 2_000, disputeStartTimestamp: 500, observedOnChain: true, observedBlockNumber: 1,
       starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
     };
-    state.paybook.entries.set(hashlock, {
-      hashlock, secret: preimage, tokenId: 1, amount: 10n, inboundEntity: auditPeerId, createdTimestamp: state.timestamp,
+    const learn = (key: string, value: string) => state.paybook.entries.set(key, {
+      hashlock: key, secret: value, tokenId: 1, amount: 10n, inboundEntity: auditPeerId, createdTimestamp: state.timestamp,
+      secretAckPending: true, secretAckStartedAt: state.timestamp, secretAckDeadlineAt: state.timestamp + 120_000,
     });
-    const recheck = async (): Promise<string[]> => {
-      scheduleHook(state.crontabState!, {
-        id: `dispute-deadline:${auditPeerId}`, triggerAt: state.timestamp, type: 'dispute_deadline', data: { accountId: auditPeerId },
+    const wake = async (): Promise<string[]> => {
+      const outputs = await executeCrontab(env, { entityId: state.entityId, state }, state.crontabState!, {
+        manualBroadcastInInput: false, bookIntentSlot: createBookIntentProgram().openSlot(),
       });
-      const outputs = await executeCrontab(env, { entityId: state.entityId, state }, state.crontabState!, { manualBroadcastInInput: false });
       return outputs.flatMap(output => (output.entityTxs ?? []).map(tx => tx.type));
     };
     const sent = (revealSecrets: { transformer: string; secret: string }[]) => ({
       batch: { ...initJBatch().batch, revealSecrets }, batchHash: ethers.ZeroHash, encodedBatch: '0x', entityNonce: 1,
       firstSubmittedAt: 1, lastSubmittedAt: 1, submitAttempts: 1,
     });
+    // Nothing is known yet, and a secret of a payment outside the disputed state is nobody's evidence.
+    learn(hashHtlcSecret(secret('62')), secret('62'));
+    expect(earliestDerivedDeadline(state)).toBeNull();
+    // T has passed, yet the payment is open for longer: a Hub may learn its secret only now.
+    state.timestamp = 3_000_000;
+    learn(hashlock, preimage);
+    expect(earliestDerivedDeadline(state)).toBe(3_000_000);
     // An unrelated batch is in flight: the draft takes the reveal now and follows it.
-    state.jBatchState = { ...initJBatch(), sentBatch: sent([]) };
-    expect(await recheck()).toEqual(['j_broadcast']);
-    expect(state.jBatchState.batch.revealSecrets).toEqual([{ transformer: auditTransformerAddress, secret: preimage }]);
+    state.jBatchState.sentBatch = sent([]);
+    expect(await wake()).toEqual(['j_broadcast']);
+    const reveal = [{ transformer: auditTransformerAddress, secret: preimage }];
+    expect(state.jBatchState.batch.revealSecrets).toEqual(reveal);
+    expect(earliestDerivedDeadline(state)).toBeNull();
     // The reveal itself is in flight.
-    state.jBatchState = { ...initJBatch(), sentBatch: sent(state.jBatchState.batch.revealSecrets) };
-    expect(await recheck()).toEqual([]);
-    // It is mined. Nothing is left to pay for until the dispute ends.
+    state.jBatchState = { ...initJBatch(), sentBatch: sent(reveal) };
+    expect(earliestDerivedDeadline(state)).toBeNull();
+    // Its batch was aborted: the reveal may not wait behind it.
+    state.jBatchState = { ...initJBatch(), recoveryBatches: [sent(reveal).batch] };
+    expect(await wake()).toEqual(['j_broadcast']);
+    // It is mined: nothing is left to pay for until the dispute ends.
     state.jBatchState = initJBatch();
+    const unmined = structuredClone(state.paybook.entries.get(hashlock)!);
     const program = createBookIntentProgram();
     applyKnownHtlcSecret(state, [], [], hashlock, preimage, 5, 'SecretRevealed', program.openSlot());
     applyBookIntentProgram(state, program);
-    expect(await recheck()).toEqual([]);
-    expect(state.jBatchState.batch.revealSecrets).toEqual([]);
+    expect(earliestDerivedDeadline(state)).toBeNull();
+    // The chain counts no reveal after the deadline.
+    state.paybook.entries.set(hashlock, unmined);
+    expect(earliestDerivedDeadline(state)).toBe(3_000_000);
+    state.timestamp = 5_000_000;
+    expect(earliestDerivedDeadline(state)).toBeNull();
   });
 
   test('S1-3: secret ACK timeout prepareDispute schedules j_broadcast in the same wake frame', async () => {
@@ -439,18 +406,8 @@ describe('audit dispute and HTLC regressions', () => {
     });
     expect(outputs).toEqual([]);
 
-    // Each recheck writes a frame: every 30 s on mainnet, and the last one exactly at the timeout.
-    const nextCheck = async (chainId: number, secondsLeft: number): Promise<number> => {
-      state.config.jurisdiction = { ...auditJurisdiction, chainId };
-      const hook = state.crontabState!.hooks.get(`dispute-deadline:${auditPeerId}`)!;
-      state.timestamp = 2_000_000 - secondsLeft * 1_000;
-      scheduleHook(state.crontabState!, { ...hook, triggerAt: state.timestamp });
-      await executeCrontab(env, { entityId: state.entityId, state }, state.crontabState!, { manualBroadcastInInput: false });
-      return state.crontabState!.hooks.get(`dispute-deadline:${auditPeerId}`)!.triggerAt - state.timestamp;
-    };
-    expect(await nextCheck(auditJurisdiction.chainId, 90)).toBe(1_500);
-    expect(await nextCheck(1, 90)).toBe(30_000);
-    expect(await nextCheck(1, 20)).toBe(20_000);
+    // Each wake writes a frame, so the next one comes exactly at the timeout.
+    expect(state.crontabState.hooks.get(`dispute-deadline:${auditPeerId}`)!.triggerAt).toBe(2_000_000);
   });
 
   test('non-starter still finalizes immediately before timeout when counter-proof changes proofbodyHash', async () => {

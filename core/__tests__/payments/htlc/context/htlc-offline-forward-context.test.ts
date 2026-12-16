@@ -12,7 +12,7 @@ import { openWritableEntityAccounts, entity, makeAccount, makeJurisdiction, make
 import { createOnionEnvelopes } from '../../../../protocol/htlc/codec/envelope';
 import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import type { EntityTx } from '../../../../types/entity-tx';
-import { HTLC_ENFORCEMENT_RESERVE_MS, LIMITS } from '../../../../config/constants';
+import { LIMITS } from '../../../../config/constants';
 import { MalformedEntityFrameInputError } from '../../../../entity/tx/processing/invariant-errors';
 import {
   applyBookIntentProgram,
@@ -314,19 +314,17 @@ test.each([0, 1])('htlc forwarding rejects with next_hop_busy before Paybook mut
     height: 1, timestamp: state.timestamp, jHeight: 0, accountTxs: [lock],
     prevFrameHash: '', accountStateRoot: secret('91'), stateHash: secret('92'),
   };
-  // The shortest window that still ends after the lock, with the reserve its on-chain start needs to be seen.
-  const windowSeconds = Math.ceil((100_000 + HTLC_ENFORCEMENT_RESERVE_MS - state.timestamp) / 1_000);
-  const inputWithWindow = (leftResponseSeconds: number) => ({
+  const accountInput = {
     type: 'accountInput',
     data: {
       kind: 'ack_frame', fromEntityId: source, toEntityId: hub, domain,
-      disputeConfig: { leftResponseSeconds, rightResponseSeconds: 0 },
+      disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       proposal: { frame, frameHanko: secret('93') },
     },
-  } satisfies EntityTx);
-  const prepareWith = (proposal: EntityTx) => materializeHtlcPreparedInfraContext({
+  } satisfies EntityTx;
+  const prepared = await materializeHtlcPreparedInfraContext({
     state,
-    proposalTxs: [proposal],
+    proposalTxs: [accountInput],
     entityEncryptionPublicKey: state.entityEncryptionPublicKey,
     entityEncryptionPrivateKey: hubPrivateKey,
     isEntityOnline: () => true,
@@ -335,12 +333,6 @@ test.each([0, 1])('htlc forwarding rejects with next_hop_busy before Paybook mut
     height: state.height + 1,
     resolveRoute: async () => { throw new Error('test route resolver must not run'); },
   });
-  // A shorter one lets the payer close the Account first: it gets the unrevealed payment back, and the next
-  // hop, in collusion with it, still claims the lock of this Hub.
-  expect((await prepareWith(inputWithWindow(windowSeconds - 1))).entries[0]?.outcome)
-    .toEqual({ kind: 'reject', reason: 'deadline_unsafe' });
-  const accountInput = inputWithWindow(windowSeconds);
-  const prepared = await prepareWith(accountInput);
   expect(prepared.entries).toHaveLength(1);
   expect(prepared.entries[0]?.outcome.kind).toBe('forward');
 

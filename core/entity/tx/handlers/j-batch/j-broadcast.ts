@@ -158,6 +158,19 @@ export const takeBroadcastBatch = (current: JBatch, nowSec: number): {
   return { selected: priority, remainder, disputePriority: true };
 };
 
+/**
+ * The next batch to send. An aborted batch goes before the draft, unless the draft holds time-critical ops:
+ * an exit that is not due yet, or a batch that keeps reverting, must never hold back a reveal or a dispute.
+ */
+const nextBroadcast = (jBatchState: NonNullable<EntityState['jBatchState']>, nowSec: number) => {
+  const recovered = (jBatchState.recoveryBatches ?? []).map((batch, recoveryIndex) => ({
+    recoveryIndex, ...takeBroadcastBatch(batch, nowSec),
+  }));
+  const draft = { recoveryIndex: undefined, ...takeBroadcastBatch(jBatchState.batch, nowSec) };
+  const ordered = draft.disputePriority ? [draft, ...recovered] : [...recovered, draft];
+  return ordered.find(candidate => !isBatchEmpty(candidate.selected));
+};
+
 const prepareBroadcast = (
   jBatchState: NonNullable<EntityState['jBatchState']>,
   timestamp: number,
@@ -210,7 +223,7 @@ const commitBroadcast = (
   prepared: PreparedBroadcast,
   selected: JBatch,
   remainder: JBatch,
-  fromRecovery: boolean,
+  recoveryIndex: number | undefined,
 ): void => {
   jBatchState.sentBatch = {
     batch: cloneJBatch(selected),
@@ -225,10 +238,9 @@ const commitBroadcast = (
     submitAttempts: 0,
     ...(entityTx.data?.feeOverrides ? { feeOverrides: { ...entityTx.data.feeOverrides } } : {}),
   };
-  if (fromRecovery) {
+  if (recoveryIndex !== undefined) {
     const queue = jBatchState.recoveryBatches ?? [];
-    if (isBatchEmpty(remainder)) queue.shift();
-    else queue[0] = remainder;
+    queue.splice(recoveryIndex, 1, ...(isBatchEmpty(remainder) ? [] : [remainder]));
     if (queue.length === 0) delete jBatchState.recoveryBatches;
     else jBatchState.recoveryBatches = queue;
   } else {
@@ -324,11 +336,9 @@ export async function handleJBroadcast(
     return { newState, outputs, jOutputs };
   }
 
-  const recoveryHead = jBatchState.recoveryBatches?.[0];
-  const fromRecovery = Boolean(recoveryHead && !isBatchEmpty(recoveryHead));
-  const sourceBatch = recoveryHead && fromRecovery ? recoveryHead : jBatchState.batch;
-  const { selected, remainder, disputePriority } = takeBroadcastBatch(sourceBatch, Math.floor(newState.timestamp / 1000));
-  if (isBatchEmpty(selected)) return { newState, outputs, jOutputs };
+  const next = nextBroadcast(jBatchState, Math.floor(newState.timestamp / 1000));
+  if (!next) return { newState, outputs, jOutputs };
+  const { selected, remainder, disputePriority, recoveryIndex } = next;
   refreshBroadcastDisputeArguments(selected, newState, env, bookIntentSlot);
   const prepared = prepareBroadcast(
     jBatchState,
@@ -340,7 +350,7 @@ export async function handleJBroadcast(
     signerId,
   );
   jOutputs.push({ jurisdictionName: jurisdiction.name, jTxs: [prepared.jTx] });
-  commitBroadcast(jBatchState, newState.timestamp, entityTx, prepared, selected, remainder, fromRecovery);
+  commitBroadcast(jBatchState, newState.timestamp, entityTx, prepared, selected, remainder, recoveryIndex);
   // IMPORTANT: do not advance entityNonce optimistically here.
   // If network submission fails, optimistic increment causes permanent nonce desync.
   // entityNonce is advanced only when HankoBatchProcessed is observed.

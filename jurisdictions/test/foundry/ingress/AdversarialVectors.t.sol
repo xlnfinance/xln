@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {XlnFixture} from "../helpers/XlnFixture.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
+import {ClauseEvaluator} from "../../../solidity/ClauseEvaluator.sol";
 import "../../../solidity/EntityTypes.sol";
 import "../../../solidity/HankoVerifier.sol";
 import "../../../solidity/HashLadder.sol";
@@ -334,15 +335,8 @@ contract AdversarialVectorsTest is XlnFixture {
     assertEq(dep._reserves(entity[2], TOKEN_ERC20), 40, "second FIFO creditor gets remainder after first settles");
   }
 
-  function test_disputeFinalizeAtDeadlineMinusOneRevertsThenSucceedsAtExactDeadline() public {
-    ProofBody memory pb;
-    pb.watchSeed = keccak256("deadline-boundary");
-    pb.leftResponseSeconds = LEFT_RESPONSE_SECONDS;
-    pb.rightResponseSeconds = RIGHT_RESPONSE_SECONDS;
-    pb.tokenIds = new uint256[](1);
-    pb.tokenIds[0] = TOKEN_ERC20;
-    pb.offdeltas = new Int512[](1);
-    pb.offdeltas[0] = WideMath.fromInt(0);
+  /// Actor 0 starts a dispute with actor 1's signature; the result closes it from actor 0's side.
+  function _startDispute(ProofBody memory pb) internal returns (Batch memory fin, uint256 disputeTimeout) {
     bytes32 pbHash = keccak256(abi.encode(pb));
     bytes memory key = XlnHanko.accountKey(entity[0], entity[1]);
     bool proposerIsLeft = entity[1] < entity[0];
@@ -363,8 +357,8 @@ contract AdversarialVectorsTest is XlnFixture {
     });
     assertTrue(_submit(0, start));
 
-    (, uint256 disputeTimeout, , , , , , , , , , , , , ) = dep._accounts(key);
-    Batch memory fin = XlnHanko.emptyBatch();
+    (, disputeTimeout, , , , , , , , , , , , , ) = dep._accounts(key);
+    fin = XlnHanko.emptyBatch();
     fin.disputeFinalizations = new FinalDisputeProof[](1);
     fin.disputeFinalizations[0] = FinalDisputeProof({
       counterentity: entity[1],
@@ -379,11 +373,61 @@ contract AdversarialVectorsTest is XlnFixture {
       startedByLeft: entity[0] < entity[1],
       cooperative: false
     });
+  }
+
+  function _proofBody(string memory seed) internal pure returns (ProofBody memory pb) {
+    pb.watchSeed = keccak256(bytes(seed));
+    pb.leftResponseSeconds = LEFT_RESPONSE_SECONDS;
+    pb.rightResponseSeconds = RIGHT_RESPONSE_SECONDS;
+    pb.tokenIds = new uint256[](1);
+    pb.tokenIds[0] = TOKEN_ERC20;
+    pb.offdeltas = new Int512[](1);
+    pb.offdeltas[0] = WideMath.fromInt(0);
+  }
+
+  function test_disputeFinalizeAtDeadlineMinusOneRevertsThenSucceedsAtExactDeadline() public {
+    (Batch memory fin, uint256 disputeTimeout) = _startDispute(_proofBody("deadline-boundary"));
 
     vm.warp(disputeTimeout - 1);
     _expectSubmitReverts(0, fin);
 
     vm.warp(disputeTimeout);
     assertTrue(_submit(0, fin));
+  }
+
+  /// A Hub (actor 0) forwarded a payment of actor 1 and learns the secret only near its deadline. Closing
+  /// before it would return the payment to its payer, and the Hub would have paid the recipient alone.
+  function test_payerCannotCloseBeforeTheHubCanRevealAForwardedPayment() public {
+    uint256 amount = 70;
+    bytes32 secret = keccak256("forwarded");
+    uint256 deadline = vm.getBlockTimestamp() + DISPUTE_WINDOW_SECONDS + 100;
+    ClauseEvaluator.Batch memory clauses;
+    clauses.payment = new ClauseEvaluator.Payment[](1);
+    clauses.payment[0] =
+      ClauseEvaluator.Payment(0, SignedAmount(entity[1] < entity[0], amount), deadline, keccak256(abi.encode(secret)));
+    Allowance[] memory allowances = new Allowance[](1);
+    allowances[0] = Allowance(0, amount, amount);
+    ProofBody memory pb = _proofBody("forwarded-payment");
+    pb.transformers = new TransformerClause[](1);
+    pb.transformers[0] = TransformerClause(address(clauseEvaluator), abi.encode(clauses), allowances);
+    dep.mintToReserve(entity[1], TOKEN_ERC20, amount);
+
+    (Batch memory fin, uint256 disputeTimeout) = _startDispute(pb);
+    Batch memory payerFin = abi.decode(abi.encode(fin), (Batch));
+    payerFin.disputeFinalizations[0].counterentity = entity[0];
+    _expectSubmitReverts(1, payerFin);
+    vm.warp(disputeTimeout);
+    _expectSubmitReverts(1, payerFin);
+
+    vm.warp(deadline);
+    _expectSubmitReverts(1, payerFin);
+    Batch memory reveal = XlnHanko.emptyBatch();
+    reveal.revealSecrets = new SecretReveal[](1);
+    reveal.revealSecrets[0] = SecretReveal(address(clauseEvaluator), secret);
+    assertTrue(_submit(0, reveal));
+
+    vm.warp(deadline + 1);
+    assertTrue(_submit(1, payerFin));
+    assertEq(dep._reserves(entity[0], TOKEN_ERC20), amount, "the Hub is paid what it forwarded");
   }
 }

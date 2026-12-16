@@ -4,10 +4,7 @@ import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
-import { batchAddRevealSecret } from '../../../../jurisdiction/machine/batch';
 import { requireAccountClauseEvaluatorAddress } from '../../../../account/consensus/helpers';
-import { collectKnownDisputeSecretsForState } from '../../../dispute-arguments';
-import { isUsableContractAddress } from '../../../../jurisdiction/machine/contract-address';
 import { shortId } from '../../../../support/logger';
 import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
 import {
@@ -16,7 +13,7 @@ import {
   warnDisputeUnlessQuiet,
 } from './shared';
 import { admitDisputeFinalize } from './finalize-admission';
-import { proofBodyPullDeadline } from './start-admission';
+import { proofBodyRevealDeadline } from './start-admission';
 import { scheduleHook } from '../../../scheduler';
 import {
   countDeferredHashLadderReveals,
@@ -41,37 +38,14 @@ import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-upda
 
 type FinalizeTx = Extract<EntityTx, { type: 'disputeFinalize' }>;
 
-const collectRegistryPublication = (
-  tx: FinalizeTx,
-  state: EntityState,
-  account: AccountReplica,
-  counterpartyId: string,
-  env: EntityRuntimeContext,
-): { secrets: string[]; transformerAddress: string } => {
-  const secrets = tx.data.useOnchainRegistry
-    ? collectKnownDisputeSecretsForState(
-        account,
-        state,
-        counterpartyId,
-      )
-    : [];
-  const transformerAddress = secrets.length > 0
-    ? requireAccountClauseEvaluatorAddress(env.state, account.state)
-    : '';
-  if (secrets.length > 0 && !isUsableContractAddress(transformerAddress)) {
-    throw haltRuntimeFailure("DISPUTE_FINALIZE_MISSING_CLAUSE_EVALUATOR_ADDRESS", 'DISPUTE_FINALIZE_MISSING_CLAUSE_EVALUATOR_ADDRESS');
-  }
-  return { secrets, transformerAddress };
-};
-
 /**
  * Timing gate mirrors Account.sol:
- * - no pulls: the non-starter may immediately accept the state selected and
- *   signed by the starter; its fresh outer Hanko makes that mutual consent
+ * - no Payments or Pulls: the non-starter may immediately accept the state
+ *   selected and signed by the starter; its fresh outer Hanko makes that mutual consent
  * - the starter has no fresh response from its peer and therefore waits T
- * - pulls present: both wait strictly after max(T, every signed Pull deadline)
+ * - Payments or Pulls present: both wait strictly after max(T, every signed reveal deadline)
  * Role is security authority, not presentation metadata. Never collapse these
- * branches into a generic pull-free fast path.
+ * branches into a generic fast path.
  */
 const resolveFinalizeSubmitNotBefore = (
   state: EntityState,
@@ -87,43 +61,43 @@ const resolveFinalizeSubmitNotBefore = (
   const timeoutSec = toUnixS(Number(activeDispute.disputeTimeout || 0));
   const nowSec = unixMsToUnixSFloor(toUnixMs(Number(state.timestamp || 0)));
 
-  const pullDeadline = proofBodyPullDeadline(
+  const revealDeadline = proofBodyRevealDeadline(
     selection.finalProofbody,
     requireAccountClauseEvaluatorAddress(env.state, account.state),
   );
-  const hasPulls = pullDeadline !== undefined;
+  const awaitsReveal = revealDeadline !== undefined;
   const callerIsLeft = account.state.leftEntity === state.entityId;
   const callerIsStarter = callerIsLeft === activeDispute.startedByLeft;
   const hasSelectedCounterProof = activeDispute.selectedCounterNonce !== undefined;
-  const baseSubmitAt = hasPulls ? Math.max(timeoutSec, pullDeadline) + 1 : timeoutSec;
+  const baseSubmitAt = awaitsReveal ? Math.max(timeoutSec, revealDeadline) + 1 : timeoutSec;
   // Mirror Court._starterMinFinalizeTime: starter grants the non-starter an
-  // exclusive response window from max(T, pullDeadline) + 1 whenever either a
-  // counter-proof was selected or the ProofBody includes Pulls.
-  const nonStarterGrace = callerIsStarter && (hasSelectedCounterProof || hasPulls)
+  // exclusive response window from max(T, revealDeadline) + 1 whenever either a
+  // counter-proof was selected or the ProofBody includes Payments or Pulls.
+  const nonStarterGrace = callerIsStarter && (hasSelectedCounterProof || awaitsReveal)
     ? (activeDispute.startedByLeft
         ? Number(selection.finalProofbody.rightResponseSeconds || 0)
         : Number(selection.finalProofbody.leftResponseSeconds || 0))
     : 0;
   const submitAt = baseSubmitAt + nonStarterGrace;
-  if (hasPulls && nowSec < submitAt) {
+  if (awaitsReveal && nowSec < submitAt) {
     if (state.crontabState) scheduleHook(state.crontabState, {
       id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
       triggerAt: unixSToUnixMsClamped(toUnixS(submitAt)),
       type: 'dispute_deadline', data: { accountId: counterpartyId },
     });
-    addMessage(state, `⏳ Pull finalization waits until ${submitAt}`);
+    addMessage(state, `⏳ Finalization waits until ${submitAt}`);
     return undefined;
   }
   if (
-    hasPulls
+    awaitsReveal
     && selection.shouldUseCounterProof
     && activeDispute.selectedCounterNonce === undefined
   ) {
-    addMessage(state, '⏳ Pull counter-proof must be locked on-chain before finalization');
+    addMessage(state, '⏳ Counter-proof must be locked on-chain before finalization');
     return undefined;
   }
   if (timeoutSec > 0 && nowSec >= submitAt) {
-    return hasPulls || callerIsStarter || hasSelectedCounterProof ? toUnixS(submitAt) : null;
+    return awaitsReveal || callerIsStarter || hasSelectedCounterProof ? toUnixS(submitAt) : null;
   }
   if (hasSelectedCounterProof && callerIsStarter && nowSec >= timeoutSec && nowSec < submitAt) {
     if (state.crontabState) scheduleHook(state.crontabState, {
@@ -135,26 +109,26 @@ const resolveFinalizeSubmitNotBefore = (
     return undefined;
   }
   // Once Solidity has selected a registered counter-proof, neither side may
-  // execute it before T—even when its ProofBody has no Pulls. The immediate
+  // execute it before T—even when its ProofBody has no Payments or Pulls. The immediate
   // non-starter path below applies only to the starter-selected initial state.
   if (hasSelectedCounterProof) {
     addMessage(state, `❌ selected counter-proof cannot finalize before timeout: nowSec=${nowSec}, timeoutSec=${timeoutSec}`);
     return undefined;
   }
-  if (!hasPulls) {
+  if (!awaitsReveal) {
     if (!callerIsStarter) return null;
   }
 
   addMessage(
     state,
     `❌ disputeFinalize too early: nowSec=${nowSec}, timeoutSec=${timeoutSec}` +
-      `${hasPulls ? ', pulls=yes' : ', starter-unilateral'}`,
+      `${awaitsReveal ? ', awaits reveals' : ', starter-unilateral'}`,
   );
   warnDisputeUnlessQuiet(env, 'finalize.too_early', {
     counterparty: shortId(counterpartyId),
     nowSec,
     timeoutSec,
-    hasPulls,
+    awaitsReveal,
   });
   return undefined;
 };
@@ -162,15 +136,11 @@ const resolveFinalizeSubmitNotBefore = (
 const queueDisputeFinalize = (
   state: EntityState,
   proof: FinalProofPayload,
-  registry: { secrets: string[]; transformerAddress: string },
   submitNotBeforeTimestamp: UnixS | null,
 ): void => {
   const jBatchState = state.jBatchState;
   if (!jBatchState) {
     throw haltRuntimeFailure('DISPUTE_FINALIZE_BATCH_STATE_MISSING', 'DISPUTE_FINALIZE_BATCH_STATE_MISSING');
-  }
-  for (const secret of registry.secrets) {
-    batchAddRevealSecret(jBatchState, registry.transformerAddress, secret);
   }
   jBatchState.batch.disputeFinalizations.push({
     ...proof,
@@ -306,13 +276,6 @@ export const handleDisputeFinalize = async (
     selection,
     env,
   );
-  const registry = collectRegistryPublication(
-    entityTx,
-    newState,
-    account,
-    counterpartyId,
-    env,
-  );
   disputeLog.debug('finalize.proof_selected', {
     counterparty: shortId(counterpartyId),
     mode: selection.shouldUseCounterProof ? 'counter' : 'unilateral',
@@ -332,7 +295,7 @@ export const handleDisputeFinalize = async (
     return { newState, outputs };
   }
   // F3: never co-batch hash-ladder reveals with finalize. A chain tip still
-  // before disputeTimeout reverts PullRevealWindowActive and drops the reveal
+  // before disputeTimeout reverts RevealWindowActive and drops the reveal
   // with the finalize in the same processBatch. Flush reveals via j_broadcast.
   if (deferFinalizeForPendingReveals(newState, outputs, counterpartyId, account)) {
     return { newState, outputs };
@@ -340,7 +303,6 @@ export const handleDisputeFinalize = async (
   queueDisputeFinalize(
     newState,
     finalProof,
-    registry,
     submitNotBeforeTimestamp,
   );
   if (!account.activeDispute) {

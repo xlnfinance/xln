@@ -12,7 +12,7 @@ import { buildBoardExpiryOwnerMessage } from '../../../node/watchtower/http';
 import { startStandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
 import { encryptTowerPayloadForWatchSeed } from '../../../node/storage/recovery/bundle/crypto';
 import { serializeTaggedJson } from '../../../protocol/serialization';
-import { PROOF_BODY_ABI } from '../../../protocol/dispute/proof-body';
+import { BATCH_ABI, PROOF_BODY_ABI } from '../../../protocol/dispute/proof-body';
 import { encodeInt512 } from '../../../protocol/crypto/abi-money';
 import { Depository__factory, EntityRegistry__factory } from '../../../../jurisdictions/typechain-types/index.ts';
 import type { PendingDisputeWake, PushNotificationV1, PushSender, StoredPushRegistration } from '../../../node/watchtower/push/types';
@@ -30,6 +30,7 @@ const WATCHED = `0x${'aa'.repeat(32)}`;
 const COUNTER = `0x${'bb'.repeat(32)}`;
 const DEPOSITORY = '0x1111111111111111111111111111111111111111';
 const REGISTRY = '0x2222222222222222222222222222222222222222';
+const CLAUSE_EVALUATOR = '0x3333333333333333333333333333333333333333';
 const RUNTIME_ID = `0x${'99'.repeat(20)}`;
 
 const makeProofBody = (watchSeed: string): Record<string, unknown> => ({
@@ -53,6 +54,8 @@ const buildActiveDisputeSweepFixture = async (opts: {
   minSequenceOnChain?: bigint;
   pairMinSequenceOnChain?: bigint;
   submitThrows?: Error;
+  /** The counter-proof is registered, T has passed and a payment can still be revealed for that many seconds after T. */
+  paymentOpenAfterTimeout?: bigint;
 }) => {
   const dir = mkdtempSync(join(tmpdir(), 'xln-wt-harden-'));
   const store: WatchtowerStore = createWatchtowerStore({
@@ -61,17 +64,30 @@ const buildActiveDisputeSweepFixture = async (opts: {
   });
   const initialBody = makeProofBody(WATCH_SEED);
   const initialBodyHash = encodeBodyHash(initialBody);
-  const finalBody = makeProofBody(WATCH_SEED);
-  const finalBodyHash = encodeBodyHash(finalBody);
   const disputeStartTimestamp = 1_700_000_000n;
   const disputeTimeout = disputeStartTimestamp + 120n;
+  const openPayment = opts.paymentOpenAfterTimeout === undefined ? [] : [{
+    transformerAddress: CLAUSE_EVALUATOR,
+    encodedBatch: abiCoder.encode([ParamType.from(BATCH_ABI)], [{
+      payment: [{
+        deltaIndex: 0n, amount: { negative: false, magnitude: 5n },
+        revealedUntilTimestamp: disputeTimeout + opts.paymentOpenAfterTimeout, hash: ZeroHash,
+      }],
+      swap: [], pull: [], loans: [],
+    }]),
+    allowances: [],
+  }];
+  const finalBody = { ...makeProofBody(WATCH_SEED), transformers: openPayment };
+  const finalBodyHash = encodeBodyHash(finalBody);
+  const [counterNonce, counterHash] = openPayment.length > 0 ? [4n, finalBodyHash] : [0n, ZeroHash];
+  const nowOnChain = Number(disputeStartTimestamp) + (openPayment.length > 0 ? 130 : 100);
   const startedByLeft = WATCHED < COUNTER;
   const initialArgsCommit = keccak256(abiCoder.encode(['bytes', 'bool', 'uint256'], ['0x', startedByLeft, disputeStartTimestamp]));
   const counterArgsCommit = keccak256(abiCoder.encode(['bytes', 'bool', 'uint256'], ['0x', startedByLeft, disputeStartTimestamp]));
   const disputeHash = keccak256(
     solidityPacked(
       ['uint256', 'bool', 'bool', 'uint256', 'uint32', 'uint32', 'bytes32', 'uint256', 'bytes32', 'bytes32', 'bytes32', 'uint256', 'bytes32', 'bool'],
-      [1n, startedByLeft, false, disputeTimeout, 60, 60, initialBodyHash, disputeStartTimestamp, initialArgsCommit, counterArgsCommit, ZeroHash, 0n, ZeroHash, false],
+      [1n, startedByLeft, false, disputeTimeout, 60, 60, initialBodyHash, disputeStartTimestamp, initialArgsCommit, counterArgsCommit, ZeroHash, counterNonce, counterHash, false],
     ),
   );
   const lookupKey = `0x${'cc'.repeat(32)}`;
@@ -168,7 +184,7 @@ const buildActiveDisputeSweepFixture = async (opts: {
     providerFactory: () => ({
       getBlockNumber: async () => 50,
       getBlock: async (n: string | number) => ({
-        timestamp: Number(disputeStartTimestamp) + (Number(n) === 50 ? 100 : Number(n)),
+        timestamp: Number(n) === 50 ? nowOnChain : Number(disputeStartTimestamp) + Number(n),
       }),
       getLogs: async () => [{ topics: disputeStartedEvent.topics, data: disputeStartedEvent.data }],
       call: async ({ data }: { to: string; data: string }) => {
@@ -190,8 +206,8 @@ const buildActiveDisputeSweepFixture = async (opts: {
         rightResponseSeconds: 60n,
         disputeInitialProofbodyHash: initialBodyHash,
         disputeInitialProposerIsLeft: false,
-        disputeCounterNonce: 0n,
-        disputeCounterProofbodyHash: ZeroHash,
+        disputeCounterNonce: counterNonce,
+        disputeCounterProofbodyHash: counterHash,
         disputeCounterProposerIsLeft: false,
         starterInitialArgumentsCommitment: initialArgsCommit,
         starterCounterArgumentsCommitment: counterArgsCommit,
@@ -251,6 +267,24 @@ describe('Watchtower hardening', () => {
       expect(fixture.getSubmitCalls()).toBe(0);
       const receipts = await fixture.store.listActionReceipts(fixture.lookupKey);
       expect(receipts[0]?.error).toBe('WATCHTOWER_APPOINTMENT_REVOKED');
+    } finally {
+      await fixture.store.close();
+      rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  });
+
+  test.each([[60n, 0], [5n, 1]] as const)('after T the tower finalizes only once no payment can be revealed, open for %d s', async (paymentOpenAfterTimeout, submitted) => {
+    const towerWallet = Wallet.createRandom();
+    const fixture = await buildActiveDisputeSweepFixture({ towerWallet, appointmentSequence: 4, paymentOpenAfterTimeout });
+    try {
+      const result = await runWatchtowerSweep(fixture.store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: fixture.providerFactory as never,
+        contractFactory: fixture.contractFactory as never,
+        now: () => 1_700_000_200_000,
+      });
+      expect(result).toEqual({ scanned: 1, submitted, skipped: 1 - submitted, errors: 0 });
+      expect(fixture.getSubmitCalls()).toBe(submitted);
     } finally {
       await fixture.store.close();
       rmSync(fixture.dir, { recursive: true, force: true });

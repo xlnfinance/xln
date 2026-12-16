@@ -15,9 +15,9 @@ interface ClockCase {
 
 const CASES: readonly ClockCase[] = [
   {
-    label: '01 · Non-Starter Pull-Free (t = S)',
+    label: '01 · Non-Starter Reveal-Free (t = S)',
     isStarter: false, starterIsLeft: false, hasPull: false, hasCounter: false, wL: 24, wR: 1, pullD: 0, wLR: 2,
-    note: 'Non-starter on a Pull-free state (no pre-locked counter-proof) may accept initial state or pass a higher Pull-free FinalDisputeProof at t = S.',
+    note: 'Non-starter on a state without Payments and Pulls (no pre-locked counter-proof) may accept it or pass a higher one of the same kind at t = S.',
   },
   {
     label: '02 · Starter Timeout, No Counter (T = 25h)',
@@ -30,9 +30,9 @@ const CASES: readonly ClockCase[] = [
     note: 'Left started (W_L=24h, W_R=1h, W_lastResort=0.5h < W_R): starter finalizing the registered counter-proof waits T + W_R = 26h while Right non-starter may finalize at T = 25h.',
   },
   {
-    label: '04 · Cross-J Pull Barrier (max(T, D) + 1s)',
+    label: '04 · Reveal Barrier (max(T, D) + 1s)',
     isStarter: false, starterIsLeft: false, hasPull: true, hasCounter: true, wL: 12, wR: 1, pullD: 20, wLR: 2,
-    note: 'Pull-bearing winning state waits past max(T=13h, D=20h) + 1s so HashLadder reveals at D settle before finalization.',
+    note: 'A winning state with a Payment or Pull waits past max(T=13h, D=20h) + 1s so reveals until D settle before finalization.',
   },
 ];
 
@@ -61,7 +61,7 @@ export function buildDisputeTimelineSimulator(): HTMLElement {
   const toggleBar = el('div', 'xln-sim-presets');
   const bRole = el('button', 'xln-sim-preset', 'Finalizer: Starter');
   const bSide = el('button', 'xln-sim-preset', 'Starter Side: Left');
-  const bPull = el('button', 'xln-sim-preset', 'Pull Clauses: None');
+  const bPull = el('button', 'xln-sim-preset', 'Payments and Pulls: None');
   const bCnt = el('button', 'xln-sim-preset', 'Counter-Proof < T: None');
   for (const b of [bRole, bSide, bPull, bCnt]) b.type = 'button';
   toggleBar.append(bRole, bSide, bPull, bCnt);
@@ -93,7 +93,7 @@ export function buildDisputeTimelineSimulator(): HTMLElement {
   const controls = el('div', 'xln-sim-controls');
   const sWL = makeRangeControl('Left Window W_L', 1, 24, 1, wL, (v) => `${v} h`, (v) => { wL = v; markCustom(); render(); });
   const sWR = makeRangeControl('Right Window W_R', 1, 24, 1, wR, (v) => `${v} h`, (v) => { wR = v; markCustom(); render(); });
-  const sD = makeRangeControl('Max Pull Deadline D', 0, 36, 1, pullD, (v) => `${v} h`, (v) => { pullD = v; markCustom(); render(); });
+  const sD = makeRangeControl('Last Reveal Deadline D', 0, 36, 1, pullD, (v) => `${v} h`, (v) => { pullD = v; markCustom(); render(); });
   const sWT = makeRangeControl('Watchtower W_lastResort', 0.5, 8, 0.5, wLastResort, (v) => `${v} h`, (v) => { wLastResort = v; markCustom(); render(); });
   controls.append(sWL.wrap, sWR.wrap, sD.wrap, sWT.wrap);
 
@@ -112,7 +112,7 @@ export function buildDisputeTimelineSimulator(): HTMLElement {
 
     bRole.textContent = isStarter ? 'Finalizer: Starter' : 'Finalizer: Non-Starter';
     bSide.textContent = starterIsLeft ? `Starter: Left (W_non=${wR}h)` : `Starter: Right (W_non=${wL}h)`;
-    bPull.textContent = hasPull ? `Pull Clauses: Active (D=${pullD}h)` : 'Pull Clauses: None';
+    bPull.textContent = hasPull ? `Payments and Pulls: Active (D=${pullD}h)` : 'Payments and Pulls: None';
     bCnt.textContent = hasCounter ? 'Registered Counter < T: Yes' : 'Registered Counter < T: None';
     bRole.classList.toggle('active', isStarter);
     bSide.classList.toggle('active', starterIsLeft);
@@ -129,7 +129,7 @@ export function buildDisputeTimelineSimulator(): HTMLElement {
     let earliest = T;
     let rule = 'T = S + W_L + W_R (initial proof)';
     if (!hasPull && !isStarter && !hasCounter) {
-      earliest = 0; rule = 'S (direct Pull-free finalize)';
+      earliest = 0; rule = 'S (direct finalize, nothing to reveal)';
     } else if (!hasPull && !isStarter && hasCounter) {
       earliest = T; rule = 'T (non-starter registered counter)';
     } else if (!hasPull && isStarter && hasCounter) {

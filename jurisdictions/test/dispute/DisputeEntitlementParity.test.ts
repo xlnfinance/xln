@@ -589,7 +589,9 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
       } else {
         expect(disputeStartMs).to.be.lessThan(covenant.openedAt + covenant.termMs);
       }
-      const finalizeAt = index % 2 === 0 ? timeout : timeout + 1n;
+      // An unrevealed payment holds the dispute open until its deadline has passed.
+      const earliest = revealHtlc ? timeout : htlc.timelock / 1000n + 1n;
+      const finalizeAt = index % 2 === 0 ? earliest : earliest + 1n;
       await networkHelpers.time.setNextBlockTimestamp(Number(finalizeAt));
 
       const finalizeReceipt = await finalize();

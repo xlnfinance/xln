@@ -55,7 +55,7 @@ On J, end-user wallets and hubs execute the same Entity rules with no on-chain p
 
 | Setting | Hub default | User default | Source |
 |---|---|---|---|
-| Dispute response window (between two Hubs LEFT takes the long one) | `1 h` | `24 h` | `core/account/config/dispute-config.ts` |
+| Dispute response window | `1 h` | `24 h` | `core/account/config/dispute-config.ts` |
 | Multi-account coordination | Runs Paybook, Orderbook, Lendbook | Client intents | `core/books/` |
 
 A single key, a `3-of-5` board, or nested corporate Entities all authorize transitions with a Hanko witness ([hanko.md](../architecture/hanko.md)).

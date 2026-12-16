@@ -1,6 +1,10 @@
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { initCrontab } from '../../../entity/scheduler';
+import { earliestDerivedDeadline } from '../../../entity/scheduler/derived-deadlines';
+import { collectDueScheduledWakeJobs } from '../../../runtime/mempool/scheduled-wake';
 import { handleScheduledWakeEntityTx } from '../../../entity/tx/handlers/system/scheduled-wake';
+import { applyKnownHtlcSecret } from '../../../entity/tx/j-events-htlc';
+import { applyBookIntentProgram, createBookIntentProgram } from '../../../entity/books/book-intents';
 import { expect, test } from 'bun:test';
 import { Wallet, ZeroHash, keccak256 } from 'ethers';
 import { registerSignerKey } from '../../../account/crypto';
@@ -46,14 +50,13 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
     env.state.jReplicas.get(jurisdiction.name)!.contracts.clauseEvaluator = adapter.addresses.clauseEvaluator;
     const secret = `0x${'61'.repeat(32)}`;
     const hashlock = hashHtlcSecret(secret);
-    const lockId = `0x${'71'.repeat(32)}`;
-    if (secretAt !== 'none') account.state.locks = account.state.locks.updated(lockId, {
-      lockId, hashlock, timelock: 10_000_000n, revealBeforeHeight: 10_000,
+    if (secretAt !== 'none') account.state.locks = account.state.locks.updated(hashlock, {
+      lockId: hashlock, hashlock, timelock: 10_000_000n, revealBeforeHeight: 10_000,
       amount: 10n, tokenId: 1, senderIsLeft: false, createdHeight: 1, createdTimestamp: 1000,
     });
     const learnSecret = (target: typeof state) => target.paybook.entries.set(hashlock, {
-      hashlock, secret, tokenId: 1, amount: 10n, inboundEntity: bob.id, inboundLockId: lockId,
-      createdTimestamp: target.timestamp,
+      hashlock, secret, tokenId: 1, amount: 10n, inboundEntity: bob.id, createdTimestamp: target.timestamp,
+      secretAckPending: true, secretAckStartedAt: target.timestamp, secretAckDeadlineAt: target.timestamp + 120_000,
     });
     if (secretAt === 'ingress') learnSecret(state);
     const committed = buildAccountProofBodyFromJurisdictions(env.state, account);
@@ -121,27 +124,50 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
       queued.batch = createEmptyBatch();
     }
     queued.entityNonce = Number(funded.nextNonce);
-    const hook = result.newState.crontabState!.hooks.get(`dispute-deadline:${bob.id}`)!;
-    result.newState.timestamp = hook.triggerAt;
-    const wake = await handleScheduledWakeEntityTx(env, result.newState, {
-      type: 'scheduledWake', data: { version: 1, proposerSignerId: signer, dueAt: hook.triggerAt,
-        jobs: [{ kind: 'hook', id: hook.id, dueAt: hook.triggerAt }] },
-    }, false);
-    const broadcastTx = wake.approvedEntityTxs?.find(tx => tx.type === 'j_broadcast');
-    if (!broadcastTx || broadcastTx.type !== 'j_broadcast') throw new Error('QUEUED_EXIT_WAKE_MISSING');
-    const broadcast = await handleJBroadcast(wake.newState, broadcastTx, env);
-    expect(broadcast.jOutputs).toHaveLength(1);
-    const sent = broadcast.newState.jBatchState!.sentBatch!;
-    expect(sent.batch.revealSecrets).toHaveLength(0);
-    expect(sent.batch.disputeFinalizations[0]!.starterArguments).toBe('0x');
-    const signedExit = prepareSignedBatch(sent.batch, alice.id, alice.wallet.privateKey, 31337n,
-      adapter.addresses.depository, funded.nextNonce);
-    if (secretAt === 'none') expect(signedExit.encodedBatch).toBe(encodeJBatch(expected));
-    expect(hook.triggerAt).toBeLessThan(10_000_000);
-    vm.beginJurisdictionBlock(hook.triggerAt);
-    const exit = await adapter.processBatch(alice.id, signedExit.encodedBatch, signedExit.hankoData, signedExit.nextNonce);
-    vm.endJurisdictionBlock();
-    expect(exit.events.some(event => event.name === 'DisputeFinalized')).toBe(true);
+    const broadcastNext = async () => {
+      for (;;) {
+        const due = Math.min(earliestDerivedDeadline(result.newState) ?? Infinity,
+          result.newState.crontabState!.hooks.get(`dispute-deadline:${bob.id}`)!.triggerAt);
+        result.newState.timestamp = Math.max(result.newState.timestamp, due);
+        const at = result.newState.timestamp;
+        const wake = await handleScheduledWakeEntityTx(env, result.newState, {
+          type: 'scheduledWake', data: { version: 1, proposerSignerId: signer, dueAt: due,
+            jobs: collectDueScheduledWakeJobs(result.newState, at, true) },
+        }, false, createBookIntentProgram().openSlot());
+        result.newState = wake.newState;
+        const broadcastTx = wake.approvedEntityTxs?.find(tx => tx.type === 'j_broadcast');
+        if (broadcastTx?.type !== 'j_broadcast') continue;
+        const broadcast = await handleJBroadcast(wake.newState, broadcastTx, env);
+        expect(broadcast.jOutputs).toHaveLength(1);
+        result.newState = broadcast.newState;
+        const jBatchState = broadcast.newState.jBatchState!;
+        const { batch } = jBatchState.sentBatch!;
+        const signed = prepareSignedBatch(batch, alice.id, alice.wallet.privateKey, 31337n,
+          adapter.addresses.depository, BigInt(jBatchState.entityNonce!));
+        vm.beginJurisdictionBlock(at);
+        const mined = await adapter.processBatch(alice.id, signed.encodedBatch, signed.hankoData, signed.nextNonce);
+        vm.endJurisdictionBlock();
+        return { batch, encoded: signed.encodedBatch, at, nonce: signed.nextNonce, mined };
+      }
+    };
+    if (secretAt !== 'none') {
+      // The secret goes out at once, although the exit queued before it waits for the reveal deadline.
+      const reveal = await broadcastNext();
+      expect(reveal.at).toBeLessThan(10_000_000);
+      expect(reveal.batch.revealSecrets.map(entry => entry.secret)).toEqual([secret]);
+      expect(reveal.batch.disputeFinalizations).toHaveLength(0);
+      const program = createBookIntentProgram();
+      applyKnownHtlcSecret(result.newState, [], [], hashlock, secret, 2, 'SecretRevealed', program.openSlot());
+      applyBookIntentProgram(result.newState, program);
+      delete result.newState.jBatchState!.sentBatch;
+      result.newState.jBatchState!.entityNonce = Number(reveal.nonce);
+    }
+    const exit = await broadcastNext();
+    expect(exit.batch.revealSecrets).toHaveLength(0);
+    expect(exit.batch.disputeFinalizations[0]!.starterArguments).toBe('0x');
+    if (secretAt === 'none') expect(exit.encoded).toBe(encodeJBatch(expected));
+    else expect(exit.at).toBe(10_000_000);
+    expect(exit.mined.events.some(event => event.name === 'DisputeFinalized')).toBe(true);
     expect(await adapter.getCollateral(alice.id, bob.id, 1)).toBe(0n);
     expect(await adapter.getReserves(alice.id, 1)).toBe(secretAt === 'none' ? 99n : 109n);
     expect(await adapter.getReserves(bob.id, 1)).toBe(secretAt === 'none' ? 1n : 91n);

@@ -72,44 +72,57 @@ export const validateCrossJurisdictionDisputeRoute = (
  * transformers are ignored here; they are not the pull settlement path.
  */
 /**
- * True when the signed ProofBody encodes at least one canonical Pull.
+ * The canonical clauses of a signed ProofBody.
  *
  * An ABI-compatible custom transformer is still opaque executable logic: its
  * tuple shape does not grant it ClauseEvaluator timing semantics. Conversely,
  * malformed bytes addressed to the canonical ClauseEvaluator must fail loud,
  * exactly as Solidity abi.decode would, rather than being misclassified as a
- * pull-free proof eligible for the role-gated non-starter acceptance path.
+ * reveal-free proof eligible for the role-gated non-starter acceptance path.
  */
-export const proofBodyPullDeadline = (
+const canonicalClauses = (
   proofBody: ProofBodyStruct,
   canonicalClauseEvaluatorAddress: string,
-): number | undefined => {
+): { pulls: number; deadlines: number[] } => {
   if (!ethers.isAddress(canonicalClauseEvaluatorAddress)) {
     throw haltRuntimeFailure("DISPUTE_CLAUSE_EVALUATOR_ADDRESS_INVALID", `DISPUTE_CLAUSE_EVALUATOR_ADDRESS_INVALID:${canonicalClauseEvaluatorAddress}`);
   }
   const canonicalAddress = canonicalClauseEvaluatorAddress.toLowerCase();
-  let deadline: number | undefined;
+  const clauses = { pulls: 0, deadlines: [] as number[] };
   for (const [transformerIndex, transformer] of proofBody.transformers.entries()) {
     if (String(transformer.transformerAddress).toLowerCase() !== canonicalAddress) continue;
     try {
       const decoded = ABI_CODER.decode([DELTA_BATCH_PARAM], transformer.encodedBatch)[0] as {
         pull: readonly { deadline: bigint }[];
+        payment: readonly { revealedUntilTimestamp: bigint }[];
       };
-      for (const pull of decoded.pull) {
-        const value = Number(pull.deadline);
-        if (!Number.isSafeInteger(value) || value <= 0) throw new Error('PULL_DEADLINE_INVALID');
-        deadline = Math.max(deadline ?? 0, value);
+      clauses.pulls += decoded.pull.length;
+      for (const deadline of [
+        ...decoded.pull.map(pull => pull.deadline), ...decoded.payment.map(payment => payment.revealedUntilTimestamp),
+      ]) {
+        const value = Number(deadline);
+        if (!Number.isSafeInteger(value) || value <= 0) throw new Error('REVEAL_DEADLINE_INVALID');
+        clauses.deadlines.push(value);
       }
     } catch (error) {
       throw haltRuntimeFailure("DISPUTE_CANONICAL_DELTA_BATCH_INVALID", `DISPUTE_CANONICAL_DELTA_BATCH_INVALID:${transformerIndex}:` +
         `${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  return deadline;
+  return clauses;
+};
+
+/**
+ * Mirrors ClauseEvaluator.maxRevealDeadline: until then evidence of a Payment or Pull may still arrive,
+ * so nobody finalizes the dispute and a newer proof must be locked on chain before T.
+ */
+export const proofBodyRevealDeadline = (proofBody: ProofBodyStruct, canonicalAddress: string): number | undefined => {
+  const { deadlines } = canonicalClauses(proofBody, canonicalAddress);
+  return deadlines.length > 0 ? Math.max(...deadlines) : undefined;
 };
 
 export const proofBodyHasPulls = (proofBody: ProofBodyStruct, canonicalAddress: string): boolean =>
-  proofBodyPullDeadline(proofBody, canonicalAddress) !== undefined;
+  canonicalClauses(proofBody, canonicalAddress).pulls > 0;
 
 export const assertCrossJurisdictionDisputeProofHasPulls = (
   proofBody: ProofBodyStruct,

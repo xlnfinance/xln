@@ -336,7 +336,7 @@ library Court {
     bytes4(keccak256("applyBatch((int256,uint256,uint256)[],uint256[],bytes,bytes,bytes,uint256,uint256,bytes32,bytes32,uint256,uint256,uint32,uint32)"));
   bytes4 private constant DECODE_TRANSFORMER_ARGUMENT_LIST_SELECTOR =
     bytes4(keccak256("decodeTransformerArgumentListStrict(bytes)"));
-  bytes4 private constant MAX_PULL_DEADLINE_SELECTOR = bytes4(keccak256("maxPullDeadline(bytes)"));
+  bytes4 private constant MAX_REVEAL_DEADLINE_SELECTOR = bytes4(keccak256("maxRevealDeadline(bytes)"));
   // Keep room for strict return validation and cold full-width settlement rows.
   // A fixed 2M starved otherwise executable small proofs under a 5M transaction.
   uint256 private constant TRANSFORMER_POST_CALL_GAS_RESERVE = 100_000;
@@ -653,14 +653,14 @@ library Court {
       bool hasSelectedCounterProof = account.disputeCounterNonce != 0;
       if (hasSelectedCounterProof) {
         // A registered response wins state selection before T. Starting from
-        // the earliest executable second (T, or max(T, D) + 1 when Pulls exist
-        // because applyPull requires strict block.timestamp > max(T, D)), the
+        // the earliest executable second (T, or max(T, D) + 1 when Payments or Pulls
+        // exist because their evidence may arrive until D), the
         // non-starter gets one exclusive response window to finalize with live
         // otherArguments before the starter may close with empty peer args.
         uint256 minFinalizeTime = !senderIsCounterparty
           ? _starterMinFinalizeTime(
               account,
-              _proofBodyMaxPullDeadline(params.finalProofbody, canonicalClauseEvaluator),
+              _proofBodyMaxRevealDeadline(params.finalProofbody, canonicalClauseEvaluator),
               true
             )
           : account.disputeTimeout;
@@ -708,11 +708,11 @@ library Court {
           params.sig,
           params.counterentity
         )) revert E4();
-        // Pull-free mutual consent still closes immediately. A newer state
-        // containing Pulls must have been locked by processCounterDisputes
+        // Mutual consent without an open reveal still closes immediately. A newer
+        // state containing Payments or Pulls must have been locked by processCounterDisputes
         // before T; accepting it for the first time at T would recreate the
         // exact miner-ordering race this lock exists to remove.
-        if (_proofBodyMaxPullDeadline(params.finalProofbody, canonicalClauseEvaluator) != 0) revert E2();
+        if (_proofBodyMaxRevealDeadline(params.finalProofbody, canonicalClauseEvaluator) != 0) revert E2();
         expectedStarterArgumentsCommitment = _counterStarterArgumentsCommitment(
           account,
           params.finalNonce,
@@ -726,15 +726,15 @@ library Court {
         }
         if (finalProofbodyHash != account.disputeInitialProofbodyHash) revert IDepositoryDelegateErrorAbi.E9();
         // The starter has no fresh response from the non-starter and must wait.
-        // The non-starter may immediately accept a pull-free initial proof.
-        // When Pulls exist, applyPull blocks finalization until max(T, D) + 1
+        // The non-starter may immediately accept an initial proof without Payments or Pulls.
+        // Otherwise the evaluator blocks finalization while evidence may still arrive
         // and the non-starter has no newer nonce to register a counter-proof;
         // grant the same exclusive response window after max(T, D) + 1 so
         // starter cannot zero-fill peer swaps at max(T, D) + 1.
-        uint256 pullDeadline = _proofBodyMaxPullDeadline(params.finalProofbody, canonicalClauseEvaluator);
+        uint256 revealDeadline = _proofBodyMaxRevealDeadline(params.finalProofbody, canonicalClauseEvaluator);
         uint256 minFinalizeTime = !senderIsCounterparty
-          ? _starterMinFinalizeTime(account, pullDeadline, false)
-          : (pullDeadline != 0 ? account.disputeTimeout : 0);
+          ? _starterMinFinalizeTime(account, revealDeadline, false)
+          : (revealDeadline != 0 ? account.disputeTimeout : 0);
         if (block.timestamp < minFinalizeTime) revert E2();
         expectedStarterArgumentsCommitment = account.starterInitialArgumentsCommitment;
       }
@@ -788,12 +788,12 @@ library Court {
 
   function _starterMinFinalizeTime(
     AccountInfo storage account,
-    uint256 pullDeadline,
+    uint256 revealDeadline,
     bool alwaysIncludeResponseWindow
   ) private view returns (uint256 minFinalizeTime) {
     minFinalizeTime = account.disputeTimeout;
-    if (pullDeadline > 0) {
-      if (pullDeadline > minFinalizeTime) minFinalizeTime = pullDeadline;
+    if (revealDeadline > 0) {
+      if (revealDeadline > minFinalizeTime) minFinalizeTime = revealDeadline;
       minFinalizeTime += 1;
     } else if (!alwaysIncludeResponseWindow) {
       return minFinalizeTime;
@@ -803,13 +803,13 @@ library Court {
       : uint256(account.leftResponseSeconds);
   }
 
-  /// @dev Pull is a protocol semantic of the immutable canonical
+  /// @dev A reveal deadline is a protocol semantic of the immutable canonical
   /// ClauseEvaluator only. Arbitrary signed transformers do not gain an
   /// implicit delay merely by using a similar private ABI. Conversely, a
-  /// malformed canonical batch cannot masquerade as pull-free: the strict
+  /// malformed canonical batch cannot masquerade as reveal-free: the strict
   /// decoder failure is converted into the same fatal transformer error used
   /// during execution, leaving the active dispute untouched.
-  function _proofBodyMaxPullDeadline(ProofBody memory proofbody, address canonicalClauseEvaluator)
+  function _proofBodyMaxRevealDeadline(ProofBody memory proofbody, address canonicalClauseEvaluator)
     private
     view
     returns (uint256 maxDeadline)
@@ -818,7 +818,7 @@ library Court {
       TransformerClause memory clause = proofbody.transformers[i];
       if (clause.transformerAddress != canonicalClauseEvaluator) continue;
       (bool ok, bytes memory result) = canonicalClauseEvaluator.staticcall(
-        abi.encodeWithSelector(MAX_PULL_DEADLINE_SELECTOR, clause.encodedBatch)
+        abi.encodeWithSelector(MAX_REVEAL_DEADLINE_SELECTOR, clause.encodedBatch)
       );
       if (!ok || result.length != 32) {
         revert IDepositoryDelegateErrorAbi.TransformerExecutionFailed();
@@ -899,7 +899,7 @@ library Court {
           reasonSelector := mload(add(reason, 0x20))
         }
         if (
-          reasonSelector == ClauseEvaluator.PullRevealWindowActive.selector ||
+          reasonSelector == ClauseEvaluator.RevealWindowActive.selector ||
           reasonSelector == ClauseEvaluator.PullRevealRegistryUnavailable.selector
         ) {
           assembly ("memory-safe") {
