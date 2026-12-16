@@ -230,7 +230,7 @@ export function UnifiedCapacityBar({
       </div>
       {riskUsd > 0 && !proMode ? (
         <p className="note" data-testid="home-credit-note">
-          {fmt(token?.risk, riskUsd)} of the amount owed to you has no collateral backing it.
+          {fmt(token?.risk, riskUsd)} is held for you by the hub on its promise, like a bank balance. It is not locked on chain yet.
         </p>
       ) : null}
     </div>

@@ -46,16 +46,16 @@ test('an empty, zero-valued or mismatched market never produces a payable quote'
 
 test('minimum checks the rounded quote amount on either side and fails closed without policy', () => {
   const roundedBuy = { effectiveGive: 9_996_999n, effectiveWant: 3_998_000_000_000_000n };
-  expect(swapMinimumError(book, 1, roundedBuy, usdc)).toBe('The smallest swap here is 10 USDC; yours rounds to 9.996999 USDC.');
+  expect(swapMinimumError(book, 1, roundedBuy, usdc)).toBe('The smallest swap here is 10 USDC; yours rounds down to 9.996999 USDC. Enter a little more.');
   expect(
     swapMinimumError(book, 2, { effectiveGive: roundedBuy.effectiveWant, effectiveWant: roundedBuy.effectiveGive }, usdc),
-  ).toBe('The smallest swap here is 10 USDC; yours rounds to 9.996999 USDC.');
+  ).toBe('The smallest swap here is 10 USDC; yours rounds down to 9.996999 USDC. Enter a little more.');
   expect(swapMinimumError(book, 1, { ...roundedBuy, effectiveGive: 10_000_000n }, usdc)).toBeNull();
   expect(swapMinimumError({ ...book, minTradeSize: null }, 1, roundedBuy, usdc)).toBe('Waiting for the market minimum.');
   expect(swapMinimumError({ ...book, minTradeSize: 0n }, 1, roundedBuy, usdc)).toBeNull();
   expect(
     swapMinimumError({ ...book, minTradeSize: 1n }, 1, { effectiveGive: 0n, effectiveWant: 0n }, { decimals: asTokenDecimals(18), symbol: 'ETH' }),
-  ).toBe('The smallest swap here is 0.000000000000000001 ETH; yours rounds to 0 ETH.');
+  ).toBe('The smallest swap here is 0.000000000000000001 ETH; yours rounds down to 0 ETH. Enter a little more.');
 });
 
 test('price band uses the canonical midpoint and accepts exact boundaries, not one tick outside', () => {
@@ -102,7 +102,7 @@ test('cross-J identical token IDs (USDC<->USDC) use explicit crossSourceIsBase d
 
   expect(
     swapMinimumError(crossUsdcBook, 2, { effectiveGive: 5_000_000n, effectiveWant: 15_000_000n }, usdc, false),
-  ).toBe('The smallest swap here is 10 USDC; yours rounds to 5 USDC.');
+  ).toBe('The smallest swap here is 10 USDC; yours rounds down to 5 USDC. Enter a little more.');
   expect(
     swapMinimumError(crossUsdcBook, 2, { effectiveGive: 5_000_000n, effectiveWant: 15_000_000n }, usdc, true),
   ).toBeNull();

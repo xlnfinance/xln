@@ -10,7 +10,7 @@ import { useApp } from '../../runtime/store';
 import { activeTowers, readTowerCoverage, recoveryLookupKey, type TowerCoverage } from '../../runtime/recovery';
 
 const MEANING: Record<BackupState['state'], string> = {
-  none: 'Save a backup file or add a tower in Security.',
+  none: 'Save a backup file in Security. With it, your name and passphrase bring the money back on any device.',
   behind: 'Newer changes are on this device only until the next backup.',
   current: 'On another device it brings back your account balances.',
 };

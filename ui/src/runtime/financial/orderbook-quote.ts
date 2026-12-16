@@ -61,7 +61,7 @@ export function swapMinimumError(
   const isGivingQuote = crossSourceIsBase !== undefined ? !crossSourceIsBase : giveTokenId === book.quoteTokenId;
   const quoteAmount = isGivingQuote ? prepared.effectiveGive : prepared.effectiveWant;
   return quoteAmount < book.minTradeSize
-    ? `The smallest swap here is ${formatAmount(book.minTradeSize, quote.decimals, quote.decimals)} ${quote.symbol}; yours rounds to ${formatAmount(quoteAmount, quote.decimals, quote.decimals)} ${quote.symbol}.`
+    ? `The smallest swap here is ${formatAmount(book.minTradeSize, quote.decimals, quote.decimals)} ${quote.symbol}; yours rounds down to ${formatAmount(quoteAmount, quote.decimals, quote.decimals)} ${quote.symbol}. Enter a little more.`
     : null;
 }
 

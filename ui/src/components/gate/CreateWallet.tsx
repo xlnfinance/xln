@@ -66,7 +66,7 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onSubmi
         />
       </label>
       {mismatch ? <p className="note st-dispute" role="alert">The passphrases do not match.</p> : null}
-      <p className="note">Your name, passphrase and level together are the key. Nobody can reset them.</p>
+      <p className="note">Your name, passphrase and level together are the key. Write them down: nobody can reset them.</p>
       <p className="note" role="status" data-testid="create-level">
         {work
           ? `Level ${workLabel(work)}. ${waitSentence(work, roundMs)}`

@@ -46,6 +46,14 @@ export function movementParty(movement: Movement, names: Map<string, string>): s
   return `${movement.hopOnly ? 'Through' : 'To'} ${name}`;
 }
 
+/** The exchange writes its own bookkeeping into the payment reference. The row says what it means; the detail keeps the reference. */
+const readableNote = (note: string): string =>
+  note.startsWith('custody-withdrawal:')
+    ? 'Withdrawal from the exchange'
+    : note.startsWith('Custody invoice:')
+      ? 'Deposit to the exchange'
+      : note;
+
 /** "14:05" today, "Oct 1, 14:05" before. */
 function movementTime(movement: Movement): string {
   if (!movement.timestamp) return `frame #${movement.height}`;
@@ -76,7 +84,8 @@ export function ActivityRow({
   const time = movementTime(movement);
   const detail = [
     party,
-    movement.note,
+    readableNote(movement.note),
+    movement.tone === 'failed' ? movement.detail : '',
     amountInline && amount ? amount : '',
     movement.fee ? (movement.fee.amount === 0n ? 'no fee' : `fee ${feeText(movement.fee.tokenId, movement.fee.amount)}`) : '',
   ].filter(Boolean).join(' · ');

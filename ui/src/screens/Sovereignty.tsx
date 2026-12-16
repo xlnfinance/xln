@@ -109,13 +109,14 @@ export function Sovereignty() {
 						<span>
 							<strong>{backup.label}.</strong>
 							{backup.state === 'behind' ? ' Newer changes are on this device only.' : ''}
+							{backup.state === 'none' ? ' Save a backup file: with it, your name and passphrase bring the money back on any device.' : ''}
 						</span>
 					</span>
 					<span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
-						<button type="button" className="btn primary sm" onClick={focusTowerInput}>
+						<button type="button" className="btn sm" onClick={focusTowerInput}>
 							Add watchtower
 						</button>
-						<button type="button" className="btn sm" onClick={exportEvidence} disabled={exporting || !seed || !getEmbeddedEnv()}>
+						<button type="button" className="btn primary sm" onClick={exportEvidence} disabled={exporting || !seed || !getEmbeddedEnv()}>
 							{exporting ? 'Saving…' : 'Save backup file'}
 						</button>
 					</span>
