@@ -41,6 +41,9 @@ const cloneJBatchState = (state: JBatchState): JBatchState => {
   if (state.recoveryBatches) {
     cloned.recoveryBatches = state.recoveryBatches.map(cloneJBatch);
   }
+  if (state.supersededBatches) {
+    cloned.supersededBatches = state.supersededBatches.map(sent => ({ ...sent, batch: cloneJBatch(sent.batch) }));
+  }
   if (state.entityNonce !== undefined) cloned.entityNonce = state.entityNonce;
   if (state.autoBroadcastDraft !== undefined) {
     cloned.autoBroadcastDraft = state.autoBroadcastDraft;

@@ -3,6 +3,7 @@ import type { JurisdictionEvent } from '../../types/jurisdiction-events';
 import {
   initJBatch,
   hasJBatchWork,
+  restoreMinedBatch,
 } from '../../jurisdiction/machine/batch';
 import { addMessage } from '../frame-events';
 import { createStructuredLogger } from '../../support/logger';
@@ -86,6 +87,12 @@ const finalizePendingBatch = (
   });
 };
 
+export const adoptMinedBatch = (state: EntityState, event: JurisdictionEvent): void => {
+  if (event.type !== 'HankoBatchProcessed' || !state.jBatchState) return;
+  if (String(event.data.entityId).toLowerCase() !== state.entityId.toLowerCase()) return;
+  restoreMinedBatch(state.jBatchState, normalizeBatchHash(event.data.batchHash, 'BATCH_HASH'), event.data.nonce);
+};
+
 export async function applyHankoBatchProcessedEvent(opts: {
   newState: EntityState;
   event: JurisdictionEvent;
@@ -116,16 +123,15 @@ export async function applyHankoBatchProcessedEvent(opts: {
   // can never pass Depository's strictly sequential nonce check.
   const batchState = (newState.jBatchState ??= initJBatch());
   const sentBatch = batchState.sentBatch;
+  if (batchState.supersededBatches?.some(batch => batch.entityNonce <= nonce)) delete batchState.supersededBatches;
   const matchesPending = !!sentBatch &&
     sentBatch.entityNonce === nonce &&
     normalizeBatchHash(sentBatch.batchHash, 'PENDING_BATCH_HASH') === eventBatchHash;
 
-  // A batch can be aborted locally and rebuilt with the same not-yet-observed
-  // nonce. The old transaction may still land afterwards. Nonce-only matching
-  // would then confirm/requeue the replacement batch even though validators
-  // never authorized that payload. The on-chain signed batch hash is the exact
-  // identity. A finalized event at or beyond the pending nonce also proves the
-  // replacement can never execute: Depository nonces are strictly sequential.
+  // A replaced batch that was mined is already the pending one (adoptMinedBatch).
+  // Any other hash is a payload this state never signed. A finalized event at or
+  // beyond the pending nonce proves the pending batch can never execute:
+  // Depository nonces are strictly sequential.
   // Preserve that payload for forensic/operator review, but quarantine it so
   // validator-local retry machinery cannot keep submitting an impossible tx.
   if (!matchesPending) {

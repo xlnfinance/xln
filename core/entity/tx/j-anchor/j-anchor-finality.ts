@@ -52,7 +52,7 @@ const hasEntries = (ledger: EntityState['outDebtsByToken']): boolean =>
 export const getJAnchorLocalRefusal = (state: EntityState): string | null => {
   if (state.jHistoryFinality) return 'FINALITY_EXISTS';
   if (hasEntries(state.outDebtsByToken) || hasEntries(state.inDebtsByToken)) return 'DEBT_PRESENT';
-  if (state.jBatchState?.sentBatch) return 'SENT_BATCH_PRESENT';
+  if (state.jBatchState?.sentBatch || state.jBatchState?.supersededBatches) return 'SENT_BATCH_PRESENT';
   if (state.entityRegistryActionState?.pending) return 'ACTION_PENDING';
   return null;
 };

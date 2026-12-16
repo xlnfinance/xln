@@ -20,7 +20,7 @@ const getDepositoryBatchParam = (): ethers.ParamType => {
 
 const DEPOSITORY_BATCH_PARAM = getDepositoryBatchParam();
 
-const abiEncodeJBatch = (batch: JBatch): string => {
+export const abiEncodeJBatch = (batch: JBatch): string => {
   const contractBatch = {
     ...batch,
     settlements: batch.settlements.map(settlement => ({

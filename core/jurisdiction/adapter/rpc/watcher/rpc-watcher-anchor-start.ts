@@ -43,7 +43,7 @@ const isAnchorCandidate = (env: RuntimeReplica, replicaKey: string, replica: Ent
     && !state.jHistoryFinality && replica.isProposer && isSingleSignerEntity(state)
     && state.config.validators.length === 1 && normalizeEntityRef(state.config.validators[0]) === normalizeEntityRef(replica.signerId)
     && !getJScanHistory(env, replicaKey, replica)
-    && !state.jBatchState?.sentBatch && !state.entityRegistryActionState?.pending
+    && !state.jBatchState?.sentBatch && !state.jBatchState?.supersededBatches && !state.entityRegistryActionState?.pending
     && !hasEntries(state.outDebtsByToken) && !hasEntries(state.inDebtsByToken) && !hasOpenCondition(state);
 };
 

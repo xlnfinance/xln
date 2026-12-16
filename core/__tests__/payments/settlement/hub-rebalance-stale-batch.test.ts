@@ -388,7 +388,7 @@ const runWithDeadChain = async (batch: Partial<JBatch>, request: boolean, second
       } else throw new Error(`UNEXPECTED_HUB_TX:${tx.type}`);
     }
   }
-  return { wakes, aborts, broadcasts };
+  return { wakes, aborts, broadcasts, superseded: state.jBatchState?.supersededBatches?.length ?? 0 };
 };
 
 const userId = `0x${'f5'.repeat(32)}`;
@@ -398,13 +398,14 @@ const strandedBatches: [string, Partial<JBatch>, boolean][] = [
 ];
 for (const [name, batch, request] of strandedBatches) {
   test(`an aborted batch goes out again without new work, once per stale window: ${name}`, async () => {
-    const { wakes, aborts, broadcasts } = await runWithDeadChain(batch, request, 605);
     const window = HUB_PENDING_BROADCAST_STALE_MS / 1_000;
+    const { wakes, aborts, broadcasts, superseded } = await runWithDeadChain(batch, request, 5 * window + 5);
     expect(broadcasts.length, 'the aborted batch must be sent again').toBeGreaterThan(0);
     for (const sent of broadcasts) expect(sent.batch).toEqual({ ...createEmptyBatch(), ...batch });
     const times = broadcasts.map(sent => sent.second);
     for (let i = 1; i < times.length; i += 1) expect(times[i]! - times[i - 1]!).toBeGreaterThan(window);
     expect(broadcasts.length).toBe(aborts.length);
+    expect(superseded, 'the fixture batch and its one re-signed form, whatever the number of windows').toBe(2);
     expect(wakes, 'a silent chain needs one abort and one broadcast per window').toBe(aborts.length + broadcasts.length);
   });
 }

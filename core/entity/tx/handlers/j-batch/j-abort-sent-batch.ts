@@ -6,8 +6,9 @@ import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import {
   batchOpCount,
-  hasJBatchWork,
-  prependRecoveryBatch,
+  cloneJBatch,
+  createEmptyBatch,
+  supersedeSentBatch,
   type JBatch,
 } from '../../../../jurisdiction/machine/batch';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
@@ -18,15 +19,15 @@ const jBatchActionLog = createStructuredLogger('entity.jbatch');
 
 const dropDisputeFinalizations = (
   state: EntityState,
+  retained: JBatch,
   dropped: Set<string>,
 ): void => {
-  const sentBatch = state.jBatchState?.sentBatch;
-  const finalizations = sentBatch?.batch.disputeFinalizations;
-  if (!sentBatch || !finalizations?.length) return;
+  const finalizations = retained.disputeFinalizations;
+  if (finalizations.length === 0) return;
   for (const operation of finalizations) {
     dropped.add(String(operation.counterentity).toLowerCase());
   }
-  sentBatch.batch.disputeFinalizations = [];
+  retained.disputeFinalizations = [];
   // Dispute finality is watcher-authoritative. An abort must never resurrect a
   // finalize operation: if it landed, replay would poison the next batch; if
   // it did not, crontab/manual flow drafts fresh evidence from current state.
@@ -39,11 +40,9 @@ const dropDisputeFinalizations = (
 const accountByCounterparty = (state: EntityState, counterparty: string) =>
   state.accounts.get(counterparty) ?? state.accounts.get(counterparty.toLowerCase());
 
-const dropStaleCollateralToReserve = (state: EntityState): void => {
-  const sentBatch = state.jBatchState?.sentBatch;
-  const operations = sentBatch?.batch.collateralToReserve;
-  if (!sentBatch || !operations?.length) return;
-  const retained = operations.filter(operation => {
+const dropStaleCollateralToReserve = (state: EntityState, retained: JBatch): void => {
+  const operations = retained.collateralToReserve;
+  retained.collateralToReserve = operations.filter(operation => {
     const counterparty = String(operation.counterparty).toLowerCase();
     const account = accountByCounterparty(state, counterparty);
     const jNonce = account?.state.jNonce ?? 0;
@@ -58,11 +57,10 @@ const dropStaleCollateralToReserve = (state: EntityState): void => {
     // may name an older workspace, so abort cannot delete the current one.
     return false;
   });
-  sentBatch.batch.collateralToReserve = retained;
-  if (retained.length !== operations.length) {
+  if (retained.collateralToReserve.length !== operations.length) {
     jBatchActionLog.debug('abort.filtered_c2r', {
       entity: shortId(state.entityId),
-      count: operations.length - retained.length,
+      count: operations.length - retained.collateralToReserve.length,
     });
   }
 };
@@ -123,6 +121,7 @@ export async function handleJAbortSentBatch(
   const requeue = entityTx.data.requeueToCurrent !== false;
   const reason = entityTx.data.reason ? ` (${entityTx.data.reason})` : '';
   const sentSize = batchOpCount(sent.batch);
+  const retained = requeue ? cloneJBatch(sent.batch) : createEmptyBatch();
   const droppedFinalizeCounterparties = new Set<string>();
   if (!requeue) {
     for (const op of sent.batch.disputeFinalizations || []) {
@@ -131,15 +130,12 @@ export async function handleJAbortSentBatch(
   }
 
   if (requeue) {
-    dropDisputeFinalizations(newState, droppedFinalizeCounterparties);
-    dropStaleCollateralToReserve(newState);
-    prependRecoveryBatch(newState.jBatchState, sent.batch);
+    dropDisputeFinalizations(newState, retained, droppedFinalizeCounterparties);
+    dropStaleCollateralToReserve(newState, retained);
   } else {
     releaseR2CSubmittedLatches(env, newState, sent.batch);
   }
-
-  delete newState.jBatchState.sentBatch;
-  newState.jBatchState.status = hasJBatchWork(newState.jBatchState) ? 'accumulating' : 'empty';
+  supersedeSentBatch(newState.jBatchState, retained);
 
   releaseFinalizeLatches(env, newState, droppedFinalizeCounterparties);
 

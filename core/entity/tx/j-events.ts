@@ -38,7 +38,7 @@ import {
   hasJBatchWork,
   initJBatch,
   isBatchEmpty,
-  prependRecoveryBatch,
+  supersedeSentBatch,
 } from '../../jurisdiction/machine/batch';
 import { canonicalizeProofBodyStruct } from './handlers/dispute';
 import { replaceDisputeRecovery } from './handlers/dispute/shared';
@@ -61,7 +61,7 @@ import {
 import { transitionTargetLegTerminal } from './handlers/account-cross-j-followups';
 import { mergeJEventClaimOps } from './j-events-account';
 import type { JEventApplyResult, JEventAccountTx } from './j-events-types';
-import { applyHankoBatchProcessedEvent } from './j-events-batch';
+import { adoptMinedBatch, applyHankoBatchProcessedEvent } from './j-events-batch';
 import {
   applyEntityRegistryActionCancelled,
   applyEntityRegistryActionExecuted,
@@ -195,9 +195,7 @@ const retireSentBatchInvalidatedByDisputeFinality = (
   // The editable draft and recovered sent remainder are independently valid
   // batches. Keep them separate: blindly merging can exceed contract limits
   // and reject the authoritative finality event itself.
-  prependRecoveryBatch(jBatchState, remainingBatch);
-  delete jBatchState.sentBatch;
-  jBatchState.status = hasJBatchWork(jBatchState) ? 'accumulating' : 'empty';
+  supersedeSentBatch(jBatchState, remainingBatch);
   return removed;
 };
 
@@ -236,9 +234,7 @@ const retireSentBatchInvalidatedByDisputeStart = (
   // The competing start is already final, so this sealed transaction can only
   // revert with E6. Requeue every still-valid operation, especially the Target
   // registration whose lazy authority is the newly active exact ProofBody.
-  prependRecoveryBatch(jBatchState, remainingBatch);
-  delete jBatchState.sentBatch;
-  jBatchState.status = hasJBatchWork(jBatchState) ? 'accumulating' : 'empty';
+  supersedeSentBatch(jBatchState, remainingBatch);
   return removed;
 };
 
@@ -262,9 +258,7 @@ const retireSentBatchSupersededByCounterDispute = (
     true,
   );
   if (removed === 0) return 0;
-  prependRecoveryBatch(jBatchState, remainingBatch);
-  delete jBatchState.sentBatch;
-  jBatchState.status = hasJBatchWork(jBatchState) ? 'accumulating' : 'empty';
+  supersedeSentBatch(jBatchState, remainingBatch);
   return removed;
 };
 
@@ -307,6 +301,8 @@ const applyJRangeBlocks = async (
         : {}),
     }]);
     state.lastFinalizedJHeight = block.blockNumber;
+    // Every event of a transaction is judged against the batch that was mined, not against its replacement.
+    for (const event of block.events) adoptMinedBatch(state, event);
     for (const event of block.events) {
       const result = await applyFinalizedJEvent(
         state,

@@ -28,6 +28,7 @@ import type {
   JBatchState,
   SettlementBatchOp,
 } from './types';
+import { abiEncodeJBatch } from './codec';
 
 export type {
   HashLadderRegistration,
@@ -291,9 +292,58 @@ export function hasJBatchWork(state: JBatchState): boolean {
 }
 
 /** Preserve invalidated sent work without ever overflowing the editable draft. */
-export function prependRecoveryBatch(state: JBatchState, recovered: JBatch): void {
+const prependRecoveryBatch = (state: JBatchState, recovered: JBatch): void => {
   if (isBatchEmpty(recovered)) return;
   state.recoveryBatches = [cloneJBatch(recovered), ...(state.recoveryBatches ?? [])];
+};
+
+/** The only exit from sentBatch without a chain confirmation; `requeued` is what must be signed again. */
+export function supersedeSentBatch(state: JBatchState, requeued: JBatch): void {
+  const sent = state.sentBatch;
+  if (!sent) throw new Error('J_BATCH_SUPERSEDE_WITHOUT_SENT_BATCH');
+  const known = state.supersededBatches ?? [];
+  // The same content signs to the same hash; its first entry keeps the time it was first signed.
+  if (sent.entityNonce > (state.entityNonce ?? 0) && !known.some(batch => batch.batchHash === sent.batchHash)) {
+    state.supersededBatches = [...known, sent];
+  }
+  delete state.sentBatch;
+  prependRecoveryBatch(state, requeued);
+  state.status = hasJBatchWork(state) ? 'accumulating' : 'empty';
+}
+
+/** Remove one copy of every operation of `executed` from the batches that wait, first match first. */
+const removeExecutedOps = (waiting: readonly JBatch[], executed: JBatch): void => {
+  for (const family of Object.keys(executed) as (keyof JBatch)[]) {
+    // The contract encoding decides equality: it leaves out local fields and key order.
+    const identity = (op: unknown): string => abiEncodeJBatch({ ...createEmptyBatch(), [family]: [op] });
+    const copies = new Map<string, number>();
+    for (const op of executed[family]) copies.set(identity(op), (copies.get(identity(op)) ?? 0) + 1);
+    if (copies.size === 0) continue;
+    for (const batch of waiting) {
+      Object.assign(batch, { [family]: (batch[family] as unknown[]).filter(op => {
+        const left = copies.get(identity(op)) ?? 0;
+        if (left > 0) copies.set(identity(op), left - 1);
+        return left === 0;
+      }) });
+    }
+  }
+};
+
+/**
+ * The chain mined a replaced batch, so it is the batch in flight after all and its replacement can never run.
+ * Its operations leave the queues; without this a transfer would be paid again with the next nonce.
+ */
+export function restoreMinedBatch(state: JBatchState, batchHash: string, nonce: number): void {
+  const mined = state.supersededBatches?.find(batch => batch.entityNonce === nonce && batch.batchHash === batchHash);
+  if (!mined || state.sentBatch?.batchHash === batchHash) return;
+  if (state.sentBatch) prependRecoveryBatch(state, state.sentBatch.batch);
+  removeExecutedOps([...(state.recoveryBatches ?? []), state.batch], mined.batch);
+  const waiting = (state.recoveryBatches ?? []).filter(batch => !isBatchEmpty(batch));
+  if (waiting.length > 0) state.recoveryBatches = waiting;
+  else delete state.recoveryBatches;
+  state.sentBatch = mined;
+  state.status = 'sent';
+  if (hasJBatchWork(state)) state.autoBroadcastDraft = true;
 }
 
 /**

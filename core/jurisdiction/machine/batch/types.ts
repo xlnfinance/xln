@@ -145,6 +145,11 @@ export interface JBatchState {
    * They stay separate because merging valid batches can exceed contract limits.
    */
   recoveryBatches?: JBatch[];
+  /**
+   * Signed batches replaced while their nonce was free. The contract takes them from anyone,
+   * so each stays minable until the chain spends that nonce.
+   */
+  supersededBatches?: SentJBatch[];
   autoBroadcastDraft?: boolean;
   entityNonce?: number;
 }

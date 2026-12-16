@@ -30,7 +30,8 @@ import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
 
 const crontabLog = createStructuredLogger('entity.crontab');
 
-export const HUB_PENDING_BROADCAST_STALE_MS = 120_000;
+/** Above the normal 12-block finality of Ethereum, so a batch that is only waiting for its blocks is left alone. */
+export const HUB_PENDING_BROADCAST_STALE_MS = 300_000;
 const HUB_MAX_R2C_PER_TICK = 10;
 const HUB_MAX_C2R_PER_TICK = 10;
 
