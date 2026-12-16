@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { Delta, DerivedDelta, JBatchState, RuntimeAdapterEntitySummary, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead, type ReadState } from './hooks';
-import { useApp } from './store';
+import { useApp, type PlaceVisibility } from './store';
 import { peekXLN } from './xln-loader';
 import { usdOf } from './financial/prices';
 import { nativeGasAsset } from './financial/move';
@@ -122,6 +122,15 @@ export type WalletView = {
 	error: string | null;
 	refresh: () => void;
 };
+
+/** Label the same incomplete snapshot consistently in Home, Desk and Manage. */
+export function usePartialBalance(wallet: WalletView, places?: PlaceVisibility, tokenId?: number): boolean {
+	const external = useApp(s => s.externalWallet);
+	const page = wallet.accountsPage;
+	if (places?.accounts !== false && page && (page.nextCursor != null || page.totalItems !== wallet.accounts.length)) return true;
+	return places?.onchain !== false && (!external || (tokenId === undefined && external.native == null) ||
+		external.rows.some(row => row.error && (tokenId === undefined || row.tokenId === tokenId)));
+}
 
 const normalizeId = (value: unknown): string =>
 	String(value || '')

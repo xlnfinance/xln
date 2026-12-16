@@ -31,7 +31,6 @@ export function walletTokenTotals({
       const pending = reserves.filter(row => row.tokenId === tokenId).reduce((sum, row) => sum + row.pending, 0n);
       // A finalized shortfall is not an asset until it is actually repaid.
       const awaitingRepayment = debtTotals.incoming.get(tokenId) ?? 0n;
-      let receivable = 0n;
       let accountAvailable = 0n;
       let inDispute = 0n;
       let secured = 0n;
@@ -47,19 +46,17 @@ export function walletTokenTotals({
           accountAvailable += funds.available;
           // An older winning proof can leave an on-chain balance for a different token.
           if (account.dispute !== 'closed') inDispute += funds.disputed;
-          if (token.signed > 0n) {
-            receivable += token.signed;
-            // deriveDelta splits a positive position into the slice collateral covers and the rest.
-            const unsecured = token.derived.outPeerCredit < token.signed ? token.derived.outPeerCredit : token.signed;
-            risk += unsecured;
-            secured += token.signed - unsecured;
-          } else owed += token.signed;
+          const { outCollateral, outPeerCredit, inOwnCredit } = token.derived;
+          secured += outCollateral;
+          risk += outPeerCredit;
+          owed -= inOwnCredit;
           if (!frozen) {
             sendCapacity += token.derived.outCapacity;
             receiveCapacity += token.derived.inCapacity;
           }
         }
       }
+      const receivable = secured + risk;
       const active =
         onchainAmount > 0n ||
         reserveAmount > 0n ||

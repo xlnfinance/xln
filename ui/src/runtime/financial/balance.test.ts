@@ -1,10 +1,11 @@
 import { getAssetValueUsd } from '@xln/frontend/lib/components/Entity/assets/entity-asset-values';
 import { describe, expect, test } from 'bun:test';
-import { deriveDelta } from '../../../../core/account/utils';
+import { deriveDelta, getTokenInfo } from '../../../../core/account/utils';
 import type { Delta } from '../../../../core/types/account';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { buildLendingRepayTx, isLendingLoanRepayable, type LendingLoan } from './lending';
 import { walletTokenTotals } from './token-totals';
+import { walletPositionUsd } from './lending-balance';
 import { applyDebtCreated, applyDebtEnforced } from '../../../../core/entity/tx/j-events-observations/debt';
 import { projectEntityCoreDoc } from '../../../../core/node/storage/read/projections';
 import { compactEntityCoreForRemote } from '../../../../core/node/api/runtime-adapter/read/compact-view';
@@ -122,9 +123,12 @@ describe('wallet ownership from the canonical Account perspective', () => {
 });
 
 
-test('USD totals retain the sign of term-loan liabilities', () => {
-  expect(getAssetValueUsd(-2_020_000n, { symbol: 'USDC', decimals: 6 })).toBe(-2.02);
-  expect(getAssetValueUsd(102_000_000n, { symbol: 'USDC', decimals: 6 }) + getAssetValueUsd(-2_020_000n, { symbol: 'USDC', decimals: 6 })).toBe(99.98);
+test('Desk and Manage count signed savings and loan liabilities once on either side', () => {
+  const doc = { lendingBalances: new Map([[1, 2_020_000n]]) };
+  const usd = { net: 102, owed: 1 };
+  const price = (id: number, amount: bigint) => getAssetValueUsd(amount, getTokenInfo(id));
+  expect(walletPositionUsd({ usd, accounts: [{ doc, isLeft: false }] }, price)).toEqual({ net: 99.98, owed: 3.02 });
+  expect(walletPositionUsd({ usd, accounts: [{ doc, isLeft: true }] }, price)).toEqual({ net: 104.02, owed: 1 });
 });
 
 test('overdue borrower repayment preserves the original claim and rejects a second payment', () => {

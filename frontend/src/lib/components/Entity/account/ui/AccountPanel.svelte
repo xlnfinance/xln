@@ -11,6 +11,7 @@ import type { AccountReadView, EntityReadView } from '#lib/components/Entity/cor
   import { buildAccountTokenDetails, isAccountLeftPerspective } from '../../shared/account-token-details';
   import { compareStableText } from '#lib/utils/stableSort.ts';
   import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
+  import { isSecretAckPendingPayment } from '@xln/core/books/pay/views';
   import { faucetPendingKey } from '../account-faucet';
 
   export let account: AccountReadView;
@@ -58,21 +59,16 @@ import type { AccountReadView, EntityReadView } from '#lib/components/Entity/cor
     ? Math.max(0, Math.ceil((disputeTimeoutSeconds * 1000 - nowMs) / 1000))
     : 0;
   $: pendingSecretAckInfo = (() => {
-    const entries = replica?.state?.paybook?.entries;
-    if (!(entries instanceof Map)) return null;
-    const counterpartyNorm = String(counterpartyId || '').toLowerCase();
+    if (!replica || account.status !== 'active' || activeDispute) return null;
+    const counterpartyNorm = counterpartyId.toLowerCase();
     let count = 0;
     let deadline = Number.POSITIVE_INFINITY;
-    for (const payment of entries.values()) {
-      if (!payment?.secretAckPending) continue;
-      const inboundEntity = String(payment.inboundEntity || '').toLowerCase();
-      if (!inboundEntity || inboundEntity !== counterpartyNorm) continue;
-      const routeDeadline = Number(payment.secretAckDeadlineAt || 0);
-      if (!Number.isFinite(routeDeadline) || routeDeadline <= 0) continue;
+    for (const payment of replica.state.paybook.entries.values()) {
+      if (!isSecretAckPendingPayment(payment) || payment.inboundEntity.toLowerCase() !== counterpartyNorm) continue;
       count += 1;
-      if (routeDeadline < deadline) deadline = routeDeadline;
+      deadline = Math.min(deadline, payment.secretAckDeadlineAt);
     }
-    if (count === 0 || !Number.isFinite(deadline)) return null;
+    if (count === 0) return null;
     return {
       count,
       secondsLeft: Math.max(0, Math.ceil((deadline - nowMs) / 1000)),
@@ -549,7 +545,7 @@ import type { AccountReadView, EntityReadView } from '#lib/components/Entity/cor
       <h4>Dispute</h4>
       {#if pendingSecretAckInfo}
         <p class="dispute-status queued">
-          Awaiting secret ACK: {pendingSecretAckInfo.secondsLeft}s before auto-dispute start ({pendingSecretAckInfo.count} route{pendingSecretAckInfo.count === 1 ? '' : 's'}).
+          Awaiting secret ACK for {pendingSecretAckInfo.count} route{pendingSecretAckInfo.count === 1 ? '' : 's'}. {pendingSecretAckInfo.secondsLeft}s until the ACK deadline.
         </p>
       {/if}
       {#if activeDispute}

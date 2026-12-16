@@ -7,19 +7,17 @@ import { Icon } from '../components/Icons';
 import { Orderbook } from '../components/Orderbook';
 import { PendingBatch } from '../components/PendingBatch';
 import { useApp } from '../runtime/store';
-import { formatMoney, formatSigned, formatUsd } from '../runtime/format';
+import { formatLimit, formatMoney, formatSigned, formatUsd } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { claimsUsd, usdOf } from '../runtime/financial/prices';
-import { walletLendingBalance } from '../runtime/financial/lending-balance';
+import { usdOf } from '../runtime/financial/prices';
+import { walletPositionUsd } from '../runtime/financial/lending-balance';
 import { useOrderbook } from '../runtime/financial/orderbook';
 import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
-import { useWallet, type AccountView, type AccountTokenView } from '../runtime/views';
+import { usePartialBalance, useWallet } from '../runtime/views';
 import { ActivityRow } from '../components/history/ActivityRow';
 
 const USDC = 1;
 const WETH = 2;
-
-type Lane = { account: AccountView; token: AccountTokenView; secured: bigint; risk: bigint };
 
 /**
  * The dense console for a wide screen: every lane of every account in one
@@ -33,10 +31,11 @@ export function Desk() {
   const proMode = useApp(s => s.proMode);
   const fitScale = useApp(s => s.fitScale);
   const wallet = useWallet(entityId);
+  const partial = usePartialBalance(wallet);
   const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
   const recent = useMovements(entityId, USER_ACTIVITY_TYPES, 40, accountIds);
   const movements = recent.movements.filter(movement => !movement.technical).slice(0, 8);
-  const hub = wallet.accounts.find(account => account.isHub) ?? null;
+  const hub = wallet.accounts.find(account => account.isHub && !account.disputed);
   const book = useOrderbook({
     hubId: hub?.counterpartyId ?? '',
     tokenA: WETH,
@@ -47,25 +46,14 @@ export function Desk() {
     depth: 8,
   });
 
-  const lanes = useMemo<Lane[]>(() => {
-    const out: Lane[] = [];
-    for (const account of wallet.accounts) {
-      for (const token of account.tokens) {
-        const unsecured =
-          token.signed > 0n
-            ? token.derived.outPeerCredit < token.signed
-              ? token.derived.outPeerCredit
-              : token.signed
-            : 0n;
-        out.push({ account, token, secured: token.signed > 0n ? token.signed - unsecured : 0n, risk: unsecured });
-      }
-    }
-    return out;
-  }, [wallet.accounts]);
-
+  const position = walletPositionUsd(wallet, usdOf);
+  const lanes = useMemo(
+    () => wallet.accounts.flatMap(account => account.tokens.map(token => ({ account, token }))),
+    [wallet.accounts],
+  );
   const largest = useMemo(
-    () => Math.max(wallet.usd.net, ...lanes.map(lane => usdOf(lane.token.tokenId, lane.token.derived.totalCapacity))),
-    [wallet.usd.net, lanes],
+    () => Math.max(position.net, ...lanes.map(({ account, token }) => account.disputed ? 0 : usdOf(token.tokenId, token.derived.totalCapacity))),
+    [position.net, lanes],
   );
   useEffect(() => fitScale(largest), [largest, fitScale]);
 
@@ -114,9 +102,9 @@ export function Desk() {
 
       <div className="desk-stat">
         <div className="card">
-          <div className="k">Net</div>
+          <div className="k">{partial ? 'Partial balance' : 'Net'}</div>
           <div className="v num display" data-testid="desk-net">
-            {formatUsd(wallet.usd.net + claimsUsd(walletLendingBalance(wallet)))}
+            {formatUsd(position.net)}
           </div>
         </div>
         <div className="card">
@@ -163,9 +151,10 @@ export function Desk() {
                 </tr>
               </thead>
               <tbody>
-                {lanes.map(({ account, token, secured, risk }) => {
+                {lanes.map(({ account, token }) => {
                   const d = token.derived;
-                  const owed = token.signed < 0n ? -token.signed : 0n;
+                  const { outCollateral: secured, outPeerCredit: risk, inOwnCredit: owed } = d;
+                  const limit = (value: bigint) => formatLimit(value, getTokenMeta(token.tokenId).decimals);
                   return (
                     <tr
                       key={`${account.counterpartyId}-${token.tokenId}`}
@@ -179,7 +168,7 @@ export function Desk() {
                             hub
                           </span>
                         ) : null}
-                        {account.dispute !== 'none' ? (
+                        {account.disputed ? (
                           <span className="state st-dispute" style={{ marginLeft: 6 }}>
                             {account.dispute === 'closed' ? 'closed' : 'dispute'}
                           </span>
@@ -209,13 +198,13 @@ export function Desk() {
                         {owed > 0n ? money(token.tokenId, owed) : '—'}
                       </td>
                       <td className="num faint">
-                        {money(token.tokenId, d.outCapacity)} · {money(token.tokenId, d.inCapacity)}
+                        {limit(account.disputed ? 0n : d.outCapacity)} · {limit(account.disputed ? 0n : d.inCapacity)}
                       </td>
                       <td className="num faint">
-                        {money(token.tokenId, d.peerCreditLimit)} · {money(token.tokenId, d.ownCreditLimit)}
+                        {account.dispute === 'closed' ? '—' : `${limit(d.peerCreditLimit)} · ${limit(d.ownCreditLimit)}`}
                       </td>
                       <td className="bar-cell">
-                        <DeltaBar derived={d} tokenId={token.tokenId} />
+                        {!account.disputed && <DeltaBar derived={d} tokenId={token.tokenId} />}
                       </td>
                     </tr>
                   );
@@ -239,7 +228,7 @@ export function Desk() {
                     {formatUsd(wallet.usd.risk)}
                   </td>
                   <td className="num" style={{ color: 'var(--debt)' }}>
-                    {formatUsd(wallet.usd.owed)}
+                    {formatUsd(position.owed)}
                   </td>
                   <td className="num faint">
                     {formatUsd(wallet.usd.sendCapacity)} · {formatUsd(wallet.usd.receiveCapacity)}

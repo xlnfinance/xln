@@ -11,7 +11,7 @@ import { walletLendingBalance } from '../../runtime/financial/lending-balance';
 import { hasOpenDispute } from '../../runtime/financial/manage-accounts';
 import { claimsUsd } from '../../runtime/financial/prices';
 import { useBackupState } from '../../runtime/backup-state';
-import type { TokenTotals, WalletView } from '../../runtime/views';
+import { usePartialBalance, type TokenTotals, type WalletView } from '../../runtime/views';
 import { UnifiedCapacityBar } from './UnifiedCapacityBar';
 
 /** Loans and savings sit outside the account balance; each changes the total, so each is named. */
@@ -55,7 +55,6 @@ export function BalancePanel({
   const commandReadyReason = useApp(s => s.commandReadyReason);
   const adapterStatus = useApp(s => s.adapterStatus);
   const places = useApp(s => s.places);
-  const external = useApp(s => s.externalWallet);
   const proMode = useApp(s => s.proMode);
   const lending = walletLendingBalance(wallet);
   const cashUsd = (places.onchain ? wallet.usd.onchain : 0) + (places.reserve ? wallet.usd.reserve : 0);
@@ -70,9 +69,7 @@ export function BalancePanel({
   const credit = token
     ? money(token.sendCapacity - token.accountAvailable)
     : formatUsd(wallet.usd.sendCapacity - wallet.usd.accountAvailable);
-  const page = wallet.accountsPage;
-  const partial = (places.accounts && page && (page.nextCursor != null || page.totalItems !== wallet.accounts.length)) ||
-    (places.onchain && (!external || (!token && external.native == null) || external.rows.some(row => row.error && (!token || token.tokenId === row.tokenId))));
+  const partial = usePartialBalance(wallet, places, token?.tokenId);
   const held = wallet.accounts.reduce(
     (sum, account) =>
       sum +

@@ -2,11 +2,12 @@
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 
   import type { Profile as GossipProfile } from '@xln/core/node/api/public/runtime-module';
+  import { isSecretAckPendingPayment } from '@xln/core/books/pay/views';
 
   import { createEventDispatcher } from 'svelte';
   import AccountPreview from './AccountPreview.svelte';
   import { compareStableText } from '#lib/utils/stableSort.ts';
-  import { buildAccountPageView, isAccountsMapLike, resolveAccountListEntityName } from '../../core/account-list-view';
+  import { buildAccountPageView, isAccountsMapLike, resolveAccountListEntityName, type AccountListEntry } from '../../core/account-list-view';
 
   export let replica: EntityReadView | null;
   export let selectedAccountId: string | null = null;
@@ -34,7 +35,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
     amount: bigint;
     direction: LockDirection;
     description?: string;
-    secretAckPending?: boolean;
+    secretAckPending: boolean;
     startedAtMs: number;
   };
 
@@ -65,14 +66,14 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
         amount: payment.amount,
         direction,
         ...(payment.description ? { description: payment.description } : {}),
-        ...(payment.secretAckPending ? { secretAckPending: true } : {}),
+        secretAckPending: direction === 'incoming' && isSecretAckPendingPayment(payment),
         startedAtMs: payment.startedAtMs ?? payment.createdTimestamp,
       });
       flows.set(counterparty, rows);
     };
     for (const payment of current.state.paybook.entries.values()) {
-      append(payment.inboundEntity, 'incoming', payment);
-      append(payment.outboundEntity, 'outgoing', payment);
+      if (!payment.inboundSettled) append(payment.inboundEntity, 'incoming', payment);
+      if (!payment.outboundSettled) append(payment.outboundEntity, 'outgoing', payment);
     }
     return flows;
   }
@@ -138,7 +139,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
     return summary;
   }
 
-  function getActiveFlowSummary(counterpartyId: string): { items: ActiveFlowSummary[]; overflowCount: number } {
+  function getActiveFlowSummary({ counterpartyId, account }: AccountListEntry): { items: ActiveFlowSummary[]; overflowCount: number } {
     const items: Array<ActiveFlowSummary & { createdAt: number }> = [];
     const cpNorm = normalizeId(counterpartyId);
     for (const payment of paymentFlowsByCounterparty.get(cpNorm) ?? []) {
@@ -148,7 +149,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
       const peerName = resolveAccountListEntityName(peerEntityId, replica?.entityId || '', entityNames, 'You');
 
       const subtitle = payment.description
-        || (payment.secretAckPending
+        || (payment.secretAckPending && account.status === 'active' && !account.activeDispute
           ? 'Awaiting secret ACK'
           : payment.direction === 'incoming'
             ? `From ${peerName}`
@@ -251,7 +252,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
         </div>
         <div class="accounts-list">
           {#each visibleAccounts as entry, index (entry.counterpartyId)}
-            {@const activeFlowSummary = getActiveFlowSummary(entry.counterpartyId)}
+            {@const activeFlowSummary = getActiveFlowSummary(entry)}
             <AccountPreview
               account={entry.account}
               counterpartyId={entry.counterpartyId}

@@ -303,6 +303,19 @@ for (const shortfall of [false, true])
         await expect(page.getByTestId('home-credit-limits')).toHaveCount(0);
         await expect(page.getByTestId('home-reserve').locator('strong')).toHaveText(shortfall ? '$200.00' : '$100.00');
         await expect(page.getByTestId('home-risk').locator('strong')).toHaveText('$0.00');
+        if (shortfall) {
+          await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
+          await page.getByTestId('palette-input').fill('desk');
+          await page.getByRole('option', { name: 'Desk dense console', exact: true }).click();
+          const row = page.getByTestId('desk-table').locator('tbody tr').filter({ hasText: 'USDC' }).filter({ hasText: 'closed' });
+          await expect(row.getByRole('cell').nth(5)).toHaveText('0.00 · 0.00');
+          await expect(row.getByRole('cell').nth(6)).toHaveText('—');
+          await expect(row.locator('.dbar')).toHaveCount(0);
+          await page.getByTestId('nav-manage').locator('visible=true').first().click();
+          await expect(page.getByTestId('manage-position')).toBeVisible();
+          await expect(page.getByTestId('attention-dispute')).toHaveCount(0);
+          await page.getByTestId('nav-home').locator('visible=true').first().click();
+        }
         await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
         await expect(page.getByTestId('account-status')).toHaveText('Closed after dispute');
         await expect(page.getByTestId('account-dispute-state')).toHaveText(

@@ -6,8 +6,10 @@ import { PendingBatch } from '../components/PendingBatch';
 import { useApp } from '../runtime/store';
 import { formatMoney, formatUsd } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { useWallet } from '../runtime/views';
-import { debtGroups } from '../runtime/financial/debts';
+import { usePartialBalance, useWallet } from '../runtime/views';
+import { walletPositionUsd } from '../runtime/financial/lending-balance';
+import { hasOpenDispute } from '../runtime/financial/manage-accounts';
+import { usdOf } from '../runtime/financial/prices';
 
 /**
  * Everything on the SvelteKit main page that is not paying, receiving or
@@ -18,11 +20,12 @@ export function Manage() {
 	const navigate = useNavigate();
 	const entityId = useApp(s => s.activeEntityId);
 	const wallet = useWallet(entityId);
-	const debts = debtGroups(wallet.frame);
+	const partial = usePartialBalance(wallet);
+	const position = walletPositionUsd(wallet, usdOf);
+	const debts = [...(wallet.frame?.activeEntity?.core.debtTotals.outgoing ?? [])].filter(([, amount]) => amount > 0n);
 	const needsSignature = wallet.accounts.filter(account => account.settlement === 'awaiting_you');
 	const settling = wallet.accounts.filter(account => account.settlement !== 'none' && account.settlement !== 'awaiting_you');
-	const disputed = wallet.accounts.filter(account => account.dispute !== 'none' && account.dispute !== 'closed');
-	const owed = debts.owed.reduce((sum, group) => sum + group.outstanding, 0n);
+	const disputed = wallet.accounts.filter(hasOpenDispute);
 
 	const doors: Array<{ to: string; icon: IconName; title: string; hint: string; testId: string }> = [
 		{ to: '/sovereignty', icon: 'shield', title: 'Security and recovery', hint: 'Keys, backups, what is at risk', testId: 'manage-sovereignty' },
@@ -32,7 +35,7 @@ export function Manage() {
 		{ to: '/ownership', icon: 'accounts', title: 'Ownership', hint: 'Board, shares, takeovers', testId: 'manage-ownership' },
 	];
 
-	const hasAttention = needsSignature.length > 0 || disputed.length > 0 || settling.length > 0 || owed > 0n;
+	const hasAttention = needsSignature.length > 0 || disputed.length > 0 || settling.length > 0 || debts.length > 0;
 
 	return (
 		<div className="screen fade-in">
@@ -94,13 +97,13 @@ export function Manage() {
 							</span>
 						</button>
 					))}
-					{owed > 0n ? (
+					{debts.length > 0 ? (
 						<button type="button" className="row tappable" onClick={() => navigate('/assets')} data-testid="attention-debt">
 							<span className="rt">
 								<span className="tx">
 									<span className="t">Debts on the Depository</span>
 									<span className="s">
-										{debts.owed.map(group => `${formatMoney(group.outstanding, getTokenMeta(group.tokenId).decimals)} ${getTokenMeta(group.tokenId).symbol}`).join(' · ')} owed
+										{debts.map(([id, amount]) => `${formatMoney(amount, getTokenMeta(id).decimals)} ${getTokenMeta(id).symbol}`).join(' · ')} owed
 									</span>
 								</span>
 								<span className="chev">
@@ -128,10 +131,10 @@ export function Manage() {
 				<div className="stack" style={{ gap: 20 }}>
 					<div className="card" data-testid="manage-position">
 						<h3 className="caps">Where your money stands</h3>
-						<div className="kv"><span className="k">Total</span><span className="v num">{formatUsd(wallet.usd.net)}</span></div>
+						<div className="kv"><span className="k">{partial ? 'Partial balance' : 'Total'}</span><span className="v num">{formatUsd(position.net)}</span></div>
 						<div className="kv"><span className="k">Backed on-chain</span><span className="v num" style={{ color: 'var(--coll)' }}>{formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}</span></div>
 						<div className="kv"><span className="k">At risk · unbacked</span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(wallet.usd.risk)}</span></div>
-						<div className="kv"><span className="k">You owe</span><span className="v num">{formatUsd(wallet.usd.owed)}</span></div>
+						<div className="kv"><span className="k">You owe</span><span className="v num">{formatUsd(position.owed)}</span></div>
 					</div>
 					{!hasAttention ? (
 						<div className="card" data-testid="attention">
