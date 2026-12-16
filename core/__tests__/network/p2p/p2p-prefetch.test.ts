@@ -791,8 +791,15 @@ test('a profile miss the requester retries is not warned; a final miss still is'
   expect(retried.debugEvents).toEqual([]);
   const final = make();
   expect(await final.p2p.ensureProfiles([TARGET_ENTITY_ID])).toBe(false);
-  expect(final.warnings).toEqual(['GOSSIP_PROFILE_MISS', 'GOSSIP_PROFILE_MISS']);
-  expect(final.debugEvents).toHaveLength(2);
+  expect(final.warnings).toEqual(['GOSSIP_PROFILE_MISS']);
+  expect(final.debugEvents).toHaveLength(1);
+  // A busy relay answers after the first pass gave up: nothing is missing in the end.
+  const late = make();
+  let requests = 0;
+  late.p2p.getActiveClient = () => ({ sendGossipRequest: () => { requests += 1; } });
+  late.p2p.hasProfileForEntity = () => requests > 3;
+  expect(await late.p2p.ensureProfiles([TARGET_ENTITY_ID])).toBe(true);
+  expect(late.warnings).toEqual([]);
   // Before the relay session opens: the retried request is quiet, a final one warns.
   const noClientRetried = make();
   noClientRetried.p2p.getActiveClient = () => null;

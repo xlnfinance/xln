@@ -1412,6 +1412,7 @@ export class RuntimeP2P {
     depth: number = 1,
     missIsRetried = false,
   ): Promise<boolean> {
+    const startedAt = Date.now();
     let requiredEntityIds = this.expandRequiredProfileIds(requestedEntityIds);
     let missingEntityIds = requiredEntityIds.filter(entityId => !this.hasProfileForEntity(entityId));
 
@@ -1435,8 +1436,12 @@ export class RuntimeP2P {
 
     requiredEntityIds = this.expandRequiredProfileIds(requestedEntityIds);
     missingEntityIds = requiredEntityIds.filter(entityId => !this.hasProfileForEntity(entityId));
-    const resolved = missingEntityIds.length === 0;
-    return resolved;
+    if (missingEntityIds.length === 0) return true;
+    // Reported once and only here: a pass that a busy relay answers late is followed by another pass.
+    if (!this.closing && !this.closed && this.getActiveClient()) {
+      this.reportProfileMiss(missingEntityIds, Date.now() - startedAt, missIsRetried);
+    }
+    return false;
   }
 
   private getProfileByEntity(entityId: string): Profile | null {
@@ -1497,7 +1502,6 @@ export class RuntimeP2P {
       return false;
     }
     const startCount = this.env.gossip?.getProfiles?.()?.length || 0;
-    const startedAt = Date.now();
     for (const waitMs of GOSSIP_FETCH_RETRY_DELAYS_MS) {
       const client = this.getActiveClient();
       if (!client) return false;
@@ -1518,30 +1522,18 @@ export class RuntimeP2P {
         return true;
       }
     }
-    if (missingEntityIds.length === 0) return false;
+    return false;
+  }
+
+  private reportProfileMiss(missingEntityIds: string[], elapsedMs: number, missIsRetried: boolean): void {
     if (missIsRetried) {
       // The requester asks again (a retryable read, a readiness poll): a miss
       // while the peer is still publishing is expected, not an incident.
-      p2pLog.debug('profile.miss_retried', {
-        missingEntityIds,
-        retries: GOSSIP_FETCH_RETRY_DELAYS_MS.length,
-        elapsedMs: Date.now() - startedAt,
-      });
-    } else {
-      this.env.warn('network', 'GOSSIP_PROFILE_MISS', {
-        missingEntityIds,
-        retries: GOSSIP_FETCH_RETRY_DELAYS_MS.length,
-        elapsedMs: Date.now() - startedAt,
-      });
-      this.sendDebugEvent({
-        level: 'warn',
-        code: 'GOSSIP_PROFILE_MISS',
-        missingEntityIds,
-        retries: GOSSIP_FETCH_RETRY_DELAYS_MS.length,
-        elapsedMs: Date.now() - startedAt,
-      });
+      p2pLog.debug('profile.miss_retried', { missingEntityIds, elapsedMs });
+      return;
     }
-    return false;
+    this.env.warn('network', 'GOSSIP_PROFILE_MISS', { missingEntityIds, elapsedMs });
+    this.sendDebugEvent({ level: 'warn', code: 'GOSSIP_PROFILE_MISS', missingEntityIds, elapsedMs });
   }
 
   async announceLocalProfiles() {
