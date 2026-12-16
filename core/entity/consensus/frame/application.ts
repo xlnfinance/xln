@@ -1393,6 +1393,11 @@ const buildEntityFrameResult = (
   accountsToProposeFramesCount = 0,
 ): EntityFrameResult => {
   recordEmittedSelfContinuations(currentEntityState, context.allOutputs);
+  // The signed root covers every Account this frame wrote. One that its handler did not name would stay
+  // old in the next checkpoint, and the Hub could not start from it.
+  for (const accountId of dirtyAccountIdsFromState(currentEntityState)) {
+    recordFrameAccountChange(context.storageChanges, currentEntityState.entityId, accountId);
+  }
   return {
     newState: currentEntityState,
   outputs: context.allOutputs,

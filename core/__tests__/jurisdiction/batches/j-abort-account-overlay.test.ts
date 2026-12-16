@@ -2,14 +2,17 @@ import { commitEntityFrameCandidateState } from "../../../entity/state-clone";
 import { expect, test } from 'bun:test';
 
 import { createEmptyEnv } from '../../../runtime';
+import { buildCollectiveEntityProposalTx } from '../../../entity/auth/authorization';
+import { buildSignedEntityCommand } from '../../../entity/command';
+import { signedEntityCommandTx } from '../../../entity/command/command-codec';
+import { generateLazyEntityId } from '../../../entity/factory';
 import { createEmptyBatch } from '../../../jurisdiction/machine/batch';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
-import { makeAccount, openWritableEntityAccounts, makeJurisdiction, makeState, entity } from '../../helpers/cross-j';
+import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
+import { makeAccount, openWritableEntityAccounts, makeJurisdiction, makeState, entity, registerTestSigner } from '../../helpers/cross-j';
 
-test('aborting a finalize claims an Account overlay without mutating the certified base', async () => {
-  const entityId = entity('31');
+const queuedFinalize = (signerId = `0x${'33'.repeat(20)}`, entityId = entity('31')) => {
   const counterpartyId = entity('32');
-  const signerId = `0x${'33'.repeat(20)}`;
   const state = makeState(entityId, signerId, makeJurisdiction('abort-overlay', 31_337, '34', '35'));
   const account = makeAccount(entityId, counterpartyId);
   account.activeDispute = {
@@ -62,6 +65,11 @@ test('aborting a finalize claims an Account overlay without mutating the certifi
     },
   };
 
+  return { state, counterpartyId, certifiedAccount, certifiedRoot };
+};
+
+test('aborting a finalize claims an Account overlay without mutating the certified base', async () => {
+  const { state, counterpartyId, certifiedAccount, certifiedRoot } = queuedFinalize();
   const result = await handleJAbortSentBatch(
     state,
     {
@@ -76,4 +84,20 @@ test('aborting a finalize claims an Account overlay without mutating the certifi
   expect(result.newState.accounts.get(counterpartyId)?.activeDispute?.finalizeQueued).toBe(false);
   expect(result.newState.accounts.rootHash()).not.toBe(certifiedRoot);
   expect(result.newState.jBatchState?.batch.disputeFinalizations).toEqual([]);
+});
+
+test('a frame saves every Account it wrote, also one its handler did not name', async () => {
+  const seed = 'finalize-latch-saved';
+  const env = createEmptyEnv(seed);
+  const signerId = registerTestSigner(env, seed);
+  const { state, counterpartyId, certifiedRoot } = queuedFinalize(signerId, generateLazyEntityId([signerId], 1n).toLowerCase());
+  const abort = buildCollectiveEntityProposalTx(signerId, [{
+    type: 'j_abort_sent_batch', data: { reason: 'submit_failed', requeueToCurrent: true },
+  }]);
+  const command = signedEntityCommandTx(buildSignedEntityCommand(env, state, signerId, [abort]));
+  const applied = await applyEntityFrameWithMaterializedTestInfraContext(env, state, [command], 2_000);
+  expect(applied.newState.accounts.get(counterpartyId)?.activeDispute?.finalizeQueued).toBe(false);
+  expect(applied.newState.accounts.rootHash()).not.toBe(certifiedRoot);
+  // A checkpoint writes only the named Accounts. The root above is signed, so the store must hold this one.
+  expect(applied.storageChanges).toContainEqual({ family: 'account', entityId: state.entityId, counterpartyId });
 });
