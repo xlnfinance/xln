@@ -134,6 +134,7 @@ function getInitialAccountWorkspaceTab(): AccountWorkspaceTab {
   return "open";
 }
 let activeTab: ViewTab = getInitialTab();
+let tutorialActive = false;
 let settingsSubview: SettingsSubview = "wallet";
 let accountWorkspaceTab: AccountWorkspaceTab = getInitialAccountWorkspaceTab();
 let assetWorkspaceTab: AssetWorkspaceTab = "move";
@@ -2635,6 +2636,7 @@ $: if (typeof window !== "undefined") {
   <main class="main-scroll jurisdiction-surface" data-jurisdiction={entityJurisdictionBadge?.className ?? 'generic'}>
     {#if replica}
       <WalletGuide name={currentEntityJurisdictionName || ''}
+        bind:active={tutorialActive}
         chainId={replica.state.config.jurisdiction?.chainId}
         depository={replica.state.config.jurisdiction?.depositoryAddress || ''}
         entityRegistry={replica.state.config.jurisdiction?.entityRegistryAddress || ''}
@@ -2714,7 +2716,7 @@ $: if (typeof window !== "undefined") {
           />
         {:else if activeTab === 'accounts'}
           <AccountWorkspaceView
-            {replica} {tab} {activeEnv}
+            {replica} {tab} {activeEnv} {tutorialActive}
             {liveRuntimeEnv}
             activeIsLive={activeCommandsReady}
             {actionRuntimeEnv} {canOpenAccounts} submitRuntimeInput={submitPanelRuntimeInput}

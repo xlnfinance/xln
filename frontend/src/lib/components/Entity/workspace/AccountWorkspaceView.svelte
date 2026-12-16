@@ -75,6 +75,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
 
   export let replica: EntityReadView | null = null;
   export let tab: Tab;
+  export let tutorialActive = false;
   export let activeEnv: RuntimeReplica | EnvSnapshot | null = null;
   export let liveRuntimeEnv: RuntimeReplica | null = null;
   export let activeIsLive = false;
@@ -196,6 +197,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
   export let handleMoveWorkspaceError: (error: unknown) => void;
 
   const skin = readable<WalletSkin | null>(null, subscribeSkin);
+  $: visibleSkin = tutorialActive ? null : $skin;
   const flowIcons: Record<FlowId, ComponentType> = {
     pay: ArrowUpRight, receive: ArrowDownLeft, swap: Repeat, move: Landmark, lend: Landmark, manage: SettingsIcon,
   };
@@ -272,9 +274,9 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
   broadcastBatch={broadcastPendingBatch}
 />
 
-{#if $skin}
-  <nav class="xln-flow-grid" data-layout={$skin.layout} data-accent={$skin.accent} aria-label="Wallet actions">
-    {#each $skin.actions as id (id)}
+{#if visibleSkin}
+  <nav class="xln-flow-grid" data-layout={visibleSkin.layout} data-accent={visibleSkin.accent} aria-label="Wallet actions">
+    {#each visibleSkin.actions as id (id)}
       {@const flow = FLOWS[id]}
       <button
         type="button"
@@ -286,14 +288,14 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
         on:click={() => selectAccountWorkspaceTab(flow.tab)}
       >
         <svelte:component this={flowIcons[id]} size={16} />
-        <span>{flow.label}{#if $skin.layout === 'rows'}<small>{flow.detail}</small>{/if}</span>
+        <span>{flow.label}{#if visibleSkin.layout === 'rows'}<small>{flow.detail}</small>{/if}</span>
       </button>
     {/each}
   </nav>
 {/if}
 
 <AccountWorkspaceRail
-  tabs={$skin ? extraTabs : accountWorkspaceTabs}
+  tabs={visibleSkin ? extraTabs : accountWorkspaceTabs}
   activeTab={accountWorkspaceTab}
   ariaLabel="Account workspace"
   on:select={(event) => selectAccountWorkspaceTab(event.detail)}

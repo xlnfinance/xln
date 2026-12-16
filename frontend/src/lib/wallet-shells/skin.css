@@ -10,14 +10,12 @@
   gap: 8px;
 }
 .xln-flow-grid[data-accent="iris"] {
-  margin-block: 14px;
   --ink: #34296b;
   --paper: #f1edff;
   --line: #c0b4f1;
   --highlight: #6041b4;
 }
 .xln-flow-grid[data-accent="amber"] {
-  margin-block: 14px;
   --ink: #593209;
   --paper: #fff3da;
   --line: #ecbe7d;
@@ -107,6 +105,9 @@
   height: 10px; width: 10px; margin-right: 5px; border-radius: 50%; background: var(--swatch);
 }
 @media (max-width: 440px) {
+  .xln-skin-editor p, .xln-skin-editor label, .xln-skin-editor .xln-flow-grid { margin-block: 6px; }
+  .xln-skin-editor .xln-flow-grid button { padding-block: 9px; }
+  .xln-skin-editor > section details { margin-block: 6px; }
   .xln-skin-editor .xln-skin-options button { font-size: 12px; padding-inline: 6px; }
   .xln-skin-editor .xln-skin-options button:nth-child(n+3)::before { display: block; margin: 0 auto 3px; }
   .xln-skin-editor .xln-skin-options button:nth-child(-n+2) { min-height: 48px; }

@@ -15,15 +15,15 @@
       <h1 id="agent-title">Pay a friend or swap tokens.</h1>
       <p class="hero-lead" id="testnet-start">
         {#if $testnet}
-          On the next screen choose <strong>Open test wallet</strong>. Then tap <strong>Get 100 test USDC</strong>
-          on Home. Test funds have no real value.
+          Choose <strong>Open test wallet</strong> for a demo without a password.
+          On Home, tap <strong>Get 100 test USDC</strong>. Test funds have no real value.
         {:else}
           Send a payment, share a QR code or exchange tokens. Check the network in your wallet before sending funds.
         {/if}
       </p>
       <div class="hero-actions">
         <button type="button" class="btn-ink" data-testid="landing-open-react" aria-describedby="testnet-start" on:click={() => onUnlock('react')}>
-          {$testnet ? 'Try the testnet' : 'Open wallet'} →
+          {$testnet ? 'Open test wallet' : 'Open wallet'} <span aria-hidden="true">→</span>
         </button>
         <button type="button" class="btn-quiet" data-testid="landing-open-svelte" on:click={() => onUnlock('svelte')}>
           Classic wallet →

@@ -9,9 +9,9 @@
   export let entityRegistry = '';
   export let onNavigate: (route: string, lessonId: string) => void;
   export let onCreateEntity: () => void;
+  export let active = false;
   const key = 'xln-wallet-tutorial-chapter';
   const activeKey = 'xln-wallet-tutorial-active';
-  let active = false;
   let index = 0;
   $: lesson = WALLET_LESSONS[index]!;
   $: badge = getJurisdictionBadgeInfo(name, chainId);

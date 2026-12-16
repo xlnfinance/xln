@@ -97,10 +97,12 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, testHubs, 
             className={`btn ${selected ? 'ghost' : 'primary'}`}
             onClick={onLearn}
             data-testid="gate-learn"
+            aria-describedby="demo-description"
           >
             Open test wallet
             <Icon name="arrow" size={16} />
           </button>
+          <small className="muted" id="demo-description">Password-free demo on this device. Test funds only.</small>
         </section>
       )}
       <div className="gate-entry-actions">

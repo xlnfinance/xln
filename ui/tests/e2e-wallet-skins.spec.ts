@@ -31,10 +31,16 @@ async function install(page: Page) {
   expect(await editor.evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
   await editor.getByRole('textbox', { name: 'Skin name' }).fill('Morning');
   await expect(editor.getByTestId('skin-source')).toHaveValue(/Morning/);
+  const rows = editor.getByRole('button', { name: 'rows', exact: true });
+  await rows.click();
+  await expect(rows).toBeFocused();
   const preview = editor.getByTestId('skin-preview');
+  await expect(preview).toHaveAttribute('data-layout', 'rows');
+  await editor.getByRole('button', { name: 'tiles', exact: true }).click();
   await preview.locator('[data-flow="pay"]').click();
   await preview.locator('[data-flow="receive"]').click();
   await expect(preview.locator('button').first()).toHaveAttribute('data-flow', 'receive');
+  await expect(editor.getByTestId('skin-json')).toBeInViewport({ ratio: 1 });
   await editor.screenshot({ path: test.info().outputPath('phone.png'), animations: 'disabled' });
   await page.keyboard.press('Escape');
   expect(await installed(page)).toBeNull();
@@ -75,6 +81,16 @@ async function checkDestinations(page: Page, shell: string) {
   await expect(grid(page)).toHaveAttribute('data-layout', skin.layout, { timeout: 20_000 });
   await expect(grid(page)).toHaveAttribute('data-accent', skin.accent);
   await checkOrder(buttons);
+  if (shell === 'react' || shell === 'svelte') {
+    await page.getByTestId('wallet-tutorial').click();
+    await expect(page.getByTestId('tour')).toBeVisible();
+    if (svelte) await page.getByTestId('tour-chapter').selectOption('pay');
+    await expect(page.getByTestId(svelte ? 'account-workspace-tab-send' : 'home-pay')).toBeVisible();
+    await expect(grid(page)).toHaveCount(0);
+    await page.getByTestId('tour-exit').click();
+    await checkOrder(buttons);
+    expect(JSON.parse((await installed(page)) ?? 'null')).toEqual(skin);
+  }
   expect(await grid(page).evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
   await grid(page).screenshot({ path: test.info().outputPath(`${shell}-actions.png`), animations: 'disabled' });
   for (const [action, targets] of Object.entries(screens)) {
@@ -103,9 +119,15 @@ test(
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     if (svelte) {
+      await page.goto('/');
+      const start = page.getByTestId('landing-open-react');
+      await expect(start).toHaveAccessibleName('Open test wallet');
+      await expect(start).toHaveAccessibleDescription(/demo without a password.*Get 100 test USDC/);
       await openSvelteWallet(page);
     } else {
       await page.goto('/');
+      await expect(page.getByTestId('gate-learn')).toHaveAccessibleName('Open test wallet');
+      await expect(page.getByTestId('gate-learn')).toHaveAccessibleDescription(/Password-free demo/);
       await page.getByTestId('gate-learn').click();
       await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
       await nav(page, 'settings').click();
@@ -139,6 +161,20 @@ test(
       ).toBeVisible();
     }
     await expect(grid(page)).toHaveCount(0);
+    // A broken saved preference must leave both the standard controls and Reset reachable.
+    await page.evaluate(() => localStorage.setItem('xln-wallet-skin', '{"version":99}'));
+    await page.reload();
+    if (svelte) await expect(page.getByTestId('account-workspace-tab-send')).toBeVisible();
+    else {
+      await expect(
+        page.getByRole('region', { name: 'Payment capacity' }).getByRole('link', { name: 'Receive' }),
+      ).toBeVisible();
+      await page.getByRole('link', { name: 'Wallet settings' }).click();
+    }
+    await expect(grid(page)).toHaveCount(0);
+    await page.getByTestId('wallet-skins').click();
+    await dialog(page).getByTestId('skin-reset').click();
+    expect(await installed(page)).toBeNull();
     expect(errors).toEqual([]);
   },
 );

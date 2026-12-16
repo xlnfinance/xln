@@ -13,7 +13,8 @@ import { claimsUsd } from '../../runtime/financial/prices';
 import { useBackupState } from '../../runtime/backup-state';
 import { usePartialBalance, type TokenTotals, type WalletView } from '../../runtime/views';
 import { UnifiedCapacityBar } from './UnifiedCapacityBar';
-import { useWalletSkin, WalletActions } from './WalletActions';
+import { useWalletSkin } from './useWalletSkin';
+import { WalletActions } from './WalletActions';
 
 /** Loans and savings sit outside the account balance; each changes the total, so each is named. */
 function LendingNote({ claims, money }: { claims: ReadonlyArray<[number, bigint]>; money: ((amount: bigint) => string) | null }) {

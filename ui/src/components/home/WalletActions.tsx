@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FLOWS, readSkin, subscribeSkin, type FlowId, type WalletSkin } from '@xln/frontend/lib/wallet-shells/skin';
+import { FLOWS, type FlowId, type WalletSkin } from '@xln/frontend/lib/wallet-shells/skin';
 import { Icon, type IconName } from '../Icons';
 
 const DEFAULT_ACTIONS = ['pay', 'receive', 'swap', 'move', 'lend'] as const;
@@ -12,13 +12,6 @@ const ICONS: Record<FlowId, IconName> = {
   lend: 'bank',
   manage: 'accounts',
 };
-
-export function useWalletSkin() {
-  // Wallet frames refresh frequently. Read storage on mount and preference changes only.
-  const [skin, setSkin] = useState(readSkin);
-  useEffect(() => subscribeSkin(setSkin), []);
-  return skin;
-}
 
 /** Only presentation and order come from the skin. The wallet owns every destination and readiness check. */
 export function WalletActions({

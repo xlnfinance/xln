@@ -164,7 +164,10 @@ export function openSkinEditor(): void {
     controls.replaceChildren(
       ...(['tiles', 'rows', 'lagoon', 'iris', 'amber'] as const).map(option => {
         const layout = option === 'tiles' || option === 'rows';
-        const item = button(option, () => set(layout ? { ...skin, layout: option } : { ...skin, accent: option }));
+        const item = button(option, () => {
+          set(layout ? { ...skin, layout: option } : { ...skin, accent: option });
+          controls.querySelector<HTMLButtonElement>(`[data-option="${option}"]`)?.focus();
+        });
         item.dataset['option'] = option;
         item.setAttribute('aria-pressed', String(layout ? skin.layout === option : skin.accent === option));
         return item;
@@ -204,7 +207,7 @@ export function openSkinEditor(): void {
     );
   const body = el('section');
   body.append(
-    el('p', 'Active skin: ' + (current?.name ?? 'Default') + ' · React, Svelte and Ledger'),
+    el('p', 'Active · ' + (current?.name ?? 'Default') + ' · All wallets in this browser'),
     presets,
     title,
     controls,

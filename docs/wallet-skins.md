@@ -1,6 +1,6 @@
 # Wallet skins
 
-A skin arranges six shortcuts on the wallet dashboard. In React and Ledger, open **Settings → Appearance → Wallet skins**. In Svelte, open **Wallet skins** in the shell bar. Choose a preset, pick two actions to exchange their positions, and choose a layout and an accent. The preview never opens a financial form. **Use this skin** applies the selection. Close or Escape discards the draft. **Reset to default** restores each shell's original controls.
+A skin arranges six shortcuts on the wallet dashboard. In React, Desk and Ledger, open **Settings → Appearance → Wallet skins**. In Svelte, open **Wallet skins** in the shell bar. Choose a preset, pick two actions to exchange their positions, and choose a layout and an accent. The preview never opens a financial form. **Use this skin** applies the selection. Close or Escape discards the draft. During a tutorial, the default shortcuts return until the lesson is closed. The installed skin stays saved. **Reset to default** restores each shell's original controls.
 
 ## File format
 
@@ -9,8 +9,8 @@ A skin arranges six shortcuts on the wallet dashboard. In React and Ledger, open
   "version": 1,
   "name": "Morning",
   "layout": "tiles",
-  "accent": "iris",
-  "actions": ["receive", "pay", "move", "swap", "manage", "lend"]
+  "accent": "lagoon",
+  "actions": ["receive", "pay", "swap", "move", "lend", "manage"]
 }
 ```
 
