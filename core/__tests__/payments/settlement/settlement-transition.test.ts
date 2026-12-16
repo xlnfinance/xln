@@ -65,6 +65,7 @@ import {
   resolveObserverCertifiedBoardHash,
 } from '../../../jurisdiction/machine/board-registry';
 import { createEmptyEnv } from '../../../runtime';
+import { buildCrossJurisdictionPullBinding, buildPreparedCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import type { AccountReplica, AccountTx, Delta, SettlementOp } from '../../../types/account';
@@ -93,6 +94,7 @@ import {
   addReplica,
   addr,
   entity,
+  jref,
   makeAccount,
   makeJurisdiction,
   makeState,
@@ -708,12 +710,30 @@ describe('atomic settlement Account transition', () => {
     expect(approved.newState.deferredAccountProposals?.get(counterparty)).toBe(workspaceHash);
     expect(approved.newState.accounts.get(counterparty)?.mempool).toHaveLength(1);
 
+    // An opening whose sibling leg never came cannot drain, so it must not hold the approval back either.
+    const siblingHub = entity('46');
+    const siblingJurisdiction = makeJurisdiction('settlement-transition-sibling', 31338, 'c6', 'd7');
+    addReplica(env, makeState(siblingHub, signer, siblingJurisdiction), signer);
+    const intent = withCanonicalCrossJurisdictionRouteHash({
+      orderId: 'waiting-opening', makerEntityId: entity('47'), hubEntityId: siblingHub,
+      sourceSignerId: signer, sourceHubSignerId: signer, targetHubSignerId: signer, targetSignerId: signer,
+      source: { jurisdiction: jref(siblingJurisdiction), entityId: entity('47'), counterpartyEntityId: siblingHub, tokenId: 1, amount: 2n },
+      target: { jurisdiction: jref(jurisdiction), entityId: self, counterpartyEntityId: counterparty, tokenId: 1, amount: 2n },
+      sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+      targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+      status: 'intent', createdAt: 1_000, updatedAt: 1_000, expiresAt: 61_000,
+    });
+    const route = buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: 'waiting-opening', now: 1_000 });
+    const pull = route.targetPull!;
     const drainedAccount = writableAccount(approved.newState, counterparty);
-    drainedAccount.mempool = [];
+    drainedAccount.mempool = [{ type: 'cross_pull_lock', data: {
+      pullId: pull.pullId, tokenId: pull.tokenId, amount: pull.signedAmount, fullHash: pull.fullHash, partialRoot: pull.partialRoot,
+      crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'), crossJurisdictionRoute: route,
+    } }];
     drainedAccount.proofHeader.nextProofNonce = 6;
     sealWritableAccounts(approved.newState);
     const materialized = await applyEntityFrameWithMaterializedTestInfraContext(env, approved.newState, [], 2_000);
-    const hankoTx = materialized.newState.accounts.get(counterparty)?.mempool[0];
+    const hankoTx = materialized.newState.accounts.get(counterparty)?.mempool[1];
     expect(materialized.newState.deferredAccountProposals?.has(counterparty)).toBe(false);
     expect(materialized.collectedHashes?.map(({ type }) => type)).toEqual(['dispute', 'profile']);
     expect(hankoTx).toMatchObject({
@@ -721,7 +741,9 @@ describe('atomic settlement Account transition', () => {
       data: { kind: 'hanko', settlementNonce: 6, postProof: { nonce: 7 } },
     });
 
-    writableAccount(materialized.newState, counterparty).proofHeader.nextProofNonce = 7;
+    const signedAccount = writableAccount(materialized.newState, counterparty);
+    signedAccount.mempool.shift();
+    signedAccount.proofHeader.nextProofNonce = 7;
     sealWritableAccounts(materialized.newState);
     await expect(proposeAccountFrame(
       createAccountConsensusContext(env),

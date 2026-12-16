@@ -1,4 +1,4 @@
-import type { AccountReplica } from '../../../types/account';
+import type { AccountReplica, AccountTx } from '../../../types/account';
 import { getSignedSettlementWorkspaceTxError } from '../../../account/tx/handlers/settlement/transition';
 import { accountTxAwaitsPostCommitHanko } from '../input/hanko-witness';
 import { LIMITS } from '../../../config/constants';
@@ -9,8 +9,12 @@ import { LIMITS } from '../../../config/constants';
  * observed, while post-commit Hanko drafts must preserve exact queue order.
  * Keeping those transactions is required for retry safety; repeatedly waking
  * the Entity for them would only manufacture empty Entity heights.
+ * `candidates` is the part of the queue that a cross-market opening leaves free to go.
  */
-export const accountHasProposableMempool = (account: AccountReplica): boolean => {
+export const accountHasProposableMempool = (
+  account: AccountReplica,
+  candidates: readonly AccountTx[] = account.mempool,
+): boolean => {
   if (account.pendingFrame || account.mempool.length === 0) return false;
   // During dispute preparation/finalization, unilateral resolve txs are
   // durable transformer evidence, not candidates for another bilateral frame.
@@ -22,7 +26,7 @@ export const accountHasProposableMempool = (account: AccountReplica): boolean =>
   // Entity for them only produces idle Account proposals (100 users x every
   // Runtime input hit the cross-J cascade guard).
   const locksFull = (account.state.locks?.size ?? 0) >= LIMITS.MAX_ACCOUNT_HTLC_LOCKS;
-  return account.mempool.some((tx) =>
+  return candidates.some((tx) =>
     !(locksFull && tx.type === 'htlc_lock') &&
     getSignedSettlementWorkspaceTxError(account, tx) === undefined);
 };

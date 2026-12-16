@@ -29,7 +29,6 @@ import {
 } from '../leader/certificates';
 import { entityLog } from '../entity-log';
 import { ensureLocalJPrefixAttestation } from '../j-prefix/prefix-round';
-import { replayDiscardedAccountWork } from '../proposal/infra-context';
 import { preauthenticateEntityProposal } from '../proposal/preauthentication';
 import { calculateQuorumPower, isSingleSignerBoard } from '../replica-validation';
 import { selectEntityProposal } from '../proposal/selection';
@@ -312,7 +311,6 @@ export const applyEntityInput = async (
   const profile = createEntityConsensusProfile();
   const trustedLocalCrossJurisdiction = options.trustedLocalRuntimeProtocol === 'cross-j';
   const accountWorkOnly = options.trustedLocalRuntimeProtocol === 'account-work';
-  if (accountWorkOnly && replayDiscardedAccountWork(env, entityReplica)) return untracedAccountWorkResult(entityReplica);
   markRuntimeEntityPhase(env, 'apply.entity.ingress');
   const ingress = prepareEntityInputIngress(
     env,

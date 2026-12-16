@@ -1,4 +1,3 @@
-import { MalformedEntityFrameInputError } from '../../entity/tx/processing/invariant-errors';
 import type { EntityTx } from '../../types/entity-tx.ts';
 import {
   collectRuntimeEntityContext,
@@ -32,6 +31,7 @@ import {
 } from '../observability/env-events.ts';
 import { captureCommittedEntityParityEvidence } from '../observability/parity-evidence.ts';
 import { hasProposableAccount } from '../../entity/consensus/account/work-index';
+import { replayDiscardedLocalAttempt } from '../../entity/consensus/proposal/infra-context';
 import { getEntityLeaderState } from '../../entity/consensus/leader';
 import type { EntityReplica } from '../../entity/types';
 
@@ -332,7 +332,7 @@ type LocalCrossJApplyResult = Awaited<ReturnType<typeof applyEntityInputToReplic
 /**
  * Apply one sibling command in this Runtime. A sibling's typed reject is the
  * outcome a remote sibling gets (271dfd942, 8e91e6070): the command is
- * dropped (null) and replay re-derives the same reject. A throw here halted
+ * dropped (null) without a trace, and replay skips it. A throw here halted
  * the Runtime whenever both siblings lived in it.
  */
 const applyLocalCrossJCommand = async (
@@ -349,6 +349,7 @@ const applyLocalCrossJCommand = async (
     runtimeCrossJLog.warn('local_event.rejected', { entity: input.entityId, round, code });
     return null;
   };
+  if (replayDiscardedLocalAttempt(env, replica)) return null;
   let result: LocalCrossJApplyResult;
   try {
     result = await applyEntityInputToReplica(
@@ -366,11 +367,6 @@ const applyLocalCrossJCommand = async (
     );
   } catch (error) {
     if (!(error instanceof RuntimeEntityInputApplyError) || error.failureKind !== 'malformed-ingress') throw error;
-    // Replay rebuilds this attempt to reach the same reject, so its context belongs in the WAL too.
-    const attempted = error.cause instanceof MalformedEntityFrameInputError ? error.cause.attemptedEntityContext : undefined;
-    if (attempted && !context.entityContexts.has(`${replicaKey.toLowerCase()}:${attempted.height}`)) {
-      collectRuntimeEntityContext(context.entityContexts, input.entityId, replicaKey, attempted);
-    }
     return dropRejected(error.rejectionCode);
   }
   if (result.outcome.kind === 'rejected') {

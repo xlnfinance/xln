@@ -49,9 +49,9 @@ const entityTxNeedsHtlcInfra = (tx: EntityTx): boolean =>
 export const replayEntityContextsInstalled = (env: EntityRuntimeContext): boolean =>
   env.infrastructure?.replayEntityContexts !== undefined;
 
-/** An Account-only attempt that proposed nothing left no trace and no context in the WAL, so replay skips it.
- * If the context was lost instead, the missing Entity frame fails the journal's replica and state hashes. */
-export const replayDiscardedAccountWork = (env: EntityRuntimeContext, replica: EntityReplica): boolean =>
+/** A Runtime-derived attempt that was rejected or proposed nothing left no trace and no context in the WAL, so
+ * replay skips it. If the context was lost instead, the missing frame fails the journal's replica and state hashes. */
+export const replayDiscardedLocalAttempt = (env: EntityRuntimeContext, replica: EntityReplica): boolean =>
   env.infrastructure?.replayEntityContexts?.has(
     `${replica.entityId}:${replica.signerId}:${replica.state.height + 1}`.toLowerCase()) === false;
 

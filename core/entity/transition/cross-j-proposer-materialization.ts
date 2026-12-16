@@ -15,6 +15,7 @@ import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction'
 import type { EntityReplica, EntityState } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type { EntityTx } from '../../types/entity-tx';
+import { hasPendingLocalJEvent } from '../../jurisdiction/machine/history/j-prefix-consensus';
 import { findAccountKey, normalizeEntityRef } from '../tx/account-key';
 import { isSourceRevealWindowExpired } from '../tx/j-events-htlc';
 import { accountHasCrossPullCloseQueued } from '../tx/j-events-htlc/cross-jurisdiction-helpers';
@@ -154,9 +155,9 @@ const pairedCrossJSiblingAccount = (localEntityId: string, route: CrossJurisdict
 const siblingKey = (sibling: CrossJSiblingAccount): string =>
   `${sibling.entityId}:${sibling.signerId}:${sibling.accountId}`;
 
-const siblingState = (env: EntityRuntimeContext, entityId: string, signerId: string): EntityState | undefined =>
+const siblingReplica = (env: EntityRuntimeContext, entityId: string, signerId: string): EntityReplica | undefined =>
   [...env.state.eReplicas.values()].find(candidate =>
-    normalizeEntityRef(candidate.entityId) === entityId && normalizeEntityRef(candidate.signerId) === signerId)?.state;
+    normalizeEntityRef(candidate.entityId) === entityId && normalizeEntityRef(candidate.signerId) === signerId);
 
 const accountOf = (state: EntityState, counterpartyId: string): AccountReplica | undefined => {
   const key = findAccountKey(state, counterpartyId);
@@ -275,9 +276,9 @@ export const selectCrossJOpeningAccountProposalTxs = (
   for (const [, { sibling, orderIds }] of [...localGroups.entries()].sort(([left], [right]) =>
     compareStableText(left, right),
   )) {
-    const reciprocalState = siblingState(env, sibling.entityId, sibling.signerId);
-    if (!reciprocalState) throw haltRuntimeFailure("CROSS_J_OPENING_SIBLING_REPLICA_MISSING", `CROSS_J_OPENING_SIBLING_REPLICA_MISSING:${siblingKey(sibling)}`);
-    const siblingAccount = accountOf(reciprocalState, sibling.accountId);
+    const reciprocal = siblingReplica(env, sibling.entityId, sibling.signerId);
+    if (!reciprocal) throw haltRuntimeFailure("CROSS_J_OPENING_SIBLING_REPLICA_MISSING", `CROSS_J_OPENING_SIBLING_REPLICA_MISSING:${siblingKey(sibling)}`);
+    const siblingAccount = accountOf(reciprocal.state, sibling.accountId);
     // A sibling with no Account to the route's user can never post the
     // reciprocal leg: the user chose that counterparty, so wait (the route
     // expires and sweeps) instead of a Runtime halt. Rust waits too.
@@ -288,10 +289,12 @@ export const selectCrossJOpeningAccountProposalTxs = (
     // wedge cross-j bootstrap.
     const siblingPendingTxs = siblingAccount.pendingFrame?.accountTxs ?? [];
     const siblingPendingOpening = crossJOpeningLegs(siblingPendingTxs);
+    // The sibling applies its chain events before its leg, and one of them may close its Account.
+    if (siblingPendingOpening.length === 0 && hasPendingLocalJEvent(reciprocal.state, reciprocal.jHistory)) continue;
     const siblingTxs = siblingPendingOpening.length > 0 ? siblingPendingTxs : siblingAccount.mempool;
     const reciprocalOrderIds = reciprocalOpeningOrderIds(
       siblingTxs,
-      reciprocalState.entityId,
+      reciprocal.entityId,
       state.entityId,
       localAccountCounterparty,
     );
@@ -330,7 +333,7 @@ const createOpeningRoom = (env: EntityRuntimeContext, state: EntityState) => {
   const legs = ({ source, target, targetHubSignerId }: CrossJurisdictionSwapRoute) => [
     { state, peer: source.entityId, payer: source.entityId, ...source },
     {
-      state: siblingState(env, normalizeEntityRef(target.entityId), normalizeEntityRef(targetHubSignerId)),
+      state: siblingReplica(env, normalizeEntityRef(target.entityId), normalizeEntityRef(targetHubSignerId))?.state,
       peer: target.counterpartyEntityId, payer: target.entityId, ...target,
     },
   ].map(({ state: owner, peer, payer, tokenId, amount }) => ({

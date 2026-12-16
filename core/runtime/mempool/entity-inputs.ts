@@ -153,7 +153,8 @@ const evictRejectedProposalTx = (
  * A proposal attempt that ended in eviction still consumed live infra context.
  * Replay looks that context up by replica and height before it can apply and
  * reject the same tx, so journal it when no certified frame recorded one at
- * the same key (set-if-absent keeps the committed context authoritative).
+ * the same key. It runs last: a sibling's command may still commit this height
+ * after the eviction, and its context is the authoritative one.
  */
 const journalEvictedAttemptContext = (
   input: RoutedEntityInput,
@@ -184,6 +185,7 @@ const createDeferredProposalBatch = (
   const replicas = new Map<string, { entityId: string; signerId: string }>();
   const outcomeSlots = new Map<string, number[]>();
   const deferredInputs = new Map<string, RoutedEntityInput[]>();
+  const evictedAttempts: Array<[RoutedEntityInput, EntityInfraContext]> = [];
   let flushIndex = initialFlushIndex;
   const noteStaged = (staged: StagedEntityInput, deferred: boolean): void => {
     if (staged.result.entityFrameCommitted) {
@@ -238,7 +240,7 @@ const createDeferredProposalBatch = (
         break;
       }
     }
-    if (evictedAttemptContext) journalEvictedAttemptContext(input, evictedAttemptContext, context);
+    if (evictedAttemptContext) evictedAttempts.push([input, evictedAttemptContext]);
     flushIndex += 1;
     await drainImmediateCrossJurisdictionOutputs(env, options, context);
   };
@@ -248,7 +250,10 @@ const createDeferredProposalBatch = (
     }
     replicas.clear();
   };
-  return { noteStaged, flush };
+  const journalEvictedAttempts = (): void => {
+    for (const [input, attempted] of evictedAttempts) journalEvictedAttemptContext(input, attempted, context);
+  };
+  return { noteStaged, flush, journalEvictedAttempts };
 };
 
 const logEntityInputBatchProfile = (
@@ -337,6 +342,7 @@ export const applyMergedEntityInputs = async (
     await drainImmediateCrossJurisdictionOutputs(env, options, context);
   }
   await deferred.flush();
+  deferred.journalEvictedAttempts();
 
   const elapsedMs = Math.round(getPerfMs() - startedAt);
   logEntityInputBatchProfile(env, inputs, context, elapsedMs);

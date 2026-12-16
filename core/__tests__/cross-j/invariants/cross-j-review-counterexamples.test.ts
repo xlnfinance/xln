@@ -14,6 +14,9 @@ import type { AccountTx } from '../../../types/account';
 import { addReplica, addr, entity, makeJurisdiction, jref, makeState, installJurisdictions, getTestAccountForWrite, putTestAccountDelta } from '../../helpers/cross-j';
 import { selectCrossJOpeningAccountProposalTxs } from '../../../entity/transition/cross-j-proposer-materialization';
 import { accountHasProposableMempool } from '../../../entity/consensus/account/mempool-eligibility';
+import { hasProposableAccount } from '../../../entity/consensus/account/work-index';
+import { LIMITS } from '../../../config/constants';
+import type { EntityState } from '../../../entity/types';
 import { clearEntityFrameEvents, readEntityFrameEvents } from '../../../entity/frame-events';
 import { createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { computeEntityConsensusSectionDigestsCold } from '../../../entity/consensus/state-root';
@@ -117,6 +120,41 @@ test('an opening counts queued openings, and one that lost its capacity holds ba
   await proposeAccountFrame(consensus, account, 1000, 0);
   expect(account.pendingFrame?.accountTxs).toEqual([work]);
   expect(account.mempool).toEqual(opening);
+});
+
+test('a waiting opening beside a full lock table is not work, and no leg goes while its sibling has a chain event to apply', async () => {
+  const { state, env } = context('sourceHub');
+  const target = context('targetHub').state;
+  addReplica(env, state, addr('32'));
+  addReplica(env, target, addr('33'));
+  const consensus = createAccountConsensusContext(env);
+  const register = async (hub: EntityState, peer: string): Promise<void> => {
+    const result = await applyEntityTx(env, hub, { type: 'registerCrossJurisdictionSwap', data: { route: resting() } });
+    const txs = (result.accountTxs ?? []).map(({ tx }) => tx);
+    await applyAccountInput(consensus, getTestAccountForWrite(hub, entity(peer)), { kind: 'enqueue', txs });
+  };
+  await register(state, '01');
+  const source = getTestAccountForWrite(state, entity('01'));
+  const opening = [...source.mempool];
+
+  // The sibling leg is missing, and the payment waits for a lock to resolve: neither can go.
+  const locks = source.state.locks;
+  source.state.locks = new Map(Array.from({ length: LIMITS.MAX_ACCOUNT_HTLC_LOCKS }, (_, index) => [`lock-${index}`, {}])) as unknown as typeof locks;
+  source.mempool.push({ type: 'htlc_lock', data: {} } as unknown as AccountTx);
+  expect(accountHasProposableMempool(source)).toBe(true);
+  expect(hasProposableAccount(env, state)).toBe(false);
+  source.state.locks = locks;
+  expect(hasProposableAccount(env, state)).toBe(true);
+  source.mempool.pop();
+
+  await register(target, '04');
+  expect(selectCrossJOpeningAccountProposalTxs(env, state, source)).toEqual(opening);
+  const sibling = [...env.state.eReplicas.values()].find(replica => replica.entityId === target.entityId)!;
+  const height = target.lastFinalizedJHeight + 1;
+  sibling.jHistory = { scannedThroughHeight: height, eventBlocks: new Map([[height, {}]]) } as unknown as NonNullable<typeof sibling.jHistory>;
+  expect(selectCrossJOpeningAccountProposalTxs(env, state, source)).toBeNull();
+  sibling.state.lastFinalizedJHeight = height;
+  expect(selectCrossJOpeningAccountProposalTxs(env, state, source)).toEqual(opening);
 });
 
 test('an opening waits behind a signed settlement, and the settlement submission never waits behind the opening', async () => {

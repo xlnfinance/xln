@@ -72,10 +72,9 @@ export const getProposableAccountIds = (state: EntityState): string[] => {
 export const hasProposableAccount = (env: EntityRuntimeContext, state: EntityState): boolean => {
   for (const accountId of state.accounts.workKeys(ACCOUNT_WORK_QUEUED)) {
     const account = state.accounts.get(accountId);
-    if (
-      account && accountHasProposableMempool(account) &&
-      selectCrossJOpeningAccountProposalTxs(env, state, account) !== null
-    ) return true;
+    if (!account || !accountHasProposableMempool(account)) continue;
+    const selected = selectCrossJOpeningAccountProposalTxs(env, state, account);
+    if (selected !== null && accountHasProposableMempool(account, selected)) return true;
   }
   return false;
 };

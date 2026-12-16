@@ -1071,8 +1071,9 @@ describe('cross-jurisdiction hashledger swap', () => {
       return { contexts: pass.entityContexts, digest: buildStorageLiveReplicaMetaCommitment(env).digest };
     };
 
-    // Replay attempts the dropped command again, so a restart needs the context of that attempt.
+    // The dropped command leaves no context: a later commit of the same height in this frame records its own.
     const live = await run();
+    expect(new Set([...live.contexts.values()].map(context => context.entityId)).size).toBe(1);
     const replay = await run(new Map(live.contexts));
     expect([...replay.contexts.keys()]).toEqual([...live.contexts.keys()]);
     expect(replay.digest).toBe(live.digest);
