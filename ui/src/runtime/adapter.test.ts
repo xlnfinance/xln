@@ -46,7 +46,7 @@ test('connecting to a remote runtime first closes the embedded one and clears it
     spyOn(session, 'closeRuntimeSession').mockImplementation(async () => void order.push('close runtime')),
   ];
   try {
-    await connectEmbedded('seed', '0x1', undefined, {} as Parameters<typeof connectEmbedded>[3]);
+    await connectEmbedded('seed', '0x1');
     expect(getEmbeddedEnv()).not.toBeNull();
     await connectRemote('ws://127.0.0.1:1/rpc');
     expect(order).toEqual(['close runtime', 'clear seed', 'release tab', 'remote connect']);

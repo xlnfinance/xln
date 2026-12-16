@@ -217,6 +217,23 @@ const reactWalletE2eSteps: GateStep[] = (
       timeoutMs: 300_000,
     },
     {
+      name: 'React outage build',
+      command:
+        'NODE_ENV=production XLN_UI_BASE=/ XLN_UI_STACK_ORIGIN= XLN_UI_DIAGNOSTICS=1 XLN_UI_BUILD_DIR="$PWD/.logs/outage-ui" ' +
+        'bun run stand:run --reason react-outage-build --timeout-ms 240000 -- bun run --cwd "$PWD/ui" build',
+      timeoutMs: 300_000,
+    },
+    {
+      // The owner must still exit while the Hub, its server and the tower are all down.
+      name: 'React Hub outage exit E2E',
+      command:
+        'XLN_LOCAL_PROD_SMOKE_WALLET_ARTIFACT_DIR="$PWD/.logs/outage-ui" ' +
+        'XLN_LOCAL_PROD_SMOKE_DIR=.logs/gates/react-hub-outage ' +
+        'XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=e2e-hub-outage-exit.spec.ts ' +
+        'bun run stand:run --reason react-hub-outage --timeout-ms 240000 -- bun run prod:smoke:local',
+      timeoutMs: 300_000,
+    },
+    {
       name: 'Ledger release archive E2E',
       command: 'bun run stand:run --reason ledger-release-archive --timeout-ms 240000 -- bash scripts/verification/test-ledger-archive.sh',
       timeoutMs: 300_000,

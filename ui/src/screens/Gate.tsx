@@ -91,9 +91,7 @@ export function Gate() {
     if (stack !== undefined) return stack;
     if (!discoveryPromiseRef.current) return null;
     setBusyStep('Connecting to xln network');
-    const result = await discoveryPromiseRef.current;
-    if (result.error) throw new Error(result.error);
-    return result.stack;
+    return (await discoveryPromiseRef.current).stack;
   };
   const [busyStep, setBusyStep] = useState<string | null>(null);
   const [progress, setProgress] = useState<BrainvaultProgress | null>(null);
@@ -243,7 +241,7 @@ export function Gate() {
         onStep: (step: string) => setBusyStep(step),
       };
       const activeStack = await resolveCurrentStack();
-      if (!activeStack) throw new Error(NO_STACK);
+      if (!activeStack) throw new Error(discoveryError ?? NO_STACK);
       const recovery = await recoveryFor(result.mnemonic);
       // Intentional owner UX: public addresses are protected globally by full BrainVault
       // shards, while this trusted device caches the wallet under Argon2id (64 MiB, t=3)
@@ -277,7 +275,7 @@ export function Gate() {
         onStep: (step: string) => setBusyStep(step),
       };
       const activeStack = await resolveCurrentStack();
-      if (!activeStack) throw new Error(NO_STACK);
+      if (!activeStack) throw new Error(discoveryError ?? NO_STACK);
       const recovery = await recoveryFor(seed);
       setPhrase('');
       setPasswordEntry({
@@ -285,7 +283,7 @@ export function Gate() {
         name: vaultOptions.vaultName,
         seed,
         open: async (unlocked, currentStack, afterOpen) => {
-          if (!currentStack) throw new Error(NO_STACK);
+          if (!currentStack) throw new Error(discoveryError ?? NO_STACK);
           await bootHostedVault(unlocked, {
             ...vaultOptions,
             stack: currentStack,
@@ -375,7 +373,6 @@ export function Gate() {
     }
     if (vault.kind === 'test') {
       void run(async () => {
-        if (discoveryError) throw new Error(discoveryError);
         if (!vault.deviceProtection)
           throw new Error('This device no longer has this test wallet key. Restore with its recovery phrase.');
         setBusyStep('Opening your test wallet');
@@ -456,8 +453,7 @@ export function Gate() {
         {...(passwordEntry.seed ? { persistPassword: 'after-open' as const } : {})}
         status={busyStep}
         onOpen={async (seed, afterOpen) => {
-          const activeStack = stack !== undefined ? stack : await resolveCurrentStack();
-          if (discoveryError && !activeStack) throw new Error(discoveryError);
+          const activeStack = await resolveCurrentStack();
           try {
             await passwordEntry.open(seed, activeStack, afterOpen);
           } catch (openError) {

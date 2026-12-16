@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import {
   isDeployVersionMismatchError,
-  reconcileRetiredTestnetBeforeConnect,
   reconcileRetiredTestnetPayload,
   RESET_CONFIRMATION_PHRASE,
   resetLocalRuntimeStorage,
 } from './retired-testnet-reset';
+
+const PUBLIC = { development: false, hostname: 'xln.finance' };
 
 const makeMemoryStorage = (initial: Record<string, string> = {}) => {
   const data = new Map(Object.entries(initial));
@@ -25,11 +26,9 @@ describe('React wallet retired-testnet reset parity', () => {
       'xln-ui-vaults': '[{"id":"v1"}]',
     });
     let cleared = 0;
-    const result = await reconcileRetiredTestnetBeforeConnect({
-      storage,
-      fetchDeployVersion: async () => ({ version: 'testnet-v2', ephemeralTestnet: true }),
-      clearRetiredState: async () => { cleared += 1; },
-    });
+    const result = await reconcileRetiredTestnetPayload({ deployVersion: 'testnet-v2', ephemeralTestnet: true }, PUBLIC, {
+      storage, clearRetiredState: async () => { cleared += 1; },
+      });
     expect(result).toEqual({ ephemeralTestnet: true, resetPerformed: true, version: 'testnet-v2' });
     expect(cleared).toBe(1);
     expect(storage.getItem('xln-deploy-version')).toBe('testnet-v2');
@@ -42,7 +41,7 @@ describe('React wallet retired-testnet reset parity', () => {
     let cleared = 0;
     const result = await reconcileRetiredTestnetPayload(
       { deployVersion: 'testnet-v2', ephemeralTestnet: true },
-      { development: false, hostname: 'xln.finance' },
+      PUBLIC,
       { storage, clearRetiredState: async () => { cleared += 1; } },
     );
     expect(result).toEqual({ ephemeralTestnet: true, resetPerformed: true, version: 'testnet-v2' });
@@ -55,18 +54,14 @@ describe('React wallet retired-testnet reset parity', () => {
     const storage = makeMemoryStorage({ 'xln-deploy-version': 'mainnet-v1', 'xln-deploy-ephemeral': '0' });
     let cleared = 0;
     await expect(
-      reconcileRetiredTestnetBeforeConnect({
-        storage,
-        fetchDeployVersion: async () => ({ version: 'mainnet-v2', ephemeralTestnet: false }),
-        clearRetiredState: async () => { cleared += 1; },
-      }),
+      reconcileRetiredTestnetPayload({ deployVersion: 'mainnet-v2', ephemeralTestnet: false }, PUBLIC, {
+        storage, clearRetiredState: async () => { cleared += 1; },
+        }),
     ).rejects.toThrow('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
     await expect(
-      reconcileRetiredTestnetBeforeConnect({
-        storage,
-        fetchDeployVersion: async () => ({ version: 'testnet-v2', ephemeralTestnet: true }),
-        clearRetiredState: async () => { cleared += 1; },
-      }),
+      reconcileRetiredTestnetPayload({ deployVersion: 'testnet-v2', ephemeralTestnet: true }, PUBLIC, {
+        storage, clearRetiredState: async () => { cleared += 1; },
+        }),
     ).rejects.toThrow('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
     expect(cleared).toBe(0);
     expect(storage.getItem('xln-deploy-version')).toBe('mainnet-v1');

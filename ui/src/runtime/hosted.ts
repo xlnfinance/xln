@@ -572,7 +572,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     if (!runtimeId) throw new Error('STACK_PRIMARY_SIGNER_MISSING');
     if (options.runtimeId && options.runtimeId.toLowerCase() !== runtimeId)
       throw new Error('Wallet identity mismatch.');
-    await connectEmbedded(seed, runtimeId, options.recovery, stack?.preflight);
+    await connectEmbedded(seed, runtimeId, options.recovery);
     const env = getEmbeddedEnv();
     if (!env) throw new Error('EMBEDDED_ENV_MISSING');
     const signerId = runtimeId;

@@ -19,12 +19,25 @@ const sortJson = (value: unknown): JsonLike => {
   return result;
 };
 
+const digest = (value: unknown): string =>
+  createHash('sha256').update(JSON.stringify(sortJson(value))).digest('hex').slice(0, 12);
+
+/**
+ * A valueless testnet is redeployed at will, so any change retires the state wallets keep of it.
+ * On a real network that state is bound to the contracts of each chain and to nothing else: one
+ * digest per chain, so a new RPC address, fee, announcement or chain locks no owner out.
+ */
 export const computeJurisdictionsNetworkVersion = (
   payload: unknown,
   defaultVersion = '1',
 ): string => {
-  const version = isRecord(payload) ? String(payload['version'] || '').trim() || defaultVersion : defaultVersion;
-  const canonical = JSON.stringify(sortJson(payload));
-  const digest = createHash('sha256').update(canonical).digest('hex').slice(0, 12);
-  return `v${version}-${digest}`;
+  const root = isRecord(payload) ? payload : {};
+  const version = String(root['version'] || '').trim() || defaultVersion;
+  const chains = Object.values(isRecord(root['jurisdictions']) ? root['jurisdictions'] : {})
+    .filter(isRecord)
+    .filter(chain => isRecord(chain['contracts']));
+  const parts = root['ephemeralTestnet'] === true || chains.length === 0
+    ? [digest(payload)]
+    : chains.map(chain => digest([chain['chainId'], chain['contracts'], chain['entityRegistryDeploymentBlock']])).sort();
+  return `v${version}-${parts.join('.')}`;
 };

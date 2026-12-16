@@ -12,10 +12,6 @@ import { useApp } from './store';
 import { restoreFreshRuntime, type RuntimeRecoveryCandidate } from './restore';
 import { prepareWalletSignerKeys } from './wallet-signers';
 import {
-  reconcileRetiredTestnetBeforeConnect,
-  type RetiredTestnetPreflight,
-} from './retired-testnet-reset';
-import {
   listUnresolvedRemoteRuntimeCommandIntents,
   markRemoteRuntimeCommandIntentAccepted,
   resolveRemoteRuntimeCommandId,
@@ -154,7 +150,6 @@ export async function connectEmbedded(
   seed: string,
   runtimeId: string,
   recovery?: RuntimeRecoveryCandidate,
-  knownPreflight?: RetiredTestnetPreflight,
 ): Promise<RuntimeAdapter> {
   while (connecting || closing) {
     await (connecting ?? closing);
@@ -163,8 +158,6 @@ export async function connectEmbedded(
     const xln = await getXLN();
     if (recovery && currentEnv) throw new Error('Close this wallet and reload before restoring on a clean device.');
     disconnectAdapter();
-
-    if (!recovery && !knownPreflight) await reconcileRetiredTestnetBeforeConnect();
 
     let env: RuntimeReplica | null = null;
     const adapter = new xln.EmbeddedRuntimeAdapter({

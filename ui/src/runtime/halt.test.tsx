@@ -86,7 +86,7 @@ test('a halt, a failed lock and a refused registration read as sentences', async
   ];
   try {
     expect(haltSentence()).toContain('Its operator must restart it');
-    await adapter.connectEmbedded('seed', '0x1', undefined, {} as Parameters<typeof adapter.connectEmbedded>[3]);
+    await adapter.connectEmbedded('seed', '0x1');
     // Static markup reads the initial store state.
     Object.assign(useApp.getInitialState(), { ...useApp.getState(), activeEntityId: '0x2', operatorRuntimeId: '' });
     const banner = renderToStaticMarkup(<MemoryRouter><RuntimeCommandGate /></MemoryRouter>);

@@ -10,7 +10,6 @@ export type DeployVersionState = Readonly<{
 }>;
 
 type RetiredTestnetDeps = Readonly<{
-  fetchDeployVersion?: () => Promise<DeployVersionState | null>;
   clearRetiredState?: () => Promise<void>;
   storage?: Pick<Storage, 'getItem' | 'setItem'>;
 }>;
@@ -28,23 +27,6 @@ const parseDeployVersionPayload = (
     version,
     ephemeralTestnet: root['ephemeralTestnet'] === true || isDisposableLocalTestnet(development, hostname),
   };
-};
-
-const defaultFetchDeployVersion = async (): Promise<DeployVersionState | null> => {
-  if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
-  try {
-    const url = new URL(`/api/jurisdictions?ts=${Date.now()}`, window.location.origin);
-    const response = await fetch(url, {
-      cache: 'no-store',
-      headers: { 'cache-control': 'no-cache, no-store, must-revalidate', pragma: 'no-cache' },
-    });
-    if (!response.ok) return null;
-    const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-    if (!contentType.includes('json')) return null;
-    return parseDeployVersionPayload(await response.json(), Boolean(import.meta.env?.DEV), window.location.hostname);
-  } catch {
-    return null;
-  }
 };
 
 export type RetiredTestnetPreflight = Readonly<{
@@ -89,13 +71,15 @@ const applyDeployVersionState = async (
 };
 
 /**
- * Reconcile an already-fetched `/api/jurisdictions` payload once during stack discovery,
- * avoiding a duplicate HTTP round-trip inside `connectEmbedded`.
+ * Compare the network this server names with the one this browser last used, once per discovery.
+ * A retired valueless testnet loses its local state and keeps its keys (owner 2026-11-14). A real
+ * network never resets by itself: it fails here, and a wallet saved on this device still opens
+ * from its own state, because its money stays in the contracts it signed for.
  */
 export async function reconcileRetiredTestnetPayload(
   payload: unknown,
   context: Readonly<{ development: boolean; hostname: string }>,
-  deps: Pick<RetiredTestnetDeps, 'clearRetiredState' | 'storage'> = {},
+  deps: RetiredTestnetDeps = {},
 ): Promise<RetiredTestnetPreflight> {
   const storage = deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
   const current = parseDeployVersionPayload(payload, context.development, context.hostname);
@@ -122,17 +106,4 @@ export async function resetLocalRuntimeStorage(deps: ResetStorageDeps): Promise<
   await (deps.clearRetiredState ?? clearRetiredTestnetState)();
   storage?.removeItem(DEPLOY_VERSION_KEY);
   storage?.removeItem(DEPLOY_EPHEMERAL_KEY);
-}
-
-/**
- * Mirror Svelte's keys-preserving reset for retired valueless testnets (owner 2026-11-14).
- * Real-funds chains (`ephemeralTestnet === false`) never auto-reset and throw loudly
- * so the user reviews recovery coverage before touching local state.
- */
-export async function reconcileRetiredTestnetBeforeConnect(
-  deps: RetiredTestnetDeps = {},
-): Promise<RetiredTestnetPreflight> {
-  const storage = deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
-  const current = await (deps.fetchDeployVersion ?? defaultFetchDeployVersion)();
-  return applyDeployVersionState(current, storage, deps.clearRetiredState ?? clearRetiredTestnetState);
 }

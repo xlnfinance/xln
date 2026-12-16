@@ -721,9 +721,6 @@ export const toPublicJurisdictionsPayload = (
 ): string => {
   const parsed = parseShardJurisdictions(raw, 'PUBLIC_JURISDICTIONS_JSON_INVALID');
   if (!parsed || typeof parsed !== 'object' || !parsed.jurisdictions) return raw;
-  const networkVersion = computeJurisdictionsNetworkVersion(parsed, String(parsed.version || '1'));
-  parsed['deployVersion'] = networkVersion;
-  parsed['networkVersion'] = networkVersion;
   // A deployment that serves only valueless chains holds no real funds, so its
   // wallets may drop retired-deployment state without asking (keys are kept).
   // One real-funds chain keeps every wallet of the deployment fail-closed.
@@ -751,6 +748,10 @@ export const toPublicJurisdictionsPayload = (
       jurisdiction['tronSolidityHost'] = host;
     }
   }
+  // Only now does the payload name exactly the chains, and the kind of network, that wallets see.
+  const networkVersion = computeJurisdictionsNetworkVersion(parsed, String(parsed.version || '1'));
+  parsed['deployVersion'] = networkVersion;
+  parsed['networkVersion'] = networkVersion;
   return `${JSON.stringify(parsed, null, 2)}\n`;
 };
 

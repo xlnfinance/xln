@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { isDisposableLocalTestnet, resolveDeployVersionAction } from '../../../frontend/src/lib/utils/deployVersionPolicy';
+import { computeJurisdictionsNetworkVersion } from '../../../core/jurisdiction/adapter/kernel/jurisdictions-version';
+
+const chain = (chainId: number, depository: string, rpc = '/rpc') => ({ chainId, rpc, entityRegistryDeploymentBlock: 7, contracts: { depository } });
+const versionOf = (jurisdictions: Record<string, unknown>, extra = {}) => computeJurisdictionsNetworkVersion({ version: '1', jurisdictions, ...extra });
 
 describe('deploy version policy', () => {
   test('automatic reset is restricted to development on loopback hosts', () => {
@@ -22,6 +26,25 @@ describe('deploy version policy', () => {
   test('mainnet mismatch remains fail-closed', () => {
     expect(resolveDeployVersionAction('old', 'new', false, false)).toBe('require-recovery');
     expect(resolveDeployVersionAction('old', 'new', false, true)).toBe('require-recovery');
+  });
+
+  test('on a real network only other contracts retire saved state; settings and new chains do not', () => {
+    const saved = versionOf({ ethereum: chain(1, '0xaa') });
+    const settings = versionOf({ ethereum: chain(1, '0xaa', '/rpc3') }, { defaults: { gasLimit: 2 }, jurisdictionAnnouncements: [{}] });
+    const added = versionOf({ tron: chain(728126428, '0xbb'), ethereum: chain(1, '0xaa') });
+    const replaced = versionOf({ ethereum: chain(1, '0xcc') });
+    expect(settings).toBe(saved);
+    expect(resolveDeployVersionAction(saved, added, false, false)).toBe('persist-current');
+    expect(resolveDeployVersionAction(saved, replaced, false, false)).toBe('require-recovery');
+    expect(resolveDeployVersionAction(added, saved, false, false)).toBe('require-recovery');
+    // A catalog that now calls itself a testnet never inherits the state of a real network.
+    expect(resolveDeployVersionAction(saved, added, true, false)).toBe('require-recovery');
+  });
+
+  test('a valueless testnet is retired by any change', () => {
+    const before = versionOf({ test: chain(31337, '0xaa') }, { ephemeralTestnet: true });
+    const after = versionOf({ test: chain(31337, '0xaa', '/rpc3') }, { ephemeralTestnet: true });
+    expect(resolveDeployVersionAction(before, after, true, true)).toBe('reset-ephemeral-testnet');
   });
 
   test('matching or missing versions do not reset data', () => {
