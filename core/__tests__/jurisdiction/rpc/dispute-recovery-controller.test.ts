@@ -1,76 +1,10 @@
 import { expect, spyOn, test } from 'bun:test';
-import { ethers } from 'ethers';
-import { sealedHeader } from '../../helpers/jurisdiction/sealed-header';
-import { Depository__factory, EntityProvider__factory } from '../../../../jurisdictions/typechain-types';
-import { createRpcWatcherController } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-controller';
+import { applyEntityInput } from '../../../entity/consensus';
 import { runWatcherPoll } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-poll';
-import type { RpcWatcherServices, RpcWatcherSession } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-types';
-import { isRpcWatcherTransientError } from '../../../jurisdiction/adapter/rpc/rpc-adapter';
-import { rewindValidatorJHistory } from '../../../jurisdiction/machine/local-history';
+import type { RpcWatcherSession } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-types';
+import { recordValidatorJHistory, rewindValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
-import { createTestJReplica } from '../../helpers/j-replica';
-import { createJurisdictionConfig } from '../../../scenarios/harness/boot';
-
-const hash = (n: number) => ethers.zeroPadValue(ethers.toBeHex(n), 32);
-const depositoryAddress = `0x${'aa'.repeat(20)}`;
-const entityProviderAddress = `0x${'bb'.repeat(20)}`;
-const block41 = sealedHeader({ number: 41, parentHash: hash(40), stateRoot: hash(0) });
-const block42 = sealedHeader({ number: 42, parentHash: block41.hash, stateRoot: hash(0) });
-const fork42 = sealedHeader({ number: 42, parentHash: block41.hash, stateRoot: hash(0), extraData: '0xbb' });
-const localHash = (height: number) => height === 41 ? block41.hash : height === 42 ? block42.hash : hash(height);
-
-const setup = (certified: number, durable = 41) => {
-  const { env, replica } = createEntityProposalFixture('recovery-controller', 1n, ['1']).createValidator('1');
-  env.scenarioMode = true;
-  const watcher = createTestJReplica({ name: 'recovery', chainId: 31337, blockNumber: BigInt(durable),
-    entityProviderDeploymentBlock: 1, contracts: { depository: depositoryAddress, entityProvider: entityProviderAddress } });
-  env.state.jReplicas.set(watcher.name, watcher);
-  replica.state.config.jurisdiction = createJurisdictionConfig(watcher.name, depositoryAddress,
-    entityProviderAddress, 'http://127.0.0.1:1', 31337);
-  const jurisdictionRef = `stack:31337:${depositoryAddress}`;
-  replica.state.lastFinalizedJHeight = certified;
-  replica.state.jHistoryFinality = { jurisdictionRef, baseHeight: 0, finalizedThroughHeight: certified,
-    tipBlockHash: localHash(certified), eventHistoryRoot: hash(0),
-    proposerSignerId: replica.signerId, proposerSignature: '0x', entityHeight: 1 };
-  replica.jHistory = { jurisdictionRef, scannedThroughHeight: 42, contiguousThroughHeight: 42,
-    tipBlockHash: localHash(42), eventBlocks: new Map(), blockHashes: new Map([[41, localHash(41)], [42, localHash(42)]]) };
-  const key = `${replica.entityId}:${replica.signerId}`;
-  env.state.eReplicas.set(key, replica);
-  const reads: string[] = [];
-  class FixtureProvider extends ethers.JsonRpcProvider {
-    override async send(method: string, params: unknown[]): Promise<unknown> {
-      reads.push(method);
-      if (method === 'eth_chainId') return '0x7a69';
-      if (method === 'eth_call') return hash(1);
-      if (method === 'eth_getBlockByNumber') {
-        const height = Number(params[0]);
-        if (height === 41) return block41;
-        if (height === 42) return chain.replacement === block42.hash ? block42 : fork42;
-      }
-      throw new Error(`UNEXPECTED_RECOVERY_READ:${method}`);
-    }
-  }
-  const provider = new FixtureProvider(undefined, 31337, { staticNetwork: true });
-  const depository = Depository__factory.connect(depositoryAddress, provider);
-  const entityProvider = EntityProvider__factory.connect(entityProviderAddress, provider);
-  const chain = { head: 42, replacement: fork42.hash };
-  const services: RpcWatcherServices = {
-    provider, mode: 'browservm', chainId: 31337, depositoryAddress, entityProviderAddress,
-    getDepository: () => depository, getEntityProvider: () => entityProvider,
-    getLiveDepositoryAddress: async () => depositoryAddress,
-    getLiveEntityProviderAddress: async () => entityProviderAddress,
-    assertStackBindingVerified() {}, readCurrentBlockNumber: async () => chain.head,
-    readSafeBlockNumber: async () => chain.head,
-    readBlockHeaders: async heights => {
-      reads.push('canonical');
-      return heights.map(jHeight => ({ jHeight, jBlockHash: jHeight === 42 ? chain.replacement : localHash(jHeight) }));
-    },
-    sendAuthenticatedBatch: calls => Promise.all(calls.map(call => provider.send(call.method, call.params))),
-    resolveFinalityDepth: () => 0, isTransientRpcUnavailable: isRpcWatcherTransientError,
-  };
-  const controller = createRpcWatcherController(() => ({ services, close() {} }));
-  return { env, replica, watcher, key, reads, chain, services, controller, provider };
-};
+import { block42, fork42, reserveEventBlock, setup } from '../../helpers/jurisdiction/recovery-controller-fixture';
 
 test('controller restart reconciles 41/42 A-to-B, waits for rewind, then recovers without publishing 42', async () => {
   const f = setup(41);
@@ -84,7 +18,9 @@ test('controller restart reconciles 41/42 A-to-B, waits for rewind, then recover
     await f.controller.pollNow();
     expect(f.reads).toEqual(['canonical', 'canonical']);
     expect(f.env.runtimeMempool?.runtimeTxs).toHaveLength(1);
-    f.replica.jHistory = rewindValidatorJHistory(f.replica.state, f.replica.jHistory);
+    const rewound = rewindValidatorJHistory(f.replica.state, f.replica.jHistory);
+    if (!rewound) throw new Error('EXPECTED_REWOUND_HISTORY');
+    f.replica.jHistory = rewound;
     f.chain.head = 41;
     await f.controller.pollNow();
     expect(exit).not.toHaveBeenCalled();
@@ -170,5 +106,186 @@ test('canonical unfinalized suffix is reauthenticated before its lost cache can 
     expect(f.controller.isWatching()).toBe(true);
     expect(f.watcher.blockNumber).toBe(41n);
     expect(f.env.runtimeMempool?.runtimeTxs.some(tx => tx.type === 'advanceJWatcherCursor') ?? false).toBe(false);
+  } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
+});
+
+const restartAfterEmptyRead = async (f: ReturnType<typeof setup>) => {
+  f.chain.replacement = block42.hash;
+  f.controller.startWatching(f.env);
+  await f.controller.pollNow();
+  await f.controller.stopWatchingAndWait();
+  expect(f.reads).toContain('eth_getBlockByNumber');
+  const carried = f.env.infrastructure?.carriedJScanTips?.get(f.key);
+  if (!carried) throw new Error('EXPECTED_AUTHENTICATED_EMPTY_PAGE');
+  expect(carried.data.emptyRpcRanges).toMatchObject([{ from: 42, to: 42 }]);
+  f.replica.jHistory = recordValidatorJHistory(f.replica.jHistory, carried.data, f.replica.state);
+  f.env.infrastructure!.carriedJScanTips!.clear();
+  f.reads.length = 0;
+  f.heights.length = 0;
+  f.controller.startWatching(f.env);
+};
+
+test('a reauthenticated empty suffix at the safe head restores only scan progress', async () => {
+  const f = setup(41);
+  try {
+    await restartAfterEmptyRead(f);
+    await f.controller.pollNow();
+    expect(f.reads).toEqual(['canonical', 'eth_call']);
+    expect(f.controller.getWatcherScanProgress()).toEqual({
+      scannedThroughHeight: 42, replicaScannedThrough: { [f.key]: 42 },
+    });
+    expect(f.watcher.blockNumber).toBe(41n);
+    expect(f.replica.state.lastFinalizedJHeight).toBe(41);
+    expect(f.env.runtimeMempool?.runtimeTxs ?? []).toEqual([]);
+  } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
+});
+
+test('restart authenticates the first new receipt once with both fences bound to the proven tip', async () => {
+  const f = setup(41);
+  try {
+    await restartAfterEmptyRead(f);
+    f.chain.next = await reserveEventBlock(f.replica.entityId);
+    f.chain.head = 43;
+    await f.controller.pollNow();
+    expect(f.heights).toEqual([42, 43, 42, 43]);
+    expect(f.reads.filter(r => r === 'eth_getBlockReceipts')).toHaveLength(1);
+    const blocks = f.env.runtimeMempool?.runtimeTxs.flatMap(tx => tx.type === 'observeJRange' ? tx.data.blocks : []);
+    expect(blocks).toMatchObject([{ jHeight: 43, events: [{ type: 'ReserveUpdated' }] }]);
+    expect(f.watcher.blockNumber).toBe(41n);
+    expect(f.replica.state.lastFinalizedJHeight).toBe(41);
+  } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
+});
+
+test('a wallet added since authentication forces both header passes over the old suffix', async () => {
+  const f = setup(41);
+  try {
+    await restartAfterEmptyRead(f);
+    f.env.infrastructure!.externalWalletWatchOwners = new Map([
+      [f.replica.entityId, new Map([[`0x${'66'.repeat(20)}`, 41]])],
+    ]);
+    await f.controller.pollNow();
+    expect(f.heights).toEqual([41, 42, 41, 42]);
+    expect(f.watcher.blockNumber).toBe(41n);
+  } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
+});
+
+test('a signer imported during the safe-head audit reads its own missing height', async () => {
+  const f = setup(41);
+  try {
+    await restartAfterEmptyRead(f);
+    const { replica } = createEntityProposalFixture('lagging', 1n, ['2']).createValidator('2');
+    replica.state.config.jurisdiction = f.replica.state.config.jurisdiction!;
+    replica.state.jHistoryFinality = { ...f.replica.state.jHistoryFinality!, proposerSignerId: replica.signerId };
+    replica.state.lastFinalizedJHeight = 41;
+    const key = `${replica.entityId}:${replica.signerId}`;
+    const audit = f.services.readBlockHeaders;
+    f.services.readBlockHeaders = async heights => {
+      const headers = await audit(heights);
+      f.env.state.eReplicas.set(key, replica);
+      return headers;
+    };
+    await f.controller.pollNow();
+    expect(f.heights).toEqual([41, 42, 41, 42]);
+    expect(f.env.infrastructure?.carriedJScanTips?.get(key)?.data.headers).toEqual([
+      { jHeight: 42, jBlockHash: block42.hash },
+    ]);
+    expect(f.controller.getWatcherScanProgress().replicaScannedThrough[key]).toBe(42);
+    expect(f.watcher.blockNumber).toBe(41n);
+  } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
+});
+
+test('shutdown during the canonical audit cannot report a recovered scan', async () => {
+  const f = setup(41);
+  try {
+    await restartAfterEmptyRead(f);
+    const audit = f.services.readBlockHeaders;
+    f.services.readBlockHeaders = heights => {
+      f.controller.stopWatching();
+      return audit(heights);
+    };
+    await f.controller.pollNow();
+    expect(f.reads).toEqual(['canonical']);
+    expect(f.controller.getWatcherScanProgress().scannedThroughHeight).toBe(0);
+    expect(f.watcher.blockNumber).toBe(41n);
+  } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
+});
+
+test('a newly listed token invalidates saved empty coverage even with no tracked wallet', async () => {
+  const f = setup(41);
+  try {
+    await restartAfterEmptyRead(f);
+    f.chain.listed = true;
+    await f.controller.pollNow();
+    expect(f.heights).toEqual([41, 42, 41, 42]);
+    const replacement = f.env.infrastructure?.carriedJScanTips?.get(f.key);
+    expect(replacement?.data.emptyRpcRanges?.[0]?.from).toBe(42);
+    expect(replacement?.data.emptyRpcRanges).not.toEqual(f.replica.jHistory!.emptyRpcRanges);
+  } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
+});
+
+test('a changed covered tip triggers a targeted rewind before loading the filter', async () => {
+  const f = setup(41);
+  try {
+    await restartAfterEmptyRead(f);
+    f.chain.replacement = fork42.hash;
+    await f.controller.pollNow();
+    expect(f.reads).toEqual(['canonical']);
+    expect(f.env.runtimeMempool?.runtimeTxs.map(tx => tx.type)).toEqual(['rewindJHistory']);
+    expect(f.controller.getWatcherScanProgress().scannedThroughHeight).toBe(0);
+  } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
+});
+
+test('a second-pass fork after the restored boundary publishes no receipt or scan', async () => {
+  const f = setup(41);
+  try {
+    await restartAfterEmptyRead(f);
+    f.chain.next = await reserveEventBlock(f.replica.entityId);
+    f.chain.head = 43;
+    f.chain.changeFence = true;
+    await f.controller.pollNow();
+    expect(f.heights).toEqual([42, 43, 42, 43]);
+    expect(f.controller.getWatcherScanProgress().scannedThroughHeight).toBe(0);
+    expect(f.env.runtimeMempool?.runtimeTxs ?? []).toEqual([]);
+    expect(f.controller.isWatching()).toBe(true);
+    expect(f.watcher.blockNumber).toBe(41n);
+  } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
+});
+
+test('a pending prefix round forces recovery and remains reserved for its signer', async () => {
+  const f = setup(41);
+  try {
+    await restartAfterEmptyRead(f);
+    const round = { targetEntityHeight: 1, parentFrameHash: block42.parentHash,
+      jurisdictionRef: f.replica.jHistory!.jurisdictionRef, baseHeight: 41, attestations: new Map() };
+    f.replica.jPrefixRound = round;
+    await f.controller.pollNow();
+    expect(f.heights).toEqual([41, 42, 41, 42]);
+    expect(f.replica.jPrefixRound).toBe(round);
+    expect(round.attestations.size).toBe(0);
+    expect(f.env.runtimeMempool?.runtimeTxs ?? []).toEqual([]);
+    expect(f.env.runtimeMempool?.entityInputs ?? []).toEqual([]);
+  } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
+});
+
+test('only the next committed Entity input certifies the resumed scan', async () => {
+  const f = setup(41);
+  try {
+    f.replica.state.config.jurisdiction!.registrationBlock = 41;
+    await restartAfterEmptyRead(f);
+    await f.controller.pollNow();
+    expect(f.heights).toEqual([]);
+    expect(f.replica.state.lastFinalizedJHeight).toBe(41);
+    expect(f.replica.state.reserves.size).toBe(0);
+    const { workingReplica, outcome } = await applyEntityInput(f.env, f.replica, {
+      entityId: f.replica.entityId, signerId: f.replica.signerId,
+      entityTxs: [{ type: 'setHubConfig', data: { routingFeePPM: 888, baseFee: 123n } }],
+    });
+    expect(outcome).toEqual({ kind: 'committed' });
+    expect(workingReplica.state.lastFinalizedJHeight).toBe(42);
+    const prefix = workingReplica.certifiedFrameHead?.frame.jPrefixCertificate;
+    expect(prefix?.attestations.has(f.replica.signerId)).toBe(true);
+    expect(prefix?.selected.blocks).toEqual([]);
+    expect(workingReplica.jHistory?.emptyRpcRanges).toBeUndefined();
+    expect(f.watcher.blockNumber).toBe(41n);
   } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
 });

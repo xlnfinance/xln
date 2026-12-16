@@ -19,8 +19,9 @@ test('crash recovery reads (shared cursor, Entity anchor], binds its tip, and ne
   replica.state.lastFinalizedJHeight = 42;
   env.state.eReplicas.set(`${replica.entityId}:${replica.signerId}`, replica);
   const watcherReplica = createTestJReplica({ name: 'disputes', chainId: 31337,
-    blockNumber: 41n, entityProviderDeploymentBlock: 40,
+    entityProviderDeploymentBlock: 40,
     contracts: { depository: started.address, entityProvider: `0x${'bb'.repeat(20)}` } });
+  watcherReplica.blockNumber = 41n;
   replica.state.config.jurisdiction = createJurisdictionConfig(watcherReplica.name,
     started.address, watcherReplica.contracts!.entityProvider!, 'http://127.0.0.1:8545', 31337);
   const ranges: number[][] = [];
@@ -36,21 +37,38 @@ test('crash recovery reads (shared cursor, Entity anchor], binds its tip, and ne
   if (!references) throw new Error('RECOVERY_CANCELLED');
   expect(ranges).toEqual([[42, 42]]);
   expect(Object.values(references.startBlocks)).toEqual([42]);
-  const decoded = await decodeAuthenticatedWatcherEvents({ env, watcherReplica, disputeReferences: references,
-    logs: [{ ...fixture.logs[1], blockNumber: 43, blockHash: hash(43), index: 0 }],
+  const start = { ...started, blockNumber: 42, blockHash: hash(42), index: 0 };
+  const finalization = { ...fixture.logs[1], blockNumber: 43, blockHash: hash(43), index: 0 };
+  const input = {
+    env, watcherReplica, disputeReferences: references, logs: [finalization],
     depositoryAddress: started.address, entityProviderAddress: watcherReplica.contracts!.entityProvider!,
     tokenByAddress: new Map(), trackedOwners: new Map(), observedThroughHeight: 43,
     observedTipBlockHash: hash(43), observedHeadHeight: 43, confirmationDepth: 0,
     readDisputeReferenceLogs: async () => { throw new Error('NO_HISTORY_READ_AFTER_RECOVERY'); },
+  };
+  const decoded = await decodeAuthenticatedWatcherEvents(input);
+  const continuous = await decodeAuthenticatedWatcherEvents({
+    ...input, disputeReferences: emptyDisputeReferences(), logs: [start, finalization],
   });
   expect(decoded.events.map(event => event.name)).toEqual(['DisputeFinalized']);
+  expect(decoded.events[0]?.disputeFinalizationEvidence).toBeDefined();
+  expect(decoded.events).toEqual(continuous.events);
+  expect(decoded.disputeReferences).toEqual(continuous.disputeReferences);
+  await expect(decodeAuthenticatedWatcherEvents({
+    ...input, disputeReferences: emptyDisputeReferences(), readDisputeReferenceLogs: async () => [],
+  })).rejects.toThrow('PROOFBODY_LOG_MISSING');
+  const corrupt = structuredClone(references);
+  const body = Object.values(corrupt.bodies)[0]!;
+  body.bytes = '0x1234';
+  await expect(decodeAuthenticatedWatcherEvents({ ...input, disputeReferences: corrupt }))
+    .rejects.toThrow('J_EVENT_LOG_DECODE_FAILED');
   await expect(rebuildWatcherDisputeReferences({ ...request, tipBlockHash: hash(99) })).rejects.toThrow('ANCHOR_MISMATCH');
   expect(request.references).toEqual(emptyDisputeReferences());
 });
 
 test('unfinalized target and intermediate page races retry; certified target mismatch stays fatal', async () => {
   const { env } = createEntityProposalFixture('reference-page-race', 1n, ['1']).createValidator('1');
-  const watcherReplica = createTestJReplica({ name: 'pages', chainId: 31337, blockNumber: 0n });
+  const watcherReplica = createTestJReplica({ name: 'pages', chainId: 31337 });
   let changedPage = false;
   let reads = 0;
   const request = {
