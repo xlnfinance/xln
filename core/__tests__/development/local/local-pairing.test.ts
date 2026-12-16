@@ -40,6 +40,16 @@ const consumeRequest = (pairingToken: string, origin = 'http://localhost:8080'):
 );
 
 describe('local runtime pairing', () => {
+  test('launcher status remains available until the runtime is ready for RPC', async () => {
+    const controller = createLocalPairingController({ controlToken: CONTROL_TOKEN, instanceId: 'limit', version: 'test' });
+    const path = '/api/local-pairing/status';
+    for (const runtime of [null, env]) {
+      const status = await controller.handle(new Request('http://localhost:8080' + path), path, runtime);
+      expect(status?.status).toBe(200);
+      expect(await status?.json()).toMatchObject({ ok: true, ready: runtime !== null });
+    }
+  });
+
   test('accepts only a same-origin browser exchange', () => {
     expect(isTrustedLocalPairingOrigin(consumeRequest('token'))).toBe(true);
     expect(isTrustedLocalPairingOrigin(consumeRequest('token', 'https://evil.example'))).toBe(false);

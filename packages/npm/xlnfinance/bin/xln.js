@@ -67,7 +67,10 @@ const startDaemon = async (mode = 'testnet') => {
       throw new Error(`XLNFINANCE_${existing.paths.mode.toUpperCase()}_IS_RUNNING:run_xlnfinance_stop_first`);
     }
     assertOwnedDaemon(existingStatus, existing.metadata);
-    return existingStatus;
+    if (existingStatus.ready) return existingStatus;
+    const ready = await waitForDaemon();
+    assertOwnedDaemon(ready, existing.metadata);
+    return ready;
   }
   await assertLauncherPortAvailable();
 

@@ -26,7 +26,9 @@ const CONFIG_DIR = join(PACKAGE_DIR, 'config');
 const FRONTEND_BUILD = join(ROOT, 'frontend/build');
 const skipBuild = process.argv.includes('--skip-build');
 const shouldPack = process.argv.includes('--pack');
-const shouldSmoke = process.argv.includes('--smoke');
+const localSmoke = process.argv.includes('--local-smoke');
+const shouldSmoke = localSmoke || process.argv.includes('--smoke');
+if (localSmoke && process.argv.includes('--smoke')) throw new Error('XLNFINANCE_SMOKE_MODE_CONFLICT');
 
 const run = (command: string, args: string[], cwd = ROOT): void => {
   const result = spawnSync(command, args, { cwd, stdio: 'inherit', shell: false });
@@ -171,44 +173,41 @@ const responseJson = async (response: Response): Promise<Record<string, unknown>
 };
 
 const pairPackedRuntime = async (state: string): Promise<RemoteRuntimeAdapter> => {
-  const deadline = Date.now() + 25_000;
-  let lastError: unknown = null;
-  while (Date.now() < deadline) {
-    let adapter: RemoteRuntimeAdapter | null = null;
-    try {
-      const controlToken = readFileSync(join(state, 'control-token'), 'utf8').trim();
-      const issued = await responseJson(await fetch('http://127.0.0.1:8080/api/local-pairing/issue', {
-        method: 'POST',
-        headers: { authorization: `Bearer ${controlToken}` },
-      }));
-      const consumed = await responseJson(await fetch('http://localhost:8080/api/local-pairing/consume', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          origin: 'http://localhost:8080',
-          'sec-fetch-site': 'same-origin',
-        },
-        body: JSON.stringify({ pairingToken: issued['pairingToken'] }),
-      }));
-      const manifest = consumed['manifest'] as { entries?: Array<{ wsUrl?: string; token?: string }> };
-      const entry = manifest.entries?.[0];
-      if (!entry?.wsUrl || !entry.token) throw new Error('XLNFINANCE_PACKAGE_SMOKE_PAIRING_MANIFEST_INVALID');
-      adapter = new RemoteRuntimeAdapter();
-      await adapter.connect({
-        mode: 'remote',
-        wsUrl: entry.wsUrl,
-        authKey: entry.token,
-        requestTimeoutMs: 5_000,
-      });
-      if (adapter.authLevel !== 'admin') throw new Error('XLNFINANCE_PACKAGE_SMOKE_ADMIN_REQUIRED');
-      return adapter;
-    } catch (error) {
-      adapter?.disconnect();
-      lastError = error;
-      await Bun.sleep(200);
-    }
+  // A successful daemon start guarantees RPC readiness on the first attempt.
+  let adapter: RemoteRuntimeAdapter | null = null;
+  try {
+    const controlToken = readFileSync(join(state, 'control-token'), 'utf8').trim();
+    const issued = await responseJson(await fetch('http://127.0.0.1:8080/api/local-pairing/issue', {
+      method: 'POST',
+      signal: AbortSignal.timeout(5_000),
+      headers: { authorization: `Bearer ${controlToken}` },
+    }));
+    const consumed = await responseJson(await fetch('http://localhost:8080/api/local-pairing/consume', {
+      method: 'POST',
+      signal: AbortSignal.timeout(5_000),
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:8080',
+        'sec-fetch-site': 'same-origin',
+      },
+      body: JSON.stringify({ pairingToken: issued['pairingToken'] }),
+    }));
+    const manifest = consumed['manifest'] as { entries?: Array<{ wsUrl?: string; token?: string }> };
+    const entry = manifest.entries?.[0];
+    if (!entry?.wsUrl || !entry.token) throw new Error('XLNFINANCE_PACKAGE_SMOKE_PAIRING_MANIFEST_INVALID');
+    adapter = new RemoteRuntimeAdapter();
+    await adapter.connect({
+      mode: 'remote',
+      wsUrl: entry.wsUrl,
+      authKey: entry.token,
+      requestTimeoutMs: 5_000,
+    });
+    if (adapter.authLevel !== 'admin') throw new Error('XLNFINANCE_PACKAGE_SMOKE_ADMIN_REQUIRED');
+    return adapter;
+  } catch (error) {
+    adapter?.disconnect();
+    throw error;
   }
-  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 };
 
 const awaitHeight = async (adapter: RemoteRuntimeAdapter, minimum: number): Promise<number> => {
@@ -224,9 +223,15 @@ const awaitHeight = async (adapter: RemoteRuntimeAdapter, minimum: number): Prom
 const smokePackedPackage = async (version: string): Promise<void> => {
   const archive = join(PACKAGE_DIR, `xlnfinance-${version}.tgz`);
   const workspace = mkdtempSync(join(tmpdir(), 'xlnfinance-package-smoke-'));
-  const stateRoot = join(workspace, 'state');
-  const state = join(stateRoot, 'testnet');
+  let stateRoot = join(workspace, 'state');
+  const state = join(stateRoot, localSmoke ? 'dev' : 'testnet');
+  const daemon = localSmoke ? ['daemon', '--dev'] : ['daemon'];
+  let activeState = state;
   const project = join(workspace, 'project');
+  const environment = localSmoke
+    ? { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
+        INTERNAL_RELAY_URL: 'ws://localhost:8080/relay' }
+    : process.env;
   mkdirSync(project);
   writeFileSync(join(project, 'package.json'), '{"private":true}\n');
   let executable = '';
@@ -234,7 +239,7 @@ const smokePackedPackage = async (version: string): Promise<void> => {
   const command = (args: string[]): void => {
     const result = spawnSync('bun', args, {
       cwd: project,
-      env: { ...process.env, XLNFINANCE_STATE_DIR: stateRoot },
+      env: { ...environment, XLNFINANCE_STATE_DIR: stateRoot },
       encoding: 'utf8',
       timeout: 30_000,
     });
@@ -242,7 +247,7 @@ const smokePackedPackage = async (version: string): Promise<void> => {
       const output = `${result.stdout || ''}${result.stderr || ''}`.trim();
       let daemonLog = '';
       try {
-        daemonLog = readFileSync(join(state, 'xln.log'), 'utf8').split('\n').slice(-80).join('\n').trim();
+        daemonLog = readFileSync(join(activeState, 'xln.log'), 'utf8').split('\n').slice(-80).join('\n').trim();
       } catch {
         // The daemon may fail before opening its log; command output remains authoritative.
       }
@@ -256,7 +261,7 @@ const smokePackedPackage = async (version: string): Promise<void> => {
   try {
     command(['add', '--offline', archive]);
     executable = join(project, 'node_modules', '.bin', 'xlnfinance');
-    command([executable, 'daemon']);
+    command([executable, ...daemon]);
     command([executable, 'status']);
     const firstAdapter = await pairPackedRuntime(state);
     const brainVault = await firstAdapter.deriveBrainVault({
@@ -298,7 +303,7 @@ const smokePackedPackage = async (version: string): Promise<void> => {
     const committed = await awaitHeight(ownerAdapter, before + 1);
     ownerAdapter.disconnect();
     command([executable, 'stop']);
-    command([executable, 'daemon']);
+    command([executable, ...daemon]);
     command([executable, 'status']);
     const restartedAdapter = await pairPackedRuntime(state);
     const restored = await awaitHeight(restartedAdapter, committed);
@@ -311,9 +316,13 @@ const smokePackedPackage = async (version: string): Promise<void> => {
     }
     restartedAdapter.disconnect();
     command([executable, 'stop']);
+    // CI switches from testnet to dev within one installation. A local run
+    // exercises the same restart and isolation checks with two dev stores.
+    if (localSmoke) stateRoot = join(workspace, 'isolated');
+    const devState = join(stateRoot, 'dev');
+    activeState = devState;
     command([executable, 'daemon', '--dev']);
     command([executable, 'status']);
-    const devState = join(stateRoot, 'dev');
     const devConfig = JSON.parse(readFileSync(join(devState, 'jurisdictions.json'), 'utf8')) as {
       jurisdictions?: { arrakis?: { rpc?: string } };
     };
@@ -322,7 +331,12 @@ const smokePackedPackage = async (version: string): Promise<void> => {
     }
     const devAdapter = await pairPackedRuntime(devState);
     await devAdapter.read('head');
+    const isolated = await devAdapter.read<Array<{ entityId: string }>>('entities');
     devAdapter.disconnect();
+    if (isolated.some(entity => entity.entityId.toLowerCase() === brainVault.entityId.toLowerCase()) ||
+        readFileSync(ownerPath, 'utf8') !== ownerBeforeRestart) {
+      throw new Error('XLNFINANCE_PACKAGE_SMOKE_STATE_NOT_ISOLATED');
+    }
     command([executable, 'stop']);
     console.log(
       `xlnfinance ${version}: BrainVault ${brainVault.ethereumAddress} (${brainVault.derivationTimeMs}ms, ${brainVault.workers}w), `
@@ -332,7 +346,7 @@ const smokePackedPackage = async (version: string): Promise<void> => {
     if (executable) {
       spawnSync('bun', [executable, 'stop'], {
         cwd: project,
-        env: { ...process.env, XLNFINANCE_STATE_DIR: stateRoot },
+        env: { ...environment, XLNFINANCE_STATE_DIR: stateRoot },
         stdio: 'ignore',
         timeout: 10_000,
       });

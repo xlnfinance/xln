@@ -926,7 +926,11 @@ const handleHttpRequest = async (
     try {
       // Pairing runs inside the API error boundary: a throw outside it reached
       // Bun's default error page (stack included) instead of a typed answer.
-      const localPairingResponse = await localPairingController.handle(req, pathname, session.env);
+      // The Runtime exists during recovery. Publish readiness only when the
+      // same listener can accept the launcher's first RPC connection.
+      const localPairingResponse = await localPairingController.handle(
+        req, pathname, isRuntimeTransportReady(serverBootPhase) ? session.env : null,
+      );
       if (localPairingResponse) return localPairingResponse;
       const directClientIp = resolveAssistantDirectClientIp(server, req);
       const clientId = resolveAssistantRateClientId(req, directClientIp);

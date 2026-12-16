@@ -43,6 +43,15 @@ For a short hash comparison, pass `--probe` first to the native WAL fixture
 Use the same probe directory for every replay. The comparator consumes six paths in
 order, TypeScript W1/W4/W8 followed by Rust W1/W4/W8. It rejects mixed modes.
 
+## Local package verification
+
+Run `bun run release:launcher:pack --local-smoke` under the stand lock, with
+port 8080 free and dependencies installed. The smoke test installs the archive
+offline, starts the dev daemon, writes a command, checks recovery after restart
+and opens an isolated second dev store. The first RPC connection must succeed
+as soon as the daemon reports readiness. The distribution workflow uses
+`release:launcher:verify` to cover both the public testnet and dev mode.
+
 ## Where
 
 - Recordings and cockpit route: `frontend/src/routes/qa/+page.svelte`
