@@ -3,6 +3,7 @@
   import { page } from '$app/state';
   import View from '#lib/view/View.svelte';
   import { appState } from '#lib/stores/appStateStore.ts';
+  import { openSkinEditor } from '#lib/wallet-shells/skin-editor.ts';
   import {
     WALLET_RUNTIME_BRIDGE,
     WALLET_SHELLS,
@@ -55,6 +56,7 @@
         <a class="svelte-shell-link" href={shell.path} data-sveltekit-reload onclick={() => savePreferredWalletShell(shell.id)} data-testid={`shell-switch-${shell.id}`}>{shell.name} ↗</a>
       {/each}
       <span class="svelte-shell-pill active" aria-current="page">Svelte</span>
+      <button type="button" class="svelte-shell-link" data-testid="wallet-skins" aria-haspopup="dialog" onclick={openSkinEditor}>Wallet skins</button>
     </div>
   </nav>
 {/if}
@@ -116,11 +118,15 @@
   }
   .svelte-shell-actions {
     display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: 8px;
   }
   .svelte-shell-link {
     padding: 3px 10px;
+    background: transparent;
+    cursor: pointer;
     border-radius: 999px;
     border: 1px solid var(--theme-border, #354038);
     color: var(--theme-text-primary, #f1f3e9);

@@ -68,9 +68,18 @@ test('React grants direct credit and Ledger reopens both sides of the payment', 
       await recipient.getByTestId('open-account-submit').click();
     });
 
+    await test.step('Sender chooses a skin with Swap first, then deliberately opens Pay', async () => {
+      await sender.getByRole('link', { name: 'Wallet settings' }).click();
+      await sender.getByTestId('wallet-skins').click();
+      await sender.getByRole('button', { name: 'Markets', exact: true }).click();
+      await sender.getByTestId('skin-install').click();
+      await sender.getByRole('link', { name: 'Overview', exact: true }).click();
+      const actions = sender.getByRole('group', { name: 'Wallet actions' });
+      await expect(actions.getByRole('button').first()).toHaveAccessibleName('Swap');
+      await actions.getByRole('button', { name: 'Pay' }).click();
+    });
+
     await test.step('Sender pays 20 USDC with zero fee and receives a paid receipt', async () => {
-      await sender.getByRole('link', { name: 'Overview' }).click();
-      await sender.getByRole('region', { name: 'Payment capacity' }).getByRole('button', { name: 'Pay' }).click();
       await sender.getByTestId('pay-to').fill(recipientId);
       await sender.getByTestId('pay-amount').fill('20');
       const quote = sender.getByTestId('pay-quote');
@@ -85,6 +94,8 @@ test('React grants direct credit and Ledger reopens both sides of the payment', 
 
     await test.step('Fresh documents show opposite signed amounts in the two journals', async () => {
       await Promise.all([sender.goto('/ui2/'), recipient.goto('/ui2/')]);
+      await expect(sender.locator('.xln-flow-grid button').first()).toHaveAccessibleName('Swap');
+      await expect(recipient.locator('.xln-flow-grid')).toHaveCount(0);
       const sent = sender.getByRole('region', { name: 'Transaction journal' });
       await sent.getByRole('button', { name: 'Sent', exact: true }).click();
       await expect(sent.getByText('−20.00 USDC', { exact: true })).toBeVisible({ timeout: 15_000 });

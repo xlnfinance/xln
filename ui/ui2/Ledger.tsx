@@ -5,6 +5,7 @@ import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
 import { ShellSwitcher } from '../src/components/ShellSwitcher';
 import { EntitySwitcher } from '../src/components/EntitySwitcher';
 import { TestMoney } from '../src/components/home/TestMoney';
+import { useWalletSkin, WalletActions } from '../src/components/home/WalletActions';
 import { ActivityHead, ActivityRow } from '../src/components/history/ActivityRow';
 import { Logo } from '../src/components/Logo';
 import { useApp } from '../src/runtime/store';
@@ -61,6 +62,7 @@ export function LedgerLayout({ children, wallet }: WalletLayoutProps) {
 const FILTERS = ['All', 'Received', 'Sent'] as const;
 
 export function LedgerDashboard() {
+  const skin = useWalletSkin();
   const entity = useApp(state => state.activeEntityId);
   const ready = useApp(state => state.commandReady);
   const wallet = useWallet(entity);
@@ -80,10 +82,12 @@ export function LedgerDashboard() {
         <div className="ledger-engraving" aria-hidden="true" />
         <div><h2>Available to pay</h2><strong>{hasFrame ? formatUsd(wallet.usd.sendCapacity) : '—'}</strong>
           <p>{hasFrame ? 'USD estimate, including available credit' : wallet.error ? 'Balance unavailable' : 'Waiting for a confirmed frame'}</p></div>
-        <div className="ledger-money-actions">
-          <button disabled={!ready || !hasFrame} onClick={() => navigate('/pay')}>Pay <ArrowUpRight size={17} /></button>
-          <Link to="/receive">Receive <ArrowDownLeft size={17} /></Link>
-        </div>
+        {skin ? <WalletActions skin={skin} blocked={!ready || !hasFrame} /> : (
+          <div className="ledger-money-actions">
+            <button disabled={!ready || !hasFrame} onClick={() => navigate('/pay')}>Pay <ArrowUpRight size={17} /></button>
+            <Link to="/receive">Receive <ArrowDownLeft size={17} /></Link>
+          </div>
+        )}
       </section>
       <section className="ledger-assets" aria-labelledby="ledger-assets-title">
         <header><h2 id="ledger-assets-title">Asset positions</h2><Link to="/assets" aria-label="Open assets"><ArrowUpRight size={18} /></Link></header>
@@ -91,7 +95,7 @@ export function LedgerDashboard() {
           const meta = getTokenMeta(total.tokenId);
           return <div key={total.tokenId}><dt>{meta.symbol}</dt><dd>{formatAmount(total.net, meta.decimals, meta.decimals)}</dd></div>;
         })}</dl> : <p className="ledger-note">{hasFrame ? 'No active assets in this wallet.' : wallet.error || 'Waiting for asset positions…'}</p>}
-        <footer><Link to="/swap">Swap assets <ChevronRight size={15} /></Link><Link to="/lend">Lending <ChevronRight size={15} /></Link></footer>
+        {!skin && <footer><Link to="/swap">Swap assets <ChevronRight size={15} /></Link><Link to="/lend">Lending <ChevronRight size={15} /></Link></footer>}
       </section>
     </div>
     {testWallet && typeof chainId === 'number' && VALUELESS_CHAIN_IDS.has(chainId) && (

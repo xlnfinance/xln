@@ -1,0 +1,144 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { openSvelteWallet } from './svelte-wallet';
+
+const svelte = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_UI'] === 'svelte';
+// Check the actual destination in each shell independently of the skin registry.
+const screens = {
+  swap: ['swap-screen', 'swap-ticket-amount'],
+  receive: ['receive-amount', 'receive-invoice-amount'],
+  pay: ['pay-to', 'payment-amount-input'],
+  manage: ['manage-position', 'configure-tab-extend-credit'],
+  lend: ['lend-side-lend', 'lending-panel'],
+  move: ['move-amount', 'move-workspace-accounts'],
+} as const;
+const actions = Object.keys(screens);
+const skin = { version: 1, name: 'Forest', layout: svelte ? 'rows' : 'tiles', accent: 'lagoon', actions };
+const grid = (page: Page) => page.locator('.xln-flow-grid[aria-label="Wallet actions"]');
+const dialog = (page: Page) => page.getByRole('dialog', { name: 'Wallet skins' });
+const nav = (page: Page, item: string) => page.getByTestId(`nav-${item}`).locator('visible=true').first();
+const installed = (page: Page) => page.evaluate(() => localStorage.getItem('xln-wallet-skin'));
+
+async function checkOrder(items: Locator) {
+  await expect(items).toHaveCount(actions.length);
+  expect(await items.evaluateAll(nodes => nodes.map(n => n.getAttribute('data-flow')))).toEqual(actions);
+}
+
+async function install(page: Page) {
+  await page.getByTestId('wallet-skins').click();
+  const editor = dialog(page);
+  await page.setViewportSize({ width: 360, height: 760 });
+  await expect(editor).toBeVisible();
+  expect(await editor.evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await editor.getByRole('textbox', { name: 'Skin name' }).fill('Morning');
+  await expect(editor.getByTestId('skin-source')).toHaveValue(/Morning/);
+  const preview = editor.getByTestId('skin-preview');
+  await preview.locator('[data-flow="pay"]').click();
+  await preview.locator('[data-flow="receive"]').click();
+  await expect(preview.locator('button').first()).toHaveAttribute('data-flow', 'receive');
+  await editor.screenshot({ path: test.info().outputPath('phone.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  expect(await installed(page)).toBeNull();
+  await page.getByTestId('wallet-skins').click();
+  await editor.getByTestId('skin-json').click();
+  const source = editor.getByTestId('skin-source');
+  const apply = editor.getByTestId('skin-install');
+  await source.fill(JSON.stringify({ ...skin, route: '/pay?amount=50' }));
+  await expect(editor.getByTestId('skin-error')).toBeVisible();
+  await expect(apply).toBeDisabled();
+  expect(await installed(page)).toBeNull();
+  await source.fill(JSON.stringify(skin));
+  await checkOrder(editor.getByTestId('skin-preview').locator('[data-flow]'));
+  expect(await installed(page)).toBeNull();
+  await expect(apply).toBeInViewport({ ratio: 1 });
+  await editor.screenshot({ path: test.info().outputPath('skin-editor.png'), animations: 'disabled' });
+  const link = await editor.getByRole('link', { name: /Submit on GitHub/ }).getAttribute('href');
+  const draft = new URL(link ?? '');
+  expect(draft.origin + draft.pathname).toBe('https://github.com/xlnfinance/xln/issues/new');
+  expect(draft.searchParams.get('body')).toContain(JSON.stringify(skin, null, 2));
+  const download = page.waitForEvent('download');
+  await editor.getByRole('button', { name: 'Download JSON' }).click();
+  const file = await (await download).path();
+  await source.fill('{}');
+  await expect(apply).toBeDisabled();
+  await editor.locator('input[type="file"]').setInputFiles(file);
+  await expect(apply).toBeEnabled();
+  expect(JSON.parse(await source.inputValue())).toEqual(skin);
+  expect(await installed(page)).toBeNull();
+  await apply.click();
+  await expect(editor).toBeHidden();
+  expect(JSON.parse((await installed(page)) ?? 'null')).toEqual(skin);
+}
+
+async function checkDestinations(page: Page, shell: string) {
+  const home = page.url();
+  const buttons = grid(page).locator('button[data-flow]');
+  await expect(grid(page)).toHaveAttribute('data-layout', skin.layout, { timeout: 20_000 });
+  await expect(grid(page)).toHaveAttribute('data-accent', skin.accent);
+  await checkOrder(buttons);
+  expect(await grid(page).evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await grid(page).screenshot({ path: test.info().outputPath(`${shell}-actions.png`), animations: 'disabled' });
+  for (const [action, targets] of Object.entries(screens)) {
+    const button = grid(page).locator(`button[data-flow="${action}"]`);
+    await expect(button).toHaveAccessibleName(
+      action === 'lend' ? 'Lending' : action[0]!.toUpperCase() + action.slice(1),
+    );
+    await button.click();
+    if (svelte) await expect(button).toHaveAttribute('aria-pressed', 'true');
+    else await expect(page).toHaveURL(new URL(action, home).href);
+    await expect(page.getByTestId(targets[svelte ? 1 : 0])).toBeVisible();
+    if (action === 'pay') {
+      await expect(svelte ? page.locator('#payment-invoice-input') : page.getByTestId('pay-to')).toHaveValue('');
+      await expect(page.getByTestId(svelte ? 'payment-amount-input' : 'pay-amount')).toHaveValue('');
+      if (!svelte) await expect(page.getByTestId('pay-submit')).toBeDisabled();
+    }
+    if (!svelte) await page.goBack();
+  }
+}
+
+test(
+  `${svelte ? 'Svelte' : 'React and Ledger'} wallet skins preserve host actions`,
+  { tag: '@functional' },
+  async ({ page }) => {
+    test.setTimeout(60_000);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    if (svelte) {
+      await openSvelteWallet(page);
+    } else {
+      await page.goto('/');
+      await page.getByTestId('gate-learn').click();
+      await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
+      await nav(page, 'settings').click();
+    }
+    const desktop = page.viewportSize();
+    await install(page);
+    if (desktop) await page.setViewportSize(desktop);
+    if (svelte) await page.reload();
+    else await nav(page, 'home').click();
+    await checkDestinations(page, svelte ? 'svelte' : 'react');
+    if (!svelte) {
+      await nav(page, 'settings').click();
+      await page.getByTestId('density-desk').click();
+      await nav(page, 'home').click();
+      await expect(page.getByTestId('desk')).toBeVisible();
+      await checkDestinations(page, 'desk');
+      await page.getByTestId('shell-switch-ledger').locator('visible=true').first().click();
+      await expect(page).toHaveURL(/\/ui2\/$/);
+      await checkDestinations(page, 'ledger');
+      await page.getByRole('link', { name: 'Wallet settings' }).click();
+    }
+    await page.getByTestId('wallet-skins').click();
+    await dialog(page).getByTestId('skin-reset').click();
+    await expect(dialog(page)).toBeHidden();
+    expect(await installed(page)).toBeNull();
+    if (svelte) await expect(page.getByTestId('account-workspace-tab-send')).toBeVisible();
+    else {
+      await page.getByRole('link', { name: 'Overview', exact: true }).click();
+      await expect(
+        page.getByRole('region', { name: 'Payment capacity' }).getByRole('link', { name: 'Receive' }),
+      ).toBeVisible();
+    }
+    await expect(grid(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  },
+);

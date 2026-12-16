@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom';
+import { openSkinEditor } from '@xln/frontend/lib/wallet-shells/skin-editor';
 import { Bar } from '../Bars';
 import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
@@ -59,6 +60,16 @@ export function Appearance() {
             <Icon name="sun" size={13} /> Light
           </button>
         </span>
+      </div>
+
+      <div className="setting">
+        <div>
+          <div className="t">Wallet actions</div>
+          <div className="s">Preview and arrange shortcuts across React, Ledger and Svelte.</div>
+        </div>
+        <button type="button" className="btn sm" data-testid="wallet-skins" onClick={openSkinEditor}>
+          Wallet skins
+        </button>
       </div>
 
       <label className="setting">

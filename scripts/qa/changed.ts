@@ -14,7 +14,7 @@ import { standLockStatus } from '../../tools/stand-lock';
 type Group = {
   name: string;
   paths: RegExp[];
-  ui: 'react' | 'svelte' | 'growth';
+  ui: 'react' | 'svelte' | 'growth' | 'unit';
   files: string[];
   grep?: string;
 };
@@ -23,6 +23,8 @@ const mesh = /^(core\/(pathfinding\/|entity\/profile\/|books\/pay\/)|frontend\/s
 const pay = /^(core\/.*(htlc|payment|paybook)|frontend\/src\/lib\/.*(xlnInvoice|paymentTerminalMonitor))/i;
 const swap = /^core\/.*(swap|orderbook|market-maker)/i;
 const stand = /^(core\/scripts\/operations\/production\/(local-prod-smoke|browser\/wallet-gate)\.ts|scripts\/operations\/start-server\.sh)$/;
+const skins = /^(frontend\/src\/lib\/wallet-shells\/|ui\/src\/runtime\/wallet-skin\.)/;
+const skinReact = /^ui\/(ui2\/Ledger|src\/(bootstrap|screens\/Desk|components\/(home\/(WalletActions|BalancePanel)|settings\/Appearance)))\./;
 const timeoutMs = 60_000;
 // A file that writes state for a later test (notably swap + unlock) is indivisible.
 const groups: Group[] = [
@@ -39,6 +41,14 @@ const groups: Group[] = [
     paths: [swap, /^ui\/(src\/.*(swap|orderbook)|tests\/swap-evidence)/i] },
   { name: 'swap-svelte', ui: 'svelte', files: ['e2e-svelte-swap-notification.spec.ts'],
     paths: [swap, /^frontend\/src\/.*(swap|orderbook)/i] },
+  { name: 'skins-react', ui: 'react', files: ['e2e-wallet-skins.spec.ts'], paths: [skins, skinReact] },
+  { name: 'skins-svelte', ui: 'svelte', files: ['e2e-wallet-skins.spec.ts'],
+    paths: [skins, /^frontend\/src\/(routes\/app\/\+page|lib\/components\/Entity\/workspace\/AccountWorkspaceView)\.svelte$/] },
+  { name: 'ledger', ui: 'react', files: ['e2e-ledger-entry.spec.ts'], paths: [skins, skinReact] },
+  { name: 'skin-format', ui: 'unit', files: ['ui/src/runtime/wallet-skin.test.ts'],
+    paths: [skins, /^docs\/wallet-skins\.md$/] },
+  { name: 'qa-selector', ui: 'unit', files: ['core/__tests__/operations/qa/changed.test.ts'],
+    paths: [/^scripts\/qa\/changed\.ts$/] },
   { name: 'growth', ui: 'growth', files: [],
     paths: [mesh, stand, /^core\/(node\/(orchestrator|watchtower)\/|.*\/(local-growth|hub-reach))/] },
 ];
@@ -49,7 +59,7 @@ export function selectGroups(paths: string[], shard = '1/1') {
   if (!index || !total || index > total || total > groups.length) throw new Error('QA_SHARD_INVALID');
   const uncovered = new Set(paths);
   const selected = groups.filter(group => {
-    const hits = paths.filter(file => group.files.some(spec => file === 'ui/tests/' + spec) || group.paths.some(re => re.test(file)));
+    const hits = paths.filter(file => group.files.some(spec => file === (group.ui === 'unit' ? spec : 'ui/tests/' + spec)) || group.paths.some(re => re.test(file)));
     for (const file of hits) uncovered.delete(file);
     return hits.length > 0;
   });
@@ -78,6 +88,7 @@ export function revision(root: string, base: string, explicit: string[] = []) {
 }
 
 export function smokeEnv(group: Group) {
+  if (group.ui === 'unit') return {};
   return group.ui === 'growth' ? { XLN_LOCAL_PROD_SMOKE_GROWTH: '1' } : {
     XLN_LOCAL_PROD_SMOKE_WALLET_UI: group.ui,
     XLN_LOCAL_PROD_SMOKE_WALLET_TESTS: group.files.join(','),
@@ -93,7 +104,8 @@ async function run(group: Group) {
   const child = Bun.spawn([
     process.execPath, '--no-env-file', 'tools/stand-lock.ts', 'run', '--reason=qa-' + group.name,
     '--wait-ms=0', '--timeout-ms=' + timeoutMs, '--',
-    process.execPath, '--no-env-file', 'core/scripts/operations/production/local-prod-smoke.ts',
+    process.execPath, '--no-env-file',
+    ...(group.ui === 'unit' ? ['test', ...group.files] : ['core/scripts/operations/production/local-prod-smoke.ts']),
   ], {
     stdout: 'inherit', stderr: 'inherit',
     env: { ...env, ...smokeEnv(group), XLN_LOCAL_PROD_SMOKE_DIR: join(dir, 'stand'), XLN_SWAP_E2E_DIR: join(dir, 'swap') },

@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Bar, DeltaBar, Legend } from '../components/Bars';
 import { EntitySwitcher } from '../components/EntitySwitcher';
 import { Icon } from '../components/Icons';
+import { useWalletSkin, WalletActions } from '../components/home/WalletActions';
 import { Orderbook } from '../components/Orderbook';
 import { PendingBatch } from '../components/PendingBatch';
 import { useApp } from '../runtime/store';
@@ -26,6 +27,8 @@ const WETH = 2;
  */
 export function Desk() {
   const navigate = useNavigate();
+  const skin = useWalletSkin();
+  const ready = useApp(s => s.commandReady);
   const entityId = useApp(s => s.activeEntityId);
   const usdPerPx = useApp(s => s.usdPerPx);
   const proMode = useApp(s => s.proMode);
@@ -72,15 +75,17 @@ export function Desk() {
         }
         actions={
           <div className="actions pills desk-actions">
-            <button type="button" className="btn primary" onClick={() => navigate('/pay')} data-testid="desk-pay">
-              <Icon name="pay" size={15} /> Pay
-            </button>
-            <button type="button" className="btn" onClick={() => navigate('/swap')}>
-              <Icon name="swap" size={15} /> Swap
-            </button>
-            <button type="button" className="btn" onClick={() => navigate('/move')}>
-              <Icon name="arrow" size={15} /> Move
-            </button>
+            {!skin && <>
+              <button type="button" className="btn primary" onClick={() => navigate('/pay')} data-testid="desk-pay">
+                <Icon name="pay" size={15} /> Pay
+              </button>
+              <button type="button" className="btn" onClick={() => navigate('/swap')}>
+                <Icon name="swap" size={15} /> Swap
+              </button>
+              <button type="button" className="btn" onClick={() => navigate('/move')}>
+                <Icon name="arrow" size={15} /> Move
+              </button>
+            </>}
             <button type="button" className="btn" onClick={() => navigate('/assets#faucets')} data-testid="home-faucet">
               <Icon name="plus" size={15} /> Test money
             </button>
@@ -100,6 +105,7 @@ export function Desk() {
         }
       />
 
+      {skin && <WalletActions skin={skin} blocked={!ready || !wallet.frame?.activeEntity || Boolean(wallet.error)} />}
       <div className="desk-stat">
         <div className="card">
           <div className="k">{partial ? 'Partial balance' : 'Net'}</div>

@@ -82,3 +82,19 @@ test('committed, staged, working and new paths all count. A plan pins the revisi
     rmSync(root, { recursive: true });
   }
 });
+
+test('skin changes exercise all three shells and the two journals after payment', () => {
+  const paths = ['frontend/src/lib/wallet-shells/skin.ts', 'frontend/src/lib/wallet-shells/gallery.json'];
+  const plan = selectGroups(paths);
+  expect(plan.uncovered).toEqual([]);
+  expect(plan.local.map(g => [g.name, g.ui])).toEqual([
+    ['skins-react', 'react'], ['skins-svelte', 'svelte'], ['ledger', 'react'], ['skin-format', 'unit'],
+  ]);
+  expect(selectGroups(['ui/tests/e2e-wallet-skins.spec.ts']).local.map(g => g.ui)).toEqual(['react', 'svelte']);
+});
+
+test('the QA selector maps its own source and test to one focused local check', () => {
+  const groups = selectGroups(['scripts/qa/changed.ts', 'core/__tests__/operations/qa/changed.test.ts']);
+  expect(groups.uncovered).toEqual([]);
+  expect(groups.local.map(group => group.name)).toEqual(['qa-selector']);
+});

@@ -13,6 +13,7 @@ import { claimsUsd } from '../../runtime/financial/prices';
 import { useBackupState } from '../../runtime/backup-state';
 import { usePartialBalance, type TokenTotals, type WalletView } from '../../runtime/views';
 import { UnifiedCapacityBar } from './UnifiedCapacityBar';
+import { useWalletSkin, WalletActions } from './WalletActions';
 
 /** Loans and savings sit outside the account balance; each changes the total, so each is named. */
 function LendingNote({ claims, money }: { claims: ReadonlyArray<[number, bigint]>; money: ((amount: bigint) => string) | null }) {
@@ -51,6 +52,7 @@ export function BalancePanel({
   assetSelector?: ReactNode;
 }) {
   const navigate = useNavigate();
+  const skin = useWalletSkin();
   const commandReady = useApp(s => s.commandReady);
   const commandReadyReason = useApp(s => s.commandReadyReason);
   const adapterStatus = useApp(s => s.adapterStatus);
@@ -149,45 +151,13 @@ export function BalancePanel({
             {money(held)} pending · View activity <Icon name="chevronRight" size={14} />
           </button>
         )}
-        <div className="actions pills wallet-actions">
-          <button
-            type="button"
-            className="btn primary"
-            disabled={blocked}
-            onClick={() => navigate('/pay')}
-            data-testid="home-pay"
-          >
-            <Icon name="pay" size={16} />
-            Pay
-          </button>
-          <button type="button" className="btn" onClick={() => navigate('/receive')} data-testid="home-receive">
-            <Icon name="receive" size={16} />
-            Receive
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={blocked}
-            onClick={() => navigate('/swap')}
-            data-testid="home-swap"
-          >
-            <Icon name="swap" size={16} />
-            Swap
-          </button>
-          <button type="button" className="btn" onClick={() => navigate('/move')} data-testid="home-move">
-            <Icon name="arrow" size={16} />
-            Move
-          </button>
-          <button type="button" className="btn" onClick={() => navigate('/lend')} data-testid="home-lend">
-            <Icon name="bank" size={16} />
-            Lend
-          </button>
+        <WalletActions skin={skin} blocked={blocked}>
           <button type="button" className="btn" onClick={onAddMoney} data-testid="home-add-money">
             <Icon name="plus" size={16} />
             <span className="desktop-only">Add money</span>
             <span className="mobile-only">Add</span>
           </button>
-        </div>
+        </WalletActions>
       </div>
       <div className="panel-foot">
         <span>

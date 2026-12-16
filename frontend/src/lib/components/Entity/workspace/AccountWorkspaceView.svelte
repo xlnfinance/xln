@@ -3,6 +3,8 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
 
   import type { RuntimeReplica, EnvSnapshot, Profile as GossipProfile, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
   import type { ComponentType } from 'svelte';
+  import { readable } from 'svelte/store';
+  import { FLOWS, subscribeSkin, type FlowId, type WalletSkin } from '#lib/wallet-shells/skin.ts';
   import { ArrowDownLeft, ArrowUpRight, Activity, Landmark, PlusCircle, Repeat, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-svelte';
   import type { Tab } from '#lib/types/ui.ts';
   import AccountAppearancePanel from '../account/ui/AccountAppearancePanel.svelte';
@@ -193,18 +195,23 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
   export let onMoveVisualRoot: (node: HTMLDivElement | null) => void;
   export let handleMoveWorkspaceError: (error: unknown) => void;
 
+  const skin = readable<WalletSkin | null>(null, subscribeSkin);
+  const flowIcons: Record<FlowId, ComponentType> = {
+    pay: ArrowUpRight, receive: ArrowDownLeft, swap: Repeat, move: Landmark, lend: Landmark, manage: SettingsIcon,
+  };
+  function flowTab(id: FlowId): IconTabConfig<AccountWorkspaceTab> {
+    return { id: FLOWS[id].tab, icon: flowIcons[id], label: FLOWS[id].label };
+  }
+
   const accountWorkspaceTabs: IconTabConfig<AccountWorkspaceTab>[] = [
     { id: 'open', icon: PlusCircle, label: 'Open Account' },
-    { id: 'send', icon: ArrowUpRight, label: 'Pay' },
-    { id: 'receive', icon: ArrowDownLeft, label: 'Receive' },
-    { id: 'swap', icon: Repeat, label: 'Swap' },
-    { id: 'move', icon: Landmark, label: 'Move' },
-    { id: 'lending', icon: Landmark, label: 'Lending' },
+    flowTab('pay'), flowTab('receive'), flowTab('swap'), flowTab('move'), flowTab('lend'),
     { id: 'history', icon: Activity, label: 'History' },
-    { id: 'configure', icon: SettingsIcon, label: 'Manage' },
+    flowTab('manage'),
     { id: 'activity', icon: Activity, label: 'Activity' },
     { id: 'appearance', icon: SlidersHorizontal, label: 'Appearance' },
   ];
+  const extraTabs = accountWorkspaceTabs.filter(tab => !Object.values(FLOWS).some(flow => flow.tab === tab.id));
   $: if (!accountWorkspaceTabs.some(tab => tab.id === accountWorkspaceTab)) {
     accountWorkspaceTab = accountIds.length > 0 ? 'configure' : 'open';
   }
@@ -265,8 +272,28 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
   broadcastBatch={broadcastPendingBatch}
 />
 
+{#if $skin}
+  <nav class="xln-flow-grid" data-layout={$skin.layout} data-accent={$skin.accent} aria-label="Wallet actions">
+    {#each $skin.actions as id (id)}
+      {@const flow = FLOWS[id]}
+      <button
+        type="button"
+        class="tab"
+        data-flow={id}
+        data-testid={`account-workspace-tab-${flow.tab}`}
+        aria-label={flow.label}
+        aria-pressed={accountWorkspaceTab === flow.tab}
+        on:click={() => selectAccountWorkspaceTab(flow.tab)}
+      >
+        <svelte:component this={flowIcons[id]} size={16} />
+        <span>{flow.label}{#if $skin.layout === 'rows'}<small>{flow.detail}</small>{/if}</span>
+      </button>
+    {/each}
+  </nav>
+{/if}
+
 <AccountWorkspaceRail
-  tabs={accountWorkspaceTabs}
+  tabs={$skin ? extraTabs : accountWorkspaceTabs}
   activeTab={accountWorkspaceTab}
   ariaLabel="Account workspace"
   on:select={(event) => selectAccountWorkspaceTab(event.detail)}
