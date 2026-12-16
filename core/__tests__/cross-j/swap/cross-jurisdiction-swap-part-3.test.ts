@@ -41,6 +41,7 @@ import { generateLazyEntityId } from '../../../entity/factory';
 
 import { scrubOpsSupersededByObservedCounter } from '../../../entity/tx/dispute-finalize-guards';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
+import { initCrontab } from '../../../entity/scheduler';
 
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../entity/tx/handlers/account-cross-j-followups';
 
@@ -1107,6 +1108,24 @@ describe('cross-jurisdiction hashledger swap', () => {
     const { newState: answered } = await handleJBroadcast(result.newState, { type: 'j_broadcast', data: {} }, env);
     expect(answered.jBatchState?.sentBatch?.batch).toMatchObject({ counterDisputes: [{ counterNonce: 2 }], disputeFinalizations: [] });
     expect(answered.jBatchState?.batch.disputeFinalizations).toMatchObject([{ finalNonce: 1, submitNotBeforeTimestamp: startSec + 90_000 }]);
+
+    // The answer registered in time, but its event arrives after T: the exit leaves, and the close is due at once.
+    Object.assign(answered, { timestamp: (startSec + 90_050) * 1_000, crontabState: initCrontab() });
+    const registeredEvent: JurisdictionEvent = {
+      type: 'CounterDisputeRegistered',
+      data: {
+        sender: sourceHub, counterentity: sourceUser, nonce: 2, proposerIsLeft: counterProposerIsLeft,
+        proofbodyHash: counterProof.proofBodyHash, counterProofbody: counterProof.proofBodyStruct,
+      },
+    };
+    const registration = { blockNumber: 3, blockHash: secret('d4'), transactionHash: secret('d5') };
+    const { newState: registered } = await applyJEventRange(answered, {
+      from: sourceHubSigner, event: registeredEvent, observedAt: answered.timestamp, ...registration,
+      ...prepareJEventInput(env, sourceHub, sourceHubSigner, { ...registration, events: [registeredEvent], jurisdictionRef: jref(eth) }),
+    }, env);
+    expect(registered.jBatchState?.batch.disputeFinalizations).toEqual([]);
+    expect(registered.crontabState?.hooks.get(`dispute-deadline:${sourceUser.toLowerCase()}`)?.triggerAt)
+      .toBe(registered.timestamp + 1);
 
     // From the dispute timeout the answer can only revert, so it must not hold back the reveal beside it.
     raced.newState.timestamp = (startSec + 90_000) * 1_000;
