@@ -556,9 +556,7 @@ const classifyPreparedRevert = async (
   const safeHead = await readPreparedWire(async () => adapter.getCurrentBlockNumber?.());
   if (safeHead === undefined || depth === undefined || !Number.isSafeInteger(depth) || depth < 0
     || safeHead - depth < receipt.blockNumber) return awaitingFinality;
-  const block = await readPreparedWire(async () => adapter.mode === 'tron'
-    ? await (adapter.provider as ethers.JsonRpcProvider).send('eth_getBlockByNumber', [ethers.toQuantity(receipt.blockNumber), false])
-    : await adapter.provider.getBlock(receipt.blockNumber));
+  const block = await readPreparedWire(async () => adapter.provider.getBlock(receipt.blockNumber));
   if (!block || String(block.hash).toLowerCase() !== receipt.blockHash.toLowerCase()) return awaitingFinality;
   return { ...makeJAdapterFailureResult('transaction reverted', { category: 'terminal' }), txHash };
 };

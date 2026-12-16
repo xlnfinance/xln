@@ -24,6 +24,11 @@ class XlnJsonRpcProvider extends ethers.JsonRpcProvider {
     }
   }
 
+  /** TRON sends an empty stateRoot ("0x"), and Ethers refuses the whole block for it. */
+  override _wrapBlock(value: ethers.BlockParams, network: ethers.Network): ethers.Block {
+    return super._wrapBlock(value.stateRoot === '0x' ? { ...value, stateRoot: null } : value, network);
+  }
+
   override destroy(): Promise<void> {
     this.closing ??= this.closeAfterReads();
     return this.closing;
