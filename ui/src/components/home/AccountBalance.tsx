@@ -20,7 +20,7 @@ export function AccountBalance({
   const proMode = useApp(s => s.proMode);
   return (
     <div className="account-funding">
-      <DeltaBar derived={d} tokenId={token.tokenId} />
+      {!closed && <DeltaBar derived={d} tokenId={token.tokenId} />}
       <div className="account-backing">
         <span>
           <i className="sw c-coll" />

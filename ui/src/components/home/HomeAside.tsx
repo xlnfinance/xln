@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { Icon, type IconName } from '../Icons';
 import { AccountRow } from './Balances';
 import { RecoveryCoverageCard } from './RecoveryCoverageCard';
+import { hasOpenDispute } from '../../runtime/financial/manage-accounts';
 import type { TokenTotals, WalletView } from '../../runtime/views';
 
 /** Focused right column: security & watchtower pulse, connected channels, quick navigation, Entity ID. */
@@ -14,7 +15,7 @@ export function HomeAside({
   onConnect: () => void;
 }) {
   const navigate = useNavigate();
-  const disputedCount = wallet.accounts.filter(account => account.disputed).length;
+  const disputedCount = wallet.accounts.filter(hasOpenDispute).length;
   const resources: Array<{ to: string; icon: IconName; title: string; hint: string }> = [
     { to: '/sovereignty', icon: 'shield', title: 'Security & Watchtower', hint: 'Keys, proofs, disputes' },
     { to: '/lend', icon: 'bank', title: 'Lending & Savings', hint: 'Hub facilities & term loans' },

@@ -10,13 +10,16 @@ export const normalizeEntityQuery = (raw: string): string => raw.trim().toLowerC
 
 export const isFullEntityIdQuery = (raw: string): boolean => ENTITY_ID_HEX_RE.test(normalizeEntityQuery(raw));
 
+export const hasOpenDispute = (account: Pick<AccountView, 'dispute'>): boolean =>
+	account.dispute !== 'none' && account.dispute !== 'closed';
+
 const matchesAccountFilter = (account: AccountView, filter: AccountFilter): boolean => {
 	if (filter === 'all') return true;
 	if (filter === 'attention') {
-		return account.settlement === 'awaiting_you' || (account.dispute !== 'none' && account.dispute !== 'closed');
+		return account.settlement === 'awaiting_you' || hasOpenDispute(account);
 	}
 	if (filter === 'settling') return account.settlement !== 'none';
-	if (filter === 'disputed') return account.dispute !== 'none' && account.dispute !== 'closed';
+	if (filter === 'disputed') return hasOpenDispute(account);
 	return account.isHub;
 };
 
@@ -64,8 +67,8 @@ export function accountStatusCounts(accounts: readonly AccountView[]): Record<Ac
 	let hubs = 0;
 	for (const account of accounts) {
 		if (account.settlement !== 'none') settling += 1;
-		if (account.dispute !== 'none' && account.dispute !== 'closed') disputed += 1;
-		if (account.settlement === 'awaiting_you' || (account.dispute !== 'none' && account.dispute !== 'closed')) attention += 1;
+		if (hasOpenDispute(account)) disputed += 1;
+		if (matchesAccountFilter(account, 'attention')) attention += 1;
 		if (account.isHub) hubs += 1;
 	}
 	return { all: accounts.length, attention, settling, disputed, hubs };

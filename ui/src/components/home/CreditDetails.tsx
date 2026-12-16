@@ -7,8 +7,10 @@ import type { WalletView } from '../../runtime/views';
 /** Signed credit limits are risk permissions, never an addition to the wallet balance. */
 export function CreditDetails({ wallet, tokenId }: { wallet: WalletView; tokenId: number | undefined }) {
   const tokens = wallet.accounts
+    .filter(account => account.dispute !== 'closed')
     .flatMap(account => account.tokens)
     .filter(token => tokenId === undefined || token.tokenId === tokenId);
+  if (!tokens.length) return null;
   const meta = tokenId === undefined ? null : getTokenMeta(tokenId);
   const lines = [
     {

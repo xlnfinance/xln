@@ -95,6 +95,7 @@ for (const shortfall of [false, true])
         await expect(page.getByTestId('token-net-USDC')).toHaveText(shortfall ? '250.00' : '100.00', WAIT);
         await expect(page.getByTestId('home-in-dispute').locator('strong')).toHaveText(shortfall ? '$250.00' : '$100.00');
         await expect(page.getByTestId('home-available')).toHaveText('$0.00');
+        await expect(page.getByTestId('home-recovery-coverage')).toContainText('1 active dispute');
         await expect(page.getByTestId('home-credit')).toHaveText('$0.00');
         await expect(page.getByTestId('home-own-funds')).toHaveText('$0.00');
         await expect(page.getByTestId('home-awaiting-repayment')).toHaveCount(0);
@@ -294,10 +295,12 @@ for (const shortfall of [false, true])
         expect(finished.incomingDebt).toBe(shortfall ? '50000000' : '0');
         await expect(page.getByTestId('token-net-USDC')).toHaveText(netText);
         await expect(page.getByTestId('home-in-dispute')).toHaveCount(0);
+        await expect(page.getByTestId('home-recovery-coverage')).not.toContainText('active dispute');
         await expect(page.getByTestId('home-available')).toHaveText('$0.00');
         if (shortfall) await expect(page.getByTestId('home-awaiting-repayment').locator('b')).toHaveText('$50.00');
         else await expect(page.getByTestId('home-awaiting-repayment')).toHaveCount(0);
         await page.getByTestId('mode-pro').click();
+        await expect(page.getByTestId('home-credit-limits')).toHaveCount(0);
         await expect(page.getByTestId('home-reserve').locator('strong')).toHaveText(shortfall ? '$200.00' : '$100.00');
         await expect(page.getByTestId('home-risk').locator('strong')).toHaveText('$0.00');
         await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();

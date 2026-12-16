@@ -8,6 +8,7 @@ import { useApp } from '../../runtime/store';
 import { formatAmount, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { walletLendingBalance } from '../../runtime/financial/lending-balance';
+import { hasOpenDispute } from '../../runtime/financial/manage-accounts';
 import { claimsUsd } from '../../runtime/financial/prices';
 import { useBackupState } from '../../runtime/backup-state';
 import type { TokenTotals, WalletView } from '../../runtime/views';
@@ -83,7 +84,7 @@ export function BalancePanel({
   const loaded = wallet.frame?.activeEntity && !wallet.error;
   const blocked = !commandReady || !loaded;
   const all = places.onchain && places.reserve && places.accounts;
-  const disputedCount = wallet.accounts.filter(account => account.disputed && account.dispute !== 'closed').length;
+  const disputedCount = wallet.accounts.filter(hasOpenDispute).length;
   const backup = useBackupState();
   const protectionTone = disputedCount > 0 ? 'danger' : backup && backup.state !== 'current' ? 'warn' : '';
 
