@@ -15,7 +15,7 @@ import {
   symbolBalance,
   text,
 } from './shared.js';
-import { preview, px, qty, maxSize, phaseNote, rates } from './market.js';
+import { preview, px, qty, maxSize, phaseNote, rates, shortfall } from './market.js';
 
 export function createTicket(state, refresh, login, fund) {
   const quick = byId('quick-mode');
@@ -78,7 +78,7 @@ export function createTicket(state, refresh, login, fund) {
         const result = preview(pair, state.book, form, me);
         rows = result.rows;
         if (me && !result.enough) {
-          text('order-error', 'Insufficient available ' + pay.symbol + '.');
+          text('order-error', shortfall(pair, form.side, balance));
           review.textContent = 'Deposit ' + pay.symbol;
         }
       } catch (error) {

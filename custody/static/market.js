@@ -111,12 +111,39 @@ function walk(pair, levels, buy, size, limit) {
   return { remaining, quote, fills };
 }
 
+/** What to tell a trader whose balance does not cover the order. Only whole order steps can be sold. */
+export function shortfall(pair, side, balance) {
+  const pay = side === 'buy' ? pair.quote : pair.base;
+  const held = money(balance, pay.decimals);
+  if (side === 'buy' || !held) return 'Insufficient available ' + pay.symbol + '.';
+  const whole = (held / pair.lot) * pair.lot;
+  const step = pretty(pair.lot, pay);
+  return whole
+    ? 'You can sell up to ' + pretty(whole, pay) + ', in steps of ' + step + '.'
+    : 'You hold ' +
+        pretty(held, pay) +
+        ', ' +
+        pretty(pair.lot - held, pay) +
+        ' short of one order step of ' +
+        step +
+        '.';
+}
+
 export function preview(pair, book, form, me) {
   const buy = form.side === 'buy';
   const { base, quote } = pair;
   if (!form.amount) throw new Error('Enter an amount.');
   const size = money(form.amount, base.decimals);
-  if (!size || size % pair.lot) throw new Error('Use multiples of ' + pretty(pair.lot, base) + '.');
+  if (!size || size % pair.lot) {
+    // Less than one step cannot be sold whatever is typed: say that instead of asking for a multiple.
+    const balance = symbolBalance(me, base.symbol);
+    const held = money(balance, base.decimals);
+    throw new Error(
+      !buy && held && held < pair.lot
+        ? shortfall(pair, 'sell', balance)
+        : 'Use multiples of ' + pretty(pair.lot, base) + '.',
+    );
+  }
   const limit = limitFor(pair, book, form);
   const result = walk(pair, buy ? book.asks : book.bids, buy, size, limit);
   if (form.quick && result.remaining)
@@ -164,6 +191,17 @@ export function preview(pair, book, form, me) {
     );
   } else {
     rows.push(['Est. receive now', pretty(gross - fee, receive)]);
+    // The fee comes out of the coin bought, and a sell needs whole steps: say so before the buy.
+    const after = money(symbolBalance(me, base.symbol), base.decimals) + gross - fee;
+    if (buy && after % pair.lot)
+      rows.push([
+        'Sellable after this buy',
+        pretty((after / pair.lot) * pair.lot, base) +
+          ' of ' +
+          pretty(after, base) +
+          ' · sold in steps of ' +
+          pretty(pair.lot, base),
+      ]);
   }
   if (result.remaining && result.fills.length === 60)
     rows.push(['Visible depth', '60 levels. More may fill within the limit.']);

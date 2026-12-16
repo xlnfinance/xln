@@ -107,7 +107,12 @@ export function createDelivery(state, refresh, fund) {
         ...sources.map(value => new Option(value === 'USD' ? 'USD · Local bank sandbox' : value + ' · Custody', value)),
       );
       if (sources.includes(previous)) source.value = previous;
-      else if (sources.includes('BTC')) source.value = 'BTC';
+      else {
+        // Start from money the person holds; an asset that arrives as it is comes before one that is converted.
+        const held = choices.filter(row => money(symbolBalance(state.me, row.symbol), row.decimals) > 0n);
+        const first = held.find(row => row.rail === 'xln') ?? held[0];
+        source.value = first?.symbol ?? (sources.includes('BTC') ? 'BTC' : source.value);
+      }
       if (previous && previous !== source.value) amount.value = '';
       const from = choices.find(row => row.symbol === source.value);
       const quoteSymbol = source.value === 'USD' ? 'USDC' : from?.rail === 'xln' ? from.symbol : null;
