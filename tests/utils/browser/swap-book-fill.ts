@@ -102,24 +102,25 @@ export async function executeBookFill(
     await submit.click();
     await expect(page.getByRole('status').filter({ hasText: 'Order placed:' })).toHaveCount(1);
     const placedMs = Date.now() - started;
+    // The settled snapshot itself: a later read may already hold money for the next collateral request.
+    let after = before;
     await expect
       .poll(
         async () => {
-          const account = await readAccount(page, hubId);
+          after = await readAccount(page, hubId);
           return {
             received:
-              side === 'ask' ? BigInt(account.weth) > BigInt(before.weth) : BigInt(account.usdc) > BigInt(before.usdc),
-            pending: account.pending,
-            mempool: account.mempool,
-            offers: account.offers,
-            holdsZero: account.holds.every(hold => hold.incoming === '0' && hold.outgoing === '0'),
+              side === 'ask' ? BigInt(after.weth) > BigInt(before.weth) : BigInt(after.usdc) > BigInt(before.usdc),
+            pending: after.pending,
+            mempool: after.mempool,
+            offers: after.offers,
+            holdsZero: after.holds.every(hold => hold.incoming === '0' && hold.outgoing === '0'),
           };
         },
         { timeout: 20_000 },
       )
       .toEqual({ received: true, pending: false, mempool: 0, offers: 0, holdsZero: true });
     const closedMs = Date.now() - started;
-    const after = await readAccount(page, hubId);
     const orders = await readOrders(page, hubId);
     expect(orders.items).toHaveLength(priorOrders.items.length + 1);
     expect(orders.items.filter(order => priorIds.has(order.offerId))).toEqual(priorOrders.items);
@@ -165,7 +166,6 @@ export async function executeBookFill(
       ),
     );
     expect(after.height).toBeGreaterThan(before.height);
-    expect(after.holds.every(hold => hold.incoming === '0' && hold.outgoing === '0')).toBe(true);
     await expectDeliveryDrained(page, expect);
     const synchronized: { account?: Awaited<ReturnType<typeof readAccountCommit>> } = {};
     await expect(async () => {
