@@ -88,8 +88,12 @@ export const getJReplicaByJurisdictionRef = (env: EntityRuntimeContext, ref?: st
   return undefined;
 };
 
+/** A jurisdiction is named either by its label or by its stack id. */
+const getNamedJReplica = (env: EntityRuntimeContext, name?: string): JReplica | undefined =>
+  isJurisdictionStackRef(name) ? getJReplicaByJurisdictionRef(env, name) : getJReplicaByName(env, name);
+
 const getCandidateReplica = (env: EntityRuntimeContext, current?: JurisdictionConfig): JReplica | undefined => {
-  const named = getJReplicaByName(env, current?.name);
+  const named = getNamedJReplica(env, current?.name);
   if (named) return named;
   if (env.activeJurisdiction) {
     const active = env.state.jReplicas?.get(env.activeJurisdiction);
@@ -176,9 +180,7 @@ export function requireRuntimeJurisdictionConfigByName(
     throw new Error('ENTITY_JURISDICTION_MISSING');
   }
 
-  const replica = isJurisdictionStackRef(configuredName)
-    ? getJReplicaByJurisdictionRef(env, configuredName)
-    : getJReplicaByName(env, configuredName);
+  const replica = getNamedJReplica(env, configuredName);
   if (!replica) {
     throw new Error(`ENTITY_JURISDICTION_UNAVAILABLE: ${configuredName}`);
   }

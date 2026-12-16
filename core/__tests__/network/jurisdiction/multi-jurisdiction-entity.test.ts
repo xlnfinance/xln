@@ -172,6 +172,8 @@ describe('multi-jurisdiction entity binding', () => {
     expect(requireRuntimeJurisdictionConfigByName(env, 'J1').blockTimeMs).toBe(3_000);
     expect(resolveRuntimeJurisdictionConfig(env)?.blockTimeMs).toBe(12_000);
     expect(resolveRuntimeJurisdictionConfig(env, { ...trusted, blockTimeMs: 9_876 })?.blockTimeMs).toBe(9_876);
+    const named = { ...trusted, name: getJurisdictionIdentityRef(trusted) };
+    expect(resolveRuntimeJurisdictionConfig(env, named)?.depositoryAddress).toBe(trusted.depositoryAddress);
   });
 
   const importEntity = async (
