@@ -1,14 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import { AbiCoder, ethers, keccak256 } from 'ethers';
+import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
+import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import { findExactSignedProofBodyPull } from '../../../account/pull-registry-settlement';
 import { executeCrontab, initCrontab, scheduleHook } from '../../../entity/scheduler';
 import { createBookIntentProgram } from '../../../entity/books/book-intents';
 import { getEntityLeaderState } from '../../../entity/consensus/leader';
 import { refreshDisputeSecretArguments } from '../../../entity/dispute-secret-arguments';
 import { readEntityFrameEvents } from '../../../entity/frame-events';
+import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { handleR2C } from '../../../entity/tx/handlers/j-batch/r2c';
 import { handleScheduledWakeEntityTx } from '../../../entity/tx/handlers/system/scheduled-wake';
 import { getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
+import { initJBatch } from '../../../jurisdiction/machine/batch';
 import { BATCH_ABI } from '../../../protocol/dispute/proof-body';
 import { encodeClauseEvaluatorArgs, wrapTransformerArgs } from '../../../protocol/dispute/arguments';
 import { buildAccountProofBody, hashProofBodyStruct } from '../../../protocol/dispute/proof-builder';
@@ -64,22 +68,49 @@ test('N8 secrets follow exact clauses, preserve swap arguments, and ignore unrel
     })),
   };
   const existing = wrapTransformerArgs([encodeClauseEvaluatorArgs([{ give: 123n, want: 456n }], []), '0x', '0x']);
-  const refreshed = refreshDisputeSecretArguments(body, existing, state, entity('22'), addr('44'));
+  const readEntry = (hashlock: string) => state.paybook.entries.get(hashlock);
+  const refreshed = refreshDisputeSecretArguments(body, existing, readEntry, entity('22'), addr('44'));
   const expected = wrapTransformerArgs([
     encodeClauseEvaluatorArgs([{ give: 123n, want: 456n }], []),
     encodeClauseEvaluatorArgs([], [secrets[1]!]),
     encodeClauseEvaluatorArgs([], [secrets[0]!]),
   ]);
   expect(refreshed).toBe(expected);
-  expect(refreshDisputeSecretArguments(body, refreshed, state, entity('22'), addr('44'))).toBe(expected);
-  expect(refreshDisputeSecretArguments(body, existing, state, entity('55'), addr('44'))).toBe(existing);
-  expect(refreshDisputeSecretArguments(body, existing, state, entity('22'), addr('55'))).toBe(existing);
+  expect(refreshDisputeSecretArguments(body, refreshed, readEntry, entity('22'), addr('44'))).toBe(expected);
+  expect(refreshDisputeSecretArguments(body, existing, readEntry, entity('55'), addr('44'))).toBe(existing);
+  expect(refreshDisputeSecretArguments(body, existing, readEntry, entity('22'), addr('55'))).toBe(existing);
   state.paybook.entries.get(hashHtlcSecret(secrets[1]!))!.secret = secrets[2];
-  expect(refreshDisputeSecretArguments(body, '0x', state, entity('22'), addr('44'))).toBe(
+  expect(refreshDisputeSecretArguments(body, '0x', readEntry, entity('22'), addr('44'))).toBe(
     wrapTransformerArgs(['0x', '0x', encodeClauseEvaluatorArgs([], [secrets[0]!])]),
   );
   // Canonical SwapFill[] + secrets ABI digest.
   expect(keccak256(expected)).toBe('0x3d5b18189c6bdb292146bb5d4ab3c545bfc0916841c5e1a8a0475e99f2d80cbb');
+});
+
+test('a broadcast carries a preimage that the same Entity frame learned before it', async () => {
+  const [self, counterparty, preimage] = [entity('11'), entity('22'), entity('61')];
+  const env = createEmptyEnv('same-frame-secret');
+  const jurisdiction = makeJurisdiction('same-frame-secret', 31_337, '21', '22');
+  installJurisdictions(env, jurisdiction);
+  const state = makeState(self, addr('31'), jurisdiction, counterparty);
+  const account = openWritableEntityAccounts(state).getForWrite(counterparty)!;
+  const hashlock = hashHtlcSecret(preimage);
+  state.paybook.entries.set(hashlock, { hashlock, inboundEntity: counterparty, createdTimestamp: 1 });
+  if (!(account.state.locks instanceof PersistentAccountStateMap)) throw new Error('TEST_ACCOUNT_LOCKS_NOT_PERSISTENT');
+  account.state.locks = account.state.locks.updated(hashlock, {
+    lockId: hashlock, hashlock, timelock: 1_000_000n, revealBeforeHeight: 100, amount: 10n, tokenId: 1,
+    senderIsLeft: false, createdHeight: 1, createdTimestamp: 1,
+  });
+  const proof = buildAccountProofBodyFromJurisdictions(env.state, account);
+  state.jBatchState = initJBatch();
+  state.jBatchState.batch.disputeFinalizations.push({
+    counterentity: counterparty, initialNonce: 1, finalNonce: 1, proposerIsLeft: false, initialProofbodyHash: proof.proofBodyHash,
+    finalProofbody: proof.proofBodyStruct, starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: false, cooperative: false,
+  });
+  const slot = createBookIntentProgram().openSlot();
+  slot.getPaybookEntryForWrite(state, hashlock)!.secret = preimage;
+  const { newState } = await handleJBroadcast(state, { type: 'j_broadcast', data: {} }, env, false, slot);
+  expect(newState.jBatchState!.sentBatch!.batch.disputeFinalizations[0]!.otherArguments).toContain(preimage.slice(2));
 });
 
 const auditJurisdiction = makeJurisdiction('audit-dispute-reg', 31_337, '31', '32');

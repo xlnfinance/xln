@@ -10,7 +10,7 @@ import {
   buildAccountProofBodyFromJurisdictions,
   type AccountJurisdictionView,
 } from '../account/consensus/helpers';
-import type { EntityState } from './types';
+import type { EntityState, PaybookEntry } from './types';
 
 export type { DisputeArgumentSide } from '../protocol/dispute/arguments';
 
@@ -31,14 +31,17 @@ export const collectKnownDisputeSecretsForState = (
   counterpartyEntityId: string,
 ): string[] => {
   return collectKnownDisputeSecretsForHashlocks(
-    buildCurrentDisputeArgumentPlan(account).paymentHashlocks, entityState, counterpartyEntityId,
+    buildCurrentDisputeArgumentPlan(account).paymentHashlocks,
+    hashlock => entityState.paybook.entries.get(hashlock),
+    counterpartyEntityId,
   );
 };
 
 export const collectKnownDisputeSecretsForHashlocks = (
-  paymentHashlocks: readonly string[], entityState: EntityState, counterpartyEntityId: string,
+  paymentHashlocks: readonly string[],
+  readEntry: (hashlock: string) => PaybookEntry | undefined,
+  counterpartyEntityId: string,
 ): string[] => {
-  if (entityState.paybook.entries.size === 0 || paymentHashlocks.length === 0) return [];
   const seen = new Set<string>();
   const secrets: string[] = [];
   // The caller supplies exact proof hashlocks. Point-read their paybook
@@ -47,7 +50,7 @@ export const collectKnownDisputeSecretsForHashlocks = (
   // could also return secrets in unrelated insertion order.
   for (const rawHashlock of paymentHashlocks) {
     const hashlock = rawHashlock.toLowerCase();
-    const route = entityState.paybook.entries.get(hashlock);
+    const route = readEntry(hashlock);
     if (!route || route.hashlock.toLowerCase() !== hashlock) continue;
     if (!route.secret || !/^0x[0-9a-fA-F]{64}$/.test(route.secret)) continue;
     if (route.inboundEntity !== counterpartyEntityId && route.outboundEntity !== counterpartyEntityId) {

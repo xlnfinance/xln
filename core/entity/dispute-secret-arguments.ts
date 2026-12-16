@@ -7,7 +7,7 @@ import {
   type SwapFillArg,
 } from '../protocol/dispute/arguments';
 import { collectKnownDisputeSecretsForHashlocks } from './dispute-arguments';
-import type { EntityState } from './types';
+import type { PaybookEntry } from './types';
 
 const coder = ethers.AbiCoder.defaultAbiCoder();
 const batchType = ethers.ParamType.from(BATCH_ABI);
@@ -18,7 +18,7 @@ const batchType = ethers.ParamType.from(BATCH_ABI);
 export const refreshDisputeSecretArguments = (
   body: ProofBodyStruct,
   existing: string,
-  state: EntityState,
+  readEntry: (hashlock: string) => PaybookEntry | undefined,
   counterparty: string,
   clauseEvaluator: string,
 ): string => {
@@ -29,7 +29,7 @@ export const refreshDisputeSecretArguments = (
     if (String(clause.transformerAddress).toLowerCase() !== clauseEvaluator.toLowerCase()) return original;
     const batch = coder.decode([batchType], clause.encodedBatch)[0];
     const hashlocks = Array.from(batch.payment as readonly { hash: string }[], payment => payment.hash);
-    const known = collectKnownDisputeSecretsForHashlocks(hashlocks, state, counterparty);
+    const known = collectKnownDisputeSecretsForHashlocks(hashlocks, readEntry, counterparty);
     if (known.length === 0) return original;
     const decoded = original === '0x'
       ? { swapFills: [] as SwapFillArg[], secrets: [] as string[] }

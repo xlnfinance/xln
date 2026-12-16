@@ -811,7 +811,7 @@ const queueStartedProposalExit = (
     finalProofbody: initialProofbody,
     starterArguments: active.starterInitialArguments,
     otherArguments: callerIsStarter ? '0x' : refreshDisputeSecretArguments(
-      initialProofbody, '0x', state, counterpartyId,
+      initialProofbody, '0x', hashlock => state.paybook.entries.get(hashlock), counterpartyId,
       clauseEvaluator,
     ),
     sig: '0x',

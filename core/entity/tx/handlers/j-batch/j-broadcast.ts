@@ -13,6 +13,7 @@
  * 7. Runtime submits JTx via JAdapter
  */
 
+import type { BookIntentSlotWriter } from '../../../books/book-intents';
 import { refreshDisputeSecretArguments } from '../../../dispute-secret-arguments';
 import { requireAccountClauseEvaluatorAddress } from '../../../../account/consensus/helpers';
 import type { EntityState, EntityInput, HashType } from '../../../types';
@@ -251,16 +252,22 @@ const refreshBroadcastDisputeArguments = (
   selected: JBatch,
   state: EntityState,
   env: EntityRuntimeContext,
+  bookIntentSlot: BookIntentSlotWriter | undefined,
 ): void => {
   // Refresh only the mutable selected draft, including recovery drafts. Sent
   // bytes and starter commitments remain immutable under their original Hanko.
+  // A preimage learned earlier in this Entity frame is still a Book intent. This
+  // batch is the last one that can carry it.
+  const readEntry = (hashlock: string) => bookIntentSlot
+    ? bookIntentSlot.getPaybookEntry(state, hashlock)
+    : state.paybook.entries.get(hashlock);
   for (const proof of selected.disputeFinalizations) {
     if (proof.finalProofbody.transformers.length === 0 || proof.cooperative
       || (state.entityId < String(proof.counterentity)) === proof.startedByLeft) continue;
     const account = state.accounts.get(String(proof.counterentity));
     if (!account) throw new Error(`DISPUTE_ARGUMENT_ACCOUNT_MISSING:${proof.counterentity}`);
     proof.otherArguments = refreshDisputeSecretArguments(
-      proof.finalProofbody, proof.otherArguments, state, String(proof.counterentity),
+      proof.finalProofbody, proof.otherArguments, readEntry, String(proof.counterentity),
       requireAccountClauseEvaluatorAddress(env.state, account.state),
     );
   }
@@ -271,6 +278,7 @@ export async function handleJBroadcast(
   entityTx: Extract<EntityTx, { type: 'j_broadcast' }>,
   env: EntityRuntimeContext,
   mutableFrameState = false,
+  bookIntentSlot?: BookIntentSlotWriter,
 ): Promise<EntityTxReducerResult> {
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
@@ -321,7 +329,7 @@ export async function handleJBroadcast(
   const sourceBatch = recoveryHead && fromRecovery ? recoveryHead : jBatchState.batch;
   const { selected, remainder, disputePriority } = takeBroadcastBatch(sourceBatch, Math.floor(newState.timestamp / 1000));
   if (isBatchEmpty(selected)) return { newState, outputs, jOutputs };
-  refreshBroadcastDisputeArguments(selected, newState, env);
+  refreshBroadcastDisputeArguments(selected, newState, env, bookIntentSlot);
   const prepared = prepareBroadcast(
     jBatchState,
     newState.timestamp,
