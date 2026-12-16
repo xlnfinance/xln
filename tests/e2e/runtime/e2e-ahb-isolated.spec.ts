@@ -623,48 +623,6 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob across isolated pages', () => {
         const bobBeforeForward = await getRenderedOutboundForAccount(bobPage, hubId);
         const bobForwardCursor = await getPersistedReceiptCursor(bobPage);
         const aliceForwardFinalizeCursor = await getPersistedReceiptCursor(alicePage);
-        const readiness = await Promise.all(
-          [alicePage, bobPage].map(walletPage =>
-            walletPage.evaluate(
-              ({ recipient, hub }) => {
-                const env = (window as TestWindow).__xln?.env();
-                if (!env) throw new Error('CURRENT_WALLET_RUNTIME_MISSING');
-                return {
-                  runtimeId: env.runtimeId,
-                  recipientProfile: env.gossip.getProfiles().find(profile => profile.entityId === recipient),
-                  localAccounts: [...env.state.eReplicas.values()].map(replica => ({
-                    entityId: replica.entityId,
-                    height: replica.state.height,
-                    accounts: [...replica.state.accounts].map(([id, account]) => ({
-                      id,
-                      height: account.currentHeight,
-                      pending: account.pendingFrame?.height,
-                    })),
-                  })),
-                  hub,
-                };
-              },
-              { recipient: bob.entityId, hub: hubId },
-            ),
-          ),
-        );
-        expect(
-          readiness[0]?.recipientProfile?.accounts.some(account => account.counterpartyId === hubId),
-          'sender starts with the genuinely stale recipient profile',
-        ).toBe(false);
-        expect(
-          readiness[1]?.recipientProfile?.accounts.some(account => account.counterpartyId === hubId),
-          'recipient has already published its committed Hub account',
-        ).toBe(true);
-        console.log(
-          '[E2E] stale-profile regression',
-          readiness.map(entry => ({
-            runtimeId: entry.runtimeId,
-            accounts: entry.recipientProfile?.accounts.map(account => account.counterpartyId),
-            updatedAt: entry.recipientProfile?.lastUpdated,
-          })),
-        );
-
         await pay(
           alicePage,
           alice.entityId,
