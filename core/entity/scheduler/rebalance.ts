@@ -107,6 +107,9 @@ const resolveBatchAvailability = (run: RebalanceRun): {
   replica.state.jBatchState ??= initJBatch();
   const sent = replica.state.jBatchState.sentBatch;
   if (!sent) return { canTouchBatch: true, terminal: false };
+  // The chain spent this nonce on another batch, which may have done the same transfers.
+  // Only an operator can tell, so an automatic abort must not put them back in line.
+  if (sent.terminalFailure) return { canTouchBatch: false, terminal: false };
   // Entity clock only (Rust resolve_sent_batch). The Runtime clock differs per
   // validator, so an abort decided on it could diverge between replicas.
   const ageMs =
@@ -121,7 +124,7 @@ const resolveBatchAvailability = (run: RebalanceRun): {
   }
   console.warn(
     `⚠️ Hub rebalance stale sentBatch (${ageMs}ms) - ` +
-    'queueing persisted abort (manual recovery path)',
+    'queueing persisted abort, the next tick sends it again',
   );
   localEntityTxs.push({
     type: 'j_abort_sent_batch',
@@ -156,9 +159,10 @@ const validateR2CRequestPolicy = (
   const submittedAt = account.shadow.rebalance.submittedAtByToken.get(tokenId) ?? 0;
   // This is an exact-once latch, not a lease. Timeout-based redrafting can
   // spend the same request twice after the J transaction succeeds but before
-  // the bilateral AccountSettled claim arrives. The sent-batch recovery path
-  // retries the identical sealed batch; only finalized Account state or an
-  // explicit drop clears this marker and permits a new economic operation.
+  // the bilateral AccountSettled claim arrives. An aborted batch moves to
+  // recoveryBatches, and queueRebalanceBroadcast sends the same operations
+  // again; only finalized Account state or an explicit drop clears this
+  // marker and permits a new economic operation.
   if (submittedAt > 0) return null;
   if (!hasRebalanceTokenMetadata(asTokenId(tokenId))) {
     console.warn(
@@ -529,7 +533,10 @@ const queueRebalanceBroadcast = (
   queuedR2C: number,
   queuedC2RExec: number,
 ): void => {
-  const hasBatchWork = queuedR2C > 0 || queuedC2RExec > 0;
+  // An aborted batch is the only copy of requests whose submitted marker forbids a new draft.
+  // Nothing else sends it again, so waiting for unrelated work would strand it.
+  const recovered = run.replica.state.jBatchState?.recoveryBatches?.length ?? 0;
+  const hasBatchWork = queuedR2C > 0 || queuedC2RExec > 0 || recovered > 0;
   if (!hasBatchWork) return;
   const sentPending = Boolean(run.replica.state.jBatchState?.sentBatch);
   const shouldBroadcast =

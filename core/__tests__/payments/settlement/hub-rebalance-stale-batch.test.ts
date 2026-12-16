@@ -4,11 +4,15 @@ import { computeAccountStateRoot } from '../../../account/commitment/state-root'
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { executeCrontab, initCrontab, HUB_PENDING_BROADCAST_STALE_MS } from '../../../entity/scheduler';
+import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
+import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
+import { createEmptyBatch, type JBatch } from '../../../jurisdiction/machine/batch';
+import { collectDueScheduledWakeJobs } from '../../../runtime/mempool/scheduled-wake';
 import { getRebalanceAccountIds } from '../../../entity/consensus/account/work-index';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEmptyEnv } from '../../../runtime';
 import type { EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
-import { makeAccount, openWritableEntityAccounts } from '../../helpers/cross-j';
+import { installJurisdictions, makeAccount, openWritableEntityAccounts } from '../../helpers/cross-j';
 
 const entityId = `0x${'c5'.repeat(32)}`;
 const signerId = `0x${'da'.repeat(20)}`;
@@ -322,4 +326,114 @@ test('a paid old-terms request is fulfilled after the hub increases its current 
   expect(state.jBatchState?.batch.reserveToCollateral.flatMap(operation => operation.pairs))
     .toEqual([{ entity: userId, amount: 499_850_000n }]);
   expect(state.accounts.get(userId)?.state.requestedRebalanceFeeState.get(1)?.feePaidUpfront).toBe(150_000n);
+});
+
+/** Runs the hub's own wakes against a chain that never answers and records what each one signs. */
+const runWithDeadChain = async (batch: Partial<JBatch>, request: boolean, seconds: number, quarantined = false) => {
+  const tokenId = 1;
+  const userId = `0x${'f5'.repeat(32)}`;
+  const account = makeAccount(entityId, userId, jurisdiction);
+  if (request) {
+    account.state.requestedRebalance = requirePersistentAccountStateMap(
+      account.state.requestedRebalance, 'requestedRebalance',
+    ).updated(tokenId, 500n);
+    account.state.requestedRebalanceFeeState = requirePersistentAccountStateMap(
+      account.state.requestedRebalanceFeeState, 'requestedRebalanceFeeState',
+    ).updated(tokenId, {
+      requestId: 'submitted-request', feeTokenId: tokenId, feePaidUpfront: 1n, requestedAmount: 500n,
+      policyVersion: 1, requestedAt: 1, requestedByLeft: false,
+    });
+    account.shadow.rebalance.submittedAtByToken = requirePersistentAccountStateMap(
+      account.shadow.rebalance.submittedAtByToken, 'rebalanceShadowSubmitted',
+    ).updated(tokenId, 1);
+  }
+  const env = createEmptyEnv('hub-rebalance-dead-chain');
+  installJurisdictions(env, jurisdiction);
+  env.scenarioMode = true;
+  env.quietRuntimeLogs = true;
+  const start = 1_000_000;
+  let state = makeHubState(start, start);
+  const sent = { ...createEmptyBatch(), ...batch };
+  state.jBatchState = {
+    batch: createEmptyBatch(), jurisdiction: null, lastBroadcast: start, broadcastCount: 1, failedAttempts: 0,
+    status: 'sent', entityNonce: 0,
+    sentBatch: { batch: sent, batchHash: `0x${'44'.repeat(32)}`, encodedBatch: '0x', entityNonce: 1,
+      firstSubmittedAt: start, lastSubmittedAt: 0, submitAttempts: 0,
+      ...(quarantined ? { terminalFailure: { message: 'J_BATCH_NONCE_CONSUMED_BY_DIFFERENT_HASH', failedAt: start } } : {}) },
+  };
+  state.accounts = state.accounts.updated(userId, account);
+  openWritableEntityAccounts(state);
+  state.crontabState = initCrontab();
+  for (const task of state.crontabState.tasks.values()) task.lastRun = start;
+  let wakes = 0;
+  const aborts: number[] = [];
+  const broadcasts: { second: number; batch: JBatch }[] = [];
+  for (let second = 1; second <= seconds; second += 1) {
+    const now = start + second * 1_000;
+    if (collectDueScheduledWakeJobs(state, now, true).length === 0) continue;
+    wakes += 1;
+    state.timestamp = now;
+    const replica = { entityId, signerId, mempool: [], isProposer: true, state } as unknown as EntityReplica;
+    env.state.eReplicas.set(`${entityId}:${signerId}`, replica);
+    const outputs = await executeCrontab(env, replica, state.crontabState!, {
+      manualBroadcastInInput: false, accountChanges: new Set(),
+    });
+    for (const tx of outputs.flatMap(output => output.entityTxs ?? [])) {
+      if (tx.type === 'j_abort_sent_batch') {
+        state = (await handleJAbortSentBatch(state, tx, env, true)).newState;
+        aborts.push(second);
+      } else if (tx.type === 'j_broadcast') {
+        state = (await handleJBroadcast(state, tx, env, true)).newState;
+        if (state.jBatchState?.sentBatch) broadcasts.push({ second, batch: state.jBatchState.sentBatch.batch });
+      } else throw new Error(`UNEXPECTED_HUB_TX:${tx.type}`);
+    }
+  }
+  return { wakes, aborts, broadcasts };
+};
+
+const userId = `0x${'f5'.repeat(32)}`;
+const strandedBatches: [string, Partial<JBatch>, boolean][] = [
+  ['reserve to collateral', { reserveToCollateral: [{ tokenId: 1, receivingEntity: entityId, pairs: [{ entity: userId, amount: 500n }] }] }, true],
+  ['a transfer no Account asks for', { reserveToReserve: [{ receivingEntity: userId, tokenId: 1, amount: 5n }] }, false],
+];
+for (const [name, batch, request] of strandedBatches) {
+  test(`an aborted batch goes out again without new work, once per stale window: ${name}`, async () => {
+    const { wakes, aborts, broadcasts } = await runWithDeadChain(batch, request, 605);
+    const window = HUB_PENDING_BROADCAST_STALE_MS / 1_000;
+    expect(broadcasts.length, 'the aborted batch must be sent again').toBeGreaterThan(0);
+    for (const sent of broadcasts) expect(sent.batch).toEqual({ ...createEmptyBatch(), ...batch });
+    const times = broadcasts.map(sent => sent.second);
+    for (let i = 1; i < times.length; i += 1) expect(times[i]! - times[i - 1]!).toBeGreaterThan(window);
+    expect(broadcasts.length).toBe(aborts.length);
+    expect(wakes, 'a silent chain needs one abort and one broadcast per window').toBe(aborts.length + broadcasts.length);
+  });
+}
+
+test('a batch whose nonce the chain spent on other content is never sent again without an operator', async () => {
+  for (const [, batch, request] of strandedBatches) {
+    const { wakes, aborts, broadcasts } = await runWithDeadChain(batch, request, 605, true);
+    expect({ wakes, aborts, broadcasts }).toEqual({ wakes: 0, aborts: [], broadcasts: [] });
+  }
+});
+
+test('a leftover request wakes the hub only while a tick can still move it', () => {
+  const tokenId = 1;
+  const wakes = (status: 'active' | 'disputed', submittedAt: number): boolean => {
+    const account = makeAccount(entityId, userId, jurisdiction);
+    account.status = status;
+    account.state.requestedRebalance = requirePersistentAccountStateMap(
+      account.state.requestedRebalance, 'requestedRebalance',
+    ).updated(tokenId, 500n);
+    if (submittedAt > 0) account.shadow.rebalance.submittedAtByToken = requirePersistentAccountStateMap(
+      account.shadow.rebalance.submittedAtByToken, 'rebalanceShadowSubmitted',
+    ).updated(tokenId, submittedAt);
+    const state = makeHubState(1_000_000, 0);
+    state.jBatchState = undefined;
+    state.accounts = state.accounts.updated(userId, account);
+    state.crontabState = initCrontab();
+    return collectDueScheduledWakeJobs(state, 1_000_000, true).length > 0;
+  };
+  expect(wakes('active', 0), 'an open request is work').toBe(true);
+  expect(wakes('active', 5), 'a submitted request waits for the chain').toBe(false);
+  expect(wakes('disputed', 5), 'an exited customer leaves the hub quiet').toBe(false);
 });

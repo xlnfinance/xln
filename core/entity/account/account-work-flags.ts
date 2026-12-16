@@ -16,12 +16,11 @@ export type AccountWorkFlag =
 
 export type AccountWorkMask = number & { readonly __brand: 'AccountWorkMask' };
 
-const hasRebalanceWork = (
+const hasWithdrawalWork = (
   ownerEntityId: string,
   counterpartyId: string,
   account: AccountReplica,
 ): boolean => {
-  if ([...account.state.requestedRebalance.values()].some(amount => amount > 0n)) return true;
   if (account.pendingFrame || hasPendingSettlementTransition(account)) return false;
   const workspace = account.state.settlementWorkspace;
   const ownerIsLeft = isLeftEntity(ownerEntityId, counterpartyId);
@@ -48,6 +47,22 @@ const hasRebalanceWork = (
 };
 
 /**
+ * Work a periodic tick can still move. A submitted request waits for the chain, and a disputed
+ * Account keeps its request for ever: polling for either signs one empty Entity frame per second.
+ */
+export const accountNeedsRebalanceTick = (
+  ownerEntityId: string,
+  counterpartyId: string,
+  account: AccountReplica,
+): boolean => {
+  if ((account.status ?? 'active') !== 'active') return false;
+  const submitted = account.shadow.rebalance.submittedAtByToken;
+  return [...account.state.requestedRebalance]
+    .some(([tokenId, amount]) => amount > 0n && (submitted.get(tokenId) ?? 0) === 0)
+    || hasWithdrawalWork(ownerEntityId, counterpartyId, account);
+};
+
+/**
  * Deterministic projection of one committed Account leaf.
  *
  * Scheduler indexes are part of the persistent Account-map value graph, not
@@ -63,7 +78,9 @@ export const classifyAccountWork = (
   let mask = 0;
   if (account.mempool.length > 0) mask |= ACCOUNT_WORK_QUEUED;
   if (account.pendingFrame) mask |= ACCOUNT_WORK_PENDING;
-  if (hasRebalanceWork(ownerEntityId, counterpartyId, account)) mask |= ACCOUNT_WORK_REBALANCE;
+  // The flag also decides certified rebalance kicks, so it stays wider than accountNeedsRebalanceTick.
+  if ([...account.state.requestedRebalance.values()].some(amount => amount > 0n)
+    || hasWithdrawalWork(ownerEntityId, counterpartyId, account)) mask |= ACCOUNT_WORK_REBALANCE;
   return mask as AccountWorkMask;
 };
 

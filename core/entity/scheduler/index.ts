@@ -59,9 +59,10 @@ import type {
 } from './types';
 import { TIMING } from '../../config/constants';
 import { createStructuredLogger, shortId } from '../../support/logger';
-import { hubRebalanceHandler } from './rebalance';
+import { HUB_PENDING_BROADCAST_STALE_MS, hubRebalanceHandler } from './rebalance';
 import { processDueHooks } from './due-hooks';
 import { collectDerivedDeadlines, compareDeadlines, type DerivedDeadline } from './derived-deadlines';
+import { accountNeedsRebalanceTick } from '../account/account-work-flags';
 import { getRebalanceAccountIds } from '../consensus/account/work-index';
 import { PersistentEntityCollectionMap } from '../state/persistent-collection-map';
 import { cancelHook } from './hook-state';
@@ -97,8 +98,17 @@ const createTaskState = (
 });
 
 export const crontabTaskDueAt = (
-  task: Pick<CrontabTaskState, 'method' | 'intervalMs' | 'lastRun'>,
-): number => task.lastRun + task.intervalMs;
+  state: EntityState,
+  task: Pick<CrontabTaskState, 'intervalMs' | 'lastRun'>,
+): number => {
+  const dueAt = task.lastRun + task.intervalMs;
+  const batch = state.jBatchState;
+  if (!batch?.sentBatch) return dueAt;
+  // A batch in flight blocks all batch work, and a committed Account frame kicks the task itself.
+  // Until the batch is stale, polling would only sign one empty Entity frame per second.
+  const sentAt = batch.sentBatch.lastSubmittedAt || batch.lastBroadcast || 0;
+  return Math.max(dueAt, sentAt + HUB_PENDING_BROADCAST_STALE_MS + 1);
+};
 
 /**
  * Initialize crontab state for an entity
@@ -122,8 +132,14 @@ export const crontabTaskHasPendingWork = (
 ): boolean => {
   void method;
   if (!state.hubRebalanceConfig) return false;
-  if (state.jBatchState?.sentBatch) return true;
-  return getRebalanceAccountIds(state).size > 0;
+  const batch = state.jBatchState;
+  if (batch?.sentBatch) return batch.sentBatch.terminalFailure === undefined;
+  if (batch?.recoveryBatches?.length) return true;
+  for (const accountId of getRebalanceAccountIds(state)) {
+    const account = state.accounts.get(accountId);
+    if (account && accountNeedsRebalanceTick(state.entityId, accountId, account)) return true;
+  }
+  return false;
 };
 
 const CRONTAB_TASK_HANDLERS: Record<CrontabTaskMethod, CrontabTaskHandler> = {

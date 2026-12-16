@@ -118,7 +118,7 @@ export const collectDueScheduledWakeJobs = (
   }
   if (includePeriodicTasks) {
     for (const task of state.crontabState?.tasks?.values() ?? []) {
-      const dueAt = crontabTaskDueAt(task);
+      const dueAt = crontabTaskDueAt(state, task);
       if (
         task.enabled &&
         crontabTaskHasPendingWork(state, task.method) &&
@@ -147,7 +147,7 @@ const nextReplicaDeadline = (replica: EntityReplica): number | null => {
     for (const task of replica.state.crontabState?.tasks?.values() ?? []) {
       if (!task.enabled) continue;
       if (!crontabTaskHasPendingWork(replica.state, task.method)) continue;
-      next = Math.min(next, crontabTaskDueAt(task));
+      next = Math.min(next, crontabTaskDueAt(replica.state, task));
     }
   }
   return Number.isFinite(next) ? next : null;
