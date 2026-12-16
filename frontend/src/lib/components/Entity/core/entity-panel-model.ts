@@ -115,6 +115,7 @@ function summaryProfile(summary: RuntimeAdapterEntitySummary | null | undefined)
     relays: [],
     metadata: {
       isHub: summary?.isHub === true,
+      ...(summary?.swapTakerFeeBps !== undefined ? { swapTakerFeeBps: summary.swapTakerFeeBps } : {}),
       routingFeePPM: 0,
       baseFee: 0n,
       ...(jurisdiction ? { jurisdiction } : {}),

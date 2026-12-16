@@ -1850,23 +1850,28 @@ $: swapPreparationError =
   giveAmount > 0n && limitPriceTicks !== null && limitPriceTicks > 0n && parsedOrderbookPair && !preparedOrder
     ? 'Order does not fit canonical lot/tick constraints.'
     : '';
-$: swapDisabledReason =
-  swapPreparationError ||
-  (activeIsLive && !swapCatalogReady
-    ? sourceCatalogError || targetCatalogError
+$: swapDisabledReason = (() => {
+  if (swapPreparationError) return swapPreparationError;
+  if (activeIsLive && !swapCatalogReady) {
+    return sourceCatalogError || targetCatalogError
       ? `Depository token metadata unavailable: ${sourceCatalogError || targetCatalogError}`
-      : 'Loading active Depository token metadata…'
-    : '') ||
-  (swapRouteMode === 'cross'
-    ? validateCrossSwapForm(
-        buildSwapValidationInput(String(activeOrderAccountId || ''), giveToken, wantToken, canonicalGiveAmount, canonicalWantAmount, canonicalPriceTicks),
-        selectedCrossTarget,
-        canAutoPrepareCrossInboundCapacity,
-        canAutoOpenCrossTargetAccount,
-      )
-    : validateSwapForm(
-        buildSwapValidationInput(String(activeOrderAccountId || ''), giveToken, wantToken, canonicalGiveAmount, canonicalWantAmount, canonicalPriceTicks),
-      ));
+      : 'Loading active Depository token metadata…';
+  }
+  // These can arrive after the amount was typed. Svelte cannot see reads
+  // inside buildSwapValidationInput or validateCrossSwapForm.
+  currentReplica;
+  accountIds;
+  marketPriceTicks;
+  sourceTokenCatalog;
+  targetTokenCatalog;
+  const input = buildSwapValidationInput(
+    activeOrderAccountId, giveToken, wantToken, canonicalGiveAmount, canonicalWantAmount, canonicalPriceTicks,
+  );
+  if (swapRouteMode === 'same') return validateSwapForm(input);
+  selectedCrossTargetReplica;
+  return validateCrossSwapForm(input, selectedCrossTarget, canAutoPrepareCrossInboundCapacity,
+    canAutoOpenCrossTargetAccount, selectedRouteUnavailableReason);
+})();
 $: swapActionDisabledReason =
   swapRouteMode === 'same' && isInboundCapacityValidationError(swapDisabledReason) && canAutoPrepareInboundCapacity ? '' : swapDisabledReason;
 $: autoCapacityNote = (() => {

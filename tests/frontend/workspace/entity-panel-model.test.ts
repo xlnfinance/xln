@@ -12,6 +12,7 @@ import {
   isSameJurisdictionEntityInReplicas,
   jurisdictionKey,
 } from '../../../frontend/src/lib/components/Entity/core/entity-panel-model';
+import { buildSwapPanelRuntimeView } from '../../../frontend/src/lib/components/Entity/swap/swap-panel-helpers';
 import { buildAccountPageView, resolveAccountListEntityName } from '../../../frontend/src/lib/components/Entity/core/account-list-view';
 
 describe('entity panel model helpers', () => {
@@ -159,8 +160,8 @@ describe('entity panel model helpers', () => {
       head: { latestHeight: 77 },
       entities: [
         { entityId, signerId, label: 'B', height: 77, jurisdiction: { name: 'Testnet', chainId: 31337 } },
-        { entityId: hubOne, label: 'H1', height: 77, isHub: true, jurisdiction: { name: 'Testnet', chainId: 31337 } },
-        { entityId: hubTwo, label: 'H2', height: 77, isHub: true, jurisdiction: { name: 'Testnet', chainId: 31337 } },
+        { entityId: hubOne, label: 'H1', height: 77, isHub: true, swapTakerFeeBps: 7, jurisdiction: { name: 'Testnet', chainId: 31337 } },
+        { entityId: hubTwo, label: 'H2', height: 77, isHub: true, swapTakerFeeBps: 0, jurisdiction: { name: 'Testnet', chainId: 31337 } },
       ],
       activeEntityId: entityId,
       activeEntity: {
@@ -244,6 +245,10 @@ describe('entity panel model helpers', () => {
     expect(() => view.replica?.state.accounts.rootHash()).toThrow();
     expect(view.entityNames.get(hubOne)).toBe('H1');
     expect(view.profileByEntityId.get(hubOne)?.runtimeId).toBe('h1-transport');
+    // A snapshot can arrive before the live relay advertisement.
+    const swap = buildSwapPanelRuntimeView({ profiles: view.profiles, networkProfiles: [] });
+    expect(swap.getHubProfile(hubOne)?.metadata?.swapTakerFeeBps).toBe(7);
+    expect(swap.getHubProfile(hubTwo)?.metadata?.swapTakerFeeBps).toBe(0);
     expect(view.jurisdictions).toEqual([{ name: 'Testnet', chainId: 31337 }]);
     expect(view.isDevnet).toBe(true);
     expect(accountPage.entries.map((entry) => entry.counterpartyId)).toEqual([hubOne, hubTwo]);

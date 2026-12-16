@@ -47,6 +47,8 @@ for (const width of [1280, 390]) test(`Svelte swap completion leaves the form us
   await expect(page.getByTestId('swap-ticket-error')).toContainText('after rounding');
   await amount.fill('20');
   await expect(submit).toBeEnabled();
+  await expect(page.getByTestId('swap-max-fee')).toHaveText(/^\d.* WETH$/);
+  await expect(page.getByTestId('swap-min-net-receive')).toHaveText(/^\d.* WETH$/);
   await submit.click();
   const notice = page.getByTestId('swap-completion-notice');
   await expect(notice).toContainText('Swap Filled', { timeout: 15_000 });
