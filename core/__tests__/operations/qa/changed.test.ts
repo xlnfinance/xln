@@ -33,7 +33,7 @@ test('one shard owns each whole journey, including swap unlock and the two Bridg
   expect(env['pay-svelte']).toMatchObject({ XLN_LOCAL_PROD_SMOKE_WALLET_UI: 'svelte' });
   expect(env['pay-react']).toMatchObject({ XLN_LOCAL_PROD_SMOKE_WALLET_GREP: 'a stranger pays' });
   expect(env['growth']).toEqual({ XLN_LOCAL_PROD_SMOKE_GROWTH: '1' });
-  for (const bad of ['0/2', '1/0', '3/2', '1/2/3', '1.0/2', '1/20']) {
+  for (const bad of ['0/2', '1/0', '3/2', '1/2/3', '1.0/2', '1/1000']) {
     expect(() => selectGroups(paths, bad)).toThrow('QA_SHARD_INVALID');
   }
 });
@@ -100,6 +100,8 @@ test('the QA selector maps its own source and test to one focused local check', 
 });
 
 test('a changed unit fixture selects just itself while a backup change covers restore and entry', () => {
+  expect(selectGroups(['ui/src/runtime/backup-state.ts']).local.map(g => g.name)).toEqual(['wallet-entry', 'wallet-tower']);
+  expect(selectGroups(['ui/src/styles/liquid-glass.css']).local.map(g => g.name)).toEqual(['skins-react']);
   const file = 'core/__tests__/payments/htlc/context/htlc-origin-catchup.test.ts';
   const result = selectGroups([file, 'ui/src/runtime/backup-file.ts']);
   expect(result.uncovered).toEqual([]);

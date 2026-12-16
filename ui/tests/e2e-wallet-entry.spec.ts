@@ -12,7 +12,7 @@ const open = (page: Page, tab: 'home' | 'settings') =>
 async function createWallet(page: Page): Promise<void> {
   await page.getByRole('button', { name: /Create a wallet/ }).click();
   const level = page.getByTestId('create-level');
-  await expect(level).toContainText('Level Quick');
+  await expect(level).toContainText('Security level · Quick');
   await expect(level).toContainText(/It takes about \d/, { timeout: 20_000 });
   const create = page.getByRole('button', { name: 'Create wallet', exact: true });
   await page.getByLabel('Name', { exact: true }).fill('entry wallet');
@@ -72,7 +72,7 @@ test('a new wallet shows its level, its missing backup and its own passphrase', 
   await expect(page.getByTestId('backup-notice').getByRole('alert')).toContainText('exact backup file');
   await expect(page.getByTestId('backup-notice')).toContainText(NOT_BACKED_UP);
   await check.setInputFiles(await file.path());
-  await expect(page.getByTestId('backup-notice')).toContainText('Backed up just now');
+  await expect(page.getByTestId('backup-notice')).toContainText('Backed up just now · File');
   await open(page, 'settings');
   await expect(check).toHaveCount(0);
   await expect(page.getByTestId('settings-lock')).toHaveText('Close demo (no password)');

@@ -178,3 +178,38 @@ test(
     expect(errors).toEqual([]);
   },
 );
+
+// A visible element can still be underneath the fixed navigation on a phone.
+if (!svelte)
+  test('funded phone keeps balances and tile actions above the tab bar', { tag: '@functional' }, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 760 });
+    await page.goto('/');
+    await page.getByTestId('gate-learn').click();
+    await page.getByTestId('home-faucet').click();
+    await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 15_000 });
+    for (const preset of ['Default', 'Everyday', 'Guided']) {
+      if (preset !== 'Default') {
+        await nav(page, 'settings').click();
+        await page.getByTestId('wallet-skins').click();
+        await dialog(page).getByRole('button', { name: preset, exact: true }).click();
+        await dialog(page).getByTestId('skin-install').click();
+        await nav(page, 'home').click();
+      }
+      await expect(page.getByTestId('home-total')).toHaveText('$100.00');
+      await page.evaluate(() => document.fonts.ready.then(() => window.scrollTo({ top: 0, behavior: 'instant' })));
+      const bar = await page.locator('.tabbar').evaluate(el => el.getBoundingClientRect().top);
+      const ids = ['total', 'available', 'credit', 'own-funds'];
+      if (preset !== 'Guided')
+        ids.push('pay', 'receive', 'swap', 'move', 'lend', preset === 'Default' ? 'add-money' : 'manage');
+      for (const id of ids) {
+        const field = page.getByTestId('home-' + id);
+        await expect(field).toBeVisible();
+        const bottom = await field.evaluate(el => el.getBoundingClientRect().bottom);
+        expect(bottom, preset + ' ' + id).toBeLessThanOrEqual(bar);
+      }
+      await page.screenshot({ path: test.info().outputPath('wallet-' + preset + '.png'), animations: 'disabled' });
+      // A list has an intentional scroll. Both shortcuts must still accept a tap.
+      for (const action of ['pay', 'swap'])
+        await page.getByTestId('home-' + action).click({ trial: true, timeout: 4_000 });
+    }
+  });

@@ -7,6 +7,7 @@ import { activeTowers, backupToTowers, type BackupResult } from './recovery';
  * read back and matched on this device. A configured tower that never confirmed anything is no backup.
  */
 export type BackupRecord = { at: number; height: number };
+type VerifiedBackup = BackupRecord & { source: 'file' | 'tower' };
 type VaultBackups = { verifiedFile?: BackupRecord; towers: Record<string, BackupRecord> };
 
 const KEY = 'xln-ui-backups';
@@ -56,9 +57,12 @@ export function forgetBackups(vaultId: string): void {
 }
 
 /** A late confirmation of an older snapshot must not hide a more complete backup. */
-export function latestBackup(vaultId: string | null): BackupRecord | null {
+export function latestBackup(vaultId: string | null): VerifiedBackup | null {
   if (!vaultId) return null;
   const { verifiedFile, towers } = readAll()[vaultId] ?? { towers: {} };
   const held = activeTowers(vaultId).flatMap(url => towers[url] ?? []);
-  return [...held, ...(verifiedFile ? [verifiedFile] : [])].sort((left, right) => right.height - left.height || right.at - left.at)[0] ?? null;
+  if (verifiedFile) held.push(verifiedFile);
+  const [latest] = held.sort((left, right) => right.height - left.height || right.at - left.at);
+  if (!latest) return null;
+  return { at: latest.at, height: latest.height, source: latest === verifiedFile ? 'file' : 'tower' };
 }

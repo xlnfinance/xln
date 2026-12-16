@@ -139,7 +139,6 @@ export function BalancePanel({
           </p>
         )}
         {loaded && places.accounts && <LendingNote claims={[...lending].filter(([id]) => !token || id === token.tokenId)} money={token ? money : null} />}
-        {loaded && places.accounts && <UnifiedCapacityBar wallet={wallet} token={token} />}
         {loaded && !commandReady && (
           <p className="note" role="status">
             {adapterStatus === 'disconnected' || commandReadyReason === 'adapter-disconnected'
@@ -159,6 +158,7 @@ export function BalancePanel({
             <span className="mobile-only">Add</span>
           </button>
         </WalletActions>
+        {loaded && places.accounts && <UnifiedCapacityBar wallet={wallet} token={token} />}
       </div>
       <div className="panel-foot">
         <span>

@@ -70,7 +70,7 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
     <section className="test-money" aria-label="Test money faucet">
       <div className="test-money-intro">
         <span className="test-money-label">Testnet faucet</span>
-        <span className="note">For trying payments · no real value</span>
+        <span className="note">No real value</span>
       </div>
       {shouldOfferFreshTestWallet(disputedHub, isTestWallet) ? (
         <button
@@ -96,7 +96,7 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
       )}
       {hub && (
         <details className="disclosure">
-          <summary>How test money works</summary>
+          <summary>Faucet details</summary>
           <p className="note">
             Each click sends 100 {symbol} of test money from {hub.label}. It arrives on the credit limit you extend to{' '}
             {hub.label} and never changes that limit.

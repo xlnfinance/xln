@@ -78,7 +78,7 @@ test(
     });
     await expect(page.getByTestId('watchtower-row')).toHaveCount(1);
     await expect(page.getByTestId('watchtower-row')).toContainText('holding your frame #');
-    await expect(page.getByTestId('watchtower-state')).toHaveText(/^Backed up /);
+    await expect(page.getByTestId('watchtower-state')).toHaveText(/^Backed up .+ · Watchtower$/);
     const stored = await towerHolds(lookupKey);
     expect(stored.available, 'the tower now holds this wallet under its blind lookup key').toBe(true);
     expect(stored.height).toBeGreaterThanOrEqual(before.frame.height);

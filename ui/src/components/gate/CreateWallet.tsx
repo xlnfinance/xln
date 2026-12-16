@@ -66,10 +66,10 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onSubmi
         />
       </label>
       {mismatch ? <p className="note st-dispute" role="alert">The passphrases do not match.</p> : null}
-      <p className="note">Your name and passphrase, at the level below, are the key. Write all three down: nobody can reset them.</p>
+      <p className="note">Keep your exact name, passphrase and security level. You need all three to open this wallet again. Nobody can reset them.</p>
       <p className="note" role="status" data-testid="create-level">
         {work
-          ? `Level ${workLabel(work)}. ${waitSentence(work, roundMs)}`
+          ? <><strong>Security level · {workLabel(work)}</strong>. {waitSentence(work, roundMs)}</>
           : 'Enter a level of at least 1 shard and a memory multiplier from 1 to 7.'}
       </p>
       {work?.doNotFund ? <p className="note st-dispute">This level is for tests only. Do not put money in this wallet.</p> : null}

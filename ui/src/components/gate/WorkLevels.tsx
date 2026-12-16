@@ -38,10 +38,10 @@ export function WorkLevels({ work, draft, onDraft, roundMs }: Props) {
   const digits = (value: string): string => value.replace(/[^\d]/g, '');
   return (
     <details className="disclosure" data-testid="create-advanced">
-      <summary>Advanced · security level</summary>
+      <summary>Change security level</summary>
       <p className="note">
         A higher level makes guessing your passphrase slower for a thief, and makes opening this wallet on a new device
-        slower for you. To open an existing wallet, choose the level it was created with.
+        slower for you. The shard count sets how much work each attempt takes. To open an existing wallet, use its original level.
       </p>
       <div className="gate-factors">
         {WORK_PRESETS.map(preset => (

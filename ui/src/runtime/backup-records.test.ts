@@ -23,10 +23,10 @@ test('a configured tower is no backup until its receipt, and a verified file cou
   saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
   expect(latestBackup('vault')).toBeNull();
   recordTowerBackup('vault', TOWER, 7);
-  expect(latestBackup('vault')?.height).toBe(7);
+  expect(latestBackup('vault')).toEqual({ at: expect.any(Number), height: 7, source: 'tower' });
   expect(latestBackup('other')).toBeNull();
   recordFileBackup('other', 3);
-  expect(latestBackup('other')?.height).toBe(3);
+  expect(latestBackup('other')).toEqual({ at: expect.any(Number), height: 3, source: 'file' });
 });
 
 test('a tower this wallet stopped using, and a forgotten wallet, no longer count as backed up', async () => {
@@ -47,7 +47,17 @@ test('a download request is not a copy, and confirming an older file cannot hide
   expect(latestBackup('vault')).toBeNull();
   saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
   recordFileBackup('vault', 7);
-  expect(latestBackup('vault')?.height).toBe(10);
+  expect(latestBackup('vault')).toEqual({ at: 2, height: 10, source: 'tower' });
   saveRecovery('vault', { mode: 'local', towers: [TOWER] });
-  expect(latestBackup('vault')?.height).toBe(7);
+  expect(latestBackup('vault')).toEqual({ at: expect.any(Number), height: 7, source: 'file' });
+});
+
+test('at the same height the last confirmation determines the source, without exposing the tower address', async () => {
+  const { latestBackup, saveRecovery } = await load();
+  saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
+  for (const at of [1, 3]) {
+    const vault = { verifiedFile: { height: 9, at }, towers: { [TOWER]: { height: 9, at: 2 } } };
+    stored.set('xln-ui-backups', JSON.stringify({ vault }));
+    expect(latestBackup('vault')).toEqual({ height: 9, at: Math.max(at, 2), source: at > 2 ? 'file' : 'tower' });
+  }
 });
