@@ -98,6 +98,9 @@ function addressMarkup(asset, result) {
         esc(asset.minDeposit + ' ' + asset.symbol) +
         '. A smaller deposit is not credited.</p>') +
     tag +
+    (asset.testNetwork
+      ? '<p>This network is simulated and has no real coins. A new address receives one test payment by itself.</p>'
+      : '') +
     '<div class="deposit-invoice-string">' +
     address +
     '</div>' +
@@ -206,7 +209,9 @@ export function createFunds(state, refresh, askWallet) {
       terms +
       (sim()
         ? 'Use a test destination such as test:alice. No funds leave the simulator.'
-        : 'Check the network and any required memo.')
+        : asset.testNetwork
+          ? 'This network is simulated. Use an address such as ' + asset.testNetwork + '-alice.'
+          : 'Check the network and any required memo.')
     );
   }
 

@@ -111,9 +111,16 @@ export class Rails {
   private readonly seen = new Map<string, number>();
   private networks: Record<string, string> = {};
 
+  /** The simulated networks of our testnet say so in their id, for example `xlntest-btc`. */
+  testNetwork(asset: Asset) {
+    const id = this.networks[asset.symbol];
+    return id?.startsWith('xlntest-') ? id : undefined;
+  }
+
   networkName(asset: Asset) {
     const id = this.networks[asset.symbol];
     if (!id) return asset.network;
+    if (this.testNetwork(asset)) return asset.name + ' test network';
     if (id === 'bitcoin-regtest') return 'Bitcoin regtest';
     if (id.startsWith('solana-')) return 'Solana test · ' + id.slice(7, 15);
     return id;

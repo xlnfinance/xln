@@ -41,6 +41,7 @@ export class Bridge {
         ...asset,
         ...this.listing.asset(asset),
         network: this.rails.networkName(asset),
+        testNetwork: this.rails.testNetwork(asset),
         rail: asset.network === 'XLN' ? 'xln' : 'native',
         enabled: this.rails.available(asset),
       })),

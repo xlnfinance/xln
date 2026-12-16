@@ -142,11 +142,11 @@ export class MarketMaker {
   }
 }
 
-function main() {
-  const config = bridgeConfig();
+export function startMarketMaker(env: Record<string, string | undefined> = process.env) {
+  const config = bridgeConfig(env);
   mkdirSync(dirname(config.dbPath), { recursive: true });
   const store = new CustodyStore(config.dbPath);
-  const maker = new MarketMaker(store, config);
+  const maker = new MarketMaker(store, config, env);
   let state = '';
   const timer = setInterval(tick, INTERVAL);
   function stop() {
@@ -169,8 +169,8 @@ function main() {
         return;
       }
       console.error('Stopping bridge market maker', error);
-      process.exitCode = 1;
       stop();
+      process.exit(1);
     }
   }
   process.once('SIGTERM', stop);
@@ -178,4 +178,4 @@ function main() {
   tick();
 }
 
-if (import.meta.main) main();
+if (import.meta.main) startMarketMaker();

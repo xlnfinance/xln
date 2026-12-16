@@ -121,6 +121,22 @@ export BRIDGE_MM_LIMITS='{"BTC-USDC":"250","SOL-WETH":"0.2"}'
 
 Timestamp zero deliberately leaves the maker idle. No test prices or issuance are available in custody mode. Quoting requires fresh gateway and price timestamps within 30 seconds. Quotes have leases and expire after a process failure. The maker skips crossing orders and sizes against its actual inventory. A per-side quote budget limits resting orders. A live rollout also requires cumulative inventory, loss and withdrawal limits and an independent source of prices.
 
+### Our testnet
+
+The exchange on our own server runs against simulated coin networks (`testnet/`). They speak the protocol of `node-gateway` over the same socket, so nothing in the exchange knows the difference. Addresses look like `xlntest-btc-…`, which no real network accepts. A block takes 5 seconds and a payment is final after three. Every new address receives one first payment. Prices are the real ones from Kraken's public ticker. If they stop, the market maker withdraws its quotes.
+
+The ledger is bound to the networks that it saw first, so a ledger of the testnet can never be connected to real nodes. Real money starts with an empty ledger and `node-gateway` on the socket.
+
+The maker quotes only the markets against USDC and USDT, because our hubs swap WETH at a fixed demo price. After a deployment that erases the state, the operator opens each of these 24 markets once, with the environment of the service:
+
+```sh
+bun custody/operator.ts set BTC-USDC phase=full --by alice --note "testnet"
+curl --unix-socket "$BRIDGE_NATIVE_SOCKET" http://localhost/test/pay -d '{"symbol":"BTC","address":"xlntest-btc-…","amount":"0.2"}'
+printf %s 0x… > "$(dirname "$BRIDGE_NATIVE_SOCKET")/maker-runtime" && pm2 restart xln-test-coins
+```
+
+The second command gives coins to the deposit address of the market maker's account. The third names its wallet, which has signed in and deposited stablecoins before.
+
 ## Verification
 
 Run heavy stages one at a time. Tests create disposable accounts and isolated chains.

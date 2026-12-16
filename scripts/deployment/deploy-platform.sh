@@ -634,7 +634,11 @@ wait_for_custody() {
     || return 1
 
   # It answers, and it answers nobody without a login.
-  wait_for_http_status "http://127.0.0.1:8087/api/me" 401 "$deadline"
+  wait_for_http_status "http://127.0.0.1:8087/api/me" 401 "$deadline" || return 1
+  wait_for_http_json_field \
+    "http://127.0.0.1:8087/api/markets" \
+    "return payload?.assets?.every(asset => asset.enabled === true);" \
+    "$deadline"
 }
 
 configure_production_rpc_proxy() {
@@ -1353,6 +1357,7 @@ run_local_deploy() {
       pm2 delete xln-server >/dev/null 2>&1 || true
       pm2 delete xln-watchtower >/dev/null 2>&1 || true
       pm2 delete xln-custody >/dev/null 2>&1 || true
+      pm2 delete xln-test-coins >/dev/null 2>&1 || true
       pkill -TERM -f 'core/node/orchestrator/hub-node.ts' >/dev/null 2>&1 || true
       pkill -TERM -f 'core/node/orchestrator/mm-node.ts' >/dev/null 2>&1 || true
       pkill -TERM -f 'core/node/orchestrator/orchestrator.ts' >/dev/null 2>&1 || true
@@ -1409,6 +1414,11 @@ run_local_deploy() {
       run_or_fail_deploy "unsafe Anvil PM2 supervision" bun scripts/operations/check-anvil-supervision.ts
       run_or_fail_deploy "primary Anvil did not persist a valid checkpoint" wait_for_anvil_state_checkpoint "$XLN_JDB_ROOT/anvil-state.json"
       run_or_fail_deploy "secondary Anvil did not persist a valid checkpoint" wait_for_anvil_state_checkpoint "$XLN_JDB_ROOT/anvil2-state.json"
+
+      # Our own testnet has simulated coin networks. A real gateway would listen on this socket instead.
+      export BRIDGE_NATIVE_ASSETS=BTC,SOL,XRP,ZEC,DOGE,XMR,ADA,XLM,BCH,NEAR,LTC,TRX
+      export BRIDGE_NATIVE_SOCKET="$XLN_RDB_ROOT/custody/prod/coins.sock"
+      run_or_fail_deploy "failed to start xln-test-coins via pm2" pm2 start scripts/operations/start-test-coins.sh --name xln-test-coins --interpreter bash --max-memory-restart 256M
 
       # The orchestrator owns child quiesce/termination. PM2 must signal only it;
       # 60s covers HTTP drain (5s), quiesce (5s), pause and two child deadlines (40s).

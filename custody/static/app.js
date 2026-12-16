@@ -318,7 +318,8 @@ async function boot() {
     nextMarketCheck = Date.now() + 15000;
     const sim = config.mode === 'simulation';
     byId('environment').classList.toggle('simulation', sim);
-    text('mode', sim ? 'Simulation' : 'Custody');
+    const testnet = config.assets.some(asset => asset.testNetwork);
+    text('mode', sim ? 'Simulation' : testnet ? 'Testnet' : 'Custody');
     text(
       'mode-note',
       sim ? 'Test balances only. No real deposits or withdrawals.' : 'Orders settle to your custody balance.',

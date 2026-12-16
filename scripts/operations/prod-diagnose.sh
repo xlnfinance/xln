@@ -300,6 +300,7 @@ check_pm2_process "anvil"
 check_pm2_process "anvil2"
 check_pm2_process "xln-server"
 check_pm2_process "xln-watchtower"
+check_pm2_process "xln-test-coins"
 
 section "ports"
 check_port 8545 "Testnet RPC" "anvil"
