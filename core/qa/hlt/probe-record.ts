@@ -5,6 +5,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { requireBoundaryInteger, requireBoundaryRecord } from '../../protocol/boundary-validation';
+import { safeStringify } from '../../protocol/serialization';
 import { decodeHltProbe, PROBE_FILE_BYTES, PROBE_ORDERS_PER_SECOND, type HltProbe, type HltProbeSample } from './probe';
 
 type Plan = Pick<HltProbe, 'users' | 'workers' | 'batchMs' | 'seconds'>;
@@ -172,7 +173,7 @@ export function recordHltProbe(
   const directory = probeDir(root);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, `${startedAt}-${randomUUID()}.json`);
-  writeFileSync(`${path}.tmp`, JSON.stringify(record) + '\n', { flag: 'wx', mode: 0o600 });
+  writeFileSync(`${path}.tmp`, safeStringify(record) + '\n', { flag: 'wx', mode: 0o600 });
   renameSync(`${path}.tmp`, path);
   return { path, record };
 }

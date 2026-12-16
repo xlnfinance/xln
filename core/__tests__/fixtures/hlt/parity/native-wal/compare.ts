@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { safeStringify } from '../../../../../protocol/serialization';
 import { requireBoundaryInteger, requireBoundaryRecord } from '../../../../../protocol/boundary-validation';
-import { assertRustSameProbe } from '../../../../../node/orchestrator/process/hlt-same-probe';
+import { assertRustSameProbe } from '../../../../../qa/hlt/probe';
 import type { NativeWalMode } from './evidence';
 
 const workers = [1, 4, 8] as const;

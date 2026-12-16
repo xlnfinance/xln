@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { decodeHltProbe } from '../../../qa/hlt/probe';
 import { readHltProbeHistory, recordHltProbe } from '../../../qa/hlt/probe-record';
+import { safeStringify } from '../../../protocol/serialization';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -16,9 +17,9 @@ function fixture() {
   const env = { XLN_HLT_DURATION_S: '2', XLN_HLT_USERS: '1000' };
   const store = (code: number | null, startedAt = 1_000) => recordHltProbe(dir, code, startedAt, env, dir);
   const read = (code: number | null) => store(code).record;
-  const write = (value: unknown) => writeFileSync(join(dir, 'hlt-rust-h1-live.json'), JSON.stringify(value));
+  const write = (value: unknown) => writeFileSync(join(dir, 'hlt-rust-h1-live.json'), safeStringify(value));
   const log = [0, 0, 500, 10_000, 10_000].map((matchedSwaps, second) =>
-    '[H1] ' + JSON.stringify({ sampledAtUnixMicros: second * 1_000_000, matchedSwaps, resolvingSwapOffers: 0,
+    '[H1] ' + safeStringify({ sampledAtUnixMicros: second * 1_000_000, matchedSwaps, resolvingSwapOffers: 0,
       raw: 'excluded-from-record' }));
   writeFileSync(join(dir, 'server.log'), log.join('\n') + '\n[H1] {"truncated"');
   return { dir, store, read, write };
@@ -68,7 +69,7 @@ test('failed child retains observed matches but only reports exhaustion from the
   write(receipt);
   expect(read(null).result).toEqual({ kind: 'failed', reason: 'incomplete' });
   const host = join(dir, 'prod-mesh', 'load-lanes', 'host-0000');
-  writeFileSync(join(dir, 'hlt-probe-baseline.json'), JSON.stringify({ start: 1_000_000, initial: 0 }));
+  writeFileSync(join(dir, 'hlt-probe-baseline.json'), safeStringify({ start: 1_000_000, initial: 0 }));
   mkdirSync(host, { recursive: true });
   writeFileSync(join(host, 'daemon.log'), 'HLT_BOUNDED_SAME_PROFILE {"oldestAtRejectionMs":2024}\n');
   const record = read(1);
@@ -93,9 +94,9 @@ test('history is newest first and ignores unrelated files and uncommitted writes
 
 test('a failed probe excludes earlier trades and preserves the final sample when downsampling', () => {
   const { dir, read } = fixture();
-  writeFileSync(join(dir, 'hlt-probe-baseline.json'), JSON.stringify({ start: 1_000_000, initial: 200 }));
+  writeFileSync(join(dir, 'hlt-probe-baseline.json'), safeStringify({ start: 1_000_000, initial: 200 }));
   writeFileSync(join(dir, 'server.log'), Array.from({ length: 202 }, (_, i) =>
-    '[H1] ' + JSON.stringify({ sampledAtUnixMicros: 900_000 + i * 100_000, matchedSwaps: 199 + i,
+    '[H1] ' + safeStringify({ sampledAtUnixMicros: 900_000 + i * 100_000, matchedSwaps: 199 + i,
       resolvingSwapOffers: 0 })).join('\n'));
   const record = read(1);
   expect(record.samples).toHaveLength(128);

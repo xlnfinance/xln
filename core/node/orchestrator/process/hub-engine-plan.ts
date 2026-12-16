@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { isSingleSignerBoard } from '../../../entity/consensus/replica-validation';
 import type { ConsensusConfig } from '../../../entity/types';
 import { createStructuredLogger } from '../../../support/logger';
-import { assertRustSameProbe } from './hlt-same-probe';
+import { assertRustSameProbe } from '../../../qa/hlt/probe';
 
 export type HubEngineKind = 'rust' | 'typescript';
 
