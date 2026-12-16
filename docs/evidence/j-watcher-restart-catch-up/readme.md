@@ -144,3 +144,11 @@ to the final target. Arbitrum header pacing governed the cache runs.
 The [historical recount](receipt-reuse.md#attribution-and-safety-checks)
 covers the original baseline. The [local report archive](receipt-reuse.md#local-report-archive)
 includes the six trial records, closed seed inventory and measurement scripts.
+
+## Verified empty ranges on a repeated restart
+
+[Ticket 05 measurements and reproduction](empty-ranges.md) cover the first
+authentication of a copy of the 13-03 stores and four subsequent starts
+from a common refreshed cut. Resuming at the first unread block skipped
+231,552 of 237,952 heights. The mean time to the last fixed target fell
+from 1,347.6 s to 77.1 s. The runs stopped before market readiness.

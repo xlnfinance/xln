@@ -1,6 +1,17 @@
 # Faster J watcher catch-up after restart
 
-**Status** — Tickets 01–04 complete. The [six restart trials](../../docs/evidence/j-watcher-restart-catch-up/receipt-reuse.md)
+**Status** — Tickets 01–05 complete. [Ticket 06](issues/06-investigate-shared-finalized-headers.md#answer)
+is resolved. On 2026-12-16 the owner retained the receipt cache,
+complete empty-range resume and both live header passes on every range
+still read. The [remaining optimizations](#deferred-optimizations) are deferred.
+
+In [four fixed-target trials](../../docs/evidence/j-watcher-restart-catch-up/empty-ranges.md)
+on the same refreshed WAL copies, resuming after verified empty ranges
+cut mean scan time from 1,347.6 s to 77.1 s. The trials stopped before
+market readiness. History without matching coverage still needs a first
+authenticated read.
+
+The [six restart trials](../../docs/evidence/j-watcher-restart-catch-up/receipt-reuse.md)
 compare Control, Cold and Warm on the [original history](issues/01-measure-restart-catch-up.md).
 The [cache process boundary](#gateway-owned-cache-process),
 [Gateway ownership of upstream reads](#gateway-fetches-missing-data),
@@ -16,19 +27,23 @@ Ethereum Sepolia and Arbitrum Sepolia. Keep the same WAL, `runId`, financial
 state, and signing and publication rules. Ticket 13 of the [MetaMask PoC](../usdc-poc-metamask-only/spec.md)
 retains its existing public acceptance criteria.
 
-## Observed behavior
+## Current restart behavior
 
 The Runtime restores its checkpoint and replays the WAL, including recorded
 local J observations. The shared watcher cursor advances through the common
 Entity-certified prefix. After a restart, the watcher audits the chain and
-rebuilds the missing in-memory dispute-reference data. It reauthenticates the
-range after the certified prefix even when the WAL restored local scan progress
-above that height. A newer checkpoint alone leaves this behavior in place.
+rebuilds the missing in-memory dispute-reference data. It can skip a
+continuous, authenticated empty interval through the common stored tip
+when the current consumers, filters, anchors and hashes match. The
+[coverage check](../../core/jurisdiction/adapter/rpc/watcher/rpc-watcher-coverage.ts#L74-L118)
+rejects partial evidence. In that case the watcher rereads from the
+required certified boundary. A header hash alone cannot establish
+which logs were checked. Skipping a read grants no spending authority.
 [Watcher recovery](../../core/jurisdiction/adapter/rpc/watcher/rpc-watcher-poll.ts#L207)
 · [Durable cursor](../../core/jurisdiction/adapter/rpc/watcher/rpc-watcher-poll.ts#L48)
 · [Hosted recovery spec](../usdc-poc-metamask-only/spec.md#hosted-runtime-and-reconnect)
 
-In one read-only public restart, WAL replay took **206–330 ms** across the three
+Before ticket 05, in one read-only public restart, WAL replay took **206–330 ms** across the three
 roles. Hosted reread **356** previously scanned blocks on Ethereum Sepolia and
 **28,328** on Arbitrum Sepolia. On Arbitrum, the recovered local scan reached
 `335851410`, the certified height was `335823082`, and the first new RPC range
@@ -36,7 +51,33 @@ started at `335823083`. These counts isolate repeated reads within a larger
 startup backlog. The measurement host retains the earlier trace in
 `docs/evidence/usdc-metamask-ticket13/batched-warm-status-public-b-startup.json`.
 
-## Options
+## Deferred optimizations
+
+Reopen these ideas only if the cost persists after ticket 05.
+Compare the same closed WAL copies and fixed targets. Separate new
+heights, unbound history and repeated work. Report scan time, worker
+startup and market readiness separately.
+
+- **Long verified prefixes.** Skip whole polls only when the next fresh
+  poll can pass the last stored height. One of 120 distinct partial
+  intervals qualified, for MM on Arbitrum. The eligible local example
+  saved 71% of scan time. Measure how often this occurs on real restarts.
+- **Partial recovery across polls.** A restored command can trigger a vote
+  before the first poll. Check committed events as well as hashes. Any
+  change to when commands can vote requires an owner decision.
+- **Clean shutdown.** Measure complete polls lost at exit and include
+  the cost of the extra WAL frame. Saving every remainder added two HTTP
+  attempts and changed two of four vote boundaries in local trials.
+- **Shared finalized headers.** Measure natural overlap and disk reuse
+  separately on each network. Keep proofs and filtering local. Replacing
+  a live pass requires [network-specific approval](issues/06-investigate-shared-finalized-headers.md#answer).
+- **Batched reads and scheduling.** Measure startup waits behind other
+  roles' polls under existing pacing. If end reads are approved, batch
+  the original ends in each pass. Checking only the group tip can miss
+  an intermediate conflict.
+
+Stop on a missing event, changed vote, incorrect rewind, replay mismatch
+or premature readiness. Do not add savings from overlapping trials.
 
 ### Keep the Runtimes running when the publication gateway changes
 
@@ -96,7 +137,7 @@ cached range.
   range. Require the same validated observations and reorg decisions as the
   baseline. The existing fork and private-suffix tests provide starting cases.
   [Watcher recovery tests](../../core/__tests__/jurisdiction/rpc/dispute-recovery-controller.test.ts#L101)
-  · [Restart range test](../../core/__tests__/jurisdiction/watchers/j-watcher-backlog-drain.test.ts#L615)
+  · [Restart range test](../../core/__tests__/jurisdiction/watchers/j-watcher-backlog-drain.test.ts#L652-L667)
 - On both networks, request the same height concurrently with matching and
   different hashes. Share only identical reads. Verify a partial hit returns
   the original order, a full hit makes zero upstream receipt calls and both
@@ -138,10 +179,18 @@ cached range.
 3. [04 — Measure restart with the same WAL](issues/04-measure-receipt-reuse.md).
    Compare cold and warm runs for all three roles against the
    [two read-only trials](../../docs/evidence/j-watcher-restart-catch-up/readme.md#rpc-evidence).
+4. [05 — Resume the J watcher after a verified empty range](issues/05-resume-empty-j-ranges.md).
+   Bind empty authenticated ranges to the observed contracts, signers and
+   filters in the existing WAL and checkpoint. Reauthenticate unbound ranges.
+   Compare repeated restarts from copies of the same closed, refreshed WAL.
+   Preserve the certified cursor, dispute recovery and reorg handling.
+5. [06 — Investigate shared finalized headers](issues/06-investigate-shared-finalized-headers.md#answer).
+   Keep the existing observation policy on both networks. The ticket
+   identifies the local archive of experiments 06–23.
 
-Keep both fresh header observations. Evaluate changes to them separately using the
+Keep both fresh header observations in production. Evaluate changes separately using the
 [finality research](finalized-headers.md#two-tip-reads-with-transaction-list-checks).
-The ticket 13 gateway handoff is a separate question. Preserve the
+The USDC browser ticket 13 gateway handoff is a separate question. Preserve the
 [relay lifecycle](../../docs/runtime/usdc-poc-session.md#L230-L235) and the
 existing authorization requirements for public transactions.
 
