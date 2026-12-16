@@ -89,6 +89,7 @@
     "prod:health:release": "bun core/scripts/operations/production/prod-health-smoke.ts --require-clean-source --require-source-match",
     "prod:health:capped-testnet": "bun core/scripts/operations/production/prod-health-smoke.ts --expected-hubs=3 --require-hub-self-relay --expected-towers=1 --tower-url=https://xln.finance/api/tower/healthz",
     "prod:smoke:local": "bun core/scripts/operations/production/local-prod-smoke.ts",
+    "test:bridge:e2e": "XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=e2e-bridge-login.spec.ts,e2e-bridge-shop.spec.ts bun run prod:smoke:local",
     "scenario:mm-mesh": "bun core/scripts/e2e/runners/run-with-test-cleanup.ts --reason=mm-mesh -- bun core/scenarios/run.ts mm-mesh",
     "scenario:mm-mesh:hub-kill": "XLN_ADVERSARY_PROFILE=hub-kill bun core/scripts/e2e/runners/run-with-test-cleanup.ts --reason=mm-mesh-hub-kill -- bun core/scenarios/run.ts mm-mesh --adversary=hub-kill",
     "scenario:mm-mesh:mm-restart": "XLN_ADVERSARY_PROFILE=mm-restart bun core/scripts/e2e/runners/run-with-test-cleanup.ts --reason=mm-mesh-mm-restart -- bun core/scenarios/run.ts mm-mesh --adversary=mm-restart",

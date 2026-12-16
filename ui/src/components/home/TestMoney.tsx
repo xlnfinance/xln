@@ -80,7 +80,7 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
           onClick={() => void spinUpFreshTestWallet()}
           data-testid="test-money-fresh-wallet"
         >
-          {busy ? stage || 'Creating…' : 'Create Demo Runtime'}
+          {busy ? stage || 'Creating…' : 'Create a new test wallet'}
         </button>
       ) : (
         <button

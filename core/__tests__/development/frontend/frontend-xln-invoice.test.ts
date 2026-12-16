@@ -7,12 +7,29 @@ import {
   buildXlnInvoiceDeepLink,
   normalizeXlnHandle,
   parseXlnInvoice,
+  readInvoiceAmount,
 } from '../../../../frontend/src/lib/utils/xlnInvoice';
 
 const TARGET = `0x${'ab'.repeat(32)}`;
 const PAYLOAD = encodeURIComponent(`${TARGET}?token=1&amount=5&desc=Local+payment`);
 
 describe('xln invoice URL policy', () => {
+  test('only a blank receive request accepts any amount', () => {
+    for (const input of ['', '  ']) expect(readInvoiceAmount(input, 6)).toEqual({ amount: 0n, error: null });
+    expect(readInvoiceAmount('0.000001', 6)).toEqual({ amount: 1n, error: null });
+    expect(readInvoiceAmount('1.0000001', 18).amount).toBe(1_000_000_100_000_000_000n);
+    for (const input of ['0', '0.000000', '-1', '1,5', 'abc', '1.0000001', '1'.repeat(65)]) {
+      expect(readInvoiceAmount(input, 6)).toEqual({ amount: null, error: expect.any(String) });
+    }
+    expect(readInvoiceAmount('1', undefined).amount).toBeNull();
+  });
+
+  test('a payment link never shortens the requested amount', () => {
+    const amount = '1'.repeat(64);
+    expect(parseXlnInvoice(buildWalletPayHref({ targetEntityId: TARGET, amount })).amount).toBe(amount);
+    expect(() => buildWalletPayHref({ targetEntityId: TARGET, amount: amount + '2' })).toThrow('too long');
+  });
+
   test('accepts HTTP only for an exact loopback host', () => {
     expect(parseXlnInvoice(`http://127.0.0.1:8080/app#pay/${PAYLOAD}`)).toMatchObject({
       targetEntityId: TARGET,

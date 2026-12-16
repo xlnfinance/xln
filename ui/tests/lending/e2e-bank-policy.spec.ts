@@ -31,6 +31,7 @@ test(
     officer.on('pageerror', cause => errors.push(cause.message));
     try {
       await officer.goto(new URL('/', page.url()).href);
+      await officer.getByTestId('gate-advanced').locator('summary').click();
       await officer.getByRole('button', { name: 'Connect a remote runtime', exact: true }).click();
       await officer.getByLabel('Runtime endpoint', { exact: true }).fill(entry.wsUrl);
       await officer.getByLabel('Access key · optional', { exact: true }).fill(entry.token);

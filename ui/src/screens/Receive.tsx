@@ -5,6 +5,7 @@ import {
 	buildXlnInvoiceDeepLink,
 	buildXlnInvoiceUri,
 	parseXlnInvoice,
+	readInvoiceAmount,
 } from '$lib/utils/xlnInvoice';
 import { useTourObservations } from '../tour/observations';
 import { getAdapter } from '../runtime/adapter';
@@ -14,17 +15,13 @@ import { Icon } from '../components/Icons';
 import { TokenPicker } from '../components/TokenPicker';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
 import { useApp } from '../runtime/store';
-import { formatMoney, parseAmount, shortId } from '../runtime/format';
+import { formatMoney, shortId } from '../runtime/format';
 import { useReceipts } from '../runtime/financial/receipt-state';
 import { jurisdictionRef } from '../runtime/financial/swap';
 import { getTokenMeta } from '../runtime/token-meta';
 import { useWallet } from '../runtime/views';
 
 type Meta = ReturnType<typeof getTokenMeta>;
-
-const amountOf = (text: string, meta: Meta): bigint => {
-	try { return parseAmount(text, meta.decimals); } catch { return 0n; }
-};
 
 async function copy(text: string, label: string): Promise<boolean> {
 	const { toast } = useApp.getState();
@@ -38,16 +35,17 @@ async function copy(text: string, label: string): Promise<boolean> {
 	}
 }
 
-function useQrCode(text: string): string | null {
-	const [image, setImage] = useState<string | null>(null);
+function useQrCode(text: string | null): string | null {
+	const [image, setImage] = useState<{ text: string; src: string } | null>(null);
 	useEffect(() => {
+		if (!text) return;
 		let cancelled = false;
-		const show = (value: string | null): void => { if (!cancelled) setImage(value); };
+		const show = (src: string | null): void => { if (!cancelled) setImage(src ? { text, src } : null); };
 		QRCode.toDataURL(text, { errorCorrectionLevel: 'M', margin: 1, width: 480, color: { dark: '#0f1720', light: '#f6f7f4' } })
 			.then(show, () => show(null));
 		return () => { cancelled = true; };
 	}, [text]);
-	return image;
+	return image?.text === text ? image.src : null;
 }
 
 /** The one payment this screen asked for, taken from the committed receipt, never from a balance change. */
@@ -78,31 +76,31 @@ export function Receive() {
 	const [description, setDescription] = useState('');
 	const [accountId, setAccountId] = useState('');
 	const [copyRefused, setCopyRefused] = useState(false);
-	const meta = getTokenMeta(tokenId);
+	const meta = getTokenMeta(tokenId, useApp(s => s.tokenCatalog));
 	const jurisdictionId = jurisdictionRef(wallet.frame);
 	const intent = useMemo(
 		() => ({ targetEntityId: entityId, tokenId, amount: amountText.trim(), description: description.trim(), jurisdictionId }),
 		[entityId, tokenId, amountText, description, jurisdictionId],
 	);
-	const link = buildWalletPayHref(intent, new URL(import.meta.env.BASE_URL, window.location.href).href);
+	const { amount, error } = readInvoiceAmount(amountText, meta.verified ? meta.decimals : undefined);
+	const link = amount === null ? null : buildWalletPayHref(intent, new URL(import.meta.env.BASE_URL, window.location.href).href);
 	const qr = useQrCode(link);
-	const amount = amountOf(amountText, meta);
 	const accounts = wallet.accounts.filter(account => !account.disputed);
 	const hub = accounts.find(account => account.counterpartyId === accountId) ?? accounts[0];
 	const receivable = hub?.tokens.find(token => token.tokenId === tokenId)?.derived.inCapacity ?? 0n;
 
 	useEffect(() => {
-		if (!entityId) return;
 		useTourObservations.setState({
-			invoice: {
+			invoice: entityId && amount !== null ? {
 				runtimeId: getAdapter()?.runtimeId ?? '', entityId, tokenId, amount,
 				description: parseXlnInvoice(buildXlnInvoiceUri(intent)).description, fromHeight: wallet.frameHeight + 1,
-			},
+			} : undefined,
 			incoming: undefined,
 		});
 	}, [intent, amount]);
 
 	const shareLink = async (): Promise<void> => {
+		if (!link || amount === null) return;
 		setCopyRefused(!await copy(link, 'Payment link'));
 		useTourObservations.setState({ sharedLink: { entityId, amount } });
 	};
@@ -113,19 +111,19 @@ export function Receive() {
 			<div className="two-col">
 				<div className="card" data-testid="receive-payment-link-card">
 					<div className="field-row">
-						<input className="input big" placeholder="Any amount" aria-label="Amount to receive" inputMode="decimal" value={amountText}
+						<input className="input big" placeholder="Any amount" aria-label="Amount to receive" aria-invalid={Boolean(error)} inputMode="decimal" value={amountText}
 							onChange={event => setAmountText(event.target.value)} data-testid="receive-amount" />
 						<TokenPicker tokenId={tokenId} onChange={setTokenId} />
 					</div>
 					<p className="receive-payee" data-testid="receive-payee">
 						Pays <b>{wallet.name || 'this wallet'}</b> <span className="hash" title={entityId}>{shortId(entityId)}</span>
 					</p>
-					<PaidNotice meta={meta} />
+					{error ? <p role="alert" style={{ color: 'var(--dispute)' }}>{error}</p> : <PaidNotice meta={meta} />}
 					<div className="qr receive-qr">{qr ? <img src={qr} alt="Invoice QR" /> : null}</div>
-					<button type="button" className="btn primary" style={{ width: '100%' }} onClick={() => void shareLink()} data-testid="receive-copy-link" data-href={link}>
+					<button type="button" className="btn primary" style={{ width: '100%' }} disabled={!link} onClick={() => void shareLink()} data-testid="receive-copy-link" data-href={link}>
 						<Icon name="link" size={14} /> Copy payment link
 					</button>
-					{copyRefused ? (
+					{copyRefused && link ? (
 						<input className="input mono" readOnly aria-label="Payment link, copy it by hand" value={link} onFocus={event => event.currentTarget.select()} data-testid="receive-link-text" />
 					) : null}
 					<p className="note" style={{ marginTop: 10 }}>
@@ -134,7 +132,7 @@ export function Receive() {
 				</div>
 
 				<div className="aside">
-					{hub && amount > 0n ? <ReceiveCapacity account={hub.doc.state}
+					{hub && amount !== null && amount > 0n ? <ReceiveCapacity account={hub.doc.state}
 						ownerEntityId={wallet.entityId} signerId={wallet.signerId} counterpartyEntityId={hub.counterpartyId}
 						accountLabel={hub.label} jurisdiction={wallet.jurisdiction} tokenId={tokenId} requiredAmount={amount}
 						disabled={hub.disputed} /> : null}
@@ -153,14 +151,14 @@ export function Receive() {
 							? `You can receive up to ${formatMoney(receivable, meta.decimals)} ${meta.symbol} through ${hub.label} right now.`
 							: 'Open an account with a hub on Home before anyone can pay you.'}
 					</p>
-					<details>
+					{link && <details>
 						<summary className="note" style={{ cursor: 'pointer' }}>Other ways to share</summary>
 						<div className="receive-more">
 							<button type="button" className="btn quiet" onClick={() => void copy(buildXlnInvoiceUri(intent), 'Payment text')} title="The same request as plain text, for a wallet that has no browser">Copy as text</button>
 							<button type="button" className="btn quiet" onClick={() => void copy(buildXlnInvoiceDeepLink(intent), 'App link')} title="Opens the installed xln app directly">Copy app link</button>
 							<button type="button" className="btn quiet" onClick={() => window.print()} data-testid="receive-print">Print / PDF</button>
 						</div>
-					</details>
+					</details>}
 					<div className="card">
 						<h3 className="caps">Entity ID</h3>
 						<div className="id-box" style={{ marginTop: 8 }}>

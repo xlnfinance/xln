@@ -11,6 +11,8 @@ const BASE_URL = process.env['UI_E2E_BASE_URL'] || process.env['PW_BASE_URL'] ||
 
 export default defineConfig({
 	testDir: './tests',
+	// Bridge needs the custody process and leased ports from prod:smoke:local.
+	testIgnore: process.env['XLN_LOCAL_PROD_SMOKE_WALLET_TESTS'] ? [] : ['**/e2e-bridge-{login,shop}.spec.ts'],
 	timeout: 240_000,
 	workers: 1,
 	retries: 0,

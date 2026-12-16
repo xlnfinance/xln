@@ -78,8 +78,14 @@ elif [ -f "$XLN_MESH_RESET_CLAIM" ]; then
 else
   echo "[start-server] MESH_STATE_PRESERVED db=$XLN_MESH_DB_ROOT"
 fi
-# The only public address of the exchange. Wallets refuse to sign in to any other.
-export BRIDGE_ORIGIN=${BRIDGE_ORIGIN:-https://bridge.xln.finance}
+if [[ "$XLN_START_ASSERT_ONLY_ACTIVE" -eq 1 && "${1:-}" == --local-bridge ]]; then
+  # The leased browser stand owns its own wallet, Bridge and local shop.
+  unset BRIDGE_ORIGIN BRIDGE_SHOP_RUNTIME
+  wallet_url="http://127.0.0.1:$(xln_api_port)/ui/"
+else
+  export BRIDGE_ORIGIN=${BRIDGE_ORIGIN:-https://bridge.xln.finance}
+  wallet_url="https://xln.finance/app"
+fi
 # Public radapter URL for the custody daemon (nginx custody.xln.finance/rpc -> 127.0.0.1:8088),
 # so custody shows up + connects in the wallet's "Connect to live runtime" dropdown.
 export XLN_CUSTODY_PUBLIC_RPC_URL=${XLN_CUSTODY_PUBLIC_RPC_URL:-wss://custody.xln.finance/rpc}
@@ -159,7 +165,7 @@ ORCHESTRATOR_ARGS=(
   --db-root "$XLN_MESH_DB_ROOT"
   --custody-port "$XLN_MESH_CUSTODY_PORT"
   --custody-daemon-port "$XLN_MESH_CUSTODY_DAEMON_PORT"
-  --wallet-url "https://xln.finance/app"
+  --wallet-url "$wallet_url"
 )
 if [[ "${XLN_HLT_H1_ONLY:-0}" == "1" ]]; then
   if [[ "${XLN_HUB_COUNT:-}" != "1" ]]; then

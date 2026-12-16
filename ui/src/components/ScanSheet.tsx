@@ -98,16 +98,21 @@ export function ScanSheet({ onDecode, onClose }: { onDecode: (value: string) => 
 		void (async () => {
 			try {
 				stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
-				if (stopped) return;
+				if (stopped) {
+					stream.getTracks().forEach(track => track.stop());
+					return;
+				}
 				const video = videoRef.current;
 				if (video) {
 					video.srcObject = stream;
 					await video.play();
 				}
-				setStatus('Point the camera at an xln invoice');
+				setStatus('Point the camera at an XLN payment or Bridge QR code.');
 				loop();
-			} catch (cameraError) {
-				setError(cameraError instanceof Error ? cameraError.message : String(cameraError));
+			} catch {
+				if (stopped) return;
+				stream?.getTracks().forEach(track => track.stop());
+				setError('Camera unavailable. You can upload a QR image instead.');
 				setStatus('');
 			}
 		})();
@@ -125,7 +130,7 @@ export function ScanSheet({ onDecode, onClose }: { onDecode: (value: string) => 
 	}, [onDecode]);
 
 	return (
-		<Sheet title="Scan invoice" onClose={onClose}>
+		<Sheet title="Scan QR" onClose={onClose}>
 			<div className="scanner">
 				<video ref={videoRef} muted playsInline />
 				<div className="scanner-reticle" aria-hidden="true">
@@ -134,10 +139,10 @@ export function ScanSheet({ onDecode, onClose }: { onDecode: (value: string) => 
 			</div>
 			{status ? <p className="note">{status}</p> : null}
 			{error ? (
-				<p style={{ color: 'var(--dispute)', fontSize: 13 }}>The camera is unavailable: {error}</p>
+				<p role="status" style={{ color: 'var(--dispute)', fontSize: 13 }}>{error}</p>
 			) : null}
 			<label className="btn quiet sm" style={{ marginTop: 8, display: 'inline-block', cursor: 'pointer' }} data-testid="scan-upload">
-				Use a picture of the invoice
+				Upload a QR image
 				<input
 					type="file"
 					accept="image/*"
@@ -155,7 +160,7 @@ export function ScanSheet({ onDecode, onClose }: { onDecode: (value: string) => 
 									return;
 								}
 								setStatus('');
-								setError('No xln invoice found in that picture.');
+								setError('No QR code found in that picture.');
 							})
 							.catch(readError => {
 								setStatus('');

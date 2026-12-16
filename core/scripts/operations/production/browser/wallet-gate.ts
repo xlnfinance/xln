@@ -15,6 +15,7 @@ type WalletGate = {
   workDir: string;
   rpcPort: number;
   apiPort: number;
+  custodyPort?: number;
   start(name: string, command: string, args: string[], env: Record<string, string>): ChildProcess;
 };
 
@@ -335,6 +336,7 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
     XLN_UI_RUNTIME_BUNDLE_DIR: artifactDir === undefined ? join(input.repoRoot, 'frontend/static') : '',
     UI_E2E_BASE_URL: origin,
     UI_E2E_PORT: String(port),
+    ...(input.custodyPort === undefined ? {} : { CUSTODY_PORT: String(input.custodyPort) }),
     XLN_RDB_ROOT: input.workDir,
     XLN_UI_DISPUTE_PRIVATE_RPC: `http://127.0.0.1:${input.rpcPort}`,
     XLN_UI_DISPUTE_PRIVATE_SECONDARY_RPC: `http://127.0.0.1:${input.rpcPort + 1}`,

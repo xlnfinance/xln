@@ -126,7 +126,7 @@ export function Pay() {
 				setPickedEntityId(null);
 			}
 			if (parsed.tokenId) setTokenId(parsed.tokenId);
-			if (parsed.amount) setAmountText(parsed.amount);
+			setAmountText(parsed.amount);
 			setDescription(note.description);
 			setNoteOpen(Boolean(note.description) || note.locked);
 			return true;
@@ -140,6 +140,24 @@ export function Pay() {
 			return false;
 		}
 	}, [clearInvoice, invoiceJurisdictions]);
+
+	const onScan = useCallback((value: string) => {
+		setScanning(false);
+		const url = URL.canParse(value) ? new URL(value) : null;
+		if (url?.hash.startsWith('#xln-login?')) {
+			if (url.origin !== window.location.origin) {
+				toast('This sign-in code belongs to a different wallet site.', 'danger');
+				return;
+			}
+			// The normal Bridge consent screen validates the request. Never open a scanned URL.
+			navigate({ pathname: location.pathname, search: location.search, hash: url.hash },
+				{ replace: true, state: location.state });
+			return;
+		}
+		void applyInvoice(value, true).then(applied => {
+			if (!applied) toast('This QR code is not an XLN payment link.', 'danger');
+		});
+	}, [applyInvoice, location, navigate, toast]);
 
 	// Deep link: /#pay/<invoice> lands here with the full href in navigation state.
 	useEffect(() => {
@@ -329,8 +347,9 @@ export function Pay() {
 				title="Pay"
 				parent={HOME}
 				actions={
-					<button type="button" className="icon-btn" onClick={() => setScanning(true)} aria-label="Scan invoice" data-testid="pay-scan">
+					<button type="button" className="btn quiet sm" onClick={() => setScanning(true)} data-testid="pay-scan">
 						<Icon name="scan" size={18} />
+						Scan QR
 					</button>
 				}
 			/>
@@ -732,17 +751,7 @@ export function Pay() {
 				</div>
 			</div>
 
-			{scanning && (
-				<ScanSheet
-					onClose={() => setScanning(false)}
-					onDecode={value => {
-						setScanning(false);
-						void applyInvoice(value, true).then(applied => {
-							if (!applied) toast('That QR code is not an xln payment link', 'danger');
-						});
-					}}
-				/>
-			)}
+			{scanning && <ScanSheet onClose={() => setScanning(false)} onDecode={onScan} />}
 		</div>
 	);
 }

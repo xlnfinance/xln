@@ -229,6 +229,10 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
     const payee = await other.newPage();
     const { entityId } = await enterStack(payee);
     await payee.getByTestId('home-receive').click();
+    const openQr = await payee.getByRole('img', { name: 'Invoice QR', exact: true }).screenshot();
+    await payee.getByTestId('receive-amount').fill('1.0000001');
+    await expect(payee.getByTestId('receive-copy-link')).toBeDisabled();
+    await expect(payee.getByRole('img', { name: 'Invoice QR', exact: true })).toHaveCount(0);
     await payee.getByTestId('receive-amount').fill('7');
     await expect(payee.getByTestId('receive-payee')).toBeVisible();
     await expect(payee.getByRole('img', { name: 'Invoice QR', exact: true })).toBeInViewport({ ratio: 1 });
@@ -242,6 +246,16 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });
+    await page.getByTestId('home-pay').click();
+    await page.getByTestId('pay-to').fill('H2');
+    await page.getByTestId('pay-amount').fill('32');
+    await page.getByTestId('pay-scan').click();
+    await page.getByTestId('scan-upload').locator('input[type=file]').setInputFiles({
+      name: 'open.png', mimeType: 'image/png', buffer: openQr,
+    });
+    await expect(page.getByTestId('pay-to')).toHaveValue(entityId);
+    await expect(page.getByTestId('pay-amount')).toHaveValue('');
+    await expect(page.getByTestId('pay-submit')).toBeDisabled();
     await page.evaluate(hash => { window.location.hash = hash; }, new URL(link).hash);
     await expect(page.getByTestId('pay-submit')).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
     await page.getByTestId('pay-submit').click();

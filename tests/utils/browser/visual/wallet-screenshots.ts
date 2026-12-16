@@ -9,7 +9,7 @@ async function openWallet(page: Page, base: string, hubIds: string[]): Promise<v
   await page.goto(`${base}/ui/`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible(READY);
   const demo = page.getByTestId('gate-learn');
-  await expect(demo).toHaveAccessibleName('Create Demo Runtime', READY);
+  await expect(demo).toHaveAccessibleName('Open test wallet', READY);
   await demo.click(READY);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('account-row').first()).toBeVisible(READY);

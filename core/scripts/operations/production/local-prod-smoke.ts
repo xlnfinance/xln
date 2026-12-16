@@ -1513,7 +1513,9 @@ const main = async (): Promise<void> => {
   });
   await waitForRpc(rpc2Port, '0x7a6a', 'Tron');
 
-  startManaged('server', 'scripts/operations/start-server.sh', [], {
+  const walletTests = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_TESTS'];
+  const localBridge = walletTests?.split(',').some(file => file === 'e2e-bridge-shop.spec.ts' || file === 'e2e-bridge-login.spec.ts');
+  startManaged('server', 'scripts/operations/start-server.sh', localBridge ? ['--local-bridge'] : [], {
     // The HLT driver selects a Hub process. The supervisor, MM and load users
     // continue to execute their own TS accounts with no native authority flags.
     ...(process.env['XLN_HLT_ENGINE'] === 'rust' ? { XLN_HLT_ENGINE: 'ts', XLN_HLT_NATIVE_H1: '1' } : {}),
@@ -1673,9 +1675,8 @@ const main = async (): Promise<void> => {
 
   await runAuthorityCheckpointRestart();
   await runProductionSwapLoadSmoke();
-  const walletTests = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_TESTS'];
   if (walletTests) await runWalletBrowserGate({
-    tests: walletTests, repoRoot, workDir, rpcPort, apiPort,
+    tests: walletTests, repoRoot, workDir, rpcPort, apiPort, ...(localBridge ? { custodyPort } : {}),
     start: (name, command, args, env) => startManaged(name, command, args, env).proc,
   });
 

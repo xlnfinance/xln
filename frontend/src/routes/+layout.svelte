@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { browser } from '$app/env';
-	import { onMount } from 'svelte';
+	import { onMount, setContext } from 'svelte';
+	import { writable } from 'svelte/store';
+	import { isDemoNetwork } from '#lib/config/demo-accounts.ts';
 	import { page } from '$app/state';
 	import Topbar from '#lib/components/Topbar.svelte';
 	import Toast from '#lib/components/Toast.svelte';
@@ -54,6 +56,7 @@
 		page.url.pathname === '/app' || page.url.pathname.startsWith('/app/')
 	));
 	let deployLabel = $state('');
+	const testnet = setContext('xln-testnet', writable(false));
 
 	async function loadDeployLabel(): Promise<void> {
 		if (!browser) return;
@@ -67,7 +70,11 @@
 			});
 			if (!response.ok) return;
 			const payload = requireUnknownRecord(await readJsonUnknown(response), 'DEPLOY_LABEL_PAYLOAD_INVALID');
-			rejectExtraKeys(payload, ['deployVersion', 'networkVersion', 'version'], 'DEPLOY_LABEL_PAYLOAD_EXTRA_FIELD');
+			const networks = requireUnknownRecord(payload['jurisdictions'], 'SITE_NETWORKS_INVALID');
+			testnet.set(isDemoNetwork(Object.values(networks).map(entry =>
+				requireUnknownRecord(entry, 'SITE_NETWORK_INVALID')['chainId']
+			)));
+			rejectExtraKeys(payload, ['deployVersion', 'networkVersion', 'version', 'jurisdictions', 'lastUpdated', 'defaults'], 'DEPLOY_LABEL_PAYLOAD_EXTRA_FIELD');
 			const version = (optionalString(payload['deployVersion'], 'DEPLOY_LABEL_VERSION_INVALID')
 				?? optionalString(payload['networkVersion'], 'DEPLOY_LABEL_NETWORK_VERSION_INVALID')
 				?? optionalString(payload['version'], 'DEPLOY_LABEL_BASE_VERSION_INVALID')

@@ -10,7 +10,7 @@ test('Ledger opens a signed hub account and starts a payment', { tag: '@function
 
   await page.goto('/ui2/');
   await expect(page.getByRole('heading', { name: 'Open your wallet' })).toBeVisible();
-  await page.getByRole('button', { name: 'Create Demo Runtime' }).click();
+  await page.getByRole('button', { name: 'Open test wallet' }).click();
 
   const capacity = page.getByRole('region', { name: 'Payment capacity' });
   await expect(capacity.getByText(/^\$[\d,]+\.\d{2}$/)).toBeVisible({ timeout: 20_000 });
@@ -42,7 +42,7 @@ test('Ledger opens a signed hub account and starts a payment', { tag: '@function
 
 async function openDemoReceive(page: Page): Promise<string> {
   await page.goto('/ui2/');
-  await page.getByRole('button', { name: 'Create Demo Runtime' }).click();
+  await page.getByRole('button', { name: 'Open test wallet' }).click();
   const capacity = page.getByRole('region', { name: 'Payment capacity' });
   await expect(capacity.getByRole('button', { name: 'Pay' })).toBeEnabled({ timeout: 30_000 });
   await capacity.getByRole('link', { name: 'Receive' }).click();

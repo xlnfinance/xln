@@ -3,10 +3,12 @@
   import QRCode from 'qrcode';
   import { Check, Copy, Download, QrCode } from 'lucide-svelte';
   import TokenSelect from '../../shared/TokenSelect.svelte';
+  import { xlnFunctions } from '#lib/stores/xlnStore.ts';
   import {
     buildWalletPayHref,
     buildXlnInvoiceDeepLink,
     buildXlnInvoiceUri,
+    readInvoiceAmount,
   } from '#lib/utils/xlnInvoice.ts';
 
   export let entityId: string;
@@ -38,30 +40,18 @@
     setTimeout(() => copiedAppLink = false, 1500);
   };
 
-  $: fullInvoice = buildXlnInvoiceUri({
-    targetEntityId: entityId,
-    tokenId,
-    amount,
-    description,
-  });
-  $: invoicePreview = amount.trim() || description.trim() ? fullInvoice : entityId;
-  $: walletHref = buildWalletPayHref({
-    targetEntityId: entityId,
-    tokenId,
-    amount,
-    description,
-  });
-  $: appLink = buildXlnInvoiceDeepLink({
-    targetEntityId: entityId,
-    tokenId,
-    amount,
-    description,
-  });
+  $: decimals = $xlnFunctions.isReady && $xlnFunctions.getKnownTokenIds().includes(tokenId)
+    ? $xlnFunctions.getTokenInfo(tokenId).decimals : undefined;
+  $: amountError = readInvoiceAmount(amount, decimals).error;
+  $: intent = amountError ? null : { targetEntityId: entityId, tokenId, amount, description };
+  $: walletHref = intent ? buildWalletPayHref(intent) : '';
+  $: appLink = intent ? buildXlnInvoiceDeepLink(intent) : '';
 
   $: {
     const nextJob = ++qrJob;
     qrError = '';
-    QRCode.toDataURL(walletHref, {
+    qrDataUrl = '';
+    if (walletHref) QRCode.toDataURL(walletHref, {
       errorCorrectionLevel: 'M',
       margin: 1,
       width: 320,
@@ -118,7 +108,9 @@
     <section class="invoice-builder">
       <div class="field">
         <div class="field-label">Amount</div>
-        <input type="text" bind:value={amount} data-testid="receive-invoice-amount" aria-label="Invoice amount" />
+        <input type="text" inputmode="decimal" bind:value={amount} aria-invalid={Boolean(amountError)}
+          data-testid="receive-invoice-amount" aria-label="Invoice amount" />
+        {#if amountError}<div class="invoice-error" role="alert">{amountError}</div>{/if}
       </div>
       <div class="field">
         <div class="field-label">Asset</div>
@@ -131,7 +123,7 @@
         <input type="text" bind:value={description} data-testid="receive-invoice-description" aria-label="Invoice description" />
       </div>
       <div class="invoice-actions">
-        <button class="primary-inline" type="button" on:click={() => copyText(walletHref, 'invoice')}>
+        <button class="primary-inline" type="button" disabled={!walletHref} on:click={() => copyText(walletHref, 'invoice')}>
           {#if copiedInvoice}
             <Check size={14} />
             <span>Copied payment link</span>
@@ -144,12 +136,13 @@
           <Download size={14} />
           <span>Download QR</span>
         </button>
-        <button class="secondary-inline" type="button" on:click={() => copyText(appLink, 'app-link')}>
+        <button class="secondary-inline" type="button" disabled={!appLink} on:click={() => copyText(appLink, 'app-link')}>
           {#if copiedAppLink}<Check size={14} /><span>Copied App Link</span>{:else}<Copy size={14} /><span>Copy App Link</span>{/if}
         </button>
       </div>
     </section>
 
+    {#if intent}
     <section class="invoice-preview">
       <div class="qr-header">
         <QrCode size={16} />
@@ -165,9 +158,10 @@
       {/if}
       <div class="invoice-string">
         <div class="field-label">Invoice</div>
-        <code>{invoicePreview}</code>
+        <code>{buildXlnInvoiceUri(intent)}</code>
       </div>
     </section>
+    {/if}
   </div>
 </div>
 

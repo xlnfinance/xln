@@ -95,11 +95,16 @@ async function captureOnboardingScreens(
   prefix: string,
 ): Promise<void> {
   const platform = platformFromPrefix(prefix);
-  await page.goto(`${APP_BASE_URL}/ui/`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${APP_BASE_URL}/`, { waitUntil: 'domcontentloaded' });
+  const wallet = page.getByTestId('landing-open-react');
+  await expect(wallet).toBeInViewport();
+  await expect(wallet).toHaveAccessibleDescription(/Get 100 test USDC/);
+  await wallet.click();
+  await expect(page).toHaveURL(`${APP_BASE_URL}/ui/`);
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible({ timeout: 30_000 });
   const openTestWallet = page.getByTestId('gate-learn');
   await expect(openTestWallet).toBeVisible({ timeout: 30_000 });
-  await expect(openTestWallet).toHaveAccessibleName('Create Demo Runtime');
+  await expect(openTestWallet).toHaveAccessibleName('Open test wallet');
   await captureUxPage(page, output, `${prefix}-onboarding-start.png`, {
     title: `${prefix} wallet onboarding`,
     group: 'Onboarding',

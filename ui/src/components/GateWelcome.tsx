@@ -93,7 +93,7 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
             onClick={onLearn}
             data-testid="gate-learn"
           >
-            Create Demo Runtime
+            Open test wallet
             <Icon name="arrow" size={16} />
           </button>
         </section>
@@ -118,12 +118,15 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
           </span>
         </button>
       </div>
-      <div className="gate-shell-foot">
-        <button type="button" className="btn quiet" onClick={() => onMode('remote')}>
-          Connect a remote runtime
-        </button>
-        <ShellSwitcher compact />
-      </div>
+      <details className="disclosure" data-testid="gate-advanced">
+        <summary>Advanced options</summary>
+        <div className="gate-shell-foot">
+          <button type="button" className="btn quiet" onClick={() => onMode('remote')}>
+            Connect a remote runtime
+          </button>
+          <ShellSwitcher compact />
+        </div>
+      </details>
     </div>
   );
 }

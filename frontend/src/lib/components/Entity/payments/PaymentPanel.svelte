@@ -244,7 +244,7 @@
     invoiceError = '';
     invoiceLocked = Boolean(parsed.amount);
     targetEntityId = parsed.targetEntityId;
-    if (parsed.amount) amount = parsed.amount;
+    amount = parsed.amount;
     if (parsed.tokenId) tokenId = parsed.tokenId;
     const noteParts: string[] = [];
     if (parsed.description) noteParts.push(parsed.description);

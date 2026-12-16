@@ -28,10 +28,14 @@ const entityIdentity = async (page: Page): Promise<string> => {
 test('wallet entry and shell controls fit narrow screens', { tag: '@functional' }, async ({ page }) => {
   await page.goto('./');
   await expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', WAIT);
+  const advanced = page.getByTestId('gate-advanced').locator('summary');
+  const remote = page.getByRole('button', { name: 'Connect a remote runtime' });
   for (const width of [320, 390, 430, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await expect(page.getByRole('button', { name: /Restore a wallet/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Connect a remote runtime' })).toBeVisible();
+    await expect(remote).toBeHidden();
+    await advanced.click();
+    await expect(remote).toBeVisible();
     const bounds = await page.locator('.gate-sheet').evaluate(element => {
       const { left, right } = element.getBoundingClientRect();
       return { left, right, pageWidth: document.documentElement.scrollWidth };
@@ -39,6 +43,7 @@ test('wallet entry and shell controls fit narrow screens', { tag: '@functional' 
     expect(bounds.left).toBeGreaterThanOrEqual(0);
     expect(bounds.right).toBeLessThanOrEqual(width);
     expect(bounds.pageWidth).toBeLessThanOrEqual(width);
+    await advanced.click();
   }
 });
 

@@ -182,7 +182,7 @@ export function Shell({ children, layout: Layout }: {
         <div className="rail-spacer" />
         <div className="rail-foot">
           <ShellSwitcher current="react" compact />
-          <span className="net-badge">{wallet.jurisdiction || 'Testnet'}</span>
+          <span className="net-badge">{wallet.jurisdiction || 'Connecting…'}</span>
           <span>Frame #{wallet.frameHeight.toLocaleString('en-US')}</span>
         </div>
       </nav>

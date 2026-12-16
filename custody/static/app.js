@@ -247,7 +247,7 @@ async function askWallet(destination) {
     content.innerHTML =
       (destination
         ? '<p>Your wallet must allow every new address once. Compare it there before you approve.</p>'
-        : '<p>Scan with your XLN wallet or open the app. Check the site before approving.</p>') +
+        : '<p>In your XLN wallet, choose Pay → Scan QR, or open the app below. Check the site before approving.</p>') +
       '<img class="login-qr" width="212" height="212" alt="Scan with your XLN wallet">' +
       '<strong>' +
       esc(destination ? destination.address : location.host) +

@@ -1,27 +1,35 @@
 <script lang="ts">
   import './landing-page.css';
+  import { getContext } from 'svelte';
+  import type { Readable } from 'svelte/store';
   import { type WalletShellId } from '#lib/wallet-shells/registry.ts';
 
   export let onUnlock: (shell?: WalletShellId) => void;
+  const testnet = getContext<Readable<boolean>>('xln-testnet');
 </script>
 
 <div class="xln-minimal" lang="en">
   <div class="grid-frame">
     <section class="hero-band" aria-labelledby="agent-title">
-      <p class="mono-kicker">J / E / A STATE MACHINES · EVM &amp; NATIVE TRON · PUBLIC TESTNET</p>
-      <h1 id="agent-title">Bilateral accounts with collateral and credit.</h1>
-      <p class="hero-lead">
-        Accounts co-signed by both parties, backed by 2-of-2 on-chain collateral and bounded credit limits. Payments, swaps, and loans clear off-chain; on-chain transactions handle funding, net rebalancing, and disputes.
+      <p class="mono-kicker">XLN · {$testnet ? 'TESTNET' : 'WALLET'}</p>
+      <h1 id="agent-title">Pay a friend or swap tokens.</h1>
+      <p class="hero-lead" id="testnet-start">
+        {#if $testnet}
+          Choose <strong>Open test wallet</strong>, then tap <strong>Get 100 test USDC</strong>
+          on the home screen. Test funds have no real value.
+        {:else}
+          Send a payment, share a QR code or exchange tokens. Check the network in your wallet before sending funds.
+        {/if}
       </p>
       <div class="hero-actions">
-        <a class="btn-ink" href="/docs?doc=core%2Fuft">Read Unified Financial Theory →</a>
-        <a class="btn-outline" href="/docs?doc=intro">5-Minute Overview</a>
-        <button type="button" class="btn-outline" data-testid="landing-open-react" on:click={() => onUnlock('react')}>
-          Launch Wallet →
+        <button type="button" class="btn-ink" data-testid="landing-open-react" aria-describedby="testnet-start" on:click={() => onUnlock('react')}>
+          {$testnet ? 'Try the testnet' : 'Open wallet'} →
         </button>
         <button type="button" class="btn-quiet" data-testid="landing-open-svelte" on:click={() => onUnlock('svelte')}>
-          Classic Shell →
+          Classic wallet →
         </button>
+        <a class="btn-outline" href="/docs?doc=intro">5-Minute Overview</a>
+        <a class="btn-outline" href="/docs?doc=core%2Fuft">Read Unified Financial Theory →</a>
       </div>
 
       <div class="bound-specimen" aria-label="Reserve-Credit Bound and unilateral recovery">

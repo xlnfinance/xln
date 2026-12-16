@@ -52,9 +52,11 @@ export function Home() {
           <EntitySwitcher name={wallet.name} status={null} />
         </div>
         <div className="page-actions">
-          <span className="home-shell-switch-compact">
-            <ShellSwitcher current="react" compact />
-          </span>
+          {proMode && (
+            <span className="home-shell-switch-compact">
+              <ShellSwitcher current="react" compact />
+            </span>
+          )}
           <div className="pro-toggle" role="group" aria-label="Wallet mode" data-testid="pro-mode-toggle">
             <button
               type="button"
@@ -92,6 +94,7 @@ export function Home() {
       </header>
       <div className="dash">
         <div className="dash-main">
+          {testMoney ? <TestMoney key={wallet.entityId} wallet={wallet} /> : null}
           <BalancePanel
             wallet={wallet}
             token={balanceToken}
@@ -113,7 +116,6 @@ export function Home() {
               </select>
             }
           />
-          {testMoney ? <TestMoney key={wallet.entityId} wallet={wallet} /> : null}
           {proMode ? (
             <div className="pro-flow-strip" aria-label="Pro flows" data-testid="home-pro-flows">
               <button type="button" className="pro-flow-chip" onClick={() => navigate('/lend')}>

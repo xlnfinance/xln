@@ -81,7 +81,7 @@ test('TestMoney offers a fresh throwaway test wallet when a test wallet hub acco
       </MemoryRouter>,
     );
     expect(html).toContain('test-money-fresh-wallet');
-    expect(html).toContain('Create Demo Runtime');
+    expect(html).toContain('Create a new test wallet');
     expect(html).not.toContain('ACCOUNT_FROZEN');
   } finally {
     await useApp.getState().removeVault('v-test');

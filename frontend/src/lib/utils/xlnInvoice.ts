@@ -1,3 +1,5 @@
+import { parseTokenAmountInput, tokenAmountInputErrorMessage } from '../components/Entity/assets/token-amount-input';
+
 export type XlnInvoiceIntent = {
   targetEntityId: string;
   targetHandle?: string;
@@ -26,6 +28,7 @@ export type ParsedXlnInvoice = XlnInvoiceIntent & {
 };
 
 const CANONICAL_WALLET_ORIGIN = 'https://xln.finance';
+const MAX_INVOICE_AMOUNT_LENGTH = 64;
 const HANDLE_BODY_RE = /^[a-z0-9][a-z0-9._-]{1,31}$/;
 const RECURRING_INTERVAL_RE = /^[1-9]\d*[hdwm]$/;
 const RESERVED_HANDLE_NAMES = new Set([
@@ -75,13 +78,29 @@ const extractPayHashPayload = (rawHash: string): string => {
   return decodePathSegment(encoded);
 };
 
+/** Only an empty request can use the receipt matcher's "any amount" value. */
+export function readInvoiceAmount(input: string, decimals: number | undefined):
+  { amount: bigint; error: null } | { amount: null; error: string } {
+  const text = input.trim();
+  if (!text) return { amount: 0n, error: null };
+  if (text.length > MAX_INVOICE_AMOUNT_LENGTH) return { amount: null, error: 'Invoice amount is too long' };
+  if (decimals === undefined) return { amount: null, error: 'Token precision is unavailable' };
+  try {
+    return { amount: parseTokenAmountInput(text, decimals), error: null };
+  } catch (error) {
+    return { amount: null, error: tokenAmountInputErrorMessage(error) };
+  }
+}
+
 const buildInvoiceQueryParams = (intent: Partial<XlnInvoiceIntent> | XlnHandleLinkOptions): URLSearchParams => {
   const params = new URLSearchParams();
   if (intent.tokenId && Number.isFinite(intent.tokenId) && intent.tokenId > 0) {
     params.set('token', String(Math.floor(intent.tokenId)));
   }
+  const amount = intent.amount?.trim();
+  if (amount && amount.length > MAX_INVOICE_AMOUNT_LENGTH) throw new Error('Invoice amount is too long');
+  if (amount) params.set('amount', amount);
   for (const [key, value, limit] of [
-    ['amount', intent.amount, 64],
     ['desc', intent.description, 200],
     ['u', intent.recipientUserId, 96],
     ['jId', intent.jurisdictionId, 64],
@@ -108,7 +127,7 @@ const parseInvoiceParams = (
   }
   // Untrusted invoices must not silently change an asset, amount or custody
   // recipient through rounding/truncation before the user authorizes payment.
-  for (const [key, limit] of [['amount', 64], ['u', 96], ['jId', 64], ['every', 16]] as const) {
+  for (const [key, limit] of [['amount', MAX_INVOICE_AMOUNT_LENGTH], ['u', 96], ['jId', 64], ['every', 16]] as const) {
     if ((params.get(key)?.length ?? 0) > limit) throw new Error('Invoice payment field is too long');
   }
 
