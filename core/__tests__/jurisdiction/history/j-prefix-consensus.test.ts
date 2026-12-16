@@ -1311,7 +1311,7 @@ describe('validator J-prefix consensus', () => {
       return asked;
     };
     const ordinary = () => applyEntityInput(env, env.state.eReplicas.get(key)!, wake);
-    return { env, signers, peerId, wake, ask, ordinary, digest: () => buildStorageLiveReplicaMetaCommitment(env).digest };
+    return { env, key, signers, peerId, wake, ask, ordinary, digest: () => buildStorageLiveReplicaMetaCommitment(env).digest };
   };
 
   test('Account-only work waits for a newer certified J range without a trace, and one ordinary frame carries both', async () => {
@@ -1346,6 +1346,19 @@ describe('validator J-prefix consensus', () => {
     for (const output of woken.outputs) {
       expect(output.jPrefixAttestations?.get(signers[0]!)?.scannedThroughHeight).toBe(11);
     }
+  });
+
+  test('a multi-signer Account-only attempt that made a proposal keeps it and sends it', async () => {
+    const { env, key, signers, ask } = accountWorkFixture('account-work-board-proposal', 3);
+    // An Entity without chain history proposes without a J certificate.
+    const replica = env.state.eReplicas.get(key)!;
+    delete replica.jHistory;
+    delete replica.state.jHistoryFinality;
+    delete replica.state.config.jurisdiction!.registrationBlock;
+    const asked = await ask();
+    expect(asked.workingReplica.proposal?.height).toBe(1);
+    expect(asked.entityContext).toBeDefined();
+    expect(asked.outputs.map(output => output.signerId)).toEqual(expect.arrayContaining(signers.slice(1)));
   });
 
   test('accepts only an empty common-base roll when its local round already has a stronger prefix', () => {

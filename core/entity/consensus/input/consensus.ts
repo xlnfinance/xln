@@ -390,5 +390,7 @@ export const applyEntityInput = async (
         `proposal=${workingReplica.proposal?.hash ?? 'none'}:txs=${trustedLocalEntityTxs.length}`);
   }
 
-  return accountWorkOnly ? untracedAccountWorkResult(entityReplica) : currentEntityInputResult(phaseContext);
+  return accountWorkOnly && !workingReplica.proposal
+    ? untracedAccountWorkResult(entityReplica)
+    : currentEntityInputResult(phaseContext);
 };
