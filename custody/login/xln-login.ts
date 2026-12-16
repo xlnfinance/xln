@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { verifyMessage } from 'ethers';
 import { SESSION_SECONDS, type CustodyStore, type SessionRecord } from '../store';
+import { publicMessage } from '../bridge/bridge-api';
 import { createSessionCreationLimiter } from '../session-admission';
 import { readDestination, xlnLoginMessage, type XlnDestination, type XlnLoginRequest } from './xln-login-message';
 
@@ -9,7 +10,13 @@ const MAX_CODE_ATTEMPTS = 5;
 const randomId = (): string => randomBytes(32).toString('hex');
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 const isId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
-type Options = { origin: string; walletUrl: string; secure: boolean };
+type Options = {
+  origin: string;
+  walletUrl: string;
+  secure: boolean;
+  /** Throws when the network of this destination cannot pay it, so no wallet is asked to allow a useless address. */
+  checkDestination(destination: XlnDestination): Promise<unknown>;
+};
 type Login = {
   request: XlnLoginRequest;
   browser: string;
@@ -112,7 +119,7 @@ export class XlnLogin {
   }
 
   /** Without a destination this starts a login; with one it asks the wallet of the open session to allow it. */
-  private start(req: Request, clientId: string, wanted: unknown): Response {
+  private async start(req: Request, clientId: string, wanted: unknown): Promise<Response> {
     if (!this.admit(clientId)) return failure('XLN_LOGIN_RATE_LIMITED', 429);
     const userId = wanted === undefined ? undefined : this.session(req)?.userId;
     let destination: XlnDestination | undefined;
@@ -120,8 +127,9 @@ export class XlnLogin {
       if (!userId) return failure('LOGIN_REQUIRED', 401);
       try {
         destination = readDestination({ ...(wanted as object), owner: this.store.runtimeId(userId) });
-      } catch {
-        return failure('INVALID_DESTINATION', 400);
+        await this.options.checkDestination(destination);
+      } catch (error) {
+        return failure(publicMessage(error), 400);
       }
       if (this.store.destinationApproved(userId, destination)) return reply({ approved: true });
     }

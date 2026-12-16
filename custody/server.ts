@@ -181,7 +181,13 @@ function loginService(url: URL, directAddress: string) {
   if (!origin || (!local && new URL(origin).host !== url.host) || (simulation && !local)) return null;
   let service = logins.get(origin);
   if (!service) {
-    service = new XlnLogin(store, { origin, walletUrl: WALLET_URL, secure: origin.startsWith('https:') });
+    service = new XlnLogin(store, {
+      origin,
+      walletUrl: WALLET_URL,
+      secure: origin.startsWith('https:'),
+      checkDestination: async ({ network, address }) =>
+        simulation || network === 'XLN' || bridge.rails.checkDestination(network, address),
+    });
     logins.set(origin, service);
   }
   return service;

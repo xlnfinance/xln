@@ -22,7 +22,10 @@ afterEach(() => {
 function fixture() {
   const store = new CustodyStore(':memory:');
   stores.push(store);
-  const login = new XlnLogin(store, { origin, walletUrl, secure: true });
+  const checkDestination = async ({ address }: { address: string }) => {
+    if (address === 'bc1qtypo') throw new Error('INVALID_DESTINATION');
+  };
+  const login = new XlnLogin(store, { origin, walletUrl, secure: true, checkDestination });
   const call = async (path: string, body: object, cookie = '', from = origin) => {
     const request = new Request(origin + path, {
       method: 'POST',
@@ -152,6 +155,8 @@ describe('Login with XLN', () => {
     const cookie = cookieFor(await finish(first.request.id, code, first.pending), '__Host-xln_bridge_31415');
     const userId = me(cookie)!.userId;
 
+    const refused = await call('/api/login/start', { destination: { ...address, address: 'bc1qtypo' } }, cookie);
+    expect([refused.status, await refused.json()]).toEqual([400, { error: 'INVALID_DESTINATION' }]);
     const wanted = await call('/api/login/start', { destination: address }, cookie);
     const { id } = (await wanted.json()) as { id: string };
     const pending = cookieFor(wanted, '__Host-xln_bridge_31415_pending');
