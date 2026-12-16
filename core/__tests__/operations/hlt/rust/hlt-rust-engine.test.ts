@@ -444,3 +444,12 @@ test('funding ACKs cannot leak past the Rust same-J baseline even with every pee
     expect(rustSameBaselineIdle({ ...ready, [field]: 1 }, 1, 1000)).toBe(false);
   }
 });
+
+test('Rust same-J immediately reports failed startup even after all sessions reconnect', () => {
+  for (const counts of [{ rejectedSessions: 4, queueRejections: 0 }, { rejectedSessions: 0, queueRejections: 1 }]) {
+    const connected = rustMetrics({ openSessions: 1201, ...counts });
+    expect(() => rustSameBaselineIdle(connected, 1, 1200)).toThrow(
+      `HLT_RUST_STARTUP_REJECTED:sessions=${counts.rejectedSessions}:queue=${counts.queueRejections}`,
+    );
+  }
+});

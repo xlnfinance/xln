@@ -217,13 +217,14 @@ export const connectRustH1 = async (options: Readonly<{
     );
   }
   const profile = await fetchNativeProfile(apiBase, options.expectedEntityId);
-  // A single acceptor must complete the transport handshake while replaying
-  // a cold outbox. Bound outstanding handshakes across all hosts, not only
-  // inside each shard worker. Every session stays open for the load window.
+  // Limit simultaneous handshakes across all hosts. A burst of 400 can lose
+  // initial connections on a cold listener even if every wallet reconnects.
+  // All users are online before the timed window starts.
+  const handshakeBatchSize = 100;
   const deadline = Date.now() + Math.max(20_000, Math.ceil(options.lanes.length / 500) * 4_000);
   try {
-    for (let start = 0; start < options.lanes.length; start += 400) {
-      const batch = options.lanes.slice(start, start + 400);
+    for (let start = 0; start < options.lanes.length; start += handshakeBatchSize) {
+      const batch = options.lanes.slice(start, start + handshakeBatchSize);
       await configureLanePopulationP2P(batch, { announceProfiles: true });
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new Error('HLT_RUST_CONNECT_TIMEOUT');
@@ -384,11 +385,16 @@ export const rustSampleAfterReadback = (
 // reached both account heads. Do not charge setup ACKs to the first trade.
 export const rustSameBaselineIdle = (
   sample: RustH1Metrics, existing: number, users: number,
-): boolean =>
-  rustH1SessionPopulationReady(sample.openSessions, existing, users) &&
-  sample.pendingBatches === 0 && sample.activeShards === 0 && sample.entityTxsPending === 0 &&
-  sample.outboxTargetsPending === 0 && sample.outboxRowsPending === 0 && sample.outboxBytesPending === 0 &&
-  sample.outboxFailures === 0 && sample.resolvingSwapOffers === 0;
+): boolean => {
+  // These counters are cumulative. Waiting for another sample cannot repair startup.
+  if (sample.rejectedSessions !== 0 || sample.queueRejections !== 0) {
+    throw new Error(`HLT_RUST_STARTUP_REJECTED:sessions=${sample.rejectedSessions}:queue=${sample.queueRejections}`);
+  }
+  return rustH1SessionPopulationReady(sample.openSessions, existing, users) &&
+    sample.pendingBatches === 0 && sample.activeShards === 0 && sample.entityTxsPending === 0 &&
+    sample.outboxTargetsPending === 0 && sample.outboxRowsPending === 0 && sample.outboxBytesPending === 0 &&
+    sample.outboxFailures === 0 && sample.resolvingSwapOffers === 0;
+};
 
 export const readRustSameBaseline = async (
   rust: RustH1Handle, lanes: readonly LaneRuntime[], existing: number | null,

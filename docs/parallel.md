@@ -321,8 +321,9 @@ bun run stand:run --reason rust-h1-wallets --timeout-ms 180000 -- \
 The optional wallet loop setting `offerBatchMs` defaults to zero. It waits
 before processing a FIFO containing only plain local offer placements. An
 incoming ACK, other work, a scheduled deadline, a full frame or a stop
-request interrupts that wait. The first wait has a fixed end. Later orders
-cannot extend it. This can add latency to isolated orders. Each offer keeps
+request interrupts that wait. The first enqueue starts the window. Time spent
+waiting for the next allowed frame counts toward it. Later orders cannot
+extend it. This can add latency to isolated orders. Each offer keeps
 its original admission, signature and execution checks. The H1 minimum frame
 interval and the timed load cadence remain separate.
 

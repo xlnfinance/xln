@@ -118,7 +118,10 @@ const waitForOfferBatch = async (
   control: LoopControl,
   windowMs: number,
 ): Promise<void> => {
-  const deadline = getPerfMs() + windowMs;
+  const head = env.infrastructure?.offerBatchClock?.head;
+  // Pre-existing or deferred work must never inherit a newer order's window.
+  if (!head || requireRuntimeMempool(env).entityInputs[0] !== head.input) return;
+  const deadline = head.enqueuedAtMs + windowMs;
   while (control.running && hasOnlySwapOffers(env)) {
     const nextWake = deps.getNextWallClockWakeTimestamp(env);
     const remaining = deadline - getPerfMs();
@@ -144,6 +147,7 @@ const processAvailableRuntimeWork = async (
   if (offerBatchMs > 0) {
     await waitForOfferBatch(env, deps, control, offerBatchMs);
     if (!control.running || !deps.hasRuntimeWork(env)) return;
+    if (env.infrastructure?.offerBatchClock) env.infrastructure.offerBatchClock.head = null;
   }
   await deps.processRuntime(env);
   // Yielding prevents a zero-delay frame chain from starving transport ACKs.
@@ -164,6 +168,7 @@ const finishRuntimeLoop = (
   if (state.loopPromise === control.promise) state.loopPromise = null;
   state.wakeLoop = null;
   state.wakeRequested = false;
+  delete state.offerBatchClock;
 };
 
 const runRuntimeLoop = async (
@@ -210,6 +215,7 @@ const startRuntimeLoopWithDeps = (
   if (phase === 'quiescing' && state.persistenceQuiescing) return state.stopLoop ?? (() => {});
 
   const control: LoopControl = { running: true, promise: null };
+  if (windowMs > 0) state.offerBatchClock = { head: null };
   transitionRuntimeLifecycle(state, 'running');
   // Every start (durable resume, checkpoint rollback, plain resume) passes
   // here: inbound entity input whose release a persistence pause stopped after the

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createEmptyEnv, hasRuntimeWork, waitForRuntimeProcessingIdle } from '../../runtime';
 import { waitForPromiseBeforeTimeout } from '../../runtime/loop/loop-drain';
+import { createRuntimeFrameTransaction, publishRuntimeFrameTransaction } from '../../runtime/frame/transaction';
 import { createRuntimeLifecycleApi, type RuntimeLoopConfig } from '../../runtime/loop/loop-lifecycle';
 import { enqueueRuntimeInput } from '../../runtime/mempool/input-queue';
 import { resolveNextWallClockWakeTimestamp } from '../../runtime/mempool/work';
@@ -114,6 +115,46 @@ test('later offers do not reset the first deadline or rewrite the ingress timest
   }
 });
 
+test('the offer window overlaps the frame interval and starts at the first ingress', async () => {
+  const run = recorder({ offerBatchMs: 600 });
+  try {
+    if (!run.env.infrastructure) throw new Error('TEST_RUNTIME_INFRASTRUCTURE_MISSING');
+    run.env.runtimeConfig = { minFrameDelayMs: 450, loopIntervalMs: 1 };
+    run.env.infrastructure.lastFrameStartedAt = Date.now();
+    const first = command(offer('during-frame-delay'));
+    const second = command(offer('near-deadline'));
+    const started = getPerfMs();
+    enqueueRuntimeInput(run.env, first);
+    await sleep(320);
+    expect(run.frames).toHaveLength(0);
+    enqueueRuntimeInput(run.env, second);
+    const queuedAt = run.env.runtimeMempool.queuedAt;
+    const elapsed = await run.firstFrame(510) - started;
+    expect(elapsed).toBeGreaterThanOrEqual(570);
+    expect(run.frames).toEqual([{
+      runtimeTxs: [], entityInputs: [...first.entityInputs, ...second.entityInputs], queuedAt,
+    }]);
+  } finally {
+    await run.stop();
+  }
+});
+
+test('a deferred prefix never inherits the window of an arrival during a frame', async () => {
+  const run = recorder({ offerBatchMs: 600 });
+  try {
+    const older = command(offer('deferred'));
+    const newer = command(offer('during-frame'));
+    enqueueRuntimeInput(run.env, older);
+    const frame = createRuntimeFrameTransaction(run.env);
+    enqueueRuntimeInput(run.env, newer);
+    publishRuntimeFrameTransaction(frame);
+    await run.firstFrame(400);
+    expect(run.frames.map(input => input.entityInputs)).toEqual([[...older.entityInputs, ...newer.entityInputs]]);
+  } finally {
+    await run.stop();
+  }
+});
+
 const unrelated: ReadonlyArray<readonly [string, RuntimeInput]> = [
   ['Runtime work', { runtimeTxs: [{ type: 'checkpointBarrier', data: {} }], entityInputs: [] }],
   ['a local wake', command()],
@@ -165,7 +206,7 @@ test('stop interrupts an offer wait, retaining untouched inputs until explicit r
     await sleep(640);
     expect(run.frames).toHaveLength(0);
     expect(run.env.runtimeMempool).toEqual(pending);
-    run.loop.resumeRuntimeLoop(run.env, { offerBatchMs: 0 });
+    run.loop.resumeRuntimeLoop(run.env, { offerBatchMs: 600 });
     await run.firstFrame(400);
     expect(run.frames).toEqual([pending]);
     expect(run.env.runtimeMempool.entityInputs).toHaveLength(0);
