@@ -7,13 +7,12 @@ use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{
-    PersistentNodeRecord, PersistentRadixMap, encode_canonical_consensus_bytes,
-    encode_raw_text_key, pack_path16,
+    PersistentNodeRecord, PersistentRadixMap, encode_canonical_consensus_bytes, pack_path16,
 };
 
 use crate::{
-    StorageMessagePackError, TaggedJsonError, canonical_value_from_tagged_json,
-    decode_storage_payload,
+    EntityTreeProjectionDescriptor, StorageMessagePackError, TaggedJsonError,
+    canonical_value_from_tagged_json, decode_storage_payload,
 };
 
 #[derive(Debug, Error)]
@@ -63,7 +62,11 @@ fn branch_value<V: Clone>(record: &PersistentNodeRecord<V>) -> Option<Value> {
     )])))
 }
 
-fn exact_leaf(value: Value, key_bytes: &[u8]) -> Result<(String, Value), EntityTreeRestoreError> {
+fn exact_leaf(
+    value: Value,
+    namespace_tag: u8,
+    key_bytes: &[u8],
+) -> Result<(String, Value), EntityTreeRestoreError> {
     let leaf = value.as_object().ok_or_else(|| invalid("LEAF_OBJECT"))?;
     let mut fields = leaf.keys().map(String::as_str).collect::<Vec<_>>();
     fields.sort_unstable();
@@ -75,8 +78,8 @@ fn exact_leaf(value: Value, key_bytes: &[u8]) -> Result<(String, Value), EntityT
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("LEAF_KEY"))?
         .to_owned();
-    let encoded = encode_raw_text_key(&key)
-        .map_err(|error| EntityTreeRestoreError::Radix(error.to_string()))?;
+    let encoded = EntityTreeProjectionDescriptor::leaf_key(namespace_tag, &key)
+        .map_err(EntityTreeRestoreError::Radix)?;
     if encoded != key_bytes {
         return Err(invalid(format!("LEAF_KEY_BYTES:{key}")));
     }
@@ -121,7 +124,7 @@ pub fn hydrate_entity_tree(
             .get(leaf_prefix.len()..)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| invalid("LEAF_STORAGE_KEY"))?;
-        let (key, value) = exact_leaf(decode_storage_payload(bytes)?, key_bytes)?;
+        let (key, value) = exact_leaf(decode_storage_payload(bytes)?, namespace_tag, key_bytes)?;
         leaves.push((key_bytes.to_vec(), key, value));
         used_keys.insert(storage_key.clone());
     }

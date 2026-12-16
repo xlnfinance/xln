@@ -1,5 +1,5 @@
 /**
- * bun run stand:run --reason dispute-ack --timeout-ms 180000 -- bun --no-env-file core/__tests__/fixtures/hlt/parity/dispute-ack/run.ts
+ * bun run stand:run --reason dispute-ack --timeout-ms 60000 -- bun --no-env-file core/__tests__/fixtures/hlt/parity/dispute-ack/run.ts
  *
  * Keep each signed WAL and replay DB for inspection. No live chain or external database is used.
  */
@@ -65,7 +65,7 @@ const runCase = (mode: Mode) => {
     '--users', '2', '--workload', 'dispute-ack', '--output', join(root, 'recording-manifest.json'),
   ]);
   runStage(root, 'replay', [join(import.meta.dir, 'replay.ts'), root, binary]);
-  console.log(`DISPUTE_ACK_OK mode=${mode} frames=${mode === 'same-frame' ? 1 : 2} ts=W1 rust=W1`);
+  console.log(`DISPUTE_ACK_OK mode=${mode} frames=${mode === 'same-frame' ? 1 : 2} ts=W1,W4 rust=W1,W4`);
 };
 
 for (const mode of modes) runCase(mode);

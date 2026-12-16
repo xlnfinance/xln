@@ -154,21 +154,9 @@ fn peer_account(peer: &str) -> Result<AccountId, EntityKernelError> {
 /// every canonical `0x…` hashlock under the same Patricia prefix and defeats
 /// physical sharding even though the financial identifier itself is uniform.
 fn paybook_key(hashlock: &str) -> Result<Vec<u8>, EntityKernelError> {
-    let payload = hashlock
-        .strip_prefix("0x")
-        .filter(|payload| {
-            payload.len() == 64
-                && payload
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        })
-        .ok_or_else(|| EntityKernelError::htlc("PAYBOOK_HASHLOCK_INVALID"))?;
-    let bytes =
-        hex::decode(payload).map_err(|_| EntityKernelError::htlc("PAYBOOK_HASHLOCK_INVALID"))?;
-    if bytes.len() != 32 {
-        return Err(EntityKernelError::htlc("PAYBOOK_HASHLOCK_INVALID"));
-    }
-    Ok(bytes)
+    xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(hashlock)
+        .map(Vec::from)
+        .ok_or_else(|| EntityKernelError::htlc("PAYBOOK_HASHLOCK_INVALID"))
 }
 
 pub(crate) struct PaybookEffects<'a> {
@@ -561,19 +549,16 @@ fn apply_final_prepared(
     started_at_ms: Option<u64>,
     effects: &mut PaybookEffects<'_>,
 ) -> Result<(), EntityKernelError> {
-    let existing = paybook.entry(state, tx.hashlock.as_str())?.cloned();
-    if let Some(mut entry) = existing {
-        entry.inbound_entity = Some(commit.account_id.clone());
-        paybook.put(entry)?;
-    } else {
-        paybook.put(PaybookEntry {
+    let mut entry = match paybook.entry(state, tx.hashlock.as_str())? {
+        Some(existing) => existing.clone(),
+        None => PaybookEntry {
             hashlock: tx.hashlock.as_str().to_string(),
             description: description.cloned().filter(|value| !value.is_empty()),
             token_id: Some(tx.token_id.get()),
             amount: Some(tx.amount.clone()),
             started_at_ms,
             originated: false,
-            inbound_entity: Some(commit.account_id.clone()),
+            inbound_entity: None,
             outbound_entity: None,
             inbound_settled: false,
             outbound_settled: false,
@@ -584,29 +569,15 @@ fn apply_final_prepared(
             revealed_on_chain: false,
             pending_fee: None,
             created_timestamp: state.timestamp,
-        })?;
-    }
+        },
+    };
     // Persist the verified preimage before the payer can withhold its ACK.
-    let mut entry = paybook
-        .entry(state, tx.hashlock.as_str())?
-        .cloned()
-        .ok_or_else(|| EntityKernelError::htlc("PAYBOOK_ENTRY_WRITE_MISSING"))?;
-    entry.secret = Some(secret.to_ascii_lowercase());
-    entry.secret_ack_pending = true;
-    entry.secret_ack_started_at = Some(state.timestamp);
-    entry.secret_ack_deadline_at = Some(
-        state
-            .timestamp
-            .checked_add(SECRET_ACK_TIMEOUT_MS)
-            .ok_or_else(|| EntityKernelError::htlc("HTLC_SECRET_ACK_DEADLINE_OVERFLOW"))?,
-    );
+    let secret = secret.to_ascii_lowercase();
+    entry.inbound_entity = Some(commit.account_id.clone());
+    entry.secret = Some(secret.clone());
+    entry.arm_secret_ack(state.timestamp)?;
     paybook.put(entry)?;
-    queue_secret(
-        effects,
-        &commit.account_id,
-        &tx.lock_id,
-        &secret.to_ascii_lowercase(),
-    );
+    queue_secret(effects, &commit.account_id, &tx.lock_id, &secret);
     Ok(())
 }
 
@@ -734,16 +705,15 @@ pub(crate) fn committed_htlc_lock(
     let prepared = validate_binding(commit, tx, &state.entity_id, context)?;
     // The payee knows our hashlock and secret. Without equal token and amount it
     // could send one unit back and have our full payment reported as received.
+    let existing = paybook.entry(state, tx.hashlock.as_str())?;
     let closes_self_cycle = matches!(prepared.outcome, HtlcPreparedOutcome::Final { .. })
-        && paybook
-            .entry(state, tx.hashlock.as_str())?
-            .is_some_and(|route| {
-                route.originated
-                    && route.inbound_entity.is_none()
-                    && route.token_id == Some(tx.token_id.get())
-                    && route.amount.as_ref() == Some(&tx.amount)
-            });
-    if paybook.entry(state, tx.hashlock.as_str())?.is_some() && !closes_self_cycle {
+        && existing.is_some_and(|route| {
+            route.originated
+                && route.inbound_entity.is_none()
+                && route.token_id == Some(tx.token_id.get())
+                && route.amount.as_ref() == Some(&tx.amount)
+        });
+    if existing.is_some() && !closes_self_cycle {
         queue_error(
             effects,
             &commit.account_id,
@@ -1480,15 +1450,23 @@ mod key_tests {
         }
     }
 
-    /// What the originator answers when `payer` locks 50 of token 1 under the
-    /// hashlock of our own payment of `amount` of `token_id`.
-    fn answer_to_returned_lock(token_id: u16, amount: u64) -> (HtlcResolveOutcome, Option<String>) {
+    /// A second Account locks 50 of token 1 under an already active hashlock.
+    fn answer_to_returned_lock(
+        token_id: u16,
+        amount: u64,
+        original_payer: Option<&str>,
+    ) -> (HtlcResolveOutcome, Option<String>) {
         let (hashlock, secret) = evidence();
         let (commit, tx) = inbound_lock(&hashlock);
         let mut state = EntityStateSlice::empty("local", 1_000);
-        let mut entry = route(&hashlock, None);
-        entry.originated = true;
-        entry.outbound_entity = Some("outbound".into());
+        let mut entry = route(&hashlock, original_payer);
+        if original_payer.is_some() {
+            entry.secret = Some(secret.clone());
+            entry.arm_secret_ack(state.timestamp).unwrap();
+        } else {
+            entry.originated = true;
+            entry.outbound_entity = Some("outbound".into());
+        }
         entry.token_id = Some(token_id);
         entry.amount = Some(amount.into());
         state.paybook = PaybookState::from_entries([entry], 0.into()).unwrap();
@@ -1542,12 +1520,21 @@ mod key_tests {
     }
 
     #[test]
+    fn second_payer_cannot_replace_an_active_secret_wait() {
+        let (answer, inbound) = answer_to_returned_lock(1, 50, Some("first"));
+        assert!(
+            matches!(answer, HtlcResolveOutcome::Error { reason: Some(reason) } if reason == "hashlock_already_active")
+        );
+        assert_eq!(inbound.as_deref(), Some("first"));
+    }
+
+    #[test]
     fn only_our_exact_payment_coming_back_proves_its_receipt() {
-        let (outcome, inbound) = answer_to_returned_lock(1, 50);
+        let (outcome, inbound) = answer_to_returned_lock(1, 50, None);
         assert!(matches!(outcome, HtlcResolveOutcome::Secret { .. }));
         assert_eq!(inbound.as_deref(), Some("payer"));
         for (token_id, amount) in [(1, 1_000), (2, 50)] {
-            let (outcome, inbound) = answer_to_returned_lock(token_id, amount);
+            let (outcome, inbound) = answer_to_returned_lock(token_id, amount, None);
             let HtlcResolveOutcome::Error { reason } = outcome else {
                 panic!("a different payment closed our cycle: {outcome:?}");
             };

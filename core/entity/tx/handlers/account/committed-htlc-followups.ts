@@ -111,9 +111,8 @@ const applyPreparedHtlcOutcome = (
   const existingRoute = bookIntentSlot.getPaybookEntry(ctx.newState, lock.hashlock);
   const closesOriginatedSelfCycle = closesOwnCircularPayment(existingRoute, lock, prepared.outcome);
   if ((existingRoute && !closesOriginatedSelfCycle) || prepared.outcome.kind === 'reject') {
-    const reason = existingRoute
-      ? 'hashlock_already_active'
-      : prepared.outcome.kind === 'reject' ? prepared.outcome.reason : 'hashlock_already_active';
+    const reason = !existingRoute && prepared.outcome.kind === 'reject'
+      ? prepared.outcome.reason : 'hashlock_already_active';
     ctx.accountTxs.push({ accountId: inboundEntity, tx: {
       type: 'htlc_resolve', data: { lockId: lock.lockId, outcome: 'error', reason },
     } });
@@ -121,24 +120,20 @@ const applyPreparedHtlcOutcome = (
     return;
   }
   if (prepared.outcome.kind === 'final') {
-    if (closesOriginatedSelfCycle) {
-      const writableRoute = bookIntentSlot.getPaybookEntryForWrite(ctx.newState, lock.hashlock);
-      if (!writableRoute) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${lock.hashlock}`);
-      writableRoute.inboundEntity = inboundEntity;
-    } else {
-      bookIntentSlot.putPaybookEntry(ctx.newState, lock.hashlock, {
-        hashlock: lock.hashlock, tokenId: lock.tokenId, amount: lock.amount,
-        ...(prepared.outcome.startedAtMs !== undefined ? { startedAtMs: prepared.outcome.startedAtMs } : {}),
-        ...(prepared.outcome.description ? { description: prepared.outcome.description } : {}),
-        inboundEntity, createdTimestamp: ctx.newState.timestamp,
-      });
-    }
-    // The verified onion preimage must survive a payer withholding the ACK.
-    // Persist recovery evidence and arm enforcement before exposing it.
-    const route = bookIntentSlot.getPaybookEntryForWrite(ctx.newState, lock.hashlock);
+    const route: PaybookEntry | undefined = closesOriginatedSelfCycle
+      ? bookIntentSlot.getPaybookEntryForWrite(ctx.newState, lock.hashlock)
+      : {
+          hashlock: lock.hashlock, tokenId: lock.tokenId, amount: lock.amount,
+          ...(prepared.outcome.startedAtMs !== undefined ? { startedAtMs: prepared.outcome.startedAtMs } : {}),
+          ...(prepared.outcome.description ? { description: prepared.outcome.description } : {}),
+          createdTimestamp: ctx.newState.timestamp,
+        };
     if (!route) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${lock.hashlock}`);
+    // Persist the verified preimage before the payer can withhold its ACK.
+    route.inboundEntity = inboundEntity;
     route.secret = prepared.outcome.secret.toLowerCase();
     armPaymentSecretAckTimeout(ctx.newState, route);
+    if (!closesOriginatedSelfCycle) bookIntentSlot.putPaybookEntry(ctx.newState, lock.hashlock, route);
     ctx.accountTxs.push({ accountId: inboundEntity, tx: {
       type: 'htlc_resolve', data: { lockId: lock.lockId, outcome: 'secret', secret: route.secret },
     } });

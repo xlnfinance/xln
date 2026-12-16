@@ -23,6 +23,19 @@ pub(crate) struct EntityTreeProjectionDescriptor {
     pub(crate) leaf_count: usize,
 }
 
+impl EntityTreeProjectionDescriptor {
+    // Only Paybook paths use raw hashlocks. Other namespaces can also have
+    // hex-looking keys, but their length-prefixed text encoding is committed.
+    pub(crate) fn leaf_key(namespace_tag: u8, key: &str) -> Result<Vec<u8>, String> {
+        if namespace_tag == 1 {
+            return xln_rscore_protocol::hex_util::decode_canonical_hex_array::<32>(key)
+                .map(Vec::from)
+                .ok_or_else(|| "PAYBOOK_HASHLOCK_INVALID".to_owned());
+        }
+        xln_rscore_protocol::encode_raw_text_key(key).map_err(|error| error.to_string())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EntityCheckpointProjectionMetadata {
     entity_id: [u8; 32],

@@ -205,6 +205,22 @@ describe('same-frame incoming HTLC followup', () => {
     expect(fixture.state.paybook.entries.get(hashlock)).toMatchObject({ inboundEntity: fixture.from, amount: 10n, tokenId: 1 });
   });
 
+  test('a second payer cannot replace an active secret wait', async () => {
+    const first = setup('final');
+    await applyLock(first);
+    applyBookIntentProgram(first.state, first.program);
+    const original = first.state.paybook.entries.get(hashlock);
+    expect(original).toMatchObject({ inboundEntity: first.from, secret, secretAckPending: true });
+    const second = setup('final', { from: id('a'), frameHash: id('b'), state: first.state });
+    await applyLock(second);
+    expect(second.accountTxs).toEqual([{
+      accountId: second.from,
+      tx: { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'error', reason: 'hashlock_already_active' } },
+    }]);
+    applyBookIntentProgram(second.state, second.program);
+    expect(second.state.paybook.entries.get(hashlock)).toEqual(original);
+  });
+
   test('committed downstream resolution queues upstream once across exact replay with a deterministic deadline', () => {
     const state = paymentState([[hashlock, { hashlock, tokenId: 1, amount: 10n, inboundEntity: id('1'), outboundEntity: id('3'), createdTimestamp: 1 }]]);
     state.timestamp = 10;

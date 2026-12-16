@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { getJHistoryRegistrationBaseHeight } from '../../../../../jurisdiction/machine/history-consensus';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveHtlcTimingProfile } from '../../../../../config/constants';
+import { armPaymentSecretAckTimeout } from '../../../../../books/pay/lifecycle';
+import { hashHtlcSecret } from '../../../../../protocol/htlc/utils';
 import { caseDirectory } from './workspace';
 import {
   buildRuntimeRecoveryBundle, closeRuntimeDb, closeInfraDb, createEmptyEnv,
   enqueueRuntimeInput, getRuntimeStorageDb, getRuntimeWalDb, hasRuntimeWork,
-  processRuntime, readPersistedFrameJournal, saveEnvToDB,
+  processRuntime, readPersistedFrameJournal, readPersistedRuntimeActivityJournal, saveEnvToDB,
 } from '../../../../../runtime';
 import { applyRuntimeStorageChanges } from '../../../../../runtime/observability/env-events';
 import { readHltWalFrames } from '../../../../../scripts/operations/hlt/replay/recording-wal';
@@ -83,8 +86,12 @@ const sign = async (party: typeof hub, hash: string) => {
   assert(signature && signature !== '0x', 'Missing Account signature');
   return signature;
 };
+const secret = '0x' + '5e'.repeat(32);
+const hashlock = hashHtlcSecret(secret);
 const price = 25_000_000n;
 const chainId = 31337;
+// Exercise both the normal ACK deadline and the earlier enforcement reserve.
+const timelock = env.state.timestamp + (mode === 'same-frame' ? 180_000 : 120_000);
 const pairId = '1/2';
 const adapter = await createJAdapter({ mode: 'browservm', chainId });
 
@@ -156,7 +163,25 @@ const fixture = async () => {
     for (const change of result.bookUpdates) replaceOrderbookPair(ext, change.pairId, change.book);
   };
   add(maker.id, a, ask);
+  // The same signed proposal collects a payment. Its ACK must win over
+  // the secret timeout even when the other Account freezes in this frame.
+  const payment = { hashlock, inboundEntity: maker.id, secret, amount: 100n, tokenId: 1, createdTimestamp: state.timestamp };
+  armPaymentSecretAckTimeout(state, payment);
+  state.paybook.entries.set(hashlock, payment);
+  for (const side of [a, peer]) {
+    const senderIsLeft = side.state.leftEntity === maker.id;
+    const delta = side.state.deltas.get(payment.tokenId);
+    assert(delta);
+    const hold = senderIsLeft ? 'leftHold' : 'rightHold';
+    putTestAccountDelta(side, { ...delta, [hold]: delta[hold] + payment.amount });
+    side.state.locks = side.state.locks.updated(hashlock, {
+      lockId: hashlock, hashlock, senderIsLeft, tokenId: payment.tokenId, amount: payment.amount,
+      createdHeight: 1, createdTimestamp: state.timestamp, timelock: BigInt(timelock), revealBeforeHeight: 1_000,
+    });
+  }
   a.mempool = [{
+    type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'secret', secret },
+  }, {
     type: 'swap_resolve', data: {
       offerId: prior.offerId,
       ...buildSwapResolveDataFromOrderbookFill(prior, prior.giveAmount, prior.wantAmount, false),
@@ -296,6 +321,14 @@ const run = async () => {
   const book = initial.orderbookExt?.books.get(pairId);
   assert(book && book.orders.size === 2 && account(buyer.id).status === 'active');
   const rows = [...book.orders].map(([id, order]) => [id, order.qtyLots, order.seq, order.priceTicks]);
+  // Scenario Runtime advances by 100ms per frame. Start the external dispute
+  // just before the ACK, so its own finalization deadline is still in the future.
+  const ackDeadline = initial.paybook.entries.get(hashlock)?.secretAckDeadlineAt;
+  assert(ackDeadline);
+  const reserveAt = timelock - resolveHtlcTimingProfile(chainId).enforcementReserveMs;
+  const dueAt = mode === 'same-frame' ? ackDeadline : reserveAt;
+  assert(dueAt > env.state.timestamp && dueAt === Math.min(ackDeadline, reserveAt));
+  env.state.timestamp = dueAt - 100 * expectedFrames;
   const event = await externalDispute();
   await adapter.stopWatchingAndWait();
   const observed = env.runtimeMempool.runtimeTxs.some(tx => tx.type === 'observeJRange'
@@ -323,6 +356,8 @@ const run = async () => {
   await drain('ack');
   frozen();
   const seller = account(maker.id);
+  assert.equal(seller.status, 'active');
+  assert(!seller.state.locks.has(hashlock) && !local().paybook.entries.has(hashlock));
   assert.equal(seller.currentHeight, 1);
   assert.equal(seller.currentFrame.stateHash, pendingHash);
   assert(!seller.state.swapOffers.has(prior.offerId));
@@ -363,7 +398,21 @@ const run = async () => {
   assert.equal(runtimeFrameHashes.length, expectedFrames);
   assert.deepEqual(observations, [checkpoint.height + 1]);
   assert.deepEqual(receipts, [checkpoint.height + expectedFrames]);
+  const last = frames.at(-1);
+  assert(last);
+  assert.equal(last.timestamp, dueAt);
+  const jobs = last.runtimeInput.entityInputs.flatMap(input =>
+    (input.entityTxs ?? []).flatMap(tx => tx.type === 'scheduledWake' ? tx.data.jobs : []));
+  assert.deepEqual(jobs.filter(job => job.id === 'htlc-secret-ack:' + hashlock),
+    [{ kind: 'hook', id: 'htlc-secret-ack:' + hashlock, dueAt }]);
+  const activity = await readPersistedRuntimeActivityJournal(env, last.height);
+  const paid = activity?.logs.filter(log => log.message === 'HtlcReceived');
+  assert(paid?.length === 1);
+  assert.equal(paid[0]?.data?.['hashlock'], hashlock);
+  assert.equal(paid[0]?.data?.['tokenId'], 1);
+  assert.equal(paid[0]?.data?.['amount'], '100');
   const report = {
+    dueAt, ackDeadline, reserveAt, hashlock, received: paid.length,
     mode, runtimeId, hub: hub.id, maker: maker.id, buyer: buyer.id, event, pendingHash,
     baseHeight: checkpoint.height, observationHeight: observations[0], ackHeight: receipts[0],
     rows, tradeCount: final.tradeCount, runtimeFrameHashes,

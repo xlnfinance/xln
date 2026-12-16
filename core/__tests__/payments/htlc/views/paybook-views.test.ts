@@ -31,5 +31,6 @@ describe('Paybook views', () => {
     expect(isSecretAckPendingPayment(payment)).toBe(true);
     expect(isDisputeReadyPayment(payment, 149, 150)).toBe(false);
     expect(isDisputeReadyPayment(payment, 150, 150)).toBe(true);
+    expect(isSecretAckPendingPayment({ ...payment, inboundSettled: true })).toBe(false);
   });
 });
