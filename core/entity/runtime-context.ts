@@ -3,7 +3,7 @@ import type { CertifiedBoardNodeStore } from '../types/entity-board-registry';
 import type { JReplica } from '../types/jurisdiction-runtime';
 import type { LogCategory } from '../types/logging';
 import type { EntityReplica, EntityState } from './types';
-import type { EntityInfraContext } from '../types/entity/infra-context';
+import type { EntityInfraContext, FailedEntityProposal } from '../types/entity/infra-context';
 import type { AccountAuthorityExecutionScope } from '../account/consensus/context';
 import type { AccountInput, AccountReplica } from '../types/account';
 import type { EntityTx } from '../types/entity-tx';
@@ -120,6 +120,8 @@ export interface EntityRuntimeContext {
     observeOnlineEntityIds?: (entityIds: readonly string[]) => ReadonlySet<string>;
     /** Exact WAL-committed contexts installed only while replaying one Runtime frame. */
     replayEntityContexts?: Map<string, EntityInfraContext>;
+    /** Failed attempts of this Runtime frame. `journaled` is what replay still has to repeat, empty while live. */
+    failedEntityProposals?: { journaled: FailedEntityProposal[]; recorded: FailedEntityProposal[] };
     accountJClaimNodes?: AccountJClaimNodeStore;
     pendingAccountJClaimNodes?: AccountJClaimNodeStore;
     pendingAccountJClaimNodeDeletes?: Set<string>;

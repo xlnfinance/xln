@@ -30,13 +30,12 @@ work committed beside it is never rolled back.
   production WARN threshold). The E2E fatal-log scanner treats these as audit lines, not halts:
   typed business rejections (e.g. insufficient HTLC capacity) are exercised on purpose.
 - TS: `runtime.entity_inputs` → `entity_input.batch_tx_evicted` (warn): a deferred proposal
-  attempt rejected its last tx and the Runtime evicted it from the mempool. The infra context
-  that attempt consumed is journaled in the WAL under `entity:signer:height` (set-if-absent,
-  `core/runtime/mempool/entity-inputs.ts`) so recovery replay rebuilds the same attempt,
-  rejects the same tx and evicts it identically instead of failing with
-  `ENTITY_REPLAY_CONTEXT_MISSING` (company-ipo scenario, 2-of-3 board, seed-dependent).
-- Rust: stderr `[ERROR][reject] entity tx rejected and dropped …` and
-  `[ERROR][reject] inbound account input rejected and dropped …`.
+  attempt rejected its last tx and the Runtime evicted it from the mempool.
+- Replay repeats every eviction. A failure that depends on State alone is derived again. An attempt with
+  HTLC work also read live routes and profiles, and the WAL keeps only the committed frame's context, so
+  the frame's `runtimeInput.failedEntityProposals` names the rejected tx of each such attempt instead.
+- Rust: stderr `[ERROR][reject] entity tx rejected and dropped …` and, for a peer's
+  Account input, `RSCORE_ENTITY_OUTER_COMMAND_EVICTED:…:accountInput:…`.
 
 Every such line in a test, scenario or stand run is a bug to investigate (fail-fast makes
 it a halt). In production it is the audit trail of peers to inspect.

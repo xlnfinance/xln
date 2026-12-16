@@ -17,7 +17,7 @@ import { timePerfPhase } from '../../../support/performance/profile';
 import { countOp } from '../../../support/performance/op-counters';
 import { preparedHtlcBindingKey } from '../../../types/entity/htlc-infra-context';
 import { collectInboundHtlcBindingKeys } from '../../../books/pay/materialize-context';
-import { materializeEntityInfraContext, replayEntityContextsInstalled } from './infra-context';
+import { materializeEntityInfraContext, proposalNeedsHtlcInfra, replayEntityContextsInstalled } from './infra-context';
 
 const DUMMY_ROOT = `0x${'00'.repeat(32)}`;
 const MAX_FIT_ATTEMPTS = 16;
@@ -244,7 +244,10 @@ export const fitEntityProposalToWireBudget = async (
   // Reuse the WAL context so replay does not rematerialize gossip/HTLC, but
   // still defer the mempool tail. Taking every current mempool tx here can
   // make live-head replica metadata diverge from the certified replay head.
-  if (usePersistedReplayContext && replayEntityContextsInstalled(env)) {
+  // An attempt without HTLC work reads State alone: replay derives the same context, also for an attempt that left no frame.
+  if (
+    usePersistedReplayContext && replayEntityContextsInstalled(env) && proposalNeedsHtlcInfra(replica.state, params.proposalTxs)
+  ) {
     const entityContext = await materializeEntityInfraContext(env, replica, params.proposalTxs, {
       usePersistedReplayContext: true,
     });

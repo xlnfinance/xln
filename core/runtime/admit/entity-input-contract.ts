@@ -18,7 +18,7 @@ import {
   readRuntimePerfSlowMs,
 } from '../../support/performance/runtime-flags.ts';
 import { createStructuredLogger } from '../../support/logger.ts';
-import type { EntityInfraContext } from '../../types/entity/infra-context.ts';
+import type { EntityInfraContext, FailedEntityProposal } from '../../types/entity/infra-context.ts';
 
 export const entityInputLog = createStructuredLogger('runtime.entity_inputs');
 
@@ -171,6 +171,8 @@ export interface RuntimeEntityInputApplyOptions {
   isReplay: boolean;
   routingDeps: RuntimeEntityRoutingDeps;
   beforeEntityApply?: (entityId: string) => void;
+  /** Replay only: the failed attempts that the WAL's applied input names, in order. */
+  journaledFailures?: readonly FailedEntityProposal[];
 }
 
 export type RuntimeEntityInputBatchContext = {
@@ -188,6 +190,7 @@ export type RuntimeEntityInputBatchContext = {
   externalApplyMs: number;
   immediateCrossJApplyMs: number;
   entityCommitInputShapes: Map<string, string>;
+  failedEntityProposals: FailedEntityProposal[];
 };
 
 export const createRuntimeEntityInputBatchContext = (
@@ -207,4 +210,5 @@ export const createRuntimeEntityInputBatchContext = (
   externalApplyMs: 0,
   immediateCrossJApplyMs: 0,
   entityCommitInputShapes: new Map(),
+  failedEntityProposals: [],
 });

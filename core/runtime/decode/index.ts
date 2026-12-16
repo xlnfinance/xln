@@ -4,6 +4,7 @@ import {
   requireExactBoundaryKeys,
 } from '../../protocol/boundary-validation';
 import type { RuntimeInput } from '../types';
+import type { FailedEntityProposal } from '../../types/entity/infra-context';
 import { toUnixMs, type UnixMs } from '../../protocol/units';
 import {
   assertWireEntityInput,
@@ -15,7 +16,7 @@ import { validateJInputs } from './j-schema';
 
 const requireInputArray = (
   input: Record<string, unknown>,
-  field: 'runtimeTxs' | 'entityInputs' | 'jInputs',
+  field: 'runtimeTxs' | 'entityInputs' | 'jInputs' | 'failedEntityProposals',
   code: string,
 ): unknown[] => {
   const entries = input[field];
@@ -47,6 +48,19 @@ const decodeRuntimeEntityInput = (
   `${code}_ENTITY_INPUT_INVALID:index=${index}`,
 ));
 
+const decodeFailedEntityProposal = (value: unknown, code: string): FailedEntityProposal => {
+  const entry = requireBoundaryRecord(value, code);
+  requireExactBoundaryKeys(entry, ['entityId', 'signerId', 'height', 'txCount', 'rejectedIndex'], [], code);
+  const { entityId, signerId } = entry;
+  if (typeof entityId !== 'string' || typeof signerId !== 'string') throw new Error(code);
+  return {
+    entityId, signerId,
+    height: requireBoundaryInteger(entry['height'], code),
+    txCount: requireBoundaryInteger(entry['txCount'], code),
+    rejectedIndex: requireBoundaryInteger(entry['rejectedIndex'], code),
+  };
+};
+
 export const decodeRuntimeInput = (
   value: unknown,
   code: string,
@@ -55,7 +69,7 @@ export const decodeRuntimeInput = (
   requireExactBoundaryKeys(
     input,
     ['runtimeTxs', 'entityInputs'],
-    ['jInputs', 'timestamp', 'queuedAt'],
+    ['jInputs', 'timestamp', 'queuedAt', 'failedEntityProposals'],
     `${code}_FIELDS_INVALID`,
   );
   const runtimeTxs = requireInputArray(input, 'runtimeTxs', code);
@@ -91,6 +105,10 @@ export const decodeRuntimeInput = (
   const queuedAt = input['queuedAt'] === undefined
     ? undefined
     : toUnixMs(requireBoundaryInteger(input['queuedAt'], `${code}_QUEUED_AT_INVALID`));
+  const failedEntityProposals = input['failedEntityProposals'] === undefined
+    ? undefined
+    : requireInputArray(input, 'failedEntityProposals', code).map((entry, index) =>
+        decodeFailedEntityProposal(entry, `${code}_FAILED_PROPOSAL_INVALID:index=${index}`));
   return {
     runtimeTxs: runtimeTxs as RuntimeInput['runtimeTxs'],
     entityInputs: decodedEntityInputs,
@@ -99,6 +117,7 @@ export const decodeRuntimeInput = (
       : { jInputs: jInputs as NonNullable<RuntimeInput['jInputs']> }),
     ...(timestamp === undefined ? {} : { timestamp }),
     ...(queuedAt === undefined ? {} : { queuedAt }),
+    ...(failedEntityProposals === undefined ? {} : { failedEntityProposals }),
   };
 };
 
@@ -113,6 +132,7 @@ export const decodeLocalRuntimeInput = (
   code: string,
 ): DecodedRuntimeInput => {
   const input = decodeRuntimeInput(value, code);
+  if (input.failedEntityProposals) throw new Error(`${code}_FAILED_PROPOSALS_FORBIDDEN`);
   input.entityInputs.forEach((entityInput, index) =>
     assertWireEntityInput(entityInput, `${code}_ENTITY_INPUT_${index}`));
   if (input.jInputs) validateJInputs(input.jInputs, `${code}_J_INPUTS`);

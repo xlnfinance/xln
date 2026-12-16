@@ -69,6 +69,7 @@ import { cumulativeMarksToPhases, snapshotPerfPhases } from '../../../support/pe
 import { assertHtlcPreparedInfraContext, startInboundLayerPriming } from '../../../books/pay/materialize-context';
 import { requireEntityEncryptionPrivateKey } from '../../auth/crypto';
 import { assertEntityInfraContextAuthority } from '../frame/infra-context-validation';
+import { recordFailedEntityProposal, repeatFailedEntityProposal } from './infra-context';
 import {
   getBoardHandoverFrameConfig,
   getBoardHandoverLeaderState,
@@ -507,12 +508,7 @@ const fitAndApplyEntityProposal = async (
     resolveEntityProposalTimestamp(env, workingReplica.state),
     !fitted.replayed,
     'reject',
-  ).catch((error: unknown) => {
-    // The Runtime journals this context when the eviction leaves no frame:
-    // live consumed it, so replay must find it instead of a missing key.
-    if (error instanceof MalformedEntityFrameInputError) error.attemptedEntityContext ??= fitted.entityContext;
-    throw error;
-  });
+  );
   profile.checkpoint('frameApply');
   if (!shouldKeepPreparedEntityFrame(selection, applied.accountsToProposeFramesCount)) {
     await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
@@ -720,7 +716,15 @@ const buildEntityProposal = async (
   selection: EntityProposalSelection,
   profile: ProposalProfile,
 ): Promise<CertifiedEntityProposal | null> => {
-  const prepared = await fitAndApplyEntityProposal(context, selection, profile);
+  const { env, workingReplica } = context;
+  let prepared: PreparedEntityProposal | null;
+  try {
+    repeatFailedEntityProposal(env, workingReplica, selection);
+    prepared = await fitAndApplyEntityProposal(context, selection, profile);
+  } catch (error) {
+    recordFailedEntityProposal(env, workingReplica, selection.proposalTxs, error);
+    throw error;
+  }
   return prepared ? certifyEntityProposal(context, selection, prepared, profile) : null;
 };
 

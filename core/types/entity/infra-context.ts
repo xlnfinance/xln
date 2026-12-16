@@ -20,3 +20,19 @@ export type EntityInfraContext = Readonly<{
   }>>;
   htlc: HtlcPreparedInfraContext;
 }>;
+
+/**
+ * One failed proposal attempt whose transactions read live infrastructure: routes, profiles, liveness.
+ * The WAL keeps the context of the committed frame only, and this attempt saw another one or none, so
+ * replay cannot derive the failure again. It repeats this outcome instead. Every other failure depends
+ * on State alone, and replay derives it.
+ */
+export type FailedEntityProposal = Readonly<{
+  entityId: string;
+  signerId: string;
+  /** Entity height that the attempt was building. */
+  height: number;
+  /** Transactions in the attempt, and the position of the rejected one. */
+  txCount: number;
+  rejectedIndex: number;
+}>;

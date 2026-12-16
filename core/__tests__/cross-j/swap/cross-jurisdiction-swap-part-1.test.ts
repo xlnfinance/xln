@@ -1160,7 +1160,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(waitingReplay.digest()).toBe(waiting.digest());
 
     // With work of its own in the same Runtime frame, the source Hub gives up that first retry and then commits
-    // the same height. Replay finds the later context at the retry, and must give up the same way.
+    // the same height. Replay must give the first retry its own context, never the later one.
     const [busy, busyReplay] = [fixture(true), fixture(true)];
     const worked = await apply(busy, undefined, [busy.ownWork]);
     expect(worked.localCrossJurisdictionEventTrace[0]).toMatchObject({ entityId: busy.ownWork.entityId, entityTxs: [] });
@@ -1168,7 +1168,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     await apply(busyReplay, new Map(worked.entityContexts), [busyReplay.ownWork]);
     expect(busyReplay.digest()).toBe(busy.digest());
 
-    // A context that a committed frame did leave in the WAL, and that is lost since, is never taken for such a retry.
+    // A context that a committed frame left in the WAL, and that is lost since, still fails the journal.
     const lostKey = [...committed.entityContexts].find(([, context]) => context.height === 3)![0];
     const lost = new Map([...committed.entityContexts].filter(([key]) => key !== lostKey));
     const result = await apply(damaged, lost);
@@ -1178,7 +1178,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     } as unknown as PersistedFrameJournal, 1, {
       ...result, appliedRuntimeInput: { runtimeTxs: [], entityInputs: result.appliedEntityInputs },
     } as unknown as Parameters<typeof verifyRecoveryJournalFrame>[3], { count: 0, digest: '' } as never))
-      .toThrow('RECOVERY_JOURNAL_REPLICA_META_DIGEST_MISMATCH');
+      .toThrow('RECOVERY_JOURNAL_ENTITY_CONTEXTS_MISMATCH');
   });
 
   test('hub sibling cascade commits both Entity frames in one Runtime input pass', async () => {

@@ -28,11 +28,8 @@ import {
   atomicPairInputsMatch,
 } from '../admit/entity-input-atomic.ts';
 import { drainImmediateCrossJurisdictionOutputs } from '../admit/entity-input-output.ts';
-import {
-  collectRuntimeEntityContext,
-  describeEntityInputCommitShape,
-} from '../admit/entity-context-collection.ts';
-import type { EntityInfraContext } from '../../types/entity/infra-context';
+import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
+import type { FailedEntityProposal } from '../../types/entity/infra-context';
 import { getPerfMs } from '../../support/time';
 
 export {
@@ -58,6 +55,8 @@ export type RuntimeEntityInputBatchResult = RuntimeEntityInputApplyResult & {
   rejectedIngress: readonly RejectedEntityIngressEvidence[];
   /** Inputs after a rejected atomic pair, in order: they open the next Runtime frame. */
   deferredEntityInputs: readonly RoutedEntityInput[];
+  /** Failed attempts that replay must repeat; they go into the applied input of the WAL. */
+  failedEntityProposals: FailedEntityProposal[];
 };
 
 const rejectedInputEvidence = (
@@ -83,7 +82,7 @@ const evictRejectedProposalTx = (
   eviction: number,
   flushIndex: number,
   rejectedIngress: RejectedEntityIngressEvidence[],
-): { retry: boolean; evictedAttemptContext: EntityInfraContext | undefined } => {
+): boolean => {
   const { entityId, signerId } = input;
   const cause = error instanceof RuntimeEntityInputApplyError ? error.cause : undefined;
   const replica = resolveEntityInputReplica(env, input).replica;
@@ -121,10 +120,7 @@ const evictRejectedProposalTx = (
       txType: cause.txType,
     });
   }
-  const evictedAttemptContext = cause.attemptedEntityContext;
-  if (eviction + 1 < MAX_REPLICA_FLUSH_EVICTIONS || replica.mempool.length === 0) {
-    return { retry: true, evictedAttemptContext };
-  }
+  if (eviction + 1 < MAX_REPLICA_FLUSH_EVICTIONS || replica.mempool.length === 0) return true;
   // Bounded work per frame: the rest of this replica's queue waits for the
   // next wake instead of costing another rebuild now. A typed rejection of the
   // attempt, never a Runtime halt.
@@ -146,33 +142,7 @@ const evictRejectedProposalTx = (
     sourceRuntimeId: undefined,
     rejectionCode: 'ENTITY_FLUSH_EVICTION_CAP',
   });
-  return { retry: false, evictedAttemptContext };
-};
-
-/**
- * A proposal attempt that ended in eviction still consumed live infra context.
- * Replay looks that context up by replica and height before it can apply and
- * reject the same tx, so journal it when no certified frame recorded one at
- * the same key. It runs last: a sibling's command may still commit this height
- * after the eviction, and its context is the authoritative one.
- */
-const journalEvictedAttemptContext = (
-  input: RoutedEntityInput,
-  evictedAttemptContext: EntityInfraContext,
-  context: EntityInputBatchContext,
-): void => {
-  const { entityId, signerId } = input;
-  const replicaKey = `${entityId}:${signerId}`;
-  const contextKey = `${replicaKey.toLowerCase()}:${evictedAttemptContext.height}`;
-  if (context.entityContexts.has(contextKey)) return;
-  collectRuntimeEntityContext(
-    context.entityContexts,
-    entityId,
-    replicaKey,
-    evictedAttemptContext,
-    describeEntityInputCommitShape({ ...input, from: 'evicted-proposal-attempt' }),
-    context.entityCommitInputShapes,
-  );
+  return false;
 };
 
 const createDeferredProposalBatch = (
@@ -185,7 +155,6 @@ const createDeferredProposalBatch = (
   const replicas = new Map<string, { entityId: string; signerId: string }>();
   const outcomeSlots = new Map<string, number[]>();
   const deferredInputs = new Map<string, RoutedEntityInput[]>();
-  const evictedAttempts: Array<[RoutedEntityInput, EntityInfraContext]> = [];
   let flushIndex = initialFlushIndex;
   const noteStaged = (staged: StagedEntityInput, deferred: boolean): void => {
     if (staged.result.entityFrameCommitted) {
@@ -218,7 +187,6 @@ const createDeferredProposalBatch = (
     outcomeSlots.set(staged.replicaKey, slots);
   };
   const flushReplica = async (input: RoutedEntityInput): Promise<void> => {
-    let evictedAttemptContext: EntityInfraContext | undefined;
     for (let eviction = 0; ; eviction += 1) {
       try {
         const staged = await applyExternalEntityInput(env, input, flushIndex, options, context, false);
@@ -227,20 +195,9 @@ const createDeferredProposalBatch = (
         noteStaged(staged, false);
         break;
       } catch (error) {
-        const evicted = evictRejectedProposalTx(
-          env,
-          input,
-          error,
-          eviction,
-          flushIndex,
-          rejectedIngress,
-        );
-        evictedAttemptContext ??= evicted.evictedAttemptContext;
-        if (evicted.retry) continue;
-        break;
+        if (!evictRejectedProposalTx(env, input, error, eviction, flushIndex, rejectedIngress)) break;
       }
     }
-    if (evictedAttemptContext) evictedAttempts.push([input, evictedAttemptContext]);
     flushIndex += 1;
     await drainImmediateCrossJurisdictionOutputs(env, options, context);
   };
@@ -250,10 +207,7 @@ const createDeferredProposalBatch = (
     }
     replicas.clear();
   };
-  const journalEvictedAttempts = (): void => {
-    for (const [input, attempted] of evictedAttempts) journalEvictedAttemptContext(input, attempted, context);
-  };
-  return { noteStaged, flush, journalEvictedAttempts };
+  return { noteStaged, flush };
 };
 
 const logEntityInputBatchProfile = (
@@ -300,6 +254,8 @@ export const applyMergedEntityInputs = async (
   options: RuntimeEntityInputApplyOptions,
 ): Promise<RuntimeEntityInputBatchResult> => {
   const context = createRuntimeEntityInputBatchContext(initialJOutbox);
+  const { failedEntityProposals } = context;
+  ensureRuntimeInfrastructure(env).failedEntityProposals = { journaled: [...options.journaledFailures ?? []], recorded: failedEntityProposals };
   const rejectedIngress: RejectedEntityIngressEvidence[] = [];
   let deferredEntityInputs: readonly RoutedEntityInput[] = [];
   const startedAt = getPerfMs();
@@ -315,14 +271,17 @@ export const applyMergedEntityInputs = async (
       // A tagged pair must see every earlier admission already framed, exactly
       // as when each input framed on its own.
       await deferred.flush();
+      const failedBeforePair = failedEntityProposals.length;
       const retained = await applyAtomicEntityInputPair(env, [input, next], index, options, context);
       index += 2;
       if (retained) {
+        failedEntityProposals.length = failedBeforePair;
         deferredEntityInputs = [...retained, ...inputs.slice(index)];
         break;
       }
     } else {
       const deferProposal = isProposalDeferrableEntityInput(input);
+      const failedBeforeInput = failedEntityProposals.length;
       try {
         deferred.noteStaged(
           await applyExternalEntityInput(env, input, index, options, context, deferProposal),
@@ -335,6 +294,8 @@ export const applyMergedEntityInputs = async (
         ) {
           throw error;
         }
+        // The WAL does not hold this input, so replay makes none of its attempts.
+        failedEntityProposals.length = failedBeforeInput;
         rejectedIngress.push(rejectedInputEvidence(error));
       }
       index += 1;
@@ -342,7 +303,6 @@ export const applyMergedEntityInputs = async (
     await drainImmediateCrossJurisdictionOutputs(env, options, context);
   }
   await deferred.flush();
-  deferred.journalEvictedAttempts();
 
   const elapsedMs = Math.round(getPerfMs() - startedAt);
   logEntityInputBatchProfile(env, inputs, context, elapsedMs);

@@ -31,7 +31,6 @@ import {
 } from '../observability/env-events.ts';
 import { captureCommittedEntityParityEvidence } from '../observability/parity-evidence.ts';
 import { hasProposableAccount } from '../../entity/consensus/account/work-index';
-import { replayDiscardedLocalAttempt } from '../../entity/consensus/proposal/infra-context';
 import { getEntityLeaderState } from '../../entity/consensus/leader';
 import type { EntityReplica } from '../../entity/types';
 
@@ -332,8 +331,8 @@ type LocalCrossJApplyResult = Awaited<ReturnType<typeof applyEntityInputToReplic
 /**
  * Apply one sibling command in this Runtime. A sibling's typed reject is the
  * outcome a remote sibling gets (271dfd942, 8e91e6070): the command is
- * dropped (null) without a trace, and replay skips it. A throw here halted
- * the Runtime whenever both siblings lived in it.
+ * dropped (null) without a trace, and replay drops it the same way. A throw
+ * here halted the Runtime whenever both siblings lived in it.
  */
 const applyLocalCrossJCommand = async (
   env: RuntimeReplica,
@@ -349,7 +348,6 @@ const applyLocalCrossJCommand = async (
     runtimeCrossJLog.warn('local_event.rejected', { entity: input.entityId, round, code });
     return null;
   };
-  if (replayDiscardedLocalAttempt(env, replica)) return null;
   let result: LocalCrossJApplyResult;
   try {
     result = await applyEntityInputToReplica(

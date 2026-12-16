@@ -32,7 +32,7 @@ import type {
  */
 
 import type { GossipLayer } from './envelope/gossip/layer';
-import type { EntityInfraContext } from '../types/entity/infra-context';
+import type { EntityInfraContext, FailedEntityProposal } from '../types/entity/infra-context';
 import type { Profile } from '../entity/profile';
 import type { RuntimeP2PConfig } from './envelope/p2p-types';
 import type { BookState } from '../books/swap/core';
@@ -47,6 +47,8 @@ export interface RuntimeInput {
   jInputs?: JInput[]; // J-layer inputs (queue to J-mempool)
   timestamp?: number | undefined; // External ingress timestamp seed (ms) for this runtime input batch
   queuedAt?: number | undefined; // When first queued into runtime mempool (ms)
+  /** Written only into the WAL's applied input; an ingress input never carries it. */
+  failedEntityProposals?: FailedEntityProposal[];
 }
 
 /**
@@ -503,6 +505,8 @@ interface RuntimeInfrastructure {
   entityEncryptionSeeds?: Map<string, string>;
   /** Exact WAL-committed contexts installed only while replaying one Runtime frame. */
   replayEntityContexts?: Map<string, EntityInfraContext>;
+  /** Failed attempts of this Runtime frame. `journaled` is what replay still has to repeat, empty while live. */
+  failedEntityProposals?: { journaled: FailedEntityProposal[]; recorded: FailedEntityProposal[] };
   /**
    * Process-local chain clients, keyed by canonical jurisdiction name.
    *

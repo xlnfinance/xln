@@ -1,4 +1,5 @@
 import { resolveEntityProposalTimestamp } from './clock';
+import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
 import type { EntityInfraContext } from '../../../types/entity/infra-context';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityReplica } from '../../types';
@@ -49,11 +50,47 @@ const entityTxNeedsHtlcInfra = (tx: EntityTx): boolean =>
 export const replayEntityContextsInstalled = (env: EntityRuntimeContext): boolean =>
   env.infrastructure?.replayEntityContexts !== undefined;
 
-/** A Runtime-derived attempt that was rejected or proposed nothing left no trace and no context in the WAL, so
- * replay skips it. If the context was lost instead, the missing frame fails the journal's replica and state hashes. */
-export const replayDiscardedLocalAttempt = (env: EntityRuntimeContext, replica: EntityReplica): boolean =>
-  env.infrastructure?.replayEntityContexts?.has(
-    `${replica.entityId}:${replica.signerId}:${replica.state.height + 1}`.toLowerCase()) === false;
+/** Only these attempts read anything outside of State. The context of every other attempt is a pure function of State. */
+export const proposalNeedsHtlcInfra = (state: EntityReplica['state'], txs: readonly EntityTx[]): boolean =>
+  getEffectiveHtlcFrameTxs(state, txs).some(entityTxNeedsHtlcInfra);
+
+/** Keep the outcome of a failed attempt that replay could not derive from State. */
+export const recordFailedEntityProposal = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  txs: readonly EntityTx[],
+  error: unknown,
+): void => {
+  if (!(error instanceof MalformedEntityFrameInputError) || !proposalNeedsHtlcInfra(replica.state, txs)) return;
+  const rejectedIndex = txs.indexOf(error.frameTx as EntityTx);
+  if (rejectedIndex < 0) return;
+  env.infrastructure?.failedEntityProposals?.recorded.push({
+    entityId: replica.entityId, signerId: replica.signerId, height: replica.state.height + 1,
+    txCount: txs.length, rejectedIndex,
+  });
+};
+
+/** Replay: when the journal says that this attempt failed, reject the same transaction without running it. */
+export const repeatFailedEntityProposal = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  selection: { proposalTxs: EntityTx[] },
+): void => {
+  const journaled = env.infrastructure?.failedEntityProposals?.journaled;
+  const failed = journaled?.[0];
+  if (
+    !journaled || !failed || failed.entityId !== replica.entityId || failed.signerId !== replica.signerId
+    || failed.height !== replica.state.height + 1
+  ) return;
+  journaled.shift();
+  // The live attempt may have been cut to the wire budget first, and its next round starts from that prefix.
+  selection.proposalTxs = selection.proposalTxs.slice(0, failed.txCount);
+  const tx = selection.proposalTxs[failed.rejectedIndex];
+  if (!tx) throw new Error(`ENTITY_REPLAY_FAILED_PROPOSAL_TX_MISSING:${replica.entityId}:${failed.height}:${failed.rejectedIndex}`);
+  const rejected = new MalformedEntityFrameInputError(tx.type, 'ENTITY_PROPOSAL_REJECTED_IN_JOURNAL');
+  rejected.frameTx = tx;
+  throw rejected;
+};
 
 /** WAL contexts are bound to the exact applying replica and certified height.
  * Replay never falls back to live materialization: a missing context means the

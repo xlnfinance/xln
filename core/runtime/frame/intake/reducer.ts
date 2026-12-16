@@ -26,6 +26,7 @@ import type { RuntimeInputLimitOptions } from '../../mempool/input-validation';
 import type { RejectedEntityIngressEvidence } from './discard';
 import { advanceAppliedRuntimeFrame, buildAppliedRuntimeInput } from './finalize';
 import { safeStringify } from '../../../protocol/serialization';
+import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
 import { nodeProcess } from '../../../support/process/runtime-process';
 import type { EntityInfraContext } from '../../../types/entity/infra-context';
 
@@ -146,6 +147,7 @@ const applyRuntimeEntityBatch = async (
   env: RuntimeReplica,
   ingress: PreparedRuntimeIngress,
   mergedInputs: RoutedEntityInput[],
+  journaledFailures: RuntimeInput['failedEntityProposals'],
   isReplay: boolean,
   deps: RuntimeInputReducerDeps,
   profile: ApplyProfiler,
@@ -163,6 +165,7 @@ const applyRuntimeEntityBatch = async (
   const batch = await applyMergedEntityInputs(env, prepared.inputs, initialJOutbox, {
     isReplay,
     routingDeps,
+    ...(isReplay && journaledFailures ? { journaledFailures } : {}),
   });
   const [rejection] = batch.rejectedAtomicPairs;
   if (rejection) {
@@ -211,7 +214,12 @@ const finalizeRuntimeInputApply = (
     batch.jOutbox,
   );
   profile.mark('finalize');
-  const appliedRuntimeInput = buildAppliedRuntimeInput(runtimeInput, ingress.runtimeTxs, batch.appliedEntityInputs);
+  const appliedRuntimeInput = buildAppliedRuntimeInput(
+    runtimeInput, ingress.runtimeTxs, batch.appliedEntityInputs, batch.failedEntityProposals,
+  );
+  if (isReplay && !canonicalConsensusValuesEqual(
+    appliedRuntimeInput.failedEntityProposals ?? [], runtimeInput.failedEntityProposals ?? [],
+  )) throw new Error('RUNTIME_REPLAY_FAILED_PROPOSALS_MISMATCH');
   retireAppliedLocalOutputs(env, batch.appliedEntityInputs);
   return {
     // collectRuntimeEntityContext already snapshots each committed context.
@@ -243,7 +251,9 @@ const applyRuntimeInputPhases = async (
     hasVerifiedEntityCommitPrecertificate(env, input),
   );
   profile.mark('validateMerge');
-  const { prepared, batch } = await applyRuntimeEntityBatch(env, ingress, mergedInputs, isReplay, deps, profile);
+  const { prepared, batch } = await applyRuntimeEntityBatch(
+    env, ingress, mergedInputs, runtimeInput.failedEntityProposals, isReplay, deps, profile,
+  );
   const result = finalizeRuntimeInputApply(env, runtimeInput, ingress, prepared, batch, profile, isReplay);
   return { result, profiledRuntimeTxs: ingress.runtimeTxs };
 };

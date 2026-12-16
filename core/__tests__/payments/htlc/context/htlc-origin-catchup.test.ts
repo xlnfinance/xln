@@ -222,15 +222,18 @@ test('co-validators reject a proposed payment over a hop that does not advertise
   expect(rejected.workingReplica.state.height).toBe(0);
 });
 
-test.each(['hashlock', 'no-route', 'duplicate'] as const)('rejected %s signed HTLC command and future nonce leave runtime live for valid-next payment and exact WAL recovery', async rejection => {
+/** The lazy HTLC scenario on disk: `restart` closes the Runtime and starts it again from its WAL. */
+const withHtlcWal = async (prefix: string, run: (fixture: {
+  env: ReturnType<typeof createEmptyEnv>; signerId: string; source: string; hub: string; target: string;
+  restart: () => Promise<ReturnType<typeof createEmptyEnv>>;
+}) => Promise<void>): Promise<void> => {
   const previousJAdapter = process.env.JADAPTER_MODE;
   process.env.JADAPTER_MODE = 'browservm';
   const rejectPolicy = process.env.XLN_REJECT_FAIL_FAST;
   process.env.XLN_REJECT_FAIL_FAST = '0';
-  const prefix = `origin-mixed-wal-${process.pid}-${Date.now()}`;
-  let seed = '';
+    let seed = '';
   for (let i = 0; i < 100; i++) {
-    const candidate = `${prefix}-${i}`;
+    const candidate = `${prefix}-${process.pid}-${Date.now()}-${i}`;
     const ids = ['2', '3', '4'].map(label =>
       generateLazyEntityId([deriveSignerAddressSync(candidate, label)], 1n).toLowerCase(),
     );
@@ -264,6 +267,29 @@ test.each(['hashlock', 'no-route', 'duplicate'] as const)('rejected %s signed HT
     const source = generateLazyEntityId([signerId], 1n, env).toLowerCase();
     const hub = generateLazyEntityId([resolveScenarioBoardSigner(env, '3')], 1n, env).toLowerCase();
     const target = generateLazyEntityId([resolveScenarioBoardSigner(env, '4')], 1n, env).toLowerCase();
+    await run({ env, signerId, source, hub, target, restart: async () => {
+      await closeRuntimeDb(env);
+      await closeInfraDb(env);
+      restored = await loadEnvFromDB(runtimeId, seed);
+      if (!restored) throw new Error('HTLC_WAL_RESTORE_MISSING');
+      return restored;
+    } });
+  } finally {
+    if (previousJAdapter === undefined) delete process.env.JADAPTER_MODE;
+    else process.env.JADAPTER_MODE = previousJAdapter;
+    if (rejectPolicy === undefined) delete process.env.XLN_REJECT_FAIL_FAST;
+    else process.env.XLN_REJECT_FAIL_FAST = rejectPolicy;
+    await closeRuntimeDb(env);
+    await closeInfraDb(env);
+    if (restored) {
+      await closeRuntimeDb(restored);
+      await closeInfraDb(restored);
+    }
+  }
+};
+
+test.each(['hashlock', 'no-route', 'duplicate'] as const)('rejected %s signed HTLC command and future nonce leave runtime live for valid-next payment and exact WAL recovery', rejection =>
+  withHtlcWal('origin-mixed-wal', async ({ env, signerId, source, hub, target, restart }) => {
     const before = getOffdelta(env, source, hub, 1);
     const good: Extract<EntityTx, { type: 'htlcPayment' }> = {
       type: 'htlcPayment',
@@ -339,33 +365,52 @@ test.each(['hashlock', 'no-route', 'duplicate'] as const)('rejected %s signed HT
     const rejectedFrame = frames[0]!;
     expect(rejectedFrame.runtimeInput.entityInputs.flatMap(input => input.entityTxs ?? []))
       .toEqual([badCommand, goodCommand]);
-    const rejectedContext = [...rejectedFrame.entityContexts.values()]
-      .flatMap(context => context.htlc?.originated ?? []);
-    expect(rejectedContext.map(entry => entry.txHash)).toEqual([hashRawHtlcPaymentTx(good)]);
-    expect(rejectedContext.some(entry => entry.txHash === hashRawHtlcPaymentTx(bad))).toBe(false);
+    // The frame has no context of these attempts. It names the rejected command of each one instead: both
+    // commands, then the good one alone, then the bad one again, because the first attempt ended without a frame.
+    expect(rejectedFrame.entityContexts.size).toBe(0);
+    expect(rejectedFrame.runtimeInput.failedEntityProposals?.map(failed => [failed.txCount, failed.rejectedIndex]))
+      .toEqual([[2, 0], [1, 0], [1, 0]]);
     expect(frames.length).toBeGreaterThan(1);
     expect(frames.some(frame => frame.height > rejectedFrame.height &&
       frame.runtimeInput.entityInputs.some(input => input.entityTxs?.some(tx =>
         tx.type === 'entityCommand' && tx.data.signature === replacement.data.signature)))).toBe(true);
     const finalFrame = frames.at(-1)!;
     expect(finalFrame.materializedState).toBe(false);
-    await closeRuntimeDb(env);
-    await closeInfraDb(env);
-    restored = await loadEnvFromDB(runtimeId, seed);
-    if (!restored) throw new Error('MIXED_ORIGIN_RESTORE_MISSING');
+    const restored = await restart();
     expect(restored.state.height).toBe(finalFrame.height);
     expect(getOffdelta(restored, source, hub, 1)).toBe(after);
     expect(findReplica(restored, source)[1].state.paybook.entries.size).toBe(0);
-  } finally {
-    if (previousJAdapter === undefined) delete process.env.JADAPTER_MODE;
-    else process.env.JADAPTER_MODE = previousJAdapter;
-    if (rejectPolicy === undefined) delete process.env.XLN_REJECT_FAIL_FAST;
-    else process.env.XLN_REJECT_FAIL_FAST = rejectPolicy;
-    await closeRuntimeDb(env);
-    await closeInfraDb(env);
-    if (restored) {
-      await closeRuntimeDb(restored);
-      await closeInfraDb(restored);
-    }
-  }
-}, 60_000);
+  }), 60_000);
+
+// A peer needs no signature for this: the context of an inbound lock is prepared before its Account frame is verified.
+test.each(['forged', 'conflicting'] as const)('a Hub restarts after a %s HTLC frame was rejected beside honest work', kind =>
+  withHtlcWal(`inbound-wal-${kind}`, async ({ env, source, hub, restart }) => {
+    const signerId = resolveScenarioBoardSigner(env, '3');
+    const { state } = findReplica(env, hub)[1];
+    const account = state.accounts.get(source)!;
+    const hashlock = `0x${'81'.repeat(32)}`;
+    const inbound = (amount: bigint): EntityTx => ({ type: 'accountInput', data: {
+      kind: 'ack_frame', fromEntityId: source, toEntityId: hub,
+      domain: structuredClone(account.state.domain), disputeConfig: structuredClone(account.state.disputeConfig),
+      proposal: { frameHanko: `0x${'93'.repeat(32)}`, frame: {
+        height: account.currentFrame.height + 1, timestamp: env.state.timestamp, jHeight: 0,
+        accountTxs: [{ type: 'htlc_lock', data: {
+          lockId: hashlock, hashlock, tokenId: 1, amount, timelock: BigInt(env.state.timestamp + 100_000), revealBeforeHeight: 100,
+          envelope: { version: 'xln:htlc-opaque:aes-gcm', ciphertext: 'A'.repeat(64) },
+        } }],
+        prevFrameHash: account.currentFrame.stateHash, accountStateRoot: `0x${'91'.repeat(32)}`, stateHash: `0x${'92'.repeat(32)}`,
+      } },
+    } });
+    const honest = prepareLocallyAuthoredEntityTxs(env, state, signerId, [
+      { type: 'chatMessage', data: { message: 'honest work', timestamp: env.state.timestamp } },
+    ]);
+    const peer = `0x${'77'.repeat(20)}`;
+    await commitRuntimeInput(env, { runtimeTxs: [], entityInputs: [
+      { entityId: hub, signerId, from: peer, entityTxs: kind === 'forged' ? [inbound(10n)] : [inbound(10n), inbound(11n)] },
+      { entityId: hub, signerId, entityTxs: honest },
+    ] });
+    expect(findReplica(env, hub)[1].state.height).toBe(state.height + 1);
+    expect(findReplica(env, hub)[1].mempool).toEqual([]);
+    const { height } = env.state;
+    expect((await restart()).state.height).toBe(height);
+  }), 60_000);

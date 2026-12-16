@@ -166,7 +166,6 @@ export const assertEntityInfraContextAuthority = async (
       `HTLC_PAYMENT_PROFILE_AUTHORITY_INVALID:${entityId}:${result.reason ?? 'unknown'}`,
     );
     if (owner) rejected.frameTx = owner;
-    rejected.attemptedEntityContext = context;
     throw rejected;
   }
 };

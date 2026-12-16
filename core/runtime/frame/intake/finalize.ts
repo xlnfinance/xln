@@ -2,6 +2,7 @@ import { createStructuredLogger } from '../../../support/logger';
 import { createGossipLayer } from '../../envelope/gossip/layer';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeInput, RuntimeTx } from '../../types';
 import type { JInput } from '../../../jurisdiction/machine/input';
+import type { FailedEntityProposal } from '../../../types/entity/infra-context';
 
 const runtimeLog = createStructuredLogger('runtime');
 
@@ -76,8 +77,10 @@ export const buildAppliedRuntimeInput = (
   sourceInput: RuntimeInput,
   runtimeTxs: RuntimeTx[],
   appliedInputs: RoutedEntityInput[],
+  failedEntityProposals: FailedEntityProposal[],
 ): RuntimeInput => ({
   runtimeTxs,
   entityInputs: appliedInputs,
   ...(sourceInput.jInputs?.length ? { jInputs: sourceInput.jInputs } : {}),
+  ...(failedEntityProposals.length > 0 ? { failedEntityProposals } : {}),
 });
