@@ -3,9 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import type { EntityOutput } from '../../../entity/types';
 import { filterEntityFrameBroadcastContinuations } from '../../../entity/consensus/j-prefix/broadcast-continuation';
 import { assertEntityJBroadcastOrder } from '../../../entity/consensus/frame/application';
-import {
-  takeBroadcastBatch,
-} from '../../../entity/tx/handlers/j-batch/j-broadcast';
+import { nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { applyEntityTx } from '../../../entity/tx/apply';
 import { createEmptyEnv } from '../../../runtime';
 import { entity, secret, makeState, makeJurisdiction } from '../../helpers/cross-j';
@@ -102,10 +100,11 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
       amount: 5n,
     });
 
-    const { selected, remainder } = takeBroadcastBatch(batchState.batch, 1_000_000);
+    const { selected, draft } = nextBroadcast(batchState, 1_000_000)!;
     expect(selected.hashLadderRegistrations).toHaveLength(1);
+    expect(selected.disputeStarts).toEqual([]);
     expect(selected.reserveToReserve).toEqual([]);
-    expect(remainder.reserveToReserve).toHaveLength(1);
+    expect(draft.reserveToReserve).toHaveLength(1);
   });
 
   test('a reverting ERC-20 withdrawal cannot share processBatch with a counter-dispute', () => {
@@ -121,12 +120,12 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
       amount: 7n,
     });
 
-    const { selected, remainder, disputePriority } = takeBroadcastBatch(batchState.batch, 1_000_000);
-    expect(disputePriority).toBe(true);
+    const { selected, draft, batchClass } = nextBroadcast(batchState, 1_000_000)!;
+    expect(batchClass).toBe('deadline');
     expect(selected.counterDisputes).toHaveLength(1);
     expect(selected.reserveToExternalToken).toEqual([]);
-    expect(remainder.counterDisputes).toEqual([]);
-    expect(remainder.reserveToExternalToken).toEqual([{
+    expect(draft.counterDisputes).toEqual([]);
+    expect(draft.reserveToExternalToken).toEqual([{
       receivingEntity: entity('99'),
       tokenId: 1,
       amount: 7n,
@@ -152,12 +151,12 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
       amount: 7n,
     });
 
-    const { selected, remainder, disputePriority } = takeBroadcastBatch(batchState.batch, 1_000_000);
-    expect(disputePriority).toBe(true);
+    const { selected, draft, batchClass } = nextBroadcast(batchState, 1_000_000)!;
+    expect(batchClass).toBe('deadline');
     expect(selected.hashLadderRegistrations).toHaveLength(1);
     expect(selected.reserveToExternalToken).toEqual([]);
-    expect(remainder.hashLadderRegistrations).toEqual([]);
-    expect(remainder.reserveToExternalToken).toHaveLength(1);
+    expect(draft.hashLadderRegistrations).toEqual([]);
+    expect(draft.reserveToExternalToken).toHaveLength(1);
   });
 
   test('ordinary withdrawal-only drafts still broadcast as one batch', () => {
@@ -167,10 +166,10 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
       tokenId: 1,
       amount: 7n,
     });
-    const { selected, remainder, disputePriority } = takeBroadcastBatch(batchState.batch, 1_000_000);
-    expect(disputePriority).toBe(false);
+    const { selected, draft, batchClass } = nextBroadcast(batchState, 1_000_000)!;
+    expect(batchClass).toBe('ordinary');
     expect(selected.reserveToExternalToken).toHaveLength(1);
-    expect(remainder.reserveToExternalToken).toEqual([]);
+    expect(draft.reserveToExternalToken).toEqual([]);
   });
 });
 

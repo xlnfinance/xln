@@ -89,6 +89,7 @@ pub enum AccountEnvelopeUpdate {
         token_id: u32,
         submitted_at: Option<u64>,
     },
+    AdoptPostSettlementDispute,
     ReplaceDisputeLifecycle {
         status: String,
         dispute_prepare: Option<CanonicalValue>,

@@ -4,6 +4,7 @@ import {
   type AccountDisputeFinalityResult,
 } from '../settlement/j-finality';
 import { freezeAccountForDispute } from '../consensus/dispute/policy';
+import { adoptPostSettlementProof } from '../tx/handlers/j-events/finality';
 import { requirePersistentAccountStateMap } from '../state/persistent-state-map';
 import type {
   AccountBoardHankoRefreshMigration,
@@ -41,6 +42,7 @@ export type AccountEnvelopeUpdate =
       /** Omitted clears the marker. */
       migration?: AccountBoardHankoRefreshMigration;
     }>
+  | Readonly<{ type: 'adoptPostSettlementProof' }>
   | Readonly<{
       type: 'replaceDisputeLifecycle';
       status: AccountReplica['status'];
@@ -110,6 +112,10 @@ export const applyAccountEnvelopeUpdate = (
   if (update.type === 'replaceBoardHankoRefreshMigration') {
     if (update.migration === undefined) delete account.boardHankoRefreshMigration;
     else account.boardHankoRefreshMigration = { ...update.migration };
+    return undefined;
+  }
+  if (update.type === 'adoptPostSettlementProof') {
+    adoptPostSettlementProof(account);
     return undefined;
   }
   if (update.type === 'replaceDisputeLifecycle') {

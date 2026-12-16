@@ -223,6 +223,8 @@ pub struct ResidentHubRebalanceFeeState {
 /// from the current resident head and never persisted as scheduler state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResidentHubRebalanceAccountView {
+    /// A disputed Account keeps its request for ever, and the chain refuses a deposit into it.
+    pub active: bool,
     pub pending_frame: bool,
     pub settlement_transition_pending: bool,
     pub settlement_workspace: Option<CanonicalValue>,
@@ -626,6 +628,8 @@ pub struct ResidentAccountDisputeView {
     /// Chain and Depository that every dispute Hanko of this Account names.
     pub domain: xln_rscore_engine::AccountDomain,
     pub counterparty_dispute: Option<xln_rscore_engine::CounterpartyDispute>,
+    /// The newer proof of the peer that a signed settlement holds.
+    pub post_settlement_dispute: Option<xln_rscore_engine::CounterpartyDispute>,
     pub current_height: u64,
     /// Certified board epoch whose peer Hankos cover the committed frame.
     pub counterparty_refresh_epoch: u64,
@@ -1295,6 +1299,7 @@ impl ResidentConsensusEngine {
                     })
                     .collect();
                 Ok(ResidentHubRebalanceAccountView {
+                    active: crate::consensus::active(account)?,
                     pending_frame: account.pending().is_some(),
                     settlement_transition_pending,
                     settlement_workspace: state.settlement_workspace().cloned(),
@@ -1781,6 +1786,9 @@ impl ResidentConsensusEngine {
                                 .cloned(),
                             domain: state.identity().domain().clone(),
                             counterparty_dispute: account.counterparty_dispute().cloned(),
+                            post_settlement_dispute: account
+                                .post_settlement_dispute()
+                                .map_err(|error| BatchError::FinancialView(error.to_string()))?,
                             current_height: account.current_height(),
                             counterparty_refresh_epoch:
                                 xln_rscore_engine::counterparty_refresh_epoch(account)
@@ -3181,6 +3189,12 @@ fn apply_outbound_work(
                     })?;
                 account
                     .set_rebalance_submitted_at(token_id, submitted_at)
+                    .map_err(|error| state_error(account_id, &error))?;
+                changed = true;
+            }
+            crate::AccountEnvelopeUpdate::AdoptPostSettlementDispute => {
+                account
+                    .adopt_post_settlement_dispute()
                     .map_err(|error| state_error(account_id, &error))?;
                 changed = true;
             }

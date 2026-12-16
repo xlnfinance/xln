@@ -294,8 +294,10 @@ test.each(['in time', 'after the Hub slept past the deadline'])('a silent user i
   expect(accountStatuses(hub.env)).toEqual(['active', 'active']);
   await wakeAt(run, [hub.env], when === 'in time' ? disputeAt : (pull!.deadline + 1) * 1_000);
   const { jBatchState } = [...hub.env.state.eReplicas.values()].find(({ entityId }) => entityId === hub.source.id)!.state;
-  const { disputeStarts, hashLadderRegistrations } = jBatchState!.sentBatch!.batch;
-  expect([disputeStarts.length, hashLadderRegistrations.length]).toEqual([1, when === 'in time' ? 1 : 0]);
+  // The reveal has a deadline and the peer can make the start revert, so it leaves first and alone.
+  const { sentBatch, batch } = jBatchState!;
+  expect([sentBatch!.batch.hashLadderRegistrations.length, sentBatch!.batch.disputeStarts.length, batch.disputeStarts.length])
+    .toEqual(when === 'in time' ? [1, 0, 1] : [0, 1, 0]);
 });
 
 const sequence = (seed: number) => (limit: number): number => {

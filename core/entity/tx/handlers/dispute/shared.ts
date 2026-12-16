@@ -210,11 +210,7 @@ const hasQueuedDisputeOperation = (
   const sent = state.jBatchState?.sentBatch?.batch?.[kind] || [];
   const matches = (operation: { counterentity: string }): boolean =>
     String(operation.counterentity || '').toLowerCase() === target;
-  return (
-    draft.some(matches) ||
-    sent.some(matches) ||
-    (state.jBatchState?.recoveryBatches ?? []).some(batch => batch[kind].some(matches))
-  );
+  return draft.some(matches) || sent.some(matches);
 };
 
 export const hasQueuedDisputeStart = (state: EntityState, counterpartyEntityId: string): boolean =>

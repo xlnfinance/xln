@@ -61,25 +61,19 @@ const findQueuedDisputeFinalizations = (
   const accountIdNorm = accountId.toLowerCase();
   const draft = replica.state.jBatchState?.batch?.disputeFinalizations || [];
   const sent = replica.state.jBatchState?.sentBatch?.batch?.disputeFinalizations || [];
-  const recovered = (replica.state.jBatchState?.recoveryBatches ?? [])
-    .flatMap(batch => batch.disputeFinalizations);
   const matchingDraft = draft.filter(
-    entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm,
-  );
-  const matchingRecovered = recovered.filter(
     entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm,
   );
   const draftHasFinalize = matchingDraft.length > 0;
   const sentHasFinalize = sent.some(
     entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm,
   );
-  const recoveryHasFinalize = matchingRecovered.length > 0;
-  const readyCandidates = [...matchingDraft, ...matchingRecovered].map((entry) => {
+  const readyCandidates = matchingDraft.map((entry) => {
     const readyAt = Number(entry?.submitNotBeforeTimestamp ?? 0);
     return readyAt > 0 ? readyAt : 0;
   });
   const queuedReadyAtSec = readyCandidates.length === 0 ? undefined : Math.min(...readyCandidates);
-  return { draftHasFinalize, sentHasFinalize, recoveryHasFinalize, queuedReadyAtSec };
+  return { draftHasFinalize, sentHasFinalize, queuedReadyAtSec };
 };
 
 /** The non-starter closes before T when its newer proof changes the outcome and no Payment or Pull may still be revealed. */
@@ -115,7 +109,7 @@ const tryHandleQueuedDisputeFinalization = (
   nowSec: number,
   plan: DueHookPlan,
 ): boolean => {
-  const { draftHasFinalize, sentHasFinalize, recoveryHasFinalize, queuedReadyAtSec } =
+  const { draftHasFinalize, sentHasFinalize, queuedReadyAtSec } =
     findQueuedDisputeFinalizations(replica, accountId);
   if (!account.activeDispute) throw new Error(`DISPUTE_DEADLINE_WRITE_ACCOUNT_MISSING:${accountId}`);
   if (sentHasFinalize || replica.state.jBatchState?.sentBatch) {
@@ -133,7 +127,7 @@ const tryHandleQueuedDisputeFinalization = (
     });
     return true;
   }
-  if (!draftHasFinalize && !recoveryHasFinalize) return false;
+  if (!draftHasFinalize) return false;
   if (queuedReadyAtSec !== undefined && queuedReadyAtSec > nowSec) {
     const readyAtMs = unixSToUnixMsClamped(toUnixS(queuedReadyAtSec));
     const retryMs = Math.max(1, readyAtMs - nowMs);

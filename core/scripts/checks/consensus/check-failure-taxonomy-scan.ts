@@ -613,7 +613,6 @@ for (const [path, markers] of [
   ['core/entity/tx/handlers/j-batch/mint-reserves.ts', ["createStructuredLogger('entity.jbatch')"]],
   ['core/entity/tx/handlers/j-batch/j-broadcast.ts', ["createStructuredLogger('entity.jbatch')"]],
   ['core/entity/tx/handlers/j-batch/j-clear-batch.ts', ["createStructuredLogger('entity.jbatch')"]],
-  ['core/entity/tx/handlers/j-batch/j-abort-sent-batch.ts', ["createStructuredLogger('entity.jbatch')"]],
   ['core/entity/tx/handlers/j-batch/r2c.ts', ["createStructuredLogger('entity.r2c')"]],
   ['core/entity/tx/handlers/htlc/payment.ts', ["createStructuredLogger('entity.htlc')"]],
   ['core/entity/tx/handlers/dispute/index.ts', ["createStructuredLogger('entity.dispute')"]],

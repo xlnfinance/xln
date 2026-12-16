@@ -575,6 +575,9 @@ pub fn canonical_j_batch_state(value: &JBatchState) -> Result<CanonicalValue, JB
     if value.auto_broadcast_draft {
         fields.push(("autoBroadcastDraft", CanonicalValue::Bool(true)));
     }
+    if value.ordinary_next {
+        fields.push(("ordinaryNext", CanonicalValue::Bool(true)));
+    }
     if let Some(nonce) = value.entity_nonce {
         fields.push(("entityNonce", number(nonce, "entityNonce")?));
     }
@@ -1316,6 +1319,7 @@ pub fn decode_canonical_j_batch_state(value: &CanonicalValue) -> Result<JBatchSt
             "recoveryBatches",
             "supersededBatches",
             "autoBroadcastDraft",
+            "ordinaryNext",
             "entityNonce",
         ],
     )?;
@@ -1353,6 +1357,11 @@ pub fn decode_canonical_j_batch_state(value: &CanonicalValue) -> Result<JBatchSt
             .map(|v| boolean(v, "autoBroadcastDraft"))
             .transpose()?
             .unwrap_or(false),
+        ordinary_next: f
+            .optional("ordinaryNext")
+            .map(|v| boolean(v, "ordinaryNext"))
+            .transpose()?
+            .unwrap_or(false),
         entity_nonce: f
             .optional("entityNonce")
             .map(|v| safe_u64(v, "entityNonce"))
@@ -1360,6 +1369,9 @@ pub fn decode_canonical_j_batch_state(value: &CanonicalValue) -> Result<JBatchSt
     };
     if f.optional("autoBroadcastDraft").is_some() && !state.auto_broadcast_draft {
         return Err(err("AUTO_BROADCAST_FALSE_MUST_BE_ABSENT"));
+    }
+    if f.optional("ordinaryNext").is_some() && !state.ordinary_next {
+        return Err(err("ORDINARY_NEXT_FALSE_MUST_BE_ABSENT"));
     }
     if f.optional("recoveryBatches").is_some() && state.recovery_batches.is_empty() {
         return Err(err("EMPTY_RECOVERY_MUST_BE_ABSENT"));
@@ -1514,6 +1526,7 @@ mod tests {
                 "sentBatch",
                 "recoveryBatches",
                 "autoBroadcastDraft",
+                "ordinaryNext",
                 "entityNonce",
             ]
             .contains(&key.as_str())

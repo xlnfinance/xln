@@ -5,6 +5,7 @@ import { buildDefaultEntitySwapPairs, deriveDelta, getTokenInfo } from '../../..
 import { encodeBoard, hashBoard } from '../../../entity/factory';
 import { getBootstrapTokenAmount } from '../../../jurisdiction/machine/config/bootstrap-economy';
 import { chainWaitStartedAt } from '../../../jurisdiction/machine/batch';
+import { nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { getEntityReplicaById } from '../../../entity/replica/replica-lookup';
 import { findAccountByCounterparty } from '../../../account/state/account-lookup';
 import { assertEntityProposalAction } from '../../../entity/auth/authorization';
@@ -138,10 +139,13 @@ const CHAIN_WORK_STUCK_MS = 600_000;
 export const readStuckChainWork = (env: RuntimeReplica, nowMs: number): string[] => {
   const stuck = new Set<string>();
   for (const { state } of env.state.eReplicas.values()) {
-    if (!state.jBatchState) continue;
-    const since = chainWaitStartedAt(state.jBatchState);
+    const lane = state.jBatchState;
+    if (!lane) continue;
+    const since = chainWaitStartedAt(lane);
     const late = since !== null && nowMs - since > CHAIN_WORK_STUCK_MS;
-    if (late || state.jBatchState.sentBatch?.terminalFailure) stuck.add(state.entityId);
+    // A withdrawn batch leaves its work in the queue. An exit that is not due yet is no such work.
+    const works = lane.sentBatch ?? nextBroadcast(lane, Math.floor(nowMs / 1000));
+    if ((late && works) || lane.sentBatch?.terminalFailure) stuck.add(state.entityId);
   }
   return [...stuck];
 };

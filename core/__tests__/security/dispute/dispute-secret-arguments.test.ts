@@ -172,7 +172,7 @@ describe('audit dispute and HTLC regressions', () => {
     };
     const sent = (revealSecrets: { transformer: string; secret: string }[]) => ({
       batch: { ...initJBatch().batch, revealSecrets }, batchHash: ethers.ZeroHash, encodedBatch: '0x', entityNonce: 1,
-      firstSubmittedAt: 1, lastSubmittedAt: 1, submitAttempts: 1,
+      firstSubmittedAt: state.timestamp, lastSubmittedAt: state.timestamp, submitAttempts: 1,
     });
     // Nothing is known yet, and a secret of a payment outside the disputed state is nobody's evidence.
     learn(hashHtlcSecret(secret('62')), secret('62'));
@@ -190,9 +190,6 @@ describe('audit dispute and HTLC regressions', () => {
     // The reveal itself is in flight.
     state.jBatchState = { ...initJBatch(), sentBatch: sent(reveal) };
     expect(earliestDerivedDeadline(state)).toBeNull();
-    // Its batch was aborted: the reveal may not wait behind it.
-    state.jBatchState = { ...initJBatch(), recoveryBatches: [sent(reveal).batch] };
-    expect(await wake()).toEqual(['j_broadcast']);
     // It is mined: nothing is left to pay for until the dispute ends.
     state.jBatchState = initJBatch();
     const unmined = structuredClone(state.paybook.entries.get(hashlock)!);

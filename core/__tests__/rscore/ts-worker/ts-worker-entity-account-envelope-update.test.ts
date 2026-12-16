@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
+import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
 import { applyEntityAccountEnvelopeUpdate } from '../../../entity/account-envelope-update';
 import type { AccountAuthorityEntityStageCapability } from '../../../entity/runtime-context';
@@ -38,6 +39,17 @@ const buildEntityState = (): EntityState => {
     prevFrameHash: 'genesis',
   };
   account.currentFrame.stateHash = computeFrameHash(account.currentFrame);
+  const hanko = (byte: string): string => `0x${byte.repeat(65)}`;
+  const workspace = {
+    ops: [], compiledDiffs: [], compiledForgiveDebts: [], settlementHash: entity('85'), nonceAtSign: 9,
+    lastModifiedByLeft: true, status: 'ready_to_submit' as const, revision: 1, createdAt: 1, lastUpdatedAt: 1,
+    executorIsLeft: true, rightHanko: hanko('84'),
+    postSettlementDisputeProof: {
+      nonce: 10, proposerIsLeft: true, proofBodyHash: entity('81'), disputeHash: entity('82'),
+      leftHanko: hanko('83'), rightHanko: hanko('86'),
+    },
+  };
+  account.state.settlementWorkspace = { ...workspace, workspaceHash: createSettlementWorkspaceHash(account.state, workspace) };
   openWritableEntityAccounts(state).set(COUNTERPARTY, account);
   return state;
 };
@@ -154,6 +166,13 @@ const releaseRebalanceSubmittedAt: EntityWrite = (state, env) => {
   });
 };
 
+const adoptPostSettlementProof: EntityWrite = (state, env) => {
+  const account = getEntityAccountForWrite(state.accounts, COUNTERPARTY);
+  if (!account) throw new Error('TEST_ACCOUNT_MISSING');
+  applyEntityAccountEnvelopeUpdate(env, COUNTERPARTY, account, { type: 'adoptPostSettlementProof' });
+  if (account.counterpartyDisputeProofNonce !== 10) throw new Error('TEST_PROOF_NOT_ADOPTED');
+};
+
 const markBoardHankoRefreshPending: EntityWrite = (state, env) => {
   markBoardRotationHankoRefreshesPending(env, state, { entityId: OWNER.toLowerCase(), boardEpoch: 2 });
 };
@@ -170,6 +189,7 @@ describe('Entity-owned Account envelope updates', () => {
   for (const [name, write] of [
     ['setRebalancePolicy', setRebalancePolicy],
     ['dispute preparation', prepareAccountDispute],
+    ['proof that follows a signed settlement', adoptPostSettlementProof],
     ['rebalance submitted marker', stampRebalanceSubmittedAt],
     ['rebalance submitted release', releaseRebalanceSubmittedAt],
     ['board Hanko refresh marker', markBoardHankoRefreshPending],

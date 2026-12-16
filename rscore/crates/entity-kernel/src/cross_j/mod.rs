@@ -4359,12 +4359,6 @@ fn queue_hash_ladder_registration(
                 .iter()
                 .flat_map(|sent| sent.batch.hash_ladder_registrations.iter()),
         )
-        .chain(
-            j_state
-                .recovery_batches
-                .iter()
-                .flat_map(|batch| batch.hash_ladder_registrations.iter()),
-        )
         .filter(|value| matching(value))
     {
         ratios.insert(value.witness.fill_ratio);

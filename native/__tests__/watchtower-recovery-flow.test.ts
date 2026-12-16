@@ -682,6 +682,7 @@ describe('watchtower recovery full flow', () => {
         // only the final two-second last-resort slice: t=98 is the first valid
         // submission time for the absolute t=100 dispute deadline.
         getBlock: async () => ({ timestamp: 98 }),
+        call: async () => `0x${'00'.repeat(32)}`,
         getLogs: async () => {
           const event = disputeStartedInterface.encodeEventLog(
             disputeStartedInterface.getEvent('DisputeStarted'),
@@ -706,6 +707,7 @@ describe('watchtower recovery full flow', () => {
         },
       }),
       contractFactory: () => ({
+        entityRegistry: async () => `0x${'73'.repeat(20)}`,
         accountKey: async () => '0xfeed',
         _accounts: async () => ({
           nonce: 7n,

@@ -10,7 +10,8 @@ import { createEmptyEnv } from '../../../runtime';
 import type { EntityInput, EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
 import type { EntityRuntimeContext } from '../../../entity/runtime-context';
 import { readStuckChainWork } from '../../../node/orchestrator/mesh/mesh-common';
-import { installJurisdictions } from '../../helpers/cross-j';
+import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
+import { installJurisdictions, makeAccount, openWritableEntityAccounts } from '../../helpers/cross-j';
 
 const entityId = `0x${'c5'.repeat(32)}`;
 const receivingEntity = `0x${'f5'.repeat(32)}`;
@@ -103,6 +104,15 @@ test('a Hub that signs the same batch again and again still reports how long the
   const waitingForTurn = await abort(env, current);
   current = waitingForTurn;
   expect(stuckAt(1_600_001)).toEqual([entityId]);
+  // Withdrawn dispute work waits in the draft. An exit that may not leave before T is no work that the chain holds up.
+  const waitingIn = (draft: Partial<JBatch>): void => {
+    delete current.jBatchState!.recoveryBatches;
+    current.jBatchState!.batch = { ...createEmptyBatch(), ...draft };
+  };
+  waitingIn({ disputeStarts: starts() });
+  expect(stuckAt(1_600_001)).toEqual([entityId]);
+  waitingIn({ disputeFinalizations: exits().map(exit => ({ ...exit, submitNotBeforeTimestamp: 9_000 })) });
+  expect(stuckAt(1_600_001)).toEqual([]);
   await mined(current, current.jBatchState!.supersededBatches![0]!.batchHash, 1);
   expect(stuckAt(9_000_000)).toEqual([]);
 });
@@ -115,6 +125,26 @@ test('only one of two equal transfers leaves the queue when the batch with the f
   aborted.jBatchState!.batch = pay(5n);
   await mined(aborted, batchHash, 1);
   expect(waiting(aborted)).toBe(1);
+});
+
+test('a deposit that lost one Account to a dispute is not paid again to the others when its batch is mined', async () => {
+  const [disputed, healthy] = peers as [string, string];
+  const { env, state } = open({
+    ...createEmptyBatch(),
+    reserveToCollateral: [{ tokenId: 1, receivingEntity: entityId, pairs: [disputed, healthy].map(entity => ({ entity, amount: 5n })) }],
+  });
+  for (const peer of peers) state.accounts = state.accounts.updated(peer, makeAccount(entityId, peer, jurisdiction));
+  const sent = await broadcast(env, state);
+  const batchHash = sent.jBatchState!.sentBatch!.batchHash;
+  const aborted = await abort(env, sent);
+  openWritableEntityAccounts(aborted).getForWrite(disputed)!.activeDispute = {
+    startedByLeft: true, initialNonce: 1, initialProposerIsLeft: true, initialProofbodyHash: zero, disputeTimeout: 0,
+    jNonce: 0, observedOnChain: false, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: zero,
+  };
+  const again = await broadcast(env, aborted);
+  expect(again.jBatchState!.sentBatch!.batch.reserveToCollateral[0]!.pairs).toEqual([{ entity: healthy, amount: 5n }]);
+  await mined(again, batchHash, 1);
+  expect(waiting(again)).toBe(0);
 });
 
 test('a hash this Entity never signed is still quarantined after an abort', async () => {
@@ -140,16 +170,85 @@ test('a foreign hash is quarantined also when an earlier event of its block with
   expect(waiting(current)).toBe(1);
 });
 
-test('a secret leaves an aborted batch that may keep reverting and is sent alone, once', async () => {
-  const zero = `0x${'00'.repeat(32)}`;
-  const { env, state } = open({ ...reveal(), disputeStarts: [{
-    counterentity: receivingEntity, nonce: 1, proposerIsLeft: true, proofbodyHash: zero, watchSeed: zero, sig: '0x',
-    initialProofbody: { watchSeed: zero, leftResponseSeconds: 10, rightResponseSeconds: 10, offdeltas: [], tokenIds: [], transformers: [] },
-    starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: zero,
-  }] });
-  const first = await broadcast(env, state);
-  expect(first.jBatchState!.sentBatch!.batch).toMatchObject({ disputeStarts: [{ nonce: 1 }], revealSecrets: reveal().revealSecrets });
-  const second = await broadcast(env, await abort(env, first));
-  expect(second.jBatchState!.sentBatch!.batch).toEqual(reveal());
-  expect(second.jBatchState!.recoveryBatches).toMatchObject([{ disputeStarts: [{ nonce: 1 }], revealSecrets: [] }]);
+const zero = `0x${'00'.repeat(32)}`;
+const body = { watchSeed: zero, leftResponseSeconds: 10, rightResponseSeconds: 10, offdeltas: [], tokenIds: [], transformers: [] };
+const peers = [receivingEntity, `0x${'f6'.repeat(32)}`];
+const starts = (): JBatch['disputeStarts'] => peers.map(counterentity => ({
+  counterentity, nonce: 1, proposerIsLeft: true, proofbodyHash: zero, watchSeed: zero, sig: '0x',
+  initialProofbody: body, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: zero,
+}));
+const exits = (): JBatch['disputeFinalizations'] => peers.map(counterentity => ({
+  counterentity, initialNonce: 1, finalNonce: 1, proposerIsLeft: true, initialProofbodyHash: zero, finalProofbody: body,
+  starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: true, cooperative: false,
+}));
+const families = (state: EntityState): string[] => Object.entries(state.jBatchState!.sentBatch!.batch)
+  .filter(([, operations]) => operations.length > 0).map(([family]) => family);
+
+// One peer that starts or closes first reverts the whole batch. Beside it, a secret would wait until the batch is
+// withdrawn, and the deadline of its payment passes in that time.
+test('what a peer can make revert never carries evidence, and holds nothing else for ever', async () => {
+  const { env, state } = open({ ...reveal(), ...pay(5n), revealSecrets: reveal().revealSecrets, disputeStarts: starts(), disputeFinalizations: exits() });
+  let current = await broadcast(env, state);
+  expect(families(current)).toEqual(['revealSecrets']);
+  await mined(current, current.jBatchState!.sentBatch!.batchHash, 1);
+  const sent: string[][] = [];
+  const closing: string[] = [];
+  // From here the chain refuses every batch, and each is withdrawn and signed again. New evidence before every turn
+  // delays the two others, but decides nothing about which of them is next.
+  for (let turn = 0; turn < 4; turn += 1) {
+    current.jBatchState!.batch.revealSecrets = reveal().revealSecrets;
+    current = await broadcast(env, current);
+    expect(families(current)).toEqual(['revealSecrets']);
+    await mined(current, current.jBatchState!.sentBatch!.batchHash, turn + 2);
+    current = await broadcast(env, current);
+    sent.push(families(current));
+    closing.push(...current.jBatchState!.sentBatch!.batch.disputeFinalizations.map(({ counterentity }) => counterentity));
+    current = await abort(env, current);
+  }
+  expect(sent).toEqual([
+    ['disputeStarts', 'disputeFinalizations'], ['reserveToReserve'],
+    ['disputeStarts', 'disputeFinalizations'], ['reserveToReserve'],
+  ]);
+  expect(closing).toEqual(peers);
+});
+
+test('an answer past its deadline and operations on a disputed Account leave the queue and free the others', async () => {
+  const [disputed, healthy] = peers as [string, string];
+  const deposit = (entity: string) => ({ entity, amount: 7n });
+  const settlement = (peer: string, nonce: number) => ({
+    leftEntity: entityId, rightEntity: peer, diffs: [], forgiveDebts: [], sig: '0x12', nonce,
+  }) as unknown as JBatch['settlements'][number];
+  const answer = (counterentity: string) => ({
+    counterentity, initialNonce: 1, initialProofbodyHash: zero, counterNonce: 2, proposerIsLeft: true, counterProofbody: body, sig: '0x',
+  });
+  const { env, state } = open({
+    ...createEmptyBatch(),
+    counterDisputes: [answer(disputed)],
+    reserveToCollateral: [{ tokenId: 1, receivingEntity: entityId, pairs: [deposit(disputed), deposit(healthy)] }],
+    collateralToReserve: [{ counterparty: disputed, tokenId: 1, amount: 3n, nonce: 9, sig: '0x12' }],
+    settlements: [settlement(disputed, 9), settlement(healthy, 4), settlement(healthy, 5)],
+  });
+  for (const peer of peers) state.accounts = state.accounts.updated(peer, makeAccount(entityId, peer, jurisdiction));
+  const open_ = openWritableEntityAccounts(state);
+  const frozen = open_.getForWrite(disputed)!;
+  frozen.status = 'disputed';
+  frozen.activeDispute = {
+    startedByLeft: false, initialNonce: 1, initialProposerIsLeft: true, initialProofbodyHash: zero, disputeTimeout: 1_000,
+    jNonce: 0, observedOnChain: true, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: zero,
+  };
+  frozen.shadow.rebalance.submittedAtByToken = requirePersistentAccountStateMap(
+    frozen.shadow.rebalance.submittedAtByToken, 'rebalanceShadowSubmitted').updated(1, 900);
+  open_.getForWrite(healthy)!.state.jNonce = 4;
+  // T = 1 000 s is now: the chain takes no answer any more.
+  const current = await broadcast(env, state);
+  expect(current.jBatchState!.sentBatch!.batch).toEqual({
+    ...createEmptyBatch(),
+    reserveToCollateral: [{ tokenId: 1, receivingEntity: entityId, pairs: [deposit(healthy)] }],
+    settlements: [settlement(healthy, 5)],
+  });
+  expect(batchOpCount(current.jBatchState!.batch)).toBe(0);
+  expect(current.accounts.get(disputed)!.shadow.rebalance.submittedAtByToken.size).toBe(0);
+  // One second earlier the answer still counts, and it leaves before everything else.
+  state.timestamp = 999_000;
+  expect(families(await broadcast(env, state))).toEqual(['counterDisputes']);
 });

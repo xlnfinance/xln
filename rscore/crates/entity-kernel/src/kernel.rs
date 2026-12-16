@@ -26,8 +26,7 @@ use crate::{
     SchedulerCommand,
 };
 use crate::{
-    LocalEntityOutput, LocalEntityTx, apply_cross_jurisdiction_entity_txs,
-    apply_local_entity_control_tx, authorize_runtime_output,
+    LocalEntityOutput, LocalEntityTx, apply_cross_jurisdiction_entity_txs, authorize_runtime_output,
 };
 
 fn profile_entity() -> bool {
@@ -1129,30 +1128,14 @@ pub(crate) fn apply_entity_transitions(
                 let authority = entity_authority.ok_or_else(|| {
                     EntityKernelError::local("proposal", "ENTITY_GOVERNANCE_AUTHORITY_REQUIRED")
                 })?;
-                if matches!(&tx, crate::LocalEntityControlTx::JBroadcast { .. }) {
-                    // This broadcast carries the reveals itself; no second one is queued.
-                    let flushed =
-                        crate::cross_j::flush_deferred_hash_ladder_reveals(&mut state, None)?;
-                    if flushed > 0 {
-                        local_events.push(EntityFrameEvent::Status {
-                            message: format!(
-                                "🌉 Flushed {flushed} deferred hash-ladder reveal(s) into jBatch"
-                            ),
-                        });
-                    }
-                    crate::local_financial::refresh_broadcast_dispute_arguments(
-                        &mut state,
-                        &paybook_changes,
-                        &views.accounts,
-                    )?;
-                }
-                let applied = apply_local_entity_control_tx(
+                let applied = crate::local_control::apply_control_with_paybook(
                     &mut state,
                     tx,
                     &mut local_events,
                     authority,
                     board_epoch,
                     &views.accounts,
+                    &paybook_changes,
                 )
                 .map_err(|error| {
                     log_local_reject(&state.entity_id, &signer_id, error.into_user_reject())

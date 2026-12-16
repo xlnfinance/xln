@@ -2011,6 +2011,16 @@ fn failed_books_stage_rolls_back_account_candidate_and_exact_retry_matches_fresh
 
 #[test]
 fn cross_j_r6_h69_scheduled_rebalance_broadcasts_in_the_same_entity_frame() {
+    scheduled_rebalance("active");
+}
+
+/// The chain refuses a deposit into an open dispute, and one refused deposit reverts all that travels with it.
+#[test]
+fn scheduled_rebalance_leaves_a_disputed_account_alone() {
+    scheduled_rebalance("disputed");
+}
+
+fn scheduled_rebalance(account_status: &str) {
     use xln_rscore_entity_kernel::{CrontabTaskMethod, CrontabTaskState, EntityJOutput, HashType};
 
     let hub = entity(&identity("hub"));
@@ -2104,6 +2114,16 @@ fn cross_j_r6_h69_scheduled_rebalance_broadcasts_in_the_same_entity_frame() {
     )
     .expect("collateral request transition");
     assert_eq!(requested.verdict(), &AccountVerdict::Applied);
+    // The request was committed first; the dispute froze the Account with it.
+    let mut replica = requested.committed().expect("committed request");
+    let mut envelope = replica.envelope().clone();
+    envelope
+        .set_field(
+            "status".into(),
+            CanonicalValue::String(account_status.into()),
+        )
+        .expect("status");
+    replica.set_envelope(envelope);
     let mut accounts = ResidentConsensusEngine::restore(
         EngineGeneration::from_bytes([0x69; 8]),
         4,
@@ -2113,7 +2133,7 @@ fn cross_j_r6_h69_scheduled_rebalance_broadcasts_in_the_same_entity_frame() {
         support::market(),
         vec![AccountSeed {
             account_id: peer_id,
-            replica: requested.committed().expect("committed collateral request"),
+            replica,
             consensus: None,
         }],
     )
@@ -2191,6 +2211,12 @@ fn cross_j_r6_h69_scheduled_rebalance_broadcasts_in_the_same_entity_frame() {
     )
     .expect("scheduled rebalance frame");
 
+    if account_status != "active" {
+        let batch = result.state.j_batch_state.unwrap_or_default();
+        assert!(batch.sent_batch.is_none() && batch.batch.reserve_to_collateral.is_empty());
+        assert!(result.j_outputs.is_empty());
+        return;
+    }
     let batch = result
         .state
         .j_batch_state

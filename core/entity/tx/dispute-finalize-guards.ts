@@ -1,4 +1,9 @@
-import type { JBatch } from '../../jurisdiction/machine/batch';
+import type { EntityState } from '../types';
+import type { EntityRuntimeContext } from '../runtime-context';
+import { editRecoveryBatches, filterDeposits, type JBatch } from '../../jurisdiction/machine/batch';
+import { addMessage } from '../frame-events';
+import { getEntityAccountForWrite } from '../state/persistent-account-map';
+import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
 import { hashProofBodyStruct } from '../../protocol/dispute/proof-builder';
 
 const normalizeCounterpartyId = (value: unknown): string => String(value || '').trim().toLowerCase();
@@ -127,3 +132,59 @@ export function scrubSourceHashLadderRegistrationsForCounterparty(
   );
   return before - batch.hashLadderRegistrations.length;
 }
+
+type Deposits = JBatch['reserveToCollateral'];
+
+/** The operations left the queue, so the Hub may serve these requests again. */
+export const releaseSubmittedDeposits = (env: EntityRuntimeContext, state: EntityState, deposits: Deposits): void => {
+  for (const { tokenId, pairs } of deposits) {
+    for (const pair of pairs) {
+      const accountId = pair.entity.toLowerCase();
+      const account = getEntityAccountForWrite(state.accounts, accountId);
+      if (account) applyEntityAccountEnvelopeUpdate(env, accountId, account, { type: 'setRebalanceSubmittedAt', tokenId });
+    }
+  }
+};
+
+/**
+ * Take out of every waiting batch what the chain refuses by now. One such operation reverts all that travels with it,
+ * on every retry, and a peer can cause it at will: from T an answer is late, an open dispute refuses deposits and
+ * settlements of its Account, and a settlement nonce counts once.
+ */
+export const dropRefusedOps = (
+  env: EntityRuntimeContext,
+  state: EntityState,
+  jBatchState: NonNullable<EntityState['jBatchState']>,
+): void => {
+  const self = state.entityId.toLowerCase();
+  const peerOf = (left: string, right: string): string | undefined => {
+    const [a, b] = [left.toLowerCase(), right.toLowerCase()];
+    return a === self ? b : b === self ? a : undefined;
+  };
+  const inDispute = (peer: string | undefined): boolean =>
+    peer !== undefined && state.accounts.get(peer)?.activeDispute !== undefined;
+  const settles = (peer: string | undefined, nonce: number): boolean =>
+    !inDispute(peer) && (peer === undefined || nonce > (state.accounts.get(peer)?.state.jNonce ?? 0));
+  const droppedDeposits: Deposits = [];
+  const drop = (batch: JBatch): number => {
+    const { counterDisputes, collateralToReserve, settlements, reserveToCollateral } = batch;
+    batch.counterDisputes = counterDisputes.filter(({ counterentity }) => {
+      const timeout = state.accounts.get(counterentity.toLowerCase())?.activeDispute?.disputeTimeout;
+      return timeout !== undefined && state.timestamp < Number(timeout) * 1000;
+    });
+    batch.collateralToReserve = collateralToReserve.filter(op => settles(op.counterparty.toLowerCase(), op.nonce));
+    batch.settlements = settlements.filter(op => settles(peerOf(op.leftEntity, op.rightEntity), op.nonce));
+    batch.reserveToCollateral = filterDeposits(reserveToCollateral, (op, pair) => {
+      const refused = inDispute(peerOf(op.receivingEntity, pair.entity));
+      if (refused) droppedDeposits.push({ ...op, pairs: [pair] });
+      return !refused;
+    });
+    return counterDisputes.length - batch.counterDisputes.length
+      + collateralToReserve.length - batch.collateralToReserve.length
+      + settlements.length - batch.settlements.length;
+  };
+  const dropped = drop(jBatchState.batch) + editRecoveryBatches(jBatchState, drop)
+    + droppedDeposits.length;
+  releaseSubmittedDeposits(env, state, droppedDeposits);
+  if (dropped > 0) addMessage(state, `❌ ${dropped} queued on-chain operation(s) dropped: the chain refuses them now`);
+};

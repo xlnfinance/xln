@@ -335,9 +335,7 @@ fn dispute_finalizations<'a>(
 
 /// When the chain accepts the earliest finalization that waits for this Account.
 fn queued_finalization_time(state: &JBatchState, counterparty: &str) -> Option<u64> {
-    std::iter::once(&state.batch)
-        .chain(&state.recovery_batches)
-        .flat_map(|batch| dispute_finalizations(batch, counterparty))
+    dispute_finalizations(&state.batch, counterparty)
         .map(|row| row.submit_not_before_timestamp.unwrap_or(0))
         .min()
 }

@@ -291,9 +291,8 @@ export function hasJBatchWork(state: JBatchState): boolean {
   return Boolean(state.recoveryBatches?.some(batch => !isBatchEmpty(batch))) || !isBatchEmpty(state.batch);
 }
 
-/** When the oldest batch still waiting for the chain was first signed. Signing it again does not restart the clock. */
+/** When the oldest batch that the chain has not confirmed was first signed. Signing it again does not restart the clock. */
 export function chainWaitStartedAt(state: JBatchState): number | null {
-  if (!state.sentBatch && !state.recoveryBatches?.length) return null;
   const signed = [...(state.supersededBatches ?? []), ...(state.sentBatch ? [state.sentBatch] : [])];
   return signed.length > 0 ? Math.min(...signed.map(batch => batch.firstSubmittedAt)) : null;
 }
@@ -308,10 +307,27 @@ export function editRecoveryBatches(state: JBatchState | undefined, edit: (batch
   return removed;
 }
 
-/** Preserve invalidated sent work without ever overflowing the editable draft. */
-const prependRecoveryBatch = (state: JBatchState, recovered: JBatch): void => {
-  if (isBatchEmpty(recovered)) return;
-  state.recoveryBatches = [cloneJBatch(recovered), ...(state.recoveryBatches ?? [])];
+/**
+ * Sign it again. Dispute work joins the draft, so the next batch is built from all that waits and from nothing that
+ * the chain refuses by then. An exit goes behind the others: its evidence may make it fail every time.
+ * Ordinary work stays the batch it was, because it must not overflow the draft.
+ */
+const requeueBatch = (state: JBatchState, recovered: JBatch): void => {
+  const {
+    disputeStarts, counterDisputes, disputeFinalizations, revealSecrets, hashLadderRegistrations, ...ordinary
+  } = cloneJBatch(recovered);
+  const draft = state.batch;
+  const dispute = {
+    ...createEmptyBatch(), disputeStarts, counterDisputes, disputeFinalizations, revealSecrets, hashLadderRegistrations,
+  };
+  removeOps([dispute], draft);
+  draft.disputeStarts = [...dispute.disputeStarts, ...draft.disputeStarts];
+  draft.counterDisputes = [...dispute.counterDisputes, ...draft.counterDisputes];
+  draft.disputeFinalizations = [...draft.disputeFinalizations, ...dispute.disputeFinalizations];
+  draft.revealSecrets = [...dispute.revealSecrets, ...draft.revealSecrets];
+  draft.hashLadderRegistrations = [...dispute.hashLadderRegistrations, ...draft.hashLadderRegistrations];
+  const waiting = { ...createEmptyBatch(), ...ordinary };
+  if (!isBatchEmpty(waiting)) state.recoveryBatches = [waiting, ...(state.recoveryBatches ?? [])];
 };
 
 /** The only exit from sentBatch without a chain confirmation; `requeued` is what must be signed again. */
@@ -324,24 +340,42 @@ export function supersedeSentBatch(state: JBatchState, requeued: JBatch): void {
     state.supersededBatches = [...known, sent];
   }
   delete state.sentBatch;
-  prependRecoveryBatch(state, requeued);
+  requeueBatch(state, requeued);
   state.status = hasJBatchWork(state) ? 'accumulating' : 'empty';
 }
 
-/** Remove one copy of every operation of `executed` from the batches that wait, first match first. */
-const removeExecutedOps = (waiting: readonly JBatch[], executed: JBatch): void => {
-  for (const family of Object.keys(executed) as (keyof JBatch)[]) {
+type Deposit = JBatch['reserveToCollateral'][number];
+type DepositPair = Deposit['pairs'][number];
+
+/** Keep the pairs that pass. A deposit without any disappears. */
+export const filterDeposits = (deposits: Deposit[], keep: (deposit: Deposit, pair: DepositPair) => boolean): Deposit[] =>
+  deposits.flatMap(deposit => {
+    const pairs = deposit.pairs.filter(pair => keep(deposit, pair));
+    return pairs.length > 0 ? [{ ...deposit, pairs }] : [];
+  });
+
+/** Remove one copy of every operation of `known` from the batches that wait, first match first. */
+const removeOps = (waiting: readonly JBatch[], known: JBatch): void => {
+  // Pairs of a signed deposit can have left the queue since, so each pair counts alone.
+  const alone = (deposit: Deposit, pair: DepositPair): Deposit => ({ ...deposit, pairs: [pair] });
+  for (const family of Object.keys(known) as (keyof JBatch)[]) {
     // The contract encoding decides equality: it leaves out local fields and key order.
     const identity = (op: unknown): string => abiEncodeJBatch({ ...createEmptyBatch(), [family]: [op] });
     const copies = new Map<string, number>();
-    for (const op of executed[family]) copies.set(identity(op), (copies.get(identity(op)) ?? 0) + 1);
+    const ops = family === 'reserveToCollateral'
+      ? known[family].flatMap(deposit => deposit.pairs.map(pair => alone(deposit, pair)))
+      : known[family];
+    for (const op of ops) copies.set(identity(op), (copies.get(identity(op)) ?? 0) + 1);
     if (copies.size === 0) continue;
+    const stays = (op: unknown): boolean => {
+      const left = copies.get(identity(op)) ?? 0;
+      if (left > 0) copies.set(identity(op), left - 1);
+      return left === 0;
+    };
     for (const batch of waiting) {
-      Object.assign(batch, { [family]: (batch[family] as unknown[]).filter(op => {
-        const left = copies.get(identity(op)) ?? 0;
-        if (left > 0) copies.set(identity(op), left - 1);
-        return left === 0;
-      }) });
+      Object.assign(batch, { [family]: family === 'reserveToCollateral'
+        ? filterDeposits(batch[family], (deposit, pair) => stays(alone(deposit, pair)))
+        : (batch[family] as unknown[]).filter(stays) });
     }
   }
 };
@@ -349,14 +383,16 @@ const removeExecutedOps = (waiting: readonly JBatch[], executed: JBatch): void =
 /**
  * The chain mined a replaced batch, so it is the batch in flight after all and its replacement can never run.
  * Its operations leave the queues; without this a transfer would be paid again with the next nonce.
+ * An equal one queued after the operator dropped the batch counts as its second attempt: to ask again costs less than
+ * to pay twice.
  * A hash we never signed is judged against a batch in flight too, also when ours waits to be signed again.
  */
 export function restoreMinedBatch(state: JBatchState, batchHash: string, nonce: number): void {
   const signed = state.supersededBatches?.filter(batch => batch.entityNonce === nonce) ?? [];
   const mined = signed.find(batch => batch.batchHash === batchHash) ?? (state.sentBatch ? undefined : signed.at(-1));
   if (!mined || state.sentBatch?.batchHash === batchHash) return;
-  if (state.sentBatch) prependRecoveryBatch(state, state.sentBatch.batch);
-  removeExecutedOps([...(state.recoveryBatches ?? []), state.batch], mined.batch);
+  if (state.sentBatch) requeueBatch(state, state.sentBatch.batch);
+  removeOps([...(state.recoveryBatches ?? []), state.batch], mined.batch);
   editRecoveryBatches(state, () => 0);
   state.sentBatch = mined;
   state.status = 'sent';
@@ -773,11 +809,6 @@ export function batchAddReserveToExternal(
 export function batchAddRevealSecret(jBatchState: JBatchState, transformer: string, secret: string): void {
   // Block if batch has pending broadcast
   assertBatchNotPending(jBatchState, 'secret reveal');
-  editRecoveryBatches(jBatchState, batch => {
-    batch.revealSecrets = batch.revealSecrets.filter(reveal => reveal.secret !== secret);
-    return 0;
-  });
-
   const exists = jBatchState.batch.revealSecrets.find(r => r.transformer === transformer && r.secret === secret);
   if (exists) {
     return;

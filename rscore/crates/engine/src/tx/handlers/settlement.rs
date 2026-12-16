@@ -231,17 +231,53 @@ pub(crate) fn apply_finalized_account_settlement(
         required(workspace.fields, "postSettlementDisputeProof")?,
         "POST_SETTLEMENT_PROOF_MISSING",
     )?;
-    let proof_nonce = positive_safe_number(
-        required(proof, "nonce")?,
-        "POST_SETTLEMENT_PROOF_NONCE_MISMATCH",
-    )?;
+    let (local, counterparty) = post_settlement_halves(account, proof)?;
+    let proof_nonce = local.nonce;
     if proof_nonce != signed_nonce.saturating_add(1) {
         return Err(format!(
             "POST_SETTLEMENT_PROOF_NONCE_MISMATCH:{proof_nonce}:{}",
             signed_nonce.saturating_add(1)
         ));
     }
-    let dispute_hash = decode_hash(
+    let transformer = account
+        .clause_evaluator()
+        .ok_or("SETTLEMENT_CLAUSE_EVALUATOR_MISSING")?;
+    let finalized_body =
+        crate::proof_body_hash(account, transformer).map_err(|error| error.to_string())?;
+    if finalized_body != local.proof_body_hash {
+        return Err(format!(
+            "POST_SETTLEMENT_FINALIZED_PROOF_BODY_MISMATCH:{}:{}",
+            hex_hash(local.proof_body_hash),
+            hex_hash(finalized_body)
+        ));
+    }
+    // The chain needs only the settlement Hanko, so the executor can reach nonce
+    // N and withhold its own half of proof N+1. That is the peer's choice, never
+    // a halt here: the proofs travel as they are and only an existing half is
+    // installed. A side left with a proof at or below N then refuses peer frames
+    // until one carries a fresh dispute Hanko.
+    clear_finalized_workspace(account, &workspace)?;
+    Ok(Some(
+        crate::tx::apply_types::AccountConsensusEffect::ActivatePostSettlementProof {
+            local,
+            counterparty: Box::new(counterparty),
+            next_proof_nonce: proof_nonce
+                .saturating_add(1)
+                .max(finalized_nonce.saturating_add(1)),
+        },
+    ))
+}
+
+/// Our own and the peer's half of the proof that follows a signed settlement.
+fn post_settlement_halves(
+    account: &AccountReplica,
+    proof: &[(String, CanonicalValue)],
+) -> Result<(crate::DisputeDraft, crate::CounterpartyDispute), String> {
+    let nonce = positive_safe_number(
+        required(proof, "nonce")?,
+        "POST_SETTLEMENT_PROOF_NONCE_MISMATCH",
+    )?;
+    let hash = decode_hash(
         optional_nonempty_string(proof, "disputeHash")
             .ok_or("POST_SETTLEMENT_DISPUTE_HASH_MISSING")?,
     )?;
@@ -253,23 +289,6 @@ pub(crate) fn apply_finalized_account_settlement(
         required(proof, "proposerIsLeft")?,
         "POST_SETTLEMENT_PROPOSER_INVALID",
     )?;
-    let transformer = account
-        .clause_evaluator()
-        .ok_or("SETTLEMENT_CLAUSE_EVALUATOR_MISSING")?;
-    let finalized_body =
-        crate::proof_body_hash(account, transformer).map_err(|error| error.to_string())?;
-    if finalized_body != proof_body_hash {
-        return Err(format!(
-            "POST_SETTLEMENT_FINALIZED_PROOF_BODY_MISMATCH:{}:{}",
-            hex_hash(proof_body_hash),
-            hex_hash(finalized_body)
-        ));
-    }
-    // The chain needs only the settlement Hanko, so the executor can reach nonce
-    // N and withhold its own half of proof N+1. That is the peer's choice, never
-    // a halt here: the proofs travel as they are and only an existing half is
-    // installed. A side left with a proof at or below N then refuses peer frames
-    // until one carries a fresh dispute Hanko.
     let half = |side: Side| {
         optional_nonempty_string(proof, side_hanko(side))
             .map(decode_hex_bytes)
@@ -277,28 +296,33 @@ pub(crate) fn apply_finalized_account_settlement(
     };
     let local = crate::DisputeDraft {
         hanko: half(account.owner_side())?,
-        hash: dispute_hash,
+        hash,
         proof_body_hash,
-        nonce: proof_nonce,
+        nonce,
         proposer_is_left,
     };
     let counterparty = crate::CounterpartyDispute {
         hanko: half(account.owner_side().opposite())?,
-        hash: dispute_hash,
+        hash,
         proof_body_hash,
-        nonce: proof_nonce,
+        nonce,
         proposer_is_left,
     };
-    clear_finalized_workspace(account, &workspace)?;
-    Ok(Some(
-        crate::tx::apply_types::AccountConsensusEffect::ActivatePostSettlementProof {
-            local,
-            counterparty: Box::new(counterparty),
-            next_proof_nonce: proof_nonce
-                .saturating_add(1)
-                .max(finalized_nonce.saturating_add(1)),
-        },
-    ))
+    Ok((local, counterparty))
+}
+
+/// The peer's half of the proof that follows a signed settlement, before the chain mined it.
+pub(crate) fn pending_post_settlement_dispute(
+    account: &AccountReplica,
+) -> Result<Option<crate::CounterpartyDispute>, String> {
+    let Some(CanonicalValue::Object(workspace)) = account.state().settlement_workspace() else {
+        return Ok(None);
+    };
+    let Some(CanonicalValue::Object(proof)) = field(workspace, "postSettlementDisputeProof") else {
+        return Ok(None);
+    };
+    let (_, counterparty) = post_settlement_halves(account, proof)?;
+    Ok(counterparty.hanko.is_some().then_some(counterparty))
 }
 
 fn clear_finalized_workspace(

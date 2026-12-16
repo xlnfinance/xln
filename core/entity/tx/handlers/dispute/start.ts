@@ -1,4 +1,3 @@
-import { initCrontab, scheduleHook } from '../../../scheduler';
 import type { AccountReplica, RuntimeOverlayRecord } from '../../../../types/account';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -6,9 +5,6 @@ import type { EntityTx } from '../../../../types/entity-tx';
 import { prepareEntityTxState } from '../../../state-clone';
 import { getEntityLeaderState } from '../../../consensus/leader';
 import { addMessage } from '../../../frame-events';
-import {
-  batchOpCount,
-} from '../../../../jurisdiction/machine/batch';
 import { shortHash, shortId } from '../../../../support/logger';
 import {
   FailureDispositionError,
@@ -97,7 +93,7 @@ const queuePullDisputeRegistrations = (
     addMessage(
       state,
       sourceClaim.result === 'queued'
-        ? `🌉 Cross-j claim ${sourceClaim.routeId}: source reveal bundled with dispute start`
+        ? `🌉 Cross-j claim ${sourceClaim.routeId}: source reveal leaves before the dispute start`
         : `⏳ Cross-j claim ${sourceClaim.routeId}: start/reveal held behind immutable jBatch`,
     );
   }
@@ -118,19 +114,6 @@ const queueDisputeStart = (
   const batchState = requireJBatchState(state);
   const batch = batchState.batch;
   const hasPulls = proofBodyHasPulls(evidence.initialProofbody, canonicalClauseEvaluatorAddress);
-  // A Pull start and its registrations need one clean draft. Queued exits leave
-  // in batches of their own and may be parked for a day, so they do not count.
-  if (hasPulls && batchOpCount(batch) !== batch.disputeFinalizations.length) {
-    addMessage(state, '⏳ Pull dispute start waiting for an empty jBatch draft');
-    requestDisputeDraftBroadcast(state, outputs);
-    state.crontabState ??= initCrontab();
-    scheduleHook(state.crontabState, {
-      id: `dispute-deadline:${tx.data.counterpartyEntityId.toLowerCase()}`,
-      type: 'dispute_deadline', triggerAt: state.timestamp + 1000,
-      data: { accountId: tx.data.counterpartyEntityId },
-    });
-    return false;
-  }
   batch.disputeStarts.push({
     counterentity: tx.data.counterpartyEntityId,
     nonce: evidence.signedNonce,
@@ -167,12 +150,10 @@ const queueDisputeStart = (
   });
   if (hasPulls) {
     // A verified Target witness may have arrived while order removal was still
-    // preparing this dispute. Install the exact draft binding first, then pull
-    // that evidence into the same start batch. Sealing start alone would lose
-    // one block and makes a bilaterally chosen zero-second window unusable.
-    // Pull semantics come from the signed ProofBody, never an optional UI
-    // route hint. A generic dispute over an Account with Pulls has exactly the
-    // same atomic publication requirements as must-close fanout.
+    // preparing this dispute. Its registration counts from the moment it is mined,
+    // also before the start, so it leaves in the deadline batch ahead of it.
+    // Pull semantics come from the signed ProofBody, never an optional UI route
+    // hint: a generic dispute over an Account with Pulls publishes the same way.
     queuePullDisputeRegistrations(
       state,
       tx,
@@ -205,6 +186,7 @@ export const handleDisputeStart = async (
   });
   const account = admitDisputeStart(newState, counterpartyId);
   if (!account) return { newState, outputs };
+  applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, { type: 'adoptPostSettlementProof' });
   const proof = applyStartEvidenceBoundary(
     () => loadStartProof(entityState, newState, account, counterpartyId, env.state),
   );

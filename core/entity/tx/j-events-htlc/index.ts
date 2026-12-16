@@ -292,9 +292,6 @@ const collectExistingRegistryRatios = (
   };
   collectBatchRatios(jBatchState.batch.hashLadderRegistrations);
   if (jBatchState.sentBatch) collectBatchRatios(jBatchState.sentBatch.batch.hashLadderRegistrations);
-  for (const recoveryBatch of jBatchState.recoveryBatches ?? []) {
-    collectBatchRatios(recoveryBatch.hashLadderRegistrations);
-  }
   return { jBatchState, confirmedRatios, queuedRatios };
 };
 
@@ -385,10 +382,8 @@ export type SourceHubClaimRegistration = {
  * does not inspect or replay its ProofBody because processBatch already
  * authenticates the writing Entity.
  *
- * A local starter must call this after installing its draft activeDispute and
- * before sealing jBatch. The start and Source registration then execute in one
- * Depository.processBatch transaction, so Solidity observes the registration
- * at the inclusive start second even if mining itself is delayed.
+ * A local starter must call this after installing its draft activeDispute. The registration leaves in the batch
+ * before the start, and the contract counts one that is mined before its dispute.
  */
 const queueSourceHubClaimRegistrationForRoute = (
   state: EntityState,

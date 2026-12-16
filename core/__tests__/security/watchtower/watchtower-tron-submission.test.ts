@@ -287,6 +287,7 @@ describe('native TRON watchtower submission', () => {
           // which ethers rejects if formatted as a full block; raw send must suffice.
           send: async (method: string, params: unknown[]) => {
             if (method === 'eth_blockNumber') return '0x32';
+            if (method === 'eth_call') return ethers.ZeroHash;
             if (method === 'eth_getBlockByNumber') {
               rawBlockCalls += 1;
               const blockNum = Number(BigInt(String(params[0])));
@@ -298,6 +299,7 @@ describe('native TRON watchtower submission', () => {
           getLogs: async () => [{ topics: encodedLog.topics, data: encodedLog.data }],
         }),
         contractFactory: async () => ({
+          entityRegistry: async () => DEPOSITORY_ADDRESS,
           _accounts: async () => ({
             nonce: 10n,
             disputeHash,

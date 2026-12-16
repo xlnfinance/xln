@@ -9,9 +9,8 @@ import { encodeSignedHanko } from '../../../hanko/codec';
 import { resolveHankoBoardDelays } from '../../../hanko/claims';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { generateLazyEntityId } from '../../../entity/factory';
-import { handleDisputeFinalize, handleDisputeStart, handlePrepareDispute } from '../../../entity/tx/handlers/dispute';
-import { handleJBroadcast, takeBroadcastBatch } from '../../../entity/tx/handlers/j-batch/j-broadcast';
-import { applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
+import { handleDisputeFinalize, handleDisputeStart } from '../../../entity/tx/handlers/dispute';
+import { handleJBroadcast, nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { createEmptyBatch, encodeJBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { addReplica, registerTestSigner, addr, entity, installJurisdictions, makeJurisdiction, makeState, openWritableEntityAccounts, putTestAccountPull } from '../../helpers/cross-j';
 
@@ -70,7 +69,7 @@ test('review 1: unregistered Pull counter-proof cannot queue finalization after 
   expect(ready.newState.jBatchState!.batch.disputeFinalizations).toHaveLength(1);
 });
 
-test.each([addr('31'), addr('32')])('review 3: Pull start broadcasts to active leader %s and retries without losing preparation', async (leader) => {
+test.each([addr('31'), addr('32')])('review 3: active leader %s sends a Pull start ahead of the work already in the draft', async (leader) => {
   const { env, state, account } = setup();
   state.config.validators = [addr('31'), addr('32')];
   state.config.shares = { [addr('31')]: 1n, [addr('32')]: 1n };
@@ -79,66 +78,58 @@ test.each([addr('31'), addr('32')])('review 3: Pull start broadcasts to active l
   account.disputePrepare = { startedAt: 1000, readyAfter: 1000, reason: 'test' };
   state.jBatchState = initJBatch();
   state.jBatchState.batch.reserveToReserve.push({ receivingEntity: entity('55'), tokenId: 1, amount: 1n });
-  const tx = { type: 'disputeStart' as const, data: { counterpartyEntityId: peer } };
-  const result = await handleDisputeStart(state, tx, env);
-  expect(result.newState.accounts.get(peer)!.status).toBe('dispute_preparing');
-  expect(result.newState.accounts.get(peer)!.disputePrepare).toEqual(account.disputePrepare);
-  expect(result.newState.jBatchState!.batch.disputeStarts).toHaveLength(0);
-  expect(result.newState.jBatchState!.batch.reserveToReserve).toHaveLength(1);
-  expect(result.newState.jBatchState!.autoBroadcastDraft).toBe(true);
+  const result = await handleDisputeStart(state, { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env);
+  expect(result.newState.accounts.get(peer)!.status).toBe('disputed');
   expect(result.outputs).toEqual([{
     entityId: owner, signerId: leader, entityTxs: [{ type: 'j_broadcast', data: {} }],
   }]);
-  // The flag alone cannot drain an idle entity. Execute the emitted broadcast
-  // and its exact finalized receipt; never replace the draft to simulate progress.
-  const broadcastTx = result.outputs[0]!.entityTxs![0]!;
-  if (broadcastTx.type !== 'j_broadcast') throw new Error('expected j_broadcast');
-  const broadcast = await handleJBroadcast(result.newState, broadcastTx, env);
-  expect(broadcast.jOutputs).toHaveLength(1);
-  expect(broadcast.newState.jBatchState!.batch.reserveToReserve).toHaveLength(0);
-  const sent = broadcast.newState.jBatchState!.sentBatch!;
-  expect(sent.batch.reserveToReserve).toHaveLength(1);
-  await applyHankoBatchProcessedEvent({
-    newState: broadcast.newState, blockNumber: 1,
-    event: { type: 'HankoBatchProcessed', data: { entityId: owner, batchHash: sent.batchHash, nonce: sent.entityNonce } },
-  });
-  expect(broadcast.newState.jBatchState!.sentBatch).toBeUndefined();
-  const hook = [...broadcast.newState.crontabState!.hooks.values()][0]!;
-  expect(hook).toMatchObject({ type: 'dispute_deadline', triggerAt: 121_000, data: { accountId: peer } });
-  const { handleScheduledWakeEntityTx } = await import('../../../entity/tx/handlers/system/scheduled-wake');
-  broadcast.newState.timestamp = 121_000;
-  const wake = await handleScheduledWakeEntityTx(env, broadcast.newState, {
-    type: 'scheduledWake', data: { version: 1, proposerSignerId: leader, dueAt: 121_000,
-      jobs: [{ kind: 'hook', id: hook.id, dueAt: 121_000 }] },
-  }, false);
-  const retryTx = wake.approvedEntityTxs?.find(tx => tx.type === 'prepareDispute');
-  expect(retryTx).toBeDefined();
-  if (!retryTx || retryTx.type !== 'prepareDispute') throw new Error('expected prepareDispute');
-  const retried = await handlePrepareDispute(wake.newState, retryTx, env);
-  expect(retried.newState.jBatchState!.batch.disputeStarts).toHaveLength(1);
-  expect(retried.newState.accounts.get(peer)!.status).toBe('disputed');
+  const { newState: { jBatchState } } = await handleJBroadcast(result.newState, { type: 'j_broadcast', data: {} }, env);
+  expect(jBatchState!.sentBatch!.batch).toMatchObject({ disputeStarts: [{ nonce: 8 }], reserveToReserve: [] });
+  expect(jBatchState!.batch).toMatchObject({ disputeStarts: [], reserveToReserve: [{ amount: 1n }] });
+  expect(jBatchState!.autoBroadcastDraft).toBe(true);
 });
 
-test('review 3: dirty Pull drafts require a signer and wait behind an immutable sent batch', async () => {
+test('review 3: a Pull start requires a signer and waits behind an immutable sent batch', async () => {
   const { env, state, account } = setup();
   account.status = 'dispute_preparing';
   account.disputePrepare = { startedAt: 1000, readyAfter: 1000, reason: 'test' };
   state.jBatchState = initJBatch();
-  const op = { receivingEntity: entity('55'), tokenId: 1, amount: 1n };
-  state.jBatchState.batch.reserveToReserve.push(op);
+  state.jBatchState.batch.reserveToReserve.push({ receivingEntity: entity('55'), tokenId: 1, amount: 1n });
   const tx = { type: 'disputeStart' as const, data: { counterpartyEntityId: peer } };
   state.config.validators = [];
   await expect(handleDisputeStart(state, tx, env)).rejects.toThrow('DISPUTE_START_CROSS_J_BROADCAST_SIGNER_MISSING');
   state.config.validators = [addr('31')];
   state.leaderState = { view: 0, activeValidatorId: addr('31'), changedAtHeight: 0 };
   const broadcast = await handleJBroadcast(state, { type: 'j_broadcast', data: {} }, env);
-  broadcast.newState.jBatchState!.batch.reserveToReserve.push(op);
   const sent = broadcast.newState.jBatchState!.sentBatch;
   const result = await handleDisputeStart(broadcast.newState, tx, env);
   expect(result.outputs).toEqual([]);
   expect(result.newState.jBatchState!.sentBatch).toEqual(sent);
+  expect(result.newState.jBatchState!.batch.disputeStarts).toHaveLength(1);
   expect(result.newState.jBatchState!.autoBroadcastDraft).toBe(true);
-  expect(result.newState.accounts.get(peer)!.disputePrepare).toEqual(account.disputePrepare);
+});
+
+// Its executor may mine the settlement any time. Then nonce 8 is spent, and a start signed with it reverts for ever:
+// our money stays locked, and every batch that carries this start fails with it.
+test('a dispute starts with the proof that follows a signed settlement, not with the one the settlement voids', async () => {
+  const { env, state, account, proof } = setup();
+  account.status = 'dispute_preparing';
+  account.disputePrepare = { startedAt: 1000, readyAfter: 1000, reason: 'test' };
+  const disputeHash = createDisputeProofHashWithNonce(
+    account.state, proof.proofBodyHash, { chainId: 31337, depositoryAddress: addr('21') }, 10, true,
+  );
+  const peerIsLeft = account.state.leftEntity === peer;
+  account.state.settlementWorkspace = {
+    ops: [], nonceAtSign: 9,
+    postSettlementDisputeProof: {
+      nonce: 10, proposerIsLeft: true, proofBodyHash: proof.proofBodyHash, disputeHash,
+      [peerIsLeft ? 'leftHanko' : 'rightHanko']: peerHanko(disputeHash),
+    },
+  } as never;
+  const { newState } = await handleDisputeStart(state, { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env);
+  expect(newState.jBatchState!.batch.disputeStarts).toMatchObject([
+    { nonce: 10, proposerIsLeft: true, proofbodyHash: proof.proofBodyHash, sig: peerHanko(disputeHash) },
+  ]);
 });
 
 test('review 4: native TRON appointments are built and admitted for TronSigner submission', async () => {
@@ -293,7 +284,7 @@ test("a finalize joins the queue beside another peer's parked exit and leaves fi
     state, { type: 'disputeFinalize', data: { counterpartyEntityId: peer } }, env,
   );
   expect(newState.accounts.get(peer)!.activeDispute!.finalizeQueued).toBe(true);
-  const { selected, remainder } = takeBroadcastBatch(newState.jBatchState!.batch, Math.floor(state.timestamp / 1000));
+  const { selected, draft: remainder } = nextBroadcast(newState.jBatchState!, Math.floor(state.timestamp / 1000))!;
   expect(selected.disputeFinalizations.map(exit => exit.counterentity)).toEqual([peer]);
   expect(remainder.disputeFinalizations.map(exit => exit.counterentity)).toEqual([entity('77')]);
 });

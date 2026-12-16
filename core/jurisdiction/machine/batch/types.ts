@@ -141,8 +141,8 @@ export interface JBatchState {
   status: JBatchStatus;
   sentBatch?: SentJBatch;
   /**
-   * Still-valid operations recovered from an invalidated immutable sentBatch.
-   * They stay separate because merging valid batches can exceed contract limits.
+   * Ordinary operations of withdrawn batches. They stay separate because merging them can exceed contract limits;
+   * dispute operations return to the draft, which holds any number of them.
    */
   recoveryBatches?: JBatch[];
   /**
@@ -151,6 +151,8 @@ export interface JBatchState {
    */
   supersededBatches?: SentJBatch[];
   autoBroadcastDraft?: boolean;
+  /** The last batch that was not deadline work held dispute operations, so ordinary work has the next turn. */
+  ordinaryNext?: true;
   entityNonce?: number;
 }
 

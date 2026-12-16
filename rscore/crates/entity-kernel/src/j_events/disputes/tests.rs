@@ -605,6 +605,20 @@ fn a_public_preimage_collects_a_lock_without_a_paybook_entry() {
     assert_eq!(range.events.len(), 1);
 }
 
+fn counter_range_at(timestamp: u64, newer: &xln_rscore_engine::DisputeProofBody) -> Range {
+    let mut range = Range::new(timestamp);
+    range.view().proof_body = Ok(newer.clone());
+    let hash = digest(&mut range, (4, true), body_hash(newer));
+    range.view().counterparty_dispute = Some(xln_rscore_engine::CounterpartyDispute {
+        hanko: Some(vec![0x99; 65]),
+        hash,
+        proof_body_hash: body_hash(newer),
+        nonce: 4,
+        proposer_is_left: true,
+    });
+    range
+}
+
 #[test]
 fn a_newer_state_with_open_reveals_is_locked_before_the_deadline() {
     let pull = Token::Tuple(vec![
@@ -625,22 +639,9 @@ fn a_newer_state_with_open_reveals_is_locked_before_the_deadline() {
     let with_pull = engine_body(7, vec![clause(Vec::new(), vec![pull])]);
     let with_payment = engine_body(7, vec![clause(vec![payment], Vec::new())]);
     let older = engine_body(7, Vec::new());
-    let range_at = |timestamp, newer: &xln_rscore_engine::DisputeProofBody| {
-        let mut range = Range::new(timestamp);
-        range.view().proof_body = Ok(newer.clone());
-        let hash = digest(&mut range, (4, true), body_hash(newer));
-        range.view().counterparty_dispute = Some(xln_rscore_engine::CounterpartyDispute {
-            hanko: Some(vec![0x99; 65]),
-            hash,
-            proof_body_hash: body_hash(newer),
-            nonce: 4,
-            proposer_is_left: true,
-        });
-        range
-    };
     let event = started(peer(), 3, false, &older);
     for newer in [with_payment, with_pull.clone()] {
-        let mut range = range_at(101_000, &newer);
+        let mut range = counter_range_at(101_000, &newer);
         range.started(&event).expect("counter proof");
         let batch = range.batch();
         let [queued] = batch.counter_disputes.as_slice() else {
@@ -660,14 +661,14 @@ fn a_newer_state_with_open_reveals_is_locked_before_the_deadline() {
         assert_eq!(range.outputs.len(), 1);
     }
 
-    let mut late = range_at(130_000, &with_pull);
+    let mut late = counter_range_at(130_000, &with_pull);
     late.started(&event)
         .expect("a missed period is no reason to refuse the event");
     assert!(late.batch().counter_disputes.is_empty());
     assert_eq!(late.messages()[0], "❌ Counter-proof 4 missed T=130");
     assert_eq!(late.batch().dispute_finalizations.len(), 1);
 
-    let mut corrupt = range_at(101_000, &with_pull);
+    let mut corrupt = counter_range_at(101_000, &with_pull);
     corrupt.view().counterparty_dispute.as_mut().unwrap().hash = [0x88; 32];
     let error = corrupt.started(&event).expect_err("corrupt digest");
     assert!(
@@ -675,6 +676,107 @@ fn a_newer_state_with_open_reveals_is_locked_before_the_deadline() {
             .to_string()
             .contains("DISPUTE_COUNTER_FINALIZE_HASH_MISMATCH")
     );
+}
+
+#[test]
+fn broadcast_drops_only_the_expired_answer_and_keeps_the_reveal_and_started_exit() {
+    use crate::j_batch::{HashLadderRegistration, HashLadderWitness};
+    use crate::{AdmittedLocalEntityTx, LocalEntityControlTx, LocalEntityTx};
+
+    let full_secret = [0x77; 32];
+    let reveal = HashLadderRegistration {
+        counterparty_entity: [0x22; 32],
+        target_role: false,
+        full_hash: Keccak256::digest(full_secret).into(),
+        partial_root: [0x66; 32],
+        witness: HashLadderWitness {
+            fill_ratio: u16::MAX,
+            full_secret,
+            reveals: [[0; 32]; 4],
+        },
+    };
+    let pull = Token::Tuple(vec![
+        Token::Uint(U256::zero()),
+        signed_amount(100),
+        Token::Uint(U256::from(17_u8)),
+        Token::Uint(U256::from(160_u64)),
+        Token::FixedBytes(reveal.full_hash.to_vec()),
+        Token::FixedBytes(reveal.partial_root.to_vec()),
+        Token::Bool(false),
+    ]);
+    let older = engine_body(7, Vec::new());
+    let newer = engine_body(7, vec![clause(Vec::new(), vec![pull])]);
+    let mut range = counter_range_at(101_000, &newer);
+    range
+        .started(&started(peer(), 3, false, &older))
+        .expect("timely answer");
+    let mut account = crate::local_financial::test_fixtures::account_view();
+    account.active = false;
+    account.dispute = range.views.remove(&peer());
+    let accounts = BTreeMap::from([(peer(), account)]);
+    let board = crate::j_batch::recovery::tests::authority();
+    let broadcast = AdmittedLocalEntityTx {
+        signer_id: board.leader_state.active_validator_id.clone(),
+        board_epoch: 0,
+        tx: LocalEntityTx::Control(LocalEntityControlTx::JBroadcast {
+            fee_overrides: None,
+        }),
+    };
+    let mut queued = range.batch();
+    queued.hash_ladder_registrations.push(reveal);
+    assert_eq!(queued.counter_disputes.len(), 1);
+    assert_eq!(queued.counter_disputes[0].counter_nonce, U256::from(4_u8));
+    assert_eq!(queued.dispute_finalizations.len(), 1);
+    let exit = &queued.dispute_finalizations[0];
+    assert_eq!(exit.submit_not_before_timestamp, Some(130));
+    assert_eq!(exit.final_nonce, U256::from(3_u8));
+    assert_eq!(
+        exit.final_proofbody,
+        crate::proof_body_from_engine(older).unwrap()
+    );
+    assert!(exit.sig.is_empty());
+
+    // The same timely answer can sit behind another batch until exactly T.
+    for (now, expired) in [(129_999, false), (130_000, true)] {
+        let mut state = range.state.clone();
+        state.timestamp = now;
+        let lane = state.j_batch_state.as_mut().unwrap();
+        lane.batch = queued.clone();
+        let result = crate::kernel::apply_entity_transitions(
+            state,
+            Default::default(),
+            Vec::new(),
+            &Default::default(),
+            vec![broadcast.clone()],
+            &accounts,
+            None,
+            Some(&board),
+            None,
+            &crate::DeterministicContext::hlt_default(),
+        )
+        .expect("broadcast");
+        let lane = result.state.j_batch_state.unwrap();
+        let sent = lane.sent_batch.unwrap();
+        let mut expected = queued.clone();
+        let waiting = JBatch {
+            dispute_finalizations: std::mem::take(&mut expected.dispute_finalizations),
+            ..Default::default()
+        };
+        if expired {
+            expected.counter_disputes.clear();
+        }
+        assert_eq!(sent.batch, expected);
+        assert_eq!(
+            sent.encoded_batch,
+            crate::encode_j_batch(&expected).unwrap()
+        );
+        assert!(matches!(result.j_outputs.as_slice(),
+                [crate::EntityJOutput::BatchIntent { batch_hash, .. }] if *batch_hash == sent.batch_hash));
+        assert_eq!(result.local_hashes_to_sign.len(), 1);
+        assert_eq!(lane.batch, waiting);
+        let dropped = "❌ 1 queued on-chain operation(s) dropped: the chain refuses them now";
+        assert_eq!(messages(&result.local_events).contains(&dropped), expired);
+    }
 }
 
 fn finalized(body: &xln_rscore_engine::DisputeProofBody) -> DisputeFinalizedEvent {
@@ -907,7 +1009,7 @@ fn observed_counter_rearms_the_deadline_for_every_retired_close() {
             ..Default::default()
         },
         JBatchState {
-            recovery_batches: vec![close_for([0x22; 32], 4, false)],
+            batch: close_for([0x22; 32], 4, false),
             ..Default::default()
         },
     ] {

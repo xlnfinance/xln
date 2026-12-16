@@ -214,6 +214,7 @@ pub enum AccountEnvelopeMutation {
         token_id: u32,
         submitted_at: Option<u64>,
     },
+    AdoptPostSettlementDispute,
     ReplaceDisputeLifecycle {
         status: String,
         dispute_prepare: Option<xln_rscore_protocol::CanonicalValue>,
@@ -236,6 +237,7 @@ impl AccountEnvelopeMutation {
             | Self::SetRejectedFrameEvidence { .. }
             | Self::SetRebalancePolicy { .. }
             | Self::SetRebalanceSubmittedAt { .. }
+            | Self::AdoptPostSettlementDispute
             | Self::ConfirmDisputeBookRemoval { .. } => None,
         }
     }
@@ -253,6 +255,11 @@ impl AccountEnvelopeMutation {
 
     pub(crate) fn project_dispute(&self, view: &mut xln_rscore_batch::ResidentAccountDisputeView) {
         match self {
+            Self::AdoptPostSettlementDispute => {
+                if let Some(proof) = view.post_settlement_dispute.take() {
+                    view.counterparty_dispute = Some(proof);
+                }
+            }
             Self::ReplaceDisputeLifecycle {
                 status,
                 dispute_prepare,
@@ -277,6 +284,7 @@ impl AccountEnvelopeMutation {
                 view.j_nonce = finality.finalized_j_nonce;
                 view.pending_dispute = None;
                 view.counterparty_dispute = None;
+                view.post_settlement_dispute = None;
                 view.settlement_workspace = false;
                 view.queued_settlement = false;
                 view.lending_claim_ids.clear();

@@ -29,7 +29,7 @@ fn entry(secret: [u8; 32]) -> crate::PaybookEntry {
 
 #[test]
 fn exact_body_secrets_match_typescript_and_refresh_from_frame_overlay() {
-    let mut state = EntityStateSlice::empty(hex(&[0x11; 32]), 130_000);
+    let state = EntityStateSlice::empty(hex(&[0x11; 32]), 130_000);
     let mut paybook = PaybookChanges::default();
     // The secrets arrive after the retained draft, in this same Entity frame.
     for byte in [0x61, 0x62, 0x63] {
@@ -132,53 +132,14 @@ fn exact_body_secrets_match_typescript_and_refresh_from_frame_overlay() {
         cooperative: false,
         submit_not_before_timestamp: Some(130),
     };
-    state.j_batch_state = Some(crate::JBatchState::default());
-    state
-        .j_batch_state
-        .as_mut()
-        .unwrap()
-        .batch
-        .dispute_finalizations
-        .push(proof.clone());
-    state.timestamp = 129_000;
-    refresh_broadcast_dispute_arguments(&mut state, &paybook, &views).unwrap();
-    assert_eq!(
-        state
-            .j_batch_state
-            .as_ref()
-            .unwrap()
-            .batch
-            .dispute_finalizations[0],
-        proof
-    );
-    state.timestamp = 130_000;
-    refresh_broadcast_dispute_arguments(&mut state, &paybook, &views).unwrap();
-    assert_eq!(
-        state
-            .j_batch_state
-            .as_ref()
-            .unwrap()
-            .batch
-            .dispute_finalizations[0]
-            .other_arguments,
-        refreshed
-    );
-    let batch = state.j_batch_state.as_mut().unwrap();
-    batch.batch.dispute_finalizations[0] = proof;
-    batch
-        .recovery_batches
-        .push(std::mem::take(&mut batch.batch));
-    refresh_broadcast_dispute_arguments(&mut state, &paybook, &views).unwrap();
-    let batch = state.j_batch_state.as_ref().unwrap();
-    assert_eq!(
-        batch.recovery_batches[0].dispute_finalizations[0].other_arguments,
-        refreshed
-    );
-    assert!(
-        batch.recovery_batches[0].dispute_finalizations[0]
-            .starter_arguments
-            .is_empty()
-    );
+    let mut selected = crate::JBatch {
+        dispute_finalizations: vec![proof],
+        ..crate::JBatch::default()
+    };
+    refresh_broadcast_dispute_arguments(&mut selected, &state, &paybook, &views).unwrap();
+    let exit = &selected.dispute_finalizations[0];
+    assert_eq!(exit.other_arguments, refreshed);
+    assert!(exit.starter_arguments.is_empty());
 }
 
 #[test]

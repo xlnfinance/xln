@@ -483,11 +483,14 @@ fn start_is_queued_once_across_every_batch() {
     case.mutations.clear();
     let j_state = case.state.j_batch_state.as_mut().unwrap();
     let batch = std::mem::take(&mut j_state.batch);
-    j_state.recovery_batches.push(batch);
+    j_state.sent_batch = Some(sent(batch));
     case.start().expect("repeat");
     assert_eq!(
         case.messages(),
-        ["ℹ️ disputeStart already queued for 0202 (awaiting batch lifecycle)"]
+        [
+            "ℹ️ disputeStart queued to current batch while sentBatch nonce=1 is still pending",
+            "ℹ️ disputeStart already queued for 0202 (awaiting batch lifecycle)",
+        ]
     );
     assert!(case.mutations.is_empty() && case.batch().dispute_starts.is_empty());
 }
@@ -611,19 +614,23 @@ fn repeated_pull_starts_share_one_kernel_broadcast_or_wait_for_the_receipt() {
             None,
             &crate::DeterministicContext::hlt_default(),
         )
-        .expect("deferred starts");
+        .expect("one start");
         let lane = result.state.j_batch_state.expect("batch");
-        assert_eq!(
-            messages(&result.local_events)
-                .iter()
-                .filter(|message| message.contains("Pull dispute start waiting"))
-                .count(),
-            2
-        );
+        let said = messages(&result.local_events);
+        let started = said
+            .iter()
+            .filter(|text| text.contains("Dispute started vs"));
+        assert_eq!(started.count(), 1);
         if manual {
+            // The start leaves ahead of the transfer that was in the draft before it.
             assert_eq!(result.j_outputs.len(), 1);
-            assert!(lane.sent_batch.is_some());
+            let sent = lane.sent_batch.expect("sent").batch;
+            assert_eq!(sent.dispute_starts.len(), 1);
+            assert!(sent.reserve_to_reserve.is_empty());
+            assert_eq!(lane.batch.reserve_to_reserve.len(), 1);
+            assert!(lane.auto_broadcast_draft);
         } else {
+            assert_eq!(lane.batch.dispute_starts.len(), 1);
             assert_eq!(lane.sent_batch, original_sent);
             assert!(lane.auto_broadcast_draft);
             assert!(result.j_outputs.is_empty());
@@ -632,7 +639,7 @@ fn repeated_pull_starts_share_one_kernel_broadcast_or_wait_for_the_receipt() {
             assert!(result.routed_entity_outputs.is_empty());
         } else {
             let [output] = result.routed_entity_outputs.as_slice() else {
-                panic!("expected one leader request for two deferred starts")
+                panic!("expected one leader request")
             };
             let bound = output
                 .clone()
@@ -644,34 +651,54 @@ fn repeated_pull_starts_share_one_kernel_broadcast_or_wait_for_the_receipt() {
     }
 }
 
+/// The executor may mine a signed settlement any time. Then nonce 3 is spent, and a start signed with it reverts for
+/// ever: our money stays locked, and every batch that carries this start fails with it.
 #[test]
-fn pull_start_needs_a_clean_draft_and_asks_the_active_leader_for_it() {
-    let mut case = Case::new(1_000)
-        .with_pull(99)
-        .peer_signed(1, false)
-        .preparing(ready());
-    let mut batch = JBatchState::default();
-    batch
-        .batch
-        .reserve_to_reserve
-        .push(crate::j_batch::ReserveToReserve {
-            receiving_entity: [0x55; 32],
-            token_id: 1.into(),
-            amount: 1.into(),
-        });
-    case.state.j_batch_state = Some(batch);
-    case.start().expect("deferred");
-    assert!(case.batch().dispute_starts.is_empty() && case.mutations.is_empty());
-    assert!(
-        case.state
-            .j_batch_state
-            .as_ref()
-            .unwrap()
-            .auto_broadcast_draft
-    );
-    assert_eq!(case.hook_at(), Some(2_000));
+fn start_takes_the_proof_that_follows_a_signed_settlement() {
+    let mut case = Case::new(1_000).peer_signed(5, true);
+    case.view.post_settlement_dispute = case.view.counterparty_dispute.take();
+    let mut case = case.peer_signed(3, false).preparing(ready());
+    case.start().expect("start");
+    let start = &case.batch().dispute_starts[0];
+    assert_eq!((start.nonce, start.proposer_is_left), (5.into(), true));
+    let [(account, adopt), (_, lifecycle)] = case.mutations.as_slice() else {
+        panic!("the proof moves before the status")
+    };
+    assert_eq!(account, PEER);
+    assert_eq!(adopt, &AccountEnvelopeMutation::AdoptPostSettlementDispute);
+    assert!(matches!(
+        lifecycle,
+        AccountEnvelopeMutation::ReplaceDisputeLifecycle { .. }
+    ));
+    adopt.project_dispute(&mut case.view);
+    assert_eq!(case.view.counterparty_dispute.expect("proof").nonce, 5);
+    assert!(case.view.post_settlement_dispute.is_none());
+}
+
+#[test]
+fn pull_start_joins_a_busy_draft_and_asks_the_active_leader_to_send_it() {
+    let busy = || {
+        let mut case = Case::new(1_000)
+            .with_pull(99)
+            .peer_signed(1, false)
+            .preparing(ready());
+        let mut lane = JBatchState::default();
+        lane.batch
+            .reserve_to_reserve
+            .push(crate::j_batch::ReserveToReserve {
+                receiving_entity: [0x55; 32],
+                token_id: 1.into(),
+                amount: 1.into(),
+            });
+        case.state.j_batch_state = Some(lane);
+        case
+    };
+    let mut case = busy();
+    case.start().expect("start");
+    assert_eq!(case.batch().dispute_starts.len(), 1);
+    assert_eq!(case.batch().reserve_to_reserve.len(), 1);
     let [output] = case.outputs.as_slice() else {
-        panic!("an idle dirty draft needs an actual broadcast")
+        panic!("an idle draft needs an actual broadcast")
     };
     let output = output.clone();
     assert!(
@@ -689,35 +716,15 @@ fn pull_start_needs_a_clean_draft_and_asks_the_active_leader_for_it() {
     assert_eq!(tx.kind, EntityTxKind::JBroadcast);
 
     // The receipt of a sent batch owns the next broadcast.
+    let mut case = busy();
     let sent = sent(case.batch());
     case.state.j_batch_state.as_mut().unwrap().sent_batch = Some(sent.clone());
-    case.outputs.clear();
-    case.start().expect("deferred again");
-    assert!(case.outputs.is_empty() && case.mutations.is_empty());
-    assert_eq!(
-        case.state.j_batch_state.as_ref().unwrap().sent_batch,
-        Some(sent)
-    );
-
-    // Parked exits do not count: they leave in batches of their own.
-    let mut case = Case::new(1_000)
-        .with_pull(99)
-        .peer_signed(1, false)
-        .preparing(ready());
-    let mut other = Case::new(1_000);
-    other = other.disputed(false, 1, [0; 32], 100);
-    let hash = other.body_hash();
-    other.set_active("initialProofbodyHash", CanonicalValue::String(hex(&hash)));
-    other.finalize().expect("exit");
-    let mut exit = other.batch();
-    exit.dispute_finalizations[0].counterentity = [0x66; 32];
-    case.state.j_batch_state = Some(JBatchState {
-        batch: exit,
-        ..Default::default()
-    });
-    case.start().expect("start beside an exit");
+    case.start().expect("start behind a sent batch");
+    assert!(case.outputs.is_empty());
     assert_eq!(case.batch().dispute_starts.len(), 1);
-    assert_eq!(case.outputs.len(), 1);
+    let lane = case.state.j_batch_state.as_ref().unwrap();
+    assert_eq!(lane.sent_batch, Some(sent));
+    assert!(lane.auto_broadcast_draft);
 }
 
 #[test]

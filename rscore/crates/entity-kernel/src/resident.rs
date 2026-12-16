@@ -1920,7 +1920,7 @@ fn local_account_views(
 ) -> Result<BTreeMap<String, LocalAccountFinancialView>, ResidentEntityError> {
     let mut financial = Vec::new();
     let mut cross_jurisdiction = Vec::new();
-    let mut include_all_account_deltas = false;
+    let mut batch_reads = BatchReads::default();
     for admitted in local_txs {
         collect_account_view_txs(
             state,
@@ -1928,7 +1928,7 @@ fn local_account_views(
             true,
             &mut financial,
             &mut cross_jurisdiction,
-            &mut include_all_account_deltas,
+            &mut batch_reads,
         )?;
     }
     let mut requests = local_financial_view_requests(state, &financial, commits, context)?;
@@ -1963,7 +1963,7 @@ fn local_account_views(
         .enumerate()
         .map(|(index, (account, _))| (*account, index))
         .collect::<BTreeMap<_, _>>();
-    if include_all_account_deltas {
+    if batch_reads.all_deltas {
         for account in state.known_accounts.iter() {
             let id = account_id(account)?;
             if !accounts.contains_account(id) {
@@ -1996,46 +1996,27 @@ fn local_account_views(
         view.htlc_lock_ids.dedup();
         view.dispute = true;
     }
-    // An aborted or cleared batch releases the latches of these Accounts.
-    if include_all_account_deltas && let Some(batch) = &state.j_batch_state {
-        let sent = batch.sent_batch.iter().map(|sent| &sent.batch);
-        for account in std::iter::once(&batch.batch)
-            .chain(sent)
-            .flat_map(crate::j_batch::recovery::recovery_accounts)
-        {
-            if let Some(index) = positions.get(&AccountId::from_bytes(account)) {
-                requests[*index].1.dispute = true;
-            }
-        }
-    }
-    // Queued/recovered exits can broadcast without a disputeFinalize tx. Their
-    // bounded J-batch references still need the canonical transformer identity;
-    // the frozen N7 body itself is never used to construct N8 arguments.
-    if let Some(batch) = &state.j_batch_state {
-        for proof in std::iter::once(&batch.batch)
-            .chain(batch.recovery_batches.iter())
-            .chain(batch.sent_batch.iter().map(|sent| &sent.batch))
-            .flat_map(|batch| &batch.dispute_finalizations)
-        {
-            if proof.cooperative || proof.final_proofbody.transformers.is_empty() {
+    // What the chain refuses of a waiting batch depends on the Account that it names.
+    if batch_reads.queue {
+        let lane = state.j_batch_state.iter();
+        let batches = lane.flat_map(|lane| {
+            let sent = lane.sent_batch.iter().map(|sent| &sent.batch);
+            std::iter::once(&lane.batch)
+                .chain(&lane.recovery_batches)
+                .chain(sent)
+        });
+        batch_reads
+            .accounts
+            .extend(batches.flat_map(crate::j_batch::recovery::recovery_accounts));
+        for account in batch_reads.accounts.into_iter().map(AccountId::from_bytes) {
+            if !accounts.contains_account(account) {
                 continue;
             }
-            let account = AccountId::from_bytes(proof.counterentity);
-            if (state.entity_id < account_text(account)) == proof.started_by_left {
-                continue;
-            }
-            if let Some(index) = positions.get(&account).copied() {
-                requests[index].1.dispute = true;
-            } else {
-                positions.insert(account, requests.len());
-                requests.push((
-                    account,
-                    xln_rscore_batch::ResidentAccountFinancialViewRequest {
-                        dispute: true,
-                        ..Default::default()
-                    },
-                ));
-            }
+            let index = *positions.entry(account).or_insert_with(|| {
+                requests.push((account, Default::default()));
+                requests.len() - 1
+            });
+            requests[index].1.dispute = true;
         }
     }
     for request in
@@ -2087,6 +2068,16 @@ fn project_frame_work(
     }
 }
 
+/// What the batch commands of one operation read beside their own payload.
+#[derive(Default)]
+struct BatchReads {
+    all_deltas: bool,
+    /// A broadcast, an abort or a clear judges every operation that waits.
+    queue: bool,
+    /// Deposits that this operation queues itself.
+    accounts: BTreeSet<[u8; 32]>,
+}
+
 /// Collect only the point-read plans needed by financial transactions that
 /// may execute in this Entity transition. `Propose`/`Vote` remain the sole
 /// authority decision in `apply_local_entity_control_tx`; looking through
@@ -2099,7 +2090,7 @@ fn collect_account_view_txs(
     strict: bool,
     financial: &mut Vec<LocalEntityFinancialTx>,
     cross_jurisdiction: &mut Vec<crate::CanonicalEntityTx>,
-    include_all_account_deltas: &mut bool,
+    batch_reads: &mut BatchReads,
 ) -> Result<(), ResidentEntityError> {
     match tx {
         crate::LocalEntityTx::Financial(tx) => financial.push(tx.clone()),
@@ -2113,7 +2104,7 @@ fn collect_account_view_txs(
                         strict,
                         financial,
                         cross_jurisdiction,
-                        include_all_account_deltas,
+                        batch_reads,
                     )?,
                     Ok(None) => {}
                     Err(error) if strict => return Err(error.into()),
@@ -2126,13 +2117,23 @@ fn collect_account_view_txs(
             }
         }
         crate::LocalEntityTx::Control(control) => {
-            if matches!(
-                control,
-                crate::LocalEntityControlTx::SetHubConfig(_)
-                    | crate::LocalEntityControlTx::JAbortSentBatch { .. }
-                    | crate::LocalEntityControlTx::JClearBatch { .. }
-            ) {
-                *include_all_account_deltas = true;
+            match control {
+                crate::LocalEntityControlTx::SetHubConfig(_) => batch_reads.all_deltas = true,
+                crate::LocalEntityControlTx::JAbortSentBatch { .. }
+                | crate::LocalEntityControlTx::JClearBatch { .. } => {
+                    batch_reads.all_deltas = true;
+                    batch_reads.queue = true;
+                }
+                crate::LocalEntityControlTx::JBroadcast { .. } => batch_reads.queue = true,
+                crate::LocalEntityControlTx::R2c {
+                    receiving_entity,
+                    counterparty,
+                    ..
+                } => {
+                    batch_reads.accounts.insert(*counterparty);
+                    batch_reads.accounts.extend(*receiving_entity);
+                }
+                _ => {}
             }
             let action = match control {
                 crate::LocalEntityControlTx::Propose(proposal) => Some(&proposal.action),
@@ -2156,7 +2157,7 @@ fn collect_account_view_txs(
                         false,
                         financial,
                         cross_jurisdiction,
-                        include_all_account_deltas,
+                        batch_reads,
                     )?;
                 }
             }
@@ -3396,9 +3397,14 @@ fn apply_resident_entity_round_core_attempt(
         .any(|command| matches!(command, SchedulerCommand::HubRebalance))
     {
         let account_ids = accounts.rebalance_account_ids()?;
+        let activity = account_activity(&accumulated.account_envelope_mutations);
         let views = accounts
             .hub_rebalance_views(account_ids)?
             .into_iter()
+            .filter(|(account_id, view)| {
+                let changed = activity.get(account_text(*account_id).as_str());
+                changed.copied().unwrap_or(view.active)
+            })
             .map(|(account_id, view)| {
                 Ok(crate::hub_rebalance::HubRebalanceAccountView {
                     account_id: account_text(account_id),
@@ -4046,6 +4052,9 @@ fn apply_resident_entity_round_core_attempt(
                     token_id,
                     submitted_at,
                 },
+                crate::AccountEnvelopeMutation::AdoptPostSettlementDispute => {
+                    xln_rscore_batch::AccountEnvelopeUpdate::AdoptPostSettlementDispute
+                }
                 crate::AccountEnvelopeMutation::ReplaceDisputeLifecycle {
                     status,
                     dispute_prepare,

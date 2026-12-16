@@ -1201,14 +1201,17 @@ const readWatchtowerMinSequence = async (
   depository: unknown,
   watch: TowerLastResortWatchV1,
   rpcTimeoutMs: number,
-): Promise<bigint | null> => {
+): Promise<bigint> => {
   const entityRegistryAddress = await resolveWatchtowerEntityRegistry(
     provider,
     depository,
     watch.depositoryAddress,
     rpcTimeoutMs,
   );
-  if (!entityRegistryAddress) return null;
+  // Any answer but a number stops this sweep of the appointment: taken for "not revoked" it would publish the
+  // client's secrets after a revocation.
+  const unreadable = () => new Error('WATCHTOWER_REVOCATION_UNREADABLE');
+  if (!entityRegistryAddress) throw unreadable();
   const sender = provider as WatchtowerRpcSender & {
     call?: (tx: { to: string; data: string }) => Promise<string>;
   };
@@ -1219,27 +1222,17 @@ const readWatchtowerMinSequence = async (
     'WATCHTOWER_MIN_SEQUENCE_READ',
     rpcTimeoutMs,
   );
-  if (rawGlobal === null) return null;
+  if (rawGlobal === null) throw unreadable();
   const globalMin = BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerMinSequence', rawGlobal)[0]);
-  let pairMin = 0n;
-  try {
-    const rawPair = await callEntityRegistryRead(
-      sender,
-      entityRegistryAddress,
-      ENTITY_REGISTRY_INTERFACE.encodeFunctionData('watchtowerPairMinSequence', [
-        watch.watchedEntityId,
-        watch.counterentity,
-      ]),
-      'WATCHTOWER_PAIR_MIN_SEQUENCE_READ',
-      rpcTimeoutMs,
-    );
-    if (rawPair !== null) {
-      pairMin = BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerPairMinSequence', rawPair)[0]);
-    }
-  } catch {
-    // Deployed registries predating watchtowerPairMinSequence revert on eth_call; retain global floor.
-    pairMin = 0n;
-  }
+  const rawPair = await callEntityRegistryRead(
+    sender,
+    entityRegistryAddress,
+    ENTITY_REGISTRY_INTERFACE.encodeFunctionData('watchtowerPairMinSequence', [watch.watchedEntityId, watch.counterentity]),
+    'WATCHTOWER_PAIR_MIN_SEQUENCE_READ',
+    rpcTimeoutMs,
+  );
+  if (rawPair === null) throw unreadable();
+  const pairMin = BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerPairMinSequence', rawPair)[0]);
   return globalMin > pairMin ? globalMin : pairMin;
 };
 
@@ -1414,7 +1407,7 @@ const processBoardExpiryDisputeStart = async (
     return 'skipped';
   }
   const minSeq = await readWatchtowerMinSequence(provider, depository, watch, context.rpcTimeoutMs);
-  if (minSeq !== null && BigInt(request.appointmentSequence) < minSeq) {
+  if (BigInt(request.appointmentSequence) < minSeq) {
     await context.store.appendActionReceipt(buildActionReceipt(
       lookupKey, runtimeId, triggerHint, request.appointmentSequence,
       'skipped', createdAt, 'WATCHTOWER_APPOINTMENT_REVOKED', undefined, undefined, 'board_expiry_start', payloadDigest,
@@ -1667,11 +1660,6 @@ const answerStaleProof = async (opened: OpenAppointment): Promise<boolean> => {
   // at equal nonce the signed LEFT branch beats an active RIGHT branch. The
   // old >= shortcut silently skipped the one equal-nonce remedy that matters.
   if (finalNonce < accountNonce || (finalNonce === accountNonce && !equalNonceLeftOverride)) return false;
-  if (remedy.towerAddress.toLowerCase() !== context.towerWallet.address.toLowerCase()) {
-    throw new Error(
-      `WATCHTOWER_ADDRESS_MISMATCH:${remedy.towerAddress}:${context.towerWallet.address.toLowerCase()}`,
-    );
-  }
   if (counterSubmissionIsMoot(account, {
     nonce: finalNonce,
     proposerIsLeft: remedy.latestProof.proposerIsLeft,
@@ -1738,10 +1726,15 @@ const processLastResortAppointment = async (
     appointment.lastResortPayload.encryptedRemedy,
     disputeContext.watchSeed,
   );
+  if (remedy.towerAddress.toLowerCase() !== context.towerWallet.address.toLowerCase()) {
+    throw new Error(
+      `WATCHTOWER_ADDRESS_MISMATCH:${remedy.towerAddress}:${context.towerWallet.address.toLowerCase()}`,
+    );
+  }
   assertAppointmentMatchesRemedy(appointment, watch, remedy);
   assertDisputeContextMatchesRemedy(disputeContext, remedy);
   const minSeq = await readWatchtowerMinSequence(provider, depository, watch, rpcTimeoutMs);
-  if (minSeq !== null && BigInt(remedy.appointmentSequence) < minSeq) {
+  if (BigInt(remedy.appointmentSequence) < minSeq) {
     await appendAppointmentReceipt(context, appointment, createdAt, 'skipped', 'WATCHTOWER_APPOINTMENT_REVOKED');
     return 'skipped';
   }

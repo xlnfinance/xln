@@ -947,11 +947,10 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(recovery).not.toHaveProperty('resolveByTimestamp');
     expect(result!.newState.jBatchState?.sentBatch).toBeUndefined();
     expect(result!.newState.jBatchState?.batch.disputeStarts).toEqual([]);
-    // The sealed remainder stays a separately contract-valid FIFO recovery
-    // batch. Merging it into the editable draft could overflow batch limits.
-    expect(result!.newState.jBatchState?.batch.hashLadderRegistrations).toEqual([]);
+    // Evidence returns to the draft. Ordinary work stays a batch of its own:
+    // merging it into the editable draft could overflow batch limits.
+    expect(result!.newState.jBatchState?.batch.hashLadderRegistrations).toHaveLength(1);
     expect(result!.newState.jBatchState?.batch.reserveToReserve).toEqual([]);
-    expect(result!.newState.jBatchState?.recoveryBatches?.[0]?.hashLadderRegistrations).toHaveLength(1);
     expect(result!.newState.jBatchState?.recoveryBatches?.[0]?.reserveToReserve).toEqual([
       {
         receivingEntity: entity('55'),

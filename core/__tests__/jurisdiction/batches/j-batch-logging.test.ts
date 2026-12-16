@@ -235,7 +235,6 @@ test('entity j-batch operation handlers stay behind structured logging', () => {
     'core/entity/tx/handlers/j-batch/mint-reserves.ts',
     'core/entity/tx/handlers/j-batch/j-broadcast.ts',
     'core/entity/tx/handlers/j-batch/j-clear-batch.ts',
-    'core/entity/tx/handlers/j-batch/j-abort-sent-batch.ts',
   ]) {
     const source = readFileSync(join(process.cwd(), path), 'utf8');
     expect(source).toContain("createStructuredLogger('entity.jbatch')");

@@ -106,7 +106,7 @@ test.each(['abort', 'clear'])('no command drops the finalization of an open disp
   const { newState: { jBatchState }, outputs } = await handleJAbortSentBatch(
     state, { type: 'j_abort_sent_batch', data: { requeueToCurrent: false } }, env,
   );
-  expect(jBatchState!.recoveryBatches).toMatchObject([{ reserveToCollateral: [], disputeFinalizations: [{ initialNonce: 5 }] }]);
+  expect(jBatchState!.batch).toMatchObject({ reserveToCollateral: [], disputeFinalizations: [{ initialNonce: 5 }] });
   expect(outputs.flatMap(output => output.entityTxs)).toEqual([{ type: 'j_broadcast', data: {} }]);
 });
 

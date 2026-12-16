@@ -1,4 +1,4 @@
-import type { AccountReplica } from '../../../../types/account';
+import type { AccountReplica, SettlementWorkspace } from '../../../../types/account';
 import type { AccountDraftReplica } from '../../../state/account-state-draft';
 import type { JurisdictionEvent } from '../../../../types/jurisdiction-events';
 import { clearFinalizedSettlementWorkspace } from '../settlement/transition';
@@ -69,6 +69,32 @@ const applyAccountSettledEvent = (account: AccountDraftReplica, event: Jurisdict
   creditServedRebalance(account, tokenIdNum, delta.collateral - previousCollateral, delta.ondelta - previousOndelta);
 };
 
+const localIsLeft = (account: AccountReplica): boolean =>
+  account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
+
+type PostSettlementProof = NonNullable<SettlementWorkspace['postSettlementDisputeProof']>;
+
+const installCounterpartyProof = (account: AccountReplica, proof: PostSettlementProof, hanko: string): void => {
+  account.counterpartyDisputeProofHanko = hanko;
+  account.counterpartyDisputeProofNonce = proof.nonce;
+  account.counterpartyDisputeProofProposerIsLeft = proof.proposerIsLeft;
+  account.counterpartyDisputeProofBodyHash = proof.proofBodyHash;
+  account.counterpartyDisputeHash = proof.disputeHash;
+};
+
+/**
+ * A signed settlement voids every older proof once it is mined, and its executor may mine it at any time: a dispute
+ * start signed with the older one would revert for ever. The proof that follows the settlement has the same body and
+ * is valid whether or not the settlement ever runs, so the dispute starts with that one.
+ */
+export const adoptPostSettlementProof = (account: AccountReplica): void => {
+  const proof = account.state.settlementWorkspace?.postSettlementDisputeProof;
+  const hanko = localIsLeft(account) ? proof?.rightHanko : proof?.leftHanko;
+  if (proof && hanko && Number(account.counterpartyDisputeProofNonce ?? 0) < proof.nonce) {
+    installCounterpartyProof(account, proof, hanko);
+  }
+};
+
 const activatePostSettlementProof = (
   account: AccountDraftReplica,
   counterpartyId: string,
@@ -108,13 +134,13 @@ const activatePostSettlementProof = (
     );
   }
 
-  const localIsLeft = account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
+  const weAreLeft = localIsLeft(account);
   // The chain needs only the settlement Hanko, so the executor can reach nonce N
   // and withhold its own half of proof N+1. That is the peer's choice, never a
   // halt here: install the halves that exist. A side left with a proof at or
   // below N then refuses peer frames until one carries a fresh dispute Hanko.
-  const localHanko = localIsLeft ? proof.leftHanko : proof.rightHanko;
-  const counterpartyHanko = localIsLeft ? proof.rightHanko : proof.leftHanko;
+  const localHanko = weAreLeft ? proof.leftHanko : proof.rightHanko;
+  const counterpartyHanko = weAreLeft ? proof.rightHanko : proof.leftHanko;
   const localNonce = Number(account.currentDisputeProofNonce ?? 0);
   const counterpartyNonce = Number(account.counterpartyDisputeProofNonce ?? 0);
   if (localNonce === proof.nonce) {
@@ -137,11 +163,7 @@ const activatePostSettlementProof = (
       account.counterpartyDisputeHash?.toLowerCase() !== proof.disputeHash.toLowerCase()
     ) throw new Error(`POST_SETTLEMENT_COUNTERPARTY_PROOF_EQUIVOCATION:${proof.nonce}`);
   } else if (counterpartyHanko && counterpartyNonce < proof.nonce) {
-    account.counterpartyDisputeProofHanko = counterpartyHanko;
-    account.counterpartyDisputeProofNonce = proof.nonce;
-    account.counterpartyDisputeProofProposerIsLeft = proof.proposerIsLeft;
-    account.counterpartyDisputeProofBodyHash = proof.proofBodyHash;
-    account.counterpartyDisputeHash = proof.disputeHash;
+    installCounterpartyProof(account, proof, counterpartyHanko);
   }
   // Account settlement and dispute proofs share one on-chain nonce namespace.
   // Once the N+1 recovery proof becomes active, no later settlement may reuse

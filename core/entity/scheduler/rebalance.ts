@@ -1,6 +1,6 @@
 import { asTokenId } from '../../protocol/units';
 import type { AccountReplica, SettlementOp } from '../../types/account';
-import type { EntityInput } from '../types';
+import type { EntityInput, EntityState } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type { EntityTx } from '../../types/entity-tx';
 import { isLeftEntity } from '../id';
@@ -31,7 +31,7 @@ import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
 const crontabLog = createStructuredLogger('entity.crontab');
 
 /** Above the normal 12-block finality of Ethereum, so a batch that is only waiting for its blocks is left alone. */
-export const HUB_PENDING_BROADCAST_STALE_MS = 300_000;
+export const SENT_BATCH_STALE_MS = 300_000;
 const HUB_MAX_R2C_PER_TICK = 10;
 const HUB_MAX_C2R_PER_TICK = 10;
 
@@ -100,40 +100,13 @@ const createRebalanceRun = (
   };
 };
 
-const resolveBatchAvailability = (run: RebalanceRun): {
-  canTouchBatch: boolean;
-  terminal: boolean;
-} => {
-  const { replica, now, hubId, localEntityTxs, outputs, signerId } = run;
-  replica.state.jBatchState ??= initJBatch();
-  const sent = replica.state.jBatchState.sentBatch;
-  if (!sent) return { canTouchBatch: true, terminal: false };
-  // The chain spent this nonce on another batch, which may have done the same transfers.
-  // Only an operator can tell, so an automatic abort must not put them back in line.
-  if (sent.terminalFailure) return { canTouchBatch: false, terminal: false };
-  // Entity clock only (Rust resolve_sent_batch). The Runtime clock differs per
-  // validator, so an abort decided on it could diverge between replicas.
-  const ageMs =
-    now -
-    (sent.lastSubmittedAt || replica.state.jBatchState.lastBroadcast || 0);
-  if (ageMs <= HUB_PENDING_BROADCAST_STALE_MS) {
-    console.warn(
-      `⏳ Hub rebalance blocked: sentBatch pending age=${ageMs}ms ` +
-      `nonce=${sent.entityNonce} (entity=${hubId.slice(-4)})`,
-    );
-    return { canTouchBatch: false, terminal: false };
-  }
-  console.warn(
-    `⚠️ Hub rebalance stale sentBatch (${ageMs}ms) - ` +
-    'queueing persisted abort, which sends it again',
-  );
-  localEntityTxs.push({
-    type: 'j_abort_sent_batch',
-    data: { reason: 'stale-hub-rebalance-latch', requeueToCurrent: true },
+/** A disputed Account keeps its request for ever, and the chain refuses a deposit into it. */
+const rebalanceAccounts = (state: EntityState): Array<[string, AccountReplica]> =>
+  [...getRebalanceAccountIds(state)].flatMap(accountId => {
+    const account = state.accounts.get(accountId);
+    if (!account) throw new Error(`REBALANCE_ACCOUNT_INDEX_STALE:${accountId}`);
+    return (account.status ?? 'active') === 'active' ? [[accountId, account] as [string, AccountReplica]] : [];
   });
-  outputs.push({ entityId: replica.entityId, signerId, entityTxs: localEntityTxs });
-  return { canTouchBatch: false, terminal: true };
-};
 
 const validateR2CRequestPolicy = (
   run: RebalanceRun,
@@ -267,9 +240,7 @@ const fundR2CTarget = (
 
 const collectR2CTargets = (run: RebalanceRun): R2CTarget[] => {
   const targets: R2CTarget[] = [];
-  for (const counterpartyId of getRebalanceAccountIds(run.replica.state)) {
-    const account = run.replica.state.accounts.get(counterpartyId);
-    if (!account) throw new Error(`REBALANCE_ACCOUNT_INDEX_STALE:${counterpartyId}`);
+  for (const [counterpartyId, account] of rebalanceAccounts(run.replica.state)) {
     for (const [tokenId, amount] of account.state.requestedRebalance ?? []) {
       const target = evaluateR2CRequest(
         run,
@@ -456,9 +427,7 @@ const collectC2RWork = (
 ): { plans: C2RPlan[]; executable: string[] } => {
   const plans: C2RPlan[] = [];
   const executable: string[] = [];
-  for (const counterpartyId of getRebalanceAccountIds(run.replica.state)) {
-    const account = run.replica.state.accounts.get(counterpartyId);
-    if (!account) throw new Error(`REBALANCE_ACCOUNT_INDEX_STALE:${counterpartyId}`);
+  for (const [counterpartyId, account] of rebalanceAccounts(run.replica.state)) {
     const work = collectC2RAccountWork(run, counterpartyId, account, canTouchBatch);
     if (work.plan) plans.push(work.plan);
     if (work.executable) executable.push(counterpartyId);
@@ -578,23 +547,42 @@ const queueRebalanceBroadcast = (
   });
 };
 
+/**
+ * A reverted batch leaves no event, and nothing else goes on chain while it counts as in flight: not even the answer to
+ * a dispute or its exit. So every Entity, not only a Hub, withdraws a stale batch and signs its operations again.
+ * The chain may have spent the nonce of a failed one on the same transfers; only an operator can tell.
+ */
+const withdrawStaleBatch = (state: EntityState): EntityInput | null => {
+  const sent = state.jBatchState?.sentBatch;
+  if (!sent || sent.terminalFailure) return null;
+  // Only the Entity clock: the Runtime clock differs per validator, and so would the decision.
+  const ageMs = state.timestamp - (sent.lastSubmittedAt || state.jBatchState?.lastBroadcast || 0);
+  if (ageMs <= SENT_BATCH_STALE_MS) return null;
+  return {
+    entityId: state.entityId,
+    signerId: getEntityLeaderState(state).activeValidatorId,
+    entityTxs: [{ type: 'j_abort_sent_batch', data: { reason: 'no chain event', requeueToCurrent: true } }],
+  };
+};
+
 export async function hubRebalanceHandler(
   env: EntityRuntimeContext,
   replica: EntityTransitionContext,
   _task: CrontabTaskState,
   execution: CrontabExecutionContext,
 ): Promise<EntityInput[]> {
+  const withdrawal = withdrawStaleBatch(replica.state);
+  if (withdrawal) return [withdrawal];
   if (!replica.state.hubRebalanceConfig) return [];
   assertNoTokenlessHubRawOverrides(replica.state.hubRebalanceConfig);
   const run = createRebalanceRun(env, replica, execution);
-  const batch = resolveBatchAvailability(run);
-  if (batch.terminal) return run.outputs;
+  const canTouchBatch = !(replica.state.jBatchState ??= initJBatch()).sentBatch;
 
   const r2cTargets = collectR2CTargets(run);
-  const queuedR2C = queueR2CTargets(run, r2cTargets, batch.canTouchBatch);
-  const c2r = collectC2RWork(run, batch.canTouchBatch);
+  const queuedR2C = queueR2CTargets(run, r2cTargets, canTouchBatch);
+  const c2r = collectC2RWork(run, canTouchBatch);
   queueC2RWork(run, c2r.plans, c2r.executable);
-  queueRebalanceBroadcast(run, batch.canTouchBatch, queuedR2C, c2r.executable.length);
+  queueRebalanceBroadcast(run, canTouchBatch, queuedR2C, c2r.executable.length);
   if (run.localEntityTxs.length > 0) {
     run.outputs.push({
       entityId: replica.entityId,

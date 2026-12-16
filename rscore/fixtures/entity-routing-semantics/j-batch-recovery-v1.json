@@ -5,15 +5,16 @@
       "🛑 Aborted sentBatch nonce=7 ops=4 (requeued to current)"
     ],
     "status": "accumulating",
-    "draftFinalizations": 0,
+    "draftFinalizations": 1,
     "selfBroadcasts": [
       "j_broadcast"
     ],
     "draftReserveToCollateral": 0,
     "recoveredNonces": [
+      5,
       6
     ],
-    "recoveredFinalizations": 1,
+    "recoveredFinalizations": 0,
     "sentGasBumpBps": null,
     "intentGasBumpBps": [],
     "submittedTokens": [
@@ -28,13 +29,13 @@
       "🛑 Aborted sentBatch nonce=7 ops=4 (dropped) (stuck)"
     ],
     "status": "accumulating",
-    "draftFinalizations": 0,
+    "draftFinalizations": 1,
     "selfBroadcasts": [
       "j_broadcast"
     ],
     "draftReserveToCollateral": 0,
     "recoveredNonces": [],
-    "recoveredFinalizations": 1,
+    "recoveredFinalizations": 0,
     "sentGasBumpBps": null,
     "intentGasBumpBps": [],
     "submittedTokens": [

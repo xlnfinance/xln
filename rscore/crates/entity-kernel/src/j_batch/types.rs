@@ -48,7 +48,7 @@ pub(crate) fn batch_op_count(batch: &JBatch) -> usize {
 }
 
 /// Peers decide how much dispute work and public evidence exists, so the draft
-/// is a queue that holds any amount of it and `take_broadcast_batch` sends what
+/// is a queue that holds any amount of it and `next_broadcast` sends what
 /// fits. Only our own ordinary work, which never shares that broadcast, needs
 /// room here. Parity target: `requireBatchRoom` (core/jurisdiction/machine/batch/limits.ts).
 pub(crate) fn ordinary_batch_is_full(batch: &JBatch) -> bool {
@@ -329,6 +329,8 @@ pub struct JBatchState {
     /// stays minable until the chain spends that nonce.
     pub superseded_batches: Vec<SentJBatch>,
     pub auto_broadcast_draft: bool,
+    /// The last batch that was not deadline work held dispute operations: ordinary work has the next turn.
+    pub ordinary_next: bool,
     pub entity_nonce: Option<u64>,
 }
 
@@ -340,13 +342,7 @@ impl JBatchState {
         }
     }
 
-    /// TS batchAddRevealSecret promotes by preimage across recovery batches,
-    /// then deduplicates the draft by (transformer, preimage).
     pub(crate) fn add_secret_reveal(&mut self, transformer: [u8; 20], secret: Word) {
-        for batch in &mut self.recovery_batches {
-            batch.reveal_secrets.retain(|row| row.secret != secret);
-        }
-        super::prune_empty_recovery_batches(self);
         let reveal = SecretReveal {
             transformer,
             secret,
@@ -371,6 +367,7 @@ impl Default for JBatchState {
             recovery_batches: Vec::new(),
             superseded_batches: Vec::new(),
             auto_broadcast_draft: false,
+            ordinary_next: false,
             entity_nonce: None,
         }
     }

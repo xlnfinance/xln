@@ -20,13 +20,13 @@ import { decodeInt512, encodeInt512 } from '../../../protocol/crypto/abi-money';
 import { hashProofBodyStruct } from '../../../protocol/dispute/proof-builder';
 import { createEmptyEnv } from '../../../runtime';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
-import { handleJBroadcast, takeBroadcastBatch } from '../../../entity/tx/handlers/j-batch/j-broadcast';
+import { handleJBroadcast, nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { applyJEventRange } from '../../helpers/j-history';
 import { addReplica, installJurisdictions, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
 
 // Real Depository bytecode, Alice's real Account proposal, Bob's signed start,
 // certified event ingress, then only Alice's queued batch. Bob never finalizes.
-test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exits certified N8 with unpublished HTLC secret learned at %s', async secretAt => {
+test.each(['none', 'ingress', 'seal'] as const)('review 2: Alice exits certified N8 with unpublished HTLC secret learned at %s', async secretAt => {
   const adapter = await createJAdapter({ mode: 'browservm', chainId: 31337 });
   try {
     await adapter.deployStack();
@@ -119,11 +119,7 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
     if (secretAt === 'none') expect(encodeJBatch(queued.batch)).toBe(encodeJBatch(expected));
     if (secretAt === 'ingress') expect(queued.batch.disputeFinalizations[0]!.otherArguments).not.toBe('0x');
     else expect(queued.batch.disputeFinalizations[0]!.otherArguments).toBe('0x');
-    if (secretAt === 'seal' || secretAt === 'recovery') learnSecret(result.newState);
-    if (secretAt === 'recovery') {
-      queued.recoveryBatches = [queued.batch];
-      queued.batch = createEmptyBatch();
-    }
+    if (secretAt === 'seal') learnSecret(result.newState);
     queued.entityNonce = Number(funded.nextNonce);
     const mineSent = async () => {
       const { batch } = result.newState.jBatchState!.sentBatch!;
@@ -199,11 +195,11 @@ test('timed queued exit stays mutable before T while other work can broadcast', 
   // Same exact ABI vector is pinned by the Rust Entity ingress regression.
   expect(keccak256(encodeJBatch(batch))).toBe('0xcfc1ff3f5dcbf3cdcb576ef1de18e32e18122c5e7cb19d997482dfc4b2b32fa1');
   batch.reserveToReserve.push({ receivingEntity: `0x${'44'.repeat(32)}`, tokenId: 1, amount: 1n });
-  const early = takeBroadcastBatch(batch, 129);
+  const early = nextBroadcast({ batch }, 129)!;
   expect(early.selected.disputeFinalizations).toHaveLength(0);
   expect(early.selected.reserveToReserve).toHaveLength(1);
-  expect(early.remainder.disputeFinalizations).toEqual([exit]);
-  const ready = takeBroadcastBatch(early.remainder, 130);
+  expect(early.draft.disputeFinalizations).toEqual([exit]);
+  const ready = nextBroadcast({ batch: early.draft }, 130)!;
   expect(ready.selected.disputeFinalizations).toEqual([exit]);
-  expect(ready.remainder.disputeFinalizations).toHaveLength(0);
+  expect(ready.draft.disputeFinalizations).toHaveLength(0);
 });

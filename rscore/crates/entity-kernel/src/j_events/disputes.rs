@@ -19,7 +19,7 @@ use super::ingress::{
 use crate::cross_j::{RevealQueueResult, SourceClaim};
 use crate::j_batch::{
     CounterDisputeProof, FinalDisputeProof, JBatch, JBatchError, JBatchState, ProofBody,
-    proof_body_hash, prune_empty_recovery_batches, scrub_counter_disputes_for_active_start,
+    proof_body_hash, scrub_counter_disputes_for_active_start,
     scrub_counter_disputes_for_counterparty, scrub_counter_disputes_superseded_by_observed,
     scrub_dispute_finalizations_for_counterparty, scrub_dispute_starts_for_counterparty,
     scrub_source_registrations_for_counterparty, supersede_sent_batch,
@@ -120,19 +120,17 @@ fn sync_j_batch_nonce(
 #[derive(Default)]
 struct RetiredOps {
     draft: usize,
-    recovery: usize,
     sent: usize,
 }
 
 impl RetiredOps {
     const fn total(&self) -> usize {
-        self.draft + self.recovery + self.sent
+        self.draft + self.sent
     }
 }
 
 /// `scrub(batch, sealed)` removes what the chain has overtaken. A sealed batch
-/// that held such a row can only revert, so its valid rest is queued again; it
-/// stays apart from the draft, because both together may exceed contract limits.
+/// that held such a row can only revert, so its valid rest is queued again.
 fn retire_ops(
     state: &mut EntityStateSlice,
     keep_sent: bool,
@@ -146,15 +144,11 @@ fn retire_ops(
         scrub(batch, sealed).map_err(|error| invalid(error.to_string()))
     };
     retired.draft = scrub(&mut j_state.batch, false)?;
-    for row in &mut j_state.recovery_batches {
-        retired.recovery += scrub(row, false)?;
-    }
-    prune_empty_recovery_batches(j_state);
     if !keep_sent && let Some(sent) = j_state.sent_batch.as_ref() {
         let mut remainder = sent.batch.clone();
         retired.sent = scrub(&mut remainder, true)?;
         if retired.sent > 0 {
-            supersede_sent_batch(j_state, remainder);
+            supersede_sent_batch(j_state, remainder).map_err(|error| invalid(error.to_string()))?;
         }
     }
     Ok(retired)
@@ -647,7 +641,7 @@ fn retire_started_ops(
             ),
         );
     }
-    Ok(retired.recovery + retired.sent)
+    Ok(retired.sent)
 }
 
 fn arm_dispute_deadline(
@@ -1031,7 +1025,7 @@ fn retire_finalized_ops(
     if retired.total() == 0 {
         return Ok(());
     }
-    if retired.recovery + retired.sent > 0 {
+    if retired.sent > 0 {
         queue_j_broadcast(state, &mut context.outputs)?;
     }
     push_status(

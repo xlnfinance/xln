@@ -554,12 +554,9 @@ for (const existing of ['confirmed', 'queued', 'pending'] as const) {
     if (existing === 'pending') route.pendingSourceRegistryReveal = reveal(100);
     state.jBatchState = initJBatch();
     for (const ratio of existing === 'queued' ? [100, 200] : [200]) {
-      // The older queued witness lives in recovery; the newer draft is canonical.
-      const batch = ratio === 100 ? initJBatch().batch : state.jBatchState.batch;
-      batch.hashLadderRegistrations.push({ counterpartyEntity: entity('01'), targetRole: false,
+      state.jBatchState.batch.hashLadderRegistrations.push({ counterpartyEntity: entity('01'), targetRole: false,
         fullHash: route.sourcePull!.fullHash, partialRoot: route.sourcePull!.partialRoot,
         witness: { fillRatio: ratio, fullSecret: `0x${'00'.repeat(32)}`, reveals: [`0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`] } });
-      if (ratio === 100) state.jBatchState.recoveryBatches = [batch];
     }
     const before = structuredClone(state.jBatchState);
     expect(queueHashLadderRevealRegistration(state, entity('01'), route.sourcePull!, reveal(100), false)).toBe('already-queued');

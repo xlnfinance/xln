@@ -866,9 +866,7 @@ fn review_3_amend_membership_precedes_maximum_conflict() {
         let batch = state.j_batch_state.get_or_insert_with(Default::default);
         batch.batch.hash_ladder_registrations.push(newer);
         if existing == "queued" {
-            let mut recovered = crate::j_batch::JBatch::default();
-            recovered.hash_ladder_registrations.push(retry.clone());
-            batch.recovery_batches.push(recovered);
+            batch.batch.hash_ladder_registrations.push(retry.clone());
         }
         let before = state.clone();
         assert!(

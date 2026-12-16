@@ -7,8 +7,8 @@ use xln_rscore_engine::{EntityId, HankoBatchProcessedEvent, JEventMetadata, Juri
 use crate::j_batch::recovery::AccountViews;
 use crate::j_batch::recovery::tests::{OWNER, authority};
 use crate::j_batch::{
-    JBatch, JBatchState, JBatchStatus, ReserveToReserve, SecretReveal, batch_op_count,
-    canonical_j_batch_state, decode_canonical_j_batch_state,
+    EntityAmount, JBatch, JBatchState, JBatchStatus, ReserveToCollateral, ReserveToReserve,
+    SecretReveal, batch_op_count, canonical_j_batch_state, decode_canonical_j_batch_state,
 };
 use crate::{EntityStateSlice, LocalEntityControlTx, LocalEntityOutput};
 
@@ -119,7 +119,7 @@ fn waiting(state: &mut EntityStateSlice) -> usize {
 }
 
 #[test]
-fn a_reveal_leaves_an_aborted_dispute_and_is_sent_alone_once() {
+fn a_secret_never_shares_a_batch_with_a_start_that_may_revert() {
     let mut state = open();
     let mut mixed = reveal();
     mixed
@@ -144,18 +144,28 @@ fn a_reveal_leaves_an_aborted_dispute_and_is_sent_alone_once() {
             starter_counter_proof_commitment: [0; 32],
         });
     lane(&mut state).batch = mixed.clone();
-    let first = broadcast(&mut state);
-    assert_eq!(lane(&mut state).sent_batch.as_ref().unwrap().batch, mixed);
-    abort(&mut state);
-    assert_eq!(lane(&mut state).superseded_batches[0].batch, mixed);
-    assert_ne!(broadcast(&mut state), first);
-    let current = lane(&mut state);
-    assert_eq!(current.sent_batch.as_ref().unwrap().batch, reveal());
+    let evidence = broadcast(&mut state);
+    assert_eq!(
+        lane(&mut state).sent_batch.as_ref().unwrap().batch,
+        reveal()
+    );
     mixed.reveal_secrets.clear();
-    assert_eq!(current.recovery_batches, vec![mixed]);
-    // If the original wins the race, neither operation is owed a second time.
-    assert!(mined(&mut state, first, 1).is_empty());
-    assert_eq!(waiting(&mut state), 0);
+    assert_eq!(lane(&mut state).batch, mixed);
+    assert_eq!(mined(&mut state, evidence, 1).len(), 1);
+    let refused = broadcast(&mut state);
+    assert_eq!(lane(&mut state).sent_batch.as_ref().unwrap().batch, mixed);
+    // The chain never takes the start. A secret learned now must not wait for it.
+    abort(&mut state);
+    assert_eq!(lane(&mut state).batch, mixed);
+    lane(&mut state).batch.reveal_secrets = reveal().reveal_secrets;
+    assert_ne!(broadcast(&mut state), refused);
+    assert_eq!(
+        lane(&mut state).sent_batch.as_ref().unwrap().batch,
+        reveal()
+    );
+    // If the start was mined after all, nobody owes it a second time, and the secret goes out next.
+    assert_eq!(mined(&mut state, refused, 2).len(), 1);
+    assert_eq!(lane(&mut state).batch, reveal());
 }
 
 #[test]
@@ -188,25 +198,6 @@ fn a_reveal_only_abort_requests_its_own_broadcast_unless_dropped() {
             assert_eq!(current.status, JBatchStatus::Empty);
         }
     }
-}
-
-#[test]
-fn promoting_an_existing_reveal_prunes_every_recovery_copy_by_preimage() {
-    let mut batch = reveal();
-    batch.reveal_secrets[0].transformer = [0x77; 20];
-    let mut mixed = pay(5);
-    mixed.reveal_secrets = batch.reveal_secrets.clone();
-    let mut current = JBatchState {
-        batch: reveal(),
-        recovery_batches: vec![batch, mixed],
-        status: JBatchStatus::Accumulating,
-        ..Default::default()
-    };
-    current.add_secret_reveal([0x33; 20], [0x44; 32]);
-    assert_eq!(current.recovery_batches, vec![pay(5)]);
-    assert_eq!(current.batch, reveal());
-    current.add_secret_reveal([0x77; 20], [0x44; 32]);
-    assert_eq!(current.batch.reveal_secrets.len(), 2);
 }
 
 #[test]
@@ -251,15 +242,47 @@ fn only_one_of_two_equal_transfers_leaves_the_queue_when_the_batch_with_the_firs
 
 #[test]
 fn a_hash_this_entity_never_signed_is_still_quarantined_after_an_abort() {
+    let mut signed_again = open();
+    broadcast(&mut signed_again);
+    abort(&mut signed_again);
+    broadcast(&mut signed_again);
+    // The same while ours waits to be signed again: the foreign batch may have paid the same transfer already.
+    let mut waits = signed_again.clone();
+    abort(&mut waits);
+    for mut state in [signed_again, waits] {
+        mined(&mut state, [0x99; 32], 1);
+        assert!(lane(&mut state).superseded_batches.is_empty());
+        assert_eq!(waiting(&mut state), 1);
+        let sent = lane(&mut state).sent_batch.as_ref().expect("quarantined");
+        let failure = sent.terminal_failure.as_ref().expect("failure");
+        assert!(failure.message.contains("NONCE_CONSUMED"));
+    }
+}
+
+#[test]
+fn a_deposit_that_lost_one_account_is_not_paid_again_to_the_others_when_its_batch_is_mined() {
+    let pair = |byte: u8| EntityAmount {
+        entity: [byte; 32],
+        amount: 5.into(),
+    };
+    let deposit = |pairs: Vec<EntityAmount>| JBatch {
+        reserve_to_collateral: vec![ReserveToCollateral {
+            token_id: 1.into(),
+            receiving_entity: [0x11; 32],
+            pairs,
+        }],
+        ..JBatch::default()
+    };
     let mut state = open();
-    broadcast(&mut state);
+    lane(&mut state).batch = deposit(vec![pair(0xf5), pair(0xf6)]);
+    let first = broadcast(&mut state);
     abort(&mut state);
-    broadcast(&mut state);
-    mined(&mut state, [0x99; 32], 1);
-    assert!(lane(&mut state).superseded_batches.is_empty());
-    let sent = lane(&mut state).sent_batch.as_ref().expect("quarantined");
-    let failure = sent.terminal_failure.as_ref().expect("failure");
-    assert!(failure.message.contains("NONCE_CONSUMED"));
+    // A dispute with the first Account took its pair out of the queue (`drop_refused_ops`).
+    assert_eq!(lane(&mut state).recovery_batches.len(), 1);
+    lane(&mut state).recovery_batches = vec![deposit(vec![pair(0xf6)])];
+    assert_ne!(broadcast(&mut state), first);
+    mined(&mut state, first, 1);
+    assert_eq!(waiting(&mut state), 0);
 }
 
 #[test]
@@ -281,7 +304,7 @@ fn a_replaced_batch_is_remembered_once_untouched_and_only_while_its_nonce_is_fre
     let lane = lane(&mut state);
     lane.superseded_batches.clear();
     lane.entity_nonce = Some(1);
-    super::supersede_sent_batch(lane, JBatch::default());
+    super::supersede_sent_batch(lane, JBatch::default()).expect("superseded");
     assert!(lane.superseded_batches.is_empty());
 }
 

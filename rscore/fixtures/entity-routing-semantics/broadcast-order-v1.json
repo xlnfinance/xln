@@ -1,6 +1,7 @@
 [
  {
   "name": "an aborted batch goes before an ordinary draft",
+  "ordinaryNext": false,
   "draft": {
    "transfers": [
     1
@@ -24,14 +25,26 @@
      2
     ],
     "reveals": [],
-    "waitingExits": []
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
    },
    "draft": {
     "transfers": [
      1
     ],
     "reveals": [],
-    "waitingExits": []
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
    },
    "recovery": [
     {
@@ -39,23 +52,41 @@
       3
      ],
      "reveals": [],
-     "waitingExits": []
+     "answers": [],
+     "starts": [],
+     "dueExits": [],
+     "waitingExits": [],
+     "deposits": [],
+     "withdrawals": [],
+     "settlements": []
     }
    ],
    "sendsDraftNext": true,
+   "ordinaryNext": false,
+   "released": [],
    "events": [
     "📤 Batch (1 ops) → hashesToSign [nonce=1]"
    ]
   }
  },
  {
-  "name": "a reveal in the draft goes before an aborted batch",
+  "name": "evidence goes before all that a peer can make revert",
+  "ordinaryNext": true,
   "draft": {
    "transfers": [
     1
    ],
    "reveals": [
     "61"
+   ],
+   "answers": [
+    "33"
+   ],
+   "starts": [
+    "55"
+   ],
+   "dueExits": [
+    "44"
    ]
   },
   "recovery": [
@@ -71,14 +102,32 @@
     "reveals": [
      "61"
     ],
-    "waitingExits": []
+    "answers": [
+     "33"
+    ],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
    },
    "draft": {
     "transfers": [
      1
     ],
     "reveals": [],
-    "waitingExits": []
+    "answers": [],
+    "starts": [
+     "55"
+    ],
+    "dueExits": [
+     "44"
+    ],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
    },
    "recovery": [
     {
@@ -86,132 +135,196 @@
       2
      ],
      "reveals": [],
-     "waitingExits": []
+     "answers": [],
+     "starts": [],
+     "dueExits": [],
+     "waitingExits": [],
+     "deposits": [],
+     "withdrawals": [],
+     "settlements": []
     }
    ],
    "sendsDraftNext": true,
+   "ordinaryNext": true,
+   "released": [],
    "events": [
-    "📤 Batch (1 ops) → hashesToSign [nonce=1]",
+    "📤 Batch (2 ops) → hashesToSign [nonce=1]",
     "⚖️ Dispute operations broadcast before ordinary queued operations"
    ]
   }
  },
  {
-  "name": "a reveal in an aborted batch waits for its turn",
-  "draft": {
-   "reveals": [
-    "61"
-   ]
-  },
-  "recovery": [
-   {
-    "reveals": [
-     "62"
-    ]
-   }
-  ],
-  "expected": {
-   "sent": {
-    "transfers": [],
-    "reveals": [
-     "61"
-    ],
-    "waitingExits": []
-   },
-   "draft": {
-    "transfers": [],
-    "reveals": [],
-    "waitingExits": []
-   },
-   "recovery": [
-    {
-     "transfers": [],
-     "reveals": [
-      "62"
-     ],
-     "waitingExits": []
-    }
-   ],
-   "sendsDraftNext": true,
-   "events": [
-    "📤 Batch (1 ops) → hashesToSign [nonce=1]",
-    "⚖️ Dispute operations broadcast before ordinary queued operations"
-   ]
-  }
- },
- {
-  "name": "an aborted exit that is not due yet holds back nothing",
+  "name": "starts and one due exit leave without ordinary work",
+  "ordinaryNext": false,
   "draft": {
    "transfers": [
     1
+   ],
+   "starts": [
+    "55",
+    "66"
+   ],
+   "waitingExits": [
+    "33"
+   ],
+   "dueExits": [
+    "44",
+    "88"
    ]
   },
-  "recovery": [
-   {
-    "waitingExits": [
-     "33"
-    ]
-   },
-   {
-    "transfers": [
-     2
-    ],
-    "waitingExits": [
-     "44"
-    ]
-   },
-   {
-    "transfers": [
-     3
-    ]
-   }
-  ],
+  "recovery": [],
   "expected": {
    "sent": {
-    "transfers": [
-     2
-    ],
+    "transfers": [],
     "reveals": [],
-    "waitingExits": []
+    "answers": [],
+    "starts": [
+     "55",
+     "66"
+    ],
+    "dueExits": [
+     "44"
+    ],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
    },
    "draft": {
     "transfers": [
      1
     ],
     "reveals": [],
-    "waitingExits": []
+    "answers": [],
+    "starts": [],
+    "dueExits": [
+     "88"
+    ],
+    "waitingExits": [
+     "33"
+    ],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
    },
-   "recovery": [
-    {
-     "transfers": [],
-     "reveals": [],
-     "waitingExits": [
-      "33"
-     ]
-    },
-    {
-     "transfers": [],
-     "reveals": [],
-     "waitingExits": [
-      "44"
-     ]
-    },
-    {
-     "transfers": [
-      3
-     ],
-     "reveals": [],
-     "waitingExits": []
-    }
-   ],
+   "recovery": [],
    "sendsDraftNext": true,
+   "ordinaryNext": true,
+   "released": [],
+   "events": [
+    "📤 Batch (3 ops) → hashesToSign [nonce=1]",
+    "⚖️ Dispute operations broadcast before ordinary queued operations"
+   ]
+  }
+ },
+ {
+  "name": "ordinary work has the next turn",
+  "ordinaryNext": true,
+  "draft": {
+   "transfers": [
+    1
+   ],
+   "starts": [
+    "55"
+   ],
+   "dueExits": [
+    "44"
+   ]
+  },
+  "recovery": [
+   {
+    "transfers": [
+     2
+    ]
+   }
+  ],
+  "expected": {
+   "sent": {
+    "transfers": [
+     2
+    ],
+    "reveals": [],
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "draft": {
+    "transfers": [
+     1
+    ],
+    "reveals": [],
+    "answers": [],
+    "starts": [
+     "55"
+    ],
+    "dueExits": [
+     "44"
+    ],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "recovery": [],
+   "sendsDraftNext": true,
+   "ordinaryNext": false,
+   "released": [],
    "events": [
     "📤 Batch (1 ops) → hashesToSign [nonce=1]"
    ]
   }
  },
  {
-  "name": "a draft goes out when no aborted batch has something to send",
+  "name": "a turn without work passes to the other class",
+  "ordinaryNext": true,
+  "draft": {
+   "dueExits": [
+    "44"
+   ]
+  },
+  "recovery": [],
+  "expected": {
+   "sent": {
+    "transfers": [],
+    "reveals": [],
+    "answers": [],
+    "starts": [],
+    "dueExits": [
+     "44"
+    ],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "draft": {
+    "transfers": [],
+    "reveals": [],
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "recovery": [],
+   "sendsDraftNext": false,
+   "ordinaryNext": true,
+   "released": [],
+   "events": [
+    "📤 Batch (1 ops) → hashesToSign [nonce=1]",
+    "⚖️ Dispute operations broadcast before ordinary queued operations"
+   ]
+  }
+ },
+ {
+  "name": "an exit that is not due yet holds back nothing",
+  "ordinaryNext": false,
   "draft": {
    "transfers": [
     1
@@ -220,38 +333,38 @@
     "33"
    ]
   },
-  "recovery": [
-   {
-    "waitingExits": [
-     "44"
-    ]
-   }
-  ],
+  "recovery": [],
   "expected": {
    "sent": {
     "transfers": [
      1
     ],
     "reveals": [],
-    "waitingExits": []
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
    },
    "draft": {
     "transfers": [],
     "reveals": [],
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
     "waitingExits": [
      "33"
-    ]
+    ],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
    },
-   "recovery": [
-    {
-     "transfers": [],
-     "reveals": [],
-     "waitingExits": [
-      "44"
-     ]
-    }
-   ],
+   "recovery": [],
    "sendsDraftNext": true,
+   "ordinaryNext": false,
+   "released": [],
    "events": [
     "📤 Batch (1 ops) → hashesToSign [nonce=1]"
    ]
@@ -259,38 +372,139 @@
  },
  {
   "name": "exits that are not due yet send nothing",
+  "ordinaryNext": false,
   "draft": {
    "waitingExits": [
-    "33"
+    "33",
+    "44"
    ]
   },
-  "recovery": [
-   {
-    "waitingExits": [
-     "44"
-    ]
-   }
-  ],
+  "recovery": [],
   "expected": {
    "sent": null,
    "draft": {
     "transfers": [],
     "reveals": [],
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
     "waitingExits": [
-     "33"
+     "33",
+     "44"
+    ],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "recovery": [],
+   "sendsDraftNext": false,
+   "ordinaryNext": false,
+   "released": [],
+   "events": []
+  }
+ },
+ {
+  "name": "what the chain refuses by now leaves every batch",
+  "ordinaryNext": false,
+  "draft": {
+   "answers": [
+    "44"
+   ],
+   "deposits": [
+    "33",
+    "77"
+   ],
+   "withdrawals": [
+    [
+     "33",
+     9
+    ],
+    [
+     "77",
+     5
+    ],
+    [
+     "77",
+     6
+    ]
+   ],
+   "settlements": [
+    [
+     "44",
+     9
+    ],
+    [
+     "77",
+     7
+    ]
+   ]
+  },
+  "recovery": [
+   {
+    "settlements": [
+     [
+      "77",
+      5
+     ]
     ]
    },
-   "recovery": [
-    {
-     "transfers": [],
-     "reveals": [],
-     "waitingExits": [
-      "44"
+   {
+    "transfers": [
+     2
+    ],
+    "deposits": [
+     "44"
+    ]
+   }
+  ],
+  "expected": {
+   "sent": {
+    "transfers": [
+     2
+    ],
+    "reveals": [],
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "draft": {
+    "transfers": [],
+    "reveals": [],
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
+    "deposits": [
+     "77"
+    ],
+    "withdrawals": [
+     [
+      "77",
+      6
      ]
-    }
+    ],
+    "settlements": [
+     [
+      "77",
+      7
+     ]
+    ]
+   },
+   "recovery": [],
+   "sendsDraftNext": true,
+   "ordinaryNext": false,
+   "released": [
+    "33",
+    "44"
    ],
-   "sendsDraftNext": false,
-   "events": []
+   "events": [
+    "❌ 7 queued on-chain operation(s) dropped: the chain refuses them now",
+    "📤 Batch (1 ops) → hashesToSign [nonce=1]"
+   ]
   }
  }
 ]

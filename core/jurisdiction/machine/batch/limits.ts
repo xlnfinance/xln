@@ -41,7 +41,7 @@ export const batchOpCount = (batch: JBatch): number =>
 
 /**
  * Dispute work and public evidence. Peers decide how much of it exists, so the
- * draft holds any number of these ops and takeBroadcastBatch sends what fits.
+ * draft holds any number of these ops and nextBroadcast sends what fits.
  */
 const disputeOpCount = (batch: JBatch): number =>
   batch.disputeStarts.length +

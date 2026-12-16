@@ -27,12 +27,14 @@ import { addMessage } from '../../../frame-events';
 import {
   J_BATCH_CONTRACT_LIMITS,
   isBatchEmpty, batchOpCount, cloneJBatch, encodeJBatch, encodedJBatchBytes,
-  computeBatchHankoHash, createEmptyBatch, editRecoveryBatches,
+  computeBatchHankoHash, createEmptyBatch,
   hasJBatchWork,
   assertJBatchWithinContractLimits,
   type JBatch,
+  type JBatchState,
 } from '../../../../jurisdiction/machine/batch';
 import { flushDeferredHashLadderReveals } from '../../j-events-htlc';
+import { dropRefusedOps } from '../../dispute-finalize-guards';
 import {
   getJurisdictionConfigName,
   requireRuntimeJurisdictionConfigByName,
@@ -72,19 +74,14 @@ type PreparedBroadcast = {
   opCount: number;
 };
 
-
-const hasTimeCriticalJBatchOps = (batch: JBatch): boolean =>
-  batch.disputeStarts.length > 0
-  || batch.counterDisputes.length > 0
-  || batch.disputeFinalizations.length > 0
-  || batch.revealSecrets.length > 0
-  || batch.hashLadderRegistrations.length > 0;
-
-type DisputeFamily = 'disputeStarts' | 'counterDisputes' | 'disputeFinalizations' | 'hashLadderRegistrations' | 'revealSecrets';
+const ORDINARY_FAMILIES = [
+  'externalTokenToReserve', 'reserveToReserve', 'reserveToCollateral', 'collateralToReserve', 'settlements',
+  'reserveToExternalToken',
+] as const satisfies readonly (keyof JBatch)[];
 
 /** Move every op of one family after the first `keep` to the front of `to`. */
-const moveOps = <F extends DisputeFamily>(from: JBatch, to: JBatch, family: F, keep: number): void => {
-  const moved = from[family].splice(keep) as JBatch[F][number][];
+const moveOps = <F extends keyof JBatch>(from: JBatch, to: JBatch, family: F, keep: number): void => {
+  const moved = (from[family] as JBatch[F][number][]).splice(keep);
   to[family] = [...moved, ...to[family]] as JBatch[F];
 };
 
@@ -92,16 +89,15 @@ const moveOps = <F extends DisputeFamily>(from: JBatch, to: JBatch, family: F, k
  * Peers decide how many disputes run at once and how large their proofs are, so
  * the draft is a queue that can exceed one contract batch. The newest ops wait
  * for the next batch; a throw here or at queueing time would halt the Hub on
- * demand. Reveals yield to the registrations that must travel with their start.
+ * demand.
  */
 const cutToContractLimits = (selected: JBatch, remainder: JBatch): void => {
   const limits = J_BATCH_CONTRACT_LIMITS;
   moveOps(selected, remainder, 'disputeStarts', limits.maxDisputeStarts);
   moveOps(selected, remainder, 'counterDisputes', limits.maxCounterDisputes);
+  moveOps(selected, remainder, 'hashLadderRegistrations', limits.maxHashLadderRegistrations);
   const otherOps = batchOpCount(selected) - selected.revealSecrets.length;
   moveOps(selected, remainder, 'revealSecrets', Math.min(limits.maxSecretReveals, limits.maxTotalOps - otherOps));
-  // The chain judges a finalization's payments by the secrets revealed so far.
-  if (remainder.revealSecrets.length > 0) moveOps(selected, remainder, 'disputeFinalizations', 0);
   for (const family of ['disputeFinalizations', 'disputeStarts', 'counterDisputes'] as const) {
     while (selected[family].length > 0 && batchOpCount(selected) > 1
       && encodedJBatchBytes(selected) > limits.maxEncodedBatchBytes) {
@@ -110,79 +106,54 @@ const cutToContractLimits = (selected: JBatch, remainder: JBatch): void => {
   }
 };
 
-/**
- * One processBatch is atomic. A reverting ERC-20 withdrawal
- * (`reserveToExternalToken` → Depository E3/E11) must never share the
- * transaction with a counter-dispute, reveal, hash-ladder registration or
- * finalization. Time-critical ops take this broadcast; withdrawals wait.
- */
-export const takeBroadcastBatch = (current: JBatch, nowSec: number): {
+type NextBroadcast = {
+  batchClass: 'deadline' | 'dispute' | 'ordinary';
   selected: JBatch;
-  remainder: JBatch;
-  disputePriority: boolean;
-} => {
-  const selected = cloneJBatch(current);
-  // Queued exits must not occupy sentBatch before T and block new reveal work.
-  selected.disputeFinalizations = selected.disputeFinalizations.filter(
-    proof => proof.submitNotBeforeTimestamp === undefined || proof.submitNotBeforeTimestamp <= nowSec,
-  );
-  const disputePriority = hasTimeCriticalJBatchOps(selected);
-  if (!disputePriority) {
-    const remainder = createEmptyBatch();
-    remainder.disputeFinalizations = cloneJBatch(current).disputeFinalizations.filter(
-      proof => proof.submitNotBeforeTimestamp !== undefined && proof.submitNotBeforeTimestamp > nowSec,
-    );
-    return { selected, remainder, disputePriority: false };
-  }
-  const remainder = cloneJBatch(current);
-  const priority = createEmptyBatch();
-  for (const family of ['disputeStarts', 'counterDisputes', 'hashLadderRegistrations', 'revealSecrets'] as const) {
-    moveOps(selected, priority, family, 0);
-    remainder[family] = [];
-  }
-  // Registry writes are independent public evidence, but an accepted reveal
-  // must still be mined before a queued finalization: the transformer in that
-  // finalization reads the registry synchronously. Starts may share the batch;
-  // Depository processes starts, then registrations, then finalizations.
-  if (priority.hashLadderRegistrations.length === 0) {
-    // A finalization executes adversarial transformer evidence and can consume
-    // roughly 8M gas. FIFO one-at-a-time keeps every broadcast valid; finality
-    // below automatically releases the next parked operation.
-    priority.disputeFinalizations = selected.disputeFinalizations.slice(0, 1);
-    const readyIndex = current.disputeFinalizations.findIndex(
-      proof => proof.submitNotBeforeTimestamp === undefined || proof.submitNotBeforeTimestamp <= nowSec,
-    );
-    remainder.disputeFinalizations = remainder.disputeFinalizations.filter((_, index) => index !== readyIndex);
-  }
-  cutToContractLimits(priority, remainder);
-  return { selected: priority, remainder, disputePriority: true };
+  draft: JBatch;
+  recoveryBatches: JBatch[];
 };
 
 /**
- * The next batch to send. An aborted batch goes before the draft, unless the draft holds time-critical ops:
- * an exit that is not due yet, or a batch that keeps reverting, must never hold back a reveal or a dispute.
+ * One processBatch is atomic, so an operation that can revert delays everything beside it until the batch is
+ * withdrawn. `deadline`: answers, reveals and registrations, which no peer can make revert before their deadline.
+ * `dispute`: starts and one exit, which revert when the peer opened or closed the dispute first. `ordinary`: the rest,
+ * down to a withdrawal that the token itself refuses. They never share a batch. Deadline work always leaves first, and
+ * the other two take turns, so neither can hold the other for ever.
  */
-const nextBroadcast = (jBatchState: NonNullable<EntityState['jBatchState']>, nowSec: number) => {
-  const recovered = (jBatchState.recoveryBatches ?? []).map((batch, recoveryIndex) => ({
-    recoveryIndex, ...takeBroadcastBatch(batch, nowSec),
-  }));
-  const draft = { recoveryIndex: undefined, ...takeBroadcastBatch(jBatchState.batch, nowSec) };
-  const ordered = draft.disputePriority ? [draft, ...recovered] : [...recovered, draft];
-  return ordered.find(candidate => !isBatchEmpty(candidate.selected));
-};
-
-/** From T a counter-proof can only revert, and first in line it would hold back every other operation. */
-const dropExpiredCounterDisputes = (state: EntityState, jBatchState: NonNullable<EntityState['jBatchState']>): void => {
-  const drop = (batch: JBatch): number => {
-    const queued = batch.counterDisputes;
-    batch.counterDisputes = queued.filter(({ counterentity }) => {
-      const timeout = state.accounts.get(String(counterentity))?.activeDispute?.disputeTimeout;
-      return timeout !== undefined && state.timestamp < Number(timeout) * 1000;
-    });
-    return queued.length - batch.counterDisputes.length;
+export const nextBroadcast = (
+  jBatchState: Pick<JBatchState, 'batch' | 'recoveryBatches' | 'ordinaryNext'>,
+  nowSec: number,
+): NextBroadcast | undefined => {
+  const draft = cloneJBatch(jBatchState.batch);
+  const recoveryBatches = [...(jBatchState.recoveryBatches ?? [])];
+  const selected = createEmptyBatch();
+  const take = (batchClass: NextBroadcast['batchClass']): JBatch => {
+    if (batchClass === 'deadline') {
+      for (const family of ['counterDisputes', 'hashLadderRegistrations', 'revealSecrets'] as const) {
+        moveOps(draft, selected, family, 0);
+      }
+    } else if (batchClass === 'dispute') {
+      moveOps(draft, selected, 'disputeStarts', 0);
+      // A finalization executes adversarial transformer evidence and can use about 8M gas, so each batch takes the
+      // first one that is due. One that is not due stays behind: in flight before T it would block every reveal.
+      const due = draft.disputeFinalizations.findIndex(
+        proof => proof.submitNotBeforeTimestamp === undefined || proof.submitNotBeforeTimestamp <= nowSec,
+      );
+      if (due >= 0) selected.disputeFinalizations = draft.disputeFinalizations.splice(due, 1);
+    } else {
+      const recovered = recoveryBatches.shift();
+      if (recovered) return recovered;
+      for (const family of ORDINARY_FAMILIES) moveOps(draft, selected, family, 0);
+    }
+    cutToContractLimits(selected, draft);
+    return selected;
   };
-  const dropped = drop(jBatchState.batch) + editRecoveryBatches(jBatchState, drop);
-  if (dropped > 0) addMessage(state, `❌ ${dropped} counter-proof(s) missed the dispute timeout`);
+  const turns = jBatchState.ordinaryNext ? ['ordinary', 'dispute'] as const : ['dispute', 'ordinary'] as const;
+  for (const batchClass of ['deadline', ...turns] as const) {
+    const batch = take(batchClass);
+    if (!isBatchEmpty(batch)) return { batchClass, selected: batch, draft, recoveryBatches };
+  }
+  return undefined;
 };
 
 const prepareBroadcast = (
@@ -235,9 +206,7 @@ const commitBroadcast = (
   timestamp: number,
   entityTx: Extract<EntityTx, { type: 'j_broadcast' }>,
   prepared: PreparedBroadcast,
-  selected: JBatch,
-  remainder: JBatch,
-  recoveryIndex: number | undefined,
+  { batchClass, selected, draft, recoveryBatches }: NextBroadcast,
 ): void => {
   jBatchState.sentBatch = {
     batch: cloneJBatch(selected),
@@ -252,18 +221,12 @@ const commitBroadcast = (
     submitAttempts: 0,
     ...(entityTx.data?.feeOverrides ? { feeOverrides: { ...entityTx.data.feeOverrides } } : {}),
   };
-  if (recoveryIndex !== undefined) {
-    const queue = jBatchState.recoveryBatches ?? [];
-    queue.splice(recoveryIndex, 1, ...(isBatchEmpty(remainder) ? [] : [remainder]));
-    if (queue.length === 0) delete jBatchState.recoveryBatches;
-    else jBatchState.recoveryBatches = queue;
-  } else {
-    jBatchState.batch = remainder;
-  }
-  // Registration-priority submission may park any unrelated operation, not
-  // only a finalization. The exact ACK must therefore continue whenever the
-  // selected batch left a non-empty remainder; keying this latch to one op
-  // class strands valid R2R/R2C/settlement work indefinitely.
+  jBatchState.batch = draft;
+  if (recoveryBatches.length === 0) delete jBatchState.recoveryBatches;
+  else jBatchState.recoveryBatches = recoveryBatches;
+  if (batchClass === 'dispute') jBatchState.ordinaryNext = true;
+  else if (batchClass === 'ordinary') delete jBatchState.ordinaryNext;
+  // What stayed behind goes out when this batch ends, whatever class it has.
   if (hasJBatchWork(jBatchState)) {
     jBatchState.autoBroadcastDraft = true;
   } else {
@@ -326,7 +289,7 @@ export async function handleJBroadcast(
 
   // An Entity's own wake can broadcast before it ever had a draft: no draft is an empty draft.
   const jBatchState = newState.jBatchState;
-  if (jBatchState) dropExpiredCounterDisputes(newState, jBatchState);
+  if (jBatchState) dropRefusedOps(env, newState, jBatchState);
   if (!jBatchState || !hasJBatchWork(jBatchState)) {
     const msg = 'ℹ️ j_broadcast skipped: jBatch is empty';
     addMessage(newState, msg);
@@ -353,7 +316,7 @@ export async function handleJBroadcast(
 
   const next = nextBroadcast(jBatchState, Math.floor(newState.timestamp / 1000));
   if (!next) return { newState, outputs, jOutputs };
-  const { selected, remainder, disputePriority, recoveryIndex } = next;
+  const { selected, batchClass } = next;
   refreshBroadcastDisputeArguments(selected, newState, env, bookIntentSlot);
   const prepared = prepareBroadcast(
     jBatchState,
@@ -365,13 +328,13 @@ export async function handleJBroadcast(
     signerId,
   );
   jOutputs.push({ jurisdictionName: jurisdiction.name, jTxs: [prepared.jTx] });
-  commitBroadcast(jBatchState, newState.timestamp, entityTx, prepared, selected, remainder, recoveryIndex);
+  commitBroadcast(jBatchState, newState.timestamp, entityTx, prepared, next);
   // IMPORTANT: do not advance entityNonce optimistically here.
   // If network submission fails, optimistic increment causes permanent nonce desync.
   // entityNonce is advanced only when HankoBatchProcessed is observed.
 
   addMessage(newState, `📤 Batch (${prepared.opCount} ops) → hashesToSign [nonce=${prepared.nextNonce}]`);
-  if (disputePriority) {
+  if (batchClass !== 'ordinary') {
     addMessage(newState, '⚖️ Dispute operations broadcast before ordinary queued operations');
   }
 

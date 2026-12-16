@@ -845,6 +845,28 @@ impl AccountConsensus {
         self.counterparty_dispute = Some(dispute);
     }
 
+    /// The peer's proof that follows a signed settlement, if it is newer than the stored one (TS
+    /// `adoptPostSettlementProof`). A signed settlement voids every older proof once it is mined, and its
+    /// executor may mine it at any time: a dispute start signed with the older one would revert for ever.
+    /// This proof has the same body and is valid whether or not the settlement ever runs.
+    pub fn post_settlement_dispute(&self) -> Result<Option<CounterpartyDispute>, StateError> {
+        let stored = self
+            .counterparty_dispute
+            .as_ref()
+            .map_or(0, |row| row.nonce);
+        let pending =
+            crate::tx::handlers::settlement::pending_post_settlement_dispute(&self.replica)
+                .map_err(StateError::TransitionFailed)?;
+        Ok(pending.filter(|proof| stored < proof.nonce))
+    }
+
+    pub fn adopt_post_settlement_dispute(&mut self) -> Result<(), StateError> {
+        if let Some(proof) = self.post_settlement_dispute()? {
+            self.store_counterparty_dispute(proof);
+        }
+        Ok(())
+    }
+
     /// Atomically install the witnesses and activation metadata accepted by a
     /// `board_hanko_refresh` control input. The metadata write is fallible, so
     /// it happens before either witness is replaced.

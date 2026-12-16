@@ -2195,21 +2195,18 @@ describe('audit fail-fast regressions', () => {
       expect(jTx.data.entityNonce).toBe(1);
       expect(jTx.data.batchGeneration).toBe(1);
       expect(jTx.data.hankoSignature).toMatch(/^0x/);
-      expect(jTx.data.batch.disputeStarts).toHaveLength(1);
-      expect(jTx.data.batch.disputeFinalizations.map(({ counterentity }) => counterentity))
-        .toEqual(finalizationCounterparties.slice(0, 1));
+      expect(jTx.data.batch.disputeStarts).toEqual([]);
+      expect(jTx.data.batch.disputeFinalizations).toEqual([]);
       expect(jTx.data.batch.revealSecrets).toHaveLength(2);
       expect(jTx.data.batch.reserveToReserve).toEqual([]);
     }
     expect(result.workingReplica.state.jBatchState?.broadcastCount).toBe(1);
-    expect(result.workingReplica.state.jBatchState?.sentBatch?.batch.disputeStarts).toHaveLength(1);
-    expect(result.workingReplica.state.jBatchState?.sentBatch?.batch.disputeFinalizations)
-      .toHaveLength(1);
+    expect(result.workingReplica.state.jBatchState?.sentBatch?.batch.revealSecrets).toHaveLength(2);
     expect(result.workingReplica.state.jBatchState?.batch.reserveToReserve).toHaveLength(1);
-    expect(result.workingReplica.state.jBatchState?.batch.disputeStarts).toEqual([]);
+    expect(result.workingReplica.state.jBatchState?.batch.disputeStarts).toHaveLength(1);
     expect(result.workingReplica.state.jBatchState?.batch.disputeFinalizations.map(
       ({ counterentity }) => counterentity,
-    )).toEqual(finalizationCounterparties.slice(1));
+    )).toEqual(finalizationCounterparties);
     expect(result.workingReplica.state.jBatchState?.batch.revealSecrets).toEqual([]);
     expect(result.workingReplica.state.jBatchState?.autoBroadcastDraft).toBe(true);
   });

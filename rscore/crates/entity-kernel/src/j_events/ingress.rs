@@ -710,6 +710,9 @@ fn apply_hanko_batch_processed(
         )));
     }
     let batch_state = state.j_batch_state.get_or_insert_with(Default::default);
+    // An earlier event of this block may have withdrawn the batch again since `adopt_mined_batch`.
+    crate::j_batch::restore_mined_batch(batch_state, event.batch_hash, event.nonce)
+        .map_err(|error| invalid(error.to_string()))?;
     let replaced = &mut batch_state.superseded_batches;
     if replaced
         .iter()

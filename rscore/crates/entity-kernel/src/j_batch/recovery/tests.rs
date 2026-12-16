@@ -416,11 +416,12 @@ fn operator_recovery_keeps_open_proofs_and_queues_only_the_aborted_work() {
             assert!(lane.recovery_batches.is_empty());
             &lane.batch
         } else {
+            let requeued = usize::from(name == "abort-requeues");
+            assert_eq!(lane.recovery_batches.len(), requeued);
             let tx = result.self_broadcast.expect("self continuation");
             assert_eq!(tx.kind, crate::EntityTxKind::JBroadcast);
             assert_eq!(tx.frame_data(), Some(&CanonicalValue::Object(vec![])));
-            assert_eq!(lane.recovery_batches.len(), 1);
-            &lane.recovery_batches[0]
+            &lane.batch
         };
         assert_eq!(
             retained.dispute_finalizations,
@@ -490,16 +491,37 @@ fn operator_batch_commands_match_the_typescript_vector() {
     }
 }
 
-/// A batch as its transfers (by amount), reveals (by secret byte) and exits that are not due yet
-/// (by peer byte).
+/// A batch as its transfers (by amount), secrets (by byte) and Account operations (by peer byte, some with a nonce).
 fn ops_batch(ops: &Value) -> JBatch {
     let rows = |name: &str| ops[name].as_array().cloned().unwrap_or_default();
-    let byte = |value: &Value| u8::from_str_radix(value.as_str().expect("byte"), 16).expect("hex");
-    let waiting_exit = |value: Value| crate::j_batch::FinalDisputeProof {
-        counterentity: [byte(&value); 32],
-        submit_not_before_timestamp: Some(4_000_000_000),
-        ..work_batch().dispute_finalizations[0].clone()
+    let word = |value: &Value| {
+        let byte = value.as_str().expect("byte");
+        [u8::from_str_radix(byte, 16).expect("hex"); 32]
     };
+    let signed = |name: &str| {
+        let rows = rows(name).into_iter();
+        rows.map(|row| (word(&row[0]), row[1].as_u64().expect("nonce").into()))
+            .collect::<Vec<_>>()
+    };
+    let exit = work_batch().dispute_finalizations[0].clone();
+    let body = exit.final_proofbody.clone();
+    let exits = |name: &str, at: Option<u64>| {
+        rows(name)
+            .iter()
+            .map(|peer| crate::j_batch::FinalDisputeProof {
+                counterentity: word(peer),
+                submit_not_before_timestamp: at,
+                ..exit.clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let pairs = rows("deposits")
+        .iter()
+        .map(|peer| crate::j_batch::EntityAmount {
+            entity: word(peer),
+            amount: 1.into(),
+        })
+        .collect::<Vec<_>>();
     JBatch {
         reserve_to_reserve: rows("transfers")
             .iter()
@@ -513,40 +535,145 @@ fn ops_batch(ops: &Value) -> JBatch {
             .iter()
             .map(|secret| crate::j_batch::SecretReveal {
                 transformer: [0x44; 20],
-                secret: [byte(secret); 32],
+                secret: word(secret),
             })
             .collect(),
-        dispute_finalizations: rows("waitingExits").into_iter().map(waiting_exit).collect(),
+        counter_disputes: rows("answers")
+            .iter()
+            .map(|peer| crate::j_batch::CounterDisputeProof {
+                counterentity: word(peer),
+                initial_nonce: 1.into(),
+                initial_proofbody_hash: [0x55; 32],
+                counter_nonce: 2.into(),
+                proposer_is_left: true,
+                counter_proofbody: body.clone(),
+                sig: vec![0x66],
+            })
+            .collect(),
+        dispute_starts: rows("starts")
+            .iter()
+            .map(|peer| crate::j_batch::InitialDisputeProof {
+                counterentity: word(peer),
+                nonce: 1.into(),
+                proposer_is_left: true,
+                proofbody_hash: [0x55; 32],
+                watch_seed: [0x66; 32],
+                initial_proofbody: body.clone(),
+                sig: vec![0x66],
+                starter_initial_arguments: Vec::new(),
+                starter_counter_arguments: Vec::new(),
+                starter_counter_proof_commitment: [0; 32],
+            })
+            .collect(),
+        dispute_finalizations: [
+            exits("waitingExits", Some(4_000_000_000)),
+            exits("dueExits", None),
+        ]
+        .concat(),
+        reserve_to_collateral: (!pairs.is_empty())
+            .then(|| crate::j_batch::ReserveToCollateral {
+                token_id: 1.into(),
+                receiving_entity: [0x11; 32],
+                pairs,
+            })
+            .into_iter()
+            .collect(),
+        collateral_to_reserve: signed("withdrawals")
+            .into_iter()
+            .map(
+                |(counterparty, nonce)| crate::j_batch::CollateralToReserve {
+                    counterparty,
+                    token_id: 1.into(),
+                    amount: 1.into(),
+                    nonce,
+                    sig: vec![0x66],
+                },
+            )
+            .collect(),
+        settlements: signed("settlements")
+            .into_iter()
+            .map(|(right_entity, nonce)| crate::j_batch::Settlement {
+                left_entity: [0x11; 32],
+                right_entity,
+                diffs: Vec::new(),
+                forgive_debts: Vec::new(),
+                sig: vec![0x66],
+                nonce,
+            })
+            .collect(),
         ..JBatch::default()
     }
 }
 
 fn batch_ops(batch: &JBatch) -> Value {
     let byte = |word: &[u8; 32]| format!("{:02x}", word[0]);
+    let exits = |waiting: bool| {
+        let rows = batch.dispute_finalizations.iter();
+        rows.filter(|op| op.submit_not_before_timestamp.is_some() == waiting)
+            .map(|op| byte(&op.counterentity))
+            .collect::<Vec<_>>()
+    };
     json!({
         "transfers": batch.reserve_to_reserve.iter().map(|op| op.amount.as_u64()).collect::<Vec<_>>(),
         "reveals": batch.reveal_secrets.iter().map(|op| byte(&op.secret)).collect::<Vec<_>>(),
-        "waitingExits": batch
-            .dispute_finalizations
+        "answers": batch.counter_disputes.iter().map(|op| byte(&op.counterentity)).collect::<Vec<_>>(),
+        "starts": batch.dispute_starts.iter().map(|op| byte(&op.counterentity)).collect::<Vec<_>>(),
+        "dueExits": exits(false),
+        "waitingExits": exits(true),
+        "deposits": batch
+            .reserve_to_collateral
             .iter()
-            .map(|op| byte(&op.counterentity))
+            .flat_map(|op| &op.pairs)
+            .map(|pair| byte(&pair.entity))
+            .collect::<Vec<_>>(),
+        "withdrawals": batch
+            .collateral_to_reserve
+            .iter()
+            .map(|op| json!([byte(&op.counterparty), op.nonce.as_u64()]))
+            .collect::<Vec<_>>(),
+        "settlements": batch
+            .settlements
+            .iter()
+            .map(|op| json!([byte(&op.right_entity), op.nonce.as_u64()]))
             .collect::<Vec<_>>(),
     })
 }
 
+/// The Accounts of the vectors: an answer against the first peer still counts, against the second no more.
+fn broadcast_views() -> AccountViews {
+    [(0x33, Some(2)), (0x44, Some(1)), (0x77, None)]
+        .into_iter()
+        .map(|(peer, timeout)| {
+            let mut account = account_view();
+            let mut view = dispute_view();
+            view.j_nonce = 5;
+            view.active_dispute = timeout.map(|timeout| {
+                let timeout = CanonicalNumber::try_from_u64(timeout).expect("timeout");
+                let timeout = CanonicalValue::Number(timeout);
+                CanonicalValue::Object(vec![("disputeTimeout".into(), timeout)])
+            });
+            account.dispute = Some(view);
+            (encode_hex_prefixed(&[peer; 32]), account)
+        })
+        .collect()
+}
+
 #[test]
-fn broadcasts_take_aborted_and_drafted_batches_in_the_typescript_order() {
+fn broadcasts_take_and_drop_the_same_work_as_typescript() {
     let vectors: Vec<Value> = serde_json::from_str(include_str!(
         "../../../../../fixtures/entity-routing-semantics/broadcast-order-v1.json"
     ))
     .expect("vector");
-    assert_eq!(vectors.len(), 6);
+    assert_eq!(vectors.len(), 8);
     for row in vectors {
         let recovery = row["recovery"].as_array().expect("queue");
+        let views = broadcast_views();
         let mut state = EntityStateSlice::empty(OWNER, 1_000);
+        state.known_accounts = views.keys().cloned().collect();
         state.j_batch_state = Some(JBatchState {
             batch: ops_batch(&row["draft"]),
             recovery_batches: recovery.iter().map(ops_batch).collect(),
+            ordinary_next: row["ordinaryNext"].as_bool().expect("turn"),
             status: JBatchStatus::Accumulating,
             ..JBatchState::default()
         });
@@ -554,8 +681,7 @@ fn broadcasts_take_aborted_and_drafted_batches_in_the_typescript_order() {
         let broadcast = LocalEntityControlTx::JBroadcast {
             fee_overrides: None,
         };
-        let views = AccountViews::new();
-        crate::apply_local_entity_control_tx(
+        let result = crate::apply_local_entity_control_tx(
             &mut state,
             broadcast,
             &mut events,
@@ -564,6 +690,19 @@ fn broadcasts_take_aborted_and_drafted_batches_in_the_typescript_order() {
             &views,
         )
         .expect("broadcast");
+        let released = result.envelope_mutations.iter().map(|(account, latch)| {
+            let submitted_at = None;
+            let token_id = 1;
+            assert_eq!(
+                latch,
+                &AccountEnvelopeMutation::SetRebalanceSubmittedAt {
+                    token_id,
+                    submitted_at
+                }
+            );
+            account[2..4].to_string()
+        });
+        let released = released.collect::<std::collections::BTreeSet<_>>();
         let after = state.j_batch_state.expect("batch state");
         let sent = after.sent_batch.as_ref().map(|sent| batch_ops(&sent.batch));
         assert_eq!(
@@ -572,6 +711,8 @@ fn broadcasts_take_aborted_and_drafted_batches_in_the_typescript_order() {
                 "draft": batch_ops(&after.batch),
                 "recovery": after.recovery_batches.iter().map(batch_ops).collect::<Vec<_>>(),
                 "sendsDraftNext": after.auto_broadcast_draft,
+                "ordinaryNext": after.ordinary_next,
+                "released": released,
                 "events": messages(&events),
             }),
             row["expected"],
@@ -581,15 +722,15 @@ fn broadcasts_take_aborted_and_drafted_batches_in_the_typescript_order() {
     }
 }
 
-const STALE_WINDOW: u64 = crate::hub_rebalance::HUB_PENDING_BROADCAST_STALE_MS / 1_000;
+const STALE_WINDOW: u64 = crate::hub_rebalance::SENT_BATCH_STALE_MS / 1_000;
 
-/// Runs the Hub's own wakes against a chain that never answers: `(wakes, aborts, broadcasts, superseded)`,
+/// Runs the Entity's own wakes against a chain that never answers: `(wakes, aborts, broadcasts, superseded)`,
 /// the middle two by their second (TS `runWithDeadChain`).
-fn run_with_dead_chain(quarantined: bool) -> (usize, Vec<u64>, Vec<u64>, usize) {
+fn run_with_dead_chain(hub: bool, quarantined: bool) -> (usize, Vec<u64>, Vec<u64>, usize) {
     const START: u64 = 1_000_000;
     let stranded = ops_batch(&json!({ "transfers": [5] }));
     let mut state = EntityStateSlice::empty(OWNER, START);
-    state.hub_rebalance_config = Some(CanonicalValue::Object(Vec::new()));
+    state.hub_rebalance_config = hub.then(|| CanonicalValue::Object(Vec::new()));
     let mut batch_state = batch_state("rebroadcast").expect("sent batch");
     batch_state.last_broadcast = START;
     let sent = batch_state.sent_batch.as_mut().expect("in flight");
@@ -668,7 +809,7 @@ fn run_with_dead_chain(quarantined: bool) -> (usize, Vec<u64>, Vec<u64>, usize) 
 
 #[test]
 fn an_aborted_batch_goes_out_again_without_new_work_once_per_stale_window() {
-    let (wakes, aborts, broadcasts, superseded) = run_with_dead_chain(false);
+    let (wakes, aborts, broadcasts, superseded) = run_with_dead_chain(true, false);
     assert!(!broadcasts.is_empty());
     assert_eq!(aborts.len(), broadcasts.len());
     assert_eq!(wakes, aborts.len() + broadcasts.len());
@@ -683,5 +824,15 @@ fn an_aborted_batch_goes_out_again_without_new_work_once_per_stale_window() {
 
 #[test]
 fn a_batch_whose_nonce_the_chain_spent_is_never_sent_again_without_an_operator() {
-    assert_eq!(run_with_dead_chain(true), (0, Vec::new(), Vec::new(), 0));
+    for hub in [false, true] {
+        let idle = (0, Vec::new(), Vec::new(), 0);
+        assert_eq!(run_with_dead_chain(hub, true), idle);
+    }
+}
+
+#[test]
+fn a_wallet_withdraws_a_batch_without_an_event_and_asks_to_send_it_again() {
+    let (wakes, aborts, _, superseded) = run_with_dead_chain(false, false);
+    assert_eq!(aborts, [STALE_WINDOW + 1]);
+    assert_eq!((wakes, superseded), (1, 1));
 }

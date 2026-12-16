@@ -48,6 +48,7 @@ const cloneJBatchState = (state: JBatchState): JBatchState => {
   if (state.autoBroadcastDraft !== undefined) {
     cloned.autoBroadcastDraft = state.autoBroadcastDraft;
   }
+  if (state.ordinaryNext) cloned.ordinaryNext = true;
   return cloned;
 };
 

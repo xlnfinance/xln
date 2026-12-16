@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
-import { executeCrontab, initCrontab, HUB_PENDING_BROADCAST_STALE_MS } from '../../../entity/scheduler';
+import { executeCrontab, initCrontab, SENT_BATCH_STALE_MS } from '../../../entity/scheduler';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
 import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { createEmptyBatch, type JBatch } from '../../../jurisdiction/machine/batch';
@@ -76,9 +76,11 @@ const makeHubState = (frozenTimestamp: number, lastSubmittedAt: number): EntityS
  * replica, so an abort decided on it could diverge (Rust resolve_sent_batch
  * reads the Entity clock too).
  */
-test('a hub aborts an unconfirmed sent batch once its wake frame is past the stale threshold', async () => {
+// A wallet's batch reverts too: the peer closed the dispute first, or an answer came late. While it counted as in
+// flight, nothing else of that wallet could reach the chain, not even the exit that brings the money back.
+test.each(['hub', 'wallet'])('a %s aborts an unconfirmed sent batch once its wake frame is past the stale threshold', async role => {
   const submittedAt = 1_000_000;
-  const wakeFrameTimestamp = submittedAt + HUB_PENDING_BROADCAST_STALE_MS + 5_000;
+  const wakeFrameTimestamp = submittedAt + SENT_BATCH_STALE_MS + 5_000;
 
   const env = createEmptyEnv('hub-rebalance-stale-batch');
   env.scenarioMode = true;
@@ -87,6 +89,7 @@ test('a hub aborts an unconfirmed sent batch once its wake frame is past the sta
   env.state.timestamp = submittedAt;
 
   const state = makeHubState(wakeFrameTimestamp, submittedAt);
+  if (role === 'wallet') delete state.hubRebalanceConfig;
   state.crontabState = initCrontab();
   for (const task of state.crontabState.tasks.values()) task.lastRun = 0;
 
@@ -115,7 +118,7 @@ test('a hub still waits while the sent batch is younger than the stale threshold
   env.quietRuntimeLogs = true;
   // This replica's Runtime clock is far ahead; another validator's is not.
   // Only the certified frame timestamp may decide the abort.
-  env.state.timestamp = submittedAt + HUB_PENDING_BROADCAST_STALE_MS + 5_000;
+  env.state.timestamp = submittedAt + SENT_BATCH_STALE_MS + 5_000;
 
   const state = makeHubState(submittedAt + 500, submittedAt);
   state.crontabState = initCrontab();
@@ -398,7 +401,7 @@ const strandedBatches: [string, Partial<JBatch>, boolean][] = [
 ];
 for (const [name, batch, request] of strandedBatches) {
   test(`an aborted batch goes out again without new work, once per stale window: ${name}`, async () => {
-    const window = HUB_PENDING_BROADCAST_STALE_MS / 1_000;
+    const window = SENT_BATCH_STALE_MS / 1_000;
     const { wakes, aborts, broadcasts, superseded } = await runWithDeadChain(batch, request, 5 * window + 5);
     expect(broadcasts.length, 'the aborted batch must be sent again').toBeGreaterThan(0);
     for (const sent of broadcasts) expect(sent.batch).toEqual({ ...createEmptyBatch(), ...batch });

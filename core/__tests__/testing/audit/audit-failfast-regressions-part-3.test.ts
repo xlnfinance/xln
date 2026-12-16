@@ -813,7 +813,7 @@ describe('audit fail-fast regressions', () => {
     );
 
     expect(result.newState.jBatchState?.sentBatch).toBeUndefined();
-    expect(result.newState.jBatchState?.recoveryBatches?.[0]?.disputeFinalizations).toHaveLength(1);
+    expect(result.newState.jBatchState?.batch.disputeFinalizations).toHaveLength(1);
     expect(result.newState.accounts.get(counterpartyId)?.activeDispute?.finalizeQueued).toBe(true);
   });
 

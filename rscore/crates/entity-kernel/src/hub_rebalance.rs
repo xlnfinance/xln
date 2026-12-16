@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// Above the normal 12-block finality of Ethereum, so a batch that is only waiting for its blocks is left alone.
-pub(crate) const HUB_PENDING_BROADCAST_STALE_MS: u64 = 300_000;
+pub(crate) const SENT_BATCH_STALE_MS: u64 = 300_000;
 const HUB_MAX_R2C_PER_TICK: usize = 10;
 const HUB_MAX_C2R_PER_TICK: usize = 10;
 
@@ -118,7 +118,7 @@ fn stale_at(batch_state: &JBatchState, sent: &SentJBatch) -> u64 {
         0 => batch_state.last_broadcast,
         submitted_at => submitted_at,
     };
-    sent_at + HUB_PENDING_BROADCAST_STALE_MS + 1
+    sent_at + SENT_BATCH_STALE_MS + 1
 }
 
 /// When the Hub's periodic task has work again, if it has any (TS `crontabTaskDueAt` and
@@ -129,58 +129,50 @@ pub fn hub_rebalance_waits_until(
     state: &EntityStateSlice,
     has_account_work: impl FnOnce() -> Result<bool, xln_rscore_batch::BatchError>,
 ) -> Result<Option<u64>, xln_rscore_batch::BatchError> {
+    let batch_state = state.j_batch_state.as_ref();
+    if let Some((lane, sent)) = batch_state.and_then(|lane| Some((lane, lane.sent_batch.as_ref()?)))
+    {
+        let lost_at = stale_at(lane, sent);
+        return Ok(sent.terminal_failure.is_none().then_some(lost_at));
+    }
     if state.hub_rebalance_config.is_none() {
         return Ok(None);
     }
-    if let Some(batch_state) = &state.j_batch_state {
-        if let Some(sent) = &batch_state.sent_batch {
-            let lost_at = stale_at(batch_state, sent);
-            return Ok(sent.terminal_failure.is_none().then_some(lost_at));
-        }
-        if !batch_state.recovery_batches.is_empty() {
-            return Ok(Some(0));
-        }
+    if batch_state.is_some_and(|lane| !lane.recovery_batches.is_empty()) {
+        return Ok(Some(0));
     }
     Ok(has_account_work()?.then_some(0))
 }
 
-/// Resolve the sent-batch latch before inspecting Account work.
-///
-/// This is the exact TS `resolveBatchAvailability` ordering: a fresh batch
-/// blocks JBatch mutation but still permits C2R proposal discovery, while a
-/// stale batch queues one self-addressed abort and terminates the tick.
-pub(crate) fn resolve_sent_batch(
+/// A reverted batch leaves no event, and nothing else goes on chain while it counts as in flight: not even the answer
+/// to a dispute or its exit. So every Entity, not only a Hub, withdraws a stale batch and signs its operations again.
+/// The chain may have spent the nonce of a failed one on the same transfers; only an operator can tell.
+fn withdraw_stale_batch(
     state: &EntityStateSlice,
-) -> Result<(bool, Option<Vec<LocalEntityOutput>>), EntityKernelError> {
+) -> Result<Option<LocalEntityOutput>, EntityKernelError> {
     let Some(batch_state) = state.j_batch_state.as_ref() else {
-        return Ok((true, None));
+        return Ok(None);
     };
-    let Some(sent) = batch_state.sent_batch.as_ref() else {
-        return Ok((true, None));
+    let sent = batch_state.sent_batch.as_ref();
+    let Some(sent) = sent.filter(|sent| sent.terminal_failure.is_none()) else {
+        return Ok(None);
     };
-    // The chain spent this nonce on another batch, which may have done the same transfers. Only an
-    // operator can tell, so an automatic abort must not put them back in line.
-    if sent.terminal_failure.is_some() || state.timestamp < stale_at(batch_state, sent) {
-        return Ok((false, None));
+    if state.timestamp < stale_at(batch_state, sent) {
+        return Ok(None);
     }
+    let reason = CanonicalValue::String("no chain event".into());
     let abort = projected(
         EntityTxKind::JAbortSentBatch,
         CanonicalValue::Object(vec![
-            (
-                "reason".into(),
-                CanonicalValue::String("stale-hub-rebalance-latch".into()),
-            ),
+            ("reason".into(), reason),
             ("requeueToCurrent".into(), CanonicalValue::Bool(true)),
         ]),
     )?;
-    Ok((
-        false,
-        Some(vec![LocalEntityOutput {
-            entity_id: state.entity_id.clone(),
-            target_signer_id: None,
-            entity_txs: vec![abort],
-        }]),
-    ))
+    Ok(Some(LocalEntityOutput {
+        entity_id: state.entity_id.clone(),
+        target_signer_id: None,
+        entity_txs: vec![abort],
+    }))
 }
 
 fn object<'a>(
@@ -673,19 +665,18 @@ pub(crate) fn apply_hub_rebalance(
     views: &[HubRebalanceAccountView],
     manual_broadcast_in_input: bool,
 ) -> Result<HubRebalanceResult, EntityKernelError> {
+    if let Some(withdrawal) = withdraw_stale_batch(state)? {
+        return Ok(HubRebalanceResult {
+            outputs: vec![withdrawal],
+            ..HubRebalanceResult::default()
+        });
+    }
     if state.hub_rebalance_config.is_none() {
         return Ok(HubRebalanceResult::default());
     }
     let strategy = config(state)?;
-    state.j_batch_state.get_or_insert_with(Default::default);
-    let (can_touch_batch, terminal) = resolve_sent_batch(state)?;
-    if let Some(outputs) = terminal {
-        return Ok(HubRebalanceResult {
-            outputs,
-            envelope_mutations: Vec::new(),
-            effects: Vec::new(),
-        });
-    }
+    let lane = state.j_batch_state.get_or_insert_with(Default::default);
+    let can_touch_batch = lane.sent_batch.is_none();
     let mut envelope_mutations = Vec::new();
     let mut effects = Vec::new();
     let targets = collect_r2c_targets(state, views, strategy, &mut effects)?;
@@ -1050,18 +1041,14 @@ mod tests {
 
     #[test]
     fn fresh_sent_batch_is_a_noop_but_stale_batch_queues_one_abort() {
-        let fresh =
-            resolve_sent_batch(&state_with_sent(HUB_PENDING_BROADCAST_STALE_MS, 1)).expect("fresh");
-        assert!(!fresh.0);
-        assert!(fresh.1.is_none());
+        let fresh = withdraw_stale_batch(&state_with_sent(SENT_BATCH_STALE_MS, 1)).expect("fresh");
+        assert!(fresh.is_none());
 
-        let stale = resolve_sent_batch(&state_with_sent(HUB_PENDING_BROADCAST_STALE_MS + 2, 1))
+        let stale = withdraw_stale_batch(&state_with_sent(SENT_BATCH_STALE_MS + 2, 1))
             .expect("stale")
-            .1
             .expect("handled");
-        assert_eq!(stale.len(), 1);
         assert!(matches!(
-            stale[0].entity_txs.as_slice(),
+            stale.entity_txs.as_slice(),
             [LocalEntityOutputTx::Projected(tx)] if tx.kind == EntityTxKind::JAbortSentBatch
         ));
     }

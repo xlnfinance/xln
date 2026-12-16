@@ -300,28 +300,12 @@ pub(crate) fn refresh_dispute_secret_arguments(
 /// The only reader of the frame overlay: a preimage learned earlier in this Entity
 /// frame is still a Book intent, and this batch is the last one that can carry it.
 pub(crate) fn refresh_broadcast_dispute_arguments(
-    state: &mut EntityStateSlice,
+    selected: &mut crate::JBatch,
+    state: &EntityStateSlice,
     paybook: &PaybookChanges,
     views: &BTreeMap<String, LocalAccountFinancialView>,
 ) -> Result<(), EntityKernelError> {
-    let Some(j_state) = state.j_batch_state.as_ref() else {
-        return Ok(());
-    };
-    if j_state.sent_batch.is_some() {
-        return Ok(());
-    }
-    let recovery = j_state
-        .recovery_batches
-        .first()
-        .is_some_and(|batch| crate::j_batch::batch_op_count(batch) > 0);
-    let source = if recovery {
-        &j_state.recovery_batches[0]
-    } else {
-        &j_state.batch
-    };
-    let (selected, _) = crate::local_control::take_broadcast_batch(source, state.timestamp / 1000)
-        .map_err(|error| invalid(error.to_string()))?;
-    let Some(proof) = selected.dispute_finalizations.first() else {
+    let Some(proof) = selected.dispute_finalizations.first_mut() else {
         return Ok(());
     };
     let counterparty = hex(&proof.counterentity);
@@ -344,18 +328,7 @@ pub(crate) fn refresh_broadcast_dispute_arguments(
         &counterparty,
         transformer,
     )?;
-    let index = source
-        .dispute_finalizations
-        .iter()
-        .position(|row| row == proof)
-        .expect("selected draft");
-    let j_state = state.j_batch_state.as_mut().expect("selected batch");
-    let source = if recovery {
-        &mut j_state.recovery_batches[0]
-    } else {
-        &mut j_state.batch
-    };
-    source.dispute_finalizations[index].other_arguments = arguments;
+    proof.other_arguments = arguments;
     Ok(())
 }
 

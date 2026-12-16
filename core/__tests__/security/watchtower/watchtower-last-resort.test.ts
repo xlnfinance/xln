@@ -401,6 +401,7 @@ describe('watchtower delayed last-resort sweep', () => {
         // Account clock still makes the dispute actionable.
         getBlockNumber: async () => 50_000,
         getBlock: async (blockTag) => ({ timestamp: Number(blockTag) < 100 ? 89 : 95 }),
+        call: async () => `0x${'00'.repeat(32)}`,
         getLogs: async (filter) => {
           const fromBlock = Number(filter['fromBlock']);
           const toBlock = Number(filter['toBlock']);
@@ -434,6 +435,7 @@ describe('watchtower delayed last-resort sweep', () => {
         },
       }),
       contractFactory: () => ({
+        entityRegistry: async () => `0x${'73'.repeat(20)}`,
         accountKey: async () => '0xacc1',
         _accounts: async () => ({
           nonce: 1n,
@@ -1065,8 +1067,10 @@ test('a chain call that never answers fails its appointment instead of stalling 
         return Promise.resolve({ timestamp: 95 });
       },
       getLogs: async () => [{ topics: scenario.disputeLog.topics, data: scenario.disputeLog.data }],
+      call: () => hang === 'revocation' ? never() : Promise.resolve(`0x${'00'.repeat(32)}`),
     }),
     contractFactory: () => ({
+      entityRegistry: async () => `0x${'73'.repeat(20)}`,
       _accounts: () => hang === 'account' ? never() : Promise.resolve(scenario.account),
       watchtowerCounterDispute: () => hang === 'send' ? never() : Promise.resolve({ hash: '0xsent' }),
     }),
@@ -1077,6 +1081,8 @@ test('a chain call that never answers fails its appointment instead of stalling 
     ['block-number', 'WATCHTOWER_BLOCK_NUMBER_TIMEOUT:20'],
     ['block-timestamp', 'WATCHTOWER_BLOCK_TIMESTAMP_TIMEOUT:20'],
     ['block-search', 'WATCHTOWER_BLOCK_SEARCH:'],
+    // An unread revocation is no permission: the appointment may be void, and a published secret cannot be taken back.
+    ['revocation', 'WATCHTOWER_MIN_SEQUENCE_READ_TIMEOUT:20'],
     ['send', 'WATCHTOWER_COUNTER_DISPUTE_SEND_TIMEOUT:20'],
   ] as const) {
     expect(await sweepWithHang(hang)).toEqual({ scanned: 1, submitted: 0, skipped: 0, errors: 1 });

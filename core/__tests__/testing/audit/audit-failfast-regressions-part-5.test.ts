@@ -740,8 +740,8 @@ describe('audit fail-fast regressions', () => {
 
     expect(finalized.newState.accounts.get(counterpartyId)?.activeDispute).toBeUndefined();
     expect(finalized.newState.jBatchState?.batch.disputeFinalizations.length).toBe(0);
-    // Registry publication is independent of dispute lifetime. Recovery keeps
-    // one exact reveal while deduping the copy present in both draft and sent.
+    // Registry publication is independent of dispute lifetime. The draft keeps
+    // one copy of the reveal that was in both the draft and the sent batch.
     expect(finalized.newState.jBatchState?.batch.hashLadderRegistrations).toHaveLength(1);
     expect(finalized.newState.jBatchState?.batch.reserveToReserve).toHaveLength(16);
     expect(finalized.newState.jBatchState?.recoveryBatches?.[0]?.reserveToReserve).toEqual([
@@ -751,7 +751,6 @@ describe('audit fail-fast regressions', () => {
         amount: 25n,
       },
     ]);
-    expect(finalized.newState.jBatchState?.recoveryBatches?.[0]?.hashLadderRegistrations).toHaveLength(1);
     expect(finalized.newState.jBatchState?.sentBatch).toBeUndefined();
     expect(finalized.newState.jBatchState?.status).toBe('accumulating');
     expect(finalized.outputs.filter(output =>

@@ -35,7 +35,6 @@ import {
   assertDisputeProofBodyWithinContractLimits,
   batchAddCounterDispute,
   cloneJBatch,
-  editRecoveryBatches,
   initJBatch,
   supersedeSentBatch,
 } from '../../jurisdiction/machine/batch';
@@ -633,9 +632,6 @@ const retireStartedDisputeBatchOps = (
     counterpartyId,
     initialProofbodyHash,
   );
-  const removedRecovery = editRecoveryBatches(state.jBatchState, batch =>
-    scrubDisputeStartsForCounterparty(batch, counterpartyId)
-      + scrubCounterDisputesForActiveStart(batch, counterpartyId, initialProofbodyHash));
   const counterpartyKey = counterpartyId.toLowerCase();
   const proofKey = initialProofbodyHash.toLowerCase();
   const observedStartIsInOwnSentBatch = weAreStarter && Boolean(
@@ -656,20 +652,18 @@ const retireStartedDisputeBatchOps = (
       counterpartyId,
       initialProofbodyHash,
     );
-  const removedSigned = removedRecovery + removedSent;
-  const removed = removedDraft + removedSigned;
+  const removed = removedDraft + removedSent;
   if (removed === 0) return 0;
   jEventLog.info('dispute_started.stale_batch_ops_removed', {
     counterparty: shortId(counterpartyId),
     removedDraft,
-    removedRecovery,
     removedSent,
   });
   addMessage(
     state,
     `🧹 Removed ${removed} stale dispute-start op(s) for ${counterpartyId.slice(-4)}`,
   );
-  return removedSigned;
+  return removedSent;
 };
 
 const applyStartedDisputeAccountInput = async (
@@ -1094,14 +1088,6 @@ const retireObservedCounterDisputeOperations = (
     proofbodyHash,
     false,
   );
-  const removedRecovery = editRecoveryBatches(batchState, batch => scrubOpsSupersededByObservedCounter(
-    batch,
-    resolved.counterpartyId,
-    nonce,
-    proposerIsLeft,
-    proofbodyHash,
-    false,
-  ));
   const removedSent = retireSentBatchSupersededByCounterDispute(
     context.newState,
     resolved.counterpartyId,
@@ -1110,7 +1096,7 @@ const retireObservedCounterDisputeOperations = (
     proofbodyHash,
   );
   if (removedSent > 0) queueLocalJBatchBroadcast(context.newState, context.outputs);
-  return removedDraft + removedRecovery + removedSent;
+  return removedDraft + removedSent;
 };
 
 const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): void => {
@@ -1265,18 +1251,14 @@ const retireFinalizedDisputeState = (
     newState.jBatchState?.batch,
     candidateCounterpartyId,
   );
-  const removedRecovery = editRecoveryBatches(newState.jBatchState, batch =>
-    scrubDisputeFinalizationsForCounterparty(batch, candidateCounterpartyId)
-      + scrubCounterDisputesForCounterparty(batch, candidateCounterpartyId)
-      + scrubSourceHashLadderRegistrationsForCounterparty(batch, candidateCounterpartyId));
   const removedSent = ownSentBatchWillAck
     ? 0
     : retireSentBatchInvalidatedByDisputeFinality(
       newState,
       candidateCounterpartyId,
     );
-  const removed = removedDraft + removedRecovery + removedSent;
-  const broadcastQueued = removedSent > 0 || removedRecovery > 0
+  const removed = removedDraft + removedSent;
+  const broadcastQueued = removedSent > 0
     ? queueLocalJBatchBroadcast(newState, context.outputs)
     : false;
   jEventLog.info('dispute_finalized.applied', {
@@ -1286,7 +1268,6 @@ const retireFinalizedDisputeState = (
     ownSentBatchWillAck,
     block: Number(blockNumber || 0),
     removedDraft,
-    removedRecovery,
     removedSent,
     broadcastQueued,
   });

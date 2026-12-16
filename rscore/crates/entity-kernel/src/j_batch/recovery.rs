@@ -5,7 +5,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ethabi::ethereum_types::U256;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use crate::local_control::{LocalEntityControlResult, has_queued_batch_work};
@@ -17,7 +16,7 @@ use crate::{
 use super::{batch_op_count, supersede_sent_batch};
 
 pub(crate) type AccountViews = BTreeMap<String, LocalAccountFinancialView>;
-type Latches = Vec<(String, AccountEnvelopeMutation)>;
+pub(crate) type Latches = Vec<(String, AccountEnvelopeMutation)>;
 
 fn suffix(reason: Option<&str>) -> String {
     reason
@@ -25,13 +24,24 @@ fn suffix(reason: Option<&str>) -> String {
         .map_or_else(String::new, |reason| format!(" ({reason})"))
 }
 
-/// Accounts whose dispute view an abort or a clear of `batch` reads.
+/// Accounts whose dispute view an abort, a clear or a broadcast of `batch` reads.
 pub(crate) fn recovery_accounts(batch: &JBatch) -> BTreeSet<[u8; 32]> {
-    let finalized = batch.dispute_finalizations.iter();
-    let withdrawn = batch.collateral_to_reserve.iter();
-    finalized
-        .map(|op| op.counterentity)
-        .chain(withdrawn.map(|op| op.counterparty))
+    let exits = batch
+        .dispute_finalizations
+        .iter()
+        .map(|op| op.counterentity);
+    let answers = batch.counter_disputes.iter().map(|op| op.counterentity);
+    let withdrawn = batch.collateral_to_reserve.iter().map(|op| op.counterparty);
+    let settled = batch.settlements.iter();
+    let deposits = batch.reserve_to_collateral.iter();
+    exits
+        .chain(answers)
+        .chain(withdrawn)
+        .chain(settled.flat_map(|op| [op.left_entity, op.right_entity]))
+        .chain(deposits.flat_map(|op| {
+            let pairs = op.pairs.iter().map(|pair| pair.entity);
+            pairs.chain([op.receiving_entity])
+        }))
         .collect()
 }
 
@@ -45,7 +55,10 @@ fn retain_open_finalizations(batch: &mut JBatch, views: &AccountViews) {
     });
 }
 
-fn release_submitted(account: String, token_id: u32) -> (String, AccountEnvelopeMutation) {
+pub(super) fn release_submitted(
+    account: String,
+    token_id: u32,
+) -> (String, AccountEnvelopeMutation) {
     let release = AccountEnvelopeMutation::SetRebalanceSubmittedAt {
         token_id,
         submitted_at: None,
@@ -74,14 +87,7 @@ pub(crate) fn abort_sent_batch(
     };
     let op_count = batch_op_count(&sent.batch);
     let mut recovered = sent.batch;
-    if requeue {
-        recovered.collateral_to_reserve.retain(|op| {
-            let dispute = views
-                .get(&encode_hex_prefixed(&op.counterparty))
-                .and_then(|view| view.dispute.as_ref());
-            op.nonce > U256::from(dispute.map_or(0, |view| view.j_nonce))
-        });
-    } else {
+    if !requeue {
         for deposit in &recovered.reserve_to_collateral {
             for pair in &deposit.pairs {
                 let account = encode_hex_prefixed(&pair.entity);
@@ -98,16 +104,11 @@ pub(crate) fn abort_sent_batch(
         };
     }
     retain_open_finalizations(&mut recovered, views);
-    // A deadline-bound reveal must not keep retrying with a reverting dispute.
-    // Only move requeued work. The original signed payload stays intact.
-    let reveals = std::mem::take(&mut recovered.reveal_secrets);
-    let has_reveals = !reveals.is_empty();
-    supersede_sent_batch(batch_state, recovered);
-    for reveal in reveals {
-        batch_state.add_secret_reveal(reveal.transformer, reveal.secret);
-    }
-    // The operator's ordinary draft waits for an explicit broadcast.
-    if (has_reveals || !batch_state.recovery_batches.is_empty() || batch_state.auto_broadcast_draft)
+    let retained = batch_op_count(&recovered) > 0;
+    supersede_sent_batch(batch_state, recovered)
+        .map_err(|error| EntityKernelError::local("j_abort_sent_batch", error.to_string()))?;
+    // Nobody else may be left to send what waits. A draft the operator still collects stays one.
+    if (retained || !batch_state.recovery_batches.is_empty() || batch_state.auto_broadcast_draft)
         && has_queued_batch_work(batch_state)
     {
         let broadcast = crate::CanonicalEntityTx::from_frame_projection(

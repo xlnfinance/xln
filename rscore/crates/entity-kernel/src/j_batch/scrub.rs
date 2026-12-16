@@ -1,4 +1,10 @@
+use ethabi::ethereum_types::U256;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed;
+
+use super::recovery::{AccountViews, Latches, release_submitted};
 use super::{HashLadderRegistration, JBatch, JBatchState, batch_is_empty, proof_body_hash};
+use crate::local_control::fixed_hex;
+use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice};
 
 fn remove_matching<T>(rows: &mut Vec<T>, mut remove: impl FnMut(&T) -> bool) -> usize {
     let before = rows.len();
@@ -104,11 +110,78 @@ pub(crate) fn prune_empty_recovery_batches(state: &mut JBatchState) {
         .retain(|batch| !batch_is_empty(batch));
 }
 
+/// Take out of every waiting batch what the chain refuses by now (TS `dropRefusedOps`). One such operation
+/// reverts all that travels with it, on every retry, and a peer can cause it at will: from T an answer is
+/// late, an open dispute refuses deposits and settlements of its Account, and a settlement nonce counts once.
+pub(crate) fn drop_refused_ops(
+    state: &mut EntityStateSlice,
+    accounts: &AccountViews,
+    events: &mut Vec<EntityFrameEvent>,
+) -> Result<Latches, EntityKernelError> {
+    let owner = fixed_hex::<32>(&state.entity_id, "j_broadcast", "entityId")?;
+    let now_sec = state.timestamp / 1_000;
+    let mut latches = Latches::new();
+    let Some(lane) = state.j_batch_state.as_mut() else {
+        return Ok(latches);
+    };
+    let view = |peer: &[u8; 32]| {
+        let account = accounts.get(&encode_hex_prefixed(peer))?;
+        account.dispute.as_ref()
+    };
+    let peer_of = |left: [u8; 32], right: [u8; 32]| match (left == owner, right == owner) {
+        (true, _) => Some(right),
+        (_, true) => Some(left),
+        _ => None,
+    };
+    let in_dispute = |peer: &[u8; 32]| view(peer).is_some_and(|view| view.active_dispute.is_some());
+    let settles = |peer: &[u8; 32], nonce: U256| {
+        !in_dispute(peer) && nonce > U256::from(view(peer).map_or(0, |view| view.j_nonce))
+    };
+    let mut dropped = 0;
+    for batch in std::iter::once(&mut lane.batch).chain(&mut lane.recovery_batches) {
+        dropped += remove_matching(&mut batch.counter_disputes, |proof| {
+            view(&proof.counterentity)
+                .and_then(|view| view.active_dispute.as_ref())
+                .and_then(|active| active.u64_field("disputeTimeout"))
+                .is_none_or(|timeout| now_sec >= timeout)
+        });
+        dropped += remove_matching(&mut batch.collateral_to_reserve, |op| {
+            !settles(&op.counterparty, op.nonce)
+        });
+        dropped += remove_matching(&mut batch.settlements, |op| {
+            peer_of(op.left_entity, op.right_entity).is_some_and(|peer| !settles(&peer, op.nonce))
+        });
+        for deposit in &mut batch.reserve_to_collateral {
+            let (receiver, token_id) = (deposit.receiving_entity, deposit.token_id.low_u32());
+            dropped += remove_matching(&mut deposit.pairs, |pair| {
+                let refused = peer_of(receiver, pair.entity).is_some_and(|peer| in_dispute(&peer));
+                let account = encode_hex_prefixed(&pair.entity);
+                // Out of the queue, so the Hub may serve this request again.
+                if refused && state.known_accounts.contains(&account) {
+                    latches.push(release_submitted(account, token_id));
+                }
+                refused
+            });
+        }
+        batch
+            .reserve_to_collateral
+            .retain(|op| !op.pairs.is_empty());
+    }
+    prune_empty_recovery_batches(lane);
+    if dropped > 0 {
+        events.push(EntityFrameEvent::Status {
+            message: format!(
+                "❌ {dropped} queued on-chain operation(s) dropped: the chain refuses them now"
+            ),
+        });
+    }
+    Ok(latches)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::j_batch::{FinalDisputeProof, InitialDisputeProof, ProofBody};
-    use ethabi::ethereum_types::U256;
 
     fn body() -> ProofBody {
         ProofBody {

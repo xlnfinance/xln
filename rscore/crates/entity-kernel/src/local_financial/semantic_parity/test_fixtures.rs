@@ -37,6 +37,7 @@ pub(crate) fn dispute_view() -> xln_rscore_batch::ResidentAccountDisputeView {
         local_dispute: None,
         pending_dispute: None,
         counterparty_dispute: None,
+        post_settlement_dispute: None,
         current_height: 1,
         counterparty_refresh_epoch: 0,
         proof_body: Err("unused".into()),

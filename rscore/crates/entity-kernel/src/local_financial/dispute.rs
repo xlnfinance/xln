@@ -108,7 +108,7 @@ fn last4(entity_id: &str) -> &str {
     &entity_id[entity_id.len().saturating_sub(4)..]
 }
 
-/// Whether the draft, the sent batch or a recovered batch holds such a row.
+/// Whether the draft or the sent batch holds such a row.
 fn any_batch(state: &EntityStateSlice, matches: impl Fn(&JBatch) -> bool) -> bool {
     state.j_batch_state.as_ref().is_some_and(|j_state| {
         matches(&j_state.batch)
@@ -116,7 +116,6 @@ fn any_batch(state: &EntityStateSlice, matches: impl Fn(&JBatch) -> bool) -> boo
                 .sent_batch
                 .as_ref()
                 .is_some_and(|sent| matches(&sent.batch))
-            || j_state.recovery_batches.iter().any(matches)
     })
 }
 
@@ -478,7 +477,13 @@ pub(super) fn start(
             return Ok(());
         }
     };
-    let Some((stored, hanko)) = dispute.counterparty_dispute.as_ref().and_then(|stored| {
+    let adopted = dispute.post_settlement_dispute.as_ref();
+    if adopted.is_some() {
+        let adopt = AccountEnvelopeMutation::AdoptPostSettlementDispute;
+        mutations.push((counterparty.to_string(), adopt));
+    }
+    let stored = adopted.or(dispute.counterparty_dispute.as_ref());
+    let Some((stored, hanko)) = stored.and_then(|stored| {
         let hanko = stored.hanko.clone().filter(|hanko| !hanko.is_empty())?;
         Some((stored, hanko))
     }) else {
@@ -565,26 +570,6 @@ pub(super) fn start(
         );
         return Ok(());
     }
-    let holds_more_than_exits =
-        |batch: &JBatch| crate::j_batch::batch_op_count(batch) != batch.dispute_finalizations.len();
-    if has_pulls
-        && state
-            .j_batch_state
-            .as_ref()
-            .is_some_and(|j_state| holds_more_than_exits(&j_state.batch))
-    {
-        // A Pull start and its registrations need one clean draft. Queued exits
-        // leave in batches of their own and may be parked for a day.
-        status(
-            events,
-            "⏳ Pull dispute start waiting for an empty jBatch draft",
-        );
-        request_draft_broadcast(state, routed_outputs)?;
-        state
-            .crontab
-            .get_or_insert_with(crate::CrontabState::default);
-        return schedule_deadline(state, counterparty, state.timestamp + 1_000);
-    }
     let active_dispute = match dispute.active_dispute.clone() {
         Some(active) => active,
         None => active_dispute_value(dispute, &proof, stored.nonce)?,
@@ -629,9 +614,8 @@ fn parenthesized(description: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// A verified Target witness may have arrived while the preparation ran. It
-/// goes into the same batch as the start: a start sealed alone loses one block,
-/// and that makes a zero-second window unusable.
+/// A verified Target witness may have arrived while the preparation ran. Its registration counts from the
+/// moment it is mined, also before the start, so it leaves in the deadline batch ahead of it.
 fn queue_start_registrations(
     state: &mut EntityStateSlice,
     counterparty: &str,
@@ -659,7 +643,9 @@ fn queue_start_registrations(
             RevealQueueResult::AlreadyQueued => {}
             RevealQueueResult::Queued => status(
                 events,
-                format!("🌉 Cross-j claim {route_id}: source reveal bundled with dispute start"),
+                format!(
+                    "🌉 Cross-j claim {route_id}: source reveal leaves before the dispute start"
+                ),
             ),
             RevealQueueResult::Deferred if batch_in_flight => status(
                 events,
