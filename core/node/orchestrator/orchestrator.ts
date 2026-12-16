@@ -1107,7 +1107,8 @@ const spawnMarketMaker = createMarketMakerSpawner({
   handleUnexpectedMarketMakerFailure,
 });
 
-const stopAllChildren = async (options: StopAllChildrenOptions = {}): Promise<void> => {
+/** Resolves to the children that did not stop cleanly: their last frames still need the build that wrote them. */
+const stopAllChildren = async (options: StopAllChildrenOptions = {}): Promise<string[]> => {
   await creditOfficerChild.stop();
   await watchtowerChild?.stop();
   for (const child of hubChildren) {
@@ -1162,6 +1163,9 @@ const stopAllChildren = async (options: StopAllChildrenOptions = {}): Promise<vo
   ]);
   for (const child of hubChildren) managedRuntimeLeases.removeLease(managedSpecForHub(child));
   managedRuntimeLeases.removeLease(managedSpecForMarketMaker());
+  return [...hubChildren.map((child, index) => [child.name, hubProcs[index]] as const), ['MM', mmProc] as const]
+    .filter(([, proc]) => proc && proc.exitCode !== 0)
+    .map(([name, proc]) => `${name}:${proc?.exitCode ?? proc?.signalCode}`);
 };
 
 const buildProcessHealth = createProcessHealthBuilder({
@@ -1988,11 +1992,12 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
 const shutdown = async (): Promise<void> => {
   dumpOpCounters('orchestrator', 'shutdown');
   await stopServerGracefully(server, httpDrain, 'orchestrator', 5_000);
-  await stopAllChildren({
+  const unclean = await stopAllChildren({
     quiesceRounds: 1,
     quiesceTimeoutMs: CHILD_SHUTDOWN_QUIESCE_TIMEOUT_MS,
   });
-  process.exit(0);
+  if (unclean.length > 0) meshLog.error('shutdown.unclean', { children: unclean });
+  process.exit(unclean.length > 0 ? 1 : 0);
 };
 
 const requestShutdown = (signal: NodeJS.Signals): void => {

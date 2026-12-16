@@ -1,4 +1,5 @@
 import {
+  readPersistedStorageHead,
   resumeRuntimeLoop,
   startP2P,
   stopJurisdictionWatchersAndWait,
@@ -13,6 +14,7 @@ import { haltRuntimeRequiresOperator, transitionRuntimeLifecycle } from '../../.
 import type { RuntimeP2PConfig } from '../../../runtime/envelope/p2p-types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { JSON_HEADERS } from '../../api/server/utils';
+import { resolveStorageRuntimeConfig } from '../../storage/database/config';
 import { safeStringify } from '../../../protocol/serialization';
 
 export type NodeRuntimeQuiesceOptions = {
@@ -25,6 +27,8 @@ export type NodeRuntimeQuiesceOptions = {
    * durable snapshot before persistence is resumed.
    */
   allowPersistencePausedDrain?: boolean;
+  /** Commit a checkpoint frame even when the last frame already is a checkpoint. */
+  forceCheckpointFrame?: boolean;
 };
 
 export type NodeRuntimeQuiesceResult = {
@@ -84,10 +88,17 @@ export const refuseQuiesceDuringBootstrap = (): Response =>
     headers: JSON_HEADERS,
   });
 
+/** Frames after the last checkpoint. Only the code that wrote them is sure to replay them to the same hashes. */
+const hasReplayTail = async (env: RuntimeReplica): Promise<boolean> => {
+  if (!resolveStorageRuntimeConfig(env).enabled || env.infrastructure?.persistencePaused) return false;
+  const head = await readPersistedStorageHead(env);
+  return head !== null && head.latestMaterializedHeight < head.latestHeight;
+};
+
+/** Stop every producer, drain accepted work and leave a checkpoint with no frame after it. */
 export const quiesceNodeRuntime = async (
   env: RuntimeReplica,
   options: NodeRuntimeQuiesceOptions,
-  afterInitialDrain?: () => Promise<void>,
 ): Promise<NodeRuntimeQuiesceResult> => {
   const failures: string[] = [];
   let runtimeDrained = false;
@@ -118,9 +129,11 @@ export const quiesceNodeRuntime = async (
   } catch (error) {
     failures.push(`work_drain:${errorText(error)}`);
   }
-  if (runtimeDrained && afterInitialDrain) {
+  if (runtimeDrained) {
     try {
-      await afterInitialDrain();
+      if (options.forceCheckpointFrame || await hasReplayTail(env)) {
+        enqueueRuntimeContinuation(env, [], [createCheckpointBarrierRuntimeTx()], [], env.state.timestamp);
+      }
       runtimeDrained = await waitForRuntimeWorkDrained(
         env,
         options.workTimeoutMs,
@@ -128,6 +141,7 @@ export const quiesceNodeRuntime = async (
         drainOptions,
       );
       if (!runtimeDrained) failures.push('barrier_drain_timeout');
+      else if (await hasReplayTail(env)) failures.push('checkpoint_missing');
     } catch (error) {
       failures.push(`barrier:${errorText(error)}`);
     }
@@ -210,14 +224,7 @@ const quiesceForCheckpoint = async (
       ...(options.quietMs === undefined ? {} : { quietMs: options.quietMs }),
       allowPersistencePausedDrain:
         wasPersistencePaused && options.resumePersistenceAfterCheckpoint === true,
-    }, wasPersistencePaused ? undefined : async () => {
-      enqueueRuntimeContinuation(
-        env,
-        [],
-        [createCheckpointBarrierRuntimeTx()],
-        [],
-        env.state.timestamp,
-      );
+      forceCheckpointFrame: !wasPersistencePaused,
     });
   } catch (error) {
     // A loop that outlived its drain deadline may still apply a frame. A second

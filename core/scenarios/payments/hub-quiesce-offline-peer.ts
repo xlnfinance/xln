@@ -4,7 +4,7 @@
  * Active peer: a pendingFrame whose proposal reached the peer keeps both the
  * wallet-lock drain and the node drain open until the real ACK commits.
  * Offline peer: the same frame retained undelivered still blocks a wallet
- * lock, but the node quiesce completes; checkpoint plus ordered WAL rebuilds
+ * lock, but the node quiesce completes; its checkpoint rebuilds
  * the exact signed frame and the whole ordered outbox, and the peer commits it
  * exactly once on reconnect.
  */
@@ -13,6 +13,7 @@ import {
   closeInfraDb,
   loadEnvFromDB,
   processRuntime,
+  readPersistedStorageHead,
   waitForRuntimeWorkDrained,
 } from '../../runtime';
 import type { RuntimeReplica } from '../../runtime/types';
@@ -146,7 +147,17 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
     assert(safeStringify(hubAccount()?.pendingFrame) === pendingBytes, 'quiesce kept the signed frame', hub.env);
     const outboxAfterQuiesce = safeStringify(hub.env.pendingNetworkOutputs ?? []);
     assert(outboxAfterQuiesce === outboxBefore, `quiesce kept the outbox ${firstDifference(outboxBefore, outboxAfterQuiesce)}`, hub.env);
-    assert(hub.env.state.height === heightBefore, `quiesce appended no frame ${heightBefore}->${hub.env.state.height}`, hub.env);
+    // The next build may compute other hashes, so a clean stop leaves no frame for it to replay.
+    const stopped = await readPersistedStorageHead(hub.env);
+    assert(
+      hub.env.state.height === heightBefore + 1 && stopped?.latestMaterializedHeight === heightBefore + 1,
+      `quiesce appended only its checkpoint ${heightBefore}->${hub.env.state.height} head=${safeStringify(stopped)}`,
+      hub.env,
+    );
+
+    // The orchestrator asks over HTTP and then sends SIGTERM: the second stop adds nothing.
+    await quiesceNodeRuntime(hub.env, { workTimeoutMs: 10_000, loopTimeoutMs: 10_000 });
+    assert(hub.env.state.height === heightBefore + 1, 'a second quiesce appended a frame', hub.env);
 
     // 4. Stop exactly like the node, then reopen from checkpoint + ordered WAL.
     await hub.adapter.close();
@@ -164,7 +175,7 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
     await network.shareProfiles();
     adapter.startWatching(restored);
 
-    assert(restored.state.height === heightBefore, `WAL height ${heightBefore}->${restored.state.height}`, restored);
+    assert(restored.state.height === heightBefore + 1, `WAL height ${heightBefore}->${restored.state.height}`, restored);
     assert(safeStringify(hubAccount()?.pendingFrame) === pendingBytes, 'WAL rebuilt the exact signed frame', restored);
     const outboxRestored = safeStringify(restored.pendingNetworkOutputs ?? []);
     assert(
@@ -185,7 +196,7 @@ export async function hubQuiesceOfflinePeer(runtimeReplica: RuntimeReplica): Pro
       `restored drain reached the whole live outbox ${firstDifference(outboxBefore, outboxDrained)}`,
       restored,
     );
-    assert(restored.state.height === heightBefore, `restored drain appended no frame ${restored.state.height}`, restored);
+    assert(restored.state.height === heightBefore + 1, `restored drain appended no frame ${restored.state.height}`, restored);
     assert(safeStringify(hubAccount()?.pendingFrame) === pendingBytes, 'restored drain kept the signed frame', restored);
     assert(aliceAccount()?.currentHeight === aliceHeightBefore, 'offline Alice has not committed', alice.env);
 
