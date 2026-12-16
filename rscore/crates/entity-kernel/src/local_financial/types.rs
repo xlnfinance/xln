@@ -200,6 +200,7 @@ pub struct ForceSiblingDisputeEntityTx {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountEnvelopeMutation {
+    PinPublicAccount,
     ClearRebalanceActiveQuote,
     SetRejectedFrameEvidence {
         reason: String,
@@ -233,7 +234,8 @@ impl AccountEnvelopeMutation {
         match self {
             Self::ReplaceDisputeLifecycle { status, .. } => Some(status == "active"),
             Self::ApplyDisputeStarted(_) | Self::ApplyDisputeFinality(_) => Some(false),
-            Self::ClearRebalanceActiveQuote
+            Self::PinPublicAccount
+            | Self::ClearRebalanceActiveQuote
             | Self::SetRejectedFrameEvidence { .. }
             | Self::SetRebalancePolicy { .. }
             | Self::SetRebalanceSubmittedAt { .. }

@@ -11,6 +11,10 @@ import {
 } from '../../../profile';
 import { compareStableText } from '../../../../protocol/serialization';
 import { prepareEntityTxState } from '../../../state-clone';
+import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
+import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
+import { isValidEntityId } from '../../../../protocol/identity';
+import { accountStateDomainFromJurisdiction, sameAccountStateDomain } from '../../../../account/commitment/state-root';
 import { addMessage, addTextMessage } from '../../../frame-events';
 import {
   assertEntityProposalCapacity,
@@ -220,7 +224,7 @@ export const handleVoteEntityTx = (
 };
 
 export const handleProfileUpdateEntityTx = (
-  _env: EntityRuntimeContext,
+  env: EntityRuntimeContext,
   entityState: EntityState,
   entityTx: EntityTxOf<'profile-update'>,
   mutableFrameState = false,
@@ -247,7 +251,22 @@ export const handleProfileUpdateEntityTx = (
   if (new Set(sectors).size !== sectors.length || canonicalSectors.some((value, index) => value !== sectors[index])) {
     throw rejectFailure('PROFILE_UPDATE_ENTITY_SECTORS_NONCANONICAL');
   }
+  const pin = entityTx.data.pinPublicAccount;
+  if (pin !== undefined) {
+    const account = isValidEntityId(pin) ? entityState.accounts.get(pin) : undefined;
+    const jurisdiction = entityState.config.jurisdiction;
+    if (
+      !entityState.profile.isHub || !account || account.status !== 'active' ||
+      !(account.currentHeight > 0) || !jurisdiction ||
+      !sameAccountStateDomain(account.state.domain, accountStateDomainFromJurisdiction(jurisdiction))
+    ) throw rejectFailure('PROFILE_PUBLIC_ACCOUNT_INVALID');
+  }
   const newState = prepareEntityTxState(entityState, mutableFrameState);
+  if (pin !== undefined) {
+    const account = getEntityAccountForWrite(newState.accounts, pin);
+    if (!account) throw new Error('PROFILE_PUBLIC_ACCOUNT_CANDIDATE_MISSING');
+    applyEntityAccountEnvelopeUpdate(env, pin, account, { type: 'pinPublicAccount' });
+  }
   newState.profile = {
     name: normalizeEntityName(profileData.name ?? newState.profile?.name, newState.entityId),
     isHub: newState.profile.isHub,

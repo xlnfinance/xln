@@ -25,8 +25,13 @@ export type ManagedPeerIdentity = {
   depositoryAddress: string;
 };
 
+export type MakerProfile = ManagedPeerIdentity & {
+  producerId: 'MM' | 'MM1' | 'MM2' | 'MM3';
+  samePairIndex: number;
+};
+
 type IdentityResolverDeps = {
-  args: Pick<Args, 'host' | 'rpcUrl' | 'rpcUrls'>;
+  args: Pick<Args, 'host' | 'rpcUrl' | 'rpcUrls' | 'localGrowth'>;
   marketMakerChild: Pick<MarketMakerChild, 'apiPort' | 'name' | 'seed' | 'signerLabel'>;
   hubChildren: readonly Pick<HubChild, 'name' | 'seed' | 'signerLabel'>[];
 };
@@ -81,11 +86,14 @@ export const createMarketMakerIdentityResolver = (deps: IdentityResolverDeps) =>
     jurisdiction: ResolvedMeshJurisdictionConfig,
     signerLabel: string,
     name: string,
-  ): ManagedPeerIdentity[] =>
-    planMarketMakerIdentityLabels(signerLabel, name, jurisdictionTokenIds(jurisdiction)).map(plan =>
-      buildIdentity(jurisdiction, plan.signerLabel, plan.profileName));
+  ): MakerProfile[] =>
+    planMarketMakerIdentityLabels(signerLabel, name, jurisdictionTokenIds(jurisdiction), deps.args.localGrowth).map(plan => ({
+      ...buildIdentity(jurisdiction, plan.signerLabel, plan.profileName),
+      producerId: plan.maker ? `MM${plan.maker}` : 'MM',
+      samePairIndex: plan.samePairIndex,
+    }));
 
-  const getMarketMakerIdentities = (): ManagedPeerIdentity[] => {
+  const getMarketMakerProfiles = (): MakerProfile[] => {
     resetMeshJurisdictionsCache();
     const primary = resolveMeshJurisdictionConfig(deps.args.rpcUrl);
     const identities = buildJurisdictionIdentities(
@@ -138,7 +146,9 @@ export const createMarketMakerIdentityResolver = (deps: IdentityResolverDeps) =>
     return identities;
   };
   return {
-    getMarketMakerIdentities,
+    getMarketMakerProfiles,
+    // Hub admission accepts only the wire identity, never local grouping metadata.
+    getMarketMakerIdentities: () => getMarketMakerProfiles().map(({ producerId, samePairIndex, ...identity }) => identity),
     getHubIdentities,
     resolveLocalMarketMakerRpcUrl: resolveLocalRpcUrl,
   };

@@ -37,8 +37,12 @@ const addCrossExpectedDepth = (
 };
 
 const buildCrossExpectedDepth = (marketMaker: MarketMakerHealth): CrossExpectedDepth => {
-  const expectedByHub: CrossExpectedDepth = new Map();
+  const makers = new Map<string, CrossExpectedDepth>();
   for (const route of marketMaker.cross.routes) {
+    // Reverse projections of a maker use the same two Entities in the opposite order.
+    const key = [route.sourceMmEntityId, route.targetMmEntityId].sort().join(':');
+    const expectedByHub = makers.get(key) ?? new Map();
+    makers.set(key, expectedByHub);
     for (const pair of route.pairs ?? []) {
       const expectedOffers = Number(pair.expectedOffers || 0);
       const expectedBidOffers = Number(pair.expectedBidOffers || 0);
@@ -56,7 +60,18 @@ const buildCrossExpectedDepth = (marketMaker: MarketMakerHealth): CrossExpectedD
       });
     }
   }
-  return expectedByHub;
+  const total: CrossExpectedDepth = new Map();
+  for (const books of makers.values()) {
+    for (const [hub, pairs] of books) {
+      const combined = total.get(hub) ?? new Map<string, MarketSnapshotOrderDepth>();
+      for (const [id, depth] of pairs) {
+        const prior = combined.get(id) ?? missingDepth();
+        combined.set(id, { bidOffers: prior.bidOffers + depth.bidOffers, askOffers: prior.askOffers + depth.askOffers });
+      }
+      total.set(hub, combined);
+    }
+  }
+  return total;
 };
 
 const addSnapshotRequest = (

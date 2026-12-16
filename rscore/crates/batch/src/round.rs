@@ -74,6 +74,7 @@ pub struct EntityAccountGenesisPolicy {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountEnvelopeUpdate {
+    PinPublicAccount,
     ClearRebalanceActiveQuote,
     SetRejectedFrameEvidence {
         reason: String,

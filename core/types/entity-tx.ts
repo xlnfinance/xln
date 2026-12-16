@@ -178,6 +178,8 @@ type EntityTxPayload =
         profile: ProfileUpdateTx & {
           entityId: string;
         };
+        /** This Hub explicitly advertises an existing committed Account in its own signed Profile. */
+        pinPublicAccount?: string;
       };
     }
   | {
@@ -208,10 +210,8 @@ type EntityTxPayload =
          * Advertise this counterparty in our public routing Profile.
          *
          * Accounts are opened toward a routable Hub, so the opener pins by
-         * default and the receiving side never pins an inbound opener. A mesh
-         * where two Hubs open toward each other therefore pins both ways, while
-         * a Hub accumulating thousands of users pins none of them. Set false to
-         * open a private bilateral account that neither side advertises.
+         * default. An inbound opener is never automatically pinned. A receiving
+         * Hub can independently consent via profile-update after the first ACK.
          */
         pinPublic?: boolean;
         rebalancePolicy?: {

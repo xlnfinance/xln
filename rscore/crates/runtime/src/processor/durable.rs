@@ -953,6 +953,14 @@ impl DurableRuntimeProcessor {
         self.routes.authenticated_profiles()
     }
 
+    /// The same signed projection used for transport, without re-signing for each quote.
+    pub fn local_signed_profile(
+        &self,
+        key: &crate::RuntimeEntityKey,
+    ) -> Option<&serde_json::Value> {
+        self.local_profiles.as_ref()?.signed.get(key)
+    }
+
     pub(crate) fn entity_routes(&self) -> EntityRouteTable {
         self.routes.clone()
     }

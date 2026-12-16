@@ -12,7 +12,6 @@ const AMOUNT = 555_000_000_000_000_000_000n;
 const ALICE = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const BOB = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const H1 = '0x1111111111111111111111111111111111111111111111111111111111111111';
-const H2 = '0x2222222222222222222222222222222222222222222222222222222222222222';
 const MALFORMED_HUB = '0x3333333333333333333333333333333333333333333333333333333333333333';
 
 const caps = (out: bigint, inn: bigint) => ({
@@ -237,74 +236,12 @@ describe('Routing metadata hard requirements', () => {
   });
 
   test('drops malformed hub profile and never routes through it', () => {
+    const signed = JSON.parse(readFileSync(join(import.meta.dir, '../../fixtures/pathfinding/three-hub-signed-profiles.json'), 'utf8')).map(parseProfile) as Profile[];
+    const [alice, bob, first, second, third] = signed;
+    if (!alice || !bob || !first || !second || !third) throw new Error('MISSING_SIGNED_HUB_FIXTURE');
     const high = 10_000_000_000_000_000_000_000n;
     const profiles = new Map<string, Profile>([
-      [
-        ALICE,
-        {
-          entityId: ALICE,
-          runtimeId: ALICE.slice(0, 42),
-          name: 'Alice',
-          avatar: '',
-          bio: '',
-          website: '',
-          lastUpdated: 1,
-          runtimeEncPubKey: `0x${'aa'.repeat(32)}`,
-          publicAccounts: [H1],
-          wsUrl: null,
-          relays: [],
-          metadata: {
-            entityEncPubKey: `0x${'ab'.repeat(32)}`,
-            routingFeePPM: 10_000,
-            baseFee: 0n,
-            isHub: false,
-            board: {
-              threshold: 1,
-              validators: [{ signer: ALICE.slice(0, 42), signerId: ALICE.slice(0, 42), weight: 1, publicKey: 'board:alice' }],
-            },
-          },
-          accounts: [{ counterpartyId: H1, tokenCapacities: caps(high, high) }],
-        },
-      ],
-      [
-        H1,
-        profile(
-          H1,
-          H1.slice(0, 42),
-          {
-            entityEncPubKey: `0x${'11'.repeat(32)}`,
-            routingFeePPM: 10_000,
-            baseFee: 0n,
-            isHub: true,
-            board: {
-              threshold: 1,
-              validators: [{ signer: H1.slice(0, 42), signerId: H1.slice(0, 42), weight: 1, publicKey: 'board:h1' }],
-            },
-          },
-          [
-            { counterpartyId: H2, tokenCapacities: caps(high, high) },
-            { counterpartyId: MALFORMED_HUB, tokenCapacities: caps(high, high) },
-          ]
-        ),
-      ],
-      [
-        H2,
-        profile(
-          H2,
-          H2.slice(0, 42),
-          {
-            entityEncPubKey: `0x${'22'.repeat(32)}`,
-            routingFeePPM: 10_000,
-            baseFee: 0n,
-            isHub: true,
-            board: {
-              threshold: 1,
-              validators: [{ signer: H2.slice(0, 42), signerId: H2.slice(0, 42), weight: 1, publicKey: 'board:h2' }],
-            },
-          },
-          [{ counterpartyId: BOB, tokenCapacities: caps(high, high) }]
-        ),
-      ],
+      ...signed.map(row => [row.entityId, row] as const),
       [
         MALFORMED_HUB,
         // Missing name + routingFeePPM on purpose.
@@ -325,35 +262,8 @@ describe('Routing metadata hard requirements', () => {
               }],
             },
           } as Profile['metadata'],
-          [{ counterpartyId: H2, tokenCapacities: caps(high, high) }]
+          [{ counterpartyId: third.entityId, tokenCapacities: caps(high, high) }]
         ),
-      ],
-      [
-        BOB,
-        {
-          entityId: BOB,
-          runtimeId: BOB.slice(0, 42),
-          name: 'Bob',
-          avatar: '',
-          bio: '',
-          website: '',
-          lastUpdated: 1,
-          runtimeEncPubKey: `0x${'bb'.repeat(32)}`,
-          publicAccounts: [],
-          wsUrl: null,
-          relays: [],
-          metadata: {
-            entityEncPubKey: `0x${'bc'.repeat(32)}`,
-            routingFeePPM: 10_000,
-            baseFee: 0n,
-            isHub: false,
-            board: {
-              threshold: 1,
-              validators: [{ signer: BOB.slice(0, 42), signerId: BOB.slice(0, 42), weight: 1, publicKey: 'board:bob' }],
-            },
-          },
-          accounts: [],
-        },
       ],
     ]);
 
@@ -361,10 +271,10 @@ describe('Routing metadata hard requirements', () => {
     expect(graph.edges.has(MALFORMED_HUB)).toBe(false);
 
     const finder = new PathFinder(graph);
-    const routes = finder.findRoutes(ALICE, BOB, AMOUNT, TOKEN_ID, 10);
+    const routes = finder.findRoutes(alice.entityId, bob.entityId, 1_000_000n, TOKEN_ID, 10);
 
     expect(routes.length).toBeGreaterThan(0);
-    expect(routes[0]?.path).toEqual([ALICE, H1, H2, BOB]);
+    expect(routes[0]?.path).toEqual([alice.entityId, first.entityId, third.entityId, bob.entityId]);
     for (const route of routes) {
       expect(route.path.includes(MALFORMED_HUB)).toBe(false);
     }

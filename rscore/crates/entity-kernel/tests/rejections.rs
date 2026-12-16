@@ -481,6 +481,7 @@ fn reject_user_invalid_financial_control_typed_reject() {
         vec![local(LocalEntityTx::Control(
             LocalEntityControlTx::ProfileUpdate(ProfileUpdate {
                 entity_id: format!("0x{}", "ab".repeat(32)),
+                pin_public_account: None,
                 name: Some("intruder".into()),
                 entity_kind: None,
                 sectors: None,

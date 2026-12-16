@@ -1,9 +1,9 @@
 use super::*;
 
 #[test]
-fn captured_multihop_prepare_rejects_fee_above_sender_limit() {
+fn signed_multihop_prepare_rejects_fee_above_sender_limit() {
     let profiles: Vec<Value> = serde_json::from_str(include_str!(
-        "../../../../../../core/__tests__/fixtures/pathfinding/three-hub-live-profiles.json"
+        "../../../../../../core/__tests__/fixtures/pathfinding/three-hub-signed-profiles.json"
     ))
     .unwrap();
     let ids = profiles

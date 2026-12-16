@@ -165,6 +165,7 @@ pub struct E2r {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileUpdate {
     pub entity_id: String,
+    pub pin_public_account: Option<String>,
     pub name: Option<String>,
     pub entity_kind: Option<Option<String>>,
     pub sectors: Option<Vec<String>>,
@@ -436,6 +437,7 @@ fn decode_profile(tx: &CanonicalEntityTx) -> Result<LocalEntityControlTx, Entity
     };
     Ok(LocalEntityControlTx::ProfileUpdate(ProfileUpdate {
         entity_id: string(profile, "entityId", "profile-update")?,
+        pin_public_account: optional_string(data, "pinPublicAccount", "profile-update")?,
         name: optional_string(profile, "name", "profile-update")?,
         entity_kind,
         sectors,
@@ -2251,7 +2253,37 @@ pub(crate) fn apply_control_with_paybook(
         LocalEntityControlTx::ChatMessage { message } => {
             events.push(EntityFrameEvent::Status { message });
         }
-        LocalEntityControlTx::ProfileUpdate(update) => apply_profile(state, update)?,
+        LocalEntityControlTx::ProfileUpdate(update) => {
+            if let Some(pin) = &update.pin_public_account {
+                let reject = || {
+                    EntityKernelError::rejected("profile-update", "PROFILE_PUBLIC_ACCOUNT_INVALID")
+                };
+                let account = accounts
+                    .get(pin)
+                    .filter(|view| view.active)
+                    .and_then(|view| view.dispute.as_ref())
+                    .ok_or_else(reject)?;
+                let chain = authority_jurisdiction_chain_id(authority, "profile-update")?;
+                let depository = fixed_hex::<20>(
+                    &authority_jurisdiction_text(authority, "profile-update", "depositoryAddress")?,
+                    "profile-update",
+                    "depositoryAddress",
+                )?;
+                if !state.profile.is_hub
+                    || !state.known_accounts.contains(pin)
+                    || account.current_height == 0
+                    || chain != U256::from(account.domain.chain_id())
+                    || depository != *account.domain.depository_address().bytes()
+                {
+                    return Err(reject());
+                }
+                result.envelope_mutations.push((
+                    pin.clone(),
+                    crate::AccountEnvelopeMutation::PinPublicAccount,
+                ));
+            }
+            apply_profile(state, update)?;
+        }
         LocalEntityControlTx::E2r(tx) => apply_e2r(state, tx, events)?,
         LocalEntityControlTx::Propose(tx) => {
             result.approved_entity_txs = apply_propose(state, tx, authority, events)?;
@@ -2543,6 +2575,57 @@ mod tests {
                 .map(|(key, value)| (key.to_string(), value))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn profile_public_account_requires_a_live_hub_account_on_this_stack() {
+        use crate::local_financial::test_fixtures::{account_view, dispute_view};
+        let owner = format!("0x{}", "11".repeat(32));
+        let peer = format!("0x{}", "22".repeat(32));
+        let tx = CanonicalEntityTx::from_frame_projection(
+            EntityTxKind::ProfileUpdate,
+            object(vec![
+                (
+                    "profile",
+                    object(vec![("entityId", CanonicalValue::String(owner.clone()))]),
+                ),
+                ("pinPublicAccount", CanonicalValue::String(peer.clone())),
+            ]),
+        )
+        .unwrap();
+        let mut state = EntityStateSlice::empty(owner, 1);
+        state.known_accounts.insert(peer.clone());
+        let mut view = account_view();
+        view.dispute = Some(dispute_view());
+        let apply = |state: &mut EntityStateSlice, view| {
+            apply_local_entity_control_tx(
+                state,
+                decode_local_entity_control_tx(&tx).unwrap().unwrap(),
+                &mut Vec::new(),
+                &provider_authority(),
+                0,
+                &std::collections::BTreeMap::from([(peer.clone(), view)]),
+            )
+        };
+        assert!(apply(&mut state, view.clone()).is_err());
+        state.profile.is_hub = true;
+        view.active = false;
+        assert!(apply(&mut state, view.clone()).is_err());
+        view.active = true;
+        view.dispute.as_mut().unwrap().current_height = 0;
+        assert!(apply(&mut state, view.clone()).is_err());
+        view.dispute = Some(dispute_view());
+        view.dispute.as_mut().unwrap().domain = xln_rscore_engine::AccountDomain::new(
+            31_338,
+            dispute_view().domain.depository_address().clone(),
+        )
+        .unwrap();
+        assert!(apply(&mut state, view.clone()).is_err());
+        view.dispute = Some(dispute_view());
+        assert_eq!(
+            apply(&mut state, view).unwrap().envelope_mutations,
+            vec![(peer, crate::AccountEnvelopeMutation::PinPublicAccount)]
+        );
     }
 
     #[test]

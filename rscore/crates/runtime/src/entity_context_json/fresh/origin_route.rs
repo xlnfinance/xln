@@ -1,8 +1,9 @@
 use super::FreshEntityContextError;
+use crate::payment_routes::profiles::{account_domain, capacity, hub_link};
 use num_bigint::BigInt;
 use serde_json::Value;
 use std::collections::BTreeSet;
-use xln_rscore_engine::{AccountDomain, DepositoryAddress};
+use xln_rscore_engine::AccountDomain;
 use xln_rscore_entity_kernel::{PreparedAccountView, directional_fee_ppm, required_htlc_inbound};
 
 pub(super) fn invalid(reason: impl ToString) -> FreshEntityContextError {
@@ -49,28 +50,23 @@ fn account<'a>(profile: &'a Value, peer: &str) -> Option<&'a Value> {
         .find(|row| row["counterpartyId"].as_str() == Some(peer))
 }
 pub(super) fn domain(value: &Value) -> Result<AccountDomain, FreshEntityContextError> {
-    AccountDomain::new(
-        value["chainId"]
-            .as_u64()
-            .ok_or_else(|| unroutable("CHAIN_ID"))?,
-        DepositoryAddress::parse(
-            value["depositoryAddress"]
-                .as_str()
-                .ok_or_else(|| unroutable("DEPOSITORY"))?,
-        )
-        .map_err(|_| unroutable("DEPOSITORY"))?,
-    )
-    .map_err(|_| unroutable("CHAIN_ID"))
+    account_domain(value).map_err(unroutable)
 }
 pub(super) fn hop_domain(
     profiles: &[Value],
     from: &str,
     to: &str,
+    token: u16,
 ) -> Result<AccountDomain, FreshEntityContextError> {
-    let own = account(profile(profiles, from)?, to)
+    let owner = profile(profiles, from)?;
+    let peer = profile(profiles, to)?;
+    if let Some(link) = hub_link(owner, peer, token).map_err(unroutable)? {
+        return Ok(link.domain);
+    }
+    let own = account(owner, to)
         .map(|row| domain(&row["domain"]))
         .transpose()?;
-    let mirror = account(profile(profiles, to)?, from)
+    let mirror = account(peer, from)
         .map(|row| domain(&row["domain"]))
         .transpose()?;
     if let (Some(left), Some(right)) = (&own, &mirror)
@@ -80,22 +76,8 @@ pub(super) fn hop_domain(
     }
     own.or(mirror).ok_or_else(|| unroutable("ACCOUNT_MISSING"))
 }
-fn capacity(row: &Value, token: u16) -> Result<(BigInt, BigInt), FreshEntityContextError> {
-    let capacities = &row["tokenCapacities"];
-    let value = if capacities["__xlnType"] == "Map" {
-        capacities["entries"]
-            .as_array()
-            .and_then(|rows| {
-                rows.iter().find(|pair| {
-                    pair[0].as_u64() == Some(u64::from(token))
-                        || pair[0].as_str() == Some(&token.to_string())
-                })
-            })
-            .map(|row| &row[1])
-    } else {
-        capacities.get(token.to_string())
-    }
-    .ok_or_else(|| unroutable("TOKEN_CAPACITY"))?;
+fn lane(row: &Value, token: u16) -> Result<(BigInt, BigInt), FreshEntityContextError> {
+    let value = capacity(row, token).ok_or_else(|| unroutable("TOKEN_CAPACITY"))?;
     Ok((
         integer(&value["outCapacity"])?,
         integer(&value["inCapacity"])?,
@@ -109,15 +91,19 @@ pub(super) fn required_inbound(
     amount: &BigInt,
 ) -> Result<BigInt, FreshEntityContextError> {
     let owner = profile(profiles, from)?;
-    let (out_capacity, in_capacity) = if let Some(row) = account(owner, to) {
-        capacity(row, token)?
-    } else {
-        let (out, inbound) = capacity(
-            account(profile(profiles, to)?, from).ok_or_else(|| unroutable("ACCOUNT_MISSING"))?,
-            token,
-        )?;
-        (inbound, out)
-    };
+    let peer = profile(profiles, to)?;
+    let (out_capacity, in_capacity) =
+        if let Some(link) = hub_link(owner, peer, token).map_err(unroutable)? {
+            (link.out, link.inbound)
+        } else if let Some(row) = account(owner, to) {
+            lane(row, token)?
+        } else {
+            let (out, inbound) = lane(
+                account(peer, from).ok_or_else(|| unroutable("ACCOUNT_MISSING"))?,
+                token,
+            )?;
+            (inbound, out)
+        };
     let metadata = &owner["metadata"];
     let fee = metadata["routingFeePPM"].as_u64().unwrap_or(1);
     if fee >= 1_000_000 {
@@ -208,10 +194,63 @@ pub(super) fn resolve_empty_route(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn captured_live_route_origin_uses_exact_backwards_fees() {
+    fn hub_link_bounds_both_directions_and_rejects_one_sided_quotes() {
+        use crate::payment_routes::{edge, edges};
+        use serde_json::json;
+        let stack = json!({"chainId":31337,"depositoryAddress":format!("0x{}", "88".repeat(20))});
+        let hub = |id, peer, out, inbound| {
+            json!({
+                "entityId":id,
+                "metadata":{"isHub":true,"profileHanko":"0x11","jurisdiction":stack,"routingFeePPM":1000,"baseFee":"0"},
+                "accounts":[{"counterpartyId":peer,"domain":stack,
+                    "tokenCapacities":{"1":{"outCapacity":out,"inCapacity":inbound}}}]
+            })
+        };
+        let profiles = [
+            hub("a", "b", "2000000", "100000"),
+            hub("b", "a", "500000", "900000"),
+        ];
+        let graph = edges(&profiles, 1, "a", None).unwrap();
+        assert_eq!(graph.len(), 2);
+        let forward = edge(&graph, "a", "b").unwrap();
+        assert_eq!(forward.capacity, BigInt::from(900_000));
+        assert_eq!(forward.ppm, 1100);
+        assert_eq!(
+            edge(&graph, "b", "a").unwrap().capacity,
+            BigInt::from(100_000)
+        );
+        let amount = BigInt::from(50_000);
+        assert_eq!(
+            required_inbound(&profiles, "a", "b", 1, &amount).unwrap(),
+            required_htlc_inbound(&amount, forward.ppm, &forward.base).unwrap()
+        );
+        for (path, value) in [
+            ("/metadata/profileHanko", json!("0x")),
+            ("/metadata/jurisdiction/chainId", json!(1)),
+            ("/accounts/0/domain/chainId", json!(1)),
+            ("/accounts/0/tokenCapacities", json!({})),
+            ("/accounts", json!([])),
+        ] {
+            let mut invalid = profiles.clone();
+            *invalid[1].pointer_mut(path).unwrap() = value;
+            assert!(
+                edges(&invalid, 1, "a", Some("b")).unwrap().is_empty(),
+                "{path}"
+            );
+            assert!(hop_domain(&invalid, "a", "b", 1).is_err(), "{path}");
+            assert!(
+                required_inbound(&invalid, "a", "b", 1, &amount).is_err(),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn signed_route_origin_uses_exact_backwards_fees() {
         let profiles: Vec<Value> = serde_json::from_str(include_str!(
-            "../../../../../../core/__tests__/fixtures/pathfinding/three-hub-live-profiles.json"
+            "../../../../../../core/__tests__/fixtures/pathfinding/three-hub-signed-profiles.json"
         ))
         .unwrap();
         let ids = profiles
@@ -235,7 +274,7 @@ mod tests {
         assert_eq!(
             tx.route,
             vec![ids[0], ids[2], ids[4], ids[1]],
-            "auto-route selects the lower-fee captured path"
+            "auto-route selects the lower-fee signed path"
         );
         let original = tx.clone();
         resolve_empty_route(&mut tx, ids[0], &[]).unwrap();

@@ -53,12 +53,45 @@ pub(super) fn profiles(
             })
             .collect::<Result<Vec<_>, String>>()?
     };
+    let mut hubs = profiles
+        .iter()
+        .filter(|p| p["metadata"]["isHub"] == true)
+        .filter_map(|p| p["entityId"].as_str().map(str::to_owned))
+        .collect::<BTreeSet<_>>();
+    for (key, _, is_hub, _, _) in &owners {
+        let id = format!("0x{}", hex::encode(key.entity_id));
+        if *is_hub {
+            hubs.insert(id);
+        } else {
+            hubs.remove(&id);
+        }
+    }
     let token_id = TokenId::new(u32::from(token)).map_err(error)?;
     for (key, name, is_hub, mut metadata, peers) in owners {
         let owner = format!("0x{}", hex::encode(key.entity_id));
         metadata["isHub"] = json!(is_hub);
         let mut rows = Vec::new();
+        // This is a private quote view. Hub lanes must come exclusively from
+        // the signed publication. Never overlay them with private balances.
+        if is_hub && let Some(published) = service.processor().local_signed_profile(&key) {
+            metadata = published["metadata"].clone();
+            rows.extend(
+                published["accounts"]
+                    .as_array()
+                    .ok_or_else(|| error("PROFILE_ACCOUNTS"))?
+                    .iter()
+                    .filter(|row| {
+                        row["counterpartyId"]
+                            .as_str()
+                            .is_some_and(|id| hubs.contains(id))
+                    })
+                    .cloned(),
+            );
+        }
         for peer in peers {
+            if is_hub && hubs.contains(&peer) {
+                continue;
+            }
             let bytes: [u8; 32] =
                 hex::decode(peer.strip_prefix("0x").ok_or_else(|| error("PEER_ID"))?)
                     .map_err(error)?

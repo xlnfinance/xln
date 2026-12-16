@@ -13,6 +13,7 @@ import { createStructuredLogger, registerStructuredLogSink } from '../../support
 import { createHubSpawner } from './process/spawn/hub';
 import { createMarketMakerSpawner } from './process/spawn/market-maker';
 import { createWatchtowerChild } from './process/spawn/watchtower';
+import { startLocalGrowth } from './mesh/local-growth';
 import { buildAttachedPlan } from './j-select/operator-pair';
 import { planAttachedStack, requireAttachedSeeds, requireAttachedStateRoot } from './j-select/attached-stack';
 import { deriveSignerAddressSync } from '../../account/crypto';
@@ -425,6 +426,7 @@ const creditOfficerChild = createCreditOfficerChild(args.dbRoot, args.port + 9);
 const watchtowerChild = attached ? createWatchtowerChild({
   plan: attached, dbRoot: args.dbRoot, publicOrigin: new URL(args.walletUrl).origin, stopProcess: proc => stopProcess(proc),
 }) : null;
+let localGrowth: Awaited<ReturnType<typeof startLocalGrowth>> | undefined;
 process.env['XLN_CREDIT_OFFICER_PORT'] = String(args.port + 9);
 
 const custodyPublicRpcUrlEnv = String(process.env['XLN_CUSTODY_PUBLIC_RPC_URL'] || '').trim();
@@ -755,6 +757,7 @@ const refreshChildHealthForResponse = async (): Promise<void> => {
 
 const {
   getMarketMakerIdentities,
+  getMarketMakerProfiles,
   getHubIdentities,
   resolveLocalMarketMakerRpcUrl,
 } = createMarketMakerIdentityResolver({
@@ -1115,6 +1118,8 @@ const spawnMarketMaker = createMarketMakerSpawner({
 const stopAllChildren = async (options: StopAllChildrenOptions = {}): Promise<string[]> => {
   await creditOfficerChild.stop();
   await watchtowerChild?.stop();
+  await localGrowth?.stop();
+  localGrowth = undefined;
   for (const child of hubChildren) {
     clearChildRestartTimer(child);
     child.recoveryInProgress = false;
@@ -1536,6 +1541,7 @@ const runReset = async (options: OrchestratorResetOptions = configuredResetOptio
   if (options.enableMarketMaker && !configuredResetOptions.enableMarketMaker) {
     throw new Error('RESET_MARKET_MAKER_NOT_CONFIGURED');
   }
+  if (args.localGrowth && !options.enableMarketMaker) throw new Error('LOCAL_GROWTH_REQUIRES_THREE_HUBS_AND_MM');
   if (options.enableCustody && !configuredResetOptions.enableCustody) {
     throw new Error('RESET_CUSTODY_NOT_CONFIGURED');
   }
@@ -1562,6 +1568,7 @@ const runReset = async (options: OrchestratorResetOptions = configuredResetOptio
     await reapStaleManagedChildren();
     if (jurisdictionsConfig.attachExisting) await verifyAttachedChains(jurisdictionsConfig.attachExisting);
     else await prepareTestnetState(preserveState);
+    if (args.localGrowth) localGrowth = await startLocalGrowth(args.dbRoot, getHubIdentities(), getMarketMakerProfiles());
     finishTiming('reset_clear_state', clearStartedAt);
 
     const h1 = hubChildren[0]!;
@@ -1783,6 +1790,7 @@ const handleMetadataRequest = (
         host: args.host,
         port: args.port,
         mmEnabled: args.mmEnabled,
+        ...(localGrowth ? { localGrowth: localGrowth.info } : {}),
         resetAllowed: args.resetAllowed,
       }),
       { headers },
@@ -1928,6 +1936,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
       return new Response(safeStringify(buildPublicHubDiscoveryPayload({
         hubChildren,
         relayStore,
+        includeOffline: url.searchParams.get('includeOffline') === '1',
         defaultJurisdiction: resolvePrimaryHubJurisdiction(jurisdictionsConfig),
       })), { headers });
     }

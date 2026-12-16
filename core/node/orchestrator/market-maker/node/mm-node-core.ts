@@ -22,7 +22,7 @@ import {
   type AccountRoleEvidence,
 } from '../../../../account/config/dispute-config';
 import { LIMITS } from '../../../../config/constants';
-import { readCliOption } from '../../../../config/cli';
+import { hasCliFlag, readCliOption } from '../../../../config/cli';
 import { deriveSameOrderbookPriceBandBounds } from '../../../../books/swap/price-band';
 import { readBooleanEnv, readPositiveIntegerEnv } from '../../../../config/environment';
 import { resolveCrossJurisdictionRuntimeTopology } from '../../../../extensions/cross-j/boundary';
@@ -85,6 +85,7 @@ import {
   hasQueuedOpenAccount,
   isAccountWriteLaneIdle,
   planMarketMakerIdentityLabels,
+  type MarketMakerIdentityLabelPlan,
   settleRuntimeFor,
   sleep,
   waitUntil,
@@ -102,6 +103,7 @@ import { parseConfiguredPeerIdentities, type ConfiguredPeerIdentity } from '../.
 
 type Args = {
   name: string;
+  localGrowth: boolean;
   seed: string;
   signerLabel: string;
   relayUrl: string;
@@ -147,6 +149,7 @@ export type MarketMakerConnectivityBudget = {
 };
 
 export type MarketMakerEntityContext = {
+  maker?: 1 | 2 | 3;
   entityId: string;
   signerId: string;
   jurisdictionName: string;
@@ -459,6 +462,7 @@ const parseArgs = (): Args => {
   if (hubIdentities.length === 0) throw new Error('HUB_IDENTITIES_MISSING');
   return {
     name: getArg('--name', 'MM'),
+    localGrowth: hasCliFlag(process.argv.slice(2), '--local-growth'),
     seed,
     signerLabel: getArg('--signer-label', 'mm-1'),
     relayUrl: getArg('--relay-url', 'ws://127.0.0.1:20002/relay'),
@@ -475,6 +479,7 @@ const parseArgs = (): Args => {
 
 const defaultArgsForImport = (): Args => ({
   name: 'MM',
+  localGrowth: false,
   seed: '',
   signerLabel: 'mm-1',
   relayUrl: 'ws://127.0.0.1:20002/relay',
@@ -528,7 +533,7 @@ export const buildLocalMarketMakerSignerLabels = (): string[] => {
     const label = index === 0
       ? resolvedArgs.signerLabel
       : `${resolvedArgs.signerLabel}:${jurisdiction.name.trim()}`;
-    return planMarketMakerIdentityLabels(label, resolvedArgs.name, jurisdictionTokenIds(jurisdiction))
+    return planMarketMakerIdentityLabels(label, resolvedArgs.name, jurisdictionTokenIds(jurisdiction), resolvedArgs.localGrowth)
       .map(plan => plan.signerLabel);
   });
 };
@@ -606,10 +611,8 @@ export const importJurisdictionIfNeeded = async (
 export const createMarketMakerEntityContext = async (
   env: RuntimeReplica,
   jurisdiction: ResolvedMeshJurisdictionConfig,
-  signerLabel: string,
-  profileName: string,
+  { signerLabel, profileName, samePairIndex, maker }: MarketMakerIdentityLabelPlan,
   position: { x: number; y: number; z: number; jurisdiction?: string },
-  samePairIndex = 0,
 ): Promise<MarketMakerEntityContext> => {
   const privateKey = deriveSignerKeySync(resolvedArgs.seed, signerLabel);
   const signerId = deriveSignerAddressSync(resolvedArgs.seed, signerLabel).toLowerCase();
@@ -653,6 +656,7 @@ export const createMarketMakerEntityContext = async (
       depositoryAddress: jurisdiction.contracts.depository,
     }),
     roleEvidence,
+    ...(maker ? { maker } : {}),
     samePairIndex,
   };
 };
@@ -1280,6 +1284,10 @@ export const sameJurisdiction = (
   return Boolean(left.jurisdictionRef && right.jurisdictionRef && left.jurisdictionRef === right.jurisdictionRef);
 };
 
+/** A cross-chain offer must open both legs on the same maker's own accounts. */
+export const canPairMakerLegs = (source: MarketMakerEntityContext, target: MarketMakerEntityContext): boolean =>
+  source.maker === target.maker && source.entityId !== target.entityId && !sameJurisdiction(source, target);
+
 export const normalizeEntityRef = (value: string): string =>
   String(value || '')
     .trim()
@@ -1485,7 +1493,7 @@ export const buildMarketMakerCrossOfferSpecs = (
   jurisdictionCount: number,
 ): MarketMakerOfferSpec[] => {
   if (!marketMakerCrossJurisdictionEnabled()) return [];
-  if (sourceContext.entityId === targetContext.entityId || sameJurisdiction(sourceContext, targetContext)) return [];
+  if (!canPairMakerLegs(sourceContext, targetContext)) return [];
   const sourceJurisdictionRef = sourceContext.jurisdictionRef;
   const targetJurisdictionRef = targetContext.jurisdictionRef;
   if (!sourceJurisdictionRef || !targetJurisdictionRef) return [];

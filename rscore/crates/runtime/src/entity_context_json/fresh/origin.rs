@@ -77,7 +77,7 @@ fn prepare(
     let domains = tx
         .route
         .windows(2)
-        .map(|pair| hop_domain(profiles, &pair[0], &pair[1]))
+        .map(|pair| hop_domain(profiles, &pair[0], &pair[1], tx.token_id.get()))
         .collect::<Result<Vec<_>, _>>()?;
     let local_domains = request
         .replica

@@ -25,6 +25,7 @@ type DisputeFinality = Extract<
 
 /** Exact TS mirror of Rust `AccountEnvelopeUpdate`. */
 export type AccountEnvelopeUpdate =
+  | Readonly<{ type: 'pinPublicAccount' }>
   | Readonly<{ type: 'clearRebalanceActiveQuote' }>
   | Readonly<{
       type: 'setRebalancePolicy';
@@ -88,6 +89,10 @@ export const applyAccountEnvelopeUpdate = (
   account: AccountReplica,
   update: AccountEnvelopeUpdate,
 ): AccountDisputeFinalityResult | undefined => {
+  if (update.type === 'pinPublicAccount') {
+    account.publicPinned = true;
+    return undefined;
+  }
   if (update.type === 'clearRebalanceActiveQuote') {
     delete account.shadow.rebalance.activeQuote;
     return undefined;

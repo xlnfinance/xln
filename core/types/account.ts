@@ -220,10 +220,9 @@ export interface AccountReplica {
    * Advertise this counterparty in the owning Entity's public routing Profile.
    *
    * The Profile carries one row per pinned Account, so an unpinned Account is
-   * invisible to routing and costs nothing to gossip. Only the side that opened
-   * the Account pins it, which keeps the advertised graph hub-to-hub: users pin
-   * their Hubs, Hubs pin the peer Hubs they opened toward, and a Hub never
-   * advertises the thousands of users that opened toward it.
+   * invisible to routing and costs nothing to gossip. The opener pins by
+   * default. A Hub may explicitly pin a committed inbound peer in its own
+   * Profile. Receiving an Account never confers that consent.
    */
   publicPinned?: boolean;
   // Rollback support for bilateral disagreements

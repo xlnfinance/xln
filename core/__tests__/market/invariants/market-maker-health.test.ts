@@ -548,6 +548,19 @@ const addThirdJurisdiction = (
   return { contexts: [...contexts, context], hubs: [...visibleHubs, hub] };
 };
 
+test('each of three makers quotes both directions with only its own sibling', () => {
+  const { contexts, visibleHubs, env } = buildBootstrapTopology();
+  const movers = ([1, 2, 3] as const).flatMap(maker => contexts.map((context, index) => ({
+    ...context, maker, entityId: entity(`${maker}${index}`),
+  })));
+  const plan = buildMarketMakerCrossPlanSummary(movers, visibleHubs, new Map(movers.map(row => [row.entityId, [1, 2, 3]])));
+  expect(plan.expectedJobs).toBe(6);
+  expect(plan.expectedRoutes).toBe(6);
+  const [left, , , foreign] = movers;
+  if (!left || !foreign) throw new Error('MISSING_CROSS_GROWTH_FIXTURE');
+  expect(buildMarketMakerCrossOfferSpecs(env, left, foreign, visibleHubs, visibleHubs, [1], [1], 2)).toEqual([]);
+});
+
 test('three-jurisdiction cross depth keeps every MM Account inside the cross-j pull cap', () => {
   const topology = buildBootstrapTopology();
   const { contexts, hubs } = addThirdJurisdiction(topology);

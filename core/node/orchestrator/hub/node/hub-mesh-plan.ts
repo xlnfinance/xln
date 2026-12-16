@@ -14,6 +14,7 @@ import {
   hasAccount,
   hasPairMutualCredits,
   hasQueuedOpenAccount,
+  isAccountWriteLaneIdle,
 } from '../../mesh/mesh-common';
 import type { VisibleHubProfile } from '../hub-visible-profiles';
 import type { HubBootstrapEntry, HubPairHealth } from './hub-node-types';
@@ -100,18 +101,21 @@ const planHubAccountSetupInputs = (
     bootstrap.entityId,
     ownerReplica.state.profile.isHub === true,
   );
-  for (const { profile: peer, meshIndex } of meshPeers) {
+  for (const { identity, profile: peer, meshIndex } of meshPeers) {
+    if (
+      ownerIndex < 0 || !ownerRole.isHub || !peer.roleEvidence.isHub ||
+      identity.entityId !== peer.entityId || identity.entityId === ownerRole.entityId ||
+      !sameJurisdictionRef(identity, ownerReplica.state.config.jurisdiction) ||
+      !sameJurisdictionRef(identity, peer)
+    ) continue;
     const account = getAccountReplica(env, bootstrap.entityId, peer.entityId);
-    const canWrite =
-      !account?.pendingFrame && Number(account?.mempool?.length || 0) === 0;
     if (
       // The configured mesh order owns every genesis: H2/H3 open toward H1 and H3
       // opens toward H2. H3 may propose both independent Accounts in one
       // Entity/Runtime frame; only reciprocal credit waits for their ACKs.
       ownerIndex > meshIndex &&
-      !hasAccount(env, bootstrap.entityId, peer.entityId) &&
-      !hasQueuedOpenAccount(env, bootstrap.entityId, peer.entityId) &&
-      canWrite
+      !account &&
+      !hasQueuedOpenAccount(env, bootstrap.entityId, peer.entityId)
     ) {
       openInputs.push({
         entityId: bootstrap.entityId,
@@ -121,6 +125,7 @@ const planHubAccountSetupInputs = (
             type: 'openAccount',
             data: {
               targetEntityId: peer.entityId,
+              pinPublic: false,
               disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
                 ownerRole,
                 peer.roleEvidence,
@@ -141,25 +146,32 @@ const planHubAccountSetupInputs = (
         ],
       });
     }
-    if (!account || !canWrite) continue;
+    if (!account || !isAccountWriteLaneIdle(account) || !sameJurisdictionRef(identity, account.state.domain)) continue;
+    // Each operator signs its own consent after the first ACK, including on
+    // recovery when credit is already funded. Support and user peers never enter here.
+    const entityTxs: EntityInput['entityTxs'] = [];
+    if (account.publicPinned !== true) {
+      entityTxs.push({
+        type: 'profile-update',
+        data: { profile: { entityId: bootstrap.entityId }, pinPublicAccount: identity.entityId },
+      });
+    }
     const missingTokenIds = DEFAULT_ACCOUNT_TOKEN_IDS.filter(
       tokenId =>
         getCreditGrantedByEntity(account, bootstrap.entityId, tokenId) <
         getBootstrapCreditAmount(tokenId),
     );
-    if (missingTokenIds.length === 0) continue;
-    creditInputs.push({
-      entityId: bootstrap.entityId,
-      signerId: bootstrap.signerId,
-      entityTxs: missingTokenIds.map(tokenId => ({
-        type: 'extendCredit' as const,
+    for (const tokenId of missingTokenIds) {
+      entityTxs.push({
+        type: 'extendCredit',
         data: {
           counterpartyEntityId: peer.entityId,
           tokenId,
           amount: getBootstrapCreditAmount(tokenId),
         },
-      })),
-    });
+      });
+    }
+    if (entityTxs.length) creditInputs.push({ entityId: bootstrap.entityId, signerId: bootstrap.signerId, entityTxs });
   }
   return { openInputs, creditInputs };
 };
@@ -219,7 +231,8 @@ export const buildPairHealth = (env: RuntimeReplica, selfEntityId: string, peers
       pendingFrameHash: account?.pendingFrame?.stateHash ?? null,
       grantedByMe: grantedByMe.toString(),
       grantedByPeer: grantedByPeer.toString(),
-      ready: hasPairMutualCredits(env, selfEntityId, peer.entityId, DEFAULT_ACCOUNT_TOKEN_IDS, getBootstrapCreditAmount),
+      ready: account?.publicPinned === true &&
+        hasPairMutualCredits(env, selfEntityId, peer.entityId, DEFAULT_ACCOUNT_TOKEN_IDS, getBootstrapCreditAmount),
     };
   });
 };

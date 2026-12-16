@@ -1,13 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { verifyProfileSignature } from '../../entity/profile/profile-signing';
 import { parseProfile } from '../../entity/profile';
 import { buildNetworkGraph, getEdge } from '../../pathfinding/graph';
 import { quoteHtlcPaymentRoute } from '../../pathfinding/htlc-quote';
 import { PathFinder } from '../../pathfinding/pathfinding';
 
-// Published profiles captured from the live local H1/H2/H3 stand on 2026-09-13.
+// Signed profiles from the local three-hub stand, with two signed test wallets
+// to exercise an exact 25 USDC receive limit without any real funds.
 const raw: unknown = JSON.parse(
-  readFileSync(new URL('../fixtures/pathfinding/three-hub-live-profiles.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../fixtures/pathfinding/three-hub-signed-profiles.json', import.meta.url), 'utf8'),
 );
 if (!Array.isArray(raw)) throw new Error('THREE_HUB_PROFILE_FIXTURE_INVALID');
 const profiles = raw.map(parseProfile);
@@ -22,6 +24,24 @@ const selected = (finder: PathFinder) =>
     .find(route => route.path.join('/') === path.join('/'));
 
 describe('live three-hub receive capacity boundary', () => {
+  test('the signed mesh has six distinct edges, the older one-sided capture has none', async () => {
+    for (const p of profiles) expect((await verifyProfileSignature(p)).valid).toBe(true);
+    const old: unknown = JSON.parse(
+      readFileSync(new URL('../fixtures/pathfinding/three-hub-live-profiles.json', import.meta.url), 'utf8'),
+    );
+    if (!Array.isArray(old)) throw new Error('HUB_CAPTURE_INVALID');
+    const mesh = (items: typeof profiles) => buildNetworkGraph(
+      new Map(items.filter(p => p.metadata.isHub).map(p => [p.entityId, p])), 1,
+    );
+    expect(mesh(old.map(parseProfile)).edges.size).toBe(0);
+    const live = mesh(profiles);
+    for (const owner of [h1, h2, h3]) {
+      const edges = live.edges.get(owner.entityId) ?? [];
+      expect(edges).toHaveLength(2);
+      expect(new Set(edges.map(edge => edge.to)).size).toBe(2);
+    }
+  });
+
   test('finds both direct-hub and three-hub paths at the exact recipient limit', () => {
     const routes = new PathFinder(graph()).findRoutes(source.entityId, recipient.entityId, amount, 1);
     expect(routes.map(route => route.path)).toContainEqual(path);

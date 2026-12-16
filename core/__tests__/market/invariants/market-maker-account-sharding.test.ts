@@ -4,12 +4,13 @@ import {
   MARKET_MAKER_LEVELS_PER_SIDE,
   buildMarketMakerCrossTokenPairs,
   buildMarketMakerOfferSpecs,
+  listMarketMakerQuotablePairs,
   mergeMarketMakerQuoteEntityInputs,
   shouldInitiateMarketMakerAccountOpen,
 } from '../../../node/orchestrator/market-maker/node/mm-node-core';
 import { planMarketMakerIdentityLabels } from '../../../node/orchestrator/mesh/mesh-common';
 import type { MarketMakerEntityContext } from '../../../node/orchestrator/market-maker/node/mm-node-core';
-import { getMarketMakerHealth } from '../../../node/orchestrator/market-maker/node/mm-node-health';
+import { buildMarketMakerBootstrapFingerprint, getMarketMakerHealth } from '../../../node/orchestrator/market-maker/node/mm-node-health';
 import { buildDefaultEntitySwapPairs } from '../../../account/utils';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { createEmptyEnv } from '../../../runtime';
@@ -61,10 +62,13 @@ const commitShardLadders = (
     // nominal `Map` instances. Health and quote dedupe must consume the
     // FinTS collection contract or a healthy persisted book appears empty.
     account.state.swapOffers = PersistentAccountStateMap.fromEntries('swapOffers', offers);
-    env.state.eReplicas.set(`${maker.entityId}:${maker.signerId}`, {
+    const key = `${maker.entityId}:${maker.signerId}`;
+    const accounts = new Map(env.state.eReplicas.get(key)?.state.accounts);
+    accounts.set(hub, account);
+    env.state.eReplicas.set(key, {
       entityId: maker.entityId,
       signerId: maker.signerId,
-      state: { entityId: maker.entityId, accounts: new Map([[hub, account]]) },
+      state: { entityId: maker.entityId, accounts },
     } as unknown as EntityReplica);
   }
 };
@@ -150,6 +154,60 @@ describe('market-maker Account sharding', () => {
     expect(health.hubs[0]?.pairs.map(pair => pair.offers)).toEqual([20, 20, 20]);
     expect(health.hubs[0]?.depthReady).toBe(true);
   });
+
+  test('three local makers each need their own committed ladder on every hub', () => {
+    const plans = planMarketMakerIdentityLabels('mm-1', 'MM', TOKENS, true);
+    expect(new Set(plans.map(plan => plan.signerLabel)).size).toBe(9);
+    expect(plans.filter(plan => plan.samePairIndex === 0).map(plan => plan.profileName)).toEqual(['MM1', 'MM2', 'MM3']);
+    const contexts = plans.map((plan, index) => ({
+      ...context(entity(String(index + 1).padStart(2, '0')), plan.samePairIndex),
+      ...plan,
+    }));
+    const hubs = ['aa', 'bb', 'cc'].map(entity);
+    const h3 = hubs[2];
+    const first = contexts[0];
+    if (!h3 || !first) throw new Error('MISSING_GROWTH_FIXTURE');
+    const env = createEmptyEnv('mm-three');
+    const read = () => getMarketMakerHealth(env, first.entityId, hubs, TOKENS, undefined, undefined, contexts);
+    const profiles = hubs.map((entityId, index) => ({
+      name: `H${index + 1}`, entityId, jurisdictionRef: first.jurisdictionRef,
+      roleEvidence: { entityId, isHub: true, source: 'verified-gossip-profile' as const },
+    }));
+    const fingerprint = (rows = contexts) => buildMarketMakerBootstrapFingerprint(
+      env, rows, profiles, new Map(contexts.map(row => [row.entityId, TOKENS])), read(),
+    );
+    for (const hub of hubs) commitShardLadders(env, hub, hub === hubs[2] ? contexts.slice(0, -1) : contexts, TOKENS);
+    expect(read().hubs.map(hub => hub.depthReady)).toEqual([true, true, false]);
+    expect(() => fingerprint()).toThrow('LOCAL_GROWTH_BOOK_INCOMPLETE');
+    commitShardLadders(env, h3, contexts.slice(-1), TOKENS);
+    const health = read();
+    expect(health.ok).toBe(true);
+    expect(health.hubs.map(hub => hub.offers)).toEqual([180, 180, 180]);
+    expect(health.hubs[2]?.pairs.map(pair => pair.offers)).toEqual([60, 60, 60]);
+    expect(fingerprint().payload['growthBooks']).toHaveLength(27);
+    expect(() => fingerprint(contexts.slice(0, -1))).toThrow('LOCAL_GROWTH_MAKER_MISSING');
+    expect(() => fingerprint(contexts.filter(row => row.maker !== 2))).toThrow('LOCAL_GROWTH_MAKER_MISSING');
+    expect(fingerprint([...contexts].reverse()).hash).toBe(fingerprint().hash);
+  });
+
+  test.each([{ tokens: TOKENS, count: 3 }, { tokens: [1, 2, 3, 4, 5], count: 7 }])(
+    'three makers keep a positive spread on all hubs with $count priced pairs', ({ tokens, count }) => {
+      const plans = planMarketMakerIdentityLabels('mm-1', 'MM', tokens, true);
+      const pairs = listMarketMakerQuotablePairs(tokens);
+      expect(pairs).toHaveLength(count);
+      for (const hub of ['aa', 'bb', 'cc'].map(entity)) {
+        const quotes = plans.flatMap(plan => buildMarketMakerOfferSpecs([hub], tokens, plan.samePairIndex));
+        for (const { pair } of pairs) {
+          const book = quotes.filter(quote => quote.pairId === pair.pairId);
+          const bids = book.filter(quote => quote.giveTokenId === pair.quoteTokenId);
+          const asks = book.filter(quote => quote.giveTokenId === pair.baseTokenId);
+          expect(bids).toHaveLength(30);
+          expect(asks).toHaveLength(30);
+          expect(bids.every(bid => asks.every(ask => bid.priceTicks < ask.priceTicks))).toBe(true);
+        }
+      }
+    },
+  );
 
   test('a pair without a price policy keeps its shard but gets no ladder, same-J or cross-J', () => {
     const tokens = [1, 2, 3, 4, 5];

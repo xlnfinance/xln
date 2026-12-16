@@ -3151,6 +3151,12 @@ fn apply_outbound_work(
     }
     for update in work.envelope_updates {
         match update {
+            crate::AccountEnvelopeUpdate::PinPublicAccount => {
+                account
+                    .pin_public_account()
+                    .map_err(|error| state_error(account_id, &error))?;
+                changed = true;
+            }
             crate::AccountEnvelopeUpdate::ClearRebalanceActiveQuote => {
                 account
                     .clear_rebalance_active_quote()

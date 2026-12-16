@@ -15,8 +15,8 @@
       <h1 id="agent-title">Pay a friend or swap tokens.</h1>
       <p class="hero-lead" id="testnet-start">
         {#if $testnet}
-          Choose <strong>Open test wallet</strong>, then tap <strong>Get 100 test USDC</strong>
-          on the home screen. Test funds have no real value.
+          On the next screen choose <strong>Open test wallet</strong>. Then tap <strong>Get 100 test USDC</strong>
+          on Home. Test funds have no real value.
         {:else}
           Send a payment, share a QR code or exchange tokens. Check the network in your wallet before sending funds.
         {/if}

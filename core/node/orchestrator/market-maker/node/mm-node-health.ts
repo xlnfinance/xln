@@ -21,7 +21,8 @@ getEntityOutCapacity,
 getEntityReplicaById,
 hasCommittedAccountState,
 hasPairMutualCredit,
-isAccountWriteLaneIdle
+isAccountWriteLaneIdle,
+planMarketMakerIdentityLabels
 } from '../../mesh/mesh-common';
 import {
 buildMarketMakerBootstrapEntityStateHashFromCanonicalHashes
@@ -70,6 +71,7 @@ listMarketMakerQuotablePairs,
 normalizeEntityRef,
 normalizePositiveTokenIds,
 sameJurisdiction,
+canPairMakerLegs,
 selectMarketMakerRoutedHubEntityIds,
 yieldMarketMakerApi,
 } from './mm-node-core';
@@ -182,11 +184,7 @@ const buildExpectedMarketMakerCrossRouteGroups = (
     if (sourceHubs.length === 0) continue;
     for (const targetContext of crossContexts) {
       const targetJurisdictionRef = targetContext.jurisdictionRef;
-      if (
-        sourceContext.entityId === targetContext.entityId ||
-        sameJurisdiction(sourceContext, targetContext) ||
-        !targetJurisdictionRef
-      ) {
+      if (!canPairMakerLegs(sourceContext, targetContext) || !targetJurisdictionRef) {
         continue;
       }
       const targetTokenIds = getMarketMakerTokenIds(tokenIdsByContext, targetContext);
@@ -268,11 +266,7 @@ export const buildMarketMakerCrossPlanSummary = (
     if (sourceHubs.length === 0) continue;
     for (const targetContext of crossContexts) {
       const targetJurisdictionRef = targetContext.jurisdictionRef;
-      if (
-        sourceContext.entityId === targetContext.entityId ||
-        sameJurisdiction(sourceContext, targetContext) ||
-        !targetJurisdictionRef
-      ) {
+      if (!canPairMakerLegs(sourceContext, targetContext) || !targetJurisdictionRef) {
         continue;
       }
       const targetTokenIds = getMarketMakerTokenIds(tokenIdsByContext, targetContext);
@@ -847,8 +841,7 @@ export const maintainMarketMakerCrossQuotes = async (
   if (
     routedSourceHubs.length === 0 ||
     routedTargetHubs.length === 0 ||
-    sourceContext.entityId === targetContext.entityId ||
-    sameJurisdiction(sourceContext, targetContext)
+    !canPairMakerLegs(sourceContext, targetContext)
   ) {
     return false;
   }
@@ -962,25 +955,20 @@ export const getMarketMakerHealth = (
     );
     const expectedHubOffers = expectedOffersByHub.get(hubEntityId) || 0;
     const pairHealth = pairs.map(({ pair, samePairIndex }) => {
-      const context = contextsForHub.find(candidate => candidate.samePairIndex === samePairIndex);
-      const account = context?.entityId
-        ? getAccountReplica(env, context.entityId, hubEntityId)
-        : null;
-      const accountReady = Boolean(
-        context?.entityId
-        && !describeMarketMakerSameHubBlocker(env, context.entityId, hubEntityId)
-        && hasCommittedAccountState(account),
-      );
-      const pairOffers = context?.entityId
-        ? countCommittedMarketMakerOffersForHubPair(env, context.entityId, hubEntityId, pair)
-        : 0;
-      const expectedPairOffers = expectedOffersByHubPair.get(`${hubEntityId}:${pair.pairId}`) || 0;
+      const makers = contextsForHub.filter(candidate => candidate.samePairIndex === samePairIndex);
+      const counts = makers.map(({ entityId }) => ({
+        ready: !describeMarketMakerSameHubBlocker(env, entityId, hubEntityId)
+          && hasCommittedAccountState(getAccountReplica(env, entityId, hubEntityId)),
+        offers: countCommittedMarketMakerOffersForHubPair(env, entityId, hubEntityId, pair),
+      }));
+      const expectedOffers = expectedOffersByHubPair.get(`${hubEntityId}:${pair.pairId}`) ?? 0;
+      const ready = counts.length > 0 && expectedOffers > 0 && counts.every(row => row.ready && row.offers > 0);
       return {
         pairId: pair.pairId,
-        offers: pairOffers,
-        ready: accountReady && expectedPairOffers > 0 && pairOffers > 0,
-        depthReady: accountReady && expectedPairOffers > 0 && pairOffers === expectedPairOffers,
-        expectedOffers: expectedPairOffers,
+        offers: counts.reduce((total, row) => total + row.offers, 0),
+        ready,
+        depthReady: ready && counts.every(row => row.offers * counts.length === expectedOffers),
+        expectedOffers,
       };
     });
     return {
@@ -1080,7 +1068,7 @@ const canonicalMarketMakerRole = (context: MarketMakerEntityContext): string =>
   // shard index makes distinct Entities collide in the restart fingerprint
   // after all same-chain books are ready, exactly when readiness must become
   // stable. Cross-j routes still use shard zero by construction.
-  `mm:${canonicalJurisdictionRole(context)}:pair:${context.samePairIndex}`;
+  `mm${context.maker ?? ''}:${canonicalJurisdictionRole(context)}:pair:${context.samePairIndex}`;
 
 const canonicalHubRole = (profile: MarketMakerHubProfile): string =>
   `hub:${canonicalJurisdictionRole(profile)}:${hubRoleName(profile)}`;
@@ -1233,6 +1221,28 @@ const collectCommittedMarketMakerCrossOfferFingerprints = (
   );
 };
 
+/** Count and hash every maker's committed same-chain book, including secondary jurisdictions. */
+const localGrowthBooks = (
+  env: RuntimeReplica,
+  contexts: MarketMakerEntityContext[],
+  visibleHubs: MarketMakerHubProfile[],
+  tokenIdsByContext: MarketMakerTokenIdsByContext,
+) => visibleHubs.flatMap(hub => {
+  const local = contexts.filter(context => sameJurisdiction(context, hub));
+  const [first] = local;
+  const role = canonicalHubRole(hub);
+  if (!first) throw new Error(`LOCAL_GROWTH_MAKER_MISSING:${role}`);
+  const tokenIds = getMarketMakerTokenIds(tokenIdsByContext, first);
+  return planMarketMakerIdentityLabels('mm-1', 'MM', tokenIds, true).map(({ maker, samePairIndex }) => {
+    const context = local.find(row => row.maker === maker && row.samePairIndex === samePairIndex);
+    if (!context) throw new Error(`LOCAL_GROWTH_MAKER_MISSING:${role}:${maker}:${samePairIndex}`);
+    const offers = collectCommittedMarketMakerOfferFingerprintsForHub(env, context.entityId, hub.entityId, role);
+    const expected = buildMarketMakerOfferSpecs([hub.entityId], tokenIds, samePairIndex);
+    if (offers.length !== expected.length) throw new Error(`LOCAL_GROWTH_BOOK_INCOMPLETE:${role}:${maker}:${samePairIndex}`);
+    return { maker: canonicalMarketMakerRole(context), hub: role, offers };
+  });
+}).sort((a, b) => compareStableText(a.hub, b.hub) || compareStableText(a.maker, b.maker));
+
 export const buildMarketMakerBootstrapFingerprint = (
   env: RuntimeReplica,
   contexts: MarketMakerEntityContext[],
@@ -1254,6 +1264,7 @@ export const buildMarketMakerBootstrapFingerprint = (
   );
   const payload = {
     schema: 'market-maker-bootstrap-v1',
+    ...(contexts.some(row => row.maker) ? { growthBooks: localGrowthBooks(env, contexts, visibleHubs, tokenIdsByContext) } : {}),
     expectedOffersPerHub: health.expectedOffersPerHub,
     expectedOffersPerPair: health.expectedOffersPerPair,
     marketMakers: contexts

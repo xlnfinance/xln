@@ -100,10 +100,13 @@ const MAX_PROFILE_ROUTE_OVERHEAD_BYTES = encodeCanonicalConsensusBytes({
 
 export const MAX_ENTITY_PROFILE_DESCRIPTOR_BYTES = LIMITS.MAX_PROFILE_BYTES - MAX_PROFILE_ROUTE_OVERHEAD_BYTES;
 
-/** Advertised profile capacities are floored to a multiple of this (privacy: no per-payment leak). */
-const PROFILE_CAPACITY_GRANULARITY = 1000n;
-const floorProfileCapacity = (value: bigint): bigint =>
-  value <= 0n ? 0n : value - (value % PROFILE_CAPACITY_GRANULARITY);
+// At most two significant decimal digits, with a minimum step of 1,000 atoms.
+// Round down before signing, never in the ledger. Keep signed_profile_accounts.rs in sync.
+export function floorProfileCapacity(value: bigint): bigint {
+  if (value < 1_000n) return 0n;
+  const step = 10n ** BigInt(Math.max(3, value.toString().length - 2));
+  return value - value % step;
+}
 
 const rankedLiquidProfileCapacities = (
   state: EntityState,
@@ -137,8 +140,7 @@ const buildProfileAccounts = (state: EntityState): {
   let publicAccounts: string[] = [];
   let extras: Array<{ counterpartyId: string; tokenId: string; capacity: ProfileTokenCapacity; liquidity: bigint }> = [];
   for (const [counterpartyId, account] of state.accounts.entries()) {
-    // Unpinned Accounts are invisible to routing by construction: only the side
-    // that opened an Account pins it, so the advertised graph stays hub-to-hub.
+    // Only the owner's explicit pin permits a public advertisement.
     if (account.publicPinned !== true) continue;
     const ranked = rankedLiquidProfileCapacities(state, account);
     const [first] = ranked;

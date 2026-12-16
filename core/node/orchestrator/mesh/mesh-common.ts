@@ -30,6 +30,7 @@ export const HUB_DEFAULT_MIN_TRADE_SIZE = 10n * 10n ** BigInt(getTokenInfo(HUB_M
 
 export type MarketMakerIdentityLabelPlan = Readonly<{
   samePairIndex: number;
+  maker?: 1 | 2 | 3;
   signerLabel: string;
   profileName: string;
 }>;
@@ -42,12 +43,21 @@ export const planMarketMakerIdentityLabels = (
   signerLabel: string,
   profileName: string,
   tokenIds: readonly number[],
-): readonly MarketMakerIdentityLabelPlan[] =>
-  Array.from({ length: Math.max(1, buildDefaultEntitySwapPairs(tokenIds).length) }, (_unused, samePairIndex) => Object.freeze({
-    samePairIndex,
-    signerLabel: samePairIndex === 0 ? signerLabel : `${signerLabel}:pair:${samePairIndex + 1}`,
-    profileName: samePairIndex === 0 ? profileName : `${profileName} Pair ${samePairIndex + 1}`,
-  }));
+  localGrowth = false,
+): readonly MarketMakerIdentityLabelPlan[] => {
+  const length = Math.max(1, buildDefaultEntitySwapPairs(tokenIds).length);
+  const makers = localGrowth ? [1, 2, 3] as const : [undefined] as const;
+  return makers.flatMap(maker => {
+    const label = maker ? `${signerLabel}:maker:${maker}` : signerLabel;
+    const name = maker ? profileName.replace(/^\S+/, base => base + maker) : profileName;
+    return Array.from({ length }, (_, samePairIndex) => Object.freeze({
+      ...(maker ? { maker } : {}),
+      samePairIndex,
+      signerLabel: samePairIndex === 0 ? label : `${label}:pair:${samePairIndex + 1}`,
+      profileName: samePairIndex === 0 ? name : `${name} Pair ${samePairIndex + 1}`,
+    }));
+  });
+};
 export const BOOTSTRAP_POLL_MS = Math.max(10, Number(process.env['BOOTSTRAP_POLL_MS'] || '50'));
 const RUNTIME_SETTLE_POLL_MS = Math.max(5, Number(process.env['RUNTIME_SETTLE_POLL_MS'] || '10'));
 

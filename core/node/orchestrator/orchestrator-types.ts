@@ -20,6 +20,7 @@ export type Args = {
   rpcUrls: Record<number, string>;
   dbRoot: string;
   mmEnabled: boolean;
+  localGrowth?: boolean;
   resetAllowed: boolean;
   resetToken: string;
   deferInitialReset: boolean;

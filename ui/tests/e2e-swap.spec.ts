@@ -5,7 +5,7 @@ import { deriveSwapFillPolicyFee } from '../../core/account/swap/swap-net-author
 import { safeParse, safeStringify } from '../../core/protocol/serialization';
 import type { RuntimeAdapterSwapHistoryPage } from '../../core/node/api/runtime-adapter/types';
 import { expectDollarScale } from './balance-scale';
-import { enterStack, reopenStack, type StackWallet } from './stack';
+import { enterStack, readWalletCheckpoint, reopenStack, type StackWallet } from './stack';
 
 import { readAccount, readOrders, readTicket, ticketAtBestLevel, type DebugWindow } from './swap-evidence';
 
@@ -239,6 +239,7 @@ test(
       await page.goto('/');
       await reopenStack(page, wallet);
       await expect(page.getByTestId('home-swap')).toBeEnabled();
+      expect((await readWalletCheckpoint(page)).accounts, 'Unlock must not open another credit line').toHaveLength(1);
       const restored = await readAccount(page, evidence.hubId);
       expect(restored).toEqual(evidence.after);
       await expect(page.getByTestId('token-net-USDC')).toHaveText(formatUnits(BigInt(evidence.after.usdc), 6));

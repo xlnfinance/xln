@@ -383,6 +383,17 @@ describe('aggregated market maker health', () => {
     );
     expect(mergedDirections.ok).toBe(true);
     expect(mergedDirections.cross.routes.every(route => route.depthReady)).toBe(true);
+
+    const routes = [1, 2, 3].flatMap(i => [
+      { ...forwardRoute, sourceMmEntityId: 'left' + i, targetMmEntityId: 'right' + i },
+      { ...reverseRoute, sourceMmEntityId: 'right' + i, targetMmEntityId: 'left' + i },
+    ]);
+    const three = { ...internal, cross: { ...internal.cross, routes, expectedRoutes: 6, routeCount: 6 } };
+    const observe = (n: number) => buildPublicMarketMakerHealth(three, async (_hub, ids) => new Map(
+      ids.map(id => [id, id.startsWith('cross:') ? { bidOffers: n, askOffers: n } : { bidOffers: 10, askOffers: 10 }]),
+    ));
+    expect((await observe(10)).ok).toBe(false);
+    expect((await observe(30)).ok).toBe(true);
   });
 
   test('same-chain HLT skip-cross is ready without unused cross-j routes', () => {

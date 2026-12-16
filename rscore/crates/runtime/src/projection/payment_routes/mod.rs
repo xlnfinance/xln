@@ -1,7 +1,7 @@
 //! Canonical pure route solver shared by native quotes and fresh payment preparation.
 use num_bigint::BigInt;
 use xln_rscore_entity_kernel::required_htlc_inbound;
-mod profiles;
+pub(crate) mod profiles;
 pub use profiles::edges;
 #[derive(Clone, Debug)]
 pub struct Edge {

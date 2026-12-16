@@ -96,9 +96,9 @@ fn fee_order_stable_and_big_integer_precision() {
     assert_eq!(routes[0].total, &amount + 1);
 }
 #[test]
-fn captured_live_three_hub_profiles_match_typescript_quote() {
+fn signed_three_hub_profiles_match_typescript_quote() {
     let profiles: Vec<Value> = serde_json::from_str(include_str!(
-        "../../../../../../core/__tests__/fixtures/pathfinding/three-hub-live-profiles.json"
+        "../../../../../../core/__tests__/fixtures/pathfinding/three-hub-signed-profiles.json"
     ))
     .unwrap();
     let ids: Vec<&str> = profiles

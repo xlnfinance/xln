@@ -27,12 +27,13 @@ mock.module('./adapter', () => ({
 const roles = await import('./financial/roles');
 const onboarding = await import('@xln/frontend/lib/utils/onboarding/onboardingPreferences');
 let releaseHydration: () => void = () => {};
+const hydration = spyOn(onboarding, 'hydrateJurisdictionPolicyDefaults').mockImplementation(
+  () => new Promise(resolve => (releaseHydration = () => resolve({ softLimitUsd: 1, hardLimitUsd: 1, maxFeeUsd: 0 }))),
+);
 const spies = [
   spyOn(roles, 'accountDisputeConfig').mockImplementation(() => ({ leftResponseSeconds: 10, rightResponseSeconds: 10 })),
   spyOn(onboarding, 'getOpenAccountRebalancePolicyData').mockImplementation(() => null),
-  spyOn(onboarding, 'hydrateJurisdictionPolicyDefaults').mockImplementation(
-    () => new Promise(resolve => (releaseHydration = () => resolve({ softLimitUsd: 1, hardLimitUsd: 1, maxFeeUsd: 0 }))),
-  ),
+  hydration,
 ];
 afterAll(() => {
   for (const spy of spies) spy.mockRestore();
@@ -61,6 +62,33 @@ const xlnWith = (connected: () => boolean, bootstrapEntityRoutes?: (ids: string[
   }) as unknown as Parameters<typeof openFirstHubAccount>[0];
 
 const settle = (promise: Promise<void>) => promise.then(() => null, (error: unknown) => error);
+
+const absentHub = `0x${'12'.repeat(32)}`;
+const signerId = `0x${'ef'.repeat(20)}`;
+
+test('an existing account with a hub missing from discovery prevents another automatic credit line', async () => {
+  sends.length = 0;
+  const replica = { state: { config: {}, accounts: new Map([[absentHub, {}]]) }, mempool: [] };
+  const existing = { ...env, state: { eReplicas: new Map([[`${entityId}:${signerId}`, replica]]) } } as unknown as typeof env;
+  const connected = mock(() => true);
+  await openFirstHubAccount(xlnWith(connected), existing, stack, entityId, signerId, () => true);
+  expect(connected).not.toHaveBeenCalled();
+  expect(sends).toEqual([]);
+});
+
+test('an open to another hub queued during policy hydration prevents automatic credit', async () => {
+  sends.length = 0;
+  const input = { entityId, signerId, entityTxs: [{ type: 'openAccount', data: { targetEntityId: absentHub, tokenId: 1 } }] };
+  const entityInputs: (typeof input)[] = [];
+  const pending = { ...env, runtimeMempool: { runtimeTxs: [], entityInputs } } as unknown as typeof env;
+  hydration.mockImplementationOnce(async () => {
+    entityInputs.push(input);
+    return { softLimitUsd: 1, hardLimitUsd: 1, maxFeeUsd: 0 };
+  });
+  await openFirstHubAccount(xlnWith(() => true), pending, stack, entityId, signerId, () => true);
+  expect(entityInputs).toHaveLength(1);
+  expect(sends).toEqual([]);
+});
 
 test('a session replaced during the first hub handshake cannot send a proposal', async () => {
   sends.length = 0;

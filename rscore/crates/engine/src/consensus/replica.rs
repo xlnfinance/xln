@@ -417,6 +417,12 @@ impl AccountConsensus {
         &self.replica
     }
 
+    /// Consent belongs to the Entity envelope, outside the bilateral state.
+    pub fn pin_public_account(&mut self) -> Result<(), StateError> {
+        self.replica
+            .set_envelope_field("publicPinned", CanonicalValue::Bool(true))
+    }
+
     pub fn set_rebalance_shadow_policy(
         &mut self,
         token_id: crate::TokenId,

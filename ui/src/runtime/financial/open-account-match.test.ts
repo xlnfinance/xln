@@ -22,3 +22,10 @@ test('an openAccount is found bare, inside an entityCommand and inside a collect
   expect(entityTxOpensAccount(command([open(other)]), hub)).toBe(false);
   expect(entityTxOpensAccount({ type: 'propose', data: { proposer: 'p', action: { type: 'collective_message', data: { message: 'x' } } } } as unknown as EntityTx, hub)).toBe(false);
 });
+
+test('first-account guard sees a pending open to any hub, while pair checks still match the target', () => {
+  const pending = proposal([command([open(other)])]);
+  expect(entityTxOpensAccount(pending)).toBe(true);
+  expect(entityTxOpensAccount(pending, hub)).toBe(false);
+  expect(entityTxOpensAccount(proposal([command([])]))).toBe(false);
+});

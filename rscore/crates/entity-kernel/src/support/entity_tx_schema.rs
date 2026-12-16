@@ -17,14 +17,14 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
         "chatMessage",
         "message:string timestamp:integer metadata?:record",
     ),
-    ("profile-update", "profile:record"),
+    ("profile-update", "profile:record pinPublicAccount?:string"),
     (
         "j_event",
         "from:string jurisdictionRef:string baseHeight:integer scannedThroughHeight:integer tipBlockHash:string eventHistoryRoot:string rangeHash:string blocks:array signature:string observedAt:integer",
     ),
     (
         "openAccount",
-        "targetEntityId:string disputeConfig:record accountDomain?:record watchSeed?:string creditAmount?:bigint tokenId?:tokenId rebalancePolicy?:record",
+        "targetEntityId:string disputeConfig:record accountDomain?:record watchSeed?:string creditAmount?:bigint tokenId?:tokenId pinPublic?:boolean rebalancePolicy?:record",
     ),
     (
         "e2r",

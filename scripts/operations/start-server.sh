@@ -15,6 +15,10 @@ source "$REPO_ROOT/scripts/lib/start-common.sh"
 source "$REPO_ROOT/scripts/lib/port-layout.sh"
 xln_configure_start_policy "$REPO_ROOT"
 xln_require_pinned_bun "$REPO_ROOT"
+if [[ "${1:-}" == --local-growth && "$XLN_START_ASSERT_ONLY_ACTIVE" -ne 1 ]]; then
+  echo 'LOCAL_GROWTH_REQUIRES_LEASED_STAND' >&2
+  exit 1
+fi
 
 RPC_PORT="${ANVIL_PORT:-$(xln_rpc_port)}"
 RPC2_PORT="${ANVIL2_PORT:-$(xln_rpc2_port)}"
@@ -78,7 +82,7 @@ elif [ -f "$XLN_MESH_RESET_CLAIM" ]; then
 else
   echo "[start-server] MESH_STATE_PRESERVED db=$XLN_MESH_DB_ROOT"
 fi
-if [[ "$XLN_START_ASSERT_ONLY_ACTIVE" -eq 1 && "${1:-}" == --local-bridge ]]; then
+if [[ "$XLN_START_ASSERT_ONLY_ACTIVE" -eq 1 && ( "${1:-}" == --local-bridge || "${1:-}" == --local-growth ) ]]; then
   # The leased browser stand owns its own wallet, Bridge and local shop.
   unset BRIDGE_ORIGIN BRIDGE_SHOP_RUNTIME
   wallet_url="http://127.0.0.1:$(xln_api_port)/ui/"
@@ -167,6 +171,9 @@ ORCHESTRATOR_ARGS=(
   --custody-daemon-port "$XLN_MESH_CUSTODY_DAEMON_PORT"
   --wallet-url "$wallet_url"
 )
+if [[ "${1:-}" == --local-growth ]]; then
+  ORCHESTRATOR_ARGS+=(--local-growth)
+fi
 if [[ "${XLN_HLT_H1_ONLY:-0}" == "1" ]]; then
   if [[ "${XLN_HUB_COUNT:-}" != "1" ]]; then
     echo "XLN_HLT_H1_ONLY_REQUIRES_XLN_HUB_COUNT_1" >&2

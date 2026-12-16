@@ -3,6 +3,11 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { runNativeRestartWorker } from './native-restart';
 import { runWalletBrowserGate } from './browser/wallet-gate';
+import type { startLocalGrowth } from '../../../node/orchestrator/mesh/local-growth';
+import { parseProfile } from '../../../entity/profile';
+import { verifyProfileSignature } from '../../../entity/profile/profile-signing';
+import { hubReach } from '../../../entity/profile/hub-reach';
+import { HUB_MESH_TOKEN_ID } from '../../../node/orchestrator/mesh/mesh-common';
 import { appendFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, closeSync, readFileSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
@@ -1051,6 +1056,44 @@ const fetchHealth = async (): Promise<HealthPayload> => {
   }
 };
 
+const verifyLocalGrowth = async (): Promise<void> => {
+  type Info = Awaited<ReturnType<typeof startLocalGrowth>>['info'];
+  const { localGrowth } = fetchJsonWithCurl<{ localGrowth?: Info }>(
+    `http://127.0.0.1:${apiPort}/api/info`, healthPollMaxMs, 'GROWTH_INFO',
+  );
+  if (!localGrowth?.sharedOperator) throw new Error('LOCAL_GROWTH_INFO_MISSING');
+  const { hubs, makers, towers } = localGrowth;
+  const hubNames = new Set(hubs.map(hub => hub.name));
+  const producers = new Set(makers.map(maker => maker.producerId));
+  const complete = ([1, 2, 3] as const).every(n => hubNames.has(`H${n}`) && producers.has(`MM${n}`));
+  if (!complete || new Set(makers.map(m => m.signerId)).size !== makers.length)
+    throw new Error('LOCAL_GROWTH_ROLES_MISSING');
+  if (towers.length !== 3 || new Set(towers.map(t => t.signerAddress)).size !== 3)
+    throw new Error('LOCAL_GROWTH_TOWERS_MISSING');
+  for (const { url, towerId, signerAddress } of towers) {
+    if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(url)) throw new Error('LOCAL_GROWTH_TOWER_URL_INVALID');
+    const status = fetchJsonWithCurl<Record<string, unknown>>(`${url}/api/tower/healthz`, healthPollMaxMs, 'GROWTH_TOWER');
+    if (status['ok'] !== true || status['towerId'] !== towerId || status['signerAddress'] !== signerAddress)
+      throw new Error(`LOCAL_GROWTH_TOWER_UNAVAILABLE:${towerId}`);
+  }
+  // Reconstruct the mesh from the relay's actual signed rows, independently
+  // of health and of the directory's recommendation flags.
+  const primary = hubs.filter(hub => hub.chainId === 31_337);
+  const profiles = await Promise.all(primary.map(async hub => {
+    const { profile } = fetchJsonWithCurl<{ profile: unknown }>(
+      `http://127.0.0.1:${apiPort}/api/gossip/profile?entityId=${hub.entityId}`, healthPollMaxMs, 'GROWTH_PROFILE',
+    );
+    const parsed = parseProfile(profile);
+    if (parsed.entityId !== hub.entityId || !(await verifyProfileSignature(parsed)).valid)
+      throw new Error(`LOCAL_GROWTH_PROFILE_INVALID:${hub.name}`);
+    return parsed;
+  }));
+  const mesh = hubReach(profiles, new Set(primary.map(h => h.entityId)), HUB_MESH_TOKEN_ID);
+  if (mesh.size !== 3 || [...mesh.values()].some(h => h.peers !== 2 || h.outCapacity <= 0n))
+    throw new Error('LOCAL_GROWTH_MUTUAL_LINKS_MISSING');
+  recordStage('growth:ready', { ...localGrowth, verifiedDirectedLinks: [...mesh.values()].reduce((n, h) => n + h.peers, 0) });
+};
+
 const directMarketMakerHealthPhases = new Set([
   'bootstrap-same-chain',
   'bootstrap-cross',
@@ -1515,7 +1558,9 @@ const main = async (): Promise<void> => {
 
   const walletTests = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_TESTS'];
   const localBridge = walletTests?.split(',').some(file => file === 'e2e-bridge-shop.spec.ts' || file === 'e2e-bridge-login.spec.ts');
-  startManaged('server', 'scripts/operations/start-server.sh', localBridge ? ['--local-bridge'] : [], {
+  const growth = readBooleanEnv('XLN_LOCAL_PROD_SMOKE_GROWTH', false);
+  const serverArgs = growth ? ['--local-growth'] : localBridge ? ['--local-bridge'] : [];
+  startManaged('server', 'scripts/operations/start-server.sh', serverArgs, {
     // The HLT driver selects a Hub process. The supervisor, MM and load users
     // continue to execute their own TS accounts with no native authority flags.
     ...(process.env['XLN_HLT_ENGINE'] === 'rust' ? { XLN_HLT_ENGINE: 'ts', XLN_HLT_NATIVE_H1: '1' } : {}),
@@ -1607,6 +1652,7 @@ const main = async (): Promise<void> => {
   recordStage('server:started', { apiPort, marketMakerApiPort });
 
   const readyHealth = await waitForHealth();
+  if (growth) await verifyLocalGrowth();
   if (hltH1Only) {
     if (process.env['XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_SMOKE'] !== '1') {
       throw new Error('LOCAL_PROD_SMOKE_H1_ONLY_REQUIRES_LIVE_WORKLOAD');

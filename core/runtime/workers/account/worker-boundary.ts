@@ -217,6 +217,7 @@ const decodeOutboundEnvelopeUpdates = (
       `TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_${index}_TYPE`,
     );
     if (![
+      'pinPublicAccount',
       'clearRebalanceActiveQuote',
       'setRebalancePolicy',
       'setRebalanceSubmittedAt',

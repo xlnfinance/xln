@@ -218,7 +218,13 @@ fn pinned_account_profile_signs_domain_and_private_floored_liquidity() {
         )
         .unwrap(),
     );
-    let row = project_account(&AccountConsensus::new(account)).unwrap();
+    let account = AccountConsensus::new(account);
+    let row = project_account(&account).unwrap();
+    let state = account.replica().state();
+    let side = state.identity().side_of(account.replica().owner()).unwrap();
+    let actual = state.deltas().next().unwrap().perspective(side);
+    assert_eq!(actual.in_capacity, BigInt::from(3_001_998));
+    assert_eq!(actual.out_capacity, BigInt::from(1_000_999));
     let transport = ProfileTransportIdentity {
         runtime_id: derive_local_runtime_id(SOURCE_SEED, SOURCE_SIGNER).unwrap(),
         runtime_encryption_public_key: format!("0x{}", "44".repeat(32)),
@@ -245,7 +251,7 @@ fn pinned_account_profile_signs_domain_and_private_floored_liquidity() {
     );
     let capacities = advertised["tokenCapacities"].as_object().unwrap();
     assert_eq!(capacities.len(), 16);
-    assert_eq!(capacities["1"]["inCapacity"]["value"], "3001000");
+    assert_eq!(capacities["1"]["inCapacity"]["value"], "3000000");
     assert_eq!(capacities["1"]["outCapacity"]["value"], "1000000");
     assert!(!capacities.contains_key("17"));
     assert!(!capacities.contains_key("18"));

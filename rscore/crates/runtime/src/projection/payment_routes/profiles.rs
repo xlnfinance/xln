@@ -2,6 +2,7 @@ use super::Edge;
 use num_bigint::BigInt;
 use serde_json::Value;
 use std::collections::BTreeSet;
+use xln_rscore_engine::{AccountDomain, DepositoryAddress};
 use xln_rscore_entity_kernel::{PreparedAccountView, directional_fee_ppm};
 fn error(e: impl std::fmt::Display) -> String {
     format!("E_INTERNAL:PAYMENT_ROUTES:{e}")
@@ -36,7 +37,7 @@ fn fee(profile: &Value, out: &BigInt, inbound: &BigInt) -> Result<(u32, BigInt),
         base,
     ))
 }
-fn capacity(row: &Value, token: u16) -> Option<&Value> {
+pub(crate) fn capacity(row: &Value, token: u16) -> Option<&Value> {
     let values = &row["tokenCapacities"];
     if values["__xlnType"] == "Map" {
         values["entries"]
@@ -51,6 +52,75 @@ fn capacity(row: &Value, token: u16) -> Option<&Value> {
         values.get(token.to_string())
     }
 }
+
+pub(crate) fn account_domain(value: &Value) -> Result<AccountDomain, &'static str> {
+    AccountDomain::new(
+        value["chainId"].as_u64().ok_or("CHAIN_ID")?,
+        DepositoryAddress::parse(value["depositoryAddress"].as_str().ok_or("DEPOSITORY")?)
+            .map_err(|_| "DEPOSITORY")?,
+    )
+    .map_err(|_| "CHAIN_ID")
+}
+
+pub(crate) struct HubLink {
+    pub domain: AccountDomain,
+    pub out: BigInt,
+    pub inbound: BigInt,
+}
+
+/// Profiles are authenticated at ingress. Only a non-hub pair may use one-sided evidence.
+pub(crate) fn hub_link(
+    from: &Value,
+    to: &Value,
+    token: u16,
+) -> Result<Option<HubLink>, &'static str> {
+    if from["metadata"]["isHub"] != true || to["metadata"]["isHub"] != true {
+        return Ok(None);
+    }
+    if from["entityId"] == to["entityId"] {
+        return Err("HUB_SELF");
+    }
+    fn published<'a>(
+        owner: &'a Value,
+        peer: &Value,
+    ) -> Result<(&'a Value, AccountDomain), &'static str> {
+        let metadata = &owner["metadata"];
+        if metadata["profileHanko"]
+            .as_str()
+            .is_none_or(|s| s.trim().len() <= 2)
+        {
+            return Err("HUB_SIGNATURE_MISSING");
+        }
+        let mut rows = owner["accounts"]
+            .as_array()
+            .ok_or("ACCOUNT_MISSING")?
+            .iter()
+            .filter(|row| row["counterpartyId"] == peer["entityId"]);
+        let row = rows.next().ok_or("ACCOUNT_MISSING")?;
+        if rows.next().is_some() {
+            return Err("ACCOUNT_DUPLICATE");
+        }
+        let domain = account_domain(&row["domain"])?;
+        if account_domain(&metadata["jurisdiction"])? != domain {
+            return Err("ACCOUNT_DOMAIN_CONFLICT");
+        }
+        Ok((row, domain))
+    }
+    let (own, domain) = published(from, to)?;
+    let (peer, reverse) = published(to, from)?;
+    if domain != reverse {
+        return Err("ACCOUNT_DOMAIN_CONFLICT");
+    }
+    let own = capacity(own, token).ok_or("TOKEN_CAPACITY")?;
+    let peer = capacity(peer, token).ok_or("TOKEN_CAPACITY")?;
+    let amount = |value: &Value| integer(value).map_err(|_| "BIGINT");
+    Ok(Some(HubLink {
+        domain,
+        out: amount(&own["outCapacity"])?.min(amount(&peer["inCapacity"])?),
+        inbound: amount(&own["inCapacity"])?.min(amount(&peer["outCapacity"])?),
+    }))
+}
+
 pub fn edges(
     profiles: &[Value],
     token: u16,
@@ -74,11 +144,23 @@ pub fn edges(
             let Some(other) = profiles.iter().find(|p| p["entityId"] == to) else {
                 continue;
             };
-            let Some(cap) = capacity(row, token) else {
-                continue;
+            let (out, inbound, bilateral) = match hub_link(profile, other, token) {
+                Err(_) => continue,
+                Ok(Some(link)) => (link.out, link.inbound, true),
+                Ok(None) => {
+                    let Some(cap) = capacity(row, token) else {
+                        continue;
+                    };
+                    (
+                        integer(&cap["outCapacity"])?,
+                        integer(&cap["inCapacity"])?,
+                        false,
+                    )
+                }
             };
-            let out = integer(&cap["outCapacity"])?;
-            let inbound = integer(&cap["inCapacity"])?;
+            if !recorded.insert((from.to_owned(), to.to_owned())) && bilateral {
+                continue;
+            }
             let (ppm, base) = fee(profile, &out, &inbound)?;
             if out > BigInt::from(0) || (source == from && funding == Some(to)) {
                 forward.push(Edge {
@@ -89,7 +171,9 @@ pub fn edges(
                     ppm,
                 });
             }
-            recorded.insert((from.to_owned(), to.to_owned()));
+            if bilateral {
+                continue; // The peer's own signed row emits the other direction.
+            }
             if recorded.insert((to.to_owned(), from.to_owned()))
                 && (inbound > BigInt::from(0) || (source == to && funding == Some(from)))
             {

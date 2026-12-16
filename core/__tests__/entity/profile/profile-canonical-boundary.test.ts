@@ -3,6 +3,7 @@ import { LIMITS } from '../../../config/constants';
 import { createDefaultDelta } from '../../../account/state/delta';
 import {
   buildEntityProfileDescriptor,
+  floorProfileCapacity,
   buildChangedEntityProfileHashToSign,
   computeEntityProfileDescriptorHash,
   MAX_ENTITY_PROFILE_DESCRIPTOR_BYTES,
@@ -88,6 +89,13 @@ test('profile caps advertised accounts, keeps one best liquid token each, then f
   };
   expect(encodeCanonicalConsensusBytes(fullProfile).byteLength)
     .toBeLessThanOrEqual(LIMITS.MAX_PROFILE_BYTES);
+});
+
+test('signed capacities never round up or disclose more than two significant decimal digits', () => {
+  for (const [raw, rounded] of [
+    [-1n, 0n], [999n, 0n], [1_000n, 1_000n], [5_432n, 5_000n], [20_999n, 20_000n],
+    [1_234_567n, 1_200_000n], [999_999_999n, 990_000_000n], [10n ** 26n - 1n, 99n * 10n ** 24n],
+  ] as const) expect(floorProfileCapacity(raw)).toBe(rounded);
 });
 
 test('profile capacity uses the owning Entity right-side perspective', () => {

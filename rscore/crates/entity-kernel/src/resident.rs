@@ -1996,6 +1996,16 @@ fn local_account_views(
         view.htlc_lock_ids.dedup();
         view.dispute = true;
     }
+    // Profile consent reads the committed height and domain of one named peer.
+    for account in batch_reads.profile_accounts {
+        if accounts.contains_account(account) {
+            let index = *positions.entry(account).or_insert_with(|| {
+                requests.push((account, Default::default()));
+                requests.len() - 1
+            });
+            requests[index].1.dispute = true;
+        }
+    }
     // What the chain refuses of a waiting batch depends on the Account that it names.
     if batch_reads.queue {
         let lane = state.j_batch_state.iter();
@@ -2072,6 +2082,7 @@ fn project_frame_work(
 #[derive(Default)]
 struct BatchReads {
     all_deltas: bool,
+    profile_accounts: BTreeSet<AccountId>,
     /// A broadcast, an abort or a clear judges every operation that waits.
     queue: bool,
     /// Deposits that this operation queues itself.
@@ -2118,6 +2129,13 @@ fn collect_account_view_txs(
         }
         crate::LocalEntityTx::Control(control) => {
             match control {
+                crate::LocalEntityControlTx::ProfileUpdate(update) => {
+                    if let Some(pin) = &update.pin_public_account
+                        && let Ok(account) = account_id(pin)
+                    {
+                        batch_reads.profile_accounts.insert(account);
+                    }
+                }
                 crate::LocalEntityControlTx::SetHubConfig(_) => batch_reads.all_deltas = true,
                 crate::LocalEntityControlTx::JAbortSentBatch { .. }
                 | crate::LocalEntityControlTx::JClearBatch { .. } => {
@@ -4071,6 +4089,9 @@ fn apply_resident_entity_round_core_attempt(
         .into_iter()
         .map(|(account, update)| {
             let update = match update {
+                crate::AccountEnvelopeMutation::PinPublicAccount => {
+                    xln_rscore_batch::AccountEnvelopeUpdate::PinPublicAccount
+                }
                 crate::AccountEnvelopeMutation::ClearRebalanceActiveQuote => {
                     xln_rscore_batch::AccountEnvelopeUpdate::ClearRebalanceActiveQuote
                 }
@@ -4746,6 +4767,25 @@ mod tests {
             checkpoint_due: false,
             post_accounts: false,
         }
+    }
+
+    #[test]
+    fn profile_public_account_updates_the_owning_worker_without_a_proposal() {
+        let (mut accounts, owner, peer) = setup_barrier_test_accounts();
+        let base = accounts.accounts_root();
+        enter_setup_barrier_test_round(&mut accounts, &owner, base);
+        assert!(accounts.active_public_pinned_accounts().is_empty());
+        let mut request = setup_barrier_test_outbound(&owner, Vec::new());
+        request.envelope_updates.push((
+            peer,
+            vec![xln_rscore_batch::AccountEnvelopeUpdate::PinPublicAccount],
+        ));
+        let result = accounts.entity_outbound(request).unwrap();
+        assert!(result.proposals.is_empty());
+        assert_ne!(base, result.accounts_root);
+        assert!(accounts.active_public_pinned_accounts().contains(&peer));
+        accounts.complete_entity_round();
+        assert!(accounts.active_public_pinned_accounts().contains(&peer));
     }
 
     #[test]

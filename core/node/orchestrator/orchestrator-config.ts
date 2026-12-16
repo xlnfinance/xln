@@ -1,5 +1,5 @@
 import { join, resolve } from 'node:path';
-import { normalizeLoopbackUrl } from '../network/p2p/loopback-url';
+import { isLoopbackUrl, normalizeLoopbackUrl } from '../network/p2p/loopback-url';
 import { readPositiveIntegerEnv } from '../../config/environment';
 import { hasCliFlag, readCliOption } from '../../config/cli';
 import { HUB_NAMES } from '../../config/constants';
@@ -79,7 +79,7 @@ const normalizeWsUrl = (raw: string, defaultValue: string, label: string): strin
 
 // Custody's launcher still builds a development daemon, so it stays off here as well.
 const ATTACHED_FORBIDDEN_FLAGS = [
-  '--allow-reset', '--defer-initial-reset', '--manual-dispute-hub', '--custody',
+  '--allow-reset', '--defer-initial-reset', '--manual-dispute-hub', '--custody', '--local-growth',
   ...RPC_PROXY_INDEXES.map(index => index === 1 ? '--rpc-url' : `--rpc${index}-url`),
 ];
 
@@ -168,6 +168,7 @@ export const parseArgs = (argv: readonly string[] = process.argv.slice(2)): Args
     rpcUrls,
     dbRoot: resolve(dbRoot),
     mmEnabled: hasFlag('--mm'),
+    localGrowth: hasFlag('--local-growth'),
     resetAllowed: hasFlag('--allow-reset') || process.env['XLN_MESH_RESET_ALLOWED'] === '1',
     resetToken: process.env['XLN_MESH_RESET_TOKEN'] || '',
     deferInitialReset: hasFlag('--defer-initial-reset') || process.env['XLN_MESH_DEFER_INITIAL_RESET'] === '1',
@@ -181,5 +182,12 @@ export const parseArgs = (argv: readonly string[] = process.argv.slice(2)): Args
   };
   const unexpected = argv.findIndex((_, index) => !consumed.has(index));
   if (unexpected !== -1) throw new Error(`CLI_ARGUMENT_UNEXPECTED_AT:${unexpected + 1}`);
+  if (args.localGrowth) {
+    const urls = [args.relayUrl, args.publicWsBaseUrl, args.walletUrl, ...Object.values(args.rpcUrls).filter(Boolean)];
+    if (process.env['USE_ANVIL'] !== 'true' || host !== '127.0.0.1' || !urls.every(isLoopbackUrl))
+      throw new Error('LOCAL_GROWTH_REQUIRES_LOOPBACK_ANVIL');
+    if (!args.mmEnabled || HUB_NAMES.length !== 3) throw new Error('LOCAL_GROWTH_REQUIRES_THREE_HUBS_AND_MM');
+    if (process.env['XLN_WATCHTOWER_PRIVATE_KEY']) throw new Error('LOCAL_GROWTH_REQUIRES_SEPARATE_TEST_TOWERS');
+  }
   return args;
 };

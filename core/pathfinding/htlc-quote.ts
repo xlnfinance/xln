@@ -1,11 +1,12 @@
 import { CodedError } from '../protocol/errors/coded-error';
 import type { Profile } from '../entity/profile';
-import { getTokenCapacity } from './capacity';
+import { getTokenCapacity, mutualHubCapacity } from './capacity';
 import { calculateDirectionalFeePPM, sanitizeBaseFee, sanitizeFeePPM } from './fees';
 import { calculateRequiredInboundForDesiredForward } from '../protocol/htlc/utils';
 
 export type RoutingProfile = Pick<Profile, 'entityId' | 'accounts' | 'entityEncryptionPublicKey'> & {
-  metadata: Pick<Profile['metadata'], 'routingFeePPM' | 'baseFee'>;
+  metadata: Pick<Profile['metadata'], 'routingFeePPM' | 'baseFee'> &
+    Partial<Pick<Profile['metadata'], 'isHub' | 'profileHanko' | 'jurisdiction'>>;
 };
 
 /**
@@ -38,45 +39,24 @@ export const lookupUniqueRoutingProfile = (index: RoutingProfileIndex, entityId:
   return match;
 };
 
-/**
- * Capacity of the `from -> to` lane as the forwarder would see it.
- *
- * Only the side that opened an Account advertises it, so exactly one of the two
- * Profiles carries the row for any lane. The counterparty's row describes the
- * same bilateral Account from the other end, so its directions are the mirror
- * of the forwarder's and are swapped rather than refused.
- */
-const hopCapacity = (
-  index: RoutingProfileIndex,
-  from: string,
-  to: string,
-  tokenId: number,
-): { outCapacity: bigint; inCapacity: bigint } => {
-  const own = lookupUniqueRoutingProfile(index, from).accounts
-    .find(candidate => candidate.counterpartyId.toLowerCase() === to);
-  if (own) {
-    const capacity = getTokenCapacity(own.tokenCapacities, tokenId);
-    if (!capacity) {
-      throw new CodedError(
-        'HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED',
-        `HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${from}:${to}:${tokenId}`,
-      );
-    }
-    return { outCapacity: capacity.outCapacity, inCapacity: capacity.inCapacity };
-  }
-  const mirror = lookupUniqueRoutingProfile(index, to).accounts
-    .find(candidate => candidate.counterpartyId.toLowerCase() === from);
-  if (!mirror) {
+// Mirror a one-sided customer pin only. Hub pairs must match the graph.
+const hopCapacity = (index: RoutingProfileIndex, from: string, to: string, tokenId: number) => {
+  const owner = lookupUniqueRoutingProfile(index, from);
+  const peer = lookupUniqueRoutingProfile(index, to);
+  const own = owner.accounts.find(row => row.counterpartyId.toLowerCase() === to);
+  const mesh = owner.metadata.isHub && peer.metadata.isHub;
+  const row = own ?? (mesh ? undefined : peer.accounts.find(row => row.counterpartyId.toLowerCase() === from));
+  if (!row) {
     throw new CodedError('HTLC_PAYMENT_PROFILE_ACCOUNT_MISSING', `HTLC_PAYMENT_PROFILE_ACCOUNT_MISSING:${from}:${to}`);
   }
-  const capacity = getTokenCapacity(mirror.tokenCapacities, tokenId);
+  const capacity = mesh ? mutualHubCapacity(owner, peer, row, tokenId) : getTokenCapacity(row.tokenCapacities, tokenId);
   if (!capacity) {
     throw new CodedError(
       'HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED',
       `HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${from}:${to}:${tokenId}`,
     );
   }
-  return { outCapacity: capacity.inCapacity, inCapacity: capacity.outCapacity };
+  return own ? capacity : { outCapacity: capacity.inCapacity, inCapacity: capacity.outCapacity };
 };
 
 const feeForHop = (

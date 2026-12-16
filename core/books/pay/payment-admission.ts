@@ -1,4 +1,5 @@
 import { getAccountPerspective } from '../../account/state/perspective';
+import { mutualHubCapacity } from '../../pathfinding/capacity';
 import { sameAccountStateDomain } from '../../account/commitment/state-root';
 import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
 import { deriveDelta } from '../../account/utils';
@@ -118,24 +119,22 @@ const quoteOriginRoute = (index: RoutingProfileIndex, route: readonly string[], 
   }
 };
 
-/**
- * Domain of the `from -> to` lane as both Profiles describe it.
- *
- * Only the side that opened an Account advertises it, so a routed hop normally
- * has exactly one row. Where both sides advertise, the two rows must agree:
- * disagreeing domains mean the peers are settling on different jurisdictions
- * and the payment must not be routed through them.
- */
+// Validate all hops, including the first (which pays no routing fee).
 const hopAccountDomain = (
   index: RoutingProfileIndex,
   from: string,
   to: string,
+  tokenId: number,
   reject: (reason: string) => never,
 ): AccountStateDomain => {
-  const fromAccount = uniqueProfile(index, from).accounts
-    .find(row => row.counterpartyId.toLowerCase() === to);
-  const toAccount = uniqueProfile(index, to).accounts
-    .find(row => row.counterpartyId.toLowerCase() === from);
+  const owner = uniqueProfile(index, from);
+  const peer = uniqueProfile(index, to);
+  const fromAccount = owner.accounts.find(row => row.counterpartyId.toLowerCase() === to);
+  const toAccount = peer.accounts.find(row => row.counterpartyId.toLowerCase() === from);
+  if (owner.metadata.isHub && peer.metadata.isHub &&
+      (!fromAccount || !mutualHubCapacity(owner, peer, fromAccount, tokenId))) {
+    return reject(`HTLC_PAYMENT_PROFILE_ACCOUNT_MISSING:${from}:${to}`);
+  }
   if (fromAccount && toAccount) {
     if (!sameAccountStateDomain(fromAccount.domain, toAccount.domain)) {
       reject(`HTLC_PAYMENT_PROFILE_ACCOUNT_DOMAIN_MISMATCH:${from}:${to}`);
@@ -261,7 +260,7 @@ export const materializeOriginatedHtlcPayments = async (
       const domains = route.slice(0, -1).map((from, index) => {
         const to = route[index + 1];
         if (!to) rejectHtlcPayment('HTLC_PAYMENT_ROUTE_INVALID');
-        const domain = hopAccountDomain(profileIndex, from, to, rejectHtlcPayment);
+        const domain = hopAccountDomain(profileIndex, from, to, candidate.data.tokenId, rejectHtlcPayment);
         if (index === 0) {
           const localAccount = input.state.accounts.get(to);
           if (!localAccount || !sameAccountStateDomain(localAccount.state.domain, domain)) {
@@ -337,7 +336,7 @@ const assertOriginRouteEvidence = (
     const from = route[index];
     const to = route[index + 1];
     if (!from || !to) rejectHtlcPayment('HTLC_PAYMENT_ROUTE_INVALID');
-    const domain = hopAccountDomain(profileIndex, from, to, rejectHtlcPayment);
+    const domain = hopAccountDomain(profileIndex, from, to, tx.data.tokenId, rejectHtlcPayment);
     if (index === 0) {
       const local = input.state.accounts.get(to);
       if (!local || !sameAccountStateDomain(local.state.domain, domain)) {

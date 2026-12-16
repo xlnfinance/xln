@@ -98,13 +98,11 @@ import {
   BOOTSTRAP_POLL_MS,
   DEFAULT_ACCOUNT_TOKEN_IDS,
   getAccountReplica,
-  getBootstrapCreditAmount,
   getEntityReplicaById,
   HUB_DEFAULT_MIN_TRADE_SIZE,
   HUB_DEFAULT_SUPPORTED_PAIRS,
   hasAccount,
   hasLocalRuntimeWork,
-  hasPairMutualCredits,
   settleRuntimeFor,
   sleep,
   readStuckChainWork,
@@ -979,15 +977,7 @@ const advanceHubMeshBootstrap = async (input: HubMeshBootstrapInput): Promise<bo
     });
     await settleRuntimeFor(input.env, 45);
   }
-  const creditReady = peers.every(({ identity: peer }) =>
-    hasPairMutualCredits(
-      input.env,
-      input.bootstrap.entityId,
-      peer.entityId,
-      DEFAULT_ACCOUNT_TOKEN_IDS,
-      getBootstrapCreditAmount,
-    ),
-  );
+  const creditReady = buildPairHealth(input.env, input.bootstrap.entityId, mesh.configuredPeers).every(pair => pair.ready);
   if (!creditReady) return false;
   if (!input.milestones.creditReady) {
     finishTiming('mesh_credit', startedAtFor('mesh_credit') ?? startTiming('mesh_credit'));

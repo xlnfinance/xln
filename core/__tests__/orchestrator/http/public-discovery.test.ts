@@ -76,6 +76,20 @@ const jurisdictionNameOf = (entry: { metadata: Record<string, unknown> }): strin
 };
 
 describe('public discovery', () => {
+  test('the wallet directory keeps offline hubs visible without advertising them to routing clients', () => {
+    const child = makeHubChild();
+    child.proc = null;
+    const input = { hubChildren: [child], relayStore: createRelayStore('directory'), defaultJurisdiction: null };
+    expect(buildPublicHubDiscoveryPayload(input).hubs).toEqual([]);
+    const listing = buildPublicHubDiscoveryPayload({ ...input, includeOffline: true });
+    expect(listing.count).toBe(2);
+    for (const hub of listing.hubs) {
+      expect(hub.online).toBe(false);
+      expect(hub.routing?.recommended).not.toBe(true);
+      expect(hub.publicAccounts).toEqual([]);
+    }
+  });
+
   test('debug entities preserve all managed hub jurisdiction metadata', () => {
     const relayStore = createRelayStore('debug-test');
     const hubChildren = [makeHubChild()];

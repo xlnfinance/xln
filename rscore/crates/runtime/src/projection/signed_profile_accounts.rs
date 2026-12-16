@@ -14,9 +14,26 @@ fn tagged(value: &BigInt) -> Value {
 }
 fn floor(value: &BigInt) -> BigInt {
     if value <= &BigInt::from(0) {
-        BigInt::from(0)
-    } else {
-        value - value % 1000
+        return BigInt::from(0);
+    }
+    // Public hints retain at most two significant digits, with a 1,000-atom minimum step.
+    let exponent = value.to_string().len().saturating_sub(2).max(3);
+    let step = BigInt::from(10).pow(exponent as u32);
+    value - value % step
+}
+#[test]
+fn advertised_capacity_rounds_down() {
+    for (raw, advertised) in [
+        (-1, 0),
+        (0, 0),
+        (999, 0),
+        (1_000, 1_000),
+        (5_432, 5_000),
+        (20_999, 20_000),
+        (1_234_567, 1_200_000),
+        (999_999_999, 990_000_000),
+    ] {
+        assert_eq!(floor(&BigInt::from(raw)), BigInt::from(advertised));
     }
 }
 pub fn account_ids(state: &RuntimeEntityState) -> Result<Vec<AccountId>, String> {

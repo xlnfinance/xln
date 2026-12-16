@@ -117,8 +117,8 @@ const insertLocalAccount = (
 };
 
 /**
- * An Account is advertised only by the side that opened it, and only while the
- * Entity is under the Profile's advertised-account ceiling. Reaching the
+ * At genesis only the opener can pin. A receiving Hub can later consent via
+ * profile-update once the Account has a committed frame. Reaching the
  * ceiling must not fail the open: an Entity may hold far more Accounts than it
  * can route through, so the surplus is simply opened unadvertised.
  */

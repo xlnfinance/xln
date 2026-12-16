@@ -31,7 +31,7 @@ import {
   type Stack,
 } from '../runtime/hosted';
 import { warmXLN } from '../runtime/xln-loader';
-import { settleStackDiscovery } from '../runtime/stack-discovery';
+import { chooseFirstTestHub, firstTestHubs, settleStackDiscovery } from '../runtime/stack-discovery';
 import {
   DEFAULT_BRAINVAULT_SHARDS,
   TEST_NETWORK_SHARDS,
@@ -61,6 +61,7 @@ export function Gate() {
 
   /** The xln stack serving this page (local orchestrator or xln.finance); null on a static host. */
   const [stack, setStack] = useState<Stack | null | undefined>(undefined);
+  const [testHubId, setTestHubId] = useState('');
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [discoveryAttempt, setDiscoveryAttempt] = useState(0);
   const discoveryRef = useRef<{ startedAt: number; result: ReturnType<typeof settleStackDiscovery> } | null>(null);
@@ -99,7 +100,7 @@ export function Gate() {
   /** Without its network only a wallet already saved on this device opens, from its own state. */
   const networkFor = async (vaultId: string) => {
     const { stack: current, error: reason } = await resolveCurrentStack();
-    if (current) return { stack: current };
+    if (current) return { stack: vaults.some(vault => vault.id === vaultId) ? current : chooseFirstTestHub(current, testHubId) };
     if (restore || !vaults.some(vault => vault.id === vaultId)) throw new Error(reason ?? NO_STACK);
     return { stack: null, runtimeId: vaultId };
   };
@@ -201,7 +202,8 @@ export function Gate() {
   const learn = (): void => {
     void run(async () => {
       const { stack: activeStack } = await resolveCurrentStack();
-      await openFreshTestWallet({ stack: activeStack, onStep: setBusyStep });
+      if (!activeStack) throw new Error(NO_STACK);
+      await openFreshTestWallet({ stack: chooseFirstTestHub(activeStack, testHubId), onStep: setBusyStep });
       // Keep an outstanding approval link, including on reload after demo setup.
       const { hash } = window.location;
       navigate({ pathname: '/', hash: hash.startsWith('#xln-login?') ? hash : '' }, { replace: true });
@@ -572,7 +574,8 @@ export function Gate() {
         ) : null}
 
         {mode === 'landing' && (
-          <GateWelcome onMode={switchMode} onUnlock={unlockVault} onLearn={learn} testNetwork={testNetwork} />
+          <GateWelcome onMode={switchMode} onUnlock={unlockVault} onLearn={learn} testNetwork={testNetwork}
+            testHubs={stack ? firstTestHubs(stack) : []} testHubId={testHubId} onTestHub={setTestHubId} />
         )}
 
         {mode === 'create' && (

@@ -5,7 +5,7 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     required: { message: 'string', timestamp: 'integer' },
     optional: { metadata: 'record' },
   },
-  'profile-update': { required: { profile: 'record' } },
+  'profile-update': { required: { profile: 'record' }, optional: { pinPublicAccount: 'string' } },
   j_event: {
     required: {
       from: 'string', jurisdictionRef: 'string', baseHeight: 'integer',
@@ -17,7 +17,7 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     required: { targetEntityId: 'string', disputeConfig: 'record' },
     optional: {
       accountDomain: 'record', watchSeed: 'string', creditAmount: 'bigint',
-      tokenId: 'tokenId', rebalancePolicy: 'record',
+      tokenId: 'tokenId', pinPublic: 'boolean', rebalancePolicy: 'record',
     },
   },
   e2r: {

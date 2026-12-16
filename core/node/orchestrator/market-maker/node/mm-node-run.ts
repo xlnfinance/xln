@@ -74,6 +74,7 @@ import {
 } from '../../mesh/mesh-common';
 import {
   formatJurisdictionDisplayName,
+  jurisdictionTokenIds,
   requireJurisdictionBlockTimeMs,
   resolveMeshJurisdictionRpcBindings,
   resolveSecondaryJurisdictions,
@@ -139,6 +140,7 @@ import {
   resolveLocalApiUrl,
   resolvedArgs,
   sameJurisdiction,
+  canPairMakerLegs,
   waitForJurisdictionAdapter,
   yieldMarketMakerApi,
 } from './mm-node-core';
@@ -950,43 +952,27 @@ const initializeMarketMakerContexts = async (
   ensureJurisdictionReplica(env, jadapter, resolveImportedJurisdictionRpc(jurisdiction));
   setStartupPhase('token-catalog');
   await waitForTokenCatalog(jadapter);
-  const appendPairShards = async (
-    base: MarketMakerEntityContext,
-    targetJurisdiction: Parameters<typeof createMarketMakerEntityContext>[1],
+  const appendJurisdiction = async (
+    stack: typeof jurisdiction,
     signerLabel: string,
     profileName: string,
-    position: { x: number; y: number; z: number; jurisdiction?: string },
-  ): Promise<void> => {
-    const tokenIds = getMarketMakerTokenIds(buildMarketMakerTokenIdsByContext([base]), base);
-    const pairPlans = planMarketMakerIdentityLabels(signerLabel, profileName, tokenIds);
-    for (const plan of pairPlans.slice(1)) {
-      contexts.push(await createMarketMakerEntityContext(
-        env,
-        targetJurisdiction,
-        plan.signerLabel,
-        plan.profileName,
-        { ...position, x: position.x + plan.samePairIndex * 35 },
-        plan.samePairIndex,
-      ));
+    x: number,
+  ): Promise<MarketMakerEntityContext> => {
+    const [first, ...remaining] = planMarketMakerIdentityLabels(signerLabel, profileName, jurisdictionTokenIds(stack), resolvedArgs.localGrowth);
+    if (!first) throw new Error(`MARKET_MAKER_IDENTITY_MISSING:${stack.name}`);
+    const position = { x, y: -40, z: 120, jurisdiction: stack.name };
+    const primaryContext = await createMarketMakerEntityContext(env, stack, first, position);
+    if (contexts.length === 0) setActiveEntityId(primaryContext.entityId);
+    contexts.push(primaryContext);
+    for (const plan of remaining) {
+      contexts.push(await createMarketMakerEntityContext(env, stack, plan, {
+        ...position, x: x + plan.samePairIndex * 35, y: -40 - ((plan.maker ?? 1) - 1) * 35,
+      }));
     }
+    return primaryContext;
   };
   setStartupPhase('import-replica');
-  const primaryContext = await createMarketMakerEntityContext(
-    env,
-    jurisdiction,
-    resolvedArgs.signerLabel,
-    resolvedArgs.name,
-    { x: 0, y: -40, z: 120, jurisdiction: jurisdiction.name },
-  );
-  setActiveEntityId(primaryContext.entityId);
-  contexts.push(primaryContext);
-  await appendPairShards(
-    primaryContext,
-    jurisdiction,
-    resolvedArgs.signerLabel,
-    resolvedArgs.name,
-    { x: 0, y: -40, z: 120, jurisdiction: jurisdiction.name },
-  );
+  await appendJurisdiction(jurisdiction, resolvedArgs.signerLabel, resolvedArgs.name, 0);
 
   for (const [index, secondary] of resolveSecondaryJurisdictions(jurisdiction.rpc).entries()) {
     const secondaryName = String(secondary.name || `Secondary ${index + 1}`).trim();
@@ -995,20 +981,11 @@ const initializeMarketMakerContexts = async (
     setStartupPhase(`import-jurisdiction-${secondaryName}`);
     await importJurisdictionIfNeeded(env, secondary);
     setStartupPhase(`import-replica-${secondaryName}`);
-    const context = await createMarketMakerEntityContext(
-      env,
+    const context = await appendJurisdiction(
       secondary,
       `${resolvedArgs.signerLabel}:${secondaryName}`,
       `${resolvedArgs.name} ${secondaryDisplayName}`,
-      { x: 160 + index * 80, y: -40, z: 120, jurisdiction: secondaryName },
-    );
-    contexts.push(context);
-    await appendPairShards(
-      context,
-      secondary,
-      `${resolvedArgs.signerLabel}:${secondaryName}`,
-      `${resolvedArgs.name} ${secondaryDisplayName}`,
-      { x: 160 + index * 80, y: -40, z: 120, jurisdiction: secondaryName },
+      160 + index * 80,
     );
     nodeLog.debug('sibling_mm.ready', {
       jurisdiction: secondaryName,
@@ -1065,7 +1042,7 @@ const hasMarketMakerCrossAccountBacklog = (
       if (hasMarketMakerAccountBacklog(env, sourceContext.entityId, sourceHub.entityId)) return true;
     }
     for (const targetContext of crossContexts) {
-      if (sourceContext.entityId === targetContext.entityId || sameJurisdiction(sourceContext, targetContext)) continue;
+      if (!canPairMakerLegs(sourceContext, targetContext)) continue;
       for (const targetHub of selectMarketMakerHubsForContext(visibleHubs, targetContext)) {
         if (hasMarketMakerAccountBacklog(env, targetContext.entityId, targetHub.entityId)) return true;
       }
@@ -1233,7 +1210,7 @@ const buildMarketMakerCrossQuoteJobs = async (
     for (const targetContext of crossContexts) {
       await yieldMarketMakerApi();
       if (!shouldContinue()) return null;
-      if (sourceContext.entityId === targetContext.entityId || sameJurisdiction(sourceContext, targetContext)) continue;
+      if (!canPairMakerLegs(sourceContext, targetContext)) continue;
       const targetHubs = selectMarketMakerHubsForContext(visibleHubs, targetContext).filter(
         profile => mode === 'bootstrap' || !hasMarketMakerAccountBacklog(env, targetContext.entityId, profile.entityId),
       );

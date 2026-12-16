@@ -67,15 +67,34 @@ async function readWalletIdentity(page: Page): Promise<Omit<StackWallet, 'phrase
 /** Enter the wallet on the running stack with a fresh phrase; the account with the stack hub must exist on our side. */
 export async function enterStack(page: Page, providedPhrase?: string): Promise<StackWallet> {
   await page.goto('/');
+  const requested = process.env['XLN_E2E_FIRST_HUB'];
+  let selected: string | undefined;
+  if (requested) {
+    if (!/^H[123]$/.test(requested)) throw new Error('Invalid first test hub');
+    await page.getByTestId('gate-advanced').locator('summary').click();
+    const choices = page.getByTestId('gate-first-hub');
+    const option = choices.locator('option').filter({ hasText: new RegExp('^' + requested + ' ·') });
+    const id = await option.getAttribute('value');
+    if (!id) throw new Error('Missing test hub ID');
+    await choices.selectOption(id);
+    if (process.env['XLN_LOCAL_PROD_SMOKE_GROWTH'] === '1') {
+      await expect(page.getByTestId('gate-hub-reach')).toContainText('2 direct · 2 within two hops', { timeout: 3_000 });
+    }
+    selected = id;
+  }
   const phrase = providedPhrase ?? HDNodeWallet.createRandom().mnemonic?.phrase;
   if (!phrase) throw new Error('TEST_WALLET_MNEMONIC_MISSING');
   const identity = await importStackPhrase(page, phrase);
   await expect(page.getByTestId('account-row').first()).toBeVisible({ timeout: 90_000 });
-  if (process.env['XLN_HLT_ENGINE'] === 'rust') {
+  if (selected || process.env['XLN_HLT_ENGINE'] === 'rust') {
     const checkpoint = await readWalletCheckpoint(page);
-    expect(checkpoint.accounts, 'Fresh wallet must select exactly one native H1 Account').toHaveLength(1);
+    expect(checkpoint.accounts, 'Fresh wallet must select exactly one hub Account').toHaveLength(1);
     const account = checkpoint.accounts[0]!;
     const hubId = account.leftEntity === identity.entityId ? account.rightEntity : account.leftEntity;
+    if (selected) {
+      expect(hubId.toLowerCase()).toBe(selected);
+      console.log('FIRST_HUB_CONFIRMED', requested, hubId);
+    }
     await assertSelectedNativeHub(hubId);
   }
   return { phrase, ...identity };

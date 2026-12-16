@@ -2,6 +2,8 @@ import { normalizeRuntimeKey, type RelayStore } from '../../network/relay/store'
 import { compareStableText } from '../../../protocol/serialization';
 import type { HubChild } from '../orchestrator-types';
 import type { AccountRoleEvidenceSource } from '../../../account/config/dispute-config';
+import { hubReach } from '../../../entity/profile/hub-reach';
+import { HUB_MESH_TOKEN_ID } from '../mesh/mesh-common';
 
 export type PublicHubJurisdiction = {
   name: string;
@@ -24,6 +26,13 @@ export type PublicHubDiscoveryHub = {
   };
   lastUpdated: number;
   online: boolean;
+  routing?: {
+    tokenId: number;
+    peers: number;
+    reachable: number;
+    outCapacity: string;
+    recommended: boolean;
+  };
   /** Authority that proved the Hub role consumed by account clock builders. */
   roleSource: Extract<AccountRoleEvidenceSource, 'operator-config' | 'verified-gossip-profile'>;
 };
@@ -52,6 +61,7 @@ export const buildPublicHubDiscoveryPayload = (input: {
   hubChildren: HubChild[];
   relayStore: RelayStore;
   defaultJurisdiction: PublicHubJurisdiction | null;
+  includeOffline?: boolean;
   serverTime?: number;
 }): {
   ok: true;
@@ -64,9 +74,10 @@ export const buildPublicHubDiscoveryPayload = (input: {
   const hubsByEntityId = new Map<string, PublicHubDiscoveryHub>();
   const addHub = (hub: PublicHubDiscoveryHub): void => {
     const key = String(hub.entityId || '').trim().toLowerCase();
-    if (!key || !hub.online) return;
+    if (!key || (!hub.online && !input.includeOffline)) return;
     const existing = hubsByEntityId.get(key);
-    if (!existing || (hub.metadata.jurisdiction && !existing.metadata.jurisdiction)) {
+    if (!existing || (hub.online && !existing.online) ||
+        (hub.online === existing.online && hub.metadata.jurisdiction && !existing.metadata.jurisdiction)) {
       hubsByEntityId.set(key, hub);
     }
   };
@@ -132,7 +143,7 @@ export const buildPublicHubDiscoveryPayload = (input: {
     addHub({
       entityId: profile.entityId,
       runtimeId: runtimeId || profile.runtimeId || null,
-      name: String(profile.name || profile.entityId).trim(),
+      name: String(profile.metadata.hubName || profile.name || profile.entityId).trim(),
       bio: null,
       website: null,
       wsUrl: String(profile.wsUrl || '').trim() || null,
@@ -147,6 +158,17 @@ export const buildPublicHubDiscoveryPayload = (input: {
     });
   }
 
+  if (input.includeOffline) {
+    const online = new Set([...hubsByEntityId].filter(([, hub]) => hub.online).map(([id]) => id));
+    const profiles = Array.from(relayStore.gossipProfiles.values(), entry => entry.profile);
+    for (const [id, facts] of hubReach(profiles, online, HUB_MESH_TOKEN_ID)) {
+      const hub = hubsByEntityId.get(id);
+      if (hub) hub.routing = {
+        tokenId: HUB_MESH_TOKEN_ID, peers: facts.peers, reachable: facts.reachable,
+        outCapacity: facts.outCapacity.toString(), recommended: facts.recommended,
+      };
+    }
+  }
   const hubs = Array.from(hubsByEntityId.values())
     .sort((left, right) =>
       compareStableText(String(left.metadata.jurisdiction?.name || ''), String(right.metadata.jurisdiction?.name || '')) ||

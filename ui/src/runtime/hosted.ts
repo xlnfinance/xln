@@ -1,4 +1,5 @@
 import { asTokenId } from '@xln/core/protocol/units';
+import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { assertDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
 import { hasPasswordVault } from '@xln/frontend/lib/security/passwordVault';
 import { protectVaultSecrets } from '@xln/frontend/lib/security/vaultProtection';
@@ -57,6 +58,8 @@ export type StackHub = {
   online: boolean;
   jurisdictionName?: string;
   chainId?: number;
+  depositoryAddress?: string;
+  routing?: { peers: number; reachable: number; recommended: boolean };
 };
 /** `jurisdiction` is the primary (the entity's home chain); `jurisdictions` lists every active chain, primary first. */
 export type Stack = {
@@ -103,7 +106,7 @@ export function findReplicaState(env: RuntimeReplica, entityId: string) {
 }
 
 /** An openAccount for this pair is queued, in the Entity mempool, or in an open frame. */
-const openAccountPending = (env: RuntimeReplica, entityId: string, counterpartyId: string): boolean => {
+const openAccountPending = (env: RuntimeReplica, entityId: string, counterpartyId?: string): boolean => {
   const opensPair = (tx: EntityTx): boolean => entityTxOpensAccount(tx, counterpartyId);
   const replica = findReplicaState(env, entityId);
   return (
@@ -224,7 +227,7 @@ export async function detectStack(apiBase: string = window.location.origin): Pro
   if (!jurisdiction) return null;
   stackJurisdictionsCache.set(apiBase, jurisdictions);
   // Clearing a retired testnet is reported once, so it runs only when nothing after it can fail on I/O.
-  const payload = await fetchApi(apiBase, '/api/hubs');
+  const payload = await fetchApi(apiBase, '/api/hubs?includeOffline=1');
   const preflight = await reconcileRetiredTestnetPayload(jurisdictionsPayload, {
     development: import.meta.env.DEV,
     hostname: window.location.hostname,
@@ -236,12 +239,20 @@ export async function detectStack(apiBase: string = window.location.origin): Pro
     .map(hub => {
       const meta = asRecord(hub['metadata']);
       const jur = asRecord(meta['jurisdiction']);
+      const route = asRecord(hub['routing']);
+      const peers = route['peers'];
+      const reachable = route['reachable'];
+      const measured = route['tokenId'] === USDC &&
+        typeof peers === 'number' && Number.isSafeInteger(peers) && peers >= 0 &&
+        typeof reachable === 'number' && Number.isSafeInteger(reachable) && reachable >= peers;
       const jurisdictionName = typeof jur['name'] === 'string' && jur['name'].trim() ? jur['name'].trim() : undefined;
       const chainId = typeof jur['chainId'] === 'number' && Number.isSafeInteger(jur['chainId']) ? jur['chainId'] : undefined;
       return {
         entityId: String(hub['entityId']).toLowerCase(),
         name: String(hub['name'] || 'Hub'),
-        online: hub['online'] !== false,
+        online: hub['online'] === true,
+        ...(measured ? { routing: { peers, reachable, recommended: hub['online'] === true && peers > 0 && route['recommended'] === true } } : {}),
+        ...(typeof jur['depositoryAddress'] === 'string' ? { depositoryAddress: jur['depositoryAddress'] } : {}),
         ...(jurisdictionName ? { jurisdictionName } : {}),
         ...(chainId !== undefined ? { chainId } : {}),
       };
@@ -283,21 +294,12 @@ export async function openFirstHubAccount(
   // committed profile, including an explicitly published name, bio and website.
   const entityJurisdiction = env.state.eReplicas.get(`${entityId}:${signerId}`)?.state.config.jurisdiction;
   const matchingHubs = entityJurisdiction
-    ? stack.hubs.filter(entry =>
-        entry.chainId !== undefined
-          ? entry.chainId === entityJurisdiction.chainId
-          : entry.jurisdictionName
-            ? entry.jurisdictionName.toLowerCase() === entityJurisdiction.name.toLowerCase()
-            : false,
-      )
+    ? stack.hubs.filter(entry => sameJurisdictionIdentity(entry, entityJurisdiction))
     : stack.hubs;
-  const hubPool = matchingHubs.length > 0
-    ? matchingHubs
-    : !entityJurisdiction || !stack.hubs.some(entry => entry.jurisdictionName || entry.chainId !== undefined)
-      ? stack.hubs
-      : [];
-  const hub = hubPool.find(entry => entry.online) ?? hubPool[0];
-  if (hub && !accountReady(env, entityId, hub.entityId) && (await relayConnected(xln, env, owns))) {
+  const alreadyStarted = () => Boolean(findReplicaState(env, entityId)?.state.accounts.size) || openAccountPending(env, entityId);
+  if (alreadyStarted()) return;
+  const hub = matchingHubs.find(entry => entry.online);
+  if (hub && (await relayConnected(xln, env, owns))) {
     await prepareAccountRoutes(xln, env, [hub.entityId]);
     assertSessionOwned(owns);
     // The response clocks are signed into the Account for its whole life, so
@@ -323,7 +325,7 @@ export async function openFirstHubAccount(
       const rebalancePolicy = getOpenAccountRebalancePolicyData(USDC);
       // The user (or another tab) may have opened this Account while the
       // automatic open awaited the network; decide in the same turn as sending.
-      if (accountOpenedOrPending(env, entityId, hub.entityId)) return;
+      if (alreadyStarted()) return;
       await sendEntity(entityId, signerId, [
         {
           type: 'openAccount',
@@ -361,7 +363,10 @@ export async function openFirstHubAccount(
  * authenticates through one captured finalized target before the fence opens.
  * A failure keeps the fence closed and is shown, never retried silently.
  */
-export async function resumeWalletChainCatchup(env: RuntimeReplica, stack: Stack | null = null): Promise<void> {
+export async function resumeWalletChainCatchup(
+  env: RuntimeReplica, stack: Stack | null = null,
+  newOwners: readonly { entityId: string; signerId: string }[] = [],
+): Promise<void> {
   const owns = claimChainCatchupOwnership(() => getEmbeddedEnv() === env);
   try {
     const xln = await getXLN();
@@ -409,7 +414,7 @@ export async function resumeWalletChainCatchup(env: RuntimeReplica, stack: Stack
     if (!owns()) return;
     if (stack) {
       await Promise.all(
-        [...env.state.eReplicas.values()].map(owner =>
+        newOwners.map(owner =>
           openFirstHubAccount(xln, env, stack, owner.entityId, owner.signerId, owns),
         ),
       );
@@ -587,6 +592,8 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
         );
       }
     }
+    // Catch up every replica, but never grant fresh credit on unlock, recovery or reconnect.
+    let newOwners: { entityId: string; signerId: string }[] = [];
     if (!stack) {
       if (!findReplicaState(env, entityId) || !env.state.jReplicas.size) throw new Error('WALLET_LOCAL_STATE_MISSING');
       if (options.kind === 'test') assertDemoNetwork([...env.state.jReplicas.values()].map(chain => chain.chainId));
@@ -643,6 +650,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
         .map(chain => ({ chain, primary: chain.key === j.key, ...chainOwner(chain) }))
         .filter(item => !findReplicaState(env, item.entityId));
       const firstMissingEntity = missingEntities[0];
+      if (!options.recovery) newOwners = missingEntities;
       if (firstMissingEntity) {
         step(
           missingEntities.length === 1
@@ -684,7 +692,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
         );
       }
     }
-    void resumeWalletChainCatchup(env, stack);
+    void resumeWalletChainCatchup(env, stack, newOwners);
 
     step('Ready');
     clearManualGateFlag();

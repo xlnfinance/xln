@@ -5,7 +5,7 @@
 
 import type { Profile } from '../entity/profile';
 import { createStructuredLogger } from '../support/logger';
-import { getTokenCapacity } from './capacity';
+import { getTokenCapacity, mutualHubCapacity } from './capacity';
 import { calculateDirectionalFeePPM, sanitizeBaseFee, sanitizeFeePPM } from './fees';
 
 export interface AccountEdge {
@@ -68,13 +68,8 @@ export function buildNetworkGraph(
     nodes.add(profile.entityId);
   }
 
-  // Build edges from account relationships.
-  //
-  // Only the side that opened an Account advertises it, so a lane appears in
-  // exactly one Profile. The advertised row still describes the whole bilateral
-  // Account, so the reverse direction is recorded from the same row with the
-  // capacities mirrored; without it a Hub that never advertises its users would
-  // have no outbound edge to deliver on.
+  // A hub pair has two signed rows. Each supplies one forward edge bounded
+  // by its peer. A customer can advertise a private hub account alone.
   const edgesByFrom = new Map<string, AccountEdge[]>();
   const pushEdge = (edge: AccountEdge): void => {
     const existing = edgesByFrom.get(edge.from);
@@ -98,24 +93,18 @@ export function buildNetworkGraph(
     for (const account of profile.accounts) {
       const toEntity = account.counterpartyId;
 
-      // Only add if counterparty exists in network
-      if (!nodes.has(toEntity)) continue;
       const toProfile = profiles.get(toEntity);
-      if (toProfile && isHubLikeProfile(toProfile) && !hasRequiredRoutingMetadata(toProfile)) {
-        continue;
-      }
-
-      // Get capacities for this token
-      const tokenCapacity = getTokenCapacity(account.tokenCapacities, tokenId);
+      if (!toProfile || (isHubLikeProfile(toProfile) && !hasRequiredRoutingMetadata(toProfile))) continue;
+      const mesh = fromIsHubLike && isHubLikeProfile(toProfile);
+      const tokenCapacity = mesh
+        ? mutualHubCapacity(profile, toProfile, account, tokenId)
+        : getTokenCapacity(account.tokenCapacities, tokenId);
       if (!tokenCapacity) continue;
 
       const baseFee = sanitizeBaseFee(profile.metadata.baseFee);
       const basePpm = sanitizeFeePPM(profile.metadata.routingFeePPM, 1);
       const feePPM = calculateDirectionalFeePPM(basePpm, tokenCapacity.outCapacity, tokenCapacity.inCapacity);
 
-      // The one advertised row describes both directions of the bilateral
-      // Account. Each direction is independently usable: a zero outbound side
-      // must not discard a positive mirrored inbound side.
       if (
         tokenCapacity.outCapacity > 0n ||
         (funding?.sourceEntityId === fromEntity && funding.accountId === toEntity)
@@ -137,6 +126,7 @@ export function buildNetworkGraph(
         outbound: tokenCapacity.outCapacity,
         inbound: tokenCapacity.inCapacity,
       });
+      if (mesh) continue;
       const mirrorKey = `${toEntity}:${fromEntity}:${tokenId}`;
       if (!accountCapacities.has(mirrorKey)) {
         accountCapacities.set(mirrorKey, {
@@ -147,15 +137,14 @@ export function buildNetworkGraph(
           tokenCapacity.inCapacity > 0n ||
           (funding?.sourceEntityId === toEntity && funding.accountId === fromEntity)
         ) {
-          const mirrorProfile = profiles.get(toEntity);
           pushEdge({
             from: toEntity,
             to: fromEntity,
             tokenId,
             capacity: tokenCapacity.inCapacity,
-            baseFee: sanitizeBaseFee(mirrorProfile?.metadata.baseFee ?? 0n),
+            baseFee: sanitizeBaseFee(toProfile.metadata.baseFee ?? 0n),
             feePPM: calculateDirectionalFeePPM(
-              sanitizeFeePPM(mirrorProfile?.metadata.routingFeePPM ?? 1, 1),
+              sanitizeFeePPM(toProfile.metadata.routingFeePPM ?? 1, 1),
               tokenCapacity.inCapacity,
               tokenCapacity.outCapacity,
             ),

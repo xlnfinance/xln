@@ -3,18 +3,21 @@ import { ShellSwitcher } from './ShellSwitcher';
 import { useApp, type VaultMeta } from '../runtime/store';
 import { hashToAvatar } from '@xln/core/presentation/identity-display';
 import { isInactiveTabStandby } from '../../../frontend/src/lib/utils/control/activeTabLock';
-import { opensWithoutPassword } from '../runtime/hosted';
+import { opensWithoutPassword, type StackHub } from '../runtime/hosted';
 
 type Props = {
   onMode: (mode: 'create' | 'import' | 'remote') => void;
   onUnlock: (vault: VaultMeta) => void;
   onLearn: () => void;
   testNetwork: boolean;
+  testHubs: StackHub[];
+  testHubId: string;
+  onTestHub: (id: string) => void;
 };
 
 const identity = (vault: VaultMeta) => `${vault.name} · ${vault.id.slice(-8)}`;
 
-export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
+export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, testHubs, testHubId, onTestHub }: Props) {
   const vaults = useApp(s => s.vaults).filter(vault => vault.kind !== 'sandbox');
   const activeId = useApp(s => s.activeVaultId);
   const removeVault = useApp(s => s.removeVault);
@@ -120,6 +123,25 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
       </div>
       <details className="disclosure" data-testid="gate-advanced">
         <summary>Advanced options</summary>
+        {testNetwork && testHubs.length > 1 && (
+          <label className="field">
+            <span className="field-label">First hub for a new test account</span>
+            <select className="input" data-testid="gate-first-hub" value={testHubId} onChange={event => onTestHub(event.target.value)}>
+              <option value="">Automatic</option>
+              {testHubs.map(hub => (
+                <option key={hub.entityId} value={hub.entityId} disabled={!hub.online}>
+                  {hub.name} · {hub.entityId.slice(-8)}{hub.online ? '' : ' · offline'}
+                </option>
+              ))}
+            </select>
+            {testHubs.filter(hub => hub.entityId === testHubId && hub.routing).map(hub => (
+              <small key={hub.entityId} data-testid="gate-hub-reach">
+                {hub.routing?.recommended ? 'Recommended · ' : ''}{hub.routing?.peers} direct · {hub.routing?.reachable} within two hops.
+                {' '}Based on online hubs and advertised USDC capacity. Reported by the relay.
+              </small>
+            ))}
+          </label>
+        )}
         <div className="gate-shell-foot">
           <button type="button" className="btn quiet" onClick={() => onMode('remote')}>
             Connect a remote runtime

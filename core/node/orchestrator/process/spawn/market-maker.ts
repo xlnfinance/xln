@@ -27,7 +27,7 @@ import type { ManagedPeerIdentity } from '../../market-maker/identity-resolver';
 type LeaseManager = ReturnType<typeof createManagedRuntimeLeaseManager>;
 
 type MarketMakerSpawnerDeps = {
-  args: Pick<Args, 'host' | 'publicWsBaseUrl' | 'rpcUrl'>;
+  args: Pick<Args, 'host' | 'publicWsBaseUrl' | 'rpcUrl' | 'localGrowth'>;
   relayUrl: string;
   shardJurisdictionsPath: string;
   attached?: AttachedRecord | undefined;
@@ -103,6 +103,7 @@ export const createMarketMakerSpawner = (deps: MarketMakerSpawnerDeps) => async 
   const attached = deps.attached ? buildAttachedPlan(deps.attached, process.env) : undefined;
   const command = [
     'core/node/orchestrator/mm-node.ts',
+    ...(deps.args.localGrowth ? ['--local-growth'] : []),
     '--name',
     child.name,
     '--signer-label',

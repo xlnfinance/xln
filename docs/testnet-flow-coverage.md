@@ -4,6 +4,27 @@ This is the blocking user-flow matrix for the public testnet. BrowserVM is not a
 release blocker; these checks target the server/RPC runtime and the shared app
 UI.
 
+## Local growth rehearsal
+
+Run from the repository root on a free test stand.
+
+```sh
+bun run stand:status
+XLN_LOCAL_PROD_SMOKE_GROWTH=1 XLN_LOCAL_PROD_SMOKE_DIR="$(mktemp -d)/stand" \
+  bun run stand:run --reason local-growth --timeout-ms 60000 -- bun run prod:smoke:local
+```
+
+The local Anvil mesh starts H1–H3 and one quoting runtime. MM1–MM3 have
+separate signers and bilateral accounts for each pair on each hub. The
+`growth:ready` stage records `/api/info` → `localGrowth`. Group makers by
+`producerId`, then match the chain, depository and `samePairIndex`. A maker
+quotes both cross-chain legs using only its own accounts. Resting orders
+measure available liquidity. They contribute zero completed trades.
+
+WT1–WT3 store backups with separate receipt signers and databases on
+loopback ports released at shutdown. They do not send dispute transactions.
+All nine roles share a host and an operator. A host outage affects all nine.
+
 ## Pay
 
 Required E2E coverage:

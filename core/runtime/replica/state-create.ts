@@ -78,6 +78,8 @@ export const createRuntimeStateApi = (deps: RuntimeStateCreateDeps) => {
           if (
             !entityId ||
             !signerId ||
+            // Never shadow a certified hub profile with an unsigned local draft.
+            replica.state.profile.isHub ||
             getSignerPrivateKeyIfAvailable(env, signerId) === null ||
             profiles.has(entityId)
           ) {
