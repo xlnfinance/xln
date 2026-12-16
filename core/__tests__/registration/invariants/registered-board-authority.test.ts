@@ -2279,6 +2279,30 @@ describe('registered Entity certified board authority', () => {
       o => o.signerId.toLowerCase() === signerB && Boolean(o.jPrefixAttestations?.has(signerA)),
     )).toBe(true);
 
+    // B has not scanned the activation yet: the two boards share only the base, while A alone certifies block 3.
+    // A waits for B. A frame with the range of one board and the certificate of the other would halt the Runtime.
+    const behindHistory = recordValidatorJHistory(undefined, {
+      jurisdictionRef: getJEventJurisdictionRef(jurisdiction),
+      scannedThroughHeight: 2, tipBlockHash: registration.blockHash, headers: [], blocks: [],
+    }, stateB);
+    const behindB = buildLocalJPrefixAttestation(envB, {
+      entityId: registeredEntityId, signerId: signerB, state: withBoardAuthority(stateB, newConfig),
+      mempool: [], isProposer: false, jHistory: behindHistory,
+    });
+    if (!behindB) throw new Error('TEST_WAVE2_BEHIND_B_MISSING');
+    const withWork = createEntityFrameCandidateState(handoverAdmitRes.workingReplica.state);
+    const peerAccount = makeAccount(registeredEntityId, entity('72'), jurisdiction);
+    peerAccount.mempool.push({ type: 'set_credit_limit', data: { tokenId: 1, amount: 5n } });
+    putEntityAccountCandidate(withWork.accounts, entity('72'), peerAccount);
+    const waiting = await applyEntityInput(envA, {
+      ...handoverAdmitRes.workingReplica, state: commitEntityFrameCandidateState(withWork),
+    }, {
+      entityId: registeredEntityId, signerId: signerA, jPrefixAttestations: new Map([[signerB, behindB]]),
+    });
+    expect(waiting.outcome).toEqual({ kind: 'committed' });
+    expect(waiting.workingReplica.proposal).toBeUndefined();
+    expect(waiting.workingReplica.state.height).toBe(0);
+
     // Admit B's attestation onto A -> projectReplicaMeta omits future-board signer B while proposal opens cleanly.
     const attestationB = buildLocalJPrefixAttestation(
       envB,

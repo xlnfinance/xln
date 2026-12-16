@@ -169,11 +169,13 @@ const accountOf = (state: EntityState, counterpartyId: string): AccountReplica |
  * Both siblings must then skip the order, or one proposes a leg its pair can never join.
  * Admission never queues a lock without a funded row, so a missing row is not that race.
  * A signed settlement freezes an opening the same way, and only its submission, queued behind, ends that.
+ * A disputed Account never proposes again, and a frame on its way to the peer already spends its debits.
  */
 const openingStillFits = (account: AccountReplica, openingTxs: readonly AccountTx[]): boolean =>
-  openingTxs.every(tx => getSignedSettlementWorkspaceTxError(account, tx) === undefined && (tx.type !== 'cross_pull_lock'
+  (account.status ?? 'active') === 'active' && openingTxs.every(tx => getSignedSettlementWorkspaceTxError(account, tx) === undefined && (tx.type !== 'cross_pull_lock'
     || account.state.deltas.get(tx.data.tokenId) === undefined
-    || getPullCapacityError(account.state, tx.data.tokenId, tx.data.amount) === null));
+    || getPullCapacityError(account.state, tx.data.tokenId, tx.data.amount, queuedTokenDebit(
+      account, account.pendingFrame?.accountTxs ?? [], tx.data.tokenId, tx.data.amount < 0n)) === null));
 
 const crossJOpeningOrderId = (tx: AccountTx): string | undefined => {
   if (tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction) {

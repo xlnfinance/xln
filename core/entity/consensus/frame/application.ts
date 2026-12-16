@@ -576,9 +576,12 @@ async function materializeDeferredSettlementApprovals(
     // cannot drain. Waiting for an empty mempool then deadlocks the only exact
     // counter-Hanko that can finalize the settlement. Keep those txs queued;
     // proposeAccountFrame skips them and applies the counter-Hanko unchanged.
-    // A cross-market opening that cannot go yet does not drain either (null).
-    if (visible.mempool.length > 0 && !peerHankoPinsAccountState
-      && selectCrossJOpeningAccountProposalTxs(env, state, visible) !== null) continue;
+    // Work that cannot go now does not drain either: an opening without its sibling (null), a lock
+    // past the lock limit. Only an active Account moves at all.
+    if (visible.mempool.length > 0 && !peerHankoPinsAccountState) {
+      const selected = selectCrossJOpeningAccountProposalTxs(env, state, visible);
+      if ((visible.status ?? 'active') !== 'active' || (selected !== null && accountHasProposableMempool(visible, selected))) continue;
+    }
     const account = getEntityAccountForWrite(state.accounts, accountId);
     if (!account) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);
     const draft = buildSettlementHankoDraft(account, state, accountId, env);

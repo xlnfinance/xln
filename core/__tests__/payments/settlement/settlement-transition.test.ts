@@ -77,7 +77,7 @@ import { createDefaultDelta } from '../../../account/state/delta';
 import { LIMITS, TOKENS } from '../../../config/constants';
 import { getDefaultCreditLimit } from '../../../account/utils';
 import { projectSettlementDeltaOverrides } from '../../../account/settlement/settlement-projection';
-import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
+import { PersistentAccountStateMap, requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import {
   EntityAccountCandidateMap,
   PersistentEntityAccountMap,
@@ -710,7 +710,7 @@ describe('atomic settlement Account transition', () => {
     expect(approved.newState.deferredAccountProposals?.get(counterparty)).toBe(workspaceHash);
     expect(approved.newState.accounts.get(counterparty)?.mempool).toHaveLength(1);
 
-    // An opening whose sibling leg never came cannot drain, so it must not hold the approval back either.
+    // An opening whose sibling leg never came cannot drain, and neither can a lock past the lock limit: the approval passes both.
     const siblingHub = entity('46');
     const siblingJurisdiction = makeJurisdiction('settlement-transition-sibling', 31338, 'c6', 'd7');
     addReplica(env, makeState(siblingHub, signer, siblingJurisdiction), signer);
@@ -726,14 +726,21 @@ describe('atomic settlement Account transition', () => {
     const route = buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: 'waiting-opening', now: 1_000 });
     const pull = route.targetPull!;
     const drainedAccount = writableAccount(approved.newState, counterparty);
-    drainedAccount.mempool = [{ type: 'cross_pull_lock', data: {
+    const lock = (index: number) => ({
+      lockId: `0x${index.toString(16).padStart(64, '0')}`, hashlock: `0x${index.toString(16).padStart(64, '0')}`,
+      tokenId: 1, amount: 1n, timelock: 100_000n, revealBeforeHeight: 100,
+    });
+    drainedAccount.state.locks = PersistentAccountStateMap.fromEntries('locks', Array.from({ length: LIMITS.MAX_ACCOUNT_HTLC_LOCKS }, (_, index) => [
+      lock(index).lockId, { ...lock(index), senderIsLeft: true, createdHeight: 0, createdTimestamp: 1_000 },
+    ]));
+    drainedAccount.mempool = [{ type: 'htlc_lock', data: lock(LIMITS.MAX_ACCOUNT_HTLC_LOCKS) }, { type: 'cross_pull_lock', data: {
       pullId: pull.pullId, tokenId: pull.tokenId, amount: pull.signedAmount, fullHash: pull.fullHash, partialRoot: pull.partialRoot,
       crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'), crossJurisdictionRoute: route,
     } }];
     drainedAccount.proofHeader.nextProofNonce = 6;
     sealWritableAccounts(approved.newState);
     const materialized = await applyEntityFrameWithMaterializedTestInfraContext(env, approved.newState, [], 2_000);
-    const hankoTx = materialized.newState.accounts.get(counterparty)?.mempool[1];
+    const hankoTx = materialized.newState.accounts.get(counterparty)?.mempool[2];
     expect(materialized.newState.deferredAccountProposals?.has(counterparty)).toBe(false);
     expect(materialized.collectedHashes?.map(({ type }) => type)).toEqual(['dispute', 'profile']);
     expect(hankoTx).toMatchObject({
@@ -742,7 +749,7 @@ describe('atomic settlement Account transition', () => {
     });
 
     const signedAccount = writableAccount(materialized.newState, counterparty);
-    signedAccount.mempool.shift();
+    signedAccount.mempool.splice(0, 2);
     signedAccount.proofHeader.nextProofNonce = 7;
     sealWritableAccounts(materialized.newState);
     await expect(proposeAccountFrame(

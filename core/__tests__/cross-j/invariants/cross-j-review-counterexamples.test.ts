@@ -155,6 +155,18 @@ test('a waiting opening beside a full lock table is not work, and no leg goes wh
   expect(selectCrossJOpeningAccountProposalTxs(env, state, source)).toBeNull();
   sibling.state.lastFinalizedJHeight = height;
   expect(selectCrossJOpeningAccountProposalTxs(env, state, source)).toEqual(opening);
+
+  // The sibling Hub is paying its whole capacity away in a frame that its user has not acknowledged, or it disputes that user.
+  const payout = getTestAccountForWrite(target, entity('04'));
+  const payment: AccountTx = { type: 'direct_payment', data: {
+    tokenId: 1, amount: deriveDelta(payout.state.deltas.get(1)!, true).outCapacity, route: [target.entityId, entity('04')],
+    fromEntityId: target.entityId, toEntityId: entity('04'), deliveryMode: 'direct',
+  } };
+  payout.pendingFrame = { accountTxs: [payment] } as unknown as NonNullable<typeof payout.pendingFrame>;
+  expect(selectCrossJOpeningAccountProposalTxs(env, state, source)).toBeNull();
+  delete payout.pendingFrame;
+  payout.status = 'disputed';
+  expect(selectCrossJOpeningAccountProposalTxs(env, state, source)).toBeNull();
 });
 
 test('an opening waits behind a signed settlement, and the settlement submission never waits behind the opening', async () => {

@@ -122,8 +122,14 @@ const resolveFinalProposalJPrefix = (
           projectCommittedJPrefixRound(replica.jPrefixRound, replica.state)?.attestations ?? new Map(),
         )
       : null;
-  const blocked = Boolean(pendingConfig && !handoverSelected && !finalJPrefixCertificate && entityRequiresJPrefixCertificate(replica.state));
-  const shouldRoll = !blocked && isFrozenBaseJPrefixRollAuthorized(replica, finalJPrefixCertificate);
+  const shouldRoll = isFrozenBaseJPrefixRollAuthorized(replica, finalJPrefixCertificate);
+  // The transactions carry the range that both boards certified. The current board alone may certify
+  // another one, and a frame whose range and certificate differ halts the Runtime.
+  const carriedThroughHeight = proposalTxs.find(tx => tx.type === 'j_event')?.data.scannedThroughHeight
+    ?? replica.state.lastFinalizedJHeight;
+  const blocked = Boolean(pendingConfig && !handoverSelected && !shouldRoll && (finalJPrefixCertificate
+    ? finalJPrefixCertificate.selected.scannedThroughHeight !== carriedThroughHeight
+    : entityRequiresJPrefixCertificate(replica.state)));
   return {
     handoverSelected,
     blockedByJPrefix: blocked,
@@ -178,7 +184,8 @@ export const selectEntityProposal = async (
   replica: EntityReplica,
   options: EntityProposalSelectionOptions,
 ): Promise<EntityProposalSelection> => {
-  const pendingConfig = getPendingBoardHandoverConfig(replica.state, replica.mempool);
+  // Account work never carries a handover, so the current board alone decides it.
+  const pendingConfig = options.accountWorkOnly ? null : getPendingBoardHandoverConfig(replica.state, replica.mempool);
   const authorityReplica = pendingConfig
     ? { ...replica, state: withBoardAuthority(replica.state, pendingConfig) }
     : replica;
