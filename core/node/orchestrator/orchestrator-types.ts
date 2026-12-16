@@ -151,6 +151,8 @@ export type HubHealthPayload = {
     securityIncidents?: RuntimeSecurityIncidentTelemetry[];
   };
   quiescence?: RuntimeQuiescenceHealth;
+  /** Entities whose batch the chain does not confirm. */
+  stuckChainWork?: string[];
   p2p?: {
     directPeers?: Array<{ runtimeId: string; endpoint: string; open: boolean }>;
   };

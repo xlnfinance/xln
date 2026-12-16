@@ -67,6 +67,7 @@ export const createHealthRecomputer = (
     crossOk ? null : 'marketMakerCross',
     health.custody.ok ? null : 'custody',
     health.bootstrapReserves.ok ? null : 'bootstrapReserves',
+    health.degraded.includes('chainWork') ? 'chainWork' : null,
   ].filter((value): value is string => Boolean(value));
   if (!marketMaker.ok && sameChainOk && !crossOk) {
     warnCrossOnly({

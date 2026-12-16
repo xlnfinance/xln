@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  buildRuntimeHealthFailures,
   classifyRuntimeMarketMakerFailure,
 } from '../../../protocol/errors/failure-taxonomy';
 import { resolveRuntimeImportReadiness } from '../../../node/orchestrator/replica-import/runtime-import-readiness';
@@ -46,6 +47,12 @@ const baseReadyHealth = (): Pick<AggregatedHealth,
 describe('runtime import readiness gate', () => {
   test('allows import only after orchestrator reports a usable network', () => {
     expect(resolveRuntimeImportReadiness(baseReadyHealth())).toEqual({ ok: true });
+  });
+
+  test('a Hub batch the chain does not confirm keeps no wallet out', () => {
+    const degraded = ['chainWork'];
+    const health = { ...baseReadyHealth(), degraded, failures: buildRuntimeHealthFailures(degraded) };
+    expect(resolveRuntimeImportReadiness(health)).toEqual({ ok: true });
   });
 
   test('blocks import while market maker bootstrap is not fully offers-ready', () => {

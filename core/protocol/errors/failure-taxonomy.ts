@@ -84,6 +84,7 @@ const HEALTH_DEGRADED_CODES: Record<string, string> = {
   custody: 'CUSTODY_NOT_READY',
   bootstrapReserves: 'BOOTSTRAP_RESERVES_NOT_READY',
   bootstrapReserveTargets: 'BOOTSTRAP_RESERVE_TARGETS_NOT_READY',
+  chainWork: 'CHAIN_WORK_STUCK',
 };
 
 const TRANSPORT_FAILURE_CATEGORIES: Record<string, RuntimeFailureCategory> = {

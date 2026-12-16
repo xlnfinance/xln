@@ -128,6 +128,7 @@ export type LocalHealthResponse = {
     securityIncidents: ReturnType<(typeof import('../../../../runtime/observability/security-incidents'))['readRuntimeSecurityIncidentTelemetry']>;
   };
   quiescence: ReturnType<(typeof import('../../mesh/mesh-common'))['summarizeRuntimeQuiescence']>;
+  stuckChainWork: string[];
   p2p?: { directPeers: Array<{ runtimeId: string; endpoint: string; open: boolean }> };
   gossip: { visibleHubNames: string[]; visibleHubIds: string[]; ready: boolean };
   mesh: { ready: boolean; pairs: HubPairHealth[] };

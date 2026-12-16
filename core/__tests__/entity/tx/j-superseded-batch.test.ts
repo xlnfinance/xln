@@ -7,8 +7,9 @@ import { batchOpCount, createEmptyBatch, initJBatch, type JBatch } from '../../.
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEmptyEnv } from '../../../runtime';
-import type { EntityInput, EntityState, JurisdictionConfig } from '../../../entity/types';
+import type { EntityInput, EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
 import type { EntityRuntimeContext } from '../../../entity/runtime-context';
+import { readStuckChainWork } from '../../../node/orchestrator/mesh/mesh-common';
 import { installJurisdictions } from '../../helpers/cross-j';
 
 const entityId = `0x${'c5'.repeat(32)}`;
@@ -83,6 +84,27 @@ test('an aborted batch mined ahead of an urgent one releases the urgent one for 
   const next = await broadcast(env, urgent);
   expect(next.jBatchState!.sentBatch!.entityNonce).toBe(2);
   expect(next.jBatchState!.sentBatch!.batch.revealSecrets).toHaveLength(1);
+});
+
+test('a Hub that signs the same batch again and again still reports how long the chain is silent', async () => {
+  const { env, state } = open(pay(5n));
+  let current = await broadcast(env, state);
+  const stuckAt = (at: number): string[] => {
+    const runtime = createEmptyEnv('stuck-chain-work');
+    runtime.state.eReplicas = new Map([['hub', { state: current } as unknown as EntityReplica]]);
+    return readStuckChainWork(runtime, at);
+  };
+  for (let minute = 5; minute <= 10; minute += 5) {
+    current.timestamp = 1_000_000 + minute * 60_000;
+    current = await broadcast(env, await abort(env, current));
+  }
+  expect(stuckAt(1_600_000)).toEqual([]);
+  expect(stuckAt(1_600_001)).toEqual([entityId]);
+  const waitingForTurn = await abort(env, current);
+  current = waitingForTurn;
+  expect(stuckAt(1_600_001)).toEqual([entityId]);
+  await mined(current, current.jBatchState!.supersededBatches![0]!.batchHash, 1);
+  expect(stuckAt(9_000_000)).toEqual([]);
 });
 
 test('only one of two equal transfers leaves the queue when the batch with the first is mined', async () => {

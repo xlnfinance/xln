@@ -291,6 +291,13 @@ export function hasJBatchWork(state: JBatchState): boolean {
   return Boolean(state.recoveryBatches?.some(batch => !isBatchEmpty(batch))) || !isBatchEmpty(state.batch);
 }
 
+/** When the oldest batch still waiting for the chain was first signed. Signing it again does not restart the clock. */
+export function chainWaitStartedAt(state: JBatchState): number | null {
+  if (!state.sentBatch && !state.recoveryBatches?.length) return null;
+  const signed = [...(state.supersededBatches ?? []), ...(state.sentBatch ? [state.sentBatch] : [])];
+  return signed.length > 0 ? Math.min(...signed.map(batch => batch.firstSubmittedAt)) : null;
+}
+
 /** Preserve invalidated sent work without ever overflowing the editable draft. */
 const prependRecoveryBatch = (state: JBatchState, recovered: JBatch): void => {
   if (isBatchEmpty(recovered)) return;

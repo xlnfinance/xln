@@ -4,6 +4,7 @@ import type { RuntimeReplica } from '../../../runtime/types';
 import { buildDefaultEntitySwapPairs, deriveDelta, getTokenInfo } from '../../../account/utils';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
 import { getBootstrapTokenAmount } from '../../../jurisdiction/machine/config/bootstrap-economy';
+import { chainWaitStartedAt } from '../../../jurisdiction/machine/batch';
 import { getEntityReplicaById } from '../../../entity/replica/replica-lookup';
 import { findAccountByCounterparty } from '../../../account/state/account-lookup';
 import { assertEntityProposalAction } from '../../../entity/auth/authorization';
@@ -128,6 +129,21 @@ export const summarizeRuntimeQuiescence = (env: RuntimeReplica): RuntimeQuiescen
     pendingAccountFrames,
     accountMempoolTxs,
   };
+};
+
+/** Twice the wait for Ethereum finality plus one abort and its second sending. */
+const CHAIN_WORK_STUCK_MS = 600_000;
+
+/** Entities whose batch the chain does not confirm. Payments go on without it; deposits, exits and disputes do not. */
+export const readStuckChainWork = (env: RuntimeReplica, nowMs: number): string[] => {
+  const stuck = new Set<string>();
+  for (const { state } of env.state.eReplicas.values()) {
+    if (!state.jBatchState) continue;
+    const since = chainWaitStartedAt(state.jBatchState);
+    const late = since !== null && nowMs - since > CHAIN_WORK_STUCK_MS;
+    if (late || state.jBatchState.sentBatch?.terminalFailure) stuck.add(state.entityId);
+  }
+  return [...stuck];
 };
 
 export const settleRuntimeFor = async (env: RuntimeReplica, rounds = 30): Promise<void> => {

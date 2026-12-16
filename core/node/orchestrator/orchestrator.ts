@@ -1272,6 +1272,7 @@ const computeAggregatedHealth = (options: {
     custodyOk,
     bootstrapReservesOk,
     bootstrapReserveTargetsMet,
+    chainWorkOk: hubChildren.every(child => !child.lastHealth?.stuckChainWork?.length),
   });
   const failures = buildRuntimeHealthFailures(degraded).map(failure =>
     failure.code === 'MARKET_MAKER_NOT_READY' && aggregatedMarketMakerHealth.failure

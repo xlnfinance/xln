@@ -253,6 +253,8 @@ export const deriveAggregatedSystemStatus = (input: {
   custodyOk: boolean;
   bootstrapReservesOk: boolean;
   bootstrapReserveTargetsMet: boolean;
+  /** Payments go on without the chain, so a stuck batch calls the operator and leaves systemOk alone. */
+  chainWorkOk: boolean;
 }): Pick<AggregatedHealth, 'coreOk' | 'systemOk' | 'degraded'> => {
   const coreOk = input.storageOk && input.hubsOnline && input.hubMeshOk;
   const systemOk =
@@ -269,6 +271,7 @@ export const deriveAggregatedSystemStatus = (input: {
     input.marketMakerOk ? null : 'marketMaker',
     input.custodyOk ? null : 'custody',
     input.bootstrapReservesOk ? null : 'bootstrapReserves',
+    input.chainWorkOk ? null : 'chainWork',
   ].filter((value): value is string => Boolean(value));
   return { coreOk, systemOk, degraded };
 };

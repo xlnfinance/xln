@@ -107,6 +107,7 @@ import {
   hasPairMutualCredits,
   settleRuntimeFor,
   sleep,
+  readStuckChainWork,
   summarizeRuntimeQuiescence,
   waitUntil,
 } from './mesh/mesh-common';
@@ -845,6 +846,7 @@ const buildLocalHealth = (
       securityIncidents: readRuntimeSecurityIncidentTelemetry(env),
     },
     quiescence: summarizeRuntimeQuiescence(env),
+    stuckChainWork: readStuckChainWork(env, Date.now()),
     p2p: {
       directPeers: getP2PState(env).directPeers || [],
     },

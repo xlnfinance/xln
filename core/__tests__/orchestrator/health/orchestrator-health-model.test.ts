@@ -71,6 +71,7 @@ test('operational reserves keep live health ready below bootstrap targets, but e
     custodyOk: true,
     bootstrapReservesOk: true,
     bootstrapReserveTargetsMet: false,
+    chainWorkOk: true,
   };
   expect(deriveAggregatedSystemStatus(ready)).toEqual({ coreOk: true, systemOk: true, degraded: [] });
   expect(deriveAggregatedSystemStatus({ ...ready, bootstrapReservesOk: false })).toEqual({
@@ -78,12 +79,17 @@ test('operational reserves keep live health ready below bootstrap targets, but e
     systemOk: false,
     degraded: ['bootstrapReserves'],
   });
+  expect(deriveAggregatedSystemStatus({ ...ready, chainWorkOk: false })).toEqual({
+    coreOk: true,
+    systemOk: true,
+    degraded: ['chainWork'],
+  });
 });
 
 test('a disabled market maker does not degrade recomputed health', () => {
   const recompute = createHealthRecomputer(() => {});
   const health = {
-    coreOk: true,
+    coreOk: true, degraded: [],
     reset: { inProgress: false, lastError: null },
     storage: { ok: true },
     hubs: [{ online: true }],

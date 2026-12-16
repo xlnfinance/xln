@@ -35,7 +35,8 @@ export const resolveRuntimeImportReadiness = (
     'bootstrapReserves'
   >,
 ): RuntimeImportReadinessDecision => {
-  const degraded = Array.isArray(health.degraded) ? health.degraded : [];
+  // A wallet connects and pays while a Hub's batch waits for the chain.
+  const degraded = (Array.isArray(health.degraded) ? health.degraded : []).filter(reason => reason !== 'chainWork');
   const typedFailures = Array.isArray(health.failures)
     ? health.failures.filter(isRuntimeFailureSignal)
     : [];
