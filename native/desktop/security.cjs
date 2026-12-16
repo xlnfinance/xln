@@ -40,22 +40,15 @@ function isAllowedExternalUrl(url) {
 	}
 }
 
-function sanitizeNotificationText(value, defaultText, maxLength = 180) {
-	const text = String(value || defaultText).replace(/\s+/g, ' ').trim();
-	if (!text) return defaultText;
-	return text.length > maxLength ? `${text.slice(0, maxLength - 3)}...` : text;
-}
-
-function sanitizeNotificationPayload(payload = {}) {
-	return {
-		title: sanitizeNotificationText(payload.title, 'xln payment', 80),
-		body: sanitizeNotificationText(payload.body, 'Open xln to review.', 180),
-	};
+// The renderer can signal a receipt but cannot supply text for the lock screen.
+function paymentNotification(unread) {
+	if (!Number.isSafeInteger(unread) || unread < 1) throw new Error('XLN_DESKTOP_COUNT_INVALID');
+	return { title: 'XLN', body: `${unread} new payment${unread === 1 ? '' : 's'}. Open your wallet to review.` };
 }
 
 module.exports = {
 	buildDesktopCsp,
 	isAllowedExternalUrl,
-	sanitizeNotificationPayload,
+	paymentNotification,
 	setDesktopSecurityHeaders,
 };

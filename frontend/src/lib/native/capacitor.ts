@@ -9,6 +9,7 @@ import { PushNotifications } from '@capacitor/push-notifications';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { normalizeNativeDeepLinkPath } from './deeplink';
+import type { DesktopPaymentBridge } from '../stores/network/paymentTerminalMonitor';
 
 type NativeEventName =
   | 'xln-native-notification-status'
@@ -17,9 +18,8 @@ type NativeEventName =
 	| 'xln-native-push-token'
 	| 'xln-native-deeplink';
 
-type XlnDesktopBridge = {
+type XlnDesktopBridge = DesktopPaymentBridge & {
 	platform: 'desktop';
-	notifyPaymentWake?: (payload: { title: string; body: string; extra?: Record<string, unknown> }) => Promise<void>;
 	getPushWakeToken?: () => Promise<{ value: string; platform?: 'desktop' | 'web' } | string>;
 };
 

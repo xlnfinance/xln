@@ -5,12 +5,12 @@ const require = createRequire(import.meta.url);
 const {
 	buildDesktopCsp,
 	isAllowedExternalUrl,
-	sanitizeNotificationPayload,
+	paymentNotification,
 	setDesktopSecurityHeaders,
 } = require('../desktop/security.cjs') as {
 	buildDesktopCsp: () => string;
 	isAllowedExternalUrl: (url: string) => boolean;
-	sanitizeNotificationPayload: (payload?: Record<string, unknown>) => { title: string; body: string };
+	paymentNotification: (unread: unknown) => { title: string; body: string };
 	setDesktopSecurityHeaders: (res: { setHeader(name: string, value: string): void }) => void;
 };
 
@@ -32,14 +32,12 @@ describe('desktop shell security policy', () => {
 		expect(isAllowedExternalUrl('xln://pay?amount=1')).toBe(false);
 	});
 
-	test('notification IPC payload is bounded before it reaches Electron', () => {
-		const payload = sanitizeNotificationPayload({
-			title: ' '.repeat(10),
-			body: `pay\n${'x'.repeat(300)}`,
-		});
-		expect(payload.title).toBe('xln payment');
-		expect(payload.body.length).toBeLessThanOrEqual(180);
-		expect(payload.body).not.toContain('\n');
+	test('only a local count can reach the lock screen', () => {
+		expect(paymentNotification(1)).toEqual({ title: 'XLN', body: '1 new payment. Open your wallet to review.' });
+		expect(paymentNotification(2).body).toBe('2 new payments. Open your wallet to review.');
+		for (const invalid of [0, -1, NaN, 1.5, '1', { title: 'Pay 42 USDC', body: 'Sender' }]) {
+			expect(() => paymentNotification(invalid)).toThrow('XLN_DESKTOP_COUNT_INVALID');
+		}
 	});
 
 	test('sets browser hardening headers', () => {

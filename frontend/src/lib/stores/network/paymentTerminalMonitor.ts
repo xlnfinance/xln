@@ -6,6 +6,8 @@ export const PAYMENT_TERMINAL_EVENT_NAMES = [
 
 export type PaymentTerminalEventName = typeof PAYMENT_TERMINAL_EVENT_NAMES[number];
 
+export type DesktopPaymentBridge = { paymentReceived: () => void };
+
 export type PaymentTerminalLog = {
   id: number;
   message: string;
@@ -47,6 +49,7 @@ export type PaymentTerminalReadRequest = {
 type PaymentTerminalMonitorDeps = {
   readPage: (request: PaymentTerminalReadRequest) => Promise<PaymentTerminalReceiptPage>;
   onEvent: (event: PaymentTerminalEvent) => void;
+  onIncoming?: () => void;
   onError: (error: unknown) => void;
   cursorStore?: Map<string, number>;
   seenEventStore?: Map<string, number>;
@@ -106,6 +109,7 @@ const terminalEventFromLog = (
 };
 
 class PaymentTerminalMonitor {
+  private readonly onIncoming: (() => void) | undefined;
   private readonly waitBeforeRetry: () => Promise<void>;
   private readonly isRetryableGapError: (error: unknown) => boolean;
   private readonly maxGapRetries: number;
@@ -121,6 +125,8 @@ class PaymentTerminalMonitor {
   private paused = true;
 
   constructor(private readonly deps: PaymentTerminalMonitorDeps) {
+    const desktop = (globalThis as { xlnDesktop?: DesktopPaymentBridge }).xlnDesktop;
+    this.onIncoming = deps.onIncoming ?? desktop?.paymentReceived;
     this.waitBeforeRetry = deps.waitBeforeRetry ?? defaultWaitBeforeRetry;
     this.isRetryableGapError = deps.isRetryableGapError ?? defaultIsRetryableGapError;
     this.maxGapRetries = deps.maxGapRetries ?? DEFAULT_MAX_GAP_RETRIES;
@@ -240,6 +246,8 @@ class PaymentTerminalMonitor {
         if (this.seenEventStore.has(key)) continue;
         this.deps.onEvent(event);
         this.rememberEvent(key, receipt.height);
+        // Both wallet shells use this durable cursor. Never send the receipt to the OS.
+        if (event.name === 'HtlcReceived') this.onIncoming?.();
       }
     }
   }

@@ -15,6 +15,7 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIosRuntime } from './build-ios-runtime';
+import { runtimeDigest } from '../../ui/tools/offline-copy';
 
 type Platform = 'ios' | 'android' | 'desktop' | 'extension';
 type ArtifactStatus = 'built' | 'synced' | 'reused';
@@ -34,6 +35,7 @@ type NativeBuildOptions = {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const FRONTEND = path.join(ROOT, 'frontend');
 const BUILD_DIR = path.join(FRONTEND, 'build');
+const UI_DIST = path.join(ROOT, 'ui/dist');
 const NATIVE_DIR = path.join(ROOT, 'native');
 const DIST_DIR = path.join(NATIVE_DIR, 'dist');
 const ARTIFACT_MANIFEST = path.join(DIST_DIR, 'native-artifacts.json');
@@ -55,7 +57,7 @@ Targets:
   all        mobile + desktop + extension
 
 Flags:
-  --no-build     Reuse an existing frontend/build artifact
+  --no-build     Reuse frontend/build and, for desktop, the hosted ui/dist build
   --open         Open the native IDE/shell after sync
   --smoke        Launch desktop shell once and exit
   --package      Produce signed release packages; missing signing/notarization fails closed
@@ -561,13 +563,7 @@ function packageDesktopApp(): NativeArtifact[] {
 		recursive: true,
 		filter: source => !source.includes(`${path.sep}.DS_Store`),
 	});
-	const uiDistDir = path.join(ROOT, 'ui/dist');
-	if (existsSync(path.join(uiDistDir, 'index.html'))) {
-		cpSync(uiDistDir, path.join(resourcesApp, 'ui/dist'), {
-			recursive: true,
-			filter: source => !source.includes(`${path.sep}.DS_Store`),
-		});
-	}
+	cpSync(UI_DIST, path.join(resourcesApp, 'ui/dist'), { recursive: true });
 	updateDesktopInfoPlist(appPath);
 	pruneGeneratedNoise(appPath);
 	const identity = String(process.env.XLN_MACOS_CODESIGN_IDENTITY);
@@ -629,9 +625,33 @@ function desktopLaunchCommand(artifact: NativeArtifact | null): [string, string[
 	return ['bunx', ['electron', 'native/desktop/main.cjs'], ROOT];
 }
 
+// A stale or standalone React build can load the wrong Runtime or request
+// assets outside its hosted prefix. Verify both shells before signing.
+export function assertDesktopWallets(uiDir: string, frontend: string): void {
+	const digest = runtimeDigest(frontend);
+	for (const shell of ['ui', 'ui2']) {
+		const dir = shell === 'ui' ? uiDir : path.join(uiDir, shell);
+		const html = readFileSync(path.join(dir, 'index.html'), 'utf8');
+		if (!html.includes(`src="/${shell}/assets/`)) throw new Error(`DESKTOP_WALLET_BASE_MISMATCH:${shell}`);
+		for (const bundle of ['runtime', 'account-worker']) {
+			const hosted = readFileSync(path.join(dir, 'assets', `${bundle}-${digest}.js`));
+			if (!hosted.equals(readFileSync(path.join(frontend, `${bundle}.js`)))) {
+				throw new Error(`DESKTOP_RUNTIME_MISMATCH:${shell}:${bundle}`);
+			}
+		}
+	}
+}
+
 function prepareDesktop(flags: Set<string>): NativeArtifact[] {
 	const main = path.join(NATIVE_DIR, 'desktop/main.cjs');
 	if (!existsSync(main)) throw new Error(`Missing ${main}`);
+	if (!flags.has('--no-build')) {
+		run('bun', ['run', 'build:hosted'], path.join(ROOT, 'ui'), {
+			...process.env, NODE_ENV: 'production', XLN_UI_STACK_ORIGIN: '', XLN_UI_DIAGNOSTICS: '0',
+			XLN_UI_BUILD_DIR: UI_DIST, XLN_UI_RUNTIME_BUNDLE_DIR: BUILD_DIR,
+		});
+	}
+	assertDesktopWallets(UI_DIST, BUILD_DIR);
 	const artifacts: NativeArtifact[] = [];
 	const packageArtifacts = flags.has('--package') ? packageDesktopApp() : [];
 	artifacts.push(...packageArtifacts);

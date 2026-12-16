@@ -3,8 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('xlnDesktop', {
 	platform: 'desktop',
 	shell: 'electron',
-	notifyPaymentWake(payload) {
-		return ipcRenderer.invoke('xln-desktop-notify-payment-wake', payload);
+	paymentReceived() {
+		ipcRenderer.send('xln-desktop-payment-received');
 	},
 	getVersion() {
 		return ipcRenderer.invoke('xln-desktop-version');

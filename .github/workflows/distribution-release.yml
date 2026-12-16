@@ -54,7 +54,14 @@ jobs:
         working-directory: frontend
       - run: bun install --frozen-lockfile
         working-directory: jurisdictions
+      - run: bun install --frozen-lockfile
+        working-directory: ui
       - run: bun run release:launcher:verify
+      - run: bun run build:hosted
+        working-directory: ui
+        env:
+          NODE_ENV: production
+          XLN_UI_STACK_ORIGIN: ''
       - name: Install macOS release signing identity
         env:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}

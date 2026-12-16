@@ -1,15 +1,13 @@
-const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, powerMonitor, safeStorage, shell } = require('electron');
 const fs = require('node:fs');
 const http = require('node:http');
 const https = require('node:https');
 const net = require('node:net');
 const path = require('node:path');
 const tls = require('node:tls');
-const {
-	isAllowedExternalUrl,
-	sanitizeNotificationPayload,
-	setDesktopSecurityHeaders,
-} = require('./security.cjs');
+const { isAllowedExternalUrl, setDesktopSecurityHeaders } = require('./security.cjs');
+const { installWalletTray } = require('./tray.cjs');
+const { walletEntryPath, listenForWallet, readDesktopPrefs, writeDesktopPrefs, QuitGuard } = require('./profile.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 const WEB_DIR = path.resolve(process.env.XLN_DESKTOP_WEB_DIR || path.join(ROOT, 'frontend/build'));
@@ -22,9 +20,10 @@ const RECOVERY_LOOKUP_RE = /^(?:0x)?([0-9a-f]{64})$/i;
 
 let activeUpstream = DEFAULT_UPSTREAM;
 let mainWindow = null;
+let walletTray = null;
 let staticServer = null;
 let serverBaseUrl = '';
-let isQuitting = false;
+const quit = new QuitGuard();
 let pendingDeepLink = null;
 let smokeTimer = null;
 
@@ -112,15 +111,11 @@ function resolveAsset(requestUrl) {
 	} catch {
 		pathname = '/';
 	}
-	if (pathname === '/ui' || pathname.startsWith('/ui/')) {
-		if (hasFlagshipUi()) {
-			const sub = pathname === '/ui' ? '/' : pathname.slice(3);
-			return resolveInDir(UI_DIR, sub, path.join(UI_DIR, 'index.html'));
-		}
-	}
 	if (pathname === '/') pathname = hasFlagshipUi() ? '/ui/' : '/app';
-	if (pathname === '/ui/' && hasFlagshipUi()) {
-		return path.join(UI_DIR, 'index.html');
+	const wallet = pathname.match(/^\/(ui2?)(\/.*)?$/);
+	if (wallet) {
+		const dir = wallet[1] === 'ui' ? UI_DIR : path.join(UI_DIR, 'ui2');
+		return resolveInDir(dir, wallet[2] || '/', path.join(dir, 'index.html'));
 	}
 	return resolveInDir(WEB_DIR, pathname, path.join(WEB_DIR, 'index.html'));
 }
@@ -185,70 +180,61 @@ function proxyWebSocketUpgrade(req, clientSocket, head) {
 	clientSocket.on('error', closeBoth);
 }
 
-function startStaticServer() {
-	return new Promise((resolve, reject) => {
-		if (!fs.existsSync(path.join(WEB_DIR, 'index.html')) && !hasFlagshipUi()) {
-			reject(new Error(`Missing web build in ${WEB_DIR} and ${UI_DIR}. Build frontend or ui first.`));
+async function startStaticServer() {
+	if (!fs.existsSync(path.join(WEB_DIR, 'index.html')) && !hasFlagshipUi()) {
+		throw new Error(`Missing web build in ${WEB_DIR} and ${UI_DIR}. Build frontend or ui first.`);
+	}
+
+	staticServer = http.createServer((req, res) => {
+		let pathname = '/';
+		try {
+			pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
+		} catch {
+			pathname = '/';
+		}
+		if (isProxyPath(pathname)) {
+			proxyHttpRequest(req, res);
+			return;
+		}
+		const filePath = resolveAsset(req.url || '/');
+		if (!filePath) {
+			res.writeHead(403);
+			res.end('Forbidden');
 			return;
 		}
 
-		staticServer = http.createServer((req, res) => {
-			let pathname = '/';
-			try {
-				pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
-			} catch {
-				pathname = '/';
-			}
-			if (isProxyPath(pathname)) {
-				proxyHttpRequest(req, res);
+		fs.readFile(filePath, (err, data) => {
+			if (err) {
+				res.writeHead(404);
+				res.end('Not found');
 				return;
 			}
-			const filePath = resolveAsset(req.url || '/');
-			if (!filePath) {
-				res.writeHead(403);
-				res.end('Forbidden');
-				return;
-			}
-
-			fs.readFile(filePath, (err, data) => {
-				if (err) {
-					res.writeHead(404);
-					res.end('Not found');
-					return;
-				}
-				res.setHeader('Cache-Control', 'no-store');
-				res.setHeader('Content-Type', mimeTypes.get(path.extname(filePath)) || 'application/octet-stream');
-				setDesktopSecurityHeaders(res);
-				res.end(data);
-			});
-		});
-
-		staticServer.on('upgrade', (req, socket, head) => {
-			proxyWebSocketUpgrade(req, socket, head);
-		});
-
-		staticServer.once('error', reject);
-		staticServer.listen(0, '127.0.0.1', () => {
-			const address = staticServer.address();
-			if (!address || typeof address === 'string') {
-				reject(new Error('Could not bind XLN desktop server'));
-				return;
-			}
-			serverBaseUrl = `http://127.0.0.1:${address.port}`;
-			resolve(serverBaseUrl);
+			res.setHeader('Cache-Control', 'no-store');
+			res.setHeader('Content-Type', mimeTypes.get(path.extname(filePath)) || 'application/octet-stream');
+			setDesktopSecurityHeaders(res);
+			res.end(data);
 		});
 	});
+
+	staticServer.on('upgrade', (req, socket, head) => {
+		proxyWebSocketUpgrade(req, socket, head);
+	});
+
+	serverBaseUrl = await listenForWallet(staticServer, isSmokeMode() ? null : prefsFilePath());
 }
 
 function showMainWindow() {
-	if (!mainWindow) return;
+	if (!serverBaseUrl) return;
+	if (!mainWindow) return createWindow(serverBaseUrl);
+	if (process.platform === 'darwin' && app.isHidden()) app.show();
 	if (mainWindow.isMinimized()) mainWindow.restore();
 	mainWindow.show();
 	mainWindow.focus();
 }
 
 function navigateTo(routePath) {
-	if (!mainWindow || !serverBaseUrl) return;
+	if (!serverBaseUrl) return;
+	if (!mainWindow) return createWindow(serverBaseUrl, routePath);
 	mainWindow.loadURL(`${serverBaseUrl}${routePath}`);
 	showMainWindow();
 }
@@ -263,6 +249,7 @@ function sendDeepLink(url) {
 	if (!url) return;
 	if (!mainWindow || mainWindow.webContents.isLoading()) {
 		pendingDeepLink = url;
+		if (!mainWindow) showMainWindow();
 		return;
 	}
 	mainWindow.webContents.send('xln-desktop-deeplink', url);
@@ -289,7 +276,7 @@ function createMenu() {
 				{ role: 'hideOthers' },
 				{ role: 'unhide' },
 				{ type: 'separator' },
-				{ role: 'quit' },
+				{ role: 'quit', label: 'Quit XLN…' },
 			],
 		},
 		{
@@ -298,7 +285,7 @@ function createMenu() {
 				{
 					label: 'Flagship Wallet (React /ui/)',
 					accelerator: 'CmdOrCtrl+1',
-					click: () => navigateTo('/ui/'),
+					click: () => navigateTo(walletEntryPath(true, false)),
 				},
 				{
 					label: 'Network Observer (Svelte /app)',
@@ -354,7 +341,7 @@ function createMenu() {
 	]));
 }
 
-function createWindow(baseUrl) {
+function createWindow(baseUrl, entryPath = walletEntryPath(hasFlagshipUi(), false)) {
 	mainWindow = new BrowserWindow({
 		width: 1380,
 		height: 900,
@@ -371,6 +358,8 @@ function createWindow(baseUrl) {
 			nodeIntegration: false,
 			sandbox: true,
 			webSecurity: true,
+			// The connected wallet owns the Runtime, including its payment deadlines.
+			backgroundThrottling: false,
 		},
 	});
 
@@ -406,20 +395,30 @@ function createWindow(baseUrl) {
 			pendingDeepLink = null;
 			sendDeepLink(url);
 		}
-		finishSmoke(0, 'XLN_ELECTRON_SMOKE_READY');
+		if (isSmokeMode()) {
+			if (!walletTray || walletTray.isDestroyed()) return finishSmoke(1, 'XLN_TRAY_MISSING');
+			if (process.platform === 'darwin' && walletTray.getTitle() !== 'XLN') return finishSmoke(1, 'XLN_TRAY_TITLE_MISSING');
+			const contents = mainWindow.webContents;
+			showMainWindow();
+			mainWindow.close();
+			if (contents.isDestroyed() || mainWindow.isVisible()) return finishSmoke(1, 'XLN_TRAY_HIDE_FAILED');
+			showMainWindow();
+			if (!mainWindow.isVisible() || mainWindow.webContents !== contents) return finishSmoke(1, 'XLN_TRAY_RESTORE_FAILED');
+			finishSmoke(0, 'XLN_ELECTRON_SMOKE_READY');
+		}
 	});
 	mainWindow.on('close', (event) => {
-		if (isQuitting) return;
+		if (quit.quitting) return;
 		event.preventDefault();
 		mainWindow.hide();
 	});
 
-	const entryPath = hasFlagshipUi() ? '/ui/' : '/app';
-	mainWindow.loadURL(`${baseUrl}${entryPath}`);
+	mainWindow.loadURL(baseUrl + entryPath);
 }
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
+	if (isSmokeMode()) finishSmoke(1, 'XLN_ELECTRON_SMOKE_PROFILE_BUSY');
 	app.quit();
 } else {
 	app.on('second-instance', (_event, argv) => {
@@ -432,8 +431,24 @@ if (!gotLock) {
 		sendDeepLink(url);
 	});
 
-	app.on('before-quit', () => {
-		isQuitting = true;
+	app.on('before-quit', async event => {
+		if (quit.quitting || !mainWindow) return;
+		event.preventDefault();
+		if (!quit.request()) return;
+		try {
+			const { response } = await dialog.showMessageBox({
+				type: 'warning',
+				message: 'Quit XLN and stop this wallet?',
+				detail: 'This device will stop receiving payments until you reopen and unlock your wallet. Close the window instead to keep it running.',
+				buttons: ['Keep running', 'Quit XLN'],
+				defaultId: 0,
+				cancelId: 0,
+			});
+			if (quit.respond(response)) app.quit();
+		} catch (error) {
+			quit.respond(0);
+			dialog.showErrorBox('XLN is still running', error.message);
+		}
 	});
 
 	app.whenReady().then(async () => {
@@ -443,34 +458,29 @@ if (!gotLock) {
 			contents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
 			contents.session.setPermissionCheckHandler(() => false);
 		});
-		installProtocolHandler();
+		if (!isSmokeMode()) installProtocolHandler();
 		createMenu();
-		const baseUrl = await startStaticServer();
-		createWindow(baseUrl);
+		powerMonitor.on('shutdown', () => { quit.quitting = true; });
+		await startStaticServer();
+		walletTray = installWalletTray({
+			iconPath: path.join(WEB_DIR, 'favicon-32x32.png'),
+			baseUrl: serverBaseUrl, getWindow: () => mainWindow, showWallet: showMainWindow,
+		});
+		const loginLaunch = process.platform === 'darwin' && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin;
+		const entry = walletEntryPath(hasFlagshipUi(), loginLaunch && !pendingDeepLink && !isSmokeMode());
+		if (entry) createWindow(serverBaseUrl, entry);
+	}).catch(error => {
+		if (isSmokeMode()) return finishSmoke(1, `XLN_DESKTOP_START_FAILED ${error.message}`);
+		dialog.showErrorBox('XLN could not open your wallet', error.message);
+		app.exit(1);
 	});
 
-	app.on('activate', () => {
-		if (!mainWindow) return;
-		showMainWindow();
-	});
+	app.on('activate', showMainWindow);
 
 	app.on('will-quit', () => {
 		if (staticServer) staticServer.close();
 	});
 }
-
-ipcMain.handle('xln-desktop-notify-payment-wake', (_event, payload = {}) => {
-	if (!Notification.isSupported()) return { ok: false, reason: 'notifications-unsupported' };
-	const safePayload = sanitizeNotificationPayload(payload);
-	const notification = new Notification({
-		title: safePayload.title,
-		body: safePayload.body,
-		silent: false,
-	});
-	notification.on('click', showMainWindow);
-	notification.show();
-	return { ok: true };
-});
 
 ipcMain.handle('xln-desktop-version', () => app.getVersion());
 
@@ -511,24 +521,8 @@ function prefsFilePath() {
 	return path.join(app.getPath('userData'), 'desktop-prefs.json');
 }
 
-function readDesktopPrefs() {
-	try {
-		const raw = fs.readFileSync(prefsFilePath(), 'utf8');
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' ? parsed : {};
-	} catch {
-		return {};
-	}
-}
-
-function writeDesktopPrefs(next) {
-	const target = prefsFilePath();
-	fs.mkdirSync(path.dirname(target), { recursive: true });
-	fs.writeFileSync(target, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
-}
-
 function getRecoveryDir() {
-	const prefs = readDesktopPrefs();
+	const prefs = readDesktopPrefs(prefsFilePath());
 	const customDir = typeof prefs.recoveryDir === 'string' && prefs.recoveryDir.trim()
 		? path.resolve(prefs.recoveryDir.trim())
 		: null;
@@ -580,8 +574,8 @@ ipcMain.handle('xln-desktop-pick-recovery-dir', async () => {
 	});
 	if (result.canceled || !result.filePaths?.[0]) return { canceled: true, dir };
 	const selected = path.resolve(result.filePaths[0]);
-	const prefs = readDesktopPrefs();
-	writeDesktopPrefs({ ...prefs, recoveryDir: selected });
+	const prefs = readDesktopPrefs(prefsFilePath());
+	writeDesktopPrefs(prefsFilePath(), { ...prefs, recoveryDir: selected });
 	return { canceled: false, dir: selected };
 });
 

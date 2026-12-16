@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runtimeDigest } from '../../ui/tools/offline-copy';
 import {
+	assertDesktopWallets,
 	expandTargets,
 	parseNativeBuildOptions,
 	requiredNativeToolCommands,
@@ -8,6 +12,30 @@ import {
 } from '../../scripts/native/build-platforms';
 
 describe('native build pipeline options', () => {
+	test('desktop rejects a standalone wallet and a different worker under the correct release name', () => {
+		const root = mkdtempSync(join(tmpdir(), 'xln-wallet-bundle-'));
+		const ui = join(root, 'ui');
+		const ledger = join(ui, 'ui2');
+		try {
+			const parts = ['runtime', 'account-worker'];
+			for (const name of parts) writeFileSync(join(root, name + '.js'), name);
+			const digest = runtimeDigest(root);
+			for (const dir of [ui, ledger]) {
+				mkdirSync(join(dir, 'assets'), { recursive: true });
+				for (const name of parts) writeFileSync(join(dir, 'assets', `${name}-${digest}.js`), name);
+			}
+			writeFileSync(join(ui, 'index.html'), '<script src="/ui/assets/main.js"></script>');
+			writeFileSync(join(ledger, 'index.html'), '<script src="/assets/main.js"></script>');
+			expect(() => assertDesktopWallets(ui, root)).toThrow('DESKTOP_WALLET_BASE_MISMATCH:ui2');
+			writeFileSync(join(ledger, 'index.html'), '<script src="/ui2/assets/main.js"></script>');
+			assertDesktopWallets(ui, root);
+			writeFileSync(join(ledger, 'assets', `account-worker-${digest}.js`), 'different');
+			expect(() => assertDesktopWallets(ui, root)).toThrow('DESKTOP_RUNTIME_MISMATCH:ui2:account-worker');
+		} finally {
+			rmSync(root, { recursive: true });
+		}
+	});
+
 	test('defaults to both mobile shells from the shared frontend build', () => {
 		expect(parseNativeBuildOptions([]).targets).toEqual(['ios', 'android']);
 		expect(expandTargets(['mobile'])).toEqual(['ios', 'android']);
