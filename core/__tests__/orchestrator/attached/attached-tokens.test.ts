@@ -67,12 +67,13 @@ test('a record without a usable list stops the start instead of borrowing the ca
   expect(() => jurisdictionTokenIds({ name: 'TRON', chainId: TRON })).toThrow('JURISDICTION_trx_TOKENS_IDS_INVALID');
 });
 
-test('the market maker quotes only pairs whose assets exist on both chains', () => {
+test('the market maker quotes only assets that exist on both chains and share one committed rate', () => {
   attach(tokens('USDT', 'WETH', 'USDC'), tokens('USDT'));
   const [evm, tron] = [jurisdictionTokenIds({ chainId: 1 }), jurisdictionTokenIds({ chainId: TRON })];
   expect(planMarketMakerIdentityLabels('mm-1', 'MM', tron)).toEqual([{ samePairIndex: 0, signerLabel: 'mm-1', profileName: 'MM' }]);
   expect(planMarketMakerIdentityLabels('mm-1', 'MM', evm)).toHaveLength(3);
   expect(buildMarketMakerOfferSpecs([address('77')], tron)).toEqual([]);
-  expect(buildMarketMakerCrossTokenPairs(evm, tron)).toEqual([1, 2, 3].map(sourceTokenId => ({ sourceTokenId, targetTokenId: 1 })));
-  expect(buildMarketMakerCrossTokenPairs(tron, evm)).toEqual([1, 2, 3].map(targetTokenId => ({ sourceTokenId: 1, targetTokenId })));
+  expect(buildMarketMakerOfferSpecs([address('77')], evm).every(spec => spec.pairId === '1/3')).toBe(true);
+  expect(buildMarketMakerCrossTokenPairs(evm, tron)).toEqual([1, 3].map(sourceTokenId => ({ sourceTokenId, targetTokenId: 1 })));
+  expect(buildMarketMakerCrossTokenPairs(tron, evm)).toEqual([1, 3].map(targetTokenId => ({ sourceTokenId: 1, targetTokenId })));
 });

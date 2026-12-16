@@ -41,6 +41,8 @@ import {
   getLiveJAdapter,
   getLiveJAdapterEntries,
 } from '../../../../runtime/j-submit/live-jadapters';
+import { getTokenUsdMicros } from '../../../../jurisdiction/machine/config/usd-reference-rate';
+import { asTokenId } from '../../../../protocol/units';
 import { getJurisdictionIdentityRef } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { getJurisdictionStackId, requireJurisdictionChainId } from '../../../../jurisdiction/machine/jurisdiction-stack';
 import { type DirectWebSocket } from '../../../network/p2p/direct-runtime-bun';
@@ -839,7 +841,11 @@ export const normalizePositiveTokenIds = (tokenIds: readonly number[]): number[]
 
 // The MM quotes only off an explicit pair price policy. The default policy mid
 // is 1.0000, which would list e.g. WETH/TRX at one TRX per WETH.
+// On real chains it quotes only assets with the same committed rate: that rate is
+// a constant, so any other ladder sells the hub's reserve at a stale price.
 const hasMarketMakerPricePolicy = (baseTokenId: number, quoteTokenId: number): boolean =>
+  (process.env['XLN_JURISDICTIONS_SHA256'] === undefined ||
+    getTokenUsdMicros(asTokenId(baseTokenId)) === getTokenUsdMicros(asTokenId(quoteTokenId))) &&
   hasSwapPairPolicyForDimensions(
     baseTokenId,
     quoteTokenId,
