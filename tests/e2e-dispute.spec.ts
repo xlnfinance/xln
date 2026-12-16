@@ -6,7 +6,7 @@ import type { RuntimeAdapterInspection } from '../ui/src/runtime/adapter';
  * These tests prove that a disputed bilateral account can be started from the UI, finalized into reserve,
  * permanently closed, and restored after reload without losing batch history.
  */
-import { test, expect, type Page } from './global-setup.mts';
+import { allowBrowserIssue, test, expect, type Page } from './global-setup.mts';
 import { Wallet } from 'ethers';
 import { timedStep } from './utils/e2e-timing.mts';
 import { APP_BASE_URL, resetProdServer } from './utils/e2e-baseline';
@@ -273,15 +273,11 @@ async function waitForUnixSeconds(page: Page, targetTimestamp: number, syncBrows
     }
   }
   if (syncBrowserClock) {
-    const hostMs = await page.evaluate(() => Math.round(performance.timeOrigin + performance.now()));
-    const deltaMs = (targetTimestamp + 1) * 1000 - hostMs;
-    if (deltaMs > 0) {
-      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
-      try {
-        await page.clock.fastForward(deltaMs);
-      } finally {
-        await page.clock.resume();
-      }
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+    try {
+      await page.clock.fastForward(Math.max(0, (targetTimestamp + 1) * 1000 - (await page.evaluate(() => Date.now()))));
+    } finally {
+      await page.clock.resume();
     }
   }
 }
@@ -853,7 +849,8 @@ test.describe('E2E Dispute Flow', () => {
 
     // Reload hard-assert: WAL restore keeps finalized dispute + batch history.
     await timedStep('dispute.reload_page', async () => {
-      await page.clock.setSystemTime(Date.now());
+      // This wallet lives in T, an hour ahead of the relay, which rightly refuses its hello. The restore needs no peer.
+      allowBrowserIssue({ type: 'console', message: /WS_RELAY_FATAL.*Hello timestamp skew too large/ });
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'Continue', exact: true }).click();
       await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);

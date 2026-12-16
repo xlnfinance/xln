@@ -25,7 +25,6 @@ export XLN_WATCHTOWER_ENABLE_LAST_RESORT="${XLN_WATCHTOWER_ENABLE_LAST_RESORT:-1
 # Operator-trusted self-hosted TVM chain ids (comma-separated). Public TRON ids are built in.
 export XLN_WATCHTOWER_TRON_CHAIN_IDS="${XLN_WATCHTOWER_TRON_CHAIN_IDS:-}"
 export XLN_WATCHTOWER_OPERATOR_API="${XLN_WATCHTOWER_OPERATOR_API:-0}"
-export XLN_WATCHTOWER_PRIVATE_KEY_FILE="${XLN_WATCHTOWER_PRIVATE_KEY_FILE:-$RDB_ROOT/watchtower/private-key}"
 
 # Push-wake (detect DisputeStarted -> notify victim device). Default OFF so the
 # tower keeps its current behavior until an operator opts in and wires a sender.
@@ -39,12 +38,11 @@ export XLN_PUSH_WEBHOOK_TOKEN="${XLN_PUSH_WEBHOOK_TOKEN:-}"
 
 mkdir -p "$(dirname "$XLN_WATCHTOWER_DB_PATH")"
 if [ -z "${XLN_WATCHTOWER_PRIVATE_KEY:-}" ]; then
-  mkdir -p "$(dirname "$XLN_WATCHTOWER_PRIVATE_KEY_FILE")"
-  if [ ! -f "$XLN_WATCHTOWER_PRIVATE_KEY_FILE" ]; then
-    umask 077
-    "$XLN_START_BUN" -e "const { Wallet } = await import('ethers'); console.log(Wallet.createRandom().privateKey)" > "$XLN_WATCHTOWER_PRIVATE_KEY_FILE"
-  fi
-  export XLN_WATCHTOWER_PRIVATE_KEY="$(tr -d '\r\n' < "$XLN_WATCHTOWER_PRIVATE_KEY_FILE")"
+  # A tower without gas stores appointments and can never act on one. Both chains fund this account at genesis.
+  xln_export_chain_mnemonic "$REPO_ROOT" "$RDB_ROOT"
+  XLN_WATCHTOWER_PRIVATE_KEY="$("$XLN_START_BUN" -e "const { deriveAnvilDevPrivateKey } = await import('./core/node/orchestrator/support/anvil-dev-accounts.ts'); console.log(deriveAnvilDevPrivateKey(5))")"
+  export XLN_WATCHTOWER_PRIVATE_KEY
+  unset ANVIL_MNEMONIC
 fi
 xln_kill_by_port "$XLN_WATCHTOWER_PORT" start-watchtower
 

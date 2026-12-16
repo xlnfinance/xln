@@ -33,6 +33,10 @@ const MANAGED_RUNTIME_PARENT_SECRET_ENV = [
   'XLN_MESH_RESET_TOKEN',
   // Tower identity and the account that pays for last-resort disputes.
   'XLN_WATCHTOWER_PRIVATE_KEY',
+  // Every Hub's operator key and the key that owns the contracts. A child that
+  // signs on the chain is given its own; the public web services get none.
+  'ANVIL_MNEMONIC',
+  'JADAPTER_DEV_PRIVATE_KEY',
 ] as const;
 
 export const buildManagedRuntimeChildSecretEnv = (

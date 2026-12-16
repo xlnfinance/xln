@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import { createEmptyEnv, hasRuntimeWork, waitForRuntimeProcessingIdle } from '../../runtime';
 import { waitForPromiseBeforeTimeout } from '../../runtime/loop/loop-drain';
 import { createRuntimeFrameTransaction, publishRuntimeFrameTransaction } from '../../runtime/frame/transaction';
@@ -8,7 +8,7 @@ import { resolveNextWallClockWakeTimestamp } from '../../runtime/mempool/work';
 import { yieldRuntimeIoTurn } from '../../runtime/replica/platform';
 import type { RuntimeInput } from '../../runtime/types';
 import { sleep } from '../../support/boundary-guards';
-import { getPerfMs } from '../../support/time';
+import { getPerfMs, getWallClockMs } from '../../support/time';
 import type { EntityTx } from '../../types/entity-tx';
 
 const trader = '0x' + '1'.repeat(64);
@@ -120,7 +120,7 @@ test('the offer window overlaps the frame interval and starts at the first ingre
   try {
     if (!run.env.infrastructure) throw new Error('TEST_RUNTIME_INFRASTRUCTURE_MISSING');
     run.env.runtimeConfig = { minFrameDelayMs: 450, loopIntervalMs: 1 };
-    run.env.infrastructure.lastFrameStartedAt = Date.now();
+    run.env.infrastructure.lastFrameStartedAt = getPerfMs();
     const first = command(offer('during-frame-delay'));
     const second = command(offer('near-deadline'));
     const started = getPerfMs();
@@ -252,3 +252,28 @@ for (const key of ['maxEntityInputsPerFrame', 'maxEntityTxsPerFrame'] as const) 
     }
   });
 }
+
+test('a deadline that passed while the computer slept is served within seconds of its waking', async () => {
+  const env = createEmptyEnv(null);
+  const served = Promise.withResolvers<void>();
+  let dueAt: number | null = getWallClockMs() + 3_600_000;
+  const loop = createRuntimeLifecycleApi({
+    waitForRuntimeProcessingIdle,
+    hasRuntimeWork: () => dueAt !== null && dueAt <= getWallClockMs(),
+    getNextWallClockWakeTimestamp: () => dueAt,
+    async processRuntime() {
+      dueAt = null;
+      served.resolve();
+    },
+  });
+  loop.startRuntimeLoop(env);
+  try {
+    await yieldRuntimeIoTurn();
+    // The system clock moved on; timers and `performance` stood still.
+    setSystemTime(dueAt + 1);
+    expect(await waitForPromiseBeforeTimeout(served.promise, 8_000)).toBe(true);
+  } finally {
+    setSystemTime();
+    expect(await loop.stopRuntimeLoopAndWait(env, 1_500)).toBe(true);
+  }
+}, 12_000);

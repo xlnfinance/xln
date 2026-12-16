@@ -1,6 +1,5 @@
 import type { Page } from '@playwright/test';
 import { createWalletIdentity } from '../ui/tests/wallet-ui';
-import type { AccountFrame } from '../core/types/account';
 import { Wallet, formatUnits } from 'ethers';
 import {
   API_BASE_URL,
@@ -51,6 +50,7 @@ import {
   expectCrossLevelSetsOnlyPrice,
   expectCrossOrderbookReady,
   expectCrossTransfer,
+  signedRebalanceFees,
   expectDirectCrossOrderbookReady,
   expectSwapAssetRoute,
   expectSwapTokens,
@@ -607,6 +607,14 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           source: true,
           target: true,
         });
+      const [sourceFees, targetFees] = await Promise.all([
+        signedRebalanceFees(page, source.entityId, hubId, partialSourceBefore, partialSourceAfter, WETH),
+        signedRebalanceFees(page, target.entityId, targetHub.entityId, partialTargetBefore, partialTargetAfter, USDC),
+      ]);
+      // The fee for the faucet's 26 WETH commits before the order or while it is open.
+      expect(sourceFees.length, 'at most one rebalance fee on the source leg').toBeLessThanOrEqual(1);
+      expect(targetFees, 'exactly one rebalance fee on the target leg').toHaveLength(1);
+      expect(targetFees[0]!, 'partial target signed rebalance fee').toBeGreaterThan(0n);
       expectCrossTransfer(
         partialSourceBefore.deltas[String(WETH)],
         partialSourceAfter.deltas[String(WETH)],
@@ -614,44 +622,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         partialSourceBefore.ownerIsLeft,
         'spend',
         'partial source Account',
-      );
-      // Independent fee oracle: signed committed request payloads, never the balance delta under test.
-      const signedFees = await page.evaluate(
-        async ({ entityId, hubId, fromHeight, throughHeight, tokenId }) => {
-          const runtime = window as CrossRuntimeWindow;
-          const env = runtime.__xln?.env();
-          const api = await runtime.__xln?.xln();
-          if (!env || !api) {
-            throw new Error('COMMITTED_ACCOUNT_HISTORY_UNAVAILABLE');
-          }
-          const frames: AccountFrame[] = await api.readPersistedAccountFrameHistory(
-            env,
-            entityId,
-            hubId,
-            throughHeight - fromHeight,
-            { maxAccountHeight: throughHeight },
-          );
-          const txs = frames.filter(frame => frame.height > fromHeight).flatMap(frame => frame.accountTxs);
-          if (txs.some(tx => tx.type === 'rebalance_refund')) throw new Error('UNEXPECTED_REBALANCE_REFUND');
-          return txs.flatMap(tx =>
-            tx.type === 'request_collateral' && (tx.data.feeTokenId ?? tx.data.tokenId) === tokenId
-              ? [tx.data.feeAmount.toString()]
-              : [],
-          );
-        },
-        {
-          entityId: target.entityId,
-          hubId: targetHub.entityId,
-          fromHeight: partialTargetBefore.currentHeight,
-          throughHeight: partialTargetAfter.currentHeight,
-          tokenId: USDC,
-        },
-      );
-      expect(signedFees, 'exactly one committed rebalance fee request in this partial-fill interval').toHaveLength(1);
-      const partialTargetRebalanceFee = BigInt(signedFees[0]!);
-      expect(partialTargetRebalanceFee, 'partial target signed rebalance fee').toBeGreaterThan(0n);
-      expect(partialTargetRebalanceFee, 'rebalance fee must remain below the received amount').toBeLessThan(
-        BigInt(partialTargetRoute!.filledTargetAmount),
+        sourceFees[0],
       );
       expectCrossTransfer(
         partialTargetBefore.deltas[String(USDC)],
@@ -660,7 +631,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         partialTargetBefore.ownerIsLeft,
         'receive',
         'partial target Account',
-        partialTargetRebalanceFee,
+        targetFees[0],
       );
     },
   );

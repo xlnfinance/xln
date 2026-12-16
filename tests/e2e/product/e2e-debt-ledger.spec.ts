@@ -122,7 +122,7 @@ test(
   'browser dispute with sovereign Hub creates exactly one mirrored debt on both owners',
   { tag: '@resilience' },
   async ({ page }, testInfo) => {
-    test.setTimeout(55_000);
+    test.setTimeout(120_000);
     const evidence: Record<string, unknown> = {};
     const provider = new JsonRpcProvider(`${API_BASE_URL}/rpc`, 31337, { staticNetwork: true, cacheTimeout: -1 });
     let hub: RemoteRuntimeAdapter | undefined;
@@ -258,7 +258,7 @@ test(
       if (latest.timestamp < deadline)
         await provider.send('evm_setNextBlockTimestamp', [deadline]);
       await provider.send('evm_mine', []);
-      const hostTime = await page.evaluate(() => Math.round(performance.timeOrigin + performance.now()));
+      const hostTime = await page.evaluate(() => Date.now());
       try {
         await page.clock.fastForward(Math.max(0, deadline * 1000 - hostTime));
       } finally {

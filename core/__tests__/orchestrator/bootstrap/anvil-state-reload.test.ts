@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { keccak256 } from 'ethers';
+import { HDNodeWallet, keccak256, Wallet } from 'ethers';
 
 import { safeStringify } from '../../../protocol/serialization';
 import { stopProcess, type ManagedChildProcess } from '../../../scripts/e2e/harness/e2e-managed-process';
@@ -191,4 +191,54 @@ test('every non-test Anvil start disables CREATE2 deployer injection', () => {
     const starts = source.split(ANVIL_SPAWN).length - 1;
     expect({ path, flags: source.split(NO_CREATE2_INJECTION).length - 1 >= starts }).toEqual({ path, flags: true });
   }
+});
+
+test('a chain with its own mnemonic gives the public test accounts nothing and listens on loopback only', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'xln-anvil-keys-'));
+  const port = await reservePort();
+  const own = Wallet.createRandom();
+  const mnemonicPath = join(root, 'chain.mnemonic');
+  await writeFile(mnemonicPath, `${own.mnemonic!.phrase}\n`, { mode: 0o600 });
+  const child = spawn('bash', [join(REPO_ROOT, 'scripts/operations/start-anvil.sh')], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env, ANVIL_PORT: String(port), ANVIL_STATE: join(root, 'anvil-state.json'),
+      ANVIL_LOG: join(root, 'anvil.log'), ANVIL_TMPDIR: join(root, 'tmp'), XLN_CHAIN_MNEMONIC_FILE: mnemonicPath,
+    },
+  }) as ManagedChildProcess;
+  try {
+    const rpcUrl = `http://127.0.0.1:${port}`;
+    for (let attempt = 0; ; attempt += 1) {
+      if (await rpcCall(rpcUrl, 'eth_chainId').catch(() => null) === '0x7a69') break;
+      if (attempt === 200) throw new Error('ANVIL_KEYS_TEST_NOT_READY');
+      await Bun.sleep(50);
+    }
+    const ownAccount = HDNodeWallet.fromPhrase(own.mnemonic!.phrase, undefined, "m/44'/60'/0'/0/0").address;
+    expect(await rpcCall(rpcUrl, 'eth_getBalance', [STACK_DEPLOYER, 'latest'])).toBe('0x0');
+    expect(BigInt(String(await rpcCall(rpcUrl, 'eth_getBalance', [ownAccount, 'latest'])))).toBeGreaterThan(0n);
+    // The orchestrator empties the chain before it deploys the contracts; the keys must survive that.
+    await rpcCall(rpcUrl, 'anvil_reset');
+    expect(await rpcCall(rpcUrl, 'eth_getBalance', [STACK_DEPLOYER, 'latest'])).toBe('0x0');
+    expect(BigInt(String(await rpcCall(rpcUrl, 'eth_getBalance', [ownAccount, 'latest'])))).toBeGreaterThan(0n);
+    const listeners = spawnSync('sh', [join(REPO_ROOT, 'scripts/lib/lsof.sh'), '-nP', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).stdout;
+    expect(listeners).toContain(`127.0.0.1:${port}`);
+    expect(listeners).not.toContain(`*:${port}`);
+  } finally {
+    await stopProcess(child);
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test('a production chain never falls back to the public mnemonic', () => {
+  const read = (env: Record<string, string>, state = '/var/lib/xln/jdb/anvil-state.json') => spawnSync('bash', [
+    '-c', 'set -euo pipefail; source "$0"; xln_export_chain_mnemonic "$1" "$2"; echo started',
+    join(REPO_ROOT, 'scripts/lib/start-common.sh'), REPO_ROOT, state,
+  ], { encoding: 'utf8', env: { PATH: process.env['PATH'] ?? '', ...env }, input: 'test test test test test test test test test test test junk' });
+  expect(read({})).toMatchObject({ status: 1, stdout: '' });
+  expect(read({}, '/srv/xln/jdb/anvil-state.json')).toMatchObject({ status: 1, stdout: '' });
+  expect(read({}, '/tmpdata/anvil-state.json')).toMatchObject({ status: 1, stdout: '' });
+  expect(read({}, join(REPO_ROOT, 'data/anvil-state.json')).stdout).toBe('started\n');
+  expect(read({ XLN_CHAIN_MNEMONIC_FILE: '/dev/stdin' })).toMatchObject({ status: 1, stdout: '' });
+  expect(read({ XLN_CHAIN_MNEMONIC_FILE: '/nonexistent/chain.mnemonic' }).stdout).toBe('');
+  expect(read({ XLN_CHAIN_MNEMONIC_FILE: '/dev/null' })).toMatchObject({ status: 1, stdout: '' });
 });

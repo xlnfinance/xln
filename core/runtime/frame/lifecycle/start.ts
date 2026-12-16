@@ -1,7 +1,7 @@
 import { attachEventEmitters } from '../../observability/env-events';
 import type { RuntimeReplica } from '../../types';
 import type { RuntimeProcessProfile } from '../process-profile';
-import { getWallClockMs } from '../../../support/time';
+import { getPerfMs } from '../../../support/time';
 
 export type RuntimeFrameStartDeps = {
   attachEventEmitters?(env: RuntimeReplica): void;
@@ -45,6 +45,6 @@ export const startRuntimeFrame = async (
     ready: ingress.ready,
     frameHeightBeforeTick,
     frameTimestampBeforeTick,
-    ...(ingress.ready && !env.scenarioMode ? { frameStartedAt: getWallClockMs() } : {}),
+    ...(ingress.ready && !env.scenarioMode ? { frameStartedAt: getPerfMs() } : {}),
   };
 };

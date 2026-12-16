@@ -432,7 +432,7 @@ wait_for_public_rpc_chain() {
   local deadline="$3"
   while [ "$SECONDS" -lt "$deadline" ]; do
     local body
-    body="$(curl --max-time 10 -ksS -X POST -H 'Content-Type: application/json' \
+    body="$(curl --max-time 10 -sS -X POST -H 'Content-Type: application/json' \
       --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' \
       "https://xln.finance${path}" || true)"
     if printf '%s' "$body" | grep -q "\"result\":\"$expected_chain_hex\""; then
@@ -449,7 +449,7 @@ wait_for_public_rpc_placeholder() {
   while [ "$SECONDS" -lt "$deadline" ]; do
     local body
     local status
-    body="$(curl --max-time 10 -ksS -w '\n%{http_code}' -X POST -H 'Content-Type: application/json' \
+    body="$(curl --max-time 10 -sS -w '\n%{http_code}' -X POST -H 'Content-Type: application/json' \
       --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' \
       "https://xln.finance${path}" || true)"
     status="$(printf '%s' "$body" | tail -1)"
@@ -475,7 +475,7 @@ wait_for_http_status() {
   local deadline="$3"
   while [ "$SECONDS" -lt "$deadline" ]; do
     local status
-    status="$(curl --max-time 10 -ksS -o /dev/null -w '%{http_code}' "$url" || true)"
+    status="$(curl --max-time 10 -sS -o /dev/null -w '%{http_code}' "$url" || true)"
     if [ "$status" = "$expected_status" ]; then
       return 0
     fi
@@ -490,7 +490,7 @@ wait_for_http_content_type() {
   local deadline="$3"
   while [ "$SECONDS" -lt "$deadline" ]; do
     local headers
-    headers="$(curl --max-time 10 -ksSI "$url" || true)"
+    headers="$(curl --max-time 10 -sSI "$url" || true)"
     if printf '%s' "$headers" | grep -iq "^content-type: .*${expected_substring}"; then
       return 0
     fi
@@ -561,6 +561,7 @@ wait_for_public_production_stack() {
     "return payload?.ok === true && payload?.service === 'xln-watchtower' && typeof payload?.towerId === 'string' && payload.towerId.length > 0;" \
     "$deadline" \
     || return 1
+  wait_for_http_status "https://bridge.xln.finance/api/me" "401" "$deadline" || return 1
   wait_for_public_rpc_chain "/rpc" "0x7a69" "$deadline" || return 1
   wait_for_public_rpc_chain "/rpc2" "0x7a6a" "$deadline" || return 1
   for rpc_index in 3 4 5 6 7 8; do
@@ -574,7 +575,16 @@ wait_for_watchtower() {
   wait_for_http_json_field \
     "http://127.0.0.1:9100/api/tower/healthz" \
     "return payload?.ok === true && payload?.service === 'xln-watchtower' && typeof payload?.towerId === 'string' && payload.towerId.length > 0;" \
-    "$deadline"
+    "$deadline" \
+    || return 1
+  bun -e "
+    const { JsonRpcProvider } = await import('ethers');
+    const { signerAddress } = await (await fetch('http://127.0.0.1:9100/api/tower/healthz')).json();
+    for (const port of [8545, 8546]) {
+      if (await new JsonRpcProvider('http://127.0.0.1:' + port).getBalance(signerAddress) === 0n) throw new Error('WATCHTOWER_WITHOUT_GAS:' + port);
+    }
+    process.exit(0);
+  "
 }
 
 wait_for_http_json_field() {
@@ -623,10 +633,8 @@ wait_for_custody() {
     "$deadline" \
     || return 1
 
-  wait_for_http_json_field \
-    "http://127.0.0.1:8087/api/me" \
-    "return typeof payload?.custody?.entityId === 'string' && payload.custody.entityId.length > 0;" \
-    "$deadline"
+  # It answers, and it answers nobody without a login.
+  wait_for_http_status "http://127.0.0.1:8087/api/me" 401 "$deadline"
 }
 
 configure_production_rpc_proxy() {
@@ -788,18 +796,8 @@ if idx != -1:
 PY
   fi
 
-  if grep -q 'proxy_pass https://127.0.0.1:8087;' "$available"; then
-    echo "[deploy] invalid custody upstream scheme in nginx config: expected http://127.0.0.1:8087" >&2
-    return 1
-  fi
-
   if ! grep -q 'proxy_pass http://127.0.0.1:8088;' "$available"; then
     echo "[deploy] custody /rpc daemon upstream missing from nginx config" >&2
-    return 1
-  fi
-
-  if ! grep -q 'proxy_pass http://127.0.0.1:8087;' "$available"; then
-    echo "[deploy] custody upstream missing from nginx config" >&2
     return 1
   fi
 
@@ -841,7 +839,7 @@ PY
   local resetdb_headers=""
   local resetdb_header_ok=0
   for _attempt in 1 2 3 4 5; do
-    resetdb_headers="$(curl -ksSI --max-time 10 'https://xln.finance/resetdb?returnTo=%2Fapp' | tr -d '\r' || true)"
+    resetdb_headers="$(curl -sSI --max-time 10 'https://xln.finance/resetdb?returnTo=%2Fapp' | tr -d '\r' || true)"
     if printf '%s\n' "$resetdb_headers" | grep -iq '^clear-site-data: "\*"$'; then
       resetdb_header_ok=1
       break
@@ -853,6 +851,53 @@ PY
     printf '%s\n' "$resetdb_headers" >&2
     return 1
   fi
+}
+
+# The exchange answers on its own origin only; its former address leads there.
+ensure_production_bridge_site() {
+  local available="/etc/nginx/sites-available/xln"
+  python3 - "$available" <<'PY' || return 1
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+start = text.index("    server_name custody.xln.finance;")
+end = text.find("\nserver {", start)
+end = len(text) if end == -1 else end
+redirect = "    location / {\n        return 301 https://bridge.xln.finance$request_uri;\n    }\n"
+site, count = re.subn(r"    location / \{\n(?:        .*\n)*?    \}\n", lambda _: redirect, text[start:end])
+if count != 1:
+    raise SystemExit("NGINX_CUSTODY_SITE_INVALID")
+path.write_text(text[:start] + site + text[end:])
+PY
+  cat > /etc/nginx/conf.d/xln-bridge.conf <<'EOF'
+server {
+  listen 80;
+  server_name bridge.xln.finance;
+  return 301 https://bridge.xln.finance$request_uri;
+}
+
+server {
+  listen 443 ssl http2;
+  server_name bridge.xln.finance;
+  ssl_certificate /etc/letsencrypt/live/xln.finance/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/xln.finance/privkey.pem;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+  add_header X-Content-Type-Options "nosniff" always;
+
+  location / {
+    proxy_pass http://127.0.0.1:8087;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+}
+EOF
 }
 
 pretty_print_json() {
@@ -974,6 +1019,24 @@ run_or_fail_deploy() {
   if ! "$@"; then
     fail_deploy_with_debug "$reason"
   fi
+}
+
+require_production_chain_mnemonic() {
+  export XLN_CHAIN_MNEMONIC_FILE="${XLN_RDB_ROOT:-${XLN_STATE_ROOT:-/var/lib/xln}/rdb}/secrets/chain.mnemonic"
+  if [ -s "$XLN_CHAIN_MNEMONIC_FILE" ]; then
+    (xln_export_chain_mnemonic "$REPO_ROOT" "$XLN_CHAIN_MNEMONIC_FILE")
+    return
+  fi
+  [ "$RESET_PRODUCTION_MESH" != "1" ] || return 0
+  echo "CHAIN_MNEMONIC_MISSING: the running chains use public keys; roll out once with --reset-mesh" >&2
+  return 1
+}
+
+# Contracts belong to the keys that deployed them: the keys are made only when the old chains are stopped and gone.
+create_production_chain_mnemonic() {
+  [ ! -s "$XLN_CHAIN_MNEMONIC_FILE" ] || return 0
+  install -d -m 700 "$(dirname "$XLN_CHAIN_MNEMONIC_FILE")"
+  (umask 077; bun -e "const { Wallet } = await import('ethers'); console.log(Wallet.createRandom().mnemonic.phrase)" > "$XLN_CHAIN_MNEMONIC_FILE")
 }
 
 start_production_anvil() {
@@ -1278,17 +1341,13 @@ run_local_deploy() {
   if command -v pm2 >/dev/null 2>&1; then
     echo "[deploy] restarting pm2 service"
     if [ "$PRODUCTION" = "1" ]; then
+      run_or_fail_deploy "the chain keys are missing" require_production_chain_mnemonic
       run_or_fail_deploy "failed to enforce production host hygiene" ensure_production_host_hygiene
       run_or_fail_deploy "failed to configure production direct hub ports" ensure_production_direct_hub_ports
+      run_or_fail_deploy "failed to configure the exchange site" ensure_production_bridge_site
       run_or_fail_deploy "failed to enforce nginx site consistency" ensure_production_nginx_site_consistency
       run_or_fail_deploy "failed to pause production explorer backend" pause_production_explorer_backend
       mkdir -p logs
-      pkill -TERM -f 'scripts/operations/start-custody.sh' >/dev/null 2>&1 || true
-      pkill -TERM -f 'core/scripts/operations/custody/start-custody-prod.ts' >/dev/null 2>&1 || true
-      sleep 1
-      pkill -KILL -f 'scripts/operations/start-custody.sh' >/dev/null 2>&1 || true
-      pkill -KILL -f 'core/scripts/operations/custody/start-custody-prod.ts' >/dev/null 2>&1 || true
-
       lsof -ti TCP:8087 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
       lsof -ti TCP:8088 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
       pm2 delete xln-server >/dev/null 2>&1 || true
@@ -1312,15 +1371,17 @@ run_local_deploy() {
       if [ "$RESET_PRODUCTION_MESH" = "1" ]; then
         export XLN_MESH_PRESERVE_STATE_ON_RESET=1
         echo "[deploy] resetting production anvil + runtime + chain-bound watchtower state"
+        # A running Anvil writes its state every minute and would bring the old chain back.
+        pm2 delete anvil >/dev/null 2>&1 || true
+        pm2 delete anvil2 >/dev/null 2>&1 || true
+        lsof -ti TCP:8545 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
+        lsof -ti TCP:8546 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
         rm -rf "$XLN_RDB_ROOT/core/prod-main" "$XLN_RDB_ROOT/core/prod-mesh" "$XLN_RDB_ROOT/custody/prod" "$XLN_RDB_ROOT/custody-tmp" "$XLN_RDB_ROOT/watchtower/prod-main" "$XLN_RDB_ROOT/watchtower/push-main"
         rm -f "$XLN_JDB_ROOT/anvil-state.json" "$XLN_JDB_ROOT/anvil2-state.json"
         install -d -m 700 "$XLN_RDB_ROOT/core"
         rm -f "$XLN_RDB_ROOT/core/.mesh-reset-once" "$XLN_RDB_ROOT/core/.mesh-reset-once.claimed"
         install -m 600 /dev/null "$XLN_RDB_ROOT/core/.mesh-reset-once"
-        lsof -ti TCP:8545 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
-        lsof -ti TCP:8546 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
-        pm2 delete anvil >/dev/null 2>&1 || true
-        pm2 delete anvil2 >/dev/null 2>&1 || true
+        run_or_fail_deploy "failed to create the chain keys" create_production_chain_mnemonic
         start_production_anvil anvil scripts/operations/start-anvil.sh
         start_production_anvil anvil2 scripts/operations/start-anvil2.sh
       else

@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';
 import { buildManagedRuntimeChildSecretEnv, writeInheritedChildSecrets } from '../../../../support/process/child-secrets';
+import { deriveAnvilDevPrivateKey } from '../../support/anvil-dev-accounts';
 import { buildRuntimeChildGcEnv } from '../../../../support/process/runtime-gc-env';
 import type { Args, ManagedRuntimeSpec, MarketMakerChild } from '../../orchestrator-types';
 import { buildAttachedPlan, type AttachedRecord } from '../../j-select/operator-pair';
@@ -133,6 +134,7 @@ export const createMarketMakerSpawner = (deps: MarketMakerSpawnerDeps) => async 
         XLN_JURISDICTIONS_PATH: deps.shardJurisdictionsPath,
         ...deps.buildRpcChildEnv(),
         USE_ANVIL: process.env['USE_ANVIL'] ?? 'true',
+        JADAPTER_DEV_PRIVATE_KEY: deriveAnvilDevPrivateKey(0),
       }),
       XLN_ORCHESTRATOR_PID: String(process.pid),
       XLN_ORCHESTRATOR_OWNER_ID: deps.orchestratorOwnerId,

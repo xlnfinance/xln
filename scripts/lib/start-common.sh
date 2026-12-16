@@ -147,6 +147,24 @@ xln_ensure_jurisdictions_path() {
   fi
 }
 
+# Anvil's own mnemonic is public. On a host that others can reach it would hand them the Hubs, their gas and the contracts.
+# A rollout that resets the chains writes the file. Without it only state inside this checkout or a temp folder may start.
+xln_export_chain_mnemonic() {
+  local repo_root="$1" state_path="$2"
+  local mnemonic_path="${XLN_CHAIN_MNEMONIC_FILE:-}" temp_root="${TMPDIR:-/tmp}"
+  if [ -z "$mnemonic_path" ]; then
+    case "$state_path" in "$repo_root"/*|"${temp_root%/}"/*|/tmp/*) return 0 ;; esac
+    echo "CHAIN_MNEMONIC_FILE_REQUIRED:state=$state_path" >&2
+    return 1
+  fi
+  ANVIL_MNEMONIC="$(tr -d '\r\n' < "$mnemonic_path")"
+  if [ "$(wc -w <<< "$ANVIL_MNEMONIC")" -lt 12 ] || [[ "$ANVIL_MNEMONIC" == "test test "* ]]; then
+    echo "CHAIN_MNEMONIC_FILE_INVALID:$mnemonic_path" >&2
+    return 1
+  fi
+  export ANVIL_MNEMONIC
+}
+
 xln_read_or_create_operator_seed() {
   local seed_path="$1"
   mkdir -p "$(dirname "$seed_path")"

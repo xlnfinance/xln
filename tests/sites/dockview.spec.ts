@@ -57,6 +57,29 @@ const visibleGraphEntityPoint = async (page: Page, entityId: string): Promise<{ 
   throw new Error(`GRAPH_ENTITY_NOT_VISIBLE_AFTER_ZOOM:${entityId}`);
 };
 
+/** The camera glides on after a zoom, so the point is taken once it stays; then one double click must do. */
+const openGraphEntity = async (page: Page, entityId: string): Promise<void> => {
+  await activateDockPanel(page, 'graph3d');
+  let point = await visibleGraphEntityPoint(page, entityId);
+  await expect
+    .poll(
+      async () => {
+        const previous = point;
+        await page.evaluate(async () => {
+          for (let frame = 0; frame < 10; frame += 1) await new Promise(requestAnimationFrame);
+        });
+        point = await visibleGraphEntityPoint(page, entityId);
+        return Math.hypot(point.x - previous.x, point.y - previous.y);
+      },
+      { timeout: 60_000, intervals: [0] },
+    )
+    .toBeLessThan(1);
+  await page.mouse.dblclick(point.x, point.y);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__dockview_instance.activePanel?.id), { timeout: 90_000 })
+    .toBe(`entity-${entityId}`);
+};
+
 const activateDockPanel = async (page: import('@playwright/test').Page, panelId: string): Promise<void> => {
   await page.evaluate(id => {
     const dockview = (window as any).__dockview_instance;
@@ -292,7 +315,7 @@ test.describe('dockview', () => {
         )
         .toBe(true);
       expect(await page.evaluate(() => (window as any).__dockview_instance.panels.length)).toBe(panelsBefore);
-      await page.mouse.dblclick(firstNode!.screen!.x, firstNode!.screen!.y);
+      await openGraphEntity(page, firstNode!.entityId);
       const firstPanelId = `entity-${firstNode!.entityId}`;
       await page.waitForFunction(
         ({ id, count }) => {
@@ -326,29 +349,9 @@ test.describe('dockview', () => {
       await expect(page.locator('.tab-style-card')).toHaveCount(6);
       await page.getByRole('button', { name: '📐 Layout', exact: true }).click();
 
-      await activateDockPanel(page, 'graph3d');
-      const secondPoint = await visibleGraphEntityPoint(page, hubIds[1]!);
-      await page.mouse.dblclick(secondPoint.x, secondPoint.y);
-      await expect
-        .poll(
-          async () =>
-            page.evaluate(
-              id =>
-                (window as any).__dockview_instance.panels.some(
-                  (panel: { id?: string }) => panel.id === `entity-${id}`,
-                ),
-              hubIds[1]!,
-            ),
-          { timeout: 90_000 },
-        )
-        .toBe(true);
+      await openGraphEntity(page, hubIds[1]!);
       expect(await page.evaluate(() => (window as any).__dockview_instance.panels.length)).toBe(panelsBefore + 2);
-      await activateDockPanel(page, 'graph3d');
-      const repeatedPoint = await visibleGraphEntityPoint(page, firstNode!.entityId);
-      await page.mouse.dblclick(repeatedPoint.x, repeatedPoint.y);
-      await expect
-        .poll(() => page.evaluate(() => (window as any).__dockview_instance.activePanel?.id))
-        .toBe(firstPanelId);
+      await openGraphEntity(page, firstNode!.entityId);
       expect(await page.evaluate(() => (window as any).__dockview_instance.panels.length)).toBe(panelsBefore + 2);
 
       const toolChecks: Array<[string, string | null]> = [

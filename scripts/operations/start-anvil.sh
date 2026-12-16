@@ -6,9 +6,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$REPO_ROOT/scripts/lib/start-common.sh"
 source "$REPO_ROOT/scripts/lib/port-layout.sh"
 JDB_ROOT="${XLN_JDB_ROOT:-$REPO_ROOT/data}"
 ANVIL_STATE="${ANVIL_STATE:-$JDB_ROOT/anvil-state.json}"
+xln_export_chain_mnemonic "$REPO_ROOT" "$ANVIL_STATE"
 ANVIL_LOG="${ANVIL_LOG:-$REPO_ROOT/logs/anvil.log}"
 # Transactions mine immediately; only idle heartbeat blocks use this interval.
 # This keeps testnet UX fast without emitting 86,400 empty blocks per day.
@@ -75,15 +77,19 @@ else
     echo "🆕 Starting fresh anvil (no state file)"
 fi
 
+ANVIL_CHAIN_ARGS=(--mixed-mining)
+if [ -n "${ANVIL_MNEMONIC:-}" ]; then
+    ANVIL_CHAIN_ARGS+=(--mnemonic "$ANVIL_MNEMONIC")
+fi
+
 # A private dispute stand can begin in the past while host authentication clocks
 # stay real. Never override a persisted chain's genesis.
-ANVIL_MINING_ARGS=(--mixed-mining)
 if [ -n "${ANVIL_GENESIS_TIMESTAMP:-}" ]; then
     if [[ ! "$ANVIL_GENESIS_TIMESTAMP" =~ ^[0-9]+$ ]] || [ -f "$ANVIL_STATE" ]; then
         echo "ANVIL_GENESIS_TIMESTAMP_REQUIRES_FRESH_CHAIN" >&2
         exit 1
     fi
-    ANVIL_MINING_ARGS+=(--timestamp "$ANVIL_GENESIS_TIMESTAMP")
+    ANVIL_CHAIN_ARGS+=(--timestamp "$ANVIL_GENESIS_TIMESTAMP")
 fi
 
 # --disable-default-create2-deployer: Anvil injects the CREATE2 deployer
@@ -94,10 +100,11 @@ fi
 # --state reload equals the dump. No XLN deployment uses that factory.
 # exec makes Anvil the supervised process. A logging pipeline would leave PM2
 # monitoring this shell, so max_memory_restart could never observe Anvil RSS.
-exec anvil --host 0.0.0.0 --port "$ANVIL_PORT" \
+# Anvil obeys anvil_* and evm_* from whoever reaches its port; wallets go through the filtered /rpc.
+exec anvil --host 127.0.0.1 --port "$ANVIL_PORT" \
       --chain-id "$ANVIL_CHAIN_ID" \
       --quiet \
-      "${ANVIL_MINING_ARGS[@]}" \
+      "${ANVIL_CHAIN_ARGS[@]}" \
       --block-time "$ANVIL_BLOCK_TIME" \
       --block-gas-limit 60000000 \
       --prune-history "$ANVIL_PRUNE_HISTORY" \

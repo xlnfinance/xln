@@ -10,6 +10,7 @@ import {
 } from '../../../protocol/boundary-validation';
 import { deserializeTaggedJson, safeStringify } from '../../../protocol/serialization';
 import { fetchLoopback } from '../server/loopback-fetch';
+import { deriveAnvilDevPrivateKey } from '../support/anvil-dev-accounts';
 import {
   buildManagedRuntimeChildSecretEnv,
   childSecretFdEnv,
@@ -710,6 +711,7 @@ export const buildCustodyDaemonLaunch = (
   args: ['core/node/api/server/index.ts', '--port', String(options.daemonPort), '--host', '127.0.0.1', '--server-id', `custody-daemon-${options.daemonPort}`],
   env: {
     USE_ANVIL: 'true',
+    JADAPTER_DEV_PRIVATE_KEY: deriveAnvilDevPrivateKey(0),
     XLN_USE_PREDEPLOYED_ADDRESSES: 'true',
     XLN_PREDEPLOYED_JURISDICTION_KEY: options.jurisdictionId,
     BOOTSTRAP_LOCAL_HUBS: '0',

@@ -6,7 +6,8 @@ const DEFAULT_ANVIL_MNEMONIC = 'test test test test test test test test test tes
  * Anvil funds dev accounts 0..9 at genesis. Each one has exactly one signer:
  * - operators from the bottom: `H<n>` -> n - 1 (MM/custody sign as 0);
  * - each Hub's faucet gas from the top: `H<n>` -> 10 - n;
- * - account 5: the Stack Manager browser E2E deployer's gas;
+ * - account 5: the Stack Manager browser E2E deployer's gas, and on the testnet
+ *   host, where that test never runs, the watchtower;
  * - the orchestrator's bootstrap gas directly below the faucets: 9 - hubCount,
  *   skipping account 5.
  * A shared EOA would let one process take a nonce another process already
