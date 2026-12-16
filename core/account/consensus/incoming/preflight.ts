@@ -18,6 +18,7 @@ import {
   type AccountInputSecurityContext,
 } from '../dispute/deadline-policy';
 import { resolveSameHeightIncomingFrame } from './collision';
+import { isBelowOwnRefusal, isPendingBelowOwnProof } from './refused-frame';
 import { describeAccountState } from './replay';
 import type { AccountCommittedFrame, HandleAccountInputResult } from '../types';
 import { accountInputApplied, disputeIncomingFrame, rejectAccountInput } from '../result';
@@ -325,14 +326,16 @@ export const preflightIncomingAccountFrame = async (
     };
   }
 
-  const deadline = validateIncomingFrameDeadline(
-    account,
-    input,
-    receivedFrame,
-    proposer.proposerIsLeft,
-    securityContext,
-    events,
-  );
+  const deadline = isBelowOwnRefusal(account, proposal.disputeHanko?.proofNonce, proposer.proposerIsLeft)
+    ? { staleReason: `ACCOUNT_FRAME_BELOW_OWN_REFUSAL: height=${receivedFrame.height}` }
+    : validateIncomingFrameDeadline(
+      account,
+      input,
+      receivedFrame,
+      proposer.proposerIsLeft,
+      securityContext,
+      events,
+    );
   if (deadline && 'result' in deadline) return { kind: 'return', result: deadline.result };
 
   /*
@@ -351,6 +354,16 @@ export const preflightIncomingAccountFrame = async (
   }
   if (deadline) {
     return { kind: 'stale', receivedFrame, proposerIsLeft: proposer.proposerIsLeft, reason: deadline.staleReason };
+  }
+  if (
+    sameHeightResolution === true
+    && isPendingBelowOwnProof(account)
+    && Number(proposal.disputeHanko?.proofNonce ?? 0) <= Number(account.currentDisputeProofNonce)
+  ) {
+    return {
+      kind: 'return',
+      result: rejectAccountInput('ACCOUNT_INPUT_DISPUTE_HANKO_INVALID', 'ACCOUNT_FRAME_PROOF_NOT_ABOVE_OWN_REFUSAL', events),
+    };
   }
 
   return {

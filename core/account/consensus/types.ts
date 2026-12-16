@@ -86,6 +86,8 @@ export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
   response?: AccountInput;
   timedOutHashlocks?: string[];
   committedFrames?: AccountCommittedFrame[];
+  /** The peer refused our pending frame, so this input removed it. */
+  pendingFrameWithdrawn?: true;
 }>;
 
 export type HandleAccountInputRejected = Readonly<{

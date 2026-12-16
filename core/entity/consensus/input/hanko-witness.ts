@@ -234,8 +234,12 @@ const attachAccountInputHankos = (
   const disputeHankos = [ack?.disputeHanko, proposal?.disputeHanko, accountInputDisputeHanko(input)];
   for (const disputeHanko of disputeHankos) {
     const hanko = attachDisputeHanko(disputeHanko, witness, entityHeight);
-    if (!hanko) continue;
-    if (accountForWrite) accountForWrite.currentDisputeProofHanko = hanko;
+    if (!disputeHanko || !hanko) continue;
+    // A retained input may be older than our latest proof: RIGHT keeps its frame
+    // after it signed a refusal above that frame.
+    if (accountForWrite && accountForWrite.currentDisputeHash === disputeHanko.hash) {
+      accountForWrite.currentDisputeProofHanko = hanko;
+    }
     attached += 1;
   }
 

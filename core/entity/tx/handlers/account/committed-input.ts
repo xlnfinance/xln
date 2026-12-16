@@ -15,6 +15,7 @@ import {
   accountInputProposal,
   accountInputReferenceHeight,
 } from '../../../../account/consensus/flush';
+import { cloneIsolatedAccountInput } from '../../../../protocol/state/account-input-clone';
 import { emitScopedEvents } from '../../../../support/scoped-events';
 import { addMessages } from '../../../frame-events';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
@@ -556,16 +557,20 @@ export const applyCommittedAccountInput = async (
 
   if (result.response?.kind === 'dispute') {
     effects.refusal = result.response;
-    return undefined;
+    // LEFT ignored our own frame while its frame was pending. It must see ours
+    // again after the refusal, else neither side ever answers it.
+    return account.pendingAccountInput
+      ? { force: true, response: cloneIsolatedAccountInput(account.pendingAccountInput) }
+      : undefined;
   }
   if (!result.response) {
-    // Only the pure ACK that actually commits our pending frame may clear a
-    // previous forced response in this Entity batch. Exact repeated ACKs
-    // preserve it; otherwise a duplicate frame can lose the required
-    // re-answer and deadlock the bilateral lane.
-    const committedOurPending = !accountInputProposal(input)
-      && (result.committedFrames ?? []).some(frame => !frame.committedViaNewFrame);
-    return committedOurPending ? { force: false } : undefined;
+    // Only the input that ends our pending frame (the pure ACK that commits it,
+    // or the refusal that withdraws it) may clear a previous forced response in
+    // this Entity batch. Exact repeated ACKs preserve it; otherwise a duplicate
+    // frame can lose the required re-answer and deadlock the bilateral lane.
+    const endedOurPending = result.pendingFrameWithdrawn || (!accountInputProposal(input)
+      && (result.committedFrames ?? []).some(frame => !frame.committedViaNewFrame));
+    return endedOurPending ? { force: false } : undefined;
   }
   accountHandlerLog.debug('response.deferred_to_entity_flush', {
     from: shortId(state.entityId),

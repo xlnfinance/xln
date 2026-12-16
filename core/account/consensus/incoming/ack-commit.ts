@@ -21,6 +21,7 @@ import { assertLiveCommitMatchesFrame } from './commit-root';
 import { countOp } from '../../../support/performance/op-counters';
 import { timePerfPhase } from '../../../support/performance/profile';
 import { installCommittedAccountFrameHead } from '../frame/committed-envelope';
+import { isPendingBelowOwnProof } from './refused-frame';
 
 const ackLog = createStructuredLogger('account.ack');
 
@@ -247,6 +248,12 @@ const verifyPendingAckCertificate = async (
   events: string[],
   securityContext: AccountInputSecurityContext,
 ): Promise<PendingAckCertificateResult> => {
+  if (isPendingBelowOwnProof(account)) {
+    return {
+      kind: 'return',
+      result: rejectAccountInput('ACCOUNT_INPUT_ACK_CERTIFICATE_INVALID', 'ACK_FOR_FRAME_BELOW_OWN_REFUSAL', events),
+    };
+  }
   const expectedProposerIsLeft =
     account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
   if (validatedDisputeHanko) {

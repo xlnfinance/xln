@@ -13,7 +13,7 @@ import { safeStringify } from '../../../protocol/serialization';
 import type { AccountDisputeHanko, AccountFrame, AccountTx } from '../../../types/account';
 import {
   accountOf, balance, createParty, deliver, expectActive, expectBothDirectionsPay, HASHLOCK, heights, hubPolicy, local, lockTx,
-  type Net, openNet, type Party, pay, propose, putAccount, resend, restart, SECRET, type Sent, settle, START,
+  type Net, openNet, type Party, pay, propose, putAccount, resend, restart, SECRET, type Sent, settle, START, wake,
 } from '../../helpers/consensus/entity-net';
 
 const TIMELOCK = START + 70_000;
@@ -71,6 +71,12 @@ const refusals = (sent: readonly Sent[]): AccountDisputeHanko[] => sent.flatMap(
   tx.type === 'accountInput' && tx.data.kind === 'dispute' ? [tx.data.disputeHanko] : []));
 const frames = (sent: readonly Sent[]): AccountFrame[] => sent.flatMap(({ txs }) => txs.flatMap(tx =>
   tx.type === 'accountInput' && tx.data.kind === 'ack_frame' ? [tx.data.proposal.frame] : []));
+/** One Entity input with every message for that recipient, in order. */
+const inOneFrame = (sent: readonly Sent[]): Sent[] => {
+  const merged = new Map<string, Sent>();
+  for (const { to, txs } of sent) merged.set(to, { to, txs: [...merged.get(to)?.txs ?? [], ...txs] });
+  return [...merged.values()];
+};
 const toUser = (net: Net, sent: readonly Sent[]): Sent[] => sent.filter(message => message.to === net.user.id);
 const frameTypes = (frame: AccountFrame | undefined): string[] => frame?.accountTxs.map(tx => tx.type) ?? [];
 
@@ -291,25 +297,23 @@ test('a LEFT user with its own frame in flight ignores the stale frame of RIGHT'
   await expectBothDirectionsPay(net, LATE + 2);
 });
 
-// RIGHT signed its payment above a refusal that was lost. If the resent frame
-// rolled that payment back again, RIGHT would sign a third proof above the next
-// frame of LEFT, which then supersedes nothing and reads as a dispute.
-test('a RIGHT user keeps the payment it signed after a lost refusal', async () => {
+test.each([{ signed: 'before', payAt: START + 2 }, { signed: 'after', payAt: LATE + 1 }])('a RIGHT user keeps the payment it signed $signed a lost refusal', async ({ signed, payAt }) => {
   const net = await openNet(false);
   const { hub, user } = net;
   const before = balance(user, hub);
   const sent = await announce(net);
-  await pay(net, user, hub, 5n, START + 2);
+  if (signed === 'before') await pay(net, user, hub, 5n, payAt);
   const lost = await deliver(net, sent, LATE);
-  expect([refusals(lost).length, frames(lost).map(frameTypes)]).toEqual([1, [['direct_payment']]]);
+  if (signed === 'after') await pay(net, user, hub, 5n, payAt);
   const pending = safeStringify(accountOf(user, hub));
-  const repeated = await deliver(net, await resend(net, LATE + 1), LATE + 1);
-  expect([refusals(repeated), frames(repeated)]).toEqual([refusals(lost), []]);
+  const payment = accountOf(user, hub).pendingFrame;
+  const repeated = await deliver(net, await resend(net, LATE + 2), LATE + 2);
+  expect([refusals(repeated), frames(repeated).map(frame => frame.stateHash)]).toEqual([refusals(lost), [payment!.stateHash]]);
   expect(safeStringify(accountOf(user, hub))).toBe(pending);
-  await settle(net, repeated, LATE + 2);
+  await settle(net, repeated, LATE + 3);
   expect(balance(user, hub)).toBe(before - 5n);
   expectConverged(net);
-  await expectBothDirectionsPay(net, LATE + 3);
+  await expectBothDirectionsPay(net, LATE + 4);
 });
 
 // An old refusal of LEFT arrives after LEFT's next frame was refused in turn.
@@ -332,26 +336,183 @@ test('a refusal overtaken by a later round is ignored', async () => {
   await expectBothDirectionsPay(net, LATE + 30_103);
 });
 
-// RIGHT rolls its own frame back before it refuses. A forwarded lock in that
-// frame may expire meanwhile: its payer must get the refund, not silence.
-test('a payment rolled back by a refusal and dead by then refunds its payer', async () => {
+// Counterexample: LEFT keeps the forwarded lock that RIGHT signed and answers
+// with a stale frame. If RIGHT dropped the lock here, it would refund the payer
+// while LEFT still enforces that lock on chain with the secret.
+test('a forwarded lock is refunded only with a proof of LEFT above it', async () => {
   const net = await openNet(true);
   const { hub, user, payer } = net;
   const before = balance(payer, hub);
   const stale = await propose(net, user, hub, [fundTx(net)], START + 1);
   const upstream = await propose(net, payer, hub, [await lockTx([payer, hub, user], TIMELOCK + 60_000, 110n, 100n)], START + 1);
   const forwarded = await deliver(net, upstream, START + 2);
-  expect(frameTypes(accountOf(hub, user).pendingFrame)).toEqual(['htlc_lock']);
+  const lockProof = accountOf(hub, user).currentDisputeProofNonce!;
+  const lockFrame = accountOf(hub, user).pendingFrame!;
+  expect(frameTypes(lockFrame)).toEqual(['htlc_lock']);
   await settle(net, forwarded.filter(message => message.to === payer.id), START + 3);
+  const deadAt = Number(lockFrame.accountTxs.flatMap(tx => tx.type === 'htlc_lock' ? [tx.data.timelock] : [])[0]);
+  const refusal = await deliver(net, stale, deadAt + 1);
+  expect([refusals(refusal).length, frames(refusal).map(frame => frame.stateHash)]).toEqual([1, [lockFrame.stateHash]]);
+  expect(accountOf(hub, user).pendingFrame?.stateHash).toBe(lockFrame.stateHash);
+  // The kept frame must not lend its Hanko to the newer proof.
+  expect([accountOf(hub, user).currentDisputeHash, accountOf(hub, user).currentDisputeProofHanko]).toEqual([refusals(refusal)[0]!.hash, undefined]);
+  expect(await deliver(net, stale, deadAt + 2)).toEqual(refusal);
+  await wake(net, hub, deadAt + 3);
   expect(accountOf(payer, hub).state.locks.size).toBe(1);
-  const deadAt = Number(accountOf(hub, user).pendingFrame!.accountTxs.flatMap(tx => tx.type === 'htlc_lock' ? [tx.data.timelock] : [])[0]);
-  await settle(net, stale, deadAt + 1);
+  for (let wave = refusal, round = 0; wave.length > 0; round += 1) {
+    expect(round).toBeLessThan(8);
+    wave = await deliver(net, wave, deadAt + 4 + round);
+    if (accountOf(hub, user).pendingFrame?.stateHash === lockFrame.stateHash) continue;
+    expect(accountOf(hub, user).counterpartyDisputeProofNonce).toBeGreaterThan(lockProof);
+  }
   expect([accountOf(payer, hub).state.locks.size, accountOf(user, hub).state.locks.size]).toEqual([0, 0]);
   expect([balance(payer, hub), balance(hub, payer)]).toEqual([before, -before]);
   expect(hub.replica.state.paybook.entries.size).toBe(0);
   expect(accountOf(hub, user).state.subcontracts?.size).toBe(1);
   expectConverged(net);
-  await expectBothDirectionsPay(net, deadAt + 2);
+  await expectBothDirectionsPay(net, deadAt + 20);
+});
+
+test('RIGHT signs its frame again when LEFT has nothing left to propose', async () => {
+  const net = await openNet(false);
+  const { hub, user } = net;
+  const before = balance(user, hub);
+  const sent = await announce(net);
+  await pay(net, user, hub, 5n, START + 2);
+  const refusal = await deliver(net, sent, LATE);
+  const withdrawn = accountOf(user, hub).pendingFrame!;
+  // The frame of LEFT is gone and its transactions with it.
+  const [answer, payment] = refusal.flatMap(({ to, txs }) => txs.map(tx => ({ to, txs: [tx] })));
+  await deliver(net, [answer!], LATE + 1);
+  const { pendingFrame: _frame, pendingAccountInput: _input, ...idle } = accountOf(hub, user);
+  putAccount(hub, user, { ...idle, mempool: [] });
+  const above = await deliver(net, [payment!], LATE + 2);
+  expect(refusals(above)).toHaveLength(1);
+  expect(await deliver(net, [payment!], LATE + 2)).toEqual(above);
+  const again = await deliver(net, above, LATE + 3);
+  expect(frames(again).map(frameTypes)).toEqual([['direct_payment']]);
+  expect(frames(again)[0]!.stateHash).not.toBe(withdrawn.stateHash);
+  await settle(net, again, LATE + 4);
+  expect(balance(user, hub)).toBe(before - 5n);
+  expectConverged(net);
+  await expectBothDirectionsPay(net, LATE + 5);
+});
+
+/** RIGHT refused a frame of LEFT and keeps its own payment, which now can never commit. */
+const refusedAboveOwnPayment = async (): Promise<{ net: Net; payment: AccountFrame; toLeft: Sent[]; ack: Sent[] }> => {
+  const net = await openNet(false);
+  const { hub, user } = net;
+  await settle(net, await hubPolicy(net, 1n, START), START);
+  const beforeOwnFrame = accountOf(hub, user);
+  const sent = toUser(net, await hubPolicy(net, 9n, START + 1));
+  const own = await pay(net, user, hub, 5n, START + 2);
+  // A lying LEFT signs both: its own frame, and an ACK as if it had none.
+  const honest = accountOf(hub, user);
+  putAccount(hub, user, beforeOwnFrame);
+  const ack = await deliver(net, own, START + 3);
+  expect(ack).toHaveLength(1);
+  putAccount(hub, user, honest);
+  const toLeft = await deliver(net, sent, LATE);
+  expect(refusals(toLeft)).toHaveLength(1);
+  return { net, payment: accountOf(user, hub).pendingFrame!, toLeft, ack };
+};
+const withAckProof = (sent: Sent[], disputeHanko?: AccountDisputeHanko): Sent[] => structuredClone(sent).map(({ to, txs }) => ({ to, txs: txs.map(tx => {
+  if (tx.type !== 'accountInput' || tx.data.kind !== 'ack') throw new Error('TEST_ACK_REQUIRED');
+  const { disputeHanko: _proof, ...ack } = tx.data.ack;
+  return { ...tx, data: { ...tx.data, ack: { ...ack, ...(disputeHanko ? { disputeHanko } : {}) } } };
+}) }));
+
+// Counterexample: LEFT holds our newer Hanko for the old state. If we commit the
+// payment now, LEFT disputes with the old state and our proof is the older one.
+test.each(['its own', 'no', 'an old-state'])('an ACK with %s proof never commits a frame below our refusal', async kind => {
+  const { net, payment, toLeft, ack } = await refusedAboveOwnPayment();
+  const { hub, user } = net;
+  let forged = ack;
+  if (kind === 'no') forged = withAckProof(ack);
+  if (kind === 'an old-state') {
+    await deliver(net, toLeft.slice(0, 1), LATE + 1);
+    const { pendingFrame: _frame, pendingAccountInput: _input, ...idle } = accountOf(hub, user);
+    putAccount(hub, user, { ...idle, mempool: [] });
+    const [above] = refusals(await deliver(net, toLeft.slice(1), LATE + 1));
+    forged = withAckProof(ack, above!);
+  }
+  const before = safeStringify(accountOf(user, hub));
+  expect(await refusalKind(net, forged, LATE + 2)).toMatch(/^malformed-ingress:/);
+  expect(safeStringify(accountOf(user, hub))).toBe(before);
+  expect(accountOf(user, hub).pendingFrame?.stateHash).toBe(payment.stateHash);
+});
+
+// Counterexample: a policy frame changes no balance, so it may carry no proof.
+// LEFT would replace our lock with it and still enforce the lock on chain.
+test('a frame of LEFT without a proof never replaces our frame below a refusal', async () => {
+  const { net, payment, toLeft } = await refusedAboveOwnPayment();
+  const { hub, user } = net;
+  const fresh = (await deliver(net, toLeft.slice(0, 1), LATE + 1)).filter(message => frames([message]).length > 0);
+  expect(frames(fresh).map(frameTypes)).toEqual([['rebalance_policy']]);
+  const stripped = structuredClone(fresh);
+  for (const tx of stripped.flatMap(({ txs }) => txs)) {
+    if (tx.type === 'accountInput' && tx.data.kind === 'ack_frame') delete tx.data.proposal.disputeHanko;
+  }
+  const before = safeStringify(accountOf(user, hub));
+  expect(await refusalKind(net, stripped, LATE + 2)).toMatch(/^malformed-ingress:/);
+  expect(safeStringify(accountOf(user, hub))).toBe(before);
+  expect(accountOf(user, hub).pendingFrame?.stateHash).toBe(payment.stateHash);
+  await settle(net, fresh, LATE + 3);
+  expectConverged(net);
+});
+
+// Runtime may place every queued input of one peer in one Entity frame. A frame
+// that is sent again and then withdrawn there must not stay the owed response.
+test('a frame resent and withdrawn in one Entity frame leaves only the fresh one', async () => {
+  const net = await openNet(false);
+  const { hub, user } = net;
+  const before = balance(user, hub);
+  const sent = await announce(net);
+  await pay(net, user, hub, 5n, START + 2);
+  const withdrawn = accountOf(user, hub).pendingFrame!;
+  const refusal = inOneFrame(await deliver(net, sent, LATE));
+  const above = await deliver(net, refusal, LATE + 1);
+  expect(refusals(above)).toHaveLength(1);
+  const again = await deliver(net, inOneFrame([...sent, ...sent, ...above.filter(({ txs }) => refusals([{ to: user.id, txs }]).length > 0)]), LATE + 2);
+  expect(refusals(again)).toEqual(refusals(refusal));
+  expect(frames(again).map(frameTypes)).toEqual([['direct_payment']]);
+  expect(frames(again)[0]!.stateHash).not.toBe(withdrawn.stateHash);
+  await settle(net, [...again, ...above], LATE + 3);
+  expect(balance(user, hub)).toBe(before - 5n);
+  expectConverged(net);
+  await expectBothDirectionsPay(net, LATE + 4);
+});
+
+// Counterexample: LEFT submits the settlement and then disputes with the old
+// balances that RIGHT signed above it.
+test('RIGHT never signs the old state above its own settlement Hanko', async () => {
+  const net = await openNet(false);
+  const { hub, user } = net;
+  const sent = await announce(net);
+  await pay(net, user, hub, 5n, START + 2);
+  const account = accountOf(user, hub);
+  putAccount(user, hub, { ...account, pendingFrame: { ...account.pendingFrame!, accountTxs: [{ type: 'settle_transition', data: {
+    kind: 'hanko', revision: 1, workspaceHash: `0x${'11'.repeat(32)}`, settlementNonce: account.currentDisputeProofNonce!,
+  } } as unknown as AccountTx] } });
+  const before = safeStringify(accountOf(user, hub));
+  expect(await refusalKind(net, sent, LATE)).toMatch(/^malformed-ingress:.*ACCOUNT_INPUT_FRAME_DEADLINE_INVALID/);
+  expect(safeStringify(accountOf(user, hub))).toBe(before);
+});
+
+// Every nonce the peer names here is one that an ordinary input may carry.
+test('a peer that spends the nonces of its Account never halts ours', async () => {
+  const net = await openNet(false);
+  const { hub, user } = net;
+  await settle(net, await hubPolicy(net, 1n, START), START);
+  const last = Number.MAX_SAFE_INTEGER - 3;
+  putAccount(user, hub, { ...accountOf(user, hub), counterpartyDisputeProofNonce: last });
+  const own = accountOf(hub, user);
+  putAccount(hub, user, { ...own, proofHeader: { ...own.proofHeader, nextProofNonce: last } });
+  const sent = toUser(net, await hubPolicy(net, 9n, START + 1));
+  const before = safeStringify(accountOf(user, hub));
+  expect(await refusalKind(net, sent, LATE)).toMatch(/^malformed-ingress:/);
+  expect(safeStringify(accountOf(user, hub))).toBe(before);
+  expectActive(net);
 });
 
 test('an opening frame holds nothing a clock can refuse, so an offline peer can open later', async () => {
