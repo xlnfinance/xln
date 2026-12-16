@@ -98,9 +98,16 @@ pub(crate) fn abort_sent_batch(
         };
     }
     retain_open_finalizations(&mut recovered, views);
+    // A deadline-bound reveal must not keep retrying with a reverting dispute.
+    // Only move requeued work. The original signed payload stays intact.
+    let reveals = std::mem::take(&mut recovered.reveal_secrets);
+    let has_reveals = !reveals.is_empty();
     supersede_sent_batch(batch_state, recovered);
+    for reveal in reveals {
+        batch_state.add_secret_reveal(reveal.transformer, reveal.secret);
+    }
     // The operator's ordinary draft waits for an explicit broadcast.
-    if (!batch_state.recovery_batches.is_empty() || batch_state.auto_broadcast_draft)
+    if (has_reveals || !batch_state.recovery_batches.is_empty() || batch_state.auto_broadcast_draft)
         && has_queued_batch_work(batch_state)
     {
         let broadcast = crate::CanonicalEntityTx::from_frame_projection(
@@ -174,4 +181,4 @@ pub(crate) fn clear_draft_batch(
 }
 
 #[cfg(test)]
-pub(in crate::j_batch) mod tests;
+pub(crate) mod tests;

@@ -539,8 +539,8 @@ pub(super) fn apply_dispute_started(
         queue_started_proposal_exit(state, &counterparty, &view, &active, event, &body)?;
     }
     let flushed = crate::cross_j::flush_deferred_hash_ladder_reveals(state, None)?;
-    if (flushed > 0 || counter_queued) && removed == 0 {
-        // Retiring an older batch already owns the next broadcast.
+    // Ask once after retirements, counter proofs and reveals have all run.
+    if removed > 0 || flushed > 0 || counter_queued {
         queue_j_broadcast(state, &mut context.outputs)?;
     }
     let block_number = event
@@ -594,7 +594,7 @@ pub(super) fn apply_dispute_started(
             event.dispute_timeout
         ),
     );
-    schedule_first_deadline(state, counterparty, we_are_starter)
+    arm_dispute_deadline(state, &counterparty, if we_are_starter { 1 } else { 5_000 })
 }
 
 fn retire_started_ops(
@@ -623,9 +623,6 @@ fn retire_started_ops(
             + scrub_counter_disputes_for_active_start(batch, &peer, &initial_hash))
     })?;
     if retired.total() > 0 {
-        if retired.recovery + retired.sent > 0 {
-            queue_j_broadcast(state, &mut context.outputs)?;
-        }
         push_status(
             &mut context.events,
             format!(
@@ -635,29 +632,28 @@ fn retire_started_ops(
             ),
         );
     }
-    Ok(retired.total())
+    Ok(retired.recovery + retired.sent)
 }
 
-fn schedule_first_deadline(
+fn arm_dispute_deadline(
     state: &mut EntityStateSlice,
-    counterparty: String,
-    we_are_starter: bool,
+    counterparty: &str,
+    delay_ms: u64,
 ) -> Result<(), EntityKernelError> {
-    let delay = if we_are_starter { 1 } else { 5_000 };
-    let trigger_at = state
-        .timestamp
-        .checked_add(delay)
-        .ok_or_else(|| invalid("DISPUTE_DEADLINE_OVERFLOW"))?;
     let Some(crontab) = state.crontab.as_mut() else {
         return Ok(());
     };
+    let trigger_at = state
+        .timestamp
+        .checked_add(delay_ms)
+        .ok_or_else(|| invalid("DISPUTE_DEADLINE_OVERFLOW"))?;
     crate::schedule_hook(
         crontab,
         ScheduledHook {
             id: format!("dispute-deadline:{counterparty}"),
             trigger_at,
             kind: ScheduledHookKind::DisputeDeadline {
-                account_id: counterparty,
+                account_id: counterparty.to_owned(),
             },
         },
     )
@@ -794,6 +790,8 @@ pub(super) fn apply_counter_dispute_registered(
         queue_j_broadcast(state, &mut context.outputs)?;
     }
     if retired.total() > 0 {
+        // The previous deadline may have fired and queued the very close we just retired.
+        arm_dispute_deadline(state, &counterparty, 1)?;
         push_status(
             &mut context.events,
             format!(

@@ -808,7 +808,18 @@ fn a_start_on_chain_retires_our_overtaken_start() {
             token_id: 1.into(),
             amount: 1.into(),
         });
-    range.state.j_batch_state = Some(JBatchState {
+    range.state.j_batch_state = Some(sent_batch(batch));
+    range.started(&event).expect("started");
+    let j_state = range.state.j_batch_state.as_ref().unwrap();
+    assert!(j_state.sent_batch.is_none());
+    assert_eq!(j_state.status, crate::JBatchStatus::Accumulating);
+    assert_eq!(j_state.recovery_batches.len(), 1);
+    assert_eq!(j_state.recovery_batches[0].reserve_to_reserve.len(), 1);
+    assert_eq!(range.outputs.len(), 1);
+}
+
+fn sent_batch(batch: JBatch) -> JBatchState {
+    JBatchState {
         sent_batch: Some(crate::SentJBatch {
             batch_hash: [0x44; 32],
             encoded_batch: Vec::new(),
@@ -824,12 +835,110 @@ fn a_start_on_chain_retires_our_overtaken_start() {
         }),
         status: crate::JBatchStatus::Sent,
         ..Default::default()
-    });
-    range.started(&event).expect("started");
-    let j_state = range.state.j_batch_state.as_ref().unwrap();
-    assert!(j_state.sent_batch.is_none());
-    assert_eq!(j_state.status, crate::JBatchStatus::Accumulating);
-    assert_eq!(j_state.recovery_batches.len(), 1);
-    assert_eq!(j_state.recovery_batches[0].reserve_to_reserve.len(), 1);
-    assert_eq!(range.outputs.len(), 1);
+    }
+}
+
+fn close_for(counterentity: [u8; 32], nonce: u64, proposer_is_left: bool) -> JBatch {
+    let body = engine_body(7, Vec::new());
+    JBatch {
+        dispute_finalizations: vec![FinalDisputeProof {
+            counterentity,
+            initial_nonce: 3.into(),
+            final_nonce: nonce.into(),
+            proposer_is_left,
+            initial_proofbody_hash: body_hash(&body),
+            final_proofbody: crate::proof_body_from_engine(body).expect("body"),
+            starter_arguments: Vec::new(),
+            other_arguments: Vec::new(),
+            sig: Vec::new(),
+            started_by_left: true,
+            cooperative: false,
+            submit_not_before_timestamp: None,
+        }],
+        ..Default::default()
+    }
+}
+
+fn observe_counter_after_deadline(batch: JBatchState) -> Range {
+    let body = engine_body(7, Vec::new());
+    let mut range = Range::new(1_000);
+    range
+        .started(&started(owner(), 3, false, &body))
+        .expect("started");
+    // The first deadline already fired. No hook remains to redraft this close.
+    range.state.timestamp = 130_000;
+    range.state.crontab = Some(crate::CrontabState::default());
+    range.state.j_batch_state = Some(batch);
+    set_object_field(
+        range.view().active_dispute.as_mut().expect("active"),
+        "finalizeQueued",
+        CanonicalValue::Bool(true),
+    )
+    .expect("queued");
+    let event = CounterDisputeRegisteredEvent {
+        metadata: metadata(10),
+        sender: peer(),
+        counterentity: owner(),
+        nonce: 4,
+        proposer_is_left: true,
+        proofbody_hash: body_hash(&body),
+        counter_proofbody: event_body(&body),
+    };
+    range
+        .apply(|state, context| apply_counter_dispute_registered(state, context, &event))
+        .expect("counter");
+    range
+}
+
+#[test]
+fn observed_counter_rearms_the_deadline_for_every_retired_close() {
+    let stale = close_for([0x22; 32], 3, false);
+    for queued in [
+        sent_batch(stale.clone()),
+        sent_batch(close_for([0x22; 32], 3, true)),
+        JBatchState {
+            batch: stale,
+            ..Default::default()
+        },
+        JBatchState {
+            recovery_batches: vec![close_for([0x22; 32], 4, false)],
+            ..Default::default()
+        },
+    ] {
+        let range = observe_counter_after_deadline(queued);
+        let batch = range.state.j_batch_state.as_ref().expect("batch");
+        assert!(batch.sent_batch.is_none());
+        assert!(batch.batch.dispute_finalizations.is_empty());
+        assert!(batch.recovery_batches.is_empty());
+        let hooks = &range.state.crontab.as_ref().expect("crontab").hooks;
+        assert_eq!(hooks.due(130_000).count(), 0);
+        assert_eq!(hooks.len(), 1);
+        let wake = hooks.due(130_001).next().expect("replacement deadline");
+        assert_eq!(wake.id, format!("dispute-deadline:{}", peer()));
+        assert_eq!(
+            wake.kind,
+            ScheduledHookKind::DisputeDeadline { account_id: peer() }
+        );
+    }
+}
+
+#[test]
+fn observed_counter_preserves_matching_and_unrelated_closes_without_a_wake() {
+    for batch in [
+        close_for([0x22; 32], 4, true),
+        close_for([0x44; 32], 3, false),
+    ] {
+        let range = observe_counter_after_deadline(sent_batch(batch.clone()));
+        let queued = range.state.j_batch_state.as_ref().expect("batch");
+        assert_eq!(queued.sent_batch.as_ref().expect("sent").batch, batch);
+        assert!(
+            range
+                .state
+                .crontab
+                .as_ref()
+                .expect("crontab")
+                .hooks
+                .is_empty()
+        );
+    }
 }

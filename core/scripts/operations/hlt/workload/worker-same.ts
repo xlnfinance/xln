@@ -63,7 +63,7 @@ import {
   waitForRustSameSettlement,
 } from '../rust/rust-h1-settlement';
 import { waitForHltEconomicStartGate } from './worker-payments';
-import { readBoundedSamePlan, verifyBoundedSameComplete, type BoundedSamePlan } from '../lanes/bounded-same';
+import { readBoundedSamePlan, readOfferBatchMs, verifyBoundedSameComplete, type BoundedSamePlan } from '../lanes/bounded-same';
 
 const runRustSameProductionSwapLoad = async (
   args: WorkerArgs, target: number | undefined, bounded: BoundedSamePlan | undefined,
@@ -185,6 +185,7 @@ const runRustSameProductionSwapLoad = async (
     const live = {
       engine: 'rust',
       workload: 'same',
+      offerBatchMs: readOfferBatchMs(process.env),
       evidence,
       completionAuthority: 'committed_trade_count_and_bilateral_account_heads',
       bilateralHeads: settlement.bilateralHeads,

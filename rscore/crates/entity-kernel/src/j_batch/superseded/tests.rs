@@ -93,12 +93,17 @@ fn mined(state: &mut EntityStateSlice, batch_hash: [u8; 32], nonce: u64) -> Vec<
         Vec::new(),
     )
     .expect("block");
+    let mut board = authority();
+    board.config.validators.push("next".into());
+    board.config.shares.insert("next".into(), 1);
+    board.leader_state.active_validator_id = "next".into();
+    board.leader_state.view = 1;
     crate::apply_finalized_j_event_batches(
         state,
         j_height,
         &[block],
         "runtime-seed",
-        None,
+        Some(&board),
         &BTreeSet::new(),
         &BTreeMap::new(),
     )
@@ -111,6 +116,97 @@ fn waiting(state: &mut EntityStateSlice) -> usize {
     let sent = lane.sent_batch.as_ref().map(|sent| &sent.batch);
     let batches = lane.recovery_batches.iter().chain([&lane.batch]);
     batches.chain(sent).map(batch_op_count).sum()
+}
+
+#[test]
+fn a_reveal_leaves_an_aborted_dispute_and_is_sent_alone_once() {
+    let mut state = open();
+    let mut mixed = reveal();
+    mixed
+        .dispute_starts
+        .push(crate::j_batch::InitialDisputeProof {
+            counterentity: [0xf5; 32],
+            nonce: 1.into(),
+            proposer_is_left: true,
+            proofbody_hash: [0; 32],
+            watch_seed: [0; 32],
+            initial_proofbody: crate::j_batch::ProofBody {
+                watch_seed: [0; 32],
+                left_response_seconds: 10,
+                right_response_seconds: 10,
+                offdeltas: Vec::new(),
+                token_ids: Vec::new(),
+                transformers: Vec::new(),
+            },
+            sig: Vec::new(),
+            starter_initial_arguments: Vec::new(),
+            starter_counter_arguments: Vec::new(),
+            starter_counter_proof_commitment: [0; 32],
+        });
+    lane(&mut state).batch = mixed.clone();
+    let first = broadcast(&mut state);
+    assert_eq!(lane(&mut state).sent_batch.as_ref().unwrap().batch, mixed);
+    abort(&mut state);
+    assert_eq!(lane(&mut state).superseded_batches[0].batch, mixed);
+    assert_ne!(broadcast(&mut state), first);
+    let current = lane(&mut state);
+    assert_eq!(current.sent_batch.as_ref().unwrap().batch, reveal());
+    mixed.reveal_secrets.clear();
+    assert_eq!(current.recovery_batches, vec![mixed]);
+    // If the original wins the race, neither operation is owed a second time.
+    assert!(mined(&mut state, first, 1).is_empty());
+    assert_eq!(waiting(&mut state), 0);
+}
+
+#[test]
+fn a_reveal_only_abort_requests_its_own_broadcast_unless_dropped() {
+    for requeue_to_current in [false, true] {
+        let mut state = open();
+        lane(&mut state).batch = reveal();
+        broadcast(&mut state);
+        let result = crate::apply_local_entity_control_tx(
+            &mut state,
+            LocalEntityControlTx::JAbortSentBatch {
+                reason: None,
+                requeue_to_current,
+            },
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &AccountViews::new(),
+        )
+        .expect("abort");
+        let current = lane(&mut state);
+        assert_eq!(result.self_broadcast.is_some(), requeue_to_current);
+        assert!(current.recovery_batches.is_empty());
+        assert!(!current.auto_broadcast_draft);
+        if requeue_to_current {
+            assert_eq!(current.batch, reveal());
+            assert_eq!(current.status, JBatchStatus::Accumulating);
+        } else {
+            assert_eq!(current.batch, JBatch::default());
+            assert_eq!(current.status, JBatchStatus::Empty);
+        }
+    }
+}
+
+#[test]
+fn promoting_an_existing_reveal_prunes_every_recovery_copy_by_preimage() {
+    let mut batch = reveal();
+    batch.reveal_secrets[0].transformer = [0x77; 20];
+    let mut mixed = pay(5);
+    mixed.reveal_secrets = batch.reveal_secrets.clone();
+    let mut current = JBatchState {
+        batch: reveal(),
+        recovery_batches: vec![batch, mixed],
+        status: JBatchStatus::Accumulating,
+        ..Default::default()
+    };
+    current.add_secret_reveal([0x33; 20], [0x44; 32]);
+    assert_eq!(current.recovery_batches, vec![pay(5)]);
+    assert_eq!(current.batch, reveal());
+    current.add_secret_reveal([0x77; 20], [0x44; 32]);
+    assert_eq!(current.batch.reveal_secrets.len(), 2);
 }
 
 #[test]
@@ -134,6 +230,7 @@ fn an_aborted_batch_mined_ahead_of_an_urgent_one_releases_the_urgent_one_for_the
     assert_ne!(broadcast(&mut state), first);
     let outputs = mined(&mut state, first, 1);
     assert_eq!(outputs.len(), 1, "the urgent batch goes out by itself");
+    assert_eq!(outputs[0].target_signer_id.as_deref(), Some("validator"));
     assert!(lane(&mut state).sent_batch.is_none());
     assert_eq!(waiting(&mut state), 1);
     broadcast(&mut state);

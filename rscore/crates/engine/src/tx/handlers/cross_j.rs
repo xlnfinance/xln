@@ -1519,7 +1519,8 @@ mod tests {
         let source_id = test_pull_id(&lock_route_hash(), "source");
         let pull = fields(locked.state().pull(&source_id).expect("pull")).unwrap();
         let late = (uint(pull, "deadline").unwrap() + 1) * 1_000;
-        let close = |full: bool| {
+        let close = |ratio: u64| {
+            let full = ratio > 0;
             let binary: &[u8] = if full { &FULL_REVEAL } else { &[] };
             AccountTx::CrossPullClose {
                 data: object(vec![
@@ -1535,10 +1536,7 @@ mod tests {
                                 "targetPullId",
                                 text(test_pull_id(&lock_route_hash(), "target")),
                             ),
-                            (
-                                "fillRatio",
-                                number(if full { MAX_FILL_RATIO } else { 0 }).unwrap(),
-                            ),
+                            ("fillRatio", number(ratio).unwrap()),
                             (
                                 "cumulativeSourceAmount",
                                 CanonicalValue::BigInt(BigInt::from(if full { 10 } else { 0 })),
@@ -1554,25 +1552,35 @@ mod tests {
                 ]),
             }
         };
-        let apply = |full, now| {
+        let apply = |ratio, now| {
             SequentialAccountEngine::apply_with_context(
                 &locked,
                 Side::Left,
-                &close(full),
+                &close(ratio),
                 &AccountExecutionContext::new(now, now, 11, 8, 11),
             )
             .expect("close")
         };
         // The same valid reveal succeeds through the last ms of the deadline second.
-        assert_eq!(apply(true, late - 1).verdict(), &AccountVerdict::Applied);
-        let expired = apply(true, late);
+        assert_eq!(
+            apply(MAX_FILL_RATIO, late - 1).verdict(),
+            &AccountVerdict::Applied
+        );
+        let expired = apply(MAX_FILL_RATIO, late);
         assert_eq!(
             expired.verdict(),
             &AccountVerdict::Rejected(AccountRejection::CrossJSourceCloseExpired)
         );
         assert!(expired.candidate().is_none());
+        // TS checks a positive source reveal's deadline before its evidence.
+        let malformed = apply(MAX_FILL_RATIO + 1, late);
+        assert_eq!(malformed.verdict(), expired.verdict());
+        assert!(malformed.candidate().is_none());
+        let timely = apply(MAX_FILL_RATIO + 1, late - 1);
+        assert_ne!(timely.verdict(), expired.verdict());
+        assert!(timely.candidate().is_none());
         for now in [late - 1, late] {
-            let closed = apply(false, now).committed().expect("cancel");
+            let closed = apply(0, now).committed().expect("cancel");
             assert_eq!(closed.state().pull_count(), 0);
             let delta = closed.state().delta(TokenId::new(1).unwrap()).unwrap();
             assert_eq!(delta.hold(Side::Right), &BigInt::from(0));

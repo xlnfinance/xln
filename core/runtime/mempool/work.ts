@@ -1,3 +1,4 @@
+import { LIMITS } from '../../config/constants';
 import { hasProposableAccount } from '../../entity/consensus/account/work-index';
 import { isEntityActiveLeader } from '../../entity/consensus/leader';
 import {
@@ -134,6 +135,32 @@ const runtimeWakeDeps = {
 
 const hasDueEntityHooks = (env: RuntimeReplica): boolean =>
   hasDueEntityHooksWithDeps(env, runtimeWakeDeps);
+
+/** A wallet may group local orders only while its original FIFO is the sole
+ * runnable work. ACKs, continuations, durable delivery and timers take priority. */
+export const hasOnlySwapOffers = (env: RuntimeReplica): boolean => {
+  const queue = requireRuntimeMempool(env);
+  if (!queue.entityInputs.length || queue.runtimeTxs.length || queue.jInputs?.length ||
+      env.infrastructure?.persistenceQuiescing || isJCatchupFenced(env) ||
+      env.pendingOutputs?.length || env.networkInbox?.length ||
+      hasReadyCommittedJOutbox(env) || hasDueJurisdictionImport(env) ||
+      (env.pendingNetworkOutputs?.length && hasDeliverableCommittedOutputs(env))) return false;
+  // Each eligible row contains exactly one transaction. Never queue more
+  // placements behind a full frame or repeatedly delay a capped prefix.
+  const capacity = Math.min(
+    LIMITS.MAX_RUNTIME_INPUT_ENTITY_INPUTS,
+    env.infrastructure?.maxEntityInputsPerFrame ?? Infinity,
+    env.infrastructure?.maxEntityTxsPerFrame ?? Infinity,
+  );
+  if (queue.entityInputs.length >= capacity) return false;
+  // A routed offer may carry a signed peer frame or a validator vote.
+  // Only plain local command envelopes may wait, including as the schema grows.
+  if (!queue.entityInputs.every(input =>
+    input.entityTxs?.length === 1 && input.entityTxs[0]?.type === 'placeSwapOffer' &&
+    Object.keys(input).every(key => key === 'entityId' || key === 'signerId' || key === 'entityTxs'))) return false;
+  const wakes = collectReplicaMempoolWakeInputs(env);
+  return !wakes.entityInputs.length && !wakes.accountInputs.length && !hasDueEntityHooks(env);
+};
 
 export const resolveRuntimeWorkReason = (
   env: RuntimeReplica,

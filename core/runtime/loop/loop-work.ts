@@ -3,6 +3,7 @@ export {
   applyEntityTxFrameCap,
   collectReplicaMempoolWakeInputs,
   generateHookPings,
+  hasOnlySwapOffers,
   getRemainingRuntimeFrameDelayMs,
   getRuntimeFramePeriodMs,
   isJCatchupFenced,

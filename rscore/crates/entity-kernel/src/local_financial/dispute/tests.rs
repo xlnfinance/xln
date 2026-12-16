@@ -512,6 +512,139 @@ fn start_carries_the_secrets_we_know() {
 }
 
 #[test]
+fn repeated_pull_starts_share_one_kernel_broadcast_or_wait_for_the_receipt() {
+    use crate::{
+        AdmittedLocalEntityTx, LocalEntityControlTx, LocalEntityFinancialTx, LocalEntityTx,
+    };
+
+    let mut board = crate::j_batch::recovery::tests::authority();
+    board.config.validators.push("next".into());
+    board.config.shares.insert("next".into(), 1);
+    board.leader_state.active_validator_id = "next".into();
+    board.leader_state.view = 1;
+    let admitted = |tx| AdmittedLocalEntityTx {
+        signer_id: board.leader_state.active_validator_id.clone(),
+        board_epoch: 0,
+        tx,
+    };
+    let start = admitted(LocalEntityTx::Financial(
+        LocalEntityFinancialTx::DisputeStart(DisputeStartEntityTx {
+            counterparty_entity_id: PEER.into(),
+            description: None,
+            cross_jurisdiction_route_id: None,
+            starter_initial_arguments: None,
+            starter_counter_arguments: None,
+        }),
+    ));
+    let broadcast = admitted(LocalEntityTx::Control(LocalEntityControlTx::JBroadcast {
+        fee_overrides: None,
+    }));
+    for (inputs, expected) in [
+        (
+            vec![broadcast.clone(), start.clone()],
+            "ENTITY_J_BROADCAST_MUST_BE_LAST",
+        ),
+        (
+            vec![broadcast.clone(), broadcast.clone()],
+            "ENTITY_J_BROADCAST_DUPLICATE",
+        ),
+        (
+            vec![broadcast.clone(), start.clone(), broadcast],
+            "ENTITY_J_BROADCAST_DUPLICATE",
+        ),
+    ] {
+        let result = crate::kernel::apply_entity_transitions(
+            Case::new(1_000).state,
+            Default::default(),
+            Vec::new(),
+            &Default::default(),
+            inputs,
+            &Default::default(),
+            None,
+            Some(&board),
+            None,
+            &crate::DeterministicContext::hlt_default(),
+        );
+        assert!(
+            matches!(result, Err(crate::EntityKernelError::RejectedEntityTx {kind: "j_broadcast", detail}) if detail == expected)
+        );
+    }
+    for (pending, manual) in [(false, false), (true, false), (false, true)] {
+        let mut case = Case::new(1_000)
+            .with_pull(99)
+            .peer_signed(1, false)
+            .preparing(ready());
+        let mut lane = JBatchState::default();
+        lane.batch
+            .reserve_to_reserve
+            .push(crate::j_batch::ReserveToReserve {
+                receiving_entity: [0x55; 32],
+                token_id: 1.into(),
+                amount: 1.into(),
+            });
+        lane.status = crate::JBatchStatus::Accumulating;
+        if pending {
+            lane.sent_batch = Some(sent(lane.batch.clone()));
+            lane.status = crate::JBatchStatus::Sent;
+        }
+        let original_sent = lane.sent_batch.clone();
+        case.state.j_batch_state = Some(lane);
+        case.state.known_accounts.insert(PEER.into());
+        let views = case.views();
+        let mut inputs = vec![start.clone(), start.clone()];
+        if manual {
+            inputs.push(admitted(LocalEntityTx::Control(
+                LocalEntityControlTx::JBroadcast {
+                    fee_overrides: None,
+                },
+            )));
+        }
+        let result = crate::kernel::apply_entity_transitions(
+            case.state,
+            Default::default(),
+            Vec::new(),
+            &Default::default(),
+            inputs,
+            &views,
+            None,
+            Some(&board),
+            None,
+            &crate::DeterministicContext::hlt_default(),
+        )
+        .expect("deferred starts");
+        let lane = result.state.j_batch_state.expect("batch");
+        assert_eq!(
+            messages(&result.local_events)
+                .iter()
+                .filter(|message| message.contains("Pull dispute start waiting"))
+                .count(),
+            2
+        );
+        if manual {
+            assert_eq!(result.j_outputs.len(), 1);
+            assert!(lane.sent_batch.is_some());
+        } else {
+            assert_eq!(lane.sent_batch, original_sent);
+            assert!(lane.auto_broadcast_draft);
+            assert!(result.j_outputs.is_empty());
+        }
+        if pending || manual {
+            assert!(result.routed_entity_outputs.is_empty());
+        } else {
+            let [output] = result.routed_entity_outputs.as_slice() else {
+                panic!("expected one leader request for two deferred starts")
+            };
+            let bound = output
+                .clone()
+                .bind_projected_target_signer(OWNER, &board.leader_state.active_validator_id)
+                .unwrap();
+            assert_eq!(bound.target_signer_id.as_deref(), Some("next"));
+            assert!(crate::j_batch::broadcast::is_self_broadcast(&bound, OWNER));
+        }
+    }
+}
+
+#[test]
 fn pull_start_needs_a_clean_draft_and_asks_the_active_leader_for_it() {
     let mut case = Case::new(1_000)
         .with_pull(99)

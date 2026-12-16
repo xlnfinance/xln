@@ -141,7 +141,7 @@ fn views() -> AccountViews {
     ])
 }
 
-pub(in crate::j_batch) fn authority() -> crate::EntityFrameAuthority {
+pub(crate) fn authority() -> crate::EntityFrameAuthority {
     let text = |value: String| CanonicalValue::String(value);
     let chain = CanonicalNumber::try_from_u64(31_337).expect("chain");
     crate::EntityFrameAuthority {
@@ -251,6 +251,141 @@ fn run(name: &str) -> Value {
         "submittedTokens": submitted,
         "finalizeQueued": finalize_queued,
     })
+}
+
+fn abort_twice_in_kernel(
+    authority: &crate::EntityFrameAuthority,
+    accounts: &AccountViews,
+    name: &str,
+) -> Result<crate::kernel::EntityTransitionResult, EntityKernelError> {
+    let mut state = EntityStateSlice::empty(OWNER, 1_000);
+    state.known_accounts = accounts.keys().cloned().collect();
+    state.j_batch_state = batch_state(name);
+    let abort = crate::AdmittedLocalEntityTx {
+        signer_id: authority.leader_state.active_validator_id.clone(),
+        board_epoch: 0,
+        tx: crate::LocalEntityTx::Control(command(name)),
+    };
+    crate::kernel::apply_entity_transitions(
+        state,
+        Default::default(),
+        Vec::new(),
+        &Default::default(),
+        vec![abort.clone(), abort],
+        accounts,
+        None,
+        Some(authority),
+        None,
+        &crate::DeterministicContext::hlt_default(),
+    )
+}
+
+#[test]
+fn kernel_abort_routes_once_to_first_validator_after_leader_rotation() {
+    let mut board = authority();
+    board.config.validators.push("next".into());
+    board.config.shares.insert("next".into(), 1);
+    board.leader_state.active_validator_id = "next".into();
+    board.leader_state.view = 1;
+    let board = board.validate_and_normalize().expect("rotated board");
+    for accounts in [views(), AccountViews::new()] {
+        let result = abort_twice_in_kernel(&board, &accounts, "abort-requeues").expect("abort");
+        assert!(result.j_outputs.is_empty());
+        let lane = result.state.j_batch_state.expect("batch lane");
+        assert_eq!(lane.recovery_batches.len(), 1);
+        assert_eq!(lane.superseded_batches.len(), 1);
+        let [output] = result.routed_entity_outputs.as_slice() else {
+            panic!("one self-broadcast expected")
+        };
+        let bound = output
+            .clone()
+            .bind_projected_target_signer(OWNER, &board.leader_state.active_validator_id)
+            .expect("bound output");
+        assert_eq!(bound.entity_id, OWNER);
+        assert_eq!(bound.target_signer_id.as_deref(), Some("validator"));
+        assert!(matches!(
+            bound.entity_txs.as_slice(),
+            [crate::LocalEntityOutputTx::Projected(tx)] if tx.kind == crate::EntityTxKind::JBroadcast
+        ));
+    }
+}
+
+#[test]
+fn kernel_abort_requires_a_first_validator_only_for_an_actual_broadcast() {
+    for validators in [Vec::new(), vec![String::new(), "validator".into()]] {
+        let mut board = authority();
+        board.config.validators = validators;
+        let accounts = AccountViews::new();
+        assert!(matches!(
+            abort_twice_in_kernel(&board, &accounts, "abort-requeues"),
+            Err(EntityKernelError::InvalidLocalEntityTx { detail, .. })
+                if detail == "J_BATCH_AUTO_BROADCAST_SIGNER_MISSING"
+        ));
+        let idle = abort_twice_in_kernel(&board, &accounts, "abort-nothing").expect("idle");
+        assert!(idle.routed_entity_outputs.is_empty());
+    }
+}
+
+#[test]
+fn frame_shares_only_pure_self_broadcasts_and_latches_pending_work() {
+    use crate::j_batch::broadcast::{Request, append, retain_first};
+
+    let board = authority();
+    let result = abort_twice_in_kernel(&board, &views(), "abort-requeues").expect("abort");
+    let mut request = result.routed_entity_outputs[0].clone();
+    request.target_signer_id = None;
+    let mut remote = request.clone();
+    remote.entity_id = "other".into();
+    remote.target_signer_id = Some("peer".into());
+    let mut mixed = request.clone();
+    mixed.entity_txs.extend(request.entity_txs.clone());
+    let mut state = result.state;
+    let mut outputs = Vec::new();
+    append(
+        &mut state,
+        Some(&board),
+        Request::DeferredFinalize,
+        [request.clone(), remote, mixed, request.clone()],
+        &mut outputs,
+    )
+    .expect("deferred finalize");
+    retain_first(&mut outputs, OWNER, false);
+    assert_eq!(outputs.len(), 3);
+    assert_eq!(outputs[0].target_signer_id.as_deref(), Some("validator"));
+    assert_eq!(outputs[1].target_signer_id.as_deref(), Some("peer"));
+    assert_eq!(outputs[2].target_signer_id, None);
+    retain_first(&mut outputs, OWNER, true);
+    assert_eq!(outputs.len(), 2);
+    outputs.clear();
+    append(
+        &mut state,
+        None,
+        Request::DeferredFinalize,
+        [request.clone()],
+        &mut outputs,
+    )
+    .expect("optional first signer");
+    assert!(outputs.is_empty());
+
+    state.j_batch_state = batch_state("abort-requeues");
+    for pending in [false, true] {
+        if pending {
+            state.j_batch_state.as_mut().unwrap().batch = work_batch();
+        }
+        append(
+            &mut state,
+            Some(&board),
+            Request::Batch,
+            [request.clone()],
+            &mut outputs,
+        )
+        .expect("pending batch");
+        assert!(outputs.is_empty());
+        assert_eq!(
+            state.j_batch_state.as_ref().unwrap().auto_broadcast_draft,
+            pending
+        );
+    }
 }
 
 #[test]

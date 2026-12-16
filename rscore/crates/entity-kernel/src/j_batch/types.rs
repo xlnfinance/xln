@@ -340,8 +340,13 @@ impl JBatchState {
         }
     }
 
-    /// Queue a preimage that the draft does not hold yet.
+    /// TS batchAddRevealSecret promotes by preimage across recovery batches,
+    /// then deduplicates the draft by (transformer, preimage).
     pub(crate) fn add_secret_reveal(&mut self, transformer: [u8; 20], secret: Word) {
+        for batch in &mut self.recovery_batches {
+            batch.reveal_secrets.retain(|row| row.secret != secret);
+        }
+        super::prune_empty_recovery_batches(self);
         let reveal = SecretReveal {
             transformer,
             secret,

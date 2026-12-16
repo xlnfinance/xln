@@ -136,13 +136,16 @@ fn validate_pull_binding(
 fn schedule_route_expiry(
     state: &mut EntityStateSlice,
     route: &CanonicalValue,
-) -> Result<(), EntityKernelError> {
+) -> Result<bool, EntityKernelError> {
     let order_id = required_text(route, "orderId", "cross_pull_lock")?;
-    let expires_at = unsigned(route, "expiresAt")
-        .filter(|value| *value > state.timestamp)
-        .ok_or_else(|| {
-            committed_invalid("cross_pull_lock", format!("EXPIRY_INVALID:{order_id}"))
-        })?;
+    let expired = route_runtime_expired(route, state.timestamp);
+    let expires_at = if expired {
+        state.timestamp.checked_add(1)
+    } else {
+        unsigned(route, "expiresAt").filter(|value| *value > state.timestamp)
+    }
+    .filter(|at| *at <= xln_rscore_protocol::JS_MAX_SAFE_INTEGER)
+    .ok_or_else(|| committed_invalid("cross_pull_lock", format!("EXPIRY_INVALID:{order_id}")))?;
     let crontab = state.crontab.as_mut().ok_or_else(|| {
         committed_invalid(
             "cross_pull_lock",
@@ -158,7 +161,8 @@ fn schedule_route_expiry(
                 reason: format!("cross-j-expiry:{order_id}"),
             },
         },
-    )
+    )?;
+    Ok(expired)
 }
 
 fn committed_pull_lock(
@@ -230,10 +234,18 @@ fn committed_pull_lock(
     if !source_hub_committed {
         return Ok(CrossJurisdictionApplyResult::default());
     }
-    schedule_route_expiry(state, &route)?;
+    let expired = schedule_route_expiry(state, &route)?;
     let committed_event = EntityFrameEvent::Status {
         message: format!("🌉 Cross-j swap {order_id} committed by both Account legs"),
     };
+    // A peer may acknowledge the opening after expiration. The committed
+    // pulls still need a sweep, but must never become tradeable.
+    if expired {
+        return Ok(CrossJurisdictionApplyResult {
+            events: vec![committed_event],
+            ..Default::default()
+        });
+    }
     let owner = route_book_owner(&route);
     let admission = projected(
         EntityTxKind::AdmitCrossJurisdictionBookOrder,

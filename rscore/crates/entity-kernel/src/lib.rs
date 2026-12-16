@@ -177,7 +177,7 @@ pub use scheduler::{
 pub use scheduler_runtime::{
     CrontabExecutionContext, MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS, ScheduledWake, ScheduledWakeJob,
     ScheduledWakeJobKind, SchedulerCommand, SchedulerError, SchedulerExecution,
-    collect_due_scheduled_wake_jobs, execute_crontab, scheduled_wake_entity_tx,
+    collect_due_scheduled_wake_jobs, execute_crontab, scheduled_wake_entity_tx, source_claims_due,
 };
 pub use self_continuation::canonical_pending_self_continuations;
 pub use snapshot::{

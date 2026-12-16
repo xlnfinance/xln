@@ -8,6 +8,7 @@ use xln_rscore_engine::{AccountOutput, AccountTx, HtlcResolveOutcome, SwapOfferS
 use xln_rscore_protocol::CanonicalValue;
 
 use crate::commitment::compute_commitments;
+use crate::j_batch::broadcast::{self, Request};
 use crate::j_events::apply_committed_j_event_claim;
 use crate::local_financial::{LocalAccountFinancialView, apply_local_entity_financial_txs};
 use crate::paybook::{
@@ -1078,14 +1079,21 @@ pub(crate) fn apply_entity_transitions(
     let mut local_hashes_to_sign = Vec::new();
     let mut account_envelope_mutations = Vec::new();
     let mut account_creates = Vec::new();
-    let mut local_txs = std::collections::VecDeque::from(local_txs);
+    let manual =
+        broadcast::validate_order(local_txs.iter().map(|row| broadcast::is_manual(&row.tx)))?;
+    let mut local_txs = local_txs
+        .into_iter()
+        .map(|row| (row, manual))
+        .collect::<std::collections::VecDeque<_>>();
     let mut views = FrameAccountViews::new(local_account_views);
-    while let Some(admitted) = local_txs.pop_front() {
+    while let Some((admitted, owns_broadcast)) = local_txs.pop_front() {
+        let output_start = routed_entity_outputs.len();
         let signer_id = admitted.signer_id;
         let board_epoch = admitted.board_epoch;
         views.catch_up(&account_envelope_mutations, &local_account_txs);
         match admitted.tx {
             LocalEntityTx::Financial(tx) => {
+                let finalize = matches!(&tx, crate::LocalEntityFinancialTx::DisputeFinalize(_));
                 let applied = apply_local_entity_financial_txs(
                     &mut state,
                     &mut paybook_changes,
@@ -1104,7 +1112,17 @@ pub(crate) fn apply_entity_transitions(
                 local_events.extend(applied.events);
                 local_wake_targets.extend(applied.wake_targets);
                 account_envelope_mutations.extend(applied.envelope_mutations);
-                routed_entity_outputs.extend(applied.routed_entity_outputs);
+                if finalize {
+                    broadcast::append(
+                        &mut state,
+                        entity_authority,
+                        Request::DeferredFinalize,
+                        applied.routed_entity_outputs,
+                        &mut routed_entity_outputs,
+                    )?;
+                } else {
+                    routed_entity_outputs.extend(applied.routed_entity_outputs);
+                }
                 deltas.extend(applied.orderbook_deltas);
             }
             LocalEntityTx::Control(tx) => {
@@ -1140,11 +1158,18 @@ pub(crate) fn apply_entity_transitions(
                     log_local_reject(&state.entity_id, &signer_id, error.into_user_reject())
                 })?;
                 if let Some(broadcast) = applied.self_broadcast {
-                    routed_entity_outputs.push(LocalEntityOutput {
+                    let output = LocalEntityOutput {
                         entity_id: state.entity_id.clone(),
                         target_signer_id: None,
                         entity_txs: vec![crate::LocalEntityOutputTx::Projected(broadcast)],
-                    });
+                    };
+                    broadcast::append(
+                        &mut state,
+                        Some(authority),
+                        Request::Batch,
+                        [output],
+                        &mut routed_entity_outputs,
+                    )?;
                 }
                 account_envelope_mutations.extend(applied.envelope_mutations);
                 j_outputs.extend(applied.j_outputs);
@@ -1157,12 +1182,18 @@ pub(crate) fn apply_entity_transitions(
                         &mut local_wake_targets,
                     )?;
                 }
+                let approved_manual = broadcast::validate_order(
+                    applied.approved_entity_txs.iter().map(broadcast::is_manual),
+                )?;
                 for approved in applied.approved_entity_txs.into_iter().rev() {
-                    local_txs.push_front(crate::AdmittedLocalEntityTx {
-                        signer_id: signer_id.clone(),
-                        board_epoch,
-                        tx: approved,
-                    });
+                    local_txs.push_front((
+                        crate::AdmittedLocalEntityTx {
+                            signer_id: signer_id.clone(),
+                            board_epoch,
+                            tx: approved,
+                        },
+                        approved_manual,
+                    ));
                 }
             }
             LocalEntityTx::CrossJurisdiction(tx) => {
@@ -1226,6 +1257,12 @@ pub(crate) fn apply_entity_transitions(
                 // nested disputeStart is the same financial transition as a
                 // locally admitted disputeStart; sending the whole wrapper to
                 // cross_j used to strand it behind a second, incomplete path.
+                let nested_manual = broadcast::validate_order(
+                    output
+                        .entity_txs
+                        .iter()
+                        .map(|tx| tx.kind == crate::EntityTxKind::JBroadcast),
+                )?;
                 for nested in output.entity_txs.into_iter().rev() {
                     let decoded = crate::decode_local_entity_tx(&nested)?.ok_or_else(|| {
                         EntityKernelError::local(
@@ -1239,14 +1276,29 @@ pub(crate) fn apply_entity_transitions(
                             "NESTED_RUNTIME_OUTPUT_FORBIDDEN",
                         ));
                     }
-                    local_txs.push_front(crate::AdmittedLocalEntityTx {
-                        signer_id: signer_id.clone(),
-                        board_epoch,
-                        tx: decoded,
-                    });
+                    local_txs.push_front((
+                        crate::AdmittedLocalEntityTx {
+                            signer_id: signer_id.clone(),
+                            board_epoch,
+                            tx: decoded,
+                        },
+                        nested_manual,
+                    ));
                 }
             }
         }
+        // A final manual broadcast owns only this list's requests. Do not
+        // drop a later, independent command after a no-op broadcast.
+        if owns_broadcast && routed_entity_outputs.len() > output_start {
+            routed_entity_outputs
+                .extract_if(output_start.., |output| {
+                    broadcast::is_self_broadcast(output, &state.entity_id)
+                })
+                .for_each(drop);
+        }
+    }
+    if routed_entity_outputs.len() > 1 {
+        broadcast::retain_first(&mut routed_entity_outputs, &state.entity_id, false);
     }
     let mut seen_wake_targets = BTreeSet::new();
     local_wake_targets.retain(|target| seen_wake_targets.insert(target.clone()));

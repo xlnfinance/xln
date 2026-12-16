@@ -713,7 +713,7 @@ fn account_text(account_id: AccountId) -> String {
     hex_prefixed(account_id.as_bytes())
 }
 
-fn account_id(value: &str) -> Result<AccountId, ResidentEntityError> {
+pub(crate) fn account_id(value: &str) -> Result<AccountId, ResidentEntityError> {
     EntityId::parse(value)
         .map(|entity| AccountId::from_bytes(*entity.as_bytes()))
         .map_err(|_| ResidentEntityError::InvalidAccountId {
@@ -2495,6 +2495,7 @@ fn apply_scheduled_wake(
         .filter(|(account, _)| state.known_accounts.contains(account))
         .collect::<Vec<_>>();
 
+    let source_claims = crate::source_claims_due(state, accounts, now, None)?;
     let waiting_locks = paybook.waiting_secret_locks(state)?;
     let secret_accounts = accounts.secret_due_accounts(waiting_locks, None)?;
     let due_secrets = paybook.due_secrets(state, now, &secret_accounts, reserve_ms)?;
@@ -2602,6 +2603,7 @@ fn apply_scheduled_wake(
             expired_htlc_locks: &expired_locks,
             overdue_lending_loans: &overdue_lending,
             secret_acks_requiring_dispute: &withheld_acks,
+            source_claims: &source_claims,
             dispute_views: &dispute_views,
             finalize_before_timeout: &closing,
             j_batch_state: state.j_batch_state.as_ref(),
@@ -4304,6 +4306,18 @@ fn apply_resident_entity_round_core_attempt(
         pending_settlement_hankos.len(),
     );
     let current_entity_id = kernel.state.entity_id.clone();
+    crate::j_batch::broadcast::retain_first(
+        &mut kernel.routed_entity_outputs,
+        &current_entity_id,
+        // Individual command lists already handled their own final broadcast.
+        // A no-op in an earlier command cannot own a later command's draft.
+        manual_broadcast_in_input
+            && kernel
+                .state
+                .j_batch_state
+                .as_ref()
+                .is_some_and(|lane| lane.sent_batch.is_some()),
+    );
     let routed_entity_outputs = std::mem::take(&mut kernel.routed_entity_outputs)
         .into_iter()
         .map(|output| {

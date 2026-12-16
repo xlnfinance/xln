@@ -1363,6 +1363,38 @@ impl ResidentConsensusEngine {
         Ok(htlc_deadlines(self.active_lock_deadlines()?, now, j_clock).1)
     }
 
+    /// Read only the source peers selected by Entity. Runtime uses its committed
+    /// parent root, while execution uses the Account round active at this wake.
+    pub fn source_claim_pulls(
+        &mut self,
+        peers: Vec<AccountId>,
+        selected_root: Option<[u8; 32]>,
+    ) -> Result<Vec<(AccountId, Vec<CanonicalValue>)>, BatchError> {
+        if peers.is_empty() {
+            return Ok(Vec::new());
+        }
+        let requests = peers.into_iter().map(|id| (id, ())).collect();
+        let read = |account: &AccountConsensus| {
+            if !active(account)? {
+                return Ok(Vec::new());
+            }
+            Ok(account
+                .replica()
+                .state()
+                .pulls()
+                .map(|(_, value)| value.clone())
+                .collect())
+        };
+        match selected_root {
+            Some(root) => self
+                .forest
+                .read_selected(root, requests, move |_, account, ()| read(account)),
+            None => self
+                .forest
+                .read_outbound(requests, move |_, account, _, ()| read(account)),
+        }
+    }
+
     /// Read what decides when a known secret must act, for the named committed
     /// inbound locks. Runtime selects its parent root; Entity reads its round.
     pub fn secret_due_accounts(

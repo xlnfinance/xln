@@ -1,5 +1,5 @@
 import type { RuntimeReplica } from '../types.ts';
-import { getWallClockMs } from '../../support/time.ts';
+import { getPerfMs, getWallClockMs } from '../../support/time.ts';
 import { inferRuntimeLifecyclePhase, transitionRuntimeLifecycle } from '../replica/lifecycle.ts';
 import { requestRuntimeLoopWake, requireRuntimeMempool } from '../mempool/input-queue.ts';
 import {
@@ -8,6 +8,7 @@ import {
 } from './loop-envelope.ts';
 import {
   generateHookPings,
+  hasOnlySwapOffers,
   getRemainingRuntimeFrameDelayMs,
   getRuntimeFramePeriodMs,
   isJCatchupFenced,
@@ -33,6 +34,9 @@ type RuntimeLifecycleState = NonNullable<RuntimeReplica['infrastructure']>;
 
 export type RuntimeLoopConfig = {
   tickDelayMs?: number;
+  /** Optional wait for more order placements before starting an offer-only frame.
+   * Zero by default. Enqueue times and the original FIFO stay untouched. */
+  offerBatchMs?: number;
   maxEntityInputsPerFrame?: number;
   maxEntityTxsPerFrame?: number;
   onFatal?: (payload: {
@@ -106,9 +110,29 @@ const waitForNextRuntimeWork = async (
   generateHookPings(env, observedAt, observedAt);
 };
 
+// Wait outside the frame writer. A wake may add another order, but it may
+// never move the oldest order's deadline forward or delay a peer response.
+const waitForOfferBatch = async (
+  env: RuntimeReplica,
+  deps: RuntimeLoopLifecycleDeps,
+  control: LoopControl,
+  windowMs: number,
+): Promise<void> => {
+  const deadline = getPerfMs() + windowMs;
+  while (control.running && hasOnlySwapOffers(env)) {
+    const nextWake = deps.getNextWallClockWakeTimestamp(env);
+    const remaining = deadline - getPerfMs();
+    const delay = nextWake === null ? remaining : Math.min(remaining, nextWake - getWallClockMs());
+    if (delay <= 0) return;
+    await waitForRuntimeLoopWakeOrTimeout(env, Math.ceil(delay));
+  }
+};
+
 const processAvailableRuntimeWork = async (
   env: RuntimeReplica,
   deps: RuntimeLoopLifecycleDeps,
+  control: LoopControl,
+  offerBatchMs: number,
 ): Promise<void> => {
   startJurisdictionWatchers(env);
   if (!deps.hasRuntimeWork(env)) return;
@@ -116,6 +140,10 @@ const processAvailableRuntimeWork = async (
   if (remainingDelayMs > 0) {
     await sleep(remainingDelayMs);
     return;
+  }
+  if (offerBatchMs > 0) {
+    await waitForOfferBatch(env, deps, control, offerBatchMs);
+    if (!control.running || !deps.hasRuntimeWork(env)) return;
   }
   await deps.processRuntime(env);
   // Yielding prevents a zero-delay frame chain from starving transport ACKs.
@@ -146,11 +174,12 @@ const runRuntimeLoop = async (
   deps: RuntimeLoopLifecycleDeps,
 ): Promise<void> => {
   const tickDelayMs = Math.max(0, Math.floor(Number(config?.tickDelayMs ?? 0)));
+  const offerBatchMs = config?.offerBatchMs ?? 0;
   let haltedMessage: string | null = null;
   try {
     while (control.running) {
       try {
-        await processAvailableRuntimeWork(env, deps);
+        await processAvailableRuntimeWork(env, deps, control, offerBatchMs);
         // Inside the try: a throw while waiting is a reported halt, not a
         // loop that silently reads "stopped" behind an unobserved rejection.
         if (control.running) await waitForNextRuntimeWork(env, tickDelayMs, deps);
@@ -170,6 +199,10 @@ const startRuntimeLoopWithDeps = (
   deps: RuntimeLoopLifecycleDeps,
 ): (() => void) => {
   if (env.scenarioMode) return () => {};
+  const windowMs = config?.offerBatchMs ?? 0;
+  if (!Number.isSafeInteger(windowMs) || windowMs < 0 || windowMs > 1_000) {
+    throw new Error('RUNTIME_OFFER_BATCH_MS_INVALID');
+  }
   const state = ensureRuntimeInfrastructure(env);
   configureFrameCaps(state, config);
   const phase = inferRuntimeLifecyclePhase(state);

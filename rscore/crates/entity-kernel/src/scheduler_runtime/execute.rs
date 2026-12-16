@@ -58,6 +58,7 @@ pub struct ScheduledWake {
 }
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const CROSS_J_SOURCE_CLAIM: &str = "auto-prepare-dispute-before-cross-j-deadline";
 const SECRET_ACK_TIMEOUT: &str = "auto-prepare-dispute-after-secret-ack-timeout";
 const BOARD_REFRESH_EXPIRED: &str = "counterparty-board-hanko-refresh-deadline-expired";
 
@@ -107,6 +108,8 @@ pub struct CrontabExecutionContext<'a> {
     pub overdue_lending_loans: &'a [crate::OverdueLendingLoan],
     /// Verified active locks with their exact derived trigger, hashlock and peer.
     pub secret_acks_requiring_dispute: &'a [(u64, String, String)],
+    /// Due active source pulls as (trigger time, pull ID, counterparty).
+    pub source_claims: &'a [(u64, String, String)],
     pub dispute_views: &'a BTreeMap<String, xln_rscore_batch::ResidentAccountDisputeView>,
     /// Disputes that this Entity, as the non-starter, closes before their timeout.
     pub finalize_before_timeout: &'a BTreeSet<String>,
@@ -391,6 +394,7 @@ pub fn execute_crontab(
         expired_htlc_locks,
         overdue_lending_loans,
         secret_acks_requiring_dispute,
+        source_claims,
         dispute_views,
         finalize_before_timeout,
         j_batch_state,
@@ -419,15 +423,22 @@ pub fn execute_crontab(
             && starts + prepares.0.len() >= crate::j_batch::MAX_DISPUTE_STARTS
     };
     enum DueDeadline<'a> {
+        SourceClaim(&'a str),
         SecretAck(&'a String, &'a String),
         Hook(&'a ScheduledHook),
     }
-    // TS drains derived ACKs and hooks together by (triggerAt, id). Planning
-    // hooks first on ties also reserves their slots before fresh ACK disputes;
-    // separate loops can change both EntityTx order and batch admission.
+    // Drain every deadline in TS (triggerAt, id) order. The order determines
+    // both the admitted disputes and the reason for a repeated counterparty.
     let mut due = due_hooks
         .iter()
         .map(|hook| (hook.trigger_at, hook.id.clone(), DueDeadline::Hook(hook)))
+        .chain(source_claims.iter().map(|(trigger_at, pull_id, account)| {
+            (
+                *trigger_at,
+                format!("cross-j-source-claim:{pull_id}"),
+                DueDeadline::SourceClaim(account),
+            )
+        }))
         .chain(
             secret_acks_requiring_dispute
                 .iter()
@@ -444,6 +455,13 @@ pub fn execute_crontab(
     let mut account_envelope_mutations = Vec::new();
     for (_, _, deadline) in due {
         let hook = match deadline {
+            DueDeadline::SourceClaim(account) => {
+                // Still-open pulls regenerate this deadline at the next wake.
+                if !starts_full(&prepares, account) {
+                    prepares.set(account, CROSS_J_SOURCE_CLAIM);
+                }
+                continue;
+            }
             DueDeadline::SecretAck(hashlock, counterparty) => {
                 if starts_full(&prepares, counterparty) {
                     commands.push(SchedulerCommand::DeferSecretAck {
@@ -728,6 +746,69 @@ mod tests {
     }
 
     #[test]
+    fn source_claims_share_order_and_capacity_with_secret_acks() {
+        let run = |claims: &[(u64, String, String)], pending: &[(u64, String, String)]| {
+            execute_crontab(
+                &state(),
+                &wake(vec![ScheduledWakeJob {
+                    kind: ScheduledWakeJobKind::Hook,
+                    id: "cross-j-source-claim:a".into(),
+                    due_at: 1_000,
+                }]),
+                CrontabExecutionContext {
+                    expected_proposer_signer_id: "HUB",
+                    now: 1_000,
+                    expired_htlc_locks: &[],
+                    overdue_lending_loans: &[],
+                    secret_acks_requiring_dispute: pending,
+                    source_claims: claims,
+                    dispute_views: &BTreeMap::new(),
+                    finalize_before_timeout: &BTreeSet::new(),
+                    j_batch_state: None,
+                    dispute_auto_finalize: true,
+                },
+            )
+            .unwrap()
+            .commands
+        };
+        let claims = [
+            (1_000, "b".into(), "peer-b".into()),
+            (1_000, "a".into(), "peer-a".into()),
+        ];
+        let acks = [(1_000, "lock".into(), "peer-a".into())];
+        assert_eq!(
+            run(&claims, &acks),
+            [SchedulerCommand::PrepareDisputes {
+                accounts: vec![
+                    ("peer-a".into(), SECRET_ACK_TIMEOUT),
+                    ("peer-b".into(), CROSS_J_SOURCE_CLAIM)
+                ],
+            }]
+        );
+        let full = (0..crate::j_batch::MAX_DISPUTE_STARTS)
+            .map(|idx| (999, format!("lock-{idx:02}"), format!("peer-{idx}")))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            run(&claims, &full),
+            [SchedulerCommand::PrepareDisputes {
+                accounts: full
+                    .iter()
+                    .map(|(_, _, peer)| (peer.clone(), SECRET_ACK_TIMEOUT))
+                    .collect(),
+            }]
+        );
+        assert_eq!(
+            run(&claims, &[]),
+            [SchedulerCommand::PrepareDisputes {
+                accounts: vec![
+                    ("peer-a".into(), CROSS_J_SOURCE_CLAIM),
+                    ("peer-b".into(), CROSS_J_SOURCE_CLAIM)
+                ],
+            }]
+        );
+    }
+
+    #[test]
     fn secret_ack_timeout_does_not_halt_the_runtime() {
         let crontab = state();
         let pending = vec![(1_000, "hashlock".to_string(), "upstream".to_string())];
@@ -744,6 +825,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &pending,
+                source_claims: &[],
                 dispute_views: &BTreeMap::new(),
                 finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
@@ -780,6 +862,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &pending,
+                source_claims: &[],
                 dispute_views: &BTreeMap::new(),
                 finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
@@ -861,6 +944,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &pending,
+                source_claims: &[],
                 dispute_views: &views,
                 finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: Some(&batch),
@@ -931,6 +1015,7 @@ mod tests {
                 expired_htlc_locks: &expired,
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
+                source_claims: &[],
                 dispute_views: &BTreeMap::new(),
                 finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
@@ -975,6 +1060,7 @@ mod tests {
                 expired_htlc_locks: &expired,
                 overdue_lending_loans: &overdue,
                 secret_acks_requiring_dispute: &[],
+                source_claims: &[],
                 dispute_views: &BTreeMap::new(),
                 finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
@@ -1018,6 +1104,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
+                source_claims: &[],
                 dispute_views: &BTreeMap::new(),
                 finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
@@ -1052,6 +1139,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
+                source_claims: &[],
                 dispute_views: &BTreeMap::from([("peer".into(), dispute_view(false, 9))]),
                 finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
@@ -1080,6 +1168,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
+                source_claims: &[],
                 dispute_views: &BTreeMap::from([("peer".into(), dispute_view(true, 9))]),
                 finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
@@ -1140,6 +1229,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
+                source_claims: &[],
                 dispute_views: &BTreeMap::from([(
                     ACCOUNT.into(),
                     dispute_view(true, 1_788_395_489),
@@ -1187,6 +1277,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
+                source_claims: &[],
                 dispute_views: &BTreeMap::from([(
                     "peer".into(),
                     dispute_view_with_finalize_queued(true),
@@ -1252,6 +1343,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
+                source_claims: &[],
                 dispute_views: &BTreeMap::from([(
                     account_id.clone(),
                     dispute_view_with_finalize_queued(false),
@@ -1322,6 +1414,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
+                source_claims: &[],
                 dispute_views: &BTreeMap::from([(account_id.clone(), dispute_view(true, 9))]),
                 finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: Some(&j_batch_state),
@@ -1380,6 +1473,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
+                source_claims: &[],
                 dispute_views: &BTreeMap::from([(peer.to_string(), view)]),
                 finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: Some(batch),
@@ -1494,6 +1588,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
+                source_claims: &[],
                 dispute_views: &BTreeMap::new(),
                 finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
@@ -1538,6 +1633,7 @@ mod tests {
                 expired_htlc_locks: &[],
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
+                source_claims: &[],
                 dispute_views: &BTreeMap::new(),
                 finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,

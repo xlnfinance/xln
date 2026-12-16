@@ -292,6 +292,45 @@ economic totals. A recording can end with undelivered messages. Inspect
 This measures replay of the recorded H1 workload. Timings exclude copying the WAL.
 Only a live run measures end-to-end settlement within the drain deadline.
 
+### Rust H1 with bounded same-J wallet traffic
+
+Build on a clean revision and use a new local directory for each run. The
+following profile sends ten offers per wallet per second for 20 seconds.
+It requires 120,000 bilateral trades to finish in at most 24,000 ms to pass
+the 5,000/s target. Each pair of orders counts once. The 32-offer capacity
+is recycled only on a committed fill. A queue receipt never frees a slot.
+
+```sh
+bun run stand:status
+cargo --config rscore/.cargo/config.toml build --release --locked \
+  --manifest-path rscore/Cargo.toml -p xln-rscore-process --bin xlnrs
+work=$(mktemp -d)
+XLN_RSCORE_BINARY="$PWD/rscore/target/release/xlnrs" \
+XLN_HLT_ENGINE=rust XLN_HLT_HUBS=H1 XLN_RSCORE_AUTHORITY_WORKERS=8 \
+XLN_HLT_USERS=1200 XLN_HLT_RUNTIMES_PER_PROCESS=200 XLN_HLT_RUNTIMES_PER_WORKER=50 \
+XLN_HLT_RATE_PER_USER=10 XLN_HLT_DURATION_S=20 XLN_HLT_MIX=1:0 \
+XLN_HLT_BASE_TOKEN=2 XLN_HLT_QUOTE_TOKEN=1 XLN_HLT_BOUNDED_SAME=1 \
+XLN_HLT_OFFER_BATCH_MS=450 XLN_HLT_MIN_SETTLED_SWAP_TPS=5000 \
+XLN_MM_CROSS_J=0 XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_SMOKE=1 \
+XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE=same XLN_LOCAL_PROD_SMOKE_AUTHORITY_RESTART=1 \
+XLN_LOCAL_PROD_SMOKE_DIR="$work/stand" \
+bun run stand:run --reason rust-h1-wallets --timeout-ms 180000 -- \
+  bun core/scripts/operations/hlt/build-chains.ts
+```
+
+The optional wallet loop setting `offerBatchMs` defaults to zero. It waits
+before processing a FIFO containing only plain local offer placements. An
+incoming ACK, other work, a scheduled deadline, a full frame or a stop
+request interrupts that wait. The first wait has a fixed end. Later orders
+cannot extend it. This can add latency to isolated orders. Each offer keeps
+its original admission, signature and execution checks. The H1 minimum frame
+interval and the timed load cadence remain separate.
+
+Check `$work/stand/hlt-rust-h1-live.json` for `offerBatchMs`, receipt counts,
+fully settled time, empty queues and WAL growth. Require the restart and
+reconnect reports in that directory. Keep the whole directory private for
+the full native WAL comparison below.
+
 ### Full native H1 WAL after reconnect
 
 Keep the synthetic work directory of the local Rust same-J HLT, including the

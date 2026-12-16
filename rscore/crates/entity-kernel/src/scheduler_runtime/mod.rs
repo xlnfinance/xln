@@ -6,6 +6,8 @@
 //! from committed `CrontabState` and the supplied Entity timestamp.
 
 mod execute;
+mod source_claims;
+pub use source_claims::source_claims_due;
 
 pub(crate) use execute::validate_scheduled_wake;
 pub use execute::{

@@ -5,7 +5,7 @@ import { LIMITS } from '../../../../config/constants';
 import type { RuntimeInput } from '../../../../runtime/types';
 import type { AccountFrame, AccountTx } from '../../../../types/account';
 import { buildHltPlan } from '../../../../scripts/operations/hlt/economy';
-import { readBoundedSamePlan, verifyBoundedSameComplete } from '../../../../scripts/operations/hlt/lanes/bounded-same';
+import { readBoundedSamePlan, readOfferBatchMs, verifyBoundedSameComplete } from '../../../../scripts/operations/hlt/lanes/bounded-same';
 import { HostBatchSockets, serveHostControl } from '../../../../scripts/operations/hlt/lanes/host-batch';
 import type { LaneRuntime } from '../../../../scripts/operations/hlt/lanes/lane-runtimes';
 import { serializeTaggedJson } from '../../../../protocol/serialization';
@@ -80,6 +80,18 @@ function config(users: number, rate: number, seconds = 20, baseTokenId = 2, quot
     mode: 'same', plan, swaps: plan.swapLanes, lanes: plan.swapLanes, rounds: plan.rounds, cadenceMs: plan.cadenceMs,
   };
 }
+
+test('wallet offer batching is explicit, bounded and separate from the minimum frame interval', () => {
+  const config = { XLN_HLT_BOUNDED_SAME: '1', XLN_HLT_OFFER_BATCH_MS: '600' };
+  expect(readOfferBatchMs({})).toBe(0);
+  expect(readOfferBatchMs({ XLN_HLT_OFFER_BATCH_MS: '0' })).toBe(0);
+  expect(readOfferBatchMs(config)).toBe(600);
+  for (const raw of ['', '-1', '1001', '1.5', 'NaN', '0x10']) {
+    expect(() => readOfferBatchMs({ ...config, XLN_HLT_OFFER_BATCH_MS: raw })).toThrow('INVALID');
+  }
+  expect(() => readOfferBatchMs({ ...config, XLN_HLT_LANE_MIN_FRAME_DELAY_MS: '10' })).toThrow('REQUIRES');
+  expect(() => readOfferBatchMs({ ...config, XLN_HLT_BOUNDED_SAME: '0' })).toThrow('REQUIRES');
+});
 
 test('continuous mode requires explicit Rust same, real process density and exact 20 s cadence', () => {
   const args = config(1_200, 10);

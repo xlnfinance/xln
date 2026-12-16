@@ -43,9 +43,9 @@ pub(crate) fn scrub_counter_disputes_for_counterparty(
     })
 }
 
-/// Keep only branches that still outrank an authenticated on-chain selection.
-/// Depository ordering is nonce first, then LEFT at equal nonce. Exact rows are
-/// retained only for an immutable sent batch that still owns its chain ACK.
+/// A close must match the selected nonce and side. A counter may still
+/// outrank that selection (nonce first, then LEFT at equal nonce). An exact
+/// counter is kept only in a sealed batch that still owns its chain ACK.
 pub(crate) fn scrub_counter_disputes_superseded_by_observed(
     batch: &mut JBatch,
     counterparty: &[u8; 32],
@@ -54,6 +54,12 @@ pub(crate) fn scrub_counter_disputes_superseded_by_observed(
     observed_proof_body_hash: &[u8; 32],
     preserve_exact: bool,
 ) -> Result<usize, super::JBatchError> {
+    let selected_nonce = ethabi::ethereum_types::U256::from(observed_nonce);
+    let retired_closes = remove_matching(&mut batch.dispute_finalizations, |row| {
+        &row.counterentity == counterparty
+            && (row.final_nonce != selected_nonce
+                || row.proposer_is_left != observed_proposer_is_left)
+    });
     let mut error = None;
     let removed = remove_matching(&mut batch.counter_disputes, |row| {
         if &row.counterentity != counterparty {
@@ -79,7 +85,7 @@ pub(crate) fn scrub_counter_disputes_superseded_by_observed(
             }
         }
     });
-    error.map_or(Ok(removed), Err)
+    error.map_or(Ok(retired_closes + removed), Err)
 }
 
 pub(crate) fn scrub_source_registrations_for_counterparty(

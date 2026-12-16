@@ -49,8 +49,12 @@ const reviews: readonly Review[] = [
     site => site.owner === 'applyRuntimeAdapterCommandMarker'],
   ['{config/*,composition,replica/bootstrap,replica/environment,mempool/work}.ts',
     'fatal', 'runtime/lifecycle/runtime-lifecycle', '15/fbda9187dd3b6566'],
+  // Invalid local configuration must fail before the writer starts.
+  ['loop/loop-lifecycle.ts', 'fatal', 'runtime/runtime-offer-batching', '1/f9bac554553a3983',
+    site => site.owner === 'startRuntimeLoopWithDeps' && site.expression.includes('RUNTIME_OFFER_BATCH_MS_INVALID')],
   ['{loop/loop,loop/loop-watchers,loop/loop-lifecycle,loop/loop-envelope}.ts',
-    'fatal', 'runtime/lifecycle/runtime-consensus-drain', '15/ccdb216462b87e83'],
+    'fatal', 'runtime/lifecycle/runtime-consensus-drain', '15/ccdb216462b87e83',
+    site => !(site.owner === 'startRuntimeLoopWithDeps' && site.expression.includes('RUNTIME_OFFER_BATCH_MS_INVALID'))],
   ['{observability/env-events,observability/entity-metrics,observability/security-incidents}.ts',
     'fatal', 'runtime/observability/env-events-audit-commit', '8/2a038d532e793ad9'],
   ['{j-submit/api,tx/debt-enforcement-input}.ts', 'drop', 'cross-j/swap/cross-jurisdiction-swap-part-1b', '18/87b6cc41799edc7b'],

@@ -389,11 +389,13 @@ fn route_runtime_expired(route: &CanonicalValue, now_ms: u64) -> bool {
     deadline > 0 && deadline <= now_ms
 }
 
-/// TS `isSourceRevealWindowExpired`: from here only a dispute settles the pull.
-fn source_reveal_window_expired(route: &CanonicalValue, now_ms: u64) -> bool {
+/// Stop offering off-chain reveals as soon as the source claim is due.
+fn source_claim_due(route: &CanonicalValue, now_ms: u64) -> bool {
     field(route, "sourcePull")
         .and_then(|pull| unsigned(pull, "deadline"))
-        .is_some_and(|deadline| now_ms / 1_000 > deadline)
+        .is_some_and(|deadline| {
+            now_ms >= xln_rscore_engine::cross_j_route::source_claim_at_ms(deadline)
+        })
 }
 
 fn prefixed_hex(bytes: &[u8]) -> String {
@@ -1061,7 +1063,7 @@ pub fn build_proposer_materializations(
             || field(route, "sourcePull").is_none()
             || field(route, "targetPull").is_none()
             || pending_keys.contains(&format!("clear:{order_id}"))
-            || source_reveal_window_expired(route, runtime_timestamp)
+            || source_claim_due(route, runtime_timestamp)
             || nested_text(route, "source", "counterpartyEntityId")
                 .is_none_or(|value| normalized(value) != local)
         {
@@ -5030,9 +5032,9 @@ fn apply_clear_request(
             });
         }
         // Only a filled order needs a timely reveal. A pure cancel pays nobody.
-        if source_reveal_window_expired(&route, state.timestamp) {
+        if source_claim_due(&route, state.timestamp) {
             return Ok(status_only(format!(
-                "🌉 Cross-j clear {order_id} ignored: source deadline passed"
+                "🌉 Cross-j clear {order_id} ignored: the fill is claimed on the source chain"
             )));
         }
         let Some(view) = view else {
@@ -5175,7 +5177,7 @@ fn apply_orderbook_sweep(
     Ok(combined)
 }
 
-fn exact_fill(
+pub(crate) fn exact_fill(
     value: &CanonicalValue,
     kind: EntityTxKind,
 ) -> Result<(BigInt, BigInt, u64), EntityKernelError> {
@@ -6794,6 +6796,39 @@ mod tests {
     }
 
     #[test]
+    fn late_source_ack_schedules_cancellation_without_admitting_the_offer() {
+        let raw = route("intent", false);
+        let prepared = prepared_route(&raw, "runtime-seed", 1_000).unwrap();
+        let at = unsigned(&prepared, "expiresAt").unwrap();
+        let tx = cross_pull_lock(
+            &prepared,
+            "source",
+            EntityTxKind::RegisterCrossJurisdictionSwap,
+        )
+        .unwrap();
+        for now in [at, at + 1] {
+            let mut state = EntityStateSlice::empty("source-hub", now);
+            state.crontab = Some(Default::default());
+            let result = apply_committed_account_tx_followup(&mut state, "source-user", now, &tx)
+                .unwrap()
+                .unwrap();
+            assert!(result.outputs.is_empty());
+            assert!(result.orderbook_deltas.is_empty());
+            assert_eq!(
+                result.events,
+                [EntityFrameEvent::Status {
+                    message: "🌉 Cross-j swap order-1 committed by both Account legs".into(),
+                }]
+            );
+            let hooks = &state.crontab.as_ref().unwrap().hooks;
+            assert_eq!(hooks.due(now).count(), 0);
+            let mut due = hooks.due(now + 1);
+            assert_eq!(due.next().unwrap().id, "cross-j-expiry:order-1");
+            assert!(due.next().is_none());
+        }
+    }
+
+    #[test]
     fn source_claim_registration_uses_exact_signed_pull_and_runtime_seed() {
         let source_user = format!("0x{}", "11".repeat(32));
         let source_hub = format!("0x{}", "22".repeat(32));
@@ -6873,11 +6908,26 @@ mod tests {
                 allowances: Vec::new(),
             }],
         };
+        let first_late_ms = (unsigned(source_pull, "deadline").unwrap() + 1) * 1_000;
         let mut state = EntityStateSlice::empty(source_hub.clone(), 1_000);
         state.cross_jurisdiction_swaps = Some(
             EntityCanonicalCollection::from_entries([("order-1".into(), prepared)])
                 .expect("routes"),
         );
+        let mut late = state.clone();
+        late.timestamp = first_late_ms;
+        let missed = queue_source_hub_claim_registrations(
+            &mut late,
+            &source_user,
+            "runtime-seed",
+            &body,
+            transformer,
+        )
+        .unwrap();
+        assert!(
+            matches!(missed.as_slice(), [claim] if claim.result == RevealQueueResult::WindowExpired)
+        );
+        assert_eq!(late.j_batch_state, state.j_batch_state);
         let claims = queue_source_hub_claim_registrations(
             &mut state,
             &source_user,

@@ -649,22 +649,20 @@ fn validate_batch(
     })
 }
 
-/// One self-broadcast per event drains the queued work, unless a sent batch
-/// already owns the next step.
+/// The frame binds the first validator and latches work behind a sent batch
+/// once the event has finished modifying the draft.
 pub(super) fn queue_j_broadcast(
     state: &EntityStateSlice,
     outputs: &mut Vec<LocalEntityOutput>,
 ) -> Result<(), EntityKernelError> {
-    let idle = state.j_batch_state.as_ref().is_some_and(|j_state| {
-        j_state.sent_batch.is_none() && crate::local_control::has_queued_batch_work(j_state)
-    });
-    let already_queued = outputs.iter().any(|output| {
-        output.entity_id.eq_ignore_ascii_case(&state.entity_id)
-            && output.entity_txs.iter().any(|tx| {
-                matches!(tx, LocalEntityOutputTx::Projected(projected) if projected.kind == EntityTxKind::JBroadcast)
-            })
-    });
-    if !idle || already_queued {
+    let work = state
+        .j_batch_state
+        .as_ref()
+        .is_some_and(crate::local_control::has_queued_batch_work);
+    let already_queued = outputs
+        .iter()
+        .any(|output| crate::j_batch::broadcast::is_self_broadcast(output, &state.entity_id));
+    if !work || already_queued {
         return Ok(());
     }
     let projected = CanonicalEntityTx::from_frame_projection(
@@ -1234,7 +1232,13 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
                     disputes::apply_hash_ladder_reveal_registered(state, &mut context, value)?
                 }
             }
-            routed_entity_outputs.append(&mut context.outputs);
+            crate::j_batch::broadcast::append(
+                state,
+                authority,
+                crate::j_batch::broadcast::Request::Batch,
+                context.outputs.drain(..),
+                &mut routed_entity_outputs,
+            )?;
         }
     }
     state.last_finalized_j_height = finalized_through;

@@ -14,6 +14,15 @@ use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, UnixMs, UnixS};
 // L1 congestion, finality, observation, inclusion, clock skew, and offline signing.
 pub const CROSS_J_LEG_MARGIN: u64 = 3600;
 
+/// TS `crossJSourceClaimAt`. Reserve half the source window for an on-chain claim.
+/// Keep the threshold beyond the last legal Runtime tick if necessary. Clamping
+/// it to the largest safe timestamp would make that final tick fire too early.
+pub const fn source_claim_at_ms(source_deadline: u64) -> u64 {
+    source_deadline
+        .saturating_sub(CROSS_J_LEG_MARGIN / 2)
+        .saturating_mul(1_000)
+}
+
 pub fn absolute_deadlines(route: &CanonicalValue) -> Result<(UnixS, UnixS), String> {
     let expiry = unsigned(route, "expiresAt")
         .filter(|value| (1000..=9_007_199_254_740_991).contains(value))
@@ -539,6 +548,20 @@ pub fn canonical_route(route: &CanonicalValue) -> Result<CanonicalValue, String>
 #[cfg(test)]
 mod deadline_tests {
     use super::*;
+
+    #[test]
+    fn source_claim_threshold_preserves_the_full_runtime_range() {
+        use xln_rscore_protocol::JS_MAX_SAFE_INTEGER;
+
+        assert_eq!(source_claim_at_ms(3_601), 1_801_000);
+        assert_eq!(source_claim_at_ms(0), 0);
+        let expiry = CanonicalNumber::try_from_u64(JS_MAX_SAFE_INTEGER).unwrap();
+        let route =
+            CanonicalValue::Object(vec![("expiresAt".into(), CanonicalValue::Number(expiry))]);
+        let (source, _) = absolute_deadlines(&route).unwrap();
+        assert_eq!(source_claim_at_ms(source.get()), 9_007_199_256_540_000);
+        assert_eq!(source_claim_at_ms(u64::MAX), u64::MAX);
+    }
 
     #[test]
     fn deadlines_floor_once_then_allow_one_margin_per_leg() {

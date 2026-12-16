@@ -8,6 +8,17 @@ import { fetchHostControl, type LaneRuntimeHostIngress } from './host-batch';
 import type { LaneRuntime } from './lane-runtimes';
 
 const usersPerProcess = 200;
+
+export function readOfferBatchMs(env: Readonly<Record<string, string | undefined>>): number {
+  const raw = env['XLN_HLT_OFFER_BATCH_MS'];
+  if (raw === undefined || raw === '0') return 0;
+  if (!/^[1-9][0-9]{0,3}$/.test(raw) || Number(raw) > 1_000) throw new Error('HLT_OFFER_BATCH_MS_INVALID');
+  if (env['XLN_HLT_BOUNDED_SAME'] !== '1' || env['XLN_HLT_LANE_MIN_FRAME_DELAY_MS']) {
+    throw new Error('HLT_OFFER_BATCH_REQUIRES_BOUNDED_SAME');
+  }
+  return Number(raw);
+}
+
 export type BoundedSamePlan = Readonly<{ rounds: number; users: number }>;
 
 export function readBoundedSamePlan(
@@ -76,13 +87,14 @@ export async function armBoundedSame(
     const response = await fetchHostControl(host, { route: 'bounded-same', body, signal: AbortSignal.timeout(20_000) });
     const result = requireBoundaryRecord(deserializeTaggedJson(await response.text()), 'HLT_BOUNDED_SAME_RESPONSE');
     if (!response.ok) throw new Error(`HLT_BOUNDED_SAME_REJECTED:${host.id}:${String(result['error'])}`);
-    requireExactBoundaryKeys(result, ['ok', 'pid', 'users', 'rounds', 'nextWave'], [], 'HLT_BOUNDED_SAME_FIELDS');
+    requireExactBoundaryKeys(result, ['ok', 'pid', 'users', 'rounds', 'nextWave', 'offerBatchMs'], [], 'HLT_BOUNDED_SAME_FIELDS');
     if (result['ok'] !== true || result['pid'] !== pid || result['users'] !== entries.length ||
+        result['offerBatchMs'] !== readOfferBatchMs(process.env) ||
         result['rounds'] !== plan.rounds || result['nextWave'] !== host.sequence.nextWave) {
       throw new Error(`HLT_BOUNDED_SAME_ACK_MISMATCH:${host.id}`);
     }
   }));
-  console.log(`[load] bounded same users=${plan.users} rounds=${plan.rounds} cap=${LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS}`);
+  console.log(`[load] bounded same users=${plan.users} rounds=${plan.rounds} offerBatchMs=${readOfferBatchMs(process.env)} cap=${LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS}`);
 }
 
 export async function verifyBoundedSameComplete(

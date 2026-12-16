@@ -85,6 +85,7 @@ import {
 } from '../../../../support/performance/account-delivery-trace';
 import { hltAuthorityEvidenceRelayUrls } from '../authority-evidence-policy';
 import { HostAdmissionQueue, dispatchHostControl, serveHostControl, type HostControlRoute } from './host-batch';
+import { readOfferBatchMs } from './bounded-same';
 import { createBoundedSameHost } from './bounded-same-host';
 
 type HostSocketData = Readonly<{ type: 'rpc'; runtimeId: string }>;
@@ -201,6 +202,7 @@ type HostBatch = Readonly<{
 }>;
 
 const hostBatches = new HostAdmissionQueue();
+const offerBatchMs = readOfferBatchMs(process.env);
 let boundedSame: ReturnType<typeof createBoundedSameHost> | undefined;
 let offeredCadenceApplied = false;
 const laneMinFrameDelayMs: number | undefined = (() => {
@@ -1145,6 +1147,7 @@ const bootRuntime = async (laneSeed: string, index: number): Promise<void> => {
     (env.infrastructure ??= {}).jurisdictionWatchersPaused = true;
   }
   startRuntimeLoop(env, {
+    offerBatchMs,
     onFatal: async payload => {
       console.error(`HLT_SOVEREIGN_RUNTIME_FATAL ${safeStringify({ runtimeId, payload })}`);
       if (isShardWorker) {
@@ -1229,7 +1232,7 @@ const hostControls: Readonly<Record<HostControlRoute,
       boundedSame = createBoundedSameHost(body, runtimes);
       await boundedSame.arm(waitForCommittedCondition);
       return response({
-        ok: true, pid: process.pid, users: runtimes.size, rounds: boundedSame.rounds, nextWave: hostBatches.nextWave,
+        ok: true, pid: process.pid, users: runtimes.size, rounds: boundedSame.rounds, nextWave: hostBatches.nextWave, offerBatchMs,
       });
     } catch (error) {
       return response({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);

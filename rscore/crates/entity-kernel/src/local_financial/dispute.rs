@@ -671,12 +671,10 @@ fn queue_start_registrations(
                     format!("DISPUTE_START_SOURCE_CLAIM_NOT_ATOMIC:{route_id}"),
                 ));
             }
-            RevealQueueResult::WindowExpired => {
-                return Err(invalid(
-                    KIND,
-                    format!("DISPUTE_START_SOURCE_CLAIM_WINDOW_IMPOSSIBLE:{route_id}"),
-                ));
-            }
+            RevealQueueResult::WindowExpired => status(
+                events,
+                format!("❌ Cross-j claim {route_id}: source reveal missed its deadline"),
+            ),
         }
     }
     Ok(())
