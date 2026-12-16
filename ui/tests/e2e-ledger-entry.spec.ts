@@ -87,10 +87,10 @@ test('React grants direct credit and Ledger reopens both sides of the payment', 
       await Promise.all([sender.goto('/ui2/'), recipient.goto('/ui2/')]);
       const sent = sender.getByRole('region', { name: 'Transaction journal' });
       await sent.getByRole('button', { name: 'Sent', exact: true }).click();
-      await expect(sent.getByText('−20 USDC', { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(sent.getByText('−20.00 USDC', { exact: true })).toBeVisible({ timeout: 15_000 });
       const received = recipient.getByRole('region', { name: 'Transaction journal' });
       await received.getByRole('button', { name: 'Received', exact: true }).click();
-      await expect(received.getByText('+20 USDC', { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(received.getByText('+20.00 USDC', { exact: true })).toBeVisible({ timeout: 15_000 });
     });
   } finally {
     await recipientContext.close();
