@@ -58,7 +58,8 @@ test('Svelte restores 100 USDC on a new device and spends the recovered funds', 
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Recovery', exact: true }).click();
     // Live J observations keep publishing frames: backup must not wait for an idle wallet.
-    await expect(page.getByTestId('recovery-coverage-tower_backup')).toHaveAttribute('data-status', 'ready', WAIT);
+    const stored = await page.evaluate(() => Object.values(localStorage).map(text => /"recovery":\{.{0,300}/.exec(text)?.[0]).filter(Boolean));
+    await expect(page.getByTestId('recovery-coverage-tower_backup'), `stored on opening Settings: ${stored}`).toHaveAttribute('data-status', 'ready', WAIT);
     await expect.poll(async () => {
       const text = await page.getByTestId('recovery-coverage-tower_backup').innerText();
       return Number(text.match(/h([\d,]+)/)?.[1]?.replaceAll(',', '') ?? 0);

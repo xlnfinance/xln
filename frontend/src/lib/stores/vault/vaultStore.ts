@@ -673,7 +673,6 @@ async function uploadRuntimeRecoverySnapshot(
 
   updateRuntimeRecoveryMetadata(normalizedRuntimeId, previousRecovery => ({
     ...previousRecovery,
-    towers,
     lastKnownStoredBytes: maxObservedStoredBytes,
     lastTowerUploadAttemptAt: uploadCheckedAt,
     lastTowerUploadAttemptHeight: encrypted.height,
