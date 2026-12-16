@@ -238,7 +238,7 @@ export const decodeStoredActionReceipt = (raw: string): StoredTowerActionReceipt
     throw new Error('TOWER_STORED_ACTION_STATUS_INVALID');
   }
   const actionKind = receipt['actionKind'];
-  if (actionKind !== 'counter_dispute_only' && actionKind !== 'board_expiry_start') {
+  if (actionKind !== 'counter_dispute_only' && actionKind !== 'payment_reveal' && actionKind !== 'board_expiry_start') {
     throw new Error('TOWER_STORED_ACTION_KIND_INVALID');
   }
   for (const field of ['id', 'lookupKey', 'runtimeId', 'triggerHint'] as const) {

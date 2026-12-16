@@ -21,6 +21,8 @@ type StartTx = Extract<EntityTx, { type: 'disputeStart' }>;
 const DELTA_BATCH_PARAM = ethers.ParamType.from(BATCH_ABI);
 const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
 
+type ProofPayment = Readonly<{ hashlock: string; paysLeft: boolean; deadline: number }>;
+
 export const validateCrossJurisdictionDisputeRoute = (
   state: EntityState,
   tx: StartTx,
@@ -83,18 +85,18 @@ export const validateCrossJurisdictionDisputeRoute = (
 const canonicalClauses = (
   proofBody: ProofBodyStruct,
   canonicalClauseEvaluatorAddress: string,
-): { pulls: number; deadlines: number[] } => {
+): { pulls: number; deadlines: number[]; payments: ProofPayment[] } => {
   if (!ethers.isAddress(canonicalClauseEvaluatorAddress)) {
     throw haltRuntimeFailure("DISPUTE_CLAUSE_EVALUATOR_ADDRESS_INVALID", `DISPUTE_CLAUSE_EVALUATOR_ADDRESS_INVALID:${canonicalClauseEvaluatorAddress}`);
   }
   const canonicalAddress = canonicalClauseEvaluatorAddress.toLowerCase();
-  const clauses = { pulls: 0, deadlines: [] as number[] };
+  const clauses = { pulls: 0, deadlines: [] as number[], payments: [] as ProofPayment[] };
   for (const [transformerIndex, transformer] of proofBody.transformers.entries()) {
     if (String(transformer.transformerAddress).toLowerCase() !== canonicalAddress) continue;
     try {
       const decoded = ABI_CODER.decode([DELTA_BATCH_PARAM], transformer.encodedBatch)[0] as {
         pull: readonly { deadline: bigint }[];
-        payment: readonly { revealedUntilTimestamp: bigint }[];
+        payment: readonly { amount: { negative: boolean }; revealedUntilTimestamp: bigint; hash: string }[];
       };
       clauses.pulls += decoded.pull.length;
       for (const deadline of [
@@ -104,6 +106,8 @@ const canonicalClauses = (
         if (!Number.isSafeInteger(value) || value <= 0) throw new Error('REVEAL_DEADLINE_INVALID');
         clauses.deadlines.push(value);
       }
+      clauses.payments.push(...decoded.payment.map(({ amount, revealedUntilTimestamp, hash }) =>
+        ({ hashlock: hash.toLowerCase(), paysLeft: !amount.negative, deadline: Number(revealedUntilTimestamp) })));
     } catch (error) {
       throw haltRuntimeFailure("DISPUTE_CANONICAL_DELTA_BATCH_INVALID", `DISPUTE_CANONICAL_DELTA_BATCH_INVALID:${transformerIndex}:` +
         `${error instanceof Error ? error.message : String(error)}`);
@@ -120,6 +124,9 @@ export const proofBodyRevealDeadline = (proofBody: ProofBodyStruct, canonicalAdd
   const { deadlines } = canonicalClauses(proofBody, canonicalAddress);
   return deadlines.length > 0 ? Math.max(...deadlines) : undefined;
 };
+
+export const proofBodyPayments = (proofBody: ProofBodyStruct, canonicalAddress: string): readonly ProofPayment[] =>
+  canonicalClauses(proofBody, canonicalAddress).payments;
 
 export const proofBodyHasPulls = (proofBody: ProofBodyStruct, canonicalAddress: string): boolean =>
   canonicalClauses(proofBody, canonicalAddress).pulls > 0;

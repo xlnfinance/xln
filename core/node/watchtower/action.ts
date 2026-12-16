@@ -13,7 +13,12 @@ import { BLOCKCHAIN } from '../../config/constants';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/serialization';
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
 import { computeAccountKey } from '../../jurisdiction/adapter/events/contract-codec';
-import { proofBodyRevealDeadline } from '../../entity/tx/handlers/dispute/start-admission';
+import { proofBodyPayments, proofBodyRevealDeadline } from '../../entity/tx/handlers/dispute/start-admission';
+import { decodeDisputeStarterInitialSecrets } from '../../entity/tx/j-events-htlc';
+import { generateLazyEntityId } from '../../entity/factory';
+import { prepareSignedBatch } from '../../hanko/batch';
+import { createEmptyBatch } from '../../jurisdiction/machine/batch';
+import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { PROOF_BODY_ABI } from '../../protocol/dispute/proof-body';
 import { assertInt512, encodeInt512 } from '../../protocol/crypto/abi-money';
 import type {
@@ -456,7 +461,12 @@ type WatchtowerSweepOptions = {
   ) => Promise<WatchtowerDepositoryContract> | WatchtowerDepositoryContract;
 };
 
+type WatchtowerTx = { hash?: string; wait?: () => Promise<{ blockNumber?: number } | null> };
+
 type WatchtowerDepositoryContract = {
+  secretReveals?: (hashlock: string) => Promise<bigint>;
+  entityNonces?: (entityId: string) => Promise<bigint>;
+  processBatch?: (entityId: string, encodedBatch: string, hankoData: string, nonce: bigint) => Promise<WatchtowerTx>;
   _accounts: (acctKey: string) => Promise<{
     nonce: bigint;
     disputeHash: string;
@@ -493,7 +503,7 @@ type WatchtowerDepositoryContract = {
       lastResortWindowSeconds: number,
       appointmentSequence: number,
       ownerAuthorizationHanko: string,
-    ) => Promise<{ hash?: string; wait?: () => Promise<{ blockNumber?: number } | null> }>)
+    ) => Promise<WatchtowerTx>)
     & ((
       entityId: string,
       finalization: {
@@ -513,7 +523,7 @@ type WatchtowerDepositoryContract = {
       appointmentSequence: number,
       ownerAuthorizationHanko: string,
       overrides: { gasLimit: bigint },
-    ) => Promise<{ hash?: string; wait?: () => Promise<{ blockNumber?: number } | null> }>);
+    ) => Promise<WatchtowerTx>);
   watchtowerStartDispute?: (
     entityId: string,
     encodedInitialProof: string,
@@ -521,7 +531,7 @@ type WatchtowerDepositoryContract = {
     expiryWindowSeconds: number,
     appointmentSequence: number,
     ownerAuthorizationHanko: string,
-  ) => Promise<{ hash?: string; wait?: () => Promise<{ blockNumber?: number } | null> }>;
+  ) => Promise<WatchtowerTx>;
 };
 
 const DEFAULT_ALLOWED_RPC_URLS = [
@@ -991,7 +1001,7 @@ const buildActionReceipt = (
   actionKind: StoredTowerActionReceipt['actionKind'] = 'counter_dispute_only',
   payloadDigest?: string,
 ): StoredTowerActionReceipt => ({
-  id: `${lookupKey}:${appointmentSequence}:${now}:${status}`,
+  id: `${lookupKey}:${appointmentSequence}:${now}:${actionKind}:${status}`,
   lookupKey,
   runtimeId,
   towerMode: 'delayed_last_resort',
@@ -1031,6 +1041,7 @@ const appendAppointmentReceipt = (
   error?: string,
   txHash?: string,
   blockNumber?: number,
+  actionKind: StoredTowerActionReceipt['actionKind'] = 'counter_dispute_only',
 ): Promise<void> => context.store.appendActionReceipt(buildActionReceipt(
   appointment.lookupKey,
   appointment.runtimeId,
@@ -1041,7 +1052,7 @@ const appendAppointmentReceipt = (
   error,
   txHash,
   blockNumber,
-  'counter_dispute_only',
+  actionKind,
   computeTowerLastResortPayloadDigest(appointment.lastResortPayload),
 ));
 
@@ -1076,6 +1087,7 @@ const hasPendingSubmission = async (
   context: WatchtowerSweepContext,
   provider: WatchtowerSweepProvider | JsonRpcProvider,
   appointment: LastResortTowerAppointment,
+  actionKind: StoredTowerActionReceipt['actionKind'],
 ): Promise<boolean> => {
   const receipts = await context.store.listActionReceipts(appointment.lookupKey);
   const sender = provider as WatchtowerRpcSender;
@@ -1087,6 +1099,7 @@ const hasPendingSubmission = async (
     if (
       (entry.status !== 'pending' && entry.status !== 'submitted') ||
       entry.blockNumber ||
+      entry.actionKind !== actionKind ||
       entry.appointmentSequence !== appointment.lastResortPayload.appointmentSequence ||
       entry.triggerHint !== appointment.lastResortPayload.triggerHint ||
       typeof entry.txHash !== 'string' ||
@@ -1505,14 +1518,84 @@ const formatSweepError = (error: unknown): string => {
   return message;
 };
 
-const submitCounterDisputeTx = async (
-  context: WatchtowerSweepContext,
-  depository: Awaited<ReturnType<SweepContractFactory>>,
-  disputeContext: ActiveDisputeContext,
-  remedy: TowerCounterDisputeRemedy,
-  appointment: LastResortTowerAppointment,
-  createdAt: number,
-): Promise<'submitted'> => {
+/** An appointment whose dispute is live on chain, with the remedy that the dispute's own watch seed decrypted. */
+type OpenAppointment = Readonly<{
+  context: WatchtowerSweepContext;
+  provider: ReturnType<SweepProviderFactory>;
+  depository: Awaited<ReturnType<SweepContractFactory>>;
+  appointment: LastResortTowerAppointment;
+  createdAt: number;
+  account: OnchainDisputeAccount;
+  disputeContext: ActiveDisputeContext;
+  remedy: TowerCounterDisputeRemedy;
+  currentTimestamp: bigint;
+}>;
+
+const sendAndRecord = async (
+  { context, appointment, createdAt }: OpenAppointment,
+  actionKind: StoredTowerActionReceipt['actionKind'],
+  sending: Promise<WatchtowerTx>,
+  label: string,
+): Promise<void> => {
+  const tx = await withWatchtowerRpcTimeout(sending, label, context.txSendTimeoutMs);
+  const txHash = String(tx.hash || '');
+  // Persist the broadcast txHash as 'pending' BEFORE waiting for inclusion so a
+  // crash during wait() cannot trigger a duplicate paid submission on restart,
+  // then upgrade that exact record in-place to 'submitted' once mined.
+  await appendAppointmentReceipt(context, appointment, createdAt, 'pending', undefined, txHash, 0, actionKind);
+  const receipt = await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
+  if (!receipt?.blockNumber) return;
+  await appendAppointmentReceipt(
+    context,
+    appointment,
+    createdAt,
+    receipt.status === 0 ? 'error' : 'submitted',
+    receipt.status === 0 ? 'WATCHTOWER_TX_REVERTED' : undefined,
+    txHash,
+    Number(receipt.blockNumber),
+    actionKind,
+  );
+};
+
+/**
+ * A payment counts only if its secret is on chain before its deadline, and nobody finalizes before that deadline: a
+ * secret that travels inside the counter-proof always arrives too late. So the tower publishes what its client knew as
+ * soon as a dispute opens the appointment. It signs as an Entity of its own key, so no client authority is involved.
+ */
+const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> => {
+  const { context, provider, depository, remedy, appointment, currentTimestamp } = opened;
+  const { finalProofbody, leftArguments, rightArguments, counterentity } = remedy.latestProof;
+  const evaluator = finalProofbody.transformers[0]?.transformerAddress;
+  if (!evaluator) return false;
+  const watchedIsLeft = remedy.watchedEntityId.toLowerCase() < counterentity.toLowerCase();
+  const secrets = new Map(decodeDisputeStarterInitialSecrets(watchedIsLeft ? leftArguments : rightArguments, {
+    transformers: finalProofbody.transformers, canonicalClauseEvaluatorAddress: evaluator,
+  }).map(secret => [hashHtlcSecret(secret), secret]));
+  const owed = proofBodyPayments(towerProofBodyForAbi(finalProofbody), evaluator).filter(payment =>
+    payment.paysLeft === watchedIsLeft && BigInt(payment.deadline) > currentTimestamp && secrets.has(payment.hashlock));
+  if (owed.length === 0) return false;
+  const { secretReveals, entityNonces, processBatch } = depository;
+  if (!secretReveals || !entityNonces || !processBatch) throw new Error('WATCHTOWER_REVEAL_UNAVAILABLE');
+  const batch = createEmptyBatch();
+  for (const { hashlock } of owed) {
+    const revealedAt = await withWatchtowerRpcTimeout(secretReveals(hashlock), 'WATCHTOWER_REVEAL_READ', context.rpcTimeoutMs);
+    if (revealedAt === 0n) batch.revealSecrets.push({ transformer: evaluator, secret: secrets.get(hashlock)! });
+  }
+  if (batch.revealSecrets.length === 0 || await hasPendingSubmission(context, provider, appointment, 'payment_reveal')) {
+    return false;
+  }
+  const towerEntity = generateLazyEntityId([context.towerWallet.address], 1n);
+  const nonce = await withWatchtowerRpcTimeout(entityNonces(towerEntity), 'WATCHTOWER_NONCE_READ', context.rpcTimeoutMs);
+  const signed = prepareSignedBatch(
+    batch, towerEntity, context.towerWallet.privateKey, BigInt(remedy.chainId), remedy.depositoryAddress, nonce,
+  );
+  await sendAndRecord(opened, 'payment_reveal',
+    processBatch(towerEntity, signed.encodedBatch, signed.hankoData, signed.nextNonce), 'WATCHTOWER_REVEAL_SEND');
+  return true;
+};
+
+const submitCounterDisputeTx = async (opened: OpenAppointment): Promise<void> => {
+  const { depository, disputeContext, remedy } = opened;
   // Solidity binds the counter-dispute to the side recorded in
   // DisputeStarted. The appointment stores the watched/finalizer side only,
   // so the event—not a locally guessed left/right role—selects peer arguments.
@@ -1561,29 +1644,44 @@ const submitCounterDisputeTx = async (
         remedy.appointmentSequence,
         remedy.ownerAuthorizationHanko,
       );
-  const tx = await withWatchtowerRpcTimeout(
-    sendCounterDispute,
-    'WATCHTOWER_COUNTER_DISPUTE_SEND',
-    context.txSendTimeoutMs,
-  );
-  const txHash = String(tx.hash || '');
-  // Persist the broadcast txHash as 'pending' BEFORE waiting for inclusion so a
-  // crash during wait() cannot trigger a duplicate paid submission on restart,
-  // then upgrade that exact record in-place to 'submitted' once mined.
-  await appendAppointmentReceipt(context, appointment, createdAt, 'pending', undefined, txHash, 0);
-  const receipt = await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
-  if (receipt?.blockNumber) {
-    await appendAppointmentReceipt(
-      context,
-      appointment,
-      createdAt,
-      receipt.status === 0 ? 'error' : 'submitted',
-      receipt.status === 0 ? 'WATCHTOWER_TX_REVERTED' : undefined,
-      txHash,
-      Number(receipt.blockNumber),
+  await sendAndRecord(opened, 'counter_dispute_only', sendCounterDispute, 'WATCHTOWER_COUNTER_DISPUTE_SEND');
+};
+
+/** Registers the newest proof before T, or executes the registered one from T. False: nothing for the tower to do. */
+const answerStaleProof = async (opened: OpenAppointment): Promise<boolean> => {
+  const { context, provider, appointment, account, remedy, currentTimestamp } = opened;
+  // Matches Depository.watchtowerCounterDispute: lastResortWindowSeconds is seconds
+  // on the same clock as absolute unix disputeTimeout.
+  const { disputeTimeout } = account;
+  if (currentTimestamp + BigInt(appointment.lastResortPayload.lastResortWindowSeconds) < disputeTimeout) return false;
+  const finalNonce = BigInt(appointment.lastResortPayload.proofNonce);
+  const accountNonce = BigInt(account.nonce || 0n);
+  const equalNonceLeftOverride =
+    finalNonce === accountNonce
+    && remedy.latestProof.proposerIsLeft
+    && !account.disputeInitialProposerIsLeft;
+  // Mirror Account._registerCounterDispute exactly: a higher nonce wins, and
+  // at equal nonce the signed LEFT branch beats an active RIGHT branch. The
+  // old >= shortcut silently skipped the one equal-nonce remedy that matters.
+  if (finalNonce < accountNonce || (finalNonce === accountNonce && !equalNonceLeftOverride)) return false;
+  if (remedy.towerAddress.toLowerCase() !== context.towerWallet.address.toLowerCase()) {
+    throw new Error(
+      `WATCHTOWER_ADDRESS_MISMATCH:${remedy.towerAddress}:${context.towerWallet.address.toLowerCase()}`,
     );
   }
-  return 'submitted';
+  if (counterSubmissionIsMoot(account, {
+    nonce: finalNonce,
+    proposerIsLeft: remedy.latestProof.proposerIsLeft,
+    bodyHash: computeProofBodyHash(remedy.latestProof.finalProofbody),
+  }, currentTimestamp >= disputeTimeout)) return false;
+  // From T the call finalizes, and that reverts at the tower's cost while a Payment or Pull may still be revealed.
+  const { finalProofbody } = remedy.latestProof;
+  const evaluator = finalProofbody.transformers[0]?.transformerAddress;
+  const revealDeadline = evaluator ? proofBodyRevealDeadline(towerProofBodyForAbi(finalProofbody), evaluator) : undefined;
+  if (currentTimestamp >= disputeTimeout && currentTimestamp <= BigInt(revealDeadline ?? 0)) return false;
+  if (await hasPendingSubmission(context, provider, appointment, 'counter_dispute_only')) return false;
+  await submitCounterDisputeTx(opened);
+  return true;
 };
 
 const processLastResortAppointment = async (
@@ -1619,14 +1717,7 @@ const processLastResortAppointment = async (
     context.blockAnchorCache,
     anchorCacheKey,
   );
-  // Matches Depository.watchtowerCounterDispute: lastResortWindowSeconds is seconds
-  // on the same clock as absolute unix disputeTimeout.
-  const disputeTimeout = BigInt(account.disputeTimeout || 0n);
-  const activeDispute = String(account.disputeHash || '').toLowerCase() !== ZERO_HASH;
-  const finalNonce = BigInt(appointment.lastResortPayload.proofNonce);
-  const withinLastResort =
-    currentTimestamp + BigInt(appointment.lastResortPayload.lastResortWindowSeconds) >= disputeTimeout;
-  if (!activeDispute || !withinLastResort) {
+  if (String(account.disputeHash || '').toLowerCase() === ZERO_HASH) {
     await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
     return 'skipped';
   }
@@ -1651,41 +1742,17 @@ const processLastResortAppointment = async (
     await appendAppointmentReceipt(context, appointment, createdAt, 'skipped', 'WATCHTOWER_APPOINTMENT_REVOKED');
     return 'skipped';
   }
-  const accountNonce = BigInt(account.nonce || 0n);
-  const equalNonceLeftOverride =
-    finalNonce === accountNonce
-    && remedy.latestProof.proposerIsLeft
-    && !account.disputeInitialProposerIsLeft;
-  // Mirror Account._registerCounterDispute exactly: a higher nonce wins, and
-  // at equal nonce the signed LEFT branch beats an active RIGHT branch. The
-  // old >= shortcut silently skipped the one equal-nonce remedy that matters.
-  if (finalNonce < accountNonce || (finalNonce === accountNonce && !equalNonceLeftOverride)) {
-    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
-    return 'skipped';
-  }
-  if (remedy.towerAddress.toLowerCase() !== context.towerWallet.address.toLowerCase()) {
-    throw new Error(
-      `WATCHTOWER_ADDRESS_MISMATCH:${remedy.towerAddress}:${context.towerWallet.address.toLowerCase()}`,
-    );
-  }
-  if (counterSubmissionIsMoot(account, {
-    nonce: finalNonce,
-    proposerIsLeft: remedy.latestProof.proposerIsLeft,
-    bodyHash: computeProofBodyHash(remedy.latestProof.finalProofbody),
-  }, currentTimestamp >= disputeTimeout)) {
-    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
-    return 'skipped';
-  }
-  // From T the call finalizes, and that reverts at the tower's cost while a Payment or Pull may still be revealed.
-  const { finalProofbody } = remedy.latestProof;
-  const evaluator = finalProofbody.transformers[0]?.transformerAddress;
-  const revealDeadline = evaluator ? proofBodyRevealDeadline(towerProofBodyForAbi(finalProofbody), evaluator) : undefined;
-  const awaitsReveal = currentTimestamp >= disputeTimeout && currentTimestamp <= BigInt(revealDeadline ?? 0);
-  if (awaitsReveal || await hasPendingSubmission(context, provider, appointment)) {
-    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
-    return 'skipped';
-  }
-  return submitCounterDisputeTx(context, depository, disputeContext, remedy, appointment, createdAt);
+  const opened: OpenAppointment = {
+    context, provider, depository, appointment, createdAt, account, disputeContext, remedy, currentTimestamp,
+  };
+  // Neither action may stop the other: an unregistered answer is lost at T, a secret at its payment's deadline.
+  const [answer] = await Promise.allSettled([answerStaleProof(opened)]);
+  const [reveal] = await Promise.allSettled([publishPaymentSecrets(opened)]);
+  const failures = [answer, reveal].flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : []);
+  if (failures.length > 0) throw new Error(failures.map(formatSweepError).join('; '));
+  if ([answer, reveal].some(result => result.status === 'fulfilled' && result.value)) return 'submitted';
+  await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
+  return 'skipped';
 };
 
 export type WatchtowerSweepResult = { scanned: number; submitted: number; skipped: number; errors: number };

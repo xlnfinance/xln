@@ -32,7 +32,7 @@ export type StoredTowerActionReceipt = {
   lookupKey: string;
   runtimeId: string;
   towerMode: TowerModeV1;
-  actionKind: 'counter_dispute_only' | 'board_expiry_start';
+  actionKind: 'counter_dispute_only' | 'payment_reveal' | 'board_expiry_start';
   triggerHint: string;
   appointmentSequence: number;
   payloadDigest?: string;

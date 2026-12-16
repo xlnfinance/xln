@@ -21,6 +21,9 @@ import {
 } from '../../../node/storage/recovery/bundle/crypto';
 import type { TowerLastResortPayloadV1, TowerAppointmentV1, TowerCounterDisputeRemedy } from '../../../node/storage/recovery/bundle/types';
 import { generateLazyEntityId } from '../../../entity/factory';
+import { encodeClauseEvaluatorArgs, wrapTransformerArgs } from '../../../protocol/dispute/arguments';
+import { BATCH_ABI } from '../../../protocol/dispute/proof-body';
+import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { encodeTowerCounterDisputeRemedy, runWatchtowerSweep } from '../../../node/watchtower/action';
 import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
 import type { StoredTowerActionReceipt } from '../../../node/watchtower/store';
@@ -290,7 +293,7 @@ const disputeProofHash = async (
 };
 
 describe('watchtower rpc last-resort integration', () => {
-  test('standalone tower protects an offline wallet against a stale proof on a real clock', async () => {
+  test('standalone tower answers a stale proof and publishes the payment secret of an offline wallet on a real clock', async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), 'xln-watchtower-rpc-'));
     tempRoots.push(tempRoot);
 
@@ -377,7 +380,25 @@ describe('watchtower rpc last-resort integration', () => {
       { nonce: await nextNonce(counterparty.wallet) },
     )).wait();
 
-    const finalProofbody = { ...proofBody(watchSeed, [0n], [tokenId]), leftResponseSeconds: 15n, rightResponseSeconds: 15n };
+    // 50 of the 300 is a payment whose secret only the offline wallet and, sealed, the tower know. It counts only if it
+    // is on chain before the payment's deadline, which passes before anybody can finalize.
+    const secret = `0x${'5e'.repeat(32)}`;
+    const clauseEvaluator = String(await depository.clauseEvaluator());
+    const paymentDeadline = BigInt((await depository._accounts(accountKey)).disputeTimeout) - 3n;
+    const payment = {
+      transformerAddress: clauseEvaluator,
+      encodedBatch: abiCoder.encode([ethers.ParamType.from(BATCH_ABI)], [{
+        payment: [{
+          deltaIndex: 0n, amount: { negative: false, magnitude: 50n },
+          revealedUntilTimestamp: paymentDeadline, hash: hashHtlcSecret(secret),
+        }],
+        swap: [], pull: [], loans: [],
+      }]),
+      allowances: [{ deltaIndex: 0n, rightAllowance: 0n, leftAllowance: 50n }],
+    };
+    const finalProofbody = {
+      ...proofBody(watchSeed, [-50n], [tokenId], [payment]), leftResponseSeconds: 15n, rightResponseSeconds: 15n,
+    };
     const finalProofbodyHash = proofBodyHash(finalProofbody);
     const finalHash = await disputeProofHash(depository, accountKey, finalNonce, false, finalProofbodyHash, watchSeed);
     const finalSig = signEntityHash(counterparty.entityId, finalHash, counterparty.privateKey);
@@ -411,7 +432,7 @@ describe('watchtower rpc last-resort integration', () => {
         finalNonce: Number(finalNonce),
         proposerIsLeft: false,
         finalProofbody,
-        leftArguments: starterCounterArguments,
+        leftArguments: wrapTransformerArgs([encodeClauseEvaluatorArgs([], [secret])]),
         rightArguments: '0x',
         sig: finalSig,
       },
@@ -508,7 +529,12 @@ describe('watchtower rpc last-resort integration', () => {
       }
       throw new Error(`AUTOMATIC_TOWER_TIMEOUT:${safeStringify(await towerServer.store.listActionReceipts(lookupKey))}`);
     };
+    await waitForAction(1);
     await waitForAction(0);
+    // Long before the last resort: only the secret is public, the stale proof is not answered yet.
+    const revealedAt = BigInt(await depository.secretReveals(hashHtlcSecret(secret)));
+    expect(revealedAt > 0n && revealedAt <= paymentDeadline).toBe(true);
+    expect((await depository._accounts(accountKey)).disputeCounterNonce).toBe(0n);
     expect((await depository._accounts(accountKey)).nonce).toBe(disputeNonce);
 
     const disputeTimeout = BigInt((await depository._accounts(accountKey)).disputeTimeout);
@@ -527,7 +553,7 @@ describe('watchtower rpc last-resort integration', () => {
     await waitForTimestamp(lastResortStartTimestamp);
     expect(await readLatestTimestamp() + BigInt(lastResortWindowSeconds) >= disputeTimeout).toBe(true);
 
-    await waitForAction(1);
+    await waitForAction(2);
 
     // Before T the tower can only lock the newest signed counter-proof. This
     // removes the starter's obsolete-state race without shortening either
@@ -540,7 +566,7 @@ describe('watchtower rpc last-resort integration', () => {
     const counterObservedTimestamp = await readLatestTimestamp();
     expect(counterObservedTimestamp < disputeTimeout).toBe(true);
     await waitForTimestamp(disputeTimeout);
-    await waitForAction(2);
+    await waitForAction(3);
     // A failed submission is recorded as an error receipt and nowhere else, so
     // read the reason back before asserting: a bare count tells nobody why the
     // tower did not defend the account.
@@ -549,7 +575,8 @@ describe('watchtower rpc last-resort integration', () => {
       .filter(receipt => receipt.status === 'error')
       .map(receipt => receipt.error ?? 'no reason recorded');
     expect(sweepErrors).toEqual([]);
-    expect(sweepReceipts.filter(receipt => receipt.status === 'submitted')).toHaveLength(2);
+    expect(sweepReceipts.filter(receipt => receipt.status === 'submitted').map(receipt => receipt.actionKind).reverse())
+      .toEqual(['payment_reveal', 'counter_dispute_only', 'counter_dispute_only']);
 
     const finalizedAccount = await depository._accounts(accountKey);
     const collateralAfter = await depository._collaterals(accountKey, tokenId);

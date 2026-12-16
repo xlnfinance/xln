@@ -501,7 +501,7 @@ describe('watchtower delayed last-resort sweep', () => {
     expect(submittedFinalization?.['otherArguments']).toBe(finalizerRightArguments);
   });
 
-  test('skips when dispute is inactive or still outside the last-resort window', async () => {
+  test('skips when the dispute is inactive', async () => {
     const runtimeWallet = Wallet.createRandom();
     const towerWallet = Wallet.createRandom();
     const lookupKey = makeLookupKey('tower:last-resort:skip');
@@ -591,7 +591,7 @@ describe('watchtower delayed last-resort sweep', () => {
         accountKey: async () => '0xacc2',
         _accounts: async () => ({
           nonce: 1n,
-          disputeHash: '0x9999999999999999999999999999999999999999999999999999999999999999',
+          disputeHash: `0x${'00'.repeat(32)}`,
           disputeTimeout: 100n,
           disputeStartTimestamp: 1n,
           leftResponseSeconds: 4n,
