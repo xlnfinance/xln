@@ -733,11 +733,13 @@ const matchesPendingDispute = (account: AccountReplica, data: DisputeStartedEven
     ).toLowerCase();
 };
 
+/** `outranked`: we hold a newer state, so accepting the started body before T would give away the difference. */
 const queueStartedProposalExit = (
   context: FinalizedJEventContext,
   account: AccountReplica,
   counterpartyId: string,
   initialProofbody: ProofBodyStruct,
+  outranked: boolean,
 ): void => {
   const active = account.activeDispute;
   if (!active) throw new Error(`DISPUTE_EXIT_ACTIVE_MISSING:${counterpartyId}`);
@@ -768,7 +770,7 @@ const queueStartedProposalExit = (
     sig: '0x',
     startedByLeft: active.startedByLeft,
     cooperative: false,
-    ...(revealDeadline !== undefined || callerIsStarter ? { submitNotBeforeTimestamp } : {}),
+    ...(revealDeadline !== undefined || callerIsStarter || outranked ? { submitNotBeforeTimestamp } : {}),
   });
   // The existing deadline hook drains this draft; no pending candidate survives.
 };
@@ -831,9 +833,12 @@ const initializeStartedDispute = async (
   );
   const counterProof = queueSelectedCounterProof(context, account, counterpartyId);
   const counterProofQueued = counterProof === 'queued';
-  // After T the chain takes only the body it was started with. A starter that never returns must not keep the Account.
-  if (counterProof === 'missed' || (ownPendingSelected && !counterProofQueued)) {
-    queueStartedProposalExit(context, account, counterpartyId, initialProofbody);
+  // From T the chain takes a reveal-bearing answer only if it registered in time, else only the body it was started
+  // with. A queued answer can still miss T behind another batch, and a starter that never returns must not keep the
+  // Account, so this exit waits beside the answer until CounterDisputeRegistered retires it.
+  const outranked = counterProof !== 'none';
+  if (outranked || ownPendingSelected) {
+    queueStartedProposalExit(context, account, counterpartyId, initialProofbody, outranked);
   }
   const flushedReveals = flushDeferredHashLadderReveals(newState);
   // No periodic scheduler sends an accumulating batch, so what is queued or requeued here asks for its broadcast

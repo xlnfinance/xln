@@ -371,6 +371,13 @@ fn add_counter_dispute(
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CounterAnswer {
+    None,
+    Queued,
+    Missed,
+}
+
 /// The peer started with an older state although it signed a newer one with
 /// Payments or Pulls: that one must be registered before the dispute timeout.
 fn queue_selected_counter_proof(
@@ -379,15 +386,15 @@ fn queue_selected_counter_proof(
     counterparty: &str,
     view: &ResidentAccountDisputeView,
     active: &ActiveDispute,
-) -> Result<bool, EntityKernelError> {
+) -> Result<CounterAnswer, EntityKernelError> {
     if outranking_counter(view, active).is_none() {
-        return Ok(false);
+        return Ok(CounterAnswer::None);
     }
     let Some(proof) = select_final_proof(view, active, counterparty, &mut context.events)? else {
-        return Ok(false);
+        return Ok(CounterAnswer::None);
     };
     if crate::cross_j::proof_body_reveal_deadline(&proof.body, clause_evaluator(view)?)?.is_none() {
-        return Ok(false);
+        return Ok(CounterAnswer::None);
     }
     assert_counter_identity(state, view, active, counterparty, &proof)?;
     let (nonce, proposer_is_left) = proof.rank;
@@ -398,7 +405,7 @@ fn queue_selected_counter_proof(
             &mut context.events,
             format!("❌ Counter-proof {nonce} missed T={}", active.timeout),
         );
-        return Ok(false);
+        return Ok(CounterAnswer::Missed);
     }
     add_counter_dispute(
         state.j_batch_state.get_or_insert_with(Default::default),
@@ -418,12 +425,13 @@ fn queue_selected_counter_proof(
         &mut context.events,
         format!("🛡️ Locked newer state N{nonce} before dispute T"),
     );
-    Ok(true)
+    Ok(CounterAnswer::Queued)
 }
 
-/// The chain chose our own proposal that the peer never ACKed. The event holds
-/// its exact body; the freeze drops the pending frame, so the exit must be queued
-/// now or a silent peer strands us.
+/// The event holds the exact started body. The freeze drops a pending frame of
+/// ours, and an answer can still miss T behind another batch, so this exit must
+/// be queued now or a silent peer strands us. `outranked`: we hold a newer state,
+/// so accepting the started body before T would give away the difference.
 fn queue_started_proposal_exit(
     state: &mut EntityStateSlice,
     counterparty: &str,
@@ -431,6 +439,7 @@ fn queue_started_proposal_exit(
     active: &ActiveDispute,
     event: &DisputeStartedEvent,
     body: &ProofBody,
+    outranked: bool,
 ) -> Result<(), EntityKernelError> {
     let selected = match view.pending_dispute.as_ref() {
         Some(pending)
@@ -449,7 +458,7 @@ fn queue_started_proposal_exit(
         }
         _ => false,
     };
-    if !selected {
+    if !selected && !outranked {
         return Ok(());
     }
     let we_are_starter = view.owner_is_left == active.started_by_left;
@@ -484,7 +493,8 @@ fn queue_started_proposal_exit(
             sig: Vec::new(),
             started_by_left: active.started_by_left,
             cooperative: false,
-            submit_not_before_timestamp: (awaits_reveal || we_are_starter).then_some(submit_at),
+            submit_not_before_timestamp: (awaits_reveal || we_are_starter || outranked)
+                .then_some(submit_at),
         });
     Ok(())
 }
@@ -533,14 +543,19 @@ pub(super) fn apply_dispute_started(
     let active = ActiveDispute::read(&value)?;
     sync_j_batch_nonce(state, &event.sender, event.batch_nonce, &mut context.events)?;
     let removed = retire_started_ops(state, context, &counterparty, hash, we_are_starter)?;
-    let counter_queued =
-        queue_selected_counter_proof(state, context, &counterparty, &view, &active)?;
-    if !counter_queued {
-        queue_started_proposal_exit(state, &counterparty, &view, &active, event, &body)?;
-    }
+    let answer = queue_selected_counter_proof(state, context, &counterparty, &view, &active)?;
+    queue_started_proposal_exit(
+        state,
+        &counterparty,
+        &view,
+        &active,
+        event,
+        &body,
+        answer != CounterAnswer::None,
+    )?;
     let flushed = crate::cross_j::flush_deferred_hash_ladder_reveals(state, None)?;
     // Ask once after retirements, counter proofs and reveals have all run.
-    if removed > 0 || flushed > 0 || counter_queued {
+    if removed > 0 || flushed > 0 || answer == CounterAnswer::Queued {
         queue_j_broadcast(state, &mut context.outputs)?;
     }
     let block_number = event
@@ -558,7 +573,7 @@ pub(super) fn apply_dispute_started(
         &view,
         block_number,
     )?;
-    if !counter_queued {
+    if answer != CounterAnswer::Queued {
         if !we_are_starter {
             let current = value.field("crossJurisdictionRecovery");
             if let Some(recovery) =

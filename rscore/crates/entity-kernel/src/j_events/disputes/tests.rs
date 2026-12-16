@@ -652,6 +652,11 @@ fn a_newer_state_with_open_reveals_is_locked_before_the_deadline() {
             queued.counter_proofbody,
             crate::proof_body_from_engine(newer).unwrap()
         );
+        let [exit] = batch.dispute_finalizations.as_slice() else {
+            panic!("the started body stays the last exit")
+        };
+        assert_eq!(exit.final_nonce, U256::from(3_u8));
+        assert_eq!(exit.submit_not_before_timestamp, Some(130));
         assert_eq!(range.outputs.len(), 1);
     }
 
@@ -660,6 +665,7 @@ fn a_newer_state_with_open_reveals_is_locked_before_the_deadline() {
         .expect("a missed period is no reason to refuse the event");
     assert!(late.batch().counter_disputes.is_empty());
     assert_eq!(late.messages()[0], "❌ Counter-proof 4 missed T=130");
+    assert_eq!(late.batch().dispute_finalizations.len(), 1);
 
     let mut corrupt = range_at(101_000, &with_pull);
     corrupt.view().counterparty_dispute.as_mut().unwrap().hash = [0x88; 32];

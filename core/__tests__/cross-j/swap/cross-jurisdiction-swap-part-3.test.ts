@@ -1103,12 +1103,21 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(raced.newState.jBatchState?.batch.counterDisputes).toHaveLength(1);
     expect(raced.outputs?.flatMap(output => output.entityTxs ?? []).map(tx => tx.type)).toContain('j_broadcast');
 
+    // Before T only the answer goes out. The starter's older body is our last exit, never an early consent to it.
+    const { newState: answered } = await handleJBroadcast(result.newState, { type: 'j_broadcast', data: {} }, env);
+    expect(answered.jBatchState?.sentBatch?.batch).toMatchObject({ counterDisputes: [{ counterNonce: 2 }], disputeFinalizations: [] });
+    expect(answered.jBatchState?.batch.disputeFinalizations).toMatchObject([{ finalNonce: 1, submitNotBeforeTimestamp: startSec + 90_000 }]);
+
     // From the dispute timeout the answer can only revert, so it must not hold back the reveal beside it.
     raced.newState.timestamp = (startSec + 90_000) * 1_000;
     const { newState: late } = await handleJBroadcast(raced.newState, { type: 'j_broadcast', data: {} }, env);
     expect(late.jBatchState?.sentBatch?.batch.counterDisputes).toEqual([]);
     expect(late.jBatchState?.batch.counterDisputes).toEqual([]);
     expect(late.jBatchState?.sentBatch?.batch.hashLadderRegistrations).toHaveLength(1);
+    // The answer never registered, so the only body the chain still takes is the starter's, and its exit waits here.
+    expect(late.jBatchState?.batch.disputeFinalizations).toMatchObject([
+      { finalNonce: 1, finalProofbody: initialProof.proofBodyStruct, sig: '0x' },
+    ]);
   });
 
   test('finalized reveal after bilateral Target close retires retained publication across restart', async () => {
