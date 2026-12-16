@@ -169,7 +169,7 @@ export function createDelivery(state, refresh, fund) {
     warn('');
     show('receive-form', true);
     show('receive-review', false);
-    text('receive-title', 'Receive in XLN');
+    text('receive-title', 'Withdraw to XLN wallet');
     syncForm();
   }
 

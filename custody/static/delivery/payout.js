@@ -130,7 +130,7 @@ export function createPayout(state, refresh, fund, askWallet) {
     tracking = record = submissionError = null;
     remember(null);
     warn('');
-    text('payout-title', 'Send to chain');
+    text('payout-title', 'Send coins to an address');
     show('payout-review', false);
     show('payout-form', true);
     syncForm();

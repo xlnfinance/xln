@@ -188,8 +188,15 @@ export function createFunds(state, refresh, askWallet) {
     lastWithdrawalAsset = asset;
     const xln = !sim() && asset.rail === 'xln';
     text('withdraw-network', sim() ? 'Simulation' : asset.network);
-    text('target-label', xln ? 'XLN invoice or entity ID' : sim() ? 'Test destination' : asset.network + ' address');
+    text(
+      'target-label',
+      xln ? 'XLN payment address or invoice' : sim() ? 'Test destination' : asset.network + ' address',
+    );
+    // The login shared the wallet's own payment address, so the usual destination needs no pasting.
+    const own = state.me?.delivery?.entityId;
     if (sim()) target.value = 'test:alice';
+    else if (xln && own && !target.value) target.value = own;
+    else if (!xln && target.value === own) target.value = '';
     target.placeholder = xln ? 'Paste an invoice or 0x…' : sim() ? 'test:alice' : 'Paste an address';
     show('memo-field', !sim() && !xln);
     text('withdraw-result', '');
@@ -202,7 +209,7 @@ export function createFunds(state, refresh, askWallet) {
   function withdrawHint(asset, xln) {
     if (!asset.withdrawals) return 'Withdrawals of this asset are paused. Your balance is safe.';
     if (!online(asset)) return 'This network is offline. Your balance is safe.';
-    if (xln) return 'Review the route fee and total before confirming.';
+    if (xln) return 'Keep your own wallet or paste another address. Review the route fee and total before confirming.';
     const terms =
       'Network fee ' + asset.withdrawalFee + ' · minimum ' + asset.minWithdrawal + ' ' + asset.symbol + '. ';
     return (
@@ -312,7 +319,9 @@ export function createFunds(state, refresh, askWallet) {
         (!quote.sufficient ||
           money(quote.total, asset.decimals) > money(symbolBalance(state.me, asset.symbol), asset.decimals))
       ) {
-        throw new Error('Insufficient custody balance including route fee · ' + quote.total + ' ' + asset.symbol);
+        throw new Error(
+          'The route fee comes on top, so this needs ' + quote.total + ' ' + asset.symbol + '. Enter a little less.',
+        );
       }
       const network = xln ? 'XLN' : asset.symbol;
       if (!(await askWallet({ network, address: to, memo: xln ? '' : memo })) || identity !== activeUser) return;

@@ -224,7 +224,15 @@ export function createTicket(state, refresh, login, fund) {
         const value = maxSize(state.pair, state.book, read(), state.me, node.dataset.share);
         quantity.value = value === '0' ? '' : value;
         render();
-        if (!quantity.value) text('order-error', 'Below one order step at this price.');
+        if (!quantity.value)
+          text(
+            'order-error',
+            'Your balance is below one order step of ' +
+              decimal(state.pair.lot, state.pair.base.decimals) +
+              ' ' +
+              state.pair.base.symbol +
+              '. Add a little more to trade it.',
+          );
       } catch (error) {
         text('order-error', error.message);
       }

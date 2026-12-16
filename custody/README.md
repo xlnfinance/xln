@@ -30,18 +30,18 @@ The simulation has BTC, SOL, XRP, ZEC, DOGE, XMR, ADA, XLM, BCH, NEAR, LTC and T
 - Money leaves only to an address that the account's wallet has signed once, with its network and memo. The XLN address approved at login counts as signed. A stolen session can therefore trade but cannot withdraw to a new address.
 - XLN withdrawals use an explicit fee quote and a maximum approved fee. For native test payouts the operator pays network costs separately. The recipient gets the full reviewed amount.
 
-## Receive in XLN
+## Withdraw to XLN wallet
 
 Use the custody dashboard on port 8087. Sign in from the wallet with the receiving entity selected. The wallet displays that entity and includes it in the signed approval. The destination belongs to this session. Sign in again to change it. A wallet without a selected entity can use the exchange but cannot request automatic delivery.
 
-- Choose **Receive in XLN**, a confirmed native balance and USDC, USDT or WETH. The preview shows the minimum fill price, proceeds, exchange fee, routing fee, final wallet amount and destination. A native quote lasts 30 seconds. A market must have a healthy deposit gateway, sufficient bids and an XLN payment route.
+- Choose **Withdraw to XLN wallet**, a confirmed native balance and USDC, USDT or WETH. The preview shows the minimum fill price, proceeds, exchange fee, routing fee, final wallet amount and destination. A native quote lasts 30 seconds. A market must have a healthy deposit gateway, sufficient bids and an XLN payment route.
 - **Convert and send** runs an all-or-nothing sale and reserves a single outgoing payment in one SQLite transaction. A shortfall rolls everything back even if the user already owns enough of the output token. Price improvements and rounding remainders stay in custody. After commit, failure to deliver does not reverse the trade. A definitive payment failure returns the reserve in the output token. A command whose outcome is unknown stays reserved in **review**. The service asks the daemon about exactly that payment and returns the reserve only when it can no longer start.
 - Select an existing XLN balance and **Max** for a fee-inclusive transfer to the approved wallet without a trade. EVM-to-EVM swaps remain in the wallet.
 - Reopening an in-progress delivery retrieves its server status. Repeating confirmation with the same quote ID returns the recorded result. The daemon resumes reserved commands on restart. The reconciliation report links each delivery to its withdrawal and its funding source. It does not attest to external reserves.
 
-## Send to chain
+## Send coins to an address
 
-Open the custody dashboard, sign in with XLN and choose **Send to chain**. Choose an enabled BTC or SOL network, enter the gross purchase quantity in the native asset and paste the external destination. **Deposit USDC** opens the XLN invoice for this account. Approve it in the wallet and use **Return to Send to chain** after custody has credited the deposit. Account funding and final withdrawal need separate confirmations.
+Open the custody dashboard, sign in with XLN and choose **Send coins to an address**. Choose an enabled BTC or SOL network, enter the gross purchase quantity in the native asset and paste the external destination. **Deposit USDC** opens the XLN invoice for this account. Approve it in the wallet and use **Return to Send to chain** after custody has credited the deposit. Account funding and final withdrawal need separate confirmations.
 
 - The gateway checks the destination on the configured network and excludes its deposit pool. The 30-second review shows the network, full address, expected USDC cost, maximum USDC reservation at the worst ask, trading fee and network fee in the purchased coin, and the exact amount to the recipient. A confirming order can spend less than the quote. Any deterioration beyond the displayed cost cancels the operation.
 - The order must fill completely. The exchange buy and native withdrawal reservation commit together. A failure before commit leaves both balances unchanged. After commit a definitive refusal before broadcast restores the native asset and its network fee to the custody balance. A pending or sent transfer remains reserved while the service reconciles the same request. The network fee is fixed in the listing and stays with the operator, who pays the miner or validator.
