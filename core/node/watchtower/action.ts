@@ -1571,15 +1571,18 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
   const secrets = new Map(decodeDisputeStarterInitialSecrets(watchedIsLeft ? leftArguments : rightArguments, {
     transformers: finalProofbody.transformers, canonicalClauseEvaluatorAddress: evaluator,
   }).map(secret => [hashHtlcSecret(secret), secret]));
-  const owed = proofBodyPayments(towerProofBodyForAbi(finalProofbody), evaluator).filter(payment =>
-    payment.paysLeft === watchedIsLeft && BigInt(payment.deadline) > currentTimestamp && secrets.has(payment.hashlock));
+  const owed = proofBodyPayments(towerProofBodyForAbi(finalProofbody), evaluator).flatMap(payment => {
+    if (payment.paysLeft !== watchedIsLeft || BigInt(payment.deadline) <= currentTimestamp) return [];
+    const secret = secrets.get(payment.hashlock);
+    return secret === undefined ? [] : [{ hashlock: payment.hashlock, secret }];
+  });
   if (owed.length === 0) return false;
   const { secretReveals, entityNonces, processBatch } = depository;
   if (!secretReveals || !entityNonces || !processBatch) throw new Error('WATCHTOWER_REVEAL_UNAVAILABLE');
   const batch = createEmptyBatch();
-  for (const { hashlock } of owed) {
+  for (const { hashlock, secret } of owed) {
     const revealedAt = await withWatchtowerRpcTimeout(secretReveals(hashlock), 'WATCHTOWER_REVEAL_READ', context.rpcTimeoutMs);
-    if (revealedAt === 0n) batch.revealSecrets.push({ transformer: evaluator, secret: secrets.get(hashlock)! });
+    if (revealedAt === 0n) batch.revealSecrets.push({ transformer: evaluator, secret });
   }
   if (batch.revealSecrets.length === 0 || await hasPendingSubmission(context, provider, appointment, 'payment_reveal')) {
     return false;
