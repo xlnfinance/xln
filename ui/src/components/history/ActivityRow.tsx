@@ -36,14 +36,16 @@ export function formatMovementAmount(movement: Movement, exact = false): string 
   return `${primary} → ${text(movement.quoteTokenId, movement.quoteAmount)}`;
 }
 
-/** "To Meridian Desk" / "From Hub One" / "Hub One". */
+/** "To Meridian Desk · 0x478e…d199" / "From Hub One · 0x63e5…0d64" / "Hub One". */
 export function movementParty(movement: Movement, names: Map<string, string>): string {
   if (movement.address) return `To ${shortId(movement.address)}`;
   if (!movement.counterpartyId) return '';
   const name = displayEntityName(names, movement.counterpartyId);
   if (movement.kind !== 'payment') return name;
-  if (movement.direction === 'in') return `From ${name}`;
-  return `${movement.hopOnly ? 'Through' : 'To'} ${name}`;
+  // A name is the other side's own public label, so the id the person pasted goes beside it. Without a name the label already is that id.
+  const party = name === displayEntityName(new Map(), movement.counterpartyId) ? name : `${name} · ${shortId(movement.counterpartyId)}`;
+  if (movement.direction === 'in') return `From ${party}`;
+  return `${movement.hopOnly ? 'Through' : 'To'} ${party}`;
 }
 
 /** The exchange writes its own bookkeeping into the payment reference. The row says what it means; the detail keeps the reference. */

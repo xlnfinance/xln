@@ -4,13 +4,15 @@ import { ErrorText } from '../ErrorText';
 import { Icon } from '../Icons';
 import { getEmbeddedEnv } from '../../runtime/adapter';
 import { RECOVERY_CHANGED } from '../../runtime/backup-records';
+import { useBackupFile } from '../../runtime/backup-file';
 import { useBackupState, type BackupState } from '../../runtime/backup-state';
 import { peekXLN } from '../../runtime/xln-loader';
 import { useApp } from '../../runtime/store';
 import { activeTowers, readTowerCoverage, recoveryLookupKey, type TowerCoverage } from '../../runtime/recovery';
+import type { WalletView } from '../../runtime/views';
 
 const MEANING: Record<BackupState['state'], string> = {
-  none: 'Save a backup file in Security. With it, your name and passphrase bring the money back on any device.',
+  none: 'With a backup file, your name and passphrase bring the money back on any device.',
   behind: 'Newer changes are on this device only until the next backup.',
   current: 'On another device it brings back your account balances.',
 };
@@ -41,10 +43,11 @@ function useSilentTowers(): TowerCoverage[] {
   return silent;
 }
 
-export function RecoveryCoverageCard({ disputedCount }: { disputedCount: number }) {
+export function RecoveryCoverageCard({ wallet, disputedCount }: { wallet: Pick<WalletView, 'entityId' | 'frameHeight'>; disputedCount: number }) {
   const navigate = useNavigate();
   const backup = useBackupState();
   const silent = useSilentTowers();
+  const backupFile = useBackupFile(wallet);
   if (!backup) return null;
   const tone = disputedCount > 0 ? 'danger' : backup.state === 'current' && silent.length === 0 ? 'protected' : 'warn';
   return (
@@ -65,6 +68,18 @@ export function RecoveryCoverageCard({ disputedCount }: { disputedCount: number 
       <div className="side-box recovery-coverage-body">
         <strong data-testid="home-backup-state">{backup.label}</strong>
         <p className="note security-foot">{MEANING[backup.state]}</p>
+        {backup.state === 'current' ? null : (
+          <button
+            type="button"
+            className="btn primary sm"
+            onClick={() => void backupFile.save()}
+            disabled={backupFile.saving || !backupFile.ready}
+            data-testid="home-backup-save"
+          >
+            {backupFile.saving ? 'Saving…' : 'Save backup file'}
+          </button>
+        )}
+        {backupFile.error ? <ErrorText message={backupFile.error} /> : null}
         {silent.map(row => (
           <div key={row.url} className="note security-foot" role="alert">
             <span className="mono">{new URL(row.url).host}</span>

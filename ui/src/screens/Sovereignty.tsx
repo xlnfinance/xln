@@ -1,4 +1,3 @@
-import { useTourObservations } from '../tour/observations';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getDesktopBridge, type DesktopRecoveryStatus } from '../runtime/desktop';
 import { MANAGE, PageHead } from '../components/PageHead';
@@ -7,16 +6,15 @@ import { Bar } from '../components/Bars';
 import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
 import { Watchtower } from '../components/Watchtower';
-import { getAdapter, getEmbeddedEnv } from '../runtime/adapter';
-import { RECOVERY_CHANGED, recordFileBackup } from '../runtime/backup-records';
+import { getAdapter } from '../runtime/adapter';
+import { RECOVERY_CHANGED } from '../runtime/backup-records';
+import { useBackupFile } from '../runtime/backup-file';
 import { useBackupState } from '../runtime/backup-state';
 import { ErrorText } from '../components/ErrorText';
 import { useApp } from '../runtime/store';
 import { formatUsd, shortId, timeAgo } from '../runtime/format';
 import { useWallet } from '../runtime/views';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
-import { encryptTip } from '../runtime/recovery';
-import { getXLN } from '../runtime/xln-loader';
 
 /**
  * The certainty screen. Not balances: who holds the keys, which state is
@@ -28,9 +26,6 @@ export function Sovereignty() {
 	const entityId = useApp(s => s.activeEntityId);
 	const vaults = useApp(s => s.vaults);
 	const activeVaultId = useApp(s => s.activeVaultId);
-	const sessionSeeds = useApp(s => s.sessionSeeds);
-	const [exporting, setExporting] = useState(false);
-	const [exportError, setExportError] = useState<string | null>(null);
 	const desktop = getDesktopBridge();
 	const [desktopStatus, setDesktopStatus] = useState<DesktopRecoveryStatus | null>(null);
 	const refreshDesktopBackup = useCallback(async () => {
@@ -45,7 +40,6 @@ export function Sovereignty() {
 		window.addEventListener(RECOVERY_CHANGED, onUpdated);
 		return () => window.removeEventListener(RECOVERY_CHANGED, onUpdated);
 	}, [refreshDesktopBackup]);
-	const toast = useApp(s => s.toast);
 	const assetsLoaded = useApp(s => s.externalWallet !== null);
 	const wallet = useWallet(entityId);
 	const vault = vaults.find(entry => entry.id === activeVaultId) ?? null;
@@ -69,29 +63,7 @@ export function Sovereignty() {
 					? `Held by the runtime at ${vault.remote?.wsUrl ?? '—'}. This device only reads and, with an admin key, instructs.`
 					: 'A throwaway demo key kept in this browser. Test money only.';
 
-	const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
-	const exportEvidence = async (): Promise<void> => {
-		setExportError(null);
-		setExporting(true);
-		try {
-			const env = getEmbeddedEnv();
-			if (!env || !seed) throw new Error('Unlock this wallet on this device to save a backup.');
-			const bundle = await encryptTip(await getXLN(), env, seed);
-			if (!bundle) throw new Error('There is no committed wallet state to back up yet.');
-			const url = URL.createObjectURL(new Blob([JSON.stringify({ bundles: [bundle] })], { type: 'application/json' }));
-			const anchor = document.createElement('a');
-			anchor.href = url;
-			const fileName = `xln-backup-${wallet.entityId.slice(2, 10)}-frame-${bundle.height}.json`;
-			anchor.download = fileName;
-			anchor.click();
-			setTimeout(() => URL.revokeObjectURL(url), 1_000);
-			useTourObservations.setState({ exported: { runtimeId: String(env.runtimeId), entityId: wallet.entityId, height: wallet.frameHeight } });
-			if (activeVaultId) recordFileBackup(activeVaultId, bundle.height);
-			toast(`Saved ${fileName}. Look for it in your downloads folder.`);
-		} catch (error) {
-			setExportError(error instanceof Error ? error.message : String(error));
-		} finally { setExporting(false); }
-	};
+	const backupFile = useBackupFile(wallet);
 
 	const backup = useBackupState();
 	const focusTowerInput = () => {
@@ -116,8 +88,8 @@ export function Sovereignty() {
 						<button type="button" className="btn sm" onClick={focusTowerInput}>
 							Add watchtower
 						</button>
-						<button type="button" className="btn primary sm" onClick={exportEvidence} disabled={exporting || !seed || !getEmbeddedEnv()}>
-							{exporting ? 'Saving…' : 'Save backup file'}
+						<button type="button" className="btn primary sm" onClick={() => void backupFile.save()} disabled={backupFile.saving || !backupFile.ready}>
+							{backupFile.saving ? 'Saving…' : 'Save backup file'}
 						</button>
 					</span>
 				</div>
@@ -236,14 +208,14 @@ export function Sovereignty() {
 						<button type="button" className="btn quiet" style={{ marginTop: 12, marginRight: 8 }} onClick={() => window.print()} data-testid="sovereignty-print" title="This page as a printed report or PDF, for a board or an auditor">
 							Print report / PDF
 						</button>
-						<button type="button" className="btn" style={{ marginTop: 12 }} onClick={exportEvidence} disabled={exporting || !seed || !getEmbeddedEnv()} data-testid="evidence-export">
+						<button type="button" className="btn" style={{ marginTop: 12 }} onClick={() => void backupFile.save()} disabled={backupFile.saving || !backupFile.ready} data-testid="evidence-export">
 							<Icon name="shield" size={15} />
-							{exporting ? 'Saving…' : 'Save backup file'}
+							{backupFile.saving ? 'Saving…' : 'Save backup file'}
 						</button>
 						<p className="note" style={{ marginTop: 8 }}>
 							The file is encrypted. Keep a current copy off this device. To restore on another device, enter {vault?.kind === 'brainvault' ? 'the same name, passphrase and level' : 'your recovery phrase'} and choose this file.
 						</p>
-						{exportError && <div role="alert" className="note"><ErrorText message={exportError} /></div>}
+						{backupFile.error && <div role="alert" className="note"><ErrorText message={backupFile.error} /></div>}
 					</div>
 				</div>
 				<div className="aside">
