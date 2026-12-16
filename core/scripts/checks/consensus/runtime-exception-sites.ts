@@ -71,7 +71,7 @@ const reviews: readonly Review[] = [
     site => !site.owner.endsWith('RuntimeTxAuthorized')],
   ['{recovery/j-adapter-restore,recovery/live-restore,recovery/restore-adapters}.ts',
     'fatal', importTests, '24/ac59ef21c5a9e2d4'],
-  ['recovery/j-rpc-replace.ts', 'drop', 'runtime/lifecycle/j-rpc-replace', '13/b833a5d1b17e086f'],
+  ['recovery/j-rpc-replace.ts', 'drop', 'runtime/lifecycle/j-rpc-replace', '12/e174a4105b84e52a'],
   ['tx/tx-handlers.ts', 'fatal', 'runtime/lifecycle/runtime-fatal-exit', '27/a96fda37ac37f0dd'],
   ['{decode/*,mempool/input-validation,j-submit/jurisdiction-import-request}.ts', 'drop/fatal',
     'runtime/ingress/runtime-input-schema', '86/1b4c3a86a515fcc7', site => !site.path.endsWith('/prepared-j-wire.ts')],

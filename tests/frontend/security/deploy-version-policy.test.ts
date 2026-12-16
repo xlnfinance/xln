@@ -35,10 +35,12 @@ describe('deploy version policy', () => {
     const replaced = versionOf({ ethereum: chain(1, '0xcc') });
     expect(settings).toBe(saved);
     // A chain announced before its contracts exist is not yet a network anybody holds money on.
-    expect(versionOf({ ethereum: chain(1, '0xaa'), tron: { status: 'pending', chainId: 728126428, contracts: {} } })).toBe(saved);
+    expect(versionOf({ ethereum: { ...chain(1, '0xaa'), status: 'retired' }, tron: { status: 'pending', chainId: 728126428, contracts: {} } })).toBe(saved);
     expect(resolveDeployVersionAction(saved, added, false, false)).toBe('persist-current');
     expect(resolveDeployVersionAction(saved, replaced, false, false)).toBe('require-recovery');
-    expect(resolveDeployVersionAction(added, saved, false, false)).toBe('require-recovery');
+    // Its contracts stay on chain, so a chain the operator stops offering is no reason to delete state.
+    expect(resolveDeployVersionAction(added, saved, false, false)).toBe('persist-current');
+    expect(resolveDeployVersionAction(added, versionOf({ tron: chain(728126428, '0xdd') }), false, false)).toBe('require-recovery');
     // A catalog that now calls itself a testnet never inherits the state of a real network.
     expect(resolveDeployVersionAction(saved, added, true, false)).toBe('require-recovery');
   });
