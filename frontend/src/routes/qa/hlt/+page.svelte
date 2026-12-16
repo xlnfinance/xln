@@ -174,7 +174,7 @@
         </button>
       {/if}
       <a class="mini-action" href="/qa/quorum">Quorum</a>
-      <a class="mini-action" href="/qa">QA cockpit</a>
+      <a class="mini-action" href="/qa?view=cockpit">QA cockpit</a>
       <button class="mini-action" type="button" data-testid="hlt-copy-command" onclick={() => void copyCommand()}>
         {copied ? 'Copied' : 'Copy smoke'}
       </button>
