@@ -3,6 +3,7 @@ import { assertDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
 import { hasPasswordVault } from '@xln/frontend/lib/security/passwordVault';
 import { protectVaultSecrets } from '@xln/frontend/lib/security/vaultProtection';
 import { HDNodeWallet } from 'ethers';
+import { DEV_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
 import { runtimeIdForSeed } from './keys';
 import { prepareAccountRoutes } from './account-routes';
 import {
@@ -379,8 +380,9 @@ export async function resumeWalletChainCatchup(env: RuntimeReplica, stack: Stack
         const depth = Number(adapter.getFinalityDepth());
         if (!Number.isSafeInteger(head) || head < 0 || !Number.isSafeInteger(depth) || depth < 0)
           throw new Error(`J_WATCHER_TARGET_INVALID:${head}:${depth}`);
-        // Only a local chain finalizes at once, and only a local chain may stand still.
-        if (depth > 0) assertNodeFollowsChain(nameOf(adapter.chainId), (await adapter.provider.getBlock('latest'))?.timestamp ?? 0);
+        // A local development chain stands still between transactions; no other chain does.
+        if (!DEV_CHAIN_IDS.has(adapter.chainId))
+          assertNodeFollowsChain(nameOf(adapter.chainId), (await adapter.provider.getBlock(head))?.timestamp ?? 0);
         return { adapter, targetBlock: Math.max(0, head - depth) };
       }),
     );

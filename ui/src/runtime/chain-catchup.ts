@@ -47,9 +47,9 @@ const MAX_NODE_LAG_MINUTES = 10;
 
 /** A node that stopped following its chain still answers, and hides a dispute from a wallet that goes live on it. */
 export const assertNodeFollowsChain = (network: string, tipSeconds: number, nowMs = Date.now()): void => {
-  const minutes = Math.floor((nowMs / 1000 - tipSeconds) / 60);
+  const minutes = (nowMs / 1000 - tipSeconds) / 60;
   if (minutes > MAX_NODE_LAG_MINUTES)
-    throw new Error(`The ${network} node is ${minutes.toLocaleString('en-US')} minutes behind its network. Choose another RPC in Settings.`);
+    throw new Error(`The ${network} node is ${Math.ceil(minutes).toLocaleString('en-US')} minutes behind this device's clock. Check the clock, or choose another RPC in Settings.`);
 };
 
 const authenticatedThrough = (status: DrainStatus): number =>

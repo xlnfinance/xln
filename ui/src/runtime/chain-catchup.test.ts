@@ -336,5 +336,5 @@ test('a node that stopped following its chain is refused, one that follows is no
   const now = 1_797_000_000_000;
   expect(() => assertNodeFollowsChain('Ethereum', now / 1000 - 60, now)).not.toThrow();
   expect(() => assertNodeFollowsChain('Ethereum', now / 1000 - 3_600, now)).toThrow('60 minutes behind');
-  expect(() => assertNodeFollowsChain('Ethereum', 0, now)).toThrow('behind its network');
+  expect(() => assertNodeFollowsChain('Ethereum', 0, now)).toThrow('Check the clock');
 });
