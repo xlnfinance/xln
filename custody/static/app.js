@@ -32,6 +32,8 @@ function renderAccount(me) {
   show('logout-button', Boolean(me));
   text('profile', me ? short(me.runtimeId) : '');
   if (changed) {
+    // The wallet's return link may have finished this login in another tab.
+    if (me) loginDialog.close();
     activity.select('balances');
     if (previous) ticket.reset();
     else ticket.render();
@@ -272,12 +274,9 @@ async function askWallet(destination) {
         askLoginCode(id);
       }
       if (status === 'pending' || status === 'approved') continue;
-      // The wallet's return link may have finished this login in another tab.
       if (!destination) await refresh();
       if (!active()) return false;
-      if (destination || !state.me)
-        throw new Error(status === 'denied' ? 'Denied in your XLN wallet.' : 'The request expired.');
-      loginDialog.close();
+      throw new Error(status === 'denied' ? 'Denied in your XLN wallet.' : 'The request expired.');
     }
   } catch (error) {
     if (destination && !loginDialog.open) throw error;
