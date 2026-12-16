@@ -1,4 +1,6 @@
 import { useMemo } from 'react';
+import { displayEntityName } from './format';
+export { displayEntityName };
 import type { Delta, DerivedDelta, JBatchState, RuntimeAdapterEntitySummary, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead, type ReadState } from './hooks';
 import { useApp, type PlaceVisibility } from './store';
@@ -136,13 +138,6 @@ const normalizeId = (value: unknown): string =>
 	String(value || '')
 		.trim()
 		.toLowerCase();
-
-export function displayEntityName(names: Map<string, string>, entityId: string): string {
-	const name = names.get(normalizeId(entityId));
-	if (name && name.trim()) return name.trim();
-	const id = String(entityId || '');
-	return id ? `${id.slice(0, 8)}…${id.slice(-4)}` : '—';
-}
 
 function readPendingReserveByToken(entityId: string, jBatchState: JBatchState | undefined): Map<number, bigint> {
 	const pending = new Map<number, bigint>();

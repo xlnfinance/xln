@@ -1,3 +1,4 @@
+import type { Movement } from './financial/movement-projection';
 import { asTokenDecimals, type TokenDecimals } from '@xln/core/account/tx/units';
 /** Token glyph for the round icon: currency sign where one exists, first letter otherwise. */
 export function tokenGlyph(symbol: string): string {
@@ -120,6 +121,25 @@ export function shortId(value: string, head = 6, tail = 4): string {
 	const text = String(value || '');
 	if (text.length <= head + tail + 1) return text;
 	return `${text.slice(0, head)}…${text.slice(-tail)}`;
+}
+
+export function displayEntityName(names: ReadonlyMap<string, string>, id: string, showId = false): string {
+	const name = names.get(id.trim().toLowerCase())?.trim();
+	if (!name) return id ? shortId(id, 8) : '—';
+	// Payment names are chosen by the other party. Keep the actual id visible alongside every label.
+	return showId ? `${name} · ${shortId(id)}` : name;
+}
+
+type Party = Pick<Movement, 'kind' | 'address' | 'counterpartyId' | 'direction' | 'hopOnly'>;
+
+export function movementParty(movement: Party, names: ReadonlyMap<string, string>): string {
+	if (movement.address) return `To ${shortId(movement.address)}`;
+	if (!movement.counterpartyId) return '';
+	const payment = movement.kind === 'payment';
+	const party = displayEntityName(names, movement.counterpartyId, payment);
+	if (!payment) return party;
+	if (movement.direction === 'in') return `From ${party}`;
+	return `${movement.hopOnly ? 'Through' : 'To'} ${party}`;
 }
 
 export function timeAgo(timestamp: number): string {

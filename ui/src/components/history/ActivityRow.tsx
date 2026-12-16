@@ -1,8 +1,7 @@
 import { Icon, type IconName } from '../Icons';
-import { formatAmount, formatMoney, shortId } from '../../runtime/format';
+import { formatAmount, formatMoney, movementParty } from '../../runtime/format';
 import { feeText } from '../../runtime/financial/prices';
 import { getTokenMeta } from '../../runtime/token-meta';
-import { displayEntityName } from '../../runtime/views';
 import type { Movement } from '../../runtime/financial/movements';
 export const TONE_CLASS: Record<Movement['tone'], string> = {
   settled: 'st-settled',
@@ -34,18 +33,6 @@ export function formatMovementAmount(movement: Movement, exact = false): string 
   const primary = `${movement.atMost ? 'up to ' : sign}${text(movement.tokenId, movement.amount)}`;
   if (movement.kind !== 'swap' || movement.quoteAmount == null || movement.quoteTokenId == null) return primary;
   return `${primary} → ${text(movement.quoteTokenId, movement.quoteAmount)}`;
-}
-
-/** "To Meridian Desk · 0x478e…d199" / "From Hub One · 0x63e5…0d64" / "Hub One". */
-export function movementParty(movement: Movement, names: Map<string, string>): string {
-  if (movement.address) return `To ${shortId(movement.address)}`;
-  if (!movement.counterpartyId) return '';
-  const name = displayEntityName(names, movement.counterpartyId);
-  if (movement.kind !== 'payment') return name;
-  // A name is the other side's own public label, so the id the person pasted goes beside it. Without a name the label already is that id.
-  const party = name === displayEntityName(new Map(), movement.counterpartyId) ? name : `${name} · ${shortId(movement.counterpartyId)}`;
-  if (movement.direction === 'in') return `From ${party}`;
-  return `${movement.hopOnly ? 'Through' : 'To'} ${party}`;
 }
 
 /** The exchange writes its own bookkeeping into the payment reference. The row says what it means; the detail keeps the reference. */

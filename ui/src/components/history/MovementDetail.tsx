@@ -1,11 +1,10 @@
 import { CurrentCrossOrder } from './CurrentCrossOrder';
 import { CopyId } from '../CopyId';
 import { downloadJson } from './export';
-import { formatClock, formatExactMoney } from '../../runtime/format';
+import { displayEntityName, formatClock, formatExactMoney, movementParty } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { useApp } from '../../runtime/store';
-import { displayEntityName } from '../../runtime/views';
-import { formatMovementAmount, movementParty, TONE_CLASS } from './ActivityRow';
+import { formatMovementAmount, TONE_CLASS } from './ActivityRow';
 import type { Movement } from '../../runtime/financial/movements';
 
 const feeLine = ({ fee, kind, direction }: Movement): string | null => {
