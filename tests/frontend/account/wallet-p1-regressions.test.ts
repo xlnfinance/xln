@@ -5,7 +5,7 @@ import { asTokenId } from '../../../core/protocol/units';
 import { describeSettlementOp, formatSettlementAmount, unverifiedSettlementTokenIds } from '../../../ui/src/runtime/financial/manage';
 import { formatAmount, formatExactMoney } from '../../../ui/src/runtime/format';
 import { tokenCatalogMeta } from '../../../ui/src/runtime/financial/swap-assets/metadata';
-import { fetchExternalTokenCatalog, loadEntityTokenCatalog } from '../../../frontend/src/lib/components/Entity/external-wallet-reader';
+import { createExternalTokenCatalogLoader, fetchExternalTokenCatalog, loadEntityTokenCatalog, readExternalTokenCatalog } from '../../../frontend/src/lib/components/Entity/external-wallet-reader';
 import { createSwapPanelCore } from '../../../frontend/src/lib/components/Entity/swap-panel-core';
 import { getAssetUsdMicros } from '../../../frontend/src/lib/utils/assetPricing';
 import { validateSwapForm } from '../../../frontend/src/lib/components/Entity/swap/swap-order-math';
@@ -177,6 +177,18 @@ describe('wallet P1 regressions', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  test('a deposit uses token addresses of the chain its Entity lives on', async () => {
+    const onChain = (address: string) => ({
+      getTokenRegistry: async () => [{ tokenId: 1, symbol: 'USDT', name: 'Tether', decimals: 6, address, tokenType: 0 as const, externalTokenId: 0n }],
+    });
+    const getTokenList = createExternalTokenCatalogLoader();
+    const read = async (jurisdiction: string, address: string) => (await getTokenList('runtime', jurisdiction,
+      () => readExternalTokenCatalog(onChain(address), 'http://127.0.0.1:1', `0x${'11'.repeat(32)}`))).map(token => token.address);
+    const [ethereum, tron] = [`0x${'aa'.repeat(20)}`, `0x${'bb'.repeat(20)}`];
+    expect(await read('Ethereum', ethereum)).toEqual([ethereum]);
+    expect(await read('TRON', tron)).toEqual([tron]);
   });
 
   test('fetchExternalTokenCatalog and loadEntityTokenCatalog reject null/empty/boolean/fractional decimals and bad tokenId', async () => {
@@ -699,7 +711,8 @@ describe('wallet P1 regressions', () => {
     expect(catalogTokenSymbol(uniqueCatalog, 3, true, () => 'SIM')).toBe('USDT');
 
     const shell = readFileSync('ui/src/components/Shell.tsx', 'utf8');
-    expect(shell).toContain("const showContent = assets.ready || pathname.startsWith('/lend');");
+    expect(shell).toContain('const showContent = assets.ready || OPEN_WITHOUT_ASSETS.has(pathname);');
+    expect(/OPEN_WITHOUT_ASSETS = new Set\(\[([^\]]*)\]\)/.exec(shell)?.[1]).toContain("'/lend'");
     expect(shell).toContain('<div hidden={!showContent} inert={!showContent}');
 
     const repay = readFileSync('ui/src/components/LendingRepay.tsx', 'utf8');

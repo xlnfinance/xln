@@ -101,14 +101,27 @@ function cloneTokenCatalog(tokens: ExternalToken[]): ExternalToken[] {
   return tokens.map(token => ({ ...token, balance: 0n }));
 }
 
+/**
+ * Token addresses of the chain this Entity lives on. The list of another chain
+ * would send a deposit to a contract that does not exist there.
+ */
+export async function readExternalTokenCatalog(
+  jadapter: Pick<JAdapter, 'getTokenRegistry'> | null, apiBase: string, entityId: string,
+): Promise<ExternalToken[]> {
+  return jadapter
+    ? (await jadapter.getTokenRegistry()).map(token => ({ ...token, externalTokenId: token.externalTokenId.toString(), balance: 0n }))
+    : fetchExternalTokenCatalog(apiBase, entityId);
+}
+
 /** Keeps immutable token metadata cached while returning fresh balance holders to callers. */
-export function createExternalTokenCatalogLoader(fetchCatalog: () => Promise<ExternalToken[]>) {
+export function createExternalTokenCatalogLoader() {
   let cacheKey = '';
   let cache: ExternalToken[] | null = null;
 
   return async function getTokenList(
     runtimeId: string,
     jurisdiction: string,
+    fetchCatalog: () => Promise<ExternalToken[]>,
   ): Promise<ExternalToken[]> {
     const nextKey = `${runtimeId}|${jurisdiction}`;
     if (nextKey === cacheKey && cache) return cloneTokenCatalog(cache);
