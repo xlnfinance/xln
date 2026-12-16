@@ -8,7 +8,7 @@ import {
   isEntityReplicaRelevantToWatcher,
 } from '../watcher/observe/watcher-replica';
 
-const J_WATCHER_DRAIN_STALL_TIMEOUT_MS = 60_000;
+export const J_WATCHER_DRAIN_STALL_TIMEOUT_MS = 60_000;
 export type JWatcherDrainProgress = {
   fingerprint: string;
   lastProgressAt: number;

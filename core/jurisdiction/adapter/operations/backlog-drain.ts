@@ -5,8 +5,11 @@ import type { JAdapter } from '../types';
 import { safeStringify } from '../../../protocol/serialization';
 import { scheduler } from 'node:timers/promises';
 import { getLiveJAdapterEntries } from '../../../runtime/j-submit/live-jadapters';
+import { isRpcTransportUnavailable } from '../../../protocol/errors/j-adapter-failure';
+import { isTransientRpcUnavailableError } from '../rpc-public';
 
 import {
+  J_WATCHER_DRAIN_STALL_TIMEOUT_MS,
   getJWatcherDrainStatus,
   getJWatcherDrainProgressKey,
   observeJWatcherDrainProgress,
@@ -32,6 +35,20 @@ const getUniqueWatcherAdapters = (env: RuntimeReplica): JAdapter[] => {
   return [...adapters];
 };
 
+/** The start reads each head once, outside the watcher's own retries: one HTTP 429 here must not end the process. */
+const readChainHead = async (read: () => Promise<number>): Promise<number> => {
+  const deadline = performance.now() + J_WATCHER_DRAIN_STALL_TIMEOUT_MS;
+  for (let delayMs = J_WATCHER_DRAIN_RETRY_DELAY_MS; ; delayMs = Math.min(delayMs * 2, 5_000)) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!isRpcTransportUnavailable(error) && !isTransientRpcUnavailableError(error)) throw error;
+      if (performance.now() + delayMs >= deadline) throw error;
+      await scheduler.wait(delayMs);
+    }
+  }
+};
+
 const captureTrustedJWatcherTargets = async (env: RuntimeReplica): Promise<CapturedJWatcherTarget[]> => {
   const targets: CapturedJWatcherTarget[] = [];
   for (const adapter of getUniqueWatcherAdapters(env)) {
@@ -43,7 +60,7 @@ const captureTrustedJWatcherTargets = async (env: RuntimeReplica): Promise<Captu
     ) {
       throw new Error(`J_WATCHER_DRAIN_API_MISSING:${adapter.chainId}:${adapter.addresses.depository}`);
     }
-    const chainHead = requireSafeBlock(await adapter.getCurrentBlockNumber(), 'J_WATCHER_CHAIN_HEAD_INVALID');
+    const chainHead = requireSafeBlock(await readChainHead(adapter.getCurrentBlockNumber.bind(adapter)), 'J_WATCHER_CHAIN_HEAD_INVALID');
     const finalityDepth = requireSafeBlock(adapter.getFinalityDepth(), 'J_WATCHER_FINALITY_DEPTH_INVALID');
     // Validate the trusted stack selector now, but never retain the mutable
     // JReplica object. Atomic frame publication replaces canonical replicas.
