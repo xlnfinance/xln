@@ -1,10 +1,9 @@
 /** Explicit continuous same-J profile. The ordinary open-loop budget stays unchanged. */
 import { LIMITS } from '../../../../config/constants';
-import { PROBE_USERS_PER_PROCESS as usersPerProcess } from '../../../../qa/hlt/probe';
+import { assertRustSameProbe, PROBE_USERS_PER_PROCESS } from '../../../../qa/hlt/probe';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../../../protocol/serialization';
 import type { SettlementAccountPair } from '../settlement-reader';
-import { assertRustSameProbe } from '../../../../node/orchestrator/process/hlt-same-probe';
 import type { WorkerArgs } from '../worker-runtime';
 import { fetchHostControl, type LaneRuntimeHostIngress } from './host-batch';
 import type { LaneRuntime } from './lane-runtimes';
@@ -35,7 +34,7 @@ export function readBoundedSamePlan(
   if (!plan || engine !== 'rust' || args.mode !== 'same') throw new Error('HLT_BOUNDED_SAME_REQUIRES_RUST_SAME');
   const { users, ratePerUserPerSecond: rate, durationSeconds, hubLabels, mix, baseTokenId, quoteTokenId } = plan.economy;
   if (probe) assertRustSameProbe(env, args.mode, users, rate, durationSeconds);
-  if (!Number.isSafeInteger(users) || users < 1_000 || users % usersPerProcess !== 0 ||
+  if (!Number.isSafeInteger(users) || users < 1_000 || users % PROBE_USERS_PER_PROCESS !== 0 ||
       users !== plan.totalUserRuntimes || hubLabels.length !== 1 || hubLabels[0] !== 'H1' ||
       baseTokenId !== 2 || quoteTokenId !== 1 ||
       mix.swap <= 0 || mix.payment !== 0 || plan.swapOrdersPerLaneRound !== 2 ||
@@ -84,7 +83,7 @@ export async function armBoundedSame(
     group.entries.push({ runtimeId, entityId, offerIds: pair.offerIds });
     hosts.set(host.id, group);
   }
-  if ([...processes.values()].some(count => count !== usersPerProcess)) throw new Error('HLT_BOUNDED_SAME_DENSITY');
+  if ([...processes.values()].some(count => count !== PROBE_USERS_PER_PROCESS)) throw new Error('HLT_BOUNDED_SAME_DENSITY');
   await Promise.all([...hosts.values()].map(async ({ host, pid, entries }) => {
     const body = serializeTaggedJson({ hubEntityId, rounds: plan.rounds, entries });
     if (Buffer.byteLength(body) > LIMITS.MAX_HLT_HOST_BATCH_BODY_BYTES) throw new Error('HLT_BOUNDED_SAME_BODY_LIMIT');
@@ -119,7 +118,7 @@ export async function verifyBoundedSameComplete(
       hosts.set(lane.hostIngress.id, { host: lane.hostIngress, pid, users: 1 });
     }
   }
-  if ([...processes.values()].some(count => count !== usersPerProcess)) throw new Error('HLT_BOUNDED_SAME_DENSITY');
+  if ([...processes.values()].some(count => count !== PROBE_USERS_PER_PROCESS)) throw new Error('HLT_BOUNDED_SAME_DENSITY');
   await Promise.all([...hosts.values()].map(async ({ host, pid, users }) => {
     const response = await fetchHostControl(host, {
       route: 'bounded-same-complete', body: serializeTaggedJson({ hubEntityId }), signal: AbortSignal.timeout(10_000),

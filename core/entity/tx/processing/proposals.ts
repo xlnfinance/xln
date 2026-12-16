@@ -11,12 +11,12 @@ import { rejectFailure } from '../../../protocol/errors/failure-taxonomy';
 
 const proposalLog = createStructuredLogger('entity.basic');
 
-export const generateProposalId = (
+export const generateProposalIdentity = (
   env: EntityRuntimeContext,
   action: ProposalAction,
   proposer: string,
   entityState: EntityState,
-): string => {
+): Readonly<{ proposalId: string; actionHash: string }> => {
   const actionHash = hashEntityProposalAction(action);
   const canonicalProposer = canonicalEntityBoardSignerId(proposer);
   const board = resolveEntityCommandBoard(env, entityState);
@@ -40,8 +40,15 @@ export const generateProposalId = (
   });
 
   const hash = createHash('sha256').update(proposalData).digest('hex');
-  return `prop_${hash}`;
+  return { proposalId: `prop_${hash}`, actionHash };
 };
+
+export const generateProposalId = (
+  env: EntityRuntimeContext,
+  action: ProposalAction,
+  proposer: string,
+  entityState: EntityState,
+): string => generateProposalIdentity(env, action, proposer, entityState).proposalId;
 
 const MAX_PENDING_ENTITY_PROPOSALS = LIMITS.MAX_PENDING_PROPOSALS_PER_ENTITY;
 

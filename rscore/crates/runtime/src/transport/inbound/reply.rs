@@ -127,7 +127,7 @@ impl InboundSessionTable {
         }
         let mut cache = shared
             .profiles
-            .lock()
+            .write()
             .map_err(|_| RuntimeTransportError::Config("profile-cache-poisoned"))?;
         let changed = rows
             .into_iter()

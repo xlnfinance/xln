@@ -76,6 +76,18 @@ test('HTLC admission rejects atomically instead of committing a fail-soft no-op'
     .toThrow(`HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:${txHash}`);
   expect(delta).toMatchObject({ collateral: 0n, leftHold: 0n, rightHold: 0n });
 
+  const beforeRejection = structuredClone(state);
+  const effects: EntityCandidateEffect[] = [];
+  const capacityProgram = createBookIntentProgram();
+  const capacitySlot = capacityProgram.openSlot();
+  const env = { quietRuntimeLogs: true } as EntityRuntimeContext;
+  await expect(handleHtlcPayment(state, tx, env, effects, true, context, capacitySlot))
+    .rejects.toThrow(`HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:${txHash}`);
+  expect(effects).toEqual([]);
+  expect(capacityProgram.slots()).toEqual([{ position: 0, intents: [] }]);
+  expect(capacitySlot.hasPaybookEntry(state, prepared.hashlock)).toBe(false);
+  expect(state).toEqual(beforeRejection);
+
   delta.leftCreditLimit = 1n;
   expect(validatePreparedHtlcPayment(state, tx, context)).toBe(prepared);
 
@@ -83,7 +95,6 @@ test('HTLC admission rejects atomically instead of committing a fail-soft no-op'
   state.accounts.get(nextHop).status = 'disputed';
   expect(() => validatePreparedHtlcPayment(state, tx, context))
     .toThrow(`HTLC_PAYMENT_OUTBOUND_ACCOUNT_UNAVAILABLE:${txHash}`);
-  const effects: EntityCandidateEffect[] = [];
   const rejectedProgram = createBookIntentProgram();
   await expect(handleHtlcPayment(
     state,
@@ -104,7 +115,7 @@ test('HTLC admission rejects atomically instead of committing a fail-soft no-op'
   const result = await handleHtlcPayment(
     state,
     tx,
-    { quietRuntimeLogs: true } as EntityRuntimeContext,
+    env,
     effects,
     true,
     context,
@@ -131,7 +142,7 @@ test('HTLC admission rejects atomically instead of committing a fail-soft no-op'
   await expect(handleHtlcPayment(
     state,
     tx,
-    { quietRuntimeLogs: true } as EntityRuntimeContext,
+    env,
     [],
     true,
     context,

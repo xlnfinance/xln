@@ -1,5 +1,6 @@
 <script lang="ts">
   import { deriveDelta } from '@xln/core/account/utils';
+  import { INT512_MAX, INT512_MIN, UINT256_MAX } from '@xln/core/protocol/boundary/integer-ranges';
   import type { Delta } from '@xln/core/types/account';
 
   interface Props {
@@ -8,45 +9,49 @@
 
   let { onClose }: Props = $props();
 
-  // Input state with sensible defaults (scaled to 18 decimals)
-  let collateral = $state(500000n * 10n**18n);
-  let ondelta = $state(0n);
-  let offdelta = $state(-125000n * 10n**18n);
-  let leftCreditLimit = $state(0n);
-  let rightCreditLimit = $state(500000n * 10n**18n);
-  let leftAllowance = $state(0n);
-  let rightAllowance = $state(0n);
-  let leftHold = $state(0n);
-  let rightHold = $state(0n);
+  const fields = ['collateral', 'ondelta', 'offdelta', 'leftCreditLimit', 'rightCreditLimit'] as const;
+  const scale = 10n ** 18n;
+  // Preserve the user's draft, including intermediate decimals and trailing zeros.
+  const draft = $state({
+    collateral: '500,000', ondelta: '0', offdelta: '-125,000', leftCreditLimit: '0', rightCreditLimit: '500,000',
+  });
   let perspective = $state<'left' | 'right'>('left');
 
-  // Build delta object
-  let deltaInput: Delta = $derived({
-    tokenId: 1,
-    collateral,
-    ondelta,
-    offdelta,
-    leftCreditLimit,
-    rightCreditLimit,
-    leftAllowance,
-    rightAllowance,
-    leftHold,
-    rightHold,
+  const parsed = $derived.by(() => {
+    const delta: Delta = {
+      tokenId: 1, collateral: 0n, ondelta: 0n, offdelta: 0n, leftCreditLimit: 0n, rightCreditLimit: 0n,
+      leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    };
+    for (const field of fields) {
+      const match = /^(-?)(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d{1,18}))?$/.exec(draft[field].trim());
+      if (!match) {
+        return { delta: null, field, error: 'Enter a decimal amount with at most 18 decimal places.' };
+      }
+      const whole = BigInt(match[2]!.replace(/,/g, ''));
+      const fraction = BigInt((match[3] ?? '').padEnd(18, '0'));
+      const amount = (match[1] ? -1n : 1n) * (whole * scale + fraction);
+      const signed = field === 'ondelta' || field === 'offdelta';
+      if (signed ? amount < INT512_MIN || amount > INT512_MAX : amount < 0n || amount > UINT256_MAX) {
+        return { delta: null, field, error: !signed && amount < 0n ? 'Enter a non-negative amount.' : 'Amount out of range.' };
+      }
+      delta[field] = amount;
+    }
+    return { delta, field: null, error: '' };
   });
 
-  // Calculate derived values
-  let derivedOutput = $derived(deriveDelta(deltaInput, perspective === 'left'));
+  const derivedOutput = $derived(parsed.delta && deriveDelta(parsed.delta, perspective === 'left'));
 
   // Calculate bar segments for visualization
   let barSegments = $derived.by(() => {
-    const canonicalLeft = deriveDelta(deltaInput, true);
+    if (!parsed.delta) return null;
+    const canonicalLeft = deriveDelta(parsed.delta, true);
     const total = Number(canonicalLeft.totalCapacity) || 1;
     const leftWindow = canonicalLeft.inOwnCredit + canonicalLeft.outOwnCredit;
     const rightWindow = canonicalLeft.outPeerCredit + canonicalLeft.inPeerCredit;
     const leftCredit = (Number(leftWindow) / total) * 100;
     const coll = (Number(canonicalLeft.collateral) / total) * 100;
     const rightCredit = (Number(rightWindow) / total) * 100;
-    const position = ((Number(canonicalLeft.delta) + Number(leftWindow)) / total) * 100;
+    const position = (Number(canonicalLeft.delta + leftWindow) / total) * 100;
 
     return {
       leftCredit: Math.max(0, leftCredit),
@@ -57,16 +62,10 @@
   });
 
   function formatBigInt(val: bigint): string {
-    return (Number(val) / 1e18).toLocaleString(undefined, { maximumFractionDigits: 0 });
-  }
-
-  let inputError = $state('');
-  function parseBigInt(str: string, previous: bigint): bigint {
-    const valid = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,18})?$/.test(str.trim());
-    const match = valid ? /^(-?)(\d+)(?:\.(\d{1,18}))?$/.exec(str.trim().replace(/,/g, '')) : null;
-    if (!match) { inputError = 'Enter a decimal amount with at most 18 decimal places'; return previous; }
-    inputError = '';
-    return (match[1] ? -1n : 1n) * (BigInt(match[2]!) * 10n ** 18n + BigInt((match[3] || '').padEnd(18, '0')));
+    const magnitude = val < 0n ? -val : val;
+    const whole = (magnitude / scale).toLocaleString('en-US');
+    const fraction = (magnitude % scale).toString().padStart(18, '0').replace(/0+$/, '');
+    return (val < 0n ? '-' : '') + whole + (fraction ? '.' + fraction : '');
   }
 
 </script>
@@ -75,7 +74,6 @@
   <div class="modal">
     <div class="modal-header">
       <h2>deriveDelta Visualizer</h2>
-      {#if inputError}<p role="alert">{inputError}</p>{/if}
       <button class="close-btn" onclick={onClose}>×</button>
     </div>
 
@@ -92,6 +90,7 @@
       </div>
 
       <!-- Visual Bar -->
+      {#if barSegments}
       <div class="bar-container">
         <div class="bar-labels">
           <span>LEFT Credit</span>
@@ -108,33 +107,22 @@
           <span class="pos-label">Delta Position: {barSegments.position.toFixed(1)}%</span>
         </div>
       </div>
+      {/if}
 
       <!-- Input Grid -->
       <div class="input-grid">
         <div class="input-section">
           <h3>Raw Delta (Canonical)</h3>
-          <label>
-            <span>collateral</span>
-            <input type="text" value={formatBigInt(collateral)} oninput={(e) => collateral = parseBigInt(e.currentTarget.value, collateral)} />
-          </label>
-          <label>
-            <span>ondelta</span>
-            <input type="text" value={formatBigInt(ondelta)} oninput={(e) => ondelta = parseBigInt(e.currentTarget.value, ondelta)} />
-          </label>
-          <label>
-            <span>offdelta</span>
-            <input type="text" value={formatBigInt(offdelta)} oninput={(e) => offdelta = parseBigInt(e.currentTarget.value, offdelta)} />
-          </label>
-          <label>
-            <span>leftCreditLimit</span>
-            <input type="text" value={formatBigInt(leftCreditLimit)} oninput={(e) => leftCreditLimit = parseBigInt(e.currentTarget.value, leftCreditLimit)} />
-          </label>
-          <label>
-            <span>rightCreditLimit</span>
-            <input type="text" value={formatBigInt(rightCreditLimit)} oninput={(e) => rightCreditLimit = parseBigInt(e.currentTarget.value, rightCreditLimit)} />
-          </label>
+          {#each fields as field}
+            <label>
+              <span>{field}</span>
+              <input type="text" aria-invalid={parsed.field === field} bind:value={draft[field]} />
+            </label>
+            {#if parsed.field === field}<p role="alert">{parsed.error}</p>{/if}
+          {/each}
         </div>
 
+        {#if derivedOutput}
         <div class="output-section">
           <h3>Derived ({perspective.toUpperCase()} view)</h3>
           <div class="output-row">
@@ -185,6 +173,7 @@
             <code>{derivedOutput.ascii}</code>
           </div>
         </div>
+        {/if}
       </div>
 
       <!-- Explanation -->
@@ -362,6 +351,7 @@
 
   .input-section input {
     flex: 1;
+    min-width: 0;
     padding: 0.4rem 0.6rem;
     background: rgba(255, 255, 255, 0.05);
     border: 1px solid rgba(255, 255, 255, 0.1);
@@ -390,6 +380,9 @@
   }
 
   .output-row .val {
+    overflow-wrap: anywhere;
+    text-align: right;
+    margin-left: 0.5rem;
     font-family: 'SF Mono', monospace;
     font-size: 0.8rem;
     color: #fff;
@@ -407,6 +400,7 @@
   }
 
   .ascii-bar code {
+    overflow-wrap: anywhere;
     font-family: 'SF Mono', monospace;
     font-size: 0.9rem;
     color: #4fd18b;

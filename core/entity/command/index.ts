@@ -19,7 +19,6 @@ import type { EntityRuntimeContext } from '../runtime-context';
 import { EntityCommandRejectionError, MalformedEntityFrameInputError } from '../tx/processing/invariant-errors';
 import { entityLog } from '../consensus/entity-log';
 import {
-  assertEntityCommandTxs,
   assertEntityCommandAuthorBindings,
   canonicalEntityCommandAddress,
   canonicalEntityCommandBoardEpoch,
@@ -349,7 +348,8 @@ export const buildSignedEntityCommand = (
   authorSignerId: string,
   txs: EntityTx[],
 ): SignedEntityCommandV1 => {
-  assertEntityCommandTxs(txs);
+  // Hashing performs the same structure and byte-limit checks before signing.
+  const txsHash = hashEntityCommandTxs(txs);
   const board = resolveEntityCommandBoard(env, state);
   const author = resolveEntityCommandAuthor(env, state, authorSignerId, board);
   const signerId = author.signerId;
@@ -364,7 +364,7 @@ export const buildSignedEntityCommand = (
     authorSignerId: signerId,
     authorSigner: author.signer,
     nonce: nextEntityCommandNonce(state, author.boardHash, author.boardEpoch, signerId),
-    txsHash: hashEntityCommandTxs(txs),
+    txsHash,
     txs: structuredClone(txs),
   };
   return {

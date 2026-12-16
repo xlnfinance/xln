@@ -4,7 +4,7 @@ import {
   requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys,
 } from '../../../../../protocol/boundary-validation';
 import { ZERO_FRAME_HASH } from '../../../../../node/storage/keys';
-import { assertRustSameProbe } from '../../../../../node/orchestrator/process/hlt-same-probe';
+import { assertRustSameProbe } from '../../../../../qa/hlt/probe';
 import { getEntityReplicaById } from '../../../../../entity/replica/replica-lookup';
 import { buildSettlementEvidence } from '../../../../../node/api/runtime-adapter/control/settlement-evidence';
 import {

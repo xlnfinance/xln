@@ -253,11 +253,12 @@ impl LiveSession {
                 return Ok(true);
             }
         }
-        // Hold across dequeue/send: post-fsync publication takes this same lock
-        // before enqueueing financial work, preventing old-profile/new-data races.
+        // Reactors can send concurrently. Hold the read guard through dequeue
+        // and send so post-fsync publication cannot install a new revision
+        // and enqueue its financial work between the profile check and dequeue.
         let cache = shared
             .profiles
-            .lock()
+            .read()
             .map_err(|_| RuntimeTransportError::Config("profile-cache-poisoned"))?;
         if self.pending_profiles.is_empty() && cache.revision != self.announced_profiles {
             self.pending_profiles.extend(

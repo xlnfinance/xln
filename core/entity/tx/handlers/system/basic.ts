@@ -15,11 +15,10 @@ import { addMessage, addTextMessage } from '../../../frame-events';
 import {
   assertEntityProposalCapacity,
   executeProposal,
-  generateProposalId,
+  generateProposalIdentity,
 } from '../../processing/proposals';
 import {
   assertEntityProposalAction,
-  hashEntityProposalAction,
   resolveCanonicalEntityBoardShares,
 } from '../../../auth/authorization';
 import { resolveEntityCommandBoard } from '../../../command';
@@ -80,7 +79,7 @@ export const handleProposeEntityTx = (
   const board = resolveEntityCommandBoard(env, entityState);
   const action = assertEntityProposalAction(entityTx.data.action);
   assertEntityProposalCapacity(entityState, proposer);
-  const proposalId = generateProposalId(env, action, proposer, entityState);
+  const { proposalId, actionHash } = generateProposalIdentity(env, action, proposer, entityState);
   if (entityState.proposals.has(proposalId)) throw rejectFailure('ENTITY_PROPOSAL_DUPLICATE', `ENTITY_PROPOSAL_DUPLICATE:${proposalId}`);
 
   basicLog.debug('proposal.create', {
@@ -95,7 +94,7 @@ export const handleProposeEntityTx = (
     boardHash: board.boardHash,
     boardEpoch: board.boardEpoch,
     action,
-    actionHash: hashEntityProposalAction(action),
+    actionHash,
     votes: new Map<string, 'yes' | 'no' | 'abstain' | { choice: 'yes' | 'no' | 'abstain'; comment: string }>([
       [proposer, 'yes'],
     ]),

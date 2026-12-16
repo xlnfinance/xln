@@ -2,6 +2,33 @@ import { expect, test } from '@playwright/test';
 
 test.use({ video: 'on' });
 
+test('deriveDelta keeps fractional and large inputs exact and hides invalid results', { tag: '@functional' },
+  async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('/tools');
+    await page.getByRole('button', { name: /deriveDelta/ }).click();
+    const offdelta = page.getByLabel('offdelta', { exact: true });
+    const total = page.locator('.output-row').filter({ hasText: 'totalDelta' }).locator('.val');
+    await offdelta.fill('-0.2500');
+    await expect(offdelta).toHaveValue('-0.2500');
+    await expect(total).toHaveText('-0.25');
+    await offdelta.fill('9,007,199,254,740,993.000000000000000001');
+    await expect(total).toHaveText('9,007,199,254,740,993.000000000000000001');
+    await offdelta.fill('0.0000000000000000001');
+    await expect(page.getByRole('alert')).toContainText('18 decimal places');
+    await expect(total).toHaveCount(0);
+    await offdelta.fill('0.000000000000000001');
+    const collateral = page.getByLabel('collateral', { exact: true });
+    await collateral.fill('-1');
+    await expect(page.getByRole('alert')).toContainText('non-negative');
+    await expect(total).toHaveCount(0);
+    await collateral.fill('1');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(total).toHaveText('0.000000000000000001');
+    expect(errors).toEqual([]);
+  });
+
 test('Tools keeps diagnostics out of wallet navigation on desktop and mobile', { tag: '@functional' },
   async ({ page }, testInfo) => {
     const errors: string[] = [];

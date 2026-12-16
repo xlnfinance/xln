@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{
     Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -127,7 +127,7 @@ pub(super) struct SharedIngress {
     stop: AtomicBool,
     socket_serial: AtomicU64,
     local_ready: AtomicBool,
-    profiles: Mutex<PublishedProfiles>,
+    profiles: RwLock<PublishedProfiles>,
     active_peers: Mutex<BTreeSet<String>>,
     sockets: Mutex<BTreeMap<u64, TcpStream>>,
     replies: InboundSessionTable,
@@ -178,7 +178,7 @@ impl DirectRuntimeIngress {
             stop: AtomicBool::new(false),
             socket_serial: AtomicU64::new(0),
             local_ready: AtomicBool::new(false),
-            profiles: Mutex::new(PublishedProfiles::default()),
+            profiles: RwLock::new(PublishedProfiles::default()),
             active_peers: Mutex::new(BTreeSet::new()),
             sockets: Mutex::new(BTreeMap::new()),
             replies: InboundSessionTable::default(),

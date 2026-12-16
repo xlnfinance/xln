@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { decodeHltProbe } from '../../core/qa/hlt/probe';
+import { decodeHltProbe, type HltProbe } from '../../core/qa/hlt/probe';
 
 test.use({ video: 'on' });
 
@@ -32,17 +32,46 @@ test('QA opens offline and rejects damaged recordings', { tag: '@resilience' }, 
   expect(problems).toEqual([]);
 });
 
-const directory = process.env['XLN_QA_PROBES_DIR'];
-if (directory) {
-  test('QA plays completed and failed HLT recordings offline', { tag: '@functional' }, async ({ page }, testInfo) => {
-    const files = readdirSync(directory, { withFileTypes: true })
+test('HLT links back to the cockpit and its recordings tab', { tag: '@functional' }, async ({ page }) => {
+  await page.goto('/qa/hlt');
+  await page.getByRole('link', { name: 'QA cockpit' }).click();
+  await expect(page.getByRole('heading', { name: 'Test Cockpit' })).toBeVisible();
+  await page.getByRole('link', { name: 'Recordings', exact: true }).click();
+  await expect(page.getByTestId('qa-recordings')).toBeVisible();
+});
+
+// Exercise the import path on clean checkouts, even before the first local HLT run.
+function probeInputs(directory: string | undefined) {
+  if (directory) {
+    return readdirSync(directory, { withFileTypes: true })
       .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
-      .map(entry => resolve(directory, entry.name));
-    const records = files.map(file => decodeHltProbe(JSON.parse(readFileSync(file, 'utf8'))));
+      .map(entry => ({ name: entry.name, mimeType: 'application/json', buffer: readFileSync(resolve(directory, entry.name)) }));
+  }
+  const base = { version: 1, revision: 'unknown', users: 1_200, workers: 8, batchMs: 450 } as const;
+  const examples: HltProbe[] = [
+    {
+      ...base, startedAt: 1_700_000_000_000, seconds: 2,
+      samples: [{ ms: 0, matched: 0, resolving: 0 }, { ms: 2_300, matched: 12_000, resolving: 0 }],
+      result: { kind: 'completed', settled: 12_000, accounts: 1_200, matchedMs: 2_250, settledMs: 3_375 },
+    },
+    {
+      ...base, startedAt: 1_700_000_010_000, seconds: 4, samples: [],
+      result: { kind: 'failed', reason: 'window-full' },
+    },
+  ];
+  return examples.map(record => ({
+    name: record.result.kind + '.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(record)),
+  }));
+}
+
+test('QA plays completed and failed HLT recordings offline', { tag: '@functional' },
+  async ({ page }, testInfo) => {
+    const files = probeInputs(process.env['XLN_QA_PROBES_DIR']);
+    const records = files.map(file => decodeHltProbe(JSON.parse(file.buffer.toString('utf8'))));
     const completed = records.find(row => row.seconds === 2 && row.result.kind === 'completed' &&
       row.result.settled === 12_000 && row.samples.length > 1);
     const failed = records.find(row => row.result.kind === 'failed' && row.result.reason === 'window-full');
-    if (!completed || !failed) throw new Error('QA_PROBES_REQUIRE_COMPLETED_2S_AND_WINDOW_FULL');
+    if (completed?.result.kind !== 'completed' || !failed) throw new Error('QA_PROBES_REQUIRE_COMPLETED_2S_AND_WINDOW_FULL');
 
     const { input, problems } = await openRecordings(page);
     await input.setInputFiles(files);
@@ -55,6 +84,9 @@ if (directory) {
     const detail = page.getByTestId('qa-detail');
     await rowAt(completed.startedAt).click();
     await expect(detail).toContainText(/Settled swaps\s*12,000/);
+    const rate = Math.round(12_000_000 / Math.max(2_000, completed.result.settledMs));
+    await expect(detail.locator('.stats > div').filter({ hasText: 'Avg. swaps/s' }).locator('strong'))
+      .toHaveText(rate.toLocaleString('en-US'));
     const timeline = page.getByTestId('qa-timeline');
     await expect(timeline).toHaveAttribute('type', 'range');
     await timeline.press('Home');
@@ -78,13 +110,23 @@ if (directory) {
     await page.screenshot({ path: testInfo.outputPath('qa-failed.png'), fullPage: true });
     expect(problems).toEqual([]);
   });
-}
 
-const recording = process.env['XLN_QA_VIDEO'];
-if (recording) {
-  test('QA plays a local browser recording without uploading it', { tag: '@functional' }, async ({ page }) => {
+test('QA plays a local browser recording without uploading it', { tag: '@functional' },
+  async ({ page }, testInfo) => {
+    const recording = process.env['XLN_QA_VIDEO'];
+    const path = recording ? resolve(recording) : testInfo.outputPath('tools-input.webm');
+    if (!recording) {
+      const source = await page.context().newPage();
+      const capture = source.video();
+      if (!capture) throw new Error('QA_BROWSER_VIDEO_REQUIRED');
+      await source.goto('/tools');
+      await source.getByRole('button', { name: /deriveDelta/ }).click();
+      await expect(source.getByRole('heading', { name: 'deriveDelta Visualizer' })).toBeVisible();
+      await source.close();
+      await capture.saveAs(path);
+    }
     const { problems } = await openRecordings(page);
-    await page.getByLabel('Open video').setInputFiles(resolve(recording));
+    await page.getByLabel('Open video').setInputFiles(path);
     const video = page.getByTestId('qa-recordings').locator('video');
     await expect(video).toHaveAttribute('src', /^blob:/);
     await video.evaluate((element: HTMLVideoElement) => element.play());
@@ -95,4 +137,3 @@ if (recording) {
     await expect(video).toHaveCount(0);
     expect(problems).toEqual([]);
   });
-}

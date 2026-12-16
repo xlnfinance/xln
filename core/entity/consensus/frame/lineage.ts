@@ -148,17 +148,21 @@ export const appendCertifiedEntityFrameLink = (
   candidateEffects: EntityCandidateEffect[],
 ): void => {
   const current = replica.certifiedFrameHead;
-  if (current && current.frame.height === link.frame.height && current.frame.hash !== link.frame.hash) {
-    throw new Error(
-      `ENTITY_CERTIFIED_LINEAGE_FORK:height=${link.frame.height}:` +
-        `existing=${current.frame.hash}:incoming=${link.frame.hash}`,
-    );
-  }
-  const fingerprint = certifiedEntityFrameLinkFingerprint(link);
-  if (current && certifiedEntityFrameLinkFingerprint(current) === fingerprint) return;
-  if (
+  let head = link;
+  if (current && current.frame.height === link.frame.height) {
+    if (current.frame.hash !== link.frame.hash) {
+      throw new Error(
+        `ENTITY_CERTIFIED_LINEAGE_FORK:height=${link.frame.height}:` +
+          `existing=${current.frame.hash}:incoming=${link.frame.hash}`,
+      );
+    }
+    // Only two certificates for the same frame need a deterministic tie-break.
+    const incoming = certifiedEntityFrameLinkFingerprint(link);
+    const existing = certifiedEntityFrameLinkFingerprint(current);
+    if (existing === incoming) return;
+    if (existing < incoming) head = current;
+  } else if (
     current &&
-    current.frame.height !== link.frame.height &&
     (current.frame.height + 1 !== link.frame.height || current.frame.hash !== link.frame.parentFrameHash)
   ) {
     throw new Error(
@@ -177,7 +181,5 @@ export const appendCertifiedEntityFrameLink = (
     signerId: replica.signerId,
     link,
   });
-  replica.certifiedFrameHead = current && current.frame.height === link.frame.height
-    ? (certifiedEntityFrameLinkFingerprint(current) < fingerprint ? current : link)
-    : link;
+  replica.certifiedFrameHead = head;
 };

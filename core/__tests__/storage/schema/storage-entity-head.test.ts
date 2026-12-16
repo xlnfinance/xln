@@ -7,7 +7,10 @@ import {
   signAccountFrame,
 } from '../../../account/crypto';
 import { createEntityFrameHashFromStateRoot } from '../../../entity/consensus/frame';
-import { appendCertifiedEntityFrameLink } from '../../../entity/consensus/frame/lineage';
+import {
+  appendCertifiedEntityFrameLink,
+  certifiedEntityFrameLinkFingerprint,
+} from '../../../entity/consensus/frame/lineage';
 import { getEntityLeaderState } from '../../../entity/consensus/leader';
 import {
   buildEntityFrameAuthority,
@@ -177,6 +180,30 @@ const installReplica = (
 };
 
 describe('certified Entity current head', () => {
+  test('same-frame retries, certificate variants and forks stay distinct when advancing the head', async () => {
+    const { env, signerId, genesis } = makeRuntime('storage-head-certificate-order');
+    const { state, link } = await certifyNextFrame(env, signerId, genesis);
+    const { frame } = link;
+    const variant = { ...link, frame: { ...frame, leader: { ...frame.leader, view: frame.leader.view + 1 } } };
+    const expected = certifiedEntityFrameLinkFingerprint(link) < certifiedEntityFrameLinkFingerprint(variant)
+      ? link : variant;
+    for (const [first, second] of [[link, variant], [variant, link]] as const) {
+      const replica = installReplica(env, signerId, state, first);
+      const effects: Parameters<typeof appendCertifiedEntityFrameLink>[2] = [];
+      appendCertifiedEntityFrameLink(replica, structuredClone(first), effects);
+      expect(effects).toHaveLength(0);
+      appendCertifiedEntityFrameLink(replica, second, effects);
+      expect(replica.certifiedFrameHead).toBe(expected);
+      expect(effects).toHaveLength(1);
+      const fork = { ...link, frame: { ...frame, hash: `0x${'0'.repeat(64)}` } };
+      expect(() => appendCertifiedEntityFrameLink(replica, fork, effects)).toThrow('ENTITY_CERTIFIED_LINEAGE_FORK');
+      const orphan = { ...link, frame: { ...frame, height: frame.height + 1 } };
+      expect(() => appendCertifiedEntityFrameLink(replica, orphan, effects)).toThrow('ENTITY_CERTIFIED_HEAD_PARENT_MISMATCH');
+      expect(replica.certifiedFrameHead).toBe(expected);
+      expect(effects).toHaveLength(1);
+    }
+  });
+
   test('checkpoint persists one full head and restore advances its exact H+1 parent', async () => {
     const { env, signerId, genesis } = makeRuntime('storage-full-head-roundtrip');
     const h1 = await certifyNextFrame(env, signerId, genesis);

@@ -5,6 +5,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { requireBoundaryInteger, requireBoundaryRecord } from '../../protocol/boundary-validation';
+import { safeStringify } from '../../protocol/serialization';
 import { decodeHltProbe, PROBE_FILE_BYTES, PROBE_ORDERS_PER_SECOND, type HltProbe, type HltProbeSample } from './probe';
 
 type Plan = Pick<HltProbe, 'users' | 'workers' | 'batchMs' | 'seconds'>;
@@ -81,6 +82,10 @@ function receipt(workDir: string, plan: Plan, startedAt: number) {
   const settledMs = count(live['fullySettledElapsedMs']);
   const start = count(before['sampledAtUnixMicros']);
   const end = count(after['sampledAtUnixMicros']);
+  // The baseline poll precedes admission. Rust reports the final match in
+  // wall-clock microseconds and its elapsed time rounded up to milliseconds.
+  const lastMatch = count(after['lastMatchedAtUnixMicros']);
+  const economicStart = lastMatch - matchedMs * 1_000;
   if (live['engine'] !== 'rust' || live['workload'] !== 'same' || live['evidence'] !== 'diagnostic' ||
       live['diagnosticOnly'] !== true || live['releaseEvidence'] !== false ||
       live['completionAuthority'] !== 'committed_trade_count_and_bilateral_account_heads' ||
@@ -90,6 +95,7 @@ function receipt(workDir: string, plan: Plan, startedAt: number) {
       heads['accounts'] !== plan.users || lanes['openHubPeers'] !== plan.users || lanes['runtimes'] !== plan.users ||
       lanes['pendingRuntimeWork'] !== 0 || lanes['pendingAccountFrames'] !== 0 || lanes['accountMempoolTxs'] !== 0 ||
       live['matchedEconomicSwaps'] !== settled || matchedMs === 0 || settledMs < matchedMs || settledMs > 180_000 ||
+      economicStart + 999 < start || lastMatch > end ||
       start < startedAt * 1_000 || after['pendingBatches'] !== 0 || after['activeShards'] !== 0 ||
       after['outboxFailures'] !== 0 || after['outboxRowsPending'] !== 0 || after['entityTxsPending'] !== 0 ||
       count(after['resolvingSwapOffers']) !== count(before['resolvingSwapOffers']) ||
@@ -101,10 +107,13 @@ function receipt(workDir: string, plan: Plan, startedAt: number) {
       count(post['height']) < count(heads['runtimeHeight']) || count(post['sampledAtUnixMicros']) <= end || end <= start) {
     throw new Error('HLT_PROBE_RECEIPT');
   }
-  const result: HltProbe['result'] = { kind: 'completed', settled, matchedMs, settledMs, accounts: plan.users };
-  const revision = row(row(live['environment'])['provenance'])['gitSha'];
-  return { result, start, end, initial: count(before['matchedSwaps']),
-    revision: typeof revision === 'string' && /^[0-9a-f]{40}$/.test(revision) ? revision : 'unknown' };
+  const result = { kind: 'completed', settled, matchedMs, settledMs, accounts: plan.users } satisfies HltProbe['result'];
+  const provenance = row(row(live['environment'])['provenance']);
+  const revision = provenance['gitSha'];
+  return { result, start, economicStart, end, initial: count(before['matchedSwaps']),
+    resolving: count(after['resolvingSwapOffers']),
+    revision: provenance['gitDirtyFiles'] === 0 && typeof revision === 'string' && /^[0-9a-f]{40}$/.test(revision)
+      ? revision : 'unknown' };
 }
 
 function interruptedBaseline(workDir: string, startedAt: number) {
@@ -133,11 +142,20 @@ function samples(workDir: string, max: number, startedAt: number, verified?: Ret
       continue;
     }
   }
+  // The verified final hub poll also exists in the receipt, even if the
+  // logger stopped before writing its last line. Never infer it on failure.
+  if (verified) {
+    points.push({ at: verified.end, matched: verified.result.settled, resolving: verified.resolving });
+  }
   const output: HltProbeSample[] = [];
   for (const { at, matched, resolving } of points) {
-    const ms = Math.round((at - baseline.start) / 1_000);
+    // The idle baseline is the zero point. Exclude setup time from the
+    // playback clock without moving the settlement receipt or extending it.
+    const ms = verified
+      ? Math.max(0, Math.floor((at - verified.economicStart) / 1_000))
+      : Math.round((at - baseline.start) / 1_000);
     const last = output.at(-1);
-    if (ms < 0 || ms > 180_000 || (last && (ms <= last.ms || matched < last.matched))) continue;
+    if (ms > (verified?.result.settledMs ?? 180_000) || (last && (ms <= last.ms || matched < last.matched))) continue;
     output.push({ ms, matched, resolving });
   }
   if (output.length <= 128) return output;
@@ -172,7 +190,7 @@ export function recordHltProbe(
   const directory = probeDir(root);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, `${startedAt}-${randomUUID()}.json`);
-  writeFileSync(`${path}.tmp`, JSON.stringify(record) + '\n', { flag: 'wx', mode: 0o600 });
+  writeFileSync(`${path}.tmp`, safeStringify(record) + '\n', { flag: 'wx', mode: 0o600 });
   renameSync(`${path}.tmp`, path);
   return { path, record };
 }

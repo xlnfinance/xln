@@ -5,8 +5,12 @@ import { join, resolve } from 'node:path';
 import { inheritedStandLock } from '../../tools/stand-lock';
 import { PROBE_ORDERS_PER_SECOND, PROBE_USERS_PER_PROCESS } from '../../core/qa/hlt/probe';
 
-const [seconds = '2', ...extra] = Bun.argv.slice(2);
-if (extra.length || (seconds !== '2' && seconds !== '4')) throw new Error('Usage: bun run qa:probe [2|4]');
+const [seconds = '2', preset, ...extra] = Bun.argv.slice(2);
+const throughput = preset === '--throughput';
+if (extra.length || (seconds !== '2' && seconds !== '4') ||
+    (preset !== undefined && (!throughput || seconds !== '4'))) {
+  throw new Error('Usage: bun run qa:probe [2|4 [--throughput]]');
+}
 if (!inheritedStandLock()) throw new Error('HLT_PROBE_STAND_REQUIRED');
 if (process.env['XLN_MESH_ROOT_SEED'] || process.env['XLN_MESH_ROOT_SEED_FILE']) {
   throw new Error('HLT_PROBE_REQUIRES_FRESH_MESH');
@@ -23,13 +27,13 @@ const child = Bun.spawn([
     XLN_RSCORE_BINARY: resolve('rscore/target/release/xlnrs'),
     XLN_RSCORE_AUTHORITY_WORKERS: '8',
     XLN_HLT_ENGINE: 'rust',
-    XLN_HLT_USERS: '1200',
+    XLN_HLT_USERS: throughput ? '2000' : '1200',
     XLN_HLT_RUNTIMES_PER_PROCESS: String(PROBE_USERS_PER_PROCESS),
-    XLN_HLT_RUNTIMES_PER_WORKER: '67',
+    XLN_HLT_RUNTIMES_PER_WORKER: throughput ? '100' : '67',
     XLN_HLT_RATE_PER_USER: String(PROBE_ORDERS_PER_SECOND),
     XLN_HLT_DURATION_S: seconds,
     XLN_HLT_BOUNDED_SAME: 'probe',
-    XLN_HLT_OFFER_BATCH_MS: '450',
+    XLN_HLT_OFFER_BATCH_MS: throughput ? '850' : '450',
     XLN_HLT_MIX: '1:0',
     XLN_HLT_HUBS: 'H1',
     XLN_HLT_BASE_TOKEN: '2',

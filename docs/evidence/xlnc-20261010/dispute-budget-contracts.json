@@ -1,27 +1,27 @@
 {
-  "sourceSha": "6da2ec3cf1dc56bf389dcc53556271bab2313cf2",
+  "sourceSha": "11e4f65d05f9f5d34c1062818f4b8dab7d4f2551",
   "command": "forge test --match-contract \"TransformerFaultModes|DisputeGasAdmissionTest|BatchBoundsTest\" --fuzz-runs 128 -vv",
   "standLockHeld": true,
-  "passed": 43,
+  "passed": 45,
   "failed": 0,
   "skipped": 0,
   "fuzzRuns": 128,
   "transactionBudget": 5000000,
-  "measurement": "Each signed call is limited to 5M minus intrinsic gas; total charged is max(intrinsic+execution, EIP-7623 floor), with every calldata byte conservatively nonzero. Whole test-function gas includes setup and multiple transactions and is not the dispute cost.",
+  "measurement": "The signed-body tests enforce 5M per call including conservative calldata charges. Each phase reports the greater of intrinsic plus execution gas and the calldata floor. The fuzz entry shows the final logged sample. Foundry enforces the budget on all 128 runs. The separate transaction-cap test includes extra evidence and enforces 16,777,216 gas.",
   "tests": [
     {
       "name": "testFuzz_budget5m_combinedStockFrontier",
       "transactionGas": {
-        "start": 3573160,
-        "reveal": 187730,
-        "finalize": 4021562
+        "start": 3415720,
+        "reveal": 369030,
+        "finalize": 3606440
       }
     },
     {
       "name": "test_budget5m_coldDebts22",
       "transactionGas": {
-        "start": 476517,
-        "finalize": 3604309
+        "start": 460267,
+        "finalize": 3592567
       }
     },
     {
@@ -35,68 +35,68 @@
       "name": "test_budget5m_irrelevantSecrets",
       "transactionGas": {
         "start": 2998440,
-        "finalize": 4717888
+        "finalize": 4357699
       }
     },
     {
       "name": "test_budget5m_maxStarterMmFrontier",
       "transactionGas": {
         "start": 3447720,
-        "reveal": 830819,
-        "finalize": 4203249
+        "reveal": 810456,
+        "finalize": 4145630
       }
     },
     {
       "name": "test_budget5m_maxStarterTenDebts",
       "transactionGas": {
         "start": 2809000,
-        "finalize": 3746825
+        "finalize": 3717616
       }
     },
     {
       "name": "test_budget5m_mixed32",
       "transactionGas": {
-        "start": 694075,
-        "finalize": 1354666
+        "start": 673756,
+        "finalize": 1336992
       }
     },
     {
       "name": "test_budget5m_mixedWithRevealedPulls",
       "transactionGas": {
-        "start": 721391,
-        "reveal": 679383,
-        "finalize": 1550541
+        "start": 698336,
+        "reveal": 663256,
+        "finalize": 1534485
       }
     },
     {
       "name": "test_budget5m_mmFrontier",
       "transactionGas": {
-        "start": 1029592,
-        "reveal": 830819,
-        "finalize": 2536508
+        "start": 985321,
+        "reveal": 810456,
+        "finalize": 2504135
       }
     },
     {
       "name": "test_budget5m_partialPulls18",
       "transactionGas": {
-        "start": 1029580,
-        "reveal": 981071,
-        "finalize": 2536508
+        "start": 985321,
+        "reveal": 960720,
+        "finalize": 2504135
       }
     },
     {
       "name": "test_budget5m_payments32",
       "transactionGas": {
-        "start": 680259,
-        "finalize": 1366959
+        "start": 660098,
+        "finalize": 1352903
       }
     },
     {
       "name": "test_budget5m_revealedPulls18",
       "transactionGas": {
-        "start": 606990,
-        "reveal": 830819,
-        "finalize": 1110881
+        "start": 590260,
+        "reveal": 810456,
+        "finalize": 1100813
       }
     },
     {
@@ -110,23 +110,33 @@
       "name": "test_budget5m_savingsMixedMaxStarter",
       "transactionGas": {
         "start": 3376040,
-        "reveal": 452389,
-        "finalize": 3429010
+        "reveal": 442565,
+        "finalize": 3424680
       }
     },
     {
       "name": "test_budget5m_swaps32",
       "transactionGas": {
-        "start": 707934,
-        "finalize": 1262622
+        "start": 687431,
+        "finalize": 1241316
       }
     },
     {
       "name": "test_budget5m_wideColdDebts22",
       "transactionGas": {
-        "start": 476517,
-        "finalize": 4479909
+        "start": 460267,
+        "finalize": 4468167
       }
+    }
+  ],
+  "transactionCapTests": [
+    {
+      "name": "test_transactionCap_aliasedSecrets",
+      "transactionGas": {
+        "start": 3061160,
+        "finalize": 5021173
+      },
+      "transactionBudget": 16777216
     }
   ]
 }

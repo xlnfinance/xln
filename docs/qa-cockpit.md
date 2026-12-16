@@ -12,7 +12,19 @@ requests. The existing `/qa?view=cockpit`, `/qa/hlt` and `/runs` controls need a
 
 With a fresh release build of `rscore/target/release/xlnrs`, run `bun run qa:probe 2`.
 Use `bun run qa:probe 4` to exercise the 32-offer window. Each run uses a fresh local
-database, 1,200 wallets, 10 orders per wallet per second and eight Rust workers.
+database, 10 orders per wallet per second and eight Rust workers.
+
+| Command | Wallets | Wallets per worker (max) | Offer window | Expected swaps |
+| --- | ---: | ---: | ---: | ---: |
+| `bun run qa:probe 2` | 1,200 | 67 | 450 ms | 12,000 |
+| `bun run qa:probe 4` | 1,200 | 67 | 450 ms | 24,000 |
+| `bun run qa:probe 4 --throughput` | 2,000 | 100 | 850 ms | 40,000 |
+
+The throughput preset spreads 2,000 wallets over 10 processes. At 10 orders per
+second the first 850 ms window normally groups nine orders. After settlement
+the remaining 31 fit within the 32-offer limit. A late ACK can still exhaust
+the window. Count failed runs and compare repetitions of the same preset.
+
 The command prints the temporary work directory and stores a compact JSON recording
 in `.logs/qa/hlt/probes/`. Keep the work directory private. It includes synthetic test
 material for replay. Only the compact recording belongs in the viewer.
