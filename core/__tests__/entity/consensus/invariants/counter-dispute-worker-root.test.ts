@@ -9,6 +9,7 @@ import { computeCanonicalEntityConsensusStateHash } from '../../../../entity/con
 import { buildAccountProofBody } from '../../../../protocol/dispute/proof-builder';
 import { runAccountAuthorityEntityStage } from '../../../../entity/consensus/account/execution-stage';
 import { TsAccountWorkerAuthority } from '../../../../runtime/workers/account';
+import { createEmptyBatch, initJBatch } from '../../../../jurisdiction/machine/batch';
 import { createEmptyEnv } from '../../../../runtime';
 import { createJReplica } from '../../../../scenarios/harness/boot';
 import { addr, entity, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../../helpers/cross-j';
@@ -51,8 +52,17 @@ async function counterRoot(workers: number, pendingStart = false) {
       starterCounterArguments: '0x',
       starterCounterProofCommitment: `0x${'00'.repeat(32)}`,
       observedOnChain: true,
-      finalizeQueued: false,
+      finalizeQueued: true,
     };
+    // Its deadline has fired: the close with the starter's body is in flight, and the chain will refuse it.
+    state.jBatchState = { ...initJBatch(), status: 'sent', sentBatch: {
+      batch: { ...createEmptyBatch(), disputeFinalizations: [{
+        counterentity: peer, initialNonce: 1, finalNonce: 1, proposerIsLeft: true, startedByLeft: true, cooperative: false,
+        initialProofbodyHash: proof.proofBodyHash, finalProofbody: proof.proofBodyStruct,
+        starterArguments: '0x', otherArguments: '0x', sig: '0x',
+      }] },
+      batchHash: `0x${'38'.repeat(32)}`, encodedBatch: '0x', entityNonce: 1, firstSubmittedAt: 1, lastSubmittedAt: 1, submitAttempts: 1,
+    } };
   }
   let event: JurisdictionEvent = {
     type: 'CounterDisputeRegistered', data: {
@@ -120,6 +130,8 @@ async function counterRoot(workers: number, pendingStart = false) {
         selectedCounterProposerIsLeft: true,
         selectedCounterProofbodyHash: proof.proofBodyHash,
       });
+      expect(result.newState.jBatchState!.sentBatch).toBeUndefined();
+      expect(result.newState.crontabState!.hooks.get(`dispute-deadline:${peer}`)?.triggerAt).toBe(state.timestamp + 1);
     }
     return computeCanonicalEntityConsensusStateHash(result.newState);
   } finally {

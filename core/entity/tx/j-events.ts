@@ -884,6 +884,18 @@ const applyDisputeArgumentSecrets = (
   }
 };
 
+const armDisputeDeadline = (state: EntityState, counterpartyId: string, delayMs: number): void => {
+  if (!state.crontabState) return;
+  const timestamp = Number(state.timestamp);
+  const logicalTimestamp = Number.isFinite(timestamp) && timestamp >= 0 ? timestamp : 0;
+  scheduleHook(state.crontabState, {
+    id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
+    triggerAt: logicalTimestamp + delayMs,
+    type: 'dispute_deadline',
+    data: { accountId: counterpartyId },
+  });
+};
+
 const applyStartedDisputeFollowups = (
   context: FinalizedJEventContext,
   dispute: StartedDispute,
@@ -958,16 +970,7 @@ const applyStartedDisputeFollowups = (
     `⚔️ DISPUTE ${weAreStarter ? 'STARTED' : 'vs us'} with ` +
       `${counterpartyId.slice(-4)}, timeout: unix ${disputeTimeout}`,
   );
-  if (!newState.crontabState) return;
-  const kickoffDelayMs = weAreStarter ? 1 : 5000;
-  const timestamp = Number(newState.timestamp);
-  const logicalTimestamp = Number.isFinite(timestamp) && timestamp >= 0 ? timestamp : 0;
-  scheduleHook(newState.crontabState, {
-    id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
-    triggerAt: logicalTimestamp + kickoffDelayMs,
-    type: 'dispute_deadline',
-    data: { accountId: counterpartyId },
-  });
+  armDisputeDeadline(newState, counterpartyId, weAreStarter ? 1 : 5000);
 };
 
 async function applyDisputeStartedJEvent(context: FinalizedJEventContext): Promise<void> {
@@ -1147,6 +1150,8 @@ const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): v
     proofbodyHash,
   );
   if (removedQueued > 0) {
+    // The removed operation may be the close this deadline had already sent, so the deadline drafts the next one.
+    armDisputeDeadline(context.newState, resolved.counterpartyId, 1);
     addMessage(
       context.newState,
       `🧹 Retired ${removedQueued} superseded counter-proof operation(s)`,

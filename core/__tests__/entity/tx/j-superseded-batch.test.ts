@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { adoptMinedBatch, applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
 import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
-import { batchAddRevealSecret, batchOpCount, createEmptyBatch, initJBatch, supersedeSentBatch, type JBatch } from '../../../jurisdiction/machine/batch';
+import { batchOpCount, createEmptyBatch, initJBatch, supersedeSentBatch, type JBatch } from '../../../jurisdiction/machine/batch';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEmptyEnv } from '../../../runtime';
@@ -140,11 +140,16 @@ test('a foreign hash is quarantined also when an earlier event of its block with
   expect(waiting(current)).toBe(1);
 });
 
-test('a reveal leaves the aborted batch for the draft and is sent once', async () => {
-  const { env, state } = open({ ...reveal(), reserveToReserve: pay(5n).reserveToReserve });
-  const aborted = await abort(env, await broadcast(env, state));
-  const [{ transformer, secret }] = reveal().revealSecrets as [JBatch['revealSecrets'][number]];
-  batchAddRevealSecret(aborted.jBatchState!, transformer, secret);
-  expect(aborted.jBatchState!.batch.revealSecrets).toHaveLength(1);
-  expect(aborted.jBatchState!.recoveryBatches).toBeUndefined();
+test('a secret leaves an aborted batch that may keep reverting and is sent alone, once', async () => {
+  const zero = `0x${'00'.repeat(32)}`;
+  const { env, state } = open({ ...reveal(), disputeStarts: [{
+    counterentity: receivingEntity, nonce: 1, proposerIsLeft: true, proofbodyHash: zero, watchSeed: zero, sig: '0x',
+    initialProofbody: { watchSeed: zero, leftResponseSeconds: 10, rightResponseSeconds: 10, offdeltas: [], tokenIds: [], transformers: [] },
+    starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: zero,
+  }] });
+  const first = await broadcast(env, state);
+  expect(first.jBatchState!.sentBatch!.batch).toMatchObject({ disputeStarts: [{ nonce: 1 }], revealSecrets: reveal().revealSecrets });
+  const second = await broadcast(env, await abort(env, first));
+  expect(second.jBatchState!.sentBatch!.batch).toEqual(reveal());
+  expect(second.jBatchState!.recoveryBatches).toMatchObject([{ disputeStarts: [{ nonce: 1 }], revealSecrets: [] }]);
 });

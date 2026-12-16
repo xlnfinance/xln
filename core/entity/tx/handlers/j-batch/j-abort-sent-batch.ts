@@ -5,6 +5,7 @@ import type { EntityTx } from '../../../../types/entity-tx';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import {
+  batchAddRevealSecret,
   batchOpCount,
   cloneJBatch,
   createEmptyBatch,
@@ -89,9 +90,12 @@ export async function handleJAbortSentBatch(
   if (requeue) dropStaleCollateralToReserve(newState, retained);
   else releaseR2CSubmittedLatches(env, newState, sent.batch);
   retained.disputeFinalizations = openDisputeFinalizations(newState, sent.batch);
+  const reveals = retained.revealSecrets.splice(0);
   supersedeSentBatch(newState.jBatchState, retained);
+  // The withdrawn batch may keep reverting and its payments have a deadline, so their secrets go first, on their own.
+  for (const { transformer, secret } of reveals) batchAddRevealSecret(newState.jBatchState, transformer, secret);
   // Nobody else may be left to send what waits. A draft the operator still collects stays a draft.
-  if (newState.jBatchState.recoveryBatches || newState.jBatchState.autoBroadcastDraft) {
+  if (newState.jBatchState.recoveryBatches || newState.jBatchState.autoBroadcastDraft || reveals.length > 0) {
     queueLocalJBatchBroadcast(newState, outputs);
   }
 
