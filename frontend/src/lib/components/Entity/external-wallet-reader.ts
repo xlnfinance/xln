@@ -274,6 +274,9 @@ export async function fetchExternalTokenCatalog(apiBase: string, entityId?: stri
   });
 }
 
+/** Company shares (ERC-1155) live in reserves only. An ERC-20 read of their contract reverts. */
+export const isExternalCoin = (token: ExternalToken): boolean => !token.tokenType;
+
 export function readExternalWalletState(
   externalWallet: ExternalWalletState,
   tokenList: ExternalToken[],
@@ -288,13 +291,8 @@ export function readExternalWalletState(
   if (!balancesByToken) return null;
   const nativeRecord = balancesByToken.get(ZeroAddress.toLowerCase());
   if (!nativeRecord) return null;
-  const balances = tokenList.map(
-    token =>
-      balancesByToken.get(
-        String(token.address || '')
-          .trim()
-          .toLowerCase(),
-      )?.balance ?? null,
+  const balances = tokenList.map(token =>
+    isExternalCoin(token) ? balancesByToken.get(token.address.trim().toLowerCase())?.balance ?? null : 0n,
   );
   if (balances.some(balance => balance === null)) return null;
   const allowancesBySpender = externalWallet.allowances?.get?.(ownerKey);
@@ -336,7 +334,7 @@ export async function requestExternalWalletSnapshot(
   allowanceReads: ExternalAllowanceRead[],
   jadapter?: JAdapter | null,
 ): Promise<ExternalWalletReadResult | null> {
-  const tokenAddresses = tokenList.map(token => token.address).filter(address => isAddress(address));
+  const tokenAddresses = tokenList.filter(isExternalCoin).map(token => token.address).filter(address => isAddress(address));
   if (jadapter?.readWalletSnapshot && jadapter.provider) {
     const source = await readExternalWalletSnapshotSource(jadapter);
     const snapshot = await jadapter.readWalletSnapshot({
@@ -436,6 +434,7 @@ export async function requestExternalWalletSnapshot(
   ];
   const normalize = (value: string | undefined): string => String(value ?? '').trim().toLowerCase();
   const balances = tokenList.map(token => {
+    if (!isExternalCoin(token)) return 0n;
     const address = normalize(token.address);
     if (tokenErrors.some(entry => normalize(entry.tokenAddress) === address)) return 0n;
     const entry = data.tokenBalances?.find(item => normalize(item.tokenAddress) === address);

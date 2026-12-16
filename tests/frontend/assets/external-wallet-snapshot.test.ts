@@ -10,6 +10,7 @@ import {
   resolveExternalWalletSnapshotIngress,
   resolveExternalWalletFinalityDepth,
 } from '../../../frontend/src/lib/components/Entity/assets/external-wallet-snapshot';
+import { readExternalWalletState, requestExternalWalletSnapshot } from '../../../frontend/src/lib/components/Entity/external-wallet-reader';
 
 const adapterFixture = (input: { head?: unknown; finalityDepth?: unknown; blockHash?: string | null }) => ({
   getCurrentBlockNumber: input.head === undefined ? undefined : async () => input.head,
@@ -79,6 +80,27 @@ describe('external wallet snapshot helpers', () => {
     await expect(
       readExternalWalletSnapshotSource(adapterFixture({ head: 3, finalityDepth: 1, blockHash: null }) as any),
     ).rejects.toThrow('EXTERNAL_WALLET_SNAPSHOT_BLOCK_HASH_MISSING:2');
+  });
+
+  test('a listed company share is never read as an ERC-20 coin', async () => {
+    const coin = { symbol: 'USDC', address: `0x${'11'.repeat(20)}`, balance: 0n, decimals: 6, tokenId: 1, tokenType: 0 as const };
+    const share = { symbol: 'CONTROL-7', address: `0x${'33'.repeat(20)}`, balance: 0n, decimals: 0, tokenId: 4, tokenType: 2 as const };
+    const asked: string[][] = [];
+    const adapter = {
+      ...adapterFixture({ head: 12, finalityDepth: 2 }),
+      readWalletSnapshot: async (request: { tokenAddresses: string[] }) => {
+        asked.push(request.tokenAddresses);
+        return { nativeBalance: 9n, tokenBalances: request.tokenAddresses.map(() => 5n), allowances: [] };
+      },
+    } as any;
+    const owner = `0x${'22'.repeat(20)}`;
+    const read = await requestExternalWalletSnapshot('', 'entity', owner, [coin, share], [], adapter);
+    expect(asked).toEqual([[coin.address]]);
+    expect(read).toMatchObject({ nativeBalance: 9n, balances: [5n, 0n] });
+    expect(read?.tokenErrors).toBeUndefined();
+
+    const stored = new Map([[owner, new Map([[`0x${'0'.repeat(40)}`, { balance: 9n }], [coin.address, { balance: 5n }]])]]);
+    expect(readExternalWalletState({ balances: stored } as any, [coin, share], owner, [])?.balances).toEqual([5n, 0n]);
   });
 
   test('cancels an in-flight local observation after runtime switch or quiesce', () => {

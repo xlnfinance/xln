@@ -52,7 +52,7 @@ import { buildEntityPanelView, findLocalAccountByCounterparty, findReplicaForEnt
 import { formatAddress, isPlaceholderEntityName, shortHash } from "../entity-panel-display";
 import { buildConfigureTokenOptions, buildMoveEntityOptions, buildMoveHubEntityOptions, buildMoveSourceAccountOptions, buildOpenAccountEntityOptions, isFullEntityId, normalizeWorkspaceAccountId, resolveConfigureTokenId, resolveMoveTargetHubEntityId } from "../entity-panel-options";
 import { type ExternalWalletReadResult, type ExternalWalletSnapshotSource } from "../../assets/external-wallet-snapshot";
-import { buildExternalWalletStateSyncSignature, buildOnchainReserves, createExternalTokenCatalogLoader, readExternalTokenCatalog, isExternalWalletSnapshotTransportFailure, readExternalWalletState, requestExternalWalletSnapshot, resolveExternalWalletSpender } from "../../external-wallet-reader";
+import { buildExternalWalletStateSyncSignature, buildOnchainReserves, createExternalTokenCatalogLoader, isExternalCoin, readExternalTokenCatalog, isExternalWalletSnapshotTransportFailure, readExternalWalletState, requestExternalWalletSnapshot, resolveExternalWalletSpender } from "../../external-wallet-reader";
 import { buildEntityPanelHashRouteFromState, canonicalizeEntityPanelRoute, getLocationHashParams, getLocationHashRoute, resolveEntityPanelDeepLinkFromLocation, type AccountWorkspaceTab, type AssetWorkspaceTab, type ConfigureWorkspaceTab, type SettingsSubview, type ViewTab } from "../entity-panel-routing";
 import { openDisputedAccountNavigation, returnToAccountsWorkspace, selectAccountNavigation, selectTopLevelTabNavigation, type AccountWorkspaceNavigationPatch } from "../../account/account-workspace-navigation";
 import { buildEntityActivityAccounts, buildEntityActivityRows, filterEntityActivityRows } from "../../activity/entity-activity";
@@ -1509,7 +1509,7 @@ async function fetchExternalTokens(forceSnapshot = false) {
       const entityId = resolveSelfEntityId();
       const tokenList = await getTokenList(runtimeId, jurisdiction, () => readExternalTokenCatalog(jadapter, resolveApiBase(), entityId));
       const spender = resolveExternalWalletSpender(jadapter, jurisdiction, panelView.jurisdictions ?? []);
-      const allowanceReads = moveAllowanceRouteEnabled && isAddress(spender) && spender !== ZeroAddress ? tokenList.filter((token) => isAddress(token.address) && token.address !== ZeroAddress).map((token) => ({ tokenAddress: token.address, spender })) : [];
+      const allowanceReads = moveAllowanceRouteEnabled && isAddress(spender) && spender !== ZeroAddress ? tokenList.filter((token) => isExternalCoin(token) && isAddress(token.address) && token.address !== ZeroAddress).map((token) => ({ tokenAddress: token.address, spender })) : [];
       const selectedAllowanceIndex = allowanceReads.findIndex((read) => {
         const selected = tokenList.find(
           (token) =>
