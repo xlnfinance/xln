@@ -1,4 +1,5 @@
 import { renameSync, writeFileSync } from 'node:fs';
+import { CATALOG_TOKENS } from '../../core/jurisdiction/machine/config/default-tokens';
 import { atoms, MARKETS, units } from '../bridge/markets';
 import { list, object } from '../node-gateway/rpc';
 
@@ -6,7 +7,6 @@ import { list, object } from '../node-gateway/rpc';
 const PAIRS: Record<string, string> = {
   USDC: 'USDCUSD',
   USDT: 'USDTZUSD',
-  WETH: 'XETHZUSD',
   BTC: 'XXBTZUSD',
   SOL: 'SOLUSD',
   XRP: 'XXRPZUSD',
@@ -21,6 +21,11 @@ const PAIRS: Record<string, string> = {
   TRX: 'TRXUSD',
 };
 const URL = 'https://api.kraken.com/0/public/Ticker?pair=' + Object.values(PAIRS).join(',');
+/**
+ * Our hubs swap WETH at this committed rate. With Kraken's price here, anyone could buy WETH in the wallet and sell
+ * it to our market maker for the difference.
+ */
+const WETH_USD_MICROS = CATALOG_TOKENS.find(token => token.symbol === 'WETH')!.usdMicros;
 const SCALE = { tokenId: 0, symbol: 'USD', name: 'US dollar', network: '', decimals: 18 };
 
 /** Quote units for one whole base coin, for every market, from the middle of the best bid and ask. */
@@ -28,6 +33,7 @@ export function marks(reply: unknown): Record<string, string> {
   const { error, result } = object(reply);
   if (list(error).length) throw new Error('PRICE_SOURCE_REFUSED');
   const dollars = (symbol: string) => {
+    if (symbol === 'WETH') return WETH_USD_MICROS * 10n ** BigInt(SCALE.decimals - 6);
     const row = object(object(result)[PAIRS[symbol]!]);
     const [bid, ask] = [row['b'], row['a']].map(side => atoms(list(side)[0], SCALE)) as [bigint, bigint];
     if (bid > ask) throw new Error('PRICE_CROSSED:' + symbol);

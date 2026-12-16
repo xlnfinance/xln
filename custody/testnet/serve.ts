@@ -40,8 +40,8 @@ const timer = setInterval(prices, 10_000);
 await prices();
 
 if (process.env['BRIDGE_MM_RUNTIME']) {
-  // Our hubs swap WETH at a fixed demo price. Real prices here would let anyone drain the maker, so it quotes dollars.
-  const limits = MARKETS.filter(({ quote }) => quote.symbol !== 'WETH').map(({ id }) => [id, '200']);
+  // About 200 dollars on each side of every market.
+  const limits = MARKETS.map(({ id, quote }) => [id, quote.symbol === 'WETH' ? '0.08' : '200']);
   startMarketMaker({
     ...process.env,
     BRIDGE_MM_MARKS: marksFile,

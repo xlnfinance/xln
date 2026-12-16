@@ -134,19 +134,19 @@ test('the exchange credits a first payment and settles a withdrawal through the 
 });
 
 describe('prices', () => {
-  const names =
-    'USDCUSD USDTZUSD XETHZUSD XXBTZUSD SOLUSD XXRPZUSD XZECZUSD XDGUSD XXMRZUSD ADAUSD XXLMZUSD BCHUSD NEARUSD';
+  const names = 'USDCUSD USDTZUSD XXBTZUSD SOLUSD XXRPZUSD XZECZUSD XDGUSD XXMRZUSD ADAUSD XXLMZUSD BCHUSD NEARUSD';
   const result = Object.fromEntries(
     (names + ' XLTCZUSD TRXUSD').split(' ').map(name => [name, { b: ['0.99'], a: ['1.01'] }]),
   );
   test('every market gets the middle price in its own quote asset', () => {
     const prices = marks({
       error: [],
-      result: { ...result, XXBTZUSD: { b: ['40000'], a: ['40002'] }, XETHZUSD: { b: ['2000'], a: ['2000'] } },
+      result: { ...result, XXBTZUSD: { b: ['40000'], a: ['40002'] } },
     });
     expect(Object.keys(prices).sort()).toEqual(MARKETS.map(market => market.id).sort());
-    expect([prices['BTC-USDC'], prices['BTC-WETH'], prices['SOL-USDT']]).toEqual(['40001', '20.0005', '1']);
-    expect(ASSETS).toHaveLength(Object.keys(result).length);
+    expect([prices['BTC-USDC'], prices['BTC-WETH'], prices['SOL-USDT']]).toEqual(['40001', '16.0004', '1']);
+    // WETH has the committed rate of our hubs. Kraken prices the others.
+    expect(ASSETS).toHaveLength(Object.keys(result).length + 1);
   });
   test('a refused, partial or crossed reply gives no price at all', () => {
     const { SOLUSD: _, ...partial } = result;

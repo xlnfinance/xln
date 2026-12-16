@@ -123,11 +123,11 @@ Timestamp zero deliberately leaves the maker idle. No test prices or issuance ar
 
 ### Our testnet
 
-The exchange on our own server runs against simulated coin networks (`testnet/`). They speak the protocol of `node-gateway` over the same socket, so nothing in the exchange knows the difference. Addresses look like `xlntest-btc-…`, which no real network accepts. A block takes 5 seconds and a payment is final after three. Every new address receives one first payment. Prices are the real ones from Kraken's public ticker. If they stop, the market maker withdraws its quotes.
+The exchange on our own server runs against simulated coin networks (`testnet/`). They speak the protocol of `node-gateway` over the same socket, so nothing in the exchange knows the difference. Addresses look like `xlntest-btc-…`, which no real network accepts. A block takes 5 seconds and a payment is final after three. Every new address receives one first payment. Prices are the real ones from Kraken's public ticker, except WETH: it keeps the fixed demo price at which our hubs swap it, so nobody can profit from a difference. If the prices stop, the market maker withdraws its quotes.
 
 The ledger is bound to the networks that it saw first, so a ledger of the testnet can never be connected to real nodes. Real money starts with an empty ledger and `node-gateway` on the socket.
 
-The maker quotes only the markets against USDC and USDT, because our hubs swap WETH at a fixed demo price. After a deployment that erases the state, the operator opens each of these 24 markets once, with the environment of the service:
+After a deployment that erases the state, the operator opens each of the 36 markets once, with the environment of the service:
 
 ```sh
 bun custody/operator.ts set BTC-USDC phase=full --by alice --note "testnet"
@@ -135,7 +135,7 @@ curl --unix-socket "$BRIDGE_NATIVE_SOCKET" http://localhost/test/pay -d '{"symbo
 printf %s 0x… > "$(dirname "$BRIDGE_NATIVE_SOCKET")/maker-runtime" && pm2 restart xln-test-coins
 ```
 
-The second command gives coins to the deposit address of the market maker's account. The third names its wallet, which has signed in and deposited stablecoins before.
+The second command gives coins to the deposit address of the market maker's account. The third names its wallet, which has signed in and deposited USDC, USDT and WETH before.
 
 ## Verification
 
