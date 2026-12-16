@@ -20,6 +20,7 @@ import { safeStringify } from '../../protocol/serialization';
 import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 import type { JInput } from '../../jurisdiction/machine/input';
+import type { EntityRegistryActionSubmitState } from '../../types/entity-registry-actions';
 import type { JTx } from '../../types/jurisdiction-runtime';
 
 type RetryActionTx = Extract<RuntimeTx, { type: 'retryEntityRegistryAction' }>;
@@ -204,6 +205,22 @@ export const getMatchingEntityRegistryActionSubmitState = (replica: EntityReplic
   return local;
 };
 
+// A pre-submit barrier performed no write. Retry once the authenticated event
+// has committed, provided the same action and board are still authoritative.
+export const entityRegistryActionRetryAt = (
+  local: EntityRegistryActionSubmitState,
+  identity: RetryActionTx['data'],
+): number => {
+  const retryAt = local.lastSubmittedAt + ENTITY_J_SUBMIT_RETRY_MS;
+  if (local.lastResultOutcome !== 'eventBarrier') return retryAt;
+  // Sealing another attempt retains the result journal. Only the exact
+  // attempt held behind this barrier may skip the transport backoff.
+  const attempt = buildEntityRegistryActionAttemptId({ ...identity, attemptNumber: local.submitAttempts });
+  if (local.lastResultAttemptId !== attempt) return retryAt;
+  if (local.lastResultAt === undefined) throw new Error('ENTITY_REGISTRY_ACTION_BARRIER_TIME_MISSING');
+  return local.lastResultAt;
+};
+
 export const applyRetryEntityRegistryActionRuntimeTx = (
   env: RuntimeReplica,
   tx: RetryActionTx,
@@ -241,7 +258,7 @@ export const applyRetryEntityRegistryActionRuntimeTx = (
   if (
     previous &&
     previous.submitAttempts > 0 &&
-    env.state.timestamp < previous.lastSubmittedAt + ENTITY_J_SUBMIT_RETRY_MS
+    env.state.timestamp < entityRegistryActionRetryAt(previous, identity)
   ) return [];
   const witness = replica.hankoWitness?.get(pending.actionHash);
   if (!witness || witness.type !== 'entityRegistryAction') {

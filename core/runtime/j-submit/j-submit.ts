@@ -418,7 +418,7 @@ const deferSealedAttemptsForAuthenticatedEvents = (
         message: 'authenticated-j-events-before-submit',
       });
     } else if (isEntityRegistryActionJTx(jTx)) {
-      queueEntityRegistryActionResult(env, deps, jurisdictionName, jTx, 'transientFailure', {
+      queueEntityRegistryActionResult(env, deps, jurisdictionName, jTx, 'eventBarrier', {
         message: 'authenticated-j-events-before-submit',
       });
     } else if (isGovernanceJTx(jTx)) {

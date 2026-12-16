@@ -41,6 +41,7 @@ pub struct DurableEntityRegistryActionAttempt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntityRegistryActionResultOutcome {
     Submitted,
+    EventBarrier,
     TransientFailure,
     TerminalFailure,
     Reconciled,
@@ -50,6 +51,7 @@ impl EntityRegistryActionResultOutcome {
     fn text(self) -> &'static str {
         match self {
             Self::Submitted => "submitted",
+            Self::EventBarrier => "eventBarrier",
             Self::TransientFailure => "transientFailure",
             Self::TerminalFailure => "terminalFailure",
             Self::Reconciled => "reconciled",
@@ -59,6 +61,7 @@ impl EntityRegistryActionResultOutcome {
     fn parse(value: &str) -> Result<Self, JSubmitLifecycleError> {
         match value {
             "submitted" => Ok(Self::Submitted),
+            "eventBarrier" => Ok(Self::EventBarrier),
             "transientFailure" => Ok(Self::TransientFailure),
             "terminalFailure" => Ok(Self::TerminalFailure),
             "reconciled" => Ok(Self::Reconciled),
@@ -269,13 +272,158 @@ pub fn decode_pending_entity_registry_attempts(
         .collect()
 }
 
-fn prior_state(replica: &crate::RuntimeEntityReplica) -> Option<Map<String, Value>> {
+fn prior_state(replica: &crate::RuntimeEntityReplica) -> Option<&Map<String, Value>> {
     replica
         .replica_metadata()
         .as_object()?
         .get("entityRegistryActionSubmitState")?
         .as_object()
-        .cloned()
+}
+
+fn matching_state<'a>(
+    live: &'a crate::RuntimeEntityReplica,
+    retry: &RetryEntityRegistryActionData,
+) -> Option<&'a Map<String, Value>> {
+    prior_state(live).filter(|local| {
+        local
+            .get("actionHash")
+            .and_then(Value::as_str)
+            .map(normalize)
+            == Some(normalize(&retry.action_hash))
+            && local.get("actionNonce") == Some(&u256_value(retry.action_nonce))
+            && local.get("generation").and_then(Value::as_u64) == Some(retry.generation)
+    })
+}
+
+fn has_pending_attempt(
+    replica: &RuntimeReplica,
+    retry: &RetryEntityRegistryActionData,
+    signer_id: [u8; 20],
+) -> Result<bool, JSubmitLifecycleError> {
+    Ok(
+        decode_pending_entity_registry_attempts(replica.durable.infrastructure())?
+            .iter()
+            .any(|attempt| {
+                normalize(&attempt.jurisdiction_name) == normalize(&retry.jurisdiction_name)
+                    && normalize(&attempt.intent.entity_id) == normalize(&retry.entity_id)
+                    && attempt.signer_id == signer_id
+                    && hex(&attempt.intent.action_hash) == normalize(&retry.action_hash)
+                    && attempt.intent.action_nonce == retry.action_nonce
+                    && attempt.intent.generation == retry.generation
+            }),
+    )
+}
+
+// A result survives the next retry in replica metadata. Only the attempt
+// actually stopped before submission may bypass the normal retry interval.
+fn retry_at(
+    local: &Map<String, Value>,
+    retry: &RetryEntityRegistryActionData,
+) -> Result<u64, JSubmitLifecycleError> {
+    let attempts = local
+        .get("submitAttempts")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| error("PROVIDER_ATTEMPTS"))?;
+    if attempts == 0 {
+        return Ok(0);
+    }
+    if local.get("lastResultOutcome").and_then(Value::as_str)
+        == Some(EntityRegistryActionResultOutcome::EventBarrier.text())
+        && local.get("lastResultAttemptId").and_then(Value::as_str)
+            == Some(build_entity_registry_action_attempt_id(retry, attempts)?.as_str())
+    {
+        return local
+            .get("lastResultAt")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| error("PROVIDER_BARRIER_RESULT_AT"));
+    }
+    local
+        .get("lastSubmittedAt")
+        .and_then(Value::as_u64)
+        .map(|last| last.saturating_add(RETRY_MS))
+        .ok_or_else(|| error("PROVIDER_LAST_SUBMITTED_AT"))
+}
+
+// Live operator ticks only. Re-evaluate committed barriers after WAL replay
+// or restart. An advanced chain nonce is not a pre-submit barrier.
+pub(crate) fn collect_due_registry_barriers(
+    replica: &RuntimeReplica,
+    now: u64,
+    queued: &[crate::RuntimeTx],
+    can_sign: impl Fn([u8; 20]) -> bool,
+) -> Result<Vec<crate::RuntimeTx>, JSubmitLifecycleError> {
+    use xln_rscore_protocol::CanonicalValue;
+    let mut due = Vec::new();
+    for (key, state) in &replica.state.e_replicas {
+        let Some(intent) = state
+            .entity
+            .entity_registry_action_state
+            .as_ref()
+            .and_then(|state| state.pending.as_ref())
+        else {
+            continue;
+        };
+        let live = replica
+            .e_replicas
+            .get(key)
+            .ok_or_else(|| error("PROVIDER_LOCAL_REPLICA_MISSING"))?;
+        let authority = &live.entity_consensus.state.authority;
+        if normalize(&authority.leader_state.active_validator_id) != normalize(&key.signer_id)
+            || prior_state(live)
+                .and_then(|local| local.get("lastResultOutcome"))
+                .and_then(Value::as_str)
+                != Some(EntityRegistryActionResultOutcome::EventBarrier.text())
+        {
+            continue;
+        }
+        let Some(CanonicalValue::Object(fields)) = &authority.config.jurisdiction else {
+            continue;
+        };
+        let Some(name) = fields.iter().find_map(|(field, value)| match value {
+            CanonicalValue::String(name) if field == "name" && !name.trim().is_empty() => {
+                Some(name.trim())
+            }
+            _ => None,
+        }) else {
+            continue;
+        };
+        let retry = RetryEntityRegistryActionData {
+            entity_id: state.entity.entity_id.clone(),
+            signer_id: key.signer_id.clone(),
+            jurisdiction_name: name.to_owned(),
+            action_hash: hex(&intent.action_hash),
+            action_nonce: intent.action_nonce,
+            generation: intent.generation,
+        };
+        let Some(local) = matching_state(live, &retry) else {
+            continue;
+        };
+        let already_queued = |tx: &crate::RuntimeTx| {
+            let crate::RuntimeTx::RetryEntityRegistryAction(data) = tx else {
+                return false;
+            };
+            data.action_nonce == retry.action_nonce
+                && data.generation == retry.generation
+                && normalize(&data.jurisdiction_name) == normalize(&retry.jurisdiction_name)
+                && normalize(&data.entity_id) == normalize(&retry.entity_id)
+                && normalize(&data.signer_id) == normalize(&retry.signer_id)
+                && normalize(&data.action_hash) == normalize(&retry.action_hash)
+        };
+        if local.contains_key("terminalFailure")
+            || queued.iter().any(already_queued)
+            || replica.mempool.pending_runtime_txs().any(already_queued)
+        {
+            continue;
+        }
+        let signer = fixed_hex(&retry.signer_id, "PROVIDER_SIGNER")?;
+        if !has_pending_attempt(replica, &retry, signer)?
+            && can_sign(signer)
+            && now >= retry_at(local, &retry)?
+        {
+            due.push(crate::RuntimeTx::RetryEntityRegistryAction(retry));
+        }
+    }
+    Ok(due)
 }
 
 pub fn apply_entity_registry_action_retry(
@@ -314,47 +462,19 @@ pub fn apply_entity_registry_action_retry(
         return Ok(None);
     }
     let signer_id = fixed_hex(&retry.signer_id, "PROVIDER_SIGNER")?;
-    if decode_pending_entity_registry_attempts(replica.durable.infrastructure())?
-        .iter()
-        .any(|attempt| {
-            normalize(&attempt.jurisdiction_name) == normalize(&retry.jurisdiction_name)
-                && normalize(&attempt.intent.entity_id) == normalize(&retry.entity_id)
-                && attempt.signer_id == signer_id
-                && attempt.intent.action_hash == intent.action_hash
-                && attempt.intent.action_nonce == retry.action_nonce
-                && attempt.intent.generation == retry.generation
-        })
-    {
+    if has_pending_attempt(replica, retry, signer_id)? {
         return Ok(None);
     }
-    let previous = prior_state(live).filter(|value| {
-        value
-            .get("actionHash")
-            .and_then(Value::as_str)
-            .map(normalize)
-            == Some(normalize(&retry.action_hash))
-            && value.get("generation").and_then(Value::as_u64) == Some(retry.generation)
-    });
-    if previous
-        .as_ref()
-        .and_then(|value| value.get("terminalFailure"))
-        .is_some()
+    let previous = matching_state(live, retry);
+    if let Some(local) = previous
+        && (local.contains_key("terminalFailure") || timestamp < retry_at(local, retry)?)
     {
         return Ok(None);
     }
     let attempts = previous
-        .as_ref()
         .and_then(|value| value.get("submitAttempts"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let last = previous
-        .as_ref()
-        .and_then(|value| value.get("lastSubmittedAt"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    if attempts > 0 && timestamp < last.saturating_add(RETRY_MS) {
-        return Ok(None);
-    }
     let attempt_number = attempts
         .checked_add(1)
         .ok_or_else(|| error("PROVIDER_ATTEMPT_OVERFLOW"))?;
@@ -367,9 +487,9 @@ pub fn apply_entity_registry_action_retry(
         attempt_number,
         attempted_at: timestamp,
     };
+    let mut local = previous.cloned().unwrap_or_default();
     infrastructure_pending_mut(&mut replica.durable)?.push(attempt_value(&attempt)?);
     replica.durable.invalidate_infrastructure_digest();
-    let mut local = previous.unwrap_or_default();
     local.insert(
         "jurisdictionName".into(),
         Value::String(retry.jurisdiction_name.clone()),
@@ -477,7 +597,19 @@ pub(crate) fn decode_retry_entity_registry_action(
     Ok(decoded)
 }
 
+fn validate_event_barrier(
+    result: &EntityRegistryActionResultData,
+) -> Result<(), JSubmitLifecycleError> {
+    if result.outcome == EntityRegistryActionResultOutcome::EventBarrier
+        && (result.transaction_hash.is_some() || result.adapter_failure.is_some())
+    {
+        return Err(error("PROVIDER_BARRIER_SUBMIT_EVIDENCE"));
+    }
+    Ok(())
+}
+
 fn result_value(result: &EntityRegistryActionResultData) -> Result<Value, JSubmitLifecycleError> {
+    validate_event_barrier(result)?;
     let mut data = Map::from_iter([
         (
             "entityId".into(),
@@ -581,7 +713,7 @@ pub(crate) fn decode_entity_registry_action_result(
             })
         })
         .transpose()?;
-    Ok(EntityRegistryActionResultData {
+    let result = EntityRegistryActionResultData {
         entity_id: string("entityId")?,
         signer_id: string("signerId")?,
         jurisdiction_name: string("jurisdictionName")?,
@@ -615,7 +747,9 @@ pub(crate) fn decode_entity_registry_action_result(
                     .ok_or_else(|| error("PROVIDER_RESULT_TX_HASH"))
             })
             .transpose()?,
-    })
+    };
+    validate_event_barrier(&result)?;
+    Ok(result)
 }
 
 fn remove_pending_provider_attempt(
@@ -690,8 +824,9 @@ pub fn apply_entity_registry_action_result(
     let (state, live) = replica
         .entity_slot(&entity_id, &result.signer_id)
         .ok_or_else(|| error("PROVIDER_RESULT_LOCAL_REPLICA_MISSING"))?;
-    let mut local =
-        prior_state(live).ok_or_else(|| error("PROVIDER_RESULT_LOCAL_STATE_MISSING"))?;
+    let mut local = prior_state(live)
+        .cloned()
+        .ok_or_else(|| error("PROVIDER_RESULT_LOCAL_STATE_MISSING"))?;
     if let Some(existing) = local
         .get("resultFingerprints")
         .and_then(Value::as_object)
@@ -740,12 +875,7 @@ pub fn apply_entity_registry_action_result(
         remove_pending_provider_attempt(replica, &result.attempt_id)?;
         return Ok(());
     }
-    if local
-        .get("actionHash")
-        .and_then(Value::as_str)
-        .map(normalize)
-        != Some(normalize(&result.action_hash))
-        || local.get("generation").and_then(Value::as_u64) != Some(result.generation)
+    if matching_state(live, &retry).is_none()
         || local.get("submitAttempts").and_then(Value::as_u64) != Some(result.attempt_number)
         || local.get("lastSubmittedAt").and_then(Value::as_u64) != Some(result.attempted_at)
     {
@@ -792,6 +922,7 @@ pub fn apply_entity_registry_action_result(
     local.insert("lastResultFingerprint".into(), Value::String(fingerprint));
     match result.outcome {
         EntityRegistryActionResultOutcome::Submitted
+        | EntityRegistryActionResultOutcome::EventBarrier
         | EntityRegistryActionResultOutcome::Reconciled => {
             local.remove("lastFailure");
             if let Some(hash) = &result.transaction_hash {
@@ -818,3 +949,6 @@ pub fn apply_entity_registry_action_result(
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod barrier_tests;

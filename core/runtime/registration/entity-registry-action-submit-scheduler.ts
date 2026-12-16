@@ -1,10 +1,11 @@
 import { normalizeSubmitId } from '../command/submit-identity';
-import { ENTITY_J_SUBMIT_RETRY_MS, isEntityActiveLeader } from '../../entity/consensus/leader';
+import { isEntityActiveLeader } from '../../entity/consensus/leader';
 import { getJurisdictionConfigName } from '../../jurisdiction/machine/jurisdiction-runtime';
 import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 import {
   canSubmitEntityRegistryActionLocally,
+  entityRegistryActionRetryAt,
   getMatchingEntityRegistryActionSubmitState,
   hasPendingCommittedEntityRegistryAction,
 } from './entity-registry-action-submit-state';
@@ -38,12 +39,11 @@ const retryIdentity = (replica: EntityReplica): RetryActionTx['data'] | null => 
   };
 };
 
-const nextRetryAt = (replica: EntityReplica): number | null => {
-  if (!replica.state.entityRegistryActionState?.pending) return null;
+const nextRetryAt = (replica: EntityReplica, identity: RetryActionTx['data']): number | null => {
   const local = getMatchingEntityRegistryActionSubmitState(replica);
   if (!local || local.submitAttempts <= 0) return 0;
   if (local.terminalFailure) return null;
-  return local.lastSubmittedAt + ENTITY_J_SUBMIT_RETRY_MS;
+  return entityRegistryActionRetryAt(local, identity);
 };
 
 export const getNextEntityRegistryActionRetryTimestamp = (env: RuntimeReplica): number | null => {
@@ -52,7 +52,7 @@ export const getNextEntityRegistryActionRetryTimestamp = (env: RuntimeReplica): 
     if (!isEntityActiveLeader(replica) || !canSubmitEntityRegistryActionLocally(env, replica.signerId)) continue;
     const identity = retryIdentity(replica);
     if (!identity || hasPendingCommittedEntityRegistryAction(env, identity)) continue;
-    const dueAt = nextRetryAt(replica);
+    const dueAt = nextRetryAt(replica, identity);
     if (dueAt !== null) next = Math.min(next, dueAt);
   }
   return Number.isFinite(next) ? next : null;
@@ -70,7 +70,7 @@ export const collectDueEntityRegistryActionRuntimeTxs = (
     const local = getMatchingEntityRegistryActionSubmitState(replica);
     if (local?.terminalFailure) continue;
     if (hasPendingCommittedEntityRegistryAction(env, identity) || hasQueuedRetry(env, identity)) continue;
-    const dueAt = nextRetryAt(replica);
+    const dueAt = nextRetryAt(replica, identity);
     if (dueAt === null || dueAt > now) continue;
     retries.push(markLocalEntityRegistryActionRuntimeTx({
       type: 'retryEntityRegistryAction',

@@ -53,8 +53,11 @@ const assertValidActionResult = (data: RecordActionResultTx['data']): void => {
   if (!Number.isSafeInteger(data.attemptedAt) || data.attemptedAt < 0) {
     throw new Error(`ENTITY_REGISTRY_ACTION_RESULT_ATTEMPT_TIMESTAMP_INVALID:${data.attemptedAt}`);
   }
-  if (!['submitted', 'transientFailure', 'terminalFailure', 'reconciled'].includes(data.outcome)) {
+  if (!['submitted', 'eventBarrier', 'transientFailure', 'terminalFailure', 'reconciled'].includes(data.outcome)) {
     throw new Error(`ENTITY_REGISTRY_ACTION_RESULT_OUTCOME_INVALID:${String(data.outcome)}`);
+  }
+  if (data.outcome === 'eventBarrier' && (data.txHash !== undefined || data.adapterFailure !== undefined)) {
+    throw new Error('ENTITY_REGISTRY_ACTION_BARRIER_SUBMIT_EVIDENCE');
   }
   const expectedAttemptId = buildEntityRegistryActionAttemptId({
     jurisdictionName: data.jurisdictionName,
@@ -213,7 +216,7 @@ export const applyRecordEntityRegistryActionResultRuntimeTx = (
     lastResultFingerprint: fingerprint,
     ...journal,
   };
-  if (tx.data.outcome === 'submitted' || tx.data.outcome === 'reconciled') {
+  if (tx.data.outcome === 'submitted' || tx.data.outcome === 'reconciled' || tx.data.outcome === 'eventBarrier') {
     if (tx.data.txHash) next.txHash = tx.data.txHash;
     delete next.lastFailure;
   } else {

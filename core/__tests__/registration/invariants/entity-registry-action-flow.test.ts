@@ -74,10 +74,13 @@ import { prepareEntityStorageLayout, readEntityStorageLayout } from '../../../no
 import { MemoryRuntimeDb } from '../../fixtures/storage/memory-runtime-db';
 import type { ConsensusConfig, EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
+import { validateRuntimeTx } from '../../../runtime/decode/runtime-tx';
 import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { JTx } from '../../../types/jurisdiction-runtime';
-import { applyJEventRange } from '../../helpers/j-history';
+import { applyJEventRange, buildJEventRangeData } from '../../helpers/j-history';
+import { submitRuntimeJOutbox } from '../../../runtime/j-submit/j-submit';
+import { enqueueRuntimeInputs, requireRuntimeMempool } from '../../../runtime/mempool/input-queue';
 
 const address = (byte: string): string => `0x${byte.repeat(20)}`;
 const numberedEntityId = (value: bigint): string => `0x${value.toString(16).padStart(64, '0')}`;
@@ -212,8 +215,8 @@ const requireActionJTx = (jTx: JTx | undefined) => {
   return jTx;
 };
 
-const buildPending = async (fixture: ReturnType<typeof setup>) => {
-  const result = await applyEntityTx(fixture.env, fixture.state, transferTx());
+const buildPending = async (fixture: ReturnType<typeof setup>, tx: EntityTx = transferTx()) => {
+  const result = await applyEntityTx(fixture.env, fixture.state, tx);
   if (result.skippedError) throw result.skippedError;
   const jTx = requireActionJTx(result.jOutputs[0]?.jTxs[0]);
   fixture.replica.state = result.newState;
@@ -916,6 +919,93 @@ describe('EntityRegistry action flow', () => {
     if (!retry) throw new Error('TEST_STALE_EPOCH_RETRY_MISSING');
     expect(() => applyRetryEntityRegistryActionRuntimeTx(fixture.env, retry))
       .toThrow('ENTITY_REGISTRY_ACTION_PENDING_BOARD_EPOCH_STALE');
+  });
+
+  test('a queued J event defers share release until the next frame without RPC backoff', async () => {
+    const fixture = setup('release-event-barrier');
+    const { env, replica, signerId } = fixture;
+    const { pending } = await buildPending(fixture, {
+      type: 'entityRegistryReleaseControlShares',
+      data: {
+        recipientAddress: address('a2'), controlAmount: 100_000_000_000n,
+        dividendAmount: 100_000_000_000n, purpose: 'Entity treasury issuance',
+      },
+    });
+    const [retry] = collectDueEntityRegistryActionRuntimeTxs(env, env.state.timestamp);
+    if (!retry) throw new Error('TEST_RELEASE_RETRY_MISSING');
+    const outbox = applyRetryEntityRegistryActionRuntimeTx(env, retry);
+    registerPendingCommittedJOutbox(env, outbox);
+    const event = {
+      type: 'ReserveUpdated' as const, data: { entity: replica.entityId, tokenId: 1, newBalance: '7' },
+      blockNumber: 3, blockHash: blockHash('13'), transactionHash: blockHash('33'), logIndex: 0,
+    };
+    const range = { ...event, from: signerId, jurisdictionRef: '', observedAt: 3, event };
+    const queue = requireRuntimeMempool(env);
+    queue.entityInputs.push({
+      entityId: replica.entityId, signerId,
+      entityTxs: [{ type: 'j_event', data: buildJEventRangeData(replica.state, range, env) }],
+    });
+    const adapter = await createJAdapter({ mode: 'browservm', chainId: 31_337 });
+    try {
+      attachLiveJAdapter(env, 'EntityRegistryActions', adapter);
+      await submitRuntimeJOutbox(env, outbox, { enqueueRuntimeInputs });
+    } finally {
+      await adapter.close();
+    }
+    const result = queue.runtimeTxs.shift();
+    if (result?.type !== 'recordEntityRegistryActionSubmitResult') throw new Error('TEST_RELEASE_RESULT_MISSING');
+    expect(result.data.outcome).toBe('eventBarrier');
+    expect(validateRuntimeTx(structuredClone(result), 'WAL')).toEqual(structuredClone(result));
+    env.state.timestamp += 1;
+    queue.entityInputs.shift();
+    replica.state = (await applyJEventRange(replica.state, range, env)).newState;
+    applyRecordEntityRegistryActionResultRuntimeTx(env, result);
+    expect(replica.entityRegistryActionSubmitState?.lastFailure).toBeUndefined();
+    const saved = buildCanonicalEntityReplicaSnapshot(replica);
+    expect(saved.entityRegistryActionSubmitState?.lastResultAt).toBe(env.state.timestamp);
+    expect(saved.entityRegistryActionSubmitState?.lastResultOutcome).toBe('eventBarrier');
+    expect(getNextEntityRegistryActionRetryTimestamp(env)).toBe(env.state.timestamp);
+    const [next] = collectDueEntityRegistryActionRuntimeTxs(env, env.state.timestamp);
+    if (!next) throw new Error('TEST_RELEASE_BARRIER_RETRY_MISSING');
+    const retried = applyRetryEntityRegistryActionRuntimeTx(env, next);
+    const action = requireActionJTx(retried[0]?.jTxs[0]);
+    expect(action.data.intent).toEqual(pending);
+    expect(action.data.runtimeSubmitAttempt?.attemptNumber).toBe(2);
+    // Two retry hints can be selected before the new outbox becomes visible.
+    expect(applyRetryEntityRegistryActionRuntimeTx(env, next)).toEqual([]);
+    expect(getNextEntityRegistryActionRetryTimestamp(env)).toBe(env.state.timestamp + 60_000);
+    registerPendingCommittedJOutbox(env, retried);
+    expect(applyRetryEntityRegistryActionRuntimeTx(env, next)).toEqual([]);
+  });
+
+  test('a pre-submit barrier cannot carry evidence of a broadcast', async () => {
+    const fixture = setup('barrier-with-hash');
+    await buildPending(fixture);
+    const { env } = fixture;
+    const [retry] = collectDueEntityRegistryActionRuntimeTxs(env, env.state.timestamp);
+    if (!retry) throw new Error('TEST_BARRIER_RETRY_MISSING');
+    const outbox = applyRetryEntityRegistryActionRuntimeTx(env, retry);
+    registerPendingCommittedJOutbox(env, outbox);
+    const tx = requireActionJTx(outbox[0]?.jTxs[0]);
+    const invalid = makeEntityRegistryActionResultRuntimeTx(tx, 'EntityRegistryActions', 'eventBarrier', {
+      txHash: blockHash('ab'),
+    });
+    expect(() => validateRuntimeTx(structuredClone(invalid), 'WAL')).toThrow('BARRIER_SUBMIT_EVIDENCE');
+    expect(() => applyRecordEntityRegistryActionResultRuntimeTx(env, invalid)).toThrow('BARRIER_SUBMIT_EVIDENCE');
+    const failed = makeEntityRegistryActionResultRuntimeTx(tx, 'EntityRegistryActions', 'eventBarrier', {
+      message: 'rpc unavailable',
+      adapterFailure: { category: 'transient', code: 'RPC_UNAVAILABLE', message: 'rpc unavailable' },
+    });
+    expect(() => validateRuntimeTx(structuredClone(failed), 'WAL')).toThrow('BARRIER_SUBMIT_EVIDENCE');
+    expect(() => applyRecordEntityRegistryActionResultRuntimeTx(env, failed)).toThrow('BARRIER_SUBMIT_EVIDENCE');
+    expect(getNextEntityRegistryActionRetryTimestamp(env)).toBeNull();
+    const deferred = makeEntityRegistryActionResultRuntimeTx(tx, 'EntityRegistryActions', 'eventBarrier');
+    applyRecordEntityRegistryActionResultRuntimeTx(env, deferred);
+    const local = fixture.replica.entityRegistryActionSubmitState;
+    if (!local) throw new Error('TEST_RELEASE_STATE_MISSING');
+    delete local.lastResultAt;
+    expect(() => getNextEntityRegistryActionRetryTimestamp(env)).toThrow('BARRIER_TIME_MISSING');
+    expect(() => applyRetryEntityRegistryActionRuntimeTx(env, retry)).toThrow('BARRIER_TIME_MISSING');
   });
 
   test('restore schedules never-attempted pending action immediately; backoff starts after durable attempt', async () => {

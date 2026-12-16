@@ -180,7 +180,11 @@ const validateEntityRegistrySubmit = (value: unknown, code: string, result: bool
   requireString(data['attemptId'], `${code}_ATTEMPT_ID`);
   requireBoundaryInteger(data['attemptNumber'], `${code}_ATTEMPT_NUMBER`, 1);
   requireBoundaryInteger(data['attemptedAt'], `${code}_ATTEMPTED_AT`);
-  if (!SUBMIT_OUTCOMES.has(String(data['outcome']))) throw new Error(`${code}_OUTCOME`);
+  const outcome = requireString(data['outcome'], `${code}_OUTCOME`);
+  if (!SUBMIT_OUTCOMES.has(outcome)) throw new Error(`${code}_OUTCOME`);
+  if (outcome === 'eventBarrier' && (data['txHash'] !== undefined || data['adapterFailure'] !== undefined)) {
+    throw new Error(`${code}_BARRIER_SUBMIT_EVIDENCE`);
+  }
   if (data['message'] !== undefined) requireString(data['message'], `${code}_MESSAGE`);
   if (data['adapterFailure'] !== undefined) validateAdapterFailure(data['adapterFailure'], `${code}_ADAPTER_FAILURE`);
   if (data['txHash'] !== undefined) requireString(data['txHash'], `${code}_TX_HASH`);

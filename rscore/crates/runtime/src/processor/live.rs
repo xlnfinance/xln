@@ -1015,7 +1015,7 @@ impl ResidentRuntimeService {
         let queued_at = queued_at.unwrap_or(now);
         let timestamp = resolve_live_timestamp(previous, queued_at, now)?;
         let mut runtime_txs = self.pending_runtime_txs.drain(..).collect::<Vec<_>>();
-        if self.j_submit_operator_key.is_some() {
+        if let Some(operator_key) = self.j_submit_operator_key.as_ref() {
             let due = crate::j_submit::lifecycle::collect_due_j_submit_retries(
                 self.processor.replica()?,
                 timestamp,
@@ -1024,6 +1024,14 @@ impl ResidentRuntimeService {
             )
             .map_err(|error| ResidentRuntimeServiceError::JSubmit(error.to_string()))?;
             runtime_txs.extend(due);
+            let barriers = crate::j_submit::provider_lifecycle::collect_due_registry_barriers(
+                self.processor.replica()?,
+                timestamp,
+                &runtime_txs,
+                |signer| xln_rscore_crypto::address_of_private_key(operator_key) == Some(signer),
+            )
+            .map_err(|error| ResidentRuntimeServiceError::JSubmit(error.to_string()))?;
+            runtime_txs.extend(barriers);
         }
         let profile_identity = crate::signed_profile::ProfileTransportIdentity {
             runtime_id: self.runtime_id().to_string(),

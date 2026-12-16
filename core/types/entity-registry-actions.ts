@@ -72,6 +72,7 @@ export type EntityRegistryActionJTxData = {
 
 type EntityRegistryActionSubmitOutcome =
   | 'submitted'
+  | 'eventBarrier'
   | 'transientFailure'
   | 'terminalFailure'
   | 'reconciled';
