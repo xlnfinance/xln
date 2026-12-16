@@ -13,6 +13,7 @@
     "review:committee": "bun tools/advisor/execution/institutional-committee.ts",
     "xln1000": "bun tools/xln1000/cli.ts",
     "qa:prod-smoke": "bun scripts/qa/prod-smoke.ts",
+    "qa:changed": "bun scripts/qa/changed.ts",
     "qa:probe": "bun run stand:status && bun run stand:run --reason qa-probe --timeout-ms 90000 -- bun --no-env-file scripts/qa/probe.ts",
     "qa:probe:parity": "bun run stand:status && bun run stand:run --reason qa-probe-parity --timeout-ms 360000 -- bun --no-env-file scripts/qa/probe.ts --parity",
     "qa:recordings": "cd frontend && XLN_VITE_FORCE_HTTP=1 VITE_QA_RECORDINGS=1 VITE_DEV_PORT=4183 bun run dev -- --host 127.0.0.1 --port 4183 --strictPort",
