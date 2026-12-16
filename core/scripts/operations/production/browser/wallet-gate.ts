@@ -227,6 +227,12 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
       input.start('wallet-runtime-build', process.execPath, ['run', 'build'], {}),
       'runtime-build',
     );
+  // The Svelte dev server only serves static files; a fresh checkout has no derivation worker yet.
+  if (ui === 'svelte')
+    await waitForGateProcess(
+      input.start('wallet-static-build', process.execPath, [join(input.repoRoot, 'frontend/copy-static-files.js')], {}),
+      'static-build',
+    );
   const port = input.rpcPort + 2;
   const origin = `http://127.0.0.1:${port}`;
   const report = join(input.workDir, 'wallet-results.json');
