@@ -319,9 +319,9 @@ export async function handleCrossPullClose(
   }
   const binding = pull.crossJurisdiction;
   if (!binding) return accountTxValidationRejected(`Cross-j close requires pull binding`, events);
-  // A late Source signature pays the Hub after the Target port can no longer settle.
+  // A late Source signature pays the Hub after the Target port can no longer settle; one without a fill pays nobody.
   // Target closes pay the user and retain their cooperative late-close authority.
-  if (binding.leg === 'source' && unixMsToUnixSFloor(toUnixMs(currentTimestamp)) > pull.deadline) {
+  if (binding.leg === 'source' && proof.fillRatio > 0 && unixMsToUnixSFloor(toUnixMs(currentTimestamp)) > pull.deadline) {
     return accountTxRejected({
       kind: 'cross_j_source_close_expired',
       code: ACCOUNT_TX_REJECTION_CODES.crossJSourceCloseExpired,

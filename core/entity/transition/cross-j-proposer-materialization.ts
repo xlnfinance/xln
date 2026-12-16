@@ -17,7 +17,7 @@ import type { EntityRuntimeContext } from '../runtime-context';
 import type { EntityTx } from '../../types/entity-tx';
 import { hasPendingLocalJEvent } from '../../jurisdiction/machine/history/j-prefix-consensus';
 import { findAccountKey, normalizeEntityRef } from '../tx/account-key';
-import { isSourceRevealWindowExpired } from '../tx/j-events-htlc';
+import { crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
 import { accountHasCrossPullCloseQueued } from '../tx/j-events-htlc/cross-jurisdiction-helpers';
 import { getAccountPerspective } from '../../account/state/perspective';
 import { queuedTokenDebit } from '../tx/handlers/account/orderbook/same/pass';
@@ -423,7 +423,7 @@ export const appendDefaultProposerCrossJMaterializations = (
       !route.sourcePull ||
       !route.targetPull ||
       pending.has(`clear:${route.orderId}`) ||
-      isSourceRevealWindowExpired(env.state.timestamp, route.sourcePull.deadline) ||
+      env.state.timestamp >= crossJSourceClaimAt(route.sourcePull.deadline) ||
       normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(replica.entityId)
     ) continue;
     const { fillRatio } = getCrossJurisdictionCommittedFillAmounts(route);

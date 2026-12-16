@@ -9,11 +9,21 @@ import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction'
 // settings splits consensus or halts WAL replay on in-flight routes.
 export const CROSS_J_LEG_MARGIN = 3600;
 
-/** Domain math consumes validated milliseconds and emits only settlement seconds. */
+/**
+ * An order trades until its expiry. The margin after it is for the paired close and, if the user stays silent,
+ * for the reveal on the source chain; the next one is for the port to the target chain.
+ */
 export const crossJDeadlines = (expiry: UnixMs): { source: UnixS; target: UnixS } => {
-  const source = unixMsToUnixSFloor(expiry);
+  const source = toUnixS(unixMsToUnixSFloor(expiry) + CROSS_J_LEG_MARGIN);
   return { source, target: toUnixS(source + CROSS_J_LEG_MARGIN) };
 };
+
+/**
+ * When a filled order goes to the chain, in milliseconds: half of the margin for the paired close, half for a
+ * batch that may have to wait behind another one. From here on the Hub reveals nothing to the user off chain:
+ * a user that keeps the Target half and ignores the Source half would be paid for free.
+ */
+export const crossJSourceClaimAt = (sourceDeadline: number): number => (sourceDeadline - CROSS_J_LEG_MARGIN / 2) * 1_000;
 
 export const parseCrossJDeadlines = (route: Pick<CrossJurisdictionSwapRoute, 'expiresAt'>): { source: UnixS; target: UnixS } => {
   const expiry = route.expiresAt;

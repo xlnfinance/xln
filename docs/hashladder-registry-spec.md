@@ -27,11 +27,13 @@ kind: hashladder-crossj
 
 Each signed `Pull` commits its absolute `deadline`, signed `amount`, `claimedRatio`, `(fullHash, partialRoot)`, and `targetRole` inside the bilateral Account `ProofBody`. From the route expiry `expiresAt` (milliseconds), user and hub admission derive exact Unix-second deadlines (`core/extensions/cross-j/deadlines.ts`):
 
-$$D_{\text{source}} = \lfloor \text{expiresAt} / 1000 \rfloor, \qquad D_{\text{target}} = D_{\text{source}} + 3{,}600$$
+$$D_{\text{source}} = \lfloor \text{expiresAt} / 1000 \rfloor + 3{,}600, \qquad D_{\text{target}} = D_{\text{source}} + 3{,}600$$
+
+The order trades until `expiresAt`. A partly filled order is closed in the hour after it: the sweep at `expiresAt` requests the paired cooperative close, and if the user has not signed it by $D_{\text{source}} - 1{,}800$ the Source Hub prepares a dispute (`cross_j_source_claim` in `core/entity/scheduler/derived-deadlines.ts`), whose start batch registers the reveal on the Source chain. The start of that dispute fans out to the Target Account. An opening that commits after `expiresAt` never trades; the sweep cancels it.
 
 `CROSS_J_LEG_MARGIN = 3600` (1 hour) is an immutable consensus constant pinned identically across TypeScript, Rust, and WAL replay; deriving it from mutable operator RPC polling config is forbidden because config changes would split replay on in-flight routes. The 3,600-second separation covers Source-chain economic finality, witness observation, Target transaction inclusion, inter-chain clock skew, and operator rebroadcast margin across Ethereum and native TRON (see the component budget in [clauses-and-books.md](core/clauses-and-books.md#32-orderbook-same-j-and-cross-j-hashladder-exchange)).
 
-Bilateral cooperative `cross_pull_close` on the Source Account rejects frame timestamps where $\lfloor t_{\text{frame}} / 1000 \rfloor > D_{\text{source}}$, including zero-fill closes; at $D_{\text{source}}$ itself cooperative close remains admissible. Cooperative Target closes remain ungated because they credit the Target beneficiary.
+Bilateral cooperative `cross_pull_close` on the Source Account rejects frame timestamps where $\lfloor t_{\text{frame}} / 1000 \rfloor > D_{\text{source}}$ if it pays a fill; at $D_{\text{source}}$ itself it remains admissible. A zero-fill close moves no money and has no deadline, so an unfilled order can always release its locks. Cooperative Target closes remain ungated because they credit the Target beneficiary.
 
 ---
 
@@ -79,5 +81,5 @@ $$\Delta_{\text{pull}} = \max\!\left(0,\; \left\lfloor \frac{|V| \cdot \text{fil
 
 For a cross-Jurisdiction route with `expiresAt = 1_000_000 ms`:
 
-- Admission derives $D_{\text{source}} = 1{,}000\text{ s}$ and $D_{\text{target}} = 1{,}000 + 3{,}600 = 4{,}600\text{ s}$ (any mismatch halts with `CROSS_J_DEADLINE_ORDER`).
-- Source reveal executes in `processBatch` at $t = 1{,}000\text{ s}$ ($1{,}000 \le D_{\text{source}}$), reaches finality (`~57 s` TRON solidified finality or `~780 s` Ethereum 2-epoch finality, both well within the `3,600 s` margin), and is ported by the Target beneficiary via `registerTargetHashLadderReveal` at $t = 1{,}850\text{ s} \le 4{,}600\text{ s}$ even while an unrelated Entity `processBatch` ACK remains pending. Provided the Source reveal ($\le D_{\text{source}}$) and the Target beneficiary's exact witness port ($\le D_{\text{target}}$) both confirm on-chain in time, both legs settle identical ratio $\rho$; if Target inclusion misses $D_{\text{target}}$, Source settles $\rho$ while Target settles `claimedRatio` (`0` when prior `claimedRatio == 0`).
+- Admission derives $D_{\text{source}} = 1{,}000 + 3{,}600 = 4{,}600\text{ s}$ and $D_{\text{target}} = 4{,}600 + 3{,}600 = 8{,}200\text{ s}$ (any mismatch halts with `CROSS_J_DEADLINE_ORDER`).
+- Source reveal executes in `processBatch` at $t = 4{,}600\text{ s}$ ($4{,}600 \le D_{\text{source}}$), reaches finality (`~57 s` TRON solidified finality or `~780 s` Ethereum 2-epoch finality, both well within the `3,600 s` margin), and is ported by the Target beneficiary via `registerTargetHashLadderReveal` at $t = 5{,}450\text{ s} \le 8{,}200\text{ s}$ even while an unrelated Entity `processBatch` ACK remains pending. Provided the Source reveal ($\le D_{\text{source}}$) and the Target beneficiary's exact witness port ($\le D_{\text{target}}$) both confirm on-chain in time, both legs settle identical ratio $\rho$; if Target inclusion misses $D_{\text{target}}$, Source settles $\rho$ while Target settles `claimedRatio` (`0` when prior `claimedRatio == 0`).

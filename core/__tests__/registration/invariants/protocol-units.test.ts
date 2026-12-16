@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { toEntityId, isValidEntityId } from '../../../protocol/identity';
 import { asTokenId , toUnixMs, toUnixS, unixMsToUnixSFloor, unixSToUnixMs } from '../../../protocol/units';
-import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
+import { CROSS_J_LEG_MARGIN, crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 
 test('EntityId boundary refuses aliases and noncanonical case before branding', () => {
   for (const id of [`0x${'AB'.repeat(32)}`, ` 0x${'ab'.repeat(32)}`, '0x1', 'alice']) {
@@ -14,7 +14,7 @@ test('EntityId boundary refuses aliases and noncanonical case before branding', 
 test('Unix unit conversion preserves floor semantics and rejects overflow', () => {
   for (const [ms, seconds] of [[1000, 1], [1999, 1], [2000, 2]] as const) {
     expect(unixMsToUnixSFloor(toUnixMs(ms))).toBe(seconds);
-    expect(crossJDeadlines(toUnixMs(ms)).source).toBe(seconds);
+    expect(crossJDeadlines(toUnixMs(ms)).source).toBe(seconds + CROSS_J_LEG_MARGIN);
   }
   for (const invalid of [-1, 0.1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
     expect(() => toUnixMs(invalid)).toThrow();

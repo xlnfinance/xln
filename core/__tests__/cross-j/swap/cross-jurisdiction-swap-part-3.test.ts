@@ -39,6 +39,7 @@ import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 
 import { generateLazyEntityId } from '../../../entity/factory';
 
+import { scrubOpsSupersededByObservedCounter } from '../../../entity/tx/dispute-finalize-guards';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../entity/tx/handlers/account-cross-j-followups';
@@ -73,6 +74,7 @@ const buildPreparedCrossJurisdictionRoute = (
 import { getStaticSwapTokenDimensions, ORDERBOOK_PRICE_SCALE } from '../../../books/swap/types';
 import { createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
+import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 
 import {
   buildAccountProofBody,
@@ -424,10 +426,10 @@ describe('cross-jurisdiction hashledger swap', () => {
   test('Target port before D_target bypasses a batch ACK whose confirmation would pass D_target', async () => {
     const { env, targetUser, targetSigner, route, binary, fillRatio } =
       makeBidirectionalSalvageRuntimeFixture('pending-batch-timeline', 1_000_000);
-    const targetDeadline = 1000 + CROSS_J_LEG_MARGIN;
+    const targetDeadline = 1000 + 2 * CROSS_J_LEG_MARGIN;
     const nowSec = targetDeadline - 84;
     const batchSec = targetDeadline - 85;
-    expect(route.sourcePull!.deadline).toBe(1000);
+    expect(route.sourcePull!.deadline).toBe(1000 + CROSS_J_LEG_MARGIN);
     expect(route.targetPull!.deadline).toBe(targetDeadline);
     const state = env.state.eReplicas.get(`${targetUser}:${targetSigner}`)!.state;
     state.timestamp = nowSec * 1_000;
@@ -1066,6 +1068,47 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(ackOutputs.flatMap(output => output.entityTxs ?? []).map(tx => tx.type)).toEqual([
       'j_broadcast',
     ]);
+
+    // The Hub slept past T. The chain then accepts only the starter's body, or the proof a watchtower registered.
+    const asleep = createEntityFrameCandidateState(state);
+    asleep.timestamp = (startSec + 90_000) * 1_000;
+    const missed = await applyJEventRange(asleep, {
+      from: sourceHubSigner, event: disputeStartedEvent, observedAt: asleep.timestamp,
+      blockNumber: 2, blockHash: secret('d1'), transactionHash: secret('d2'), ...signed,
+    }, env);
+    const { batch: exit } = missed.newState.jBatchState!;
+    expect(exit.counterDisputes).toEqual([]);
+    expect(exit.disputeFinalizations).toMatchObject([
+      { finalNonce: 1, finalProofbody: initialProof.proofBodyStruct, sig: '0x', otherArguments: '0x' },
+    ]);
+    const exitOf = (nonce: number) => {
+      const batch = structuredClone(exit);
+      scrubOpsSupersededByObservedCounter(batch, sourceUser, nonce, counterProposerIsLeft, counterProof.proofBodyHash, false);
+      return batch.disputeFinalizations.length;
+    };
+    expect([exitOf(1), exitOf(2)]).toEqual([1, 0]);
+
+    // Our own start lost the race. It leaves the batch in flight, and the answer queued after it must still go out.
+    const ownStart = createEntityFrameCandidateState(stateBehindSentBatch);
+    ownStart.jBatchState!.sentBatch!.batch.disputeStarts.push({
+      counterentity: sourceUser, nonce: 2, proposerIsLeft: counterProposerIsLeft, proofbodyHash: counterProof.proofBodyHash,
+      initialProofbody: counterProof.proofBodyStruct, watchSeed: account.state.watchSeed, sig: '0x',
+      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+    });
+    const raced = await applyJEventRange(ownStart, {
+      from: sourceHubSigner, event: disputeStartedEvent, observedAt: env.state.timestamp,
+      blockNumber: 2, blockHash: secret('d1'), transactionHash: secret('d2'), ...signed,
+    }, env);
+    expect(raced.newState.jBatchState?.sentBatch).toBeUndefined();
+    expect(raced.newState.jBatchState?.batch.counterDisputes).toHaveLength(1);
+    expect(raced.outputs?.flatMap(output => output.entityTxs ?? []).map(tx => tx.type)).toContain('j_broadcast');
+
+    // From the dispute timeout the answer can only revert, so it must not hold back the reveal beside it.
+    raced.newState.timestamp = (startSec + 90_000) * 1_000;
+    const { newState: late } = await handleJBroadcast(raced.newState, { type: 'j_broadcast', data: {} }, env);
+    expect(late.jBatchState?.sentBatch?.batch.counterDisputes).toEqual([]);
+    expect(late.jBatchState?.batch.counterDisputes).toEqual([]);
+    expect(late.jBatchState?.sentBatch?.batch.hashLadderRegistrations).toHaveLength(1);
   });
 
   test('finalized reveal after bilateral Target close retires retained publication across restart', async () => {

@@ -5,7 +5,9 @@ import { generateLazyEntityId } from '../../../entity/factory';
 import { cloneCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
 import { applyRuntimeInput, createEmptyEnv, admitAtomicCrossJAccountInputs } from '../../../runtime';
 import { buildPendingNetworkOutputs, groupAtomicCrossJAdmissionOutputs, pruneSettledOutputs } from '../../../runtime/delivery/pending';
+import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
 import { enqueueSiblingLegResend } from '../../../runtime/mempool/propose-accounts-now';
+import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { RoutedEntityInput, RuntimeReplica } from '../../../runtime/types';
@@ -203,6 +205,97 @@ test.each([0, 1])('two closes finish when one leg was busy for the first of them
     await hub.authority?.close();
     await user.authority?.close();
   }
+});
+
+// The user comes back after the source deadline, or the Hub cancels only then. Without a fill nobody is paid late.
+test.each(['a busy leg held the cancel', 'the cancel itself is late'])('an unfilled order closes after its deadline: %s', async late => {
+  const { hub, user } = setup(0);
+  const { run, settle } = createWire(hub.env, user.env);
+  const atHub = (entityTxs: EntityTx[]) => run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
+  await atHub([]);
+  await settle();
+  const cancelsInTime = late === 'a busy leg held the cancel';
+  if (cancelsInTime) {
+    await atHub([extendCredit(user.source.id)]);
+    await atHub([clear('first')]);
+  }
+  const [pull] = [...hub.env.state.eReplicas.values()].flatMap(({ state }) =>
+    [...state.accounts.values()].flatMap(account => [...account.state.pulls?.values() ?? []]))
+    .filter(({ crossJurisdiction }) => crossJurisdiction!.leg === 'source');
+  for (const { env } of [hub, user]) env.state.timestamp = (pull!.deadline + 1) * 1_000;
+  if (!cancelsInTime) await atHub([clear('first')]);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(uncommitted(hub, user)).toEqual([]);
+});
+
+const statusOf = (env: RuntimeReplica, orderId: string) => [...env.state.eReplicas.values()].map(({ state }) =>
+  state.crossJurisdictionSwaps?.get(orderId)?.status);
+const accountStatuses = (env: RuntimeReplica) => [...env.state.eReplicas.values()].flatMap(({ state }) =>
+  [...state.accounts.values()].map(({ status }) => status ?? 'active'));
+const fillHalf = (orderId: string): EntityTx => ({ type: 'crossJurisdictionFillNotice', data: {
+  orderId, fillSeq: 1, cumulativeFillRatio: 32_768,
+  cumulativeExecutionSourceAmount: AMOUNT * 32_768n / 65_535n, cumulativeExecutionTargetAmount: AMOUNT * 32_768n / 65_535n,
+} });
+
+/** Both Runtimes sleep until `at`; then each wakes the Entities whose deadlines came due. */
+const wakeAt = async (run: ReturnType<typeof createWire>['run'], envs: RuntimeReplica[], at: number): Promise<void> => {
+  for (const env of envs) env.state.timestamp = at;
+  for (const env of envs) {
+    refreshScheduledWakeIndex(env);
+    await run(env, createDueScheduledWakeInputs(env, at) as RoutedEntityInput[]);
+  }
+};
+
+// The user chooses when its ACK of an opening arrives. The Hub must survive any moment of it.
+test('an opening acknowledged after the order expired never trades and is cancelled', async () => {
+  const { hub, user } = setup(0);
+  const { run, lanes, deliver, settle } = createWire(hub.env, user.env);
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
+  const inside = lanes.find(({ from, to }) => from === hub.env && to === hub.env)!;
+  while (await deliver(inside));
+  await deliver(lanes.find(({ from, to }) => from === hub.env && to === user.env)!);
+  for (const { env } of [hub, user]) env.state.timestamp = 600_000;
+  await settle();
+  expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
+  await wakeAt(run, [hub.env, user.env], 600_500);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(statusOf(hub.env, 'first')).toEqual(['expired', 'expired']);
+});
+
+test('a partly filled order is paid after it expires', async () => {
+  const { hub, user } = setup(0);
+  const { run, settle } = createWire(hub.env, user.env);
+  const atHub = (entityTxs: EntityTx[]) => run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
+  await atHub([]);
+  await settle();
+  await atHub([fillHalf('first')]);
+  await settle();
+  await wakeAt(run, [hub.env, user.env], 605_000);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(statusOf(hub.env, 'first')).toEqual(['settled', 'settled']);
+});
+
+// The Hub paid the other side of the fill. Only a dispute with the reveal on the source chain pays it back.
+test.each(['in time', 'after the Hub slept past the deadline'])('a silent user is taken to the chain: %s', async when => {
+  const { hub, user } = setup(0);
+  const { run, settle } = createWire(hub.env, user.env);
+  const atHub = (entityTxs: EntityTx[]) => run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
+  await atHub([]);
+  await settle();
+  await atHub([fillHalf('first')]);
+  const [pull] = [...hub.env.state.eReplicas.values()].flatMap(({ state }) =>
+    [...state.accounts.values()].flatMap(account => [...account.state.pulls?.values() ?? []]))
+    .filter(({ crossJurisdiction }) => crossJurisdiction!.leg === 'source');
+  const disputeAt = (pull!.deadline - CROSS_J_LEG_MARGIN / 2) * 1_000;
+  await wakeAt(run, [hub.env], disputeAt - 1_000);
+  expect(accountStatuses(hub.env)).toEqual(['active', 'active']);
+  await wakeAt(run, [hub.env], when === 'in time' ? disputeAt : (pull!.deadline + 1) * 1_000);
+  const { jBatchState } = [...hub.env.state.eReplicas.values()].find(({ entityId }) => entityId === hub.source.id)!.state;
+  const { disputeStarts, hashLadderRegistrations } = jBatchState!.sentBatch!.batch;
+  expect([disputeStarts.length, hashLadderRegistrations.length]).toEqual([1, when === 'in time' ? 1 : 0]);
 });
 
 const sequence = (seed: number) => (limit: number): number => {

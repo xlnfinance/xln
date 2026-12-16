@@ -28,7 +28,7 @@ import {
   accountHasCrossPullCloseQueued,
   findCrossJurisdictionOfferRoute,
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
-import { isSourceRevealWindowExpired } from '../../j-events-htlc';
+import { crossJSourceClaimAt } from '../../../../extensions/cross-j/deadlines';
 import { pushCrossJurisdictionEntityOutput } from '../../j-events-htlc/cross-j-outputs';
 import type { AccountTxTarget } from '../account';
 
@@ -266,13 +266,14 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   if (accountId && cancelOrderbookOfferIfPresent(newState, accountId, orderId, storageChanges)) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} removed live book order`);
   }
+  // A cancel without a fill pays nobody, so it has no deadline.
+  if (ratio <= 0) return requestPureCancel(context, canonicalRoute, accountId);
   // From here only a dispute settles the source pull. A target close without its source leg never leaves the
   // outbox and would freeze the target Account, so neither leg is queued.
-  if (isSourceRevealWindowExpired(deterministicEntityTimestamp(newState, env), canonicalRoute.sourcePull.deadline)) {
-    addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: source deadline passed`);
+  if (deterministicEntityTimestamp(newState, env) >= crossJSourceClaimAt(canonicalRoute.sourcePull.deadline)) {
+    addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: the fill is claimed on the source chain`);
     return { newState, outputs, accountTxs };
   }
-  if (ratio <= 0) return requestPureCancel(context, canonicalRoute, accountId);
   return requestFilledRouteReveal(context, canonicalRoute, accountId, ratio);
 };
 

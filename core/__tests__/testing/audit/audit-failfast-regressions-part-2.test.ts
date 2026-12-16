@@ -1376,7 +1376,7 @@ describe('audit fail-fast regressions', () => {
         amount: 100n,
       },
       sourcePull: {
-        pullId: 'timestamp-parity-pull', deadline: 60,
+        pullId: 'timestamp-parity-pull', deadline: 60 + CROSS_J_LEG_MARGIN,
         tokenId: 1,
         amount: 100n,
         signedAmount: -100n,
@@ -1384,7 +1384,7 @@ describe('audit fail-fast regressions', () => {
         partialRoot: `0x${'b2'.repeat(32)}`,
       },
       targetPull: {
-        pullId: 'timestamp-parity-target-pull', deadline: 60 + CROSS_J_LEG_MARGIN,
+        pullId: 'timestamp-parity-target-pull', deadline: 60 + 2 * CROSS_J_LEG_MARGIN,
         tokenId: 2,
         amount: 100n,
         signedAmount: -100n,
@@ -1403,7 +1403,7 @@ describe('audit fail-fast regressions', () => {
       type: 'cross_pull_lock',
       data: {
         pullId: route.sourcePull.pullId,
-        deadline: 60,
+        deadline: 60 + CROSS_J_LEG_MARGIN,
         tokenId: 1,
         amount: -100n,
         fullHash: `0x${'a1'.repeat(32)}`,
@@ -1693,7 +1693,7 @@ describe('audit fail-fast regressions', () => {
         amount,
       },
       sourcePull: {
-        pullId: 'missing-source-pull', deadline: 60,
+        pullId: 'missing-source-pull', deadline: 60 + CROSS_J_LEG_MARGIN,
         tokenId: 1,
         amount: -amount,
         signedAmount: -amount,
@@ -1701,7 +1701,7 @@ describe('audit fail-fast regressions', () => {
         partialRoot: `0x${'bb'.repeat(32)}`,
       },
       targetPull: {
-        pullId: 'target-pull', deadline: 60 + CROSS_J_LEG_MARGIN,
+        pullId: 'target-pull', deadline: 60 + 2 * CROSS_J_LEG_MARGIN,
         tokenId: 2,
         amount,
         signedAmount: amount,

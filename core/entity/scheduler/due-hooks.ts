@@ -112,6 +112,12 @@ const processDueHook = (
     case 'htlc_secret_ack_timeout':
       processSecretAckTimeout(env, hook, replica, context, plan);
       return;
+    case 'cross_j_source_claim':
+      // The deadline is derived, so one that finds no room fires again.
+      if (disputeStartsFull(replica, plan, hook.data.accountId)) return;
+      plan.disputePrepareCounterparties.set(hook.data.accountId, 'auto-prepare-dispute-before-cross-j-deadline');
+      crontabLog.warn('cross_j_source_claim', { counterparty: shortId(hook.data.accountId) });
+      return;
     case 'lending_renewal':
       // Wake the Entity; post-book servicing owns Account rate admission, after withdrawals.
       return;

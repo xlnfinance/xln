@@ -251,16 +251,15 @@ const admitCommittedSourcePullToBook = (
 ): void => {
   addMessage(state, `🌉 Cross-j swap ${route.orderId} committed by both Account legs`);
   if (!state.crontabState) throw haltRuntimeFailure("CROSS_J_EXPIRY_CRONTAB_MISSING", `CROSS_J_EXPIRY_CRONTAB_MISSING:${route.orderId}`);
-  const expiresAt = Math.floor(Number(route.expiresAt || 0));
-  if (!Number.isSafeInteger(expiresAt) || expiresAt <= state.timestamp) {
-    throw haltRuntimeFailure("CROSS_J_EXPIRY_INVALID", `CROSS_J_EXPIRY_INVALID:${route.orderId}:${String(route.expiresAt)}`);
-  }
+  const expired = isCrossJurisdictionRouteExpired(route, state.timestamp);
   scheduleHook(state.crontabState, {
     id: `cross-j-expiry:${route.orderId}`,
     type: 'cross_j_orderbook_sweep',
-    triggerAt: expiresAt,
+    triggerAt: expired ? state.timestamp + 1 : Number(route.expiresAt),
     data: { reason: `cross-j-expiry:${route.orderId}` },
   });
+  // The user decides when its ACK arrives. A late opening never trades: the sweep cancels it.
+  if (expired) return;
   const ownerId = routeBookOwnerEntityId(route);
   const admissionTx: Extract<EntityTx, { type: 'admitCrossJurisdictionBookOrder' }> = {
     type: 'admitCrossJurisdictionBookOrder',

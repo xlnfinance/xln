@@ -16,7 +16,10 @@ import { isSecretAckPendingPayment, type SecretAckPendingPayment } from '../../b
 
 import { compareStableText } from '../../protocol/serialization';
 import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
-import type { HtlcLock, AccountReplica, AccountTx } from '../../types/account';
+import type { HtlcLock, AccountReplica, AccountTx, PullCommitment } from '../../types/account';
+import { getCrossJurisdictionCommittedProofRatio } from '../../extensions/cross-j';
+import { crossJSourceClaimAt } from '../../extensions/cross-j/deadlines';
+import { normalizeEntityRef } from '../tx/account-key';
 
 type DerivedHtlcTimeout = ScheduledHookBase<'htlc_timeout', {
   accountId: string;
@@ -36,8 +39,12 @@ type DerivedLendingOverdue = ScheduledHookBase<'lending_overdue', {
   loanId: string;
 }>;
 
+/** A filled order is still open. The Hub's reveal pays only if it is on the source chain by the pull's deadline. */
+type DerivedCrossJSourceClaim = ScheduledHookBase<'cross_j_source_claim', { accountId: string }>;
+
 type DerivedLendingRenewal = ScheduledHookBase<'lending_renewal', { positionId: string }>;
-export type DerivedDeadline = DerivedHtlcTimeout | DerivedSecretAckTimeout | DerivedLendingOverdue | DerivedLendingRenewal;
+export type DerivedDeadline = DerivedHtlcTimeout | DerivedSecretAckTimeout | DerivedLendingOverdue | DerivedLendingRenewal
+  | DerivedCrossJSourceClaim;
 
 export const compareDeadlines = (
   left: Readonly<{ triggerAt: number; id: string }>,
@@ -55,6 +62,13 @@ const secretAckTriggerAt = (state: EntityState, account: AccountReplica, entry: 
   return Number(enforcementAt < startedAt ? startedAt : enforcementAt < ackAt ? enforcementAt : ackAt);
 };
 
+const pullSourceClaimAt = (state: EntityState, { crossJurisdiction: { leg, orderId }, deadline }: PullCommitment): number | null => {
+  const route = leg === 'source' ? state.crossJurisdictionSwaps?.get(orderId) : undefined;
+  if (!route || normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(state.entityId)) return null;
+  if (getCrossJurisdictionCommittedProofRatio(route) <= 0) return null;
+  return crossJSourceClaimAt(deadline);
+};
+
 const hasQueuedResolve = (account: AccountReplica, lockId: string): boolean => {
   const resolvesLock = (tx: AccountTx): boolean => tx.type === 'htlc_resolve' && tx.data.lockId === lockId;
   return account.mempool.some(resolvesLock) || Boolean(account.pendingFrame?.accountTxs.some(resolvesLock));
@@ -62,7 +76,8 @@ const hasQueuedResolve = (account: AccountReplica, lockId: string): boolean => {
 
 /**
  * A payment owed to us in a disputed Account counts only if its secret is on chain before its deadline. It leaves this
- * set once it waits in the draft or in flight, so each secret is paid for once and nothing polls for a new one.
+ * set once it waits in the draft or in flight, so nothing polls for a new one. An aborted batch does not count:
+ * it may keep reverting, so the secret moves from there to the draft.
  */
 export const awaitsOnChainReveal = (state: EntityState, account: AccountReplica, entry: SecretAckPendingPayment): boolean => {
   const lock = account.state.locks.get(entry.hashlock);
@@ -117,6 +132,11 @@ export const collectDerivedDeadlines = (state: EntityState, now?: number): Deriv
         data: { accountId, lockId: lock.lockId },
       });
     }
+    for (const pull of account.state.pulls?.values() ?? []) {
+      const triggerAt = pullSourceClaimAt(state, pull);
+      if (triggerAt === null || (now !== undefined && triggerAt > now)) continue;
+      due.push({ id: `cross-j-source-claim:${pull.pullId}`, triggerAt, type: 'cross_j_source_claim', data: { accountId } });
+    }
   }
   for (const entry of state.paybook.entries.values()) {
     if (!isSecretAckPendingPayment(entry)) continue;
@@ -157,6 +177,9 @@ export const earliestDerivedDeadline = (state: EntityState): number | null => {
       if (hasQueuedResolve(account, lock.lockId) || paymentTimeoutHoldReason(state, accountId, lock.hashlock)) continue;
       const triggerAt = htlcTimeoutAt(state, lock);
       if (triggerAt !== null && triggerAt < earliest) earliest = triggerAt;
+    }
+    for (const pull of account.state.pulls?.values() ?? []) {
+      earliest = Math.min(earliest, pullSourceClaimAt(state, pull) ?? Infinity);
     }
   }
   for (const entry of state.paybook.entries.values()) {

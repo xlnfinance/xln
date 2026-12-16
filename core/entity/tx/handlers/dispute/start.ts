@@ -87,7 +87,8 @@ const queuePullDisputeRegistrations = (
   );
   for (const sourceClaim of sourceClaims) {
     if (sourceClaim.result === 'source-window-expired') {
-      throw haltRuntimeFailure("DISPUTE_START_SOURCE_CLAIM_WINDOW_IMPOSSIBLE", `DISPUTE_START_SOURCE_CLAIM_WINDOW_IMPOSSIBLE:${sourceClaim.routeId}`);
+      addMessage(state, `❌ Cross-j claim ${sourceClaim.routeId}: source reveal missed its deadline`);
+      continue;
     }
     if (sourceClaim.result === 'already-queued') continue;
     if (sourceClaim.result === 'deferred-batch-pending' && !requireJBatchState(state).sentBatch) {

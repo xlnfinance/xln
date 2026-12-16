@@ -753,7 +753,7 @@ describe('audit fail-fast regressions', () => {
     expect(result.newState.jBatchState?.status).toBe('empty');
   });
 
-  test('j_abort_sent_batch never resurrects dispute finalize into current batch', async () => {
+  test('j_abort_sent_batch keeps the finalization of an open dispute to be signed again', async () => {
     const entityId = `0x${'cc'.repeat(32)}`;
     const counterpartyId = `0x${'dd'.repeat(32)}`;
     const state = makeEntityState(entityId);
@@ -813,8 +813,8 @@ describe('audit fail-fast regressions', () => {
     );
 
     expect(result.newState.jBatchState?.sentBatch).toBeUndefined();
-    expect(result.newState.jBatchState?.batch.disputeFinalizations).toEqual([]);
-    expect(result.newState.accounts.get(counterpartyId)?.activeDispute?.finalizeQueued).toBe(false);
+    expect(result.newState.jBatchState?.recoveryBatches?.[0]?.disputeFinalizations).toHaveLength(1);
+    expect(result.newState.accounts.get(counterpartyId)?.activeDispute?.finalizeQueued).toBe(true);
   });
 
   test('submitRuntimeJOutbox queues a durable transient result without poisoning Entity consensus', async () => {
