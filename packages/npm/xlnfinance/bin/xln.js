@@ -15,10 +15,11 @@ import {
   waitForDaemonStop,
 } from '../lib/api.js';
 import { ask } from '../lib/prompt.js';
-import { BRAINVAULT_V1_SPEC_ID, RemoteRuntimeAdapter } from '../dist/launcher-client.js';
+import { BRAINVAULT_V1_SPEC_ID, HUB_USAGE, parseHubCommand, RemoteRuntimeAdapter, runHubCommand } from '../dist/launcher-client.js';
 import { openSystemBrowser, spawnDaemon, stopDaemonProcess } from '../lib/process.js';
 import {
   DEV_PATHS,
+  PORT,
   TESTNET_PATHS,
   pathsForMode,
   readDaemonMetadata,
@@ -28,6 +29,8 @@ import {
 import packageJson from '../package.json' with { type: 'json' };
 
 const VERSION = String(packageJson.version);
+const WALLET = `http://localhost:${PORT}/app`;
+const PORT_IN_USE = `PORT_${PORT}_IS_NOT_XLNFINANCE`;
 
 const ALL_PATHS = [TESTNET_PATHS, DEV_PATHS];
 
@@ -43,7 +46,7 @@ const requireDistributionAssets = (paths) => {
 };
 
 const assertOwnedDaemon = (status, metadata) => {
-  if (!status?.enabled) throw new Error('PORT_8080_IS_NOT_XLNFINANCE');
+  if (!status?.enabled) throw new Error(PORT_IN_USE);
   if (!metadata?.instanceId || status.instanceId !== metadata.instanceId) {
     throw new Error('XLN_DAEMON_INSTANCE_MISMATCH');
   }
@@ -62,7 +65,7 @@ const startDaemon = async (mode = 'testnet') => {
   const existingStatus = await readDaemonStatus();
   if (existingStatus) {
     const existing = ownedDaemon(existingStatus);
-    if (!existing) throw new Error('PORT_8080_IS_NOT_XLNFINANCE');
+    if (!existing) throw new Error(PORT_IN_USE);
     if (existing.paths.mode !== mode) {
       throw new Error(`XLNFINANCE_${existing.paths.mode.toUpperCase()}_IS_RUNNING:run_xlnfinance_stop_first`);
     }
@@ -98,14 +101,13 @@ const browserUrl = (pairingToken, onboardingStage, entityId = '') => {
   const params = new URLSearchParams({ xlnPair: pairingToken });
   if (onboardingStage) params.set('xlnOnboarding', onboardingStage);
   if (entityId) params.set('xlnEntity', entityId);
-  return `http://localhost:8080/app#${params.toString()}`;
+  return `${WALLET}#${params.toString()}`;
 };
 
-const deriveOwnerFromCli = async (paths) => {
-  const controlToken = readOrCreateSecret(paths.controlToken, 'xln-control', paths);
+const withLocalAdapter = async (paths, action) => {
+  const controlToken = readFileSync(paths.controlToken, 'utf8').trim();
   const paired = await consumeCliPairing(controlToken);
   const adapter = new RemoteRuntimeAdapter();
-  let passphrase = '';
   try {
     await adapter.connect({
       mode: 'remote',
@@ -113,7 +115,16 @@ const deriveOwnerFromCli = async (paths) => {
       authKey: paired.token,
       requestTimeoutMs: 5_000,
     });
-    if (adapter.authLevel !== 'admin') throw new Error('XLNFINANCE_DERIVE_CLI_ADMIN_REQUIRED');
+    if (adapter.authLevel !== 'admin') throw new Error('XLNFINANCE_CLI_ADMIN_REQUIRED');
+    return await action(adapter);
+  } finally {
+    adapter.disconnect();
+  }
+};
+
+const deriveOwnerFromCli = async (adapter) => {
+  let passphrase = '';
+  try {
     const name = await ask('BrainVault username: ');
     passphrase = await ask('BrainVault password: ', true);
     if (!name) throw new Error('BRAINVAULT_NAME_INVALID');
@@ -139,15 +150,31 @@ const deriveOwnerFromCli = async (paths) => {
     return result;
   } finally {
     passphrase = '';
-    adapter.disconnect();
   }
+};
+
+const hub = async args => {
+  if (args.includes('--help')) return console.log(HUB_USAGE);
+  const command = parseHubCommand(args);
+  if (command.action === 'plan') return console.log(HUB_USAGE);
+  const mode = command.dev ? 'dev' : 'testnet';
+  const paths = pathsForMode(mode);
+  const status = command.action === 'start' ? await startDaemon(mode) : await readDaemonStatus();
+  if (!status) throw new Error(`xln ${mode} is stopped. Start it with xlnfinance hub${command.dev ? ' --dev' : ''}`);
+  assertOwnedDaemon(status, readDaemonMetadata(paths));
+  if (!status.ready) throw new Error('XLN_DAEMON_NOT_READY');
+  console.log(`xln ${mode} daemon · ${WALLET}`);
+  await withLocalAdapter(paths, async adapter => {
+    if (command.derive) await deriveOwnerFromCli(adapter);
+    console.log(await runHubCommand(adapter, command));
+  });
 };
 
 const openWallet = async ({ deriveCli = false, mode = 'testnet' } = {}) => {
   const paths = pathsForMode(mode);
   const status = await startDaemon(mode);
   assertOwnedDaemon(status, readDaemonMetadata(paths));
-  const derived = deriveCli ? await deriveOwnerFromCli(paths) : null;
+  const derived = deriveCli ? await withLocalAdapter(paths, deriveOwnerFromCli) : null;
   const controlToken = readOrCreateSecret(paths.controlToken, 'xln-control', paths);
   const pairingToken = await issueBrowserPairing(controlToken);
   const onboardingStage = derived
@@ -155,7 +182,7 @@ const openWallet = async ({ deriveCli = false, mode = 'testnet' } = {}) => {
     : existsSync(paths.brainvaultOwner) ? '' : 'create';
   const url = browserUrl(pairingToken, onboardingStage, derived?.entityId || '');
   openSystemBrowser(url);
-  console.log(`xln ${mode} is running at http://localhost:8080/app`);
+  console.log(`xln ${mode} is running at ${WALLET}`);
 };
 
 const showStatus = async () => {
@@ -165,7 +192,7 @@ const showStatus = async () => {
     return;
   }
   const owned = ownedDaemon(status);
-  if (!owned) throw new Error('PORT_8080_IS_NOT_XLNFINANCE');
+  if (!owned) throw new Error(PORT_IN_USE);
   assertOwnedDaemon(status, owned.metadata);
   console.log(`xln ${owned.paths.mode} is running · runtime ${status.ready ? 'ready' : 'starting'} · ${status.version || VERSION}`);
 };
@@ -177,7 +204,7 @@ const stopDaemon = async () => {
     return;
   }
   const owned = ownedDaemon(status);
-  if (!owned) throw new Error('PORT_8080_IS_NOT_XLNFINANCE');
+  if (!owned) throw new Error(PORT_IN_USE);
   assertOwnedDaemon(status, owned.metadata);
   stopDaemonProcess(owned.metadata.pid);
   await waitForDaemonStop();
@@ -212,6 +239,7 @@ const runWorkspaceScript = (command, args) => {
 const main = async () => {
   const argv = process.argv.slice(2);
   const rawCommand = argv.find((argument) => !argument.startsWith('-')) || 'start';
+  if (rawCommand === 'hub') return hub(argv.toSpliced(argv.indexOf('hub'), 1));
   if (rawCommand !== 'start' && runWorkspaceScript(rawCommand, argv.slice(argv.indexOf(rawCommand) + 1))) return;
   const deriveCli = argv.includes('--derive-cli');
   const devMode = rawCommand === 'dev' || argv.includes('--dev');
@@ -220,8 +248,10 @@ const main = async () => {
   if (unknownFlags.length > 0) throw new Error(`Unknown flag: ${unknownFlags[0]}`);
   const command = rawCommand;
   if (argv.includes('--help')) {
-    console.log('xlnfinance [start|dev|daemon|open|status|stop|logs|version] [--derive-cli]');
+    console.log('xlnfinance [start|dev|daemon|open|status|stop|logs|version|hub] [--derive-cli]');
     console.log('  start (default)  Connect to the current xln.finance production testnet.');
+    console.log('  daemon           Run the node in the background without opening a browser.');
+    console.log('  hub plan         See how to run and register a hub on this node.');
     console.log('  dev              Start the self-contained local development network.');
     console.log('  <bun script>     In an xln checkout, map exactly to bun run <script>.');
     console.log('  --derive-cli  Derive the default 1,000-shard BrainVault owner in this terminal before opening the UI.');

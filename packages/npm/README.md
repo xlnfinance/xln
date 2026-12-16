@@ -1,19 +1,6 @@
-# XLN npm name reservations
+# XLN launchers
 
-Minimal publish-only packages used to reserve public npm names for XLN.
+[`xlnfinance`](./xlnfinance/README.md) contains the local node and hub
+launcher. Its release archive includes the daemon, wallet UI and workers.
 
-These packages intentionally do not bundle the runtime. They provide tiny CLI
-stubs so the names can be claimed safely before the real installer/CLI is ready.
-
-Publish after `npm adduser`:
-
-```sh
-./scripts/npm-reserve-names.sh
-```
-
-Dry-run:
-
-```sh
-./scripts/npm-reserve-names.sh --dry-run
-```
-
+`create-xln`, `xln-cli` and `xln-scoped-cli` reserve names only.

@@ -1,4 +1,5 @@
-import type { AccountRoleEvidence } from '../../core/account/config/dispute-config';
+import type { RuntimeInput } from './runtime-types';
+import { defaultAccountDisputeConfigForRoleEvidence, type AccountRoleEvidence } from '../../core/account/config/dispute-config';
 import type { HubApiRow } from './api';
 import type { CliSession } from './session';
 
@@ -51,5 +52,49 @@ export const resolveCliHubPartyRoles = (
           : publicHub!.roleSource!,
     },
     committedRoles,
+  };
+};
+
+export const buildOpenHubAccountInput = (input: {
+  sourceEntityId: string;
+  signerId: string;
+  hubEntityId: string;
+  creditAmount?: bigint;
+  tokenId?: number;
+  sourceRoleEvidence: AccountRoleEvidence;
+  hubRoleEvidence: AccountRoleEvidence;
+  committedRoles: ReadonlyMap<string, boolean>;
+}): RuntimeInput => {
+  const sourceEntityId = input.sourceEntityId.toLowerCase();
+  const hubEntityId = input.hubEntityId.toLowerCase();
+  const signerId = input.signerId.trim();
+  const tokenId = input.tokenId ?? 1;
+  if (!Number.isSafeInteger(tokenId) || tokenId <= 0) throw new Error('Invalid account token ID');
+  if (!sourceEntityId || !hubEntityId || !signerId) throw new Error('openAccount requires entity/signer/hub');
+  if (sourceEntityId === hubEntityId) throw new Error('Cannot open account with self');
+  if (input.creditAmount !== undefined && input.creditAmount <= 0n) throw new Error('creditAmount must be positive');
+  return {
+    runtimeTxs: [],
+    entityInputs: [
+      {
+        entityId: sourceEntityId,
+        signerId,
+        entityTxs: [
+          {
+            type: 'openAccount',
+            data: {
+              targetEntityId: hubEntityId,
+              disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
+                input.sourceRoleEvidence,
+                input.hubRoleEvidence,
+                input.committedRoles,
+              ),
+              ...(input.creditAmount !== undefined ? { creditAmount: input.creditAmount } : {}),
+              tokenId,
+            },
+          },
+        ],
+      },
+    ],
   };
 };

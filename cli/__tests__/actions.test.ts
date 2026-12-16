@@ -1,12 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { buildOpenHubAccountInput } from '../lib/actions/open-account';
 import { ensureCliPaymentProfiles } from '../lib/actions/pay';
 import { buildPaymentRuntimeInput } from '../../core/node/api/payments/command';
 import { buildMoveInput } from '../lib/actions/move';
 import { buildReceiveInvoice } from '../lib/actions/pay';
 import { normalizeNativeDeepLinkPath } from '../../frontend/src/lib/native/deeplink';
 import { parseXlnInvoice } from '../../frontend/src/lib/utils/xlnInvoice';
-import { resolveCliHubPartyRoles } from '../lib/account-role-evidence';
+import { buildOpenHubAccountInput, resolveCliHubPartyRoles } from '../lib/account-role-evidence';
 
 describe('cli action builders', () => {
   test('hub role evidence uses committed Entity profile plus authorized public hub', () => {
@@ -39,8 +38,8 @@ describe('cli action builders', () => {
       hubRoleEvidence: { entityId: '0xhub', isHub: true, source: 'verified-gossip-profile' },
       committedRoles: new Map([['0xaaa', false]]),
     });
-    expect(input.entityInputs[0]?.entityTxs[0]?.type).toBe('openAccount');
-    expect(input.entityInputs[0]?.entityTxs[0]?.data).toMatchObject({
+    expect(input.entityInputs[0]?.entityTxs?.[0]?.type).toBe('openAccount');
+    expect(input.entityInputs[0]?.entityTxs?.[0]?.data).toMatchObject({
       targetEntityId: '0xhub',
       tokenId: 1,
       disputeConfig: { leftResponseSeconds: 86400, rightResponseSeconds: 3600 },
@@ -57,7 +56,7 @@ describe('cli action builders', () => {
       deliveryMode: 'direct',
       description: '',
     });
-    expect(direct.entityInputs[0]?.entityTxs[0]?.type).toBe('directPayment');
+    expect(direct.entityInputs[0]?.entityTxs?.[0]?.type).toBe('directPayment');
 
     const htlc = buildPaymentRuntimeInput({
       entityId: '0xa',
@@ -68,7 +67,7 @@ describe('cli action builders', () => {
       deliveryMode: 'instant',
       description: '',
     });
-    expect(htlc.entityInputs[0]?.entityTxs[0]?.type).toBe('htlcPayment');
+    expect(htlc.entityInputs[0]?.entityTxs?.[0]?.type).toBe('htlcPayment');
   });
 
   test('payment prewarms every remote route profile before submit', async () => {
@@ -92,7 +91,7 @@ describe('cli action builders', () => {
       amount: 9n,
       counterpartyId: '0xb',
     });
-    expect(r2c.entityInputs[0]?.entityTxs[0]?.type).toBe('r2c');
+    expect(r2c.entityInputs[0]?.entityTxs?.[0]?.type).toBe('r2c');
   });
 });
 

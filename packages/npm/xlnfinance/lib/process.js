@@ -1,7 +1,7 @@
 import { closeSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 
-import { ensureJurisdictionsConfig, openDaemonLog, PACKAGE_ROOT } from './state.js';
+import { ensureJurisdictionsConfig, openDaemonLog, PACKAGE_ROOT, PORT } from './state.js';
 
 export const spawnDaemon = async ({ instanceId, version, runtimeSeed, authSeed, controlToken, paths }) => {
   const jurisdictions = await ensureJurisdictionsConfig(paths);
@@ -13,7 +13,7 @@ export const spawnDaemon = async ({ instanceId, version, runtimeSeed, authSeed, 
   const child = spawn(process.execPath, [
     paths.server,
     '--host', '127.0.0.1',
-    '--port', '8080',
+    '--port', PORT,
     '--static-dir', paths.app,
     '--server-id', paths.mode === 'dev' ? 'xlnfinance-dev' : 'xlnfinance-testnet',
   ], {
@@ -38,7 +38,7 @@ export const spawnDaemon = async ({ instanceId, version, runtimeSeed, authSeed, 
       ...(paths.mode === 'dev' ? {
         USE_ANVIL: 'false',
         XLN_LOCAL_SIMULATION: 'true',
-        RELAY_URL: 'ws://localhost:8080/relay',
+        RELAY_URL: `ws://127.0.0.1:${PORT}/relay`,
       } : {
         USE_ANVIL: 'true',
         XLN_LOCAL_SIMULATION: 'false',

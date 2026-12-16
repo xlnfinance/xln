@@ -45,7 +45,7 @@ export const buildHubDiscoveryPayload = (input: {
       return {
         entityId: profile.entityId,
         runtimeId: runtimeId || profile.runtimeId || null,
-        name: profile.name,
+        name: profile.metadata.hubName || profile.name,
         bio: profile.bio || null,
         website: profile.website || null,
         wsUrl: profile.wsUrl || null,

@@ -1,53 +1,116 @@
 # xlnfinance
 
-Run the complete xln TypeScript runtime, connect it to the current production
-testnet published by `xln.finance`, and open its wallet UI:
+## Run a node
+
+Install the verified `xlnfinance-<version>.tgz` from a release in an empty
+directory with `bun add ./xlnfinance-<version>.tgz`. Run the installed version
+from that directory.
 
 ```sh
-bunx --bun xlnfinance
+bunx --no-install --bun xlnfinance
 ```
 
-Every normal start refreshes `https://xln.finance/api/jurisdictions`, verifies
-the active Arrakis deployment, connects to its RPC and
-`wss://xln.finance/relay`, and caches the last verified config for temporary
-offline restarts.
+The default command starts a persistent local daemon and opens its paired wallet.
+Use `daemon` for a headless node, `open` to pair a browser, `status` to check it
+and `stop` to exit. Closing a browser leaves the node running. Stopping the
+daemon interrupts payment receipt.
 
-Run the isolated, self-contained local development network instead:
+The launcher targets the public XLN testnet. It reads the deployment from
+`https://xln.finance/api/jurisdictions` and connects to `wss://xln.finance/relay`.
+A temporary outage can reuse the previously validated configuration. For an
+isolated simulation, run `daemon --dev` or `dev`. Inside the source checkout
+`dev` runs the workspace development script. Use an empty project for the
+packaged launcher.
+
+The daemon only binds to loopback. The default port is 8080. Set
+`XLNFINANCE_PORT` before the first command to use a separate port and state
+directory. Keep that setting for all commands on the same node. A different
+port or a different mode opens a different store. Protect and back up the
+owner's recovery material before funding an account.
+
+## Host a hub
+
+Run these commands on the machine that will stay online. They use the
+installed launcher from the same project.
 
 ```sh
-bunx --bun xlnfinance dev
+bunx --no-install --bun xlnfinance hub plan
+bunx --no-install --bun xlnfinance hub
+bunx --no-install --bun xlnfinance hub status
 ```
 
-Production-testnet and dev state live in separate directories. When invoked
-from the root of an xln source checkout, `xlnfinance dev` is exactly `bun run dev`,
-and every other root package script maps the same way: `xlnfinance <script>` runs
-`bun run <script>` with the remaining arguments unchanged. Repo-only scripts
-remain intentionally unavailable outside a source checkout.
-
-For a first login whose BrainVault credentials never enter the browser:
+1. `plan` works offline. `hub` starts the daemon and displays local state.
+   On a new node use `hub --derive-cli` to set up an owner in the terminal,
+   or `open` to set up through the paired wallet on the same machine.
+   Starting or inspecting a node never registers it as a hub.
+2. Use the wallet to deposit a reserve. Verify the asset, jurisdiction and
+   signed amount there. Inspect `hub status` for your entity ID, positive
+   committed reserve balances in atomic units, and hub IDs on the same
+   contract stack. Funds pending settlement do not count.
+3. Open a bilateral account. Replace the IDs below with the exact IDs from
+   status. The token must have a positive reserve. `hub connect` pins the
+   account for public routing on the opening side and grants no credit.
+   The signed dispute windows use the parties' roles at account
+   opening and persist after a change of role.
+4. After both parties sign the account, explicitly publish the hub role.
+   This uses the runtime's default hub policy. It does not move funds.
 
 ```sh
-bunx --bun xlnfinance --derive-cli
+bunx --no-install --bun xlnfinance hub connect <entityId> <hubId> <tokenId>
+bunx --no-install --bun xlnfinance hub register <entityId> "My hub"
+bunx --no-install --bun xlnfinance hub status <entityId>
 ```
 
-`--derive-cli` asks only for the BrainVault username and hidden password. It uses
-the recommended defaults: factor 4 (1,000 shards), multiplier 1, and every CPU
-available to the process. Argon2id runs in the local native node backend. The
-mnemonic and signer remain in the node state directory; only the public owner
-Entity and a single-use browser capability are sent to the UI.
+Registration waits for the committed local hub role. Verify discovery from
+a separate relay before announcing service. A signed account alone guarantees
+no spendable routing capacity. Fund collateral or agree credit separately in
+the wallet. Keep the node online and monitor available liquidity and disputes.
+After a timeout check the wallet and `hub status` before repeating any command.
 
-The daemon listens only on `127.0.0.1:8080`. Closing the browser does not stop
-it. State is stored with owner-only permissions in the platform state directory.
+### Confirm an incoming hub connection
 
-Commands:
+The receiving operator can opt in once both hubs have signed an active
+account on the same contract stack. On the receiving node, verify the
+counterparty ID and `local pin off` in `hub status` before publishing.
 
-```text
-xlnfinance [start|dev|daemon|open|status|stop|logs|version] [--derive-cli]
+```sh
+bunx --no-install --bun xlnfinance hub publish <yourEntityId> <otherHubId>
 ```
 
-Global installation also exposes `xlnd` as a short binary alias. The canonical
-npm package and `bunx` command are `xlnfinance`.
+This allows your signed profile to identify the peer and advertise rounded
+capacity when liquidity is available. A single public pin can support
+routing. The directory requires corroboration for a recommendation.
+`hub status` shows local inbound and outbound capacity including credit in
+atomic units. The public profile rounds down to multiples of 1,000.
 
-The package currently ships the canonical TypeScript runtime. There is no
-`--rs` switch until the Rust runtime can provide the same complete daemon,
-storage, custody, and browser protocol without changing semantics.
+## Local verification
+
+From a prepared source checkout with dependencies, compiled contracts and
+`frontend/build` available, run the short BrowserVM test and build the archive.
+
+```sh
+bun test cli/__tests__/hub-launcher.test.ts
+bun scripts/release/build-xlnfinance-package.ts --skip-build --pack
+```
+
+The test uses an isolated BrowserVM, signed accounts, authenticated local RPC
+and the durable runtime. It checks missing reserves, the counterparty role,
+zero credit, dispute windows, duplicate requests and the new hub’s signed
+profile on a separate loopback relay. To smoke test the archive with cached
+dependencies, start in the
+repository root and use an unused port.
+
+```sh
+archive="$PWD/packages/npm/xlnfinance/xlnfinance-$(cat VERSION).tgz"
+work="$(mktemp -d)"
+cd "$work"
+echo '{"private":true}' > package.json
+bun add --offline "$archive"
+export XLNFINANCE_STATE_DIR="$work/state"
+export XLNFINANCE_PORT=54081
+bunx --no-install --bun xlnfinance daemon --dev
+bunx --no-install --bun xlnfinance hub status --dev
+bunx --no-install --bun xlnfinance stop
+bunx --no-install --bun xlnfinance hub --dev
+bunx --no-install --bun xlnfinance stop
+```

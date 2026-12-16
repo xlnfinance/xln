@@ -1,56 +1,11 @@
-import type { RuntimeInput } from '../runtime-types';
 import { fetchHubs, type HubApiRow } from '../api';
 import type { CliSession } from '../session';
 import { submitAndWait } from '../session';
 import { findAccount } from '../accounts';
 import { paint } from '../presentation/theme';
 import { shortId } from '../presentation/format';
-import { defaultAccountDisputeConfigForRoleEvidence, type AccountRoleEvidence } from '../../../core/account/config/dispute-config';
-import { resolveCliHubPartyRoles } from '../account-role-evidence';
+import { buildOpenHubAccountInput, resolveCliHubPartyRoles } from '../account-role-evidence';
 import { ensureCliProfiles } from '../profile-barrier';
-
-export const buildOpenHubAccountInput = (input: {
-  sourceEntityId: string;
-  signerId: string;
-  hubEntityId: string;
-  creditAmount: bigint;
-  tokenId?: number;
-  sourceRoleEvidence: AccountRoleEvidence;
-  hubRoleEvidence: AccountRoleEvidence;
-  committedRoles: ReadonlyMap<string, boolean>;
-}): RuntimeInput => {
-  const sourceEntityId = input.sourceEntityId.toLowerCase();
-  const hubEntityId = input.hubEntityId.toLowerCase();
-  const signerId = input.signerId.trim();
-  const tokenId = Math.max(1, Math.floor(Number(input.tokenId ?? 1)));
-  if (!sourceEntityId || !hubEntityId || !signerId) throw new Error('openAccount requires entity/signer/hub');
-  if (sourceEntityId === hubEntityId) throw new Error('Cannot open account with self');
-  if (input.creditAmount <= 0n) throw new Error('creditAmount must be positive');
-  return {
-    runtimeTxs: [],
-    entityInputs: [
-      {
-        entityId: sourceEntityId,
-        signerId,
-        entityTxs: [
-          {
-            type: 'openAccount',
-            data: {
-              targetEntityId: hubEntityId,
-              disputeConfig: defaultAccountDisputeConfigForRoleEvidence(
-                input.sourceRoleEvidence,
-                input.hubRoleEvidence,
-                input.committedRoles,
-              ),
-              creditAmount: input.creditAmount,
-              tokenId,
-            },
-          },
-        ],
-      },
-    ],
-  };
-};
 
 export const listDiscoverableHubs = async (session: CliSession): Promise<HubApiRow[]> => {
   const remote = await fetchHubs(session.settings).catch(() => [] as HubApiRow[]);

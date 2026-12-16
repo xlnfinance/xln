@@ -10,7 +10,8 @@ import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from 
 import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
 import { deriveDelta, getTokenInfo, isLeftEntity } from '../../../account/utils';
 import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
-import type { EntityInput, EntityTx } from '../../../entity/types';
+import type { EntityInput } from '../../../entity/types';
+import type { EntityTx } from '../../../types/entity-tx';
 import { verifyHankoForHash } from '../../../hanko/signing';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import { RuntimeP2P } from '../../../node/network/p2p/p2p';

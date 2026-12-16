@@ -37,6 +37,7 @@ const buildSide = (
   width: number,
 ): { text: string; kinds: Array<'credit' | 'collateral' | 'debt' | 'pad'> } => {
   const [cW, collW, dW] = segmentWidths([credit, collateral, debt], width);
+  if (cW === undefined || collW === undefined || dW === undefined) throw new Error('CLI_BAR_WIDTHS_INCOMPLETE');
   const chars: string[] = [];
   const kinds: Array<'credit' | 'collateral' | 'debt' | 'pad'> = [];
   for (let i = 0; i < cW; i++) {

@@ -1,5 +1,7 @@
-const STATUS_URL = 'http://127.0.0.1:8080/api/local-pairing/status';
-const ISSUE_URL = 'http://127.0.0.1:8080/api/local-pairing/issue';
+import { ORIGIN, PORT } from './state.js';
+
+const STATUS_URL = ORIGIN + '/api/local-pairing/status';
+const ISSUE_URL = ORIGIN + '/api/local-pairing/issue';
 
 const sleep = (milliseconds) => new Promise(resolve => setTimeout(resolve, milliseconds));
 
@@ -21,15 +23,15 @@ export const readDaemonStatus = async () => {
 
 export const assertLauncherPortAvailable = async () => {
   try {
-    const response = await fetch('http://127.0.0.1:8080/', {
+    const response = await fetch(ORIGIN, {
       signal: AbortSignal.timeout(1_500),
       redirect: 'manual',
       cache: 'no-store',
     });
     void response.body?.cancel();
-    throw new Error('PORT_8080_IS_NOT_XLNFINANCE');
+    throw new Error(`PORT_${PORT}_IS_NOT_XLNFINANCE`);
   } catch (error) {
-    if (error instanceof Error && error.message === 'PORT_8080_IS_NOT_XLNFINANCE') throw error;
+    if (error instanceof Error && error.message === `PORT_${PORT}_IS_NOT_XLNFINANCE`) throw error;
   }
 };
 
@@ -67,13 +69,13 @@ export const issueBrowserPairing = async (controlToken) => {
 
 export const consumeCliPairing = async (controlToken) => {
   const pairingToken = await issueBrowserPairing(controlToken);
-  const response = await fetch('http://localhost:8080/api/local-pairing/consume', {
+  const response = await fetch(ORIGIN + '/api/local-pairing/consume', {
     method: 'POST',
     cache: 'no-store',
     signal: AbortSignal.timeout(5_000),
     headers: {
       'content-type': 'application/json',
-      origin: 'http://localhost:8080',
+      origin: ORIGIN,
       'sec-fetch-site': 'same-origin',
     },
     body: JSON.stringify({ pairingToken }),

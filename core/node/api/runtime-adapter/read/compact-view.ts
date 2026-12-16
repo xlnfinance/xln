@@ -228,6 +228,7 @@ export const compactAccountDocForView = (
     },
   };
 
+  if (doc.publicPinned === true) compact.publicPinned = true;
   if (doc.activeDispute) compact.activeDispute = compactActiveDisputeForView(doc.activeDispute);
   if (doc.disputePrepare) {
     const { startedAt, readyAfter, reason } = doc.disputePrepare;

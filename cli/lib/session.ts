@@ -130,7 +130,7 @@ export const submitAndWait = async (
 export const submitQueued = async (
   env: RuntimeReplica,
   input: RuntimeInput,
-  label: string,
+  _label: string,
   timeoutMs = 45_000,
 ): Promise<number> => {
   const afterHeight = env.state.height;
@@ -211,74 +211,36 @@ const bootstrapFresh = async (
   const imports = listUsableJurisdictions(jurisdictions);
   const primary = imports[0]!;
   const rpcUrl = resolveJurisdictionRpc(primary.config, settings.apiBase);
-  const block = Number(primary.config.entityRegistryDeploymentBlock);
-  if (!Number.isSafeInteger(block) || block < 1) {
-    throw new Error(`ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID for ${primary.name}`);
-  }
-
-  try {
-    await submitAndProcess(
-      env,
-      {
-        runtimeTxs: [
-          {
-            type: 'importJ',
-            data: {
-              name: primary.name,
-              chainId: Math.floor(Number(primary.config.chainId)),
-              ticker: String(primary.config.currency || 'USDC'),
-              rpcs: [rpcUrl],
-              entityRegistryDeploymentBlock: block,
-              blockTimeMs: Math.floor(Number(primary.config.blockTimeMs)),
-              contracts: primary.config.contracts,
-              startAtCurrentBlock: false,
-            },
+  for (const entry of imports) {
+    const { name, config } = entry;
+    const rpc = entry === primary ? rpcUrl : resolveJurisdictionRpc(config, settings.apiBase);
+    const block = Number(config.entityRegistryDeploymentBlock);
+    if (!Number.isSafeInteger(block) || block < 1) {
+      if (entry !== primary) continue;
+      throw new Error(`ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID for ${name}`);
+    }
+    if (!config.contracts?.depository || !config.contracts.entityRegistry) throw new Error(`Missing contracts for ${name}`);
+    try {
+      await submitAndProcess(env, {
+        runtimeTxs: [{
+          type: 'importJ',
+          data: {
+            name,
+            chainId: Math.floor(Number(config.chainId)),
+            ticker: String(config.currency || 'USDC'),
+            rpcs: [rpc],
+            entityRegistryDeploymentBlock: block,
+            blockTimeMs: Math.floor(Number(config.blockTimeMs)),
+            contracts: config.contracts,
+            startAtCurrentBlock: false,
           },
-        ],
+        }],
         entityInputs: [],
-      },
-      () => hasJAddresses(env, primary.name),
-      `importJ(${primary.name})`,
-    );
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    throw new Error(
-      [
-        `Failed to import jurisdiction ${primary.name} via ${rpcUrl}`,
-        message,
-        'Hint: point XLN_API_BASE at a live mesh with archive RPC (local: http://127.0.0.1:8080),',
-        'or ensure the public /rpc endpoint can serve entityRegistryDeploymentBlock history.',
-      ].join('\n'),
-    );
-  }
-
-  for (const secondary of imports.slice(1)) {
-    const secondaryRpc = resolveJurisdictionRpc(secondary.config, settings.apiBase);
-    const secondaryBlock = Number(secondary.config.entityRegistryDeploymentBlock);
-    if (!Number.isSafeInteger(secondaryBlock) || secondaryBlock < 1) continue;
-    await submitAndProcess(
-      env,
-      {
-        runtimeTxs: [
-          {
-            type: 'importJ',
-            data: {
-              name: secondary.name,
-              chainId: Math.floor(Number(secondary.config.chainId)),
-              ticker: String(secondary.config.currency || 'USDC'),
-              rpcs: [secondaryRpc],
-              entityRegistryDeploymentBlock: secondaryBlock,
-              blockTimeMs: Math.floor(Number(secondary.config.blockTimeMs)),
-              contracts: secondary.config.contracts,
-              startAtCurrentBlock: false,
-            },
-          },
-        ],
-        entityInputs: [],
-      },
-      () => hasJAddresses(env, secondary.name),
-      `importJ(${secondary.name})`,
-    );
+      }, () => hasJAddresses(env, name), `importJ(${name})`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`Failed to import jurisdiction ${name} via ${rpc}: ${message}`, { cause: error });
+    }
   }
 
   registerSignerKey(env, identity.signerAddress, identity.privateKeyBytes);

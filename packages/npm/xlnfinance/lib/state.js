@@ -14,6 +14,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url));
+export const PORT = process.env['XLNFINANCE_PORT'] ?? '8080';
+if (!/^[1-9]\d{0,4}$/.test(PORT) || Number(PORT) > 65535) throw new Error('XLNFINANCE_PORT_INVALID');
+export const ORIGIN = `http://127.0.0.1:${PORT}`;
 
 const defaultStateDir = () => {
   if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'xlnfinance');
@@ -29,7 +32,7 @@ const defaultStateDir = () => {
 const STATE_ROOT = String(process.env['XLNFINANCE_STATE_DIR'] || process.env['XLND_STATE_DIR'] || '').trim()
   || defaultStateDir();
 const makePaths = (mode) => {
-  const stateDir = join(STATE_ROOT, mode);
+  const stateDir = join(STATE_ROOT, PORT === '8080' ? '' : `port-${PORT}`, mode);
   return Object.freeze({
     mode,
     stateDir,

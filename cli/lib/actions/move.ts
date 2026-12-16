@@ -1,4 +1,5 @@
 import type { RuntimeInput } from '../runtime-types';
+import type { EntityTx } from '../../../core/types/entity-tx';
 import type { CliSession } from '../session';
 import { submitAndWait } from '../session';
 
@@ -15,7 +16,7 @@ export const buildMoveInput = (input: {
   receivingEntity?: string;
 }): RuntimeInput => {
   if (input.amount <= 0n) throw new Error('Move amount must be positive');
-  let entityTx: { type: string; data: Record<string, unknown> };
+  let entityTx: EntityTx;
   if (input.kind === 'r2c') {
     if (!input.counterpartyId) throw new Error('r2c requires --counterparty');
     entityTx = {
@@ -53,7 +54,7 @@ export const buildMoveInput = (input: {
       {
         entityId: input.entityId.toLowerCase(),
         signerId: input.signerId,
-        entityTxs: [entityTx as never],
+        entityTxs: [entityTx],
       },
     ],
   };
@@ -75,9 +76,9 @@ export const executeMove = async (
     kind: args.kind,
     tokenId: args.tokenId,
     amount: args.amount,
-    counterpartyId: args.counterpartyId,
-    toEntityId: args.kind === 'r2r' ? args.to : undefined,
-    receivingEntity: args.kind === 'r2e' ? args.to : undefined,
+    ...(args.counterpartyId ? { counterpartyId: args.counterpartyId } : {}),
+    ...(args.kind === 'r2r' && args.to ? { toEntityId: args.to } : {}),
+    ...(args.kind === 'r2e' && args.to ? { receivingEntity: args.to } : {}),
   });
   return submitAndWait(session.env, input, () => true, `move:${args.kind}`, 45_000);
 };
