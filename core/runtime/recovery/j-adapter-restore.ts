@@ -177,9 +177,10 @@ export const connectVerifiedJAdapter = async (
     adapterConfig.browserVMState = env.browserVMState;
   }
 
-  // The committed EVM endpoint is the whole transport: operator metadata only ever
-  // adds TRON hosts, and the operator API may be the outage being survived.
-  const skipOperatorTransport = options.skipOperatorTransport || adapterConfig.mode === 'rpc';
+  // Operator metadata only ever adds TRON hosts, and the operator API may be the outage
+  // being survived: an EVM endpoint or TRON hosts the owner chose are the whole transport.
+  const skipOperatorTransport =
+    options.skipOperatorTransport || adapterConfig.mode === 'rpc' || trustedTronHosts !== undefined;
   let jadapter: JAdapter;
   try {
     jadapter = await createJAdapterWithRetry(adapterConfig, {

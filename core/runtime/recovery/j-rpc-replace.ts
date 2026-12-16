@@ -73,7 +73,7 @@ export const replaceJurisdictionRpc = async (
   env: RuntimeReplica,
   jurisdictionName: string,
   rpcUrlInput: string,
-  options: { owns?: () => boolean; tronFullHost?: string; tronSolidityHost?: string } = {},
+  options: { owns?: () => boolean } = {},
 ): Promise<void> => {
   const jReplica = env.state.jReplicas.get(jurisdictionName);
   if (!jReplica) throw new Error(`J_RPC_REPLACE_JURISDICTION_MISSING:${jurisdictionName}`);
@@ -81,17 +81,11 @@ export const replaceJurisdictionRpc = async (
     throw new Error(`J_RPC_REPLACE_NOT_RPC_BACKED:${jurisdictionName}`);
   }
   const rpcUrl = requireRpcUrl(rpcUrlInput);
-  const isTron = jReplica.watcherReceiptCommitment === 'tron-rpc-attested';
-  let tronHosts: { tronFullHost: string; tronSolidityHost: string } | undefined;
-  if (isTron) {
-    if (!options.tronFullHost || !options.tronSolidityHost) {
-      throw new Error(`J_RPC_REPLACE_TRON_HOSTS_REQUIRED:${jurisdictionName}`);
-    }
-    tronHosts = {
-      tronFullHost: requireRpcUrl(options.tronFullHost),
-      tronSolidityHost: requireRpcUrl(options.tronSolidityHost),
-    };
-  }
+  // A public TRON node serves JSON-RPC under /jsonrpc and its native API on the same host.
+  const nativeHost = rpcUrl.replace(/\/jsonrpc\/?$/i, '');
+  const tronHosts = jReplica.watcherReceiptCommitment === 'tron-rpc-attested'
+    ? { tronFullHost: nativeHost, tronSolidityHost: nativeHost }
+    : undefined;
   assertReplacementOwner(env, jurisdictionName, options.owns);
   const ref = getJurisdictionIdentityRef(jReplica).toLowerCase();
   const claim = claimReplacement(env, ref);

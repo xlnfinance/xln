@@ -28,25 +28,6 @@ export function NetworkRpcControls({
       setBusy(false);
     }
   };
-  const endpoint = (
-    <p className="note">
-      RPC{' '}
-      <span className="mono" data-testid={`network-rpc-active-${name}`}>
-        {active || 'none'}
-      </span>
-    </p>
-  );
-  if (watcherReceiptCommitment === 'tron-rpc-attested') {
-    return (
-      <>
-        {endpoint}
-        <p className="note">
-          Native TRON uses a set of JSON-RPC, Full Node and Solidity Node endpoints. Contact the network operator to
-          publish an updated set.
-        </p>
-      </>
-    );
-  }
   return (
     <form
       onSubmit={event => {
@@ -54,13 +35,19 @@ export function NetworkRpcControls({
         void replace();
       }}
     >
-      {endpoint}
+      <p className="note">
+        RPC{' '}
+        <span className="mono" data-testid={`network-rpc-active-${name}`}>
+          {active || 'none'}
+        </span>
+      </p>
       <label className="field">
         Use another RPC for this chain
         <input
           className="input mono"
           data-testid={`network-rpc-input-${name}`}
           required
+          placeholder={watcherReceiptCommitment === 'tron-rpc-attested' ? 'https://api.trongrid.io/jsonrpc' : undefined}
           value={rpc}
           disabled={busy}
           onChange={event => setRpc(event.target.value)}

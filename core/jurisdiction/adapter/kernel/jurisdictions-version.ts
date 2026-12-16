@@ -11,7 +11,7 @@ const digest = (value: unknown): string =>
 /**
  * A valueless testnet is redeployed at will, so any change retires the state wallets keep of it.
  * On a real network that state is bound to the contracts of each chain and to nothing else: one
- * digest per chain, so a new RPC address, fee, announcement or chain locks no owner out.
+ * digest per active chain, so a new RPC address, fee, announcement or chain locks no owner out.
  */
 export const computeJurisdictionsNetworkVersion = (
   payload: unknown,
@@ -21,7 +21,7 @@ export const computeJurisdictionsNetworkVersion = (
   const version = String(root['version'] || '').trim() || defaultVersion;
   const chains = Object.values(isRecord(root['jurisdictions']) ? root['jurisdictions'] : {})
     .filter(isRecord)
-    .filter(chain => isRecord(chain['contracts']));
+    .filter(chain => chain['status'] === 'active');
   const parts = root['ephemeralTestnet'] === true || chains.length === 0
     ? [digest(payload)]
     : chains.map(chain => digest([chain['chainId'], chain['contracts'], chain['entityRegistryDeploymentBlock']])).sort();

@@ -43,31 +43,7 @@ describe('replaceJurisdictionRpc', () => {
     );
   });
 
-  test('native TRON replacement requires verified full and solidity hosts and rejects missing/invalid URLs', async () => {
-    const env = envWith(['http://127.0.0.1:1/rpc']);
-    env.state.jReplicas.set(
-      'Tron',
-      createTestJReplica({
-        name: 'Tron',
-        chainId: 728_126_428,
-        rpcs: ['http://127.0.0.1:1/rpc2'],
-        contracts,
-        watcherReceiptCommitment: 'tron-rpc-attested',
-      }),
-    );
-    await expect(replaceJurisdictionRpc(env, 'Tron', 'http://127.0.0.1:2/jsonrpc')).rejects.toThrow(
-      'J_RPC_REPLACE_TRON_HOSTS_REQUIRED:Tron',
-    );
-    await expect(
-      replaceJurisdictionRpc(env, 'Tron', 'http://127.0.0.1:2/jsonrpc', {
-        tronFullHost: 'http://user:pass@127.0.0.1:8090',
-        tronSolidityHost: 'http://127.0.0.1:8091',
-      }),
-    ).rejects.toThrow('J_RPC_REPLACE_URL_INVALID');
-    expect(env.infrastructure?.trustedJurisdictionTronHosts).toBeUndefined();
-  });
-
-  test('switches live native TRON endpoints when JSON-RPC and full/solidity headers match without changing committed state', async () => {
+  test('one public TRON address replaces all three endpoints once its headers match, without changing committed state', async () => {
     const blockNumber = 42;
     const timestampMs = 1_700_000_042_000;
     const blockHashHex = `${blockNumber.toString(16).padStart(16, '0')}${'ab'.repeat(24)}`;
@@ -138,19 +114,17 @@ describe('replaceJurisdictionRpc', () => {
     const hostUrl = server.url.origin;
     try {
       fullMismatch = true;
-      await expect(
-        replaceJurisdictionRpc(env, 'Tron', rpcUrl, { tronFullHost: hostUrl, tronSolidityHost: hostUrl }),
-      ).rejects.toThrow('TRON_SOLID_FULL_HEADER_MISMATCH');
+      await expect(replaceJurisdictionRpc(env, 'Tron', rpcUrl)).rejects.toThrow('TRON_SOLID_FULL_HEADER_MISMATCH');
       expect(getLiveJAdapter(env, 'Tron')).toBeUndefined();
 
       fullMismatch = false;
-      await replaceJurisdictionRpc(env, 'Tron', rpcUrl, { tronFullHost: hostUrl, tronSolidityHost: hostUrl });
+      await replaceJurisdictionRpc(env, 'Tron', rpcUrl);
       const live = getLiveJAdapter(env, 'Tron');
       expect(live?.mode).toBe('tron');
       expect(live?.chainId).toBe(728_126_428);
       expect([...(env.infrastructure?.trustedJurisdictionRpcUrls?.values() ?? [])]).toEqual([rpcUrl]);
       expect([...(env.infrastructure?.trustedJurisdictionTronHosts?.values() ?? [])]).toEqual([
-        { tronFullHost: `${hostUrl}/`, tronSolidityHost: `${hostUrl}/` },
+        { tronFullHost: hostUrl, tronSolidityHost: hostUrl },
       ]);
       expect(env.state.jReplicas.get('Tron')?.rpcs).toEqual(['http://127.0.0.1:1/jsonrpc']);
       await live?.close();
@@ -207,6 +181,27 @@ describe('wallet restore during an RPC outage', () => {
 
   test('reachable addresses without contract code remain a hard failure', async () => {
     await expect(restore(envWith([rpc.rpcUrl]))).rejects.toThrow('contract addresses have no code');
+  });
+
+  // Only a browser asks the operator API for TRON hosts, so this runs as one in its own process.
+  test.each([404, 502])('a TRON chain restores without its operator API (HTTP %i)', async status => {
+    const script = `
+      globalThis.window = globalThis;
+      globalThis.fetch = async () => new Response('down', { status: ${status} });
+      const { createEmptyEnv } = await import('./core/runtime');
+      const { connectVerifiedJAdapter } = await import('./core/runtime/recovery/j-adapter-restore');
+      const { createTestJReplica } = await import('./core/__tests__/helpers/j-replica');
+      const replica = createTestJReplica({
+        name: 'Tron', chainId: 728126428, rpcs: ['http://127.0.0.1:9/rpc2'],
+        contracts: ${JSON.stringify(contracts)}, watcherReceiptCommitment: 'tron-rpc-attested',
+      });
+      const adapter = await connectVerifiedJAdapter(createEmptyEnv('tron-outage'), 'Tron', replica, {
+        attempts: 1, tolerateUnreachable: true,
+      });
+      process.exit(adapter === null ? 0 : 1);`;
+    const child = Bun.spawn([process.execPath, '-e', script], { stdout: 'ignore', stderr: 'pipe' });
+    const stderr = await new Response(child.stderr).text();
+    expect(await child.exited, stderr).toBe(0);
   });
 
   test('an unavailable transport leaves the restored chain without a live adapter', async () => {

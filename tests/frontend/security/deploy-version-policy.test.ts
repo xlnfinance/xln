@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { isDisposableLocalTestnet, resolveDeployVersionAction } from '../../../frontend/src/lib/utils/deployVersionPolicy';
 import { computeJurisdictionsNetworkVersion } from '../../../core/jurisdiction/adapter/kernel/jurisdictions-version';
 
-const chain = (chainId: number, depository: string, rpc = '/rpc') => ({ chainId, rpc, entityRegistryDeploymentBlock: 7, contracts: { depository } });
+const chain = (chainId: number, depository: string, rpc = '/rpc') => ({ status: 'active', chainId, rpc, entityRegistryDeploymentBlock: 7, contracts: { depository } });
 const versionOf = (jurisdictions: Record<string, unknown>, extra = {}) => computeJurisdictionsNetworkVersion({ version: '1', jurisdictions, ...extra });
 
 describe('deploy version policy', () => {
@@ -34,6 +34,8 @@ describe('deploy version policy', () => {
     const added = versionOf({ tron: chain(728126428, '0xbb'), ethereum: chain(1, '0xaa') });
     const replaced = versionOf({ ethereum: chain(1, '0xcc') });
     expect(settings).toBe(saved);
+    // A chain announced before its contracts exist is not yet a network anybody holds money on.
+    expect(versionOf({ ethereum: chain(1, '0xaa'), tron: { status: 'pending', chainId: 728126428, contracts: {} } })).toBe(saved);
     expect(resolveDeployVersionAction(saved, added, false, false)).toBe('persist-current');
     expect(resolveDeployVersionAction(saved, replaced, false, false)).toBe('require-recovery');
     expect(resolveDeployVersionAction(added, saved, false, false)).toBe('require-recovery');

@@ -13,19 +13,11 @@ const renderNetwork = (name: string, watcherReceiptCommitment?: JReplica['watche
     />
   );
 
-test('the native TRON readout shows the published RPC and how to update its endpoints', () => {
-  const html = renderNetwork('Nile', 'tron-rpc-attested');
-  expect(html).toContain('https://rpc.example.test/');
-  expect(html).toContain('JSON-RPC, Full Node and Solidity Node');
-  expect(html).toContain('network operator');
-  expect(html).not.toContain('<form');
-  expect(html).not.toContain('<input');
-  expect(html).not.toContain('Verify and use');
-});
-
-test.each(['Ethereum', 'Tron'])('%s on EVM keeps the single-RPC replacement form', name => {
-  const html = renderNetwork(name);
+// A dead operator must not lock the owner out of either chain, so native TRON has the form too.
+test.each([['Ethereum', undefined], ['Tron', 'tron-rpc-attested']] as const)('%s offers one field to replace its RPC', (name, commitment) => {
+  const html = renderNetwork(name, commitment);
   expect(html).toContain('https://rpc.example.test/');
   expect(html).toContain(`network-rpc-input-${name}`);
   expect(html).toContain('Verify and use');
+  expect(html.includes('/jsonrpc')).toBe(name === 'Tron');
 });

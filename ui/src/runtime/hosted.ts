@@ -221,15 +221,12 @@ export async function detectStack(apiBase: string = window.location.origin): Pro
   const jurisdiction = jurisdictions[0];
   if (!jurisdiction) return null;
   stackJurisdictionsCache.set(apiBase, jurisdictions);
-  // Overlap deploy-version reconciliation with /api/hubs, then pass preflight into connectEmbedded
-  // so boot never re-fetches /api/jurisdictions a second time.
-  const [preflight, payload] = await Promise.all([
-    reconcileRetiredTestnetPayload(jurisdictionsPayload, {
-      development: import.meta.env.DEV,
-      hostname: window.location.hostname,
-    }),
-    fetchApi(apiBase, '/api/hubs'),
-  ]);
+  // Clearing a retired testnet is reported once, so it runs only when nothing after it can fail on I/O.
+  const payload = await fetchApi(apiBase, '/api/hubs');
+  const preflight = await reconcileRetiredTestnetPayload(jurisdictionsPayload, {
+    development: import.meta.env.DEV,
+    hostname: window.location.hostname,
+  });
   if (preflight.version) setRuntimeDeployVersion(preflight.version);
   if (!Array.isArray(payload['hubs'])) throw new Error('HUBS_RESPONSE_INVALID');
   const hubs: StackHub[] = payload['hubs']

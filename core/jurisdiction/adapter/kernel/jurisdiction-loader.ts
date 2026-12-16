@@ -10,6 +10,7 @@
 import { resolveNativeTransportHost } from './native-host';
 import { isBrowser } from '../../../support/platform-crypto';
 import { errorMessage } from '../../../support/boundary-guards';
+import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { readJurisdictionsText, resolveJurisdictionsJsonPath } from '../jurisdictions-path';
 import { createStructuredLogger } from '../../../support/logger';
 import {
@@ -397,6 +398,7 @@ export function loadJurisdictions(): JurisdictionsData {
   }
 }
 
+/** An operator API that does not answer is an outage: a wallet must still open without it. */
 const fetchBrowserJurisdictions = async (signal: AbortSignal): Promise<Response> => {
   let response: Response;
   try {
@@ -406,9 +408,12 @@ const fetchBrowserJurisdictions = async (signal: AbortSignal): Promise<Response>
       headers: { 'cache-control': 'no-cache' },
     });
   } catch (error: unknown) {
-    throw new Error(`JURISDICTIONS_BROWSER_FETCH_FAILED:${signal.aborted ? 'timeout' : errorMessage(error)}`);
+    throw new RpcTransportUnavailableError(
+      `JURISDICTIONS_BROWSER_FETCH_FAILED:${signal.aborted ? 'timeout' : errorMessage(error)}`,
+      { cause: error },
+    );
   }
-  if (!response.ok) throw new Error(`JURISDICTIONS_BROWSER_HTTP_STATUS:${response.status}`);
+  if (!response.ok) throw new RpcTransportUnavailableError(`JURISDICTIONS_BROWSER_HTTP_STATUS:${response.status}`);
   return response;
 };
 
