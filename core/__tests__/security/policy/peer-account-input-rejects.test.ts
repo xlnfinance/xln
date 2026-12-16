@@ -186,7 +186,7 @@ describe('peer Account input is a typed reject, never a Runtime halt', () => {
       },
     });
     expect(accountInputPeerRejectionCode(result)).toBe('ACCOUNT_INPUT_DISPUTE_HANKO_INVALID');
-    expect(accountInputFailureMessage(result)).toContain('SETTLEMENT_NONCE_EXHAUSTED');
+    expect(accountInputFailureMessage(result)).toContain('DISPUTE_HANKO_NONCE_SKIPS_AHEAD');
     expect(account.counterpartyDisputeProofNonce).toBeUndefined();
     expect(safeStringify(account)).toBe(before);
   });

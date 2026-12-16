@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { applyAccountInput } from '../../../account/consensus';
+import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import {
   getDisputeHankoRequirementError,
   validateCounterpartyDisputeHanko,
@@ -71,10 +72,12 @@ describe('counterparty dispute Hanko monotonicity', () => {
     const rightEntity = entity('bb');
     const account = makeAccount(leftEntity, rightEntity);
     account.state.jNonce = 4;
-    account.currentDisputeProofBodyHash = body;
     const proofNonce = 5;
-    const hash = createDisputeProofHashWithNonce(account.state, body, account.state.domain, proofNonce, true);
     const env = createEmptyEnv('standalone-dispute-heightless-lane');
+    installJurisdictions(env, makeJurisdiction('heightless-lane', 31_337, 'dd', 'ee'));
+    const { proofBodyHash } = buildAccountProofBodyFromJurisdictions(env.state, account);
+    account.currentDisputeProofBodyHash = proofBodyHash;
+    const hash = createDisputeProofHashWithNonce(account.state, proofBodyHash, account.state.domain, proofNonce, true);
     const baseContext = createAccountConsensusContext(env);
     const context = {
       ...baseContext,
@@ -93,7 +96,7 @@ describe('counterparty dispute Hanko monotonicity', () => {
       disputeHanko: {
         hanko: '0x01',
         hash,
-        proofBodyHash: body,
+        proofBodyHash,
         proofNonce,
         proposerIsLeft: true,
       },
@@ -102,7 +105,7 @@ describe('counterparty dispute Hanko monotonicity', () => {
     expect(accountInputPeerRejectionCode(result)).toBeUndefined();
     expect(result.ok).toBe(true);
     expect(account.counterpartyDisputeProofNonce).toBe(proofNonce);
-    expect(account.counterpartyDisputeProofBodyHash).toBe(body);
+    expect(account.counterpartyDisputeProofBodyHash).toBe(proofBodyHash);
     // A restored signing cursor can lag an already-accepted peer witness.
     // Fresh proposals and ACKs must still supersede that witness on-chain.
     expect(getMinimumSafeSettlementNonce(account)).toBeGreaterThan(proofNonce);

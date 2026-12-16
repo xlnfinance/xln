@@ -18,7 +18,7 @@ import {
   type AccountInputSecurityContext,
 } from '../dispute/deadline-policy';
 import { resolveSameHeightIncomingFrame } from './collision';
-import { isBelowOwnRefusal } from './refused-frame';
+import { isBelowRefusal } from './refused-frame';
 import { describeAccountState } from './replay';
 import type { AccountCommittedFrame, HandleAccountInputResult } from '../types';
 import { accountInputApplied, disputeIncomingFrame, rejectAccountInput } from '../result';
@@ -124,6 +124,16 @@ const validateIncomingFrameProposer = (
     return rejectAccountInput(
       'ACCOUNT_INPUT_FRAME_PROPOSER_INVALID',
       `Frame proposer is not an account party: ` + input.fromEntityId.slice(-8),
+      events,
+    );
+  }
+  // At an equal nonce the role decides on chain. LEFT naming RIGHT would replace
+  // its proof in our hands with a weaker one for the same state.
+  const proof = accountInputProposal(input)?.disputeHanko;
+  if (proof && proof.proposerIsLeft !== proposerIsLeft) {
+    return rejectAccountInput(
+      'ACCOUNT_INPUT_FRAME_PROPOSER_INVALID',
+      `DISPUTE_HANKO_PROPOSER_ROLE_MISMATCH: expected=${String(proposerIsLeft)} received=${String(proof.proposerIsLeft)}`,
       events,
     );
   }
@@ -326,8 +336,8 @@ export const preflightIncomingAccountFrame = async (
     };
   }
 
-  const deadline = isBelowOwnRefusal(account, proposal.disputeHanko, proposer.proposerIsLeft)
-    ? { staleReason: `ACCOUNT_FRAME_BELOW_OWN_REFUSAL: height=${receivedFrame.height}` }
+  const deadline = isBelowRefusal(account, proposal.disputeHanko, proposer.proposerIsLeft)
+    ? { staleReason: `ACCOUNT_FRAME_BELOW_REFUSAL: height=${receivedFrame.height}` }
     : validateIncomingFrameDeadline(
       account,
       input,

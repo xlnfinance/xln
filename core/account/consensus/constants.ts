@@ -8,4 +8,4 @@ export const ACCOUNT_NETWORK_ALLOWANCE_MS = 30_000;
  */
 export const REFUSED_FRAME_MIN_AGE_MS = ACCOUNT_NETWORK_ALLOWANCE_MS / 3;
 /** An honest proof nonce is one above every nonce both sides know; the rest is slack. */
-export const MAX_REFUSED_PROOF_NONCE_STEP = 1_000;
+export const MAX_PEER_PROOF_NONCE_STEP = 1_000;

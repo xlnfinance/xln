@@ -10,7 +10,8 @@ import {
 } from '../flush';
 import { getAccountStateDomain } from '../helpers';
 import { AccountInputEvidenceError } from '../../input/input-rejection';
-import { AccountNonceExhaustedError, getMinimumSafeSettlementNonce } from '../../../protocol/settlement/operations';
+import { MAX_PEER_PROOF_NONCE_STEP } from '../constants';
+import { getMinimumSafeSettlementNonce } from '../../../protocol/settlement/operations';
 
 export type ValidatedCounterpartyDisputeHanko = {
   hanko: string;
@@ -140,17 +141,15 @@ export const validateCounterpartyDisputeHanko = async (
     );
   }
 
-  // Every lane (frame, ACK, standalone dispute, board refresh) stores this
-  // witness as counterpartyDisputeProofNonce, and every later settlement or
-  // proof nonce is chosen above it. A peer that signs MAX_SAFE_INTEGER - 1
-  // would leave no executable nonce, and the next cursor read would throw a
-  // plain AccountNonceExhaustedError that halts the Runtime. Reject the input
-  // here, before storage: a peer may exhaust its Account, never the Runtime.
-  try {
-    getMinimumSafeSettlementNonce({ ...account, counterpartyDisputeProofNonce: disputeHanko.proofNonce });
-  } catch (error) {
-    if (!(error instanceof AccountNonceExhaustedError)) throw error;
-    throw new AccountInputEvidenceError('ACCOUNT_INPUT_DISPUTE_HANKO_INVALID', `${context}:${error.message}`);
+  // Every later proof and settlement nonce of ours goes above this one. A peer
+  // free to name any nonce would spend the whole range with one message, and the
+  // next frame, even one without a proof, would halt the Runtime.
+  const highestNonce = getMinimumSafeSettlementNonce(account) + MAX_PEER_PROOF_NONCE_STEP;
+  if (disputeHanko.proofNonce > highestNonce) {
+    throw new AccountInputEvidenceError(
+      'ACCOUNT_INPUT_DISPUTE_HANKO_INVALID',
+      `${context}:DISPUTE_HANKO_NONCE_SKIPS_AHEAD: received=${disputeHanko.proofNonce} highest=${highestNonce}`,
+    );
   }
 
   const expectedHash = createDisputeProofHashWithNonce(

@@ -7,6 +7,8 @@ import { describe, expect, test } from 'bun:test';
 
 import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
 import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
+import { signEntityHashes } from '../../../hanko/signing';
+import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { selectFinalProof } from '../../../entity/tx/handlers/dispute/finalize-proof';
 import { classifyEntityInputApplyFailure } from '../../../entity/tx/processing/invariant-errors';
 import { safeStringify } from '../../../protocol/serialization';
@@ -229,8 +231,6 @@ describe.each(SIDES)('a stale frame sent to a $side user', ({ userIsLeft }) => {
 
   // The refused frame is never replayed, so its nonce is only a claim.
   test.each([
-    { name: 'the last usable nonce', next: () => Number.MAX_SAFE_INTEGER - 2 },
-    { name: 'a nonce whose successors are exhausted', next: () => Number.MAX_SAFE_INTEGER - 3 },
     { name: 'a jump of 5000', next: (honest: number) => honest + 5_000 },
   ])('with $name is a typed reject that moves no nonce', async ({ next }) => {
     const net = await openNet(userIsLeft);
@@ -515,6 +515,43 @@ test('a frame resent and withdrawn in one Entity frame leaves only the fresh one
   await expectBothDirectionsPay(net, LATE + 4);
 });
 
+// An old copy is refused again. That must never take the nonce of a frame that
+// the peer has signed in the meantime: neither proof would beat the other.
+describe('an old copy between a refusal and the next frame', () => {
+  const cross = async () => {
+    const net = await openNet(false);
+    const { hub, user } = net;
+    const before = balance(user, hub);
+    const old = await announce(net);
+    const payment = await pay(net, user, hub, 5n, START + 2);
+    const refusal = await deliver(net, old, LATE);
+    const answer = await deliver(net, inOneFrame(refusal), LATE + 1);
+    const finish = async (sent: readonly Sent[], timestamp: number): Promise<void> => {
+      expectActive(net);
+      await settle(net, sent, timestamp);
+      expect(balance(user, hub)).toBe(before - 5n);
+      expectConverged(net);
+      await expectBothDirectionsPay(net, timestamp + 1);
+    };
+    return { net, old, payment, refusal, answer, finish };
+  };
+  const around = (copy: readonly Sent[], [refusal, frame]: readonly Sent[]): Sent[] => inOneFrame([refusal!, ...copy, frame!]);
+
+  test('LEFT frame: RIGHT repeats its first refusal and signs nothing above it', async () => {
+    const { net, old, refusal, answer, finish } = await cross();
+    const sent = await deliver(net, around(old, answer), LATE + 2);
+    expect(refusals(sent)).toEqual(refusals(refusal));
+    await finish(sent, LATE + 3);
+  });
+
+  test('RIGHT frame: LEFT refuses the next one too and does not dispute', async () => {
+    const { net, payment, answer, finish } = await cross();
+    const later = LATE + 1 + 30_001;
+    const again = await deliver(net, inOneFrame(answer), later);
+    await finish(await deliver(net, around(payment, again), later + 1), later + 2);
+  });
+});
+
 // Counterexample: LEFT submits the settlement and then disputes with the old
 // balances that RIGHT signed above it.
 test('RIGHT never signs the old state above its own settlement Hanko', async () => {
@@ -531,20 +568,73 @@ test('RIGHT never signs the old state above its own settlement Hanko', async () 
   expect(safeStringify(accountOf(user, hub))).toBe(before);
 });
 
-// Every nonce the peer names here is one that an ordinary input may carry.
-test('a peer that spends the nonces of its Account never halts ours', async () => {
+const forgeProof = async (
+  { env }: Net, from: Party, to: Party, proofBodyHash: string, proofNonce: number, proposerIsLeft: boolean,
+): Promise<AccountDisputeHanko> => {
+  const { state } = accountOf(from, to);
+  const hash = createDisputeProofHashWithNonce(state, proofBodyHash, state.domain, proofNonce, proposerIsLeft);
+  const [hanko] = await signEntityHashes(env, from.id, from.signer, [hash]);
+  return { hanko: hanko!, hash, proofBodyHash, proofNonce, proposerIsLeft };
+};
+const standalone = (from: Party, to: Party, disputeHanko: AccountDisputeHanko): Sent[] => {
+  const { state: { domain, disputeConfig, watchSeed } } = accountOf(from, to);
+  return [{ to: to.id, txs: [{ type: 'accountInput', data: {
+    kind: 'dispute', fromEntityId: from.id, toEntityId: to.id, domain, disputeConfig, watchSeed, disputeHanko,
+  } }] }];
+};
+
+// Counterexample: a peer signs the committed state at the last nonce. We can
+// answer once; the next frame, sent without any proof, halts our Runtime.
+test('a peer cannot spend the nonces of its Account with one proof', async () => {
   const net = await openNet(false);
   const { hub, user } = net;
-  await settle(net, await hubPolicy(net, 1n, START), START);
-  const last = Number.MAX_SAFE_INTEGER - 3;
-  putAccount(user, hub, { ...accountOf(user, hub), counterpartyDisputeProofNonce: last });
-  const own = accountOf(hub, user);
-  putAccount(hub, user, { ...own, proofHeader: { ...own.proofHeader, nextProofNonce: last } });
-  const sent = toUser(net, await hubPolicy(net, 9n, START + 1));
+  const { currentDisputeProofBodyHash: body } = accountOf(hub, user);
+  for (const nonce of [Number.MAX_SAFE_INTEGER - 3, 5_000]) {
+    const before = safeStringify(accountOf(hub, user));
+    expect(await refusalKind(net, standalone(user, hub, await forgeProof(net, user, hub, body!, nonce, false)), START + 1))
+      .toMatch(/^malformed-ingress:.*DISPUTE_HANKO_NONCE_SKIPS_AHEAD/);
+    expect(safeStringify(accountOf(hub, user))).toBe(before);
+  }
+  await expectBothDirectionsPay(net, START + 2);
+});
+
+// Counterexample: the peer refuses F, then signs the state of the dropped F. We
+// stored that as our exit proof, so a later frame that reaches the same state
+// could commit below our own Hanko on the old one.
+test('a proof of a dropped frame never replaces the proof of the committed state', async () => {
+  const net = await openNet(true);
+  const { hub, user } = net;
+  const sent = await propose(net, user, hub, [fundTx(net)], START + 1);
+  const { pendingFrame: _frame, pendingAccountInput: _input, ...proposed } = accountOf(user, hub);
+  const [refusal] = refusals(await deliver(net, sent, LATE));
+  expect(refusal!.proofBodyHash).not.toBe(proposed.currentDisputeProofBodyHash!);
+  // The user has withdrawn F and proposes nothing new yet.
+  putAccount(user, hub, { ...proposed, mempool: [], counterpartyDisputeProofHanko: refusal!.hanko!, counterpartyDisputeHash: refusal!.hash,
+    counterpartyDisputeProofNonce: refusal!.proofNonce, counterpartyDisputeProofBodyHash: refusal!.proofBodyHash, counterpartyDisputeProofProposerIsLeft: refusal!.proposerIsLeft });
   const before = safeStringify(accountOf(user, hub));
-  expect(await refusalKind(net, sent, LATE)).toMatch(/^malformed-ingress:/);
+  const dropped = standalone(hub, user, await forgeProof(net, hub, user, proposed.currentDisputeProofBodyHash!, refusal!.proofNonce + 1, false));
+  expect(await refusalKind(net, dropped, LATE + 1)).toMatch(/^malformed-ingress:.*DISPUTE_HANKO_PROOFBODY_MISMATCH/);
   expect(safeStringify(accountOf(user, hub))).toBe(before);
-  expectActive(net);
+});
+
+// Counterexample: RIGHT loses a collision to LEFT at nonce N and holds LEFT's
+// proof (N, LEFT), which beats its own dropped (N, RIGHT). LEFT then signs the
+// same state as (N, RIGHT). Stored, that one no longer beats the dropped frame.
+test('a frame whose proof names the other side as its proposer is refused', async () => {
+  const net = await openNet(false);
+  const { hub, user } = net;
+  const sent = toUser(net, await hubPolicy(net, 1n, START + 1));
+  const before = safeStringify(accountOf(user, hub));
+  for (const { data } of sent.flatMap(({ txs }) => txs.filter(tx => tx.type === 'accountInput'))) {
+    if (data.kind !== 'ack_frame') throw new Error('TEST_FRAME_EXPECTED');
+    const { proofBodyHash, proofNonce } = data.proposal.disputeHanko!;
+    const forged = { ...data, proposal: { ...data.proposal, disputeHanko: await forgeProof(net, hub, user, proofBodyHash, proofNonce, false) } };
+    expect(await refusalKind(net, [{ to: user.id, txs: [{ type: 'accountInput', data: forged }] }], START + 2))
+      .toMatch(/^malformed-ingress:.*DISPUTE_HANKO_PROPOSER_ROLE_MISMATCH/);
+  }
+  expect(safeStringify(accountOf(user, hub))).toBe(before);
+  await settle(net, sent, START + 3);
+  await expectBothDirectionsPay(net, START + 4);
 });
 
 test('an opening frame holds nothing a clock can refuse, so an offline peer can open later', async () => {

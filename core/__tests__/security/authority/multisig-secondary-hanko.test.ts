@@ -1,3 +1,4 @@
+import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import { describe, expect, test } from 'bun:test';
 import { accountInputProposal } from '../../../account/consensus/flush';
 import { replaceLocalDisputeDraft } from '../../../account/consensus/dispute/hanko';
@@ -350,7 +351,7 @@ describe('multisig secondary Hanko production', () => {
     target.state = createEntityFrameCandidateState(target.state);
     const account = getEntityAccountForWrite(target.state.accounts, source.entityId);
     if (!account) throw new Error('TEST_TARGET_ACCOUNT_MISSING');
-    const proofBodyHash = digest('b');
+    const { proofBodyHash } = buildAccountProofBodyFromJurisdictions(source.env.state, account);
     const proofNonce = 1;
     const proposerIsLeft = source.entityId === account.state.leftEntity;
     const disputeHash = createDisputeProofHashWithNonce(

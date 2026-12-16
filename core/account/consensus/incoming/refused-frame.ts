@@ -15,13 +15,12 @@
  * payer. P kept G, reveals the secret on chain and takes the lock, and Q has no
  * newer Hanko of P. So Q keeps G and sends it again behind the refusal. G is now
  * below the refusal that Q signed and can never commit. The same rule applies in
- * the other direction: LEFT signs H above both, and Q drops G.
+ * the other direction: LEFT signs H above both, Q drops G and signs it again.
  */
-import type { AccountDisputeHanko, AccountFrame, AccountInput, AccountReplica } from '../../../types/account';
+import type { AccountDisputeHanko, AccountInput, AccountReplica } from '../../../types/account';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { copyAccountDisputeConfig, copyAccountStateDomain } from '../../../protocol/state/account-input-clone';
-import { getMinimumSafeSettlementNonce, isExecutableAccountNonce } from '../../../protocol/settlement/operations';
-import { MAX_REFUSED_PROOF_NONCE_STEP, REFUSED_FRAME_MIN_AGE_MS } from '../constants';
+import { REFUSED_FRAME_MIN_AGE_MS } from '../constants';
 import { accountInputProposal } from '../flush';
 import { isClockRefusableAccountTx } from '../dispute/deadline-policy';
 import {
@@ -43,15 +42,26 @@ const hasSignedSettlement = (account: AccountReplica): boolean =>
   account.state.settlementWorkspace?.nonceAtSign !== undefined
   || Boolean(account.pendingFrame?.accountTxs.some(tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko'));
 
-/** RIGHT signed this frame and then refused a frame of LEFT with a stronger proof. */
-export const isBelowOwnRefusal = (
+/**
+ * RIGHT signed this frame below a refusal: below its own later refusal of a LEFT
+ * frame, or before it saw our latest one. We never ACK it, whatever it carries.
+ * While LEFT has a frame of its own pending, it ignores RIGHT's anyway.
+ */
+export const isBelowRefusal = (
   account: AccountReplica,
   frameProof: AccountDisputeHanko | undefined,
   proposerIsLeft: boolean,
-): boolean => !proposerIsLeft && frameProof !== undefined && beatsDisputeProof({
-  nonce: Number(account.counterpartyDisputeProofNonce ?? 0),
-  proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft === true,
-}, { nonce: frameProof.proofNonce, proposerIsLeft });
+): boolean => {
+  if (proposerIsLeft || !frameProof) return false;
+  const frame = { nonce: frameProof.proofNonce, proposerIsLeft };
+  return beatsDisputeProof({
+    nonce: Number(account.counterpartyDisputeProofNonce ?? 0),
+    proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft === true,
+  }, frame) || !account.pendingFrame && !beatsDisputeProof(frame, {
+    nonce: Number(account.currentDisputeProofNonce ?? 0),
+    proposerIsLeft: account.currentDisputeProofProposerIsLeft,
+  });
+};
 
 /**
  * We signed H above our own pending frame G, and the peer may hold both Hankos.
@@ -75,20 +85,15 @@ export const refuseStaleFrame = (
   reason: string,
   events: string[],
 ): HandleAccountInputResult => {
-  const reject = () => rejectAccountInput('ACCOUNT_INPUT_FRAME_DEADLINE_INVALID', reason, events);
-  // No signed state exists before H=1. F was never replayed, so its nonce is
-  // only a claim: without the limit a peer could spend every nonce of the
-  // Account with one frame.
-  if (
-    account.currentHeight === 0
-    || hasSignedSettlement(account)
-    || !frameProof
-    || frameProof.nonce > getMinimumSafeSettlementNonce(account) + MAX_REFUSED_PROOF_NONCE_STEP
-  ) return reject();
+  // No signed state exists before H=1.
+  if (account.currentHeight === 0 || hasSignedSettlement(account) || !frameProof) {
+    return rejectAccountInput('ACCOUNT_INPUT_FRAME_DEADLINE_INVALID', reason, events);
+  }
 
-  // Above every proof of P: F itself, and a refusal that P signed after F.
-  const nonce = 1 + Math.max(frameProof.nonce, Number(account.counterpartyDisputeProofNonce ?? 0));
-  if (!isExecutableAccountNonce(nonce + 1)) return reject();
+  // Above F. A RIGHT frame may be older than RIGHT's own refusal: then above that
+  // one too. A late copy of a LEFT frame must not raise the nonce: LEFT may have
+  // signed its next frame already.
+  const nonce = 1 + Math.max(frameProof.nonce, proposerIsLeft ? 0 : Number(account.counterpartyDisputeProofNonce ?? 0));
   const { proofBodyHash } = buildAccountProofBodyFromJurisdictions(jurisdictions, account);
   const hash = createDisputeProofHashWithNonce(
     account.state, proofBodyHash, getAccountStateDomain(account.state), nonce, proposerIsLeft,
@@ -120,9 +125,6 @@ export const refuseStaleFrame = (
   });
 };
 
-const isWithdrawable = (frame: AccountFrame): boolean =>
-  frame.accountTxs.length > 0 && frame.accountTxs.every(isClockRefusableAccountTx);
-
 /** Undefined when this proof does not refuse our pending frame. */
 export const withdrawRefusedFrame = (
   jurisdictions: AccountJurisdictionView,
@@ -132,16 +134,19 @@ export const withdrawRefusedFrame = (
   events: string[],
 ): HandleAccountInputResult | undefined => {
   const pending = account.pendingFrame;
-  const belowOwnProof = isPendingBelowOwnProof(account);
+  if (!pending) return undefined;
+  const clockRefusable = pending.accountTxs.length > 0 && pending.accountTxs.every(isClockRefusableAccountTx);
+  // RIGHT may lose any frame to LEFT at any time, so it can drop any. An honest
+  // RIGHT refuses only clock-priced frames of LEFT.
+  const localIsLeft = account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
   if (
-    !pending
-    || !(belowOwnProof || isWithdrawable(pending))
+    (localIsLeft && !clockRefusable)
     || hasSignedSettlement(account)
     || proof.nonce !== Number(account.currentDisputeProofNonce ?? 0) + 1
     || proof.proofBodyHash.toLowerCase()
       !== buildAccountProofBodyFromJurisdictions(jurisdictions, account).proofBodyHash.toLowerCase()
   ) return undefined;
-  if (!belowOwnProof && entityTimestamp - pending.timestamp < REFUSED_FRAME_MIN_AGE_MS) {
+  if (clockRefusable && !isPendingBelowOwnProof(account) && entityTimestamp - pending.timestamp < REFUSED_FRAME_MIN_AGE_MS) {
     events.push(`⏳ Frame ${pending.height} refused while fresh: the clocks disagree, waiting for the next resend`);
     return accountInputApplied({ events });
   }

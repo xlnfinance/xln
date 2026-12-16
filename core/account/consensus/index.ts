@@ -997,8 +997,10 @@ const handleStandaloneDispute = async (
     // The transport may repeat or reorder an honest refusal. A proof we hold, one
     // below it, or one not above our pending frame changes nothing and is no fault.
     if (disputeHanko && (
-      disputeHanko.hash === account.counterpartyDisputeHash
-      || disputeHanko.nonce < Number(account.counterpartyDisputeProofNonce ?? 0)
+      !beatsDisputeProof(disputeHanko, {
+        nonce: Number(account.counterpartyDisputeProofNonce ?? 0),
+        proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft,
+      })
       || (account.pendingFrame && disputeHanko.nonce <= Number(account.currentDisputeProofNonce ?? 0))
     )) return accountInputApplied({ events });
     const withdrawn = disputeHanko && withdrawRefusedFrame(
@@ -1017,8 +1019,10 @@ const handleStandaloneDispute = async (
         events,
       );
     }
+    // The committed state, not our last proof: that one may belong to a frame the
+    // peer refused, and its proof of a dropped state must not become our exit.
     const hankoError = getDisputeHankoRequirementError(
-      account.currentDisputeProofBodyHash,
+      buildAccountProofBodyFromJurisdictions(context, account).proofBodyHash,
       account.counterpartyDisputeProofBodyHash,
       account.counterpartyDisputeProofNonce,
       Number(account.state.jNonce ?? 0),
