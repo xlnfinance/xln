@@ -61,12 +61,12 @@ class TsAccountWorkerThread {
 
   constructor(slot: number) {
     this.#slot = slot;
-    // Bun resolves the source module beside the parent directory. A production
-    // browser loads the separately bundled worker from the same public origin;
-    // module workers accept the retained import.meta of shadow instrumentation.
+    // Bun resolves the source module beside the parent directory. A browser loads
+    // the separately bundled worker that was released beside this bundle, under
+    // the same version; module workers accept shadow instrumentation's import.meta.
     const location = Reflect.get(globalThis, 'location') as { origin?: unknown } | undefined;
     const workerUrl = typeof location?.origin === 'string'
-      ? new URL('/account-worker.js', location.origin)
+      ? new URL(`./account-worker.js${new URL(import.meta.url).search}`, import.meta.url)
       : new URL('../worker.ts', import.meta.url);
     this.#worker = new Worker(workerUrl, { type: 'module' });
     this.#worker.onmessage = (event: MessageEvent<unknown>) => {

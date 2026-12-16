@@ -43,6 +43,15 @@ export const claimChainCatchupOwnership = (ownsSession: () => boolean): (() => b
   return () => activeCatchup === claim && ownsSession();
 };
 
+const MAX_NODE_LAG_MINUTES = 10;
+
+/** A node that stopped following its chain still answers, and hides a dispute from a wallet that goes live on it. */
+export const assertNodeFollowsChain = (network: string, tipSeconds: number, nowMs = Date.now()): void => {
+  const minutes = Math.floor((nowMs / 1000 - tipSeconds) / 60);
+  if (minutes > MAX_NODE_LAG_MINUTES)
+    throw new Error(`The ${network} node is ${minutes.toLocaleString('en-US')} minutes behind its network. Choose another RPC in Settings.`);
+};
+
 const authenticatedThrough = (status: DrainStatus): number =>
   Math.min(
     status.targetBlock,

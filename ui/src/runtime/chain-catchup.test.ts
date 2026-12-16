@@ -9,6 +9,7 @@ import {
 import { createEmptyEnv, startRuntimeLoop, stopRuntimeLoopAndWait } from '@xln/core/runtime';
 import { getRuntimeCommandReadiness } from '@xln/core/runtime/replica/lifecycle';
 import {
+  assertNodeFollowsChain,
   chainSyncText,
   claimChainCatchupOwnership,
   createChainCatchupProbe,
@@ -329,4 +330,11 @@ test('a replaced session cannot publish into the new session view or open its fe
   expect(opened).toBe(false);
   expect(started).toBe(false);
   expect(env.infrastructure?.entityInputsReady).toBe(false);
+});
+
+test('a node that stopped following its chain is refused, one that follows is not', () => {
+  const now = 1_797_000_000_000;
+  expect(() => assertNodeFollowsChain('Ethereum', now / 1000 - 60, now)).not.toThrow();
+  expect(() => assertNodeFollowsChain('Ethereum', now / 1000 - 3_600, now)).toThrow('60 minutes behind');
+  expect(() => assertNodeFollowsChain('Ethereum', 0, now)).toThrow('behind its network');
 });

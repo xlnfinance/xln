@@ -24,6 +24,15 @@ export function mountWallet(shell: string, presentation?: WalletPresentation, ba
   const root = document.getElementById('root');
   if (!root) throw new Error('UI_ROOT_MISSING');
 
+  // Account proofs live only in this browser: ask it not to evict them, and keep the page that can
+  // use them, so the owner can leave even when nobody serves this address any more.
+  if (import.meta.env.PROD && 'serviceWorker' in navigator && window.location.protocol !== 'chrome-extension:') {
+    void navigator.storage.persist();
+    navigator.serviceWorker
+      .register(`${import.meta.env.BASE_URL}offline-worker.js`)
+      .catch(error => console.error('[xln] this wallet has no offline copy', error));
+  }
+
   createRoot(root).render(
     <StrictMode>
       <BrowserRouter basename={basename}>

@@ -6,6 +6,7 @@ import { HDNodeWallet } from 'ethers';
 import { runtimeIdForSeed } from './keys';
 import { prepareAccountRoutes } from './account-routes';
 import {
+  assertNodeFollowsChain,
   assertSessionOwned,
   claimChainCatchupOwnership,
   CHAIN_CATCHUP_POLL_MS,
@@ -19,7 +20,7 @@ import {
   hydrateJurisdictionPolicyDefaults,
 } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
 import { sendRuntimeInput } from './commands';
-import { getXLN, peekXLN, setRuntimeDeployVersion } from './xln-loader';
+import { getXLN, peekXLN } from './xln-loader';
 import { finalizeHostedBoot, rollbackFailedBoot } from './boot-transaction';
 import type { RuntimeRecoveryCandidate } from './restore';
 import { connectEmbedded, getEmbeddedEnv, lockEmbeddedRuntime, requireAdapter } from './adapter';
@@ -227,7 +228,6 @@ export async function detectStack(apiBase: string = window.location.origin): Pro
     development: import.meta.env.DEV,
     hostname: window.location.hostname,
   });
-  if (preflight.version) setRuntimeDeployVersion(preflight.version);
   if (!Array.isArray(payload['hubs'])) throw new Error('HUBS_RESPONSE_INVALID');
   const hubs: StackHub[] = payload['hubs']
     .map(raw => asRecord(raw))
@@ -368,6 +368,8 @@ export async function resumeWalletChainCatchup(env: RuntimeReplica, stack: Stack
     xln.setRuntimeDeliveryReady(env, false);
     const owners = [...env.state.eReplicas.values()];
     if (!owners.length) throw new Error('WALLET_CHAIN_OWNERS_MISSING');
+    const nameOf = (chainId: number): string =>
+      [...env.state.jReplicas.values()].find(chain => chain.chainId === chainId)?.name ?? `Chain ${chainId}`;
     const targets = await Promise.all(
       owners.map(async owner => {
         const adapter = xln.getEntityJAdapter(env, owner.entityId, owner.signerId);
@@ -377,11 +379,11 @@ export async function resumeWalletChainCatchup(env: RuntimeReplica, stack: Stack
         const depth = Number(adapter.getFinalityDepth());
         if (!Number.isSafeInteger(head) || head < 0 || !Number.isSafeInteger(depth) || depth < 0)
           throw new Error(`J_WATCHER_TARGET_INVALID:${head}:${depth}`);
+        // Only a local chain finalizes at once, and only a local chain may stand still.
+        if (depth > 0) assertNodeFollowsChain(nameOf(adapter.chainId), (await adapter.provider.getBlock('latest'))?.timestamp ?? 0);
         return { adapter, targetBlock: Math.max(0, head - depth) };
       }),
     );
-    const nameOf = (chainId: number): string =>
-      [...env.state.jReplicas.values()].find(chain => chain.chainId === chainId)?.name ?? `Chain ${chainId}`;
     // A lock or a replacement session detaches this env; its catch-up then ends silently.
     const probe = createChainCatchupProbe(xln, env, targets, nameOf, useApp.getState().setChainSync, owns);
     await openAfterChainCatchup(

@@ -14,6 +14,7 @@ import {
   replaceRpcFromSettings,
   rpcBody,
   since,
+  stopPageServer,
   stopTargets,
   walletNetworks,
 } from './hub-outage';
@@ -201,7 +202,9 @@ test(
       expect(await contract._reserves(wallet.entityId, 1)).toBe(0n);
       save();
 
-      // Over a 25 h window the owner will reopen the wallet; every named service stays down.
+      // Over a 25 h window the owner will reopen the wallet; every named service stays down
+      // and nobody serves the page itself any more.
+      evidence['pageServer'] = await stopPageServer(page, baseURL!);
       const reloadAt = performance.now();
       await page.reload();
       await page.getByRole('button', { name: 'Continue', exact: true }).click({ timeout: 30_000 });

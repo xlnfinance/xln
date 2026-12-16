@@ -2,6 +2,7 @@ import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import { ledgerDevEntry } from './tools/ledger-dev.ts';
 import { hostedWalletPreview } from './tools/hosted-wallet-preview.ts';
+import { offlineCopy, runtimeDigest } from './tools/offline-copy.ts';
 import { createReadStream, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -60,9 +61,12 @@ const configuredBase = process.env['XLN_UI_BASE'];
  */
 const stackOrigin = process.env['XLN_UI_STACK_ORIGIN'] ?? (process.env['API_PORT'] ? `http://127.0.0.1:${process.env['API_PORT']}` : '');
 
-export default defineConfig(({ mode }) => {
+const publicDir = fileURLToPath(new URL('./public', import.meta.url));
+
+export default defineConfig(({ command, mode }) => {
+	const runtimeVersion = command === 'build' ? runtimeDigest(publicDir) : '';
 	const base = configuredBase ?? (mode === 'ui2' ? '/ui2/' : '/');
-	const runtimeDir = sharedBundleDir ?? (mode === 'ui2' ? fileURLToPath(new URL('./public', import.meta.url)) : undefined);
+	const runtimeDir = sharedBundleDir ?? (mode === 'ui2' ? publicDir : undefined);
 	return {
 		...(mode === 'ui2' ? { root: fileURLToPath(new URL('./ui2', import.meta.url)), publicDir: '../public' } : {}),
 		...(mode === 'ios' ? { root: fileURLToPath(new URL('./native', import.meta.url)), publicDir: '../public' } : {}),
@@ -76,9 +80,10 @@ export default defineConfig(({ mode }) => {
 		define: {
 			__XLN_UI_DIAGNOSTICS__: JSON.stringify(process.env['XLN_UI_DIAGNOSTICS'] === '1'),
 			__XLN_STACK_ORIGIN__: JSON.stringify(stackOrigin),
+			__XLN_RUNTIME_DIGEST__: JSON.stringify(runtimeVersion),
 			'process.env.NODE_ENV': JSON.stringify(process.env['NODE_ENV'] ?? 'development'),
 		},
-		plugins: [react(), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : [])],
+		plugins: [react(), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : []), ...(mode === 'ios' ? [] : [offlineCopy(publicDir, runtimeVersion)])],
 		server: {
 			port: 5183,
 			strictPort: true,

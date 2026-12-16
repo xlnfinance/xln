@@ -84,6 +84,15 @@ export const outageTargets = async (
   ].map(target => ({ ...target, ports: listeners(target.pid) }));
 };
 
+/** The page's own server dies too: from here only the copy kept in this browser can open the wallet. */
+export const stopPageServer = async (page: Page, baseURL: string): Promise<string> => {
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+  await stop(listenerPid(Number(new URL(baseURL).port)));
+  const result = await probe(baseURL);
+  expect(result.startsWith('unreachable')).toBe(true);
+  return result;
+};
+
 /** Prove every target port refuses and the settlement chain still answers. */
 export const proveDown = async (
   targets: readonly OutageTarget[],

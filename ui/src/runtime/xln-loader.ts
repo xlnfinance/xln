@@ -12,31 +12,17 @@ export function peekXLN(): XLNModule | null {
 /**
  * The canonical browser runtime bundle for this page load. Values come from
  * /runtime.js (built by scripts/build-runtime.sh before every dev/build run);
- * types come from ../runtime source. Versioned by deployVersion when known so
- * repeat logins hit HTTP + V8 bytecode cache while redeploys bust immediately.
+ * types come from ../runtime source. A release names the digest of the bundle it
+ * was built with, so the page never runs another release's core.
  */
+declare const __XLN_RUNTIME_DIGEST__: string;
 let runtimeUrl: string | null = null;
-let deployVersion: string | null = null;
 
-const readStoredDeployVersion = (): string | null => {
-	try {
-		const stored = typeof localStorage !== 'undefined' ? String(localStorage.getItem('xln-deploy-version') || '').trim() : '';
-		return stored || null;
-	} catch {
-		return null;
-	}
-};
-
-export function setRuntimeDeployVersion(version: string): void {
-	const clean = version.trim();
-	if (clean && !runtimeUrl) deployVersion = clean;
-}
-
-const resolveRuntimeUrl = (): string => {
-	const version = deployVersion ?? readStoredDeployVersion();
-	const tag = version ? encodeURIComponent(version) : String(Date.now());
-	return (runtimeUrl ??= new URL(`${import.meta.env.BASE_URL}runtime.js?v=${tag}`, window.location.origin).href);
-};
+const resolveRuntimeUrl = (): string =>
+	(runtimeUrl ??= new URL(
+		`${import.meta.env.BASE_URL}runtime.js?v=${__XLN_RUNTIME_DIGEST__ || Date.now()}`,
+		window.location.origin,
+	).href);
 
 /**
  * Evaluate the bundle before the caller needs it (while Gate is shown), so the
@@ -65,10 +51,8 @@ export async function getXLN(): Promise<XLNModule> {
 	try {
 		return await loadPromise;
 	} catch (error) {
-		// A module map may retain a failed fetch; a retry asks for a fresh URL.
 		loadPromise = null;
 		runtimeUrl = null;
-		deployVersion = null;
 		throw error;
 	}
 }

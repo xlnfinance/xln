@@ -73,7 +73,7 @@ export function Gate() {
     let alive = true;
     setStack(undefined);
     setDiscoveryError(null);
-    // Warm runtime.js immediately in parallel with discovery (versioned by stored deployVersion).
+    // Warm runtime.js immediately in parallel with discovery.
     warmXLN();
     void discover().then(result => {
       if (!alive) return;

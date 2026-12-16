@@ -4,6 +4,7 @@ import { createEmptyEnv } from '../../../runtime';
 import { getLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import { replaceJurisdictionRpc } from '../../../runtime/recovery/j-rpc-replace';
 import { connectVerifiedJAdapter } from '../../../runtime/recovery/j-adapter-restore';
+import { safeStringify } from '../../../protocol/serialization';
 import { createTestJReplica } from '../../helpers/j-replica';
 import { startRuntimeAdapterRpc } from '../../helpers/runtime-jadapter';
 
@@ -193,7 +194,7 @@ describe('wallet restore during an RPC outage', () => {
       const { createTestJReplica } = await import('./core/__tests__/helpers/j-replica');
       const replica = createTestJReplica({
         name: 'Tron', chainId: 728126428, rpcs: ['http://127.0.0.1:9/rpc2'],
-        contracts: ${JSON.stringify(contracts)}, watcherReceiptCommitment: 'tron-rpc-attested',
+        contracts: ${safeStringify(contracts)}, watcherReceiptCommitment: 'tron-rpc-attested',
       });
       const adapter = await connectVerifiedJAdapter(createEmptyEnv('tron-outage'), 'Tron', replica, {
         attempts: 1, tolerateUnreachable: true,
