@@ -99,10 +99,14 @@ const createPeer = async (
   const env = createEmptyEnv(`${hub.seed}:${name}`);
   env.state.timestamp = hub.env.state.timestamp;
   env.scenarioMode = true;
+  // Every Runtime pays for its own transactions. Two of them on one account would race for its nonce.
+  const payer = new ethers.Wallet(ethers.hexlify(getSignerPrivateKey(env, '1')));
+  await (await hub.adapter.signer.sendTransaction({ to: payer.address, value: ethers.parseEther('1') })).wait();
   const adapter = await createJAdapter({
     mode: 'rpc',
     chainId: jurisdiction.chainId,
     rpcUrl: jurisdiction.address,
+    privateKey: payer.privateKey,
     fromReplica: {
       contracts: { ...hub.adapter.addresses },
       entityRegistryDeploymentBlock: hub.adapter.entityRegistryDeploymentBlock,

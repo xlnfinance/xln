@@ -255,6 +255,19 @@ export async function htlcAckRecovery(runtimeReplica: RuntimeReplica): Promise<R
       for (const actor of actors) await processRuntime(actor.env);
       await new Promise(resolve => setTimeout(resolve, 5));
     }
+    // Her own dispute start lost to the Hub's. The newer proof queued in its place must still reach the chain.
+    const aliceDispute = () => recoveryReplica(alice).state.accounts.get(hub.id)?.activeDispute;
+    for (let i = 0; i < 25 && aliceDispute()?.selectedCounterNonce === undefined; i++) {
+      await alice.adapter.pollNow?.();
+      for (const actor of actors) await processRuntime(actor.env);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const answered = aliceDispute();
+    assert(
+      answered !== undefined && (answered.selectedCounterNonce ?? 0) > answered.initialNonce,
+      "Alice's newer proof must be registered on the real J",
+      alice.env,
+    );
     network.assertHealthy();
     for (const actor of actors) assertRuntimeIdle(actor.env, `HTLC recovery ${actor.id}`);
     console.log(`HTLC_ACK_RECOVERY_OK:route=3 sovereignRuntimes=3 preimage=retained wake=${wakeAt} realJDisputes=1`);
