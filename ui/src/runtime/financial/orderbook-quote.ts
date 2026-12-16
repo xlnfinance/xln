@@ -11,12 +11,14 @@ import {
 } from '@xln/core/books/swap/types';
 import type { BookView } from './orderbook';
 
-/** The smallest amount to pay that still makes one whole lot on both sides of the trade at this price. */
-export function smallestGiveAtPrice(priceTicks: bigint, dimensions: Required<SwapTokenDimensions>): bigint {
+/** Round the hub's quote minimum up to whole exact lots, then express it in the asset being paid. */
+export function smallestGiveAtPrice(priceTicks: bigint, dimensions: Required<SwapTokenDimensions>, minQuote = 0n): bigint {
   const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(dimensions.side, dimensions);
   const base = getSwapLotScaleForDecimals(baseTokenDecimals) *
     getSwapExactQuoteLotMultipleAtPriceForDimensions(baseTokenDecimals, quoteTokenDecimals, priceTicks);
-  return dimensions.side === 1 ? base : quoteAmountAtPriceForDecimals(baseTokenDecimals, quoteTokenDecimals, base, priceTicks);
+  const quote = quoteAmountAtPriceForDecimals(baseTokenDecimals, quoteTokenDecimals, base, priceTicks);
+  const lots = minQuote > 0n ? (minQuote + quote - 1n) / quote : 1n;
+  return lots * (dimensions.side === 1 ? base : quote);
 }
 
 /** The same best-level indicative quote for native and web tickets. Execution still uses prepareSwapOrder. */
@@ -61,7 +63,7 @@ export function swapMinimumError(
   const isGivingQuote = crossSourceIsBase !== undefined ? !crossSourceIsBase : giveTokenId === book.quoteTokenId;
   const quoteAmount = isGivingQuote ? prepared.effectiveGive : prepared.effectiveWant;
   return quoteAmount < book.minTradeSize
-    ? `The smallest swap here is ${formatAmount(book.minTradeSize, quote.decimals, quote.decimals)} ${quote.symbol}; yours rounds down to ${formatAmount(quoteAmount, quote.decimals, quote.decimals)} ${quote.symbol}. Enter a little more.`
+    ? `Your order rounds down to ${formatAmount(quoteAmount, quote.decimals, quote.decimals)} ${quote.symbol}, below the market minimum of ${formatAmount(book.minTradeSize, quote.decimals, quote.decimals)} ${quote.symbol}.`
     : null;
 }
 

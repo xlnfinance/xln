@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 // @ts-expect-error The exchange page is plain browser JavaScript without type declarations.
 import { pairFor, preview, readBook, shortfall } from '../static/market.js';
+// @ts-expect-error The delivery page is plain browser JavaScript without type declarations.
+import { withdrawalSource } from '../static/delivery/delivery.js';
 
 const config = {
   feeBps: 10,
@@ -22,16 +24,40 @@ const config = {
   ],
 };
 const pair = pairFor(config, 'BTC-USDC');
+
+const holding = (btc: string, usdc = '10000000') => ({
+  portfolio: [
+    { symbol: 'BTC', available: btc },
+    { symbol: 'USDC', available: usdc },
+  ],
+});
+
+test('withdrawal starts from available direct funds and keeps an explicit choice only for its owner', () => {
+  const choices = config.assets.map(row => ({ ...row, rail: row.symbol === 'BTC' ? 'native' : 'xln' }));
+  const sources = choices.map(row => row.symbol);
+  const customer = (btc: string, usdc: string) => ({
+    runtimeId: 'alice',
+    delivery: { entityId: 'wallet' },
+    ...holding(btc, usdc),
+  });
+  const both = customer('0.00000001', '0.000001');
+  const chosen = { owner: 'xln.delivery.alice.wallet', symbol: 'BTC' };
+  expect(withdrawalSource(choices, sources, customer('0', '10'))).toBe('USDC');
+  expect(withdrawalSource(choices, sources, customer('0.1', '0'))).toBe('BTC');
+  expect(withdrawalSource(choices, sources, customer('0', '0'))).toBe('BTC');
+  expect(withdrawalSource(choices, sources, both)).toBe('USDC');
+  expect(withdrawalSource(choices, sources, both, chosen)).toBe('BTC');
+  expect(withdrawalSource(choices, sources, customer('0', '10'), chosen)).toBe('BTC');
+  expect(withdrawalSource(choices, sources, { ...both, runtimeId: 'bob' }, chosen)).toBe('USDC');
+  expect(withdrawalSource(choices, sources, { ...both, delivery: { entityId: 'second' } }, chosen)).toBe('USDC');
+  expect(withdrawalSource(choices, ['USDC'], both, chosen)).toBe('USDC');
+  expect(withdrawalSource(choices, [], both, chosen)).toBe('');
+});
+
 const book = readBook(
   { asks: [{ price: '50000', amount: '200' }], bids: [{ price: '49000', amount: '200' }], trades: [] },
   pair,
 );
-const holding = (btc: string) => ({
-  portfolio: [
-    { symbol: 'BTC', available: btc },
-    { symbol: 'USDC', available: '10000000' },
-  ],
-});
 const sellable = (btc: string, amount: string): string | undefined =>
   preview(pair, book, { side: 'buy', quick: true, amount, slippage: '50' }, holding(btc)).rows.find(
     (row: string[]) => row[0] === 'Sellable after this buy',

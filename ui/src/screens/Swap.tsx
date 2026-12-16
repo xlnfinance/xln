@@ -406,13 +406,20 @@ export function Swap() {
     setWantText(giveText);
   };
 
+  const minimumAtPrice = (ticks: bigint): string => {
+    const minimum = mode === 'same' ? book.minTradeSize : null;
+    const amount = smallestGiveAtPrice(ticks, dimensions, minimum ?? 0n);
+    return `${minimum === null ? 'One lot' : 'The smallest order'} at this price is ${amountInputText(amount, giveMeta.decimals)} ${giveMeta.symbol}.`;
+  };
+  const marketError = (): string | null => {
+    if (mode !== 'same' || !prepared) return null;
+    const error = swapMinimumError(book, giveTokenId, prepared, getTokenMeta(book.quoteTokenId, sourceTokens.catalog));
+    if (!error) return swapPriceBandError(book, prepared.priceTicks);
+    return book.minTradeSize === null ? error : `${error} ${minimumAtPrice(prepared.priceTicks)}`;
+  };
+
   const place = async (): Promise<void> => {
-    if (!wallet.frame || !hub || !prepared || !wallet.signerId) return;
-    if (
-      mode === 'same' &&
-      (swapMinimumError(book, giveTokenId, prepared, getTokenMeta(book.quoteTokenId, sourceTokens.catalog)) || swapPriceBandError(book, prepared.priceTicks))
-    )
-      return;
+    if (!wallet.frame || !hub || !prepared || !wallet.signerId || marketError()) return;
     if (mode === 'cross') {
       lastCrossSubmitAt.current = Date.now();
       setLastCrossSettledMs(null);
@@ -588,10 +595,6 @@ export function Swap() {
   const networkLabel = (stack: string): string =>
     wallet.summaries.find(summary => summary.jurisdiction && getJurisdictionStackId(summary.jurisdiction) === stack)
       ?.jurisdiction?.name || stack;
-  const marketError =
-    mode === 'same' && prepared
-      ? (swapMinimumError(book, giveTokenId, prepared, getTokenMeta(book.quoteTokenId, sourceTokens.catalog)) ?? swapPriceBandError(book, prepared.priceTicks))
-      : null;
   const disabledReason =
     (sourceTokens.error ||
       receiveTokens.error ||
@@ -605,7 +608,7 @@ export function Swap() {
         (!targetEntity || !targetHub ? 'Choose an available destination on the same hub runtime' : null)
       : null) ??
     amountError ??
-    marketError ??
+    marketError() ??
     (!hub
       ? 'No hub account to swap through'
       : sameToken
@@ -623,7 +626,7 @@ export function Swap() {
         : !parsedGive
           ? `Enter how much ${giveMeta.symbol} to pay`
           : limitTicks > 0n && !atLimit
-            ? `The smallest order at this price is ${formatAmount(smallestGiveAtPrice(limitTicks, dimensions), giveMeta.decimals, giveMeta.decimals)} ${giveMeta.symbol}. Pay more or choose a rounder price.`
+            ? minimumAtPrice(limitTicks)
             : !parsedWant
               ? mode === 'cross' ? 'Enter the minimum to receive, or a limit price' : 'This book has no price yet. Enter a limit price.'
               : 'This amount is below the smallest step of this market. Enter a larger amount.';

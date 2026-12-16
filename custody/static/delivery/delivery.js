@@ -25,6 +25,18 @@ const statuses = {
   review: 'Held for reconciliation',
 };
 const format = (value, asset) => group(value) + ' ' + asset;
+const deliveryOwner = me =>
+  me?.delivery?.entityId ? 'xln.delivery.' + me.runtimeId + '.' + me.delivery.entityId : null;
+
+export function withdrawalSource(choices, sources, me, selection) {
+  if (selection && selection.owner === deliveryOwner(me) && sources.includes(selection.symbol)) return selection.symbol;
+  // Prefer a funded direct route to converting another asset.
+  const held = choices.filter(
+    row => sources.includes(row.symbol) && money(symbolBalance(me, row.symbol), row.decimals) > 0n,
+  );
+  const first = held.find(row => row.rail === 'xln') ?? held[0];
+  return first?.symbol ?? (sources.includes('BTC') ? 'BTC' : (sources[0] ?? ''));
+}
 
 function explanation(record) {
   const bank = record.source === 'USD';
@@ -64,6 +76,7 @@ export function createDelivery(state, refresh, fund) {
   const status = byId('receive-status');
   const warn = message => text('receive-error', message);
   let owner;
+  let selection;
   let optionsKey;
   let record;
   let tracking;
@@ -106,13 +119,8 @@ export function createDelivery(state, refresh, fund) {
       source.replaceChildren(
         ...sources.map(value => new Option(value === 'USD' ? 'USD · Local bank sandbox' : value + ' · Custody', value)),
       );
-      if (sources.includes(previous)) source.value = previous;
-      else {
-        // Start from money the person holds; an asset that arrives as it is comes before one that is converted.
-        const held = choices.filter(row => money(symbolBalance(state.me, row.symbol), row.decimals) > 0n);
-        const first = held.find(row => row.rail === 'xln') ?? held[0];
-        source.value = first?.symbol ?? (sources.includes('BTC') ? 'BTC' : source.value);
-      }
+      source.value = withdrawalSource(choices, sources, state.me, selection);
+      if (selection && selection.symbol !== source.value) selection = null;
       if (previous && previous !== source.value) amount.value = '';
       const from = choices.find(row => row.symbol === source.value);
       const quoteSymbol = source.value === 'USD' ? 'USDC' : from?.rail === 'xln' ? from.symbol : null;
@@ -318,6 +326,7 @@ export function createDelivery(state, refresh, fund) {
     fund(source.value, 'deposit');
   };
   source.onchange = () => {
+    selection = { owner, symbol: source.value };
     amount.value = '';
     warn('');
     syncForm();
@@ -327,6 +336,8 @@ export function createDelivery(state, refresh, fund) {
     syncForm();
   };
   trigger.onclick = () => {
+    // A deposit may have landed between login and opening the form.
+    if (!selection && !amount.value) optionsKey = null;
     if (!tracking && !record) edit();
     if (!tracking && record?.status === 'review') {
       track(record.id);
@@ -339,8 +350,7 @@ export function createDelivery(state, refresh, fund) {
   };
 
   function render() {
-    const destination = state.config.mode === 'custody' && state.me?.delivery?.entityId;
-    const key = destination ? 'xln.delivery.' + state.me.runtimeId + '.' + destination : null;
+    const key = state.config.mode === 'custody' ? deliveryOwner(state.me) : null;
     show('receive-xln', Boolean(key));
     if (owner !== key) {
       owner = key;
@@ -349,7 +359,9 @@ export function createDelivery(state, refresh, fund) {
       clearInterval(expiry);
       dialog.close();
       setBusy(false);
-      record = tracking = optionsKey = null;
+      record = tracking = optionsKey = selection = null;
+      source.replaceChildren();
+      asset.replaceChildren();
       amount.value = '';
       if (!owner) return;
       try {

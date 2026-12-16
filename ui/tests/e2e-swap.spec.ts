@@ -97,6 +97,16 @@ test(
       .toEqual({ pending: false, mempool: 0 });
     const giveInput = page.getByTestId('swap-give');
     const validGive = await giveInput.inputValue();
+    const limit = page.getByTestId('swap-limit-price');
+    const bestPrice = await limit.inputValue();
+    await limit.fill('2500.5');
+    await giveInput.fill('10');
+    await expect(submit).toBeDisabled();
+    await expect(page.getByTestId('swap-disabled-reason')).toContainText('The smallest order at this price is 10.002 USDC.');
+    await expect(giveInput).toHaveValue('10');
+    await giveInput.fill('10.002');
+    await expect(submit).toBeEnabled();
+    await limit.fill(bestPrice);
     const overCapacity = formatUnits(BigInt(preparedAccount.usdcSpendable) + 1_000_000n, 6);
     for (const [invalidGive, reason] of [['0', 'Enter how much USDC'], ['invalid', 'Enter a valid amount'], [overCapacity, 'Exceeds what you can send']] as const) {
       await giveInput.fill(invalidGive);

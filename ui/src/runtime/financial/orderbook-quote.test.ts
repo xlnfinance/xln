@@ -1,5 +1,5 @@
 import { asTokenDecimals } from '@xln/core/account/tx/units';
-import { requantizeRemainingSwapAtPriceForDimensions } from '@xln/core/books/swap/types';
+import { prepareSwapOrderForDimensions, requantizeRemainingSwapAtPriceForDimensions } from '@xln/core/books/swap/types';
 import { expect, test } from 'bun:test';
 import { quoteAtBestLevel, smallestGiveAtPrice, swapMinimumError, swapPriceBandError } from './orderbook-quote';
 import type { BookView } from './orderbook';
@@ -46,16 +46,17 @@ test('an empty, zero-valued or mismatched market never produces a payable quote'
 
 test('minimum checks the rounded quote amount on either side and fails closed without policy', () => {
   const roundedBuy = { effectiveGive: 9_996_999n, effectiveWant: 3_998_000_000_000_000n };
-  expect(swapMinimumError(book, 1, roundedBuy, usdc)).toBe('The smallest swap here is 10 USDC; yours rounds down to 9.996999 USDC. Enter a little more.');
+  const message = 'Your order rounds down to 9.996999 USDC, below the market minimum of 10 USDC.';
+  expect(swapMinimumError(book, 1, roundedBuy, usdc)).toBe(message);
   expect(
     swapMinimumError(book, 2, { effectiveGive: roundedBuy.effectiveWant, effectiveWant: roundedBuy.effectiveGive }, usdc),
-  ).toBe('The smallest swap here is 10 USDC; yours rounds down to 9.996999 USDC. Enter a little more.');
+  ).toBe(message);
   expect(swapMinimumError(book, 1, { ...roundedBuy, effectiveGive: 10_000_000n }, usdc)).toBeNull();
   expect(swapMinimumError({ ...book, minTradeSize: null }, 1, roundedBuy, usdc)).toBe('Waiting for the market minimum.');
   expect(swapMinimumError({ ...book, minTradeSize: 0n }, 1, roundedBuy, usdc)).toBeNull();
   expect(
     swapMinimumError({ ...book, minTradeSize: 1n }, 1, { effectiveGive: 0n, effectiveWant: 0n }, { decimals: asTokenDecimals(18), symbol: 'ETH' }),
-  ).toBe('The smallest swap here is 0.000000000000000001 ETH; yours rounds down to 0 ETH. Enter a little more.');
+  ).toBe('Your order rounds down to 0 ETH, below the market minimum of 0.000000000000000001 ETH.');
 });
 
 test('price band uses the canonical midpoint and accepts exact boundaries, not one tick outside', () => {
@@ -102,7 +103,7 @@ test('cross-J identical token IDs (USDC<->USDC) use explicit crossSourceIsBase d
 
   expect(
     swapMinimumError(crossUsdcBook, 2, { effectiveGive: 5_000_000n, effectiveWant: 15_000_000n }, usdc, false),
-  ).toBe('The smallest swap here is 10 USDC; yours rounds down to 5 USDC. Enter a little more.');
+  ).toBe('Your order rounds down to 5 USDC, below the market minimum of 10 USDC.');
   expect(
     swapMinimumError(crossUsdcBook, 2, { effectiveGive: 5_000_000n, effectiveWant: 15_000_000n }, usdc, true),
   ).toBeNull();
@@ -114,4 +115,26 @@ test('the smallest order at a price is one exact lot, and one unit less is none'
   const smallest = smallestGiveAtPrice(price, buy);
   expect(requantizeRemainingSwapAtPriceForDimensions(1, 2, smallest, price, buy)?.effectiveGive).toBe(smallest);
   expect(requantizeRemainingSwapAtPriceForDimensions(1, 2, smallest - 1n, price, buy)).toBeNull();
+});
+
+test('the minimum at 2500.5 clears the hub threshold on both sides, one raw unit less fails', () => {
+  const price = 25_005_000n;
+  for (const [give, want, dimensions, expected] of [
+    [1, 2, { giveTokenDecimals: 6, wantTokenDecimals: 18, side: 0 }, 10_002_000n],
+    [2, 1, { giveTokenDecimals: 18, wantTokenDecimals: 6, side: 1 }, 4_000_000_000_000_000n],
+  ] as const) {
+    const minimum = smallestGiveAtPrice(price, dimensions, 10_000_000n);
+    expect(minimum).toBe(expected);
+    expect(smallestGiveAtPrice(price, dimensions, 10_002_000n)).toBe(minimum);
+    const prepare = (amount: bigint) => {
+      const atLimit = requantizeRemainingSwapAtPriceForDimensions(give, want, amount, price, dimensions)!;
+      return prepareSwapOrderForDimensions(give, want, atLimit.effectiveGive, atLimit.effectiveWant, dimensions)!;
+    };
+    const exact = prepare(minimum);
+    expect(exact.effectiveGive).toBe(minimum);
+    expect(swapMinimumError(book, give, exact, usdc)).toBeNull();
+    const below = prepare(minimum - 1n);
+    expect(below.quantizedQuoteAmount).toBe(9_996_999n);
+    expect(swapMinimumError(book, give, below, usdc)).toContain('below the market minimum');
+  }
 });
