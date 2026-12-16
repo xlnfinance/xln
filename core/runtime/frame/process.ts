@@ -99,8 +99,7 @@ const collectRuntimeIngress = async (
   profile.mark('enqueue');
 
   if (!deps.loop.hasRuntimeWork(env)) return { ready: false, outcome: 'no-work' };
-  const gateTimestamp = env.scenarioMode ? (env.state.timestamp ?? 0) : getWallClockMs();
-  if (!deps.loop.isRuntimeFrameReady(env, gateTimestamp)) {
+  if (!deps.loop.isRuntimeFrameReady(env)) {
     return { ready: false, outcome: 'not-ready' };
   }
   profile.mark('frameReady');

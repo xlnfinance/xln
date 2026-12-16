@@ -110,11 +110,9 @@ export function scrubOpsSupersededByObservedCounter(
 }
 
 /**
- * A first Source write is admitted only while this bilateral dispute is
- * active. Once finality clears the Account clock, retrying an unmined Source
- * registration can only revert and poison its whole Entity batch. Target
- * evidence is intentionally preserved because its replaceable slot remains a
- * useful public observation independent of this finished clock.
+ * The contract accepts a Source write with or without a dispute, but once this
+ * bilateral dispute is final the write changes no payout and only costs gas.
+ * Target evidence stays: it is a public observation independent of this clock.
  */
 export function scrubSourceHashLadderRegistrationsForCounterparty(
   batch: JBatch | null | undefined,

@@ -78,6 +78,9 @@ const configureFrameCaps = (state: RuntimeLifecycleState, config?: RuntimeLoopCo
   setPositiveFrameCap(state, 'maxEntityTxsPerFrame', config?.maxEntityTxsPerFrame);
 };
 
+/** A timer stands still while the computer sleeps, so a long wait is cut into short ones that read the clock again. */
+const WALL_CLOCK_RECHECK_MS = 5_000;
+
 const waitForNextRuntimeWork = async (
   env: RuntimeReplica,
   tickDelayMs: number,
@@ -97,9 +100,9 @@ const waitForNextRuntimeWork = async (
   }
   const waitResult = await waitForRuntimeLoopWakeOrTimeout(
     env,
-    Math.max(0, nextDueAt - getWallClockMs()),
+    Math.min(Math.max(0, nextDueAt - getWallClockMs()), WALL_CLOCK_RECHECK_MS),
   );
-  if (waitResult !== 'timeout') return;
+  if (waitResult !== 'timeout' || getWallClockMs() < nextDueAt) return;
   // A timer observes overdue work now; its historical deadline remains wake
   // metadata. Reusing the deadline as ingress time replays every missed retry
   // after downtime and can starve a dispute whose real timeout has passed.

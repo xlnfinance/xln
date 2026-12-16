@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 
 import {
   clearSignerKeys,
@@ -34,7 +34,7 @@ import { mergeOverlayRecordsIntoEnv } from '../../../node/storage/schema/overlay
 import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
-import { getWallClockMs } from '../../../support/time';
+import { getPerfMs, getWallClockMs } from '../../../support/time';
 import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import { rebuildScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
 import { waitForPromiseBeforeTimeout } from '../../../runtime/loop/loop-drain';
@@ -1084,7 +1084,7 @@ describe('runtime ingress timestamp', () => {
       entityInputs: [],
     });
     if (!env.infrastructure) throw new Error('TEST_RUNTIME_INFRASTRUCTURE_MISSING');
-    const cadenceBaseline = Date.now();
+    const cadenceBaseline = getPerfMs();
     env.infrastructure.lastFrameStartedAt = cadenceBaseline;
 
     // Direct callers and the background loop must read the same committed
@@ -1110,10 +1110,24 @@ describe('runtime ingress timestamp', () => {
     const env = createIsolatedEnv('runtime-start-period-elapsed');
     env.runtimeConfig = { minFrameDelayMs: 250, loopIntervalMs: 1 };
     if (!env.infrastructure) throw new Error('TEST_RUNTIME_INFRASTRUCTURE_MISSING');
-    env.infrastructure.lastFrameStartedAt = Date.now() - 300;
+    env.infrastructure.lastFrameStartedAt = getPerfMs() - 300;
 
     expect(getRemainingRuntimeFrameDelayMs(env)).toBe(0);
-    expect(isRuntimeFrameReady(env, Date.now())).toBe(true);
+    expect(isRuntimeFrameReady(env)).toBe(true);
+  });
+
+  test('a system clock set back by minutes does not stretch the pause between frames', () => {
+    const env = createIsolatedEnv('runtime-clock-set-back');
+    env.runtimeConfig = { minFrameDelayMs: 250, loopIntervalMs: 1 };
+    if (!env.infrastructure) throw new Error('TEST_RUNTIME_INFRASTRUCTURE_MISSING');
+    env.infrastructure.lastFrameStartedAt = getPerfMs();
+    try {
+      setSystemTime(Date.now() - 300_000);
+      expect(isRuntimeFrameReady(env)).toBe(false);
+      expect(getRemainingRuntimeFrameDelayMs(env)).toBeLessThanOrEqual(250);
+    } finally {
+      setSystemTime();
+    }
   });
 
   test('runtime frame cadence rejects a checkpoint without its canonical delay', () => {

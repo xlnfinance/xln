@@ -555,7 +555,7 @@ interface RuntimeInfrastructure {
   persistenceQuiescing?: boolean;
   /** Operator/HLT fence: a stopped external watcher must not be resurrected by the Runtime loop. */
   jurisdictionWatchersPaused?: boolean;
-  /** Ephemeral wall-clock start of the most recent committed Runtime frame. */
+  /** Start of the most recent committed Runtime frame on the monotonic clock of this process. */
   lastFrameStartedAt?: number;
   maxEntityInputsPerFrame?: number;
   maxEntityTxsPerFrame?: number;

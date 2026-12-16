@@ -8,7 +8,7 @@ import {
   hasPendingLocalJEvent,
   isFrozenBaseJPrefixRollAuthorized,
 } from '../../jurisdiction/machine/history/j-prefix-consensus.ts';
-import { getWallClockMs } from '../../support/time.ts';
+import { getPerfMs } from '../../support/time.ts';
 import { createStructuredLogger } from '../../support/logger.ts';
 import {
   generateHookPingsWithDeps,
@@ -330,24 +330,6 @@ export const generateHookPings = (
   generateHookPingsWithDeps(env, runtimeWakeDeps, nowMs, queuedAt);
 };
 
-export const isRuntimeFrameReady = (
-  env: RuntimeReplica,
-  now: number,
-): boolean => {
-  if (env.scenarioMode) return true;
-  const periodMs = getRuntimeFramePeriodMs(env);
-  if (periodMs <= 0) return true;
-  const lastFrameStartedAt = ensureRuntimeInfrastructure(env).lastFrameStartedAt;
-  if (
-    typeof lastFrameStartedAt !== 'number' ||
-    !Number.isFinite(lastFrameStartedAt) ||
-    lastFrameStartedAt <= 0
-  ) {
-    return true;
-  }
-  return Math.max(0, now - lastFrameStartedAt) >= periodMs;
-};
-
 export const getRuntimeFramePeriodMs = (env: RuntimeReplica): number => {
   if (env.scenarioMode) return 0;
   const rawDelayMs = ensureRuntimeConfig(env).minFrameDelayMs;
@@ -357,16 +339,12 @@ export const getRuntimeFramePeriodMs = (env: RuntimeReplica): number => {
   return rawDelayMs;
 };
 
+/** The pause between frames follows the monotonic clock: a corrected system clock must not stretch it. */
 export const getRemainingRuntimeFrameDelayMs = (env: RuntimeReplica): number => {
   const periodMs = getRuntimeFramePeriodMs(env);
-  if (periodMs <= 0) return 0;
   const lastFrameStartedAt = ensureRuntimeInfrastructure(env).lastFrameStartedAt;
-  if (
-    typeof lastFrameStartedAt !== 'number' ||
-    !Number.isFinite(lastFrameStartedAt) ||
-    lastFrameStartedAt <= 0
-  ) {
-    return 0;
-  }
-  return Math.max(0, periodMs - Math.max(0, getWallClockMs() - lastFrameStartedAt));
+  if (periodMs <= 0 || lastFrameStartedAt === undefined) return 0;
+  return Math.max(0, Math.ceil(periodMs - (getPerfMs() - lastFrameStartedAt)));
 };
+
+export const isRuntimeFrameReady = (env: RuntimeReplica): boolean => getRemainingRuntimeFrameDelayMs(env) === 0;

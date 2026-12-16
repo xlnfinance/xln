@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 
 import { bootstrapHub } from '../../../scripts/bootstrap-hub';
 import { createEmptyEnv, hasRuntimeWork } from '../../runtime';
+import { getPerfMs } from '../../support/time';
 
 test('hub bootstrap commits config once and preserves idempotence across repeated startup', async () => {
   const seed = 'hub-bootstrap-cadence-regression';
@@ -33,7 +34,7 @@ test('hub bootstrap commits config once and preserves idempotence across repeate
     chainId: 31337,
   });
   if (!env.infrastructure) throw new Error('TEST_RUNTIME_INFRASTRUCTURE_MISSING');
-  env.infrastructure.lastFrameStartedAt = Date.now();
+  env.infrastructure.lastFrameStartedAt = getPerfMs();
 
   const result = await bootstrapHub(env, {
     name: 'Cadence Hub',
