@@ -10,20 +10,23 @@ import type { JAdapter, JAdapterConfig } from '../types';
 const DEFAULT_RPC_POLLING_INTERVAL_MS = 1_000;
 const DEV_RPC_POLLING_INTERVAL_MS = 100;
 
-/**
- * Ethers never reports the block that its first poll finds. A transaction mined just before that poll then waits for the
- * next block, and a chain that makes blocks only for transactions may never have one.
- */
-class BlockSubscriber implements ethers.Subscriber {
-  // A poll that outlives its session keeps its own count and reports nothing.
-  private session: { timer: number | null; reported: number | null } | null = null;
+type ClockRead = (live: () => boolean) => Promise<void>;
 
-  constructor(private readonly provider: ethers.JsonRpcProvider) {}
+/**
+ * Ethers waits on new blocks alone: it never reports the block that its first poll finds, an RPC can show a block before
+ * its receipts, and a chain that makes blocks only for transactions may have no next one. So ask on the clock. A failed
+ * read stays here, because an unhandled rejection ends the process.
+ */
+class ClockSubscriber implements ethers.Subscriber {
+  // A read that outlives its session reports nothing.
+  private session: { timer: number | null } | null = null;
+
+  constructor(private readonly provider: ethers.JsonRpcProvider, private readonly open: () => ClockRead) {}
 
   start(): void {
     if (this.session) return;
-    this.session = { timer: null, reported: null };
-    void this.poll(this.session);
+    this.session = { timer: null };
+    void this.poll(this.session, this.open());
   }
 
   stop(): void {
@@ -40,21 +43,45 @@ class BlockSubscriber implements ethers.Subscriber {
     this.start();
   }
 
-  private async poll(session: NonNullable<BlockSubscriber['session']>): Promise<void> {
+  private async poll(session: { timer: number | null }, read: ClockRead): Promise<void> {
     try {
-      const latest = await this.provider.getBlockNumber();
-      // A lower number means that the chain went back, so its tip is new again.
-      const next = session.reported === null || latest < session.reported ? latest : session.reported + 1;
-      for (let block = next; block <= latest && this.session === session; block += 1) {
-        session.reported = block;
-        await this.provider.emit('block', block);
-      }
+      await read(() => this.session === session);
     } catch (error) {
       // The next poll asks the same endpoint again; whoever waits owns the timeout.
-      rpcLog.debug('block_poll.failed', { error: error instanceof Error ? error.message : String(error) });
+      rpcLog.debug('poll.failed', { error: error instanceof Error ? error.message : String(error) });
     }
     if (this.session !== session) return;
-    session.timer = this.provider._setTimeout(() => void this.poll(session), this.provider.pollingInterval);
+    session.timer = this.provider._setTimeout(() => void this.poll(session, read), this.provider.pollingInterval);
+  }
+}
+
+const blockRead = (provider: ethers.JsonRpcProvider) => (): ClockRead => {
+  let reported: number | null = null;
+  return async live => {
+    const latest = await provider.getBlockNumber();
+    // A lower number means that the chain went back, so its tip is new again.
+    const next = reported === null || latest < reported ? latest : reported + 1;
+    for (let block = next; block <= latest && live(); block += 1) {
+      reported = block;
+      await provider.emit('block', block);
+    }
+  };
+};
+
+const receiptRead = (provider: ethers.JsonRpcProvider, hash: string) => (): ClockRead => async live => {
+  const receipt = await provider.getTransactionReceipt(hash);
+  if (receipt && live()) await provider.emit(hash, receipt);
+};
+
+/** `tx.wait()` drops the promise of its receipt listener. An unread height confirms nothing, and the next poll asks again. */
+class PolledReceipt extends ethers.TransactionReceipt {
+  override async confirmations(): Promise<number> {
+    try {
+      return await super.confirmations();
+    } catch (error) {
+      rpcLog.debug('confirmations.failed', { error: error instanceof Error ? error.message : String(error) });
+      return 0;
+    }
   }
 }
 
@@ -78,8 +105,14 @@ class XlnJsonRpcProvider extends ethers.JsonRpcProvider {
     return super._wrapBlock(value.stateRoot === '0x' ? { ...value, stateRoot: null } : value, network);
   }
 
+  override _wrapTransactionReceipt(value: ethers.TransactionReceiptParams, network: ethers.Network): ethers.TransactionReceipt {
+    return new PolledReceipt(super._wrapTransactionReceipt(value, network), this);
+  }
+
   override _getSubscriber(subscription: ethers.Subscription): ethers.Subscriber {
-    return subscription.type === 'block' ? new BlockSubscriber(this) : super._getSubscriber(subscription);
+    if (subscription.type === 'block') return new ClockSubscriber(this, blockRead(this));
+    if (subscription.type === 'transaction') return new ClockSubscriber(this, receiptRead(this, subscription.hash));
+    return super._getSubscriber(subscription);
   }
 
   override destroy(): Promise<void> {

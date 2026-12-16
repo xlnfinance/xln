@@ -238,3 +238,50 @@ test('a block poll that outlives its subscription hides no block from the next o
     await node.stop(true);
   }
 });
+
+test('a receipt that appears after its block is found without another block, and failed reads only delay it', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown): void => void unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  let missing = 4; // The RPC shows the block at once and its receipt later.
+  let receiptFailures = 2;
+  let heightFailures = 2;
+  const proxy = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const body = await request.text();
+      const { id } = JSON.parse(body) as { id: number };
+      const refuse = (): Response => Response.json({ jsonrpc: '2.0', id, error: { code: -32603, message: 'internal error' } });
+      const receiptRead = body.includes('"eth_getTransactionReceipt"');
+      if (receiptRead && missing > 0) {
+        missing -= 1;
+        return Response.json({ jsonrpc: '2.0', id, result: null });
+      }
+      if (receiptRead && receiptFailures > 0) {
+        receiptFailures -= 1;
+        return refuse();
+      }
+      // From here the receipt is known, so the next height read belongs to its confirmations.
+      if (body.includes('"eth_blockNumber"') && missing === 0 && receiptFailures === 0 && heightFailures > 0) {
+        heightFailures -= 1;
+        return refuse();
+      }
+      return fetch(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    },
+  });
+  const provider = createXlnJsonRpcProvider(`http://127.0.0.1:${proxy.port}`, 31337);
+  provider.pollingInterval = 20;
+  try {
+    const wallet = new ethers.Wallet(DEFAULT_PRIVATE_KEY, provider);
+    const sent = await wallet.sendTransaction({ to: wallet.address, value: 1n });
+    expect((await sent.wait(1, 5_000))?.hash).toBe(sent.hash);
+    expect([missing, receiptFailures, heightFailures]).toEqual([0, 0, 0]);
+    await Bun.sleep(50);
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    await provider.destroy().catch(() => undefined); // Reports the reads that this test refused.
+    await proxy.stop(true);
+  }
+});
