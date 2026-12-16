@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { resolveHtlcTimingProfile } from '../../../../../config/constants';
 import { armPaymentSecretAckTimeout } from '../../../../../books/pay/lifecycle';
 import { hashHtlcSecret } from '../../../../../protocol/htlc/utils';
+import { deliveryAccepted } from '../../../../../protocol/payments/delivery-result';
+import { requirePersistentAccountStateMap } from '../../../../../account/state/persistent-state-map';
+import { BrowserVMProvider } from '../../../../../jurisdiction/adapter/browservm/browservm-provider';
 import { caseDirectory } from './workspace';
 import {
   buildRuntimeRecoveryBundle, closeRuntimeDb, closeInfraDb, createEmptyEnv,
@@ -43,7 +46,7 @@ import {
 import { processOrderbookSwaps } from '../../../../../entity/tx/handlers/account/orderbook';
 import { hasPendingFrameTokenDebit } from '../../../../../entity/tx/handlers/account/orderbook/same/pass';
 import { releasedSamePairs } from '../../../../../entity/tx/handlers/account/orderbook/same/ack-resume';
-import type { AccountReplica, SwapOffer } from '../../../../../types/account';
+import type { AccountInput, AccountReplica, AccountTx, SwapOffer } from '../../../../../types/account';
 import type { EntityTx } from '../../../../../types/entity-tx';
 import { createJAdapter } from '../../../../../jurisdiction/adapter';
 import { bindScenarioJReplica, createJReplica, createJurisdictionConfig } from '../../../../../scenarios/harness/boot';
@@ -91,7 +94,7 @@ const hashlock = hashHtlcSecret(secret);
 const price = 25_000_000n;
 const chainId = 31337;
 // Exercise both the normal ACK deadline and the earlier enforcement reserve.
-const timelock = env.state.timestamp + (mode === 'same-frame' ? 180_000 : 120_000);
+const timelock = env.state.timestamp + (mode === 'sequential' ? 120_000 : 180_000);
 const pairId = '1/2';
 const adapter = await createJAdapter({ mode: 'browservm', chainId });
 
@@ -163,8 +166,8 @@ const fixture = async () => {
     for (const change of result.bookUpdates) replaceOrderbookPair(ext, change.pairId, change.book);
   };
   add(maker.id, a, ask);
-  // The same signed proposal collects a payment. Its ACK must win over
-  // the secret timeout even when the other Account freezes in this frame.
+  // Resolve the payment in the swap frame or in a separate proposal
+  // immediately following its ACK. Both must win over the secret timeout.
   const payment = { hashlock, inboundEntity: maker.id, secret, amount: 100n, tokenId: 1, createdTimestamp: state.timestamp };
   armPaymentSecretAckTimeout(state, payment);
   state.paybook.entries.set(hashlock, payment);
@@ -174,19 +177,19 @@ const fixture = async () => {
     assert(delta);
     const hold = senderIsLeft ? 'leftHold' : 'rightHold';
     putTestAccountDelta(side, { ...delta, [hold]: delta[hold] + payment.amount });
-    side.state.locks = side.state.locks.updated(hashlock, {
+    side.state.locks = requirePersistentAccountStateMap(side.state.locks, 'locks').updated(hashlock, {
       lockId: hashlock, hashlock, senderIsLeft, tokenId: payment.tokenId, amount: payment.amount,
       createdHeight: 1, createdTimestamp: state.timestamp, timelock: BigInt(timelock), revealBeforeHeight: 1_000,
     });
   }
+  const resolve: AccountTx = { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'secret', secret } };
   a.mempool = [{
-    type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'secret', secret },
-  }, {
     type: 'swap_resolve', data: {
       offerId: prior.offerId,
       ...buildSwapResolveDataFromOrderbookFill(prior, prior.giveAmount, prior.wantAmount, false),
     },
   }];
+  if (mode !== 'split') a.mempool.unshift(resolve);
   const proposal = await proposeAccountFrame(createAccountConsensusContext(env), a, state.timestamp, 0);
   assert(isProposedAccountFrame(proposal), 'Missing resolution proposal for ask 19');
   assert(hasPendingFrameTokenDebit(a, ask.wantTokenId));
@@ -218,10 +221,34 @@ const fixture = async () => {
   ack.ack.frameHanko = await sign(maker, pendingHash);
   assert(ack.ack.disputeHanko, 'Expected dispute witness for first fill');
   ack.ack.disputeHanko.hanko = await sign(maker, ack.ack.disputeHanko.hash);
+  let next: Extract<AccountInput, { kind: 'ack_frame' }> | undefined;
+  if (mode === 'split') {
+    // ACK for the swap followed by a separately signed secret proposal.
+    peer.mempool = [resolve];
+    const result = await proposeAccountFrame(createAccountConsensusContext(env), peer, state.timestamp + 1, 0);
+    assert(isProposedAccountFrame(result) && result.accountInput.kind === 'ack_frame');
+    const { ack: bundled, ...input } = result.accountInput;
+    assert.equal(bundled?.frameHash, pendingHash);
+    const { frame, disputeHanko } = input.proposal;
+    assert.equal(frame.height, 2);
+    input.proposal.frameHanko = await sign(maker, frame.stateHash);
+    if (disputeHanko) disputeHanko.hanko = await sign(maker, disputeHanko.hash);
+    next = input;
+  }
   const custody = canonicalEntitySeed(seed);
   state.entityEncryptionPublicKey = provisionEntityEncryptionKey(env, hub.id,
     deriveEntityEncryptionPrivateKey(Buffer.from(custody.slice(2), 'hex'), hub.id));
   assert(env.infrastructure, 'Missing Runtime infrastructure');
+  env.infrastructure.observeOnlineEntityIds = ids => new Set(ids.filter(id => id === hub.id || id === maker.id));
+  const replies: AccountInput[] = [];
+  env.infrastructure.directEntityInputsDispatch = (id, envelope) => {
+    assert.equal(id, maker.signer);
+    for (const input of envelope.entityInputs) for (const tx of input.entityTxs ?? []) {
+      assert(tx.type === 'accountInput');
+      replies.push(tx.data);
+    }
+    return deliveryAccepted();
+  };
   env.infrastructure.entityEncryptionSeeds = new Map([[hub.id, custody]]);
   const committed = commitEntityFrameCandidateState(state);
   env.state.eReplicas.set(hub.id + ':' + hub.signer, {
@@ -235,7 +262,7 @@ const fixture = async () => {
   ]);
   env.state.height = 1;
   await saveEnvToDB(env, { runtimeTxs: [], entityInputs: [] }, [], new Map());
-  return { ack, pendingHash, prior, ask, bid };
+  return { ack, next, pendingHash, prior, ask, bid, replies, peer };
 };
 
 const local = () => {
@@ -298,7 +325,7 @@ const externalDispute = async () => {
   const batchNonce = await adapter.depository.entityNonces(buyer.id);
   const start = prepareSignedBatch(batch, buyer.id, buyer.key, BigInt(chainId), adapter.addresses.depository, batchNonce);
   const vm = adapter.getBrowserVM();
-  assert(vm);
+  assert(vm instanceof BrowserVMProvider);
   vm.beginJurisdictionBlock(env.state.timestamp);
   try {
     const receipt = await adapter.processBatch(buyer.id, start.encodedBatch, start.hankoData, start.nextNonce);
@@ -311,7 +338,7 @@ const externalDispute = async () => {
 };
 
 const run = async () => {
-  const { ack, pendingHash, prior, ask, bid } = await fixture();
+  const { ack, next, pendingHash, prior, ask, bid, replies, peer } = await fixture();
   adapter.startWatching(env);
   assert(adapter.pollNow);
   await adapter.pollNow();
@@ -326,7 +353,7 @@ const run = async () => {
   const ackDeadline = initial.paybook.entries.get(hashlock)?.secretAckDeadlineAt;
   assert(ackDeadline);
   const reserveAt = timelock - resolveHtlcTimingProfile(chainId).enforcementReserveMs;
-  const dueAt = mode === 'same-frame' ? ackDeadline : reserveAt;
+  const dueAt = mode === 'sequential' ? reserveAt : ackDeadline;
   assert(dueAt > env.state.timestamp && dueAt === Math.min(ackDeadline, reserveAt));
   env.state.timestamp = dueAt - 100 * expectedFrames;
   const event = await externalDispute();
@@ -351,15 +378,25 @@ const run = async () => {
     assert.equal(account(maker.id).pendingFrame?.stateHash, pendingHash);
   }
   enqueueRuntimeInput(env, { runtimeTxs: [], entityInputs: [{
-    entityId: hub.id, signerId: hub.signer, entityTxs: [{ type: 'accountInput', data: ack }],
+    entityId: hub.id, signerId: hub.signer,
+    ...(next && { from: maker.signer, runtimeId, sourceRuntimeFrame: { height: 2, timestamp: next.proposal.frame.timestamp } }),
+    entityTxs: (next ? [ack, next] : [ack]).map(data => ({ type: 'accountInput', data })),
   }] });
   await drain('ack');
   frozen();
   const seller = account(maker.id);
   assert.equal(seller.status, 'active');
   assert(!seller.state.locks.has(hashlock) && !local().paybook.entries.has(hashlock));
-  assert.equal(seller.currentHeight, 1);
-  assert.equal(seller.currentFrame.stateHash, pendingHash);
+  assert.equal(seller.currentHeight, next ? 2 : 1);
+  assert.equal(seller.currentFrame.stateHash, next?.proposal.frame.stateHash ?? pendingHash);
+  assert.deepEqual(local().jBatchState?.batch.disputeStarts ?? [], []);
+  assert.equal(replies.length, next ? 1 : 0);
+  if (next) {
+    const reply = replies[0];
+    assert(reply?.kind === 'ack' && reply.ack.frameHash === next.proposal.frame.stateHash);
+    assert((await applyAccountInput(createAccountConsensusContext(env), peer, reply)).ok);
+    assert.equal(peer.currentFrame.stateHash, seller.currentFrame.stateHash);
+  }
   assert(!seller.state.swapOffers.has(prior.offerId));
   assert(seller.state.swapOffers.has(ask.offerId));
   for (const a of [seller, account(buyer.id)]) {
@@ -401,13 +438,18 @@ const run = async () => {
   const last = frames.at(-1);
   assert(last);
   assert.equal(last.timestamp, dueAt);
+  if (next) {
+    const messages = last.runtimeInput.entityInputs.flatMap(input =>
+      (input.entityTxs ?? []).flatMap(tx => tx.type === 'accountInput' ? [tx.data] : []));
+    assert.deepEqual(messages, [ack, next], 'WAL must preserve the separate signed ACK and proposal');
+  }
   const jobs = last.runtimeInput.entityInputs.flatMap(input =>
     (input.entityTxs ?? []).flatMap(tx => tx.type === 'scheduledWake' ? tx.data.jobs : []));
   assert.deepEqual(jobs.filter(job => job.id === 'htlc-secret-ack:' + hashlock),
     [{ kind: 'hook', id: 'htlc-secret-ack:' + hashlock, dueAt }]);
   const activity = await readPersistedRuntimeActivityJournal(env, last.height);
   const paid = activity?.logs.filter(log => log.message === 'HtlcReceived');
-  assert(paid?.length === 1);
+  assert.equal(paid?.length, 1, 'Expected one persisted HTLC receipt');
   assert.equal(paid[0]?.data?.['hashlock'], hashlock);
   assert.equal(paid[0]?.data?.['tokenId'], 1);
   assert.equal(paid[0]?.data?.['amount'], '100');

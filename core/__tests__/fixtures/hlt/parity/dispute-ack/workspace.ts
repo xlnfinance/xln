@@ -5,7 +5,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inheritedStandLock } from '../../../../../../tools/stand-lock';
 
 export const repository = resolve(import.meta.dir, '../../../../../..');
-export const modes = ['same-frame', 'sequential'] as const;
+export const modes = ['split', 'same-frame', 'sequential'] as const;
 export type Mode = typeof modes[number];
 
 export const requireLease = () => {
@@ -26,12 +26,12 @@ export const caseDirectory = (stage: 'record' | 'replay'): { root: string; mode:
   const arg = process.argv[2];
   assert(arg, 'Use dispute-ack/run.ts');
   const root = outsideRepository(arg);
-  const mode = basename(root);
-  assert(mode === 'same-frame' || mode === 'sequential');
+  const mode = modes.find(name => name === basename(root));
+  assert(mode, 'Unknown dispute/ACK schedule');
   assert(basename(dirname(root)).startsWith('xln-dispute-ack-'), 'Expected an isolated fixture');
   const db = stage === 'record' ? join(root, 'prod-mesh', 'h1') : join(root, 'replay', 'db');
   assert.equal(process.env['XLN_DB_PATH'], db);
   assert.equal(process.env['XLN_RDB_ROOT'], db);
   assert.equal(process.env['XLN_JURISDICTIONS_PATH'], join(root, 'prod-mesh', 'jurisdictions.json'));
-  return { root, mode, frames: mode === 'same-frame' ? 1 : 2 };
+  return { root, mode, frames: mode === 'sequential' ? 2 : 1 };
 };

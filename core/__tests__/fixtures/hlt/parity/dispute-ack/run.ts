@@ -13,12 +13,12 @@ import { assertRustHubBinaryFresh } from '../../../../../node/orchestrator/proce
 import { modes, outsideRepository, repository, requireLease, type Mode } from './workspace';
 
 requireLease();
-assert.equal(process.argv.length, 2, 'This regression always runs both cases');
+assert.equal(process.argv.length, 2, 'This regression always runs all cases');
 const binary = assertRustHubBinaryFresh(repository);
 process.umask(0o077);
 const suite = mkdtempSync(join(outsideRepository(tmpdir()), 'xln-dispute-ack-'));
 console.log(`DISPUTE_ACK_WORK_DIR=${suite}`);
-// Reuse the same synthetic identities across the two schedules, never across runs.
+// Reuse the same synthetic identities across schedules, never across runs.
 const meshSeed = randomBytes(32).toString('hex');
 
 const runStage = (root: string, stage: 'record' | 'manifest' | 'replay', args: string[]) => {
@@ -65,7 +65,7 @@ const runCase = (mode: Mode) => {
     '--users', '2', '--workload', 'dispute-ack', '--output', join(root, 'recording-manifest.json'),
   ]);
   runStage(root, 'replay', [join(import.meta.dir, 'replay.ts'), root, binary]);
-  console.log(`DISPUTE_ACK_OK mode=${mode} frames=${mode === 'same-frame' ? 1 : 2} ts=W1,W4 rust=W1,W4`);
+  console.log(`DISPUTE_ACK_OK mode=${mode} frames=${mode === 'sequential' ? 2 : 1} ts=W1,W4 rust=W1,W4`);
 };
 
 for (const mode of modes) runCase(mode);
