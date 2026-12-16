@@ -42,6 +42,7 @@
       <a href="/docs?doc=core%2Fuft" class="topbar-link" class:active={currentPath === '/docs' && page.url.searchParams.get('doc') === 'core/uft'}>Theory</a>
       <a href="/docs" class="topbar-link" class:active={currentPath === '/docs' && page.url.searchParams.get('doc') !== 'core/uft'}>Docs</a>
       <a href="/tools" class="topbar-link">Tools</a>
+      <a href="https://bridge.xln.finance" class="topbar-link" data-testid="topbar-exchange">Exchange</a>
       <a href="/ui/" class="topbar-cta" data-testid="topbar-wallet-react">Wallet ↗</a>
     {:else}
       <a href="/ui/" class="topbar-link" data-testid="topbar-wallet-react">Wallet</a>
