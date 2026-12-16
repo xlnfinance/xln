@@ -18,7 +18,7 @@ beforeEach(() => stored.clear());
 const TOWER = 'https://tower.example';
 const load = async () => ({ ...(await import('./backup-records')), ...(await import('./recovery')) });
 
-test('a configured tower is no backup until its receipt, and a saved file is one at once', async () => {
+test('a configured tower is no backup until its receipt, and a verified file counts immediately', async () => {
   const { latestBackup, recordFileBackup, recordTowerBackup, saveRecovery } = await load();
   saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
   expect(latestBackup('vault')).toBeNull();
@@ -39,4 +39,15 @@ test('a tower this wallet stopped using, and a forgotten wallet, no longer count
   expect(latestBackup('vault')?.height).toBe(5);
   forgetBackups('vault');
   expect(latestBackup('vault')).toBeNull();
+});
+
+test('a download request is not a copy, and confirming an older file cannot hide a newer receipt', async () => {
+  const { latestBackup, recordFileBackup, saveRecovery } = await load();
+  stored.set('xln-ui-backups', JSON.stringify({ vault: { file: { height: 12, at: 1 }, towers: { [TOWER]: { height: 10, at: 2 } } } }));
+  expect(latestBackup('vault')).toBeNull();
+  saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
+  recordFileBackup('vault', 7);
+  expect(latestBackup('vault')?.height).toBe(10);
+  saveRecovery('vault', { mode: 'local', towers: [TOWER] });
+  expect(latestBackup('vault')?.height).toBe(7);
 });

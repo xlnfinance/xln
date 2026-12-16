@@ -90,6 +90,8 @@ test('a fresh wallet finishes all six first steps on a phone', { tag: '@function
   await points(page, 'evidence-export');
   const [file] = await Promise.all([page.waitForEvent('download'), page.getByTestId('evidence-export').click()]);
   expect(file.suggestedFilename()).not.toBe('');
+  await points(page, 'backup-check-file');
+  await page.getByTestId('backup-check-file').setInputFiles(await file.path());
   await next(page, 'finish');
   await sameHeight();
   await expect(page.getByTestId('tour-hint')).toContainText('You completed all 6 steps');

@@ -229,13 +229,14 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
   test('an encrypted file restores both signed Accounts and the post-payment balance on a fresh device', { tag: '@resilience' }, async ({ browser }, info) => {
     test.setTimeout(FUNCTION_TIMEOUT);
     await home(page);
-    await page.getByTestId('home-sovereignty').click();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByTestId('evidence-export').click(),
+      page.getByTestId('home-backup-save').click(),
     ]);
     const path = info.outputPath('encrypted-recovery.json');
     await download.saveAs(path);
+    await page.getByTestId('backup-check-file').setInputFiles(path);
+    await expect(page.getByTestId('home-backup-state')).toContainText('Backed up');
     await context.close();
 
     const device = await browser.newContext();

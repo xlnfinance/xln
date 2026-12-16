@@ -3,11 +3,11 @@ import { activeTowers, backupToTowers, type BackupResult } from './recovery';
 
 /**
  * The one answer to "is this wallet backed up?". Only two facts count: a
- * receipt that a tower returned for these exact bytes, or a file saved from
- * this device. A configured tower that never confirmed anything is no backup.
+ * receipt that a tower returned for these exact bytes, or a downloaded file
+ * read back and matched on this device. A configured tower that never confirmed anything is no backup.
  */
 export type BackupRecord = { at: number; height: number };
-type VaultBackups = { file?: BackupRecord; towers: Record<string, BackupRecord> };
+type VaultBackups = { verifiedFile?: BackupRecord; towers: Record<string, BackupRecord> };
 
 const KEY = 'xln-ui-backups';
 export const RECOVERY_CHANGED = 'xln-recovery-updated';
@@ -15,7 +15,7 @@ export const RECOVERY_CHANGED = 'xln-recovery-updated';
 const isBackup = (value: unknown): value is BackupRecord =>
   isRecord(value) && Number.isSafeInteger(value['at']) && Number.isSafeInteger(value['height']);
 const isVaultBackups = (value: unknown): value is VaultBackups =>
-  isRecord(value) && (value['file'] === undefined || isBackup(value['file'])) &&
+  isRecord(value) && (value['verifiedFile'] === undefined || isBackup(value['verifiedFile'])) &&
   isRecord(value['towers']) && Object.values(value['towers']).every(isBackup);
 const isBackupsByVault = (value: unknown): value is Record<string, VaultBackups> =>
   isRecord(value) && Object.values(value).every(isVaultBackups);
@@ -35,7 +35,7 @@ function write(vaultId: string, change: (backups: VaultBackups) => VaultBackups)
 export const announceRecoveryChange = (): void => void window.dispatchEvent(new Event(RECOVERY_CHANGED));
 
 export const recordFileBackup = (vaultId: string, height: number): void =>
-  write(vaultId, backups => ({ ...backups, file: { at: Date.now(), height } }));
+  write(vaultId, backups => ({ ...backups, verifiedFile: { at: Date.now(), height } }));
 
 export const recordTowerBackup = (vaultId: string, url: string, height: number): void =>
   write(vaultId, backups => ({ ...backups, towers: { ...backups.towers, [url]: { at: Date.now(), height } } }));
@@ -55,10 +55,10 @@ export function forgetBackups(vaultId: string): void {
   localStorage.setItem(KEY, JSON.stringify(rest));
 }
 
-/** The newest backup that still counts. A copy on a tower this wallet no longer uses is not protection. */
+/** A late confirmation of an older snapshot must not hide a more complete backup. */
 export function latestBackup(vaultId: string | null): BackupRecord | null {
   if (!vaultId) return null;
-  const { file, towers } = readAll()[vaultId] ?? { towers: {} };
+  const { verifiedFile, towers } = readAll()[vaultId] ?? { towers: {} };
   const held = activeTowers(vaultId).flatMap(url => towers[url] ?? []);
-  return [...held, ...(file ? [file] : [])].sort((left, right) => right.at - left.at)[0] ?? null;
+  return [...held, ...(verifiedFile ? [verifiedFile] : [])].sort((left, right) => right.height - left.height || right.at - left.at)[0] ?? null;
 }

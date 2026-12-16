@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { HDNodeWallet } from 'ethers';
 
@@ -62,11 +63,18 @@ test('a new wallet shows its level, its missing backup and its own passphrase', 
   await page.getByRole('button', { name: NOT_BACKED_UP }).click();
   const download = page.waitForEvent('download');
   await page.getByTestId('evidence-export').click();
-  const fileName = (await download).suggestedFilename();
-  await expect(page.getByText(`Saved ${fileName}.`)).toBeVisible();
+  const file = await download;
+  const check = page.getByTestId('backup-check-file');
+  await expect(page.getByTestId('backup-notice')).toContainText(NOT_BACKED_UP);
+  const bytes = await readFile(await file.path());
+  bytes[bytes.length - 1] ^= 1;
+  await check.setInputFiles({ name: file.suggestedFilename(), mimeType: 'application/json', buffer: bytes });
+  await expect(page.getByTestId('backup-notice').getByRole('alert')).toContainText('exact backup file');
+  await expect(page.getByTestId('backup-notice')).toContainText(NOT_BACKED_UP);
+  await check.setInputFiles(await file.path());
   await expect(page.getByTestId('backup-notice')).toContainText('Backed up just now');
   await open(page, 'settings');
-  await expect(page.getByText(`Saved ${fileName}.`)).toHaveCount(0);
+  await expect(check).toHaveCount(0);
   await expect(page.getByTestId('settings-lock')).toHaveText('Close demo (no password)');
 });
 

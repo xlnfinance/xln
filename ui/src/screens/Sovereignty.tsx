@@ -10,7 +10,7 @@ import { getAdapter } from '../runtime/adapter';
 import { RECOVERY_CHANGED } from '../runtime/backup-records';
 import { useBackupFile } from '../runtime/backup-file';
 import { useBackupState } from '../runtime/backup-state';
-import { ErrorText } from '../components/ErrorText';
+import { BackupFileCheck } from '../components/home/BackupFileCheck';
 import { useApp } from '../runtime/store';
 import { formatUsd, shortId, timeAgo } from '../runtime/format';
 import { useWallet } from '../runtime/views';
@@ -81,7 +81,7 @@ export function Sovereignty() {
 						<span>
 							<strong>{backup.label}.</strong>
 							{backup.state === 'behind' ? ' Newer changes are on this device only.' : ''}
-							{backup.state === 'none' ? ' Save a backup file: with it, your name and passphrase bring the money back on any device.' : ''}
+							{backup.state === 'none' ? ' Keep the encrypted file and your recovery details to restore balances on another device.' : ''}
 						</span>
 					</span>
 					<span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
@@ -92,6 +92,7 @@ export function Sovereignty() {
 							{backupFile.saving ? 'Saving…' : 'Save backup file'}
 						</button>
 					</span>
+					<BackupFileCheck backup={backupFile} />
 				</div>
 			) : null}
 			<div className="two-col sovereignty-col">
@@ -215,7 +216,6 @@ export function Sovereignty() {
 						<p className="note" style={{ marginTop: 8 }}>
 							The file is encrypted. Keep a current copy off this device. To restore on another device, enter {vault?.kind === 'brainvault' ? 'the same name, passphrase and level' : 'your recovery phrase'} and choose this file.
 						</p>
-						{backupFile.error && <div role="alert" className="note"><ErrorText message={backupFile.error} /></div>}
 					</div>
 				</div>
 				<div className="aside">

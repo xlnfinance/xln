@@ -27,7 +27,7 @@ export function useBackupState(): BackupState | null {
   if (!local) return null;
   const backup = latestBackup(vaultId);
   if (!backup) return { label: 'Not backed up: your balance is on this device only', state: 'none' };
-  // The automatic backup follows each change within seconds; only a lasting gap is worth a warning.
-  const current = height <= backup.height || Date.now() - backup.at < MINUTE_MS;
+  // The time of confirmation says nothing about which changes the snapshot contains.
+  const current = height <= backup.height;
   return { label: `Backed up ${timeAgo(backup.at)}`, state: current ? 'current' : 'behind' };
 }

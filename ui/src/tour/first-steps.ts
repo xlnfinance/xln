@@ -51,7 +51,9 @@ const history = (ctx: TourContext): TourGuidance => {
 
 const backup = (ctx: TourContext): TourGuidance =>
   ctx.pathname === '/sovereignty'
-    ? { target: 'evidence-export', text: 'Press Save backup file and keep the file. It brings your balance back if you lose this device.', waiting: 'Waiting for your backup file' }
+    ? ctx.dom.has('backup-check-file')
+      ? { target: 'backup-check-file', text: 'Choose the downloaded backup to verify it locally. Keep a copy off this device.', waiting: 'Waiting for file verification' }
+      : { target: 'evidence-export', text: 'Press Save backup file and keep the file. It brings your balance back if you lose this device.', waiting: 'Waiting for your backup file' }
     : fromHome(ctx, 'home-sovereignty', 'Press the shield at the top to open Security and recovery.', 'Waiting for your backup file');
 
 /** The path one newcomer with one wallet can finish in one sitting. Every step ends on committed state or a file, never on a click. */

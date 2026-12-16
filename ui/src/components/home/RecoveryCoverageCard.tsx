@@ -1,3 +1,4 @@
+import { BackupFileCheck } from './BackupFileCheck';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ErrorText } from '../ErrorText';
@@ -12,7 +13,7 @@ import { activeTowers, readTowerCoverage, recoveryLookupKey, type TowerCoverage 
 import type { WalletView } from '../../runtime/views';
 
 const MEANING: Record<BackupState['state'], string> = {
-  none: 'With a backup file, your name and passphrase bring the money back on any device.',
+  none: 'Keep the encrypted file and your recovery details to restore balances on another device.',
   behind: 'Newer changes are on this device only until the next backup.',
   current: 'On another device it brings back your account balances.',
 };
@@ -79,7 +80,7 @@ export function RecoveryCoverageCard({ wallet, disputedCount }: { wallet: Pick<W
             {backupFile.saving ? 'Saving…' : 'Save backup file'}
           </button>
         )}
-        {backupFile.error ? <ErrorText message={backupFile.error} /> : null}
+        <BackupFileCheck backup={backupFile} />
         {silent.map(row => (
           <div key={row.url} className="note security-foot" role="alert">
             <span className="mono">{new URL(row.url).host}</span>
