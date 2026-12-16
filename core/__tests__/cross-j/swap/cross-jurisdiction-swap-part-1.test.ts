@@ -37,6 +37,10 @@ import { resolveEntityProposerId } from '../../../runtime/delivery/entity-output
 import { forkEntityReplicaForInput } from '../../../entity/replica/replica-clone';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { buildCanonicalEntityReplicaSnapshot } from '../../../node/storage/wal/snapshot';
+import { buildStorageLiveReplicaMetaCommitment } from '../../../node/storage/replica/replicas';
+import { verifyRecoveryJournalFrame } from '../../../node/storage/recovery/journal/verification';
+import type { EntityInfraContext } from '../../../types/entity/infra-context';
+import { collectReplicaMempoolWakeInputs } from '../../../runtime/mempool/work';
 import { safeStringify } from '../../../protocol/serialization';
 
 import {
@@ -997,67 +1001,183 @@ describe('cross-jurisdiction hashledger swap', () => {
     // the target user, a typed reject (CROSS_J_REGISTER_ACCOUNT_MISSING) that
     // a remote sibling gets; locally it threw and halted the Runtime.
     const seed = 'cross-j-local-sibling-reject';
-    const env = createEmptyEnv(seed);
-    env.state.timestamp = 10_000;
-    env.quietRuntimeLogs = true;
-    const sourceJ = makeJurisdiction('Source', 1, '11', '12');
-    const targetJ = makeJurisdiction('Target', 8453, '21', '22');
-    installJurisdictions(env, sourceJ, targetJ);
-    const sourceHubSigner = registerTestSigner(env, seed, '1');
-    const targetHubSigner = registerTestSigner(env, seed, '2');
-    const sourceHub = generateLazyEntityId([sourceHubSigner], 1n).toLowerCase();
-    const targetHub = generateLazyEntityId([targetHubSigner], 1n).toLowerCase();
-    const sourceUser = entity('7b');
-    const targetUser = entity('7c');
-    const targetUserSigner = addr('c3');
-    const sourceUserSigner = addr('c4');
-    env.gossip = {
-      getProfiles: () => [
-        { entityId: sourceUser, metadata: { board: { validators: [{ signerId: sourceUserSigner }] } } },
-        { entityId: targetUser, metadata: { board: { validators: [{ signerId: targetUserSigner }] } } },
-      ],
-    } as RuntimeReplica['gossip'];
-    const sourceState = makeState(sourceHub, sourceHubSigner, sourceJ, sourceUser);
-    const targetState = makeState(targetHub, targetHubSigner, targetJ);
-    sourceState.height = 0;
-    targetState.height = 0;
-    sourceState.prevFrameHash = 'genesis';
-    targetState.prevFrameHash = 'genesis';
-    const intent = withCanonicalCrossJurisdictionRouteHash({
-      orderId: 'cross-j-local-sibling-reject',
-      makerEntityId: sourceUser,
-      hubEntityId: sourceHub,
-      bookOwnerEntityId: sourceHub,
-      sourceSignerId: sourceUserSigner,
-      sourceHubSignerId: sourceHubSigner,
-      targetHubSignerId: targetHubSigner,
-      targetSignerId: targetUserSigner,
-      bookHubSignerId: sourceHubSigner,
-      source: { jurisdiction: jref(sourceJ), entityId: sourceUser, counterpartyEntityId: sourceHub, tokenId: 1, amount: 1_000n },
-      target: { jurisdiction: jref(targetJ), entityId: targetHub, counterpartyEntityId: targetUser, tokenId: 1, amount: 900n },
-      status: 'intent',
-      createdAt: env.state.timestamp,
-      updatedAt: env.state.timestamp,
-      expiresAt: 70_000,
-    });
-    sourceState.crossJurisdictionSwaps?.set(intent.orderId, intent);
-    addReplica(env, sourceState, sourceHubSigner);
-    addReplica(env, targetState, targetHubSigner);
-    registerVerifiedOwnerRoute(env, sourceUser, sourceUserSigner, env.runtimeId!);
-    registerVerifiedOwnerRoute(env, targetUser, targetUserSigner, env.runtimeId!);
-    const prepared = buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: seed, now: env.state.timestamp });
+    const run = async (contexts?: Map<string, EntityInfraContext>) => {
+      const env = createEmptyEnv(seed);
+      env.state.timestamp = 10_000;
+      env.quietRuntimeLogs = true;
+      const sourceJ = makeJurisdiction('Source', 1, '11', '12');
+      const targetJ = makeJurisdiction('Target', 8453, '21', '22');
+      installJurisdictions(env, sourceJ, targetJ);
+      const sourceHubSigner = registerTestSigner(env, seed, '1');
+      const targetHubSigner = registerTestSigner(env, seed, '2');
+      const sourceHub = generateLazyEntityId([sourceHubSigner], 1n).toLowerCase();
+      const targetHub = generateLazyEntityId([targetHubSigner], 1n).toLowerCase();
+      const sourceUser = entity('7b');
+      const targetUser = entity('7c');
+      const targetUserSigner = addr('c3');
+      const sourceUserSigner = addr('c4');
+      env.gossip = {
+        getProfiles: () => [
+          { entityId: sourceUser, metadata: { board: { validators: [{ signerId: sourceUserSigner }] } } },
+          { entityId: targetUser, metadata: { board: { validators: [{ signerId: targetUserSigner }] } } },
+        ],
+      } as RuntimeReplica['gossip'];
+      const sourceState = makeState(sourceHub, sourceHubSigner, sourceJ, sourceUser);
+      const targetState = makeState(targetHub, targetHubSigner, targetJ);
+      sourceState.height = 0;
+      targetState.height = 0;
+      sourceState.prevFrameHash = 'genesis';
+      targetState.prevFrameHash = 'genesis';
+      const intent = withCanonicalCrossJurisdictionRouteHash({
+        orderId: 'cross-j-local-sibling-reject',
+        makerEntityId: sourceUser,
+        hubEntityId: sourceHub,
+        bookOwnerEntityId: sourceHub,
+        sourceSignerId: sourceUserSigner,
+        sourceHubSignerId: sourceHubSigner,
+        targetHubSignerId: targetHubSigner,
+        targetSignerId: targetUserSigner,
+        bookHubSignerId: sourceHubSigner,
+        source: { jurisdiction: jref(sourceJ), entityId: sourceUser, counterpartyEntityId: sourceHub, tokenId: 1, amount: 1_000n },
+        target: { jurisdiction: jref(targetJ), entityId: targetHub, counterpartyEntityId: targetUser, tokenId: 1, amount: 900n },
+        status: 'intent',
+        createdAt: env.state.timestamp,
+        updatedAt: env.state.timestamp,
+        expiresAt: 70_000,
+      });
+      sourceState.crossJurisdictionSwaps?.set(intent.orderId, intent);
+      addReplica(env, sourceState, sourceHubSigner);
+      addReplica(env, targetState, targetHubSigner);
+      registerVerifiedOwnerRoute(env, sourceUser, sourceUserSigner, env.runtimeId!);
+      registerVerifiedOwnerRoute(env, targetUser, targetUserSigner, env.runtimeId!);
+      const prepared = buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: seed, now: env.state.timestamp });
 
-    const pass = await applyMergedEntityInputs(env, [{
-      entityId: sourceHub,
-      signerId: sourceHubSigner,
-      entityTxs: [{ type: 'materializeCrossJurisdictionSwap', data: { proposerSignerId: sourceHubSigner, route: prepared } }],
-    }], [], { isReplay: false, routingDeps: makeLocalCrossJRoutingDeps() });
+      if (contexts) env.infrastructure!.replayEntityContexts = contexts;
+      const pass = await applyMergedEntityInputs(env, [{
+        entityId: sourceHub,
+        signerId: sourceHubSigner,
+        entityTxs: [{ type: 'materializeCrossJurisdictionSwap', data: { proposerSignerId: sourceHubSigner, route: prepared } }],
+      }], [], { isReplay: contexts !== undefined, routingDeps: makeLocalCrossJRoutingDeps() });
 
-    expect(pass.appliedEntityInputs.map(input => input.entityId)).toEqual([sourceHub]);
-    expect(env.state.eReplicas.get(`${sourceHub}:${sourceHubSigner}`)?.state.height).toBeGreaterThan(0);
-    const target = env.state.eReplicas.get(`${targetHub}:${targetHubSigner}`)!.state;
-    expect(target.height).toBe(0);
-    expect(target.crossJurisdictionSwaps?.has(intent.orderId) ?? false).toBe(false);
+      expect(pass.appliedEntityInputs.map(input => input.entityId)).toEqual([sourceHub]);
+      expect(env.state.eReplicas.get(`${sourceHub}:${sourceHubSigner}`)?.state.height).toBeGreaterThan(0);
+      const target = env.state.eReplicas.get(`${targetHub}:${targetHubSigner}`)!.state;
+      expect(target.height).toBe(0);
+      expect(target.crossJurisdictionSwaps?.has(intent.orderId) ?? false).toBe(false);
+      // The source leg now waits for a sibling that never comes: it must not wake the Hub on every loop pass.
+      expect([...env.state.eReplicas.values()].flatMap(({ state }) => [...state.accounts.values()].flatMap(
+        account => account.mempool.map(tx => tx.type)))).toEqual(['cross_pull_lock', 'swap_offer']);
+      expect(collectReplicaMempoolWakeInputs(env)).toEqual({ entityInputs: [], accountInputs: [] });
+      return { contexts: pass.entityContexts, digest: buildStorageLiveReplicaMetaCommitment(env).digest };
+    };
+
+    // Replay attempts the dropped command again, so a restart needs the context of that attempt.
+    const live = await run();
+    const replay = await run(new Map(live.contexts));
+    expect([...replay.contexts.keys()]).toEqual([...live.contexts.keys()]);
+    expect(replay.digest).toBe(live.digest);
+  });
+
+  test('replay repeats an Account-only retry that proposed nothing, and a lost context still fails the journal', async () => {
+    const seed = 'cross-j-account-work-replay';
+    const fixture = (unaffordablePayment = false) => {
+      const env = createEmptyEnv(seed);
+      env.state.timestamp = 10_000;
+      env.quietRuntimeLogs = true;
+      const sourceJ = makeJurisdiction('Source', 1, '11', '12');
+      const targetJ = makeJurisdiction('Target', 8453, '21', '22');
+      installJurisdictions(env, sourceJ, targetJ);
+      const sourceHubSigner = registerTestSigner(env, seed, '1');
+      const targetHubSigner = registerTestSigner(env, seed, '2');
+      const sourceHub = generateLazyEntityId([sourceHubSigner], 1n).toLowerCase();
+      const targetHub = generateLazyEntityId([targetHubSigner], 1n).toLowerCase();
+      const users = [
+        { entityId: entity('8b'), signerId: addr('d3') },
+        { entityId: entity('8c'), signerId: addr('d4') },
+      ] as const;
+      const [sourceUser, targetUser] = users;
+      env.gossip = {
+        getProfiles: () => users.map(({ entityId, signerId }) => ({
+          entityId, metadata: { board: { validators: [{ signerId }] } },
+        })),
+      } as RuntimeReplica['gossip'];
+      for (const user of users) registerVerifiedOwnerRoute(env, user.entityId, user.signerId, env.runtimeId!);
+      const sourceState = makeState(sourceHub, sourceHubSigner, sourceJ, sourceUser.entityId);
+      const targetState = makeState(targetHub, targetHubSigner, targetJ, targetUser.entityId);
+      const intent = withCanonicalCrossJurisdictionRouteHash({
+        orderId: seed, makerEntityId: sourceUser.entityId, hubEntityId: sourceHub, bookOwnerEntityId: sourceHub,
+        sourceSignerId: sourceUser.signerId, sourceHubSignerId: sourceHubSigner,
+        targetHubSignerId: targetHubSigner, targetSignerId: targetUser.signerId, bookHubSignerId: sourceHubSigner,
+        source: { jurisdiction: jref(sourceJ), entityId: sourceUser.entityId, counterpartyEntityId: sourceHub, tokenId: 1, amount: 1_000n },
+        target: { jurisdiction: jref(targetJ), entityId: targetHub, counterpartyEntityId: targetUser.entityId, tokenId: 1, amount: 900n },
+        status: 'intent', createdAt: 10_000, updatedAt: 10_000, expiresAt: 70_000,
+      });
+      for (const state of [sourceState, targetState]) {
+        state.height = 0;
+        state.prevFrameHash = 'genesis';
+      }
+      for (const state of [sourceState, targetState]) state.crossJurisdictionSwaps?.set(intent.orderId, intent);
+      if (unaffordablePayment) getTestAccountForWrite(sourceState, sourceUser.entityId).mempool.push({ type: 'direct_payment', data: {
+        tokenId: 1, amount: 10n ** 40n, route: [sourceUser.entityId], deliveryMode: 'direct',
+        fromEntityId: sourceHub, toEntityId: sourceUser.entityId,
+      } });
+      addReplica(env, sourceState, sourceHubSigner);
+      addReplica(env, targetState, targetHubSigner);
+      const chat = (entityId: string, signerId: string): RoutedEntityInput => ({ entityId, signerId, entityTxs: [{
+        type: 'chatMessage', data: { message: 'unrelated work of one Hub', timestamp: 10_000 },
+      }] });
+      const ownWork = chat(sourceHub, sourceHubSigner);
+      const input: RoutedEntityInput = unaffordablePayment ? chat(targetHub, targetHubSigner) : { entityId: sourceHub, signerId: sourceHubSigner, entityTxs: [{
+        type: 'materializeCrossJurisdictionSwap',
+        data: { proposerSignerId: sourceHubSigner, route: buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: seed, now: 10_000 }) },
+      }] };
+      const heights = () => [...env.state.eReplicas.values()].map(replica => replica.state.height);
+      return { env, input, ownWork, heights, digest: () => buildStorageLiveReplicaMetaCommitment(env).digest };
+    };
+    type Fixture = ReturnType<typeof fixture>;
+    const apply = (side: Fixture, contexts?: Map<string, EntityInfraContext>, more: RoutedEntityInput[] = []) => {
+      if (contexts) side.env.infrastructure!.replayEntityContexts = contexts;
+      return applyMergedEntityInputs(side.env, [side.input, ...more], [], {
+        isReplay: contexts !== undefined, routingDeps: makeLocalCrossJRoutingDeps(),
+      });
+    };
+
+    // The retry commits a frame of its own on each Hub, and its context is in the WAL.
+    const [live, replay, damaged] = [fixture(), fixture(), fixture()];
+    const committed = await apply(live);
+    expect(live.heights()).toEqual([3, 2]);
+    await apply(replay, new Map(committed.entityContexts));
+    expect(replay.digest()).toBe(live.digest());
+
+    // Here the sibling Hub's commit retries a source Account whose only payment is unaffordable: nothing is proposed.
+    const [waiting, waitingReplay] = [fixture(true), fixture(true)];
+    const waited = await apply(waiting);
+    expect(waited.localCrossJurisdictionEventTrace.map(event => event.entityTxs)).toEqual([[]]);
+    expect(waiting.heights()).toEqual([0, 1]);
+    const repeated = await apply(waitingReplay, new Map(waited.entityContexts));
+    expect([...repeated.entityContexts.keys()]).toEqual([...waited.entityContexts.keys()]);
+    expect(waitingReplay.digest()).toBe(waiting.digest());
+
+    // With work of its own in the same Runtime frame, the source Hub gives up that first retry and then commits
+    // the same height. Replay finds the later context at the retry, and must give up the same way.
+    const [busy, busyReplay] = [fixture(true), fixture(true)];
+    const worked = await apply(busy, undefined, [busy.ownWork]);
+    expect(worked.localCrossJurisdictionEventTrace[0]).toMatchObject({ entityId: busy.ownWork.entityId, entityTxs: [] });
+    expect([...worked.entityContexts.keys()]).toContain(`${busy.ownWork.entityId}:${busy.ownWork.signerId}:1`.toLowerCase());
+    await apply(busyReplay, new Map(worked.entityContexts), [busyReplay.ownWork]);
+    expect(busyReplay.digest()).toBe(busy.digest());
+
+    // A context that a committed frame did leave in the WAL, and that is lost since, is never taken for such a retry.
+    const lostKey = [...committed.entityContexts].find(([, context]) => context.height === 3)![0];
+    const lost = new Map([...committed.entityContexts].filter(([key]) => key !== lostKey));
+    const result = await apply(damaged, lost);
+    expect(() => verifyRecoveryJournalFrame(damaged.env, {
+      entityContexts: lost, replicaMetaDigest: live.digest(), materializedState: false,
+      runtimeInput: { runtimeTxs: [], entityInputs: [damaged.input] },
+    } as unknown as PersistedFrameJournal, 1, {
+      ...result, appliedRuntimeInput: { runtimeTxs: [], entityInputs: result.appliedEntityInputs },
+    } as unknown as Parameters<typeof verifyRecoveryJournalFrame>[3], { count: 0, digest: '' } as never))
+      .toThrow('RECOVERY_JOURNAL_REPLICA_META_DIGEST_MISMATCH');
   });
 
   test('hub sibling cascade commits both Entity frames in one Runtime input pass', async () => {

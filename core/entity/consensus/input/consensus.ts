@@ -29,6 +29,7 @@ import {
 } from '../leader/certificates';
 import { entityLog } from '../entity-log';
 import { ensureLocalJPrefixAttestation } from '../j-prefix/prefix-round';
+import { replayDiscardedAccountWork } from '../proposal/infra-context';
 import { preauthenticateEntityProposal } from '../proposal/preauthentication';
 import { calculateQuorumPower, isSingleSignerBoard } from '../replica-validation';
 import { selectEntityProposal } from '../proposal/selection';
@@ -137,12 +138,13 @@ async function handleCommitNotification(context: ApplyEntityInputContext): Promi
 type EntityProposalSelection = Awaited<ReturnType<typeof selectEntityProposal>>;
 
 const hasLocalConsensusWork = (
+  env: EntityRuntimeContext,
   replica: EntityReplica,
   trustedLocalEntityTxs: EntityInput['entityTxs'],
 ): boolean =>
   Boolean(trustedLocalEntityTxs?.length) ||
   replica.mempool.length > 0 ||
-  hasProposableAccount(replica.state);
+  hasProposableAccount(env, replica.state);
 
 const advanceEntityProposal = async (
   context: ApplyEntityInputContext,
@@ -190,6 +192,20 @@ const currentEntityInputResult = (context: ApplyEntityInputContext): ApplyEntity
   storageChanges: context.storageChanges,
   ...(context.canonicalAppliedInput ? { canonicalAppliedInput: context.canonicalAppliedInput } : {}),
   ...(context.entityContext ? { entityContext: context.entityContext } : {}),
+});
+
+/**
+ * An Account-only attempt without an Entity frame or proposal leaves no trace: it is not in the WAL, so a kept
+ * vote or range would be state that replay cannot rebuild. The ordinary Account wake signs and sends them again.
+ */
+const untracedAccountWorkResult = (replica: EntityReplica): ApplyEntityInputResult => ({
+  outcome: { kind: 'committed' },
+  newState: replica.state,
+  outputs: [],
+  jOutputs: [],
+  workingReplica: replica,
+  candidateEffects: [],
+  storageChanges: [],
 });
 
 const traceEntityProposal = (
@@ -296,6 +312,7 @@ export const applyEntityInput = async (
   const profile = createEntityConsensusProfile();
   const trustedLocalCrossJurisdiction = options.trustedLocalRuntimeProtocol === 'cross-j';
   const accountWorkOnly = options.trustedLocalRuntimeProtocol === 'account-work';
+  if (accountWorkOnly && replayDiscardedAccountWork(env, entityReplica)) return untracedAccountWorkResult(entityReplica);
   markRuntimeEntityPhase(env, 'apply.entity.ingress');
   const ingress = prepareEntityInputIngress(
     env,
@@ -341,7 +358,7 @@ export const applyEntityInput = async (
   const hashPrecommitResult = await handleHashPrecommits(phaseContext);
   if (hashPrecommitResult) return hashPrecommitResult;
 
-  if (entityInput.jPrefixAttestations || hasLocalConsensusWork(workingReplica, trustedLocalEntityTxs)) {
+  if (entityInput.jPrefixAttestations || hasLocalConsensusWork(env, workingReplica, trustedLocalEntityTxs)) {
     // Commit/proposal notifications above may advance the parent Entity height.
     // Only sign after those terminal paths so this validator never emits a head
     // for a parent that was committed by the same input.
@@ -373,5 +390,5 @@ export const applyEntityInput = async (
         `proposal=${workingReplica.proposal?.hash ?? 'none'}:txs=${trustedLocalEntityTxs.length}`);
   }
 
-  return currentEntityInputResult(phaseContext);
+  return accountWorkOnly ? untracedAccountWorkResult(entityReplica) : currentEntityInputResult(phaseContext);
 };

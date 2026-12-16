@@ -49,6 +49,12 @@ const entityTxNeedsHtlcInfra = (tx: EntityTx): boolean =>
 export const replayEntityContextsInstalled = (env: EntityRuntimeContext): boolean =>
   env.infrastructure?.replayEntityContexts !== undefined;
 
+/** An Account-only attempt that proposed nothing left no trace and no context in the WAL, so replay skips it.
+ * If the context was lost instead, the missing Entity frame fails the journal's replica and state hashes. */
+export const replayDiscardedAccountWork = (env: EntityRuntimeContext, replica: EntityReplica): boolean =>
+  env.infrastructure?.replayEntityContexts?.has(
+    `${replica.entityId}:${replica.signerId}:${replica.state.height + 1}`.toLowerCase()) === false;
+
 /** WAL contexts are bound to the exact applying replica and certified height.
  * Replay never falls back to live materialization: a missing context means the
  * journal is incomplete, and re-materializing would be a second source of

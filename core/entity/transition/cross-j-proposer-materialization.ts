@@ -21,6 +21,7 @@ import { accountHasCrossPullCloseQueued } from '../tx/j-events-htlc/cross-jurisd
 import { getAccountPerspective } from '../../account/state/perspective';
 import { queuedTokenDebit } from '../tx/handlers/account/orderbook/same/pass';
 import { getPullCapacityError } from '../../account/tx/handlers/settlement/pull';
+import { getSignedSettlementWorkspaceTxError } from '../../account/tx/handlers/settlement/transition';
 
 const nestedTxs = (tx: EntityTx): readonly EntityTx[] =>
   tx.type === 'entityCommand'
@@ -166,11 +167,12 @@ const accountOf = (state: EntityState, counterpartyId: string): AccountReplica |
  * Admission saw room for this lock, but the payer may spend or revoke it before the proposal.
  * Both siblings must then skip the order, or one proposes a leg its pair can never join.
  * Admission never queues a lock without a funded row, so a missing row is not that race.
+ * A signed settlement freezes an opening the same way, and only its submission, queued behind, ends that.
  */
 const openingStillFits = (account: AccountReplica, openingTxs: readonly AccountTx[]): boolean =>
-  openingTxs.every(tx => tx.type !== 'cross_pull_lock'
+  openingTxs.every(tx => getSignedSettlementWorkspaceTxError(account, tx) === undefined && (tx.type !== 'cross_pull_lock'
     || account.state.deltas.get(tx.data.tokenId) === undefined
-    || getPullCapacityError(account.state, tx.data.tokenId, tx.data.amount) === null);
+    || getPullCapacityError(account.state, tx.data.tokenId, tx.data.amount) === null));
 
 const crossJOpeningOrderId = (tx: AccountTx): string | undefined => {
   if (tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction) {

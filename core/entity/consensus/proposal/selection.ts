@@ -182,7 +182,7 @@ export const selectEntityProposal = async (
   const authorityReplica = pendingConfig
     ? { ...replica, state: withBoardAuthority(replica.state, pendingConfig) }
     : replica;
-  const hasProposableAccountMempool = hasProposableAccount(replica.state);
+  const hasProposableAccountMempool = hasProposableAccount(env, replica.state);
   const quorumJPrefixCertificate =
     options.localCanPropose && replica.jPrefixRound
       ? buildJPrefixCertificate(authorityReplica.state, replica.jPrefixRound.attestations)
@@ -212,8 +212,11 @@ export const selectEntityProposal = async (
   const trustedProposalTxs = certifiedJRange
     ? [certifiedJRange, ...options.trustedLocalEntityTxs]
     : options.trustedLocalEntityTxs;
+  // A frame must carry its certified J range, and an Account-only retry carries
+  // no transactions. The Account wakes the next ordinary frame, which takes both.
+  const accountWorkAwaitsJRange = options.accountWorkOnly && certifiedJRange !== null;
   const proposalSelection =
-    options.localCanPropose && !jPrefixProposalBlocked
+    options.localCanPropose && !jPrefixProposalBlocked && !accountWorkAwaitsJRange
       ? await selectProposableEntityTxs(
           env,
           replica.state,
@@ -227,6 +230,7 @@ export const selectEntityProposal = async (
           txs: [],
           currentAuthorityReady: false,
           ...(jPrefixProposalBlocked ? { reason: 'J_PREFIX_QUORUM_REQUIRED' } : {}),
+          ...(accountWorkAwaitsJRange ? { reason: 'J_PREFIX_RANGE_FIRST' } : {}),
         };
   options.checkpoint('selection');
 

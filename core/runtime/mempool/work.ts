@@ -115,7 +115,7 @@ export const collectReplicaMempoolWakeInputs = (env: RuntimeReplica): ReplicaMem
     const ids = replicaWakeIds(replica);
     if (!ids) continue;
     if (entityMempoolNeedsWake(replica)) entityInputs.push({ ...ids, entityTxs: [] });
-    if (hasProposableAccount(replica.state)) accountInputs.push({ ...ids, entityTxs: [] });
+    if (hasProposableAccount(env, replica.state)) accountInputs.push({ ...ids, entityTxs: [] });
   }
   return { entityInputs, accountInputs };
 };

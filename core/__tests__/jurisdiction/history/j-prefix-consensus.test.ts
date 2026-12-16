@@ -15,6 +15,8 @@ import {
 } from '../../../entity/consensus/leader/bft-votes';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
+import { makeAccount } from '../../helpers/cross-j';
+import { createTestJReplica } from '../../helpers/j-replica';
 import { hasEntityLeaderWork } from '../../../entity/consensus/leader';
 import {
   buildEntityFrameAuthority,
@@ -37,6 +39,7 @@ import {
 import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { createEmptyEnv, hasRuntimeWork } from '../../../runtime';
 import { collectReplicaMempoolWakeInputs } from '../../../runtime/mempool/work';
+import { buildStorageLiveReplicaMetaCommitment } from '../../../node/storage/replica/replicas';
 import type { EntityReplica, EntityState, EntityFrame } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -1271,6 +1274,78 @@ describe('validator J-prefix consensus', () => {
     env.state.eReplicas.set(`${entityId}:${validatorId}`, idle.workingReplica);
     expect(hasEntityLeaderWork(idle.workingReplica)).toBe(false);
     expect(hasRuntimeWork(env)).toBe(false);
+  });
+
+  const accountWorkFixture = (seed: string, validators: number) => {
+    const env = createEmptyEnv(seed);
+    env.state.timestamp = 2_000;
+    env.quietRuntimeLogs = true;
+    const signers = Array.from({ length: validators }, (_, index) => installOwnKey(env, `${seed}-${index}`));
+    const signerId = signers[0]!;
+    entityId = generateLazyEntityId(signers, BigInt(validators)).toLowerCase();
+    const peerId = `0x${'ff'.repeat(32)}`;
+    const state = makeState(signers);
+    state.entityEncryptionPublicKey = provisionTestEntityEncryptionKey(env, entityId).publicKey;
+    state.config.threshold = BigInt(validators);
+    env.state.jReplicas.set('JPrefixTestnet', createTestJReplica({
+      name: 'JPrefixTestnet', chainId: 31337,
+      contracts: {
+        depository: depositoryAddress, entityRegistry: `0x${'97'.repeat(20)}`,
+        account: `0x${'98'.repeat(20)}`, clauseEvaluator: `0x${'99'.repeat(20)}`,
+      },
+    }));
+    const account = makeAccount(entityId, peerId, { chainId: 31337, depositoryAddress });
+    account.mempool.push({ type: 'direct_payment', data: {
+      tokenId: 1, amount: 1n, route: [peerId], deliveryMode: 'direct', fromEntityId: entityId, toEntityId: peerId,
+    } });
+    state.accounts = state.accounts.updated(peerId, account);
+    const key = `${entityId}:${signerId}`;
+    env.state.eReplicas.set(key, {
+      entityId, signerId, state, mempool: [], isProposer: true, jHistory: observedThrough(11, true),
+    });
+    const wake = { entityId, signerId, entityTxs: [] };
+    // Asks the way a sibling Entity's commit does, then keeps the returned replica as the Runtime does.
+    const ask = async () => {
+      const asked = await applyEntityInput(env, env.state.eReplicas.get(key)!, wake, { trustedLocalRuntimeProtocol: 'account-work' });
+      env.state.eReplicas.set(key, asked.workingReplica);
+      return asked;
+    };
+    const ordinary = () => applyEntityInput(env, env.state.eReplicas.get(key)!, wake);
+    return { env, signers, peerId, wake, ask, ordinary, digest: () => buildStorageLiveReplicaMetaCommitment(env).digest };
+  };
+
+  test('Account-only work waits for a newer certified J range without a trace, and one ordinary frame carries both', async () => {
+    const { env, peerId, wake, ask, ordinary, digest } = accountWorkFixture('j-prefix-account-work', 1);
+    const before = digest();
+    const asked = await ask();
+    expect(asked.outcome).toEqual({ kind: 'committed' });
+    expect(asked.outputs).toEqual([]);
+    expect(asked.workingReplica.state.height).toBe(0);
+    expect(digest()).toBe(before);
+
+    expect(collectReplicaMempoolWakeInputs(env)).toEqual({ entityInputs: [], accountInputs: [wake] });
+    const woken = await ordinary();
+    expect(woken.workingReplica.state.height).toBe(1);
+    expect(woken.workingReplica.certifiedFrameHead?.frame.txs.map(tx => tx.type)).toEqual(['j_event']);
+    expect(woken.workingReplica.state.lastFinalizedJHeight).toBe(11);
+    expect(woken.workingReplica.state.accounts.get(peerId)?.pendingFrame?.accountTxs.map(tx => tx.type))
+      .toEqual(['direct_payment']);
+  });
+
+  test('a multi-signer Account-only attempt sends no vote, and the ordinary wake sends it to every validator', async () => {
+    const { env, signers, wake, ask, ordinary, digest } = accountWorkFixture('j-prefix-account-work-board', 3);
+    const before = digest();
+    const asked = await ask();
+    expect(asked.outputs).toEqual([]);
+    expect(asked.workingReplica.jPrefixRound).toBeUndefined();
+    expect(digest()).toBe(before);
+
+    expect(collectReplicaMempoolWakeInputs(env)).toEqual({ entityInputs: [], accountInputs: [wake] });
+    const woken = await ordinary();
+    expect(woken.outputs.map(output => output.signerId)).toEqual(signers.slice(1));
+    for (const output of woken.outputs) {
+      expect(output.jPrefixAttestations?.get(signers[0]!)?.scannedThroughHeight).toBe(11);
+    }
   });
 
   test('accepts only an empty common-base roll when its local round already has a stronger prefix', () => {

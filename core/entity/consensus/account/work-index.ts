@@ -1,3 +1,4 @@
+import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityState } from '../../types';
 import {
   ACCOUNT_WORK_PENDING,
@@ -7,6 +8,7 @@ import {
   type AccountWorkFlag,
 } from '../../account/account-work-flags';
 import type { EntityAccountMap } from '../../state/persistent-account-map';
+import { selectCrossJOpeningAccountProposalTxs } from '../../transition/cross-j-proposer-materialization';
 import { accountHasProposableMempool } from './mempool-eligibility';
 
 /**
@@ -65,10 +67,15 @@ export const getProposableAccountIds = (state: EntityState): string[] => {
   return accountIds;
 };
 
-export const hasProposableAccount = (state: EntityState): boolean => {
+/** An opening that waits for its sibling leg or for capacity is not work yet:
+ * waking for it would write empty Entity frames until the order expires. */
+export const hasProposableAccount = (env: EntityRuntimeContext, state: EntityState): boolean => {
   for (const accountId of state.accounts.workKeys(ACCOUNT_WORK_QUEUED)) {
     const account = state.accounts.get(accountId);
-    if (account && accountHasProposableMempool(account)) return true;
+    if (
+      account && accountHasProposableMempool(account) &&
+      selectCrossJOpeningAccountProposalTxs(env, state, account) !== null
+    ) return true;
   }
   return false;
 };

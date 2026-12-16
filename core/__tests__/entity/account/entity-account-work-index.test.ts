@@ -7,10 +7,8 @@ import {
   hasProposableAccount,
 } from '../../../entity/consensus/account/work-index';
 import { hasEntityLeaderWork } from '../../../entity/consensus/leader';
-import {
-  collectReadyLocalAccountWorkTargets,
-  shouldQueueCommittedAccountWork,
-} from '../../../runtime/admit/entity-input-output';
+import { collectReadyLocalAccountWorkTargets } from '../../../runtime/admit/entity-input-output';
+import { createEmptyEnv } from '../../../runtime';
 import { shouldKeepPreparedEntityFrame } from '../../../entity/consensus/proposal/selection';
 import type { EntityReplica } from '../../../entity/types';
 import {
@@ -56,7 +54,7 @@ describe('Entity Account work indexes', () => {
     });
     expect([...getQueuedAccountIds(candidate)]).toEqual([counterparty]);
     expect(getProposableAccountIds(candidate)).toEqual([counterparty]);
-    expect(hasProposableAccount(candidate)).toBe(true);
+    expect(hasProposableAccount(createEmptyEnv('account-work-index'), candidate)).toBe(true);
     const pendingFrame = {
       ...account.currentFrame,
       height: 1,
@@ -98,34 +96,6 @@ describe('Entity Account work indexes', () => {
     expect([...getQueuedAccountIds(recovered)]).toEqual([counterparty]);
     expect([...getRebalanceAccountIds(recovered)]).toEqual([counterparty]);
     expect([...getQueuedAccountIds(state)]).toEqual([]);
-  });
-
-  test('does not requeue Account work while Entity consensus is in flight', () => {
-    const self = entity('41');
-    const counterparty = entity('42');
-    const state = makeState(
-      self,
-      'validator',
-      makeJurisdiction('account-work-scheduler', 31_337, 'da', 'db'),
-    );
-    const account = makeAccount(self, counterparty);
-    account.mempool.push({
-      type: 'direct_payment',
-      data: {
-        tokenId: 1,
-        amount: 1n,
-        route: [self],
-        deliveryMode: 'direct',
-        fromEntityId: self,
-        toEntityId: counterparty,
-      },
-    });
-    openWritableEntityAccounts(state).set(counterparty, account);
-
-    expect(shouldQueueCommittedAccountWork(true, state, false, false)).toBe(true);
-    expect(shouldQueueCommittedAccountWork(true, state, true, false)).toBe(false);
-    expect(shouldQueueCommittedAccountWork(false, state, false, false)).toBe(false);
-    expect(shouldQueueCommittedAccountWork(true, state, false, true)).toBe(false);
   });
 
   test('drops an Account-work preview that produced no Account frame', () => {
@@ -190,10 +160,16 @@ describe('Entity Account work indexes', () => {
       },
     ];
 
-    expect(collectReadyLocalAccountWorkTargets(replicas)).toEqual([
+    const env = createEmptyEnv('account-work-cohort');
+    replicas.forEach((replica, index) => env.state.eReplicas.set(`replica-${index}`, replica));
+    expect(collectReadyLocalAccountWorkTargets(env)).toEqual([
       { entityId: sourceId, signerId: 'source-leader' },
       { entityId: targetId, signerId: 'target-leader' },
     ]);
+
+    // An Entity with its own frame in flight is not asked again.
+    replicas[0]!.lockedFrame = {} as NonNullable<EntityReplica['lockedFrame']>;
+    expect(collectReadyLocalAccountWorkTargets(env)).toEqual([{ entityId: targetId, signerId: 'target-leader' }]);
   });
 
   test('leader liveness reads the derived work index without rehashing Account leaves', () => {

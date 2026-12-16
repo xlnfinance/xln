@@ -1,3 +1,4 @@
+import { MalformedEntityFrameInputError } from '../../entity/tx/processing/invariant-errors';
 import type { EntityTx } from '../../types/entity-tx.ts';
 import {
   collectRuntimeEntityContext,
@@ -32,7 +33,7 @@ import {
 import { captureCommittedEntityParityEvidence } from '../observability/parity-evidence.ts';
 import { hasProposableAccount } from '../../entity/consensus/account/work-index';
 import { getEntityLeaderState } from '../../entity/consensus/leader';
-import type { EntityReplica, EntityState } from '../../entity/types';
+import type { EntityReplica } from '../../entity/types';
 
 const runtimeCrossJLog = createStructuredLogger('runtime.cross_j');
 
@@ -217,22 +218,11 @@ const routeCommittedEntityOutputs = (
   context.crossJCommandQueue.push(...commands);
 };
 
-export const shouldQueueCommittedAccountWork = (
-  entityFrameCommitted: boolean,
-  state: EntityState,
-  entityConsensusInFlight: boolean,
-  causedByAccountWork: boolean,
-): boolean =>
-  entityFrameCommitted &&
-  !entityConsensusInFlight &&
-  !causedByAccountWork &&
-  hasProposableAccount(state);
-
 export const collectReadyLocalAccountWorkTargets = (
-  replicas: Iterable<EntityReplica>,
+  env: RuntimeReplica,
 ): Array<{ entityId: string; signerId: string }> => {
   const targets = new Map<string, { entityId: string; signerId: string }>();
-  for (const replica of replicas) {
+  for (const replica of env.state.eReplicas.values()) {
     const entityId = normalizeRuntimeRef(replica.entityId);
     const signerId = normalizeRuntimeRef(replica.signerId);
     const activeValidatorId = normalizeRuntimeRef(
@@ -240,12 +230,9 @@ export const collectReadyLocalAccountWorkTargets = (
     );
     if (
       signerId !== activeValidatorId ||
-      !shouldQueueCommittedAccountWork(
-        true,
-        replica.state,
-        Boolean(replica.proposal || replica.lockedFrame),
-        false,
-      )
+      replica.proposal ||
+      replica.lockedFrame ||
+      !hasProposableAccount(env, replica.state)
     ) {
       continue;
     }
@@ -270,9 +257,7 @@ const queueCommittedAccountWork = (
   // Entity cohort, not only the Entity that just committed. This is O(Entity),
   // never O(Account): hubs may own millions of Accounts but ordinarily host at
   // most tens of Entity replicas. Empty previews are discarded before WAL.
-  for (const target of collectReadyLocalAccountWorkTargets(
-    env.state.eReplicas.values(),
-  )) {
+  for (const target of collectReadyLocalAccountWorkTargets(env)) {
     if (context.crossJCommandQueue.some(command =>
       command.kind === 'account-work' &&
       command.targetEntityId === target.entityId &&
@@ -381,6 +366,11 @@ const applyLocalCrossJCommand = async (
     );
   } catch (error) {
     if (!(error instanceof RuntimeEntityInputApplyError) || error.failureKind !== 'malformed-ingress') throw error;
+    // Replay rebuilds this attempt to reach the same reject, so its context belongs in the WAL too.
+    const attempted = error.cause instanceof MalformedEntityFrameInputError ? error.cause.attemptedEntityContext : undefined;
+    if (attempted && !context.entityContexts.has(`${replicaKey.toLowerCase()}:${attempted.height}`)) {
+      collectRuntimeEntityContext(context.entityContexts, input.entityId, replicaKey, attempted);
+    }
     return dropRejected(error.rejectionCode);
   }
   if (result.outcome.kind === 'rejected') {

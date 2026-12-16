@@ -13,6 +13,7 @@ import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdicti
 import type { AccountTx } from '../../../types/account';
 import { addReplica, addr, entity, makeJurisdiction, jref, makeState, installJurisdictions, getTestAccountForWrite, putTestAccountDelta } from '../../helpers/cross-j';
 import { selectCrossJOpeningAccountProposalTxs } from '../../../entity/transition/cross-j-proposer-materialization';
+import { accountHasProposableMempool } from '../../../entity/consensus/account/mempool-eligibility';
 import { clearEntityFrameEvents, readEntityFrameEvents } from '../../../entity/frame-events';
 import { createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { computeEntityConsensusSectionDigestsCold } from '../../../entity/consensus/state-root';
@@ -116,6 +117,42 @@ test('an opening counts queued openings, and one that lost its capacity holds ba
   await proposeAccountFrame(consensus, account, 1000, 0);
   expect(account.pendingFrame?.accountTxs).toEqual([work]);
   expect(account.mempool).toEqual(opening);
+});
+
+test('an opening waits behind a signed settlement, and the settlement submission never waits behind the opening', async () => {
+  const { state, env } = context('sourceHub');
+  const target = context('targetHub').state;
+  addReplica(env, state, addr('32'));
+  addReplica(env, target, addr('33'));
+  const consensus = createAccountConsensusContext(env);
+  for (const [hub, peer] of [[state, '01'], [target, '04']] as const) {
+    const result = await applyEntityTx(env, hub, { type: 'registerCrossJurisdictionSwap', data: { route: resting() } });
+    const txs = (result.accountTxs ?? []).map(({ tx }) => tx);
+    await applyAccountInput(consensus, getTestAccountForWrite(hub, entity(peer)), { kind: 'enqueue', txs });
+  }
+  const source = getTestAccountForWrite(state, entity('01'));
+  const payout = getTestAccountForWrite(target, entity('04'));
+  const [opening, payoutOpening] = [[...source.mempool], [...payout.mempool]];
+  expect(payoutOpening.map(tx => tx.type)).toEqual(['cross_pull_lock']);
+
+  // Both sides signed the Hub's collateral withdrawal while its J batch was busy: the lock was queued in between.
+  const workspace = { revision: 1, status: 'ready_to_submit', ops: [], executorIsLeft: true, settlementHash: `0x${'5e'.repeat(32)}` };
+  payout.state.settlementWorkspace = workspace as unknown as NonNullable<typeof payout.state.settlementWorkspace>;
+  expect(selectCrossJOpeningAccountProposalTxs(env, state, source)).toBeNull();
+  expect(selectCrossJOpeningAccountProposalTxs(env, target, payout)).toBeNull();
+  const submit: AccountTx = { type: 'settle_transition', data: { kind: 'submit', revision: 1, workspaceHash: `0x${'5f'.repeat(32)}` } };
+  payout.mempool.push(submit);
+  expect(accountHasProposableMempool(payout)).toBe(true);
+  expect(selectCrossJOpeningAccountProposalTxs(env, target, payout)).toEqual([submit]);
+
+  // The same holds when the source leg was already proposed before the freeze.
+  await proposeAccountFrame(consensus, source, 1000, 0, opening);
+  expect(source.pendingFrame?.accountTxs).toEqual(opening);
+  expect(selectCrossJOpeningAccountProposalTxs(env, target, payout)).toEqual([submit]);
+
+  payout.mempool.pop();
+  delete payout.state.settlementWorkspace;
+  expect(selectCrossJOpeningAccountProposalTxs(env, target, payout)).toEqual(payoutOpening);
 });
 
 for (const role of ['sourceHub', 'targetHub', 'sourceUser', 'targetUser'] as const) {
