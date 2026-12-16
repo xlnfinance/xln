@@ -1036,11 +1036,12 @@ require_production_chain_mnemonic() {
   return 1
 }
 
-# Contracts belong to the keys that deployed them: the keys are made only when the old chains are stopped and gone.
+# New keys for every new pair of chains, made only when the old chains are stopped and gone: wallets tell one
+# chain from the next by its contract addresses, and old keys would deploy to the old addresses.
 create_production_chain_mnemonic() {
-  [ ! -s "$XLN_CHAIN_MNEMONIC_FILE" ] || return 0
-  install -d -m 700 "$(dirname "$XLN_CHAIN_MNEMONIC_FILE")"
-  (umask 077; bun -e "const { Wallet } = await import('ethers'); console.log(Wallet.createRandom().mnemonic.phrase)" > "$XLN_CHAIN_MNEMONIC_FILE")
+  install -d -m 700 "$(dirname "$XLN_CHAIN_MNEMONIC_FILE")" \
+    && (umask 077; bun -e "const { Wallet } = await import('ethers'); console.log(Wallet.createRandom().mnemonic.phrase)" > "$XLN_CHAIN_MNEMONIC_FILE.new") \
+    && mv "$XLN_CHAIN_MNEMONIC_FILE.new" "$XLN_CHAIN_MNEMONIC_FILE"
 }
 
 start_production_anvil() {

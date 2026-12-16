@@ -28,7 +28,7 @@ describe('deploy version policy', () => {
     expect(resolveDeployVersionAction('old', 'new', false, true)).toBe('require-recovery');
   });
 
-  test('on a real network only other contracts retire saved state; settings and new chains do not', () => {
+  test('only other contracts retire saved state; settings and new chains do not', () => {
     const saved = versionOf({ ethereum: chain(1, '0xaa') });
     const settings = versionOf({ ethereum: chain(1, '0xaa', '/rpc3') }, { defaults: { gasLimit: 2 }, jurisdictionAnnouncements: [{}] });
     const added = versionOf({ tron: chain(728126428, '0xbb'), ethereum: chain(1, '0xaa') });
@@ -45,10 +45,12 @@ describe('deploy version policy', () => {
     expect(resolveDeployVersionAction(saved, added, true, false)).toBe('require-recovery');
   });
 
-  test('a valueless testnet is retired by any change', () => {
+  test('a valueless testnet keeps wallet state through a rollout and drops it when its chain starts again', () => {
     const before = versionOf({ test: chain(31337, '0xaa') }, { ephemeralTestnet: true });
-    const after = versionOf({ test: chain(31337, '0xaa', '/rpc3') }, { ephemeralTestnet: true });
-    expect(resolveDeployVersionAction(before, after, true, true)).toBe('reset-ephemeral-testnet');
+    const rollout = versionOf({ test: chain(31337, '0xaa', '/rpc3') }, { ephemeralTestnet: true });
+    const restarted = versionOf({ test: chain(31337, '0xcc') }, { ephemeralTestnet: true });
+    expect(resolveDeployVersionAction(before, rollout, true, true)).toBe('continue');
+    expect(resolveDeployVersionAction(before, restarted, true, true)).toBe('reset-ephemeral-testnet');
   });
 
   test('matching or missing versions do not reset data', () => {

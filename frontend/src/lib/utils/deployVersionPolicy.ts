@@ -9,7 +9,7 @@ export const isDisposableLocalTestnet = (development: boolean, hostname: string)
   development && ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
 
 /**
- * A real network names `chainId_contracts` for each chain. Only other contracts under a known chain id
+ * A version names `chainId_contracts` for each chain. Only other contracts under a known chain id
  * mean saved state no longer fits; a chain that was added or is no longer offered leaves the rest valid.
  */
 const keepsContractsOf = (stored: string, current: string): boolean => {

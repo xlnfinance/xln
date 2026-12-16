@@ -127,13 +127,10 @@ real-funds activation.
 | Class | chainId | Source |
 |---|---|---|
 | Local dev EVM | `31337` primary (Anvil/BrowserVM), `31338` second local EVM (second J in cross-J stands) | `DEV_CHAIN_IDS` in `core/jurisdiction/adapter/chain-ids.ts` |
-| Valueless public testnet | `11155111` Sepolia, `84532` Base Sepolia, `3448148188` TRON Nile | `VALUELESS_CHAIN_IDS` (same file) |
+| Valueless public testnet | `11155111` Sepolia, `84532` Base Sepolia, `3448148188` TRON Nile, `42431` Tempo Moderato | `VALUELESS_CHAIN_IDS` (same file) |
 | Real mainnet | Ethereum `1`, native TRON `728126428` | `profiles.mainnet` in `jurisdictions/scripts/deploy-chain-matrix.cjs` |
 
-Tempo Moderato (`42431`) has a finality row and a deployment file but is not in `VALUELESS_CHAIN_IDS`; code
-treats it as value-bearing (the conservative direction).
-
-| Behavior **[code]** | 31337 / 31338 | Sepolia / Base Sepolia / Nile | Ethereum 1 / TRON 728126428 |
+| Behavior **[code]** | 31337 / 31338 | Sepolia / Base Sepolia / Nile / Tempo Moderato | Ethereum 1 / TRON 728126428 |
 |---|---|---|---|
 | Confirmation depth (`rpc-finality.ts`) | 0 | 2 (EVM); TRON solidified head | 12 (EVM); TRON solidified head, non-zero depth rejected |
 | HTLC min timelock / enforcement reserve (`resolveHtlcTimingProfile`) | 10 s / 30 s | 300 s / 600 s | 300 s / 600 s; `assertSafeMainnetHtlcTiming` floors 120 s / 300 s apply only outside `VALUELESS_CHAIN_IDS` |
