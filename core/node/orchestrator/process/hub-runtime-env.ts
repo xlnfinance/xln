@@ -85,7 +85,12 @@ export const buildHubChildProcessEnv = (
     XLN_BRAINVAULT_BUN_PATH: process.execPath,
     ...(options.attached
       ? options.attached.env
-      : { XLN_JURISDICTIONS_PATH: options.jurisdictionsPath, ...options.rpcEnv, USE_ANVIL: 'true' }),
+      : {
+          XLN_JURISDICTIONS_PATH: options.jurisdictionsPath,
+          ...options.rpcEnv,
+          USE_ANVIL: 'true',
+          ...(source['ANVIL_MNEMONIC'] ? { ANVIL_MNEMONIC: source['ANVIL_MNEMONIC'] } : {}),
+        }),
     XLN_ORCHESTRATOR_PID: String(options.orchestratorPid),
     XLN_ORCHESTRATOR_OWNER_ID: options.orchestratorOwnerId,
     XLN_HUB_NAME: options.hubName.toUpperCase(),

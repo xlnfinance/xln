@@ -57,6 +57,7 @@ XLN_RUNTIME_SEED_FILE=${XLN_RUNTIME_SEED_FILE:-$RDB_ROOT/secrets/main-runtime.se
 export XLN_RUNTIME_SEED=${XLN_RUNTIME_SEED:-$(xln_read_or_create_operator_seed "$XLN_RUNTIME_SEED_FILE")}
 XLN_MESH_ROOT_SEED_FILE=${XLN_MESH_ROOT_SEED_FILE:-$RDB_ROOT/secrets/mesh-root.seed}
 export XLN_MESH_ROOT_SEED=${XLN_MESH_ROOT_SEED:-$(xln_read_or_create_operator_seed "$XLN_MESH_ROOT_SEED_FILE")}
+xln_export_chain_mnemonic "$REPO_ROOT" "$RDB_ROOT"
 export XLN_DB_PATH=${XLN_DB_PATH:-$RDB_ROOT/core/prod-main}
 export XLN_USE_PREDEPLOYED_ADDRESSES=${XLN_USE_PREDEPLOYED_ADDRESSES:-true}
 export XLN_JURISDICTIONS_PATH=${XLN_JURISDICTIONS_PATH:-$XLN_DB_PATH/jurisdictions.json}
@@ -77,6 +78,8 @@ elif [ -f "$XLN_MESH_RESET_CLAIM" ]; then
 else
   echo "[start-server] MESH_STATE_PRESERVED db=$XLN_MESH_DB_ROOT"
 fi
+# The only public address of the exchange. Wallets refuse to sign in to any other.
+export BRIDGE_ORIGIN=${BRIDGE_ORIGIN:-https://bridge.xln.finance}
 # Public radapter URL for the custody daemon (nginx custody.xln.finance/rpc -> 127.0.0.1:8088),
 # so custody shows up + connects in the wallet's "Connect to live runtime" dropdown.
 export XLN_CUSTODY_PUBLIC_RPC_URL=${XLN_CUSTODY_PUBLIC_RPC_URL:-wss://custody.xln.finance/rpc}
@@ -134,8 +137,6 @@ if [ "${available_kb:-0}" -lt "$required_kb" ]; then
 fi
 
 if [[ "$XLN_START_ASSERT_ONLY_ACTIVE" -ne 1 ]]; then
-  xln_kill_by_pattern "scripts/operations/start-custody.sh" start-server
-  xln_kill_by_pattern "core/scripts/operations/custody/start-custody-prod.ts" start-server
   xln_kill_by_pattern "core/node/api/server/index.ts --port ${XLN_MESH_CUSTODY_DAEMON_PORT} --host 127.0.0.1 --server-id custody-daemon-${XLN_MESH_CUSTODY_DAEMON_PORT}" start-server
   xln_kill_by_port "$XLN_MESH_CUSTODY_PORT" start-server
   xln_kill_by_port "$XLN_MESH_CUSTODY_DAEMON_PORT" start-server

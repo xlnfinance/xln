@@ -32,7 +32,6 @@
     "build": "./scripts/build-runtime.sh",
     "daemon:control": "bun core/scripts/operations/production/daemon-control.ts",
     "custody": "bun custody/server.ts",
-    "custody:prod": "bun core/scripts/operations/custody/start-custody-prod.ts",
     "notify:done": "bash ./scripts/notify.sh 'Task complete' 'XLN Agent' 'All done'",
     "notify:fail": "bash ./scripts/notify.sh 'Task failed' 'XLN Agent' 'Check logs' 'Basso'",
     "progress:note": "bun tools/progress-timeline.ts",

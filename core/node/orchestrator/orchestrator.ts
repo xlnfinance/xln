@@ -16,6 +16,7 @@ import { createWatchtowerChild } from './process/spawn/watchtower';
 import { buildAttachedPlan } from './j-select/operator-pair';
 import { planAttachedStack, requireAttachedSeeds, requireAttachedStateRoot } from './j-select/attached-stack';
 import { deriveSignerAddressSync } from '../../account/crypto';
+import { deriveAnvilDevPrivateKey } from './support/anvil-dev-accounts';
 import { canonicalHubEngine } from './process/hub-engine-plan';
 import { requestChildQuiesce } from './process/node-runtime-quiesce';
 import { startCustodySupport, stopManagedChild } from './bootstrap/custody-bootstrap';
@@ -198,6 +199,9 @@ if (attached) {
   requireAttachedStateRoot(args.dbRoot);
   // Jurisdiction lookups in this process read the pinned record from the environment, as its children do.
   Object.assign(process.env, attached.env);
+} else {
+  // This process deploys the contracts. The children that sign on the chain get their own key when they start.
+  process.env['JADAPTER_DEV_PRIVATE_KEY'] = deriveAnvilDevPrivateKey(0);
 }
 let attachedChainIds: number[] = [];
 await installGlobalOpCounters('orchestrator');

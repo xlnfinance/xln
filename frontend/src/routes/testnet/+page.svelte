@@ -19,7 +19,7 @@
     {
       title: 'Custody Demo',
       description: 'See how merchants integrate xln payments. Deposit, withdraw, and experience the custody API from a service perspective.',
-      href: 'https://custody.xln.finance',
+      href: 'https://bridge.xln.finance',
       icon: '🏪',
       badges: ['Integration'],
       cta: 'Try Custody',

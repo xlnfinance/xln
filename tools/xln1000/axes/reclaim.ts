@@ -63,7 +63,7 @@ const STATE_TYPES: readonly StateType[] = [
     id: 'offline_party_defended',
     w: 10,
     design: 0.5,
-    why: 'tower = counter only, operator-run, unfunded key (start-watchtower.sh:43-47)',
+    why: 'tower = counter only, operator-run',
     deferred: false,
     tests: [
       'allows a designated tower to submit a delayed last-resort counter-dispute',

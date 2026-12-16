@@ -1807,6 +1807,12 @@ describe('production startup wiring', () => {
     expect(stopIndex).toBeGreaterThan(0);
     expect(deleteIndex).toBeGreaterThan(0);
     expect(stopIndex).toBeLessThan(deleteIndex);
+    // A running chain writes its state every minute and would restore what was just deleted.
+    const reset = deploy.slice(deploy.indexOf('resetting production anvil + runtime'));
+    const order = ['pm2 delete anvil2', 'lsof -ti TCP:8546', 'anvil2-state.json"', 'create_production_chain_mnemonic', 'start_production_anvil anvil2']
+      .map(step => reset.indexOf(step));
+    expect(order).toEqual([...order].sort((left, right) => left - right));
+    expect(order[0]).toBeGreaterThan(0);
     expect(deploy).toContain("pkill -KILL -f 'core/node/orchestrator/hub-node.ts'");
     expect(deploy).toContain("pkill -KILL -f 'core/node/orchestrator/mm-node.ts'");
   });
@@ -1824,7 +1830,7 @@ describe('production startup wiring', () => {
     expect(anvil).toContain('--state-interval "$ANVIL_STATE_INTERVAL"');
     expect(anvil).toContain('ANVIL_STATE_INTERVAL="${ANVIL_STATE_INTERVAL:-60}"');
     expect(anvil).toContain('ANVIL_BLOCK_TIME=10');
-    expect(anvil).toContain('exec anvil --host 0.0.0.0');
+    expect(anvil).toContain('exec anvil --host 127.0.0.1');
     expect(anvil).toContain('ANVIL_PRODUCTION_RESET_REQUIRES_ONE_SHOT_AUTHORIZATION');
     expect(anvil).toContain('ANVIL_PORT_ALREADY_BOUND');
     expect(anvil).not.toContain('| tee');
