@@ -14,6 +14,7 @@ import {
   unixMsToUnixSFloor,
   unixSToUnixMsClamped,
 } from '../../protocol/units';
+import { resolveHtlcTimingProfile } from '../../config/constants';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import {
   batchAddRevealSecret,
@@ -175,7 +176,11 @@ const shouldDeferBeforeDisputeTimeout = (
   const missingRecoveryResults = recovery
     ? recovery.requiredPullIds.filter((pullId) => !Object.hasOwn(recovery.resultsByPullId, pullId)).length
     : 0;
-  retryDisputeDeadline(replica, hook, 1000);
+  // Every recheck writes an Entity frame for the whole dispute window, yet only a secret learnt meanwhile
+  // needs one. A twentieth of the enforcement reserve keeps its reveal in time.
+  const recheckMs = resolveHtlcTimingProfile(replica.state.config.jurisdiction?.chainId).enforcementReserveMs / 20;
+  const retryMs = timeoutSec > 0 ? Math.min(recheckMs, timeoutSec * 1000 - Number(replica.state.timestamp)) : recheckMs;
+  retryDisputeDeadline(replica, hook, retryMs);
   crontabLog.debug('dispute.retry_until_timeout', {
     account: shortId(accountId),
     nowSec,
@@ -183,7 +188,7 @@ const shouldDeferBeforeDisputeTimeout = (
     currentJBlock,
     weAreStarter,
     missingRecoveryResults,
-    retryMs: 1000,
+    retryMs,
   });
   return true;
 };

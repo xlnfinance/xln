@@ -385,6 +385,19 @@ describe('audit dispute and HTLC regressions', () => {
       manualBroadcastInInput: false,
     });
     expect(outputs).toEqual([]);
+
+    // Each recheck writes a frame: every 30 s on mainnet, and the last one exactly at the timeout.
+    const nextCheck = async (chainId: number, secondsLeft: number): Promise<number> => {
+      state.config.jurisdiction = { ...auditJurisdiction, chainId };
+      const hook = state.crontabState!.hooks.get(`dispute-deadline:${auditPeerId}`)!;
+      state.timestamp = 2_000_000 - secondsLeft * 1_000;
+      scheduleHook(state.crontabState!, { ...hook, triggerAt: state.timestamp });
+      await executeCrontab(env, { entityId: state.entityId, state }, state.crontabState!, { manualBroadcastInInput: false });
+      return state.crontabState!.hooks.get(`dispute-deadline:${auditPeerId}`)!.triggerAt - state.timestamp;
+    };
+    expect(await nextCheck(auditJurisdiction.chainId, 90)).toBe(1_500);
+    expect(await nextCheck(1, 90)).toBe(30_000);
+    expect(await nextCheck(1, 20)).toBe(20_000);
   });
 
   test('non-starter still finalizes immediately before timeout when counter-proof changes proofbodyHash', async () => {
