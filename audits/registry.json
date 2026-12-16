@@ -276,7 +276,7 @@
         "core/__tests__/api/product/reserve-faucet.test.ts",
         "core/__tests__/orchestrator/http/orchestrator-rpc-public-routes.test.ts",
         "core/__tests__/security/hanko/signer-public-key-binding.test.ts",
-        "core/__tests__/payments/htlc/htlc-dispute-secret-publication.test.ts"
+        "core/__tests__/security/dispute/dispute-secret-arguments.test.ts"
       ],
       "dependencies": [
         "api-auth-custody",
@@ -902,7 +902,7 @@
       "testGlobs": [
         "core/__tests__/api/server/external-wallet-api.test.ts",
         "core/__tests__/api/server/external-wallet-state.test.ts",
-        "core/__tests__/payments/htlc/htlc-dispute-secret-publication.test.ts"
+        "core/__tests__/security/dispute/dispute-secret-arguments.test.ts"
       ],
       "requiredEvidence": [
         "codeTrace",

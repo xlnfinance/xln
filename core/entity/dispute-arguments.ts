@@ -25,7 +25,7 @@ const hashHtlcSecret = (secret: string): string =>
  * prevent an otherwise valid dispute from closing. Frozen AccountState is the
  * authority; live Entity routes are only optional evidence for its hashlocks.
  */
-export const collectKnownDisputeSecretsForState = (
+const collectKnownDisputeSecretsForState = (
   account: AccountReplica,
   entityState: EntityState,
   counterpartyEntityId: string,
