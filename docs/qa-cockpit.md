@@ -38,7 +38,14 @@ bilateral count. The average includes drain and readback, with a floor of the of
 window. Telemetry for probes uses a 100 ms interval. The 20-second release run still
 uses 1,000 ms. Short runs and offline replays cannot qualify as release TPS.
 
-For a short hash comparison, pass `--probe` first to the native WAL fixture
+Use `bun run qa:probe:parity 4 --throughput` for one fresh probe followed by
+TypeScript and Rust replays at 1, 4 and 8 workers. For the smallest workload
+use `bun run qa:probe:parity 2`. All six replays use the same captured frames.
+Worker trials run sequentially, outside the live timer. Only a successful
+comparison prints `HLT_PROBE_PARITY_OK` with the frame count, the number of
+settled swaps and the local report path. Keep the stand private.
+
+For manual comparison, pass `--probe` first to the native WAL fixture
 `replay.ts` and `compare.ts` in `core/__tests__/fixtures/hlt/parity/native-wal/`.
 Use the same probe directory for every replay. The comparator consumes six paths in
 order, TypeScript W1/W4/W8 followed by Rust W1/W4/W8. It rejects mixed modes.

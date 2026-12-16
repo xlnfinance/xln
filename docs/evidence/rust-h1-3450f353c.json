@@ -1,0 +1,98 @@
+{
+  "revision": "3450f353c7b73685be12cb8f4318e4a4a49ca1e9",
+  "scope": "Local short diagnostics on macOS. Fresh fixtures. No long-window TPS, public-chain or release certification.",
+  "diagnosticOnly": true,
+  "releaseEvidence": false,
+  "rustH1": {
+    "command": "bun run qa:probe 4 --throughput",
+    "profile": {
+      "diagnosticOnly": true,
+      "releaseEvidence": false,
+      "wallets": 2000,
+      "perProcess": 200,
+      "maxPerWorker": 100,
+      "offeredWindowMs": 4000,
+      "ordersPerUserPerSecond": 10,
+      "batchMs": 850
+    },
+    "averageFormula": "sameWalParity.matched * 1000 / max(profile.offeredWindowMs, fullySettledMs)",
+    "binarySha256": "0x561a02b83060527ad60e231a9130c2abe4d124fb94b6113993fa37c650bc9537",
+    "liveSha256": "3debcb83a2204f400f5ea27c5219fa88e1ec273562dcf3092c5e017052421761",
+    "submitted": 80000,
+    "fullySettledMs": 8205,
+    "drainMs": 4205,
+    "settledPerSecond": 4875.08,
+    "matchedMs": 7775,
+    "queueRejections": 0,
+    "outboxFailures": 0,
+    "pendingAccountFrames": 0,
+    "sameWalParity": {
+      "accountsRoot": "0x47623f55771d0f55e36010a49eaae7de054303651e4b3310ebece83e4f111264",
+      "bilateralHeadsVerified": 2000,
+      "diagnosticOnly": true,
+      "entityEffectDigest": "0xb7fbbc815f715b8da7617fa4c8127039456f5690c4590dca60fd0e025f53b5ef",
+      "entityEventDigest": "0xe31784b290539d16e0c883f7907c84a4e981f44eaf74b95f6b0b28848cd4fd52",
+      "frameSequenceDigest": "0x7970810b6fefec1f18398313d85358d9ac730ac0f7c187d9c842d4ce606c661f",
+      "headsHash": "0x48be3fe2c6af7135c8f1156ad3d10a31d0c170b9a97fbe44a6b6a195356ce982",
+      "matched": 40000,
+      "metadataDigest": "0x2377edca02bd5e91544af7dcfe089d4b43c60605d00764a278cf85e73593eda6",
+      "offeredWindowMs": 4000,
+      "releaseEvidence": false,
+      "runtimeFrameHash": "0x87a15f443ce99a96ebfa72dc151ffaa6f15857dd04e019e0291b2a8243e36c30",
+      "transcriptDigest": "0x89f53c0dc9893a272118a81eb26916d450bf812a1ac5ea60846a297e5d4638fd",
+      "verified": 97,
+      "walTreeHash": "0x8b3f7fd15dc44840b723838ec9bf3c01b67b24d8f0f543dd053decf393c23f5f",
+      "workers": [
+        1,
+        4,
+        8
+      ]
+    }
+  },
+  "nativeTron": {
+    "scope": "Local TVM, nine sequential phases with a shared fresh database",
+    "passed": {
+      "deploy-graph": {
+        "seconds": 114,
+        "logSha256": "7aefd0ae7468392dabb221d92e50dd60d2c8aad7d3fc28100e8fa2b94c091876"
+      },
+      "economic": {
+        "seconds": 24,
+        "logSha256": "62ada5c31333e584277fff9383ff3c93a0980284cc50322a9b93d414ed51d07b"
+      },
+      "runtime-import": {
+        "seconds": 9,
+        "logSha256": "7ecbe785160e81156489c33faa16a656f543cae71eb2cf6b9bad32c8c5d2e732"
+      },
+      "cross-network": {
+        "seconds": 11,
+        "logSha256": "595a37671e5eea889181850a304ba32ef5b15748b02a330fab999d2d929cbc0c"
+      },
+      "cross-swap": {
+        "seconds": 9,
+        "logSha256": "4cfb815ec2490b5ae2d186b7c4b93fb641f28f1252b585707ed711c7772934c9"
+      },
+      "same-j": {
+        "seconds": 12,
+        "logSha256": "91951f387fd33f093a7e59e551091182a3f1007ab4cf00437bdb63e15d3045bd"
+      },
+      "same-j-restore": {
+        "seconds": 9,
+        "logSha256": "36499ccb362c1f28edaa825d72d50c9511c11c47fd20085c87c6c3cfc85d2468"
+      },
+      "watchtower": {
+        "seconds": 57,
+        "logSha256": "d4f799d559010b7f98bc002fed5a91f8bb2cb83b038a2d085ae1e9fbf0b78321"
+      },
+      "watchtower-restore": {
+        "seconds": 12,
+        "logSha256": "ecddd01e2ecb92e0c5b49ce587750a3f1ad1537d08f9bc11c5dd82b8fe4f8149"
+      }
+    }
+  },
+  "launcher": {
+    "name": "xlnfinance-0.1.31.tgz",
+    "sha256": "04271385c22ea452d7d5f777b8d5db483e3f3f9399908a89c7362c3b53707333",
+    "command": "bun run release:launcher:pack --local-smoke"
+  }
+}

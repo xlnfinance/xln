@@ -24,16 +24,16 @@ evidence never authorizes real-funds activation.
    with a real clock: three disputes (own collateral; counterparty owes beyond collateral -> exact
    payout plus debt row; stale dispute against an offline wallet -> watchtower counters) and
    secured/unsecured exits.
-4. Verify Hub replay and health on a fresh testnet generated from the candidate.
+3. Verify Hub replay and health on a fresh testnet generated from the candidate.
    The synthetic signed replay now preserves all 21 outbox positions. Equivalence to the
    deployed H2 failure remains unproven. Keep integrity checks and restore health access.
    The server is upgraded to 32 GB RAM and 160 GB disk and may run heavy E2E (owner, 2026-12-16).
    Deploy a separately approved green SHA and pass `bun run prod:health:capped-testnet`.
-5. Real mainnet operations runbook drilled: chain/RPC, operator keys, watchtower gas policy,
+4. Real mainnet operations runbook drilled: chain/RPC, operator keys, watchtower gas policy,
    backup/restore and last-resort dispute drills, monitoring thresholds, rollback. `bun run deploy:mainnet`
    starts and updates the stack; it still needs a record, a separate host, secrets and funds from the owner.
-7. Honest GitHub CI green on `main` for 10 consecutive runs (`push: [main]` enabled in `aaa0e1d64`).
-9. Optional pre-mainnet ABI polish (owner sign-off if doing one final contract redeploy): relax
+5. Honest GitHub CI green on `main` for 10 consecutive runs (`push: [main]` enabled in `aaa0e1d64`).
+6. Optional pre-mainnet ABI polish (owner sign-off if doing one final contract redeploy): relax
    `Court.sol` counter-dispute `ResponseSeconds` equality and drop dead ABI fields (`cooperative`,
    `starterCounterArguments`; `DepositoryOps` double Hanko decode/ecrecover already closed via
    `EntityRegistry.verifyHankoWithExpiry` while keeping `531 B` EIP-170 headroom).
@@ -49,7 +49,11 @@ evidence never authorizes real-funds activation.
   deferred hashing, 2,000 users settled 20,000 trades in 27.871 s with four Account
   workers and 27.777 s with eight (718–720/s, target 10,000/s). The one-second
   10,000-pair burst took 7.534 s to settle. It cannot certify a 20 s rate.
-- Raise Rust same-J throughput to 10,000 settled trades/s. [Local H1 at b7ee4a749](docs/evidence/rust-h1-b7ee4a749.json)
+- [Local Rust H1 diagnostic](docs/evidence/rust-h1-3450f353c.json), target 4,000/s,
+  reproducible with `bun run qa:probe:parity 4 --throughput`. At 3450f353c, 2,000 wallets settled 40,000 swaps
+  in 8.205 s including drain. TypeScript and Rust agreed on 97 frames at W1, W4 and W8.
+  The four-second offer window only supports short diagnostics.
+- The longer-term Rust same-J target is 10,000 settled trades/s. [Local H1 at b7ee4a749](docs/evidence/rust-h1-b7ee4a749.json)
   passed 5,000/s with 120,000 trades in 23.058 s on 1,200 wallets and eight Account workers.
   Both engines replayed 229 frames including nine after restart with 1, 4 and 8 workers.
   Both higher loads exhausted 32 outstanding offers per Account. Measure time to a committed

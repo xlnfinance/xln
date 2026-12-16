@@ -1,12 +1,12 @@
 import { decodeRuntimeManifestEntries } from '../../hlt/boundary/worker-boundary';
-import { spawnSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { Wallet, parseEther } from 'ethers';
 import { createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter/kernel/factory';
-import { requireBoundaryInteger, requireBoundaryRecord } from '../../../../protocol/boundary-validation';
+import { requireArray, requireBoundaryInteger, requireBoundaryRecord } from '../../../../protocol/boundary-validation';
 import { safeStringify } from '../../../../protocol/serialization';
 
 type WalletGate = {
@@ -67,21 +67,27 @@ const waitForGateProcess = (child: ChildProcess, stage: string): Promise<void> =
     );
   });
 
-const recordWalletGateQaRun = (repoRoot: string, tests: readonly string[], startedAt: number): void => {
-  const headRes = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' });
-  const branchRes = spawnSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' });
-  const statusRes = spawnSync(
-    'git',
-    ['status', '--short', '--untracked-files=all', '--', 'core', 'ui', 'jurisdictions'],
-    { cwd: repoRoot, encoding: 'utf8' },
-  );
-  const gitHead = String(headRes.stdout || '').trim() || null;
-  const gitBranch = String(branchRes.stdout || '').trim() || null;
-  const dirty = String(statusRes.stdout || '').trim().length > 0 ? 1 : 0;
+type WalletRevision = Readonly<{ gitHead: string; gitBranch: string; dirty: boolean }>;
+
+export const readWalletRevision = (repoRoot: string, before?: WalletRevision): WalletRevision => {
+  // A failed status command must never look like a clean checkout.
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' }).trim();
+  const gitHead = git('rev-parse', '--verify', 'HEAD');
+  const gitBranch = git('rev-parse', '--abbrev-ref', 'HEAD');
+  if (!/^[a-f0-9]{40}$/.test(gitHead) || !gitBranch) throw new Error('WALLET_GATE_REVISION_INVALID');
+  const status = git('status', '--short', '--untracked-files=all', '--', 'core', 'ui', 'jurisdictions');
+  if (before && before.gitHead !== gitHead) throw new Error('WALLET_GATE_REVISION_CHANGED');
+  return { gitHead, gitBranch, dirty: before?.dirty === true || status.length > 0 };
+};
+
+const recordWalletGateQaRun = (
+  repoRoot: string, tests: readonly string[], startedAt: number, before: WalletRevision,
+): void => {
+  const { gitHead, gitBranch, dirty } = readWalletRevision(repoRoot, before);
   const completedAt = Date.now();
   const totalMs = Math.max(1, completedAt - startedAt);
   const pwFiles = tests.map(test => (test.startsWith('ui/tests/') ? test : `ui/tests/${test}`));
-  const runId = `wallet-gate-${new Date(startedAt).toISOString().replace(/[:.]/g, '-')}-${(gitHead ?? 'local').slice(0, 9)}`;
+  const runId = `wallet-gate-${new Date(startedAt).toISOString().replace(/[:.]/g, '-')}-${gitHead.slice(0, 9)}`;
   const logsDir = join(repoRoot, '.logs');
   mkdirSync(logsDir, { recursive: true });
   const dbPath = join(logsDir, 'qa-history.sqlite');
@@ -103,7 +109,7 @@ const recordWalletGateQaRun = (repoRoot: string, tests: readonly string[], start
       $totalMs: totalMs,
       $gitHead: gitHead,
       $gitBranch: gitBranch,
-      $dirty: dirty,
+      $dirty: dirty ? 1 : 0,
       $logsDir: logsDir,
       $manifestJson: manifestJson,
     });
@@ -178,8 +184,8 @@ const summarizeBrowserFailure = (reportPath: string, logPath: string, repoRoot: 
   return '';
 };
 
-const assertBrowserReport = (path: string, repoRoot: string, tests: readonly string[], startedAt: number): void => {
-  const raw: unknown = JSON.parse(readFileSync(path, 'utf8'));
+/** A filtered run is diagnostic. Only whole, observed, passing files can enter the journey ledger. */
+export const verifyWalletReport = (raw: unknown, tests: readonly string[], grep?: string) => {
   const report = requireBoundaryRecord(raw, 'WALLET_REPORT_INVALID');
   const stats = requireBoundaryRecord(report['stats'], 'WALLET_REPORT_STATS_MISSING');
   const passed = requireBoundaryInteger(stats['expected'], 'WALLET_REPORT_NO_PASSES', 1);
@@ -187,8 +193,39 @@ const assertBrowserReport = (path: string, repoRoot: string, tests: readonly str
     if (requireBoundaryInteger(stats[key], `WALLET_REPORT_${key}`) !== 0)
       throw new Error(`WALLET_REPORT_NOT_GREEN:${key}`);
   }
-  recordWalletGateQaRun(repoRoot, tests, startedAt);
-  console.log(`WALLET_BROWSER_GATE_OK passed=${passed} skipped=0 report=${path}`);
+  if (requireArray(report['errors'], 'WALLET_REPORT_ERRORS').length) throw new Error('WALLET_REPORT_ERRORS');
+  const files = new Set<string>();
+  const ids = new Set<string>();
+  const visit = (suites: unknown): void => {
+    for (const entry of requireArray(suites, 'WALLET_REPORT_SUITES')) {
+      const suite = requireBoundaryRecord(entry, 'WALLET_REPORT_SUITE');
+      for (const item of requireArray(suite['specs'], 'WALLET_REPORT_SPECS')) {
+        const spec = requireBoundaryRecord(item, 'WALLET_REPORT_SPEC');
+        const file = spec['file'];
+        const id = spec['id'];
+        if (typeof file !== 'string' || !tests.includes(file)) throw new Error('WALLET_REPORT_UNEXPECTED_FILE');
+        if (typeof id !== 'string' || !id || ids.has(id)) throw new Error('WALLET_REPORT_SPEC_ID');
+        const cases = requireArray(spec['tests'], 'WALLET_REPORT_CASES');
+        const test = requireBoundaryRecord(cases[0], 'WALLET_REPORT_TEST');
+        const results = requireArray(test['results'], 'WALLET_REPORT_RESULTS');
+        const result = requireBoundaryRecord(results[0], 'WALLET_REPORT_RESULT');
+        if (spec['ok'] !== true || cases.length !== 1 || test['projectName'] !== 'chromium' ||
+          test['expectedStatus'] !== 'passed' || test['status'] !== 'expected' ||
+          results.length !== 1 || result['status'] !== 'passed' || result['retry'] !== 0 ||
+          requireArray(result['errors'], 'WALLET_REPORT_RESULT_ERRORS').length !== 0) {
+          throw new Error('WALLET_REPORT_TEST_NOT_PASSED');
+        }
+        ids.add(id);
+        files.add(file);
+      }
+      if (suite['suites'] !== undefined) visit(suite['suites']);
+    }
+  };
+  visit(report['suites']);
+  if (ids.size !== passed) throw new Error('WALLET_REPORT_COUNT_MISMATCH');
+  if (grep !== undefined) return { passed, files: [] };
+  if (files.size !== tests.length) throw new Error('WALLET_REPORT_MISSING_FILE');
+  return { passed, files: [...files] };
 };
 
 // Specs whose verdict depends on production runtime dispositions (log-and-drop,
@@ -221,6 +258,8 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
     (!isAbsolute(artifactDir) || ui !== 'react' || tests.length !== 1 || !ARTIFACT_TESTS.has(tests[0]!))
   )
     throw new Error('WALLET_ARTIFACT_ARGUMENT_INVALID');
+  // A supplied archive can be tested here but its bytes need not come from HEAD.
+  const before = grep === undefined && artifactDir === undefined ? readWalletRevision(input.repoRoot) : undefined;
   // Source runs rebuild this candidate; artifact runs preserve the supplied release bytes.
   if (artifactDir === undefined)
     await waitForGateProcess(
@@ -367,6 +406,7 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
           'ui/playwright.config.ts',
           '--project=chromium',
           '--max-failures=1',
+          ...(grep === undefined ? ['--forbid-only'] : []),
           '--reporter=list,json',
           ...(trace === 'on' ? ['--trace=on'] : []),
           ...(grep === undefined ? [] : ['--grep', grep.replaceAll('.', '[.]')]),
@@ -383,5 +423,8 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
     if (detail) throw new Error(`${error instanceof Error ? error.message : String(error)} :: ${detail}`, { cause: error });
     throw error;
   }
-  assertBrowserReport(report, input.repoRoot, tests, gateStartedAt);
+  const raw: unknown = JSON.parse(readFileSync(report, 'utf8'));
+  const { passed, files } = verifyWalletReport(raw, tests, grep);
+  if (before && files.length) recordWalletGateQaRun(input.repoRoot, files, gateStartedAt, before);
+  console.log(`WALLET_BROWSER_GATE_OK passed=${passed} skipped=0 report=${report}`);
 };
