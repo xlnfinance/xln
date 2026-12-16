@@ -224,7 +224,10 @@ export function UnifiedCapacityBar({
       {riskUsd > 0 && !proMode ? (
         <p className="note" data-testid="home-credit-note">
           {debtor && !anotherDebtor ? `${debtor.label} owes` : 'Your hubs owe'} you {fmt(token?.risk, riskUsd)} of this and it is not
-          backed on chain yet. You can spend it now; to withdraw it, ask the hub to back it first.
+          backed on chain yet.{' '}
+          {rcpan.disputedCount > 0
+            ? 'What a disputed account owes you cannot be spent. It returns only if that hub pays.'
+            : 'You can spend it now; to withdraw it, ask the hub to back it first.'}
         </p>
       ) : null}
     </div>
