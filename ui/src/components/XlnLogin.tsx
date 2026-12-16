@@ -159,7 +159,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
           <p className="note">
             {destination
               ? 'Compare every character with the address you were given. Once allowed, this exchange account can send money there without asking again.'
-              : 'Approve only a login you started. This signature shares your identity and receiving address. Your XLN wallet stays under your control.'}
+              : 'Approve only a login you started. This signature shares your identity and receiving address. The exchange holds your deposits. Signing in does not transfer funds.'}
           </p>
           <button
             className="btn primary"

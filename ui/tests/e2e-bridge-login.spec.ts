@@ -15,7 +15,10 @@ test('Bridge QR requires wallet consent and preserves the draft payment', { tag:
   await bridge.goto(origin);
   for (const decision of ['deny', 'approve']) {
     await bridge.locator('#login-button').click();
+    const disclosure = 'The exchange holds your deposits.';
+    await expect(bridge.locator('#login').getByText(disclosure, { exact: false })).toBeVisible();
     await scanBridgeQr(page, bridge.locator('.login-qr'));
+    await expect(page.getByText(disclosure, { exact: false })).toBeVisible();
     await expect(page.getByTestId('xln-login-origin')).toHaveText(origin);
     await page.getByTestId('xln-login-' + decision).click();
     await expect(page.getByTestId('xln-login-complete')).toBeVisible();
@@ -30,6 +33,7 @@ test('Bridge QR requires wallet consent and preserves the draft payment', { tag:
         page.getByTestId('xln-login-return').click(),
       ]);
       await expect(returned.locator('#logout-button')).toBeVisible();
+      await expect(returned.locator('#deposit-panel').getByText(disclosure, { exact: false })).toBeVisible();
       await returned.close();
       await bridge.bringToFront();
       await expect(bridge.locator('#logout-button')).toBeVisible();
