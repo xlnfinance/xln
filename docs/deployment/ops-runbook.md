@@ -179,7 +179,7 @@ so they never change after the first start.
   approved-packet input, so the owner must independently verify the bytes being signed against the review.
   After each chain completes it records local deployment evidence. After all selected chains succeed,
   `--write-jurisdictions` merges the profile's records into the local registry and updates its version.
-  Newly deployed entries are pending. **[code]**
+  Newly deployed entries are pending: after the bytecode comparison, a reviewed change sets their `status` to `active`. **[code]**
 - Free, key-less preflight (checks `eth_chainId` equals the profile, the code and decimals of every asset it would list: USDT 6, WETH 18, USDC 6 on Ethereum, USDT 6 on TRON):
 
   ```bash
@@ -258,7 +258,7 @@ Then, from a clean checkout of a published commit:
    The one existing way is a wallet. Run step 4 first: it fails on `bootstrapReserves` and leaves the stack and the
    site running. Put the tokens and fee money on the address of your own wallet there, and on its Move screen send
    each token from Wallet to Reserve with the `entityId` as "Recipient entity ID". That is 9 deposits on Ethereum
-   and 3 on TRON. Try one small deposit first: this route has not been rehearsed on this stack.
+   and 3 on TRON. Try one small deposit first: this route has been rehearsed on local chains only.
    `jurisdictions/scripts/fund-demo-wallet.ts` funds a test wallet and must not be used here.
 4. Run the command. It checks the record, builds and uploads the web files, moves the host to this commit, validates
    every secret, replaces the `xln-mainnet` pm2 process and waits for health.
@@ -607,6 +607,8 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
   tar -czf /tmp/xln-storage-incident.tgz db data/storage-health-history.json logs .logs 2>/dev/null || true
   ```
 
+- Do not change `XLN_TS_ACCOUNT_WORKERS` between `0` and any other value on an existing store. The two modes order some
+  Account work differently, so a WAL written in one mode may not replay in the other. The number of workers may change.
 - Do not delete `db/` or `.logs/e2e-*` during incident capture unless the release owner explicitly approves it.
 
 ## Release Check

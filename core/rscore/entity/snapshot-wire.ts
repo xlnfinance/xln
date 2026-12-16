@@ -140,7 +140,7 @@ const paybookWire = (state: EntityState): RscoreWireValue[] => [
     .sort(([left], [right]) => compareStableText(left, right))
     .map(([key, route]) => {
       if (key !== route.hashlock) throw new Error(`RSCORE_ENTITY_PAYBOOK_KEY:${key}`);
-      if (route.secretAckedAt !== undefined || route.crossJurisdictionRelay !== undefined) {
+      if (route.revealedOnChain !== undefined || route.crossJurisdictionRelay !== undefined) {
         throw new Error(`RSCORE_ENTITY_PAYBOOK_OUTSIDE_PROFILE:${key}`);
       }
       return [

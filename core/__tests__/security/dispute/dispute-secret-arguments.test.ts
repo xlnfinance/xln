@@ -4,10 +4,11 @@ import { PersistentAccountStateMap } from '../../../account/state/persistent-sta
 import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import { findExactSignedProofBodyPull } from '../../../account/pull-registry-settlement';
 import { executeCrontab, initCrontab, scheduleHook } from '../../../entity/scheduler';
-import { createBookIntentProgram } from '../../../entity/books/book-intents';
+import { applyBookIntentProgram, createBookIntentProgram } from '../../../entity/books/book-intents';
 import { getEntityLeaderState } from '../../../entity/consensus/leader';
 import { refreshDisputeSecretArguments } from '../../../entity/dispute-secret-arguments';
 import { readEntityFrameEvents } from '../../../entity/frame-events';
+import { applyKnownHtlcSecret } from '../../../entity/tx/j-events-htlc';
 import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { handleR2C } from '../../../entity/tx/handlers/j-batch/r2c';
 import { handleScheduledWakeEntityTx } from '../../../entity/tx/handlers/system/scheduled-wake';
@@ -185,6 +186,58 @@ describe('audit dispute and HTLC regressions', () => {
     });
     const txTypes = outputs.flatMap(output => (output.entityTxs ?? []).map(tx => tx.type));
     expect(txTypes).toEqual(['disputeFinalize', 'j_broadcast']);
+  });
+
+  test('a disputing starter reveals a secret on chain once, right behind a batch in flight', async () => {
+    const env = createEmptyEnv('reveal-once');
+    env.quietRuntimeLogs = true;
+    installJurisdictions(env, auditJurisdiction);
+    env.state.jReplicas.get(auditJurisdiction.name)!.contracts.clauseEvaluator = auditTransformerAddress;
+    const state = makeState(auditHubId, auditSignerId, auditJurisdiction, auditPeerId);
+    state.timestamp = 900_000;
+    state.crontabState = initCrontab();
+    const preimage = secret('61');
+    const hashlock = hashHtlcSecret(preimage);
+    const account = openWritableEntityAccounts(state).getForWrite(auditPeerId)!;
+    account.state.locks = account.state.locks.updated(hashlock, {
+      lockId: hashlock, hashlock, timelock: 1_000_000n, revealBeforeHeight: 1_000, amount: 10n, tokenId: 1,
+      senderIsLeft: false, createdHeight: 1, createdTimestamp: state.timestamp,
+    });
+    account.status = 'disputed';
+    account.activeDispute = {
+      startedByLeft: true, initialNonce: 1, initialProposerIsLeft: false, jNonce: 0,
+      initialProofbodyHash: buildAccountProofBody(account, auditTransformerAddress).proofBodyHash,
+      disputeTimeout: 2_000, disputeStartTimestamp: 500, observedOnChain: true, observedBlockNumber: 1,
+      starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofCommitment: ethers.ZeroHash,
+    };
+    state.paybook.entries.set(hashlock, {
+      hashlock, secret: preimage, tokenId: 1, amount: 10n, inboundEntity: auditPeerId, createdTimestamp: state.timestamp,
+    });
+    const recheck = async (): Promise<string[]> => {
+      scheduleHook(state.crontabState!, {
+        id: `dispute-deadline:${auditPeerId}`, triggerAt: state.timestamp, type: 'dispute_deadline', data: { accountId: auditPeerId },
+      });
+      const outputs = await executeCrontab(env, { entityId: state.entityId, state }, state.crontabState!, { manualBroadcastInInput: false });
+      return outputs.flatMap(output => (output.entityTxs ?? []).map(tx => tx.type));
+    };
+    const sent = (revealSecrets: { transformer: string; secret: string }[]) => ({
+      batch: { ...initJBatch().batch, revealSecrets }, batchHash: ethers.ZeroHash, encodedBatch: '0x', entityNonce: 1,
+      firstSubmittedAt: 1, lastSubmittedAt: 1, submitAttempts: 1,
+    });
+    // An unrelated batch is in flight: the draft takes the reveal now and follows it.
+    state.jBatchState = { ...initJBatch(), sentBatch: sent([]) };
+    expect(await recheck()).toEqual(['j_broadcast']);
+    expect(state.jBatchState.batch.revealSecrets).toEqual([{ transformer: auditTransformerAddress, secret: preimage }]);
+    // The reveal itself is in flight.
+    state.jBatchState = { ...initJBatch(), sentBatch: sent(state.jBatchState.batch.revealSecrets) };
+    expect(await recheck()).toEqual([]);
+    // It is mined. Nothing is left to pay for until the dispute ends.
+    state.jBatchState = initJBatch();
+    const program = createBookIntentProgram();
+    applyKnownHtlcSecret(state, [], [], hashlock, preimage, 5, 'SecretRevealed', program.openSlot());
+    applyBookIntentProgram(state, program);
+    expect(await recheck()).toEqual([]);
+    expect(state.jBatchState.batch.revealSecrets).toEqual([]);
   });
 
   test('S1-3: secret ACK timeout prepareDispute schedules j_broadcast in the same wake frame', async () => {

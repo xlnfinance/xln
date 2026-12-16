@@ -1,6 +1,5 @@
 import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { paymentRevealHeightDeltaBlocks } from '../../types/finance/payment';
-import { maxHtlcHorizonMs } from '../../account/htlc-deadline';
 
 import { MalformedEntityFrameInputError } from '../../entity/tx/processing/invariant-errors';
 import { deriveDelta } from '../../account/utils';
@@ -242,10 +241,27 @@ const revealTooLate = (state: EntityState, timelock: bigint): boolean => {
   return timelock <= BigInt(state.timestamp + enforcementReserveMs + minTimelockDeltaMs);
 };
 
+/**
+ * True when the payer can close this Account before its lock ends. A dispute that starts now ends after both
+ * response windows and returns an unrevealed payment for good, while the next hop may still claim its own lock:
+ * a payer and a recipient in collusion would take the amount from this Entity. The reserve covers a start that
+ * is already on chain but not observed yet.
+ */
+const outlivesPayerDispute = (
+  state: EntityState,
+  timelock: bigint,
+  { leftResponseSeconds, rightResponseSeconds }: AccountInputTx['data']['disputeConfig'],
+): boolean => {
+  const { enforcementReserveMs } = resolveHtlcTimingProfile(state.config.jurisdiction?.chainId);
+  return timelock + BigInt(enforcementReserveMs)
+    > BigInt(state.timestamp + (leftResponseSeconds + rightResponseSeconds) * 1000);
+};
+
 const materializeForwardOutcome = (
   input: MaterializeHtlcPreparedContextInput,
   binding: PreparedHtlcEntry['binding'],
   envelope: Exclude<PreparedEnvelope, { finalRecipient: unknown }>,
+  payerDisputeConfig: AccountInputTx['data']['disputeConfig'],
 ): PreparedHtlcEntry => {
   const nextHopEntityId = envelope.nextHop.toLowerCase();
   const accountKey = findAccountKey(input.state, nextHopEntityId);
@@ -270,7 +286,7 @@ const materializeForwardOutcome = (
   if (binding.amount - forwardAmount < requiredFee) return reject(binding, 'fee_below_policy');
   const jurisdiction = input.state.config.jurisdiction;
   if (
-    binding.timelock > BigInt(input.state.timestamp) + BigInt(maxHtlcHorizonMs(jurisdiction?.chainId))
+    outlivesPayerDispute(input.state, binding.timelock, payerDisputeConfig)
     || revealTooLate(input.state, binding.timelock)
     || binding.revealBeforeHeight - paymentRevealHeightDeltaBlocks(jurisdiction?.blockTimeMs, jurisdiction?.chainId)
       <= input.state.lastFinalizedJHeight
@@ -315,7 +331,7 @@ const materializeInboundEntry = (
       },
     };
   }
-  return materializeForwardOutcome(input, binding, envelope);
+  return materializeForwardOutcome(input, binding, envelope, tx.data.disputeConfig);
 };
 
 type OwnedInboundEntry = { entry: PreparedHtlcEntry; ownerTx: EntityTx };

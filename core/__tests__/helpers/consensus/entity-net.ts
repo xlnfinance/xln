@@ -133,6 +133,8 @@ export const openNet = async (userIsLeft: boolean): Promise<Net> => {
   ensureLendingState(hub.replica.state).terms = new Map([[lendingTermsKey(terms), terms]]);
   for (const [owner, peer] of [[hub, user], [user, hub], [hub, payer], [payer, hub]] as const) {
     const account = makeAccount(owner.id, peer.id, jurisdiction);
+    // A Hub forwards only a payment that ends before a dispute with its payer can.
+    account.state.disputeConfig = { leftResponseSeconds: 86_400, rightResponseSeconds: 3_600 };
     putTestAccountDelta(account, { ...account.state.deltas.get(1)!, collateral: 40_000n, ondelta: 20_000n });
     putAccount(owner, peer, account);
   }

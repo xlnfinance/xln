@@ -903,13 +903,13 @@ export function applyKnownHtlcSecret(
     return false;
   }
 
-  if (route.secret) {
+  const writableRoute = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
+  if (!writableRoute) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
+  if (source === 'SecretRevealed') writableRoute.revealedOnChain = true;
+  if (writableRoute.secret) {
     addMessage(newState, `🔓 HTLC reveal observed: ${hashlock.slice(0, 10)}... | Block ${blockNumber}`);
     return true;
   }
-
-  const writableRoute = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
-  if (!writableRoute) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
   writableRoute.secret = secret;
 
   if (writableRoute.pendingFee) {

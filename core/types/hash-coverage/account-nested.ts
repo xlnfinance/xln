@@ -136,7 +136,7 @@ export const HASHABLE_PAYBOOK_ENTRY_FIELDS = [
   'secretAckPending',
   'secretAckStartedAt',
   'secretAckDeadlineAt',
-  'secretAckedAt',
+  'revealedOnChain',
   'pendingFee',
   'crossJurisdictionRelay',
   'createdTimestamp',

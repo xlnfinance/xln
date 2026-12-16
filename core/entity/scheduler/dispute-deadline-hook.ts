@@ -15,6 +15,7 @@ import {
   unixSToUnixMsClamped,
 } from '../../protocol/units';
 import { resolveHtlcTimingProfile } from '../../config/constants';
+import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import {
   batchAddRevealSecret,
@@ -88,29 +89,24 @@ const findQueuedDisputeFinalizations = (
   return { draftHasFinalize, sentHasFinalize, recoveryHasFinalize, queuedReadyAtSec };
 };
 
+/**
+ * Reveal each secret on chain once. A batch in flight does not hold it back: the draft goes out right after it.
+ * Without the on-chain mark every recheck paid for one more transaction until the dispute ended.
+ */
 const queueKnownDisputeSecretsForEarlyReveal = (
   replica: EntityTransitionContext,
   clauseEvaluator: string,
   knownSecrets: readonly string[],
   plan: DueHookPlan,
-): boolean => {
-  if (knownSecrets.length === 0 || replica.state.jBatchState?.sentBatch) return false;
-  replica.state.jBatchState ??= initJBatch();
-  const existing = new Set(
-    replica.state.jBatchState.batch.revealSecrets
-      .filter(entry => entry.transformer.toLowerCase() === clauseEvaluator.toLowerCase())
-      .map(entry => entry.secret.toLowerCase()),
-  );
-  let queued = 0;
+): void => {
+  const jBatchState = (replica.state.jBatchState ??= initJBatch());
+  const inFlight = new Set(jBatchState.sentBatch?.batch.revealSecrets.map(entry => entry.secret.toLowerCase()));
   for (const secret of knownSecrets) {
-    if (existing.has(secret.toLowerCase())) continue;
-    batchAddRevealSecret(replica.state.jBatchState, clauseEvaluator, secret);
-    existing.add(secret.toLowerCase());
-    queued += 1;
+    if (inFlight.has(secret.toLowerCase())) continue;
+    if (replica.state.paybook.entries.get(hashHtlcSecret(secret))?.revealedOnChain) continue;
+    batchAddRevealSecret(jBatchState, clauseEvaluator, secret);
+    plan.shouldBroadcastQueuedDisputeFinalizations = true;
   }
-  if (queued === 0) return false;
-  plan.shouldBroadcastQueuedDisputeFinalizations = true;
-  return true;
 };
 
 const evaluatePreTimeoutDisputeAction = (

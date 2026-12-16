@@ -69,7 +69,8 @@ export interface PaybookEntry {
   secretAckPending?: boolean;
   secretAckStartedAt?: number;
   secretAckDeadlineAt?: number;
-  secretAckedAt?: number;
+  /** The preimage is public on chain, so no further transaction needs to reveal it. */
+  revealedOnChain?: true;
   pendingFee?: bigint;
   crossJurisdictionRelay?: CrossJurisdictionSecretRelay;
   createdTimestamp: number;

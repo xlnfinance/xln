@@ -174,6 +174,5 @@ Unit harnesses may test zero response windows on `Court`; production Runtime enf
 
 | Account pair & challenge horizon $\Delta t = t_{\text{finalize}} - S$ | Option value at $\sigma = 60\%$ annualized | Operational mitigation |
 |---|---|---|
-| `2 h` (`1 h + 1 h` hub ↔ hub) | `~36 bps` of notional (`~26 bps` per `1 h` leg) | Short off-chain quote TTL cancellations |
-| `25 h` (`1 h` hub + `24 h` user, initial proof) | `~128 bps` of notional | Fold matched `(give, want)` fills into `offdelta` upon execution |
+| `25 h` (`1 h` + `24 h`, every default pair, initial proof) | `~128 bps` of notional | Fold matched `(give, want)` fills into `offdelta` upon execution |
 | `49 h` (`T + W_{\text{user}} = 25\text{ h} + 24\text{ h}` when hub starts and user registers counter-proof) | `~180 bps` of notional | Avoid hub-initiated disputes on open resting quotes; fold fills immediately |
