@@ -223,14 +223,15 @@ so each command refuses a host that runs the other stack.
    | `watchtower.key` | The chain account that pays fees for last-resort dispute answers. Keep only fee money on it. |
    | `operator.token` | The operator API of the orchestrator: incidents, diagnostics and full health. |
 
-4. Terminate TLS in nginx for the public host. Use the locations in
-   [deployment.md](deployment.md#required-proxy-surfaces) with these upstreams, all on `127.0.0.1`:
+4. Get a certificate for the public host, then install its complete nginx site:
 
-   | Public address | Upstream |
-   |---|---|
-   | `/api/tower/`, `/api/recovery/` | `28100` (watchtower) |
-   | `/api/`, `/ws`, `/relay`, `/rpc`, `/rpc2` | `28080` (orchestrator) |
-   | `/ws` and `/rpc` on `wss://<host>:8090` to `8093`, nothing else there | `28090` to `28093` (H1, H2, H3, market maker) |
+   ```bash
+   sed 's/MAINNET_HOST/<host>/g' scripts/deployment/nginx/mainnet-site.conf > /etc/nginx/conf.d/xln-mainnet.conf
+   nginx -t && systemctl reload nginx
+   ```
+
+   It opens 443, which leads to the orchestrator on `28080` and the watchtower on `28100`, and the direct ports
+   8090 to 8093 of H1, H2, H3 and the market maker. Open those ports in the firewall and keep every `28xxx` port closed.
 
    The hubs open accounts with each other through these direct ports, so DNS, the certificate and nginx must work,
    from the host itself too, before the first start.
@@ -273,6 +274,16 @@ direct WebSocket ports. On any other result the command exits non-zero and leave
 A failed start records an incident, and an open incident fails the proof: remove the cause, resolve the incident
 through the operator API and run the command again.
 Take the [store copy](#5-recovery-rehearsal) before every update.
+
+Every later run first stops the old process. A clean stop ends with a checkpoint, so the new build replays nothing;
+pm2 waits 60 s for it. After a crash, or when the old log ends with `shutdown.unclean`, the frames after the last
+checkpoint need the build that wrote them. Start that build again, stop it with `pm2 stop xln-mainnet`, read its log,
+and update only after a clean stop. A start that reports `STORAGE_RESTORE_REPLAY_HASH_MISMATCH` has changed nothing:
+go back to the previous commit in the same way.
+
+`degraded` with `chainWork` means that a Hub's batch has waited for its chain for more than ten minutes. Payments go
+on, but deposits, withdrawals and dispute answers of that Hub do not. Look at the fee balance of its signer, the RPC
+endpoint and the chain itself before the next dispute deadline.
 
 The exchange in `custody/` is not part of this mode. `--custody` stops the start with
 `ATTACHED_FORBIDDEN_FLAG:--custody`, because its launcher still builds a local development daemon.

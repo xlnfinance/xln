@@ -293,3 +293,15 @@ test('the mainnet package command still carries --mainnet and never a reset', ()
   expect(pkg.scripts['deploy:mainnet']).toContain('--mainnet --code-only');
   expect(pkg.scripts['deploy:prod']).not.toContain('--mainnet');
 });
+
+test('the mainnet nginx site leads to the ports the start script opens, with the caller address on every one', () => {
+  const start = readFileSync(join(repoRoot, 'scripts/operations/start-mainnet.sh'), 'utf8');
+  const port = (name: string): number => Number(new RegExp(`${name}=(\\d+)`).exec(start)![1]);
+  const site = readFileSync(join(repoRoot, 'scripts/deployment/nginx/mainnet-site.conf'), 'utf8');
+  const upstreams = new Set([...site.matchAll(/proxy_pass http:\/\/127\.0\.0\.1:(\d+);/g)].map(match => Number(match[1])));
+  const nodes = [0, 1, 2, 3].map(index => port('NODE_API_PORT_BASE') + index);
+  expect([...upstreams].sort()).toEqual([port('API_PORT'), port('XLN_WATCHTOWER_PORT'), ...nodes].sort());
+  const listens = [...site.matchAll(/listen (\d+) ssl;/g)].map(match => Number(match[1]));
+  expect(listens).toEqual([443, ...[0, 1, 2, 3].map(index => port('DIRECT_PUBLIC_PORT_BASE') + index)]);
+  expect(site.match(/proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;/g)).toHaveLength(listens.length);
+});
