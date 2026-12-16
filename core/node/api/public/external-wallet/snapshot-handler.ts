@@ -77,7 +77,7 @@ export const handleWalletSnapshot = async (context: ExternalWalletApiContext, re
     if (!adapter) {
       return createJsonResponse(context.jsonHeaders, { error: 'J-adapter not initialized' }, 503);
     }
-    const tokenCatalog = await context.getTokenCatalog(body.entityId);
+    const tokenCatalog = (await context.getTokenCatalog(body.entityId)).filter(token => token.tokenType === 0);
     const tokenAddresses = body.tokenAddresses?.length
       ? body.tokenAddresses
       : normalizeWalletSnapshotTokenAddresses(

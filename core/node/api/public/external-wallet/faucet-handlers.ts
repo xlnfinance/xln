@@ -175,7 +175,7 @@ const parseErc20FaucetRequest = async (
     return createJsonResponse(context.jsonHeaders, { error: 'Invalid userAddress' }, 400);
   }
   const tokens = await context.getTokenCatalog(undefined, body.jurisdiction);
-  const token = tokens.find(item => item.symbol.toUpperCase() === body.tokenSymbol);
+  const token = tokens.find(item => item.tokenType === 0 && item.symbol.toUpperCase() === body.tokenSymbol);
   if (!token) {
     return createJsonResponse(context.jsonHeaders, { error: `Token ${body.tokenSymbol} not found` }, 404);
   }

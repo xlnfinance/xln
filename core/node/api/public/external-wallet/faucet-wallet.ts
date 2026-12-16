@@ -235,7 +235,8 @@ export const provisionFaucetWalletFunding = async (
     }
     if (options.ensureEth) await provisionEthBalance(context, adapter, faucetAddress);
     if (options.ensureTokens) {
-      for (const token of tokens) await provisionTokenBalance(context, wallet, token);
+      // Any company can list its ERC-1155 shares. They are not coins to hand out.
+      for (const token of tokens) if (token.tokenType === 0) await provisionTokenBalance(context, wallet, token);
     }
   });
 };

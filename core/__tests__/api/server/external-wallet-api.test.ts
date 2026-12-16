@@ -11,7 +11,7 @@ import {
   MAX_WALLET_SNAPSHOT_TOKEN_ADDRESSES,
 } from '../../../node/api/public/external-wallet/http';
 import { createXlnJsonRpcProvider } from '../../../jurisdiction/adapter';
-import type { JAdapter } from '../../../jurisdiction/adapter/types';
+import type { JAdapter, JTokenInfo } from '../../../jurisdiction/adapter/types';
 
 const anvilDevKey = (index: number): string =>
   HDNodeWallet.fromMnemonic(Mnemonic.fromPhrase('test test test test test test test test test test test junk'),
@@ -61,6 +61,8 @@ const makeContext = (
       name: 'USD Coin',
       address: USDC_ADDRESS,
       decimals: 6,
+      tokenType: 0,
+      externalTokenId: 0n,
     },
   ],
   jsonHeaders: { 'content-type': 'application/json' },
@@ -247,6 +249,38 @@ describe('external wallet API faucet transaction gate', () => {
       .rejects.toThrow('DEV_CHAIN_FAUCET_FUNDER_UNAVAILABLE:chainId=31337');
     expect(rpcCalls).toEqual([]);
     expect(transfers).toEqual([]);
+  });
+
+  test('a company that lists its shares cannot stop a Hub faucet from starting', async () => {
+    const called: string[] = [];
+    const provider = {
+      getBalance: async () => 1n,
+      call: async ({ to, data }: { to: string; data: string }) => {
+        called.push(to);
+        if (to !== USDC_ADDRESS) throw new Error(`SHARE_CONTRACT_HAS_NO_ERC20_BALANCE:${data.slice(0, 10)}`);
+        return ethers.toBeHex(10n ** 6n, 32);
+      },
+      resolveName: async (name: string) => name,
+    } as unknown as ethers.Provider;
+    const adapter = { mode: 'rpc', chainId: 31337, provider } as unknown as JAdapter;
+    const context = makeContext(adapter, async () => false);
+    const shares: JTokenInfo = {
+      tokenId: 4, symbol: 'CONTROL-7', name: 'Control shares', address: `0x${'33'.repeat(20)}`,
+      decimals: 0, tokenType: 2, externalTokenId: 7n,
+    };
+    const tokens = [...await context.getTokenCatalog(), shares];
+
+    await provisionFaucetWalletFunding(context, adapter, tokens, { ensureEth: true, ensureTokens: true });
+    expect(called).toEqual([USDC_ADDRESS]);
+
+    const api = createExternalWalletApi({ ...context, getTokenCatalog: async () => tokens });
+    const response = await api.handleErc20Faucet(new Request('http://localhost/api/faucet/erc20', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: safeStringify({ userAddress: USER_ADDRESS, tokenSymbol: 'CONTROL-7', amount: '1' }),
+    }));
+    expect(response.status).toBe(404);
+    expect(called).toEqual([USDC_ADDRESS]);
   });
 
   test('BrowserVM faucet targets only the requested token in its trusted raw units', async () => {
@@ -465,6 +499,7 @@ describe('external wallet API faucet transaction gate', () => {
           address: '0x1111111111111111111111111111111111111111',
           decimals: 18,
           tokenId: 3,
+          tokenType: 0,
         },
       ],
     });
@@ -523,6 +558,7 @@ describe('external wallet API faucet transaction gate', () => {
             address: '0x1111111111111111111111111111111111111111',
             decimals: 18,
             tokenId: 3,
+            tokenType: 0,
           },
         ],
       });
@@ -595,12 +631,14 @@ describe('external wallet API faucet transaction gate', () => {
           address: '0x1111111111111111111111111111111111111111',
           decimals: 18,
           tokenId: 3,
+          tokenType: 0,
         },
         {
           symbol: 'BAD',
           address: badToken,
           decimals: 18,
           tokenId: 4,
+          tokenType: 0,
         },
       ],
     });
@@ -813,6 +851,7 @@ describe('external wallet snapshot admission bounds', () => {
       { length: MAX_WALLET_SNAPSHOT_TOKEN_ADDRESSES + 1 },
       (_, index) => ({
         tokenId: index + 1,
+        tokenType: 0,
         symbol: `T${index + 1}`,
         name: `Token ${index + 1}`,
         address: addressFor(index + 1),
