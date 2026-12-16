@@ -1416,9 +1416,10 @@ run_local_deploy() {
       run_or_fail_deploy "secondary Anvil did not persist a valid checkpoint" wait_for_anvil_state_checkpoint "$XLN_JDB_ROOT/anvil2-state.json"
 
       # Our own testnet has simulated coin networks. A real gateway would listen on this socket instead.
+      # The delay outlasts the 15 s lease of a killed market maker. Without it PM2 may give up on the restarts.
       export BRIDGE_NATIVE_ASSETS=BTC,SOL,XRP,ZEC,DOGE,XMR,ADA,XLM,BCH,NEAR,LTC,TRX
       export BRIDGE_NATIVE_SOCKET="$XLN_RDB_ROOT/custody/prod/coins.sock"
-      run_or_fail_deploy "failed to start xln-test-coins via pm2" pm2 start scripts/operations/start-test-coins.sh --name xln-test-coins --interpreter bash --max-memory-restart 256M
+      run_or_fail_deploy "failed to start xln-test-coins via pm2" pm2 start scripts/operations/start-test-coins.sh --name xln-test-coins --interpreter bash --max-memory-restart 256M --restart-delay 5000
 
       # The orchestrator owns child quiesce/termination. PM2 must signal only it;
       # 60s covers HTTP drain (5s), quiesce (5s), pause and two child deadlines (40s).
