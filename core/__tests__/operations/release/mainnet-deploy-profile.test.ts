@@ -20,7 +20,8 @@ const ethereum = { ...runtime, name: 'Ethereum', mode: 'rpc', chainId: 1, rpc: '
 const tron = { ...runtime, name: 'TRON', mode: 'tron', chainId: 728126428, rpc: 'https://tron.example/jsonrpc', contracts: stack('e'),
   tronFullHost: 'https://tron.example', tronSolidityHost: 'https://solid.example' };
 const recordText = (jurisdictions: Record<string, unknown>): string => safeStringify({ version: '1', lastUpdated: '2026-01-01T00:00:00Z',
-  defaults: { timeout: 1000, retryAttempts: 1, gasLimit: 100000 }, jurisdictions });
+  defaults: { timeout: 1000, retryAttempts: 1, gasLimit: 100000,
+    rebalancePolicyUsd: { r2cRequestSoftLimit: 500, hardLimit: 10000, maxFee: 15 } }, jurisdictions });
 
 const runGuard = (jurisdictions: Record<string, unknown>): { code: number; text: string } => {
   const dir = mkdtempSync(join(tmpdir(), 'xln-mainnet-profile-'));

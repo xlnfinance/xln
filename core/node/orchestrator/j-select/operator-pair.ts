@@ -72,7 +72,9 @@ export const buildAttachedPlan = (record: AttachedRecord, source: NodeJS.Process
   const pair = readOperatorPair(readFileSync(recordPath), record.recordSha256);
   // Read-only chain preflight accepts minimal binding records. The stack also
   // consumes the full runtime registry; validate its own schema for this plan.
-  const { jurisdictions } = decodeJurisdictionsData(JSON.parse(pair.recordText));
+  const { jurisdictions, defaults } = decodeJurisdictionsData(JSON.parse(pair.recordText));
+  // Every wallet reads this policy from the served record; without it payments stay paused after sign-up.
+  if (!defaults.rebalancePolicyUsd) throw new Error('ATTACHED_REBALANCE_POLICY_REQUIRED');
   const primary = jurisdictions[pair.primaryKey];
   const native = jurisdictions[pair.nativeKey];
   if (!primary || !native || primary.name === native.name || !primary.entityRegistryDeploymentBlock || !native.entityRegistryDeploymentBlock) {

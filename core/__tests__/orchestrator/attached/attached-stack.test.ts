@@ -25,7 +25,8 @@ const native = { ...base, name: 'South', chainId: 728126428, mode: 'tron', rpc: 
 const writeRecord = (name: string, primary: object = evm, extra: object = {}) => {
   const recordPath = join(dir, name);
   const text = safeStringify({ version: '1', lastUpdated: '2026-01-01T00:00:00Z',
-    defaults: { timeout: 1000, retryAttempts: 1, gasLimit: 100000 }, jurisdictions: { eth: primary, trx: native, ...extra } });
+    defaults: { timeout: 1000, retryAttempts: 1, gasLimit: 100000,
+    rebalancePolicyUsd: { r2cRequestSoftLimit: 500, hardLimit: 10000, maxFee: 15 } }, jurisdictions: { eth: primary, trx: native, ...extra } });
   writeFileSync(recordPath, text);
   return { recordPath, recordSha256: createHash('sha256').update(text).digest('hex') };
 };

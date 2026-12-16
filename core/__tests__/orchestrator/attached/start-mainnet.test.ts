@@ -18,7 +18,8 @@ const contracts = { account: '0x' + '11'.repeat(20), depository: '0x' + '22'.rep
   entityRegistry: '0x' + '33'.repeat(20), clauseEvaluator: '0x' + '44'.repeat(20) };
 const base = { status: 'active', blockTimeMs: 1000, entityRegistryDeploymentBlock: 2, explorer: '', currency: 'USD', contracts,
   tokens: { USDT: { symbol: 'USDT', tokenId: 1, decimals: 6, address: '0x' + '55'.repeat(20) } } };
-const text = safeStringify({ version: '1', lastUpdated: '2026-01-01T00:00:00Z', defaults: { timeout: 1000, retryAttempts: 1, gasLimit: 100000 },
+const text = safeStringify({ version: '1', lastUpdated: '2026-01-01T00:00:00Z', defaults: { timeout: 1000, retryAttempts: 1, gasLimit: 100000,
+    rebalancePolicyUsd: { r2cRequestSoftLimit: 500, hardLimit: 10000, maxFee: 15 } },
   jurisdictions: { eth: { ...base, name: 'Ethereum', chainId: 1, mode: 'rpc', rpc: 'https://evm.example/rpc' },
     trx: { ...base, name: 'TRON', chainId: 728126428, mode: 'tron', rpc: 'https://native.example/jsonrpc',
       tronFullHost: 'https://native.example', tronSolidityHost: 'https://solid.example' } } });

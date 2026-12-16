@@ -16,7 +16,8 @@ const native = { ...base, name: 'South', chainId: 728126428, mode: 'tron', rpc: 
   tronFullHost: 'https://native.example', tronSolidityHost: 'https://solid.example',
   tokens: token('USDT', 1) };
 const text = safeStringify({ version: '1', lastUpdated: '2026-01-01T00:00:00Z',
-  defaults: { timeout: 1000, retryAttempts: 1, gasLimit: 100000 }, jurisdictions: { eth: evm, trx: native } });
+  defaults: { timeout: 1000, retryAttempts: 1, gasLimit: 100000,
+    rebalancePolicyUsd: { r2cRequestSoftLimit: 500, hardLimit: 10000, maxFee: 15 } }, jurisdictions: { eth: evm, trx: native } });
 const digest = createHash('sha256').update(text).digest('hex');
 
 test('offline CLI plans exactly the operator pair consumed by every supervised hub launch', async () => {

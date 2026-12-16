@@ -643,7 +643,8 @@ const jurisdictionEntry = result => ({
   ...(result.chain.kind === 'tron' ? {
     mode: 'tron',
     tronFullHost: result.chain.defaultFullHost,
-    ...(result.chain.defaultSolidityHost ? { tronSolidityHost: result.chain.defaultSolidityHost } : {}),
+    // The start requires it; TronGrid serves both APIs on one host.
+    tronSolidityHost: result.chain.defaultSolidityHost ?? result.chain.defaultFullHost,
   } : { mode: 'rpc' }),
   rpc: result.preflight.url,
   blockTimeMs: result.chain.kind === 'tron' ? 3000 : 12000,
@@ -671,9 +672,12 @@ const writeDeploymentOutputs = (profileName, results, writeJurisdictions) => {
   mkdirSync(deploymentsDir, { recursive: true });
   const deploymentPath = path.join(deploymentsDir, `${profileName}.json`);
   const existingDeployments = readJsonIfPresent(deploymentPath)?.jurisdictions || {};
+  // The written file is the record a stack starts from once its entries are reviewed and set to active.
+  const { version, defaults } = JSON.parse(readFileSync(jurisdictionsPath, 'utf8'));
   const deployPayload = {
-    profile: profileName,
-    deployedAt: new Date().toISOString(),
+    version,
+    lastUpdated: new Date().toISOString(),
+    defaults,
     jurisdictions: {
       ...existingDeployments,
       ...Object.fromEntries(results.map(result => [result.chain.id, jurisdictionEntry(result)])),
@@ -684,12 +688,12 @@ const writeDeploymentOutputs = (profileName, results, writeJurisdictions) => {
 
   if (!writeJurisdictions) return;
   const current = JSON.parse(readFileSync(jurisdictionsPath, 'utf8'));
-  current.lastUpdated = deployPayload.deployedAt;
+  current.lastUpdated = deployPayload.lastUpdated;
   current.jurisdictions = {
     ...(current.jurisdictions || {}),
     ...deployPayload.jurisdictions,
   };
-  current.deployVersion = `chains-${profileName}-${deployPayload.deployedAt}`;
+  current.deployVersion = `chains-${profileName}-${deployPayload.lastUpdated}`;
   current.networkVersion = current.deployVersion;
   writeFileSync(jurisdictionsPath, `${JSON.stringify(current, null, 2)}\n`);
   console.log(`[deploy-chains] updated ${path.relative(repoRoot, jurisdictionsPath)}`);
