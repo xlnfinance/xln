@@ -52,7 +52,7 @@ test('a wallet skin only controls presentation, never labels, targets, calls or 
     ' '.repeat(SKIN_SIZE_LIMIT) + json,
   ])
     expect(() => parseSkin(raw)).toThrow();
-  expect(parseSkin(JSON.stringify({ ...sample, name: 'Мой кошелёк' })).actions).toEqual(actions);
+  expect(parseSkin(JSON.stringify({ ...sample, name: 'Café wallet' })).actions).toEqual(actions);
 });
 
 test('the published example imports unchanged', async () => {
