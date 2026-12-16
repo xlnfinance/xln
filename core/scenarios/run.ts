@@ -402,6 +402,8 @@ async function runParallelScenarios(mode: string, workersArg?: number, setName?:
     for (const f of failed) {
       console.log(`\n--- ${f.scenario} (tail: ${f.logPath}) ---`);
       console.log(tail(f.logPath, 60));
+      // GitHub shows job logs to signed-in people only, annotations to everyone.
+      if (process.env['GITHUB_ACTIONS']) console.log(`::error title=${f.scenario}::${tail(f.logPath, 30).replaceAll('\n', '%0A')}`);
     }
     return 1;
   }
