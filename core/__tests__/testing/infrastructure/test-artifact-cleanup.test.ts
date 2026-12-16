@@ -676,9 +676,6 @@ describe('test artifact cleanup', () => {
     expect(rootScripts['check:short']).toBe(
       'bun tools/run-parallel-checks.ts check:first-hub-account check:contract-artifact-drift check:frontend-file-size',
     );
-    expect(rootScripts['check:long']).toBe(
-      'bun tools/run-parallel-checks.ts check:src check:frontend check:ui-types',
-    );
     expect(rootPackage).not.toContain('run-with-test-cleanup.ts --reason=check');
     expect(rootPackage).not.toContain('test-artifact-cleanup.ts --reason=check &&');
     for (const scriptName of [
