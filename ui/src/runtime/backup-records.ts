@@ -1,3 +1,4 @@
+import { isRecord } from '@xln/core/support/boundary-guards';
 import { activeTowers, backupToTowers, type BackupResult } from './recovery';
 
 /**
@@ -11,18 +12,17 @@ type VaultBackups = { file?: BackupRecord; towers: Record<string, BackupRecord> 
 const KEY = 'xln-ui-backups';
 export const RECOVERY_CHANGED = 'xln-recovery-updated';
 
-const isRecord = (value: unknown): value is BackupRecord =>
-  typeof value === 'object' && value !== null && 'at' in value && 'height' in value &&
-  Number.isSafeInteger(value.at) && Number.isSafeInteger(value.height);
+const isBackup = (value: unknown): value is BackupRecord =>
+  isRecord(value) && Number.isSafeInteger(value['at']) && Number.isSafeInteger(value['height']);
+const isVaultBackups = (value: unknown): value is VaultBackups =>
+  isRecord(value) && (value['file'] === undefined || isBackup(value['file'])) &&
+  isRecord(value['towers']) && Object.values(value['towers']).every(isBackup);
+const isBackupsByVault = (value: unknown): value is Record<string, VaultBackups> =>
+  isRecord(value) && Object.values(value).every(isVaultBackups);
 
 function readAll(): Record<string, VaultBackups> {
-  const raw = localStorage.getItem(KEY);
-  if (raw === null) return {};
-  const stored = JSON.parse(raw) as Record<string, VaultBackups>;
-  for (const entry of Object.values(stored)) {
-    if ([...(entry.file ? [entry.file] : []), ...Object.values(entry.towers)].some(record => !isRecord(record)))
-      throw new Error('BACKUP_RECORD_INVALID');
-  }
+  const stored: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+  if (!isBackupsByVault(stored)) throw new Error('BACKUP_RECORD_INVALID');
   return stored;
 }
 

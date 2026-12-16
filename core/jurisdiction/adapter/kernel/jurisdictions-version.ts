@@ -1,26 +1,12 @@
 import { createHash } from 'node:crypto';
+import { serializeTaggedJson } from '../../../protocol/serialization';
 import { isRecord } from '../../../support/boundary-guards';
 
-type JsonLike = null | boolean | number | string | JsonLike[] | { [key: string]: JsonLike };
-
-const sortJson = (value: unknown): JsonLike => {
-  if (value === null) return null;
-  if (Array.isArray(value)) return value.map(sortJson);
-  if (!isRecord(value)) {
-    if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') return value;
-    return String(value ?? '');
-  }
-
-  const result: Record<string, JsonLike> = {};
-  for (const key of Object.keys(value).sort()) {
-    if (key === 'deployVersion' || key === 'networkVersion' || key === 'lastUpdated') continue;
-    result[key] = sortJson(value[key]);
-  }
-  return result;
-};
+/** Written by the release or derived from the rest: they describe the file, not the network. */
+const NOT_NETWORK = new Set(['deployVersion', 'networkVersion', 'lastUpdated']);
 
 const digest = (value: unknown): string =>
-  createHash('sha256').update(JSON.stringify(sortJson(value))).digest('hex').slice(0, 12);
+  createHash('sha256').update(serializeTaggedJson(value, NOT_NETWORK)).digest('hex').slice(0, 12);
 
 /**
  * A valueless testnet is redeployed at will, so any change retires the state wallets keep of it.

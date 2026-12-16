@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { isRecord } from '@xln/core/support/boundary-guards';
 import { useApp } from '../runtime/store';
 import { useTourObservations } from './observations';
 import { FIRST_STEPS } from './first-steps';
@@ -10,10 +11,20 @@ type Progress = { step: string; done: string[] };
 const KEY = 'xln-ui-tour-progress';
 const START: Progress = { step: 'faucet', done: [] };
 
+const isProgress = (value: unknown): value is Progress =>
+  isRecord(value) && typeof value['step'] === 'string' && Array.isArray(value['done']) && value['done'].every(step => typeof step === 'string');
+const isProgressByWallet = (value: unknown): value is Record<string, Progress> =>
+  isRecord(value) && Object.values(value).every(isProgress);
+/** Unknown progress starts the guide over: help text must never keep a wallet closed. */
+const readWallets = (): Record<string, Progress> => {
+  const stored: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+  return isProgressByWallet(stored) ? stored : {};
+};
+
 export const useTour = create<{ active: boolean; collapsed: boolean; wallets: Record<string, Progress> }>(() => ({
   active: false,
   collapsed: false,
-  wallets: JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, Progress>,
+  wallets: readWallets(),
 }));
 
 const walletKey = (vaultId: string | null): string => vaultId ?? 'none';

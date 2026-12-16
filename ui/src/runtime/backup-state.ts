@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useSyncExternalStore } from 'react';
-import { latestBackup, RECOVERY_CHANGED, type BackupRecord } from './backup-records';
+import { latestBackup, RECOVERY_CHANGED } from './backup-records';
 import { timeAgo } from './format';
 import { useApp } from './store';
 
@@ -16,8 +16,8 @@ export type BackupState = { label: string; state: 'none' | 'behind' | 'current' 
 export function useBackupState(): BackupState | null {
   const vaultId = useApp(s => s.activeVaultId);
   const local = useApp(s => Boolean(vaultId && s.sessionSeeds[vaultId]));
-  const read = (): string => JSON.stringify(latestBackup(vaultId));
-  const stored = useSyncExternalStore(subscribe, read, read);
+  const version = (): string => JSON.stringify(latestBackup(vaultId));
+  useSyncExternalStore(subscribe, version, version);
   const height = useApp(s => s.height);
   const [, tick] = useReducer((minutes: number) => minutes + 1, 0);
   useEffect(() => {
@@ -25,7 +25,7 @@ export function useBackupState(): BackupState | null {
     return () => clearInterval(timer);
   }, []);
   if (!local) return null;
-  const backup = JSON.parse(stored) as BackupRecord | null;
+  const backup = latestBackup(vaultId);
   if (!backup) return { label: 'Not backed up: your balance is on this device only', state: 'none' };
   // The automatic backup follows each change within seconds; only a lasting gap is worth a warning.
   const current = height <= backup.height || Date.now() - backup.at < MINUTE_MS;
