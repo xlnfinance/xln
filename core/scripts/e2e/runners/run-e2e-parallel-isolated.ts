@@ -1407,6 +1407,7 @@ const prepareIsolatedE2EBuild = async (
           XLN_UI_BASE: '/ui/',
           XLN_UI_STACK_ORIGIN: '',
           XLN_UI_DIAGNOSTICS: '1',
+          XLN_UI_RUNTIME_BUNDLE_DIR: artifacts.publicDir,
           XLN_UI_BUILD_DIR: artifacts.walletBuildDir,
         }),
       },

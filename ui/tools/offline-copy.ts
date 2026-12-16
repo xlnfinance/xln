@@ -7,9 +7,9 @@ const BUNDLES = ['runtime', 'account-worker'];
 const sha256 = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('base64');
 
 /** One version for the core bundle and its worker: they are released and cached together. */
-export const runtimeDigest = (publicDir: string): string => {
+export const runtimeDigest = (bundleDir: string): string => {
   const hash = createHash('sha256');
-  for (const name of BUNDLES) hash.update(readFileSync(join(publicDir, `${name}.js`)));
+  for (const name of BUNDLES) hash.update(readFileSync(join(bundleDir, `${name}.js`)));
   return hash.digest('hex').slice(0, 16);
 };
 
@@ -18,7 +18,7 @@ export const runtimeDigest = (publicDir: string): string => {
  * page to open with nobody serving it. The build lists its own files with their digests, and the
  * service worker keeps exactly that release.
  */
-export function offlineCopy(publicDir: string, runtimeVersion: string): Plugin {
+export function offlineCopy(bundleDir: string, runtimeVersion: string): Plugin {
   return {
     name: 'xln-offline-copy',
     apply: 'build',
@@ -29,7 +29,7 @@ export function offlineCopy(publicDir: string, runtimeVersion: string): Plugin {
         const core = BUNDLES.map(name => ({
           type: 'asset' as const,
           fileName: `assets/${name}-${runtimeVersion}.js`,
-          source: readFileSync(join(publicDir, `${name}.js`)),
+          source: readFileSync(join(bundleDir, `${name}.js`)),
         }));
         for (const file of core) this.emitFile(file);
         const files = [...Object.values(bundle), ...core]
