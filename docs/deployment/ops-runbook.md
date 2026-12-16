@@ -164,7 +164,8 @@ prints the input file's SHA-256, both checked bindings, the solidified header, a
 Run this command on its own. It exits before the orchestrator starts its runtime services.
 
 The same record starts the stack. It also needs `name`, `blockTimeMs`, `currency` and `explorer` per entry and
-`version`, `lastUpdated` and `defaults` at the root. Display names are part of the hub and market-maker identities,
+`version`, `lastUpdated` and `defaults` at the root. `defaults.rebalancePolicyUsd` holds `r2cRequestSoftLimit`,
+`hardLimit` and `maxFee` in dollars; without it the start stops with `ATTACHED_REBALANCE_POLICY_REQUIRED`. Display names are part of the hub and market-maker identities,
 so they never change after the first start.
 
 ### 2. Deploy surfaces
@@ -280,6 +281,9 @@ pm2 waits 60 s for it. After a crash, or when the old log ends with `shutdown.un
 checkpoint need the build that wrote them. Start that build again, stop it with `pm2 stop xln-mainnet`, read its log,
 and update only after a clean stop. A start that reports `STORAGE_RESTORE_REPLAY_HASH_MISMATCH` has changed nothing:
 go back to the previous commit in the same way.
+
+The React wallet keeps an offline copy of itself only in a browser that has opened `/ui/` at least once while this host
+answered. The Svelte and iPhone wallets have none: without this host they do not open.
 
 `degraded` with `chainWork` means that a Hub's batch has waited for its chain for more than ten minutes. Payments go
 on, but deposits, withdrawals and dispute answers of that Hub do not. Look at the fee balance of its signer, the RPC
