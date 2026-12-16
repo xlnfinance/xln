@@ -12,6 +12,9 @@ import {
   stageSeenLogs,
 } from '../../watcher';
 import type { prepareAuthenticatedWatcherIngress } from '../../rpc-public';
+import { readWatcherFilters, watcherScopeHash } from './rpc-watcher-coverage';
+import { isJEventRelevantToWatcher } from '../../events/event-observation';
+import type { EmptyRpcRange } from '../../../../types/jurisdiction-events';
 import { readPollIngress } from './rpc-watcher-read-scope';
 import { buildTrackedExternalOwners } from '../../rpc-watcher-inputs';
 import { decodeAuthenticatedWatcherEvents } from '../../rpc-watcher-events';
@@ -31,6 +34,8 @@ export type AuthenticatedWatcherRangeRequest = {
   expectedParentFinalized: boolean;
   session: RpcWatcherSession;
   services: RpcWatcherServices;
+  filters?: Awaited<ReturnType<typeof readWatcherFilters>>;
+  resume?: { stillValid(): boolean; admitted(): void };
   isCancelled(): boolean;
   isPaused(): boolean;
   pause(details: Record<string, unknown>): void;
@@ -112,6 +117,7 @@ const commitAuthenticatedRange = (
   inputs: RuntimeInput[],
   headers: ReturnType<typeof applyJBlockHeadersIngressTransform>,
   tipBlockHash: string,
+  emptyRpcRange?: EmptyRpcRange,
 ): void => {
   const replicaKeys = enqueueJHistoryRange(
     request.activeEnv,
@@ -121,6 +127,7 @@ const commitAuthenticatedRange = (
     request.services.depositoryAddress,
     headers,
     request.services.chainId,
+    emptyRpcRange,
   );
   rememberPendingWatcherJBlock(request.session.pendingBlocks, request.toBlock, replicaKeys.finalityReplicaKeys);
   if (replicaKeys.scannedReplicaKeys.length > 0) {
@@ -142,12 +149,9 @@ const commitAuthenticatedRange = (
 export const applyAuthenticatedWatcherRange = async (
   request: AuthenticatedWatcherRangeRequest,
 ): Promise<boolean> => {
-  request.setStep('resolveDepository');
-  const depositoryAddress = (await request.services.getLiveDepositoryAddress()).toLowerCase();
-  request.setStep('resolveEntityProvider');
-  const entityProviderAddress = (await request.services.getLiveEntityProviderAddress()).toLowerCase();
-  request.setStep('resolveErc20Registry');
-  const watchedTokens = await request.session.readWatchedErc20Tokens();
+  const { session, services, watcherReplica } = request;
+  const { depositoryAddress, entityProviderAddress, watchedTokens } =
+    request.filters ?? await readWatcherFilters(session, services, request.setStep);
   request.setStep('authenticatedReceipts');
   const authenticatedIngress = await readPollIngress(request, [
     depositoryAddress,
@@ -156,6 +160,9 @@ export const applyAuthenticatedWatcherRange = async (
   ]);
   if (!authenticatedIngress || request.isCancelled()) return false;
   const tokenByAddress = new Map(watchedTokens.map(token => [token.address, token]));
+  const trackedOwners = buildTrackedExternalOwners(request.activeEnv);
+  const scopeHash = services.mode === 'tron' ? undefined :
+    watcherScopeHash(session, services, watcherReplica, watchedTokens, trackedOwners);
   const decoded = await decodeAuthenticatedWatcherEvents({
     env: request.activeEnv,
     watcherReplica: request.watcherReplica,
@@ -168,7 +175,7 @@ export const applyAuthenticatedWatcherRange = async (
     depositoryAddress,
     entityProviderAddress,
     tokenByAddress,
-    trackedOwners: buildTrackedExternalOwners(request.activeEnv),
+    trackedOwners,
     observedThroughHeight: request.toBlock,
     observedTipBlockHash: authenticatedIngress.tipBlockHash,
     observedHeadHeight: request.currentBlock,
@@ -210,10 +217,19 @@ export const applyAuthenticatedWatcherRange = async (
     });
     return false;
   }
+  // Do not publish a page decoded for a retired consumer or a stale wallet
+  // baseline. In particular, re-check the restored prefix after the second fence.
+  const latestTokens = request.resume
+    ? (await readWatcherFilters(session, services, request.setStep)).watchedTokens : watchedTokens;
+  if (request.isCancelled() || (request.resume && !request.resume.stillValid())) return false;
+  if (scopeHash && scopeHash !== watcherScopeHash(session, services, watcherReplica, latestTokens)) return false;
+  const coverage = scopeHash && request.expectedParentHash && !decoded.events.some(event =>
+    isJEventRelevantToWatcher(request.activeEnv, event, watcherReplica))
+    ? { from: request.fromBlock, to: request.toBlock, scopeHash } : undefined;
   stageSeenLogs(request.session.txCounter);
   let enqueued = false;
   try {
-    enqueued = ingestAuthenticatedRange(request, decoded, authenticatedIngress);
+    enqueued = ingestAuthenticatedRange(request, decoded, authenticatedIngress, coverage);
     return enqueued;
   } finally {
     settleSeenLogs(request.session.txCounter, enqueued);
@@ -224,6 +240,7 @@ const ingestAuthenticatedRange = (
   request: AuthenticatedWatcherRangeRequest,
   decoded: Awaited<ReturnType<typeof decodeAuthenticatedWatcherEvents>>,
   authenticatedIngress: ReturnType<typeof prepareAuthenticatedWatcherIngress>,
+  coverage?: EmptyRpcRange,
 ): boolean => {
   const observedInputs = decoded.events.length > 0
     ? buildObservedRuntimeInputs(request, decoded.events, decoded.authorityTxsByBlock)
@@ -245,7 +262,9 @@ const ingestAuthenticatedRange = (
     observedInputs,
     authenticatedIngress.headers,
     authenticatedIngress.tipBlockHash,
+    coverage,
   );
   request.session.disputeReferences = decoded.disputeReferences;
+  request.resume?.admitted();
   return true;
 };

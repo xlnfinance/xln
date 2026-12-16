@@ -314,6 +314,7 @@ export type RuntimeTx =
         scannedThroughHeight: number;
         tipBlockHash: string;
         headers?: import('../types/jurisdiction-events').ValidatorJBlockHeader[];
+        emptyRpcRanges?: import('../types/jurisdiction-events').EmptyRpcRange[];
         blocks: import('../types/jurisdiction-events').ValidatorJEventBlock[];
       };
     }

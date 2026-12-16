@@ -24,6 +24,7 @@ const copyValidatorJHistory = (
     ]),
   ),
   blockHashes: new Map(history.blockHashes),
+  ...(history.emptyRpcRanges && { emptyRpcRanges: history.emptyRpcRanges.map(range => ({ ...range })) }),
 });
 
 /**

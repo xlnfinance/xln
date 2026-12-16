@@ -1,11 +1,12 @@
-import type { JPrefixAttestation } from '../../../types/jurisdiction-events';
-import type { EntityInput, EntityReplica } from '../../../entity/types';
+import type { EmptyRpcRange, JPrefixAttestation } from '../../../types/jurisdiction-events';
+import type { EntityInput } from '../../../entity/types';
 import type { RuntimeReplica, RuntimeInput, RuntimeTx } from '../../../runtime/types';
 import { BLOCKCHAIN } from '../../../config/constants';
 import { enqueueRuntimeInput } from '../../../runtime/mempool/input-queue';
 import { carryJScanTip, dropCarriedJScanTips } from '../../../runtime/mempool/j-scan-carry';
 import { createStructuredLogger, shortId } from '../../../support/logger';
 import { getJEventJurisdictionRef } from '../../machine/event-observation';
+import { buildScanTipObservation } from '../watcher/observe/scan-tip-observation';
 import { recordValidatorJHistory } from '../../machine/local-history';
 import {
   buildLocalJPrefixAttestation,
@@ -108,47 +109,6 @@ const combineRuntimeInputs = (inputs: RuntimeInput[]): RuntimeInput | null => {
   return combined;
 };
 
-const buildScanTipObservation = (
-  env: RuntimeReplica,
-  replicaKey: string,
-  replica: EntityReplica,
-  current: EntityReplica['jHistory'],
-  data: ObserveJRangeTx['data'],
-) => {
-  // Retain every carried header in the eventual WAL input. Authenticate
-  // overlapping hashes through the canonical recorder before deduplicating.
-  const carried = env.infrastructure?.carriedJScanTips?.get(replicaKey)?.data.headers ?? [];
-  const headers = [
-    ...carried.filter(
-      header => header.jHeight > replica.state.lastFinalizedJHeight && header.jHeight <= data.scannedThroughHeight,
-    ),
-    ...(data.headers ?? []),
-  ];
-  const completeData = { ...data, ...(headers.length > 0 ? { headers } : {}) };
-  const scannedHistory = recordValidatorJHistory(current, completeData, replica.state);
-  const addsHeader = (height: number): boolean =>
-    scannedHistory.blockHashes.get(height) !== current?.blockHashes.get(height);
-  const changed =
-    !current ||
-    current.scannedThroughHeight !== scannedHistory.scannedThroughHeight ||
-    current.contiguousThroughHeight !== scannedHistory.contiguousThroughHeight ||
-    current.tipBlockHash !== scannedHistory.tipBlockHash ||
-    addsHeader(data.scannedThroughHeight) ||
-    headers.some(header => addsHeader(header.jHeight));
-  const scanTipObservation: ObserveJRangeTx | null = changed
-    ? {
-        type: 'observeJRange',
-        data: {
-          ...completeData,
-          ...(headers.length > 0
-            ? { headers: [...new Map(headers.map(header => [header.jHeight, header])).values()] }
-            : {}),
-        },
-      }
-    : null;
-  return { scannedHistory, scanTipObservation };
-};
-
 export function buildJHistoryRangeRuntimeInput(
   env: RuntimeReplica,
   newlyObservedInputs: RuntimeInput[],
@@ -158,6 +118,7 @@ export function buildJHistoryRangeRuntimeInput(
   headers: Array<{ jHeight: number; jBlockHash: string }> = [],
   chainId?: number,
   scope: JHistoryRangeScope = 'watcher',
+  emptyRpcRange?: EmptyRpcRange,
 ): JHistoryRangeRuntimeInput | null {
   if (!Number.isSafeInteger(scannedThroughHeight) || scannedThroughHeight <= 0) {
     throw new Error(`J_HISTORY_RANGE_INVALID_SCANNED_HEIGHT:${String(scannedThroughHeight)}`);
@@ -200,7 +161,6 @@ export function buildJHistoryRangeRuntimeInput(
     // Measure from the last recorded scan, not Entity finality: an idle Entity
     // never advances finality, so the latter would checkpoint every poll after 100.
     const lastRecordedScan = Math.max(baseHeight, replica.jHistory?.contiguousThroughHeight ?? baseHeight);
-    const scanCheckpointDue = scannedThroughHeight - lastRecordedScan >= BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL;
     const jurisdictionRef = getJEventJurisdictionRef(replica.state.config.jurisdiction);
     if (watcherReplica && jurisdictionRef !== watcherJurisdictionRef) {
       throw new Error(
@@ -220,7 +180,14 @@ export function buildJHistoryRangeRuntimeInput(
       tipBlockHash: String(tipBlockHash).toLowerCase(),
       ...(headers.length > 0 ? { headers } : {}),
       blocks: [],
+      ...(emptyRpcRange && emptyRpcRange.from > baseHeight && !observations.length
+        ? { emptyRpcRanges: [emptyRpcRange] } : {}),
     });
+    // The first authenticated reread can add coverage below an existing tip.
+    // Bound the carried headers by the same checkpoint interval in both cases.
+    const scanCheckpointDue = Math.max(
+      scannedThroughHeight - lastRecordedScan, scanTipObservation?.data.headers?.length ?? 0,
+    ) >= BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL;
     if (scanTipObservation) tentativeHistory = scannedHistory;
     const hasDuePrefixAdvance = hasDueLocalJPrefixAdvance(replica.state, tentativeHistory);
     const hasDueJWork = observations.length > 0 || hasDuePrefixAdvance;
@@ -293,6 +260,7 @@ export function enqueueJHistoryRange(
   depositoryAddress?: string,
   headers: Array<{ jHeight: number; jBlockHash: string }> = [],
   chainId?: number,
+  emptyRpcRange?: EmptyRpcRange,
 ): JHistoryRangeReplicaKeys {
   // This is the final common boundary for both RPC and BrowserVM watchers.
   // Outer poll cancellation checks reduce wasted I/O, but only this guard can
@@ -311,6 +279,8 @@ export function enqueueJHistoryRange(
     depositoryAddress,
     ingress.headers,
     chainId,
+    'watcher',
+    emptyRpcRange,
   );
   const observedInput = combineRuntimeInputs(newlyObservedInputs);
   const input = observedInput

@@ -292,6 +292,9 @@ export interface ValidatorJBlockHeader {
   jBlockHash: string;
 }
 
+/** Inclusive, validator-local evidence of an empty authenticated RPC scan under one filter. */
+export type EmptyRpcRange = { from: number; to: number; scopeHash: string };
+
 /**
  * Validator-private, durable J-chain view. It is persisted with EntityReplica
  * metadata but deliberately excluded from EntityState and every consensus
@@ -305,6 +308,7 @@ export interface ValidatorJHistory {
   tipBlockHash: string;
   eventBlocks: Map<number, ValidatorJEventBlock>;
   blockHashes: Map<number, string>;
+  emptyRpcRanges?: EmptyRpcRange[];
 }
 
 /**

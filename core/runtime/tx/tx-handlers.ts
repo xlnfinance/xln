@@ -226,13 +226,7 @@ const observeJRangeRuntimeTx = (
       `:expected=${expectedJurisdictionRef}:observed=${observedJurisdictionRef || 'missing'}`,
     );
   }
-  const observation = {
-    jurisdictionRef: runtimeTx.data.jurisdictionRef,
-    scannedThroughHeight: runtimeTx.data.scannedThroughHeight,
-    tipBlockHash: runtimeTx.data.tipBlockHash,
-    ...(runtimeTx.data.headers ? { headers: runtimeTx.data.headers } : {}),
-    blocks: runtimeTx.data.blocks,
-  };
+  const observation = runtimeTx.data;
   const certifiedAnchor = getEntityCertifiedJAnchor(match.replica.state);
   if (certifiedAnchor && observation.scannedThroughHeight < certifiedAnchor.height) {
     // A watcher page can be queued against an older live RuntimeReplica while another

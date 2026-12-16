@@ -5,6 +5,7 @@ import {
   retryFailure,
 } from '../../../protocol/errors/failure-taxonomy';
 import type {
+  EmptyRpcRange,
   JurisdictionEventBlock,
   JurisdictionEventData,
   ValidatorJBlockHeader,
@@ -32,6 +33,8 @@ import {
   type JEventRangeSignatureVerifier,
   validateJEventRangeEnvelope,
 } from '../j-event-range-validation';
+import { assertStoredEmptyRpcRanges, recordEmptyRpcRanges } from './empty-rpc-ranges';
+export { hasEmptyRpcCoverage } from './empty-rpc-ranges';
 
 const normalizedText = (value: unknown): string => String(value ?? '').trim().toLowerCase();
 
@@ -192,6 +195,11 @@ export const assertValidatorJHistoryIntegrity = (
   assertValidatorJHistoryMatchesAnchor(anchor, history);
   if (!history) return;
   const baseHeight = Number(state.lastFinalizedJHeight);
+  if (Object.hasOwn(history, 'emptyRpcRanges')) {
+    assertStoredEmptyRpcRanges(
+      history.emptyRpcRanges, history.scannedThroughHeight, history.blockHashes, history.eventBlocks, baseHeight,
+    );
+  }
   for (const height of history.eventBlocks.keys()) {
     if (height <= baseHeight) {
       throw new Error(`J_HISTORY_LOCAL_FINALIZED_EVENT_BODY_RETAINED:${height}:${baseHeight}`);
@@ -260,6 +268,7 @@ export const recordValidatorJHistory = (
     scannedThroughHeight: number;
     tipBlockHash: string;
     headers?: ValidatorJBlockHeader[];
+    emptyRpcRanges?: EmptyRpcRange[];
     blocks: ValidatorJEventBlock[];
   },
   state?: EntityState,
@@ -358,6 +367,7 @@ export const recordValidatorJHistory = (
     tipBlockHash: scannedThroughHeight >= previousScanned ? tipBlockHash : current!.tipBlockHash,
     eventBlocks,
     blockHashes,
+    ...recordEmptyRpcRanges(current?.emptyRpcRanges, input, minimumRetainedHeight, eventBlocks),
   };
   assertValidatorJHistoryMatchesAnchor(anchor, recorded);
   return recorded;
@@ -582,8 +592,12 @@ export const pruneFinalizedValidatorJHistory = (
       `J_HISTORY_LOCAL_PRUNE_HEIGHT_INVALID:${String(finalizedThroughHeight)}:${history.scannedThroughHeight}`,
     );
   }
+  const { emptyRpcRanges, ...retained } = history;
+  const remaining = emptyRpcRanges?.filter(range => range.to > finalizedThroughHeight)
+    .map(range => ({ ...range, from: Math.max(range.from, finalizedThroughHeight + 1) }));
   return {
-    ...history,
+    ...retained,
+    ...(remaining?.length ? { emptyRpcRanges: remaining } : {}),
     contiguousThroughHeight: Math.max(history.contiguousThroughHeight, finalizedThroughHeight),
     eventBlocks: new Map([...history.eventBlocks].filter(([height]) => height > finalizedThroughHeight)),
     blockHashes: new Map([...history.blockHashes].filter(([height]) => height >= finalizedThroughHeight)),

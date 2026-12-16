@@ -1,9 +1,12 @@
+import { readAuthenticatedReceiptRange } from '../../receipt-root';
+import { isEntityReplicaRelevantToWatcher } from '../../watcher/observe/watcher-replica';
+import type { RpcWatcherServices } from './rpc-watcher-types';
 import { Depository__factory } from '../../../../../jurisdictions/typechain-types';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import { decodeJEventLog } from '../../j-event-log-decoder';
 import { isJEventRelevantToWatcher } from '../../events/event-observation';
-import { rememberDisputeReference, type DisputeReferenceState } from '../../events/dispute/reference-state';
+import { emptyDisputeReferences, referencesThrough, rememberDisputeReference, type DisputeReferenceState } from '../../events/dispute/reference-state';
 import { prepareAuthenticatedWatcherIngress } from '../../rpc-public';
 import type { AuthenticatedReceiptRange } from '../../receipt-root';
 import type { RpcReceiptBatch } from '../../receipt/reader';
@@ -67,4 +70,54 @@ const readLinkedReferences = async (request: RecoveryRequest, batch?: RpcReceipt
     throw new Error(`${code}:${request.toBlock}`);
   }
   return references;
+};
+
+const firstActiveStart = (env: RuntimeReplica, watcherReplica: JReplica, target: number): number => {
+  const durableHeight = Number(watcherReplica.blockNumber);
+  // Only active starts referenced by committed Entity state need eager recovery.
+  // Fresh storage anchors have none: zero receipt reads regardless of chain age.
+  // Worst case: N = max(0, target - max(durable+1, earliestStart) + 1),
+  // P = ceil(N/256): <= 2(N+P) header reads + all transactions' receipts
+  // in those N blocks. Chain age before the earliest start adds no reads.
+  // Deployment-floor lookup belongs exclusively to lazy, hash-bound refill.
+  let fromBlock = target + 1;
+  for (const replica of env.state.eReplicas.values()) {
+    if (!isEntityReplicaRelevantToWatcher(env, replica, watcherReplica)) continue;
+    for (const account of replica.state.accounts.values()) {
+      const start = account.activeDispute?.observedBlockNumber;
+      if (start !== undefined) fromBlock = Math.min(fromBlock, Math.max(durableHeight + 1, start));
+    }
+  }
+  return fromBlock;
+};
+
+export const restoreWatcherReferences = (input: {
+  env: RuntimeReplica;
+  services: RpcWatcherServices;
+  watcherReplica: JReplica;
+  target: number;
+  anchor: { hash?: string; finalized: boolean };
+  safeHead: number;
+  isCancelled(): boolean;
+}) => {
+  const { env, services, watcherReplica, target, anchor, safeHead, isCancelled } = input;
+  const fromBlock = firstActiveStart(env, watcherReplica, target);
+  if (fromBlock <= target && !anchor.hash) throw new Error(`J_DISPUTE_REFERENCE_ANCHOR_MISSING:${target}`);
+  return rebuildWatcherDisputeReferences({
+    env, watcherReplica, fromBlock, toBlock: target, tipBlockHash: anchor.hash ?? '', targetFinalized: anchor.finalized,
+    isCancelled,
+    references: referencesThrough(watcherReplica.disputeReferences ?? emptyDisputeReferences(), target),
+    ...(services.receiptBatch ? { receiptBatch: services.receiptBatch } : {}),
+    readRange: (from, to, receiptBatch) => readAuthenticatedReceiptRange(
+      (method, params) => services.provider.send(method, params), from, to, [services.depositoryAddress],
+      services.mode === 'tron'
+        ? { commitment: 'tron-complete-receipts', nativeRpc: { chainId: services.chainId,
+            rpcUrl: services.rpcUrl ?? '', solidifiedThroughHeight: safeHead } }
+        : {
+            commitment: 'ethereum-trie',
+            ...(services.headerBatchCalls === undefined ? {} : { headerBatchCalls: services.headerBatchCalls }),
+            ...(services.readReceiptBlockRange ? { readBlockRange: services.readReceiptBlockRange } : {}),
+            ...(receiptBatch ? { receiptBatch } : {}),
+          }, services.sendAuthenticatedBatch),
+  });
 };

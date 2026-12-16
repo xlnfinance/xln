@@ -7,6 +7,7 @@ import {
   validateString,
 } from '../../protocol/boundary/validation-primitives';
 import { validateProposedEntityFrame } from '../consensus/frame/validation';
+import { assertStoredEmptyRpcRanges } from '../../jurisdiction/machine/local-history/empty-rpc-ranges';
 
 export const validateReplicaJHistory = (
   value: unknown,
@@ -51,6 +52,9 @@ export const validateReplicaJHistory = (
     history['blockHashes'],
     `${context}.jHistory.blockHashes`,
   );
+  if (Object.hasOwn(history, 'emptyRpcRanges')) {
+    assertStoredEmptyRpcRanges(history['emptyRpcRanges'], scanned, hashes, eventBlocks);
+  }
   for (const [height, hash] of hashes) {
     if (
       !Number.isSafeInteger(height) ||

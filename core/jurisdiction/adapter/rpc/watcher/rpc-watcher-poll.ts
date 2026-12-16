@@ -1,6 +1,4 @@
-import { emptyDisputeReferences, referencesThrough } from '../../events/dispute/reference-state';
-import { readAuthenticatedReceiptRange } from '../../receipt-root';
-import { rebuildWatcherDisputeReferences } from './rpc-watcher-reference-recovery';
+import { restoreWatcherReferences } from './rpc-watcher-reference-recovery';
 import { compareStableText } from '../../../../protocol/serialization';
 import { getEntityCertifiedJAnchor, getValidatorJExpectedBlockHash } from '../../../machine/local-history';
 import type { RuntimeReplica } from '../../../../runtime/types';
@@ -23,6 +21,7 @@ import {
 } from '../../watcher/observe/watcher-poll-policy';
 import { startWatcherFromStorageAnchor } from './rpc-watcher-anchor-start';
 import { auditWatcherCanonicalState } from './rpc-watcher-canonical';
+import { readWatcherFilters, restoredRpcRange, watcherScopeHash } from './rpc-watcher-coverage';
 import { applyAuthenticatedWatcherRange } from './rpc-watcher-ingress';
 import type { RpcWatcherServices, RpcWatcherSession, RpcWatcherTrace } from './rpc-watcher-types';
 
@@ -119,7 +118,8 @@ const auditCanonicalStateWhenDue = async (
     hasPendingReorg: session.pendingRewindReplicaKeys.length > 0,
   });
   session.lastObservedHead = currentBlock;
-  if (!auditDue) return false;
+  if (!auditDue && session.disputeReferences) return false;
+  if (!session.disputeReferences) session.lastAuthorityAuditKey = '';
   request.trace.step = `verifyCanonicalState:${currentBlock}:${session.lastSyncedBlock}`;
   const rewound = await auditWatcherCanonicalState(session, session.env, currentBlock, request.services, request.emitDebug);
   session.lastCanonicalAuditAtMs = nowMs;
@@ -199,49 +199,36 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
     const nextGlobalBlock = session.lastSyncedBlock + 1;
     return Math.min(nextGlobalBlock, minimumLocalScan === null ? nextGlobalBlock : minimumLocalScan + 1);
   };
+  const snapshot = () => restoredRpcRange(session, services, watcherReplica, safeToBlock);
+  const restored = session.disputeReferences ? null : snapshot();
   if (await auditCanonicalStateWhenDue(request, currentBlock, nextFromBlock(), safeToBlock)) return;
-  if (waitForPendingHistory(request)) return;
+  if (request.isCancelled() || isIngressPaused(session.env) || waitForPendingHistory(request)) return;
+  let filters: Awaited<ReturnType<typeof readWatcherFilters>> | undefined;
+  const resumeStillValid = () => !!restored && !!filters &&
+    snapshot()?.audit === restored.audit &&
+    watcherScopeHash(session, services, watcherReplica, filters.watchedTokens) === restored.scopeHash;
   if (!session.disputeReferences) {
     const durableHeight = Number(watcherReplica.blockNumber);
     const target = getMinimumCommittedSignerJHeight(session.env, watcherReplica) ?? durableHeight;
-    // Only active starts referenced by committed Entity state need eager recovery.
-    // Fresh storage anchors have none: zero receipt reads regardless of chain age.
-    // Worst case: N = max(0, target - max(durable+1, earliestStart) + 1),
-    // P = ceil(N/256): <= 2(N+P) header reads + all transactions' receipts
-    // in those N blocks. Chain age before the earliest start adds no reads.
-    // Deployment-floor lookup belongs exclusively to lazy, hash-bound refill.
-    let fromBlock = target + 1;
-    for (const replica of session.env.state.eReplicas.values()) {
-      if (!isEntityReplicaRelevantToWatcher(session.env, replica, watcherReplica)) continue;
-      for (const account of replica.state.accounts.values()) {
-        const start = account.activeDispute?.observedBlockNumber;
-        if (start !== undefined) fromBlock = Math.min(fromBlock, Math.max(durableHeight + 1, start));
-      }
-    }
-    const anchor = resolveExpectedParent(session.env, watcherReplica, target);
-    if (fromBlock <= target && !anchor.hash) throw new Error(`J_DISPUTE_REFERENCE_ANCHOR_MISSING:${target}`);
-    const references = await rebuildWatcherDisputeReferences({
-      env: session.env, watcherReplica, fromBlock, toBlock: target, tipBlockHash: anchor.hash ?? '', targetFinalized: anchor.finalized,
+    const references = await restoreWatcherReferences({
+      env: session.env, services, watcherReplica, target, safeHead,
+      anchor: resolveExpectedParent(session.env, watcherReplica, target),
       isCancelled: () => request.isCancelled() || isIngressPaused(session.env),
-      references: referencesThrough(watcherReplica.disputeReferences ?? emptyDisputeReferences(), target),
-      ...(services.receiptBatch ? { receiptBatch: services.receiptBatch } : {}),
-      readRange: (from, to, receiptBatch) => readAuthenticatedReceiptRange(
-        (method, params) => services.provider.send(method, params), from, to, [services.depositoryAddress],
-        services.mode === 'tron'
-          ? { commitment: 'tron-complete-receipts', nativeRpc: { chainId: services.chainId,
-              rpcUrl: services.rpcUrl ?? '', solidifiedThroughHeight: safeHead } }
-          : {
-              commitment: 'ethereum-trie',
-              ...(services.headerBatchCalls === undefined ? {} : { headerBatchCalls: services.headerBatchCalls }),
-              ...(services.readReceiptBlockRange ? { readBlockRange: services.readReceiptBlockRange } : {}),
-              ...(receiptBatch ? { receiptBatch } : {}),
-            }, services.sendAuthenticatedBatch),
     });
     if (!references || request.isCancelled() || isIngressPaused(session.env)) return;
-    session.disputeReferences = references;
-    // The restored private suffix has no durable cache. Reauthenticate it on
-    // the normal scan path before it can become a cursor carrying that cache.
-    session.lastSyncedBlock = Math.min(session.lastSyncedBlock, target);
+    if (restored) {
+      filters = await readWatcherFilters(session, services, step => { request.trace.step = step; });
+      if (request.isCancelled() || isIngressPaused(session.env)) return;
+    }
+    // A changed audience, an unproven suffix or a possible dispute start
+    // requires ordinary authenticated reading. For a proven empty prefix
+    // defer installing references until admission, so a failed read re-audits.
+    if (!resumeStillValid()) {
+      session.lastSyncedBlock = Math.min(session.lastSyncedBlock, target);
+      session.disputeReferences = references;
+    } else if (session.lastSyncedBlock === safeToBlock) {
+      session.disputeReferences = references;
+    }
   }
   const fromBlock = nextFromBlock();
   const committedCursor = commitScannedWatcherCursor(session, services);
@@ -255,10 +242,19 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
   request.trace.fromBlock = fromBlock;
   request.trace.toBlock = toBlock;
   const parent = resolveExpectedParent(session.env, watcherReplica, fromBlock - 1);
+  if (!session.disputeReferences && parent.hash !== restored?.hash) {
+    throw new Error(`J_HISTORY_RESUME_PARENT_MISMATCH:${fromBlock - 1}`);
+  }
+  // Credit the recovered audience at admission, before yielding to a new import.
+  const resume = !session.disputeReferences
+    ? { stillValid: resumeStillValid, admitted: () => rememberScanProgress(session, services, toBlock) }
+    : undefined;
   const committed = await applyAuthenticatedWatcherRange({
     activeEnv: session.env,
     watcherReplica,
     currentBlock,
+    ...(filters ? { filters } : {}),
+    ...(resume ? { resume } : {}),
     ...(services.mode === 'tron' ? { nativeSolidifiedThroughHeight: safeHead } : {}),
     fromBlock,
     toBlock,
@@ -275,7 +271,7 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
     },
   });
   if (!committed) return;
-  rememberScanProgress(session, services, toBlock);
+  if (!resume) rememberScanProgress(session, services, toBlock);
   if (services.pollWindowLimit !== undefined) {
     rpcLog.info('watcher.authenticated_range', {
       chainId: services.chainId,

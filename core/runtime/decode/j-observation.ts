@@ -73,7 +73,7 @@ function assertJObservationData(value: unknown, code: string): asserts value is 
   const data = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(data, [
     'entityId', 'signerId', 'jurisdictionRef', 'scannedThroughHeight', 'tipBlockHash', 'blocks',
-  ], ['headers'], `${code}_FIELDS`);
+  ], ['headers', 'emptyRpcRanges'], `${code}_FIELDS`);
   for (const field of ['entityId', 'signerId', 'jurisdictionRef', 'tipBlockHash']) {
     requireString(data[field], `${code}_${field.toUpperCase()}`);
   }

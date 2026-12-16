@@ -691,7 +691,7 @@ const reconcileAuditedCanonicalTip = async (
   return true;
 };
 
-const collectAuthorityEvidence = (
+export const collectAuthorityEvidence = (
   activeEnv: RuntimeReplica,
   services: RpcWatcherServices,
 ): CertifiedRegistrationEvidence[] => {
