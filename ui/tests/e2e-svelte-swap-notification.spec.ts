@@ -46,6 +46,8 @@ for (const width of [1280, 390]) test(`Svelte swap completion leaves the form us
   await expect(submit).toBeDisabled();
   await expect(page.getByTestId('swap-ticket-error')).toContainText('after rounding');
   await amount.fill('20');
+  // The wallet names every reason for a disabled button, so a failure shows it.
+  await expect(page.getByTestId('swap-ticket-error')).toHaveCount(0);
   await expect(submit).toBeEnabled();
   await expect(page.getByTestId('swap-max-fee')).toHaveText(/^\d.* WETH$/);
   await expect(page.getByTestId('swap-min-net-receive')).toHaveText(/^\d.* WETH$/);
