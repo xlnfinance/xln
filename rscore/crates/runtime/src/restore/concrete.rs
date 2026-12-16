@@ -211,7 +211,6 @@ pub fn restore_decoded_runtime_checkpoint(
     let mut states = std::collections::BTreeMap::new();
     let mut replicas = std::collections::BTreeMap::new();
     let mut owners = std::collections::BTreeSet::new();
-    let mut finalized_j_height = 0;
     for entity in checkpoint.entities {
         let (key, state, live) = restore_entity_checkpoint(
             entity,
@@ -223,9 +222,6 @@ pub fn restore_decoded_runtime_checkpoint(
         if !owners.insert(key.entity_id) {
             return Err(ConcreteRestoreError::OwnerMismatch);
         }
-        // Same cumulative frontier as the Runtime's selected-J-input fold;
-        // each Entity retains its own authenticated jurisdiction clock.
-        finalized_j_height = finalized_j_height.max(state.entity.last_finalized_j_height);
         states.insert(key.clone(), state);
         replicas.insert(key, live);
     }
@@ -234,7 +230,6 @@ pub fn restore_decoded_runtime_checkpoint(
             state: RuntimeState {
                 height: checkpoint.runtime_height,
                 timestamp: checkpoint.runtime_timestamp,
-                finalized_j_height,
                 e_replicas: states,
             },
             durable: checkpoint.durable_envelope,
@@ -437,7 +432,6 @@ mod tests {
         assert!(restored.replica.state.e_replicas.is_empty());
         assert!(restored.replica.e_replicas.is_empty());
         assert_eq!(restored.replica.state.height, 1);
-        assert_eq!(restored.replica.state.finalized_j_height, 0);
     }
 
     #[test]

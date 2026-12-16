@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::abi::{address_word, safe_uint};
+use super::abi::{address_word, hex, safe_uint};
 use super::receipt::fixed_hex;
 use super::{JWatcherError, JsonRpc};
 
@@ -60,16 +60,14 @@ pub(super) fn decode_erc20_token(value: &Value) -> Result<Option<[u8; 20]>, JWat
     Ok((row[95] == 0 && address != [0; 20]).then_some(address))
 }
 
-/// Live adapter metadata is deliberately absent from canonical checkpoints.
-/// Restore it from the same committed contract/transport before serving reads;
-/// never put RPC calls into the deterministic replay path.
-pub(crate) fn hydrate_live_catalogs(rows: &mut Value) -> Result<(), JWatcherError> {
-    let mut hydrated = rows.clone();
-    for pair in hydrated
-        .as_array_mut()
+/// Restart may observe a newer chain tip. Compare committed metadata with
+/// the live catalog, but only a WAL transaction may add tokens to a replica.
+pub(crate) fn validate_live_catalogs(rows: &Value) -> Result<(), JWatcherError> {
+    for pair in rows
+        .as_array()
         .ok_or(JWatcherError::EventAbi("jReplicas"))?
     {
-        let row = pair.get_mut(1).ok_or(JWatcherError::EventAbi("jReplica"))?;
+        let row = pair.get(1).ok_or(JWatcherError::EventAbi("jReplica"))?;
         let endpoint = row["rpcs"]
             .as_array()
             .and_then(|v| v.iter().find_map(Value::as_str))
@@ -90,12 +88,28 @@ pub(crate) fn hydrate_live_catalogs(rows: &mut Value) -> Result<(), JWatcherErro
             endpoint,
             row.as_object().ok_or(JWatcherError::EventAbi("jReplica"))?,
         )?;
-        let catalog = read_token_catalog(&rpc, &depository, &provider)?;
-        row.as_object_mut()
-            .ok_or(JWatcherError::EventAbi("jReplica"))?
-            .insert("tokenRegistry".into(), Value::Array(catalog));
+        let catalog = Value::Array(read_token_catalog(&rpc, &depository, &provider)?);
+        validate_catalog_refresh(row.get("tokenRegistry"), &catalog)?;
     }
-    *rows = hydrated;
+    Ok(())
+}
+
+fn validate_catalog_refresh(prior: Option<&Value>, catalog: &Value) -> Result<(), JWatcherError> {
+    let decode = |value: &Value| {
+        crate::j_import::decode_token_registry(value)
+            .map_err(|_| JWatcherError::EventAbi("tokenRegistry"))
+    };
+    let current = decode(catalog)?;
+    if let Some(prior) = prior {
+        // The complete Depository catalog may grow. Existing token IDs must
+        // retain their exact metadata, as in mergeJurisdictionTokenRegistry.
+        for token in decode(prior)? {
+            let found = current.binary_search_by_key(&token.token_id, |row| row.token_id);
+            if found.ok().map(|index| &current[index]) != Some(&token) {
+                return Err(JWatcherError::EventAbi("tokenRegistryConflict"));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -107,7 +121,7 @@ fn call_token(
     rpc.call("eth_call", json!([{"to":format!("0x{}",hex::encode(target)),"data":format!("0x{}",hex::encode(data))},"latest"]))
 }
 
-fn read_token_catalog(
+pub(super) fn read_token_catalog(
     rpc: &impl JsonRpc,
     target: &[u8; 20],
     provider: &[u8; 20],
@@ -153,21 +167,13 @@ fn read_token_catalog(
         } else {
             non_fungible_metadata(id, kind, &address, provider, external)?
         };
-        catalog.push(json!({"tokenId":id,"tokenType":kind,"externalTokenId":{"__xlnType":"BigInt","value":external.to_string()},"address":checksum_address(&address),"symbol":symbol,"name":name,"decimals":decimals}));
+        catalog.push(json!({
+            "tokenId":id, "tokenType":kind,
+            "externalTokenId":{"__xlnType":"BigInt","value":external.to_string()},
+            "address":hex(&address), "symbol":symbol, "name":name, "decimals":decimals
+        }));
     }
     Ok(catalog)
-}
-
-fn checksum_address(address: &[u8; 20]) -> String {
-    use sha3::{Digest, Keccak256};
-    let lower = hex::encode(address);
-    let hash = hex::encode(Keccak256::digest(lower.as_bytes()));
-    let checksum: String = lower
-        .chars()
-        .zip(hash.bytes())
-        .map(|(c, h)| if h >= b'8' { c.to_ascii_uppercase() } else { c })
-        .collect();
-    format!("0x{checksum}")
 }
 
 fn read_token_string(
@@ -225,18 +231,37 @@ fn non_fungible_metadata(
 #[cfg(test)]
 mod catalog_tests {
     use super::*;
+
+    #[test]
+    fn catalog_refresh_rejects_omissions_or_substitutions() {
+        let prior = json!([{
+            "tokenId":1, "tokenType":0, "address":hex(&[0xab; 20]),
+            "externalTokenId":{"__xlnType":"BigInt","value":"0"},
+            "symbol":"USDC", "name":"USD Coin", "decimals":6
+        }]);
+        validate_catalog_refresh(Some(&prior), &prior).unwrap();
+        assert!(validate_catalog_refresh(Some(&prior), &json!([])).is_err());
+        for (field, value) in [
+            ("tokenId", json!(2)),
+            ("address", json!(hex(&[0xcd; 20]))),
+            ("decimals", json!(18)),
+            ("tokenType", json!(1)),
+            ("symbol", json!("USDT")),
+            ("name", json!("Changed")),
+            ("externalTokenId", json!({"__xlnType":"BigInt","value":"1"})),
+        ] {
+            let mut changed = prior.clone();
+            changed[0][field] = value;
+            assert!(matches!(
+                validate_catalog_refresh(Some(&prior), &changed),
+                Err(JWatcherError::EventAbi("tokenRegistryConflict"))
+            ));
+        }
+    }
+
     #[test]
     fn native_registry_metadata_matches_canonical_token_classes() {
         use ethabi::ethereum_types::U256;
-        assert_eq!(
-            checksum_address(
-                &hex::decode("52908400098527886e0f7030069857d2e4169ee7")
-                    .unwrap()
-                    .try_into()
-                    .unwrap()
-            ),
-            "0x52908400098527886E0F7030069857D2E4169EE7"
-        );
         let provider = [7; 20];
         assert_eq!(
             non_fungible_metadata(4, 2, &provider, &provider, 9.into()).unwrap(),

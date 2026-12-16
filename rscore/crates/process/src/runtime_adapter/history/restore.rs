@@ -28,9 +28,8 @@ pub fn reconstruct_at_height(
         .take_while(|source| source.height() <= requested_height)
     {
         let height = source.height();
-        let frame =
-            decode_concrete_runtime_wal_frame(&source, restored.replica.state.finalized_j_height)
-                .map_err(|error| format!("E_INTERNAL:HISTORY_WAL:{height}:{error}"))?;
+        let frame = decode_concrete_runtime_wal_frame(&source)
+            .map_err(|error| format!("E_INTERNAL:HISTORY_WAL:{height}:{error}"))?;
         reconcile_runtime_input_with_resident_queue(&frame.input, &mut restored.replica.mempool);
         // Existing restore verifies each replayed state root. Full ordered-output parity is a separate replay gate.
         restored = replay_decoded_runtime_wal(restored, vec![frame])

@@ -20,8 +20,13 @@ fn floor(value: &BigInt) -> BigInt {
     }
 }
 pub fn account_ids(state: &RuntimeEntityState) -> Result<Vec<AccountId>, String> {
+    entity_account_ids(&state.entity)
+}
+
+pub(crate) fn entity_account_ids(
+    state: &xln_rscore_entity_kernel::EntityStateSlice,
+) -> Result<Vec<AccountId>, String> {
     state
-        .entity
         .known_accounts
         .iter()
         .map(|peer| {
@@ -36,8 +41,10 @@ pub fn account_ids(state: &RuntimeEntityState) -> Result<Vec<AccountId>, String>
 /// Only the committed owner-side pin grants permission to advertise this Account.
 pub fn project_account(account: &AccountConsensus) -> Result<CanonicalValue, StateError> {
     let replica = account.replica();
-    let envelope = account.checkpoint_envelope()?;
-    if !envelope
+    // The pin is a committed shell field. Do not materialize mempool,
+    // rollback and proof rows for every private Account just to read it.
+    if !replica
+        .envelope()
         .fields()
         .iter()
         .any(|(key, value)| key == "publicPinned" && value == &CanonicalValue::Bool(true))

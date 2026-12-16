@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
+use sha3::Keccak256;
 use thiserror::Error;
 use xln_rscore_protocol::CanonicalValue;
 
@@ -188,6 +189,11 @@ impl CanonicalEntityTx {
 
     pub(crate) fn frame_payload(&self) -> &[u8] {
         &self.frame_payload
+    }
+
+    /// TS `hashRawHtlcPaymentTx`.
+    pub fn raw_hash(&self) -> String {
+        format!("0x{}", hex::encode(Keccak256::digest(&self.frame_payload)))
     }
 }
 

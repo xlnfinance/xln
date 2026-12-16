@@ -1,12 +1,46 @@
 use num_bigint::BigInt;
 
 use crate::tx::apply_types::AccountConsensusEffect;
-use crate::{AccountOutput, AccountReplica, AccountSettledEvent, JurisdictionEvent, StateError};
+use crate::{
+    AccountOutput, AccountReplica, AccountSettledEvent, JurisdictionEvent, StateError, TokenId,
+};
 
 pub(crate) struct FinalizedAccountEvents {
     pub output: AccountOutput,
     pub consensus_effects: Vec<AccountConsensusEffect>,
     pub unadmitted: usize,
+}
+
+/// The token of a signed settlement that this claim would leave behind, if any.
+///
+/// Parity target: `findSkippedSettlementToken`
+/// (core/account/tx/handlers/j-events/finality.ts). Finality of block H prunes
+/// every older claim, and any wallet can add 1 wei of another token to the pair
+/// right after the settlement: that event carries the same nonce N. The contract
+/// reports every token of the settlement in the event that sets N, so the signed
+/// workspace is cleared only by a claim that holds all of them.
+pub(crate) fn skipped_settlement_token(
+    replica: &AccountReplica,
+    events: &[JurisdictionEvent],
+) -> Result<Option<TokenId>, StateError> {
+    let Some((nonce, tokens)) = crate::tx::handlers::settlement::signed_settlement_tokens(replica)
+        .map_err(StateError::JClaim)?
+    else {
+        return Ok(None);
+    };
+    let settled = events
+        .iter()
+        .filter_map(|event| match event {
+            JurisdictionEvent::AccountSettled(settled) => Some(settled),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if !settled.iter().any(|event| event.nonce == nonce) {
+        return Ok(None);
+    }
+    Ok(tokens
+        .into_iter()
+        .find(|token| !settled.iter().any(|event| event.token_id == *token)))
 }
 
 pub(crate) fn apply_finalized_events(
@@ -17,6 +51,7 @@ pub(crate) fn apply_finalized_events(
     let mut previous_nonce = replica.state().j_nonce();
     let mut first_token = None;
     let mut unadmitted = 0;
+    let mut consensus_effects = Vec::new();
     for event in events {
         let JurisdictionEvent::AccountSettled(settled) = event else {
             continue;
@@ -25,7 +60,7 @@ pub(crate) fn apply_finalized_events(
         // A receipt proves custody, not consent to enlarge the signed asset
         // list. Unsolicited donations must not consume the peer's exit budget.
         if replica.state().delta(settled.token_id).is_some() {
-            apply_settled(replica, settled)?;
+            consensus_effects.extend(apply_settled(replica, settled)?);
         } else {
             unadmitted += 1;
         }
@@ -36,13 +71,13 @@ pub(crate) fn apply_finalized_events(
         .ok_or_else(|| StateError::JClaim("ACCOUNT_J_CLAIM_ACCOUNT_SETTLED_REQUIRED".into()))?;
     replica.state_mut().set_j_nonce(previous_nonce);
     replica.state_mut().set_last_finalized_j_height(j_height);
-    let consensus_effects = crate::tx::handlers::settlement::apply_finalized_account_settlement(
-        replica,
-        previous_nonce,
-    )
-    .map_err(StateError::JClaim)?
-    .into_iter()
-    .collect();
+    consensus_effects.extend(
+        crate::tx::handlers::settlement::apply_finalized_account_settlement(
+            replica,
+            previous_nonce,
+        )
+        .map_err(StateError::JClaim)?,
+    );
     let observed = events
         .iter()
         .rev()
@@ -92,7 +127,7 @@ fn validate_settled(
 fn apply_settled(
     replica: &mut AccountReplica,
     event: &AccountSettledEvent,
-) -> Result<(), StateError> {
+) -> Result<Option<AccountConsensusEffect>, StateError> {
     let mut delta = replica.state().delta_or_zero(event.token_id)?;
     let previous_collateral = delta.collateral().clone();
     let previous_ondelta = delta.ondelta().clone();
@@ -133,9 +168,11 @@ fn apply_settled(
                 .state_mut()
                 .remove_requested_rebalance(event.token_id)?;
         }
-        replica.clear_rebalance_shadow_submitted(event.token_id)?;
+        return Ok(Some(AccountConsensusEffect::ReleaseRebalanceSubmission(
+            event.token_id,
+        )));
     }
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -271,7 +308,10 @@ mod tests {
         );
         let applied =
             apply_finalized_events(&mut account, &[settled(14, 2)], 44).expect("finality");
-        assert!(applied.consensus_effects.is_empty());
+        assert_eq!(
+            applied.consensus_effects,
+            [AccountConsensusEffect::ReleaseRebalanceSubmission(token)]
+        );
         assert_eq!(
             account.state().requested_rebalance(token),
             Some(&BigInt::from(3))

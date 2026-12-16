@@ -1,0 +1,639 @@
+//! Parity target: `core/__tests__/entity/account/refused-frame.test.ts`.
+
+use super::*;
+use xln_rscore_engine::apply_incoming_ack_frame as apply_exact_incoming_ack_frame;
+
+const START: u64 = CLOCK.entity_timestamp;
+/// First receiver clock that refuses terms signed at `START`.
+const LATE: u64 = START + xln_rscore_engine::ACCOUNT_NETWORK_ALLOWANCE_MS + 1;
+
+fn policy(version: u64, fee: i64) -> AccountTx {
+    AccountTx::RebalancePolicy {
+        token_id: 1,
+        policy_version: version,
+        base_fee: fee.into(),
+        liquidity_fee_bps: 0.into(),
+        gas_fee: 0.into(),
+        notice_period_seconds: Some(86_400),
+    }
+}
+
+/// `(proposer, receiver)` behind one committed policy with proof nonces 1 and 2.
+fn announced(proposer_is_left: bool) -> (Party, Party) {
+    let (left, right) = parties_with_transformer(Some([0x77; 20]));
+    let (mut proposer, mut receiver) = if proposer_is_left {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    certified_recovery_round(&mut proposer, &mut receiver, policy(1, 1));
+    (proposer, receiver)
+}
+
+fn propose(party: &mut Party, txs: Vec<AccountTx>, at: u64) -> Box<ProposedFrame> {
+    party
+        .account
+        .admit_txs(txs, "refused-frame")
+        .expect("admit");
+    let outcome = propose_account_frame(&mut party.account, &party.identity, at, 7, &market())
+        .expect("propose");
+    let ProposalOutcome::Proposed(frame) = outcome else {
+        panic!("expected a proposal, got {outcome:?}");
+    };
+    frame
+}
+
+fn receive(party: &mut Party, from: &Party, incoming: IncomingFrame, at: u64) -> IncomingOutcome {
+    let clock = ReceiverClock {
+        entity_timestamp: at,
+        ..CLOCK
+    };
+    let from = from.identity.entity_id();
+    let (account, identity) = (&mut party.account, &party.identity);
+    apply_incoming_frame(account, identity, from, clock, incoming, &market()).expect("receive")
+}
+
+fn refusal(outcome: IncomingOutcome) -> CounterpartyDispute {
+    let IncomingOutcome::Refused { events, proof, .. } = outcome else {
+        panic!("expected a refusal, got {outcome:?}");
+    };
+    let last = events.last().expect("refusal event");
+    assert!(last.starts_with("⏳ Refused a late frame"), "{last}");
+    *proof
+}
+
+/// The events of an accepted standalone proof, and whether it ended our frame.
+fn submit(
+    party: &mut Party,
+    from: &Party,
+    proof: &CounterpartyDispute,
+    at: u64,
+) -> (Vec<String>, bool) {
+    let clock = ReceiverClock {
+        entity_timestamp: at,
+        ..CLOCK
+    };
+    let envelope = envelope(&party.account, from.identity.entity_id());
+    let outcome =
+        apply_standalone_dispute(&mut party.account, &envelope, clock, proof.clone(), None);
+    match outcome.expect("standalone verdict") {
+        StandaloneInputOutcome::Applied { events } => (events, false),
+        StandaloneInputOutcome::Withdrawn { events } => (events, true),
+        rejected @ StandaloneInputOutcome::Rejected { .. } => panic!("{rejected:?}"),
+    }
+}
+
+type Fingerprint = ([u8; 32], u64, Option<[u8; 32]>, Vec<AccountTx>);
+
+fn fingerprint(party: &Party) -> Fingerprint {
+    let account = &party.account;
+    (
+        account.entity_account_leaf().expect("leaf"),
+        account.next_proof_nonce(),
+        account.pending().map(|pending| pending.state_hash),
+        account.mempool().to_vec(),
+    )
+}
+
+#[test]
+fn a_stale_frame_is_withdrawn_by_the_proof_one_nonce_above_it() {
+    for proposer_is_left in [true, false] {
+        let (mut proposer, mut receiver) = announced(proposer_is_left);
+        let stale = propose(&mut proposer, vec![policy(2, 9)], START);
+        let stale = incoming_with_dispute(&stale, &proposer.identity);
+        let nonce = stale.dispute.as_ref().expect("frame proof").nonce;
+
+        let proof = refusal(receive(&mut receiver, &proposer, stale.clone(), LATE));
+        assert_eq!(
+            (proof.nonce, proof.proposer_is_left),
+            (nonce + 1, proposer_is_left)
+        );
+        assert_eq!(receiver.account.current_height(), 1);
+        // A lost answer goes out once more, byte for byte.
+        let after_first = fingerprint(&receiver);
+        let again = refusal(receive(&mut receiver, &proposer, stale, LATE + 1));
+        assert_eq!(
+            (again, fingerprint(&receiver)),
+            (proof.clone(), after_first)
+        );
+
+        let rollback = "🔄 ROLLBACK: Discarded our frame 2, restored 1/1 txs to mempool";
+        assert_eq!(
+            submit(&mut proposer, &receiver, &proof, LATE),
+            (vec![rollback.into()], true)
+        );
+        assert_eq!(proposer.account.counterparty_dispute(), Some(&proof));
+        let withdrawn = fingerprint(&proposer);
+        assert_eq!(
+            submit(&mut proposer, &receiver, &proof, LATE),
+            (Vec::new(), false)
+        );
+        assert_eq!(fingerprint(&proposer), withdrawn);
+
+        // The peer's next message still carries its ACK proof from before the
+        // refusal. It adds nothing and is no conflict.
+        let pay = payment(&receiver.entity_id, &proposer.entity_id, 5);
+        let mut answered = receiver.account.clone();
+        std::mem::swap(&mut answered, &mut receiver.account);
+        let reply = propose(&mut receiver, vec![pay], LATE);
+        let ack = reply.bundled_ack.clone().expect("bundled ACK");
+        let ack = IncomingAck {
+            height: ack.height,
+            frame_hash: ack.frame_hash,
+            frame_hanko: Some(ack.frame_hanko),
+            dispute: ack
+                .dispute
+                .map(|draft| certify_dispute(&receiver.identity, &draft)),
+        };
+        assert!(ack.dispute.as_ref().expect("ACK proof").nonce < proof.nonce);
+        let mut peer = proposer.account.clone();
+        let outcome = apply_exact_incoming_ack_frame(
+            &mut peer,
+            &proposer.identity,
+            &envelope(&proposer.account, receiver.identity.entity_id()),
+            ReceiverClock {
+                entity_timestamp: LATE,
+                ..CLOCK
+            },
+            ack,
+            incoming_with_dispute(&reply, &receiver.identity),
+            &market(),
+            false,
+        )
+        .expect("ACK and frame");
+        assert!(
+            matches!(&outcome, AckFrameOutcome::Applied { frame, .. }
+                if matches!(**frame, IncomingOutcome::Committed { .. })),
+            "{outcome:?}"
+        );
+        receiver.account = answered;
+
+        // Signed again with a fresh clock, the same terms commit.
+        let fresh = propose(&mut proposer, Vec::new(), LATE);
+        assert_eq!(fresh.frame.txs, [policy(2, 9)]);
+        let fresh = incoming_with_dispute(&fresh, &proposer.identity);
+        let outcome = receive(&mut receiver, &proposer, fresh, LATE);
+        assert!(
+            matches!(outcome, IncomingOutcome::Committed { .. }),
+            "{outcome:?}"
+        );
+    }
+}
+
+/// Signing a refused frame again at once would be refused again, at network speed.
+#[test]
+fn a_fresh_frame_waits_for_the_next_resend() {
+    let (mut proposer, mut receiver) = announced(true);
+    let frame = propose(&mut proposer, vec![policy(2, 9)], START);
+    let frame = incoming_with_dispute(&frame, &proposer.identity);
+    let proof = refusal(receive(&mut receiver, &proposer, frame, LATE));
+    let before = fingerprint(&proposer);
+    let waits = "⏳ Frame 2 refused while fresh: the clocks disagree, waiting for the next resend";
+    assert_eq!(
+        submit(&mut proposer, &receiver, &proof, START + 9_999),
+        (vec![waits.into()], false)
+    );
+    assert_eq!(fingerprint(&proposer), before);
+    submit(&mut proposer, &receiver, &proof, START + 10_000);
+    assert!(proposer.account.pending().is_none());
+}
+
+/// The refused frame is never replayed, so its nonce is only a claim.
+#[test]
+fn one_frame_cannot_spend_the_nonces_of_the_account() {
+    let (mut proposer, mut receiver) = announced(true);
+    let frame = propose(&mut proposer, vec![policy(2, 9)], START);
+    let mut frame = incoming_with_dispute(&frame, &proposer.identity);
+    let highest = receiver.account.next_proof_nonce() + 1_000;
+    for (nonce, refused) in [(highest + 1, false), (highest, true)] {
+        let claimed = frame.dispute.as_mut().expect("frame proof");
+        claimed.nonce = nonce;
+        resign_dispute(&receiver.account, &proposer.identity, claimed);
+        let before = fingerprint(&receiver);
+        let outcome = receive(&mut receiver, &proposer, frame.clone(), LATE);
+        if refused {
+            assert_eq!(refusal(outcome).nonce, nonce + 1);
+        } else {
+            assert!(
+                matches!(outcome, IncomingOutcome::Rejected { .. }),
+                "{outcome:?}"
+            );
+            assert_eq!(fingerprint(&receiver), before);
+        }
+    }
+}
+
+#[test]
+fn terms_a_clock_can_refuse_never_share_a_frame_with_other_work() {
+    let (mut left, mut right) = announced(true);
+    let pay = payment(&left.entity_id, &right.entity_id, 3);
+    let queue = vec![pay.clone(), policy(2, 9), policy(3, 9), pay.clone()];
+    left.account
+        .admit_txs(queue, "refused-frame")
+        .expect("admit");
+    let mut order = Vec::new();
+    while !left.account.mempool().is_empty() {
+        let proposed = propose(&mut left, Vec::new(), START);
+        order.push(
+            proposed
+                .frame
+                .txs
+                .iter()
+                .map(AccountTx::wire_name)
+                .collect::<Vec<_>>(),
+        );
+        let mut mixed = proposed.frame.clone();
+        mixed.txs = vec![pay.clone(), policy(4, 9)];
+        let outcome = receive(&mut right, &left, signed_by_left(&left, mixed), START);
+        assert!(
+            matches!(&outcome, IncomingOutcome::Rejected { reason } if reason
+                == "ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID:CLOCK_REFUSABLE_TX_NOT_ISOLATED: direct_payment,rebalance_policy"),
+            "{outcome:?}"
+        );
+        let frame = incoming_with_dispute(&proposed, &left.identity);
+        let outcome = receive(&mut right, &left, frame, START);
+        let IncomingOutcome::Committed {
+            ack_hanko,
+            ack_dispute: Some(draft),
+            ..
+        } = outcome
+        else {
+            panic!("expected a commit, got {outcome:?}");
+        };
+        apply_incoming_ack(
+            &mut left.account,
+            right.identity.entity_id(),
+            proposed.frame.height,
+            &proposed.state_hash,
+            &ack_hanko,
+            Some(certify_dispute(&right.identity, &draft)),
+        )
+        .expect("ACK");
+    }
+    assert_eq!(
+        order,
+        [
+            vec!["direct_payment"],
+            vec!["rebalance_policy"; 2],
+            vec!["direct_payment"]
+        ]
+    );
+}
+
+/// LEFT must not replace its own frame as an answer to F: RIGHT may already have
+/// accepted it, so a second LEFT frame would never commit.
+#[test]
+fn left_keeps_its_own_frame_and_ignores_the_stale_frame_of_right() {
+    let (mut right, mut left) = announced(false);
+    let stale = propose(&mut right, vec![policy(2, 9)], START);
+    let pay = payment(&left.entity_id, &right.entity_id, 5);
+    propose(&mut left, vec![pay], START);
+    let before = fingerprint(&left);
+    let stale = incoming_with_dispute(&stale, &right.identity);
+    let outcome = receive(&mut left, &right, stale, LATE);
+    assert!(
+        matches!(outcome, IncomingOutcome::CollisionIgnored { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(fingerprint(&left), before);
+}
+
+/// A policy frame of LEFT came too late for RIGHT, which has a payment in flight.
+struct Crossed {
+    left: Party,
+    right: Party,
+    stale: IncomingFrame,
+    payment: IncomingFrame,
+    refusal: CounterpartyDispute,
+}
+
+fn crossed() -> Crossed {
+    let (mut left, mut right) = announced(true);
+    let stale = propose(&mut left, vec![policy(2, 9)], START);
+    let stale = incoming_with_dispute(&stale, &left.identity);
+    let pay = payment(&right.entity_id, &left.entity_id, 5);
+    let payment = propose(&mut right, vec![pay], START);
+    let payment = incoming_with_dispute(&payment, &right.identity);
+    let refusal = refusal(receive(&mut right, &left, stale.clone(), LATE));
+    Crossed {
+        left,
+        right,
+        stale,
+        payment,
+        refusal,
+    }
+}
+
+const ROLLED_BACK: &str = "🔄 ROLLBACK: Discarded our frame 2, restored 1/1 txs to mempool";
+
+/// LEFT may enforce the frame that RIGHT signed, so only a proof of LEFT above the
+/// refusal ends it. Here LEFT has no frame of its own and signs the old state again.
+#[test]
+fn right_keeps_its_frame_until_left_signs_above_the_refusal() {
+    let Crossed {
+        mut left,
+        mut right,
+        stale,
+        payment,
+        refusal: first,
+    } = crossed();
+    let pending = right.account.pending().expect("kept payment");
+    assert_eq!(pending.state_hash, payment.state_hash);
+    let kept_proof = pending.proposal_dispute().expect("kept proof");
+    assert!(kept_proof.hanko.is_some());
+    // The kept frame must not lend its Hanko to the newer proof.
+    let own = right.account.dispute().expect("refusal draft");
+    assert_eq!((own.hash, &own.hanko), (first.hash, &None));
+    let before = fingerprint(&right);
+    let repeated = refusal(receive(&mut right, &left, stale, LATE + 1));
+    assert_eq!((&repeated, fingerprint(&right)), (&first, before));
+
+    assert!(submit(&mut left, &right, &first, LATE).1);
+    let above = refusal(receive(&mut left, &right, payment.clone(), START));
+    assert_eq!(
+        (above.nonce, above.proposer_is_left),
+        (first.nonce + 1, false)
+    );
+    assert_eq!(refusal(receive(&mut left, &right, payment, START)), above);
+    // No age rule: the frame is dead, whatever the clocks say.
+    let withdrawn = submit(&mut right, &left, &above, START);
+    assert_eq!(withdrawn, (vec![ROLLED_BACK.into()], true));
+    let fresh = propose(&mut right, Vec::new(), LATE);
+    assert_eq!(fresh.frame.txs[0].wire_name(), "direct_payment");
+    let fresh = incoming_with_dispute(&fresh, &right.identity);
+    let outcome = receive(&mut left, &right, fresh, LATE);
+    assert!(
+        matches!(outcome, IncomingOutcome::Committed { .. }),
+        "{outcome:?}"
+    );
+}
+
+/// The frame that LEFT signs again carries a proof above the refusal and wins the
+/// height. Without that proof LEFT could still enforce what RIGHT signed.
+#[test]
+fn only_a_frame_with_a_higher_proof_replaces_ours_below_a_refusal() {
+    for proven in [true, false] {
+        let Crossed {
+            mut left,
+            mut right,
+            refusal: first,
+            ..
+        } = crossed();
+        submit(&mut left, &right, &first, LATE);
+        let fresh = propose(&mut left, Vec::new(), LATE);
+        let mut fresh = incoming_with_dispute(&fresh, &left.identity);
+        if !proven {
+            fresh.dispute = None;
+        }
+        match receive(&mut right, &left, fresh, LATE) {
+            IncomingOutcome::Committed { rolled_back, .. } => {
+                assert!(proven);
+                assert_eq!(rolled_back.expect("our payment").event(), ROLLED_BACK);
+            }
+            IncomingOutcome::DisputeRequired { reason, .. } => {
+                assert!(!proven);
+                let nonce = first.nonce;
+                assert_eq!(
+                    reason,
+                    format!("DISPUTE_HANKO_REQUIRED_TO_REPLACE_PENDING_FRAME: localNonce={nonce}")
+                );
+                assert!(right.account.pending().is_some());
+            }
+            outcome => panic!("{outcome:?}"),
+        }
+    }
+}
+
+/// Both frames leave one proof body. Signed no higher than the old state, the frame
+/// of LEFT would let it dispute with that old state.
+#[test]
+fn the_same_state_under_a_weaker_proof_never_replaces_our_frame() {
+    let (mut left, mut right) = announced(true);
+    let ours = propose(&mut right, vec![policy(1, 3)], START);
+    let own_nonce = ours.dispute.as_ref().expect("our proof").nonce;
+    let theirs = propose(&mut left, vec![policy(2, 9)], START);
+    let mut theirs = incoming_with_dispute(&theirs, &left.identity);
+    for (nonce, replaces) in [(own_nonce - 1, false), (own_nonce, true)] {
+        let proof = theirs.dispute.as_mut().expect("their proof");
+        assert_eq!(
+            proof.proof_body_hash,
+            ours.dispute.as_ref().expect("our proof").proof_body_hash
+        );
+        proof.nonce = nonce;
+        resign_dispute(&right.account, &left.identity, proof);
+        let outcome = receive(&mut right, &left, theirs.clone(), START);
+        assert_eq!(
+            matches!(outcome, IncomingOutcome::Committed { .. }),
+            replaces,
+            "{outcome:?}"
+        );
+    }
+}
+
+/// LEFT holds our newer Hanko for the old state. A commit of the payment would let
+/// it dispute with that state against our older proof.
+#[test]
+fn no_ack_commits_a_frame_below_our_refusal() {
+    let Crossed {
+        left,
+        mut right,
+        payment,
+        refusal: first,
+        ..
+    } = crossed();
+    let hanko = left.identity.sign_frame(&payment.state_hash).expect("ACK");
+    let mut own = payment.dispute.expect("payment proof");
+    own.nonce = first.nonce + 1;
+    resign_dispute(&right.account, &left.identity, &mut own);
+    let before = fingerprint(&right);
+    for proof in [None, Some(own)] {
+        let outcome = apply_incoming_ack(
+            &mut right.account,
+            left.identity.entity_id(),
+            2,
+            &payment.state_hash,
+            &hanko,
+            proof,
+        )
+        .expect("ACK verdict");
+        assert!(
+            matches!(&outcome, AckOutcome::Rejected { reason }
+                if reason == "ACK_FOR_FRAME_BELOW_OWN_REFUSAL"),
+            "{outcome:?}"
+        );
+        assert_eq!(fingerprint(&right), before);
+    }
+}
+
+/// LEFT could submit the settlement and then dispute with the old balances that a
+/// refusal signs above it.
+#[test]
+fn right_never_signs_the_old_state_above_its_settlement_hanko() {
+    let (mut left, mut right) = announced(true);
+    certified_recovery_round(&mut left, &mut right, settlement_upsert());
+    let step = own_settlement_proof(&right);
+    propose(&mut right, vec![step], START);
+    let stale = propose(&mut left, vec![policy(2, 9)], START);
+    let stale = incoming_with_dispute(&stale, &left.identity);
+    let before = fingerprint(&right);
+    let outcome = receive(&mut right, &left, stale, LATE);
+    assert!(
+        matches!(&outcome, IncomingOutcome::Rejected { reason }
+            if reason.starts_with("ACCOUNT_INPUT_FRAME_DEADLINE_INVALID:")),
+        "{outcome:?}"
+    );
+    assert_eq!(fingerprint(&right), before);
+}
+
+/// An old copy is refused again. That must never take the nonce of a frame that the
+/// peer has signed in the meantime: neither proof would beat the other.
+#[test]
+fn an_old_copy_never_takes_the_nonce_of_the_next_frame() {
+    let Crossed {
+        mut left,
+        mut right,
+        stale,
+        payment,
+        refusal: first,
+    } = crossed();
+    assert!(submit(&mut left, &right, &first, LATE).1);
+    let second = refusal(receive(&mut left, &right, payment.clone(), LATE));
+    assert!(submit(&mut right, &left, &second, LATE).1);
+    // LEFT: RIGHT repeats its first refusal and signs nothing above it.
+    let before = fingerprint(&right);
+    assert_eq!(refusal(receive(&mut right, &left, stale, LATE)), first);
+    assert_eq!(fingerprint(&right), before);
+
+    let fresh = propose(&mut left, Vec::new(), LATE);
+    let fresh = incoming_with_dispute(&fresh, &left.identity);
+    let proof = fresh.dispute.clone().expect("fresh proof");
+    let third = refusal(receive(&mut right, &left, fresh, LATE + 30_001));
+    assert_eq!(third.nonce, proof.nonce + 1);
+    assert!(submit(&mut left, &right, &third, LATE + 30_001).1);
+    // RIGHT: a payment signed before the latest refusal of LEFT is refused too,
+    // however small its nonce is, and never disputed.
+    let again = refusal(receive(&mut left, &right, payment, LATE + 30_001));
+    assert_eq!(again.nonce, third.nonce + 1);
+}
+
+fn forged(by: &Party, body: [u8; 32], nonce: u64, proposer_is_left: bool) -> CounterpartyDispute {
+    let mut proof = CounterpartyDispute {
+        hanko: None,
+        hash: [0; 32],
+        proof_body_hash: body,
+        nonce,
+        proposer_is_left,
+    };
+    resign_dispute(&by.account, &by.identity, &mut proof);
+    proof
+}
+
+fn refused_proof(party: &mut Party, from: &Party, proof: CounterpartyDispute) -> String {
+    let before = fingerprint(party);
+    let envelope = envelope(&party.account, from.identity.entity_id());
+    let outcome = apply_standalone_dispute(&mut party.account, &envelope, CLOCK, proof, None);
+    let StandaloneInputOutcome::Rejected { reason } = outcome.expect("standalone verdict") else {
+        panic!("expected a rejection");
+    };
+    assert_eq!(fingerprint(party), before);
+    reason
+}
+
+/// Counterexample: a peer signs the committed state at the last nonce. We can answer
+/// once; the next frame, sent without any proof, halts our Runtime.
+#[test]
+fn a_peer_cannot_spend_the_nonces_of_its_account_with_one_proof() {
+    let (mut left, right) = announced(true);
+    let body = left.account.dispute().expect("proof").proof_body_hash;
+    for nonce in [9_007_199_254_740_991 - 3, 5_000] {
+        let proof = forged(&right, body, nonce, false);
+        let reason = refused_proof(&mut left, &right, proof);
+        assert!(
+            reason.contains("DISPUTE_HANKO_NONCE_SKIPS_AHEAD"),
+            "{reason}"
+        );
+    }
+}
+
+/// Counterexample: the peer refuses F, then signs the state of the dropped F. Stored
+/// as our exit proof, it would let a later frame that reaches the same state commit
+/// below our own Hanko on the old one.
+#[test]
+fn a_proof_of_a_dropped_frame_never_replaces_the_committed_state() {
+    let (mut left, mut right) = announced(true);
+    let pay = payment(&right.entity_id, &left.entity_id, 200);
+    certified_recovery_round(&mut right, &mut left, pay);
+    let fund = AccountTx::LendingFund {
+        position_id: "lend-1111111111111111".into(),
+        hub_entity_id: right.entity_id.as_hex(),
+        lender_entity_id: left.entity_id.as_hex(),
+        token_id: TokenId::new(1).expect("token"),
+        amount: 100.into(),
+        term_id: xln_rscore_engine::LendingTermId::OneDay,
+        interest_bps: 500,
+    };
+    let frame = propose(&mut left, vec![fund], START);
+    let dropped = frame.dispute.clone().expect("frame proof").proof_body_hash;
+    let frame = incoming_with_dispute(&frame, &left.identity);
+    let first = refusal(receive(&mut right, &left, frame, LATE));
+    assert_ne!(first.proof_body_hash, dropped);
+    assert!(submit(&mut left, &right, &first, LATE).1);
+    let proof = forged(&right, dropped, first.nonce + 1, false);
+    let reason = refused_proof(&mut left, &right, proof);
+    assert!(
+        reason.contains("DISPUTE_HANKO_PROOFBODY_MISMATCH"),
+        "{reason}"
+    );
+}
+
+/// Counterexample: RIGHT loses a collision to LEFT at nonce N and holds LEFT's proof
+/// (N, LEFT), which beats its own dropped (N, RIGHT). LEFT then signs the same state
+/// as (N, RIGHT). Stored, that one no longer beats the dropped frame.
+#[test]
+fn a_proof_that_names_the_other_side_as_proposer_is_refused() {
+    for left_proposes in [true, false] {
+        let (mut proposer, mut receiver) = announced(left_proposes);
+        let frame = propose(&mut proposer, vec![policy(2, 9)], START);
+        let mut frame = incoming_with_dispute(&frame, &proposer.identity);
+        let honest = frame.clone();
+        let proof = frame.dispute.as_mut().expect("frame proof");
+        proof.proposer_is_left = !left_proposes;
+        resign_dispute(&receiver.account, &proposer.identity, proof);
+        let before = fingerprint(&receiver);
+        let outcome = receive(&mut receiver, &proposer, frame, START);
+        assert!(
+            matches!(&outcome, IncomingOutcome::Rejected { reason }
+                if reason.contains("DISPUTE_HANKO_PROPOSER_ROLE_MISMATCH")),
+            "{outcome:?}"
+        );
+        assert_eq!(fingerprint(&receiver), before);
+        let outcome = receive(&mut receiver, &proposer, honest, START);
+        assert!(matches!(outcome, IncomingOutcome::Committed { .. }));
+    }
+}
+
+/// Before H=1 no signed state exists, so there is nothing to sign again.
+#[test]
+fn a_stale_first_frame_is_only_refused() {
+    let (left, mut right) = parties_with_transformer(Some([0x77; 20]));
+    let frame = xln_rscore_engine::AccountFrame {
+        height: 1,
+        timestamp: START,
+        j_height: 7,
+        txs: vec![AccountTx::RequestCollateral {
+            token_id: TokenId::new(1).expect("token"),
+            amount: 10.into(),
+            fee_token_id: None,
+            fee_amount: 1.into(),
+            policy_version: 1,
+        }],
+        prev_frame_hash: right.account.prev_frame_hash(),
+        account_state_root: [0x31; 32],
+    };
+    let outcome = receive(&mut right, &left, signed_by_left(&left, frame), LATE);
+    assert!(
+        matches!(&outcome, IncomingOutcome::Rejected { reason } if reason
+            == &format!("ACCOUNT_INPUT_FRAME_DEADLINE_INVALID:ACCOUNT_CLOCK_BACKDATED_FOR_TERMS: type=request_collateral frame={START} receiver={LATE}")),
+        "{outcome:?}"
+    );
+}

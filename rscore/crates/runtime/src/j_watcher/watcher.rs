@@ -7,6 +7,7 @@ use super::abi::{
     require_current_depository_money_abi, safe_uint, token_bool, token_bytes, token_word, uint512,
 };
 use super::receipt::{block_height, fixed_hex, safe_u64, validate_block, validate_receipts};
+use super::token_registrations::TokenRegistrations;
 use super::types::{
     FinalizedJHeader, FinalizedWatcherCursor, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc,
     RpcBlock, RpcReceipt,
@@ -54,7 +55,7 @@ pub fn poll_finalized_j_events(
     let mut config = config.clone();
     config.erc20_tokens = super::read_erc20_token_registry(rpc, &config.depository_address)?;
     config.validate()?;
-    read_and_authenticate_range(rpc, &config, cursor, from, to, true)
+    read_and_authenticate_range(rpc, &config, cursor, from, to, RangePurpose::Poll)
 }
 
 /// Audit the certified anchor first, then the restored private suffix. The
@@ -126,7 +127,7 @@ pub(crate) fn recover_dispute_references(
             &cursor,
             start,
             anchor.scanned_through.min(start + 255),
-            false,
+            RangePurpose::RecoverDisputes,
         )?
         .cursor;
     }
@@ -153,6 +154,7 @@ fn unchanged(cursor: &FinalizedWatcherCursor) -> JWatcherPoll {
         cursor: cursor.clone(),
         headers: Vec::new(),
         batches: Vec::new(),
+        registered_tokens: Vec::new(),
     }
 }
 
@@ -216,20 +218,34 @@ fn range_anchor(from: u64) -> u64 {
     if from > 1 { from - 1 } else { 1 }
 }
 
+enum RangePurpose {
+    Poll,
+    RecoverDisputes,
+}
+
 fn read_and_authenticate_range(
     rpc: &impl JsonRpc,
     config: &JWatcherConfig,
     cursor: &FinalizedWatcherCursor,
     from: u64,
     to: u64,
-    parent_finalized: bool,
+    purpose: RangePurpose,
 ) -> Result<JWatcherPoll, JWatcherError> {
     let anchor = range_anchor(from);
     let before = read_blocks(rpc, anchor, to)?;
     assert_contiguous(&before)?;
-    assert_cursor_anchor(cursor, before.first(), parent_finalized)?;
+    let poll = matches!(purpose, RangePurpose::Poll);
+    assert_cursor_anchor(cursor, before.first(), poll)?;
     let mut references = cursor.dispute_references.clone();
-    let batches = authenticate_blocks(rpc, config, &before, from, &mut references)?;
+    let mut registrations = TokenRegistrations::default();
+    let batches = authenticate_blocks(
+        rpc,
+        config,
+        &before,
+        from,
+        &mut references,
+        poll.then_some(&mut registrations),
+    )?;
     let after = read_blocks(rpc, anchor, to)?;
     assert_exact_range(&before, &after)?;
     let tip = before.last().ok_or(JWatcherError::BlockMissing(to))?;
@@ -251,6 +267,7 @@ fn read_and_authenticate_range(
         },
         headers,
         batches,
+        registered_tokens: registrations.resolve(rpc, config)?,
     })
 }
 
@@ -260,6 +277,7 @@ fn authenticate_blocks(
     blocks: &[RpcBlock],
     from: u64,
     references: &mut DisputeReferences,
+    mut registrations: Option<&mut TokenRegistrations>,
 ) -> Result<Vec<FinalizedJEventBatch>, JWatcherError> {
     let mut batches = Vec::new();
     for block in blocks {
@@ -277,6 +295,11 @@ fn authenticate_blocks(
             validate_receipts(block, &mut receipts)?;
             receipts
         };
+        // Runtime authority is independent of Entity delivery and its
+        // last_finalized_j_height fence. Only inspect authenticated receipts.
+        if let Some(registrations) = registrations.as_deref_mut() {
+            registrations.collect(&config.depository_address, &receipts)?;
+        }
         super::dispute_reference::read_history(config, &receipts, references)?;
         let result = build_block_batch_with_references(config, block, &receipts, references);
         let result = if matches!(result, Err(JWatcherError::DisputeReferenceUnavailable(_))) {
@@ -770,9 +793,18 @@ fn collect_wallet_events(
         .get(&token_address)
         .copied()
         .ok_or(JWatcherError::WalletCursor)?;
-    let words = decode_static_words(log, 2, 1)?;
-    let first = address_word(&words.topics[0], "erc20Owner")?;
-    let second = address_word(&words.topics[1], "erc20Peer")?;
+    // The topic alone does not make an ERC-20 log: ERC-721 indexes the third
+    // field and some listed tokens index none. A token contract must never be
+    // able to stop the watcher of every Entity.
+    let Ok(words) = decode_static_words(log, 2, 1) else {
+        return Ok(());
+    };
+    let (Ok(first), Ok(second)) = (
+        address_word(&words.topics[0], "erc20Owner"),
+        address_word(&words.topics[1], "erc20Peer"),
+    ) else {
+        return Ok(());
+    };
     let amount = bigint(&words.data[0]);
     for wallet in &config.external_wallets {
         let event = match kind {

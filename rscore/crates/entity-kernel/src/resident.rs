@@ -13,9 +13,9 @@ use std::time::Instant;
 
 use thiserror::Error;
 use xln_rscore_batch::{
-    AccountId, AccountInputVerdict, BatchAccountSelection, BatchError, EntityInboundRequest,
-    EntityOutboundRequest, EntityRoundResult, FailedHtlcFollowup, PreparedEntityOutbound,
-    ProposalRow, ResidentConsensusEngine,
+    AccountId, AccountInputVerdict, AccountResponseObligation, BatchAccountSelection, BatchError,
+    EntityInboundRequest, EntityOutboundRequest, EntityRoundResult, FailedHtlcFollowup,
+    PreparedEntityOutbound, ProposalRow, ResidentConsensusEngine,
 };
 use xln_rscore_engine::{
     AccountTx, CommittedFrameEvidence, Disposition, EntityId, HtlcResolveOutcome, HtlcResolveTx,
@@ -30,12 +30,14 @@ use crate::kernel::{
     prepare_orderbook_stage,
 };
 use crate::local_financial::LocalAccountFinancialView;
-use crate::paybook::{PaybookChanges, paybook_entry, terminate_route, terminate_route_in_frame};
+use crate::paybook::{
+    PaybookChanges, SecretAction, paybook_entry, terminate_route, terminate_route_in_frame,
+};
 use crate::scheduler_runtime::validate_scheduled_wake;
 use crate::swapbook::{OrderbookPairJob, OrderbookPairResult};
 use crate::unsafe_account_frame::{
-    UnsafeAccountFrame, UnsafeAccountFrameDisposition, collect_unsafe_account_frames,
-    consume_unsafe_account_frames, unsafe_account_view_requests,
+    UnsafeAccountFrame, collect_unsafe_account_frames, consume_unsafe_account_frames,
+    unsafe_account_view_requests,
 };
 use crate::{
     AccountProposalWork, CommittedAccountTransition, CrontabExecutionContext, DeterministicContext,
@@ -380,36 +382,6 @@ pub enum ResidentEntityError {
     Scheduler(#[from] SchedulerError),
 }
 
-/// One authenticated inbound Account input the resident engine rejected as
-/// sender-caused. The Account recorded the verdict without mutating; the
-/// kernel logs the audit line and reports the reject here so the Runtime
-/// loop evicts the exact parent `accountInput` Entity transaction and rebuilds
-/// the round, exactly like TS `buildEntityProposalEvictingRejected`. No env is
-/// read on this path. `AccountInputVerdict::Failed` is not a reject: it stays a
-/// fatal engine fault.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RejectedInboundAccountInput {
-    /// Position of the rejected row inside `EntityInboundRequest::rows`, i.e.
-    /// the same index space as `AccountInputRow::operation_index`.
-    ///
-    /// This is deliberately NOT the position inside
-    /// `ResidentEntityRequest::operations`: one `AccountRange` operation covers
-    /// a whole contiguous run of rows, and every row in that run is its own
-    /// parent `accountInput` Entity transaction. TS rejects "the exact parent
-    /// Entity transaction" (`core/entity/tx/handlers/account/input-phases.ts`),
-    /// so an operation-plan index would be too coarse and would evict an
-    /// innocent sibling row. The Runtime maps this row index to its work item
-    /// through `SelectedEntityWork::row_work_indices`, never through
-    /// `operation_work_indices` (that vector is keyed by operation and only
-    /// records the first work item of each `AccountRange`).
-    pub operation_index: u64,
-    pub account_id: String,
-    /// Verdict variant that rejected: `FrameRejected`, `AckRejected`,
-    /// `AckFrameRejected`, `DisputeRejected` or `BoardHankoRefreshRejected`.
-    pub verdict: &'static str,
-    pub reason: String,
-}
-
 fn rejected_inbound_verdict(verdict: &AccountInputVerdict) -> Option<(&'static str, String)> {
     match verdict {
         AccountInputVerdict::FrameRejected { reason } => Some(("FrameRejected", reason.clone())),
@@ -431,41 +403,34 @@ fn rejected_inbound_verdict(verdict: &AccountInputVerdict) -> Option<(&'static s
         | AccountInputVerdict::FrameDuplicate { .. }
         | AccountInputVerdict::FrameStale { .. }
         | AccountInputVerdict::FrameDisputeRequired { .. }
+        | AccountInputVerdict::FrameRefused { .. }
         | AccountInputVerdict::AckCommitted { .. }
         | AccountInputVerdict::AckAccepted { .. }
-        | AccountInputVerdict::DisputeApplied
+        | AccountInputVerdict::DisputeApplied { .. }
         | AccountInputVerdict::BoardHankoRefreshApplied { .. }
-        | AccountInputVerdict::Failed(_) => None,
+        | AccountInputVerdict::FrozenDropped { .. } => None,
+        AccountInputVerdict::Failed(reason) => Some(("Failed", reason.clone())),
     }
 }
 
-/// Owner canon: a peer can never take the Runtime down. Every rejected inbound
-/// verdict is logged as a `[ERROR][reject]` audit line and returned as data;
-/// no env is consulted here.
-///
-/// `rows` is `EntityRoundResult::applied`, which the Account engine rebuilds by
-/// row position (`applied_by_position`), so the enumerate position here is the
-/// authoritative index into `EntityInboundRequest::rows` and therefore names the
-/// exact parent `accountInput` Entity transaction the Runtime must evict.
-fn collect_rejected_inbound_inputs(
+/// The first of a peer's rows the Account stage refused, by its position in
+/// `EntityInboundRequest::rows`. It ends the round before any Entity work: the
+/// Runtime evicts exactly that parent `accountInput` transaction and rebuilds
+/// the frame, like TS `buildEntityProposalEvictingRejected`.
+/// A faulted transition leaves the same way: its Account never changed, and a
+/// peer must not be able to stop the Hub with one input.
+fn refuse_rejected_inbound_input(
     rows: &[xln_rscore_batch::AccountInputResult],
-) -> Vec<RejectedInboundAccountInput> {
-    rows.iter()
-        .enumerate()
-        .filter_map(|(row_index, row)| {
-            let (verdict, reason) = rejected_inbound_verdict(&row.verdict)?;
-            let account_id = account_text(row.account_id);
-            eprintln!(
-                "[ERROR][reject] inbound account input rejected and dropped: row={row_index} account={account_id} verdict={verdict} reason={reason}"
-            );
-            Some(RejectedInboundAccountInput {
-                operation_index: row_index as u64,
-                account_id,
-                verdict,
-                reason,
-            })
-        })
-        .collect()
+) -> Result<(), ResidentEntityError> {
+    for (row_index, row) in rows.iter().enumerate() {
+        if let Some((verdict, reason)) = rejected_inbound_verdict(&row.verdict) {
+            return Err(ResidentEntityError::InboundAdmissionRejected {
+                row_index,
+                detail: format!("{verdict}:{reason}"),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Runtime-owned facts that surround one Entity transition. Account state is
@@ -680,9 +645,6 @@ pub struct ResidentEntityResult {
     pub non_mutating_wake_targets: Vec<String>,
     pub routed_entity_outputs: Vec<crate::LocalEntityOutput>,
     pub j_outputs: Vec<crate::EntityJOutput>,
-    /// Sender-caused inbound rejects this round recorded (see
-    /// `ResidentEntityCoreResult::rejected_inbound_inputs`).
-    pub rejected_inbound_inputs: Vec<RejectedInboundAccountInput>,
 }
 
 /// Production result before canonical Entity commitments are materialized.
@@ -715,12 +677,6 @@ pub struct ResidentEntityCoreResult {
     /// Entity-transition order.
     pub account_touch_order: Vec<AccountId>,
     pub pending_settlement_hankos: Vec<xln_rscore_batch::PendingSettlementHankoDraft>,
-    /// Authenticated inbound Account inputs the engine rejected as
-    /// sender-caused, in input (row) order. Nothing they touched was published:
-    /// `apply_resident_entity_round_core` aborts a round that carries any of
-    /// them, so the Runtime evicts the exact parent `accountInput` transactions
-    /// and rebuilds the round from the same base. No env is read on this path.
-    pub rejected_inbound_inputs: Vec<RejectedInboundAccountInput>,
     proposal_work: Vec<crate::AccountProposalWork>,
 }
 
@@ -738,7 +694,6 @@ impl ResidentEntityCoreResult {
             non_mutating_wake_targets: self.non_mutating_wake_targets,
             routed_entity_outputs: self.routed_entity_outputs,
             j_outputs: self.j_outputs,
-            rejected_inbound_inputs: self.rejected_inbound_inputs,
         })
     }
 }
@@ -766,60 +721,26 @@ fn account_id(value: &str) -> Result<AccountId, ResidentEntityError> {
         })
 }
 
-fn forced_ack_accounts(applied: &[xln_rscore_batch::AccountInputResult]) -> Vec<AccountId> {
-    let mut forced = Vec::<Option<AccountId>>::new();
-    let mut positions = HashMap::<AccountId, usize>::new();
+/// What each Account owes after all its inputs: the last decision counts.
+fn forced_responses(
+    applied: &[xln_rscore_batch::AccountInputResult],
+) -> BTreeMap<AccountId, AccountResponseObligation> {
+    let mut forced = BTreeMap::new();
     for result in applied {
-        match result.force_ack {
-            None => {}
-            Some(false) => {
-                if let Some(position) = positions.remove(&result.account_id) {
-                    forced[position] = None;
-                }
-            }
-            Some(true) => {
-                if let std::collections::hash_map::Entry::Vacant(entry) =
-                    positions.entry(result.account_id)
-                {
-                    entry.insert(forced.len());
-                    forced.push(Some(result.account_id));
-                }
-            }
+        if let Some(response) = result.response {
+            forced.insert(result.account_id, response);
         }
     }
-    forced.into_iter().flatten().collect()
+    forced.retain(|_, response| !response.is_empty());
+    forced
 }
 
-const OBLIGATION_NONE: xln_rscore_batch::AccountResponseObligation =
-    xln_rscore_batch::AccountResponseObligation {
-        ack: false,
-        resend_pending_proposal: false,
-    };
-
-const OBLIGATION_ACK: xln_rscore_batch::AccountResponseObligation =
-    xln_rscore_batch::AccountResponseObligation {
-        ack: true,
-        resend_pending_proposal: false,
-    };
-
-/// One `proposeAccountsNow` counterparty: re-send the exact retained proposal,
-/// admit nothing and mutate nothing.
-const OBLIGATION_RESEND: xln_rscore_batch::AccountResponseObligation =
-    xln_rscore_batch::AccountResponseObligation {
-        ack: false,
-        resend_pending_proposal: true,
-    };
-
-type AccountProposalRow = (
-    AccountId,
-    Vec<AccountTx>,
-    xln_rscore_batch::AccountResponseObligation,
-);
+type AccountProposalRow = (AccountId, Vec<AccountTx>, AccountResponseObligation);
 type SelectedAccountProposalRow = (
     AccountId,
     Vec<AccountTx>,
     BatchAccountSelection,
-    xln_rscore_batch::AccountResponseObligation,
+    AccountResponseObligation,
 );
 
 fn cross_j_setup_kind(kind: crate::EntityTxKind) -> bool {
@@ -866,50 +787,31 @@ fn suppress_setup_frame_proposals(
         .collect()
 }
 
-fn take_local_opening_mempool(
-    mempools: &mut HashMap<AccountId, Vec<AccountTx>>,
-    account: AccountId,
-    created_accounts: &BTreeSet<AccountId>,
-) -> Result<Vec<AccountTx>, ResidentEntityError> {
-    match mempools.remove(&account) {
-        Some(mempool) => Ok(mempool),
-        None if created_accounts.contains(&account) => Ok(Vec::new()),
-        None => Err(ResidentEntityError::CrossJLocalAccountViewMissing {
-            account_id: account_text(account),
-        }),
-    }
-}
-
 fn select_cross_j_proposal_work(
     accounts: &mut ResidentConsensusEngine,
-    local_entity_id: &str,
+    state: &EntityStateSlice,
     rows: Vec<AccountProposalRow>,
-    created_accounts: &BTreeSet<AccountId>,
+    held_accounts: &BTreeSet<AccountId>,
     siblings: &[crate::CrossJOpeningSiblingEntityView],
     setup_barrier: bool,
 ) -> Result<Vec<SelectedAccountProposalRow>, ResidentEntityError> {
     if setup_barrier {
         return Ok(suppress_setup_frame_proposals(rows));
     }
-    let existing_accounts = rows
+    // The proposal sees this frame's admissions behind the resident mempool.
+    let requests = rows
         .iter()
-        .map(|(account, _, _)| *account)
-        .filter(|account| !created_accounts.contains(account))
+        .filter(|(account, _, _)| !held_accounts.contains(account))
+        .map(|(account, staged, _)| (*account, xln_rscore_batch::cross_j_leg_txs(staged)))
         .collect();
-    let mut local_mempools = accounts
-        .cross_j_opening_account_views(existing_accounts)?
-        .into_iter()
-        .map(|view| Ok((account_id(&view.counterparty_entity_id)?, view.mempool)))
-        .collect::<Result<HashMap<_, _>, ResidentEntityError>>()?;
+    let mut views = accounts
+        .cross_j_opening_account_views(requests)?
+        .into_iter();
     rows.into_iter()
         .map(|(account, admissions, obligation)| {
-            let mut mempool =
-                take_local_opening_mempool(&mut local_mempools, account, created_accounts)?;
-            mempool.extend(admissions.iter().cloned());
-            // TS fixes the proposal cohort at Entity-frame entry. Account
-            // creation admits its genesis txs now; Runtime's existing Account
-            // work continuation proposes them only after this frame commits.
-            if created_accounts.contains(&account) {
+            // A new Account's genesis txs and an unsigned settlement draft are
+            // admitted now; the Account work after this frame proposes them.
+            if held_accounts.contains(&account) {
                 return Ok((
                     account,
                     admissions,
@@ -917,16 +819,24 @@ fn select_cross_j_proposal_work(
                     obligation,
                 ));
             }
+            let view =
+                views
+                    .next()
+                    .ok_or_else(|| ResidentEntityError::CrossJLocalAccountViewMissing {
+                        account_id: account_text(account),
+                    })?;
             let selection = match crate::select_cross_j_opening_proposal(
-                local_entity_id,
-                &account_text(account),
-                &mempool,
+                &state.entity_id,
+                state.cross_jurisdiction_swaps.as_ref(),
+                &view,
                 siblings,
             )? {
                 crate::CrossJOpeningProposalSelection::Ordinary => {
                     BatchAccountSelection::WholeMempool
                 }
-                crate::CrossJOpeningProposalSelection::Wait => BatchAccountSelection::Defer,
+                crate::CrossJOpeningProposalSelection::Wait { held_closes } => {
+                    BatchAccountSelection::WithoutHeldLegs(held_closes)
+                }
                 crate::CrossJOpeningProposalSelection::Selected(txs) => {
                     BatchAccountSelection::Selected(txs)
                 }
@@ -1191,12 +1101,18 @@ fn local_financial_view_requests(
                     .or_default();
                 continue;
             }
+            if let AccountTx::HtlcLock(lock) = &transition.tx {
+                if let Some(next_hop) = crate::paybook::forward_hop(commit, lock, context)
+                    && state.known_accounts.contains(next_hop)
+                {
+                    requested.entry(account_id(next_hop)?).or_default();
+                }
+                continue;
+            }
             let token = match &transition.tx {
                 AccountTx::LendingBorrowRequest { token_id, .. }
-                | AccountTx::LendingRepay { token_id, .. } => u32::try_from(*token_id)
-                    .ok()
-                    .and_then(|value| xln_rscore_engine::TokenId::new(value).ok()),
-                AccountTx::LendingFund { token_id, .. }
+                | AccountTx::LendingRepay { token_id, .. }
+                | AccountTx::LendingFund { token_id, .. }
                 | AccountTx::LendingRate { token_id, .. }
                 | AccountTx::LendingDisburse { token_id, .. }
                 | AccountTx::LendingClosePayout { token_id, .. }
@@ -1224,6 +1140,7 @@ fn local_financial_view_requests(
                     pull_ids: request.pull_ids.into_iter().collect(),
                     swap_offer_ids: request.swap_offer_ids.into_iter().collect(),
                     dispute: request.dispute,
+                    ..Default::default()
                 },
             )
         })
@@ -1347,10 +1264,7 @@ fn append_rollback_events(
         return;
     };
     target.push(EntityFrameEvent::Status {
-        message: format!(
-            "🔄 ROLLBACK: Discarded our frame {}, restored {}/{} txs to mempool",
-            rolled_back.height, rolled_back.restored, rolled_back.proposed,
-        ),
+        message: rolled_back.event(),
     });
     target.push(EntityFrameEvent::Status {
         message: format!(
@@ -1360,12 +1274,13 @@ fn append_rollback_events(
 }
 
 /// A LEFT-WINS collision whose "pending txs" count TS reports from the
-/// Account mempool as it stands when that input is applied — including HTLC
-/// forwards produced by earlier inputs of the same frame. Rust learns those
-/// forwards only after the inbound phase, so the count is completed once the
-/// Entity transition has run.
+/// Account mempool as it stands when that input is applied — including work
+/// queued earlier in the same frame. The inbound phase runs before that work,
+/// so the fold adds it to `queued`, and the inputs from `range_start` up to
+/// `position` count once their own transition has run.
 struct CollisionFixup {
     account_id: AccountId,
+    range_start: usize,
     position: usize,
     queued: usize,
 }
@@ -1402,11 +1317,15 @@ fn apply_collision_fixups(
                 ));
             };
             next_collision += 1;
-            let earlier_forwards = origins_by_account
-                .get(&fixup.account_id)
-                .map_or(0, |positions| {
-                    positions.iter().filter(|p| **p < fixup.position).count()
-                });
+            let earlier_forwards =
+                origins_by_account
+                    .get(&fixup.account_id)
+                    .map_or(0, |positions| {
+                        positions
+                            .iter()
+                            .filter(|p| (fixup.range_start..fixup.position).contains(p))
+                            .count()
+                    });
             let total = fixup.queued + earlier_forwards;
             let has_warning = matches!(
                 events.get(index + 1),
@@ -1455,6 +1374,9 @@ fn collect_verdict_certification(
     position: usize,
 ) -> Result<(), ResidentEntityError> {
     match verdict {
+        AccountInputVerdict::FrozenDropped { event } => {
+            append_status_events(events, std::slice::from_ref(event));
+        }
         AccountInputVerdict::FrameDuplicate { height, .. } => {
             events.push(EntityFrameEvent::Status {
                 message: format!("↩️ Re-sent ACK for duplicate committed frame {height}"),
@@ -1464,6 +1386,7 @@ fn collect_verdict_certification(
             append_collision_ignored_events(events, *height, *queued);
             collisions.push(CollisionFixup {
                 account_id,
+                range_start: 0,
                 position,
                 queued: *queued,
             });
@@ -1539,7 +1462,30 @@ fn collect_verdict_certification(
         AccountInputVerdict::AckCommitted {
             events: committed_events,
             ..
+        }
+        | AccountInputVerdict::DisputeApplied {
+            events: committed_events,
+            ..
+        }
+        | AccountInputVerdict::BoardHankoRefreshApplied {
+            events: committed_events,
         } => append_status_events(events, committed_events),
+        AccountInputVerdict::FrameRefused {
+            events: refusal_events,
+            proof,
+            signature,
+            ..
+        } => {
+            append_status_events(events, refusal_events);
+            let hash = hex_prefixed(&proof.hash);
+            hashes.push(HashToSign {
+                hash: hash.clone(),
+                kind: HashType::Dispute,
+                context: dispute_hash_context(account_id, "refusal"),
+            });
+            let hanko = proof.hanko.clone().unwrap_or_default();
+            presigned.insert(hash, PresignedManifestEntry::dispute(**signature, hanko));
+        }
         AccountInputVerdict::AckFrameApplied { ack, frame } => {
             collect_verdict_certification(
                 account_id, ack, events, hashes, presigned, collisions, position,
@@ -1551,6 +1497,84 @@ fn collect_verdict_certification(
         _ => {}
     }
     Ok(())
+}
+
+/// A frame that gets an answer of its own: a dispute or a refusal.
+fn answered_apart(verdict: &AccountInputVerdict) -> bool {
+    match verdict {
+        AccountInputVerdict::FrameDisputeRequired { .. }
+        | AccountInputVerdict::FrameRefused { .. }
+        | AccountInputVerdict::FrozenDropped { .. } => true,
+        AccountInputVerdict::AckFrameApplied { frame, .. } => answered_apart(frame),
+        _ => false,
+    }
+}
+
+/// Fold such a row alone, so its events and outputs keep their place between
+/// those of its neighbours, like one TS transaction after another.
+fn isolate_answered_rows(
+    applied: &[Option<xln_rscore_batch::AccountInputResult>],
+    start: usize,
+    len: usize,
+) -> Vec<ResidentEntityOperation> {
+    let mut ranges = Vec::new();
+    let mut open = start;
+    for (index, row) in applied.iter().enumerate().skip(start).take(len) {
+        if row.as_ref().is_some_and(|row| answered_apart(&row.verdict)) {
+            ranges.extend([(open, index - open), (index, 1)]);
+            open = index + 1;
+        }
+    }
+    ranges.push((open, start + len - open));
+    ranges
+        .into_iter()
+        .filter(|(_, len)| *len > 0)
+        .map(|(start, len)| ResidentEntityOperation::AccountRange { start, len })
+        .collect()
+}
+
+/// Inputs ran on the Account status from before the frame. TS refuses the first
+/// one whose Account an earlier transaction of the frame froze or reopened. An
+/// input `refused` beforehand ran on no Account: a freeze drops it, or it is refused here.
+fn refuse_input_after_status_change(
+    mutations: &[(String, crate::AccountEnvelopeMutation)],
+    applied: &[xln_rscore_batch::AccountInputResult],
+    refused: &BTreeMap<u64, String>,
+    start: usize,
+) -> Result<(), ResidentEntityError> {
+    let activity = account_activity(mutations);
+    for (index, row) in applied.iter().enumerate() {
+        let account = account_text(row.account_id);
+        let dropped = matches!(row.verdict, AccountInputVerdict::FrozenDropped { .. });
+        let frozen = activity.get(account.as_str()).map(|active| !active);
+        let detail = match (frozen, refused.get(&row.operation_index)) {
+            (Some(true), None) if !dropped => {
+                format!("ACCOUNT_AUTHORITY_PREPARED_INPUT_FROZEN:{account}")
+            }
+            (Some(false), None) if dropped => {
+                format!("ACCOUNT_AUTHORITY_INBOUND_NOT_PREPARED:{account}")
+            }
+            (Some(false) | None, Some(detail)) => detail.clone(),
+            _ => continue,
+        };
+        return Err(ResidentEntityError::InboundAdmissionRejected {
+            row_index: start + index,
+            detail,
+        });
+    }
+    Ok(())
+}
+
+fn refusal_output(verdict: &AccountInputVerdict) -> Option<crate::LocalEntityOutput> {
+    match verdict {
+        AccountInputVerdict::FrameRefused { input, .. } => Some(crate::LocalEntityOutput {
+            entity_id: hex_prefixed(&input.envelope.to_entity_id),
+            target_signer_id: None,
+            entity_txs: vec![crate::LocalEntityOutputTx::AccountInput(input.clone())],
+        }),
+        AccountInputVerdict::AckFrameApplied { frame, .. } => refusal_output(frame),
+        _ => None,
+    }
 }
 
 fn collect_round_certification(
@@ -1648,9 +1672,10 @@ fn account_input_succeeded(verdict: &AccountInputVerdict) -> bool {
         | AccountInputVerdict::FrameCollisionIgnored { .. }
         | AccountInputVerdict::FrameDuplicate { .. }
         | AccountInputVerdict::FrameStale { .. }
+        | AccountInputVerdict::FrameRefused { .. }
         | AccountInputVerdict::AckCommitted { .. }
         | AccountInputVerdict::AckAccepted { .. }
-        | AccountInputVerdict::DisputeApplied
+        | AccountInputVerdict::DisputeApplied { .. }
         | AccountInputVerdict::BoardHankoRefreshApplied { .. } => true,
         AccountInputVerdict::AckFrameApplied { ack, frame } => {
             account_input_succeeded(ack) && account_input_succeeded(frame)
@@ -1661,6 +1686,7 @@ fn account_input_succeeded(verdict: &AccountInputVerdict) -> bool {
         | AccountInputVerdict::AckFrameRejected { .. }
         | AccountInputVerdict::DisputeRejected { .. }
         | AccountInputVerdict::BoardHankoRefreshRejected { .. }
+        | AccountInputVerdict::FrozenDropped { .. }
         | AccountInputVerdict::Failed(_) => false,
     }
 }
@@ -1750,6 +1776,10 @@ struct EntityTransitionAccumulator {
 }
 
 impl EntityTransitionAccumulator {
+    fn project(&self, views: &mut BTreeMap<String, LocalAccountFinancialView>) {
+        project_frame_work(views, &self.account_envelope_mutations, &self.proposal_work);
+    }
+
     fn merge(
         &mut self,
         next: crate::kernel::EntityTransitionResult,
@@ -1810,25 +1840,12 @@ impl EntityTransitionAccumulator {
     }
 }
 
-// Account envelopes are committed after the mixed book stage. Match against
-// the effective lifecycle of this frame, including a just-finalized J range.
-fn orderbook_activity<'a>(
-    mutations: impl Iterator<Item = &'a (String, crate::AccountEnvelopeMutation)>,
-) -> BTreeMap<&'a str, bool> {
-    use crate::AccountEnvelopeMutation as Mutation;
+fn account_activity(
+    mutations: &[(String, crate::AccountEnvelopeMutation)],
+) -> BTreeMap<&str, bool> {
     mutations
-        .filter_map(|(id, mutation)| {
-            let active = match mutation {
-                Mutation::ReplaceDisputeLifecycle { status, .. } => status == "active",
-                Mutation::ApplyDisputeStarted(_) | Mutation::ApplyDisputeFinality(_) => false,
-                Mutation::ClearRebalanceActiveQuote
-                | Mutation::SetRejectedFrameEvidence { .. }
-                | Mutation::SetRebalancePolicy { .. }
-                | Mutation::SetRebalanceSubmittedAt { .. }
-                | Mutation::ConfirmDisputeBookRemoval { .. } => return None,
-            };
-            Some((id.as_str(), active))
-        })
+        .iter()
+        .filter_map(|(id, mutation)| Some((id.as_str(), mutation.active()?)))
         .collect()
 }
 
@@ -1836,26 +1853,14 @@ fn orderbook_capacity(
     accounts: &mut ResidentConsensusEngine,
     kernel: &crate::kernel::EntityTransitionResult,
     debits: &mut crate::swapbook::OrderbookDebits,
-    activity: &BTreeMap<&str, bool>,
 ) -> Result<crate::OrderbookCapacity, ResidentEntityError> {
-    let mut requested = BTreeMap::<String, BTreeSet<u32>>::new();
-    let mut add = |account: &String, offer: &crate::SameJOffer| {
-        if offer.cross_jurisdiction.is_none() {
-            requested
-                .entry(account.clone())
-                .or_default()
-                .insert(offer.want_token_id);
-        }
-    };
-    if let Some(book) = &kernel.state.orderbook {
-        for ((account, _), offer) in &book.offers {
-            add(account, offer);
-        }
-    }
-    for delta in &kernel.orderbook_deltas {
-        if let crate::swapbook::SameJOutputDelta::Upsert { account_id, offer } = delta {
-            add(account_id, offer);
-        }
+    let requested = crate::swapbook::collect_orderbook_capacity_targets(
+        kernel.state.orderbook.as_ref(),
+        &kernel.orderbook_deltas,
+        debits,
+    )?;
+    if requested.is_empty() {
+        return Ok(crate::OrderbookCapacity::new());
     }
     let requests = requested
         .into_iter()
@@ -1873,8 +1878,11 @@ fn orderbook_capacity(
             ))
         })
         .collect::<Result<Vec<_>, ResidentEntityError>>()?;
+    // Account envelopes are committed after the mixed book stage. Match against
+    // the effective lifecycle of this frame, including a just-finalized J range.
+    let activity = account_activity(&kernel.account_envelope_mutations);
     // Read the finalized post-inbound Delta perspective, exactly as TS does.
-    Ok(accounts
+    let mut capacity = accounts
         .local_financial_views(requests)?
         .into_iter()
         .flat_map(|(account, view)| {
@@ -1883,12 +1891,23 @@ fn orderbook_capacity(
                 .get(account.as_str())
                 .copied()
                 .unwrap_or(view.active);
-            debits.observe_account(&account, active, view.pending_debit_tokens);
+            debits.observe_account(
+                &account,
+                active,
+                view.settlement_transition_pending,
+                view.pending_debit_tokens,
+            );
+            let queued = view.queued_debits;
             view.owner_out_capacity
                 .into_iter()
-                .map(move |(token, amount)| ((account.clone(), u32::from(token.get())), amount))
+                .map(move |(token, amount)| {
+                    let available = amount - queued.get(&token).cloned().unwrap_or_default();
+                    ((account.clone(), u32::from(token.get())), available)
+                })
         })
-        .collect())
+        .collect();
+    debits.observe_staged(&mut capacity, &kernel.state, kernel.proposal_work.iter());
+    Ok(capacity)
 }
 
 fn local_account_views(
@@ -1901,6 +1920,7 @@ fn local_account_views(
 ) -> Result<BTreeMap<String, LocalAccountFinancialView>, ResidentEntityError> {
     let mut financial = Vec::new();
     let mut cross_jurisdiction = Vec::new();
+    let mut include_all_account_deltas = false;
     for admitted in local_txs {
         collect_account_view_txs(
             state,
@@ -1908,6 +1928,7 @@ fn local_account_views(
             true,
             &mut financial,
             &mut cross_jurisdiction,
+            &mut include_all_account_deltas,
         )?;
     }
     let mut requests = local_financial_view_requests(state, &financial, commits, context)?;
@@ -1942,6 +1963,26 @@ fn local_account_views(
         .enumerate()
         .map(|(index, (account, _))| (*account, index))
         .collect::<BTreeMap<_, _>>();
+    if include_all_account_deltas {
+        for account in state.known_accounts.iter() {
+            let id = account_id(account)?;
+            if !accounts.contains_account(id) {
+                continue;
+            }
+            if let Some(index) = positions.get(&id).copied() {
+                requests[index].1.all_delta_token_ids = true;
+            } else {
+                positions.insert(id, requests.len());
+                requests.push((
+                    id,
+                    xln_rscore_batch::ResidentAccountFinancialViewRequest {
+                        all_delta_token_ids: true,
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+    }
     for (account, requested) in unsafe_account_view_requests(unsafe_frames) {
         let view = if let Some(index) = positions.get(&account).copied() {
             &mut requests[index].1
@@ -1954,6 +1995,18 @@ fn local_account_views(
         view.htlc_lock_ids.sort();
         view.htlc_lock_ids.dedup();
         view.dispute = true;
+    }
+    // An aborted or cleared batch releases the latches of these Accounts.
+    if include_all_account_deltas && let Some(batch) = &state.j_batch_state {
+        let sent = batch.sent_batch.iter().map(|sent| &sent.batch);
+        for account in std::iter::once(&batch.batch)
+            .chain(sent)
+            .flat_map(crate::j_batch::recovery::recovery_accounts)
+        {
+            if let Some(index) = positions.get(&AccountId::from_bytes(account)) {
+                requests[*index].1.dispute = true;
+            }
+        }
     }
     // Queued/recovered exits can broadcast without a disputeFinalize tx. Their
     // bounded J-batch references still need the canonical transformer identity;
@@ -1998,7 +2051,11 @@ fn local_account_views(
         };
         view.pull_ids.extend(request.pull_ids);
         view.swap_offer_ids.extend(request.swap_offer_ids);
+        view.pull_locks.extend(request.pull_locks);
         view.dispute |= request.dispute;
+    }
+    if requests.is_empty() {
+        return Ok(BTreeMap::new());
     }
     Ok(accounts
         .local_financial_views(requests)?
@@ -2012,28 +2069,22 @@ fn local_account_views(
         .collect())
 }
 
-fn project_dispute_lifecycle_mutations<'a>(
+/// Later work of a frame reads each Account as the earlier work left it.
+fn project_frame_work(
     views: &mut BTreeMap<String, LocalAccountFinancialView>,
-    mutations: impl IntoIterator<Item = &'a (String, crate::AccountEnvelopeMutation)>,
-) -> Result<(), EntityKernelError> {
+    mutations: &[(String, crate::AccountEnvelopeMutation)],
+    queued: &[AccountProposalWork],
+) {
     for (account, mutation) in mutations {
-        let crate::AccountEnvelopeMutation::ReplaceDisputeLifecycle {
-            status,
-            dispute_prepare,
-            active_dispute,
-        } = mutation
-        else {
-            continue;
-        };
-        let dispute = views
-            .get_mut(account)
-            .and_then(|view| view.dispute.as_mut())
-            .ok_or_else(|| EntityKernelError::htlc("UNSAFE_ACCOUNT_VIEW_MISSING"))?;
-        dispute.status = status.clone();
-        dispute.dispute_prepare = dispute_prepare.clone();
-        dispute.active_dispute = active_dispute.clone();
+        if let Some(view) = views.get_mut(account) {
+            mutation.project(view);
+        }
     }
-    Ok(())
+    for work in queued {
+        if let Some(view) = views.get_mut(&work.account_id) {
+            work.txs.iter().for_each(|tx| view.stage(tx));
+        }
+    }
 }
 
 /// Collect only the point-read plans needed by financial transactions that
@@ -2048,6 +2099,7 @@ fn collect_account_view_txs(
     strict: bool,
     financial: &mut Vec<LocalEntityFinancialTx>,
     cross_jurisdiction: &mut Vec<crate::CanonicalEntityTx>,
+    include_all_account_deltas: &mut bool,
 ) -> Result<(), ResidentEntityError> {
     match tx {
         crate::LocalEntityTx::Financial(tx) => financial.push(tx.clone()),
@@ -2061,6 +2113,7 @@ fn collect_account_view_txs(
                         strict,
                         financial,
                         cross_jurisdiction,
+                        include_all_account_deltas,
                     )?,
                     Ok(None) => {}
                     Err(error) if strict => return Err(error.into()),
@@ -2073,6 +2126,14 @@ fn collect_account_view_txs(
             }
         }
         crate::LocalEntityTx::Control(control) => {
+            if matches!(
+                control,
+                crate::LocalEntityControlTx::SetHubConfig(_)
+                    | crate::LocalEntityControlTx::JAbortSentBatch { .. }
+                    | crate::LocalEntityControlTx::JClearBatch { .. }
+            ) {
+                *include_all_account_deltas = true;
+            }
             let action = match control {
                 crate::LocalEntityControlTx::Propose(proposal) => Some(&proposal.action),
                 crate::LocalEntityControlTx::Vote(vote)
@@ -2095,6 +2156,7 @@ fn collect_account_view_txs(
                         false,
                         financial,
                         cross_jurisdiction,
+                        include_all_account_deltas,
                     )?;
                 }
             }
@@ -2103,24 +2165,51 @@ fn collect_account_view_txs(
     Ok(())
 }
 
+/// The Account stage drops a queued Hanko that a peer frame outran; only the
+/// Entity quorum can sign the same workspace at the new nonce.
+///
+/// Parity target: `refreshStaleUncommittedSettlementHankos`
+/// (core/entity/consensus/frame/application.ts).
+fn approve_stale_settlement_hankos_again(
+    state: &mut EntityStateSlice,
+    stale: &[(AccountId, String)],
+) -> Result<(), ResidentEntityError> {
+    for (account_id, workspace_hash) in stale {
+        let account = account_text(*account_id);
+        let approval = CanonicalValue::String(workspace_hash.clone());
+        let deferred = state
+            .deferred_account_proposals
+            .get_or_insert_with(crate::EntityCanonicalCollection::empty);
+        if deferred
+            .get(&account)
+            .is_some_and(|existing| *existing != approval)
+        {
+            return Err(EntityKernelError::local(
+                "settle_approve",
+                format!("SETTLEMENT_REFRESH_DEFERRED_CONFLICT:{account}:{workspace_hash}"),
+            )
+            .into());
+        }
+        deferred.insert(account, approval)?;
+    }
+    Ok(())
+}
+
+/// TS `materializeDeferredSettlementApprovals`: work that this frame queued
+/// earlier is not in the Account queue yet, so an approval does not wait for it.
 fn materialize_deferred_settlement_approvals(
     accounts: &mut ResidentConsensusEngine,
     state: &mut EntityStateSlice,
-    proposal_work: &[crate::AccountProposalWork],
+    siblings: &[crate::CrossJOpeningSiblingEntityView],
     events: &mut Vec<EntityFrameEvent>,
     hashes: &mut Vec<HashToSign>,
 ) -> Result<Vec<xln_rscore_batch::PendingSettlementHankoDraft>, ResidentEntityError> {
     let Some(deferred) = state.deferred_account_proposals.as_ref() else {
         return Ok(Vec::new());
     };
-    let busy = proposal_work
-        .iter()
-        .map(|work| work.account_id.as_str())
-        .collect::<BTreeSet<_>>();
-    let requests = deferred
+    let approvals = deferred
         .text_entries()?
         .into_iter()
-        .filter(|(account, _)| !busy.contains(account.as_str()))
         .map(|(account, value)| {
             let CanonicalValue::String(workspace_hash) = value else {
                 return Err(EntityKernelError::local(
@@ -2130,6 +2219,25 @@ fn materialize_deferred_settlement_approvals(
                 .into());
             };
             Ok((account_id(&account)?, workspace_hash))
+        })
+        .collect::<Result<Vec<_>, ResidentEntityError>>()?;
+    let accounts_only = approvals.iter().map(|(id, _)| (*id, Vec::new())).collect();
+    let views = accounts.cross_j_opening_account_views(accounts_only)?;
+    let requests = approvals
+        .into_iter()
+        .zip(&views)
+        .map(|((id, hash), view)| {
+            let selection = crate::select_cross_j_opening_proposal(
+                &state.entity_id,
+                state.cross_jurisdiction_swaps.as_ref(),
+                view,
+                siblings,
+            )?;
+            let held_closes = match selection {
+                crate::CrossJOpeningProposalSelection::Wait { held_closes } => Some(held_closes),
+                _ => None,
+            };
+            Ok((id, (hash, held_closes)))
         })
         .collect::<Result<Vec<_>, ResidentEntityError>>()?;
     let dispositions = accounts.deferred_settlement_approvals(requests)?;
@@ -2163,14 +2271,16 @@ fn materialize_deferred_settlement_approvals(
                         ),
                     });
                 }
-                hashes.push(HashToSign {
-                    hash: hex_prefixed(&pending.draft.dispute_hash),
-                    kind: HashType::Dispute,
-                    context: format!(
-                        "settlement:{suffix}:post-dispute:nonce:{}",
-                        pending.draft.proof_nonce
-                    ),
-                });
+                if let Some(hash) = pending.draft.dispute_hash {
+                    hashes.push(HashToSign {
+                        hash: hex_prefixed(&hash),
+                        kind: HashType::Dispute,
+                        context: format!(
+                            "settlement:{suffix}:post-dispute:nonce:{}",
+                            pending.draft.proof_nonce
+                        ),
+                    });
+                }
                 state
                     .deferred_account_proposals
                     .as_mut()
@@ -2183,10 +2293,12 @@ fn materialize_deferred_settlement_approvals(
     Ok(ready)
 }
 
-type ScheduledWakeResult = (
-    Vec<SchedulerCommand>,
-    Vec<(String, crate::AccountEnvelopeMutation)>,
-);
+#[derive(Default)]
+struct ScheduledWakeResult {
+    commands: Vec<SchedulerCommand>,
+    envelope_mutations: Vec<(String, crate::AccountEnvelopeMutation)>,
+    events: Vec<EntityFrameEvent>,
+}
 
 fn is_scheduled_collective_output(owner: &str, output: &crate::LocalEntityOutput) -> bool {
     output.entity_id.eq_ignore_ascii_case(owner)
@@ -2213,7 +2325,6 @@ fn append_scheduled_dispute_outputs(
     state: &EntityStateSlice,
     commands: &[SchedulerCommand],
     outputs: &mut Vec<crate::LocalEntityOutput>,
-    manual_broadcast_in_input: bool,
 ) -> Result<(), EntityKernelError> {
     let mut entity_txs = Vec::new();
     let mut broadcast = false;
@@ -2234,7 +2345,6 @@ fn append_scheduled_dispute_outputs(
                                 "description".into(),
                                 CanonicalValue::String("auto-finalize-after-timeout".into()),
                             ),
-                            ("useOnchainRegistry".into(), CanonicalValue::Bool(true)),
                         ]),
                     )
                     .map_err(|error| {
@@ -2243,29 +2353,18 @@ fn append_scheduled_dispute_outputs(
                 ));
                 broadcast = true;
             }
-            SchedulerCommand::BroadcastQueuedDisputeFinalization => {
-                if !manual_broadcast_in_input {
-                    broadcast = true;
-                }
-            }
+            SchedulerCommand::BroadcastQueuedDisputeFinalization
+            | SchedulerCommand::PrepareDisputes { .. } => broadcast = true,
             // Resident admission already applied the cross-j collective action
             // in this frame, before dispatching the canonical Book jobs.
             SchedulerCommand::ProcessHtlcTimeouts { .. }
-            | SchedulerCommand::PrepareSecretAckDisputes { .. }
             | SchedulerCommand::DeferSecretAck { .. }
             | SchedulerCommand::SettleOverdueLending { .. }
             | SchedulerCommand::CrossJOrderbookSweep { .. }
             | SchedulerCommand::HubRebalance => {}
         }
     }
-    if broadcast
-        && !outputs.iter().any(|output| {
-            output.entity_id.eq_ignore_ascii_case(&state.entity_id)
-                && output.entity_txs.iter().any(|tx| {
-                    matches!(tx, crate::LocalEntityOutputTx::Projected(tx) if tx.kind == crate::EntityTxKind::JBroadcast)
-                })
-        })
-    {
+    if broadcast {
         entity_txs.push(crate::LocalEntityOutputTx::Projected(
             crate::CanonicalEntityTx::from_frame_projection(
                 crate::EntityTxKind::JBroadcast,
@@ -2282,6 +2381,34 @@ fn append_scheduled_dispute_outputs(
         });
     }
     Ok(())
+}
+
+/// All due work shares one draft, so it shares one trailing broadcast. Two of
+/// them, or one behind a pending sent batch, reject the wake itself: its hooks
+/// never fire, and a peer that times two deadlines together blocks every later
+/// dispute start and finalization of this Entity.
+fn share_one_trailing_broadcast(
+    state: &mut EntityStateSlice,
+    txs: &mut Vec<crate::AdmittedLocalEntityTx>,
+    manual_broadcast_in_input: bool,
+) {
+    let broadcasts = |tx: &crate::AdmittedLocalEntityTx| {
+        matches!(
+            tx.tx,
+            crate::LocalEntityTx::Control(crate::LocalEntityControlTx::JBroadcast { .. })
+        )
+    };
+    let Some(shared) = txs.iter().find(|tx| broadcasts(tx)).cloned() else {
+        return;
+    };
+    txs.retain(|tx| !broadcasts(tx));
+    if manual_broadcast_in_input {
+        return;
+    }
+    match state.j_batch_state.as_mut() {
+        Some(batch) if batch.sent_batch.is_some() => batch.auto_broadcast_draft = true,
+        _ => txs.push(shared),
+    }
 }
 
 fn scheduled_collective_txs(
@@ -2349,13 +2476,16 @@ fn apply_scheduled_wake(
     paybook: &mut PaybookChanges,
     wake: Option<&ScheduledWake>,
     expected_proposer_signer_id: &str,
-    block_time_ms: Option<u64>,
+    payment: crate::PaymentTiming,
 ) -> Result<ScheduledWakeResult, ResidentEntityError> {
     let Some(wake) = wake else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(ScheduledWakeResult::default());
     };
     let now = state.timestamp;
-    let j_clock = block_time_ms.map(|ms| (state.timestamp, state.last_finalized_j_height, ms));
+    let reserve_ms = payment.margins.reserve_ms;
+    let j_clock = payment
+        .block_time_ms
+        .map(|ms| (state.timestamp, state.last_finalized_j_height, ms));
     // Expired HTLC locks are derived from committed Account state, in
     // (timelock, lockId) order — the key the hook map used to drain by.
     let expired_locks = accounts
@@ -2365,23 +2495,11 @@ fn apply_scheduled_wake(
         .filter(|(account, _)| state.known_accounts.contains(account))
         .collect::<Vec<_>>();
 
-    let mut ack_locks = BTreeMap::<AccountId, Vec<String>>::new();
-    for (_, hashlock, peer) in paybook.due_secret_acks(state, u64::MAX, &BTreeMap::new())? {
-        if state.known_accounts.contains(&peer) {
-            ack_locks
-                .entry(account_id(&peer)?)
-                .or_default()
-                .push(hashlock);
-        }
-    }
-    // A pending resolve suppresses refunds, never the committed lock's ACK reserve.
-    let lock_deadlines = accounts
-        .secret_ack_timelocks(ack_locks.into_iter().collect(), None)?
-        .into_iter()
-        .map(|((account, hashlock), timelock)| ((account_text(account), hashlock), timelock))
-        .collect();
-    let due_secret_acks = paybook.due_secret_acks(state, now, &lock_deadlines)?;
-    let dispute_account_ids = state
+    let waiting_locks = paybook.waiting_secret_locks(state)?;
+    let secret_accounts = accounts.secret_due_accounts(waiting_locks, None)?;
+    let due_secrets = paybook.due_secrets(state, now, &secret_accounts, reserve_ms)?;
+    // `due` yields hooks in the (triggerAt, id) order in which TS fires them.
+    let due_dispute_accounts = state
         .crontab
         .as_ref()
         .ok_or(ResidentEntityError::CrontabMissing)?
@@ -2391,11 +2509,22 @@ fn apply_scheduled_wake(
             ScheduledHookKind::DisputeDeadline { account_id } => Some(account_id.clone()),
             _ => None,
         })
-        .chain(
-            due_secret_acks
-                .iter()
-                .map(|(_, _, account)| account.clone()),
-        )
+        .collect::<Vec<_>>();
+    let due_board_refreshes = state
+        .crontab
+        .iter()
+        .flat_map(|crontab| crontab.hooks.due(now))
+        .filter_map(|hook| match &hook.kind {
+            ScheduledHookKind::CounterpartyBoardHankoRefreshDeadline { account_id, .. } => {
+                Some(account_id.clone())
+            }
+            _ => None,
+        });
+    let dispute_account_ids = due_dispute_accounts
+        .iter()
+        .cloned()
+        .chain(due_board_refreshes)
+        .chain(due_secrets.iter().map(|due| due.counterparty.clone()))
         .filter(|account| state.known_accounts.contains(account))
         .collect::<BTreeSet<_>>();
     let dispute_views = accounts
@@ -2416,50 +2545,52 @@ fn apply_scheduled_wake(
         .into_iter()
         .filter_map(|(account, view)| view.dispute.map(|view| (account_text(account), view)))
         .collect::<BTreeMap<_, _>>();
-    let due_secret_acks = due_secret_acks
-        .into_iter()
-        .filter(|(_, _, peer)| {
-            dispute_views
-                .get(peer)
-                .is_some_and(|view| view.status == "active" && view.active_dispute.is_none())
-        })
-        .collect::<Vec<_>>();
 
-    // Secret-ack deadlines are derived from paybook entries (frame-local
-    // writes included). A deadline whose lock is still active needs a
-    // dispute; one whose lock is gone just terminates the route.
-    let mut requested_locks = BTreeMap::<AccountId, Vec<String>>::new();
-    for (_, hashlock, counterparty) in &due_secret_acks {
-        if state.known_accounts.contains(counterparty) {
-            requested_locks
-                .entry(account_id(counterparty)?)
-                .or_default()
-                .push(hashlock.clone());
-        }
-    }
-    for lock_ids in requested_locks.values_mut() {
-        lock_ids.sort();
-        lock_ids.dedup();
-    }
-    let active = accounts.active_htlc_locks(requested_locks.into_iter().collect())?;
-    let active_text = active
-        .iter()
-        .map(|(account, lock_id)| (account_text(*account), lock_id.clone()))
-        .collect::<BTreeSet<_>>();
-    let mut secret_acks_requiring_dispute = Vec::new();
-    for (trigger_at, hashlock, counterparty) in due_secret_acks {
-        if !state.known_accounts.contains(&counterparty) {
-            continue;
-        }
-        if active_text.contains(&(counterparty.clone(), hashlock.clone())) {
-            secret_acks_requiring_dispute.push((trigger_at, hashlock, counterparty));
-        } else {
-            terminate_route_in_frame(state, paybook, &hashlock)?;
+    let mut withheld_acks = Vec::new();
+    let mut reveals_queued = false;
+    for due in due_secrets {
+        match due.action {
+            SecretAction::Terminate => {
+                terminate_route_in_frame(state, paybook, &due.hashlock)?;
+            }
+            SecretAction::Dispute => {
+                withheld_acks.push((due.trigger_at, due.hashlock, due.counterparty));
+            }
+            SecretAction::Reveal(secret) => {
+                let view = dispute_views.get(&due.counterparty).ok_or_else(|| {
+                    EntityKernelError::local("scheduledWake", "DISPUTE_VIEW_MISSING")
+                })?;
+                let evaluator = crate::local_financial::clause_evaluator(view, "scheduledWake")?;
+                let j_state = state.j_batch_state.get_or_insert_with(Default::default);
+                j_state.add_secret_reveal(evaluator, secret);
+                reveals_queued = true;
+            }
         }
     }
 
     let overdue_lending = crate::lendbook::servicing::overdue(state)?;
-    let execution = execute_crontab(
+    let auto_finalize = state
+        .hub_rebalance_config
+        .as_ref()
+        .and_then(|config| match config {
+            CanonicalValue::Object(fields) => fields
+                .iter()
+                .find_map(|(name, value)| (name == "disputeAutoFinalizeMode").then_some(value)),
+            _ => None,
+        })
+        .is_none_or(|value| value != &CanonicalValue::String("ignore".into()));
+    let mut events = Vec::new();
+    let closing = if auto_finalize {
+        crate::local_financial::closes_at_once(
+            &dispute_views,
+            due_dispute_accounts.iter(),
+            now,
+            &mut events,
+        )?
+    } else {
+        BTreeSet::new()
+    };
+    let mut execution = execute_crontab(
         state
             .crontab
             .as_ref()
@@ -2470,21 +2601,18 @@ fn apply_scheduled_wake(
             now: state.timestamp,
             expired_htlc_locks: &expired_locks,
             overdue_lending_loans: &overdue_lending,
-            secret_acks_requiring_dispute: &secret_acks_requiring_dispute,
+            secret_acks_requiring_dispute: &withheld_acks,
             dispute_views: &dispute_views,
+            finalize_before_timeout: &closing,
             j_batch_state: state.j_batch_state.as_ref(),
-            dispute_auto_finalize: state
-                .hub_rebalance_config
-                .as_ref()
-                .and_then(|config| match config {
-                    CanonicalValue::Object(fields) => fields.iter().find_map(|(name, value)| {
-                        (name == "disputeAutoFinalizeMode").then_some(value)
-                    }),
-                    _ => None,
-                })
-                .is_none_or(|value| value != &CanonicalValue::String("ignore".into())),
+            dispute_auto_finalize: auto_finalize,
         },
     )?;
+    if reveals_queued {
+        execution
+            .commands
+            .push(SchedulerCommand::BroadcastQueuedDisputeFinalization);
+    }
     for command in &execution.commands {
         if let SchedulerCommand::DeferSecretAck { hashlock } = command {
             let mut entry = paybook
@@ -2499,7 +2627,11 @@ fn apply_scheduled_wake(
         }
     }
     state.crontab = Some(execution.crontab);
-    Ok((execution.commands, execution.account_envelope_mutations))
+    Ok(ScheduledWakeResult {
+        commands: execution.commands,
+        envelope_mutations: execution.account_envelope_mutations,
+        events,
+    })
 }
 
 /// Resolve only hashlocks that an Account worker actually removed. Forwarded
@@ -2584,18 +2716,12 @@ pub fn apply_resident_entity_round(
     request: ResidentEntityRequest,
     context: &DeterministicContext,
 ) -> Result<ResidentEntityResult, ResidentEntityError> {
-    let result = apply_resident_entity_round_core_attempt(accounts, state, request, context)
-        .and_then(ResidentEntityCoreResult::with_canonical_commitments);
-    match result {
-        Ok(result) => {
-            accounts.complete_entity_round();
-            Ok(result)
-        }
-        Err(error) => {
+    apply_resident_entity_round_core(accounts, state, request, context)?
+        .with_canonical_commitments()
+        .or_else(|error| {
             accounts.abort_entity_round()?;
             Err(error)
-        }
-    }
+        })
 }
 
 /// Apply the production Entity transition without computing the additional
@@ -2607,27 +2733,12 @@ pub fn apply_resident_entity_round_core(
     request: ResidentEntityRequest,
     context: &DeterministicContext,
 ) -> Result<ResidentEntityCoreResult, ResidentEntityError> {
-    let result = apply_resident_entity_round_core_attempt(accounts, state, request, context);
-    match result {
-        // A round that rejected an authenticated inbound Account input is an
-        // attempt, not a transition: the Runtime evicts the exact parent
-        // `accountInput` transaction and rebuilds the round from this same base
-        // (TS `buildEntityProposalEvictingRejected` rebuilds the whole frame the
-        // same way). Publishing the attempt would leave the Account overlays of
-        // a frame that never becomes a certified Entity frame.
-        Ok(result) if !result.rejected_inbound_inputs.is_empty() => {
-            accounts.abort_entity_round()?;
-            Ok(result)
-        }
-        Ok(result) => {
-            accounts.complete_entity_round();
-            Ok(result)
-        }
-        Err(error) => {
-            accounts.abort_entity_round()?;
-            Err(error)
-        }
-    }
+    // Starting a round is what makes the previous one final.
+    accounts.complete_entity_round();
+    apply_resident_entity_round_core_attempt(accounts, state, request, context).or_else(|error| {
+        accounts.abort_entity_round()?;
+        Err(error)
+    })
 }
 
 /// Flatten every `proposeAccountsNow` marker in this frame into the exact
@@ -2654,12 +2765,12 @@ fn resolve_propose_accounts_now(
 /// Certified boards this frame's J range activates for someone other than the
 /// owner. Activating the owner's OWN board is a different rule, isolated by the
 /// board-handover path.
-fn counterparty_board_activations(
+pub fn counterparty_board_activations(
     owner_entity_id: &[u8; 32],
-    projection: &ResidentJEventProjection,
+    batches: &[FinalizedJEventBatch],
 ) -> BTreeSet<[u8; 32]> {
     let mut activated = BTreeSet::new();
-    for event in projection.batches.iter().flat_map(|batch| &batch.events) {
+    for event in batches.iter().flat_map(|batch| &batch.events) {
         let JurisdictionEvent::BoardActivated(event) = event else {
             continue;
         };
@@ -2696,7 +2807,8 @@ fn refuse_counterparty_board_activation_mix(
     let Some(projection) = request.finalized_j_events.as_ref() else {
         return Ok(());
     };
-    let activated = counterparty_board_activations(&request.inbound.owner_entity_id, projection);
+    let activated =
+        counterparty_board_activations(&request.inbound.owner_entity_id, &projection.batches);
     if activated.is_empty() {
         return Ok(());
     }
@@ -2712,12 +2824,36 @@ fn refuse_counterparty_board_activation_mix(
     Ok(())
 }
 
+/// TS `isPreRejectedInboundProposal`: the proposals that no worker runs, judged on
+/// the state from before the frame. A frozen Account drops its inputs anyway.
+fn refused_beforehand(
+    accounts: &mut ResidentConsensusEngine,
+    state: &EntityStateSlice,
+    rows: &[xln_rscore_batch::AccountInputRow],
+) -> Result<BTreeMap<u64, String>, ResidentEntityError> {
+    let mut refused = BTreeMap::new();
+    protect_inbound_payment_timeouts(accounts, state, rows, &mut refused)?;
+    protect_lending_admission(accounts, state, rows, &mut refused)?;
+    let mut active = BTreeMap::new();
+    for (index, detail) in refused {
+        let row = &rows[index];
+        if accounts
+            .account_status(row.account_id, vec![])?
+            .is_some_and(|status| status.active)
+        {
+            active.insert(row.operation_index, detail);
+        }
+    }
+    Ok(active)
+}
+
 // Parent-owned route facts never enter Account state. A payer refund cannot
 // race a downstream reveal that the finalized J prefix has not covered yet.
 fn protect_inbound_payment_timeouts(
     accounts: &mut ResidentConsensusEngine,
     state: &EntityStateSlice,
     rows: &[xln_rscore_batch::AccountInputRow],
+    refused: &mut BTreeMap<usize, String>,
 ) -> Result<(), ResidentEntityError> {
     let mut checks = Vec::new();
     let mut requests = BTreeMap::<AccountId, BTreeSet<String>>::new();
@@ -2795,10 +2931,9 @@ fn protect_inbound_payment_timeouts(
             } else {
                 "AWAITING_DOWNSTREAM_RESOLUTION"
             };
-            return Err(ResidentEntityError::InboundAdmissionRejected {
-                row_index: index,
-                detail: format!("HTLC_INBOUND_TIMEOUT_{reason}:{hashlock}"),
-            });
+            refused
+                .entry(index)
+                .or_insert_with(|| format!("HTLC_INBOUND_TIMEOUT_{reason}:{hashlock}"));
         }
     }
     Ok(())
@@ -2808,6 +2943,7 @@ fn protect_lending_admission(
     accounts: &mut ResidentConsensusEngine,
     state: &EntityStateSlice,
     rows: &[xln_rscore_batch::AccountInputRow],
+    refused: &mut BTreeMap<usize, String>,
 ) -> Result<(), ResidentEntityError> {
     use crate::lendbook::state::{find, number};
     for (index, row) in rows.iter().enumerate() {
@@ -2865,14 +3001,135 @@ fn protect_lending_admission(
                 None
             };
             if let Some(detail) = reason {
-                return Err(ResidentEntityError::InboundAdmissionRejected {
-                    row_index: index,
-                    detail: detail.into(),
-                });
+                refused.entry(index).or_insert_with(|| detail.into());
             }
         }
     }
     Ok(())
+}
+
+/// TS `applyJEvent`: the certified range is the first transaction after the
+/// scheduled wake, so all later work of the frame reads the state it leaves.
+fn apply_j_ingress(
+    accounts: &mut ResidentConsensusEngine,
+    state: &mut EntityStateSlice,
+    accumulated: &mut EntityTransitionAccumulator,
+    request: &ResidentEntityRequest,
+    j_events: &ResidentJEventProjection,
+) -> Result<crate::EntityJEventIngress, ResidentEntityError> {
+    if j_events.scanned_through != request.outbound_j_height {
+        return Err(EntityKernelError::JEventInvalid {
+            detail: format!(
+                "RUNTIME_J_HEIGHT_BINDING:{}:{}",
+                j_events.scanned_through, request.outbound_j_height
+            ),
+        }
+        .into());
+    }
+    let claim_account_ids = j_events
+        .batches
+        .iter()
+        .flat_map(|batch| batch.account_claims.iter())
+        .filter(|claim| state.known_accounts.contains(&claim.account_id.as_hex()))
+        .map(|claim| AccountId::from_bytes(*claim.account_id.as_bytes()))
+        .collect::<BTreeSet<_>>();
+    let active_account_ids = accounts
+        .active_account_ids(claim_account_ids.iter().copied().collect())?
+        .into_iter()
+        .map(account_text)
+        .collect::<BTreeSet<_>>();
+    let moved = accumulated
+        .account_envelope_mutations
+        .iter()
+        .map(|(account, _)| account)
+        .collect::<BTreeSet<_>>();
+    let status_account_ids = claim_account_ids
+        .into_iter()
+        .map(account_text)
+        .filter(|account| !active_account_ids.contains(account) || moved.contains(account));
+    let dispute_account_ids = j_events
+        .batches
+        .iter()
+        .flat_map(|batch| batch.events.iter())
+        .filter_map(|event| disputed_counterparty(&state.entity_id, event))
+        .chain(
+            counterparty_board_activations(&request.inbound.owner_entity_id, &j_events.batches)
+                .iter()
+                .map(|entity| hex_prefixed(entity)),
+        )
+        .chain(status_account_ids)
+        .filter(|account| state.known_accounts.contains(account))
+        .collect::<BTreeSet<_>>();
+    let mut dispute_views = accounts
+        .local_financial_views(
+            dispute_account_ids
+                .iter()
+                .map(|account| {
+                    Ok((
+                        account_id(account)?,
+                        xln_rscore_batch::ResidentAccountFinancialViewRequest {
+                            dispute: true,
+                            ..Default::default()
+                        },
+                    ))
+                })
+                .collect::<Result<Vec<_>, ResidentEntityError>>()?,
+        )?
+        .into_iter()
+        .filter_map(|(account, view)| view.dispute.map(|view| (account_text(account), view)))
+        .collect::<BTreeMap<_, _>>();
+    // Chain events see what the wake already did to the disputed Accounts.
+    for (account, mutation) in &accumulated.account_envelope_mutations {
+        if let Some(view) = dispute_views.get_mut(account) {
+            mutation.project_dispute(view);
+        }
+    }
+    let ingress = apply_finalized_j_event_batches_in_frame(
+        state,
+        j_events.scanned_through,
+        &j_events.batches,
+        &j_events.runtime_seed,
+        request.entity_authority.as_ref(),
+        &active_account_ids,
+        dispute_views,
+        &mut accumulated.paybook_changes,
+        &mut |hashlock| {
+            let payers = accounts
+                .inbound_htlc_lock_accounts(hashlock)
+                .map_err(|error| EntityKernelError::JEventInvalid {
+                    detail: error.to_string(),
+                })?;
+            Ok(payers.into_iter().map(account_text).collect())
+        },
+    )?;
+    commit_j_range_finality(
+        state,
+        request.entity_authority.as_ref(),
+        request.entity_height,
+        j_events,
+    )?;
+    Ok(ingress)
+}
+
+/// The peer of `owner` in a dispute event.
+fn disputed_counterparty(
+    owner: &str,
+    event: &xln_rscore_engine::JurisdictionEvent,
+) -> Option<String> {
+    use xln_rscore_engine::JurisdictionEvent as Event;
+    let (sender, counter) = match event {
+        Event::DisputeStarted(value) => (&value.sender, &value.counterentity),
+        Event::DisputeFinalized(value) => (&value.sender, &value.counterentity),
+        Event::CounterDisputeRegistered(value) => (&value.sender, &value.counterentity),
+        Event::HashLadderRevealRegistered(value) => (&value.entity, &value.counterparty_entity),
+        _ => return None,
+    };
+    let peer = if sender.eq_ignore_ascii_case(owner) {
+        counter
+    } else {
+        sender
+    };
+    Some(peer.to_ascii_lowercase())
 }
 
 fn apply_resident_entity_round_core_attempt(
@@ -2917,14 +3174,13 @@ fn apply_resident_entity_round_core_attempt(
     let clock = request.inbound.clock;
     let expected_root = request.inbound.expected_accounts_root;
     let mut rows = std::mem::take(&mut request.inbound.rows);
-    protect_inbound_payment_timeouts(accounts, &state, &rows)?;
-    protect_lending_admission(accounts, &state, &rows)?;
     let mut first_row_by_account = BTreeMap::new();
     for (index, row) in rows.iter_mut().enumerate() {
         row.operation_index = u64::try_from(index)
             .map_err(|_| ResidentEntityError::OperationPlan("ACCOUNT_INDEX_OVERFLOW".into()))?;
         first_row_by_account.entry(row.account_id).or_insert(index);
     }
+    let refused = refused_beforehand(accounts, &state, &rows)?;
     let operations = std::mem::take(&mut request.operations);
     let cross_j_setup_in_frame = frame_contains_cross_j_setup(&operations);
     let manual_broadcast_in_input = operations.iter().any(|operation| {
@@ -2948,7 +3204,7 @@ fn apply_resident_entity_round_core_attempt(
     // plan controls only the later Entity fold: local/book work intentionally
     // observes the final Stage-1 Account candidates.
     let phase_started = Instant::now();
-    let mut inbound = accounts.entity_inbound_unsealed(
+    let inbound = accounts.entity_inbound_unsealed(
         EntityInboundRequest {
             owner_entity_id,
             expected_accounts_root: expected_root,
@@ -2957,14 +3213,24 @@ fn apply_resident_entity_round_core_attempt(
             rows,
             post_accounts: false,
         },
+        refused.keys().copied().collect(),
         false,
-    )?;
-    // Owner canon (AGENTS.md REJECT POLICY): an authenticated inbound AccountInput the
-    // Account engine rejected is a typed reject disposition decided here
-    // without reading process env. It is logged and carried on the result by
-    // row position; the Runtime evicts that exact parent `accountInput`
-    // transaction and rebuilds the round.
-    let rejected_inbound_inputs = collect_rejected_inbound_inputs(&inbound.applied);
+    );
+    let mut inbound = match inbound {
+        Err(BatchError::InboundGenesisRefused {
+            operation_index,
+            detail,
+        }) => {
+            return Err(ResidentEntityError::InboundAdmissionRejected {
+                row_index: usize::try_from(operation_index).map_err(|_| {
+                    ResidentEntityError::OperationPlan("ACCOUNT_INDEX_OVERFLOW".into())
+                })?,
+                detail: format!("ACCOUNT_INPUT_FRAME_GENESIS_INVALID:{detail}"),
+            });
+        }
+        inbound => inbound?,
+    };
+    refuse_rejected_inbound_input(&inbound.applied)?;
     // TS primes the frame-local Account worklist after the inbound Account
     // stage (prepare → primeEntityFrameAccountWork): an ACK admitted this
     // frame already made its Account proposable, and that sorted post-inbound
@@ -3008,19 +3274,29 @@ fn apply_resident_entity_round_core_attempt(
     // Account work and history touches in original EntityTx order: an earlier
     // extendCredit admission precedes a later inbound touch (R4 h28/h34).
     // Already-proposable Accounts retain their separately captured prefix.
-    let mut input_touch_positions = Vec::<(AccountId, Option<usize>)>::new();
+    let mut leading_work = Vec::<AccountId>::new();
 
-    let (scheduled_commands, scheduled_account_envelope_mutations) = apply_scheduled_wake(
+    let ScheduledWakeResult {
+        commands: scheduled_commands,
+        envelope_mutations: scheduled_envelope_mutations,
+        events: scheduled_events,
+    } = apply_scheduled_wake(
         accounts,
         &mut state,
         &mut accumulated.paybook_changes,
         request.scheduled_wake.as_ref(),
         &request.expected_proposer_signer_id,
-        context.block_time_ms,
+        context.payment,
     )?;
+    accumulated.local_events.extend(scheduled_events);
+    // TS reports every Account that the wake itself rewrites as one sorted set.
+    let mut wake_account_changes = scheduled_envelope_mutations
+        .iter()
+        .map(|(account, _)| account_id(account))
+        .collect::<Result<Vec<_>, _>>()?;
     accumulated
         .account_envelope_mutations
-        .extend(scheduled_account_envelope_mutations);
+        .extend(scheduled_envelope_mutations);
     // A certified wake admits due cross-j hooks before periodic self-actions,
     // using the current board and proposer. Like TS handleScheduledWakeEntityTx,
     // these actions share this signed frame and need no new command nonce.
@@ -3074,9 +3350,9 @@ fn apply_resident_entity_round_core_attempt(
                     )]),
                 )]
             }
-            SchedulerCommand::PrepareSecretAckDisputes { counterparties } => counterparties
+            SchedulerCommand::PrepareDisputes { accounts } => accounts
                 .iter()
-                .map(|account| {
+                .map(|(account, reason)| {
                     crate::CanonicalEntityTx::from_frame_projection(
                         crate::EntityTxKind::PrepareDispute,
                         CanonicalValue::Object(vec![
@@ -3086,9 +3362,7 @@ fn apply_resident_entity_round_core_attempt(
                             ),
                             (
                                 "description".into(),
-                                CanonicalValue::String(
-                                    "auto-prepare-dispute-after-secret-ack-timeout".into(),
-                                ),
+                                CanonicalValue::String((*reason).into()),
                             ),
                         ]),
                     )
@@ -3109,12 +3383,7 @@ fn apply_resident_entity_round_core_attempt(
     // TS batches due finalize actions after timeout/prepare and before periodic
     // actions. Consume them here, inside this certified Entity frame, rather
     // than appending a stale self-output during the later Book stage.
-    append_scheduled_dispute_outputs(
-        &state,
-        &scheduled_commands,
-        &mut scheduled_outputs,
-        manual_broadcast_in_input,
-    )?;
+    append_scheduled_dispute_outputs(&state, &scheduled_commands, &mut scheduled_outputs)?;
     let mut scheduled_local_txs =
         scheduled_collective_txs(&state, &request, &mut scheduled_outputs)?;
     accumulated
@@ -3192,7 +3461,7 @@ fn apply_resident_entity_round_core_attempt(
             })
             .map(|(account, _)| account_id(account))
             .collect::<Result<Vec<_>, _>>()?;
-        touch_candidates.extend(canonical_entity_tx_account_changes(submitted_accounts));
+        wake_account_changes.extend(submitted_accounts);
         scheduled_local_txs.extend(scheduled_collective_txs(
             &state,
             &request,
@@ -3206,18 +3475,16 @@ fn apply_resident_entity_round_core_attempt(
             .append(&mut rebalance.envelope_mutations);
         accumulated.outputs.append(&mut rebalance.effects);
     }
+    // The wake and the J range run before every input of the frame.
+    let mut leading_touches = canonical_entity_tx_account_changes(wake_account_changes);
+    share_one_trailing_broadcast(
+        &mut state,
+        &mut scheduled_local_txs,
+        manual_broadcast_in_input,
+    );
     let mut scheduled_views =
         local_account_views(accounts, &state, &scheduled_local_txs, &[], &[], context)?;
-    let visible_mutations = accumulated
-        .account_envelope_mutations
-        .iter()
-        .filter(|(account, _)| {
-            scheduled_views
-                .get(account)
-                .is_some_and(|view| view.dispute.is_some())
-        })
-        .collect::<Vec<_>>();
-    project_dispute_lifecycle_mutations(&mut scheduled_views, visible_mutations)?;
+    accumulated.project(&mut scheduled_views);
     let phase_started = Instant::now();
     let mut scheduled_transition = apply_entity_transitions(
         state,
@@ -3235,19 +3502,67 @@ fn apply_resident_entity_round_core_attempt(
     // Wake is the canonical first EntityTx after physical Account ingress.
     // Keep its evidence before the untouched positional local/Account fold.
     for work in &scheduled_transition.proposal_work {
-        input_touch_positions.push((account_id(&work.account_id)?, None));
+        leading_work.push(account_id(&work.account_id)?);
     }
-    input_touch_positions.extend(
+    leading_work.extend(
         scheduled_transition
             .account_creates
             .iter()
-            .map(|seed| (seed.account_id, None)),
+            .map(|seed| seed.account_id),
     );
+    leading_touches.extend(&leading_work);
     ordered_events.append(&mut scheduled_transition.local_events);
     ordered_hashes.append(&mut scheduled_transition.local_hashes_to_sign);
     state = accumulated.merge(scheduled_transition, None);
 
-    for (operation_index, operation) in operations.into_iter().enumerate() {
+    let j_ingress_started = Instant::now();
+    if let Some(j_events) = request.finalized_j_events.as_ref() {
+        let mut ingress =
+            apply_j_ingress(accounts, &mut state, &mut accumulated, &request, j_events)?;
+        // TS returns J-event `dirtyAccounts` as `accountChanges`, so these
+        // envelope writes are part of Runtime Account history. Ordinary local
+        // Entity envelope writes deliberately do not have that contract.
+        let changed = ingress
+            .account_envelope_mutations
+            .iter()
+            .map(|(account, _)| account_id(account))
+            .collect::<Result<Vec<_>, _>>()?;
+        leading_touches.extend(canonical_entity_tx_account_changes(changed));
+        for work in &ingress.proposal_work {
+            let account = account_id(&work.account_id)?;
+            leading_touches.push(account);
+            leading_work.push(account);
+        }
+        ordered_events.append(&mut ingress.frame_events);
+        let mut next = crate::kernel::EntityTransitionResult::unchanged(
+            state,
+            std::mem::take(&mut accumulated.paybook_changes),
+        );
+        next.proposal_work = ingress.proposal_work;
+        next.account_envelope_mutations = ingress.account_envelope_mutations;
+        next.routed_entity_outputs = ingress.routed_entity_outputs;
+        state = accumulated.merge(next, None);
+    }
+    let j_ingress_micros = j_ingress_started.elapsed().as_micros();
+    let mut input_touch_positions = leading_work
+        .into_iter()
+        .map(|account| (account, None))
+        .collect::<Vec<_>>();
+
+    let operations = operations
+        .into_iter()
+        .enumerate()
+        .flat_map(|(index, operation)| {
+            let parts = match operation {
+                ResidentEntityOperation::AccountRange { start, len } => {
+                    isolate_answered_rows(&applied_slots, start, len)
+                }
+                local @ ResidentEntityOperation::Local(_) => vec![local],
+            };
+            parts.into_iter().map(move |part| (index, part))
+        })
+        .collect::<Vec<_>>();
+    for (operation_index, operation) in operations {
         match operation {
             ResidentEntityOperation::AccountRange { start, len } => {
                 input_touch_positions.extend(
@@ -3266,17 +3581,45 @@ fn apply_resident_entity_round_core_attempt(
                         })
                     })
                     .collect::<Result<Vec<_>, ResidentEntityError>>()?;
+                refuse_input_after_status_change(
+                    &accumulated.account_envelope_mutations,
+                    &segment_applied,
+                    &refused,
+                    start,
+                )?;
                 let mut segment = EntityRoundResult {
                     applied: segment_applied,
                     ..EntityRoundResult::default()
                 };
-                let (mut events, mut hashes, presigned) = collect_round_certification(
+                let earlier_collisions = collisions.len();
+                let (mut events, mut hashes, mut presigned) = collect_round_certification(
                     &segment,
                     &EntityRoundResult::default(),
                     Vec::new(),
                     &mut collisions,
                 )?;
+                for collision in &mut collisions[earlier_collisions..] {
+                    let account = account_text(collision.account_id);
+                    collision.range_start = start;
+                    collision.queued += accumulated
+                        .proposal_work
+                        .iter()
+                        .find(|work| work.account_id == account)
+                        .map_or(0, |work| work.txs.len());
+                }
                 ordered_events.append(&mut events);
+                // At-least-once transport may bring one late frame twice. Both
+                // get the same proof, which the manifest names once.
+                hashes.retain(|entry| {
+                    let witness = ordered_presigned.get(&entry.hash);
+                    let repeated = witness.is_some()
+                        && witness == presigned.get(&entry.hash)
+                        && ordered_hashes.contains(entry);
+                    if repeated {
+                        presigned.remove(&entry.hash);
+                    }
+                    !repeated
+                });
                 ordered_hashes.append(&mut hashes);
                 for (hash, witness) in presigned {
                     if ordered_presigned.insert(hash.clone(), witness).is_some() {
@@ -3289,18 +3632,7 @@ fn apply_resident_entity_round_core_attempt(
                     .filter(|(_, position)| **position >= start && **position < start + len)
                     .map(|(account_id, _)| account_text(*account_id))
                     .collect::<BTreeSet<_>>();
-                let unsafe_dispositions = collect_unsafe_account_frames(
-                    &segment.applied,
-                    &created_accounts,
-                    account_text,
-                );
-                let unsafe_frames = unsafe_dispositions
-                    .iter()
-                    .filter_map(|disposition| match disposition {
-                        UnsafeAccountFrameDisposition::CreatedAccountRejected { .. } => None,
-                        UnsafeAccountFrameDisposition::Process(frame) => Some(frame.clone()),
-                    })
-                    .collect::<Vec<_>>();
+                let unsafe_frames = collect_unsafe_account_frames(&segment.applied);
                 let mut commits = ordered_commits(&mut segment)?;
                 if let Some(book) = &state.orderbook {
                     book_debits.observe_acknowledgements(book, &commits);
@@ -3310,27 +3642,11 @@ fn apply_resident_entity_round_core_attempt(
                 }
                 let mut views =
                     local_account_views(accounts, &state, &[], &commits, &unsafe_frames, context)?;
-                let visible_mutations = accumulated
-                    .account_envelope_mutations
-                    .iter()
-                    .filter(|(account, _)| {
-                        views
-                            .get(account)
-                            .is_some_and(|view| view.dispute.is_some())
-                    })
-                    .collect::<Vec<_>>();
-                project_dispute_lifecycle_mutations(&mut views, visible_mutations)?;
+                accumulated.project(&mut views);
                 commits_micros = commits_micros.saturating_add(phase_started.elapsed().as_micros());
                 let empty_created_accounts = BTreeSet::new();
                 let mut base_transition_pending = true;
-                for disposition in unsafe_dispositions {
-                    let frame = match disposition {
-                        UnsafeAccountFrameDisposition::CreatedAccountRejected { message } => {
-                            ordered_events.push(EntityFrameEvent::Status { message });
-                            continue;
-                        }
-                        UnsafeAccountFrameDisposition::Process(frame) => frame,
-                    };
+                for frame in &unsafe_frames {
                     let starts_before = state
                         .j_batch_state
                         .as_ref()
@@ -3338,7 +3654,7 @@ fn apply_resident_entity_round_core_attempt(
                     let unsafe_effects = consume_unsafe_account_frames(
                         &mut state,
                         &mut accumulated.paybook_changes,
-                        std::slice::from_ref(&frame),
+                        std::slice::from_ref(frame),
                         &views,
                         &request.expected_proposer_signer_id,
                     )?;
@@ -3360,19 +3676,20 @@ fn apply_resident_entity_round_core_attempt(
                         context,
                     )?;
                     base_transition_pending = false;
-                    // Account envelopes are written once by the outbound owner below. This
-                    // frame-local projection gives the next unsafe input TS-style read-your-
-                    // writes semantics without creating a second durable state path.
-                    project_dispute_lifecycle_mutations(
-                        &mut views,
-                        &next.account_envelope_mutations,
-                    )?;
                     let mut evidence_mutations = unsafe_effects.envelope_mutations;
                     evidence_mutations.append(&mut next.account_envelope_mutations);
                     next.account_envelope_mutations = evidence_mutations;
                     let mut evidence_work = unsafe_effects.proposal_work;
                     merge_proposal_work(&mut evidence_work, next.proposal_work);
                     next.proposal_work = evidence_work;
+                    // Account envelopes are written once by the outbound owner below. This
+                    // frame-local projection gives the next unsafe input TS-style read-your-
+                    // writes semantics without creating a second durable state path.
+                    project_frame_work(
+                        &mut views,
+                        &next.account_envelope_mutations,
+                        &next.proposal_work,
+                    );
                     let starts_after = next
                         .state
                         .j_batch_state
@@ -3432,6 +3749,12 @@ fn apply_resident_entity_round_core_attempt(
                     state = accumulated.merge(next, None);
                 }
                 schedule_committed_account_work(&mut state, &segment.applied)?;
+                accumulated.routed_entity_outputs.extend(
+                    segment
+                        .applied
+                        .iter()
+                        .filter_map(|row| refusal_output(&row.verdict)),
+                );
                 ordered_applied.append(&mut segment.applied);
             }
             ResidentEntityOperation::Local(local_txs) => {
@@ -3452,16 +3775,7 @@ fn apply_resident_entity_round_core_attempt(
                             error => error,
                         },
                     )?;
-                let visible_mutations = accumulated
-                    .account_envelope_mutations
-                    .iter()
-                    .filter(|(account, _)| {
-                        views
-                            .get(account)
-                            .is_some_and(|view| view.dispute.is_some())
-                    })
-                    .collect::<Vec<_>>();
-                project_dispute_lifecycle_mutations(&mut views, visible_mutations)?;
+                accumulated.project(&mut views);
                 let phase_started = Instant::now();
                 let mut next = apply_entity_transitions(
                     state,
@@ -3507,7 +3821,7 @@ fn apply_resident_entity_round_core_attempt(
         ));
     }
     inbound.applied = ordered_applied;
-    let forced_acks = forced_ack_accounts(&inbound.applied);
+    let forced_responses = forced_responses(&inbound.applied);
     let final_views = local_account_views(accounts, &state, &[], &[], &[], context)?;
     let phase_started = Instant::now();
     let final_transition = apply_entity_transitions(
@@ -3541,190 +3855,6 @@ fn apply_resident_entity_round_core_attempt(
         paybook_changes: std::mem::take(&mut accumulated.paybook_changes),
         orderbook_deltas: std::mem::take(&mut accumulated.orderbook_deltas),
     };
-    let j_ingress_started = Instant::now();
-    let mut deferred_j_ingress = None;
-    if let Some(j_events) = request.finalized_j_events.as_ref() {
-        if j_events.scanned_through != request.outbound_j_height {
-            return Err(EntityKernelError::JEventInvalid {
-                detail: format!(
-                    "RUNTIME_J_HEIGHT_BINDING:{}:{}",
-                    j_events.scanned_through, request.outbound_j_height
-                ),
-            }
-            .into());
-        }
-        let claim_account_ids = j_events
-            .batches
-            .iter()
-            .flat_map(|batch| batch.account_claims.iter())
-            .filter(|claim| {
-                kernel
-                    .state
-                    .known_accounts
-                    .contains(&claim.account_id.as_hex())
-            })
-            .map(|claim| AccountId::from_bytes(*claim.account_id.as_bytes()))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let active_account_ids = accounts
-            .active_account_ids(claim_account_ids)?
-            .into_iter()
-            .map(account_text)
-            .collect();
-        let owner = kernel.state.entity_id.to_ascii_lowercase();
-        let mut dispute_account_ids = j_events
-            .batches
-            .iter()
-            .flat_map(|batch| batch.events.iter())
-            .filter_map(|event| match event {
-                xln_rscore_engine::JurisdictionEvent::DisputeStarted(value) => {
-                    Some((&value.sender, &value.counterentity))
-                }
-                xln_rscore_engine::JurisdictionEvent::DisputeFinalized(value) => {
-                    Some((&value.sender, &value.counterentity))
-                }
-                xln_rscore_engine::JurisdictionEvent::CounterDisputeRegistered(value) => {
-                    Some((&value.sender, &value.counterentity))
-                }
-                _ => None,
-            })
-            .map(|(sender, counter)| {
-                if sender.eq_ignore_ascii_case(&owner) {
-                    counter.to_ascii_lowercase()
-                } else {
-                    sender.to_ascii_lowercase()
-                }
-            })
-            .filter(|account| kernel.state.known_accounts.contains(account))
-            .collect::<BTreeSet<_>>();
-        if j_events.batches.iter().any(|batch| {
-            batch.events.iter().any(|event| {
-                matches!(
-                    event,
-                    xln_rscore_engine::JurisdictionEvent::HankoBatchProcessed(_)
-                )
-            })
-        }) {
-            dispute_account_ids.extend(
-                crate::cross_j::pending_registry_reveal_account_ids(&kernel.state)?
-                    .into_iter()
-                    .filter(|account| kernel.state.known_accounts.contains(account)),
-            );
-        }
-        let dispute_views = accounts
-            .local_financial_views(
-                dispute_account_ids
-                    .iter()
-                    .map(|account| {
-                        Ok((
-                            account_id(account)?,
-                            xln_rscore_batch::ResidentAccountFinancialViewRequest {
-                                dispute: true,
-                                ..Default::default()
-                            },
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, ResidentEntityError>>()?,
-            )?
-            .into_iter()
-            .filter_map(|(account, view)| view.dispute.map(|view| (account_text(account), view)))
-            .collect::<BTreeMap<_, _>>();
-        let ingress = apply_finalized_j_event_batches_in_frame(
-            &mut kernel.state,
-            j_events.scanned_through,
-            &j_events.batches,
-            &j_events.runtime_seed,
-            request.entity_authority.as_ref(),
-            &active_account_ids,
-            &dispute_views,
-            &mut kernel.paybook_changes,
-        )?;
-        commit_j_range_finality(
-            &mut kernel.state,
-            request.entity_authority.as_ref(),
-            request.entity_height,
-            j_events,
-        )?;
-        deferred_j_ingress = Some(ingress);
-    }
-    let j_ingress_micros = j_ingress_started.elapsed().as_micros();
-    let book_stage_started = Instant::now();
-    let activity = orderbook_activity(
-        kernel.account_envelope_mutations.iter().chain(
-            deferred_j_ingress
-                .iter()
-                .flat_map(|ingress| &ingress.account_envelope_mutations),
-        ),
-    );
-    let capacity = orderbook_capacity(accounts, &kernel, &mut book_debits, &activity)?;
-    let prepared_book_stage =
-        prepare_orderbook_stage(&mut kernel, context, &capacity, &book_debits)?;
-    let paybook_changes = std::mem::take(&mut kernel.paybook_changes);
-    commit_book_stage(
-        accounts,
-        &mut kernel,
-        paybook_changes,
-        prepared_book_stage,
-        context,
-        &scheduled_commands,
-    )?;
-    book_stage_micros = book_stage_micros.saturating_add(book_stage_started.elapsed().as_micros());
-    if let Some(ingress) = deferred_j_ingress {
-        // TS returns J-event `dirtyAccounts` as `accountChanges`, so these
-        // envelope writes are part of Runtime Account history. Ordinary local
-        // Entity envelope writes deliberately do not have that contract.
-        let ingress_account_changes = ingress
-            .account_envelope_mutations
-            .iter()
-            .map(|(account, _)| account_id(account))
-            .collect::<Result<Vec<_>, ResidentEntityError>>()?;
-        touch_candidates.extend(canonical_entity_tx_account_changes(ingress_account_changes));
-        merge_proposal_work(&mut kernel.proposal_work, ingress.proposal_work);
-        kernel
-            .account_envelope_mutations
-            .extend(ingress.account_envelope_mutations);
-        kernel
-            .routed_entity_outputs
-            .extend(ingress.routed_entity_outputs);
-        kernel.local_events.extend(ingress.frame_events);
-    }
-
-    let mut lending_views = local_account_views(accounts, &kernel.state, &[], &[], &[], context)?;
-    for work in &kernel.proposal_work {
-        if let Some(view) = lending_views.get_mut(&work.account_id) {
-            view.lending.busy = true;
-        }
-    }
-    for mutation in &kernel.account_envelope_mutations {
-        if let Some(view) = lending_views.get_mut(&mutation.0) {
-            view.lending.busy = true;
-        }
-    }
-    for (peer, tx) in crate::lendbook::servicing::withdrawals(&kernel.state, &lending_views)? {
-        if let Some(view) = lending_views.get_mut(&peer) {
-            view.lending.busy = true;
-        }
-        merge_proposal_work(
-            &mut kernel.proposal_work,
-            vec![crate::AccountProposalWork {
-                account_id: peer,
-                txs: vec![tx],
-            }],
-        );
-    }
-    for (time, peer, tx) in crate::lendbook::servicing::renewals(&kernel.state, &lending_views)? {
-        if time <= kernel.state.timestamp {
-            merge_proposal_work(
-                &mut kernel.proposal_work,
-                vec![crate::AccountProposalWork {
-                    account_id: peer,
-                    txs: vec![tx],
-                }],
-            );
-        }
-    }
-
     // A signed continuation becomes executable only after the ordered inputs, including the J receipt,
     // have committed its workspace. Reuse the ordinary financial reducers;
     // derived work is not a new Entity command or a second durable queue.
@@ -3736,7 +3866,8 @@ fn apply_resident_entity_round_core_attempt(
         .transpose()?
         .unwrap_or_default();
     continuations.sort_by(|left, right| left.0.cmp(&right.0));
-    if let Some((counterparty, continuation)) = continuations.first() {
+    // One peer that still owes its signature must not block the next one.
+    for (counterparty, continuation) in &continuations {
         let probe = crate::local_financial::continuation_probe(
             counterparty,
             &request.expected_proposer_signer_id,
@@ -3757,7 +3888,7 @@ fn apply_resident_entity_round_core_attempt(
             queued_transition,
             &request.expected_proposer_signer_id,
         )? {
-            crate::local_financial::ContinuationDisposition::Wait => {}
+            crate::local_financial::ContinuationDisposition::Wait => continue,
             crate::local_financial::ContinuationDisposition::Discard(reason) => {
                 kernel
                     .state
@@ -3813,31 +3944,78 @@ fn apply_resident_entity_round_core_attempt(
                 kernel.orderbook_deltas.append(&mut next.orderbook_deltas);
             }
         }
+        break;
     }
 
+    let book_stage_started = Instant::now();
+    let capacity = orderbook_capacity(accounts, &kernel, &mut book_debits)?;
+    let prepared_book_stage =
+        prepare_orderbook_stage(&mut kernel, context, &capacity, &book_debits)?;
+    let paybook_changes = std::mem::take(&mut kernel.paybook_changes);
+    commit_book_stage(
+        accounts,
+        &mut kernel,
+        paybook_changes,
+        prepared_book_stage,
+        context,
+        &scheduled_commands,
+    )?;
+    book_stage_micros = book_stage_micros.saturating_add(book_stage_started.elapsed().as_micros());
+    approve_stale_settlement_hankos_again(&mut kernel.state, &inbound.stale_settlement_hankos)?;
     let pending_settlement_hankos = materialize_deferred_settlement_approvals(
         accounts,
         &mut kernel.state,
-        &kernel.proposal_work,
+        &request.cross_j_opening_sibling_views,
         &mut kernel.local_events,
         &mut kernel.local_hashes_to_sign,
     )?;
-    // TS records an unsigned settlement admission immediately, before the
-    // later Entity certification attaches its Hanko. It may intentionally
-    // produce no ProposalRow in this round, so keep this explicit touch.
-    touch_candidates.extend(
+    // An unsigned draft is admitted now and proposed only after this frame is certified.
+    merge_proposal_work(
+        &mut kernel.proposal_work,
         pending_settlement_hankos
             .iter()
-            .map(|pending| pending.account_id),
+            .map(|pending| crate::AccountProposalWork {
+                account_id: account_text(pending.account_id),
+                txs: vec![pending.draft.tx.clone()],
+            })
+            .collect(),
     );
-    let deferred_accounts = pending_settlement_hankos
+    let awaits_certification = pending_settlement_hankos
         .iter()
-        .map(|pending| pending.account_id)
+        .map(|pending| pending.account_id);
+    let held_accounts = kernel
+        .account_creates
+        .iter()
+        .map(|seed| seed.account_id)
+        .chain(awaits_certification)
         .collect::<BTreeSet<_>>();
-    let unsigned_settlement_txs = pending_settlement_hankos
-        .iter()
-        .map(|pending| (pending.account_id, pending.draft.tx.clone()))
-        .collect();
+
+    let mut lending_views = local_account_views(accounts, &kernel.state, &[], &[], &[], context)?;
+    project_frame_work(
+        &mut lending_views,
+        &kernel.account_envelope_mutations,
+        &kernel.proposal_work,
+    );
+    for (peer, tx) in crate::lendbook::servicing::withdrawals(&kernel.state, &lending_views)? {
+        merge_proposal_work(
+            &mut kernel.proposal_work,
+            vec![crate::AccountProposalWork {
+                account_id: peer,
+                txs: vec![tx],
+            }],
+        );
+    }
+    for (time, peer, tx) in crate::lendbook::servicing::renewals(&kernel.state, &lending_views)? {
+        if time <= kernel.state.timestamp {
+            merge_proposal_work(
+                &mut kernel.proposal_work,
+                vec![crate::AccountProposalWork {
+                    account_id: peer,
+                    txs: vec![tx],
+                }],
+            );
+        }
+    }
 
     let phase_started = Instant::now();
     let envelope_updates = std::mem::take(&mut kernel.account_envelope_mutations)
@@ -3888,9 +4066,12 @@ fn apply_resident_entity_round_core_attempt(
             Ok((account_id(&account)?, vec![update]))
         })
         .collect::<Result<Vec<_>, ResidentEntityError>>()?;
+    let envelope_writes = envelope_updates
+        .iter()
+        .map(|(account, _)| *account)
+        .collect::<Vec<_>>();
     let proposable_started = Instant::now();
-    let mut propose = accounts.proposable_account_ids()?;
-    propose.retain(|account_id| !deferred_accounts.contains(account_id));
+    let propose = accounts.proposable_account_ids()?;
     let proposable_micros = proposable_started.elapsed().as_micros();
     let prepare_outbound_started = Instant::now();
     // One final Account-stage set. Keep the existing canonical proposal order,
@@ -3900,9 +4081,9 @@ fn apply_resident_entity_round_core_attempt(
     // until emission.
     let mut proposal_positions = HashMap::<AccountId, usize>::new();
     let mut proposal_work = Vec::<AccountProposalRow>::new();
-    for target in propose.drain(..) {
+    for target in propose {
         proposal_positions.insert(target, proposal_work.len());
-        proposal_work.push((target, Vec::new(), OBLIGATION_NONE));
+        proposal_work.push((target, Vec::new(), AccountResponseObligation::NONE));
     }
     for work in &kernel.proposal_work {
         let target = account_id(&work.account_id)?;
@@ -3911,19 +4092,19 @@ fn apply_resident_entity_round_core_attempt(
             proposal_work[position].1.extend(work.txs.iter().cloned());
         } else {
             proposal_positions.insert(target, proposal_work.len());
-            proposal_work.push((target, work.txs.clone(), OBLIGATION_NONE));
+            proposal_work.push((target, work.txs.clone(), AccountResponseObligation::NONE));
         }
     }
     // TS `openAccount` returns the created Account in `accountChanges` even
     // before its first proposal. Keep creation explicit instead of relying on
     // the usual genesis AccountTxs to happen to name the same leaf.
     touch_candidates.extend(kernel.account_creates.iter().map(|seed| seed.account_id));
-    for target in forced_acks {
+    for (target, response) in forced_responses {
         if let Some(position) = proposal_positions.get(&target).copied() {
-            proposal_work[position].2.ack = true;
+            proposal_work[position].2 = response;
         } else {
             proposal_positions.insert(target, proposal_work.len());
-            proposal_work.push((target, Vec::new(), OBLIGATION_ACK));
+            proposal_work.push((target, Vec::new(), response));
         }
     }
     // `proposeAccountsNow` recovery, in the exact reducer emission order the
@@ -3944,30 +4125,24 @@ fn apply_resident_entity_round_core_attempt(
             proposal_work[position].2.resend_pending_proposal = true;
         } else {
             proposal_positions.insert(target, proposal_work.len());
-            proposal_work.push((target, Vec::new(), OBLIGATION_RESEND));
+            proposal_work.push((target, Vec::new(), AccountResponseObligation::RESEND));
         }
     }
     for (target, _) in &inbound.touched {
-        // The unsigned settlement admission already names and seals this
-        // Account in the same final Account stage. Adding the generic
-        // inbound-only seal row as well would dispatch one logical shard row
-        // twice and either propose before certification or fail as duplicate.
-        if !deferred_accounts.contains(target) && !proposal_positions.contains_key(target) {
+        if !proposal_positions.contains_key(target) {
             proposal_positions.insert(*target, proposal_work.len());
-            proposal_work.push((*target, Vec::new(), OBLIGATION_NONE));
+            proposal_work.push((*target, Vec::new(), AccountResponseObligation::NONE));
         }
     }
     // The workers return values to fixed positions, but `propose` above is a
     // post-stage membership set. Reapply the canonical TS queue: work already
     // pending at frame start, then each Account's first accepted input/local
     // touch. A BTree/radix key order must never become flat-outbox order.
-    let input_touches =
-        interleave_account_touch_positions(input_touch_positions, &kernel.proposal_origins)?;
-    let mut touch_candidates = input_touches
-        .iter()
-        .copied()
-        .chain(touch_candidates)
-        .collect::<Vec<_>>();
+    let mut touch_candidates =
+        interleave_account_touch_positions(input_touch_positions, &kernel.proposal_origins)?
+            .into_iter()
+            .chain(touch_candidates)
+            .collect::<Vec<_>>();
     let proposal_work = order_proposal_work_by_first_touch(
         proposal_work,
         &initially_proposable,
@@ -3975,13 +4150,9 @@ fn apply_resident_entity_round_core_attempt(
     )?;
     let proposal_work = select_cross_j_proposal_work(
         accounts,
-        &kernel.state.entity_id,
+        &kernel.state,
         proposal_work,
-        &kernel
-            .account_creates
-            .iter()
-            .map(|seed| seed.account_id)
-            .collect(),
+        &held_accounts,
         &request.cross_j_opening_sibling_views,
         cross_j_setup_in_frame,
     )?;
@@ -3996,7 +4167,6 @@ fn apply_resident_entity_round_core_attempt(
             j_height: kernel.state.last_finalized_j_height,
             creates: std::mem::take(&mut kernel.account_creates),
             envelope_updates,
-            unsigned_settlement_txs,
             proposal_work,
             checkpoint_due: request.checkpoint_due,
             post_accounts: request.post_accounts,
@@ -4090,13 +4260,26 @@ fn apply_resident_entity_round_core_attempt(
         .chain(outbound.touched.iter())
         .map(|(account_id, _)| *account_id)
         .collect::<BTreeSet<_>>();
-    // A moved Account leaf is broader than a TS Runtime storage touch:
-    // Entity-owned envelope writes (for example `prepareDispute`) are already
-    // committed by the Entity root but do not create Account-history rows.
-    // Only transitions that TS exposes through `accountChanges` or an actual
-    // Account proposal are candidates; the intersection rejects no-op work.
+    // TS names the Accounts of each phase first. Every other one that the frame claimed follows, a resent
+    // one too: the signed root covers it, so the next checkpoint must hold it. A marker claims no Account
+    // that has nothing to send again.
+    let sends = outbound.proposals.iter().map(|row| row.account_id);
+    let sends = sends.collect::<BTreeSet<_>>();
+    let mut idle = BTreeSet::new();
+    for counterparty in &resend_pending_proposals {
+        idle.insert(account_id(counterparty)?);
+    }
     let account_touch_order = canonical_account_touch_order(
-        input_touches.into_iter().chain(touch_candidates),
+        leading_touches
+            .into_iter()
+            .chain(touch_candidates)
+            .chain(envelope_writes)
+            .chain(
+                actual_touches
+                    .iter()
+                    .copied()
+                    .filter(|id| !idle.contains(id) || sends.contains(id)),
+            ),
         &actual_touches,
     );
     let finalize_micros = phase_started.elapsed().as_micros();
@@ -4146,7 +4329,6 @@ fn apply_resident_entity_round_core_attempt(
         j_outputs: kernel.j_outputs,
         account_touch_order,
         pending_settlement_hankos,
-        rejected_inbound_inputs,
         proposal_work: kernel.proposal_work,
     })
 }
@@ -4207,7 +4389,7 @@ mod tests {
             ("peer".to_owned(), Mutation::ClearRebalanceActiveQuote),
         ];
         assert_eq!(
-            orderbook_activity(local.iter().chain(&ingress)),
+            account_activity(&[&local[..], &ingress].concat()),
             BTreeMap::from([("bid", false), ("ask", false), ("final", false)])
         );
     }
@@ -4298,7 +4480,7 @@ mod tests {
             operation_index: position,
             account_id: AccountId::from_bytes([account; 32]),
             verdict: AccountInputVerdict::AckAccepted { height: 1 },
-            force_ack: None,
+            response: None,
             rebalance_work_after_input: ready,
         };
         let first = row(0, 0xbb, true);
@@ -4496,7 +4678,6 @@ mod tests {
             j_height: 100,
             creates: Vec::new(),
             envelope_updates: Vec::new(),
-            unsigned_settlement_txs: Vec::new(),
             proposal_work,
             checkpoint_due: false,
             post_accounts: false,
@@ -4513,8 +4694,12 @@ mod tests {
         enter_setup_barrier_test_round(&mut accounts, &owner, base_root);
         let held = select_cross_j_proposal_work(
             &mut accounts,
-            &owner.to_string(),
-            vec![(account, vec![admitted.clone()], OBLIGATION_NONE)],
+            &EntityStateSlice::empty(owner.to_string(), 0),
+            vec![(
+                account,
+                vec![admitted.clone()],
+                AccountResponseObligation::NONE,
+            )],
             &BTreeSet::new(),
             &[],
             true,
@@ -4535,8 +4720,8 @@ mod tests {
         enter_setup_barrier_test_round(&mut accounts, &owner, setup_result.accounts_root);
         let released = select_cross_j_proposal_work(
             &mut accounts,
-            &owner.to_string(),
-            vec![(account, Vec::new(), OBLIGATION_NONE)],
+            &EntityStateSlice::empty(owner.to_string(), 0),
+            vec![(account, Vec::new(), AccountResponseObligation::NONE)],
             &BTreeSet::new(),
             &[],
             false,
@@ -4548,36 +4733,6 @@ mod tests {
             .expect("next-frame outbound");
         assert_eq!(next_result.proposals.len(), 1);
         assert!(next_result.proposals[0].proposed.is_some());
-    }
-
-    #[test]
-    fn local_opening_view_is_required_except_for_same_round_creation() {
-        let existing = account_id(&format!("0x{}", "11".repeat(32))).expect("existing");
-        let created = account_id(&format!("0x{}", "22".repeat(32))).expect("created");
-        let missing = account_id(&format!("0x{}", "33".repeat(32))).expect("missing");
-        let mut mempools = HashMap::from([(
-            existing,
-            vec![AccountTx::SwapCancelRequest {
-                offer_id: "ordinary".into(),
-            }],
-        )]);
-        let created_accounts = BTreeSet::from([created]);
-
-        assert_eq!(
-            take_local_opening_mempool(&mut mempools, existing, &created_accounts)
-                .expect("existing view")
-                .len(),
-            1
-        );
-        assert!(
-            take_local_opening_mempool(&mut mempools, created, &created_accounts)
-                .expect("same-round create")
-                .is_empty()
-        );
-        assert!(matches!(
-            take_local_opening_mempool(&mut mempools, missing, &created_accounts),
-            Err(ResidentEntityError::CrossJLocalAccountViewMissing { .. })
-        ));
     }
 
     #[test]
@@ -4633,8 +4788,8 @@ mod tests {
             account_id("0xb08ede7cef128e8ea974eb0cafb00b35127a2563f4f08bab4c1b7ef0b26fdb12")
                 .expect("second H324 target");
         let post_stage_membership_order = vec![
-            (second, Vec::new(), OBLIGATION_NONE),
-            (first, Vec::new(), OBLIGATION_ACK),
+            (second, Vec::new(), AccountResponseObligation::NONE),
+            (first, Vec::new(), AccountResponseObligation::ACK),
         ];
 
         let ordered =
@@ -4680,9 +4835,9 @@ mod tests {
         let primed = AccountId::from_bytes([0x11; 32]);
         let proposals = order_proposal_work_by_first_touch(
             vec![
-                (inbound, Vec::new(), OBLIGATION_ACK),
-                (credit, Vec::new(), OBLIGATION_NONE),
-                (primed, Vec::new(), OBLIGATION_NONE),
+                (inbound, Vec::new(), AccountResponseObligation::ACK),
+                (credit, Vec::new(), AccountResponseObligation::NONE),
+                (primed, Vec::new(), AccountResponseObligation::NONE),
             ],
             &[primed],
             &touches,
@@ -4791,6 +4946,7 @@ mod tests {
             secret_ack_pending: false,
             secret_ack_started_at: None,
             secret_ack_deadline_at: None,
+            revealed_on_chain: false,
             pending_fee: None,
             created_timestamp: 1,
         }
@@ -4833,26 +4989,12 @@ mod tests {
                 secret_ack_pending: false,
                 secret_ack_started_at: None,
                 secret_ack_deadline_at: None,
+                revealed_on_chain: false,
                 pending_fee: None,
                 created_timestamp: 1_000,
             })
             .expect("pending route");
-        let transition = crate::kernel::EntityTransitionResult {
-            state,
-            account_creates: Vec::new(),
-            proposal_work: Vec::new(),
-            proposal_origins: Vec::new(),
-            proposal_tx_origins: Vec::new(),
-            outputs: Vec::new(),
-            local_events: Vec::new(),
-            non_mutating_wake_targets: Vec::new(),
-            routed_entity_outputs: Vec::new(),
-            j_outputs: Vec::new(),
-            local_hashes_to_sign: Vec::new(),
-            account_envelope_mutations: Vec::new(),
-            paybook_changes,
-            orderbook_deltas: Vec::new(),
-        };
+        let transition = crate::kernel::EntityTransitionResult::unchanged(state, paybook_changes);
         let mut accumulated = EntityTransitionAccumulator::default();
         let state = accumulated.merge(transition, None);
 

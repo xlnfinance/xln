@@ -154,8 +154,10 @@ pub fn decode_canonical_lending_state(v: &V) -> Result<LendingState, E> {
                 return Err(err("LENDING_WITHDRAWAL_ORDER_INVALID"));
             }
             let opened = number(v, "createdAt")?;
-            if number(v, "updatedAt")? < opened
-                || number(v, "termMs")? == 0
+            // Never compared with createdAt: an Account clock may step back
+            // between two frames.
+            number(v, "updatedAt")?;
+            if number(v, "termMs")? == 0
                 || opened
                     .checked_add(number(v, "termMs")?)
                     .is_none_or(|v| v > MAX_CLOCK)
@@ -194,99 +196,19 @@ pub fn decode_canonical_lending_state(v: &V) -> Result<LendingState, E> {
     Ok(book)
 }
 
-/// Raw signed policy fields are checked before deriving the Account epoch.
-pub fn policy_input(v: &V, facility: bool) -> Result<(), E> {
-    let fields = if facility {
-        vec![
-            ("borrowerEntityId", 0),
-            ("tokenId", 1),
-            ("termId", 0),
-            ("maxPrincipal", 2),
-            ("expiresAt", 1),
-        ]
-    } else {
-        vec![
-            ("chainId", 1),
-            ("depositoryAddress", 0),
-            ("tokenId", 1),
-            ("termId", 0),
-            ("savingsInterestBps", 1),
-            ("loanInterestBps", 1),
-            ("loanLateMs", 1),
-            ("expiresAt", 1),
-        ]
-    };
-    let V::Object(rows) = v else {
-        return Err(err("LENDING_POLICY_INPUT_DATA"));
-    };
-    let missing = fields
-        .iter()
-        .filter(|(k, _)| !rows.iter().any(|(key, _)| key == k))
-        .map(|(k, _)| *k)
-        .collect::<Vec<_>>();
-    let mut extra = rows
-        .iter()
-        .filter(|(k, _)| !fields.iter().any(|(key, _)| k == key))
-        .map(|(k, _)| k.as_str())
-        .collect::<Vec<_>>();
-    extra.sort();
-    if !missing.is_empty() || !extra.is_empty() {
-        return Err(err(format!(
-            "LENDING_POLICY_INPUT_DATA_FIELDS:missing={}:extra={}",
-            if missing.is_empty() {
-                "none".into()
-            } else {
-                missing.join(",")
-            },
-            if extra.is_empty() {
-                "none".into()
-            } else {
-                extra.join(",")
-            }
-        )));
+/// The value ranges of a bank policy command; its fields are checked by the schema table.
+pub fn policy_ranges(v: &V, facility: bool) -> Result<(), E> {
+    if !facility {
+        return validate_terms(v);
     }
-    for (key, kind) in fields {
-        let code = format!("LENDING_POLICY_INPUT_DATA_{}", key.to_uppercase());
-        let raw = get(v, key)?;
-        match kind {
-            0 => {
-                if !matches!(raw,V::String(s)if !s.is_empty()) {
-                    return Err(err(code));
-                }
-            }
-            1 => {
-                if number(v, key).is_err() {
-                    let rendered = match raw {
-                        V::Number(n) => n.as_str().to_string(),
-                        V::String(s) => s.clone(),
-                        V::Null => "null".into(),
-                        _ => "undefined".into(),
-                    };
-                    return Err(err(format!("{code}:{rendered}")));
-                }
-            }
-            _ => {
-                if !matches!(raw, V::BigInt(_)) {
-                    return Err(err(code));
-                }
-            }
-        }
+    if big(v, "maxPrincipal")?.sign() == num_bigint::Sign::Minus {
+        return Err(err("LENDING_FACILITY_AMOUNT_INVALID"));
     }
-    let term = text(v, "termId")?;
-    if !matches!(term, "1h" | "1d" | "1m") && (facility || term != "demand") {
-        return Err(err("LENDING_POLICY_INPUT_DATA_TERMID_VALUE"));
+    if !hex_id(text(v, "borrowerEntityId")?, 64) {
+        return Err(err("LENDING_FACILITY_BORROWER_INVALID"));
     }
-    if facility {
-        let amount = big(v, "maxPrincipal")?;
-        if amount < 0.into() || amount > (num_bigint::BigInt::from(1) << 256) - 1 {
-            return Err(err("LENDING_FACILITY_AMOUNT_INVALID"));
-        }
-        if !hex_id(text(v, "borrowerEntityId")?, 64) {
-            return Err(err("LENDING_FACILITY_BORROWER_INVALID"));
-        }
-        if number(v, "tokenId")? == 0 {
-            return Err(err("LENDING_POLICY_TOKEN_INVALID:0"));
-        }
+    if number(v, "tokenId")? == 0 {
+        return Err(err("LENDING_POLICY_TOKEN_INVALID:0"));
     }
     Ok(())
 }

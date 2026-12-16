@@ -7,7 +7,7 @@
 //! before a second uncommitted frame can exist, and publication order is the
 //! same FIFO the serial path had.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -17,9 +17,7 @@ use xln_rscore_batch::{AccountId, ResidentAccountStatusView};
 use xln_rscore_engine::TokenId;
 
 use crate::storage::native::RecoveredWalFrame;
-use crate::storage::native::{
-    DurableRuntimeFrame, NativeRuntimeStore, NativeStorageError, NativeStorageTimings,
-};
+use crate::storage::native::{NativeRuntimeStore, NativeStorageError, NativeStorageTimings};
 use crate::transport::{
     DirectOutboxPublisher, DirectOutboxPublisherConfig, InboundSessionTable, PublicationBacklog,
     PublicationReport, RuntimeTransportError, derive_local_runtime_id,
@@ -107,6 +105,7 @@ pub struct RuntimeProcessTimings {
 pub struct RuntimeDurableCommitments {
     pub height: u64,
     pub runtime_frame_hash: [u8; 32],
+    pub replica_meta_digest: [u8; 32],
     /// Present at the configured hash cadence. Exact mixed replay requires every height.
     pub canonical_state_hash: Option<[u8; 32]>,
     pub post_state_hash: [u8; 32],
@@ -175,8 +174,17 @@ pub struct DurableRuntimeProcessor {
     /// Fine-grained timers are diagnostic-only and disabled on the live hot
     /// path unless the existing Runtime profiling gate is explicitly enabled.
     profile: bool,
+    profile_admission: ProfileAdmission,
     poisoned: bool,
     local_profiles: Option<LocalProfilePublication>,
+}
+
+/// Transport work on the writer before the Runtime apply timer starts.
+#[derive(Default)]
+struct ProfileAdmission {
+    verified: u64,
+    verification: Duration,
+    installation: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,6 +212,12 @@ struct CommitOutcome {
 
 type CheckpointRowsResult = Result<BTreeMap<Vec<u8>, Vec<u8>>, DurableRuntimeProcessorError>;
 
+struct ProjectionInputs {
+    checkpoint_due: bool,
+    retained: Vec<Value>,
+    completed: PublicationReport,
+}
+
 enum CommitterCommand {
     AdapterStorageHead(Sender<Result<Value, DurableRuntimeProcessorError>>),
     AdapterRestoreSources(
@@ -218,10 +232,14 @@ enum CommitterCommand {
     ),
     RetryPublication(Sender<Result<Option<RuntimeProcessReport>, DurableRuntimeProcessorError>>),
     HasPendingPublication(Sender<bool>),
+    PendingPublicationRows(Sender<Result<Vec<Value>, DurableRuntimeProcessorError>>),
     Backlog(Sender<(PublicationBacklog, u64)>),
     AttachInboundSessions(InboundSessionTable),
     SetDeliveryReady(bool, Sender<Result<(), RuntimeTransportError>>),
-    CheckpointDue(u64, Sender<bool>),
+    PrepareProjection(
+        u64,
+        Sender<Result<ProjectionInputs, DurableRuntimeProcessorError>>,
+    ),
     CheckpointRows(Sender<CheckpointRowsResult>),
     ReadDurableFrame(
         u64,
@@ -255,7 +273,8 @@ struct Committer {
     store: NativeRuntimeStore,
     publisher: DirectOutboxPublisher,
     publication_target: PublicationTarget,
-    pending_publications: VecDeque<DurableRuntimeFrame>,
+    /// Staged on open, first flushed after attaching authenticated sessions.
+    recovered: Option<PublicationReport>,
     profile: bool,
     /// A storage failure is terminal: after it, every command answers
     /// `Poisoned` and no further byte is written.
@@ -294,7 +313,8 @@ impl Committer {
                     }
                     if matches!(
                         outcome,
-                        Err(DurableRuntimeProcessorError::Storage(_)
+                        Err(DurableRuntimeProcessorError::Transport(_)
+                            | DurableRuntimeProcessorError::Storage(_)
                             | DurableRuntimeProcessorError::PublicationState
                             | DurableRuntimeProcessorError::LocalProfiles(_))
                     ) {
@@ -311,10 +331,30 @@ impl Committer {
                     } else {
                         self.retry_publication()
                     };
+                    // Transient socket failures remain queued by the publisher.
+                    // A failure here invalidates the committer's view of HEAD.
+                    if result.is_err() {
+                        self.failed = true;
+                    }
                     let _ = reply.send(result);
                 }
                 CommitterCommand::HasPendingPublication(reply) => {
-                    let _ = reply.send(!self.pending_publications.is_empty());
+                    let _ = reply.send(
+                        self.failed || self.recovered.is_some() || self.publisher.has_unstaged(),
+                    );
+                }
+                CommitterCommand::PendingPublicationRows(reply) => {
+                    let result = if self.failed {
+                        Err(DurableRuntimeProcessorError::Poisoned)
+                    } else {
+                        self.publisher
+                            .pending_rows_at_head(&mut self.store)
+                            .map_err(Into::into)
+                    };
+                    if result.is_err() {
+                        self.failed = true;
+                    }
+                    let _ = reply.send(result);
                 }
                 CommitterCommand::Backlog(reply) => {
                     let _ = reply.send((self.publisher.backlog(), self.store.retained_wal_bytes()));
@@ -330,8 +370,12 @@ impl Committer {
                     };
                     let _ = reply.send(result);
                 }
-                CommitterCommand::CheckpointDue(height, reply) => {
-                    let _ = reply.send(self.store.checkpoint_due(height));
+                CommitterCommand::PrepareProjection(height, reply) => {
+                    let result = self.prepare_projection(height);
+                    if result.is_err() {
+                        self.failed = true;
+                    }
+                    let _ = reply.send(result);
                 }
                 CommitterCommand::CheckpointRows(reply) => {
                     let result = if self.failed {
@@ -374,12 +418,38 @@ impl Committer {
         }
     }
 
+    fn prepare_projection(
+        &mut self,
+        height: u64,
+    ) -> Result<ProjectionInputs, DurableRuntimeProcessorError> {
+        if self.failed {
+            return Err(DurableRuntimeProcessorError::Poisoned);
+        }
+        // This runs on the writer behind the previous fsync. A completion
+        // arriving later is reflected by the following frame, never by
+        // rewriting an already committed digest.
+        let (retained, completed) = self.publisher.prior_outputs(&mut self.store)?;
+        Ok(ProjectionInputs {
+            checkpoint_due: self.store.checkpoint_due(height),
+            retained,
+            completed,
+        })
+    }
+
     fn commit_one(
         &mut self,
-        encoded: crate::storage::native::EncodedRuntimeFrame,
+        mut encoded: crate::storage::native::EncodedRuntimeFrame,
         post_commit_j_attempts: Vec<crate::j_submit::DurableJAttempt>,
         profiles: Option<CommittedProfiles>,
     ) -> Result<CommitOutcome, DurableRuntimeProcessorError> {
+        // Reject malformed and individually unsendable envelopes before fsync.
+        // Nothing dispatches until append returns the matching durable token.
+        let preparation = Instant::now();
+        let prepared = match self.publication_target {
+            PublicationTarget::WebSocket => Some(self.publisher.prepare_snapshot(&mut encoded)?),
+            PublicationTarget::ReplayValidateOnly => None,
+        };
+        let preparation_elapsed = preparation.elapsed();
         let storage_started = Instant::now();
         let (durable, storage_timings) = self.store.append_encoded_frame(encoded, self.profile)?;
         let storage_elapsed = storage_started.elapsed();
@@ -392,18 +462,25 @@ impl Committer {
                 .publish_profiles(profiles)
                 .map_err(DurableRuntimeProcessorError::LocalProfiles)?;
         }
-        self.pending_publications.push_back(durable);
         let publication_started = Instant::now();
-        let mut publication = RuntimeProcessReport::default();
-        while !self.pending_publications.is_empty() {
-            let report = self.publish_pending()?;
-            merge_publication_report(&mut publication, report)?;
-        }
+        let publication = match prepared {
+            None => process_report(self.publisher.validate_durable(&mut self.store, &durable)?),
+            Some(batch) => {
+                self.recovered = None;
+                process_report(self.publisher.publish_snapshot(
+                    &mut self.store,
+                    &durable,
+                    batch,
+                    preparation_elapsed,
+                    true,
+                )?)
+            }
+        };
         Ok(CommitOutcome {
             height,
             publication,
             storage_elapsed,
-            publication_elapsed: publication_started.elapsed(),
+            publication_elapsed: preparation_elapsed + publication_started.elapsed(),
             storage_timings,
             committer_busy_elapsed: Duration::ZERO,
             committer_idle_elapsed: Duration::ZERO,
@@ -411,49 +488,38 @@ impl Committer {
         })
     }
 
+    fn recover_publications(
+        store: &mut NativeRuntimeStore,
+        publisher: &mut DirectOutboxPublisher,
+        target: PublicationTarget,
+    ) -> Result<Option<PublicationReport>, DurableRuntimeProcessorError> {
+        let Some(frame) = store.durable_outbox_for_resend()? else {
+            return Ok(None);
+        };
+        match target {
+            PublicationTarget::WebSocket => {
+                Ok(Some(publisher.install_snapshot(store, &frame, false)?))
+            }
+            PublicationTarget::ReplayValidateOnly => {
+                publisher.validate_durable(store, &frame)?;
+                Ok(None)
+            }
+        }
+    }
+
     fn retry_publication(
         &mut self,
     ) -> Result<Option<RuntimeProcessReport>, DurableRuntimeProcessorError> {
-        let mut aggregate = RuntimeProcessReport::default();
-        let retried = self.publisher.retry_pending()?;
+        let retried = self.publisher.retry_snapshot(&mut self.store)?;
+        let mut aggregate = self
+            .recovered
+            .take()
+            .map(process_report)
+            .unwrap_or_default();
         if retried.rows_published > 0 {
             merge_publication_report(&mut aggregate, process_report(retried))?;
         }
-        while !self.pending_publications.is_empty() {
-            if !self.front_is_stageable()? {
-                break;
-            }
-            let report = self.publish_pending()?;
-            merge_publication_report(&mut aggregate, report)?;
-        }
-        if aggregate.durable_height.is_none() {
-            return Ok(None);
-        }
-        Ok(Some(aggregate))
-    }
-
-    fn front_is_stageable(&mut self) -> Result<bool, DurableRuntimeProcessorError> {
-        let Some(durable) = self.pending_publications.front() else {
-            return Ok(true);
-        };
-        Ok(self.publisher.can_stage(&mut self.store, durable)?)
-    }
-
-    fn publish_pending(&mut self) -> Result<RuntimeProcessReport, DurableRuntimeProcessorError> {
-        let durable = self
-            .pending_publications
-            .front()
-            .ok_or(DurableRuntimeProcessorError::PublicationState)?;
-        let report = match self.publication_target {
-            PublicationTarget::WebSocket => {
-                self.publisher.publish_durable(&mut self.store, durable)?
-            }
-            PublicationTarget::ReplayValidateOnly => {
-                self.publisher.validate_durable(&mut self.store, durable)?
-            }
-        };
-        self.pending_publications.pop_front();
-        Ok(process_report(report))
+        Ok(aggregate.durable_height.map(|_| aggregate))
     }
 }
 
@@ -525,7 +591,6 @@ impl DurableRuntimeProcessor {
                 derived: derived_runtime_id,
             });
         }
-        let pending_publications = VecDeque::from(store.durable_frames_for_resend()?);
         let mut publisher_config = DirectOutboxPublisherConfig::production(
             source_seed,
             source_signer_label.into_inner(),
@@ -542,14 +607,16 @@ impl DurableRuntimeProcessor {
             publisher_config =
                 publisher_config.with_local_entity(&state.entity.entity_id, &live.signer_id)?;
         }
-        let publisher = DirectOutboxPublisher::new(publisher_config)?;
+        let mut publisher = DirectOutboxPublisher::new(publisher_config)?;
+        let recovered =
+            Committer::recover_publications(&mut store, &mut publisher, publication_target)?;
         let profile = matches!(publication_target, PublicationTarget::ReplayValidateOnly)
             || super::projection::runtime_profile_enabled();
         let committer = Committer {
             store,
             publisher,
             publication_target,
-            pending_publications,
+            recovered,
             profile,
             failed: false,
         };
@@ -572,6 +639,7 @@ impl DurableRuntimeProcessor {
             },
             in_flight: None,
             profile,
+            profile_admission: ProfileAdmission::default(),
             poisoned: false,
             local_profiles: None,
         })
@@ -727,10 +795,10 @@ impl DurableRuntimeProcessor {
         crate::install_custody_key(&mut replica.entity_import_keys, signer, key)
     }
 
-    pub(super) fn hydrate_live_token_catalogs(&mut self) -> Result<(), String> {
+    pub(super) fn validate_live_token_catalogs(&self) -> Result<(), String> {
         self.ensure_healthy().map_err(|error| error.to_string())?;
-        let replica = self.replica.as_mut().ok_or("RUNTIME_REPLICA_MISSING")?;
-        crate::j_watcher::hydrate_live_catalogs(replica.durable.j_replicas_mut())
+        let replica = self.replica.as_ref().ok_or("RUNTIME_REPLICA_MISSING")?;
+        crate::j_watcher::validate_live_catalogs(replica.durable.j_replicas())
             .map_err(|error| error.to_string())
     }
 
@@ -838,6 +906,7 @@ impl DurableRuntimeProcessor {
         profile: &serde_json::Value,
     ) -> Result<(), DurableRuntimeProcessorError> {
         self.ensure_healthy()?;
+        let started = self.profile.then(Instant::now);
         let entity_id = super::profile_route::profile_entity_id(profile)
             .map_err(|error| DurableRuntimeProcessorError::Projection(error.to_string()))?;
         let replica = self
@@ -866,11 +935,17 @@ impl DurableRuntimeProcessor {
             authority.as_ref(),
         )
         .map_err(|error| DurableRuntimeProcessorError::Projection(error.to_string()))?;
-        self.routes = self
-            .routes
-            .with_verified_profile(verified)
-            .map_err(|error| DurableRuntimeProcessorError::Projection(error.to_string()))?;
-        Ok(())
+        let verified_at = self.profile.then(Instant::now);
+        let result = self.routes.install_verified_profile(verified);
+        if let (Some(start), Some(end)) = (started, verified_at) {
+            let sample = &mut self.profile_admission;
+            sample.verified = sample.verified.saturating_add(1);
+            sample.verification = sample
+                .verification
+                .saturating_add(end.duration_since(start));
+            sample.installation = sample.installation.saturating_add(end.elapsed());
+        }
+        result.map_err(|error| DurableRuntimeProcessorError::Projection(error.to_string()))
     }
 
     /// Transport-authenticated signed Profile metadata; never checkpoint or financial state.
@@ -1006,6 +1081,16 @@ impl DurableRuntimeProcessor {
             .replica
             .take()
             .ok_or(DurableRuntimeProcessorError::Poisoned)?;
+        if self.profile && self.profile_admission.verified != 0 {
+            let admission = std::mem::take(&mut self.profile_admission);
+            eprintln!(
+                "RSCORE_PROFILE_ADMISSION after_height={} verified={} verify_micros={} install_micros={}",
+                replica.state.height,
+                admission.verified,
+                admission.verification.as_micros(),
+                admission.installation.as_micros()
+            );
+        }
         let apply_started = Instant::now();
         let mut applied = match apply(replica) {
             Ok(applied) => applied,
@@ -1037,12 +1122,21 @@ impl DurableRuntimeProcessor {
         let projection_started = Instant::now();
         // Query only after the previous fsync has completed: cadence belongs
         // to the durable Runtime HEAD, not each Entity's last active frame.
+        let mut completed = PublicationReport::default();
+        let mut retained_replay_outbox = retained_replay_outbox;
         let materialize_runtime = if applied.applied_frame.is_some() {
             let height = applied.replica.state.height;
-            match self.committer_call(|reply| CommitterCommand::CheckpointDue(height, reply)) {
-                Ok(due) => due,
-                Err(error) => return self.fail_stop(error),
+            let inputs = match self
+                .committer_call(|reply| CommitterCommand::PrepareProjection(height, reply))
+            {
+                Ok(Ok(inputs)) => inputs,
+                Ok(Err(error)) | Err(error) => return self.fail_stop(error),
+            };
+            if !exact_replay {
+                retained_replay_outbox = RetainedReplayOutbox::from_live(inputs.retained);
             }
+            completed = inputs.completed;
+            inputs.checkpoint_due
         } else {
             false
         };
@@ -1067,9 +1161,11 @@ impl DurableRuntimeProcessor {
             applied,
             &self.routes,
             prior_checkpoint_rows.as_ref(),
-            materialize_runtime,
-            capture_replay_diagnostics,
-            exact_replay,
+            super::projection::ProjectionMode {
+                materialize_runtime,
+                capture_replay_diagnostics,
+                exact_replay,
+            },
             retained_replay_outbox,
         ) {
             Ok(projected) => projected,
@@ -1126,6 +1222,8 @@ impl DurableRuntimeProcessor {
         self.in_flight = Some(commit_height);
         let mut report = RuntimeProcessReport::default();
         merge_commit_outcome(&mut report, drained)?;
+        report.outputs_published += completed.rows_published;
+        report.envelopes_published += completed.envelopes_published;
         report.timings.barrier_wait_for_previous_commit = barrier_wait_for_previous_commit;
         report.commitments = Some(projected.commitments);
         report.account_commits = projected.account_commits;
@@ -1155,7 +1253,7 @@ impl DurableRuntimeProcessor {
         Ok(report)
     }
 
-    /// Resume every durable flat-outbox frame in height order after a socket
+    /// Resume the latest durable flat outbox in positional order after a socket
     /// failure or process restart. There is deliberately no delivery ACK or
     /// persisted delivered bit: a crash may resend, and bilateral Account
     /// consensus de-duplicates. A row whose targets are not yet publishable
@@ -1167,11 +1265,22 @@ impl DurableRuntimeProcessor {
         self.committer_call(CommitterCommand::RetryPublication)?
     }
 
+    /// Unstaged work (including parked WAL rows). Already admitted writes
+    /// and halves awaiting another frame are observable via publication_backlog.
     pub fn has_pending_publication(&self) -> bool {
         // A dead committer reports pending so callers gate instead of racing
         // toward the error the next process call will surface.
         self.committer_call(CommitterCommand::HasPendingPublication)
             .unwrap_or(true)
+    }
+
+    /// Ordered, verified survivors of the latest fsynced outbox, including
+    /// held halves and writes whose completion has not been collected yet.
+    /// This cold-path observation never sends or retires rows. Call
+    /// retry_publication first when the latest completions are needed.
+    pub fn pending_publication_rows(&self) -> Result<Vec<Value>, DurableRuntimeProcessorError> {
+        self.ensure_healthy()?;
+        self.committer_call(CommitterCommand::PendingPublicationRows)?
     }
 
     pub fn publication_backlog(&self) -> PublicationBacklog {
@@ -1228,7 +1337,7 @@ fn recover_outbox_routes(
         .values()
         .map(|state| state.entity.entity_id.trim().to_ascii_lowercase())
         .collect::<std::collections::BTreeSet<_>>();
-    for height in 1..=store.latest_height() {
+    for height in store.first_route_height()?..=store.latest_height() {
         for (index, row) in store.read_outputs_at(height)?.iter().enumerate() {
             let value = crate::decode_storage_payload(row).map_err(|error| {
                 DurableRuntimeProcessorError::Route(format!(
@@ -1430,3 +1539,7 @@ mod timing_tests {
         assert_eq!(report.timings.committer_idle, Duration::from_micros(40));
     }
 }
+
+#[cfg(test)]
+#[path = "tests/deferred_publication.rs"]
+mod deferred_publication;

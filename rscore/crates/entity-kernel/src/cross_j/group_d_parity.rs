@@ -10,6 +10,8 @@ use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 use super::*;
 use crate::local_financial::LocalAccountFinancialView;
 
+mod refusals;
+
 const FIXTURE: &str = include_str!("../../../../fixtures/cross-j-entity-kinds/group-d-v1.json");
 
 #[derive(Deserialize)]
@@ -153,17 +155,17 @@ fn state(projection: &StateProjection) -> EntityStateSlice {
     state
 }
 
-fn authority(case: &Case) -> EntityFrameAuthority {
+fn authority(signer_id: &str, jurisdiction: &Value) -> EntityFrameAuthority {
     EntityFrameAuthority {
         config: crate::EntityConsensusConfig {
             mode: crate::ConsensusMode::ProposerBased,
             threshold: 1,
-            validators: vec![case.signer_id.clone()],
-            shares: BTreeMap::from([(case.signer_id.clone(), 1)]),
-            jurisdiction: Some(canonical(&case.authority_jurisdiction)),
+            validators: vec![signer_id.to_string()],
+            shares: BTreeMap::from([(signer_id.to_string(), 1)]),
+            jurisdiction: Some(canonical(jurisdiction)),
         },
         leader_state: crate::EntityLeaderState {
-            active_validator_id: case.signer_id.clone(),
+            active_validator_id: signer_id.to_string(),
             view: 0,
             changed_at_height: 0,
         },
@@ -206,16 +208,21 @@ fn empty_account_view(owner_is_left: bool) -> LocalAccountFinancialView {
         settlement_transition_pending: false,
         settlement_execution: Err("group-d fixture has no settlement".into()),
         rebalance_active_quote: None,
+        submitted_rebalance_tokens: Vec::new(),
         htlc_locks: BTreeMap::new(),
         pending_htlc_lock_ids: Default::default(),
         pulls: BTreeMap::new(),
         swap_offers: BTreeMap::new(),
         pending_cross_pull_close_ids: BTreeSet::new(),
+        outstanding_txs: 0,
+        staged: Vec::new(),
+        pull_preflights: Vec::new(),
+        delta_token_ids: Vec::new(),
         dispute: None,
     }
 }
 
-fn account_views(
+fn held_account_views(
     case_name: &str,
     state: &EntityStateSlice,
     transaction: &CanonicalEntityTx,
@@ -245,32 +252,20 @@ fn account_views(
                 &route,
                 "sourceDisputeConfig",
             )
-            .expect("signed source clock");
+            .unwrap_or((10, 10));
             view.dispute_config =
                 xln_rscore_engine::AccountDisputeConfig::new(u64::from(left), u64::from(right))
                     .unwrap();
         }
         if case_name == "crossJurisdictionForceSiblingDispute" {
             view.dispute = Some(xln_rscore_batch::ResidentAccountDisputeView {
-                lending_claim_ids: Vec::new(),
-                status: "active".into(),
-                dispute_prepare: None,
-                active_dispute: None,
-                local_dispute: None,
-                pending_dispute: None,
-                counterparty_dispute: None,
-                proof_body: Err("unused without counterparty Hanko".into()),
-                j_nonce: 0,
                 owner_is_left: view.owner_side == Side::Left,
-                clause_evaluator: None,
-                payment_hashlocks: Vec::new(),
                 pull_ids: field(&route, "sourcePull")
                     .and_then(|pull| text(pull, "pullId"))
                     .map(|pull_id| vec![pull_id.to_string()])
                     .unwrap_or_default(),
                 pull_count: usize::from(field(&route, "sourcePull").is_some()),
-                swap_offers: Vec::new(),
-                pending_swap_fill_ratios: BTreeMap::new(),
+                ..crate::local_financial::test_fixtures::dispute_view()
             });
         }
         if source_hub.as_deref() == Some(&local) && source_user.as_deref() == Some(account_id) {
@@ -319,6 +314,30 @@ fn account_views(
         views.insert(account_id.clone(), view);
     }
     views
+}
+
+/// What the resident round supplies: only the Accounts and offers planning asked for.
+fn account_views(
+    case_name: &str,
+    state: &EntityStateSlice,
+    transaction: &CanonicalEntityTx,
+) -> BTreeMap<String, LocalAccountFinancialView> {
+    let mut held = held_account_views(case_name, state, transaction);
+    if transaction.kind == EntityTxKind::CrossJurisdictionForceSiblingDispute {
+        return held; // planned with the disputes
+    }
+    cross_jurisdiction_account_view_requests(state, std::slice::from_ref(transaction))
+        .unwrap_or_else(|error| panic!("{case_name}: planning judged the command: {error:?}"))
+        .into_iter()
+        .map(|request| {
+            let mut view = held
+                .remove(&request.account_id)
+                .unwrap_or_else(|| panic!("{case_name}: no Account {}", request.account_id));
+            view.swap_offers
+                .retain(|id, _| request.swap_offer_ids.contains(id));
+            (request.account_id, view)
+        })
+        .collect()
 }
 
 fn root(collection: &Option<EntityCanonicalCollection>) -> Option<String> {
@@ -420,6 +439,7 @@ fn assert_outbox(case: &Case, actual: &CrossJurisdictionApplyResult) {
             let LocalEntityOutputTx::Projected(actual_tx) = actual_tx else {
                 panic!("{} unexpected AccountInput output", case.name);
             };
+            crate::require_entity_tx_schema(actual_tx).expect("the receiver admits our command");
             assert_eq!(
                 format!(
                     "0x{}",
@@ -546,6 +566,62 @@ fn assert_force_sibling_dispute(case: &Case) {
 }
 
 #[test]
+fn after_the_source_deadline_only_an_unfilled_order_queues_both_closes() {
+    let fixture: Fixture = serde_json::from_str(FIXTURE).unwrap();
+    for name in [
+        "orderbookSweepCrossJurisdiction",
+        "requestCrossJurisdictionClear",
+    ] {
+        let case = fixture.cases.iter().find(|case| case.name == name).unwrap();
+        let transaction = tx(&case.tx);
+        let mut state = state(&case.before);
+        let [(id, route)] = case.before.cross_jurisdiction_swaps.entries.as_slice() else {
+            panic!("expected one route");
+        };
+        let deadline = route["sourcePull"]["deadline"].as_u64().unwrap();
+        state.timestamp = (deadline + 1) * 1_000;
+        let views = account_views(name, &state, &transaction);
+        let actual = apply_cross_jurisdiction_entity_txs(
+            &mut state,
+            &views,
+            &[transaction],
+            Some(&case.signer_id),
+            &authority(&case.signer_id, &case.authority_jurisdiction),
+        )
+        .unwrap();
+        let after = state
+            .cross_jurisdiction_swaps
+            .as_ref()
+            .unwrap()
+            .get(id)
+            .unwrap();
+        if name == "requestCrossJurisdictionClear" {
+            assert_eq!(text(after, "status"), Some("partially_filled"));
+            assert!(actual.proposal_work.is_empty());
+            assert!(actual.outputs.is_empty());
+            continue;
+        }
+        assert_eq!(text(after, "status"), Some("clearing"));
+        let [source] = actual.proposal_work.as_slice() else {
+            panic!("expected one source proposal");
+        };
+        let [AccountTx::CrossPullClose { data }] = source.txs.as_slice() else {
+            panic!("expected one source close");
+        };
+        let proof = field(data, "proof").unwrap();
+        assert_eq!(unsigned(proof, "fillRatio"), Some(0));
+        assert_eq!(text(proof, "closeMode"), Some("pure_cancel"));
+        let mut commands = actual.outputs.iter().flat_map(|output| &output.entity_txs);
+        let Some(LocalEntityOutputTx::Projected(target)) = commands.next() else {
+            panic!("expected the paired target close");
+        };
+        assert_eq!(target.kind, EntityTxKind::CrossPullClose);
+        assert_eq!(field(target.frame_data().unwrap(), "proof"), Some(proof));
+        assert!(commands.next().is_none());
+    }
+}
+
+#[test]
 fn group_d_cross_j_entity_kinds_match_typescript() {
     let fixture: Fixture = serde_json::from_str(FIXTURE).expect("shared Group D fixture");
     assert_eq!(fixture.version, 1);
@@ -568,7 +644,7 @@ fn group_d_cross_j_entity_kinds_match_typescript() {
             &views,
             &[transaction],
             Some(&case.signer_id),
-            &authority(&case),
+            &authority(&case.signer_id, &case.authority_jurisdiction),
         )
         .unwrap_or_else(|error| panic!("{} Rust transition: {error}", case.name));
         assert_state(&case.name, &actual_state, &case.after);
@@ -616,6 +692,45 @@ fn group_d_cross_j_entity_kinds_match_typescript() {
         );
         assert_outbox(&case, &actual);
     }
+}
+
+/// A fill or a close moves the admission while the Account still holds the offer
+/// it opened with. A restart must take the admission, and only refuse another route.
+fn assert_restart_follows_the_admission(
+    accounts: &crate::OrderbookStateSnapshot,
+    admissions: &crate::EntityCanonicalCollection,
+    hub: &str,
+) {
+    let restart = |change: &dyn Fn(&mut CanonicalValue)| {
+        let entries = admissions.text_entries().unwrap().into_iter();
+        let moved = entries.map(|(key, mut admission)| {
+            change(&mut admission);
+            (key, admission)
+        });
+        let moved = crate::EntityCanonicalCollection::from_entries(moved).unwrap();
+        let mut book = accounts.clone();
+        crate::snapshot::hydrate_cross_jurisdiction_offers(&mut book, hub, Some(&moved))
+            .map(|()| book.offers)
+    };
+    let with_route = |name: &'static str, value: CanonicalValue| {
+        move |admission: &mut CanonicalValue| {
+            let mut route = field(admission, "route").unwrap().clone();
+            set(&mut route, name, value.clone()).unwrap();
+            set(admission, "route", route).unwrap();
+        }
+    };
+    let later = CanonicalValue::Number(CanonicalNumber::try_from_u64(1_900_000_000_000).unwrap());
+    let offers = restart(&with_route("updatedAt", later.clone())).unwrap();
+    assert!(!offers.is_empty() && offers.len() == accounts.offers.len());
+    for offer in offers.values() {
+        let route = offer.cross_jurisdiction.as_ref().unwrap();
+        assert_eq!(field(route, "updatedAt"), Some(&later));
+    }
+    let other = string(format!("0x{}", "ee".repeat(32)));
+    assert!(restart(&with_route("routeHash", other)).is_err());
+    let close =
+        |admission: &mut CanonicalValue| set(admission, "status", string("closed")).unwrap();
+    assert!(restart(&close).unwrap().is_empty());
 }
 
 #[test]
@@ -704,6 +819,7 @@ fn cross_quote_outside_same_j_anchor_uses_cross_admission() {
         }
         assert_eq!(snapshot.offers, expected);
         assert_eq!(OrderbookState::restore(snapshot.clone()).unwrap(), state);
+        assert_restart_follows_the_admission(&snapshot, &admissions, &hub);
         assert!(
             crate::snapshot::hydrate_cross_jurisdiction_offers(
                 &mut snapshot,

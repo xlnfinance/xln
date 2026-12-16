@@ -468,7 +468,7 @@ mod tests {
         .expect("verified WAL source");
         assert_eq!(crate::storage::native::runtime_frame_validation_count(), 1);
 
-        let decoded = crate::restore::decode_concrete_runtime_wal_frame(&source, 0)
+        let decoded = crate::restore::decode_concrete_runtime_wal_frame(&source)
             .expect("decode cached verified frame");
         assert_eq!(decoded.height, checkpoint.height);
         assert_eq!(decoded.expected_frame_hash, source.validated().frame_hash);

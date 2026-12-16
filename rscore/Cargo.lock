@@ -2046,6 +2046,7 @@ dependencies = [
  "mimalloc",
  "num-bigint",
  "ryu-js",
+ "serde",
  "serde_json",
  "sha2",
  "sha3",

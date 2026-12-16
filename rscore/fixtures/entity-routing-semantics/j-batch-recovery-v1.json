@@ -1,0 +1,160 @@
+[
+  {
+    "name": "abort-requeues",
+    "events": [
+      "🛑 Aborted sentBatch nonce=7 ops=4 (requeued to current)"
+    ],
+    "status": "accumulating",
+    "draftFinalizations": 0,
+    "selfBroadcasts": [
+      "j_broadcast"
+    ],
+    "draftReserveToCollateral": 0,
+    "recoveredNonces": [
+      6
+    ],
+    "recoveredFinalizations": 1,
+    "sentGasBumpBps": null,
+    "intentGasBumpBps": [],
+    "submittedTokens": [
+      1,
+      3
+    ],
+    "finalizeQueued": true
+  },
+  {
+    "name": "abort-drops",
+    "events": [
+      "🛑 Aborted sentBatch nonce=7 ops=4 (dropped) (stuck)"
+    ],
+    "status": "accumulating",
+    "draftFinalizations": 0,
+    "selfBroadcasts": [
+      "j_broadcast"
+    ],
+    "draftReserveToCollateral": 0,
+    "recoveredNonces": [],
+    "recoveredFinalizations": 1,
+    "sentGasBumpBps": null,
+    "intentGasBumpBps": [],
+    "submittedTokens": [
+      3
+    ],
+    "finalizeQueued": true
+  },
+  {
+    "name": "abort-nothing",
+    "events": [
+      "⚠️ No sentBatch to abort"
+    ],
+    "status": "accumulating",
+    "draftFinalizations": 1,
+    "selfBroadcasts": [],
+    "draftReserveToCollateral": 1,
+    "recoveredNonces": [],
+    "recoveredFinalizations": 0,
+    "sentGasBumpBps": null,
+    "intentGasBumpBps": [],
+    "submittedTokens": [
+      1,
+      3
+    ],
+    "finalizeQueued": true
+  },
+  {
+    "name": "clear-draft",
+    "events": [
+      "🗑️ Cleared jBatch current=4 (fresh); reset 2 submitted rebalance marker(s)"
+    ],
+    "status": "accumulating",
+    "draftFinalizations": 1,
+    "selfBroadcasts": [],
+    "draftReserveToCollateral": 0,
+    "recoveredNonces": [],
+    "recoveredFinalizations": 0,
+    "sentGasBumpBps": null,
+    "intentGasBumpBps": [],
+    "submittedTokens": [],
+    "finalizeQueued": true
+  },
+  {
+    "name": "clear-nothing",
+    "events": [
+      "⚠️ No jBatchState to clear"
+    ],
+    "status": null,
+    "draftFinalizations": 0,
+    "selfBroadcasts": [],
+    "draftReserveToCollateral": 0,
+    "recoveredNonces": [],
+    "recoveredFinalizations": 0,
+    "sentGasBumpBps": null,
+    "intentGasBumpBps": [],
+    "submittedTokens": [
+      1,
+      3
+    ],
+    "finalizeQueued": true
+  },
+  {
+    "name": "rebroadcast",
+    "events": [
+      "📤 Rebroadcast intent queued nonce=7"
+    ],
+    "status": "sent",
+    "draftFinalizations": 0,
+    "selfBroadcasts": [],
+    "draftReserveToCollateral": 0,
+    "recoveredNonces": [],
+    "recoveredFinalizations": 0,
+    "sentGasBumpBps": 250,
+    "intentGasBumpBps": [
+      null
+    ],
+    "submittedTokens": [
+      1,
+      3
+    ],
+    "finalizeQueued": true
+  },
+  {
+    "name": "rebroadcast-with-bump",
+    "events": [
+      "📤 Rebroadcast intent queued nonce=7 bump=500bps"
+    ],
+    "status": "sent",
+    "draftFinalizations": 0,
+    "selfBroadcasts": [],
+    "draftReserveToCollateral": 0,
+    "recoveredNonces": [],
+    "recoveredFinalizations": 0,
+    "sentGasBumpBps": 500,
+    "intentGasBumpBps": [
+      500
+    ],
+    "submittedTokens": [
+      1,
+      3
+    ],
+    "finalizeQueued": true
+  },
+  {
+    "name": "rebroadcast-empty",
+    "events": [
+      "🧹 j_rebroadcast cleared empty stale sentBatch nonce=7"
+    ],
+    "status": "empty",
+    "draftFinalizations": 0,
+    "selfBroadcasts": [],
+    "draftReserveToCollateral": 0,
+    "recoveredNonces": [],
+    "recoveredFinalizations": 0,
+    "sentGasBumpBps": null,
+    "intentGasBumpBps": [],
+    "submittedTokens": [
+      1,
+      3
+    ],
+    "finalizeQueued": true
+  }
+]

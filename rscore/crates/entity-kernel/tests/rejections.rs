@@ -18,9 +18,9 @@ use xln_rscore_entity_kernel::{
     AdmittedLocalEntityTx, ConsensusMode, DeterministicContext, DirectPaymentEntityTx,
     EntityConsensusConfig, EntityFrameAuthority, EntityFrameEvent, EntityKernelError,
     EntityLeaderState, EntityStateSlice, JurisdictionScope, LocalEntityControlTx,
-    LocalEntityFinancialTx, LocalEntityTx, ProfileUpdate, RejectedInboundAccountInput,
-    ResidentEntityError, ResidentEntityOperation, ResidentEntityRequest, ResidentEntityResult,
-    apply_entity_kernel, apply_resident_entity_round,
+    LocalEntityFinancialTx, LocalEntityTx, ProfileUpdate, ResidentEntityError,
+    ResidentEntityOperation, ResidentEntityRequest, ResidentEntityResult, apply_entity_kernel,
+    apply_resident_entity_round,
 };
 
 const SEED: &str = "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
@@ -354,7 +354,6 @@ fn reject_evicts_exactly_malformed_tx() {
     let certified = run_round(&mut accounts, &hub, state, Vec::new(), retry)
         .expect("the rest of the signer queue certifies");
     assert_eq!(status_messages(&certified), vec!["tx0", "tx2"]);
-    assert!(certified.rejected_inbound_inputs.is_empty());
 }
 
 /// The reject disposition is decided by the transition, never by process env:
@@ -406,7 +405,8 @@ fn reject_disposition_env_independent() {
             vec![ack_row(&hub, &peer)],
             Vec::new(),
         )
-        .expect("a rejected peer ACK never halts the round");
+        .err()
+        .map(|error| error.to_string());
         assert_eq!(inbound_engine.accounts_root(), root_before);
         let statuses = status_messages(&certified);
         (
@@ -414,7 +414,7 @@ fn reject_disposition_env_independent() {
             certified.state,
             statuses,
             certified.commitments,
-            inbound.rejected_inbound_inputs,
+            inbound,
         )
     };
 
@@ -438,8 +438,11 @@ fn reject_disposition_env_independent() {
     assert_eq!(production.2, unset.2, "certified frame events");
     assert_eq!(production.3, unset.3, "canonical commitments");
     assert_eq!(production.4, unset.4, "recorded inbound rejects");
-    assert_eq!(production.4.len(), 1);
-    assert_eq!(production.4[0].verdict, "AckRejected");
+    assert!(
+        production
+            .4
+            .is_some_and(|error| error.contains("AckRejected"))
+    );
 }
 
 /// User-authored Financial and Control txs that fail handler validation are
@@ -500,6 +503,17 @@ fn reject_user_invalid_financial_control_typed_reject() {
     // needs a jurisdiction on the certified authority, which is Runtime
     // context, not user data.
     let mut accounts = engine(Vec::new());
+    let mut state = state;
+    let mut draft = xln_rscore_entity_kernel::JBatchState::default();
+    draft
+        .batch
+        .reserve_to_reserve
+        .push(xln_rscore_entity_kernel::j_batch::ReserveToReserve {
+            receiving_entity: [0xab; 32],
+            token_id: 1.into(),
+            amount: 1.into(),
+        });
+    state.j_batch_state = Some(draft);
     let fatal = run_round(
         &mut accounts,
         &hub,
@@ -522,12 +536,10 @@ fn reject_user_invalid_financial_control_typed_reject() {
     ));
 }
 
-/// A standalone rejected ACK (no frame in the same input) is recorded and
-/// logged as a `[ERROR][reject]` line exactly like a rejected frame: the
-/// Account mutates nothing, the round completes, and the Runtime loop alone
-/// decides halt-vs-drop from `rejected_inbound_inputs`.
+/// A refused ACK changes no Account and names its exact row, so the Runtime
+/// evicts one peer transaction instead of halting.
 #[test]
-fn standalone_ack_rejection_is_logged() {
+fn standalone_ack_rejection_is_a_typed_eviction() {
     let hub = entity(&identity(HUB_SIGNER));
     let peer = entity(&identity("reject-ack-peer"));
     let seed = AccountSeed {
@@ -540,107 +552,91 @@ fn standalone_ack_rejection_is_logged() {
     let mut state = EntityStateSlice::empty(hub.to_string(), TIMESTAMP);
     state.known_accounts.insert(peer.to_string());
 
-    let result = run_round(
+    let refused = run_round(
         &mut accounts,
         &hub,
         state,
         vec![ack_row(&hub, &peer)],
-        Vec::new(),
-    )
-    .expect("a rejected peer ACK is a typed reject, never a round fault");
-
-    assert_eq!(result.rejected_inbound_inputs.len(), 1);
-    let reject: &RejectedInboundAccountInput = &result.rejected_inbound_inputs[0];
-    assert_eq!(reject.operation_index, 0);
-    assert_eq!(reject.account_id, peer.to_string());
-    assert_eq!(reject.verdict, "AckRejected");
+        vec![local(chat("healthy neighbour tx"))],
+    );
     assert!(
-        !reject.reason.is_empty(),
-        "reject reason is the audit detail"
+        matches!(
+            &refused,
+            Err(ResidentEntityError::InboundAdmissionRejected { row_index: 0, detail })
+                if detail.starts_with("AckRejected:")
+        ),
+        "{:?}",
+        refused.err()
     );
-    assert!(matches!(
-        result.inbound.applied[0].verdict,
-        xln_rscore_batch::AccountInputVerdict::AckRejected { .. }
-    ));
-    assert_eq!(
-        accounts.accounts_root(),
-        root_before,
-        "a rejected ACK must leave the Account unchanged"
-    );
+    assert_eq!(accounts.accounts_root(), root_before);
 }
 
-/// Index-space regression for the Runtime eviction path.
-///
-/// `RejectedInboundAccountInput::operation_index` is a position inside
-/// `EntityInboundRequest::rows`, never a position inside
-/// `ResidentEntityRequest::operations`. Both peer ACKs below live in the SAME
-/// `AccountRange` (operation-plan position 0) yet are two independent parent
-/// `accountInput` Entity transactions, so the second reject must report row 1.
-/// Reporting the plan position would make `apply.rs` evict the first peer's
-/// innocent transaction and diverge from TS, which rejects "the exact parent
-/// Entity transaction" (`core/entity/tx/handlers/account/input-phases.ts`).
+/// A stranger picks every byte of its first input. Whatever it sends may only
+/// cost it that transaction: the Hub keeps its base and runs the next round.
 #[test]
-fn inbound_rejects_report_the_row_that_names_their_parent_account_input_tx() {
+fn a_strangers_bad_first_input_is_evicted_and_the_next_round_runs() {
     let hub = entity(&identity(HUB_SIGNER));
-    let first = entity(&identity("reject-row-peer-a"));
-    let second = entity(&identity("reject-row-peer-b"));
-    let seed = |peer: &EntityId| AccountSeed {
-        account_id: AccountId::from_bytes(*peer.as_bytes()),
-        replica: AccountReplica::new(hub.clone(), account_state(&hub, peer)).expect("replica"),
+    let stranger = entity(&identity("reject-stranger"));
+    let known = entity(&identity("reject-known-peer"));
+    let seed = AccountSeed {
+        account_id: AccountId::from_bytes(*known.as_bytes()),
+        replica: AccountReplica::new(hub.clone(), account_state(&hub, &known)).expect("replica"),
         consensus: None,
     };
-    let mut accounts = engine(vec![seed(&first), seed(&second)]);
+    let mut accounts = engine(vec![seed]);
     let root_before = accounts.accounts_root();
     let mut state = EntityStateSlice::empty(hub.to_string(), TIMESTAMP);
-    state.known_accounts.insert(first.to_string());
-    state.known_accounts.insert(second.to_string());
+    state.known_accounts.insert(known.to_string());
+    let policy = || xln_rscore_batch::EntityAccountGenesisPolicy {
+        expected_domain: ack_row(&hub, &stranger).input.envelope.domain,
+        shadow_policy_root: xln_rscore_protocol::EMPTY_RADIX_ROOT,
+        shadow_policy_rows: Vec::new(),
+        clause_evaluator: [0x77; 20],
+        public_pinned: false,
+        min_own_response_seconds: 1,
+    };
+    let without_frame = || xln_rscore_batch::AccountInputRow {
+        genesis_policy: Some(policy()),
+        ..ack_row(&hub, &stranger)
+    };
+    let mut unsigned_frame = without_frame();
+    unsigned_frame.input.envelope.watch_seed =
+        Some(xln_rscore_engine::WatchSeed::parse(&format!("0x{}", "99".repeat(32))).expect("seed"));
+    unsigned_frame.input.kind = AccountInputKind::AckFrame {
+        ack: None,
+        frame: Box::new(xln_rscore_engine::IncomingFrame {
+            frame: xln_rscore_engine::AccountFrame {
+                height: 1,
+                timestamp: TIMESTAMP,
+                j_height: 0,
+                txs: Vec::new(),
+                prev_frame_hash: "genesis".into(),
+                account_state_root: [0x31; 32],
+            },
+            state_hash: [0x32; 32],
+            frame_hanko: None,
+            dispute: None,
+        }),
+    };
 
-    // Plan: [AccountRange { start: 0, len: 2 }, Local(chat)]. `run_round`
-    // inserts the single merged range in front of the local operations.
-    let result = run_round(
+    for row in [without_frame(), unsigned_frame] {
+        let refused = run_round(&mut accounts, &hub, state.clone(), vec![row], Vec::new());
+        assert!(
+            matches!(
+                refused,
+                Err(ResidentEntityError::InboundAdmissionRejected { row_index: 0, .. })
+            ),
+            "{:?}",
+            refused.err()
+        );
+        assert_eq!(accounts.accounts_root(), root_before);
+    }
+    run_round(
         &mut accounts,
         &hub,
         state,
-        vec![ack_row(&hub, &first), ack_row(&hub, &second)],
-        vec![local(chat("healthy neighbour tx"))],
+        Vec::new(),
+        vec![local(chat("still alive"))],
     )
-    .expect("two rejected peer ACKs are typed rejects, never a round fault");
-
-    let rejects: Vec<(u64, String, &'static str)> = result
-        .rejected_inbound_inputs
-        .iter()
-        .map(|reject| {
-            (
-                reject.operation_index,
-                reject.account_id.clone(),
-                reject.verdict,
-            )
-        })
-        .collect();
-    assert_eq!(
-        rejects,
-        vec![
-            (0, first.to_string(), "AckRejected"),
-            (1, second.to_string(), "AckRejected"),
-        ],
-        "rejects are reported by row position, in row order",
-    );
-    // The operation-plan position of BOTH rows is 0: it cannot distinguish the
-    // two parent transactions, which is exactly why the Runtime maps a reject
-    // through `SelectedEntityWork::row_work_indices` instead.
-    assert_eq!(
-        result.inbound.applied.len(),
-        2,
-        "one merged AccountRange still carries one applied row per parent tx",
-    );
-    assert!(
-        status_messages(&result)
-            .iter()
-            .any(|message| message.contains("healthy neighbour tx"))
-    );
-    assert_eq!(
-        accounts.accounts_root(),
-        root_before,
-        "rejected peer ACKs leave both Accounts unchanged",
-    );
+    .expect("the Hub survives every refused stranger");
 }

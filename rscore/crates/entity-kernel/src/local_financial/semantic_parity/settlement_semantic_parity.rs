@@ -185,16 +185,12 @@ fn account_view(case: &Value) -> LocalAccountFinancialView {
         view["counterpartyDispute"]
             .as_object()
             .map(|counterparty| ResidentAccountDisputeView {
-                lending_claim_ids: Vec::new(),
                 status: text(&view["status"]),
                 dispute_prepare: (!view["disputePrepare"].is_null())
                     .then(|| canonical(&view["disputePrepare"])),
-                active_dispute: None,
-                local_dispute: None,
-                pending_dispute: None,
                 counterparty_dispute: Some(CounterpartyDispute {
                     hanko: Some(bytes(&counterparty["hanko"])),
-                    hash: [0; 32],
+                    hash: word(&case["evidence"]["counterpartyDispute"]["disputeHash"]),
                     nonce: counterparty["nonce"].as_u64().expect("nonce"),
                     proof_body_hash: word(&counterparty["proofBodyHash"]),
                     proposer_is_left: counterparty["proposerIsLeft"]
@@ -202,6 +198,16 @@ fn account_view(case: &Value) -> LocalAccountFinancialView {
                         .expect("proposerIsLeft"),
                 }),
                 proof_body: Ok(proof_body(&case["evidence"]["proofBody"])),
+                domain: xln_rscore_engine::AccountDomain::new(
+                    case["setup"]["domain"]["chainId"]
+                        .as_u64()
+                        .expect("chainId"),
+                    xln_rscore_engine::DepositoryAddress::parse(&text(
+                        &case["setup"]["domain"]["depositoryAddress"],
+                    ))
+                    .expect("depository"),
+                )
+                .expect("domain"),
                 j_nonce: view["jNonce"].as_u64().expect("jNonce"),
                 owner_is_left,
                 clause_evaluator: Some(
@@ -209,11 +215,7 @@ fn account_view(case: &Value) -> LocalAccountFinancialView {
                         .try_into()
                         .expect("delta transformer"),
                 ),
-                payment_hashlocks: Vec::new(),
-                pull_ids: Vec::new(),
-                pull_count: 0,
-                swap_offers: Vec::new(),
-                pending_swap_fill_ratios: BTreeMap::new(),
+                ..crate::local_financial::test_fixtures::dispute_view()
             });
     LocalAccountFinancialView {
         dispute_config: xln_rscore_engine::AccountDisputeConfig::new(10, 10).unwrap(),
@@ -233,11 +235,16 @@ fn account_view(case: &Value) -> LocalAccountFinancialView {
             .expect("settlementTransitionPending"),
         settlement_execution: settlement_execution(&view["settlementExecution"]),
         rebalance_active_quote: None,
+        submitted_rebalance_tokens: Vec::new(),
         htlc_locks: BTreeMap::new(),
         pending_htlc_lock_ids: Default::default(),
         pulls: BTreeMap::new(),
         swap_offers: BTreeMap::new(),
         pending_cross_pull_close_ids: BTreeSet::new(),
+        outstanding_txs: 0,
+        staged: Vec::new(),
+        pull_preflights: Vec::new(),
+        delta_token_ids: Vec::new(),
         dispute,
     }
 }

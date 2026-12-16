@@ -794,7 +794,6 @@ mod tests {
             )],
             frame: crate::RuntimeFrameContext {
                 timestamp: 200,
-                finalized_j_height: 9,
                 entity_contexts: BTreeMap::from([(
                     entity_key.clone(),
                     std::collections::VecDeque::from([crate::RuntimeEntityFrameContext {
@@ -802,6 +801,7 @@ mod tests {
                         canonical: CanonicalValue::Object(Vec::new()),
                     }]),
                 )]),
+                failed_entity_proposals: Vec::new(),
             },
         };
         let initial_root = runtime

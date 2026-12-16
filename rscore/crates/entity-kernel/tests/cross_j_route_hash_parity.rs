@@ -249,15 +249,15 @@ fn cross_j_domain_override_preserves_typescript_authorization_and_rejects_substi
     let before = committed.root_hash();
     let canonical = xln_rscore_engine::cross_j_route::canonical_route(&supplied).unwrap();
     assert_eq!(committed.get("order-1"), Some(&canonical));
-    let error = apply_cross_jurisdiction_entity_txs(
+    let refused = apply_cross_jurisdiction_entity_txs(
         &mut state,
         &BTreeMap::new(),
         &[prepare(route(Some(signed_hash)))],
         Some("source-user-signer"),
         &authority("source-user-signer"),
     )
-    .expect_err("domain substitution under existing hash");
-    assert!(error.to_string().contains("ROUTE_HASH_MISMATCH"));
+    .expect("domain substitution under existing hash is answered");
+    assert!(refused.outputs.is_empty());
     assert_eq!(
         state
             .cross_jurisdiction_authorizations
@@ -274,15 +274,15 @@ fn supplied_route_hash_mismatch_is_rejected_before_state_mutation() {
         "0x2222222222222222222222222222222222222222222222222222222222222222",
         1_000,
     );
-    let error = apply_cross_jurisdiction_entity_txs(
+    let refused = apply_cross_jurisdiction_entity_txs(
         &mut state,
         &std::collections::BTreeMap::new(),
         &[prepare(route(Some(&format!("0x{}", "00".repeat(32)))))],
         Some("source-user-signer"),
         &authority("source-user-signer"),
     )
-    .expect_err("mismatch");
-    assert!(error.to_string().contains("ROUTE_HASH_MISMATCH"));
+    .expect("mismatch is answered");
+    assert!(refused.outputs.is_empty());
     assert!(state.cross_jurisdiction_authorizations.is_none());
 }
 

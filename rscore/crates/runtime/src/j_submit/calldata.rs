@@ -19,6 +19,11 @@ pub struct WatchtowerCounterDisputeCall {
 
 const WATCHTOWER_COUNTER_DISPUTE_SIGNATURE: &[u8] = b"watchtowerCounterDispute(bytes32,(bytes32,uint256,uint256,bool,bytes32,(bytes32,uint32,uint32,(int256,uint256)[],uint256[],(address,bytes,(uint256,uint256,uint256)[])[]),bytes,bytes,bytes,bool,bool),uint256,uint256,bytes)";
 
+/// EIP-7825: Ethereum rejects a transaction that asks for more gas than this.
+const TRANSACTION_GAS_LIMIT: u32 = 16_777_216;
+/// What Account admission lets one signed clause body cost at finalization.
+const CLAUSE_FINALIZATION_GAS: u32 = 5_000_000;
+
 fn selector(signature: &[u8]) -> [u8; 4] {
     let mut selector = [0; 4];
     selector.copy_from_slice(&Keccak256::digest(signature)[..4]);
@@ -79,6 +84,41 @@ pub fn decode_process_batch_calldata(
     }
     let batch = decode_j_batch(encoded)?;
     Ok((encoded.clone(), hanko.clone(), *nonce, batch))
+}
+
+/// The estimate plus headroom; a `processBatch` then follows TS
+/// `resolveProcessBatchGasLimit`.
+pub(super) fn call_gas_limit(
+    calldata: &[u8],
+    estimated: U256,
+    headroom_bps: u32,
+    tron: bool,
+) -> Result<U256, JSubmitError> {
+    let limit = estimated
+        .checked_mul(headroom_bps.into())
+        .and_then(|v| v.checked_add(U256::from(9_999_u32)))
+        .map(|v| v / U256::from(10_000_u32))
+        .ok_or(JSubmitError::Transaction("gas-overflow"))?;
+    if !calldata.starts_with(&dispute_call_selectors()[0]) {
+        return Ok(limit);
+    }
+    // The encoder admits one finalization per batch, as TS does.
+    let batch = decode_process_batch_calldata(calldata)?.3;
+    let finalization = batch.dispute_finalizations.first();
+    let required = match finalization {
+        Some(row) if !row.final_proofbody.transformers.is_empty() => {
+            limit.max(CLAUSE_FINALIZATION_GAS.into())
+        }
+        _ => limit,
+    };
+    let disputes = finalization.is_some()
+        || !batch.dispute_starts.is_empty()
+        || !batch.counter_disputes.is_empty();
+    Ok(if !tron && disputes {
+        required.min(TRANSACTION_GAS_LIMIT.into())
+    } else {
+        required
+    })
 }
 
 pub fn decode_watchtower_counter_dispute_calldata(

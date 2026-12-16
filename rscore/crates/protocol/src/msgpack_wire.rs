@@ -8,15 +8,18 @@ use crate::hex_util::hex_nibble;
 const HEX_BYTES_EXTENSION: u8 = 0x48;
 const HEX_BYTES_MIN_LENGTH: usize = 16;
 
-fn canonical_hex_payload(value: &str) -> Option<&[u8]> {
+fn hex_candidate(value: &str) -> Option<&[u8]> {
     let payload = value.as_bytes().strip_prefix(b"0x")?;
     if payload.len() < HEX_BYTES_MIN_LENGTH * 2 || payload.len() % 2 != 0 {
         return None;
     }
-    payload
-        .iter()
-        .all(|byte| hex_nibble(*byte).is_some())
-        .then_some(payload)
+    // Above str32's limit, keep malformed text on the string-length error
+    // path before reserving any space for the speculative extension.
+    if u32::try_from(value.len()).is_err() && payload.iter().any(|byte| hex_nibble(*byte).is_none())
+    {
+        return None;
+    }
+    Some(payload)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +42,12 @@ impl MsgPackWriter {
         Self {
             bytes: vec![prefix],
         }
+    }
+
+    pub fn with_prefix_capacity(prefix: u8, capacity: usize) -> Self {
+        let mut bytes = Vec::with_capacity(capacity.max(1));
+        bytes.push(prefix);
+        Self { bytes }
     }
 
     pub fn into_bytes(self) -> Vec<u8> {
@@ -119,19 +128,42 @@ impl MsgPackWriter {
     }
 
     pub fn write_string_hex_aware(&mut self, value: &str) -> Result<(), MsgPackWireError> {
-        if let Some(payload) = canonical_hex_payload(value) {
-            let length = payload.len() / 2;
-            self.write_extension_header(HEX_BYTES_EXTENSION, length)?;
-            self.bytes.reserve(length);
-            for pair in payload.chunks_exact(2) {
-                self.bytes.push(
-                    (hex_nibble(pair[0]).expect("validated hex") << 4)
-                        | hex_nibble(pair[1]).expect("validated hex"),
-                );
+        const HEX_LUT: [u8; 256] = {
+            let mut lut = [0xff_u8; 256];
+            let mut b = b'0';
+            while b <= b'9' {
+                lut[b as usize] = b - b'0';
+                b += 1;
             }
-            return Ok(());
+            let mut b = b'a';
+            while b <= b'f' {
+                lut[b as usize] = b - b'a' + 10;
+                b += 1;
+            }
+            lut
+        };
+        let Some(payload) = hex_candidate(value) else {
+            return self.write_plain_string(value);
+        };
+        let start = self.bytes.len();
+        let length = payload.len() / 2;
+        self.write_extension_header(HEX_BYTES_EXTENSION, length)?;
+        let out_start = self.bytes.len();
+        self.bytes.resize(out_start + length, 0);
+        for (dst, pair) in self.bytes[out_start..]
+            .iter_mut()
+            .zip(payload.chunks_exact(2))
+        {
+            let high = HEX_LUT[usize::from(pair[0])];
+            let low = HEX_LUT[usize::from(pair[1])];
+            if (high | low) >= 16 {
+                // A noncanonical nibble makes the *entire* value ordinary text.
+                self.bytes.truncate(start);
+                return self.write_plain_string(value);
+            }
+            *dst = (high << 4) | low;
         }
-        self.write_plain_string(value)
+        Ok(())
     }
 
     pub fn write_extension_header(
@@ -256,3 +288,7 @@ impl MsgPackWriter {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "wire/msgpack_tests.rs"]
+mod tests;

@@ -6,6 +6,7 @@
 
 mod committed;
 mod settlement;
+mod setup;
 pub(crate) use settlement::terminalize_finalized_routes;
 #[cfg(test)]
 mod group_d_parity;
@@ -14,8 +15,8 @@ mod salvage_binary;
 
 pub(crate) use committed::apply_committed_account_tx_followup;
 pub use opening_proposal::{
-    CrossJOpeningProposalSelection, CrossJOpeningSelectionError, CrossJOpeningSiblingAccountView,
-    CrossJOpeningSiblingEntityView, select_cross_j_opening_proposal,
+    CrossJOpeningProposalSelection, CrossJOpeningSelectionError, CrossJOpeningSiblingEntityView,
+    can_propose_beside_waiting_legs, select_cross_j_opening_proposal,
 };
 
 #[cfg(test)]
@@ -63,6 +64,8 @@ pub struct CrossJurisdictionAccountViewRequest {
     pub account_id: String,
     pub pull_ids: Vec<String>,
     pub swap_offer_ids: Vec<String>,
+    /// Wire data of the locks these transactions are about to queue.
+    pub pull_locks: Vec<CanonicalValue>,
     pub dispute: bool,
 }
 
@@ -300,6 +303,14 @@ fn route(tx: &CanonicalEntityTx) -> Result<CanonicalValue, EntityKernelError> {
     canonical_route(route, tx.kind)
 }
 
+/// A route another Hub wrote: one we cannot canonicalize costs that Hub its message.
+fn peer_route(
+    route: &CanonicalValue,
+    kind: EntityTxKind,
+) -> Result<CanonicalValue, EntityKernelError> {
+    canonical_route(route, kind).map_err(|error| rejected(kind, format!("ROUTE_INVALID:{error}")))
+}
+
 fn route_order_id(kind: EntityTxKind, route: &CanonicalValue) -> Result<&str, EntityKernelError> {
     text(route, "orderId")
         .filter(|value| !value.is_empty())
@@ -376,6 +387,13 @@ fn route_runtime_expired(route: &CanonicalValue, now_ms: u64) -> bool {
         })
         .unwrap_or(0);
     deadline > 0 && deadline <= now_ms
+}
+
+/// TS `isSourceRevealWindowExpired`: from here only a dispute settles the pull.
+fn source_reveal_window_expired(route: &CanonicalValue, now_ms: u64) -> bool {
+    field(route, "sourcePull")
+        .and_then(|pull| unsigned(pull, "deadline"))
+        .is_some_and(|deadline| now_ms / 1_000 > deadline)
 }
 
 fn prefixed_hex(bytes: &[u8]) -> String {
@@ -641,6 +659,9 @@ pub(crate) fn force_sibling_dispute_counterparty(
         .ok_or_else(|| invalid(kind, format!("LOCAL_COUNTERPARTY_MISSING:{route_id}")))
 }
 
+/// The Accounts these commands will read. Planning never judges a command: a
+/// peer may have written it, so one it cannot read asks for nothing and the
+/// handler answers it.
 pub(crate) fn cross_jurisdiction_account_view_requests(
     state: &EntityStateSlice,
     txs: &[CanonicalEntityTx],
@@ -655,6 +676,9 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
                        pull_id: Option<String>,
                        offer_id: Option<String>,
                        dispute: bool| {
+            if !state.known_accounts.contains(&account_id) {
+                return;
+            }
             let request = requests.entry(account_id.clone()).or_insert_with(|| {
                 CrossJurisdictionAccountViewRequest {
                     account_id,
@@ -675,7 +699,7 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
         };
         match tx.kind {
             EntityTxKind::PrepareCrossJurisdictionSwap => {
-                let route = route(tx)?;
+                let Ok(route) = route(tx) else { continue };
                 let local = normalized(&state.entity_id);
                 let user = nested_text(&route, "source", "entityId").map(normalized);
                 let hub = nested_text(&route, "source", "counterpartyEntityId").map(normalized);
@@ -689,56 +713,63 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
                     add(user, None, None, false);
                 }
             }
+            EntityTxKind::AdmitCrossJurisdictionBookOrder => {
+                let Ok(route) = route(tx) else { continue };
+                if let Some(user) = nested_text(&route, "source", "entityId").map(normalized) {
+                    add(user, None, None, false);
+                }
+            }
+            EntityTxKind::RegisterCrossJurisdictionSwap => {
+                // A route that yields no lock is judged by apply itself.
+                let work = route(tx).and_then(|route| registration_work(state, &route, tx.kind));
+                for lane in work.unwrap_or_default() {
+                    let request = requests.entry(lane.account_id.clone()).or_default();
+                    request.account_id = lane.account_id;
+                    let locks = lane.txs.into_iter().filter_map(|tx| match tx {
+                        AccountTx::CrossPullLock { data } => Some(data),
+                        _ => None,
+                    });
+                    request.pull_locks.extend(locks);
+                }
+            }
             EntityTxKind::CrossPullClose => {
-                let account = text(data, "counterpartyEntityId")
-                    .map(normalized)
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| invalid(tx.kind, "COUNTERPARTY_ENTITY_ID_MISSING"))?;
-                let pull_id = text(data, "pullId")
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| invalid(tx.kind, "PULL_ID_MISSING"))?;
-                add(account, Some(pull_id.into()), None, false);
+                let account = text(data, "counterpartyEntityId").map(normalized);
+                if let (Some(account), Some(pull_id)) = (account, text(data, "pullId")) {
+                    add(account, Some(pull_id.into()), None, false);
+                }
+            }
+            EntityTxKind::CrossJurisdictionBookOrderRemoved => {
+                let account = text(data, "sourceAccountId").map(normalized);
+                if let (Some(account), Some(order_id)) = (account, text(data, "orderId")) {
+                    add(account, None, Some(order_id.into()), true);
+                }
             }
             EntityTxKind::RequestCrossJurisdictionClear
             | EntityTxKind::MaterializeCrossJurisdictionClear => {
-                let order_id = semantic_order_id(tx)
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| invalid(tx.kind, "ORDER_ID_MISSING"))?;
-                let route = state
-                    .cross_jurisdiction_swaps
-                    .as_ref()
-                    .and_then(|routes| routes.get(order_id))
-                    .ok_or_else(|| rejected(tx.kind, format!("ROUTE_MISSING:{order_id}")))?;
-                let local = normalized(&state.entity_id);
-                let source_user = nested_text(route, "source", "entityId")
-                    .map(normalized)
-                    .ok_or_else(|| invalid(tx.kind, "SOURCE_USER_MISSING"))?;
-                let source_hub = nested_text(route, "source", "counterpartyEntityId")
-                    .map(normalized)
-                    .ok_or_else(|| invalid(tx.kind, "SOURCE_HUB_MISSING"))?;
-                let account = if local == source_hub {
-                    source_user
-                } else if local == source_user {
-                    source_hub
-                } else {
-                    return Err(invalid(
-                        tx.kind,
-                        format!("SOURCE_PARTICIPANT_REQUIRED:{order_id}:{local}"),
-                    ));
+                let Some((order_id, route)) = semantic_order_id(tx).and_then(|order_id| {
+                    let routes = state.cross_jurisdiction_swaps.as_ref()?;
+                    Some((order_id, routes.get(order_id)?))
+                }) else {
+                    continue;
                 };
+                let local = normalized(&state.entity_id);
+                let source_user = nested_text(route, "source", "entityId").map(normalized);
+                let source_hub =
+                    nested_text(route, "source", "counterpartyEntityId").map(normalized);
+                let account = if source_hub.as_deref() == Some(local.as_str()) {
+                    source_user
+                } else {
+                    source_hub.filter(|_| source_user.as_deref() == Some(local.as_str()))
+                };
+                let Some(account) = account else { continue };
                 let pull_id = field(route, "sourcePull")
                     .and_then(|pull| text(pull, "pullId"))
                     .map(str::to_string);
                 add(account, pull_id, Some(order_id.into()), false);
             }
             EntityTxKind::CrossJurisdictionSalvage => {
-                let route_id = text(data, "routeId")
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| invalid(tx.kind, "ROUTE_ID_MISSING"))?;
-                let Some(route) = state
-                    .cross_jurisdiction_swaps
-                    .as_ref()
-                    .and_then(|routes| routes.get(route_id))
+                let Some(route) = text(data, "routeId")
+                    .and_then(|route_id| state.cross_jurisdiction_swaps.as_ref()?.get(route_id))
                 else {
                     continue;
                 };
@@ -782,6 +813,124 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
     Ok(requests.into_values().collect())
 }
 
+/// One lock an intent still has to place: who pays, on whose Account, in which token.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CrossJOpeningLeg {
+    /// The target Hub's `(entity, signer)`; `None` is the proposing source Hub itself.
+    pub target_hub: Option<(String, String)>,
+    pub peer_entity_id: String,
+    pub payer_entity_id: String,
+    pub token_id: u32,
+}
+
+/// Uncommitted debits already taken. A leg without an Account has no row and so no room.
+pub type CrossJOpeningRoom = std::collections::BTreeMap<CrossJOpeningLeg, BigInt>;
+
+fn opening_legs(
+    route: &CanonicalValue,
+) -> Result<[(CrossJOpeningLeg, BigInt); 2], EntityKernelError> {
+    let kind = EntityTxKind::MaterializeCrossJurisdictionSwap;
+    let leg = |name: &'static str| {
+        field(route, name).ok_or_else(|| invalid(kind, format!("{name}:MISSING")))
+    };
+    let entity = |leg: &CanonicalValue, name: &'static str| {
+        text(leg, name)
+            .map(normalized)
+            .ok_or_else(|| invalid(kind, format!("{name}:MISSING")))
+    };
+    let (source, target) = (leg("source")?, leg("target")?);
+    let source_user = entity(source, "entityId")?;
+    let target_hub = entity(target, "entityId")?;
+    let hub_signer = normalized(text(route, "targetHubSignerId").unwrap_or_default());
+    Ok([
+        (
+            CrossJOpeningLeg {
+                target_hub: None,
+                peer_entity_id: source_user.clone(),
+                payer_entity_id: source_user,
+                token_id: required_u32(source, "tokenId", kind)?,
+            },
+            required_bigint(source, "amount", kind)?,
+        ),
+        (
+            CrossJOpeningLeg {
+                target_hub: Some((target_hub.clone(), hub_signer)),
+                peer_entity_id: entity(target, "counterpartyEntityId")?,
+                payer_entity_id: target_hub,
+                token_id: required_u32(target, "tokenId", kind)?,
+            },
+            required_bigint(target, "amount", kind)?,
+        ),
+    ])
+}
+
+/// An intent this source Hub may still materialize now.
+fn open_intent(route: &CanonicalValue, local: &str, runtime_timestamp: u64) -> bool {
+    text(route, "status") == Some("intent")
+        && field(route, "sourcePull").is_none()
+        && field(route, "targetPull").is_none()
+        && !route_runtime_expired(route, runtime_timestamp)
+        && nested_text(route, "source", "counterpartyEntityId")
+            .is_some_and(|value| normalized(value) == local)
+}
+
+/// Every leg whose room decides a materialization on this wake.
+pub fn proposer_opening_legs(
+    state: &EntityStateSlice,
+    runtime_timestamp: u64,
+) -> Result<std::collections::BTreeSet<CrossJOpeningLeg>, EntityKernelError> {
+    let local = normalized(&state.entity_id);
+    let mut legs = std::collections::BTreeSet::new();
+    for (_, route) in state
+        .cross_jurisdiction_swaps
+        .iter()
+        .flat_map(|routes| routes.keyed_values())
+    {
+        if open_intent(route, &local, runtime_timestamp) {
+            legs.extend(opening_legs(route)?.map(|(leg, _)| leg));
+        }
+    }
+    Ok(legs)
+}
+
+/// Registration refuses a leg without room, and the pair's other leg would then
+/// wait alone forever. So an intent opens only while both legs fit beside every
+/// queued debit and every opening already on its way to registration.
+struct OpeningBudget<'a> {
+    room: &'a CrossJOpeningRoom,
+    planned: std::collections::BTreeMap<(String, String, u32), BigInt>,
+}
+
+impl OpeningBudget<'_> {
+    fn key(leg: &CrossJOpeningLeg) -> (String, String, u32) {
+        (
+            leg.payer_entity_id.clone(),
+            leg.peer_entity_id.clone(),
+            leg.token_id,
+        )
+    }
+
+    fn reserve(&mut self, route: &CanonicalValue) -> Result<(), EntityKernelError> {
+        for (leg, amount) in opening_legs(route)? {
+            *self.planned.entry(Self::key(&leg)).or_default() += amount;
+        }
+        Ok(())
+    }
+
+    fn fits(&self, route: &CanonicalValue) -> Result<bool, EntityKernelError> {
+        Ok(opening_legs(route)?.iter().all(|(leg, amount)| {
+            let planned = self
+                .planned
+                .get(&Self::key(leg))
+                .cloned()
+                .unwrap_or_default();
+            self.room
+                .get(leg)
+                .is_some_and(|room| amount + planned <= *room)
+        }))
+    }
+}
+
 pub fn proposer_materialization_account_view_requests(
     state: &EntityStateSlice,
 ) -> Result<Vec<CrossJurisdictionAccountViewRequest>, EntityKernelError> {
@@ -821,7 +970,7 @@ pub fn proposer_materialization_account_view_requests(
             account_id: source_user,
             pull_ids: vec![source_pull],
             swap_offer_ids: vec![order_id],
-            dispute: false,
+            ..Default::default()
         });
     }
     Ok(requests)
@@ -838,6 +987,7 @@ pub fn build_proposer_materializations(
         String,
         xln_rscore_batch::ResidentCrossJMaterializationView,
     >,
+    opening_room: &CrossJOpeningRoom,
     pending_keys: &std::collections::BTreeSet<String>,
     commit_phase: bool,
 ) -> Result<Vec<CanonicalEntityTx>, EntityKernelError> {
@@ -869,18 +1019,30 @@ pub fn build_proposer_materializations(
         .map(EntityCanonicalCollection::text_entries)
         .transpose()?
         .unwrap_or_default();
+    let mut budget = OpeningBudget {
+        room: opening_room,
+        planned: std::collections::BTreeMap::new(),
+    };
+    let setup_pending = |order_id: &str| pending_keys.contains(&format!("setup:{order_id}"));
+    for (order_id, route) in &routes {
+        let registering = match text(route, "status") {
+            Some("target_prepared") => true,
+            Some("intent") => setup_pending(order_id),
+            _ => false,
+        };
+        if registering && !route_runtime_expired(route, runtime_timestamp) {
+            budget.reserve(route)?;
+        }
+    }
     let mut additions = Vec::new();
     for (order_id, route) in &routes {
-        if text(route, "status") != Some("intent")
-            || field(route, "sourcePull").is_some()
-            || field(route, "targetPull").is_some()
-            || route_runtime_expired(route, runtime_timestamp)
-            || pending_keys.contains(&format!("setup:{order_id}"))
-            || nested_text(route, "source", "counterpartyEntityId")
-                .is_none_or(|value| normalized(value) != local)
+        if !open_intent(route, &local, runtime_timestamp)
+            || setup_pending(order_id)
+            || !budget.fits(route)?
         {
             continue;
         }
+        budget.reserve(route)?;
         additions.push(projected(
             EntityTxKind::MaterializeCrossJurisdictionSwap,
             CanonicalValue::Object(vec![
@@ -899,6 +1061,7 @@ pub fn build_proposer_materializations(
             || field(route, "sourcePull").is_none()
             || field(route, "targetPull").is_none()
             || pending_keys.contains(&format!("clear:{order_id}"))
+            || source_reveal_window_expired(route, runtime_timestamp)
             || nested_text(route, "source", "counterpartyEntityId")
                 .is_none_or(|value| normalized(value) != local)
         {
@@ -1109,6 +1272,7 @@ pub(crate) fn queue_sibling_dispute_fanout(
     state: &mut EntityStateSlice,
     counterparty_entity_id: &str,
     observed_at: u64,
+    events: &mut Vec<EntityFrameEvent>,
 ) -> Result<Vec<LocalEntityOutput>, EntityKernelError> {
     let kind = EntityTxKind::CrossJurisdictionForceSiblingDispute;
     let local = normalized(&state.entity_id);
@@ -1202,6 +1366,15 @@ pub(crate) fn queue_sibling_dispute_fanout(
                     ),
                 ]),
             )?);
+    }
+    if !batches.is_empty() {
+        events.push(EntityFrameEvent::Status {
+            message: format!(
+                "⚔️ Cross-j dispute observed vs {}: fanning out to {} sibling lane(s)",
+                &counterparty[counterparty.len().saturating_sub(4)..],
+                batches.len()
+            ),
+        });
     }
     Ok(batches
         .into_iter()
@@ -1533,65 +1706,43 @@ fn authority_jurisdiction_ref(
     Ok(format!("stack:{chain_id}:{depository}"))
 }
 
-/// Bind a route to the exact committed authority of the Entity applying it.
-/// Route signer hints are not authority: they are accepted only when the
-/// committed validator set proves them, and the local stack identity comes
-/// from the committed jurisdiction config rather than Runtime routing data.
-fn validate_local_route_binding(
+/// Why a route is not bound to the exact committed authority of the Entity
+/// applying it. Route signer hints are not authority: they are accepted only
+/// when the committed validator set proves them, and the local stack identity
+/// comes from the committed jurisdiction config rather than Runtime routing data.
+fn local_binding_error(
     state: &EntityStateSlice,
     route: &CanonicalValue,
     authority: &EntityFrameAuthority,
     kind: EntityTxKind,
-) -> Result<(), EntityKernelError> {
+) -> Result<Option<String>, EntityKernelError> {
     let local = normalized(&state.entity_id);
-    let source_participant = [
-        nested_text(route, "source", "entityId"),
-        nested_text(route, "source", "counterpartyEntityId"),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|participant| normalized(participant) == local);
-    let target_participant = [
-        nested_text(route, "target", "entityId"),
-        nested_text(route, "target", "counterpartyEntityId"),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|participant| normalized(participant) == local);
-    if !source_participant && !target_participant {
-        return Ok(());
-    }
-
-    let leg = if source_participant {
-        "source"
-    } else {
-        "target"
+    let on_leg = |leg: &&str| {
+        ["entityId", "counterpartyEntityId"]
+            .into_iter()
+            .filter_map(|side| nested_text(route, leg, side))
+            .any(|participant| normalized(participant) == local)
     };
-    let route_jurisdiction = nested_text(route, leg, "jurisdiction")
-        .map(normalized)
-        .ok_or_else(|| invalid(kind, "ROUTE_JURISDICTION_MISSING"))?;
-    let local_jurisdiction = authority_jurisdiction_ref(authority, kind)?;
-    if route_jurisdiction != local_jurisdiction {
-        return Err(invalid(
-            kind,
-            format!("LOCAL_JURISDICTION_MISMATCH:{route_jurisdiction}:{local_jurisdiction}"),
-        ));
+    let Some(leg) = ["source", "target"].into_iter().find(on_leg) else {
+        return Ok(None);
+    };
+    let stack = nested_text(route, leg, "jurisdiction").unwrap_or_default();
+    if normalized(stack) != authority_jurisdiction_ref(authority, kind)? {
+        let jurisdiction = authority.config.jurisdiction.as_ref();
+        let name = jurisdiction.and_then(|value| text(value, "name"));
+        return Ok(Some(format!(
+            "route jurisdiction {} does not match local jurisdiction {}",
+            stack.trim(),
+            name.unwrap_or_default()
+        )));
     }
-
-    if let Some(route_signer) = route_signer(route, &local) {
-        let committed = authority
-            .config
-            .validators
-            .iter()
-            .any(|validator| normalized(validator) == route_signer);
-        if !committed {
-            return Err(invalid(
-                kind,
-                format!("LOCAL_ROUTE_SIGNER_NOT_VALIDATOR:{local}:{route_signer}"),
-            ));
-        }
-    }
-    Ok(())
+    let committed = |signer: &String| {
+        let mut validators = authority.config.validators.iter();
+        validators.any(|validator| &normalized(validator) == signer)
+    };
+    Ok(route_signer(route, &local)
+        .filter(|signer| !committed(signer))
+        .map(|signer| format!("route signer {signer} is not a validator for local entity")))
 }
 
 fn validate_materialize_proposer(
@@ -2151,7 +2302,7 @@ fn insert_exact(
 ) -> Result<bool, EntityKernelError> {
     let target = collection(target);
     if let Some(existing) = target.get(key) {
-        if existing == &value {
+        if setup::same_route(existing, &value, kind)? {
             return Ok(false);
         }
         // A different route reusing one orderId is the submitter's fault
@@ -2628,7 +2779,7 @@ fn validate_route_identity(
         ));
     }
 
-    let status = text(route, "status").ok_or_else(|| invalid(kind, "STATUS_MISSING"))?;
+    let status = text(route, "status").ok_or_else(|| rejected(kind, "STATUS_MISSING"))?;
     if !matches!(
         status,
         "intent"
@@ -2641,14 +2792,14 @@ fn validate_route_identity(
             | "cancelled"
             | "expired"
     ) {
-        return Err(invalid(kind, format!("STATUS:{order_id}:{status}")));
+        return Err(rejected(kind, format!("STATUS:{order_id}:{status}")));
     }
     for field in ["makerEntityId", "hubEntityId"] {
         if text(route, field)
             .filter(|value| !value.is_empty())
             .is_none()
         {
-            return Err(invalid(kind, format!("{field}:MISSING")));
+            return Err(rejected(kind, format!("{field}:MISSING")));
         }
     }
     for (leg, fields) in [
@@ -2661,97 +2812,17 @@ fn validate_route_identity(
             ["jurisdiction", "entityId", "counterpartyEntityId"],
         ),
     ] {
-        let value = field(route, leg).ok_or_else(|| invalid(kind, format!("{leg}:MISSING")))?;
+        let value = field(route, leg).ok_or_else(|| rejected(kind, format!("{leg}:MISSING")))?;
         for name in fields {
             if text(value, name)
                 .filter(|value| !value.is_empty())
                 .is_none()
             {
-                return Err(invalid(kind, format!("{leg}.{name}:MISSING")));
+                return Err(rejected(kind, format!("{leg}.{name}:MISSING")));
             }
         }
     }
     Ok(())
-}
-
-fn apply_prepare(
-    state: &mut EntityStateSlice,
-    tx: &CanonicalEntityTx,
-) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
-    let route = route(tx)?.clone();
-    validate_route_identity(tx.kind, &route)?;
-    let order_id = route_order_id(tx.kind, &route)?.to_string();
-    let local = normalized(&state.entity_id);
-    let source_user = normalized(nested_text(&route, "source", "entityId").unwrap_or_default());
-    let target_user =
-        normalized(nested_text(&route, "target", "counterpartyEntityId").unwrap_or_default());
-    let source_hub =
-        normalized(nested_text(&route, "source", "counterpartyEntityId").unwrap_or_default());
-    if local == source_user || local == target_user {
-        let inserted = insert_exact(
-            &mut state.cross_jurisdiction_authorizations,
-            &order_id,
-            route.clone(),
-            tx.kind,
-        )?;
-        let role = if local == source_user {
-            "source"
-        } else {
-            "target"
-        };
-        let message = if inserted {
-            format!("🌉 Cross-j swap {order_id} authorized by {role} user")
-        } else {
-            format!("🌉 Cross-j swap {order_id} auth retry re-emitted by {role} user")
-        };
-        let outputs = if local == source_user {
-            vec![routed_for_route(
-                &route,
-                &source_hub,
-                vec![route_tx(
-                    EntityTxKind::PrepareCrossJurisdictionSwap,
-                    &route,
-                )?],
-                tx.kind,
-            )?]
-        } else {
-            Vec::new()
-        };
-        return Ok(CrossJurisdictionApplyResult {
-            outputs,
-            events: vec![EntityFrameEvent::Status { message }],
-            ..CrossJurisdictionApplyResult::default()
-        });
-    }
-    if local != source_hub {
-        return Err(invalid(tx.kind, format!("WRONG_ENTITY:{order_id}:{local}")));
-    }
-    if route_runtime_expired(&route, state.timestamp) {
-        return Ok(CrossJurisdictionApplyResult {
-            events: vec![EntityFrameEvent::Status {
-                message: format!("❌ Cross-j prepare {order_id} expired"),
-            }],
-            ..Default::default()
-        });
-    }
-    let inserted = insert_exact(
-        &mut state.cross_jurisdiction_swaps,
-        &order_id,
-        route,
-        tx.kind,
-    )?;
-    // The source hub signs the acceptance event once. An exact intent retry
-    // neither creates another event nor another local continuation in TS.
-    if !inserted {
-        return Ok(CrossJurisdictionApplyResult::default());
-    }
-    Ok(CrossJurisdictionApplyResult {
-        outputs: vec![LocalEntityOutput::non_mutating_wake(local)],
-        events: vec![EntityFrameEvent::Status {
-            message: format!("🌉 Cross-j swap {order_id} awaiting source-hub proposer commitments"),
-        }],
-        ..CrossJurisdictionApplyResult::default()
-    })
 }
 
 fn apply_materialize_swap(
@@ -2781,29 +2852,22 @@ fn apply_materialize_swap(
     if field(&route, "sourcePull").is_none() || field(&route, "targetPull").is_none() {
         return Err(invalid(tx.kind, format!("PULLS_MISSING:{order_id}")));
     }
-    // Pull commitments are derived by the default proposer, but every public
-    // intent byte was already authorized and committed. Strip only the two new
-    // pulls and compare the canonical bytes; routeHash alone intentionally
-    // omits materialization fields and cannot authorize a rewritten intent.
-    let mut materialized_intent = route.clone();
-    remove(&mut materialized_intent, "sourcePull")?;
-    remove(&mut materialized_intent, "targetPull")?;
-    if let Some(status) = field(prior, "status") {
-        set(&mut materialized_intent, "status", status.clone())?;
-    }
-    if let Some(updated_at) = field(prior, "updatedAt") {
-        set(&mut materialized_intent, "updatedAt", updated_at.clone())?;
-    }
-    let prior_bytes = encode_canonical_consensus_bytes(prior)
-        .map_err(|error| invalid(tx.kind, format!("INTENT_ENCODE:{error}")))?;
-    let materialized_bytes = encode_canonical_consensus_bytes(&materialized_intent)
-        .map_err(|error| invalid(tx.kind, format!("MATERIALIZED_INTENT_ENCODE:{error}")))?;
-    if materialized_bytes != prior_bytes {
+    if !setup::names_stored_intent(&route, prior, tx.kind)? {
         return Err(invalid(tx.kind, format!("INTENT_MISMATCH:{order_id}")));
     }
     // J events precede proposer work: absorb only byte-exact retired intent work.
     if retired_intent {
         return Ok(CrossJurisdictionApplyResult::default());
+    }
+    if let Some(error) = setup::usd_cap_error(state, &route, tx.kind)? {
+        return Ok(CrossJurisdictionApplyResult {
+            events: vec![EntityFrameEvent::Status {
+                message: format!(
+                    "🌉 Cross-j materialization {order_id} rejected before Account lock: {error}"
+                ),
+            }],
+            ..Default::default()
+        });
     }
     collection(&mut state.cross_jurisdiction_swaps).insert(order_id.clone(), route.clone())?;
     let mut ready = route;
@@ -2894,6 +2958,23 @@ fn cross_pull_lock(
     })
 }
 
+/// The route's user picks this Hub, so a missing Account is his refusal.
+fn registration_account(
+    state: &EntityStateSlice,
+    route: &CanonicalValue,
+    peer: &str,
+    kind: EntityTxKind,
+) -> Result<String, EntityKernelError> {
+    if state.known_accounts.contains(peer) {
+        return Ok(peer.to_string());
+    }
+    let order_id = route_order_id(kind, route)?;
+    Err(rejected(
+        kind,
+        format!("CROSS_J_REGISTER_ACCOUNT_MISSING:{order_id}:{peer}"),
+    ))
+}
+
 fn registration_work(
     state: &EntityStateSlice,
     route: &CanonicalValue,
@@ -2911,10 +2992,9 @@ fn registration_work(
     if local == source_hub {
         let source = field(route, "source").ok_or_else(|| invalid(kind, "SOURCE_MISSING"))?;
         let target = field(route, "target").ok_or_else(|| invalid(kind, "TARGET_MISSING"))?;
-        let account_id = text(source, "entityId")
-            .filter(|value| state.known_accounts.contains(value))
-            .ok_or_else(|| invalid(kind, "SOURCE_ACCOUNT_MISSING"))?
-            .to_string();
+        let account_id =
+            text(source, "entityId").ok_or_else(|| invalid(kind, "SOURCE_USER_MISSING"))?;
+        let account_id = registration_account(state, route, account_id, kind)?;
         let give_token_id = required_u32(source, "tokenId", kind)?;
         let want_token_id = required_u32(target, "tokenId", kind)?;
         let give_amount = required_bigint(source, "amount", kind)?;
@@ -2945,9 +3025,8 @@ fn registration_work(
     if local == target_hub {
         let target = field(route, "target").ok_or_else(|| invalid(kind, "TARGET_MISSING"))?;
         let account_id = text(target, "counterpartyEntityId")
-            .filter(|value| state.known_accounts.contains(value))
-            .ok_or_else(|| invalid(kind, "TARGET_ACCOUNT_MISSING"))?
-            .to_string();
+            .ok_or_else(|| invalid(kind, "TARGET_USER_MISSING"))?;
+        let account_id = registration_account(state, route, account_id, kind)?;
         return Ok(vec![AccountProposalWork {
             account_id,
             txs: vec![cross_pull_lock(route, "target", kind)?],
@@ -2984,71 +3063,56 @@ pub fn cross_j_opening_account_ids(
     Ok(account_ids.into_iter().collect())
 }
 
+/// A lock this Hub refuses to queue: the Account could only drop it later, and
+/// the pair's other leg would then wait alone forever.
+fn registration_refusal(
+    state: &EntityStateSlice,
+    account_views: &std::collections::BTreeMap<
+        String,
+        crate::local_financial::LocalAccountFinancialView,
+    >,
+    order_id: &str,
+    work: &AccountProposalWork,
+) -> Result<Option<String>, EntityKernelError> {
+    let kind = EntityTxKind::RegisterCrossJurisdictionSwap;
+    let Some(AccountTx::CrossPullLock { data }) = work.txs.first() else {
+        return Err(invalid(kind, format!("PULL_TX_MISSING:{order_id}")));
+    };
+    let (staged, verdict) = account_views
+        .get(&work.account_id)
+        .and_then(|view| {
+            let (_, verdict) = view.pull_preflights.iter().find(|(lock, _)| lock == data)?;
+            Some((&view.staged, verdict))
+        })
+        .ok_or_else(|| invalid(kind, format!("PULL_PREFLIGHT_MISSING:{order_id}")))?;
+    Ok(match verdict {
+        Err(error) => Some(error.clone()),
+        // Every opening and payment we queued earlier takes its capacity first.
+        Ok(preflight) => preflight.refusal(&crate::swapbook::staged_token_debit(
+            state,
+            staged,
+            &work.account_id,
+            u32::from(preflight.token_id.get()),
+            preflight.payer,
+        )),
+    })
+}
+
 fn apply_register(
     state: &mut EntityStateSlice,
+    account_views: &std::collections::BTreeMap<
+        String,
+        crate::local_financial::LocalAccountFinancialView,
+    >,
     tx: &CanonicalEntityTx,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
-    let incoming = tx
-        .frame_data()
-        .and_then(|data| field(data, "route"))
-        .ok_or_else(|| invalid(tx.kind, "ROUTE_MISSING"))?;
-    let incoming_id = route_order_id(tx.kind, incoming)?;
-    let prior = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .and_then(|routes| routes.get(incoming_id));
-    let opening = prior
-        .is_none_or(|route| matches!(text(route, "status"), Some("intent" | "target_prepared")));
-    // Match TS: missing opening commitments are typed peer refusals, before
-    // canonical deadline validation requires both legs.
-    if opening
-        && text(incoming, "status") == Some("resting")
-        && (field(incoming, "sourcePull").is_none() || field(incoming, "targetPull").is_none())
-    {
-        return Err(rejected(
-            tx.kind,
-            format!("CROSS_J_REGISTER_OPENING_PULLS_MISSING:{incoming_id}"),
-        ));
-    }
-    let route = route(tx)?.clone();
-    validate_route_identity(tx.kind, &route)?;
+    let route = route(tx)?;
     let order_id = route_order_id(tx.kind, &route)?.to_string();
-    let local = normalized(&state.entity_id);
-    let participants = [
-        nested_text(&route, "source", "entityId"),
-        nested_text(&route, "source", "counterpartyEntityId"),
-        nested_text(&route, "target", "entityId"),
-        nested_text(&route, "target", "counterpartyEntityId"),
-    ];
-    if !participants
-        .into_iter()
-        .flatten()
-        .any(|entity| normalized(entity) == local)
-    {
-        return Err(invalid(tx.kind, format!("NON_PARTICIPANT:{order_id}")));
-    }
     let existing = state
         .cross_jurisdiction_swaps
         .as_ref()
         .and_then(|routes| routes.get(&order_id));
-    let transition_error = existing.and_then(|prior| {
-        if text(prior, "routeHash").map(normalized) != text(&route, "routeHash").map(normalized) {
-            Some("route hash mismatch".to_string())
-        } else if terminal_route(prior) {
-            Some(format!(
-                "terminal state {}",
-                text(prior, "status").unwrap_or_default()
-            ))
-        } else if !route_transition_allowed(text(prior, "status"), text(&route, "status")) {
-            Some(format!(
-                "invalid transition {}->{}",
-                text(prior, "status").unwrap_or_default(),
-                text(&route, "status").unwrap_or_default()
-            ))
-        } else {
-            None
-        }
-    });
+    let transition_error = existing.and_then(|prior| route_transition_error(prior, &route));
     if let Some(error) = transition_error {
         return Ok(CrossJurisdictionApplyResult {
             events: vec![EntityFrameEvent::Status {
@@ -3062,26 +3126,21 @@ fn apply_register(
         .is_none_or(|prior| matches!(text(prior, "status"), Some("intent" | "target_prepared")));
     let proposal_work = if opening && text(&route, "status") == Some("resting") {
         // Only hubs admit signed Account work; users only store the mirror.
-        let local_is_hub = [
-            nested_text(&route, "source", "counterpartyEntityId"),
-            nested_text(&route, "target", "entityId"),
-        ]
-        .into_iter()
-        .flatten()
-        .any(|hub| normalized(hub) == local);
-        if local_is_hub
-            && let Err(detail) = xln_rscore_engine::cross_j_route::validate_pull_binding(&route)
-        {
-            return Ok(CrossJurisdictionApplyResult {
-                events: vec![EntityFrameEvent::Status {
-                    message: format!(
-                        "❌ Cross-j register {order_id} rejected before Account queue: {detail}"
-                    ),
-                }],
-                ..Default::default()
-            });
+        let work = registration_work(state, &route, tx.kind)?;
+        for lane in &work {
+            let refusal = registration_refusal(state, account_views, &order_id, lane)?;
+            if let Some(detail) = refusal {
+                return Ok(CrossJurisdictionApplyResult {
+                    events: vec![EntityFrameEvent::Status {
+                        message: format!(
+                            "❌ Cross-j register {order_id} rejected before Account queue: {detail}"
+                        ),
+                    }],
+                    ..Default::default()
+                });
+            }
         }
-        registration_work(state, &route, tx.kind)?
+        work
     } else {
         Vec::new()
     };
@@ -3096,6 +3155,20 @@ fn apply_register(
             message: format!("🌉 Cross-j swap {order_id} registered"),
         }],
         ..Default::default()
+    })
+}
+
+fn route_transition_error(prior: &CanonicalValue, next: &CanonicalValue) -> Option<String> {
+    let (from, to) = (text(prior, "status"), text(next, "status"));
+    if text(prior, "routeHash").map(normalized) != text(next, "routeHash").map(normalized) {
+        return Some("route hash mismatch".to_string());
+    }
+    if terminal_route(prior) {
+        return Some(format!("terminal state {}", from.unwrap_or_default()));
+    }
+    (!route_transition_allowed(from, to)).then(|| {
+        let (from, to) = (from.unwrap_or_default(), to.unwrap_or_default());
+        format!("invalid transition {from}->{to}")
     })
 }
 
@@ -3151,86 +3224,120 @@ fn status_rank(status: Option<&str>) -> u8 {
     }
 }
 
+/// One order on its book: what later messages may add, and never take back.
+fn merge_admission_route(
+    prior: Option<&CanonicalValue>,
+    next: &CanonicalValue,
+) -> Result<CanonicalValue, EntityKernelError> {
+    let Some(prior) = prior else {
+        return Ok(next.clone());
+    };
+    if terminal_route(prior) {
+        return Ok(prior.clone());
+    }
+    let mut merged = committed::merge_route(Some(prior), next)?;
+    let mut kept = Vec::new();
+    if status_rank(text(prior, "status")) > status_rank(text(next, "status")) {
+        kept.push("status");
+    }
+    if unsigned(prior, "fillSeq") > unsigned(next, "fillSeq") {
+        kept.extend([
+            "fillSeq",
+            "cumulativeFillRatio",
+            "fillNumerator",
+            "fillDenominator",
+            "filledSourceAmount",
+            "filledTargetAmount",
+            "executionSourceAmount",
+            "executionTargetAmount",
+        ]);
+    }
+    for name in kept {
+        if let Some(value) = field(prior, name) {
+            set(&mut merged, name, value.clone())?;
+        }
+    }
+    Ok(merged)
+}
+
+/// Parity target: `handleAdmitCrossJurisdictionBookOrderEntityTx`
+/// (core/entity/tx/handlers/cross-j/book-order.ts). The source Hub wrote this
+/// route, so every refusal is a typed reject.
 fn apply_admit(
     state: &mut EntityStateSlice,
     tx: &CanonicalEntityTx,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
-    let supplied = route(tx)?;
-    let canonical = canonical_route(&supplied, tx.kind)?;
+    let refuse = |code: &str| rejected(tx.kind, format!("CROSS_J_BOOK_ADMIT_{code}"));
+    let canonical = route(tx).map_err(|error| refuse(&format!("ROUTE_INVALID:{error}")))?;
     validate_route_identity(tx.kind, &canonical)?;
+    setup::require_known_tokens(&canonical, tx.kind)?;
     let order_id = route_order_id(tx.kind, &canonical)?.to_string();
     let source_entity = nested_text(&canonical, "source", "entityId")
         .map(normalized)
-        .ok_or_else(|| invalid(tx.kind, "SOURCE_ENTITY_MISSING"))?;
+        .ok_or_else(|| refuse("SOURCE_ENTITY_MISSING"))?;
     let book_owner = route_book_owner(&canonical);
-    let local = normalized(&state.entity_id);
-    if book_owner != local {
-        return Err(invalid(
-            tx.kind,
-            format!("CROSS_J_BOOK_ADMIT_WRONG_OWNER:{order_id}:{book_owner}:{local}"),
-        ));
+    if book_owner != normalized(&state.entity_id) {
+        return Err(refuse(&format!("WRONG_OWNER:{order_id}:{book_owner}")));
     }
     let route_hash = text(&canonical, "routeHash")
         .map(normalized)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| invalid(tx.kind, "ROUTE_HASH_MISSING"))?;
+        .ok_or_else(|| refuse("ROUTE_HASH_MISSING"))?;
     let admission_key = format!("{source_entity}:{order_id}");
-    if let Some(existing) = state
+    let existing = state
         .cross_jurisdiction_book_admissions
         .as_ref()
         .and_then(|values| values.get(&admission_key))
-        .cloned()
-    {
-        let existing_hash = text(&existing, "routeHash")
-            .map(normalized)
-            .unwrap_or_default();
-        if existing_hash != route_hash {
-            return Err(invalid(tx.kind, "CROSS_J_BOOK_ADMIT_ROUTE_INVALID"));
+        .cloned();
+    if let Some(existing) = &existing {
+        if text(existing, "routeHash").map(normalized) != Some(route_hash.clone()) {
+            return Err(refuse(&format!("ROUTE_INVALID:{order_id}")));
         }
-        if matches!(text(&existing, "status"), Some("closed" | "resolving")) {
-            return Ok(CrossJurisdictionApplyResult::default());
+        if let Some(status @ ("closed" | "resolving")) = text(existing, "status") {
+            return Ok(CrossJurisdictionApplyResult {
+                events: vec![EntityFrameEvent::Status {
+                    message: format!("🌉 Cross-j book admit {order_id}: duplicate {status}"),
+                }],
+                ..Default::default()
+            });
         }
     }
-
-    let selected_route = match state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .and_then(|routes| routes.get(&order_id))
+    let prior_route = existing.as_ref().and_then(|row| field(row, "route"));
+    let admitted_route = merge_admission_route(prior_route, &canonical)?;
+    if field(&admitted_route, "sourcePull").is_none()
+        || field(&admitted_route, "targetPull").is_none()
+        || route_runtime_expired(&admitted_route, state.timestamp)
     {
-        Some(existing) => {
-            let existing_hash = text(existing, "routeHash")
-                .map(normalized)
-                .unwrap_or_default();
-            if existing_hash != route_hash {
-                return Err(invalid(tx.kind, "CROSS_J_BOOK_ADMIT_ROUTE_INVALID"));
-            }
-            if status_rank(text(existing, "status")) > status_rank(text(&canonical, "status")) {
-                existing.clone()
-            } else {
-                canonical.clone()
-            }
+        return Err(refuse(&format!("REJECTED:{order_id}")));
+    }
+    let swaps = collection(&mut state.cross_jurisdiction_swaps);
+    let mirror = swaps.get(&order_id).filter(|route| !terminal_route(route));
+    if let Some(mirror) = mirror {
+        let ahead = status_rank(text(mirror, "status")) > status_rank(text(&canonical, "status"))
+            && text(mirror, "routeHash").map(normalized) == Some(route_hash.clone());
+        if !ahead && let Some(error) = route_transition_error(mirror, &canonical) {
+            return Err(refuse(&format!("ROUTE_INVALID:{order_id}:{error}")));
         }
-        None => canonical.clone(),
-    };
-    collection(&mut state.cross_jurisdiction_swaps)
-        .insert(order_id.clone(), selected_route.clone())?;
+        let merged = if ahead {
+            committed::merge_route(Some(&canonical), mirror)?
+        } else {
+            committed::merge_route(Some(mirror), &canonical)?
+        };
+        swaps.insert(order_id.clone(), merged)?;
+    } else if swaps.get(&order_id).is_none() {
+        swaps.insert(order_id.clone(), canonical)?;
+    }
     let now = CanonicalValue::Number(
         CanonicalNumber::try_from_u64(state.timestamp)
             .map_err(|_| invalid(tx.kind, "TIMESTAMP_UNSAFE"))?,
     );
-    let mut admission = state
-        .cross_jurisdiction_book_admissions
-        .as_ref()
-        .and_then(|values| values.get(&admission_key))
-        .cloned()
-        .unwrap_or_else(|| CanonicalValue::Object(Vec::new()));
+    let mut admission = existing.unwrap_or_else(|| CanonicalValue::Object(Vec::new()));
     for (name, value) in [
         ("orderId", string(&order_id)),
         ("routeHash", string(&route_hash)),
         ("sourceEntityId", string(&source_entity)),
         ("bookOwnerEntityId", string(&book_owner)),
         ("status", string("admitted")),
-        ("route", selected_route.clone()),
+        ("route", admitted_route.clone()),
         ("updatedAt", now.clone()),
     ] {
         set(&mut admission, name, value)?;
@@ -3239,7 +3346,7 @@ fn apply_admit(
         set(&mut admission, "admittedAt", now)?;
     }
     collection(&mut state.cross_jurisdiction_book_admissions).insert(admission_key, admission)?;
-    let (account_id, offer) = cross_jurisdiction_working_offer(&selected_route)?;
+    let (account_id, offer) = cross_jurisdiction_working_offer(&admitted_route)?;
     let reason = tx
         .frame_data()
         .and_then(|data| text(data, "reason"))
@@ -3277,7 +3384,7 @@ fn apply_remove_book_order(
         .frame_data()
         .ok_or_else(|| invalid(tx.kind, "DATA_MISSING"))?;
     let supplied_route = field(data, "route").ok_or_else(|| invalid(tx.kind, "ROUTE_MISSING"))?;
-    let route = canonical_route(supplied_route, tx.kind)?;
+    let route = peer_route(supplied_route, tx.kind)?;
     let order_id = required_text(data, "orderId", tx)?;
     let source_entity = required_text(data, "sourceEntityId", tx)?;
     let source_account = text(data, "sourceAccountId").filter(|value| !value.is_empty());
@@ -3307,7 +3414,7 @@ fn apply_remove_book_order(
         || nested_text(&route, "source", "entityId").map(normalized) != Some(source_entity.clone())
         || route_book_owner(&route) != normalized(&state.entity_id)
     {
-        return Err(invalid(tx.kind, "CROSS_J_BOOK_REMOVAL_ROUTE_MISMATCH"));
+        return Err(rejected(tx.kind, "CROSS_J_BOOK_REMOVAL_ROUTE_MISMATCH"));
     }
     let route_hash = text(&route, "routeHash")
         .map(normalized)
@@ -3321,7 +3428,7 @@ fn apply_remove_book_order(
     if let Some(admission) = &admission
         && text(admission, "routeHash").map(normalized) != Some(route_hash)
     {
-        return Err(invalid(tx.kind, "CROSS_J_CANCEL_ADMISSION_ROUTE_MISMATCH"));
+        return Err(rejected(tx.kind, "CROSS_J_CANCEL_ADMISSION_ROUTE_MISMATCH"));
     }
     let now = CanonicalValue::Number(
         CanonicalNumber::try_from_u64(state.timestamp)
@@ -3399,7 +3506,7 @@ fn apply_book_order_removed(
         .frame_data()
         .ok_or_else(|| invalid(tx.kind, "DATA_MISSING"))?;
     let supplied_route = field(data, "route").ok_or_else(|| invalid(tx.kind, "ROUTE_MISSING"))?;
-    let route = canonical_route(supplied_route, tx.kind)?;
+    let route = peer_route(supplied_route, tx.kind)?;
     let order_id = required_text(data, "orderId", tx)?;
     let source_entity = required_text(data, "sourceEntityId", tx)?;
     let source_account = required_text(data, "sourceAccountId", tx)?;
@@ -3413,16 +3520,16 @@ fn apply_book_order_removed(
         || route_order_id(tx.kind, &route)? != order_id
         || nested_text(&route, "source", "entityId").map(normalized) != Some(source_entity.clone())
     {
-        return Err(invalid(tx.kind, "CROSS_J_BOOK_REMOVAL_ACK_ROUTE_MISMATCH"));
+        return Err(rejected(tx.kind, "CROSS_J_BOOK_REMOVAL_ACK_ROUTE_MISMATCH"));
     }
     let current = state
         .cross_jurisdiction_swaps
         .as_ref()
         .and_then(|values| values.get(&order_id))
         .cloned()
-        .ok_or_else(|| invalid(tx.kind, "CROSS_J_BOOK_REMOVAL_ACK_SOURCE_STATE_MISSING"))?;
+        .ok_or_else(|| rejected(tx.kind, "CROSS_J_BOOK_REMOVAL_ACK_SOURCE_STATE_MISSING"))?;
     if text(&current, "routeHash").map(normalized) != text(&route, "routeHash").map(normalized) {
-        return Err(invalid(
+        return Err(rejected(
             tx.kind,
             "CROSS_J_BOOK_REMOVAL_ACK_ROUTE_HASH_MISMATCH",
         ));
@@ -3455,6 +3562,16 @@ fn apply_book_order_removed(
     // to confirm, and another clear output would resurrect completed work.
     if terminal_route(&current) {
         return Ok(CrossJurisdictionApplyResult::default());
+    }
+    if account_views
+        .get(&source_account)
+        .and_then(|view| view.swap_offers.get(&order_id))
+        .is_none_or(|offer| offer.cross_jurisdiction.is_none())
+    {
+        return Err(rejected(
+            tx.kind,
+            "CROSS_J_BOOK_REMOVAL_ACK_SOURCE_STATE_MISSING",
+        ));
     }
     let admission_key = format!("{source_entity}:{order_id}");
     if let Some(mut admission) = state
@@ -3929,11 +4046,21 @@ fn pending_witness(
     })
 }
 
+/// TS `HashLadderRevealQueueResult`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RegistrationQueueResult {
+pub(crate) enum RevealQueueResult {
+    Queued,
     AlreadyQueued,
-    Queued { broadcast_now: bool },
+    /// The draft is full; the witness waits on its route.
     Deferred,
+    WindowExpired,
+}
+
+/// One committed Source claim frozen by an Account dispute.
+pub(crate) struct SourceClaim {
+    pub(crate) route_id: String,
+    pub(crate) fill_ratio: u16,
+    pub(crate) result: RevealQueueResult,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -4001,12 +4128,31 @@ pub(crate) fn delta_batch_param() -> ParamType {
     ])
 }
 
-fn decode_signed_proof_pulls(
+/// The canonical clauses of a signed body that may still be revealed while a dispute is open. A
+/// custom transformer stays opaque; malformed bytes for the canonical one fail, as on chain.
+#[derive(Default)]
+struct SignedClauses {
+    pulls: Vec<SignedProofPull>,
+    payment_deadlines: Vec<u64>,
+}
+
+fn reveal_deadline(token: &Token, kind: EntityTxKind) -> Result<u64, EntityKernelError> {
+    match token {
+        Token::Uint(value)
+            if !value.is_zero() && *value <= U256::from(9_007_199_254_740_991_u64) =>
+        {
+            Ok(value.as_u64())
+        }
+        _ => Err(invalid(kind, "CANONICAL_DELTA_REVEAL_DEADLINE")),
+    }
+}
+
+fn decode_signed_clauses(
     body: &crate::j_batch::ProofBody,
     clause_evaluator: [u8; 20],
     kind: EntityTxKind,
-) -> Result<Vec<SignedProofPull>, EntityKernelError> {
-    let mut pulls = Vec::new();
+) -> Result<SignedClauses, EntityKernelError> {
+    let mut clauses = SignedClauses::default();
     for (clause_index, clause) in body.transformers.iter().enumerate() {
         if clause.transformer_address != clause_evaluator {
             continue;
@@ -4027,9 +4173,21 @@ fn decode_signed_proof_pulls(
         if batch.len() != 4 {
             return Err(invalid(kind, "CANONICAL_DELTA_BATCH_FIELDS"));
         }
-        let Token::Array(rows) = batch.remove(2) else {
-            return Err(invalid(kind, "CANONICAL_DELTA_PULL_ARRAY"));
+        let (Token::Array(rows), Token::Array(payments)) = (batch.remove(2), batch.remove(0))
+        else {
+            return Err(invalid(kind, "CANONICAL_DELTA_CLAUSE_ARRAY"));
         };
+        for payment in payments {
+            let Token::Tuple(fields) = payment else {
+                return Err(invalid(kind, "CANONICAL_DELTA_PAYMENT_TUPLE"));
+            };
+            let deadline = fields
+                .get(2)
+                .ok_or_else(|| invalid(kind, "CANONICAL_DELTA_PAYMENT_FIELDS"))?;
+            clauses
+                .payment_deadlines
+                .push(reveal_deadline(deadline, kind)?);
+        }
         for (pull_index, row) in rows.into_iter().enumerate() {
             let Token::Tuple(mut fields) = row else {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_TUPLE"));
@@ -4046,12 +4204,7 @@ fn decode_signed_proof_pulls(
             let Token::FixedBytes(full_hash) = fields.pop().expect("seven fields") else {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_FULL_HASH"));
             };
-            let Token::Uint(deadline) = fields.pop().expect("seven fields") else {
-                return Err(invalid(kind, "CANONICAL_DELTA_PULL_DEADLINE"));
-            };
-            if deadline.is_zero() || deadline > U256::from(9_007_199_254_740_991_u64) {
-                return Err(invalid(kind, "CANONICAL_DELTA_PULL_DEADLINE"));
-            }
+            let deadline = reveal_deadline(&fields.pop().expect("seven fields"), kind)?;
             let Token::Uint(claimed_ratio) = fields.pop().expect("seven fields") else {
                 return Err(invalid(kind, "CANONICAL_DELTA_PULL_RATIO"));
             };
@@ -4065,10 +4218,10 @@ fn decode_signed_proof_pulls(
                     format!("CANONICAL_DELTA_PULL_RATIO_RANGE:{clause_index}:{pull_index}"),
                 ));
             }
-            pulls.push(SignedProofPull {
+            clauses.pulls.push(SignedProofPull {
                 amount,
                 claimed_ratio: claimed_ratio.as_u32() as u16,
-                deadline: deadline.as_u64(),
+                deadline,
                 full_hash: full_hash
                     .try_into()
                     .map_err(|_| invalid(kind, "CANONICAL_DELTA_PULL_FULL_HASH_LENGTH"))?,
@@ -4079,26 +4232,30 @@ fn decode_signed_proof_pulls(
             });
         }
     }
-    Ok(pulls)
+    Ok(clauses)
 }
 
-pub(crate) fn proof_body_pull_deadline(
+/// Mirrors `ClauseEvaluator.maxRevealDeadline`. Until then evidence of a Payment or Pull may still
+/// arrive, so nobody finalizes the dispute and a newer proof must be locked on chain before T.
+pub(crate) fn proof_body_reveal_deadline(
     body: &crate::j_batch::ProofBody,
     clause_evaluator: [u8; 20],
 ) -> Result<Option<u64>, EntityKernelError> {
-    Ok(
-        decode_signed_proof_pulls(body, clause_evaluator, EntityTxKind::DisputeStart)?
-            .iter()
-            .map(|pull| pull.deadline)
-            .max(),
-    )
+    let clauses = decode_signed_clauses(body, clause_evaluator, EntityTxKind::DisputeFinalize)?;
+    Ok(clauses
+        .pulls
+        .iter()
+        .map(|pull| pull.deadline)
+        .chain(clauses.payment_deadlines)
+        .max())
 }
 
 pub(crate) fn proof_body_has_signed_pulls(
     body: &crate::j_batch::ProofBody,
     clause_evaluator: [u8; 20],
 ) -> Result<bool, EntityKernelError> {
-    Ok(proof_body_pull_deadline(body, clause_evaluator)?.is_some())
+    let clauses = decode_signed_clauses(body, clause_evaluator, EntityTxKind::DisputeStart)?;
+    Ok(!clauses.pulls.is_empty())
 }
 
 fn exact_signed_pull(
@@ -4138,8 +4295,9 @@ fn exact_signed_pull(
 fn queue_hash_ladder_registration(
     state: &mut EntityStateSlice,
     registration: crate::j_batch::HashLadderRegistration,
+    deadline: u64,
     kind: EntityTxKind,
-) -> Result<RegistrationQueueResult, EntityKernelError> {
+) -> Result<RevealQueueResult, EntityKernelError> {
     if registration.target_role {
         return Err(invalid(
             kind,
@@ -4210,7 +4368,7 @@ fn queue_hash_ladder_registration(
         ratios.insert(value.witness.fill_ratio);
     }
     if ratios.contains(&registration.witness.fill_ratio) {
-        return Ok(RegistrationQueueResult::AlreadyQueued);
+        return Ok(RevealQueueResult::AlreadyQueued);
     }
     if let Some(ratio) = ratios.last()
         && registration.witness.fill_ratio != *ratio
@@ -4223,6 +4381,9 @@ fn queue_hash_ladder_registration(
             ),
         ));
     }
+    if state.timestamp / 1_000 > deadline {
+        return Ok(RevealQueueResult::WindowExpired);
+    }
     if let Some(existing) = j_state
         .batch
         .hash_ladder_registrations
@@ -4230,88 +4391,102 @@ fn queue_hash_ladder_registration(
         .find(|value| matching(value))
     {
         *existing = registration;
-    } else if j_state.batch.hash_ladder_registrations.len() < 32
-        && crate::j_batch::batch_op_count(&j_state.batch) < 50
+    } else if j_state.batch.hash_ladder_registrations.len()
+        < crate::j_batch::MAX_HASH_LADDER_REGISTRATIONS
     {
         j_state.batch.hash_ladder_registrations.push(registration);
     } else {
         if j_state.sent_batch.is_some() && !crate::j_batch::batch_is_empty(&j_state.batch) {
             j_state.auto_broadcast_draft = true;
         }
-        return Ok(RegistrationQueueResult::Deferred);
+        return Ok(RevealQueueResult::Deferred);
     }
-    if j_state.status == crate::j_batch::JBatchStatus::Empty {
-        j_state.status = crate::j_batch::JBatchStatus::Accumulating;
-    }
-    let broadcast_now = j_state.sent_batch.is_none();
-    if !broadcast_now {
+    j_state.note_draft_work();
+    if j_state.sent_batch.is_some() {
         j_state.auto_broadcast_draft = true;
     }
-    Ok(RegistrationQueueResult::Queued { broadcast_now })
+    Ok(RevealQueueResult::Queued)
 }
 
-fn queue_registration_broadcast(
-    state: &EntityStateSlice,
-    outputs: &mut Vec<LocalEntityOutput>,
-) -> Result<(), EntityKernelError> {
-    let local = normalized(&state.entity_id);
-    if outputs.iter().any(|output| {
-        output.entity_id == local
-            && output.entity_txs.iter().any(|tx| {
-                matches!(
-                    tx,
-                    LocalEntityOutputTx::Projected(tx) if tx.kind == EntityTxKind::JBroadcast
-                )
-            })
-    }) {
-        return Ok(());
+/// Queue the reveal of one Source Pull. A full draft keeps the witness on its route.
+fn queue_source_reveal(
+    state: &mut EntityStateSlice,
+    route_id: &str,
+    counterparty: &str,
+    witness: crate::j_batch::HashLadderWitness,
+    kind: EntityTxKind,
+) -> Result<RevealQueueResult, EntityKernelError> {
+    let mut route = state
+        .cross_jurisdiction_swaps
+        .as_ref()
+        .and_then(|routes| routes.get(route_id))
+        .cloned()
+        .ok_or_else(|| invalid(kind, format!("CROSS_J_ROUTE_MISSING:{route_id}")))?;
+    let pull = field(&route, "sourcePull")
+        .ok_or_else(|| invalid(kind, format!("SOURCE_PULL_MISSING:{route_id}")))?;
+    let registration = crate::j_batch::HashLadderRegistration {
+        counterparty_entity: word(counterparty, kind, "SOURCE_COUNTERPARTY")?,
+        target_role: false,
+        full_hash: word(
+            text(pull, "fullHash").ok_or_else(|| invalid(kind, "SOURCE_PULL_FULL_HASH"))?,
+            kind,
+            "SOURCE_PULL_FULL_HASH",
+        )?,
+        partial_root: word(
+            text(pull, "partialRoot").ok_or_else(|| invalid(kind, "SOURCE_PULL_PARTIAL_ROOT"))?,
+            kind,
+            "SOURCE_PULL_PARTIAL_ROOT",
+        )?,
+        witness: witness.clone(),
+    };
+    let deadline =
+        unsigned(pull, "deadline").ok_or_else(|| invalid(kind, "PULL_DEADLINE_MISSING"))?;
+    let result = queue_hash_ladder_registration(state, registration, deadline, kind)?;
+    if result == RevealQueueResult::Deferred {
+        set(
+            &mut route,
+            "pendingSourceRegistryReveal",
+            pending_witness_value(&witness, kind)?,
+        )?;
+        set(
+            &mut route,
+            "updatedAt",
+            number(state.timestamp, kind, "TIMESTAMP")?,
+        )?;
+        collection(&mut state.cross_jurisdiction_swaps).insert(route_id.to_string(), route)?;
     }
-    outputs.push(routed(
-        &local,
-        None,
-        vec![projected(
-            EntityTxKind::JBroadcast,
-            CanonicalValue::Object(Vec::new()),
-        )?],
-    ));
-    Ok(())
+    Ok(result)
 }
 
 /// Queue the Source Hub reveal committed by the exact signed Account
 /// ProofBody. The Runtime seed stays transient; only the derived public
 /// witness enters the canonical jBatch.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the pure transition keeps each signed claim authority and output sink explicit"
-)]
 pub(crate) fn queue_source_hub_claim_registrations(
     state: &mut EntityStateSlice,
     counterparty: &str,
     runtime_seed: &str,
     body: &crate::j_batch::ProofBody,
     clause_evaluator: [u8; 20],
-    _owner_is_left: bool,
-    _active_dispute: Option<&CanonicalValue>,
-    outputs: &mut Vec<LocalEntityOutput>,
-) -> Result<usize, EntityKernelError> {
+) -> Result<Vec<SourceClaim>, EntityKernelError> {
     let kind = EntityTxKind::DisputeStart;
     let local = normalized(&state.entity_id);
     let counterparty = normalized(counterparty);
-    let mut signed_pulls = None;
     let routes = state
         .cross_jurisdiction_swaps
         .as_ref()
         .map(EntityCanonicalCollection::text_entries)
         .transpose()?
         .unwrap_or_default();
-    let mut queued = 0_usize;
-    for (route_id, mut route) in routes {
-        if terminal_route(&route)
-            || field(&route, "sourcePull").is_none()
-            || nested_text(&route, "source", "counterpartyEntityId")
-                .is_none_or(|value| normalized(value) != local)
-            || nested_text(&route, "source", "entityId")
-                .is_none_or(|value| normalized(value) != counterparty)
+    let mut signed_pulls = None;
+    let mut claims = Vec::new();
+    for (route_id, route) in routes {
+        let Some(pull) = field(&route, "sourcePull").filter(|_| !terminal_route(&route)) else {
+            continue;
+        };
+        if nested_text(&route, "source", "counterpartyEntityId").map(normalized)
+            != Some(local.clone())
+            || nested_text(&route, "source", "entityId").map(normalized)
+                != Some(counterparty.clone())
         {
             continue;
         }
@@ -4319,84 +4494,37 @@ pub(crate) fn queue_source_hub_claim_registrations(
         if ratio == 0 {
             continue;
         }
-        let ratio = u16::try_from(ratio).map_err(|_| invalid(kind, "SOURCE_CLAIM_RATIO"))?;
-        let pull = field(&route, "sourcePull").expect("checked source pull");
+        let fill_ratio = u16::try_from(ratio).map_err(|_| invalid(kind, "SOURCE_CLAIM_RATIO"))?;
         if signed_pulls.is_none() {
-            signed_pulls = Some(decode_signed_proof_pulls(body, clause_evaluator, kind)?);
+            signed_pulls = Some(decode_signed_clauses(body, clause_evaluator, kind)?.pulls);
         }
-        if exact_signed_pull(
-            signed_pulls.as_deref().expect("initialized signed pulls"),
-            pull,
-            false,
-            kind,
-        )?
-        .is_none()
-        {
+        let signed = signed_pulls.as_deref().expect("initialized signed pulls");
+        if exact_signed_pull(signed, pull, false, kind)?.is_none() {
             continue;
         }
-        if let Some(confirmed) = unsigned(&route, "sourceRegistryFillRatio") {
-            if confirmed == u64::from(ratio) {
-                continue;
+        let deadline =
+            unsigned(pull, "deadline").ok_or_else(|| invalid(kind, "PULL_DEADLINE_MISSING"))?;
+        let result = if state.timestamp / 1_000 > deadline {
+            RevealQueueResult::WindowExpired
+        } else {
+            if trim_runtime_seed(runtime_seed).is_empty() {
+                return Err(invalid(kind, "RUNTIME_SEED_MISSING"));
             }
-            return Err(invalid(
-                kind,
-                format!("SOURCE_REGISTRY_RATIO_CONFLICT:{route_id}:{confirmed}:{ratio}"),
-            ));
-        }
-        if state.timestamp / 1_000
-            > unsigned(pull, "deadline").ok_or_else(|| invalid(kind, "PULL_DEADLINE_MISSING"))?
-        {
-            continue;
-        }
-        if trim_runtime_seed(runtime_seed).is_empty() {
-            return Err(invalid(kind, "RUNTIME_SEED_MISSING"));
-        }
-        let route_hash =
-            text(&route, "routeHash").ok_or_else(|| invalid(kind, "ROUTE_HASH_MISSING"))?;
-        let binary = reveal_binary(&hash_ladder_proof(runtime_seed, route_hash), ratio);
-        let witness = salvage_witness(&binary, u64::from(ratio), kind)?;
-        let registration = crate::j_batch::HashLadderRegistration {
-            counterparty_entity: word(&counterparty, kind, "SOURCE_COUNTERPARTY")?,
-            target_role: false,
-            full_hash: word(
-                text(pull, "fullHash").ok_or_else(|| invalid(kind, "SOURCE_PULL_FULL_HASH"))?,
-                kind,
-                "SOURCE_PULL_FULL_HASH",
-            )?,
-            partial_root: word(
-                text(pull, "partialRoot")
-                    .ok_or_else(|| invalid(kind, "SOURCE_PULL_PARTIAL_ROOT"))?,
-                kind,
-                "SOURCE_PULL_PARTIAL_ROOT",
-            )?,
-            witness,
+            let route_hash =
+                text(&route, "routeHash").ok_or_else(|| invalid(kind, "ROUTE_HASH_MISSING"))?;
+            let binary = reveal_binary(&hash_ladder_proof(runtime_seed, route_hash), fill_ratio);
+            let witness = salvage_witness(&binary, ratio, kind)?;
+            queue_source_reveal(state, &route_id, &counterparty, witness, kind)?
         };
-        match queue_hash_ladder_registration(state, registration.clone(), kind)? {
-            RegistrationQueueResult::AlreadyQueued => {}
-            RegistrationQueueResult::Queued { broadcast_now } => {
-                remove(&mut route, "pendingSourceRegistryReveal")?;
-                collection(&mut state.cross_jurisdiction_swaps).insert(route_id.clone(), route)?;
-                if broadcast_now {
-                    queue_registration_broadcast(state, outputs)?;
-                }
-                queued += 1;
-            }
-            RegistrationQueueResult::Deferred => {
-                set(
-                    &mut route,
-                    "pendingSourceRegistryReveal",
-                    pending_witness_value(&registration.witness, kind)?,
-                )?;
-                collection(&mut state.cross_jurisdiction_swaps).insert(route_id.clone(), route)?;
-            }
-        }
+        claims.push(SourceClaim {
+            route_id,
+            fill_ratio,
+            result,
+        });
     }
-    Ok(queued)
+    Ok(claims)
 }
 
-/// Move one Target witness from its canonical route into the writable jBatch
-/// after that exact Account dispute has become active. The route remains the
-/// only deferred source of truth; capacity failure restores the same field.
 fn route_leg_counterparty(
     state: &EntityStateSlice,
     route: &CanonicalValue,
@@ -4424,119 +4552,13 @@ fn route_leg_counterparty(
     }
 }
 
-/// Exact Account point reads required only when a finalized Hanko ACK can
-/// release a deferred registry witness. This is derived from canonical routes,
-/// never persisted as another route/account index.
-pub(crate) fn pending_registry_reveal_account_ids(
-    state: &EntityStateSlice,
-) -> Result<BTreeSet<String>, EntityKernelError> {
-    let kind = EntityTxKind::DisputeStart;
-    let mut accounts = BTreeSet::new();
-    for (_, route) in state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .map(EntityCanonicalCollection::text_entries)
-        .transpose()?
-        .unwrap_or_default()
-    {
-        if field(&route, "pendingSourceRegistryReveal").is_some()
-            && let Some(account) = route_leg_counterparty(state, &route, "source", kind)?
-        {
-            accounts.insert(account);
-        }
-    }
-    Ok(accounts)
-}
-
-fn flush_pending_source_reveal_for_route(
-    state: &mut EntityStateSlice,
-    route_id: &str,
-    account_counterparty: &str,
-    outputs: &mut Vec<LocalEntityOutput>,
-) -> Result<usize, EntityKernelError> {
-    let kind = EntityTxKind::DisputeStart;
-    let Some(mut route) = state
-        .cross_jurisdiction_swaps
-        .as_ref()
-        .and_then(|routes| routes.get(route_id))
-        .cloned()
-    else {
-        return Err(invalid(kind, format!("CROSS_J_ROUTE_MISSING:{route_id}")));
-    };
-    let Some(pending) = field(&route, "pendingSourceRegistryReveal").cloned() else {
-        return Ok(0);
-    };
-    let Some(expected_counterparty) = route_leg_counterparty(state, &route, "source", kind)? else {
-        return Ok(0);
-    };
-    if expected_counterparty != normalized(account_counterparty) {
-        return Ok(0);
-    }
-    let witness = pending_witness(&pending, kind)?;
-    if let Some(confirmed) = unsigned(&route, "sourceRegistryFillRatio") {
-        if confirmed != u64::from(witness.fill_ratio) {
-            return Err(invalid(
-                kind,
-                format!(
-                    "SOURCE_REGISTRY_RATIO_CONFLICT:{route_id}:{confirmed}:{}",
-                    witness.fill_ratio
-                ),
-            ));
-        }
-        remove(&mut route, "pendingSourceRegistryReveal")?;
-        collection(&mut state.cross_jurisdiction_swaps).insert(route_id.to_string(), route)?;
-        return Ok(0);
-    }
-    let pull = field(&route, "sourcePull")
-        .ok_or_else(|| invalid(kind, format!("SOURCE_PULL_MISSING:{route_id}")))?;
-    if state.timestamp / 1_000
-        > unsigned(pull, "deadline").ok_or_else(|| invalid(kind, "PULL_DEADLINE_MISSING"))?
-    {
-        remove(&mut route, "pendingSourceRegistryReveal")?;
-        collection(&mut state.cross_jurisdiction_swaps).insert(route_id.to_string(), route)?;
-        return Ok(0);
-    }
-    let registration = crate::j_batch::HashLadderRegistration {
-        counterparty_entity: word(account_counterparty, kind, "SOURCE_COUNTERPARTY")?,
-        target_role: false,
-        full_hash: word(
-            text(pull, "fullHash").ok_or_else(|| invalid(kind, "SOURCE_PULL_FULL_HASH"))?,
-            kind,
-            "SOURCE_PULL_FULL_HASH",
-        )?,
-        partial_root: word(
-            text(pull, "partialRoot").ok_or_else(|| invalid(kind, "SOURCE_PULL_PARTIAL_ROOT"))?,
-            kind,
-            "SOURCE_PULL_PARTIAL_ROOT",
-        )?,
-        witness,
-    };
-    remove(&mut route, "pendingSourceRegistryReveal")?;
-    collection(&mut state.cross_jurisdiction_swaps).insert(route_id.to_string(), route.clone())?;
-    match queue_hash_ladder_registration(state, registration.clone(), kind)? {
-        RegistrationQueueResult::Deferred => {
-            set(
-                &mut route,
-                "pendingSourceRegistryReveal",
-                pending_witness_value(&registration.witness, kind)?,
-            )?;
-            collection(&mut state.cross_jurisdiction_swaps).insert(route_id.to_string(), route)?;
-            Ok(0)
-        }
-        RegistrationQueueResult::AlreadyQueued => Ok(0),
-        RegistrationQueueResult::Queued { broadcast_now } => {
-            if broadcast_now {
-                queue_registration_broadcast(state, outputs)?;
-            }
-            Ok(1)
-        }
-    }
-}
-
+/// Move every waiting Source witness into the writable draft, for one Account or
+/// for all. Returns how many entered it; the caller owns the broadcast.
 pub(crate) fn flush_deferred_hash_ladder_reveals(
     state: &mut EntityStateSlice,
-    outputs: &mut Vec<LocalEntityOutput>,
+    only_account: Option<&str>,
 ) -> Result<usize, EntityKernelError> {
+    let kind = EntityTxKind::DisputeStart;
     if state
         .j_batch_state
         .as_ref()
@@ -4544,6 +4566,7 @@ pub(crate) fn flush_deferred_hash_ladder_reveals(
     {
         return Ok(0);
     }
+    let only_account = only_account.map(normalized);
     let routes = state
         .cross_jurisdiction_swaps
         .as_ref()
@@ -4551,16 +4574,40 @@ pub(crate) fn flush_deferred_hash_ladder_reveals(
         .transpose()?
         .unwrap_or_default();
     let mut flushed = 0_usize;
-    for (route_id, route) in routes {
-        if field(&route, "pendingSourceRegistryReveal").is_some()
-            && let Some(counterparty) =
-                route_leg_counterparty(state, &route, "source", EntityTxKind::DisputeStart)?
+    for (route_id, mut route) in routes {
+        let Some(pending) = field(&route, "pendingSourceRegistryReveal") else {
+            continue;
+        };
+        let witness = pending_witness(pending, kind)?;
+        let Some(counterparty) = route_leg_counterparty(state, &route, "source", kind)? else {
+            continue;
+        };
+        if only_account
+            .as_ref()
+            .is_some_and(|only| *only != counterparty)
         {
-            flushed +=
-                flush_pending_source_reveal_for_route(state, &route_id, &counterparty, outputs)?;
+            continue;
         }
+        remove(&mut route, "pendingSourceRegistryReveal")?;
+        collection(&mut state.cross_jurisdiction_swaps).insert(route_id.clone(), route)?;
+        let result = queue_source_reveal(state, &route_id, &counterparty, witness, kind)?;
+        flushed += usize::from(result == RevealQueueResult::Queued);
     }
     Ok(flushed)
+}
+
+pub(crate) fn deferred_hash_ladder_reveal_count(
+    state: &EntityStateSlice,
+) -> Result<usize, EntityKernelError> {
+    Ok(state
+        .cross_jurisdiction_swaps
+        .as_ref()
+        .map(EntityCanonicalCollection::text_entries)
+        .transpose()?
+        .unwrap_or_default()
+        .iter()
+        .filter(|(_, route)| field(route, "pendingSourceRegistryReveal").is_some())
+        .count())
 }
 
 fn apply_salvage(
@@ -4790,10 +4837,7 @@ fn apply_clear_request(
     let data = tx
         .frame_data()
         .ok_or_else(|| invalid(tx.kind, "DATA_MISSING"))?;
-    let order_id = text(data, "orderId")
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| invalid(tx.kind, "ORDER_ID_MISSING"))?
-        .to_string();
+    let order_id = text(data, "orderId").unwrap_or_default().to_string();
     let mut route = state
         .cross_jurisdiction_swaps
         .as_ref()
@@ -4905,19 +4949,17 @@ fn apply_clear_request(
             ..CrossJurisdictionApplyResult::default()
         });
     }
-    let Some(view) = account_views.get(&source_user) else {
-        return Ok(status_only(format!(
-            "❌ Cross-j clear {order_id} blocked: no source account with {source_user}"
-        )));
-    };
+    let view = account_views.get(&source_user);
     // The user-side Account offer stays open until the pull close deletes it;
     // only a still-resting local book row has to leave before the reveal.
     let mut prelude = CrossJurisdictionApplyResult::default();
-    if state.orderbook.as_ref().is_some_and(|orderbook| {
-        orderbook
-            .pair_by_order
-            .contains_key(&format!("{source_user}:{order_id}"))
-    }) {
+    if view.is_some()
+        && state.orderbook.as_ref().is_some_and(|orderbook| {
+            orderbook
+                .pair_by_order
+                .contains_key(&format!("{source_user}:{order_id}"))
+        })
+    {
         prelude.orderbook_deltas.push(SameJOutputDelta::Remove {
             account_id: source_user.clone(),
             offer_id: order_id.clone(),
@@ -4938,7 +4980,7 @@ fn apply_clear_request(
                     "🌉 Cross-j clear {order_id} ignored: no pending fill"
                 )));
             }
-            if !view.pulls.contains_key(&source_pull_id) {
+            if view.is_none_or(|account| !account.pulls.contains_key(&source_pull_id)) {
                 return Ok(status_only(format!(
                     "🌉 Cross-j clear {order_id} waiting for source close proof"
                 )));
@@ -4987,6 +5029,17 @@ fn apply_clear_request(
                 ..CrossJurisdictionApplyResult::default()
             });
         }
+        // Only a filled order needs a timely reveal. A pure cancel pays nobody.
+        if source_reveal_window_expired(&route, state.timestamp) {
+            return Ok(status_only(format!(
+                "🌉 Cross-j clear {order_id} ignored: source deadline passed"
+            )));
+        }
+        let Some(view) = view else {
+            return Ok(status_only(format!(
+                "❌ Cross-j clear {order_id} blocked: no source account with {source_user}"
+            )));
+        };
         if !view.pulls.contains_key(&source_pull_id) {
             return Ok(status_only(format!(
                 "🌉 Cross-j clear {order_id} ignored: source pull already closed"
@@ -5053,7 +5106,6 @@ fn apply_orderbook_sweep(
         String,
         crate::local_financial::LocalAccountFinancialView,
     >,
-    authority: &EntityFrameAuthority,
     tx: &CanonicalEntityTx,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
     let local = normalized(&state.entity_id);
@@ -5093,12 +5145,6 @@ fn apply_orderbook_sweep(
         if field(&route, "sourcePull").is_none() || field(&route, "targetPull").is_none() {
             continue;
         }
-        validate_local_route_binding(
-            state,
-            &route,
-            authority,
-            EntityTxKind::OrderbookSweepCrossJurisdiction,
-        )?;
         let clear = projected(
             EntityTxKind::RequestCrossJurisdictionClear,
             CanonicalValue::Object(vec![
@@ -5537,74 +5583,40 @@ pub fn apply_cross_jurisdiction_entity_txs(
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
     let mut combined = CrossJurisdictionApplyResult::default();
     for tx in txs {
-        if tx.kind != EntityTxKind::OrderbookSweepCrossJurisdiction {
-            let semantic = semantic_route(state, tx)?;
-            validate_local_route_binding(state, semantic, authority, tx.kind)?;
+        match tx.kind {
+            EntityTxKind::OrderbookSweepCrossJurisdiction => {}
+            EntityTxKind::PrepareCrossJurisdictionSwap
+            | EntityTxKind::RegisterCrossJurisdictionSwap => {
+                if let Some(message) = setup::opening_refusal(state, tx, authority)? {
+                    combined.events.push(EntityFrameEvent::Status { message });
+                    continue;
+                }
+            }
+            _ => {}
         }
         validate_materialize_proposer(tx, admitted_signer_id, authority)?;
         let result = match tx.kind {
-            EntityTxKind::AdmitCrossJurisdictionBookOrder => apply_admit(state, tx)?,
-            EntityTxKind::PrepareCrossJurisdictionSwap => {
-                let route = route(tx)?;
-                let local = normalized(&state.entity_id);
-                let source_hub =
-                    nested_text(&route, "source", "counterpartyEntityId").map(normalized);
-                let source_user = nested_text(&route, "source", "entityId").map(normalized);
-                let raw =
-                    field(&route, "sourcePull").is_none() && field(&route, "targetPull").is_none();
-                let peer = if source_hub.as_deref() == Some(local.as_str()) {
-                    source_user.clone()
-                } else if source_user.as_deref() == Some(local.as_str()) {
-                    source_hub
-                } else {
-                    None
-                };
-                if raw
-                    && !route_runtime_expired(&route, state.timestamp)
-                    && let Some(peer) = peer
-                {
-                    // Before storing an intent, read its exact source Account
-                    // clock from the owning worker. Missing evidence is refusal,
-                    // never a guessed default or a poisoned future wake.
-                    let expected = xln_rscore_engine::cross_j_route::canonical_dispute_config(
-                        &route,
-                        "sourceDisputeConfig",
-                    )
-                    .map_err(|detail| rejected(tx.kind, detail))?;
-                    let actual = account_views.get(&peer).map(|view| {
-                        (
-                            view.dispute_config.left_response_seconds(),
-                            view.dispute_config.right_response_seconds(),
-                        )
-                    });
-                    if actual != Some(expected) {
-                        let order = route_order_id(tx.kind, &route)?;
-                        let reason = match actual {
-                            Some((left, right)) => format!(
-                                "CROSS_J_PREPARED_SOURCE_ACCOUNT_CLOCK_MISMATCH:{order}:actual={left},{right}:route={},{}",
-                                expected.0, expected.1
-                            ),
-                            None => format!("CROSS_J_PREPARED_SOURCE_ACCOUNT_MISSING:{order}"),
-                        };
-                        // TS catches a peer intent at the hub, but source-user
-                        // authorization propagates missing/mismatched committed
-                        // Account evidence as a halt. Never soften that authority.
-                        if source_user.as_deref() == Some(local.as_str()) {
-                            return Err(invalid(tx.kind, reason));
-                        }
-                        combined.events.push(EntityFrameEvent::Status {
-                            message: format!("❌ Cross-j prepare {order} blocked: {reason}"),
-                        });
-                        continue;
+            EntityTxKind::AdmitCrossJurisdictionBookOrder => {
+                let mut applied = apply_admit(state, tx)?;
+                // The admission stands, but a frozen Account cannot settle a fill.
+                applied.orderbook_deltas.retain(|delta| match delta {
+                    SameJOutputDelta::Upsert { account_id, .. } => {
+                        account_views.get(account_id).is_none_or(|view| view.active)
                     }
-                }
-                apply_prepare(state, tx)?
+                    _ => true,
+                });
+                applied
+            }
+            EntityTxKind::PrepareCrossJurisdictionSwap => {
+                setup::apply_prepare(state, account_views, tx)?
             }
             EntityTxKind::MaterializeCrossJurisdictionSwap => apply_materialize_swap(state, tx)?,
             EntityTxKind::MaterializeCrossJurisdictionClear => {
                 apply_materialize_clear(state, account_views, tx)?
             }
-            EntityTxKind::RegisterCrossJurisdictionSwap => apply_register(state, tx)?,
+            EntityTxKind::RegisterCrossJurisdictionSwap => {
+                apply_register(state, account_views, tx)?
+            }
             EntityTxKind::CrossPullClose => apply_cross_pull_close(state, tx)?,
             EntityTxKind::CrossJurisdictionSalvage => {
                 apply_salvage(state, account_views, tx, authority)?
@@ -5613,7 +5625,7 @@ pub fn apply_cross_jurisdiction_entity_txs(
                 apply_clear_request(state, account_views, tx)?
             }
             EntityTxKind::OrderbookSweepCrossJurisdiction => {
-                apply_orderbook_sweep(state, account_views, authority, tx)?
+                apply_orderbook_sweep(state, account_views, tx)?
             }
             EntityTxKind::CrossJurisdictionFillNotice => apply_fill_notice(state, tx)?,
             EntityTxKind::RemoveCrossJurisdictionBookOrder => apply_remove_book_order(state, tx)?,
@@ -5719,7 +5731,7 @@ mod tests {
         set(
             &mut target,
             "deadline",
-            number(61 + 3599, kind, "DEADLINE").unwrap(),
+            number(61 + 3_600 + 3_599, kind, "DEADLINE").unwrap(),
         )
         .unwrap();
         set(&mut prepared, "targetPull", target).unwrap();
@@ -5802,6 +5814,14 @@ mod tests {
             ("source-user".into(), source_clock_view(3600, 86400)),
             ("source-hub".into(), source_clock_view(3600, 86400)),
         ])
+    }
+
+    fn opening_room(state: &EntityStateSlice, available: i64) -> CrossJOpeningRoom {
+        proposer_opening_legs(state, state.timestamp)
+            .unwrap()
+            .into_iter()
+            .map(|leg| (leg, available.into()))
+            .collect()
     }
 
     fn obj(entries: Vec<(&str, CanonicalValue)>) -> CanonicalValue {
@@ -5914,7 +5934,12 @@ mod tests {
                     ("pullId", string("source-pull")),
                     (
                         "deadline",
-                        number(61, EntityTxKind::PrepareCrossJurisdictionSwap, "DEADLINE").unwrap(),
+                        number(
+                            3_661,
+                            EntityTxKind::PrepareCrossJurisdictionSwap,
+                            "DEADLINE",
+                        )
+                        .unwrap(),
                     ),
                 ]),
             )
@@ -5926,8 +5951,12 @@ mod tests {
                     ("pullId", string("target-pull")),
                     (
                         "deadline",
-                        number(3661, EntityTxKind::PrepareCrossJurisdictionSwap, "DEADLINE")
-                            .unwrap(),
+                        number(
+                            7_261,
+                            EntityTxKind::PrepareCrossJurisdictionSwap,
+                            "DEADLINE",
+                        )
+                        .unwrap(),
                     ),
                 ]),
             )
@@ -6498,37 +6527,28 @@ mod tests {
                 settlement_transition_pending: false,
                 settlement_execution: Err("unused".into()),
                 rebalance_active_quote: None,
+                submitted_rebalance_tokens: Vec::new(),
                 htlc_locks: BTreeMap::new(),
                 pending_htlc_lock_ids: Default::default(),
                 pulls: BTreeMap::new(),
                 swap_offers: BTreeMap::new(),
                 pending_cross_pull_close_ids: Default::default(),
+                outstanding_txs: 0,
+                staged: Vec::new(),
+                pull_preflights: Vec::new(),
+                delta_token_ids: Vec::new(),
                 dispute: Some(xln_rscore_batch::ResidentAccountDisputeView {
-                    lending_claim_ids: Vec::new(),
                     status: "dispute_preparing".into(),
                     dispute_prepare: Some(obj(vec![(
                         "pendingOrderbookRemovalIds",
                         CanonicalValue::Array(vec![string("order-1")]),
                     )])),
-                    active_dispute: None,
-                    local_dispute: None,
-                    pending_dispute: None,
-                    counterparty_dispute: None,
-                    proof_body: Err("unused".into()),
-                    j_nonce: 0,
-                    owner_is_left: true,
-                    clause_evaluator: None,
-                    payment_hashlocks: Vec::new(),
-                    pull_ids: Vec::new(),
-                    pull_count: 0,
-                    swap_offers: Vec::new(),
-                    pending_swap_fill_ratios: BTreeMap::new(),
+                    ..crate::local_financial::test_fixtures::dispute_view()
                 }),
             },
         )]);
-        let unrelated = apply_book_order_removed(&mut source_hub, &BTreeMap::new(), &ack)
-            .expect("apply ack without dispute");
-        assert!(unrelated.account_envelope_mutations.is_empty());
+        apply_book_order_removed(&mut source_hub, &BTreeMap::new(), &ack)
+            .expect_err("no dispute waits and no offer is left");
         let result = apply_book_order_removed(&mut source_hub, &views, &ack).expect("apply ack");
         assert!(matches!(
             result.account_envelope_mutations.as_slice(),
@@ -6690,6 +6710,7 @@ mod tests {
                 &authority,
                 &[("source-user".into(), view)].into_iter().collect(),
                 &Default::default(),
+                &Default::default(),
                 false,
             )
             .expect("clear materialization")
@@ -6739,8 +6760,9 @@ mod tests {
             state.timestamp,
             "source-hub-signer",
             &authority,
-            &std::collections::BTreeMap::new(),
-            &std::collections::BTreeSet::new(),
+            &BTreeMap::new(),
+            &opening_room(&state, i64::MAX),
+            &BTreeSet::new(),
             false,
         )
         .expect("materialization");
@@ -6856,19 +6878,16 @@ mod tests {
             EntityCanonicalCollection::from_entries([("order-1".into(), prepared)])
                 .expect("routes"),
         );
-        let mut outputs = Vec::new();
-        let queued = queue_source_hub_claim_registrations(
+        let claims = queue_source_hub_claim_registrations(
             &mut state,
             &source_user,
             "runtime-seed",
             &body,
             transformer,
-            true,
-            None,
-            &mut outputs,
         )
         .expect("source registration");
-        assert_eq!(queued, 1);
+        assert!(matches!(claims.as_slice(), [claim]
+            if claim.result == RevealQueueResult::Queued && claim.fill_ratio == 32_768));
         let registrations = &state
             .j_batch_state
             .as_ref()
@@ -6879,7 +6898,6 @@ mod tests {
             if !registration.target_role
                 && registration.counterparty_entity == [0x11; 32]
                 && registration.witness.fill_ratio == 32_768));
-        assert_eq!(outputs.len(), 1);
     }
 
     #[test]
@@ -7094,80 +7112,6 @@ mod tests {
                 .to_string()
                 .contains("RUNTIME_OUTPUT_SELF_FORBIDDEN")
         );
-    }
-
-    #[test]
-    fn colon_order_id_rejects_before_authorization_and_valid_retry_applies() {
-        let mut state = EntityStateSlice::empty("source-user", 1_000);
-        let before = state.clone();
-        let mut bad = route("intent", false);
-        set(&mut bad, "orderId", string("cross:invalid")).unwrap();
-        let error = apply_prepare(
-            &mut state,
-            &tx(EntityTxKind::PrepareCrossJurisdictionSwap, bad),
-        )
-        .expect_err("colon orderId must reject before any Account lock or authorization");
-        assert!(
-            matches!(error, EntityKernelError::RejectedEntityTx { ref detail, .. }
-            if detail.contains("CROSS_J_ORDER_ID_INVALID"))
-        );
-        assert_eq!(state, before);
-        apply_prepare(
-            &mut state,
-            &tx(
-                EntityTxKind::PrepareCrossJurisdictionSwap,
-                route("intent", false),
-            ),
-        )
-        .expect("next valid intent");
-        assert!(
-            state
-                .cross_jurisdiction_authorizations
-                .as_ref()
-                .unwrap()
-                .get("order-1")
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn route_local_signer_and_stack_are_bound_to_committed_authority() {
-        let mut state = EntityStateSlice::empty("source-user", 1);
-        let error = apply_cross_jurisdiction_entity_txs(
-            &mut state,
-            &std::collections::BTreeMap::new(),
-            &[tx(
-                EntityTxKind::PrepareCrossJurisdictionSwap,
-                route("intent", false),
-            )],
-            Some("attacker"),
-            &authority("attacker", 1, "0x1111111111111111111111111111111111111111"),
-        )
-        .expect_err("route signer is not committed validator");
-        assert!(
-            error
-                .to_string()
-                .contains("LOCAL_ROUTE_SIGNER_NOT_VALIDATOR")
-        );
-        assert!(state.cross_jurisdiction_authorizations.is_none());
-
-        let error = apply_cross_jurisdiction_entity_txs(
-            &mut state,
-            &std::collections::BTreeMap::new(),
-            &[tx(
-                EntityTxKind::PrepareCrossJurisdictionSwap,
-                route("intent", false),
-            )],
-            Some("source-user-signer"),
-            &authority(
-                "source-user-signer",
-                2,
-                "0x2222222222222222222222222222222222222222",
-            ),
-        )
-        .expect_err("route stack is not local committed stack");
-        assert!(error.to_string().contains("LOCAL_JURISDICTION_MISMATCH"));
-        assert!(state.cross_jurisdiction_authorizations.is_none());
     }
 
     #[test]

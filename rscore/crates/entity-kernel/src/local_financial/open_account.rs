@@ -17,48 +17,6 @@ fn invalid(detail: impl Into<String>) -> EntityKernelError {
     EntityKernelError::local("openAccount", detail.into())
 }
 
-fn object_field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a CanonicalValue> {
-    let CanonicalValue::Object(fields) = value else {
-        return None;
-    };
-    fields
-        .iter()
-        .find_map(|(field, value)| (field == name).then_some(value))
-}
-
-fn hub_policy_tx(config: &CanonicalValue, token_id: u32) -> Result<AccountTx, EntityKernelError> {
-    let policy_version = match object_field(config, "policyVersion") {
-        Some(CanonicalValue::Number(value)) => value
-            .as_str()
-            .parse::<u64>()
-            .map_err(|_| invalid("HUB_POLICY_VERSION"))?,
-        _ => return Err(invalid("HUB_POLICY_VERSION")),
-    };
-    let liquidity_fee_bps = match object_field(config, "rebalanceLiquidityFeeBps") {
-        Some(CanonicalValue::BigInt(value)) => value.clone(),
-        _ => return Err(invalid("HUB_POLICY_LIQUIDITY_FEE")),
-    };
-    let base_fee = xln_rscore_protocol::rebalance_base_fee(token_id)
-        .map_err(|error| invalid(format!("HUB_POLICY_BASE_FEE:{error}")))?;
-    Ok(AccountTx::RebalancePolicy {
-        notice_period_seconds: match object_field(config, "termNoticePeriodSeconds") {
-            Some(CanonicalValue::Number(value)) => Some(
-                value
-                    .as_str()
-                    .parse::<u64>()
-                    .map_err(|_| EntityKernelError::output("HUB_TERM_NOTICE_INVALID"))?,
-            ),
-            None => Some(2_592_000),
-            _ => return Err(EntityKernelError::output("HUB_TERM_NOTICE_INVALID")),
-        },
-        token_id,
-        policy_version,
-        base_fee,
-        liquidity_fee_bps,
-        gas_fee: BigInt::from(0_u8),
-    })
-}
-
 pub(super) fn apply(
     state: &mut EntityStateSlice,
     tx: OpenAccountEntityTx,
@@ -148,27 +106,20 @@ pub(super) fn apply(
     account_creates.push(seed);
     state.known_accounts.insert(tx.target_entity_id.clone());
 
-    // Account outputs are positional protocol data. Preserve the TypeScript
-    // default-token order instead of sorting it through a BTreeSet: sorting
-    // [1, 3, 2] into [1, 2, 3] changes the signed Entity output sequence even
-    // though the same AddDelta set is eventually admitted.
-    let mut token_ids = DEFAULT_TOKENS.to_vec();
+    // Account outputs are positional protocol data: the requested token, then the
+    // defaults in their TypeScript order.
     let requested_token_id = u32::from(tx.token_id.get());
-    if !token_ids.contains(&requested_token_id) {
-        token_ids.push(requested_token_id);
-    }
-    for token_id in token_ids {
+    let token_ids = std::iter::once(requested_token_id).chain(
+        DEFAULT_TOKENS
+            .into_iter()
+            .filter(|token_id| *token_id != requested_token_id),
+    );
+    for token_id in token_ids.clone() {
         let token = TokenId::new(token_id).map_err(|_| invalid("TOKEN_ID"))?;
         account_txs.push((
             tx.target_entity_id.clone(),
             AccountTx::AddDelta { token_id: token },
         ));
-        if let Some(config) = state.hub_rebalance_config.as_ref() {
-            account_txs.push((
-                tx.target_entity_id.clone(),
-                hub_policy_tx(config, token_id)?,
-            ));
-        }
     }
     if let Some(amount) = tx
         .credit_amount
@@ -181,6 +132,16 @@ pub(super) fn apply(
                 amount,
             },
         ));
+    }
+    // Last, because a receiver clock can refuse a policy: the opening frame ends
+    // before it, so a peer that was offline can still open the Account.
+    if let Some(config) = state.hub_rebalance_config.as_ref() {
+        for token_id in token_ids {
+            account_txs.push((
+                tx.target_entity_id.clone(),
+                crate::kernel::build_hub_rebalance_policy_tx(config, token_id)?,
+            ));
+        }
     }
     events.extend([
         EntityFrameEvent::Status {
@@ -236,13 +197,13 @@ mod tests {
             (5, 5_000_000_000_000_000_000), // 5 SUN at $0.02
         ] {
             let AccountTx::RebalancePolicy { base_fee, .. } =
-                hub_policy_tx(&config, token).unwrap()
+                crate::kernel::build_hub_rebalance_policy_tx(&config, token).unwrap()
             else {
                 panic!("rebalance policy");
             };
             assert_eq!(base_fee, BigInt::from(expected_fee));
         }
-        assert!(hub_policy_tx(&config, 6).is_err());
+        assert!(crate::kernel::build_hub_rebalance_policy_tx(&config, 6).is_err());
     }
 
     #[test]

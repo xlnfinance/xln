@@ -22,6 +22,7 @@ import { createWorkerConsensusContext, type TsAccountWorkerState } from '../../.
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../account/crypto';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
 import { signEntityHashes } from '../../../hanko/signing';
+import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { createEmptyEnv } from '../../../runtime';
 import { getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../../books/swap/types';
@@ -39,7 +40,6 @@ import { projectPortableAccountDoc } from '../../../node/storage/read/projection
 
 const OWNER = `0x${'ff'.repeat(32)}`;
 const RUNTIME_SEED = 'ts-worker-parity-seed';
-const DISPUTE_BODY = `0x${'44'.repeat(32)}`;
 const COUNT = 96;
 const WORKER_COUNTS = [1, 2, 4, 8] as const;
 
@@ -111,6 +111,11 @@ const peerAccountId = (index: number): string => {
   return boardHash;
 };
 
+/** A standalone proof counts only for the committed state's proof body. */
+const committedProofBody = (account: AccountReplica): string => buildAccountProofBodyFromJurisdictions(
+  { jReplicas: new Map([[PARITY_JURISDICTION.name, PARITY_JURISDICTION]]) }, account,
+).proofBodyHash;
+
 const INBOUND_COUNT = 32;
 const inboundAccountIds = Array.from({ length: INBOUND_COUNT }, (_, index) => peerAccountId(index));
 
@@ -125,9 +130,10 @@ const parityAccount = (accountId: string, disputePeer = false, owner = OWNER): A
     // Dispute-lane preconditions, mirroring the canonical monotonicity fixture:
     // fresh proof nonce 5 strictly above jNonce 4, with a live proof body.
     account.state.jNonce = 4;
+    const proofBodyHash = committedProofBody(account);
     replaceLocalDisputeDraft(account, {
-      hash: createDisputeProofHashWithNonce(account.state, DISPUTE_BODY, account.state.domain, 5, false),
-      proofBodyHash: DISPUTE_BODY,
+      hash: createDisputeProofHashWithNonce(account.state, proofBodyHash, account.state.domain, 5, false),
+      proofBodyHash,
       nonce: 5,
       proposerIsLeft: false,
     });
@@ -182,7 +188,8 @@ const swapOfferTx = (offerId: string): AccountTx => ({
 /** Real inbound peer dispute input: canonical hash + really signed Hanko. */
 const inboundDisputeInput = async (accountId: string, index: number): Promise<AccountInput> => {
   const account = parityAccount(accountId, true);
-  const hash = createDisputeProofHashWithNonce(account.state, DISPUTE_BODY, account.state.domain, 5, true);
+  const proofBodyHash = committedProofBody(account);
+  const hash = createDisputeProofHashWithNonce(account.state, proofBodyHash, account.state.domain, 5, true);
   const signerId = deriveSignerAddressSync(RUNTIME_SEED, `parity-peer-${String(index)}`).toLowerCase();
   const hankos = await signEntityHashes(signingEnv, accountId, signerId, [hash]);
   const hanko = hankos[0];
@@ -197,7 +204,7 @@ const inboundDisputeInput = async (accountId: string, index: number): Promise<Ac
     disputeHanko: {
       hanko,
       hash,
-      proofBodyHash: DISPUTE_BODY,
+      proofBodyHash,
       proofNonce: 5,
       proposerIsLeft: true,
     },

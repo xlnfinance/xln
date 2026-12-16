@@ -160,6 +160,39 @@ fn due_secret_ack_active_dispute_and_unknown_account_are_idempotent() {
 }
 
 #[test]
+fn a_secret_of_a_disputed_payment_goes_on_chain_in_its_wake_frame_once_w1_w4() {
+    let run = |workers| {
+        let case = Case {
+            active_dispute: true,
+            on_chain: true,
+            ..base_case()
+        };
+        let (result, mut accounts, peers) = run_case(workers, case);
+        let sent = |state: &EntityStateSlice| {
+            let batch = state.j_batch_state.as_ref().expect("batch state");
+            assert_eq!(batch.broadcast_count, 1);
+            assert!(batch.batch.reveal_secrets.is_empty());
+            let sent = batch.sent_batch.as_ref().expect("broadcast in this frame");
+            sent.batch.reveal_secrets.clone()
+        };
+        let reveal = xln_rscore_entity_kernel::j_batch::SecretReveal {
+            transformer: [0x77; 20],
+            secret: [1; 32],
+        };
+        assert_eq!(sent(&result.state), [reveal]);
+        assert_eq!(result.j_outputs.len(), 1);
+        assert_eq!(account_statuses(&mut accounts, &peers), ["disputed"]);
+        let root = accounts.accounts_root();
+        accounts.complete_entity_round();
+        let again = fixture::repeat_wake(result.state, &mut accounts);
+        assert_eq!(sent(&again.state).len(), 1);
+        assert!(again.j_outputs.is_empty());
+        (result.commitments, root)
+    };
+    assert_eq!(run(1), run(4));
+}
+
+#[test]
 fn frozen_secret_ack_without_a_lock_does_not_terminate_or_reprepare() {
     for status in ["dispute_preparing", "disputed"] {
         for workers in [1, 4] {
@@ -237,6 +270,9 @@ fn due_secret_ack_with_verified_peer_hanko_starts_dispute_in_same_frame() {
             .j_batch_state
             .as_ref()
             .unwrap()
+            .sent_batch
+            .as_ref()
+            .expect("the wake broadcasts the dispute it drafted")
             .batch
             .dispute_starts;
         assert_eq!(starts.len(), 1);
@@ -254,10 +290,7 @@ fn due_secret_ack_with_verified_peer_hanko_starts_dispute_in_same_frame() {
                 .any(|word| word == [1; 32]),
             "the verified lock's known secret must enter enforcement arguments"
         );
-        assert!(
-            result.j_outputs.is_empty(),
-            "drafting the dispute does not broadcast without certification"
-        );
+        assert_eq!(result.j_outputs.len(), 1);
         let repeated = fixture::repeat_wake(result.state.clone(), &mut accounts);
         assert_eq!(repeated.state.j_batch_state, result.state.j_batch_state);
         assert!(repeated.routed_entity_outputs.is_empty());

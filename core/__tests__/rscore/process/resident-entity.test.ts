@@ -150,6 +150,7 @@ describe.skipIf(!existsSync(BINARY))('resident Rust Entity process', () => {
       outboundEntity: counterparty,
       pendingFee: 0n,
       createdTimestamp: state.timestamp,
+      revealedOnChain: true,
     });
 
     const client = new RscoreProcessClient(BINARY, identity());

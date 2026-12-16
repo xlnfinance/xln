@@ -39,34 +39,58 @@ impl NativeRuntimeStore {
         self.recover_frame(height)
     }
 
-    /// Recreate the opaque publication token for the latest fully durable
-    /// frame. Delivery state is intentionally absent: after every restart the
-    /// latest flat outbox is best-effort resent and bilateral Account ACKs
-    /// provide the only protocol deduplication.
-    pub fn durable_frames_for_resend(
+    /// An outbox is a snapshot, not a stream of deltas. Reissuing older
+    /// snapshots would revive retired rows and duplicate retained ones.
+    /// Checkpoint cadence governs reducer replay only.
+    pub fn durable_outbox_for_resend(
         &mut self,
-    ) -> Result<Vec<DurableRuntimeFrame>, NativeStorageError> {
+    ) -> Result<Option<DurableRuntimeFrame>, NativeStorageError> {
         self.ensure_healthy()?;
-        if self.head.latest_height == 0 {
-            return Ok(Vec::new());
+        let height = self.head.latest_height;
+        if height == 0 {
+            return Ok(None);
         }
-        let start = self
-            .recover_checkpoint()?
-            .as_ref()
-            .map_or(1, |checkpoint| checkpoint.height);
-        (start..=self.head.latest_height)
-            .map(|height| {
-                let frame = self.recover_frame(height)?;
-                Ok(DurableRuntimeFrame {
-                    timestamp: validate_runtime_frame(&frame.frame_bytes)?.timestamp,
-                    height: frame.height,
-                    output_count: frame.outputs.len(),
-                    output_digest: output_digest(&frame.outputs)?,
-                    resident_outputs: None,
-                    resident_output_values: std::cell::RefCell::new(None),
-                })
-            })
-            .collect()
+        let bytes = self.required(&frame_key(height))?;
+        let frame = validate_runtime_frame(&bytes)?;
+        if frame.height != height {
+            return Err(NativeStorageError::FrameHeight {
+                key: height,
+                frame: frame.height,
+            });
+        }
+        let outputs = self.read_outputs(frame.output_count, &frame.output_digest, height)?;
+        Ok(Some(DurableRuntimeFrame {
+            timestamp: frame.timestamp,
+            height,
+            output_count: frame.output_count,
+            output_digest: frame.output_digest,
+            resident_outputs: Some(outputs),
+            resident_output_values: std::cell::RefCell::new(None),
+        }))
+    }
+
+    /// An imported checkpoint starts at its actual height. Restore route
+    /// bindings from the available contiguous suffix without requiring a
+    /// synthetic history before the import. The checkpoint and all following
+    /// heights are mandatory even if a key is missing.
+    pub(crate) fn first_route_height(&mut self) -> Result<u64, NativeStorageError> {
+        self.ensure_healthy()?;
+        let mut it = self
+            .database
+            .new_iter()
+            .map_err(|error| NativeStorageError::Database(error.to_string()))?;
+        it.seek(&frame_key(1));
+        let Some((key, _)) = it.current() else {
+            return Ok(1);
+        };
+        let Some(suffix) = key.strip_prefix(&[super::keys::KEY_FRAME]) else {
+            return Ok(1);
+        };
+        let bytes: [u8; 8] = suffix
+            .try_into()
+            .map_err(|_| NativeStorageError::Checkpoint("frame-key"))?;
+        let first = u64::from_be_bytes(bytes);
+        Ok(first.min(self.head.latest_materialized_height.max(1)))
     }
 
     /// Rebuild the last materialized path graph, then return every exact WAL
@@ -82,15 +106,16 @@ impl NativeRuntimeStore {
         for height in start..=self.head.latest_height {
             wal_frames.push(self.recover_frame(height)?);
         }
-        let resend_start = checkpoint.as_ref().map_or(1, |value| value.height);
-        let pending_outbox = (resend_start..=self.head.latest_height)
-            .map(|height| {
-                Ok(RecoveredOutboxFrame {
-                    height,
-                    outputs: self.read_outputs_at(height)?,
-                })
-            })
-            .collect::<Result<Vec<_>, NativeStorageError>>()?;
+        let height = self.head.latest_height;
+        let pending_outbox = if height == 0 {
+            Vec::new()
+        } else {
+            let outputs = match wal_frames.last() {
+                Some(frame) => frame.outputs.clone(),
+                None => self.read_outputs_at(height)?,
+            };
+            vec![RecoveredOutboxFrame { height, outputs }]
+        };
         Ok(NativeRuntimeRecovery {
             checkpoint,
             wal_frames,
@@ -156,6 +181,12 @@ impl NativeRuntimeStore {
         }
         let frame = self.required(&frame_key(height))?;
         let validated = validate_runtime_frame(&frame)?;
+        if validated.height != height {
+            return Err(NativeStorageError::FrameHeight {
+                key: height,
+                frame: validated.height,
+            });
+        }
         self.read_outputs(validated.output_count, &validated.output_digest, height)
     }
 

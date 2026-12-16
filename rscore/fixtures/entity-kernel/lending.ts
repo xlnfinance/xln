@@ -16,6 +16,7 @@ import {
 } from '../../../core/entity/tx/handlers/payments/lending';
 import { MalformedEntityFrameInputError } from '../../../core/entity/tx/processing/invariant-errors';
 import { readEntityFrameEvents } from '../../../core/entity/frame-events';
+import { validateEntityTx } from '../../../core/entity/tx-validation';
 import type { EntityTx } from '../../../core/types/entity-tx';
 import { PersistentAccountStateMap } from '../../../core/account/state/persistent-state-map';
 import type { AccountTx } from '../../../core/types/account';
@@ -223,14 +224,17 @@ export async function executeLendingBookVectors() {
     snapshot: s.lending,
   };
 }
-// Token 1 must never authorize token 2^32+1 through a narrowing conversion.
+// Token 65_535 is the last id both sides can name; 65_536 must die before any handler sees it.
 export async function executeLendingTokenVectors() {
   const rows = [];
   for (const [kind, tokenId] of [
-    ['lendingOffer', 4294967297],
-    ['lendingApprove', 4294967297],
-    ['lendingRepay', 4294967297],
+    ['lendingOffer', 65_535],
+    ['lendingApprove', 65_535],
+    ['lendingRepay', 65_535],
     ['lendingRepay', 2],
+    ['lendingOffer', 65_536],
+    ['lendingApprove', 65_536],
+    ['lendingRepay', 65_536],
   ] as const) {
     let s = base();
     s.profile!.isHub = true;
@@ -275,6 +279,7 @@ export async function executeLendingTokenVectors() {
     let outputs: unknown[] = [];
     let accountTxs: AccountTxTarget[] = [];
     try {
+      validateEntityTx(tx, 'ENTITY_TX');
       const result =
         tx.type === 'lendingOffer'
           ? handleLendingOfferEntityTx(s, tx)

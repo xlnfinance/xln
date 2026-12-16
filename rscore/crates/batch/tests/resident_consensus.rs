@@ -10,9 +10,11 @@ use xln_rscore_batch::{
     FailedHtlcFollowup, PendingSettlementHankoDraft, ResidentConsensusEngine,
 };
 use xln_rscore_engine::{
-    AccountConsensus, AccountDisputeConfig, AccountDomain, AccountEnvelope, AccountIdentity,
-    AccountReplica, AccountState, AccountTx, Delta, DepositoryAddress, HtlcHashlock, HtlcLockTx,
-    HtlcResolveOutcome, HtlcResolveTx, SettlementHankoDraft, TokenId, WatchSeed,
+    AccountConsensus, AccountDisputeConfig, AccountDomain, AccountEnvelope,
+    AccountExecutionContext, AccountIdentity, AccountReplica, AccountState, AccountStateSeed,
+    AccountTx, ConsensusSnapshot, Delta, DepositoryAddress, HtlcHashlock, HtlcLockTx,
+    HtlcResolveOutcome, HtlcResolveTx, SequentialAccountEngine, SettlementHankoDraft, Side,
+    TokenId, WatchSeed,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
@@ -70,8 +72,13 @@ fn funded_seed_with_mempool(txs: Vec<AccountTx>) -> (AccountSeed, fixture::Pair)
 fn mixed_txs(pair: &fixture::Pair) -> Vec<AccountTx> {
     let mut txs = fixture::payment(pair, 25).1;
     txs.extend(fixture::swap_offer(pair).1);
-    let hashlock = format!("0x{}", "5a".repeat(32));
-    txs.push(AccountTx::HtlcLock(HtlcLockTx {
+    txs.push(htlc_lock(0x5a));
+    txs
+}
+
+fn htlc_lock(byte: u8) -> AccountTx {
+    let hashlock = format!("0x{}", format!("{byte:02x}").repeat(32));
+    AccountTx::HtlcLock(HtlcLockTx {
         lock_id: hashlock.clone(),
         hashlock: HtlcHashlock::parse(&hashlock).expect("hashlock"),
         timelock: BigInt::from(TIMESTAMP + 60_000),
@@ -80,8 +87,23 @@ fn mixed_txs(pair: &fixture::Pair) -> Vec<AccountTx> {
         token_id: TokenId::new(1).expect("token"),
         delivery_mode: None,
         envelope: None,
-    }));
-    txs
+    })
+}
+
+/// A cross-market opening lock as the readiness views see it.
+fn opening_lock(pull_id: &str) -> AccountTx {
+    AccountTx::CrossPullLock {
+        data: CanonicalValue::Object(vec![
+            ("pullId".into(), CanonicalValue::String(pull_id.into())),
+            (
+                "tokenId".into(),
+                CanonicalValue::Number(CanonicalNumber::from_u32(1)),
+            ),
+            ("amount".into(), CanonicalValue::BigInt(0.into())),
+            ("crossJurisdiction".into(), CanonicalValue::Null),
+            ("crossJurisdictionRoute".into(), CanonicalValue::Null),
+        ]),
+    }
 }
 
 fn enter_resident(engine: &mut ResidentConsensusEngine, owner: [u8; 32]) {
@@ -109,7 +131,6 @@ fn outbound_request(
         j_height: 100,
         creates: Vec::new(),
         envelope_updates: Vec::new(),
-        unsigned_settlement_txs: Vec::new(),
         proposal_work: vec![(
             account_id,
             txs,
@@ -139,7 +160,6 @@ fn empty_checkpoint_request(owner: [u8; 32]) -> EntityOutboundRequest {
         j_height: 100,
         creates: Vec::new(),
         envelope_updates: Vec::new(),
-        unsigned_settlement_txs: Vec::new(),
         proposal_work: Vec::new(),
         checkpoint_due: true,
         post_accounts: false,
@@ -150,19 +170,45 @@ fn empty_checkpoint_request(owner: [u8; 32]) -> EntityOutboundRequest {
 fn orderbook_debit_distinguishes_payments_from_offers_and_settlement() {
     use xln_rscore_batch::{OrderbookDebit, orderbook_debit};
 
-    let data = CanonicalValue::Object(vec![(
-        "tokenId".into(),
-        CanonicalValue::Number(CanonicalNumber::from_u32(7)),
-    )]);
-    let pull = AccountTx::CrossPullLock { data };
-    assert_eq!(orderbook_debit(&pull), Some(OrderbookDebit::Token(7)));
+    // Negative amount: the left side pays.
+    let pull = AccountTx::CrossPullLock {
+        data: CanonicalValue::Object(vec![
+            (
+                "tokenId".into(),
+                CanonicalValue::Number(CanonicalNumber::from_u32(7)),
+            ),
+            ("amount".into(), CanonicalValue::BigInt((-9).into())),
+        ]),
+    };
+    let token = |id, amount: u64| {
+        Some(OrderbookDebit::Token(
+            id,
+            std::borrow::Cow::Owned(amount.into()),
+        ))
+    };
+    assert_eq!(orderbook_debit(&pull, true), token(7, 9));
+    assert_eq!(orderbook_debit(&pull, false), token(7, 0));
     let settlement = AccountTx::SettleTransition {
         data: CanonicalValue::Null,
     };
-    assert_eq!(orderbook_debit(&settlement), Some(OrderbookDebit::All));
     assert_eq!(
-        orderbook_debit(&fixture::swap_offer(&fixture::pair()).1[0]),
-        None
+        orderbook_debit(&settlement, true),
+        Some(OrderbookDebit::All)
+    );
+    let AccountTx::SwapOffer {
+        give_token_id,
+        give_amount,
+        ..
+    } = &fixture::swap_offer(&fixture::pair()).1[0]
+    else {
+        panic!("offer fixture")
+    };
+    assert_eq!(
+        orderbook_debit(&fixture::swap_offer(&fixture::pair()).1[0], true),
+        Some(OrderbookDebit::Token(
+            *give_token_id,
+            std::borrow::Cow::Borrowed(give_amount)
+        ))
     );
 }
 
@@ -175,7 +221,7 @@ fn orderbook_debit_tracks_only_requested_tokens_in_the_pending_frame() {
     let mut engine = resident(1, "payer-0", REVISION, fixture::market(), vec![seed]);
     let one = TokenId::new(1).expect("payment token");
     let two = TokenId::new(2).expect("other token");
-    let debits = |engine: &mut ResidentConsensusEngine, token_ids| {
+    let view = |engine: &mut ResidentConsensusEngine, token_ids| {
         let request = ResidentAccountFinancialViewRequest {
             token_ids,
             ..Default::default()
@@ -185,14 +231,12 @@ fn orderbook_debit_tracks_only_requested_tokens_in_the_pending_frame() {
             .expect("read financial view")
             .remove(0)
             .1
-            .pending_debit_tokens
     };
 
     enter_resident(&mut engine, pair.payer_entity);
-    assert!(
-        debits(&mut engine, vec![one, two]).is_empty(),
-        "mempool only"
-    );
+    let queued = view(&mut engine, vec![one, two]);
+    assert!(queued.pending_debit_tokens.is_empty(), "mempool only");
+    assert_eq!(queued.queued_debits, [(one, 25.into())].into());
     engine
         .entity_outbound(outbound_request(
             pair.payer_entity,
@@ -201,8 +245,10 @@ fn orderbook_debit_tracks_only_requested_tokens_in_the_pending_frame() {
         ))
         .expect("propose payment");
     enter_resident(&mut engine, pair.payer_entity);
-    assert_eq!(debits(&mut engine, vec![one, two]), [1].into());
-    assert!(debits(&mut engine, vec![two]).is_empty());
+    let proposed = view(&mut engine, vec![one, two]);
+    assert_eq!(proposed.pending_debit_tokens, [1].into());
+    assert!(proposed.queued_debits.is_empty(), "no longer in mempool");
+    assert!(view(&mut engine, vec![two]).pending_debit_tokens.is_empty());
 }
 
 #[test]
@@ -253,6 +299,235 @@ fn selected_window_admits_once_and_preserves_unselected_fifo() {
     );
 }
 
+/// An opening that lost its room must not hold back other work on the Account.
+#[test]
+fn waiting_opening_lets_other_account_work_go() {
+    let opening = |pull_id: &str, amount: BigInt| AccountTx::CrossPullLock {
+        data: CanonicalValue::Object(vec![
+            ("pullId".into(), CanonicalValue::String(pull_id.into())),
+            (
+                "tokenId".into(),
+                CanonicalValue::Number(CanonicalNumber::from_u32(1)),
+            ),
+            ("amount".into(), CanonicalValue::BigInt(amount)),
+            ("crossJurisdiction".into(), CanonicalValue::Null),
+            ("crossJurisdictionRoute".into(), CanonicalValue::Null),
+        ]),
+    };
+    let payment = fixture::payment(&fixture::pair(), 25).1.remove(0);
+    let replica = funded_seed().0.replica;
+    let payer = replica.owner_side();
+    let room = replica
+        .state()
+        .delta(TokenId::new(1).expect("token"))
+        .expect("funded row")
+        .perspective(payer)
+        .out_capacity;
+    let signed = |amount: BigInt| match payer {
+        xln_rscore_engine::Side::Left => -amount,
+        xln_rscore_engine::Side::Right => amount,
+    };
+    let fits = opening("fits", signed(room.clone()));
+    let broke = opening("broke", signed(room + 1));
+    let (seed, pair) = funded_seed_with_mempool(vec![fits.clone(), payment.clone(), broke.clone()]);
+    let mut engine = resident(1, "payer-0", REVISION, fixture::market(), vec![seed]);
+    enter_resident(&mut engine, pair.payer_entity);
+
+    let view = engine
+        .cross_j_opening_account_views(vec![(pair.payer_account, Vec::new())])
+        .expect("opening view")
+        .remove(0);
+    assert_eq!(view.mempool, [fits.clone(), broke.clone()]);
+    assert_eq!(view.blocked_pull_ids, ["broke".to_string()].into());
+    assert!(view.has_other_work);
+
+    let mut request = outbound_request(pair.payer_entity, pair.payer_account, Vec::new());
+    request.proposal_work[0].2 = BatchAccountSelection::WithoutHeldLegs(Default::default());
+    request.checkpoint_due = true;
+    let result = engine.entity_outbound(request).expect("other work");
+    assert_eq!(
+        result.proposals[0]
+            .incoming_ref()
+            .expect("proposed frame")
+            .frame
+            .txs,
+        [payment],
+    );
+    assert_eq!(
+        result.checkpoint.expect("checkpoint").accounts[0]
+            .consensus
+            .mempool,
+        [fits, broke],
+    );
+}
+
+/// A frozen Account never proposes again, so a leg paired with one of its openings would never finish.
+#[test]
+fn an_account_that_left_active_opens_nothing() {
+    let (mut seed, pair) = funded_seed_with_mempool(vec![opening_lock("free")]);
+    let envelope = seed.replica.envelope();
+    let mut fields = envelope.fields().to_vec();
+    fields.retain(|(name, _)| name != "status");
+    fields.push(("status".into(), CanonicalValue::String("disputed".into())));
+    let frozen = AccountEnvelope::new(fields, Vec::new()).expect("frozen envelope");
+    let blocked = |seed: AccountSeed| {
+        let mut engine = resident(1, "payer-0", REVISION, fixture::market(), vec![seed]);
+        enter_resident(&mut engine, pair.payer_entity);
+        engine
+            .cross_j_opening_account_views(vec![(pair.payer_account, Vec::new())])
+            .expect("opening view")
+            .remove(0)
+            .blocked_pull_ids
+    };
+    assert!(blocked(seed.clone()).is_empty());
+    seed.replica.set_envelope(frozen);
+    assert_eq!(blocked(seed), ["free".to_string()].into());
+}
+
+/// The payer's Account once both sides signed a settlement that the payer submits.
+fn ready_to_submit_seed() -> (AccountSeed, fixture::Pair, AccountTx) {
+    let text = |value: &str| CanonicalValue::String(value.into());
+    let number = |value| CanonicalValue::Number(CanonicalNumber::from_u32(value));
+    let object = |fields: Vec<(&str, CanonicalValue)>| {
+        CanonicalValue::Object(
+            fields
+                .into_iter()
+                .map(|(key, value)| (key.into(), value))
+                .collect(),
+        )
+    };
+    let (mut seed, pair) = funded_seed();
+    let payer = seed.replica.owner_side();
+    let ops = CanonicalValue::Array(vec![object(vec![
+        ("type", text("r2r")),
+        ("tokenId", number(1)),
+        ("amount", CanonicalValue::BigInt(10.into())),
+    ])]);
+    let upsert = AccountTx::SettleTransition {
+        data: object(vec![
+            ("kind", text("upsert")),
+            ("revision", number(1)),
+            ("ops", ops),
+            ("executorIsLeft", CanonicalValue::Bool(payer == Side::Left)),
+        ]),
+    };
+    let context = AccountExecutionContext::new(TIMESTAMP, TIMESTAMP, 100, 0, 100);
+    let planned =
+        SequentialAccountEngine::apply_with_context(&seed.replica, payer, &upsert, &context)
+            .expect("upsert")
+            .committed()
+            .expect("unsigned workspace");
+    let state = planned.state();
+    let Some(CanonicalValue::Object(mut fields)) = state.settlement_workspace().cloned() else {
+        panic!("settlement workspace")
+    };
+    let hash = fields
+        .iter()
+        .find_map(|(key, value)| (key == "workspaceHash").then(|| value.clone()))
+        .expect("workspace hash");
+    let hankos = || vec![("leftHanko", text("0x01")), ("rightHanko", text("0x02"))];
+    fields.retain(|(key, _)| key != "status");
+    fields.push(("status".into(), text("ready_to_submit")));
+    fields.extend(hankos().into_iter().map(|(key, value)| (key.into(), value)));
+    fields.push(("postSettlementDisputeProof".into(), object(hankos())));
+    let one = TokenId::new(1).expect("token");
+    let signed = AccountState::restore_full(AccountStateSeed {
+        identity: state.identity().clone(),
+        dispute_config: state.dispute_config(),
+        deltas: vec![state.delta(one).expect("funded row").clone()],
+        locks: Vec::new(),
+        j_nonce: 0,
+        last_finalized_j_height: 0,
+        carried: Default::default(),
+        rebalance_fee_policies: Vec::new(),
+        swap_offers: Vec::new(),
+        lending_intents: Vec::new(),
+        pulls: Vec::new(),
+        settlement_workspace: Some(CanonicalValue::Object(fields)),
+    })
+    .expect("signed state");
+    seed.replica = AccountReplica::new(pair.payer.clone(), signed).expect("signed replica");
+    let submit = AccountTx::SettleTransition {
+        data: object(vec![
+            ("kind", text("submit")),
+            ("revision", number(1)),
+            ("workspaceHash", hash),
+        ]),
+    };
+    (seed, pair, submit)
+}
+
+/// Only the submission ends the freeze, so the opening it freezes must not hold it back.
+#[test]
+fn settlement_submission_goes_before_the_opening_it_freezes() {
+    let opening = opening_lock("frozen");
+    let (mut seed, pair, submit) = ready_to_submit_seed();
+    let payment = fixture::payment(&pair, 25).1.remove(0);
+    let queued = vec![opening.clone(), payment.clone(), submit.clone()];
+    seed.consensus = Some(ConsensusSnapshot {
+        mempool: queued,
+        ..AccountConsensus::new(seed.replica.clone()).consensus_snapshot()
+    });
+    let mut engine = resident(1, "payer-0", REVISION, fixture::market(), vec![seed]);
+    enter_resident(&mut engine, pair.payer_entity);
+
+    let view = engine
+        .cross_j_opening_account_views(vec![(pair.payer_account, Vec::new())])
+        .expect("opening view")
+        .remove(0);
+    assert_eq!(view.blocked_pull_ids, ["frozen".to_string()].into());
+    assert!(view.has_other_work);
+
+    let mut request = outbound_request(pair.payer_entity, pair.payer_account, Vec::new());
+    request.proposal_work[0].2 = BatchAccountSelection::WithoutHeldLegs(Default::default());
+    request.checkpoint_due = true;
+    let result = engine.entity_outbound(request).expect("submission");
+    assert_eq!(
+        result.proposals[0]
+            .incoming_ref()
+            .expect("proposed frame")
+            .frame
+            .txs,
+        [submit],
+    );
+    assert_eq!(
+        result.checkpoint.expect("checkpoint").accounts[0]
+            .consensus
+            .mempool,
+        [opening, payment],
+    );
+}
+
+/// The opening keeps the Account queued, but nothing beside it can go either.
+#[test]
+fn a_payment_behind_a_full_lock_table_is_no_other_work() {
+    let (mut seed, pair) = funded_seed();
+    let payer = seed.replica.owner_side();
+    let context = AccountExecutionContext::new(TIMESTAMP, TIMESTAMP, 100, 0, 100);
+    for byte in 0..32 {
+        seed.replica = SequentialAccountEngine::apply_with_context(
+            &seed.replica,
+            payer,
+            &htlc_lock(byte),
+            &context,
+        )
+        .expect("lock")
+        .committed()
+        .expect("room in the lock table");
+    }
+    seed.consensus = Some(ConsensusSnapshot {
+        mempool: vec![opening_lock("waiting"), htlc_lock(32)],
+        ..AccountConsensus::new(seed.replica.clone()).consensus_snapshot()
+    });
+    let mut engine = resident(1, "payer-0", REVISION, fixture::market(), vec![seed]);
+    assert!(engine.has_proposable_accounts().expect("queued work"));
+    let view = engine
+        .cross_j_opening_account_views(vec![(pair.payer_account, Vec::new())])
+        .expect("opening view")
+        .remove(0);
+    assert!(!view.has_other_work);
+}
+
 #[test]
 fn wait_for_sibling_emits_nothing_and_preserves_mempool() {
     let pair = fixture::pair();
@@ -292,7 +567,7 @@ fn cross_j_opening_point_read_fails_loudly_for_missing_account() {
     let missing = AccountId::from_bytes([0xfe; 32]);
 
     let error = engine
-        .cross_j_opening_account_views(vec![missing])
+        .cross_j_opening_account_views(vec![(missing, Vec::new())])
         .expect_err("missing Account must not be omitted");
 
     assert_eq!(error, BatchError::CandidateAccountNotFound(missing));
@@ -314,7 +589,7 @@ fn cross_j_opening_point_read_preserves_requested_positions() {
     );
 
     let views = engine
-        .cross_j_opening_account_views(vec![second_id, first_id])
+        .cross_j_opening_account_views(vec![(second_id, Vec::new()), (first_id, Vec::new())])
         .expect("bounded positional views");
 
     assert_eq!(
@@ -502,7 +777,7 @@ fn rebalance_work_index_follows_restore_candidate_abort_and_promotion() {
     let candidate_root = engine.accounts_root();
     assert!(
         !engine
-            .selected_has_rebalance_work(candidate_root)
+            .selected_needs_rebalance_tick(candidate_root)
             .expect("selected candidate index")
     );
 
@@ -585,14 +860,18 @@ fn rebalance_pair(
         .committed()
         .expect("committed hub policy")
     };
+    let with_envelope = |mut replica: AccountReplica| {
+        replica.set_envelope(genesis_envelope(&replica));
+        replica
+    };
     let payer_seed = AccountSeed {
         account_id: pair.payer_account,
-        replica: state(pair.payer.clone()),
+        replica: with_envelope(state(pair.payer.clone())),
         consensus: None,
     };
     let payee_seed = AccountSeed {
         account_id: pair.payee_account,
-        replica: state(pair.payee.clone()),
+        replica: with_envelope(state(pair.payee.clone())),
         consensus: None,
     };
     let payer = resident(workers, "payer-0", 0, fixture::market(), vec![payer_seed]);
@@ -600,8 +879,72 @@ fn rebalance_pair(
     (payer, payee, pair)
 }
 
+/// A leftover request wakes the Hub only while a tick can still move it.
+#[test]
+fn a_collateral_request_needs_a_tick_until_it_is_submitted_or_disputed() {
+    use xln_rscore_batch::AccountEnvelopeUpdate::{
+        ReplaceDisputeLifecycle, SetRebalanceSubmittedAt,
+    };
+    let submitted = |submitted_at| SetRebalanceSubmittedAt {
+        token_id: 1,
+        submitted_at,
+    };
+    let disputed = ReplaceDisputeLifecycle {
+        status: "disputed".into(),
+        dispute_prepare: None,
+        active_dispute: Some(CanonicalValue::Object(Vec::new())),
+    };
+    for (updates, needs_tick) in [
+        (vec![submitted(None)], true),
+        (vec![submitted(Some(5))], false),
+        (vec![disputed], false),
+    ] {
+        let (mut payee, pair) = payee_with_request();
+        let mut request = empty_checkpoint_request(pair.payee_entity);
+        request.envelope_updates = vec![(pair.payee_account, updates)];
+        let outbound = payee.entity_outbound(request);
+        let root = outbound.expect("envelope update").accounts_root;
+        assert_eq!(payee.selected_needs_rebalance_tick(root), Ok(needs_tick));
+        assert_eq!(payee.has_rebalance_work(), Ok(true));
+    }
+}
+
 #[test]
 fn inbound_request_updates_rebalance_index_before_same_frame_scheduler() {
+    let (mut payee, pair) = payee_with_request();
+    let view = payee
+        .hub_rebalance_views(vec![pair.payee_account])
+        .expect("rebalance view")
+        .pop()
+        .expect("account view")
+        .1;
+    assert_eq!(
+        view.requested_rebalance,
+        [(TokenId::new(1).expect("token"), 99.into())]
+    );
+    let checkpoint = payee
+        .entity_outbound(empty_checkpoint_request(pair.payee_entity))
+        .expect("rebalance checkpoint")
+        .checkpoint
+        .expect("rebalance checkpoint manifest");
+    let row = checkpoint
+        .accounts
+        .first()
+        .expect("rebalance checkpoint row");
+    assert!(!row.requested_rebalance.puts.is_empty());
+    assert!(!row.requested_rebalance_fee_state.puts.is_empty());
+    assert_eq!(
+        row.header.carried.requested_rebalance_root,
+        row.sections.requested_rebalance.root,
+    );
+    assert_eq!(
+        row.header.carried.requested_rebalance_fee_state_root,
+        row.sections.requested_rebalance_fee_state.root,
+    );
+}
+
+/// The payee has just taken a frame that asks it for collateral.
+fn payee_with_request() -> (ResidentConsensusEngine, fixture::Pair) {
     let (mut payer, mut payee, pair) = rebalance_pair(1);
     assert!(!payer.has_rebalance_work().expect("payer base"));
     assert!(!payee.has_rebalance_work().expect("payee base"));
@@ -644,35 +987,7 @@ fn inbound_request_updates_rebalance_index_before_same_frame_scheduler() {
         })
         .expect("same-frame inbound request");
     assert!(payee.has_rebalance_work().expect("same-frame index"));
-    let view = payee
-        .hub_rebalance_views(vec![pair.payee_account])
-        .expect("rebalance view")
-        .pop()
-        .expect("account view")
-        .1;
-    assert_eq!(
-        view.requested_rebalance,
-        [(TokenId::new(1).expect("token"), 99.into())]
-    );
-    let checkpoint = payee
-        .entity_outbound(empty_checkpoint_request(pair.payee_entity))
-        .expect("rebalance checkpoint")
-        .checkpoint
-        .expect("rebalance checkpoint manifest");
-    let row = checkpoint
-        .accounts
-        .first()
-        .expect("rebalance checkpoint row");
-    assert!(!row.requested_rebalance.puts.is_empty());
-    assert!(!row.requested_rebalance_fee_state.puts.is_empty());
-    assert_eq!(
-        row.header.carried.requested_rebalance_root,
-        row.sections.requested_rebalance.root,
-    );
-    assert_eq!(
-        row.header.carried.requested_rebalance_fee_state_root,
-        row.sections.requested_rebalance_fee_state.root,
-    );
+    (payee, pair)
 }
 
 #[test]
@@ -857,7 +1172,6 @@ fn entity_owned_rebalance_submitted_marker_sets_and_releases_one_token() {
                         submitted_at,
                     }],
                 )],
-                unsigned_settlement_txs: Vec::new(),
                 proposal_work: vec![(
                     pair.payer_account,
                     Vec::new(),
@@ -951,7 +1265,6 @@ fn entity_owned_rebalance_policy_updates_the_resident_leaf_and_checkpoint_body()
                     policy: policy.clone(),
                 }],
             )],
-            unsigned_settlement_txs: Vec::new(),
             proposal_work: vec![(
                 pair.payer_account,
                 Vec::new(),
@@ -1035,7 +1348,6 @@ fn prepared_account_ignores_a_signed_peer_frame_before_replay_or_commit() {
                     active_dispute: None,
                 }],
             )],
-            unsigned_settlement_txs: Vec::new(),
             proposal_work: Vec::new(),
             checkpoint_due: false,
             post_accounts: true,
@@ -1067,7 +1379,9 @@ fn prepared_account_ignores_a_signed_peer_frame_before_replay_or_commit() {
     assert_eq!(ignored.accounts_root, frozen_root);
     assert!(matches!(
         ignored.applied[0].verdict,
-        AccountInputVerdict::Failed(ref reason) if reason == "ACCOUNT_INPUT_STATUS_FROZEN"
+        AccountInputVerdict::FrozenDropped { ref event }
+            if event.starts_with("🛑 Frozen account input dropped for ")
+                && event.ends_with("(height=1, txs=[direct_payment], ack=false)")
     ));
 }
 
@@ -1173,7 +1487,6 @@ fn failed_htlc_uses_one_exact_continuation_and_matches_workers() {
                 j_height: 100,
                 creates: Vec::new(),
                 envelope_updates: Vec::new(),
-                unsigned_settlement_txs: Vec::new(),
                 proposal_work: vec![(
                     downstream,
                     vec![AccountTx::HtlcLock(HtlcLockTx {
@@ -1290,7 +1603,6 @@ fn independent_failed_forwards_use_frontier_barriers_and_match_1_and_8_workers()
         j_height: 100,
         creates: Vec::new(),
         envelope_updates: Vec::new(),
-        unsigned_settlement_txs: Vec::new(),
         proposal_work: ORDER
             .iter()
             .map(|index| {
@@ -1400,7 +1712,6 @@ fn proposed_inbound_waits_for_outbound_resolution_and_matches_1_and_8_workers() 
         j_height: 100,
         creates: Vec::new(),
         envelope_updates: Vec::new(),
-        unsigned_settlement_txs: Vec::new(),
         proposal_work: vec![
             (
                 downstream,
@@ -1551,7 +1862,7 @@ fn unsigned_settlement_transition_is_sealed_before_certified_hankos_attach() {
     let draft = SettlementHankoDraft {
         tx: unsigned.clone(),
         settlement_hash: Some([0x11; 32]),
-        dispute_hash: [0x22; 32],
+        dispute_hash: Some([0x22; 32]),
         settlement_nonce: 1,
         proof_nonce: 2,
     };
@@ -1563,8 +1874,12 @@ fn unsigned_settlement_transition_is_sealed_before_certified_hankos_attach() {
             j_height: 100,
             creates: Vec::new(),
             envelope_updates: Vec::new(),
-            unsigned_settlement_txs: vec![(pair.payer_account, unsigned)],
-            proposal_work: Vec::new(),
+            proposal_work: vec![(
+                pair.payer_account,
+                vec![unsigned],
+                BatchAccountSelection::Defer,
+                xln_rscore_batch::AccountResponseObligation::NONE,
+            )],
             checkpoint_due: false,
             post_accounts: false,
         })
@@ -1593,7 +1908,7 @@ fn unsigned_settlement_transition_is_sealed_before_certified_hankos_attach() {
                 draft,
             },
             settlement_hanko: Some(vec![0x31, 0x32]),
-            dispute_hanko: vec![0x41, 0x42],
+            dispute_hanko: Some(vec![0x41, 0x42]),
         }])
         .expect("attach manifest witnesses");
     let phases = engine.account_phase_metrics();
@@ -1627,7 +1942,7 @@ fn unsigned_settlement_transition_is_sealed_before_certified_hankos_attach() {
 #[test]
 fn create_admit_propose_and_force_ack_share_one_outbound_worker_wave() {
     let mut expected = None;
-    for workers in [1, 4] {
+    for workers in [1, 4, 8] {
         let (payer_seed, pair) = funded_seed();
         let (left, right) = if pair.payer < pair.payee {
             (pair.payer.clone(), pair.payee.clone())
@@ -1697,7 +2012,6 @@ fn create_admit_propose_and_force_ack_share_one_outbound_worker_wave() {
                 j_height: 100,
                 creates: vec![created],
                 envelope_updates: Vec::new(),
-                unsigned_settlement_txs: Vec::new(),
                 proposal_work: vec![
                     (
                         pair.payer_account,
@@ -1753,6 +2067,24 @@ fn create_admit_propose_and_force_ack_share_one_outbound_worker_wave() {
             vec![create_tx],
             "create and admission share the proposal wave workers={workers}",
         );
+        // The Entity just selected this candidate. Its newly opened Account
+        // already owes a proposal, even before the next inbound promotion.
+        let ids = [pair.payer_account, created_account].into_iter().collect();
+        let heads = engine
+            .proposal_heads_at(result.accounts_root, &ids)
+            .expect("selected senders");
+        assert_eq!(heads.len(), 2);
+        for (id, head) in heads {
+            let proposal = result
+                .proposals
+                .iter()
+                .find(|row| row.account_id == id)
+                .unwrap();
+            let height = proposal.incoming_ref().unwrap().frame.height;
+            let hash = proposal.proposed.as_ref().unwrap().state_hash;
+            assert_eq!(head.pending, Some((height, hash)), "workers={workers}");
+            assert_eq!(head.current_height + 1, height);
+        }
         let signature = (
             result.accounts_root,
             result.revision,
@@ -1999,7 +2331,6 @@ fn failed_outbound_restores_the_exact_post_inbound_head() {
         j_height: 100,
         creates: vec![created],
         envelope_updates: Vec::new(),
-        unsigned_settlement_txs: Vec::new(),
         proposal_work: vec![
             (
                 pair.payer_account,

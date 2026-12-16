@@ -101,7 +101,6 @@ fn rejected_settlement_outer_command_preserves_healthy_command_and_nonce() {
                 runtime_txs: Vec::new(),
                 entity_inputs: inputs,
                 timestamp: 200,
-                finalized_j_height: 0,
             },
             &mut CanonicalEntityInfraMaterializer::new(),
         )
@@ -132,7 +131,7 @@ fn rejected_settlement_outer_command_preserves_healthy_command_and_nonce() {
 }
 
 #[test]
-fn rejected_settlement_only_command_has_no_entity_frame_and_replays_context() {
+fn rejected_settlement_only_command_has_no_entity_frame_and_replays() {
     let bad = input(serde_json::json!([
         {"type":"settle_execute","data":{"counterpartyEntityId":format!("0x{}", "ff".repeat(32))}}
     ]));
@@ -146,7 +145,6 @@ fn rejected_settlement_only_command_has_no_entity_frame_and_replays_context() {
             runtime_txs: Vec::new(),
             entity_inputs: vec![bad],
             timestamp: 200,
-            finalized_j_height: 0,
         },
         &mut CanonicalEntityInfraMaterializer::new(),
     )
@@ -165,7 +163,8 @@ fn rejected_settlement_only_command_has_no_entity_frame_and_replays_context() {
         .expect("Runtime input remains journalled");
     assert_eq!(applied.entity_inputs.len(), 1);
     assert_eq!(applied.entity_frame_count, 0);
-    assert_eq!(applied.frame.entity_contexts[&key].len(), 1);
+    assert!(applied.frame.entity_contexts.is_empty());
+    assert!(applied.frame.failed_entity_proposals.is_empty());
     let replay = apply_runtime(
         pending_replica(),
         RuntimeInput {
@@ -179,7 +178,7 @@ fn rejected_settlement_only_command_has_no_entity_frame_and_replays_context() {
             frame: applied.frame,
         },
     )
-    .expect("same WAL input and rejected-attempt context replay");
+    .expect("the same WAL input is rejected again");
     assert!(replay.outputs.entities.is_empty());
     assert_eq!(replay.replica.state.e_replicas[&key].entity, before_entity);
     assert_eq!(
@@ -188,64 +187,46 @@ fn rejected_settlement_only_command_has_no_entity_frame_and_replays_context() {
     );
 }
 
+/// Two attempts of one Entity in one Runtime frame, held apart by a real cross-market ACK pair of
+/// two other Entities, which flushes whatever waits in front of it.
 pub(crate) fn separated_attempts(reject_last: bool) -> (RuntimeReplica, Vec<RuntimeEntityInput>) {
-    let mut runtime = pending_replica();
-    let mut other =
-        replica_with_named_signer(RuntimeLimits::hlt(), Vec::new(), "segment-b", |account| {
-            account
-        })
-        .expect("second sovereign entity");
-    let other_key = other
-        .state
-        .e_replicas
-        .keys()
-        .next()
-        .expect("second entity")
-        .clone();
-    let (state, replica) = other
-        .take_entity_slot(&other_key.entity_id, &other_key.signer_id)
-        .expect("second slot");
+    let (mut runtime, pair) = super::cross_j_pairs::opened();
+    let mut owner = pending_replica();
+    let key = entity_key();
+    let (state, live) = owner
+        .take_entity_slot(&key.entity_id, &key.signer_id)
+        .expect("owner slot");
     runtime
-        .install_entity_slot(other_key.clone(), state, replica)
-        .expect("install second entity");
-    // Establish both sovereign Entity heads through real signed frames before
-    // testing a Runtime frame that intentionally leaves one height unchanged.
-    let warmup = runtime.state.e_replicas.keys().map(|key| RuntimeEntityInput::decode(serde_json::json!({
-        "entityId":hex32(key.entity_id),"signerId":key.signer_id,"entityTxs":[{"type":"chat","data":{"from":key.signer_id,"message":"establish head"}}]
-    })).expect("warmup command")).collect();
+        .install_entity_slot(key, state, live)
+        .expect("install owner");
+    let chat = |message: &str| {
+        input(serde_json::json!([
+            {"type":"chat","data":{"from":entity_signer_id(),"message":message}}
+        ]))
+    };
+    // Establish the owner's head through a real signed frame before testing a Runtime frame that
+    // may leave its height unchanged.
     runtime = apply_runtime_live(
         runtime,
         RuntimeLiveInput {
             runtime_txs: Vec::new(),
-            entity_inputs: warmup,
-            timestamp: 150,
-            finalized_j_height: 0,
+            entity_inputs: vec![chat("establish head")],
+            timestamp: 10_000,
         },
         &mut CanonicalEntityInfraMaterializer::new(),
     )
-    .expect("signed Entity heads")
+    .expect("signed owner head")
     .replica;
     let bad = input(
         serde_json::json!([{"type":"settle_execute","data":{"counterpartyEntityId":format!("0x{}", "ff".repeat(32))}}]),
     );
-    let mut last = if reject_last {
-        bad.canonical().clone()
+    let last = if reject_last {
+        bad.clone()
     } else {
-        input(serde_json::json!([{"type":"chat","data":{"from":entity_signer_id(),"message":"after rejected segment"}}])).canonical().clone()
+        chat("after rejected segment")
     };
-    let marker = serde_json::json!({"phase":"ack","pairKey":"settlement-segment-regression"});
-    last["atomicCrossJurisdictionPair"] = marker.clone();
-    let other_input = RuntimeEntityInput::decode(serde_json::json!({
-        "entityId":hex32(other_key.entity_id),"signerId":other_key.signer_id,"entityTxs":[{"type":"chat","data":{"from":other_key.signer_id,"message":"healthy sibling segment"}}],"atomicCrossJurisdictionPair":marker
-    })).expect("atomic sibling input");
-    (
-        runtime,
-        vec![
-            bad,
-            other_input,
-            RuntimeEntityInput::decode(last).expect("last segment"),
-        ],
-    )
+    let [target, source] = pair.map(|leg| RuntimeEntityInput::decode(leg).expect("ACK leg"));
+    (runtime, vec![bad, target, source, last])
 }
 
 #[test]
@@ -261,7 +242,6 @@ fn negative_settlement_proposal_rejects_without_losing_healthy_inputs() {
                 runtime_txs: Vec::new(),
                 entity_inputs: inputs,
                 timestamp: 200,
-                finalized_j_height: 0,
             },
             &mut CanonicalEntityInfraMaterializer::new(),
         )

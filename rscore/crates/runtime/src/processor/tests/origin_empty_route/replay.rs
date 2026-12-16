@@ -8,11 +8,7 @@ pub(super) fn assert_reopened_exact_replay(
     expected_account_root: [u8; 32],
     originating_height: Option<u64>,
 ) {
-    use crate::restore::{
-        ConcreteCheckpointConfiguration, decode_concrete_runtime_checkpoint,
-        decode_concrete_runtime_wal_frame, load_native_restore_sources,
-        restore_decoded_runtime_checkpoint,
-    };
+    use crate::restore::{decode_concrete_runtime_wal_frame, load_native_restore_sources};
     use crate::storage::native::{CheckpointGraph, PathNodeChange, RuntimeFrameCommit};
     let mut original = NativeRuntimeStore::open(directory, NativeStorageConfig::default()).unwrap();
     let recovered = original.recover().unwrap();
@@ -25,28 +21,7 @@ pub(super) fn assert_reopened_exact_replay(
         !sources.wal.is_empty(),
         "must replay a real financial tail, not only reopen checkpoint"
     );
-    let signer = hex(&derive_signer_address(entity_seed, ENTITY_KEY_LABEL).unwrap());
-    let decoded = decode_concrete_runtime_checkpoint(
-        sources.checkpoint,
-        ConcreteCheckpointConfiguration {
-            runtime_seed: runtime_seed.into(),
-            signer_derivation_labels: vec![SOURCE_SIGNER.into()],
-            custody_import_keys: BTreeMap::from([(
-                signer,
-                derive_signer_key(entity_seed, ENTITY_KEY_LABEL).unwrap(),
-            )]),
-            worker_count: 1,
-            limits: RuntimeLimits {
-                checkpoint_period_frames: 100,
-                ..RuntimeLimits::hlt()
-            },
-            swap_market: Arc::new(SwapMarketPolicy::default()),
-            expected_protocol_fingerprint: [0x44; 32],
-            board_delays: BoardDelays::default(),
-        },
-    )
-    .unwrap();
-    let restored = restore_decoded_runtime_checkpoint(decoded).unwrap();
+    let restored = restore_checkpoint(sources.checkpoint, runtime_seed, entity_seed);
     let replay_directory = directory.with_extension("exact-replay");
     let mut store =
         NativeRuntimeStore::open(&replay_directory, NativeStorageConfig::default()).unwrap();
@@ -72,7 +47,7 @@ pub(super) fn assert_reopened_exact_replay(
         })
         .unwrap();
     let mut replay = DurableRuntimeProcessor::new_replay_validate_only(
-        restored.replica,
+        restored,
         store,
         routes,
         runtime_seed,
@@ -94,11 +69,7 @@ pub(super) fn assert_reopened_exact_replay(
     let replayed_count = sources.wal.len();
     for source in sources.wal {
         let height = source.height();
-        let frame = decode_concrete_runtime_wal_frame(
-            &source,
-            replay.replica().unwrap().state.finalized_j_height,
-        )
-        .unwrap();
+        let frame = decode_concrete_runtime_wal_frame(&source).unwrap();
         replay.reconcile_exact_replay_input(&frame.input).unwrap();
         replay
             .process_exact_replay(frame.input, source.outputs())

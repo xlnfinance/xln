@@ -53,6 +53,9 @@ fn phase_metrics(rows: &[xln_rscore_batch::AccountPhaseMetric]) -> Vec<serde_jso
                 "touchedRows": row.touched_rows,
                 "touchedShards": row.touched_shards,
                 "workersWithWork": row.workers_with_work,
+                "ecdsaRecoveryCalls": row.ecdsa_recovery_calls,
+                "ecdsaRecoveryExactRepeats": row.ecdsa_recovery_exact_repeats,
+                "ecdsaRecoveryMs": row.ecdsa_recovery_wall_nanos as f64 / 1e6,
             })
         })
         .collect()
@@ -128,6 +131,11 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
             "committerIdleMs": metrics.committer_idle.as_secs_f64() * 1_000.0,
             "accountsRoot": metrics.accounts_root,
             "transcriptDigest": metrics.transcript_digest,
+            "runtimeFrameHash": metrics.runtime_frame_hash,
+            "entityEventDigest": metrics.entity_event_digest,
+            "entityEffectDigest": metrics.entity_effect_digest,
+            "frameSequenceDigest": metrics.frame_sequence_digest,
+            "metadataDigest": metrics.metadata_digest,
             "applyProfile": apply_profile,
             "projectionProfile": projection_profile,
             "accountPhaseMetrics": phase_metrics(&metrics.account_phase_metrics),

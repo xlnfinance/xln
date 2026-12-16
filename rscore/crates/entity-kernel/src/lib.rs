@@ -19,10 +19,13 @@ mod credit_request;
 mod cross_j;
 #[path = "support/debt.rs"]
 mod debt;
+#[path = "support/entity_tx_schema.rs"]
+mod entity_tx_schema;
 mod error;
 #[path = "support/external_wallet.rs"]
 mod external_wallet;
 mod hub_rebalance;
+pub use hub_rebalance::hub_rebalance_waits_until;
 pub mod j_batch;
 mod j_events;
 mod kernel;
@@ -32,7 +35,7 @@ mod local_financial;
 mod local_tx;
 mod paybook;
 mod swapbook;
-pub use paybook::{inbound_payment_timeout_blocked, secret_ack_trigger_at};
+pub use paybook::{DueSecret, due_secrets, payment_timeout_held, waiting_secret_locks};
 mod prepared_context;
 #[path = "support/proposal.rs"]
 mod proposal;
@@ -88,22 +91,24 @@ pub use consensus::{
     build_entity_hash_manifest, build_required_j_prefix_certificate, certify_entity_transition,
     certify_single_signer_entity_frame, compute_entity_consensus_root,
     compute_entity_events_parity_digest, compute_entity_frame_hash, compute_entity_section_digest,
-    decode_propose_accounts_now, encode_entity_frame_context, is_entity_owned_consensus_field,
-    measure_entity_frame_tx_bytes, measure_entity_frame_wire, project_entity_consensus_sections,
-    sign_j_event_range,
+    decode_propose_accounts_now, encode_entity_frame_context, entity_requires_j_prefix_certificate,
+    is_entity_owned_consensus_field, measure_entity_frame_tx_bytes, measure_entity_frame_wire,
+    project_entity_consensus_sections, sign_j_event_range,
 };
 pub use cross_j::{
-    CrossJOpeningProposalSelection, CrossJOpeningSelectionError, CrossJOpeningSiblingAccountView,
-    CrossJOpeningSiblingEntityView, CrossJurisdictionAccountViewRequest,
-    CrossJurisdictionApplyResult, apply_cross_jurisdiction_entity_txs, authorize_runtime_output,
-    build_proposer_materializations, cross_j_opening_account_ids,
+    CrossJOpeningLeg, CrossJOpeningProposalSelection, CrossJOpeningRoom,
+    CrossJOpeningSelectionError, CrossJOpeningSiblingEntityView,
+    CrossJurisdictionAccountViewRequest, CrossJurisdictionApplyResult,
+    apply_cross_jurisdiction_entity_txs, authorize_runtime_output, build_proposer_materializations,
+    can_propose_beside_waiting_legs, cross_j_opening_account_ids,
     proposer_materialization_account_view_requests, proposer_materialization_key,
-    select_cross_j_opening_proposal,
+    proposer_opening_legs, select_cross_j_opening_proposal,
 };
 pub use debt::{
     DebtDirection, DebtEntry, DebtEventType, DebtLedger, canonical_debt_entry,
     canonical_debt_ledger, decode_canonical_debt_entry, decode_canonical_debt_ledger,
 };
+pub use entity_tx_schema::require_entity_tx_schema;
 pub use error::EntityKernelError;
 pub use external_wallet::{
     ExternalWalletAllowanceRecord, ExternalWalletBalanceRecord, ExternalWalletState,
@@ -161,9 +166,9 @@ pub use provider_action::{
     hash_entity_registry_action,
 };
 pub use resident::{
-    RejectedInboundAccountInput, ResidentEntityCoreResult, ResidentEntityError,
-    ResidentEntityOperation, ResidentEntityRequest, ResidentEntityResult, ResidentJEventProjection,
-    apply_resident_entity_round, apply_resident_entity_round_core,
+    ResidentEntityCoreResult, ResidentEntityError, ResidentEntityOperation, ResidentEntityRequest,
+    ResidentEntityResult, ResidentJEventProjection, apply_resident_entity_round,
+    apply_resident_entity_round_core, counterparty_board_activations,
 };
 pub use scheduler::{
     CrontabState, CrontabTaskMethod, CrontabTaskParam, CrontabTaskState, ScheduledHook,
@@ -201,9 +206,7 @@ pub use types::{
     PreparedHtlcEntry, PreparedOriginatedHtlcPayment, SpreadDistribution,
 };
 
-pub use prepared_context::{
-    payment_block_time_ms, payment_deadline_window, payment_reveal_height_delta_blocks,
-};
+pub use prepared_context::PaymentTiming;
 
 pub use lendbook::servicing::deadlines as lending_deadlines;
 

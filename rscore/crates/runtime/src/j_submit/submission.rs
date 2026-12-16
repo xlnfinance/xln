@@ -14,6 +14,7 @@ use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::j_watcher::JsonRpc;
 
+use super::calldata::call_gas_limit;
 use super::transaction::Eip1559Transaction;
 use super::{Address, JSubmitError, SealedJBatch, Word, encode_j_batch};
 
@@ -349,25 +350,24 @@ impl<'a> JSubmitter<'a> {
         Ok((priority, max))
     }
 
-    fn gas_limit_to(
+    pub(super) fn gas_limit_to(
         &self,
         operator: &Address,
         to: &Address,
         calldata: &[u8],
     ) -> Result<U256, JSubmitError> {
-        let request = json!({
+        let mut request = json!({
             "from": hex(operator), "to": hex(to), "data": hex(calldata), "value": "0x0"
         });
-        self.call("eth_call", json!([request.clone(), "latest"]))?;
         let estimated = quantity(
             &self.call("eth_estimateGas", json!([request]))?,
             "gas-limit",
         )?;
-        estimated
-            .checked_mul(U256::from(self.config.gas_headroom_bps))
-            .and_then(|v| v.checked_add(U256::from(9_999_u32)))
-            .map(|v| v / U256::from(10_000_u32))
-            .ok_or(JSubmitError::Transaction("gas-overflow"))
+        let limit = call_gas_limit(calldata, estimated, self.config.gas_headroom_bps, false)?;
+        // Only the node can tell whether the call fits a limit we had to cut.
+        request["gas"] = json!(format!("{limit:#x}"));
+        self.call("eth_call", json!([request, "latest"]))?;
+        Ok(limit)
     }
 
     fn prepare_calldata(

@@ -108,32 +108,49 @@ pub fn select_runtime_frame(
         return Ok(None);
     }
     frame.timestamp = mempool.queued_at.unwrap_or(frame.timestamp);
-    let runtime_txs = mempool.runtime_txs.drain(..).collect::<Vec<_>>();
-    let height_deferred =
-        apply_entity_height_durability_barrier(&mut mempool.entity_inputs, entity_heights)?;
-    let mut selected = Vec::new();
+    // All fallible barrier and cap checks run against borrowed inputs.
+    // Leave the complete FIFO and its clock intact even on a bad head.
+    let blocked = entity_height_barrier(&mempool.entity_inputs, entity_heights)?;
+    let mut selected_count = 0_usize;
     let mut account_inputs = 0_usize;
     let mut wire_bytes = 0_usize;
 
-    while let Some(front) = mempool.entity_inputs.front() {
-        let next_input_count = checked_next(selected.len(), 1)?;
-        let next_account_inputs = checked_next(account_inputs, front.account_input_count())?;
-        let next_wire_bytes = wire_bytes
-            .checked_add(front.canonical_wire_bytes())
+    let ready = mempool
+        .entity_inputs
+        .iter()
+        .zip(&blocked)
+        .filter_map(|(input, deferred)| (!deferred).then_some(input))
+        .collect::<Vec<_>>();
+    while let Some(front) = ready.get(selected_count) {
+        // A cross-market pair enters one frame whole. Alone in the frame it may
+        // exceed the input cap: its size is fixed, and it could never shrink.
+        let pair = ready
+            .get(selected_count + 1)
+            .is_some_and(|next| front.is_sibling_leg(next));
+        let unit = &ready[selected_count..selected_count + 1 + usize::from(pair)];
+        let unit_account_inputs = unit.iter().map(|input| input.account_input_count()).sum();
+        let next_account_inputs = checked_next(account_inputs, unit_account_inputs)?;
+        let next_wire_bytes = unit
+            .iter()
+            .try_fold(wire_bytes, |total, input| {
+                total.checked_add(input.canonical_wire_bytes())
+            })
             .ok_or(RuntimeMachineError::WireBytesOverflow)?;
-        let exceeds = cap_reached(selected.len(), 1, limits.max_entity_inputs_per_frame)?
+        let crowded = selected_count > 0
+            && cap_reached(
+                selected_count,
+                unit.len(),
+                limits.max_entity_inputs_per_frame,
+            )?;
+        if crowded
             || cap_reached(
                 account_inputs,
-                front.account_input_count(),
+                unit_account_inputs,
                 limits.max_account_inputs_per_frame,
             )?
-            || cap_reached(
-                wire_bytes,
-                front.canonical_wire_bytes(),
-                limits.max_entity_wire_bytes_per_frame,
-            )?;
-        if exceeds {
-            if selected.is_empty() {
+            || cap_reached(next_wire_bytes, 0, limits.max_entity_wire_bytes_per_frame)?
+        {
+            if selected_count == 0 {
                 if limits.max_entity_wire_bytes_per_frame > 0
                     && next_wire_bytes > limits.max_entity_wire_bytes_per_frame
                 {
@@ -149,19 +166,26 @@ pub fn select_runtime_frame(
             }
             break;
         }
-        let Some(input) = mempool.entity_inputs.pop_front() else {
-            break;
-        };
-        selected.push(input);
+        selected_count = checked_next(selected_count, unit.len())?;
         account_inputs = next_account_inputs;
         wire_bytes = next_wire_bytes;
-        if limits.max_entity_inputs_per_frame > 0
-            && next_input_count == limits.max_entity_inputs_per_frame
-        {
-            break;
-        }
     }
 
+    let runtime_txs = mempool.runtime_txs.drain(..).collect::<Vec<_>>();
+    let mut selected = Vec::with_capacity(selected_count);
+    let mut height_deferred = VecDeque::new();
+    for (input, deferred) in std::mem::take(&mut mempool.entity_inputs)
+        .into_iter()
+        .zip(blocked)
+    {
+        if deferred {
+            height_deferred.push_back(input);
+        } else if selected.len() < selected_count {
+            selected.push(input);
+        } else {
+            mempool.entity_inputs.push_back(input);
+        }
+    }
     // TypeScript prepends each cap overflow ahead of the already-deferred
     // barrier tail, so the height tail keeps its position behind whatever the
     // frame caps sent back. The single Runtime FIFO stays the only store.
@@ -186,10 +210,10 @@ pub fn select_runtime_frame(
 
 /// TS `entityInputMergeKey` over the resident input domain. Entity id and
 /// signer id are fixed for this replica and normalized at decode, and a
-/// resident input carries no atomic cross-j pair, J-prefix attestation,
-/// precommit bundle or leader vote, so only the transaction-origin suffix
-/// varies: an input without `entityTxs` shares the bare lane key, otherwise
-/// the authenticated `from` provenance separates it.
+/// resident input carries no precommit bundle or leader vote. The key only
+/// decides which scheduled wakes collide, and no cross-market leg carries one,
+/// so the transaction-origin suffix is enough: an input without `entityTxs`
+/// shares the bare lane key, otherwise the authenticated `from` separates it.
 fn merge_group(input: &RuntimeEntityInput) -> Option<String> {
     if !input.has_entity_txs() {
         return None;
@@ -231,14 +255,13 @@ struct LaneBarrier {
     closed: bool,
 }
 
-fn apply_entity_height_durability_barrier(
-    inputs: &mut VecDeque<RuntimeEntityInput>,
+fn entity_height_barrier(
+    inputs: &VecDeque<RuntimeEntityInput>,
     entity_heights: &BTreeMap<RuntimeEntityKey, u64>,
-) -> Result<VecDeque<RuntimeEntityInput>, RuntimeMachineError> {
-    let mut deferred = VecDeque::new();
-    let mut selected = VecDeque::with_capacity(inputs.len());
+) -> Result<Vec<bool>, RuntimeMachineError> {
+    let mut deferred = vec![false; inputs.len()];
     let mut lanes = BTreeMap::<RuntimeEntityKey, LaneBarrier>::new();
-    while let Some(input) = inputs.pop_front() {
+    for (input, blocked) in inputs.iter().zip(&mut deferred) {
         let key = RuntimeEntityKey::new(*input.entity_id(), input.signer_id())?;
         let height = entity_heights
             .get(&key)
@@ -252,11 +275,11 @@ fn apply_entity_height_durability_barrier(
             closed: false,
         });
         if lane.closed {
-            deferred.push_back(input);
+            *blocked = true;
             continue;
         }
-        let group = merge_group(&input);
-        let wake = scheduled_wake(&input);
+        let group = merge_group(input);
+        let wake = scheduled_wake(input);
         match lane.accepted_group.as_ref() {
             None => {
                 lane.accepted_wake = wake.cloned();
@@ -268,15 +291,24 @@ fn apply_entity_height_durability_barrier(
             Some(_) => match (wake, lane.accepted_wake.as_ref()) {
                 (Some(wake), Some(accepted)) if wake != accepted => {
                     lane.closed = true;
-                    deferred.push_back(input);
+                    *blocked = true;
                     continue;
                 }
                 (Some(wake), None) => lane.accepted_wake = Some(wake.clone()),
                 _ => {}
             },
         }
-        selected.push_back(input);
     }
-    *inputs = selected;
+    // A pair waits whole when the barrier holds one of its legs.
+    let mut leg = 0;
+    while leg + 1 < inputs.len() {
+        if !inputs[leg].is_sibling_leg(&inputs[leg + 1]) {
+            leg += 1;
+            continue;
+        }
+        let held = deferred[leg] || deferred[leg + 1];
+        deferred[leg..leg + 2].fill(held);
+        leg += 2;
+    }
     Ok(deferred)
 }

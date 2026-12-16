@@ -51,6 +51,9 @@ pub enum FreshEntityContextError {
     HtlcInfrastructureInvalid(String),
     #[error("RRS_FRESH_CONTEXT_HTLC_ACCOUNT_READ:{0}")]
     HtlcAccountRead(String),
+    /// Two different locks for one Account frame and hashlock: the frame of this input row is at fault.
+    #[error("HTLC_PREPARED_BINDING_CONFLICT:row={row}")]
+    InboundHtlcConflict { row: usize },
     #[error(transparent)]
     Htlc(#[from] PreparedContextError),
     #[error(transparent)]
@@ -68,7 +71,6 @@ pub struct EntityInfraMaterializeRequest<'a> {
     pub local_financial_txs: &'a [&'a LocalEntityFinancialTx],
     pub originated_j_heights: &'a BTreeMap<String, u64>,
     pub timestamp: u64,
-    pub finalized_j_height: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -275,6 +277,10 @@ pub trait EntityInfraMaterializer {
         identity: crate::signed_profile::ProfileTransportIdentity,
     );
 
+    /// Release the snapshot before admitting any more peers. Keeping this
+    /// reference would force a complete copy of the route table next frame.
+    fn clear_paybook_reachability(&mut self);
+
     fn materialize(
         &mut self,
         request: EntityInfraMaterializeRequest<'_>,
@@ -368,6 +374,11 @@ impl EntityInfraMaterializer for CanonicalEntityInfraMaterializer {
         self.profile_identity = Some(identity);
     }
 
+    fn clear_paybook_reachability(&mut self) {
+        self.paybook_reachability = None;
+        self.profile_identity = None;
+    }
+
     fn materialize(
         &mut self,
         request: EntityInfraMaterializeRequest<'_>,
@@ -418,7 +429,7 @@ fn materialize_fresh_entity_context(
     // to answer `needs_htlc_context`, then scanned them all again inside the
     // HTLC materializer. Ordinary payment/swap frames also entered that
     // materializer whenever infrastructure happened to be configured.
-    let inbound_htlc_inputs = collect_inputs(&request);
+    let inbound_htlc_inputs = collect_inputs(&request)?;
     if !inbound_htlc_inputs.is_empty() && inbound_htlc.is_none() {
         return Err(FreshEntityContextError::HtlcInfrastructureRequired);
     }
@@ -560,7 +571,7 @@ fn materialize_fresh_entity_context(
     ]);
     let canonical_done = total_started.elapsed();
     let execution = DeterministicContext {
-        block_time_ms: None,
+        payment: xln_rscore_entity_kernel::PaymentTiming::local(None),
         minimum_trade_size: BigInt::from(0),
         swap_taker_fee_bps: 0,
         jurisdiction_id: None,

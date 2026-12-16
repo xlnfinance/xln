@@ -6,13 +6,14 @@
 //! only verdicts, effects, proposal envelopes, and compact shard commitments
 //! cross back to the coordinator.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
 use xln_rscore_engine::{
-    AccountConsensus, AccountProposalSelection, AccountTx, CanonicalValue, SigningIdentity,
-    SwapMarketPolicy, SwapOfferSnapshot, TokenId, address_of_private_key,
+    AccountConsensus, AccountProposalSelection, AccountTx, CanonicalValue, PullLockPreflight, Side,
+    SigningIdentity, SwapMarketPolicy, SwapOfferSnapshot, TokenId, address_of_private_key,
     propose_account_frame_with_selection,
 };
 use xln_rscore_protocol::JS_MAX_SAFE_INTEGER;
@@ -20,11 +21,11 @@ use xln_rscore_protocol::JS_MAX_SAFE_INTEGER;
 use crate::checkpoint::{AccountCheckpointRows, AccountsCheckpoint, account_rows};
 use crate::consensus::{
     AccountAdmissionResult, AccountAdmissionVerdict, AccountInputResult, AccountInputRow,
-    ProposalRow, UpstreamHtlcResolutionRow, active, apply_one, apply_one_without_mutation,
-    build_signing_identity, force_ack_directive, has_rebalance_work, inbound_genesis_account,
-    leaf_root, outbound_ack_input, pending_proposal_input, proposable, proposal_row,
-    restore_checkpoint_account, restore_seed_account, state_error, validate_genesis_seed,
-    verdict_commits_genesis,
+    ProposalRow, RebalanceWork, UpstreamHtlcResolutionRow, active, apply_one_without_mutation,
+    build_signing_identity, frozen_input_verdict, inbound_genesis_account, inbound_genesis_refusal,
+    leaf_root, outbound_ack_input, proposable, proposal_row, rebalance_work, response_directive,
+    restore_checkpoint_account, restore_seed_account, retained_recovery_input, runnable,
+    settlement_frozen, state_error, validate_genesis_seed, verdict_commits_genesis,
 };
 use crate::parallel::{OutboundContinuationKind, ResidentAccountAction, ResidentAccountForest};
 use crate::round::{
@@ -49,14 +50,19 @@ struct InboundWork {
     rows: Vec<AccountInputRow>,
 }
 
+/// Every Account with rebalance work.
+type RebalanceIndex = BTreeMap<AccountId, RebalanceWork>;
+
 struct InboundOutcome {
     applied: Vec<AccountInputResult>,
     leaf: [u8; 32],
     created_checkpoint: Option<AccountCheckpointRows>,
     changed: bool,
     proposable: bool,
-    has_rebalance_work: bool,
+    rebalance_work: Option<RebalanceWork>,
+    public_pinned: bool,
     lock_deadlines: Vec<(String, u64, u64)>,
+    stale_settlement_hanko: Option<String>,
 }
 
 /// Borrow the resident head until an Account transition can actually mutate.
@@ -112,7 +118,8 @@ struct OutboundWork {
 struct OutboundOutcome {
     proposal: Option<ProposalRow>,
     proposable: bool,
-    has_rebalance_work: bool,
+    rebalance_work: Option<RebalanceWork>,
+    public_pinned: bool,
     lock_deadlines: Vec<(String, u64, u64)>,
 }
 
@@ -121,6 +128,7 @@ struct OutboundOutcome {
 /// report an Account's list whenever they seal it, so a wake reads deadlines
 /// without a worker round-trip and without a hook map.
 type LockDeadlines = BTreeMap<AccountId, Vec<(String, u64, u64)>>;
+type PayerRoom = BTreeMap<(TokenId, Side), BigInt>;
 
 /// Earliest committed HTLC timelock plus the locks due at a wake timestamp,
 /// `(accountId, lockId, timelock)` in (timelock, lockId) order.
@@ -178,17 +186,26 @@ pub struct ResidentAccountFinancialView {
     pub owner_out_capacity: BTreeMap<TokenId, BigInt>,
     /// Requested tokens whose capacity may fall when the outstanding frame commits.
     pub pending_debit_tokens: BTreeSet<u32>,
+    /// Txs held for this Account: mempool plus the un-ACKed frame.
+    pub outstanding_txs: usize,
+    /// Exact debits of requested tokens already queued in the Account mempool.
+    pub queued_debits: BTreeMap<TokenId, BigInt>,
     pub owner_own_credit_limit: BTreeMap<TokenId, BigInt>,
     pub owner_peer_credit_limit: BTreeMap<TokenId, BigInt>,
     pub settlement_workspace: Option<CanonicalValue>,
     pub settlement_transition_pending: bool,
     pub settlement_execution: Result<xln_rscore_engine::PreparedSettlementExecution, String>,
     pub rebalance_active_quote: Option<CanonicalValue>,
+    /// Tokens whose deposit this Hub has already handed to its J-batch.
+    pub submitted_rebalance_tokens: Vec<u32>,
     pub htlc_locks: BTreeMap<String, xln_rscore_engine::HtlcLock>,
     pub pending_htlc_lock_ids: BTreeSet<String>,
     pub pulls: BTreeMap<String, CanonicalValue>,
     pub swap_offers: BTreeMap<String, SwapOfferSnapshot>,
     pub pending_cross_pull_close_ids: std::collections::BTreeSet<String>,
+    /// Every requested lock with its verdict.
+    pub pull_preflights: Vec<(CanonicalValue, Result<PullLockPreflight, String>)>,
+    pub delta_token_ids: Vec<TokenId>,
     pub dispute: Option<ResidentAccountDisputeView>,
 }
 
@@ -219,9 +236,12 @@ pub struct ResidentHubRebalanceAccountView {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResidentAccountFinancialViewRequest {
     pub token_ids: Vec<TokenId>,
+    pub all_delta_token_ids: bool,
     pub htlc_lock_ids: Vec<String>,
     pub pull_ids: Vec<String>,
     pub swap_offer_ids: Vec<String>,
+    /// Wire data of locks this Entity is about to queue here.
+    pub pull_locks: Vec<CanonicalValue>,
     pub dispute: bool,
 }
 
@@ -238,71 +258,181 @@ pub struct ResidentCrossJMaterializationView {
 /// Transient sibling-Account evidence used only while choosing an atomic
 /// cross-J opening cohort. The worker returns no ordinary Account traffic and
 /// Runtime never persists this projection beside a frame or checkpoint.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResidentCrossJOpeningAccountView {
     pub counterparty_entity_id: String,
     pub mempool: Vec<AccountTx>,
     pub pending_frame_txs: Option<Vec<AccountTx>>,
+    /// Pull ids of queued locks that cannot go now.
+    pub blocked_pull_ids: BTreeSet<String>,
+    /// The mempool holds work that waits for no sibling and can go now.
+    pub has_other_work: bool,
+    /// A queued close can go as soon as its sibling's close may go with it.
+    pub closes_can_go: bool,
+    /// A disputed Account never proposes again.
+    pub active: bool,
 }
 
-fn cross_j_opening_txs(txs: &[AccountTx]) -> Vec<AccountTx> {
+fn is_cross_j_opening(tx: &AccountTx) -> bool {
+    match tx {
+        AccountTx::CrossPullLock { data } => {
+            data.field("crossJurisdiction").is_some()
+                && data.field("crossJurisdictionRoute").is_some()
+        }
+        AccountTx::SwapOffer {
+            cross_jurisdiction, ..
+        } => cross_jurisdiction.is_some(),
+        _ => false,
+    }
+}
+
+/// The approved workspace hash and, beside waiting legs, the closes that stay held.
+type DeferredApprovalRequest = (String, Option<BTreeSet<String>>);
+/// Bilateral Account frames named by height and state hash.
+type FrameNames = Vec<(u64, [u8; 32])>;
+type ResidentCrossJFrames = BTreeMap<AccountId, Vec<Option<ResidentCrossJFrame>>>;
+
+/// One Account frame's cross-market work, as the owner holds it.
+pub struct ResidentCrossJFrame {
+    pub committed: bool,
+    pub txs: Vec<AccountTx>,
+}
+
+pub fn cross_j_close_order_id(tx: &AccountTx) -> Option<&str> {
+    let AccountTx::CrossPullClose { data } = tx else {
+        return None;
+    };
+    match data.field("proof")?.field("orderId")? {
+        CanonicalValue::String(order_id) => Some(order_id),
+        _ => None,
+    }
+}
+
+fn is_cross_j_leg(tx: &AccountTx) -> bool {
+    is_cross_j_opening(tx) || cross_j_close_order_id(tx).is_some()
+}
+
+pub fn cross_j_leg_txs(txs: &[AccountTx]) -> Vec<AccountTx> {
     txs.iter()
-        .filter(|tx| match tx {
-            AccountTx::CrossPullLock {
-                data: CanonicalValue::Object(fields),
-            } => {
-                let has = |name: &str| fields.iter().any(|(field, _)| field == name);
-                has("crossJurisdiction") && has("crossJurisdictionRoute")
-            }
-            AccountTx::SwapOffer {
-                cross_jurisdiction, ..
-            } => cross_jurisdiction.is_some(),
-            _ => false,
-        })
+        .filter(|tx| is_cross_j_leg(tx))
         .cloned()
         .collect()
 }
 
-/// Mirrors pendingDebitToken in core/entity/tx/handlers/account/orderbook/same/pass.ts.
-/// The caller resolves an offer against the Account head that owns the frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// An opening that waits for its sibling leg, or a close that its sibling does not carry yet.
+fn is_held_leg(tx: &AccountTx, held_closes: &BTreeSet<String>) -> bool {
+    is_cross_j_opening(tx)
+        || cross_j_close_order_id(tx).is_some_and(|order_id| held_closes.contains(order_id))
+}
+
+/// Admission saw room for these locks, but the payer may spend or revoke it before the proposal.
+/// Admission never queues a lock without a funded row, so a missing row is not that race.
+/// A signed settlement freezes every opening, and only its submission, queued behind, ends that.
+/// A disputed Account never proposes again, and a frame on its way to the peer already spends its debits.
+fn blocked_pull_ids(
+    account: &AccountConsensus,
+    opening: &[AccountTx],
+) -> Result<BTreeSet<String>, BatchError> {
+    let frozen = settlement_frozen(account) || !active(account)?;
+    let pending = account
+        .pending()
+        .map_or(&[][..], |pending| &pending.frame.txs[..]);
+    Ok(opening
+        .iter()
+        .filter_map(|tx| {
+            let AccountTx::CrossPullLock { data } = tx else {
+                return None;
+            };
+            let CanonicalValue::String(pull_id) = data.field("pullId")? else {
+                return None;
+            };
+            if frozen {
+                return Some(pull_id.clone());
+            }
+            let (token, amount) = cross_pull_terms(data)?;
+            let payer = cross_pull_payer(amount);
+            let token = TokenId::new(token).ok()?;
+            let capacity = account.replica().state().delta(token)?.perspective(payer);
+            let room = capacity.out_capacity - token_debit(account, pending, token, payer);
+            (BigInt::from(amount.magnitude().clone()) > room).then(|| pull_id.clone())
+        })
+        .collect())
+}
+
+/// Mirrors outboundDebit in core/entity/tx/handlers/account/orderbook/same/pass.ts:
+/// the most our outbound tx can take from the owner's out capacity.
+/// The caller resolves an offer against the Account head that owns the tx.
+/// Only a cross-j lock names its payer; every other tx debits the Account owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OrderbookDebit<'a> {
-    Token(u32),
-    Offer(&'a str),
+    Token(u32, Cow<'a, BigInt>),
+    /// Debits the want token of a resting offer. `None` leaves the amount unbounded.
+    Offer(&'a str, Option<Cow<'a, BigInt>>),
+    /// The tx data bounds neither the token nor the amount.
     All,
 }
 
-pub fn orderbook_debit(tx: &AccountTx) -> Option<OrderbookDebit<'_>> {
+pub fn orderbook_debit(tx: &AccountTx, payer_is_left: bool) -> Option<OrderbookDebit<'_>> {
     use AccountTx::*;
     use OrderbookDebit::*;
 
+    let zero = || Cow::Owned(BigInt::default());
+    let exact = |token: &TokenId, amount| Token(u32::from(token.get()), amount);
     Some(match tx {
-        DirectPayment { token_id, .. }
-        | LendingFund { token_id, .. }
-        | LendingDisburse { token_id, .. }
-        | LendingClosePayout { token_id, .. }
-        | RequestCollateral { token_id, .. }
-        | SetCreditLimit { token_id, .. } => Token(u32::from(token_id.get())),
-        HtlcLock(lock) => Token(u32::from(lock.token_id.get())),
-        // A wider signed repayment ID cannot match any Account token. Never truncate it.
-        LendingRepay { token_id, .. } => Token(u32::try_from(*token_id).ok()?),
-        CrossPullLock { data } => {
-            let CanonicalValue::Object(fields) = data else {
-                return None;
-            };
-            let (_, CanonicalValue::Number(id)) =
-                fields.iter().find(|(key, _)| key == "tokenId")?
-            else {
-                return None;
-            };
-            Token(id.as_str().parse().ok()?)
+        DirectPayment {
+            token_id, amount, ..
         }
-        SwapResolve { offer_id, .. } => Offer(offer_id),
+        | LendingFund {
+            token_id, amount, ..
+        }
+        | LendingDisburse {
+            token_id, amount, ..
+        }
+        | LendingClosePayout {
+            token_id, amount, ..
+        }
+        | LendingRepay {
+            token_id, amount, ..
+        } => exact(token_id, Cow::Borrowed(amount)),
+        RequestCollateral {
+            token_id,
+            fee_amount,
+            ..
+        } => exact(token_id, Cow::Borrowed(fee_amount)),
+        SetCreditLimit { token_id, .. } => exact(token_id, zero()),
+        HtlcLock(lock) => exact(&lock.token_id, Cow::Borrowed(&lock.amount)),
+        CrossPullLock { data } => cross_pull_debit(data, payer_is_left)?,
+        SwapOffer {
+            give_token_id,
+            give_amount,
+            cross_jurisdiction,
+            ..
+        } => Token(
+            *give_token_id,
+            // The cross-j source lock already holds its offer's funds.
+            if cross_jurisdiction.is_some() {
+                zero()
+            } else {
+                Cow::Borrowed(give_amount)
+            },
+        ),
+        SwapResolve {
+            offer_id,
+            fill_ratio,
+            execution_want_amount,
+            ..
+        } => Offer(
+            offer_id,
+            if *fill_ratio == 0 {
+                Some(zero())
+            } else {
+                execution_want_amount.as_ref().map(Cow::Borrowed)
+            },
+        ),
         SettleTransition { .. } => All,
         JEventClaim(_)
         | AddDelta { .. }
         | RebalancePolicy { .. }
-        | SwapOffer { .. }
         | SwapCancelRequest { .. }
         | LendingRate { .. }
         | LendingBorrowRequest { .. }
@@ -314,23 +444,99 @@ pub fn orderbook_debit(tx: &AccountTx) -> Option<OrderbookDebit<'_>> {
     })
 }
 
+fn cross_pull_terms(data: &CanonicalValue) -> Option<(u32, &BigInt)> {
+    let (CanonicalValue::Number(token), CanonicalValue::BigInt(amount)) =
+        (data.field("tokenId")?, data.field("amount")?)
+    else {
+        return None;
+    };
+    Some((token.as_str().parse().ok()?, amount))
+}
+
+/// A negative lock amount names the left side as the payer.
+fn cross_pull_payer(amount: &BigInt) -> Side {
+    if amount.sign() == Sign::Minus {
+        Side::Left
+    } else {
+        Side::Right
+    }
+}
+
+fn cross_pull_debit(data: &CanonicalValue, payer_is_left: bool) -> Option<OrderbookDebit<'_>> {
+    let (token, amount) = cross_pull_terms(data)?;
+    let pays = (cross_pull_payer(amount) == Side::Left) == payer_is_left;
+    let amount = pays.then(|| BigInt::from(amount.magnitude().clone()));
+    Some(OrderbookDebit::Token(
+        token,
+        Cow::Owned(amount.unwrap_or_default()),
+    ))
+}
+
+/// What `payer` owes in order; `None` means a debit that can fall on any token.
+fn resolved_debits<'a>(
+    account: &'a AccountConsensus,
+    txs: &'a [AccountTx],
+    payer: Side,
+) -> impl Iterator<Item = Option<(u32, Cow<'a, BigInt>)>> {
+    let owner_pays = account.replica().owner_side() == payer;
+    txs.iter()
+        .filter(move |tx| owner_pays || matches!(tx, AccountTx::CrossPullLock { .. }))
+        .filter_map(move |tx| orderbook_debit(tx, payer == Side::Left))
+        .map(|debit| match debit {
+            OrderbookDebit::Token(token, amount) => Some((token, amount)),
+            OrderbookDebit::Offer(id, amount) => {
+                let offer = account.replica().state().swap_offer(id)?;
+                Some((offer.want_token_id(), amount?))
+            }
+            OrderbookDebit::All => None,
+        })
+}
+
+fn token_debit(
+    account: &AccountConsensus,
+    txs: &[AccountTx],
+    token_id: TokenId,
+    payer: Side,
+) -> BigInt {
+    resolved_debits(account, txs, payer)
+        .flatten()
+        .filter(|(token, _)| *token == u32::from(token_id.get()))
+        .map(|(_, amount)| amount.into_owned())
+        .sum()
+}
+
+/// What everything uncommitted on this Account can still take from `payer` in one token.
+fn uncommitted_debit(account: &AccountConsensus, token_id: TokenId, payer: Side) -> BigInt {
+    let pending = account
+        .pending()
+        .map_or(&[][..], |pending| &pending.frame.txs[..]);
+    token_debit(account, pending, token_id, payer)
+        + token_debit(account, account.mempool(), token_id, payer)
+}
+
+/// The committed admission verdict, with everything uncommitted already taken.
+fn pull_preflight(
+    account_id: AccountId,
+    account: &AccountConsensus,
+    lock: &CanonicalValue,
+) -> Result<Result<PullLockPreflight, String>, BatchError> {
+    let preflight = xln_rscore_engine::pull_lock_preflight(account.replica(), lock)
+        .map_err(|error| state_error(account_id, &error))?;
+    Ok(preflight.map(|mut preflight| {
+        preflight.available -= uncommitted_debit(account, preflight.token_id, preflight.payer);
+        preflight
+    }))
+}
+
 fn pending_debit_tokens(account: &AccountConsensus, requested: &[TokenId]) -> BTreeSet<u32> {
     let mut tokens = BTreeSet::new();
     let Some(pending) = account.pending().filter(|_| !requested.is_empty()) else {
         return tokens;
     };
     // Only a proposed frame awaits the peer's ACK. The mempool has no such authority.
-    for debit in pending.frame.txs.iter().filter_map(orderbook_debit) {
-        let token = match debit {
-            OrderbookDebit::Token(id) => Some(id),
-            OrderbookDebit::Offer(id) => account
-                .replica()
-                .state()
-                .swap_offer(id)
-                .map(xln_rscore_engine::SwapOffer::want_token_id),
-            OrderbookDebit::All => None,
-        };
-        let Some(token) = token else {
+    let owner = account.replica().owner_side();
+    for debit in resolved_debits(account, &pending.frame.txs, owner) {
+        let Some((token, _)) = debit else {
             return requested.iter().map(|id| u32::from(id.get())).collect();
         };
         if requested.iter().any(|id| u32::from(id.get()) == token) {
@@ -338,6 +544,21 @@ fn pending_debit_tokens(account: &AccountConsensus, requested: &[TokenId]) -> BT
         }
     }
     tokens
+}
+
+/// Our own later debit applies behind everything already in this mempool.
+fn queued_debits(account: &AccountConsensus, requested: &[TokenId]) -> BTreeMap<TokenId, BigInt> {
+    let mut queued = BTreeMap::new();
+    if requested.is_empty() {
+        return queued;
+    }
+    let owner = account.replica().owner_side();
+    for (token, amount) in resolved_debits(account, account.mempool(), owner).flatten() {
+        if let Some(id) = requested.iter().find(|id| u32::from(id.get()) == token) {
+            *queued.entry(*id).or_default() += amount.as_ref();
+        }
+    }
+    queued
 }
 
 fn has_pending_htlc_lock(account: &AccountConsensus, id: &str) -> bool {
@@ -379,6 +600,17 @@ fn pending_cross_pull_close_ids(account: &AccountConsensus) -> BTreeSet<String> 
     pending_cross_pull_close_ids
 }
 
+/// What decides when a known secret of one Account must act (TS `secretDueAt`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SecretDueAccount {
+    /// The Account is active and has no dispute: its peer owes the ACK.
+    pub owes_ack: bool,
+    pub dispute_on_chain: bool,
+    /// Committed locks by hashlock. A queued or signed-pending resolve does not
+    /// release one: a withholding peer must still leave time for enforcement.
+    pub timelocks: BTreeMap<String, u64>,
+}
+
 /// Point projection for one explicitly disputed Account.  The worker remains
 /// the sole owner of Account state; Entity receives only the exact evidence it
 /// must place in JBatch and the bounded order/argument plan derived from that
@@ -390,20 +622,71 @@ pub struct ResidentAccountDisputeView {
     pub dispute_prepare: Option<CanonicalValue>,
     pub active_dispute: Option<CanonicalValue>,
     pub local_dispute: Option<xln_rscore_engine::DisputeDraft>,
-    pub pending_dispute: Option<(
-        xln_rscore_engine::DisputeDraft,
-        xln_rscore_engine::AccountDomain,
-    )>,
+    pub pending_dispute: Option<xln_rscore_engine::DisputeDraft>,
+    /// Chain and Depository that every dispute Hanko of this Account names.
+    pub domain: xln_rscore_engine::AccountDomain,
     pub counterparty_dispute: Option<xln_rscore_engine::CounterpartyDispute>,
+    pub current_height: u64,
+    /// Certified board epoch whose peer Hankos cover the committed frame.
+    pub counterparty_refresh_epoch: u64,
     pub proof_body: Result<xln_rscore_engine::DisputeProofBody, String>,
     pub j_nonce: u64,
+    pub settlement_workspace: bool,
+    /// A settlement step waits in the Account mempool.
+    pub queued_settlement: bool,
     pub owner_is_left: bool,
     pub clause_evaluator: Option<[u8; 20]>,
     pub payment_hashlocks: Vec<String>,
     pub pull_ids: Vec<String>,
     pub pull_count: usize,
     pub swap_offers: Vec<SwapOfferSnapshot>,
-    pub pending_swap_fill_ratios: BTreeMap<String, u32>,
+    /// Exact `(give, want)` the ClauseEvaluator may execute per offer.
+    pub pending_swap_fills: BTreeMap<String, (BigInt, BigInt)>,
+}
+
+/// A resolve this Account has signed or queued but not committed is the only
+/// evidence of its fill in a dispute. The first usable one per offer counts:
+/// a later fill cannot apply before it (TS `buildPendingSwapFills`).
+fn pending_swap_fills<'a>(
+    state: &xln_rscore_engine::AccountState,
+    txs: impl Iterator<Item = &'a AccountTx>,
+) -> BTreeMap<String, (BigInt, BigInt)> {
+    let zero = BigInt::from(0);
+    let full = BigInt::from(u16::MAX);
+    let mut fills = BTreeMap::new();
+    for tx in txs {
+        let AccountTx::SwapResolve {
+            offer_id,
+            fill_ratio,
+            execution_give_amount,
+            execution_want_amount,
+            ..
+        } = tx
+        else {
+            continue;
+        };
+        let Some(offer) = state.swap_offer(offer_id) else {
+            continue;
+        };
+        if fills.contains_key(offer_id) {
+            continue;
+        }
+        let (max_give, max_want) = (offer.quantized_give(), offer.quantized_want());
+        let (give, want) = match (execution_give_amount, execution_want_amount) {
+            (Some(give), Some(_)) if give > max_give => continue,
+            // The signed offer caps what the peer allowed to leave.
+            (Some(give), Some(want)) => (give.clone(), want.min(max_want).clone()),
+            _ if *fill_ratio > u32::from(u16::MAX) => continue,
+            _ => (
+                max_give * fill_ratio / &full,
+                (max_want * fill_ratio + &full - 1) / &full,
+            ),
+        };
+        if give > zero && want > zero {
+            fills.insert(offer_id.clone(), (give, want));
+        }
+    }
+    fills
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -423,11 +706,18 @@ pub enum DeferredSettlementApproval {
 pub struct CertifiedSettlementHankoDraft {
     pub pending: PendingSettlementHankoDraft,
     pub settlement_hanko: Option<Vec<u8>>,
-    pub dispute_hanko: Vec<u8>,
+    pub dispute_hanko: Option<Vec<u8>>,
 }
 
 /// Per-token committed (inbound, outbound) capacities in the resident owner perspective.
 pub type ResidentAccountCapacities = BTreeMap<TokenId, (BigInt, BigInt)>;
+
+/// The sender evidence needed to retire a proposal in a committed outbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProposalHead {
+    pub current_height: u64,
+    pub pending: Option<(u64, [u8; 32])>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResidentAccountStatusView {
@@ -461,12 +751,15 @@ pub struct ResidentConsensusEngine {
     base_proposable: BTreeSet<AccountId>,
     inbound_proposable: Option<BTreeSet<AccountId>>,
     candidate_proposable: Option<BTreeSet<AccountId>>,
-    base_rebalance_work: BTreeSet<AccountId>,
-    inbound_rebalance_work: Option<BTreeSet<AccountId>>,
-    candidate_rebalance_work: Option<BTreeSet<AccountId>>,
+    base_rebalance_work: RebalanceIndex,
+    inbound_rebalance_work: Option<RebalanceIndex>,
+    candidate_rebalance_work: Option<RebalanceIndex>,
     base_lock_deadlines: LockDeadlines,
     inbound_lock_deadlines: Option<LockDeadlines>,
     candidate_lock_deadlines: Option<LockDeadlines>,
+    base_public_pinned: BTreeSet<AccountId>,
+    inbound_public_pinned: Option<BTreeSet<AccountId>>,
+    candidate_public_pinned: Option<BTreeSet<AccountId>>,
     /// RAM-only owner projection of every accepted Account, maintained
     /// incrementally so checkpoint metadata never rescans resident workers.
     /// Owners are written exactly once at genesis and never change, so the
@@ -576,6 +869,7 @@ impl ResidentConsensusEngine {
         let base_proposable = proposable_from_entries(&entries)?;
         let base_rebalance_work = rebalance_work_from_entries(&entries)?;
         let base_lock_deadlines = lock_deadlines_from_entries(&entries)?;
+        let base_public_pinned = public_pinned_from_entries(&entries);
         let signer_owners = entries
             .iter()
             .map(|(account_id, account, _)| (*account_id, *account.replica().owner().as_bytes()))
@@ -605,6 +899,9 @@ impl ResidentConsensusEngine {
             base_lock_deadlines,
             inbound_lock_deadlines: None,
             candidate_lock_deadlines: None,
+            base_public_pinned,
+            inbound_public_pinned: None,
+            candidate_public_pinned: None,
             signer_owners,
             inbound_owner_adds: BTreeMap::new(),
             candidate_owner_adds: BTreeMap::new(),
@@ -669,6 +966,7 @@ impl ResidentConsensusEngine {
         let base_proposable = proposable_from_entries(&entries)?;
         let base_rebalance_work = rebalance_work_from_entries(&entries)?;
         let base_lock_deadlines = lock_deadlines_from_entries(&entries)?;
+        let base_public_pinned = public_pinned_from_entries(&entries);
         let forest = ResidentAccountForest::restore(worker_count, expected.revision, entries)?;
         if forest.len() != expected.account_count {
             return Err(BatchError::CheckpointIncomplete {
@@ -717,6 +1015,9 @@ impl ResidentConsensusEngine {
             base_lock_deadlines,
             inbound_lock_deadlines: None,
             candidate_lock_deadlines: None,
+            base_public_pinned,
+            inbound_public_pinned: None,
+            candidate_public_pinned: None,
             signer_owners: signer_rows
                 .iter()
                 .map(|(account_id, owner, _)| (*account_id, *owner))
@@ -736,9 +1037,10 @@ impl ResidentConsensusEngine {
         self.forest.worker_count()
     }
 
-    /// Abort only the current in-memory Entity frame. The parent-selected
-    /// Account head remains the base; no durable state or alternate root is
-    /// introduced.
+    /// Abort the current in-memory Entity frame, finished or not: until the
+    /// next round starts, a cross-market pair may still withdraw it. The
+    /// parent-selected Account head remains the base; no durable state or
+    /// alternate root is introduced.
     pub fn abort_entity_round(&mut self) -> Result<(), BatchError> {
         if !self.round_abort_armed {
             return Ok(());
@@ -750,6 +1052,8 @@ impl ResidentConsensusEngine {
         self.candidate_rebalance_work = None;
         self.inbound_lock_deadlines = None;
         self.candidate_lock_deadlines = None;
+        self.inbound_public_pinned = None;
+        self.candidate_public_pinned = None;
         self.inbound_owner_adds.clear();
         self.candidate_owner_adds.clear();
         self.round_owner = None;
@@ -803,6 +1107,10 @@ impl ResidentConsensusEngine {
 
     pub fn account_count(&self) -> usize {
         self.forest.len()
+    }
+
+    pub fn contains_account(&self, account_id: AccountId) -> bool {
+        self.signer_owners.contains_key(&account_id)
     }
 
     /// Rebuild the RAM-only matcher authorization index from the canonical
@@ -934,7 +1242,7 @@ impl ResidentConsensusEngine {
     }
 
     pub fn rebalance_account_ids(&self) -> Result<Vec<AccountId>, BatchError> {
-        Ok(self.active_rebalance_work()?.iter().copied().collect())
+        Ok(self.active_rebalance_work()?.keys().copied().collect())
     }
 
     pub fn has_rebalance_work(&self) -> Result<bool, BatchError> {
@@ -1003,9 +1311,9 @@ impl ResidentConsensusEngine {
         )
     }
 
-    /// Exact work predicate for the committed Account root selected by the
-    /// parent Runtime before it derives an on-demand scheduled wake.
-    pub fn selected_has_rebalance_work(
+    /// Whether a periodic tick can move an Account of the committed root that the parent Runtime
+    /// selected, read before it derives an on-demand scheduled wake.
+    pub fn selected_needs_rebalance_tick(
         &self,
         expected_accounts_root: [u8; 32],
     ) -> Result<bool, BatchError> {
@@ -1019,11 +1327,11 @@ impl ResidentConsensusEngine {
         } else {
             &self.base_rebalance_work
         };
-        Ok(!selected.is_empty())
+        Ok(selected.values().any(|work| *work == RebalanceWork::Tick))
     }
 
     /// TS `collectDerivedDeadlines` over Account locks, on the same base or
-    /// candidate view `selected_has_rebalance_work` uses: the earliest committed
+    /// candidate view `selected_needs_rebalance_tick` uses: the earliest committed
     /// HTLC timelock and every lock due at or before `now`, in (timelock,
     /// lockId) order. Coordinator-local; no worker round-trip.
     pub fn selected_htlc_deadlines(
@@ -1055,43 +1363,36 @@ impl ResidentConsensusEngine {
         Ok(htlc_deadlines(self.active_lock_deadlines()?, now, j_clock).1)
     }
 
-    /// Read signed timelocks for the named committed inbound locks. A queued
-    /// or signed-pending resolve does not release the lock: a withholding peer
-    /// must still leave time for ACK enforcement. Only refund deadlines filter
-    /// those resolves. Runtime selects its parent root; Entity reads its round.
-    pub fn secret_ack_timelocks(
+    /// Read what decides when a known secret must act, for the named committed
+    /// inbound locks. Runtime selects its parent root; Entity reads its round.
+    pub fn secret_due_accounts(
         &mut self,
         requests: Vec<(AccountId, Vec<String>)>,
         selected_root: Option<[u8; 32]>,
-    ) -> Result<BTreeMap<(AccountId, String), u64>, BatchError> {
-        let read = |_: AccountId, account: &AccountConsensus, ids: Vec<String>| {
-            Ok(ids
-                .into_iter()
-                .filter_map(|id| {
-                    account
-                        .replica()
-                        .state()
-                        .htlc_lock(&id)
-                        .and_then(|lock| u64::try_from(lock.timelock()).ok())
-                        .filter(|time| *time > 0 && *time <= JS_MAX_SAFE_INTEGER)
-                        .map(|time| (id, time))
-                })
-                .collect::<Vec<_>>())
+    ) -> Result<BTreeMap<AccountId, SecretDueAccount>, BatchError> {
+        let read = |account: &AccountConsensus, hashlocks: Vec<String>| {
+            let replica = account.replica();
+            let dispute = replica.envelope().field("activeDispute");
+            let timelock = |id: String| {
+                let lock = replica.state().htlc_lock(&id)?;
+                Some((id, u64::try_from(lock.timelock()).unwrap_or(u64::MAX)))
+            };
+            Ok(SecretDueAccount {
+                owes_ack: active(account)? && dispute.is_none(),
+                dispute_on_chain: dispute
+                    .is_some_and(|value| value.bool_field("observedOnChain") == Some(true)),
+                timelocks: hashlocks.into_iter().filter_map(timelock).collect(),
+            })
         };
         let rows = match selected_root {
-            Some(root) => self.forest.read_selected(root, requests, read)?,
+            Some(root) => self
+                .forest
+                .read_selected(root, requests, move |_, account, ids| read(account, ids))?,
             None => self
                 .forest
-                .read_outbound(requests, move |id, account, _, ids| read(id, account, ids))?,
+                .read_outbound(requests, move |_, account, _, ids| read(account, ids))?,
         };
-        Ok(rows
-            .into_iter()
-            .flat_map(|(account, locks)| {
-                locks
-                    .into_iter()
-                    .map(move |(id, time)| ((account, id), time))
-            })
-            .collect())
+        Ok(rows.into_iter().collect())
     }
 
     /// Read the committed active/inactive bit only for Accounts named by one
@@ -1114,59 +1415,22 @@ impl ResidentConsensusEngine {
             .collect())
     }
 
-    /// Secret-ACK deadlines have a consumer only on an existing active
-    /// Account without a dispute. Read the selected root, never a status cache.
-    pub fn selected_secret_ack_account_ids(
+    /// Accounts whose peer locked a payment to the owner under this hashlock.
+    pub fn inbound_htlc_lock_accounts(
         &mut self,
-        expected_accounts_root: [u8; 32],
-        account_ids: Vec<AccountId>,
-    ) -> Result<BTreeSet<AccountId>, BatchError> {
-        let requests = account_ids
-            .into_iter()
-            .filter(|id| self.signer_owners.contains_key(id))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .map(|id| (id, ()))
-            .collect();
-        let rows =
-            self.forest
-                .read_selected(expected_accounts_root, requests, |_, account, ()| {
-                    Ok(active(account)?
-                        && account
-                            .replica()
-                            .envelope()
-                            .field("activeDispute")
-                            .is_none())
-                })?;
+        hashlock: &str,
+    ) -> Result<Vec<AccountId>, BatchError> {
+        let hashlock = hashlock.to_string();
+        let rows = self.forest.read_all(move |_, account| {
+            let replica = account.replica();
+            Ok(replica
+                .state()
+                .htlc_lock(&hashlock)
+                .is_some_and(|lock| lock.sender() != replica.owner_side()))
+        })?;
         Ok(rows
             .into_iter()
-            .filter_map(|(id, actionable)| actionable.then_some(id))
-            .collect())
-    }
-
-    /// Check due HTLC lock ids on their owner workers without materializing
-    /// Account replicas at the coordinator. The caller groups lock ids by
-    /// Account because the resident worker protocol admits one row per shard
-    /// key in a phase.
-    pub fn active_htlc_locks(
-        &mut self,
-        requests: Vec<(AccountId, Vec<String>)>,
-    ) -> Result<BTreeSet<(AccountId, String)>, BatchError> {
-        let rows = self
-            .forest
-            .read_outbound(requests, |_, account, _, lock_ids| {
-                Ok(lock_ids
-                    .into_iter()
-                    .filter(|lock_id| account.replica().state().htlc_lock(lock_id).is_some())
-                    .collect::<Vec<_>>())
-            })?;
-        Ok(rows
-            .into_iter()
-            .flat_map(|(account_id, lock_ids)| {
-                lock_ids
-                    .into_iter()
-                    .map(move |lock_id| (account_id, lock_id))
-            })
+            .filter_map(|(account_id, inbound)| inbound.then_some(account_id))
             .collect())
     }
 
@@ -1197,38 +1461,103 @@ impl ResidentConsensusEngine {
         })
     }
 
-    /// Point-read the opening-only view for the exact positional worklist. A
-    /// pending frame freezes a cohort only when it contains an opening
-    /// `cross_pull_lock`; unrelated pending frames do not hide queued opening
-    /// work in the Account mempool. Missing ids fail loudly instead of being
-    /// omitted from the returned vector.
+    /// What each payer can still lock once everything uncommitted is taken.
+    pub fn cross_j_opening_room(
+        &mut self,
+        requests: Vec<(AccountId, BTreeSet<(TokenId, Side)>)>,
+    ) -> Result<Vec<(AccountId, PayerRoom)>, BatchError> {
+        self.forest.read_head(requests, |_, account, legs| {
+            Ok(legs
+                .into_iter()
+                .map(|(token_id, payer)| {
+                    let committed = account
+                        .replica()
+                        .state()
+                        .delta(token_id)
+                        .map(|delta| delta.perspective(payer).out_capacity)
+                        .unwrap_or_default();
+                    let room = committed - uncommitted_debit(account, token_id, payer);
+                    ((token_id, payer), room)
+                })
+                .collect())
+        })
+    }
+
+    /// Point-read the cross-market legs for the exact positional worklist:
+    /// queued ones and those of the frame on its way to the peer. Missing ids
+    /// fail loudly instead of being omitted from the returned vector.
     pub fn cross_j_opening_account_views(
         &mut self,
-        account_ids: Vec<AccountId>,
+        requests: Vec<(AccountId, Vec<AccountTx>)>,
     ) -> Result<Vec<ResidentCrossJOpeningAccountView>, BatchError> {
         self.forest
-            .read_head(
-                account_ids
-                    .into_iter()
-                    .map(|account_id| (account_id, ()))
-                    .collect(),
-                |account_id, account, ()| {
-                    let mempool = cross_j_opening_txs(account.mempool());
-                    let pending_frame_txs = account.pending().and_then(|pending| {
-                        let opening = cross_j_opening_txs(&pending.frame.txs);
-                        opening
-                            .iter()
-                            .any(|tx| matches!(tx, AccountTx::CrossPullLock { .. }))
-                            .then_some(opening)
-                    });
-                    Ok(ResidentCrossJOpeningAccountView {
-                        counterparty_entity_id: format!("0x{}", root_hex(*account_id.as_bytes())),
-                        mempool,
-                        pending_frame_txs,
-                    })
-                },
-            )
+            .read_head(requests, |account_id, account, staged_legs| {
+                let mut mempool = cross_j_leg_txs(account.mempool());
+                mempool.extend(staged_legs);
+                let runnable = runnable(account);
+                Ok(ResidentCrossJOpeningAccountView {
+                    counterparty_entity_id: format!("0x{}", root_hex(*account_id.as_bytes())),
+                    blocked_pull_ids: blocked_pull_ids(account, &mempool)?,
+                    has_other_work: account
+                        .mempool()
+                        .iter()
+                        .any(|tx| !is_cross_j_leg(tx) && runnable(tx)),
+                    closes_can_go: !settlement_frozen(account),
+                    active: active(account)?,
+                    mempool,
+                    pending_frame_txs: account
+                        .pending()
+                        .map(|pending| cross_j_leg_txs(&pending.frame.txs)),
+                })
+            })
             .map(|rows| rows.into_iter().map(|(_, view)| view).collect())
+    }
+
+    /// The cross-market work of the Account frames named by height and hash: our
+    /// open proposal, or the committed head. `None` when neither matches.
+    pub fn cross_j_frames(
+        &mut self,
+        mut requests: Vec<(AccountId, FrameNames)>,
+    ) -> Result<ResidentCrossJFrames, BatchError> {
+        requests.retain(|(account_id, _)| self.signer_owners.contains_key(account_id));
+        Ok(self
+            .forest
+            .read_head(requests, |_, account, names| {
+                Ok(names
+                    .into_iter()
+                    .map(|(height, hash)| {
+                        let pending = account
+                            .pending()
+                            .map(|pending| (&pending.frame, pending.state_hash, false));
+                        let current = account
+                            .current()
+                            .map(|current| (&current.frame, current.state_hash, true));
+                        pending
+                            .into_iter()
+                            .chain(current)
+                            .find(|(frame, state_hash, _)| {
+                                frame.height == height && *state_hash == hash
+                            })
+                            .map(|(frame, _, committed)| ResidentCrossJFrame {
+                                committed,
+                                txs: frame
+                                    .txs
+                                    .iter()
+                                    .filter(|tx| {
+                                        matches!(
+                                            tx,
+                                            AccountTx::CrossPullLock { .. }
+                                                | AccountTx::CrossPullClose { .. }
+                                        )
+                                    })
+                                    .cloned()
+                                    .collect(),
+                            })
+                    })
+                    .collect())
+            })?
+            .into_iter()
+            .collect())
     }
 
     /// Read canonical Account availability and owner-perspective capacities
@@ -1274,9 +1603,11 @@ impl ResidentConsensusEngine {
             .read_outbound(requests, |account_id, account, _, request| {
                 let ResidentAccountFinancialViewRequest {
                     token_ids,
+                    all_delta_token_ids,
                     htlc_lock_ids,
                     pull_ids,
                     swap_offer_ids,
+                    pull_locks,
                     dispute,
                 } = request;
                 let active = match account
@@ -1319,6 +1650,7 @@ impl ResidentConsensusEngine {
                     .iter()
                     .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
                 let pending_debit_tokens = pending_debit_tokens(account, &token_ids);
+                let queued_debits = queued_debits(account, &token_ids);
                 let mut owner_in_capacity = BTreeMap::new();
                 let mut owner_out_capacity = BTreeMap::new();
                 let mut owner_own_credit_limit = BTreeMap::new();
@@ -1350,6 +1682,14 @@ impl ResidentConsensusEngine {
                     owner_peer_credit_limit.insert(token_id, projected);
                 }
                 let state = account.replica().state();
+                let delta_token_ids = if all_delta_token_ids {
+                    let mut ids: Vec<TokenId> =
+                        state.deltas().map(|delta| delta.token_id()).collect();
+                    ids.sort_by_key(|id| id.get());
+                    ids
+                } else {
+                    Vec::new()
+                };
                 let pulls = pull_ids
                     .into_iter()
                     .filter_map(|pull_id| state.pull(&pull_id).cloned().map(|pull| (pull_id, pull)))
@@ -1379,28 +1719,11 @@ impl ResidentConsensusEngine {
                             .htlc_locks()
                             .map(|lock| lock.hashlock().as_str().to_string())
                             .collect();
-                        let mut pending_swap_fill_ratios = BTreeMap::new();
-                        let mut collect = |txs: &[AccountTx]| {
-                            for tx in txs {
-                                let AccountTx::SwapResolve {
-                                    offer_id,
-                                    fill_ratio,
-                                    ..
-                                } = tx
-                                else {
-                                    continue;
-                                };
-                                if *fill_ratio > 0 {
-                                    pending_swap_fill_ratios
-                                        .entry(offer_id.clone())
-                                        .or_insert(*fill_ratio);
-                                }
-                            }
-                        };
-                        if let Some(pending) = account.pending() {
-                            collect(&pending.frame.txs);
-                        }
-                        collect(account.mempool());
+                        let pending = account.pending().map(|pending| &pending.frame.txs);
+                        let pending_swap_fills = pending_swap_fills(
+                            state,
+                            pending.into_iter().flatten().chain(account.mempool()),
+                        );
                         let clause_evaluator = replica.clause_evaluator().copied();
                         Ok(ResidentAccountDisputeView {
                             lending_claim_ids: state
@@ -1423,8 +1746,13 @@ impl ResidentConsensusEngine {
                             pending_dispute: account
                                 .pending()
                                 .and_then(|pending| pending.proposal_dispute())
-                                .map(|proof| (proof.clone(), state.identity().domain().clone())),
+                                .cloned(),
+                            domain: state.identity().domain().clone(),
                             counterparty_dispute: account.counterparty_dispute().cloned(),
+                            current_height: account.current_height(),
+                            counterparty_refresh_epoch:
+                                xln_rscore_engine::counterparty_refresh_epoch(account)
+                                    .map_err(|error| BatchError::FinancialView(error.to_string()))?,
                             proof_body: clause_evaluator
                                 .ok_or_else(|| "CLAUSE_EVALUATOR_MISSING".to_string())
                                 .and_then(|address| {
@@ -1432,6 +1760,11 @@ impl ResidentConsensusEngine {
                                         .map_err(|error| error.to_string())
                                 }),
                             j_nonce: state.j_nonce(),
+                            settlement_workspace: state.settlement_workspace().is_some(),
+                            queued_settlement: account
+                                .mempool()
+                                .iter()
+                                .any(|tx| matches!(tx, AccountTx::SettleTransition { .. })),
                             owner_is_left: replica.owner_side() == xln_rscore_engine::Side::Left,
                             clause_evaluator,
                             payment_hashlocks,
@@ -1440,7 +1773,7 @@ impl ResidentConsensusEngine {
                                 .map_err(|error| BatchError::FinancialView(error.to_string()))?,
                             pull_count: state.pull_count(),
                             swap_offers,
-                            pending_swap_fill_ratios,
+                            pending_swap_fills,
                         })
                     })
                     .transpose()?;
@@ -1459,6 +1792,11 @@ impl ResidentConsensusEngine {
                     owner_in_capacity,
                     owner_out_capacity,
                     pending_debit_tokens,
+                    outstanding_txs: account.mempool().len()
+                        + account
+                            .pending()
+                            .map_or(0, |pending| pending.frame.txs.len()),
+                    queued_debits,
                     owner_own_credit_limit,
                     owner_peer_credit_limit,
                     settlement_workspace: account.replica().state().settlement_workspace().cloned(),
@@ -1466,6 +1804,13 @@ impl ResidentConsensusEngine {
                     settlement_execution: xln_rscore_engine::prepare_settlement_execution(
                         account.replica(),
                     ),
+                    submitted_rebalance_tokens: account
+                        .replica()
+                        .envelope()
+                        .rebalance_shadow_submitted_rows()
+                        .into_iter()
+                        .map(|(token_id, _)| token_id)
+                        .collect(),
                     rebalance_active_quote: account
                         .replica()
                         .envelope()
@@ -1479,6 +1824,14 @@ impl ResidentConsensusEngine {
                     pulls,
                     swap_offers,
                     pending_cross_pull_close_ids,
+                    pull_preflights: pull_locks
+                        .into_iter()
+                        .map(|lock| {
+                            let verdict = pull_preflight(account_id, account, &lock)?;
+                            Ok::<_, BatchError>((lock, verdict))
+                        })
+                        .collect::<Result<_, _>>()?,
+                    delta_token_ids,
                     dispute,
                 })
             })
@@ -1486,67 +1839,76 @@ impl ResidentConsensusEngine {
 
     pub fn deferred_settlement_approvals(
         &mut self,
-        requests: Vec<(AccountId, String)>,
+        requests: Vec<(AccountId, DeferredApprovalRequest)>,
     ) -> Result<Vec<DeferredSettlementApproval>, BatchError> {
         Ok(self
             .forest
-            .read_outbound(requests, |account_id, account, _, approved_hash| {
-                let pending_transition = account.pending().is_some_and(|pending| {
-                    pending
-                        .frame
-                        .txs
+            .read_outbound(
+                requests,
+                |account_id, account, _, (approved_hash, held_closes)| {
+                    let mut account = account.clone();
+                    account.drop_stale_settlement_hankos();
+                    let transition_queued = account
+                        .mempool()
                         .iter()
-                        .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }))
-                }) || account
-                    .mempool()
+                        .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
+                    if account.pending().is_some() || transition_queued {
+                        return Ok(DeferredSettlementApproval::Wait { account_id });
+                    }
+                    let Some(CanonicalValue::Object(workspace)) =
+                        account.replica().state().settlement_workspace()
+                    else {
+                        return Ok(DeferredSettlementApproval::Invalid { account_id });
+                    };
+                    let get = |name: &str| {
+                        workspace
+                            .iter()
+                            .find_map(|(key, value)| (key == name).then_some(value))
+                    };
+                    let Some(CanonicalValue::String(current_hash)) = get("workspaceHash") else {
+                        return Err(BatchError::AccountsTree {
+                            account_id,
+                            detail: "SETTLEMENT_WORKSPACE_HASH_INVALID".into(),
+                        });
+                    };
+                    let Some(CanonicalValue::String(status)) = get("status") else {
+                        return Err(BatchError::AccountsTree {
+                            account_id,
+                            detail: "SETTLEMENT_WORKSPACE_STATUS_INVALID".into(),
+                        });
+                    };
+                    if current_hash != &approved_hash || status == "submitted" {
+                        return Ok(DeferredSettlementApproval::Invalid { account_id });
+                    }
+                    let proof_pinned = [
+                        "settlementHash",
+                        "leftHanko",
+                        "rightHanko",
+                        "postSettlementDisputeProof",
+                    ]
                     .iter()
-                    .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
-                if pending_transition {
-                    return Ok(DeferredSettlementApproval::Wait { account_id });
-                }
-                let Some(CanonicalValue::Object(workspace)) =
-                    account.replica().state().settlement_workspace()
-                else {
-                    return Ok(DeferredSettlementApproval::Invalid { account_id });
-                };
-                let get = |name: &str| {
-                    workspace
-                        .iter()
-                        .find_map(|(key, value)| (key == name).then_some(value))
-                };
-                let Some(CanonicalValue::String(current_hash)) = get("workspaceHash") else {
-                    return Err(BatchError::AccountsTree {
-                        account_id,
-                        detail: "SETTLEMENT_WORKSPACE_HASH_INVALID".into(),
-                    });
-                };
-                let Some(CanonicalValue::String(status)) = get("status") else {
-                    return Err(BatchError::AccountsTree {
-                        account_id,
-                        detail: "SETTLEMENT_WORKSPACE_STATUS_INVALID".into(),
-                    });
-                };
-                if current_hash != &approved_hash || status == "submitted" {
-                    return Ok(DeferredSettlementApproval::Invalid { account_id });
-                }
-                let proof_pinned = [
-                    "settlementHash",
-                    "leftHanko",
-                    "rightHanko",
-                    "postSettlementDisputeProof",
-                ]
-                .iter()
-                .any(|name| get(name).is_some());
-                if !account.mempool().is_empty() && !proof_pinned {
-                    return Ok(DeferredSettlementApproval::Wait { account_id });
-                }
-                let draft = account
-                    .settlement_hanko_draft()
-                    .map_err(|error| state_error(account_id, &error))?;
-                Ok(DeferredSettlementApproval::Ready(Box::new(
-                    PendingSettlementHankoDraft { account_id, draft },
-                )))
-            })?
+                    .any(|name| get(name).is_some());
+                    // Work that cannot go now does not drain, so nothing waits for it. Only an
+                    // active Account moves at all.
+                    let runnable = runnable(&account);
+                    let drains = !active(&account)?
+                        || account.mempool().iter().any(|tx| {
+                            runnable(tx)
+                                && !held_closes
+                                    .as_ref()
+                                    .is_some_and(|held| is_held_leg(tx, held))
+                        });
+                    if !account.mempool().is_empty() && drains && !proof_pinned {
+                        return Ok(DeferredSettlementApproval::Wait { account_id });
+                    }
+                    let draft = account
+                        .settlement_hanko_draft()
+                        .map_err(|error| state_error(account_id, &error))?;
+                    Ok(DeferredSettlementApproval::Ready(Box::new(
+                        PendingSettlementHankoDraft { account_id, draft },
+                    )))
+                },
+            )?
             .into_iter()
             .map(|(_, disposition)| disposition)
             .collect())
@@ -1582,7 +1944,7 @@ impl ResidentConsensusEngine {
                     .attach_certified_settlement_hanko(
                         certified.pending.draft,
                         certified.settlement_hanko.as_deref(),
-                        &certified.dispute_hanko,
+                        certified.dispute_hanko.as_deref(),
                     )
                     .map_err(|error| state_error(account_id, &error))?;
                 let after = leaf_root(account_id, &account)?;
@@ -1637,6 +1999,23 @@ impl ResidentConsensusEngine {
                     })
                 })
                 .collect())
+        })
+    }
+
+    /// Read exactly the Account root selected by the certified Entity.
+    /// The previous round's signer index cannot answer this question: it
+    /// omits Accounts created by the selected candidate until its promotion.
+    pub fn proposal_heads_at(
+        &mut self,
+        root: [u8; 32],
+        accounts: &BTreeSet<AccountId>,
+    ) -> Result<Vec<(AccountId, ProposalHead)>, BatchError> {
+        let requests = accounts.iter().map(|id| (*id, ())).collect();
+        self.forest.read_selected(root, requests, |_, account, ()| {
+            Ok(ProposalHead {
+                current_height: account.current_height(),
+                pending: account.pending().map(|p| (p.frame.height, p.state_hash)),
+            })
         })
     }
 
@@ -1763,12 +2142,19 @@ impl ResidentConsensusEngine {
             .unwrap_or(&self.base_proposable))
     }
 
-    fn active_rebalance_work(&self) -> Result<&BTreeSet<AccountId>, BatchError> {
+    fn active_rebalance_work(&self) -> Result<&RebalanceIndex, BatchError> {
         Ok(self
             .candidate_rebalance_work
             .as_ref()
             .or(self.inbound_rebalance_work.as_ref())
             .unwrap_or(&self.base_rebalance_work))
+    }
+
+    pub fn active_public_pinned_accounts(&self) -> &BTreeSet<AccountId> {
+        self.candidate_public_pinned
+            .as_ref()
+            .or(self.inbound_public_pinned.as_ref())
+            .unwrap_or(&self.base_public_pinned)
     }
 
     fn active_lock_deadlines(&self) -> Result<&LockDeadlines, BatchError> {
@@ -1784,23 +2170,26 @@ impl ResidentConsensusEngine {
         &mut self,
         request: EntityInboundRequest,
     ) -> Result<EntityRoundResult, BatchError> {
-        self.entity_inbound_inner(request, false, true)
+        self.entity_inbound_inner(request, BTreeSet::new(), false, true)
     }
 
     /// Resident Entity-frame ingress. Intermediate Account commitments are
     /// intentionally not requested; the final proposal phase seals the union
-    /// of all dirty Account shards once.
+    /// of all dirty Account shards once. A `withheld` row runs on no Account: it
+    /// comes back as dropped, and the Entity decides whether that stands.
     pub fn entity_inbound_unsealed(
         &mut self,
         request: EntityInboundRequest,
+        withheld: BTreeSet<u64>,
         continue_inbound: bool,
     ) -> Result<EntityRoundResult, BatchError> {
-        self.entity_inbound_inner(request, continue_inbound, false)
+        self.entity_inbound_inner(request, withheld, continue_inbound, false)
     }
 
     fn entity_inbound_inner(
         &mut self,
         request: EntityInboundRequest,
+        withheld: BTreeSet<u64>,
         continue_inbound: bool,
         need_accounts_root: bool,
     ) -> Result<EntityRoundResult, BatchError> {
@@ -1832,6 +2221,17 @@ impl ResidentConsensusEngine {
             self.round_identity_added = None;
         }
         validate_operation_indices(&request.rows)?;
+        for row in &request.rows {
+            let refusal = row.genesis_policy.as_ref().and_then(|policy| {
+                inbound_genesis_refusal(row.account_id, request.owner_entity_id, &row.input, policy)
+            });
+            if let Some(detail) = refusal {
+                return Err(BatchError::InboundGenesisRefused {
+                    operation_index: row.operation_index,
+                    detail,
+                });
+            }
+        }
         let applied_count = request.rows.len();
         let mut grouped = BTreeMap::<AccountId, Vec<AccountInputRow>>::new();
         for row in request.rows {
@@ -1894,7 +2294,7 @@ impl ResidentConsensusEngine {
             assert_account_owner(account_id, account.as_ref(), owner)?;
             let mut applied = Vec::with_capacity(work.rows.len());
             let mut created_checkpoint = None;
-            let mut changed = false;
+            let mut changed = created;
             for (row_index, row) in work.rows.into_iter().enumerate() {
                 let authority = row.certified_board_authority.certified()?;
                 let local_authority = row.local_certified_board_authority.certified()?;
@@ -1905,16 +2305,20 @@ impl ResidentConsensusEngine {
                     peer_certified_board_authority: authority,
                     local_certified_board_authority: local_authority,
                 };
-                let (verdict, row_changed) = match apply_one_without_mutation(
-                    account_id,
-                    account.as_ref(),
-                    &worker_identity,
-                    &row.input,
-                    security,
-                ) {
-                    Some(verdict) => (verdict, false),
-                    None => apply_one(
+                let unchanged = if withheld.contains(&row.operation_index) {
+                    Some(frozen_input_verdict(account.as_ref(), &row.input))
+                } else {
+                    apply_one_without_mutation(
                         account_id,
+                        account.as_ref(),
+                        &worker_identity,
+                        &row.input,
+                        security,
+                    )
+                };
+                let (verdict, row_changed) = match unchanged {
+                    Some(verdict) => (verdict, false),
+                    None => crate::consensus::apply_one_after_precheck(
                         account.make_mut(),
                         &worker_identity,
                         row.input,
@@ -1922,13 +2326,7 @@ impl ResidentConsensusEngine {
                         &market,
                     ),
                 };
-                if created && row_index == 0 && !verdict_commits_genesis(&verdict) {
-                    return Err(BatchError::InboundGenesis {
-                        account_id,
-                        detail: format!("H1_NOT_COMMITTED:{verdict:?}"),
-                    });
-                }
-                if created && row_index == 0 {
+                if created && row_index == 0 && verdict_commits_genesis(&verdict) {
                     let genesis_leaf = leaf_root(account_id, account.as_ref())?;
                     created_checkpoint = Some(
                         account_rows(account_id, account.as_ref(), None, genesis_leaf, &signer_id)
@@ -1939,8 +2337,8 @@ impl ResidentConsensusEngine {
                 applied.push(AccountInputResult {
                     operation_index: row.operation_index,
                     account_id,
-                    rebalance_work_after_input: has_rebalance_work(account.as_ref())?,
-                    force_ack: force_ack_directive(pure_ack, &verdict),
+                    rebalance_work_after_input: rebalance_work(account.as_ref())?.is_some(),
+                    response: response_directive(account.as_ref(), pure_ack, &verdict),
                     verdict,
                 });
             }
@@ -1958,8 +2356,10 @@ impl ResidentConsensusEngine {
                 created_checkpoint,
                 changed,
                 proposable: proposable(account.as_ref())?,
-                has_rebalance_work: has_rebalance_work(account.as_ref())?,
+                rebalance_work: rebalance_work(account.as_ref())?,
+                public_pinned: account_public_pinned(account.as_ref()),
                 lock_deadlines: lock_deadlines(account.as_ref())?,
+                stale_settlement_hanko: account.as_ref().stale_settlement_hanko(),
             };
             if changed && !need_accounts_root && !created {
                 Ok(ResidentAccountAction::PutUnsealed {
@@ -2054,6 +2454,20 @@ impl ResidentConsensusEngine {
         } else {
             self.base_lock_deadlines.clone()
         };
+        let mut inbound_public_pinned = if continue_inbound {
+            self.inbound_public_pinned
+                .take()
+                .ok_or(BatchError::EntityRoundMissing)?
+        } else if uses_candidate {
+            let promoted = self
+                .candidate_public_pinned
+                .take()
+                .ok_or(BatchError::EntityRoundMissing)?;
+            self.base_public_pinned = promoted.clone();
+            promoted
+        } else {
+            self.base_public_pinned.clone()
+        };
         let mut result = EntityRoundResult {
             revision: batch_revision,
             // Unsealed callers must never consume this pre-round root as a
@@ -2072,10 +2486,15 @@ impl ResidentConsensusEngine {
                 changed_account_ids.insert(account_id);
             }
             set_proposable(&mut inbound_proposable, account_id, outcome.proposable);
-            set_work_membership(
+            set_rebalance_work(
                 &mut inbound_rebalance_work,
                 account_id,
-                outcome.has_rebalance_work,
+                outcome.rebalance_work,
+            );
+            set_work_membership(
+                &mut inbound_public_pinned,
+                account_id,
+                outcome.public_pinned,
             );
             set_lock_deadlines(
                 &mut inbound_lock_deadlines,
@@ -2104,6 +2523,11 @@ impl ResidentConsensusEngine {
                 }
             }
             result.touched.push((account_id, outcome.leaf));
+            if let Some(workspace_hash) = outcome.stale_settlement_hanko {
+                result
+                    .stale_settlement_hankos
+                    .push((account_id, workspace_hash));
+            }
             if let Some(created) = outcome.created_checkpoint {
                 created_any = true;
                 self.inbound_owner_adds.insert(account_id, owner);
@@ -2144,6 +2568,8 @@ impl ResidentConsensusEngine {
         self.candidate_rebalance_work = None;
         self.inbound_lock_deadlines = Some(inbound_lock_deadlines);
         self.candidate_lock_deadlines = None;
+        self.inbound_public_pinned = Some(inbound_public_pinned);
+        self.candidate_public_pinned = None;
         self.round_owner = Some(owner);
         Ok(result)
     }
@@ -2410,6 +2836,7 @@ impl ResidentConsensusEngine {
         self.candidate_proposable = None;
         self.candidate_rebalance_work = None;
         self.candidate_lock_deadlines = None;
+        self.candidate_public_pinned = None;
         self.candidate_owner_adds.clear();
         Ok(())
     }
@@ -2475,6 +2902,16 @@ impl ResidentConsensusEngine {
                 .clone()
                 .ok_or(BatchError::EntityRoundMissing)?
         };
+        let mut next_public_pinned = if continue_candidate {
+            self.candidate_public_pinned
+                .take()
+                .or_else(|| self.inbound_public_pinned.clone())
+                .ok_or(BatchError::EntityRoundMissing)?
+        } else {
+            self.inbound_public_pinned
+                .clone()
+                .ok_or(BatchError::EntityRoundMissing)?
+        };
         let created_ids = entries
             .iter()
             .filter(|(_, work)| work.create.is_some())
@@ -2497,11 +2934,12 @@ impl ResidentConsensusEngine {
         }
         for (account_id, leaf, outcome) in &batch.rows {
             set_proposable(&mut next_proposable, *account_id, outcome.proposable);
-            set_work_membership(
+            set_rebalance_work(
                 &mut next_rebalance_work,
                 *account_id,
-                outcome.has_rebalance_work,
+                outcome.rebalance_work,
             );
+            set_work_membership(&mut next_public_pinned, *account_id, outcome.public_pinned);
             set_lock_deadlines(
                 &mut next_lock_deadlines,
                 *account_id,
@@ -2515,6 +2953,7 @@ impl ResidentConsensusEngine {
         self.candidate_proposable = Some(next_proposable);
         self.candidate_rebalance_work = Some(next_rebalance_work);
         self.candidate_lock_deadlines = Some(next_lock_deadlines);
+        self.candidate_public_pinned = Some(next_public_pinned);
         Ok(batch)
     }
 
@@ -2651,6 +3090,10 @@ fn apply_outbound_work(
     };
     assert_account_owner(account_id, &account, context.owner)?;
     account.set_local_board_authority(context.local_board_authority);
+    if account.stale_settlement_hanko().is_some() {
+        account.drop_stale_settlement_hankos();
+        changed = true;
+    }
     if !work.admissions.is_empty() {
         account
             .admit_txs(work.admissions, "rscoreConsensus:admit")
@@ -2743,6 +3186,15 @@ fn apply_outbound_work(
         None | Some(BatchAccountSelection::Defer) => None,
         Some(BatchAccountSelection::WholeMempool) => Some(AccountProposalSelection::WholeMempool),
         Some(BatchAccountSelection::Selected(txs)) => Some(AccountProposalSelection::Selected(txs)),
+        Some(BatchAccountSelection::WithoutHeldLegs(held_closes)) => {
+            let free = account
+                .mempool()
+                .iter()
+                .filter(|tx| !is_held_leg(tx, &held_closes))
+                .cloned()
+                .collect::<Vec<_>>();
+            (!free.is_empty()).then_some(AccountProposalSelection::Selected(free))
+        }
     };
     let proposal = if let (true, Some(selection)) = (proposable(&account)?, selection) {
         let outcome = propose_account_frame_with_selection(
@@ -2783,7 +3235,7 @@ fn apply_outbound_work(
         // recovery bytes, exactly as the TypeScript flush prefers its fresh
         // `proposal.accountInput` over the forced response.
         if work.obligation.resend_pending_proposal && row.outbound_input.is_none() {
-            row.outbound_input = pending_proposal_input(&account);
+            row.outbound_input = retained_recovery_input(&account);
         }
         Some(row)
     } else if work.obligation.ack {
@@ -2804,7 +3256,7 @@ fn apply_outbound_work(
         // `proposeAccountsNow` recovery: an Account that retains nothing owes
         // nothing. TS logs the skip and emits no work; a missing retained
         // proposal is never an error here either.
-        pending_proposal_input(&account).map(|input| ProposalRow {
+        retained_recovery_input(&account).map(|input| ProposalRow {
             account_id,
             outbound_input: Some(input),
             proposed: None,
@@ -2818,7 +3270,8 @@ fn apply_outbound_work(
     let result = OutboundOutcome {
         proposal,
         proposable: proposable(&account)?,
-        has_rebalance_work: has_rebalance_work(&account)?,
+        rebalance_work: rebalance_work(&account)?,
+        public_pinned: account_public_pinned(&account),
         lock_deadlines: lock_deadlines(&account)?,
     };
     if changed || work.seal {
@@ -2951,16 +3404,44 @@ fn htlc_deadlines(
     (earliest, due)
 }
 
+fn account_public_pinned(account: &AccountConsensus) -> bool {
+    account
+        .replica()
+        .envelope()
+        .fields()
+        .iter()
+        .any(|(key, value)| key == "publicPinned" && value == &CanonicalValue::Bool(true))
+}
+
+fn public_pinned_from_entries(
+    entries: &[(AccountId, AccountConsensus, [u8; 32])],
+) -> BTreeSet<AccountId> {
+    entries
+        .iter()
+        .filter(|(_, account, _)| account_public_pinned(account))
+        .map(|(account_id, _, _)| *account_id)
+        .collect()
+}
+
 fn rebalance_work_from_entries(
     entries: &[(AccountId, AccountConsensus, [u8; 32])],
-) -> Result<BTreeSet<AccountId>, BatchError> {
-    let mut ready = BTreeSet::new();
+) -> Result<RebalanceIndex, BatchError> {
+    let mut index = RebalanceIndex::new();
     for (account_id, account, _) in entries {
-        if has_rebalance_work(account)? {
-            ready.insert(*account_id);
-        }
+        set_rebalance_work(&mut index, *account_id, rebalance_work(account)?);
     }
-    Ok(ready)
+    Ok(index)
+}
+
+fn set_rebalance_work(
+    index: &mut RebalanceIndex,
+    account_id: AccountId,
+    work: Option<RebalanceWork>,
+) {
+    match work {
+        Some(work) => index.insert(account_id, work),
+        None => index.remove(&account_id),
+    };
 }
 
 fn set_proposable(accounts: &mut BTreeSet<AccountId>, account_id: AccountId, ready: bool) {
@@ -3006,41 +3487,10 @@ fn outbound_work(request: &mut EntityOutboundRequest) -> Result<OutboundWorkSet,
         }
     }
     let mut selected = BTreeSet::new();
-    for (account_id, tx) in std::mem::take(&mut request.unsigned_settlement_txs) {
-        if !selected.insert(account_id) {
-            return Err(BatchError::DuplicateAccount(account_id));
-        }
-        grouped
-            .entry(account_id)
-            .or_insert(OutboundWork {
-                create: None,
-                envelope_updates: Vec::new(),
-                admissions: Vec::new(),
-                proposal_selection: None,
-                obligation: crate::AccountResponseObligation::default(),
-                seal: true,
-            })
-            .admissions
-            .push(tx);
-    }
-    let unsigned_accounts = selected.clone();
     let mut proposal_order = Vec::with_capacity(request.proposal_work.len());
     for (account_id, txs, selection, obligation) in std::mem::take(&mut request.proposal_work) {
         if !selected.insert(account_id) {
-            // A same-round ACK obligation may target the Account whose
-            // settlement transition is waiting for this Entity frame's
-            // manifest Hanko. Merge only that empty response directive; a
-            // second financial admission remains a hard duplicate.
-            if !unsigned_accounts.contains(&account_id) || !txs.is_empty() {
-                return Err(BatchError::DuplicateAccount(account_id));
-            }
-            proposal_order.push(account_id);
-            grouped
-                .get_mut(&account_id)
-                .expect("unsigned settlement row exists")
-                .obligation
-                .merge(obligation);
-            continue;
+            return Err(BatchError::DuplicateAccount(account_id));
         }
         proposal_order.push(account_id);
         let work = grouped.entry(account_id).or_insert(OutboundWork {
@@ -3131,7 +3581,7 @@ fn root_hex(bytes: [u8; 32]) -> String {
 
 #[cfg(test)]
 mod clone_on_mutation_tests {
-    use super::{CloneOnMutation, cross_j_opening_txs};
+    use super::{CloneOnMutation, cross_j_leg_txs};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use xln_rscore_engine::{AccountTx, CanonicalValue, TokenId};
@@ -3195,7 +3645,7 @@ mod clone_on_mutation_tests {
             token_id: TokenId::new(1).expect("token"),
         };
         assert_eq!(
-            cross_j_opening_txs(&[ordinary, incomplete, opening.clone()]),
+            cross_j_leg_txs(&[ordinary, incomplete, opening.clone()]),
             vec![opening]
         );
     }

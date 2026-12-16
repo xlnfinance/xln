@@ -91,7 +91,7 @@ fn actual_native_financial_replacement_physical_wal_restores() {
     let raw = hex::decode(value["walFrameHex"].as_str().unwrap()).unwrap();
     let source =
         crate::restore::ConcreteWalSource::new(25, raw, Default::default(), vec![]).unwrap();
-    crate::restore::decode_concrete_runtime_wal_frame(&source, 0).unwrap();
+    crate::restore::decode_concrete_runtime_wal_frame(&source).unwrap();
 }
 
 #[test]

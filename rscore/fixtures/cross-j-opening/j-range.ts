@@ -1,0 +1,411 @@
+import { hexlify, toUtf8Bytes } from 'ethers';
+
+import { buildPreparedCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../core/extensions/cross-j';
+import { canonicalJurisdictionEventsHash, getJEventJurisdictionRef } from '../../../core/jurisdiction/machine/event-observation';
+import { EMPTY_J_HISTORY_ROOT } from '../../../core/jurisdiction/machine/history-consensus';
+import { markLocalJAuthorityRuntimeTx } from '../../../core/jurisdiction/machine/registration-evidence';
+import { computeCanonicalStateHashFromEnv } from '../../../core/node/storage/canonical-hash';
+import { buildStorageLiveReplicaMetaCommitment, buildStorageReplicaMetaCommitment } from '../../../core/node/storage/replica/replicas';
+import { storageRefsFromOverlay } from '../../../core/node/storage/schema/overlay-docs';
+import { prepareRuntimeOutputRows } from '../../../core/node/storage/wal/outbox-payload';
+import { hashHtlcSecret } from '../../../core/protocol/htlc/utils';
+import { withDeterministicHtlcTestSecret } from '../../../core/protocol/htlc/test-secret-capability';
+import { safeStringify } from '../../../core/protocol/serialization';
+import { admitAtomicCrossJAccountInputs, applyRuntimeInput } from '../../../core/runtime';
+import { selectPotentialCrossJAccountInputPairs } from '../../../core/runtime/delivery/topology/entity-routing';
+import { createProposeAccountsNowInputs } from '../../../core/runtime/mempool/propose-accounts-now';
+import { collectReplicaMempoolWakeInputs } from '../../../core/runtime/mempool/work';
+import { isTriggerOnlyOutput } from '../../../core/runtime/delivery/pending';
+import { buildLocalEntityProfile } from '../../../core/runtime/envelope/gossip/profile';
+import { clearRuntimeFrameEvents } from '../../../core/runtime/observability/env-events';
+import { beginRuntimeParityEvidence, finishRuntimeParityEvidence } from '../../../core/runtime/observability/parity-evidence';
+import { signAccountFrame } from '../../../core/account/crypto';
+import { PersistentAccountStateMap } from '../../../core/account/state/persistent-state-map';
+import { deriveDelta } from '../../../core/account/utils';
+import { LIMITS } from '../../../core/config/constants';
+import { computeProfileHash, signProfileRuntimeRoute } from '../../../core/entity/profile/profile-signing';
+import { buildQuorumHanko } from '../../../core/hanko/signing';
+import { getTestAccountForWrite, makeAccount, openWritableEntityAccounts } from '../../../core/__tests__/helpers/cross-j';
+import { advanceEntityCommandNonce, prepareLocallyAuthoredEntityTxs } from '../../../core/entity/command';
+import { initCrontab } from '../../../core/entity/scheduler';
+import type { EntityState } from '../../../core/entity/types';
+import type { EntityTx } from '../../../core/types/entity-tx';
+import type { JurisdictionEvent } from '../../../core/types/jurisdiction-events';
+import type { AccountReplica, AccountTx, RuntimeOverlayRecord } from '../../../core/types/account';
+import type { RoutedEntityInput, RuntimeTx } from '../../../core/runtime/types';
+import { bindOutputsForWal, buildFixtureRuntimes, materializeInput, SEED, TIMESTAMP, withSourceFrame, type FixtureRuntime } from './lifecycle';
+
+type Hub = 'source' | 'target';
+/** What one watcher saw: nothing above the certified base, a header, or in it an event, the secret of `userPay` or the first signed batch. */
+type Scan = 'base' | 'header' | 'event' | 'reveal' | 'mined';
+/** The target Hub gives `credit`; the source Hub does the rest, or its user replies to the last frame or approves. */
+type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'approve' | 'approveAndCredit' | 'reply' | 'userApprove' | 'userCredit' | 'userPay' | 'userPayThrough' | 'dispute'
+  | 'openBook' | 'userOffer' | 'proposeAndSubmit' | 'userApproveAndCancel'
+  | 'pairReply' | 'clearFirst' | 'clearSecond'
+  | 'transfer' | 'broadcast' | 'abortForTwoTransfers'
+  | 'profile' | 'resend' | 'targetPaysAll' | 'targetReply' | 'targetDispute'
+  | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'badPaymentAndCredit';
+type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; work: readonly Work[] }>;
+type Case = Readonly<{
+  name: string;
+  /** Both Hubs certified J height 1 before, so every frame of theirs owes a certificate. */
+  certified?: true;
+  /** The chain of the target Hub is that much higher than the chain of the source Hub. */
+  targetHeight?: number;
+  /** A payment waits in the source Account: one it can pay, one it never can, or one behind a full lock table. */
+  payment?: 'fits' | 'never-fits' | 'locks-full';
+  /** The target user has an Account at the source Hub too. */
+  throughSource?: true;
+  /** The order names a target user without an Account at the target Hub. */
+  strangerTarget?: true;
+  /** Two orders, and every Account has room for both. */
+  twoOrders?: true;
+  frames: readonly Frame[];
+}>;
+
+const UNPAYABLE = 10n ** 31n;
+const BOOK_TOKENS = ([[1, 'USDC', 6], [2, 'WETH', 18]] as const).map(([tokenId, symbol, decimals]) => ({
+  tokenId, symbol, name: symbol, decimals, address: `0x${String(tokenId).repeat(40)}`, tokenType: 0 as const, externalTokenId: 0n,
+}));
+const open = { work: ['open'] } as const;
+const wake = { work: ['wake'] } as const;
+
+const CASES: readonly Case[] = [
+  { name: 'a header alone is no range before certification', frames: [{ scans: { source: 'header', target: 'header' }, ...open }] },
+  { name: 'the ordinary frame takes its event', frames: [{ scans: { source: 'event' }, ...open }] },
+  { name: 'the sibling command takes the event of its Hub', frames: [{ scans: { target: 'event' }, ...open }] },
+  { name: 'certified Hubs take a header, in front of the sibling command too', certified: true, frames: [{ scans: { source: 'header', target: 'header' }, ...open }] },
+  { name: 'certified Hubs take an event, in front of the sibling command too', certified: true, frames: [{ scans: { source: 'event', target: 'event' }, ...open }] },
+  { name: 'Account work waits for an event', payment: 'fits', frames: [{ scans: { source: 'event' }, work: ['credit'] }, wake] },
+  { name: 'Account work of a certified Hub waits for a header', certified: true, payment: 'fits', frames: [{ scans: { source: 'header', target: 'base' }, work: ['credit'] }, wake] },
+  { name: 'Account work of a certified Hub goes when nothing is due', certified: true, payment: 'fits', frames: [{ scans: { source: 'base', target: 'base' }, work: ['credit'] }] },
+  { name: 'Account work that proposes nothing leaves no trace', payment: 'never-fits', frames: [{ work: ['credit'] }, wake] },
+  { name: 'Account work that proposes nothing leaves no vote', certified: true, payment: 'never-fits', frames: [{ scans: { source: 'base', target: 'base' }, work: ['credit'] }, { scans: { source: 'event' }, ...wake }] },
+  { name: 'an ordinary frame follows discarded Account work at the same height', payment: 'never-fits', frames: [{ work: ['credit', 'wake'] }] },
+  { name: 'a refused sibling command leaves its range to the next frame', strangerTarget: true, frames: [{ scans: { target: 'event' }, ...open }, { work: ['credit'] }] },
+  { name: 'an order whose target user has no Account is no work for its source Hub', strangerTarget: true, frames: [open, wake, wake] },
+  { name: 'a leg waits while its sibling still has an event to apply', payment: 'fits', frames: [{ work: ['credit', 'open'] }, { scans: { target: 'event' }, work: ['reply'] }, wake, { work: ['credit'] }, wake] },
+  { name: 'a frozen payment beside a waiting opening is no work', strangerTarget: true, frames: [open, { work: ['propose'] }, { work: ['reply'] }, { work: ['userApprove'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, wake] },
+  { name: 'an approval does not wait for a waiting opening', strangerTarget: true, frames: [open, { work: ['propose'] }, { work: ['reply'] }, { work: ['approve'] }] },
+  { name: 'an approval does not wait for a payment behind a full lock table', payment: 'locks-full', frames: [{ work: ['propose'] }, { work: ['reply'] }, { work: ['approve'] }] },
+  { name: 'a leg waits while its sibling pays its room away', payment: 'fits', frames: [
+    { work: ['credit', 'open'] }, { work: ['targetPaysAll'] }, { scans: { source: 'event' }, work: ['targetReply'] }, { work: ['reply'] },
+  ] },
+  { name: 'a leg waits when its sibling Account is disputed', payment: 'fits', frames: [{ work: ['credit', 'open'] }, { work: ['targetDispute'] }, { work: ['reply'] }] },
+  { name: 'a lost frame is sent again', frames: [{ work: ['sourceCredit'] }, { work: ['resend'] }] },
+  { name: 'a lost ACK is sent again', frames: [{ work: ['userCredit'] }, { work: ['resend'] }] },
+  { name: 'a frame that its ACK reached first is not sent again', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'resend'] }] },
+  { name: 'a frame is sent again before its ACK arrives', frames: [{ work: ['sourceCredit'] }, { work: ['resend', 'reply'] }] },
+  { name: 'honest work goes beside a payment that never fits', payment: 'never-fits', frames: [{ work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['profile'] }] },
+  { name: 'an approval does not wait for work of its own frame', frames: [{ work: ['propose'] }, { work: ['reply'] }, { work: ['approveAndCredit'] }, { work: ['reply'] }] },
+  { name: 'a reply to an Account that froze earlier in the frame is refused', frames: [{ work: ['sourceCredit'] }, { work: ['dispute', 'reply'] }] },
+  { name: 'a frame that its Hub refuses beforehand is dropped from an Account that froze earlier', frames: [{ work: ['sourceCredit'] }, { work: ['dispute', 'forgedSavings'] }, wake] },
+  { name: 'a frame that its Hub refuses beforehand is dropped from an Account that is frozen', frames: [{ work: ['dispute'] }, { work: ['forgedSavings'] }] },
+  { name: 'a frame that its Hub refuses beforehand is refused beside honest work', frames: [{ work: ['forgedSavings', 'sourceCredit'] }] },
+  { name: 'a due settlement goes before the cancel of an offer', frames: [
+    { work: ['openBook'] }, { work: ['userOffer'] }, { work: ['reply', 'proposeAndSubmit'] }, { work: ['reply'] }, { work: ['userApproveAndCancel'] },
+  ] },
+  { name: 'a payment deadline counts the chain of its own Hub', certified: true, targetHeight: 1_000_000, frames: [{ scans: { source: 'base', target: 'base' }, work: ['credit'] }, { work: ['userPay'] }] },
+  { name: 'a payment is forwarded', throughSource: true, frames: [{ work: ['userPayThrough'] }] },
+  { name: 'a reveal on chain marks its payment', frames: [{ work: ['userPay'] }, { scans: { source: 'reveal' }, work: ['profile'] }] },
+  { name: 'a forged payment frame is refused beside honest work', frames: [{ work: ['forgedLock', 'sourceCredit'] }, { work: ['reply'] }] },
+  { name: 'a wake that only refuses a frame is journaled', frames: [{ work: ['forgedNine'] }, wake, wake] },
+  { name: 'two contradictory payment frames are refused beside honest work', frames: [{ work: ['contradictoryLocks', 'sourceCredit'] }, { work: ['reply'] }] },
+  { name: 'a refused frame without a payment leaves the record of one with a payment alone', frames: [{ work: ['forgedLockAndPayment'] }, { work: ['sourceCredit'] }] },
+  { name: 'a refused payment command takes the next command of its author along', frames: [{ work: ['badPaymentAndCredit'] }, { work: ['sourceCredit'] }] },
+  { name: 'two closes stay paired when one Account was busy for the first', twoOrders: true, frames: [
+    open, { work: ['pairReply'] }, { work: ['pairReply'] }, { work: ['sourceCredit'] }, { work: ['clearFirst'] }, { work: ['clearSecond'] },
+    { work: ['reply'] }, { work: ['pairReply'] }, { work: ['pairReply'] }, wake,
+  ] },
+  { name: 'the chain mines a batch that its Hub replaced', frames: [
+    { scans: { source: 'event' }, work: ['profile'] }, { work: ['transfer', 'broadcast'] }, { work: ['abortForTwoTransfers', 'broadcast'] }, { scans: { source: 'mined' }, work: ['profile'] },
+  ] },
+  { name: 'an approval waits for a proposal in flight', frames: [{ work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['approve'] }, { work: ['reply'] }] },
+];
+
+const word = (text: string): string => hexlify(toUtf8Bytes(text.padEnd(32, '.')));
+
+const PAYMENT_SECRET = word('payment');
+
+const certify = (state: EntityState, height: number): void => {
+  const jurisdictionRef = getJEventJurisdictionRef(state.config.jurisdiction);
+  state.lastFinalizedJHeight = height;
+  state.jHistoryFinality = {
+    jurisdictionRef, baseHeight: 0, finalizedThroughHeight: height, tipBlockHash: word(`block-${height}`), eventHistoryRoot: EMPTY_J_HISTORY_ROOT,
+    proposerSignerId: state.config.validators[0]!, proposerSignature: `0x${'00'.repeat(65)}`, entityHeight: 0,
+  };
+};
+
+const lock = (index: number) => ({
+  lockId: word(`lock-${index}`), hashlock: word(`lock-${index}`), tokenId: 1, amount: 1n, timelock: BigInt(TIMESTAMP + 1_000_000), revealBeforeHeight: 1_000,
+});
+const fillLockTable = (account: AccountReplica): void => {
+  account.state.locks = PersistentAccountStateMap.fromEntries('locks', Array.from({ length: LIMITS.MAX_ACCOUNT_HTLC_LOCKS }, (_, index) => [
+    lock(index).lockId, { ...lock(index), senderIsLeft: true, createdHeight: 0, createdTimestamp: TIMESTAMP },
+  ]));
+};
+
+const shapeHubs = (row: Case) => (source: EntityState, target: EntityState): void => {
+  for (const state of [source, target]) {
+    // As an import leaves them: one Hub may stay without a frame.
+    state.crontabState = initCrontab();
+    delete state.prevFrameHash;
+    if (row.certified) certify(state, (state === target && row.targetHeight) || 1);
+  }
+  if (!row.strangerTarget && !row.frames.some(frame => frame.work.includes('open'))) source.crossJurisdictionSwaps = new Map();
+  for (const [orderId, { routeHash: _replaced, ...route }] of row.strangerTarget ? [...source.crossJurisdictionSwaps!] : []) {
+    source.crossJurisdictionSwaps!.set(orderId, withCanonicalCrossJurisdictionRouteHash({
+      ...route, target: { ...route.target, counterpartyEntityId: word('stranger') },
+    }));
+  }
+  if (row.throughSource) {
+    const recipient = [...target.accounts.keys()][0]!;
+    const account = makeAccount(source.entityId, recipient, source.config.jurisdiction);
+    account.proofHeader.nextProofNonce = 1;
+    openWritableEntityAccounts(source).set(recipient, account);
+  }
+  if (!row.payment) return;
+  const [peer] = [...source.accounts.keys()];
+  const account = getTestAccountForWrite(source, peer!);
+  if (row.payment === 'locks-full') {
+    fillLockTable(account);
+    account.mempool.push({ type: 'htlc_lock', data: lock(LIMITS.MAX_ACCOUNT_HTLC_LOCKS) });
+    return;
+  }
+  const payment: AccountTx = { type: 'direct_payment', data: {
+    tokenId: 1, amount: row.payment === 'fits' ? 5n : UNPAYABLE, route: [peer!], deliveryMode: 'direct', fromEntityId: source.entityId, toEntityId: peer!,
+  } };
+  account.mempool.push(payment);
+};
+
+const hubState = (hub: FixtureRuntime, entityId: string): EntityState =>
+  [...hub.env.state.eReplicas.values()].find(replica => replica.entityId === entityId)!.state;
+
+const observe = (hub: FixtureRuntime, side: Hub, scan: Scan): RuntimeTx => {
+  const [entityId, signerId] = side === 'source' ? [hub.sourceEntityId, hub.sourceSignerId] : [hub.targetEntityId, hub.targetSignerId];
+  const state = hubState(hub, entityId);
+  const jurisdictionRef = getJEventJurisdictionRef(state.config.jurisdiction);
+  const base = state.lastFinalizedJHeight;
+  const jHeight = scan === 'base' ? base : base + 1;
+  const jBlockHash = word(`block-${jHeight}`);
+  const events: JurisdictionEvent[] = scan === 'base' || scan === 'header' ? [] : [{
+    blockNumber: jHeight, blockHash: jBlockHash, transactionHash: word(`tx-${jHeight}`), logIndex: 0,
+    ...(scan === 'reveal'
+      ? { type: 'SecretRevealed', data: { hashlock: hashHtlcSecret(PAYMENT_SECRET), revealer: entityId, secret: PAYMENT_SECRET } }
+      : scan === 'mined'
+      ? { type: 'HankoBatchProcessed', data: { entityId, batchHash: state.jBatchState!.supersededBatches![0]!.batchHash, nonce: 1 } }
+      : { type: 'ReserveUpdated', data: { entity: entityId, tokenId: 1, newBalance: '10' } }),
+  }];
+  return markLocalJAuthorityRuntimeTx({ type: 'observeJRange', data: {
+    entityId, signerId, jurisdictionRef, scannedThroughHeight: jHeight, tipBlockHash: jBlockHash,
+    headers: [{ jHeight, jBlockHash }],
+    blocks: events.length > 0 ? [{ jurisdictionRef, jHeight, jBlockHash, eventsHash: canonicalJurisdictionEventsHash(events), events }] : [],
+  } });
+};
+
+/** The payer knows the certified profiles on its route. */
+const announceRoute = async (user: FixtureRuntime, route: ReadonlyArray<readonly [FixtureRuntime, string, Partial<EntityState>?]>): Promise<void> => {
+  for (const [{ env }, entityId, seenAs] of route) {
+    const replica = [...env.state.eReplicas.values()].find(candidate => candidate.entityId === entityId)!;
+    const { signerId } = replica;
+    const state = { ...replica.state, ...seenAs };
+    const accounts = new Map([...state.accounts].map(([id, account]) => [id, { ...account, publicPinned: true }]));
+    const profile = buildLocalEntityProfile(env, { ...state, accounts, profile: { ...state.profile, name: 'route' } });
+    const digest = computeProfileHash(profile);
+    profile.metadata.profileHanko = await buildQuorumHanko(env, entityId, digest, [{ signerId, signature: signAccountFrame(env, signerId, digest) }], state.config);
+    user.env.gossip.announce(await signProfileRuntimeRoute(env, profile, signerId));
+  }
+  for (const [{ env }] of route) env.infrastructure!.observeOnlineEntityIds = ids => new Set(ids);
+};
+
+/** Account frames of a peer that no Account accepts: the Hub prepares their payments before it verifies them. */
+const forgedInput = (hub: FixtureRuntime, peer: string, ...frames: AccountTx[]): RoutedEntityInput => {
+  const { currentFrame, state } = hubState(hub, hub.sourceEntityId).accounts.get(peer)!;
+  hub.env.infrastructure!.observeOnlineEntityIds = ids => new Set(ids);
+  return { entityId: hub.sourceEntityId, signerId: hub.sourceSignerId, entityTxs: frames.map(tx => ({ type: 'accountInput', data: {
+    kind: 'ack_frame', fromEntityId: peer, toEntityId: hub.sourceEntityId, domain: state.domain, disputeConfig: state.disputeConfig,
+    proposal: { frameHanko: word('forged'), frame: {
+      height: currentFrame.height + 1, timestamp: TIMESTAMP, jHeight: 0, accountTxs: [tx],
+      prevFrameHash: currentFrame.stateHash || 'genesis', accountStateRoot: word('forged-root'), stateHash: word('forged-hash'),
+    } },
+  } })) };
+};
+const forgedLock = (amount: bigint): AccountTx => ({ type: 'htlc_lock', data: {
+  lockId: word('forged-lock'), hashlock: word('forged-lock'), tokenId: 1, amount, timelock: BigInt(TIMESTAMP + 100_000), revealBeforeHeight: 100,
+  envelope: { version: 'xln:htlc-opaque:aes-gcm', ciphertext: 'A'.repeat(64) },
+} });
+
+const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string) => {
+  const source = () => hubState(hub, hub.sourceEntityId);
+  const [sourceUser] = [...source().accounts.keys()] as [string];
+  const userSigner = [...user.env.state.eReplicas.values()].find(replica => replica.entityId === sourceUser)!.signerId;
+  const workspaceHash = () => source().accounts.get(sourceUser)!.state.settlementWorkspace!.workspaceHash;
+  const credit = (counterpartyEntityId: string): EntityTx => ({ type: 'extendCredit', data: { counterpartyEntityId, tokenId: 1, amount: 7n } });
+  const transfer = (amount: bigint): EntityTx => ({ type: 'r2r', data: { toEntityId: sourceUser, tokenId: 1, amount } });
+  const approve = (counterpartyEntityId: string): EntityTx => ({ type: 'settle_approve', data: { counterpartyEntityId, workspaceHash: workspaceHash() } });
+  const forgedPayment = (amount: bigint): AccountTx => ({ type: 'direct_payment', data: {
+    tokenId: 1, amount, route: [sourceUser, hub.sourceEntityId], fromEntityId: sourceUser, toEntityId: hub.sourceEntityId, deliveryMode: 'direct',
+  } });
+  const sourceHub = (...entityTxs: EntityTx[]): RoutedEntityInput[] => [{ entityId: hub.sourceEntityId, signerId: hub.sourceSignerId, entityTxs }];
+  const fromUser = async (entityInputs: RoutedEntityInput[]): Promise<RoutedEntityInput[]> =>
+    withSourceFrame((await applyRuntimeInput(user.env, { runtimeTxs: [], entityInputs })).entityOutbox.filter(output => !isTriggerOnlyOutput(output)), user.env, hub.env);
+  const toUser = (outputs: readonly RoutedEntityInput[]) => withSourceFrame(outputs, hub.env, user.env);
+  return async (kind: Work, sentTo: (entityId: string) => readonly RoutedEntityInput[]): Promise<RoutedEntityInput[]> => {
+    switch (kind) {
+      case 'open': return [materializeInput(hub, [...source().crossJurisdictionSwaps!.values()]
+        .map(intent => buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: SEED, now: TIMESTAMP })))];
+      case 'credit': return [{ entityId: hub.targetEntityId, signerId: hub.targetSignerId, entityTxs: [credit(targetUser)] }];
+      case 'wake': return sourceHub();
+      case 'sourceCredit': return sourceHub(credit(sourceUser));
+      case 'transfer': return sourceHub(transfer(2n));
+      case 'broadcast': return sourceHub({ type: 'j_broadcast', data: {} });
+      // The second batch takes the nonce of the first and pays the first transfer too.
+      case 'abortForTwoTransfers': return sourceHub({ type: 'j_abort_sent_batch', data: { requeueToCurrent: false } }, transfer(2n), transfer(3n));
+      case 'propose':
+      case 'proposeAndSubmit': return sourceHub({ type: 'settle_propose', data: {
+        counterpartyEntityId: sourceUser, executorIsLeft: hub.sourceEntityId < sourceUser, memo: 'j-range',
+        ops: [{ type: 'forgive', leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
+        ...(kind === 'proposeAndSubmit' ? { continuation: { actions: [], broadcast: false } } : {}),
+      } });
+      case 'openBook':
+        for (const replica of hub.env.state.jReplicas.values()) replica.tokenRegistry = BOOK_TOKENS;
+        return sourceHub({ type: 'initOrderbookExt', data: {
+        name: 'source', spreadDistribution: { makerBps: 0, takerBps: 10_000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
+        referenceTokenId: 1, usdQuoteAuthorityEntityId: hub.sourceEntityId, minTradeSize: 1n, supportedPairs: ['1/2'],
+      } });
+      case 'userOffer': return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [
+        { type: 'extendCredit', data: { counterpartyEntityId: hub.sourceEntityId, tokenId: 2, amount: 10n ** 18n } },
+        { type: 'placeSwapOffer', data: { counterpartyEntityId: hub.sourceEntityId, offerId: 'resting', giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 2_500n * 10n ** 6n,
+        wantTokenId: 2, wantTokenDecimals: 18, wantAmount: 10n ** 18n, maxFee: 0n, minNetReceive: 10n ** 18n } },
+      ] }]);
+      case 'userApproveAndCancel': return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [
+        approve(hub.sourceEntityId), { type: 'proposeCancelSwap', data: { counterpartyEntityId: hub.sourceEntityId, offerId: 'resting' } },
+      ] }]);
+      case 'approve': return sourceHub(approve(sourceUser));
+      case 'approveAndCredit': return sourceHub(approve(sourceUser), credit(sourceUser));
+      // This Hub has no bank terms, so it refuses the frame before any worker runs it.
+      case 'forgedSavings': return [forgedInput(hub, sourceUser, { type: 'lending_fund', data: {
+        positionId: 'forged', hubEntityId: hub.sourceEntityId, lenderEntityId: sourceUser, tokenId: 1, amount: 1n, termId: '1d', interestBps: 1,
+      } })];
+      case 'forgedLock': return [forgedInput(hub, sourceUser, forgedLock(10n))];
+      // One flush refuses eight; the ninth waits for the next one.
+      case 'forgedNine': return [forgedInput(hub, sourceUser, ...Array.from({ length: 9 }, (_, index) => forgedPayment(BigInt(index + 1))))];
+      case 'contradictoryLocks': return [forgedInput(hub, sourceUser, forgedLock(10n), forgedLock(11n))];
+      case 'forgedLockAndPayment': return [forgedInput(hub, sourceUser, forgedLock(10n), forgedPayment(1n))];
+      case 'badPaymentAndCredit': {
+        await announceRoute(hub, [[hub, hub.sourceEntityId], [user, sourceUser]]);
+        const sign = (state: EntityState, tx: EntityTx) => prepareLocallyAuthoredEntityTxs(hub.env, state, hub.sourceSignerId, [tx])[0] as Extract<EntityTx, { type: 'entityCommand' }>;
+        const payment = sign(source(), { type: 'htlcPayment', data: {
+          targetEntityId: sourceUser, tokenId: 1, amount: 5n, maxSenderDebit: 5n, route: [hub.sourceEntityId, sourceUser], deliveryMode: 'instant', hashlock: word('unknown'),
+        } });
+        return sourceHub(payment, sign(advanceEntityCommandNonce(source(), payment.data), credit(sourceUser)));
+      }
+      case 'dispute': return sourceHub({ type: 'prepareDispute', data: { counterpartyEntityId: sourceUser } });
+      case 'profile': return sourceHub({ type: 'profile-update', data: { profile: { entityId: hub.sourceEntityId, bio: 'hub' } } });
+      case 'resend':
+        await announceRoute(hub, [[user, sourceUser]]);
+        return createProposeAccountsNowInputs(hub.env, user.env.runtimeId!);
+      case 'targetDispute': return [{ entityId: hub.targetEntityId, signerId: hub.targetSignerId, entityTxs: [{ type: 'prepareDispute', data: { counterpartyEntityId: targetUser } }] }];
+      case 'reply': return fromUser(toUser(sentTo(sourceUser)));
+      case 'pairReply': {
+        const { inputs } = await admitAtomicCrossJAccountInputs(user.env, toUser([...sentTo(sourceUser), ...sentTo(targetUser)]), false);
+        const [pair] = selectPotentialCrossJAccountInputPairs(inputs);
+        const acks = (await fromUser(inputs)).map(ack => ({ ...ack, atomicCrossJurisdictionPair: { phase: 'ack' as const, pairKey: pair!.pairKey } }));
+        return (await admitAtomicCrossJAccountInputs(hub.env, acks, false)).inputs;
+      }
+      case 'clearFirst':
+      case 'clearSecond': {
+        const orderId = [...source().crossJurisdictionSwaps!.keys()].sort()[kind === 'clearFirst' ? 0 : 1]!;
+        return sourceHub({ type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true } });
+      }
+      case 'targetReply': return fromUser(toUser(sentTo(targetUser)));
+      case 'targetPaysAll': {
+        const account = hubState(hub, hub.targetEntityId).accounts.get(targetUser)!;
+        const amount = deriveDelta(account.state.deltas.get(1)!, hub.targetEntityId < targetUser).outCapacity;
+        return [{ entityId: hub.targetEntityId, signerId: hub.targetSignerId, entityTxs: [{ type: 'directPayment', data: {
+          targetEntityId: targetUser, tokenId: 1, amount, route: [hub.targetEntityId, targetUser], deliveryMode: 'direct',
+        } }] }];
+      }
+      case 'userCredit': return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [credit(hub.sourceEntityId)] }]);
+      case 'userPay':
+        await announceRoute(user, [[user, sourceUser], [hub, hub.sourceEntityId]]);
+        return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [withDeterministicHtlcTestSecret({ type: 'htlcPayment', data: {
+          targetEntityId: hub.sourceEntityId, tokenId: 1, amount: 5n, maxSenderDebit: 5n, route: [sourceUser, hub.sourceEntityId], deliveryMode: 'instant',
+        } }, PAYMENT_SECRET)] }]);
+      case 'userPayThrough': {
+        // The target user has an Account on the source chain too.
+        const recipient = [user, targetUser, {
+          config: { ...hubState(user, targetUser).config, jurisdiction: source().config.jurisdiction! },
+          accounts: new Map([[hub.sourceEntityId, makeAccount(targetUser, hub.sourceEntityId, source().config.jurisdiction)]]),
+        }] as const;
+        await announceRoute(hub, [recipient]);
+        await announceRoute(user, [[user, sourceUser], [hub, hub.sourceEntityId], recipient]);
+        return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [withDeterministicHtlcTestSecret({ type: 'htlcPayment', data: {
+          targetEntityId: targetUser, tokenId: 1, amount: 1_000n, maxSenderDebit: 2_000n, route: [sourceUser, hub.sourceEntityId, targetUser], deliveryMode: 'instant',
+        } }, PAYMENT_SECRET)] }]);
+      }
+      case 'userApprove': return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [approve(hub.sourceEntityId)] }]);
+    }
+  };
+};
+
+const runCase = async (row: Case) => {
+  const { hub, user, route, initial } = buildFixtureRuntimes(row.twoOrders && 10n ** 30n, shapeHubs(row));
+  if (row.payment === 'locks-full') fillLockTable(getTestAccountForWrite(hubState(user, route.source.entityId), hub.sourceEntityId));
+  const work = buildWork(hub, user, route.target.counterpartyEntityId);
+  const lastSent = new Map<string, RoutedEntityInput[]>();
+  const sentTo = (entityId: string) => lastSent.get(entityId) ?? [];
+  const frames = [];
+  for (const frame of row.frames) {
+    const runtimeTxs = (['source', 'target'] as const).flatMap(side => frame.scans?.[side] ? [observe(hub, side, frame.scans[side])] : []);
+    const heightBefore = hub.env.state.height;
+    beginRuntimeParityEvidence(hub.env);
+    const written = new Map<string, RuntimeOverlayRecord>();
+    hub.env.infrastructure!.currentStorageOverlayMarks = written;
+    const entityInputs = [];
+    for (const kind of frame.work) entityInputs.push(...await work(kind, sentTo));
+    const result = await applyRuntimeInput(hub.env, { runtimeTxs, entityInputs });
+    // A bare wake of the own Entity stays in memory (`planEntityOutputs`).
+    const outputs = result.entityOutbox.filter(output => !isTriggerOnlyOutput(output));
+    for (const { entityId } of outputs) lastSent.set(entityId, outputs.filter(output => output.entityId === entityId));
+    const { entityFrames } = finishRuntimeParityEvidence(hub.env);
+    clearRuntimeFrameEvents(hub.env);
+    frames.push({
+      // A wake that found nothing to do writes no Runtime frame.
+      ...(hub.env.state.height === heightBefore ? { idle: true } : {}),
+      runtimeTxs,
+      canonicalEntityInputs: result.appliedRuntimeInput.entityInputs,
+      ...(result.appliedRuntimeInput.failedEntityProposals ? { failedEntityProposals: result.appliedRuntimeInput.failedEntityProposals } : {}),
+      entityContexts: [...result.entityContexts],
+      entityFrames: entityFrames.map(({ entityId, link }) => ({
+        entityId, height: link.frame.height, hash: link.frame.hash, txTypes: link.frame.txs.map(tx => tx.type), jPrefix: Boolean(link.frame.jPrefixCertificate),
+      })),
+      // Whom the next loop pass wakes: an opening that cannot go yet wakes nobody.
+      accountWakes: collectReplicaMempoolWakeInputs(hub.env).accountInputs.map(({ entityId }) => entityId),
+      // The frame record names every Account that the frame wrote, in this order.
+      touchedAccounts: [...storageRefsFromOverlay([...written.values()]).touchedAccounts.values()]
+        .map(ref => ref.family === 'account' && { entityId: ref.entityId, counterpartyId: ref.counterpartyId }),
+      outbox: prepareRuntimeOutputRows(hub.env.state.height, bindOutputsForWal(outputs, hub.env, user.env)).commitment,
+      canonicalRuntimeStateHash: computeCanonicalStateHashFromEnv(hub.env),
+      // The first journal frame is a checkpoint and commits whole replicas.
+      replicaMetaDigest: (hub.env.state.height === 1 ? buildStorageReplicaMetaCommitment : buildStorageLiveReplicaMetaCommitment)(hub.env).digest,
+    });
+  }
+  const users = initial.user.entities.map(({ entityId, signerId }) => ({ entityId, signerId }));
+  const setup = { seed: SEED, timestamp: TIMESTAMP, route, initial: { hub: initial.hub, user: { entities: users } }, hubRuntimeId: hub.env.runtimeId, userRuntimeId: user.env.runtimeId };
+  await hub.accountAuthority.close();
+  await user.accountAuthority.close();
+  return { name: row.name, setup, frames };
+};
+
+/** A due J range against the work that one Runtime frame derives: sibling commands and Account-only frames. */
+export const executeJRangeVector = async () => {
+  const setups: Awaited<ReturnType<typeof runCase>>['setup'][] = [];
+  const cases = [];
+  for (const row of CASES) {
+    const { setup, ...executed } = await runCase(row);
+    const known = setups.findIndex(candidate => safeStringify(candidate) === safeStringify(setup));
+    cases.push({ ...executed, setup: known < 0 ? setups.push(setup) - 1 : known });
+  }
+  return { version: 1, canonicalSource: 'TypeScript Runtime: due J range and derived local work', setups, cases };
+};

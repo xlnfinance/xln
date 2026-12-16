@@ -49,7 +49,7 @@ fn canonical_digest(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
 }
 
-fn compare_utf16(left: &str, right: &str) -> std::cmp::Ordering {
+pub(crate) fn compare_utf16(left: &str, right: &str) -> std::cmp::Ordering {
     left.encode_utf16().cmp(right.encode_utf16())
 }
 
@@ -197,6 +197,7 @@ pub use production::{
     build_entity_hash_manifest, build_required_j_prefix_certificate, certify_entity_transition,
     certify_single_signer_entity_frame, compute_entity_events_parity_digest,
     compute_entity_frame_hash, decode_propose_accounts_now, encode_entity_frame_context,
-    is_entity_owned_consensus_field, measure_entity_frame_tx_bytes, measure_entity_frame_wire,
-    project_entity_consensus_sections, sign_j_event_range,
+    entity_requires_j_prefix_certificate, is_entity_owned_consensus_field,
+    measure_entity_frame_tx_bytes, measure_entity_frame_wire, project_entity_consensus_sections,
+    sign_j_event_range,
 };

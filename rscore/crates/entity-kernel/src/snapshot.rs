@@ -133,11 +133,19 @@ pub fn hydrate_cross_jurisdiction_offers(
             _ => None,
         };
         let status = text("status").ok_or_else(|| invalid("CROSS_J_ADMISSION_STATUS"))?;
-        if status == "closed" {
-            continue;
-        }
-        if !matches!(status, "admitted" | "resolving") || text("bookOwnerEntityId") != Some(owner) {
+        if !matches!(status, "admitted" | "resolving" | "closed")
+            || text("bookOwnerEntityId") != Some(owner)
+        {
             return Err(invalid("CROSS_J_ADMISSION_OWNER_OR_STATUS"));
+        }
+        // The Account keeps the offer it opened with until the pair clears; the
+        // admission alone follows fills and closes, as the live index does.
+        if status == "closed" {
+            if let Some((account, order)) = primary_key.rsplit_once(':') {
+                let closed = (account.to_string(), order.to_string());
+                book.offers.remove(&closed);
+            }
+            continue;
         }
         let route = field("route").ok_or_else(|| invalid("CROSS_J_ADMISSION_ROUTE"))?;
         let (account_id, offer) = crate::cross_j::cross_jurisdiction_working_offer(route)?;
@@ -148,28 +156,21 @@ pub fn hydrate_cross_jurisdiction_offers(
             return Err(invalid("CROSS_J_ADMISSION_IDENTITY"));
         }
         let key = (account_id, offer.offer_id.clone());
-        if let Some(existing) = book.offers.get(&key) {
-            let existing_route = existing
-                .cross_jurisdiction
-                .as_ref()
-                .ok_or_else(|| invalid("CROSS_J_ADMISSION_OFFER_CONFLICT"))?;
-            let canonical = |value: &CanonicalValue| {
-                xln_rscore_protocol::encode_canonical_consensus_bytes(value)
-                    .map_err(|error| invalid(format!("CROSS_J_ADMISSION_ROUTE_ENCODING:{error}")))
-            };
-            let mut comparable = existing.clone();
-            comparable.cross_jurisdiction = offer.cross_jurisdiction.clone();
-            if comparable != offer || canonical(existing_route)? != canonical(route)? {
-                return Err(invalid("CROSS_J_ADMISSION_OFFER_CONFLICT"));
-            }
-        } else {
-            book.offers.insert(key.clone(), offer);
+        let opened = book.offers.remove(&key);
+        if opened.is_some_and(|opened| route_hash(&opened) != route_hash(&offer)) {
+            return Err(invalid("CROSS_J_ADMISSION_OFFER_CONFLICT"));
         }
+        book.offers.insert(key.clone(), offer);
         if status == "resolving" {
             book.resolving_offers.insert(key);
         }
     }
     Ok(())
+}
+
+fn route_hash(offer: &crate::SameJOffer) -> Option<&str> {
+    let route = offer.cross_jurisdiction.as_ref()?;
+    route.text_field("routeHash")
 }
 
 fn invalid(detail: impl Into<String>) -> EntityKernelError {

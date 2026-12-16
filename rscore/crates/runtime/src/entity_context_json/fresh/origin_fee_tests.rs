@@ -46,7 +46,6 @@ fn captured_multihop_prepare_rejects_fee_above_sender_limit() {
         local_financial_txs: &[],
         originated_j_heights: &BTreeMap::new(),
         timestamp: 101,
-        finalized_j_height: 7,
     };
     let error = prepare(&tx, &mut request, &profiles).expect_err("over-limit quote rejected");
     assert!(
@@ -56,14 +55,11 @@ fn captured_multihop_prepare_rejects_fee_above_sender_limit() {
         ),
         "{error}"
     );
-    // Exact-limit input passes the fee gate. This fixture deliberately lacks
-    // the source routing profile: that infrastructure error must remain fatal,
-    // rather than being mislabeled as a sender rejection. No full-route success
-    // is claimed by this focused captured-quote boundary.
+    // Exact-limit input passes the fee gate and stops at the first unknown
+    // Profile: a hop nobody advertised refuses the payment, not the Runtime.
     tx.max_sender_debit = quoted;
     assert!(matches!(
         prepare(&tx, &mut request, &profiles),
-        Err(FreshEntityContextError::HtlcInfrastructureInvalid(reason))
-            if reason == format!("ORIGIN:PROFILE_MISSING:{source}")
+        Err(FreshEntityContextError::OriginRejected("PROFILE_MISSING"))
     ));
 }

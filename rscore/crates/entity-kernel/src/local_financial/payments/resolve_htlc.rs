@@ -66,6 +66,7 @@ pub(super) fn apply(
             secret_ack_pending: false,
             secret_ack_started_at: None,
             secret_ack_deadline_at: None,
+            revealed_on_chain: false,
             pending_fee: None,
             created_timestamp: state.timestamp,
         });
@@ -165,6 +166,7 @@ mod tests {
             secret_ack_pending: false,
             secret_ack_started_at: None,
             secret_ack_deadline_at: None,
+            revealed_on_chain: false,
             pending_fee: None,
             created_timestamp: 1,
         };

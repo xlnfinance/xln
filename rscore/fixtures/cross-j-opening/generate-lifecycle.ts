@@ -3,12 +3,21 @@ import { join } from 'node:path';
 
 import { safeStringify } from '../../../core/protocol/serialization';
 import { encodeBuffer } from '../../../core/node/storage/codec/codec';
-import { executeCrossJOpeningLifecycleVector } from './lifecycle';
+import { executeJRangeVector } from './j-range';
+import { executeCrossJContestedOpeningVector, executeCrossJOpeningLifecycleVector } from './lifecycle';
 
 const target = join(import.meta.dir, 'lifecycle-v1.json');
 const fixture = await executeCrossJOpeningLifecycleVector();
 await writeFile(target, `${safeStringify(fixture, 2)}\n`, 'utf8');
 process.stdout.write(`${target}\n`);
+
+const contestedTarget = join(import.meta.dir, 'contested-v1.json');
+await writeFile(contestedTarget, `${safeStringify(await executeCrossJContestedOpeningVector(), 2)}\n`, 'utf8');
+process.stdout.write(`${contestedTarget}\n`);
+
+const jRangeTarget = join(import.meta.dir, 'j-range-v1.json');
+await writeFile(jRangeTarget, `${safeStringify(await executeJRangeVector(), 2)}\n`, 'utf8');
+process.stdout.write(`${jRangeTarget}\n`);
 
 // Rebuild the captured incomplete-cohort shape with current signed proposals;
 // never patch fields into obsolete signed frames. Only the retry's Runtime

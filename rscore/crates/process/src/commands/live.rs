@@ -25,8 +25,12 @@ use xln_rscore_runtime::{
     RuntimeEntityReplica, RuntimeEntityState, RuntimeReplica,
 };
 
+#[path = "live_account_heads.rs"]
+mod account_heads;
 #[path = "live_cross_state.rs"]
 mod cross_state;
+#[path = "live_secrets.rs"]
+mod secrets;
 
 fn argument(args: &[String], name: &str) -> Result<String, String> {
     let index = args
@@ -840,6 +844,8 @@ fn http_snapshot(
                 "name": state.entity.profile.name,
                 "primary": key == primary_entity_key,
                 "isHub": state.entity.profile.is_hub,
+                "hubConfigured": state.entity.hub_rebalance_config.is_some()
+                    && state.entity.orderbook.is_some(),
                 "jurisdictionName": jurisdiction_name,
                 "chainId": chain_id,
             }))
@@ -1052,28 +1058,11 @@ fn routes(path: &Path) -> Result<EntityRouteTable, String> {
     EntityRouteTable::new(routes).map_err(|error| format!("RRS_RUNTIME_ROUTES:{error}"))
 }
 
-fn secret_key(path: &Path) -> Result<[u8; 32], String> {
-    let value = std::fs::read_to_string(path)
-        .map_err(|error| format!("RRS_RUNTIME_HTLC_SECRET_READ:{error}"))?;
-    let value = value.trim();
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() == 64)
-        .filter(|_| value == value.to_ascii_lowercase())
-        .ok_or_else(|| "RRS_RUNTIME_HTLC_SECRET_FORMAT".to_string())?;
-    let mut output = [0_u8; 32];
-    hex::decode_to_slice(payload, &mut output)
-        .map_err(|_| "RRS_RUNTIME_HTLC_SECRET_FORMAT".to_string())?;
-    Ok(output)
-}
-
 pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
     let native_database = PathBuf::from(argument(&args, "--native-db")?);
-    let runtime_seed_file = PathBuf::from(argument(&args, "--runtime-seed-file")?);
-    let entity_encryption_private_key = secret_key(&PathBuf::from(argument(
-        &args,
-        "--entity-encryption-private-key-file",
-    )?))?;
+    let secrets = secrets::load(&args)?;
+    let runtime_seed = secrets.runtime_seed.trim();
+    let entity_encryption_private_key = secrets.entity_encryption_private_key;
     let runtime_signer_label = argument(&args, "--runtime-signer-label")?;
     let entity_signer_label = argument(&args, "--entity-signer-label")?;
     let primary_entity_id = parse_hex32(
@@ -1091,12 +1080,6 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
     let workers = optional_usize(&args, "--workers", 8)?;
     let frame_wait_ms = optional_usize(&args, "--frame-wait-ms", 1)?;
     let metrics_ms = optional_usize(&args, "--metrics-ms", 1_000)?;
-    let runtime_seed = std::fs::read_to_string(runtime_seed_file)
-        .map_err(|error| format!("RRS_RUNTIME_SEED_READ:{error}"))?;
-    let runtime_seed = runtime_seed.trim();
-    if runtime_seed.is_empty() {
-        return Err("RRS_RUNTIME_SEED_EMPTY".into());
-    }
     let entity_signer_key = derive_signer_key(runtime_seed, &entity_signer_label)
         .map_err(|error| format!("RRS_RUNTIME_ENTITY_SIGNER_KEY:{error}"))?;
     let local_entity_signer_id = bytes_hex(
@@ -1251,15 +1234,25 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
         )?,
         http_command_sender,
     )?;
-    let http_state = match xln_rscore_process::runtime_adapter::config::inherited_auth(
-        runtime_seed,
-        service
-            .processor()
-            .replica()
-            .map_err(|e| e.to_string())?
-            .durable
-            .runtime_id(),
-    )? {
+    let http_state = if secrets.managed()
+        && name == "H1"
+        && api_address.ip().is_loopback()
+        && bind_address.ip().is_loopback()
+    {
+        http_state.with_managed_h1(
+            primary_entity_id,
+            account_heads::capture(&mut service, &primary_entity_key)?,
+        )?
+    } else {
+        http_state
+    };
+    let runtime_id = service
+        .processor()
+        .replica()
+        .map_err(|e| e.to_string())?
+        .durable
+        .runtime_id();
+    let http_state = match secrets.adapter_auth(runtime_id)? {
         Some(config) => http_state.with_adapter(config),
         None => http_state,
     };
@@ -1301,15 +1294,13 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
     );
     let mut metric_started = Instant::now();
     let mut frames = 0_u64;
-    let mut outputs = 0_u64;
-    let mut envelopes = 0_u64;
+    let mut previous_outputs = 0_usize;
+    let mut previous_envelopes = 0_usize;
     let mut apply_micros = 0_u128;
     let mut projection_micros = 0_u128;
     let mut storage_micros = 0_u128;
     let mut publication_micros = 0_u128;
     let mut total_frames = 0_u64;
-    let mut total_outputs = 0_u64;
-    let mut total_envelopes = 0_u64;
     let mut total_apply_micros = 0_u128;
     let mut total_projection_micros = 0_u128;
     let mut total_storage_micros = 0_u128;
@@ -1403,6 +1394,23 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
                         .filter(|_| service.processor().replica().is_err())
                         .cloned();
                     let _ = work.reply.send(result);
+                    if let Some(error) = fatal {
+                        return Err(format!("RRS_RUNTIME_FATAL:{error}"));
+                    }
+                    return Ok(None);
+                }
+                Some(RuntimeHttpCommand::AccountHeads {
+                    counterparties,
+                    response,
+                }) => {
+                    let result =
+                        account_heads::read(&mut service, &primary_entity_key, counterparties);
+                    let fatal = result
+                        .as_ref()
+                        .err()
+                        .filter(|_| service.processor().replica().is_err())
+                        .cloned();
+                    let _ = response.send(result);
                     if let Some(error) = fatal {
                         return Err(format!("RRS_RUNTIME_FATAL:{error}"));
                     }
@@ -1613,11 +1621,21 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
         let local_command_committed = local_apply
             .as_ref()
             .map(|(_, _, committed)| committed.clone());
+        // Return the native writer failure to the waiting local controller
+        // before dropping the reply channel and shutting down the HTTP loop.
+        let local_failure = |error: xln_rscore_runtime::ResidentRuntimeServiceError| {
+            let message = format!("RRS_RUNTIME_FATAL:{error}");
+            if let Some(reply) = &local_command_committed {
+                eprintln!("{message}");
+                let _ = reply.send(Err("RRS_RUNTIME_WRITER_FAILED".to_string()));
+            }
+            message
+        };
         let report = match local_apply {
             Some((_, entity_inputs, _)) => service.process_local_entity_inputs(entity_inputs),
             None => service.process_next(wait),
         }
-        .map_err(|error| format!("RRS_RUNTIME_FATAL:{error}"))?;
+        .map_err(&local_failure)?;
         if report.is_none()
             && let Some(command_id) = local_command_id.as_ref()
         {
@@ -1637,9 +1655,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
                     .as_ref()
                     .map(|commitments| commitments.height)
                     .ok_or_else(|| format!("RRS_RUNTIME_LOCAL_COMMAND_IDLE:{command_id}"))?;
-                service
-                    .sync_committed()
-                    .map_err(|error| format!("RRS_RUNTIME_FATAL:{error}"))?;
+                service.sync_committed().map_err(local_failure)?;
                 let committed = local_command_committed
                     .ok_or_else(|| format!("RRS_RUNTIME_LOCAL_COMMAND_REPLY:{command_id}"))?;
                 // The Runtime frame is already durable. HTTP delivery is a
@@ -1649,18 +1665,6 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
             frames = frames
                 .checked_add(1)
                 .ok_or_else(|| "RRS_RUNTIME_METRIC_OVERFLOW:frames".to_string())?;
-            outputs = outputs
-                .checked_add(
-                    u64::try_from(report.outputs_published)
-                        .map_err(|_| "RRS_RUNTIME_METRIC_OVERFLOW:outputs".to_string())?,
-                )
-                .ok_or_else(|| "RRS_RUNTIME_METRIC_OVERFLOW:outputs".to_string())?;
-            envelopes = envelopes
-                .checked_add(
-                    u64::try_from(report.envelopes_published)
-                        .map_err(|_| "RRS_RUNTIME_METRIC_OVERFLOW:envelopes".to_string())?,
-                )
-                .ok_or_else(|| "RRS_RUNTIME_METRIC_OVERFLOW:envelopes".to_string())?;
             apply_micros = apply_micros.saturating_add(report.timings.apply.as_micros());
             projection_micros =
                 projection_micros.saturating_add(report.timings.projection.as_micros());
@@ -1668,14 +1672,6 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
             publication_micros =
                 publication_micros.saturating_add(report.timings.publication.as_micros());
             total_frames = total_frames.saturating_add(1);
-            total_outputs = total_outputs.saturating_add(
-                u64::try_from(report.outputs_published)
-                    .map_err(|_| "RRS_RUNTIME_METRIC_OVERFLOW:totalOutputs".to_string())?,
-            );
-            total_envelopes = total_envelopes.saturating_add(
-                u64::try_from(report.envelopes_published)
-                    .map_err(|_| "RRS_RUNTIME_METRIC_OVERFLOW:totalEnvelopes".to_string())?,
-            );
             total_apply_micros =
                 total_apply_micros.saturating_add(report.timings.apply.as_micros());
             total_projection_micros =
@@ -1833,6 +1829,12 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
             )
         {
             let elapsed = metric_started.elapsed();
+            // Capture before reading queues. Re-serving this snapshot over HTTP
+            // must never imply that the counters were sampled again.
+            let sampled_at_unix_micros = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| "RRS_RUNTIME_METRIC_CLOCK_BEFORE_EPOCH".to_string())?
+                .as_micros();
             let ingress = service.ingress_metrics();
             let (backlog, retained_wal_bytes) = service
                 .processor()
@@ -2027,6 +2029,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
                 &mut metric_object,
                 serde_json::json!({
                     "status": "metrics",
+                    "sampledAtUnixMicros": sampled_at_unix_micros,
                     "windowMs": elapsed.as_millis(),
                     "height": height,
                     "frames": frames,
@@ -2043,8 +2046,8 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
                     "openSessions": ingress.open_sessions,
                     "lastSessionError": service.last_session_error(),
                     "queueRejections": ingress.queue_rejections,
-                    "outputsPublished": outputs,
-                    "envelopesPublished": envelopes,
+                    "outputsPublished": backlog.total_rows_published - previous_outputs,
+                    "envelopesPublished": backlog.total_envelopes_published - previous_envelopes,
                     "outboxTargetsPending": backlog.targets,
                     "outboxRowsPending": backlog.rows,
                     "outboxBytesPending": backlog.bytes,
@@ -2077,8 +2080,8 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
                     "storageMicros": storage_micros,
                     "publicationMicros": publication_micros,
                     "totalFrames": total_frames,
-                    "totalOutputsPublished": total_outputs,
-                    "totalEnvelopesPublished": total_envelopes,
+                    "totalOutputsPublished": backlog.total_rows_published,
+                    "totalEnvelopesPublished": backlog.total_envelopes_published,
                     "totalApplyMicros": total_apply_micros,
                     "totalProjectionMicros": total_projection_micros,
                     "totalStorageMicros": total_storage_micros,
@@ -2182,8 +2185,8 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
             )?)?;
             metric_started = Instant::now();
             frames = 0;
-            outputs = 0;
-            envelopes = 0;
+            previous_outputs = backlog.total_rows_published;
+            previous_envelopes = backlog.total_envelopes_published;
             apply_micros = 0;
             projection_micros = 0;
             storage_micros = 0;

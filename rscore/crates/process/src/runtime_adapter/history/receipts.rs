@@ -151,9 +151,7 @@ pub fn read(
     let mut restored = restore_decoded_runtime_checkpoint(decoded).map_err(error)?;
     let mut observed = checkpoint;
     for source in sources.wal.into_iter().take_while(|f| f.height() <= page) {
-        let frame =
-            decode_concrete_runtime_wal_frame(&source, restored.replica.state.finalized_j_height)
-                .map_err(error)?;
+        let frame = decode_concrete_runtime_wal_frame(&source).map_err(error)?;
         reconcile_runtime_input_with_resident_queue(&frame.input, &mut restored.replica.mempool);
         let mut result = Ok(());
         restored = replay_decoded_runtime_wal_observed(

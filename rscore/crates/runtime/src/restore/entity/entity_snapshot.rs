@@ -343,6 +343,7 @@ fn paybook_entries(
                 "secretAckPending",
                 "secretAckStartedAt",
                 "secretAckDeadlineAt",
+                "revealedOnChain",
                 "pendingFee",
                 "createdTimestamp",
             ],
@@ -394,6 +395,10 @@ fn paybook_entries(
             secret_ack_deadline_at: optional(route.get("secretAckDeadlineAt"), |value| {
                 unsigned(value, "route.secretAckDeadlineAt")
             })?,
+            revealed_on_chain: route
+                .get("revealedOnChain")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             pending_fee: optional(route.get("pendingFee"), |value| {
                 bigint(value, "route.pendingFee")
             })?,

@@ -98,8 +98,7 @@ pub(crate) fn renewals(
         return Ok(Vec::new());
     };
     let mut queued = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::new();
+    let mut candidates = Vec::new();
     for (_, v) in &book.savings {
         if text(v, "status")? == "queued" {
             queued.insert((text(v, "lenderEntityId")?, number(v, "tokenId")?));
@@ -110,7 +109,6 @@ pub(crate) fn renewals(
         let token = number(v, "tokenId")?;
         if text(v, "termId")? != "demand"
             || text(v, "status")? != "open"
-            || seen.contains(peer)
             || queued.contains(&(peer, token))
         {
             continue;
@@ -156,12 +154,10 @@ pub(crate) fn renewals(
         if extra > 0.into() && &extra > capacity {
             continue;
         }
-        if trigger <= state.timestamp {
-            seen.insert(peer);
-        }
-        out.push((
+        candidates.push((
             trigger,
-            peer.into(),
+            text(v, "positionId")?,
+            peer,
             AccountTx::LendingRate {
                 position_id: text(v, "positionId")?.into(),
                 hub_entity_id: state.entity_id.clone(),
@@ -172,7 +168,16 @@ pub(crate) fn renewals(
             },
         ));
     }
-    Ok(out)
+    // The earliest trigger claims the single due slot of its Account.
+    candidates.sort_by_key(|(trigger, position, _, _)| (*trigger, *position));
+    let mut due = BTreeSet::new();
+    Ok(candidates
+        .into_iter()
+        .filter(|(trigger, _, peer, _)| {
+            !due.contains(peer) && (*trigger > state.timestamp || due.insert(*peer))
+        })
+        .map(|(trigger, _, peer, tx)| (trigger, peer.to_string(), tx))
+        .collect())
 }
 
 pub(crate) fn overdue(state: &EntityStateSlice) -> Result<Vec<super::OverdueLendingLoan>, E> {

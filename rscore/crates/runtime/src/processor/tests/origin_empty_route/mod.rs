@@ -1,7 +1,6 @@
-#[path = "origin_invalid_hashlock.rs"]
 mod invalid;
-#[path = "origin_empty_route_replay.rs"]
 mod replay;
+
 use super::*;
 use crate::InboundHtlcInfrastructure;
 use crate::signed_profile::{ProfileTransportIdentity, signed_entity_profile};

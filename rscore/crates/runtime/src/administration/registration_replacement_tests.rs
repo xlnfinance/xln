@@ -17,7 +17,7 @@ fn actual_native_replacement_wal_decodes() {
     let fixture = vector();
     let raw = hex::decode(fixture["walFrameHex"].as_str().unwrap()).unwrap();
     let source = ConcreteWalSource::new(2, raw, BTreeMap::new(), vec![]).unwrap();
-    decode_concrete_runtime_wal_frame(&source, 0).unwrap();
+    decode_concrete_runtime_wal_frame(&source).unwrap();
 }
 
 #[test]

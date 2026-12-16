@@ -1,0 +1,181 @@
+//! Rust replay of `rscore/fixtures/account-semantics/refusals.ts`: the exact
+//! text of every refusal a peer can sign into the Account leaf, and who may
+//! sign what while a settlement is released.
+
+use serde::Deserialize;
+use serde_json::Value;
+use xln_rscore_engine::{
+    AccountDisputeConfig, AccountDomain, AccountExecutionContext, AccountIdentity, AccountReplica,
+    AccountState, AccountVerdict, Delta, DepositoryAddress, EntityId, SequentialAccountEngine,
+    SettlementExecutionContext, Side, TokenId, WatchSeed, build_settlement_hanko_draft,
+};
+use xln_rscore_runtime::decode_account_tx_json;
+
+const FIXTURE: &str = include_str!("../../../fixtures/account-semantics/refusals-v1.json");
+const SETTLEMENT: SettlementExecutionContext = SettlementExecutionContext {
+    next_proof_nonce: 0,
+    current_dispute_proof_nonce: None,
+    counterparty_dispute_proof_nonce: None,
+    proposer_board_authority: None,
+};
+
+#[derive(Deserialize)]
+struct Fixture {
+    decode: Vec<Decode>,
+    cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+struct Decode {
+    tx: Value,
+    accepted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Parties {
+    left: String,
+    right: String,
+    chain_id: u64,
+    depository: String,
+    watch_seed: String,
+    clause_evaluator: String,
+}
+
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    account: Parties,
+    steps: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Step {
+    tx: Value,
+    by_left: bool,
+    timestamp: u64,
+    refused: Option<String>,
+    account_state_root: String,
+    next: Option<NextSignatures>,
+}
+
+#[derive(Deserialize)]
+struct NextSignatures {
+    left: Value,
+    right: Value,
+}
+
+fn replica(parties: &Parties, side: Side) -> AccountReplica {
+    let entity = |text: &str| EntityId::parse(text).expect("fixture Entity");
+    let identity = AccountIdentity::new(
+        AccountDomain::new(
+            parties.chain_id,
+            DepositoryAddress::parse(&parties.depository).expect("fixture depository"),
+        )
+        .expect("fixture domain"),
+        entity(&parties.left),
+        entity(&parties.right),
+        WatchSeed::parse(&parties.watch_seed).expect("fixture watch seed"),
+    )
+    .expect("fixture identity");
+    let zero = || 0.into();
+    let delta = Delta::new(
+        TokenId::new(1).expect("token"),
+        1_000.into(),
+        zero(),
+        zero(),
+        500.into(),
+        500.into(),
+        zero(),
+        zero(),
+        zero(),
+        zero(),
+    )
+    .expect("fixture delta");
+    let owner = match side {
+        Side::Left => &parties.left,
+        Side::Right => &parties.right,
+    };
+    let state = AccountState::new(
+        identity,
+        AccountDisputeConfig::new(10, 10).expect("fixture dispute config"),
+        vec![delta],
+    )
+    .expect("fixture state");
+    let mut replica = AccountReplica::new(entity(owner), state).expect("fixture replica");
+    let clause_evaluator = hex::decode(parties.clause_evaluator.trim_start_matches("0x"));
+    replica.set_clause_evaluator(
+        clause_evaluator
+            .expect("fixture clause evaluator")
+            .try_into()
+            .expect("20 bytes"),
+    );
+    replica
+}
+
+/// What this side would sign next, or why it may not.
+fn next_signatures(replica: &AccountReplica) -> Value {
+    match build_settlement_hanko_draft(replica, &SETTLEMENT) {
+        Ok(draft) => [
+            draft.settlement_hash.map(|_| "settlement"),
+            draft.dispute_hash.map(|_| "dispute"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        Err(reason) => Value::String(reason),
+    }
+}
+
+#[test]
+fn amounts_and_token_ids_die_at_the_same_boundary_as_in_typescript() {
+    let fixture: Fixture = serde_json::from_str(FIXTURE).expect("shared fixture");
+    assert!(fixture.decode.iter().any(|row| row.accepted));
+    assert!(fixture.decode.iter().any(|row| !row.accepted));
+    for Decode { tx, accepted } in &fixture.decode {
+        assert_eq!(decode_account_tx_json(tx, 0).is_ok(), *accepted, "{tx}");
+    }
+}
+
+#[test]
+fn peer_refusals_and_settlement_release_order_match_typescript() {
+    let fixture: Fixture = serde_json::from_str(FIXTURE).expect("shared fixture");
+    for case in &fixture.cases {
+        let mut sides = [Side::Left, Side::Right].map(|side| replica(&case.account, side));
+        for (index, step) in case.steps.iter().enumerate() {
+            let label = format!("{}#{index}", case.name);
+            let tx = decode_account_tx_json(&step.tx, 0).expect(&label);
+            let proposer = if step.by_left {
+                Side::Left
+            } else {
+                Side::Right
+            };
+            let context = AccountExecutionContext::new(step.timestamp, step.timestamp, 10, 0, 10)
+                .with_settlement(SETTLEMENT);
+            for side in &mut sides {
+                let applied =
+                    SequentialAccountEngine::apply_with_context(side, proposer, &tx, &context)
+                        .expect("a peer transaction is never an engine fault");
+                let refused = match applied.verdict() {
+                    AccountVerdict::Applied => None,
+                    AccountVerdict::Rejected(rejection) => Some(rejection.message()),
+                };
+                assert_eq!(refused, step.refused, "{label}");
+                if let Some(committed) = applied.committed() {
+                    *side = committed;
+                }
+                let root = side.state().payment_profile_account_state_root();
+                assert_eq!(
+                    format!("0x{}", hex::encode(root.expect("state root"))),
+                    step.account_state_root,
+                    "{label}"
+                );
+            }
+            if let Some(next) = &step.next {
+                assert_eq!(next_signatures(&sides[0]), next.left, "{label} left");
+                assert_eq!(next_signatures(&sides[1]), next.right, "{label} right");
+            }
+        }
+    }
+}

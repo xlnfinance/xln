@@ -282,6 +282,9 @@ pub(crate) fn canonical_paybook_entry(
     if let Some(value) = route.secret_ack_deadline_at {
         entries.push(("secretAckDeadlineAt", number("secretAckDeadlineAt", value)?));
     }
+    if route.revealed_on_chain {
+        entries.push(("revealedOnChain", boolean(true)));
+    }
     if let Some(value) = route.pending_fee.as_ref() {
         entries.push(("pendingFee", big(value)));
     }

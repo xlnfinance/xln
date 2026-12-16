@@ -57,10 +57,15 @@ pub struct ScheduledWake {
     pub jobs: Vec<ScheduledWakeJob>,
 }
 
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const SECRET_ACK_TIMEOUT: &str = "auto-prepare-dispute-after-secret-ack-timeout";
+const BOARD_REFRESH_EXPIRED: &str = "counterparty-board-hanko-refresh-deadline-expired";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SchedulerCommand {
-    PrepareSecretAckDisputes {
-        counterparties: Vec<String>,
+    /// Accounts in the order their deadlines fired, each with its reason.
+    PrepareDisputes {
+        accounts: Vec<(String, &'static str)>,
     },
     DeferSecretAck {
         hashlock: String,
@@ -103,6 +108,8 @@ pub struct CrontabExecutionContext<'a> {
     /// Verified active locks with their exact derived trigger, hashlock and peer.
     pub secret_acks_requiring_dispute: &'a [(u64, String, String)],
     pub dispute_views: &'a BTreeMap<String, xln_rscore_batch::ResidentAccountDisputeView>,
+    /// Disputes that this Entity, as the non-starter, closes before their timeout.
+    pub finalize_before_timeout: &'a BTreeSet<String>,
     pub j_batch_state: Option<&'a JBatchState>,
     pub dispute_auto_finalize: bool,
 }
@@ -183,11 +190,12 @@ pub fn scheduled_wake_entity_tx(wake: &ScheduledWake) -> Result<CanonicalEntityT
 
 /// Canonical Runtime-side due-set calculation. The full set is sorted by
 /// `(dueAt, kind, id)` exactly like TypeScript; callers may put only the first
-/// 1,000 rows in a signed diagnostic wake.
+/// 1,000 rows in a signed diagnostic wake. The Hub's periodic task has no work
+/// before `rebalance_from`, and none at all without it.
 pub fn collect_due_scheduled_wake_jobs(
     state: &CrontabState,
     now: u64,
-    hub_rebalance_has_pending_work: bool,
+    rebalance_from: Option<u64>,
 ) -> Result<Vec<ScheduledWakeJob>, SchedulerError> {
     let mut jobs = state
         .hooks
@@ -200,12 +208,12 @@ pub fn collect_due_scheduled_wake_jobs(
         .collect::<Vec<_>>();
 
     for task in state.tasks.values() {
-        if !task.enabled || !hub_rebalance_has_pending_work {
+        let Some(rebalance_from) = rebalance_from.filter(|_| task.enabled) else {
             continue;
-        }
+        };
         match task.method {
             CrontabTaskMethod::HubRebalance => {
-                let due_at = task_due_at(task.last_run, task.interval_ms)?;
+                let due_at = task_due_at(task.last_run, task.interval_ms)?.max(rebalance_from);
                 if due_at <= now {
                     jobs.push(ScheduledWakeJob {
                         kind: ScheduledWakeJobKind::Task,
@@ -269,34 +277,6 @@ fn unsupported_hook(hook: &ScheduledHook, kind: &'static str) -> SchedulerError 
     }
 }
 
-fn object_bool(value: &CanonicalValue, field: &str) -> Option<bool> {
-    let CanonicalValue::Object(fields) = value else {
-        return None;
-    };
-    fields.iter().find_map(|(name, value)| {
-        (name == field)
-            .then_some(value)
-            .and_then(|value| match value {
-                CanonicalValue::Bool(value) => Some(*value),
-                _ => None,
-            })
-    })
-}
-
-fn object_u64(value: &CanonicalValue, field: &str) -> Option<u64> {
-    let CanonicalValue::Object(fields) = value else {
-        return None;
-    };
-    fields.iter().find_map(|(name, value)| {
-        (name == field)
-            .then_some(value)
-            .and_then(|value| match value {
-                CanonicalValue::Number(value) => value.as_str().parse().ok(),
-                _ => None,
-            })
-    })
-}
-
 fn replace_object_bool(
     value: &CanonicalValue,
     field: &'static str,
@@ -316,7 +296,7 @@ fn replace_object_bool(
     Ok(CanonicalValue::Object(fields))
 }
 
-fn dispute_finalize_queued_mutation(
+pub(crate) fn dispute_finalize_queued_mutation(
     account_id: &str,
     view: &xln_rscore_batch::ResidentAccountDisputeView,
     active_dispute: &CanonicalValue,
@@ -338,17 +318,62 @@ fn dispute_finalize_queued_mutation(
     ))
 }
 
-fn batch_has_dispute_finalization(batch: &JBatch, counterparty: &str) -> bool {
-    let Ok(bytes) = hex::decode(counterparty.strip_prefix("0x").unwrap_or(counterparty)) else {
-        return false;
-    };
-    let Ok(counterparty) = <[u8; 32]>::try_from(bytes.as_slice()) else {
-        return false;
-    };
+fn dispute_finalizations<'a>(
+    batch: &'a JBatch,
+    counterparty: &str,
+) -> impl Iterator<Item = &'a crate::j_batch::FinalDisputeProof> {
+    let counterparty =
+        xln_rscore_protocol::hex_util::decode_hex_array_ascii::<32>(&counterparty.to_lowercase());
     batch
         .dispute_finalizations
         .iter()
-        .any(|row| row.counterentity == counterparty)
+        .filter(move |row| Some(row.counterentity) == counterparty)
+}
+
+/// When the chain accepts the earliest finalization that waits for this Account.
+fn queued_finalization_time(state: &JBatchState, counterparty: &str) -> Option<u64> {
+    std::iter::once(&state.batch)
+        .chain(&state.recovery_batches)
+        .flat_map(|batch| dispute_finalizations(batch, counterparty))
+        .map(|row| row.submit_not_before_timestamp.unwrap_or(0))
+        .min()
+}
+
+/// Fire this one-shot hook again after `delay` ms.
+fn rearm(
+    crontab: &mut CrontabState,
+    hook: &ScheduledHook,
+    now: u64,
+    delay: u64,
+) -> Result<(), SchedulerError> {
+    schedule_hook(
+        crontab,
+        ScheduledHook {
+            trigger_at: now.saturating_add(delay).min(MAX_SAFE_INTEGER),
+            ..hook.clone()
+        },
+    )
+    .map_err(|error| SchedulerError::HookCommitment {
+        detail: error.to_string(),
+    })
+}
+
+/// Disputes that this wake prepares: one per Account, in the order of their first
+/// deadline and with the reason of their last one.
+#[derive(Default)]
+struct PlannedDisputes(Vec<(String, &'static str)>);
+
+impl PlannedDisputes {
+    fn contains(&self, account: &str) -> bool {
+        self.0.iter().any(|(known, _)| known == account)
+    }
+
+    fn set(&mut self, account: &str, reason: &'static str) {
+        match self.0.iter_mut().find(|(known, _)| known == account) {
+            Some(row) => row.1 = reason,
+            None => self.0.push((account.to_string(), reason)),
+        }
+    }
 }
 
 /// Execute one signed scheduled wake atomically.
@@ -367,6 +392,7 @@ pub fn execute_crontab(
         overdue_lending_loans,
         secret_acks_requiring_dispute,
         dispute_views,
+        finalize_before_timeout,
         j_batch_state,
         dispute_auto_finalize,
     } = context;
@@ -384,9 +410,14 @@ pub fn execute_crontab(
     let mut dispute_finalize_planned = false;
     let mut dispute_broadcast_planned = false;
     let mut commands = Vec::new();
-    let mut counterparties = Vec::new();
-    let mut planned = BTreeSet::new();
+    let mut prepares = PlannedDisputes::default();
     let starts = j_batch_state.map_or(0, |value| value.batch.dispute_starts.len());
+    // disputeStart halts when the draft already holds the limit, and every
+    // prepare planned here may start in this frame.
+    let starts_full = |prepares: &PlannedDisputes, account: &str| {
+        !prepares.contains(account)
+            && starts + prepares.0.len() >= crate::j_batch::MAX_DISPUTE_STARTS
+    };
     enum DueDeadline<'a> {
         SecretAck(&'a String, &'a String),
         Hook(&'a ScheduledHook),
@@ -414,22 +445,12 @@ pub fn execute_crontab(
     for (_, _, deadline) in due {
         let hook = match deadline {
             DueDeadline::SecretAck(hashlock, counterparty) => {
-                if dispute_views
-                    .get(counterparty)
-                    .is_some_and(|view| view.active_dispute.is_some())
-                {
-                    continue;
-                }
-                if planned.contains(counterparty) {
-                    continue;
-                }
-                if starts + counterparties.len() >= crate::j_batch::MAX_DISPUTE_STARTS {
+                if starts_full(&prepares, counterparty) {
                     commands.push(SchedulerCommand::DeferSecretAck {
                         hashlock: hashlock.clone(),
                     });
                 } else {
-                    planned.insert(counterparty.clone());
-                    counterparties.push(counterparty.clone());
+                    prepares.set(counterparty, SECRET_ACK_TIMEOUT);
                 }
                 continue;
             }
@@ -451,9 +472,7 @@ pub fn execute_crontab(
                     continue;
                 };
                 if view.status == "dispute_preparing" {
-                    if planned.insert(account_id.clone()) {
-                        counterparties.push(account_id.clone());
-                    }
+                    prepares.set(account_id, SECRET_ACK_TIMEOUT);
                     continue;
                 }
                 let Some(active) = view.active_dispute.as_ref() else {
@@ -462,64 +481,37 @@ pub fn execute_crontab(
                 if !dispute_auto_finalize {
                     continue;
                 }
-                let retry_after = if object_bool(active, "observedOnChain") != Some(true) {
-                    Some(5_000)
-                } else {
-                    let timeout = object_u64(active, "disputeTimeout").unwrap_or(0);
-                    (timeout == 0 || now / 1_000 < timeout).then_some(1_000)
-                };
-                if let Some(delay) = retry_after {
-                    schedule_hook(
-                        &mut next,
-                        ScheduledHook {
-                            id: hook.id.clone(),
-                            trigger_at: now.checked_add(delay).ok_or(
-                                SchedulerError::TimestampOverflow {
-                                    method: "disputeDeadline",
-                                },
-                            )?,
-                            kind: hook.kind.clone(),
-                        },
-                    )
-                    .map_err(|error| SchedulerError::HookCommitment {
-                        detail: error.to_string(),
-                    })?;
+                let timeout = active.u64_field("disputeTimeout").unwrap_or(0);
+                if active.bool_field("observedOnChain") != Some(true) || timeout == 0 {
+                    rearm(&mut next, hook, now, 5_000)?;
                     continue;
                 }
-                let sent = j_batch_state.and_then(|state| state.sent_batch.as_ref());
-                if let Some(sent) = sent {
-                    let sent_has_finalize = batch_has_dispute_finalization(&sent.batch, account_id);
+                // One wake at T: a secret learnt meanwhile has its own deadline.
+                if now / 1_000 < timeout && !finalize_before_timeout.contains(account_id) {
+                    rearm(&mut next, hook, now, timeout.saturating_mul(1_000) - now)?;
+                    continue;
+                }
+                if let Some(sent) = j_batch_state.and_then(|state| state.sent_batch.as_ref()) {
+                    let sent_has_finalize = dispute_finalizations(&sent.batch, account_id)
+                        .next()
+                        .is_some();
                     account_envelope_mutations.push(dispute_finalize_queued_mutation(
                         account_id,
                         view,
                         active,
-                        sent_has_finalize || object_bool(active, "finalizeQueued") == Some(true),
+                        sent_has_finalize || active.bool_field("finalizeQueued") == Some(true),
                     )?);
-                    schedule_hook(
-                        &mut next,
-                        ScheduledHook {
-                            id: hook.id.clone(),
-                            trigger_at: now.checked_add(1_000).ok_or(
-                                SchedulerError::TimestampOverflow {
-                                    method: "disputeDeadline",
-                                },
-                            )?,
-                            kind: hook.kind.clone(),
-                        },
-                    )
-                    .map_err(|error| SchedulerError::HookCommitment {
-                        detail: error.to_string(),
-                    })?;
+                    rearm(&mut next, hook, now, 1_000)?;
                     continue;
                 }
-                let queued = j_batch_state.is_some_and(|state| {
-                    batch_has_dispute_finalization(&state.batch, account_id)
-                        || state
-                            .recovery_batches
-                            .iter()
-                            .any(|batch| batch_has_dispute_finalization(batch, account_id))
-                });
-                if queued {
+                let ready_at =
+                    j_batch_state.and_then(|state| queued_finalization_time(state, account_id));
+                if let Some(ready_at) = ready_at.filter(|ready_at| *ready_at > now / 1_000) {
+                    let delay = ready_at.saturating_mul(1_000).saturating_sub(now);
+                    rearm(&mut next, hook, now, delay.max(1))?;
+                    continue;
+                }
+                if ready_at.is_some() {
                     account_envelope_mutations.push(dispute_finalize_queued_mutation(
                         account_id, view, active, true,
                     )?);
@@ -528,29 +520,14 @@ pub fn execute_crontab(
                         commands.push(SchedulerCommand::BroadcastQueuedDisputeFinalization);
                     }
                 } else {
-                    if object_bool(active, "finalizeQueued") == Some(true) {
+                    if active.bool_field("finalizeQueued") == Some(true) {
                         account_envelope_mutations.push(dispute_finalize_queued_mutation(
                             account_id, view, active, false,
                         )?);
                     }
                     if dispute_finalize_planned {
-                        schedule_hook(
-                            &mut next,
-                            ScheduledHook {
-                                id: hook.id.clone(),
-                                trigger_at: now.checked_add(1).ok_or(
-                                    SchedulerError::TimestampOverflow {
-                                        method: "disputeDeadline",
-                                    },
-                                )?,
-                                kind: hook.kind.clone(),
-                            },
-                        )
-                        .map_err(|error| {
-                            SchedulerError::HookCommitment {
-                                detail: error.to_string(),
-                            }
-                        })?;
+                        // The chain takes one defensive finalization per batch.
+                        rearm(&mut next, hook, now, 1)?;
                     } else {
                         dispute_finalize_planned = true;
                         commands.push(SchedulerCommand::AutoFinalizeDispute {
@@ -571,11 +548,27 @@ pub fn execute_crontab(
             ScheduledHookKind::BoardHankoRefresh { .. } => {
                 return Err(unsupported_hook(hook, "board_hanko_refresh"));
             }
-            ScheduledHookKind::CounterpartyBoardHankoRefreshDeadline { .. } => {
-                return Err(unsupported_hook(
-                    hook,
-                    "counterparty_board_hanko_refresh_deadline",
-                ));
+            // The peer rotated its board and its old signatures expire: without
+            // fresh ones this Account must settle while they still hold.
+            ScheduledHookKind::CounterpartyBoardHankoRefreshDeadline {
+                account_id,
+                board_epoch,
+            } => {
+                let Some(view) = dispute_views.get(account_id) else {
+                    continue;
+                };
+                if view.current_height == 0
+                    || view.counterparty_refresh_epoch >= *board_epoch
+                    || view.active_dispute.is_some()
+                    || view.dispute_prepare.is_some()
+                {
+                    continue;
+                }
+                if starts_full(&prepares, account_id) {
+                    rearm(&mut next, hook, now, 1)?;
+                } else {
+                    prepares.set(account_id, BOARD_REFRESH_EXPIRED);
+                }
             }
         }
     }
@@ -585,8 +578,10 @@ pub fn execute_crontab(
     if !expired_locks.is_empty() {
         commands.push(SchedulerCommand::ProcessHtlcTimeouts { expired_locks });
     }
-    if !counterparties.is_empty() {
-        commands.push(SchedulerCommand::PrepareSecretAckDisputes { counterparties });
+    if !prepares.0.is_empty() {
+        commands.push(SchedulerCommand::PrepareDisputes {
+            accounts: prepares.0,
+        });
     }
     if !overdue_lending_loans.is_empty() {
         commands.push(SchedulerCommand::SettleOverdueLending {
@@ -628,6 +623,13 @@ mod tests {
     use super::*;
     use crate::scheduler::{CrontabTaskParam, CrontabTaskState};
 
+    fn secret_ack_accounts(peers: &[&str]) -> Vec<(String, &'static str)> {
+        peers
+            .iter()
+            .map(|peer| (peer.to_string(), SECRET_ACK_TIMEOUT))
+            .collect()
+    }
+
     fn state() -> CrontabState {
         CrontabState {
             tasks: BTreeMap::from([(
@@ -662,9 +664,7 @@ mod tests {
         dispute_timeout: u64,
     ) -> xln_rscore_batch::ResidentAccountDisputeView {
         xln_rscore_batch::ResidentAccountDisputeView {
-            lending_claim_ids: Vec::new(),
             status: "disputed".into(),
-            dispute_prepare: None,
             active_dispute: Some(CanonicalValue::Object(vec![
                 (
                     "observedOnChain".into(),
@@ -677,9 +677,6 @@ mod tests {
                     ),
                 ),
             ])),
-            local_dispute: None,
-            pending_dispute: None,
-            counterparty_dispute: None,
             proof_body: Ok(xln_rscore_engine::DisputeProofBody {
                 watch_seed: [0; 32],
                 left_response_seconds: 0,
@@ -688,14 +685,7 @@ mod tests {
                 token_ids: Vec::new(),
                 transformers: Vec::new(),
             }),
-            j_nonce: 0,
-            owner_is_left: true,
-            clause_evaluator: None,
-            payment_hashlocks: Vec::new(),
-            pull_ids: Vec::new(),
-            pull_count: 0,
-            swap_offers: Vec::new(),
-            pending_swap_fill_ratios: BTreeMap::new(),
+            ..crate::local_financial::test_fixtures::dispute_view()
         }
     }
 
@@ -755,6 +745,7 @@ mod tests {
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &pending,
                 dispute_views: &BTreeMap::new(),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
                 dispute_auto_finalize: true,
             },
@@ -765,8 +756,8 @@ mod tests {
         );
         assert_eq!(
             result.expect("recovery").commands,
-            vec![SchedulerCommand::PrepareSecretAckDisputes {
-                counterparties: vec!["upstream".into()],
+            vec![SchedulerCommand::PrepareDisputes {
+                accounts: secret_ack_accounts(&["upstream"]),
             }]
         );
     }
@@ -790,6 +781,7 @@ mod tests {
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &pending,
                 dispute_views: &BTreeMap::new(),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
                 dispute_auto_finalize: true,
             },
@@ -801,14 +793,37 @@ mod tests {
                 SchedulerCommand::DeferSecretAck {
                     hashlock: "lock-8".into()
                 },
-                SchedulerCommand::PrepareSecretAckDisputes {
-                    counterparties: pending[..8]
+                SchedulerCommand::PrepareDisputes {
+                    accounts: pending[..8]
                         .iter()
-                        .map(|(_, _, peer)| peer.clone())
+                        .map(|(_, _, peer)| (peer.clone(), SECRET_ACK_TIMEOUT))
                         .collect(),
                 },
             ]
         );
+    }
+
+    fn draft_with_starts(queued_starts: usize) -> JBatchState {
+        let mut batch = JBatchState::default();
+        for index in 0..queued_starts {
+            let proof = final_dispute([index as u8; 32]);
+            batch
+                .batch
+                .dispute_starts
+                .push(crate::j_batch::InitialDisputeProof {
+                    counterentity: proof.counterentity,
+                    nonce: proof.final_nonce,
+                    proposer_is_left: true,
+                    proofbody_hash: proof.initial_proofbody_hash,
+                    watch_seed: proof.final_proofbody.watch_seed,
+                    initial_proofbody: proof.final_proofbody,
+                    sig: proof.sig,
+                    starter_initial_arguments: Vec::new(),
+                    starter_counter_arguments: Vec::new(),
+                    starter_counter_proof_commitment: [0; 32],
+                });
+        }
+        batch
     }
 
     fn mixed_dispute_deadlines(
@@ -832,25 +847,7 @@ mod tests {
         preparing.active_dispute = None;
         let views = BTreeMap::from([("pull-peer".into(), preparing)]);
         let pending = vec![(ack_at, "hashlock".to_string(), "ack-peer".to_string())];
-        let mut batch = JBatchState::default();
-        for index in 0..queued_starts {
-            let proof = final_dispute([index as u8; 32]);
-            batch
-                .batch
-                .dispute_starts
-                .push(crate::j_batch::InitialDisputeProof {
-                    counterentity: proof.counterentity,
-                    nonce: proof.final_nonce,
-                    proposer_is_left: true,
-                    proofbody_hash: proof.initial_proofbody_hash,
-                    watch_seed: proof.final_proofbody.watch_seed,
-                    initial_proofbody: proof.final_proofbody,
-                    sig: proof.sig,
-                    starter_initial_arguments: Vec::new(),
-                    starter_counter_arguments: Vec::new(),
-                    starter_counter_proof_commitment: [0; 32],
-                });
-        }
+        let batch = draft_with_starts(queued_starts);
         execute_crontab(
             &crontab,
             &wake(vec![ScheduledWakeJob {
@@ -865,6 +862,7 @@ mod tests {
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &pending,
                 dispute_views: &views,
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: Some(&batch),
                 dispute_auto_finalize: true,
             },
@@ -877,8 +875,8 @@ mod tests {
         // Mirrors the TS one-wake counterexample; the hook id sorts first.
         assert_eq!(
             mixed_dispute_deadlines(0, 1_000, 1_000).commands,
-            vec![SchedulerCommand::PrepareSecretAckDisputes {
-                counterparties: vec!["pull-peer".into(), "ack-peer".into()],
+            vec![SchedulerCommand::PrepareDisputes {
+                accounts: secret_ack_accounts(&["pull-peer", "ack-peer"]),
             },]
         );
     }
@@ -886,13 +884,13 @@ mod tests {
     #[test]
     fn mixed_dispute_deadlines_use_time_before_id() {
         for (hook_at, ack_at, peers) in [
-            (1_000, 999, vec!["ack-peer".into(), "pull-peer".into()]),
-            (999, 1_000, vec!["pull-peer".into(), "ack-peer".into()]),
+            (1_000, 999, ["ack-peer", "pull-peer"]),
+            (999, 1_000, ["pull-peer", "ack-peer"]),
         ] {
             assert_eq!(
                 mixed_dispute_deadlines(0, hook_at, ack_at).commands,
-                vec![SchedulerCommand::PrepareSecretAckDisputes {
-                    counterparties: peers
+                vec![SchedulerCommand::PrepareDisputes {
+                    accounts: secret_ack_accounts(&peers)
                 }]
             );
         }
@@ -906,8 +904,8 @@ mod tests {
                 SchedulerCommand::DeferSecretAck {
                     hashlock: "hashlock".into()
                 },
-                SchedulerCommand::PrepareSecretAckDisputes {
-                    counterparties: vec!["pull-peer".into()]
+                SchedulerCommand::PrepareDisputes {
+                    accounts: secret_ack_accounts(&["pull-peer"]),
                 },
             ]
         );
@@ -934,6 +932,7 @@ mod tests {
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
                 dispute_views: &BTreeMap::new(),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
                 dispute_auto_finalize: true,
             },
@@ -977,6 +976,7 @@ mod tests {
                 overdue_lending_loans: &overdue,
                 secret_acks_requiring_dispute: &[],
                 dispute_views: &BTreeMap::new(),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
                 dispute_auto_finalize: true,
             },
@@ -1008,7 +1008,7 @@ mod tests {
                 },
             },
         );
-        let jobs = collect_due_scheduled_wake_jobs(&state, 10, false).expect("due jobs");
+        let jobs = collect_due_scheduled_wake_jobs(&state, 10, None).expect("due jobs");
         let result = execute_crontab(
             &state,
             &wake(jobs),
@@ -1019,6 +1019,7 @@ mod tests {
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
                 dispute_views: &BTreeMap::new(),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
                 dispute_auto_finalize: true,
             },
@@ -1041,7 +1042,7 @@ mod tests {
                 },
             },
         );
-        let jobs = collect_due_scheduled_wake_jobs(&state, 1_000, false).expect("due jobs");
+        let jobs = collect_due_scheduled_wake_jobs(&state, 1_000, None).expect("due jobs");
         let waiting = execute_crontab(
             &state,
             &wake(jobs),
@@ -1052,6 +1053,7 @@ mod tests {
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
                 dispute_views: &BTreeMap::from([("peer".into(), dispute_view(false, 9))]),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
                 dispute_auto_finalize: true,
             },
@@ -1068,7 +1070,7 @@ mod tests {
             Some(6_000),
         );
 
-        let jobs = collect_due_scheduled_wake_jobs(&state, 10_000, false).expect("due jobs");
+        let jobs = collect_due_scheduled_wake_jobs(&state, 10_000, None).expect("due jobs");
         let ready = execute_crontab(
             &state,
             &wake(jobs),
@@ -1079,6 +1081,7 @@ mod tests {
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
                 dispute_views: &BTreeMap::from([("peer".into(), dispute_view(true, 9))]),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
                 dispute_auto_finalize: true,
             },
@@ -1106,7 +1109,7 @@ mod tests {
     }
 
     #[test]
-    fn exact_h2002_dispute_deadline_retries_without_envelope_mutation() {
+    fn exact_h2002_dispute_deadline_waits_for_its_timeout_without_envelope_mutation() {
         const NOW: u64 = 1_788_305_492_894;
         const ACCOUNT: &str = "0xaf20cc5f04ae693bc4a558e550aa391753a86d5b8faee49a5040d0c7edd75aff";
         const PROPOSER: &str = "0xc65745c5f0bbec9cb6dd3726daf375c38f488fb6";
@@ -1122,7 +1125,7 @@ mod tests {
                 },
             },
         );
-        let jobs = collect_due_scheduled_wake_jobs(&state, NOW, false).expect("H2002 jobs");
+        let jobs = collect_due_scheduled_wake_jobs(&state, NOW, None).expect("H2002 jobs");
         let result = execute_crontab(
             &state,
             &ScheduledWake {
@@ -1141,6 +1144,7 @@ mod tests {
                     ACCOUNT.into(),
                     dispute_view(true, 1_788_395_489),
                 )]),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
                 dispute_auto_finalize: true,
             },
@@ -1155,7 +1159,7 @@ mod tests {
                 .iter()
                 .find(|(_, hook)| hook.id == format!("dispute-deadline:{ACCOUNT}"))
                 .map(|(_, hook)| hook.trigger_at),
-            Some(NOW + 1_000),
+            Some(1_788_395_489_000),
         );
     }
 
@@ -1173,7 +1177,7 @@ mod tests {
                 },
             },
         );
-        let jobs = collect_due_scheduled_wake_jobs(&state, 10_000, false).expect("due jobs");
+        let jobs = collect_due_scheduled_wake_jobs(&state, 10_000, None).expect("due jobs");
         let result = execute_crontab(
             &state,
             &wake(jobs),
@@ -1187,6 +1191,7 @@ mod tests {
                     "peer".into(),
                     dispute_view_with_finalize_queued(true),
                 )]),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
                 dispute_auto_finalize: true,
             },
@@ -1214,7 +1219,7 @@ mod tests {
         assert_eq!(account_id, "peer");
         assert_eq!(status, "disputed");
         assert_eq!(dispute_prepare, &None);
-        assert_eq!(object_bool(active, "finalizeQueued"), Some(false));
+        assert_eq!(active.bool_field("finalizeQueued"), Some(false));
     }
 
     #[test]
@@ -1240,7 +1245,7 @@ mod tests {
             .push(final_dispute(account_word));
         let result = execute_crontab(
             &state,
-            &wake(collect_due_scheduled_wake_jobs(&state, 10_000, false).expect("due jobs")),
+            &wake(collect_due_scheduled_wake_jobs(&state, 10_000, None).expect("due jobs")),
             CrontabExecutionContext {
                 expected_proposer_signer_id: "hub",
                 now: 10_000,
@@ -1251,6 +1256,7 @@ mod tests {
                     account_id.clone(),
                     dispute_view_with_finalize_queued(false),
                 )]),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: Some(&j_batch_state),
                 dispute_auto_finalize: true,
             },
@@ -1273,7 +1279,7 @@ mod tests {
             panic!("one queued lifecycle mutation");
         };
         assert_eq!(mutated_account, &account_id);
-        assert_eq!(object_bool(active, "finalizeQueued"), Some(true));
+        assert_eq!(active.bool_field("finalizeQueued"), Some(true));
     }
 
     #[test]
@@ -1309,7 +1315,7 @@ mod tests {
         };
         let result = execute_crontab(
             &state,
-            &wake(collect_due_scheduled_wake_jobs(&state, 10_000, false).expect("due jobs")),
+            &wake(collect_due_scheduled_wake_jobs(&state, 10_000, None).expect("due jobs")),
             CrontabExecutionContext {
                 expected_proposer_signer_id: "hub",
                 now: 10_000,
@@ -1317,6 +1323,7 @@ mod tests {
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
                 dispute_views: &BTreeMap::from([(account_id.clone(), dispute_view(true, 9))]),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: Some(&j_batch_state),
                 dispute_auto_finalize: true,
             },
@@ -1336,7 +1343,7 @@ mod tests {
             panic!("one sent lifecycle mutation");
         };
         assert_eq!(mutated_account, &account_id);
-        assert_eq!(object_bool(active, "finalizeQueued"), Some(false));
+        assert_eq!(active.bool_field("finalizeQueued"), Some(false));
         assert_eq!(
             result
                 .crontab
@@ -1346,6 +1353,121 @@ mod tests {
                 .map(|(_, hook)| hook.trigger_at),
             Some(11_000),
         );
+    }
+
+    /// One due hook of `peer` at `now`; returns the execution and its next trigger.
+    fn fire(
+        kind: ScheduledHookKind,
+        now: u64,
+        peer: &str,
+        view: xln_rscore_batch::ResidentAccountDisputeView,
+        batch: &JBatchState,
+    ) -> (SchedulerExecution, Option<u64>) {
+        let mut crontab = state();
+        crontab.tasks.clear();
+        let hook = ScheduledHook {
+            id: "hook".into(),
+            trigger_at: now,
+            kind,
+        };
+        add_hook(&mut crontab, hook);
+        let result = execute_crontab(
+            &crontab,
+            &wake(collect_due_scheduled_wake_jobs(&crontab, now, None).expect("due jobs")),
+            CrontabExecutionContext {
+                expected_proposer_signer_id: "hub",
+                now,
+                expired_htlc_locks: &[],
+                overdue_lending_loans: &[],
+                secret_acks_requiring_dispute: &[],
+                dispute_views: &BTreeMap::from([(peer.to_string(), view)]),
+                finalize_before_timeout: &BTreeSet::new(),
+                j_batch_state: Some(batch),
+                dispute_auto_finalize: true,
+            },
+        )
+        .expect("wake");
+        let next = result.crontab.hooks.iter().next();
+        let next = next.map(|(_, hook)| hook.trigger_at);
+        (result, next)
+    }
+
+    #[test]
+    fn an_open_dispute_wakes_once_at_its_timeout() {
+        let kind = || ScheduledHookKind::DisputeDeadline {
+            account_id: "peer".into(),
+        };
+        for (timeout, next) in [(0, 15_000), (100, 100_000), (30, 30_000)] {
+            let view = dispute_view(true, timeout);
+            let (result, trigger) = fire(kind(), 10_000, "peer", view, &JBatchState::default());
+            assert_eq!(
+                (result.commands, trigger),
+                (vec![], Some(next)),
+                "{timeout}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_queued_finalization_waits_for_its_submission_time() {
+        let peer = format!("0x{}", hex::encode([0x22; 32]));
+        let mut batch = JBatchState::default();
+        let mut proof = final_dispute([0x22; 32]);
+        proof.submit_not_before_timestamp = Some(40);
+        batch.batch.dispute_finalizations.push(proof);
+        for (now, commands, next) in [
+            (10_500, vec![], Some(40_000)),
+            (39_999, vec![], Some(40_000)),
+            (
+                40_000,
+                vec![SchedulerCommand::BroadcastQueuedDisputeFinalization],
+                None,
+            ),
+        ] {
+            let kind = ScheduledHookKind::DisputeDeadline {
+                account_id: peer.clone(),
+            };
+            let (result, trigger) = fire(kind, now, &peer, dispute_view(true, 9), &batch);
+            assert_eq!((result.commands, trigger), (commands, next), "now={now}");
+        }
+    }
+
+    #[test]
+    fn a_rotated_peer_without_fresh_hankos_is_disputed_at_its_deadline() {
+        let kind = || ScheduledHookKind::CounterpartyBoardHankoRefreshDeadline {
+            account_id: "peer".into(),
+            board_epoch: 2,
+        };
+        let stale = || {
+            let mut view = dispute_view(true, 9);
+            view.active_dispute = None;
+            view.status = "active".into();
+            view.counterparty_refresh_epoch = 1;
+            view
+        };
+        let prepare = SchedulerCommand::PrepareDisputes {
+            accounts: vec![("peer".into(), BOARD_REFRESH_EXPIRED)],
+        };
+        let idle = JBatchState::default();
+        let (result, next) = fire(kind(), 1_000, "peer", stale(), &idle);
+        assert_eq!((result.commands, next), (vec![prepare], None));
+        // The draft takes no further start: ask again in the next frame.
+        let full = draft_with_starts(crate::j_batch::MAX_DISPUTE_STARTS);
+        let (result, next) = fire(kind(), 1_000, "peer", stale(), &full);
+        assert_eq!((result.commands, next), (vec![], Some(1_001)));
+
+        let settled: [fn(&mut xln_rscore_batch::ResidentAccountDisputeView); 4] = [
+            |view| view.counterparty_refresh_epoch = 2,
+            |view| view.current_height = 0,
+            |view| view.active_dispute = Some(CanonicalValue::Object(Vec::new())),
+            |view| view.dispute_prepare = Some(CanonicalValue::Object(Vec::new())),
+        ];
+        for settle in settled {
+            let mut view = stale();
+            settle(&mut view);
+            let (result, next) = fire(kind(), 1_000, "peer", view, &idle);
+            assert_eq!((result.commands, next), (vec![], None));
+        }
     }
 
     #[test]
@@ -1362,7 +1484,7 @@ mod tests {
                 },
             },
         );
-        let jobs = collect_due_scheduled_wake_jobs(&state, 1_500, true).expect("due jobs");
+        let jobs = collect_due_scheduled_wake_jobs(&state, 1_500, Some(0)).expect("due jobs");
         let result = execute_crontab(
             &state,
             &wake(jobs),
@@ -1373,6 +1495,7 @@ mod tests {
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
                 dispute_views: &BTreeMap::new(),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
                 dispute_auto_finalize: true,
             },
@@ -1403,7 +1526,7 @@ mod tests {
             },
         );
         let original = state.clone();
-        let jobs = collect_due_scheduled_wake_jobs(&state, 1_000, false).expect("due jobs");
+        let jobs = collect_due_scheduled_wake_jobs(&state, 1_000, None).expect("due jobs");
         let mut forged = wake(jobs);
         forged.proposer_signer_id = "attacker".to_string();
         let error = execute_crontab(
@@ -1416,6 +1539,7 @@ mod tests {
                 overdue_lending_loans: &[],
                 secret_acks_requiring_dispute: &[],
                 dispute_views: &BTreeMap::new(),
+                finalize_before_timeout: &BTreeSet::new(),
                 j_batch_state: None,
                 dispute_auto_finalize: true,
             },

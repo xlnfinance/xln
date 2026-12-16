@@ -30,7 +30,12 @@ const run = (command: string, args: readonly string[]): void => {
 const capture = (command: string, args: readonly string[]): string =>
   execFileSync(command, args, { cwd: ROOT, encoding: 'utf8' }).trim();
 
-run('cargo', ['build', '--release', '--manifest-path', MANIFEST, '--workspace']);
+// Cargo discovers config from cwd, not --manifest-path. Use the same ARM
+// AES and POLYVAL implementation as the live H1 build.
+run('cargo', [
+  '--config', join(ROOT, 'rscore/.cargo/config.toml'),
+  'build', '--release', '--locked', '--manifest-path', MANIFEST, '--workspace',
+]);
 const generatedEntityFixture = capture('bun', [ENTITY_FIXTURE_GENERATOR]);
 const committedEntityFixture = readFileSync(ENTITY_FIXTURE, 'utf8').trim();
 if (generatedEntityFixture !== committedEntityFixture) {

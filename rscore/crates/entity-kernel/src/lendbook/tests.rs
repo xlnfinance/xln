@@ -73,11 +73,16 @@ pub(crate) fn view() -> LocalAccountFinancialView {
         settlement_transition_pending: false,
         settlement_execution: Err("no settlement".into()),
         rebalance_active_quote: None,
+        submitted_rebalance_tokens: Vec::new(),
         htlc_locks: BTreeMap::new(),
         pending_htlc_lock_ids: BTreeSet::new(),
         pulls: BTreeMap::new(),
         swap_offers: BTreeMap::new(),
         pending_cross_pull_close_ids: BTreeSet::new(),
+        outstanding_txs: 0,
+        staged: Vec::new(),
+        pull_preflights: Vec::new(),
+        delta_token_ids: Vec::new(),
         dispute: None,
     }
 }
@@ -117,6 +122,15 @@ fn policies_and_ts_bank_snapshot_round_trip() {
     let snapshot = canonical(&fixture["snapshot"]);
     let restored = decode_canonical_lending_state(&snapshot).unwrap();
     equal(&canonical_lending_state(&restored).unwrap(), &snapshot);
+    // An Account clock may step back, leaving a saving older than its creation.
+    let mut stepped_back = fixture["snapshot"].clone();
+    let mut savings = 0;
+    for entry in stepped_back["savings"]["value"].as_array_mut().unwrap() {
+        entry[1]["updatedAt"] = 0.into();
+        savings += 1;
+    }
+    assert!(savings > 0);
+    decode_canonical_lending_state(&canonical(&stepped_back)).unwrap();
     // Every intermediate committed lifecycle snapshot must also restore exactly.
     for step in fixture["steps"].as_array().unwrap() {
         let book =
@@ -166,7 +180,7 @@ fn account_tx(value: &Value) -> AccountTx {
             request_id: id("requestId"),
             hub_entity_id: id("hubEntityId"),
             borrower_entity_id: id("borrowerEntityId"),
-            token_id: num("tokenId"),
+            token_id: token(),
             amount: amount(),
             term_id: term(),
             max_interest_bps: num("maxInterestBps") as i64,
@@ -191,7 +205,7 @@ fn account_tx(value: &Value) -> AccountTx {
             loan_id: id("loanId"),
             hub_entity_id: id("hubEntityId"),
             borrower_entity_id: id("borrowerEntityId"),
-            token_id: num("tokenId"),
+            token_id: token(),
             amount: amount(),
             claim_hash: id("claimHash"),
         },
@@ -386,7 +400,7 @@ fn servicing_and_dispute_retirement_match_ts() {
 }
 
 #[test]
-fn invalid_signed_policies_have_the_same_typed_reject() {
+fn invalid_policies_die_before_the_board_can_sign_them() {
     let fixture = lending_oracle::lending_oracle("entity-kernel/lending");
     for row in fixture["invalidPolicies"].as_array().unwrap() {
         let mut state = EntityStateSlice::empty(HUB, 1000);
@@ -398,7 +412,13 @@ fn invalid_signed_policies_have_the_same_typed_reject() {
             canonical(&input["data"]),
         )
         .unwrap();
-        let result = crate::local_financial::apply_local_entity_financial_txs(
+        let decoded = crate::decode_local_entity_tx(&tx);
+        if row.get("error").is_some() {
+            assert!(decoded.is_err(), "{}", row["mode"]);
+            continue;
+        }
+        decoded.unwrap();
+        crate::local_financial::apply_local_entity_financial_txs(
             &mut state,
             &mut crate::paybook::PaybookChanges::default(),
             vec![crate::LocalEntityFinancialTx::LendingCommand(tx)],
@@ -406,26 +426,12 @@ fn invalid_signed_policies_have_the_same_typed_reject() {
             &BTreeMap::from([(PEER.into(), view())]),
             None,
             None,
+        )
+        .unwrap();
+        equal(
+            &canonical_lending_state(state.lending.as_ref().unwrap()).unwrap(),
+            &canonical(&row["lending"]),
         );
-        if let Some(expected) = row.get("error") {
-            let error = result.err().unwrap();
-            let crate::EntityKernelError::RejectedEntityTx { kind, detail } = error else {
-                panic!("wrong reject: {error}")
-            };
-            assert_eq!(
-                format!("ENTITY_FRAME_TX_FAILED: type={kind} error={detail}"),
-                expected.as_str().unwrap(),
-                "{}",
-                row["mode"]
-            );
-            assert!(state.lending.is_none());
-        } else {
-            result.unwrap();
-            equal(
-                &canonical_lending_state(state.lending.as_ref().unwrap()).unwrap(),
-                &canonical(&row["lending"]),
-            );
-        }
     }
 }
 
@@ -495,8 +501,40 @@ fn oversized_token_reject(kind: &str, expected: &str) {
     );
 }
 #[test]
+fn a_command_the_counterparty_must_refuse_dies_at_the_entity_decoder_like_ts() {
+    let fixture = lending_oracle::lending_oracle("entity-kernel/lending-tokens");
+    let rows = fixture.as_array().unwrap();
+    assert_eq!(rows.len(), 7);
+    for row in rows {
+        let decoded = |data: &Value| {
+            let kind = EntityTxKind::parse(row["tx"]["type"].as_str().unwrap()).unwrap();
+            let tx = CanonicalEntityTx::from_frame_projection(kind, canonical(data)).unwrap();
+            crate::decode_local_entity_tx(&tx)
+        };
+        let refused = row["entityError"].as_str().unwrap().contains("_DOMAIN:");
+        assert_eq!(
+            decoded(&row["tx"]["data"]).is_err(),
+            refused,
+            "{}",
+            row["tx"]
+        );
+        let amount = if row["tx"]["type"] == "lendingApprove" {
+            "maxPrincipal"
+        } else {
+            "amount"
+        };
+        let mut data = row["tx"]["data"].clone();
+        data["tokenId"] = 1.into();
+        let limit: num_bigint::BigInt = num_bigint::BigInt::from(1) << 256;
+        for (amount_value, accepted) in [(&limit - 1, true), (limit.clone(), false)] {
+            data[amount]["value"] = amount_value.to_string().into();
+            assert_eq!(decoded(&data).is_ok(), accepted, "{data}");
+        }
+    }
+}
+#[test]
 fn oversized_token_offer_matches_ts_rejection_without_mutation() {
-    oversized_token_reject("lendingOffer", "LENDING_TOKEN_NOT_ENABLED:4294967297");
+    oversized_token_reject("lendingOffer", "LENDING_TOKEN_NOT_ENABLED:65535");
 }
 #[test]
 fn oversized_token_approval_matches_ts_rejection_without_mutation() {
@@ -509,7 +547,7 @@ fn repayment_raw_tokens_commit_entity_then_reject_at_account_like_ts() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|r| r["tx"]["type"] == "lendingRepay")
+        .filter(|r| r["tx"]["type"] == "lendingRepay" && r["entityError"] == "")
     {
         let mut state = EntityStateSlice::empty(HUB, 1000);
         state.known_accounts.insert(PEER.into());
@@ -534,7 +572,7 @@ fn repayment_raw_tokens_commit_entity_then_reject_at_account_like_ts() {
             None,
             None,
         )
-        .expect("TS commits repayment at Entity admission, including oversized tokens");
+        .expect("TS commits a repayment with a wrong token at Entity admission");
         assert_eq!(row["entityError"], "");
         assert_eq!(
             state == before,

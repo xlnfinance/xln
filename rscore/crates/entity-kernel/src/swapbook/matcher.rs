@@ -1,4 +1,4 @@
-use super::capacity::{OrderbookCapacity, admit_match};
+use super::capacity::{OrderbookCapacity, OrderbookDebits, admit_match};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
@@ -12,6 +12,7 @@ use crate::{DeterministicContext, EntityKernelError, HubProfile, LocalEntityOutp
 use super::book::{
     AddOrder, BOOK_FULL_REJECT, BookEvent, MakerDisposition, add_resting, apply_gtc,
     apply_gtc_with_execution_price, cancel_order, record_accepted_usd_ask_price, resume_crossed,
+    set_cached_disposition,
 };
 use super::math::{
     PRICE_SCALE, base_amount_from_lots, canonical_pair, exact_quote_lot_multiple, lot_scale,
@@ -19,6 +20,7 @@ use super::math::{
 };
 use super::page::{BookPricePageLocation, page_tree_mut};
 use super::resolve::{ResolvePlan, build_resolve_plans};
+use super::types::MatcherBookCache;
 use super::{
     BookOrder, BookState, OrderbookState, PairDimensions, PairPolicy, SameJOffer, Side,
     canonical_pair_policy,
@@ -126,6 +128,22 @@ impl OrderbookPairJob {
         let mut swept = BTreeSet::new();
         let mut batch = BTreeMap::new();
         let mut effects = Vec::with_capacity(self.commands.len());
+        let first_ordinal = self
+            .commands
+            .first()
+            .map(|(ordinal, _, _)| *ordinal)
+            .or_else(|| self.resumes.first().map(|(ordinal, _)| *ordinal))
+            .unwrap_or(0);
+        for book in self.state.books.values_mut() {
+            if let Err(error) = init_book_matcher_cache(
+                book,
+                &self.state.offers,
+                &self.state.resolving_offers,
+                &self.overrides,
+            ) {
+                return Err((first_ordinal, error));
+            }
+        }
         // Cross-J matches are previews until canonical route fill progress is
         // committed. Publishing their working book double-applies the fill
         // and changes counters/roots (R6 S77). Only the resting prefix before
@@ -214,6 +232,10 @@ impl OrderbookPairJob {
                     self.state.pair_by_order.remove(&id);
                 }
             }
+        }
+        flush_all_book_pages(&mut self.state).map_err(|error| (first_ordinal, error))?;
+        for book in self.state.books.values_mut() {
+            book.matcher_cache = None;
         }
         Ok(OrderbookPairOutcome {
             pair_ids: self.pair_ids,
@@ -363,6 +385,71 @@ fn materialize(
     })
 }
 
+fn init_book_matcher_cache(
+    book: &mut BookState,
+    offers: &BTreeMap<(String, String), SameJOffer>,
+    resolving: &BTreeSet<(String, String)>,
+    overrides: &MakerOverrides,
+) -> Result<(), EntityKernelError> {
+    let mut eligible_bids = BTreeMap::new();
+    let mut eligible_asks = BTreeMap::new();
+    let mut dispositions = std::collections::HashMap::with_capacity(book.orders.len());
+    for order in book.orders.values() {
+        let disposition = classify_maker(offers, resolving, overrides, order)?;
+        dispositions.insert(order.order_id.clone(), disposition);
+        if disposition != MakerDisposition::Suspended {
+            match order.side {
+                Side::Bid => {
+                    eligible_bids.insert(
+                        (Reverse(order.price_ticks.clone()), order.seq),
+                        order.order_id.clone(),
+                    );
+                }
+                Side::Ask => {
+                    eligible_asks.insert(
+                        (order.price_ticks.clone(), order.seq),
+                        order.order_id.clone(),
+                    );
+                }
+            }
+        }
+    }
+    book.matcher_cache = Some(super::types::MatcherBookCache {
+        eligible_bids,
+        eligible_asks,
+        dispositions,
+    });
+    Ok(())
+}
+
+fn mark_order_suspended_in_cache(state: &mut OrderbookState, account_id: &str, offer_id: &str) {
+    let Ok(id) = order_id(account_id, offer_id) else {
+        return;
+    };
+    let Some(pair_id) = state.pair_by_order.get(&id) else {
+        return;
+    };
+    let Some(book) = state.books.get_mut(pair_id) else {
+        return;
+    };
+    let (Some(order), Some(cache)) = (book.orders.get(&id), book.matcher_cache.as_mut()) else {
+        return;
+    };
+    cache.dispositions.insert(id, MakerDisposition::Suspended);
+    match order.side {
+        Side::Bid => {
+            cache
+                .eligible_bids
+                .remove(&(Reverse(order.price_ticks.clone()), order.seq));
+        }
+        Side::Ask => {
+            cache
+                .eligible_asks
+                .remove(&(order.price_ticks.clone(), order.seq));
+        }
+    }
+}
+
 fn queue_cancel(
     state: &mut OrderbookState,
     effects: &mut OrderbookEffects,
@@ -374,6 +461,7 @@ fn queue_cancel(
     if !state.resolving_offers.insert(key) {
         return;
     }
+    mark_order_suspended_in_cache(state, account_id, offer_id);
     effects.account_txs.push((
         account_id.to_string(),
         AccountTx::SwapResolve {
@@ -410,6 +498,14 @@ fn unindex_order_pair(state: &mut OrderbookState, pair_id: &str, order_id: &str)
     }
 }
 
+fn flush_all_book_pages(state: &mut OrderbookState) -> Result<(), EntityKernelError> {
+    for book in state.books.values_mut() {
+        book.bid_pages.flush()?;
+        book.ask_pages.flush()?;
+    }
+    Ok(())
+}
+
 fn apply_pair_index_events(
     state: &mut OrderbookState,
     pair_id: &str,
@@ -433,11 +529,11 @@ fn apply_pair_index_events(
             unindex_order_pair(state, pair_id, maker_order_id);
         }
     }
-    let taker_is_resting = state
+    if state
         .books
         .get(pair_id)
-        .is_some_and(|book| book.orders.contains_key(taker_order_id));
-    if taker_is_resting {
+        .is_some_and(|book| book.orders.contains_key(taker_order_id))
+    {
         index_order_pair(state, pair_id, taker_order_id);
     } else {
         unindex_order_pair(state, pair_id, taker_order_id);
@@ -541,6 +637,7 @@ fn apply_removes(
             SameJOutputDelta::Upsert { .. } | SameJOutputDelta::CancelRequest { .. } => {}
         }
     }
+    flush_all_book_pages(state)?;
     Ok(suppressed)
 }
 
@@ -572,6 +669,7 @@ fn apply_cancel_requests(
             "cancel_request".to_string(),
         );
     }
+    flush_all_book_pages(state)?;
     Ok(())
 }
 
@@ -792,8 +890,17 @@ fn sweep_pair(
         })
         .collect::<Result<Vec<_>, _>>()?;
     for order in candidates {
-        let disposition =
-            classify_maker(&state.offers, &state.resolving_offers, overrides, &order)?;
+        let disposition = if let Some(cached) = state
+            .books
+            .get(pair_id)
+            .and_then(|book| book.matcher_cache.as_ref())
+            .and_then(|cache| cache.dispositions.get(&order.order_id))
+            .copied()
+        {
+            cached
+        } else {
+            classify_maker(&state.offers, &state.resolving_offers, overrides, &order)?
+        };
         if disposition == MakerDisposition::Suspended {
             continue;
         }
@@ -823,12 +930,14 @@ fn queue_plans(
     plans: Vec<ResolvePlan>,
 ) -> Result<(), EntityKernelError> {
     for plan in plans {
+        let offer_id = plan.offer_id.clone();
         let key = (plan.account_id.clone(), plan.offer_id);
         if !state.resolving_offers.insert(key) {
             return Err(EntityKernelError::orderbook(
                 "ORDERBOOK_TRADE_PARTICIPANT_ALREADY_RESOLVING",
             ));
         }
+        mark_order_suspended_in_cache(state, &plan.account_id, &offer_id);
         effects.account_txs.push((plan.account_id, plan.tx));
     }
     Ok(())
@@ -841,7 +950,9 @@ fn process_cross_jurisdiction_events(
     taker_order_id: &str,
     cancel_taker_remainder: bool,
 ) -> Result<(), EntityKernelError> {
-    let mut aggregates: BTreeMap<String, (BigInt, BigInt)> = BTreeMap::new();
+    // Positional output: fills leave in trade order, maker before taker, never by order id.
+    let mut aggregates = Vec::<(&String, BigInt, BigInt)>::new();
+    let mut positions = BTreeMap::new();
     for event in events {
         let BookEvent::Trade {
             price,
@@ -854,16 +965,17 @@ fn process_cross_jurisdiction_events(
             continue;
         };
         for order_id in [maker_order_id, taker_order_id] {
-            let entry = aggregates
-                .entry(order_id.clone())
-                .or_insert_with(|| (BigInt::from(0), BigInt::from(0)));
-            entry.0 += qty;
-            entry.1 += price * qty;
+            let position = *positions.entry(order_id).or_insert_with(|| {
+                aggregates.push((order_id, BigInt::from(0), BigInt::from(0)));
+                aggregates.len() - 1
+            });
+            aggregates[position].1 += qty;
+            aggregates[position].2 += price * qty;
         }
     }
     let mut net_by_asset: BTreeMap<String, BigInt> = BTreeMap::new();
-    for (order_id, (filled_lots, weighted_cost)) in aggregates {
-        let (account_id, offer_id) = split_order_id(&order_id)?;
+    for (order_id, filled_lots, weighted_cost) in aggregates {
+        let (account_id, offer_id) = split_order_id(order_id)?;
         let key = (account_id.clone(), offer_id.clone());
         let offer = state
             .offers
@@ -919,6 +1031,7 @@ fn process_cross_jurisdiction_events(
             None => effects.absorbed_cross_offers.push(key.clone()),
         }
         state.resolving_offers.insert(key);
+        mark_order_suspended_in_cache(state, &account_id, &offer_id);
     }
     let mismatches = net_by_asset
         .into_iter()
@@ -1114,17 +1227,18 @@ fn process_resumed_events(
     taker_order_id: &str,
     events: &[BookEvent],
     batch: &BTreeMap<String, &SameJOffer>,
-    context: &DeterministicContext,
+    execution: &OfferExecutionContext<'_>,
 ) -> Result<(), EntityKernelError> {
+    let context = execution.deterministic;
     apply_pair_index_events(state, pair_id, taker_order_id, events);
     let (taker_account, taker_offer_id) = split_order_id(taker_order_id)?;
     let taker_offer = state
         .offers
-        .get(&(taker_account.clone(), taker_offer_id))
+        .get(&(taker_account.clone(), taker_offer_id.clone()))
         .cloned()
         .ok_or_else(|| EntityKernelError::orderbook("ORDERBOOK_SAME_SNAPSHOT_MISSING"))?;
-    let taker_materialized =
-        materialize(&taker_account, &taker_offer, &context.minimum_trade_size)?;
+    // An admitted row passed the size gate once; a partial fill may leave less.
+    let taker_materialized = materialize(&taker_account, &taker_offer, &BigInt::from(0_u8))?;
     process_events(
         state,
         effects,
@@ -1135,6 +1249,23 @@ fn process_resumed_events(
         batch,
         context.swap_taker_fee_bps,
     )?;
+    if state
+        .books
+        .get(pair_id)
+        .is_some_and(|book| book.orders.contains_key(taker_order_id))
+    {
+        let key = (taker_account, taker_offer_id);
+        let disposition = execution.overrides.get(&key).copied().unwrap_or_else(|| {
+            if state.resolving_offers.contains(&key) {
+                MakerDisposition::Suspended
+            } else {
+                MakerDisposition::Eligible
+            }
+        });
+        if let Some(book) = state.books.get_mut(pair_id) {
+            set_cached_disposition(book, taker_order_id, disposition);
+        }
+    }
     Ok(())
 }
 
@@ -1146,7 +1277,6 @@ fn drain_crossed(
     batch: &BTreeMap<String, &SameJOffer>,
     capacity: &mut OrderbookCapacity,
 ) -> Result<(), EntityKernelError> {
-    let context = execution.deterministic;
     let dimensions = *state
         .pair_dimensions
         .get(pair_id)
@@ -1199,7 +1329,7 @@ fn drain_crossed(
             &taker_order_id,
             &events,
             batch,
-            context,
+            execution,
         )?;
         for (key, amount) in reserved {
             *capacity.get_mut(&key).expect("admitted capacity") -= amount;
@@ -1208,9 +1338,8 @@ fn drain_crossed(
     unreachable!();
 }
 
-// Match TS findSamePairResumeSeed. A wake must prepare the oldest eligible
-// resting order through the same admission and once-per-pass sweep as an upsert.
-// A rejected seed is never resubmitted as a new order.
+// TS resumeCrossedSameOrderbookPair: the oldest eligible resting order seeds the
+// drain. It passed the entry gates once, so only the once-per-pass sweep runs.
 fn prepare_resume(
     state: &mut OrderbookState,
     effects: &mut OrderbookEffects,
@@ -1225,17 +1354,22 @@ fn prepare_resume(
         .collect::<Vec<_>>();
     rows.sort_unstable_by_key(|(seq, _)| *seq);
     for (_, id) in rows {
-        let Some(order) = require_book(state, pair_id)?.orders.get(&id) else {
-            // A previous seed's sweep removed this row.
-            continue;
-        };
-        if classify_maker(
-            &state.offers,
-            &state.resolving_offers,
-            execution.overrides,
-            order,
-        )? != MakerDisposition::Eligible
+        let book = require_book(state, pair_id)?;
+        let order = &book.orders[&id];
+        let disposition = match book
+            .matcher_cache
+            .as_ref()
+            .and_then(|cache| cache.dispositions.get(&id).copied())
         {
+            Some(disposition) => disposition,
+            None => classify_maker(
+                &state.offers,
+                &state.resolving_offers,
+                execution.overrides,
+                order,
+            )?,
+        };
+        if disposition != MakerDisposition::Eligible {
             continue;
         }
         let key = split_order_id(&id)?;
@@ -1247,18 +1381,41 @@ fn prepare_resume(
         if offer.cross_jurisdiction.is_some() {
             return Err(EntityKernelError::orderbook("ORDERBOOK_CACHE_MISMATCH"));
         }
-        let Some((prepared, _)) = prepare_offer(state, effects, &key.0, &offer, execution, swept)?
-        else {
-            continue;
-        };
-        if prepared.pair_id != pair_id || prepared.order_id != id {
+        let resting = materialize(&key.0, &offer, &BigInt::from(0_u8))?;
+        if resting.pair_id != pair_id || !identical_order(book, &resting, &offer)? {
             return Err(EntityKernelError::orderbook("ORDERBOOK_CACHE_MISMATCH"));
         }
-        if identical_order(require_book(state, pair_id)?, &prepared, &offer)? {
-            return Ok(true);
-        }
+        sweep_pair_once(state, effects, &offer, &resting, execution, swept)?;
+        return Ok(true);
     }
     Ok(false)
+}
+
+/// The pair policy of a same-J offer, after the pair's one sweep in this pass.
+fn sweep_pair_once(
+    state: &mut OrderbookState,
+    effects: &mut OrderbookEffects,
+    offer: &SameJOffer,
+    materialized: &MaterializedOffer,
+    execution: &OfferExecutionContext<'_>,
+    swept: &mut BTreeSet<String>,
+) -> Result<(PairPolicy, bool), EntityKernelError> {
+    let (base, quote, _) = canonical_pair(offer.give_token_id, offer.want_token_id);
+    let (policy, explicit) = canonical_pair_policy(base, quote, materialized.dimensions);
+    // Cross venues follow TS cross admission, which does not apply the same-J
+    // anchor band. Its cancellation is a cross fill/close lifecycle, never a
+    // unilateral SwapResolve on a signed Pull-bearing Account offer.
+    if offer.cross_jurisdiction.is_none() && swept.insert(materialized.pair_id.clone()) {
+        sweep_pair(
+            state,
+            &materialized.pair_id,
+            &policy,
+            explicit,
+            execution.overrides,
+            effects,
+        )?;
+    }
+    Ok((policy, explicit))
 }
 
 fn prepare_offer(
@@ -1305,16 +1462,6 @@ fn prepare_offer(
         }
         Err(error) => return Err(error),
     };
-    let (base, quote, _) = canonical_pair(offer.give_token_id, offer.want_token_id);
-    let (policy, has_explicit_policy) = canonical_pair_policy(base, quote, materialized.dimensions);
-    if let Some(supplied) = context.pair_policies.get(&materialized.pair_id)
-        && supplied != &policy
-    {
-        return Err(EntityKernelError::orderbook(format!(
-            "ORDERBOOK_PAIR_POLICY_DRIFT:{}",
-            materialized.pair_id
-        )));
-    }
     if let Some(existing) = state.pair_dimensions.get(&materialized.pair_id)
         && existing != &materialized.dimensions
     {
@@ -1327,18 +1474,15 @@ fn prepare_offer(
         );
         return Ok(None);
     }
-    // Cross venues follow TS cross admission, which does not apply the same-J
-    // anchor band. Its cancellation is a cross fill/close lifecycle, never a
-    // unilateral SwapResolve on a signed Pull-bearing Account offer.
-    if offer.cross_jurisdiction.is_none() && swept.insert(materialized.pair_id.clone()) {
-        sweep_pair(
-            state,
-            &materialized.pair_id,
-            &policy,
-            has_explicit_policy,
-            execution.overrides,
-            effects,
-        )?;
+    let (policy, has_explicit_policy) =
+        sweep_pair_once(state, effects, offer, &materialized, execution, swept)?;
+    if let Some(supplied) = context.pair_policies.get(&materialized.pair_id)
+        && supplied != &policy
+    {
+        return Err(EntityKernelError::orderbook(format!(
+            "ORDERBOOK_PAIR_POLICY_DRIFT:{}",
+            materialized.pair_id
+        )));
     }
     let anchor = if offer.cross_jurisdiction.is_some() {
         None
@@ -1364,6 +1508,16 @@ fn prepare_offer(
     Ok(Some((materialized, policy)))
 }
 
+/// TS cross admission reads the grid by (give, want), not by (base, quote): a
+/// cross book that a bid opens gets the default width.
+fn new_book_width(offer: &SameJOffer, dimensions: PairDimensions, policy: &PairPolicy) -> u32 {
+    if offer.cross_jurisdiction.is_none() {
+        return policy.book_bucket_width_ticks;
+    }
+    let (policy, _) = canonical_pair_policy(offer.give_token_id, offer.want_token_id, dimensions);
+    policy.book_bucket_width_ticks
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process_one_offer<'a>(
     state: &mut OrderbookState,
@@ -1380,17 +1534,18 @@ fn process_one_offer<'a>(
     else {
         return Ok(());
     };
-    let context = execution.deterministic;
     let pair_already_exists = state.books.contains_key(&materialized.pair_id);
     // TS creates the empty candidate book before price-band validation but
     // publishes it only after the command is accepted. Persisting it earlier
     // makes a rejected first offer mutate pairDimensions/books and forks the
     // Entity root even though both engines emit the same cancel transaction.
     if !pair_already_exists {
-        state.books.insert(
-            materialized.pair_id.clone(),
-            BookState::empty(state.max_orders_per_pair, policy.book_bucket_width_ticks),
+        let mut book = BookState::empty(
+            state.max_orders_per_pair,
+            new_book_width(offer, materialized.dimensions, &policy),
         );
+        book.matcher_cache = Some(MatcherBookCache::default());
+        state.books.insert(materialized.pair_id.clone(), book);
     }
     batch.insert(materialized.order_id.clone(), offer);
     let is_identical = identical_order(
@@ -1501,7 +1656,7 @@ fn process_one_offer<'a>(
             &taker_order_id,
             &events,
             batch,
-            context,
+            execution,
         )?;
     }
     if accepted {
@@ -1597,6 +1752,79 @@ fn released_crossed_pairs(
     Ok(pairs)
 }
 
+pub(crate) fn collect_orderbook_capacity_targets(
+    state: Option<&OrderbookState>,
+    deltas: &[SameJOutputDelta],
+    debits: &OrderbookDebits,
+) -> Result<BTreeMap<String, BTreeSet<u32>>, EntityKernelError> {
+    let mut requested = BTreeMap::<String, BTreeSet<u32>>::new();
+    if deltas.is_empty() && debits.released.is_empty() {
+        return Ok(requested);
+    }
+    let mut touched_pairs = BTreeSet::new();
+    for delta in deltas {
+        match delta {
+            SameJOutputDelta::Upsert { account_id, offer } => {
+                if offer.cross_jurisdiction.is_none() {
+                    requested
+                        .entry(account_id.clone())
+                        .or_default()
+                        .insert(offer.want_token_id);
+                    let (_, _, pair_id) = canonical_pair(offer.give_token_id, offer.want_token_id);
+                    touched_pairs.insert(pair_id);
+                }
+            }
+            SameJOutputDelta::Remove {
+                account_id,
+                offer_id,
+            } => {
+                if let Some(book_state) = state
+                    && let Ok(id) = order_id(account_id, offer_id)
+                    && let Some(pair_id) = book_state.pair_by_order.get(&id)
+                    && !pair_id.starts_with("cross:")
+                {
+                    touched_pairs.insert(pair_id.clone());
+                }
+            }
+            SameJOutputDelta::CancelRequest { .. } | SameJOutputDelta::DisputeRemove { .. } => {}
+        }
+    }
+    if let Some(book_state) = state {
+        for key in &debits.released {
+            if let Some(offer) = book_state.offers.get(key)
+                && offer.cross_jurisdiction.is_none()
+            {
+                requested
+                    .entry(key.0.clone())
+                    .or_default()
+                    .insert(offer.want_token_id);
+                if let Ok(id) = order_id(&key.0, &key.1)
+                    && let Some(pair_id) = book_state.pair_by_order.get(&id)
+                    && !pair_id.starts_with("cross:")
+                {
+                    touched_pairs.insert(pair_id.clone());
+                }
+            }
+        }
+        for pair_id in touched_pairs {
+            if let Some(book) = book_state.books.get(&pair_id) {
+                for id in book.orders.keys() {
+                    let key = split_order_id(id)?;
+                    if let Some(offer) = book_state.offers.get(&key)
+                        && offer.cross_jurisdiction.is_none()
+                    {
+                        requested
+                            .entry(key.0)
+                            .or_default()
+                            .insert(offer.want_token_id);
+                    }
+                }
+            }
+        }
+    }
+    Ok(requested)
+}
+
 pub(crate) fn prepare_orderbook_outputs(
     state: &mut OrderbookState,
     deltas: &[SameJOutputDelta],
@@ -1683,12 +1911,15 @@ pub(crate) fn prepare_orderbook_outputs(
             .filter(|key| state.resolving_offers.contains(*key))
             .cloned()
             .collect();
-        let pair_by_order = state
-            .pair_by_order
-            .iter()
-            .filter(|(_, indexed_pair)| *indexed_pair == &pair_id)
-            .map(|(order_id, indexed_pair)| (order_id.clone(), indexed_pair.clone()))
-            .collect();
+        let pair_by_order = book
+            .as_ref()
+            .map(|book| {
+                book.orders
+                    .keys()
+                    .map(|order_id| (order_id.clone(), pair_id.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut pair_state = OrderbookState::empty(state.max_orders_per_pair);
         if let Some(book) = book {
             pair_state.books.insert(pair_id.clone(), book);
@@ -1710,10 +1941,7 @@ pub(crate) fn prepare_orderbook_outputs(
                 }
                 let disposition = if debits.inactive.contains(&key.0) {
                     MakerDisposition::Cancel
-                } else if debits
-                    .pending
-                    .contains(&(key.0.clone(), offer.want_token_id))
-                {
+                } else if debits.awaits_token(&key.0, offer.want_token_id) {
                     MakerDisposition::Suspended
                 } else {
                     return None;
@@ -1734,7 +1962,7 @@ pub(crate) fn prepare_orderbook_outputs(
                 .filter(|(_, offer)| offer.cross_jurisdiction.is_none())
                 .map(|((account, _), offer)| {
                     let key = (account.clone(), offer.want_token_id);
-                    let available = if debits.pending.contains(&key) {
+                    let available = if debits.awaits_token(&key.0, key.1) {
                         BigInt::from(0)
                     } else {
                         capacity.get(&key).cloned().unwrap_or_default()
@@ -1883,6 +2111,7 @@ pub(crate) fn apply_cross_jurisdiction_fill_deltas(
             SameJOutputDelta::CancelRequest { .. } | SameJOutputDelta::DisputeRemove { .. } => {}
         }
     }
+    flush_all_book_pages(state)?;
     Ok(())
 }
 
@@ -2090,7 +2319,7 @@ mod tests {
             let before = state.books.clone();
             let mut debits = super::super::OrderbookDebits::default();
             debits.released.insert((released.into(), offer.into()));
-            debits.observe_account(inactive, false, BTreeSet::new());
+            debits.observe_account(inactive, false, false, BTreeSet::new());
             let result = apply_with_debits(&mut state, &[], &context, "hub", &debits).unwrap();
             assert_eq!(result.matched_swaps, 0);
             assert!(result.account_txs.is_empty());
@@ -2130,7 +2359,7 @@ mod tests {
         assert_eq!(state.books["1/2"].orders.len(), 3);
 
         debits.pending.clear();
-        debits.observe_account("a", false, BTreeSet::new());
+        debits.observe_account("a", false, false, BTreeSet::new());
         debits.released.insert(("b".into(), "bid".into()));
         assert!(
             released_crossed_pairs(&state, &debits)
@@ -2153,7 +2382,7 @@ mod tests {
         let bid = resting_bid("b", "bid", 2);
         apply_orderbook_outputs(&mut state, &[upsert("a", &ask)], &context, "hub").unwrap();
         let mut debits = super::super::OrderbookDebits::default();
-        debits.observe_account("a", false, BTreeSet::new());
+        debits.observe_account("a", false, false, BTreeSet::new());
         let result =
             apply_with_debits(&mut state, &[upsert("b", &bid)], &context, "hub", &debits).unwrap();
         assert_eq!(result.matched_swaps, 0);
@@ -2200,6 +2429,27 @@ mod tests {
             }), _, _] if account == "c" && offer_id == "low" && comment == "outside-anchor-band:18000000"
         ));
         assert!(state.books.values().next().unwrap().orders.is_empty());
+    }
+
+    #[test]
+    fn a_released_resting_order_trades_below_the_minimum_trade_size() {
+        let mut context = DeterministicContext::hlt_default();
+        let mut state = OrderbookState::empty(20_000);
+        let ask = resting_ask("a", "ask", 2, 18, 25_000_000, 1);
+        let bid = resting_bid("b", "bid", 2);
+        let mut debits = super::super::OrderbookDebits::default();
+        debits.settling.insert("a".into());
+        let deltas = [upsert("a", &ask), upsert("b", &bid)];
+        let held = apply_with_debits(&mut state, &deltas, &context, "hub", &debits).unwrap();
+        assert_eq!(held.matched_swaps, 0, "a settlement suspends its Account");
+
+        // Entry gates bind new offers only.
+        context.minimum_trade_size = &ask.want_amount * 2;
+        debits.settling.clear();
+        debits.released.insert(("a".into(), "ask".into()));
+        let resumed = apply_with_debits(&mut state, &[], &context, "hub", &debits).unwrap();
+        assert_eq!(resumed.matched_swaps, 1);
+        assert_eq!(resumed.account_txs.len(), 2);
     }
 
     #[test]
@@ -2432,6 +2682,28 @@ mod tests {
             &materialized,
             &offer
         ));
+    }
+
+    #[test]
+    fn the_first_order_of_a_cross_book_sets_its_width() {
+        let dimensions = PairDimensions {
+            base_token_decimals: 18,
+            quote_token_decimals: 6,
+        };
+        let (policy, _) = canonical_pair_policy(5, 1, dimensions);
+        let ask = resting_ask("maker", "ask", 5, 18, 200, 1);
+        let bid = SameJOffer {
+            give_token_id: ask.want_token_id,
+            want_token_id: ask.give_token_id,
+            ..ask.clone()
+        };
+        let cross = |offer: &SameJOffer| SameJOffer {
+            cross_jurisdiction: Some(xln_rscore_protocol::CanonicalValue::Object(Vec::new())),
+            ..offer.clone()
+        };
+        let width = |offer: &SameJOffer| new_book_width(offer, dimensions, &policy);
+        assert_eq!([width(&ask), width(&bid)], [10, 10]);
+        assert_eq!([width(&cross(&ask)), width(&cross(&bid))], [10, 10_000]);
     }
 
     fn book_order(order_id: &str) -> BookOrder {
@@ -2737,5 +3009,111 @@ mod tests {
             Some(&offer),
             "Account snapshot remains authoritative while the transient same-round suppression prevents resurrection",
         );
+    }
+
+    #[test]
+    fn cached_existing_book_respects_pending_debit_override_on_newly_rested_order() {
+        let context = DeterministicContext::hlt_default();
+        let high_ask = resting_ask("account-a", "high-ask", 2, 18, 26_000_000, 1);
+        let bid = resting_bid("account-b", "bid-b", 2);
+        let crossing_ask = resting_ask("account-c", "cross-ask", 2, 18, 25_000_000, 3);
+        let mut debits = super::super::OrderbookDebits::default();
+        debits
+            .pending
+            .insert(("account-b".to_string(), bid.want_token_id));
+
+        let mut existing = OrderbookState::empty(20_000);
+        apply_orderbook_outputs(
+            &mut existing,
+            &[upsert("account-a", &high_ask)],
+            &context,
+            "hub",
+        )
+        .expect("seed existing book");
+        let existing_effects = apply_with_debits(
+            &mut existing,
+            &[
+                upsert("account-b", &bid),
+                upsert("account-c", &crossing_ask),
+            ],
+            &context,
+            "hub",
+            &debits,
+        )
+        .expect("apply on existing book");
+
+        assert!(existing_effects.account_txs.is_empty());
+        assert_eq!(existing_effects.matched_swaps, 0);
+        assert_eq!(existing.books.values().next().unwrap().orders.len(), 3);
+
+        let mut fresh = OrderbookState::empty(20_000);
+        let fresh_effects = apply_with_debits(
+            &mut fresh,
+            &[
+                upsert("account-a", &high_ask),
+                upsert("account-b", &bid),
+                upsert("account-c", &crossing_ask),
+            ],
+            &context,
+            "hub",
+            &debits,
+        )
+        .expect("apply on fresh book");
+
+        assert_eq!(existing_effects.account_txs, fresh_effects.account_txs);
+        assert_eq!(existing, fresh);
+    }
+
+    #[test]
+    fn cached_existing_book_respects_inactive_override_on_newly_rested_order() {
+        let context = DeterministicContext::hlt_default();
+        let high_ask = resting_ask("account-a", "high-ask", 2, 18, 26_000_000, 1);
+        let bid = resting_bid("account-b", "bid-b", 2);
+        let crossing_ask = resting_ask("account-c", "cross-ask", 2, 18, 25_000_000, 3);
+        let mut debits = super::super::OrderbookDebits::default();
+        debits.inactive.insert("account-b".to_string());
+
+        let mut existing = OrderbookState::empty(20_000);
+        apply_orderbook_outputs(
+            &mut existing,
+            &[upsert("account-a", &high_ask)],
+            &context,
+            "hub",
+        )
+        .expect("seed existing book");
+        let existing_effects = apply_with_debits(
+            &mut existing,
+            &[
+                upsert("account-b", &bid),
+                upsert("account-c", &crossing_ask),
+            ],
+            &context,
+            "hub",
+            &debits,
+        )
+        .expect("apply on existing book");
+
+        assert!(existing_effects.account_txs.is_empty());
+        assert_eq!(existing_effects.matched_swaps, 0);
+        let existing_book = existing.books.values().next().unwrap();
+        assert!(!existing_book.orders.contains_key("account-b:bid-b"));
+        assert!(existing_book.orders.contains_key("account-c:cross-ask"));
+
+        let mut fresh = OrderbookState::empty(20_000);
+        let fresh_effects = apply_with_debits(
+            &mut fresh,
+            &[
+                upsert("account-a", &high_ask),
+                upsert("account-b", &bid),
+                upsert("account-c", &crossing_ask),
+            ],
+            &context,
+            "hub",
+            &debits,
+        )
+        .expect("apply on fresh book");
+
+        assert_eq!(existing_effects.account_txs, fresh_effects.account_txs);
+        assert_eq!(existing, fresh);
     }
 }

@@ -1,12 +1,16 @@
-use crate::{AccountOutput, AccountRejection, CounterpartyDispute, DisputeDraft};
+use crate::{AccountOutput, AccountRejection, CounterpartyDispute, DisputeDraft, TokenId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AccountConsensusEffect {
     ActivatePostSettlementProof {
         local: DisputeDraft,
-        counterparty: CounterpartyDispute,
+        counterparty: Box<CounterpartyDispute>,
         next_proof_nonce: u64,
     },
+    /// The request behind a submitted deposit is settled or refunded. The
+    /// marker is our own bookkeeping, outside the bilateral state, and it may
+    /// be set after this frame was prepared.
+    ReleaseRebalanceSubmission(TokenId),
 }
 
 pub(crate) enum MutationDecision {

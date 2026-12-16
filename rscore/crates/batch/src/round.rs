@@ -12,6 +12,8 @@
 //! that post-inbound state. The outbound visit returns the final bodies and
 //! effects that the parent commits and routes.
 
+use std::collections::BTreeSet;
+
 use xln_rscore_engine::{AccountDomain, AccountTx, ReceiverClock};
 use xln_rscore_protocol::CanonicalValue;
 
@@ -29,6 +31,8 @@ pub enum BatchAccountSelection {
     WholeMempool,
     Defer,
     Selected(Vec<AccountTx>),
+    /// Openings, and the closes of these orders, still wait for their sibling; everything else goes now.
+    WithoutHeldLegs(BTreeSet<String>),
 }
 
 /// Everything one Entity input carries inward.
@@ -105,9 +109,10 @@ pub enum AccountEnvelopeUpdate {
 /// mirror would make the Rust cutover non-authoritative.
 ///
 /// * `ack` — the ordinary bilateral duty created by an inbound frame.
-/// * `resend_pending_proposal` — the `proposeAccountsNow` recovery marker
-///   asking for the exact retained proposal bytes again. The Account may hold
-///   nothing; that is ordinary progress and emits nothing.
+/// * `resend_pending_proposal` — the `proposeAccountsNow` recovery marker or our
+///   refusal of a peer frame asks for the exact retained bytes again: the
+///   pending proposal, or the last ACK.
+///   The Account may hold nothing; that is ordinary progress and emits nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AccountResponseObligation {
     pub ack: bool,
@@ -115,6 +120,19 @@ pub struct AccountResponseObligation {
 }
 
 impl AccountResponseObligation {
+    pub const NONE: Self = Self {
+        ack: false,
+        resend_pending_proposal: false,
+    };
+    pub const ACK: Self = Self {
+        ack: true,
+        resend_pending_proposal: false,
+    };
+    pub const RESEND: Self = Self {
+        ack: false,
+        resend_pending_proposal: true,
+    };
+
     /// One Account may be named by several lanes in the same frame. An
     /// obligation is never erased by a later lane that simply does not have it.
     pub fn merge(&mut self, other: Self) {
@@ -143,12 +161,6 @@ pub struct EntityOutboundRequest {
     /// in the same candidate as admissions/proposals. They never enter the
     /// bilateral Account frame, but their root is part of the Entity leaf.
     pub envelope_updates: Vec<(AccountId, Vec<AccountEnvelopeUpdate>)>,
-    /// Unsigned settlement-Hanko transitions whose hashes are certified by
-    /// this Entity frame. They enter the Account candidate in the same final
-    /// Account stage, but cannot be proposed until certification attaches the
-    /// manifest witnesses. The witness bytes are excluded from the canonical
-    /// AccountTx projection, so that later attachment must not move the leaf.
-    pub unsigned_settlement_txs: Vec<(AccountId, AccountTx)>,
     /// One canonical final Account-stage worklist. Each Account appears once;
     /// Entity supplies new admissions and its independent exact proposal
     /// selection. The resident worker admits first, then derives ACK/proposal
@@ -203,4 +215,7 @@ pub struct EntityRoundResult {
     /// separate from `post_accounts`: later rows for the same Account may move
     /// its final leaf again before the Entity finishes processing the input.
     pub created_accounts: Vec<AccountCheckpointRows>,
+    /// Accounts whose queued settlement Hanko fell behind the proof nonce, with
+    /// the workspace the Entity must approve again.
+    pub stale_settlement_hankos: Vec<(AccountId, String)>,
 }

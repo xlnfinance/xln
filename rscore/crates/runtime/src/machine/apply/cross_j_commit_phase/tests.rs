@@ -99,19 +99,37 @@ fn wire_limited_selection_restores_unconsumed_work_in_original_fifo_order() {
     let work = mixed_commit_phase_work();
     let admission = materialization_admission(&work).expect("admission");
     let mut selection = select_commit_phase_work(work, &admission, None).expect("selection");
-    selection.selected.pop_front();
-    selection.selected.pop_front();
-    selection
-        .consume_selected_prefix(2)
-        .expect("consume prefix");
+    selection.keep_prefix(2).expect("wire-limited prefix");
     assert_eq!(
         selection
             .into_remaining()
-            .expect("remaining FIFO")
             .iter()
             .map(label)
             .collect::<Vec<_>>(),
         ["author-a:1", "author-b:0", "author-a:2", "scheduledWake"]
+    );
+}
+
+#[test]
+fn a_flush_that_refuses_everything_drops_only_its_last_refusal() {
+    let work = mixed_commit_phase_work();
+    let admission = materialization_admission(&work).expect("admission");
+    let mut selection = select_commit_phase_work(work, &admission, None).expect("selection");
+    selection.keep_prefix(3).expect("wire-limited prefix");
+    for index in [1, 1, 0] {
+        selection.refuse_selected(index).expect("refusal");
+    }
+    assert!(selection.selected.is_empty());
+    let retry = selection.into_retry();
+    assert_eq!(
+        retry.iter().map(label).collect::<Vec<_>>(),
+        [
+            "crossJurisdictionFillNotice",
+            "author-a:1",
+            "author-b:0",
+            "author-a:2",
+            "scheduledWake",
+        ]
     );
 }
 

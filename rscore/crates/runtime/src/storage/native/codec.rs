@@ -11,6 +11,12 @@ const OUTBOX_DIGEST_DOMAIN: &[u8] = b"xln.runtime.outbox.v1";
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 pub(super) fn output_digest(rows: &[Vec<u8>]) -> Result<[u8; 32], NativeStorageError> {
+    ordered_output_digest(rows.iter().map(Vec::as_slice))
+}
+
+pub(crate) fn ordered_output_digest<'a>(
+    rows: impl ExactSizeIterator<Item = &'a [u8]>,
+) -> Result<[u8; 32], NativeStorageError> {
     let count =
         u32::try_from(rows.len()).map_err(|_| NativeStorageError::OutputCount(rows.len()))?;
     let mut digest = Sha256::new();

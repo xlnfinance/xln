@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use xln_rscore_batch::{
     AccountId, AccountInputResult, AccountInputVerdict, ResidentAccountFinancialViewRequest,
@@ -20,46 +20,26 @@ pub(crate) struct UnsafeAccountFrame {
     pub frame_hanko: Vec<u8>,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) enum UnsafeAccountFrameDisposition {
-    CreatedAccountRejected { message: String },
-    Process(UnsafeAccountFrame),
-}
-
 fn collect_verdict(
     account_id: AccountId,
     verdict: &AccountInputVerdict,
-    created_account: bool,
-    account_text: &impl Fn(AccountId) -> String,
-    output: &mut Vec<UnsafeAccountFrameDisposition>,
+    output: &mut Vec<UnsafeAccountFrame>,
 ) {
     match verdict {
         AccountInputVerdict::FrameDisputeRequired {
             reason,
             evidence_secrets,
             signed_frame,
-        } => {
-            if created_account {
-                let counterparty = account_text(account_id);
-                output.push(UnsafeAccountFrameDisposition::CreatedAccountRejected {
-                    message: format!(
-                        "⚠️ Rejected uncommitted account genesis from {}",
-                        &counterparty[counterparty.len() - 8..]
-                    ),
-                });
-            } else {
-                output.push(UnsafeAccountFrameDisposition::Process(UnsafeAccountFrame {
-                    account_id,
-                    reason: reason.clone(),
-                    evidence_secrets: evidence_secrets.clone(),
-                    frame_hash: signed_frame.state_hash,
-                    frame_hanko: signed_frame.frame_hanko.clone(),
-                }));
-            }
-        }
+        } => output.push(UnsafeAccountFrame {
+            account_id,
+            reason: reason.clone(),
+            evidence_secrets: evidence_secrets.clone(),
+            frame_hash: signed_frame.state_hash,
+            frame_hanko: signed_frame.frame_hanko.clone(),
+        }),
         AccountInputVerdict::AckFrameApplied { ack, frame } => {
-            collect_verdict(account_id, ack, created_account, account_text, output);
-            collect_verdict(account_id, frame, created_account, account_text, output);
+            collect_verdict(account_id, ack, output);
+            collect_verdict(account_id, frame, output);
         }
         _ => {}
     }
@@ -67,18 +47,10 @@ fn collect_verdict(
 
 pub(crate) fn collect_unsafe_account_frames(
     rows: &[AccountInputResult],
-    created_accounts: &BTreeSet<String>,
-    account_text: impl Fn(AccountId) -> String,
-) -> Vec<UnsafeAccountFrameDisposition> {
+) -> Vec<UnsafeAccountFrame> {
     let mut output = Vec::new();
     for row in rows {
-        collect_verdict(
-            row.account_id,
-            &row.verdict,
-            created_accounts.contains(&account_text(row.account_id)),
-            &account_text,
-            &mut output,
-        );
+        collect_verdict(row.account_id, &row.verdict, &mut output);
     }
     output
 }
@@ -188,40 +160,7 @@ pub(crate) fn consume_unsafe_account_frames(
 #[cfg(test)]
 mod parity_evidence {
     use super::*;
-    use xln_rscore_engine::{AccountFrame, Side, SignedIncomingFrame};
-
-    fn signed_frame(byte: u8) -> SignedIncomingFrame {
-        SignedIncomingFrame {
-            frame: AccountFrame {
-                height: 1,
-                timestamp: 1_700_000_000_000,
-                j_height: 0,
-                txs: Vec::new(),
-                prev_frame_hash: format!("0x{}", "00".repeat(32)),
-                account_state_root: [byte; 32],
-            },
-            state_hash: [byte; 32],
-            frame_hanko: vec![byte],
-        }
-    }
-
-    fn dispute_row(
-        account_id: AccountId,
-        operation_index: u64,
-        reason: &str,
-    ) -> AccountInputResult {
-        AccountInputResult {
-            operation_index,
-            account_id,
-            rebalance_work_after_input: false,
-            force_ack: None,
-            verdict: AccountInputVerdict::FrameDisputeRequired {
-                reason: reason.into(),
-                evidence_secrets: Vec::new(),
-                signed_frame: signed_frame(operation_index as u8),
-            },
-        }
-    }
+    use xln_rscore_engine::Side;
 
     fn empty_view() -> LocalAccountFinancialView {
         LocalAccountFinancialView {
@@ -235,33 +174,18 @@ mod parity_evidence {
             settlement_transition_pending: false,
             settlement_execution: Err("not requested".into()),
             rebalance_active_quote: None,
+            submitted_rebalance_tokens: Vec::new(),
             htlc_locks: BTreeMap::new(),
             pending_htlc_lock_ids: Default::default(),
             pulls: BTreeMap::new(),
             swap_offers: BTreeMap::new(),
-            pending_cross_pull_close_ids: BTreeSet::new(),
+            pending_cross_pull_close_ids: Default::default(),
+            outstanding_txs: 0,
+            staged: Vec::new(),
+            pull_preflights: Vec::new(),
+            delta_token_ids: Vec::new(),
             dispute: None,
         }
-    }
-
-    #[test]
-    fn created_account_unsafe_frame_reaches_a_typed_disposition_seam() {
-        let account_id = AccountId::from_bytes([0x11; 32]);
-        let account = format!("0x{}", hex::encode(account_id.as_bytes()));
-        let dispositions = collect_unsafe_account_frames(
-            &[dispute_row(account_id, 1, "unsafe genesis")],
-            &BTreeSet::from([account]),
-            |id| format!("0x{}", hex::encode(id.as_bytes())),
-        );
-
-        assert!(
-            matches!(
-                dispositions.as_slice(),
-                [UnsafeAccountFrameDisposition::CreatedAccountRejected { message }]
-                    if message == "⚠️ Rejected uncommitted account genesis from 11111111"
-            ),
-            "created unsafe genesis must survive as the exact TS event-only disposition"
-        );
     }
 
     #[test]

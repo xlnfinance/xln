@@ -12,8 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use num_bigint::BigInt;
 use xln_rscore_batch::{
-    AccountId, AccountInput, AccountInputKind, AccountInputRow, AccountPhaseKind, AccountSeed,
-    EngineGeneration, EntityAccountGenesisPolicy, EntityInboundRequest, ResidentConsensusEngine,
+    AccountId, AccountInput, AccountInputKind, AccountInputRow, AccountPhaseKind,
+    AccountResponseObligation, AccountSeed, EngineGeneration, EntityAccountGenesisPolicy,
+    EntityInboundRequest, ResidentConsensusEngine,
 };
 use xln_rscore_engine::{
     AccountConsensus, AccountDisputeConfig, AccountDomain, AccountExecutionContext,
@@ -31,11 +32,10 @@ use xln_rscore_entity_kernel::{
     EntityKernelCommitments, EntityKernelOutput, EntityLeaderState, EntityStateSlice, EntityTxKind,
     ExtendCreditEntityTx, FinalizedJEventBatch, HtlcPaymentEntityTx, JClaimIngress, JReserveUpdate,
     LocalEntityControlTx, LocalEntityFinancialTx, LocalEntityTx, OrderbookState,
-    OriginatedHtlcDeliveryMode, PreparedOriginatedHtlcPayment, RejectedInboundAccountInput,
-    ResidentEntityError, ResidentEntityOperation, ResidentEntityRequest, ResidentJEventProjection,
-    ScheduledHook, ScheduledWake, SchedulerError, apply_resident_entity_round,
-    apply_resident_entity_round_core, collect_due_scheduled_wake_jobs,
-    decode_local_entity_financial_tx,
+    OriginatedHtlcDeliveryMode, PreparedOriginatedHtlcPayment, ResidentEntityError,
+    ResidentEntityOperation, ResidentEntityRequest, ResidentJEventProjection, ScheduledHook,
+    ScheduledWake, SchedulerError, apply_resident_entity_round, apply_resident_entity_round_core,
+    collect_due_scheduled_wake_jobs, decode_local_entity_financial_tx,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
@@ -66,7 +66,21 @@ fn single_signer_authority(signer_id: &str) -> EntityFrameAuthority {
             threshold: 1,
             validators: vec![signer_id.to_string()],
             shares: BTreeMap::from([(signer_id.to_string(), 1)]),
-            jurisdiction: None,
+            jurisdiction: Some(CanonicalValue::Object(vec![
+                ("name".into(), CanonicalValue::String("test".into())),
+                (
+                    "chainId".into(),
+                    CanonicalValue::Number(CanonicalNumber::from_u32(31_337)),
+                ),
+                (
+                    "depositoryAddress".into(),
+                    CanonicalValue::String(format!("0x{}", "88".repeat(20))),
+                ),
+                (
+                    "entityRegistryAddress".into(),
+                    CanonicalValue::String(format!("0x{}", "99".repeat(20))),
+                ),
+            ])),
         },
         leader_state: EntityLeaderState {
             active_validator_id: signer_id.to_string(),
@@ -411,7 +425,7 @@ fn scheduled_wake_preserves_credit_before_inbound_order_and_evidence() {
                 },
             )
             .unwrap();
-            let jobs = collect_due_scheduled_wake_jobs(&crontab, TIMESTAMP, false).unwrap();
+            let jobs = collect_due_scheduled_wake_jobs(&crontab, TIMESTAMP, None).unwrap();
             state.crontab = Some(crontab);
             Some(ScheduledWake {
                 version: 1,
@@ -493,7 +507,7 @@ fn scheduled_wake_preserves_credit_before_inbound_order_and_evidence() {
 }
 
 #[test]
-fn entity_owned_envelope_change_moves_root_without_account_history_touch() {
+fn entity_owned_envelope_change_moves_root_and_names_its_account() {
     let hub_identity = identity("envelope-touch-hub");
     let peer_identity = identity("envelope-touch-peer");
     let hub = entity(&hub_identity);
@@ -592,7 +606,8 @@ fn entity_owned_envelope_change_moves_root_without_account_history_touch() {
         result.outbound.proposals.is_empty(),
         "the envelope freeze suppresses the pre-existing proposal",
     );
-    assert!(result.account_touch_order.is_empty());
+    // The next checkpoint writes the named Accounts, so the freeze must be among them.
+    assert_eq!(result.account_touch_order, vec![peer_id]);
 }
 
 #[test]
@@ -860,8 +875,8 @@ fn inbound_genesis_bundles_required_ack_with_hub_policy_proposal() {
             if ack.height == 1 && frame.frame.height == 2
     ));
     assert_eq!(
-        result.inbound.applied[0].force_ack,
-        Some(true),
+        result.inbound.applied[0].response,
+        Some(AccountResponseObligation::ACK),
         "the accepted proposal must transiently force the ACK that the Account worker bundles",
     );
 }
@@ -935,7 +950,10 @@ fn accepted_and_duplicate_account_proposals_force_the_same_pure_ack() {
     };
 
     let accepted = run(&mut accounts, state, row.clone(), 1);
-    assert_eq!(accepted.inbound.applied[0].force_ack, Some(true));
+    assert_eq!(
+        accepted.inbound.applied[0].response,
+        Some(AccountResponseObligation::ACK)
+    );
     assert!(matches!(
         accepted.inbound.applied[0].verdict,
         xln_rscore_batch::AccountInputVerdict::FrameCommitted { height: 1, .. }
@@ -952,7 +970,10 @@ fn accepted_and_duplicate_account_proposals_force_the_same_pure_ack() {
     ));
 
     let duplicate = run(&mut accounts, accepted.state, row, 2);
-    assert_eq!(duplicate.inbound.applied[0].force_ack, Some(true));
+    assert_eq!(
+        duplicate.inbound.applied[0].response,
+        Some(AccountResponseObligation::ACK)
+    );
     assert!(matches!(
         duplicate.inbound.applied[0].verdict,
         xln_rscore_batch::AccountInputVerdict::FrameDuplicate { height: 1, .. }
@@ -1189,8 +1210,14 @@ fn later_pure_ack_clears_earlier_duplicate_force_in_one_inbound_batch() {
     )
     .expect("duplicate then pure ACK round");
 
-    assert_eq!(result.inbound.applied[0].force_ack, Some(true));
-    assert_eq!(result.inbound.applied[1].force_ack, Some(false));
+    assert_eq!(
+        result.inbound.applied[0].response,
+        Some(AccountResponseObligation::ACK)
+    );
+    assert_eq!(
+        result.inbound.applied[1].response,
+        Some(AccountResponseObligation::NONE)
+    );
     assert!(matches!(
         result.inbound.applied[0].verdict,
         xln_rscore_batch::AccountInputVerdict::FrameDuplicate { height: 1, .. }
@@ -1254,21 +1281,7 @@ fn authenticated_j_projection_joins_the_single_outbound_account_visit() {
     });
     let mut state = EntityStateSlice::empty(hub.to_string(), TIMESTAMP);
     state.known_accounts.insert(peer.to_string());
-    let mut j_authority = single_signer_authority("hub");
-    j_authority.config.jurisdiction = Some(CanonicalValue::Object(vec![
-        (
-            "chainId".into(),
-            CanonicalValue::Number(CanonicalNumber::try_from_u64(31_337).expect("chain id")),
-        ),
-        (
-            "depositoryAddress".into(),
-            CanonicalValue::String("0x8888888888888888888888888888888888888888".into()),
-        ),
-        (
-            "entityRegistryAddress".into(),
-            CanonicalValue::String("0x9999999999999999999999999999999999999999".into()),
-        ),
-    ]));
+    let j_authority = single_signer_authority("hub");
     let result = apply_resident_entity_round(
         &mut accounts,
         state,
@@ -1894,9 +1907,7 @@ fn failed_books_stage_rolls_back_account_candidate_and_exact_retry_matches_fresh
     let make_state = |with_orderbook: bool| {
         let mut state = EntityStateSlice::empty(hub.to_string(), TIMESTAMP);
         state.known_accounts.insert(maker.to_string());
-        if with_orderbook {
-            state.orderbook = Some(OrderbookState::empty(10_000));
-        }
+        state.orderbook = with_orderbook.then(|| OrderbookState::empty(10_000));
         state
     };
     let make_request = |expected_accounts_root, row: AccountInputRow| ResidentEntityRequest {
@@ -1931,21 +1942,35 @@ fn failed_books_stage_rolls_back_account_candidate_and_exact_retry_matches_fresh
     let mut retried_engine = make_engine();
     let base_root = retried_engine.accounts_root();
     let base_revision = retried_engine.revision();
+    let mut drifted = DeterministicContext::hlt_default();
+    drifted
+        .pair_policies
+        .values_mut()
+        .for_each(|policy| policy.price_step_ticks += 1);
     let error = match apply_resident_entity_round(
         &mut retried_engine,
-        make_state(false),
+        make_state(true),
         make_request(base_root, row.clone()),
-        &DeterministicContext::hlt_default(),
+        &drifted,
     ) {
-        Ok(_) => panic!("an offer cannot enter stage 2 without the canonical orderbook extension"),
+        Ok(_) => panic!("an offer cannot pass stage 2 under a drifted pair policy"),
         Err(error) => error,
     };
     assert!(
-        error.to_string().contains("ORDERBOOK_EXTENSION_REQUIRED"),
+        error.to_string().contains("ORDERBOOK_PAIR_POLICY_DRIFT"),
         "unexpected stage-2 failure: {error}",
     );
     assert_eq!(retried_engine.accounts_root(), base_root);
     assert_eq!(retried_engine.revision(), base_revision);
+
+    let bookless = apply_resident_entity_round(
+        &mut make_engine(),
+        make_state(false),
+        make_request(base_root, row.clone()),
+        &DeterministicContext::hlt_default(),
+    )
+    .expect("an Entity without a book only commits the bilateral offer");
+    assert!(bookless.state.orderbook.is_none());
 
     let retried = apply_resident_entity_round(
         &mut retried_engine,
@@ -2120,21 +2145,11 @@ fn cross_j_r6_h69_scheduled_rebalance_broadcasts_in_the_same_entity_frame() {
         )]),
         hooks: Default::default(),
     };
-    let jobs = collect_due_scheduled_wake_jobs(&crontab, TIMESTAMP, true).expect("rebalance wake");
+    let jobs =
+        collect_due_scheduled_wake_jobs(&crontab, TIMESTAMP, Some(0)).expect("rebalance wake");
     state.crontab = Some(crontab);
     let command_nonces = state.entity_command_nonces.clone();
-    let mut authority = single_signer_authority("hub");
-    authority.config.jurisdiction = Some(CanonicalValue::Object(vec![
-        ("name".into(), CanonicalValue::String("test".into())),
-        (
-            "chainId".into(),
-            CanonicalValue::Number(CanonicalNumber::from_u32(31_337)),
-        ),
-        (
-            "depositoryAddress".into(),
-            CanonicalValue::String("0x8888888888888888888888888888888888888888".into()),
-        ),
-    ]));
+    let authority = single_signer_authority("hub");
     let expected_accounts_root = accounts.accounts_root();
     let result = apply_resident_entity_round_core(
         &mut accounts,
@@ -2258,7 +2273,7 @@ fn due_htlc_timeout_is_admitted_and_proposed_in_the_same_resident_round() {
         &base,
         base.owner_side(),
         &lock,
-        &AccountExecutionContext::with_market(1_000, TIMESTAMP, 100, 0, 100, support::market()),
+        &AccountExecutionContext::with_market(TIMESTAMP, TIMESTAMP, 100, 0, 100, support::market()),
     )
     .expect("lock transition");
     assert_eq!(transition.verdict(), &AccountVerdict::Applied);
@@ -2393,7 +2408,7 @@ fn forged_scheduled_wake_is_rejected_before_resident_account_mutation() {
         )]))
         .expect("scheduled hooks"),
     };
-    let jobs = collect_due_scheduled_wake_jobs(&crontab, 200, false).expect("due jobs");
+    let jobs = collect_due_scheduled_wake_jobs(&crontab, 200, None).expect("due jobs");
     let mut state = EntityStateSlice::empty(hub.to_string(), 200);
     state.crontab = Some(crontab);
     let result = apply_resident_entity_round(
@@ -2445,157 +2460,6 @@ fn forged_scheduled_wake_is_rejected_before_resident_account_mutation() {
     assert_eq!(accounts.accounts_root(), base_root);
 }
 
-/// A signed peer lock that leaves no 30-second enforcement reserve is an
-/// authenticated input rejection, not an idle Account result. Owner canon
-/// (AGENTS.md REJECT POLICY): the kernel decides the typed reject without
-/// reading env, records it on the round result and mutates nothing; the
-/// Runtime loop alone applies fail-fast or log-and-drop.
-#[test]
-fn short_lock_fails_the_resident_entity_round_without_account_mutation() {
-    let hub_identity = identity("short-lock-hub");
-    let peer_identity = identity("short-lock-peer");
-    let hub = entity(&hub_identity);
-    let peer = entity(&peer_identity);
-    let account_id = AccountId::from_bytes(*peer.as_bytes());
-    let transformer = [0x77_u8; 20];
-    let shared_state = account_state(&hub, &peer);
-    let hub_replica = AccountReplica::new(hub.clone(), shared_state.clone()).expect("hub replica");
-    let mut peer_replica = AccountReplica::new(peer.clone(), shared_state).expect("peer replica");
-    peer_replica.set_clause_evaluator(transformer);
-    let mut peer_account = AccountConsensus::new(peer_replica);
-    let hashlock = format!("0x{}", "55".repeat(32));
-    peer_account
-        .admit_txs(
-            vec![AccountTx::HtlcLock(HtlcLockTx {
-                lock_id: hashlock.clone(),
-                hashlock: HtlcHashlock::parse(&hashlock).expect("hashlock"),
-                timelock: BigInt::from(TIMESTAMP + 30_000),
-                reveal_before_height: 200,
-                amount: BigInt::from(50),
-                token_id: TokenId::new(1).expect("token"),
-                delivery_mode: None,
-                envelope: None,
-            })],
-            "unsafe short lock",
-        )
-        .expect("admit lock");
-    let ProposalOutcome::Proposed(proposed) = propose_account_frame(
-        &mut peer_account,
-        &peer_identity,
-        TIMESTAMP,
-        100,
-        &support::market(),
-    )
-    .expect("propose short lock") else {
-        panic!("peer short-lock proposal missing")
-    };
-    let proposed = *proposed;
-    let proposed_dispute = proposed.dispute.as_ref().map(|draft| CounterpartyDispute {
-        hanko: proposed.dispute_hanko.clone(),
-        hash: draft.hash,
-        proof_body_hash: draft.proof_body_hash,
-        nonce: draft.nonce,
-        proposer_is_left: draft.proposer_is_left,
-    });
-    let seed = AccountSeed {
-        account_id,
-        replica: hub_replica,
-        consensus: None,
-    };
-    let mut accounts = ResidentConsensusEngine::restore(
-        EngineGeneration::from_bytes([0x7e; 8]),
-        4,
-        0,
-        derive_signer_key(SEED, "short-lock-hub").expect("hub key"),
-        "short-lock-hub".to_string(),
-        support::market(),
-        vec![seed],
-    )
-    .expect("resident account");
-    let accounts_root_before = accounts.accounts_root();
-    let mut state = EntityStateSlice::empty(hub.to_string(), TIMESTAMP);
-    state.known_accounts.insert(peer.to_string());
-    let result = apply_resident_entity_round(
-        &mut accounts,
-        state,
-        ResidentEntityRequest {
-            inbound: EntityInboundRequest {
-                owner_entity_id: *hub.as_bytes(),
-                owning_entity_is_hub: false,
-                expected_accounts_root: accounts_root_before,
-                clock: ReceiverClock {
-                    entity_timestamp: TIMESTAMP,
-                    finalized_j_height: 100,
-                },
-                rows: vec![AccountInputRow {
-                    operation_index: 0,
-                    account_id,
-                    genesis_policy: None,
-                    certified_board_authority: xln_rscore_batch::AccountInputBoardAuthority::Lazy,
-                    local_certified_board_authority:
-                        xln_rscore_batch::AccountInputBoardAuthority::Lazy,
-                    input: AccountInput {
-                        envelope: AccountInputEnvelope {
-                            from_entity_id: *peer.as_bytes(),
-                            to_entity_id: *hub.as_bytes(),
-                            domain: domain(),
-                            dispute_config: AccountDisputeConfig::new(10, 10)
-                                .expect("dispute config"),
-                            watch_seed: Some(
-                                WatchSeed::parse(&format!("0x{}", "99".repeat(32)))
-                                    .expect("watch seed"),
-                            ),
-                        },
-                        kind: AccountInputKind::AckFrame {
-                            ack: None,
-                            frame: Box::new(IncomingFrame {
-                                frame: proposed.frame,
-                                state_hash: proposed.state_hash,
-                                frame_hanko: Some(proposed.hanko),
-                                dispute: proposed_dispute,
-                            }),
-                        },
-                    },
-                }],
-                post_accounts: false,
-            },
-            local_certified_board_authority: xln_rscore_batch::AccountInputBoardAuthority::Lazy,
-            entity_height: 1,
-            outbound_timestamp: TIMESTAMP,
-            outbound_j_height: 100,
-            checkpoint_due: true,
-            post_accounts: false,
-            runtime_seed: None,
-            scheduled_wake: None,
-            propose_accounts_now: Vec::new(),
-            expected_proposer_signer_id: "short-lock-hub".to_string(),
-            finalized_j_events: None,
-            entity_authority: None,
-            local_account_genesis_policy: None,
-            cross_j_opening_sibling_views: Vec::new(),
-            operations: vec![ResidentEntityOperation::AccountRange { start: 0, len: 1 }],
-        },
-        &DeterministicContext::hlt_default(),
-    );
-    let result = result.expect("a rejected peer frame is a typed reject, never a round fault");
-    assert_eq!(
-        result.rejected_inbound_inputs,
-        vec![RejectedInboundAccountInput {
-            operation_index: 0,
-            account_id: peer.to_string(),
-            verdict: "FrameRejected",
-            reason: format!(
-                "HTLC_LOCK_ENFORCEMENT_WINDOW_TOO_SHORT: lock={hashlock} localTimestamp={TIMESTAMP} localJHeight=100 frameTimestamp={TIMESTAMP} frameJHeight=100"
-            ),
-        }],
-    );
-    assert_eq!(
-        accounts.accounts_root(),
-        accounts_root_before,
-        "a rejected peer frame must leave the Account unchanged",
-    );
-}
-
 /// The Account deadline reducer is only half the protocol: authenticated
 /// secret evidence inside the 30-second reserve must cross the resident
 /// Account→Entity boundary, enter Paybook, and queue the dispute lifecycle.
@@ -2624,7 +2488,7 @@ fn reserve_window_secret_is_consumed_by_the_resident_entity_dispute_flow() {
         hex::encode(<[u8; 32]>::from(Keccak256::digest(secret_bytes)))
     );
     let timelock = TIMESTAMP + 100_000;
-    peer_account
+    hub_account
         .admit_txs(
             vec![AccountTx::HtlcLock(HtlcLockTx {
                 lock_id: hashlock.clone(),
@@ -2640,14 +2504,14 @@ fn reserve_window_secret_is_consumed_by_the_resident_entity_dispute_flow() {
         )
         .expect("admit lock");
     let ProposalOutcome::Proposed(lock_frame) = propose_account_frame(
-        &mut peer_account,
-        &peer_identity,
+        &mut hub_account,
+        &hub_identity,
         TIMESTAMP,
         100,
         &support::market(),
     )
     .expect("propose lock") else {
-        panic!("peer lock proposal missing")
+        panic!("hub lock proposal missing")
     };
     let lock_frame = *lock_frame;
     let lock_dispute = lock_frame
@@ -2666,11 +2530,11 @@ fn reserve_window_secret_is_consumed_by_the_resident_entity_dispute_flow() {
         ack_dispute_hanko,
         ..
     } = apply_incoming_frame(
-        &mut hub_account,
-        &hub_identity,
+        &mut peer_account,
+        &peer_identity,
         &AccountInputEnvelope {
-            from_entity_id: *peer.as_bytes(),
-            to_entity_id: *hub.as_bytes(),
+            from_entity_id: *hub.as_bytes(),
+            to_entity_id: *peer.as_bytes(),
             domain: domain(),
             dispute_config: AccountDisputeConfig::new(10, 10).expect("dispute config"),
             watch_seed: Some(
@@ -2688,11 +2552,11 @@ fn reserve_window_secret_is_consumed_by_the_resident_entity_dispute_flow() {
             dispute: lock_dispute,
         },
         &support::market(),
-        true,
+        false,
     )
-    .expect("hub commits lock")
+    .expect("peer commits lock")
     else {
-        panic!("hub did not commit lock")
+        panic!("peer did not commit lock")
     };
     let ack_dispute = ack_dispute.map(|draft| CounterpartyDispute {
         hanko: ack_dispute_hanko,
@@ -2702,10 +2566,10 @@ fn reserve_window_secret_is_consumed_by_the_resident_entity_dispute_flow() {
         proposer_is_left: draft.proposer_is_left,
     });
     let ack = xln_rscore_engine::apply_incoming_ack(
-        &mut peer_account,
+        &mut hub_account,
         &AccountInputEnvelope {
-            from_entity_id: *hub.as_bytes(),
-            to_entity_id: *peer.as_bytes(),
+            from_entity_id: *peer.as_bytes(),
+            to_entity_id: *hub.as_bytes(),
             domain: domain(),
             dispute_config: AccountDisputeConfig::new(10, 10).expect("dispute config"),
             watch_seed: Some(
@@ -2720,7 +2584,7 @@ fn reserve_window_secret_is_consumed_by_the_resident_entity_dispute_flow() {
         },
         false,
     )
-    .expect("peer accepts lock ACK");
+    .expect("hub accepts lock ACK");
     assert!(matches!(
         ack,
         xln_rscore_engine::AckOutcome::Committed { .. }
@@ -3132,9 +2996,10 @@ fn propose_accounts_now_reemits_retained_proposals_in_marker_order() {
         root_after_proposal,
         "recovery mutates no Account state",
     );
-    assert!(
-        resent.account_touch_order.is_empty(),
-        "a resend writes no Account history row: TS `storageChanges` stays empty",
+    assert_eq!(
+        resent.account_touch_order,
+        vec![low_id, high_id],
+        "TS claims a resent Account and names it, though its leaf stays",
     );
 }
 
@@ -3214,6 +3079,282 @@ fn propose_accounts_now_from_a_non_leader_is_rejected_before_account_mutation() 
         expected_accounts_root,
         "the forged marker is judged before any Account mutation",
     );
+}
+
+#[test]
+fn set_hub_config_emits_rebalance_policy_proposals_and_self_wake_for_existing_accounts() {
+    let hub_label = "hub-config-owner";
+    let hub = entity(&identity(hub_label));
+    let peer_a = entity(&identity("hub-config-peer-a"));
+    let peer_b = entity(&identity("hub-config-peer-b"));
+    let (low_peer, high_peer) = if peer_a
+        .to_string()
+        .encode_utf16()
+        .cmp(peer_b.to_string().encode_utf16())
+        == std::cmp::Ordering::Less
+    {
+        (peer_a, peer_b)
+    } else {
+        (peer_b, peer_a)
+    };
+    let mut accounts = ResidentConsensusEngine::restore(
+        EngineGeneration::from_bytes([0x81; 8]),
+        1,
+        0,
+        derive_signer_key(SEED, hub_label).expect("hub key"),
+        hub_label.to_string(),
+        support::market(),
+        vec![
+            AccountSeed {
+                account_id: AccountId::from_bytes(*high_peer.as_bytes()),
+                replica: AccountReplica::new(hub.clone(), account_state(&hub, &high_peer))
+                    .expect("high peer replica"),
+                consensus: None,
+            },
+            AccountSeed {
+                account_id: AccountId::from_bytes(*low_peer.as_bytes()),
+                replica: AccountReplica::new(hub.clone(), account_state(&hub, &low_peer))
+                    .expect("low peer replica"),
+                consensus: None,
+            },
+        ],
+    )
+    .expect("resident accounts");
+    let mut state = EntityStateSlice::empty(hub.to_string(), TIMESTAMP);
+    state.known_accounts = BTreeSet::from([high_peer.to_string(), low_peer.to_string()]).into();
+    let expected_accounts_root = accounts.accounts_root();
+    let config_tx = AdmittedLocalEntityTx {
+        signer_id: hub_label.to_string(),
+        board_epoch: 0,
+        tx: LocalEntityTx::Control(LocalEntityControlTx::SetHubConfig(CanonicalValue::Object(
+            vec![
+                (
+                    "matchingStrategy".into(),
+                    CanonicalValue::String("amount".into()),
+                ),
+                (
+                    "policyVersion".into(),
+                    CanonicalValue::Number(CanonicalNumber::try_from_u64(1).unwrap()),
+                ),
+                (
+                    "routingFeePPM".into(),
+                    CanonicalValue::Number(CanonicalNumber::try_from_u64(1).unwrap()),
+                ),
+                (
+                    "swapTakerFeeBps".into(),
+                    CanonicalValue::Number(CanonicalNumber::try_from_u64(0).unwrap()),
+                ),
+                (
+                    "rebalanceLiquidityFeeBps".into(),
+                    CanonicalValue::BigInt(BigInt::from(2_u8)),
+                ),
+                (
+                    "termNoticePeriodSeconds".into(),
+                    CanonicalValue::Number(CanonicalNumber::try_from_u64(3_600).unwrap()),
+                ),
+            ],
+        ))),
+    };
+    let result = apply_resident_entity_round_core(
+        &mut accounts,
+        state,
+        ResidentEntityRequest {
+            inbound: EntityInboundRequest {
+                owner_entity_id: *hub.as_bytes(),
+                owning_entity_is_hub: false,
+                expected_accounts_root,
+                clock: ReceiverClock {
+                    entity_timestamp: TIMESTAMP,
+                    finalized_j_height: 100,
+                },
+                rows: Vec::new(),
+                post_accounts: true,
+            },
+            local_certified_board_authority: xln_rscore_batch::AccountInputBoardAuthority::Lazy,
+            entity_height: 1,
+            outbound_timestamp: TIMESTAMP,
+            outbound_j_height: 100,
+            checkpoint_due: false,
+            post_accounts: true,
+            runtime_seed: None,
+            scheduled_wake: None,
+            propose_accounts_now: Vec::new(),
+            expected_proposer_signer_id: hub_label.to_string(),
+            finalized_j_events: None,
+            entity_authority: Some(single_signer_authority(hub_label)),
+            local_account_genesis_policy: None,
+            cross_j_opening_sibling_views: Vec::new(),
+            operations: vec![ResidentEntityOperation::Local(vec![config_tx])],
+        },
+        &DeterministicContext::hlt_default(),
+    )
+    .expect("setHubConfig resident round");
+
+    assert_eq!(
+        result.non_mutating_wake_targets,
+        vec![hub.to_string()],
+        "TS handleSetHubConfigEntityTx emits one self-wake when policies were queued",
+    );
+    assert_eq!(
+        result
+            .outbound
+            .proposals
+            .iter()
+            .map(|row| row.account_id)
+            .collect::<Vec<_>>(),
+        vec![
+            AccountId::from_bytes(*low_peer.as_bytes()),
+            AccountId::from_bytes(*high_peer.as_bytes()),
+        ],
+        "proposals must preserve UTF-16 account_id order matching TS buildHubPolicyTargets",
+    );
+    for row in &result.outbound.proposals {
+        assert!(row.proposed.is_some());
+        let Some(AccountInput {
+            kind: AccountInputKind::AckFrame { frame, .. },
+            ..
+        }) = row.outbound_input.as_ref()
+        else {
+            panic!("expected outbound AckFrame proposal");
+        };
+        assert_eq!(
+            frame.frame.txs.len(),
+            2,
+            "one policy per account delta [1, 2]"
+        );
+        for (expected_token, tx) in [1_u32, 2_u32].into_iter().zip(&frame.frame.txs) {
+            match tx {
+                AccountTx::RebalancePolicy {
+                    token_id,
+                    policy_version,
+                    liquidity_fee_bps,
+                    notice_period_seconds,
+                    ..
+                } => {
+                    assert_eq!(*token_id, expected_token);
+                    assert_eq!(*policy_version, 1);
+                    assert_eq!(liquidity_fee_bps, &BigInt::from(2_u8));
+                    assert_eq!(*notice_period_seconds, Some(3_600));
+                }
+                other => panic!("unexpected tx in setHubConfig policy frame: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn set_hub_config_without_existing_accounts_or_on_reject_emits_no_proposals_or_wake() {
+    let hub_label = "hub-config-empty";
+    let hub = entity(&identity(hub_label));
+    let mut accounts = ResidentConsensusEngine::restore(
+        EngineGeneration::from_bytes([0x82; 8]),
+        1,
+        0,
+        derive_signer_key(SEED, hub_label).expect("hub key"),
+        hub_label.to_string(),
+        support::market(),
+        Vec::new(),
+    )
+    .expect("empty resident accounts");
+    let expected_accounts_root = accounts.accounts_root();
+    let empty_round = apply_resident_entity_round_core(
+        &mut accounts,
+        EntityStateSlice::empty(hub.to_string(), TIMESTAMP),
+        ResidentEntityRequest {
+            inbound: EntityInboundRequest {
+                owner_entity_id: *hub.as_bytes(),
+                owning_entity_is_hub: false,
+                expected_accounts_root,
+                clock: ReceiverClock {
+                    entity_timestamp: TIMESTAMP,
+                    finalized_j_height: 100,
+                },
+                rows: Vec::new(),
+                post_accounts: true,
+            },
+            local_certified_board_authority: xln_rscore_batch::AccountInputBoardAuthority::Lazy,
+            entity_height: 1,
+            outbound_timestamp: TIMESTAMP,
+            outbound_j_height: 100,
+            checkpoint_due: false,
+            post_accounts: true,
+            runtime_seed: None,
+            scheduled_wake: None,
+            propose_accounts_now: Vec::new(),
+            expected_proposer_signer_id: hub_label.to_string(),
+            finalized_j_events: None,
+            entity_authority: Some(single_signer_authority(hub_label)),
+            local_account_genesis_policy: None,
+            cross_j_opening_sibling_views: Vec::new(),
+            operations: vec![ResidentEntityOperation::Local(vec![
+                AdmittedLocalEntityTx {
+                    signer_id: hub_label.to_string(),
+                    board_epoch: 0,
+                    tx: LocalEntityTx::Control(LocalEntityControlTx::SetHubConfig(
+                        CanonicalValue::Object(Vec::new()),
+                    )),
+                },
+            ])],
+        },
+        &DeterministicContext::hlt_default(),
+    )
+    .expect("empty setHubConfig");
+    assert!(empty_round.outbound.proposals.is_empty());
+    assert!(empty_round.non_mutating_wake_targets.is_empty());
+
+    let expected_after_empty = accounts.accounts_root();
+    let rejected = apply_resident_entity_round_core(
+        &mut accounts,
+        empty_round.state,
+        ResidentEntityRequest {
+            inbound: EntityInboundRequest {
+                owner_entity_id: *hub.as_bytes(),
+                owning_entity_is_hub: true,
+                expected_accounts_root: expected_after_empty,
+                clock: ReceiverClock {
+                    entity_timestamp: TIMESTAMP + 1,
+                    finalized_j_height: 100,
+                },
+                rows: Vec::new(),
+                post_accounts: true,
+            },
+            local_certified_board_authority: xln_rscore_batch::AccountInputBoardAuthority::Lazy,
+            entity_height: 2,
+            outbound_timestamp: TIMESTAMP + 1,
+            outbound_j_height: 100,
+            checkpoint_due: false,
+            post_accounts: true,
+            runtime_seed: None,
+            scheduled_wake: None,
+            propose_accounts_now: Vec::new(),
+            expected_proposer_signer_id: hub_label.to_string(),
+            finalized_j_events: None,
+            entity_authority: Some(single_signer_authority(hub_label)),
+            local_account_genesis_policy: None,
+            cross_j_opening_sibling_views: Vec::new(),
+            operations: vec![ResidentEntityOperation::Local(vec![
+                AdmittedLocalEntityTx {
+                    signer_id: hub_label.to_string(),
+                    board_epoch: 0,
+                    tx: LocalEntityTx::Control(LocalEntityControlTx::SetHubConfig(
+                        CanonicalValue::Object(vec![(
+                            "baseFee".into(),
+                            CanonicalValue::BigInt(BigInt::from(-1_i8)),
+                        )]),
+                    )),
+                },
+            ])],
+        },
+        &DeterministicContext::hlt_default(),
+    );
+    assert!(matches!(
+        rejected,
+        Err(ResidentEntityError::LocalCommandRejected {
+            operation_index: 0,
+            kind: "setHubConfig",
+            ..
+        })
+    ));
 }
 
 #[path = "resident/fixpay_timeout.rs"]

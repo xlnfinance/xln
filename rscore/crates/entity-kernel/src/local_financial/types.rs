@@ -1,7 +1,9 @@
 use num_bigint::BigInt;
 use std::collections::BTreeMap;
 
-use xln_rscore_engine::{AccountDisputeConfig, AccountDomain, DeliveryMode, TokenId, WatchSeed};
+use xln_rscore_engine::{
+    AccountDisputeConfig, AccountDomain, AccountTx, DeliveryMode, TokenId, WatchSeed,
+};
 
 use crate::types::OriginatedHtlcDeliveryMode;
 
@@ -177,7 +179,6 @@ pub struct DisputeStartEntityTx {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DisputeFinalizeEntityTx {
     pub counterparty_entity_id: String,
-    pub use_onchain_registry: bool,
     pub description: Option<String>,
 }
 
@@ -225,6 +226,83 @@ pub enum AccountEnvelopeMutation {
     },
 }
 
+impl AccountEnvelopeMutation {
+    /// Whether the Account trades after this write, if the write decides it.
+    pub(crate) fn active(&self) -> Option<bool> {
+        match self {
+            Self::ReplaceDisputeLifecycle { status, .. } => Some(status == "active"),
+            Self::ApplyDisputeStarted(_) | Self::ApplyDisputeFinality(_) => Some(false),
+            Self::ClearRebalanceActiveQuote
+            | Self::SetRejectedFrameEvidence { .. }
+            | Self::SetRebalancePolicy { .. }
+            | Self::SetRebalanceSubmittedAt { .. }
+            | Self::ConfirmDisputeBookRemoval { .. } => None,
+        }
+    }
+
+    /// Show this write to later work of the same frame, which still reads the
+    /// Account through `view`.
+    pub(crate) fn project(&self, view: &mut LocalAccountFinancialView) {
+        if let Some(active) = self.active() {
+            view.active = active;
+        }
+        if let Some(dispute) = view.dispute.as_mut() {
+            self.project_dispute(dispute);
+        }
+    }
+
+    pub(crate) fn project_dispute(&self, view: &mut xln_rscore_batch::ResidentAccountDisputeView) {
+        match self {
+            Self::ReplaceDisputeLifecycle {
+                status,
+                dispute_prepare,
+                active_dispute,
+            } => {
+                view.status.clone_from(status);
+                view.dispute_prepare.clone_from(dispute_prepare);
+                view.active_dispute.clone_from(active_dispute);
+            }
+            Self::ApplyDisputeStarted(started) => {
+                view.status = "disputed".into();
+                view.dispute_prepare = None;
+                view.active_dispute = Some(started.active_dispute.clone());
+                view.j_nonce = view.j_nonce.max(started.j_nonce);
+                view.pending_dispute = None;
+                view.queued_settlement = false;
+            }
+            Self::ApplyDisputeFinality(finality) => {
+                view.status = "disputed".into();
+                view.dispute_prepare = None;
+                view.active_dispute = None;
+                view.j_nonce = finality.finalized_j_nonce;
+                view.pending_dispute = None;
+                view.counterparty_dispute = None;
+                view.settlement_workspace = false;
+                view.queued_settlement = false;
+                view.lending_claim_ids.clear();
+                view.payment_hashlocks.clear();
+                view.pull_ids.clear();
+                view.pull_count = 0;
+                view.swap_offers.clear();
+                view.pending_swap_fills.clear();
+            }
+            Self::ConfirmDisputeBookRemoval { order_id } => {
+                if let Some(xln_rscore_protocol::CanonicalValue::Object(fields)) =
+                    view.dispute_prepare.as_mut()
+                    && let Some((_, xln_rscore_protocol::CanonicalValue::Array(pending))) = fields
+                        .iter_mut()
+                        .find(|(name, _)| name == "pendingOrderbookRemovalIds")
+                {
+                    pending.retain(|id| {
+                        *id != xln_rscore_protocol::CanonicalValue::String(order_id.clone())
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LocalEntityFinancialTx {
     /// Preserve signed bytes through admission; Entity application decides the
@@ -268,12 +346,30 @@ pub struct LocalAccountFinancialView {
     pub settlement_transition_pending: bool,
     pub settlement_execution: Result<xln_rscore_engine::PreparedSettlementExecution, String>,
     pub rebalance_active_quote: Option<xln_rscore_protocol::CanonicalValue>,
+    pub submitted_rebalance_tokens: Vec<u32>,
     pub htlc_locks: BTreeMap<String, xln_rscore_engine::HtlcLock>,
     pub pending_htlc_lock_ids: std::collections::BTreeSet<String>,
     pub pulls: BTreeMap<String, xln_rscore_protocol::CanonicalValue>,
     pub swap_offers: BTreeMap<String, xln_rscore_engine::SwapOfferSnapshot>,
     pub pending_cross_pull_close_ids: std::collections::BTreeSet<String>,
+    pub pull_preflights: Vec<(
+        xln_rscore_protocol::CanonicalValue,
+        Result<xln_rscore_engine::PullLockPreflight, String>,
+    )>,
+    pub outstanding_txs: usize,
+    pub delta_token_ids: Vec<TokenId>,
     pub dispute: Option<xln_rscore_batch::ResidentAccountDisputeView>,
+    /// Account work that earlier transactions of this Entity frame queued. TS
+    /// counts it against capacity and queue limits only; an Account still looks
+    /// idle and settlement-free until the frame ends.
+    pub staged: Vec<AccountTx>,
+}
+
+impl LocalAccountFinancialView {
+    pub(crate) fn stage(&mut self, tx: &AccountTx) {
+        self.outstanding_txs += 1;
+        self.staged.push(tx.clone());
+    }
 }
 
 impl From<xln_rscore_batch::ResidentAccountFinancialView> for LocalAccountFinancialView {
@@ -289,12 +385,17 @@ impl From<xln_rscore_batch::ResidentAccountFinancialView> for LocalAccountFinanc
             settlement_transition_pending: view.settlement_transition_pending,
             settlement_execution: view.settlement_execution,
             rebalance_active_quote: view.rebalance_active_quote,
+            submitted_rebalance_tokens: view.submitted_rebalance_tokens,
             htlc_locks: view.htlc_locks,
             pending_htlc_lock_ids: view.pending_htlc_lock_ids,
             pulls: view.pulls,
             swap_offers: view.swap_offers,
             pending_cross_pull_close_ids: view.pending_cross_pull_close_ids,
+            pull_preflights: view.pull_preflights,
+            outstanding_txs: view.outstanding_txs,
+            delta_token_ids: view.delta_token_ids,
             dispute: view.dispute,
+            staged: Vec::new(),
         }
     }
 }

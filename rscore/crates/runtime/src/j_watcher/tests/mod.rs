@@ -18,6 +18,8 @@ use super::*;
 mod deployment_import;
 mod dispute;
 mod dispute_recovery;
+mod token_registrations;
+mod wallet;
 
 // Current Depository ABI: ondelta is Int512(high, low). Receipt root below
 // is independently encoded by the TS canonical receipt codec, not Rust.
@@ -198,6 +200,14 @@ impl FakeRpcServer {
             ])
         });
         server
+    }
+
+    pub(crate) fn register_erc721(&self, address: [u8; 20]) {
+        self.mutate(|chain| {
+            chain
+                .token_registry
+                .push(token_entry_value(&token_entry_abi(address, 1)));
+        });
     }
 
     pub(crate) fn reject_underpriced(&self) {

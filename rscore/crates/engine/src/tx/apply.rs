@@ -434,9 +434,9 @@ pub(crate) fn apply_to_candidate(
             )
         {
             return Ok(MutationDecision::rejected_with_events(
-                AccountRejection::Validation(crate::ValidationRejection::AccountTx {
+                AccountRejection::ExposureCapacity {
                     message: message.clone(),
-                }),
+                },
                 vec![message],
             ));
         }

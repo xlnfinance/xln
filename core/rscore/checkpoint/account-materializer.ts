@@ -11,6 +11,7 @@ import {
   computeAccountStateRootCold,
   EMPTY_ACCOUNT_STATE_ROOT,
 } from '../../account/commitment/state-root';
+import { beatsDisputeProof } from '../../account/consensus/dispute/hanko';
 import { accountInputAck, accountInputProposal } from '../../account/consensus/flush';
 import { encodeAccountStateValue } from '../../account/commitment/account-state-value';
 import { forkAccountReplicaShell } from '../../account/state/account-replica-shell';
@@ -552,12 +553,14 @@ const latestOutboundDisputeContext = (
   return undefined;
 };
 
+/** Only the proof that refused a frame of the peer ranks above our outbound one. */
 const assertCurrentDisputeDraftOrder = (
   consensus: RscoreResolvedAccountRow['decoded']['consensus'],
 ): void => {
   const outbound = latestOutboundDisputeDraft(consensus);
   if (outbound !== undefined && (
-    consensus.dispute === undefined || !sameDisputeDraft(outbound, consensus.dispute)
+    consensus.dispute === undefined
+    || !sameDisputeDraft(outbound, consensus.dispute) && !beatsDisputeProof(consensus.dispute, outbound)
   )) {
     fail('LOCAL_DISPUTE_DRAFT_ORDER_MISMATCH');
   }
@@ -684,13 +687,14 @@ export const materializeRscoreAccountReplica = (
     account.lastRollbackFrameHash = consensus.lastRollbackFrameHash;
   }
   if (consensus.dispute) {
-    const hanko = witnesses.dispute(
+    const outbound = latestOutboundDisputeDraft(consensus);
+    const isOutbound = outbound !== undefined && sameDisputeDraft(outbound, consensus.dispute);
+    // The Hanko of a refusal left in the refusal itself. The Account keeps none.
+    const isRefusal = !isOutbound && consensus.dispute.hanko === undefined;
+    const hanko = isRefusal ? undefined : witnesses.dispute(
       consensus.dispute,
-      latestOutboundDisputeContext(consensus, accountId),
+      isOutbound ? latestOutboundDisputeContext(consensus, accountId) : undefined,
     );
-    if (hanko === undefined && latestOutboundDisputeDraft(consensus) === undefined) {
-      fail('LOCAL_DISPUTE_DRAFT_UNREACHABLE');
-    }
     if (hanko !== undefined) account.currentDisputeProofHanko = hanko;
     account.currentDisputeHash = consensus.dispute.hash;
     account.currentDisputeProofBodyHash = consensus.dispute.proofBodyHash;

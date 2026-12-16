@@ -196,6 +196,21 @@ fn cross_j_sub_step_maker_remains_matchable_after_second_fill() {
 }
 
 #[test]
+fn cross_j_fills_leave_maker_first_whatever_the_order_ids() {
+    let (_, ask) = partial_route();
+    let bid = reciprocal(&ask, "maker", 1);
+    let mut owner = EntityStateSlice::empty("source-hub", 2_000);
+    owner.orderbook = Some(crate::OrderbookState::empty(10_000));
+    assert!(match_routes(&mut owner, vec![bid]).is_empty());
+    let fills = match_routes(&mut owner, vec![ask]);
+    let order_ids = fills.iter().map(|fill| text(&fill.data, "orderId"));
+    assert_eq!(
+        order_ids.collect::<Vec<_>>(),
+        [Some("maker"), Some("order-1")]
+    );
+}
+
+#[test]
 fn cross_j_sub_step_does_not_reuse_stale_remainder_inside_pair_job() {
     let (ask, remaining) = partial_route();
     let mut owner = EntityStateSlice::empty("source-hub", 2_000);

@@ -432,6 +432,7 @@ fn zero_forwarding_fee_remains_present_after_secret_reveal() {
             secret_ack_pending: false,
             secret_ack_started_at: None,
             secret_ack_deadline_at: None,
+            revealed_on_chain: false,
             pending_fee: Some(BigInt::from(0)),
             created_timestamp: 1_000,
         }],

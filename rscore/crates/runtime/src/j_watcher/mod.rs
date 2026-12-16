@@ -14,6 +14,8 @@ pub use dispute_reference::DisputeReferences;
 mod http;
 mod observation;
 mod receipt;
+#[path = "read/token_registrations.rs"]
+mod token_registrations;
 mod token_registry;
 mod tron;
 mod types;
@@ -26,7 +28,7 @@ pub use http::HttpJsonRpc;
 pub use observation::{
     ObserveJRange, decode_observe_j_range, encode_observe_j_range, observation_from_poll,
 };
-pub(crate) use token_registry::{hydrate_live_catalogs, read_erc20_token_registry};
+pub(crate) use token_registry::{read_erc20_token_registry, validate_live_catalogs};
 pub use types::{
     FinalizedJHeader, FinalizedWatcherCursor, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc,
     WatchedExternalWallet, WatchedHashLadder,

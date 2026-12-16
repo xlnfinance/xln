@@ -18,13 +18,16 @@ use crate::consensus::frame::hash::{
     AccountFrame, GENESIS_PREV_FRAME_HASH, canonical_tx_value, wire_tx_value,
 };
 use crate::consensus::proposal::propose::{WindowExecution, execute_window};
+use crate::dispute::is_executable_account_nonce;
 use crate::error::StateError;
 use crate::input::mempool::{
     assert_mempool_admission, assert_mempool_within_limit, is_deduplicated_on_restore,
 };
 use crate::j_claims::{LocalClaimPlan, QueuedClaimWitness, plan_local_claim};
 use crate::state::account_replica_shell::AccountEnvelope;
-use crate::{AccountRejection, AccountReplica, AccountTx};
+use crate::tx::apply_types::AccountConsensusEffect;
+use crate::tx::handlers::settlement::{drop_stale_hankos, stale_queued_hanko};
+use crate::{AccountIdentity, AccountRejection, AccountReplica, AccountTx, Side};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountDisputeStartedFinality {
@@ -167,6 +170,13 @@ pub struct CounterpartyDispute {
     pub proposer_is_left: bool,
 }
 
+impl CounterpartyDispute {
+    /// See [`DisputeDraft::rank`].
+    pub(crate) const fn rank(&self) -> (u64, bool) {
+        (self.nonce, self.proposer_is_left)
+    }
+}
+
 /// The unsigned recovery proof this account currently stands behind: what a
 /// validator would sign to start a dispute at this state.
 ///
@@ -183,6 +193,40 @@ pub struct DisputeDraft {
     pub proof_body_hash: [u8; 32],
     pub nonce: u64,
     pub proposer_is_left: bool,
+}
+
+impl DisputeDraft {
+    pub(crate) fn unsigned(
+        identity: &AccountIdentity,
+        proof_body_hash: [u8; 32],
+        nonce: u64,
+        proposer_is_left: bool,
+    ) -> Self {
+        Self {
+            hanko: None,
+            hash: crate::dispute::dispute_proof_hash(
+                identity.domain().chain_id(),
+                identity.domain().depository_address().bytes(),
+                identity.entity(Side::Left).as_bytes(),
+                identity.entity(Side::Right).as_bytes(),
+                nonce,
+                proposer_is_left,
+                &proof_body_hash,
+                identity.watch_seed().bytes(),
+            ),
+            proof_body_hash,
+            nonce,
+            proposer_is_left,
+        }
+    }
+
+    /// The contract accepts a proof as an answer to one of a lower rank: the
+    /// nonce decides, and LEFT wins a tie. No proof at all ranks `(0, false)`.
+    ///
+    /// Parity target: `beatsDisputeProof` (core/account/consensus/dispute/hanko.ts).
+    pub(crate) const fn rank(&self) -> (u64, bool) {
+        (self.nonce, self.proposer_is_left)
+    }
 }
 
 fn attach_matching_dispute(
@@ -217,6 +261,16 @@ pub struct RolledBackProposal {
     pub proposed: usize,
 }
 
+impl RolledBackProposal {
+    /// The text the Entity frame commits.
+    pub fn event(&self) -> String {
+        format!(
+            "🔄 ROLLBACK: Discarded our frame {}, restored {}/{} txs to mempool",
+            self.height, self.restored, self.proposed,
+        )
+    }
+}
+
 /// A frame both sides have committed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommittedFrame {
@@ -245,7 +299,7 @@ pub struct PendingFrame {
     pub(crate) outputs_by_tx: Arc<Vec<Vec<crate::AccountOutput>>>,
     /// Candidate proof activation is released only after the peer authenticates
     /// this frame. Rebuild it from the existing pending transaction on restore.
-    pub(crate) consensus_effects: Vec<crate::tx::apply_types::AccountConsensusEffect>,
+    pub(crate) consensus_effects: Vec<AccountConsensusEffect>,
     /// The acknowledgement carried by the message that sent this proposal, if
     /// it carried one. Present means the message was a `ack_frame` rather than
     /// a `frame`, which the account leaf commits.
@@ -482,6 +536,21 @@ impl AccountConsensus {
         &self.mempool
     }
 
+    /// The workspace whose queued Hanko must be signed again, because a peer
+    /// frame committed past the nonce it was signed over.
+    pub fn stale_settlement_hanko(&self) -> Option<String> {
+        if self.pending.is_some() {
+            return None;
+        }
+        let minimum_nonce = self.minimum_safe_settlement_nonce(self.replica.state().j_nonce());
+        stale_queued_hanko(&self.replica, minimum_nonce, &self.mempool)
+    }
+
+    pub fn drop_stale_settlement_hankos(&mut self) {
+        let minimum_nonce = self.minimum_safe_settlement_nonce(self.replica.state().j_nonce());
+        drop_stale_hankos(&self.replica, minimum_nonce, &mut self.mempool);
+    }
+
     pub fn settlement_hanko_draft(&self) -> Result<crate::SettlementHankoDraft, StateError> {
         crate::build_settlement_hanko_draft(&self.replica, &self.settlement_execution_context(None))
             .map_err(StateError::CheckpointRestore)
@@ -491,7 +560,7 @@ impl AccountConsensus {
         &mut self,
         draft: crate::SettlementHankoDraft,
         settlement_hanko: Option<&[u8]>,
-        dispute_hanko: &[u8],
+        dispute_hanko: Option<&[u8]>,
     ) -> Result<(), StateError> {
         let tx = crate::attach_settlement_hanko_witnesses(draft, settlement_hanko, dispute_hanko)
             .map_err(StateError::CheckpointRestore)?;
@@ -785,13 +854,21 @@ impl AccountConsensus {
         dispute: Option<CounterpartyDispute>,
         metadata: CanonicalValue,
     ) -> Result<(), StateError> {
-        self.replica
-            .set_envelope_field("counterpartyBoardHankoRefresh", metadata)?;
+        self.set_counterparty_board_refresh(metadata)?;
         self.store_counterparty_hanko(frame_hanko);
         if let Some(dispute) = dispute {
             self.store_counterparty_dispute(dispute);
         }
         Ok(())
+    }
+
+    /// Which board epoch and committed frame the peer's Hankos belong to.
+    pub(crate) fn set_counterparty_board_refresh(
+        &mut self,
+        metadata: CanonicalValue,
+    ) -> Result<(), StateError> {
+        self.replica
+            .set_envelope_field("counterpartyBoardHankoRefresh", metadata)
     }
 
     /// A neutral policy change still needs a new proof when the proposer
@@ -830,31 +907,21 @@ impl AccountConsensus {
         }
         let nonce = self.minimum_safe_settlement_nonce(j_nonce);
         let identity = self.replica.state().identity();
-        let draft = DisputeDraft {
-            hanko: None,
-            hash: crate::dispute::dispute_proof_hash(
-                identity.domain().chain_id(),
-                identity.domain().depository_address().bytes(),
-                identity
-                    .entity(crate::state::identity::Side::Left)
-                    .as_bytes(),
-                identity
-                    .entity(crate::state::identity::Side::Right)
-                    .as_bytes(),
-                nonce,
-                proposer_is_left,
-                &proof_body_hash,
-                identity.watch_seed().bytes(),
-            ),
-            proof_body_hash,
-            nonce,
-            proposer_is_left,
-        };
-        self.dispute = Some(draft.clone());
+        let draft = DisputeDraft::unsigned(identity, proof_body_hash, nonce, proposer_is_left);
+        self.replace_dispute_draft(draft.clone(), nonce + 1);
+        Ok(Some(draft))
+    }
+
+    /// A Hanko certifies one exact hash, so the witness for the proof this
+    /// replaces does not carry over.
+    ///
+    /// Parity target: `replaceLocalDisputeDraft`
+    /// (core/account/consensus/dispute/hanko.ts).
+    pub(crate) fn replace_dispute_draft(&mut self, draft: DisputeDraft, next_proof_nonce: u64) {
+        self.dispute = Some(draft);
         self.replica
             .forget_envelope_field("currentDisputeProofHanko");
-        self.next_proof_nonce = nonce + 1;
-        Ok(Some(draft))
+        self.next_proof_nonce = next_proof_nonce;
     }
 
     /// Commit a frame: the candidate becomes live state and the frame becomes
@@ -917,12 +984,19 @@ impl AccountConsensus {
         self.counterparty_frame_hanko = Some(Arc::from(hanko));
     }
 
+    /// Only the bilateral state comes from the candidate. Everything private
+    /// to this Entity (rebalance policy and markers, dispute lifecycle, board
+    /// refresh) keeps moving while an ack is outstanding and stays as it is.
+    ///
+    /// Parity target: `applyPendingFrameTransactions`
+    /// (core/account/consensus/incoming/ack-commit.ts).
     fn install_commit(
         &mut self,
-        candidate: AccountReplica,
+        mut candidate: AccountReplica,
         frame: &AccountFrame,
         state_hash: [u8; 32],
     ) {
+        candidate.keep_private_fields_of(&self.replica);
         self.replica = candidate;
         self.current = Some(Arc::new(CommittedFrame {
             frame: frame.clone(),
@@ -957,14 +1031,11 @@ impl AccountConsensus {
     /// Discard our own unacknowledged proposal and put its transactions back
     /// at the front of the queue.
     ///
-    /// Parity target: `applySameHeightIncomingFrameRollback`
-    /// (core/account/consensus/incoming/collision.ts). Only the RIGHT entity
-    /// ever reaches it, and only because the LEFT entity's frame won the
-    /// collision — never because time passed.
-    pub(crate) fn rollback_pending(
-        &mut self,
-        winner_state_hash: [u8; 32],
-    ) -> Result<Option<RolledBackProposal>, StateError> {
+    /// Parity target: `rollbackPendingFrame`
+    /// (core/account/consensus/incoming/collision.ts). Reached only because the
+    /// LEFT entity's frame won a collision or the peer signed a refusal, never
+    /// because time passed.
+    pub(crate) fn rollback_pending(&mut self) -> Result<Option<RolledBackProposal>, StateError> {
         let Some(pending) = self.pending.as_ref() else {
             return Ok(None);
         };
@@ -991,7 +1062,6 @@ impl AccountConsensus {
         let count = restored.len();
         self.restore_mempool_front(restored)?;
         self.rollback_count = (self.rollback_count + 1).max(1);
-        self.last_rollback_frame_hash = Some(winner_state_hash);
         Ok(Some(RolledBackProposal {
             height: discarded_height,
             restored: count,
@@ -1135,7 +1205,7 @@ impl AccountConsensus {
 
     /// Parity target: `getMinimumSafeSettlementNonce`
     /// (core/protocol/settlement/operations.ts).
-    fn minimum_safe_settlement_nonce(&self, j_nonce: u64) -> u64 {
+    pub(crate) fn minimum_safe_settlement_nonce(&self, j_nonce: u64) -> u64 {
         j_nonce
             .saturating_add(1)
             .max(self.next_proof_nonce)
@@ -1172,7 +1242,7 @@ impl AccountConsensus {
 
     pub(crate) fn apply_consensus_effects(
         &mut self,
-        effects: &[crate::tx::apply_types::AccountConsensusEffect],
+        effects: &[AccountConsensusEffect],
     ) -> Result<(), StateError> {
         let preview = self.preview_consensus_effects(effects)?;
         let local = preview
@@ -1196,12 +1266,17 @@ impl AccountConsensus {
             self.store_counterparty_dispute(counterparty);
         }
         self.next_proof_nonce = next_proof_nonce;
+        for effect in effects {
+            if let AccountConsensusEffect::ReleaseRebalanceSubmission(token_id) = effect {
+                self.replica.clear_rebalance_shadow_submitted(*token_id)?;
+            }
+        }
         Ok(())
     }
 
     pub(crate) fn preview_consensus_effects<'a>(
         &'a self,
-        effects: &'a [crate::tx::apply_types::AccountConsensusEffect],
+        effects: &'a [AccountConsensusEffect],
     ) -> Result<ConsensusProofPreview<'a>, StateError> {
         let mut preview = ConsensusProofPreview {
             local: self.dispute.as_ref(),
@@ -1210,7 +1285,7 @@ impl AccountConsensus {
         };
         for effect in effects {
             match effect {
-                crate::tx::apply_types::AccountConsensusEffect::ActivatePostSettlementProof {
+                AccountConsensusEffect::ActivatePostSettlementProof {
                     local,
                     counterparty,
                     next_proof_nonce,
@@ -1225,7 +1300,9 @@ impl AccountConsensus {
                             local.nonce
                         )));
                     }
-                    if preview.local.map_or(0, |row| row.nonce) < local.nonce {
+                    if local.hanko.is_some()
+                        && preview.local.map_or(0, |row| row.nonce) < local.nonce
+                    {
                         preview.local = Some(local);
                     }
                     if let Some(current) = preview
@@ -1240,11 +1317,14 @@ impl AccountConsensus {
                             counterparty.nonce
                         )));
                     }
-                    if preview.counterparty.map_or(0, |row| row.nonce) < counterparty.nonce {
-                        preview.counterparty = Some(counterparty);
+                    if counterparty.hanko.is_some()
+                        && preview.counterparty.map_or(0, |row| row.nonce) < counterparty.nonce
+                    {
+                        preview.counterparty = Some(counterparty.as_ref());
                     }
                     preview.next_proof_nonce = preview.next_proof_nonce.max(*next_proof_nonce);
                 }
+                AccountConsensusEffect::ReleaseRebalanceSubmission(_) => {}
             }
         }
         Ok(preview)
@@ -1269,36 +1349,13 @@ impl AccountConsensus {
         let nonce = self
             .minimum_safe_settlement_nonce(j_nonce)
             .max(candidate_next_proof_nonce);
+        if !is_executable_account_nonce(nonce) {
+            return Err(StateError::NonceExhausted(nonce));
+        }
         let identity = candidate.state().identity();
-        self.dispute = Some(DisputeDraft {
-            hanko: None,
-            hash: crate::dispute::dispute_proof_hash(
-                identity.domain().chain_id(),
-                identity.domain().depository_address().bytes(),
-                identity
-                    .entity(crate::state::identity::Side::Left)
-                    .as_bytes(),
-                identity
-                    .entity(crate::state::identity::Side::Right)
-                    .as_bytes(),
-                nonce,
-                proposer_is_left,
-                &proof_body_hash,
-                identity.watch_seed().bytes(),
-            ),
-            proof_body_hash,
-            nonce,
-            proposer_is_left,
-        });
-        // A Hanko certifies one exact hash, so the witness for the proof this
-        // replaces does not carry over.
-        //
-        // Parity target: `replaceLocalDisputeDraft`
-        // (core/account/consensus/dispute/hanko.ts).
-        self.replica
-            .forget_envelope_field("currentDisputeProofHanko");
-        self.next_proof_nonce = nonce + 1;
-        Ok(self.dispute.clone())
+        let draft = DisputeDraft::unsigned(identity, proof_body_hash, nonce, proposer_is_left);
+        self.replace_dispute_draft(draft.clone(), nonce + 1);
+        Ok(Some(draft))
     }
 
     /// Retain the exact Hanko returned by `SigningIdentity::sign_frame_with_raw`.
@@ -1333,6 +1390,10 @@ impl AccountConsensus {
             ));
         }
         Ok(changed)
+    }
+
+    pub(crate) const fn note_rollback_winner(&mut self, state_hash: [u8; 32]) {
+        self.last_rollback_frame_hash = Some(state_hash);
     }
 
     pub(crate) const fn last_rollback_frame_hash(&self) -> Option<&[u8; 32]> {
@@ -1473,10 +1534,12 @@ impl AccountConsensus {
             local_committed_frame_hanko,
         } = snapshot;
         // Exact checkpoints are installed only after parent Entity
-        // certification. An unsigned local draft at this boundary is corrupt,
-        // not something restore may silently re-sign.
+        // certification. An unsigned draft in an outbound message is corrupt,
+        // not something restore may silently re-sign. Only the Hanko of a
+        // refusal is not in the Account: it left in the refusal itself.
         for draft in dispute
             .iter()
+            .filter(|draft| draft.hanko.is_some())
             .chain(
                 last_outbound_ack
                     .iter()
@@ -1655,7 +1718,7 @@ fn verify_restored_outbound_ack(
 struct PendingReplay {
     candidate: AccountReplica,
     outputs_by_tx: Vec<Vec<crate::AccountOutput>>,
-    consensus_effects: Vec<crate::tx::apply_types::AccountConsensusEffect>,
+    consensus_effects: Vec<AccountConsensusEffect>,
 }
 
 fn replay_pending(
@@ -1680,7 +1743,14 @@ fn replay_pending(
         outputs_by_tx,
         consensus_effects,
         ..
-    } = execute_window(replica, proposer, pending.frame.txs.clone(), &context, true)?;
+    } = execute_window(
+        replica,
+        proposer,
+        pending.frame.txs.clone(),
+        &[],
+        &context,
+        true,
+    )?;
     if applied.len() != pending.frame.txs.len() {
         return Err(StateError::CheckpointRestore(format!(
             "PENDING_TX_REJECTED:{}:{}",
@@ -2108,21 +2178,21 @@ mod proof_effect_tests {
         let state = AccountState::new(identity, AccountDisputeConfig::new(10, 10).unwrap(), vec![])
             .unwrap();
         let mut account = AccountConsensus::new(AccountReplica::new(left, state).unwrap());
-        let effect = crate::tx::apply_types::AccountConsensusEffect::ActivatePostSettlementProof {
+        let effect = AccountConsensusEffect::ActivatePostSettlementProof {
             local: DisputeDraft {
-                hanko: None,
+                hanko: Some(vec![1]),
                 hash: [1; 32],
                 nonce: 6,
                 proof_body_hash: [2; 32],
                 proposer_is_left: true,
             },
-            counterparty: CounterpartyDispute {
-                hanko: None,
+            counterparty: Box::new(CounterpartyDispute {
+                hanko: Some(vec![3]),
                 hash: [3; 32],
                 nonce: 6,
                 proof_body_hash: [2; 32],
                 proposer_is_left: false,
-            },
+            }),
             next_proof_nonce: 7,
         };
         let effects = [effect.clone()];
@@ -2139,11 +2209,14 @@ mod proof_effect_tests {
         assert_eq!(account.counterparty_dispute().unwrap().nonce, 6);
         let committed = account.checkpoint_envelope().unwrap();
         let mut forged = effect;
-        let crate::tx::apply_types::AccountConsensusEffect::ActivatePostSettlementProof {
+        let AccountConsensusEffect::ActivatePostSettlementProof {
             local,
             counterparty,
             ..
-        } = &mut forged;
+        } = &mut forged
+        else {
+            unreachable!()
+        };
         local.nonce = 8;
         counterparty.hash[0] ^= 1;
         assert!(

@@ -33,7 +33,10 @@ mod settlement_ready;
 pub(crate) mod settlement_rejection;
 
 #[path = "tests/cross_j_lifecycle_fixture.rs"]
-mod cross_j_lifecycle_fixture;
+pub(crate) mod cross_j_lifecycle_fixture;
+
+#[path = "tests/cross_j_pairs.rs"]
+mod cross_j_pairs;
 
 #[path = "tests/inbound_reject_eviction.rs"]
 mod inbound_reject_eviction;
@@ -212,7 +215,6 @@ pub(crate) fn replica_with_named_signer(
         RuntimeState {
             height: 0,
             timestamp: 100,
-            finalized_j_height: 0,
             e_replicas: BTreeMap::from([(
                 RuntimeEntityKey::new(owner, &entity_signer_id)?,
                 RuntimeEntityState {
@@ -238,18 +240,18 @@ fn entity_input(wire_bytes: usize) -> RuntimeEntityInput {
 }
 
 fn entity_input_marked(wire_bytes: usize, marker: usize) -> RuntimeEntityInput {
-    RuntimeEntityInput::fixture(serde_json::json!({ "marker": marker }), wire_bytes)
+    RuntimeEntityInput::fixture(serde_json::json!({ "entityTxs": [marker] }), wire_bytes)
 }
 
 fn frame(timestamp: u64, entity_inputs: Vec<RuntimeEntityInput>) -> RuntimeInput {
-    frame_at(timestamp, 0, entity_inputs)
+    frame_at(timestamp, entity_inputs)
 }
 
 pub(crate) fn frame_for_test(
     timestamp: u64,
     entity_inputs: Vec<RuntimeEntityInput>,
 ) -> RuntimeInput {
-    frame_at(timestamp, 0, entity_inputs)
+    frame_at(timestamp, entity_inputs)
 }
 
 fn entity_key() -> RuntimeEntityKey {
@@ -260,17 +262,12 @@ fn entity_heights(height: u64) -> BTreeMap<RuntimeEntityKey, u64> {
     BTreeMap::from([(entity_key(), height)])
 }
 
-fn frame_at(
-    timestamp: u64,
-    finalized_j_height: u64,
-    entity_inputs: Vec<RuntimeEntityInput>,
-) -> RuntimeInput {
+fn frame_at(timestamp: u64, entity_inputs: Vec<RuntimeEntityInput>) -> RuntimeInput {
     RuntimeInput {
         runtime_txs: Vec::new(),
         entity_inputs,
         frame: RuntimeFrameContext {
             timestamp,
-            finalized_j_height,
             entity_contexts: BTreeMap::from([(
                 entity_key(),
                 VecDeque::from([super::types::RuntimeEntityFrameContext {
@@ -278,6 +275,7 @@ fn frame_at(
                     canonical: CanonicalValue::Object(Vec::new()),
                 }]),
             )]),
+            failed_entity_proposals: Vec::new(),
         },
     }
 }
@@ -323,7 +321,6 @@ fn fresh_context_matches_genesis_lineage_and_named_signer() -> Result<(), Runtim
             account_inputs: &[],
             local_financial_txs: &[],
             timestamp: 101,
-            finalized_j_height: 7,
         })
         .expect("canonical non-HTLC context");
     assert!(context.execution.prepared_htlcs.is_empty());
@@ -331,7 +328,7 @@ fn fresh_context_matches_genesis_lineage_and_named_signer() -> Result<(), Runtim
     Ok(())
 }
 
-fn account_ack_entity_input() -> serde_json::Value {
+pub(crate) fn account_ack_entity_input() -> serde_json::Value {
     let owner = hex32(owner_bytes());
     serde_json::json!({
         "entityId": owner,
@@ -634,7 +631,7 @@ fn locally_authored_credit_executes_through_its_signed_entity_command()
 
 #[test]
 fn runtime_tx_only_selection_retains_its_context() -> Result<(), RuntimeMachineError> {
-    let selected_context = frame_at(321, 7, Vec::new()).frame;
+    let selected_context = frame_at(321, Vec::new()).frame;
     let mut mempool = RuntimeMempool::empty();
     mempool.runtime_txs.push_back(RuntimeTx::Unsupported {
         kind: "fixture-only".to_string(),
@@ -684,7 +681,7 @@ fn runtime_selection_preserves_exact_entity_input_fifo_order() -> Result<(), Run
                 .expect("account projection"),
         ],
     );
-    let context = frame_at(321, 7, Vec::new()).frame;
+    let context = frame_at(321, Vec::new()).frame;
     let mut mempool = RuntimeMempool::empty();
     mempool.entity_inputs.extend([ordinary, account]);
     mempool.queued_at = Some(context.timestamp);
@@ -704,7 +701,7 @@ fn runtime_selection_preserves_exact_entity_input_fifo_order() -> Result<(), Run
             .cloned()
             .collect::<Vec<_>>(),
         vec![
-            serde_json::json!({ "marker": 11 }),
+            serde_json::json!({ "entityTxs": [11] }),
             serde_json::json!({ "marker": 22 }),
         ]
     );
@@ -717,7 +714,7 @@ fn runtime_selection_preserves_exact_entity_input_fifo_order() -> Result<(), Run
 /// arrival order and is applied by the next Runtime frame.
 #[test]
 fn one_runtime_frame_makes_at_most_one_entity_height_durable() -> Result<(), RuntimeMachineError> {
-    let selected_context = frame_at(321, 7, Vec::new()).frame;
+    let selected_context = frame_at(321, Vec::new()).frame;
     let mut mempool = RuntimeMempool::empty();
     mempool.entity_inputs.push_back(wake_input("", "hook-11"));
     mempool.entity_inputs.push_back(wake_input("", "hook-12"));
@@ -739,7 +736,7 @@ fn one_runtime_frame_makes_at_most_one_entity_height_durable() -> Result<(), Run
 
     // Restart-equivalent: the persisted tail is the next frame's whole input,
     // and it in turn stops at its own first new Entity height.
-    let next_context = frame_at(322, 8, Vec::new()).frame;
+    let next_context = frame_at(322, Vec::new()).frame;
     let next = select_runtime_frame(
         &mut mempool,
         RuntimeLimits::hlt(),
@@ -758,7 +755,7 @@ fn one_runtime_frame_makes_at_most_one_entity_height_durable() -> Result<(), Run
 /// groups still collapse into this frame.
 #[test]
 fn one_entity_height_still_merges_every_arrival_group() -> Result<(), RuntimeMachineError> {
-    let selected_context = frame_at(321, 7, Vec::new()).frame;
+    let selected_context = frame_at(321, Vec::new()).frame;
     let mut mempool = RuntimeMempool::empty();
     mempool.entity_inputs.push_back(wake_input("", "hook-11"));
     mempool
@@ -979,12 +976,8 @@ fn entity_wire_tail_replays_from_full_input_and_blocks_checkpoint_until_drain()
     Ok(())
 }
 
-fn idle_frame_at(
-    timestamp: u64,
-    finalized_j_height: u64,
-    entity_inputs: Vec<RuntimeEntityInput>,
-) -> RuntimeInput {
-    let mut input = frame_at(timestamp, finalized_j_height, entity_inputs);
+fn idle_frame_at(timestamp: u64, entity_inputs: Vec<RuntimeEntityInput>) -> RuntimeInput {
+    let mut input = frame_at(timestamp, entity_inputs);
     input.frame.entity_contexts.clear();
     input
 }
@@ -1009,7 +1002,6 @@ fn applied_frame_is_exact_selected_prefix_and_deferred_body_stays_queued()
         replica(limits)?,
         idle_frame_at(
             200,
-            0,
             vec![entity_input_marked(7, 11), entity_input_marked(9, 22)],
         ),
     )?;
@@ -1020,13 +1012,13 @@ fn applied_frame_is_exact_selected_prefix_and_deferred_body_stays_queued()
     };
     assert_eq!(
         first_body.entity_inputs,
-        vec![serde_json::json!({ "marker": 11 })]
+        vec![serde_json::json!({ "entityTxs": [11] })]
     );
     assert!(first_body.runtime_txs.is_empty());
     assert_eq!(first_body.frame.timestamp, 200);
     assert_eq!(first.replica.mempool.entity_input_count(), 1);
 
-    let second = apply_runtime(first.replica, idle_frame_at(900, 0, Vec::new()))?;
+    let second = apply_runtime(first.replica, idle_frame_at(900, Vec::new()))?;
     assert_idle_entity_result(&second);
     let second_body = match second.applied_frame.as_ref() {
         Some(body) => body,
@@ -1034,7 +1026,7 @@ fn applied_frame_is_exact_selected_prefix_and_deferred_body_stays_queued()
     };
     assert_eq!(
         second_body.entity_inputs,
-        vec![serde_json::json!({ "marker": 22 })]
+        vec![serde_json::json!({ "entityTxs": [22] })]
     );
     assert_eq!(second_body.frame.timestamp, 900);
     assert_eq!(second.replica.mempool.entity_input_count(), 0);
@@ -1050,7 +1042,7 @@ fn entity_fifo_defers_only_whole_inputs() -> Result<(), RuntimeMachineError> {
     };
     let first = apply_runtime(
         replica(limits)?,
-        idle_frame_at(200, 0, vec![entity_input(7), entity_input(9)]),
+        idle_frame_at(200, vec![entity_input(7), entity_input(9)]),
     )?;
     assert_idle_entity_result(&first);
     assert_eq!(first.replica.state.height, 1);
@@ -1063,7 +1055,7 @@ fn entity_fifo_defers_only_whole_inputs() -> Result<(), RuntimeMachineError> {
         Some(7)
     );
 
-    let second = apply_runtime(first.replica, idle_frame_at(300, 0, Vec::new()))?;
+    let second = apply_runtime(first.replica, idle_frame_at(300, Vec::new()))?;
     assert_idle_entity_result(&second);
     assert_eq!(second.replica.state.height, 2);
     // Runtime owns one flat FIFO and one current frame context, matching the
@@ -1089,21 +1081,18 @@ fn deferred_rows_share_the_latest_runtime_timestamp() -> Result<(), RuntimeMachi
     };
     let first = apply_runtime(
         replica(limits)?,
-        idle_frame_at(200, 0, vec![entity_input(7), entity_input(9)]),
+        idle_frame_at(200, vec![entity_input(7), entity_input(9)]),
     )?;
     assert_idle_entity_result(&first);
-    let second = apply_runtime(first.replica, idle_frame_at(900, 9, vec![entity_input(11)]))?;
+    let second = apply_runtime(first.replica, idle_frame_at(900, vec![entity_input(11)]))?;
     assert_idle_entity_result(&second);
     assert_eq!(second.replica.state.timestamp, 900);
-    // The driver-supplied frame context cannot advance finalized J height;
-    // only a selected ObserveJRange RuntimeTx can do that.
-    assert_eq!(second.replica.state.finalized_j_height, 0);
     assert_eq!(second.replica.mempool.entity_input_count(), 1);
     let pending = second
         .replica
         .mempool
         .pending_entity_inputs()
-        .map(|value| value.get("marker").and_then(serde_json::Value::as_u64))
+        .map(|value| value["entityTxs"][0].as_u64())
         .collect::<Vec<_>>();
     assert_eq!(pending, vec![Some(11)]);
     assert_eq!(
@@ -1113,10 +1102,9 @@ fn deferred_rows_share_the_latest_runtime_timestamp() -> Result<(), RuntimeMachi
             .map(|input| input.canonical_wire_bytes),
         Some(9)
     );
-    let third = apply_runtime(second.replica, idle_frame_at(1_000, 9, Vec::new()))?;
+    let third = apply_runtime(second.replica, idle_frame_at(1_000, Vec::new()))?;
     assert_idle_entity_result(&third);
     assert_eq!(third.replica.state.timestamp, 1_000);
-    assert_eq!(third.replica.state.finalized_j_height, 0);
     assert_eq!(
         third
             .applied_input
@@ -1281,7 +1269,6 @@ fn due_hook_runs_one_live_entity_round_without_external_ingress() -> Result<(), 
             runtime_txs: Vec::new(),
             entity_inputs: Vec::new(),
             timestamp: 200,
-            finalized_j_height: 0,
         },
         &mut materializer,
     )?;
@@ -1366,8 +1353,8 @@ fn exact_apply_does_not_derive_a_due_scheduled_wake() -> Result<(), RuntimeMachi
             entity_inputs: Vec::new(),
             frame: RuntimeFrameContext {
                 timestamp: 200,
-                finalized_j_height: 0,
                 entity_contexts: BTreeMap::new(),
+                failed_entity_proposals: Vec::new(),
             },
         },
     )?;
@@ -1423,7 +1410,6 @@ fn recorded_scheduled_wake_replays_exactly_once() -> Result<(), RuntimeMachineEr
             runtime_txs: Vec::new(),
             entity_inputs: Vec::new(),
             timestamp: 200,
-            finalized_j_height: 0,
         },
         &mut materializer,
     )?;
@@ -1445,7 +1431,6 @@ fn recorded_scheduled_wake_replays_exactly_once() -> Result<(), RuntimeMachineEr
             account_inputs: &[],
             local_financial_txs: &[],
             timestamp: 200,
-            finalized_j_height: 0,
         })
         .expect("replay Entity context");
     assert_eq!(
@@ -1513,6 +1498,153 @@ fn recorded_scheduled_wake_replays_exactly_once() -> Result<(), RuntimeMachineEr
         live.certified_entity_frames()
             .next()
             .map(|(_, frame)| frame.hash.as_str()),
+    );
+    Ok(())
+}
+
+#[test]
+fn live_deferred_input_coalesces_with_due_wake_and_replays_identically()
+-> Result<(), RuntimeMachineError> {
+    let setup_runtime = || -> Result<RuntimeReplica, RuntimeMachineError> {
+        let mut rt = replica_with_account_setup(
+            RuntimeLimits {
+                checkpoint_period_frames: 0,
+                ..RuntimeLimits::hlt()
+            },
+            Vec::new(),
+            |seed| seed,
+        )?;
+        rt.state
+            .e_replicas
+            .get_mut(&entity_key())
+            .expect("fixture Entity state")
+            .entity
+            .crontab = Some(CrontabState {
+            tasks: BTreeMap::new(),
+            hooks: xln_rscore_entity_kernel::ScheduledHookMap::restore(BTreeMap::from([(
+                "dispute-deadline:due".to_string(),
+                due_hook("peer".to_string(), "due".to_string(), 150),
+            )]))
+            .expect("scheduled hooks"),
+        });
+        Ok(rt)
+    };
+    let input_json = serde_json::json!({
+        "entityId": hex32(owner_bytes()),
+        "signerId": entity_signer_id(),
+        "entityTxs": [{
+            "type": "extendCredit",
+            "data": {
+                "counterpartyEntityId": format!("0x{}", "ff".repeat(32)),
+                "tokenId": 1,
+                "amount": {"__xlnType": "BigInt", "value": "7"}
+            }
+        }]
+    });
+    let live_runtime = setup_runtime()?;
+    let mut materializer = CanonicalEntityInfraMaterializer::new();
+    let live = apply_runtime_live(
+        live_runtime,
+        RuntimeLiveInput {
+            runtime_txs: Vec::new(),
+            entity_inputs: vec![RuntimeEntityInput::decode(input_json)?],
+            timestamp: 200,
+        },
+        &mut materializer,
+    )?;
+    let live_frame = live.applied_frame.as_ref().expect("live coalesced frame");
+    assert_eq!(live_frame.entity_frame_count, 1);
+    assert_eq!(live.outputs.entities.len(), 1);
+    assert_eq!(live_frame.entity_inputs.len(), 2);
+    assert!(
+        live_frame.entity_inputs[1]
+            .get("entityTxs")
+            .and_then(|txs| txs.get(0))
+            .and_then(|tx| tx.get("type"))
+            .and_then(serde_json::Value::as_str)
+            == Some("scheduledWake")
+    );
+    let mut replay_runtime = setup_runtime()?;
+    let (_, prepared, _) = live_frame
+        .entity_inputs
+        .iter()
+        .cloned()
+        .map(RuntimeEntityInput::decode)
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .next()
+        .expect("deferred external input")
+        .into_parts();
+    let local_txs = prepared
+        .iter()
+        .filter_map(|work| match work {
+            super::types::EntityPendingWork::LocalBatch { native, .. } => {
+                native.iter().find_map(|tx| match tx {
+                    xln_rscore_entity_kernel::LocalEntityTx::Financial(financial) => {
+                        Some(financial)
+                    }
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let replay_context = CanonicalEntityInfraMaterializer::new()
+        .materialize(EntityInfraMaterializeRequest {
+            entity_encryption_seed: None,
+            originated_j_heights: &BTreeMap::new(),
+            state: replay_runtime
+                .state
+                .e_replicas
+                .get(&entity_key())
+                .expect("replay Entity state"),
+            replica: replay_runtime
+                .e_replicas
+                .get_mut(&entity_key())
+                .expect("replay Entity replica"),
+            account_inputs: &[],
+            local_financial_txs: &local_txs,
+            timestamp: 200,
+        })
+        .expect("replay Entity context");
+    assert_eq!(
+        live.outputs.entities[0].entity_context,
+        replay_context.canonical
+    );
+    let mut replay_frame_context = live_frame.frame.clone();
+    replay_frame_context.entity_contexts = BTreeMap::from([(
+        entity_key(),
+        VecDeque::from([super::types::RuntimeEntityFrameContext {
+            execution: replay_context.execution,
+            canonical: replay_context.canonical,
+        }]),
+    )]);
+    let replay_input = RuntimeInput {
+        runtime_txs: live_frame.runtime_txs.clone(),
+        entity_inputs: live_frame
+            .entity_inputs
+            .iter()
+            .cloned()
+            .map(RuntimeEntityInput::decode)
+            .collect::<Result<Vec<_>, _>>()?,
+        frame: replay_frame_context,
+    };
+    let replay = apply_runtime(replay_runtime, replay_input)?;
+    let replay_frame = replay.applied_frame.as_ref().expect("replayed frame");
+    assert_eq!(replay_frame.entity_frame_count, 1);
+    assert_eq!(replay_frame.entity_inputs, live_frame.entity_inputs);
+    assert_eq!(
+        replay
+            .certified_entity_frames()
+            .next()
+            .map(|(_, f)| f.hash.as_str()),
+        live.certified_entity_frames()
+            .next()
+            .map(|(_, f)| f.hash.as_str()),
+    );
+    assert_eq!(
+        replay.replica.state.e_replicas[&entity_key()].accounts_root,
+        live.replica.state.e_replicas[&entity_key()].accounts_root,
     );
     Ok(())
 }
@@ -1717,4 +1849,485 @@ fn account_mempool_overflow_evicts_exact_entity_tx_and_certifies_same_signer_sib
             .values()
             .all(|entity| entity.entity_mempool.is_empty())
     );
+}
+
+fn install_other_entity(
+    rt: &mut RuntimeReplica,
+    label: &str,
+) -> Result<RuntimeEntityKey, RuntimeMachineError> {
+    let mut other = replica_with_named_signer(rt.limits, Vec::new(), label, |seed| seed)?;
+    let (other_key, other_state) = other
+        .state
+        .e_replicas
+        .pop_first()
+        .expect("other Entity state");
+    let (_, other_replica) = other.e_replicas.pop_first().expect("other Entity replica");
+    rt.install_entity_slot(other_key.clone(), other_state, other_replica)?;
+    Ok(other_key)
+}
+
+fn assert_replay_matches_live(
+    replay_runtime: RuntimeReplica,
+    live: &crate::machine::types::RuntimeApplyResult,
+) -> Result<RuntimeReplica, RuntimeMachineError> {
+    let live_frame = live.applied_frame.as_ref().expect("live applied frame");
+    let decoded_inputs = live_frame
+        .entity_inputs
+        .iter()
+        .cloned()
+        .map(RuntimeEntityInput::decode)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut replay_frame_context = live_frame.frame.clone();
+    for output in &live.outputs.entities {
+        let key = RuntimeEntityKey::new(output.entity_id, &output.signer_id)?;
+        replay_frame_context
+            .entity_contexts
+            .entry(key)
+            .or_default()
+            .push_back(super::types::RuntimeEntityFrameContext {
+                execution: crate::entity_context_json::decode_entity_frame_context(
+                    &crate::tagged_json_from_canonical_value(&output.entity_context)
+                        .expect("stored context"),
+                )
+                .expect("WAL context decoder"),
+                canonical: output.entity_context.clone(),
+            });
+    }
+    let replay = apply_runtime(
+        replay_runtime,
+        RuntimeInput {
+            runtime_txs: live_frame.runtime_txs.clone(),
+            entity_inputs: decoded_inputs,
+            frame: replay_frame_context,
+        },
+    )?;
+    let replay_frame = replay.applied_frame.as_ref().expect("replayed frame");
+    assert_eq!(
+        replay_frame.entity_frame_count,
+        live_frame.entity_frame_count
+    );
+    assert_eq!(replay_frame.entity_inputs, live_frame.entity_inputs);
+    assert_eq!(replay.replica.state.height, live.replica.state.height);
+    assert_eq!(
+        replay
+            .outputs
+            .entities
+            .iter()
+            .map(|e| (
+                e.entity_id,
+                e.entity_frame_height,
+                e.entity_frame_hash.as_str(),
+                e.accounts_root,
+            ))
+            .collect::<Vec<_>>(),
+        live.outputs
+            .entities
+            .iter()
+            .map(|e| (
+                e.entity_id,
+                e.entity_frame_height,
+                e.entity_frame_hash.as_str(),
+                e.accounts_root,
+            ))
+            .collect::<Vec<_>>(),
+    );
+    for (key, live_state) in &live.replica.state.e_replicas {
+        assert_eq!(
+            replay.replica.state.e_replicas[key].accounts_root,
+            live_state.accounts_root,
+        );
+    }
+    Ok(replay.replica)
+}
+
+#[test]
+fn live_checkpoint_barrier_defers_due_wake_and_replays_identically()
+-> Result<(), RuntimeMachineError> {
+    let setup_runtime = || -> Result<RuntimeReplica, RuntimeMachineError> {
+        let mut rt = replica(RuntimeLimits {
+            checkpoint_period_frames: 0,
+            ..RuntimeLimits::hlt()
+        })?;
+        rt.state
+            .e_replicas
+            .get_mut(&entity_key())
+            .expect("fixture Entity state")
+            .entity
+            .crontab = Some(CrontabState {
+            tasks: BTreeMap::new(),
+            hooks: xln_rscore_entity_kernel::ScheduledHookMap::restore(BTreeMap::from([(
+                "dispute-deadline:due".to_string(),
+                due_hook("peer".to_string(), "due".to_string(), 150),
+            )]))
+            .expect("scheduled hooks"),
+        });
+        Ok(rt)
+    };
+    let mut materializer = CanonicalEntityInfraMaterializer::new();
+    let live = apply_runtime_live(
+        setup_runtime()?,
+        RuntimeLiveInput {
+            runtime_txs: vec![RuntimeTx::CheckpointBarrier],
+            entity_inputs: Vec::new(),
+            timestamp: 200,
+        },
+        &mut materializer,
+    )?;
+    let barrier_frame = live.applied_frame.as_ref().expect("barrier frame");
+    assert_eq!(barrier_frame.entity_frame_count, 0);
+    assert!(barrier_frame.entity_inputs.is_empty());
+
+    let replay_barrier = assert_replay_matches_live(setup_runtime()?, &live)?;
+
+    let next_live = apply_runtime_live(
+        live.replica,
+        RuntimeLiveInput {
+            runtime_txs: Vec::new(),
+            entity_inputs: Vec::new(),
+            timestamp: 201,
+        },
+        &mut materializer,
+    )?;
+    let wake_frame = next_live
+        .applied_frame
+        .as_ref()
+        .expect("next frame fires deferred wake");
+    assert_eq!(wake_frame.entity_frame_count, 1);
+    assert_eq!(wake_frame.entity_inputs.len(), 1);
+    let replayed_after_wake = assert_replay_matches_live(replay_barrier, &next_live)?;
+    assert_eq!(
+        replayed_after_wake.state.e_replicas[&entity_key()]
+            .entity
+            .crontab
+            .as_ref()
+            .map(|crontab| crontab.hooks.len()),
+        Some(0),
+    );
+    Ok(())
+}
+
+#[test]
+fn live_max_entity_inputs_cap_defers_wake_and_replays_identically()
+-> Result<(), RuntimeMachineError> {
+    let setup_runtime = || -> Result<RuntimeReplica, RuntimeMachineError> {
+        let mut rt = replica_with_account_setup(
+            RuntimeLimits {
+                checkpoint_period_frames: 0,
+                max_entity_inputs_per_frame: 1,
+                ..RuntimeLimits::hlt()
+            },
+            Vec::new(),
+            |seed| seed,
+        )?;
+        rt.state
+            .e_replicas
+            .get_mut(&entity_key())
+            .expect("fixture Entity state")
+            .entity
+            .crontab = Some(CrontabState {
+            tasks: BTreeMap::new(),
+            hooks: xln_rscore_entity_kernel::ScheduledHookMap::restore(BTreeMap::from([(
+                "dispute-deadline:due".to_string(),
+                due_hook("peer".to_string(), "due".to_string(), 150),
+            )]))
+            .expect("scheduled hooks"),
+        });
+        Ok(rt)
+    };
+    let input_json = serde_json::json!({
+        "entityId": hex32(owner_bytes()),
+        "signerId": entity_signer_id(),
+        "entityTxs": [{
+            "type": "extendCredit",
+            "data": {
+                "counterpartyEntityId": format!("0x{}", "ff".repeat(32)),
+                "tokenId": 1,
+                "amount": {"__xlnType": "BigInt", "value": "7"}
+            }
+        }]
+    });
+    let mut materializer = CanonicalEntityInfraMaterializer::new();
+    let live = apply_runtime_live(
+        setup_runtime()?,
+        RuntimeLiveInput {
+            runtime_txs: Vec::new(),
+            entity_inputs: vec![RuntimeEntityInput::decode(input_json)?],
+            timestamp: 200,
+        },
+        &mut materializer,
+    )?;
+    let live_frame = live.applied_frame.as_ref().expect("live capped frame");
+    assert_eq!(live_frame.entity_frame_count, 1);
+    assert_eq!(live_frame.entity_inputs.len(), 1);
+    let replay_after_capped = assert_replay_matches_live(setup_runtime()?, &live)?;
+
+    let next_live = apply_runtime_live(
+        live.replica,
+        RuntimeLiveInput {
+            runtime_txs: Vec::new(),
+            entity_inputs: Vec::new(),
+            timestamp: 201,
+        },
+        &mut materializer,
+    )?;
+    let wake_frame = next_live
+        .applied_frame
+        .as_ref()
+        .expect("next frame fires deferred wake");
+    assert_eq!(wake_frame.entity_frame_count, 1);
+    assert_eq!(wake_frame.entity_inputs.len(), 1);
+    assert_replay_matches_live(replay_after_capped, &next_live)?;
+    Ok(())
+}
+
+#[test]
+fn live_max_entity_inputs_cap_defers_standalone_mempool_wake_and_replays_identically()
+-> Result<(), RuntimeMachineError> {
+    let setup_runtime = || -> Result<(RuntimeReplica, RuntimeEntityKey), RuntimeMachineError> {
+        let mut rt = replica_with_account_setup(
+            RuntimeLimits {
+                checkpoint_period_frames: 0,
+                max_entity_inputs_per_frame: 1,
+                ..RuntimeLimits::hlt()
+            },
+            Vec::new(),
+            |seed| seed,
+        )?;
+        let other_key = install_other_entity(&mut rt, "mempool-peer")?;
+        let (_, pending, _) = RuntimeEntityInput::decode(serde_json::json!({
+            "entityId": hex32(other_key.entity_id),
+            "signerId": other_key.signer_id,
+            "entityTxs": [{
+                "type": "extendCredit",
+                "data": {
+                    "counterpartyEntityId": format!("0x{}", "ff".repeat(32)),
+                    "tokenId": 1,
+                    "amount": {"__xlnType": "BigInt", "value": "5"}
+                }
+            }]
+        }))?
+        .into_parts();
+        super::apply::append_entity_pending_work(
+            &mut rt
+                .e_replicas
+                .get_mut(&other_key)
+                .expect("other Entity replica")
+                .entity_mempool,
+            pending,
+        )?;
+        Ok((rt, other_key))
+    };
+    let (live_rt, other_key) = setup_runtime()?;
+    let (replay_rt, _) = setup_runtime()?;
+    let input_json = serde_json::json!({
+        "entityId": hex32(owner_bytes()),
+        "signerId": entity_signer_id(),
+        "entityTxs": [{
+            "type": "extendCredit",
+            "data": {
+                "counterpartyEntityId": format!("0x{}", "ff".repeat(32)),
+                "tokenId": 1,
+                "amount": {"__xlnType": "BigInt", "value": "7"}
+            }
+        }]
+    });
+    let mut materializer = CanonicalEntityInfraMaterializer::new();
+    let live = apply_runtime_live(
+        live_rt,
+        RuntimeLiveInput {
+            runtime_txs: Vec::new(),
+            entity_inputs: vec![RuntimeEntityInput::decode(input_json)?],
+            timestamp: 200,
+        },
+        &mut materializer,
+    )?;
+    let live_frame = live.applied_frame.as_ref().expect("capped frame");
+    assert_eq!(live_frame.entity_inputs.len(), 1);
+    assert_eq!(live_frame.entity_frame_count, 1);
+    assert_eq!(live.outputs.entities[0].entity_id, owner_bytes());
+    let replay_after_first = assert_replay_matches_live(replay_rt, &live)?;
+
+    let next_live = apply_runtime_live(
+        live.replica,
+        RuntimeLiveInput {
+            runtime_txs: Vec::new(),
+            entity_inputs: Vec::new(),
+            timestamp: 201,
+        },
+        &mut materializer,
+    )?;
+    let wake_frame = next_live
+        .applied_frame
+        .as_ref()
+        .expect("deferred standalone mempool wake fires");
+    assert_eq!(wake_frame.entity_inputs.len(), 1);
+    assert_eq!(wake_frame.entity_frame_count, 1);
+    assert_eq!(next_live.outputs.entities[0].entity_id, other_key.entity_id);
+    assert_replay_matches_live(replay_after_first, &next_live)?;
+    Ok(())
+}
+
+#[test]
+fn live_standalone_wake_orders_before_unpaired_source_pull_and_replays_identically()
+-> Result<(), RuntimeMachineError> {
+    let setup_runtime = || -> Result<(RuntimeReplica, RuntimeEntityKey), RuntimeMachineError> {
+        let mut rt = replica_with_account_setup(
+            RuntimeLimits {
+                checkpoint_period_frames: 0,
+                ..RuntimeLimits::hlt()
+            },
+            Vec::new(),
+            |seed| seed,
+        )?;
+        // A Hub never opens a peer's pull, so it needs no sibling: Account consensus refuses it.
+        let owner = rt.state.e_replicas.get_mut(&entity_key());
+        owner.expect("owner Entity state").entity.profile.is_hub = true;
+        let other_key = install_other_entity(&mut rt, "wake-peer")?;
+        rt.state
+            .e_replicas
+            .get_mut(&other_key)
+            .expect("wake Entity state")
+            .entity
+            .crontab = Some(CrontabState {
+            tasks: BTreeMap::new(),
+            hooks: xln_rscore_entity_kernel::ScheduledHookMap::restore(BTreeMap::from([(
+                "dispute-deadline:due".to_string(),
+                due_hook("peer".to_string(), "due".to_string(), 150),
+            )]))
+            .expect("scheduled hooks"),
+        });
+        Ok((rt, other_key))
+    };
+    let (live_rt, other_key) = setup_runtime()?;
+    let (replay_rt, _) = setup_runtime()?;
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/cross-j-opening/lifecycle-v1.json"
+    ))
+    .expect("cross-J fixture");
+    let mut source_pull_tx =
+        fixture["frames"][1]["canonicalEntityInputs"][1]["entityTxs"][0].clone();
+    source_pull_tx["data"]["fromEntityId"] = serde_json::json!(format!("0x{}", "ff".repeat(32)));
+    source_pull_tx["data"]["toEntityId"] = serde_json::json!(hex32(owner_bytes()));
+    source_pull_tx["data"]["watchSeed"] = serde_json::json!(format!("0x{}", "99".repeat(32)));
+    source_pull_tx["data"]["domain"] = serde_json::json!({
+        "chainId": 31_337,
+        "depositoryAddress": format!("0x{}", "88".repeat(20))
+    });
+    let source_pull_input = RuntimeEntityInput::decode(serde_json::json!({
+        "entityId": hex32(owner_bytes()),
+        "signerId": entity_signer_id(),
+        "entityTxs": [
+            source_pull_tx,
+            {
+                "type": "extendCredit",
+                "data": {
+                    "counterpartyEntityId": format!("0x{}", "ff".repeat(32)),
+                    "tokenId": 1,
+                    "amount": {"__xlnType": "BigInt", "value": "7"}
+                }
+            }
+        ]
+    }))?;
+    assert!(super::apply::input_merge::has_source_pull(
+        &source_pull_input
+    ));
+    let mut materializer = CanonicalEntityInfraMaterializer::new();
+    let live = apply_runtime_live(
+        live_rt,
+        RuntimeLiveInput {
+            runtime_txs: Vec::new(),
+            entity_inputs: vec![source_pull_input],
+            timestamp: 200,
+        },
+        &mut materializer,
+    )?;
+    let live_frame = live.applied_frame.as_ref().expect("live frame");
+    assert_eq!(live_frame.entity_frame_count, 2);
+    assert_eq!(live_frame.entity_inputs.len(), 2);
+    assert_eq!(
+        live.outputs
+            .entities
+            .iter()
+            .map(|e| e.entity_id)
+            .collect::<Vec<_>>(),
+        vec![other_key.entity_id, owner_bytes()],
+    );
+    assert_replay_matches_live(replay_rt, &live)?;
+    Ok(())
+}
+
+#[test]
+fn live_mempool_cap_bounds_synthetic_wake_and_replays_identically()
+-> Result<(), RuntimeMachineError> {
+    let setup_runtime = || -> Result<RuntimeReplica, RuntimeMachineError> {
+        let mut rt = replica_with_account_setup(
+            RuntimeLimits {
+                checkpoint_period_frames: 0,
+                max_entity_inputs_per_frame: 0,
+                max_mempool_entity_inputs: 1,
+                max_mempool_total_items: 10,
+                ..RuntimeLimits::hlt()
+            },
+            Vec::new(),
+            |seed| seed,
+        )?;
+        rt.state
+            .e_replicas
+            .get_mut(&entity_key())
+            .expect("fixture Entity state")
+            .entity
+            .crontab = Some(CrontabState {
+            tasks: BTreeMap::new(),
+            hooks: xln_rscore_entity_kernel::ScheduledHookMap::restore(BTreeMap::from([(
+                "dispute-deadline:due".to_string(),
+                due_hook("peer".to_string(), "due".to_string(), 150),
+            )]))
+            .expect("scheduled hooks"),
+        });
+        Ok(rt)
+    };
+    let input_json = serde_json::json!({
+        "entityId": hex32(owner_bytes()),
+        "signerId": entity_signer_id(),
+        "entityTxs": [{
+            "type": "extendCredit",
+            "data": {
+                "counterpartyEntityId": format!("0x{}", "ff".repeat(32)),
+                "tokenId": 1,
+                "amount": {"__xlnType": "BigInt", "value": "7"}
+            }
+        }]
+    });
+    let mut materializer = CanonicalEntityInfraMaterializer::new();
+    let live = apply_runtime_live(
+        setup_runtime()?,
+        RuntimeLiveInput {
+            runtime_txs: Vec::new(),
+            entity_inputs: vec![RuntimeEntityInput::decode(input_json)?],
+            timestamp: 200,
+        },
+        &mut materializer,
+    )?;
+    let live_frame = live.applied_frame.as_ref().expect("mempool-capped frame");
+    assert_eq!(live_frame.entity_frame_count, 1);
+    assert_eq!(live_frame.entity_inputs.len(), 1);
+    let replay_after_capped = assert_replay_matches_live(setup_runtime()?, &live)?;
+
+    let next_live = apply_runtime_live(
+        live.replica,
+        RuntimeLiveInput {
+            runtime_txs: Vec::new(),
+            entity_inputs: Vec::new(),
+            timestamp: 201,
+        },
+        &mut materializer,
+    )?;
+    let wake_frame = next_live
+        .applied_frame
+        .as_ref()
+        .expect("next frame fires deferred wake");
+    assert_eq!(wake_frame.entity_frame_count, 1);
+    assert_eq!(wake_frame.entity_inputs.len(), 1);
+    assert_replay_matches_live(replay_after_capped, &next_live)?;
+    Ok(())
 }

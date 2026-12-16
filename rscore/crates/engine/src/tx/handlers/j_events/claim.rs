@@ -5,7 +5,7 @@ use crate::j_claims::{
 use crate::tx::apply_types::MutationDecision;
 use crate::{AccountRejection, AccountReplica, JEventClaimTx, Side, TransitionError};
 
-use super::finality::apply_finalized_events;
+use super::finality::{apply_finalized_events, skipped_settlement_token};
 
 pub(crate) fn apply_j_event_claim(
     replica: &mut AccountReplica,
@@ -24,6 +24,16 @@ pub(crate) fn apply_j_event_claim(
             )));
         }
     };
+    let finalizes =
+        tx.j_height > finalized_height && admission.peer_claimed(proposer == Side::Left);
+    if finalizes && let Some(token_id) = skipped_settlement_token(replica, admission.events())? {
+        return Ok(MutationDecision::rejected(
+            AccountRejection::JClaimSkipsSettlement {
+                j_height: tx.j_height,
+                token_id,
+            },
+        ));
+    }
     let transition = apply_admitted_claim_transition(
         &left,
         &right,

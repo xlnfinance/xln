@@ -109,7 +109,7 @@ pub struct PreparedOriginatedHtlcPayment {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeterministicContext {
-    pub block_time_ms: Option<u64>,
+    pub payment: crate::PaymentTiming,
     pub minimum_trade_size: BigInt,
     pub swap_taker_fee_bps: u16,
     pub jurisdiction_id: Option<String>,
@@ -121,7 +121,7 @@ pub struct DeterministicContext {
 impl DeterministicContext {
     pub fn hlt_default() -> Self {
         Self {
-            block_time_ms: Some(10_000),
+            payment: crate::PaymentTiming::local(Some(10_000)),
             minimum_trade_size: BigInt::from(0),
             swap_taker_fee_bps: 1,
             jurisdiction_id: None,
@@ -159,6 +159,8 @@ pub struct PaybookEntry {
     pub secret_ack_pending: bool,
     pub secret_ack_started_at: Option<u64>,
     pub secret_ack_deadline_at: Option<u64>,
+    /// The preimage is public on chain, so no further transaction needs to reveal it.
+    pub revealed_on_chain: bool,
     pub pending_fee: Option<BigInt>,
     pub created_timestamp: u64,
 }

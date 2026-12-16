@@ -114,7 +114,7 @@ fn prepare(
     if domain(&local_domain)? != domains[0] {
         return Err(invalid("SOURCE_ACCOUNT_DOMAIN_MISMATCH"));
     }
-    let block_time_ms = xln_rscore_entity_kernel::payment_block_time_ms(
+    let payment = xln_rscore_entity_kernel::PaymentTiming::of(
         request
             .replica
             .entity_consensus
@@ -123,16 +123,16 @@ fn prepare(
             .config
             .jurisdiction
             .as_ref(),
-    )
-    .ok_or_else(|| invalid("PAYMENT_BLOCK_TIME_INVALID"))?;
-    let (expiry_ms, expiry_blocks) = xln_rscore_entity_kernel::payment_deadline_window(
-        tx.delivery_mode == OriginatedHtlcDeliveryMode::Async,
-        hops as u64,
-        block_time_ms,
-    )
-    .ok_or_else(|| invalid("PAYMENT_DEADLINE_INVALID"))?;
-    let gap = xln_rscore_entity_kernel::payment_reveal_height_delta_blocks(block_time_ms)
+    );
+    let gap = payment
+        .reveal_height_delta_blocks()
         .ok_or_else(|| invalid("PAYMENT_BLOCK_TIME_INVALID"))?;
+    let (expiry_ms, expiry_blocks) = payment
+        .deadline_window(
+            tx.delivery_mode == OriginatedHtlcDeliveryMode::Async,
+            hops as u64,
+        )
+        .ok_or_else(|| invalid("PAYMENT_DEADLINE_INVALID"))?;
     let timelock = BigInt::from(
         request
             .timestamp
@@ -172,7 +172,7 @@ fn prepare(
             hashlock: hashlock.clone(),
             token_id: tx.token_id.get(),
             amount: amounts[index - 1].clone(),
-            timelock: &timelock - BigInt::from((index - 1) * 10_000),
+            timelock: &timelock - BigInt::from((index - 1) as u64 * payment.margins.hop_delta_ms),
             reveal_before_height: reveal - (index - 1) as u64 * gap,
         };
         let key = bytes(

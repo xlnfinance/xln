@@ -96,7 +96,7 @@ impl Anchor {
         if state
             .j_batch_state
             .as_ref()
-            .is_some_and(|batch| batch.sent_batch.is_some())
+            .is_some_and(|batch| batch.sent_batch.is_some() || !batch.superseded_batches.is_empty())
         {
             return Err(invalid("J_ANCHOR_APPLY_SENT_BATCH_PRESENT"));
         }

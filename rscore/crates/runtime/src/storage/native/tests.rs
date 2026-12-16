@@ -56,8 +56,18 @@ fn output(value: &str) -> Vec<u8> {
 fn frame(
     height: u64,
     outputs: Vec<Vec<u8>>,
-    mut checkpoint: Option<CheckpointGraph>,
+    checkpoint: Option<CheckpointGraph>,
 ) -> RuntimeFrameCommit {
+    encoded_frame(height, outputs, checkpoint)
+        .expect("canonical frame")
+        .commit
+}
+
+fn encoded_frame(
+    height: u64,
+    outputs: Vec<Vec<u8>>,
+    mut checkpoint: Option<CheckpointGraph>,
+) -> Result<EncodedRuntimeFrame, RuntimeFrameCodecError> {
     let materialized = checkpoint.is_some();
     let (canonical_state, runtime_machine_root) =
         checkpoint.as_mut().map_or((None, None), |checkpoint| {
@@ -107,8 +117,47 @@ fn frame(
         outputs,
         checkpoint,
     )
-    .expect("canonical frame")
-    .commit
+}
+
+#[test]
+fn runtime_outbox_limit_applies_to_logical_rows_on_both_wal_paths() {
+    let path = temporary_path("outbox-count");
+    let mut store = NativeRuntimeStore::open(&path, NativeStorageConfig::default()).unwrap();
+    let mut rows = vec![output("pending"); 20_000];
+    rows[19_999] = output("last");
+    let encoded = encoded_frame(1, rows.clone(), None).unwrap();
+    let digest = format!("0x{}", hex(&encoded.output_digest));
+    let token = store.append_encoded_frame(encoded, false).unwrap().0;
+    assert_eq!(token.output_count(), 20_000);
+    assert_eq!(store.read_durable_frame(1).unwrap().outputs, rows);
+    drop(store);
+
+    let mut reader = crate::RuntimeWalReader::open_owned(&path).unwrap();
+    assert_eq!(
+        reader.runtime_output_bytes(1, 20_000, &digest).unwrap(),
+        rows
+    );
+    assert!(matches!(
+        reader.runtime_output_bytes(1, 20_001, &digest),
+        Err(crate::RuntimeLevelDbError::Output(code)) if code == "OUTPUT_COUNT_MAX:20001"
+    ));
+    drop(reader);
+    cleanup(&path);
+}
+
+#[test]
+fn runtime_outbox_excess_is_rejected_before_commit_and_recovery() {
+    assert!(matches!(
+        encoded_frame(1, vec![output("too many"); 20_001], None),
+        Err(RuntimeFrameCodecError::Field("runtimeOutputCount"))
+    ));
+    let mut record = crate::decode_storage_payload(&frame(1, vec![], None).frame_bytes).unwrap();
+    record["runtimeOutputCount"] = json!(20_001);
+    let bytes = crate::transport::msgpack::encode_framed_runtime_frame(&record).unwrap();
+    assert!(matches!(
+        validate_runtime_frame(&bytes),
+        Err(RuntimeFrameCodecError::Field("runtimeOutputCount"))
+    ));
 }
 
 fn runtime_machine_fixture() -> (Value, Vec<RuntimeMachineLeafRow>) {
@@ -1161,33 +1210,17 @@ fn recovery_is_latest_path_checkpoint_plus_exact_wal_tail() {
     assert_eq!(recovered.wal_frames.len(), 1);
     assert_eq!(recovered.wal_frames[0].height, 2);
     assert_eq!(recovered.wal_frames[0].outputs, second_outputs);
-    assert_eq!(recovered.pending_outbox.len(), 2);
-    assert_eq!(recovered.pending_outbox[0].height, 1);
-    assert_eq!(recovered.pending_outbox[0].outputs, first_outputs);
-    assert_eq!(recovered.pending_outbox[1].height, 2);
-    assert_eq!(recovered.pending_outbox[1].outputs, second_outputs);
-    let resend = reopened
-        .durable_frames_for_resend()
-        .expect("ordered durable resend tokens");
+    assert_eq!(recovered.pending_outbox.len(), 1);
+    assert_eq!(recovered.pending_outbox[0].height, 2);
+    assert_eq!(recovered.pending_outbox[0].outputs, second_outputs);
+    // Historical bytes stay available for replay even after retirement.
     assert_eq!(
-        resend
-            .iter()
-            .map(DurableRuntimeFrame::timestamp)
-            .collect::<Vec<_>>(),
-        vec![1, 2]
+        reopened.read_durable_frame(1).unwrap().outputs,
+        first_outputs
     );
-    assert_eq!(
-        resend
-            .iter()
-            .map(DurableRuntimeFrame::height)
-            .collect::<Vec<_>>(),
-        vec![1, 2]
-    );
-    assert!(
-        resend
-            .iter()
-            .all(|durable| durable.resident_outputs().is_none())
-    );
+    let resend = reopened.durable_outbox_for_resend().unwrap().unwrap();
+    assert_eq!((resend.height(), resend.timestamp()), (2, 2));
+    assert_eq!(resend.resident_outputs(), Some(second_outputs.as_slice()));
     drop(reopened);
     cleanup(&path);
 }
@@ -1566,13 +1599,13 @@ fn current_typescript_storage_schema_head_round_trip() {
     let current =
         super::codec::decode_head(&hex::decode(fixture["currentHead"].as_str().unwrap()).unwrap())
             .expect("accept current TS head");
-    assert_eq!(current.schema_version, 6);
+    assert_eq!(current.schema_version, 7);
     let old =
         super::codec::decode_head(&hex::decode(fixture["oldHead"].as_str().unwrap()).unwrap())
             .expect_err("reject actual TS old-five head bytes");
     assert_eq!(old.to_string(), "RRS_STORAGE_HEAD:schemaVersion");
     let native = super::types::StorageHead::default();
-    assert_eq!(native.schema_version, 6);
+    assert_eq!(native.schema_version, 7);
     let bytes = super::codec::encode_head(&native).expect("produce native current head");
     assert_eq!(super::codec::decode_head(&bytes).unwrap(), native);
     let mut child = Command::new("bun")

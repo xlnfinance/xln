@@ -27,18 +27,6 @@ pub(crate) struct EntityCommandCertifiedBoard {
     pub board_epoch: u64,
 }
 
-fn certified_authority(record: &CertifiedBoardRecord) -> CertifiedBoardAuthority {
-    CertifiedBoardAuthority {
-        entity_id: record.entity_id,
-        registered_board_hash: record.board_hash,
-        previous_board_hash: record.previous_board_hash,
-        previous_board_valid_until: record.previous_board_valid_until,
-        previous_board_hash_2: record.previous_board_hash_2,
-        previous_board_valid_until_2: record.previous_board_valid_until_2,
-        board_epoch: record.board_epoch,
-    }
-}
-
 impl<'a> CertifiedBoardAuthorityView<'a> {
     pub fn new(state: Option<&'a CertifiedBoardState>) -> Self {
         Self { state }
@@ -67,7 +55,7 @@ impl<'a> CertifiedBoardAuthorityView<'a> {
         &self,
         entity_id: &[u8; 32],
     ) -> Option<CertifiedBoardAuthority> {
-        self.record(entity_id).map(certified_authority)
+        self.record(entity_id).map(CertifiedBoardRecord::authority)
     }
 
     pub(crate) fn entity_command_board(
@@ -90,7 +78,7 @@ impl CertifiedBoardAuthorityResolver for CertifiedBoardAuthorityView<'_> {
         peer_entity_id: &[u8; 32],
     ) -> Result<AccountInputBoardAuthority, Self::Error> {
         Ok(match self.record(peer_entity_id) {
-            Some(record) => AccountInputBoardAuthority::Certified(certified_authority(record)),
+            Some(record) => AccountInputBoardAuthority::Certified(record.authority()),
             None => AccountInputBoardAuthority::Lazy,
         })
     }

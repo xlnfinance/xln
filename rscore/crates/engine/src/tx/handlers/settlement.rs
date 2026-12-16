@@ -8,7 +8,7 @@ use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_account_state_
 use crate::tx::apply_types::MutationDecision;
 use crate::{
     AccountExecutionContext, AccountRejection, AccountReplica, AccountTx, Side, TokenId,
-    TransitionError, ValidationRejection,
+    TransitionError,
 };
 
 const WORKSPACE_DOMAIN: &str = "xln:settlement-workspace:v1";
@@ -40,6 +40,16 @@ struct WorkspaceView<'a> {
     memo: Option<&'a str>,
 }
 
+impl WorkspaceView<'_> {
+    const fn executor(&self) -> Side {
+        if self.executor_is_left {
+            Side::Left
+        } else {
+            Side::Right
+        }
+    }
+}
+
 pub(crate) fn apply(
     account: &mut AccountReplica,
     data: &CanonicalValue,
@@ -57,16 +67,137 @@ pub(crate) fn apply(
         Err(message) => return Ok(rejected(message)),
     };
     let result = match kind {
-        "upsert" => apply_upsert(account, fields, proposer, context.committed_timestamp),
+        "upsert" => apply_upsert(account, fields, proposer, context.committed_timestamp)
+            .map_err(AccountRejection::from),
         "hanko" => apply_hanko(account, fields, proposer, context),
-        "submit" => apply_submit(account, fields, proposer, context.committed_timestamp),
-        "clear" => apply_clear(account, fields),
-        _ => Err(format!("SETTLEMENT_TRANSITION_KIND_INVALID:{kind}")),
+        "submit" => apply_submit(account, fields, proposer, context.committed_timestamp)
+            .map_err(AccountRejection::from),
+        "clear" => apply_clear(account, fields).map_err(AccountRejection::from),
+        _ => Err(format!("SETTLEMENT_TRANSITION_KIND_INVALID:{kind}").into()),
     };
     Ok(match result {
         Ok(event) => MutationDecision::applied(vec![event]),
-        Err(message) => rejected(message),
+        Err(rejection) => MutationDecision::rejected(rejection),
     })
+}
+
+/// The pinned nonce of a signed workspace and the tokens it moves, in op order.
+pub(crate) fn signed_settlement_tokens(
+    account: &AccountReplica,
+) -> Result<Option<(u64, Vec<TokenId>)>, String> {
+    let Some(stored) = account.state().settlement_workspace() else {
+        return Ok(None);
+    };
+    let workspace = workspace_view(stored)?;
+    let Some(nonce) = field(workspace.fields, "nonceAtSign") else {
+        return Ok(None);
+    };
+    let nonce = positive_safe_number(nonce, "SETTLEMENT_SIGNED_NONCE_MISSING")?;
+    let tokens = workspace
+        .ops
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            op_token(
+                object(
+                    value,
+                    &format!("SETTLEMENT_WORKSPACE_OP_INVALID:index={index}"),
+                )?,
+                index,
+            )
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Some((nonce, tokens)))
+}
+
+/// A peer frame signed over a nonce that our own proof has passed since, while
+/// its workspace is still unsigned. The peer rebuilds that Hanko, so the frame
+/// is dropped and is not evidence for a dispute.
+///
+/// Parity target: `isRefreshableStaleIncomingSettlementHanko`
+/// (core/account/consensus/index.ts). `minimum_nonce` is the pre-frame value.
+pub(crate) fn is_refreshable_stale_hanko(
+    account: &AccountReplica,
+    minimum_nonce: u64,
+    txs: &[AccountTx],
+    rejection: &AccountRejection,
+) -> bool {
+    let AccountRejection::SettlementHankoNonce {
+        supplied,
+        required,
+        account_basis: true,
+        ..
+    } = rejection
+    else {
+        return false;
+    };
+    let Some(Ok(workspace)) = account.state().settlement_workspace().map(workspace_view) else {
+        return false;
+    };
+    if supplied >= required
+        || *required != minimum_nonce
+        || field(workspace.fields, "nonceAtSign").is_some()
+    {
+        return false;
+    }
+    let matching = txs
+        .iter()
+        .filter(|tx| hanko_nonce_for(tx, &workspace) == Some(*supplied));
+    matching.count() == 1
+}
+
+/// Whether this transaction hands over a settlement Hanko.
+pub(crate) fn is_settlement_hanko(tx: &AccountTx) -> bool {
+    matches!(tx, AccountTx::SettleTransition { data: CanonicalValue::Object(fields) }
+        if optional_nonempty_string(fields, "kind") == Some("hanko"))
+}
+
+/// The settlement nonce of a Hanko transition for exactly this workspace.
+fn hanko_nonce_for(tx: &AccountTx, workspace: &WorkspaceView<'_>) -> Option<u64> {
+    let AccountTx::SettleTransition {
+        data: CanonicalValue::Object(fields),
+    } = tx
+    else {
+        return None;
+    };
+    (optional_nonempty_string(fields, "kind") == Some("hanko")
+        && number_u64(fields, "revision") == Some(workspace.revision)
+        && optional_nonempty_string(fields, "workspaceHash")
+            .is_some_and(|hash| hash.eq_ignore_ascii_case(workspace.workspace_hash)))
+    .then(|| number_u64(fields, "settlementNonce"))
+    .flatten()
+}
+
+/// Our queued Hanko for the still unsigned workspace, signed over a nonce that
+/// a peer frame has passed since. Returns the workspace hash to approve again.
+///
+/// Parity target: `refreshStaleUncommittedSettlementHankos`
+/// (core/entity/consensus/frame/application.ts).
+pub(crate) fn stale_queued_hanko(
+    account: &AccountReplica,
+    minimum_nonce: u64,
+    queued: &[AccountTx],
+) -> Option<String> {
+    let workspace = workspace_view(account.state().settlement_workspace()?).ok()?;
+    (field(workspace.fields, "nonceAtSign").is_none()
+        && queued
+            .iter()
+            .any(|tx| is_stale_hanko(tx, &workspace, minimum_nonce)))
+    .then(|| workspace.workspace_hash.to_owned())
+}
+
+fn is_stale_hanko(tx: &AccountTx, workspace: &WorkspaceView<'_>, minimum_nonce: u64) -> bool {
+    hanko_nonce_for(tx, workspace).is_some_and(|nonce| nonce != minimum_nonce)
+}
+
+pub(crate) fn drop_stale_hankos(
+    account: &AccountReplica,
+    minimum_nonce: u64,
+    queued: &mut Vec<AccountTx>,
+) {
+    if let Some(Ok(workspace)) = account.state().settlement_workspace().map(workspace_view) {
+        queued.retain(|tx| !is_stale_hanko(tx, &workspace, minimum_nonce));
+    }
 }
 
 /// Consume one finalized Depository settlement against the exact signed
@@ -110,16 +241,6 @@ pub(crate) fn apply_finalized_account_settlement(
             signed_nonce.saturating_add(1)
         ));
     }
-    let left_hanko = decode_hex_bytes(exact_hanko_text(
-        proof,
-        "leftHanko",
-        "POST_SETTLEMENT_PROOF_HANKO_MISSING",
-    )?)?;
-    let right_hanko = decode_hex_bytes(exact_hanko_text(
-        proof,
-        "rightHanko",
-        "POST_SETTLEMENT_PROOF_HANKO_MISSING",
-    )?)?;
     let dispute_hash = decode_hash(
         optional_nonempty_string(proof, "disputeHash")
             .ok_or("POST_SETTLEMENT_DISPUTE_HASH_MISSING")?,
@@ -144,20 +265,25 @@ pub(crate) fn apply_finalized_account_settlement(
             hex_hash(finalized_body)
         ));
     }
-    let (local_hanko, counterparty_hanko) = if account.owner_side() == Side::Left {
-        (left_hanko, right_hanko)
-    } else {
-        (right_hanko, left_hanko)
+    // The chain needs only the settlement Hanko, so the executor can reach nonce
+    // N and withhold its own half of proof N+1. That is the peer's choice, never
+    // a halt here: the proofs travel as they are and only an existing half is
+    // installed. A side left with a proof at or below N then refuses peer frames
+    // until one carries a fresh dispute Hanko.
+    let half = |side: Side| {
+        optional_nonempty_string(proof, side_hanko(side))
+            .map(decode_hex_bytes)
+            .transpose()
     };
     let local = crate::DisputeDraft {
-        hanko: Some(local_hanko),
+        hanko: half(account.owner_side())?,
         hash: dispute_hash,
         proof_body_hash,
         nonce: proof_nonce,
         proposer_is_left,
     };
     let counterparty = crate::CounterpartyDispute {
-        hanko: Some(counterparty_hanko),
+        hanko: half(account.owner_side().opposite())?,
         hash: dispute_hash,
         proof_body_hash,
         nonce: proof_nonce,
@@ -167,7 +293,7 @@ pub(crate) fn apply_finalized_account_settlement(
     Ok(Some(
         crate::tx::apply_types::AccountConsensusEffect::ActivatePostSettlementProof {
             local,
-            counterparty,
+            counterparty: Box::new(counterparty),
             next_proof_nonce: proof_nonce
                 .saturating_add(1)
                 .max(finalized_nonce.saturating_add(1)),
@@ -260,7 +386,7 @@ fn apply_hanko(
     fields: &[(String, CanonicalValue)],
     proposer: Side,
     context: &AccountExecutionContext,
-) -> Result<String, String> {
+) -> Result<String, AccountRejection> {
     let binding = context
         .settlement
         .as_ref()
@@ -281,17 +407,20 @@ fn apply_hanko(
     assert_settlement_nonce(account, &workspace, settlement_nonce, binding)?;
     let compiled = compile_ops(workspace.ops, workspace.last_modified_by_left)?;
     let expected_settlement_hash = settlement_hash(account, &compiled, settlement_nonce)?;
-    let supplied_settlement_hash = hex32(
-        string(
-            required(fields, "settlementHash")?,
-            "SETTLEMENT_HANKO_HASH_INVALID",
-        )?,
-        "SETTLEMENT_HANKO_HASH_INVALID",
-    )?;
-    if supplied_settlement_hash != expected_settlement_hash {
-        return Err(format!(
-            "SETTLEMENT_HANKO_HASH_MISMATCH:{supplied_settlement_hash}:{expected_settlement_hash}"
-        ));
+    let releases = field(fields, "settlementHash").is_some();
+    if let Some(supplied) =
+        optional_string_ref(fields, "settlementHash", "SETTLEMENT_HANKO_HASH_INVALID")?
+    {
+        let supplied = hex32(supplied, "SETTLEMENT_HANKO_HASH_INVALID")?;
+        if supplied != expected_settlement_hash {
+            return Err(format!(
+                "SETTLEMENT_HANKO_HASH_MISMATCH:{supplied}:{expected_settlement_hash}"
+            )
+            .into());
+        }
+        if !nonexecutor_may_release(&workspace, proposer)? {
+            return Err("SETTLEMENT_RELEASE_BEFORE_EXECUTOR_PROOF".into());
+        }
     }
     if let Some(pinned) = optional_string_ref(
         workspace.fields,
@@ -301,7 +430,8 @@ fn apply_hanko(
     {
         return Err(format!(
             "SETTLEMENT_HANKO_PINNED_HASH_MISMATCH:{pinned}:{expected_settlement_hash}"
-        ));
+        )
+        .into());
     }
     let post = object(
         required(fields, "postProof")?,
@@ -315,7 +445,8 @@ fn apply_hanko(
         return Err(format!(
             "POST_SETTLEMENT_PROOF_NONCE_MISMATCH:{post_nonce}:{}",
             settlement_nonce.saturating_add(1)
-        ));
+        )
+        .into());
     }
     let proposer_is_left = boolean(
         required(post, "proposerIsLeft")?,
@@ -329,7 +460,8 @@ fn apply_hanko(
         return Err(format!(
             "POST_SETTLEMENT_PROOF_PROPOSER_MISMATCH:{proposer_is_left}:{}",
             workspace.last_modified_by_left
-        ));
+        )
+        .into());
     }
     let proof_body_hash = projected_proof_body_hash(account, &compiled)?;
     let supplied_body = hex32(
@@ -343,7 +475,8 @@ fn apply_hanko(
     if supplied_body != expected_body {
         return Err(format!(
             "POST_SETTLEMENT_PROOF_BODY_HASH_MISMATCH:{supplied_body}:{expected_body}"
-        ));
+        )
+        .into());
     }
     let identity = account.state().identity();
     let expected_dispute = crate::dispute_proof_hash(
@@ -367,7 +500,8 @@ fn apply_hanko(
     if supplied_dispute != expected_dispute_hash {
         return Err(format!(
             "POST_SETTLEMENT_DISPUTE_HASH_MISMATCH:{supplied_dispute}:{expected_dispute_hash}"
-        ));
+        )
+        .into());
     }
     assert_pinned_post_proof(
         &workspace,
@@ -388,22 +522,21 @@ fn apply_hanko(
         true,
     )
     .map_err(|_| "POST_SETTLEMENT_PROOF_HANKO_INVALID".to_string())?;
-    let source_is_executor = workspace.executor_is_left == (proposer == Side::Left);
-    let settlement_hanko_text =
-        optional_nonempty_string(fields, "settlementHanko").map(str::to_owned);
-    let settlement_hanko = settlement_hanko_text
-        .as_deref()
-        .map(decode_hex_bytes)
-        .transpose()?;
-    if source_is_executor && settlement_hanko.is_some() {
-        return Err("SETTLEMENT_EXECUTOR_HANKO_FORBIDDEN".into());
+    if !releases && field(fields, "settlementHanko").is_some() {
+        return Err("SETTLEMENT_HANKO_WITHOUT_HASH".into());
     }
-    if !source_is_executor {
-        let settlement_hanko = settlement_hanko
-            .as_ref()
-            .ok_or("SETTLEMENT_NONEXECUTOR_HANKO_MISSING")?;
+    let settlement_hanko_text = releases
+        .then(|| {
+            exact_hanko_text(
+                fields,
+                "settlementHanko",
+                "SETTLEMENT_NONEXECUTOR_HANKO_MISSING",
+            )
+        })
+        .transpose()?;
+    if let Some(text) = settlement_hanko_text {
         crate::consensus::signing::verify_frame_hanko_with_authority(
-            settlement_hanko,
+            &decode_hex_bytes(text)?,
             &decode_hash(&expected_settlement_hash)?,
             source.as_bytes(),
             binding.proposer_board_authority.as_ref(),
@@ -422,7 +555,7 @@ fn apply_hanko(
         post_nonce,
         proposer_is_left,
         post_hanko_text,
-        settlement_hanko_text.as_deref(),
+        settlement_hanko_text,
     )?;
     account.state_mut().set_settlement_workspace(next);
     Ok(format!(
@@ -436,44 +569,95 @@ fn assert_settlement_nonce(
     workspace: &WorkspaceView<'_>,
     supplied: u64,
     binding: &crate::SettlementExecutionContext,
-) -> Result<(), String> {
+) -> Result<(), AccountRejection> {
     if let Some(pinned) = field(workspace.fields, "nonceAtSign") {
         let pinned = positive_safe_number(pinned, "SETTLEMENT_HANKO_NONCE_INVALID")?;
         return if pinned == supplied {
             Ok(())
         } else {
-            Err(format!(
-                "SETTLEMENT_HANKO_NONCE_MISMATCH:{pinned}:{supplied}"
-            ))
+            Err(AccountRejection::SettlementHankoNonce {
+                message: format!("SETTLEMENT_HANKO_NONCE_MISMATCH:{pinned}:{supplied}"),
+                supplied,
+                required: pinned,
+                account_basis: false,
+            })
         };
     }
-    let minimum = account
-        .state()
-        .j_nonce()
-        .saturating_add(1)
-        .max(binding.next_proof_nonce)
-        .max(
-            binding
-                .current_dispute_proof_nonce
-                .unwrap_or(0)
-                .saturating_add(1),
-        )
-        .max(
-            binding
-                .counterparty_dispute_proof_nonce
-                .unwrap_or(0)
-                .saturating_add(1),
-        );
-    if supplied != minimum {
-        return Err(format!(
-            "SETTLEMENT_HANKO_NONCE_MISMATCH:{supplied}:{minimum}:j={}:next={}:local={}:peer={}",
-            account.state().j_nonce(),
-            binding.next_proof_nonce,
-            binding.current_dispute_proof_nonce.unwrap_or(0),
-            binding.counterparty_dispute_proof_nonce.unwrap_or(0),
-        ));
+    let required = minimum_settlement_nonce(account, binding);
+    if supplied != required {
+        return Err(AccountRejection::SettlementHankoNonce {
+            message: format!(
+                "SETTLEMENT_HANKO_NONCE_MISMATCH:{supplied}:{required}:j={}:next={}:local={}:peer={}",
+                account.state().j_nonce(),
+                binding.next_proof_nonce,
+                binding.current_dispute_proof_nonce.unwrap_or(0),
+                binding.counterparty_dispute_proof_nonce.unwrap_or(0),
+            ),
+            supplied,
+            required,
+            account_basis: true,
+        });
     }
     Ok(())
+}
+
+/// Parity target: `getMinimumSafeSettlementNonce`
+/// (core/protocol/settlement/operations.ts).
+fn minimum_settlement_nonce(
+    account: &AccountReplica,
+    binding: &crate::SettlementExecutionContext,
+) -> u64 {
+    [
+        account.state().j_nonce(),
+        binding.current_dispute_proof_nonce.unwrap_or(0),
+        binding.counterparty_dispute_proof_nonce.unwrap_or(0),
+    ]
+    .into_iter()
+    .map(|nonce| nonce.saturating_add(1))
+    .fold(binding.next_proof_nonce, u64::max)
+}
+
+const fn side_hanko(side: Side) -> &'static str {
+    match side {
+        Side::Left => "leftHanko",
+        Side::Right => "rightHanko",
+    }
+}
+
+fn post_proof_hanko<'a>(
+    workspace: &WorkspaceView<'a>,
+    side: Side,
+) -> Result<Option<&'a str>, String> {
+    Ok(
+        match field(workspace.fields, "postSettlementDisputeProof") {
+            Some(proof) => optional_nonempty_string(
+                object(proof, "POST_SETTLEMENT_PROOF_INVALID")?,
+                side_hanko(side),
+            ),
+            None => None,
+        },
+    )
+}
+
+/// The executor can broadcast as soon as it holds the peer's settlement Hanko,
+/// and the settlement voids every older dispute proof. The peer therefore hands
+/// it over only after Account consensus pinned the executor's new proof;
+/// otherwise an executor that then falls silent leaves the peer with no exit.
+///
+/// Parity target: `nonexecutorMayRelease`
+/// (core/account/tx/handlers/settlement/transition.ts).
+fn nonexecutor_may_release(workspace: &WorkspaceView<'_>, source: Side) -> Result<bool, String> {
+    let executor = workspace.executor();
+    Ok(source != executor && post_proof_hanko(workspace, executor)?.is_some())
+}
+
+/// Our own proof already approved this exact frozen workspace; the executor's
+/// proof is what our settlement Hanko was still waiting for.
+pub fn settlement_release_due(workspace: &CanonicalValue, local: Side) -> Result<bool, String> {
+    let workspace = workspace_view(workspace)?;
+    Ok(post_proof_hanko(&workspace, local)?.is_some()
+        && nonexecutor_may_release(&workspace, local)?
+        && optional_nonempty_string(workspace.fields, side_hanko(local)).is_none())
 }
 
 fn project_delta(account: &AccountReplica, diff: &OpDiff) -> Result<crate::Delta, String> {
@@ -600,21 +784,13 @@ fn commit_hanko(
     let prior_post = field(workspace.fields, "postSettlementDisputeProof")
         .map(|value| object(value, "POST_SETTLEMENT_PROOF_PIN_MISMATCH"))
         .transpose()?;
-    let post_side = if proposer == Side::Left {
-        "leftHanko"
-    } else {
-        "rightHanko"
-    };
+    let post_side = side_hanko(proposer);
     assert_same_hanko(
         prior_post.and_then(|proof| optional_nonempty_string(proof, post_side)),
         post_hanko,
         "POST_SETTLEMENT_PROOF_EQUIVOCATION",
     )?;
-    let settlement_side = if proposer == Side::Left {
-        "leftHanko"
-    } else {
-        "rightHanko"
-    };
+    let settlement_side = side_hanko(proposer);
     if let Some(hanko) = settlement_hanko {
         assert_same_hanko(
             optional_nonempty_string(workspace.fields, settlement_side),
@@ -694,11 +870,7 @@ fn commit_hanko(
     if let Some(hanko) = settlement_hanko {
         replacements.push((settlement_side, CanonicalValue::String(hanko.into())));
     }
-    let nonexecutor_side = if workspace.executor_is_left {
-        "rightHanko"
-    } else {
-        "leftHanko"
-    };
+    let nonexecutor_side = side_hanko(workspace.executor().opposite());
     let has_nonexecutor = replacements.iter().any(|(key, value)| {
         *key == nonexecutor_side
             && matches!(value, CanonicalValue::String(text) if !text.is_empty())
@@ -1236,8 +1408,10 @@ pub fn can_auto_approve_settlement_ops(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettlementHankoDraft {
     pub tx: crate::AccountTx,
+    /// Set only when this step also hands the settlement to its executor.
     pub settlement_hash: Option<[u8; 32]>,
-    pub dispute_hash: [u8; 32],
+    /// Absent when the workspace already holds our proof Hanko and reuses it.
+    pub dispute_hash: Option<[u8; 32]>,
     pub settlement_nonce: u64,
     pub proof_nonce: u64,
 }
@@ -1272,9 +1446,11 @@ pub struct PreparedSettlementExecution {
 pub fn attach_settlement_hanko_witnesses(
     mut draft: SettlementHankoDraft,
     settlement_hanko: Option<&[u8]>,
-    dispute_hanko: &[u8],
+    dispute_hanko: Option<&[u8]>,
 ) -> Result<crate::AccountTx, String> {
-    if draft.settlement_hash.is_some() != settlement_hanko.is_some() {
+    if draft.settlement_hash.is_some() != settlement_hanko.is_some()
+        || draft.dispute_hash.is_some() != dispute_hanko.is_some()
+    {
         return Err("SETTLEMENT_MANIFEST_WITNESS_LAYOUT_INVALID".into());
     }
     let crate::AccountTx::SettleTransition { data } = &mut draft.tx else {
@@ -1295,10 +1471,9 @@ pub fn attach_settlement_hanko_witnesses(
         CanonicalValue::Object(fields) => fields,
         _ => return Err("SETTLEMENT_DRAFT_POST_PROOF_INVALID".into()),
     };
-    post.push((
-        "hanko".into(),
-        CanonicalValue::String(hex_bytes(dispute_hanko)),
-    ));
+    if let Some(hanko) = dispute_hanko {
+        post.push(("hanko".into(), CanonicalValue::String(hex_bytes(hanko))));
+    }
     Ok(draft.tx)
 }
 
@@ -1319,39 +1494,19 @@ pub fn build_settlement_hanko_draft(
         return Err("SETTLEMENT_HANKO_SUBMITTED_FORBIDDEN".into());
     }
     let local_side = account.owner_side();
-    let proof = field(workspace.fields, "postSettlementDisputeProof")
-        .map(|value| object(value, "POST_SETTLEMENT_PROOF_INVALID"))
-        .transpose()?;
-    let local_proof_field = if local_side == Side::Left {
-        "leftHanko"
-    } else {
-        "rightHanko"
-    };
-    if proof.is_some_and(|fields| field(fields, local_proof_field).is_some()) {
+    let existing_hanko = post_proof_hanko(&workspace, local_side)?;
+    let releases = nonexecutor_may_release(&workspace, local_side)?;
+    if existing_hanko.is_some()
+        && (!releases
+            || optional_nonempty_string(workspace.fields, side_hanko(local_side)).is_some())
+    {
         return Err("SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED".into());
     }
     let workspace_hash = assert_workspace_hash(account, &workspace)?;
-    let minimum_nonce = account
-        .state()
-        .j_nonce()
-        .saturating_add(1)
-        .max(context.next_proof_nonce)
-        .max(
-            context
-                .current_dispute_proof_nonce
-                .unwrap_or(0)
-                .saturating_add(1),
-        )
-        .max(
-            context
-                .counterparty_dispute_proof_nonce
-                .unwrap_or(0)
-                .saturating_add(1),
-        );
     let settlement_nonce = field(workspace.fields, "nonceAtSign")
         .map(|value| positive_safe_number(value, "SETTLEMENT_HANKO_NONCE_INVALID"))
         .transpose()?
-        .unwrap_or(minimum_nonce);
+        .unwrap_or_else(|| minimum_settlement_nonce(account, context));
     let compiled = compile_ops(workspace.ops, workspace.last_modified_by_left)?;
     let settlement_hash_text = settlement_hash(account, &compiled, settlement_nonce)?;
     let settlement_hash = decode_hash(&settlement_hash_text)?;
@@ -1377,8 +1532,14 @@ pub fn build_settlement_hanko_draft(
         &proof_body_hash,
         identity.watch_seed().bytes(),
     );
-    let source_is_executor = workspace.executor_is_left == (local_side == Side::Left);
-    let data = CanonicalValue::Object(vec![
+    assert_pinned_post_proof(
+        &workspace,
+        proof_nonce,
+        &hex_hash(proof_body_hash),
+        &hex_hash(dispute_hash),
+        workspace.last_modified_by_left,
+    )?;
+    let mut data = vec![
         ("kind".into(), CanonicalValue::String("hanko".into())),
         ("revision".into(), number(workspace.revision)?),
         (
@@ -1386,33 +1547,38 @@ pub fn build_settlement_hanko_draft(
             CanonicalValue::String(workspace_hash),
         ),
         ("settlementNonce".into(), number(settlement_nonce)?),
-        (
+    ];
+    if releases {
+        data.push((
             "settlementHash".into(),
             CanonicalValue::String(settlement_hash_text),
+        ));
+    }
+    let mut post_proof = vec![
+        (
+            "proofBodyHash".into(),
+            CanonicalValue::String(hex_hash(proof_body_hash)),
         ),
         (
-            "postProof".into(),
-            CanonicalValue::Object(vec![
-                (
-                    "proofBodyHash".into(),
-                    CanonicalValue::String(hex_hash(proof_body_hash)),
-                ),
-                (
-                    "disputeHash".into(),
-                    CanonicalValue::String(hex_hash(dispute_hash)),
-                ),
-                ("nonce".into(), number(proof_nonce)?),
-                (
-                    "proposerIsLeft".into(),
-                    CanonicalValue::Bool(workspace.last_modified_by_left),
-                ),
-            ]),
+            "disputeHash".into(),
+            CanonicalValue::String(hex_hash(dispute_hash)),
         ),
-    ]);
+        ("nonce".into(), number(proof_nonce)?),
+        (
+            "proposerIsLeft".into(),
+            CanonicalValue::Bool(workspace.last_modified_by_left),
+        ),
+    ];
+    if let Some(hanko) = existing_hanko {
+        post_proof.push(("hanko".into(), CanonicalValue::String(hanko.into())));
+    }
+    data.push(("postProof".into(), CanonicalValue::Object(post_proof)));
     Ok(SettlementHankoDraft {
-        tx: crate::AccountTx::SettleTransition { data },
-        settlement_hash: (!source_is_executor).then_some(settlement_hash),
-        dispute_hash,
+        tx: crate::AccountTx::SettleTransition {
+            data: CanonicalValue::Object(data),
+        },
+        settlement_hash: releases.then_some(settlement_hash),
+        dispute_hash: existing_hanko.is_none().then_some(dispute_hash),
         settlement_nonce,
         proof_nonce,
     })
@@ -1529,6 +1695,13 @@ pub fn prepare_settlement_execution(
     })
 }
 
+fn op_token(fields: &[(String, CanonicalValue)], index: usize) -> Result<TokenId, String> {
+    let invalid = format!("SETTLEMENT_TOKEN_INVALID:workspace-op={index}");
+    let value = safe_number(required(fields, "tokenId")?, &invalid)?;
+    let value = u32::try_from(value).map_err(|_| invalid.clone())?;
+    TokenId::new(value).map_err(|_| invalid)
+}
+
 fn compile_ops(ops: &[CanonicalValue], proposer_is_left: bool) -> Result<CompiledOps, String> {
     // TypeScript's Map preserves the first occurrence of every token. This
     // order is part of the ABI settlement hash, so a BTreeMap here would
@@ -1546,15 +1719,7 @@ fn compile_ops(ops: &[CanonicalValue], proposer_is_left: bool) -> Result<Compile
             required(fields, "type")?,
             &format!("SETTLEMENT_WORKSPACE_OP_INVALID:index={index}"),
         )?;
-        let token_value = safe_number(
-            required(fields, "tokenId")?,
-            &format!("SETTLEMENT_TOKEN_INVALID:workspace-op={index}"),
-        )?;
-        let token = TokenId::new(
-            u32::try_from(token_value)
-                .map_err(|_| format!("SETTLEMENT_TOKEN_INVALID:workspace-op={index}"))?,
-        )
-        .map_err(|_| format!("SETTLEMENT_TOKEN_INVALID:workspace-op={index}"))?;
+        let token = op_token(fields, index)?;
         if kind == "forgive" {
             let left_is_debtor = boolean(
                 required(fields, "leftIsDebtor")
@@ -1871,9 +2036,7 @@ fn replace_fields(
 }
 
 fn rejected(message: String) -> MutationDecision {
-    MutationDecision::rejected(AccountRejection::Validation(
-        ValidationRejection::AccountTx { message },
-    ))
+    MutationDecision::rejected(message.into())
 }
 
 fn object<'a>(
@@ -2321,7 +2484,10 @@ mod tests {
             local,
             counterparty,
             next_proof_nonce,
-        } = effect;
+        } = effect
+        else {
+            unreachable!()
+        };
         assert_eq!(local.hanko, Some(vec![1]));
         assert_eq!(counterparty.hanko, Some(vec![2]));
         assert_eq!(local.hash, dispute);

@@ -1,0 +1,296 @@
+[
+ {
+  "name": "an aborted batch goes before an ordinary draft",
+  "draft": {
+   "transfers": [
+    1
+   ]
+  },
+  "recovery": [
+   {
+    "transfers": [
+     2
+    ]
+   },
+   {
+    "transfers": [
+     3
+    ]
+   }
+  ],
+  "expected": {
+   "sent": {
+    "transfers": [
+     2
+    ],
+    "reveals": [],
+    "waitingExits": []
+   },
+   "draft": {
+    "transfers": [
+     1
+    ],
+    "reveals": [],
+    "waitingExits": []
+   },
+   "recovery": [
+    {
+     "transfers": [
+      3
+     ],
+     "reveals": [],
+     "waitingExits": []
+    }
+   ],
+   "sendsDraftNext": true,
+   "events": [
+    "📤 Batch (1 ops) → hashesToSign [nonce=1]"
+   ]
+  }
+ },
+ {
+  "name": "a reveal in the draft goes before an aborted batch",
+  "draft": {
+   "transfers": [
+    1
+   ],
+   "reveals": [
+    "61"
+   ]
+  },
+  "recovery": [
+   {
+    "transfers": [
+     2
+    ]
+   }
+  ],
+  "expected": {
+   "sent": {
+    "transfers": [],
+    "reveals": [
+     "61"
+    ],
+    "waitingExits": []
+   },
+   "draft": {
+    "transfers": [
+     1
+    ],
+    "reveals": [],
+    "waitingExits": []
+   },
+   "recovery": [
+    {
+     "transfers": [
+      2
+     ],
+     "reveals": [],
+     "waitingExits": []
+    }
+   ],
+   "sendsDraftNext": true,
+   "events": [
+    "📤 Batch (1 ops) → hashesToSign [nonce=1]",
+    "⚖️ Dispute operations broadcast before ordinary queued operations"
+   ]
+  }
+ },
+ {
+  "name": "a reveal in an aborted batch waits for its turn",
+  "draft": {
+   "reveals": [
+    "61"
+   ]
+  },
+  "recovery": [
+   {
+    "reveals": [
+     "62"
+    ]
+   }
+  ],
+  "expected": {
+   "sent": {
+    "transfers": [],
+    "reveals": [
+     "61"
+    ],
+    "waitingExits": []
+   },
+   "draft": {
+    "transfers": [],
+    "reveals": [],
+    "waitingExits": []
+   },
+   "recovery": [
+    {
+     "transfers": [],
+     "reveals": [
+      "62"
+     ],
+     "waitingExits": []
+    }
+   ],
+   "sendsDraftNext": true,
+   "events": [
+    "📤 Batch (1 ops) → hashesToSign [nonce=1]",
+    "⚖️ Dispute operations broadcast before ordinary queued operations"
+   ]
+  }
+ },
+ {
+  "name": "an aborted exit that is not due yet holds back nothing",
+  "draft": {
+   "transfers": [
+    1
+   ]
+  },
+  "recovery": [
+   {
+    "waitingExits": [
+     "33"
+    ]
+   },
+   {
+    "transfers": [
+     2
+    ],
+    "waitingExits": [
+     "44"
+    ]
+   },
+   {
+    "transfers": [
+     3
+    ]
+   }
+  ],
+  "expected": {
+   "sent": {
+    "transfers": [
+     2
+    ],
+    "reveals": [],
+    "waitingExits": []
+   },
+   "draft": {
+    "transfers": [
+     1
+    ],
+    "reveals": [],
+    "waitingExits": []
+   },
+   "recovery": [
+    {
+     "transfers": [],
+     "reveals": [],
+     "waitingExits": [
+      "33"
+     ]
+    },
+    {
+     "transfers": [],
+     "reveals": [],
+     "waitingExits": [
+      "44"
+     ]
+    },
+    {
+     "transfers": [
+      3
+     ],
+     "reveals": [],
+     "waitingExits": []
+    }
+   ],
+   "sendsDraftNext": true,
+   "events": [
+    "📤 Batch (1 ops) → hashesToSign [nonce=1]"
+   ]
+  }
+ },
+ {
+  "name": "a draft goes out when no aborted batch has something to send",
+  "draft": {
+   "transfers": [
+    1
+   ],
+   "waitingExits": [
+    "33"
+   ]
+  },
+  "recovery": [
+   {
+    "waitingExits": [
+     "44"
+    ]
+   }
+  ],
+  "expected": {
+   "sent": {
+    "transfers": [
+     1
+    ],
+    "reveals": [],
+    "waitingExits": []
+   },
+   "draft": {
+    "transfers": [],
+    "reveals": [],
+    "waitingExits": [
+     "33"
+    ]
+   },
+   "recovery": [
+    {
+     "transfers": [],
+     "reveals": [],
+     "waitingExits": [
+      "44"
+     ]
+    }
+   ],
+   "sendsDraftNext": true,
+   "events": [
+    "📤 Batch (1 ops) → hashesToSign [nonce=1]"
+   ]
+  }
+ },
+ {
+  "name": "exits that are not due yet send nothing",
+  "draft": {
+   "waitingExits": [
+    "33"
+   ]
+  },
+  "recovery": [
+   {
+    "waitingExits": [
+     "44"
+    ]
+   }
+  ],
+  "expected": {
+   "sent": null,
+   "draft": {
+    "transfers": [],
+    "reveals": [],
+    "waitingExits": [
+     "33"
+    ]
+   },
+   "recovery": [
+    {
+     "transfers": [],
+     "reveals": [],
+     "waitingExits": [
+      "44"
+     ]
+    }
+   ],
+   "sendsDraftNext": false,
+   "events": []
+  }
+ }
+]

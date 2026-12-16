@@ -14,7 +14,7 @@
 use num_bigint::{BigInt, Sign};
 use sha3::{Digest, Keccak256};
 
-use crate::consensus::replica::{CounterpartyDispute, DisputeDraft};
+use crate::consensus::replica::{AccountConsensus, CounterpartyDispute, DisputeDraft};
 use crate::consensus::signing::{CertifiedBoardAuthority, verify_dispute_hanko_with_authority};
 use crate::error::StateError;
 use crate::state::AccountReplica;
@@ -23,6 +23,15 @@ use xln_rscore_protocol::CanonicalValue;
 use xln_rscore_protocol::hex_util::decode_canonical_hex_array;
 
 const JS_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
+
+/// An honest proof nonce is one above every nonce both sides know; the rest is slack.
+const MAX_PEER_PROOF_NONCE_STEP: u64 = 1_000;
+
+/// Parity target: `assertSettlementNonceCursor` (core/protocol/settlement/operations.ts).
+/// `Court` keeps the highest safe integer for the emergency exit.
+pub(crate) const fn is_executable_account_nonce(nonce: u64) -> bool {
+    nonce < JS_MAX_SAFE_INTEGER - 1
+}
 
 /// One `ClauseEvaluator.Batch` payment clause.
 struct Payment {
@@ -150,15 +159,6 @@ fn object_field<'a>(
         .ok_or_else(|| StateError::DisputeProof(format!("pull:{name}")))
 }
 
-fn optional_object_field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a CanonicalValue> {
-    let CanonicalValue::Object(fields) = value else {
-        return None;
-    };
-    fields
-        .iter()
-        .find_map(|(field, value)| (field == name).then_some(value))
-}
-
 fn canonical_u64(value: &CanonicalValue, field: &'static str) -> Result<u64, StateError> {
     let CanonicalValue::Number(value) = value else {
         return Err(StateError::DisputeProof(format!("pull:{field}")));
@@ -221,16 +221,17 @@ pub(crate) fn validate_counterparty_dispute_shape(
 
 /// Authority-aware dispute verification. Historical evidence may use exactly
 /// the previous Entity-certified board until its exclusive expiry; callers on
-/// fresh-money or refresh lanes pass `allow_previous_board = false`.
+/// fresh-money or refresh lanes pass `allow_previous_board = false`. `true`
+/// means a retired board signed.
 pub(crate) fn verify_counterparty_dispute_with_authority(
-    replica: &AccountReplica,
+    account: &AccountConsensus,
     expected_counterparty: &[u8; 32],
     dispute: &CounterpartyDispute,
     authority: Option<&CertifiedBoardAuthority>,
     entity_timestamp_ms: u64,
     allow_previous_board: bool,
-) -> Result<[u8; 32], StateError> {
-    let digest = validate_counterparty_dispute_hash(replica, expected_counterparty, dispute)?;
+) -> Result<bool, StateError> {
+    let digest = validate_counterparty_dispute_hash(account, expected_counterparty, dispute)?;
     let hanko = dispute
         .hanko
         .as_deref()
@@ -242,8 +243,7 @@ pub(crate) fn verify_counterparty_dispute_with_authority(
         authority,
         entity_timestamp_ms,
         allow_previous_board,
-    )?;
-    Ok(digest)
+    )
 }
 
 /// Prove the exact received hash independently of board authentication.
@@ -252,31 +252,35 @@ pub(crate) fn verify_counterparty_dispute_with_authority(
 /// replay policy, but it still may not smuggle a different Account-bound hash
 /// into the exact Account input envelope.
 pub(crate) fn validate_counterparty_dispute_hash(
-    replica: &AccountReplica,
+    account: &AccountConsensus,
     expected_counterparty: &[u8; 32],
     dispute: &CounterpartyDispute,
 ) -> Result<[u8; 32], StateError> {
     validate_counterparty_dispute_shape(dispute)?;
+    let replica = account.replica();
     if expected_counterparty != replica.counterparty().as_bytes() {
         return Err(StateError::DisputeHankoInvalid(
             "COUNTERPARTY_ACCOUNT_BINDING".to_string(),
         ));
     }
     // Parity target: `validateCounterpartyDisputeHanko`
-    // (core/account/consensus/dispute/hanko.ts). TypeScript keeps every proof
-    // nonce strictly below MAX_SAFE_INTEGER, and the next settlement or proof
-    // nonce is chosen above this witness. A witness at MAX_SAFE_INTEGER - 1
-    // leaves no executable successor, so it is refused on every lane before it
-    // is stored: a peer may exhaust its Account, never the Runtime.
+    // (core/account/consensus/dispute/hanko.ts).
     if dispute.nonce >= JS_MAX_SAFE_INTEGER {
         return Err(StateError::DisputeHankoInvalid(format!(
             "SHAPE_INVALID:PROOF_NONCE:{}",
             dispute.nonce
         )));
     }
-    if dispute.nonce == JS_MAX_SAFE_INTEGER - 1 {
+    // Every later proof and settlement nonce of ours goes above this one. A peer
+    // free to name any nonce would spend the whole range with one message, and the
+    // next frame, even one without a proof, would halt the Runtime.
+    let highest = account
+        .minimum_safe_settlement_nonce(replica.state().j_nonce())
+        .saturating_add(MAX_PEER_PROOF_NONCE_STEP);
+    if dispute.nonce > highest {
         return Err(StateError::DisputeHankoInvalid(format!(
-            "SETTLEMENT_NONCE_EXHAUSTED:{JS_MAX_SAFE_INTEGER}"
+            "DISPUTE_HANKO_NONCE_SKIPS_AHEAD: received={} highest={highest}",
+            dispute.nonce
         )));
     }
     let identity = replica.state().identity();
@@ -359,7 +363,7 @@ pub(crate) fn counterparty_dispute_requirement_error(
                 local.nonce
             ));
         };
-        if (incoming.nonce, incoming.proposer_is_left) <= (local.nonce, local.proposer_is_left) {
+        if incoming.rank() <= local.rank() {
             return Some(format!(
                 "DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF: received=({},{}) local=({},{})",
                 incoming.nonce, incoming.proposer_is_left, local.nonce, local.proposer_is_left
@@ -505,7 +509,8 @@ pub fn build_dispute_proof_body(
     for (_, value) in state.pulls() {
         let token_id = u32::try_from(canonical_u64(object_field(value, "tokenId")?, "tokenId")?)
             .map_err(|_| StateError::DisputeProof("pull:tokenId".into()))?;
-        let claimed_ratio = optional_object_field(value, "claimedRatio")
+        let claimed_ratio = value
+            .field("claimedRatio")
             .map(|value| canonical_u64(value, "claimedRatio"))
             .transpose()?
             .unwrap_or(0)

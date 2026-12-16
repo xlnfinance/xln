@@ -184,9 +184,7 @@ pub enum AccountTx {
         request_id: String,
         hub_entity_id: String,
         borrower_entity_id: String,
-        // This transition records the signed value without touching Delta, so
-        // the current TypeScript semantics allow the full safe-integer domain.
-        token_id: u64,
+        token_id: TokenId,
         amount: BigInt,
         term_id: LendingTermId,
         max_interest_bps: i64,
@@ -197,8 +195,7 @@ pub enum AccountTx {
         loan_id: String,
         hub_entity_id: String,
         borrower_entity_id: String,
-        // Preserve the signed safe integer until the Account covenant check.
-        token_id: u64,
+        token_id: TokenId,
         amount: BigInt,
         claim_hash: String,
     },

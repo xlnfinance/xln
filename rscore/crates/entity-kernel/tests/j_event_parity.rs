@@ -1,3 +1,7 @@
+#[path = "../src/local_financial/semantic_parity/test_fixtures.rs"]
+#[allow(dead_code)]
+mod test_fixtures;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_bigint::BigInt;
@@ -11,11 +15,11 @@ use xln_rscore_entity_kernel::{
     CommittedAccountTransition, ConsensusMode, DeterministicContext, EMPTY_J_HISTORY_ROOT,
     EntityConsensusConfig, EntityFrameAuthority, EntityFrameEvent, EntityKernelError,
     EntityKernelOutput, EntityLeaderState, EntityStateSlice, FinalizedJEventBatch, JClaimIngress,
-    JHistoryStorageAnchor, JReserveUpdate, JurisdictionScope, OrderedAccountCommit,
-    apply_entity_kernel, apply_finalized_j_event_batches, canonical_j_event_blocks,
-    canonical_j_event_range_hash, capture_entity_state, compute_entity_owned_sections,
-    fold_j_history_root, j_event_range_digest, j_history_anchor_claim_digest,
-    j_history_anchor_root, restore_entity_state,
+    JHistoryStorageAnchor, JReserveUpdate, JurisdictionScope, LocalAccountFinancialView,
+    OrderedAccountCommit, apply_entity_kernel, apply_finalized_j_event_batches,
+    canonical_j_event_blocks, canonical_j_event_range_hash, capture_entity_state,
+    compute_entity_owned_sections, fold_j_history_root, j_event_range_digest,
+    j_history_anchor_claim_digest, j_history_anchor_root, restore_entity_state,
 };
 
 fn entity(byte: u8) -> EntityId {
@@ -462,6 +466,10 @@ fn ingress_orders_claims_but_updates_every_observed_reserve() {
     let (claim_b, reserve_b) = claim(&owner, &active_b, 43, 0x43, 0x11, 1, 1, 10, 1, 1);
     let (claim_d, reserve_d) = claim(&owner, &inactive, 43, 0x43, 0x13, 3, 3, 30, 3, 3);
     let (claim_e, reserve_e) = claim(&owner, &missing, 43, 0x43, 0x14, 4, 4, 40, 4, 4);
+    let frozen = xln_rscore_batch::ResidentAccountDisputeView {
+        status: "disputed".into(),
+        ..test_fixtures::dispute_view()
+    };
     let result = apply_finalized_j_event_batches(
         &mut state,
         45,
@@ -485,9 +493,14 @@ fn ingress_orders_claims_but_updates_every_observed_reserve() {
         "runtime-seed",
         None,
         &BTreeSet::from([active_b.as_hex(), active_c.as_hex()]),
-        &BTreeMap::new(),
+        &BTreeMap::from([(inactive.as_hex(), frozen)]),
     )
     .expect("ordered ingress");
+    // Parity target: `suppressNonActiveAccountClaim`
+    // (core/entity/tx/j-events-account-settled.ts).
+    assert!(result.frame_events.contains(&EntityFrameEvent::Status {
+        message: "⚖️ OBSERVED: non-active Account dddd reserve updated; bilateral claim suppressed (disputed)".into(),
+    }));
     assert_eq!(
         result
             .proposal_work

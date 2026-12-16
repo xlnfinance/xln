@@ -1,6 +1,5 @@
 use super::roots::uint;
 use super::*;
-use crate::j_events::ingress::{object_field, object_text, object_u64};
 use crate::{CertifiedBoardRecord, CertifiedBoardSource, certified_board_stack_key};
 use xln_rscore_protocol::{
     JS_MAX_SAFE_INTEGER, encode_canonical_consensus_bytes,
@@ -17,7 +16,9 @@ fn fields(value: &V, size: usize) -> Result<()> {
 }
 
 fn text<'a>(value: &'a V, name: &str) -> Result<&'a str> {
-    object_text(value, name).ok_or_else(|| invalid(format!("J_ANCHOR_TEXT_INVALID:{name}")))
+    value
+        .text_field(name)
+        .ok_or_else(|| invalid(format!("J_ANCHOR_TEXT_INVALID:{name}")))
 }
 
 fn byte_field<const N: usize>(value: &V, name: &str) -> Result<[u8; N]> {
@@ -25,13 +26,14 @@ fn byte_field<const N: usize>(value: &V, name: &str) -> Result<[u8; N]> {
 }
 
 fn height(value: &V, name: &str) -> Result<u64> {
-    object_u64(value, name)
+    value
+        .u64_field(name)
         .filter(|v| *v <= JS_MAX_SAFE_INTEGER)
         .ok_or_else(|| invalid(format!("J_ANCHOR_HEIGHT_INVALID:{name}")))
 }
 
 fn amount(value: &V, name: &str) -> Result<U256> {
-    match object_field(value, name) {
+    match value.field(name) {
         Some(V::BigInt(v)) => uint(v),
         _ => Err(invalid(format!("J_ANCHOR_UINT256_INVALID:{name}"))),
     }
@@ -74,7 +76,7 @@ fn record(value: &V) -> Result<CertifiedBoardRecord> {
 }
 
 fn reserves(values: &V, count: U256) -> Result<BTreeMap<u16, BigInt>> {
-    let Some(V::Map(rows)) = object_field(values, "reserves") else {
+    let Some(V::Map(rows)) = values.field("reserves") else {
         return Err(invalid("J_ANCHOR_RESERVES_INVALID"));
     };
     let mut result = BTreeMap::new();
@@ -122,7 +124,8 @@ impl Anchor {
         if text(data, "jurisdictionRef")?.trim().to_lowercase() != jurisdiction_ref {
             return Err(invalid("J_ANCHOR_JURISDICTION_MISMATCH"));
         }
-        let base = object_u64(jurisdiction, "entityRegistryDeploymentBlock")
+        let base = jurisdiction
+            .u64_field("entityRegistryDeploymentBlock")
             .filter(|n| *n <= JS_MAX_SAFE_INTEGER)
             .unwrap_or_default()
             .saturating_sub(1);
@@ -136,8 +139,9 @@ impl Anchor {
         if anchor_height <= base {
             return Err(invalid("J_ANCHOR_HEIGHT_INVALID"));
         }
-        let values =
-            object_field(data, "values").ok_or_else(|| invalid("J_ANCHOR_VALUES_INVALID"))?;
+        let values = data
+            .field("values")
+            .ok_or_else(|| invalid("J_ANCHOR_VALUES_INVALID"))?;
         fields(values, 5)?;
         let token_count = amount(values, "tokenCount")?;
         if token_count.is_zero() {
@@ -149,14 +153,14 @@ impl Anchor {
         }
         let entity =
             parse_hex(&state.entity_id).ok_or_else(|| invalid("J_ANCHOR_ENTITY_INVALID"))?;
-        let action = match object_field(values, "actionNonce") {
+        let action = match values.field("actionNonce") {
             Some(V::Null) => None,
             _ => Some(amount(values, "actionNonce")?),
         };
         if (U256::from_big_endian(&entity) == U256::one()) != action.is_none() {
             return Err(invalid("NONCE_ANCHOR_FOUNDATION_SCOPE"));
         }
-        let Some(V::Array(records)) = object_field(values, "boardRecords") else {
+        let Some(V::Array(records)) = values.field("boardRecords") else {
             return Err(invalid("J_ANCHOR_BOARD_RECORDS_INVALID"));
         };
         let mut board = CertifiedBoardState::empty(certified_board_stack_key(jurisdiction)?);

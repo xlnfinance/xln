@@ -536,6 +536,8 @@ fn user_to_hub_envelope(hub_runtime_id: &str, user_runtime_id: &str) -> Outbound
                 "entityTxs": [],
             }],
         }),
+        row_positions: vec![0],
+        durable_digest: [0; 32],
         row_count: 1,
         durable_bytes: 1,
     }

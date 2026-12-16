@@ -13,7 +13,7 @@ const oracleDigest = (value: unknown): string =>
 
 test('production TS lending edges reproduce the Rust differential oracle', async () => {
   const actual = await executeLendingEdges();
-  expect(oracleDigest(actual)).toBe('c83f0891421f575c5998c0e2d5639bf3eee0e3a1f1f41f363af062f4a9d31779');
+  expect(oracleDigest(actual)).toBe('d865166e05ef978650048910136a9f5e5e71b2c44acec2083e4185dea59ab30c');
   expect(new Set(actual.cases.flatMap(row => row.steps.map(step => step.txType))).size).toBe(7);
 });
 
@@ -28,18 +28,20 @@ test('production TS bank commands, lifecycle and snapshots reproduce the Rust or
 
 test('production TS withdrawal, renewal, finality and API projections reproduce the Rust oracle', async () => {
   expect(oracleDigest(await executeLendingServicingVectors())).toBe(
-    '46d4bd6f0872e0fde89197a0b127a073975e8f1db8e35a9d69296ababbf3ae65',
+    'd2eff8757d6a43bf6b17cdc801b28b4cf2e884acfa3dd6ced609cc54eb416b6f',
   );
 });
 
 test('lending token mismatches preserve the TS Entity/Account boundary', async () => {
   const rows = await executeLendingTokenVectors();
-  expect(rows.map(row => row.tx.type)).toEqual(['lendingOffer', 'lendingApprove', 'lendingRepay', 'lendingRepay']);
-  expect(rows.map(row => row.entityError)).toEqual([
-    'LENDING_TOKEN_NOT_ENABLED:4294967297',
-    'LENDING_FACILITY_ACCOUNT_UNAVAILABLE',
-    '',
-    '',
+  expect(rows.map(row => [row.tx.type, row.entityError])).toEqual([
+    ['lendingOffer', 'LENDING_TOKEN_NOT_ENABLED:65535'],
+    ['lendingApprove', 'LENDING_FACILITY_ACCOUNT_UNAVAILABLE'],
+    ['lendingRepay', ''],
+    ['lendingRepay', ''],
+    ['lendingOffer', 'ENTITY_TX_DATA_TOKENID_DOMAIN:65536'],
+    ['lendingApprove', 'ENTITY_TX_DATA_TOKENID_DOMAIN:65536'],
+    ['lendingRepay', 'ENTITY_TX_DATA_TOKENID_DOMAIN:65536'],
   ]);
   for (const row of rows) {
     expect(row.entity.stateUnchanged).toBe(true);

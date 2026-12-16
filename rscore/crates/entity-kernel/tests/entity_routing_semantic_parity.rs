@@ -74,8 +74,15 @@ fn assert_case(name: &str, tx: LocalEntityControlTx) {
     let mut state = entity_state(2_000);
     state.reserves.insert(1, BigInt::from(100));
     let mut events = Vec::new();
-    let result = apply_local_entity_control_tx(&mut state, tx, &mut events, &authority(), 0)
-        .expect("production local Entity reducer");
+    let result = apply_local_entity_control_tx(
+        &mut state,
+        tx,
+        &mut events,
+        &authority(),
+        0,
+        &std::collections::BTreeMap::new(),
+    )
+    .expect("production local Entity reducer");
 
     let accounts_root = digest_bytes(expected["accountsRoot"].as_str().expect("accounts root"));
     let sections = compute_entity_owned_sections(&state, accounts_root, 0).expect("owned sections");
@@ -314,8 +321,15 @@ fn runtime_output_authorizes_then_reenters_the_same_typescript_matched_reducer()
         .expect("decode nested tx")
         .expect("nested control tx");
     let mut events = Vec::new();
-    let result = apply_local_entity_control_tx(&mut state, decoded, &mut events, &authority(), 0)
-        .expect("canonical nested reducer");
+    let result = apply_local_entity_control_tx(
+        &mut state,
+        decoded,
+        &mut events,
+        &authority(),
+        0,
+        &std::collections::BTreeMap::new(),
+    )
+    .expect("canonical nested reducer");
     assert_eq!(
         events,
         vec![EntityFrameEvent::Status {
@@ -459,6 +473,7 @@ fn clear_pending_batches_matches_typescript_reject_code_text_and_preserves_evide
             &mut events,
             &authority(),
             0,
+            &std::collections::BTreeMap::new(),
         )
         .expect_err("signed or recovery batch must reject before mutation");
         let EntityKernelError::RejectedEntityTx { kind, detail } = error else {

@@ -125,12 +125,11 @@ pub(super) fn prepare(
         .and_then(Value::as_u64)
         .filter(|v| *v > 0)
         .ok_or(JSubmitError::Transaction("tron-energy-price"))?;
-    let fee = energy
-        .checked_mul(headroom as u64)
-        .and_then(|v| v.checked_add(9999))
-        .map(|v| v / 10000)
-        .and_then(|v| v.checked_mul(price))
-        .ok_or(JSubmitError::Transaction("tron-fee-overflow"))?;
+    let fee = super::calldata::call_gas_limit(data, energy.into(), headroom, true)?
+        .checked_mul(price.into())
+        .filter(|fee| *fee <= u64::MAX.into())
+        .ok_or(JSubmitError::Transaction("tron-fee-overflow"))?
+        .as_u64();
     let head = call(rpc, "getnowblock", json!({}))?;
     super::native_expiry::bind_rpc_header(rpc, &head)?;
     let (signed, _) = sign_call(&head, to, data, fee, key)?;

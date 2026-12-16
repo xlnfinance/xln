@@ -253,9 +253,15 @@ fn typescript_and_rust_control_reducers_match_exact_sections_events_and_effects(
             .expect("entityId")
             .to_string();
         let mut events = Vec::new();
-        let result =
-            apply_local_entity_control_tx(&mut state, decoded, &mut events, &authority(case), 0)
-                .expect("apply control tx");
+        let result = apply_local_entity_control_tx(
+            &mut state,
+            decoded,
+            &mut events,
+            &authority(case),
+            0,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect("apply control tx");
 
         assert_case_evidence(name, case, &state, &events);
         assert_eq!(
@@ -347,6 +353,7 @@ fn typescript_and_rust_governance_propose_and_vote_match() {
         &mut events,
         &authority(proposed),
         0,
+        &std::collections::BTreeMap::new(),
     )
     .expect("propose");
     assert!(propose_result.approved_entity_txs.is_empty());
@@ -370,6 +377,7 @@ fn typescript_and_rust_governance_propose_and_vote_match() {
         &mut events,
         &authority(voted),
         0,
+        &std::collections::BTreeMap::new(),
     )
     .expect("vote");
     assert!(vote_result.approved_entity_txs.is_empty());
@@ -409,8 +417,15 @@ fn typescript_signed_entity_command_matches_rust_authority_nonce_and_inner_effec
         let LocalEntityTx::Control(tx) = tx else {
             panic!("control command")
         };
-        apply_local_entity_control_tx(&mut state, tx, &mut events, &authority(case), 0)
-            .expect("apply command tx");
+        apply_local_entity_control_tx(
+            &mut state,
+            tx,
+            &mut events,
+            &authority(case),
+            0,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect("apply command tx");
     }
     assert_eq!(
         advance_entity_command_nonce(&mut state.entity_command_nonces, &board, &command)
@@ -458,6 +473,7 @@ fn typescript_and_rust_entity_registry_actions_match_state_events_hashes_and_j_i
                 &mut Vec::new(),
                 &authority(case),
                 0,
+                &std::collections::BTreeMap::new(),
             )
             .expect("pending transfer");
         }
@@ -468,9 +484,15 @@ fn typescript_and_rust_entity_registry_actions_match_state_events_hashes_and_j_i
             .expect("decode")
             .expect("control");
         let mut events = Vec::new();
-        let result =
-            apply_local_entity_control_tx(&mut state, decoded, &mut events, &authority(case), 0)
-                .expect("apply provider tx");
+        let result = apply_local_entity_control_tx(
+            &mut state,
+            decoded,
+            &mut events,
+            &authority(case),
+            0,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect("apply provider tx");
         assert_case_evidence(name, case, &state, &events);
 
         let expected_hash = &case["evidence"]["hashesToSign"][0];
@@ -545,9 +567,15 @@ fn typescript_and_rust_control_board_governance_match_exact_j_intents() {
             .expect("decode")
             .expect("control");
         let mut events = Vec::new();
-        let result =
-            apply_local_entity_control_tx(&mut state, decoded, &mut events, &authority(case), 0)
-                .expect("apply governance tx");
+        let result = apply_local_entity_control_tx(
+            &mut state,
+            decoded,
+            &mut events,
+            &authority(case),
+            0,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect("apply governance tx");
         assert_case_evidence(name, case, &state, &events);
         let expected = &case["evidence"]["jOutputs"][0];
         let EntityJOutput::GovernanceIntent {

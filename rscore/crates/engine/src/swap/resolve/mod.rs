@@ -32,7 +32,7 @@ pub(crate) fn apply_resolve(
     };
     let settled = match settlement::apply_swap_resolve_financials(replica, validated)? {
         Ok(settled) => settled,
-        Err(rejection) => return Ok(rejected(rejection)),
+        Err(rejection) => return Ok(MutationDecision::rejected(rejection)),
     };
     match remainder::apply_swap_resolve_remainder(replica, policy, settled)? {
         Ok(outcome) => Ok(MutationDecision::with_outputs(

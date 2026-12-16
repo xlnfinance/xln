@@ -141,6 +141,7 @@ fn fixpay_2_refund_waits_for_downstream_finality_and_known_secret_never_refunds(
                 secret_ack_pending: false,
                 secret_ack_started_at: None,
                 secret_ack_deadline_at: None,
+                revealed_on_chain: false,
                 pending_fee: None,
                 created_timestamp: TIMESTAMP,
             }],

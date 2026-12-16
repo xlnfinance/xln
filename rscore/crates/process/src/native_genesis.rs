@@ -414,7 +414,6 @@ fn create_native_genesis_processor(
         RuntimeState {
             height: 0,
             timestamp: genesis.timestamp,
-            finalized_j_height: 0,
             e_replicas: states,
         },
         durable,

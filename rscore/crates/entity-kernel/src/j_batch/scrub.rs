@@ -98,12 +98,6 @@ pub(crate) fn prune_empty_recovery_batches(state: &mut JBatchState) {
         .retain(|batch| !batch_is_empty(batch));
 }
 
-pub(crate) fn prepend_recovery_batch(state: &mut JBatchState, batch: JBatch) {
-    if !batch_is_empty(&batch) {
-        state.recovery_batches.insert(0, batch);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

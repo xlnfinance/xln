@@ -14,6 +14,8 @@ pub(super) struct Case {
     pub missing_lock: bool,
     pub unknown_account: bool,
     pub active_dispute: bool,
+    /// The chain has seen that dispute.
+    pub on_chain: bool,
     pub frozen_status: Option<&'static str>,
     pub expired_lock: bool,
     pub ready_proof: bool,
@@ -41,6 +43,7 @@ fn pending_entry(index: u8, peer: &EntityId, deadline: u64) -> PaybookEntry {
         secret_ack_pending: true,
         secret_ack_started_at: Some(TIMESTAMP),
         secret_ack_deadline_at: Some(deadline),
+        revealed_on_chain: false,
         pending_fee: None,
         created_timestamp: TIMESTAMP,
     }
@@ -88,6 +91,7 @@ pub(super) fn run_case(
     let mut seeds = Vec::new();
     for (peer_index, peer) in peers.iter().enumerate() {
         let mut replica = AccountReplica::new(hub.clone(), account_state(&hub, peer)).unwrap();
+        replica.set_clause_evaluator([0x77; 20]);
         for lock_index in 0..case.locks_per_peer {
             let entry = pending_entry(
                 (peer_index * 4 + lock_index + 1) as u8,
@@ -113,17 +117,18 @@ pub(super) fn run_case(
                     delivery_mode: None,
                     envelope: None,
                 });
+                let clock = if case.withheld_resolve.is_some() {
+                    100
+                } else {
+                    TIMESTAMP
+                };
                 replica = SequentialAccountEngine::apply_with_context(
                     &replica,
                     replica.owner_side().opposite(),
                     &tx,
                     &AccountExecutionContext::with_market(
-                        1_000,
-                        if case.withheld_resolve.is_some() {
-                            100
-                        } else {
-                            TIMESTAMP
-                        },
+                        clock,
+                        clock,
                         if case.height_expired_early { 90 } else { 100 },
                         0,
                         if case.height_expired_early { 90 } else { 100 },
@@ -191,7 +196,10 @@ pub(super) fn run_case(
                 .replace_entity_dispute_lifecycle(
                     "disputed",
                     None,
-                    Some(CanonicalValue::Object(vec![])),
+                    Some(CanonicalValue::Object(vec![(
+                        "observedOnChain".into(),
+                        CanonicalValue::Bool(case.on_chain),
+                    )])),
                 )
                 .unwrap();
         }

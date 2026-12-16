@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 use sha3::{Digest, Keccak256};
 use std::collections::BTreeMap;
 
+/// Public Base Sepolia refuses a wider `eth_getLogs` range.
+const LOG_PAGE_BLOCKS: usize = 200;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DisputeReferences {
@@ -304,9 +307,9 @@ pub(super) fn refill(
             .ok_or(JWatcherError::DisputeReferenceUnavailable(
                 "start-block-missing",
             ))?;
-        for from in (start..=end).step_by(256) {
+        for from in (start..=end).step_by(LOG_PAGE_BLOCKS) {
             let response = rpc.call("eth_getLogs",serde_json::json!([{
-                "address":hex(&config.depository_address),"fromBlock":format!("0x{from:x}"),"toBlock":format!("0x{:x}",end.min(from+255)),
+                "address":hex(&config.depository_address),"fromBlock":format!("0x{from:x}"),"toBlock":format!("0x{:x}",end.min(from+LOG_PAGE_BLOCKS as u64-1)),
                 "topics":[[DISPUTE_STARTED_TOPIC,COUNTER_DISPUTE_REGISTERED_TOPIC],[log.topics[1],log.topics[2]],[log.topics[1],log.topics[2]]]
             }]))?;
             let sources: Vec<RpcLog> = serde_json::from_value(response)

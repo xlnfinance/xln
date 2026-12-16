@@ -80,11 +80,16 @@ fn account_view() -> LocalAccountFinancialView {
         settlement_transition_pending: false,
         settlement_execution: Err("fixture has no settlement".into()),
         rebalance_active_quote: None,
+        submitted_rebalance_tokens: Vec::new(),
         htlc_locks: BTreeMap::new(),
         pending_htlc_lock_ids: Default::default(),
         pulls: BTreeMap::new(),
         swap_offers: BTreeMap::new(),
         pending_cross_pull_close_ids: BTreeSet::new(),
+        outstanding_txs: 0,
+        staged: Vec::new(),
+        pull_preflights: Vec::new(),
+        delta_token_ids: Vec::new(),
         dispute: None,
     }
 }

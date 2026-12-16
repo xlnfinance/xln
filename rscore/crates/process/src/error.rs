@@ -220,6 +220,7 @@ fn batch_code(error: &xln_rscore_batch::BatchError) -> &'static str {
         BatchError::HtlcFollowupTx { .. } => "RSCORE_BATCH_HTLC_FOLLOWUP_TX",
         BatchError::HtlcFollowupCascade { .. } => "RSCORE_BATCH_HTLC_FOLLOWUP_CASCADE",
         BatchError::InboundGenesis { .. } => "RSCORE_BATCH_INBOUND_GENESIS",
+        BatchError::InboundGenesisRefused { .. } => "RSCORE_BATCH_INBOUND_GENESIS_REFUSED",
         BatchError::EntityHeadRoot { .. } => "RSCORE_BATCH_ENTITY_HEAD_ROOT",
         BatchError::CheckpointRevision { .. } => "RSCORE_BATCH_CHECKPOINT_REVISION",
         BatchError::CheckpointAccountKey { .. } => "RSCORE_BATCH_CHECKPOINT_ACCOUNT_KEY",

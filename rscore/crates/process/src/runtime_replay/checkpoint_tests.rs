@@ -57,7 +57,6 @@ fn accounts_roots_preserve_every_entity_and_signer_owner() {
     let mut state = RuntimeState {
         height: 22,
         timestamp: 1_788_569_031_627,
-        finalized_j_height: 0,
         e_replicas: slots
             .iter()
             .map(|(entity_id, signer, root)| {

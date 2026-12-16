@@ -29,6 +29,7 @@ pub use custody_owner::{custody_owner_import, install_custody_key};
 #[path = "administration/entity_genesis.rs"]
 mod entity_genesis;
 pub use entity_genesis::create_entity_genesis_slot;
+mod cross_j_cohort;
 mod j_authority;
 #[path = "administration/j_import.rs"]
 mod j_import;
@@ -38,6 +39,7 @@ mod leveldb;
 mod machine;
 mod machine_graph;
 mod mesh_seed;
+mod outbox;
 pub mod processor;
 mod recording;
 pub mod restore;
@@ -94,13 +96,13 @@ pub use leveldb::{
 };
 pub use machine::{
     AccountCommitEvidence, AccountCommitSource, AppliedRuntimeFrame, AppliedRuntimeInput,
-    RewindJHistory, RuntimeAdapterCommandMarker, RuntimeApplyPhaseProfile, RuntimeApplyResult,
-    RuntimeEntityFrameContext, RuntimeEntityInput, RuntimeEntityKey, RuntimeEntityOutputs,
-    RuntimeEntityReplica, RuntimeEntityState, RuntimeEntityWake, RuntimeFrameContext,
-    RuntimeFrameTouches, RuntimeInput, RuntimeLimits, RuntimeLiveInput, RuntimeMachineError,
-    RuntimeMempool, RuntimeOutputs, RuntimeReplica, RuntimeState, RuntimeTouchedAccount, RuntimeTx,
-    RuntimeWake, SelectedRuntimeFrame, apply_runtime, apply_runtime_live, enqueue_runtime_input,
-    select_runtime_frame,
+    FailedEntityProposal, RewindJHistory, RuntimeAdapterCommandMarker, RuntimeApplyPhaseProfile,
+    RuntimeApplyResult, RuntimeEntityFrameContext, RuntimeEntityInput, RuntimeEntityKey,
+    RuntimeEntityOutputs, RuntimeEntityReplica, RuntimeEntityState, RuntimeEntityWake,
+    RuntimeFrameContext, RuntimeFrameTouches, RuntimeInput, RuntimeLimits, RuntimeLiveInput,
+    RuntimeMachineError, RuntimeMempool, RuntimeOutputs, RuntimeReplica, RuntimeState,
+    RuntimeTouchedAccount, RuntimeTx, RuntimeWake, SelectedRuntimeFrame, apply_runtime,
+    apply_runtime_live, enqueue_runtime_input, select_runtime_frame,
 };
 pub use machine_graph::{RuntimeMachineGraphError, rebuild_runtime_machine_graph};
 pub use mesh_seed::{MeshSeedError, derive_mesh_child_seed};

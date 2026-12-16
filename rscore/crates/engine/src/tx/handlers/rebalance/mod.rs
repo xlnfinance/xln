@@ -3,7 +3,7 @@ pub(crate) mod policy;
 use num_bigint::BigInt;
 
 use crate::state::{RebalanceRefundState, RebalanceRequestFeeState};
-use crate::tx::apply_types::MutationDecision;
+use crate::tx::apply_types::{AccountConsensusEffect, MutationDecision};
 use crate::tx::offdelta::validate_transfer;
 use crate::{
     AccountOutput, AccountRejection, AccountReplica, RebalanceRefundReason, Side, TokenId,
@@ -238,27 +238,30 @@ pub(crate) fn apply_rebalance_refund(
     next_delta.apply_transfer(proposer, amount)?;
     replica.state_mut().put_delta(next_delta)?;
     let next_refunded = refunded + amount;
-    if next_refunded == fee_state.fee_paid_upfront {
+    let total = fee_state.fee_paid_upfront.clone();
+    let event = format!("Rebalance refund {request_id}: {next_refunded}/{total}");
+    if next_refunded == total {
         replica
             .state_mut()
             .remove_requested_rebalance(request_token_id)?;
-    } else {
-        let total = fee_state.fee_paid_upfront.clone();
-        replica.state_mut().put_requested_rebalance_fee_state(
-            request_token_id,
-            RebalanceRequestFeeState {
-                refund: Some(RebalanceRefundState {
-                    reason,
-                    refunded_amount: next_refunded.clone(),
-                }),
-                ..fee_state
-            },
-        )?;
-        return Ok(MutationDecision::applied(vec![format!(
-            "Rebalance refund {request_id}: {next_refunded}/{total}"
-        )]));
+        // A marker left behind would suppress every later request for this token.
+        return Ok(MutationDecision::with_outputs_and_effects(
+            vec![event],
+            Vec::new(),
+            vec![AccountConsensusEffect::ReleaseRebalanceSubmission(
+                request_token_id,
+            )],
+        ));
     }
-    Ok(MutationDecision::applied(vec![format!(
-        "Rebalance refund {request_id}: {next_refunded}/{next_refunded}"
-    )]))
+    replica.state_mut().put_requested_rebalance_fee_state(
+        request_token_id,
+        RebalanceRequestFeeState {
+            refund: Some(RebalanceRefundState {
+                reason,
+                refunded_amount: next_refunded,
+            }),
+            ..fee_state
+        },
+    )?;
+    Ok(MutationDecision::applied(vec![event]))
 }

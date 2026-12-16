@@ -16,6 +16,4 @@ pub use htlc::{
 };
 
 mod payment_deadlines;
-pub use payment_deadlines::{
-    payment_block_time_ms, payment_deadline_window, payment_reveal_height_delta_blocks,
-};
+pub use payment_deadlines::PaymentTiming;

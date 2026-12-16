@@ -15,8 +15,8 @@ use num_bigint::BigInt;
 use serde_json::Value;
 use xln_rscore_batch::{
     AccountId, AccountInput, AccountInputBoardAuthority, AccountInputKind, AccountInputRow,
-    AccountInputVerdict, AccountSeed, CertifiedBoardAuthorityResolver, EngineGeneration,
-    EntityInboundRequest, ResidentConsensusEngine,
+    AccountSeed, CertifiedBoardAuthorityResolver, EngineGeneration, EntityInboundRequest,
+    ResidentConsensusEngine,
 };
 use xln_rscore_engine::{
     AccountDisputeConfig, AccountDomain, AccountIdentity, AccountInputEnvelope, AccountReplica,
@@ -597,13 +597,6 @@ fn commit_rotation(case: &mut IntraFrameCase) {
     .expect("the rotation this frame carries");
 }
 
-fn refresh_reject_reason(verdict: &AccountInputVerdict) -> &str {
-    match verdict {
-        AccountInputVerdict::BoardHankoRefreshRejected { reason } => reason.as_str(),
-        other => panic!("expected a board Hanko refresh verdict, got {other:?}"),
-    }
-}
-
 /// Why the shape is forbidden, kept exactly as `05a90c88e` measured it: one
 /// identical row resolves two different certified boards depending on which
 /// side of the frame's J ingress the resolution happens.
@@ -718,18 +711,18 @@ fn a_frame_without_the_activation_processes_the_counterparty_row_normally() {
         .expect("row board resolution");
 
     let state = case.state.entity.clone();
-    let result = ordering_round(
+    let refused = ordering_round(
         &mut accounts,
         &case.owner,
         state,
         vec![row],
         &case.authority,
         None,
-    )
-    .expect("a rejected board Hanko refresh is a typed reject, never a round fault");
-    assert_eq!(
-        refresh_reject_reason(&result.inbound.applied[0].verdict),
-        "ACCOUNT_BOARD_HANKO_REFRESH_HEIGHT_MISMATCH:1:0",
-        "the activation check passed; only the Account frame height rejects",
+    );
+    assert!(
+        matches!(&refused, Err(ResidentEntityError::InboundAdmissionRejected { row_index: 0, detail })
+            if detail == "BoardHankoRefreshRejected:ACCOUNT_BOARD_HANKO_REFRESH_HEIGHT_MISMATCH:1:0"),
+        "the activation check passed; only the Account frame height rejects: {:?}",
+        refused.err()
     );
 }

@@ -938,6 +938,9 @@ impl<V: Clone + Send + Sync + 'static> ResidentAccountForest<V> {
         if self.inbound_revision.is_none() {
             return Err(BatchError::EntityRoundMissing);
         }
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
         let (lanes, _) = self.worker_batches(entries)?;
         let replies = self.workers.run_lanes(lanes, move |state, batch| {
             read_worker_batch(state, batch, &read)
@@ -1010,6 +1013,9 @@ impl<V: Clone + Send + Sync + 'static> ResidentAccountForest<V> {
         R: Send + 'static,
         F: Fn(AccountId, &V, T) -> Result<R, BatchError> + Send + Sync + 'static,
     {
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
         let (lanes, _) = self.worker_batches(entries)?;
         let replies = self.workers.run_lanes(lanes, move |state, batch| {
             read_head_worker_batch(state, batch, head, &read)

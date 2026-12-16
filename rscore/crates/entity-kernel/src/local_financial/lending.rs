@@ -84,9 +84,7 @@ fn prepare(
         if !state.profile.is_hub {
             return Err(reject(kind, "LENDING_POLICY_BANK_REQUIRED"));
         }
-        policy_input(d, tx.kind == EntityTxKind::LendingApprove)?;
         if tx.kind == EntityTxKind::LendingSetTerms {
-            validate_terms(d)?;
             return Ok(Prepared::Policy {
                 row: d.clone(),
                 facility: false,
@@ -97,18 +95,6 @@ fn prepare(
                 ),
             });
         }
-        exact(
-            d,
-            &[
-                "borrowerEntityId",
-                "tokenId",
-                "termId",
-                "maxPrincipal",
-                "expiresAt",
-            ],
-            &[],
-            "LENDING_POLICY_INPUT",
-        )?;
         let borrower = text(d, "borrowerEntityId")?;
         let token = account_token(number(d, "tokenId")?)
             .ok_or_else(|| reject(kind, "LENDING_FACILITY_ACCOUNT_UNAVAILABLE"))?;
@@ -116,7 +102,14 @@ fn prepare(
             .get(borrower)
             .filter(|v| v.active && v.owner_out_capacity.contains_key(&token))
             .ok_or_else(|| reject(kind, "LENDING_FACILITY_ACCOUNT_UNAVAILABLE"))?;
+        if get(d, "expectedJNonce").is_ok() && number(d, "expectedJNonce")? != view.lending.j_nonce
+        {
+            return Err(reject(kind, "LENDING_FACILITY_EPOCH_MISMATCH"));
+        }
         let mut row = d.clone();
+        if let V::Object(fields) = &mut row {
+            fields.retain(|(name, _)| name != "expectedJNonce");
+        }
         set(&mut row, "chainId", n(view.lending.chain_id));
         set(
             &mut row,
@@ -192,6 +185,8 @@ fn prepare(
         ));
     }
     let raw_token = number(d, "tokenId")?;
+    let not_enabled = || reject(kind, format!("LENDING_TOKEN_NOT_ENABLED:{raw_token}"));
+    let token_id = account_token(raw_token).ok_or_else(not_enabled)?;
     let tx = match tx.kind {
         EntityTxKind::LendingOffer => {
             let term_id = term(text(d, "termId")?)?;
@@ -199,19 +194,14 @@ fn prepare(
             if bps > 10000 {
                 return Err(err("LENDING_INVALID_INTEREST_BPS"));
             }
-            let token =
-                account_token(raw_token).filter(|t| view.owner_out_capacity.contains_key(t));
-            let Some(token) = token else {
-                return Err(reject(
-                    kind,
-                    format!("LENDING_TOKEN_NOT_ENABLED:{raw_token}"),
-                ));
-            };
+            if !view.owner_out_capacity.contains_key(&token_id) {
+                return Err(not_enabled());
+            }
             AccountTx::LendingFund {
                 position_id: id,
                 hub_entity_id: hub.clone(),
                 lender_entity_id: owner,
-                token_id: token,
+                token_id,
                 amount: amount.clone(),
                 term_id,
                 interest_bps: bps as i64,
@@ -226,7 +216,7 @@ fn prepare(
                 request_id: id,
                 hub_entity_id: hub.clone(),
                 borrower_entity_id: owner,
-                token_id: raw_token,
+                token_id,
                 amount: amount.clone(),
                 term_id: term(text(d, "termId")?)?,
                 max_interest_bps: bps as i64,
@@ -244,8 +234,7 @@ fn prepare(
                 loan_id: id,
                 hub_entity_id: hub.clone(),
                 borrower_entity_id: owner,
-                // The Account, not Entity admission, checks the exact signed token.
-                token_id: raw_token,
+                token_id,
                 amount: amount.clone(),
                 claim_hash: claim.hash(),
             }

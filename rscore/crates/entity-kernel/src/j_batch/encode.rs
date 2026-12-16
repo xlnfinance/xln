@@ -6,8 +6,15 @@ use super::JSubmitError;
 use super::types::*;
 
 const MAX_BATCH_BYTES: usize = 256 * 1024;
-const MAX_BATCH_OPS: usize = 50;
+pub(crate) const MAX_BATCH_OPS: usize = 50;
+/// Contract limits on one funding op and on one batch.
+pub(crate) const MAX_R2C_PAIRS: usize = 64;
+pub(crate) const MAX_R2C_PAIRS_TOTAL: usize = 256;
 pub(crate) const MAX_DISPUTE_STARTS: usize = 8;
+pub(crate) const MAX_COUNTER_DISPUTES: usize = 8;
+pub(crate) const MAX_SECRET_REVEALS: usize = 32;
+pub(crate) const MAX_HASH_LADDER_REGISTRATIONS: usize = 32;
+
 fn tuple(values: impl IntoIterator<Item = Token>) -> Token {
     Token::Tuple(values.into_iter().collect())
 }
@@ -91,26 +98,15 @@ pub(crate) fn proof_body_token(body: &ProofBody) -> Result<Token, JSubmitError> 
 }
 
 fn validate_limits(batch: &JBatch) -> Result<(), JSubmitError> {
-    let total = batch.reserve_to_reserve.len()
-        + batch.reserve_to_collateral.len()
-        + batch.collateral_to_reserve.len()
-        + batch.settlements.len()
-        + batch.dispute_starts.len()
-        + batch.counter_disputes.len()
-        + batch.dispute_finalizations.len()
-        + batch.external_token_to_reserve.len()
-        + batch.reserve_to_external_token.len()
-        + batch.reveal_secrets.len()
-        + batch.hash_ladder_registrations.len();
-    if total > MAX_BATCH_OPS {
+    if super::batch_op_count(batch) > MAX_BATCH_OPS {
         return Err(JSubmitError::Batch("operation-limit"));
     }
     if batch.settlements.len() > 32
         || batch.dispute_starts.len() > MAX_DISPUTE_STARTS
-        || batch.counter_disputes.len() > 8
+        || batch.counter_disputes.len() > MAX_COUNTER_DISPUTES
         || batch.dispute_finalizations.len() > 1
-        || batch.reveal_secrets.len() > 32
-        || batch.hash_ladder_registrations.len() > 32
+        || batch.reveal_secrets.len() > MAX_SECRET_REVEALS
+        || batch.hash_ladder_registrations.len() > MAX_HASH_LADDER_REGISTRATIONS
     {
         return Err(JSubmitError::Batch("section-limit"));
     }
@@ -121,13 +117,13 @@ fn validate_limits(batch: &JBatch) -> Result<(), JSubmitError> {
         || batch
             .reserve_to_collateral
             .iter()
-            .any(|value| value.pairs.is_empty() || value.pairs.len() > 64)
+            .any(|value| value.pairs.is_empty() || value.pairs.len() > MAX_R2C_PAIRS)
         || batch
             .reserve_to_collateral
             .iter()
             .map(|value| value.pairs.len())
             .sum::<usize>()
-            > 256
+            > MAX_R2C_PAIRS_TOTAL
     {
         return Err(JSubmitError::Batch("nested-limit"));
     }
@@ -135,7 +131,6 @@ fn validate_limits(batch: &JBatch) -> Result<(), JSubmitError> {
 }
 
 pub(crate) fn batch_token(batch: &JBatch) -> Result<Token, JSubmitError> {
-    validate_limits(batch)?;
     Ok(tuple([
         array(
             batch
@@ -340,7 +335,12 @@ pub(crate) fn batch_token(batch: &JBatch) -> Result<Token, JSubmitError> {
     ]))
 }
 
+pub(crate) fn encoded_batch_too_large(batch: &JBatch) -> Result<bool, JSubmitError> {
+    Ok(ethabi::encode(&[batch_token(batch)?]).len() > MAX_BATCH_BYTES)
+}
+
 pub fn encode_j_batch(batch: &JBatch) -> Result<Vec<u8>, JSubmitError> {
+    validate_limits(batch)?;
     let encoded = ethabi::encode(&[batch_token(batch)?]);
     if encoded.len() > MAX_BATCH_BYTES {
         return Err(JSubmitError::Batch("encoded-byte-limit"));

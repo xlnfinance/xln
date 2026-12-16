@@ -35,10 +35,10 @@ pub use consensus::incoming::apply::{
     IncomingFrameSecurityContext, IncomingOutcome, ReceiverClock, SignedIncomingFrame,
     apply_board_hanko_refresh, apply_incoming_ack, apply_incoming_ack_frame,
     apply_incoming_ack_frame_with_authority, apply_incoming_ack_with_authority,
-    apply_incoming_frame, apply_incoming_frame_with_authority, apply_standalone_dispute,
-    classify_incoming_frame_without_mutation,
+    apply_incoming_frame, apply_incoming_frame_after_precheck, apply_incoming_frame_with_authority,
+    apply_standalone_dispute, classify_incoming_frame_without_mutation, counterparty_refresh_epoch,
 };
-pub use consensus::incoming::deadline::HTLC_ENFORCEMENT_RESERVE_MS;
+pub use consensus::incoming::deadline::ACCOUNT_NETWORK_ALLOWANCE_MS;
 pub use consensus::incoming::types::{
     AccountInputEnvelope, AccountInputEnvelopeRejection, AckFrameOutcome, AckFramePhase,
     BoardHankoRefreshInput, IncomingAck, IncomingFrame, StandaloneInputOutcome,
@@ -103,8 +103,8 @@ pub use swap::{
 pub use tx::apply_result::AccountOutput;
 pub use tx::handlers::htlc::{
     HTLC_OPAQUE_CIPHERTEXT_VERSION, HtlcBoundaryError, HtlcDeliveryMode, HtlcHashlock, HtlcLock,
-    HtlcLockTx, HtlcRejection, HtlcResolveOutcome, HtlcResolveTx, MAX_HTLC_HORIZON_MS,
-    OpaqueHtlcCiphertext, encode_htlc_lock_value, htlc_lock_radix_key, htlc_lock_value_digest,
+    HtlcLockTx, HtlcRejection, HtlcResolveOutcome, HtlcResolveTx, HtlcTiming, OpaqueHtlcCiphertext,
+    encode_htlc_lock_value, htlc_lock_radix_key, htlc_lock_value_digest,
 };
 /// Verify the one canonical hash-ladder wire used by Account close and
 /// cross-j registry forwarding. Entity must call this instead of growing a
@@ -116,6 +116,7 @@ pub fn verify_hash_ladder_binary(
 ) -> Result<u64, String> {
     tx::handlers::cross_j::verify_ladder(full_hash, partial_root, binary)
 }
+pub use tx::handlers::cross_j::{PullLockPreflight, pull_lock_preflight};
 /// Ratio carried by a hash-ladder wire without re-hashing it (TS
 /// `decodeHashLadderBinary`): the Account layer already verified the reveal.
 pub fn decode_hash_ladder_ratio(binary: &str) -> Result<u64, String> {
@@ -125,8 +126,8 @@ pub use tx::handlers::rebalance::{BilateralRebalanceFeePolicy, RebalanceFeePolic
 pub use tx::handlers::settlement::{
     PreparedDebtForgiveness, PreparedSettlementDiff, PreparedSettlementExecution,
     SettlementHankoDraft, attach_settlement_hanko_witnesses, build_settlement_hanko_draft,
-    can_auto_approve_settlement_ops, prepare_settlement_execution, settlement_workspace_body_hash,
-    validate_settlement_ops,
+    can_auto_approve_settlement_ops, prepare_settlement_execution, settlement_release_due,
+    settlement_workspace_body_hash, validate_settlement_ops,
 };
 pub use tx::{ACCOUNT_TX_TYPES, AccountTx, DeliveryMode, LendingTermId, RebalanceRefundReason};
 pub use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};

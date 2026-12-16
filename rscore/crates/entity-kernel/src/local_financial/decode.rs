@@ -1,10 +1,9 @@
+use crate::lendbook::codec::policy_ranges;
 use num_bigint::BigInt;
-use sha3::{Digest as _, Keccak256};
 use xln_rscore_engine::{
     AccountDisputeConfig, AccountDomain, CanonicalValue, DeliveryMode, DepositoryAddress, TokenId,
     WatchSeed,
 };
-use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::{CanonicalEntityTx, EntityKernelError, EntityTxKind, OriginatedHtlcDeliveryMode};
 
@@ -123,6 +122,19 @@ fn entity_id(
     valid.then_some(value).ok_or_else(|| invalid(kind, detail))
 }
 
+/// TS `entityId` (core/books/pay/payment-admission.ts) trims and lowercases the
+/// endpoints of an HTLC payment. JS white space is Rust's without NEL, with BOM.
+fn payment_entity_id(
+    value: &CanonicalValue,
+    detail: &'static str,
+) -> Result<String, EntityKernelError> {
+    const KIND: &str = "htlcPayment";
+    let value = string(value, KIND, detail)?
+        .trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+        .to_ascii_lowercase();
+    entity_id(&CanonicalValue::String(value), KIND, detail)
+}
+
 fn bigint(
     value: &CanonicalValue,
     kind: &'static str,
@@ -221,10 +233,6 @@ fn optional_bigint(
     optional_field(entries, name)
         .map(|value| bigint(value, kind, detail))
         .transpose()
-}
-
-fn raw_tx_hash(tx: &CanonicalEntityTx) -> Result<String, EntityKernelError> {
-    Ok(hex(&Keccak256::digest(tx.frame_payload())))
 }
 
 fn frame_data<'a>(
@@ -496,12 +504,7 @@ fn resolve_htlc_lock(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, E
 fn dispute_finalize(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, EntityKernelError> {
     const KIND: &str = "disputeFinalize";
     let data = object(frame_data(tx, KIND)?, KIND)?;
-    exact_fields(
-        data,
-        &["counterpartyEntityId"],
-        &["useOnchainRegistry", "description"],
-        KIND,
-    )?;
+    exact_fields(data, &["counterpartyEntityId"], &["description"], KIND)?;
     Ok(LocalEntityFinancialTx::DisputeFinalize(
         DisputeFinalizeEntityTx {
             counterparty_entity_id: entity_id(
@@ -509,10 +512,6 @@ fn dispute_finalize(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, En
                 KIND,
                 "COUNTERPARTY_ENTITY_ID",
             )?,
-            use_onchain_registry: optional_field(data, "useOnchainRegistry")
-                .map(|value| boolean(value, KIND, "USE_ONCHAIN_REGISTRY"))
-                .transpose()?
-                .unwrap_or(false),
             description: optional_string(data, "description", KIND, "DESCRIPTION")?,
         },
     ))
@@ -539,8 +538,11 @@ fn htlc_payment(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, Entity
         "async" => OriginatedHtlcDeliveryMode::Async,
         _ => return Err(invalid(KIND, "DELIVERY_MODE")),
     };
+    let CanonicalValue::Array(route) = field(data, "route", KIND)? else {
+        return Err(invalid(KIND, "ROUTE"));
+    };
     Ok(LocalEntityFinancialTx::HtlcPayment(HtlcPaymentEntityTx {
-        target_entity_id: entity_id(field(data, "targetEntityId", KIND)?, KIND, "TARGET")?,
+        target_entity_id: payment_entity_id(field(data, "targetEntityId", KIND)?, "TARGET")?,
         token_id: token(field(data, "tokenId", KIND)?, KIND)?,
         amount: bigint(field(data, "amount", KIND)?, KIND, "AMOUNT")?,
         max_sender_debit: bigint(
@@ -548,14 +550,17 @@ fn htlc_payment(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, Entity
             KIND,
             "MAX_SENDER_DEBIT",
         )?,
-        route: string_array(field(data, "route", KIND)?, KIND, "ROUTE")?,
+        route: route
+            .iter()
+            .map(|hop| payment_entity_id(hop, "ROUTE"))
+            .collect::<Result<_, _>>()?,
         description: optional_string(data, "description", KIND, "DESCRIPTION")?,
         delivery_mode: mode,
         started_at_ms: optional_field(data, "startedAtMs")
             .map(|value| u64_number(value, KIND, "STARTED_AT"))
             .transpose()?,
         hashlock: optional_string(data, "hashlock", KIND, "HASHLOCK")?,
-        tx_hash: raw_tx_hash(tx)?,
+        tx_hash: tx.raw_hash(),
     }))
 }
 
@@ -967,14 +972,14 @@ pub fn decode_local_entity_financial_tx(
         EntityTxKind::DisputeStart => dispute_start(tx).map(Some),
         EntityTxKind::ExtendCredit => extend_credit(tx).map(Some),
         EntityTxKind::HtlcPayment => htlc_payment(tx).map(Some),
-        // Decoding must retain the command: rejecting here discards healthy
-        // neighbouring inputs before Runtime can perform per-command eviction.
+        EntityTxKind::LendingApprove | EntityTxKind::LendingSetTerms => {
+            policy_ranges(&tx.wire_data, tx.kind == EntityTxKind::LendingApprove)?;
+            Ok(Some(LocalEntityFinancialTx::LendingCommand(tx.clone())))
+        }
         EntityTxKind::LendingOffer
         | EntityTxKind::LendingBorrow
         | EntityTxKind::LendingRepay
-        | EntityTxKind::LendingClosePosition
-        | EntityTxKind::LendingApprove
-        | EntityTxKind::LendingSetTerms => {
+        | EntityTxKind::LendingClosePosition => {
             Ok(Some(LocalEntityFinancialTx::LendingCommand(tx.clone())))
         }
         EntityTxKind::OpenAccount => open_account(tx).map(Some),
@@ -994,4 +999,13 @@ pub fn decode_local_entity_financial_tx(
         EntityTxKind::SettleUpdate => settle_update(tx).map(Some),
         _ => Ok(None),
     }
+}
+
+#[test]
+fn payment_endpoints_are_normalized_like_typescript() {
+    let raw = format!(" \u{feff}0x{}\n", "Ab".repeat(32));
+    let parse = |value: &str| payment_entity_id(&CanonicalValue::String(value.into()), "ROUTE");
+    assert_eq!(parse(&raw).unwrap(), format!("0x{}", "ab".repeat(32)));
+    assert!(parse(&format!("{raw}\u{85}")).is_err(), "JS keeps NEL");
+    assert!(parse("0xab").is_err());
 }

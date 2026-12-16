@@ -104,6 +104,43 @@ pub struct PublicationBacklog {
     pub rows: usize,
     pub bytes: usize,
     pub failures: BTreeMap<String, String>,
+    /// Actual completed writes, including those between two Runtime frames.
+    pub total_rows_published: usize,
+    pub total_envelopes_published: usize,
+}
+
+/// Positions, not a second unbounded copy of encoded or decoded outputs.
+/// The only body for a deferred envelope lives in the verified WAL at HEAD.
+#[derive(Default)]
+struct DeferredOutbox {
+    positions: BTreeSet<usize>,
+    // Only the first parked envelope of a target may go next.
+    targets: BTreeMap<String, (usize, usize)>,
+    bytes: usize,
+}
+
+impl DeferredOutbox {
+    fn park(&mut self, envelope: &OutboundEnvelope) {
+        self.targets
+            .entry(envelope.target_runtime_id.clone())
+            .or_insert((envelope.row_count, envelope.durable_bytes));
+        self.positions.extend(&envelope.row_positions);
+        self.bytes += envelope.durable_bytes;
+    }
+}
+
+#[derive(Default)]
+struct HeldRows {
+    positions: Vec<usize>,
+    targets: BTreeSet<String>,
+    bytes: usize,
+}
+
+/// A new inbound session can bypass a failed dial. Retrying a failed
+/// write on the same open session still waits for the backoff.
+enum RetryAfter {
+    Dial(Instant),
+    Write(Instant),
 }
 
 pub struct DirectOutboxPublisher {
@@ -120,16 +157,24 @@ pub struct DirectOutboxPublisher {
     inbound_completion_tx: SyncSender<OutboundCompletion>,
     inbound_completion_rx: Receiver<OutboundCompletion>,
     target_order: VecDeque<String>,
-    retry_after: BTreeMap<String, Instant>,
+    retry_after: BTreeMap<String, RetryAfter>,
     last_errors: BTreeMap<String, String>,
     pending_rows: usize,
     pending_bytes: usize,
     last_staged_height: Option<u64>,
+    staged_digest: Option<[u8; 32]>,
+    deferred: DeferredOutbox,
+    held: HeldRows,
+    total_rows_published: usize,
+    total_envelopes_published: usize,
 }
 
 struct InFlightEnvelope {
     envelope: Arc<OutboundEnvelope>,
     reconnects: usize,
+    /// None means a later snapshot superseded this write. A late failure
+    /// cannot put that obsolete payload back into the new queue.
+    positions: Option<Vec<usize>>,
 }
 
 impl DirectOutboxPublisher {
@@ -155,6 +200,11 @@ impl DirectOutboxPublisher {
             pending_rows: 0,
             pending_bytes: 0,
             last_staged_height: None,
+            staged_digest: None,
+            deferred: DeferredOutbox::default(),
+            held: HeldRows::default(),
+            total_rows_published: 0,
+            total_envelopes_published: 0,
         })
     }
 
@@ -173,10 +223,9 @@ impl DirectOutboxPublisher {
         store: &mut NativeRuntimeStore,
         durable: &DurableRuntimeFrame,
     ) -> Result<PublicationReport, RuntimeTransportError> {
-        let total_started = Instant::now();
         if self
             .last_staged_height
-            .is_some_and(|height| durable.height() <= height)
+            .is_some_and(|h| durable.height() <= h)
         {
             let mut report = PublicationReport {
                 durable_height: durable.height(),
@@ -186,39 +235,21 @@ impl DirectOutboxPublisher {
             return Ok(report);
         }
         let prepared = self.prepare_durable(store, durable)?;
-        let prepare_done = total_started.elapsed();
-        let row_count = prepared.row_count;
-        let envelope_count = prepared.envelopes.len();
-        let durable_bytes = prepared.bytes;
+        // This standalone API has no next-frame reducer to carry a lone half.
+        if let Some(index) = prepared.held.first() {
+            return Err(RuntimeTransportError::Outbox(format!(
+                "cross-j-held-without-carry:{index}"
+            )));
+        }
         self.ensure_queue_capacity(&prepared)?;
-        let capacity_done = total_started.elapsed();
         let mut report = PublicationReport {
             durable_height: durable.height(),
             durable_bytes: prepared.bytes,
             ..PublicationReport::default()
         };
         self.stage(prepared)?;
-        let stage_done = total_started.elapsed();
         self.last_staged_height = Some(durable.height());
         self.flush_pending(&mut report)?;
-        if profile_publication() {
-            let total = total_started.elapsed();
-            eprintln!(
-                "RSCORE_PUBLICATION_PHASE h={} prepare={} capacity={} stage={} flush={} total={} rows={} envelopes={} bytes={} inflight={} pendingTargets={} pendingRows={}",
-                durable.height(),
-                prepare_done.as_micros(),
-                capacity_done.saturating_sub(prepare_done).as_micros(),
-                stage_done.saturating_sub(capacity_done).as_micros(),
-                total.saturating_sub(stage_done).as_micros(),
-                total.as_micros(),
-                row_count,
-                envelope_count,
-                durable_bytes,
-                self.in_flight.len(),
-                self.pending.len(),
-                self.pending_rows,
-            );
-        }
         Ok(report)
     }
 
@@ -234,7 +265,10 @@ impl DirectOutboxPublisher {
         let prepared = self.prepare_durable(store, durable)?;
         Ok(PublicationReport {
             durable_height: durable.height(),
-            rows_published: prepared.row_count,
+            rows_published: prepared.row_count - prepared.held.len(),
+            rows_pending: prepared.held.len(),
+            targets_pending: prepared.held_targets.len(),
+            bytes_pending: prepared.held_bytes,
             envelopes_published: prepared.envelopes.len(),
             durable_bytes: prepared.bytes,
             reconnects: 0,
@@ -248,61 +282,39 @@ impl DirectOutboxPublisher {
         durable: &DurableRuntimeFrame,
     ) -> Result<PreparedEnvelopeBatch, RuntimeTransportError> {
         let rows = store.publication_outputs(durable)?;
-        let mut prepared = match durable.take_resident_output_values() {
-            Some(values) => prepare_envelopes_from_values(
-                &self.source_runtime_id,
-                rows.as_ref(),
-                values,
-                &self.config.local_entity_signers,
-                self.config.max_envelope_rows,
-                self.config.max_plaintext_bytes,
-            )?,
-            None => prepare_envelopes(
-                &self.source_runtime_id,
-                rows.as_ref(),
-                &self.config.local_entity_signers,
-                self.config.max_envelope_rows,
-                self.config.max_plaintext_bytes,
-            )?,
-        };
+        let mut prepared =
+            self.prepare_rows(rows.as_ref(), durable.take_resident_output_values())?;
         prepared.bind_publication_frame(durable.height(), durable.timestamp());
         Ok(prepared)
     }
 
-    pub(crate) fn can_stage(
+    fn prepare_rows(
         &self,
-        store: &mut NativeRuntimeStore,
-        durable: &DurableRuntimeFrame,
-    ) -> Result<bool, RuntimeTransportError> {
-        let prepared = self.decode_durable(store, durable)?;
-        Ok(
-            self.pending_rows.saturating_add(prepared.row_count) <= self.config.max_queue_rows
-                && self.pending_bytes.saturating_add(prepared.bytes) <= self.config.max_queue_bytes,
-        )
-    }
-
-    fn decode_durable(
-        &self,
-        store: &mut NativeRuntimeStore,
-        durable: &DurableRuntimeFrame,
+        rows: &[Vec<u8>],
+        values: Option<Vec<serde_json::Value>>,
     ) -> Result<PreparedEnvelopeBatch, RuntimeTransportError> {
-        let rows = store.publication_outputs(durable)?;
-        let mut prepared = prepare_envelopes(
-            &self.source_runtime_id,
-            rows.as_ref(),
-            &self.config.local_entity_signers,
-            self.config.max_envelope_rows,
-            self.config.max_plaintext_bytes,
-        )?;
-        prepared.bind_publication_frame(durable.height(), durable.timestamp());
-        if prepared.row_count > self.config.max_queue_rows
-            || prepared.bytes > self.config.max_queue_bytes
-        {
-            return Err(RuntimeTransportError::Queue {
-                rows: prepared.row_count,
-                bytes: prepared.bytes,
-            });
-        }
+        let prepared = match values {
+            Some(values) => prepare_envelopes_from_values(
+                &self.source_runtime_id,
+                rows,
+                values,
+                &self.config.local_entity_signers,
+                self.config.max_envelope_rows,
+                self.config
+                    .max_plaintext_bytes
+                    .min(self.config.max_queue_bytes),
+            )?,
+            None => prepare_envelopes(
+                &self.source_runtime_id,
+                rows,
+                &self.config.local_entity_signers,
+                self.config.max_envelope_rows,
+                self.config
+                    .max_plaintext_bytes
+                    .min(self.config.max_queue_bytes),
+            )?,
+        };
+        self.check_envelopes(&prepared)?;
         Ok(prepared)
     }
 
@@ -356,6 +368,16 @@ impl DirectOutboxPublisher {
         Ok(report)
     }
 
+    fn retry_due(&self, target: &str) -> Result<bool, RuntimeTransportError> {
+        match self.retry_after.get(target) {
+            None => Ok(true),
+            Some(RetryAfter::Write(at)) => Ok(Instant::now() >= *at),
+            Some(RetryAfter::Dial(at)) => {
+                Ok(Instant::now() >= *at || self.inbound.has_open(target)?)
+            }
+        }
+    }
+
     fn flush_pending(
         &mut self,
         report: &mut PublicationReport,
@@ -372,11 +394,7 @@ impl DirectOutboxPublisher {
                     .ok_or(RuntimeTransportError::Config("target-order-missing"))?;
                 let retry_ready = !blocked.contains(&target)
                     && !self.in_flight.contains_key(&target)
-                    && (self.inbound.has_open(&target)?
-                        || self
-                            .retry_after
-                            .get(&target)
-                            .is_none_or(|deadline| *deadline <= Instant::now()));
+                    && self.retry_due(&target)?;
                 let envelope = retry_ready
                     .then(|| self.pending.get_mut(&target).and_then(VecDeque::pop_front))
                     .flatten();
@@ -398,6 +416,7 @@ impl DirectOutboxPublisher {
                             .insert(
                                 target,
                                 InFlightEnvelope {
+                                    positions: Some(envelope.row_positions.clone()),
                                     envelope,
                                     reconnects,
                                 },
@@ -435,9 +454,10 @@ impl DirectOutboxPublisher {
                 self.finish_target(target);
             }
         }
-        report.targets_pending = self.pending.len();
-        report.rows_pending = self.pending_rows;
-        report.bytes_pending = self.pending_bytes;
+        report.targets_pending = self.target_count();
+        report.rows_pending =
+            self.pending_rows + self.deferred.positions.len() + self.held.positions.len();
+        report.bytes_pending = self.pending_bytes + self.deferred.bytes + self.held.bytes;
         report.failed_targets = self.last_errors.keys().cloned().collect();
         Ok(())
     }
@@ -460,12 +480,17 @@ impl DirectOutboxPublisher {
                     &in_flight.envelope,
                     in_flight.reconnects,
                 )?,
-                Err(error) => self.retain_failed(
-                    &target,
-                    Arc::try_unwrap(in_flight.envelope)
-                        .expect("reactor drops envelope before reporting completion"),
-                    &error,
-                )?,
+                Err(error) => {
+                    if let Some(positions) = in_flight.positions {
+                        let mut envelope = Arc::try_unwrap(in_flight.envelope)
+                            .expect("reactor drops envelope before reporting completion");
+                        envelope.row_positions = positions;
+                        self.retain_failed(&target, envelope, &error)?;
+                    } else {
+                        self.pending_rows -= in_flight.envelope.row_count;
+                        self.pending_bytes -= in_flight.envelope.durable_bytes;
+                    }
+                }
             }
             self.finish_target(target);
         }
@@ -491,6 +516,14 @@ impl DirectOutboxPublisher {
             .envelopes_published
             .checked_add(1)
             .ok_or(RuntimeTransportError::Config("report-envelope-overflow"))?;
+        self.total_rows_published = self
+            .total_rows_published
+            .checked_add(envelope.row_count)
+            .ok_or(RuntimeTransportError::Config("total-row-overflow"))?;
+        self.total_envelopes_published = self
+            .total_envelopes_published
+            .checked_add(1)
+            .ok_or(RuntimeTransportError::Config("total-envelope-overflow"))?;
         self.pending_rows -= envelope.row_count;
         self.pending_bytes -= envelope.durable_bytes;
         self.retry_after.remove(target);
@@ -509,8 +542,12 @@ impl DirectOutboxPublisher {
             .ok_or(RuntimeTransportError::Config("target-queue-lost"))?
             .push_front(envelope);
         self.last_errors.insert(target.into(), error.to_string());
-        self.retry_after
-            .insert(target.into(), Instant::now() + TARGET_RETRY_BACKOFF);
+        let deadline = Instant::now() + TARGET_RETRY_BACKOFF;
+        let after = match error {
+            RuntimeTransportError::ReconnectExhausted { .. } => RetryAfter::Dial(deadline),
+            _ => RetryAfter::Write(deadline),
+        };
+        self.retry_after.insert(target.into(), after);
         Ok(())
     }
 
@@ -535,10 +572,12 @@ impl DirectOutboxPublisher {
 
     pub fn backlog(&self) -> PublicationBacklog {
         PublicationBacklog {
-            targets: self.pending.len(),
-            rows: self.pending_rows,
-            bytes: self.pending_bytes,
+            targets: self.target_count(),
+            rows: self.pending_rows + self.deferred.positions.len() + self.held.positions.len(),
+            bytes: self.pending_bytes + self.deferred.bytes + self.held.bytes,
             failures: self.last_errors.clone(),
+            total_rows_published: self.total_rows_published,
+            total_envelopes_published: self.total_envelopes_published,
         }
     }
 
@@ -616,3 +655,10 @@ fn validate_config(config: &DirectOutboxPublisherConfig) -> Result<(), RuntimeTr
     }
     Ok(())
 }
+
+#[path = "publisher/snapshot.rs"]
+mod snapshot;
+
+#[cfg(test)]
+#[path = "publisher/snapshot_tests.rs"]
+mod snapshot_tests;

@@ -172,7 +172,7 @@ fn extended_transactions() -> Vec<(&'static str, AccountTx)> {
                 request_id: "request-1".to_string(),
                 hub_entity_id: "0xhub".to_string(),
                 borrower_entity_id: "0xborrower".to_string(),
-                token_id: 1,
+                token_id: token,
                 amount: BigInt::from(10),
                 term_id: xln_rscore_engine::LendingTermId::OneDay,
                 max_interest_bps: 100,
@@ -186,7 +186,7 @@ fn extended_transactions() -> Vec<(&'static str, AccountTx)> {
                 loan_id: "loan-1".to_string(),
                 hub_entity_id: "0xhub".to_string(),
                 borrower_entity_id: "0xborrower".to_string(),
-                token_id: u64::from(token.get()),
+                token_id: token,
                 amount: BigInt::from(10),
                 claim_hash: format!("0x{}", "cc".repeat(32)),
             },
@@ -642,7 +642,7 @@ fn an_incoming_rebalance_policy_fee_above_uint256_is_a_typed_rejection() {
         .expect("oversized fee is a frame rejection, not an engine error");
         assert!(
             matches!(&outcome, IncomingOutcome::Rejected { reason }
-                if reason.contains("RebalancePolicyFeeTerms { token_id: 1 }")),
+                if reason == "ACCOUNT_INPUT_FRAME_GENESIS_INVALID:Frame application failed: rebalance_policy: invalid fee terms for token 1"),
             "{outcome:?}"
         );
         assert_eq!(right.account.current_height(), 0);

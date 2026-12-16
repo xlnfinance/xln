@@ -254,7 +254,7 @@ pub(crate) fn apply_committed_settlement_followup(
         ));
     }
     let local_is_left = local_is_left(state, counterparty);
-    if proposer_is_left == local_is_left {
+    if view.settlement_transition_pending {
         return Ok(true);
     }
     let local_post_hanko = field(workspace, "postSettlementDisputeProof")
@@ -270,7 +270,9 @@ pub(crate) fn apply_committed_settlement_followup(
             )
         })
         .is_some();
-    if local_post_hanko || view.settlement_transition_pending {
+    let release_due = xln_rscore_engine::settlement_release_due(workspace_value, view.owner_side)
+        .map_err(|detail| invalid(KIND, detail))?;
+    if !release_due && (local_post_hanko || proposer_is_left == local_is_left) {
         return Ok(true);
     }
     let last_modified_by_left = boolean(
@@ -282,7 +284,8 @@ pub(crate) fn apply_committed_settlement_followup(
     let CanonicalValue::Array(ops) = required(workspace, "ops", KIND)? else {
         return Err(invalid(KIND, "WORKSPACE_OPS_ARRAY"));
     };
-    if !locally_authored
+    if !release_due
+        && !locally_authored
         && !xln_rscore_engine::can_auto_approve_settlement_ops(
             ops,
             last_modified_by_left,
@@ -602,20 +605,6 @@ fn positive_u256(
         .map_err(|_| invalid(kind, "SETTLEMENT_C2R_AMOUNT_INVALID"))
 }
 
-fn batch_op_count(batch: &crate::JBatch) -> usize {
-    batch.reserve_to_reserve.len()
-        + batch.reserve_to_collateral.len()
-        + batch.collateral_to_reserve.len()
-        + batch.settlements.len()
-        + batch.dispute_starts.len()
-        + batch.counter_disputes.len()
-        + batch.dispute_finalizations.len()
-        + batch.external_token_to_reserve.len()
-        + batch.reserve_to_external_token.len()
-        + batch.reveal_secrets.len()
-        + batch.hash_ladder_registrations.len()
-}
-
 fn add_settlement_to_batch(
     state: &mut EntityStateSlice,
     counterparty: &str,
@@ -735,7 +724,7 @@ fn add_settlement_to_batch(
         }
         return Err(invalid(KIND, "J_BATCH_SETTLEMENT_CONFLICT"));
     }
-    if batch_op_count(&batch.batch) >= 50 {
+    if crate::j_batch::ordinary_batch_is_full(&batch.batch) {
         return Err(invalid(KIND, "J_BATCH_LIMIT_EXCEEDED:total_ops:51/50"));
     }
     if let Some((withdrawer_is_left, token_id, amount)) = shortcut {
@@ -756,9 +745,7 @@ fn add_settlement_to_batch(
         }
         batch.batch.settlements.push(candidate);
     }
-    if batch.status == crate::JBatchStatus::Empty {
-        batch.status = crate::JBatchStatus::Accumulating;
-    }
+    batch.note_draft_work();
     Ok(true)
 }
 
@@ -888,11 +875,16 @@ mod committed_tests {
             settlement_transition_pending: false,
             settlement_execution: Err("not executable yet".into()),
             rebalance_active_quote: None,
+            submitted_rebalance_tokens: Vec::new(),
             htlc_locks: BTreeMap::new(),
             pending_htlc_lock_ids: Default::default(),
             pulls: BTreeMap::new(),
             swap_offers: BTreeMap::new(),
             pending_cross_pull_close_ids: Default::default(),
+            outstanding_txs: 0,
+            staged: Vec::new(),
+            pull_preflights: Vec::new(),
+            delta_token_ids: Vec::new(),
             dispute: None,
         }
     }
@@ -909,6 +901,11 @@ mod committed_tests {
                 CanonicalValue::String(workspace_hash.clone()),
             ),
             ("lastModifiedByLeft".into(), CanonicalValue::Bool(false)),
+            ("executorIsLeft".into(), CanonicalValue::Bool(false)),
+            (
+                "status".into(),
+                CanonicalValue::String("awaiting_counterparty".into()),
+            ),
             (
                 "ops".into(),
                 CanonicalValue::Array(vec![CanonicalValue::Object(vec![
@@ -949,6 +946,11 @@ mod committed_tests {
                 CanonicalValue::String(replaced_hash.clone()),
             ),
             ("lastModifiedByLeft".into(), CanonicalValue::Bool(false)),
+            ("executorIsLeft".into(), CanonicalValue::Bool(false)),
+            (
+                "status".into(),
+                CanonicalValue::String("awaiting_counterparty".into()),
+            ),
             (
                 "ops".into(),
                 CanonicalValue::Array(vec![CanonicalValue::Object(vec![

@@ -17,7 +17,8 @@ import {
   getCrossJurisdictionPrivateSeed,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../core/extensions/cross-j';
-import { CROSS_J_LEG_MARGIN } from '../../../core/extensions/cross-j/deadlines';
+import { parseCrossJDeadlines } from '../../../core/extensions/cross-j/deadlines';
+import { toUnixS, unixSToUnixMs } from '../../../core/protocol/units';
 import { getStaticSwapTokenDimensions } from '../../../core/books/swap/types';
 import { appendDefaultProposerCrossJMaterializations } from '../../../core/entity/transition/cross-j-proposer-materialization';
 import {
@@ -37,19 +38,19 @@ import type { CrossJurisdictionBookAdmission, CrossJurisdictionSwapRoute } from 
 import type { RuntimeOverlayRecord } from '../../../core/types/account';
 
 const SEED = 'cross-j-entity-kinds-group-d-v1';
-const NOW = 10_000;
-const SOURCE_USER = entity('31');
-const SOURCE_HUB = entity('41');
-const TARGET_HUB = entity('42');
-const TARGET_USER = entity('32');
-const SOURCE_USER_SIGNER = addr('51');
-const SOURCE_HUB_SIGNER = addr('61');
-const TARGET_HUB_SIGNER = addr('62');
-const TARGET_USER_SIGNER = addr('52');
+export const NOW = 10_000;
+export const SOURCE_USER = entity('31');
+export const SOURCE_HUB = entity('41');
+export const TARGET_HUB = entity('42');
+export const TARGET_USER = entity('32');
+export const SOURCE_USER_SIGNER = addr('51');
+export const SOURCE_HUB_SIGNER = addr('61');
+export const TARGET_HUB_SIGNER = addr('62');
+export const TARGET_USER_SIGNER = addr('52');
 const SOURCE_J = makeJurisdiction('Group D Source', 1, '11', '12');
 const TARGET_J = makeJurisdiction('Group D Target', 8453, '21', '22');
 
-const env = createEmptyEnv(SEED);
+export const env = createEmptyEnv(SEED);
 env.scenarioMode = true;
 env.quietRuntimeLogs = true;
 env.state.timestamp = NOW;
@@ -68,7 +69,7 @@ const entityTxDigest = (tx: EntityTx): string => `0x${createHash('sha256')
   .update(encodeBinaryPayload({ type: tx.type, data: tx.data }))
   .digest('hex')}`;
 
-const baseRoute = (): CrossJurisdictionSwapRoute => withCanonicalCrossJurisdictionRouteHash({
+export const baseRoute = (): CrossJurisdictionSwapRoute => withCanonicalCrossJurisdictionRouteHash({
   orderId: 'cross-j-group-d-order',
   makerEntityId: SOURCE_USER,
   hubEntityId: SOURCE_HUB,
@@ -91,12 +92,12 @@ const baseRoute = (): CrossJurisdictionSwapRoute => withCanonicalCrossJurisdicti
   status: 'intent', createdAt: NOW, updatedAt: NOW, expiresAt: 70_000,
 });
 
-const preparedRoute = (): CrossJurisdictionSwapRoute => buildPreparedCrossJurisdictionRoute(
+export const preparedRoute = (): CrossJurisdictionSwapRoute => buildPreparedCrossJurisdictionRoute(
   baseRoute(),
   { runtimeSeed: SEED, now: NOW },
 );
 
-const filledRoute = (): CrossJurisdictionSwapRoute => ({
+export const filledRoute = (): CrossJurisdictionSwapRoute => ({
   ...preparedRoute(),
   status: 'partially_filled',
   fillSeq: 1,
@@ -112,7 +113,7 @@ const filledRoute = (): CrossJurisdictionSwapRoute => ({
   targetClaimed: 450n,
 });
 
-const state = (owner: string, signer: string, peer: string, route?: CrossJurisdictionSwapRoute): EntityState => {
+export const state = (owner: string, signer: string, peer: string, route?: CrossJurisdictionSwapRoute): EntityState => {
   const jurisdiction = owner === TARGET_HUB || owner === TARGET_USER ? TARGET_J : SOURCE_J;
   const value = makeState(owner, signer, jurisdiction, peer);
   value.timestamp = NOW;
@@ -121,7 +122,7 @@ const state = (owner: string, signer: string, peer: string, route?: CrossJurisdi
   return value;
 };
 
-const collection = (values: ReadonlyMap<string, unknown> | undefined) => ({
+export const collection = (values: ReadonlyMap<string, unknown> | undefined) => ({
   entries: [...(values ?? [])],
   root: values && 'rootHash' in values
     ? (values as ReadonlyMap<string, unknown> & { rootHash(): string }).rootHash()
@@ -196,7 +197,7 @@ const runCase = async (name: string, initial: EntityState, tx: EntityTx) => {
   };
 };
 
-const admission = (route: CrossJurisdictionSwapRoute): CrossJurisdictionBookAdmission => ({
+export const admission = (route: CrossJurisdictionSwapRoute): CrossJurisdictionBookAdmission => ({
   orderId: route.orderId,
   routeHash: route.routeHash!,
   sourceEntityId: route.source.entityId,
@@ -359,18 +360,13 @@ export const executeCrossJEntityKindsGroupD = async () => {
   addPull(targetState, TARGET_USER, targetClose.data.route, 'target');
   cases.push(await runCase('crossPullClose', targetState, targetClose));
 
-  const resting = preparedRoute();
-  const { routeHash: _restingHash, ...restingWithoutHash } = resting;
-  const expiredRoute = withCanonicalCrossJurisdictionRouteHash({
-    ...restingWithoutHash,
-    status: 'resting',
-    expiresAt: NOW - 1,
-    sourcePull: { ...resting.sourcePull!, deadline: Math.floor((NOW - 1) / 1000) },
-    targetPull: { ...resting.targetPull!, deadline: Math.floor((NOW - 1) / 1000) + CROSS_J_LEG_MARGIN },
-  });
-  const sweepState = state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, expiredRoute);
-  addPull(sweepState, SOURCE_USER, expiredRoute, 'source');
-  addSourceOffer(sweepState, expiredRoute);
+  // Wake after the source deadline without rewriting a signed route or its pull IDs.
+  const resting: CrossJurisdictionSwapRoute = { ...preparedRoute(), status: 'resting' };
+  const sweepState = state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, resting);
+  addPull(sweepState, SOURCE_USER, resting, 'source');
+  addSourceOffer(sweepState, resting);
+  const { source } = parseCrossJDeadlines(resting);
+  sweepState.timestamp = unixSToUnixMs(toUnixS(source + 1));
   cases.push(await runCase(
     'orderbookSweepCrossJurisdiction',
     sweepState,

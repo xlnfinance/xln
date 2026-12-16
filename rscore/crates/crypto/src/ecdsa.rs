@@ -14,6 +14,42 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 const RECOVERY_PROFILE_RECENT_INPUTS: usize = 2_048;
+const RECOVERY_CACHE_SLOTS: usize = 8_192;
+
+#[derive(Clone, Copy)]
+struct CachedRecovery {
+    valid: bool,
+    digest: [u8; 32],
+    signature: [u8; 65],
+    address: [u8; 20],
+}
+
+impl CachedRecovery {
+    const EMPTY: Self = Self {
+        valid: false,
+        digest: [0; 32],
+        signature: [0; 65],
+        address: [0; 20],
+    };
+}
+
+#[inline]
+fn recovery_cache_slot(digest: &[u8; 32], signature: &[u8; 65]) -> usize {
+    let d = u64::from_le_bytes([
+        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+    ]);
+    let s = u64::from_le_bytes([
+        signature[0],
+        signature[1],
+        signature[2],
+        signature[3],
+        signature[4],
+        signature[5],
+        signature[6],
+        signature[7],
+    ]);
+    ((d ^ s.rotate_left(17)) as usize) & (RECOVERY_CACHE_SLOTS - 1)
+}
 
 /// Transient per-thread evidence for locating repeated ECDSA recovery work.
 ///
@@ -72,6 +108,8 @@ impl EcdsaRecoveryProfile {
 
 std::thread_local! {
     static ECDSA_RECOVERY_PROFILE: RefCell<EcdsaRecoveryProfile> = RefCell::default();
+    static ECDSA_RECOVERY_CACHE: RefCell<Box<[CachedRecovery]>> =
+        RefCell::new(vec![CachedRecovery::EMPTY; RECOVERY_CACHE_SLOTS].into_boxed_slice());
 }
 
 fn recovery_profile_enabled() -> bool {
@@ -124,15 +162,37 @@ pub fn address_of_public_key(public_key: &secp256k1::PublicKey) -> [u8; 20] {
 pub fn recover_signer_address(digest: &[u8; 32], signature: &[u8; 65]) -> Option<[u8; 20]> {
     let profiling = recovery_profile_enabled();
     let started = profiling.then(Instant::now);
-    let result = (|| {
-        let recovery =
-            RecoveryId::try_from(i32::from(normalize_recovery_byte(signature[64])?)).ok()?;
-        let recoverable = RecoverableSignature::from_compact(&signature[..64], recovery).ok()?;
-        let recovered = verify_context()
-            .recover_ecdsa(Message::from_digest(*digest), &recoverable)
-            .ok()?;
-        Some(address_of_public_key(&recovered))
-    })();
+    let slot = recovery_cache_slot(digest, signature);
+    let cached = ECDSA_RECOVERY_CACHE.with(|cache| {
+        let entry = &cache.borrow()[slot];
+        (entry.valid && &entry.digest == digest && &entry.signature == signature)
+            .then_some(entry.address)
+    });
+    let result = if let Some(address) = cached {
+        Some(address)
+    } else {
+        let recovered = (|| {
+            let recovery =
+                RecoveryId::try_from(i32::from(normalize_recovery_byte(signature[64])?)).ok()?;
+            let recoverable =
+                RecoverableSignature::from_compact(&signature[..64], recovery).ok()?;
+            let recovered = verify_context()
+                .recover_ecdsa(Message::from_digest(*digest), &recoverable)
+                .ok()?;
+            Some(address_of_public_key(&recovered))
+        })();
+        if let Some(address) = recovered {
+            ECDSA_RECOVERY_CACHE.with(|cache| {
+                cache.borrow_mut()[slot] = CachedRecovery {
+                    valid: true,
+                    digest: *digest,
+                    signature: *signature,
+                    address,
+                };
+            });
+        }
+        recovered
+    };
     if let Some(started) = started {
         let wall_nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         ECDSA_RECOVERY_PROFILE.with(|profile| {
@@ -226,5 +286,24 @@ mod tests {
             hex::encode(address_of_private_key(&private_key).expect("address")),
             "8993c66ca61106471efbaae153d3be7200185caa",
         );
+    }
+
+    #[test]
+    fn recovery_cache_preserves_exact_valid_and_invalid_outcomes() {
+        let private_key = [0x42_u8; 32];
+        let digest = [0x11_u8; 32];
+        let expected = address_of_private_key(&private_key).expect("address");
+        let signature = sign_digest(&private_key, &digest).expect("signature");
+        assert_eq!(recover_signer_address(&digest, &signature), Some(expected));
+        assert_eq!(recover_signer_address(&digest, &signature), Some(expected));
+        let mut mutated_digest = digest;
+        mutated_digest[0] ^= 0x01;
+        assert_ne!(
+            recover_signer_address(&mutated_digest, &signature),
+            Some(expected)
+        );
+        let mut bad_recovery = signature;
+        bad_recovery[64] = 9;
+        assert_eq!(recover_signer_address(&digest, &bad_recovery), None);
     }
 }

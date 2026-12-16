@@ -3,13 +3,13 @@
 use num_bigint::BigInt;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
-use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use xln_rscore_protocol::msgpack_wire::{MsgPackWireError, MsgPackWriter};
 
 use super::RuntimeTransportError;
 
 mod tagged;
+#[cfg(test)]
+mod vectors;
 
 const RECORD_BASE: u8 = 0x40;
 const RECORD_LIMIT: usize = 64;
@@ -29,7 +29,7 @@ pub(super) fn map_wire_error(error: MsgPackWireError) -> RuntimeTransportError {
 struct Encoder {
     writer: MsgPackWriter,
     shapes: Vec<Vec<String>>,
-    shape_indexes: HashMap<u64, Vec<usize>>,
+    shape_hashes: [u64; RECORD_LIMIT],
 }
 
 impl Encoder {
@@ -37,15 +37,23 @@ impl Encoder {
         Self {
             writer: MsgPackWriter::new(),
             shapes: Vec::new(),
-            shape_indexes: HashMap::new(),
+            shape_hashes: [0; RECORD_LIMIT],
         }
     }
 
     fn new_framed() -> Self {
         Self {
-            writer: MsgPackWriter::with_prefix(STORAGE_MAGIC),
+            writer: MsgPackWriter::with_prefix_capacity(STORAGE_MAGIC, 2048),
             shapes: Vec::new(),
-            shape_indexes: HashMap::new(),
+            shape_hashes: [0; RECORD_LIMIT],
+        }
+    }
+
+    fn new_framed_with_capacity(capacity: usize) -> Self {
+        Self {
+            writer: MsgPackWriter::with_prefix_capacity(STORAGE_MAGIC, capacity),
+            shapes: Vec::new(),
+            shape_hashes: [0; RECORD_LIMIT],
         }
     }
 
@@ -63,28 +71,49 @@ impl Encoder {
         if let Some(kind) = object.get("__xlnType").and_then(Value::as_str) {
             return self.tagged(object, kind);
         }
-        if object.keys().all(|key| key.is_ascii()) {
-            return self.object_map(object);
+        // ASCII map order is already UTF-16 order. Hash keys during that
+        // check, but always compare the full shape before reusing a record.
+        let mut h = 0xcbf29ce484222325_u64;
+        for key in object.keys() {
+            if !key.is_ascii() {
+                let mut ordered = object.iter().collect::<Vec<_>>();
+                ordered.sort_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
+                return self.object_entries(&ordered);
+            }
+            for &b in key.as_bytes() {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x100000001b3);
+            }
+            h ^= 0xff;
+            h = h.wrapping_mul(0x100000001b3);
         }
-        let mut ordered = object.iter().collect::<Vec<_>>();
-        ordered.sort_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
-        self.object_entries(&ordered)
+        self.object_map(object, h)
+    }
+
+    fn find_shape_str<'a>(
+        &self,
+        shape_hash: u64,
+        keys: impl Iterator<Item = &'a str> + Clone,
+    ) -> Option<usize> {
+        for (index, &candidate_hash) in self.shape_hashes[..self.shapes.len()].iter().enumerate() {
+            if candidate_hash == shape_hash
+                && self.shapes[index]
+                    .iter()
+                    .map(String::as_str)
+                    .eq(keys.clone())
+            {
+                return Some(index);
+            }
+        }
+        None
     }
 
     fn object_map(
         &mut self,
         object: &serde_json::Map<String, Value>,
+        shape_hash: u64,
     ) -> Result<(), RuntimeTransportError> {
-        let shape_hash = shape_hash(object.keys().map(String::as_str));
-        let existing = self.shape_indexes.get(&shape_hash).and_then(|indexes| {
-            indexes.iter().copied().find(|index| {
-                self.shapes[*index]
-                    .iter()
-                    .map(String::as_str)
-                    .eq(object.keys().map(String::as_str))
-            })
-        });
-        if let Some(index) = existing {
+        if let Some(index) = self.find_shape_str(shape_hash, object.keys().map(String::as_str)) {
             self.writer.push(RECORD_BASE + index as u8);
         } else {
             self.define_object_shape(object.keys().cloned().collect(), shape_hash)?;
@@ -100,15 +129,9 @@ impl Encoder {
         ordered: &[(&String, &Value)],
     ) -> Result<(), RuntimeTransportError> {
         let shape_hash = shape_hash(ordered.iter().map(|(key, _)| key.as_str()));
-        let existing = self.shape_indexes.get(&shape_hash).and_then(|indexes| {
-            indexes.iter().copied().find(|index| {
-                self.shapes[*index]
-                    .iter()
-                    .map(String::as_str)
-                    .eq(ordered.iter().map(|(key, _)| key.as_str()))
-            })
-        });
-        if let Some(index) = existing {
+        if let Some(index) =
+            self.find_shape_str(shape_hash, ordered.iter().map(|(key, _)| key.as_str()))
+        {
             self.writer.push(RECORD_BASE + index as u8);
         } else {
             self.define_object_shape(
@@ -124,12 +147,7 @@ impl Encoder {
 
     fn object_header(&mut self, keys: &[String]) -> Result<(), RuntimeTransportError> {
         let shape_hash = shape_hash(keys.iter().map(String::as_str));
-        if let Some(index) = self.shape_indexes.get(&shape_hash).and_then(|indexes| {
-            indexes
-                .iter()
-                .copied()
-                .find(|index| self.shapes[*index].as_slice() == keys)
-        }) {
+        if let Some(index) = self.find_shape_str(shape_hash, keys.iter().map(String::as_str)) {
             self.writer.push(RECORD_BASE + index as u8);
         } else {
             self.define_object_shape(keys.to_vec(), shape_hash)?;
@@ -150,11 +168,8 @@ impl Encoder {
         self.writer
             .write_record_def(record, &keys)
             .map_err(map_wire_error)?;
+        self.shape_hashes[index] = shape_hash;
         self.shapes.push(keys);
-        self.shape_indexes
-            .entry(shape_hash)
-            .or_default()
-            .push(index);
         Ok(())
     }
 
@@ -194,11 +209,16 @@ impl Encoder {
 }
 
 fn shape_hash<'a>(keys: impl Iterator<Item = &'a str>) -> u64 {
-    let mut hasher = DefaultHasher::new();
+    let mut h = 0xcbf29ce484222325_u64;
     for key in keys {
-        key.hash(&mut hasher);
+        for &b in key.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(0x100000001b3);
     }
-    hasher.finish()
+    h
 }
 
 pub(super) fn required_text<'a>(
@@ -267,7 +287,13 @@ pub(crate) fn encode_and_hash_framed_runtime_frame(
         .map(|(key, _)| (*key).clone())
         .collect::<Vec<_>>();
     stored_keys.push("frameHash".into());
-    let mut stored = Encoder::new_framed();
+    let entity_input_count = fields
+        .get("runtimeInput")
+        .and_then(|input| input.get("entityInputs"))
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let estimated_bytes = 4_096 + entity_input_count.saturating_mul(3_072);
+    let mut stored = Encoder::new_framed_with_capacity(estimated_bytes);
     stored.object_header(&stored_keys)?;
     let mut value_ranges = Vec::with_capacity(ordered.len());
     for (_, value) in &ordered {

@@ -2,6 +2,26 @@ use super::auth::AdapterAuthConfig;
 use serde_json::Value;
 use std::io::Read;
 
+/// Read one object through EOF. Never surface decoder diagnostics containing
+/// bytes from the secret pipe. A serde struct alone also accepts JSON arrays.
+pub fn read_child_secret_object<T: serde::de::DeserializeOwned>(
+    reader: impl Read,
+) -> Result<T, String> {
+    const LIMIT: usize = 64 * 1024;
+    let mut bytes = Vec::new();
+    reader
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "CHILD_SECRET_READ")?;
+    if bytes.is_empty() || bytes.len() > LIMIT {
+        return Err("CHILD_SECRET_PAYLOAD_SIZE_INVALID".into());
+    }
+    if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err("CHILD_SECRET_PAYLOAD_INVALID".into());
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "CHILD_SECRET_PAYLOAD_INVALID".into())
+}
+
 /// The existing managed-child private stdin pipe remains the only inherited
 /// secret channel. Never publish capability seeds in argv, environment or WAL.
 pub fn inherited_auth(
@@ -14,17 +34,7 @@ pub fn inherited_auth(
     if fd.trim() != "0" {
         return Err("CHILD_SECRET_FD_INVALID".into());
     }
-    let mut bytes = Vec::new();
-    std::io::stdin()
-        .lock()
-        .take(65537)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("CHILD_SECRET_READ:{e}"))?;
-    if bytes.is_empty() || bytes.len() > 65536 {
-        return Err("CHILD_SECRET_PAYLOAD_SIZE_INVALID".into());
-    }
-    let payload: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "CHILD_SECRET_PAYLOAD_INVALID")?;
+    let payload: Value = read_child_secret_object(std::io::stdin().lock())?;
     let inherited = payload["runtimeSeed"]
         .as_str()
         .ok_or("CHILD_SECRET_RUNTIME_SEED_MISSING")?
@@ -34,8 +44,17 @@ pub fn inherited_auth(
     }
     let seed = payload["radapterAuthSeed"]
         .as_str()
-        .ok_or("CHILD_SECRET_AUTH_SEED_MISSING")?
-        .trim();
+        .ok_or("CHILD_SECRET_AUTH_SEED_MISSING")?;
+    auth_from_seed(seed, runtime_seed, runtime_id).map(Some)
+}
+
+/// A managed native hub has already consumed its pipe during initialization.
+pub fn auth_from_seed(
+    seed: &str,
+    runtime_seed: &str,
+    runtime_id: &str,
+) -> Result<AdapterAuthConfig, String> {
+    let seed = seed.trim();
     if seed.is_empty() {
         return Err("RADAPTER_AUTH_SEED_REQUIRED".into());
     }
@@ -74,7 +93,6 @@ pub fn inherited_auth(
         audience.as_deref(),
         ttl,
     )
-    .map(Some)
 }
 
 /// The decoder expands each operator base over committed J names, as native restart does.
@@ -156,7 +174,6 @@ mod tests {
                         "entityTxs":[{"type":"chat","data":{"from":fixture["expectedOwners"][0]["signerId"],"message":"historical dual-J"}}]
                     })).unwrap()],
                     timestamp: 1,
-                    finalized_j_height: 0,
                 },
                 &mut xln_rscore_runtime::CanonicalEntityInfraMaterializer::new(),
             )

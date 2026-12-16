@@ -47,6 +47,19 @@ pub(crate) fn batch_op_count(batch: &JBatch) -> usize {
         + batch.hash_ladder_registrations.len()
 }
 
+/// Peers decide how much dispute work and public evidence exists, so the draft
+/// is a queue that holds any amount of it and `take_broadcast_batch` sends what
+/// fits. Only our own ordinary work, which never shares that broadcast, needs
+/// room here. Parity target: `requireBatchRoom` (core/jurisdiction/machine/batch/limits.ts).
+pub(crate) fn ordinary_batch_is_full(batch: &JBatch) -> bool {
+    let dispute_ops = batch.dispute_starts.len()
+        + batch.counter_disputes.len()
+        + batch.dispute_finalizations.len()
+        + batch.reveal_secrets.len()
+        + batch.hash_ladder_registrations.len();
+    batch_op_count(batch) - dispute_ops >= super::encode::MAX_BATCH_OPS
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReserveToReserve {
     pub receiving_entity: Word,
@@ -312,8 +325,32 @@ pub struct JBatchState {
     pub status: JBatchStatus,
     pub sent_batch: Option<SentJBatch>,
     pub recovery_batches: Vec<JBatch>,
+    /// Signed batches replaced while their nonce was free. The contract takes them from anyone, so each
+    /// stays minable until the chain spends that nonce.
+    pub superseded_batches: Vec<SentJBatch>,
     pub auto_broadcast_draft: bool,
     pub entity_nonce: Option<u64>,
+}
+
+impl JBatchState {
+    /// New work only opens an idle draft; it never changes a sent or failed one.
+    pub(crate) fn note_draft_work(&mut self) {
+        if self.status == JBatchStatus::Empty {
+            self.status = JBatchStatus::Accumulating;
+        }
+    }
+
+    /// Queue a preimage that the draft does not hold yet.
+    pub(crate) fn add_secret_reveal(&mut self, transformer: [u8; 20], secret: Word) {
+        let reveal = SecretReveal {
+            transformer,
+            secret,
+        };
+        if !self.batch.reveal_secrets.contains(&reveal) {
+            self.batch.reveal_secrets.push(reveal);
+            self.note_draft_work();
+        }
+    }
 }
 
 impl Default for JBatchState {
@@ -327,6 +364,7 @@ impl Default for JBatchState {
             status: JBatchStatus::Empty,
             sent_batch: None,
             recovery_batches: Vec::new(),
+            superseded_batches: Vec::new(),
             auto_broadcast_draft: false,
             entity_nonce: None,
         }

@@ -458,17 +458,6 @@ impl AccountState {
     }
 
     /// Every requested collateral amount in ascending token order.
-    ///
-    /// The parent Entity derives its runnable rebalance work index from the
-    /// exact Account leaf. Exposing the resident values avoids a parallel
-    /// scheduler cache or a checkpoint-only projection.
-    pub fn requested_rebalance_amounts(&self) -> impl Iterator<Item = &num_bigint::BigInt> {
-        self.requested_rebalance
-            .iter()
-            .flat_map(|amounts| amounts.iter())
-            .map(|(_, amount)| amount)
-    }
-
     pub fn requested_rebalance_entries(
         &self,
     ) -> Result<Vec<(TokenId, num_bigint::BigInt)>, StateError> {
@@ -1087,6 +1076,11 @@ impl AccountReplica {
     /// said.
     pub fn forget_envelope_field(&mut self, name: &str) {
         Arc::make_mut(&mut self.envelope).forget_field(name);
+    }
+
+    pub(crate) fn keep_private_fields_of(&mut self, live: &Self) {
+        self.envelope = Arc::clone(&live.envelope);
+        self.clause_evaluator = live.clause_evaluator;
     }
 
     pub(crate) fn set_envelope_field(

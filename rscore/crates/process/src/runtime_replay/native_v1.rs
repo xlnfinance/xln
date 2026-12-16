@@ -53,6 +53,11 @@ pub struct NativeV1ReplayMetrics {
     pub committer_idle: Duration,
     pub accounts_root: String,
     pub transcript_digest: String,
+    pub runtime_frame_hash: String,
+    pub frame_sequence_digest: String,
+    pub metadata_digest: String,
+    pub entity_event_digest: String,
+    pub entity_effect_digest: String,
     pub apply_profile: xln_rscore_runtime::RuntimeApplyPhaseProfile,
     pub account_phase_metrics: Vec<xln_rscore_batch::AccountPhaseMetric>,
 }
@@ -174,12 +179,35 @@ fn replay_routes(
     .map_err(|error| format!("NATIVE_REPLAY_ROUTES:{error}"))
 }
 
+/// Same domains and lowercase 0x-prefixed digest strings as the TS
+/// transition oracle in hlt/parity/native-wal/verify.ts. These independent
+/// streams make the event, effect and replica metadata comparisons explicit.
+struct NativeTranscript {
+    transitions: Sha256,
+    events: Sha256,
+    effects: Sha256,
+    frames: Sha256,
+    metadata: Sha256,
+}
+
+impl NativeTranscript {
+    fn new() -> Self {
+        Self {
+            transitions: Sha256::new(),
+            frames: Sha256::new_with_prefix(b"xln.hlt.native-wal.frames.v1\0"),
+            events: Sha256::new_with_prefix(b"xln.hlt.native-wal.events.v1\0"),
+            effects: Sha256::new_with_prefix(b"xln.hlt.native-wal.effects.v1\0"),
+            metadata: Sha256::new_with_prefix(b"xln.hlt.native-wal.metadata.v1\0"),
+        }
+    }
+}
+
 fn replay_frame(
     source: &mut NativeRuntimeStore,
     processor: &mut DurableRuntimeProcessor,
     height: u64,
     metrics: &mut NativeV1ReplayMetrics,
-    transcript: &mut Sha256,
+    evidence: &mut NativeTranscript,
 ) -> Result<(), String> {
     let source_decode_started = Instant::now();
     let source_frame = source
@@ -187,12 +215,7 @@ fn replay_frame(
         .map_err(|error| format!("NATIVE_REPLAY_SOURCE:{height}:{error}"))?;
     let source_frame = concrete_wal_source_from_native(source_frame)
         .map_err(|error| format!("NATIVE_REPLAY_SOURCE:{height}:{error}"))?;
-    let finalized_j_height = processor
-        .replica()
-        .map_err(|error| format!("NATIVE_REPLAY_REPLICA:{height}:{error}"))?
-        .state
-        .finalized_j_height;
-    let decoded = decode_concrete_runtime_wal_frame(&source_frame, finalized_j_height)
+    let decoded = decode_concrete_runtime_wal_frame(&source_frame)
         .map_err(|error| format!("NATIVE_REPLAY_DECODE:{height}:{error}"))?;
     metrics.direct_payments = metrics
         .direct_payments
@@ -215,6 +238,23 @@ fn replay_frame(
         .as_ref()
         .ok_or_else(|| format!("NATIVE_REPLAY_COMMITMENTS:{height}"))?;
     assert_source_commitments(height, &source_frame, commitments)?;
+    evidence
+        .events
+        .update(hex(&commitments.events_parity_digest));
+    evidence
+        .effects
+        .update(hex(&commitments.entity_effects_parity_digest));
+    evidence
+        .metadata
+        .update(hex(&commitments.replica_meta_digest));
+    metrics.runtime_frame_hash = hex(&commitments.runtime_frame_hash);
+    // Fixed-width triples from the verified replay, including empty frames.
+    evidence.frames.update(&metrics.runtime_frame_hash);
+    evidence.frames.update(hex(&commitments.post_state_hash));
+    evidence
+        .frames
+        .update(hex(&commitments.runtime_outputs_digest));
+    let transcript = &mut evidence.transitions;
     transcript.update(height.to_be_bytes());
     transcript.update(commitments.runtime_frame_hash);
     transcript.update(commitments.post_state_hash);
@@ -244,7 +284,9 @@ fn replay_frame(
     metrics.apply += report.timings.apply;
     metrics.projection += report.timings.projection;
     add_wall_decomposition(metrics, &report);
-    metrics.accounts_root = hex(&sole_entity_commitment(commitments)?.accounts_root);
+    if !commitments.entities.is_empty() {
+        metrics.accounts_root = hex(&sole_entity_commitment(commitments)?.accounts_root);
+    }
     metrics.verification += verification_started.elapsed();
     Ok(())
 }
@@ -323,10 +365,15 @@ pub fn replay_native_v1(
         committer_idle: Duration::ZERO,
         accounts_root: String::new(),
         transcript_digest: String::new(),
+        runtime_frame_hash: String::new(),
+        entity_event_digest: String::new(),
+        entity_effect_digest: String::new(),
+        frame_sequence_digest: String::new(),
+        metadata_digest: String::new(),
         apply_profile: xln_rscore_runtime::RuntimeApplyPhaseProfile::default(),
         account_phase_metrics: Vec::new(),
     };
-    let mut transcript = Sha256::new();
+    let mut transcript = NativeTranscript::new();
     let started = Instant::now();
     for height in 1..=source_height {
         replay_frame(
@@ -360,7 +407,11 @@ pub fn replay_native_v1(
         ));
     }
     metrics.accounts_root = hex(&sole_entity_state(replica)?.accounts_root);
-    metrics.transcript_digest = hex(&transcript.finalize());
+    metrics.transcript_digest = hex(&transcript.transitions.finalize());
+    metrics.entity_event_digest = hex(&transcript.events.finalize());
+    metrics.entity_effect_digest = hex(&transcript.effects.finalize());
+    metrics.frame_sequence_digest = hex(&transcript.frames.finalize());
+    metrics.metadata_digest = hex(&transcript.metadata.finalize());
     metrics.account_phase_metrics = sole_entity_replica(replica)?
         .accounts
         .account_phase_metrics();

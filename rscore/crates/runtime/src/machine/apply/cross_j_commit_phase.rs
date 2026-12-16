@@ -166,98 +166,72 @@ fn work_author(
     }
 }
 
+type PositionedWork = VecDeque<(usize, EntityPendingWork)>;
+
 pub(super) struct CommitPhaseWorkSelection {
+    /// The transactions of the next attempt. A committed frame takes all of them.
     pub(super) selected: VecDeque<EntityPendingWork>,
     selected_positions: VecDeque<usize>,
-    deferred: VecDeque<(usize, EntityPendingWork)>,
+    /// Stays queued for a later frame.
+    deferred: PositionedWork,
+    /// Refused in this flush, oldest first.
+    refused: PositionedWork,
 }
 
 impl CommitPhaseWorkSelection {
-    /// Evict one outer command while retaining positional order of every survivor.
-    pub(super) fn evict_selected(&mut self, index: usize) -> Result<(), RuntimeMachineError> {
-        if index >= self.selected.len() || self.selected.len() != self.selected_positions.len() {
-            return Err(RuntimeMachineError::InputCountOverflow);
-        }
-        self.selected.remove(index);
-        self.selected_positions.remove(index);
+    pub(super) fn remove_selected(
+        &mut self,
+        index: usize,
+    ) -> Result<(usize, EntityPendingWork), RuntimeMachineError> {
+        self.selected_positions
+            .remove(index)
+            .zip(self.selected.remove(index))
+            .ok_or(RuntimeMachineError::InputCountOverflow)
+    }
+
+    pub(super) fn refuse_selected(&mut self, index: usize) -> Result<(), RuntimeMachineError> {
+        let refused = self.remove_selected(index)?;
+        self.refused.push_back(refused);
         Ok(())
     }
 
     /// Move one selected work item to the next frame instead of dropping it.
-    /// `evict_selected` retires rejected work; a frame-shape refusal is not the
+    /// `refuse_selected` retires rejected work; a frame-shape refusal is not the
     /// sender's fault, so the row returns to the Entity mempool in its original
     /// position through `into_remaining` and is proposed again once the board
     /// activation it collided with is committed.
     pub(super) fn defer_selected(&mut self, index: usize) -> Result<(), RuntimeMachineError> {
-        if index >= self.selected.len() || self.selected.len() != self.selected_positions.len() {
-            return Err(RuntimeMachineError::InputCountOverflow);
-        }
-        let work = self
-            .selected
-            .remove(index)
-            .ok_or(RuntimeMachineError::InputCountOverflow)?;
-        let position = self
-            .selected_positions
-            .remove(index)
-            .ok_or(RuntimeMachineError::InputCountOverflow)?;
+        let work = self.remove_selected(index)?;
         let at = self
             .deferred
-            .partition_point(|(deferred_position, _)| *deferred_position < position);
-        self.deferred.insert(at, (position, work));
+            .partition_point(|(position, _)| *position < work.0);
+        self.deferred.insert(at, work);
         Ok(())
     }
 
-    pub(super) fn consume_selected_prefix(
-        &mut self,
-        count: usize,
-    ) -> Result<(), RuntimeMachineError> {
-        if count > self.selected_positions.len() {
-            return Err(RuntimeMachineError::InputCountOverflow);
+    /// Cut the attempt to its first `count` transactions. Its next round starts from that prefix.
+    pub(super) fn keep_prefix(&mut self, count: usize) -> Result<(), RuntimeMachineError> {
+        while self.selected.len() > count {
+            self.defer_selected(self.selected.len() - 1)?;
         }
-        self.selected_positions.drain(..count);
         Ok(())
     }
 
-    pub(super) fn into_remaining(self) -> Result<VecDeque<EntityPendingWork>, RuntimeMachineError> {
-        if self.selected.len() != self.selected_positions.len() {
-            return Err(RuntimeMachineError::InputCountOverflow);
-        }
-        let mut selected = self
-            .selected_positions
-            .into_iter()
-            .zip(self.selected)
-            .collect::<VecDeque<_>>();
-        let mut deferred = self.deferred;
-        let mut remaining = VecDeque::new();
-        while let (Some((selected_position, _)), Some((deferred_position, _))) =
-            (selected.front(), deferred.front())
-        {
-            if selected_position == deferred_position {
-                return Err(RuntimeMachineError::EntityCommandContext(
-                    "CROSS_J_COMMIT_PHASE_POSITION_COLLISION".into(),
-                ));
-            }
-            let source = if selected_position < deferred_position {
-                &mut selected
-            } else {
-                &mut deferred
-            };
-            remaining.push_back(pop_positioned_work(source)?);
-        }
-        remaining.extend(selected.into_iter().map(|(_, work)| work));
-        remaining.extend(deferred.into_iter().map(|(_, work)| work));
-        Ok(remaining)
+    /// The queue after a committed frame, or after a flush that refused a whole local command.
+    pub(super) fn into_remaining(self) -> VecDeque<EntityPendingWork> {
+        self.deferred.into_iter().map(|(_, work)| work).collect()
     }
-}
 
-fn pop_positioned_work(
-    work: &mut VecDeque<(usize, EntityPendingWork)>,
-) -> Result<EntityPendingWork, RuntimeMachineError> {
-    work.pop_front().map(|(_, work)| work).ok_or_else(|| {
-        RuntimeMachineError::EntityCommandContext(
-            "CROSS_J_COMMIT_PHASE_POSITIONED_WORK_MISSING".into(),
-        )
-    })
+    /// The queue after a flush that refused everything it tried. A flush without a frame leaves no
+    /// trace, so only its last refusal counts, and the next one tries the others again.
+    pub(super) fn into_retry(mut self) -> VecDeque<EntityPendingWork> {
+        self.refused.pop_back();
+        self.deferred.extend(self.refused);
+        self.deferred
+            .make_contiguous()
+            .sort_by_key(|(position, _)| *position);
+        self.deferred.into_iter().map(|(_, work)| work).collect()
+    }
 }
 
 pub(super) fn select_commit_phase_work(
@@ -270,6 +244,7 @@ pub(super) fn select_commit_phase_work(
             selected_positions: (0..work.len()).collect(),
             selected: work,
             deferred: VecDeque::new(),
+            refused: VecDeque::new(),
         });
     }
     let mut selected = VecDeque::new();
@@ -299,6 +274,7 @@ pub(super) fn select_commit_phase_work(
         selected,
         selected_positions,
         deferred,
+        refused: VecDeque::new(),
     })
 }
 

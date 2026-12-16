@@ -559,6 +559,30 @@ fn validate_frame(frame: &RuntimeFrameCommit) -> Result<ValidatedRuntimeFrame, N
     Ok(validated)
 }
 
+impl EncodedRuntimeFrame {
+    pub(crate) fn validate_resident_values(&self) -> Result<(), NativeStorageError> {
+        let frame = &self.commit;
+        if self
+            .resident_output_values
+            .as_ref()
+            .is_some_and(|values| values.len() != frame.outputs.len())
+        {
+            return Err(NativeStorageError::DurableToken(frame.height));
+        }
+        #[cfg(debug_assertions)]
+        if let Some(values) = &self.resident_output_values {
+            for (value, bytes) in values.iter().zip(&frame.outputs) {
+                let rebuilt = crate::transport::msgpack::encode_framed(value)
+                    .map_err(|_| NativeStorageError::DurableToken(frame.height))?;
+                if &rebuilt != bytes {
+                    return Err(NativeStorageError::DurableToken(frame.height));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn validate_encoded_frame(encoded: &EncodedRuntimeFrame) -> Result<(), NativeStorageError> {
     let frame = &encoded.commit;
     let validated = &encoded.validated;
@@ -577,23 +601,7 @@ fn validate_encoded_frame(encoded: &EncodedRuntimeFrame) -> Result<(), NativeSto
     {
         return Err(NativeStorageError::DurableToken(frame.height));
     }
-    if encoded
-        .resident_output_values
-        .as_ref()
-        .is_some_and(|values| values.len() != frame.outputs.len())
-    {
-        return Err(NativeStorageError::DurableToken(frame.height));
-    }
-    #[cfg(debug_assertions)]
-    if let Some(values) = &encoded.resident_output_values {
-        for (value, bytes) in values.iter().zip(&frame.outputs) {
-            let rebuilt = crate::transport::msgpack::encode_framed(value)
-                .map_err(|_| NativeStorageError::DurableToken(frame.height))?;
-            if &rebuilt != bytes {
-                return Err(NativeStorageError::DurableToken(frame.height));
-            }
-        }
-    }
+    encoded.validate_resident_values()?;
     if frame.outputs.len() > MAX_OUTPUT_ROWS {
         return Err(NativeStorageError::OutputCount(frame.outputs.len()));
     }

@@ -12,7 +12,8 @@
         "selectedTxDigests": [
           "0x263dc0d1640e9df8f5412a73f381db95acd2d2b7ee3c9f0247aa8789f343df45",
           "0x6644644e0dbff4c4b8e607617d51161319699bfec9f9649827e511065cc38a95"
-        ]
+        ],
+        "work": true
       },
       "localMempool": [
         "pull:b",
@@ -38,7 +39,8 @@
         "selectedTxDigests": [
           "0xf3503d9b374edd59c5b653d41ad369cd7d961489cda76c118315804b83542db2",
           "0x16537ccc10ebbf66eba93272e3ff8b8b952425b66c1fbabb701d3c364478abb6"
-        ]
+        ],
+        "work": true
       },
       "localMempool": [
         "pull:a",
@@ -60,7 +62,8 @@
       "expected": {
         "kind": "wait",
         "selected": [],
-        "selectedTxDigests": []
+        "selectedTxDigests": [],
+        "work": false
       },
       "localMempool": [
         "pull:a",
@@ -81,7 +84,8 @@
         ],
         "selectedTxDigests": [
           "0x608da7100c94c74698c849d293208b94534a3f90a971a8b244e0ec6e2a178ff4"
-        ]
+        ],
+        "work": true
       },
       "localMempool": [
         "pull:role"
@@ -101,7 +105,8 @@
         ],
         "selectedTxDigests": [
           "0x608da7100c94c74698c849d293208b94534a3f90a971a8b244e0ec6e2a178ff4"
-        ]
+        ],
+        "work": true
       },
       "localMempool": [
         "pull:role"
@@ -121,7 +126,8 @@
         ],
         "selectedTxDigests": [
           "0x432a2082e0d1a161151d84dfe365634fffdba0f8adfcdf8b88b1da153956f35e"
-        ]
+        ],
+        "work": true
       },
       "localMempool": [
         "pull:role"
@@ -141,7 +147,8 @@
         ],
         "selectedTxDigests": [
           "0x432a2082e0d1a161151d84dfe365634fffdba0f8adfcdf8b88b1da153956f35e"
-        ]
+        ],
+        "work": true
       },
       "localMempool": [
         "pull:role"
@@ -150,6 +157,657 @@
       "name": "role-target-user",
       "siblingMempool": [
         "pull:role"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0xcb8ebf98f928de82cb6d1e0b36e118d8b65fafebd98a896d870a1ab8772e12cc",
+        "kind": "selected",
+        "selected": [
+          "pull:b",
+          "offer:b"
+        ],
+        "selectedTxDigests": [
+          "0xf3503d9b374edd59c5b653d41ad369cd7d961489cda76c118315804b83542db2",
+          "0x16537ccc10ebbf66eba93272e3ff8b8b952425b66c1fbabb701d3c364478abb6"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "pull:a-big",
+        "offer:a-big",
+        "pull:b",
+        "offer:b"
+      ],
+      "localRole": "source-hub",
+      "localRoom": 999,
+      "name": "spent-local-room-skips-to-the-next-order",
+      "siblingMempool": [
+        "pull:a-big",
+        "pull:b"
+      ],
+      "siblingRoom": 2000
+    },
+    {
+      "expected": {
+        "frameHash": "0xcb8ebf98f928de82cb6d1e0b36e118d8b65fafebd98a896d870a1ab8772e12cc",
+        "kind": "selected",
+        "selected": [
+          "pull:b",
+          "offer:b"
+        ],
+        "selectedTxDigests": [
+          "0xf3503d9b374edd59c5b653d41ad369cd7d961489cda76c118315804b83542db2",
+          "0x16537ccc10ebbf66eba93272e3ff8b8b952425b66c1fbabb701d3c364478abb6"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "pull:a-big",
+        "offer:a-big",
+        "pull:b",
+        "offer:b"
+      ],
+      "localRole": "source-hub",
+      "localRoom": 1000,
+      "name": "spent-sibling-room-skips-to-the-next-order",
+      "siblingMempool": [
+        "pull:a-big",
+        "pull:b"
+      ],
+      "siblingRoom": 1999
+    },
+    {
+      "expected": {
+        "frameHash": "0x14a6f399dd214c4b9c5efbb0f3891304d194bf1b3685071fa7c9617bfcb0a1a3",
+        "kind": "selected",
+        "selected": [
+          "pull:a-big",
+          "offer:a-big"
+        ],
+        "selectedTxDigests": [
+          "0x162c323f5a9b24af3ba793ee847c11020d9d22e40a1dedab9c61b5988ca09aaf",
+          "0x78adf1d10b3f9943c85c9ebbf56b393ce0407a6d97dc2b3b00122ebc928964f5"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "pull:a-big",
+        "offer:a-big",
+        "pull:b",
+        "offer:b"
+      ],
+      "localRole": "source-hub",
+      "localRoom": 1000,
+      "name": "exact-room-on-both-siblings-fits",
+      "siblingMempool": [
+        "pull:a-big",
+        "pull:b"
+      ],
+      "siblingRoom": 2000
+    },
+    {
+      "expected": {
+        "kind": "wait",
+        "selected": [],
+        "selectedTxDigests": [],
+        "work": false
+      },
+      "localMempool": [
+        "pull:a-big",
+        "offer:a-big",
+        "pull:b",
+        "offer:b"
+      ],
+      "localRole": "source-hub",
+      "localRoom": 999,
+      "name": "sibling-pending-without-local-room-waits",
+      "siblingMempool": [
+        "pull:b"
+      ],
+      "siblingPending": [
+        "pull:a-big"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0x45eb5d3e0e9c35f6830ee7b54a601345244bfd96073616b77a1423c5e65801fe",
+        "kind": "selected",
+        "selected": [
+          "ordinary"
+        ],
+        "selectedTxDigests": [
+          "0xaf0d6f8ab8b825c0ec06b490feb45304ab21f6f3609c321adf5cb8bb22aab402"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "pull:a-big",
+        "ordinary",
+        "offer:a-big"
+      ],
+      "localRole": "source-hub",
+      "localRoom": 999,
+      "name": "waiting-opening-lets-other-work-go",
+      "siblingMempool": [
+        "pull:a-big"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0xa26e2bf22d535f148d430e0b1e4ad88ecdfd8e8b76eff666728e257b76d1d4d7",
+        "kind": "selected",
+        "selected": [
+          "submit"
+        ],
+        "selectedTxDigests": [
+          "0xd4dd575f960ad910da530f2d9c657917e75bc04bdbe81cad75a48da93eed76ba"
+        ],
+        "work": true
+      },
+      "localFrozen": true,
+      "localMempool": [
+        "pull:a",
+        "offer:a",
+        "submit"
+      ],
+      "localRole": "source-hub",
+      "name": "settlement-submission-goes-before-the-opening-it-freezes",
+      "siblingMempool": [
+        "pull:a"
+      ]
+    },
+    {
+      "expected": {
+        "kind": "wait",
+        "selected": [],
+        "selectedTxDigests": [],
+        "work": false
+      },
+      "localMempool": [
+        "pull:a",
+        "offer:a"
+      ],
+      "localRole": "source-hub",
+      "name": "frozen-sibling-holds-the-opening",
+      "siblingFrozen": true,
+      "siblingMempool": [
+        "pull:a"
+      ]
+    },
+    {
+      "expected": {
+        "kind": "wait",
+        "selected": [],
+        "selectedTxDigests": [],
+        "work": false
+      },
+      "localFrozen": true,
+      "localMempool": [
+        "pull:a",
+        "offer:a"
+      ],
+      "localRole": "source-hub",
+      "name": "sibling-pending-against-a-frozen-account-waits",
+      "siblingMempool": [],
+      "siblingPending": [
+        "pull:a"
+      ]
+    },
+    {
+      "expected": {
+        "kind": "wait",
+        "selected": [],
+        "selectedTxDigests": [],
+        "work": false
+      },
+      "localMempool": [
+        "pull:a",
+        "offer:a"
+      ],
+      "localRole": "source-hub",
+      "name": "sibling-event-holds-the-opening",
+      "siblingEvent": true,
+      "siblingMempool": [
+        "pull:a"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0xaa1bd4d309aa1f0603a3744fbf422601ccf24bc17686f92afb4ef1c21d0afec6",
+        "kind": "selected",
+        "selected": [
+          "pull:a",
+          "offer:a"
+        ],
+        "selectedTxDigests": [
+          "0x263dc0d1640e9df8f5412a73f381db95acd2d2b7ee3c9f0247aa8789f343df45",
+          "0x6644644e0dbff4c4b8e607617d51161319699bfec9f9649827e511065cc38a95"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "pull:a",
+        "offer:a"
+      ],
+      "localRole": "source-hub",
+      "name": "a-started-pair-is-completed-despite-a-sibling-event",
+      "siblingEvent": true,
+      "siblingMempool": [],
+      "siblingPending": [
+        "pull:a"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0x6485fe092bc64062f8185447170961b1665ee85efc041f79b5fe3e6153d9a1d5",
+        "kind": "selected",
+        "selected": [
+          "close:a",
+          "ordinary",
+          "close:b"
+        ],
+        "selectedTxDigests": [
+          "0x72019a8edc5a74956c397d761810ddabfbaa80da3009b4587889fc8b5f5b02b7",
+          "0xaf0d6f8ab8b825c0ec06b490feb45304ab21f6f3609c321adf5cb8bb22aab402",
+          "0x82a0e1dee553671fe6ae8aa351de3349311dcf1a9c4f84ba8c954092d5077a32"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "close:a",
+        "ordinary",
+        "close:b"
+      ],
+      "localRole": "source-hub",
+      "name": "closes-queued-on-both-sides-go-together",
+      "siblingMempool": [
+        "close:b",
+        "close:a",
+        "close:c"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0x6485fe092bc64062f8185447170961b1665ee85efc041f79b5fe3e6153d9a1d5",
+        "kind": "selected",
+        "selected": [
+          "close:a",
+          "ordinary",
+          "close:b"
+        ],
+        "selectedTxDigests": [
+          "0x72019a8edc5a74956c397d761810ddabfbaa80da3009b4587889fc8b5f5b02b7",
+          "0xaf0d6f8ab8b825c0ec06b490feb45304ab21f6f3609c321adf5cb8bb22aab402",
+          "0x82a0e1dee553671fe6ae8aa351de3349311dcf1a9c4f84ba8c954092d5077a32"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "close:c",
+        "close:a",
+        "ordinary",
+        "close:b"
+      ],
+      "localRole": "source-hub",
+      "name": "closes-frozen-by-the-sibling-go-first-and-alone",
+      "siblingMempool": [
+        "close:c"
+      ],
+      "siblingPending": [
+        "close:a",
+        "close:b"
+      ]
+    },
+    {
+      "expected": {
+        "kind": "wait",
+        "selected": [],
+        "selectedTxDigests": [],
+        "work": false
+      },
+      "localMempool": [
+        "close:b"
+      ],
+      "localRole": "target-hub",
+      "name": "a-close-waits-for-the-one-its-sibling-froze",
+      "siblingMempool": [
+        "close:b"
+      ],
+      "siblingPending": [
+        "close:a"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0x45eb5d3e0e9c35f6830ee7b54a601345244bfd96073616b77a1423c5e65801fe",
+        "kind": "selected",
+        "selected": [
+          "ordinary"
+        ],
+        "selectedTxDigests": [
+          "0xaf0d6f8ab8b825c0ec06b490feb45304ab21f6f3609c321adf5cb8bb22aab402"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "close:b",
+        "ordinary"
+      ],
+      "localRole": "target-hub",
+      "name": "a-waiting-close-lets-other-work-go",
+      "siblingMempool": [
+        "close:b"
+      ],
+      "siblingPending": [
+        "close:a",
+        "close:b"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0x10e0d2d21564443db1b32d1aec96c1203babe0b32556341d8dba8ba6558f6e47",
+        "kind": "selected",
+        "selected": [
+          "close:b"
+        ],
+        "selectedTxDigests": [
+          "0x82a0e1dee553671fe6ae8aa351de3349311dcf1a9c4f84ba8c954092d5077a32"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "close:a",
+        "close:b"
+      ],
+      "localRole": "source-hub",
+      "name": "a-close-waits-until-its-sibling-queues-it-too",
+      "siblingMempool": [
+        "close:b"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0x6d78e1909a338177dba83212de59e2bee5ac548c12cd0ecdfb81b137b6fc668d",
+        "kind": "selected",
+        "selected": [
+          "close:a",
+          "close:c"
+        ],
+        "selectedTxDigests": [
+          "0x72019a8edc5a74956c397d761810ddabfbaa80da3009b4587889fc8b5f5b02b7",
+          "0x681c73f400ffe2219eaefc356d60d2e225f1a46ca300c835dbfdfc0e818c0f43"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "close:a",
+        "close:b-other",
+        "close:c"
+      ],
+      "localRole": "source-hub",
+      "name": "one-frame-carries-the-closes-of-one-sibling",
+      "siblingMempool": [
+        "close:a",
+        "close:c"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0x45eb5d3e0e9c35f6830ee7b54a601345244bfd96073616b77a1423c5e65801fe",
+        "kind": "selected",
+        "selected": [
+          "ordinary"
+        ],
+        "selectedTxDigests": [
+          "0xaf0d6f8ab8b825c0ec06b490feb45304ab21f6f3609c321adf5cb8bb22aab402"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "close:b-other",
+        "ordinary"
+      ],
+      "localRole": "source-hub",
+      "name": "a-close-for-a-missing-sibling-account-waits",
+      "siblingMempool": []
+    },
+    {
+      "expected": {
+        "frameHash": "0x3a2211c637607cb41295620433460e87fa8f10328c6f2072298116365c298454",
+        "kind": "selected",
+        "selected": [
+          "close:ghost"
+        ],
+        "selectedTxDigests": [
+          "0x30351d1925b881bf07880c4d8b3912f93aa3289676a0a4025858f8e69b984a17"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "close:ghost",
+        "close:b"
+      ],
+      "localRole": "source-hub",
+      "name": "a-close-whose-route-is-gone-waits-for-nobody",
+      "siblingMempool": [],
+      "siblingPending": [
+        "close:a"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0x71b6f6ebe609a2b8156d60406d5fd40fb73c1fcb9e76447e43e3499d8b4561ab",
+        "kind": "selected",
+        "selected": [
+          "close:a"
+        ],
+        "selectedTxDigests": [
+          "0x72019a8edc5a74956c397d761810ddabfbaa80da3009b4587889fc8b5f5b02b7"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "close:a",
+        "pull:b",
+        "offer:b"
+      ],
+      "localRole": "source-hub",
+      "name": "closes-go-before-an-opening-that-could-go",
+      "siblingMempool": [
+        "pull:b",
+        "close:a"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0xcb8ebf98f928de82cb6d1e0b36e118d8b65fafebd98a896d870a1ab8772e12cc",
+        "kind": "selected",
+        "selected": [
+          "pull:b",
+          "offer:b"
+        ],
+        "selectedTxDigests": [
+          "0xf3503d9b374edd59c5b653d41ad369cd7d961489cda76c118315804b83542db2",
+          "0x16537ccc10ebbf66eba93272e3ff8b8b952425b66c1fbabb701d3c364478abb6"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "close:a",
+        "pull:b",
+        "offer:b"
+      ],
+      "localRole": "source-hub",
+      "name": "a-frozen-opening-goes-before-a-close-queued-on-both-sides",
+      "siblingMempool": [
+        "close:a"
+      ],
+      "siblingPending": [
+        "pull:b"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0x45eb5d3e0e9c35f6830ee7b54a601345244bfd96073616b77a1423c5e65801fe",
+        "kind": "selected",
+        "selected": [
+          "ordinary"
+        ],
+        "selectedTxDigests": [
+          "0xaf0d6f8ab8b825c0ec06b490feb45304ab21f6f3609c321adf5cb8bb22aab402"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "close:a",
+        "ordinary",
+        "pull:b-big",
+        "offer:b-big"
+      ],
+      "localRole": "source-hub",
+      "localRoom": 999,
+      "name": "a-frozen-opening-without-room-holds-the-closes-of-its-sibling",
+      "siblingMempool": [
+        "close:a"
+      ],
+      "siblingPending": [
+        "pull:b-big"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0x71b6f6ebe609a2b8156d60406d5fd40fb73c1fcb9e76447e43e3499d8b4561ab",
+        "kind": "selected",
+        "selected": [
+          "close:a"
+        ],
+        "selectedTxDigests": [
+          "0x72019a8edc5a74956c397d761810ddabfbaa80da3009b4587889fc8b5f5b02b7"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "pull:b-big",
+        "offer:b-big",
+        "close:a",
+        "close:c"
+      ],
+      "localRole": "source-hub",
+      "localRoom": 999,
+      "name": "a-close-frees-the-room-a-waiting-opening-needs",
+      "siblingMempool": [
+        "pull:b-big",
+        "close:c"
+      ],
+      "siblingPending": [
+        "close:a"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0x71b6f6ebe609a2b8156d60406d5fd40fb73c1fcb9e76447e43e3499d8b4561ab",
+        "kind": "selected",
+        "selected": [
+          "close:a"
+        ],
+        "selectedTxDigests": [
+          "0x72019a8edc5a74956c397d761810ddabfbaa80da3009b4587889fc8b5f5b02b7"
+        ],
+        "work": false
+      },
+      "localFrozen": true,
+      "localMempool": [
+        "pull:b",
+        "offer:b",
+        "close:a"
+      ],
+      "localRole": "source-hub",
+      "name": "a-signed-settlement-holds-a-free-close",
+      "siblingMempool": [
+        "pull:b",
+        "close:a"
+      ]
+    },
+    {
+      "expected": {
+        "kind": "wait",
+        "selected": [],
+        "selectedTxDigests": [],
+        "work": false
+      },
+      "localMempool": [
+        "close:a"
+      ],
+      "localRole": "source-hub",
+      "name": "a-disputed-sibling-holds-the-close",
+      "siblingDisputed": true,
+      "siblingMempool": [
+        "close:a"
+      ]
+    },
+    {
+      "expected": {
+        "kind": "wait",
+        "selected": [],
+        "selectedTxDigests": [],
+        "work": false
+      },
+      "localMempool": [
+        "close:a"
+      ],
+      "localRole": "source-hub",
+      "name": "a-sibling-event-holds-the-close",
+      "siblingEvent": true,
+      "siblingMempool": [
+        "close:a"
+      ]
+    },
+    {
+      "expected": {
+        "kind": "wait",
+        "selected": [],
+        "selectedTxDigests": [],
+        "work": false
+      },
+      "localMempool": [
+        "pull:a",
+        "offer:a",
+        "close:b"
+      ],
+      "localRole": "source-hub",
+      "name": "a-sibling-that-owes-another-account-an-answer-holds-the-pair",
+      "secondPending": [
+        "close:c-second"
+      ],
+      "siblingMempool": [
+        "pull:a",
+        "close:b",
+        "close:c-second"
+      ]
+    },
+    {
+      "expected": {
+        "frameHash": "0x10e0d2d21564443db1b32d1aec96c1203babe0b32556341d8dba8ba6558f6e47",
+        "kind": "selected",
+        "selected": [
+          "close:b"
+        ],
+        "selectedTxDigests": [
+          "0x82a0e1dee553671fe6ae8aa351de3349311dcf1a9c4f84ba8c954092d5077a32"
+        ],
+        "work": true
+      },
+      "localMempool": [
+        "close:b"
+      ],
+      "localRole": "source-hub",
+      "name": "an-answer-the-sibling-cannot-queue-yet-holds-nothing",
+      "secondPending": [
+        "close:c-second"
+      ],
+      "siblingMempool": [
+        "close:b"
       ]
     }
   ],

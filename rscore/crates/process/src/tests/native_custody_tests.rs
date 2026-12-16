@@ -70,7 +70,6 @@ fn custody_owner_import_replays_from_wal_then_checkpoint_and_signs_after_restart
                 runtime_txs: vec![],
                 entity_inputs: vec![chat(&initial, 1)],
                 timestamp: 1,
-                finalized_j_height: 0,
             },
             &mut CanonicalEntityInfraMaterializer::new(),
         )
@@ -96,7 +95,6 @@ fn custody_owner_import_replays_from_wal_then_checkpoint_and_signs_after_restart
                 runtime_txs: vec![RuntimeTx::ImportReplica(import)],
                 entity_inputs: vec![],
                 timestamp: 2,
-                finalized_j_height: 0,
             },
             &mut CanonicalEntityInfraMaterializer::new(),
         )
@@ -158,7 +156,6 @@ fn custody_owner_import_replays_from_wal_then_checkpoint_and_signs_after_restart
                     runtime_txs: vec![],
                     entity_inputs: vec![chat(&owner, height)],
                     timestamp: height,
-                    finalized_j_height: 0,
                 },
                 &mut CanonicalEntityInfraMaterializer::new(),
             )
@@ -210,7 +207,6 @@ fn custody_owner_import_replays_from_wal_then_checkpoint_and_signs_after_restart
                 runtime_txs: vec![],
                 entity_inputs: vec![chat(&owner, 103)],
                 timestamp: 103,
-                finalized_j_height: 0,
             },
             &mut CanonicalEntityInfraMaterializer::new(),
         )

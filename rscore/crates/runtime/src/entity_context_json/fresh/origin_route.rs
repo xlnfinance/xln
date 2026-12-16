@@ -8,19 +8,24 @@ use xln_rscore_entity_kernel::{PreparedAccountView, directional_fee_ppm, require
 pub(super) fn invalid(reason: impl ToString) -> FreshEntityContextError {
     FreshEntityContextError::HtlcInfrastructureInvalid(format!("ORIGIN:{}", reason.to_string()))
 }
+/// The route and the Profiles that price it come from other parties. What they
+/// get wrong refuses this one payment; it never stops the Runtime.
+pub(super) const fn unroutable(code: &'static str) -> FreshEntityContextError {
+    FreshEntityContextError::OriginRejected(code)
+}
 pub(super) fn bytes<const N: usize>(value: &str) -> Result<[u8; N], FreshEntityContextError> {
-    hex::decode(value.strip_prefix("0x").ok_or_else(|| invalid("HEX"))?)
-        .map_err(invalid)?
+    hex::decode(value.strip_prefix("0x").ok_or_else(|| unroutable("HEX"))?)
+        .map_err(|_| unroutable("HEX"))?
         .try_into()
-        .map_err(|_| invalid("HEX_WIDTH"))
+        .map_err(|_| unroutable("HEX_WIDTH"))
 }
 pub(super) fn integer(value: &Value) -> Result<BigInt, FreshEntityContextError> {
     value
         .as_str()
         .or_else(|| value.get("value").and_then(Value::as_str))
-        .ok_or_else(|| invalid("BIGINT"))?
+        .ok_or_else(|| unroutable("BIGINT"))?
         .parse()
-        .map_err(invalid)
+        .map_err(|_| unroutable("BIGINT"))
 }
 pub(super) fn profile<'a>(
     profiles: &'a [Value],
@@ -31,9 +36,9 @@ pub(super) fn profile<'a>(
         .filter(|profile| profile["entityId"].as_str() == Some(id));
     let profile = matching
         .next()
-        .ok_or_else(|| invalid(format!("PROFILE_MISSING:{id}")))?;
+        .ok_or_else(|| unroutable("PROFILE_MISSING"))?;
     if matching.next().is_some() {
-        return Err(invalid("PROFILE_DUPLICATE"));
+        return Err(unroutable("PROFILE_DUPLICATE"));
     }
     Ok(profile)
 }
@@ -47,15 +52,15 @@ pub(super) fn domain(value: &Value) -> Result<AccountDomain, FreshEntityContextE
     AccountDomain::new(
         value["chainId"]
             .as_u64()
-            .ok_or_else(|| invalid("CHAIN_ID"))?,
+            .ok_or_else(|| unroutable("CHAIN_ID"))?,
         DepositoryAddress::parse(
             value["depositoryAddress"]
                 .as_str()
-                .ok_or_else(|| invalid("DEPOSITORY"))?,
+                .ok_or_else(|| unroutable("DEPOSITORY"))?,
         )
-        .map_err(invalid)?,
+        .map_err(|_| unroutable("DEPOSITORY"))?,
     )
-    .map_err(invalid)
+    .map_err(|_| unroutable("CHAIN_ID"))
 }
 pub(super) fn hop_domain(
     profiles: &[Value],
@@ -71,10 +76,9 @@ pub(super) fn hop_domain(
     if let (Some(left), Some(right)) = (&own, &mirror)
         && left != right
     {
-        return Err(invalid("ACCOUNT_DOMAIN_CONFLICT"));
+        return Err(unroutable("ACCOUNT_DOMAIN_CONFLICT"));
     }
-    own.or(mirror)
-        .ok_or_else(|| invalid(format!("ACCOUNT_MISSING:{from}:{to}")))
+    own.or(mirror).ok_or_else(|| unroutable("ACCOUNT_MISSING"))
 }
 fn capacity(row: &Value, token: u16) -> Result<(BigInt, BigInt), FreshEntityContextError> {
     let capacities = &row["tokenCapacities"];
@@ -91,7 +95,7 @@ fn capacity(row: &Value, token: u16) -> Result<(BigInt, BigInt), FreshEntityCont
     } else {
         capacities.get(token.to_string())
     }
-    .ok_or_else(|| invalid("TOKEN_CAPACITY"))?;
+    .ok_or_else(|| unroutable("TOKEN_CAPACITY"))?;
     Ok((
         integer(&value["outCapacity"])?,
         integer(&value["inCapacity"])?,
@@ -109,7 +113,7 @@ pub(super) fn required_inbound(
         capacity(row, token)?
     } else {
         let (out, inbound) = capacity(
-            account(profile(profiles, to)?, from).ok_or_else(|| invalid("ACCOUNT_MISSING"))?,
+            account(profile(profiles, to)?, from).ok_or_else(|| unroutable("ACCOUNT_MISSING"))?,
             token,
         )?;
         (inbound, out)
@@ -117,7 +121,7 @@ pub(super) fn required_inbound(
     let metadata = &owner["metadata"];
     let fee = metadata["routingFeePPM"].as_u64().unwrap_or(1);
     if fee >= 1_000_000 {
-        return Err(invalid("FEE_PPM"));
+        return Err(unroutable("FEE_PPM"));
     }
     let base = if metadata["baseFee"].is_null() {
         BigInt::from(0)
@@ -125,7 +129,7 @@ pub(super) fn required_inbound(
         integer(&metadata["baseFee"])?
     };
     if base < BigInt::from(0) {
-        return Err(invalid("BASE_FEE"));
+        return Err(unroutable("BASE_FEE"));
     }
     let ppm = directional_fee_ppm(
         fee as u32,
@@ -135,7 +139,7 @@ pub(super) fn required_inbound(
             in_capacity,
         },
     );
-    required_htlc_inbound(amount, ppm, &base).map_err(invalid)
+    required_htlc_inbound(amount, ppm, &base).map_err(|_| unroutable("AMOUNT"))
 }
 
 pub(super) fn validate(

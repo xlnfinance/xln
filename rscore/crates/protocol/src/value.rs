@@ -90,6 +90,39 @@ pub enum CanonicalValue {
     Object(Vec<(String, CanonicalValue)>),
 }
 
+impl CanonicalValue {
+    /// The named field of an object; any other value has none.
+    pub fn field(&self, name: &str) -> Option<&Self> {
+        let Self::Object(fields) = self else {
+            return None;
+        };
+        fields
+            .iter()
+            .find_map(|(key, value)| (key == name).then_some(value))
+    }
+
+    pub fn u64_field(&self, name: &str) -> Option<u64> {
+        match self.field(name)? {
+            Self::Number(value) => value.as_str().parse().ok(),
+            _ => None,
+        }
+    }
+
+    pub fn bool_field(&self, name: &str) -> Option<bool> {
+        match self.field(name)? {
+            Self::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn text_field(&self, name: &str) -> Option<&str> {
+        match self.field(name)? {
+            Self::String(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ValueEncodingError {
     #[error("ACCOUNT_STATE_RLP_DUPLICATE_OBJECT_KEY:{0}")]

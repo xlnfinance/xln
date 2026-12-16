@@ -394,11 +394,15 @@ fn verdict_value(verdict: &AccountVerdict) -> AbiValue {
             let kind = match rejection {
                 AccountRejection::Validation(_) => "validation",
                 AccountRejection::ClosedForDispute { .. } => "account_closed_for_dispute",
-                AccountRejection::SettlementSignedAccountFrozen { .. } => {
+                AccountRejection::SettlementSignedAccountFrozen { .. }
+                | AccountRejection::JClaimSkipsSettlement { .. } => {
                     "settlement_signed_account_frozen"
                 }
+                AccountRejection::SettlementHankoNonce { .. } => "settlement_hanko_nonce_mismatch",
                 AccountRejection::DeltaRowLimitExceeded { .. } => "delta_row_limit_exceeded",
                 AccountRejection::HtlcLockCapacity { .. } => "htlc_lock_capacity",
+                AccountRejection::ExposureCapacity { .. } => "exposure_capacity",
+                AccountRejection::CrossJSourceCloseExpired => "cross_j_source_close_expired",
             };
             values_tuple(vec![
                 AbiValue::Text("rejected".into()),

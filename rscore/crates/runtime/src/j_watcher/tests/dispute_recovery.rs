@@ -152,7 +152,7 @@ fn fresh_import_uses_deployment_floor_for_missing_start() {
             let from = super::super::receipt::safe_u64(&params[0]["fromBlock"], "from")?;
             let to = super::super::receipt::safe_u64(&params[0]["toBlock"], "to")?;
             self.0.borrow_mut().push((from, to));
-            Ok(if from == 956 {
+            Ok(if from == 900 {
                 json!([self.1])
             } else {
                 json!([])
@@ -170,7 +170,7 @@ fn fresh_import_uses_deployment_floor_for_missing_start() {
     let rpc = Pages(Default::default(), start);
     let mut state = DisputeReferences::default();
     super::super::dispute_reference::refill(&rpc, &cfg, &receipts, &mut state).unwrap();
-    assert_eq!(*rpc.0.borrow(), vec![(700, 955), (956, 1000)]);
+    assert_eq!(*rpc.0.borrow(), vec![(700, 899), (900, 1000)]);
     let mut block: RpcBlock = serde_json::from_value(chain.blocks[&43].clone()).unwrap();
     block.number = json!(1000);
     assert!(

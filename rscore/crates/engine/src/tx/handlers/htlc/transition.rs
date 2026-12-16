@@ -10,7 +10,33 @@ use crate::{
 };
 
 const MAX_ACCOUNT_HTLC_LOCKS: usize = 32;
-pub const MAX_HTLC_HORIZON_MS: u64 = 86_400_000 + 100 * 10_000 + 40_000;
+/// Parity target: `resolveHtlcTimingProfile` (core/config/constants.ts). Local
+/// dev chains keep fast margins; every other chain needs time for finality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HtlcTiming {
+    pub hop_delta_ms: u64,
+    pub reserve_ms: u64,
+}
+
+impl HtlcTiming {
+    pub const fn for_chain(chain_id: Option<u64>) -> Self {
+        match chain_id {
+            None | Some(31_337 | 31_338) => Self {
+                hop_delta_ms: 10_000,
+                reserve_ms: 30_000,
+            },
+            Some(_) => Self {
+                hop_delta_ms: 300_000,
+                reserve_ms: 600_000,
+            },
+        }
+    }
+
+    /// The longest route a signed lock may still have in front of it.
+    pub const fn max_horizon_ms(self) -> u64 {
+        86_400_000 + 100 * self.hop_delta_ms + self.reserve_ms + self.hop_delta_ms
+    }
+}
 
 /// JavaScript `Number.MAX_SAFE_INTEGER`, the TS UnixMs domain.
 const MAX_HTLC_TIMELOCK_MS: u64 = 9_007_199_254_740_991;
@@ -33,7 +59,11 @@ pub(crate) fn apply_lock(
             lock_id: tx.lock_id.clone(),
         }));
     }
-    if BigInt::from(context.enforcement_timestamp) >= tx.timelock.clone() {
+    // Only the signed frame clock judges a lock. A receiver that was offline
+    // must be able to commit a late lock and cancel it unrevealed: refusing it
+    // by the receiver's clock leaves a frame that nobody can acknowledge or
+    // withdraw, and both directions freeze.
+    if BigInt::from(context.committed_timestamp) >= tx.timelock {
         return Ok(rejected(HtlcRejection::TimelockExpired {
             timelock: tx.timelock.clone(),
         }));
@@ -49,17 +79,18 @@ pub(crate) fn apply_lock(
         }));
     }
     // A signed peer lock may not freeze capacity beyond the bounded route horizon.
-    let maximum = BigInt::from(context.enforcement_timestamp) + MAX_HTLC_HORIZON_MS;
+    let timing = HtlcTiming::for_chain(Some(replica.state().identity().domain().chain_id()));
+    let maximum = BigInt::from(context.committed_timestamp) + timing.max_horizon_ms();
     if tx.timelock > maximum {
         return Ok(rejected(HtlcRejection::TimelockOutOfRange {
             timelock: tx.timelock.clone(),
             maximum,
         }));
     }
-    if tx.reveal_before_height <= context.enforcement_j_height {
+    if tx.reveal_before_height <= context.frame_j_height {
         return Ok(rejected(HtlcRejection::RevealHeightPassed {
             reveal_before_height: tx.reveal_before_height,
-            current_j_height: context.enforcement_j_height,
+            current_j_height: context.frame_j_height,
         }));
     }
     let minimum = BigInt::from(1);

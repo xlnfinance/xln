@@ -2,6 +2,13 @@
 //! holds its own mempool, builds and signs its own frames, and verifies the
 //! other's before committing.
 
+#[path = "account_consensus/board_refresh.rs"]
+mod board_refresh;
+#[path = "account_consensus/private_fields.rs"]
+mod private_fields;
+#[path = "account_consensus/refused_frame.rs"]
+mod refused_frame;
+
 #[cfg(test)]
 mod notice_backdate {
     use super::*;
@@ -44,7 +51,7 @@ mod notice_backdate {
                 false,
             );
             let frame = proposed(&mut left, vec![policy(2, 30, 2)], announced_at);
-            let received_at = announced_at + xln_rscore_engine::HTLC_ENFORCEMENT_RESERVE_MS;
+            let received_at = announced_at + xln_rscore_engine::ACCOUNT_NETWORK_ALLOWANCE_MS;
             let before = right.account.clone();
             let receive = |account: &mut AccountConsensus, timestamp| {
                 apply_incoming_frame(
@@ -203,8 +210,8 @@ mod notice_backdate {
     fn honest_notice_accepts_receiver_ahead_through_network_allowance() {
         for ahead in [
             1,
-            xln_rscore_engine::HTLC_ENFORCEMENT_RESERVE_MS,
-            xln_rscore_engine::HTLC_ENFORCEMENT_RESERVE_MS + 1,
+            xln_rscore_engine::ACCOUNT_NETWORK_ALLOWANCE_MS,
+            xln_rscore_engine::ACCOUNT_NETWORK_ALLOWANCE_MS + 1,
         ] {
             let (mut left, mut right) = parties();
             let start = CLOCK.entity_timestamp;
@@ -229,7 +236,7 @@ mod notice_backdate {
                 &market(),
             )
             .unwrap();
-            if ahead <= xln_rscore_engine::HTLC_ENFORCEMENT_RESERVE_MS {
+            if ahead <= xln_rscore_engine::ACCOUNT_NETWORK_ALLOWANCE_MS {
                 assert!(
                     matches!(result, IncomingOutcome::Committed { .. }),
                     "ahead={ahead}: {result:?}"
@@ -559,7 +566,7 @@ use xln_rscore_engine::{
     ACCOUNT_MEMPOOL_SIZE, AccountConsensus, AccountDisputeConfig, AccountDisputeFinality,
     AccountDomain, AccountEnvelope, AccountIdentity, AccountInputEnvelope, AccountOutput,
     AccountProposalSelection, AccountReplica, AccountSettledEvent, AccountState, AccountStateSeed,
-    AccountTx, AckFrameOutcome, BoardDelays, BoardHankoRefreshInput, CanonicalValue,
+    AccountTx, AckFrameOutcome, AckOutcome, BoardDelays, BoardHankoRefreshInput, CanonicalValue,
     CertifiedBoardAuthority, CounterpartyDispute, DeliveryMode, Delta, DepositoryAddress,
     DisputeDraft, EntityId, IncomingAck, IncomingFrame, IncomingOutcome, JEventClaimTx,
     JEventMetadata, JurisdictionEvent, ProposalOutcome, ProposedFrame, ReceiverClock,
@@ -899,7 +906,7 @@ fn apply_incoming_ack(
     state_hash: &[u8; 32],
     hanko: &[u8],
     dispute: Option<CounterpartyDispute>,
-) -> Result<xln_rscore_engine::AckOutcome, xln_rscore_engine::StateError> {
+) -> Result<AckOutcome, xln_rscore_engine::StateError> {
     apply_incoming_ack_for_role(
         account,
         from_entity_id,
@@ -919,7 +926,7 @@ fn apply_incoming_ack_for_role(
     hanko: &[u8],
     dispute: Option<CounterpartyDispute>,
     owning_entity_is_hub: bool,
-) -> Result<xln_rscore_engine::AckOutcome, xln_rscore_engine::StateError> {
+) -> Result<AckOutcome, xln_rscore_engine::StateError> {
     let envelope = envelope(account, from_entity_id);
     apply_exact_incoming_ack(
         account,
@@ -1006,10 +1013,7 @@ fn commit_txs_bilaterally(
         proposer_is_hub,
     )
     .expect("commit bilateral ACK");
-    assert!(matches!(
-        ack,
-        xln_rscore_engine::AckOutcome::Committed { .. }
-    ));
+    assert!(matches!(ack, AckOutcome::Committed { .. }));
 }
 
 fn assert_auto_rebalance_request(account: &AccountConsensus) {
@@ -1132,10 +1136,7 @@ fn a_signed_frame_commits_on_both_sides() {
         None,
     )
     .expect("ack");
-    assert!(matches!(
-        ack,
-        xln_rscore_engine::AckOutcome::Committed { height: 1, .. }
-    ));
+    assert!(matches!(ack, AckOutcome::Committed { height: 1, .. }));
     assert_eq!(left.account.current_height(), 1);
     assert_eq!(
         left.account
@@ -1641,7 +1642,7 @@ fn committed_frame_evidence_preserves_body_order_and_provenance() {
         None,
     )
     .expect("apply ack");
-    let xln_rscore_engine::AckOutcome::Committed {
+    let AckOutcome::Committed {
         committed_frame, ..
     } = ack
     else {
@@ -1744,63 +1745,82 @@ fn a_frame_signed_by_the_wrong_entity_is_refused() {
     assert_eq!(right.account.current_height(), 0);
 }
 
-/// Both sides propose at the same height: LEFT's frame wins, RIGHT rolls its
-/// own transactions back into its queue and commits LEFT's frame.
+fn propose_payment(from: &mut Party, to: &Party, amount: i64) -> ProposedFrame {
+    if amount > 0 {
+        from.account
+            .admit_txs(
+                vec![payment(&from.entity_id, &to.entity_id, amount)],
+                "test",
+            )
+            .expect("admit");
+    }
+    let outcome = propose_account_frame(
+        &mut from.account,
+        &from.identity,
+        CLOCK.entity_timestamp,
+        7,
+        &market(),
+    );
+    match outcome.expect("propose") {
+        ProposalOutcome::Proposed(frame) => *frame,
+        outcome => panic!("expected a proposal, got {outcome:?}"),
+    }
+}
+
+/// Both sides signed a payment at height 1 with a recovery proof.
+fn crossed_payments() -> (Party, Party, ProposedFrame, ProposedFrame) {
+    let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
+    let left_frame = propose_payment(&mut left, &right, 25);
+    let right_frame = propose_payment(&mut right, &left, 10);
+    (left, right, left_frame, right_frame)
+}
+
+fn receive_frame(party: &mut Party, from: &Party, incoming: IncomingFrame) -> IncomingOutcome {
+    apply_incoming_frame(
+        &mut party.account,
+        &party.identity,
+        from.identity.entity_id(),
+        CLOCK,
+        incoming,
+        &market(),
+    )
+    .expect("frame verdict")
+}
+
+/// `from` commits the proposal of `party` and `party` takes its ACK.
+fn commit_proposal(party: &mut Party, from: &mut Party, proposed: &ProposedFrame) {
+    let incoming = incoming_with_dispute(proposed, &party.identity);
+    let IncomingOutcome::Committed {
+        ack_hanko,
+        ack_dispute,
+        ..
+    } = receive_frame(from, party, incoming)
+    else {
+        panic!("expected a commit");
+    };
+    let proof = ack_dispute.map(|draft| certify_dispute(&from.identity, &draft));
+    let outcome = apply_incoming_ack(
+        &mut party.account,
+        from.identity.entity_id(),
+        proposed.frame.height,
+        &proposed.state_hash,
+        &ack_hanko,
+        proof,
+    );
+    assert!(matches!(outcome, Ok(AckOutcome::Committed { .. })));
+}
+
+/// Both sides propose at the same height: LEFT's frame wins, RIGHT rolls its own
+/// transactions back into its queue, commits LEFT's frame and proposes again.
+/// Accepting the winner's frame keeps the rollback count; our next acked frame
+/// settles it.
 #[test]
 fn a_same_height_collision_resolves_to_the_left_entity() {
-    let (mut left, mut right) = parties();
-    left.account
-        .admit_txs(vec![payment(&left.entity_id, &right.entity_id, 25)], "test")
-        .expect("admit left");
-    right
-        .account
-        .admit_txs(vec![payment(&right.entity_id, &left.entity_id, 10)], "test")
-        .expect("admit right");
+    let (mut left, mut right, left_frame, right_frame) = crossed_payments();
+    assert_eq!(left_frame.frame.height, right_frame.frame.height);
 
-    let ProposalOutcome::Proposed(left_proposed) = propose_account_frame(
-        &mut left.account,
-        &left.identity,
-        1_700_000_000_000,
-        7,
-        &market(),
-    )
-    .expect("propose left") else {
-        panic!("expected LEFT to propose");
-    };
-    let ProposedFrame {
-        frame: left_frame,
-        state_hash: left_hash,
-        hanko: left_hanko,
-        ..
-    } = *left_proposed;
-    let ProposalOutcome::Proposed(right_proposed) = propose_account_frame(
-        &mut right.account,
-        &right.identity,
-        1_700_000_000_001,
-        7,
-        &market(),
-    )
-    .expect("propose right") else {
-        panic!("expected RIGHT to propose");
-    };
-    let ProposedFrame {
-        frame: right_frame,
-        state_hash: right_hash,
-        hanko: right_hanko,
-        ..
-    } = *right_proposed;
-    assert_eq!(left_frame.height, right_frame.height);
-
-    // LEFT sees RIGHT's frame and keeps its own.
-    let outcome = apply_incoming_frame(
-        &mut left.account,
-        &left.identity,
-        right.identity.entity_id(),
-        CLOCK,
-        incoming_of(&right_frame, right_hash, right_hanko),
-        &market(),
-    )
-    .expect("left applies");
+    let incoming = incoming_with_dispute(&right_frame, &right.identity);
+    let outcome = receive_frame(&mut left, &right, incoming);
     assert!(matches!(
         outcome,
         IncomingOutcome::CollisionIgnored { height: 1, .. }
@@ -1808,56 +1828,20 @@ fn a_same_height_collision_resolves_to_the_left_entity() {
     assert_eq!(left.account.current_height(), 0);
     assert!(left.account.pending().is_some());
 
-    // RIGHT rolls back and commits LEFT's frame, keeping its own payment for
-    // the next proposal.
-    let outcome = apply_incoming_frame(
-        &mut right.account,
-        &right.identity,
-        left.identity.entity_id(),
-        CLOCK,
-        incoming_of(&left_frame, left_hash, left_hanko),
-        &market(),
-    )
-    .expect("right applies");
-    let IncomingOutcome::Committed {
-        ack_hanko,
-        rolled_back,
-        ..
-    } = outcome
-    else {
-        panic!("expected RIGHT to commit, got {outcome:?}");
-    };
-    assert_eq!(rolled_back.expect("collision rolled back").restored, 1);
+    commit_proposal(&mut left, &mut right, &left_frame);
+    assert_eq!(left.account.current_height(), 1);
     assert_eq!(right.account.mempool().len(), 1);
     assert_eq!(right.account.rollback_count(), 1);
 
-    apply_incoming_ack(
-        &mut left.account,
-        right.identity.entity_id(),
-        1,
-        &left_hash,
-        &ack_hanko,
-        None,
-    )
-    .expect("left commits on ack");
-    assert_eq!(left.account.current_height(), 1);
-
-    // The restored payment proposes cleanly on top of the accepted frame.
-    let ProposalOutcome::Proposed(second) = propose_account_frame(
-        &mut right.account,
-        &right.identity,
-        1_700_000_000_002,
-        7,
-        &market(),
-    )
-    .expect("propose again") else {
-        panic!("expected a second proposal");
-    };
+    let second = propose_payment(&mut right, &left, 0);
     assert_eq!(second.frame.height, 2);
     assert_eq!(
         second.frame.prev_frame_hash,
-        format!("0x{}", hex::encode(left_hash)),
+        format!("0x{}", hex::encode(left_frame.state_hash)),
     );
+    commit_proposal(&mut right, &mut left, &second);
+    assert_eq!(right.account.rollback_count(), 0);
+    assert_eq!(right.account.current_height(), 2);
 }
 
 /// A checkpoint is not trusted on the way back in: a pending frame is replayed
@@ -1971,28 +1955,65 @@ fn a_checkpoint_restore_replays_the_pending_frame() {
     );
 }
 
-/// The receiver judges expiry on its own clock. A peer that backdates its
-/// frame cannot make a lock that is already dead on our clock look alive.
-#[test]
-fn enforcement_is_judged_on_the_receiver_clock() {
-    use num_bigint::BigInt as Big;
-    use xln_rscore_engine::{HtlcHashlock, HtlcLockTx};
-
-    let (mut left, mut right) = parties();
-    // The lock is alive at the frame's own clock and dead at ours.
-    let timelock = 1_700_000_060_000_u64;
+fn htlc_lock(timelock: u64, reveal_before_height: u64) -> AccountTx {
     let hashlock = format!("0x{}", "11".repeat(32));
-    let lock = AccountTx::HtlcLock(HtlcLockTx {
+    AccountTx::HtlcLock(xln_rscore_engine::HtlcLockTx {
         lock_id: hashlock.clone(),
-        hashlock: HtlcHashlock::parse(&hashlock).expect("hashlock"),
-        timelock: Big::from(timelock),
-        reveal_before_height: 100,
-        amount: Big::from(10),
+        hashlock: xln_rscore_engine::HtlcHashlock::parse(&hashlock).expect("hashlock"),
+        timelock: num_bigint::BigInt::from(timelock),
+        reveal_before_height,
+        amount: num_bigint::BigInt::from(10),
         token_id: TokenId::new(1).expect("token"),
         delivery_mode: None,
         envelope: None,
-    });
-    left.account.admit_txs(vec![lock], "test").expect("admit");
+    })
+}
+
+/// LEFT signs exactly these bytes, whether or not its own engine would.
+fn signed_by_left(left: &Party, frame: xln_rscore_engine::AccountFrame) -> IncomingFrame {
+    let state_hash = frame.hash().expect("frame hash");
+    let hanko = left.identity.sign_frame(&state_hash).expect("frame Hanko");
+    incoming_of(&frame, state_hash, hanko)
+}
+
+/// Both sides at height 1, and a well-formed next frame for LEFT to sign.
+fn parties_after_one_payment() -> (Party, Party, xln_rscore_engine::AccountFrame) {
+    let (mut left, mut right) = parties();
+    let pay = payment(&left.entity_id, &right.entity_id, 25);
+    commit_txs_bilaterally(
+        &mut left,
+        &mut right,
+        vec![pay],
+        1_700_000_000_000,
+        false,
+        false,
+    );
+    let next = xln_rscore_engine::AccountFrame {
+        height: 2,
+        timestamp: 1_700_000_000_500,
+        j_height: 7,
+        txs: Vec::new(),
+        prev_frame_hash: right.account.prev_frame_hash(),
+        account_state_root: right
+            .account
+            .current()
+            .expect("committed frame")
+            .frame
+            .account_state_root,
+    };
+    (left, right, next)
+}
+
+/// A receiver that was offline past a lock's deadline still commits the lock
+/// and later cancels it unrevealed. Refusing it by our own clock would leave a
+/// frame that nobody can acknowledge or withdraw.
+#[test]
+fn a_lock_that_expired_while_the_receiver_was_offline_still_commits() {
+    let (mut left, mut right) = parties();
+    let timelock = 1_700_000_060_000_u64;
+    left.account
+        .admit_txs(vec![htlc_lock(timelock, 100)], "test")
+        .expect("admit");
     let ProposalOutcome::Proposed(proposed) = propose_account_frame(
         &mut left.account,
         &left.identity,
@@ -2003,50 +2024,235 @@ fn enforcement_is_judged_on_the_receiver_clock() {
     .expect("propose") else {
         panic!("expected a proposal");
     };
-    let ProposedFrame {
-        frame,
-        state_hash,
-        hanko,
-        ..
-    } = *proposed;
-
     let outcome = apply_incoming_frame(
         &mut right.account,
         &right.identity,
         left.identity.entity_id(),
         ReceiverClock {
             entity_timestamp: timelock + 1,
-            finalized_j_height: 7,
+            finalized_j_height: 101,
         },
-        incoming_of(&frame, state_hash, hanko.clone()),
+        incoming_of(&proposed.frame, proposed.state_hash, proposed.hanko),
         &market(),
     )
     .expect("apply");
-    let IncomingOutcome::Rejected { reason } = outcome else {
-        panic!("expected a rejection, got {outcome:?}");
-    };
     assert!(
-        reason.starts_with("HTLC_LOCK_ENFORCEMENT_WINDOW_TOO_SHORT"),
-        "{reason}"
+        matches!(outcome, IncomingOutcome::Committed { height: 1, .. }),
+        "{outcome:?}"
     );
+}
 
-    // The same frame, on a clock where the lock is still alive, commits.
+/// Dropping a signed frame that we cannot replay would leave the peer waiting
+/// forever on both lanes, so it becomes dispute evidence. The reason is hashed
+/// into the Account leaf: its exact text is shared with TypeScript.
+#[test]
+fn a_signed_frame_that_fails_replay_opens_a_dispute_with_its_exact_reason() {
+    let (left, right, next) = parties_after_one_payment();
+    let with_txs = |txs| xln_rscore_engine::AccountFrame {
+        txs,
+        ..next.clone()
+    };
+    let hashlock = format!("0x{}", "11".repeat(32));
+    for (frame, expected) in [
+        (
+            with_txs(vec![AccountTx::SwapCancelRequest {
+                offer_id: "never-existed".into(),
+            }]),
+            "Frame application failed: Offer never-existed not found".to_string(),
+        ),
+        (
+            xln_rscore_engine::AccountFrame {
+                account_state_root: [0x31; 32],
+                ..with_txs(vec![payment(&left.entity_id, &right.entity_id, 1)])
+            },
+            "Bilateral account state root mismatch".to_string(),
+        ),
+        (
+            with_txs(vec![htlc_lock(next.timestamp, 100)]),
+            format!(
+                "HTLC_LOCK_FRAME_CLOCK_EXPIRED: lock={hashlock} frameTimestamp={} frameJHeight=7",
+                next.timestamp
+            ),
+        ),
+        (
+            with_txs(vec![htlc_lock(next.timestamp + 60_000, 7)]),
+            format!(
+                "HTLC_LOCK_FRAME_CLOCK_EXPIRED: lock={hashlock} frameTimestamp={} frameJHeight=7",
+                next.timestamp
+            ),
+        ),
+    ] {
+        let mut account = right.account.clone();
+        let before = account.entity_account_leaf().expect("leaf");
+        let outcome = apply_incoming_frame(
+            &mut account,
+            &right.identity,
+            left.identity.entity_id(),
+            CLOCK,
+            signed_by_left(&left, frame.clone()),
+            &market(),
+        )
+        .expect("a peer frame is never an engine fault");
+        match outcome {
+            IncomingOutcome::DisputeRequired {
+                reason,
+                signed_frame,
+                ..
+            } if frame
+                .txs
+                .iter()
+                .all(|tx| !matches!(tx, AccountTx::HtlcLock(_))) =>
+            {
+                assert_eq!(reason, expected);
+                assert_eq!(signed_frame.frame, frame);
+            }
+            IncomingOutcome::Rejected { reason } => assert_eq!(reason, expected),
+            other => panic!("expected {expected}, got {other:?}"),
+        }
+        assert_eq!(account.entity_account_leaf().expect("leaf"), before);
+    }
+}
+
+fn settlement_upsert() -> AccountTx {
+    let text = |value: &str| CanonicalValue::String(value.into());
+    let number =
+        |value| CanonicalValue::Number(xln_rscore_protocol::CanonicalNumber::from_u16(value));
+    AccountTx::SettleTransition {
+        data: CanonicalValue::Object(vec![
+            ("kind".into(), text("upsert")),
+            ("revision".into(), number(1)),
+            (
+                "ops".into(),
+                CanonicalValue::Array(vec![CanonicalValue::Object(vec![
+                    ("type".into(), text("r2r")),
+                    ("tokenId".into(), number(1)),
+                    ("amount".into(), CanonicalValue::BigInt(4.into())),
+                ])]),
+            ),
+            ("executorIsLeft".into(), CanonicalValue::Bool(true)),
+        ]),
+    }
+}
+
+fn own_settlement_proof(party: &Party) -> AccountTx {
+    let draft = party.account.settlement_hanko_draft().expect("draft");
+    let digest = draft.dispute_hash.expect("own post-settlement proof");
+    let hanko = party.identity.sign_frame(&digest).expect("sign proof");
+    xln_rscore_engine::attach_settlement_hanko_witnesses(draft, None, Some(&hanko))
+        .expect("signed settlement step")
+}
+
+/// A frame that commits while our Hanko waits moves the proof nonce past it.
+/// Our side signs the same workspace again; a peer that still sends the old one
+/// loses only that frame, never the Account.
+#[test]
+fn a_settlement_hanko_outrun_by_a_newer_proof_is_signed_again_not_disputed() {
+    let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
+    certified_recovery_round(&mut left, &mut right, settlement_upsert());
+    let stale = own_settlement_proof(&left);
+    left.account
+        .admit_txs(vec![stale.clone()], "test")
+        .expect("queue Hanko");
+    assert_eq!(left.account.stale_settlement_hanko(), None);
+
+    certified_recovery_round(&mut right, &mut left, credit_limit(10_000));
+    assert!(left.account.stale_settlement_hanko().is_some());
+    left.account.drop_stale_settlement_hankos();
+    assert!(left.account.mempool().is_empty());
+    assert_ne!(own_settlement_proof(&left), stale);
+
+    let before = right.account.entity_account_leaf().expect("leaf");
+    let frame = xln_rscore_engine::AccountFrame {
+        height: 3,
+        timestamp: CLOCK.entity_timestamp,
+        j_height: CLOCK.finalized_j_height,
+        txs: vec![stale],
+        prev_frame_hash: right.account.prev_frame_hash(),
+        account_state_root: [0x31; 32],
+    };
     let outcome = apply_incoming_frame(
         &mut right.account,
         &right.identity,
         left.identity.entity_id(),
-        ReceiverClock {
-            entity_timestamp: 1_700_000_000_000,
-            finalized_j_height: 7,
-        },
-        incoming_of(&frame, state_hash, hanko),
+        CLOCK,
+        signed_by_left(&left, frame),
         &market(),
     )
-    .expect("apply");
+    .expect("a peer frame is never an engine fault");
+    assert!(
+        matches!(&outcome, IncomingOutcome::Rejected { reason }
+            if reason.starts_with("ACCOUNT_INPUT_FRAME_STALE_SETTLEMENT_HANKO:Frame application failed: ")),
+        "{outcome:?}"
+    );
+    assert_eq!(right.account.entity_account_leaf().expect("leaf"), before);
+}
+
+/// A newer peer proof slipped under our pending frame would leave that frame
+/// unable to replay at the nonce it already signed.
+#[test]
+fn a_standalone_peer_proof_waits_while_our_pending_frame_holds_a_nonce() {
+    let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
+    certified_recovery_round(&mut left, &mut right, credit_limit(10_000));
+    let mut proof = right
+        .account
+        .counterparty_dispute()
+        .expect("LEFT proof")
+        .clone();
+    proof.nonce += 10;
+    resign_dispute(&right.account, &left.identity, &mut proof);
+    let from_left = envelope(&right.account, left.identity.entity_id());
+    let submit = |right: &mut Party| {
+        apply_standalone_dispute(&mut right.account, &from_left, CLOCK, proof.clone(), None)
+            .expect("standalone verdict")
+    };
     assert!(matches!(
-        outcome,
-        IncomingOutcome::Committed { height: 1, .. }
+        submit(&mut Party {
+            account: right.account.clone(),
+            identity: right.identity.clone(),
+            entity_id: right.entity_id.clone(),
+        }),
+        StandaloneInputOutcome::Applied { .. }
     ));
+    let pay = payment(&right.entity_id, &left.entity_id, 1);
+    propose_recovery_frame(&mut right, pay);
+    assert!(matches!(
+        submit(&mut right),
+        StandaloneInputOutcome::Rejected { reason }
+            if reason.ends_with("DISPUTE_HANKO_WHILE_NONCE_RESERVED")
+    ));
+}
+
+/// Before H=1 nothing is signed by both sides, so there is nothing to dispute.
+#[test]
+fn a_strangers_bad_first_frame_is_refused_and_never_disputed() {
+    let (left, mut right) = parties();
+    let frame = xln_rscore_engine::AccountFrame {
+        height: 1,
+        timestamp: 1_700_000_000_000,
+        j_height: 7,
+        txs: vec![AccountTx::SwapCancelRequest {
+            offer_id: "never-existed".into(),
+        }],
+        prev_frame_hash: right.account.prev_frame_hash(),
+        account_state_root: [0x31; 32],
+    };
+    let outcome = apply_incoming_frame(
+        &mut right.account,
+        &right.identity,
+        left.identity.entity_id(),
+        CLOCK,
+        signed_by_left(&left, frame),
+        &market(),
+    )
+    .expect("a peer frame is never an engine fault");
+    let IncomingOutcome::Rejected { reason } = outcome else {
+        panic!("expected a rejection, got {outcome:?}");
+    };
+    assert_eq!(
+        reason,
+        "ACCOUNT_INPUT_FRAME_GENESIS_INVALID:Frame application failed: Offer never-existed not found"
+    );
+    assert_eq!(right.account.current_height(), 0);
 }
 
 /// TypeScript commits the ACK phase before it examines the bundled proposal.
@@ -2130,10 +2336,7 @@ fn ack_frame_keeps_a_valid_ack_when_the_bundled_frame_is_invalid() {
     let AckFrameOutcome::Applied { ack, frame } = outcome else {
         panic!("ACK phase must commit, got {outcome:?}");
     };
-    assert!(matches!(
-        *ack,
-        xln_rscore_engine::AckOutcome::Committed { height: 1, .. }
-    ));
+    assert!(matches!(*ack, AckOutcome::Committed { height: 1, .. }));
     assert!(matches!(
         *frame,
         IncomingOutcome::Rejected { ref reason }
@@ -2609,76 +2812,24 @@ fn duplicate_ack_frame_authenticates_bundled_predecessor_before_replay() {
 /// the same height.
 #[test]
 fn a_failing_frame_leaves_our_own_proposal_standing() {
-    let (mut left, mut right) = parties();
-    left.account
-        .admit_txs(vec![payment(&left.entity_id, &right.entity_id, 25)], "test")
-        .expect("admit left");
-    right
-        .account
-        .admit_txs(vec![payment(&right.entity_id, &left.entity_id, 10)], "test")
-        .expect("admit right");
-    let ProposalOutcome::Proposed(left_proposed) = propose_account_frame(
-        &mut left.account,
-        &left.identity,
-        1_700_000_000_000,
-        7,
-        &market(),
-    )
-    .expect("propose left") else {
-        panic!("expected LEFT to propose");
-    };
-    let ProposalOutcome::Proposed(right_proposed) = propose_account_frame(
-        &mut right.account,
-        &right.identity,
-        1_700_000_000_001,
-        7,
-        &market(),
-    )
-    .expect("propose right") else {
-        panic!("expected RIGHT to propose");
-    };
-    let left_proposed = *left_proposed;
-    let right_pending_hash = right_proposed.state_hash;
+    let (left, mut right, left_frame, right_frame) = crossed_payments();
+    let genuine = incoming_with_dispute(&left_frame, &left.identity);
 
     // LEFT's frame, tampered so RIGHT's replay cannot reproduce it.
-    let mut broken = incoming_of(
-        &left_proposed.frame,
-        left_proposed.state_hash,
-        left_proposed.hanko.clone(),
-    );
+    let mut broken = genuine.clone();
     broken.frame.account_state_root[0] ^= 0x01;
-    let outcome = apply_incoming_frame(
-        &mut right.account,
-        &right.identity,
-        left.identity.entity_id(),
-        CLOCK,
-        broken,
-        &market(),
-    )
-    .expect("apply");
+    let outcome = receive_frame(&mut right, &left, broken);
     assert!(
         matches!(outcome, IncomingOutcome::Rejected { .. }),
         "{outcome:?}"
     );
     let pending = right.account.pending().expect("our proposal survives");
-    assert_eq!(pending.state_hash, right_pending_hash);
+    assert_eq!(pending.state_hash, right_frame.state_hash);
     assert_eq!(right.account.rollback_count(), 0);
     assert_eq!(right.account.mempool().len(), 0);
 
     // The genuine frame still resolves the collision.
-    let outcome = apply_incoming_frame(
-        &mut right.account,
-        &right.identity,
-        left.identity.entity_id(),
-        CLOCK,
-        incoming_of(
-            &left_proposed.frame,
-            left_proposed.state_hash,
-            left_proposed.hanko,
-        ),
-        &market(),
-    )
-    .expect("apply");
+    let outcome = receive_frame(&mut right, &left, genuine);
     assert!(
         matches!(
             outcome,
@@ -2690,104 +2841,6 @@ fn a_failing_frame_leaves_our_own_proposal_standing() {
         "{outcome:?}",
     );
     assert_eq!(right.account.rollback_count(), 1);
-}
-
-/// The rollback bookkeeping follows the TypeScript rules: accepting the
-/// winner's frame keeps it, and our own next acked frame settles it.
-#[test]
-fn a_rollback_is_settled_by_our_next_acked_frame() {
-    let (mut left, mut right) = parties();
-    left.account
-        .admit_txs(vec![payment(&left.entity_id, &right.entity_id, 25)], "test")
-        .expect("admit left");
-    right
-        .account
-        .admit_txs(vec![payment(&right.entity_id, &left.entity_id, 10)], "test")
-        .expect("admit right");
-    let ProposalOutcome::Proposed(left_proposed) = propose_account_frame(
-        &mut left.account,
-        &left.identity,
-        1_700_000_000_000,
-        7,
-        &market(),
-    )
-    .expect("propose left") else {
-        panic!("expected LEFT to propose");
-    };
-    let ProposalOutcome::Proposed(_right_proposed) = propose_account_frame(
-        &mut right.account,
-        &right.identity,
-        1_700_000_000_001,
-        7,
-        &market(),
-    )
-    .expect("propose right") else {
-        panic!("expected RIGHT to propose");
-    };
-    let left_proposed = *left_proposed;
-    let outcome = apply_incoming_frame(
-        &mut right.account,
-        &right.identity,
-        left.identity.entity_id(),
-        CLOCK,
-        incoming_of(
-            &left_proposed.frame,
-            left_proposed.state_hash,
-            left_proposed.hanko,
-        ),
-        &market(),
-    )
-    .expect("apply");
-    let IncomingOutcome::Committed { ack_hanko, .. } = outcome else {
-        panic!("expected a commit, got {outcome:?}");
-    };
-    // Accepting their frame is not what settles our rollback.
-    assert_eq!(right.account.rollback_count(), 1);
-    apply_incoming_ack(
-        &mut left.account,
-        right.identity.entity_id(),
-        1,
-        &left_proposed.state_hash,
-        &ack_hanko,
-        None,
-    )
-    .expect("left commits");
-
-    // RIGHT re-proposes its own payment; LEFT accepts and acks it.
-    let ProposalOutcome::Proposed(second) = propose_account_frame(
-        &mut right.account,
-        &right.identity,
-        1_700_000_000_002,
-        7,
-        &market(),
-    )
-    .expect("propose again") else {
-        panic!("expected a second proposal");
-    };
-    let second = *second;
-    let outcome = apply_incoming_frame(
-        &mut left.account,
-        &left.identity,
-        right.identity.entity_id(),
-        CLOCK,
-        incoming_of(&second.frame, second.state_hash, second.hanko),
-        &market(),
-    )
-    .expect("apply");
-    let IncomingOutcome::Committed { ack_hanko, .. } = outcome else {
-        panic!("expected a commit, got {outcome:?}");
-    };
-    apply_incoming_ack(
-        &mut right.account,
-        left.identity.entity_id(),
-        2,
-        &second.state_hash,
-        &ack_hanko,
-        None,
-    )
-    .expect("right commits on ack");
-    assert_eq!(right.account.rollback_count(), 0);
-    assert_eq!(right.account.current_height(), 2);
 }
 
 /// The bilateral certificate is part of the leaf: an account that holds the
@@ -3238,7 +3291,7 @@ fn ack_commit_auto_rebalances_at_the_inclusive_soft_limit_and_hub_role_skips() {
     .expect("commit ACK trigger");
     assert!(matches!(
         ack,
-        xln_rscore_engine::AckOutcome::Committed { ref events, .. }
+        AckOutcome::Committed { ref events, .. }
             if events.iter().any(|event| event
                 == "🔄 Auto-rebalance queued 1 tx(s) after ACK commit")
     ));
@@ -3254,10 +3307,7 @@ fn ack_commit_auto_rebalances_at_the_inclusive_soft_limit_and_hub_role_skips() {
         false,
     )
     .expect("repeat ACK");
-    assert!(matches!(
-        repeated,
-        xln_rscore_engine::AckOutcome::Accepted { .. }
-    ));
+    assert!(matches!(repeated, AckOutcome::Accepted { .. }));
     assert_auto_rebalance_request(&user.account);
 }
 
@@ -3737,7 +3787,7 @@ fn outputs_are_held_until_the_peer_acks() {
         None,
     )
     .expect("ack resolve");
-    let xln_rscore_engine::AckOutcome::Committed {
+    let AckOutcome::Committed {
         committed_frame, ..
     } = ack
     else {
@@ -3757,10 +3807,17 @@ fn outputs_are_held_until_the_peer_acks() {
     assert_eq!(committed_frame.outputs_by_tx.len(), 2);
 }
 
-/// A valid signed secret inside the 30-second enforcement reserve is dispute
-/// evidence, not a normal rejection and never an off-chain commit.
+/// A valid signed secret inside the 30-second enforcement reserve never commits
+/// off chain. From the beneficiary it is dispute evidence, because we owe that
+/// lock. Its payer can only give its own money away, so that frame is refused.
 #[test]
-fn a_secret_inside_the_enforcement_reserve_requires_dispute() {
+fn a_secret_inside_the_enforcement_reserve_requires_dispute_unless_the_payer_reveals() {
+    for payer_reveals in [false, true] {
+        late_reveal(payer_reveals);
+    }
+}
+
+fn late_reveal(payer_reveals: bool) {
     use num_bigint::BigInt as Big;
     use sha3::{Digest as _, Keccak256};
     use xln_rscore_engine::{HtlcHashlock, HtlcLockTx, HtlcResolveOutcome, HtlcResolveTx};
@@ -3818,7 +3875,13 @@ fn a_secret_inside_the_enforcement_reserve_requires_dispute() {
     )
     .expect("ack lock");
 
-    left.account
+    let (mut revealer, mut receiver) = if payer_reveals {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    revealer
+        .account
         .admit_txs(
             vec![AccountTx::HtlcResolve(HtlcResolveTx {
                 lock_id: hashlock_text.clone(),
@@ -3830,8 +3893,8 @@ fn a_secret_inside_the_enforcement_reserve_requires_dispute() {
         )
         .expect("admit secret");
     let ProposalOutcome::Proposed(resolve_frame) = propose_account_frame(
-        &mut left.account,
-        &left.identity,
+        &mut revealer.account,
+        &revealer.identity,
         timelock - 20_000,
         7,
         &market(),
@@ -3841,9 +3904,9 @@ fn a_secret_inside_the_enforcement_reserve_requires_dispute() {
     };
     let resolve_frame = *resolve_frame;
     let outcome = apply_incoming_frame(
-        &mut right.account,
-        &right.identity,
-        left.identity.entity_id(),
+        &mut receiver.account,
+        &receiver.identity,
+        revealer.identity.entity_id(),
         ReceiverClock {
             entity_timestamp: timelock - 10_000,
             finalized_j_height: 7,
@@ -3856,6 +3919,15 @@ fn a_secret_inside_the_enforcement_reserve_requires_dispute() {
         &market(),
     )
     .expect("deadline disposition");
+    assert_eq!(receiver.account.current_height(), 1);
+    if payer_reveals {
+        assert!(
+            matches!(&outcome, IncomingOutcome::Rejected { reason }
+                if reason == &format!("HTLC_SECRET_REVEALED_BY_PAYER: lock={hashlock_text}")),
+            "{outcome:?}"
+        );
+        return;
+    }
     let IncomingOutcome::DisputeRequired {
         reason,
         evidence_secrets,
@@ -3872,7 +3944,6 @@ fn a_secret_inside_the_enforcement_reserve_requires_dispute() {
     assert_eq!(evidence_secrets[0].hashlock, hashlock_text);
     assert_eq!(evidence_secrets[0].secret, secret);
     assert_eq!(signed_frame.state_hash, resolve_frame.state_hash);
-    assert_eq!(right.account.current_height(), 1);
 }
 
 /// A recovery witness is a second, independent certificate: the receiver
@@ -3942,118 +4013,6 @@ fn counterparty_dispute_hankos_are_verified_on_frame_and_ack() {
         StandaloneInputOutcome::Applied { events: Vec::new() }
     );
 
-    let rotated_key = [0x35_u8; 32];
-    let rotated_hanko = build_single_signer_hanko(
-        left.identity.entity_id(),
-        &proposed.state_hash,
-        &rotated_key,
-        2,
-        2,
-        BoardDelays::default(),
-    )
-    .expect("rotated frame hanko");
-    let rotated_address =
-        xln_rscore_engine::address_of_private_key(&rotated_key).expect("rotated signer address");
-    let mut rotated_member = [0_u8; 32];
-    rotated_member[12..].copy_from_slice(&rotated_address);
-    let rotated_board_hash = hash_hanko_board_claim(&SemanticClaim {
-        entity_id: *left.identity.entity_id(),
-        members: vec![BoardMember {
-            entity_id: rotated_member,
-            weight: 2,
-        }],
-        threshold: 2,
-        delays: BoardDelays::default(),
-    });
-    let authority = CertifiedBoardAuthority {
-        entity_id: *left.identity.entity_id(),
-        registered_board_hash: rotated_board_hash,
-        previous_board_hash: [0_u8; 32],
-        previous_board_valid_until: 0,
-        previous_board_hash_2: [0; 32],
-        previous_board_valid_until_2: 0,
-        board_epoch: 3,
-    };
-    let leaf_before_refresh = right
-        .account
-        .entity_account_leaf()
-        .expect("leaf before refresh");
-    // Adversarial: the sender may not choose the epoch. Registration epoch 0
-    // never needs a refresh, and a sender pre-claiming an epoch the receiver
-    // has not certified is rejected without touching the Account.
-    let attempt = |board_epoch| BoardHankoRefreshInput {
-        height: 1,
-        frame_hash: proposed.state_hash,
-        frame_hanko: Some(rotated_hanko.clone()),
-        dispute: None,
-        board_epoch,
-    };
-    for (board_epoch, reason) in [
-        (0, "ACCOUNT_BOARD_HANKO_REFRESH_BOARD_EPOCH_INVALID:0"),
-        (4, "ACCOUNT_BOARD_HANKO_REFRESH_BOARD_EPOCH_MISMATCH:4:3"),
-    ] {
-        let rejected = apply_board_hanko_refresh(
-            &mut right.account,
-            &left_to_right,
-            CLOCK,
-            attempt(board_epoch),
-            Some(&authority),
-        )
-        .expect("board refresh reducer");
-        assert!(matches!(
-            rejected,
-            StandaloneInputOutcome::Rejected { reason: ref actual } if actual == reason
-        ));
-        assert_eq!(
-            leaf_before_refresh,
-            right.account.entity_account_leaf().expect("unchanged leaf")
-        );
-    }
-    let refresh = apply_board_hanko_refresh(
-        &mut right.account,
-        &left_to_right,
-        CLOCK,
-        attempt(3),
-        Some(&authority),
-    )
-    .expect("board refresh reducer");
-    assert!(matches!(
-        refresh,
-        StandaloneInputOutcome::Applied { ref events }
-            if events == &["🔐 Refreshed Account frame 1 Hankos under the current board"]
-    ));
-    // Adversarial: a lagging observer whose registry still certifies epoch 2
-    // cannot roll the stored epoch-3 refresh back.
-    let lagging_authority = CertifiedBoardAuthority {
-        board_epoch: 2,
-        ..authority
-    };
-    let leaf_after_refresh = right.account.entity_account_leaf().expect("refreshed leaf");
-    let rollback = apply_board_hanko_refresh(
-        &mut right.account,
-        &left_to_right,
-        CLOCK,
-        attempt(2),
-        Some(&lagging_authority),
-    )
-    .expect("board refresh reducer");
-    assert!(matches!(
-        rollback,
-        StandaloneInputOutcome::Rejected { ref reason }
-            if reason == "ACCOUNT_BOARD_HANKO_REFRESH_BOARD_EPOCH_ORDER_INVALID:2:3"
-    ));
-    assert_eq!(
-        leaf_after_refresh,
-        right
-            .account
-            .entity_account_leaf()
-            .expect("unchanged refreshed leaf")
-    );
-    assert_ne!(
-        leaf_before_refresh,
-        right.account.entity_account_leaf().expect("refreshed leaf")
-    );
-
     let ack_draft = right
         .account
         .consensus_snapshot()
@@ -4069,10 +4028,7 @@ fn counterparty_dispute_hankos_are_verified_on_frame_and_ack() {
         Some(certify_dispute(&right.identity, &ack_draft)),
     )
     .expect("verified ack");
-    assert!(matches!(
-        ack,
-        xln_rscore_engine::AckOutcome::Committed { .. }
-    ));
+    assert!(matches!(ack, AckOutcome::Committed { .. }));
     assert_eq!(
         left.account
             .counterparty_dispute()
@@ -4168,10 +4124,7 @@ fn certified_recovery_round(proposer: &mut Party, peer: &mut Party, tx: AccountT
         Some(signed_ack.clone()),
     )
     .expect("accept signed ACK");
-    assert!(
-        matches!(result, xln_rscore_engine::AckOutcome::Committed { .. }),
-        "{result:?}"
-    );
+    assert!(matches!(result, AckOutcome::Committed { .. }), "{result:?}");
     assert_eq!(proposer.account.counterparty_dispute(), Some(&signed_ack));
     assert_eq!(proposer.account.current_height(), height);
     assert_eq!(peer.account.current_height(), height);
@@ -4253,7 +4206,6 @@ fn ack_and_proposal_supersede_peer_proofs_for_both_proposer_roles() {
 
 #[test]
 fn pending_ack_requires_the_local_proposer_role_and_a_strictly_higher_nonce() {
-    use xln_rscore_engine::AckOutcome;
     for local_is_left in [true, false] {
         let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
         let (local, peer) = if local_is_left {
@@ -4368,25 +4320,22 @@ fn conflicting_proposal_must_beat_the_live_proof_before_rolling_back_right() {
     let before = right.account.entity_account_leaf().expect("before");
     // The previously stored peer proof still covers this body, but cannot
     // displace the different local proof already signed for the losing frame.
+    let required = "DISPUTE_HANKO_REQUIRED_TO_REPLACE_PENDING_FRAME: localNonce=3";
     let mut missing = incoming.clone();
     missing.dispute = None;
     assert!(
-        matches!(submit(&mut right, missing), IncomingOutcome::Rejected { reason }
-        if reason.starts_with("DISPUTE_HANKO_REQUIRED_TO_SUPERSEDE_LOCAL_PROOF"))
+        matches!(submit(&mut right, missing), IncomingOutcome::DisputeRequired { reason, .. }
+        if reason == required)
     );
-    for (nonce, role) in [(2, true), (3, false)] {
-        let mut conflicting = incoming.clone();
-        let dispute = conflicting.dispute.as_mut().expect("peer proof");
-        dispute.nonce = nonce;
-        dispute.proposer_is_left = role;
-        resign_dispute(&right.account, &left.identity, dispute);
-        let verdict = submit(&mut right, conflicting);
-        assert!(
-            matches!(&verdict, IncomingOutcome::Rejected { reason }
-            if reason.starts_with("DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF")),
-            "{verdict:?}"
-        );
-    }
+    let mut weaker = incoming.clone();
+    let dispute = weaker.dispute.as_mut().expect("peer proof");
+    dispute.nonce = 2;
+    resign_dispute(&right.account, &left.identity, dispute);
+    let verdict = submit(&mut right, weaker);
+    assert!(
+        matches!(&verdict, IncomingOutcome::DisputeRequired { reason, .. } if reason == required),
+        "{verdict:?}"
+    );
     assert_eq!(right.account.entity_account_leaf().expect("after"), before);
     assert_eq!(
         right.account.pending().expect("intact").state_hash,
@@ -4430,10 +4379,7 @@ fn unchanged_body_allows_an_omitted_ack_proof_and_reuses_the_newer_local_certifi
     )
     .expect("same body ACK");
     assert!(
-        matches!(
-            ack,
-            xln_rscore_engine::AckOutcome::Committed { height: 2, .. }
-        ),
+        matches!(ack, AckOutcome::Committed { height: 2, .. }),
         "{ack:?}"
     );
     let newer = left
@@ -4624,80 +4570,48 @@ fn a_signed_dispute_for_another_proof_body_is_refused() {
         panic!("expected rejection, got {outcome:?}");
     };
     assert!(
-        reason.starts_with("DISPUTE_HANKO_PROOFBODY_MISMATCH"),
+        reason.starts_with("ACCOUNT_INPUT_FRAME_GENESIS_INVALID:DISPUTE_HANKO_PROOFBODY_MISMATCH"),
         "{reason}"
     );
     assert_eq!(right.account.current_height(), 0);
     assert!(right.account.counterparty_dispute().is_none());
 }
 
-/// Account leaves encode proof nonces through the same safe-integer domain as
-/// TypeScript. The last nonce that still leaves an executable successor is
-/// valid; MAX_SAFE_INTEGER - 1 is refused as exhausted and anything above as
-/// out of shape, before the witness is stored.
+/// A frame whose nonce skips ahead, or that no safe integer can hold, is a typed
+/// reject before the witness is stored.
 #[test]
-fn dispute_nonce_respects_the_typescript_safe_integer_boundary() {
+fn a_frame_moves_the_proof_nonce_by_a_bounded_step() {
     const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
-    let transformer = [0x77_u8; 20];
-    let (mut left, mut right) = parties_with_transformer(Some(transformer));
+    let (mut left, mut right) = parties_with_transformer(Some([0x77; 20]));
     left.account
         .admit_txs(vec![payment(&left.entity_id, &right.entity_id, 25)], "test")
         .expect("admit");
-    let ProposalOutcome::Proposed(proposed) = propose_account_frame(
+    let outcome = propose_account_frame(
         &mut left.account,
         &left.identity,
         1_700_000_000_000,
         7,
         &market(),
     )
-    .expect("propose") else {
+    .expect("propose");
+    let ProposalOutcome::Proposed(proposed) = outcome else {
         panic!("expected proposal");
     };
-    let proposed = *proposed;
     let mut incoming = incoming_with_dispute(&proposed, &left.identity);
-    let dispute = incoming.dispute.as_mut().expect("wire dispute");
-    dispute.nonce = MAX_SAFE_INTEGER - 2;
-    resign_dispute(&right.account, &left.identity, dispute);
-    let outcome = apply_incoming_frame(
-        &mut right.account,
-        &right.identity,
-        left.identity.entity_id(),
-        CLOCK,
-        incoming,
-        &market(),
-    )
-    .expect("safe boundary");
-    assert!(matches!(outcome, IncomingOutcome::Committed { .. }));
-    assert_eq!(
-        right.account.counterparty_dispute().expect("stored").nonce,
-        MAX_SAFE_INTEGER - 2,
-    );
-
-    for (nonce, expected) in [
+    let highest = right.account.next_proof_nonce() + 1_000;
+    let skips =
+        |nonce: u64| format!("DISPUTE_HANKO_NONCE_SKIPS_AHEAD: received={nonce} highest={highest}");
+    let out_of_shape = |nonce: u64| format!("SHAPE_INVALID:PROOF_NONCE:{nonce}");
+    for (nonce, refused) in [
+        (highest + 1, Some(skips(highest + 1))),
+        (MAX_SAFE_INTEGER - 1, Some(skips(MAX_SAFE_INTEGER - 1))),
+        (MAX_SAFE_INTEGER, Some(out_of_shape(MAX_SAFE_INTEGER))),
         (
-            MAX_SAFE_INTEGER - 1,
-            "ACCOUNT_INPUT_DISPUTE_HANKO_INVALID:SETTLEMENT_NONCE_EXHAUSTED:9007199254740991",
+            MAX_SAFE_INTEGER + 1,
+            Some(out_of_shape(MAX_SAFE_INTEGER + 1)),
         ),
-        (
-            MAX_SAFE_INTEGER,
-            "ACCOUNT_INPUT_DISPUTE_HANKO_INVALID:SHAPE_INVALID:PROOF_NONCE:9007199254740991",
-        ),
+        (highest, None),
     ] {
-        let (mut left, mut right) = parties_with_transformer(Some(transformer));
-        left.account
-            .admit_txs(vec![payment(&left.entity_id, &right.entity_id, 25)], "test")
-            .expect("admit");
-        let ProposalOutcome::Proposed(proposed) = propose_account_frame(
-            &mut left.account,
-            &left.identity,
-            1_700_000_000_000,
-            7,
-            &market(),
-        )
-        .expect("propose") else {
-            panic!("expected proposal");
-        };
-        let mut incoming = incoming_with_dispute(&proposed, &left.identity);
         let dispute = incoming.dispute.as_mut().expect("wire dispute");
         dispute.nonce = nonce;
         resign_dispute(&right.account, &left.identity, dispute);
@@ -4706,49 +4620,25 @@ fn dispute_nonce_respects_the_typescript_safe_integer_boundary() {
             &right.identity,
             left.identity.entity_id(),
             CLOCK,
-            incoming,
+            incoming.clone(),
             &market(),
         )
-        .expect("exhausted nonce is an Account input rejection");
+        .expect("a nonce is never a fault");
+        let Some(refused) = refused else {
+            assert!(matches!(outcome, IncomingOutcome::Committed { .. }));
+            assert_eq!(
+                right.account.counterparty_dispute().expect("stored").nonce,
+                nonce
+            );
+            return;
+        };
+        let expected = format!("ACCOUNT_INPUT_DISPUTE_HANKO_INVALID:{refused}");
         assert!(
-            matches!(&outcome, IncomingOutcome::Rejected { reason } if reason == expected),
+            matches!(&outcome, IncomingOutcome::Rejected { reason } if *reason == expected),
             "{outcome:?}"
         );
         assert!(right.account.counterparty_dispute().is_none());
     }
-
-    let (mut left, mut right) = parties_with_transformer(Some(transformer));
-    left.account
-        .admit_txs(vec![payment(&left.entity_id, &right.entity_id, 25)], "test")
-        .expect("admit");
-    let ProposalOutcome::Proposed(proposed) = propose_account_frame(
-        &mut left.account,
-        &left.identity,
-        1_700_000_000_000,
-        7,
-        &market(),
-    )
-    .expect("propose") else {
-        panic!("expected proposal");
-    };
-    let mut incoming = incoming_with_dispute(&proposed, &left.identity);
-    incoming.dispute.as_mut().expect("wire dispute").nonce = MAX_SAFE_INTEGER + 1;
-    let outcome = apply_incoming_frame(
-        &mut right.account,
-        &right.identity,
-        left.identity.entity_id(),
-        CLOCK,
-        incoming,
-        &market(),
-    )
-    .expect("unsafe nonce is an Account input rejection");
-    assert!(matches!(
-        outcome,
-        IncomingOutcome::Rejected { reason }
-            if reason
-                == "ACCOUNT_INPUT_DISPUTE_HANKO_INVALID:SHAPE_INVALID:PROOF_NONCE:9007199254740992"
-    ));
-    assert_eq!(right.account.current_height(), 0);
 }
 
 /// A current-frame retry must carry the exact peer proposal certificate
@@ -4896,7 +4786,7 @@ fn duplicate_current_frame_requires_exact_counterparty_hanko() {
     .expect("repeated ack validates its witness");
     assert!(matches!(
         ack,
-        xln_rscore_engine::AckOutcome::Rejected { reason }
+        AckOutcome::Rejected { reason }
             if reason.starts_with("ACCOUNT_INPUT_DISPUTE_HANKO_INVALID")
     ));
     assert_eq!(
@@ -5081,10 +4971,7 @@ fn standalone_ack_replay_boundaries_match_typescript_certificate_gates() {
         false,
     )
     .expect("exact current ACK is accepted without touching the pending frame");
-    assert!(matches!(
-        repeated,
-        xln_rscore_engine::AckOutcome::Accepted { height: 1 }
-    ));
+    assert!(matches!(repeated, AckOutcome::Accepted { height: 1 }));
     assert_eq!(
         left.account
             .pending()
@@ -5106,10 +4993,7 @@ fn standalone_ack_replay_boundaries_match_typescript_certificate_gates() {
             false,
         )
         .expect("a non-current ACK is rejected");
-        assert!(matches!(
-            repeated,
-            xln_rscore_engine::AckOutcome::Rejected { .. }
-        ));
+        assert!(matches!(repeated, AckOutcome::Rejected { .. }));
     }
     let invalid_active = apply_exact_incoming_ack(
         &mut left.account,
@@ -5125,7 +5009,7 @@ fn standalone_ack_replay_boundaries_match_typescript_certificate_gates() {
     .expect("bad active ACK certificate is an Account input rejection");
     assert!(matches!(
         invalid_active,
-        xln_rscore_engine::AckOutcome::Rejected { reason }
+        AckOutcome::Rejected { reason }
             if reason.starts_with("ACCOUNT_INPUT_FRAME_HANKO_INVALID")
     ));
     assert_eq!(
@@ -5181,10 +5065,7 @@ fn standalone_ack_replay_boundaries_match_typescript_certificate_gates() {
         false,
     )
     .expect("authenticated immediate predecessor ACK is an idempotent no-op");
-    assert!(matches!(
-        delayed,
-        xln_rscore_engine::AckOutcome::Accepted { height: 1 }
-    ));
+    assert!(matches!(delayed, AckOutcome::Accepted { height: 1 }));
     assert_eq!(right.account.current_height(), 2);
     assert_eq!(
         right.account.entity_account_leaf().expect("right leaf"),
@@ -5250,10 +5131,7 @@ fn standalone_ack_replay_boundaries_match_typescript_certificate_gates() {
             false,
         )
         .expect("only exact authenticated current/predecessor ACKs are no-ops");
-        assert!(matches!(
-            invalid,
-            xln_rscore_engine::AckOutcome::Rejected { .. }
-        ));
+        assert!(matches!(invalid, AckOutcome::Rejected { .. }));
     }
     let future = apply_exact_incoming_ack(
         &mut right.account,
@@ -5269,7 +5147,7 @@ fn standalone_ack_replay_boundaries_match_typescript_certificate_gates() {
     .expect("unmatched future ACK is an Account input rejection");
     assert!(matches!(
         future,
-        xln_rscore_engine::AckOutcome::Rejected { reason }
+        AckOutcome::Rejected { reason }
             if reason == "ACCOUNT_INPUT_ACK_UNMATCHED:4:none"
     ));
     assert_eq!(
@@ -5304,7 +5182,7 @@ fn certified_settlement_hankos_replace_the_pre_admitted_unsigned_tx() {
     let draft = SettlementHankoDraft {
         tx: unsigned.clone(),
         settlement_hash: Some([0x11; 32]),
-        dispute_hash: [0x22; 32],
+        dispute_hash: Some([0x22; 32]),
         settlement_nonce: 1,
         proof_nonce: 2,
     };
@@ -5314,7 +5192,7 @@ fn certified_settlement_hankos_replace_the_pre_admitted_unsigned_tx() {
     let before = left.account.entity_account_leaf().expect("unsigned leaf");
 
     left.account
-        .attach_certified_settlement_hanko(draft, Some(&[0x31, 0x32]), &[0x41, 0x42])
+        .attach_certified_settlement_hanko(draft, Some(&[0x31, 0x32]), Some(&[0x41, 0x42]))
         .expect("attach certified witnesses");
 
     assert_eq!(left.account.mempool().len(), 1, "one canonical transition");

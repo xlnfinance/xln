@@ -146,10 +146,8 @@ fn domain_calldata_and_eip1559_signing_match_ethers() {
     );
 }
 
-#[test]
-fn finalization_checks_chain_deadline_and_exact_account_identity() {
-    use ethabi::Token;
-    let finalization = FinalDisputeProof {
+fn finalization() -> FinalDisputeProof {
+    FinalDisputeProof {
         counterentity: word(2),
         initial_nonce: 1.into(),
         final_nonce: 3.into(),
@@ -169,7 +167,13 @@ fn finalization_checks_chain_deadline_and_exact_account_identity() {
         started_by_left: false,
         cooperative: false,
         submit_not_before_timestamp: Some(100),
-    };
+    }
+}
+
+#[test]
+fn finalization_checks_chain_deadline_and_exact_account_identity() {
+    use ethabi::Token;
+    let finalization = finalization();
     let mut account = vec![Token::Uint(U256::zero()); 15];
     account[0] = Token::Uint(1.into());
     account[1] = Token::FixedBytes(word(4).to_vec());
@@ -198,4 +202,71 @@ fn finalization_checks_chain_deadline_and_exact_account_identity() {
     }
     account[1] = Token::FixedBytes(word(0).to_vec());
     assert_eq!(gate(&finalization, &account, 99), Ok(()));
+}
+
+/// The rows of TS `jadapter-process-batch-gas.test.ts`.
+#[test]
+fn a_batch_asks_for_the_gas_limit_typescript_asks_for() {
+    let plain = finalization();
+    let mut clauses = finalization();
+    clauses
+        .final_proofbody
+        .transformers
+        .push(TransformerClause {
+            transformer_address: address(9),
+            encoded_batch: vec![1],
+            allowances: vec![],
+        });
+    for (finalization, estimated, evm, tron) in [
+        (Some(&clauses), 267_000, 5_000_000_u64, 5_000_000_u64),
+        (Some(&clauses), 4_999_999, 5_000_000, 5_000_000),
+        (Some(&clauses), 8_600_000, 8_600_000, 8_600_000),
+        (Some(&clauses), 20_000_000, 1 << 24, 20_000_000),
+        (Some(&plain), 267_000, 267_000, 267_000),
+        (Some(&plain), 5_000_001, 5_000_001, 5_000_001),
+        (Some(&plain), 20_000_000, 1 << 24, 20_000_000),
+        (None, 20_000_000, 20_000_000, 20_000_000),
+    ] {
+        let batch = JBatch {
+            dispute_finalizations: finalization.into_iter().cloned().collect(),
+            ..Default::default()
+        };
+        let calldata =
+            process_batch_calldata(&word(1), &encode_j_batch(&batch).unwrap(), &[2], 3.into());
+        for (on_tron, expected) in [(false, evm), (true, tron)] {
+            let limit =
+                super::calldata::call_gas_limit(&calldata, U256::from(estimated), 10_000, on_tron);
+            assert_eq!(limit, Ok(expected.into()), "{estimated}, tron={on_tron}");
+        }
+    }
+}
+
+#[test]
+fn the_node_checks_the_call_with_the_gas_limit_the_transaction_asks_for() {
+    struct Node(std::cell::RefCell<serde_json::Value>);
+    impl crate::j_watcher::JsonRpc for Node {
+        fn call(
+            &self,
+            method: &str,
+            params: serde_json::Value,
+        ) -> Result<serde_json::Value, crate::j_watcher::JWatcherError> {
+            if method == "eth_estimateGas" {
+                return Ok(serde_json::json!("0x186a0"));
+            }
+            *self.0.borrow_mut() = params[0]["gas"].clone();
+            Ok(serde_json::json!("0x"))
+        }
+    }
+    let node = Node(Default::default());
+    let config = JSubmitConfig {
+        chain_id: 1,
+        depository_address: address(2),
+        operator_private_key: word(3),
+        max_fee_per_gas: 1.into(),
+        gas_headroom_bps: 12_000,
+    };
+    let submitter = JSubmitter::new(&node, config).unwrap();
+    let limit = submitter.gas_limit_to(&address(4), &address(2), &[1]);
+    assert_eq!(limit, Ok(120_000.into()));
+    assert_eq!(*node.0.borrow(), "0x1d4c0");
 }

@@ -12,11 +12,38 @@ use crate::{RebalanceFeePolicySnapshot, TokenId};
 use num_bigint::BigInt;
 
 use crate::{
-    AccountFrame, AccountState, AccountTx, HtlcHashlock, HtlcResolveOutcome, ReceiverClock, Side,
+    AccountFrame, AccountState, AccountTx, HtlcHashlock, HtlcResolveOutcome, HtlcTiming,
+    ReceiverClock, Side,
 };
 
-/// `ACCOUNT_NETWORK_ALLOWANCE_MS` in TypeScript.
-pub const HTLC_ENFORCEMENT_RESERVE_MS: u64 = 30_000;
+/// `ACCOUNT_NETWORK_ALLOWANCE_MS` (core/account/consensus/constants.ts). A peer
+/// chooses its own frame timestamp, so a frame from the future could satisfy
+/// payer-side deadlines early. Old signed frames stay legal: exact
+/// retransmission must survive an outage of any length.
+pub const ACCOUNT_NETWORK_ALLOWANCE_MS: u64 = 30_000;
+
+/// Terms priced by the frame clock. Parity target: `isClockPricedAccountTx`.
+const fn is_clock_priced(tx: &AccountTx) -> bool {
+    matches!(
+        tx,
+        AccountTx::RequestCollateral { .. }
+            | AccountTx::LendingRate { .. }
+            | AccountTx::LendingFund { .. }
+            | AccountTx::LendingBorrowRequest { .. }
+            | AccountTx::LendingDisburse { .. }
+            | AccountTx::LendingRepay { .. }
+            | AccountTx::LendingCloseRequest { .. }
+            | AccountTx::LendingClosePayout { .. }
+    )
+}
+
+/// A receiver clock can refuse these for good, and the proposer then withdraws
+/// the whole frame. They never share one with other work: a withdrawn
+/// `[settle_transition(hanko), request_collateral]` would leave the peer with
+/// the settlement Hanko while the next frame signs a second one.
+pub(crate) const fn is_clock_refusable(tx: &AccountTx) -> bool {
+    is_clock_priced(tx) || matches!(tx, AccountTx::RebalancePolicy { .. })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HtlcEvidenceSecret {
@@ -27,6 +54,10 @@ pub struct HtlcEvidenceSecret {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IncomingDeadlineViolation {
     Reject {
+        reason: String,
+    },
+    /// Can only get worse: our clock grows and the committed state stays.
+    Stale {
         reason: String,
     },
     Dispute {
@@ -105,13 +136,50 @@ fn inspect_policy_notice(
             .entity_timestamp
             .checked_add(active.notice_period_seconds() * 1000);
         if earliest.is_none_or(|earliest| next.effective_at() < earliest) {
-            return Some(reject(format!(
-                "REBALANCE_POLICY_NOTICE_TOO_SHORT: token={token_id} version={policy_version}"
-            )));
+            return Some(IncomingDeadlineViolation::Stale {
+                reason: format!(
+                    "REBALANCE_POLICY_NOTICE_TOO_SHORT: token={token_id} version={policy_version}"
+                ),
+            });
         }
     }
     policies.insert(*token_id, next);
     None
+}
+
+/// A backdated peer clock cannot open a loan in the past or pick superseded
+/// collateral fees. Certified duplicates bypass this new-frame guard.
+fn inspect_clock_priced(
+    tx: &AccountTx,
+    frame: &AccountFrame,
+    clock: ReceiverClock,
+    previous: Option<u64>,
+) -> Option<IncomingDeadlineViolation> {
+    if !is_clock_priced(tx) {
+        return None;
+    }
+    let (kind, at, receiver) = (tx.wire_name(), frame.timestamp, clock.entity_timestamp);
+    if at.saturating_add(ACCOUNT_NETWORK_ALLOWANCE_MS) < receiver {
+        return Some(IncomingDeadlineViolation::Stale {
+            reason: format!(
+                "ACCOUNT_CLOCK_BACKDATED_FOR_TERMS: type={kind} frame={at} receiver={receiver}"
+            ),
+        });
+    }
+    if let Some(previous) = previous.filter(|previous| at < *previous) {
+        return Some(reject(format!(
+            "ACCOUNT_CLOCK_REGRESSED_FOR_TERMS: type={kind} frame={at} previous={previous}"
+        )));
+    }
+    // The borrower's consent ends by our clock, not only by the bank's.
+    match tx {
+        AccountTx::LendingDisburse { expires_at, .. } if receiver >= *expires_at => {
+            Some(reject(format!(
+                "LENDING_BORROW_AUTHORIZATION_EXPIRED_AT_RECEIVER: receiver={receiver} expiresAt={expires_at}"
+            )))
+        }
+        _ => None,
+    }
 }
 
 /// Return the first canonical deadline violation in transaction order.
@@ -120,6 +188,7 @@ pub fn incoming_deadline_violation(
     frame: &AccountFrame,
     proposer: Side,
     clock: ReceiverClock,
+    previous_frame_timestamp: Option<u64>,
 ) -> Option<IncomingDeadlineViolation> {
     // New frames cannot spend either side's notice using a signed future clock,
     // even without a policy tx. A replacement could otherwise erase the old
@@ -141,6 +210,7 @@ pub fn incoming_deadline_violation(
         }
     }
     let mut policies = BTreeMap::new();
+    let reserve_ms = HtlcTiming::for_chain(Some(state.identity().domain().chain_id())).reserve_ms;
     let mut locks: BTreeMap<String, DeadlineLock> = state
         .htlc_locks()
         .map(|lock| {
@@ -156,8 +226,8 @@ pub fn incoming_deadline_violation(
         .collect();
 
     for tx in &frame.txs {
-        if let Some(violation) =
-            inspect_policy_notice(&mut policies, state, frame, proposer, clock, tx)
+        if let Some(violation) = inspect_clock_priced(tx, frame, clock, previous_frame_timestamp)
+            .or_else(|| inspect_policy_notice(&mut policies, state, frame, proposer, clock, tx))
         {
             return Some(violation);
         }
@@ -166,27 +236,15 @@ pub fn incoming_deadline_violation(
                 if locks.contains_key(&tx.lock_id) {
                     continue;
                 }
-                let local_timestamp_unsafe = tx.timelock
-                    <= BigInt::from(
-                        clock
-                            .entity_timestamp
-                            .saturating_add(HTLC_ENFORCEMENT_RESERVE_MS),
-                    );
-                let local_height_unsafe = tx.reveal_before_height <= clock.finalized_j_height;
-                let frame_timestamp_unsafe = BigInt::from(frame.timestamp) >= tx.timelock;
-                let frame_height_unsafe = tx.reveal_before_height <= frame.j_height;
-                if local_timestamp_unsafe
-                    || local_height_unsafe
-                    || frame_timestamp_unsafe
-                    || frame_height_unsafe
+                // Only the payer's signed frame clock may refuse a lock. One
+                // that is late here commits and is cancelled unrevealed with
+                // `deadline_unsafe`; it costs its beneficiary nothing.
+                if BigInt::from(frame.timestamp) >= tx.timelock
+                    || tx.reveal_before_height <= frame.j_height
                 {
                     return Some(reject(format!(
-                        "HTLC_LOCK_ENFORCEMENT_WINDOW_TOO_SHORT: lock={} localTimestamp={} localJHeight={} frameTimestamp={} frameJHeight={}",
-                        tx.lock_id,
-                        clock.entity_timestamp,
-                        clock.finalized_j_height,
-                        frame.timestamp,
-                        frame.j_height,
+                        "HTLC_LOCK_FRAME_CLOCK_EXPIRED: lock={} frameTimestamp={} frameJHeight={}",
+                        tx.lock_id, frame.timestamp, frame.j_height,
                     )));
                 }
                 locks.insert(
@@ -208,16 +266,23 @@ pub fn incoming_deadline_violation(
                             continue;
                         }
                         if deadline_expired(
-                            clock
-                                .entity_timestamp
-                                .saturating_add(HTLC_ENFORCEMENT_RESERVE_MS),
+                            clock.entity_timestamp.saturating_add(reserve_ms),
                             clock.finalized_j_height,
                             &lock,
                         ) {
+                            // Only the beneficiary's late reveal threatens us: we
+                            // owe that lock. Its payer can only give its own money
+                            // away, and the last signed state may not hold the lock.
+                            if proposer == lock.sender {
+                                return Some(reject(format!(
+                                    "HTLC_SECRET_REVEALED_BY_PAYER: lock={}",
+                                    tx.lock_id
+                                )));
+                            }
                             return Some(IncomingDeadlineViolation::Dispute {
                                 reason: format!(
                                     "HTLC_SECRET_ENFORCEMENT_WINDOW_TOO_SHORT: lock={} reserve={}ms localTimestamp={}",
-                                    tx.lock_id, HTLC_ENFORCEMENT_RESERVE_MS, clock.entity_timestamp,
+                                    tx.lock_id, reserve_ms, clock.entity_timestamp,
                                 ),
                                 evidence_secrets: vec![HtlcEvidenceSecret {
                                     hashlock: lock.hashlock.as_str().to_owned(),

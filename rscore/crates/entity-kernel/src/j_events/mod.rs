@@ -1,4 +1,6 @@
 mod anchor;
+mod board;
+mod disputes;
 mod followups;
 mod history;
 mod ingress;

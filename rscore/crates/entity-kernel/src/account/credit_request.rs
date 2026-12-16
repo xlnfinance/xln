@@ -173,11 +173,16 @@ mod tests {
             settlement_transition_pending: false,
             settlement_execution: Err("SETTLEMENT_WORKSPACE_MISSING".into()),
             rebalance_active_quote: None,
+            submitted_rebalance_tokens: Vec::new(),
             htlc_locks: BTreeMap::new(),
             pending_htlc_lock_ids: Default::default(),
             pulls: BTreeMap::new(),
             swap_offers: BTreeMap::new(),
             pending_cross_pull_close_ids: Default::default(),
+            outstanding_txs: 0,
+            staged: Vec::new(),
+            pull_preflights: Vec::new(),
+            delta_token_ids: Vec::new(),
             dispute: None,
         }
     }

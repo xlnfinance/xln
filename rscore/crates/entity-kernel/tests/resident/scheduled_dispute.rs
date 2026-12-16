@@ -124,6 +124,7 @@ fn run_due_dispute(
                 secret_ack_pending: false,
                 secret_ack_started_at: None,
                 secret_ack_deadline_at: None,
+                revealed_on_chain: false,
                 pending_fee: None,
                 created_timestamp: now,
             }],
@@ -145,7 +146,7 @@ fn run_due_dispute(
         },
     )
     .unwrap();
-    let jobs = collect_due_scheduled_wake_jobs(&crontab, now, false).unwrap();
+    let jobs = collect_due_scheduled_wake_jobs(&crontab, now, None).unwrap();
     state.crontab = Some(crontab);
     if queued {
         state.j_batch_state = Some(JBatchState::default());
@@ -170,19 +171,7 @@ fn run_due_dispute(
                 submit_not_before_timestamp: Some(now / 1_000),
             });
     }
-    let mut authority = single_signer_authority("hub");
-    authority.config.jurisdiction = Some(CanonicalValue::Object(vec![
-        ("name".into(), CanonicalValue::String("test".into())),
-        ("chainId".into(), number(31_337)),
-        (
-            "depositoryAddress".into(),
-            CanonicalValue::String(format!("0x{}", "88".repeat(20))),
-        ),
-        (
-            "entityRegistryAddress".into(),
-            CanonicalValue::String(format!("0x{}", "99".repeat(20))),
-        ),
-    ]));
+    let authority = single_signer_authority("hub");
     if abort_sent {
         // Real canonical broadcast prepares an ordinary pending batch. The
         // due dispute must see it before the later user's abort removes it.
@@ -204,6 +193,7 @@ fn run_due_dispute(
             &mut Vec::new(),
             &authority,
             0,
+            &std::collections::BTreeMap::new(),
         )
         .unwrap();
     }

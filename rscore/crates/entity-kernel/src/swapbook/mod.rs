@@ -3,7 +3,7 @@ mod benchmark;
 mod book;
 mod capacity;
 pub use capacity::OrderbookCapacity;
-pub(crate) use capacity::OrderbookDebits;
+pub(crate) use capacity::{OrderbookDebits, staged_token_debit};
 mod commitment;
 mod matcher;
 mod math;
@@ -29,5 +29,6 @@ pub use types::{
 
 pub(crate) use matcher::{
     OrderbookPairJob, OrderbookPairResult, PreparedOrderbookStage, SameJOutputDelta,
-    install_orderbook_outputs, prepare_orderbook_outputs, validate_orderbook_outputs,
+    collect_orderbook_capacity_targets, install_orderbook_outputs, prepare_orderbook_outputs,
+    validate_orderbook_outputs,
 };

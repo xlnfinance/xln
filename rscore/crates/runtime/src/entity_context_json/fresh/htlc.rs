@@ -86,19 +86,35 @@ fn collect_frame(
     }
 }
 
+/// An identical repeat is the same fact. The first contradiction in key order names its input row,
+/// as TS `canonicalizeInboundEntries` does.
 pub(super) fn collect_inputs(
     request: &EntityInfraMaterializeRequest<'_>,
-) -> Vec<HtlcMaterializeInput> {
+) -> Result<Vec<HtlcMaterializeInput>, FreshEntityContextError> {
     let mut output = Vec::new();
-    for row in request.account_inputs {
-        match &row.input.kind {
-            AccountInputKind::AckFrame { frame, .. } => collect_frame(row, frame, &mut output),
+    let mut rows = Vec::new();
+    for (row, input) in request.account_inputs.iter().enumerate() {
+        match &input.input.kind {
+            AccountInputKind::AckFrame { frame, .. } => collect_frame(input, frame, &mut output),
             AccountInputKind::Ack(_)
             | AccountInputKind::Dispute(_)
             | AccountInputKind::BoardHankoRefresh(_) => {}
         }
+        rows.resize(output.len(), row);
     }
-    output
+    let mut first = BTreeMap::new();
+    let mut conflicts = BTreeMap::new();
+    for (input, row) in output.iter().zip(rows) {
+        let binding = &input.binding;
+        let key = (&binding.account_frame_hash, &binding.hashlock);
+        if first.entry(key).or_insert(binding) != &binding {
+            conflicts.entry(key).or_insert(row);
+        }
+    }
+    if let Some(row) = conflicts.into_values().next() {
+        return Err(FreshEntityContextError::InboundHtlcConflict { row });
+    }
+    Ok(output)
 }
 
 fn envelope(value: &OpaqueHtlcCiphertext) -> Result<CanonicalValue, FreshEntityContextError> {
@@ -298,7 +314,7 @@ pub(super) fn materialize_inbound_htlc_context(
     let materialized = materialize_decrypted_htlc_entries(
         decrypted,
         &HtlcMaterializeEnvironment {
-            block_time_ms: xln_rscore_entity_kernel::payment_block_time_ms(
+            payment: xln_rscore_entity_kernel::PaymentTiming::of(
                 request
                     .replica
                     .entity_consensus
@@ -311,7 +327,7 @@ pub(super) fn materialize_inbound_htlc_context(
             entity_encryption_public_key: public_key,
             entity_encryption_private_key: private_key,
             entity_timestamp: request.timestamp,
-            last_finalized_j_height: request.finalized_j_height,
+            last_finalized_j_height: request.state.entity.last_finalized_j_height,
             routing_fee_ppm: infrastructure.routing_fee_ppm,
             routing_base_fee: infrastructure.routing_base_fee.clone(),
             accounts,
@@ -448,7 +464,7 @@ mod tests {
         let entries = materialize_decrypted_htlc_entries(
             decrypted,
             &HtlcMaterializeEnvironment {
-                block_time_ms: Some(10_000),
+                payment: xln_rscore_entity_kernel::PaymentTiming::local(Some(10_000)),
                 entity_encryption_public_key: public_key,
                 entity_encryption_private_key: private_key,
                 entity_timestamp: 1,

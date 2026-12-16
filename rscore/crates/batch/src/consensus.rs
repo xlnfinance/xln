@@ -16,13 +16,13 @@ use xln_rscore_engine::{
     IncomingFrameSecurityContext, IncomingOutcome, ProposalOutcome, Side, SignedIncomingFrame,
     SigningIdentity, StandaloneInputOutcome, StateError, apply_board_hanko_refresh,
     apply_incoming_ack_frame_with_authority, apply_incoming_ack_with_authority,
-    apply_incoming_frame_with_authority, apply_standalone_dispute, canonical_tx_digest,
+    apply_incoming_frame_after_precheck, apply_standalone_dispute, canonical_tx_digest,
     classify_incoming_frame_without_mutation,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use crate::checkpoint::AccountRestore;
-use crate::{AccountId, AccountSeed, BatchError};
+use crate::{AccountId, AccountResponseObligation, AccountSeed, BatchError};
 
 /// What arrives for one account. `AckFrame` is the only proposal-carrying
 /// input. Its ACK is optional; when present, the two phases execute ACK-first:
@@ -152,6 +152,14 @@ pub enum AccountInputVerdict {
         evidence_secrets: Vec<xln_rscore_engine::HtlcEvidenceSecret>,
         signed_frame: SignedIncomingFrame,
     },
+    /// Our proof of the committed state that lets the peer withdraw a frame
+    /// which came too late. The parent Entity certifies `proof` and sends `input`.
+    FrameRefused {
+        events: Vec<String>,
+        proof: Box<xln_rscore_engine::CounterpartyDispute>,
+        signature: Box<[u8; 65]>,
+        input: Box<AccountInput>,
+    },
     FrameRejected {
         reason: String,
     },
@@ -177,7 +185,11 @@ pub enum AccountInputVerdict {
         phase: AckFramePhase,
         reason: String,
     },
-    DisputeApplied,
+    DisputeApplied {
+        events: Vec<String>,
+        /// The proof refused our pending frame, so nothing waits for an answer.
+        pending_frame_withdrawn: bool,
+    },
     DisputeRejected {
         reason: String,
     },
@@ -186,6 +198,11 @@ pub enum AccountInputVerdict {
     },
     BoardHankoRefreshRejected {
         reason: String,
+    },
+    /// The Account closed for a dispute, so nothing in this input counts. The
+    /// Entity still commits the input and names it in `event`.
+    FrozenDropped {
+        event: String,
     },
     /// The account is not in this engine, or its transition faulted. The
     /// runtime decides what to do; the engine never guesses.
@@ -201,11 +218,10 @@ pub struct AccountInputResult {
     /// the same Account. Entity consumes it in accepted input order; it is
     /// neither persisted nor replaced by the final per-Account work index.
     pub rebalance_work_after_input: bool,
-    /// Transient same-round response control. `Some(true)` forces the ACK
-    /// produced by an accepted/duplicate proposal, `Some(false)` cancels an
-    /// earlier force after our pending frame was ACKed, and `None` preserves
-    /// the earlier decision. No ACK bytes or durable state live here.
-    pub force_ack: Option<bool>,
+    /// What this input makes the Account owe in this Entity frame. An empty
+    /// obligation cancels an earlier one; `None` keeps it. No response bytes or
+    /// durable state live here.
+    pub response: Option<AccountResponseObligation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -458,15 +474,15 @@ pub(crate) fn outbound_ack_input(account: &AccountConsensus) -> Option<AccountIn
 }
 
 /// The exact proposal this Account already signed and sent, rebuilt from the
-/// retained pending frame it still owns.
+/// retained pending frame it still owns, or else its ACK of the current frame.
 ///
-/// Parity target: the `pendingAccountInput` bytes the TypeScript
-/// `proposeAccountsNow` handler clones out of committed Account state. The
+/// Parity target: `retainedAccountRecoveryInput` of the TypeScript
+/// `proposeAccountsNow` handler clones them out of committed Account state. The
 /// coordinator carries only the obligation, so the authoritative bytes are
 /// rebuilt here, on the worker that owns the Account, and never from a stale
 /// Entity-side mirror. Nothing is mutated: a resend is a pure read.
-pub(crate) fn pending_proposal_input(account: &AccountConsensus) -> Option<AccountInput> {
-    account.pending().map(|pending| {
+pub(crate) fn retained_recovery_input(account: &AccountConsensus) -> Option<AccountInput> {
+    let pending = account.pending().map(|pending| {
         outgoing_account_input(
             account,
             pending.frame.clone(),
@@ -475,25 +491,41 @@ pub(crate) fn pending_proposal_input(account: &AccountConsensus) -> Option<Accou
             pending.proposal_dispute(),
             pending.bundled_ack(),
         )
-    })
+    });
+    let current = account.current_height();
+    let ack = account.outbound_ack().filter(|ack| ack.height == current);
+    pending.or_else(|| ack.and_then(|_| outbound_ack_input(account)))
 }
 
-pub(crate) fn force_ack_directive(pure_ack: bool, verdict: &AccountInputVerdict) -> Option<bool> {
-    let requires_ack = match verdict {
+/// Parity target: the result of `applyCommittedAccountInput`
+/// (core/entity/tx/handlers/account/committed-input.ts).
+pub(crate) fn response_directive(
+    account: &AccountConsensus,
+    pure_ack: bool,
+    verdict: &AccountInputVerdict,
+) -> Option<AccountResponseObligation> {
+    match verdict {
         AccountInputVerdict::FrameCommitted { .. } | AccountInputVerdict::FrameDuplicate { .. } => {
-            true
+            Some(AccountResponseObligation::ACK)
+        }
+        // LEFT ignored our own frame while its frame was pending. It must see ours
+        // again after the refusal, else neither side ever answers it. Without one
+        // nothing is owed: a peer that proposes H+1 holds our ACK for H.
+        AccountInputVerdict::FrameRefused { .. } if account.pending().is_some() => {
+            Some(AccountResponseObligation::RESEND)
+        }
+        AccountInputVerdict::FrameRefused { .. }
+        | AccountInputVerdict::DisputeApplied {
+            pending_frame_withdrawn: true,
+            ..
+        } => Some(AccountResponseObligation::NONE),
+        AccountInputVerdict::AckCommitted { .. } if pure_ack => {
+            Some(AccountResponseObligation::NONE)
         }
         AccountInputVerdict::AckFrameApplied { frame, .. } => {
-            force_ack_directive(false, frame).unwrap_or(false)
+            response_directive(account, false, frame)
         }
-        _ => false,
-    };
-    if requires_ack {
-        Some(true)
-    } else if pure_ack && matches!(verdict, AccountInputVerdict::AckCommitted { .. }) {
-        Some(false)
-    } else {
-        None
+        _ => None,
     }
 }
 
@@ -549,19 +581,13 @@ pub(crate) fn proposal_row(
     })
 }
 
-pub(crate) fn apply_one(
-    account_id: AccountId,
+pub(crate) fn apply_one_after_precheck(
     account: &mut AccountConsensus,
     identity: &SigningIdentity,
     input: AccountInput,
     security: IncomingFrameSecurityContext<'_>,
     swap_market: &std::sync::Arc<xln_rscore_engine::SwapMarketPolicy>,
 ) -> (AccountInputVerdict, bool) {
-    if let Some(verdict) =
-        apply_one_without_mutation(account_id, account, identity, &input, security)
-    {
-        return (verdict, false);
-    }
     let clock = security.clock;
     let peer_authority = security.peer_certified_board_authority;
     let local_authority = security.local_certified_board_authority;
@@ -594,10 +620,10 @@ pub(crate) fn apply_one(
                     local_certified_board_authority: local_authority,
                 },
             ) {
-                Ok(outcome) => ack_frame_verdict(outcome),
+                Ok(outcome) => ack_frame_verdict(account, outcome),
                 Err(error) => AccountInputVerdict::Failed(error.to_string()),
             },
-            None => match apply_incoming_frame_with_authority(
+            None => match apply_incoming_frame_after_precheck(
                 account,
                 identity,
                 &input.envelope,
@@ -610,7 +636,7 @@ pub(crate) fn apply_one(
                     local_certified_board_authority: local_authority,
                 },
             ) {
-                Ok(outcome) => incoming_verdict(outcome),
+                Ok(outcome) => incoming_verdict(account, outcome),
                 Err(error) => AccountInputVerdict::Failed(error.to_string()),
             },
         },
@@ -659,9 +685,7 @@ pub(crate) fn apply_one_without_mutation(
         // TypeScript drops frozen AccountInput before ACK/replay or board
         // verification can mutate the Account. J finality remains available
         // through the separate Entity-owned envelope-update path.
-        return Some(AccountInputVerdict::Failed(
-            "ACCOUNT_INPUT_STATUS_FROZEN".to_string(),
-        ));
+        return Some(frozen_input_verdict(account, input));
     }
     if let Some(authority) = security.peer_certified_board_authority
         && let Err(error) = authority.assert_entity(&input.envelope.from_entity_id)
@@ -678,15 +702,61 @@ pub(crate) fn apply_one_without_mutation(
         frame,
         security,
     ) {
-        Ok(Some(outcome)) => Some(incoming_verdict(outcome)),
+        Ok(Some(outcome)) => Some(incoming_verdict(account, outcome)),
         Ok(None) => None,
         Err(error) => Some(AccountInputVerdict::Failed(error.to_string())),
     }
 }
 
+/// Parity target: `rejectFrozenAccountInput`
+/// (core/entity/tx/handlers/account/frozen-input.ts).
+pub(crate) fn frozen_input_verdict(
+    account: &AccountConsensus,
+    input: &AccountInput,
+) -> AccountInputVerdict {
+    let (ack_height, frame) = match &input.kind {
+        AccountInputKind::Ack(ack) => (Some(ack.height), None),
+        AccountInputKind::AckFrame { ack, frame } => {
+            (ack.as_ref().map(|ack| ack.height), Some(&frame.frame))
+        }
+        AccountInputKind::Dispute(_) | AccountInputKind::BoardHankoRefresh(_) => (None, None),
+    };
+    let refresh_height = match &input.kind {
+        AccountInputKind::BoardHankoRefresh(refresh) => Some(refresh.height),
+        _ => None,
+    };
+    let height = ack_height
+        .or(frame.map(|frame| frame.height))
+        .or(refresh_height)
+        .map_or_else(|| "n/a".to_string(), |height| height.to_string());
+    let acked = account.pending().filter(|_| ack_height.is_some());
+    let txs = frame
+        .map(|frame| &frame.txs)
+        .filter(|txs| !txs.is_empty())
+        .or(acked.map(|pending| &pending.frame.txs))
+        .map_or_else(String::new, |txs| {
+            let names = txs.iter().map(AccountTx::wire_name);
+            names.collect::<Vec<_>>().join(",")
+        });
+    let peer = xln_rscore_protocol::hex_util::encode_hex_prefixed(&input.envelope.from_entity_id);
+    let event = format!(
+        "🛑 Frozen account input dropped for {} (height={height}, txs=[{txs}], ack={})",
+        &peer[peer.len() - 4..],
+        ack_height.is_some()
+    );
+    AccountInputVerdict::FrozenDropped { event }
+}
+
 fn standalone_dispute_verdict(outcome: StandaloneInputOutcome) -> AccountInputVerdict {
     match outcome {
-        StandaloneInputOutcome::Applied { .. } => AccountInputVerdict::DisputeApplied,
+        StandaloneInputOutcome::Applied { events } => AccountInputVerdict::DisputeApplied {
+            events,
+            pending_frame_withdrawn: false,
+        },
+        StandaloneInputOutcome::Withdrawn { events } => AccountInputVerdict::DisputeApplied {
+            events,
+            pending_frame_withdrawn: true,
+        },
         StandaloneInputOutcome::Rejected { reason } => {
             AccountInputVerdict::DisputeRejected { reason }
         }
@@ -695,7 +765,8 @@ fn standalone_dispute_verdict(outcome: StandaloneInputOutcome) -> AccountInputVe
 
 fn board_hanko_refresh_verdict(outcome: StandaloneInputOutcome) -> AccountInputVerdict {
     match outcome {
-        StandaloneInputOutcome::Applied { events } => {
+        StandaloneInputOutcome::Applied { events }
+        | StandaloneInputOutcome::Withdrawn { events } => {
             AccountInputVerdict::BoardHankoRefreshApplied { events }
         }
         StandaloneInputOutcome::Rejected { reason } => {
@@ -704,7 +775,7 @@ fn board_hanko_refresh_verdict(outcome: StandaloneInputOutcome) -> AccountInputV
     }
 }
 
-fn incoming_verdict(outcome: IncomingOutcome) -> AccountInputVerdict {
+fn incoming_verdict(account: &AccountConsensus, outcome: IncomingOutcome) -> AccountInputVerdict {
     match outcome {
         IncomingOutcome::Committed {
             height,
@@ -759,6 +830,19 @@ fn incoming_verdict(outcome: IncomingOutcome) -> AccountInputVerdict {
             evidence_secrets,
             signed_frame: *signed_frame,
         },
+        IncomingOutcome::Refused {
+            events,
+            proof,
+            signature,
+        } => AccountInputVerdict::FrameRefused {
+            events,
+            signature,
+            input: Box::new(AccountInput {
+                envelope: outgoing_envelope(account),
+                kind: AccountInputKind::Dispute(proof.as_ref().clone()),
+            }),
+            proof,
+        },
         IncomingOutcome::Rejected { reason } => AccountInputVerdict::FrameRejected { reason },
     }
 }
@@ -781,12 +865,12 @@ fn ack_verdict(outcome: AckOutcome) -> AccountInputVerdict {
     }
 }
 
-fn ack_frame_verdict(outcome: AckFrameOutcome) -> AccountInputVerdict {
+fn ack_frame_verdict(account: &AccountConsensus, outcome: AckFrameOutcome) -> AccountInputVerdict {
     match outcome {
-        AckFrameOutcome::Replay { frame } => incoming_verdict(*frame),
+        AckFrameOutcome::Replay { frame } => incoming_verdict(account, *frame),
         AckFrameOutcome::Applied { ack, frame } => AccountInputVerdict::AckFrameApplied {
             ack: Box::new(ack_verdict(*ack)),
-            frame: Box::new(incoming_verdict(*frame)),
+            frame: Box::new(incoming_verdict(account, *frame)),
         },
         AckFrameOutcome::Rejected { phase, reason } => {
             AccountInputVerdict::AckFrameRejected { phase, reason }
@@ -797,8 +881,9 @@ fn ack_frame_verdict(outcome: AckFrameOutcome) -> AccountInputVerdict {
 fn verdict_changes_account(verdict: &AccountInputVerdict) -> bool {
     match verdict {
         AccountInputVerdict::FrameCommitted { .. }
+        | AccountInputVerdict::FrameRefused { .. }
         | AccountInputVerdict::AckCommitted { .. }
-        | AccountInputVerdict::DisputeApplied
+        | AccountInputVerdict::DisputeApplied { .. }
         | AccountInputVerdict::BoardHankoRefreshApplied { .. } => true,
         AccountInputVerdict::AckFrameApplied { ack, frame } => {
             verdict_changes_account(ack) || verdict_changes_account(frame)
@@ -813,6 +898,7 @@ fn verdict_changes_account(verdict: &AccountInputVerdict) -> bool {
         | AccountInputVerdict::AckFrameRejected { .. }
         | AccountInputVerdict::DisputeRejected { .. }
         | AccountInputVerdict::BoardHankoRefreshRejected { .. }
+        | AccountInputVerdict::FrozenDropped { .. }
         | AccountInputVerdict::Failed(_) => false,
     }
 }
@@ -826,15 +912,17 @@ pub(crate) fn verdict_commits_genesis(verdict: &AccountInputVerdict) -> bool {
         | AccountInputVerdict::FrameDuplicate { .. }
         | AccountInputVerdict::FrameStale { .. }
         | AccountInputVerdict::FrameDisputeRequired { .. }
+        | AccountInputVerdict::FrameRefused { .. }
         | AccountInputVerdict::FrameRejected { .. }
         | AccountInputVerdict::AckCommitted { .. }
         | AccountInputVerdict::AckAccepted { .. }
         | AccountInputVerdict::AckRejected { .. }
         | AccountInputVerdict::AckFrameRejected { .. }
-        | AccountInputVerdict::DisputeApplied
+        | AccountInputVerdict::DisputeApplied { .. }
         | AccountInputVerdict::DisputeRejected { .. }
         | AccountInputVerdict::BoardHankoRefreshApplied { .. }
         | AccountInputVerdict::BoardHankoRefreshRejected { .. }
+        | AccountInputVerdict::FrozenDropped { .. }
         | AccountInputVerdict::Failed(_) => false,
     }
 }
@@ -1292,6 +1380,14 @@ fn survives_signed_settlement_freeze(tx: &AccountTx) -> bool {
     }
 }
 
+pub(crate) fn settlement_frozen(account: &AccountConsensus) -> bool {
+    account
+        .replica()
+        .state()
+        .settlement_workspace()
+        .is_some_and(settlement_workspace_is_signed)
+}
+
 /// Parity target: `accountHasProposableMempoolForEntity`
 /// (core/entity/consensus/account/mempool-eligibility.ts:14-32). A durable
 /// mempool is not runnable work: at least one queued transaction must survive
@@ -1315,15 +1411,26 @@ pub(crate) fn proposable(account: &AccountConsensus) -> Result<bool, BatchError>
     if !active(account)? {
         return Ok(false);
     }
-    let state = account.replica().state();
-    let locks_full = state.htlc_slots_full();
-    let frozen = state
-        .settlement_workspace()
-        .is_some_and(settlement_workspace_is_signed);
-    Ok(account.mempool().iter().any(|tx| {
+    Ok(account.mempool().iter().any(runnable(account)))
+}
+
+/// Whether a queued tx passes a full lock table and a signed settlement.
+pub(crate) fn runnable(account: &AccountConsensus) -> impl Fn(&AccountTx) -> bool + use<> {
+    let locks_full = account.replica().state().htlc_slots_full();
+    let frozen = settlement_frozen(account);
+    move |tx| {
         (!locks_full || !matches!(tx, AccountTx::HtlcLock(_)))
             && (!frozen || survives_signed_settlement_freeze(tx))
-    }))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RebalanceWork {
+    /// A submitted request waits for the chain, and a disputed Account keeps its request for ever:
+    /// polling for either signs one empty Entity frame per second.
+    Waiting,
+    /// A periodic tick can still move it (TS `accountNeedsRebalanceTick`).
+    Tick,
 }
 
 /// Exact Rust twin of `core/entity/account/account-work-flags.ts`.
@@ -1332,16 +1439,37 @@ pub(crate) fn proposable(account: &AccountConsensus) -> Result<bool, BatchError>
 /// accepted from Runtime or persisted as scheduler metadata. Candidate
 /// promotion/rollback can therefore move the work index atomically with the
 /// Account leaf that authorizes it.
-pub(crate) fn has_rebalance_work(account: &AccountConsensus) -> Result<bool, BatchError> {
+pub(crate) fn rebalance_work(
+    account: &AccountConsensus,
+) -> Result<Option<RebalanceWork>, BatchError> {
+    let zero = BigInt::from(0_u8);
+    let replica = account.replica();
+    let mut requested = replica
+        .state()
+        .requested_rebalance_entries()
+        .map_err(|error| BatchError::FinancialView(error.to_string()))?;
+    requested.retain(|(_, amount)| *amount > zero);
+    let withdrawal = has_withdrawal_work(account)?;
+    if requested.is_empty() && !withdrawal {
+        return Ok(None);
+    }
+    let submitted = replica.envelope().rebalance_shadow_submitted_rows();
+    let is_submitted = |token_id: u32| submitted.iter().any(|row| row.0 == token_id && row.1 > 0);
+    let moves = withdrawal
+        || requested
+            .iter()
+            .any(|(token_id, _)| !is_submitted(u32::from(token_id.get())));
+    Ok(Some(if moves && active(account)? {
+        RebalanceWork::Tick
+    } else {
+        RebalanceWork::Waiting
+    }))
+}
+
+fn has_withdrawal_work(account: &AccountConsensus) -> Result<bool, BatchError> {
     let replica = account.replica();
     let state = replica.state();
     let zero = BigInt::from(0_u8);
-    if state
-        .requested_rebalance_amounts()
-        .any(|amount| amount > &zero)
-    {
-        return Ok(true);
-    }
     let has_settlement_transition = account
         .mempool()
         .iter()
@@ -1526,91 +1654,81 @@ pub(crate) fn restore_checkpoint_account(
     })
 }
 
+/// Why a stranger may not open an Account with this first input. Every field
+/// checked here is the peer's choice, so the answer evicts its transaction.
+///
+/// The peer chooses the bilateral clock but we sign every proof carrying it.
+/// Our own side is our counter-dispute share of T = S + left + right and our
+/// Pull reveal window; a short one lets the peer finalize a stale proof before
+/// we can counter. Parity target: `resolveInboundDisputeConfig`.
+pub(crate) fn inbound_genesis_refusal(
+    account_id: AccountId,
+    owner_entity_id: [u8; 32],
+    input: &AccountInput,
+    policy: &crate::EntityAccountGenesisPolicy,
+) -> Option<String> {
+    let envelope = &input.envelope;
+    if envelope.from_entity_id != *account_id.as_bytes()
+        || envelope.to_entity_id != owner_entity_id
+        || envelope.from_entity_id == envelope.to_entity_id
+    {
+        return Some("PARTIES".into());
+    }
+    if envelope.domain != policy.expected_domain {
+        return Some("DOMAIN_POLICY".into());
+    }
+    if envelope.watch_seed.is_none() {
+        return Some("WATCH_SEED_REQUIRED".into());
+    }
+    let own_seconds = if owner_entity_id < envelope.from_entity_id {
+        envelope.dispute_config.left_response_seconds()
+    } else {
+        envelope.dispute_config.right_response_seconds()
+    };
+    if own_seconds < policy.min_own_response_seconds {
+        return Some(format!(
+            "DISPUTE_CONFIG_OWN_WINDOW_BELOW_FLOOR:{own_seconds}:{}",
+            policy.min_own_response_seconds
+        ));
+    }
+    match &input.kind {
+        AccountInputKind::AckFrame { frame, .. } if frame.frame.height == 1 => None,
+        AccountInputKind::AckFrame { .. } => Some("HEIGHT_NOT_ONE".into()),
+        AccountInputKind::Ack(_)
+        | AccountInputKind::Dispute(_)
+        | AccountInputKind::BoardHankoRefresh(_) => Some("FRAME_REQUIRED".into()),
+    }
+}
+
 /// Construct the exact local H=0 shell for a previously unknown peer, using
 /// owner policy for every field the peer is not allowed to choose. This value
-/// is only a replay candidate: the caller must authenticate and commit the H=1
-/// frame before inserting it into the resident forest.
+/// is only a replay candidate: the caller has checked `inbound_genesis_refusal`
+/// and must still authenticate and commit the H=1 frame.
 pub(crate) fn inbound_genesis_account(
     account_id: AccountId,
     owner_entity_id: [u8; 32],
     input: &AccountInput,
     policy: &crate::EntityAccountGenesisPolicy,
 ) -> Result<AccountConsensus, BatchError> {
+    let invalid = |detail: &str| BatchError::InboundGenesis {
+        account_id,
+        detail: detail.to_string(),
+    };
     if policy.public_pinned {
-        return Err(BatchError::InboundGenesis {
-            account_id,
-            detail: "PUBLIC_PINNED_FORBIDDEN".to_string(),
-        });
+        return Err(invalid("PUBLIC_PINNED_FORBIDDEN"));
+    }
+    if policy.min_own_response_seconds == 0 {
+        return Err(invalid("DISPUTE_FLOOR_INVALID"));
     }
     let envelope = &input.envelope;
-    if envelope.from_entity_id != *account_id.as_bytes()
-        || envelope.to_entity_id != owner_entity_id
-        || envelope.from_entity_id == envelope.to_entity_id
-    {
-        return Err(BatchError::InboundGenesis {
-            account_id,
-            detail: "PARTIES".to_string(),
-        });
-    }
-    if envelope.domain != policy.expected_domain {
-        return Err(BatchError::InboundGenesis {
-            account_id,
-            detail: "DOMAIN_POLICY".to_string(),
-        });
-    }
-    let Some(watch_seed) = envelope.watch_seed.clone() else {
-        return Err(BatchError::InboundGenesis {
-            account_id,
-            detail: "WATCH_SEED_REQUIRED".to_string(),
-        });
-    };
-    // The peer chooses the bilateral clock but we sign every proof carrying it.
-    // Our own side is our counter-dispute share of T = S + left + right and our
-    // Pull reveal window; a short one lets the peer finalize a stale proof
-    // before we can counter. Reject (never rewrite) an own window below the
-    // owner's trusted floor. Mirrors TS resolveInboundDisputeConfig.
-    let own_seconds = if owner_entity_id < envelope.from_entity_id {
-        envelope.dispute_config.left_response_seconds()
-    } else {
-        envelope.dispute_config.right_response_seconds()
-    };
-    if policy.min_own_response_seconds == 0 {
-        return Err(BatchError::InboundGenesis {
-            account_id,
-            detail: "DISPUTE_FLOOR_INVALID".to_string(),
-        });
-    }
-    if own_seconds < policy.min_own_response_seconds {
-        return Err(BatchError::InboundGenesis {
-            account_id,
-            detail: format!(
-                "DISPUTE_CONFIG_OWN_WINDOW_BELOW_FLOOR:{own_seconds}:{}",
-                policy.min_own_response_seconds
-            ),
-        });
-    }
-    let frame_height = match &input.kind {
-        AccountInputKind::AckFrame { frame, .. } => frame.frame.height,
-        AccountInputKind::Ack(_)
-        | AccountInputKind::Dispute(_)
-        | AccountInputKind::BoardHankoRefresh(_) => {
-            return Err(BatchError::InboundGenesis {
-                account_id,
-                detail: "FRAME_REQUIRED".to_string(),
-            });
-        }
-    };
-    if frame_height != 1 {
-        return Err(BatchError::InboundGenesis {
-            account_id,
-            detail: "HEIGHT_NOT_ONE".to_string(),
-        });
-    }
     let seed = build_local_genesis_seed(LocalGenesisSeedParams {
         owner_entity_id,
         account_id,
         domain: policy.expected_domain.clone(),
-        watch_seed,
+        watch_seed: envelope
+            .watch_seed
+            .clone()
+            .ok_or_else(|| invalid("WATCH_SEED_REQUIRED"))?,
         dispute_config: envelope.dispute_config,
         clause_evaluator: policy.clause_evaluator,
         public_pinned: false,
@@ -1618,10 +1736,7 @@ pub(crate) fn inbound_genesis_account(
     })?;
     let actual_root = validate_genesis_shadow(account_id, seed.replica.envelope().field("shadow"))?;
     if actual_root != format!("0x{}", hex_of(&policy.shadow_policy_root)) {
-        return Err(BatchError::InboundGenesis {
-            account_id,
-            detail: "POLICY_ROWS_ROOT".to_string(),
-        });
+        return Err(invalid("POLICY_ROWS_ROOT"));
     }
     Ok(AccountConsensus::new(seed.replica))
 }
@@ -1909,7 +2024,7 @@ mod proposable_settlement_freeze_tests {
 
 #[cfg(test)]
 mod inbound_genesis_dispute_config_tests {
-    use super::{AccountInput, AccountInputKind, inbound_genesis_account};
+    use super::{AccountInput, AccountInputKind, inbound_genesis_account, inbound_genesis_refusal};
     use crate::{AccountId, BatchError, EntityAccountGenesisPolicy};
     use xln_rscore_engine::{
         AccountDisputeConfig, AccountDomain, AccountInputEnvelope, DepositoryAddress, IncomingAck,
@@ -1930,7 +2045,17 @@ mod inbound_genesis_dispute_config_tests {
 
     /// `own`/`peer` are the receiver's and the proposer's windows; the owner
     /// is left when `owner_is_left`, so both orientations map them correctly.
-    fn detail(owner_is_left: bool, own: u64, peer: u64, floor: u32) -> String {
+    fn first_input(
+        owner_is_left: bool,
+        own: u64,
+        peer: u64,
+        floor: u32,
+    ) -> (
+        AccountId,
+        [u8; 32],
+        AccountInput,
+        EntityAccountGenesisPolicy,
+    ) {
         let (owner, from) = if owner_is_left {
             (LOW, HIGH)
         } else {
@@ -1966,10 +2091,13 @@ mod inbound_genesis_dispute_config_tests {
             public_pinned: false,
             min_own_response_seconds: floor,
         };
-        match inbound_genesis_account(AccountId::from_bytes(from), owner, &input, &policy) {
-            Err(BatchError::InboundGenesis { detail, .. }) => detail,
-            other => panic!("expected InboundGenesis error, got {:?}", other.map(|_| ())),
-        }
+        (AccountId::from_bytes(from), owner, input, policy)
+    }
+
+    fn detail(owner_is_left: bool, own: u64, peer: u64, floor: u32) -> String {
+        let (account_id, owner, input, policy) = first_input(owner_is_left, own, peer, floor);
+        inbound_genesis_refusal(account_id, owner, &input, &policy)
+            .expect("a first input without its H=1 frame is never accepted")
     }
 
     #[test]
@@ -1997,6 +2125,10 @@ mod inbound_genesis_dispute_config_tests {
 
     #[test]
     fn a_zero_floor_is_never_trusted() {
-        assert_eq!(detail(true, 10, 10, 0), "DISPUTE_FLOOR_INVALID");
+        let (account_id, owner, input, policy) = first_input(true, 10, 10, 0);
+        assert!(matches!(
+            inbound_genesis_account(account_id, owner, &input, &policy),
+            Err(BatchError::InboundGenesis { detail, .. }) if detail == "DISPUTE_FLOOR_INVALID"
+        ));
     }
 }

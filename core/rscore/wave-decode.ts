@@ -227,7 +227,16 @@ type WaveFrameVerdict =
       evidenceSecrets: Array<{ hashlock: string; secret: string }>;
       signedFrame: AccountFrame & { hanko: string };
     }
-  | { kind: 'frameRejected'; reason: string };
+  | { kind: 'frameRejected'; reason: string }
+  /** The proof that withdraws a frame whose clock-priced terms came too late. */
+  | {
+      kind: 'frameRefused';
+      events: string[];
+      hash: string;
+      proofBodyHash: string;
+      nonce: number;
+      proposerIsLeft: boolean;
+    };
 
 type WaveAckVerdict =
   | {
@@ -253,7 +262,7 @@ type WaveVerdict =
    */
   | { kind: 'ackFrameApplied'; ackVerdict: WaveAckVerdict; frameVerdict: WaveFrameVerdict }
   | { kind: 'ackFrameRejected'; phase: 'ack' | 'frame'; reason: string }
-  | { kind: 'disputeApplied' }
+  | { kind: 'disputeApplied'; events: string[] }
   | { kind: 'disputeRejected'; reason: string }
   | { kind: 'boardHankoRefreshApplied'; events: string[] }
   | { kind: 'boardHankoRefreshRejected'; reason: string }
@@ -452,6 +461,9 @@ const decodeBundledAck = (value: unknown): WaveProposal['bundledAck'] => {
   };
 };
 
+const decodeEvents = (value: unknown, field: string): string[] =>
+  rscoreWireList(value, field).map((entry, index) => rscoreWireText(entry, `${field}.${index}`));
+
 const decodeProposal = (value: unknown): WaveProposal => {
   const row = rscoreWireTuple(value, 8, 'proposal');
   return {
@@ -460,8 +472,7 @@ const decodeProposal = (value: unknown): WaveProposal => {
     dropped: rscoreWireList(row[2], 'proposal.dropped').map(decodeDropped),
     dispute: decodeDisputeDraft(row[3], 'proposal.dispute'),
     bundledAck: decodeBundledAck(row[4]),
-    events: rscoreWireList(row[5], 'proposal.events')
-      .map((entry, index) => rscoreWireText(entry, `proposal.events.${index}`)),
+    events: decodeEvents(row[5], 'proposal.events'),
     outputs: rscoreWireList(row[6], 'proposal.outputs').map(decodeOutput),
     failedHtlcLocks: rscoreWireList(row[7], 'proposal.failedHtlcLocks')
       .map((entry, index) => {
@@ -600,8 +611,7 @@ const decodeFrameVerdict = (value: unknown, field: string): WaveFrameVerdict => 
           stateHash,
           true,
         ),
-        events: rscoreWireList(fields[7], `${field}.events`)
-          .map((entry, index) => rscoreWireText(entry, `${field}.events.${index}`)),
+        events: decodeEvents(fields[7], `${field}.events`),
         ackDispute: decodeDisputeDraft(fields[8], `${field}.ackDispute`),
       };
     }
@@ -651,6 +661,17 @@ const decodeFrameVerdict = (value: unknown, field: string): WaveFrameVerdict => 
         signedFrame: decodeFrame(fields[3]),
       };
     }
+    case 16: {
+      const fields = rscoreWireTuple(row, 6, `${field}.refused`);
+      return {
+        kind: 'frameRefused',
+        events: decodeEvents(fields[1], `${field}.events`),
+        hash: rscoreWireHex(fields[2], `${field}.hash`, 32),
+        proofBodyHash: rscoreWireHex(fields[3], `${field}.proofBodyHash`, 32),
+        nonce: rscoreWireInt(fields[4], `${field}.nonce`),
+        proposerIsLeft: rscoreWireBool(fields[5], `${field}.proposerIsLeft`),
+      };
+    }
     default:
       return rscoreWireDecodeFail(`${field}.tag:${tag}:frameDomain`);
   }
@@ -675,8 +696,7 @@ const decodeAckVerdict = (value: unknown, field: string): WaveAckVerdict => {
           stateHash,
           false,
         ),
-        events: rscoreWireList(fields[5], `${field}.events`)
-          .map((entry, index) => rscoreWireText(entry, `${field}.events.${index}`)),
+        events: decodeEvents(fields[5], `${field}.events`),
       };
     }
     case 6: {
@@ -697,7 +717,7 @@ const ACK_FRAME_PHASES = ['ack', 'frame'] as const;
 const decodeVerdict = (value: unknown): WaveVerdict => {
   const row = rscoreWireList(value, 'verdict');
   const tag = rscoreWireInt(row[0], 'verdict.tag');
-  if ((tag >= 0 && tag <= 4) || tag === 11) return decodeFrameVerdict(row, 'verdict');
+  if ((tag >= 0 && tag <= 4) || tag === 11 || tag === 16) return decodeFrameVerdict(row, 'verdict');
   if (tag >= 5 && tag <= 7) return decodeAckVerdict(row, 'verdict');
   switch (tag) {
     case 8: {
@@ -725,9 +745,10 @@ const decodeVerdict = (value: unknown): WaveVerdict => {
         reason: rscoreWireText(fields[2], 'verdict.ackFrameRejected.reason'),
       };
     }
-    case 12:
-      rscoreWireTuple(row, 1, 'verdict.disputeApplied');
-      return { kind: 'disputeApplied' };
+    case 12: {
+      const fields = rscoreWireTuple(row, 2, 'verdict.disputeApplied');
+      return { kind: 'disputeApplied', events: decodeEvents(fields[1], 'verdict.disputeApplied.events') };
+    }
     case 13: {
       const fields = rscoreWireTuple(row, 2, 'verdict.disputeRejected');
       return {
@@ -739,11 +760,7 @@ const decodeVerdict = (value: unknown): WaveVerdict => {
       const fields = rscoreWireTuple(row, 2, 'verdict.boardHankoRefreshApplied');
       return {
         kind: 'boardHankoRefreshApplied',
-        events: rscoreWireList(fields[1], 'verdict.boardHankoRefreshApplied.events')
-          .map((entry, index) => rscoreWireText(
-            entry,
-            `verdict.boardHankoRefreshApplied.events.${index}`,
-          )),
+        events: decodeEvents(fields[1], 'verdict.boardHankoRefreshApplied.events'),
       };
     }
     case 15: {
@@ -1098,6 +1115,15 @@ const frameVerdictWire = (verdict: WaveFrameVerdict): RscoreWireValue => {
       ];
     case 'frameRejected':
       return [4, verdict.reason];
+    case 'frameRefused':
+      return [
+        16,
+        [...verdict.events],
+        hexToBytes(verdict.hash, 'transcript.hash'),
+        hexToBytes(verdict.proofBodyHash, 'transcript.proofBodyHash'),
+        verdict.nonce,
+        verdict.proposerIsLeft,
+      ];
   }
 };
 
@@ -1126,6 +1152,7 @@ const verdictWire = (verdict: WaveVerdict): RscoreWireValue => {
     case 'frameDuplicate':
     case 'frameStale':
     case 'frameDisputeRequired':
+    case 'frameRefused':
     case 'frameRejected':
       return frameVerdictWire(verdict);
     case 'ackCommitted':
@@ -1141,7 +1168,7 @@ const verdictWire = (verdict: WaveVerdict): RscoreWireValue => {
     case 'ackFrameRejected':
       return [10, verdict.phase === 'ack' ? 0 : 1, verdict.reason];
     case 'disputeApplied':
-      return [12];
+      return [12, [...verdict.events]];
     case 'disputeRejected':
       return [13, verdict.reason];
     case 'boardHankoRefreshApplied':

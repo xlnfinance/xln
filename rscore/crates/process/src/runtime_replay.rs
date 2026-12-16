@@ -708,10 +708,7 @@ pub fn replay_runtime_wal(
                 let item = xln_rscore_runtime::concrete_wal_source_from_raw(raw)
                     .map_err(|error| format!("RUNTIME_REPLAY_SOURCE:{height}:{error}"))
                     .and_then(|source| {
-                        // The decoded frame context's finalized_j_height is a
-                        // pass-through copy; the consumer overwrites it with
-                        // the live replica value before applying.
-                        decode_concrete_runtime_wal_frame(&source, 0)
+                        decode_concrete_runtime_wal_frame(&source)
                             .map(|decoded| (source, decoded))
                             .map_err(|error| format!("RUNTIME_REPLAY_WAL_DECODE:{height}:{error}"))
                     });

@@ -3,10 +3,11 @@
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
+use crate::storage::native::MAX_OUTPUT_ROWS;
+
 use super::{KEY_RUNTIME_OUTPUT_ROW, RuntimeLevelDbError, RuntimeWalReader, hex, parse_digest};
 
 const OUTBOX_DIGEST_DOMAIN: &[u8] = b"xln.runtime.outbox.v1";
-const MAX_RUNTIME_OUTPUT_ROWS: usize = 10_000;
 
 fn row_key(height: u64, index: usize) -> Result<[u8; 13], RuntimeLevelDbError> {
     let index = u32::try_from(index)
@@ -124,7 +125,7 @@ impl RuntimeWalReader {
         count: usize,
         expected_digest: &str,
     ) -> Result<Vec<Vec<u8>>, RuntimeLevelDbError> {
-        if count > MAX_RUNTIME_OUTPUT_ROWS {
+        if count > MAX_OUTPUT_ROWS {
             return Err(RuntimeLevelDbError::Output(format!(
                 "OUTPUT_COUNT_MAX:{count}"
             )));
@@ -145,7 +146,7 @@ pub(crate) fn verified_output_bytes(
     expected_digest: &str,
     outputs: Vec<Vec<u8>>,
 ) -> Result<Vec<Vec<u8>>, RuntimeLevelDbError> {
-    if count > MAX_RUNTIME_OUTPUT_ROWS {
+    if count > MAX_OUTPUT_ROWS {
         return Err(RuntimeLevelDbError::Output(format!(
             "OUTPUT_COUNT_MAX:{count}"
         )));

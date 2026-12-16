@@ -7,6 +7,7 @@
 use num_bigint::BigInt;
 use xln_rscore_protocol::CanonicalValue;
 
+use crate::input::mempool::ACCOUNT_MEMPOOL_SIZE;
 use crate::{AccountConsensus, AccountTx, StateError, TokenId};
 
 fn invalid_policy(token_id: u32, field: &str) -> StateError {
@@ -115,7 +116,13 @@ pub(crate) fn queue_post_commit_auto_rebalance(
     let timestamp = account.current().map_or(entity_timestamp, |current| {
         entity_timestamp.max(current.frame.timestamp)
     });
-    let requests = requests(account, timestamp)?;
+    let mut requests = requests(account, timestamp)?;
+    // A full queue drops the request; the next committed frame asks again. It
+    // must never fail the peer's valid frame or ACK that triggered it.
+    let pending = account
+        .pending()
+        .map_or(0, |pending| pending.frame.txs.len());
+    requests.truncate(ACCOUNT_MEMPOOL_SIZE.saturating_sub(account.mempool().len() + pending));
     let expected = requests.len();
     if expected == 0 {
         return Ok(0);

@@ -8,6 +8,7 @@ use super::super::msgpack::decode_transport;
 use super::super::routing::normalize_runtime_id;
 
 const MAX_ENTITY_INPUTS: usize = 10_000;
+const MAX_ENTITY_TXS_PER_INPUT: usize = 10_000;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 #[derive(Debug)]
@@ -118,15 +119,20 @@ pub(in crate::transport) fn decode_envelope(
                 "entity-input:{index}"
             )));
         };
-        let row_tx_count =
-            row.get("entityTxs")
-                .map(|value| {
-                    value.as_array().map(Vec::len).ok_or_else(|| {
-                        RuntimeTransportError::Inbound(format!("entity-txs:{index}"))
-                    })
-                })
-                .transpose()?
-                .unwrap_or(0);
+        // Provenance and the pair marker belong to the envelope: smuggled on one input, they would
+        // pair two unrelated Entities. A Hub board has one voter, itself, so no peer holds a vote
+        // for it either: every other consensus lane refuses the message here, not in the frame.
+        exact_fields(
+            &row,
+            &["entityId", "signerId", "runtimeId", "entityTxs"],
+            &[],
+            "entity-input",
+        )?;
+        let row_tx_count = row["entityTxs"]
+            .as_array()
+            .map(Vec::len)
+            .filter(|count| *count <= MAX_ENTITY_TXS_PER_INPUT)
+            .ok_or_else(|| RuntimeTransportError::Inbound(format!("entity-txs:{index}")))?;
         entity_tx_count = entity_tx_count
             .checked_add(
                 u64::try_from(row_tx_count)

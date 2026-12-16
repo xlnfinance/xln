@@ -137,17 +137,22 @@ fn queued_resolves_and_frozen_accounts_do_not_rearm_htlc_deadlines() {
                 "workers={workers} queued={queued} pending={pending} status={status}"
             );
             assert_eq!(due.len(), usize::from(!queued && status == "active"));
-            let actionable = engine
-                .selected_secret_ack_account_ids(
-                    engine.accounts_root(),
-                    vec![
-                        pair.payer_account,
-                        xln_rscore_batch::AccountId::from_bytes([0xee; 32]),
-                    ],
+            let root = engine.accounts_root();
+            let accounts = engine
+                .secret_due_accounts(
+                    vec![(pair.payer_account, vec![hashlock.clone(), "unknown".into()])],
+                    Some(root),
                 )
-                .expect("selected actionability");
-            assert_eq!(actionable.contains(&pair.payer_account), status == "active");
-            assert_eq!(actionable.len(), usize::from(status == "active"));
+                .expect("selected secrets");
+            // A queued or signed-pending resolve does not release the lock.
+            assert_eq!(
+                accounts[&pair.payer_account],
+                xln_rscore_batch::SecretDueAccount {
+                    owes_ack: status == "active",
+                    dispute_on_chain: false,
+                    timelocks: [(hashlock.clone(), 2_000)].into(),
+                }
+            );
         }
     }
 }

@@ -115,6 +115,10 @@ impl DurableRuntimeFrame {
         self.height
     }
 
+    pub(crate) fn output_digest(&self) -> [u8; 32] {
+        self.output_digest
+    }
+
     pub fn output_count(&self) -> usize {
         self.output_count
     }
@@ -154,9 +158,8 @@ pub struct RecoveredOutboxFrame {
 pub struct NativeRuntimeRecovery {
     pub checkpoint: Option<RecoveredCheckpoint>,
     pub wal_frames: Vec<RecoveredWalFrame>,
-    /// No transport receipt is durable. Recovery therefore republishes the
-    /// materialized frame plus its WAL tail in height order; duplicate Account
-    /// inputs are removed only by bilateral Account consensus.
+    /// Exactly the current ordered outbox at HEAD, or none at genesis.
+    /// Earlier frames remain replay evidence, never additional dispatch jobs.
     pub pending_outbox: Vec<RecoveredOutboxFrame>,
 }
 

@@ -128,7 +128,6 @@ fn ready_runtime() -> (RuntimeReplica, RuntimeEntityKey, String) {
         RuntimeState {
             height: 0,
             timestamp: 10_000,
-            finalized_j_height: 0,
             e_replicas: BTreeMap::from([(
                 key.clone(),
                 RuntimeEntityState {
@@ -170,7 +169,6 @@ fn initially_ready_settle_execute_same_and_separate_outer_match_ts_admission() {
                 runtime_txs: Vec::new(),
                 entity_inputs: inputs,
                 timestamp: 10_000,
-                finalized_j_height: 0,
             },
             &mut CanonicalEntityInfraMaterializer::new(),
         )

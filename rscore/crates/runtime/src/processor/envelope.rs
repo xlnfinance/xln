@@ -207,13 +207,12 @@ pub struct RuntimeDurableEnvelope {
     infrastructure: Value,
     j_replicas: Value,
     /// Derived-only memo of the per-frame component digests. Never part of
-    /// identity or persistence; invalidated by the one mutation that can
-    /// change a committed component (`advance_j_watcher_cursor`).
+    /// identity or persistence. Invalidate when a committed component changes.
     component_digests: ComponentDigestCache,
 }
 
-/// `runtime_id` and `infrastructure` cannot change after decode; `j_replicas`
-/// changes only through `advance_j_watcher_cursor`, which clears its cell.
+/// Mutable access to J rows and journaled watcher transitions invalidate the
+/// J digest. Reading the catalog at live startup leaves it unchanged.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ComponentDigestCache {
     pub(crate) runtime_id: std::cell::RefCell<Option<String>>,
@@ -307,6 +306,7 @@ impl RuntimeDurableEnvelope {
     }
 
     pub(crate) fn j_replicas_mut(&mut self) -> &mut Value {
+        self.invalidate_j_replicas_digest();
         &mut self.j_replicas
     }
 
@@ -346,6 +346,7 @@ impl RuntimeDurableEnvelope {
         chain_id: u64,
         block_number: u64,
         references: Option<&crate::j_watcher::DisputeReferences>,
+        registered_tokens: Option<&[crate::JurisdictionTokenInfo]>,
     ) -> Result<(), RuntimeDurableEnvelopeError> {
         let rows = self
             .j_replicas
@@ -366,6 +367,10 @@ impl RuntimeDurableEnvelope {
         let CanonicalValue::BigInt(current) = current else {
             return Err(RuntimeDurableEnvelopeError::JReplicaBlock(*index));
         };
+        let registry = registered_tokens
+            .map(|added| crate::j_import::merge_token_registry(replica.get("tokenRegistry"), added))
+            .transpose()
+            .map_err(|_| RuntimeDurableEnvelopeError::JReplicaRow(*index))?;
         if let Some(references) = references {
             references
                 .validate(block_number)
@@ -382,6 +387,9 @@ impl RuntimeDurableEnvelope {
                 serde_json::to_value(merged)
                     .map_err(|_| RuntimeDurableEnvelopeError::JReplicaRow(*index))?,
             );
+        }
+        if let Some(registry) = registry {
+            replica.insert("tokenRegistry".into(), registry);
         }
         if current < BigInt::from(block_number) {
             replica.insert(
@@ -440,8 +448,7 @@ pub(crate) fn project_durable_infrastructure(
     Ok(Value::Object(projected))
 }
 
-// Token registry is supplied by the J adapter, outside the TS durable J
-// snapshot. Match that boundary instead of adding a second storage authority.
+// Keep tokenRegistry in the durable snapshot: matching reads token dimensions.
 pub(crate) fn project_durable_j_replicas(value: &Value) -> Value {
     let mut rows = value.clone();
     for row in rows.as_array_mut().expect("validated J rows") {
@@ -1032,6 +1039,98 @@ mod tests {
     }
 
     #[test]
+    fn live_token_registry_changes_only_through_a_verified_cursor() {
+        let rpc = crate::j_watcher::tests::FakeRpcServer::idle();
+        let address = "0x52908400098527886e0f7030069857d2e4169ee7";
+        rpc.register_erc721(hex::decode(&address[2..]).unwrap().try_into().unwrap());
+        let mut machine = fixture();
+        machine["jReplicas"].as_array_mut().unwrap().truncate(1);
+        let row = &mut machine["jReplicas"][0][1];
+        row["rpcs"] = json!([rpc.endpoint]);
+        row["contracts"] = json!({
+            "depository":format!("0x{}", "88".repeat(20)),
+            "entityRegistry":format!("0x{}", "77".repeat(20))
+        });
+        let depository = format!("0x{}", "88".repeat(20));
+        let external = num_bigint::BigUint::from_bytes_be(&[0xff; 32]);
+        let nft = |id: u64, address: &str| crate::JurisdictionTokenInfo {
+            token_id: id,
+            token_type: 1,
+            symbol: format!("ERC721-{id}"),
+            name: format!("ERC721 asset #{external}"),
+            decimals: 0,
+            address: address.into(),
+            external_token_id: external.clone(),
+        };
+        let mut envelope = RuntimeDurableEnvelope::decode(&machine, [0; 32]).unwrap();
+        envelope
+            .advance_j_watcher_cursor(&depository, 31337, 0, None, Some(&[nft(1, address)]))
+            .unwrap();
+        crate::j_watcher::validate_live_catalogs(envelope.j_replicas()).unwrap();
+        machine["jReplicas"] = project_durable_j_replicas(envelope.j_replicas());
+        let canonical = canonical_value_from_tagged_json(&machine).unwrap();
+        let bytes = crate::encode_storage_payload(&canonical).unwrap();
+        let mut checkpoint = crate::decode_storage_payload(&bytes).unwrap();
+        let mut restored = RuntimeDurableEnvelope::decode(&checkpoint, [0; 32]).unwrap();
+        assert_eq!(restored.j_replicas(), &machine["jReplicas"]);
+        assert_eq!(
+            restored.j_replicas()[0][1]["tokenRegistry"][0]["address"],
+            address
+        );
+
+        *restored.component_digest_cache().j_replicas.borrow_mut() = Some("retained".into());
+        rpc.register_erc721([0xaa; 20]);
+        crate::j_watcher::validate_live_catalogs(restored.j_replicas()).unwrap();
+        assert_eq!(restored.j_replicas(), &machine["jReplicas"]);
+        assert_eq!(
+            restored
+                .component_digest_cache()
+                .j_replicas
+                .borrow()
+                .as_deref(),
+            Some("retained")
+        );
+
+        let addition = [nft(2, &format!("0x{}", "aa".repeat(20)))];
+        for _ in 0..2 {
+            restored
+                .advance_j_watcher_cursor(&depository, 31337, 0, None, Some(&addition))
+                .unwrap();
+        }
+        assert!(
+            restored
+                .component_digest_cache()
+                .j_replicas
+                .borrow()
+                .is_none()
+        );
+        let expected = restored.j_replicas().clone();
+        let tokens = &expected[0][1]["tokenRegistry"];
+        assert_eq!(tokens.as_array().unwrap().len(), 2);
+        assert_eq!(tokens[0], machine["jReplicas"][0][1]["tokenRegistry"][0]);
+        assert_eq!(tokens[1]["tokenId"], 2);
+        assert_eq!(
+            expected[0][1]["blockNumber"],
+            machine["jReplicas"][0][1]["blockNumber"]
+        );
+        for bad in [nft(2, address), nft(3, address)] {
+            assert!(
+                restored
+                    .advance_j_watcher_cursor(&depository, 31337, 80, None, Some(&[bad]))
+                    .is_err()
+            );
+            assert_eq!(restored.j_replicas(), &expected);
+        }
+
+        checkpoint["jReplicas"][0][1]["tokenRegistry"][0]["address"] =
+            json!("0x52908400098527886E0F7030069857D2E4169EE7");
+        assert!(matches!(
+            RuntimeDurableEnvelope::decode(&checkpoint, [0; 32]),
+            Err(RuntimeDurableEnvelopeError::JReplicaRow(0))
+        ));
+    }
+
+    #[test]
     fn dispute_references_commit_with_cursor_and_survive_checkpoint_decode() {
         use sha3::{Digest, Keccak256};
         let address = format!("0x{}", "aa".repeat(20));
@@ -1050,7 +1149,7 @@ mod tests {
         .expect("reference state");
         let mut envelope = RuntimeDurableEnvelope::decode(&machine, [0; 32]).expect("envelope");
         envelope
-            .advance_j_watcher_cursor(&address, 31337, 42, Some(&references))
+            .advance_j_watcher_cursor(&address, 31337, 42, Some(&references), None)
             .expect("WAL cursor apply");
         machine["jReplicas"] = envelope.j_replicas().clone();
         let restored =

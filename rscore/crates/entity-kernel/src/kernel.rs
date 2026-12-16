@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -50,20 +51,10 @@ fn hub_config_field<'a>(
         })
 }
 
-fn initial_hub_policy_txs(
-    state: &EntityStateSlice,
-    commit: &OrderedAccountCommit,
-    created_accounts: &BTreeSet<String>,
-) -> Result<Vec<AccountTx>, EntityKernelError> {
-    if !created_accounts.contains(&commit.account_id)
-        || !commit.committed_via_new_frame
-        || commit.frame_height != 1
-    {
-        return Ok(Vec::new());
-    }
-    let Some(config) = state.hub_rebalance_config.as_ref() else {
-        return Ok(Vec::new());
-    };
+pub(crate) fn build_hub_rebalance_policy_tx(
+    config: &CanonicalValue,
+    token_id: u32,
+) -> Result<AccountTx, EntityKernelError> {
     let CanonicalValue::Number(version) = hub_config_field(config, "policyVersion")? else {
         return Err(EntityKernelError::HubRebalanceConfigInvalid {
             detail: "policyVersion".to_string(),
@@ -91,6 +82,86 @@ fn initial_hub_policy_txs(
             detail: "rebalanceLiquidityFeeBps".to_string(),
         });
     }
+    let notice_period_seconds = match match config {
+        CanonicalValue::Object(fields) => fields
+            .iter()
+            .find_map(|(key, value)| (key == "termNoticePeriodSeconds").then_some(value)),
+        _ => None,
+    } {
+        Some(CanonicalValue::Number(value)) => Some(
+            value
+                .as_str()
+                .parse::<u64>()
+                .map_err(|_| EntityKernelError::output("HUB_TERM_NOTICE_INVALID"))?,
+        ),
+        None => Some(2_592_000),
+        _ => return Err(EntityKernelError::output("HUB_TERM_NOTICE_INVALID")),
+    };
+    let base_fee = xln_rscore_protocol::rebalance_base_fee(token_id)
+        .map_err(|error| EntityKernelError::output(format!("HUB_POLICY_BASE_FEE:{error}")))?;
+    Ok(AccountTx::RebalancePolicy {
+        notice_period_seconds,
+        token_id,
+        policy_version,
+        base_fee,
+        liquidity_fee_bps: liquidity_fee_bps.clone(),
+        gas_fee: BigInt::from(0),
+    })
+}
+
+fn append_set_hub_config_policy_targets(
+    state: &EntityStateSlice,
+    local_account_views: &BTreeMap<String, LocalAccountFinancialView>,
+    local_account_txs: &mut Vec<(String, AccountTx)>,
+    local_wake_targets: &mut Vec<String>,
+) -> Result<(), EntityKernelError> {
+    let Some(config) = state.hub_rebalance_config.as_ref() else {
+        return Err(EntityKernelError::HubRebalanceConfigInvalid {
+            detail: "hubRebalanceConfig".to_string(),
+        });
+    };
+    let mut account_ids: Vec<&String> = state.known_accounts.iter().collect();
+    account_ids.sort_by(|left, right| crate::consensus::compare_utf16(left, right));
+    let mut emitted = false;
+    for account_id in account_ids {
+        let Some(view) = local_account_views.get(account_id) else {
+            continue;
+        };
+        let mut token_ids: Vec<u32> = view
+            .delta_token_ids
+            .iter()
+            .map(|token_id| u32::from(token_id.get()))
+            .collect();
+        token_ids.sort_unstable();
+        token_ids.dedup();
+        for token_id in token_ids {
+            local_account_txs.push((
+                account_id.clone(),
+                build_hub_rebalance_policy_tx(config, token_id)?,
+            ));
+            emitted = true;
+        }
+    }
+    if emitted {
+        local_wake_targets.push(state.entity_id.clone());
+    }
+    Ok(())
+}
+
+fn initial_hub_policy_txs(
+    state: &EntityStateSlice,
+    commit: &OrderedAccountCommit,
+    created_accounts: &BTreeSet<String>,
+) -> Result<Vec<AccountTx>, EntityKernelError> {
+    if !created_accounts.contains(&commit.account_id)
+        || !commit.committed_via_new_frame
+        || commit.frame_height != 1
+    {
+        return Ok(Vec::new());
+    }
+    let Some(config) = state.hub_rebalance_config.as_ref() else {
+        return Ok(Vec::new());
+    };
     // The opener picks genesis token ids (any u16). A hub has a default policy
     // only for tokens with catalog metadata; any other id gets none instead of
     // TOKEN_METADATA_UNAVAILABLE halting the hub after the frame committed
@@ -105,33 +176,7 @@ fn initial_hub_policy_txs(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .filter(|token_id| xln_rscore_protocol::canonical_token_usd_micros(*token_id).is_some())
-        .map(|token_id| {
-            let base_fee = xln_rscore_protocol::rebalance_base_fee(token_id).map_err(|error| {
-                EntityKernelError::output(format!("HUB_POLICY_BASE_FEE:{error}"))
-            })?;
-            Ok(AccountTx::RebalancePolicy {
-                notice_period_seconds: match match config {
-                    CanonicalValue::Object(fields) => fields.iter().find_map(|(key, value)| {
-                        (key == "termNoticePeriodSeconds").then_some(value)
-                    }),
-                    _ => None,
-                } {
-                    Some(CanonicalValue::Number(value)) => Some(
-                        value
-                            .as_str()
-                            .parse::<u64>()
-                            .map_err(|_| EntityKernelError::output("HUB_TERM_NOTICE_INVALID"))?,
-                    ),
-                    None => Some(2_592_000),
-                    _ => return Err(EntityKernelError::output("HUB_TERM_NOTICE_INVALID")),
-                },
-                token_id,
-                policy_version,
-                base_fee,
-                liquidity_fee_bps: liquidity_fee_bps.clone(),
-                gas_fee: BigInt::from(0),
-            })
-        })
+        .map(|token_id| build_hub_rebalance_policy_tx(config, token_id))
         .collect()
 }
 
@@ -484,6 +529,7 @@ fn apply_commit_transitions(
     timed_out: Vec<AccountOutput>,
     revealed: Vec<AccountOutput>,
     local_account_views: &BTreeMap<String, LocalAccountFinancialView>,
+    staged_before: usize,
 ) -> Result<(), EntityKernelError> {
     let mut direct_forwards = Vec::new();
     let initial_policy_txs = initial_hub_policy_txs(state, commit, created_accounts)?;
@@ -580,6 +626,8 @@ fn apply_commit_transitions(
                     tx,
                     context,
                     consumed_htlcs,
+                    local_account_views,
+                    staged_before,
                     &mut effects,
                 )?;
             }
@@ -776,7 +824,7 @@ fn append_scheduled_account_txs(
                 crate::lendbook::settle_overdue_lending_loans(state, loans, account_txs)?;
             }
             SchedulerCommand::ProcessHtlcTimeouts { .. }
-            | SchedulerCommand::PrepareSecretAckDisputes { .. }
+            | SchedulerCommand::PrepareDisputes { .. }
             | SchedulerCommand::DeferSecretAck { .. }
             | SchedulerCommand::AutoFinalizeDispute { .. }
             | SchedulerCommand::BroadcastQueuedDisputeFinalization
@@ -829,6 +877,74 @@ pub(crate) struct EntityTransitionResult {
     pub(crate) account_envelope_mutations: Vec<(String, crate::AccountEnvelopeMutation)>,
     pub(crate) paybook_changes: PaybookChanges,
     pub(crate) orderbook_deltas: Vec<SameJOutputDelta>,
+}
+
+impl EntityTransitionResult {
+    pub(crate) const fn unchanged(
+        state: EntityStateSlice,
+        paybook_changes: PaybookChanges,
+    ) -> Self {
+        Self {
+            state,
+            account_creates: Vec::new(),
+            proposal_work: Vec::new(),
+            proposal_origins: Vec::new(),
+            proposal_tx_origins: Vec::new(),
+            outputs: Vec::new(),
+            local_events: Vec::new(),
+            non_mutating_wake_targets: Vec::new(),
+            routed_entity_outputs: Vec::new(),
+            j_outputs: Vec::new(),
+            local_hashes_to_sign: Vec::new(),
+            account_envelope_mutations: Vec::new(),
+            paybook_changes,
+            orderbook_deltas: Vec::new(),
+        }
+    }
+}
+
+/// Account views as the earlier transactions of this command left them. One
+/// transaction needs no copy of the rows.
+struct FrameAccountViews<'a> {
+    accounts: Cow<'a, BTreeMap<String, LocalAccountFinancialView>>,
+    projected: usize,
+    staged: usize,
+}
+
+impl<'a> FrameAccountViews<'a> {
+    const fn new(accounts: &'a BTreeMap<String, LocalAccountFinancialView>) -> Self {
+        Self {
+            accounts: Cow::Borrowed(accounts),
+            projected: 0,
+            staged: 0,
+        }
+    }
+
+    fn catch_up(
+        &mut self,
+        mutations: &[(String, crate::AccountEnvelopeMutation)],
+        staged: &[TargetedAccountTx],
+    ) {
+        for (account, mutation) in &mutations[self.projected..] {
+            if let Some(view) = self.known(account) {
+                mutation.project(view);
+            }
+        }
+        for (account, tx) in &staged[self.staged..] {
+            if let Some(view) = self.known(account) {
+                view.stage(tx);
+            }
+        }
+        self.projected = mutations.len();
+        self.staged = staged.len();
+    }
+
+    fn known(&mut self, account: &str) -> Option<&mut LocalAccountFinancialView> {
+        self.accounts
+            .contains_key(account)
+            .then(|| self.accounts.to_mut().get_mut(account))
+            .flatten()
+    }
 }
 
 #[expect(
@@ -941,6 +1057,7 @@ pub(crate) fn apply_entity_transitions(
             timed_out,
             revealed,
             local_account_views,
+            account_txs_before,
         )?;
         if let Some(started) = started {
             apply_elapsed = apply_elapsed.saturating_add(started.elapsed());
@@ -962,9 +1079,11 @@ pub(crate) fn apply_entity_transitions(
     let mut account_envelope_mutations = Vec::new();
     let mut account_creates = Vec::new();
     let mut local_txs = std::collections::VecDeque::from(local_txs);
+    let mut views = FrameAccountViews::new(local_account_views);
     while let Some(admitted) = local_txs.pop_front() {
         let signer_id = admitted.signer_id;
         let board_epoch = admitted.board_epoch;
+        views.catch_up(&account_envelope_mutations, &local_account_txs);
         match admitted.tx {
             LocalEntityTx::Financial(tx) => {
                 let applied = apply_local_entity_financial_txs(
@@ -972,7 +1091,7 @@ pub(crate) fn apply_entity_transitions(
                     &mut paybook_changes,
                     vec![tx],
                     context,
-                    local_account_views,
+                    &views.accounts,
                     local_account_genesis_policy,
                     runtime_seed,
                 )
@@ -993,10 +1112,20 @@ pub(crate) fn apply_entity_transitions(
                     EntityKernelError::local("proposal", "ENTITY_GOVERNANCE_AUTHORITY_REQUIRED")
                 })?;
                 if matches!(&tx, crate::LocalEntityControlTx::JBroadcast { .. }) {
+                    // This broadcast carries the reveals itself; no second one is queued.
+                    let flushed =
+                        crate::cross_j::flush_deferred_hash_ladder_reveals(&mut state, None)?;
+                    if flushed > 0 {
+                        local_events.push(EntityFrameEvent::Status {
+                            message: format!(
+                                "🌉 Flushed {flushed} deferred hash-ladder reveal(s) into jBatch"
+                            ),
+                        });
+                    }
                     crate::local_financial::refresh_broadcast_dispute_arguments(
                         &mut state,
                         &paybook_changes,
-                        local_account_views,
+                        &views.accounts,
                     )?;
                 }
                 let applied = apply_local_entity_control_tx(
@@ -1005,12 +1134,29 @@ pub(crate) fn apply_entity_transitions(
                     &mut local_events,
                     authority,
                     board_epoch,
+                    &views.accounts,
                 )
                 .map_err(|error| {
                     log_local_reject(&state.entity_id, &signer_id, error.into_user_reject())
                 })?;
+                if let Some(broadcast) = applied.self_broadcast {
+                    routed_entity_outputs.push(LocalEntityOutput {
+                        entity_id: state.entity_id.clone(),
+                        target_signer_id: None,
+                        entity_txs: vec![crate::LocalEntityOutputTx::Projected(broadcast)],
+                    });
+                }
+                account_envelope_mutations.extend(applied.envelope_mutations);
                 j_outputs.extend(applied.j_outputs);
                 local_hashes_to_sign.extend(applied.hashes_to_sign);
+                if applied.hub_policy_updated {
+                    append_set_hub_config_policy_targets(
+                        &state,
+                        &views.accounts,
+                        &mut local_account_txs,
+                        &mut local_wake_targets,
+                    )?;
+                }
                 for approved in applied.approved_entity_txs.into_iter().rev() {
                     local_txs.push_front(crate::AdmittedLocalEntityTx {
                         signer_id: signer_id.clone(),
@@ -1025,7 +1171,7 @@ pub(crate) fn apply_entity_transitions(
                 })?;
                 let applied = apply_cross_jurisdiction_entity_txs(
                     &mut state,
-                    local_account_views,
+                    &views.accounts,
                     &[tx],
                     Some(&signer_id),
                     authority,
@@ -1039,28 +1185,28 @@ pub(crate) fn apply_entity_transitions(
                         local_account_txs.push((work.account_id.clone(), tx));
                     }
                 }
-                // TS drafts disputeStart in the same frame once a removal ACK
-                // released the last pending orderbook removal.
-                let confirmed_removals: Vec<(String, String)> = applied
+                let confirmed = applied
                     .account_envelope_mutations
                     .iter()
-                    .filter_map(|(account, mutation)| match mutation {
-                        crate::AccountEnvelopeMutation::ConfirmDisputeBookRemoval { order_id } => {
-                            Some((account.clone(), order_id.clone()))
-                        }
-                        _ => None,
+                    .filter(|(_, mutation)| {
+                        matches!(
+                            mutation,
+                            crate::AccountEnvelopeMutation::ConfirmDisputeBookRemoval { .. }
+                        )
                     })
-                    .collect();
+                    .map(|(account, _)| account.clone())
+                    .collect::<Vec<_>>();
                 account_envelope_mutations.extend(applied.account_envelope_mutations);
                 routed_entity_outputs.extend(applied.outputs);
                 local_events.extend(applied.events);
-                for (account, order_id) in confirmed_removals {
-                    crate::local_financial::draft_prepared_dispute_start_after_removal(
+                // TS drafts disputeStart in the same frame once a removal ACK
+                // released the last pending orderbook removal.
+                for account in confirmed {
+                    views.catch_up(&account_envelope_mutations, &local_account_txs);
+                    crate::local_financial::draft_prepared_dispute_start(
                         &mut state,
-                        &paybook_changes,
                         &account,
-                        local_account_views,
-                        &order_id,
+                        &views.accounts,
                         runtime_seed,
                         &mut account_envelope_mutations,
                         &mut routed_entity_outputs,
@@ -1172,9 +1318,7 @@ pub(crate) fn prepare_orderbook_stage(
     capacity: &crate::OrderbookCapacity,
     debits: &crate::swapbook::OrderbookDebits,
 ) -> Result<PreparedEntityBookStage, EntityKernelError> {
-    if !result.orderbook_deltas.is_empty() && result.state.orderbook.is_none() {
-        return Err(EntityKernelError::orderbook("ORDERBOOK_EXTENSION_REQUIRED"));
-    }
+    // Both endpoints see a bilateral offer; only the one that owns a book matches it.
     let orderbook = if let Some(orderbook) = &mut result.state.orderbook {
         Some(prepare_orderbook_outputs(
             orderbook,
@@ -1240,15 +1384,21 @@ pub(crate) fn finish_orderbook_stage(
         }
     }
     append_scheduled_account_txs(&mut result.state, scheduled_commands, &mut account_txs)?;
-    for appended in group_proposal_work(account_txs) {
-        if let Some(existing) = result
+    let appended_work = group_proposal_work(account_txs);
+    if !appended_work.is_empty() {
+        let mut by_account: std::collections::HashMap<String, usize> = result
             .proposal_work
-            .iter_mut()
-            .find(|existing| existing.account_id == appended.account_id)
-        {
-            existing.txs.extend(appended.txs);
-        } else {
-            result.proposal_work.push(appended);
+            .iter()
+            .enumerate()
+            .map(|(index, work)| (work.account_id.clone(), index))
+            .collect();
+        for appended in appended_work {
+            if let Some(&index) = by_account.get(&appended.account_id) {
+                result.proposal_work[index].txs.extend(appended.txs);
+            } else {
+                by_account.insert(appended.account_id.clone(), result.proposal_work.len());
+                result.proposal_work.push(appended);
+            }
         }
     }
     result.orderbook_deltas.clear();
@@ -1325,6 +1475,7 @@ mod htlc_timeout_tests {
             secret_ack_pending: false,
             secret_ack_started_at: None,
             secret_ack_deadline_at: None,
+            revealed_on_chain: false,
             pending_fee: Some(BigInt::from(1)),
             created_timestamp: 1_700_000_000_000,
         };

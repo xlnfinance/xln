@@ -39,14 +39,7 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
     let setup = &case["setup"];
     let owner = EntityId::parse(setup["entityId"].as_str().unwrap()).unwrap();
     let peer = EntityId::parse(setup["counterpartyEntityId"].as_str().unwrap()).unwrap();
-    let identity = AccountIdentity::new(
-        domain(),
-        peer.clone(),
-        owner.clone(),
-        WatchSeed::parse(setup["watchSeed"].as_str().unwrap()).unwrap(),
-    )
-    .unwrap();
-    let deltas = setup["offdeltas"]
+    let deltas: Vec<_> = setup["offdeltas"]
         .as_array()
         .unwrap()
         .iter()
@@ -70,23 +63,38 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
             .unwrap()
         })
         .collect();
-    let state = AccountState::restore_full(AccountStateSeed {
-        identity,
-        dispute_config: AccountDisputeConfig::new(86400, 3600).unwrap(),
-        deltas,
-        locks: vec![],
-        j_nonce: 0,
-        last_finalized_j_height: 0,
-        carried: Default::default(),
-        rebalance_fee_policies: vec![],
-        swap_offers: vec![],
-        lending_intents: vec![],
-        pulls: vec![],
-        settlement_workspace: Some(canonical(&case["accountView"]["settlementWorkspace"])),
-    })
-    .unwrap();
-    let mut replica = AccountReplica::new(owner.clone(), state).unwrap();
-    replica.set_clause_evaluator([0x77; 20]);
+    let replica_with = |peer: &EntityId, status: &str| {
+        let mut workspace = case["accountView"]["settlementWorkspace"].clone();
+        workspace["status"] = status.into();
+        let identity = AccountIdentity::new(
+            domain(),
+            peer.clone(),
+            owner.clone(),
+            WatchSeed::parse(setup["watchSeed"].as_str().unwrap()).unwrap(),
+        )
+        .unwrap();
+        let state = AccountState::restore_full(AccountStateSeed {
+            identity,
+            dispute_config: AccountDisputeConfig::new(86400, 3600).unwrap(),
+            deltas: deltas.clone(),
+            locks: vec![],
+            j_nonce: 0,
+            last_finalized_j_height: 0,
+            carried: Default::default(),
+            rebalance_fee_policies: vec![],
+            swap_offers: vec![],
+            lending_intents: vec![],
+            pulls: vec![],
+            settlement_workspace: Some(canonical(&workspace)),
+        })
+        .unwrap();
+        let mut replica = AccountReplica::new(owner.clone(), state).unwrap();
+        replica.set_clause_evaluator([0x77; 20]);
+        replica
+    };
+    // An earlier peer still owes its signature; that must not hold this one back.
+    let silent = EntityId::parse(&format!("0x{:064x}", 1)).unwrap();
+    let replica = replica_with(&peer, "ready_to_submit");
     xln_rscore_engine::prepare_settlement_execution(&replica).expect("actual signed TS workspace");
     let signing = SigningIdentity::lazy_from_seed(
         "entity-settlement-semantic-fixture",
@@ -104,15 +112,22 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
         derive_signer_key("entity-settlement-semantic-fixture", "local").unwrap(),
         signer.clone(),
         support::market(),
-        vec![AccountSeed {
+        [
+            (&silent, replica_with(&silent, "awaiting_counterparty")),
+            (&peer, replica),
+        ]
+        .map(|(peer, replica)| AccountSeed {
             account_id: AccountId::from_bytes(*peer.as_bytes()),
             replica,
             consensus: None,
-        }],
+        })
+        .into(),
     )
     .unwrap();
     let mut state = EntityStateSlice::empty(owner.to_string(), 2000);
-    state.known_accounts.insert(peer.to_string());
+    state
+        .known_accounts
+        .extend([&silent, &peer].map(|peer| peer.to_string()));
     let continuation = CanonicalValue::Object(vec![
         (
             "workspaceHash".into(),
@@ -121,8 +136,12 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
         ("actions".into(), CanonicalValue::Array(vec![])),
         ("broadcast".into(), CanonicalValue::Bool(false)),
     ]);
-    state.settlement_continuations =
-        Some(EntityCanonicalCollection::from_entries([(peer.to_string(), continuation)]).unwrap());
+    state.settlement_continuations = Some(
+        EntityCanonicalCollection::from_entries(
+            [&silent, &peer].map(|peer| (peer.to_string(), continuation.clone())),
+        )
+        .unwrap(),
+    );
     state.j_batch_state = Some(JBatchState {
         sent_batch: Some(SentJBatch {
             batch: JBatch::default(),
@@ -140,21 +159,7 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
         status: JBatchStatus::Sent,
         ..Default::default()
     });
-    let mut authority = single_signer_authority(&signer);
-    authority.config.jurisdiction = Some(CanonicalValue::Object(vec![
-        (
-            "chainId".into(),
-            CanonicalValue::Number(CanonicalNumber::try_from_u64(31337).unwrap()),
-        ),
-        (
-            "depositoryAddress".into(),
-            CanonicalValue::String("0x8888888888888888888888888888888888888888".into()),
-        ),
-        (
-            "entityRegistryAddress".into(),
-            CanonicalValue::String("0x9999999999999999999999999999999999999999".into()),
-        ),
-    ]));
+    let authority = single_signer_authority(&signer);
     let events = vec![JurisdictionEvent::HankoBatchProcessed(
         HankoBatchProcessedEvent {
             metadata: JEventMetadata {
@@ -227,13 +232,9 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
         &DeterministicContext::hlt_default(),
     )
     .expect("one receipt Entity frame");
+    let left = result.state.settlement_continuations.as_ref().unwrap();
     assert!(
-        result
-            .state
-            .settlement_continuations
-            .as_ref()
-            .unwrap()
-            .is_empty(),
+        left.len() == 1 && left.get(&silent.to_string()).is_some(),
         "matching J receipt must execute the already signed continuation in this frame"
     );
     assert_eq!(

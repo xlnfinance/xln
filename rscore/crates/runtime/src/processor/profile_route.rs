@@ -393,12 +393,14 @@ mod tests {
         assert_eq!(verified.last_updated, 9);
 
         let empty_routes = super::super::routing::EntityRouteTable::new([]).expect("empty routes");
-        let routes = empty_routes
-            .with_verified_profile(verified)
+        let mut routes = empty_routes.clone();
+        routes
+            .install_verified_profile(verified)
             .expect("authenticated profile route");
         assert_eq!(routes.authenticated_profiles(), vec![profile.clone()]);
-        let duplicate = routes
-            .with_verified_profile(verify_profile_route(&profile, &runtime_id, None).unwrap())
+        let mut duplicate = routes.clone();
+        duplicate
+            .install_verified_profile(verify_profile_route(&profile, &runtime_id, None).unwrap())
             .unwrap();
         assert_eq!(duplicate.authenticated_profiles(), vec![profile.clone()]);
         let mut forged = profile.clone();
@@ -422,7 +424,9 @@ mod tests {
                         "targetEntityId": target_entity,
                         "entityTxs": [{
                             "type": "crossJurisdictionFillNotice",
-                            "data": {"orderId": "route-auth", "fillSeq": 1, "cumulativeFillRatio": 100}
+                            "data": {"orderId": "route-auth", "fillSeq": 1, "cumulativeFillRatio": 100,
+                            "cumulativeExecutionSourceAmount": {"__xlnType": "BigInt", "value": "1"},
+                            "cumulativeExecutionTargetAmount": {"__xlnType": "BigInt", "value": "1"}}
                         }]
                     }
                 }]

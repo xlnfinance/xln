@@ -322,6 +322,7 @@ pub fn verify_frame_hanko_with_authority(
         None,
         StateError::FrameHankoInvalid,
     )
+    .map(|_| ())
 }
 
 /// Verify the second half of an already-authored bilateral frame certificate.
@@ -329,14 +330,14 @@ pub fn verify_frame_hanko_with_authority(
 /// Unlike a fresh proposal, an ACK may have been issued before a certified
 /// board rotation and delivered afterwards. Each of the two retired boards
 /// remains valid until its own exclusive grace boundary. The digest and
-/// peer Entity binding are unchanged.
+/// peer Entity binding are unchanged. `true` means a retired board signed.
 pub fn verify_ack_hanko_with_authority(
     hanko: &[u8],
     digest: &[u8; 32],
     expected_entity_id: &[u8; 32],
     authority: Option<&CertifiedBoardAuthority>,
     entity_timestamp_ms: u64,
-) -> Result<(), StateError> {
+) -> Result<bool, StateError> {
     verify_peer_hanko_with_authority(
         hanko,
         digest,
@@ -349,7 +350,8 @@ pub fn verify_ack_hanko_with_authority(
 
 /// Verify historical dispute evidence. Like the ACK-certificate lane above,
 /// it may use either retired board only before that board's exclusive expiry.
-/// Fresh frames and board refreshes stay current-board-only.
+/// Fresh frames and board refreshes stay current-board-only. `true` means a
+/// retired board signed.
 pub fn verify_dispute_hanko_with_authority(
     hanko: &[u8],
     digest: &[u8; 32],
@@ -357,7 +359,7 @@ pub fn verify_dispute_hanko_with_authority(
     authority: Option<&CertifiedBoardAuthority>,
     entity_timestamp_ms: u64,
     allow_previous_board: bool,
-) -> Result<(), StateError> {
+) -> Result<bool, StateError> {
     verify_peer_hanko_with_authority(
         hanko,
         digest,
@@ -375,11 +377,12 @@ fn verify_peer_hanko_with_authority(
     authority: Option<&CertifiedBoardAuthority>,
     previous_board_at_seconds: Option<u64>,
     invalid: fn(String) -> StateError,
-) -> Result<(), StateError> {
+) -> Result<bool, StateError> {
     let Some(authority) = authority else {
-        return verify_peer_hanko(hanko, digest, expected_entity_id, invalid);
+        return verify_peer_hanko(hanko, digest, expected_entity_id, invalid).map(|()| false);
     };
     authority.assert_entity(expected_entity_id)?;
+    let used_previous = std::cell::Cell::new(false);
     let validates_certified_board =
         |entity_id: &[u8; 32], board_hash: &[u8; 32], _claim_index: usize| {
             if entity_id != expected_entity_id {
@@ -388,7 +391,7 @@ fn verify_peer_hanko_with_authority(
             if board_hash == &authority.registered_board_hash {
                 return true;
             }
-            previous_board_at_seconds.is_some_and(|timestamp| {
+            let allowed = previous_board_at_seconds.is_some_and(|timestamp| {
                 [
                     (
                         &authority.previous_board_hash,
@@ -403,7 +406,9 @@ fn verify_peer_hanko_with_authority(
                 .any(|(retired, until)| {
                     *retired != [0_u8; 32] && board_hash == retired && timestamp < until
                 })
-            })
+            });
+            used_previous.set(used_previous.get() || allowed);
+            allowed
         };
     match verify_canonical_hanko(
         hanko,
@@ -411,7 +416,7 @@ fn verify_peer_hanko_with_authority(
         Some(expected_entity_id),
         Some(&validates_certified_board),
     ) {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(used_previous.get()),
         Err(xln_rscore_hanko::HankoError::BoardAuthorityUnavailable) => {
             Err(StateError::BoardAuthorityUnavailable)
         }

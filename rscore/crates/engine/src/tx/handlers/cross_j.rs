@@ -203,7 +203,7 @@ pub(crate) fn validate_swap_offer_route(
     {
         return Err("Cross-j swap must be prepared before entering the book".into());
     }
-    let canonical_hash = canonical_offer_route_hash(route_value, route)?;
+    let canonical_hash = canonical_offer_route_hash(route_value)?;
     let identity = account.state().identity();
     let left = identity.left().as_hex().to_ascii_lowercase();
     let right = identity.right().as_hex().to_ascii_lowercase();
@@ -260,18 +260,9 @@ pub(crate) fn validate_swap_offer_route(
 /// that hash, or a route that cannot be canonicalized, rejects this offer with
 /// the TypeScript reason text. The binding is then judged against the
 /// canonical hash, never against the peer's claim.
-fn canonical_offer_route_hash(
-    route_value: &CanonicalValue,
-    route: &Fields,
-) -> Result<String, String> {
-    let canonical = crate::cross_j_route::canonical_route(route_value).map_err(|detail| {
-        if detail.starts_with("ROUTE_HASH_MISMATCH:") {
-            let order_id = string(route, "orderId").unwrap_or_default();
-            format!("CROSS_J_SWAP_OFFER_ROUTE_INVALID:CROSS_J_ROUTE_HASH_MISMATCH:{order_id}")
-        } else {
-            format!("CROSS_J_SWAP_OFFER_ROUTE_INVALID:{detail}")
-        }
-    })?;
+fn canonical_offer_route_hash(route_value: &CanonicalValue) -> Result<String, String> {
+    let canonical = crate::cross_j_route::canonical_route(route_value)
+        .map_err(|detail| format!("CROSS_J_SWAP_OFFER_ROUTE_INVALID:{detail}"))?;
     string(fields(&canonical)?, "routeHash")
 }
 
@@ -302,6 +293,279 @@ fn live_cross_pull_count(account: &AccountReplica) -> usize {
         .count()
 }
 
+struct AdmittedPull {
+    pull_id: String,
+    token_id: TokenId,
+    amount: BigInt,
+    pull: Vec<(String, CanonicalValue)>,
+}
+
+impl AdmittedPull {
+    /// A negative amount names the left side as the payer.
+    fn payer(&self) -> Side {
+        if self.amount < BigInt::from(0) {
+            Side::Left
+        } else {
+            Side::Right
+        }
+    }
+}
+
+/// Checks that need neither capacity nor gas, in the order of TS
+/// `getPullLockCoreAdmissionError`: the first failure names the refusal.
+fn admit_pull_lock(
+    account: &AccountReplica,
+    data: &CanonicalValue,
+) -> Result<AdmittedPull, String> {
+    let data = fields(data)?;
+    let pull_id = string(data, "pullId")?;
+    let token_raw = uint(data, "tokenId")?;
+    let amount = bigint(data, "amount")?;
+    let full_hash = string(data, "fullHash")?;
+    let partial_root = string(data, "partialRoot")?;
+    let binding = object(data, "crossJurisdiction")?;
+    validate_pull_route(account, data, binding)?;
+    validate_new_pull_slot(account, &pull_id)?;
+    validate_pull_hashes(account, &full_hash, &partial_root, binding)?;
+    let token_id = u32::try_from(token_raw)
+        .ok()
+        .and_then(|id| TokenId::new(id).ok())
+        .ok_or("Invalid pull tokenId")?;
+    if amount == BigInt::from(0) {
+        return Err("Pull amount must be non-zero".into());
+    }
+    let absolute = abs(&amount);
+    if absolute > (BigInt::from(1) << 256_usize) - 1_u8 {
+        return Err(format!("Pull amount out of bounds: {absolute}"));
+    }
+    let pull = vec![
+        ("pullId".into(), CanonicalValue::String(pull_id.clone())),
+        ("tokenId".into(), number(token_raw)?),
+        ("amount".into(), CanonicalValue::BigInt(amount.clone())),
+        ("claimedRatio".into(), number(0)?),
+        ("deadline".into(), number(uint(data, "deadline")?)?),
+        (
+            "claimedAmount".into(),
+            CanonicalValue::BigInt(BigInt::from(0)),
+        ),
+        ("fullHash".into(), CanonicalValue::String(full_hash)),
+        ("partialRoot".into(), CanonicalValue::String(partial_root)),
+        (
+            "crossJurisdiction".into(),
+            CanonicalValue::Object(binding.clone()),
+        ),
+    ];
+    Ok(AdmittedPull {
+        pull_id,
+        token_id,
+        amount,
+        pull,
+    })
+}
+
+/// TS `validateCrossJurisdictionPullRoute`.
+fn validate_pull_route(
+    account: &AccountReplica,
+    data: &Fields,
+    binding: &Fields,
+) -> Result<(), String> {
+    let route = object(data, "crossJurisdictionRoute")?;
+    // TS `validateCrossJurisdictionPullRoute`: the supplied route must be
+    // its own canonical form (defaults filled, routeHash recomputed).
+    let supplied = CanonicalValue::Object(route.to_vec());
+    let canonical = crate::cross_j_route::canonical_route(&supplied)
+        .map_err(|detail| format!("Cross-j pull route invalid: {detail}"))?;
+    if !same_canonical_object(&canonical, &supplied)? {
+        return Err("Cross-j pull route is not canonical".into());
+    }
+    crate::cross_j_route::validate_pull_binding(&canonical)?;
+    if string(route, "status")? != "resting" || string(binding, "status")? != "resting" {
+        return Err("Cross-j pull opening must be a zero-progress resting route".into());
+    }
+    for key in [
+        "sourceCloseProof",
+        "targetCloseProof",
+        "fillSeq",
+        "cumulativeFillRatio",
+        "fillNumerator",
+        "fillDenominator",
+        "filledSourceAmount",
+        "filledTargetAmount",
+        "executionSourceAmount",
+        "executionTargetAmount",
+        "pendingClearRequestedAt",
+        "claimedRatio",
+        "sourceClaimed",
+        "targetClaimed",
+        "settledAt",
+    ] {
+        if get(route, key).is_some() {
+            return Err("Cross-j pull opening must be a zero-progress resting route".into());
+        }
+    }
+    let leg = string(binding, "leg")?;
+    if leg != "source" && leg != "target" {
+        return Err("Cross-j pull binding leg invalid".into());
+    }
+    if !same_canonical_object(
+        &CanonicalValue::Object(binding.clone()),
+        &binding_from_route(route, &leg)?,
+    )? {
+        return Err("Cross-j pull binding does not match route".into());
+    }
+    let route_pull = pull_leg(route, &leg)?;
+    if string(route_pull, "pullId")? != string(data, "pullId")?
+        || uint(route_pull, "tokenId")? != uint(data, "tokenId")?
+        || bigint(route_pull, "signedAmount")? != bigint(data, "amount")?
+        || uint(route_pull, "deadline")? != uint(data, "deadline")?
+        || normalized_hex(&string(route_pull, "fullHash")?, 32, "route fullHash")?
+            != string(data, "fullHash")?
+        || normalized_hex(&string(route_pull, "partialRoot")?, 32, "route partialRoot")?
+            != string(data, "partialRoot")?
+    {
+        return Err("Cross-j pull terms do not match route".into());
+    }
+    let route_leg = route_leg(route, &leg)?;
+    let left = account
+        .state()
+        .identity()
+        .left()
+        .as_hex()
+        .to_ascii_lowercase();
+    let right = account
+        .state()
+        .identity()
+        .right()
+        .as_hex()
+        .to_ascii_lowercase();
+    let entity = string(route_leg, "entityId")?.to_ascii_lowercase();
+    let counterparty = string(route_leg, "counterpartyEntityId")?.to_ascii_lowercase();
+    if !matches!(entity.as_str(), value if value == left || value == right)
+        || !matches!(counterparty.as_str(), value if value == left || value == right)
+    {
+        return Err("Cross-j pull Account endpoints do not match route leg".into());
+    }
+    let domain = account.state().identity().domain();
+    let expected_stack = format!(
+        "stack:{}:{}",
+        domain.chain_id(),
+        domain.depository_address().as_hex().to_ascii_lowercase(),
+    );
+    if string(route_leg, "jurisdiction")?.to_ascii_lowercase() != expected_stack {
+        return Err("Cross-j pull jurisdiction does not match Account domain".into());
+    }
+    Ok(())
+}
+
+fn validate_new_pull_slot(account: &AccountReplica, pull_id: &str) -> Result<(), String> {
+    if pull_id.is_empty() || pull_id.contains(':') {
+        return Err("Invalid pullId".into());
+    }
+    if account.state().pull(pull_id).is_some() {
+        return Err(format!("Pull {pull_id} already exists"));
+    }
+    if account.state().pull_count() >= MAX_ACCOUNT_SWAP_OFFERS {
+        return Err("Too many open pulls".into());
+    }
+    if live_cross_pull_count(account) >= MAX_ACCOUNT_CROSS_J_SWAP_OFFERS {
+        return Err(format!(
+            "Too many open cross-j pulls: max {MAX_ACCOUNT_CROSS_J_SWAP_OFFERS}"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_pull_hashes(
+    account: &AccountReplica,
+    full_hash: &str,
+    partial_root: &str,
+    binding: &Fields,
+) -> Result<(), String> {
+    // Preserve identical state bytes in TS/Rust: reject noncanonical case.
+    if !crate::cross_j_route::canonical_pull_hash(full_hash)
+        || !crate::cross_j_route::canonical_pull_hash(partial_root)
+    {
+        return Err("Invalid pull hashladder commitment".into());
+    }
+    let order_id = string(binding, "orderId")?;
+    for (_, existing) in account.state().pulls() {
+        let existing = fields(existing)?;
+        let existing_binding =
+            get(existing, "crossJurisdiction").and_then(|value| fields(value).ok());
+        if existing_binding
+            .is_some_and(|value| string(value, "orderId").ok().as_deref() == Some(&order_id))
+        {
+            continue;
+        }
+        if optional_string(existing, "fullHash")?
+            .is_some_and(|value| value.eq_ignore_ascii_case(full_hash))
+            || optional_string(existing, "partialRoot")?
+                .is_some_and(|value| value.eq_ignore_ascii_case(partial_root))
+        {
+            return Err(format!(
+                "Pull hash material collides with live pull {}",
+                string(existing, "pullId")?
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Entity registration asks the Account's owner worker before it queues a lock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullLockPreflight {
+    pub payer: Side,
+    pub token_id: TokenId,
+    pub amount: BigInt,
+    /// Committed capacity of the payer, before anything uncommitted.
+    pub available: BigInt,
+    pub gas_error: Option<String>,
+}
+
+impl PullLockPreflight {
+    /// Same order as Account apply: capacity first, then dispute gas.
+    pub fn refusal(&self, reserved: &BigInt) -> Option<String> {
+        let available = &self.available - reserved;
+        if self.amount > available {
+            return Some(capacity_error(&self.amount, &available));
+        }
+        self.gas_error.clone()
+    }
+}
+
+fn capacity_error(need: &BigInt, available: &BigInt) -> String {
+    format!("Insufficient pull capacity: need {need}, available {available}")
+}
+
+fn opening_gas_error(
+    account: &AccountReplica,
+    token_id: TokenId,
+) -> Result<Option<String>, StateError> {
+    let new_token = usize::from(account.state().delta(token_id).is_none());
+    crate::tx::dispute_gas_budget::projected_charge(account, new_token, 1)
+        .map(crate::tx::dispute_gas_budget::budget_error)
+}
+
+/// Non-mutating; the inner error is a refusal that no capacity can lift.
+pub fn pull_lock_preflight(
+    account: &AccountReplica,
+    data: &CanonicalValue,
+) -> Result<Result<PullLockPreflight, String>, StateError> {
+    let admitted = match admit_pull_lock(account, data) {
+        Ok(admitted) => admitted,
+        Err(error) => return Ok(Err(error)),
+    };
+    let payer = admitted.payer();
+    let delta = account.state().delta_or_zero(admitted.token_id)?;
+    Ok(Ok(PullLockPreflight {
+        payer,
+        token_id: admitted.token_id,
+        amount: abs(&admitted.amount),
+        available: delta.perspective(payer).out_capacity,
+        gas_error: opening_gas_error(account, admitted.token_id)?,
+    }))
+}
+
 pub(crate) fn apply_pull_lock(
     account: &mut AccountReplica,
     data: &CanonicalValue,
@@ -309,213 +573,52 @@ pub(crate) fn apply_pull_lock(
     current_height: u64,
     current_timestamp: u64,
 ) -> Result<MutationDecision, TransitionError> {
-    let data = match fields(data) {
+    let admitted = match admit_pull_lock(account, data) {
         Ok(value) => value,
         Err(error) => return Ok(reject(error)),
     };
-    let admitted = (|| -> Result<_, String> {
-        let pull_id = string(data, "pullId")?;
-        if pull_id.is_empty() || pull_id.contains(':') {
-            return Err("Invalid pullId".into());
+    let payer = admitted.payer();
+    let absolute = abs(&admitted.amount);
+    let mut delta = account
+        .state()
+        .delta_or_zero(admitted.token_id)
+        .map_err(map_state)?;
+    let available = delta.perspective(payer).out_capacity;
+    if absolute > available {
+        return Ok(MutationDecision::rejected(
+            AccountRejection::ExposureCapacity {
+                message: capacity_error(&absolute, &available),
+            },
+        ));
+    }
+    match opening_gas_error(account, admitted.token_id) {
+        Ok(None) => {}
+        Ok(Some(error)) => return Ok(reject(error)),
+        Err(error) => return Ok(reject(error.to_string())),
+    }
+    if let Err(error) = delta.add_hold(payer, &absolute) {
+        return Ok(reject(error.message()));
+    }
+    let mut pull = admitted.pull;
+    for (key, value) in [
+        ("createdHeight", current_height),
+        ("createdTimestamp", current_timestamp),
+    ] {
+        match number(value) {
+            Ok(value) => pull.push((key.into(), value)),
+            Err(error) => return Ok(reject(error)),
         }
-        if account.state().pull(&pull_id).is_some() {
-            return Err(format!("Pull {pull_id} already exists"));
-        }
-        if account.state().pull_count() >= MAX_ACCOUNT_SWAP_OFFERS {
-            return Err("Too many open pulls".into());
-        }
-        if live_cross_pull_count(account) >= MAX_ACCOUNT_CROSS_J_SWAP_OFFERS {
-            return Err(format!(
-                "Too many open cross-j pulls: max {MAX_ACCOUNT_CROSS_J_SWAP_OFFERS}"
-            ));
-        }
-        let token_raw = uint(data, "tokenId")?;
-        let token_id = TokenId::new(u32::try_from(token_raw).map_err(|_| "Invalid pull tokenId")?)
-            .map_err(|_| "Invalid pull tokenId")?;
-        let amount = bigint(data, "amount")?;
-        if amount == BigInt::from(0) {
-            return Err("Pull amount must be non-zero".into());
-        }
-        let absolute = abs(&amount);
-        let maximum = (BigInt::from(1) << 256_usize) - 1_u8;
-        if absolute > maximum {
-            return Err(format!("Pull amount out of bounds: {absolute}"));
-        }
-        let full_hash = string(data, "fullHash")?;
-        let partial_root = string(data, "partialRoot")?;
-        // Preserve identical state bytes in TS/Rust: reject noncanonical case.
-        if !crate::cross_j_route::canonical_pull_hash(&full_hash)
-            || !crate::cross_j_route::canonical_pull_hash(&partial_root)
-        {
-            return Err("Invalid pull hashladder commitment".into());
-        }
-        let binding = object(data, "crossJurisdiction")?;
-        let route = object(data, "crossJurisdictionRoute")?;
-        // TS `validateCrossJurisdictionPullRoute`: the supplied route must be
-        // its own canonical form (defaults filled, routeHash recomputed).
-        let supplied = CanonicalValue::Object(route.to_vec());
-        let canonical = crate::cross_j_route::canonical_route(&supplied)
-            .map_err(|detail| format!("Cross-j pull route invalid: {detail}"))?;
-        if !same_canonical_object(&canonical, &supplied)? {
-            return Err("Cross-j pull route is not canonical".into());
-        }
-        crate::cross_j_route::validate_pull_binding(&canonical)?;
-        if string(route, "status")? != "resting" || string(binding, "status")? != "resting" {
-            return Err("Cross-j pull opening must be a zero-progress resting route".into());
-        }
-        for key in [
-            "sourceCloseProof",
-            "targetCloseProof",
-            "fillSeq",
-            "cumulativeFillRatio",
-            "fillNumerator",
-            "fillDenominator",
-            "filledSourceAmount",
-            "filledTargetAmount",
-            "executionSourceAmount",
-            "executionTargetAmount",
-            "pendingClearRequestedAt",
-            "claimedRatio",
-            "sourceClaimed",
-            "targetClaimed",
-            "settledAt",
-        ] {
-            if get(route, key).is_some() {
-                return Err("Cross-j pull opening must be a zero-progress resting route".into());
-            }
-        }
-        let leg = string(binding, "leg")?;
-        if leg != "source" && leg != "target" {
-            return Err("Cross-j pull binding leg invalid".into());
-        }
-        if !same_canonical_object(
-            &CanonicalValue::Object(binding.clone()),
-            &binding_from_route(route, &leg)?,
-        )? {
-            return Err("Cross-j pull binding does not match route".into());
-        }
-        let route_pull = pull_leg(route, &leg)?;
-        if string(route_pull, "pullId")? != pull_id
-            || uint(route_pull, "tokenId")? != token_raw
-            || bigint(route_pull, "signedAmount")? != amount
-            || uint(route_pull, "deadline")? != uint(data, "deadline")?
-            || normalized_hex(&string(route_pull, "fullHash")?, 32, "route fullHash")? != full_hash
-            || normalized_hex(&string(route_pull, "partialRoot")?, 32, "route partialRoot")?
-                != partial_root
-        {
-            return Err("Cross-j pull terms do not match route".into());
-        }
-        let route_leg = route_leg(route, &leg)?;
-        let left = account
-            .state()
-            .identity()
-            .left()
-            .as_hex()
-            .to_ascii_lowercase();
-        let right = account
-            .state()
-            .identity()
-            .right()
-            .as_hex()
-            .to_ascii_lowercase();
-        let entity = string(route_leg, "entityId")?.to_ascii_lowercase();
-        let counterparty = string(route_leg, "counterpartyEntityId")?.to_ascii_lowercase();
-        if !matches!(entity.as_str(), value if value == left || value == right)
-            || !matches!(counterparty.as_str(), value if value == left || value == right)
-        {
-            return Err("Cross-j pull Account endpoints do not match route leg".into());
-        }
-        let domain = account.state().identity().domain();
-        let expected_stack = format!(
-            "stack:{}:{}",
-            domain.chain_id(),
-            domain.depository_address().as_hex().to_ascii_lowercase(),
-        );
-        if string(route_leg, "jurisdiction")?.to_ascii_lowercase() != expected_stack {
-            return Err("Cross-j pull jurisdiction does not match Account domain".into());
-        }
-        let order_id = string(binding, "orderId")?;
-        for (_, existing) in account.state().pulls() {
-            let existing = fields(existing)?;
-            let existing_binding =
-                get(existing, "crossJurisdiction").and_then(|value| fields(value).ok());
-            if existing_binding
-                .is_some_and(|value| string(value, "orderId").ok().as_deref() == Some(&order_id))
-            {
-                continue;
-            }
-            if optional_string(existing, "fullHash")?
-                .is_some_and(|value| value.eq_ignore_ascii_case(&full_hash))
-                || optional_string(existing, "partialRoot")?
-                    .is_some_and(|value| value.eq_ignore_ascii_case(&partial_root))
-            {
-                return Err(format!(
-                    "Pull hash material collides with live pull {}",
-                    string(existing, "pullId")?
-                ));
-            }
-        }
-        let loser = if amount < BigInt::from(0) {
-            Side::Left
-        } else {
-            Side::Right
-        };
-        let mut delta = account
-            .state()
-            .delta_or_zero(token_id)
-            .map_err(|error| error.to_string())?;
-        let available = delta.perspective(loser).out_capacity;
-        if absolute > available {
-            return Err(format!(
-                "Insufficient pull capacity: need {absolute}, available {available}"
-            ));
-        }
-        let projected = crate::tx::dispute_gas_budget::projected_charge(
-            account,
-            usize::from(account.state().delta(token_id).is_none()),
-            1,
-        )
-        .map_err(|error| error.to_string())?;
-        if let Some(error) = crate::tx::dispute_gas_budget::budget_error(projected) {
-            return Err(error);
-        }
-        delta
-            .add_hold(loser, &absolute)
-            .map_err(|error| error.message())?;
-        let event_amount = amount.clone();
-        let pull = CanonicalValue::Object(vec![
-            ("pullId".into(), CanonicalValue::String(pull_id.clone())),
-            ("tokenId".into(), number(token_raw)?),
-            ("amount".into(), CanonicalValue::BigInt(amount)),
-            ("claimedRatio".into(), number(0)?),
-            ("deadline".into(), number(uint(data, "deadline")?)?),
-            (
-                "claimedAmount".into(),
-                CanonicalValue::BigInt(BigInt::from(0)),
-            ),
-            ("fullHash".into(), CanonicalValue::String(full_hash)),
-            ("partialRoot".into(), CanonicalValue::String(partial_root)),
-            (
-                "crossJurisdiction".into(),
-                CanonicalValue::Object(binding.clone()),
-            ),
-            ("createdHeight".into(), number(current_height)?),
-            ("createdTimestamp".into(), number(current_timestamp)?),
-        ]);
-        Ok((pull_id, token_raw, event_amount, delta, pull))
-    })();
-    let (pull_id, token_id, amount, delta, pull) = match admitted {
-        Ok(value) => value,
-        Err(error) => return Ok(reject(error)),
-    };
+    }
     account.state_mut().put_delta(delta).map_err(map_state)?;
     account
         .state_mut()
-        .put_pull(&pull_id, pull)
+        .put_pull(&admitted.pull_id, CanonicalValue::Object(pull))
         .map_err(map_state)?;
     Ok(MutationDecision::applied(vec![format!(
-        "🪝 Pull locked: {}... amount {amount} token{token_id}",
-        crate::state::identity::js_prefix(&pull_id, 8),
+        "🪝 Pull locked: {}... amount {} token{}",
+        crate::state::identity::js_prefix(&admitted.pull_id, 8),
+        admitted.amount,
+        admitted.token_id.get(),
     )]))
 }
 
@@ -579,6 +682,16 @@ pub(crate) fn verify_ladder(
     Ok(ratio)
 }
 
+/// A paid source close needs time to port the reveal. A zero fill releases the hold only.
+fn source_close_expired(pull: &CanonicalValue, ratio: u64, timestamp: u64) -> Result<bool, String> {
+    let pull = fields(pull)?;
+    Ok(
+        string(object(pull, "crossJurisdiction")?, "leg")? == "source"
+            && ratio > 0
+            && timestamp / 1_000 > uint(pull, "deadline")?,
+    )
+}
+
 pub(crate) fn apply_pull_close(
     account: &mut AccountReplica,
     data: &CanonicalValue,
@@ -599,17 +712,28 @@ pub(crate) fn apply_pull_close(
             crate::state::identity::js_prefix(&pull_id, 8),
         )));
     };
+    let proof = match object(data, "proof") {
+        Ok(value) => value,
+        Err(error) => return Ok(reject(error)),
+    };
+    let ratio = match uint(proof, "fillRatio") {
+        Ok(value) => value,
+        Err(error) => return Ok(reject(error)),
+    };
+    match source_close_expired(&pull_value, ratio, current_timestamp) {
+        Ok(false) => {}
+        Ok(true) => {
+            return Ok(MutationDecision::rejected(
+                AccountRejection::CrossJSourceCloseExpired,
+            ));
+        }
+        Err(error) => return Ok(reject(error)),
+    }
     let outcome = (|| -> Result<_, String> {
         let pull = fields(&pull_value)?;
         let binding = object(pull, "crossJurisdiction")?;
-        let proof = object(data, "proof")?;
         let leg = string(binding, "leg")?;
-        // Source pays the Hub; a late secret cannot be ported before the Target deadline.
-        if leg == "source" && current_timestamp / 1_000 > uint(pull, "deadline")? {
-            return Err("Cross-j source close deadline exceeded".into());
-        }
         let order_id = string(binding, "orderId")?;
-        let ratio = uint(proof, "fillRatio")?;
         if ratio > MAX_FILL_RATIO {
             return Err(format!(
                 "Cross-j close proof ratio out of uint16 range: {ratio}"
@@ -846,12 +970,22 @@ mod tests {
         .expect("replica")
     }
 
+    const EXPIRY_MS: u64 = 120_000;
+    const SOURCE_DEADLINE: u64 = EXPIRY_MS / 1_000 + crate::cross_j_route::CROSS_J_LEG_MARGIN;
+    const TARGET_DEADLINE: u64 = SOURCE_DEADLINE + crate::cross_j_route::CROSS_J_LEG_MARGIN;
+    const FULL_REVEAL: [u8; 32] = [0xbb; 32];
+
+    fn binary_hash(binary: &[u8]) -> String {
+        use sha3::Digest as _;
+        format!("0x{}", hex::encode(Keccak256::digest(binary)))
+    }
+
     fn lock_route() -> CanonicalValue {
         lock_route_with_amount(10.into())
     }
 
     fn lock_route_with_amount(amount: BigInt) -> CanonicalValue {
-        let full_hash = format!("0x{}", "bb".repeat(32));
+        let full_hash = binary_hash(&FULL_REVEAL);
         let partial_root = format!("0x{}", "cc".repeat(32));
         // Positive signedAmount pays LEFT (0x11); negative pays RIGHT (0x22).
         let (source_payer, source_beneficiary) = if amount >= BigInt::from(0) {
@@ -881,7 +1015,7 @@ mod tests {
         ]);
         let source_pull = object(vec![
             ("pullId", text("pull-1")),
-            ("deadline", number(120).expect("deadline")),
+            ("deadline", number(SOURCE_DEADLINE).expect("deadline")),
             ("tokenId", number(1).expect("number")),
             ("amount", CanonicalValue::BigInt(abs(&amount))),
             ("signedAmount", CanonicalValue::BigInt(amount)),
@@ -890,7 +1024,7 @@ mod tests {
         ]);
         let target_pull = object(vec![
             ("pullId", text("pull-2")),
-            ("deadline", number(3720).expect("deadline")),
+            ("deadline", number(TARGET_DEADLINE).expect("deadline")),
             ("tokenId", number(2).expect("number")),
             ("amount", CanonicalValue::BigInt(20.into())),
             ("signedAmount", CanonicalValue::BigInt((-20).into())),
@@ -906,7 +1040,7 @@ mod tests {
         // The Account layer admits only the canonical route (TS parity).
         let mut route = crate::cross_j_route::canonical_route(&object(vec![
             ("orderId", text("order-1")),
-            ("expiresAt", number(120000).expect("expiry")),
+            ("expiresAt", number(EXPIRY_MS).expect("expiry")),
             ("source", source),
             ("target", target),
             ("sourcePull", source_pull),
@@ -1044,7 +1178,10 @@ mod tests {
             .iter_mut()
             .find(|(key, _)| key == "fullHash")
             .unwrap()
-            .1 = text(format!("0x{}", "BB".repeat(32)));
+            .1 = text(format!(
+            "0x{}",
+            binary_hash(&FULL_REVEAL)[2..].to_ascii_uppercase()
+        ));
         let result = SequentialAccountEngine::apply_with_context(
             &replica(),
             Side::Left,
@@ -1059,7 +1196,7 @@ mod tests {
     }
 
     fn lock_tx_with_amount(amount: BigInt) -> AccountTx {
-        let full_hash = format!("0x{}", "bb".repeat(32));
+        let full_hash = binary_hash(&FULL_REVEAL);
         let partial_root = format!("0x{}", "cc".repeat(32));
         let route = lock_route_with_amount(amount.clone());
         let route_hash = string(fields(&route).expect("route"), "routeHash").expect("route hash");
@@ -1072,7 +1209,7 @@ mod tests {
         AccountTx::CrossPullLock {
             data: object(vec![
                 ("pullId", text(test_pull_id(&route_hash, "source"))),
-                ("deadline", number(120).expect("deadline")),
+                ("deadline", number(SOURCE_DEADLINE).expect("deadline")),
                 ("tokenId", number(1).expect("number")),
                 ("amount", CanonicalValue::BigInt(amount)),
                 ("fullHash", text(full_hash)),
@@ -1092,11 +1229,11 @@ mod tests {
             string(fields(&lock_route()).expect("route"), "routeHash").expect("route hash");
         let source_pull = object(vec![
             ("pullId", text("pull-1")),
-            ("deadline", number(120).expect("deadline")),
+            ("deadline", number(SOURCE_DEADLINE).expect("deadline")),
             ("tokenId", number(1).expect("number")),
             ("amount", CanonicalValue::BigInt(100.into())),
             ("signedAmount", CanonicalValue::BigInt(100.into())),
-            ("fullHash", text(format!("0x{}", "bb".repeat(32)))),
+            ("fullHash", text(binary_hash(&FULL_REVEAL))),
             ("partialRoot", text(format!("0x{}", "cc".repeat(32)))),
         ]);
         let route = object(vec![
@@ -1140,12 +1277,12 @@ mod tests {
         ]);
         let pull = object(vec![
             ("pullId", text("pull-1")),
-            ("deadline", number(120).expect("deadline")),
+            ("deadline", number(SOURCE_DEADLINE).expect("deadline")),
             ("tokenId", number(1).expect("number")),
             ("amount", CanonicalValue::BigInt(100.into())),
             ("claimedRatio", number(0).expect("number")),
             ("claimedAmount", CanonicalValue::BigInt(0.into())),
-            ("fullHash", text(format!("0x{}", "bb".repeat(32)))),
+            ("fullHash", text(binary_hash(&FULL_REVEAL))),
             ("partialRoot", text(format!("0x{}", "cc".repeat(32)))),
             ("crossJurisdiction", binding),
             ("createdHeight", number(1).expect("number")),
@@ -1297,6 +1434,7 @@ mod tests {
     #[test]
     fn cross_pull_lock_zero_and_unrepresentable_magnitude_reject_atomically() {
         let boundary = BigInt::from(1) << 256_usize;
+        // No canonical route carries such an amount, so the lock can only contradict its route.
         for amount in [BigInt::from(0), -&boundary, boundary] {
             let base = replica();
             let before = base.state().deltas_root();
@@ -1321,14 +1459,7 @@ mod tests {
             let AccountVerdict::Rejected(reason) = result.verdict() else {
                 panic!("invalid amount accepted")
             };
-            assert_eq!(
-                reason.message(),
-                if amount == BigInt::from(0) {
-                    "Pull amount must be non-zero".to_string()
-                } else {
-                    format!("Pull amount out of bounds: {}", abs(&amount))
-                }
-            );
+            assert_eq!(reason.message(), "Cross-j pull terms do not match route");
             assert!(result.candidate().is_none());
             assert!(result.outputs().is_empty());
             assert!(result.events().is_empty());
@@ -1385,58 +1516,68 @@ mod tests {
             &BigInt::from(10),
         );
 
-        let close = AccountTx::CrossPullClose {
-            data: object(vec![
-                ("pullId", text(test_pull_id(&lock_route_hash(), "source"))),
-                ("deadline", number(120).expect("deadline")),
-                ("binary", text("0x")),
-                (
-                    "proof",
-                    object(vec![
-                        ("orderId", text("order-1")),
-                        ("routeHash", text(lock_route_hash())),
-                        (
-                            "sourcePullId",
-                            text(test_pull_id(&lock_route_hash(), "source")),
-                        ),
-                        (
-                            "targetPullId",
-                            text(test_pull_id(&lock_route_hash(), "target")),
-                        ),
-                        ("fillRatio", number(0).expect("number")),
-                        ("cumulativeSourceAmount", CanonicalValue::BigInt(0.into())),
-                        ("cumulativeTargetAmount", CanonicalValue::BigInt(0.into())),
-                        (
-                            "binaryHash",
-                            text(
-                                "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+        let source_id = test_pull_id(&lock_route_hash(), "source");
+        let pull = fields(locked.state().pull(&source_id).expect("pull")).unwrap();
+        let late = (uint(pull, "deadline").unwrap() + 1) * 1_000;
+        let close = |full: bool| {
+            let binary: &[u8] = if full { &FULL_REVEAL } else { &[] };
+            AccountTx::CrossPullClose {
+                data: object(vec![
+                    ("pullId", text(&source_id)),
+                    ("binary", text(format!("0x{}", hex::encode(binary)))),
+                    (
+                        "proof",
+                        object(vec![
+                            ("orderId", text("order-1")),
+                            ("routeHash", text(lock_route_hash())),
+                            ("sourcePullId", text(&source_id)),
+                            (
+                                "targetPullId",
+                                text(test_pull_id(&lock_route_hash(), "target")),
                             ),
-                        ),
-                        ("closeMode", text("pure_cancel")),
-                    ]),
-                ),
-            ]),
+                            (
+                                "fillRatio",
+                                number(if full { MAX_FILL_RATIO } else { 0 }).unwrap(),
+                            ),
+                            (
+                                "cumulativeSourceAmount",
+                                CanonicalValue::BigInt(BigInt::from(if full { 10 } else { 0 })),
+                            ),
+                            (
+                                "cumulativeTargetAmount",
+                                CanonicalValue::BigInt(BigInt::from(if full { 20 } else { 0 })),
+                            ),
+                            ("binaryHash", text(binary_hash(binary))),
+                            ("closeMode", text(if full { "full" } else { "pure_cancel" })),
+                        ]),
+                    ),
+                ]),
+            }
         };
-        let late = AccountExecutionContext::new(121_000, 121_000, 11, 8, 11);
-        let rejected =
-            SequentialAccountEngine::apply_with_context(&locked, Side::Left, &close, &late)
-                .expect("late close");
-        assert!(matches!(rejected.verdict(), AccountVerdict::Rejected(_)));
-        let boundary = AccountExecutionContext::new(120_999, 120_999, 11, 8, 11);
-        let closed =
-            SequentialAccountEngine::apply_with_context(&locked, Side::Left, &close, &boundary)
-                .expect("close");
-        assert_eq!(closed.verdict(), &AccountVerdict::Applied);
-        let closed = closed.committed().expect("close candidate");
-        assert_eq!(closed.state().pull_count(), 0);
+        let apply = |full, now| {
+            SequentialAccountEngine::apply_with_context(
+                &locked,
+                Side::Left,
+                &close(full),
+                &AccountExecutionContext::new(now, now, 11, 8, 11),
+            )
+            .expect("close")
+        };
+        // The same valid reveal succeeds through the last ms of the deadline second.
+        assert_eq!(apply(true, late - 1).verdict(), &AccountVerdict::Applied);
+        let expired = apply(true, late);
         assert_eq!(
-            closed
-                .state()
-                .delta(TokenId::new(1).expect("token"))
-                .expect("delta")
-                .hold(Side::Right),
-            &BigInt::from(0),
+            expired.verdict(),
+            &AccountVerdict::Rejected(AccountRejection::CrossJSourceCloseExpired)
         );
+        assert!(expired.candidate().is_none());
+        for now in [late - 1, late] {
+            let closed = apply(false, now).committed().expect("cancel");
+            assert_eq!(closed.state().pull_count(), 0);
+            let delta = closed.state().delta(TokenId::new(1).unwrap()).unwrap();
+            assert_eq!(delta.hold(Side::Right), &BigInt::from(0));
+            assert_eq!(delta.offdelta(), &BigInt::from(0));
+        }
     }
 
     #[test]
@@ -1477,7 +1618,7 @@ mod tests {
         let close = AccountTx::CrossPullClose {
             data: object(vec![
                 ("pullId", text("pull-1")),
-                ("deadline", number(120).expect("deadline")),
+                ("deadline", number(SOURCE_DEADLINE).expect("deadline")),
                 ("binary", text("0x")),
                 (
                     "proof",
@@ -1527,7 +1668,7 @@ mod tests {
         let close = AccountTx::CrossPullClose {
             data: object(vec![
                 ("pullId", text("pull-1")),
-                ("deadline", number(120).expect("deadline")),
+                ("deadline", number(SOURCE_DEADLINE).expect("deadline")),
                 ("binary", text("0x")),
                 (
                     "proof",
@@ -1563,6 +1704,34 @@ mod tests {
                 ValidationRejection::AccountTx { message }
             )) if message == "Cross-j close proof mismatch: source amount 1 != chain-proportional 0"
         ));
+        let after_deadline = (SOURCE_DEADLINE + 1) * 1_000;
+        let late = SequentialAccountEngine::apply_with_context(
+            &bound_offer_replica(),
+            Side::Left,
+            &close,
+            &AccountExecutionContext::new(after_deadline, after_deadline, 10, 7, 10),
+        )
+        .expect("late source close");
+        // A zero ratio bypasses the clock only. The invalid amount is still rejected.
+        assert_eq!(late.verdict(), applied.verdict());
+        assert!(late.candidate().is_none());
+    }
+
+    #[test]
+    fn a_pull_lock_above_the_payers_capacity_is_an_exposure_rejection() {
+        let applied = SequentialAccountEngine::apply_with_context(
+            &replica(),
+            Side::Left,
+            &lock_tx_with_amount(101.into()),
+            &AccountExecutionContext::new(1_000, 1_000, 10, 7, 10),
+        )
+        .expect("uncovered source lock");
+        assert_eq!(
+            applied.verdict(),
+            &AccountVerdict::Rejected(AccountRejection::ExposureCapacity {
+                message: "Insufficient pull capacity: need 101, available 100".into(),
+            })
+        );
     }
 
     #[test]

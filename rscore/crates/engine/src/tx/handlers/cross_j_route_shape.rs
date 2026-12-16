@@ -103,7 +103,7 @@ const BIGINTS: &[&str] = &[
 /// Returns only the TS rejection text; the caller wraps ACCOUNT_TX_VALIDATION.
 /// Sender-owned route metadata must never survive admission just because its
 /// canonical hash and paired pull were valid (e.g. a missing updatedAt).
-pub(super) fn validate(value: &CanonicalValue) -> Result<(), String> {
+pub fn validate(value: &CanonicalValue) -> Result<(), String> {
     let code = "CROSS_J_SWAP_OFFER_ROUTE";
     let fields = shape(Some(value), REQUIRED, OPTIONAL, code)?;
     for key in STRINGS {

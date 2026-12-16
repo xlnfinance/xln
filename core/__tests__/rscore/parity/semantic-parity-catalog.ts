@@ -76,11 +76,15 @@ const CROSS_J_OPENING_LIFECYCLE_EVIDENCE = [
   'core/__tests__/rscore/parity/cross-j-opening-lifecycle.test.ts',
   'rscore/crates/runtime/src/machine/tests/cross_j_lifecycle_fixture.rs',
   'rscore/fixtures/cross-j-opening/lifecycle-v1.json',
+  'rscore/fixtures/cross-j-opening/contested-v1.json',
+  'rscore/fixtures/cross-j-opening/j-range-v1.json',
 ] as const;
 const CROSS_J_ENTITY_KINDS_EVIDENCE = [
-  'rscore/fixtures/cross-j-entity-kinds/generate.ts',
+  'core/__tests__/rscore/parity/cross-j-opening-lifecycle.test.ts',
   'rscore/crates/entity-kernel/src/cross_j/group_d_parity.rs',
+  'rscore/crates/entity-kernel/src/cross_j/group_d_parity/refusals.rs',
   'rscore/fixtures/cross-j-entity-kinds/group-d-v1.json',
+  'rscore/fixtures/cross-j-entity-kinds/refusals-v1.json',
 ] as const;
 const ENTITY_SAME_J_FINANCIAL_EVIDENCE = [
   'core/__tests__/rscore/parity/entity-same-j-financial-semantic-parity.test.ts',

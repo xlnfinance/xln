@@ -195,11 +195,37 @@ pub fn build_runtime_frame_commit(
 ) -> Result<EncodedRuntimeFrame, RuntimeFrameCodecError> {
     validate_draft(&draft)?;
     validate_checkpoint_graph(&draft, checkpoint.as_ref())?;
-    let digest = output_digest(&outputs)
-        .map_err(|_| RuntimeFrameCodecError::Field("runtimeOutputsDigest"))?;
+    if outputs.len() > super::super::MAX_OUTPUT_ROWS {
+        return Err(RuntimeFrameCodecError::Field("runtimeOutputCount"));
+    }
+    let (digest, optional) = if outputs.len() >= 16 {
+        let mut optional = Map::new();
+        let (digest, optional_result) = std::thread::scope(|scope| {
+            let optional_handle =
+                scope.spawn(|| add_optional_fields(&mut optional, &draft, &entity_contexts));
+            let digest = output_digest(&outputs);
+            (digest, optional_handle.join())
+        });
+        optional_result
+            .map_err(|_| RuntimeFrameCodecError::Encoding("optional-fields-panic".into()))??;
+        (
+            digest.map_err(|_| RuntimeFrameCodecError::Field("runtimeOutputsDigest"))?,
+            Some(optional),
+        )
+    } else {
+        (
+            output_digest(&outputs)
+                .map_err(|_| RuntimeFrameCodecError::Field("runtimeOutputsDigest"))?,
+            None,
+        )
+    };
     let post_state_hash = post_state_hash(&draft, outputs.len(), &digest)?;
     let mut fields = required_fields(&mut draft, outputs.len(), &digest, &post_state_hash)?;
-    add_optional_fields(&mut fields, &draft, &entity_contexts)?;
+    if let Some(mut optional) = optional {
+        fields.append(&mut optional);
+    } else {
+        add_optional_fields(&mut fields, &draft, &entity_contexts)?;
+    }
     let (frame_hash, frame_bytes) =
         crate::transport::msgpack::encode_and_hash_framed_runtime_frame(&fields, FRAME_DOMAIN)
             .map_err(|error| RuntimeFrameCodecError::Encoding(error.to_string()))?;

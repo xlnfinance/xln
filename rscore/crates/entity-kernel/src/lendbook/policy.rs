@@ -21,6 +21,7 @@ pub fn approved_draw(
     else {
         unreachable!()
     };
+    let token_id = token_id.get();
     if now >= *expires_at {
         return Ok(Err("borrower authorization expired"));
     }
@@ -63,7 +64,7 @@ pub fn approved_draw(
     for (_, v) in &book.savings {
         if text(v, "status")? == "queued"
             && text(v, "lenderEntityId")? == borrower_entity_id
-            && number(v, "tokenId")? == *token_id
+            && number(v, "tokenId")? == u64::from(token_id)
         {
             return Ok(Err("pending withdrawal takes priority on this Account"));
         }
@@ -71,7 +72,7 @@ pub fn approved_draw(
     let mut reserved = num_bigint::BigInt::from(0);
     for (_, v) in &book.loans {
         if text(v, "borrowerEntityId")? == borrower_entity_id
-            && number(v, "tokenId")? == *token_id
+            && number(v, "tokenId")? == u64::from(token_id)
             && text(v, "termId")? == term_id.wire_name()
             && !matches!(text(v, "status")?, "repaid" | "disputed")
         {

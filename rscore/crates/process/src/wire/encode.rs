@@ -660,6 +660,10 @@ fn verdict(value: &xln_rscore_batch::AccountInputVerdict) -> Result<AbiValue, cr
         AccountInputVerdict::AckRejected { reason } => {
             tuple(vec![integer(7), AbiValue::Text(reason.clone())])
         }
+        AccountInputVerdict::FrozenDropped { .. } => tuple(vec![
+            integer(8),
+            AbiValue::Text("ACCOUNT_INPUT_STATUS_FROZEN".into()),
+        ]),
         AccountInputVerdict::Failed(message) => {
             tuple(vec![integer(8), AbiValue::Text(message.clone())])
         }
@@ -680,7 +684,9 @@ fn verdict(value: &xln_rscore_batch::AccountInputVerdict) -> Result<AbiValue, cr
             }),
             AbiValue::Text(reason.clone()),
         ]),
-        AccountInputVerdict::DisputeApplied => tuple(vec![integer(12)]),
+        AccountInputVerdict::DisputeApplied { events, .. } => {
+            tuple(vec![integer(12), frame_events(events)])
+        }
         AccountInputVerdict::DisputeRejected { reason } => {
             tuple(vec![integer(13), AbiValue::Text(reason.clone())])
         }
@@ -690,6 +696,14 @@ fn verdict(value: &xln_rscore_batch::AccountInputVerdict) -> Result<AbiValue, cr
         AccountInputVerdict::BoardHankoRefreshRejected { reason } => {
             tuple(vec![integer(15), AbiValue::Text(reason.clone())])
         }
+        AccountInputVerdict::FrameRefused { events, proof, .. } => tuple(vec![
+            integer(16),
+            frame_events(events),
+            AbiValue::Bytes(proof.hash.to_vec()),
+            AbiValue::Bytes(proof.proof_body_hash.to_vec()),
+            integer(proof.nonce),
+            AbiValue::Bool(proof.proposer_is_left),
+        ]),
     })
 }
 
@@ -710,6 +724,7 @@ fn is_frame_verdict(value: &xln_rscore_batch::AccountInputVerdict) -> bool {
             | xln_rscore_batch::AccountInputVerdict::FrameDuplicate { .. }
             | xln_rscore_batch::AccountInputVerdict::FrameStale { .. }
             | xln_rscore_batch::AccountInputVerdict::FrameDisputeRequired { .. }
+            | xln_rscore_batch::AccountInputVerdict::FrameRefused { .. }
             | xln_rscore_batch::AccountInputVerdict::FrameRejected { .. }
     )
 }

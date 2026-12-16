@@ -98,7 +98,6 @@ fn native_two_jurisdiction_owners_match_ts_identity_and_survive_exact_checkpoint
                     runtime_txs: vec![],
                     entity_inputs: vec![input],
                     timestamp: (index + 1) as u64,
-                    finalized_j_height: 0,
                 },
                 &mut CanonicalEntityInfraMaterializer::new(),
             )

@@ -14,11 +14,16 @@ pub(crate) fn account_view() -> LocalAccountFinancialView {
         settlement_transition_pending: false,
         settlement_execution: Err("no settlement".into()),
         rebalance_active_quote: None,
+        submitted_rebalance_tokens: Vec::new(),
         htlc_locks: BTreeMap::new(),
         pending_htlc_lock_ids: Default::default(),
         pulls: BTreeMap::new(),
         swap_offers: BTreeMap::new(),
         pending_cross_pull_close_ids: Default::default(),
+        outstanding_txs: 0,
+        staged: Vec::new(),
+        pull_preflights: Vec::new(),
+        delta_token_ids: Vec::new(),
         dispute: None,
     }
 }
@@ -32,6 +37,8 @@ pub(crate) fn dispute_view() -> xln_rscore_batch::ResidentAccountDisputeView {
         local_dispute: None,
         pending_dispute: None,
         counterparty_dispute: None,
+        current_height: 1,
+        counterparty_refresh_epoch: 0,
         proof_body: Err("unused".into()),
         j_nonce: 0,
         owner_is_left: true,
@@ -41,6 +48,13 @@ pub(crate) fn dispute_view() -> xln_rscore_batch::ResidentAccountDisputeView {
         pull_count: 0,
         lending_claim_ids: Vec::new(),
         swap_offers: Vec::new(),
-        pending_swap_fill_ratios: BTreeMap::new(),
+        pending_swap_fills: BTreeMap::new(),
+        domain: xln_rscore_engine::AccountDomain::new(
+            31_337,
+            xln_rscore_engine::DepositoryAddress::parse(&format!("0x{}", "44".repeat(20))).unwrap(),
+        )
+        .unwrap(),
+        settlement_workspace: false,
+        queued_settlement: false,
     }
 }

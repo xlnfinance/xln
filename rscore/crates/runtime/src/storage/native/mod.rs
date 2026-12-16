@@ -7,6 +7,7 @@
 
 mod bounded;
 mod codec;
+pub(crate) use codec::ordered_output_digest;
 mod entity_context;
 mod frame;
 mod fsync;
@@ -46,7 +47,9 @@ pub use types::{
 
 const MAX_FRAME_BYTES: usize = 256 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
-const MAX_OUTPUT_ROWS: usize = 10_000;
+/// TS wal/outbox-payload.ts counts all logical rows after retention and
+/// deduplication. Live admission and publisher RAM have separate budgets.
+pub(crate) const MAX_OUTPUT_ROWS: usize = 20_000;
 
 #[derive(Debug, Error)]
 pub enum NativeStorageError {

@@ -25,7 +25,7 @@ pub(super) fn body_hash(seed: u8) -> [u8; 32] {
     xln_rscore_entity_kernel::proof_body_hash(&body(seed)).expect("proof body hash")
 }
 
-fn log(transaction: &str, index: u64, topics: Vec<String>, data: Vec<u8>) -> Value {
+pub(super) fn log(transaction: &str, index: u64, topics: Vec<String>, data: Vec<u8>) -> Value {
     json!({
         "address": hex_repeat(0x11, 20), "topics": topics, "data": hex(&data),
         "blockNumber": "0x2b", "blockHash": hex(&BLOCK_HASH), "transactionHash": transaction,
@@ -549,5 +549,5 @@ fn missing_reference_uses_only_bounded_pages_from_recorded_start() {
         .insert(format!("{}:{}", hex(&LOCAL), hex(&PEER)), 700);
     super::super::dispute_reference::refill(&rpc, &config(), &receipts, &mut state)
         .expect("bounded refill");
-    assert_eq!(*rpc.0.borrow(), vec![(700, 955), (956, 1000)]);
+    assert_eq!(*rpc.0.borrow(), vec![(700, 899), (900, 1000)]);
 }

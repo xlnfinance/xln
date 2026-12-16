@@ -1,0 +1,768 @@
+use std::collections::BTreeMap;
+
+use ethabi::Token;
+use xln_rscore_engine::{BoardDelays, CounterpartyDispute, DisputeProofBody, SigningIdentity};
+
+use super::super::dispute_fixtures::{
+    TRANSFORMER, clause, draft, known_payment, messages, signed_amount as amount,
+};
+use super::super::test_fixtures::{account_view, dispute_view};
+use super::super::types::DisputeFinalizeEntityTx;
+use super::*;
+use crate::j_batch::{HashLadderRegistration, HashLadderWitness, SentJBatch};
+use crate::{CanonicalEntityTx, EntityTxKind};
+
+const OWNER: &str = "0x0101010101010101010101010101010101010101010101010101010101010101";
+const PEER: &str = "0x0202020202020202020202020202020202020202020202020202020202020202";
+const SECRET: [u8; 32] = [0x61; 32];
+
+fn peer_signer(entity_id: Option<[u8; 32]>) -> SigningIdentity {
+    const SEED: &str = "dispute-peer";
+    let delays = BoardDelays::default();
+    match entity_id {
+        Some(entity_id) => SigningIdentity::from_seed(SEED, "1", entity_id, 1, 1, delays),
+        None => SigningIdentity::lazy_from_seed(SEED, "1", 1, 1, delays),
+    }
+    .expect("peer signer")
+}
+
+/// One Account of OWNER (left) with PEER, and everything a command wrote.
+struct Case {
+    state: EntityStateSlice,
+    view: ResidentAccountDisputeView,
+    mutations: Vec<(String, AccountEnvelopeMutation)>,
+    outputs: Vec<LocalEntityOutput>,
+    events: Vec<EntityFrameEvent>,
+}
+
+impl Case {
+    fn new(timestamp: u64) -> Self {
+        let mut state = EntityStateSlice::empty(OWNER, timestamp);
+        let mut boards = crate::CertifiedBoardState::empty([0x77; 32]);
+        boards
+            .put(crate::CertifiedBoardRecord {
+                stack_key: [0x77; 32],
+                entity_id: [2; 32],
+                board_hash: *peer_signer(None).entity_id(),
+                board_epoch: 1,
+                previous_board_hash: [0; 32],
+                previous_board_valid_until: 0,
+                previous_board_hash_2: [0; 32],
+                previous_board_valid_until_2: 0,
+                source: crate::CertifiedBoardSource::EntityRegistered,
+            })
+            .expect("peer board");
+        state.certified_board_state = Some(boards);
+        let mut view = dispute_view();
+        view.clause_evaluator = Some(TRANSFORMER);
+        view.proof_body = Ok(DisputeProofBody {
+            watch_seed: [0x11; 32],
+            left_response_seconds: 10,
+            right_response_seconds: 20,
+            offdeltas: vec![0.into()],
+            token_ids: vec![1],
+            transformers: Vec::new(),
+        });
+        Self {
+            state,
+            view,
+            mutations: Vec::new(),
+            outputs: Vec::new(),
+            events: Vec::new(),
+        }
+    }
+
+    fn body_hash(&self) -> [u8; 32] {
+        committed_body(&self.view, "test").expect("body").1
+    }
+
+    /// The peer signed our committed body with this nonce.
+    fn peer_signed(mut self, nonce: u64, proposer_is_left: bool) -> Self {
+        let proof_body_hash = self.body_hash();
+        let rank = (nonce, proposer_is_left);
+        let seed = [0x11; 32];
+        let hash = proof_digest(&self.state, &self.view, PEER, rank, &proof_body_hash, &seed)
+            .expect("digest");
+        let hanko = peer_signer(Some([2; 32])).sign_frame(&hash).expect("sign");
+        self.view.counterparty_dispute = Some(CounterpartyDispute {
+            hanko: Some(hanko),
+            hash,
+            proof_body_hash,
+            nonce,
+            proposer_is_left,
+        });
+        self
+    }
+
+    fn with_clause(mut self, payments: Vec<Token>, pulls: Vec<Token>) -> Self {
+        self.view.proof_body.as_mut().unwrap().transformers = vec![clause(payments, pulls)];
+        self
+    }
+
+    fn with_pull(self, deadline: u64) -> Self {
+        self.with_clause(
+            Vec::new(),
+            vec![Token::Tuple(vec![
+                Token::Uint(0.into()),
+                amount(1),
+                Token::Uint(0.into()),
+                Token::Uint(deadline.into()),
+                Token::FixedBytes(vec![0x41; 32]),
+                Token::FixedBytes(vec![0x42; 32]),
+                Token::Bool(true),
+            ])],
+        )
+    }
+
+    /// The Account has a payment whose preimage this Entity knows.
+    fn with_known_payment(mut self) -> Self {
+        let hashlock = <sha3::Keccak256 as sha3::Digest>::digest(SECRET);
+        self.state.paybook =
+            crate::PaybookState::from_entries([known_payment(PEER.into(), SECRET)], 0.into())
+                .expect("paybook");
+        self.view.payment_hashlocks = vec![hex(&hashlock)];
+        self.with_clause(
+            vec![Token::Tuple(vec![
+                Token::Uint(0.into()),
+                amount(10),
+                Token::Uint(1_000.into()),
+                Token::FixedBytes(hashlock.to_vec()),
+            ])],
+            Vec::new(),
+        )
+    }
+
+    /// The chain shows a dispute that started with this nonce and body.
+    fn disputed(mut self, started_by_left: bool, nonce: u64, hash: [u8; 32], timeout: u64) -> Self {
+        self.view.status = "disputed".into();
+        self.view.active_dispute = Some(CanonicalValue::Object(vec![
+            (
+                "startedByLeft".into(),
+                CanonicalValue::Bool(started_by_left),
+            ),
+            (
+                "initialProofbodyHash".into(),
+                CanonicalValue::String(hex(&hash)),
+            ),
+            ("initialNonce".into(), number(nonce, "test").unwrap()),
+            ("initialProposerIsLeft".into(), CanonicalValue::Bool(false)),
+            ("disputeTimeout".into(), number(timeout, "test").unwrap()),
+            ("observedOnChain".into(), CanonicalValue::Bool(true)),
+        ]));
+        self
+    }
+
+    fn set_active(&mut self, name: &str, value: CanonicalValue) {
+        set_object_field(
+            self.view.active_dispute.as_mut().unwrap(),
+            name,
+            Some(value),
+        );
+    }
+
+    fn preparing(mut self, fields: Vec<(String, CanonicalValue)>) -> Self {
+        self.view.status = "dispute_preparing".into();
+        self.view.dispute_prepare = Some(CanonicalValue::Object(fields));
+        self
+    }
+
+    fn views(&self) -> BTreeMap<String, LocalAccountFinancialView> {
+        let view = LocalAccountFinancialView {
+            dispute: Some(self.view.clone()),
+            ..account_view()
+        };
+        BTreeMap::from([(PEER.to_string(), view)])
+    }
+
+    fn start(&mut self) -> Result<(), EntityKernelError> {
+        let views = self.views();
+        self.start_with(&views, None)
+    }
+
+    fn start_with(
+        &mut self,
+        views: &BTreeMap<String, LocalAccountFinancialView>,
+        route_id: Option<&str>,
+    ) -> Result<(), EntityKernelError> {
+        let tx = DisputeStartEntityTx {
+            counterparty_entity_id: PEER.into(),
+            description: None,
+            cross_jurisdiction_route_id: route_id.map(str::to_string),
+            starter_initial_arguments: None,
+            starter_counter_arguments: None,
+        };
+        apply_start(
+            &mut self.state,
+            tx,
+            views,
+            None,
+            &mut self.mutations,
+            &mut self.outputs,
+            &mut self.events,
+        )
+    }
+
+    fn prepare(&mut self, min_cooldown_ms: u64) {
+        let views = self.views();
+        apply_prepare(
+            &mut self.state,
+            PrepareDisputeEntityTx {
+                counterparty_entity_id: PEER.into(),
+                description: Some("test".into()),
+                min_cooldown_ms,
+                cross_jurisdiction_route_id: None,
+                starter_initial_arguments: None,
+            },
+            &views,
+            None,
+            &mut self.mutations,
+            &mut self.outputs,
+            &mut self.events,
+            &mut Vec::new(),
+        )
+        .expect("prepare");
+    }
+
+    fn finalize(&mut self) -> Result<(), EntityKernelError> {
+        let views = self.views();
+        apply_finalize(
+            &mut self.state,
+            DisputeFinalizeEntityTx {
+                counterparty_entity_id: PEER.into(),
+                description: Some("test".into()),
+            },
+            &views,
+            &mut self.mutations,
+            &mut self.outputs,
+            &mut self.events,
+        )
+    }
+
+    fn closes_at_once(&mut self) -> bool {
+        let peer = PEER.to_string();
+        let views = BTreeMap::from([(peer.clone(), self.view.clone())]);
+        let now = self.state.timestamp;
+        closes_at_once(&views, [&peer].into_iter(), now, &mut self.events)
+            .expect("closing rule")
+            .contains(PEER)
+    }
+
+    fn batch(&self) -> JBatch {
+        draft(&self.state)
+    }
+
+    fn messages(&self) -> Vec<&str> {
+        messages(&self.events)
+    }
+
+    fn hook_at(&self) -> Option<u64> {
+        let crontab = self.state.crontab.as_ref()?;
+        let id = format!("dispute-deadline:{PEER}");
+        let (_, hook) = crontab.hooks.iter().find(|(_, hook)| hook.id == id)?;
+        Some(hook.trigger_at)
+    }
+}
+
+/// `(status, has a preparation, has an active dispute)` of a lifecycle change.
+fn lifecycle(mutation: &(String, AccountEnvelopeMutation)) -> (&str, bool, bool) {
+    let AccountEnvelopeMutation::ReplaceDisputeLifecycle {
+        status,
+        dispute_prepare,
+        active_dispute,
+    } = &mutation.1
+    else {
+        panic!("dispute lifecycle change expected")
+    };
+    (status, dispute_prepare.is_some(), active_dispute.is_some())
+}
+
+fn active_of(mutation: &(String, AccountEnvelopeMutation)) -> &CanonicalValue {
+    let AccountEnvelopeMutation::ReplaceDisputeLifecycle {
+        active_dispute: Some(active),
+        ..
+    } = &mutation.1
+    else {
+        panic!("active dispute expected")
+    };
+    active
+}
+
+fn sent(batch: JBatch) -> SentJBatch {
+    SentJBatch {
+        batch_hash: [0x88; 32],
+        encoded_batch: crate::encode_j_batch(&batch).unwrap(),
+        batch,
+        entity_nonce: 1,
+        first_submitted_at: 1_000,
+        last_submitted_at: 0,
+        submit_attempts: 0,
+        fee_overrides: None,
+        transaction_hash: None,
+        last_failure: None,
+        terminal_failure: None,
+    }
+}
+
+fn ready() -> Vec<(String, CanonicalValue)> {
+    vec![("readyAfter".into(), number(0, "test").unwrap())]
+}
+
+#[test]
+fn start_wire_rejects_a_counter_commitment_override() {
+    let tx = CanonicalEntityTx::from_frame_projection(
+        EntityTxKind::DisputeStart,
+        CanonicalValue::Object(vec![
+            (
+                "counterpartyEntityId".into(),
+                CanonicalValue::String(PEER.into()),
+            ),
+            (
+                "starterCounterProofCommitment".into(),
+                CanonicalValue::String(format!("0x{}", "11".repeat(32))),
+            ),
+        ]),
+    )
+    .expect("canonical wire projection");
+    let error = crate::local_financial::decode::decode_local_entity_financial_tx(&tx)
+        .expect_err("a counter commitment is not an EntityTx input");
+    assert!(error.to_string().contains("disputeStart:DATA_FIELDS"));
+}
+
+#[test]
+fn start_without_an_account_only_says_so() {
+    let mut case = Case::new(1_000);
+    case.start_with(&BTreeMap::new(), None).expect("no-op");
+    assert_eq!(case.state.j_batch_state, Some(JBatchState::default()));
+    assert!(case.mutations.is_empty() && case.outputs.is_empty());
+    assert_eq!(
+        case.messages(),
+        ["❌ No account with 0202 - cannot start dispute"]
+    );
+
+    let mut case = Case::new(1_000);
+    let error = case
+        .start_with(&BTreeMap::new(), Some("missing-route"))
+        .expect_err("an unknown route is refused before the Account is read");
+    assert!(
+        error
+            .to_string()
+            .contains("DISPUTE_START_CROSS_J_ROUTE_MISSING")
+    );
+    assert!(case.state.j_batch_state.is_none() && case.events.is_empty());
+}
+
+#[test]
+fn start_waits_for_cooldown_and_book_removals() {
+    let pending = |ready_after, ids: &[&str]| {
+        let ids = ids.iter().map(|id| CanonicalValue::String((*id).into()));
+        vec![
+            ("readyAfter".into(), number(ready_after, "test").unwrap()),
+            (
+                "pendingOrderbookRemovalIds".into(),
+                CanonicalValue::Array(ids.collect()),
+            ),
+        ]
+    };
+    let mut case = Case::new(1_000).preparing(pending(1_100, &["offer-1"]));
+    case.start().expect("no-op");
+    assert_eq!(
+        case.messages(),
+        [
+            "⏳ disputeStart blocked until evidence is stable for 0202: cooldown:100ms; orderbookRemovals:1"
+        ]
+    );
+
+    // A removal ACK drafts the start by itself once it was the last one.
+    for (ids, expected) in [
+        (&["offer-2"][..], None),
+        (
+            &[][..],
+            Some("❌ Missing counterparty dispute hanko - cannot start dispute"),
+        ),
+    ] {
+        let mut case = Case::new(1_000).preparing(pending(900, ids));
+        let views = case.views();
+        draft_prepared_dispute_start(
+            &mut case.state,
+            PEER,
+            &views,
+            None,
+            &mut case.mutations,
+            &mut case.outputs,
+            &mut case.events,
+        )
+        .expect("draft");
+        assert_eq!(case.messages(), expected.into_iter().collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn prepare_without_cooldown_queues_one_start() {
+    let mut case = Case::new(1_000).peer_signed(1, false);
+    case.prepare(0);
+    assert_eq!(case.batch().dispute_starts.len(), 1);
+    // TS commits the prepared envelope before the ready start replaces it.
+    assert_eq!(
+        case.mutations.iter().map(lifecycle).collect::<Vec<_>>(),
+        [
+            ("dispute_preparing", true, false),
+            ("disputed", false, true)
+        ]
+    );
+    assert_eq!(
+        case.messages(),
+        [
+            "⏳ Dispute prepared vs 0202; evidence currently stable, queue disputeStart when ready",
+            "⚔️ Dispute started vs 0202 (test) - account frozen, use jBroadcast to commit",
+        ]
+    );
+
+    let mut case = Case::new(1_000).peer_signed(1, false);
+    case.prepare(50);
+    assert!(case.state.j_batch_state.is_none());
+    assert_eq!(
+        case.mutations.iter().map(lifecycle).collect::<Vec<_>>(),
+        [("dispute_preparing", true, false)]
+    );
+}
+
+#[test]
+fn start_never_binds_our_own_draft_as_counter_evidence() {
+    let mut case = Case::new(1_000).peer_signed(97, false);
+    case.view.local_dispute = Some(xln_rscore_engine::DisputeDraft {
+        hanko: None,
+        hash: [0x55; 32],
+        proof_body_hash: case.body_hash(),
+        nonce: 99,
+        proposer_is_left: false,
+    });
+    case.prepare(0);
+    let batch = case.batch();
+    let proof = &batch.dispute_starts[0];
+    assert_eq!(proof.nonce, U256::from(97));
+    assert_eq!(proof.starter_counter_proof_commitment, ZERO_WORD);
+    assert!(proof.starter_counter_arguments.is_empty());
+    assert_eq!(
+        active_of(&case.mutations[1]).text_field("starterCounterProofCommitment"),
+        Some(hex(&ZERO_WORD).as_str())
+    );
+}
+
+#[test]
+fn start_needs_a_fresh_proof_that_still_verifies() {
+    let stale = "❌ Stale dispute proof nonce 3 (on-chain=3) - reopen required";
+    let mut case = Case::new(1_000).peer_signed(3, false).preparing(ready());
+    case.view.j_nonce = 3;
+    case.start().expect("stale");
+    assert_eq!(case.messages(), [stale]);
+
+    // The board that signed it is gone and has no grace left.
+    let mut case = Case::new(1_000).peer_signed(3, false).preparing(ready());
+    case.state.certified_board_state = None;
+    case.start().expect("unverifiable");
+    assert_eq!(
+        case.messages(),
+        [
+            "❌ Counterparty dispute proof invalid for current account snapshot; nonce=3 onChain=0 source=counterpartyHanko"
+        ]
+    );
+    assert!(case.mutations.is_empty() && case.batch().dispute_starts.is_empty());
+
+    // A digest other than the one we verified is our own corruption.
+    let mut case = Case::new(1_000).peer_signed(3, false).preparing(ready());
+    case.view.counterparty_dispute.as_mut().unwrap().hash = [0x33; 32];
+    let error = case.start().expect_err("corrupt digest");
+    assert!(error.to_string().contains("DISPUTE_STORED_HASH_MISMATCH"));
+}
+
+#[test]
+fn start_is_queued_once_across_every_batch() {
+    let mut case = Case::new(1_000).peer_signed(1, false).preparing(ready());
+    case.start().expect("start");
+    case.events.clear();
+    case.mutations.clear();
+    let j_state = case.state.j_batch_state.as_mut().unwrap();
+    let batch = std::mem::take(&mut j_state.batch);
+    j_state.recovery_batches.push(batch);
+    case.start().expect("repeat");
+    assert_eq!(
+        case.messages(),
+        ["ℹ️ disputeStart already queued for 0202 (awaiting batch lifecycle)"]
+    );
+    assert!(case.mutations.is_empty() && case.batch().dispute_starts.is_empty());
+}
+
+#[test]
+fn start_carries_the_secrets_we_know() {
+    let mut case = Case::new(1_000)
+        .with_known_payment()
+        .peer_signed(1, false)
+        .preparing(ready());
+    case.start().expect("start");
+    let expected = ethabi::encode(&[Token::Array(vec![Token::Bytes(ethabi::encode(&[
+        Token::Tuple(vec![
+            Token::Array(Vec::new()),
+            Token::Array(vec![Token::FixedBytes(SECRET.to_vec())]),
+        ]),
+    ]))])]);
+    assert_eq!(
+        case.batch().dispute_starts[0].starter_initial_arguments,
+        expected
+    );
+}
+
+#[test]
+fn pull_start_needs_a_clean_draft_and_asks_the_active_leader_for_it() {
+    let mut case = Case::new(1_000)
+        .with_pull(99)
+        .peer_signed(1, false)
+        .preparing(ready());
+    let mut batch = JBatchState::default();
+    batch
+        .batch
+        .reserve_to_reserve
+        .push(crate::j_batch::ReserveToReserve {
+            receiving_entity: [0x55; 32],
+            token_id: 1.into(),
+            amount: 1.into(),
+        });
+    case.state.j_batch_state = Some(batch);
+    case.start().expect("deferred");
+    assert!(case.batch().dispute_starts.is_empty() && case.mutations.is_empty());
+    assert!(
+        case.state
+            .j_batch_state
+            .as_ref()
+            .unwrap()
+            .auto_broadcast_draft
+    );
+    assert_eq!(case.hook_at(), Some(2_000));
+    let [output] = case.outputs.as_slice() else {
+        panic!("an idle dirty draft needs an actual broadcast")
+    };
+    let output = output.clone();
+    assert!(
+        output
+            .clone()
+            .bind_projected_target_signer(OWNER, "")
+            .is_err()
+    );
+    let leader = format!("0x{}", "32".repeat(20));
+    let bound = output.bind_projected_target_signer(OWNER, &leader).unwrap();
+    assert_eq!(bound.target_signer_id, Some(leader));
+    let crate::LocalEntityOutputTx::Projected(tx) = &bound.entity_txs[0] else {
+        panic!("expected projected broadcast")
+    };
+    assert_eq!(tx.kind, EntityTxKind::JBroadcast);
+
+    // The receipt of a sent batch owns the next broadcast.
+    let sent = sent(case.batch());
+    case.state.j_batch_state.as_mut().unwrap().sent_batch = Some(sent.clone());
+    case.outputs.clear();
+    case.start().expect("deferred again");
+    assert!(case.outputs.is_empty() && case.mutations.is_empty());
+    assert_eq!(
+        case.state.j_batch_state.as_ref().unwrap().sent_batch,
+        Some(sent)
+    );
+
+    // Parked exits do not count: they leave in batches of their own.
+    let mut case = Case::new(1_000)
+        .with_pull(99)
+        .peer_signed(1, false)
+        .preparing(ready());
+    let mut other = Case::new(1_000);
+    other = other.disputed(false, 1, [0; 32], 100);
+    let hash = other.body_hash();
+    other.set_active("initialProofbodyHash", CanonicalValue::String(hex(&hash)));
+    other.finalize().expect("exit");
+    let mut exit = other.batch();
+    exit.dispute_finalizations[0].counterentity = [0x66; 32];
+    case.state.j_batch_state = Some(JBatchState {
+        batch: exit,
+        ..Default::default()
+    });
+    case.start().expect("start beside an exit");
+    assert_eq!(case.batch().dispute_starts.len(), 1);
+    assert_eq!(case.outputs.len(), 1);
+}
+
+#[test]
+fn nonstarter_accepts_the_started_state_at_once() {
+    let mut case = Case::new(1_000);
+    let hash = case.body_hash();
+    case = case.disputed(false, 1, hash, 0);
+    case.finalize().expect("finalize");
+    let batch = case.batch();
+    let [queued] = batch.dispute_finalizations.as_slice() else {
+        panic!("one finalization")
+    };
+    assert_eq!(
+        (queued.initial_nonce, queued.final_nonce),
+        (1.into(), 1.into())
+    );
+    assert!(!queued.proposer_is_left && !queued.started_by_left && !queued.cooperative);
+    assert_eq!(queued.submit_not_before_timestamp, None);
+    assert_eq!(queued.initial_proofbody_hash, hash);
+    assert_eq!(proof_body_hash(&queued.final_proofbody).unwrap(), hash);
+    assert!(queued.sig.is_empty() && queued.starter_arguments.is_empty());
+    assert!(queued.other_arguments.is_empty());
+    assert_eq!(lifecycle(&case.mutations[0]), ("disputed", false, true));
+    assert_eq!(
+        active_of(&case.mutations[0]).bool_field("finalizeQueued"),
+        Some(true)
+    );
+    assert_eq!(
+        case.messages(),
+        ["⚖️ Dispute finalized vs 0202 (test) - use jBroadcast to commit"]
+    );
+}
+
+#[test]
+fn a_body_the_chain_chose_and_we_never_committed_waits_for_its_holder() {
+    let hash = [0x5a; 32];
+    let mut case = Case::new(1_000).disputed(false, 1, hash, 0);
+    case.finalize().expect("never fatal");
+    assert!(case.mutations.is_empty() && case.batch().dispute_finalizations.is_empty());
+    let expected = format!(
+        "⏳ Dispute final body {} is not our committed state; its holder finalizes",
+        hex(&hash)
+    );
+    assert_eq!(case.messages(), [expected]);
+}
+
+#[test]
+fn an_unregistered_pull_counter_never_finalizes() {
+    let mut case = Case::new(120_000).with_pull(99).peer_signed(8, false);
+    let hash = case.body_hash();
+    case = case.disputed(false, 7, hash, 100);
+    case.finalize().expect("wait");
+    assert!(case.batch().dispute_finalizations.is_empty());
+    assert!(case.mutations.is_empty(), "must not latch finalizeQueued");
+    assert_eq!(
+        case.messages(),
+        ["⏳ Counter-proof must be locked on-chain before finalization"]
+    );
+}
+
+#[test]
+fn starter_waits_for_the_timeout_and_for_the_peer_after_a_counter() {
+    let mut case = Case::new(99_000);
+    let hash = case.body_hash();
+    case = case.disputed(true, 1, hash, 100);
+    case.finalize().expect("too early");
+    assert_eq!(
+        case.messages(),
+        ["❌ disputeFinalize too early: nowSec=99, timeoutSec=100, starter-unilateral"]
+    );
+    case.state.timestamp = 100_000;
+    case.finalize().expect("at the timeout");
+    assert_eq!(
+        case.batch().dispute_finalizations[0].submit_not_before_timestamp,
+        Some(100)
+    );
+
+    // The chain selected a counter: the peer gets its 20 s first.
+    let mut case = Case::new(100_000).disputed(true, 1, [9; 32], 100);
+    case.set_active("selectedCounterNonce", number(2, "test").unwrap());
+    case.set_active("selectedCounterProposerIsLeft", CanonicalValue::Bool(true));
+    let selected = CanonicalValue::String(hex(&case.body_hash()));
+    case.set_active("selectedCounterProofbodyHash", selected);
+    case.finalize().expect("grace");
+    assert_eq!(
+        case.messages(),
+        ["⏳ Starter waits for non-starter counter-proof grace until 120"]
+    );
+    assert_eq!(case.hook_at(), Some(120_000));
+    case.state.timestamp = 120_000;
+    case.finalize().expect("after grace");
+    let batch = case.batch();
+    let queued = &batch.dispute_finalizations[0];
+    assert_eq!(queued.submit_not_before_timestamp, Some(120));
+    assert_eq!(
+        (queued.initial_nonce, queued.final_nonce),
+        (1.into(), 2.into())
+    );
+    assert!(queued.sig.is_empty(), "the chain already holds the counter");
+}
+
+#[test]
+fn reveals_leave_before_a_finalization() {
+    let mut case = Case::new(1_000);
+    let hash = case.body_hash();
+    case = case.disputed(false, 1, hash, 100);
+    let mut batch = JBatchState::default();
+    batch
+        .batch
+        .hash_ladder_registrations
+        .push(HashLadderRegistration {
+            counterparty_entity: [0x66; 32],
+            target_role: false,
+            full_hash: [1; 32],
+            partial_root: [2; 32],
+            witness: HashLadderWitness {
+                fill_ratio: 1,
+                full_secret: [0; 32],
+                reveals: [[0; 32]; 4],
+            },
+        });
+    case.state.j_batch_state = Some(batch);
+    case.finalize().expect("deferred");
+    assert!(case.batch().dispute_finalizations.is_empty() && case.mutations.is_empty());
+    assert_eq!(case.outputs.len(), 1);
+    assert_eq!(case.hook_at(), Some(2_000));
+    assert_eq!(
+        case.messages(),
+        ["⏳ disputeFinalize deferred: 1 hashLadderReveal(s) must broadcast first"]
+    );
+}
+
+#[test]
+fn nonstarter_answers_an_old_start_before_the_timeout() {
+    // Our newer proof has other money in it.
+    let mut case = Case::new(50_000)
+        .peer_signed(8, false)
+        .disputed(false, 7, [9; 32], 100);
+    assert!(case.closes_at_once());
+    case.finalize().expect("early");
+    let batch = case.batch();
+    let queued = &batch.dispute_finalizations[0];
+    assert_eq!(
+        (queued.initial_nonce, queued.final_nonce),
+        (7.into(), 8.into())
+    );
+    assert!(!queued.sig.is_empty());
+    assert_eq!(queued.submit_not_before_timestamp, None);
+
+    // The same body under a newer nonce settles equally at the timeout.
+    let mut case = Case::new(50_000).peer_signed(8, false);
+    let hash = case.body_hash();
+    case = case.disputed(false, 7, hash, 100);
+    assert!(!case.closes_at_once());
+
+    // At the timeout the ordinary path takes over.
+    let mut case = Case::new(100_000)
+        .peer_signed(8, false)
+        .disputed(false, 7, [9; 32], 100);
+    assert!(!case.closes_at_once());
+}
+
+/// A payer that closed at once would take back a payment that its Hub still owes downstream.
+#[test]
+fn a_payment_that_may_still_be_revealed_holds_the_dispute_open() {
+    for with_payment in [false, true] {
+        let mut case = Case::new(50_000);
+        if with_payment {
+            case = case.with_known_payment();
+        }
+        let mut case = case.peer_signed(8, false).disputed(false, 7, [9; 32], 100);
+        assert_eq!(case.closes_at_once(), !with_payment);
+        case.finalize().expect("decision");
+        assert_eq!(case.batch().dispute_finalizations.is_empty(), with_payment);
+        if with_payment {
+            // The payment ends at 1,000 s, long after T.
+            assert_eq!(case.hook_at(), Some(1_001_000));
+            assert_eq!(case.messages(), ["⏳ Finalization waits until 1001"]);
+        }
+    }
+}

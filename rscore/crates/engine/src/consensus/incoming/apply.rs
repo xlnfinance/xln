@@ -6,9 +6,9 @@
 //! reproduces the exact account state root and frame hash the peer signed.
 
 use crate::consensus::frame::hash::{AccountFrame, parse_root_hex};
-use crate::consensus::proposal::propose::{WindowExecution, execute_window};
+use crate::consensus::proposal::propose::{DroppedTx, WindowExecution, execute_window};
 use crate::consensus::rebalance::queue_post_commit_auto_rebalance;
-use crate::consensus::replica::AccountConsensus;
+use crate::consensus::replica::{AccountConsensus, DisputeDraft};
 use crate::consensus::signing::{
     CertifiedBoardAuthority, SigningIdentity, verify_ack_hanko_with_authority,
     verify_frame_hanko_with_authority,
@@ -19,21 +19,22 @@ use crate::dispute::{
 };
 use crate::error::StateError;
 use crate::input::mempool::ACCOUNT_MEMPOOL_SIZE;
-use crate::{AccountExecutionContext, AccountOutput, Side};
+use crate::tx::handlers::settlement::{is_refreshable_stale_hanko, signed_settlement_tokens};
+use crate::{AccountExecutionContext, AccountOutput, AccountRejection, AccountTx, Side};
 
 use super::types::{
     AccountInputEnvelope, AckFrameOutcome, AckFramePhase, BoardHankoRefreshInput, IncomingAck,
     IncomingFrame, StandaloneInputOutcome, validate_account_input_envelope,
 };
 
-use super::deadline::incoming_deadline_violation;
+use super::deadline::{
+    ACCOUNT_NETWORK_ALLOWANCE_MS, incoming_deadline_violation, is_clock_refusable,
+};
 pub use super::deadline::{HtlcEvidenceSecret, IncomingDeadlineViolation};
-
-/// `ACCOUNT_NETWORK_ALLOWANCE_MS` (core/account/consensus/constants.ts). A peer
-/// chooses its own frame timestamp, so a frame from the future could satisfy
-/// payer-side deadlines early. Old signed frames stay legal: exact
-/// retransmission must survive an outage of any length.
-const MAX_FRAME_FUTURE_SKEW_MS: u64 = 30_000;
+use super::refused_frame::{
+    committed_body, is_below_refusal, is_pending_below_own_proof, refuse_stale_frame,
+    withdraw_refused_frame,
+};
 
 /// `MAX_ACCOUNT_FRAME_TXS` (core/account/consensus/frame/hash.ts), which is
 /// the mempool bound.
@@ -157,6 +158,13 @@ pub enum IncomingOutcome {
         evidence_secrets: Vec<HtlcEvidenceSecret>,
         signed_frame: Box<SignedIncomingFrame>,
     },
+    /// The frame came too late for its own terms. Our new proof of the committed
+    /// state, one nonce above the frame, lets its proposer withdraw it.
+    Refused {
+        events: Vec<String>,
+        proof: Box<crate::CounterpartyDispute>,
+        signature: Box<[u8; 65]>,
+    },
     Rejected {
         reason: String,
     },
@@ -186,10 +194,75 @@ pub enum AckOutcome {
     },
 }
 
-fn rejected(reason: impl Into<String>) -> IncomingOutcome {
+pub(super) fn rejected(reason: impl Into<String>) -> IncomingOutcome {
     IncomingOutcome::Rejected {
         reason: reason.into(),
     }
+}
+
+/// A signed peer frame we refuse is evidence for a dispute. Before H=1 there is
+/// no signed state to dispute, so a stranger's bad first frame only evicts its
+/// transaction; any other answer would let that stranger halt the Runtime.
+///
+/// Parity target: `disputeIncomingFrame` (core/account/consensus/result.ts).
+/// The reason is hashed into the Account leaf, so its text is consensus data.
+fn dispute_incoming_frame(
+    current_height: u64,
+    signed_frame: SignedIncomingFrame,
+    reason: String,
+    evidence_secrets: Vec<HtlcEvidenceSecret>,
+) -> IncomingOutcome {
+    if current_height == 0 {
+        return rejected(format!("ACCOUNT_INPUT_FRAME_GENESIS_INVALID:{reason}"));
+    }
+    IncomingOutcome::DisputeRequired {
+        reason,
+        evidence_secrets,
+        signed_frame: Box::new(signed_frame),
+    }
+}
+
+/// Why our replay of a signed frame's transactions refuses the frame: `Err` is
+/// the dispute reason, `Ok(Some(_))` a refusal that only evicts the input.
+///
+/// Parity target: `replayIncomingFrameOnClone` and
+/// `classifyIncomingValidationFailure` (core/account/consensus/index.ts).
+fn classify_replay(
+    account: &AccountConsensus,
+    frame: &AccountFrame,
+    applied: &[AccountTx],
+    dropped: Option<&DroppedTx>,
+) -> Result<Option<IncomingOutcome>, String> {
+    // Replay proves every claim against our own accumulators, so a transaction
+    // that differs from the signed one carried another witness.
+    let executed = applied.iter().chain(dropped.map(|row| &row.tx));
+    if executed
+        .zip(&frame.txs)
+        .any(|(executed, signed)| executed != signed)
+    {
+        return Err(
+            "Frame application failed: ACCOUNT_INPUT_FRAME_J_CLAIM_WITNESS_MISMATCH".into(),
+        );
+    }
+    let Some(DroppedTx { rejection, .. }) = dropped else {
+        return Ok(None);
+    };
+    let message = format!("Frame application failed: {}", rejection.message());
+    let minimum_nonce = account.minimum_safe_settlement_nonce(account.replica().state().j_nonce());
+    if is_refreshable_stale_hanko(account.replica(), minimum_nonce, &frame.txs, rejection) {
+        return Ok(Some(rejected(format!(
+            "ACCOUNT_INPUT_FRAME_STALE_SETTLEMENT_HANKO:{message}"
+        ))));
+    }
+    // The settlement already moved the chain nonce, so a dispute with our stored
+    // proof would revert the whole batch. Dropping the frame costs nothing: the
+    // peer's next honest frame can still carry the claim.
+    if matches!(rejection, AccountRejection::JClaimSkipsSettlement { .. }) {
+        return Ok(Some(rejected(format!(
+            "ACCOUNT_INPUT_FRAME_J_CLAIM_SKIPS_SETTLEMENT:{message}"
+        ))));
+    }
+    Err(message)
 }
 
 fn ack_rejected(reason: impl Into<String>) -> AckOutcome {
@@ -260,7 +333,7 @@ pub fn apply_standalone_dispute(
         return Ok(standalone_rejected(error.to_string()));
     }
     if let Err(error) = verify_counterparty_dispute_with_authority(
-        account.replica(),
+        account,
         &envelope.from_entity_id,
         &dispute,
         authority,
@@ -269,8 +342,36 @@ pub fn apply_standalone_dispute(
     ) {
         return Ok(standalone_rejected(error.to_string()));
     }
+    // The transport may repeat or reorder an honest refusal. A proof we hold, one
+    // below it, or one not above our pending frame changes nothing and is no fault.
+    let stored = account
+        .counterparty_dispute()
+        .map_or((0, false), crate::CounterpartyDispute::rank);
+    if dispute.rank() <= stored
+        || (account.pending().is_some()
+            && dispute.nonce <= account.dispute().map_or(0, |own| own.nonce))
+    {
+        return Ok(StandaloneInputOutcome::Applied { events: Vec::new() });
+    }
+    if let Some(withdrawn) = withdraw_refused_frame(account, &dispute, clock)? {
+        return Ok(withdrawn);
+    }
+    // Our pending frame and a signed settlement both hold nonces chosen above
+    // the peer proof stored at that moment. A newer peer proof here would leave
+    // that frame unable to replay and the settlement nonce behind the exit proof.
+    if account.pending().is_some()
+        || signed_settlement_tokens(account.replica())
+            .map_err(StateError::TransitionFailed)?
+            .is_some()
+    {
+        return Ok(standalone_rejected(
+            "ACCOUNT_INPUT_DISPUTE_HANKO_INVALID:ACCOUNT_DISPUTE:DISPUTE_HANKO_WHILE_NONCE_RESERVED",
+        ));
+    }
+    // The committed state, not our last proof: that one may belong to a frame the
+    // peer refused, and its proof of a dropped state must not become our exit.
     if let Some(reason) = counterparty_dispute_requirement_error(
-        account.dispute().map(|draft| &draft.proof_body_hash),
+        committed_body(account)?.as_ref(),
         account.counterparty_dispute(),
         account.replica().state().j_nonce(),
         Some(&dispute),
@@ -345,8 +446,20 @@ fn stored_board_hanko_refresh(
     }))
 }
 
+/// The board epoch whose Hankos cover the committed frame; 0 when none does.
+pub fn counterparty_refresh_epoch(account: &AccountConsensus) -> Result<u64, StateError> {
+    Ok(stored_board_hanko_refresh(account)?
+        .zip(account.current())
+        .filter(|(refresh, head)| {
+            (refresh.frame_height, refresh.frame_hash) == (head.frame.height, head.state_hash)
+        })
+        .map_or(0, |(refresh, _)| refresh.board_epoch))
+}
+
 fn refresh_metadata(
-    input: &BoardHankoRefreshInput,
+    board_epoch: u64,
+    frame_height: u64,
+    frame_hash: &[u8; 32],
 ) -> Result<xln_rscore_protocol::CanonicalValue, StateError> {
     let number = |value| {
         xln_rscore_protocol::CanonicalNumber::try_from_u64(value)
@@ -354,13 +467,43 @@ fn refresh_metadata(
             .map_err(|error| StateError::Envelope(error.to_string()))
     };
     Ok(xln_rscore_protocol::CanonicalValue::Object(vec![
-        ("boardEpoch".to_string(), number(input.board_epoch)?),
-        ("frameHeight".to_string(), number(input.height)?),
+        ("boardEpoch".to_string(), number(board_epoch)?),
+        ("frameHeight".to_string(), number(frame_height)?),
         (
             "frameHash".to_string(),
-            xln_rscore_protocol::CanonicalValue::String(format!("0x{}", hex_of(&input.frame_hash))),
+            xln_rscore_protocol::CanonicalValue::String(format!("0x{}", hex_of(frame_hash))),
         ),
     ]))
+}
+
+/// A commit whose frame and proof the current board signed is itself a refresh.
+/// `proof_by_previous` is `None` when the input carried no dispute proof.
+///
+/// Parity target: `advanceCounterpartyBoardHankoRefresh`
+/// (core/account/consensus/dispute/hanko.ts).
+fn advance_counterparty_board_refresh(
+    account: &mut AccountConsensus,
+    authority: Option<&CertifiedBoardAuthority>,
+    height: u64,
+    frame_hash: &[u8; 32],
+    frame_by_previous: bool,
+    proof_by_previous: Option<bool>,
+) -> Result<(), StateError> {
+    let Some(epoch) = authority
+        .map(|authority| authority.board_epoch)
+        .filter(|epoch| *epoch > 0 && !frame_by_previous)
+    else {
+        return Ok(());
+    };
+    let stored = stored_board_hanko_refresh(account)?.map(|refresh| refresh.board_epoch);
+    let proof_is_current = match proof_by_previous {
+        Some(by_previous) => !by_previous,
+        None => account.counterparty_dispute().is_none() || stored.is_some_and(|it| it >= epoch),
+    };
+    if !proof_is_current || stored.is_some_and(|it| it > epoch) {
+        return Ok(());
+    }
+    account.set_counterparty_board_refresh(refresh_metadata(epoch, height, frame_hash)?)
 }
 
 /// Replace historical witnesses under the current certified board without
@@ -375,12 +518,6 @@ pub fn apply_board_hanko_refresh(
     if let Err(error) = validate_account_input_envelope(account, envelope) {
         return Ok(standalone_rejected(error.to_string()));
     }
-    let Some(authority) = authority else {
-        return Ok(standalone_rejected(
-            "ACCOUNT_BOARD_HANKO_REFRESH_CERTIFIED_BOARD_MISSING",
-        ));
-    };
-    authority.assert_entity(&envelope.from_entity_id)?;
     // Registration is epoch 0; only a BoardActivated board can need a refresh.
     if input.board_epoch == 0 || input.board_epoch > JS_MAX_SAFE_INTEGER {
         return Ok(standalone_rejected(format!(
@@ -388,6 +525,12 @@ pub fn apply_board_hanko_refresh(
             input.board_epoch
         )));
     }
+    let Some(authority) = authority else {
+        return Ok(standalone_rejected(
+            "ACCOUNT_BOARD_HANKO_REFRESH_CERTIFIED_BOARD_MISSING",
+        ));
+    };
+    authority.assert_entity(&envelope.from_entity_id)?;
     if input.board_epoch != authority.board_epoch {
         return Ok(standalone_rejected(format!(
             "ACCOUNT_BOARD_HANKO_REFRESH_BOARD_EPOCH_MISMATCH:{}:{}",
@@ -395,7 +538,10 @@ pub fn apply_board_hanko_refresh(
         )));
     }
     if let Some(previous) = stored_board_hanko_refresh(account)? {
-        let not_newer = input.board_epoch <= previous.board_epoch;
+        // A late previous-board ACK can commit h+1 after an honest refresh at
+        // (N, h), so the peer must still be able to refresh (N, h+1).
+        let not_newer =
+            (input.board_epoch, input.height) <= (previous.board_epoch, previous.frame_height);
         let exact_retry = input.board_epoch == previous.board_epoch
             && input.height == previous.frame_height
             && input.frame_hash == previous.frame_hash;
@@ -459,7 +605,7 @@ pub fn apply_board_hanko_refresh(
             ));
         }
         if let Err(error) = verify_counterparty_dispute_with_authority(
-            account.replica(),
+            account,
             &envelope.from_entity_id,
             dispute,
             Some(authority),
@@ -470,8 +616,12 @@ pub fn apply_board_hanko_refresh(
                 "ACCOUNT_BOARD_HANKO_REFRESH_DISPUTE_INVALID:{error}"
             )));
         }
+    } else if account.counterparty_dispute().is_some() {
+        return Ok(standalone_rejected(
+            "ACCOUNT_BOARD_HANKO_REFRESH_DISPUTE_HANKO_MISSING",
+        ));
     }
-    let metadata = refresh_metadata(&input)?;
+    let metadata = refresh_metadata(input.board_epoch, input.height, &input.frame_hash)?;
     account.install_counterparty_board_hanko_refresh(
         frame_hanko.clone(),
         input.dispute,
@@ -525,6 +675,26 @@ pub fn apply_incoming_frame_with_authority(
     {
         return Ok(outcome);
     }
+    apply_incoming_frame_after_precheck(
+        account,
+        identity,
+        envelope,
+        incoming,
+        swap_market,
+        security,
+    )
+}
+
+/// Execute incoming frame transition after the caller already confirmed
+/// `classify_incoming_frame_without_mutation(...)` returned `Ok(None)`.
+pub fn apply_incoming_frame_after_precheck(
+    account: &mut AccountConsensus,
+    identity: &SigningIdentity,
+    envelope: &AccountInputEnvelope,
+    incoming: IncomingFrame,
+    swap_market: &std::sync::Arc<crate::SwapMarketPolicy>,
+    security: IncomingFrameSecurityContext<'_>,
+) -> Result<IncomingOutcome, StateError> {
     let clock = security.clock;
     let peer_authority = security.peer_certified_board_authority;
     let IncomingFrame {
@@ -540,9 +710,21 @@ pub fn apply_incoming_frame_with_authority(
     };
     if let Some(dispute) = dispute.as_ref()
         && let Err(error) =
-            validate_counterparty_dispute_hash(account.replica(), &envelope.from_entity_id, dispute)
+            validate_counterparty_dispute_hash(account, &envelope.from_entity_id, dispute)
     {
         return Ok(rejected(error.to_string()));
+    }
+    // At an equal nonce the role decides on chain. LEFT naming RIGHT would replace
+    // its proof in our hands with a weaker one for the same state.
+    let proposer = account.replica().owner_side().opposite();
+    let proposer_is_left = proposer == Side::Left;
+    if let Some(proof) = dispute.as_ref()
+        && proof.proposer_is_left != proposer_is_left
+    {
+        return Ok(rejected(format!(
+            "ACCOUNT_INPUT_FRAME_PROPOSER_INVALID:DISPUTE_HANKO_PROPOSER_ROLE_MISMATCH: expected={proposer_is_left} received={}",
+            proof.proposer_is_left
+        )));
     }
     // SECURITY: authenticate before touching any state, exactly as preflight
     // does. An unsigned frame is not evidence of anything.
@@ -567,10 +749,18 @@ pub fn apply_incoming_frame_with_authority(
             frame.txs.len()
         )));
     }
+    let refusable = frame.txs.iter().filter(|tx| is_clock_refusable(tx)).count();
+    if refusable > 0 && refusable < frame.txs.len() {
+        let kinds = frame.txs.iter().map(AccountTx::wire_name);
+        return Ok(rejected(format!(
+            "ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID:CLOCK_REFUSABLE_TX_NOT_ISOLATED: {}",
+            kinds.collect::<Vec<_>>().join(",")
+        )));
+    }
     if frame.timestamp
         > clock
             .entity_timestamp
-            .saturating_add(MAX_FRAME_FUTURE_SKEW_MS)
+            .saturating_add(ACCOUNT_NETWORK_ALLOWANCE_MS)
     {
         return Ok(rejected(format!(
             "ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID:skew:{}",
@@ -582,7 +772,7 @@ pub fn apply_incoming_frame_with_authority(
     // here, before replay or collision handling mutates anything.
     if let Some(dispute) = dispute.as_ref()
         && let Err(error) = verify_counterparty_dispute_with_authority(
-            account.replica(),
+            account,
             &envelope.from_entity_id,
             dispute,
             peer_authority,
@@ -605,26 +795,40 @@ pub fn apply_incoming_frame_with_authority(
             frame.prev_frame_hash
         )));
     }
-    let proposer = account.replica().owner_side().opposite();
-    if let Some(violation) =
-        incoming_deadline_violation(account.replica().state(), &frame, proposer, clock)
-    {
-        return Ok(match violation {
-            IncomingDeadlineViolation::Reject { reason } => rejected(reason),
-            IncomingDeadlineViolation::Dispute {
-                reason,
-                evidence_secrets,
-            } => IncomingOutcome::DisputeRequired {
-                reason,
-                evidence_secrets,
-                signed_frame: Box::new(SignedIncomingFrame {
+    let previous_timestamp = account.current().map(|current| current.frame.timestamp);
+    let violation = if is_below_refusal(account, dispute.as_ref(), proposer) {
+        Some(IncomingDeadlineViolation::Stale {
+            reason: format!("ACCOUNT_FRAME_BELOW_REFUSAL: height={}", frame.height),
+        })
+    } else {
+        incoming_deadline_violation(
+            account.replica().state(),
+            &frame,
+            proposer,
+            clock,
+            previous_timestamp,
+        )
+    };
+    let stale = match violation {
+        None => None,
+        Some(IncomingDeadlineViolation::Stale { reason }) => Some(reason),
+        Some(IncomingDeadlineViolation::Reject { reason }) => return Ok(rejected(reason)),
+        Some(IncomingDeadlineViolation::Dispute {
+            reason,
+            evidence_secrets,
+        }) => {
+            return Ok(dispute_incoming_frame(
+                current_height,
+                SignedIncomingFrame {
                     frame,
                     state_hash,
                     frame_hanko,
-                }),
-            },
-        });
-    }
+                },
+                reason,
+                evidence_secrets,
+            ));
+        }
+    };
 
     // Each side may propose once at a height. If both race, the LEFT entity's
     // frame wins: the loser's proposal never acquired the counterparty Hanko
@@ -648,6 +852,9 @@ pub fn apply_incoming_frame_with_authority(
             )));
         }
     }
+    if let Some(reason) = stale {
+        return refuse_stale_frame(account, identity, proposer, dispute.as_ref(), reason);
+    }
 
     // The committed clock is the peer's — it is what they signed — but
     // enforcement is judged on our own clock, so a backdated frame cannot
@@ -667,6 +874,7 @@ pub fn apply_incoming_frame_with_authority(
         account.replica(),
         proposer,
         frame.txs.clone(),
+        &[],
         &context,
         true,
     )?;
@@ -677,36 +885,62 @@ pub fn apply_incoming_frame_with_authority(
         mut events,
         consensus_effects,
         dropped,
+        unreached: _,
     } = execution;
-    if let Some(first) = dropped.first() {
-        // The peer signed this transaction into the frame, so a rejection is a
-        // disagreement about the whole frame, never a dropped transaction.
-        return Ok(rejected(format!(
-            "ACCOUNT_INPUT_FRAME_TX_REJECTED:{}:{:?}",
-            first.index, first.rejection
-        )));
+    // The peer signed these transactions into the frame, so a rejection is a
+    // disagreement about the whole frame, never one dropped transaction.
+    let disputed = |frame, frame_hanko, reason| {
+        let signed_frame = SignedIncomingFrame {
+            frame,
+            state_hash,
+            frame_hanko,
+        };
+        Ok(dispute_incoming_frame(
+            current_height,
+            signed_frame,
+            reason,
+            Vec::new(),
+        ))
+    };
+    match classify_replay(account, &frame, &applied, dropped.first()) {
+        Ok(None) => {}
+        Ok(Some(refused)) => return Ok(refused),
+        Err(reason) => return disputed(frame, frame_hanko, reason),
     }
-    if applied != frame.txs {
-        return Ok(rejected("ACCOUNT_INPUT_FRAME_TX_COUNT_MISMATCH"));
-    }
-
-    let account_state_root = candidate.refresh_account_state_root()?;
-    if account_state_root != frame.account_state_root {
-        return Ok(rejected("ACCOUNT_INPUT_FRAME_STATE_ROOT_MISMATCH"));
+    if candidate.refresh_account_state_root()? != frame.account_state_root {
+        let reason = "Bilateral account state root mismatch".into();
+        return disputed(frame, frame_hanko, reason);
     }
     let expected_proof_body_hash = candidate
         .clause_evaluator()
         .map(|transformer| proof_body_hash(&candidate, transformer))
         .transpose()?;
     let effect_preview = account.preview_consensus_effects(&consensus_effects)?;
-    if let Some(reason) = counterparty_dispute_requirement_error(
-        expected_proof_body_hash.as_ref(),
-        effect_preview.counterparty,
-        candidate.state().j_nonce(),
-        dispute.as_ref(),
-        effect_preview.local,
-    ) {
-        return Ok(rejected(reason));
+    // The peer holds our Hanko on the pending frame that this one replaces, and
+    // on every older state. Equal proof bodies are no excuse: LEFT could copy our
+    // reveal with a proof no higher than the old state, then dispute with it.
+    let own_rank = effect_preview.local.map_or((0, false), DisputeDraft::rank);
+    let unproven = collides
+        && dispute
+            .as_ref()
+            .is_none_or(|proof| proof.rank() <= own_rank);
+    let requirement = if unproven {
+        let nonce = effect_preview.local.map(|own| own.nonce.to_string());
+        Some(format!(
+            "DISPUTE_HANKO_REQUIRED_TO_REPLACE_PENDING_FRAME: localNonce={}",
+            nonce.as_deref().unwrap_or("undefined")
+        ))
+    } else {
+        counterparty_dispute_requirement_error(
+            expected_proof_body_hash.as_ref(),
+            effect_preview.counterparty,
+            candidate.state().j_nonce(),
+            dispute.as_ref(),
+            effect_preview.local,
+        )
+    };
+    if let Some(reason) = requirement {
+        return disputed(frame, frame_hanko, reason);
     }
     account.apply_consensus_effects(&consensus_effects)?;
 
@@ -716,7 +950,8 @@ pub fn apply_incoming_frame_with_authority(
     // Parity target: `applySameHeightIncomingFrameRollback`
     // (core/account/consensus/index.ts), which runs after the replay.
     let rolled_back = if collides {
-        account.rollback_pending(state_hash)?
+        account.note_rollback_winner(state_hash);
+        account.rollback_pending()?
     } else {
         None
     };
@@ -725,6 +960,7 @@ pub fn apply_incoming_frame_with_authority(
     // Their proof of the state they just proposed was authenticated against
     // the reconstructed Solidity digest before replay, then checked against
     // this exact candidate proof body above. Only now may it be retained.
+    let has_dispute = dispute.is_some();
     if let Some(dispute) = dispute {
         account.store_counterparty_dispute(dispute);
     }
@@ -752,6 +988,15 @@ pub fn apply_incoming_frame_with_authority(
         frame_hanko,
         ack_hanko.clone(),
     );
+    // Both witnesses passed the current-board-only checks above.
+    advance_counterparty_board_refresh(
+        account,
+        peer_authority,
+        frame.height,
+        &state_hash,
+        false,
+        has_dispute.then_some(false),
+    )?;
     // The ack this outcome carries is one the Entity commits in the account
     // leaf until a later proposal carries it, so the account remembers sending
     // it rather than the wire remembering for it.
@@ -961,21 +1206,18 @@ fn apply_incoming_ack_with_authority_mode(
         return Ok(ack_rejected(error.to_string()));
     }
 
+    let mut proof_by_previous = None;
     if let Some(dispute) = dispute.as_ref() {
-        if let Err(error) =
-            validate_counterparty_dispute_hash(account.replica(), &envelope.from_entity_id, dispute)
-        {
-            return Ok(ack_rejected(error.to_string()));
-        }
-        if let Err(error) = verify_counterparty_dispute_with_authority(
-            account.replica(),
+        match verify_counterparty_dispute_with_authority(
+            account,
             &envelope.from_entity_id,
             dispute,
             authority,
             clock.entity_timestamp,
             true,
         ) {
-            return Ok(ack_rejected(error.to_string()));
+            Ok(by_previous) => proof_by_previous = Some(by_previous),
+            Err(error) => return Ok(ack_rejected(error.to_string())),
         }
     }
 
@@ -1021,10 +1263,16 @@ fn apply_incoming_ack_with_authority_mode(
         if account.counterparty_committed_frame_hanko() != Some(frame_hanko.as_slice()) {
             return Ok(ack_rejected("ACCOUNT_INPUT_ACK_HANKO_CONFLICT"));
         }
-        if dispute
-            .as_ref()
-            .is_some_and(|incoming| account.counterparty_dispute() != Some(incoming))
-        {
+        // After a refusal we hold a newer proof of this same state. The peer's
+        // next frame still carries its older ACK proof: it adds nothing and is
+        // no conflict.
+        if dispute.as_ref().is_some_and(|incoming| {
+            account.counterparty_dispute().is_none_or(|stored| {
+                let superseded = incoming.nonce < stored.nonce
+                    && incoming.proof_body_hash == stored.proof_body_hash;
+                stored != incoming && !superseded
+            })
+        }) {
             return Ok(ack_rejected("ACCOUNT_INPUT_ACK_DISPUTE_HANKO_CONFLICT"));
         }
         if let Err(error) = verify_ack_hanko_with_authority(
@@ -1050,6 +1298,9 @@ fn apply_incoming_ack_with_authority_mode(
         });
     }
 
+    if is_pending_below_own_proof(account) {
+        return Ok(ack_rejected("ACK_FOR_FRAME_BELOW_OWN_REFUSAL"));
+    }
     let Some(frame_hanko) = frame_hanko.filter(|hanko| !hanko.is_empty()) else {
         return Ok(AckOutcome::Rejected {
             reason: "ACCOUNT_INPUT_ACK_HANKO_MISSING".to_string(),
@@ -1093,15 +1344,16 @@ fn apply_incoming_ack_with_authority_mode(
             reason: "ACCOUNT_INPUT_ACK_HASH_MISMATCH".to_string(),
         });
     }
-    if let Err(error) = verify_ack_hanko_with_authority(
+    let frame_by_previous = match verify_ack_hanko_with_authority(
         &frame_hanko,
         &frame_hash,
         &envelope.from_entity_id,
         authority,
         clock.entity_timestamp,
     ) {
-        return Ok(ack_rejected(error.to_string()));
-    }
+        Ok(by_previous) => by_previous,
+        Err(error) => return Ok(ack_rejected(error.to_string())),
+    };
     // Their proof of the state this ack commits, kept as it arrived.
     //
     // Parity target: `storeCounterpartyDisputeHanko` in
@@ -1127,6 +1379,14 @@ fn apply_incoming_ack_with_authority_mode(
         frame_hanko,
         pending.hanko,
     );
+    advance_counterparty_board_refresh(
+        account,
+        authority,
+        height,
+        &frame_hash,
+        frame_by_previous,
+        proof_by_previous,
+    )?;
     let queued = queue_post_commit_auto_rebalance(
         account,
         owning_entity_is_hub,

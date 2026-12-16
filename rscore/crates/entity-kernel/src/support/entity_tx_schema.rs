@@ -1,0 +1,283 @@
+//! Field table of the plain Entity commands, the same rows as
+//! `core/entity/tx-validation/{operation,payment,cross-j}-schemas.ts`.
+//!
+//! A command is checked here before anyone signs it. An Account frame cannot
+//! carry a wider amount or token id, so such a command would be signed, refused
+//! by the counterparty for ever, and block its Account.
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use xln_rscore_protocol::CanonicalValue;
+
+use crate::{CanonicalEntityTx, EntityKernelError, EntityTxKind};
+
+/// `name:kind`, `name?:kind` when optional, `=a|b` when only those values exist.
+pub(crate) const SCHEMAS: &[(&str, &str)] = &[
+    (
+        "chatMessage",
+        "message:string timestamp:integer metadata?:record",
+    ),
+    ("profile-update", "profile:record"),
+    (
+        "j_event",
+        "from:string jurisdictionRef:string baseHeight:integer scannedThroughHeight:integer tipBlockHash:string eventHistoryRoot:string rangeHash:string blocks:array signature:string observedAt:integer",
+    ),
+    (
+        "openAccount",
+        "targetEntityId:string disputeConfig:record accountDomain?:record watchSeed?:string creditAmount?:bigint tokenId?:tokenId rebalancePolicy?:record",
+    ),
+    (
+        "e2r",
+        "contractAddress:string amount:bigint tokenType?:integer externalTokenId?:bigint internalTokenId?:tokenId",
+    ),
+    (
+        "r2c",
+        "counterpartyId:string tokenId:tokenId amount:bigint receivingEntityId?:string rebalanceQuoteId?:integer rebalanceFeeTokenId?:tokenId rebalanceFeeAmount?:bigint",
+    ),
+    ("r2r", "toEntityId:string tokenId:tokenId amount:bigint"),
+    (
+        "r2e",
+        "receivingEntity:string tokenId:tokenId amount:bigint",
+    ),
+    ("j_broadcast", "hankoSignature?:string feeOverrides?:record"),
+    (
+        "entityRegistryTransfer",
+        "to:string tokenId:bigint amount:bigint",
+    ),
+    (
+        "entityRegistryReleaseControlShares",
+        "recipientAddress:string controlAmount:bigint dividendAmount:bigint purpose:string",
+    ),
+    ("entityRegistryCancelAction", "actionHash:string"),
+    (
+        "entityRegistryProposeControlBoard",
+        "targetEntityId:string newBoardHash:string actionNonce:bigint supporterVotes?:array authority?:string",
+    ),
+    ("entityRegistryActivateBoard", "targetEntityId:string"),
+    ("j_rebroadcast", "gasBumpBps?:integer"),
+    (
+        "j_abort_sent_batch",
+        "reason?:string requeueToCurrent?:boolean",
+    ),
+    ("j_clear_batch", "reason?:string"),
+    (
+        "extendCredit",
+        "counterpartyEntityId:string tokenId:tokenId amount:bigint",
+    ),
+    (
+        "requestCredit",
+        "counterpartyEntityId:string tokenId:tokenId amount:bigint requestId:string",
+    ),
+    (
+        "lendingOffer",
+        "positionId:string hubEntityId:string tokenId:tokenId amount:bigint termId:string=1h|1d|1m|demand interestBps:integer",
+    ),
+    (
+        "lendingSetTerms",
+        "chainId:integer depositoryAddress:string tokenId:tokenId termId:string=1h|1d|1m|demand savingsInterestBps:integer loanInterestBps:integer loanLateMs:integer expiresAt:integer",
+    ),
+    (
+        "lendingApprove",
+        "borrowerEntityId:string tokenId:tokenId termId:string=1h|1d|1m maxPrincipal:bigint expiresAt:integer expectedJNonce?:integer",
+    ),
+    (
+        "lendingBorrow",
+        "requestId:string hubEntityId:string tokenId:tokenId amount:bigint termId:string=1h|1d|1m maxInterestBps:integer maxLateMs:integer expiresAt:integer",
+    ),
+    (
+        "lendingRepay",
+        "hubEntityId:string loanId:string tokenId:tokenId amount:bigint",
+    ),
+    (
+        "lendingClosePosition",
+        "hubEntityId:string positionId:string",
+    ),
+    (
+        "setHubConfig",
+        "termNoticePeriodSeconds?:integer hubName?:string matchingStrategy?:string=amount|time|fee policyVersion?:integer routingFeePPM?:integer baseFee?:bigint swapTakerFeeBps?:integer disputeAutoFinalizeMode?:string=auto|ignore minCollateralThreshold?:bigint c2rWithdrawSoftLimit?:bigint rebalanceBaseFee?:bigint rebalanceLiquidityFeeBps?:bigint rebalanceGasFee?:bigint rebalanceTimeoutMs?:integer",
+    ),
+    (
+        "setRebalancePolicy",
+        "counterpartyEntityId:string tokenId:tokenId r2cRequestSoftLimit:bigint hardLimit:bigint maxAcceptableFee:bigint",
+    ),
+    (
+        "placeSwapOffer",
+        "counterpartyEntityId:string offerId:string giveTokenId:tokenId giveTokenDecimals:integer giveAmount:bigint wantTokenId:tokenId wantTokenDecimals:integer wantAmount:bigint maxFee:bigint minNetReceive:bigint priceTicks?:bigint timeInForce?:integer=0|1|2",
+    ),
+    (
+        "proposeCancelSwap",
+        "counterpartyEntityId:string offerId:string",
+    ),
+    (
+        "initOrderbookExt",
+        "name:string spreadDistribution:record referenceTokenId:tokenId usdQuoteAuthorityEntityId:string minTradeSize:bigint supportedPairs:stringArray",
+    ),
+    ("mintReserves", "tokenId:tokenId amount:bigint"),
+    (
+        "settle_propose",
+        "counterpartyEntityId:string ops:array executorIsLeft?:boolean memo?:string continuation?:record",
+    ),
+    (
+        "settle_update",
+        "counterpartyEntityId:string ops:array executorIsLeft?:boolean memo?:string",
+    ),
+    (
+        "settle_approve",
+        "counterpartyEntityId:string workspaceHash:string",
+    ),
+    (
+        "settle_execute",
+        "counterpartyEntityId:string disableC2RShortcut?:boolean",
+    ),
+    (
+        "settle_reject",
+        "counterpartyEntityId:string reason?:string",
+    ),
+    (
+        "directPayment",
+        "targetEntityId:string tokenId:tokenId amount:bigint route:stringArray deliveryMode:string=direct|trusted description?:string trustedGatewayEntityId?:string",
+    ),
+    (
+        "resolveHtlcLock",
+        "counterpartyEntityId:string lockId:string secret:string crossJurisdictionRouteId?:string description?:string",
+    ),
+    (
+        "crossPullClose",
+        "counterpartyEntityId:string pullId:string binary:string proof:record route?:record description?:string",
+    ),
+    (
+        "requestCollateral",
+        "counterpartyEntityId:string tokenId:tokenId amount:bigint feeAmount:bigint policyVersion:integer feeTokenId?:tokenId",
+    ),
+    (
+        "prepareDispute",
+        "counterpartyEntityId:string description?:string minCooldownMs?:integer crossJurisdictionRouteId?:string starterInitialArguments?:string",
+    ),
+    (
+        "disputeStart",
+        "counterpartyEntityId:string crossJurisdictionRouteId?:string starterInitialArguments?:string starterCounterArguments?:string description?:string",
+    ),
+    (
+        "disputeFinalize",
+        "counterpartyEntityId:string description?:string",
+    ),
+    ("processHtlcTimeouts", "expiredLocks?:array"),
+    ("registerCrossJurisdictionSwap", "route:record"),
+    ("prepareCrossJurisdictionSwap", "route:record"),
+    (
+        "materializeCrossJurisdictionSwap",
+        "proposerSignerId:string route:record",
+    ),
+    (
+        "materializeCrossJurisdictionClear",
+        "proposerSignerId:string orderId:string binary:string proof:record",
+    ),
+    (
+        "crossJurisdictionFillNotice",
+        "orderId:string fillSeq:integer cumulativeFillRatio:integer cumulativeExecutionSourceAmount:bigint cumulativeExecutionTargetAmount:bigint routeHash?:string cancelRemainder?:boolean",
+    ),
+    (
+        "requestCrossJurisdictionClear",
+        "orderId:string cancelRemainder?:boolean route?:record",
+    ),
+    (
+        "crossJurisdictionSalvage",
+        "routeId:string binary:string fillRatio:integer sourceEntityId:string sourceCounterpartyEntityId:string observedAt?:integer",
+    ),
+    (
+        "crossJurisdictionForceSiblingDispute",
+        "routeId:string observedCounterpartyEntityId:string observedAt?:integer",
+    ),
+    ("orderbookSweepCrossJurisdiction", "reason?:string"),
+    (
+        "admitCrossJurisdictionBookOrder",
+        "route:record reason?:string",
+    ),
+    (
+        "removeCrossJurisdictionBookOrder",
+        "orderId:string sourceEntityId:string sourceAccountId?:string route?:record reason?:string",
+    ),
+    (
+        "crossJurisdictionBookOrderRemoved",
+        "orderId:string sourceEntityId:string sourceAccountId:string route:record removedAt:integer reason?:string",
+    ),
+];
+
+struct Field {
+    name: &'static str,
+    optional: bool,
+    kind: &'static str,
+    literals: &'static str,
+}
+
+fn parse(row: &'static str) -> Vec<Field> {
+    row.split_whitespace()
+        .filter_map(|field| {
+            let (name, rest) = field.split_once(':')?;
+            let (kind, literals) = rest.split_once('=').unwrap_or((rest, ""));
+            Some(Field {
+                name: name.trim_end_matches('?'),
+                optional: name.ends_with('?'),
+                kind,
+                literals,
+            })
+        })
+        .collect()
+}
+
+fn holds(field: &Field, value: &CanonicalValue) -> bool {
+    use CanonicalValue as V;
+    let literal = |text: &str| {
+        field.literals.is_empty() || field.literals.split('|').any(|allowed| allowed == text)
+    };
+    match (field.kind, value) {
+        ("string", V::String(text)) => !text.is_empty() && literal(text),
+        ("bigint", V::BigInt(amount)) => amount.bits() <= 256,
+        ("tokenId", V::Number(id)) => id.as_str().parse::<u16>().is_ok(),
+        ("integer", V::Number(number)) => {
+            let safe = |value: u64| value <= 9_007_199_254_740_991;
+            number.as_str().parse().is_ok_and(safe) && literal(number.as_str())
+        }
+        ("stringArray", V::Array(items)) => items
+            .iter()
+            .all(|item| matches!(item, V::String(text) if !text.is_empty())),
+        ("boolean", V::Bool(_)) | ("record", V::Object(_)) | ("array", V::Array(_)) => true,
+        _ => false,
+    }
+}
+
+/// Kinds outside the table have their own exact decoders.
+pub fn require_entity_tx_schema(tx: &CanonicalEntityTx) -> Result<(), EntityKernelError> {
+    static TABLE: OnceLock<BTreeMap<&'static str, Vec<Field>>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| SCHEMAS.iter().map(|(k, row)| (*k, parse(row))).collect());
+    let Some(schema) = table.get(tx.kind.as_str()) else {
+        return Ok(());
+    };
+    let refuse = |name: &str| EntityKernelError::local(tx.kind.as_str(), format!("{name}:SCHEMA"));
+    let CanonicalValue::Object(data) = &tx.wire_data else {
+        return Err(refuse("data"));
+    };
+    for (name, value) in data {
+        let field = schema.iter().find(|field| field.name == name);
+        if !field.is_some_and(|field| holds(field, value)) {
+            return Err(refuse(name));
+        }
+    }
+    if let Some(missing) = schema
+        .iter()
+        .find(|field| !field.optional && !data.iter().any(|(name, _)| name == field.name))
+    {
+        return Err(refuse(missing.name));
+    }
+    // TypeScript does not check the route inside `crossPullClose` here either.
+    match data.iter().find(|(name, _)| name == "route") {
+        Some((_, route))
+            if tx.kind != EntityTxKind::CrossPullClose
+                && crate::is_cross_jurisdiction_entity_tx_kind(tx.kind) =>
+        {
+            xln_rscore_engine::cross_j_route::require_route_shape(route)
+                .map_err(|detail| EntityKernelError::local(tx.kind.as_str(), detail))
+        }
+        _ => Ok(()),
+    }
+}

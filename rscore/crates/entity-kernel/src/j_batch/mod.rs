@@ -2,9 +2,11 @@ mod target_reveal;
 pub use target_reveal::{hash_target_reveal, target_reveal_calldata};
 mod decode;
 mod encode;
+pub(crate) mod recovery;
 mod reserve;
 mod schema;
 mod scrub;
+mod superseded;
 mod types;
 mod value;
 
@@ -14,7 +16,10 @@ use thiserror::Error;
 use xln_rscore_protocol::hex_util::{decode_hex_array_ascii, decode_hex_bytes_ascii};
 
 pub use decode::{decode_final_dispute_token, decode_j_batch, decode_proof_body};
-pub(crate) use encode::MAX_DISPUTE_STARTS;
+pub(crate) use encode::{
+    MAX_BATCH_OPS, MAX_COUNTER_DISPUTES, MAX_DISPUTE_STARTS, MAX_HASH_LADDER_REGISTRATIONS,
+    MAX_R2C_PAIRS, MAX_R2C_PAIRS_TOTAL, MAX_SECRET_REVEALS, encoded_batch_too_large,
+};
 pub use encode::{encode_j_batch, encode_proof_body};
 pub use reserve::{
     DraftBatchReserveIssue, DraftBatchReserveOpType, DraftBatchReserveSimulation,
@@ -22,18 +27,22 @@ pub use reserve::{
 };
 pub use schema::final_dispute as final_dispute_param;
 pub(crate) use scrub::{
-    prepend_recovery_batch, prune_empty_recovery_batches, scrub_counter_disputes_for_active_start,
+    prune_empty_recovery_batches, scrub_counter_disputes_for_active_start,
     scrub_counter_disputes_for_counterparty, scrub_counter_disputes_superseded_by_observed,
     scrub_dispute_finalizations_for_counterparty, scrub_dispute_starts_for_counterparty,
     scrub_source_registrations_for_counterparty,
 };
+pub(crate) use superseded::{restore_mined_batch, supersede_sent_batch};
 pub use types::*;
 pub use value::{
     canonical_j_batch, canonical_j_batch_state, decode_canonical_j_batch,
     decode_canonical_j_batch_state,
 };
 
-fn nonnegative_u256(value: &num_bigint::BigInt, field: &'static str) -> Result<U256, JBatchError> {
+pub(crate) fn nonnegative_u256(
+    value: &num_bigint::BigInt,
+    field: &'static str,
+) -> Result<U256, JBatchError> {
     if value.sign() == Sign::Minus {
         return Err(JBatchError::Abi(format!("{field}:negative")));
     }

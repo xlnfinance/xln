@@ -208,24 +208,15 @@ fn hash_attestation(attestation: &JPrefixAttestation) -> Result<[u8; 32], JPrefi
     Ok(Keccak256::digest(bytes).into())
 }
 
-fn object_field<'a>(value: &'a CanonicalValue, field: &str) -> Option<&'a CanonicalValue> {
-    match value {
-        CanonicalValue::Object(entries) => entries
-            .iter()
-            .find_map(|(key, value)| (key == field).then_some(value)),
-        _ => None,
-    }
-}
-
 fn field_string(value: &CanonicalValue, field: &str) -> Option<String> {
-    match object_field(value, field) {
+    match value.field(field) {
         Some(CanonicalValue::String(text)) => Some(text.trim().to_lowercase()),
         _ => None,
     }
 }
 
 fn field_u64(value: &CanonicalValue, field: &str) -> Option<u64> {
-    match object_field(value, field) {
+    match value.field(field) {
         Some(CanonicalValue::Number(number)) => number.as_str().parse::<u64>().ok(),
         _ => None,
     }
@@ -264,7 +255,7 @@ pub fn entity_requires_j_prefix_certificate(
     j_history_finality: Option<&CanonicalValue>,
 ) -> bool {
     let registered = jurisdiction
-        .map(|value| object_field(value, "registrationBlock").is_some())
+        .map(|value| value.field("registrationBlock").is_some())
         .unwrap_or(false);
     registered || j_history_finality.is_some()
 }
@@ -651,10 +642,12 @@ mod tests {
         .expect("on-demand certificate")
         .expect("semantic range requires a certificate");
         assert_eq!(
-            object_field(&certificate, "baseHeight").and_then(|value| match value {
-                CanonicalValue::Number(value) => value.as_str().parse::<u64>().ok(),
-                _ => None,
-            }),
+            certificate
+                .field("baseHeight")
+                .and_then(|value| match value {
+                    CanonicalValue::Number(value) => value.as_str().parse::<u64>().ok(),
+                    _ => None,
+                }),
             Some(0),
         );
     }
@@ -704,7 +697,8 @@ mod tests {
         .expect("certificate")
         .expect("required");
         assert_eq!(
-            object_field(&result, "selected")
+            result
+                .field("selected")
                 .and_then(|value| field_u64(value, "scannedThroughHeight")),
             Some(36)
         );

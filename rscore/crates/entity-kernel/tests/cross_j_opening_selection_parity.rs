@@ -1,10 +1,11 @@
 use num_bigint::BigInt;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
+use xln_rscore_batch::{ResidentCrossJOpeningAccountView, cross_j_close_order_id};
 use xln_rscore_engine::{AccountFrame, AccountTx, canonical_tx_digest, parse_root_hex};
 use xln_rscore_entity_kernel::{
-    CrossJOpeningProposalSelection, CrossJOpeningSiblingAccountView,
-    CrossJOpeningSiblingEntityView, select_cross_j_opening_proposal,
+    CrossJOpeningProposalSelection, CrossJOpeningSiblingEntityView, EntityCanonicalCollection,
+    can_propose_beside_waiting_legs, select_cross_j_opening_proposal,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
@@ -12,6 +13,10 @@ const SOURCE_USER: &str = "0x111111111111111111111111111111111111111111111111111
 const SOURCE_HUB: &str = "0x2222222222222222222222222222222222222222222222222222222222222222";
 const TARGET_HUB: &str = "0x3333333333333333333333333333333333333333333333333333333333333333";
 const TARGET_USER: &str = "0x4444444444444444444444444444444444444444444444444444444444444444";
+const OTHER_TARGET_USER: &str =
+    "0x4545454545454545454545454545454545454545454545454545454545454545";
+const SECOND_SOURCE_USER: &str =
+    "0x1212121212121212121212121212121212121212121212121212121212121212";
 const SOURCE_USER_SIGNER: &str = "0x5151515151515151515151515151515151515151";
 const SOURCE_HUB_SIGNER: &str = "0x5252525252525252525252525252525252525252";
 const TARGET_HUB_SIGNER: &str = "0x5353535353535353535353535353535353535353";
@@ -44,6 +49,17 @@ struct Case {
     local_mempool: Vec<String>,
     sibling_mempool: Vec<String>,
     sibling_pending: Option<Vec<String>>,
+    local_room: Option<i64>,
+    sibling_room: Option<i64>,
+    #[serde(default)]
+    local_frozen: bool,
+    #[serde(default)]
+    sibling_frozen: bool,
+    #[serde(default)]
+    sibling_event: bool,
+    #[serde(default)]
+    sibling_disputed: bool,
+    second_pending: Option<Vec<String>>,
     expected: Expected,
 }
 
@@ -53,6 +69,7 @@ struct Expected {
     kind: String,
     selected: Vec<String>,
     selected_tx_digests: Vec<String>,
+    work: bool,
     frame_hash: Option<String>,
 }
 
@@ -115,14 +132,62 @@ fn repeated_hash(label: &str) -> String {
     format!("0x{}", format!("{byte:02x}").repeat(32))
 }
 
+/// An order whose id ends in `-big` needs a hundred times the room.
+fn scaled(order_id: &str, amount: i64) -> i64 {
+    amount * if order_id.ends_with("-big") { 100 } else { 1 }
+}
+
+fn view(
+    role: &Role<'_>,
+    mempool: Vec<AccountTx>,
+    pending_frame_txs: Option<Vec<AccountTx>>,
+    room: Option<i64>,
+    frozen: bool,
+) -> ResidentCrossJOpeningAccountView {
+    let blocked_pull_ids = mempool
+        .iter()
+        .filter_map(|tx| {
+            let AccountTx::CrossPullLock { data } = tx else {
+                return None;
+            };
+            let CanonicalValue::BigInt(amount) = field(data, "amount") else {
+                panic!("fixture pull amount")
+            };
+            (frozen || -amount > BigInt::from(room?)).then(|| text(data, "pullId").to_string())
+        })
+        .collect();
+    ResidentCrossJOpeningAccountView {
+        counterparty_entity_id: role.account_id.to_string(),
+        has_other_work: mempool.iter().any(|tx| match label(tx).as_str() {
+            "ordinary" => !frozen,
+            other => other == "submit",
+        }),
+        closes_can_go: !frozen,
+        active: true,
+        mempool,
+        pending_frame_txs,
+        blocked_pull_ids,
+    }
+}
+
 fn route(order_id: &str) -> CanonicalValue {
+    let target_user = if order_id.ends_with("-other") {
+        OTHER_TARGET_USER
+    } else {
+        TARGET_USER
+    };
+    let source_user = if order_id.ends_with("-second") {
+        SECOND_SOURCE_USER
+    } else {
+        SOURCE_USER
+    };
     object([
         ("orderId", string(order_id)),
         (
             "routeHash",
             string(&repeated_hash(&format!("route:{order_id}"))),
         ),
-        ("makerEntityId", string(SOURCE_USER)),
+        ("makerEntityId", string(source_user)),
         ("hubEntityId", string(SOURCE_HUB)),
         ("sourceSignerId", string(SOURCE_USER_SIGNER)),
         ("sourceHubSignerId", string(SOURCE_HUB_SIGNER)),
@@ -149,10 +214,13 @@ fn route(order_id: &str) -> CanonicalValue {
                     "jurisdiction",
                     string(&format!("stack:1:0x{}", "61".repeat(20))),
                 ),
-                ("entityId", string(SOURCE_USER)),
+                ("entityId", string(source_user)),
                 ("counterpartyEntityId", string(SOURCE_HUB)),
                 ("tokenId", number(1)),
-                ("amount", CanonicalValue::BigInt(BigInt::from(10))),
+                (
+                    "amount",
+                    CanonicalValue::BigInt(scaled(order_id, 10).into()),
+                ),
             ]),
         ),
         (
@@ -163,9 +231,12 @@ fn route(order_id: &str) -> CanonicalValue {
                     string(&format!("stack:2:0x{}", "62".repeat(20))),
                 ),
                 ("entityId", string(TARGET_HUB)),
-                ("counterpartyEntityId", string(TARGET_USER)),
+                ("counterpartyEntityId", string(target_user)),
                 ("tokenId", number(2)),
-                ("amount", CanonicalValue::BigInt(BigInt::from(20))),
+                (
+                    "amount",
+                    CanonicalValue::BigInt(scaled(order_id, 20).into()),
+                ),
             ]),
         ),
         ("status", string("intent")),
@@ -181,6 +252,15 @@ fn tx(label: &str, role_name: &str) -> AccountTx {
             offer_id: "ordinary".into(),
         };
     }
+    if label == "submit" {
+        return AccountTx::SettleTransition {
+            data: object([
+                ("kind", string("submit")),
+                ("revision", number(1)),
+                ("workspaceHash", string(&format!("0x{}", "74".repeat(32)))),
+            ]),
+        };
+    }
     let (kind, order_id) = label.split_once(':').expect("kind:order fixture label");
     let route = route(order_id);
     if kind == "offer" {
@@ -188,27 +268,30 @@ fn tx(label: &str, role_name: &str) -> AccountTx {
             offer_id: order_id.to_string(),
             give_token_id: 1,
             give_token_decimals: 6,
-            give_amount: BigInt::from(10),
+            give_amount: scaled(order_id, 10).into(),
             want_token_id: 2,
             want_token_decimals: 6,
-            want_amount: BigInt::from(20),
+            want_amount: scaled(order_id, 20).into(),
             max_fee: BigInt::from(0),
-            min_net_receive: BigInt::from(20),
+            min_net_receive: scaled(order_id, 20).into(),
             time_in_force: Some(0),
             price_ticks: None,
             cross_jurisdiction: Some(route),
         };
     }
-    assert_eq!(kind, "pull", "fixture transaction kind");
     let source = matches!(role_name, "source-user" | "source-hub");
     let leg = if source { "source" } else { "target" };
+    if kind == "close" {
+        return close(order_id, leg);
+    }
+    assert_eq!(kind, "pull", "fixture transaction kind");
     AccountTx::CrossPullLock {
         data: object([
             ("pullId", string(&format!("{order_id}-{leg}"))),
             ("tokenId", number(if source { 1 } else { 2 })),
             (
                 "amount",
-                CanonicalValue::BigInt(BigInt::from(if source { -10 } else { -20 })),
+                CanonicalValue::BigInt(scaled(order_id, if source { -10 } else { -20 }).into()),
             ),
             (
                 "fullHash",
@@ -234,13 +317,61 @@ fn tx(label: &str, role_name: &str) -> AccountTx {
     }
 }
 
+fn close(order_id: &str, leg: &str) -> AccountTx {
+    AccountTx::CrossPullClose {
+        data: object([
+            ("pullId", string(&format!("{order_id}-{leg}"))),
+            ("binary", string("0x")),
+            (
+                "proof",
+                object([
+                    ("orderId", string(order_id)),
+                    (
+                        "routeHash",
+                        string(&repeated_hash(&format!("route:{order_id}"))),
+                    ),
+                    ("sourcePullId", string(&format!("{order_id}-source"))),
+                    ("targetPullId", string(&format!("{order_id}-target"))),
+                    ("fillRatio", number(0)),
+                    ("cumulativeSourceAmount", CanonicalValue::BigInt(0.into())),
+                    ("cumulativeTargetAmount", CanonicalValue::BigInt(0.into())),
+                    (
+                        "binaryHash",
+                        string(&repeated_hash(&format!("binary:{order_id}"))),
+                    ),
+                    ("closeMode", string("pure_cancel")),
+                ]),
+            ),
+        ]),
+    }
+}
+
+/// Both Entities know every order of the case, except the one that is gone.
+fn open_routes(case: &Case) -> EntityCanonicalCollection {
+    let pending = [&case.sibling_pending, &case.second_pending];
+    let labels = [&case.local_mempool, &case.sibling_mempool].into_iter();
+    let labels = labels.chain(pending.into_iter().flatten()).flatten();
+    let orders = labels.filter_map(|label| Some(label.split_once(':')?.1));
+    let mut routes = EntityCanonicalCollection::empty();
+    for order_id in orders.filter(|order_id| *order_id != "ghost") {
+        routes
+            .insert(order_id.to_string(), route(order_id))
+            .expect("fixture route");
+    }
+    routes
+}
+
 fn label(tx: &AccountTx) -> String {
+    if let Some(order_id) = cross_j_close_order_id(tx) {
+        return format!("close:{order_id}");
+    }
     let data = match tx {
         AccountTx::CrossPullLock { data } => data,
         AccountTx::SwapOffer {
             cross_jurisdiction: Some(data),
             ..
         } => return format!("offer:{}", text(data, "orderId")),
+        AccountTx::SettleTransition { .. } => return "submit".into(),
         _ => return "ordinary".into(),
     };
     let binding = field(data, "crossJurisdiction");
@@ -287,11 +418,12 @@ fn rust_selector_matches_every_typescript_cross_j_opening_vector() {
         fixture.canonical_source,
         "TypeScript selectCrossJOpeningAccountProposalTxs"
     );
-    assert_eq!(fixture.cases.len(), 7);
+    assert_eq!(fixture.cases.len(), 34);
 
     for case in fixture.cases {
         let local = role(&case.local_role);
         let sibling = role(local.sibling_role);
+        let routes = open_routes(&case);
         let local_txs = case
             .local_mempool
             .iter()
@@ -308,30 +440,68 @@ fn rust_selector_matches_every_typescript_cross_j_opening_vector() {
                 .map(|label| tx(label, local.sibling_role))
                 .collect::<Vec<_>>()
         });
-        let siblings = [CrossJOpeningSiblingEntityView {
+        let mut sibling_account = view(
+            &sibling,
+            sibling_txs,
+            pending,
+            case.sibling_room,
+            case.sibling_frozen,
+        );
+        sibling_account.active = !case.sibling_disputed;
+        let mut siblings = vec![CrossJOpeningSiblingEntityView {
             entity_id: sibling.entity_id.to_string(),
             signer_id: sibling.signer_id.to_string(),
-            accounts: vec![CrossJOpeningSiblingAccountView {
-                counterparty_entity_id: sibling.account_id.to_string(),
-                mempool: sibling_txs,
-                pending_frame_txs: pending,
-            }],
+            routes: Some(routes.clone()),
+            accounts: vec![sibling_account],
+            has_pending_j_event: case.sibling_event,
         }];
-        let selection = select_cross_j_opening_proposal(
-            local.entity_id,
-            local.account_id,
-            &local_txs,
-            &siblings,
-        )
-        .unwrap_or_else(|error| panic!("{}: {error}", case.name));
+        if let Some(labels) = &case.second_pending {
+            let frozen = labels.iter().map(|label| tx(label, "source-hub"));
+            siblings.push(CrossJOpeningSiblingEntityView {
+                entity_id: local.entity_id.to_string(),
+                signer_id: local.signer_id.to_string(),
+                routes: Some(routes.clone()),
+                accounts: vec![ResidentCrossJOpeningAccountView {
+                    counterparty_entity_id: SECOND_SOURCE_USER.to_string(),
+                    pending_frame_txs: Some(frozen.collect()),
+                    ..Default::default()
+                }],
+                has_pending_j_event: false,
+            });
+        }
+        let local_view = view(
+            &local,
+            local_txs.clone(),
+            None,
+            case.local_room,
+            case.local_frozen,
+        );
+        let selection =
+            select_cross_j_opening_proposal(local.entity_id, Some(&routes), &local_view, &siblings)
+                .unwrap_or_else(|error| panic!("{}: {error}", case.name));
+        assert_eq!(
+            can_propose_beside_waiting_legs(&selection, &local_view),
+            case.expected.work,
+            "{} work",
+            case.name,
+        );
         let selected = match selection {
             CrossJOpeningProposalSelection::Ordinary => {
                 assert_eq!(case.expected.kind, "ordinary", "{} kind", case.name);
                 Vec::new()
             }
-            CrossJOpeningProposalSelection::Wait => {
-                assert_eq!(case.expected.kind, "wait", "{} kind", case.name);
-                Vec::new()
+            CrossJOpeningProposalSelection::Wait { held_closes } => {
+                // The Account worker then proposes whatever is no opening and no held close.
+                let free = local_txs
+                    .into_iter()
+                    .filter(|tx| match cross_j_close_order_id(tx) {
+                        Some(order_id) => !held_closes.contains(order_id),
+                        None => matches!(label(tx).as_str(), "ordinary" | "submit"),
+                    })
+                    .collect::<Vec<_>>();
+                let kind = if free.is_empty() { "wait" } else { "selected" };
+                assert_eq!(case.expected.kind, kind, "{} kind", case.name);
+                free
             }
             CrossJOpeningProposalSelection::Selected(txs) => {
                 assert_eq!(case.expected.kind, "selected", "{} kind", case.name);

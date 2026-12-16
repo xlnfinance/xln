@@ -47,6 +47,21 @@ pub struct CertifiedBoardRecord {
     pub source: CertifiedBoardSource,
 }
 
+impl CertifiedBoardRecord {
+    /// What Hanko verification needs of this record.
+    pub fn authority(&self) -> xln_rscore_engine::CertifiedBoardAuthority {
+        xln_rscore_engine::CertifiedBoardAuthority {
+            entity_id: self.entity_id,
+            registered_board_hash: self.board_hash,
+            previous_board_hash: self.previous_board_hash,
+            previous_board_valid_until: self.previous_board_valid_until,
+            previous_board_hash_2: self.previous_board_hash_2,
+            previous_board_valid_until_2: self.previous_board_valid_until_2,
+            board_epoch: self.board_epoch,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CertifiedBoardStoragePath {
     Branch { bit: u16, prefix: [u8; 32] },

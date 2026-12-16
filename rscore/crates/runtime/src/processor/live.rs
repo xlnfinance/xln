@@ -53,7 +53,6 @@ pub struct ResidentRuntimeService {
     processor: DurableRuntimeProcessor,
     ingress: DirectRuntimeIngress,
     materializer: Box<dyn EntityInfraMaterializer>,
-    finalized_j_height: u64,
     held_inbound: VecDeque<InboundEntityInputs>,
     pending_runtime_txs: VecDeque<RuntimeTx>,
     /// Socket completions can arrive between Runtime frames. Carry only their
@@ -144,11 +143,10 @@ impl ResidentRuntimeService {
         materializer: Box<dyn EntityInfraMaterializer>,
     ) -> Result<Self, ResidentRuntimeServiceError> {
         processor
-            .hydrate_live_token_catalogs()
+            .validate_live_token_catalogs()
             .map_err(ResidentRuntimeServiceError::JWatcher)?;
         let replica = processor.replica()?;
         let durable_runtime_id = replica.durable.runtime_id();
-        let finalized_j_height = replica.state.finalized_j_height;
         if ingress.runtime_id() != durable_runtime_id {
             return Err(ResidentRuntimeServiceError::RuntimeId {
                 durable: durable_runtime_id.into(),
@@ -171,7 +169,6 @@ impl ResidentRuntimeService {
             processor,
             ingress,
             materializer,
-            finalized_j_height,
             held_inbound: VecDeque::new(),
             pending_runtime_txs: VecDeque::new(),
             deferred_publication,
@@ -211,11 +208,10 @@ impl ResidentRuntimeService {
         materializer: Box<dyn EntityInfraMaterializer>,
     ) -> Result<Self, ResidentRuntimeServiceError> {
         processor
-            .hydrate_live_token_catalogs()
+            .validate_live_token_catalogs()
             .map_err(ResidentRuntimeServiceError::JWatcher)?;
         let replica = processor.replica()?;
         let durable_runtime_id = replica.durable.runtime_id();
-        let finalized_j_height = replica.state.finalized_j_height;
         if ingress.runtime_id() != durable_runtime_id {
             return Err(ResidentRuntimeServiceError::RuntimeId {
                 durable: durable_runtime_id.into(),
@@ -233,7 +229,6 @@ impl ResidentRuntimeService {
             processor,
             ingress,
             materializer,
-            finalized_j_height,
             held_inbound: VecDeque::new(),
             pending_runtime_txs: VecDeque::new(),
             deferred_publication,
@@ -445,20 +440,6 @@ impl ResidentRuntimeService {
             self.execute_committed_j_attempts(attempts)?;
         }
         Ok(report)
-    }
-
-    pub fn advance_finalized_j_height(
-        &mut self,
-        height: u64,
-    ) -> Result<(), ResidentRuntimeServiceError> {
-        if height < self.finalized_j_height {
-            return Err(ResidentRuntimeServiceError::JHeightRegression {
-                previous: self.finalized_j_height,
-                next: height,
-            });
-        }
-        self.finalized_j_height = height;
-        Ok(())
     }
 
     /// Wait for one authenticated transport batch. A timeout still checks
@@ -716,7 +697,7 @@ impl ResidentRuntimeService {
             return Ok(None);
         };
         let next_cursor = poll.cursor.clone();
-        let has_semantic_batches = !poll.batches.is_empty();
+        let has_semantic_batches = !poll.batches.is_empty() || !poll.registered_tokens.is_empty();
         let pending = extend_pending_j_scan(watcher.pending_scan.take(), &watcher.cursor, &poll)?;
         let entity_base_height = self
             .processor
@@ -738,6 +719,7 @@ impl ResidentRuntimeService {
             watcher.signer_id.clone(),
             watcher.jurisdiction_ref.clone(),
             JWatcherPoll {
+                registered_tokens: Vec::new(),
                 cursor: next_cursor.clone(),
                 headers: pending.headers.clone(),
                 batches: poll.batches,
@@ -749,9 +731,20 @@ impl ResidentRuntimeService {
             &observation,
         )
         .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
+        // Match buildRegisteredTokenCursorTx: one authenticated observation
+        // per log. The separate certified cursor owns block advancement.
+        for token in poll.registered_tokens {
+            self.pending_runtime_txs
+                .push_back(RuntimeTx::AdvanceJWatcherCursor {
+                    depository_address: watcher.depository_text.clone(),
+                    chain_id: watcher.config.chain_id,
+                    block_number: 0,
+                    dispute_references: None,
+                    registered_tokens: Some(vec![token]),
+                });
+        }
         self.pending_runtime_txs
             .extend(ordered_j_observation_txs(&observation));
-        self.finalized_j_height = self.finalized_j_height.max(next_cursor.scanned_through);
         let report = self
             .process_entity_inputs_at(prefix_input.into_iter().collect(), None, wall_clock_ms()?)?
             .ok_or_else(|| {
@@ -925,6 +918,19 @@ impl ResidentRuntimeService {
                 }
                 .into());
             }
+            // The physical envelope is still intact here. Match TS
+            // validateEnvelopeEntityInputs: one invalid signed input
+            // rejects this whole message before any of it can be queued.
+            if let Some(error) = crate::machine::inbound_command_error(replica, input)
+                .map_err(DurableRuntimeProcessorError::Machine)?
+            {
+                return Err(
+                    super::EntityRouteError::Transport(RuntimeTransportError::Inbound(format!(
+                        "entity-command:{error}"
+                    )))
+                    .into(),
+                );
+            }
         }
         self.processor
             .entity_routes()
@@ -1029,15 +1035,16 @@ impl ResidentRuntimeService {
             self.ingress.sessions(),
             profile_identity,
         );
-        let mut report = self.processor.process_live(
+        let result = self.processor.process_live(
             RuntimeLiveInput {
                 runtime_txs,
                 entity_inputs,
                 timestamp,
-                finalized_j_height: self.finalized_j_height,
             },
             self.materializer.as_mut(),
-        )?;
+        );
+        self.materializer.clear_paybook_reachability();
+        let mut report = result?;
         let attempts = std::mem::take(&mut report.post_commit_j_attempts);
         self.execute_committed_j_attempts(attempts)?;
         // A frame happened iff the projector produced commitments; with the
@@ -1429,6 +1436,7 @@ fn watcher_cursor_tx(
     cursor: &FinalizedWatcherCursor,
 ) -> RuntimeTx {
     RuntimeTx::AdvanceJWatcherCursor {
+        registered_tokens: None,
         depository_address,
         chain_id,
         dispute_references: (cursor.dispute_references != Default::default())
@@ -2745,8 +2753,6 @@ pub enum ResidentRuntimeServiceError {
     JWatcher(String),
     #[error("RRS_LIVE_CLOCK_AHEAD:previous={previous}:now={now}")]
     ClockAhead { previous: u64, now: u64 },
-    #[error("RRS_LIVE_J_HEIGHT_REGRESSION:previous={previous}:next={next}")]
-    JHeightRegression { previous: u64, next: u64 },
     #[error("RRS_LIVE_RUNTIME_CONFIG:{0}")]
     RuntimeConfig(&'static str),
     #[error("{0}")]
@@ -2899,7 +2905,9 @@ mod tests {
                 "protocol": "cross-j", "sourceEntityId": source, "sourceSignerId": source_signer,
                 "targetEntityId": format!("0x{}", hex::encode(target.entity_id)),
                 "entityTxs": [{"type": "crossJurisdictionFillNotice", "data": {
-                    "orderId": "ingress-rejection", "fillSeq": 1, "cumulativeFillRatio": 100
+                    "orderId": "ingress-rejection", "fillSeq": 1, "cumulativeFillRatio": 100,
+                            "cumulativeExecutionSourceAmount": {"__xlnType": "BigInt", "value": "1"},
+                            "cumulativeExecutionTargetAmount": {"__xlnType": "BigInt", "value": "1"}
                 }}]
             }}]
         });
@@ -2917,6 +2925,30 @@ mod tests {
             entity_tx_count: inputs.len() as u64,
             entity_inputs: inputs,
         };
+        // Equal sender and source frame are not a physical envelope id.
+        // A bad command rejects its own batch, never a second message.
+        let mut bad = crate::machine::signed_commands()("22", &[3])
+            .canonical()
+            .clone();
+        bad["runtimeId"] = json!(runtime_id);
+        bad["sourceRuntimeFrame"] = valid.canonical()["sourceRuntimeFrame"].clone();
+        let invalid = RuntimeEntityInput::decode(bad).expect("signed nonce gap");
+        let mut mixed = batch(vec![valid.clone(), invalid]);
+        mixed.message_id = "invalid-command".into();
+        assert!(
+            service
+                .accept_inbound_event(InboundRuntimeEvent::EntityInputs(mixed))
+                .expect("reject the physical envelope without stopping ingress")
+                .is_none()
+        );
+        let mut separate = batch(vec![valid.clone()]);
+        separate.message_id = "valid-output".into();
+        let admitted = service
+            .accept_inbound_event(InboundRuntimeEvent::EntityInputs(separate))
+            .expect("independent ingress")
+            .expect("distinct transport message");
+        assert_eq!(admitted.entity_inputs.len(), 1);
+        assert_eq!(admitted.entity_inputs[0].canonical(), valid.canonical());
         assert!(
             service
                 .accept_inbound_event(InboundRuntimeEvent::EntityInputs(batch(vec![
@@ -3219,6 +3251,7 @@ mod tests {
         assert_eq!(
             watcher_cursor_tx("0x1111".into(), 31338, &cursor),
             RuntimeTx::AdvanceJWatcherCursor {
+                registered_tokens: None,
                 depository_address: "0x1111".into(),
                 chain_id: 31338,
                 dispute_references: None,
@@ -3229,6 +3262,7 @@ mod tests {
 
     fn watcher_poll(from: u64, through: u64) -> JWatcherPoll {
         JWatcherPoll {
+            registered_tokens: Vec::new(),
             cursor: FinalizedWatcherCursor {
                 dispute_references: Default::default(),
                 scanned_through: through,

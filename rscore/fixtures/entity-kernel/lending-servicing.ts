@@ -17,7 +17,7 @@ const hub = `0x${'11'.repeat(32)}`,
 export async function executeLendingServicingVectors() {
   const cases = [];
   for (const termId of ['1d', 'demand'] as const)
-    for (const mode of ['open', 'early', 'mature', 'busy', 'rate', 'expired', 'no-capacity', 'late'] as const) {
+    for (const mode of ['open', 'early', 'mature', 'busy', 'rate', 'expired', 'no-capacity', 'late', 'two-due'] as const) {
       const s = base();
       s.profile!.isHub = true;
       let a = { ...s.accounts.get(peer)!, state: { ...s.accounts.get(peer)!.state }, mempool: [] as AccountTx[] };
@@ -32,7 +32,7 @@ export async function executeLendingServicingVectors() {
         expiresAt: 100_000_000_000,
       };
       s.lending = { savings: new Map(), loans: new Map(), terms: new Map([[lendingTermsKey(terms), terms]]) };
-      const tx: Extract<AccountTx, { type: 'lending_fund' }> = {
+      const fund = (positionId: string): Extract<AccountTx, { type: 'lending_fund' }> => ({
         type: 'lending_fund',
         data: {
           positionId,
@@ -43,13 +43,17 @@ export async function executeLendingServicingVectors() {
           termId,
           interestBps: 100,
         },
-      };
-      const result = await applyAccountTxToMutableReplica(a, tx, false, 1000);
-      if (!result.ok) throw Error(result.rejection.message);
-      s.accounts = s.accounts.updated(peer, a);
-      applyCommittedLendingFollowup(s, peer, tx, { ...a.currentFrame, timestamp: 1000 }, false, []);
-      a = { ...a, state: { ...a.state }, mempool: [...a.mempool] };
-      s.timestamp = mode === 'late' ? 1000 + 31_536_000_001 : mode === 'mature' ? 1000 + 86_400_000 : 2000;
+      });
+      // The later id opens first, so the order of ids is not the order of renewals.
+      const openings = [...(mode === 'two-due' ? [[fund('lend-2222222222222222'), 500] as const] : []), [fund(positionId), 1000] as const];
+      for (const [tx, openedAt] of openings) {
+        const result = await applyAccountTxToMutableReplica(a, tx, false, openedAt);
+        if (!result.ok) throw Error(result.rejection.message);
+        s.accounts = s.accounts.updated(peer, a);
+        applyCommittedLendingFollowup(s, peer, tx, { ...a.currentFrame, timestamp: openedAt }, false, []);
+        a = { ...a, state: { ...a.state }, mempool: [...a.mempool] };
+      }
+      s.timestamp = mode === 'late' || mode === 'two-due' ? 1000 + 31_536_000_001 : mode === 'mature' ? 1000 + 86_400_000 : 2000;
       if (mode === 'early' || mode === 'mature' || mode === 'no-capacity') {
         const close: AccountTx = {
           type: 'lending_close_request',

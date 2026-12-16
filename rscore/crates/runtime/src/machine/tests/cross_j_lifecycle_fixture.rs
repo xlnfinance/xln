@@ -7,9 +7,9 @@ use sha3::{Digest, Keccak256};
 use x25519_dalek::{PublicKey, StaticSecret};
 use xln_rscore_batch::{AccountId, AccountSeed, EngineGeneration, ResidentConsensusEngine};
 use xln_rscore_engine::{
-    AccountDisputeConfig, AccountDomain, AccountEnvelope, AccountIdentity, AccountReplica,
-    AccountState, BoardDelays, Delta, DepositoryAddress, EntityId, TokenId, WatchSeed,
-    derive_signer_key,
+    AccountConsensus, AccountDisputeConfig, AccountDomain, AccountEnvelope, AccountIdentity,
+    AccountReplica, AccountState, BoardDelays, ConsensusSnapshot, Delta, DepositoryAddress,
+    EntityId, HtlcHashlock, HtlcLock, Side, TokenId, WatchSeed, derive_signer_key,
 };
 use xln_rscore_entity_kernel::{
     ConsensusMode, EntityCanonicalCollection, EntityConsensusConfig, EntityConsensusSection,
@@ -29,7 +29,9 @@ use crate::{
     compute_canonical_runtime_state_hash, encode_storage_payload,
 };
 
-const FIXTURE: &str = include_str!("../../../../../fixtures/cross-j-opening/lifecycle-v1.json");
+pub(super) const FIXTURE: &str =
+    include_str!("../../../../../fixtures/cross-j-opening/lifecycle-v1.json");
+const CONTESTED: &str = include_str!("../../../../../fixtures/cross-j-opening/contested-v1.json");
 
 fn text<'a>(value: &'a Value, field: &str) -> &'a str {
     value[field]
@@ -58,6 +60,27 @@ fn watch_seed(left: &str, right: &str) -> WatchSeed {
     WatchSeed::parse(&format!("0x{}", ::hex::encode(digest))).expect("fixture watch seed")
 }
 
+fn htlc_lock(lock: &Value) -> HtlcLock {
+    let amount = |field: &str| text(&lock[field], "value").parse().expect("lock amount");
+    let number = |field: &str| lock[field].as_u64().expect("lock number");
+    HtlcLock::restore(
+        text(lock, "lockId").to_string(),
+        HtlcHashlock::parse(text(lock, "hashlock")).expect("hashlock"),
+        amount("timelock"),
+        number("revealBeforeHeight"),
+        amount("amount"),
+        TokenId::new(number("tokenId") as u32).expect("lock token"),
+        match lock["senderIsLeft"].as_bool().expect("lock sender") {
+            true => Side::Left,
+            false => Side::Right,
+        },
+        number("createdHeight"),
+        number("createdTimestamp"),
+        None,
+    )
+    .expect("fixture HTLC lock")
+}
+
 fn collection(rows: &Value) -> EntityCanonicalCollection {
     let mut collection = EntityCanonicalCollection::empty();
     for row in rows.as_array().expect("collection rows") {
@@ -83,19 +106,9 @@ fn label_for_entity(setup: &Value, entity: &Value) -> &'static str {
     }
 }
 
-fn single_entity_runtime(
-    seed: &str,
-    runtime_timestamp: u64,
-    setup: &Value,
-    entity: &Value,
-) -> Result<RuntimeReplica, RuntimeMachineError> {
-    let entity_id_text = text(entity, "entityId");
-    let signer_id = text(entity, "signerId").to_string();
-    let label = label_for_entity(setup, entity);
-    let signing_key = derive_signer_key(seed, label).expect("fixture signing key");
-    let owner = entity_id(entity_id_text);
-    let owner_bytes = *owner.as_bytes();
-    let account = &entity["accounts"][0];
+fn account_seed(setup: &Value, owner: &EntityId, account: &Value) -> AccountSeed {
+    let owner_text = owner.to_string();
+    let entity_id_text = owner_text.as_str();
     let peer_text = text(account, "counterpartyEntityId");
     let peer = entity_id(peer_text);
     let (left_text, right_text) = if entity_id_text < peer_text {
@@ -109,7 +122,11 @@ fn single_entity_runtime(
         text(account, "watchSeed"),
         "initial Account watch seed",
     );
-    let account_state = AccountState::new(
+    let credit = setup.get("creditLimit").map_or_else(
+        || BigInt::from(10_u8).pow(30),
+        |value| value.as_str().unwrap().parse().unwrap(),
+    );
+    let account_state = AccountState::restore(
         AccountIdentity::new(
             AccountDomain::new(
                 account["chainId"].as_u64().expect("chain id"),
@@ -128,8 +145,8 @@ fn single_entity_runtime(
                 0.into(),
                 0.into(),
                 0.into(),
-                BigInt::from(10_u8).pow(30),
-                BigInt::from(10_u8).pow(30),
+                credit.clone(),
+                credit,
                 0.into(),
                 0.into(),
                 0.into(),
@@ -137,6 +154,12 @@ fn single_entity_runtime(
             )
             .expect("initial delta"),
         ],
+        account["locks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(htlc_lock)
+            .collect(),
     )
     .expect("Account state");
     assert_eq!(
@@ -152,6 +175,11 @@ fn single_entity_runtime(
         "initial Account root",
     );
     let account_id = AccountId::from_bytes(*peer.as_bytes());
+    let queued = account["mempool"].as_array().cloned().unwrap_or_default();
+    let mempool = queued
+        .iter()
+        .map(|tx| crate::decode_account_tx_json(tx, 0).expect("queued Account tx"))
+        .collect::<Vec<_>>();
     let empty_root = CanonicalValue::String(format!("0x{}", "00".repeat(32)));
     let mut account_replica =
         AccountReplica::new(owner.clone(), account_state).expect("Account replica");
@@ -194,7 +222,10 @@ fn single_entity_runtime(
                     )]),
                 ),
             ],
-            Vec::new(),
+            queued
+                .iter()
+                .map(|tx| canonical_value_from_tagged_json(tx).expect("canonical queued tx"))
+                .collect(),
         )
         .expect("Account envelope"),
     );
@@ -206,9 +237,40 @@ fn single_entity_runtime(
         text(account, "entityLeaf"),
         "initial Entity Account leaf",
     );
-    let serial_root = PersistentRadixMap::empty()
-        .updated(account_id.as_bytes().to_vec(), (), account_leaf)
-        .expect("serial Account map")
+    let genesis = AccountConsensus::new(account_replica.clone()).consensus_snapshot();
+    AccountSeed {
+        account_id,
+        replica: account_replica,
+        consensus: (!mempool.is_empty()).then_some(ConsensusSnapshot { mempool, ..genesis }),
+    }
+}
+
+fn single_entity_runtime(
+    seed: &str,
+    runtime_timestamp: u64,
+    setup: &Value,
+    entity: &Value,
+) -> Result<RuntimeReplica, RuntimeMachineError> {
+    let entity_id_text = text(entity, "entityId");
+    let signer_id = text(entity, "signerId").to_string();
+    let label = label_for_entity(setup, entity);
+    let signing_key = derive_signer_key(seed, label).expect("fixture signing key");
+    let owner = entity_id(entity_id_text);
+    let owner_bytes = *owner.as_bytes();
+    let seeds = entity["accounts"]
+        .as_array()
+        .expect("initial Accounts")
+        .iter()
+        .map(|account| account_seed(setup, &owner, account))
+        .collect::<Vec<_>>();
+    let serial_root = seeds
+        .iter()
+        .fold(PersistentRadixMap::empty(), |forest, seed| {
+            let leaf = seed.replica.entity_account_leaf().expect("Account leaf");
+            forest
+                .updated(seed.account_id.as_bytes().to_vec(), (), leaf)
+                .expect("serial Account map")
+        })
         .root_hash();
     assert_eq!(
         prefixed(&serial_root),
@@ -222,11 +284,7 @@ fn single_entity_runtime(
         signing_key,
         signer_id.clone(),
         Arc::new(canonical_swap_market_policy()),
-        vec![AccountSeed {
-            account_id,
-            replica: account_replica,
-            consensus: None,
-        }],
+        seeds,
     )
     .map_err(|error| {
         RuntimeMachineError::Entity(xln_rscore_entity_kernel::ResidentEntityError::Account(
@@ -246,7 +304,11 @@ fn single_entity_runtime(
     state.profile.is_hub = entity["isHub"].as_bool().expect("isHub");
     state.swap_trading_pairs = Some(Vec::new());
     state.entity_encryption_public_key = hex(text(entity, "entityEncryptionPublicKey"));
-    state.known_accounts.insert(peer_text.to_string());
+    for account in entity["accounts"].as_array().unwrap() {
+        state
+            .known_accounts
+            .insert(text(account, "counterpartyEntityId").to_string());
+    }
     state.cross_jurisdiction_swaps = Some(collection(&entity["crossJurisdictionSwaps"]));
     if !entity["crossJurisdictionAuthorizations"]
         .as_array()
@@ -256,12 +318,16 @@ fn single_entity_runtime(
         state.cross_jurisdiction_authorizations =
             Some(collection(&entity["crossJurisdictionAuthorizations"]));
     }
-    let expected_public = PublicKey::from(&StaticSecret::from(
-        derive_signer_key(entity_id_text, "entity-encryption").expect("entity encryption key"),
-    ));
+    if let Some(finality) = entity.get("jHistoryFinality") {
+        state.last_finalized_j_height = finality["finalizedThroughHeight"]
+            .as_u64()
+            .expect("finalized J height");
+        state.j_history_finality =
+            Some(canonical_value_from_tagged_json(finality).expect("J finality"));
+    }
     assert_eq!(
         state.entity_encryption_public_key,
-        expected_public.to_bytes()
+        inbound_htlc(entity_id_text).entity_encryption_public_key
     );
 
     let authority = EntityFrameAuthority {
@@ -315,7 +381,6 @@ fn single_entity_runtime(
         RuntimeState {
             height: 0,
             timestamp: runtime_timestamp,
-            finalized_j_height: 0,
             e_replicas: BTreeMap::from([(
                 RuntimeEntityKey::new(owner_bytes, &signer_id)?,
                 RuntimeEntityState {
@@ -353,7 +418,19 @@ fn merge_second(
     runtime.install_entity_slot(key, state, replica)
 }
 
-fn runtime_from_initial(
+/// The payment keys of one fixture Entity.
+pub(crate) fn inbound_htlc(entity_id: &str) -> crate::InboundHtlcInfrastructure {
+    let private_key =
+        derive_signer_key(entity_id, "entity-encryption").expect("entity encryption key");
+    crate::InboundHtlcInfrastructure {
+        entity_encryption_public_key: PublicKey::from(&StaticSecret::from(private_key)).to_bytes(),
+        entity_encryption_private_key: private_key,
+        routing_fee_ppm: 0,
+        routing_base_fee: 0.into(),
+    }
+}
+
+pub(crate) fn runtime_from_initial(
     fixture: &Value,
     runtime_name: &str,
 ) -> Result<RuntimeReplica, RuntimeMachineError> {
@@ -412,7 +489,7 @@ fn decoded_inputs(frame: &Value) -> Result<Vec<RuntimeEntityInput>, RuntimeMachi
         .collect()
 }
 
-fn apply_fixture_frame(
+pub(super) fn apply_fixture_frame(
     runtime: RuntimeReplica,
     frame: &Value,
 ) -> Result<RuntimeApplyResult, RuntimeMachineError> {
@@ -423,7 +500,6 @@ fn apply_fixture_frame(
             runtime_txs: Vec::new(),
             entity_inputs: decoded_inputs(frame)?,
             timestamp: 10_000,
-            finalized_j_height: 0,
         },
         &mut materializer,
     )
@@ -578,7 +654,7 @@ fn assert_event_and_effect_digests(result: &RuntimeApplyResult, expected: &Value
     );
 }
 
-fn route_table(fixture: &Value) -> EntityRouteTable {
+pub(crate) fn route_table(fixture: &Value) -> EntityRouteTable {
     let setup = &fixture["setup"];
     let hub_runtime_id = text(setup, "hubRuntimeId");
     let user_runtime_id = text(setup, "userRuntimeId");
@@ -866,6 +942,11 @@ fn cross_j_r4_h45_empty_wake_materializes_committed_intent() -> Result<(), Runti
         &live.signer_id,
         &live.entity_consensus.state.authority,
         &BTreeMap::new(),
+        &xln_rscore_entity_kernel::proposer_opening_legs(&state.entity, 10_000)
+            .unwrap()
+            .into_iter()
+            .map(|leg| (leg, 1_000.into()))
+            .collect(),
         &Default::default(),
         false,
     )
@@ -1501,6 +1582,23 @@ fn production_runtime_executes_shared_cross_j_opening_lifecycle() -> Result<(), 
     Ok(())
 }
 
+/// Two orders, room for one: an ordinary wake opens one, and a second lock is
+/// refused behind a pending frame as well as behind same-frame staged work.
+#[test]
+fn contested_capacity_opens_exactly_one_order_on_both_hubs() -> Result<(), RuntimeMachineError> {
+    let fixture: Value = serde_json::from_str(CONTESTED).expect("contested opening fixture");
+    for case in fixture["cases"].as_array().expect("contested cases") {
+        let routes = route_table(case);
+        let mut hub = runtime_from_initial(case, "hub")?;
+        for frame in case["frames"].as_array().expect("case frames") {
+            let mut applied = apply_fixture_frame(hub, frame)?;
+            assert_fixture_frame(&mut applied, &routes, frame);
+            hub = applied.replica;
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn cross_j_r6_h65_empty_ack_and_remote_output_share_one_entity_frame()
 -> Result<(), RuntimeMachineError> {
@@ -1536,6 +1634,8 @@ fn cross_j_r6_h65_empty_ack_and_remote_output_share_one_entity_frame()
     let mut input = frames[2].clone();
     input["canonicalEntityInputs"] = serde_json::json!([empty, ack, remote]);
     let opening = apply_fixture_frame(runtime_from_initial(&fixture, "hub")?, &frames[0])?;
+    // Only the repeat of a settled ACK may travel without its sibling.
+    let opening = apply_fixture_frame(opening.replica, &frames[2])?;
     let result = apply_fixture_frame(opening.replica, &input)?;
     assert_eq!(
         result.applied_frame.as_ref().unwrap().entity_inputs,
@@ -1625,6 +1725,8 @@ fn external_runtime_output_preserves_signed_ack_frame_boundary() -> Result<(), R
     ] {
         let hub = runtime_from_initial(&fixture, "hub")?;
         let opening = apply_fixture_frame(hub, &frames[0])?;
+        // Only the repeat of a settled ACK may travel without its sibling.
+        let opening = apply_fixture_frame(opening.replica, &frames[2])?;
         let mut frame = frames[2].clone();
         frame["canonicalEntityInputs"] = Value::Array(inputs.clone());
         let result = apply_fixture_frame(opening.replica, &frame)?;
@@ -1652,6 +1754,7 @@ fn external_runtime_output_preserves_signed_ack_frame_boundary() -> Result<(), R
                 });
         }
         let restored = apply_fixture_frame(runtime_from_initial(&fixture, "hub")?, &frames[0])?;
+        let restored = apply_fixture_frame(restored.replica, &frames[2])?;
         let replay = crate::apply_runtime(
             restored.replica,
             crate::RuntimeInput {

@@ -1,4 +1,5 @@
-use std::collections::BTreeSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use num_bigint::{BigInt, Sign};
@@ -75,23 +76,27 @@ pub(crate) struct BookPricePageLocation {
 #[derive(Clone)]
 pub(crate) struct BookPricePageTree {
     map: PersistentRadixMap<BookPricePage>,
+    pending: BTreeMap<Vec<u8>, Option<BookPricePage>>,
 }
 
 impl fmt::Debug for BookPricePageTree {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let resolved = self.materialized_for_read();
         formatter
             .debug_struct("BookPricePageTree")
-            .field("len", &self.map.len())
-            .field("root", &hex_digest(&self.map.root_hash()))
+            .field("len", &resolved.map.len())
+            .field("root", &hex_digest(&resolved.map.root_hash()))
             .finish()
     }
 }
 
 impl PartialEq for BookPricePageTree {
     fn eq(&self, other: &Self) -> bool {
-        self.map.root_hash() == other.map.root_hash()
-            && self.map.len() == other.map.len()
-            && self.map.iter().eq(other.map.iter())
+        let left = self.materialized_for_read();
+        let right = other.materialized_for_read();
+        left.map.root_hash() == right.map.root_hash()
+            && left.map.len() == right.map.len()
+            && left.map.iter().eq(right.map.iter())
     }
 }
 
@@ -283,11 +288,94 @@ impl BookPricePageTree {
     pub(crate) fn empty() -> Self {
         Self {
             map: PersistentRadixMap::empty(),
+            pending: BTreeMap::new(),
+        }
+    }
+
+    fn materialized_for_read(&self) -> Cow<'_, Self> {
+        if self.pending.is_empty() {
+            Cow::Borrowed(self)
+        } else {
+            let mut copy = self.clone();
+            copy.flush().expect("BOOK_PRICE_PAGE_PENDING_FLUSH_FAILED");
+            Cow::Owned(copy)
+        }
+    }
+
+    pub(crate) fn flush(&mut self) -> Result<(), EntityKernelError> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let mut map = self.map.clone();
+        for (key, maybe_page) in &self.pending {
+            match maybe_page {
+                Some(page) => {
+                    let digest = page_digest(page)?;
+                    map = map
+                        .updated(key.clone(), page.clone(), digest)
+                        .map_err(|error| page_error(error.to_string()))?;
+                }
+                None => {
+                    if map.get(key).is_some() {
+                        map = map
+                            .removed(key)
+                            .map_err(|error| page_error(error.to_string()))?;
+                    }
+                }
+            }
+        }
+        self.map = map;
+        self.pending.clear();
+        Ok(())
+    }
+
+    fn flush_prefix(&mut self, prefix: &[u8]) -> Result<(), EntityKernelError> {
+        let keys: Vec<Vec<u8>> = self
+            .pending
+            .range(prefix.to_vec()..)
+            .take_while(|(key, _)| key.starts_with(prefix))
+            .map(|(key, _)| key.clone())
+            .collect();
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let mut map = self.map.clone();
+        for key in &keys {
+            if let Some(maybe_page) = self.pending.get(key) {
+                match maybe_page {
+                    Some(page) => {
+                        let digest = page_digest(page)?;
+                        map = map
+                            .updated(key.clone(), page.clone(), digest)
+                            .map_err(|error| page_error(error.to_string()))?;
+                    }
+                    None => {
+                        if map.get(key).is_some() {
+                            map = map
+                                .removed(key)
+                                .map_err(|error| page_error(error.to_string()))?;
+                        }
+                    }
+                }
+            }
+        }
+        self.map = map;
+        for key in &keys {
+            self.pending.remove(key);
+        }
+        Ok(())
+    }
+
+    fn get_page(&self, key: &[u8]) -> Option<BookPricePage> {
+        match self.pending.get(key) {
+            Some(maybe) => maybe.clone(),
+            None => self.map.get(key).cloned(),
         }
     }
 
     pub(crate) fn root_hash(&self) -> String {
-        hex_digest(&self.map.root_hash())
+        let resolved = self.materialized_for_read();
+        hex_digest(&resolved.map.root_hash())
     }
 
     pub(crate) fn restore(
@@ -332,10 +420,21 @@ impl BookPricePageTree {
                 .updated(key, page, digest)
                 .map_err(|error| page_error(error.to_string()))?;
         }
-        Ok((Self { map }, orders))
+        Ok((
+            Self {
+                map,
+                pending: BTreeMap::new(),
+            },
+            orders,
+        ))
     }
 
     pub(crate) fn snapshot(&self) -> Result<Vec<BookPricePageSnapshot>, EntityKernelError> {
+        if !self.pending.is_empty() {
+            let mut copy = self.clone();
+            copy.flush()?;
+            return copy.snapshot();
+        }
         self.map
             .iter()
             .map(|(key, page)| {
@@ -364,10 +463,41 @@ impl BookPricePageTree {
     }
 
     fn tail(
-        &self,
+        &mut self,
         price_ticks: &BigInt,
     ) -> Result<Option<(u16, BookPricePage)>, EntityKernelError> {
         let prefix = price_prefix(price_ticks)?;
+        if !self.pending.is_empty() {
+            let has_delete = self
+                .pending
+                .range(prefix.clone()..)
+                .take_while(|(key, _)| key.starts_with(&prefix))
+                .any(|(_, entry)| entry.is_none());
+            if has_delete {
+                self.flush_prefix(&prefix)?;
+            } else {
+                let pend_tail = self
+                    .pending
+                    .range(prefix.clone()..)
+                    .take_while(|(key, _)| key.starts_with(&prefix))
+                    .last()
+                    .and_then(|(key, entry)| entry.as_ref().map(|page| (key, page)));
+                if let Some((pend_key, pend_page)) = pend_tail {
+                    let pend_seq = page_sequence(pend_key)?;
+                    let map_tail = self
+                        .map
+                        .last_with_prefix(&prefix)
+                        .map(|(key, page)| Ok::<_, EntityKernelError>((page_sequence(key)?, page)))
+                        .transpose()?;
+                    return Ok(Some(match map_tail {
+                        Some((map_seq, map_page)) if map_seq > pend_seq => {
+                            (map_seq, map_page.clone())
+                        }
+                        _ => (pend_seq, pend_page.clone()),
+                    }));
+                }
+            }
+        }
         self.map
             .last_with_prefix(&prefix)
             .map(|(key, page)| Ok((page_sequence(key)?, page.clone())))
@@ -375,7 +505,7 @@ impl BookPricePageTree {
     }
 
     pub(crate) fn sequence_exhausted(
-        &self,
+        &mut self,
         price_ticks: &BigInt,
     ) -> Result<bool, EntityKernelError> {
         Ok(self.tail(price_ticks)?.is_some_and(|(sequence, page)| {
@@ -416,11 +546,7 @@ impl BookPricePageTree {
         page.total_qty_lots += &entry.qty_lots;
         page.slots[slot] = Some(entry);
         let key = page_key(price_ticks, sequence)?;
-        let digest = page_digest(&page)?;
-        self.map = self
-            .map
-            .updated(key, page, digest)
-            .map_err(|error| page_error(error.to_string()))?;
+        self.pending.insert(key, Some(page));
         Ok(BookPricePageLocation { sequence, slot })
     }
 
@@ -432,9 +558,7 @@ impl BookPricePageTree {
     ) -> Result<(), EntityKernelError> {
         let key = page_key(price_ticks, location.sequence)?;
         let mut page = self
-            .map
-            .get(&key)
-            .cloned()
+            .get_page(&key)
             .ok_or_else(|| page_error("BOOK_PAGE_LOCATION_MISMATCH"))?;
         let entry = page
             .slots
@@ -450,10 +574,7 @@ impl BookPricePageTree {
             .ok_or_else(|| page_error("BOOK_PAGE_LIVE_UNDERFLOW"))?;
         page.total_qty_lots -= entry.qty_lots;
         if page.live_count == 0 {
-            self.map = self
-                .map
-                .removed(&key)
-                .map_err(|error| page_error(error.to_string()))?;
+            self.pending.insert(key, None);
             return Ok(());
         }
         if location.slot == page.head_slot {
@@ -463,11 +584,7 @@ impl BookPricePageTree {
                 .position(Option::is_some)
                 .ok_or_else(|| page_error("BOOK_PAGE_AGGREGATE_INVALID"))?;
         }
-        let digest = page_digest(&page)?;
-        self.map = self
-            .map
-            .updated(key, page, digest)
-            .map_err(|error| page_error(error.to_string()))?;
+        self.pending.insert(key, Some(page));
         Ok(())
     }
 
@@ -483,9 +600,7 @@ impl BookPricePageTree {
         }
         let key = page_key(price_ticks, location.sequence)?;
         let mut page = self
-            .map
-            .get(&key)
-            .cloned()
+            .get_page(&key)
             .ok_or_else(|| page_error("BOOK_PAGE_LOCATION_MISMATCH"))?;
         let entry = page
             .slots
@@ -495,11 +610,7 @@ impl BookPricePageTree {
             .ok_or_else(|| page_error("BOOK_PAGE_LOCATION_MISMATCH"))?;
         page.total_qty_lots += next_qty_lots - &entry.qty_lots;
         entry.qty_lots = next_qty_lots.clone();
-        let digest = page_digest(&page)?;
-        self.map = self
-            .map
-            .updated(key, page, digest)
-            .map_err(|error| page_error(error.to_string()))?;
+        self.pending.insert(key, Some(page));
         Ok(())
     }
 }

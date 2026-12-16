@@ -480,7 +480,18 @@ describe('rscore staged wave decoder', () => {
       wire: RscoreWireValue[];
       verdict: Readonly<Record<string, unknown>>;
     }>> = [
-      { wire: [12], verdict: { kind: 'disputeApplied' } },
+      { wire: [12, ['withdrawn']], verdict: { kind: 'disputeApplied', events: ['withdrawn'] } },
+      {
+        wire: [16, ['late'], new Uint8Array(32).fill(1), new Uint8Array(32).fill(2), 7, true],
+        verdict: {
+          kind: 'frameRefused',
+          events: ['late'],
+          hash: `0x${'01'.repeat(32)}`,
+          proofBodyHash: `0x${'02'.repeat(32)}`,
+          nonce: 7,
+          proposerIsLeft: true,
+        },
+      },
       { wire: [13, 'bad dispute'], verdict: { kind: 'disputeRejected', reason: 'bad dispute' } },
       {
         wire: [14, ['refreshed']],

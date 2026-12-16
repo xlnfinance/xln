@@ -5,8 +5,8 @@ use thiserror::Error;
 
 use crate::entity_context_json::decode_entity_frame_context;
 use crate::{
-    RuntimeEntityFrameContext, RuntimeEntityInput, RuntimeEntityKey, RuntimeFrameContext,
-    RuntimeInput, RuntimeMempool, RuntimeTx, canonical_value_from_tagged_json,
+    FailedEntityProposal, RuntimeEntityFrameContext, RuntimeEntityInput, RuntimeEntityKey,
+    RuntimeFrameContext, RuntimeInput, RuntimeMempool, RuntimeTx, canonical_value_from_tagged_json,
 };
 
 use super::concrete::ExpectedEntityRoot;
@@ -80,7 +80,12 @@ fn validate_runtime_input_fields(value: &Map<String, Value>) -> Result<(), Concr
     for name in value.keys() {
         if !matches!(
             name.as_str(),
-            "runtimeTxs" | "entityInputs" | "jInputs" | "timestamp" | "queuedAt"
+            "runtimeTxs"
+                | "entityInputs"
+                | "jInputs"
+                | "timestamp"
+                | "queuedAt"
+                | "failedEntityProposals"
         ) {
             return Err(invalid(format!("RUNTIME_INPUT_FIELD:{name}")));
         }
@@ -91,6 +96,29 @@ fn validate_runtime_input_fields(value: &Map<String, Value>) -> Result<(), Concr
         }
     }
     Ok(())
+}
+
+pub(crate) fn decode_failed_entity_proposal(
+    value: &Value,
+    path: &str,
+) -> Result<FailedEntityProposal, ConcreteWalDecodeError> {
+    let entry = object(value, path)?;
+    exact_fields(
+        entry,
+        &["entityId", "signerId", "height", "txCount", "rejectedIndex"],
+        path,
+    )?;
+    let integer = |name: &str| safe_unsigned(&entry[name], &format!("{path}.{name}"));
+    Ok(FailedEntityProposal {
+        entity_id: digest(&entry["entityId"], &format!("{path}.entityId"))?,
+        signer_id: entry["signerId"]
+            .as_str()
+            .ok_or_else(|| invalid(format!("STRING:{path}.signerId")))?
+            .to_owned(),
+        height: integer("height")?,
+        tx_count: integer("txCount")?,
+        rejected_index: integer("rejectedIndex")?,
+    })
 }
 
 fn unsupported_kind(value: &Value, lane: &str, index: usize) -> String {
@@ -321,6 +349,14 @@ fn decode_runtime_tx(value: &Value, index: usize) -> Result<RuntimeTx, ConcreteW
         return Err(invalid(format!("RUNTIME_TX_UNSUPPORTED:{index}:{kind}")));
     }
     let mut fields = vec!["depositoryAddress", "chainId", "blockNumber"];
+    let registered_tokens = data
+        .get("registeredTokens")
+        .map(crate::j_import::decode_token_registry)
+        .transpose()
+        .map_err(|e| invalid(e.to_string()))?;
+    if registered_tokens.is_some() {
+        fields.push("registeredTokens");
+    }
     if data.get("disputeReferences").is_some() {
         fields.push("disputeReferences");
     }
@@ -340,6 +376,7 @@ fn decode_runtime_tx(value: &Value, index: usize) -> Result<RuntimeTx, ConcreteW
         return Err(invalid(format!("UNSIGNED:{data_path}.chainId")));
     }
     Ok(RuntimeTx::AdvanceJWatcherCursor {
+        registered_tokens,
         dispute_references: references,
         depository_address: address(
             &data["depositoryAddress"],
@@ -381,7 +418,6 @@ fn expected_entity_roots(
 /// native transitions exist; they are never carried through as opaque state.
 pub fn decode_concrete_runtime_wal_frame(
     source: &ConcreteWalSource,
-    finalized_j_height: u64,
 ) -> Result<DecodedRuntimeWalFrame, ConcreteWalDecodeError> {
     let frame = source.frame();
     let height = safe_unsigned(field(frame, "height", "frame")?, "frame.height")?;
@@ -401,6 +437,16 @@ pub fn decode_concrete_runtime_wal_frame(
                 .map_err(|error| invalid(format!("RUNTIME_TX:{height}:{index}:{error}")))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let failed_entity_proposals = match runtime_input_object.get("failedEntityProposals") {
+        None => Vec::new(),
+        Some(rows) => array(rows, "failedEntityProposals")?
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                decode_failed_entity_proposal(row, &format!("failedEntityProposals[{index}]"))
+            })
+            .collect::<Result<_, _>>()?,
+    };
     if let Some(j_inputs) = runtime_input_object.get("jInputs") {
         let rows = array(j_inputs, "frame.runtimeInput.jInputs")?;
         if let Some((index, input)) = rows.iter().enumerate().next() {
@@ -504,8 +550,8 @@ pub fn decode_concrete_runtime_wal_frame(
             entity_inputs,
             frame: RuntimeFrameContext {
                 timestamp,
-                finalized_j_height,
                 entity_contexts,
+                failed_entity_proposals,
             },
         },
         expected_accounts_root: None,
@@ -619,7 +665,6 @@ mod tests {
         let expected = vec![first.canonical().clone(), resident_row.canonical().clone()];
         let mut input = RuntimeInput::empty_frame(
             7,
-            0,
             [0x11; 32],
             "first",
             DeterministicContext::hlt_default(),
@@ -647,6 +692,43 @@ mod tests {
                 .collect::<Vec<_>>(),
             expected
         );
+    }
+
+    #[test]
+    fn registered_token_cursor_is_typed_and_preserves_full_asset_identity() {
+        let token = |id: u64, external: &str| {
+            json!({
+                "symbol":"NFT","name":"Position","decimals":0, "tokenType":2,
+                "address":format!("0x{}", "77".repeat(20)), "tokenId":id,
+                "externalTokenId":{"__xlnType":"BigInt","value":external}
+            })
+        };
+        let tx = |tokens: Value| {
+            json!({"type":"advanceJWatcherCursor","data":{
+                "chainId":31337,"depositoryAddress":format!("0x{}", "66".repeat(20)),
+                "blockNumber":0,"registeredTokens":tokens
+            }})
+        };
+        let row = tx(json!([token(1, "7"), token(2, "8")]));
+        let RuntimeTx::AdvanceJWatcherCursor {
+            registered_tokens: Some(tokens),
+            block_number: 0,
+            ..
+        } = decode_runtime_tx(&row, 0).unwrap()
+        else {
+            panic!("typed cursor required")
+        };
+        assert_eq!(
+            crate::j_import::encode_token_registry(&tokens),
+            row["data"]["registeredTokens"]
+        );
+        for invalid in [
+            json!([token(1, "7"), token(2, "7")]),
+            json!([token(1, "7"), token(1, "8")]),
+            json!(null),
+        ] {
+            assert!(decode_runtime_tx(&tx(invalid), 0).is_err());
+        }
     }
 
     #[test]

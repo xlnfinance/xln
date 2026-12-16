@@ -14,6 +14,22 @@ pub(crate) struct AccountJEventClaimAdmission {
     results: (ProofResult, ProofResult),
 }
 
+impl AccountJEventClaimAdmission {
+    pub(crate) fn events(&self) -> &[JurisdictionEvent] {
+        &self.events
+    }
+
+    /// The other side already holds this exact claim, so ours would finalize it.
+    pub(crate) const fn peer_claimed(&self, by_left: bool) -> bool {
+        let peer = if by_left {
+            &self.results.1
+        } else {
+            &self.results.0
+        };
+        matches!(peer, ProofResult::Member(_))
+    }
+}
+
 pub(crate) enum AccountJEventClaimAdmissionResult {
     Accepted(Box<AccountJEventClaimAdmission>),
     Rejected(ValidationRejection),

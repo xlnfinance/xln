@@ -242,6 +242,10 @@ impl<'a> Decoder<'a> {
 
     fn float(&mut self, bits: u64) -> Result<Value, StorageMessagePackError> {
         let value = f64::from_bits(bits);
+        // No canonical value holds a negative zero: read as 0, it would hash as another number.
+        if value == 0.0 && value.is_sign_negative() {
+            return Err(StorageMessagePackError::Number("-0".into()));
+        }
         if value.is_finite() && value.fract() == 0.0 && value.abs() <= JS_MAX_SAFE_INTEGER {
             if value >= 0.0 {
                 return Ok(Value::Number(Number::from(value as u64)));
@@ -308,7 +312,7 @@ impl<'a> Decoder<'a> {
                             offset: self.offset,
                             needed: 4,
                         })?;
-                float_value(f64::from(f32::from_bits(u32::from_be_bytes(raw))))
+                self.float(f64::from(f32::from_bits(u32::from_be_bytes(raw))).to_bits())
             }
             0xcb => {
                 let raw = self.fixed()?;
@@ -420,12 +424,6 @@ fn tagged(kind: &str, value: Value) -> Value {
     ]))
 }
 
-fn float_value(value: f64) -> Result<Value, StorageMessagePackError> {
-    Number::from_f64(value)
-        .map(Value::Number)
-        .ok_or_else(|| StorageMessagePackError::Number(value.to_string()))
-}
-
 fn bigint(value: BigInt) -> Value {
     tagged("BigInt", Value::String(value.to_string()))
 }
@@ -499,6 +497,16 @@ mod tests {
         assert_eq!(value["bigint"]["value"], "12345678901234567890");
         assert_eq!(value["map"]["__xlnType"], "Map");
         assert_eq!(value["set"]["__xlnType"], "Set");
+    }
+
+    /// Values that no canonical encoder writes: negative zero in both widths, and `undefined`.
+    #[test]
+    fn refuses_values_the_canonical_encoder_never_writes() {
+        for body in ["cb8000000000000000", "ca80000000", "d40000"] {
+            let mut payload = vec![STORAGE_MAGIC];
+            payload.extend(bytes(body));
+            assert!(decode_storage_payload(&payload).is_err(), "{body}");
+        }
     }
 
     #[test]

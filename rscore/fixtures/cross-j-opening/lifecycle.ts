@@ -26,7 +26,7 @@ import { computeCanonicalStateHashFromEnv } from '../../../core/node/storage/can
 import { TsAccountWorkerAuthority } from '../../../core/runtime/workers/account/provider';
 import { prepareRuntimeOutputRows } from '../../../core/node/storage/wal/outbox-payload';
 import { applyCertifiedEntityHeadPlan, buildCertifiedEntityHeadPlan } from '../../../core/entity/consensus/certified-head-plan';
-import type { EntityInput } from '../../../core/entity/types';
+import type { EntityInput, EntityState } from '../../../core/entity/types';
 import type { RoutedEntityInput, RuntimeReplica } from '../../../core/runtime/types';
 import type { CrossJurisdictionSwapRoute } from '../../../core/types/cross-jurisdiction';
 import {
@@ -36,13 +36,14 @@ import {
   makeJurisdiction,
   makeState,
   getTestAccountForWrite,
+  putTestAccountDelta,
   registerTestSigner,
 } from '../../../core/__tests__/helpers/cross-j';
 import { buildHltEntityEffectEvidence } from '../../../core/scripts/operations/hlt/replay/entity-effect-evidence';
 import { buildHltEntityFrameEventEvidenceFromEvents } from '../../../core/scripts/operations/hlt/replay/entity-frame-event-evidence';
 
-const SEED = 'cross-j-opening-lifecycle-v1';
-const TIMESTAMP = 10_000;
+export const SEED = 'cross-j-opening-lifecycle-v1';
+export const TIMESTAMP = 10_000;
 
 const registerRoute = (
   env: RuntimeReplica,
@@ -63,7 +64,7 @@ const installGenesis = (env: RuntimeReplica): void => {
   applyCertifiedEntityHeadPlan(env, buildCertifiedEntityHeadPlan(env));
 };
 
-type FixtureRuntime = Readonly<{
+export type FixtureRuntime = Readonly<{
   env: RuntimeReplica;
   accountAuthority: TsAccountWorkerAuthority;
   sourceEntityId: string;
@@ -83,6 +84,7 @@ const projectInitialRuntime = (env: RuntimeReplica) => ({
     jurisdiction: replica.state.config.jurisdiction,
     crossJurisdictionSwaps: [...(replica.state.crossJurisdictionSwaps ?? [])],
     crossJurisdictionAuthorizations: [...(replica.state.crossJurisdictionAuthorizations ?? [])],
+    ...(replica.state.jHistoryFinality ? { jHistoryFinality: replica.state.jHistoryFinality } : {}),
     accountsRoot: replica.state.accounts.rootHash(),
     entityRoot: computeCanonicalEntityConsensusStateHash(replica.state),
     sectionDigests: computeEntityConsensusSectionDigestsCold(replica.state),
@@ -92,17 +94,25 @@ const projectInitialRuntime = (env: RuntimeReplica) => ({
       depositoryAddress: account.state.domain.depositoryAddress,
       clauseEvaluatorAddress: requireAccountClauseEvaluatorAddress(env.state, account.state),
       watchSeed: account.state.watchSeed,
+      ...(account.mempool.length > 0 ? { mempool: account.mempool } : {}),
+      ...(account.state.locks.size > 0 ? { locks: [...account.state.locks.values()] } : {}),
       root: computeAccountStateRoot(account.state),
       entityLeaf: computeEntityAccountValueHash(account),
     })),
   })),
 });
 
-const buildFixtureRuntimes = (): Readonly<{
+/** Room for one opening on each Account, while two orders want it. */
+const CONTESTED_CREDIT = 1_500n;
+
+type HubShape = (source: EntityState, target: EntityState) => void;
+
+/** A `twoOrderCredit` adds a second order and bounds what each side can lock on every Account. */
+export const buildFixtureRuntimes = (twoOrderCredit?: bigint, shapeHubs?: HubShape): Readonly<{
   hub: FixtureRuntime;
   user: FixtureRuntime;
   route: CrossJurisdictionSwapRoute;
-  prepared: CrossJurisdictionSwapRoute;
+  prepared: CrossJurisdictionSwapRoute[];
   initial: Readonly<{
     hub: ReturnType<typeof projectInitialRuntime>;
     user: ReturnType<typeof projectInitialRuntime>;
@@ -157,8 +167,22 @@ const buildFixtureRuntimes = (): Readonly<{
   getTestAccountForWrite(targetUserState, targetHub).proofHeader.nextProofNonce = 1;
   sourceHubState.profile.isHub = true;
   targetHubState.profile.isHub = true;
-  const route = withCanonicalCrossJurisdictionRouteHash({
-    orderId: 'cross-j-opening-lifecycle-v1',
+  if (twoOrderCredit !== undefined) {
+    for (const account of [
+      getTestAccountForWrite(sourceHubState, sourceUser),
+      getTestAccountForWrite(targetHubState, targetUser),
+      getTestAccountForWrite(sourceUserState, sourceHub),
+      getTestAccountForWrite(targetUserState, targetHub),
+    ]) {
+      putTestAccountDelta(account, {
+        ...account.state.deltas.get(1)!,
+        leftCreditLimit: twoOrderCredit,
+        rightCreditLimit: twoOrderCredit,
+      });
+    }
+  }
+  const routeFor = (orderId: string) => withCanonicalCrossJurisdictionRouteHash({
+    orderId,
     makerEntityId: sourceUser,
     hubEntityId: sourceHub,
     bookOwnerEntityId: sourceHub,
@@ -176,9 +200,13 @@ const buildFixtureRuntimes = (): Readonly<{
     updatedAt: TIMESTAMP,
     expiresAt: 70_000,
   });
-  sourceHubState.crossJurisdictionSwaps?.set(route.orderId, route);
-  sourceUserState.crossJurisdictionAuthorizations = new Map([[route.orderId, cloneCrossJurisdictionRoute(route)]]);
-  targetUserState.crossJurisdictionAuthorizations = new Map([[route.orderId, cloneCrossJurisdictionRoute(route)]]);
+  const route = routeFor('cross-j-opening-lifecycle-v1');
+  const routes = twoOrderCredit !== undefined ? [route, routeFor('cross-j-opening-lifecycle-v1-later')] : [route];
+  const authorizations = () => new Map(routes.map(row => [row.orderId, cloneCrossJurisdictionRoute(row)]));
+  for (const row of routes) sourceHubState.crossJurisdictionSwaps?.set(row.orderId, row);
+  sourceUserState.crossJurisdictionAuthorizations = authorizations();
+  targetUserState.crossJurisdictionAuthorizations = authorizations();
+  shapeHubs?.(sourceHubState, targetHubState);
   addReplica(hubEnv, sourceHubState, sourceHubSigner);
   addReplica(hubEnv, targetHubState, targetHubSigner);
   addReplica(userEnv, sourceUserState, sourceUserSigner);
@@ -193,7 +221,7 @@ const buildFixtureRuntimes = (): Readonly<{
     hub: { env: hubEnv, accountAuthority: hubAccountAuthority, sourceEntityId: sourceHub, sourceSignerId: sourceHubSigner, targetEntityId: targetHub, targetSignerId: targetHubSigner },
     user: { env: userEnv, accountAuthority: userAccountAuthority, sourceEntityId: sourceUser, sourceSignerId: sourceUserSigner, targetEntityId: targetUser, targetSignerId: targetUserSigner },
     route,
-    prepared: buildPreparedCrossJurisdictionRoute(route, { runtimeSeed: SEED, now: TIMESTAMP }),
+    prepared: routes.map(row => buildPreparedCrossJurisdictionRoute(row, { runtimeSeed: SEED, now: TIMESTAMP })),
     initial: {
       hub: projectInitialRuntime(hubEnv),
       user: projectInitialRuntime(userEnv),
@@ -310,7 +338,7 @@ const executeFrame = async (
   };
 };
 
-const bindOutputsForWal = (
+export const bindOutputsForWal = (
   outputs: readonly RoutedEntityInput[],
   source: RuntimeReplica,
   target: RuntimeReplica,
@@ -323,7 +351,7 @@ const bindOutputsForWal = (
   }));
 };
 
-const withSourceFrame = (
+export const withSourceFrame = (
   outputs: readonly RoutedEntityInput[],
   source: RuntimeReplica,
   target: RuntimeReplica,
@@ -339,14 +367,51 @@ const withSourceFrame = (
   }));
 };
 
+export const materializeInput = (hub: FixtureRuntime, routes: readonly CrossJurisdictionSwapRoute[]): EntityInput => ({
+  entityId: hub.sourceEntityId,
+  signerId: hub.sourceSignerId,
+  entityTxs: routes.map(route => ({
+    type: 'materializeCrossJurisdictionSwap',
+    data: { proposerSignerId: hub.sourceSignerId, route },
+  })),
+});
+
+/**
+ * Two orders, room for one. An ordinary wake must open only the first. When the
+ * second is materialized anyway, registration must refuse it, whether the first
+ * lock is staged in the same Entity frame or waits for the peer's ACK.
+ */
+export const executeCrossJContestedOpeningVector = async () => {
+  const cases = [];
+  for (const forced of [false, true]) {
+    const { hub, user, route, prepared, initial } = buildFixtureRuntimes(CONTESTED_CREDIT);
+    const inputs = forced ? [prepared] : [[], prepared.slice(1)];
+    const frames = [];
+    for (const routes of inputs) {
+      frames.push((await executeFrame(hub.env, [materializeInput(hub, routes)], user.env)).projection);
+    }
+    cases.push({
+      name: forced ? 'refused-behind-a-staged-lock' : 'wake-opens-one-then-refused-behind-a-pending-lock',
+      setup: {
+        seed: SEED,
+        timestamp: TIMESTAMP,
+        route,
+        creditLimit: CONTESTED_CREDIT.toString(),
+        initial,
+        hubRuntimeId: hub.env.runtimeId,
+        userRuntimeId: user.env.runtimeId,
+      },
+      frames,
+    });
+    await hub.accountAuthority.close();
+    await user.accountAuthority.close();
+  }
+  return { version: 1, canonicalSource: 'TypeScript Runtime cross-J opening under contested capacity', cases };
+};
+
 export const executeCrossJOpeningLifecycleVector = async () => {
   const { hub, user, route, prepared, initial } = buildFixtureRuntimes();
-  const materializeInput: EntityInput = {
-    entityId: hub.sourceEntityId,
-    signerId: hub.sourceSignerId,
-    entityTxs: [{ type: 'materializeCrossJurisdictionSwap', data: { proposerSignerId: hub.sourceSignerId, route: prepared } }],
-  };
-  const opening = await executeFrame(hub.env, [materializeInput], user.env);
+  const opening = await executeFrame(hub.env, [materializeInput(hub, prepared)], user.env);
   const proposals = withSourceFrame(opening.result.entityOutbox, hub.env, user.env);
   const preparedProposals = await admitAtomicCrossJAccountInputs(user.env, proposals, false);
   const proposalPair = selectPotentialCrossJAccountInputPairs(preparedProposals.inputs)[0];

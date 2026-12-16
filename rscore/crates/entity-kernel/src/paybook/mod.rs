@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_bigint::BigInt;
+use xln_rscore_batch::{AccountId, SecretDueAccount};
 use xln_rscore_engine::{
-    AccountOutput, AccountTx, DeliveryMode, HtlcLockTx, HtlcResolveOutcome, HtlcResolveTx,
+    ACCOUNT_MEMPOOL_SIZE, AccountOutput, AccountTx, DeliveryMode, HtlcLockTx, HtlcResolveOutcome,
+    HtlcResolveTx,
 };
-use xln_rscore_protocol::{PersistentRadixMutation, SlotWork};
+use xln_rscore_protocol::{PersistentRadixMutation, SlotWork, hex_util::decode_hex_array_ascii};
 
 use crate::commitment::{canonical_paybook_entry, consensus_digest_bytes};
 use crate::types::{
@@ -13,28 +15,138 @@ use crate::types::{
 };
 use crate::{DeterministicContext, EntityKernelError, OrderedAccountCommit};
 
-const MIN_TIMELOCK_DELTA_MS: u64 = 10_000;
 pub(crate) const SECRET_ACK_TIMEOUT_MS: u64 = 120_000;
 
-/// A routed inbound refund waits for complete downstream reveal coverage.
-pub fn inbound_payment_timeout_blocked(
+/// Whether this Entity must not sign a timeout for the lock now.
+///
+/// Parity target: `paymentTimeoutHoldReason` (core/books/pay/lifecycle.ts). The
+/// originator never signs one: its peer may still wait for an offline recipient
+/// and must then refuse, so the frame would stay pending and block the Account.
+/// That peer cancels by its own wake once it owes nothing downstream. A routed
+/// inbound refund waits for complete downstream reveal coverage.
+pub fn payment_timeout_held(
     route: &PaybookEntry,
     counterparty: &str,
     outbound_lock_live: bool,
 ) -> bool {
     // Registry expiry is timestamp-based, while certified J coverage has only
     // height. Never infer that the on-chain reveal window closed from height.
-    route.inbound_entity.as_deref() == Some(counterparty)
-        && (route.secret.is_some() || outbound_lock_live)
+    (route.originated && route.outbound_entity.as_deref() == Some(counterparty))
+        || (route.inbound_entity.as_deref() == Some(counterparty)
+            && (route.secret.is_some() || outbound_lock_live))
 }
 
 /// Same derived wake as TS: a withheld ACK cannot spend the signed lock's reserve.
-pub fn secret_ack_trigger_at(deadline: u64, started_at: u64, timelock: Option<u64>) -> u64 {
+fn secret_ack_trigger_at(
+    deadline: u64,
+    started_at: u64,
+    timelock: Option<u64>,
+    reserve_ms: u64,
+) -> u64 {
     timelock.map_or(deadline, |expires| {
         deadline
-            .min(expires.saturating_sub(xln_rscore_engine::HTLC_ENFORCEMENT_RESERVE_MS))
+            .min(expires.saturating_sub(reserve_ms))
             .max(started_at)
     })
+}
+
+/// A known secret that must act, and when.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DueSecret {
+    pub trigger_at: u64,
+    pub hashlock: String,
+    pub(crate) counterparty: String,
+    pub(crate) action: SecretAction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SecretAction {
+    /// The lock is gone: the route ends.
+    Terminate,
+    /// The peer withholds its ACK.
+    Dispute,
+    /// The dispute counts this payment only if its secret is on chain in time.
+    Reveal([u8; 32]),
+}
+
+/// An inbound payment whose secret we know and whose peer has not answered yet
+/// (TS `isSecretAckPendingPayment`).
+struct SecretAckWait<'a> {
+    peer: &'a str,
+    secret: &'a str,
+    started_at: u64,
+    deadline: u64,
+}
+
+impl<'a> SecretAckWait<'a> {
+    fn of(entry: &'a PaybookEntry) -> Option<Self> {
+        let wait = Self {
+            peer: entry.inbound_entity.as_deref()?,
+            secret: entry.secret.as_deref()?,
+            started_at: entry.secret_ack_started_at?,
+            deadline: entry.secret_ack_deadline_at?,
+        };
+        (entry.secret_ack_pending && wait.deadline >= wait.started_at).then_some(wait)
+    }
+
+    /// TS `secretDueAt`. In a dispute the secret leaves this set once it waits in
+    /// the draft or in flight, so each one is paid for once and nothing polls.
+    fn due(
+        &self,
+        state: &EntityStateSlice,
+        entry: &PaybookEntry,
+        account: &SecretDueAccount,
+        reserve_ms: u64,
+    ) -> Result<Option<(u64, SecretAction)>, EntityKernelError> {
+        let timelock = account.timelocks.get(&entry.hashlock).copied();
+        if account.owes_ack {
+            let at = secret_ack_trigger_at(self.deadline, self.started_at, timelock, reserve_ms);
+            let action = match timelock {
+                Some(_) => SecretAction::Dispute,
+                None => SecretAction::Terminate,
+            };
+            return Ok(Some((at, action)));
+        }
+        if !account.dispute_on_chain
+            || entry.revealed_on_chain
+            || timelock.is_none_or(|timelock| timelock <= state.timestamp)
+        {
+            return Ok(None);
+        }
+        let secret = decode_hex_array_ascii::<32>(&self.secret.to_ascii_lowercase())
+            .ok_or_else(|| EntityKernelError::htlc("PAYBOOK_SECRET_INVALID"))?;
+        let queued = state.j_batch_state.as_ref().is_some_and(|j_state| {
+            let sent = j_state.sent_batch.as_ref().map(|sent| &sent.batch);
+            std::iter::once(&j_state.batch)
+                .chain(sent)
+                .flat_map(|batch| &batch.reveal_secrets)
+                .any(|reveal| reveal.secret == secret)
+        });
+        Ok((!queued).then_some((self.started_at, SecretAction::Reveal(secret))))
+    }
+}
+
+/// The inbound locks whose Accounts decide what the waiting secrets must do.
+pub fn waiting_secret_locks(
+    state: &EntityStateSlice,
+) -> Result<Vec<(AccountId, Vec<String>)>, EntityKernelError> {
+    PaybookChanges::default().waiting_secret_locks(state)
+}
+
+/// Secrets of the committed Paybook that must act at or before `now`.
+pub fn due_secrets(
+    state: &EntityStateSlice,
+    now: u64,
+    accounts: &BTreeMap<AccountId, SecretDueAccount>,
+    reserve_ms: u64,
+) -> Result<Vec<DueSecret>, EntityKernelError> {
+    PaybookChanges::default().due_secrets(state, now, accounts, reserve_ms)
+}
+
+fn peer_account(peer: &str) -> Result<AccountId, EntityKernelError> {
+    decode_hex_array_ascii::<32>(peer)
+        .map(AccountId::from_bytes)
+        .ok_or_else(|| EntityKernelError::htlc("PAYBOOK_INBOUND_ENTITY_INVALID"))
 }
 
 /// Paybook paths are the raw 32-byte hashlock. A length-prefixed text key puts
@@ -112,50 +224,67 @@ impl PaybookChanges {
         Ok(entry)
     }
 
-    /// Secret-ack waits whose deadline is at or before `now`, frame-local
-    /// writes included, in (deadline, hashlock) order: the key the hook map
-    /// used to drain `htlc-secret-ack:<hashlock>` by. Mirrors TS
-    /// `collectDerivedDeadlines` / `isSecretAckPendingPayment`.
-    pub(crate) fn due_secret_acks(
+    /// Every entry with the writes of this frame.
+    fn entries<'a>(
+        &'a self,
+        state: &'a EntityStateSlice,
+    ) -> impl Iterator<Item = &'a PaybookEntry> {
+        state
+            .paybook
+            .entries
+            .iter()
+            .filter(|(key, _)| !self.pending.contains_key(*key))
+            .map(|(_, entry)| entry)
+            .chain(self.pending.values().flatten())
+    }
+
+    pub(crate) fn waiting_secret_locks(
+        &self,
+        state: &EntityStateSlice,
+    ) -> Result<Vec<(AccountId, Vec<String>)>, EntityKernelError> {
+        let mut locks = BTreeMap::<AccountId, Vec<String>>::new();
+        for entry in self.entries(state) {
+            let Some(wait) = SecretAckWait::of(entry) else {
+                continue;
+            };
+            if state.known_accounts.contains(wait.peer) {
+                let account = locks.entry(peer_account(wait.peer)?).or_default();
+                account.push(entry.hashlock.clone());
+            }
+        }
+        Ok(locks.into_iter().collect())
+    }
+
+    /// In (trigger, hashlock) order, the order in which a wake drains them.
+    pub(crate) fn due_secrets(
         &self,
         state: &EntityStateSlice,
         now: u64,
-        lock_deadlines: &BTreeMap<(String, String), u64>,
-    ) -> Result<Vec<(u64, String, String)>, EntityKernelError> {
+        accounts: &BTreeMap<AccountId, SecretDueAccount>,
+        reserve_ms: u64,
+    ) -> Result<Vec<DueSecret>, EntityKernelError> {
         let mut due = Vec::new();
-        let mut consider = |entry: &PaybookEntry| {
-            let (Some(counterparty), Some(deadline), Some(started_at)) = (
-                entry.inbound_entity.as_ref(),
-                entry.secret_ack_deadline_at,
-                entry.secret_ack_started_at,
-            ) else {
-                return;
+        for entry in self.entries(state) {
+            let Some(wait) = SecretAckWait::of(entry) else {
+                continue;
             };
-            let trigger_at = secret_ack_trigger_at(
-                deadline,
-                started_at,
-                lock_deadlines
-                    .get(&(counterparty.clone(), entry.hashlock.clone()))
-                    .copied(),
-            );
-            if entry.secret_ack_pending
-                && entry.secret.is_some()
-                && deadline >= started_at
+            let Some(account) = accounts.get(&peer_account(wait.peer)?) else {
+                continue;
+            };
+            if let Some((trigger_at, action)) = wait.due(state, entry, account, reserve_ms)?
                 && trigger_at <= now
             {
-                due.push((trigger_at, entry.hashlock.clone(), counterparty.clone()));
+                due.push(DueSecret {
+                    trigger_at,
+                    hashlock: entry.hashlock.clone(),
+                    counterparty: wait.peer.to_string(),
+                    action,
+                });
             }
-        };
-        for (key, entry) in state.paybook.entries.iter() {
-            if self.pending.contains_key(key) {
-                continue;
-            }
-            consider(entry);
         }
-        for entry in self.pending.values().flatten() {
-            consider(entry);
-        }
-        due.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        due.sort_by(|left, right| {
+            (left.trigger_at, &left.hashlock).cmp(&(right.trigger_at, &right.hashlock))
+        });
         Ok(due)
     }
 
@@ -309,6 +438,40 @@ fn prepared_key(commit: &OrderedAccountCommit, lock_id: &str) -> (String, String
     (commit.frame_state_hash.clone(), lock_id.to_string())
 }
 
+/// The Account a committed inbound lock will be forwarded to.
+pub(crate) fn forward_hop<'a>(
+    commit: &OrderedAccountCommit,
+    lock: &HtlcLockTx,
+    context: &'a DeterministicContext,
+) -> Option<&'a str> {
+    let prepared = context
+        .prepared_htlcs
+        .get(&prepared_key(commit, &lock.lock_id))?;
+    match &prepared.outcome {
+        HtlcPreparedOutcome::Forward {
+            next_hop_entity_id, ..
+        } => Some(next_hop_entity_id),
+        _ => None,
+    }
+}
+
+/// TS `next_hop_busy`: overflowing the hop's mempool later would reject the
+/// whole Entity frame. Everything this Account input staged (from
+/// `staged_before` on) counts, whatever its target; earlier work of the Entity
+/// frame counts when it is for this hop, and is scanned only near the limit.
+fn next_hop_busy(
+    next_hop: &str,
+    outstanding: usize,
+    account_txs: &[TargetedAccountTx],
+    staged_before: usize,
+) -> bool {
+    outstanding + account_txs.len() >= ACCOUNT_MEMPOOL_SIZE && {
+        let (earlier, own) = account_txs.split_at(staged_before);
+        let earlier = earlier.iter().filter(|(id, _)| id == next_hop).count();
+        outstanding + earlier + own.len() >= ACCOUNT_MEMPOOL_SIZE
+    }
+}
+
 fn validate_binding<'a>(
     commit: &OrderedAccountCommit,
     tx: &HtlcLockTx,
@@ -417,6 +580,7 @@ fn apply_final_prepared(
             secret_ack_pending: false,
             secret_ack_started_at: None,
             secret_ack_deadline_at: None,
+            revealed_on_chain: false,
             pending_fee: None,
             created_timestamp: state.timestamp,
         })?;
@@ -454,10 +618,12 @@ fn apply_forward_prepared(
     paybook: &mut PaybookChanges,
     commit: &OrderedAccountCommit,
     tx: &HtlcLockTx,
-    block_time_ms: Option<u64>,
+    payment: crate::PaymentTiming,
     next_hop: &str,
     forward_amount: &BigInt,
     inner_envelope: &xln_rscore_engine::OpaqueHtlcCiphertext,
+    views: &BTreeMap<String, crate::LocalAccountFinancialView>,
+    staged_before: usize,
     effects: &mut PaybookEffects<'_>,
 ) -> Result<(), EntityKernelError> {
     if !state.known_accounts.contains(next_hop) {
@@ -465,15 +631,13 @@ fn apply_forward_prepared(
             account_id: next_hop.to_string(),
         });
     }
-    let timelock = &tx.timelock - BigInt::from(MIN_TIMELOCK_DELTA_MS);
+    let timelock = &tx.timelock - BigInt::from(payment.margins.hop_delta_ms);
     let reveal = tx
         .reveal_before_height
         .checked_sub(
-            crate::payment_reveal_height_delta_blocks(
-                block_time_ms
-                    .ok_or_else(|| EntityKernelError::htlc("PAYMENT_BLOCK_TIME_INVALID"))?,
-            )
-            .ok_or_else(|| EntityKernelError::htlc("PAYMENT_BLOCK_TIME_INVALID"))?,
+            payment
+                .reveal_height_delta_blocks()
+                .ok_or_else(|| EntityKernelError::htlc("PAYMENT_BLOCK_TIME_INVALID"))?,
         )
         .ok_or_else(|| EntityKernelError::htlc("HTLC_FORWARD_REVEAL_UNDERFLOW"))?;
     if timelock <= BigInt::from(0)
@@ -483,6 +647,17 @@ fn apply_forward_prepared(
         return Err(EntityKernelError::htlc(
             "HTLC_FORWARD_AMOUNT_OR_TIME_INVALID",
         ));
+    }
+    // Every Account known before this frame has a view; a new one holds nothing.
+    let outstanding = views.get(next_hop).map_or(0, |view| view.outstanding_txs);
+    if next_hop_busy(next_hop, outstanding, effects.account_txs, staged_before) {
+        queue_error(
+            effects,
+            &commit.account_id,
+            &tx.lock_id,
+            "next_hop_busy".to_string(),
+        );
+        return Ok(());
     }
     let lock_id = tx.hashlock.as_str().to_string();
     paybook.put(PaybookEntry {
@@ -500,6 +675,7 @@ fn apply_forward_prepared(
         secret_ack_pending: false,
         secret_ack_started_at: None,
         secret_ack_deadline_at: None,
+        revealed_on_chain: false,
         pending_fee: Some(&tx.amount - forward_amount),
         created_timestamp: state.timestamp,
     })?;
@@ -525,6 +701,10 @@ fn apply_forward_prepared(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the paybook transition keeps the Account commit and every output sink explicit"
+)]
 pub(crate) fn committed_htlc_lock(
     state: &mut EntityStateSlice,
     paybook: &mut PaybookChanges,
@@ -532,6 +712,8 @@ pub(crate) fn committed_htlc_lock(
     tx: &HtlcLockTx,
     context: &DeterministicContext,
     consumed: &mut BTreeSet<(String, String)>,
+    views: &BTreeMap<String, crate::LocalAccountFinancialView>,
+    staged_before: usize,
     effects: &mut PaybookEffects<'_>,
 ) -> Result<(), EntityKernelError> {
     if !commit.committed_via_new_frame || tx.envelope.is_none() {
@@ -549,10 +731,17 @@ pub(crate) fn committed_htlc_lock(
         });
     }
     let prepared = validate_binding(commit, tx, &state.entity_id, context)?;
+    // The payee knows our hashlock and secret. Without equal token and amount it
+    // could send one unit back and have our full payment reported as received.
     let closes_self_cycle = matches!(prepared.outcome, HtlcPreparedOutcome::Final { .. })
         && paybook
             .entry(state, tx.hashlock.as_str())?
-            .is_some_and(|route| route.originated && route.inbound_entity.is_none());
+            .is_some_and(|route| {
+                route.originated
+                    && route.inbound_entity.is_none()
+                    && route.token_id == Some(tx.token_id.get())
+                    && route.amount.as_ref() == Some(&tx.amount)
+            });
     if paybook.entry(state, tx.hashlock.as_str())?.is_some() && !closes_self_cycle {
         queue_error(
             effects,
@@ -590,10 +779,12 @@ pub(crate) fn committed_htlc_lock(
             paybook,
             commit,
             tx,
-            context.block_time_ms,
+            context.payment,
             next_hop_entity_id,
             forward_amount,
             inner_envelope,
+            views,
+            staged_before,
             effects,
         ),
     }
@@ -703,6 +894,37 @@ pub(crate) fn committed_htlc_resolve(
     Ok(())
 }
 
+impl PaybookEntry {
+    /// The payer must settle with the preimage in time, or this Entity disputes.
+    /// The deadline lives on the entry; the wake derives from it.
+    fn arm_secret_ack(&mut self, now: u64) -> Result<(), EntityKernelError> {
+        let deadline = now
+            .checked_add(SECRET_ACK_TIMEOUT_MS)
+            .ok_or_else(|| EntityKernelError::htlc("HTLC_SECRET_ACK_DEADLINE_OVERFLOW"))?;
+        self.secret_ack_pending = true;
+        self.secret_ack_started_at = Some(now);
+        self.secret_ack_deadline_at = Some(deadline);
+        Ok(())
+    }
+
+    /// Keep the preimage and earn the fee of this payment. Returns the Account
+    /// that pays against the preimage, if any.
+    pub(crate) fn learn_secret(
+        &mut self,
+        secret: &str,
+        state: &mut EntityStateSlice,
+    ) -> Result<Option<String>, EntityKernelError> {
+        self.secret = Some(secret.to_string());
+        if let Some(fee) = self.pending_fee.take_if(|fee| *fee != BigInt::from(0)) {
+            state.paybook.fees_earned += fee;
+        }
+        if self.inbound_entity.is_some() {
+            self.arm_secret_ack(state.timestamp)?;
+        }
+        Ok(self.inbound_entity.clone())
+    }
+}
+
 pub(crate) fn revealed_secret_followup(
     state: &mut EntityStateSlice,
     paybook: &mut PaybookChanges,
@@ -724,27 +946,8 @@ pub(crate) fn revealed_secret_followup(
     if route.secret.is_some() {
         return Ok(());
     }
-    route.secret = Some(secret.clone());
-    if route
-        .pending_fee
-        .as_ref()
-        .is_some_and(|fee| fee != &BigInt::from(0))
-    {
-        let fee = route
-            .pending_fee
-            .take()
-            .ok_or_else(|| EntityKernelError::htlc("HTLC_PENDING_FEE_MISSING"))?;
-        state.paybook.fees_earned += fee;
-    }
-    if let Some(account) = route.inbound_entity.clone() {
+    if let Some(account) = route.learn_secret(secret, state)? {
         queue_secret(effects, &account, hashlock, secret);
-        route.secret_ack_pending = true;
-        route.secret_ack_started_at = Some(timestamp);
-        let deadline = timestamp
-            .checked_add(SECRET_ACK_TIMEOUT_MS)
-            .ok_or_else(|| EntityKernelError::htlc("HTLC_SECRET_ACK_DEADLINE_OVERFLOW"))?;
-        // The deadline lives on the entry; the wake derives from it.
-        route.secret_ack_deadline_at = Some(deadline);
         return paybook.put(route);
     }
     effects.outputs.push(EntityKernelOutput::HtlcFinalized {
@@ -800,6 +1003,7 @@ pub(crate) fn dispute_evidence_secret(
         secret_ack_pending: false,
         secret_ack_started_at: None,
         secret_ack_deadline_at: None,
+        revealed_on_chain: false,
         pending_fee: None,
         created_timestamp: state.timestamp,
     });
@@ -838,13 +1042,7 @@ pub(crate) fn dispute_evidence_secret(
     route.secret = Some(secret.to_string());
     if local_sent_lock && let Some(inbound) = route.inbound_entity.clone() {
         queue_secret(effects, &inbound, hashlock, secret);
-        route.secret_ack_pending = true;
-        route.secret_ack_started_at = Some(state.timestamp);
-        let deadline = state
-            .timestamp
-            .checked_add(SECRET_ACK_TIMEOUT_MS)
-            .ok_or_else(|| EntityKernelError::htlc("HTLC_SECRET_ACK_DEADLINE_OVERFLOW"))?;
-        route.secret_ack_deadline_at = Some(deadline);
+        route.arm_secret_ack(state.timestamp)?;
     }
     paybook.put(route)
 }
@@ -893,28 +1091,27 @@ mod key_tests {
     use num_bigint::BigInt;
     use sha3::{Digest as _, Keccak256};
     use xln_rscore_batch::ResidentAccountFinancialView;
-    use xln_rscore_engine::{HtlcHashlock, HtlcLock, Side, TokenId};
+    use xln_rscore_engine::{HtlcHashlock, HtlcLock, HtlcLockTx, Side, TokenId};
 
-    use super::{PaybookChanges, PaybookEffects, dispute_evidence_secret, paybook_key};
+    use super::{
+        AccountTx, HtlcResolveOutcome, PaybookChanges, PaybookEffects, dispute_evidence_secret,
+        paybook_key,
+    };
     use crate::{
         CrontabState, EntityKernelOutput, EntityStateSlice, LocalAccountFinancialView,
         PaybookEntry, PaybookState,
     };
 
-    #[test]
-    fn fixpay_3_final_recipient_persists_secret_before_withheld_ack() {
-        use crate::{JurisdictionScope, OrderedAccountCommit};
-        use xln_rscore_engine::{AccountDomain, DepositoryAddress, HtlcLockTx};
-        let (hashlock, secret) = evidence();
-        let mut state = EntityStateSlice::empty("local", 1_000);
-        let commit = OrderedAccountCommit {
+    fn inbound_lock(hashlock: &str) -> (crate::OrderedAccountCommit, HtlcLockTx) {
+        use xln_rscore_engine::{AccountDomain, DepositoryAddress};
+        let commit = crate::OrderedAccountCommit {
             account_id: "payer".into(),
             domain: AccountDomain::new(
                 31337,
                 DepositoryAddress::parse(&format!("0x{}", "11".repeat(20))).unwrap(),
             )
             .unwrap(),
-            scope: JurisdictionScope::Same,
+            scope: crate::JurisdictionScope::Same,
             committed_via_new_frame: true,
             frame_state_hash: "frame".into(),
             frame_height: 1,
@@ -923,15 +1120,25 @@ mod key_tests {
             transitions: vec![],
         };
         let tx = HtlcLockTx {
-            lock_id: hashlock.clone(),
-            hashlock: HtlcHashlock::parse(&hashlock).unwrap(),
+            lock_id: hashlock.into(),
+            hashlock: HtlcHashlock::parse(hashlock).unwrap(),
             timelock: 100_000.into(),
             reveal_before_height: 100,
             amount: 50.into(),
             token_id: TokenId::new(1).unwrap(),
             delivery_mode: None,
-            envelope: None,
+            envelope: Some(
+                xln_rscore_engine::OpaqueHtlcCiphertext::from_packed(vec![7; 96]).unwrap(),
+            ),
         };
+        (commit, tx)
+    }
+
+    #[test]
+    fn fixpay_3_final_recipient_persists_secret_before_withheld_ack() {
+        let (hashlock, secret) = evidence();
+        let mut state = EntityStateSlice::empty("local", 1_000);
+        let (commit, tx) = inbound_lock(&hashlock);
         let mut changes = PaybookChanges::default();
         let mut txs = vec![];
         let mut outputs = vec![];
@@ -957,20 +1164,135 @@ mod key_tests {
     }
 
     #[test]
+    fn next_hop_busy_counts_this_input_whole_and_earlier_work_per_hop() {
+        use xln_rscore_engine::{ACCOUNT_MEMPOOL_SIZE as MAX, AccountTx};
+        let staged = ["hop", "other", "other"].map(|id| {
+            let tx = AccountTx::SwapCancelRequest {
+                offer_id: "x".into(),
+            };
+            (id.to_string(), tx)
+        });
+        // (outstanding, txs staged before this input, busy)
+        for (outstanding, before, busy) in [
+            (MAX - 4, 0, false),
+            (MAX - 3, 0, true),
+            (MAX - 3, 2, false),
+            (MAX - 2, 2, true),
+            (MAX - 2, 3, false),
+            (MAX - 1, 3, true),
+        ] {
+            assert_eq!(
+                super::next_hop_busy("hop", outstanding, &staged, before),
+                busy
+            );
+        }
+    }
+
+    #[test]
     fn secret_ack_wake_preserves_signed_enforcement_reserve() {
         assert_eq!(
-            super::secret_ack_trigger_at(170_000, 50_000, Some(90_000)),
+            super::secret_ack_trigger_at(170_000, 50_000, Some(90_000), 30_000),
             60_000
         );
         assert_eq!(
-            super::secret_ack_trigger_at(170_000, 70_000, Some(90_000)),
+            super::secret_ack_trigger_at(170_000, 70_000, Some(90_000), 30_000),
             70_000
         );
         assert_eq!(
-            super::secret_ack_trigger_at(170_000, 50_000, Some(300_000)),
+            super::secret_ack_trigger_at(170_000, 50_000, Some(300_000), 30_000),
             170_000
         );
-        assert_eq!(super::secret_ack_trigger_at(170_000, 50_000, None), 170_000);
+        assert_eq!(
+            super::secret_ack_trigger_at(170_000, 50_000, None, 30_000),
+            170_000
+        );
+    }
+
+    /// TS "a disputing starter reveals a secret on chain once, right behind a batch in flight".
+    #[test]
+    fn a_disputed_payment_asks_for_one_reveal_while_its_lock_is_open() {
+        use super::{SecretAction, SecretDueAccount};
+        use crate::j_batch::{JBatch, JBatchState, SecretReveal, SentJBatch};
+        const SECRET: [u8; 32] = [0x61; 32];
+        let (hashlock, secret) = evidence();
+        let peer = format!("0x{}", "12".repeat(32));
+        let waiting = |revealed_on_chain| PaybookEntry {
+            secret: Some(secret.clone()),
+            secret_ack_pending: true,
+            secret_ack_started_at: Some(40_000),
+            secret_ack_deadline_at: Some(160_000),
+            revealed_on_chain,
+            ..route(&hashlock, Some(&peer))
+        };
+        let batch = || JBatch {
+            reveal_secrets: vec![SecretReveal {
+                transformer: [0x44; 20],
+                secret: SECRET,
+            }],
+            ..JBatch::default()
+        };
+        let draft = JBatchState {
+            batch: batch(),
+            ..JBatchState::default()
+        };
+        let in_flight = JBatchState {
+            sent_batch: Some(SentJBatch {
+                batch: batch(),
+                batch_hash: [0; 32],
+                encoded_batch: Vec::new(),
+                entity_nonce: 1,
+                first_submitted_at: 0,
+                last_submitted_at: 0,
+                submit_attempts: 0,
+                fee_overrides: None,
+                transaction_hash: None,
+                last_failure: None,
+                terminal_failure: None,
+            }),
+            ..JBatchState::default()
+        };
+        let recovery = JBatchState {
+            recovery_batches: vec![batch()],
+            ..JBatchState::default()
+        };
+        let reveal = Some((40_000, SecretAction::Reveal(SECRET)));
+        // (dispute on chain, revealed, timelock, batches, due)
+        for (index, (dispute_on_chain, revealed, timelock, batches, due)) in [
+            (true, false, Some(50_001), None, reveal),
+            (true, false, Some(50_001), Some(recovery), reveal),
+            (true, false, Some(50_001), Some(draft), None),
+            (true, false, Some(50_001), Some(in_flight), None),
+            (true, true, Some(50_001), None, None),
+            (true, false, Some(50_000), None, None),
+            (true, false, None, None, None),
+            (false, false, Some(50_001), None, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut state = EntityStateSlice::empty("local", 50_000);
+            state.known_accounts = [peer.clone()].into_iter().collect();
+            state.paybook =
+                PaybookState::from_entries([waiting(revealed)], 0.into()).expect("paybook");
+            state.j_batch_state = batches;
+            let locks = super::waiting_secret_locks(&state).expect("waiting");
+            assert_eq!(locks.len(), 1);
+            let account = SecretDueAccount {
+                owes_ack: false,
+                dispute_on_chain,
+                timelocks: timelock
+                    .map(|time| (hashlock.clone(), time))
+                    .into_iter()
+                    .collect(),
+            };
+            let accounts = [(locks[0].0, account)].into();
+            let found = super::due_secrets(&state, 50_000, &accounts, 30_000).expect("due");
+            assert_eq!(
+                found.first().map(|due| (due.trigger_at, due.action)),
+                due,
+                "case {index}"
+            );
+        }
     }
 
     fn evidence() -> (String, String) {
@@ -1014,12 +1336,17 @@ mod key_tests {
             settlement_transition_pending: false,
             settlement_execution: Err("not requested".into()),
             rebalance_active_quote: None,
+            submitted_rebalance_tokens: Vec::new(),
             htlc_locks: BTreeMap::from([(lock.lock_id().to_string(), lock)]),
             pending_htlc_lock_ids: Default::default(),
             pending_debit_tokens: Default::default(),
+            queued_debits: Default::default(),
             pulls: BTreeMap::new(),
             swap_offers: BTreeMap::new(),
             pending_cross_pull_close_ids: BTreeSet::new(),
+            outstanding_txs: 0,
+            pull_preflights: Vec::new(),
+            delta_token_ids: Vec::new(),
             dispute: None,
         }
         .into()
@@ -1041,9 +1368,30 @@ mod key_tests {
             secret_ack_pending: false,
             secret_ack_started_at: None,
             secret_ack_deadline_at: None,
+            revealed_on_chain: false,
             pending_fee: None,
             created_timestamp: 1_700_000_000_000,
         }
+    }
+
+    /// Parity target: `core/__tests__/htlc/timing/originated-timeout.test.ts`.
+    #[test]
+    fn neither_the_originator_nor_an_uncovered_hub_signs_a_timeout() {
+        let held = |originated, secret: Option<&str>, peer, outbound_live| {
+            let mut entry = route("0x00", Some("payer"));
+            entry.outbound_entity = Some("payee".into());
+            entry.originated = originated;
+            entry.secret = secret.map(Into::into);
+            super::payment_timeout_held(&entry, peer, outbound_live)
+        };
+        assert!(held(true, None, "payee", false), "our own payment");
+        assert!(!held(false, None, "payee", true), "a forwarded lock");
+        assert!(held(false, None, "payer", true), "payee may still reveal");
+        assert!(held(false, Some("0x01"), "payer", false), "secret is known");
+        assert!(
+            !held(false, None, "payer", false),
+            "nothing owed downstream"
+        );
     }
 
     fn self_cycle_commits_in_order(first: &str, second: &str) {
@@ -1104,6 +1452,82 @@ mod key_tests {
             // The shared hashlock must not turn inbound receive into payment completion.
             assert_eq!(finalized, usize::from(index == 1 || first == "outbound"));
             assert!(account_txs.is_empty());
+        }
+    }
+
+    /// What the originator answers when `payer` locks 50 of token 1 under the
+    /// hashlock of our own payment of `amount` of `token_id`.
+    fn answer_to_returned_lock(token_id: u16, amount: u64) -> (HtlcResolveOutcome, Option<String>) {
+        let (hashlock, secret) = evidence();
+        let (commit, tx) = inbound_lock(&hashlock);
+        let mut state = EntityStateSlice::empty("local", 1_000);
+        let mut entry = route(&hashlock, None);
+        entry.originated = true;
+        entry.outbound_entity = Some("outbound".into());
+        entry.token_id = Some(token_id);
+        entry.amount = Some(amount.into());
+        state.paybook = PaybookState::from_entries([entry], 0.into()).unwrap();
+        let envelope = tx.envelope.as_ref().unwrap();
+        let prepared = crate::PreparedHtlcEntry {
+            binding: crate::HtlcPreparedBinding {
+                from_entity_id: commit.account_id.clone(),
+                to_entity_id: state.entity_id.clone(),
+                domain: commit.domain.clone(),
+                account_frame_hash: commit.frame_state_hash.clone(),
+                account_height: commit.frame_height,
+                envelope_hash: super::hex_digest(&envelope.integrity_hash()),
+                hashlock: hashlock.clone(),
+                token_id: tx.token_id.get(),
+                amount: tx.amount.clone(),
+                timelock: tx.timelock.clone(),
+                reveal_before_height: tx.reveal_before_height,
+            },
+            outcome: crate::HtlcPreparedOutcome::Final {
+                secret,
+                description: None,
+                started_at_ms: None,
+            },
+        };
+        let mut context = crate::DeterministicContext::hlt_default();
+        context.prepared_htlcs.insert(
+            (commit.frame_state_hash.clone(), hashlock.clone()),
+            prepared,
+        );
+        let (mut changes, mut txs, mut outputs) = (PaybookChanges::default(), vec![], vec![]);
+        super::committed_htlc_lock(
+            &mut state,
+            &mut changes,
+            &commit,
+            &tx,
+            &context,
+            &mut Default::default(),
+            &BTreeMap::new(),
+            0,
+            &mut PaybookEffects {
+                account_txs: &mut txs,
+                outputs: &mut outputs,
+            },
+        )
+        .unwrap();
+        let [(_, AccountTx::HtlcResolve(resolve))] = txs.as_slice() else {
+            panic!("expected one resolve, got {txs:?}");
+        };
+        let entry = changes.entry(&state, &hashlock).unwrap().unwrap();
+        (resolve.outcome.clone(), entry.inbound_entity.clone())
+    }
+
+    #[test]
+    fn only_our_exact_payment_coming_back_proves_its_receipt() {
+        let (outcome, inbound) = answer_to_returned_lock(1, 50);
+        assert!(matches!(outcome, HtlcResolveOutcome::Secret { .. }));
+        assert_eq!(inbound.as_deref(), Some("payer"));
+        for (token_id, amount) in [(1, 1_000), (2, 50)] {
+            let (outcome, inbound) = answer_to_returned_lock(token_id, amount);
+            let HtlcResolveOutcome::Error { reason } = outcome else {
+                panic!("a different payment closed our cycle: {outcome:?}");
+            };
+            assert_eq!(reason.as_deref(), Some("hashlock_already_active"));
+            assert_eq!(inbound, None);
         }
     }
 
@@ -1247,16 +1671,8 @@ mod key_tests {
         assert!(state.crontab.as_ref().expect("crontab").hooks.is_empty());
         let deadline = route.secret_ack_deadline_at.expect("ack deadline");
         assert_eq!(
-            changes
-                .due_secret_acks(&state, deadline - 1, &BTreeMap::new())
-                .expect("not yet due"),
-            Vec::new()
-        );
-        assert_eq!(
-            changes
-                .due_secret_acks(&state, deadline, &BTreeMap::new())
-                .expect("due"),
-            vec![(deadline, hashlock.clone(), "upstream".to_string())]
+            super::SecretAckWait::of(route).map(|wait| (wait.peer, wait.deadline)),
+            Some(("upstream", deadline))
         );
     }
 

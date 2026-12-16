@@ -23,7 +23,6 @@ const AEAD_CONTEXT_BYTES: usize = AEAD_CONTEXT_PREFIX.len() + 2 + 64;
 const MAX_HTLC_BINARY_LAYER_BYTES: usize = (10_000_000 - 1_000_000) * 3 / 4;
 const MAX_ENTITY_HTLC_NOTE_BYTES: usize = 256;
 const JS_MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
-const MIN_TIMELOCK_DELTA_MS: u64 = 10_000;
 const MAX_ROUTING_FEE_PPM: u32 = 999_999;
 const PPM_DENOMINATOR: u64 = 1_000_000;
 const DIRECTIONAL_UTIL_STEP_PPM: u64 = 50_000;
@@ -44,7 +43,7 @@ pub struct HtlcMaterializeInput {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HtlcMaterializeEnvironment {
-    pub block_time_ms: Option<u64>,
+    pub payment: super::PaymentTiming,
     pub entity_encryption_public_key: [u8; 32],
     pub entity_encryption_private_key: [u8; 32],
     pub entity_timestamp: u64,
@@ -549,6 +548,16 @@ pub fn required_htlc_account_tokens(
     requested
 }
 
+fn deadline_unsafe(
+    binding: &HtlcPreparedBinding,
+    env: &HtlcMaterializeEnvironment,
+    reveal_gap: u64,
+) -> bool {
+    env.payment
+        .reveal_too_late(env.entity_timestamp, &binding.timelock)
+        || binding.reveal_before_height.saturating_sub(reveal_gap) <= env.last_finalized_j_height
+}
+
 fn materialize_decrypted_one(
     input: DecryptedHtlcMaterializeInput,
     env: &HtlcMaterializeEnvironment,
@@ -565,6 +574,11 @@ fn materialize_decrypted_one(
                 let bytes = lower_hex::<32>(&secret, "FINAL_SECRET")?;
                 if prefixed_hex(&Keccak256::digest(bytes)) != input.binding.hashlock {
                     return Ok(reject(input.binding, "ciphertext_invalid"));
+                }
+                // A late lock is already committed. Keep its secret: the payer
+                // gets the cancel, and no reveal can land out of time.
+                if deadline_unsafe(&input.binding, env, 0) {
+                    return Ok(reject(input.binding, "deadline_unsafe"));
                 }
                 Ok(PreparedHtlcEntry {
                     binding: input.binding,
@@ -599,41 +613,14 @@ fn materialize_decrypted_one(
                 if &input.binding.amount - &forward_amount < required_fee {
                     return Ok(reject(input.binding, "fee_below_policy"));
                 }
-                let minimum_timestamp = env
-                    .entity_timestamp
-                    .checked_add(xln_rscore_engine::HTLC_ENFORCEMENT_RESERVE_MS)
-                    .ok_or(PreparedContextError::BindingInvalid {
-                        detail: "TIMESTAMP_OVERFLOW",
-                    })?;
-                let minimum_timelock = minimum_timestamp.checked_add(MIN_TIMELOCK_DELTA_MS).ok_or(
+                let gap = env.payment.reveal_height_delta_blocks().ok_or(
                     PreparedContextError::BindingInvalid {
-                        detail: "TIMESTAMP_OVERFLOW",
+                        detail: "PAYMENT_BLOCK_TIME_INVALID",
                     },
                 )?;
-                let timelock_safe = input.binding.timelock > BigInt::from(minimum_timelock);
-                let reveal_safe = input.binding.reveal_before_height
-                    > env
-                        .last_finalized_j_height
-                        .checked_add(
-                            crate::payment_reveal_height_delta_blocks(env.block_time_ms.ok_or(
-                                PreparedContextError::BindingInvalid {
-                                    detail: "PAYMENT_BLOCK_TIME_INVALID",
-                                },
-                            )?)
-                            .ok_or(
-                                PreparedContextError::BindingInvalid {
-                                    detail: "PAYMENT_BLOCK_TIME_INVALID",
-                                },
-                            )?,
-                        )
-                        .ok_or(PreparedContextError::BindingInvalid {
-                            detail: "HEIGHT_OVERFLOW",
-                        })?;
-                if !timelock_safe
-                    || !reveal_safe
-                    || input.binding.timelock
-                        > BigInt::from(env.entity_timestamp)
-                            + xln_rscore_engine::MAX_HTLC_HORIZON_MS
+                let horizon = env.entity_timestamp + env.payment.margins.max_horizon_ms();
+                if input.binding.timelock > BigInt::from(horizon)
+                    || deadline_unsafe(&input.binding, env, gap)
                 {
                     return Ok(reject(input.binding, "deadline_unsafe"));
                 }
@@ -721,6 +708,51 @@ mod tests {
         }
     }
 
+    /// Mirrors `revealTooLate` for the recipient: the last safe millisecond and
+    /// J height still reveal, the next ones cancel.
+    #[test]
+    fn a_recipient_never_reveals_into_the_payer_reserve() {
+        let secret = format!("0x{}", "42".repeat(32));
+        let outcome = |timelock: u64, reveal_before_height: u64| {
+            let binding = HtlcPreparedBinding {
+                hashlock: prefixed_hex(&Keccak256::digest([0x42; 32])),
+                timelock: timelock.into(),
+                reveal_before_height,
+                ..golden_binding()
+            };
+            let input = DecryptedHtlcMaterializeInput {
+                binding,
+                layer: DecryptedHtlcLayer::Decoded(DecodedOnionLayer::Final {
+                    secret: secret.clone(),
+                    description: None,
+                    started_at_ms: None,
+                }),
+            };
+            let env = HtlcMaterializeEnvironment {
+                payment: super::super::PaymentTiming::local(Some(1_000)),
+                entity_encryption_public_key: [0; 32],
+                entity_encryption_private_key: [0; 32],
+                entity_timestamp: 1_000,
+                last_finalized_j_height: 7,
+                routing_fee_ppm: 0,
+                routing_base_fee: 0.into(),
+                accounts: BTreeMap::new(),
+            };
+            materialize_decrypted_one(input, &env)
+                .expect("prepared")
+                .outcome
+        };
+        let late = HtlcPreparedOutcome::Reject {
+            reason: "deadline_unsafe".into(),
+        };
+        assert!(matches!(
+            outcome(41_001, 8),
+            HtlcPreparedOutcome::Final { .. }
+        ));
+        assert_eq!(outcome(41_000, 8), late);
+        assert_eq!(outcome(41_001, 7), late);
+    }
+
     #[test]
     fn fixpay_3_final_evidence_must_match_the_committed_hashlock() {
         let input = DecryptedHtlcMaterializeInput {
@@ -734,7 +766,7 @@ mod tests {
         let rows = materialize_decrypted_htlc_entries(
             vec![input],
             &HtlcMaterializeEnvironment {
-                block_time_ms: Some(1000),
+                payment: super::super::PaymentTiming::local(Some(1000)),
                 entity_encryption_public_key: [0; 32],
                 entity_encryption_private_key: [0; 32],
                 entity_timestamp: 1000,
@@ -800,7 +832,7 @@ mod tests {
         let rows = materialize_htlc_prepared_entries(
             vec![HtlcMaterializeInput { binding, envelope }],
             &HtlcMaterializeEnvironment {
-                block_time_ms: Some(10_000),
+                payment: super::super::PaymentTiming::local(Some(10_000)),
                 entity_encryption_public_key: public_key,
                 entity_encryption_private_key: private_key,
                 entity_timestamp: 1,
@@ -818,19 +850,22 @@ mod tests {
     }
 
     #[test]
-    fn one_peer_with_two_tokens_reads_each_token_capacity() {
+    fn a_forward_needs_the_capacity_of_its_own_token_and_a_lock_inside_the_horizon() {
         let next_hop = format!("0x{}", "88".repeat(32));
         let inner_envelope =
             OpaqueHtlcCiphertext::from_packed(vec![1_u8; 48]).expect("inner envelope");
-        let rows = [7_u16, 8_u16]
+        // One day, 100 hops of 10 s, the reserve of 30 s and one more hop after the Entity time of 1 ms.
+        let horizon = 87_440_001_u64;
+        let rows = [(7_u16, horizon), (8, horizon), (7, horizon + 1)]
             .into_iter()
-            .map(|token_id| {
+            .enumerate()
+            .map(|(index, (token_id, timelock))| {
                 let mut binding = golden_binding();
-                binding.hashlock = format!("0x{:064x}", token_id);
-                binding.account_frame_hash = format!("0x{:064x}", token_id + 100);
+                binding.hashlock = format!("0x{index:064x}");
+                binding.account_frame_hash = format!("0x{:064x}", index + 100);
                 binding.token_id = token_id;
                 binding.amount = BigInt::from(200);
-                binding.timelock = BigInt::from(100_000);
+                binding.timelock = BigInt::from(timelock);
                 DecryptedHtlcMaterializeInput {
                     binding,
                     layer: DecryptedHtlcLayer::Decoded(DecodedOnionLayer::Forward {
@@ -862,7 +897,7 @@ mod tests {
         let materialized = materialize_decrypted_htlc_entries(
             rows,
             &HtlcMaterializeEnvironment {
-                block_time_ms: Some(10_000),
+                payment: super::super::PaymentTiming::local(Some(10_000)),
                 entity_encryption_public_key: [0; 32],
                 entity_encryption_private_key: [0; 32],
                 entity_timestamp: 1,
@@ -880,6 +915,10 @@ mod tests {
         assert!(matches!(
             materialized[1].outcome,
             HtlcPreparedOutcome::Reject { ref reason } if reason == "insufficient_capacity"
+        ));
+        assert!(matches!(
+            materialized[2].outcome,
+            HtlcPreparedOutcome::Reject { ref reason } if reason == "deadline_unsafe"
         ));
     }
 }

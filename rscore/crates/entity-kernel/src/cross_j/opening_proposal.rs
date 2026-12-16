@@ -1,4 +1,4 @@
-//! Pure selection of the next atomic cross-j Account-opening cohort.
+//! Pure selection of the cross-j legs that one Account may propose now.
 //!
 //! The sibling views are transient Runtime/Entity replica projections. They
 //! are never committed, serialized, or promoted into an alternate Account
@@ -8,27 +8,31 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
-use xln_rscore_engine::{ACCOUNT_MEMPOOL_SIZE, AccountTx};
+use xln_rscore_batch::{ResidentCrossJOpeningAccountView, cross_j_close_order_id};
+use xln_rscore_engine::AccountTx;
 use xln_rscore_protocol::CanonicalValue;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CrossJOpeningSiblingAccountView {
-    pub counterparty_entity_id: String,
-    pub mempool: Vec<AccountTx>,
-    pub pending_frame_txs: Option<Vec<AccountTx>>,
-}
+use crate::types::EntityCanonicalCollection;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CrossJOpeningSiblingEntityView {
     pub entity_id: String,
     pub signer_id: String,
-    pub accounts: Vec<CrossJOpeningSiblingAccountView>,
+    /// A close names only its order; these routes name the other half.
+    pub routes: Option<EntityCanonicalCollection>,
+    pub accounts: Vec<ResidentCrossJOpeningAccountView>,
+    /// The Entity applies its chain events before its leg, and one of them may close its Account.
+    pub has_pending_j_event: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CrossJOpeningProposalSelection {
     Ordinary,
-    Wait,
+    /// No opening goes now, and the closes of these orders wait for their other half.
+    /// Neither ever holds back other work: closes free the capacity an opening needs.
+    Wait {
+        held_closes: BTreeSet<String>,
+    },
     Selected(Vec<AccountTx>),
 }
 
@@ -45,10 +49,6 @@ pub enum CrossJOpeningSelectionError {
     SiblingBindingRequired { order_id: String },
     #[error("CROSS_J_OPENING_SIBLING_REPLICA_MISSING:{sibling_key}")]
     SiblingReplicaMissing { sibling_key: String },
-    #[error("CROSS_J_OPENING_SIBLING_ACCOUNT_MISSING:{sibling_key}")]
-    SiblingAccountMissing { sibling_key: String },
-    #[error("CROSS_J_OPENING_RECIPROCAL_COHORT_TOO_LARGE:{actual}")]
-    ReciprocalCohortTooLarge { actual: usize },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,24 +62,15 @@ fn normalized(value: &str) -> String {
     value.trim().to_ascii_lowercase()
 }
 
-fn field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a CanonicalValue> {
-    let CanonicalValue::Object(fields) = value else {
-        return None;
-    };
-    fields
-        .iter()
-        .find_map(|(key, value)| (key == name).then_some(value))
-}
-
 fn text<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a str> {
-    match field(value, name)? {
+    match value.field(name)? {
         CanonicalValue::String(value) => Some(value),
         _ => None,
     }
 }
 
 fn nested_text<'a>(value: &'a CanonicalValue, parent: &str, name: &str) -> Option<&'a str> {
-    text(field(value, parent)?, name)
+    text(value.field(parent)?, name)
 }
 
 fn required_order_id(value: &CanonicalValue) -> Result<String, CrossJOpeningSelectionError> {
@@ -89,28 +80,10 @@ fn required_order_id(value: &CanonicalValue) -> Result<String, CrossJOpeningSele
         .ok_or(CrossJOpeningSelectionError::OrderIdRequired)
 }
 
-fn opening_legs(
-    txs: &[AccountTx],
-) -> Result<BTreeMap<String, &CanonicalValue>, CrossJOpeningSelectionError> {
-    let mut legs = BTreeMap::new();
-    for tx in txs {
-        let AccountTx::CrossPullLock { data } = tx else {
-            continue;
-        };
-        let (Some(binding), Some(route)) = (
-            field(data, "crossJurisdiction"),
-            field(data, "crossJurisdictionRoute"),
-        ) else {
-            continue;
-        };
-        legs.insert(required_order_id(binding)?, route);
-    }
-    Ok(legs)
-}
-
 fn opening_order_id(tx: &AccountTx) -> Result<Option<String>, CrossJOpeningSelectionError> {
     match tx {
-        AccountTx::CrossPullLock { data } => field(data, "crossJurisdiction")
+        AccountTx::CrossPullLock { data } => data
+            .field("crossJurisdiction")
             .map(required_order_id)
             .transpose(),
         AccountTx::SwapOffer {
@@ -134,18 +107,19 @@ fn select_opening_txs(
         .collect()
 }
 
+/// TS `pairedCrossJSiblingAccount`.
 fn sibling_binding(
     local_entity_id: &str,
     order_id: &str,
     route: &CanonicalValue,
 ) -> Result<SiblingBinding, CrossJOpeningSelectionError> {
     let local = normalized(local_entity_id);
-    let binding = role_binding(&local, route).ok_or_else(|| {
-        CrossJOpeningSelectionError::LocalRoleInvalid {
+    let Some(binding) = role_binding(&local, route) else {
+        return Err(CrossJOpeningSelectionError::LocalRoleInvalid {
             order_id: order_id.to_string(),
             local_entity_id: local,
-        }
-    })?;
+        });
+    };
     if binding.entity_id.is_empty() || binding.signer_id.is_empty() || binding.account_id.is_empty()
     {
         return Err(CrossJOpeningSelectionError::SiblingBindingRequired {
@@ -205,158 +179,235 @@ fn sibling_key(binding: &SiblingBinding) -> String {
     )
 }
 
-fn find_sibling<'a>(
+/// The cross-market legs of one Account whose other half belongs to this exact sibling Account.
+struct CrossJLegs {
+    sibling: SiblingBinding,
+    openings: BTreeSet<String>,
+    closes: BTreeSet<String>,
+}
+
+/// TS `crossJLegs`, in sibling order.
+fn cross_j_legs(
+    entity_id: &str,
+    routes: Option<&EntityCanonicalCollection>,
+    txs: &[AccountTx],
+) -> Result<Vec<CrossJLegs>, CrossJOpeningSelectionError> {
+    let mut legs = BTreeMap::<String, CrossJLegs>::new();
+    for tx in txs {
+        let opening = opening_order_id(tx)?;
+        let close = cross_j_close_order_id(tx);
+        let route = match tx {
+            AccountTx::CrossPullLock { data } => data.field("crossJurisdictionRoute"),
+            _ => close.and_then(|order_id| routes?.get(order_id)),
+        };
+        let is_opening = opening.is_some();
+        let (Some(order_id), Some(route)) = (opening.or(close.map(normalized)), route) else {
+            continue;
+        };
+        let sibling = sibling_binding(entity_id, &order_id, route)?;
+        let leg = legs
+            .entry(sibling_key(&sibling))
+            .or_insert_with(|| CrossJLegs {
+                sibling,
+                openings: BTreeSet::new(),
+                closes: BTreeSet::new(),
+            });
+        if is_opening {
+            leg.openings.insert(order_id);
+        } else {
+            leg.closes.insert(order_id);
+        }
+    }
+    Ok(legs.into_values().collect())
+}
+
+/// The legs whose other half belongs to Account `account_id` of `entity_id`.
+fn legs_for(legs: Vec<CrossJLegs>, entity_id: &str, account_id: &str) -> Option<CrossJLegs> {
+    let (entity_id, account_id) = (normalized(entity_id), normalized(account_id));
+    legs.into_iter()
+        .find(|legs| legs.sibling.entity_id == entity_id && legs.sibling.account_id == account_id)
+}
+
+fn sibling_entity<'a>(
     binding: &SiblingBinding,
     siblings: &'a [CrossJOpeningSiblingEntityView],
-) -> Result<
-    (
-        &'a CrossJOpeningSiblingEntityView,
-        &'a CrossJOpeningSiblingAccountView,
-    ),
-    CrossJOpeningSelectionError,
-> {
-    let key = sibling_key(binding);
-    let entity = siblings
-        .iter()
-        .find(|view| {
-            normalized(&view.entity_id) == binding.entity_id
-                && normalized(&view.signer_id) == binding.signer_id
-        })
-        .ok_or_else(|| CrossJOpeningSelectionError::SiblingReplicaMissing {
-            sibling_key: key.clone(),
-        })?;
-    let account = entity
-        .accounts
-        .iter()
-        .find(|view| normalized(&view.counterparty_entity_id) == binding.account_id)
-        .ok_or(CrossJOpeningSelectionError::SiblingAccountMissing { sibling_key: key })?;
-    Ok((entity, account))
+) -> Option<&'a CrossJOpeningSiblingEntityView> {
+    siblings.iter().find(|view| {
+        normalized(&view.entity_id) == binding.entity_id
+            && normalized(&view.signer_id) == binding.signer_id
+    })
 }
 
-fn reciprocal_order_ids(
-    txs: &[AccountTx],
-    sibling_entity_id: &str,
-    local_entity_id: &str,
-    local_account_counterparty: &str,
-) -> Result<BTreeSet<String>, CrossJOpeningSelectionError> {
-    let mut reciprocal = BTreeSet::new();
-    for (order_id, route) in opening_legs(txs)? {
-        let binding = sibling_binding(sibling_entity_id, &order_id, route)?;
-        if binding.entity_id == normalized(local_entity_id)
-            && binding.account_id == normalized(local_account_counterparty)
-        {
-            reciprocal.insert(order_id);
+fn account_of<'a>(
+    entity: &'a CrossJOpeningSiblingEntityView,
+    account_id: &str,
+) -> Option<&'a ResidentCrossJOpeningAccountView> {
+    let mut accounts = entity.accounts.iter();
+    accounts.find(|view| normalized(&view.counterparty_entity_id) == account_id)
+}
+
+/// TS `frozenLegs`: the legs that a sibling already froze in its pending frame for this Account.
+fn frozen_legs(
+    entity_id: &str,
+    account_id: &str,
+    legs: &[CrossJLegs],
+    siblings: &[CrossJOpeningSiblingEntityView],
+) -> Result<Option<CrossJLegs>, CrossJOpeningSelectionError> {
+    for CrossJLegs { sibling, .. } in legs {
+        let Some(entity) = sibling_entity(sibling, siblings) else {
+            continue;
+        };
+        let pending = account_of(entity, &sibling.account_id)
+            .and_then(|account| account.pending_frame_txs.as_deref());
+        let pending = cross_j_legs(
+            &entity.entity_id,
+            entity.routes.as_ref(),
+            pending.unwrap_or(&[]),
+        )?;
+        if let Some(frozen) = legs_for(pending, entity_id, account_id) {
+            return Ok(Some(frozen));
         }
     }
-    Ok(reciprocal)
+    Ok(None)
 }
 
-fn sibling_opening_source(
-    account: &CrossJOpeningSiblingAccountView,
-) -> Result<(&[AccountTx], bool), CrossJOpeningSelectionError> {
-    let pending = account.pending_frame_txs.as_deref().unwrap_or(&[]);
-    let has_pending_opening = !opening_legs(pending)?.is_empty();
-    Ok(if has_pending_opening {
-        (pending, true)
-    } else {
-        (&account.mempool, false)
-    })
+/// An order whose lock cannot go now on one sibling must be skipped by both,
+/// or one proposes a leg its pair can never join.
+fn still_fits(
+    account: &ResidentCrossJOpeningAccountView,
+    order_ids: &BTreeSet<String>,
+) -> Result<bool, CrossJOpeningSelectionError> {
+    Ok(select_opening_txs(&account.mempool, order_ids)?
+        .iter()
+        .all(|tx| match tx {
+            AccountTx::CrossPullLock { data } => {
+                text(data, "pullId").is_none_or(|id| !account.blocked_pull_ids.contains(id))
+            }
+            _ => true,
+        }))
 }
 
-fn opening_intersection(
-    local: &BTreeSet<String>,
-    reciprocal: &BTreeSet<String>,
-    pending: bool,
-) -> Option<BTreeSet<String>> {
-    let common = local
-        .intersection(reciprocal)
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    if common.is_empty() || (pending && reciprocal.len() != common.len()) {
-        return None;
-    }
-    Some(if pending {
-        common
-    } else {
-        common.into_iter().take(1).collect()
-    })
+/// What both siblings can propose for one another now, when neither froze anything yet.
+enum ReadyPair {
+    Closes(BTreeSet<String>),
+    Opening(Vec<AccountTx>),
 }
 
-fn selected_for_group(
-    local_mempool: &[AccountTx],
-    local_order_ids: &BTreeSet<String>,
-    local_entity_id: &str,
-    local_account_counterparty: &str,
-    binding: &SiblingBinding,
+fn ready_pair(
+    entity_id: &str,
+    local: &ResidentCrossJOpeningAccountView,
+    legs: &CrossJLegs,
     siblings: &[CrossJOpeningSiblingEntityView],
-) -> Result<Option<Vec<AccountTx>>, CrossJOpeningSelectionError> {
-    // A sibling with no Account to the route's user can never post the
-    // reciprocal leg: the user chose that counterparty, so wait (the route
-    // expires and sweeps) instead of a Runtime halt.
-    let (entity, account) = match find_sibling(binding, siblings) {
-        Err(CrossJOpeningSelectionError::SiblingAccountMissing { .. }) => return Ok(None),
-        other => other?,
-    };
-    let (sibling_txs, pending) = sibling_opening_source(account)?;
-    let reciprocal = reciprocal_order_ids(
-        sibling_txs,
-        &entity.entity_id,
-        local_entity_id,
-        local_account_counterparty,
-    )?;
-    let Some(cohort) = opening_intersection(local_order_ids, &reciprocal, pending) else {
+) -> Result<Option<ReadyPair>, CrossJOpeningSelectionError> {
+    let entity = sibling_entity(&legs.sibling, siblings).ok_or_else(|| {
+        CrossJOpeningSelectionError::SiblingReplicaMissing {
+            sibling_key: sibling_key(&legs.sibling),
+        }
+    })?;
+    // A sibling with no Account to the route's user can never post the other half: the user chose
+    // that counterparty, so wait (the route expires and sweeps) instead of a Runtime halt.
+    let Some(account) = account_of(entity, &legs.sibling.account_id) else {
         return Ok(None);
     };
-    let selected = select_opening_txs(local_mempool, &cohort)?;
-    if selected.len() > ACCOUNT_MEMPOOL_SIZE {
-        return Err(CrossJOpeningSelectionError::ReciprocalCohortTooLarge {
-            actual: selected.len(),
-        });
+    if entity.has_pending_j_event {
+        return Ok(None);
     }
-    Ok(Some(selected))
-}
-
-fn opening_groups(
-    local_entity_id: &str,
-    local_legs: BTreeMap<String, &CanonicalValue>,
-) -> Result<BTreeMap<String, (SiblingBinding, BTreeSet<String>)>, CrossJOpeningSelectionError> {
-    let mut groups = BTreeMap::<String, (SiblingBinding, BTreeSet<String>)>::new();
-    for (order_id, route) in local_legs {
-        let binding = sibling_binding(local_entity_id, &order_id, route)?;
-        groups
-            .entry(sibling_key(&binding))
-            .or_insert_with(|| (binding, BTreeSet::new()))
-            .1
-            .insert(order_id);
+    let queued = cross_j_legs(&entity.entity_id, entity.routes.as_ref(), &account.mempool)?;
+    // It must answer another Account first, and only then this one.
+    let account_id = &legs.sibling.account_id;
+    if frozen_legs(&entity.entity_id, account_id, &queued, siblings)?.is_some() {
+        return Ok(None);
     }
-    Ok(groups)
-}
-
-/// Match TypeScript's `selectCrossJOpeningAccountProposalTxs` without reading
-/// Runtime globals or changing any durable replica state.
-pub fn select_cross_j_opening_proposal(
-    local_entity_id: &str,
-    local_account_counterparty: &str,
-    local_mempool: &[AccountTx],
-    siblings: &[CrossJOpeningSiblingEntityView],
-) -> Result<CrossJOpeningProposalSelection, CrossJOpeningSelectionError> {
-    let local_legs = opening_legs(local_mempool)?;
-    if local_legs.is_empty() {
-        return Ok(CrossJOpeningProposalSelection::Ordinary);
+    let Some(queued) = legs_for(queued, entity_id, &local.counterparty_entity_id) else {
+        return Ok(None);
+    };
+    let closes = legs.closes.intersection(&queued.closes).cloned();
+    let closes = closes.collect::<BTreeSet<_>>();
+    if !closes.is_empty() && account.active {
+        return Ok(Some(ReadyPair::Closes(closes)));
     }
-    for (_, (binding, order_ids)) in opening_groups(local_entity_id, local_legs)? {
-        if let Some(selected) = selected_for_group(
-            local_mempool,
-            &order_ids,
-            local_entity_id,
-            local_account_counterparty,
-            &binding,
-            siblings,
-        )? {
-            return Ok(CrossJOpeningProposalSelection::Selected(selected));
+    // One order per cohort keeps both Accounts on the same proof-gas boundary.
+    for order_id in legs.openings.intersection(&queued.openings) {
+        let order = BTreeSet::from([order_id.clone()]);
+        if still_fits(local, &order)? && still_fits(account, &order)? {
+            let opening = select_opening_txs(&local.mempool, &order)?;
+            return Ok(Some(ReadyPair::Opening(opening)));
         }
     }
-    Ok(CrossJOpeningProposalSelection::Wait)
+    Ok(None)
+}
+
+/// TS `selectCrossJOpeningAccountProposalTxs`. A wallet commits both halves of a cross-market
+/// opening or close or neither, so both siblings must freeze halves of the same orders:
+/// - a sibling froze halves for this Account: propose exactly those, or no half until they can go;
+/// - otherwise propose a half only while the other one is queued too. Closes go first: they free capacity.
+pub fn select_cross_j_opening_proposal(
+    local_entity_id: &str,
+    routes: Option<&EntityCanonicalCollection>,
+    local: &ResidentCrossJOpeningAccountView,
+    siblings: &[CrossJOpeningSiblingEntityView],
+) -> Result<CrossJOpeningProposalSelection, CrossJOpeningSelectionError> {
+    let legs = cross_j_legs(local_entity_id, routes, &local.mempool)?;
+    if legs.is_empty() {
+        return Ok(CrossJOpeningProposalSelection::Ordinary);
+    }
+    let without_openings = |closes: &BTreeSet<String>| CrossJOpeningProposalSelection::Wait {
+        held_closes: local
+            .mempool
+            .iter()
+            .filter_map(cross_j_close_order_id)
+            .filter(|order_id| {
+                let order_id = normalized(order_id);
+                legs.iter().any(|legs| legs.closes.contains(&order_id))
+                    && !closes.contains(&order_id)
+            })
+            .map(str::to_string)
+            .collect(),
+    };
+    let none = BTreeSet::new();
+    let account_id = &local.counterparty_entity_id;
+    if let Some(frozen) = frozen_legs(local_entity_id, account_id, &legs, siblings)? {
+        let queued = |order_id: &String| {
+            legs.iter()
+                .any(|legs| legs.openings.contains(order_id) || legs.closes.contains(order_id))
+        };
+        if !frozen.openings.iter().chain(&frozen.closes).all(queued) {
+            return Ok(without_openings(&none));
+        }
+        if frozen.openings.is_empty() {
+            return Ok(without_openings(&frozen.closes));
+        }
+        return Ok(if still_fits(local, &frozen.openings)? {
+            let opening = select_opening_txs(&local.mempool, &frozen.openings)?;
+            CrossJOpeningProposalSelection::Selected(opening)
+        } else {
+            without_openings(&none)
+        });
+    }
+    for legs in &legs {
+        match ready_pair(local_entity_id, local, legs, siblings)? {
+            Some(ReadyPair::Closes(closes)) => return Ok(without_openings(&closes)),
+            Some(ReadyPair::Opening(txs)) => {
+                return Ok(CrossJOpeningProposalSelection::Selected(txs));
+            }
+            None => {}
+        }
+    }
+    Ok(without_openings(&none))
+}
+
+/// TS `hasProposableAccount` for one Account whose queue holds work: a leg that waits for its
+/// sibling or for capacity is not work yet.
+pub fn can_propose_beside_waiting_legs(
+    selection: &CrossJOpeningProposalSelection,
+    local: &ResidentCrossJOpeningAccountView,
+) -> bool {
+    let CrossJOpeningProposalSelection::Wait { held_closes } = selection else {
+        return true;
+    };
+    let mut closes = local.mempool.iter().filter_map(cross_j_close_order_id);
+    local.has_other_work
+        || (local.closes_can_go && closes.any(|order_id| !held_closes.contains(order_id)))
 }
 
 #[cfg(test)]
@@ -444,18 +495,34 @@ mod tests {
         CrossJOpeningSiblingEntityView {
             entity_id: entity_id.to_string(),
             signer_id: signer_id.to_string(),
-            accounts: vec![CrossJOpeningSiblingAccountView {
+            accounts: vec![ResidentCrossJOpeningAccountView {
                 counterparty_entity_id: account_id.to_string(),
                 mempool,
                 pending_frame_txs,
+                ..Default::default()
             }],
+            ..Default::default()
         }
+    }
+
+    fn select(
+        local_entity_id: &str,
+        counterparty_entity_id: &str,
+        mempool: &[AccountTx],
+        siblings: &[CrossJOpeningSiblingEntityView],
+    ) -> Result<CrossJOpeningProposalSelection, CrossJOpeningSelectionError> {
+        let local = ResidentCrossJOpeningAccountView {
+            counterparty_entity_id: counterparty_entity_id.to_string(),
+            mempool: mempool.to_vec(),
+            ..Default::default()
+        };
+        select_cross_j_opening_proposal(local_entity_id, None, &local, siblings)
     }
 
     #[test]
     fn ordinary_mempool_needs_no_sibling_view() {
         assert_eq!(
-            select_cross_j_opening_proposal("source-user", "source-hub", &[ordinary()], &[]),
+            select("source-user", "source-hub", &[ordinary()], &[]),
             Ok(CrossJOpeningProposalSelection::Ordinary)
         );
     }
@@ -478,7 +545,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            select_cross_j_opening_proposal("source-user", "source-hub", &local, &[sibling]),
+            select("source-user", "source-hub", &local, &[sibling]),
             Ok(CrossJOpeningProposalSelection::Selected(vec![
                 pull("a"),
                 offer("a"),
@@ -497,8 +564,10 @@ mod tests {
             None,
         );
         assert_eq!(
-            select_cross_j_opening_proposal("source-user", "source-hub", &[pull("a")], &[view]),
-            Ok(CrossJOpeningProposalSelection::Wait)
+            select("source-user", "source-hub", &[pull("a")], &[view]),
+            Ok(CrossJOpeningProposalSelection::Wait {
+                held_closes: BTreeSet::new()
+            })
         );
     }
 
@@ -513,7 +582,7 @@ mod tests {
             Some(vec![pull("a"), pull("b")]),
         );
         assert_eq!(
-            select_cross_j_opening_proposal("source-user", "source-hub", &local, &[view]),
+            select("source-user", "source-hub", &local, &[view]),
             Ok(CrossJOpeningProposalSelection::Selected(local))
         );
     }
@@ -528,8 +597,10 @@ mod tests {
             Some(vec![pull("a"), pull("b")]),
         );
         assert_eq!(
-            select_cross_j_opening_proposal("source-user", "source-hub", &[pull("a")], &[view]),
-            Ok(CrossJOpeningProposalSelection::Wait)
+            select("source-user", "source-hub", &[pull("a")], &[view]),
+            Ok(CrossJOpeningProposalSelection::Wait {
+                held_closes: BTreeSet::new()
+            })
         );
     }
 
@@ -574,7 +645,7 @@ mod tests {
                 None,
             );
             assert_eq!(
-                select_cross_j_opening_proposal(local, counterparty, &[pull("a")], &[view]),
+                select(local, counterparty, &[pull("a")], &[view]),
                 Ok(CrossJOpeningProposalSelection::Selected(vec![pull("a")]))
             );
         }
@@ -582,8 +653,7 @@ mod tests {
 
     #[test]
     fn missing_replica_and_account_fail_loudly() {
-        let missing_replica =
-            select_cross_j_opening_proposal("source-user", "source-hub", &[pull("a")], &[]);
+        let missing_replica = select("source-user", "source-hub", &[pull("a")], &[]);
         assert!(matches!(
             missing_replica,
             Err(CrossJOpeningSelectionError::SiblingReplicaMissing { .. })
@@ -597,8 +667,8 @@ mod tests {
             None,
         );
         assert!(matches!(
-            select_cross_j_opening_proposal("source-user", "source-hub", &[pull("a")], &[view]),
-            Ok(CrossJOpeningProposalSelection::Wait)
+            select("source-user", "source-hub", &[pull("a")], &[view]),
+            Ok(CrossJOpeningProposalSelection::Wait { .. })
         ));
     }
 
@@ -616,7 +686,7 @@ mod tests {
             ]),
         };
         assert_eq!(
-            select_cross_j_opening_proposal("source-user", "source-hub", &[tx], &[]),
+            select("source-user", "source-hub", &[tx], &[]),
             Err(CrossJOpeningSelectionError::SiblingBindingRequired {
                 order_id: "a".into()
             })

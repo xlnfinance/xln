@@ -21,6 +21,7 @@ fn entry(secret: [u8; 32]) -> crate::PaybookEntry {
         secret_ack_pending: false,
         secret_ack_started_at: None,
         secret_ack_deadline_at: None,
+        revealed_on_chain: false,
         pending_fee: None,
         created_timestamp: 1,
     }
@@ -70,7 +71,7 @@ fn exact_body_secrets_match_typescript_and_refresh_from_frame_overlay() {
             .collect(),
     };
     let existing = ethabi::encode(&[Token::Array(vec![
-        Token::Bytes(argument_tuple(vec![123], Vec::new())),
+        Token::Bytes(argument_tuple(&[(123.into(), 456.into())], &[])),
         Token::Bytes(Vec::new()),
         Token::Bytes(Vec::new()),
     ])]);
@@ -80,7 +81,7 @@ fn exact_body_secrets_match_typescript_and_refresh_from_frame_overlay() {
             .unwrap();
     assert_eq!(
         hex(&Keccak256::digest(&refreshed)),
-        "0x157f569c5db44516a7aef6bfd416997ee3799dc9dd469eb11d2ff7950e987997"
+        "0x3d5b18189c6bdb292146bb5d4ab3c545bfc0916841c5e1a8a0475e99f2d80cbb"
     );
     assert_eq!(
         refresh_dispute_secret_arguments(&body, &refreshed, &state, &paybook, &peer, [0x44; 20])
@@ -178,4 +179,109 @@ fn exact_body_secrets_match_typescript_and_refresh_from_frame_overlay() {
             .starter_arguments
             .is_empty()
     );
+}
+
+#[test]
+fn every_signed_swap_clause_gets_its_own_exact_fills() {
+    use xln_rscore_engine::{DisputeProofBody, DisputeTransformerClause, SwapOfferSnapshot};
+    let offer_id = |index: u32| format!("offer-{index:02}");
+    let fill = |index: u32| (BigInt::from(index + 1), BigInt::from(index + 101));
+    let (owner, peer) = (hex(&[0x11; 32]), hex(&[0x22; 32]));
+    let clause = |start: u32, end: u32| DisputeTransformerClause {
+        transformer_address: [0x44; 20],
+        allowances: Vec::new(),
+        encoded_batch: ethabi::encode(&[Token::Tuple(vec![
+            Token::Array(Vec::new()),
+            Token::Array(
+                (start..end)
+                    .map(|index| {
+                        Token::Tuple(vec![
+                            Token::Bool(index % 2 == 0),
+                            Token::Uint(0.into()),
+                            Token::Uint(100.into()),
+                            Token::Uint(1.into()),
+                            Token::Uint(200.into()),
+                        ])
+                    })
+                    .collect(),
+            ),
+            Token::Array(Vec::new()),
+            Token::Array(Vec::new()),
+        ])]),
+    };
+    let mut view = xln_rscore_batch::ResidentAccountDisputeView {
+        clause_evaluator: Some([0x44; 20]),
+        proof_body: Ok(DisputeProofBody {
+            watch_seed: [0x33; 32],
+            left_response_seconds: 10,
+            right_response_seconds: 20,
+            offdeltas: vec![BigInt::from(0), BigInt::from(0)],
+            token_ids: vec![1, 2],
+            transformers: vec![clause(0, 29), clause(29, 34)],
+        }),
+        swap_offers: (0..34)
+            .rev()
+            .map(|index| SwapOfferSnapshot {
+                offer_id: offer_id(index),
+                left_entity: owner.clone(),
+                right_entity: peer.clone(),
+                give_token_id: 1,
+                give_token_decimals: 6,
+                give_amount: 100.into(),
+                want_token_id: 2,
+                want_token_decimals: 6,
+                want_amount: 200.into(),
+                max_fee: 0.into(),
+                min_net_receive: 0.into(),
+                price_ticks: 0.into(),
+                time_in_force: None,
+                maker_is_left: index % 2 == 0,
+                created_height: 1,
+                quantized_give: 100.into(),
+                quantized_want: 200.into(),
+                cross_jurisdiction: None,
+            })
+            .collect(),
+        pending_swap_fills: (0..34)
+            .map(|index| (offer_id(index), fill(index)))
+            .collect(),
+        ..dispute_view()
+    };
+    let state = EntityStateSlice::empty(owner, 1_000);
+    let mut arguments = |owner_is_left, transformers: Option<Vec<_>>| {
+        view.owner_is_left = owner_is_left;
+        if let Some(transformers) = transformers {
+            view.proof_body.as_mut().unwrap().transformers = transformers;
+        }
+        own_arguments(&state, &view, &peer)
+    };
+    // TS `buildDisputeArgumentsFromState` for the same 34 offers and fills.
+    for (owner_is_left, golden) in [
+        (
+            true,
+            "0xb55b11aaee62ea6a770e917aaef5816adddeaf1f7660f415a2881a795dd48649",
+        ),
+        (
+            false,
+            "0xd890e744f3bb1c21fb17a64fa396c47d4918b287d86bc6c9c187656b8b58b9b9",
+        ),
+    ] {
+        let encoded = arguments(owner_is_left, None).unwrap();
+        assert_eq!(hex(&Keccak256::digest(&encoded)), golden);
+    }
+    let three = Some(vec![clause(0, 10), clause(10, 29), clause(29, 34)]);
+    let clauses = decode_list(&arguments(true, three).unwrap(), clause_list_param()).unwrap();
+    let counts = clauses.iter().map(|clause| match clause {
+        Token::Bytes(bytes) => decode_arguments(bytes).unwrap().0.len(),
+        _ => panic!("clause bytes"),
+    });
+    assert_eq!(counts.collect::<Vec<_>>(), [5, 9, 3]);
+    let error = arguments(true, Some(vec![clause(0, 29)])).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("DISPUTE_ARGUMENT_SWAP_COUNT_MISMATCH")
+    );
+    view.pending_swap_fills.clear();
+    assert!(own_arguments(&state, &view, &peer).unwrap().is_empty());
 }

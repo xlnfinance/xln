@@ -292,7 +292,7 @@ fn ack_frame_result_is_one_row_with_ack_before_frame_and_closed_child_domains() 
         operation_index: 17,
         account_id,
         rebalance_work_after_input: false,
-        force_ack: None,
+        response: None,
         verdict: AccountInputVerdict::AckFrameApplied {
             ack: Box::new(AccountInputVerdict::AckAccepted { height: 42 }),
             frame: Box::new(AccountInputVerdict::FrameCollisionIgnored {
@@ -322,7 +322,7 @@ fn ack_frame_result_is_one_row_with_ack_before_frame_and_closed_child_domains() 
         operation_index: 18,
         account_id,
         rebalance_work_after_input: false,
-        force_ack: None,
+        response: None,
         verdict: AccountInputVerdict::AckFrameRejected {
             phase: AckFramePhase::Frame,
             reason: "proposal rejected".into(),
@@ -342,7 +342,7 @@ fn ack_frame_result_is_one_row_with_ack_before_frame_and_closed_child_domains() 
         operation_index: 19,
         account_id,
         rebalance_work_after_input: false,
-        force_ack: None,
+        response: None,
         verdict: AccountInputVerdict::AckFrameApplied {
             ack: Box::new(AccountInputVerdict::FrameCollisionIgnored {
                 height: 1,
@@ -360,7 +360,7 @@ fn dispute_required_verdict_carries_exact_secret_and_signed_frame() {
         operation_index: 20,
         account_id: AccountId::from_bytes([0x11; 32]),
         rebalance_work_after_input: false,
-        force_ack: None,
+        response: None,
         verdict: AccountInputVerdict::FrameDisputeRequired {
             reason: "HTLC_SECRET_ENFORCEMENT_WINDOW_TOO_SHORT".into(),
             evidence_secrets: vec![HtlcEvidenceSecret {

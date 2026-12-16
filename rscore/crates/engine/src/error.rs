@@ -37,6 +37,9 @@ pub enum StateError {
     CheckpointRestore(String),
     #[error("ACCOUNT_CRITICAL_PROPOSAL_FAILED:{kind}:{reason}")]
     CriticalProposalFailure { kind: &'static str, reason: String },
+    /// The peer spent the nonce range. The proposer leaves its queue unchanged.
+    #[error("SETTLEMENT_NONCE_EXHAUSTED:{0}")]
+    NonceExhausted(u64),
     #[error("ACCOUNT_PROPOSAL_SELECTION_EMPTY")]
     EmptyProposalSelection,
     #[error("ACCOUNT_PROPOSAL_SELECTION_LIMIT_EXCEEDED:{actual}:{maximum}")]
@@ -312,6 +315,45 @@ pub enum AccountRejection {
     HtlcLockCapacity {
         maximum: usize,
     },
+    /// The payer's current capacity or lending exposure cannot carry this debit.
+    ExposureCapacity {
+        message: String,
+    },
+    CrossJSourceCloseExpired,
+    /// A claim that carries the signed settlement's nonce but misses one of its
+    /// tokens. Finalizing it would prune the older claim of that token forever.
+    JClaimSkipsSettlement {
+        j_height: u64,
+        token_id: TokenId,
+    },
+    /// `account_basis`: the Account's own proof frontier moved past an unsigned
+    /// workspace, so a fresh Hanko can replace this one. A nonce pinned by the
+    /// workspace itself cannot be refreshed.
+    SettlementHankoNonce {
+        message: String,
+        supplied: u64,
+        required: u64,
+        account_basis: bool,
+    },
+}
+
+/// A handler that refuses a transaction in plain text.
+impl From<String> for AccountRejection {
+    fn from(message: String) -> Self {
+        Self::Validation(ValidationRejection::AccountTx { message })
+    }
+}
+
+impl From<&str> for AccountRejection {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl From<ValidationRejection> for AccountRejection {
+    fn from(reason: ValidationRejection) -> Self {
+        Self::Validation(reason)
+    }
 }
 
 impl AccountRejection {
@@ -319,9 +361,14 @@ impl AccountRejection {
         match self {
             Self::Validation(_) => "ACCOUNT_TX_VALIDATION",
             Self::ClosedForDispute { .. } => "ACCOUNT_CLOSED_FOR_DISPUTE",
-            Self::SettlementSignedAccountFrozen { .. } => "SETTLEMENT_SIGNED_ACCOUNT_FROZEN",
+            Self::SettlementSignedAccountFrozen { .. } | Self::JClaimSkipsSettlement { .. } => {
+                "SETTLEMENT_SIGNED_ACCOUNT_FROZEN"
+            }
+            Self::SettlementHankoNonce { .. } => "SETTLEMENT_HANKO_NONCE_MISMATCH",
             Self::DeltaRowLimitExceeded { .. } => "ACCOUNT_DELTA_ROW_LIMIT_EXCEEDED",
             Self::HtlcLockCapacity { .. } => "ACCOUNT_HTLC_LOCK_CAPACITY",
+            Self::ExposureCapacity { .. } => "ACCOUNT_EXPOSURE_CAPACITY",
+            Self::CrossJSourceCloseExpired => "CROSS_J_SOURCE_CLOSE_EXPIRED",
         }
     }
 
@@ -340,6 +387,13 @@ impl AccountRejection {
             Self::HtlcLockCapacity { maximum } => {
                 format!("Too many active HTLC locks: max {maximum}")
             }
+            Self::ExposureCapacity { message } | Self::SettlementHankoNonce { message, .. } => {
+                message.clone()
+            }
+            Self::JClaimSkipsSettlement { j_height, token_id } => {
+                format!("J_CLAIM_SKIPS_SETTLEMENT:jHeight={j_height}:token={token_id}")
+            }
+            Self::CrossJSourceCloseExpired => "Cross-j source close deadline exceeded".into(),
         }
     }
 }

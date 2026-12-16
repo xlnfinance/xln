@@ -114,7 +114,7 @@ pub(crate) fn terminalize_finalized_routes(
             {
                 return Err(invalid(kind, "FINAL_CLAUSE_EVALUATOR_MISSING"));
             }
-            let pulls = decode_signed_proof_pulls(body, transformer, kind)?;
+            let pulls = decode_signed_clauses(body, transformer, kind)?.pulls;
             match exact_signed_pull(&pulls, expected, target, kind)? {
                 None => 0,
                 Some(pull) => {
@@ -212,7 +212,9 @@ mod tests {
                     allowances: Vec::new(),
                 }],
             };
-            let pulls = decode_signed_proof_pulls(&body, [0x44; 20], kind).unwrap();
+            let pulls = decode_signed_clauses(&body, [0x44; 20], kind)
+                .unwrap()
+                .pulls;
             let record = CanonicalValue::Object(vec![
                 (
                     "fillRatio".into(),

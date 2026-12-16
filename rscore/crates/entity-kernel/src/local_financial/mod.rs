@@ -5,9 +5,12 @@ mod dispute;
 #[path = "dispute/dispute_arguments.rs"]
 mod dispute_arguments;
 mod lending;
-pub(crate) use dispute::draft_prepared_dispute_start_after_removal;
+pub(crate) use dispute::{
+    ActiveDispute, assert_counter_identity, clause_evaluator, closes_at_once,
+    draft_prepared_dispute_start, outranking_counter, proof_digest, select_final_proof, submit_at,
+};
 pub(crate) use dispute_arguments::{
-    refresh_broadcast_dispute_arguments, refresh_dispute_secret_arguments,
+    refresh_broadcast_dispute_arguments, refresh_dispute_secret_arguments, revealed_secrets,
 };
 #[path = "payments/credit_request.rs"]
 mod credit_request;
@@ -28,6 +31,9 @@ mod routing_semantic_parity;
 mod same_j_semantic_parity;
 mod settlement;
 pub(crate) use settlement::{ContinuationDisposition, continuation_probe, select_continuation};
+#[cfg(test)]
+#[path = "semantic_parity/dispute_fixtures.rs"]
+pub(crate) mod dispute_fixtures;
 #[cfg(test)]
 #[path = "semantic_parity/settlement_semantic_parity.rs"]
 mod settlement_semantic_parity;
@@ -102,7 +108,6 @@ pub(crate) fn apply_local_entity_financial_txs(
                 )?;
                 dispute::apply_prepare(
                     state,
-                    paybook,
                     types::PrepareDisputeEntityTx {
                         counterparty_entity_id: counterparty,
                         description: Some(format!("sibling-dispute:{}", tx.route_id)),
@@ -129,7 +134,6 @@ pub(crate) fn apply_local_entity_financial_txs(
             )?,
             LocalEntityFinancialTx::DisputeFinalize(tx) => dispute::apply_finalize(
                 state,
-                paybook,
                 tx,
                 account_views,
                 &mut envelope_mutations,
@@ -138,7 +142,6 @@ pub(crate) fn apply_local_entity_financial_txs(
             )?,
             LocalEntityFinancialTx::DisputeStart(tx) => dispute::apply_start(
                 state,
-                paybook,
                 tx,
                 account_views,
                 runtime_seed,
@@ -181,7 +184,6 @@ pub(crate) fn apply_local_entity_financial_txs(
             }
             LocalEntityFinancialTx::PrepareDispute(tx) => dispute::apply_prepare(
                 state,
-                paybook,
                 tx,
                 account_views,
                 runtime_seed,
@@ -201,11 +203,7 @@ pub(crate) fn apply_local_entity_financial_txs(
                                 view.htlc_locks.contains_key(&lock_id)
                                     || view.pending_htlc_lock_ids.contains(&lock_id)
                             });
-                        if crate::inbound_payment_timeout_blocked(
-                            route,
-                            &account_id,
-                            outbound_lock_live,
-                        ) {
+                        if crate::payment_timeout_held(route, &account_id, outbound_lock_live) {
                             continue;
                         }
                     }
@@ -316,56 +314,3 @@ pub(crate) fn apply_local_entity_financial_txs(
 }
 
 pub(crate) use settlement::apply_committed_settlement_followup;
-
-#[cfg(test)]
-mod malformed_lending_tests {
-    use super::*;
-    use crate::{CanonicalEntityTx, EntityTxKind};
-    use xln_rscore_protocol::CanonicalValue;
-
-    #[test]
-    fn malformed_lending_decodes_then_rejects_at_entity_application() {
-        for kind in [
-            EntityTxKind::LendingOffer,
-            EntityTxKind::LendingBorrow,
-            EntityTxKind::LendingRepay,
-            EntityTxKind::LendingClosePosition,
-            EntityTxKind::LendingApprove,
-            EntityTxKind::LendingSetTerms,
-        ] {
-            let projected = CanonicalEntityTx::from_frame_projection(
-                kind,
-                CanonicalValue::Object(vec![(
-                    "claimHash".into(),
-                    CanonicalValue::String("exact-signed-payload".into()),
-                )]),
-            )
-            .expect("canonical projection");
-            let tx = decode_local_entity_financial_tx(&projected)
-                .expect("malformed commands must not reject the whole adapter request")
-                .expect("typed command");
-            assert!(
-                matches!(&tx, LocalEntityFinancialTx::LendingCommand(retained) if retained == &projected)
-            );
-            let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 100);
-            let before = state.clone();
-            let result = apply_local_entity_financial_txs(
-                &mut state,
-                &mut PaybookChanges::default(),
-                vec![tx],
-                &DeterministicContext::hlt_default(),
-                &BTreeMap::new(),
-                None,
-                None,
-            );
-            assert!(
-                matches!(result, Err(EntityKernelError::RejectedEntityTx { kind: rejected, detail })
-                if rejected == kind.as_str() && !detail.is_empty())
-            );
-            assert_eq!(
-                state, before,
-                "rejected lending must not mutate the candidate"
-            );
-        }
-    }
-}

@@ -12,8 +12,8 @@ use xln_rscore_entity_kernel::{
     EntityConsensusSection, EntityKernelCommitments, EntityKernelOutput, EntityReferral,
     EntityStateSnapshot, HtlcPreparedBinding, HtlcPreparedOutcome, HubProfile,
     OrderbookConsensusMetadata, OrderbookStateSnapshot, PairDimensions, PairPolicy, PaybookEntry,
-    PaybookState, PreparedHtlcEntry, ResidentEntityResult, ScheduledHook, ScheduledHookKind,
-    ScheduledHookMap, SpreadDistribution,
+    PaybookState, PaymentTiming, PreparedHtlcEntry, ResidentEntityResult, ScheduledHook,
+    ScheduledHookKind, ScheduledHookMap, SpreadDistribution,
 };
 use xln_rscore_protocol::CanonicalNumber;
 
@@ -61,7 +61,7 @@ fn map_insert<K: Ord, V>(
 }
 
 fn decode_paybook_entry(value: &AbiValue) -> Result<(String, PaybookEntry), ProcessError> {
-    let row = exact(tuple(value)?, 16, "entityPaybookEntry")?;
+    let row = exact(tuple(value)?, 17, "entityPaybookEntry")?;
     let hashlock = hex_fixed(&row[0], "hashlock", 32)?;
     Ok((
         hashlock.clone(),
@@ -86,6 +86,7 @@ fn decode_paybook_entry(value: &AbiValue) -> Result<(String, PaybookEntry), Proc
             secret_ack_pending: boolean(&row[10], "secretAckPending")?,
             secret_ack_started_at: optional_u64(&row[11], "secretAckStartedAt")?,
             secret_ack_deadline_at: optional_u64(&row[12], "secretAckDeadlineAt")?,
+            revealed_on_chain: boolean(&row[16], "revealedOnChain")?,
             pending_fee: optional_bigint(&row[13], "pendingFee")?,
             created_timestamp: js_number(&row[14], "createdTimestamp")?,
         },
@@ -721,11 +722,12 @@ pub fn decode_context(value: &AbiValue) -> Result<DeterministicContext, ProcessE
         map_insert(&mut prepared_htlcs, key, entry, "preparedHtlcDuplicate")?;
     }
     Ok(DeterministicContext {
-        block_time_ms: if matches!(row[5], AbiValue::Nil) {
+        // This harness replays dev-chain fixtures only; its row has no chain id.
+        payment: PaymentTiming::local(if matches!(row[5], AbiValue::Nil) {
             None
         } else {
             Some(unsigned(&row[5], "blockTimeMs")?)
-        },
+        }),
         minimum_trade_size: bigint(&row[0], "minimumTradeSize")?,
         swap_taker_fee_bps: u16::try_from(bounded_u32(&row[1], "swapTakerFeeBps")?)
             .map_err(|_| ProcessError::Expected("swapTakerFeeBps"))?,

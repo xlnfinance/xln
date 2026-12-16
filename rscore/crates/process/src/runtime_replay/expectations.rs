@@ -764,6 +764,7 @@ mod tests {
         let mut commitments = RuntimeDurableCommitments {
             height: 7,
             runtime_frame_hash: [0; 32],
+            replica_meta_digest: [0; 32],
             canonical_state_hash: Some([0x77; 32]),
             post_state_hash: [0x55; 32],
             entities: vec![xln_rscore_runtime::RuntimeDurableEntityCommitment {

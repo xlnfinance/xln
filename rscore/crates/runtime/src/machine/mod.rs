@@ -18,16 +18,23 @@ pub(crate) mod tests;
 pub use apply::{apply_runtime, apply_runtime_live};
 pub(crate) use apply::{
     build_local_j_prefix_entity_input, build_pending_local_j_prefix_entity_input,
+    inbound_command_error,
 };
-pub use cross_j_sibling_views::{CrossJOpeningRuntimeSlot, collect_cross_j_opening_sibling_views};
+#[cfg(test)]
+pub(crate) use apply::{input_merge::tests::signed_commands, live_slots};
+pub(crate) use cross_j_sibling_views::entities_with_account_work;
+use cross_j_sibling_views::{AccountWorkView, has_account_work};
+pub use cross_j_sibling_views::{
+    CrossJOpeningRuntimeSlot, collect_cross_j_opening_room, collect_cross_j_opening_sibling_views,
+};
 pub use mempool::{SelectedRuntimeFrame, enqueue_runtime_input, select_runtime_frame};
 pub(crate) use types::materialization_due;
 pub use types::{
     AccountCommitEvidence, AccountCommitSource, AppliedRuntimeFrame, AppliedRuntimeInput,
-    RewindJHistory, RuntimeAdapterCommandMarker, RuntimeApplyPhaseProfile, RuntimeApplyResult,
-    RuntimeEntityFrameContext, RuntimeEntityInput, RuntimeEntityKey, RuntimeEntityOutputs,
-    RuntimeEntityReplica, RuntimeEntityState, RuntimeEntityWake, RuntimeFrameContext,
-    RuntimeFrameTouches, RuntimeInput, RuntimeLimits, RuntimeLiveInput, RuntimeMachineError,
-    RuntimeMempool, RuntimeOutputs, RuntimeReplica, RuntimeState, RuntimeTouchedAccount, RuntimeTx,
-    RuntimeWake,
+    FailedEntityProposal, RewindJHistory, RuntimeAdapterCommandMarker, RuntimeApplyPhaseProfile,
+    RuntimeApplyResult, RuntimeEntityFrameContext, RuntimeEntityInput, RuntimeEntityKey,
+    RuntimeEntityOutputs, RuntimeEntityReplica, RuntimeEntityState, RuntimeEntityWake,
+    RuntimeFrameContext, RuntimeFrameTouches, RuntimeInput, RuntimeLimits, RuntimeLiveInput,
+    RuntimeMachineError, RuntimeMempool, RuntimeOutputs, RuntimeReplica, RuntimeState,
+    RuntimeTouchedAccount, RuntimeTx, RuntimeWake,
 };

@@ -140,7 +140,7 @@ const paybookWire = (state: EntityState): RscoreWireValue[] => [
     .sort(([left], [right]) => compareStableText(left, right))
     .map(([key, route]) => {
       if (key !== route.hashlock) throw new Error(`RSCORE_ENTITY_PAYBOOK_KEY:${key}`);
-      if (route.revealedOnChain !== undefined || route.crossJurisdictionRelay !== undefined) {
+      if (route.crossJurisdictionRelay !== undefined) {
         throw new Error(`RSCORE_ENTITY_PAYBOOK_OUTSIDE_PROFILE:${key}`);
       }
       return [
@@ -160,6 +160,7 @@ const paybookWire = (state: EntityState): RscoreWireValue[] => [
         route.pendingFee?.toString() ?? null,
         route.createdTimestamp,
         route.description ?? null,
+        route.revealedOnChain === true,
       ];
     }),
   state.paybook.feesEarned.toString(),

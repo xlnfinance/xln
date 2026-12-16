@@ -193,10 +193,11 @@ fn decode_runtime_output(
                 format!("RUNTIME_OUTPUT_SEMANTIC_VARIANT_FORBIDDEN:{kind_text}"),
             ));
         }
-        entity_txs.push(
+        let nested =
             CanonicalEntityTx::from_frame_projection(kind, field(nested_fields, "data")?.clone())
-                .map_err(|error| EntityKernelError::local("runtimeOutput", error.to_string()))?,
-        );
+                .map_err(|error| EntityKernelError::local("runtimeOutput", error.to_string()))?;
+        crate::require_entity_tx_schema(&nested)?;
+        entity_txs.push(nested);
     }
     Ok(CrossJurisdictionRuntimeOutput {
         source_entity_id,
@@ -209,6 +210,7 @@ fn decode_runtime_output(
 pub fn decode_local_entity_tx(
     tx: &CanonicalEntityTx,
 ) -> Result<Option<LocalEntityTx>, EntityKernelError> {
+    crate::require_entity_tx_schema(tx)?;
     if let Some(financial) = decode_local_entity_financial_tx(tx)? {
         return Ok(Some(LocalEntityTx::Financial(financial)));
     }
@@ -281,6 +283,13 @@ mod tests {
                 .to_string()
                 .contains("RUNTIME_OUTPUT_SEMANTIC_VARIANT_FORBIDDEN:setHubConfig")
         );
+    }
+
+    #[test]
+    fn runtime_output_decoder_checks_the_nested_command() {
+        let error = decode_local_entity_tx(&runtime_output("prepareCrossJurisdictionSwap"))
+            .expect_err("a peer command without its fields never reaches the Entity");
+        assert!(error.to_string().contains("route:SCHEMA"), "{error}");
     }
 
     /// Parity target: the `NESTED_PROTOCOL_TXS` set in

@@ -332,7 +332,7 @@ pub(crate) fn decode_token_registry(
         .ok_or_else(|| err("TOKEN_REGISTRY_ARRAY"))?;
     let mut output = Vec::with_capacity(rows.len());
     let mut prior_id = 0;
-    let mut addresses = std::collections::BTreeSet::new();
+    let mut references = std::collections::BTreeSet::new();
     for (index, value) in rows.iter().enumerate() {
         let code = format!("TOKEN_{index}");
         let row = object(value, &code)?;
@@ -358,8 +358,12 @@ pub(crate) fn decode_token_registry(
         }
         let address =
             normalized_address(&text(row, "address", &code)?, &format!("{code}_ADDRESS"))?;
-        if !addresses.insert(address.clone()) {
-            return Err(err(format!("{code}_ADDRESS_DUPLICATE")));
+        let external_token_id =
+            decode_biguint(&row["externalTokenId"], &format!("{code}_EXTERNAL"))?;
+        // Depository packs the complete asset reference. CONTROL and DIVIDEND,
+        // for example, legitimately share a single ERC1155 contract.
+        if !references.insert((token_type, address.clone(), external_token_id.clone())) {
+            return Err(err(format!("{code}_REFERENCE_DUPLICATE")));
         }
         output.push(JurisdictionTokenInfo {
             symbol: text(row, "symbol", &code)?,
@@ -368,17 +372,35 @@ pub(crate) fn decode_token_registry(
             decimals: decimals as u8,
             token_id,
             token_type: token_type as u8,
-            external_token_id: decode_biguint(
-                &row["externalTokenId"],
-                &format!("{code}_EXTERNAL"),
-            )?,
+            external_token_id,
         });
         prior_id = token_id;
     }
     Ok(output)
 }
 
-fn encode_token_registry(value: &[JurisdictionTokenInfo]) -> Value {
+pub(crate) fn merge_token_registry(
+    prior: Option<&Value>,
+    added: &[JurisdictionTokenInfo],
+) -> Result<Value, JurisdictionImportError> {
+    let mut merged = prior
+        .map(decode_token_registry)
+        .transpose()?
+        .unwrap_or_default();
+    for token in added {
+        match merged.binary_search_by_key(&token.token_id, |row| row.token_id) {
+            Ok(index) if &merged[index] != token => return Err(err("TOKEN_REGISTRY_CONFLICT")),
+            Ok(_) => {}
+            Err(index) => merged.insert(index, token.clone()),
+        }
+    }
+    let catalog = encode_token_registry(&merged);
+    // Check cross-batch asset reference uniqueness and locally constructed rows.
+    decode_token_registry(&catalog)?;
+    Ok(catalog)
+}
+
+pub(crate) fn encode_token_registry(value: &[JurisdictionTokenInfo]) -> Value {
     Value::Array(value.iter().map(|token| json!({"address":token.address,"decimals":token.decimals,"externalTokenId":encode_biguint(&token.external_token_id),"name":token.name,"symbol":token.symbol,"tokenId":token.token_id,"tokenType":token.token_type})).collect())
 }
 

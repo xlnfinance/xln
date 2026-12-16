@@ -115,16 +115,28 @@ fn crosses(side: Side, taker: &BigInt, maker: &BigInt) -> bool {
 fn index_order(state: &mut BookState, order: &BookOrder) {
     match order.side {
         Side::Bid => {
-            state.bids.insert(
-                (std::cmp::Reverse(order.price_ticks.clone()), order.seq),
-                order.order_id.clone(),
-            );
+            let key = (std::cmp::Reverse(order.price_ticks.clone()), order.seq);
+            if let Some(cache) = &mut state.matcher_cache {
+                cache
+                    .dispositions
+                    .insert(order.order_id.clone(), MakerDisposition::Eligible);
+                cache
+                    .eligible_bids
+                    .insert(key.clone(), order.order_id.clone());
+            }
+            state.bids.insert(key, order.order_id.clone());
         }
         Side::Ask => {
-            state.asks.insert(
-                (order.price_ticks.clone(), order.seq),
-                order.order_id.clone(),
-            );
+            let key = (order.price_ticks.clone(), order.seq);
+            if let Some(cache) = &mut state.matcher_cache {
+                cache
+                    .dispositions
+                    .insert(order.order_id.clone(), MakerDisposition::Eligible);
+                cache
+                    .eligible_asks
+                    .insert(key.clone(), order.order_id.clone());
+            }
+            state.asks.insert(key, order.order_id.clone());
         }
     }
 }
@@ -132,12 +144,50 @@ fn index_order(state: &mut BookState, order: &BookOrder) {
 fn unindex_order(state: &mut BookState, order: &BookOrder) {
     match order.side {
         Side::Bid => {
-            state
-                .bids
-                .remove(&(std::cmp::Reverse(order.price_ticks.clone()), order.seq));
+            let key = (std::cmp::Reverse(order.price_ticks.clone()), order.seq);
+            if let Some(cache) = &mut state.matcher_cache {
+                cache.eligible_bids.remove(&key);
+                cache.dispositions.remove(&order.order_id);
+            }
+            state.bids.remove(&key);
         }
         Side::Ask => {
-            state.asks.remove(&(order.price_ticks.clone(), order.seq));
+            let key = (order.price_ticks.clone(), order.seq);
+            if let Some(cache) = &mut state.matcher_cache {
+                cache.eligible_asks.remove(&key);
+                cache.dispositions.remove(&order.order_id);
+            }
+            state.asks.remove(&key);
+        }
+    }
+}
+
+pub(crate) fn set_cached_disposition(
+    state: &mut BookState,
+    order_id: &str,
+    disposition: MakerDisposition,
+) {
+    let (Some(order), Some(cache)) = (state.orders.get(order_id), state.matcher_cache.as_mut())
+    else {
+        return;
+    };
+    cache.dispositions.insert(order_id.to_string(), disposition);
+    match order.side {
+        Side::Bid => {
+            let key = (std::cmp::Reverse(order.price_ticks.clone()), order.seq);
+            if disposition == MakerDisposition::Suspended {
+                cache.eligible_bids.remove(&key);
+            } else {
+                cache.eligible_bids.insert(key, order.order_id.clone());
+            }
+        }
+        Side::Ask => {
+            let key = (order.price_ticks.clone(), order.seq);
+            if disposition == MakerDisposition::Suspended {
+                cache.eligible_asks.remove(&key);
+            } else {
+                cache.eligible_asks.insert(key, order.order_id.clone());
+            }
         }
     }
 }
@@ -237,6 +287,36 @@ where
     Ok(None)
 }
 
+fn next_indexed_maker_cached<'a, F, I>(
+    state: &BookState,
+    taker: &AddOrder,
+    order_ids: I,
+    dispositions: &std::collections::HashMap<String, MakerDisposition>,
+    visit: &mut F,
+) -> Result<Option<MakerStep>, EntityKernelError>
+where
+    F: FnMut(&BookOrder, MakerDisposition) -> Result<Option<MakerStep>, EntityKernelError>,
+    I: Iterator<Item = &'a String>,
+{
+    for order_id in order_ids {
+        let order = state
+            .orders
+            .get(order_id)
+            .ok_or_else(|| EntityKernelError::orderbook("BOOK_ORDER_INDEX_MISSING"))?;
+        if !crosses(taker.side, &taker.price_ticks, &order.price_ticks) {
+            break;
+        }
+        let disp = dispositions
+            .get(&order.order_id)
+            .copied()
+            .ok_or_else(|| EntityKernelError::orderbook("BOOK_MATCHER_CACHE_MISSING"))?;
+        if let Some(step) = visit(order, disp)? {
+            return Ok(Some(step));
+        }
+    }
+    Ok(None)
+}
+
 fn execution_qty(candidate: &BigInt, multiple: &BigInt) -> BigInt {
     candidate / multiple * multiple
 }
@@ -304,8 +384,8 @@ where
     let mut capacity_cancels = Vec::new();
     let mut inactive = Vec::new();
     while remaining > BigInt::from(0) {
-        let mut visit = |maker: &BookOrder| {
-            match classify(maker)? {
+        let mut step_for = |maker: &BookOrder, disposition: MakerDisposition| {
+            match disposition {
                 MakerDisposition::Suspended => return Ok(None),
                 MakerDisposition::Cancel => {
                     inactive.push(maker.order_id.clone());
@@ -325,9 +405,33 @@ where
             }
             Ok(Some(MakerStep::Execute(maker.clone(), price, fill)))
         };
-        let step = match taker.side {
-            Side::Ask => next_indexed_maker(state, taker, state.bids.values(), &mut visit),
-            Side::Bid => next_indexed_maker(state, taker, state.asks.values(), &mut visit),
+        let step = match (taker.side, &state.matcher_cache) {
+            (Side::Ask, Some(cache)) => next_indexed_maker_cached(
+                state,
+                taker,
+                cache.eligible_bids.values(),
+                &cache.dispositions,
+                &mut step_for,
+            ),
+            (Side::Bid, Some(cache)) => next_indexed_maker_cached(
+                state,
+                taker,
+                cache.eligible_asks.values(),
+                &cache.dispositions,
+                &mut step_for,
+            ),
+            (Side::Ask, None) => {
+                next_indexed_maker(state, taker, state.bids.values(), &mut |maker| {
+                    let disp = classify(maker)?;
+                    step_for(maker, disp)
+                })
+            }
+            (Side::Bid, None) => {
+                next_indexed_maker(state, taker, state.asks.values(), &mut |maker| {
+                    let disp = classify(maker)?;
+                    step_for(maker, disp)
+                })
+            }
         }?;
         // Only a resumed taker already rests in the book. TS drops its whole
         // overlay if the scan produces no event. Stage just the silent removals
@@ -446,13 +550,15 @@ where
     let fok_snapshot = (input.time_in_force == 2).then(|| state.clone());
     let full_book_snapshot =
         (input.time_in_force == 0 && state.orders.len() >= state.max_orders).then(|| state.clone());
-    let pages = match input.side {
-        Side::Bid => &state.bid_pages,
-        Side::Ask => &state.ask_pages,
+    let sequence_exhausted = if input.time_in_force == 0 {
+        match input.side {
+            Side::Bid => state.bid_pages.sequence_exhausted(&input.price_ticks)?,
+            Side::Ask => state.ask_pages.sequence_exhausted(&input.price_ticks)?,
+        }
+    } else {
+        false
     };
-    let page_snapshot = (input.time_in_force == 0
-        && pages.sequence_exhausted(&input.price_ticks)?)
-    .then(|| state.clone());
+    let page_snapshot = sequence_exhausted.then(|| state.clone());
     let mut events = Vec::new();
     let matched = match_order(
         state,
@@ -579,8 +685,29 @@ fn crossed_taker<F>(
 where
     F: FnMut(&BookOrder) -> Result<MakerDisposition, EntityKernelError>,
 {
-    let bid = best_eligible_order(state, state.bids.values(), classify)?;
-    let ask = best_eligible_order(state, state.asks.values(), classify)?;
+    let (bid, ask) = if let Some(cache) = &state.matcher_cache {
+        (
+            best_eligible_order(state, cache.eligible_bids.values(), &mut |order| {
+                cache
+                    .dispositions
+                    .get(&order.order_id)
+                    .copied()
+                    .ok_or_else(|| EntityKernelError::orderbook("BOOK_MATCHER_CACHE_MISSING"))
+            })?,
+            best_eligible_order(state, cache.eligible_asks.values(), &mut |order| {
+                cache
+                    .dispositions
+                    .get(&order.order_id)
+                    .copied()
+                    .ok_or_else(|| EntityKernelError::orderbook("BOOK_MATCHER_CACHE_MISSING"))
+            })?,
+        )
+    } else {
+        (
+            best_eligible_order(state, state.bids.values(), classify)?,
+            best_eligible_order(state, state.asks.values(), classify)?,
+        )
+    };
     let (Some(bid), Some(ask)) = (bid, ask) else {
         return Ok(None);
     };

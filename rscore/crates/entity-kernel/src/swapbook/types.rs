@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use num_bigint::BigInt;
 use xln_rscore_engine::SwapOfferSnapshot;
@@ -95,7 +95,14 @@ pub struct BookSideLevel {
     pub order_ids: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MatcherBookCache {
+    pub eligible_bids: BTreeMap<(Reverse<BigInt>, u64), String>,
+    pub eligible_asks: BTreeMap<(BigInt, u64), String>,
+    pub dispositions: HashMap<String, super::book::MakerDisposition>,
+}
+
+#[derive(Clone, Debug)]
 pub struct BookState {
     pub bucket_width_ticks: BigInt,
     pub stp_policy: u8,
@@ -111,7 +118,29 @@ pub struct BookState {
     pub(crate) ask_pages: BookPricePageTree,
     pub(crate) bids: BTreeMap<(Reverse<BigInt>, u64), String>,
     pub(crate) asks: BTreeMap<(BigInt, u64), String>,
+    pub(crate) matcher_cache: Option<MatcherBookCache>,
 }
+
+impl PartialEq for BookState {
+    fn eq(&self, other: &Self) -> bool {
+        self.bucket_width_ticks == other.bucket_width_ticks
+            && self.stp_policy == other.stp_policy
+            && self.max_orders == other.max_orders
+            && self.orders == other.orders
+            && self.next_seq == other.next_seq
+            && self.trade_count == other.trade_count
+            && self.trade_qty_sum == other.trade_qty_sum
+            && self.last_trade_price_ticks == other.last_trade_price_ticks
+            && self.last_accepted_usd_ask_price_ticks == other.last_accepted_usd_ask_price_ticks
+            && self.event_hash == other.event_hash
+            && self.bid_pages == other.bid_pages
+            && self.ask_pages == other.ask_pages
+            && self.bids == other.bids
+            && self.asks == other.asks
+    }
+}
+
+impl Eq for BookState {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BookStateSnapshot {
@@ -148,6 +177,7 @@ impl BookState {
             ask_pages: BookPricePageTree::empty(),
             bids: BTreeMap::new(),
             asks: BTreeMap::new(),
+            matcher_cache: None,
         }
     }
 
@@ -271,6 +301,7 @@ impl BookState {
             ask_pages,
             bids,
             asks,
+            matcher_cache: None,
         };
         if state.bid_pages_root() != snapshot.expected_bid_pages_root {
             return Err(EntityKernelError::orderbook("BOOK_BID_PAGES_ROOT_MISMATCH"));

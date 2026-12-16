@@ -1,9 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
 use super::RuntimeTransportError;
+use crate::outbox::{AtomicPair, RemoteRow, delivery_units};
 
 const RUNTIME_ID_BYTES: usize = 20;
 const ENTITY_ID_BYTES: usize = 32;
@@ -41,7 +42,6 @@ impl DirectRouteTable {
             .ok_or_else(|| RuntimeTransportError::Route(format!("missing:{target}")))
     }
 
-    #[cfg(test)]
     pub(crate) fn contains(&self, target: &str) -> bool {
         self.0.contains_key(target)
     }
@@ -55,12 +55,20 @@ pub(crate) struct OutboundEnvelope {
     pub entity_id: Option<String>,
     pub transaction_count: u64,
     pub value: Value,
+    pub row_positions: Vec<usize>,
+    /// Wire projection strips source metadata. Only these exact ordered
+    /// durable bytes may be retired by a late socket completion.
+    pub durable_digest: [u8; 32],
     pub row_count: usize,
     pub durable_bytes: usize,
 }
 
-pub(super) struct PreparedEnvelopeBatch {
+pub(crate) struct PreparedEnvelopeBatch {
     pub envelopes: Vec<OutboundEnvelope>,
+    /// Places in the durable frame of the rows that wait for another one and are in no envelope.
+    pub held: Vec<usize>,
+    pub held_targets: std::collections::BTreeSet<String>,
+    pub held_bytes: usize,
     pub row_count: usize,
     pub bytes: usize,
 }
@@ -79,15 +87,6 @@ impl PreparedEnvelopeBatch {
         }
     }
 }
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct AtomicCrossJurisdictionPair {
-    phase: String,
-    pair_key: String,
-}
-
-type GroupKey = (String, u64, u64, Option<AtomicCrossJurisdictionPair>);
-type PendingAtomicPair = (usize, String, u64, u64, AtomicCrossJurisdictionPair);
 
 pub(super) fn prepare_envelopes(
     source_runtime_id: &str,
@@ -133,492 +132,142 @@ pub(super) fn prepare_envelopes_from_values(
         )));
     }
     let source = normalize_runtime_id(source_runtime_id)?;
-    let mut groups = Vec::<(GroupKey, Vec<(usize, Value)>)>::new();
-    let mut pending_atomic_pair: Option<PendingAtomicPair> = None;
-    let mut completed_atomic_pairs = BTreeSet::new();
-    let mut remote_rows = 0_usize;
-    let mut remote_bytes = 0_usize;
-    for (index, (value, row)) in values.into_iter().zip(rows).enumerate() {
-        let Value::Object(mut object) = value else {
-            return Err(RuntimeTransportError::Outbox(format!("row={index}:object")));
-        };
-        validate_output(&object, index)?;
-        let atomic_pair = decode_atomic_pair(&object, index)?;
-        let entity_id = normalize_entity_id(required_text(&object, "entityId", index)?)?;
-        let signer_id = required_text(&object, "signerId", index)?.to_ascii_lowercase();
-        let Some(target) = object.get("runtimeId") else {
-            if pending_atomic_pair.is_some() {
-                return Err(RuntimeTransportError::Outbox(format!(
-                    "row={index}:atomic-pair-incomplete"
-                )));
-            }
-            if atomic_pair.is_some() {
-                return Err(RuntimeTransportError::Outbox(format!(
-                    "row={index}:atomic-pair-local"
-                )));
-            }
-            if local_entity_signers.get(&entity_id) != Some(&signer_id) {
-                return Err(RuntimeTransportError::Outbox(format!(
-                    "row={index}:local-route"
-                )));
+    let mut remote = Vec::with_capacity(values.len());
+    for (index, value) in values.into_iter().enumerate() {
+        remote.extend(remote_row(&source, local_entity_signers, index, value)?);
+    }
+    let row_count = remote.len();
+    let bytes = remote.iter().map(|row| rows[row.index].len()).sum();
+    let units = delivery_units(&remote).map_err(RuntimeTransportError::Outbox)?;
+    let mut remote = remote.into_iter().map(Some).collect::<Vec<_>>();
+    let mut held = Vec::new();
+    let mut held_targets = std::collections::BTreeSet::new();
+    let mut held_bytes = 0;
+    let mut drafts = Vec::<EnvelopeDraft>::new();
+    for unit in units {
+        let members = unit.rows.iter().filter_map(|row| remote[*row].take());
+        let members = members.collect::<Vec<_>>();
+        if unit.held {
+            for row in members {
+                let size = rows[row.index].len();
+                // A single half is not dispatchable. Capacity for at least
+                // two rows must exist before the first one becomes durable.
+                if max_rows < 2 || size >= max_plaintext_bytes {
+                    return Err(RuntimeTransportError::Outbox(format!(
+                        "held-pair-size:{max_rows}:{size}:{max_plaintext_bytes}"
+                    )));
+                }
+                held.push(row.index);
+                held_targets.insert(row.target);
+                held_bytes += rows[row.index].len();
             }
             continue;
-        };
-        let target = normalize_runtime_id(
-            target
-                .as_str()
-                .ok_or_else(|| RuntimeTransportError::Outbox(format!("row={index}:runtimeId")))?,
-        )?;
-        if target == source {
+        }
+        let size = members.iter().map(|row| rows[row.index].len()).sum();
+        if unit.pair.is_some() && (max_rows < 2 || size > max_plaintext_bytes) {
             return Err(RuntimeTransportError::Outbox(format!(
-                "row={index}:self-route"
+                "atomic-pair-size:{max_rows}:{size}:{max_plaintext_bytes}"
             )));
         }
-        let frame = required_object(&object, "sourceRuntimeFrame", index)?;
-        let height = safe_u64(frame.get("height"), "height", index)?;
-        let timestamp = safe_u64(frame.get("timestamp"), "timestamp", index)?;
-        object.remove("sourceRuntimeFrame");
-        object.remove("atomicCrossJurisdictionPair");
-        match (pending_atomic_pair.take(), atomic_pair.as_ref()) {
-            (
-                Some((first_index, first_target, first_height, first_timestamp, first_pair)),
-                Some(pair),
-            ) => {
-                if pair != &first_pair {
-                    return Err(RuntimeTransportError::Outbox(format!(
-                        "row={index}:atomic-pair-mixed:first={first_index}"
-                    )));
-                }
-                if target != first_target {
-                    return Err(RuntimeTransportError::Outbox(format!(
-                        "row={index}:atomic-pair-target:first={first_index}"
-                    )));
-                }
-                if height != first_height || timestamp != first_timestamp {
-                    return Err(RuntimeTransportError::Outbox(format!(
-                        "row={index}:atomic-pair-source-frame:first={first_index}"
-                    )));
-                }
-                completed_atomic_pairs.insert(first_pair);
-            }
-            (Some((first_index, _, _, _, _)), None) => {
-                return Err(RuntimeTransportError::Outbox(format!(
-                    "row={index}:atomic-pair-incomplete:first={first_index}"
-                )));
-            }
-            (None, Some(pair)) => {
-                if completed_atomic_pairs.contains(pair) {
-                    return Err(RuntimeTransportError::Outbox(format!(
-                        "row={index}:atomic-pair-count"
-                    )));
-                }
-                pending_atomic_pair =
-                    Some((index, target.clone(), height, timestamp, pair.clone()));
-            }
-            (None, None) => {}
-        }
-        let key = (target, height, timestamp, atomic_pair);
-        // TS dispatch groups by destination in first-appearance order before
-        // selecting exact sibling cohorts. Entity output order may interleave
-        // Custody, MM, MM, Custody; adjacency cannot decide cohort completeness.
-        // Keep the permanent row index and bytes unchanged within each group.
-        let group_index = groups
-            .iter()
-            .position(|(current, _)| current == &key)
-            .unwrap_or_else(|| {
-                groups.push((key, Vec::new()));
-                groups.len() - 1
-            });
-        groups[group_index].1.push((index, Value::Object(object)));
-        remote_rows = remote_rows
-            .checked_add(1)
-            .ok_or_else(|| RuntimeTransportError::Outbox("row-count-overflow".into()))?;
-        remote_bytes = remote_bytes
-            .checked_add(row.len())
-            .ok_or_else(|| RuntimeTransportError::Outbox("byte-overflow".into()))?;
-    }
-    if let Some((first_index, _, _, _, _)) = pending_atomic_pair {
-        return Err(RuntimeTransportError::Outbox(format!(
-            "row={first_index}:atomic-pair-incomplete"
-        )));
-    }
-
-    // A destination frame can contain an ordinary ACK beside signed sibling
-    // proposals. Select exact pairs before batching, as TS dispatch does;
-    // unrelated rows must neither hide a pair nor become part of its cohort.
-    let groups = groups
-        .into_iter()
-        .flat_map(|(key, values)| {
-            if key.3.is_some()
-                || values.len() == 1
-                || (values.len() == 2 && infer_atomic_pair(&values).is_some())
-                || !values.iter().any(|(_, value)| has_cross_proposal(value))
-            {
-                return vec![(key, values)];
-            }
-            let mut claimed = BTreeSet::new();
-            let mut units = Vec::new();
-            for index in 0..values.len() {
-                if claimed.contains(&index) {
-                    continue;
-                }
-                claimed.insert(index);
-                let matches = (index + 1..values.len())
-                    .filter(|other| {
-                        !claimed.contains(other)
-                            && infer_atomic_pair(&[values[index].clone(), values[*other].clone()])
-                                .is_some()
-                    })
-                    .collect::<Vec<_>>();
-                let mut unit = vec![values[index].clone()];
-                if let [other] = matches.as_slice() {
-                    claimed.insert(*other);
-                    unit.push(values[*other].clone());
-                }
-                units.push((key.clone(), unit));
-            }
-            units
-        })
-        .collect::<Vec<_>>();
-    // Frame grouping above must not change positional pairing when an older
-    // frame's ACK surrounds a newer frame's leg. Restore row positions within
-    // each destination; destination order itself remains first appearance.
-    let mut target_order = Vec::new();
-    for (key, _) in &groups {
-        if !target_order.contains(&key.0) {
-            target_order.push(key.0.clone());
-        }
-    }
-    let mut groups = groups;
-    groups.sort_by_key(|(key, values)| {
-        (
-            target_order
-                .iter()
-                .position(|target| target == &key.0)
-                .unwrap(),
-            values[0].0,
-        )
-    });
-    // TS gives exact same-frame cohorts priority, then pairs unclaimed legs
-    // across source frames. Only the already durable flat outbox participates;
-    // a lone or ambiguous leg remains an invariant error below.
-    let mut claimed = BTreeSet::new();
-    let mut cross_frame_groups = Vec::new();
-    for index in 0..groups.len() {
-        if !claimed.insert(index) {
-            continue;
-        }
-        let (key, values) = &groups[index];
-        let matches = if key.3.is_none() && values.len() == 1 {
-            (index + 1..groups.len())
-                .filter(|other| {
-                    let (other_key, other_values) = &groups[*other];
-                    !claimed.contains(other)
-                        && other_key.3.is_none()
-                        && key.0 == other_key.0
-                        && other_values.len() == 1
-                        && infer_atomic_pair(&[values[0].clone(), other_values[0].clone()])
-                            .is_some()
-                })
-                .collect::<Vec<_>>()
+        // Only neighbours of one Runtime frame share an envelope: rows of an Account never overtake each other.
+        let open = drafts.last_mut().filter(|draft| {
+            unit.pair.is_none()
+                && draft.pair.is_none()
+                && draft.target == members[0].target
+                && draft.frame == members[0].frame
+                && draft.inputs.len() < max_rows
+                && draft.bytes.saturating_add(size) <= max_plaintext_bytes
+        });
+        if let Some(draft) = open {
+            draft.bytes += size;
+            draft.positions.extend(members.iter().map(|row| row.index));
+            draft
+                .inputs
+                .extend(members.into_iter().map(|row| row.value));
         } else {
-            Vec::new()
-        };
-        let mut unit = values.clone();
-        if let [other] = matches.as_slice() {
-            claimed.insert(*other);
-            unit.push(groups[*other].1[0].clone());
-        }
-        cross_frame_groups.push((key.clone(), unit));
-    }
-    let mut envelopes = Vec::new();
-    for ((target, height, timestamp, atomic_pair), values) in cross_frame_groups {
-        let atomic_pair = atomic_pair.or_else(|| infer_atomic_pair(&values));
-        // TS dispatch fails producer invariants rather than sending or parking
-        // a lone signed financial leg. Reject the entire prepared batch before
-        // stage/publication, including when both unmatched rows are source legs.
-        if atomic_pair.is_none() && values.iter().any(|(_, value)| has_cross_proposal(value)) {
-            return Err(RuntimeTransportError::Outbox(format!(
-                "cross-j-incomplete-cohort:target={target}:height={height}"
-            )));
-        }
-        if let Some(pair) = atomic_pair {
-            // Atomic cohorts retain the positional order of the committed
-            // outbox, including when the pair is inferred across frames.
-            if values.len() != 2 || max_rows < 2 {
-                return Err(RuntimeTransportError::Outbox(format!(
-                    "atomic-pair-size:{}:{max_rows}",
-                    values.len()
-                )));
-            }
-            let raw_bytes = values.iter().try_fold(0_usize, |total, (index, _)| {
-                total
-                    .checked_add(rows[*index].len())
-                    .ok_or_else(|| RuntimeTransportError::Outbox("byte-overflow".into()))
-            })?;
-            if raw_bytes > max_plaintext_bytes {
-                return Err(RuntimeTransportError::Outbox(format!(
-                    "atomic-pair-bytes:{raw_bytes}:{max_plaintext_bytes}"
-                )));
-            }
-            envelopes.push(build_envelope(
-                &source,
-                &target,
-                height,
-                timestamp,
-                values.into_iter().map(|(_, value)| value).collect(),
-                raw_bytes,
-                Some(&pair),
-            )?);
-            continue;
-        }
-        let mut chunk = Vec::new();
-        let mut raw_bytes = 0_usize;
-        for (index, value) in values {
-            let estimate = rows[index].len();
-            if !chunk.is_empty()
-                && (chunk.len() == max_rows
-                    || raw_bytes.saturating_add(estimate) > max_plaintext_bytes)
-            {
-                envelopes.push(build_envelope(
-                    &source, &target, height, timestamp, chunk, raw_bytes, None,
-                )?);
-                chunk = Vec::new();
-                raw_bytes = 0;
-            }
-            raw_bytes = raw_bytes
-                .checked_add(estimate)
-                .ok_or_else(|| RuntimeTransportError::Outbox("byte-overflow".into()))?;
-            chunk.push(value);
-        }
-        if !chunk.is_empty() {
-            envelopes.push(build_envelope(
-                &source, &target, height, timestamp, chunk, raw_bytes, None,
-            )?);
+            drafts.push(EnvelopeDraft {
+                target: members[0].target.clone(),
+                frame: members[0].frame,
+                pair: unit.pair,
+                bytes: size,
+                positions: members.iter().map(|row| row.index).collect(),
+                inputs: members.into_iter().map(|row| row.value).collect(),
+            });
         }
     }
     Ok(PreparedEnvelopeBatch {
-        envelopes,
-        row_count: remote_rows,
-        bytes: remote_bytes,
-    })
-}
-
-// TS selectPotentialCrossJAccountInputPairs: this is structural envelope
-// membership only. The signed Account proposals remain the authority; pairing
-// must bind both routes and pull proofs, not merely a user-chosen order id.
-struct CrossProposal<'a> {
-    key: String,
-    source_pulls: Vec<&'a Value>,
-    target_pulls: Vec<&'a Value>,
-    source_closes: Vec<&'a Value>,
-    target_closes: Vec<&'a Value>,
-}
-
-fn lower_text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_ascii_lowercase()
-}
-
-fn open_key(data: &Value) -> String {
-    format!(
-        "{}\0{}",
-        data["crossJurisdiction"]["orderId"]
-            .as_str()
-            .unwrap_or_default()
-            .trim(),
-        lower_text(&data["crossJurisdiction"]["routeHash"]).trim()
-    )
-}
-
-fn close_key(data: &Value) -> String {
-    let proof = &data["proof"];
-    let mut key = Map::from_iter([
-        ("operation".into(), Value::String("close".into())),
-        ("binary".into(), data["binary"].clone()),
-    ]);
-    for field in [
-        "orderId",
-        "routeHash",
-        "sourcePullId",
-        "targetPullId",
-        "fillRatio",
-        "cumulativeSourceAmount",
-        "cumulativeTargetAmount",
-        "binaryHash",
-        "closeMode",
-    ] {
-        let value = if matches!(field, "routeHash" | "binaryHash") {
-            Value::String(lower_text(&proof[field]))
-        } else {
-            proof[field].clone()
-        };
-        key.insert(field.into(), value);
-    }
-    Value::Object(key).to_string()
-}
-
-fn cross_proposal(account_input: &Value) -> Option<CrossProposal<'_>> {
-    let txs = account_input["proposal"]["frame"]["accountTxs"].as_array()?;
-    let pulls = |leg: &str| {
-        txs.iter()
-            .filter(|tx| {
-                tx["type"] == "cross_pull_lock" && tx["data"]["crossJurisdiction"]["leg"] == leg
-            })
-            .map(|tx| &tx["data"])
-            .collect::<Vec<_>>()
-    };
-    let closes = |leg: &str| {
-        txs.iter()
-            .filter(|tx| {
-                tx["type"] == "cross_pull_close"
-                    && tx["data"]["pullId"] == tx["data"]["proof"][format!("{leg}PullId")]
-            })
-            .map(|tx| &tx["data"])
-            .collect::<Vec<_>>()
-    };
-    let source_pulls = pulls("source");
-    let target_pulls = pulls("target");
-    let source_closes = closes("source");
-    let target_closes = closes("target");
-    if !source_pulls.iter().all(|pull| {
-        txs.iter().any(|tx| {
-            tx["type"] == "swap_offer"
-                && tx["data"]["crossJurisdiction"]["orderId"]
-                    == pull["crossJurisdiction"]["orderId"]
-                && lower_text(&tx["data"]["crossJurisdiction"]["routeHash"])
-                    == lower_text(&pull["crossJurisdiction"]["routeHash"])
-        })
-    }) {
-        return None;
-    }
-    let mut keys = source_pulls
-        .iter()
-        .chain(&target_pulls)
-        .map(|data| format!("open\0{}", open_key(data)))
-        .chain(
-            source_closes
-                .iter()
-                .chain(&target_closes)
-                .map(|data| close_key(data)),
-        )
-        .collect::<Vec<_>>();
-    if keys.is_empty() || keys.iter().collect::<BTreeSet<_>>().len() != keys.len() {
-        return None;
-    }
-    keys.sort(); // Route-set key only; never reorders financial inputs/outputs.
-    Some(CrossProposal {
-        key: format!("proposal\0{}", keys.join("\u{1}")),
-        source_pulls,
-        target_pulls,
-        source_closes,
-        target_closes,
-    })
-}
-
-fn paired_pulls(source: &[&Value], target: &[&Value]) -> bool {
-    source.len() == target.len()
-        && source.iter().all(|left| {
-            let matches = target
-                .iter()
-                .filter(|right| open_key(left) == open_key(right))
-                .collect::<Vec<_>>();
-            let [right] = matches.as_slice() else {
-                return false;
-            };
-            let route = &left["crossJurisdictionRoute"];
-            route.is_object()
-                && route == &right["crossJurisdictionRoute"]
-                && left["pullId"] == route["sourcePull"]["pullId"]
-                && right["pullId"] == route["targetPull"]["pullId"]
-                && lower_text(&left["fullHash"]) == lower_text(&right["fullHash"])
-                && lower_text(&left["partialRoot"]) == lower_text(&right["partialRoot"])
-        })
-}
-
-fn paired_closes(source: &[&Value], target: &[&Value]) -> bool {
-    source.len() == target.len()
-        && source.iter().all(|left| {
-            let matches = target
-                .iter()
-                .filter(|right| close_key(left) == close_key(right))
-                .collect::<Vec<_>>();
-            let [right] = matches.as_slice() else {
-                return false;
-            };
-            left["pullId"] == left["proof"]["sourcePullId"]
-                && right["pullId"] == right["proof"]["targetPullId"]
-        })
-}
-
-fn has_cross_proposal(input: &Value) -> bool {
-    input["entityTxs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|tx| tx["type"] == "accountInput")
-        .flat_map(|tx| {
-            tx["data"]["proposal"]["frame"]["accountTxs"]
-                .as_array()
-                .into_iter()
-                .flatten()
-        })
-        .any(|tx| {
-            tx["type"] == "cross_pull_close"
-                || (tx["type"] == "cross_pull_lock" && !tx["data"]["crossJurisdiction"].is_null())
-        })
-}
-
-fn infer_atomic_pair(values: &[(usize, Value)]) -> Option<AtomicCrossJurisdictionPair> {
-    let [(_, left), (_, right)] = values else {
-        return None;
-    };
-    if lower_text(&left["entityId"]) == lower_text(&right["entityId"])
-        || lower_text(&left["runtimeId"]) != lower_text(&right["runtimeId"])
-        || lower_text(&left["from"]) != lower_text(&right["from"])
-    {
-        return None;
-    }
-    fn candidates(input: &Value) -> Vec<CrossProposal<'_>> {
-        input["entityTxs"]
-            .as_array()
+        envelopes: drafts
             .into_iter()
-            .flatten()
-            .filter(|tx| tx["type"] == "accountInput")
-            .filter_map(|tx| cross_proposal(&tx["data"]))
-            .collect()
-    }
-    let left_candidates = candidates(left);
-    let right_candidates = candidates(right);
-    for left in left_candidates {
-        let matches = right_candidates
-            .iter()
-            .filter(|right| {
-                left.key == right.key
-                    && paired_pulls(&left.source_pulls, &right.target_pulls)
-                    && paired_pulls(&right.source_pulls, &left.target_pulls)
-                    && paired_closes(&left.source_closes, &right.target_closes)
-                    && paired_closes(&right.source_closes, &left.target_closes)
-            })
-            .collect::<Vec<_>>();
-        if matches.len() == 1 {
-            return Some(AtomicCrossJurisdictionPair {
-                phase: "proposal".into(),
-                pair_key: left.key,
-            });
+            .map(|draft| build_envelope(&source, draft, rows))
+            .collect::<Result<_, _>>()?,
+        held,
+        held_bytes,
+        held_targets,
+        row_count,
+        bytes,
+    })
+}
+
+struct EnvelopeDraft {
+    target: String,
+    frame: (u64, u64),
+    pair: Option<AtomicPair>,
+    bytes: usize,
+    positions: Vec<usize>,
+    inputs: Vec<Value>,
+}
+
+/// `None` for a row to an Entity of this Runtime.
+fn remote_row(
+    source: &str,
+    local_entity_signers: &BTreeMap<String, String>,
+    index: usize,
+    value: Value,
+) -> Result<Option<RemoteRow>, RuntimeTransportError> {
+    let invalid = |what: &str| RuntimeTransportError::Outbox(format!("row={index}:{what}"));
+    let Value::Object(mut object) = value else {
+        return Err(invalid("object"));
+    };
+    validate_output(&object, index)?;
+    let pair = decode_atomic_pair(&object, index)?;
+    let entity_id = normalize_entity_id(required_text(&object, "entityId", index)?)?;
+    let signer_id = required_text(&object, "signerId", index)?.to_ascii_lowercase();
+    let Some(target) = object.get("runtimeId") else {
+        if pair.is_some() {
+            return Err(invalid("atomic-pair-local"));
         }
+        if local_entity_signers.get(&entity_id) != Some(&signer_id) {
+            return Err(invalid("local-route"));
+        }
+        return Ok(None);
+    };
+    let target = normalize_runtime_id(target.as_str().ok_or_else(|| invalid("runtimeId"))?)?;
+    if target == source {
+        return Err(invalid("self-route"));
     }
-    None
+    let frame = required_object(&object, "sourceRuntimeFrame", index)?;
+    let frame = (
+        safe_u64(frame.get("height"), "height", index)?,
+        safe_u64(frame.get("timestamp"), "timestamp", index)?,
+    );
+    object.remove("sourceRuntimeFrame");
+    object.remove("atomicCrossJurisdictionPair");
+    Ok(Some(RemoteRow {
+        index,
+        target,
+        frame,
+        pair,
+        value: Value::Object(object),
+    }))
 }
 
 fn build_envelope(
     source: &str,
-    target: &str,
-    height: u64,
-    timestamp: u64,
-    entity_inputs: Vec<Value>,
-    durable_bytes: usize,
-    atomic_pair: Option<&AtomicCrossJurisdictionPair>,
+    draft: EnvelopeDraft,
+    rows: &[Vec<u8>],
 ) -> Result<OutboundEnvelope, RuntimeTransportError> {
+    let entity_inputs = draft.inputs;
+    let (height, timestamp) = draft.frame;
     let row_count = entity_inputs.len();
     let entity_id = (row_count == 1)
         .then(|| {
@@ -643,32 +292,36 @@ fn build_envelope(
         ("sourceRuntimeTimestamp".into(), Value::from(timestamp)),
         ("entityInputs".into(), Value::Array(entity_inputs)),
     ]);
-    if let Some(pair) = atomic_pair {
+    if let Some(pair) = draft.pair {
         envelope.insert(
             "atomicCrossJurisdictionPair".into(),
             Value::Object(Map::from_iter([
-                ("phase".into(), Value::String(pair.phase.clone())),
-                ("pairKey".into(), Value::String(pair.pair_key.clone())),
+                ("phase".into(), Value::String(pair.phase)),
+                ("pairKey".into(), Value::String(pair.pair_key)),
             ])),
         );
     }
     let value = Value::Object(envelope);
     Ok(OutboundEnvelope {
-        target_runtime_id: target.to_owned(),
+        target_runtime_id: draft.target,
         source_height: height,
         source_timestamp: timestamp,
         entity_id,
         transaction_count,
         value,
         row_count,
-        durable_bytes,
+        durable_digest: crate::storage::native::ordered_output_digest(
+            draft.positions.iter().map(|index| rows[*index].as_slice()),
+        )?,
+        row_positions: draft.positions,
+        durable_bytes: draft.bytes,
     })
 }
 
 fn decode_atomic_pair(
     object: &Map<String, Value>,
     index: usize,
-) -> Result<Option<AtomicCrossJurisdictionPair>, RuntimeTransportError> {
+) -> Result<Option<AtomicPair>, RuntimeTransportError> {
     let Some(value) = object.get("atomicCrossJurisdictionPair") else {
         return Ok(None);
     };
@@ -694,7 +347,7 @@ fn decode_atomic_pair(
         .and_then(Value::as_str)
         .filter(|pair_key| !pair_key.is_empty())
         .ok_or_else(|| RuntimeTransportError::Outbox(format!("row={index}:atomic-pair-key")))?;
-    Ok(Some(AtomicCrossJurisdictionPair {
+    Ok(Some(AtomicPair {
         phase: phase.to_owned(),
         pair_key: pair_key.to_owned(),
     }))

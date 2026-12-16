@@ -82,18 +82,16 @@ fn adjacent_frame_close_legs_match_ts_atomic_group() {
             "row order {order:?}"
         );
     }
-    for bad in [values[..2].to_vec(), {
-        let mut ambiguous = values.clone();
-        let mut duplicate = values[2].clone();
-        duplicate["sourceRuntimeFrame"]["height"] = json!(98);
-        ambiguous.push(duplicate);
-        ambiguous
-    }] {
-        assert!(matches!(prepare_envelopes(
-            capsule["sourceRuntimeId"].as_str().unwrap(), &encode_rows(&bad),
-            &BTreeMap::new(), 10, 1_024 * 1_024,
-        ), Err(RuntimeTransportError::Outbox(reason)) if reason.contains("cross-j-incomplete-cohort")));
-    }
+    let mut ambiguous = values.clone();
+    ambiguous.push(values[2].clone());
+    ambiguous[3]["sourceRuntimeFrame"]["height"] = json!(98);
+    let source = capsule["sourceRuntimeId"].as_str().unwrap();
+    assert_eq!(sent_and_held(source, &values[..2]), (1, vec![1]));
+    assert_eq!(
+        sent_and_held(source, &ambiguous),
+        (1, vec![1, 2, 3]),
+        "a half that fits two others stays alone"
+    );
 }
 
 #[test]
@@ -201,24 +199,12 @@ fn native_cross_h85_interleaved_close_wal_matches_ts_atomic_groups() {
             .collect::<Vec<_>>();
         assert_eq!(envelope.value["entityInputs"], json!(expected_inputs));
     }
-    for bad in [
-        vec![
-            original[0].clone(),
-            original[1].clone(),
-            original[2].clone(),
-        ],
-        {
-            let mut conflicting = original.clone();
-            conflicting[3]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]
-                ["proof"]["binaryHash"] = json!("0x01");
-            conflicting
-        },
-    ] {
-        assert!(
-            matches!(prepare_envelopes(source, &encode_rows(&bad), &BTreeMap::new(), 10, 1_024 * 1_024),
-            Err(RuntimeTransportError::Outbox(reason)) if reason.contains("cross-j-incomplete-cohort"))
-        );
-    }
+    let mut conflicting = original.clone();
+    conflicting[3]["entityTxs"][0]["data"]["proposal"]["frame"]["accountTxs"][0]["data"]["proof"]
+        ["binaryHash"] = json!("0x01");
+    // Rows 0 and 3 are one pair, rows 1 and 2 the other: the second one still leaves.
+    assert_eq!(sent_and_held(source, &original[..3]), (1, vec![0]));
+    assert_eq!(sent_and_held(source, &conflicting), (1, vec![0, 3]));
     assert_eq!(
         rows,
         encode_rows(&original),
@@ -327,44 +313,45 @@ fn route_bound_atomic_wal_rows_roundtrip_into_positional_runtime_inputs() {
     );
 }
 
+/// How many envelopes leave, and the places of the rows that wait.
+fn sent_and_held(source: &str, values: &[Value]) -> (usize, Vec<usize>) {
+    let rows = encode_rows(values);
+    let prepared = prepare_envelopes(source, &rows, &BTreeMap::new(), 10, 1_024 * 1_024)
+        .expect("an incomplete half is not an error");
+    (prepared.envelopes.len(), prepared.held)
+}
+
 #[test]
-fn outbound_malformed_or_over_budget_cohorts_fail_closed() {
+fn a_marked_pair_leaves_whole_or_waits() {
     let other_target = "0x5555555555555555555555555555555555555555";
     let marker = atomic_pair("proposal", "route-7:fill-9");
+    let ack = atomic_pair("ack", "route-7:fill-9");
+    let row = |target, entity, height, pair: Option<&Value>| {
+        routed_output(target, entity, height, 91, pair.cloned())
+    };
+    let left = row(TARGET, 0x33, 17, Some(&marker));
+    let right = row(TARGET, 0x44, 18, Some(&marker));
     let cases = [
-        vec![routed_output(TARGET, 0x33, 17, 91, Some(marker.clone()))],
-        vec![
-            routed_output(TARGET, 0x33, 17, 91, Some(marker.clone())),
-            routed_output(
-                TARGET,
-                0x44,
-                17,
-                91,
-                Some(atomic_pair("ack", "route-7:fill-9")),
-            ),
-        ],
-        vec![
-            routed_output(TARGET, 0x33, 17, 91, Some(marker.clone())),
-            routed_output(other_target, 0x44, 17, 91, Some(marker.clone())),
-        ],
-        vec![
-            routed_output(TARGET, 0x33, 17, 91, Some(marker.clone())),
-            routed_output(TARGET, 0x44, 18, 91, Some(marker.clone())),
-        ],
-        vec![
-            routed_output(TARGET, 0x33, 17, 91, Some(marker.clone())),
-            routed_output(TARGET, 0x44, 17, 91, None),
-            routed_output(TARGET, 0x55, 17, 91, Some(marker.clone())),
-        ],
+        (vec![left.clone()], (0, vec![0])),
+        (
+            vec![left.clone(), row(TARGET, 0x44, 17, Some(&ack))],
+            (0, vec![0, 1]),
+        ),
+        (
+            vec![left.clone(), row(other_target, 0x44, 17, Some(&marker))],
+            (0, vec![0, 1]),
+        ),
+        (vec![left.clone(), right.clone()], (1, vec![])),
+        (vec![left, row(TARGET, 0x55, 17, None), right], (2, vec![])),
     ];
-    for values in cases {
-        let rows = encode_rows(&values);
-        assert!(matches!(
-            prepare_envelopes(SOURCE, &rows, &BTreeMap::new(), 10, 1_024 * 1_024),
-            Err(RuntimeTransportError::Outbox(_)),
-        ));
+    for (values, expected) in cases {
+        assert_eq!(sent_and_held(SOURCE, &values), expected);
     }
+}
 
+#[test]
+fn a_pair_over_the_envelope_limits_is_never_split() {
+    let marker = atomic_pair("proposal", "route-7:fill-9");
     let valid_pair = [
         routed_output(TARGET, 0x33, 17, 91, Some(marker.clone())),
         routed_output(TARGET, 0x44, 17, 91, Some(marker)),
@@ -435,6 +422,16 @@ fn inbound_malformed_or_incomplete_envelopes_fail_closed() {
             Some(json!({"phase":"ack","pairKey":"route-7:fill-9"})),
             vec![entity_input(0x33, SOURCE), entity_input(0x44, TARGET)],
         ),
+        smuggled("from", json!(TARGET)),
+        smuggled("sourceRuntimeFrame", json!({"height": 1, "timestamp": 1})),
+        smuggled(
+            "atomicCrossJurisdictionPair",
+            json!({"phase":"ack","pairKey":"route-7:fill-9"}),
+        ),
+        smuggled("jPrefixAttestations", json!({"__xlnType":"Map","value":[]})),
+        smuggled("leaderTimeoutVote", json!({})),
+        smuggled("note", json!(1)),
+        smuggled("entityTxs", Value::Null),
     ];
 
     for value in cases {
@@ -498,6 +495,13 @@ fn encode_rows(values: &[Value]) -> Vec<Vec<u8>> {
         .iter()
         .map(|value| encode_framed(value).expect("atomic output row"))
         .collect()
+}
+
+/// One otherwise valid input that carries a field only this Runtime may write.
+fn smuggled(field: &str, value: Value) -> Value {
+    let mut input = entity_input(0x33, TARGET);
+    input[field] = value;
+    inbound_envelope(None, vec![input])
 }
 
 fn decode_inbound(value: Value) -> Result<InboundEntityInputs, RuntimeTransportError> {
@@ -581,11 +585,9 @@ fn r7_h44_cross_pull_lock_wal_infers_the_exact_ts_atomic_envelope() {
     same_entity[1]["entityId"] = same_entity[0]["entityId"].clone();
     mismatches.push(same_entity);
     for mismatch in mismatches {
-        assert!(
-            matches!(prepare_envelopes(
-            capsule["sourceRuntimeId"].as_str().unwrap(), &encode_rows(&mismatch),
-            &BTreeMap::new(), 10, 1_024 * 1_024,
-        ), Err(RuntimeTransportError::Outbox(ref reason)) if reason.contains("cross-j-incomplete-cohort")),
+        assert_eq!(
+            sent_and_held(capsule["sourceRuntimeId"].as_str().unwrap(), &mismatch),
+            (0, vec![0, 1]),
             "same order id alone cannot authorize atomic delivery"
         );
     }
@@ -618,7 +620,7 @@ fn r7_h44_cross_pull_lock_wal_infers_the_exact_ts_atomic_envelope() {
 }
 
 #[test]
-fn r7_h91_source_only_cross_pull_close_wal_fails_before_publication() {
+fn r7_h91_source_only_cross_pull_closes_all_wait() {
     use base64::Engine as _;
     let capsule: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -630,25 +632,50 @@ fn r7_h91_source_only_cross_pull_close_wal_fails_before_publication() {
         json!([]),
         "the canonical TS selector found no counterpart"
     );
-    let rows = capsule["rowsBase64"]
+    let values = capsule["rowsBase64"]
         .as_array()
         .unwrap()
         .iter()
         .map(|row| {
-            base64::engine::general_purpose::STANDARD
-                .decode(row.as_str().unwrap())
-                .unwrap()
+            let row = base64::engine::general_purpose::STANDARD.decode(row.as_str().unwrap());
+            crate::decode_storage_payload(&row.unwrap()).unwrap()
         })
         .collect::<Vec<_>>();
-    let result = prepare_envelopes(
-        capsule["sourceRuntimeId"].as_str().unwrap(),
-        &rows,
-        &BTreeMap::new(),
-        10,
-        1_024 * 1_024,
+    assert_eq!(
+        sent_and_held(capsule["sourceRuntimeId"].as_str().unwrap(), &values),
+        (0, (0..values.len()).collect()),
+        "a half without its sibling never reaches the peer"
     );
-    assert!(
-        matches!(result, Err(RuntimeTransportError::Outbox(ref reason)) if reason.contains("cross-j-incomplete-cohort")),
-        "incomplete signed financial cohorts must fail locally, never reach the peer or be silently parked"
-    );
+}
+
+#[test]
+fn fanout_uses_first_destination_then_first_row_order_with_interleaved_heights() {
+    // Descending target IDs catch accidental iteration in key-sorted order.
+    let targets = (1..=512)
+        .rev()
+        .map(|id| format!("0x{id:040x}"))
+        .collect::<Vec<_>>();
+    let mut values = Vec::new();
+    for (height, byte) in [(22, 0x33), (19, 0x44), (22, 0x55)] {
+        for target in &targets {
+            values.push(routed_output(target, byte, height, height + 100, None));
+        }
+    }
+    let rows = encode_rows(&values);
+    let prepared = prepare_envelopes(SOURCE, &rows, &BTreeMap::new(), 20, 1_024 * 1_024)
+        .expect("all remote targets");
+    assert_eq!(prepared.row_count, values.len());
+    assert_eq!(prepared.bytes, rows.iter().map(Vec::len).sum::<usize>());
+    // Rows of different Runtime frames never share an envelope and never overtake each other.
+    assert_eq!(prepared.envelopes.len(), values.len());
+    for (idx, target) in targets.iter().enumerate() {
+        for (place, envelope) in prepared.envelopes[idx * 3..][..3].iter().enumerate() {
+            assert_eq!(&envelope.target_runtime_id, target);
+            assert_eq!(envelope.source_height, [22, 19, 22][place]);
+            assert_eq!(
+                envelope.value["entityInputs"][0]["entityId"],
+                values[idx + place * targets.len()]["entityId"]
+            );
+        }
+    }
 }

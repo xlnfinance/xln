@@ -2,6 +2,7 @@
 //! `withCanonicalCrossJurisdictionRouteHash`). One implementation serves the
 //! Account layer (pull-lock admission rejects a non-canonical route, like TS)
 //! and the Entity kernel.
+pub use crate::tx::handlers::cross_j_route_shape::validate as require_route_shape;
 use ethabi::Token;
 use ethabi::ethereum_types::U256;
 use num_bigint::{BigInt, BigUint, Sign};
@@ -17,9 +18,13 @@ pub fn absolute_deadlines(route: &CanonicalValue) -> Result<(UnixS, UnixS), Stri
     let expiry = unsigned(route, "expiresAt")
         .filter(|value| (1000..=9_007_199_254_740_991).contains(value))
         .ok_or_else(|| "CROSS_J_DEADLINE_MISSING".to_string())?;
+    // Leave a full source reveal window after trading closes, then a
+    // separate window to relay the confirmed reveal to the target.
     let source = UnixMs::new(expiry)
         .map_err(|_| "CROSS_J_DEADLINE_MISSING")?
-        .floor_seconds();
+        .floor_seconds()
+        .checked_add_seconds(CROSS_J_LEG_MARGIN)
+        .map_err(|_| "CROSS_J_DEADLINE_MISSING")?;
     let target = source
         .checked_add_seconds(CROSS_J_LEG_MARGIN)
         .map_err(|_| "CROSS_J_DEADLINE_MISSING")?;
@@ -55,13 +60,13 @@ fn object_mut(value: &mut CanonicalValue) -> Option<&mut Vec<(String, CanonicalV
     }
 }
 
-fn field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a CanonicalValue> {
+pub(crate) fn field<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a CanonicalValue> {
     object(value)?
         .iter()
         .find_map(|(key, value)| (key == name).then_some(value))
 }
 
-fn text<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(value: &'a CanonicalValue, name: &str) -> Option<&'a str> {
     match field(value, name)? {
         CanonicalValue::String(value) => Some(value),
         _ => None,
@@ -164,13 +169,13 @@ pub fn parse_stack(value: &str) -> Result<(u64, String), String> {
         || !address.starts_with("0x")
         || !address[2..].bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        return Err(format!("JURISDICTION_INVALID:{value}"));
+        return Err(format!("CROSS_J_BOOK_JURISDICTION_INVALID:{normalized}"));
     }
     let chain = chain
         .parse::<u64>()
         .ok()
         .filter(|value| *value > 0)
-        .ok_or_else(|| format!("JURISDICTION_INVALID:{value}"))?;
+        .ok_or_else(|| format!("CROSS_J_BOOK_JURISDICTION_INVALID:{normalized}"))?;
     Ok((chain, address))
 }
 
@@ -249,8 +254,9 @@ pub fn canonical_dispute_config(
     let config = field(route, field_name).ok_or_else(|| format!("{field_name}:MISSING"))?;
     let left = required_u32(config, "leftResponseSeconds")?;
     let right = required_u32(config, "rightResponseSeconds")?;
-    if u64::from(left) + u64::from(right) > 365 * 24 * 60 * 60 {
-        return Err(format!("{field_name}:TOTAL"));
+    let total = u64::from(left) + u64::from(right);
+    if total > 365 * 24 * 60 * 60 {
+        return Err(format!("ACCOUNT_DISPUTE_RESPONSE_TOTAL_EXCEEDED:{total}"));
     }
     Ok((left, right))
 }
@@ -395,7 +401,6 @@ pub fn canonical_route(route: &CanonicalValue) -> Result<CanonicalValue, String>
     if object(route).is_none() {
         return Err("ROUTE_OBJECT".to_string());
     }
-    validate_deadlines(route)?;
     let mut canonical = route.clone();
     let (default_book_owner, default_venue) = canonical_book_and_venue(&canonical)?;
     let book_owner = text(&canonical, "bookOwnerEntityId")
@@ -430,6 +435,8 @@ pub fn canonical_route(route: &CanonicalValue) -> Result<CanonicalValue, String>
         return Err("AMOUNT_NON_POSITIVE".to_string());
     }
 
+    canonical_dispute_config(&canonical, "sourceDisputeConfig")?;
+    canonical_dispute_config(&canonical, "targetDisputeConfig")?;
     let supplied_domain = field(&canonical, "domain");
     let mut domain = vec![
         ("protocol".into(), string("xln-cross-j")),
@@ -512,19 +519,38 @@ pub fn canonical_route(route: &CanonicalValue) -> Result<CanonicalValue, String>
             ("finalityPolicy".into(), string("absolute_pull_deadlines")),
         ]),
     )?;
+    let order_id = text(route, "orderId").unwrap_or_default();
     let risk = text(&canonical, "riskMode").unwrap_or("fully_collateralized");
     if risk != "fully_collateralized" {
-        return Err(format!("RISK_MODE:{risk}"));
+        return Err(format!("CROSS_J_RISK_MODE_UNSUPPORTED:{order_id}:{risk}"));
     }
     set(&mut canonical, "riskMode", string("fully_collateralized"))?;
-    canonical_dispute_config(&canonical, "sourceDisputeConfig")?;
-    canonical_dispute_config(&canonical, "targetDisputeConfig")?;
+    validate_deadlines(route)?;
     let expected = route_hash(&canonical)?;
     if let Some(actual) = text(route, "routeHash")
         && normalized(actual) != expected
     {
-        return Err(format!("ROUTE_HASH_MISMATCH:{actual}:{expected}"));
+        return Err(format!("CROSS_J_ROUTE_HASH_MISMATCH:{order_id}"));
     }
     set(&mut canonical, "routeHash", string(expected))?;
     Ok(canonical)
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn deadlines_floor_once_then_allow_one_margin_per_leg() {
+        for (ms, source, target) in [
+            (1_000, 3_601, 7_201),
+            (1_999, 3_601, 7_201),
+            (2_000, 3_602, 7_202),
+        ] {
+            let expiry = CanonicalValue::Number(CanonicalNumber::try_from_u64(ms).unwrap());
+            let route = CanonicalValue::Object(vec![("expiresAt".into(), expiry)]);
+            let (actual_source, actual_target) = absolute_deadlines(&route).unwrap();
+            assert_eq!((actual_source.get(), actual_target.get()), (source, target));
+        }
+    }
 }

@@ -52,7 +52,6 @@ fn run(inputs: Vec<RuntimeEntityInput>) -> crate::machine::types::RuntimeApplyRe
             runtime_txs: Vec::new(),
             entity_inputs: inputs,
             timestamp: 200,
-            finalized_j_height: 0,
         },
         &mut CanonicalEntityInfraMaterializer::new(),
     )
@@ -125,9 +124,8 @@ fn rejected_inbound_account_input_is_evicted_from_the_certified_frame() {
     );
 }
 
-/// The rejected input alone: nothing is left to certify, so the attempt returns
-/// no Entity frame and keeps its WAL context available, exactly like the
-/// rejected outer-command path.
+/// The rejected input alone: nothing is left to certify, so there is no Entity
+/// frame. The attempt read State alone, so the WAL says nothing about it.
 #[test]
 fn a_lone_rejected_inbound_account_input_certifies_no_entity_frame() {
     let before = replica(RuntimeLimits::hlt()).expect("runtime replica");
@@ -140,7 +138,6 @@ fn a_lone_rejected_inbound_account_input_certifies_no_entity_frame() {
             runtime_txs: Vec::new(),
             entity_inputs: vec![rejected_peer_account_input()],
             timestamp: 200,
-            finalized_j_height: 0,
         },
         &mut CanonicalEntityInfraMaterializer::new(),
     )
@@ -158,7 +155,8 @@ fn a_lone_rejected_inbound_account_input_certifies_no_entity_frame() {
         .take()
         .expect("Runtime input remains journalled");
     assert_eq!(applied.entity_frame_count, 0);
-    assert_eq!(applied.frame.entity_contexts[&key].len(), 1);
+    assert!(applied.frame.entity_contexts.is_empty());
+    assert!(applied.frame.failed_entity_proposals.is_empty());
 }
 
 /// Two rejects in one round. TS evicts one tx per attempt and rebuilds the

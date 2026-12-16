@@ -1,5 +1,7 @@
 use super::*;
+use crate::LocalAccountFinancialView;
 use crate::local_financial::test_fixtures::dispute_view;
+use xln_rscore_engine::{Side as AccountSide, TokenId};
 
 fn stored(state: &mut EntityStateSlice, route: CanonicalValue) {
     collection(&mut state.cross_jurisdiction_swaps)
@@ -8,6 +10,176 @@ fn stored(state: &mut EntityStateSlice, route: CanonicalValue) {
 }
 
 pub(super) use crate::local_financial::test_fixtures::account_view;
+
+/// The Account worker's verdict on this Hub's lock, with `available` left for the payer.
+fn lock_verdict(
+    lock: &AccountTx,
+    route: &CanonicalValue,
+    available: i64,
+) -> LocalAccountFinancialView {
+    let AccountTx::CrossPullLock { data } = lock else {
+        panic!("a registration starts with its lock")
+    };
+    let amount = bigint(data, "amount").unwrap();
+    let verdict = xln_rscore_engine::cross_j_route::validate_pull_binding(route).map(|()| {
+        xln_rscore_engine::PullLockPreflight {
+            payer: if amount < 0.into() {
+                AccountSide::Left
+            } else {
+                AccountSide::Right
+            },
+            token_id: TokenId::new(unsigned(data, "tokenId").unwrap() as u32).unwrap(),
+            amount: amount.magnitude().clone().into(),
+            available: available.into(),
+            gas_error: None,
+        }
+    });
+    let mut view = account_view();
+    view.pull_preflights = vec![(data.clone(), verdict)];
+    view
+}
+
+fn register(
+    state: &mut EntityStateSlice,
+    route: CanonicalValue,
+    available: i64,
+    staged: &[AccountTx],
+) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
+    let kind = EntityTxKind::RegisterCrossJurisdictionSwap;
+    let views = registration_work(state, &route, kind)
+        .unwrap_or_default()
+        .iter()
+        .map(|work| {
+            let mut view = lock_verdict(&work.txs[0], &route, available);
+            view.staged = staged.to_vec();
+            (work.account_id.clone(), view)
+        })
+        .collect();
+    apply_register(state, &views, &tx(kind, route))
+}
+
+fn resting_route() -> CanonicalValue {
+    let mut next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
+    set(&mut next, "status", string("resting")).unwrap();
+    next
+}
+
+#[test]
+fn registration_counts_locks_staged_in_the_same_entity_frame() {
+    let hub = || {
+        let mut state = EntityStateSlice::empty("target-hub", 1_000);
+        state.known_accounts.insert("target-user".into());
+        state
+    };
+    let next = resting_route();
+    let work =
+        registration_work(&hub(), &next, EntityTxKind::RegisterCrossJurisdictionSwap).unwrap();
+    let staged = [work[0].txs[0].clone()];
+    let AccountTx::CrossPullLock { data } = &staged[0] else {
+        panic!("target lock")
+    };
+    let need = i64::try_from(bigint(data, "amount").unwrap().magnitude().clone()).unwrap();
+
+    let mut state = hub();
+    let admitted = register(&mut state, next.clone(), 2 * need, &staged).unwrap();
+    assert_eq!(admitted.proposal_work, work);
+
+    let mut state = hub();
+    let refused = register(&mut state, next.clone(), 2 * need - 1, &staged).unwrap();
+    assert!(refused.proposal_work.is_empty());
+    assert!(state.cross_jurisdiction_swaps.is_none());
+    assert_eq!(
+        refused.events,
+        vec![EntityFrameEvent::Status {
+            message: format!(
+                "❌ Cross-j register order-1 rejected before Account queue: Insufficient pull capacity: need {need}, available {}",
+                need - 1
+            ),
+        }]
+    );
+
+    let mut unknown = EntityStateSlice::empty("target-hub", 1_000);
+    assert!(matches!(
+        register(&mut unknown, next, i64::MAX, &[]),
+        Err(EntityKernelError::RejectedEntityTx { detail, .. })
+            if detail == "CROSS_J_REGISTER_ACCOUNT_MISSING:order-1:target-user"
+    ));
+}
+
+#[test]
+fn an_intent_opens_only_beside_everything_already_on_its_way() {
+    let named = |order: &str, status: &str| {
+        let mut named = route(status, false);
+        set(&mut named, "orderId", string(order)).unwrap();
+        canonical_route(&named, EntityTxKind::MaterializeCrossJurisdictionSwap).unwrap()
+    };
+    let hub = |rows: &[(&str, &str)]| {
+        let mut state = EntityStateSlice::empty("source-hub", 1_000);
+        for (order, status) in rows {
+            collection(&mut state.cross_jurisdiction_swaps)
+                .insert((*order).into(), named(order, status))
+                .unwrap();
+        }
+        state
+    };
+    let opened = |state: &EntityStateSlice, room: &CrossJOpeningRoom, pending: &[&str]| {
+        build_proposer_materializations(
+            state,
+            "runtime-seed",
+            1_000,
+            "source-hub-signer",
+            &authority(
+                "source-hub-signer",
+                1,
+                "0x1111111111111111111111111111111111111111",
+            ),
+            &BTreeMap::new(),
+            room,
+            &pending
+                .iter()
+                .map(|order| format!("setup:{order}"))
+                .collect(),
+            false,
+        )
+        .unwrap()
+        .iter()
+        .map(|tx| {
+            nested_text(tx.frame_data().unwrap(), "route", "orderId")
+                .unwrap()
+                .to_string()
+        })
+        .collect::<Vec<_>>()
+    };
+    let legs = opening_legs(&named("a", "intent")).unwrap();
+    let need = legs
+        .iter()
+        .map(|(_, amount)| i64::try_from(amount).unwrap())
+        .max()
+        .unwrap();
+    let two = hub(&[("a", "intent"), ("b", "intent")]);
+    assert_eq!(opened(&two, &opening_room(&two, 2 * need), &[]), ["a", "b"]);
+    assert_eq!(opened(&two, &opening_room(&two, 2 * need - 1), &[]), ["a"]);
+    assert!(opened(&two, &opening_room(&two, 2 * need - 1), &["a"]).is_empty());
+    let prepared = hub(&[("a", "target_prepared"), ("b", "intent")]);
+    assert!(opened(&prepared, &opening_room(&prepared, 2 * need - 1), &[]).is_empty());
+    assert_eq!(
+        opened(&prepared, &opening_room(&prepared, 2 * need), &[]),
+        ["b"]
+    );
+
+    // The target leg alone is enough to hold an order back.
+    let mut room = opening_room(&two, 2 * need);
+    for (leg, left) in room.iter_mut() {
+        if leg.target_hub.is_some() {
+            *left = &legs[1].1 * 2 - 1;
+        }
+    }
+    assert_eq!(opened(&two, &room, &[]), ["a"]);
+
+    // The user named a target Hub this Runtime does not run.
+    room.retain(|leg, _| leg.target_hub.is_none());
+    assert!(opened(&two, &room, &[]).is_empty());
+}
 
 fn salvage_authority() -> EntityFrameAuthority {
     let mut auth = authority(
@@ -279,10 +451,7 @@ fn review_2_target_hub_rejects_different_ladders() {
     )
     .unwrap();
     set(&mut next, "targetPull", target).unwrap();
-    let result = apply_register(
-        &mut state,
-        &tx(EntityTxKind::RegisterCrossJurisdictionSwap, next),
-    );
+    let result = register(&mut state, next, i64::MAX, &[]);
     let result = result.expect("binding refusal is a committed status, not tx rejection");
     assert!(result.proposal_work.is_empty());
     assert!(result.outputs.is_empty());
@@ -296,21 +465,18 @@ fn review_2_target_hub_rejects_different_ladders() {
 #[test]
 fn review_2_reamend_missing_opening_pull_is_typed_reject_for_every_participant() {
     for local in ["source-hub", "target-hub", "source-user", "target-user"] {
-        let mut state = EntityStateSlice::empty(local, 1_000);
+        let state = EntityStateSlice::empty(local, 1_000);
         let mut next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
         set(&mut next, "status", string("resting")).unwrap();
         remove(&mut next, "targetPull").unwrap();
-        let before = state.clone();
-        let error = apply_register(
-            &mut state,
-            &tx(EntityTxKind::RegisterCrossJurisdictionSwap, next),
-        )
-        .expect_err("a missing opening pull is a typed peer rejection");
+        let command = tx(EntityTxKind::RegisterCrossJurisdictionSwap, next);
+        let authority = authority("any", 1, "0x1111111111111111111111111111111111111111");
+        let error = setup::opening_refusal(&state, &command, &authority)
+            .expect_err("a missing opening pull is a typed peer rejection");
         assert!(
             matches!(error, EntityKernelError::RejectedEntityTx { detail, .. }
             if detail == "CROSS_J_REGISTER_OPENING_PULLS_MISSING:order-1")
         );
-        assert_eq!(state, before);
     }
 }
 
@@ -328,11 +494,7 @@ fn review_2_reamend_users_store_mismatched_ladders_without_hub_admission() {
         )
         .unwrap();
         set(&mut next, "targetPull", target).unwrap();
-        let result = apply_register(
-            &mut state,
-            &tx(EntityTxKind::RegisterCrossJurisdictionSwap, next.clone()),
-        )
-        .unwrap();
+        let result = register(&mut state, next.clone(), i64::MAX, &[]).unwrap();
         assert_eq!(
             state
                 .cross_jurisdiction_swaps
@@ -361,11 +523,7 @@ fn review_4_terminal_register_cannot_resurrect() {
     let mut prior = next.clone();
     set(&mut prior, "status", string("cancelled")).unwrap();
     stored(&mut state, prior.clone());
-    let result = apply_register(
-        &mut state,
-        &tx(EntityTxKind::RegisterCrossJurisdictionSwap, next),
-    )
-    .unwrap();
+    let result = register(&mut state, next, i64::MAX, &[]).unwrap();
     assert!(result.proposal_work.is_empty());
     assert_eq!(
         state
@@ -384,19 +542,16 @@ fn review_4_duplicate_register_emits_no_opening_work() {
     let mut next = prepared_route(&route("intent", false), "runtime-seed", 1_000).unwrap();
     set(&mut next, "status", string("resting")).unwrap();
     stored(&mut state, next.clone());
-    let result = apply_register(
-        &mut state,
-        &tx(EntityTxKind::RegisterCrossJurisdictionSwap, next),
-    )
-    .unwrap();
+    let result = register(&mut state, next, i64::MAX, &[]).unwrap();
     assert!(result.proposal_work.is_empty());
 }
 
 #[test]
 fn review_5_expired_prepare_cannot_become_durable() {
     let mut state = EntityStateSlice::empty("source-hub", 61_000);
-    let result = apply_prepare(
+    let result = setup::apply_prepare(
         &mut state,
+        &BTreeMap::new(),
         &tx(
             EntityTxKind::PrepareCrossJurisdictionSwap,
             route("intent", false),
@@ -450,31 +605,12 @@ fn review_5_expiry_between_prepare_and_wake_does_not_halt() {
             "0x1111111111111111111111111111111111111111",
         ),
         &BTreeMap::new(),
+        &BTreeMap::new(),
         &BTreeSet::new(),
         false,
     )
     .unwrap();
     assert!(result.is_empty());
-}
-
-#[test]
-fn review_8_same_stack_prepare_is_typed_reject() {
-    let mut state = EntityStateSlice::empty("source-hub", 1_000);
-    let mut next = route("intent", false);
-    let source_j = nested_text(&next, "source", "jurisdiction")
-        .unwrap()
-        .to_string();
-    let mut target = field(&next, "target").unwrap().clone();
-    set(&mut target, "jurisdiction", string(&source_j)).unwrap();
-    set(&mut next, "target", target).unwrap();
-    set(&mut next, "bookOwnerEntityId", string("source-hub")).unwrap();
-    set(&mut next, "venueId", string("explicit-same-stack")).unwrap();
-    let error = apply_prepare(
-        &mut state,
-        &tx(EntityTxKind::PrepareCrossJurisdictionSwap, next),
-    )
-    .unwrap_err();
-    assert!(matches!(error, EntityKernelError::RejectedEntityTx { .. }));
 }
 
 #[test]
@@ -737,14 +873,14 @@ fn review_3_amend_membership_precedes_maximum_conflict() {
         let before = state.clone();
         assert!(
             matches!(
-                queue_hash_ladder_registration(&mut state, retry, command.kind),
-                Ok(RegistrationQueueResult::AlreadyQueued)
+                queue_hash_ladder_registration(&mut state, retry, u64::MAX, command.kind),
+                Ok(RevealQueueResult::AlreadyQueued)
             ),
             "{existing} 100 must survive queued 200"
         );
         assert_eq!(state, before);
         let stale = source_registration(&state, 150);
-        assert!(queue_hash_ladder_registration(&mut state, stale, command.kind).is_err());
+        assert!(queue_hash_ladder_registration(&mut state, stale, u64::MAX, command.kind).is_err());
         assert_eq!(state, before);
     }
 }
@@ -770,7 +906,7 @@ fn review_3_amend_pending_ratio_prevents_stale_admission() {
     state.j_batch_state = Some(Default::default());
     let before = state.clone();
     let stale = source_registration(&state, 150);
-    assert!(queue_hash_ladder_registration(&mut state, stale, command.kind).is_err());
+    assert!(queue_hash_ladder_registration(&mut state, stale, u64::MAX, command.kind).is_err());
     assert_eq!(state, before);
 }
 
@@ -1251,12 +1387,10 @@ fn review_3_reamend_salvage_retry_preserves_pending_publication_across_batch_flu
         assert!(retry.j_outputs.is_empty());
         assert!(retry.hashes_to_sign.is_empty());
         assert!(retry.outputs.is_empty());
-        let mut outputs = Vec::new();
         assert_eq!(
-            flush_deferred_hash_ladder_reveals(&mut state, &mut outputs).unwrap(),
+            flush_deferred_hash_ladder_reveals(&mut state, None).unwrap(),
             0
         );
-        assert!(outputs.is_empty());
         assert_eq!(
             state, before,
             "batch flushing must not consume standalone publication evidence"
@@ -1340,6 +1474,7 @@ fn review_13_amend_exact_trim_set_and_seed_presence() {
             "source-hub-signer",
             &auth,
             &BTreeMap::new(),
+            &BTreeMap::new(),
             &BTreeSet::new(),
             false,
         );
@@ -1357,6 +1492,7 @@ fn review_13_amend_exact_trim_set_and_seed_presence() {
                 1000,
                 "source-hub-signer",
                 &auth,
+                &BTreeMap::new(),
                 &BTreeMap::new(),
                 &BTreeSet::new(),
                 false

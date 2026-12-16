@@ -128,6 +128,7 @@ fn validate_runtime_input(
         "jInputs",
         "timestamp",
         "queuedAt",
+        "failedEntityProposals",
     ];
     if required.iter().any(|key| !input.contains_key(*key))
         || input.keys().any(|key| !allowed.contains(&key.as_str()))
@@ -276,6 +277,9 @@ pub(crate) fn decode_and_validate_runtime_frame(
     let runtime_machine_root = runtime_machine_root(frame)?;
     let output_count = usize::try_from(unsigned(frame, "runtimeOutputCount")?)
         .map_err(|_| RuntimeFrameCodecError::Field("runtimeOutputCount"))?;
+    if output_count > super::super::MAX_OUTPUT_ROWS {
+        return Err(RuntimeFrameCodecError::Field("runtimeOutputCount"));
+    }
     let output_digest = digest_field(frame, "runtimeOutputsDigest")?;
     if recompute_frame_hash(frame)? != frame_hash {
         return Err(RuntimeFrameCodecError::FrameHash);

@@ -43,6 +43,7 @@ use crate::{
 mod lending_rejection;
 mod local_profile_publication;
 mod origin_empty_route;
+mod outbox_snapshot;
 mod profile_wire;
 mod signed_profile;
 mod storage_schema;
@@ -280,7 +281,6 @@ fn processor_replica_with_pinned_peer(
         RuntimeState {
             height: 0,
             timestamp: 100,
-            finalized_j_height: 0,
             e_replicas: BTreeMap::from([(
                 RuntimeEntityKey::new(owner, &signer_id).expect("replica key"),
                 RuntimeEntityState {
@@ -336,21 +336,27 @@ fn entity_state(replica: &RuntimeReplica) -> &RuntimeEntityState {
         .expect("processor fixture Entity state")
 }
 
-fn empty_entity_input_at(replica: &RuntimeReplica, timestamp: u64) -> RuntimeInput {
-    let key = entity_key(replica);
-    let entity_id = entity_state(replica).entity.entity_id.clone();
-    let signer_id = key.signer_id.clone();
-    let entity_input = RuntimeEntityInput::decode(json!({
-        "entityId": entity_id,
-        "signerId": signer_id,
-        "entityTxs": [],
-    }))
-    .expect("empty exact entity input");
+/// A Runtime frame without any Entity work.
+fn idle_input(timestamp: u64) -> RuntimeInput {
+    let marker = crate::RuntimeAdapterCommandMarker {
+        lane_id: format!("0x{timestamp:064x}"),
+        sequence: 1,
+        command_id: "command-id-00001".into(),
+        input_hash: format!("0x{}", "ef".repeat(32)),
+        expires_at_ms: Some(timestamp + 1),
+    };
     RuntimeInput {
-        runtime_txs: Vec::new(),
-        entity_inputs: vec![entity_input],
+        runtime_txs: vec![crate::RuntimeTx::RecordRuntimeAdapterCommand(marker)],
+        entity_inputs: Vec::new(),
         frame: idle_frame_context(timestamp),
     }
+}
+
+/// A peer's ACK that the Account refuses: real input without an Entity frame.
+fn refused_ack(owner: &str) -> Value {
+    let mut txs = crate::machine::tests::account_ack_entity_input()["entityTxs"].take();
+    txs[0]["data"]["toEntityId"] = owner.into();
+    txs
 }
 
 fn frame_context(replica: &RuntimeReplica, height: u64, timestamp: u64) -> RuntimeFrameContext {
@@ -369,7 +375,6 @@ fn frame_context(replica: &RuntimeReplica, height: u64, timestamp: u64) -> Runti
     });
     RuntimeFrameContext {
         timestamp,
-        finalized_j_height: 0,
         entity_contexts: BTreeMap::from([(
             key,
             std::collections::VecDeque::from([RuntimeEntityFrameContext {
@@ -378,6 +383,7 @@ fn frame_context(replica: &RuntimeReplica, height: u64, timestamp: u64) -> Runti
                     .expect("canonical entity context"),
             }]),
         )]),
+        failed_entity_proposals: Vec::new(),
     }
 }
 
@@ -414,25 +420,69 @@ fn direct_payment_input(replica: &RuntimeReplica) -> RuntimeInput {
     }
 }
 
+fn prepare_dispute_input(replica: &RuntimeReplica) -> RuntimeInput {
+    let mut input = direct_payment_input(replica);
+    let owner = entity_state(replica).entity.entity_id.clone();
+    input.entity_inputs = vec![
+        RuntimeEntityInput::decode(json!({
+            "entityId": owner,
+            "signerId": entity_key(replica).signer_id,
+            "entityTxs": [{
+                "type": "prepareDispute",
+                "data": { "counterpartyEntityId": format!("0x{}", "ff".repeat(32)) },
+            }],
+        }))
+        .expect("prepareDispute input"),
+    ];
+    input.frame = frame_context(replica, 2, 250);
+    input
+}
+
 fn idle_frame_context(timestamp: u64) -> RuntimeFrameContext {
     // Idle Runtime inputs are accepted and stored without fabricating an
     // Entity proposal context or consuming another certified Entity height.
     RuntimeFrameContext {
         timestamp,
-        finalized_j_height: 0,
         entity_contexts: BTreeMap::new(),
+        failed_entity_proposals: Vec::new(),
     }
 }
 
-fn no_external_input(timestamp: u64) -> RuntimeInput {
-    RuntimeInput {
-        runtime_txs: Vec::new(),
-        entity_inputs: Vec::new(),
-        frame: idle_frame_context(timestamp),
-    }
+/// Start a Runtime from its durable checkpoint, as a restarted process does.
+fn restore_checkpoint(
+    source: crate::restore::ConcreteCheckpointSource,
+    runtime_seed: &str,
+    entity_seed: &str,
+) -> RuntimeReplica {
+    use crate::restore::{
+        ConcreteCheckpointConfiguration, decode_concrete_runtime_checkpoint,
+        restore_decoded_runtime_checkpoint,
+    };
+    let signer = hex(&derive_signer_address(entity_seed, ENTITY_KEY_LABEL).unwrap());
+    let decoded = decode_concrete_runtime_checkpoint(
+        source,
+        ConcreteCheckpointConfiguration {
+            runtime_seed: runtime_seed.into(),
+            signer_derivation_labels: vec![SOURCE_SIGNER.into()],
+            custody_import_keys: BTreeMap::from([(
+                signer,
+                derive_signer_key(entity_seed, ENTITY_KEY_LABEL).unwrap(),
+            )]),
+            worker_count: 1,
+            limits: RuntimeLimits {
+                checkpoint_period_frames: 100,
+                ..RuntimeLimits::hlt()
+            },
+            swap_market: Arc::new(SwapMarketPolicy::default()),
+            expected_protocol_fingerprint: [0x44; 32],
+            board_delays: BoardDelays::default(),
+        },
+    )
+    .unwrap();
+    restore_decoded_runtime_checkpoint(decoded).unwrap().replica
 }
 
-fn path() -> std::path::PathBuf {
+pub(super) fn path() -> std::path::PathBuf {
     let serial = TEST_SERIAL.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
         "xln-rscore-durable-processor-{}-{serial}",
@@ -458,7 +508,7 @@ fn live_socket_output(
     )
 }
 
-fn live_socket_output_at(
+pub(super) fn live_socket_output_at(
     target_runtime_id: &str,
     target_entity_id: &str,
     target_signer_id: &str,
@@ -478,7 +528,11 @@ fn live_socket_output_at(
             "signerId".into(),
             CanonicalValue::String(target_signer_id.into()),
         ),
-        ("entityTxs".into(), CanonicalValue::Array(Vec::new())),
+        (
+            "entityTxs".into(),
+            crate::canonical_value_from_tagged_json(&refused_ack(target_entity_id))
+                .expect("canonical refused ACK"),
+        ),
         (
             "sourceRuntimeFrame".into(),
             CanonicalValue::Object(vec![
@@ -1019,7 +1073,7 @@ fn authenticated_ingress_batch_moves_once_into_the_durable_runtime_writer() {
         "runtimeId": local_runtime_id,
         "entityId": entity_state(&replica).entity.entity_id,
         "signerId": entity_key(&replica).signer_id,
-        "entityTxs": [],
+        "entityTxs": refused_ack(&entity_state(&replica).entity.entity_id),
         "from": remote_runtime_id,
         "sourceRuntimeFrame": {"height": 7, "timestamp": 150},
     }))
@@ -1037,7 +1091,6 @@ fn authenticated_ingress_batch_moves_once_into_the_durable_runtime_writer() {
         runtime_txs: Vec::new(),
         entity_inputs: inbound.entity_inputs,
         timestamp: 200,
-        finalized_j_height: 0,
     };
     let store = NativeRuntimeStore::open(
         &path,
@@ -1262,7 +1315,7 @@ fn two_authenticated_socket_messages_coalesce_into_one_durable_runtime_frame() {
             "runtimeId": target_runtime_id,
             "entityId": target_entity_id,
             "signerId": target_signer_id,
-            "entityTxs": [],
+            "entityTxs": refused_ack(&target_entity_id),
             "from": source_runtime_id,
             "sourceRuntimeFrame": {"height": height, "timestamp": timestamp},
         })
@@ -1272,10 +1325,6 @@ fn two_authenticated_socket_messages_coalesce_into_one_durable_runtime_frame() {
         json!({"runtimeTxs": [], "entityInputs": expected_inputs})
     );
     assert_eq!(frame["runtimeOutputCount"], 0);
-    assert!(
-        frame.get("entityContextRefs").is_none(),
-        "idle Entity contexts are omitted"
-    );
     assert_eq!(recovery.pending_outbox.len(), 1);
     assert!(recovery.pending_outbox[0].outputs.is_empty());
     drop(reopened);
@@ -1463,7 +1512,7 @@ fn restart_stages_inbound_only_outbox_without_blocking_new_input() {
         source_height: 1,
         source_timestamp: 123,
         entity_id: Some(hub_entity_id.clone()),
-        transaction_count: 0,
+        transaction_count: 1,
         value: json!({
             "sourceRuntimeId": user_runtime_id,
             "sourceRuntimeHeight": 1,
@@ -1472,9 +1521,11 @@ fn restart_stages_inbound_only_outbox_without_blocking_new_input() {
                 "runtimeId": hub_runtime_id,
                 "entityId": hub_entity_id,
                 "signerId": hub_signer_id,
-                "entityTxs": [],
+                "entityTxs": refused_ack(&hub_entity_id),
             }],
         }),
+        row_positions: vec![0],
+        durable_digest: [0; 32],
         row_count: 1,
         durable_bytes: 1,
     })
@@ -1587,8 +1638,14 @@ fn restart_rebinds_a_known_peer_from_the_durable_outbox_and_publishes_once() {
     let proposal = processor
         .read_durable_frame(2)
         .expect("durable payment frame");
-    assert_payment_proposal(&proposal.outputs);
-    let bound = crate::decode_storage_payload(&proposal.outputs[0]).expect("bound row");
+    assert_eq!(proposal.outputs.len(), 2);
+    assert_eq!(
+        proposal.outputs[0],
+        live_socket_output(&user_runtime_id, &peer_entity_id, &peer_signer_id),
+        "earlier unconfirmed output keeps its first slot"
+    );
+    assert_payment_proposal(&proposal.outputs[1..]);
+    let bound = crate::decode_storage_payload(&proposal.outputs[1]).expect("bound row");
     assert_eq!(bound["runtimeId"], user_runtime_id);
     assert_eq!(bound["signerId"], peer_signer_id);
 
@@ -1654,7 +1711,7 @@ fn runtime_checkpoint_cadence_materializes_without_entity_work() {
         .process(input)
         .expect("materialized genesis frame");
     let first_root = entity_state(processor.replica().expect("payment replica")).accounts_root;
-    let second_input = empty_entity_input_at(processor.replica().expect("live replica"), 300);
+    let second_input = idle_input(300);
     processor
         .process(second_input)
         .expect("durable canonical-only frame");
@@ -1676,7 +1733,7 @@ fn runtime_checkpoint_cadence_materializes_without_entity_work() {
     // No Entity transition produces a checkpoint in these empty admissions.
     // The Runtime must still materialize at HEAD(1) + period(100).
     for height in 3..=101 {
-        let input = empty_entity_input_at(processor.replica().unwrap(), 300 + height);
+        let input = idle_input(300 + height);
         processor
             .process(input)
             .expect("Runtime cadence without Entity work");
@@ -1684,6 +1741,13 @@ fn runtime_checkpoint_cadence_materializes_without_entity_work() {
     let durable = processor.read_durable_frame(101).expect("cadence frame");
     let frame = crate::decode_storage_payload(&durable.frame_bytes).unwrap();
     assert_eq!(frame.get("materializedState"), Some(&Value::Bool(true)));
+    let idle = processor.replica().unwrap();
+    let committed_at = entity_state(idle).entity.timestamp;
+    assert!(committed_at < 300);
+    assert_eq!(
+        idle.e_replicas[&entity_key(idle)].replica_metadata()["lastConsensusProgressAt"],
+        committed_at
+    );
     assert_eq!(
         entity_state(processor.replica().unwrap()).accounts_root,
         first_root
@@ -1746,18 +1810,23 @@ fn checkpoint_barrier_materializes_an_isolated_runtime_frame_off_cadence() {
         ))
         .expect("materialized genesis");
     let first_root = entity_state(processor.replica().expect("barrier replica")).accounts_root;
+    // The frame between the two checkpoints writes its Account through the envelope alone.
+    let freeze = prepare_dispute_input(processor.replica().expect("funded replica"));
+    processor.process(freeze).expect("frozen Account");
+    let frozen_root = entity_state(processor.replica().expect("frozen replica")).accounts_root;
+    assert_ne!(frozen_root, first_root);
     let barrier = RuntimeInput {
         runtime_txs: vec![RuntimeTx::CheckpointBarrier],
         entity_inputs: Vec::new(),
         frame: idle_frame_context(300),
     };
     processor.process(barrier).expect("materialized barrier");
-    let durable = processor.read_durable_frame(2).expect("barrier frame");
+    let durable = processor.read_durable_frame(3).expect("barrier frame");
     let frame = crate::decode_storage_payload(&durable.frame_bytes).expect("decode barrier frame");
     assert_eq!(frame.get("materializedState"), Some(&Value::Bool(true)));
     assert_eq!(
         entity_state(processor.replica().expect("barrier replica")).accounts_root,
-        first_root
+        frozen_root
     );
     assert_eq!(
         frame.pointer("/runtimeInput/runtimeTxs/0/type"),
@@ -1775,8 +1844,13 @@ fn checkpoint_barrier_materializes_an_isolated_runtime_frame_off_cadence() {
             .checkpoint
             .as_ref()
             .map(|row| row.height),
-        Some(2)
+        Some(3)
     );
+    let sources = crate::restore::load_native_restore_sources(&mut reopened).expect("checkpoint");
+    let restarted = restore_checkpoint(sources.checkpoint, SOURCE_SEED, ENTITY_SEED);
+    let accounts = &restarted.e_replicas[&entity_key(&restarted)].accounts;
+    assert_eq!(entity_state(&restarted).accounts_root, frozen_root);
+    assert_eq!(accounts.accounts_root(), frozen_root);
     drop(reopened);
     std::fs::remove_dir_all(path).expect("remove barrier fixture");
 }
@@ -1808,19 +1882,17 @@ fn cadence_100_is_measured_from_the_first_materialized_runtime_frame() {
     let mut materializer = CanonicalEntityInfraMaterializer::new();
     for height in 1..=101 {
         let timestamp = 100_u64.checked_add(height).expect("timestamp");
-        let entity_inputs = if height == 1 || height == 101 {
-            direct_payment_input(processor.replica().expect("live replica")).entity_inputs
+        let input = if height == 1 || height == 101 {
+            direct_payment_input(processor.replica().expect("live replica"))
         } else {
-            empty_entity_input_at(processor.replica().expect("live replica"), timestamp)
-                .entity_inputs
+            idle_input(timestamp)
         };
         let mut report = processor
             .process_live(
                 RuntimeLiveInput {
-                    runtime_txs: Vec::new(),
-                    entity_inputs,
+                    runtime_txs: input.runtime_txs,
+                    entity_inputs: input.entity_inputs,
                     timestamp,
-                    finalized_j_height: 0,
                 },
                 &mut materializer,
             )
@@ -1993,7 +2065,7 @@ fn failed_socket_after_fsync_does_not_block_the_next_runtime_input() {
         processor.replica().expect("durable replica").state.height,
         1
     );
-    let next = no_external_input(300);
+    let next = idle_input(300);
     processor
         .process(next)
         .expect("unavailable peer does not block the next Runtime input");
@@ -2012,9 +2084,14 @@ fn failed_socket_after_fsync_does_not_block_the_next_runtime_input() {
     assert_eq!(recovered.checkpoint.as_ref().map(|row| row.height), Some(1));
     assert_eq!(recovered.wal_frames.len(), 1);
     assert_eq!(recovered.wal_frames[0].height, 2);
-    assert_eq!(recovered.pending_outbox.len(), 2);
-    assert_eq!(recovered.pending_outbox[0].outputs.len(), 1);
-    assert!(recovered.pending_outbox[1].outputs.is_empty());
+    assert_eq!(recovered.pending_outbox.len(), 1);
+    assert_eq!(recovered.pending_outbox[0].height, 2);
+    assert_payment_proposal(&recovered.pending_outbox[0].outputs);
+    assert_eq!(
+        recovered.pending_outbox[0].outputs,
+        reopened.read_durable_frame(1).unwrap().outputs,
+        "the latest outbox retains the exact proposal until publication"
+    );
     let decoded = recovered.pending_outbox[0]
         .outputs
         .iter()
@@ -2148,7 +2225,10 @@ fn cross_j_r6_h72_recorded_omission_cannot_hide_new_native_output_or_change_send
         proposal["accountTxs"][0]["data"]["amount"],
         json!({"__xlnType":"BigInt","value":"7"})
     );
-    let settled = super::projection::replay_proposal_settled;
+    let settled = |replica: &mut RuntimeReplica, row: &Value| {
+        crate::outbox::next_outbox(replica, vec![row.clone()], Vec::new())
+            .map(|kept| kept.is_empty())
+    };
     assert!(!settled(&mut applied.replica, &output).expect("matching pending proposal"));
     let mut changed_height = output.clone();
     changed_height["entityTxs"][0]["data"]["proposal"]["frame"]["height"] =
@@ -2158,20 +2238,21 @@ fn cross_j_r6_h72_recorded_omission_cannot_hide_new_native_output_or_change_send
     changed_hash["entityTxs"][0]["data"]["proposal"]["frame"]["stateHash"] =
         json!(format!("0x{}", "00".repeat(32)));
     assert!(settled(&mut applied.replica, &changed_hash).expect("different proposal hash"));
-    // This classifier runs after signature validation. Its ACK-presence rule
-    // must preserve the envelope independently of successor proposal liveness.
+    // The peer is owed the ACK until the sender's Account is at the proposal height.
     changed_hash["entityTxs"][0]["data"]["ack"] = json!({
         "height": proposal["height"], "frameHash": proposal["stateHash"],
         "frameHanko": output["entityTxs"][0]["data"]["proposal"]["frameHanko"],
     });
     assert!(!settled(&mut applied.replica, &changed_hash).expect("ACK remains owed"));
+    changed_hash["entityTxs"][0]["data"]["proposal"]["frame"]["height"] =
+        json!(proposal["height"].as_u64().expect("proposal height") - 1);
+    assert!(settled(&mut applied.replica, &changed_hash).expect("a dead proposal with its ACK"));
     let mut missing_owner = output;
     missing_owner["entityTxs"][0]["data"]["fromEntityId"] = json!(format!("0x{}", "77".repeat(32)));
     assert!(
         settled(&mut applied.replica, &missing_owner)
             .unwrap_err()
-            .to_string()
-            .contains("ACCOUNT_PROPOSAL_SOURCE_MISSING")
+            .contains("PROPOSAL_SOURCE_ACCOUNT_MISSING")
     );
     drop(processor);
     std::fs::remove_dir_all(path).expect("remove replay fixture");
@@ -2218,7 +2299,7 @@ fn fsync_precedes_real_websocket_and_local_continuation_uses_the_next_context() 
     server.wait_for_rows(1);
     assert_eq!(server.rows().expect("received rows")[0]["height"], 1);
 
-    let next_input = no_external_input(300);
+    let next_input = idle_input(300);
     let mut second = processor
         .process(next_input)
         .expect("local continuation under fresh context");
@@ -2247,7 +2328,10 @@ fn fsync_precedes_real_websocket_and_local_continuation_uses_the_next_context() 
             .collect::<Vec<_>>(),
         vec![2]
     );
-    assert_eq!(recovered.pending_outbox.len(), 2);
+    assert_eq!(recovered.pending_outbox.len(), 1);
+    assert_eq!(recovered.pending_outbox[0].height, 2);
+    assert!(recovered.pending_outbox[0].outputs.is_empty());
+    assert!(recovered.wal_frames[0].outputs.is_empty());
     drop(reopened);
     std::fs::remove_dir_all(path).expect("remove processor fixture");
 }

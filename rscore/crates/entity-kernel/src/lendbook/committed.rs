@@ -102,8 +102,7 @@ pub(crate) fn apply_committed_lending_followup(
                     return Ok(true);
                 }
             };
-            let draw_token = account_token(*token_id)
-                .ok_or_else(|| err(format!("ACCOUNT_DELTA_TOKEN_INVALID:{token_id}")))?;
+            let (draw_token, token_id) = (*token_id, token_id.get());
             let hash = hex::encode(Keccak256::digest(
                 format!(
                     "loan|{}|{}|{token_id}|{amount}|{}|{now}|{request_id}",
@@ -125,7 +124,7 @@ pub(crate) fn apply_committed_lending_followup(
                     ("loanId", s(&id)),
                     ("hubEntityId", s(hub)),
                     ("borrowerEntityId", s(borrower_entity_id)),
-                    ("tokenId", n(*token_id)),
+                    ("tokenId", n(token_id.into())),
                     ("principalAmount", V::BigInt(amount.clone())),
                     ("accruedAt", n(now)),
                     ("accruedInterest", V::BigInt(0.into())),
@@ -205,7 +204,7 @@ pub(crate) fn apply_committed_lending_followup(
             }
             if borrower_entity_id != &commit.account_id
                 || text(v, "borrowerEntityId")? != borrower_entity_id
-                || number(v, "tokenId")? != *token_id
+                || number(v, "tokenId")? != u64::from(token_id.get())
             {
                 return Err(err(format!("LENDING_REPAYMENT_MISMATCH:{loan_id}")));
             }

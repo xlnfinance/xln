@@ -1,0 +1,1558 @@
+{
+  "canonicalSource": "TypeScript decodeAccountTx and applyAccountTxToMutableReplica",
+  "cases": [
+    {
+      "account": {
+        "chainId": 31337,
+        "clauseEvaluator": "0x9999999999999999999999999999999999999999",
+        "depository": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "left": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+        "right": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+        "watchSeed": "0x4f8629c622cf11d9a4d5ca8de81706cb0f09a070bce36b7ad9bc9edd78ef461e"
+      },
+      "name": "peer-refusals",
+      "steps": [
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "Offer never-existed not found",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "offerId": "never-existed"
+            },
+            "type": "swap_cancel_request"
+          }
+        },
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "Timelock 1000 already expired (timestamp)",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "10"
+              },
+              "hashlock": "0xabababababababababababababababababababababababababababababababab",
+              "lockId": "0xabababababababababababababababababababababababababababababababab",
+              "revealBeforeHeight": 100,
+              "timelock": {
+                "__xlnType": "BigInt",
+                "value": "1000"
+              },
+              "tokenId": 1
+            },
+            "type": "htlc_lock"
+          }
+        },
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "revealBeforeHeight 10 already passed (current J height: 10)",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "10"
+              },
+              "hashlock": "0xabababababababababababababababababababababababababababababababab",
+              "lockId": "0xabababababababababababababababababababababababababababababababab",
+              "revealBeforeHeight": 10,
+              "timelock": {
+                "__xlnType": "BigInt",
+                "value": "60000"
+              },
+              "tokenId": 1
+            },
+            "type": "htlc_lock"
+          }
+        },
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "Invalid amount: 0 (min 1, max 115792089237316195423570985008687907853269984665640564039457584007913129639935)",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "hashlock": "0xabababababababababababababababababababababababababababababababab",
+              "lockId": "0xabababababababababababababababababababababababababababababababab",
+              "revealBeforeHeight": 100,
+              "timelock": {
+                "__xlnType": "BigInt",
+                "value": "60000"
+              },
+              "tokenId": 1
+            },
+            "type": "htlc_lock"
+          }
+        },
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "Insufficient capacity: need 5000, available 500",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "5000"
+              },
+              "hashlock": "0xabababababababababababababababababababababababababababababababab",
+              "lockId": "0xabababababababababababababababababababababababababababababababab",
+              "revealBeforeHeight": 100,
+              "timelock": {
+                "__xlnType": "BigInt",
+                "value": "60000"
+              },
+              "tokenId": 1
+            },
+            "type": "htlc_lock"
+          }
+        },
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "Lock 0xabababababababababababababababababababababababababababababababab not found",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "lockId": "0xabababababababababababababababababababababababababababababababab",
+              "outcome": "secret",
+              "secret": "0x4242424242424242424242424242424242424242424242424242424242424242"
+            },
+            "type": "htlc_resolve"
+          }
+        },
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "Insufficient capacity for sender d3d2: need 5000, available 500",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "5000"
+              },
+              "deliveryMode": "direct",
+              "fromEntityId": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+              "route": [
+                "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2"
+              ],
+              "toEntityId": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+              "tokenId": 1
+            },
+            "type": "direct_payment"
+          }
+        },
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "Invalid payment amount: 0 (min 1, max 115792089237316195423570985008687907853269984665640564039457584007913129639935)",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "deliveryMode": "direct",
+              "fromEntityId": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+              "route": [
+                "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2"
+              ],
+              "toEntityId": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+              "tokenId": 1
+            },
+            "type": "direct_payment"
+          }
+        },
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "FATAL: Payment direction must match the frame proposer",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "5000"
+              },
+              "deliveryMode": "direct",
+              "fromEntityId": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+              "route": [
+                "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2"
+              ],
+              "toEntityId": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+              "tokenId": 1
+            },
+            "type": "direct_payment"
+          }
+        },
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "Credit limit cannot be negative: -1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "-1"
+              },
+              "tokenId": 1
+            },
+            "type": "set_credit_limit"
+          }
+        },
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "SETTLEMENT_WORKSPACE_MISSING",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "kind": "clear",
+              "revision": 1,
+              "workspaceHash": "0x3333333333333333333333333333333333333333333333333333333333333333"
+            },
+            "type": "settle_transition"
+          }
+        },
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "Cross-j close pull missing: never-ex...",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "binary": "0x",
+              "proof": {
+                "binaryHash": "0xabababababababababababababababababababababababababababababababab",
+                "closeMode": "full",
+                "cumulativeSourceAmount": {
+                  "__xlnType": "BigInt",
+                  "value": "1"
+                },
+                "cumulativeTargetAmount": {
+                  "__xlnType": "BigInt",
+                  "value": "1"
+                },
+                "fillRatio": 1,
+                "orderId": "order",
+                "routeHash": "0xabababababababababababababababababababababababababababababababab",
+                "sourcePullId": "never-existed",
+                "targetPullId": "target"
+              },
+              "pullId": "never-existed"
+            },
+            "type": "cross_pull_close"
+          }
+        }
+      ]
+    },
+    {
+      "account": {
+        "chainId": 31337,
+        "clauseEvaluator": "0x9999999999999999999999999999999999999999",
+        "depository": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "left": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+        "right": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+        "watchSeed": "0x4f8629c622cf11d9a4d5ca8de81706cb0f09a070bce36b7ad9bc9edd78ef461e"
+      },
+      "name": "longest-lock-dev-chain",
+      "steps": [
+        {
+          "accountStateRoot": "0xe3e89708c9031e0554168930ed3b7d8f95924b46e11414866081f18172212370",
+          "byLeft": true,
+          "refused": "Timelock 87441001 exceeds maximum 87441000",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "10"
+              },
+              "hashlock": "0xabababababababababababababababababababababababababababababababab",
+              "lockId": "0xabababababababababababababababababababababababababababababababab",
+              "revealBeforeHeight": 100,
+              "timelock": {
+                "__xlnType": "BigInt",
+                "value": "87441001"
+              },
+              "tokenId": 1
+            },
+            "type": "htlc_lock"
+          }
+        },
+        {
+          "accountStateRoot": "0xa96d09e0a048067ea82f84dc444bc41b8bcb1f6af9dc0220bc4d442d7d0cfa30",
+          "byLeft": true,
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "10"
+              },
+              "hashlock": "0xabababababababababababababababababababababababababababababababab",
+              "lockId": "0xabababababababababababababababababababababababababababababababab",
+              "revealBeforeHeight": 100,
+              "timelock": {
+                "__xlnType": "BigInt",
+                "value": "87441000"
+              },
+              "tokenId": 1
+            },
+            "type": "htlc_lock"
+          }
+        }
+      ]
+    },
+    {
+      "account": {
+        "chainId": 137,
+        "clauseEvaluator": "0x9999999999999999999999999999999999999999",
+        "depository": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "left": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+        "right": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+        "watchSeed": "0x4f8629c622cf11d9a4d5ca8de81706cb0f09a070bce36b7ad9bc9edd78ef461e"
+      },
+      "name": "longest-lock-public-chain",
+      "steps": [
+        {
+          "accountStateRoot": "0x36ce6f5dda8967aec712c431bbef9e9605ead624e0101687843422bfacdc2f4d",
+          "byLeft": true,
+          "refused": "Timelock 117301001 exceeds maximum 117301000",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "10"
+              },
+              "hashlock": "0xabababababababababababababababababababababababababababababababab",
+              "lockId": "0xabababababababababababababababababababababababababababababababab",
+              "revealBeforeHeight": 100,
+              "timelock": {
+                "__xlnType": "BigInt",
+                "value": "117301001"
+              },
+              "tokenId": 1
+            },
+            "type": "htlc_lock"
+          }
+        },
+        {
+          "accountStateRoot": "0xb98b8052dca25a261003441b8cff09306b15f73627ce7fa31fb44652dbc4eee9",
+          "byLeft": true,
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "10"
+              },
+              "hashlock": "0xabababababababababababababababababababababababababababababababab",
+              "lockId": "0xabababababababababababababababababababababababababababababababab",
+              "revealBeforeHeight": 100,
+              "timelock": {
+                "__xlnType": "BigInt",
+                "value": "117301000"
+              },
+              "tokenId": 1
+            },
+            "type": "htlc_lock"
+          }
+        }
+      ]
+    },
+    {
+      "account": {
+        "chainId": 31337,
+        "clauseEvaluator": "0x9999999999999999999999999999999999999999",
+        "depository": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "left": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+        "right": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+        "watchSeed": "0x4f8629c622cf11d9a4d5ca8de81706cb0f09a070bce36b7ad9bc9edd78ef461e"
+      },
+      "name": "settlement-release-order",
+      "steps": [
+        {
+          "accountStateRoot": "0xa05e520999417e7cbc823c9457ddeaf0a37b4205a7757a7f73bcbe72c41d3c44",
+          "byLeft": true,
+          "next": {
+            "left": [
+              "dispute"
+            ],
+            "right": [
+              "dispute"
+            ]
+          },
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "executorIsLeft": true,
+              "kind": "upsert",
+              "ops": [
+                {
+                  "amount": {
+                    "__xlnType": "BigInt",
+                    "value": "4"
+                  },
+                  "tokenId": 1,
+                  "type": "r2r"
+                }
+              ],
+              "revision": 1
+            },
+            "type": "settle_transition"
+          }
+        },
+        {
+          "accountStateRoot": "0x124fc6df1b066eeff1a82d780cd4ab732e8c6806d340b6d7f35c748ca0e816df",
+          "byLeft": false,
+          "next": {
+            "left": [
+              "dispute"
+            ],
+            "right": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED"
+          },
+          "timestamp": 2000,
+          "tx": {
+            "data": {
+              "kind": "hanko",
+              "postProof": {
+                "disputeHash": "0xc6569cb5b63817bf178b356620e96a5b2d659e4fae4df302f673af1816a0040c",
+                "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041838d6e2424191fa4e5e596001390fc2d523fa75ae28501fa248feb5bc24623c7168c0daa1c6d2751653b2636a9f0331b8da4221d51f8e1c16206cdc6fa3de10e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000020efea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc200000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                "nonce": 2,
+                "proofBodyHash": "0x0dcf1a4bdf9cf4633be618716614620e10bd4ec49bbae6596da289b9292c3186",
+                "proposerIsLeft": true
+              },
+              "revision": 1,
+              "settlementNonce": 1,
+              "workspaceHash": "0x62845bf0b9e5b8228523bc2a5b65d4fca49d967fd53b1bac21924b503b6a19ca"
+            },
+            "type": "settle_transition"
+          }
+        },
+        {
+          "accountStateRoot": "0x124fc6df1b066eeff1a82d780cd4ab732e8c6806d340b6d7f35c748ca0e816df",
+          "byLeft": false,
+          "next": {
+            "left": [
+              "dispute"
+            ],
+            "right": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED"
+          },
+          "refused": "SETTLEMENT_RELEASE_BEFORE_EXECUTOR_PROOF",
+          "timestamp": 2001,
+          "tx": {
+            "data": {
+              "kind": "hanko",
+              "postProof": {
+                "disputeHash": "0xc6569cb5b63817bf178b356620e96a5b2d659e4fae4df302f673af1816a0040c",
+                "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041838d6e2424191fa4e5e596001390fc2d523fa75ae28501fa248feb5bc24623c7168c0daa1c6d2751653b2636a9f0331b8da4221d51f8e1c16206cdc6fa3de10e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000020efea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc200000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                "nonce": 2,
+                "proofBodyHash": "0x0dcf1a4bdf9cf4633be618716614620e10bd4ec49bbae6596da289b9292c3186",
+                "proposerIsLeft": true
+              },
+              "revision": 1,
+              "settlementHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041824eb0fa425a834f5e6ccc262b6b5f7c8fd64c8e00fa15142e74ab7cb610cd8d1e9df8558e24f9bb2fa9715873f9ee23539fc715ef7414ed9a31665fa52556d0010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000020efea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc200000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+              "settlementHash": "0xeb5b3ba889b9c3ce885e97d4ddf3c4c083900069f5a8f1bd0eb205092fbb5a36",
+              "settlementNonce": 1,
+              "workspaceHash": "0x62845bf0b9e5b8228523bc2a5b65d4fca49d967fd53b1bac21924b503b6a19ca"
+            },
+            "type": "settle_transition"
+          }
+        },
+        {
+          "accountStateRoot": "0x124fc6df1b066eeff1a82d780cd4ab732e8c6806d340b6d7f35c748ca0e816df",
+          "byLeft": true,
+          "next": {
+            "left": [
+              "dispute"
+            ],
+            "right": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED"
+          },
+          "refused": "SETTLEMENT_SIGNED_ACCOUNT_FROZEN:direct_payment",
+          "timestamp": 2002,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "1"
+              },
+              "deliveryMode": "direct",
+              "fromEntityId": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+              "route": [
+                "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2"
+              ],
+              "toEntityId": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+              "tokenId": 1
+            },
+            "type": "direct_payment"
+          }
+        },
+        {
+          "accountStateRoot": "0x31124756df7bd66725f21e1f0921e68b5ac337ea329544855a4080585d86e434",
+          "byLeft": true,
+          "next": {
+            "left": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED",
+            "right": [
+              "settlement"
+            ]
+          },
+          "timestamp": 3000,
+          "tx": {
+            "data": {
+              "kind": "hanko",
+              "postProof": {
+                "disputeHash": "0xc6569cb5b63817bf178b356620e96a5b2d659e4fae4df302f673af1816a0040c",
+                "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000412de3f67fdac62d6a5067f354a1f7f937a1d75ea50692648e12190cd67015d52b35fcd83a04752d31be6bfc9ad91c323d50aca586f671a7f1c3e7a6138d2a285100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002055f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d200000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                "nonce": 2,
+                "proofBodyHash": "0x0dcf1a4bdf9cf4633be618716614620e10bd4ec49bbae6596da289b9292c3186",
+                "proposerIsLeft": true
+              },
+              "revision": 1,
+              "settlementNonce": 1,
+              "workspaceHash": "0x62845bf0b9e5b8228523bc2a5b65d4fca49d967fd53b1bac21924b503b6a19ca"
+            },
+            "type": "settle_transition"
+          }
+        },
+        {
+          "accountStateRoot": "0x31124756df7bd66725f21e1f0921e68b5ac337ea329544855a4080585d86e434",
+          "byLeft": false,
+          "next": {
+            "left": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED",
+            "right": [
+              "settlement"
+            ]
+          },
+          "refused": "SETTLEMENT_HANKO_WITHOUT_HASH",
+          "timestamp": 3999,
+          "tx": {
+            "data": {
+              "kind": "hanko",
+              "postProof": {
+                "disputeHash": "0xc6569cb5b63817bf178b356620e96a5b2d659e4fae4df302f673af1816a0040c",
+                "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041838d6e2424191fa4e5e596001390fc2d523fa75ae28501fa248feb5bc24623c7168c0daa1c6d2751653b2636a9f0331b8da4221d51f8e1c16206cdc6fa3de10e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000020efea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc200000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                "nonce": 2,
+                "proofBodyHash": "0x0dcf1a4bdf9cf4633be618716614620e10bd4ec49bbae6596da289b9292c3186",
+                "proposerIsLeft": true
+              },
+              "revision": 1,
+              "settlementHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041824eb0fa425a834f5e6ccc262b6b5f7c8fd64c8e00fa15142e74ab7cb610cd8d1e9df8558e24f9bb2fa9715873f9ee23539fc715ef7414ed9a31665fa52556d0010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000020efea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc200000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+              "settlementNonce": 1,
+              "workspaceHash": "0x62845bf0b9e5b8228523bc2a5b65d4fca49d967fd53b1bac21924b503b6a19ca"
+            },
+            "type": "settle_transition"
+          }
+        },
+        {
+          "accountStateRoot": "0x396839d96178ca4451bc143a63039536910d48daec572dc5ef12c064e3309f0b",
+          "byLeft": false,
+          "next": {
+            "left": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED",
+            "right": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED"
+          },
+          "timestamp": 4000,
+          "tx": {
+            "data": {
+              "kind": "hanko",
+              "postProof": {
+                "disputeHash": "0xc6569cb5b63817bf178b356620e96a5b2d659e4fae4df302f673af1816a0040c",
+                "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041838d6e2424191fa4e5e596001390fc2d523fa75ae28501fa248feb5bc24623c7168c0daa1c6d2751653b2636a9f0331b8da4221d51f8e1c16206cdc6fa3de10e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000020efea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc200000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                "nonce": 2,
+                "proofBodyHash": "0x0dcf1a4bdf9cf4633be618716614620e10bd4ec49bbae6596da289b9292c3186",
+                "proposerIsLeft": true
+              },
+              "revision": 1,
+              "settlementHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041824eb0fa425a834f5e6ccc262b6b5f7c8fd64c8e00fa15142e74ab7cb610cd8d1e9df8558e24f9bb2fa9715873f9ee23539fc715ef7414ed9a31665fa52556d0010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000020efea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc200000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+              "settlementHash": "0xeb5b3ba889b9c3ce885e97d4ddf3c4c083900069f5a8f1bd0eb205092fbb5a36",
+              "settlementNonce": 1,
+              "workspaceHash": "0x62845bf0b9e5b8228523bc2a5b65d4fca49d967fd53b1bac21924b503b6a19ca"
+            },
+            "type": "settle_transition"
+          }
+        },
+        {
+          "accountStateRoot": "0xcf9fab65092fd6974c80aaa64e8ff0ef1715f3359f4a3286b151acd32628d6c5",
+          "byLeft": true,
+          "next": {
+            "left": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED",
+            "right": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED"
+          },
+          "timestamp": 5000,
+          "tx": {
+            "data": {
+              "events": [
+                {
+                  "data": {
+                    "collateral": "1000",
+                    "leftEntity": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+                    "leftReserve": "0",
+                    "nonce": 1,
+                    "ondelta": "0",
+                    "rightEntity": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+                    "rightReserve": "0",
+                    "tokenId": 1
+                  },
+                  "type": "AccountSettled"
+                }
+              ],
+              "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000007",
+              "jHeight": 7,
+              "leftProof": {
+                "nodes": [],
+                "version": 1
+              },
+              "rightProof": {
+                "nodes": [],
+                "version": 1
+              }
+            },
+            "type": "j_event_claim"
+          }
+        },
+        {
+          "accountStateRoot": "0xb25bdee77ea01ce4af8603f13a331b174fc4a9cfaf0114bfee09d2fbf43a49ed",
+          "byLeft": true,
+          "next": {
+            "left": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED",
+            "right": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED"
+          },
+          "timestamp": 5000,
+          "tx": {
+            "data": {
+              "events": [
+                {
+                  "data": {
+                    "collateral": "1",
+                    "leftEntity": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+                    "leftReserve": "0",
+                    "nonce": 1,
+                    "ondelta": "0",
+                    "rightEntity": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+                    "rightReserve": "0",
+                    "tokenId": 2
+                  },
+                  "type": "AccountSettled"
+                }
+              ],
+              "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000008",
+              "jHeight": 8,
+              "leftProof": {
+                "nodes": [
+                  {
+                    "key": "0x9236ed399094a13534ef7cfb372b93da52e27b2ca9ec8a07e6bb2cb800eff146",
+                    "record": {
+                      "accountKey": "0xe5b997bef7bf4368286b521932004596128a68b4e5d62ae58827457291839a29",
+                      "eventsHash": "0x3e05c8dd7b492c9f75a863dfb2e8864b76c67115dfcc54a23f8dfb4d77f5b726",
+                      "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000007",
+                      "jHeight": 7,
+                      "side": "left",
+                      "version": 1
+                    },
+                    "type": "leaf",
+                    "version": 1
+                  }
+                ],
+                "version": 1
+              },
+              "rightProof": {
+                "nodes": [],
+                "version": 1
+              }
+            },
+            "type": "j_event_claim"
+          }
+        },
+        {
+          "accountStateRoot": "0xb25bdee77ea01ce4af8603f13a331b174fc4a9cfaf0114bfee09d2fbf43a49ed",
+          "byLeft": false,
+          "next": {
+            "left": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED",
+            "right": "SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED"
+          },
+          "refused": "J_CLAIM_SKIPS_SETTLEMENT:jHeight=8:token=1",
+          "timestamp": 5000,
+          "tx": {
+            "data": {
+              "events": [
+                {
+                  "data": {
+                    "collateral": "1",
+                    "leftEntity": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+                    "leftReserve": "0",
+                    "nonce": 1,
+                    "ondelta": "0",
+                    "rightEntity": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+                    "rightReserve": "0",
+                    "tokenId": 2
+                  },
+                  "type": "AccountSettled"
+                }
+              ],
+              "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000008",
+              "jHeight": 8,
+              "leftProof": {
+                "nodes": [
+                  {
+                    "bit": 0,
+                    "left": "0x7160b7519e1d5b2c8c1138f9a2d5e9ff644e4fbf4a42e65762bae2a056a6b4bf",
+                    "right": "0x6080d8589b07e46dab3fd2912147d21882f279dd9e6716385e450f9cedfe0243",
+                    "type": "branch",
+                    "version": 1
+                  },
+                  {
+                    "key": "0x538c082c0a421075379ddf1b76639fe5238122487e326fa2cad2140e6a0aaffa",
+                    "record": {
+                      "accountKey": "0xe5b997bef7bf4368286b521932004596128a68b4e5d62ae58827457291839a29",
+                      "eventsHash": "0xd2b5ad319bc6b794b0745298d239c72787351a87df23ad33cb7088375c7fb123",
+                      "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000008",
+                      "jHeight": 8,
+                      "side": "left",
+                      "version": 1
+                    },
+                    "type": "leaf",
+                    "version": 1
+                  }
+                ],
+                "version": 1
+              },
+              "rightProof": {
+                "nodes": [],
+                "version": 1
+              }
+            },
+            "type": "j_event_claim"
+          }
+        },
+        {
+          "accountStateRoot": "0xcde6e1ad5d8f8a7891127f12a5d0149a0b92e7dcd7e7222c4f8a40a2612bd4c5",
+          "byLeft": false,
+          "timestamp": 5000,
+          "tx": {
+            "data": {
+              "events": [
+                {
+                  "data": {
+                    "collateral": "1000",
+                    "leftEntity": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+                    "leftReserve": "0",
+                    "nonce": 1,
+                    "ondelta": "0",
+                    "rightEntity": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+                    "rightReserve": "0",
+                    "tokenId": 1
+                  },
+                  "type": "AccountSettled"
+                }
+              ],
+              "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000007",
+              "jHeight": 7,
+              "leftProof": {
+                "nodes": [
+                  {
+                    "bit": 0,
+                    "left": "0x7160b7519e1d5b2c8c1138f9a2d5e9ff644e4fbf4a42e65762bae2a056a6b4bf",
+                    "right": "0x6080d8589b07e46dab3fd2912147d21882f279dd9e6716385e450f9cedfe0243",
+                    "type": "branch",
+                    "version": 1
+                  },
+                  {
+                    "key": "0x9236ed399094a13534ef7cfb372b93da52e27b2ca9ec8a07e6bb2cb800eff146",
+                    "record": {
+                      "accountKey": "0xe5b997bef7bf4368286b521932004596128a68b4e5d62ae58827457291839a29",
+                      "eventsHash": "0x3e05c8dd7b492c9f75a863dfb2e8864b76c67115dfcc54a23f8dfb4d77f5b726",
+                      "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000007",
+                      "jHeight": 7,
+                      "side": "left",
+                      "version": 1
+                    },
+                    "type": "leaf",
+                    "version": 1
+                  }
+                ],
+                "version": 1
+              },
+              "rightProof": {
+                "nodes": [],
+                "version": 1
+              }
+            },
+            "type": "j_event_claim"
+          }
+        },
+        {
+          "accountStateRoot": "0x1a00555e23735199c8f585678c079181344b1e6916c0ae56417058b374cf53cb",
+          "byLeft": false,
+          "timestamp": 5000,
+          "tx": {
+            "data": {
+              "events": [
+                {
+                  "data": {
+                    "collateral": "1",
+                    "leftEntity": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+                    "leftReserve": "0",
+                    "nonce": 1,
+                    "ondelta": "0",
+                    "rightEntity": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+                    "rightReserve": "0",
+                    "tokenId": 2
+                  },
+                  "type": "AccountSettled"
+                }
+              ],
+              "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000008",
+              "jHeight": 8,
+              "leftProof": {
+                "nodes": [
+                  {
+                    "key": "0x538c082c0a421075379ddf1b76639fe5238122487e326fa2cad2140e6a0aaffa",
+                    "record": {
+                      "accountKey": "0xe5b997bef7bf4368286b521932004596128a68b4e5d62ae58827457291839a29",
+                      "eventsHash": "0xd2b5ad319bc6b794b0745298d239c72787351a87df23ad33cb7088375c7fb123",
+                      "jBlockHash": "0x0000000000000000000000000000000000000000000000000000000000000008",
+                      "jHeight": 8,
+                      "side": "left",
+                      "version": 1
+                    },
+                    "type": "leaf",
+                    "version": 1
+                  }
+                ],
+                "version": 1
+              },
+              "rightProof": {
+                "nodes": [],
+                "version": 1
+              }
+            },
+            "type": "j_event_claim"
+          }
+        }
+      ]
+    }
+  ],
+  "decode": [
+    {
+      "accepted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          },
+          "feeAmount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "policyVersion": 1,
+          "tokenId": 1
+        },
+        "type": "request_collateral"
+      }
+    },
+    {
+      "accepted": true,
+      "tx": {
+        "data": {
+          "baseFee": {
+            "__xlnType": "BigInt",
+            "value": "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          },
+          "gasFee": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "liquidityFeeBps": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "policyVersion": 1,
+          "tokenId": 1
+        },
+        "type": "rebalance_policy"
+      }
+    },
+    {
+      "accepted": true,
+      "tx": {
+        "data": {
+          "executorIsLeft": true,
+          "kind": "upsert",
+          "ops": [
+            {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+              },
+              "tokenId": 1,
+              "type": "r2r"
+            }
+          ],
+          "revision": 1
+        },
+        "type": "settle_transition"
+      }
+    },
+    {
+      "accepted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "-115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          },
+          "feeAmount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "policyVersion": 1,
+          "tokenId": 1
+        },
+        "type": "request_collateral"
+      }
+    },
+    {
+      "accepted": true,
+      "tx": {
+        "data": {
+          "baseFee": {
+            "__xlnType": "BigInt",
+            "value": "-115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          },
+          "gasFee": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "liquidityFeeBps": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "policyVersion": 1,
+          "tokenId": 1
+        },
+        "type": "rebalance_policy"
+      }
+    },
+    {
+      "accepted": true,
+      "tx": {
+        "data": {
+          "executorIsLeft": true,
+          "kind": "upsert",
+          "ops": [
+            {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "-115792089237316195423570985008687907853269984665640564039457584007913129639935"
+              },
+              "tokenId": 1,
+              "type": "r2r"
+            }
+          ],
+          "revision": 1
+        },
+        "type": "settle_transition"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "115792089237316195423570985008687907853269984665640564039457584007913129639936"
+          },
+          "feeAmount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "policyVersion": 1,
+          "tokenId": 1
+        },
+        "type": "request_collateral"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "baseFee": {
+            "__xlnType": "BigInt",
+            "value": "115792089237316195423570985008687907853269984665640564039457584007913129639936"
+          },
+          "gasFee": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "liquidityFeeBps": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "policyVersion": 1,
+          "tokenId": 1
+        },
+        "type": "rebalance_policy"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "executorIsLeft": true,
+          "kind": "upsert",
+          "ops": [
+            {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "115792089237316195423570985008687907853269984665640564039457584007913129639936"
+              },
+              "tokenId": 1,
+              "type": "r2r"
+            }
+          ],
+          "revision": 1
+        },
+        "type": "settle_transition"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "-115792089237316195423570985008687907853269984665640564039457584007913129639936"
+          },
+          "feeAmount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "policyVersion": 1,
+          "tokenId": 1
+        },
+        "type": "request_collateral"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "baseFee": {
+            "__xlnType": "BigInt",
+            "value": "-115792089237316195423570985008687907853269984665640564039457584007913129639936"
+          },
+          "gasFee": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "liquidityFeeBps": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "policyVersion": 1,
+          "tokenId": 1
+        },
+        "type": "rebalance_policy"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "executorIsLeft": true,
+          "kind": "upsert",
+          "ops": [
+            {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "-115792089237316195423570985008687907853269984665640564039457584007913129639936"
+              },
+              "tokenId": 1,
+              "type": "r2r"
+            }
+          ],
+          "revision": 1
+        },
+        "type": "settle_transition"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1000000000000000000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "feeAmount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "policyVersion": 1,
+          "tokenId": 1
+        },
+        "type": "request_collateral"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "baseFee": {
+            "__xlnType": "BigInt",
+            "value": "1000000000000000000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "gasFee": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "liquidityFeeBps": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "policyVersion": 1,
+          "tokenId": 1
+        },
+        "type": "rebalance_policy"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "executorIsLeft": true,
+          "kind": "upsert",
+          "ops": [
+            {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "1000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "tokenId": 1,
+              "type": "r2r"
+            }
+          ],
+          "revision": 1
+        },
+        "type": "settle_transition"
+      }
+    },
+    {
+      "accepted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "feeAmount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "policyVersion": 1,
+          "tokenId": 65535
+        },
+        "type": "request_collateral"
+      }
+    },
+    {
+      "accepted": true,
+      "tx": {
+        "data": {
+          "baseFee": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "gasFee": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "liquidityFeeBps": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "policyVersion": 1,
+          "tokenId": 65535
+        },
+        "type": "rebalance_policy"
+      }
+    },
+    {
+      "accepted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "borrowerEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "expiresAt": 5000,
+          "hubEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "maxInterestBps": 100,
+          "maxLateMs": 86400000,
+          "requestId": "borrow-2222222222222222",
+          "termId": "1d",
+          "tokenId": 65535
+        },
+        "type": "lending_borrow_request"
+      }
+    },
+    {
+      "accepted": true,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "borrowerEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "claimHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "hubEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "loanId": "loan-0327fd9035d42518",
+          "tokenId": 65535
+        },
+        "type": "lending_repay"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "feeAmount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "policyVersion": 1,
+          "tokenId": 65536
+        },
+        "type": "request_collateral"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "baseFee": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "gasFee": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "liquidityFeeBps": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "policyVersion": 1,
+          "tokenId": 65536
+        },
+        "type": "rebalance_policy"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "borrowerEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "expiresAt": 5000,
+          "hubEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "maxInterestBps": 100,
+          "maxLateMs": 86400000,
+          "requestId": "borrow-2222222222222222",
+          "termId": "1d",
+          "tokenId": 65536
+        },
+        "type": "lending_borrow_request"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "borrowerEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "claimHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "hubEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "loanId": "loan-0327fd9035d42518",
+          "tokenId": 65536
+        },
+        "type": "lending_repay"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "feeAmount": {
+            "__xlnType": "BigInt",
+            "value": "0"
+          },
+          "policyVersion": 1,
+          "tokenId": 4294967297
+        },
+        "type": "request_collateral"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "baseFee": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "gasFee": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "liquidityFeeBps": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "policyVersion": 1,
+          "tokenId": 4294967297
+        },
+        "type": "rebalance_policy"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "borrowerEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "expiresAt": 5000,
+          "hubEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "maxInterestBps": 100,
+          "maxLateMs": 86400000,
+          "requestId": "borrow-2222222222222222",
+          "termId": "1d",
+          "tokenId": 4294967297
+        },
+        "type": "lending_borrow_request"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "borrowerEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "claimHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "hubEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "loanId": "loan-0327fd9035d42518",
+          "tokenId": 4294967297
+        },
+        "type": "lending_repay"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "executorIsLeft": true,
+          "extra": 1,
+          "kind": "upsert",
+          "ops": [
+            {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "1"
+              },
+              "tokenId": 1,
+              "type": "r2r"
+            }
+          ],
+          "revision": 1
+        },
+        "type": "settle_transition"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "executorIsLeft": true,
+          "kind": "upsert",
+          "ops": [],
+          "revision": 1
+        },
+        "type": "settle_transition"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "executorIsLeft": true,
+          "kind": "upsert",
+          "ops": [
+            {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "1"
+              },
+              "extra": 1,
+              "tokenId": 1,
+              "type": "r2r"
+            }
+          ],
+          "revision": 1
+        },
+        "type": "settle_transition"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "executorIsLeft": true,
+          "kind": "upsert",
+          "ops": [
+            {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "1"
+              },
+              "tokenId": 1,
+              "type": "r2r"
+            }
+          ],
+          "revision": "1"
+        },
+        "type": "settle_transition"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "kind": "hanko",
+          "postProof": {},
+          "revision": 1,
+          "settlementNonce": 1,
+          "workspaceHash": "0xabababababababababababababababababababababababababababababababab"
+        },
+        "type": "settle_transition"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "binary": "0x",
+          "pullId": "a"
+        },
+        "type": "cross_pull_close"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "hubEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "lenderEntityId": "0X1111111111111111111111111111111111111111111111111111111111111111",
+          "positionId": "lend-1111111111111111"
+        },
+        "type": "lending_close_request"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "claimHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "hubEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "interestBps": -1,
+          "lenderEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "positionId": "lend-1111111111111111",
+          "tokenId": 1
+        },
+        "type": "lending_rate"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "cancelRemainder": false,
+          "feeTokenId": 65536,
+          "fillRatio": 0,
+          "offerId": "offer"
+        },
+        "type": "swap_resolve"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "hashlock": "0x1111111111111111111111111111111111111111111111111111111111111111",
+          "lockId": "lock",
+          "revealBeforeHeight": 1,
+          "timelock": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "tokenId": 1
+        },
+        "type": "htlc_lock"
+      }
+    },
+    {
+      "accepted": false,
+      "tx": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "1"
+          },
+          "pullId": "a",
+          "tokenId": 1
+        },
+        "type": "cross_pull_lock"
+      }
+    }
+  ],
+  "version": 1
+}

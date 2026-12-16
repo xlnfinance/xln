@@ -3,15 +3,20 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { safeStringify } from '../../../protocol/serialization';
-import { executeCrossJOpeningLifecycleVector } from '../../../../rscore/fixtures/cross-j-opening/lifecycle';
+import {
+  executeCrossJContestedOpeningVector,
+  executeCrossJOpeningLifecycleVector,
+} from '../../../../rscore/fixtures/cross-j-opening/lifecycle';
+import { executeJRangeVector } from '../../../../rscore/fixtures/cross-j-opening/j-range';
+import { executeCrossJEntityKindsGroupD } from '../../../../rscore/fixtures/cross-j-entity-kinds/group-d';
+import { executeCrossJRefusals } from '../../../../rscore/fixtures/cross-j-entity-kinds/refusals';
+
+const fixture = (name: string): string =>
+  readFileSync(join(import.meta.dir, '../../../../rscore/fixtures/cross-j-opening', name), 'utf8');
 
 test('cross-J opening is one canonical three-Runtime-frame cascade', async () => {
   const actual = await executeCrossJOpeningLifecycleVector();
-  const expected = readFileSync(
-    join(import.meta.dir, '../../../../rscore/fixtures/cross-j-opening/lifecycle-v1.json'),
-    'utf8',
-  );
-  expect(`${safeStringify(actual, 2)}\n`).toBe(expected);
+  expect(`${safeStringify(actual, 2)}\n`).toBe(fixture('lifecycle-v1.json'));
   expect(actual.frames.map(frame => frame.entityFrames.length)).toEqual([5, 2, 2]);
   expect(actual.frames.map(frame => frame.outbox.count)).toEqual([2, 2, 0]);
   expect(actual.frames[0]?.appliedEntityInputs).toHaveLength(1);
@@ -19,3 +24,26 @@ test('cross-J opening is one canonical three-Runtime-frame cascade', async () =>
     account.currentHeight === 1 && account.pendingHeight === null,
   )).toBe(true);
 }, 15_000);
+
+test('two orders with room for one open exactly one on both Hubs', async () => {
+  const actual = await executeCrossJContestedOpeningVector();
+  expect(`${safeStringify(actual, 2)}\n`).toBe(fixture('contested-v1.json'));
+  const refusals = actual.cases.map(row => safeStringify(row.frames).split('Insufficient pull capacity').length - 1);
+  expect(refusals).toEqual([2, 2]);
+  expect(actual.cases.every(row => row.frames[0]!.outbox.count === 2)).toBe(true);
+}, 15_000);
+
+test('derived work and due J ranges take the stored frames', async () => {
+  expect(`${safeStringify(await executeJRangeVector(), 2)}\n`).toBe(fixture('j-range-v1.json'));
+}, 60_000);
+
+const FIXTURES = join(import.meta.dir, '../../../../rscore/fixtures/cross-j-entity-kinds');
+
+// Rust replays these files, so each must still be what the TypeScript handlers answer today.
+test.each([
+  ['group-d-v1.json', executeCrossJEntityKindsGroupD],
+  ['refusals-v1.json', executeCrossJRefusals],
+] as const)('%s is the answer of the current cross-j Entity handlers', async (name, execute) => {
+  const stored: unknown = await Bun.file(join(FIXTURES, name)).json();
+  expect(JSON.parse(safeStringify(await execute()))).toEqual(stored);
+});

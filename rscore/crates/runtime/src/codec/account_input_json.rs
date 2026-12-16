@@ -22,6 +22,8 @@ use xln_rscore_protocol::hex_util::hex_nibble_ascii as hex_nibble;
 
 use super::tagged_json::canonical_value_from_tagged_json;
 
+mod structured_account_tx;
+
 const JS_MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -128,16 +130,6 @@ fn unsigned(value: &Value, operation_index: u64, path: &str) -> Result<u64, Acco
     Ok(value)
 }
 
-fn signed(value: &Value, operation_index: u64, path: &str) -> Result<i64, AccountInputJsonError> {
-    let value = value
-        .as_i64()
-        .ok_or_else(|| invalid(operation_index, path, "SAFE_INTEGER_REQUIRED"))?;
-    if value.unsigned_abs() > JS_MAX_SAFE_INTEGER {
-        return Err(invalid(operation_index, path, "SAFE_INTEGER_EXCEEDED"));
-    }
-    Ok(value)
-}
-
 fn canonical_object(
     value: &Value,
     operation_index: u64,
@@ -210,7 +202,17 @@ fn tagged_bigint(
         operation_index,
         &format!("{path}.value"),
     )?;
-    decimal_bigint(&decimal, operation_index, path)
+    // Money is a 256-bit word on chain. This is the only decoder of a peer's
+    // AccountTx; every later codec reads a tx that already passed it. The length
+    // check spares the quadratic parse of a megabyte of digits.
+    const MAX_DIGITS: usize = 78;
+    if decimal.trim_start_matches('-').len() <= MAX_DIGITS {
+        let value = decimal_bigint(&decimal, operation_index, path)?;
+        if value.bits() <= 256 {
+            return Ok(value);
+        }
+    }
+    Err(invalid(operation_index, path, "BIGINT_RANGE"))
 }
 
 fn fixed_hex<const N: usize>(
@@ -268,6 +270,25 @@ fn token_id(
         .map_err(|error| invalid(operation_index, path, error.to_string()))
 }
 
+fn token_number(
+    value: &Value,
+    operation_index: u64,
+    path: &str,
+) -> Result<u32, AccountInputJsonError> {
+    token_id(value, operation_index, path).map(|token| token.get().into())
+}
+
+/// One identity has one spelling in every signed lending message.
+fn entity_id_text(
+    value: &Value,
+    operation_index: u64,
+    path: &str,
+) -> Result<String, AccountInputJsonError> {
+    let value = text(value, operation_index, path)?;
+    EntityId::parse(&value).map_err(|error| invalid(operation_index, path, error.to_string()))?;
+    Ok(value)
+}
+
 fn optional_bigint(
     value: &Map<String, Value>,
     name: &str,
@@ -280,7 +301,7 @@ fn optional_bigint(
         .transpose()
 }
 
-fn optional_u32(
+fn optional_token(
     value: &Map<String, Value>,
     name: &str,
     operation_index: u64,
@@ -288,7 +309,7 @@ fn optional_u32(
 ) -> Result<Option<u32>, AccountInputJsonError> {
     value
         .get(name)
-        .map(|value| u32_value(value, operation_index, &format!("{path}.{name}")))
+        .map(|value| token_number(value, operation_index, &format!("{path}.{name}")))
         .transpose()
 }
 
@@ -403,6 +424,13 @@ fn decode_htlc_lock(
         operation_index,
         &format!("{path}.hashlock"),
     )?;
+    if field(value, "lockId", operation_index, path)?.as_str() != Some(&hashlock_text) {
+        return Err(invalid(
+            operation_index,
+            path,
+            "LOCK_ID_MUST_EQUAL_HASHLOCK",
+        ));
+    }
     let delivery_mode = match value.get("deliveryMode") {
         None => None,
         Some(mode) => Some(
@@ -588,7 +616,7 @@ fn decode_swap_offer(
             operation_index,
             &format!("{path}.offerId"),
         )?,
-        give_token_id: u32_value(
+        give_token_id: token_number(
             field(value, "giveTokenId", operation_index, path)?,
             operation_index,
             &format!("{path}.giveTokenId"),
@@ -603,7 +631,7 @@ fn decode_swap_offer(
             operation_index,
             &format!("{path}.giveAmount"),
         )?,
-        want_token_id: u32_value(
+        want_token_id: token_number(
             field(value, "wantTokenId", operation_index, path)?,
             operation_index,
             &format!("{path}.wantTokenId"),
@@ -685,7 +713,7 @@ fn decode_swap_resolve(
             &format!("{path}.cancelRemainder"),
         )?,
         comment: optional_text(value, "comment", operation_index, path)?,
-        fee_token_id: optional_u32(value, "feeTokenId", operation_index, path)?,
+        fee_token_id: optional_token(value, "feeTokenId", operation_index, path)?,
         fee_amount: optional_bigint(value, "feeAmount", operation_index, path)?,
         execution_give_amount: optional_bigint(
             value,
@@ -699,8 +727,8 @@ fn decode_swap_resolve(
             operation_index,
             path,
         )?,
-        resting_give_token_id: optional_u32(value, "restingGiveTokenId", operation_index, path)?,
-        resting_want_token_id: optional_u32(value, "restingWantTokenId", operation_index, path)?,
+        resting_give_token_id: optional_token(value, "restingGiveTokenId", operation_index, path)?,
+        resting_want_token_id: optional_token(value, "restingWantTokenId", operation_index, path)?,
         resting_price_ticks: optional_bigint(value, "restingPriceTicks", operation_index, path)?,
         resting_give_amount: optional_bigint(value, "restingGiveAmount", operation_index, path)?,
         resting_want_amount: optional_bigint(value, "restingWantAmount", operation_index, path)?,
@@ -758,12 +786,12 @@ fn decode_lending_rate(
             operation_index,
             &format!("{path}.positionId"),
         )?,
-        hub_entity_id: text(
+        hub_entity_id: entity_id_text(
             field(value, "hubEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.hubEntityId"),
         )?,
-        lender_entity_id: text(
+        lender_entity_id: entity_id_text(
             field(value, "lenderEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.lenderEntityId"),
@@ -778,11 +806,11 @@ fn decode_lending_rate(
             operation_index,
             &format!("{path}.claimHash"),
         )?,
-        interest_bps: signed(
+        interest_bps: unsigned(
             field(value, "interestBps", operation_index, path)?,
             operation_index,
             &format!("{path}.interestBps"),
-        )?,
+        )? as i64,
     })
 }
 
@@ -812,12 +840,12 @@ fn decode_lending_fund(
             operation_index,
             &format!("{path}.positionId"),
         )?,
-        hub_entity_id: text(
+        hub_entity_id: entity_id_text(
             field(value, "hubEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.hubEntityId"),
         )?,
-        lender_entity_id: text(
+        lender_entity_id: entity_id_text(
             field(value, "lenderEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.lenderEntityId"),
@@ -837,11 +865,11 @@ fn decode_lending_fund(
             operation_index,
             &format!("{path}.termId"),
         )?,
-        interest_bps: signed(
+        interest_bps: unsigned(
             field(value, "interestBps", operation_index, path)?,
             operation_index,
             &format!("{path}.interestBps"),
-        )?,
+        )? as i64,
     })
 }
 
@@ -883,17 +911,17 @@ fn decode_lending_borrow_request(
             operation_index,
             &format!("{path}.requestId"),
         )?,
-        hub_entity_id: text(
+        hub_entity_id: entity_id_text(
             field(value, "hubEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.hubEntityId"),
         )?,
-        borrower_entity_id: text(
+        borrower_entity_id: entity_id_text(
             field(value, "borrowerEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.borrowerEntityId"),
         )?,
-        token_id: unsigned(
+        token_id: token_id(
             field(value, "tokenId", operation_index, path)?,
             operation_index,
             &format!("{path}.tokenId"),
@@ -908,11 +936,11 @@ fn decode_lending_borrow_request(
             operation_index,
             &format!("{path}.termId"),
         )?,
-        max_interest_bps: signed(
+        max_interest_bps: unsigned(
             field(value, "maxInterestBps", operation_index, path)?,
             operation_index,
             &format!("{path}.maxInterestBps"),
-        )?,
+        )? as i64,
     })
 }
 
@@ -941,17 +969,17 @@ fn decode_lending_repay(
             operation_index,
             &format!("{path}.loanId"),
         )?,
-        hub_entity_id: text(
+        hub_entity_id: entity_id_text(
             field(value, "hubEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.hubEntityId"),
         )?,
-        borrower_entity_id: text(
+        borrower_entity_id: entity_id_text(
             field(value, "borrowerEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.borrowerEntityId"),
         )?,
-        token_id: unsigned(
+        token_id: token_id(
             field(value, "tokenId", operation_index, path)?,
             operation_index,
             &format!("{path}.tokenId"),
@@ -1000,12 +1028,12 @@ fn decode_lending_disburse(
             operation_index,
             &format!("{path}.loanId"),
         )?,
-        hub_entity_id: text(
+        hub_entity_id: entity_id_text(
             field(value, "hubEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.hubEntityId"),
         )?,
-        borrower_entity_id: text(
+        borrower_entity_id: entity_id_text(
             field(value, "borrowerEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.borrowerEntityId"),
@@ -1025,21 +1053,21 @@ fn decode_lending_disburse(
             operation_index,
             &format!("{path}.termId"),
         )?,
-        interest_bps: signed(
+        interest_bps: unsigned(
             field(value, "interestBps", operation_index, path)?,
             operation_index,
             &format!("{path}.interestBps"),
-        )?,
+        )? as i64,
         request_id: text(
             field(value, "requestId", operation_index, path)?,
             operation_index,
             &format!("{path}.requestId"),
         )?,
-        max_interest_bps: signed(
+        max_interest_bps: unsigned(
             field(value, "maxInterestBps", operation_index, path)?,
             operation_index,
             &format!("{path}.maxInterestBps"),
-        )?,
+        )? as i64,
         expires_at: unsigned(
             field(value, "expiresAt", operation_index, path)?,
             operation_index,
@@ -1112,12 +1140,12 @@ fn decode_lending_close_request(
             operation_index,
             &format!("{path}.positionId"),
         )?,
-        hub_entity_id: text(
+        hub_entity_id: entity_id_text(
             field(value, "hubEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.hubEntityId"),
         )?,
-        lender_entity_id: text(
+        lender_entity_id: entity_id_text(
             field(value, "lenderEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.lenderEntityId"),
@@ -1149,12 +1177,12 @@ fn decode_lending_close_payout(
             operation_index,
             &format!("{path}.positionId"),
         )?,
-        hub_entity_id: text(
+        hub_entity_id: entity_id_text(
             field(value, "hubEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.hubEntityId"),
         )?,
-        lender_entity_id: text(
+        lender_entity_id: entity_id_text(
             field(value, "lenderEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.lenderEntityId"),
@@ -1704,6 +1732,11 @@ fn decode_account_tx_at(
         operation_index,
         &data_path,
     )?;
+    let structured = |check: structured_account_tx::Check| {
+        let value = field(tx, "data", operation_index, path)?;
+        check(value, operation_index, &data_path)?;
+        canonical_object(value, operation_index, &data_path)
+    };
     match kind.as_str() {
         "direct_payment" => decode_direct_payment(data, operation_index, &data_path),
         "lending_fund" => decode_lending_fund(data, operation_index, &data_path),
@@ -1772,7 +1805,7 @@ fn decode_account_tx_at(
                     operation_index,
                     &data_path,
                 )?,
-                token_id: u32_value(
+                token_id: token_number(
                     field(data, "tokenId", operation_index, &data_path)?,
                     operation_index,
                     &format!("{data_path}.tokenId"),
@@ -1812,25 +1845,13 @@ fn decode_account_tx_at(
         }
         "swap_resolve" => decode_swap_resolve(data, operation_index, &data_path),
         "cross_pull_lock" => Ok(AccountTx::CrossPullLock {
-            data: canonical_object(
-                field(tx, "data", operation_index, path)?,
-                operation_index,
-                &data_path,
-            )?,
+            data: structured(structured_account_tx::cross_pull_lock)?,
         }),
         "cross_pull_close" => Ok(AccountTx::CrossPullClose {
-            data: canonical_object(
-                field(tx, "data", operation_index, path)?,
-                operation_index,
-                &data_path,
-            )?,
+            data: structured(structured_account_tx::cross_pull_close)?,
         }),
         "settle_transition" => Ok(AccountTx::SettleTransition {
-            data: canonical_object(
-                field(tx, "data", operation_index, path)?,
-                operation_index,
-                &data_path,
-            )?,
+            data: structured(structured_account_tx::settle_transition)?,
         }),
         "j_event_claim" => decode_j_event_claim(data, operation_index, &data_path),
         _ => Err(invalid(
@@ -2425,7 +2446,7 @@ mod tests {
                 "accountTxs": [{
                     "type": "htlc_lock",
                     "data": {
-                        "lockId": id("44"),
+                        "lockId": id("55"),
                         "hashlock": id("55"),
                         "timelock": big("1700000100000"),
                         "revealBeforeHeight": 99,

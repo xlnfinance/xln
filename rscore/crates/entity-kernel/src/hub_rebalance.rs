@@ -5,12 +5,14 @@ use num_bigint::{BigInt, Sign};
 use xln_rscore_engine::{Delta, Side, TokenId};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
+use crate::j_batch::{JBatchState, SentJBatch};
 use crate::{
     AccountEnvelopeMutation, CanonicalEntityTx, EntityKernelError, EntityKernelOutput,
     EntityStateSlice, EntityTxKind, LocalEntityOutput, LocalEntityOutputTx,
 };
 
-pub(crate) const HUB_PENDING_BROADCAST_STALE_MS: u64 = 120_000;
+/// Above the normal 12-block finality of Ethereum, so a batch that is only waiting for its blocks is left alone.
+pub(crate) const HUB_PENDING_BROADCAST_STALE_MS: u64 = 300_000;
 const HUB_MAX_R2C_PER_TICK: usize = 10;
 const HUB_MAX_C2R_PER_TICK: usize = 10;
 
@@ -110,6 +112,38 @@ fn number_u64(value: u64) -> Result<CanonicalValue, EntityKernelError> {
     ))
 }
 
+/// The first millisecond at which a batch in flight counts as lost.
+fn stale_at(batch_state: &JBatchState, sent: &SentJBatch) -> u64 {
+    let sent_at = match sent.last_submitted_at {
+        0 => batch_state.last_broadcast,
+        submitted_at => submitted_at,
+    };
+    sent_at + HUB_PENDING_BROADCAST_STALE_MS + 1
+}
+
+/// When the Hub's periodic task has work again, if it has any (TS `crontabTaskDueAt` and
+/// `crontabTaskHasPendingWork`). A batch in flight blocks all batch work, and a committed Account
+/// frame kicks the task itself: until the batch is stale, polling would only sign one empty Entity
+/// frame per second.
+pub fn hub_rebalance_waits_until(
+    state: &EntityStateSlice,
+    has_account_work: impl FnOnce() -> Result<bool, xln_rscore_batch::BatchError>,
+) -> Result<Option<u64>, xln_rscore_batch::BatchError> {
+    if state.hub_rebalance_config.is_none() {
+        return Ok(None);
+    }
+    if let Some(batch_state) = &state.j_batch_state {
+        if let Some(sent) = &batch_state.sent_batch {
+            let lost_at = stale_at(batch_state, sent);
+            return Ok(sent.terminal_failure.is_none().then_some(lost_at));
+        }
+        if !batch_state.recovery_batches.is_empty() {
+            return Ok(Some(0));
+        }
+    }
+    Ok(has_account_work()?.then_some(0))
+}
+
 /// Resolve the sent-batch latch before inspecting Account work.
 ///
 /// This is the exact TS `resolveBatchAvailability` ordering: a fresh batch
@@ -124,12 +158,9 @@ pub(crate) fn resolve_sent_batch(
     let Some(sent) = batch_state.sent_batch.as_ref() else {
         return Ok((true, None));
     };
-    let submitted_at = if sent.last_submitted_at != 0 {
-        sent.last_submitted_at
-    } else {
-        batch_state.last_broadcast
-    };
-    if state.timestamp.saturating_sub(submitted_at) <= HUB_PENDING_BROADCAST_STALE_MS {
+    // The chain spent this nonce on another batch, which may have done the same transfers. Only an
+    // operator can tell, so an automatic abort must not put them back in line.
+    if sent.terminal_failure.is_some() || state.timestamp < stale_at(batch_state, sent) {
         return Ok((false, None));
     }
     let abort = projected(
@@ -769,7 +800,13 @@ pub(crate) fn apply_hub_rebalance(
             )],
         ));
     }
-    let has_batch_work = queued_r2c > 0 || !executable.is_empty();
+    // An aborted batch is the only copy of requests whose submitted marker forbids a new draft.
+    // Nothing else sends it again, so waiting for unrelated work would strand it.
+    let recovered = state
+        .j_batch_state
+        .as_ref()
+        .is_some_and(|batch| !batch.recovery_batches.is_empty());
+    let has_batch_work = queued_r2c > 0 || !executable.is_empty() || recovered;
     let sent_batch_pending = state
         .j_batch_state
         .as_ref()
@@ -1013,11 +1050,12 @@ mod tests {
 
     #[test]
     fn fresh_sent_batch_is_a_noop_but_stale_batch_queues_one_abort() {
-        let fresh = resolve_sent_batch(&state_with_sent(120_000, 1)).expect("fresh");
+        let fresh =
+            resolve_sent_batch(&state_with_sent(HUB_PENDING_BROADCAST_STALE_MS, 1)).expect("fresh");
         assert!(!fresh.0);
         assert!(fresh.1.is_none());
 
-        let stale = resolve_sent_batch(&state_with_sent(120_002, 1))
+        let stale = resolve_sent_batch(&state_with_sent(HUB_PENDING_BROADCAST_STALE_MS + 2, 1))
             .expect("stale")
             .1
             .expect("handled");

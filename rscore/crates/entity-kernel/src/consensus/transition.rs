@@ -81,14 +81,14 @@ const RETIRED_ENTITY_CONSENSUS_FIELDS: &[&str] =
 /// Consensus data surrounding the resident financial slice.
 ///
 /// `sections` is the complete current manifest, including carried fields.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntityConsensusState {
     pub sections: Vec<EntityConsensusSection>,
     pub authority: EntityFrameAuthority,
 }
 
 /// Live Entity replica metadata owned by the parent Runtime replica.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResidentEntityConsensusReplica {
     pub state: EntityConsensusState,
     pub certified_frame_head: Option<CertifiedEntityFrameLink>,

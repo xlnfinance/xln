@@ -9,8 +9,10 @@
 use std::sync::Arc;
 
 use crate::consensus::frame::hash::AccountFrame;
+use crate::consensus::incoming::deadline::is_clock_refusable;
 use crate::consensus::replica::{AccountConsensus, PendingFrame};
 use crate::consensus::signing::SigningIdentity;
+use crate::cross_j_route::{field, text};
 use crate::error::StateError;
 use crate::input::mempool::ACCOUNT_MEMPOOL_SIZE;
 use crate::tx::apply::apply_to_candidate;
@@ -48,12 +50,54 @@ pub enum Disposition {
 /// the signed-settlement freeze is a "not yet", so the transaction is deferred
 /// to the next frame rather than deleted. Everything else is a decision about
 /// the transaction itself.
-const fn is_retryable(rejection: &AccountRejection) -> bool {
-    matches!(
-        rejection,
+fn is_retryable(tx: &AccountTx, rejection: &AccountRejection) -> bool {
+    match rejection {
         AccountRejection::HtlcLockCapacity { .. }
-            | AccountRejection::SettlementSignedAccountFrozen { .. }
-    )
+        | AccountRejection::SettlementSignedAccountFrozen { .. }
+        | AccountRejection::JClaimSkipsSettlement { .. }
+        // The Entity discards this Hanko and signs a fresh one at the new nonce.
+        | AccountRejection::SettlementHankoNonce {
+            account_basis: true,
+            ..
+        } => true,
+        // The peer can spend or revoke the capacity a queued fill or opening was
+        // admitted on. Both wait for it to return.
+        AccountRejection::ExposureCapacity { .. } => matches!(
+            tx,
+            AccountTx::SwapResolve { .. } | AccountTx::CrossPullLock { .. }
+        ),
+        _ => crate::tx::dispute_gas_budget::opening_deferred(tx, &rejection.message()),
+    }
+}
+
+fn queued_pull_ids<'a>(txs: impl IntoIterator<Item = &'a AccountTx>) -> Vec<String> {
+    txs.into_iter()
+        .filter_map(|tx| match tx {
+            AccountTx::CrossPullLock { data } => text(data, "pullId").map(str::to_owned),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A source lock that waits keeps its offer waiting: dropping either one loses
+/// the paired cohort.
+fn offer_awaits_deferred_pull(
+    candidate: &AccountReplica,
+    queued_pulls: &[String],
+    tx: &AccountTx,
+) -> bool {
+    let AccountTx::SwapOffer {
+        cross_jurisdiction: Some(route),
+        ..
+    } = tx
+    else {
+        return false;
+    };
+    field(route, "sourcePull")
+        .and_then(|pull| text(pull, "pullId"))
+        .is_some_and(|id| {
+            candidate.state().pull(id).is_none() && queued_pulls.iter().any(|queued| queued == id)
+        })
 }
 
 /// Transactions whose rejection is a fault of the machine that queued them,
@@ -62,12 +106,24 @@ const fn is_retryable(rejection: &AccountRejection) -> bool {
 /// Parity target: `throwCriticalProposalFailure` (same file). A rejected
 /// `swap_resolve` comes from the deterministic matcher: dropping it would
 /// commit a matched book while discarding its bilateral settlement, which
-/// diverges the two sides permanently. Fail the proposal instead.
-fn critical_kind(tx: &AccountTx) -> Option<&'static str> {
-    match tx {
-        AccountTx::SwapResolve { .. } => Some("swap_resolve"),
-        _ => None,
-    }
+/// diverges the two sides permanently. The cross-J legs and every settlement
+/// step except a user-authored upsert are paired the same way. Fail the
+/// proposal instead.
+fn critical_kind(tx: &AccountTx, rejection: &AccountRejection) -> Option<&'static str> {
+    let critical = match tx {
+        AccountTx::SwapResolve { .. } | AccountTx::CrossPullLock { .. } => true,
+        AccountTx::SwapOffer {
+            cross_jurisdiction, ..
+        } => cross_jurisdiction.is_some(),
+        // The peer chooses when its ACK arrives, so a close queued in time can
+        // come up after D_source. From then on only a dispute settles the pull.
+        AccountTx::CrossPullClose { .. } => {
+            !matches!(rejection, AccountRejection::CrossJSourceCloseExpired)
+        }
+        AccountTx::SettleTransition { data } => text(data, "kind") != Some("upsert"),
+        _ => false,
+    };
+    critical.then(|| tx.wire_name())
 }
 
 /// A frame this side built, signed, and is waiting to have acknowledged.
@@ -176,22 +232,36 @@ pub(crate) struct WindowExecution {
     pub events: Vec<String>,
     pub consensus_effects: Vec<AccountConsensusEffect>,
     pub dropped: Vec<DroppedTx>,
+    /// The rest of our own window behind the first change of kind.
+    pub unreached: Vec<AccountTx>,
 }
 
 pub(crate) fn execute_window(
     base: &AccountReplica,
     proposer: Side,
     window: Vec<AccountTx>,
+    unselected: &[AccountTx],
     context: &AccountExecutionContext,
     stop_on_rejection: bool,
 ) -> Result<WindowExecution, StateError> {
     let mut candidate = base.clone();
+    let queued_pulls = queued_pull_ids(window.iter().chain(unselected));
     let mut applied = Vec::with_capacity(window.len());
     let mut outputs_by_tx = Vec::with_capacity(window.len());
     let mut events = Vec::new();
     let mut consensus_effects = Vec::new();
     let mut dropped = Vec::new();
+    let mut unreached = Vec::new();
     for (index, admitted_tx) in window.into_iter().enumerate() {
+        // The first valid tx decides the kind of our own frame. Stopping here, and
+        // not skipping, keeps the queue order; the rest waits for the next frame.
+        let other_kind = applied
+            .first()
+            .is_some_and(|first| is_clock_refusable(first) != is_clock_refusable(&admitted_tx));
+        if !unreached.is_empty() || (!stop_on_rejection && other_kind) {
+            unreached.push(admitted_tx);
+            continue;
+        }
         let tx = prepare_transaction(&candidate, admitted_tx)?;
         // Incoming signed frames are atomic: one rejected tx rejects the whole
         // frame, so no per-tx rollback copy is observable or useful. Locally
@@ -219,8 +289,8 @@ pub(crate) fn execute_window(
                 rejection,
                 events: _,
             } => {
-                let disposition = if is_retryable(&rejection)
-                    || crate::tx::dispute_gas_budget::opening_deferred(&tx, &rejection.message())
+                let disposition = if is_retryable(&tx, &rejection)
+                    || offer_awaits_deferred_pull(&candidate, &queued_pulls, &tx)
                 {
                     Disposition::Deferred
                 } else {
@@ -233,14 +303,7 @@ pub(crate) fn execute_window(
                     disposition,
                 });
                 if stop_on_rejection {
-                    return Ok(WindowExecution {
-                        candidate,
-                        applied,
-                        outputs_by_tx,
-                        events,
-                        consensus_effects,
-                        dropped,
-                    });
+                    break;
                 }
             }
         }
@@ -252,6 +315,7 @@ pub(crate) fn execute_window(
         events,
         consensus_effects,
         dropped,
+        unreached,
     })
 }
 
@@ -334,7 +398,14 @@ pub fn propose_account_frame_with_selection(
     )
     .with_settlement(account.settlement_execution_context(account.local_board_authority()));
     let proposer = account.replica().owner_side();
-    let execution = execute_window(account.replica(), proposer, window, &context, false)?;
+    let execution = execute_window(
+        account.replica(),
+        proposer,
+        window,
+        account.mempool(),
+        &context,
+        false,
+    )?;
     let WindowExecution {
         mut candidate,
         applied,
@@ -342,19 +413,20 @@ pub fn propose_account_frame_with_selection(
         events: _,
         consensus_effects,
         dropped,
+        unreached,
     } = execution;
     // A rejection the machine itself caused is not a dropped transaction. A
     // deferred row (e.g. a swap_resolve held by the signed-settlement freeze)
     // stays queued for the next frame; TS classifies retry before
     // throwCriticalProposalFailure, so only removals are critical.
-    if let Some(dropped_tx) = dropped.iter().find(|dropped| {
-        dropped.disposition == Disposition::Removed && critical_kind(&dropped.tx).is_some()
-    }) {
-        let kind = critical_kind(&dropped_tx.tx).unwrap_or("unknown");
-        return Err(StateError::CriticalProposalFailure {
-            kind,
-            reason: dropped_tx.rejection.message(),
-        });
+    if let Some((kind, reason)) = dropped
+        .iter()
+        .filter(|row| row.disposition == Disposition::Removed)
+        .find_map(|row| {
+            critical_kind(&row.tx, &row.rejection).map(|kind| (kind, row.rejection.message()))
+        })
+    {
+        return Err(StateError::CriticalProposalFailure { kind, reason });
     }
     if preserves_mempool {
         let mut consumed = applied.clone();
@@ -372,6 +444,7 @@ pub fn propose_account_frame_with_selection(
         .iter()
         .filter(|dropped| dropped.disposition == Disposition::Deferred)
         .map(|dropped| dropped.tx.clone())
+        .chain(unreached)
         .collect();
     if !preserves_mempool && !deferred.is_empty() {
         account.restore_mempool_front(deferred)?;
@@ -466,14 +539,32 @@ pub fn propose_account_frame_with_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CanonicalValue;
     use num_bigint::BigInt;
 
-    /// The matcher's own transactions are never dropped from a window: a
-    /// rejected `swap_resolve` would commit a matched book without its
-    /// bilateral settlement.
-    #[test]
-    fn the_matchers_transactions_are_critical() {
-        let resolve = AccountTx::SwapResolve {
+    fn swap_offer(route: Option<CanonicalValue>) -> AccountTx {
+        AccountTx::SwapOffer {
+            offer_id: "offer-1".into(),
+            give_token_id: 1,
+            give_token_decimals: 6,
+            give_amount: BigInt::from(1),
+            want_token_id: 2,
+            want_token_decimals: 18,
+            want_amount: BigInt::from(1),
+            max_fee: BigInt::from(0),
+            min_net_receive: BigInt::from(1),
+            time_in_force: None,
+            price_ticks: None,
+            cross_jurisdiction: route,
+        }
+    }
+
+    fn object(name: &str, value: CanonicalValue) -> CanonicalValue {
+        CanonicalValue::Object(vec![(name.into(), value)])
+    }
+
+    fn swap_resolve() -> AccountTx {
+        AccountTx::SwapResolve {
             offer_id: "offer-1".to_string(),
             fill_ratio: 10_000,
             fill_numerator: None,
@@ -491,10 +582,11 @@ mod tests {
             resting_want_amount: None,
             resting_quantized_give: None,
             resting_quantized_want: None,
-        };
-        assert_eq!(critical_kind(&resolve), Some("swap_resolve"));
+        }
+    }
 
-        let payment = AccountTx::DirectPayment {
+    fn payment() -> AccountTx {
+        AccountTx::DirectPayment {
             token_id: crate::TokenId::new(1).expect("token"),
             amount: BigInt::from(1),
             route: Vec::new(),
@@ -503,29 +595,69 @@ mod tests {
             to_entity_id: format!("0x{}", "22".repeat(32)),
             delivery_mode: crate::DeliveryMode::Direct,
             trusted_gateway_entity_id: None,
-        };
-        assert_eq!(critical_kind(&payment), None);
+        }
     }
 
-    /// Only a capacity rejection or the signed-settlement freeze is a retry; a
-    /// payer's own invalid transaction is not requeued for ever.
+    /// A rejected half of a pair (matched fill, cross-J leg, settlement step)
+    /// stops the proposal. User-authored work and an expired source close do not.
     #[test]
-    fn only_capacity_and_settlement_freeze_are_retried() {
-        assert!(is_retryable(&AccountRejection::HtlcLockCapacity {
-            maximum: 32
-        }));
-        assert!(is_retryable(
-            &AccountRejection::SettlementSignedAccountFrozen {
-                tx_type: "direct_payment"
-            }
-        ));
-        assert!(!is_retryable(&AccountRejection::ClosedForDispute {
-            status: "disputed".into(),
-            tx_type: "direct_payment"
-        }));
-        assert!(!is_retryable(&AccountRejection::DeltaRowLimitExceeded {
-            attempted: 9,
-            maximum: 8
-        }));
+    fn only_paired_transactions_are_critical() {
+        let pull = object("pullId", CanonicalValue::String("pull-1".into()));
+        let settle = |kind: &str| AccountTx::SettleTransition {
+            data: object("kind", CanonicalValue::String(kind.into())),
+        };
+        let invalid = AccountRejection::from(crate::ValidationRejection::SwapOfferId);
+        let expired = AccountRejection::CrossJSourceCloseExpired;
+        let close = AccountTx::CrossPullClose { data: pull.clone() };
+        let lock = AccountTx::CrossPullLock { data: pull.clone() };
+        for (tx, rejection, expected) in [
+            (swap_resolve(), &invalid, Some("swap_resolve")),
+            (lock, &invalid, Some("cross_pull_lock")),
+            (swap_offer(Some(pull)), &invalid, Some("swap_offer")),
+            (swap_offer(None), &invalid, None),
+            (close.clone(), &invalid, Some("cross_pull_close")),
+            (close, &expired, None),
+            (settle("sign"), &invalid, Some("settle_transition")),
+            (settle("upsert"), &invalid, None),
+            (payment(), &invalid, None),
+        ] {
+            assert_eq!(critical_kind(&tx, rejection), expected, "{tx:?}");
+        }
+    }
+
+    /// Only a "not yet" is a retry; a payer's own invalid transaction is not
+    /// requeued for ever.
+    #[test]
+    fn only_returning_capacity_and_settlement_freeze_are_retried() {
+        let lock = AccountTx::CrossPullLock {
+            data: CanonicalValue::Null,
+        };
+        let exposure = AccountRejection::ExposureCapacity {
+            message: "capacity".into(),
+        };
+        let frozen = AccountRejection::SettlementSignedAccountFrozen {
+            tx_type: "direct_payment",
+        };
+        for (tx, rejection, expected) in [
+            (
+                payment(),
+                &AccountRejection::HtlcLockCapacity { maximum: 32 },
+                true,
+            ),
+            (payment(), &frozen, true),
+            (swap_resolve(), &exposure, true),
+            (lock, &exposure, true),
+            (payment(), &exposure, false),
+            (
+                payment(),
+                &AccountRejection::DeltaRowLimitExceeded {
+                    attempted: 9,
+                    maximum: 8,
+                },
+                false,
+            ),
+        ] {
+            assert_eq!(is_retryable(&tx, rejection), expected, "{tx:?}");
+        }
     }
 }

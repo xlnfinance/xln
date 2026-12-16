@@ -161,6 +161,9 @@ pub struct JWatcherPoll {
     /// accepted Runtime WAL input instead of a storage sidecar.
     pub headers: Vec<FinalizedJHeader>,
     pub batches: Vec<FinalizedJEventBatch>,
+    /// Depository registrations authenticated in this range, for the local
+    /// Runtime cursor transaction only. Never part of Entity observation.
+    pub registered_tokens: Vec<crate::JurisdictionTokenInfo>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -228,6 +231,8 @@ pub enum JWatcherError {
     WalletEntityMismatch,
     #[error("J_WATCHER_WALLET_TOKEN_REGISTRY_MISMATCH")]
     WalletTokenRegistryMismatch,
+    #[error("J_TOKEN_REGISTERED_METADATA_MISMATCH:tokenId={token_id}:address={address}")]
+    TokenRegistrationMismatch { token_id: u64, address: String },
     #[error("J_WATCHER_WALLET_OWNER_DUPLICATE")]
     DuplicateWalletOwner,
     #[error("J_WATCHER_SAFE_HEAD_UNDERFLOW")]

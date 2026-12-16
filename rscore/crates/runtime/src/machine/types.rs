@@ -28,6 +28,7 @@ pub enum RuntimeTx {
     ReplaceNumberedRegistrationIntent(crate::NumberedRegistrationReplacement),
     ObserveJRange(crate::j_watcher::ObserveJRange),
     AdvanceJWatcherCursor {
+        registered_tokens: Option<Vec<crate::JurisdictionTokenInfo>>,
         dispute_references: Option<crate::j_watcher::DisputeReferences>,
         depository_address: String,
         chain_id: u64,
@@ -423,6 +424,8 @@ impl RuntimeEntityInput {
                                 native: std::mem::take(&mut local_native),
                             });
                         }
+                        xln_rscore_entity_kernel::require_entity_tx_schema(&projection)
+                            .map_err(RuntimeMachineError::EntityFinancial)?;
                         pending_work.push(EntityPendingWork::LocalOpenAccount(projection));
                         local_individual = None;
                         continue;
@@ -510,6 +513,13 @@ impl RuntimeEntityInput {
         self.atomic_cross_jurisdiction_pair.as_ref()
     }
 
+    /// Two adjacent inputs of one marker on two Entities settle together or not at all.
+    pub(super) fn is_sibling_leg(&self, next: &Self) -> bool {
+        self.atomic_cross_jurisdiction_pair.is_some()
+            && self.atomic_cross_jurisdiction_pair == next.atomic_cross_jurisdiction_pair
+            && self.entity_id != next.entity_id
+    }
+
     pub(super) fn j_prefix_attestation(&self) -> Option<&RuntimeJPrefixAttestation> {
         self.j_prefix_attestation.as_ref()
     }
@@ -538,7 +548,7 @@ impl RuntimeEntityInput {
         self.pending_work.len() == 1 && self.pending_work[0].is_board_handover()
     }
 
-    pub(super) fn into_parts(
+    pub(crate) fn into_parts(
         self,
     ) -> (
         Value,
@@ -819,14 +829,27 @@ pub struct RuntimeEntityFrameContext {
     pub canonical: CanonicalValue,
 }
 
+/// One failed attempt whose transactions read live routes, profiles or liveness. Replay repeats it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedEntityProposal {
+    pub entity_id: [u8; 32],
+    pub signer_id: String,
+    /// Entity height that the attempt was building.
+    pub height: u64,
+    /// Transactions in the attempt, and the position of the refused one.
+    pub tx_count: u64,
+    pub rejected_index: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeFrameContext {
     pub timestamp: u64,
-    pub finalized_j_height: u64,
     /// Exact Entity-frame contexts in certified height order for each replica.
     /// One Runtime frame may advance the same Entity more than once; collapsing
     /// this to one map value loses the earlier replay input.
     pub entity_contexts: BTreeMap<RuntimeEntityKey, VecDeque<RuntimeEntityFrameContext>>,
+    /// In execution order. Only the WAL carries them; no ingress does.
+    pub failed_entity_proposals: Vec<FailedEntityProposal>,
 }
 
 /// New ingress plus the frame context assigned to that ingress.
@@ -846,7 +869,6 @@ pub struct RuntimeLiveInput {
     pub runtime_txs: Vec<RuntimeTx>,
     pub entity_inputs: Vec<RuntimeEntityInput>,
     pub timestamp: u64,
-    pub finalized_j_height: u64,
 }
 
 impl RuntimeLiveInput {
@@ -858,8 +880,8 @@ impl RuntimeLiveInput {
             // shape. It is overwritten before Account/Entity execution.
             frame: RuntimeFrameContext {
                 timestamp: self.timestamp,
-                finalized_j_height: self.finalized_j_height,
                 entity_contexts: BTreeMap::new(),
+                failed_entity_proposals: Vec::new(),
             },
         }
     }
@@ -868,7 +890,6 @@ impl RuntimeLiveInput {
 impl RuntimeInput {
     pub fn empty_frame(
         timestamp: u64,
-        finalized_j_height: u64,
         entity_id: [u8; 32],
         signer_id: &str,
         entity_context: DeterministicContext,
@@ -879,7 +900,6 @@ impl RuntimeInput {
             entity_inputs: Vec::new(),
             frame: RuntimeFrameContext {
                 timestamp,
-                finalized_j_height,
                 entity_contexts: BTreeMap::from([(
                     RuntimeEntityKey::new(entity_id, signer_id)
                         .expect("RuntimeInput signer must be non-empty"),
@@ -888,6 +908,7 @@ impl RuntimeInput {
                         canonical: canonical_entity_context,
                     }]),
                 )]),
+                failed_entity_proposals: Vec::new(),
             },
         }
     }
@@ -1022,7 +1043,6 @@ impl RuntimeEntityState {
 pub struct RuntimeState {
     pub height: u64,
     pub timestamp: u64,
-    pub finalized_j_height: u64,
     pub e_replicas: BTreeMap<RuntimeEntityKey, RuntimeEntityState>,
 }
 
@@ -1342,6 +1362,20 @@ pub struct AppliedRuntimeInput {
     pub wakes: Vec<RuntimeEntityWake>,
 }
 
+impl AppliedRuntimeInput {
+    pub(super) fn count(&mut self, inputs: &[RuntimeEntityInput]) {
+        self.entity_inputs = inputs.len();
+        self.account_inputs = inputs
+            .iter()
+            .map(RuntimeEntityInput::account_input_count)
+            .sum();
+        self.canonical_wire_bytes = inputs
+            .iter()
+            .map(RuntimeEntityInput::canonical_wire_bytes)
+            .sum();
+    }
+}
+
 /// Exact logical body selected for one durable Runtime frame. The deterministic
 /// execution context is separate because it is not part of TS RuntimeInput.
 /// Values are moved from the FIFO; no Account row or EntityInput is cloned.
@@ -1531,8 +1565,6 @@ pub enum RuntimeMachineError {
     SignerIdEmpty,
     #[error("RUNTIME_TIMESTAMP_REGRESSION:previous={previous}:next={next}")]
     TimestampRegression { previous: u64, next: u64 },
-    #[error("RUNTIME_J_HEIGHT_REGRESSION:previous={previous}:next={next}")]
-    FinalizedJHeightRegression { previous: u64, next: u64 },
     #[error("RUNTIME_HEIGHT_OVERFLOW")]
     HeightOverflow,
     #[error("RUNTIME_ENTITY_HEIGHT_OVERFLOW")]

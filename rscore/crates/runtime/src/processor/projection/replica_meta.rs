@@ -65,10 +65,14 @@ pub(crate) fn prepare_replica_meta(
     retained.insert("entityId".into(), Value::String(entity_id.clone()));
     retained.insert("signerId".into(), Value::String(signer_id.clone()));
     retained.insert("isProposer".into(), Value::Bool(true));
-    retained.insert(
-        "lastConsensusProgressAt".into(),
-        safe_number("lastConsensusProgressAt", result.replica.state.timestamp)?,
-    );
+    // A single signer only progresses by committing, at its own Runtime clock.
+    // An idle replica keeps its time; one that never committed has none.
+    if let Some(head) = head {
+        retained.insert(
+            "lastConsensusProgressAt".into(),
+            safe_number("lastConsensusProgressAt", head.frame.timestamp)?,
+        );
+    }
     let committed_value = if materialized {
         let mut full = retained.clone();
         if let Some(head) = head {

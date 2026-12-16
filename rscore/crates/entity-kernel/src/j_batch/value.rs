@@ -566,6 +566,12 @@ pub fn canonical_j_batch_state(value: &JBatchState) -> Result<CanonicalValue, JB
             array(&value.recovery_batches, canonical_j_batch)?,
         ));
     }
+    if !value.superseded_batches.is_empty() {
+        fields.push((
+            "supersededBatches",
+            array(&value.superseded_batches, sent_batch)?,
+        ));
+    }
     if value.auto_broadcast_draft {
         fields.push(("autoBroadcastDraft", CanonicalValue::Bool(true)));
     }
@@ -1308,6 +1314,7 @@ pub fn decode_canonical_j_batch_state(value: &CanonicalValue) -> Result<JBatchSt
         &[
             "sentBatch",
             "recoveryBatches",
+            "supersededBatches",
             "autoBroadcastDraft",
             "entityNonce",
         ],
@@ -1336,6 +1343,11 @@ pub fn decode_canonical_j_batch_state(value: &CanonicalValue) -> Result<JBatchSt
             .map(|v| decode_vec(v, "recoveryBatches", decode_batch_at))
             .transpose()?
             .unwrap_or_default(),
+        superseded_batches: f
+            .optional("supersededBatches")
+            .map(|v| decode_vec(v, "supersededBatches", |sent, _| decode_sent(sent)))
+            .transpose()?
+            .unwrap_or_default(),
         auto_broadcast_draft: f
             .optional("autoBroadcastDraft")
             .map(|v| boolean(v, "autoBroadcastDraft"))
@@ -1351,6 +1363,9 @@ pub fn decode_canonical_j_batch_state(value: &CanonicalValue) -> Result<JBatchSt
     }
     if f.optional("recoveryBatches").is_some() && state.recovery_batches.is_empty() {
         return Err(err("EMPTY_RECOVERY_MUST_BE_ABSENT"));
+    }
+    if f.optional("supersededBatches").is_some() && state.superseded_batches.is_empty() {
+        return Err(err("EMPTY_SUPERSEDED_MUST_BE_ABSENT"));
     }
     Ok(state)
 }

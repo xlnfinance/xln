@@ -50,8 +50,16 @@ pub struct BoardHankoRefreshInput {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StandaloneInputOutcome {
-    Applied { events: Vec<String> },
-    Rejected { reason: String },
+    Applied {
+        events: Vec<String>,
+    },
+    /// A refusal of the peer ended our pending frame; its work is queued again.
+    Withdrawn {
+        events: Vec<String>,
+    },
+    Rejected {
+        reason: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

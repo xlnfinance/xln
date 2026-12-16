@@ -1,0 +1,835 @@
+use ethabi::Token;
+use num_bigint::BigInt;
+use xln_rscore_engine::{
+    AccountTx, EntityId, HtlcResolveOutcome, HtlcResolveTx, JEventMetadata, TokenId,
+};
+
+use super::*;
+use crate::local_financial::dispute_fixtures::{
+    TRANSFORMER, clause, draft, known_payment, messages, signed_amount,
+};
+use crate::local_financial::test_fixtures::dispute_view as base_view;
+use crate::{EntityTxKind, LocalEntityOutput, LocalEntityOutputTx};
+
+pub(in crate::j_events) fn entity(byte: u8) -> EntityId {
+    EntityId::parse(&prefixed_hex(&[byte; 32])).expect("entity")
+}
+
+/// One range of events for OWNER (left) and its one peer.
+pub(in crate::j_events) struct Range {
+    pub(in crate::j_events) state: EntityStateSlice,
+    pub(in crate::j_events) views: BTreeMap<String, ResidentAccountDisputeView>,
+    paybook: PaybookChanges,
+    payers: Vec<String>,
+    proposals: BTreeMap<String, Vec<AccountTx>>,
+    mutations: Vec<(String, AccountEnvelopeMutation)>,
+    outputs: Vec<LocalEntityOutput>,
+    events: Vec<EntityFrameEvent>,
+}
+
+impl Range {
+    pub(in crate::j_events) fn new(timestamp: u64) -> Self {
+        let mut state = EntityStateSlice::empty(owner(), timestamp);
+        state.known_accounts.insert(peer());
+        let mut view = base_view();
+        view.clause_evaluator = Some(TRANSFORMER);
+        view.j_nonce = 2;
+        view.proof_body = Ok(engine_body(7, Vec::new()));
+        Self {
+            state,
+            views: BTreeMap::from([(peer(), view)]),
+            paybook: PaybookChanges::default(),
+            payers: Vec::new(),
+            proposals: BTreeMap::new(),
+            mutations: Vec::new(),
+            outputs: Vec::new(),
+            events: Vec::new(),
+        }
+    }
+
+    pub(in crate::j_events) fn view(&mut self) -> &mut ResidentAccountDisputeView {
+        self.views.get_mut(&peer()).expect("peer view")
+    }
+
+    /// Apply one event. Outputs, changes and frame events are those of this event.
+    pub(in crate::j_events) fn apply(
+        &mut self,
+        event: impl FnOnce(
+            &mut EntityStateSlice,
+            &mut JEventContext<'_>,
+        ) -> Result<(), EntityKernelError>,
+    ) -> Result<(), EntityKernelError> {
+        let payers = self.payers.clone();
+        let mut inbound_locks = |_: &str| Ok(payers.clone());
+        let mut context = JEventContext {
+            runtime_seed: "runtime-seed",
+            views: std::mem::take(&mut self.views),
+            paybook: &mut self.paybook,
+            inbound_locks: &mut inbound_locks,
+            proposals: std::mem::take(&mut self.proposals),
+            mutations: Vec::new(),
+            outputs: Vec::new(),
+            events: Vec::new(),
+        };
+        let result = event(&mut self.state, &mut context);
+        self.views = context.views;
+        self.proposals = context.proposals;
+        self.mutations = context.mutations;
+        self.outputs = context.outputs;
+        self.events = context.events;
+        result
+    }
+
+    fn started(&mut self, event: &DisputeStartedEvent) -> Result<(), EntityKernelError> {
+        self.apply(|state, context| apply_dispute_started(state, context, event))
+    }
+
+    fn batch(&self) -> JBatch {
+        draft(&self.state)
+    }
+
+    pub(in crate::j_events) fn messages(&self) -> Vec<&str> {
+        messages(&self.events)
+    }
+}
+
+fn owner() -> String {
+    entity(0x11).as_hex()
+}
+
+fn peer() -> String {
+    entity(0x22).as_hex()
+}
+
+fn engine_body(
+    offdelta: i64,
+    transformers: Vec<xln_rscore_engine::DisputeTransformerClause>,
+) -> xln_rscore_engine::DisputeProofBody {
+    xln_rscore_engine::DisputeProofBody {
+        watch_seed: [0x33; 32],
+        left_response_seconds: 10,
+        right_response_seconds: 20,
+        offdeltas: vec![BigInt::from(offdelta)],
+        token_ids: vec![1],
+        transformers,
+    }
+}
+
+fn payment_clause(secret: [u8; 32]) -> xln_rscore_engine::DisputeTransformerClause {
+    let payment = Token::Tuple(vec![
+        Token::Uint(0.into()),
+        signed_amount(10),
+        Token::Uint(1_000.into()),
+        Token::FixedBytes(Keccak256::digest(secret).to_vec()),
+    ]);
+    clause(vec![payment], Vec::new())
+}
+
+/// Arguments of one clause that reveal this preimage.
+fn revealing(secret: [u8; 32]) -> Vec<u8> {
+    let arguments = ethabi::encode(&[Token::Tuple(vec![
+        Token::Array(Vec::new()),
+        Token::Array(vec![Token::FixedBytes(secret.to_vec())]),
+    ])]);
+    ethabi::encode(&[Token::Array(vec![Token::Bytes(arguments)])])
+}
+
+fn payment(secret: [u8; 32], known: bool) -> crate::PaybookEntry {
+    let entry = known_payment(peer(), secret);
+    crate::PaybookEntry {
+        secret: entry.secret.filter(|_| known),
+        ..entry
+    }
+}
+
+fn event_body(body: &xln_rscore_engine::DisputeProofBody) -> xln_rscore_engine::ProofBody {
+    xln_rscore_engine::ProofBody {
+        watch_seed: prefixed_hex(&body.watch_seed),
+        left_response_seconds: u64::from(body.left_response_seconds),
+        right_response_seconds: u64::from(body.right_response_seconds),
+        offdeltas: body.offdeltas.clone(),
+        token_ids: body.token_ids.iter().map(|id| BigInt::from(*id)).collect(),
+        transformers: body
+            .transformers
+            .iter()
+            .map(|clause| xln_rscore_engine::ProofTransformerClause {
+                transformer_address: prefixed_hex(&clause.transformer_address),
+                encoded_batch: prefixed_hex(&clause.encoded_batch),
+                allowances: Vec::new(),
+            })
+            .collect(),
+    }
+}
+
+fn body_hash(body: &xln_rscore_engine::DisputeProofBody) -> [u8; 32] {
+    proof_body_hash(&crate::proof_body_from_engine(body.clone()).expect("body")).expect("hash")
+}
+
+fn metadata(block_number: u64) -> JEventMetadata {
+    JEventMetadata {
+        block_number: Some(block_number),
+        ..Default::default()
+    }
+}
+
+fn started(
+    sender: String,
+    nonce: u64,
+    proposer_is_left: bool,
+    body: &xln_rscore_engine::DisputeProofBody,
+) -> DisputeStartedEvent {
+    DisputeStartedEvent {
+        metadata: metadata(9),
+        counterentity: if sender == owner() { peer() } else { owner() },
+        sender,
+        nonce: BigInt::from(nonce),
+        proposer_is_left,
+        proofbody_hash: prefixed_hex(&body_hash(body)),
+        watch_seed: body.watch_seed,
+        starter_initial_arguments: Vec::new(),
+        starter_counter_arguments: Vec::new(),
+        starter_counter_proof_commitment: [0; 32],
+        initial_proofbody: event_body(body),
+        dispute_timeout: 130,
+        dispute_start_timestamp: 100,
+        left_response_seconds: 10,
+        right_response_seconds: 20,
+        batch_nonce: None,
+    }
+}
+
+/// The digest both sides sign for this proof of the Account.
+fn digest(range: &mut Range, rank: (u64, bool), hash: [u8; 32]) -> [u8; 32] {
+    let view = range.view().clone();
+    proof_digest(&range.state, &view, &peer(), rank, &hash, &[0x33; 32]).expect("digest")
+}
+
+fn start_proof(hash: [u8; 32]) -> crate::j_batch::InitialDisputeProof {
+    crate::j_batch::InitialDisputeProof {
+        counterentity: [0x22; 32],
+        nonce: 1.into(),
+        proposer_is_left: false,
+        proofbody_hash: hash,
+        watch_seed: [0x33; 32],
+        initial_proofbody: crate::proof_body_from_engine(engine_body(7, Vec::new())).unwrap(),
+        sig: vec![1],
+        starter_initial_arguments: Vec::new(),
+        starter_counter_arguments: Vec::new(),
+        starter_counter_proof_commitment: [0; 32],
+    }
+}
+
+pub(in crate::j_events) fn ladder_route(
+    source_user: &EntityId,
+    source_hub: &EntityId,
+    target_hub: &EntityId,
+    target_user: &EntityId,
+    full_hash: [u8; 32],
+    partial_root: [u8; 32],
+) -> CanonicalValue {
+    let pull = |id: &str| {
+        CanonicalValue::Object(vec![
+            ("pullId".into(), CanonicalValue::String(id.into())),
+            (
+                "fullHash".into(),
+                CanonicalValue::String(prefixed_hex(&full_hash)),
+            ),
+            (
+                "partialRoot".into(),
+                CanonicalValue::String(prefixed_hex(&partial_root)),
+            ),
+        ])
+    };
+    CanonicalValue::Object(vec![
+        ("orderId".into(), CanonicalValue::String("route-1".into())),
+        ("status".into(), CanonicalValue::String("resting".into())),
+        (
+            "sourceSignerId".into(),
+            CanonicalValue::String("source-user-signer".into()),
+        ),
+        (
+            "sourceHubSignerId".into(),
+            CanonicalValue::String("source-hub-signer".into()),
+        ),
+        (
+            "targetHubSignerId".into(),
+            CanonicalValue::String("target-hub-signer".into()),
+        ),
+        (
+            "targetSignerId".into(),
+            CanonicalValue::String("target-user-signer".into()),
+        ),
+        (
+            "source".into(),
+            CanonicalValue::Object(vec![
+                (
+                    "entityId".into(),
+                    CanonicalValue::String(source_user.as_hex()),
+                ),
+                (
+                    "counterpartyEntityId".into(),
+                    CanonicalValue::String(source_hub.as_hex()),
+                ),
+            ]),
+        ),
+        (
+            "target".into(),
+            CanonicalValue::Object(vec![
+                (
+                    "entityId".into(),
+                    CanonicalValue::String(target_hub.as_hex()),
+                ),
+                (
+                    "counterpartyEntityId".into(),
+                    CanonicalValue::String(target_user.as_hex()),
+                ),
+            ]),
+        ),
+        ("sourcePull".into(), pull("source-pull")),
+        ("targetPull".into(), pull("target-pull")),
+    ])
+}
+
+fn ladder_event(
+    source_user: &EntityId,
+    source_hub: &EntityId,
+    full_secret: [u8; 32],
+    full_hash: [u8; 32],
+    partial_root: [u8; 32],
+) -> xln_rscore_engine::HashLadderRevealRegisteredEvent {
+    let mut commitment = [0_u8; 64];
+    commitment[..32].copy_from_slice(&full_hash);
+    commitment[32..].copy_from_slice(&partial_root);
+    xln_rscore_engine::HashLadderRevealRegisteredEvent {
+        metadata: JEventMetadata {
+            block_number: Some(9),
+            ..Default::default()
+        },
+        entity: source_hub.as_hex(),
+        counterparty_entity: source_user.as_hex(),
+        ladder_hash: Keccak256::digest(commitment).into(),
+        fill_ratio: u16::MAX,
+        full_secret,
+        reveals: [[0; 32]; 4],
+        target_role: false,
+        revealed_at: 100,
+    }
+}
+
+/// A route whose source is OWNER's Account with the source user.
+fn routed_range(local: &EntityId, peer: &EntityId) -> (Range, HashLadderRevealRegisteredEvent) {
+    let (source_user, source_hub) = (entity(0x11), entity(0x22));
+    let full_secret = [0x55; 32];
+    let full_hash: [u8; 32] = Keccak256::digest(full_secret).into();
+    let partial_root = [0x66; 32];
+    let route = ladder_route(
+        &source_user,
+        &source_hub,
+        &entity(0x33),
+        &entity(0x44),
+        full_hash,
+        partial_root,
+    );
+    let mut range = Range::new(1_000);
+    range.state = EntityStateSlice::empty(local.as_hex(), 1_000);
+    range.state.cross_jurisdiction_swaps = Some(
+        crate::EntityCanonicalCollection::from_entries([("route-1".into(), route)])
+            .expect("route collection"),
+    );
+    let view = range.view().clone();
+    range.views = BTreeMap::from([(peer.as_hex(), view)]);
+    let event = ladder_event(
+        &source_user,
+        &source_hub,
+        full_secret,
+        full_hash,
+        partial_root,
+    );
+    (range, event)
+}
+
+#[test]
+fn hash_ladder_event_updates_registry_and_dispute_recovery() {
+    let source_user = entity(0x11);
+    let (mut range, event) = routed_range(&entity(0x22), &source_user);
+    let recovery = CanonicalValue::Object(vec![
+        (
+            "requiredPullIds".into(),
+            CanonicalValue::Array(vec![CanonicalValue::String("source-pull".into())]),
+        ),
+        ("resultsByPullId".into(), CanonicalValue::Object(Vec::new())),
+    ]);
+    let active = CanonicalValue::Object(vec![("crossJurisdictionRecovery".into(), recovery)]);
+    range
+        .views
+        .get_mut(&source_user.as_hex())
+        .unwrap()
+        .active_dispute = Some(active);
+    range
+        .apply(|state, context| apply_hash_ladder_reveal_registered(state, context, &event))
+        .expect("registry event");
+
+    let routes = range.state.cross_jurisdiction_swaps.as_ref().unwrap();
+    let stored = routes.get("route-1").expect("updated route");
+    assert_eq!(stored.u64_field("sourceRegistryFillRatio"), Some(65_535));
+    assert_eq!(
+        stored
+            .field("sourceRegistryRecord")
+            .and_then(|record| record.u64_field("revealedAt")),
+        Some(100)
+    );
+    let results = range.views[&source_user.as_hex()]
+        .active_dispute
+        .as_ref()
+        .and_then(|active| active.field("crossJurisdictionRecovery"))
+        .and_then(|recovery| recovery.field("resultsByPullId"))
+        .and_then(|results| results.text_field("source-pull"));
+    assert_eq!(results, Some("65535"));
+    assert_eq!(range.mutations.len(), 1);
+    assert!(range.outputs.is_empty());
+}
+
+#[test]
+fn source_user_ports_one_verified_salvage_to_target_lane() {
+    let (mut range, event) = routed_range(&entity(0x11), &entity(0x22));
+    range
+        .apply(|state, context| apply_hash_ladder_reveal_registered(state, context, &event))
+        .expect("port reveal");
+    assert!(matches!(
+        range.outputs.as_slice(),
+        [LocalEntityOutput { entity_id, entity_txs, .. }]
+            if entity_id == &entity(0x44).as_hex()
+                && matches!(entity_txs.as_slice(), [LocalEntityOutputTx::Projected(tx)]
+                    if tx.kind == EntityTxKind::CrossJurisdictionSalvage)
+    ));
+}
+
+#[test]
+fn dispute_started_is_one_account_mutation() {
+    let mut range = Range::new(1_000);
+    range.state.crontab = Some(crate::CrontabState::default());
+    let event = started(owner(), 3, false, &engine_body(7, Vec::new()));
+    range.started(&event).expect("started");
+    let [
+        (
+            account,
+            AccountEnvelopeMutation::ApplyDisputeStarted(AccountDisputeStartedFinality {
+                active_dispute,
+                j_nonce: 3,
+            }),
+        ),
+    ] = range.mutations.as_slice()
+    else {
+        panic!("one typed dispute mutation expected")
+    };
+    assert_eq!(account, &peer());
+    assert_eq!(active_dispute.bool_field("startedByLeft"), Some(true));
+    assert_eq!(active_dispute.u64_field("observedBlockNumber"), Some(9));
+    assert_eq!(active_dispute.u64_field("disputeTimeout"), Some(130));
+    let hooks = &range.state.crontab.as_ref().expect("crontab").hooks;
+    let id = format!("dispute-deadline:{}", peer());
+    let (_, hook) = hooks.iter().find(|(key, _)| **key == id).expect("deadline");
+    assert_eq!(hook.trigger_at, 1_001);
+    assert!(range.outputs.is_empty());
+    assert_eq!(
+        range.messages(),
+        ["⚔️ DISPUTE STARTED with 2222, timeout: unix 130"]
+    );
+
+    let mut foreign = event;
+    foreign.initial_proofbody.offdeltas[0] = BigInt::from(8);
+    let mut range = Range::new(1_000);
+    let error = range.started(&foreign).expect_err("unbound body");
+    assert!(error.to_string().contains("EVENT_PROOFBODY_HASH_MISMATCH"));
+    assert!(range.mutations.is_empty());
+}
+
+/// The peer started with our own proposal N8, which it never ACKed.
+fn started_with_our_proposal(
+    body: &xln_rscore_engine::DisputeProofBody,
+) -> (Range, DisputeStartedEvent) {
+    let mut range = Range::new(120_000);
+    // Committed N7 is different; only the certified event supplies N8 bytes.
+    range.view().proof_body = Ok(engine_body(8, Vec::new()));
+    let hash = digest(&mut range, (8, true), body_hash(body));
+    range.view().pending_dispute = Some(xln_rscore_engine::DisputeDraft {
+        hanko: None,
+        hash,
+        proof_body_hash: body_hash(body),
+        nonce: 8,
+        proposer_is_left: true,
+    });
+    let event = started(peer(), 8, true, body);
+    (range, event)
+}
+
+#[test]
+fn an_unacked_proposal_on_chain_gets_its_exit_with_every_known_preimage() {
+    let secret = [0x61; 32];
+    let body = engine_body(7, vec![payment_clause(secret)]);
+    let (mut range, event) = started_with_our_proposal(&body);
+    range.state.paybook =
+        crate::PaybookState::from_entries([payment(secret, true)], BigInt::from(0)).unwrap();
+    range.started(&event).expect("certified start");
+    let batch = range.batch();
+    let queued = &batch.dispute_finalizations[0];
+    assert_eq!(queued.other_arguments, revealing(secret));
+    assert!(queued.starter_arguments.is_empty());
+    assert_eq!(
+        queued.final_proofbody,
+        crate::proof_body_from_engine(body).unwrap()
+    );
+}
+
+#[test]
+fn an_unacked_proposal_exit_uses_the_exact_certified_body() {
+    let body = engine_body(7, Vec::new());
+    let (mut range, event) = started_with_our_proposal(&body);
+    let before = range.views.clone();
+    range.started(&event).expect("certified start");
+    let encoded = crate::encode_j_batch(&range.batch()).unwrap();
+    // Same exact ABI vector as dispute-pending-exit.test.ts.
+    assert_eq!(
+        prefixed_hex(&Keccak256::digest(&encoded)),
+        "0xcfc1ff3f5dcbf3cdcb576ef1de18e32e18122c5e7cb19d997482dfc4b2b32fa1"
+    );
+    assert!(matches!(
+        range.mutations.as_slice(),
+        [(_, AccountEnvelopeMutation::ApplyDisputeStarted(_))]
+    ));
+    for mismatch in ["nonce", "role", "body", "hash"] {
+        let mut other = Range::new(120_000);
+        other.views = before.clone();
+        let pending = other.view().pending_dispute.as_mut().unwrap();
+        match mismatch {
+            "nonce" => pending.nonce = 9,
+            "role" => pending.proposer_is_left = false,
+            "body" => pending.proof_body_hash = [0; 32],
+            _ => pending.hash = [0; 32],
+        }
+        other.started(&event).expect("a different pending proposal");
+        assert!(other.batch().dispute_finalizations.is_empty(), "{mismatch}");
+    }
+}
+
+#[test]
+fn started_arguments_teach_us_the_preimage() {
+    let secret = [0x77; 32];
+    let hashlock = payment(secret, false).hashlock;
+    let mut range = Range::new(1_000);
+    let mut entry = payment(secret, false);
+    entry.pending_fee = Some(BigInt::from(13));
+    range.state.paybook = crate::PaybookState::from_entries([entry], BigInt::from(0)).unwrap();
+    let mut event = started(
+        owner(),
+        3,
+        false,
+        &engine_body(7, vec![payment_clause(secret)]),
+    );
+    event.starter_initial_arguments = revealing(secret);
+    range.started(&event).expect("dispute start");
+    range
+        .paybook
+        .commit_sequential(&mut range.state)
+        .expect("commit");
+    let route = range
+        .state
+        .paybook
+        .entry(&hashlock)
+        .unwrap()
+        .expect("route");
+    assert_eq!(
+        route.secret.as_deref(),
+        Some(prefixed_hex(&secret).as_str())
+    );
+    assert!(route.secret_ack_pending);
+    assert_eq!(route.secret_ack_started_at, Some(1_000));
+    assert!(
+        !route.revealed_on_chain,
+        "dispute arguments leave no reveal record"
+    );
+    assert_eq!(range.state.paybook.fees_earned, BigInt::from(13));
+    assert!(matches!(
+        range.proposals.get(&peer()).map(Vec::as_slice),
+        Some([AccountTx::HtlcResolve(HtlcResolveTx {
+            lock_id,
+            outcome: HtlcResolveOutcome::Secret { secret: revealed },
+        })]) if lock_id == &hashlock && revealed == &prefixed_hex(&secret)
+    ));
+
+    // Arguments of a foreign transformer mean nothing to us.
+    let mut range = Range::new(1_000);
+    range.payers = vec![peer()];
+    range.view().clause_evaluator = Some([0x45; 20]);
+    range.started(&event).expect("foreign clause");
+    assert!(range.proposals.is_empty());
+}
+
+#[test]
+fn only_a_reveal_event_marks_the_secret_as_public() {
+    let secret = prefixed_hex(&[0x77; 32]);
+    for reveal in [false, true] {
+        let entry = payment([0x77; 32], true);
+        let hashlock = entry.hashlock.clone();
+        let mut range = Range::new(1_000);
+        range.state.paybook = crate::PaybookState::from_entries([entry], BigInt::from(0)).unwrap();
+        range
+            .apply(|state, context| {
+                context.apply_known_secret(state, &hashlock, &secret, 9, reveal)
+            })
+            .expect("known secret");
+        range
+            .paybook
+            .commit_sequential(&mut range.state)
+            .expect("commit");
+        let entry = range.state.paybook.entry(&hashlock).unwrap();
+        assert_eq!(entry.expect("route").revealed_on_chain, reveal);
+    }
+}
+
+#[test]
+fn a_public_preimage_collects_a_lock_without_a_paybook_entry() {
+    let secret = prefixed_hex(&[0x77; 32]);
+    let hashlock = prefixed_hex(&Keccak256::digest([0x77; 32]));
+    let reveal = |range: &mut Range| {
+        range
+            .apply(|state, context| context.apply_known_secret(state, &hashlock, &secret, 9, true))
+            .expect("reveal");
+    };
+    let mut range = Range::new(1_000);
+    reveal(&mut range);
+    assert!(range.proposals.is_empty() && range.events.is_empty());
+    range.payers = vec![peer()];
+    reveal(&mut range);
+    assert_eq!(range.proposals[&peer()].len(), 1);
+    assert_eq!(range.events.len(), 1);
+}
+
+#[test]
+fn a_newer_state_with_open_reveals_is_locked_before_the_deadline() {
+    let pull = Token::Tuple(vec![
+        Token::Uint(U256::zero()),
+        signed_amount(100),
+        Token::Uint(U256::from(17_u8)),
+        Token::Uint(U256::from(120_u64)),
+        Token::FixedBytes(vec![0x55; 32]),
+        Token::FixedBytes(vec![0x66; 32]),
+        Token::Bool(false),
+    ]);
+    let payment = Token::Tuple(vec![
+        Token::Uint(U256::zero()),
+        signed_amount(100),
+        Token::Uint(U256::from(120_u64)),
+        Token::FixedBytes(vec![0x55; 32]),
+    ]);
+    let with_pull = engine_body(7, vec![clause(Vec::new(), vec![pull])]);
+    let with_payment = engine_body(7, vec![clause(vec![payment], Vec::new())]);
+    let older = engine_body(7, Vec::new());
+    let range_at = |timestamp, newer: &xln_rscore_engine::DisputeProofBody| {
+        let mut range = Range::new(timestamp);
+        range.view().proof_body = Ok(newer.clone());
+        let hash = digest(&mut range, (4, true), body_hash(newer));
+        range.view().counterparty_dispute = Some(xln_rscore_engine::CounterpartyDispute {
+            hanko: Some(vec![0x99; 65]),
+            hash,
+            proof_body_hash: body_hash(newer),
+            nonce: 4,
+            proposer_is_left: true,
+        });
+        range
+    };
+    let event = started(peer(), 3, false, &older);
+    for newer in [with_payment, with_pull.clone()] {
+        let mut range = range_at(101_000, &newer);
+        range.started(&event).expect("counter proof");
+        let batch = range.batch();
+        let [queued] = batch.counter_disputes.as_slice() else {
+            panic!("one counter proof")
+        };
+        assert_eq!(queued.counter_nonce, U256::from(4_u8));
+        assert_eq!(queued.initial_proofbody_hash, body_hash(&older));
+        assert_eq!(
+            queued.counter_proofbody,
+            crate::proof_body_from_engine(newer).unwrap()
+        );
+        assert_eq!(range.outputs.len(), 1);
+    }
+
+    let mut late = range_at(130_000, &with_pull);
+    late.started(&event)
+        .expect("a missed period is no reason to refuse the event");
+    assert!(late.batch().counter_disputes.is_empty());
+    assert_eq!(late.messages()[0], "❌ Counter-proof 4 missed T=130");
+
+    let mut corrupt = range_at(101_000, &with_pull);
+    corrupt.view().counterparty_dispute.as_mut().unwrap().hash = [0x88; 32];
+    let error = corrupt.started(&event).expect_err("corrupt digest");
+    assert!(
+        error
+            .to_string()
+            .contains("DISPUTE_COUNTER_FINALIZE_HASH_MISMATCH")
+    );
+}
+
+fn finalized(body: &xln_rscore_engine::DisputeProofBody) -> DisputeFinalizedEvent {
+    DisputeFinalizedEvent {
+        metadata: metadata(11),
+        sender: owner(),
+        counterentity: peer(),
+        initial_nonce: BigInt::from(3),
+        initial_proofbody_hash: prefixed_hex(&body_hash(body)),
+        final_proofbody_hash: prefixed_hex(&body_hash(body)),
+        finalization_evidence_hash: prefixed_hex(&[0x77; 32]),
+        final_proofbody: event_body(body),
+        batch_nonce: Some(1),
+    }
+}
+
+fn evidence_of(event: &DisputeFinalizedEvent) -> DisputeFinalizationEvidence {
+    DisputeFinalizationEvidence {
+        sender: event.sender.clone(),
+        counterentity: event.counterentity.clone(),
+        initial_nonce: "3".into(),
+        final_nonce: "3".into(),
+        initial_proofbody_hash: event.initial_proofbody_hash.clone(),
+        final_proofbody_hash: event.final_proofbody_hash.clone(),
+        proposer_is_left: true,
+        left_arguments: "0x".into(),
+        right_arguments: "0x".into(),
+        started_by_left: true,
+        sig: "0x12".into(),
+    }
+}
+
+/// Every later event of a range sees what the earlier ones left.
+#[test]
+fn start_counter_and_finality_of_one_range_build_on_each_other() {
+    let body = engine_body(7, Vec::new());
+    let mut range = Range::new(1_000);
+    range.state.j_batch_state = Some(JBatchState {
+        entity_nonce: Some(0),
+        ..Default::default()
+    });
+    range
+        .started(&started(owner(), 3, false, &body))
+        .expect("started");
+    let counter = CounterDisputeRegisteredEvent {
+        metadata: metadata(10),
+        sender: peer(),
+        counterentity: owner(),
+        nonce: 3,
+        proposer_is_left: true,
+        proofbody_hash: body_hash(&body),
+        counter_proofbody: event_body(&body),
+    };
+    range
+        .apply(|state, context| apply_counter_dispute_registered(state, context, &counter))
+        .expect("counter");
+    let selected = range.view().active_dispute.clone().expect("active");
+    assert_eq!(selected.u64_field("selectedCounterNonce"), Some(3));
+    assert_eq!(
+        selected.bool_field("selectedCounterProposerIsLeft"),
+        Some(true)
+    );
+
+    let finality = finalized(&body);
+    let evidence = evidence_of(&finality);
+    for (evidence, expected) in [
+        (Vec::new(), "EVIDENCE_MISSING"),
+        (
+            vec![evidence.clone(), evidence.clone()],
+            "EVIDENCE_AMBIGUOUS",
+        ),
+    ] {
+        let error = range
+            .apply(|state, context| {
+                apply_dispute_finalized(state, context, None, &finality, &evidence)
+            })
+            .expect_err("one sidecar per event");
+        assert!(error.to_string().contains(expected));
+    }
+    range.view().queued_settlement = true;
+    range
+        .apply(|state, context| {
+            apply_dispute_finalized(state, context, None, &finality, &[evidence])
+        })
+        .expect("finality");
+    assert!(matches!(
+        range.mutations.as_slice(),
+        [(
+            account,
+            AccountEnvelopeMutation::ApplyDisputeFinality(AccountDisputeFinality {
+                finalized_j_nonce: 1_099_511_627_776,
+                finalized_token_ids,
+            })
+        )] if account == &peer() && finalized_token_ids == &[TokenId::new(1).expect("token")]
+    ));
+    assert_eq!(
+        range.messages(),
+        [
+            "↻ Synced J batch nonce from event (0 → 1)",
+            "🧹 Invalidated stale settlement intent after dispute finality with 2222",
+            "✅ DISPUTE FINALIZED with 2222 (nonce 3)",
+        ]
+    );
+}
+
+#[test]
+fn a_start_on_chain_retires_our_overtaken_start() {
+    let body = engine_body(7, Vec::new());
+    let event = started(peer(), 3, false, &body);
+    let holding = || JBatch {
+        dispute_starts: vec![start_proof([1; 32])],
+        ..Default::default()
+    };
+    // A draft that never left only loses the row: no new broadcast, same status.
+    let mut range = Range::new(1_000);
+    range.state.j_batch_state = Some(JBatchState {
+        batch: holding(),
+        status: crate::JBatchStatus::Failed,
+        ..Default::default()
+    });
+    range.started(&event).expect("started");
+    assert!(range.batch().dispute_starts.is_empty() && range.outputs.is_empty());
+    let j_state = range.state.j_batch_state.as_ref().unwrap();
+    assert_eq!(j_state.status, crate::JBatchStatus::Failed);
+    assert_eq!(
+        range.messages()[0],
+        "🧹 Removed 1 stale dispute-start op(s) for 2222"
+    );
+
+    // A sealed batch can only revert: its valid rest is queued again.
+    let mut range = Range::new(1_000);
+    let mut batch = holding();
+    batch
+        .reserve_to_reserve
+        .push(crate::j_batch::ReserveToReserve {
+            receiving_entity: [0x55; 32],
+            token_id: 1.into(),
+            amount: 1.into(),
+        });
+    range.state.j_batch_state = Some(JBatchState {
+        sent_batch: Some(crate::SentJBatch {
+            batch_hash: [0x44; 32],
+            encoded_batch: Vec::new(),
+            batch,
+            entity_nonce: 3,
+            first_submitted_at: 1,
+            last_submitted_at: 2,
+            submit_attempts: 1,
+            fee_overrides: None,
+            transaction_hash: None,
+            last_failure: None,
+            terminal_failure: None,
+        }),
+        status: crate::JBatchStatus::Sent,
+        ..Default::default()
+    });
+    range.started(&event).expect("started");
+    let j_state = range.state.j_batch_state.as_ref().unwrap();
+    assert!(j_state.sent_batch.is_none());
+    assert_eq!(j_state.status, crate::JBatchStatus::Accumulating);
+    assert_eq!(j_state.recovery_batches.len(), 1);
+    assert_eq!(j_state.recovery_batches[0].reserve_to_reserve.len(), 1);
+    assert_eq!(range.outputs.len(), 1);
+}

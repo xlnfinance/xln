@@ -40,3 +40,17 @@ test('j_clear_batch pending evidence matches shared Rust rejection vectors', asy
     join(import.meta.dir, '../../../../rscore/fixtures/entity-routing-semantics/j-clear-pending-v1.json'), 'utf8'));
   expect(await executeJClearPendingVectors()).toEqual(expected);
 });
+
+test('abort, clear and rebroadcast of a jBatch match the shared Rust vectors', async () => {
+  const { executeJBatchRecoveryVectors } = await import('../../../../rscore/fixtures/entity-routing-semantics/j-batch-recovery');
+  const expected = JSON.parse(readFileSync(
+    join(import.meta.dir, '../../../../rscore/fixtures/entity-routing-semantics/j-batch-recovery-v1.json'), 'utf8'));
+  expect(await executeJBatchRecoveryVectors()).toEqual(expected);
+});
+
+test('the next batch to broadcast matches the shared Rust vectors', async () => {
+  const { executeBroadcastOrderVectors } = await import('../../../../rscore/fixtures/entity-routing-semantics/broadcast-order');
+  const expected = JSON.parse(readFileSync(
+    join(import.meta.dir, '../../../../rscore/fixtures/entity-routing-semantics/broadcast-order-v1.json'), 'utf8'));
+  expect(await executeBroadcastOrderVectors()).toEqual(expected);
+});

@@ -5,8 +5,9 @@ use xln_rscore_protocol::hex_util::{decode_canonical_hex_bytes, decode_hex_array
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, JS_MAX_SAFE_INTEGER};
 
 use crate::j_batch::{
-    EntityAmount, ExternalTokenToReserve, JBatch, JBatchFeeOverrides, ReserveToCollateral,
-    ReserveToExternalToken, ReserveToReserve, SentJBatch,
+    EntityAmount, ExternalTokenToReserve, JBatch, JBatchFeeOverrides, MAX_R2C_PAIRS,
+    MAX_R2C_PAIRS_TOTAL, ReserveToCollateral, ReserveToExternalToken, ReserveToReserve, SentJBatch,
+    recovery,
 };
 #[cfg(test)]
 use crate::j_batch::{HashLadderRegistration, HashLadderWitness};
@@ -109,9 +110,13 @@ pub enum LocalEntityControlTx {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LocalEntityControlResult {
+    /// A separate routed continuation after abort, recorded with the producing frame.
+    pub self_broadcast: Option<CanonicalEntityTx>,
     pub j_outputs: Vec<EntityJOutput>,
     pub hashes_to_sign: Vec<HashToSign>,
     pub approved_entity_txs: Vec<LocalEntityTx>,
+    pub hub_policy_updated: bool,
+    pub envelope_mutations: Vec<(String, crate::AccountEnvelopeMutation)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1203,7 +1208,7 @@ fn apply_control_board_proposal(
                 tx.action_nonce
             ),
         }],
-        approved_entity_txs: Vec::new(),
+        ..LocalEntityControlResult::default()
     })
 }
 
@@ -1249,21 +1254,6 @@ fn apply_activate_board(
     })
 }
 
-fn j_batch_op_count(state: &JBatchState) -> usize {
-    let batch = &state.batch;
-    batch.reserve_to_reserve.len()
-        + batch.reserve_to_collateral.len()
-        + batch.collateral_to_reserve.len()
-        + batch.settlements.len()
-        + batch.dispute_starts.len()
-        + batch.counter_disputes.len()
-        + batch.dispute_finalizations.len()
-        + batch.external_token_to_reserve.len()
-        + batch.reserve_to_external_token.len()
-        + batch.reveal_secrets.len()
-        + batch.hash_ladder_registrations.len()
-}
-
 pub(crate) fn queue_reserve_to_collateral(
     state: &mut EntityStateSlice,
     receiving_entity: [u8; 32],
@@ -1275,6 +1265,8 @@ pub(crate) fn queue_reserve_to_collateral(
     if receiving_entity == counterparty {
         return Err(invalid("r2c", "ACCOUNT_PARTIES_INVALID"));
     }
+    let pairs = candidate.reserve_to_collateral.iter();
+    let full = pairs.map(|op| op.pairs.len()).sum::<usize>() >= MAX_R2C_PAIRS_TOTAL;
     if let Some(operation) = candidate
         .reserve_to_collateral
         .iter_mut()
@@ -1290,12 +1282,19 @@ pub(crate) fn queue_reserve_to_collateral(
                 .checked_add(amount)
                 .ok_or_else(|| invalid("r2c", "AMOUNT_OVERFLOW"))?;
         } else {
+            if full || operation.pairs.len() >= MAX_R2C_PAIRS {
+                return Err(invalid("r2c", "J_BATCH_LIMIT_EXCEEDED:pairs"));
+            }
             operation.pairs.push(EntityAmount {
                 entity: counterparty,
                 amount,
             });
         }
     } else {
+        require_room(&candidate, "r2c")?;
+        if full {
+            return Err(invalid("r2c", "J_BATCH_LIMIT_EXCEEDED:pairs"));
+        }
         candidate.reserve_to_collateral.push(ReserveToCollateral {
             token_id: U256::from(token_id),
             receiving_entity,
@@ -1308,7 +1307,14 @@ pub(crate) fn queue_reserve_to_collateral(
     require_draft_reserves(state, &candidate, "r2c")?;
     let batch = state.j_batch_state.get_or_insert_with(JBatchState::default);
     batch.batch = candidate;
-    batch.status = JBatchStatus::Accumulating;
+    batch.note_draft_work();
+    Ok(())
+}
+
+fn require_room(batch: &JBatch, kind: &'static str) -> Result<(), EntityKernelError> {
+    if crate::j_batch::ordinary_batch_is_full(batch) {
+        return Err(invalid(kind, "J_BATCH_LIMIT_EXCEEDED:total_ops:51/50"));
+    }
     Ok(())
 }
 
@@ -1319,12 +1325,7 @@ fn apply_e2r(
 ) -> Result<(), EntityKernelError> {
     let entity = fixed_hex::<32>(&state.entity_id, "e2r", "entityId")?;
     let batch = state.j_batch_state.get_or_insert_with(JBatchState::default);
-    if j_batch_op_count(batch) >= 50 {
-        return Err(invalid(
-            "e2r",
-            "J_BATCH_LIMIT_EXCEEDED:externalTokenToReserve:51/50",
-        ));
-    }
+    require_room(&batch.batch, "e2r")?;
     batch
         .batch
         .external_token_to_reserve
@@ -1336,9 +1337,7 @@ fn apply_e2r(
             internal_token_id: tx.internal_token_id,
             amount: tx.amount,
         });
-    if batch.status == JBatchStatus::Empty {
-        batch.status = JBatchStatus::Accumulating;
-    }
+    batch.note_draft_work();
     let amount = batch
         .batch
         .external_token_to_reserve
@@ -1358,52 +1357,105 @@ pub(crate) fn batch_empty(batch: &JBatch) -> bool {
     crate::j_batch::batch_is_empty(batch)
 }
 
+/// Move every op after the first `keep` to the front of `rest`.
+fn park_newest<T>(selected: &mut Vec<T>, rest: &mut Vec<T>, keep: usize) {
+    let parked = selected.split_off(keep.min(selected.len()));
+    rest.splice(0..0, parked);
+}
+
+/// Exact TS `cutToContractLimits`: the newest ops wait for the next batch. A
+/// refusal here or at queueing time would stop the Hub whenever peers open many
+/// disputes at once. Reveals yield to the registrations that travel with their start.
+fn cut_to_contract_limits(
+    selected: &mut JBatch,
+    rest: &mut JBatch,
+) -> Result<(), crate::j_batch::JSubmitError> {
+    use crate::j_batch::{
+        MAX_BATCH_OPS, MAX_COUNTER_DISPUTES, MAX_DISPUTE_STARTS, MAX_SECRET_REVEALS,
+        batch_op_count, encoded_batch_too_large,
+    };
+    let starts = MAX_DISPUTE_STARTS;
+    park_newest(
+        &mut selected.dispute_starts,
+        &mut rest.dispute_starts,
+        starts,
+    );
+    let counters = MAX_COUNTER_DISPUTES;
+    park_newest(
+        &mut selected.counter_disputes,
+        &mut rest.counter_disputes,
+        counters,
+    );
+    let others = batch_op_count(selected) - selected.reveal_secrets.len();
+    let reveals = MAX_SECRET_REVEALS.min(MAX_BATCH_OPS - others);
+    park_newest(
+        &mut selected.reveal_secrets,
+        &mut rest.reveal_secrets,
+        reveals,
+    );
+    // The chain judges a finalization's payments by the secrets revealed so far.
+    if !rest.reveal_secrets.is_empty() {
+        park_newest(
+            &mut selected.dispute_finalizations,
+            &mut rest.dispute_finalizations,
+            0,
+        );
+    }
+    while batch_op_count(selected) > 1 && encoded_batch_too_large(selected)? {
+        if let Some(op) = selected.dispute_finalizations.pop() {
+            rest.dispute_finalizations.insert(0, op);
+        } else if let Some(op) = selected.dispute_starts.pop() {
+            rest.dispute_starts.insert(0, op);
+        } else if let Some(op) = selected.counter_disputes.pop() {
+            rest.counter_disputes.insert(0, op);
+        } else {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Exact TS `takeBroadcastBatch`: public hash-ladder evidence must land before
 /// a finalization that reads it, and adversarial finalizers are sent FIFO one
 /// at a time so one processBatch stays below the L1 block gas limit.
-pub(crate) fn take_broadcast_batch(source: &JBatch, now_sec: u64) -> (JBatch, JBatch) {
+pub(crate) fn take_broadcast_batch(
+    source: &JBatch,
+    now_sec: u64,
+) -> Result<(JBatch, JBatch), crate::j_batch::JSubmitError> {
     // A timed queued exit cannot occupy sentBatch while reveals may still arrive.
-    let mut ready = source.clone();
-    ready.dispute_finalizations.retain(|proof| {
+    let is_ready = |proof: &crate::j_batch::FinalDisputeProof| {
         proof
             .submit_not_before_timestamp
             .is_none_or(|at| at <= now_sec)
-    });
-    let dispute_priority = has_dispute_priority(&ready);
-    if !dispute_priority {
+    };
+    let mut ready = source.clone();
+    ready.dispute_finalizations.retain(&is_ready);
+    if !has_dispute_priority(&ready) {
+        let mut waiting = source.dispute_finalizations.clone();
+        waiting.retain(|proof| !is_ready(proof));
         let remainder = JBatch {
-            dispute_finalizations: source
-                .dispute_finalizations
-                .iter()
-                .filter(|proof| {
-                    proof
-                        .submit_not_before_timestamp
-                        .is_some_and(|at| at > now_sec)
-                })
-                .cloned()
-                .collect(),
+            dispute_finalizations: waiting,
             ..JBatch::default()
         };
-        return (ready, remainder);
+        return Ok((ready, remainder));
     }
-    let mut selected = JBatch::default();
     let mut remainder = source.clone();
-    selected.dispute_starts = std::mem::take(&mut remainder.dispute_starts);
-    selected.counter_disputes = std::mem::take(&mut remainder.counter_disputes);
-    selected.reveal_secrets = std::mem::take(&mut remainder.reveal_secrets);
-    if !source.hash_ladder_registrations.is_empty() {
-        selected.hash_ladder_registrations =
-            std::mem::take(&mut remainder.hash_ladder_registrations);
-    } else if let Some(index) = remainder.dispute_finalizations.iter().position(|proof| {
-        proof
-            .submit_not_before_timestamp
-            .is_none_or(|at| at <= now_sec)
-    }) {
+    let mut selected = JBatch {
+        dispute_starts: std::mem::take(&mut remainder.dispute_starts),
+        counter_disputes: std::mem::take(&mut remainder.counter_disputes),
+        hash_ladder_registrations: std::mem::take(&mut remainder.hash_ladder_registrations),
+        reveal_secrets: std::mem::take(&mut remainder.reveal_secrets),
+        ..JBatch::default()
+    };
+    if selected.hash_ladder_registrations.is_empty()
+        && let Some(index) = remainder.dispute_finalizations.iter().position(is_ready)
+    {
         selected
             .dispute_finalizations
             .push(remainder.dispute_finalizations.remove(index));
     }
-    (selected, remainder)
+    cut_to_contract_limits(&mut selected, &mut remainder)?;
+    Ok((selected, remainder))
 }
 
 fn has_dispute_priority(source: &JBatch) -> bool {
@@ -1412,6 +1464,43 @@ fn has_dispute_priority(source: &JBatch) -> bool {
         || !source.dispute_finalizations.is_empty()
         || !source.reveal_secrets.is_empty()
         || !source.hash_ladder_registrations.is_empty()
+}
+
+/// The next batch to send and what stays behind (TS `nextBroadcast`).
+struct NextBroadcast {
+    /// The aborted batch it comes from; `None` is the draft.
+    recovery_index: Option<usize>,
+    selected: JBatch,
+    remainder: JBatch,
+}
+
+/// An aborted batch goes before the draft, unless the draft holds time-critical ops: an exit that
+/// is not due yet, or a batch that keeps reverting, must never hold back a reveal or a dispute.
+fn next_broadcast(
+    state: &JBatchState,
+    now_sec: u64,
+) -> Result<Option<NextBroadcast>, crate::j_batch::JSubmitError> {
+    let take = |recovery_index, batch: &JBatch| {
+        let (selected, remainder) = take_broadcast_batch(batch, now_sec)?;
+        Ok((!batch_empty(&selected)).then_some(NextBroadcast {
+            recovery_index,
+            selected,
+            remainder,
+        }))
+    };
+    let draft = take(None, &state.batch)?;
+    if draft
+        .as_ref()
+        .is_some_and(|draft| has_dispute_priority(&draft.selected))
+    {
+        return Ok(draft);
+    }
+    for (index, batch) in state.recovery_batches.iter().enumerate() {
+        if let Some(recovered) = take(Some(index), batch)? {
+            return Ok(Some(recovered));
+        }
+    }
+    Ok(draft)
 }
 
 pub(crate) fn has_queued_batch_work(state: &JBatchState) -> bool {
@@ -1488,6 +1577,17 @@ fn broadcast(
 ) -> Result<LocalEntityControlResult, EntityKernelError> {
     let owner = state.entity_id.clone();
     let timestamp = state.timestamp;
+    if !rebroadcast
+        && state
+            .j_batch_state
+            .as_ref()
+            .is_none_or(|batch| batch.sent_batch.is_none() && !has_queued_batch_work(batch))
+    {
+        events.push(EntityFrameEvent::Status {
+            message: "ℹ️ j_broadcast skipped: jBatch is empty".into(),
+        });
+        return Ok(LocalEntityControlResult::default());
+    }
     let jurisdiction_name = authority_jurisdiction_text(authority, "j_broadcast", "name")?;
     let chain_id = authority_jurisdiction_chain_id(authority, "j_broadcast")?;
     if chain_id > U256::from(u64::MAX) {
@@ -1503,7 +1603,7 @@ fn broadcast(
         .j_batch_state
         .as_mut()
         .ok_or_else(|| invalid("j_broadcast", "J_BATCH_MISSING"))?;
-    let (batch, remainder, from_recovery, nonce, dispute_priority) = if rebroadcast {
+    let (batch, remainder, recovery_index, nonce, dispute_priority) = if rebroadcast {
         let sent = batch_state
             .sent_batch
             .as_ref()
@@ -1514,7 +1614,7 @@ fn broadcast(
         (
             sent.batch.clone(),
             JBatch::default(),
-            false,
+            None,
             sent.entity_nonce,
             false,
         )
@@ -1526,24 +1626,16 @@ fn broadcast(
                 "SENT_BATCH_PENDING",
             ));
         }
-        let from_recovery = batch_state
-            .recovery_batches
-            .first()
-            .is_some_and(|batch| !batch_empty(batch));
-        let source = if from_recovery {
-            batch_state.recovery_batches[0].clone()
-        } else {
-            batch_state.batch.clone()
-        };
-        if batch_empty(&source) {
+        let Some(next) = next_broadcast(batch_state, state.timestamp / 1000)
+            .map_err(|error| invalid("j_broadcast", error.to_string()))?
+        else {
             return Ok(LocalEntityControlResult::default());
-        }
-        let (selected, remainder) = take_broadcast_batch(&source, state.timestamp / 1000);
-        let dispute_priority = has_dispute_priority(&selected);
+        };
+        let dispute_priority = has_dispute_priority(&next.selected);
         (
-            selected,
-            remainder,
-            from_recovery,
+            next.selected,
+            next.remainder,
+            next.recovery_index,
             batch_state
                 .entity_nonce
                 .unwrap_or(0)
@@ -1553,6 +1645,15 @@ fn broadcast(
         )
     };
     if batch_empty(&batch) {
+        batch_state.sent_batch = None;
+        batch_state.status = if batch_empty(&batch_state.batch) {
+            JBatchStatus::Empty
+        } else {
+            JBatchStatus::Accumulating
+        };
+        events.push(EntityFrameEvent::Status {
+            message: format!("🧹 j_rebroadcast cleared empty stale sentBatch nonce={nonce}"),
+        });
         return Ok(LocalEntityControlResult::default());
     }
     let encoded =
@@ -1564,13 +1665,6 @@ fn broadcast(
         .checked_add(1)
         .ok_or_else(|| invalid("j_broadcast", "GENERATION_OVERFLOW"))?;
     let op_count = crate::j_batch::batch_op_count(&batch);
-    let override_present = fees.is_some();
-    let applied_fees = fees.or_else(|| {
-        batch_state
-            .sent_batch
-            .as_ref()
-            .and_then(|sent| sent.fee_overrides.clone())
-    });
     if rebroadcast {
         let sent = batch_state
             .sent_batch
@@ -1579,8 +1673,8 @@ fn broadcast(
         sent.batch = batch;
         sent.batch_hash = hash;
         sent.encoded_batch = encoded;
-        if override_present {
-            sent.fee_overrides = applied_fees.clone();
+        if fees.is_some() {
+            sent.fee_overrides = fees.clone();
         }
     } else {
         batch_state.sent_batch = Some(SentJBatch {
@@ -1591,26 +1685,32 @@ fn broadcast(
             first_submitted_at: timestamp,
             last_submitted_at: 0,
             submit_attempts: 0,
-            fee_overrides: applied_fees.clone(),
+            fee_overrides: fees.clone(),
             transaction_hash: None,
             last_failure: None,
             terminal_failure: None,
         });
-        if from_recovery {
-            if batch_empty(&remainder) {
-                batch_state.recovery_batches.remove(0);
-            } else {
-                batch_state.recovery_batches[0] = remainder;
+        match recovery_index {
+            Some(index) if batch_empty(&remainder) => {
+                batch_state.recovery_batches.remove(index);
             }
-        } else {
-            batch_state.batch = remainder;
+            Some(index) => batch_state.recovery_batches[index] = remainder,
+            None => batch_state.batch = remainder,
         }
         batch_state.auto_broadcast_draft = has_queued_batch_work(batch_state);
     }
     batch_state.last_broadcast = timestamp;
     batch_state.broadcast_count = generation;
     batch_state.status = JBatchStatus::Sent;
-    if !rebroadcast {
+    if rebroadcast {
+        let bump = fees
+            .as_ref()
+            .and_then(|fees| fees.gas_bump_bps)
+            .map_or_else(String::new, |bps| format!(" bump={bps}bps"));
+        events.push(EntityFrameEvent::Status {
+            message: format!("📤 Rebroadcast intent queued nonce={nonce}{bump}"),
+        });
+    } else {
         events.push(EntityFrameEvent::Status {
             message: format!("📤 Batch ({op_count} ops) → hashesToSign [nonce={nonce}]"),
         });
@@ -1626,7 +1726,7 @@ fn broadcast(
             batch_hash: hash,
             entity_nonce: nonce,
             batch_generation: generation,
-            fee_overrides: applied_fees,
+            fee_overrides: fees,
         }],
         hashes_to_sign: vec![HashToSign {
             hash: render_hex(&hash),
@@ -1637,7 +1737,7 @@ fn broadcast(
                 if rebroadcast { ":rebroadcast" } else { "" }
             ),
         }],
-        approved_entity_txs: Vec::new(),
+        ..LocalEntityControlResult::default()
     })
 }
 
@@ -2041,7 +2141,7 @@ fn apply_provider_action(
             kind: HashType::EntityRegistryAction,
             context,
         }],
-        approved_entity_txs: Vec::new(),
+        ..LocalEntityControlResult::default()
     })
 }
 
@@ -2101,6 +2201,7 @@ pub fn apply_local_entity_control_tx(
     events: &mut Vec<EntityFrameEvent>,
     authority: &EntityFrameAuthority,
     board_epoch: u64,
+    accounts: &recovery::AccountViews,
 ) -> Result<LocalEntityControlResult, EntityKernelError> {
     let mut result = LocalEntityControlResult::default();
     match tx {
@@ -2132,6 +2233,7 @@ pub fn apply_local_entity_control_tx(
             amount,
         } => {
             let mut candidate = draft_batch_with_candidate(state, token_id, amount, "r2r")?;
+            require_room(&candidate, "r2r")?;
             candidate.reserve_to_reserve.push(ReserveToReserve {
                 receiving_entity,
                 token_id: U256::from(token_id),
@@ -2140,7 +2242,7 @@ pub fn apply_local_entity_control_tx(
             require_draft_reserves(state, &candidate, "r2r")?;
             let batch = state.j_batch_state.get_or_insert_with(JBatchState::default);
             batch.batch = candidate;
-            batch.status = JBatchStatus::Accumulating;
+            batch.note_draft_work();
             events.push(EntityFrameEvent::Status {
                 message: format!(
                     "📦 Queued R→R: {amount} token {token_id} to {} (use jBroadcast to commit)",
@@ -2154,6 +2256,7 @@ pub fn apply_local_entity_control_tx(
             amount,
         } => {
             let mut candidate = draft_batch_with_candidate(state, token_id, amount, "r2e")?;
+            require_room(&candidate, "r2e")?;
             candidate
                 .reserve_to_external_token
                 .push(ReserveToExternalToken {
@@ -2164,7 +2267,7 @@ pub fn apply_local_entity_control_tx(
             require_draft_reserves(state, &candidate, "r2e")?;
             let batch = state.j_batch_state.get_or_insert_with(JBatchState::default);
             batch.batch = candidate;
-            batch.status = JBatchStatus::Accumulating;
+            batch.note_draft_work();
             events.push(EntityFrameEvent::Status {
                 message: format!(
                     "📦 Queued R→E: {amount} token {token_id} to {} (use jBroadcast to commit)",
@@ -2206,8 +2309,8 @@ pub fn apply_local_entity_control_tx(
             }
             result = broadcast(
                 state,
-                Some(JBatchFeeOverrides {
-                    gas_bump_bps,
+                gas_bump_bps.map(|bps| JBatchFeeOverrides {
+                    gas_bump_bps: Some(bps),
                     ..JBatchFeeOverrides::default()
                 }),
                 true,
@@ -2216,57 +2319,20 @@ pub fn apply_local_entity_control_tx(
             )?
         }
         LocalEntityControlTx::JAbortSentBatch {
-            reason: _,
+            reason,
             requeue_to_current,
         } => {
-            let batch = state.j_batch_state.as_mut().or_else(|| {
-                events.push(EntityFrameEvent::Status {
-                    message: "⚠️ No sentBatch to abort".into(),
-                });
-                None
-            });
-            let Some(batch) = batch else {
-                return Ok(result);
-            };
-            let Some(sent) = batch.sent_batch.take() else {
-                events.push(EntityFrameEvent::Status {
-                    message: "⚠️ No sentBatch to abort".into(),
-                });
-                return Ok(result);
-            };
-            if requeue_to_current {
-                let mut recovered = sent.batch;
-                recovered.dispute_finalizations.clear();
-                if !batch_empty(&recovered) {
-                    batch.recovery_batches.insert(0, recovered);
-                }
-            }
-            batch.status =
-                if batch_empty(&batch.batch) && batch.recovery_batches.iter().all(batch_empty) {
-                    JBatchStatus::Empty
-                } else {
-                    JBatchStatus::Accumulating
-                };
+            result = recovery::abort_sent_batch(
+                state,
+                accounts,
+                requeue_to_current,
+                reason.as_deref(),
+                events,
+            )?;
         }
-        LocalEntityControlTx::JClearBatch { reason: _ } => {
-            let batch = state.j_batch_state.as_mut().or_else(|| {
-                events.push(EntityFrameEvent::Status {
-                    message: "⚠️ No jBatchState to clear".into(),
-                });
-                None
-            });
-            let Some(batch) = batch else {
-                return Ok(result);
-            };
-            // A sent batch may still execute on-chain; preserve its reconciliation evidence.
-            if batch.sent_batch.is_some() || !batch.recovery_batches.is_empty() {
-                return Err(EntityKernelError::rejected(
-                    "j_clear_batch",
-                    "J_CLEAR_BATCH_PENDING:Cannot clear a sent or recovery batch awaiting reconciliation",
-                ));
-            }
-            batch.batch = JBatch::default();
-            batch.status = JBatchStatus::Empty;
+        LocalEntityControlTx::JClearBatch { reason } => {
+            result.envelope_mutations =
+                recovery::clear_draft_batch(state, accounts, reason.as_deref(), events)?;
         }
         LocalEntityControlTx::MintReserves { token_id, amount } => {
             events.push(EntityFrameEvent::Status {
@@ -2338,6 +2404,7 @@ pub fn apply_local_entity_control_tx(
         }
         LocalEntityControlTx::SetHubConfig(data) => {
             apply_set_hub_config(state, data, events)?;
+            result.hub_policy_updated = true;
         }
     }
     Ok(result)
@@ -2458,8 +2525,15 @@ mod tests {
             .expect("decode")
             .expect("control");
         let mut state = EntityStateSlice::empty(entity, 1);
-        apply_local_entity_control_tx(&mut state, native, &mut Vec::new(), &authority(), 0)
-            .expect("apply");
+        apply_local_entity_control_tx(
+            &mut state,
+            native,
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect("apply");
         assert_eq!(state.profile.name, "Example");
         assert_eq!(state.profile.sectors, ["finance"]);
     }
@@ -2506,7 +2580,14 @@ mod tests {
         let native = decode_local_entity_control_tx(tx)
             .expect("decode")
             .expect("control");
-        apply_local_entity_control_tx(state, native, &mut Vec::new(), &authority(), 0)
+        apply_local_entity_control_tx(
+            state,
+            native,
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &std::collections::BTreeMap::new(),
+        )
     }
 
     #[test]
@@ -2593,6 +2674,7 @@ mod tests {
                 &mut Vec::new(),
                 &authority(),
                 0,
+                &std::collections::BTreeMap::new(),
             )
             .expect_err("typed reject");
             assert!(
@@ -2739,8 +2821,15 @@ mod tests {
             .expect("control");
         let mut state = EntityStateSlice::empty(entity, 1);
         let mut events = Vec::new();
-        apply_local_entity_control_tx(&mut state, native, &mut events, &authority(), 0)
-            .expect("apply");
+        apply_local_entity_control_tx(
+            &mut state,
+            native,
+            &mut events,
+            &authority(),
+            0,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect("apply");
         let batch = state.j_batch_state.expect("batch");
         assert_eq!(batch.status, JBatchStatus::Accumulating);
         assert_eq!(batch.batch.external_token_to_reserve.len(), 1);
@@ -2766,16 +2855,29 @@ mod tests {
             token_id: 1,
             amount: U256::from(7),
         };
-        apply_local_entity_control_tx(&mut state, first, &mut Vec::new(), &authority(), 0)
-            .expect("first fits");
+        apply_local_entity_control_tx(
+            &mut state,
+            first,
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect("first fits");
         let second = LocalEntityControlTx::R2r {
             receiving_entity: [0x33; 32],
             token_id: 1,
             amount: U256::from(4),
         };
-        let error =
-            apply_local_entity_control_tx(&mut state, second, &mut Vec::new(), &authority(), 0)
-                .expect_err("whole draft exceeds reserve");
+        let error = apply_local_entity_control_tx(
+            &mut state,
+            second,
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect_err("whole draft exceeds reserve");
         assert!(error.to_string().contains("INSUFFICIENT_RESERVE"));
         assert_eq!(
             state
@@ -2821,8 +2923,15 @@ mod tests {
             token_id: 1,
             amount: U256::from(7),
         };
-        let error = apply_local_entity_control_tx(&mut state, tx, &mut Vec::new(), &authority(), 0)
-            .expect_err("debt is paid before reserve transfer");
+        let error = apply_local_entity_control_tx(
+            &mut state,
+            tx,
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect_err("debt is paid before reserve transfer");
         assert!(error.to_string().contains("INSUFFICIENT_RESERVE"));
         assert!(state.j_batch_state.is_none());
     }
@@ -2859,6 +2968,7 @@ mod tests {
             &mut Vec::new(),
             &authority(),
             0,
+            &std::collections::BTreeMap::new(),
         )
         .expect("TS permits draft accumulation while a prior batch is sent");
         let batch = state.j_batch_state.unwrap();
@@ -2877,7 +2987,7 @@ mod tests {
             dispute_finalizations: vec![final_dispute(0x33, 1), final_dispute(0x44, 3)],
             ..JBatch::default()
         };
-        let (selected, remainder) = take_broadcast_batch(&source, 1_000_000);
+        let (selected, remainder) = take_broadcast_batch(&source, 1_000_000).expect("selectable");
         assert_eq!(
             selected.dispute_finalizations,
             source.dispute_finalizations[..1]
@@ -2888,6 +2998,235 @@ mod tests {
             source.dispute_finalizations[1..]
         );
         assert_eq!(remainder.reserve_to_reserve, source.reserve_to_reserve);
+    }
+
+    fn word(index: usize) -> [u8; 32] {
+        let mut word = [0; 32];
+        word[31] = u8::try_from(index).expect("small index");
+        word
+    }
+
+    fn body(bytes: usize) -> crate::j_batch::ProofBody {
+        let mut body = final_dispute(1, 1).final_proofbody;
+        body.transformers = vec![crate::j_batch::TransformerClause {
+            transformer_address: [0x11; 20],
+            encoded_batch: vec![0x11; bytes],
+            allowances: Vec::new(),
+        }];
+        body
+    }
+
+    fn start(index: usize, bytes: usize) -> crate::j_batch::InitialDisputeProof {
+        crate::j_batch::InitialDisputeProof {
+            counterentity: word(index),
+            nonce: U256::one(),
+            proposer_is_left: true,
+            proofbody_hash: [2; 32],
+            watch_seed: [3; 32],
+            initial_proofbody: body(bytes),
+            sig: vec![0x66; 65],
+            starter_initial_arguments: Vec::new(),
+            starter_counter_arguments: Vec::new(),
+            starter_counter_proof_commitment: [0; 32],
+        }
+    }
+
+    fn counter(index: usize, bytes: usize) -> crate::j_batch::CounterDisputeProof {
+        crate::j_batch::CounterDisputeProof {
+            counterentity: word(index),
+            initial_nonce: U256::one(),
+            initial_proofbody_hash: [2; 32],
+            counter_nonce: U256::from(2),
+            proposer_is_left: true,
+            counter_proofbody: body(bytes),
+            sig: vec![0x66; 65],
+        }
+    }
+
+    /// Send `draft` until it is empty; each batch must encode and keep FIFO order.
+    fn drain(mut draft: JBatch) -> Vec<JBatch> {
+        let mut sent = Vec::new();
+        while !batch_empty(&draft) {
+            let (selected, rest) = take_broadcast_batch(&draft, 1).expect("selectable");
+            crate::j_batch::encode_j_batch(&selected).expect("valid batch");
+            assert!(!batch_empty(&selected), "no progress");
+            let starts = [&selected.dispute_starts[..], &rest.dispute_starts].concat();
+            assert_eq!(starts, draft.dispute_starts);
+            let counters = [&selected.counter_disputes[..], &rest.counter_disputes].concat();
+            assert_eq!(counters, draft.counter_disputes);
+            sent.push(selected);
+            draft = rest;
+        }
+        sent
+    }
+
+    #[test]
+    fn a_33rd_known_secret_waits_and_the_finalization_waits_with_it() {
+        let reveals = (0..33)
+            .map(|index| crate::j_batch::SecretReveal {
+                transformer: [0x11; 20],
+                secret: word(index + 1),
+            })
+            .collect::<Vec<_>>();
+        let exit = final_dispute(0x70, 1);
+        let sent = drain(JBatch {
+            reveal_secrets: reveals.clone(),
+            dispute_finalizations: vec![exit.clone()],
+            ..JBatch::default()
+        });
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].reveal_secrets, reveals[..32]);
+        assert!(sent[0].dispute_finalizations.is_empty());
+        assert_eq!(sent[1].reveal_secrets, reveals[32..]);
+        assert_eq!(sent[1].dispute_finalizations, [exit]);
+    }
+
+    #[test]
+    fn too_many_dispute_ops_leave_in_several_valid_batches_oldest_first() {
+        let shape = |sent: Vec<JBatch>| {
+            sent.iter()
+                .map(|batch| {
+                    (
+                        batch.dispute_starts.len(),
+                        batch.counter_disputes.len(),
+                        batch.reveal_secrets.len(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let reveals = |count: usize| {
+            (0..count)
+                .map(|index| crate::j_batch::SecretReveal {
+                    transformer: [0x11; 20],
+                    secret: word(index + 1),
+                })
+                .collect::<Vec<_>>()
+        };
+        // Reveals take only the room that the other dispute work leaves.
+        let many = JBatch {
+            dispute_starts: (0..9).map(|index| start(index, 32)).collect(),
+            counter_disputes: (0..9).map(|index| counter(100 + index, 32)).collect(),
+            hash_ladder_registrations: (0..4)
+                .map(|index| HashLadderRegistration {
+                    counterparty_entity: word(index),
+                    target_role: true,
+                    full_hash: [0x67; 32],
+                    partial_root: [0x68; 32],
+                    witness: HashLadderWitness {
+                        fill_ratio: 1,
+                        full_secret: [0; 32],
+                        reveals: [[1; 32], [2; 32], [3; 32], [4; 32]],
+                    },
+                })
+                .collect(),
+            reveal_secrets: reveals(32),
+            ..JBatch::default()
+        };
+        assert_eq!(shape(drain(many)), [(8, 8, 30), (1, 1, 2)]);
+        // TS vector: seven small counters and two of 150,000 bytes.
+        let mut counters = (0..7)
+            .map(|index| counter(100 + index, 32))
+            .collect::<Vec<_>>();
+        counters.extend([counter(107, 150_000), counter(108, 150_000)]);
+        let large = JBatch {
+            counter_disputes: counters,
+            ..JBatch::default()
+        };
+        assert_eq!(shape(drain(large)), [(0, 8, 0), (0, 1, 0)]);
+        // Over the byte limit the newest start yields before any counter.
+        let mixed = JBatch {
+            dispute_starts: vec![start(1, 100_000), start(2, 100_000)],
+            counter_disputes: vec![counter(3, 100_000)],
+            ..JBatch::default()
+        };
+        assert_eq!(shape(drain(mixed)), [(1, 1, 0), (1, 0, 0)]);
+    }
+
+    #[test]
+    fn a_finalization_is_the_first_to_yield_to_the_byte_limit() {
+        let mut exit = final_dispute(0x70, 1);
+        exit.final_proofbody = body(100_000);
+        let sent = drain(JBatch {
+            dispute_starts: vec![start(1, 90_000)],
+            counter_disputes: vec![counter(2, 90_000)],
+            dispute_finalizations: vec![exit],
+            ..JBatch::default()
+        });
+        let finalizations = sent.iter().map(|batch| batch.dispute_finalizations.len());
+        assert_eq!(finalizations.collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn a_draft_longer_than_one_batch_survives_a_restart() {
+        let state = JBatchState {
+            batch: JBatch {
+                dispute_finalizations: vec![final_dispute(0x70, 1), final_dispute(0x71, 1)],
+                ..JBatch::default()
+            },
+            status: JBatchStatus::Accumulating,
+            ..JBatchState::default()
+        };
+        let stored = crate::j_batch::canonical_j_batch_state(&state).expect("stored");
+        let restored = crate::j_batch::decode_canonical_j_batch_state(&stored).expect("restored");
+        assert_eq!(restored, state);
+    }
+
+    #[test]
+    fn dispute_work_never_takes_the_room_of_ordinary_operations() {
+        let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 1);
+        state.reserves.insert(1, BigInt::from(1_000));
+        state.j_batch_state = Some(JBatchState {
+            batch: JBatch {
+                dispute_finalizations: vec![final_dispute(0x22, 1); 60],
+                ..JBatch::default()
+            },
+            status: JBatchStatus::Sent,
+            ..JBatchState::default()
+        });
+        let mut send = |peer: usize| {
+            let tx = LocalEntityControlTx::R2r {
+                receiving_entity: word(peer),
+                token_id: 1,
+                amount: U256::one(),
+            };
+            apply_local_entity_control_tx(
+                &mut state,
+                tx,
+                &mut Vec::new(),
+                &authority(),
+                0,
+                &std::collections::BTreeMap::new(),
+            )
+        };
+        for peer in 0..50 {
+            send(peer).expect("room");
+        }
+        let error = send(50).expect_err("the 51st operation");
+        assert!(error.to_string().contains("J_BATCH_LIMIT_EXCEEDED"));
+        // New work never changes the status of a sent batch.
+        let status = state.j_batch_state.as_ref().map(|batch| batch.status);
+        assert_eq!(status, Some(JBatchStatus::Sent));
+    }
+
+    #[test]
+    fn funding_stops_at_the_contract_pair_limits() {
+        let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 1);
+        for token in 1..=5 {
+            state.reserves.insert(token, BigInt::from(1_000));
+        }
+        let mut fund = |token, peer| {
+            queue_reserve_to_collateral(&mut state, [0x11; 32], word(peer), token, U256::one())
+        };
+        for token in 1..=4 {
+            for peer in 0..64 {
+                fund(token, peer).expect("pair");
+            }
+            fund(token, 0).expect("a known pair only grows");
+        }
+        for (token, peer) in [(1, 64), (5, 0)] {
+            let error = fund(token, peer).expect_err("contract limit");
+            assert!(error.to_string().contains("J_BATCH_LIMIT_EXCEEDED:pairs"));
+        }
     }
 
     #[test]
@@ -2903,11 +3242,11 @@ mod tests {
             dispute_finalizations: vec![exit.clone()],
             ..JBatch::default()
         };
-        let (early, waiting) = take_broadcast_batch(&source, 129);
+        let (early, waiting) = take_broadcast_batch(&source, 129).expect("selectable");
         assert!(early.dispute_finalizations.is_empty());
         assert_eq!(early.reserve_to_reserve, source.reserve_to_reserve);
         assert_eq!(waiting.dispute_finalizations, vec![exit.clone()]);
-        let (ready, remainder) = take_broadcast_batch(&waiting, 130);
+        let (ready, remainder) = take_broadcast_batch(&waiting, 130).expect("selectable");
         assert_eq!(ready.dispute_finalizations, vec![exit]);
         assert!(batch_empty(&remainder));
     }
@@ -2934,7 +3273,7 @@ mod tests {
             }],
             ..JBatch::default()
         };
-        let (selected, remainder) = take_broadcast_batch(&source, 1_000_000);
+        let (selected, remainder) = take_broadcast_batch(&source, 1_000_000).expect("selectable");
         assert_eq!(selected.hash_ladder_registrations.len(), 1);
         assert!(selected.reserve_to_external_token.is_empty());
         assert!(remainder.hash_ladder_registrations.is_empty());
@@ -2961,6 +3300,7 @@ mod tests {
             &mut events,
             &provider_authority(),
             0,
+            &std::collections::BTreeMap::new(),
         )
         .expect("broadcast");
         assert_eq!(result.hashes_to_sign.len(), 1);
@@ -3002,6 +3342,7 @@ mod tests {
             &mut Vec::new(),
             &authority,
             0,
+            &std::collections::BTreeMap::new(),
         )
         .unwrap();
         let before = state.clone();
@@ -3013,6 +3354,7 @@ mod tests {
             &mut Vec::new(),
             &authority,
             0,
+            &std::collections::BTreeMap::new(),
         )
         .unwrap_err();
         assert!(matches!(error, EntityKernelError::RejectedEntityTx {
@@ -3029,6 +3371,7 @@ mod tests {
             &mut Vec::new(),
             &authority,
             0,
+            &std::collections::BTreeMap::new(),
         )
         .unwrap();
         assert_eq!(
@@ -3065,6 +3408,7 @@ mod tests {
             &mut events,
             &quorum_authority(),
             7,
+            &std::collections::BTreeMap::new(),
         )
         .expect("propose");
         assert!(proposed.approved_entity_txs.is_empty());
@@ -3084,6 +3428,7 @@ mod tests {
             &mut events,
             &quorum_authority(),
             7,
+            &std::collections::BTreeMap::new(),
         )
         .expect("vote");
         assert!(voted.approved_entity_txs.is_empty());
@@ -3121,6 +3466,7 @@ mod tests {
             &mut Vec::new(),
             &provider_authority(),
             7,
+            &std::collections::BTreeMap::new(),
         )
         .expect("apply");
         let pending = state

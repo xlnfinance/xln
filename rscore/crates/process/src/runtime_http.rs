@@ -18,6 +18,8 @@ use xln_rscore_batch::AccountId;
 use xln_rscore_engine::TokenId;
 use xln_rscore_runtime::RuntimeEntityInput;
 
+#[path = "http/account_heads.rs"]
+mod account_heads;
 #[path = "http/stack_manager.rs"]
 mod stack_manager;
 #[path = "http/wallet_snapshot.rs"]
@@ -52,6 +54,10 @@ pub enum RuntimeHttpCommand {
         command_id: String,
         entity_inputs: Vec<RuntimeEntityInput>,
         committed: SyncSender<Result<u64, String>>,
+    },
+    AccountHeads {
+        counterparties: Vec<AccountId>,
+        response: SyncSender<Result<Value, String>>,
     },
     AccountStatus {
         hub_entity_id: [u8; 32],
@@ -111,6 +117,7 @@ pub struct RuntimeHttpState {
     snapshot: Arc<Mutex<Value>>,
     quiescing: Arc<AtomicBool>,
     commands: Option<SyncSender<RuntimeHttpCommand>>,
+    managed_h1: Option<Arc<account_heads::Startup>>,
     adapter: Option<Arc<crate::runtime_adapter::auth::AdapterAuthConfig>>,
     custody: Option<Arc<crate::runtime_adapter::custody::custody_socket::CustodyConfig>>,
     stack_manager: Arc<Mutex<Value>>,
@@ -123,6 +130,7 @@ impl RuntimeHttpState {
             snapshot: Arc::new(Mutex::new(initial)),
             quiescing: Arc::new(AtomicBool::new(false)),
             commands: None,
+            managed_h1: None,
             adapter: None,
             custody: None,
             stack_manager: Arc::new(Mutex::new(
@@ -143,6 +151,30 @@ impl RuntimeHttpState {
     pub fn with_adapter(mut self, config: crate::runtime_adapter::auth::AdapterAuthConfig) -> Self {
         self.adapter = Some(Arc::new(config));
         self
+    }
+
+    pub fn with_managed_h1(
+        mut self,
+        hub: [u8; 32],
+        accounts: std::collections::BTreeMap<AccountId, Value>,
+    ) -> Result<Self, String> {
+        let initial = self
+            .snapshot
+            .lock()
+            .map_err(|_| "RRS_RUNTIME_HTTP_SNAPSHOT_LOCK".to_string())?;
+        let info = &initial["info"];
+        let head = json!({
+            "height": info["height"],
+            "runtimeFrameHash": info["runtimeFrameHash"],
+            "accountsRoot": info["accountsRoot"],
+        });
+        drop(initial);
+        self.managed_h1 = Some(Arc::new(account_heads::Startup {
+            hub,
+            head,
+            accounts,
+        }));
+        Ok(self)
     }
 
     pub fn with_custody(
@@ -301,6 +333,17 @@ fn serve(stream: &mut TcpStream, state: &RuntimeHttpState) -> Result<(), String>
         return stack_manager::serve(stream, state, method, target, &bytes);
     }
     match (*method, path) {
+        (
+            "POST",
+            "/api/control/runtime/account-heads" | "/api/control/runtime/restored-account-heads",
+        ) if *target == path && account_heads::enabled(state, stream, text) => {
+            account_heads::serve(
+                stream,
+                state,
+                request_body(&bytes)?,
+                path == "/api/control/runtime/restored-account-heads",
+            )
+        }
         ("GET", "/api/info") | ("GET", "/api/health") | ("GET", "/api/metrics") => {
             let snapshot = state
                 .snapshot
@@ -311,6 +354,13 @@ fn serve(stream: &mut TcpStream, state: &RuntimeHttpState) -> Result<(), String>
                 "/api/health" => "health",
                 _ => "metrics",
             };
+            if field == "info"
+                && let Some(startup) = &state.managed_h1
+            {
+                let mut info = snapshot["info"].clone();
+                info["startupHead"] = startup.head.clone();
+                return response(stream, 200, &info);
+            }
             response(stream, 200, &snapshot[field])
         }
         ("POST", "/api/control/runtime/entity-inputs") => {
@@ -342,10 +392,13 @@ fn serve(stream: &mut TcpStream, state: &RuntimeHttpState) -> Result<(), String>
                     503,
                     &json!({"ok":false,"commandId":command_id,"error":error}),
                 ),
-                Err(_) => response(
+                Err(error) => response(
                     stream,
                     503,
-                    &json!({"ok":false,"commandId":command_id,"error":"commit timeout"}),
+                    &json!({"ok":false,"commandId":command_id,"error":match error {
+                        std::sync::mpsc::RecvTimeoutError::Timeout => "commit timeout",
+                        std::sync::mpsc::RecvTimeoutError::Disconnected => "writer disconnected",
+                    }}),
                 ),
             }
         }
@@ -992,6 +1045,115 @@ mod tests {
         let mut output = String::new();
         stream.read_to_string(&mut output).expect("read");
         assert!(output.starts_with("HTTP/1.1 200"), "{output}");
+    }
+
+    #[test]
+    fn restored_heads_are_pinned_even_after_live_snapshot_publication() {
+        use serde_json::Value;
+        use xln_rscore_batch::AccountId;
+
+        let hub = [0x11; 32];
+        let peer = AccountId::from_bytes([0x22; 32]);
+        let snapshot = |height| {
+            json!({
+                "info":{"height":height, "runtimeFrameHash":format!("0x{height:064x}"),
+                    "accountsRoot":format!("0x{:064x}", height+1)},
+                "health":{}, "metrics":{}
+            })
+        };
+        let state = RuntimeHttpState::new(snapshot(231))
+            .unwrap()
+            .with_managed_h1(
+                hub,
+                [(peer, json!({"currentHeight":7}))].into_iter().collect(),
+            )
+            .unwrap();
+        let server =
+            RuntimeHttpServer::bind("127.0.0.1:0".parse().unwrap(), state.clone()).unwrap();
+        state.publish(snapshot(232)).unwrap();
+        let address = server.local_address();
+        let info = request(address, "GET /api/info HTTP/1.1\r\nhost: localhost\r\n\r\n");
+        let decode = |response: &str| {
+            serde_json::from_str::<Value>(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+        };
+        assert_eq!(decode(&info)["height"], 232);
+        assert_eq!(decode(&info)["startupHead"], snapshot(231)["info"]);
+        let read = |id: u8| {
+            let body = json!({"hubEntityId":format!("0x{}", hex::encode(hub)),
+                "counterpartyEntityIds":[format!("0x{}",hex::encode([id;32]))]})
+            .to_string();
+            request(
+                address,
+                &format!(
+                    "POST /api/control/runtime/restored-account-heads HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            )
+        };
+        let page = decode(&read(0x22));
+        assert_eq!(page["runtimeHeight"], 231);
+        assert_eq!(
+            page["runtimeFrameHash"],
+            snapshot(231)["info"]["runtimeFrameHash"]
+        );
+        assert_eq!(page["accountsRoot"], snapshot(231)["info"]["accountsRoot"]);
+        assert_eq!(page["accounts"][0]["currentHeight"], 7);
+        assert!(read(0x33).starts_with("HTTP/1.1 404"));
+    }
+
+    #[test]
+    fn account_heads_only_forward_managed_direct_loopback_batches() {
+        let (sender, receiver) = runtime_http_command_channel();
+        let state =
+            RuntimeHttpState::with_commands(json!({"info":{},"health":{},"metrics":{}}), sender)
+                .unwrap();
+        let call = |server: &RuntimeHttpServer, headers: &str, body: &str| {
+            let address = server.local_address();
+            request(
+                address,
+                &format!(
+                    "POST /api/control/runtime/account-heads HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            )
+        };
+        let body = json!({
+            "hubEntityId": format!("0x{}", "11".repeat(32)),
+            "counterpartyEntityIds": [format!("0x{}", "22".repeat(32))]
+        })
+        .to_string();
+        let local = "127.0.0.1:0".parse().unwrap();
+        let ordinary = RuntimeHttpServer::bind(local, state.clone()).unwrap();
+        assert!(call(&ordinary, "", &body).starts_with("HTTP/1.1 404"));
+        let managed = RuntimeHttpServer::bind(
+            local,
+            state
+                .with_managed_h1([0x11; 32], Default::default())
+                .unwrap(),
+        )
+        .unwrap();
+        for headers in [
+            "Origin: https://example.invalid\r\n",
+            "X-Forwarded-For: 127.0.0.1\r\n",
+        ] {
+            assert!(call(&managed, headers, &body).starts_with("HTTP/1.1 404"));
+        }
+        assert!(call(&managed, "", "{}").starts_with("HTTP/1.1 400"));
+        assert!(receiver.try_recv().is_err());
+        let worker = std::thread::spawn(move || {
+            let RuntimeHttpCommand::AccountHeads {
+                counterparties,
+                response,
+            } = receiver.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("wrong writer request");
+            };
+            assert_eq!(counterparties.len(), 1);
+            assert_eq!(counterparties[0].as_bytes(), &[0x22; 32]);
+            response.send(Ok(json!({"ok":true}))).unwrap();
+        });
+        assert!(call(&managed, "", &body).starts_with("HTTP/1.1 200"));
+        worker.join().unwrap();
     }
 
     #[test]

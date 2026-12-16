@@ -4,9 +4,9 @@ mod htlc_support;
 
 use num_bigint::BigInt;
 use xln_rscore_engine::{
-    AccountRejection, AccountTx, AccountVerdict, HtlcBoundaryError, HtlcHashlock, HtlcLockTx,
-    HtlcRejection, HtlcResolveOutcome, HtlcResolveTx, OpaqueHtlcCiphertext,
-    SequentialAccountEngine, Side, TransitionError, ValidationRejection,
+    AccountExecutionContext, AccountRejection, AccountTx, AccountVerdict, HtlcBoundaryError,
+    HtlcHashlock, HtlcLockTx, HtlcRejection, HtlcResolveOutcome, HtlcResolveTx,
+    OpaqueHtlcCiphertext, SequentialAccountEngine, Side, TransitionError, ValidationRejection,
 };
 
 use htlc_support::{HASHLOCK, SECRET, commit_lock, execution_context, left_base, lock_tx};
@@ -18,13 +18,11 @@ fn rejected_message(
     timestamp: u64,
     j_height: u64,
 ) -> (String, String) {
-    let transition = SequentialAccountEngine::apply_with_context(
-        base,
-        proposer,
-        tx,
-        &execution_context(timestamp, j_height),
-    )
-    .expect("deterministic HTLC rejection");
+    // Locks are judged by the signed frame clock, resolves by the enforcement
+    // clock; the fixture moves both together.
+    let context = AccountExecutionContext::new(timestamp, timestamp, j_height, 7, j_height);
+    let transition = SequentialAccountEngine::apply_with_context(base, proposer, tx, &context)
+        .expect("deterministic HTLC rejection");
     let AccountVerdict::Rejected(rejection) = transition.verdict() else {
         assert!(
             transition.candidate().is_none(),

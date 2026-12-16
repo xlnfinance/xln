@@ -36,7 +36,7 @@ fn cross_j_r7_expiry_executes_collective_sweep_in_the_same_frame_w1_w4() {
             ]))
             .unwrap(),
         };
-        let jobs = collect_due_scheduled_wake_jobs(&crontab, TIMESTAMP, false).unwrap();
+        let jobs = collect_due_scheduled_wake_jobs(&crontab, TIMESTAMP, None).unwrap();
         let mut state = EntityStateSlice::empty(hub.to_string(), TIMESTAMP);
         state.crontab = Some(crontab);
         let result = apply_resident_entity_round(

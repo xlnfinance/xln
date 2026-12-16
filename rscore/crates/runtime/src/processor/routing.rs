@@ -38,9 +38,23 @@ pub(crate) struct BoundEntityOutputs {
     pub local_continuations: Vec<crate::RuntimeEntityInput>,
 }
 
-pub(crate) enum BoundEntityOutput {
-    Remote { row: Vec<u8>, value: Value },
+pub(crate) enum BoundEntityOutput<T = Value> {
+    Remote(T),
     Local(Box<crate::RuntimeEntityInput>),
+}
+
+pub(crate) type EncodedEntityOutput = BoundEntityOutput<(Vec<u8>, Value)>;
+
+impl BoundEntityOutput {
+    pub(crate) fn encode(self) -> Result<EncodedEntityOutput, RuntimeTransportError> {
+        match self {
+            Self::Local(input) => Ok(BoundEntityOutput::Local(input)),
+            Self::Remote(value) => {
+                let bytes = crate::transport::msgpack::encode_framed(&value)?;
+                Ok(BoundEntityOutput::Remote((bytes, value)))
+            }
+        }
+    }
 }
 
 /// Deterministic Entity-to-Runtime routing installed outside consensus.
@@ -243,13 +257,13 @@ impl EntityRouteTable {
             .collect()
     }
 
-    pub(super) fn with_verified_profile(
-        &self,
+    /// The writer owns the current routes. A materializer may still hold a
+    /// snapshot, so detach at the first actual change, never per announcement.
+    pub(super) fn install_verified_profile(
+        &mut self,
         profile: super::profile_route::VerifiedProfileRoute,
-    ) -> Result<Self, EntityRouteError> {
-        let mut updated = self.clone();
-        let routes = Arc::make_mut(&mut updated.by_entity);
-        if let Some(existing) = routes.get_mut(&profile.entity_id) {
+    ) -> Result<(), EntityRouteError> {
+        if let Some(existing) = self.by_entity.get(&profile.entity_id) {
             if existing.runtime_id == profile.runtime_id && existing.signer_id == profile.signer_id
             {
                 // An operator-pinned route remains pinned, but its verified peer profile
@@ -259,27 +273,35 @@ impl EntityRouteTable {
                     .as_ref()
                     .and_then(|value| value.get("lastUpdated"))
                     .and_then(Value::as_u64);
-                if metadata_clock.is_none_or(|clock| clock < profile.last_updated) {
-                    existing.authenticated_profile = Some(profile.profile);
-                }
-                if existing
+                let update_metadata =
+                    metadata_clock.is_none_or(|clock| clock < profile.last_updated);
+                let update_clock = existing
                     .last_updated
-                    .is_some_and(|clock| clock < profile.last_updated)
-                {
-                    existing.last_updated = Some(profile.last_updated);
+                    .is_some_and(|clock| clock < profile.last_updated);
+                if !update_metadata && !update_clock {
+                    return Ok(());
                 }
-                return Ok(updated);
+                let route = Arc::make_mut(&mut self.by_entity)
+                    .get_mut(&profile.entity_id)
+                    .ok_or_else(|| EntityRouteError::Missing(profile.entity_id.clone()))?;
+                if update_metadata {
+                    route.authenticated_profile = Some(profile.profile);
+                }
+                if update_clock {
+                    route.last_updated = Some(profile.last_updated);
+                }
+                return Ok(());
             }
             match existing.last_updated {
                 None => return Err(EntityRouteError::RuntimeConflict(profile.entity_id)),
-                Some(clock) if clock > profile.last_updated => return Ok(updated),
+                Some(clock) if clock > profile.last_updated => return Ok(()),
                 Some(clock) if clock == profile.last_updated => {
                     return Err(EntityRouteError::RuntimeConflict(profile.entity_id));
                 }
                 _ => {}
             }
         }
-        routes.insert(
+        Arc::make_mut(&mut self.by_entity).insert(
             profile.entity_id,
             BoundEntityRoute {
                 runtime_id: profile.runtime_id,
@@ -288,7 +310,7 @@ impl EntityRouteTable {
                 authenticated_profile: Some(profile.profile),
             },
         );
-        Ok(updated)
+        Ok(())
     }
 
     /// Install a destination this Runtime already bound and fsynced in its own
@@ -347,20 +369,22 @@ impl EntityRouteTable {
             .into_iter()
             .enumerate()
             .map(|(index, output)| {
-                self.bind_and_encode_one(
+                self.bind_one(
                     output,
                     index,
                     source_height,
                     source_timestamp,
                     &local_entity_id,
                     local_signer_id,
-                )
+                )?
+                .encode()
+                .map_err(EntityRouteError::from)
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self::collect_bound(bound))
     }
 
-    pub(crate) fn bind_and_encode_one(
+    pub(crate) fn bind_one(
         &self,
         output: Value,
         index: usize,
@@ -444,8 +468,7 @@ impl EntityRouteTable {
             ])),
         );
         let value = Value::Object(object);
-        let row = crate::transport::msgpack::encode_framed(&value)?;
-        Ok(BoundEntityOutput::Remote { row, value })
+        Ok(BoundEntityOutput::Remote(value))
     }
 
     /// Prior native output keeps its financial bytes and original frame, but
@@ -486,14 +509,14 @@ impl EntityRouteTable {
         Ok(())
     }
 
-    pub(crate) fn collect_bound(outputs: Vec<BoundEntityOutput>) -> BoundEntityOutputs {
+    pub(crate) fn collect_bound(outputs: Vec<EncodedEntityOutput>) -> BoundEntityOutputs {
         let mut rows = Vec::with_capacity(outputs.len());
         let mut resident_rows = Vec::with_capacity(outputs.len());
         let mut local_continuations = Vec::new();
         let mut local_owners = BTreeSet::new();
         for output in outputs {
             match output {
-                BoundEntityOutput::Remote { row, value } => {
+                BoundEntityOutput::Remote((row, value)) => {
                     rows.push(row);
                     resident_rows.push(value);
                 }
@@ -693,7 +716,9 @@ mod tests {
                 "protocol": "cross-j", "sourceEntityId": source,
                 "sourceSignerId": signer, "targetEntityId": entity("ab"),
                 "entityTxs": [{"type": "crossJurisdictionFillNotice", "data": {
-                    "orderId": "pinned-source", "fillSeq": 1, "cumulativeFillRatio": 100
+                    "orderId": "pinned-source", "fillSeq": 1, "cumulativeFillRatio": 100,
+                            "cumulativeExecutionSourceAmount": {"__xlnType": "BigInt", "value": "1"},
+                            "cumulativeExecutionTargetAmount": {"__xlnType": "BigInt", "value": "1"}
                 }}]
             }}]
         });
@@ -807,8 +832,8 @@ mod tests {
             (runtime("22"), "peer".into())
         );
         // The peer's next signed Profile supersedes and is never downgraded.
-        let mut routes = routes
-            .with_verified_profile(super::super::profile_route::VerifiedProfileRoute {
+        routes
+            .install_verified_profile(super::super::profile_route::VerifiedProfileRoute {
                 entity_id: peer.clone(),
                 runtime_id: runtime("77"),
                 signer_id: "0xcc".into(),
@@ -834,11 +859,124 @@ mod tests {
     }
 
     #[test]
+    fn interleaved_frame_views_release_routes_before_next_profile() {
+        use crate::{CanonicalEntityInfraMaterializer, EntityInfraMaterializer};
+        let mut materializer = CanonicalEntityInfraMaterializer::new();
+        let mut routes = routes();
+        let allocation = Arc::as_ptr(&routes.by_entity);
+        for clock in 1..=128 {
+            materializer.set_paybook_reachability(
+                routes.clone(),
+                InboundSessionTable::default(),
+                crate::signed_profile::ProfileTransportIdentity {
+                    runtime_id: runtime("22"),
+                    runtime_encryption_public_key: "public".into(),
+                    ws_url: "ws://127.0.0.1:1234/ws".into(),
+                },
+            );
+            assert_eq!(Arc::strong_count(&routes.by_entity), 2);
+            materializer.clear_paybook_reachability();
+            routes
+                .install_verified_profile(super::super::profile_route::VerifiedProfileRoute {
+                    entity_id: format!("0x{clock:064x}"),
+                    runtime_id: runtime("44"),
+                    signer_id: "dynamic-peer".into(),
+                    last_updated: clock,
+                    profile: json!({"lastUpdated":clock}),
+                })
+                .unwrap();
+            assert_eq!(Arc::as_ptr(&routes.by_entity), allocation);
+        }
+    }
+
+    #[test]
+    fn verified_profiles_detach_only_on_first_change_after_snapshot() {
+        let mut routes = routes();
+        let key = entity("33");
+        let profile =
+            |target: &str, clock: u64| super::super::profile_route::VerifiedProfileRoute {
+                entity_id: key.clone(),
+                runtime_id: runtime(target),
+                signer_id: "dynamic-peer".into(),
+                last_updated: clock,
+                profile: json!({"lastUpdated":clock, "runtimeId":runtime(target)}),
+            };
+        routes.install_verified_profile(profile("44", 2)).unwrap();
+        let snapshot = routes.clone();
+        let original = snapshot.authenticated_profiles();
+        for (target, clock) in [("44", 2), ("44", 1), ("55", 1)] {
+            routes
+                .install_verified_profile(profile(target, clock))
+                .unwrap();
+            assert!(Arc::ptr_eq(&routes.by_entity, &snapshot.by_entity));
+        }
+        assert!(matches!(
+            routes.install_verified_profile(profile("55", 2)),
+            Err(EntityRouteError::RuntimeConflict(id)) if id == key
+        ));
+        assert!(Arc::ptr_eq(&routes.by_entity, &snapshot.by_entity));
+        assert_eq!(routes.authenticated_profiles(), original);
+
+        routes.install_verified_profile(profile("44", 3)).unwrap();
+        assert!(!Arc::ptr_eq(&routes.by_entity, &snapshot.by_entity));
+        let allocation = Arc::as_ptr(&routes.by_entity);
+        for (target, clock) in [("44", 4), ("55", 5)] {
+            routes
+                .install_verified_profile(profile(target, clock))
+                .unwrap();
+            assert_eq!(Arc::as_ptr(&routes.by_entity), allocation);
+            assert_eq!(routes.by_entity[&key].last_updated, Some(clock));
+            assert_eq!(routes.by_entity[&key].runtime_id, runtime(target));
+            assert_eq!(
+                routes.authenticated_profiles(),
+                vec![profile(target, clock).profile]
+            );
+        }
+        assert_eq!(snapshot.by_entity[&key].last_updated, Some(2));
+        assert_eq!(snapshot.by_entity[&key].runtime_id, runtime("44"));
+        assert_eq!(snapshot.authenticated_profiles(), original);
+    }
+
+    #[test]
+    fn operator_profile_keeps_pinned_route_and_rejects_conflicts_without_copying() {
+        let mut routes = routes();
+        let key = entity("11");
+        let profile =
+            |target: &str, clock: u64| super::super::profile_route::VerifiedProfileRoute {
+                entity_id: key.clone(),
+                runtime_id: runtime(target),
+                signer_id: "peer".into(),
+                last_updated: clock,
+                profile: json!({"lastUpdated":clock}),
+            };
+        routes.install_verified_profile(profile("22", 1)).unwrap();
+        let snapshot = routes.clone();
+        assert!(matches!(
+            routes.install_verified_profile(profile("44", 2)),
+            Err(EntityRouteError::RuntimeConflict(id)) if id == key
+        ));
+        routes.install_verified_profile(profile("22", 1)).unwrap();
+        assert!(Arc::ptr_eq(&routes.by_entity, &snapshot.by_entity));
+        routes.install_verified_profile(profile("22", 2)).unwrap();
+        assert_eq!(routes.by_entity[&key].last_updated, None);
+        assert_eq!(routes.by_entity[&key].runtime_id, runtime("22"));
+        assert_eq!(
+            routes.authenticated_profiles(),
+            vec![profile("22", 2).profile]
+        );
+        assert_eq!(
+            snapshot.authenticated_profiles(),
+            vec![profile("22", 1).profile]
+        );
+    }
+
+    #[test]
     fn paybook_liveness_uses_current_authenticated_route_kind() {
         let operator_entity = entity("11");
         let dynamic_entity = entity("33");
-        let routes = routes()
-            .with_verified_profile(super::super::profile_route::VerifiedProfileRoute {
+        let mut routes = routes();
+        routes
+            .install_verified_profile(super::super::profile_route::VerifiedProfileRoute {
                 entity_id: dynamic_entity.clone(),
                 runtime_id: runtime("44"),
                 signer_id: "dynamic-peer".into(),

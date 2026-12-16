@@ -1,6 +1,6 @@
 //! One exact projection from the owned Runtime result to durable WAL bytes.
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use thiserror::Error;
 use xln_rscore_batch::AccountInputKind;
@@ -14,9 +14,9 @@ use crate::storage::native::{
     TouchedAccount, build_runtime_frame_commit,
 };
 use crate::{
-    CanonicalRuntimeEntityHash, RuntimeApplyResult, RuntimeCommitmentError, RuntimeComponentDigest,
-    RuntimeEntityKey, TaggedJsonError, compute_canonical_runtime_state_hash,
-    compute_runtime_component_digest,
+    CanonicalRuntimeEntityHash, FailedEntityProposal, RuntimeApplyResult, RuntimeCommitmentError,
+    RuntimeComponentDigest, RuntimeEntityKey, TaggedJsonError,
+    compute_canonical_runtime_state_hash, compute_runtime_component_digest,
 };
 
 use super::checkpoint_projection::{AccountCheckpointProjectionError, prepare_account_checkpoint};
@@ -59,96 +59,41 @@ pub(crate) fn checkpoint_graph_due(result: &RuntimeApplyResult) -> bool {
             .any(|output| output.checkpoint.is_some())
 }
 
-/// Mirror delivery/identity.ts: a pure proposal is live only while it is the
-/// sender's exact pending height/hash. An attached ACK remains owed even after
-/// that proposal commits or rolls back, so the whole envelope must survive.
-pub(super) fn replay_proposal_settled(
-    replica: &mut crate::RuntimeReplica,
-    output: &Value,
-) -> Result<bool, RuntimeFrameProjectionError> {
-    let proposals = output["entityTxs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|tx| tx["type"] == "accountInput" && tx["data"]["kind"] == "ack_frame")
-        .map(|tx| &tx["data"])
-        .collect::<Vec<_>>();
-    if proposals.is_empty() || proposals.iter().any(|data| !data["ack"].is_null()) {
-        return Ok(false);
-    }
-    for data in proposals {
-        let field = |value: &Value, field: &str| {
-            value[field].as_str().map(str::to_owned).ok_or_else(|| {
-                RuntimeFrameProjectionError::ReplayOutbox(format!("FIELD_INVALID:{field}"))
-            })
-        };
-        let owner_text = field(data, "fromEntityId")?;
-        let counterparty_text = field(data, "toEntityId")?;
-        let owner = parse_digest(&owner_text)?;
-        let counterparty = parse_digest(&counterparty_text)?;
-        let frame = &data["proposal"]["frame"];
-        let height = frame["height"].as_u64().ok_or_else(|| {
-            RuntimeFrameProjectionError::ReplayOutbox("PROPOSAL_HEIGHT_INVALID".into())
-        })?;
-        let hash = parse_digest(&field(frame, "stateHash")?)?;
-        let mut source = None;
-        for (key, live) in &mut replica.e_replicas {
-            if key.entity_id == owner {
-                source = live.accounts.account_status(
-                    xln_rscore_batch::AccountId::from_bytes(counterparty),
-                    Vec::new(),
-                )?;
-                if source.is_some() {
-                    break;
-                }
-            }
-        }
-        let source = source.ok_or_else(|| {
-            RuntimeFrameProjectionError::ReplayOutbox(format!(
-                "ACCOUNT_PROPOSAL_SOURCE_MISSING:{owner_text}:{counterparty_text}:{height}",
-            ))
-        })?;
-        if source.pending_frame_height == Some(height)
-            && source.pending_frame_state_hash == Some(hash)
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn plan_replay_outbox(
+fn plan_outbox(
     replica: &mut crate::RuntimeReplica,
     routes: &EntityRouteTable,
     retained: super::replay_outbox::RetainedReplayOutbox,
     current: Vec<super::routing::BoundEntityOutput>,
-) -> Result<Vec<super::routing::BoundEntityOutput>, RuntimeFrameProjectionError> {
+) -> Result<Vec<super::routing::EncodedEntityOutput>, RuntimeFrameProjectionError> {
     use super::routing::BoundEntityOutput;
-    let mut remote = retained.into_values();
-    for (index, output) in remote.iter().enumerate() {
+    let retained = retained.into_values();
+    for (index, output) in retained.iter().enumerate() {
         routes.validate_retained_output(output, index)?;
     }
-    let mut local = Vec::new();
+    let (mut made, mut local) = (Vec::new(), Vec::new());
     for output in current {
         match output {
-            BoundEntityOutput::Remote { value, .. } => remote.push(value),
+            BoundEntityOutput::Remote(value) => made.push(value),
             BoundEntityOutput::Local(input) => local.push(BoundEntityOutput::Local(input)),
         }
     }
-    let mut pending = Vec::new();
-    for output in remote {
-        if !replay_proposal_settled(replica, &output)? {
-            pending.push(output);
-        }
+    // Encoding a draft before pruning and merging threw its bytes away.
+    // Encode the final ordered rows once, on the resident worker pool.
+    let remote = crate::outbox::next_outbox(replica, retained, made)
+        .map_err(RuntimeFrameProjectionError::Outbox)?;
+    if remote.is_empty() {
+        return Ok(local);
     }
-    let mut bound = super::replay_outbox::merge_replay_outbox(pending)
-        .map_err(RuntimeFrameProjectionError::ReplayOutbox)?
+    let workers = replica
+        .e_replicas
+        .values_mut()
+        .next()
+        .ok_or(RuntimeFrameProjectionError::CertifiedFrameMissing)?;
+    let mut bound = workers
+        .accounts
+        .map_stateless_ordered(remote, |row| BoundEntityOutput::Remote(row).encode())?
         .into_iter()
-        .map(|value| {
-            let row = crate::transport::msgpack::encode_framed(&value)?;
-            Ok(BoundEntityOutput::Remote { row, value })
-        })
-        .collect::<Result<Vec<_>, crate::transport::RuntimeTransportError>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     bound.extend(local);
     Ok(bound)
 }
@@ -381,6 +326,13 @@ fn measure_local_outputs(outputs: &[LocalEntityOutput]) -> LocalOutputMeasure {
     measure
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ProjectionMode {
+    pub materialize_runtime: bool,
+    pub capture_replay_diagnostics: bool,
+    pub exact_replay: bool,
+}
+
 /// Project one already-certified reducer result. Current financial outputs
 /// come only from that result. Replay may additionally retain exact prior
 /// native WAL output as proven transport evidence, never synthesize a new body.
@@ -388,11 +340,14 @@ pub(crate) fn project_durable_frame(
     mut result: RuntimeApplyResult,
     routes: &EntityRouteTable,
     prior_checkpoint_rows: Option<&BTreeMap<Vec<u8>, Vec<u8>>>,
-    materialize_runtime: bool,
-    capture_replay_diagnostics: bool,
-    exact_replay: bool,
+    mode: ProjectionMode,
     retained_replay_outbox: super::replay_outbox::RetainedReplayOutbox,
 ) -> Result<DurableProjection, RuntimeFrameProjectionError> {
+    let ProjectionMode {
+        materialize_runtime,
+        capture_replay_diagnostics,
+        exact_replay,
+    } = mode;
     let checkpoint_due = materialize_runtime || checkpoint_graph_due(&result);
     let Some(applied) = result.applied_frame.take() else {
         if result.applied_input.is_some()
@@ -649,7 +604,7 @@ pub(crate) fn project_durable_frame(
                         &source_entity_id,
                         &signer_id,
                     )?;
-                    let mut bound = routes.bind_and_encode_one(
+                    let mut bound = routes.bind_one(
                         value,
                         index,
                         source_height,
@@ -658,8 +613,7 @@ pub(crate) fn project_durable_frame(
                         &signer_id,
                     )?;
                     if let Some(pair) = atomic_pair {
-                        let super::routing::BoundEntityOutput::Remote { row, value } = &mut bound
-                        else {
+                        let super::routing::BoundEntityOutput::Remote(value) = &mut bound else {
                             return Err(RuntimeFrameProjectionError::AtomicPairLocalOutput);
                         };
                         let object = value
@@ -672,7 +626,6 @@ pub(crate) fn project_durable_frame(
                                 "pairKey": pair.pair_key,
                             }),
                         );
-                        *row = crate::transport::msgpack::encode_framed(value)?;
                     }
                     Ok::<_, RuntimeFrameProjectionError>(bound)
                 },
@@ -682,11 +635,7 @@ pub(crate) fn project_durable_frame(
     } else {
         Vec::new()
     };
-    let bound = if exact_replay {
-        plan_replay_outbox(&mut result.replica, routes, retained_replay_outbox, bound)?
-    } else {
-        bound
-    };
+    let bound = plan_outbox(&mut result.replica, routes, retained_replay_outbox, bound)?;
     let bound_outputs = EntityRouteTable::collect_bound(bound);
     let bind_done = prelude_started.elapsed();
     let local_continuations =
@@ -707,7 +656,11 @@ pub(crate) fn project_durable_frame(
         || (checkpoint_due && prior_checkpoint_rows.is_some_and(BTreeMap::is_empty));
     let barrier_checkpoints = export_checkpoint_barrier(&mut result, full_checkpoint)?;
     let phase_started = std::time::Instant::now();
-    let runtime_input = runtime_input(applied.runtime_txs, applied.entity_inputs)?;
+    let runtime_input = runtime_input(
+        applied.runtime_txs,
+        applied.entity_inputs,
+        &applied.frame.failed_entity_proposals,
+    )?;
     let projection_input = phase_started.elapsed();
     let component_digests = component_digests(&result.replica.durable)?;
     let machine_done = phase_started.elapsed();
@@ -745,18 +698,6 @@ pub(crate) fn project_durable_frame(
             &format!("{}:{}", entity_id, output.signer_id),
             &output.entity_context,
         )?);
-    }
-    // An evicted-only proposal has no certified Entity output, but replay
-    // must receive the exact context consumed by its rejected attempt. These
-    // use the existing height-keyed WAL context rows, never a second journal.
-    for (key, contexts) in &applied.frame.entity_contexts {
-        let entity_id = format!("0x{}", hex::encode(key.entity_id));
-        for context in contexts {
-            context_parts.push(prepare_entity_context_rows(
-                &format!("{}:{}", entity_id, key.signer_id),
-                &context.canonical,
-            )?);
-        }
     }
     let entity_contexts = crate::storage::native::EntityContextPayloadRows::merge(context_parts)?;
     let context_done = phase_started.elapsed();
@@ -919,6 +860,7 @@ pub(crate) fn project_durable_frame(
     let commitments = super::RuntimeDurableCommitments {
         height: result.replica.state.height,
         runtime_frame_hash: encoded.frame_hash,
+        replica_meta_digest,
         canonical_state_hash: encoded.validated.canonical_state_hash,
         post_state_hash: encoded.post_state_hash,
         entities: entity_commitments,
@@ -1042,8 +984,8 @@ mod local_continuation_tests {
     fn exact_replay_consumes_recorded_continuations_without_rederiving_them() {
         let frame = crate::RuntimeFrameContext {
             timestamp: 77,
-            finalized_j_height: 0,
             entity_contexts: std::collections::BTreeMap::new(),
+            failed_entity_proposals: Vec::new(),
         };
         let limits = crate::RuntimeLimits::hlt();
         let mut replay = crate::RuntimeMempool::empty();
@@ -1066,12 +1008,28 @@ mod local_continuation_tests {
 fn runtime_input(
     runtime_txs: Vec<crate::RuntimeTx>,
     entity_inputs: Vec<Value>,
+    failed: &[FailedEntityProposal],
 ) -> Result<Value, RuntimeFrameProjectionError> {
     let runtime_txs = encode_runtime_txs(runtime_txs.iter())?;
-    Ok(object([
+    let mut input = object([
         ("runtimeTxs", Value::Array(runtime_txs)),
         ("entityInputs", Value::Array(entity_inputs)),
-    ]))
+    ]);
+    if !failed.is_empty() {
+        input["failedEntityProposals"] = failed
+            .iter()
+            .map(|failed| {
+                json!({
+                    "entityId": format!("0x{}", hex::encode(failed.entity_id)),
+                    "signerId": failed.signer_id,
+                    "height": failed.height,
+                    "txCount": failed.tx_count,
+                    "rejectedIndex": failed.rejected_index,
+                })
+            })
+            .collect();
+    }
+    Ok(input)
 }
 
 fn encode_runtime_txs<'a>(
@@ -1140,6 +1098,7 @@ fn encode_runtime_txs<'a>(
             ),
         ])),
         crate::RuntimeTx::AdvanceJWatcherCursor {
+            registered_tokens,
             depository_address,
             chain_id,
             block_number,
@@ -1153,6 +1112,9 @@ fn encode_runtime_txs<'a>(
                 ("chainId", Value::Number((*chain_id).into())),
                 ("blockNumber", Value::Number((*block_number).into())),
             ]);
+            if let Some(tokens) = registered_tokens {
+                data["registeredTokens"] = crate::j_import::encode_token_registry(tokens);
+            }
             if let Some(references) = dispute_references {
                 data["disputeReferences"] = serde_json::to_value(references)
                     .map_err(|e| RuntimeFrameProjectionError::RuntimeTx(e.to_string()))?;
@@ -1451,7 +1413,7 @@ fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
 #[derive(Debug, Error)]
 pub(crate) enum RuntimeFrameProjectionError {
     #[error("RRS_PROCESSOR_REPLAY_OUTBOX:{0}")]
-    ReplayOutbox(String),
+    Outbox(String),
     #[error("RRS_PROCESSOR_IDLE_RESULT_INVALID")]
     IdleShape,
     #[error("RRS_PROCESSOR_RUNTIME_TX_UNSUPPORTED:{0}")]
@@ -1546,7 +1508,6 @@ fn dedup_first_touch(values: impl Iterator<Item = String>) -> Vec<String> {
 #[cfg(test)]
 mod settlement_rejection_tests {
     use super::*;
-    use crate::machine::tests::settlement_rejection::{input, pending_replica};
 
     #[test]
     fn actual_tvm_import_matches_typescript_durable_j_projection() {
@@ -1599,46 +1560,37 @@ mod settlement_rejection_tests {
         );
     }
 
-    fn separated_round(reject_last: bool) {
-        use crate::machine::tests::settlement_rejection::separated_attempts;
-        let (runtime, inputs) = separated_attempts(reject_last);
-        let result = crate::apply_runtime_live(
-            runtime,
-            crate::RuntimeLiveInput {
-                runtime_txs: Vec::new(),
-                entity_inputs: inputs.clone(),
-                timestamp: 200,
-                finalized_j_height: 0,
-            },
-            &mut crate::CanonicalEntityInfraMaterializer::new(),
-        )
-        .expect("separated live segments");
-        let routes = EntityRouteTable::new(Vec::new()).expect("routes");
-        let DurableProjection::Frame(live) = project_durable_frame(
-            result,
-            &routes,
-            None,
-            false,
-            true,
-            false,
-            super::super::replay_outbox::RetainedReplayOutbox::default(),
-        )
-        .expect("live WAL projection") else {
-            panic!("live frame")
+    fn projected(
+        result: crate::RuntimeApplyResult,
+        routes: &EntityRouteTable,
+        exact_replay: bool,
+    ) -> ProjectedRuntimeFrame {
+        let mode = super::ProjectionMode {
+            // The store asks for the first Runtime frame whole.
+            materialize_runtime: result.replica.state.height == 1,
+            capture_replay_diagnostics: true,
+            exact_replay,
         };
-        let contexts = live
-            .encoded
-            .commit
-            .entity_contexts
-            .rebuild_contexts()
-            .expect("unique height contexts");
-        assert_eq!(contexts.len(), 2);
+        let first_checkpoint =
+            (mode.materialize_runtime || checkpoint_graph_due(&result)).then(BTreeMap::new);
+        let retained = super::super::replay_outbox::RetainedReplayOutbox::default();
+        match project_durable_frame(result, routes, first_checkpoint.as_ref(), mode, retained)
+            .expect("WAL projection")
+        {
+            DurableProjection::Frame(frame) => *frame,
+            _ => panic!("Runtime frame"),
+        }
+    }
+
+    fn replay_frame<'a>(
+        contexts: impl IntoIterator<Item = (&'a String, &'a Value)>,
+    ) -> crate::RuntimeFrameContext {
         let mut frame = crate::RuntimeFrameContext {
-            timestamp: 200,
-            finalized_j_height: 0,
+            timestamp: 10_000,
             entity_contexts: BTreeMap::new(),
+            failed_entity_proposals: Vec::new(),
         };
-        for (id, value) in &contexts {
+        for (id, value) in contexts {
             let parts = id.split(':').collect::<Vec<_>>();
             let entity_id = hex::decode(parts[0].trim_start_matches("0x"))
                 .expect("entity id")
@@ -1654,6 +1606,220 @@ mod settlement_rejection_tests {
                 },
             );
         }
+        frame
+    }
+
+    /// Sibling commands and Account-only work against a due J range, from the
+    /// TypeScript journal. A live run authors the same frames unless an Account
+    /// already has work, which this engine then also wakes for.
+    #[test]
+    fn derived_work_and_due_j_ranges_match_typescript() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/cross-j-opening/j-range-v1.json"
+        ))
+        .unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let setup = &fixture["setups"][case["setup"].as_u64().unwrap() as usize];
+            derived_work_case(case, setup, true);
+            let hubs = &setup["initial"]["hub"]["entities"];
+            if hubs[0]["accounts"][0].get("mempool").is_none() {
+                derived_work_case(case, setup, false);
+            }
+        }
+    }
+
+    fn idle_pass(runtime: crate::RuntimeReplica, name: &str) {
+        let idle = crate::RuntimeLiveInput {
+            runtime_txs: Vec::new(),
+            entity_inputs: Vec::new(),
+            timestamp: 10_000,
+        };
+        let passed = crate::apply_runtime_live(
+            runtime,
+            idle,
+            &mut crate::CanonicalEntityInfraMaterializer::new(),
+        )
+        .expect("idle pass");
+        assert!(
+            passed.applied_frame.is_none(),
+            "{name}: idle pass wrote a frame"
+        );
+    }
+
+    fn hash(bytes: &[u8]) -> Value {
+        Value::String(format!("0x{}", hex::encode(bytes)))
+    }
+
+    fn assert_wakes(runtime: &mut crate::RuntimeReplica, expected: &Value, name: &str) {
+        let slots = crate::machine::live_slots(&runtime.state.e_replicas, &mut runtime.e_replicas);
+        let woken = crate::machine::entities_with_account_work(slots, &[])
+            .expect("Account work")
+            .into_iter()
+            .map(|key| hash(&key.entity_id))
+            .collect::<Vec<_>>();
+        assert_eq!(&Value::Array(woken), expected, "{name}: wakes");
+    }
+
+    fn derived_work_case(case: &Value, setup: &Value, exact_replay: bool) {
+        use crate::machine::tests::cross_j_lifecycle_fixture::{
+            inbound_htlc, route_table, runtime_from_initial,
+        };
+        let name = format!("{} (replay: {exact_replay})", case["name"]);
+        let scoped = serde_json::json!({ "setup": setup });
+        let routes = route_table(&scoped);
+        let mut runtime = runtime_from_initial(&scoped, "hub").expect("fixture hubs");
+        let source_hub = setup["initial"]["hub"]["entities"][0]["entityId"].as_str();
+        let mut infra = crate::CanonicalEntityInfraMaterializer::with_inbound_htlc(inbound_htlc(
+            source_hub.unwrap(),
+        ))
+        .expect("payment keys");
+        crate::EntityInfraMaterializer::set_paybook_reachability(
+            &mut infra,
+            routes.clone(),
+            Default::default(),
+            crate::signed_profile::ProfileTransportIdentity {
+                runtime_id: String::new(),
+                runtime_encryption_public_key: String::new(),
+                ws_url: String::new(),
+            },
+        );
+        let mut last_wakes = &Value::Null;
+        for expected in case["frames"].as_array().unwrap() {
+            let runtime_txs = expected["runtimeTxs"].as_array().unwrap().iter().map(|tx| {
+                crate::RuntimeTx::ObserveJRange(
+                    crate::j_watcher::decode_observe_j_range(&tx["data"]).expect("observation"),
+                )
+            });
+            let inputs = expected["canonicalEntityInputs"].as_array().unwrap();
+            let entity_inputs = inputs
+                .iter()
+                .map(|input| crate::RuntimeEntityInput::decode(input.clone()).expect("input"))
+                .collect();
+            let contexts = expected["entityContexts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| (row[0].as_str().unwrap().to_string(), row[1].clone()))
+                .collect::<BTreeMap<_, _>>();
+            let applied = if exact_replay {
+                let mut frame = replay_frame(&contexts);
+                let failed = expected["failedEntityProposals"].as_array();
+                frame.failed_entity_proposals = failed
+                    .into_iter()
+                    .flatten()
+                    .map(|row| crate::restore::decode_failed_entity_proposal(row, &name).unwrap())
+                    .collect();
+                crate::apply_runtime(
+                    runtime,
+                    crate::RuntimeInput {
+                        runtime_txs: runtime_txs.collect(),
+                        entity_inputs,
+                        frame,
+                    },
+                )
+            } else {
+                crate::apply_runtime_live(
+                    runtime,
+                    crate::RuntimeLiveInput {
+                        runtime_txs: runtime_txs.collect(),
+                        entity_inputs,
+                        timestamp: 10_000,
+                    },
+                    &mut infra,
+                )
+            }
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+            last_wakes = &expected["accountWakes"];
+            if expected["idle"] == true {
+                assert!(applied.applied_frame.is_none(), "{name}: idle");
+                runtime = applied.replica;
+                assert_wakes(&mut runtime, last_wakes, &name);
+                continue;
+            }
+            // The journal stores this hash with a checkpoint only.
+            let state = super::canonical_state(&applied).expect("canonical state");
+            let actual = projected(applied, &routes, exact_replay);
+            let frames = expected["entityFrames"].as_array().unwrap();
+            assert_eq!(
+                actual
+                    .commitments
+                    .entities
+                    .iter()
+                    .map(|entity| hash(&entity.certified_frame_hash))
+                    .collect::<Vec<_>>(),
+                frames
+                    .iter()
+                    .map(|frame| frame["hash"].clone())
+                    .collect::<Vec<_>>(),
+                "{name}: Entity frames"
+            );
+            assert_eq!(
+                hash(&state.state_hash),
+                expected["canonicalRuntimeStateHash"],
+                "{name}: state"
+            );
+            assert_eq!(
+                hash(&actual.commitments.runtime_outputs_digest),
+                expected["outbox"]["digest"],
+                "{name}: outbox"
+            );
+            let wal = crate::decode_storage_payload(&actual.encoded.commit.frame_bytes)
+                .expect("WAL frame");
+            assert_eq!(
+                wal["replicaMetaDigest"], expected["replicaMetaDigest"],
+                "{name}: replica metadata"
+            );
+            assert_eq!(
+                wal["touchedAccounts"], expected["touchedAccounts"],
+                "{name}: written Accounts"
+            );
+            assert_eq!(
+                wal["runtimeInput"]["failedEntityProposals"], expected["failedEntityProposals"],
+                "{name}: failed attempts"
+            );
+            assert_eq!(
+                actual
+                    .encoded
+                    .commit
+                    .entity_contexts
+                    .rebuild_contexts()
+                    .expect("contexts"),
+                contexts,
+                "{name}: contexts"
+            );
+            runtime = actual.replica;
+            assert_wakes(&mut runtime, last_wakes, &name);
+        }
+        // Before the last frame a Hub may still owe its range.
+        if !exact_replay && last_wakes.as_array().is_some_and(Vec::is_empty) {
+            idle_pass(runtime, &name);
+        }
+    }
+
+    fn separated_round(reject_last: bool) {
+        use crate::machine::tests::settlement_rejection::separated_attempts;
+        let (runtime, inputs) = separated_attempts(reject_last);
+        let result = crate::apply_runtime_live(
+            runtime,
+            crate::RuntimeLiveInput {
+                runtime_txs: Vec::new(),
+                entity_inputs: inputs.clone(),
+                timestamp: 10_000,
+            },
+            &mut crate::CanonicalEntityInfraMaterializer::new(),
+        )
+        .expect("separated live segments");
+        let routes = EntityRouteTable::new(Vec::new()).expect("routes");
+        let live = projected(result, &routes, false);
+        let contexts = live
+            .encoded
+            .commit
+            .entity_contexts
+            .rebuild_contexts()
+            .expect("unique height contexts");
+        // One per certified frame; a failed attempt leaves none.
+        assert_eq!(contexts.len(), if reject_last { 2 } else { 3 });
+        let frame = replay_frame(&contexts);
         let replay = crate::apply_runtime(
             separated_attempts(reject_last).0,
             crate::RuntimeInput {
@@ -1663,18 +1829,7 @@ mod settlement_rejection_tests {
             },
         )
         .expect("same segmented WAL replay");
-        let DurableProjection::Frame(replay) = project_durable_frame(
-            replay,
-            &routes,
-            None,
-            false,
-            true,
-            true,
-            super::super::replay_outbox::RetainedReplayOutbox::default(),
-        )
-        .expect("replay WAL projection") else {
-            panic!("replay frame")
-        };
+        let replay = projected(replay, &routes, true);
         assert_eq!(live.encoded.frame_hash, replay.encoded.frame_hash);
         assert_eq!(live.encoded.post_state_hash, replay.encoded.post_state_hash);
         assert_eq!(live.encoded.output_digest, replay.encoded.output_digest);
@@ -1690,70 +1845,12 @@ mod settlement_rejection_tests {
     }
 
     #[test]
-    fn rejected_settlement_segment_before_success_replays_one_height_context() {
+    fn rejected_settlement_segment_before_success_replays() {
         separated_round(false);
     }
 
     #[test]
-    fn rejected_settlement_segments_share_one_wal_height_context() {
+    fn rejected_settlement_segments_replay() {
         separated_round(true);
-    }
-
-    #[test]
-    fn rejected_settlement_wal_preserves_context_without_entity_certificate() {
-        let bad = input(serde_json::json!([
-            {"type":"settle_execute","data":{"counterpartyEntityId":format!("0x{}", "ff".repeat(32))}}
-        ]));
-        let result = crate::apply_runtime_live(
-            pending_replica(),
-            crate::RuntimeLiveInput {
-                runtime_txs: Vec::new(),
-                entity_inputs: vec![bad.clone(), bad],
-                timestamp: 200,
-                finalized_j_height: 0,
-            },
-            &mut crate::CanonicalEntityInfraMaterializer::new(),
-        )
-        .expect("reject both outer commands");
-        assert!(result.outputs.entities.is_empty());
-        let expected = result
-            .applied_frame
-            .as_ref()
-            .expect("Runtime frame")
-            .frame
-            .entity_contexts
-            .values()
-            .next()
-            .expect("context")
-            .front()
-            .expect("context row")
-            .canonical
-            .clone();
-        let DurableProjection::Frame(projected) = project_durable_frame(
-            result,
-            &EntityRouteTable::new(Vec::new()).expect("routes"),
-            None,
-            false,
-            true,
-            false,
-            super::super::replay_outbox::RetainedReplayOutbox::default(),
-        )
-        .expect("WAL projection") else {
-            panic!("Runtime WAL must remain")
-        };
-        let contexts = projected
-            .encoded
-            .commit
-            .entity_contexts
-            .rebuild_contexts()
-            .expect("canonical context rows");
-        assert_eq!(contexts.len(), 1);
-        assert_eq!(
-            crate::canonical_value_from_tagged_json(contexts.values().next().expect("context"))
-                .expect("canonical"),
-            expected
-        );
-        assert_eq!(projected.runtime_entity_inputs, 2);
-        assert!(projected.account_commits.is_empty());
     }
 }
