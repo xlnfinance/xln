@@ -1,5 +1,6 @@
 import {
 	BRAINVAULT_DEFAULT_SHARDS,
+	BRAINVAULT_TEST_NETWORK_SHARDS,
 	BRAINVAULT_V1,
 	BRAINVAULT_V1_CUSTOM_ALG_ID,
 	BRAINVAULT_V1_SPEC_ID,
@@ -48,8 +49,7 @@ export function customWork(shardCount: number, multiplier = 1): BrainvaultWork {
 	};
 }
 
-/** Quick is enough where the money is worthless; every other network starts at Standard. */
-export const TEST_NETWORK_SHARDS = 1_000;
+export const TEST_NETWORK_SHARDS = BRAINVAULT_TEST_NETWORK_SHARDS;
 
 /** The level as a person chooses it and must repeat it, for example `Standard · 10,000 shards`. */
 export function workLabel({ shardCount, multiplier = 1 }: Pick<BrainvaultWork, 'shardCount' | 'multiplier'>): string {

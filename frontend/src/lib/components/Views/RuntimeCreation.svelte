@@ -27,6 +27,7 @@
   import { buildRemoteRuntimeRecoveryPeerSources } from '#lib/utils/onboarding/remoteRuntimeRecovery.ts';
   import {
     BRAINVAULT_DEFAULT_SHARDS,
+    BRAINVAULT_TEST_NETWORK_SHARDS,
     BRAINVAULT_V1,
     BRAINVAULT_V1_CUSTOM_ALG_ID,
     BRAINVAULT_V1_SPEC_ID,
@@ -38,7 +39,7 @@
   } from '@xln/brainvault/core';
   import { shardRequestFingerprint } from '@xln/brainvault/core/primitives/spec';
   import { acceptShard, createShardSlots, finalizeShards } from '@xln/brainvault/native/shard-collector';
-  import { assertDemoNetwork, DEMO_ACCOUNTS } from '#lib/config/demo-accounts.ts';
+  import { assertDemoNetwork, DEMO_ACCOUNTS, isDemoNetwork } from '#lib/config/demo-accounts.ts';
   import { fetchJurisdictions } from '#lib/stores/vault/vault-bootstrap.ts';
   import { listDefaultJurisdictionImports } from '#lib/stores/vault/vault-helpers.ts';
   import {
@@ -352,6 +353,7 @@
     // Screen 1 only creates/selects a runtime, then exits immediately to Screen 2.
     // Never show a post-seed "ready" screen here; account configuration owns that step.
     vaultOperations.initialize();
+    preselectTestNetworkLevel().catch(error => logRuntimeCreationDiagnostic('Network level unavailable', error));
 
     const demoLabel = new URLSearchParams(window.location.search).get('demo');
     if (demoLabel !== null) {
@@ -361,6 +363,12 @@
       queueMicrotask(() => void openTestWallet(`Test ${demo.label}`));
     }
   });
+
+  /** The same first level as in the React wallet. A level that the person is choosing stays. */
+  async function preselectTestNetworkLevel(): Promise<void> {
+    const chainIds = listDefaultJurisdictionImports(await fetchJurisdictions()).map(({ config }) => config.chainId);
+    if (isDemoNetwork(chainIds) && phase === 'input' && !showAdvanced) selectedShards = BRAINVAULT_TEST_NETWORK_SHARDS;
+  }
 
   async function openTestWallet(label = 'Test wallet'): Promise<void> {
     if (openingTestWallet || unlockRuntimeId) return;

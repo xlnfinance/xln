@@ -6,7 +6,7 @@ import {
 } from '../../../frontend/src/lib/utils/runtime/remoteRuntimeLink';
 import { unprotectVaultSecrets } from '../../../frontend/src/lib/security/vaultProtection';
 import { isInactiveTabStandby } from '../../../frontend/src/lib/utils/control/activeTabLock';
-import { assertDemoNetwork } from '../../../frontend/src/lib/config/demo-accounts';
+import { isDemoNetwork } from '../../../frontend/src/lib/config/demo-accounts';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ErrorText } from '../components/ErrorText';
 import { BackupChoice } from '../components/gate/BackupChoice';
@@ -195,15 +195,8 @@ export function Gate() {
 
   const NO_STACK = 'No xln network answers at this address. Open the wallet at xln.finance/ui.';
 
-  const testNetwork = useMemo(() => {
-    if (!stack) return false;
-    try {
-      assertDemoNetwork(stack.jurisdictions.map(chain => chain.chainId));
-      return true;
-    } catch {
-      return false;
-    } // Capability check; bootstrap validates again before opening keys.
-  }, [stack]);
+  // Capability check; bootstrap validates again before opening keys.
+  const testNetwork = useMemo(() => isDemoNetwork(stack?.jurisdictions.map(chain => chain.chainId) ?? []), [stack]);
 
   const learn = (): void => {
     void run(async () => {
