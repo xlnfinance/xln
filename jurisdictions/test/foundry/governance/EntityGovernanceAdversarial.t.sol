@@ -1004,4 +1004,39 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     vm.expectRevert(EntityRegistry.ControlAuthorityRequired.selector);
     ep.releaseControlShares(entityNum, address(dep), 500, 0, "flash-dilute", _signHanko(entityId, BOARD_PK, h));
   }
+
+  /// @notice Fast chains put several blocks into one second. At `now - 1` the entity did not exist yet,
+  ///         and shares that were not minted yet must not count as shares in external circulation.
+  function test_releaseInLaterBlockOfRegistrationSecond() public {
+    (uint256 entityNum, ) = _registerDefaultEntity();
+    vm.roll(block.number + 1);
+    _releaseControlToDepository(entityNum, 1_000, 0);
+  }
+
+  /// @notice The share token itself refuses a release above the treasury balance, for both classes.
+  function test_releaseAboveTreasuryReverts() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 nonce = ep.entityActionNonces(entityId) + 1;
+    for (uint256 class = 0; class < 2; class++) {
+      uint256 control = class == 0 ? ep.TOTAL_CONTROL_SUPPLY() + 1 : 0;
+      uint256 dividend = class == 1 ? ep.TOTAL_DIVIDEND_SUPPLY() + 1 : 0;
+      bytes memory hanko = _signHanko(entityId, BOARD_PK, ep.computeReleaseControlSharesHankoHash(
+        entityNum, address(dep), control, dividend, "excess", nonce
+      ));
+      vm.expectPartialRevert(IERC1155Errors.ERC1155InsufficientBalance.selector);
+      ep.releaseControlShares(entityNum, address(dep), control, dividend, "excess", hanko);
+    }
+  }
+
+  /// @notice The registration second is no loophole: shares held outside at its end still need a CONTROL vote.
+  function test_antiDilutionHoldsInRegistrationSecond() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 internalTokenId = _releaseControlToDepository(entityNum, 1_000, 0);
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, 1_000);
+    vm.roll(block.number + 1);
+    uint256 nonce = ep.entityActionNonces(entityId) + 1;
+    bytes32 h = ep.computeReleaseControlSharesHankoHash(entityNum, address(dep), 500, 0, "dilute", nonce);
+    vm.expectRevert(EntityRegistry.ControlAuthorityRequired.selector);
+    ep.releaseControlShares(entityNum, address(dep), 500, 0, "dilute", _signHanko(entityId, BOARD_PK, h));
+  }
 }

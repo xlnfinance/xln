@@ -36,10 +36,10 @@ const fixture = () => {
   return { seed, remote, origin, before, target };
 };
 
-const prepare = (root: string, target: string) =>
+const prepare = (root: string, target: string, env: Record<string, string> = {}) =>
   Bun.spawnSync(['bash', script], {
     cwd: root,
-    env: { ...process.env, EXPECTED_DEPLOY_SHA: target },
+    env: { ...process.env, EXPECTED_DEPLOY_SHA: target, ...env },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -108,6 +108,20 @@ test('preserves a divergent local main commit instead of rewriting it', () => {
   expect(result.stderr.toString()).toContain('REMOTE_DEPLOY_NON_FAST_FORWARD');
   expect(git(f.remote, ['rev-parse', 'HEAD']).trim()).toBe(local);
   expect(readFileSync(join(f.remote, 'local.txt'), 'utf8')).toBe('local owner source\n');
+});
+
+test('refuses new contracts while the running chains stay, and takes them with a reset', () => {
+  const f = fixture();
+  expect(prepare(f.remote, f.target, { KEEP_CHAINS: '1' }).exitCode).toBe(0);
+  mkdirSync(join(f.seed, 'jurisdictions', 'solidity'), { recursive: true });
+  writeFileSync(join(f.seed, 'jurisdictions', 'solidity', 'Registry.sol'), 'contract Registry {}\n');
+  const contracts = commit(f.seed, 'contracts');
+  git(f.seed, ['push', 'origin', 'main']);
+  const refused = prepare(f.remote, contracts, { KEEP_CHAINS: '1' });
+  expect(refused.exitCode).not.toBe(0);
+  expect(refused.stderr.toString()).toContain('REMOTE_DEPLOY_CONTRACTS_CHANGED');
+  expect(git(f.remote, ['rev-parse', 'HEAD']).trim()).toBe(f.target);
+  expect(prepare(f.remote, contracts, { KEEP_CHAINS: '0' }).exitCode).toBe(0);
 });
 
 test('rejects detached HEAD without switching or creating a branch', () => {

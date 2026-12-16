@@ -1416,7 +1416,7 @@ run_local_deploy() {
       run_or_fail_deploy "secondary Anvil did not persist a valid checkpoint" wait_for_anvil_state_checkpoint "$XLN_JDB_ROOT/anvil2-state.json"
 
       # Our own testnet has simulated coin networks. A real gateway would listen on this socket instead.
-      # The delay outlasts the 15 s lease of a killed market maker. Without it PM2 may give up on the restarts.
+      # A killed market maker keeps its lease for 15 s. Without the delay PM2 spends its restarts before that.
       export BRIDGE_NATIVE_ASSETS=BTC,SOL,XRP,ZEC,DOGE,XMR,ADA,XLM,BCH,NEAR,LTC,TRX
       export BRIDGE_NATIVE_SOCKET="$XLN_RDB_ROOT/custody/prod/coins.sock"
       run_or_fail_deploy "failed to start xln-test-coins via pm2" pm2 start scripts/operations/start-test-coins.sh --name xln-test-coins --interpreter bash --max-memory-restart 256M --restart-delay 5000
@@ -1497,7 +1497,8 @@ if [ -n "$REMOTE_HOST" ]; then
   fi
   remote_guard=""
   if [ "$MAINNET" != "1" ]; then remote_guard="$(declare -f refuse_mainnet_host)
-refuse_mainnet_host"; fi
+refuse_mainnet_host
+KEEP_CHAINS=$((1 - RESET_PRODUCTION_MESH))"; fi
   # The same preservation guard runs in real-Git regression fixtures. Inline its
   # current bytes because the remote checkout still contains the previous release.
   remote_cmd="set -e; XLN_DIR=\"\"; if [ -d /root/xln ]; then XLN_DIR=/root/xln; elif [ -d \"\$HOME/xln\" ]; then XLN_DIR=\"\$HOME/xln\"; else echo 'REMOTE_DEPLOY_CHECKOUT_MISSING' >&2; exit 1; fi; cd \"\$XLN_DIR\"; PATH=\"\$PATH:\$HOME/.bun/bin\"; XLN_PINNED_BUN_DIR=\"\$HOME/.local/share/xln/toolchains/bun-${pinned_bun#bun@}\"; if [ -x \"\$XLN_PINNED_BUN_DIR/bun\" ]; then PATH=\"\$XLN_PINNED_BUN_DIR:\$PATH\"; fi; EXPECTED_DEPLOY_SHA='$EXPECTED_DEPLOY_SHA';

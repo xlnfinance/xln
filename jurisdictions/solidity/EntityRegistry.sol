@@ -1050,7 +1050,9 @@ contract EntityRegistry is ERC1155 {
   ///      either now or at the prior-second checkpoint (blocks same-block flash-loan bypass).
   function _hasExternalCirculatingControl(uint256 entityNumber) internal view returns (bool) {
     bytes32 entityId = bytes32(entityNumber);
-    uint256 passes = block.number > entities[entityId].registrationBlock ? 2 : 1;
+    // Before its first checkpoint an entity has no shares at all, which is not circulation. Compare seconds,
+    // not blocks: fast chains put several blocks into the registration second.
+    uint256 passes = block.timestamp > _controlTreasuryCheckpoints[entityNumber].at(0)._key ? 2 : 1;
     uint256 depositoryCount = _shareDepositories.length;
     for (uint256 pass = 0; pass < passes; pass++) {
       uint48 snapshotTs = uint48(block.timestamp - pass);
@@ -1371,13 +1373,11 @@ contract EntityRegistry is ERC1155 {
     // is emitted below in ControlSharesReleased and never read by Depository.
     bytes memory cbData = abi.encode(creditedEntity);
     if (controlAmount > 0) {
-      require(balanceOf(entityAddress, controlTokenId) >= controlAmount, "Insufficient control tokens");
       controlReserveTokenIds[entityId][recipient] = IEntityShareDepository(recipient)
         .registerExternalToken(2, address(this), controlTokenId);
       _safeTransferFrom(entityAddress, recipient, controlTokenId, controlAmount, cbData);
     }
     if (dividendAmount > 0) {
-      require(balanceOf(entityAddress, dividendTokenId) >= dividendAmount, "Insufficient dividend tokens");
       dividendReserveTokenIds[entityId][recipient] = IEntityShareDepository(recipient)
         .registerExternalToken(2, address(this), dividendTokenId);
       _safeTransferFrom(entityAddress, recipient, dividendTokenId, dividendAmount, cbData);

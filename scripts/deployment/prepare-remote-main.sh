@@ -39,6 +39,11 @@ git merge-base --is-ancestor "$EXPECTED_DEPLOY_SHA" FETCH_HEAD || {
 git merge-base --is-ancestor HEAD "$EXPECTED_DEPLOY_SHA" || {
   echo 'REMOTE_DEPLOY_NON_FAST_FORWARD' >&2; exit 1;
 }
+# The host refuses to start over chains that carry other contracts. Find out while the old release still runs.
+if [ "${KEEP_CHAINS:-0}" = 1 ] && ! git diff --quiet HEAD "$EXPECTED_DEPLOY_SHA" -- jurisdictions/solidity; then
+  echo 'REMOTE_DEPLOY_CONTRACTS_CHANGED: the running chains keep the old ones; only a rollout that replaces the chains can take these' >&2
+  exit 1
+fi
 assert_remote_main_clean
 # Ignored credentials can collide with a newly tracked path. Git's default merge
 # overwrites ignored files; explicitly refuse that collision without moving HEAD.
