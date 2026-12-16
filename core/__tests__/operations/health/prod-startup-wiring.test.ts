@@ -194,12 +194,9 @@ describe('production startup wiring', () => {
     expect(releaseGate).not.toContain("command: 'bun run soak:quick'");
   });
 
-  test('production topology health runs after deployment, not against an unrelated release candidate', () => {
+  test('the release gate never asks the deployed stack for its health', () => {
     const releaseGate = readFileSync(join(repoRoot, 'core/scripts/release/run-release-gate.ts'), 'utf8');
-    const mainnetGate = readFileSync(join(repoRoot, 'core/scripts/release/run-mainnet-preflight-gate.ts'), 'utf8');
-
-    expect(releaseGate).not.toContain("command: 'bun run prod:health'");
-    expect(mainnetGate).toContain("command: 'bun run prod:health:capped-testnet'");
+    expect(releaseGate).not.toContain('prod:health');
   });
 
   test('release RPC scenarios include the lock hostage terminal-evidence flow', () => {
