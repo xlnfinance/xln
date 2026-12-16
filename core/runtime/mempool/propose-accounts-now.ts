@@ -132,7 +132,7 @@ const enqueueLocalMarkers = (env: RuntimeReplica, inputs: EntityInput[]): void =
 export const enqueueSiblingLegResend = (env: RuntimeReplica, leg: EntityInput): void => {
   for (const tx of leg.entityTxs ?? []) {
     if (tx.type !== 'accountInput') continue;
-    const sibling = pendingCrossJSiblingLeg(env, tx.data.fromEntityId, accountInputProposal(tx.data)?.frame.accountTxs ?? []);
+    const sibling = pendingCrossJSiblingLeg(env, tx.data, accountInputProposal(tx.data)?.frame.accountTxs ?? []);
     if (!sibling || !isEntityActiveLeader(sibling.replica)) continue;
     const { replica, counterparty } = sibling;
     if (alreadyQueuedCounterparties(env).get(replicaKey(replica.entityId, replica.signerId))?.has(counterparty)) continue;

@@ -119,17 +119,16 @@ const senderAccountForProposal = (
  * (commit and rollback) with one question and cannot leave a duplicate behind.
  *
  * A `ack_frame` also carries the ACK for the previous height. That ACK is still
- * owed after the successor proposal leaves `pendingFrame`. Pruning the whole
- * envelope then strands the peer as proposer: receiver idle, proposer pending.
+ * owed after the successor proposal leaves `pendingFrame`, until the Account
+ * itself passes that height: the peer signed there, so it holds the ACK.
  */
 export const accountProposalSettledBySender = (env: RuntimeReplica, output: RoutedEntityInput): boolean => {
   const proposals = getEffectiveEntityInputTxs(output).flatMap(tx => {
     if (tx.type !== 'accountInput') return [];
     const proposal = accountInputProposal(tx.data);
-    return proposal ? [{ accountInput: tx.data, proposal, ack: accountInputAck(tx.data) }] : [];
+    return proposal ? [{ accountInput: tx.data, proposal }] : [];
   });
   if (proposals.length === 0) return false;
-  if (proposals.some(part => part.ack)) return false;
   return proposals.every(({ accountInput, proposal }) => {
     const account = senderAccountForProposal(env, accountInput.fromEntityId, accountInput.toEntityId);
     if (!account) {
@@ -144,6 +143,7 @@ export const accountProposalSettledBySender = (env: RuntimeReplica, output: Rout
         })}`,
       );
     }
+    if (accountInputAck(accountInput)) return account.currentHeight >= proposal.frame.height;
     const pending = account.pendingFrame;
     return !(
       pending?.height === proposal.frame.height &&

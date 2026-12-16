@@ -4,7 +4,7 @@ import { buildCertifiedEntityHeadPlan, applyCertifiedEntityHeadPlan } from '../.
 import { generateLazyEntityId } from '../../../entity/factory';
 import { cloneCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
 import { applyRuntimeInput, createEmptyEnv, admitAtomicCrossJAccountInputs } from '../../../runtime';
-import { groupAtomicCrossJAdmissionOutputs } from '../../../runtime/delivery/pending';
+import { buildPendingNetworkOutputs, groupAtomicCrossJAdmissionOutputs, pruneSettledOutputs } from '../../../runtime/delivery/pending';
 import { enqueueSiblingLegResend } from '../../../runtime/mempool/propose-accounts-now';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -85,7 +85,7 @@ const setup = (workers: number, credit = AMOUNT) => {
   return { hub, user };
 };
 
-/** Deliver committed outputs the way dispatch does: whole cohorts in order, nothing past an incomplete one. */
+/** Deliver committed outputs the way dispatch does: in order, except what an incomplete half holds back. */
 const createWire = (hub: RuntimeReplica, user: RuntimeReplica) => {
   type Lane = { from: RuntimeReplica; to: RuntimeReplica; queue: RoutedEntityInput[] };
   const lanes: Lane[] = [hub, user].flatMap(from => [hub, user].map(to => ({ from, to, queue: [] })));
@@ -102,11 +102,10 @@ const createWire = (hub: RuntimeReplica, user: RuntimeReplica) => {
     }
   };
   const deliver = async (lane: Lane): Promise<boolean> => {
-    const units = groupAtomicCrossJAdmissionOutputs(lane.queue);
-    const blocked = units.findIndex(unit => !unit.complete);
-    const ready = blocked < 0 ? units : units.slice(0, blocked);
-    lane.queue = blocked < 0 ? [] : units.slice(blocked).flatMap(unit => unit.outputs);
-    if (blocked >= 0) for (const leg of units[blocked]!.outputs) enqueueSiblingLegResend(lane.from, leg);
+    const units = groupAtomicCrossJAdmissionOutputs(buildPendingNetworkOutputs(pruneSettledOutputs(lane.from, lane.queue)));
+    const ready = units.filter(unit => unit.complete);
+    lane.queue = units.filter(unit => !unit.complete).flatMap(unit => unit.outputs);
+    for (const leg of lane.queue) enqueueSiblingLegResend(lane.from, leg);
     const resends = lane.from.runtimeMempool!.entityInputs.splice(0);
     if (resends.length > 0) await run(lane.from, resends);
     for (const { outputs } of ready) {
@@ -125,7 +124,7 @@ const createWire = (hub: RuntimeReplica, user: RuntimeReplica) => {
     }
     throw new Error('OVERLAP_WIRE_NOT_QUIET');
   };
-  return { run, settle };
+  return { lanes, run, deliver, settle };
 };
 
 const committedPulls = (...sides: { env: RuntimeReplica }[]) => sides.flatMap(({ env }) =>
@@ -140,8 +139,8 @@ const uncommitted = (...sides: { env: RuntimeReplica }[]) => sides.flatMap(({ en
 
 const clear = (orderId: string): EntityTx =>
   ({ type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true } });
-const extendCredit = (counterpartyEntityId: string): EntityTx =>
-  ({ type: 'extendCredit', data: { counterpartyEntityId, tokenId: 1, amount: 5n } });
+const extendCredit = (counterpartyEntityId: string, amount = 5n): EntityTx =>
+  ({ type: 'extendCredit', data: { counterpartyEntityId, tokenId: 1, amount } });
 
 // An honest user asks for two swaps its Account can fund only one at a time.
 test.each([0, 1])('the second overlapping opening waits and the first still closes, workers=%d', async workers => {
@@ -204,4 +203,36 @@ test.each([0, 1])('two closes finish when one leg was busy for the first of them
     await hub.authority?.close();
     await user.authority?.close();
   }
+});
+
+const sequence = (seed: number) => (limit: number): number => {
+  seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+  return Math.floor(seed / 65_536) % limit;
+};
+
+// Both users and both Hubs change their Accounts while two orders open and close and messages arrive in any order.
+// Each of these seeds stalled a pair for ever under an earlier rule.
+test.each([234, 364, 446, 873, 876, 1501, 1552, 2006])('no order of events leaves half an order behind, seed=%d', async seed => {
+  const { hub, user } = setup(0, 2n * AMOUNT);
+  const { lanes, run, deliver, settle } = createWire(hub.env, user.env);
+  const next = sequence(seed + 1);
+  const atHub = (entityTxs: EntityTx[]) => run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
+  const credits = [[hub.source, user.source], [hub.target, user.target], [user.source, hub.source], [user.target, hub.target]] as const;
+  const open = new Set(['first', 'second']);
+  for (let step = 0; step < 60; step += 1) {
+    const action = next(4);
+    const [self, peer] = credits[next(4)]!;
+    const orderId = next(2) === 0 ? 'first' : 'second';
+    if (action === 0) await atHub([]);
+    else if (action === 1) await run(self.env, [{ entityId: self.id, signerId: self.signer, entityTxs: [extendCredit(peer.id, 2n * AMOUNT + BigInt(step))] }]);
+    else if (action === 2 && open.has(orderId) && committedPulls(hub)[0]!.includes(orderId)) {
+      open.delete(orderId);
+      await atHub([clear(orderId)]);
+    } else await deliver(lanes[next(lanes.length)]!);
+  }
+  await settle();
+  for (let round = 0; round < 2; round += 1) { await atHub([]); await settle(); }
+  expect(committedPulls(hub, user)).toEqual(Array(4).fill([...open].sort()));
+  expect(uncommitted(hub, user)).toEqual([]);
+  expect(user.env.infrastructure?.securityIncidents?.size ?? 0).toBe(0);
 });

@@ -107,6 +107,14 @@ export const summarizeAccountEnvelopeOutputs = (outputs: readonly RoutedEntityIn
     }),
   }));
 
+/** The Accounts whose frames or ACKs travel in this output. */
+const accountLanes = (output: RoutedEntityInput): string[] => getEffectiveEntityInputTxs(output).flatMap(tx =>
+  tx.type === 'accountInput' ? [`${tx.data.fromEntityId}:${tx.data.toEntityId}`.toLowerCase()] : []);
+
+/**
+ * An incomplete cross-market half waits for the other one and holds only later messages of its own Account.
+ * Were it to hold the recipient, the sibling could never finish the frame that keeps the other half back.
+ */
 export const groupAtomicCrossJAdmissionOutputs = <T extends RoutedEntityInput>(
   outputs: readonly T[],
 ): Array<{ outputs: T[]; atomic: boolean; complete: boolean }> => {
@@ -180,9 +188,15 @@ export const groupAtomicCrossJAdmissionOutputs = <T extends RoutedEntityInput>(
       complete: !incompleteCrossJ,
     });
   }
+  const heldLanes = new Set<string>();
   return indexed
     .sort((left, right) => left.firstIndex - right.firstIndex)
-    .map(({ firstIndex: _firstIndex, ...unit }) => unit);
+    .map(({ firstIndex: _firstIndex, ...unit }) => {
+      const lanes = unit.outputs.flatMap(accountLanes);
+      if (unit.complete && !lanes.some(lane => heldLanes.has(lane))) return unit;
+      for (const lane of lanes) heldLanes.add(lane);
+      return { ...unit, atomic: true, complete: false };
+    });
 };
 
 const overwriteRoutedEntityOutput = <T extends RoutedEntityInput>(target: T, source: T): T => {

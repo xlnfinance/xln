@@ -287,8 +287,7 @@ const buildOutputEnvelopeGroups = (
       for (const unit of units) {
         const previous = runs.at(-1);
         // Batch only adjacent ordinary units. Moving a pair ahead of an earlier
-        // ACK changes committed delivery order; an incomplete pair must also
-        // keep blocking later outputs for this recipient.
+        // ACK changes committed delivery order.
         if (!unit.atomic && previous && !previous.atomic) previous.outputs.push(...unit.outputs);
         else runs.push(unit);
       }
@@ -317,16 +316,8 @@ export const hasDeliverableCommittedOutputs = (env: RuntimeReplica): boolean => 
     if (!output.runtimeId) throw new Error('RUNTIME_NETWORK_OUTBOX_TARGET_MISSING');
     return { output: validateDeliverableEntityInput(output), targetRuntimeId: output.runtimeId };
   });
-  const blockedTargets = new Set<string>();
-  for (const group of buildOutputEnvelopeGroups(outputs, createPreparedOutputGraph())) {
-    if (blockedTargets.has(group.targetRuntimeId)) continue;
-    if (!group.complete) {
-      blockedTargets.add(group.targetRuntimeId);
-      continue;
-    }
-    if (canDeliverCommittedOutput(state, group.targetRuntimeId)) return true;
-  }
-  return false;
+  return buildOutputEnvelopeGroups(outputs, createPreparedOutputGraph()).some(group =>
+    group.complete && canDeliverCommittedOutput(state, group.targetRuntimeId));
 };
 
 /** A peer-ready recovery marker can re-emit one already-signed Account leg
@@ -513,7 +504,6 @@ export const dispatchEntityOutputs = (
       if (!group.complete) {
         reportIncompleteCrossJCohort(group);
         for (const leg of group.outputs) enqueueSiblingLegResend(env, leg);
-        retainedTargets.add(group.targetRuntimeId);
         continue;
       }
       if (retainedTargets.has(group.targetRuntimeId)) continue;

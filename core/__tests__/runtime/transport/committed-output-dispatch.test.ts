@@ -175,7 +175,7 @@ test('cross-J retry fixture passes the authenticated plaintext decoder with sign
   }
 });
 
-test('a regenerated cross-J proposal retry retains its incomplete cohort without sending a leg or halting', () => {
+test('an incomplete cross-J half stays private and holds back only its own Account', () => {
   const [completeFrame, retryFrame] = retryVector.rows;
   if (!completeFrame || !retryFrame) throw new Error('CROSS_J_RETRY_VECTOR_MISSING');
   const complete = completeFrame.rowsBase64.map(row =>
@@ -196,11 +196,23 @@ test('a regenerated cross-J proposal retry retains its incomplete cohort without
   expect(groupAtomicCrossJAdmissionOutputs(retries).map(unit => [unit.atomic, unit.complete])).toEqual([[true, false]]);
 
   const env = createEmptyEnv('captured-cross-j-pending-retry');
-  env.runtimeId = retryVector.runtimeId;
-  const later = { ...output(), runtimeId: retry.runtimeId, sourceRuntimeFrame: retry.sourceRuntimeFrame };
-  const pending = [retry, later];
-  // No transport exists: an incomplete financial cohort and later messages to
-  // its destination must remain private, preserving their committed order.
+  const [retryTx] = retry.entityTxs ?? [];
+  if (retryTx?.type !== 'accountInput' || retryTx.data.kind !== 'ack_frame') throw new Error('CROSS_J_RETRY_TX_SHAPE');
+  const { proposal } = retryTx.data;
+  const sameAccount = {
+    ...retry,
+    entityTxs: [{ ...retryTx, data: { ...retryTx.data, proposal: { ...proposal, frame: { ...proposal.frame, accountTxs: [] } } } }],
+  };
+  const unrelated = { ...output(), runtimeId: retry.runtimeId, sourceRuntimeFrame: retry.sourceRuntimeFrame };
+  const pending = [retry, sameAccount, unrelated];
+  const delivered: RoutedEntityInput[][] = [];
+  env.infrastructure!.p2p = {
+    canDeliver: () => true,
+    enqueueEntityInputsDelivery: (_target: string, envelope: { entityInputs: RoutedEntityInput[] }) => {
+      delivered.push(envelope.entityInputs);
+      return deliveryAccepted();
+    },
+  } as never;
   expect(() =>
     dispatchEntityOutputs(
       env,
@@ -208,7 +220,9 @@ test('a regenerated cross-J proposal retry retains its incomplete cohort without
       routing,
     ),
   ).not.toThrow();
-  expect(env.pendingNetworkOutputs).toEqual(pending);
+  expect(delivered.flat().map(({ entityId }) => entityId)).toEqual([targetEntityId]);
+  expect(env.pendingNetworkOutputs).toEqual([retry, sameAccount]);
+  expect(hasDeliverableCommittedOutputs(env)).toBe(false);
   expect(encodeBuffer(retryBytes)).toEqual(encodeBuffer(originalBytes));
   const paired = groupAtomicCrossJAdmissionOutputs([retry, sibling]);
   expect(paired).toHaveLength(1);

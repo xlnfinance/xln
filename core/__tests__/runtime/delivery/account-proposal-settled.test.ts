@@ -73,6 +73,10 @@ describe('account proposal outbox settlement', () => {
 
     expect(accountProposalSettledBySender(env, output)).toBe(false);
     expect(pruneSettledOutputs(env, [output])).toEqual([output]);
+
+    // The peer signed height 12, so it already holds the ACK for 11.
+    const passed = { ...makeAccount(FROM, TO), currentHeight: 12 };
+    expect(pruneSettledOutputs(withAccount(passed), [output])).toEqual([]);
   });
 
   test('drops a proposal-only output once the sender no longer holds that pending frame', () => {
