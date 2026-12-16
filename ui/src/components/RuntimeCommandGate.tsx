@@ -39,7 +39,7 @@ function IncidentEvidence({ runtimeId }: { runtimeId: string }) {
       ) : (
         <span>Resolving root incident…</span>
       )}{' '}
-      <a href="/health">Runtime health</a>
+      <a href="/tools#network">Network tools</a>
     </div>
   );
 }

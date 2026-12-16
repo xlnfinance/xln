@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { safeStringify } from '../../../../../protocol/serialization';
 import { requireBoundaryInteger, requireBoundaryRecord } from '../../../../../protocol/boundary-validation';
+import { assertRustSameProbe } from '../../../../../node/orchestrator/process/hlt-same-probe';
+import type { NativeWalMode } from './evidence';
 
 const workers = [1, 4, 8] as const;
 const commitments = [
@@ -29,21 +31,37 @@ function trials(rows: readonly unknown[]) {
   });
 }
 
-function verifyOracle(row: Report) {
-  if (row['proof'] !== 'ts-transitions' || row['ok'] !== true || row['verify'] !== true) {
+function verifyOracle(row: Report, mode: NativeWalMode) {
+  if (row['ok'] !== true || row['verify'] !== true) {
     throw new Error('NATIVE_WAL_ORACLE');
   }
   const height = positive(row, 'height');
   if (row['verified'] !== height || row['metadataFrames'] !== height ||
-      positive(row, 'restartHeight') + positive(row, 'afterRestartFrames') !== height ||
       positive(row, 'storageHeight') !== height) throw new Error('NATIVE_WAL_RANGE');
   const submitted = positive(row, 'submitted');
+  const users = positive(row, 'users');
+  if (mode === 'probe') {
+    if (row['proof'] !== 'ts-probe-transitions' || row['diagnosticOnly'] !== true || row['releaseEvidence'] !== false ||
+        'restartHeight' in row || 'afterRestartFrames' in row || 'reconnectedWalTreeHash' in row ||
+        'offeredOrderRate' in row || 'matchedTps' in row || 'fullySettledTps' in row) {
+      throw new Error('NATIVE_WAL_PROBE');
+    }
+    const seconds = positive(row, 'offeredWindowMs') / 1_000;
+    assertRustSameProbe({}, 'same', users, submitted / users / seconds, seconds);
+  } else {
+    if (row['proof'] !== 'ts-transitions' || row['diagnosticOnly'] === true ||
+        row['releaseEvidence'] === false || 'probe' in row) throw new Error('NATIVE_WAL_ORACLE');
+    if (positive(row, 'restartHeight') + positive(row, 'afterRestartFrames') !== height) {
+      throw new Error('NATIVE_WAL_RANGE');
+    }
+    digest(row, 'reconnectedWalTreeHash');
+  }
   if (positive(row, 'matched') * 2 !== submitted || row['executedOffers'] !== submitted ||
-      row['bilateralHeadsVerified'] !== positive(row, 'users') || row['duplicateDeliveries'] !== 0) {
+      row['bilateralHeadsVerified'] !== users || row['duplicateDeliveries'] !== 0) {
     throw new Error('NATIVE_WAL_SETTLEMENT');
   }
   for (const field of ['workerOps', 'inputs', 'entityFrames', 'eventCount', 'effectCount']) positive(row, field);
-  for (const field of ['headsHash', 'entityHead', 'walTreeHash', 'reconnectedWalTreeHash']) digest(row, field);
+  for (const field of ['headsHash', 'entityHead', 'walTreeHash']) digest(row, field);
 }
 
 function verifyWorkerActivity(row: Report) {
@@ -63,13 +81,13 @@ function verifyWorkerActivity(row: Report) {
   if (!busy(active['workerRows']) || !busy(active['workerWorkNanos'])) throw new Error('NATIVE_WAL_IDLE_WORKER');
 }
 
-// Compare one completed, restarted H1 same-J run. Native publication counts
-// can exclude held rows. The per-height outbox digest covers every WAL row.
-export function assertNativeWalParity(tsReports: readonly unknown[], rustReports: readonly unknown[]) {
+// Native publication counts can exclude held rows. The per-height outbox
+// digest covers every WAL row for both replay modes.
+function compareReports(tsReports: readonly unknown[], rustReports: readonly unknown[], mode: NativeWalMode) {
   const ts = trials(tsReports);
   const rust = trials(rustReports);
   const oracle = ts[0]!;
-  verifyOracle(oracle);
+  verifyOracle(oracle, mode);
   for (const trial of ts.slice(1)) {
     if (!isDeepStrictEqual(trial, { ...oracle, workers: trial['workers'] })) {
       throw new Error(`NATIVE_WAL_TS_DIVERGENCE:${trial['workers']}`);
@@ -88,18 +106,36 @@ export function assertNativeWalParity(tsReports: readonly unknown[], rustReports
       }
     }
   }
-  return {
-    workers, verified: positive(oracle, 'verified'), afterRestartFrames: positive(oracle, 'afterRestartFrames'),
+  const result = {
+    workers, verified: positive(oracle, 'verified'),
     matched: positive(oracle, 'matched'), transcriptDigest: transcript,
     ...Object.fromEntries(commitments.map(field => [field, digest(oracle, field)])),
+  };
+  return { oracle, result };
+}
+
+export function assertNativeWalParity(tsReports: readonly unknown[], rustReports: readonly unknown[]) {
+  const { oracle, result } = compareReports(tsReports, rustReports, 'restart');
+  return { ...result, afterRestartFrames: positive(oracle, 'afterRestartFrames') };
+}
+
+export function assertNativeProbeParity(tsReports: readonly unknown[], rustReports: readonly unknown[]) {
+  const { oracle, result } = compareReports(tsReports, rustReports, 'probe');
+  return {
+    ...result, diagnosticOnly: true, releaseEvidence: false, offeredWindowMs: positive(oracle, 'offeredWindowMs'),
+    bilateralHeadsVerified: positive(oracle, 'bilateralHeadsVerified'), headsHash: digest(oracle, 'headsHash'),
+    walTreeHash: digest(oracle, 'walTreeHash'),
   };
 }
 
 // Arguments are TS W1/W4/W8 followed by Rust W1/W4/W8 on the same complete WAL.
 if (import.meta.main) {
   const paths = Bun.argv.slice(2);
+  const probe = paths[0] === '--probe';
+  if (probe) paths.shift();
   if (paths.length !== 6) throw new Error('NATIVE_WAL_TRIAL_COUNT');
   const rows: unknown[] = await Promise.all(paths.map(path => Bun.file(path).json()));
-  const result = assertNativeWalParity(rows.slice(0, 3), rows.slice(3));
+  const compare = probe ? assertNativeProbeParity : assertNativeWalParity;
+  const result = compare(rows.slice(0, 3), rows.slice(3));
   process.stdout.write(safeStringify(result, 2) + '\n');
 }

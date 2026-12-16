@@ -1,0 +1,34 @@
+import { expect, test } from '@playwright/test';
+
+test.use({ video: 'on' });
+
+test('Tools keeps diagnostics out of wallet navigation on desktop and mobile', { tag: '@functional' },
+  async ({ page }, testInfo) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/api/')) errors.push(request.url());
+    });
+    await page.goto('/tools');
+    const bar = page.locator('nav.topbar');
+    await expect(bar.locator('.topbar-links > a')).toHaveText(['Wallet', 'Install', 'Docs', 'Tools']);
+    await expect(bar.locator('a[href="/health"],a[href="/status"],a[href="/qa"]')).toHaveCount(0);
+    await expect(page.locator('#network a')).toHaveCount(3);
+    for (const href of ['/health', '/status', '/qa', '/qa/quorum', '/market-cap', '/app', '/rcpan', '/releases']) {
+      await expect(page.locator('.directory a[href="' + href + '"]')).toBeVisible();
+    }
+    await page.screenshot({ path: testInfo.outputPath('tools.png'), fullPage: true });
+    await page.getByRole('button', { name: /deriveDelta/ }).click();
+    await expect(page.getByRole('heading', { name: 'deriveDelta Visualizer' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: /deriveDelta/ })).toBeFocused();
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expect(bar.getByRole('link', { name: 'Tools' })).toBeInViewport();
+    await page.locator('.directory a[href="/qa"]').click();
+    await expect(page.getByTestId('qa-recordings')).toBeVisible();
+    await bar.getByRole('link', { name: 'Tools' }).click();
+    await expect(page.locator('#network')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await page.screenshot({ path: testInfo.outputPath('tools-mobile.png'), fullPage: true });
+    expect(errors).toEqual([]);
+  });

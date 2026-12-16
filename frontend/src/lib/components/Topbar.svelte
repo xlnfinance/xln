@@ -1,7 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { locale, LOCALES, type Locale } from '#lib/i18n/index.ts';
-  import DeltaVisualizer from './Tools/DeltaVisualizer.svelte';
   import Dropdown from '#lib/components/UI/Dropdown.svelte';
 
   interface Props {
@@ -14,21 +13,13 @@
   let currentPath = $derived(String(page.url.pathname));
   let isEditorialSite = $derived(variant === 'transparent' || currentPath === '/docs' || currentPath.startsWith('/docs/'));
 
-  // Dropdown states
+  const toolRoutes = ['/tools', '/health', '/status', '/market-cap', '/rcpan', '/qa', '/releases', '/runs', '/testnet', '/roadmap'];
+  const inTools = $derived(toolRoutes.some(route => currentPath === route || currentPath.startsWith(route + '/')));
   let langDropdownOpen = $state(false);
-  let toolsDropdownOpen = $state(false);
-  let showDeltaVisualizer = $state(false);
 
   function selectLocale(loc: Locale) {
     locale.set(loc);
     langDropdownOpen = false;
-  }
-
-  function openTool(tool: string) {
-    toolsDropdownOpen = false;
-    if (tool === 'delta') {
-      showDeltaVisualizer = true;
-    }
   }
 </script>
 
@@ -50,30 +41,13 @@
     {#if isEditorialSite}
       <a href="/docs?doc=core%2Fuft" class="topbar-link" class:active={currentPath === '/docs' && page.url.searchParams.get('doc') === 'core/uft'}>Theory</a>
       <a href="/docs" class="topbar-link" class:active={currentPath === '/docs' && page.url.searchParams.get('doc') !== 'core/uft'}>Docs</a>
-      <a href="https://github.com/xlnfinance/xln" class="topbar-link optional-link" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="/tools" class="topbar-link">Tools</a>
       <a href="/ui/" class="topbar-cta" data-testid="topbar-wallet-react">Wallet ↗</a>
     {:else}
-    <a href="/ui/" class="topbar-link" data-testid="topbar-wallet-react">Flagship UI</a>
-    <a href="/app" class="topbar-link" class:active={currentPath === '/app'} data-testid="topbar-wallet-svelte">App (Svelte)</a>
-    <a href="/market-cap" class="topbar-link" class:active={currentPath === '/market-cap'}>Market Cap</a>
-    <a href="/install" class="topbar-link" class:active={currentPath === '/install'}>Install</a>
-    <a href="/docs" class="topbar-link" class:active={currentPath === '/docs'}>Docs</a>
-    <a href="/rcpan" class="topbar-link optional-link" class:active={currentPath === '/rcpan'}>RCPAN</a>
-    <a href="/releases" class="topbar-link optional-link" class:active={currentPath === '/releases'}>Releases</a>
-    <div class="topbar-dropdown tools-dropdown">
-      <Dropdown bind:open={toolsDropdownOpen} minWidth={160} maxWidth={220}>
-        <span slot="trigger" class="topbar-trigger">
-          <span>Tools</span>
-          <span class="topbar-chevron" class:open={toolsDropdownOpen}>▼</span>
-        </span>
-        <div slot="menu" class="topbar-menu">
-          <button class="topbar-menu-item" onclick={() => openTool('delta')}>
-            <span class="tool-icon">⚖️</span>
-            <span class="tool-label">deriveDelta</span>
-          </button>
-        </div>
-      </Dropdown>
-    </div>
+      <a href="/ui/" class="topbar-link" data-testid="topbar-wallet-react">Wallet</a>
+      <a href="/install" class="topbar-link" class:active={currentPath === '/install'}>Install</a>
+      <a href="/docs" class="topbar-link">Docs</a>
+      <a href="/tools" class="topbar-link" class:active={inTools} aria-current={inTools ? 'location' : undefined}>Tools</a>
     <div class="topbar-dropdown language-dropdown">
       <Dropdown bind:open={langDropdownOpen} minWidth={160} maxWidth={220}>
         <span slot="trigger" class="topbar-trigger">
@@ -99,11 +73,13 @@
   </div>
 </nav>
 
-{#if showDeltaVisualizer}
-  <DeltaVisualizer onClose={() => showDeltaVisualizer = false} />
-{/if}
-
 <style>
+  /* Keep the viewport as the sticky header's scrolling ancestor. */
+  :global(body):has(.topbar) {
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
   .topbar {
     --topbar-accent: var(--theme-collateral, #4fd18b);
     --dropdown-bg: var(--theme-glass-bg, var(--glass-bg, rgba(17, 25, 40, 0.75)));
@@ -350,15 +326,6 @@
     flex: 1;
   }
 
-  .tool-icon {
-    font-size: 1rem;
-  }
-
-  .tool-label {
-    flex: 1;
-    font-family: 'SF Mono', monospace;
-  }
-
   @media (max-width: 768px) {
     .topbar {
       padding: 0 1rem;
@@ -386,15 +353,14 @@
   }
 
   @media (max-width: 520px) {
-    .optional-link,
-    .tools-dropdown,
     .language-dropdown {
       display: none;
     }
 
-    .optional-link.active {
-      display: inline;
-    }
+    .topbar.editorial { padding-inline: 12px; }
+    .topbar.editorial .topbar-links { gap: 12px; }
+    .topbar.editorial .topbar-link { font-size: 13px; }
+    .topbar-cta { padding: 6px 9px; }
 
     .topbar {
       padding-inline: 0.75rem;
@@ -414,6 +380,8 @@
   }
 
   @media (max-width: 360px) {
+    .topbar-wordmark { display: none; }
+    .topbar.editorial .topbar-links { gap: 9px; }
     .topbar {
       padding-inline: 0.625rem;
     }

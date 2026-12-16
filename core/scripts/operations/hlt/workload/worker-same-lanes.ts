@@ -228,10 +228,14 @@ export const prepareParallelSameLoad = async (options: {
         anchor,
         anchor,
       );
-  const traderPlans = realisticPlans?.traderPlans ?? balancedPlans?.traderPlans ?? [
-    ...(peerPlans?.makerPlans ?? []),
-    ...(peerPlans?.takerPlans ?? []),
-  ];
+  // Spread both sides over the same wallet workers. Keep each trader on one
+  // side and preserve every original offer, price, ID and funding requirement.
+  const traderPlans = realisticPlans?.traderPlans ?? balancedPlans?.traderPlans ?? (
+    options.bounded?.probe && peerPlans
+      ? peerPlans.makerPlans.flatMap((maker, i) =>
+          [maker, requireIndex(peerPlans.takerPlans, i, 'HLT_TAKER_PLAN_MISSING')])
+      : [...(peerPlans?.makerPlans ?? []), ...(peerPlans?.takerPlans ?? [])]
+  );
   if (
     traderPlans.length !== options.lanes * 2 ||
     traderPlans.some(plan => plan.offers.length !== options.rounds) ||

@@ -2,9 +2,11 @@
 
 /** Run the live sovereign workload. Offline replay fixtures have their own builder. */
 
+import { assertRustSameProbe } from '../../../node/orchestrator/process/hlt-same-probe';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { recordHltProbe } from '../../../qa/hlt/probe-record';
 
 import {
   classifyHltLivePaymentRun,
@@ -44,7 +46,11 @@ if (selection.engine === 'rust' && workload !== 'payments' && workload !== 'same
 const rustRatePerUser = Number(process.env['XLN_HLT_RATE_PER_USER'] || '1');
 const rustDurationSeconds = Number(process.env['XLN_HLT_DURATION_S'] || '20');
 let nativeFourHopSmoke = false;
-if (selection.engine === 'rust') {
+const probe = process.env['XLN_HLT_BOUNDED_SAME'] === 'probe';
+if (probe) {
+  if (selection.engine !== 'rust') throw new Error('HLT_BOUNDED_SAME_REQUIRES_RUST_SAME');
+  assertRustSameProbe(process.env, workload, users, rustRatePerUser, rustDurationSeconds);
+} else if (selection.engine === 'rust') {
   const offeredPayments = users * rustRatePerUser;
   const submittedPayments = offeredPayments * rustDurationSeconds;
   if (!Number.isSafeInteger(rustRatePerUser) || rustRatePerUser < 1) throw new Error(`HLT_RATE_PER_USER_INVALID:${rustRatePerUser}`);
@@ -69,6 +75,7 @@ if (selection.engine === 'rust') {
 const snapshotPath = join(workDir, 'hlt-h1-base-snapshot.json');
 const buildEnv = {
   ...process.env,
+  ...(probe ? { XLN_HLT_BOUNDED_SAME_PROFILE: '1' } : {}),
   // Every sovereign Runtime owns one direct listener. The ordinary 4096-port
   // lease is enough for normal HLT; expand only the isolated high-cardinality
   // run, never by reducing the number of actual users.
@@ -104,6 +111,7 @@ const parityRecording = String(process.env['XLN_HLT_PARITY_RECORDING'] ?? '').tr
 if (economicGateDir && !parityRecording) {
   throw new Error('HLT_PARITY_RECORDING_REQUIRED');
 }
+const startedAt = Date.now();
 const smokeStatus = economicGateDir
   ? await runParityGatedHltChild({
       gateDir: economicGateDir,
@@ -125,6 +133,16 @@ const smokeStatus = economicGateDir
       // restart under the single stand lease. The drain stays capped at 5s.
       timeout: authorityEvidence || selection.engine === 'rust' ? remainingAuthorityBudget('live') : 30_000,
     }).status;
+if (probe) {
+  try {
+    const { path, record } = recordHltProbe(workDir, smokeStatus, startedAt, buildEnv);
+    console.log(`HLT_PROBE_RECORDING ${path}`);
+    if (smokeStatus === 0 && record.result.kind !== 'completed') throw new Error('HLT_PROBE_INVALID_RECEIPT');
+  } catch (error) {
+    if (smokeStatus === 0) throw error;
+    throw new Error(`HLT_BUILD_SMOKE_FAILED:${String(smokeStatus)}:HLT_PROBE_RECORDING_FAILED`, { cause: error });
+  }
+}
 if (smokeStatus !== 0) throw new Error(`HLT_BUILD_SMOKE_FAILED:${String(smokeStatus)}`);
 
 const reportPath = hltLiveReportPath({

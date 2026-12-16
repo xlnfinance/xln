@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { isSingleSignerBoard } from '../../../entity/consensus/replica-validation';
 import type { ConsensusConfig } from '../../../entity/types';
 import { createStructuredLogger } from '../../../support/logger';
+import { assertRustSameProbe } from './hlt-same-probe';
 
 export type HubEngineKind = 'rust' | 'typescript';
 
@@ -38,7 +39,12 @@ export const canonicalHubEngine = (
   // This never selects Rust as the Account executor inside a TS Runtime.
   if (env['XLN_HLT_NATIVE_H1'] === undefined || env['XLN_HLT_NATIVE_H1'] === '0') return 'typescript';
   const mode = env['XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE'];
-  const singleHub = env['XLN_HLT_DURATION_S'] === '20' && env['XLN_HLT_H1_ONLY'] === '1' &&
+  const probe = env['XLN_HLT_BOUNDED_SAME'] === 'probe';
+  if (probe) {
+    assertRustSameProbe(env, mode ?? '', Number(env['XLN_HLT_USERS']), Number(env['XLN_HLT_RATE_PER_USER']),
+      Number(env['XLN_HLT_DURATION_S']));
+  }
+  const singleHub = (probe || env['XLN_HLT_DURATION_S'] === '20') && env['XLN_HLT_H1_ONLY'] === '1' &&
     env['XLN_HUB_COUNT'] === '1' && normalized === 'H1' &&
     (mode === 'same' || mode === 'payments');
   const fourHopSmoke = env['XLN_HLT_DURATION_S'] === '5' && env['XLN_HLT_USERS'] === '1000' &&

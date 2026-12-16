@@ -1,48 +1,52 @@
 /** Explicit continuous same-J profile. The ordinary open-loop budget stays unchanged. */
 import { LIMITS } from '../../../../config/constants';
+import { PROBE_USERS_PER_PROCESS as usersPerProcess } from '../../../../qa/hlt/probe';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../../../protocol/serialization';
 import type { SettlementAccountPair } from '../settlement-reader';
+import { assertRustSameProbe } from '../../../../node/orchestrator/process/hlt-same-probe';
 import type { WorkerArgs } from '../worker-runtime';
 import { fetchHostControl, type LaneRuntimeHostIngress } from './host-batch';
 import type { LaneRuntime } from './lane-runtimes';
-
-const usersPerProcess = 200;
 
 export function readOfferBatchMs(env: Readonly<Record<string, string | undefined>>): number {
   const raw = env['XLN_HLT_OFFER_BATCH_MS'];
   if (raw === undefined || raw === '0') return 0;
   if (!/^[1-9][0-9]{0,3}$/.test(raw) || Number(raw) > 1_000) throw new Error('HLT_OFFER_BATCH_MS_INVALID');
-  if (env['XLN_HLT_BOUNDED_SAME'] !== '1' || env['XLN_HLT_LANE_MIN_FRAME_DELAY_MS']) {
+  const mode = env['XLN_HLT_BOUNDED_SAME'];
+  if ((mode !== '1' && mode !== 'probe') || env['XLN_HLT_LANE_MIN_FRAME_DELAY_MS']) {
     throw new Error('HLT_OFFER_BATCH_REQUIRES_BOUNDED_SAME');
   }
   return Number(raw);
 }
 
-export type BoundedSamePlan = Readonly<{ rounds: number; users: number }>;
+export type BoundedSamePlan = Readonly<{ rounds: number; users: number; probe?: true }>;
 
 export function readBoundedSamePlan(
   raw: string | undefined,
   engine: 'ts' | 'rust',
   args: Pick<WorkerArgs, 'mode' | 'plan' | 'swaps' | 'lanes' | 'cadenceMs' | 'rounds'>,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): BoundedSamePlan | undefined {
   if (raw === undefined || raw === '0') return undefined;
-  if (raw !== '1') throw new Error('HLT_BOUNDED_SAME_FLAG_INVALID');
+  const probe = raw === 'probe';
+  if (raw !== '1' && !probe) throw new Error('HLT_BOUNDED_SAME_FLAG_INVALID');
   const plan = args.plan;
   if (!plan || engine !== 'rust' || args.mode !== 'same') throw new Error('HLT_BOUNDED_SAME_REQUIRES_RUST_SAME');
   const { users, ratePerUserPerSecond: rate, durationSeconds, hubLabels, mix, baseTokenId, quoteTokenId } = plan.economy;
+  if (probe) assertRustSameProbe(env, args.mode, users, rate, durationSeconds);
   if (!Number.isSafeInteger(users) || users < 1_000 || users % usersPerProcess !== 0 ||
       users !== plan.totalUserRuntimes || hubLabels.length !== 1 || hubLabels[0] !== 'H1' ||
       baseTokenId !== 2 || quoteTokenId !== 1 ||
       mix.swap <= 0 || mix.payment !== 0 || plan.swapOrdersPerLaneRound !== 2 ||
       args.lanes !== users / 2 || args.swaps !== args.lanes || args.lanes !== plan.swapLanes ||
-      !Number.isSafeInteger(rate) || rate < 1 || 1_000 % rate !== 0 || durationSeconds !== 20 ||
+      !Number.isSafeInteger(rate) || rate < 1 || 1_000 % rate !== 0 || (!probe && durationSeconds !== 20) ||
       args.cadenceMs !== 1_000 / rate || args.cadenceMs !== plan.cadenceMs ||
       args.rounds !== rate * durationSeconds || args.rounds !== plan.rounds ||
       plan.offeredOrderRatePerSecond !== users * rate || plan.offeredSwapOrderRatePerSecond !== users * rate) {
     throw new Error('HLT_BOUNDED_SAME_PLAN_INVALID');
   }
-  return { users, rounds: args.rounds };
+  return { users, rounds: args.rounds, ...(probe ? { probe: true } : {}) };
 }
 
 type Group = {

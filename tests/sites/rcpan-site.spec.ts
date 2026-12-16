@@ -142,15 +142,13 @@ async function assertHeroContentContained(page: Page): Promise<void> {
 
 async function assertCoreSurface(page: Page): Promise<void> {
   await expect(page.locator('.topbar-links > a')).toHaveText([
-    'Flagship UI',
-    'App (Svelte)',
-    'Market Cap',
+    'Wallet',
     'Install',
     'Docs',
-    'RCPAN',
-    'Releases',
+    'Tools',
   ]);
-  await expect(page.getByRole('link', { name: 'RCPAN', exact: true })).toHaveClass(/active/);
+  await expect(page.getByRole('link', { name: 'Tools', exact: true })).toHaveClass(/active/);
+  await expect(page.getByRole('link', { name: 'Tools', exact: true })).toHaveAttribute('href', '/tools');
   await expect(page.locator('.system-story')).toHaveCount(2);
   await expect(page.locator('.system-story').nth(0).locator('.reserve-node')).toHaveCount(2);
   await expect(page.locator('.system-story').nth(1).locator('.reserve-node')).toHaveCount(2);

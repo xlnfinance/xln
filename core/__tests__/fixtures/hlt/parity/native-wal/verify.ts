@@ -21,7 +21,7 @@ import { buildHltEntityEffectEvidence } from '../../../../../scripts/operations/
 import {
   buildHltEntityFrameEventEvidenceFromEvents,
 } from '../../../../../scripts/operations/hlt/replay/entity-frame-event-evidence';
-import { readEvidence, verifyBilateral } from './evidence';
+import { readEvidence, verifyBilateral, type NativeWalMode } from './evidence';
 import { observeTrades } from './economy';
 import { nativeGenesis } from './genesis';
 import { scanNativeWal, type Progress } from './wal';
@@ -54,17 +54,18 @@ function verifyRoots({ env }: Session, frame: RuntimeFrame) {
 function verifyEconomy(session: Session, proof: Evidence, frame: RuntimeFrame, hash: string) {
   const { state } = owner(session);
   if (frame.height === proof.liveHeight &&
-      (hash !== proof.liveFrameHash || state.accounts.rootHash() !== proof.restart.accountsRoot)) {
+      (hash !== proof.liveFrameHash || state.accounts.rootHash() !== proof.accountsRoot)) {
     throw new Error('NATIVE_WAL_LIVE_HEAD');
   }
-  for (const anchor of [proof.restart, proof]) {
+  const anchors = proof.mode === 'restart' ? [proof.restart, proof] : [proof];
+  for (const anchor of anchors) {
     if (frame.height === anchor.height &&
         (hash !== anchor.runtimeFrameHash || state.accounts.rootHash() !== anchor.accountsRoot)) {
       throw new Error('NATIVE_WAL_RESTART_HEAD');
     }
   }
   const expected = frame.height === proof.baseline.height ? proof.baseline : proof.endpoint;
-  if (frame.height !== expected.height && frame.height !== proof.height && frame.height !== proof.restart.height) return;
+  if (frame.height !== expected.height && !anchors.some(anchor => frame.height === anchor.height)) return;
   const matched = readRuntimeEntityMetricStats(session.env, state.entityId).matchedSwaps;
   let trades = 0;
   for (const book of state.orderbookExt?.books.values() ?? []) trades += book.tradeCount;
@@ -169,9 +170,11 @@ function observeReplay(session: Session, proof: Evidence, progress: Progress) {
   return { verify, summary, offers: trades.offers };
 }
 
-export async function replayNativeWal(workDir: string, workers: number, progress: Progress) {
+export async function replayNativeWal(
+  workDir: string, workers: number, progress: Progress, mode: NativeWalMode = 'restart',
+) {
   progress.phase = 'evidence';
-  const proof = readEvidence(workDir);
+  const proof = readEvidence(workDir, mode);
   progress.phase = 'genesis';
   configureCryptoPoolEntry(new URL('../../../../../protocol/crypto/crypto-pool.ts', import.meta.url));
   const session = nativeGenesis(proof.genesisPath, proof.plan.hubEntityId);
@@ -196,7 +199,10 @@ export async function replayNativeWal(workDir: string, workers: number, progress
       throw new Error('NATIVE_WAL_TS_WORKER_AUTHORITY');
     }
     return {
-      ok: true, proof: 'ts-transitions', verify: true, workers, workerOps: ledger.authoritativeOperations,
+      ok: true, verify: true, workers, workerOps: ledger.authoritativeOperations,
+      ...(proof.mode === 'probe' ? {
+        proof: 'ts-probe-transitions', diagnosticOnly: true, releaseEvidence: false, offeredWindowMs: proof.offeredWindowMs,
+      } : { proof: 'ts-transitions' }),
       ...wal, ...observer.summary(), ...heads, accounts: accounts.size, accountsRoot,
       users: proof.users,
     };

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { assertNativeWalParity } from '../../../fixtures/hlt/parity/native-wal/compare';
+import { assertNativeProbeParity, assertNativeWalParity } from '../../../fixtures/hlt/parity/native-wal/compare';
 
 const hash = (byte: string) => '0x' + byte.repeat(32);
 const common = {
@@ -45,4 +45,38 @@ test('rejects partial replay, stale WAL, divergent native reports or an idle wor
   expect(() => assertNativeWalParity(ts, [{ ...rs[0], accountPhaseMetrics: duplicate }, ...rs.slice(1)])).toThrow('INBOUND');
   const idle = { kind: 'inbound', workerRows: [0], workerWorkNanos: [1] };
   expect(() => assertNativeWalParity(ts, [{ ...rs[0], accountPhaseMetrics: [idle] }, ...rs.slice(1)])).toThrow('IDLE');
+});
+
+test('a short single-WAL probe checks the same commitments and can never satisfy restarted parity', () => {
+  for (const offeredWindowMs of [2_000, 4_000]) {
+    const users = 1_200;
+    const submitted = users * offeredWindowMs / 100;
+    const probes = ts.map(({ restartHeight, afterRestartFrames, reconnectedWalTreeHash, ...row }) => ({
+      ...row, proof: 'ts-probe-transitions', diagnosticOnly: true, releaseEvidence: false, offeredWindowMs,
+      users, submitted, executedOffers: submitted, matched: submitted / 2, bilateralHeadsVerified: users,
+    }));
+    const result = assertNativeProbeParity(probes, rs);
+    expect(result).toMatchObject({
+      ...common, verified: 4, matched: submitted / 2, workers: [1, 4, 8], diagnosticOnly: true, releaseEvidence: false,
+      offeredWindowMs, headsHash: hash('77'), bilateralHeadsVerified: users,
+    });
+    expect(result).not.toHaveProperty('afterRestartFrames');
+    expect(() => assertNativeWalParity(probes, rs)).toThrow('ORACLE');
+    expect(() => assertNativeProbeParity(ts, rs)).toThrow('PROBE');
+    expect(() => assertNativeProbeParity(probes, rs.slice(0, 2))).toThrow('TRIAL_COUNT');
+    expect(() => assertNativeProbeParity([probes[0], ts[1], probes[2]], rs)).toThrow('TS_DIVERGENCE');
+    for (const field of Object.keys(common)) {
+      const drift = rs.map(row => row.workers === 8 ? { ...row, [field]: hash('cc') } : row);
+      expect(() => assertNativeProbeParity(probes, drift)).toThrow(`NATIVE_WAL_MISMATCH:8:${field}`);
+    }
+    for (const invalid of [{ diagnosticOnly: false }, { releaseEvidence: true }, { restartHeight: 4 },
+      { afterRestartFrames: 0 }, { reconnectedWalTreeHash: hash('aa') }, { fullySettledTps: 5_000 },
+      { offeredWindowMs: 20_000 }, { offeredWindowMs: 6_000 - offeredWindowMs }, { bilateralHeadsVerified: 1 },
+      { storageHeight: 5 }, { executedOffers: submitted - 1 }, { metadataFrames: 3 }]) {
+      expect(() => assertNativeProbeParity(probes.map(row => ({ ...row, ...invalid })), rs)).toThrow();
+    }
+  }
+  for (const flag of [{ diagnosticOnly: true }, { releaseEvidence: false }, { probe: {} }]) {
+    expect(() => assertNativeWalParity(ts.map(row => ({ ...row, ...flag })), rs)).toThrow('ORACLE');
+  }
 });

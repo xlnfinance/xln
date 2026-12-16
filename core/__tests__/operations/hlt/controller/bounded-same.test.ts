@@ -93,6 +93,23 @@ test('wallet offer batching is explicit, bounded and separate from the minimum f
   expect(() => readOfferBatchMs({ ...config, XLN_HLT_BOUNDED_SAME: '0' })).toThrow('REQUIRES');
 });
 
+test('short Rust probes retain bounded admission and cannot enter an authority run', () => {
+  expect(readOfferBatchMs({ XLN_HLT_BOUNDED_SAME: 'probe', XLN_HLT_OFFER_BATCH_MS: '450' })).toBe(450);
+  for (const seconds of [2, 4]) {
+    const args = config(1_200, 10, seconds);
+    expect(readBoundedSamePlan('probe', 'rust', args, {})).toEqual({ users: 1_200, rounds: seconds * 10, probe: true });
+    expect(() => readBoundedSamePlan('1', 'rust', args, {})).toThrow('PLAN_INVALID');
+    expect(() => readBoundedSamePlan('probe', 'ts', args, {})).toThrow('REQUIRES_RUST_SAME');
+    for (const key of ['XLN_HLT_MIN_SETTLED_SWAP_TPS', 'XLN_LOCAL_PROD_SMOKE_AUTHORITY_RESTART',
+      'XLN_HLT_AUTHORITY_EVIDENCE', 'XLN_HLT_ECONOMIC_GATE_DIR', 'XLN_HLT_PARITY_RECORDING']) {
+      expect(() => readBoundedSamePlan('probe', 'rust', args, { [key]: '1' })).toThrow('DIAGNOSTIC_ONLY');
+    }
+  }
+  for (const args of [config(1_200, 10), config(1_200, 10, 3), config(1_200, 5, 4)]) {
+    expect(() => readBoundedSamePlan('probe', 'rust', args, {})).toThrow('PROBE_INVALID');
+  }
+});
+
 test('continuous mode requires explicit Rust same, real process density and exact 20 s cadence', () => {
   const args = config(1_200, 10);
   expect(readBoundedSamePlan(undefined, 'rust', args)).toBeUndefined();

@@ -1,6 +1,7 @@
 <script lang="ts">
   import './qa.css';
   import { onMount } from 'svelte';
+  import QaRecordings from '#lib/components/QA/QaRecordings.svelte';
   import QaAdminEvidenceBoard from '#lib/components/QA/QaAdminEvidenceBoard.svelte';
   import QaProtectedImage from '#lib/components/QA/QaProtectedImage.svelte';
   import QaPerformanceTrend from '#lib/components/QA/QaPerformanceTrend.svelte';
@@ -915,7 +916,12 @@
     await Promise.all([loadRuns(false), loadMeta(), loadAdminHealth()]);
   }
 
+  let recordings = $state(true);
   onMount(() => {
+    const query = new URLSearchParams(window.location.search);
+    recordings = query.get('view') !== 'cockpit' &&
+      !['runId', 'runtimeId', 'qaToken', 'qa_token'].some(key => query.has(key));
+    if (recordings) return;
     qaTokenInput = consumeQaTokenFromUrl();
     void loadRuns(false);
     void loadMeta();
@@ -932,9 +938,12 @@
 </script>
 
 <svelte:head>
-  <title>QA Cockpit</title>
+  <title>{recordings ? 'QA Recordings' : 'QA Cockpit'}</title>
 </svelte:head>
 
+{#if recordings}
+  <QaRecordings />
+{:else}
 <div class="qa-shell">
   <aside class="sidebar">
     <div class="sidebar-head">
@@ -1120,6 +1129,7 @@
       <button class:active={activeView === 'benchmarks'} onclick={() => (activeView = 'benchmarks')}>Benchmarks</button>
       <button class:active={activeView === 'history'} onclick={() => (activeView = 'history')}>Database</button>
       <a href="/qa/hlt" data-testid="qa-hlt-tab">HLT</a>
+      <a href="/qa" data-sveltekit-reload>Recordings</a>
     </nav>
 
     <section
@@ -2209,3 +2219,4 @@
     {/if}
   </main>
 </div>
+{/if}

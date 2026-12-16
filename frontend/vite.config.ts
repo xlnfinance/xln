@@ -255,6 +255,36 @@ function manualClientChunk(id: string): string | undefined {
 export default defineConfig({
 	plugins: [
 		runtimeBundlePlugin(),
+		{
+			name: 'xln-local-qa-recordings',
+			apply: 'serve',
+			configureServer(server) {
+				if (process.env['VITE_QA_RECORDINGS'] !== '1') return;
+				if (server.config.server.host !== '127.0.0.1') throw new Error('QA_RECORDINGS_LOOPBACK_REQUIRED');
+				server.middlewares.use(async (req, res, next) => {
+					if (req.url !== '/__qa/probes') return next();
+					if (req.method !== 'GET' || req.socket.remoteAddress !== '127.0.0.1' ||
+						req.headers.host !== '127.0.0.1:' + server.config.server.port ||
+						req.headers['sec-fetch-site'] !== 'same-origin') {
+						res.writeHead(403).end();
+						return;
+					}
+					try {
+						const module = await server.ssrLoadModule('/@fs/' + resolve(REPO_ROOT, 'core/qa/hlt/probe-record.ts'));
+						const readHistory: unknown = module['readHltProbeHistory'];
+						if (typeof readHistory !== 'function') throw new Error('QA_HISTORY_READER_MISSING');
+						let skipped = 0;
+						const records: unknown = readHistory(REPO_ROOT, () => { skipped++; });
+						res.writeHead(200, {
+							'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-QA-Skipped': String(skipped),
+						});
+						res.end(JSON.stringify(records));
+					} catch {
+						res.writeHead(500).end();
+					}
+				});
+			},
+		},
 		sveltekit(kitOptions),
 		{
 			name: 'xln-preview-http-proxy',

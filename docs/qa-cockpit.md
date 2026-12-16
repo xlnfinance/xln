@@ -4,18 +4,39 @@ QA tooling browses development evidence: run history, per-run artifacts, screens
 performance measurements and failure triage. All execution belongs to the development
 stand. The financial production servers do not mount `/api/qa/*`.
 
-Health links to revision-specific repository evidence and the statically generated
-`/qa/quorum` review history. The retained `/qa`, `/qa/hlt` and `/runs` interfaces still
-require the separate QA API; direct visits on the public financial host currently fail.
-Their fixture-backed browser tests establish UI behavior, not public API availability.
-Uploading files with `deploy:qa` does not install an API or make those interfaces live.
+## Short local runs
+
+Open `/tools` for network status, health, QA recordings and review history. The default
+`/qa` view reads local diagnostic JSON and plays local WebM or MP4 video. It makes no QA API
+requests. The existing `/qa?view=cockpit`, `/qa/hlt` and `/runs` controls need a separate QA API.
+
+With a fresh release build of `rscore/target/release/xlnrs`, run `bun run qa:probe 2`.
+Use `bun run qa:probe 4` to exercise the 32-offer window. Each run uses a fresh local
+database, 1,200 wallets, 10 orders per wallet per second and eight Rust workers.
+The command prints the temporary work directory and stores a compact JSON recording
+in `.logs/qa/hlt/probes/`. Keep the work directory private. It includes synthetic test
+material for replay. Only the compact recording belongs in the viewer.
+
+Run `bun run qa:recordings` and open [the local dashboard](http://127.0.0.1:4183/qa)
+to load up to 50 recent recordings. Use Refresh after a run. The local reader is enabled
+only on the explicit loopback development server. Normal builds use file selection.
+
+The chart shows cumulative hub matches. Only a completed receipt supplies the final
+bilateral count. The average includes drain and readback, with a floor of the offered
+window. Telemetry for probes uses a 100 ms interval. The 20-second release run still
+uses 1,000 ms. Short runs and offline replays cannot qualify as release TPS.
+
+For a short hash comparison, pass `--probe` first to the native WAL fixture
+`replay.ts` and `compare.ts` in `core/__tests__/fixtures/hlt/parity/native-wal/`.
+Use the same probe directory for every replay. The comparator consumes six paths in
+order, TypeScript W1/W4/W8 followed by Rust W1/W4/W8. It rejects mixed modes.
 
 ## Where
 
-- Cockpit route: `frontend/src/routes/qa/+page.svelte` (QA API required)
+- Recordings and cockpit route: `frontend/src/routes/qa/+page.svelte`
 - Run drill-down: `frontend/src/routes/runs/+page.svelte` (QA API required)
 - API client: `frontend/src/lib/qa/apiClient.ts`
-- Backend: `core/qa/api.ts` (HTTP routes) + `core/qa/report.ts` (data model, history DB, scanners)
+- Local recordings use `core/qa/hlt/probe-record.ts`. The E2E data model, database and scanners live in `core/qa/report.ts`.
 
 ## Storage layout
 

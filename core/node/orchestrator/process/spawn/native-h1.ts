@@ -66,6 +66,9 @@ export const prepareNativeH1 = (
     jurisdictionsPath: deps.shardJurisdictionsPath,
     binary: assertRustHubBinaryFresh(process.cwd(), process.env['XLN_RSCORE_BINARY']),
     workers: readPositiveIntegerEnv('XLN_RSCORE_AUTHORITY_WORKERS', 8),
+    // Sample short diagnostics often enough to see the first settlement wave.
+    // The 20 s authority keeps its standard interval and all drain checks.
+    ...(process.env['XLN_HLT_BOUNDED_SAME'] === 'probe' ? { metricsMs: 100 } : {}),
   });
   const targetRuntimeId = deps.getMarketMakerRuntimeId();
   const routes = deps.getMarketMakerIdentities().map(peer => ({

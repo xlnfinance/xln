@@ -27,12 +27,12 @@
       external: true,
     },
     {
-      title: 'Network Status',
-      description: 'Monitor hub health, chain sync status, connected peers, and runtime diagnostics in real-time.',
-      href: '/health',
+      title: 'Tools',
+      description: 'Explore network status, test recordings and account calculations.',
+      href: '/tools',
       icon: '📡',
-      badges: ['Live'],
-      cta: 'View Status',
+      badges: ['Network'],
+      cta: 'Open Tools',
     },
   ];
 </script>

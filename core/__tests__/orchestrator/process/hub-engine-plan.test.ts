@@ -88,6 +88,14 @@ test('native same-J HLT selects only the isolated local H1, with TS still owning
     XLN_STAND_LOCK_TOKEN: 'held',
   };
   expect(canonicalHubEngine('H1', env)).toBe('rust');
+  const probe = { ...env, XLN_HLT_BOUNDED_SAME: 'probe', XLN_HLT_DURATION_S: '2',
+    XLN_HLT_USERS: '1200', XLN_HLT_RATE_PER_USER: '10' };
+  expect(canonicalHubEngine('H1', probe)).toBe('rust');
+  expect(() => canonicalHubEngine('H1', { ...probe, XLN_HLT_BOUNDED_SAME: '1' })).toThrow('STAND_REQUIRED');
+  expect(() => canonicalHubEngine('H1', { ...probe, XLN_STAND_LOCK_TOKEN: '' })).toThrow('STAND_REQUIRED');
+  expect(() => canonicalHubEngine('H2', probe)).toThrow('STAND_REQUIRED');
+  expect(() => canonicalHubEngine('H1', { ...probe, XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE: 'payments' }))
+    .toThrow('PROBE_INVALID');
   expect(canonicalHubEngine('H1', { ...env, XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE: 'payments' })).toBe('rust');
   expect(() => canonicalHubEngine('H2', { ...env, XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE: 'payments' })).toThrow('NATIVE_H1_STAND_REQUIRED');
   expect(() => canonicalHubEngine('H1', { ...env, XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE: 'mixed' })).toThrow('NATIVE_H1_STAND_REQUIRED');

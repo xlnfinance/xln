@@ -126,13 +126,15 @@ async function scanCopy(source: string, expected: Anchor, progress: Progress, ve
   }
 }
 
-// Replay each height once on one TS machine, crossing the restart via the
-// common frame hash. The shutdown tail after the sampled endpoint is excluded.
+// A probe must cover the sole WAL exactly. A restarted run crosses from the
+// saved prefix to the reconnected WAL at the common frame hash.
 export async function scanNativeWal(
   workDir: string, proof: ReturnType<typeof readEvidence>, progress: Progress, verify: VerifyFrame,
 ) {
+  const source = join(workDir, 'prod-mesh/h1/rscore-native');
+  if (proof.mode === 'probe') return scanCopy(source, proof, progress, verify);
   const first = await scanCopy(join(workDir, 'hlt-rust-wal-before-restart'), proof.restart, progress, verify);
-  const last = await scanCopy(join(workDir, 'prod-mesh/h1/rscore-native'), proof, progress, verify, proof.restart);
+  const last = await scanCopy(source, proof, progress, verify, proof.restart);
   return {
     height: last.height, runtimeFrameHash: last.runtimeFrameHash, restartHeight: first.height,
     afterRestartFrames: last.height - first.height, storageHeight: last.storageHeight,

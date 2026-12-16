@@ -9,7 +9,10 @@ const progress = { phase: 'setup', height: 0 };
 try {
   if (!inheritedStandLock()) throw new Error('NATIVE_WAL_STAND_LEASE_REQUIRED');
   if (process.env['XLN_MESH_ROOT_SEED']) throw new Error('NATIVE_WAL_STDIN_ONLY');
+  const args = process.argv.slice(2);
+  const mode = args[0] === '--probe' ? 'probe' : 'restart';
   const { values } = parseArgs({
+    args: mode === 'probe' ? args.slice(1) : args,
     options: { 'work-dir': { type: 'string', multiple: true }, workers: { type: 'string', multiple: true } },
     strict: true,
     allowPositionals: false,
@@ -25,7 +28,7 @@ try {
   process.env['XLN_TS_ACCOUNT_WORKERS'] = workers;
   delete process.env['XLN_STORAGE_DEBUG_REPLICA_META_HEIGHT'];
   const { replayNativeWal } = await import('./verify');
-  const result = await replayNativeWal(realpathSync(paths[0]), Number(workers), progress);
+  const result = await replayNativeWal(realpathSync(paths[0]), Number(workers), progress, mode);
   process.stdout.write(safeStringify(result) + '\n');
 } catch (error) {
   // Recovery errors may embed entire input transactions. Never print the payload.

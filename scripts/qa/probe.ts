@@ -1,0 +1,43 @@
+/** Short, local only. Never join a non-test mesh or reuse another run's database. */
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { inheritedStandLock } from '../../tools/stand-lock';
+import { PROBE_ORDERS_PER_SECOND, PROBE_USERS_PER_PROCESS } from '../../core/qa/hlt/probe';
+
+const [seconds = '2', ...extra] = Bun.argv.slice(2);
+if (extra.length || (seconds !== '2' && seconds !== '4')) throw new Error('Usage: bun run qa:probe [2|4]');
+if (!inheritedStandLock()) throw new Error('HLT_PROBE_STAND_REQUIRED');
+if (process.env['XLN_MESH_ROOT_SEED'] || process.env['XLN_MESH_ROOT_SEED_FILE']) {
+  throw new Error('HLT_PROBE_REQUIRES_FRESH_MESH');
+}
+process.umask(0o077);
+const workDir = mkdtempSync(join(tmpdir(), 'xln-hlt-probe-'));
+console.log('HLT_PROBE_WORK_DIR', workDir);
+const child = Bun.spawn([
+  process.execPath, '--no-env-file', 'core/scripts/operations/hlt/build-chains.ts',
+], {
+  stdin: 'ignore', stdout: 'inherit', stderr: 'inherit',
+  env: {
+    ...process.env,
+    XLN_RSCORE_BINARY: resolve('rscore/target/release/xlnrs'),
+    XLN_RSCORE_AUTHORITY_WORKERS: '8',
+    XLN_HLT_ENGINE: 'rust',
+    XLN_HLT_USERS: '1200',
+    XLN_HLT_RUNTIMES_PER_PROCESS: String(PROBE_USERS_PER_PROCESS),
+    XLN_HLT_RUNTIMES_PER_WORKER: '67',
+    XLN_HLT_RATE_PER_USER: String(PROBE_ORDERS_PER_SECOND),
+    XLN_HLT_DURATION_S: seconds,
+    XLN_HLT_BOUNDED_SAME: 'probe',
+    XLN_HLT_OFFER_BATCH_MS: '450',
+    XLN_HLT_MIX: '1:0',
+    XLN_HLT_HUBS: 'H1',
+    XLN_HLT_BASE_TOKEN: '2',
+    XLN_HLT_QUOTE_TOKEN: '1',
+    XLN_MM_CROSS_J: '0',
+    XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_SMOKE: '1',
+    XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE: 'same',
+    XLN_LOCAL_PROD_SMOKE_DIR: workDir,
+  },
+});
+process.exitCode = await child.exited;

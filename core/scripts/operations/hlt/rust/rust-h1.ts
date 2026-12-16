@@ -26,7 +26,7 @@ export type RustLiveSameCounts = Readonly<{
   durationSeconds: number;
 }>;
 
-export type RustLiveSameEvidence = 'functional-smoke' | 'tps-authority' | 'drain-exceeded';
+export type RustLiveSameEvidence = 'functional-smoke' | 'tps-authority' | 'drain-exceeded' | 'diagnostic';
 
 /**
  * Live TPS authority (docs/fints/AGENTS): one sovereign H1 run,

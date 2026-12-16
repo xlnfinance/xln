@@ -141,6 +141,11 @@ const runRustSameProductionSwapLoad = async (
       if (lane.runtime) disconnectRuntimeControl(lane.runtime);
     }
     await waitForHltEconomicStartGate();
+    if (bounded?.probe) {
+      writeFileSync(join(args.workDir, 'hlt-probe-baseline.json'), safeStringify({
+        start: metricsBefore.sampledAtUnixMicros, initial: metricsBefore.matchedSwaps,
+      }), { mode: 0o600, flag: 'wx' });
+    }
     const startedAt = performance.now();
     const submitted = await submitPreparedParallelSameLoad({
       hubIdentity,
@@ -166,7 +171,7 @@ const runRustSameProductionSwapLoad = async (
       rounds: args.rounds, expectedSubmittedOffers,
     });
     const matchedEconomicSwaps = settlement.metrics.matchedSwaps - metricsBefore.matchedSwaps;
-    const evidence = classifyRustLiveSameRun({
+    const evidence = bounded?.probe ? 'diagnostic' : classifyRustLiveSameRun({
       users: users.length,
       orders: expectedSubmittedOffers,
       offeredOrdersPerSecond: plan.offeredOrderRatePerSecond,
@@ -182,9 +187,19 @@ const runRustSameProductionSwapLoad = async (
       assertHltHubProcessIsolation(args, [hubLabel], [hubLabel]),
       assertLaneHostSocketCounterCoverage(users),
     ]);
+    const diagnostic = bounded?.probe ? {
+      diagnosticOnly: true,
+      releaseEvidence: false,
+      probe: {
+        averageSettledSwapsPerSecond: matchedEconomicSwaps * 1_000 /
+          Math.max(args.rounds * args.cadenceMs, settlement.fullySettledElapsedMs),
+        drainMs: Math.max(0, settlement.fullySettledElapsedMs - args.rounds * args.cadenceMs),
+      },
+    } : {};
     const live = {
       engine: 'rust',
       workload: 'same',
+      ...diagnostic,
       offerBatchMs: readOfferBatchMs(process.env),
       evidence,
       completionAuthority: 'committed_trade_count_and_bilateral_account_heads',
@@ -230,9 +245,10 @@ const runRustSameProductionSwapLoad = async (
     if (evidence === 'drain-exceeded') {
       throw new Error(`HLT_SETTLED_SWAP_DRAIN_EXCEEDED:${settlement.fullySettledElapsedMs}`);
     }
-    if (evidence === 'tps-authority' && restart) {
+    if (evidence === 'diagnostic' || (evidence === 'tps-authority' && restart)) {
       const plan = createRustBilateralRestartPlan(hubIdentity.entityId, users, settlement.bilateralHeads);
-      writeFileSync(join(args.workDir, 'hlt-rust-bilateral-restart.json'), safeStringify(plan), { mode: 0o600, flag: 'wx' });
+      const filename = evidence === 'diagnostic' ? 'hlt-rust-probe-accounts.json' : 'hlt-rust-bilateral-restart.json';
+      writeFileSync(join(args.workDir, filename), safeStringify(plan), { mode: 0o600, flag: 'wx' });
     }
     if (target !== undefined) {
       assertSettledSwapTarget({
@@ -265,6 +281,7 @@ const runRustSameProductionSwapLoad = async (
       submitted: live.submittedSwapOrders,
       matched: live.matchedEconomicSwaps,
       evidence: live.evidence,
+      ...diagnostic,
       ...rateEvidence,
     })}`);
   } finally {
