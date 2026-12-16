@@ -87,29 +87,15 @@ fn derive_execution_fill(
     if tx.fill_ratio > MAX_SWAP_FILL_RATIO {
         return Err(rejected("SWAP_RESOLVE_FILL_RATIO_INVALID"));
     }
-    let execution_provided =
-        tx.execution_give_amount.is_some() || tx.execution_want_amount.is_some();
-    if execution_provided
-        && (tx.execution_give_amount.is_none() || tx.execution_want_amount.is_none())
-    {
-        return Err(rejected("SWAP_RESOLVE_EXECUTION_AMOUNTS_INCOMPLETE"));
-    }
-    if tx.fill_ratio > 0 && !execution_provided {
-        return Err(rejected("SWAP_RESOLVE_EXECUTION_AMOUNTS_REQUIRED"));
-    }
-    let limit_filled_give = (&canonical.quantized_give * BigInt::from(tx.fill_ratio))
-        / BigInt::from(MAX_SWAP_FILL_RATIO);
-    let limit_filled_want =
-        (&limit_filled_give * &canonical.quantized_want + &canonical.quantized_give - 1)
-            / &canonical.quantized_give;
-    let filled_give = tx
-        .execution_give_amount
-        .clone()
-        .unwrap_or(limit_filled_give);
-    let filled_want = tx
-        .execution_want_amount
-        .clone()
-        .unwrap_or(limit_filled_want);
+    let (filled_give, filled_want, execution_provided) =
+        match (&tx.execution_give_amount, &tx.execution_want_amount) {
+            (Some(give), Some(want)) => (give.clone(), want.clone(), true),
+            (None, None) if tx.fill_ratio == 0 => (0.into(), 0.into(), false),
+            (None, None) => return Err(rejected("SWAP_RESOLVE_EXECUTION_AMOUNTS_REQUIRED")),
+            (Some(_), None) | (None, Some(_)) => {
+                return Err(rejected("SWAP_RESOLVE_EXECUTION_AMOUNTS_INCOMPLETE"));
+            }
+        };
     let canonical_fill_ratio = if execution_provided {
         exact_fill_ratio_to_uint16(&derive_exact_fill_ratio(
             &canonical.quantized_give,
@@ -118,19 +104,19 @@ fn derive_execution_fill(
     } else {
         tx.fill_ratio
     };
-    let exact_ratio_provided = tx.fill_numerator.is_some() || tx.fill_denominator.is_some();
-    if exact_ratio_provided && (tx.fill_numerator.is_none() || tx.fill_denominator.is_none()) {
-        return Err(rejected("SWAP_RESOLVE_EXACT_RATIO_INCOMPLETE"));
-    }
-    if exact_ratio_provided {
-        let numerator = tx.fill_numerator.as_ref().expect("checked above");
-        let denominator = tx.fill_denominator.as_ref().expect("checked above");
-        let zero = BigInt::from(0);
-        if denominator <= &zero || numerator < &zero || numerator > denominator {
-            return Err(rejected("SWAP_RESOLVE_EXACT_RATIO_OUT_OF_RANGE"));
+    match (&tx.fill_numerator, &tx.fill_denominator) {
+        (None, None) => {}
+        (Some(numerator), Some(denominator)) => {
+            let zero = BigInt::from(0);
+            if denominator <= &zero || numerator < &zero || numerator > denominator {
+                return Err(rejected("SWAP_RESOLVE_EXACT_RATIO_OUT_OF_RANGE"));
+            }
+            if numerator * &canonical.quantized_give != &filled_give * denominator {
+                return Err(rejected("SWAP_RESOLVE_EXACT_RATIO_MISMATCH"));
+            }
         }
-        if numerator * &canonical.quantized_give != &filled_give * denominator {
-            return Err(rejected("SWAP_RESOLVE_EXACT_RATIO_MISMATCH"));
+        (Some(_), None) | (None, Some(_)) => {
+            return Err(rejected("SWAP_RESOLVE_EXACT_RATIO_INCOMPLETE"));
         }
     }
     Ok(ExecutionFill {

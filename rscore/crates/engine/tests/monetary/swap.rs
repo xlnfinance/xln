@@ -114,6 +114,52 @@ fn resolve(fee: u8) -> AccountTx {
 }
 
 #[test]
+fn swap_resolve_allows_omitted_amounts_only_for_cancellation() {
+    let base = resting_swap();
+    let apply = |ratio, want, numerator| {
+        let mut tx = resolve(0);
+        if let AccountTx::SwapResolve {
+            fill_ratio,
+            execution_give_amount,
+            execution_want_amount,
+            fill_numerator,
+            ..
+        } = &mut tx
+        {
+            *fill_ratio = ratio;
+            *execution_give_amount = None;
+            *execution_want_amount = want;
+            *fill_numerator = numerator;
+        }
+        SequentialAccountEngine::apply_with_context(&base, Side::Right, &tx, &market())
+            .expect("resolve disposition")
+    };
+    let cancelled = apply(0, None, None).committed().expect("pure cancellation");
+    assert_eq!(cancelled.state().swap_offer_count(), 0);
+    for id in [token(1), token(2)] {
+        let row = cancelled.state().delta(id).expect("cancelled row");
+        let initial = base.state().delta(id).expect("resting row");
+        assert_eq!(row.offdelta(), initial.offdelta());
+        assert_eq!(row.hold(Side::Left), &BigInt::from(0));
+    }
+    for (ratio, want, expected) in [
+        (0, None, "SWAP_RESOLVE_EXACT_RATIO_INCOMPLETE"),
+        (1, None, "SWAP_RESOLVE_EXECUTION_AMOUNTS_REQUIRED"),
+        (
+            1,
+            Some(1.into()),
+            "SWAP_RESOLVE_EXECUTION_AMOUNTS_INCOMPLETE",
+        ),
+    ] {
+        let result = apply(ratio, want, Some(0.into()));
+        let AccountVerdict::Rejected(reason) = result.verdict() else {
+            panic!("expected {expected}");
+        };
+        assert_eq!(reason.message(), expected);
+    }
+}
+
+#[test]
 fn swap_resolve_checks_final_net_want_amount_after_the_authorized_fee() {
     let base = resting_swap();
     let result =
