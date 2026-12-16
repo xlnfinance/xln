@@ -22,6 +22,7 @@ import {
   normalizeEntityId,
 } from '../../../utils/identity/entityReplica';
 import type { Runtime } from '../../../stores/runtimeStore';
+import type { HubDirectoryEntry } from '../../../utils/onboarding/hub-directory';
 
 export type HubProfileSeedResult = {
   ready: boolean;
@@ -259,6 +260,38 @@ export const hubDiscoveryJurisdictionKey = (value: unknown): string => {
   }
   return '';
 };
+
+type HubChoice = HubDiscoveryConnectionState & {
+  entityId: string;
+  name: string;
+  profile?: HubDiscoveryHub;
+  directory?: HubDirectoryEntry;
+};
+
+// The relay supplies reachability hints, never evidence for an Account dispute clock.
+export function hubDiscoveryChoices(
+  projection: HubDiscoveryProjection, owner: string, directory: readonly HubDirectoryEntry[],
+): HubChoice[] {
+  const choices = new Map<string, HubChoice>();
+  for (const profile of projection.localHubs) {
+    const id = normalizeHubEntityId(profile.entityId);
+    if (isSameEntityId(owner, id)) continue;
+    const { isConnected, isOpening } = projection.connectionByHubId.get(id) ?? profile;
+    choices.set(id, { entityId: id, name: profile.name, profile, isConnected, isOpening });
+  }
+  for (const entry of directory) {
+    const id = normalizeHubEntityId(entry.entityId);
+    if (!id || isSameEntityId(owner, id) || projection.committedRoles.get(id) === false) continue;
+    if (!projection.entityJurisdictionKey || hubDiscoveryJurisdictionKey(entry) !== projection.entityJurisdictionKey) continue;
+    const choice = choices.get(id);
+    if (choice) choice.directory = entry;
+    else choices.set(id, {
+      entityId: id, name: entry.name, directory: entry,
+      ...(projection.connectionByHubId.get(id) ?? { isConnected: false, isOpening: false }),
+    });
+  }
+  return [...choices.values()];
+}
 
 function findReplicaForEntity(
   replicas: Map<string, EntityReadView> | null | undefined,

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { hubDirectoryLabel, parseHubDirectory } from '../../../frontend/src/lib/utils/onboarding/hub-directory';
 import type { Stack } from './hosted';
 import { chooseFirstTestHub, firstTestHubs, settleStackDiscovery } from './stack-discovery';
 
@@ -57,4 +58,24 @@ test('retry uses a new discovery result and clears the prior failure', async () 
 
 test('successful discovery with no networks stays offline with no networks invented', async () => {
   expect(await settleStackDiscovery(Promise.resolve(null))).toEqual({ stack: null, error: null });
+});
+
+test('display all discovered hubs, recommend only a positive online USDC route and keep atomic amounts exact', () => {
+  const routing = { tokenId: 1, peers: 2, reachable: 3, outCapacity: '12000000000000000000000000', recommended: true };
+  const entry = { ...h1, metadata: { isHub: true, jurisdiction: h1 }, routing };
+  const [live, offline] = parseHubDirectory({ hubs: [
+    { ...entry, entityId: h2.entityId, online: false }, entry,
+  ] });
+  if (!live || !offline) throw new Error('missing hub');
+  expect(live.entityId).toBe(h1.entityId);
+  expect(hubDirectoryLabel(live)).toContain('Recommended · 2 direct · 3 within two hops');
+  expect(hubDirectoryLabel(live)).toContain('12,000,000,000,000,000,000 USDC');
+  expect(offline.routing?.recommended).toBe(false);
+  expect(hubDirectoryLabel(offline)).toBe('Offline');
+  for (const invalid of [{ peers: 0 }, { peers: 4 }, { peers: 1.1 }, { tokenId: 2 }, { outCapacity: '0' },
+    { outCapacity: '-1' }, { outCapacity: 1 }, { outCapacity: '1e12' }]) {
+    const [row] = parseHubDirectory({ hubs: [{ ...entry, routing: { ...routing, ...invalid } }] });
+    expect(row?.routing?.recommended).not.toBe(true);
+  }
+  expect(() => parseHubDirectory({ hubs: [entry, entry] })).toThrow('HUB_DIRECTORY_DUPLICATE');
 });

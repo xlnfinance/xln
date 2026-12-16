@@ -10,6 +10,8 @@ import {
   ensureHubOpenAccountProfileReady,
   getHubOpenAccountPermissionError,
   hubDiscoveryJurisdictionKey,
+  hubDiscoveryChoices,
+  emptyHubDiscoveryProjection,
   hubHasPublishedRuntimeRoute,
   isSameEntityId,
 } from '../../../frontend/src/lib/components/Entity/onboarding/hub-discovery-profile';
@@ -620,6 +622,32 @@ test('hub discovery projection marks uncommitted account as opening', () => {
   expect(projection.localHubs[0]?.isOpening).toBe(true);
 });
 
+test('relay discovery adds compatible rows and liveness but never supplies role evidence', () => {
+  const projection = emptyHubDiscoveryProjection();
+  projection.entityJurisdictionKey = hubDiscoveryJurisdictionKey(JURISDICTION);
+  const listed = { entityId: HUB, name: 'Listed', online: false, ...JURISDICTION };
+  const blocked = `0x${'66'.repeat(32)}`;
+  projection.committedRoles = new Map([[blocked, false]]);
+  const choices = hubDiscoveryChoices(projection, SOURCE, [
+    listed, { ...listed, entityId: SOURCE }, { ...listed, entityId: blocked },
+    { ...listed, entityId: `0x${'77'.repeat(32)}`, chainId: 1 },
+  ]);
+  expect(choices).toHaveLength(1);
+  expect(choices[0]?.profile).toBeUndefined();
+  expect(choices[0]?.directory?.online).toBe(false);
+  expect(projection.localHubs).toHaveLength(0);
+  const known = buildHubDiscoveryProjection({
+    entityId: SOURCE,
+    replicas: sourceEnv().state.eReplicas as never,
+    remoteHubs: [{ entityId: HUB, name: 'Known', runtimeId: RUNTIME, wsUrl: null, jurisdiction: JURISDICTION }],
+  });
+  const merged = hubDiscoveryChoices(known, SOURCE, [listed]);
+  expect(merged).toHaveLength(1);
+  expect(merged[0]?.name).toBe('Known');
+  expect(merged[0]?.directory?.online).toBe(false);
+  expect(merged[0]?.profile).toBe(known.localHubs[0]);
+});
+
 test('HubDiscoveryPanel renders a supplied projection instead of scanning eReplicas', () => {
   const source = readFileSync('frontend/src/lib/components/Entity/onboarding/HubDiscoveryPanel.svelte', 'utf8');
   const profile = readFileSync('frontend/src/lib/components/Entity/onboarding/hub-discovery-profile.ts', 'utf8');
@@ -635,7 +663,7 @@ test('HubDiscoveryPanel renders a supplied projection instead of scanning eRepli
   expect(source).toContain('adapterMode: $runtimeControllerHandle.mode');
   expect(source).toContain('authLevel: $runtimeControllerHandle.authLevel');
   expect(source).toContain('hubDiscoveryProjection.localHubs');
-  expect(source).toContain('projectedHubs = hubDiscoveryProjection.localHubs');
+  expect(source).toContain('hubDiscoveryChoices(hubDiscoveryProjection, entityId, directory)');
   expect(source).not.toContain('mergeHubs(');
   expect(source).not.toContain('let hubs:');
   expect(profile).toContain('profiles?: readonly GossipProfile[]');
@@ -646,16 +674,16 @@ test('HubDiscoveryPanel renders a supplied projection instead of scanning eRepli
   expect(source).toContain('buildHubOpenAccountRuntimeInput');
   expect(source).toContain('hubDiscoveryProjection.localHubs.find');
   expect(source).toContain('await submitRuntimeInput(buildHubOpenAccountRuntimeInput');
-  expect(source).toContain('{:else if entityId && canOpenHubAccount}');
+  expect(source).toContain('entityId && canOpenHubAccount && profile && hub.directory?.online !== false');
   expect(source).not.toContain("throw new Error('Environment not ready')");
   expect(source).not.toContain('const currentEnv = actionRuntimeEnv;\\n      if (!currentEnv)');
   expect(source).not.toContain('fetch(');
   expect(source).not.toContain('/api/hubs');
   expect(source).not.toContain('/api/gossip/profile');
-  expect(source).not.toContain('resolveConfiguredApiBase');
+  expect(source).toContain('loadHubDirectory(resolveConfiguredApiBase(window.location.origin), signal)');
   expect(source).not.toContain('Date.now');
   expect(source).not.toContain('setTimeout');
-  expect(source).not.toContain('AbortController');
+  expect(source).toContain('return () => lifetime.abort()');
   expect(source).not.toContain('enqueueAndProcess');
   expect(source).not.toContain('Read only');
   expect(source.includes(['Open Account requires', 'runtime access'].join(' full '))).toBe(false);

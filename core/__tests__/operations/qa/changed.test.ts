@@ -11,6 +11,9 @@ test('one shard owns each whole journey, including swap unlock and the two Bridg
     'core/account/swap/orders.ts', 'core/node/orchestrator/mesh/local-growth.ts',
     'ui/tests/e2e-swap-cancel.spec.ts', 'cli/xln.ts',
   ];
+  for (const path of ['core/entity/profile/hub-reach.ts', 'core/pathfinding/graph.ts', 'core/books/pay/payment-admission.ts']) {
+    expect(selectGroups([path]).local.map(g => g.name)).toEqual(['pay-react', 'pay-svelte', 'growth']);
+  }
   const all = selectGroups(paths);
   const first = selectGroups(paths, '1/2');
   const second = selectGroups(paths.toReversed(), '2/2');

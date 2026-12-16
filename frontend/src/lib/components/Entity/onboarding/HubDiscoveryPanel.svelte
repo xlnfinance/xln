@@ -3,7 +3,10 @@
   Compact sortable list with expandable details.
 -->
 <script lang="ts">
-import { asTokenId } from '@xln/core/protocol/units';
+  import { onMount } from 'svelte';
+  import { resolveConfiguredApiBase } from '../../../stores/xlnStore';
+  import { hubDirectoryLabel, loadHubDirectory, type HubDirectoryEntry } from '../../../utils/onboarding/hub-directory';
+  import { asTokenId } from '@xln/core/protocol/units';
   import type { RuntimeReplica, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
   import { errorLog } from '../../../stores/errorLogStore';
   import { runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
@@ -19,7 +22,7 @@ import { asTokenId } from '@xln/core/protocol/units';
     ensureHubOpenAccountProfileReady,
     getHubOpenAccountPermissionError,
     hubDiscoveryJurisdictionKey,
-    isSameEntityId,
+    hubDiscoveryChoices,
     normalizeHubEntityId,
     type HubDiscoveryHub,
     type HubDiscoveryProjection,
@@ -40,15 +43,33 @@ import { asTokenId } from '@xln/core/protocol/units';
 
   type Hub = HubDiscoveryHub;
 
-  // Sorted hubs (with live connection status from current account state)
-  $: projectedHubs = hubDiscoveryProjection.localHubs;
-  $: visibleHubs = projectedHubs.filter((hub) => !isSameEntityId(entityId, hub.entityId));
-  $: sortedHubs = visibleHubs
-    .map((hub) => ({
-      ...hub,
-      ...(hubDiscoveryProjection.connectionByHubId.get(normalizeHubEntityId(hub.entityId)) ?? {}),
-    }))
-    .sort((a, b) => compareStableText(a.name, b.name));
+  let directory: HubDirectoryEntry[] = [];
+  let loading = true;
+  let unavailable = false;
+  const lifetime = new AbortController();
+
+  async function refreshDirectory() {
+    loading = true;
+    unavailable = false;
+    try {
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(4_000)]);
+      const entries = await loadHubDirectory(resolveConfiguredApiBase(window.location.origin), signal);
+      if (!signal.aborted) directory = entries;
+    } catch {
+      if (!lifetime.signal.aborted) unavailable = true;
+    } finally {
+      loading = false;
+    }
+  }
+  onMount(() => {
+    void refreshDirectory();
+    return () => lifetime.abort();
+  });
+
+  $: sortedHubs = hubDiscoveryChoices(hubDiscoveryProjection, entityId, directory)
+    .sort((a, b) => Number(a.directory?.online === false) - Number(b.directory?.online === false)
+      || Number(!!b.directory?.routing?.recommended) - Number(!!a.directory?.routing?.recommended)
+      || compareStableText(a.name, b.name));
   $: openAccountPermissionError = getHubOpenAccountPermissionError({
     adapterMode: $runtimeControllerHandle.mode,
     authLevel: $runtimeControllerHandle.authLevel,
@@ -58,7 +79,7 @@ import { asTokenId } from '@xln/core/protocol/units';
     authLevel: $runtimeControllerHandle.authLevel,
   });
 
-  function hubConnectionState(hub: Hub & { isConnected?: boolean; isOpening?: boolean }): 'open' | 'opening' | 'closed' {
+  function hubConnectionState(hub: Pick<Hub, 'entityId' | 'isConnected' | 'isOpening'>): 'open' | 'opening' | 'closed' {
     const hubId = normalizeEntityId(hub.entityId);
     if (hub.isConnected) return 'open';
     if (hub.isOpening || connectingHubIds.has(hubId)) return 'opening';
@@ -88,7 +109,9 @@ import { asTokenId } from '@xln/core/protocol/units';
     if (!entityId) return;
 
     const hubId = normalizeEntityId(selectedHub.entityId);
-    if (connectingHubIds.has(hubId)) return;
+    const discoveryKey = hubDiscoveryProjection.discoveryKey;
+    const currentChoice = () => sortedHubs.find(row => row.entityId === hubId);
+    if (loading || currentChoice()?.directory?.online === false || connectingHubIds.has(hubId)) return;
     const projectedConnection = hubDiscoveryProjection.connectionByHubId.get(hubId);
     if (projectedConnection?.isConnected || projectedConnection?.isOpening) return;
 
@@ -130,6 +153,15 @@ import { asTokenId } from '@xln/core/protocol/units';
       // Preload signed gossip/runtime routing metadata first so the initial
       // openAccount does not sit in the local pending queue waiting for pubkey discovery.
       await requireHubReadyForOpenAccount(currentEnv, entityId, hub);
+
+      if (lifetime.signal.aborted || discoveryKey !== hubDiscoveryProjection.discoveryKey) return;
+      const latest = currentChoice();
+      if (latest?.isConnected || latest?.isOpening) return;
+      if (loading || !canOpenHubAccount || latest?.directory?.online === false ||
+          latest?.profile?.roleSource !== hub.roleSource ||
+          hubDiscoveryProjection.committedRoles.get(normalizedSourceEntityId) !== sourceIsHub) {
+        throw new Error('Hub availability changed. Refresh and try again.');
+      }
 
       await submitRuntimeInput(buildHubOpenAccountRuntimeInput({
         sourceEntityId: entityId,
@@ -175,8 +207,12 @@ import { asTokenId } from '@xln/core/protocol/units';
 <div class="hub-panel">
   <header class="panel-header">
     <div class="panel-copy">
-      <span class="panel-kicker">Counterparties</span>
+      <span class="panel-kicker">Payment hubs</span>
+      {#if unavailable}<small>Relay unavailable · showing last known hubs</small>{/if}
     </div>
+    <button class="expand-toggle" disabled={loading} on:click={refreshDirectory}>
+      <RefreshCw size={12} /> {loading ? 'Checking' : 'Refresh'}
+    </button>
   </header>
 
   {#if !entityId}
@@ -192,11 +228,12 @@ import { asTokenId } from '@xln/core/protocol/units';
 
   {#if sortedHubs.length === 0}
     <div class="empty-state">
-      <span>No counterparties found</span>
+      <span>{loading ? 'Checking available hubs…' : 'No compatible hubs found'}</span>
     </div>
   {:else}
     <div class="hub-cards">
       {#each sortedHubs as hub (hub.entityId)}
+        {@const profile = hub.profile}
         <article
           class="hub-card"
           class:connected={hub.isConnected}
@@ -208,9 +245,11 @@ import { asTokenId } from '@xln/core/protocol/units';
 
           <div class="hub-card-top">
             <button class="hub-primary" on:click={() => toggleExpand(hub.entityId)}>
-              <img src={hub.avatar} alt="" class="hub-avatar" />
+              {#if profile?.avatar}<img src={profile.avatar} alt="" class="hub-avatar" />{/if}
               <div class="hub-title">
                 <span class="hub-name">{hub.name}</span>
+                {#if hub.directory}<small>{hubDirectoryLabel(hub.directory)}</small>{/if}
+                {#if !profile && hub.directory?.online}<small>Waiting for a verified profile</small>{/if}
               </div>
             </button>
             <div class="hub-actions">
@@ -218,18 +257,14 @@ import { asTokenId } from '@xln/core/protocol/units';
                 <span class="connection-state"><Check size={12} /> Open</span>
               {:else if hub.isOpening || connectingHubIds.has(normalizeEntityId(hub.entityId))}
                 <span class="connection-state opening"><span class="opening-icon"><RefreshCw size={12} /></span> Opening</span>
-              {:else if entityId && canOpenHubAccount}
+              {:else if entityId && canOpenHubAccount && profile && hub.directory?.online !== false}
                 <button
                   class="btn-connect"
                   data-testid="hub-connect-button"
-                  on:click={() => connectToHub(hub)}
-                  disabled={connectingHubIds.has(normalizeEntityId(hub.entityId))}
+                  on:click={() => profile && connectToHub(profile)}
+                  disabled={loading}
                 >
-                  {#if connectingHubIds.has(normalizeEntityId(hub.entityId))}
-                    ...
-                  {:else}
-                    <Plus size={12} /> Connect
-                  {/if}
+                  <Plus size={12} /> Connect
                 </button>
               {/if}
               <button class="expand-toggle" on:click={() => toggleExpand(hub.entityId)}>
@@ -247,42 +282,46 @@ import { asTokenId } from '@xln/core/protocol/units';
             <div class="row-details">
               <div class="detail-grid">
                 <div class="detail">
-                  <span class="label">Fee</span>
-                  <span class="value">{formatFee(hub.metadata.fee)}</span>
-                </div>
-                <div class="detail">
-                  <span class="label">Peers</span>
-                  <span class="value">{hub.metadata.peerCount}</span>
-                </div>
-                <div class="detail">
                   <span class="label">Entity ID</span>
                   <span class="value mono">{hub.entityId.slice(0, 10)}...{hub.entityId.slice(-6)}</span>
                 </div>
-                <div class="detail">
-                  <span class="label">Runtime ID</span>
-                  <span class="value mono">{hub.runtimeId || '-'}</span>
-                </div>
-                <div class="detail">
-                  <span class="label">Description</span>
-                  <span class="value">{hub.metadata.description || '-'}</span>
-                </div>
-                <div class="detail">
-                  <span class="label">Website</span>
-                  <span class="value">{hub.metadata.website || '-'}</span>
-                </div>
-                <div class="detail">
-                  <span class="label">Direct WS</span>
-                  <span class="value mono">{hub.wsUrl || '-'}</span>
-                </div>
-                <div class="detail">
-                  <span class="label">Last Seen</span>
-                  <span class="value">{new Date(hub.lastSeen).toLocaleString()}</span>
-                </div>
+                {#if profile}
+                  <div class="detail">
+                    <span class="label">Fee</span>
+                    <span class="value">{formatFee(profile.metadata.fee)}</span>
+                  </div>
+                  <div class="detail">
+                    <span class="label">Peers</span>
+                    <span class="value">{hub.directory?.routing?.peers ?? profile.metadata.peerCount}</span>
+                  </div>
+                  <div class="detail">
+                    <span class="label">Runtime ID</span>
+                    <span class="value mono">{profile.runtimeId || '-'}</span>
+                  </div>
+                  <div class="detail">
+                    <span class="label">Description</span>
+                    <span class="value">{profile.metadata.description || '-'}</span>
+                  </div>
+                  <div class="detail">
+                    <span class="label">Website</span>
+                    <span class="value">{profile.metadata.website || '-'}</span>
+                  </div>
+                  <div class="detail">
+                    <span class="label">Direct WS</span>
+                    <span class="value mono">{profile.wsUrl || '-'}</span>
+                  </div>
+                  <div class="detail">
+                    <span class="label">Last Seen</span>
+                    <span class="value">{new Date(profile.lastSeen).toLocaleString()}</span>
+                  </div>
+                {/if}
               </div>
-              <details class="raw-details">
-                <summary>Raw Profile</summary>
-                <pre>{hub.raw}</pre>
-              </details>
+              {#if profile?.raw}
+                <details class="raw-details">
+                  <summary>Raw Profile</summary>
+                  <pre>{profile.raw}</pre>
+                </details>
+              {/if}
             </div>
           {/if}
         </article>
@@ -451,11 +490,14 @@ import { asTokenId } from '@xln/core/protocol/units';
     gap: 4px;
   }
 
+  .hub-title small { color: var(--hub-text-secondary); white-space: normal; line-height: 1.4; }
+
   .hub-name {
     font-weight: 700;
     color: var(--hub-text);
     font-size: 15px;
     letter-spacing: 0.01em;
+    overflow-wrap: anywhere;
     transition: color 0.15s ease;
   }
 

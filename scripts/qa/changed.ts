@@ -19,6 +19,7 @@ type Group = {
   grep?: string;
 };
 
+const mesh = /^(core\/(pathfinding\/|entity\/profile\/|books\/pay\/)|frontend\/src\/lib\/utils\/onboarding\/hub-directory\.ts)/;
 const pay = /^(core\/.*(htlc|payment|paybook)|frontend\/src\/lib\/.*(xlnInvoice|paymentTerminalMonitor))/i;
 const swap = /^core\/.*(swap|orderbook|market-maker)/i;
 const stand = /^(core\/scripts\/operations\/production\/(local-prod-smoke|browser\/wallet-gate)\.ts|scripts\/operations\/start-server\.sh)$/;
@@ -26,9 +27,9 @@ const timeoutMs = 60_000;
 // A file that writes state for a later test (notably swap + unlock) is indivisible.
 const groups: Group[] = [
   { name: 'pay-react', ui: 'react', files: ['e2e-payment.spec.ts'], grep: 'a stranger pays',
-    paths: [pay, /^ui\/(src\/.*(payment|\/pay\.|receive|invoice|scansheet)|tests\/payment-evidence)/i] },
+    paths: [mesh, pay, /^ui\/(src\/.*(payment|\/pay\.|receive|invoice|scansheet)|tests\/payment-evidence)/i] },
   { name: 'pay-svelte', ui: 'svelte', files: ['e2e-svelte-pay.spec.ts'],
-    paths: [pay, /^frontend\/src\/.*(payments?\/|paymentpanel|receivepanel)/i] },
+    paths: [mesh, pay, /^frontend\/src\/.*(payments?\/|paymentpanel|receivepanel)/i] },
   { name: 'bridge', ui: 'react', files: ['e2e-bridge-login.spec.ts', 'e2e-bridge-shop.spec.ts'],
     paths: [stand, /^custody\/(login\/|shop|server\.ts|static\/(shop\/|app\.js|index\.html))/,
       /^ui\/(tests\/bridge\.ts|src\/.*(xlnlogin|scansheet|\/pay\.tsx))|\/xlnInvoice\.ts$/i] },
@@ -39,7 +40,7 @@ const groups: Group[] = [
   { name: 'swap-svelte', ui: 'svelte', files: ['e2e-svelte-swap-notification.spec.ts'],
     paths: [swap, /^frontend\/src\/.*(swap|orderbook)/i] },
   { name: 'growth', ui: 'growth', files: [],
-    paths: [stand, /^core\/(node\/(orchestrator|watchtower)\/|.*\/(local-growth|hub-reach))/] },
+    paths: [mesh, stand, /^core\/(node\/(orchestrator|watchtower)\/|.*\/(local-growth|hub-reach))/] },
 ];
 
 export function selectGroups(paths: string[], shard = '1/1') {

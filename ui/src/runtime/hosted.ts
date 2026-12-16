@@ -1,3 +1,4 @@
+import { loadHubDirectory, type HubDirectoryEntry } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { asTokenId } from '@xln/core/protocol/units';
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { assertDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
@@ -52,15 +53,7 @@ export type StackJurisdiction = {
   entityRegistryDeploymentBlock: number;
   contracts: { account: string; depository: string; entityRegistry: string; clauseEvaluator: string };
 };
-export type StackHub = {
-  entityId: string;
-  name: string;
-  online: boolean;
-  jurisdictionName?: string;
-  chainId?: number;
-  depositoryAddress?: string;
-  routing?: { peers: number; reachable: number; recommended: boolean };
-};
+export type StackHub = HubDirectoryEntry;
 /** `jurisdiction` is the primary (the entity's home chain); `jurisdictions` lists every active chain, primary first. */
 export type Stack = {
   apiBase: string;
@@ -227,37 +220,11 @@ export async function detectStack(apiBase: string = window.location.origin): Pro
   if (!jurisdiction) return null;
   stackJurisdictionsCache.set(apiBase, jurisdictions);
   // Clearing a retired testnet is reported once, so it runs only when nothing after it can fail on I/O.
-  const payload = await fetchApi(apiBase, '/api/hubs?includeOffline=1');
+  const hubs = await loadHubDirectory(apiBase, AbortSignal.timeout(8_000));
   const preflight = await reconcileRetiredTestnetPayload(jurisdictionsPayload, {
     development: import.meta.env.DEV,
     hostname: window.location.hostname,
   });
-  if (!Array.isArray(payload['hubs'])) throw new Error('HUBS_RESPONSE_INVALID');
-  const hubs: StackHub[] = payload['hubs']
-    .map(raw => asRecord(raw))
-    .filter(hub => typeof hub['entityId'] === 'string')
-    .map(hub => {
-      const meta = asRecord(hub['metadata']);
-      const jur = asRecord(meta['jurisdiction']);
-      const route = asRecord(hub['routing']);
-      const peers = route['peers'];
-      const reachable = route['reachable'];
-      const measured = route['tokenId'] === USDC &&
-        typeof peers === 'number' && Number.isSafeInteger(peers) && peers >= 0 &&
-        typeof reachable === 'number' && Number.isSafeInteger(reachable) && reachable >= peers;
-      const jurisdictionName = typeof jur['name'] === 'string' && jur['name'].trim() ? jur['name'].trim() : undefined;
-      const chainId = typeof jur['chainId'] === 'number' && Number.isSafeInteger(jur['chainId']) ? jur['chainId'] : undefined;
-      return {
-        entityId: String(hub['entityId']).toLowerCase(),
-        name: String(hub['name'] || 'Hub'),
-        online: hub['online'] === true,
-        ...(measured ? { routing: { peers, reachable, recommended: hub['online'] === true && peers > 0 && route['recommended'] === true } } : {}),
-        ...(typeof jur['depositoryAddress'] === 'string' ? { depositoryAddress: jur['depositoryAddress'] } : {}),
-        ...(jurisdictionName ? { jurisdictionName } : {}),
-        ...(chainId !== undefined ? { chainId } : {}),
-      };
-    })
-    .sort((left, right) => Number(right.online) - Number(left.online));
   return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, hubs, preflight };
 }
 

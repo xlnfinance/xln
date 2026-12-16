@@ -2,20 +2,26 @@ import {
   getHubOpeningCredit,
   readSavedCollateralPolicy,
 } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
+import {
+  hubDirectoryLabel,
+  loadHubDirectory,
+  type HubDirectoryEntry,
+} from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { hasTokenUsdRate } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Sheet } from '../Sheet';
 import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
-import { accountDisputeConfig, gossipProfile } from '../../runtime/financial/roles';
+import { accountDisputeConfig, accountRoleEvidence, gossipProfile } from '../../runtime/financial/roles';
 import { collateralPolicyInputs } from '../../runtime/financial/collateral-policy';
 import { parseAmount, shortId, amountInputText } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { WalletView } from '../../runtime/views';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead, useSubmission } from '../../runtime/hooks';
-import { getEmbeddedEnv } from '../../runtime/adapter';
+import { getAdapter, getEmbeddedEnv, requireAdapter } from '../../runtime/adapter';
+import { resolveApiBase } from '../../runtime/http';
 import { accountOpenedOrPending } from '../../runtime/hosted';
 import { prepareAccountRoutes } from '../../runtime/account-routes';
 import { getXLN } from '../../runtime/xln-loader';
@@ -25,11 +31,28 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   const toast = useApp(s => s.toast);
   const selectedTokenId = useApp(s => s.selectedTokenId);
   const [targetId, setTargetId] = useState('');
+  const apiBase = resolveApiBase();
+  const [directory, setDirectory] = useState<HubDirectoryEntry[] | null | undefined>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setDirectory(null);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(4_000)]);
+    void loadHubDirectory(apiBase, signal).then(
+      entries => {
+        if (!controller.signal.aborted) setDirectory(entries);
+      },
+      () => {
+        if (!controller.signal.aborted) setDirectory(undefined);
+      },
+    );
+    return () => controller.abort();
+  }, [apiBase]);
   const peerRead = useAdapterRead<RuntimeAdapterEntitySummary[]>(
     /^0x[0-9a-f]{64}$/.test(targetId) ? 'entities' : null,
     { entityId: targetId },
   );
-  const summaries = peerRead.data ?? wallet.summaries;
+  const target = peerRead.data?.find(summary => summary.entityId.toLowerCase() === targetId);
+  const verifiedHub = target?.isHub === true;
   const [typedCredit, setTypedCredit] = useState<string | null>(null);
   const [policy] = useState(readSavedCollateralPolicy);
   const [autoCollateral, setAutoCollateral] = useState(policy.mode === 'autopilot');
@@ -38,30 +61,46 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   const meta = getTokenMeta(selectedTokenId);
   // Dollars on this device, token units in the signed Account: derived on render, since the catalog loads late.
   const limits = { ...collateralPolicyInputs(policy, selectedTokenId, meta.decimals), ...edited };
-  const hubCredit = wallet.hubs.has(targetId) && hasTokenUsdRate(selectedTokenId) ? getHubOpeningCredit(selectedTokenId) : 0n;
-  const creditText = typedCredit ?? (targetId ? amountInputText(hubCredit, meta.decimals) : '');
+  const hubCredit = verifiedHub && hasTokenUsdRate(selectedTokenId) ? getHubOpeningCredit(selectedTokenId) : 0n;
+  const creditText = typedCredit ?? (target ? amountInputText(hubCredit, meta.decimals) : '');
   const existing = new Set(wallet.accounts.map(account => account.counterpartyId));
   const jurisdiction = wallet.frame?.activeEntity?.core.config.jurisdiction;
-  const targetJurisdiction = summaries.find(summary => summary.entityId.toLowerCase() === targetId)?.jurisdiction;
-  const compatibleTarget = sameJurisdictionIdentity(jurisdiction, targetJurisdiction);
-  const candidates = wallet.summaries
-    .filter(summary => sameJurisdictionIdentity(jurisdiction, summary.jurisdiction))
-    .map(summary => summary.entityId.toLowerCase())
-    .filter(id => id && id !== wallet.entityId && !existing.has(id));
+  const hubs = new Map(
+    (directory ?? [])
+      .filter(entry => sameJurisdictionIdentity(jurisdiction, entry))
+      .map(entry => [entry.entityId.toLowerCase(), entry]),
+  );
+  const candidates = [
+    ...new Set([
+      ...hubs.keys(),
+      ...wallet.summaries
+        .filter(summary => sameJurisdictionIdentity(jurisdiction, summary.jurisdiction))
+        .map(summary => summary.entityId.toLowerCase()),
+    ]),
+  ]
+    .filter(id => id && id !== wallet.entityId && !existing.has(id))
+    .sort((a, b) => Number(hubs.get(a)?.online === false) - Number(hubs.get(b)?.online === false));
+  const expectsHub = hubs.has(targetId) || wallet.hubs.has(targetId);
+  const offline = hubs.get(targetId)?.online === false;
+  const compatibleTarget = sameJurisdictionIdentity(jurisdiction, target?.jurisdiction);
+  const canOpen =
+    compatibleTarget &&
+    !offline &&
+    (!expectsHub || verifiedHub) &&
+    targetId !== wallet.entityId &&
+    !existing.has(targetId) &&
+    directory !== null;
 
   const openAccount = async (): Promise<void> => {
     if (!wallet.entityId || !wallet.signerId || !targetId) return;
-    if (!compatibleTarget) {
-      toast('Choose a counterparty in the same jurisdiction and contract stack.', 'danger');
-      return;
-    }
+    if (!canOpen) return;
     await submit('open', async () => {
       if (meta.verified !== true) throw new Error('Token metadata unavailable from Depository');
       const creditAmount = creditText.trim() ? parseAmount(creditText, meta.decimals) : 0n;
       // Same optional policy the SvelteKit hub onboarding attaches: the hub tops up
       // collateral on its own once the soft limit is crossed, up to the hard limit.
       let rebalancePolicy: { r2cRequestSoftLimit: bigint; hardLimit: bigint; maxAcceptableFee: bigint } | null = null;
-      if (autoCollateral && wallet.hubs.has(targetId)) {
+      if (autoCollateral && verifiedHub) {
         const r2cRequestSoftLimit = parseAmount(limits.soft || '0', meta.decimals);
         const hardLimit = parseAmount(limits.hard || '0', meta.decimals);
         const maxAcceptableFee = parseAmount(limits.fee || '0', meta.decimals);
@@ -69,22 +108,28 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
           throw new Error('Soft limit must be positive and the hard limit at least as large');
         rebalancePolicy = { r2cRequestSoftLimit, hardLimit, maxAcceptableFee };
       }
-      // A hub answers a dispute in an hour and a person in a day. The pair is
-      // signed into the Account and can never be renegotiated, so it is derived
-      // from both parties' committed or gossiped roles; an unknown role refuses
-      // the proposal instead of granting the counterparty a day it is not owed.
-      const disputeConfig = accountDisputeConfig({
-        entityId: wallet.entityId,
-        counterpartyId: targetId,
-        summaries,
-      });
+      const adapter = requireAdapter();
       // The wallet host may already be opening its first hub Account; a second
       // open for the same pair would only be rejected by the Entity.
       const env = getEmbeddedEnv();
       if (env) {
         await prepareAccountRoutes(await getXLN(), env, [targetId]);
-        if (getEmbeddedEnv() !== env) throw new Error('Wallet changed. Reopen the account form.');
       }
+      // Directory rows are discovery hints. Recheck the signed role after route
+      // preparation because the dispute windows persist for the account's life.
+      const summaries = await adapter.read<RuntimeAdapterEntitySummary[]>('entities', { entityId: targetId });
+      if (getAdapter() !== adapter || getEmbeddedEnv() !== env)
+        throw new Error('Wallet changed. Reopen the account form.');
+      const peer = summaries.find(row => row.entityId.toLowerCase() === targetId);
+      const pair = { entityId: wallet.entityId, counterpartyId: targetId, summaries };
+      if (
+        peer?.isHub !== verifiedHub ||
+        !sameJurisdictionIdentity(jurisdiction, peer.jurisdiction) ||
+        accountRoleEvidence(pair).counterpartyRoleEvidence.isHub !== verifiedHub
+      ) {
+        throw new Error('Counterparty profile changed. Check its role and network before opening.');
+      }
+      const disputeConfig = accountDisputeConfig(pair);
       if (env && accountOpenedOrPending(env, wallet.entityId, targetId)) {
         toast('An account with this counterparty is already open or being opened.');
         onClose();
@@ -117,8 +162,10 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
     const metadata = gossipProfile(id)?.metadata;
     if (!metadata) return 'terms not published yet';
     const parts: string[] = [];
-    if (Number.isFinite(metadata.routingFeePPM)) parts.push(`${metadata.routingFeePPM / 10_000}% fee to route a payment`);
-    if (Number.isSafeInteger(metadata.swapTakerFeeBps)) parts.push(`${Number(metadata.swapTakerFeeBps) / 100}% fee per swap`);
+    if (Number.isFinite(metadata.routingFeePPM))
+      parts.push(`${metadata.routingFeePPM / 10_000}% fee to route a payment`);
+    if (Number.isSafeInteger(metadata.swapTakerFeeBps))
+      parts.push(`${Number(metadata.swapTakerFeeBps) / 100}% fee per swap`);
     const jurisdiction = String(metadata.jurisdiction?.name || '').trim();
     if (jurisdiction) parts.push(`on ${jurisdiction}`);
     return parts.length > 0 ? parts.join(' · ') : 'terms not published yet';
@@ -128,28 +175,42 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
     <Sheet title="Open account" onClose={onClose}>
       <div className="field">
         <span className="field-label">Counterparty</span>
-        {candidates.map(id => (
-          <button
-            key={id}
-            type="button"
-            className={`picker-option${targetId === id ? ' active' : ''}`}
-            style={{ padding: '10px 10px' }}
-            onClick={() => chooseTarget(id)}
-          >
-            <span className="t">
-              {wallet.names.get(id) || 'Entity'}
-              {wallet.hubs.has(id) ? <span className="chip hub">hub</span> : null}
-            </span>
-            <span className="hash">{shortId(id, 10, 6)}</span>
-            {/* What actually decides who to open an account with: what they
-						    charge to route and to take a swap, and where they are. */}
-            <span className="s">{counterpartyTerms(id)}</span>
-          </button>
-        ))}
+        {directory === null && (
+          <span className="note" role="status">
+            Checking hub availability…
+          </span>
+        )}
+        {directory === undefined && (
+          <span className="note" role="status">
+            Hub availability unknown. Showing local profiles.
+          </span>
+        )}
+        {candidates.map(id => {
+          const hub = hubs.get(id);
+          return (
+            <button
+              key={id}
+              type="button"
+              className={`picker-option${targetId === id ? ' active' : ''}`}
+              style={{ padding: '10px 10px' }}
+              disabled={hub?.online === false || busy !== null}
+              onClick={() => chooseTarget(id)}
+            >
+              <span className="t">
+                {hub?.name || wallet.names.get(id) || 'Entity'}
+                {hub || wallet.hubs.has(id) ? <span className="chip hub">hub</span> : null}
+              </span>
+              <span className="hash">{shortId(id, 10, 6)}</span>
+              {hub && <span className="s">{hubDirectoryLabel(hub)}</span>}
+              <span className="s">{counterpartyTerms(id)}</span>
+            </button>
+          );
+        })}
         <input
           className="input mono"
           placeholder="or paste an entity id, 0x…"
           value={targetId}
+          disabled={busy !== null}
           onChange={event => chooseTarget(event.target.value.trim().toLowerCase())}
           spellCheck={false}
           data-testid="open-account-target"
@@ -165,7 +226,15 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
           {peerRead.error}
         </p>
       ) : null}
-      {targetId && !compatibleTarget && !peerRead.loading ? (
+      {offline ? (
+        <p className="note" role="alert">
+          This hub is offline.
+        </p>
+      ) : target && expectsHub && !verifiedHub ? (
+        <p className="note" role="alert">
+          The signed profile does not confirm the hub role.
+        </p>
+      ) : targetId && !compatibleTarget && !peerRead.loading && !peerRead.error ? (
         <p className="note" role="alert">
           Choose a counterparty in the same jurisdiction and contract stack. Unknown networks cannot be verified.
         </p>
@@ -190,7 +259,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
           </p>
         ) : null}
       </div>
-      {wallet.hubs.has(targetId) ? (
+      {verifiedHub ? (
         <div className="field">
           <label className="setting" style={{ padding: '6px 0', cursor: 'pointer' }}>
             <span className="t">Automatic collateral from the hub</span>
@@ -237,7 +306,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       <button
         type="button"
         className="btn"
-        disabled={!commandReady || !/^0x[0-9a-f]{64}$/.test(targetId) || !compatibleTarget || meta.verified !== true || busy !== null}
+        disabled={!commandReady || !canOpen || meta.verified !== true || busy !== null}
         onClick={() => void openAccount()}
         data-testid="open-account-submit"
       >

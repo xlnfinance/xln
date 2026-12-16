@@ -1,3 +1,4 @@
+import { hubDirectoryLabel } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { Icon } from './Icons';
 import { ShellSwitcher } from './ShellSwitcher';
 import { useApp, type VaultMeta } from '../runtime/store';
@@ -22,6 +23,7 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, testHubs, 
   const activeId = useApp(s => s.activeVaultId);
   const removeVault = useApp(s => s.removeVault);
   const selected = vaults.find(vault => vault.id === activeId) ?? vaults[0];
+  const chosenHub = testHubs.find(hub => hub.entityId === testHubId);
   const others = vaults.filter(vault => vault.id !== selected?.id);
   const selectedIsTest = selected?.kind === 'test';
   return (
@@ -130,16 +132,11 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, testHubs, 
               <option value="">Automatic</option>
               {testHubs.map(hub => (
                 <option key={hub.entityId} value={hub.entityId} disabled={!hub.online}>
-                  {hub.name} · {hub.entityId.slice(-8)}{hub.online ? '' : ' · offline'}
+                  {hub.name} · {hub.entityId.slice(-8)}{!hub.online ? ' · offline' : hub.routing?.recommended ? ' · recommended' : ''}
                 </option>
               ))}
             </select>
-            {testHubs.filter(hub => hub.entityId === testHubId && hub.routing).map(hub => (
-              <small key={hub.entityId} data-testid="gate-hub-reach">
-                {hub.routing?.recommended ? 'Recommended · ' : ''}{hub.routing?.peers} direct · {hub.routing?.reachable} within two hops.
-                {' '}Based on online hubs and advertised USDC capacity. Reported by the relay.
-              </small>
-            ))}
+            {chosenHub && <small data-testid="gate-hub-reach">{hubDirectoryLabel(chosenHub)}</small>}
           </label>
         )}
         <div className="gate-shell-foot">
