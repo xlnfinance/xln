@@ -329,8 +329,8 @@ export function AccountDetail() {
 										<span className="v num" style={{ color: safety.owedUsd > 0 ? 'var(--debt)' : undefined }}>{formatUsd(safety.owedUsd)}</span>
 									</div>
 									<div className="kv">
-										<span className="k">Answer window</span>
-										<span className="v num">{formatDuration(safety.theirResponseSeconds)}</span>
+										<span className="k">Exit without their help takes</span>
+										<span className="v num">{formatDuration(safety.ourResponseSeconds + safety.theirResponseSeconds)}</span>
 									</div>
 								</>
 							);
