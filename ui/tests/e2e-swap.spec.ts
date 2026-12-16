@@ -7,7 +7,7 @@ import type { RuntimeAdapterSwapHistoryPage } from '../../core/node/api/runtime-
 import { expectDollarScale } from './balance-scale';
 import { enterStack, reopenStack, type StackWallet } from './stack';
 
-import { readAccount, readOrders, type DebugWindow } from './swap-evidence';
+import { readAccount, readOrders, readTicket, ticketAtBestLevel, type DebugWindow } from './swap-evidence';
 
 const directory = process.env['XLN_SWAP_E2E_DIR'] ?? '/tmp/xln-swap-e2e';
 
@@ -55,18 +55,11 @@ test(
     await page.getByTestId('home-swap').click();
     const book = page.getByTestId('orderbook').locator('visible=true').first();
     await expect(book).toHaveAttribute('data-status', 'live', { timeout: 15_000 });
-    const bestAsk = book.locator('.bk-row.ask').last();
-    await expect(bestAsk).toBeVisible();
-    await bestAsk.click();
-    const feeRow = page.locator('.kv').filter({ hasText: 'Hub fee' });
-    await expect(feeRow).toContainText('bps');
-    const feeMatch = (await feeRow.innerText()).match(/(\d+) bps/);
-    if (!feeMatch?.[1]) throw new Error('Published swap fee unavailable');
-    const ticket = {
-      give: parseUnits(await page.getByTestId('swap-give').inputValue(), 6).toString(),
-      want: parseUnits(await page.getByTestId('swap-want').inputValue(), 18).toString(),
-      feeBps: Number(feeMatch[1]),
-    };
+    const hubFee = page.getByTestId('swap-hub-fee');
+    await ticketAtBestLevel(page, 'ask');
+    const feeBps = Number(await hubFee.getAttribute('data-fee-bps'));
+    await expect(hubFee).toContainText(`${feeBps / 100}%`);
+    const ticket = { ...await readTicket(page, 'ask'), feeBps };
     const quote = await page.evaluate(async amounts => {
       const debug = (window as DebugWindow).__xln;
       if (!debug) throw new Error('Wallet diagnostics unavailable');
@@ -83,7 +76,7 @@ test(
     expect(BigInt(quote.give)).toBeLessThanOrEqual(BigInt(before.usdc));
     expect(BigInt(quote.want)).toBeGreaterThan(0n);
     const submit = page.getByTestId('swap-submit');
-    await expect(page.getByText(/Placing this order also prepares incoming capacity/)).toBeVisible();
+    await expect(page.getByText(/To receive this, you let .* owe you up to/)).toBeVisible();
     await expect(submit).toBeEnabled();
     const preparedAccount = await readAccount(page, hubId);
     // Preview and invalid edits must not silently grant credit. The one Swap
@@ -105,11 +98,10 @@ test(
     const giveInput = page.getByTestId('swap-give');
     const validGive = await giveInput.inputValue();
     const overCapacity = formatUnits(BigInt(preparedAccount.usdcSpendable) + 1_000_000n, 6);
-    for (const invalidGive of ['0', 'invalid', overCapacity]) {
+    for (const [invalidGive, reason] of [['0', 'Enter how much USDC'], ['invalid', 'Enter a valid amount'], [overCapacity, 'Exceeds what you can send']] as const) {
       await giveInput.fill(invalidGive);
       await expect(submit).toBeDisabled();
-      if (invalidGive === overCapacity)
-        await expect(page.getByText('Exceeds what you can send', { exact: true })).toBeVisible();
+      await expect(page.getByTestId('swap-disabled-reason')).toContainText(reason);
       const rejected = await readAccount(page, hubId);
       expect(rejected.usdc).toBe(preparedAccount.usdc);
       expect(rejected.weth).toBe(preparedAccount.weth);

@@ -63,6 +63,10 @@ export const LENDING_TERMS: Array<{ id: TermId; label: string }> = [
 	{ id: '1m', label: '1 month' },
 ];
 
+export const termLabel = (id: TermId): string => LENDING_TERMS.find(entry => entry.id === id)?.label ?? id;
+
+export const percentOf = (bps: number): string => `${(bps / 100).toFixed(2)}%`;
+
 export type LendingSavings = {
 	positionId: string;
 	hubEntityId: string;
@@ -80,6 +84,7 @@ export type LendingSavings = {
 
 export type LendingLoan = {
 	loanId: string;
+	requestId: string;
 	hubEntityId: string;
 	borrowerEntityId: string;
 	tokenId: number;
@@ -192,6 +197,7 @@ export function decodeLendingState(
     })),
     loans: loans.map(loan => ({
       loanId: String(loan['loanId'] || ''),
+      requestId: String(loan['requestId'] || ''),
       hubEntityId: String(loan['hubEntityId'] || ''),
       borrowerEntityId: String(loan['borrowerEntityId'] || ''),
       tokenId: Number(loan['tokenId'] || 0),

@@ -5,7 +5,7 @@ import { expect, type Page, type TestInfo, type Request } from '../../global-set
 import { parseUnits } from 'ethers';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { deriveSwapFillPolicyFee } from '../../../core/account/swap/swap-net-authorization';
-import { readAccount, readOrders, expectDeliveryDrained, type DebugWindow } from '../../../ui/tests/swap-evidence';
+import { readAccount, readOrders, expectDeliveryDrained, readTicket, ticketAtBestLevel, type DebugWindow } from '../../../ui/tests/swap-evidence';
 import { API_BASE_URL } from '../e2e-baseline';
 
 /** One actual book click must bind the ticket, signed fill, balances and both Account owners. */
@@ -58,15 +58,10 @@ export async function executeBookFill(
   const displayedPrice = await ask.locator('.bk-price').innerText();
   const priceTicks = parseUnits(displayedPrice.replaceAll(',', ''), 4);
   expect(priceTicks).toBeGreaterThan(0n);
-  await ask.click();
+  await ticketAtBestLevel(page, side);
   const giveTokenId = side === 'ask' ? 1 : 2;
   const wantTokenId = side === 'ask' ? 2 : 1;
-  const ticket = {
-    giveTokenId,
-    wantTokenId,
-    give: parseUnits(await page.getByTestId('swap-give').inputValue(), side === 'ask' ? 6 : 18).toString(),
-    want: parseUnits(await page.getByTestId('swap-want').inputValue(), side === 'ask' ? 18 : 6).toString(),
-  };
+  const ticket = { giveTokenId, wantTokenId, ...await readTicket(page, side) };
   const prepared = await page.evaluate(async amounts => {
     const debug = (window as DebugWindow).__xln;
     if (!debug) throw new Error('SWAP_DIAGNOSTICS_MISSING');
@@ -85,11 +80,9 @@ export async function executeBookFill(
     };
   }, ticket);
   expect(prepared.priceTicks).toBe(String(priceTicks));
-  await expect(page.locator('.kv').filter({ hasText: 'Limit price' })).toContainText(displayedPrice);
-  const feeText = await page.locator('.kv').filter({ hasText: 'Hub fee' }).innerText();
-  const feeMatch = feeText.match(/(\d+) bps/);
-  if (!feeMatch?.[1]) throw new Error('SWAP_FEE_POLICY_MISSING');
-  const feeBps = Number(feeMatch[1]);
+  expect(parseUnits(await page.getByTestId('swap-limit-price').inputValue(), 4)).toBe(priceTicks);
+  const feeBps = Number(await page.getByTestId('swap-hub-fee').getAttribute('data-fee-bps'));
+  expect(feeBps).toBeGreaterThan(0);
   const before = await readAccount(page, hubId);
   const priorOrders = await readOrders(page, hubId);
   const priorIds = new Set(priorOrders.items.map(order => order.offerId));

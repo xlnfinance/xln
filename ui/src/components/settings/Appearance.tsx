@@ -3,7 +3,9 @@ import { Bar } from '../Bars';
 import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
 import { ACCENTS, MATERIALS, NUMBER_FONTS, RISK_COLORS } from '../../runtime/design';
-import { TOUR_STEPS } from '../../tour/steps';
+import { FIRST_STEPS } from '../../tour/first-steps';
+import { openTourStep, restartTour, setTourActive, useTourProgress } from '../../tour/progress';
+import { MORE_LESSONS } from '../../tour/steps';
 
 export function Appearance() {
   const navigate = useNavigate();
@@ -15,8 +17,7 @@ export function Appearance() {
   const design = useApp(s => s.design);
   const setDesign = useApp(s => s.setDesign);
   const setTheme = useApp(s => s.setTheme);
-  const tour = useApp(s => s.tour);
-  const setTour = useApp(s => s.setTour);
+  const tour = useTourProgress();
   return (
     <>
       <div className="sect">
@@ -200,51 +201,43 @@ export function Appearance() {
       </div>
 
       <div className="sect">
-        <h3 className="caps">Tour</h3>
+        <h3 className="caps">Tutorial</h3>
       </div>
       <div className="setting first">
         <div>
-          <div className="t">Guided tour</div>
+          <div className="t">First steps</div>
           <div className="s">
-            {tour.completed
-              ? 'Completed on this device, across wallets. Replay any time.'
-              : tour.index > 0
-                ? `Paused at step ${tour.index + 1}.`
-                : 'Credit, payments, swaps, collateral, exit by dispute, proofs: about five minutes on a live sandbox.'}
+            {tour.done.length > 0
+              ? `${tour.done.length} of ${FIRST_STEPS.length} done in this wallet.`
+              : 'Get test money, pay, ask for money, swap, read a receipt and save a backup.'}
           </div>
         </div>
         <span className="segc">
-          {tour.index > 0 && !tour.completed ? (
-            <button type="button" onClick={() => setTour({ active: true })} data-testid="tour-resume">
+          {tour.step !== 'faucet' ? (
+            <button type="button" onClick={() => setTourActive(true)} data-testid="tour-resume">
               Resume
             </button>
           ) : null}
           <button
             type="button"
             onClick={() => {
-              setTour({ active: true, index: 0, completed: false });
+              restartTour();
               navigate('/');
             }}
             data-testid="tour-replay"
           >
-            {tour.completed || tour.index > 0 ? 'Replay' : 'Start'}
+            {tour.step !== 'faucet' ? 'Start again' : 'Start'}
           </button>
         </span>
       </div>
       <div className="setting">
         <div>
-          <div className="t">Start from a chapter</div>
-          <div className="s">Choose a guide topic. You control every wallet action.</div>
+          <div className="t">More lessons</div>
+          <div className="s">Savings, loans, networks, companies and disputes. You control every wallet action.</div>
         </div>
         <span className="chips tour-chapters">
-          {TOUR_STEPS.map((entry, index) => (
-            <button
-              key={entry.title}
-              type="button"
-              className={tour.active && tour.index === index ? 'active' : ''}
-              onClick={() => setTour({ active: true, index })}
-              data-testid={`tour-chapter-${entry.title.toLowerCase().replace(/\s+/g, '-')}`}
-            >
+          {MORE_LESSONS.map(entry => (
+            <button key={entry.id} type="button" onClick={() => openTourStep(entry.id)} data-testid={`tour-chapter-${entry.id}`}>
               {entry.title}
             </button>
           ))}

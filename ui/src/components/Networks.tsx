@@ -6,6 +6,7 @@ import { CONTRACT_FIELDS, connectNetwork, replaceNetworkRpc, type NetworkDraft }
 import { useApp } from '../runtime/store';
 import { NetworkRpcControls } from './NetworkRpcControls';
 import { CopyId } from './CopyId';
+import { ErrorText } from './ErrorText';
 
 const INITIAL: NetworkDraft = {
   name: '',
@@ -173,9 +174,9 @@ export function Networks() {
         </>
       )}
       {notice && (
-        <p className="note" data-testid="network-notice" role={notice.error ? 'alert' : 'status'}>
-          {notice.text}
-        </p>
+        <div className="note" data-testid="network-notice" role={notice.error ? 'alert' : 'status'}>
+          {notice.error ? <ErrorText message={notice.text} /> : notice.text}
+        </div>
       )}
     </details>
   );

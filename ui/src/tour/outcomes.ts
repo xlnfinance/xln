@@ -74,12 +74,12 @@ export const formed = (ctx: TourContext): boolean =>
 export const signedBalance = (wallet: WalletView, tokenId = 1) =>
   wallet.accounts.reduce((sum, account) => sum + (account.tokens.find(token => token.tokenId === tokenId)?.signed ?? 0n), 0n);
 
-/** Terminal events come from durable Runtime receipts, after the Account debit/credit commits. */
+/** Terminal events come from durable Runtime receipts, after the Account debit/credit commits. Amount 0 is a request for any amount. */
 export function invoicePaid(invoice: TourContext['invoice'], event: TourContext['incoming']): boolean {
   if (!invoice || !event) return false;
   return event.name === 'HtlcReceived' && event.runtimeId === invoice.runtimeId && event.height >= invoice.fromHeight &&
     event.data['entityId'] === invoice.entityId && event.data['toEntity'] === invoice.entityId &&
-    event.data['tokenId'] === invoice.tokenId && event.data['amount'] === invoice.amount.toString() &&
+    event.data['tokenId'] === invoice.tokenId && (invoice.amount === 0n || event.data['amount'] === invoice.amount.toString()) &&
     (event.data['description'] ?? '') === invoice.description &&
     (!invoice.hashlock || event.data['hashlock'] === invoice.hashlock) && (!invoice.id || event.data['invoiceId'] === invoice.id);
 }

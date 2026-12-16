@@ -119,3 +119,41 @@ test('failure supplies the state and evidence frame even in the presence of a te
     tone: 'failed', state: 'failed', detail: 'deadline', height: 8, timestamp: 800,
   });
 });
+
+test('a withdrawal is one money row that follows its batch to the chain transaction', () => {
+  const address = `0x${'ab'.repeat(20)}`;
+  const withdraw: RuntimeActivityEvent = {
+    ...swap('swap'), id: 'withdraw', kind: 'onchain', type: 'j_batch', title: 'Withdrew', status: 'queued', rawType: 'r2e',
+    counterpartyId: `0x${'0'.repeat(24)}${address.slice(2)}`, orderId: undefined, quoteTokenId: undefined, quoteAmount: undefined,
+  };
+  const sent: RuntimeActivityEvent = { ...withdraw, id: 'sent', height: 8, source: 'runtime_log', rawType: 'JBatchQueued', status: 'updated' };
+  const processed: RuntimeActivityEvent = { ...sent, id: 'processed', height: 9, source: 'j_input', type: 'j_event', rawType: 'HankoBatchProcessed', txHash: '0xfeed' };
+  const money = (events: RuntimeActivityEvent[]) => walletMovements(events, 'self', []).filter(row => !row.technical);
+  expect(money([withdraw]).map(row => row.state)).toEqual(['not sent yet']);
+  expect(money([sent, withdraw]).map(row => row.state)).toEqual(['confirming']);
+  expect(money([processed, sent, withdraw])).toMatchObject([{ title: 'Withdrew', address, counterpartyId: null, txHash: '0xfeed', tone: 'settled' }]);
+  // A fee bump and the end of a batch sent before this one prove nothing about it.
+  const earlier = { ...sent, id: 'earlier', height: 5 };
+  expect(money([processed, sent, withdraw, earlier]).map(row => row.state)).toEqual(['not sent yet']);
+});
+
+test('protocol records are technical; money keeps its fee and note', () => {
+  const sent: RuntimeActivityEvent = {
+    ...swap('swap'), id: 'pay', hash: 'h', type: 'htlc', rawType: 'HtlcInitiated', source: 'runtime_log', status: 'initiated',
+    counterpartyId: 'remote-entity', feeTokenId: 1, feeAmount: '40', note: 'Coffee',
+  };
+  const secret: RuntimeActivityEvent = { ...swap('swap'), id: 'secret', kind: 'onchain', type: 'j_event', source: 'j_input', rawType: 'SecretRevealed', title: 'Secret revealed' };
+  const opened: RuntimeActivityEvent = { ...swap('swap'), id: 'open', type: 'account', rawType: 'openAccount', title: 'Open account' };
+  const limit: RuntimeActivityEvent = { ...opened, id: 'limit', rawType: 'set_credit_limit', title: 'Credit limit' };
+  const rows = walletMovements([sent, secret, opened, limit, swap('swap')], 'self', ['remote-entity']);
+  expect(rows.filter(row => !row.technical).map(row => row.title).sort()).toEqual(['Account opened', 'Sent']);
+  expect(rows.find(row => row.title === 'Sent')).toMatchObject({ fee: { tokenId: 1, amount: 40n }, note: 'Coffee' });
+});
+
+test('a loan payout carried by two records is one row, and two repayments stay two', () => {
+  const borrowed: RuntimeActivityEvent = { ...swap('swap'), id: 'a', type: 'lending', rawType: 'lending_disburse', title: 'Borrowed', direction: 'in', status: 'committed', orderId: 'loan' };
+  const repaid: RuntimeActivityEvent = { ...borrowed, id: 'c', rawType: 'lendingRepay', title: 'Repaid', direction: 'out', status: 'at most' };
+  const rows = walletMovements([{ ...repaid, id: 'd' }, repaid, { ...borrowed, id: 'b' }, borrowed], 'self', []);
+  expect(rows.map(row => row.title).sort()).toEqual(['Borrowed', 'Repaid', 'Repaid']);
+  expect(rows.filter(row => row.atMost)).toHaveLength(2);
+});

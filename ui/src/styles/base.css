@@ -187,6 +187,11 @@ button.hash.copy:hover {
 	white-space: nowrap;
 }
 
+/* A status chip stays on one line; a status sentence wraps instead of being cut off. */
+p.state {
+	white-space: normal;
+}
+
 .state::before {
 	content: '';
 	width: 6px;

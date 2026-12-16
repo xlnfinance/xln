@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Bar, type BarSegment } from '../components/Bars';
 import { Icon } from '../components/Icons';
 import { PendingBatch } from '../components/PendingBatch';
+import { WithdrawSheet } from '../components/WithdrawSheet';
 import { TokenPicker } from '../components/TokenPicker';
 import { useApp } from '../runtime/store';
 import { useSubmission } from '../runtime/hooks';
@@ -23,7 +24,6 @@ import {
 	isMoveRouteSupported,
 	normalizeMoveRecipient,
 	resolveMoveJurisdictionMode,
-	sendExternal,
 	submitMove,
 	validateMove,
 	type MoveEndpoint,
@@ -35,11 +35,13 @@ import { displayEntityName, useWallet } from '../runtime/views';
 import { paymentReviewHref, readPaymentFunding } from '../runtime/financial/payment-funding';
 import { batchFundsAccount, claimFundingSubmission, fundingSubmissionKey, releaseFundingSubmission, useFundingSubmission } from '../runtime/financial/funding-submission';
 
-const PLACE_LABEL: Record<MoveEndpoint, { title: string; hint: string; kind: 'onchain' | 'reserve' | 'coll' }> = {
-	external: { title: 'Wallet', hint: 'On-chain, in your signer', kind: 'onchain' },
-	reserve: { title: 'Reserve', hint: 'Depository escrow', kind: 'reserve' },
-	account: { title: 'Account', hint: 'Collateral, withdrawable', kind: 'coll' },
+const PLACE_LABEL: Record<MoveEndpoint, { title: string; hint: Record<'from' | 'to', string>; kind: 'onchain' | 'reserve' | 'coll' }> = {
+	external: { title: 'Wallet', hint: { from: 'Your own blockchain address', to: 'Any blockchain address' }, kind: 'onchain' },
+	reserve: { title: 'Reserve', hint: { from: 'On chain, ready to move', to: 'On chain, ready to move' }, kind: 'reserve' },
+	account: { title: 'Account', hint: { from: 'Backed money held with a hub', to: 'With a hub, for instant payments' }, kind: 'coll' },
 };
+/** An address pays another address from any blockchain wallet; here money only enters or leaves xln. */
+const isOffered = (from: MoveEndpoint, to: MoveEndpoint): boolean => isMoveRouteSupported(from, to) && !isExternalTransferMoveRoute(from, to);
 
 const isPlace = (value: string | null): value is MoveEndpoint => value === 'external' || value === 'reserve' || value === 'account';
 
@@ -63,7 +65,8 @@ export function Move() {
 	const [targetEntityId, setTargetEntityId] = useState('');
 	const [reserveRecipientId, setReserveRecipientId] = useState('');
 	const [externalRecipient, setExternalRecipient] = useState('');
-	const { busy, submit } = useSubmission<MoveMode | 'approve' | 'direct'>();
+	const [reviewing, setReviewing] = useState(false);
+	const { busy, submit } = useSubmission<MoveMode | 'approve'>();
 	const fundingRequest = useMemo(() => {
 		try { return { funding: readPaymentFunding(params), error: '' }; }
 		catch (error) { return { funding: null, error: error instanceof Error ? error.message : String(error) }; }
@@ -127,8 +130,11 @@ export function Move() {
 		tokenAddress: externalRow?.tokenAddress ?? '',
 	};
 	const available = availableAt(from, wallet, tokenId, sourceAccountId, external);
-	const supported = isMoveRouteSupported(from, to);
-	const direct = isExternalTransferMoveRoute(from, to);
+	// Money the hub owes on credit can be spent but has nothing on chain to withdraw.
+	const credit = wallet.accounts
+		.filter(account => from !== 'account' || account.counterpartyId === sourceAccountId)
+		.map(account => ({ label: account.label, owed: account.tokens.find(token => token.tokenId === tokenId)?.derived.outPeerCredit ?? 0n }))
+		.find(entry => entry.owed > 0n);
 	const targetAccount = recipientId === wallet.entityId
 		? accounts.find(account => account.counterpartyId === intent.targetHubId) ?? null
 		: null;
@@ -140,7 +146,6 @@ export function Move() {
 			intent,
 			mode,
 			self: wallet.entityId,
-			selfSigner: wallet.signerId,
 			available,
 			awaiting: awaitingCounterparty(wallet.frame),
 			sentBatch: hasSentBatch(wallet.frame),
@@ -149,10 +154,10 @@ export function Move() {
 			targetAccountHasToken,
 		});
 	const draftIssue = check('draft');
-	const nowIssue = fundingRequest.error || (meta.verified ? null : 'Token metadata unavailable from Depository')
+	const nowIssue = fundingRequest.error || (meta.verified ? null : 'The network has not confirmed this currency yet. Try again in a moment.')
 		|| (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)
 		|| (funding && hasSentBatch(wallet.frame) ? 'Wait for your on-chain batch to be confirmed.' : null) || check('now');
-	const needsAllowance = from === 'external' && !direct && amount > 0n && (externalRow?.allowance ?? 0n) < amount;
+	const needsAllowance = from === 'external' && amount > 0n && (externalRow?.allowance ?? 0n) < amount;
 	const destination = to === 'reserve' ? intent.reserveRecipientId : recipientId;
 	const steps = buildMoveRouteSteps(from, to, {
 		targetEntityLabel: intent.targetEntityId === wallet.entityId ? 'you' : displayEntityName(wallet.names, intent.targetEntityId),
@@ -161,8 +166,9 @@ export function Move() {
 		hasRemoteReserveRecipient: intent.reserveRecipientId !== wallet.entityId,
 	});
 
-	const go = async (mode: MoveMode): Promise<void> => {
-		if (!wallet.signerId || fundingSubmitted || !fundingOwnerMatches || fundingRequest.error) return;
+	const go = async (mode: MoveMode): Promise<boolean> => {
+		if (!wallet.signerId || fundingSubmitted || !fundingOwnerMatches || fundingRequest.error) return false;
+		let sent = false;
 		await submit(mode, async () => {
 			if (funding) claimFundingSubmission(fundingKey);
 			try {
@@ -171,29 +177,22 @@ export function Move() {
 				if (funding) releaseFundingSubmission(fundingKey);
 				throw error;
 			}
-			toast(mode === 'draft' ? 'Added to the on-chain batch' : from === 'account' ? 'Settlement proposed to the counterparty' : 'Submitted; waiting for the chain to confirm');
+			sent = true;
+			if (mode === 'draft' || to !== 'external') toast(mode === 'draft' ? 'Added to the on-chain batch' : from === 'account' ? 'Sent to the hub to sign' : 'Sent; waiting for the network to confirm');
 			if (!funding) {
 				setAmountText('');
-				if (mode === 'now') navigate('/');
+				if (mode === 'now' && to !== 'external') navigate('/');
 			}
 		});
+		return sent;
 	};
 	const approve = async (): Promise<void> => {
 		if (!wallet.signerId || !externalRow) return;
 		await submit('approve', async () => {
 			await approveDepository(wallet.entityId, wallet.signerId, externalRow.tokenAddress, amount, tokenId);
-			toast(`Depository may now pull ${formatMoney(amount, meta.decimals)} ${meta.symbol}`);
+			toast(`xln may now take ${formatMoney(amount, meta.decimals)} ${meta.symbol} from your wallet`);
 		});
 	};
-	const sendDirect = async (): Promise<void> => {
-		if (!wallet.signerId || !externalRow) return;
-		await submit('direct', async () => {
-			const hash = await sendExternal(wallet.entityId, wallet.signerId, externalRow.tokenAddress, intent.externalRecipient, amount);
-			toast(`Sent on-chain · ${hash.slice(0, 10)}…`);
-			setAmountText('');
-		});
-	};
-
 	const accountIdFor = (side: 'from' | 'to'): string =>
 		side === 'from' ? (sourceAccountId || firstAccount) : (intent.targetHubId || firstAccount);
 	const placeAmount = (place: MoveEndpoint, side: 'from' | 'to' = 'from'): bigint =>
@@ -205,6 +204,7 @@ export function Move() {
 	const pickFrom = (place: MoveEndpoint): void => {
 		sourceChosen.current = true;
 		setFrom(place);
+		if (!isOffered(place, to)) setTo('account');
 	};
 	const funded = (['reserve', 'external', 'account'] as const).find(place => placeAmount(place) > 0n) ?? null;
 	useEffect(() => {
@@ -236,11 +236,11 @@ export function Move() {
 	const Place = ({ place, side }: { place: MoveEndpoint; side: 'from' | 'to' }) => {
 		const active = side === 'from' ? from === place : to === place;
 		const value = placeAmount(place, side);
-		const invalidTarget = side === 'to' && !isMoveRouteSupported(from, place);
+		const invalidTarget = side === 'to' && !isOffered(from, place);
 		return (
 			<button type="button" className={`mode-card${active ? ' active' : ''}`} disabled={invalidTarget || Boolean(funding && (side === 'to' ? place !== 'account' : place === 'account')) || fundingSubmitted} onClick={() => (side === 'from' ? pickFrom(place) : setTo(place))} data-testid={`move-${side}-${place}`}>
 				<span className="t">{PLACE_LABEL[place].title}</span>
-				<span className="s">{PLACE_LABEL[place].hint}</span>
+				<span className="s">{PLACE_LABEL[place].hint[side]}</span>
 				<span className="v num">
 					{formatMoney(value, meta.decimals)} {meta.symbol}
 				</span>
@@ -298,6 +298,12 @@ export function Move() {
 						</div>
 						<input className="input big" placeholder="0.00" inputMode="decimal" readOnly={Boolean(funding)} value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="move-amount" />
 					</div>
+
+					{credit && (available === 0n || amount > available) ? (
+						<p className="note" data-testid="move-credit-note">
+							Only backed money can be withdrawn: {credit.label} owes you {formatMoney(credit.owed, meta.decimals)} {meta.symbol} that is not backed on chain yet. You can still spend it.
+						</p>
+					) : null}
 
 					{from === 'account' ? (
 						<div className="field">
@@ -357,39 +363,20 @@ export function Move() {
 						</div>
 					) : null}
 
-					{!supported ? <p style={{ color: 'var(--dispute)', fontSize: 13 }}>This route is not available.</p> : null}
-
-					{direct ? (
-						<button type="button" className="btn" disabled={busy !== null || !commandReady || Boolean(nowIssue)} onClick={() => void sendDirect()} data-testid="move-send-external">
-							<Icon name="pay" size={15} />
-							{busy === 'direct' ? 'Sending…' : 'Send from wallet'}
+					<div className="actions">
+						{needsAllowance ? (
+							<button type="button" className="btn" disabled={busy !== null || !commandReady || amount <= 0n} onClick={() => void approve()} data-testid="move-approve">
+								{busy === 'approve' ? 'Allowing…' : `Allow ${meta.symbol}`}
+							</button>
+						) : null}
+						<button type="button" className="btn primary" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(nowIssue) || needsAllowance} onClick={() => (to === 'external' ? setReviewing(true) : void go('now'))} data-testid="move-now">
+							<Icon name="check" size={15} />
+							{busy === 'now' ? 'Sending…' : to === 'external' ? 'Review withdrawal' : 'Sign & send'}
 						</button>
-					) : (
-						<div className="actions">
-							{needsAllowance ? (
-								<button type="button" className="btn" disabled={busy !== null || !commandReady || amount <= 0n} onClick={() => void approve()} data-testid="move-approve">
-									{busy === 'approve' ? 'Allowing…' : `Allow ${meta.symbol}`}
-								</button>
-							) : null}
-							<button type="button" className="btn primary" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(nowIssue) || needsAllowance} onClick={() => void go('now')} data-testid="move-now">
-								<Icon name="check" size={15} />
-								{busy === 'now'
-									? 'Sending…'
-									: from === 'account'
-										? to === 'reserve'
-											? 'Withdraw to Reserve'
-											: to === 'external'
-												? 'Withdraw to Wallet'
-												: to === 'account'
-													? 'Move via Reserve'
-													: 'Sign & send'
-										: 'Sign & send'}
-							</button>
-							<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(draftIssue) || Boolean(fundingRequest.error) || !fundingOwnerMatches} onClick={() => void go('draft')} data-testid="move-draft">
-								{busy === 'draft' ? 'Adding…' : 'Add to batch'}
-							</button>
-						</div>
-					)}
+						<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(draftIssue) || Boolean(fundingRequest.error) || !fundingOwnerMatches} onClick={() => void go('draft')} data-testid="move-draft">
+							{busy === 'draft' ? 'Adding…' : 'Add to batch'}
+						</button>
+					</div>
 					{(amountText || from === 'external') && (nowIssue || draftIssue) ? (
 						<p className="note" style={{ color: nowIssue ? 'var(--dispute)' : 'var(--ink-2)' }}>{nowIssue ?? draftIssue}</p>
 					) : null}
@@ -408,22 +395,32 @@ export function Move() {
 							))}
 						</div>
 						<p className="note" style={{ marginTop: 12 }}>
-							{direct
-								? 'Sends tokens directly on-chain from your signer wallet.'
-								: from === 'account'
-									? 'Leaving an account settles with your counterparty; the on-chain release follows in your batch.'
-									: to === 'account'
-										? 'Reserve to account locks collateral on-chain so the balance becomes spendable instantly.'
-										: 'Reserve moves settle in the next Depository batch you sign.'}
+							{from === 'account'
+								? 'The hub signs the release first; the blockchain transfer follows.'
+								: to === 'account'
+									? 'Your money is locked on chain as backing for this account, and you can spend it instantly.'
+									: 'One blockchain transaction, signed by you.'}
 						</p>
 					</div>
 					{from === 'external' && external.length === 0 ? (
 						<div className="card">
-							<p className="note">No on-chain tokens observed for your signer yet. Deposits appear here once the runtime sees them on the chain.</p>
+							<p className="note">No tokens at your blockchain address yet. Deposits appear here once the network confirms them.</p>
 						</div>
 					) : null}
 				</div>
 			</div>
+			{reviewing ? (
+				<WithdrawSheet
+					wallet={wallet}
+					intent={intent}
+					busy={busy !== null || !commandReady || Boolean(nowIssue)}
+					onConfirm={() => go('now')}
+					onClose={sent => {
+						setReviewing(false);
+						if (sent) navigate('/');
+					}}
+				/>
+			) : null}
 		</div>
 	);
 }

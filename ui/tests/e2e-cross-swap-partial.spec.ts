@@ -265,7 +265,7 @@ test(
     await page.getByTestId('swap-want').fill(formatUnits(take.effectiveWant, 6));
     const target: Leg = { entityId: targetEntityId, hubId: targetHubId, tokenId: receive.tokenId };
     await expect(
-      page.getByText(`Placing this order also prepares incoming capacity with ${hubName}.`, { exact: false }),
+      page.getByText(`To receive this, you let ${hubName} owe you up to`, { exact: false }),
     ).toBeVisible();
     await expect(page.getByTestId('swap-submit')).toBeEnabled();
     const sourceBefore = await readLeg(page, source);

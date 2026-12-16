@@ -2,13 +2,15 @@ import { useTourObservations } from '../tour/observations';
 import { PushNotifications } from './PushNotifications';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DisputeProtection } from './DisputeProtection';
+import { ErrorText } from './ErrorText';
 import { Icon } from './Icons';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { peekXLN } from '../runtime/xln-loader';
 import { useApp } from '../runtime/store';
 import { timeAgo } from '../runtime/format';
+import { announceRecoveryChange, backUpToTowers, RECOVERY_CHANGED } from '../runtime/backup-records';
+import { useBackupState } from '../runtime/backup-state';
 import {
-  backupToTowers,
   defaultTowerUrl,
   normalizeTowerUrl,
   readRecovery,
@@ -16,6 +18,7 @@ import {
   recoveryLookupKey,
   saveRecovery,
   towerHealth,
+  type RecoveryConfig,
   type RecoveryMode,
   type TowerCoverage,
 } from '../runtime/recovery';
@@ -27,6 +30,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
   const toast = useApp(s => s.toast);
   const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
 
+  const backup = useBackupState();
   const [config, setConfig] = useState(() => readRecovery(activeVaultId));
   const [draftUrl, setDraftUrl] = useState('');
   const [coverage, setCoverage] = useState<TowerCoverage[]>([]);
@@ -65,12 +69,25 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
   /** The wallet-level service also runs while this panel is closed or unmounted. */
   useEffect(() => {
     const updated = (): void => { void refresh(config.towers); };
-    window.addEventListener('xln-recovery-updated', updated);
-    return () => window.removeEventListener('xln-recovery-updated', updated);
+    window.addEventListener(RECOVERY_CHANGED, updated);
+    return () => window.removeEventListener(RECOVERY_CHANGED, updated);
   }, [config.towers, refresh]);
 
   const protecting = coverage.filter(row => row.protecting);
   const covered = config.mode === 'tower' && protecting.length > 0;
+
+  const changeConfig = (vaultId: string, next: RecoveryConfig): RecoveryConfig => {
+    const saved = saveRecovery(vaultId, next);
+    setConfig(saved);
+    announceRecoveryChange();
+    return saved;
+  };
+  const upload = async (vaultId: string, towers: string[]): Promise<boolean> => {
+    if (!xln || !env || !seed) return false;
+    const refused = (await backUpToTowers(vaultId, xln, env, seed, towers)).filter(row => row.error);
+    if (refused.length > 0) setError(refused.map(row => `${row.url}: ${row.error}`).join(' · '));
+    return refused.length === 0;
+  };
 
   const setMode = async (mode: RecoveryMode): Promise<void> => {
     if (!activeVaultId) return;
@@ -79,7 +96,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
       setError('Add a tower first, then this wallet can back up to it.');
       return;
     }
-    setConfig(saveRecovery(activeVaultId, { ...config, mode }));
+    changeConfig(activeVaultId, { ...config, mode });
   };
 
   const addTower = async (): Promise<void> => {
@@ -92,15 +109,10 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
       // Refuse to list an address that has not answered as a tower: a row that
       // says "protecting you" must never be a typo the person cannot see.
       const health = await towerHealth(url);
-      const next = saveRecovery(activeVaultId, { mode: 'tower', towers: [...config.towers, url] });
-      setConfig(next);
+      const next = changeConfig(activeVaultId, { mode: 'tower', towers: [...config.towers, url] });
       setDraftUrl('');
       toast(`Tower ${health.towerId} added`);
-      if (xln && env && seed) {
-        const results = await backupToTowers(xln, env, seed, next.towers);
-        const failed = results.filter(result => result.error);
-        if (failed.length > 0) setError(failed.map(result => `${result.url}: ${result.error}`).join(' · '));
-      }
+      await upload(activeVaultId, next.towers);
       await refresh(next.towers);
     } catch (addError) {
       setError(addError instanceof Error ? addError.message : String(addError));
@@ -112,20 +124,17 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
   const removeTower = async (url: string): Promise<void> => {
     if (!activeVaultId) return;
     const towers = config.towers.filter(entry => entry !== url);
-    setConfig(saveRecovery(activeVaultId, { mode: towers.length === 0 ? 'local' : config.mode, towers }));
+    changeConfig(activeVaultId, { mode: towers.length === 0 ? 'local' : config.mode, towers });
     setError(null);
     await refresh(towers);
   };
 
   const backupNow = async (): Promise<void> => {
-    if (!xln || !env || !seed) return;
+    if (!activeVaultId) return;
     setBusy(true);
     setError(null);
     try {
-      const results = await backupToTowers(xln, env, seed, config.towers);
-      const failed = results.filter(result => result.error);
-      if (failed.length > 0) setError(failed.map(result => `${result.url}: ${result.error}`).join(' · '));
-      else toast(`Backed up frame #${height.toLocaleString('en-US')}`);
+      if (await upload(activeVaultId, config.towers)) toast(`Backed up frame #${height.toLocaleString('en-US')}`);
       await refresh(config.towers);
     } catch (backupError) {
       setError(backupError instanceof Error ? backupError.message : String(backupError));
@@ -137,12 +146,12 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
   return (
     <div className="card" data-testid="sovereignty-watchtower" data-covered={covered ? 'yes' : 'no'}>
       <h3 className="caps">Watchtower</h3>
-      <div className="kv" style={{ marginTop: 8 }}>
-        <span className="k">Encrypted backups</span>
-        <span className={`v state ${covered ? 'st-settled' : 'st-pending'}`} data-testid="watchtower-state">
-          {covered ? `${protecting.length} tower${protecting.length === 1 ? '' : 's'}` : 'not backed up'}
-        </span>
-      </div>
+      <p
+        className={`note ${backup?.state === 'current' && !coverage.some(row => row.error) ? 'st-settled' : 'st-pending'}`}
+        data-testid="watchtower-state"
+      >
+        {backup?.label ?? 'This wallet lives in a remote runtime. This device has no copy to back up.'}
+      </p>
       <p className="note" style={{ marginTop: 8 }}>
         A tower keeps an encrypted copy of your latest signed pages. It sees a random-looking name, the size and the
         ciphertext; the key that opens it never leaves this device. Anyone can run one, including you.
@@ -176,7 +185,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
                 <span className="t mono">{url}</span>
                 <span className="s">
                   {row?.error
-                    ? `not reachable · ${row.error}`
+                    ? <ErrorText message={row.error} />
                     : row?.protecting
                       ? `holding your frame #${row.height.toLocaleString('en-US')} · ${Math.max(1, Math.round(row.storedBytes / 1024)).toLocaleString('en-US')} KB${row.storedAt > 0 ? ` · ${timeAgo(row.storedAt)}` : ''}`
                       : 'nothing stored yet'}
@@ -216,6 +225,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
             placeholder={defaultTowerUrl() || 'https://tower.example.com'}
             spellCheck={false}
             autoComplete="off"
+            aria-invalid={error !== null}
             data-testid="watchtower-url"
           />
           <button
@@ -232,20 +242,18 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
       </div>
 
       {error ? (
-        <p className="note st-dispute" data-testid="watchtower-error">
-          {error}
-        </p>
+        <div className="note st-dispute" role="alert" data-testid="watchtower-error">
+          <ErrorText message={error} />
+        </div>
       ) : null}
 
       <h3 className="caps" style={{ marginTop: 16 }}>
         What is covered
       </h3>
       <div className="kv" data-testid="watchtower-coverage-backup">
-        <span className="k">Your signed pages, off this device</span>
+        <span className="k">Copy your towers hold now</span>
         <span className={`v ${covered ? 'st-settled' : 'st-pending'}`}>
-          {covered
-            ? `frame #${Math.max(...protecting.map(row => row.height)).toLocaleString('en-US')}`
-            : 'not backed up'}
+          {covered ? `frame #${Math.max(...protecting.map(row => row.height)).toLocaleString('en-US')}` : 'none'}
         </span>
       </div>
       <div className="kv" data-testid="watchtower-coverage-accounts">

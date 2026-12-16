@@ -31,6 +31,9 @@ const wallet = { entityId: '0x11'.padEnd(66, '0'), signerId: '0x11'.padEnd(42, '
 test('load testing exists only for an account signed on a valueless chain, even when opened by tab id', async () => {
   ensureDom();
   const { ManageSheet } = await import('./ManageSheet');
+  const { useApp } = await import('../../runtime/store');
+  // Load testing is a Pro detail; static markup reads the initial store state.
+  Object.assign(useApp.getInitialState(), { proMode: true });
   const render = (chainId: number) =>
     renderToStaticMarkup(
       <ManageSheet account={hubOn(chainId)} wallet={wallet} onClose={() => {}} initialTab="load-testing" />,

@@ -361,25 +361,22 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
               await page.getByTestId('move-target-hub').selectOption(recipientHub);
             }
             if (to === 'external') await page.getByTestId('move-external-recipient').fill(recipient.signerId);
-            if (from === 'external' && to !== 'external') {
+            if (from === 'external') {
               expect(before.alice.allowance).toBe('0');
               await expect(page.getByTestId('move-approve')).toBeEnabled();
               await page.getByTestId('move-approve').click();
               await expect(page.getByTestId('move-approve')).toHaveCount(0, WAIT);
               expect((await readRoutes(page)).allowance).toBe(units.toString());
             }
-            if (from === 'external' && to === 'external') await page.getByTestId('move-send-external').click();
-            else {
-              await expect(page.getByTestId('move-draft')).toBeEnabled();
-              await page.getByTestId('move-draft').click();
-              await expect(page.getByTestId('batch-broadcast')).toBeVisible(WAIT);
-              const drafted = await readPair();
-              expect(amounts(drafted)).toEqual(amounts(before));
-              expect(drafted.alice.batch.draftOperations).toBeGreaterThan(0);
-              expect(drafted.alice.batch.sent).toBe(false);
-              await page.screenshot({ path: testInfo.outputPath(`${name}-draft.png`) });
-              await page.getByTestId('batch-broadcast').click();
-            }
+            await expect(page.getByTestId('move-draft')).toBeEnabled();
+            await page.getByTestId('move-draft').click();
+            await expect(page.getByTestId('batch-broadcast')).toBeVisible(WAIT);
+            const drafted = await readPair();
+            expect(amounts(drafted)).toEqual(amounts(before));
+            expect(drafted.alice.batch.draftOperations).toBeGreaterThan(0);
+            expect(drafted.alice.batch.sent).toBe(false);
+            await page.screenshot({ path: testInfo.outputPath(`${name}-draft.png`) });
+            await page.getByTestId('batch-broadcast').click();
             const expected = amounts(before);
             expected.alice[from] = (BigInt(expected.alice[from]) - units).toString();
             const receiver = remote ? expected.bob : expected.alice;
@@ -407,12 +404,7 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
               .flatMap(Object.values)
               .reduce((sum, value) => sum + BigInt(value), 0n);
             expect(total).toBe(320_000_000n);
-            const receipts =
-              from === 'external' && to === 'external'
-                ? []
-                : await confirmedBatches(provider, alice.entityId, before.alice, after.alice, fromBlock);
-            if (from === 'external' && to === 'external')
-              expect(after.alice.entityNonce).toBe(before.alice.entityNonce);
+            const receipts = await confirmedBatches(provider, alice.entityId, before.alice, after.alice, fromBlock);
             evidence.push({ name, from, to, amount, remote, before, after, receipts });
             console.log(`MOVE_ROUTE_CONFIRMED ${name}`);
             return { before, after };
@@ -429,7 +421,6 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
           await move('e2a-remote', 'external', 'account', '5', true);
           await move('a2e', 'account', 'external', '1');
           await move('a2a-remote', 'account', 'account', '2', true);
-          await move('e2e', 'external', 'external', '7', true);
         }
         if (group === 'round-trips') {
           await move('prepare-collateral', 'reserve', 'account', '8');

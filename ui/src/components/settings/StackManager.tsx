@@ -10,6 +10,7 @@ import {
 import { deployRemoteStack, getAdapter, readRemoteStackManager } from '../../runtime/adapter';
 import { useApp } from '../../runtime/store';
 import { CopyId } from '../CopyId';
+import { ErrorText } from '../ErrorText';
 
 type Draft = Omit<StackManagerDeployRequest, 'expectedChainId' | 'stablecoin'> & {
   stablecoinKind: 'existing' | 'test';
@@ -348,9 +349,9 @@ export function StackManager() {
               </button>
             </fieldset>
             {error && (
-              <p className="note" data-testid="stack-manager-error" role="alert">
-                {error}
-              </p>
+              <div className="note" data-testid="stack-manager-error" role="alert">
+                <ErrorText message={error} />
+              </div>
             )}
             {result && (
               <div data-testid="stack-manager-result">

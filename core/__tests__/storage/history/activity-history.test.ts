@@ -1,3 +1,4 @@
+import { encodeRebalancePolicyMemo } from '../../../extensions/rebalance/policy';
 import { describe, expect, test } from 'bun:test';
 import { buildRuntimeActivityEvents, dedupeRuntimeActivityEvents } from '../../../node/api/public/activity-history';
 
@@ -388,5 +389,46 @@ describe('runtime activity history', () => {
       title: 'Payment finalized',
       hash: '0xhash',
     });
+  });
+
+  test('names withdrawals, savings and loans only for the entity that signed them', () => {
+    const recipient = `0x${'0'.repeat(24)}${'dd'.repeat(20)}`;
+    const journal = {
+      height: 12,
+      timestamp: 1_700_000_020_000,
+      runtimeInput: {
+        runtimeTxs: [],
+        entityInputs: [{
+          entityId: alice,
+          signerId: alice,
+          entityTxs: [
+            { type: 'r2e' as const, data: { receivingEntity: recipient, tokenId: 1, amount: 5n } },
+            { type: 'lendingRepay' as const, data: { hubEntityId: hub, loanId: 'loan-1', tokenId: 1, amount: 9n } },
+          ],
+        }],
+      },
+      logs: [],
+    };
+    const own = buildRuntimeActivityEvents(journal, { entityId: alice });
+    expect(own.map(event => event.title).sort()).toEqual(['Repaid', 'Withdrew']);
+    expect(own.find(event => event.title === 'Withdrew')).toMatchObject({ counterpartyId: recipient, amount: '5', direction: 'out' });
+    expect(own.find(event => event.title === 'Repaid')).toMatchObject({ counterpartyId: hub, status: 'at most' });
+    const other = buildRuntimeActivityEvents(journal, { entityId: hub });
+    expect(other.some(event => event.title === 'Withdrew' || event.title === 'Repaid')).toBe(false);
+  });
+
+  test('keeps the words of a person and drops the fee terms a hub writes in the same field', () => {
+    const note = (description: string) => buildRuntimeActivityEvents({
+      height: 13,
+      timestamp: 1_700_000_020_000,
+      runtimeInput: { runtimeTxs: [], entityInputs: [] },
+      logs: [{
+        id: 1, timestamp: 1_700_000_020_000, level: 'info' as const, category: 'consensus' as const, message: 'HtlcReceived', entityId: alice,
+        data: { fromEntity: hub, toEntity: alice, hashlock: '0xhash', tokenId: 1, amount: 5n, description },
+      }],
+    }, { entityId: alice })[0]?.note;
+    expect(note('Coffee')).toBe('Coffee');
+    const terms = { policyVersion: 1, baseFee: 0n, liquidityFeeBps: 0n, gasFee: 0n };
+    expect(note(encodeRebalancePolicyMemo('faucet-offchain', terms))).toBeUndefined();
   });
 });

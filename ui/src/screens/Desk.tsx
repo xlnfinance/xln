@@ -9,11 +9,12 @@ import { PendingBatch } from '../components/PendingBatch';
 import { useApp } from '../runtime/store';
 import { formatMoney, formatSigned, formatUsd } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { usdOf } from '../runtime/financial/prices';
+import { claimsUsd, usdOf } from '../runtime/financial/prices';
+import { walletLendingBalance } from '../runtime/financial/lending-balance';
 import { useOrderbook } from '../runtime/financial/orderbook';
 import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
 import { useWallet, type AccountView, type AccountTokenView } from '../runtime/views';
-import { ActivityRow } from './Activity';
+import { ActivityRow } from '../components/history/ActivityRow';
 
 const USDC = 1;
 const WETH = 2;
@@ -29,10 +30,12 @@ export function Desk() {
   const navigate = useNavigate();
   const entityId = useApp(s => s.activeEntityId);
   const usdPerPx = useApp(s => s.usdPerPx);
+  const proMode = useApp(s => s.proMode);
   const fitScale = useApp(s => s.fitScale);
   const wallet = useWallet(entityId);
   const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
   const recent = useMovements(entityId, USER_ACTIVITY_TYPES, 40, accountIds);
+  const movements = recent.movements.filter(movement => !movement.technical).slice(0, 8);
   const hub = wallet.accounts.find(account => account.isHub) ?? null;
   const book = useOrderbook({
     hubId: hub?.counterpartyId ?? '',
@@ -75,7 +78,7 @@ export function Desk() {
         title={<EntitySwitcher name={wallet.name} status={null} />}
         sub={
           <span className="num">
-            <span className="kbd">⌘K</span> jump · frame #{wallet.frameHeight.toLocaleString('en-US')} · 1 px = $
+            <span className="kbd">⌘K</span> jump{proMode ? ` · frame #${wallet.frameHeight.toLocaleString('en-US')}` : ''} · 1 px = $
             {usdPerPx.toLocaleString('en-US')}
           </span>
         }
@@ -113,7 +116,7 @@ export function Desk() {
         <div className="card">
           <div className="k">Net</div>
           <div className="v num display" data-testid="desk-net">
-            {formatUsd(wallet.usd.net)}
+            {formatUsd(wallet.usd.net + claimsUsd(walletLendingBalance(wallet)))}
           </div>
         </div>
         <div className="card">
@@ -187,9 +190,11 @@ export function Desk() {
                           </span>
                         ) : null}
                         <span className="faint"> · {getTokenMeta(token.tokenId).symbol}</span>
-                        <span className="faint desk-frame" title="Frames both sides signed">
-                          #{account.frameHeight.toLocaleString('en-US')}
-                        </span>
+                        {proMode ? (
+                          <span className="faint desk-frame" title="Frames both sides signed">
+                            #{account.frameHeight.toLocaleString('en-US')}
+                          </span>
+                        ) : null}
                       </td>
                       <td className={`num ${token.signed > 0n ? 'st-settled' : token.signed < 0n ? 'st-pending' : ''}`}>
                         {formatSigned(token.signed, getTokenMeta(token.tokenId).decimals)}
@@ -261,11 +266,11 @@ export function Desk() {
           <div className="desk-grid">
             <div className="card dtable">
               <h3 className="caps">Recent</h3>
-              {recent.movements.slice(0, 8).map((movement, index) => (
+              {movements.map((movement, index) => (
                 <ActivityRow key={movement.id} movement={movement} names={wallet.names} first={index === 0} />
               ))}
               {recent.error ? <p role="alert" className="note">{recent.error}</p> : null}
-              {recent.movements.length === 0 && !recent.loading && !recent.error ? (
+              {movements.length === 0 && !recent.loading && !recent.error ? (
                 <p className="note" style={{ padding: '6px 0' }}>
                   Quiet so far.
                 </p>
@@ -277,11 +282,7 @@ export function Desk() {
                   <Orderbook
                     book={book}
                     hubLabel={hub.label}
-                    onPick={(side, level) =>
-                      navigate(
-                        `/swap?hub=${hub.counterpartyId}&side=${side}&price=${level.priceTicks.toString()}&size=${level.size.toString()}`,
-                      )
-                    }
+                    onPick={level => navigate(`/swap?hub=${hub.counterpartyId}&price=${level.priceTicks.toString()}`)}
                   />
                 </div>
               ) : null}

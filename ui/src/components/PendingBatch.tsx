@@ -7,7 +7,7 @@ import type { JBatch } from '@xln/core/node/api/public/runtime-module';
 import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
-import { formatMoney, shortId } from '../runtime/format';
+import { formatMoney } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { countBatchOps } from '../runtime/financial/move';
 import { displayEntityName, type WalletView } from '../runtime/views';
@@ -47,13 +47,13 @@ export function batchItems(batch: JBatch, self: string, names: Map<string, strin
 		for (const pair of op.pairs ?? []) items.push({ key: `r2c-${index}-${pair.entity}`, title: 'Reserve → Account', detail: `${money(op.tokenId, pair.amount)} with ${who(pair.entity)}` });
 	});
 	(batch.reserveToExternalToken ?? []).forEach((op, index) =>
-		items.push({ key: `r2e-${index}`, title: 'Reserve → Wallet', detail: `${money(op.tokenId, op.amount)} to ${shortId(walletAddress(op.receivingEntity), 8, 6)}` }),
+		items.push({ key: `r2e-${index}`, title: 'Reserve → Wallet', detail: `${money(op.tokenId, op.amount)} to ${walletAddress(op.receivingEntity)}` }),
 	);
 	(batch.disputeStarts ?? []).forEach((_, index) => items.push({ key: `ds-${index}`, title: 'Dispute start', detail: 'on-chain proof' }));
 	(batch.counterDisputes ?? []).forEach((_, index) => items.push({ key: `cd-${index}`, title: 'Dispute answer', detail: 'on-chain proof' }));
 	(batch.disputeFinalizations ?? []).forEach((_, index) => items.push({ key: `df-${index}`, title: 'Dispute finalize', detail: 'on-chain proof' }));
-	(batch.revealSecrets ?? []).forEach((_, index) => items.push({ key: `rs-${index}`, title: 'Reveal secret', detail: 'HTLC on-chain' }));
-	(batch.hashLadderRegistrations ?? []).forEach((_, index) => items.push({ key: `hl-${index}`, title: 'Hash ladder', detail: 'registration' }));
+	(batch.revealSecrets ?? []).forEach((_, index) => items.push({ key: `rs-${index}`, title: 'Claim a locked payment', detail: 'on-chain proof' }));
+	(batch.hashLadderRegistrations ?? []).forEach((_, index) => items.push({ key: `hl-${index}`, title: 'Cross-network swap', detail: 'registration' }));
 	return items;
 }
 
@@ -63,9 +63,9 @@ export function batchItems(batch: JBatch, self: string, names: Map<string, strin
  */
 export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; compact?: boolean }) {
 	const toast = useApp(s => s.toast);
+	const [expanded, setExpanded] = useState(!compact);
 	const commandReady = useApp(s => s.commandReady);
 	const { busy, submit } = useSubmission<'clear' | 'broadcast' | 'rebroadcast'>();
-	const [open, setOpen] = useState(!compact);
 	const state = wallet.frame?.activeEntity?.core?.jBatchState;
 	const draft = state?.batch ?? null;
 	const sent = state?.sentBatch?.batch ?? null;
@@ -77,6 +77,9 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 	const mode: 'draft' | 'sent' = draftCount > 0 ? 'draft' : 'sent';
 	const batch = (mode === 'draft' ? draft : sent) as JBatch;
 	const items = batchItems(batch, wallet.entityId, wallet.names);
+	// Signing a withdrawal is final: its amount and address are never folded away.
+	const withdraws = mode === 'draft' && batch.reserveToExternalToken.length > 0;
+	const open = withdraws || expanded;
 
 	const run = async (action: 'clear' | 'broadcast' | 'rebroadcast'): Promise<void> => {
 		const signerId = wallet.signerId;
@@ -114,16 +117,18 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 						</span>
 					) : null}
 				</h3>
-				<button type="button" className="more" onClick={() => setOpen(value => !value)}>
-					{open ? 'Hide' : 'Show'}
-				</button>
+				{withdraws ? null : (
+					<button type="button" className="more" onClick={() => setExpanded(value => !value)}>
+						{open ? 'Hide' : 'Show'}
+					</button>
+				)}
 			</div>
 			{open ? (
 				<div>
 					{items.map(item => (
 						<div key={item.key} className="kv">
 							<span className="k">{item.title}</span>
-							<span className="v" style={{ fontWeight: 400 }}>
+							<span className="v" style={{ fontWeight: 400, overflowWrap: 'anywhere' }}>
 								{item.detail}
 							</span>
 						</div>
@@ -152,7 +157,7 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 			</div>
 			<p className="note" style={{ marginTop: 8 }}>
 				{mode === 'draft'
-					? 'Queued operations settle together in one Depository transaction. Nothing moves until you sign.'
+					? `These go out together in one blockchain transaction. Nothing moves until you sign${withdraws ? '; a withdrawal cannot be undone' : ''}.`
 					: 'Waiting for the chain to confirm. Re-send only if it stalls.'}
 			</p>
 		</div>

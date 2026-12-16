@@ -18,7 +18,7 @@ const intent = (externalRecipient: string): MoveIntent => ({
 	tokenAddress: '',
 });
 const check = (externalRecipient: string): string | null =>
-	validateMove({ intent: intent(externalRecipient), mode: 'now', self, selfSigner: hex, available: 10n, awaiting: false, sentBatch: false, allowance: null });
+	validateMove({ intent: intent(externalRecipient), mode: 'now', self, available: 10n, awaiting: false, sentBatch: false, allowance: null });
 
 test('a TRON Base58 recipient normalized at the canonical boundary pays the same 20-byte EOA as its hex form', () => {
 	const recipient = normalizeMoveRecipient(tron, 'tron');
@@ -57,7 +57,6 @@ test('reserve->account funding is rejected until the counterparty signs the acco
 		intent: r2cIntent,
 		mode: 'now',
 		self,
-		selfSigner: hex,
 		available: 10n,
 		awaiting: false,
 		sentBatch: false,
@@ -68,7 +67,6 @@ test('reserve->account funding is rejected until the counterparty signs the acco
 		intent: r2cIntent,
 		mode: 'now',
 		self,
-		selfSigner: hex,
 		available: 10n,
 		awaiting: false,
 		sentBatch: false,
@@ -80,7 +78,6 @@ test('reserve->account funding is rejected until the counterparty signs the acco
 		intent: r2cIntent,
 		mode: 'now',
 		self,
-		selfSigner: hex,
 		available: 10n,
 		awaiting: false,
 		sentBatch: false,

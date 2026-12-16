@@ -1862,8 +1862,15 @@ textarea.input.boxed {
 
 .gate-factors {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+	grid-template-columns: repeat(3, minmax(0, 1fr));
 	gap: 6px;
+	margin: 12px 0;
+}
+
+.check-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
 }
 
 .gate-factor {

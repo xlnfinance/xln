@@ -104,7 +104,7 @@ export function Legend({ places = false }: { places?: boolean }) {
 				<i className="c-coll" /> collateral
 			</span>
 			<span>
-				<i className="c-risk" /> at risk
+				<i className="c-risk" /> owed to you, not backed on chain yet
 			</span>
 			<span>
 				<i className="c-debt" /> you owe

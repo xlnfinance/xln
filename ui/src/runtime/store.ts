@@ -27,7 +27,8 @@ export type VaultMeta = {
   name: string;
   kind: VaultKind;
   createdAt: number;
-  brainvault?: { factor: number };
+  /** The level that, with the name and passphrase, reopens this wallet. Not a secret. */
+  brainvault?: { shardCount: number; multiplier: number };
   deviceProtection?: ProtectedVaultSecrets;
   remote?: { wsUrl: string };
 };
@@ -85,7 +86,6 @@ const ACTIVE_VAULT_KEY = 'xln-ui-active-vault';
 const THEME_KEY = 'xln-ui-theme';
 const DENSITY_KEY = 'xln-ui-density';
 const PRO_MODE_KEY = 'xln-ui-pro-mode';
-const TOUR_KEY = 'xln-ui-tour';
 const GUIDE_VISIBLE_KEY = 'xln-ui-guide-visible';
 const GUIDE_DOCK_KEY = 'xln-ui-guide-dock';
 const USD_PER_PX_KEY = 'xln-ui-usd-per-px';
@@ -201,7 +201,7 @@ type AppState = {
   density: Density;
   setDensity: (density: Density) => void;
 
-  /** Pro toggle (on by default): shows full breakdown, credit, watchtower coverage and pro flows. */
+  /** Off until the person turns it on: Pro only shows more, it never unlocks a capability. */
   proMode: boolean;
   setProMode: (enabled: boolean) => void;
 
@@ -209,9 +209,6 @@ type AppState = {
   design: DesignPrefs;
   setDesign: (patch: Partial<DesignPrefs>) => void;
 
-  /** The guided tour: which step is open, whether it ever finished. Progress persists per device. */
-  tour: { active: boolean; index: number; completed: boolean };
-  setTour: (patch: Partial<{ active: boolean; index: number; completed: boolean }>) => void;
 
   /** Dollars per pixel for every bar. Persisted; drives the --ppu CSS variable. */
   usdPerPx: number;
@@ -273,7 +270,7 @@ type AppState = {
   lastFailure: string;
   setLastFailure: (message: string) => void;
   dismissToast: (id: number) => void;
-  /** Drop every toast: a route change or a committed receipt supersedes them. */
+  /** Drop every toast: a route change or a committed receipt supersedes them. The Toasts view times the rest. */
   clearToasts: () => void;
 };
 
@@ -296,7 +293,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ theme });
   },
 
-  proMode: localStorage.getItem(PRO_MODE_KEY) !== 'false',
+  proMode: localStorage.getItem(PRO_MODE_KEY) === 'true',
   setProMode: enabled => {
     localStorage.setItem(PRO_MODE_KEY, String(enabled));
     set({ proMode: enabled });
@@ -311,26 +308,6 @@ export const useApp = create<AppState>((set, get) => ({
     const design = { ...get().design, ...patch };
     saveDesign(design);
     set({ design });
-  },
-
-  tour: (() => {
-    try {
-      const raw: unknown = JSON.parse(localStorage.getItem(TOUR_KEY) || '{}');
-      if (!isRecord(raw)) return { active: false, index: 0, completed: false };
-      const index = raw['index'];
-      return {
-        active: false,
-        index: typeof index === 'number' && Number.isInteger(index) ? index : 0,
-        completed: raw['completed'] === true,
-      };
-    } catch {
-      return { active: false, index: 0, completed: false };
-    }
-  })(),
-  setTour: patch => {
-    const tour = { ...get().tour, ...patch };
-    localStorage.setItem(TOUR_KEY, JSON.stringify({ index: tour.index, completed: tour.completed }));
-    set({ tour });
   },
 
   density: (localStorage.getItem(DENSITY_KEY) === 'desk' ? 'desk' : 'comfort') as Density,
@@ -475,7 +452,6 @@ export const useApp = create<AppState>((set, get) => ({
     set({
       toasts: [...get().toasts.filter(toast => !key || toast.key !== key), { id, text, kind, ...(key ? { key } : {}) }],
     });
-    if (kind !== 'danger') setTimeout(() => get().dismissToast(id), 4000);
   },
   dismissToast: id => set({ toasts: get().toasts.filter(t => t.id !== id) }),
   clearToasts: () => set({ toasts: [] }),

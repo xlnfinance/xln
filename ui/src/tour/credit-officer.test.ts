@@ -35,8 +35,8 @@ test('one probe per activation supplies explicit Borrow/Repay skips only when di
     expect(step(id).skipReason?.(context(enabled))).toBe('');
     expect(step(id).done?.(context(enabled))).toBe(false);
   }
-  expect(step('borrow').instruction(context(enabled))).toContain('wallet computes proof of work');
-  expect(step('repay').instruction(context(enabled))).toContain('If no loan exists, return to Borrow');
+  expect(step('borrow').guide(context(enabled)).text).toContain('wallet computes proof of work');
+  expect(step('repay').guide(context(enabled)).text).toContain('If no loan exists, return to Borrow');
   expect(fetchSpy).toHaveBeenCalledTimes(2);
 });
 

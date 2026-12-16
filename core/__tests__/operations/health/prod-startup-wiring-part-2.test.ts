@@ -203,9 +203,7 @@ describe('production startup wiring', () => {
       const target = targets.find(entry => entry.title === title);
       expect(target).toBeDefined();
       expect(target?.requireMarketMaker).toBe(true);
-      const tutorial = targets.find(
-        entry => entry.title === 'guide follows real funding, payment, swap and history without acknowledgement clicks',
-      );
+      const tutorial = targets.find(entry => entry.title === 'a fresh wallet finishes all six first steps on a phone');
       expect(tutorial?.requireMarketMaker).toBe(true);
     } finally {
       if (priorCache === undefined) delete process.env['PWTEST_CACHE_DIR'];

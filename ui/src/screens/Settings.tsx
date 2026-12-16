@@ -4,7 +4,8 @@ import { CopyId } from '../components/CopyId';
 import { Appearance } from '../components/settings/Appearance';
 import { BalanceSettings, ScalePreview } from '../components/settings/BalanceSettings';
 import { Profile } from '../components/settings/Profile';
-import { Vault } from '../components/settings/Vault';
+import { ForgetVault, Vault } from '../components/settings/Vault';
+import { LockButton } from '../components/settings/LockButton';
 import { Consensus } from '../components/settings/Consensus';
 import { StackManager } from '../components/settings/StackManager';
 import { useState } from 'react';
@@ -58,7 +59,7 @@ export function SettingsScreen() {
   };
   return (
     <div className="screen fade-in">
-      <PageHead title="Settings" eyebrow="Wallet" sub="Identity, appearance, the guided tour, runtime and vault." />
+      <PageHead title="Settings" eyebrow="Wallet" sub="Identity, appearance, the guided tour, keys and network." actions={<LockButton />} />
       <div className="segc" role="group" aria-label="Settings sections" style={{ marginBottom: 20 }}>
         <button
           type="button"
@@ -112,6 +113,7 @@ export function SettingsScreen() {
               </button>
               <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{diagnostics}</pre>
             </details>
+            <ForgetVault />
           </div>
           <div className="aside">
             <ScalePreview usdPerPx={usdPerPx} />

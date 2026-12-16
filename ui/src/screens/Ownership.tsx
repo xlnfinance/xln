@@ -5,6 +5,7 @@ import { Formation } from '../components/Formation';
 import { MANAGE, PageHead } from '../components/PageHead';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { CopyId } from '../components/CopyId';
+import { ErrorText } from '../components/ErrorText';
 import { useApp } from '../runtime/store';
 import { formatMoney, shortId } from '../runtime/format';
 import { useWallet } from '../runtime/views';
@@ -270,9 +271,9 @@ export function Ownership() {
 						<div className="card" data-testid="shares">
 							<h3 className="caps">Shares</h3>
 							{sharesError ? (
-								<p className="note" style={{ color: 'var(--debt)' }}>
-									{sharesError.includes('LOCAL_RUNTIME') ? 'Share balances are read from the chain by a local runtime only.' : sharesError}
-								</p>
+								<div className="note" style={{ color: 'var(--debt)' }}>
+									{sharesError.includes('LOCAL_RUNTIME') ? 'Share balances are read from the chain by a local runtime only.' : <ErrorText message={sharesError} />}
+								</div>
 							) : null}
 							{shares.map(share => (
 								<div key={share.shareClass} className="kv">

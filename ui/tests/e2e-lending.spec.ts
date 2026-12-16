@@ -39,12 +39,12 @@ test(
     await page.getByTestId('manage-lend').click();
     await page.getByTestId('lend-side-borrow').click();
     await page.locator('.ux-help summary').last().click();
-    await expect(page.getByText('Draws transfer principal once', { exact: false })).toBeVisible();
+    await expect(page.getByText('The bank pays the loan into your balance once', { exact: false })).toBeVisible();
     await expect(page.getByTestId('receive-spectrum')).toHaveCount(0);
     await page.getByTestId('lend-side-lend').click();
     await page.getByRole('button', { name: '1 day', exact: true }).click();
     await page.getByTestId('lend-amount').fill('100');
-    await expect(page.getByTestId('lend-rate')).toHaveValue('100');
+    await expect(page.getByTestId('lend-rate')).toHaveValue('1');
     // The default 10,000-USDC credit line the wallet extends covers this 101
     // USDC maximum claim; the faucet never changed it and no risk grant is needed.
     expect(funded.credit).toBe('10000000000');

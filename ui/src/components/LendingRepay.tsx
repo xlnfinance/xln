@@ -76,7 +76,7 @@ export function LendingRepay({
         />
       </label>
       <p className="note">Interest first, then principal. Leave blank to repay the full balance.</p>
-      {!tokenMetadataVerified && <p className="note" role="alert">Token metadata unavailable from Depository for token #{loan.tokenId}. Blank amount repays full loan using committed terms.</p>}
+      {!tokenMetadataVerified && <p className="note" role="alert">The network has not confirmed this currency yet. Leave the amount empty to repay the whole loan.</p>}
       <button
         type="button"
         className="btn ghost sm"

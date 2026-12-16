@@ -107,6 +107,8 @@ test(
     const pageErrors: string[] = [];
     page.on('pageerror', error => pageErrors.push(error.message));
     const wallet = await enterStack(page);
+    // The secured and at-risk split is a Pro detail of Home.
+    await page.getByTestId('mode-pro').click();
 
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toContainText('100 USDC received', { timeout: 30_000 });

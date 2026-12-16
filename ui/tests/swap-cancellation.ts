@@ -2,7 +2,7 @@ import type { Page, TestInfo, expect as PlaywrightExpect } from '@playwright/tes
 type Expect = typeof PlaywrightExpect;
 import { formatUnits, parseUnits } from 'ethers';
 import { safeStringify } from '../../core/protocol/serialization';
-import { readAccount, readOrders, expectDeliveryDrained, type DebugWindow } from './swap-evidence';
+import { readAccount, readOrders, expectDeliveryDrained, type DebugWindow, ticketAtBestLevel } from './swap-evidence';
 
 // Recovery must preserve the live obligation, not merely the displayed balance.
 // Cancellation must then release that exact hold without executing a trade.
@@ -23,7 +23,7 @@ export async function verifyRestingSwapCancellation(
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   await expect(book).toHaveAttribute('data-status', 'live', { timeout: 15_000 });
-  await book.locator('.bk-row.ask').last().click();
+  await ticketAtBestLevel(page, 'ask');
   const give = page.getByTestId('swap-give');
   const want = page.getByTestId('swap-want');
   const quotedGive = parseUnits(await give.inputValue(), 6);
@@ -34,7 +34,7 @@ export async function verifyRestingSwapCancellation(
   const requested = (quotedWant * 25_000_000n * 11n) / (quotedGive * 10n);
   await give.fill('25');
   await want.fill(formatUnits(requested, 18));
-  await expect(page.getByText(/Placing this order also prepares incoming capacity/)).toBeVisible();
+  await expect(page.getByText(/To receive this, you let .* owe you up to/)).toBeVisible();
   await expect(page.getByTestId('swap-submit')).toBeEnabled();
   const ticket = {
     give: parseUnits(await give.inputValue(), 6).toString(),

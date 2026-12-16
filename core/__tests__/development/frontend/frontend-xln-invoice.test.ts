@@ -44,17 +44,15 @@ describe('xln invoice URL policy', () => {
 });
 
 
-test('payment links preserve the local wallet origin and entry path while public links stay canonical', () => {
+test('payment links open the address the wallet is served from, and an installed app links to xln.finance', () => {
   const intent = { targetEntityId: TARGET, tokenId: 1, amount: '5' };
-  for (const href of ['http://localhost:5183/receive', 'http://127.0.0.1:8081/app#accounts/receive']) {
-    const link = buildWalletPayHref(intent, href);
-    expect(new URL(link).origin).toBe(new URL(href).origin);
-    expect(new URL(link).pathname).toBe(new URL(href).pathname);
-    expect(parseXlnInvoice(link)).toMatchObject({ targetEntityId: TARGET, tokenId: 1, amount: '5' });
+  for (const href of ['http://localhost:5183/receive', 'http://127.0.0.1:8081/app#accounts/receive', 'https://xln.finance/ui/', 'https://wallet.example/ui/']) {
+    const link = new URL(buildWalletPayHref(intent, href));
+    expect([link.origin, link.pathname]).toEqual([new URL(href).origin, new URL(href).pathname]);
+    expect(decodeURIComponent(link.hash)).toBe(`#pay/${TARGET}?token=1&amount=5`);
   }
-  for (const href of ['', 'https://xln.finance/ui/receive', 'https://example.test/app', 'http://localhost.evil.test/app']) {
-    expect(new URL(buildWalletPayHref(intent, href)).origin).toBe('https://xln.finance');
-    expect(new URL(buildWalletPayHref(intent, href)).pathname).toBe('/app');
+  for (const href of ['', 'capacitor://localhost/index.html']) {
+    expect(buildWalletPayHref(intent, href)).toStartWith('https://xln.finance/app#pay/');
   }
 });
 

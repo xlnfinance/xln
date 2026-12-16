@@ -1,6 +1,6 @@
 import { XlnLogin } from './components/XlnLogin';
 import { RuntimeCommandGate } from './components/RuntimeCommandGate';
-import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Shell, type WalletLayoutProps } from './components/Shell';
 import { Toasts } from './components/Toasts';
@@ -36,6 +36,20 @@ function useInvoiceDeepLink(connected: boolean): void {
     pending.current = connected ? null : invoice;
     if (connected && invoice) navigate('/pay', { replace: true, state: { invoice } });
   }, [connected, hash, navigate]);
+}
+
+/** An open page belongs to the wallet that opened it; another wallet starts at its own Home. Links in the hash still apply. */
+function useHomeOnWalletChange(connected: boolean): void {
+  const navigate = useNavigate();
+  const { hash } = useLocation();
+  const vaultId = useApp(s => s.activeVaultId);
+  const opened = useRef(vaultId);
+  useLayoutEffect(() => {
+    if (!connected || !vaultId || opened.current === vaultId) return;
+    const switched = opened.current !== null;
+    opened.current = vaultId;
+    if (switched) navigate({ pathname: '/', hash }, { replace: true });
+  }, [connected, vaultId, hash, navigate]);
 }
 
 /** Desk replaces Home on wide viewports when the user chose the dense layout. */
@@ -83,6 +97,7 @@ function BridgeConsent() {
 
 function WalletApp({ presentation }: { presentation: WalletPresentation | undefined }) {
   const connected = useWalletConnected();
+  useHomeOnWalletChange(connected);
   useInvoiceDeepLink(connected);
 
   useEffect(() => {

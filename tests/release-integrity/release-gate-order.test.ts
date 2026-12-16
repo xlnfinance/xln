@@ -69,7 +69,7 @@ describe('release gate ordering', () => {
         'e2e-file-restore.spec.ts',
         'e2e-tower-restore.spec.ts,e2e-sovereignty.spec.ts',
         'e2e-lending.spec.ts,lending/e2e-bank-policy.spec.ts,lending/e2e-demand.spec.ts,lending/e2e-principal.spec.ts,lending/e2e-unfunded.spec.ts',
-        'e2e-demo-sync.spec.ts,e2e-tutorial-company.spec.ts',
+        'e2e-wallet-entry.spec.ts,e2e-demo-sync.spec.ts,e2e-tutorial-company.spec.ts',
         'e2e-home-faucet.spec.ts,e2e-move.spec.ts',
         'e2e-tour.spec.ts',
         'e2e-svelte-pay.spec.ts,e2e-svelte-swap-notification.spec.ts,e2e-svelte-tutorial.spec.ts',

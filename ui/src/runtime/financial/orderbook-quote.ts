@@ -2,31 +2,21 @@ import type { TokenDecimals } from '@xln/core/account/tx/units';
 import { SWAP_CONSTANTS } from '@xln/core/config/constants';
 import { deriveSameOrderbookPriceBandBounds, resolveOrderbookPriceReference } from '@xln/core/books/swap/price-band';
 import { formatAmount } from '../format';
-import { quoteAmountAtPriceForDecimals } from '@xln/core/books/swap/types';
-import type { BookLevel, BookView } from './orderbook';
+import {
+  getSwapExactQuoteLotMultipleAtPriceForDimensions,
+  getSwapLotScaleForDecimals,
+  getSwapPairDimensions,
+  quoteAmountAtPriceForDecimals,
+  type SwapTokenDimensions,
+} from '@xln/core/books/swap/types';
+import type { BookView } from './orderbook';
 
-/** Fill a draft from the selected level; Cross never changes the chosen asset direction. */
-export function pickBookLevel(input: {
-  side: 'ask' | 'bid';
-  level: Pick<BookLevel, 'priceTicks' | 'size'>;
-  baseDecimals: number;
-  quoteDecimals: number;
-  capacity: bigint;
-  crossSourceIsBase?: boolean;
-}): { give: bigint; want: bigint } | null {
-  if (
-    input.crossSourceIsBase !== undefined &&
-    (input.side !== (input.crossSourceIsBase ? 'bid' : 'ask') || input.capacity <= 0n)
-  )
-    return null;
-  const { size, priceTicks } = input.level;
-  if (size <= 0n || priceTicks <= 0n) return null;
-  const quote = quoteAmountAtPriceForDecimals(input.baseDecimals, input.quoteDecimals, size, priceTicks);
-  if (quote <= 0n) return null;
-  const available = input.side === 'ask' ? quote : size;
-  const desired = input.side === 'ask' ? size : quote;
-  const give = input.capacity > 0n && available > input.capacity ? input.capacity : available;
-  return { give, want: give === available ? desired : (desired * give) / available };
+/** The smallest amount to pay that still makes one whole lot on both sides of the trade at this price. */
+export function smallestGiveAtPrice(priceTicks: bigint, dimensions: Required<SwapTokenDimensions>): bigint {
+  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(dimensions.side, dimensions);
+  const base = getSwapLotScaleForDecimals(baseTokenDecimals) *
+    getSwapExactQuoteLotMultipleAtPriceForDimensions(baseTokenDecimals, quoteTokenDecimals, priceTicks);
+  return dimensions.side === 1 ? base : quoteAmountAtPriceForDecimals(baseTokenDecimals, quoteTokenDecimals, base, priceTicks);
 }
 
 /** The same best-level indicative quote for native and web tickets. Execution still uses prepareSwapOrder. */
@@ -71,7 +61,7 @@ export function swapMinimumError(
   const isGivingQuote = crossSourceIsBase !== undefined ? !crossSourceIsBase : giveTokenId === book.quoteTokenId;
   const quoteAmount = isGivingQuote ? prepared.effectiveGive : prepared.effectiveWant;
   return quoteAmount < book.minTradeSize
-    ? `Minimum swap is ${formatAmount(book.minTradeSize, quote.decimals, quote.decimals)} ${quote.symbol} after lot rounding.`
+    ? `The smallest swap here is ${formatAmount(book.minTradeSize, quote.decimals, quote.decimals)} ${quote.symbol}; yours rounds to ${formatAmount(quoteAmount, quote.decimals, quote.decimals)} ${quote.symbol}.`
     : null;
 }
 

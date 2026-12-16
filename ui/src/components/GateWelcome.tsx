@@ -2,6 +2,8 @@ import { Icon } from './Icons';
 import { ShellSwitcher } from './ShellSwitcher';
 import { useApp, type VaultMeta } from '../runtime/store';
 import { hashToAvatar } from '@xln/core/presentation/identity-display';
+import { isInactiveTabStandby } from '../../../frontend/src/lib/utils/control/activeTabLock';
+import { opensWithoutPassword } from '../runtime/hosted';
 
 type Props = {
   onMode: (mode: 'create' | 'import' | 'remote') => void;
@@ -21,6 +23,11 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
   const selectedIsTest = selected?.kind === 'test';
   return (
     <div className="gate-cards gate-welcome fade-in">
+      {selected && isInactiveTabStandby() ? (
+        <p className="note" role="status" data-testid="gate-taken-over">
+          Signed out because this wallet was opened in another tab. Press Continue to use it here.
+        </p>
+      ) : null}
       {selected && (
         <section className="gate-resume">
           <div className="gate-resume-head">
@@ -33,7 +40,7 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
                 style={{ borderRadius: 10, flexShrink: 0 }}
               />
               <div className="gate-resume-meta">
-                <p className="caps muted">Saved runtime</p>
+                <p className="caps muted">{opensWithoutPassword(selected) ? 'Demo · opens without a password' : 'Saved wallet'}</p>
                 <h2>{selected.name}</h2>
                 <p className="muted mono" title={selected.id}>
                   Wallet · {selected.id.slice(-8)}

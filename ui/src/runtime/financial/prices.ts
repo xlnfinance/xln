@@ -1,5 +1,6 @@
 import { getAssetUsdPrice } from '$lib/utils/assetPricing';
 import { getAssetValueUsd } from '$lib/components/Entity/assets/entity-asset-values';
+import { formatMoney, formatUsd } from '../format';
 import { getTokenMeta } from '../token-meta';
 
 /**
@@ -12,6 +13,10 @@ export function usdOf(tokenId: number, amount: bigint): number {
 	return getAssetValueUsd(amount, meta);
 }
 
+/** Signed claims in dollars: savings add, loans subtract. */
+export const claimsUsd = (claims: Iterable<readonly [number, bigint]>): number =>
+	[...claims].reduce((sum, [tokenId, amount]) => sum + usdOf(tokenId, amount), 0);
+
 export function hasUsdPrice(tokenId: number): boolean {
 	const meta = getTokenMeta(tokenId);
 	return meta.symbol !== '?' && getAssetUsdPrice(meta.symbol) > 0;
@@ -19,4 +24,13 @@ export function hasUsdPrice(tokenId: number): boolean {
 
 export function isUsdStable(tokenId: number): boolean {
 	return hasUsdPrice(tokenId) && getAssetUsdPrice(getTokenMeta(tokenId).symbol) === 1;
+}
+
+/** A fee a person can weigh: dollars where a reference price exists, else the token itself. The exact amount stays in the receipt. */
+export function feeText(tokenId: number, fee: bigint): string {
+	if (fee === 0n) return 'Free';
+	const meta = getTokenMeta(tokenId);
+	if (!hasUsdPrice(tokenId)) return `${formatMoney(fee, meta.decimals)} ${meta.symbol}`;
+	const usd = usdOf(tokenId, fee);
+	return usd < 0.01 ? 'under $0.01' : formatUsd(usd);
 }

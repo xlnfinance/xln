@@ -18,6 +18,7 @@ const STORAGE_KEYS = new Set([
   'xln-ui-vaults',
   'xln-ui-active-vault',
   'xln-ui-recovery',
+  'xln-ui-backups',
   'xln-embedded-runtime-seed-v1',
   'xln-runtime-adapter-mode',
   'xln-runtime-adapter-ws',
@@ -43,7 +44,7 @@ const STORAGE_KEYS = new Set([
   'xln-graph-canonicity',
   'xln-ui-theme',
   'xln-ui-density',
-  'xln-ui-tour',
+  'xln-ui-tour-progress',
   'xln-ui-guide-visible',
   'xln-ui-guide-dock',
   'xln-ui-usd-per-px',
@@ -73,6 +74,7 @@ const RETIRED_DEPLOYMENT_STORAGE_KEYS = new Set([
   'xln-time-state',
   'xln-push-wake-registrations-v1',
   'xln-ui-recovery',
+  'xln-ui-backups',
 ]);
 const RETIRED_DEPLOYMENT_STORAGE_PREFIXES = [
   'xln-onboarding-complete:',

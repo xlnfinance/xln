@@ -6,6 +6,7 @@ import {
 } from '../../../core/node/orchestrator/credit-officer/proof';
 import { creditDifficulty, creditUsd } from '../../../core/node/orchestrator/credit-officer/policy';
 import type { Parties } from './financial-evidence';
+import { confirmLoan } from './loan-request';
 
 /** Observe the real wallet worker and officer; never submit a proof or grant a facility here. */
 export async function borrowThroughOfficer(page: Page, ids: Parties, expect: Expect): Promise<void> {
@@ -14,7 +15,7 @@ export async function borrowThroughOfficer(page: Page, ids: Parties, expect: Exp
       new URL(response.url()).pathname === '/api/credit-officer/approve' && response.request().method() === 'POST',
     { timeout: 90_000 },
   );
-  await page.getByTestId('lend-submit').click();
+  await confirmLoan(page);
   const response = await approval;
   expect(response.ok()).toBe(true);
   const proof = decodeCreditRequest(response.request().postDataJSON());
@@ -36,10 +37,12 @@ export async function borrowThroughOfficer(page: Page, ids: Parties, expect: Exp
   const decision = await response.json();
   expect(decision).toMatchObject({ success: true, approved: true, reason: 'APPROVAL_SUBMITTED' });
   await expectCommittedFacility(page, ids, proof, decision.expiresAt, expect);
-  await expect(page.getByTestId('credit-officer-decision')).toContainText('Facility check complete', {
+  await expect(page.getByTestId('credit-officer-decision')).toContainText('The bank has not approved this amount yet', {
     timeout: 30_000,
   });
   await expect(page.getByTestId('lending-request-status')).toContainText('Loan active', { timeout: 30_000 });
+  await expect(page.getByTestId('loan-receipt')).toContainText('Borrowed2 USDC');
+  await page.getByTestId('loan-done').click();
 }
 
 async function expectCommittedFacility(

@@ -1,11 +1,31 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useReceipts } from '../runtime/financial/receipt-state';
 import { formatSettlementDuration, paymentReceiptFacts } from '../runtime/financial/payment-receipt-view';
 import { formatAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { useApp } from '../runtime/store';
-import { explainWalletError } from '@xln/frontend/lib/utils/ui/walletError';
+import { useApp, type Toast } from '../runtime/store';
+import { ErrorText } from './ErrorText';
 import { Icon } from './Icons';
+
+const TOAST_MS = { info: 4_000, danger: 10_000 } as const;
+
+/** Leaves on its own, but never while someone points at it or reads its details. */
+function ToastRow({ toast }: { toast: Toast }) {
+	const dismissToast = useApp(s => s.dismissToast);
+	const [held, setHeld] = useState(false);
+	useEffect(() => {
+		if (held) return;
+		const timer = setTimeout(() => dismissToast(toast.id), TOAST_MS[toast.kind]);
+		return () => clearTimeout(timer);
+	}, [held, toast.id, toast.kind, dismissToast]);
+	const danger = toast.kind === 'danger';
+	return (
+		<div className={`toast${danger ? ' toast-danger' : ''}`} role={danger ? 'alert' : 'status'} onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
+			<div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{danger ? <ErrorText message={toast.text} /> : toast.text}</div>
+			<button type="button" className="icon-btn" aria-label="Dismiss notification" onClick={() => dismissToast(toast.id)}>×</button>
+		</div>
+	);
+}
 
 export function Toasts() {
 	const toasts = useApp(s => s.toasts);
@@ -38,12 +58,7 @@ export function Toasts() {
 				<button type="button" className="btn quiet sm" data-testid="receipt-open" onClick={() => useReceipts.getState().open()}>Receipt</button>
 				<button type="button" className="icon-btn" aria-label="Dismiss payment notification" onClick={() => useReceipts.getState().dismissNotification()}>×</button>
 			</div>}
-			{toasts.map(toast => (
-				<div key={toast.id} className={`toast${toast.kind === 'danger' ? ' toast-danger' : ''}`} role={toast.kind === 'danger' ? 'alert' : 'status'} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-					<span style={{ flex: 1, minWidth: 0 }}>{toast.kind === 'danger' ? explainWalletError(toast.text) : toast.text}</span>
-					<button type="button" className="icon-btn" aria-label="Dismiss notification" onClick={() => useApp.getState().dismissToast(toast.id)}>×</button>
-				</div>
-			))}
+			{toasts.map(toast => <ToastRow key={toast.id} toast={toast} />)}
 		</div>
 	);
 }

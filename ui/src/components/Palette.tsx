@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon, type IconName } from './Icons';
 import { useApp } from '../runtime/store';
+import { setTourActive } from '../tour/progress';
 import { switchActiveEntity, useServedEntities } from '../runtime/entities';
 import { useWallet } from '../runtime/views';
 
@@ -36,7 +37,6 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 	const setTheme = useApp(s => s.setTheme);
 	const density = useApp(s => s.density);
 	const setDensity = useApp(s => s.setDensity);
-	const setTour = useApp(s => s.setTour);
 	const wallet = useWallet(entityId);
 	const entities = useServedEntities(true);
 	const [query, setQuery] = useState('');
@@ -63,7 +63,7 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 			{ id: 'lend', title: 'Lending', icon: 'bank', run: go('/lend') },
 			{ id: 'ownership', title: 'Ownership', icon: 'shield', run: go('/ownership') },
 			{ id: 'settings', title: 'Settings', icon: 'settings', run: go('/settings') },
-			{ id: 'tour', title: 'Guided tour', hint: 'five minutes on the live network', icon: 'bolt', run: () => setTour({ active: true, index: 0 }), keywords: 'learn tutorial help' },
+			{ id: 'tour', title: 'Tutorial', hint: 'six first steps with test money', icon: 'bolt', run: () => setTourActive(true), keywords: 'learn tutorial help' },
 			{ id: 'theme', title: theme === 'dark' ? 'Light theme' : 'Dark theme', icon: theme === 'dark' ? 'sun' : 'moon', run: () => setTheme(theme === 'dark' ? 'light' : 'dark'), keywords: 'theme appearance' },
 			{ id: 'density', title: density === 'desk' ? 'Comfort layout' : 'Desk layout', icon: 'filter', run: () => setDensity(density === 'desk' ? 'comfort' : 'desk'), keywords: 'layout density' },
 		];
@@ -95,7 +95,7 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 			list.push({ id: `pay-${account.counterpartyId}`, title: `Pay ${account.label}`, icon: 'pay', run: go(`/pay?to=${account.counterpartyId}`), keywords: 'send' });
 		}
 		return list;
-	}, [navigate, theme, setTheme, density, setDensity, setTour, wallet.accounts, entities, entityId]);
+	}, [navigate, theme, setTheme, density, setDensity, wallet.accounts, entities, entityId]);
 
 	const matches = useMemo(() => {
 		const needle = query.trim().toLowerCase();

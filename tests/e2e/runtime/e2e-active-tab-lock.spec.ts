@@ -266,6 +266,7 @@ test(
         .poll(retired)
         .toEqual({ paused: true, loopStopped: true, seedRemoved: true });
       await expect(first.getByTestId("nav-home")).toHaveCount(0);
+      await expect(first.getByTestId("gate-taken-over")).toContainText("opened in another tab");
       await previous.dispose();
     } finally {
       await closeRuntimeContext(context);

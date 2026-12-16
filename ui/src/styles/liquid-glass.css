@@ -514,8 +514,7 @@
 	box-shadow: var(--shadow-card);
 }
 
-.anatomy-cell,
-.security-grid > div {
+.anatomy-cell {
 	border-radius: 14px;
 	background: color-mix(in srgb, var(--surface-2) 78%, transparent);
 	border: 1px solid var(--line);

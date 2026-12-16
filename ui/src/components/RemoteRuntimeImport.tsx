@@ -1,3 +1,4 @@
+import { ErrorText } from './ErrorText';
 import { useState } from 'react';
 import {
   fetchRemoteRuntimeImportSource,
@@ -68,9 +69,9 @@ export function RemoteRuntimeImport({
           Load the runtime list from {window.location.host}. Review the endpoints before authorizing connections.
         </p>
         {error && (
-          <p role="alert" className="gate-error">
-            {error}
-          </p>
+          <div role="alert" className="gate-error">
+            <ErrorText message={error} />
+          </div>
         )}
         {!entries && (
           <button

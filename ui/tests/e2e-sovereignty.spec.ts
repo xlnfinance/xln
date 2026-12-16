@@ -25,6 +25,8 @@ async function towerHolds(lookupKey: string): Promise<{ available: boolean; heig
   };
 }
 
+const NOT_BACKED_UP = 'Not backed up: your balance is on this device only';
+
 test(
   'shows signed Account protection and tower receipts, then opens Desk and Pay through the palette',
   { tag: '@functional' },
@@ -41,6 +43,7 @@ test(
       fundingResponse.then(async response => expect(response.ok(), await response.text()).toBe(true)),
     ]);
     await expect(page.getByTestId('token-net-USDC')).toHaveText('100.00');
+    await page.getByTestId('mode-pro').click();
     await expect(page.getByTestId('home-risk')).toContainText('$100.00');
     await expect
       .poll(
@@ -64,7 +67,7 @@ test(
     const lookupKey = deriveRuntimeRecoveryLookupKey(wallet.runtimeId, wallet.phrase);
     expect(await towerHolds(lookupKey), 'a fresh wallet is not backed up anywhere').toMatchObject({ available: false });
     await expect(page.getByTestId('sovereignty-watchtower')).toHaveAttribute('data-covered', 'no');
-    await expect(page.getByTestId('watchtower-state')).toHaveText('not backed up');
+    await expect(page.getByTestId('watchtower-state')).toHaveText(NOT_BACKED_UP);
     await expect(page.getByTestId('watchtower-coverage-lastresort')).toContainText(
       'No appointments verified in this session',
     );
@@ -75,6 +78,7 @@ test(
     });
     await expect(page.getByTestId('watchtower-row')).toHaveCount(1);
     await expect(page.getByTestId('watchtower-row')).toContainText('holding your frame #');
+    await expect(page.getByTestId('watchtower-state')).toHaveText(/^Backed up /);
     const stored = await towerHolds(lookupKey);
     expect(stored.available, 'the tower now holds this wallet under its blind lookup key').toBe(true);
     expect(stored.height).toBeGreaterThanOrEqual(before.frame.height);
@@ -107,7 +111,7 @@ test(
 
     await page.getByTestId('watchtower-remove').click();
     await expect(page.getByTestId('watchtower-row')).toHaveCount(0);
-    await expect(page.getByTestId('watchtower-state')).toHaveText('not backed up');
+    await expect(page.getByTestId('watchtower-state')).toHaveText(NOT_BACKED_UP);
     await expect(page.getByTestId('watchtower-mode-local')).toHaveClass(/active/);
 
     await page.getByRole('link', { name: 'Settings' }).first().click();

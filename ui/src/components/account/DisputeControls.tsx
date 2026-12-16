@@ -98,12 +98,12 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 									</details>
 								</div>
 								{zeroGas ? (
-									<p className="state st-dispute" style={{ marginBottom: 12 }} data-testid="dispute-zero-gas-warning">
-										On-chain dispute start and finalization require native gas (your signer wallet has 0). Fund gas on{' '}
+									<p className="note st-dispute" role="alert" style={{ marginBottom: 12 }} data-testid="dispute-zero-gas-warning">
+										Your signer has no ETH for gas, so a dispute cannot reach the chain. Add some in{' '}
 										<button type="button" className="more" onClick={() => { onClose(); navigate('/assets'); }}>
 											Assets
 										</button>{' '}
-										before broadcasting.
+										first.
 									</p>
 								) : null}
 								<div className="dispute-figures" data-testid="dispute-figures">

@@ -166,7 +166,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     const proof = page
       .getByTestId('payment-receipt')
       .locator('.kv')
-      .filter({ hasText: 'Hashlock' })
+      .filter({ hasText: 'Payment ID' })
       .locator('button.hash');
     await expect(proof).toHaveAttribute('title', /^0x[0-9a-f]{64} · tap to copy$/i);
     proofTitle = await proof.getAttribute('title');

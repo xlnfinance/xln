@@ -1,11 +1,8 @@
-import type { MascotMood } from '../tour/mascot';
-
-/** Perched pixel-art mini-mascot and expressive speech bubble inspired by CoinMarketCat. */
-export function TourMascot({ mood, bubble }: { mood: MascotMood; bubble: string }) {
+/** Pixel-art cat whose face shows whether the guide waits, warns or is finished. The words are the card's. */
+export function TourMascot({ mood }: { mood: 'watching' | 'celebrate' | 'caution' }) {
   return (
-    <div className="tour-mascot-stage" data-mood={mood}>
-      <div className="tour-mascot-cat" aria-hidden="true">
-        <svg viewBox="0 0 18 17" width="44" height="42" shapeRendering="crispEdges">
+      <div className="tour-mascot-cat" data-mood={mood} aria-hidden="true">
+        <svg viewBox="0 0 18 17" width="30" height="28" shapeRendering="crispEdges">
           {/* Dark silhouette outline */}
           <rect x="3" y="1" width="3" height="1" fill="#181224" />
           <rect x="12" y="1" width="3" height="1" fill="#181224" />
@@ -73,9 +70,5 @@ export function TourMascot({ mood, bubble }: { mood: MascotMood; bubble: string 
           <rect x="11" y="16" width="3" height="1" fill="#181224" />
         </svg>
       </div>
-      <div className="tour-bubble" data-testid="tour-mascot-bubble">
-        {bubble}
-      </div>
-    </div>
   );
 }

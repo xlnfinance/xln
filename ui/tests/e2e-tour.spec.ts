@@ -25,95 +25,80 @@ test('an incoming WETH payment does not complete the swap exercise', { tag: '@fu
   }
 });
 
-test(
-  'guide follows real funding, payment, swap and history without acknowledgement clicks',
-  { tag: '@functional' },
-  async ({ page }) => {
-    test.setTimeout(60_000);
-    const requirements = { requireMarketMaker: true };
-    await expect
-      .poll(
-        async () => {
-          const response = await page.request.get('/api/health');
-          expect(response.ok()).toBe(true);
-          return (await response.json()).marketMaker;
-        },
-        { timeout: 20_000 },
-      )
-      .toMatchObject({ enabled: requirements.requireMarketMaker, ok: true });
-    let grants = 0;
-    page.on('request', request => {
-      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/faucet/offchain') grants++;
-    });
-    await enterStack(page);
-    await page.getByTestId('wallet-tutorial').click();
-    const guide = page.getByTestId('tour');
-    await expect(guide).toHaveAttribute('data-target', 'home-faucet');
-    await expect(page.getByTestId('tour-next')).toHaveCount(0);
-    await page.getByTestId('home-faucet').click();
-    await expect(guide).toHaveAttribute('data-step', 'pay', { timeout: 20_000 });
-    expect(grants).toBe(1);
-    await expect(page.getByTestId('token-net-USDC')).toContainText('100');
-    await page.screenshot({ path: 'tests/test-results/guide-next-payment.png', fullPage: true });
-    await page.getByTestId('home-show-zero').click();
-    await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByTestId('token-row-WETH')).toBeVisible();
-    await page.getByTestId('home-show-zero').click();
-    await page.getByTestId('home-pay').click();
-    await expect(guide).toHaveAttribute('data-target', 'pay-to');
-    await page.getByTestId('pay-to').fill('H');
-    await expect(guide).toHaveAttribute('data-target', 'pay-to');
-    await expect
-      .poll(async () =>
-        page.evaluate(() => {
-          const card = document.querySelector<HTMLElement>('.tour-card')!;
-          if (getComputedStyle(card).visibility === 'hidden') return true;
-          const a = card.getBoundingClientRect();
-          const b = document.querySelector<HTMLElement>('[data-testid=pay-recipient-options]')!.getBoundingClientRect();
-          return a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right;
-        }),
-      )
-      .toBe(true);
-    await page.locator('[data-testid^=pay-suggestion-H2]').first().click();
-    await expect(guide).toHaveAttribute('data-target', 'pay-amount');
-    await page.getByTestId('pay-amount').fill('25');
-    await expect(guide).toHaveAttribute('data-target', 'pay-submit');
-    await expect(page.getByTestId('pay-submit')).toBeEnabled();
-    await page.getByTestId('pay-submit').click();
-    await page.getByTestId('receipt-open').click();
-    await expect(page.getByTestId('receipt-kicker')).toHaveText('Paid', { timeout: 15_000 });
-    await expect(page.getByTestId('receipt-amount')).toContainText('25.00 USDC');
-    await expect(guide).toHaveAttribute('data-target', 'receipt-done');
-    await page.getByTestId('receipt-done').click();
-    await page.getByTestId('nav-home').locator('visible=true').first().click();
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByTestId('home-swap').click();
-    const book = page.getByTestId('orderbook').locator('visible=true').first();
-    await expect(book).toHaveAttribute('data-status', 'live', { timeout: 15_000 });
-    await expect(guide).toHaveAttribute('data-target', 'swap-give');
-    await expect(page.getByTestId('tour-value')).toContainText('price you choose');
-    await page.getByTestId('swap-give').fill('25');
-    await expect(guide).toHaveAttribute('data-target', 'swap-submit', { timeout: 15_000 });
-    await expect(guide).toContainText('incoming credit notice');
-    await expect(page.getByTestId('swap-submit')).toBeEnabled();
-    await page.getByTestId('swap-submit').click();
-    await expect(guide).toHaveAttribute('data-step', 'history', { timeout: 15_000 });
-    await expect(guide).toHaveAttribute('data-target', 'back');
-    await page.getByTestId('back').click();
-    await expect(guide).toHaveAttribute('data-target', 'nav-activity');
-    await page.getByTestId('nav-activity').locator('visible=true').first().click();
-    await expect(guide).toHaveAttribute('data-step', 'history');
-    await expect(page).toHaveURL(/\/activity$/);
-    await expect(guide).toHaveAttribute('data-target', 'activity-row');
-    await expect(page.getByTestId('activity-row').filter({ hasText: '25' }).first()).toBeVisible();
-    await page.getByTestId('tour-advance').click();
-    await expect(guide).toHaveAttribute('data-step', 'jurisdiction');
-    await page.getByTestId('tour-chapter').selectOption({ label: 'Finish Keep practising' });
-    await page.getByTestId('tour-next').click();
-    await expect(guide).toHaveCount(0);
-    expect(grants).toBe(1);
-  },
-);
+const next = (page: Page, step: string) => expect(page.getByTestId('tour')).toHaveAttribute('data-step', step, { timeout: 20_000 });
+const points = (page: Page, target: string) => expect(page.getByTestId('tour')).toHaveAttribute('data-target', target, { timeout: 15_000 });
+/** Follows the guide: it must point at this control before the person presses it. */
+async function follow(page: Page, target: string): Promise<void> {
+  await points(page, target);
+  await page.getByTestId(target).locator('visible=true').first().click();
+}
+async function fillGuided(page: Page, target: string, value: string): Promise<void> {
+  await points(page, target);
+  await page.getByTestId(target).locator('visible=true').first().fill(value);
+}
+
+test('a fresh wallet finishes all six first steps on a phone', { tag: '@functional' }, async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  // The isolated runner reads this declaration to start the market maker for this test.
+  const requirements = { requireMarketMaker: true };
+  await expect.poll(async () => (await (await page.request.get('/api/health')).json()).marketMaker, { timeout: 20_000 })
+    .toMatchObject({ enabled: requirements.requireMarketMaker, ok: true });
+  await enterStack(page);
+  const hub = await page.getByTestId('account-row').first().locator('.t').innerText();
+  await page.getByTestId('wallet-tutorial').click();
+  const card = page.getByTestId('tour').locator('.tour-card');
+  const height = (await card.boundingBox())!.height;
+  const sameHeight = async () => expect((await card.boundingBox())!.height).toBe(height);
+
+  await follow(page, 'home-faucet');
+  await next(page, 'pay');
+  await sameHeight();
+  await expect(page.getByTestId('tour-hint')).toContainText(hub);
+  await follow(page, 'home-pay');
+  await fillGuided(page, 'pay-to', hub);
+  await fillGuided(page, 'pay-amount', '25');
+  await sameHeight();
+  await follow(page, 'pay-submit');
+
+  // A sent payment returns Home by itself.
+  await next(page, 'request');
+  await follow(page, 'home-receive');
+  await fillGuided(page, 'receive-amount', '5');
+  await follow(page, 'receive-copy-link');
+
+  // A phone hides the bottom menu on these screens; the guide points at the way back instead.
+  await next(page, 'trade');
+  await follow(page, 'back');
+  await follow(page, 'home-swap');
+  await fillGuided(page, 'swap-give', '20');
+  await expect(page.getByTestId('swap-submit')).toBeEnabled({ timeout: 15_000 });
+  await follow(page, 'swap-submit');
+
+  await next(page, 'history');
+  await sameHeight();
+  await follow(page, 'back');
+  await follow(page, 'nav-activity');
+  await points(page, 'activity-row');
+  await page.getByTestId('activity-row').filter({ hasText: '25' }).first().getByRole('button').first().click();
+
+  await next(page, 'evidence');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await follow(page, 'nav-home');
+  await follow(page, 'home-sovereignty');
+  await points(page, 'evidence-export');
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByTestId('evidence-export').click()]);
+  expect(file.suggestedFilename()).not.toBe('');
+  await next(page, 'finish');
+  await sameHeight();
+  await expect(page.getByTestId('tour-hint')).toContainText('You completed all 6 steps');
+  await page.getByTestId('tour-collapse').click();
+  expect((await card.boundingBox())!.height).toBeLessThan(60);
+  await page.getByTestId('tour-collapse').click();
+  await page.getByTestId('tour-next').click();
+  await expect(page.getByTestId('tour')).toHaveCount(0);
+});
 
 test(
   'starting guidance after receiving money skips the faucet without a second grant',

@@ -70,11 +70,12 @@ async function expectVaultMetadata(
 async function deriveBrainvaultInUi(page: Page, name: string, passphrase: string, shards: number): Promise<void> {
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible();
   await page.getByRole('button', { name: /Create a wallet/ }).click();
-  await page.getByLabel('Vault name', { exact: true }).fill(name);
+  await page.getByLabel('Name', { exact: true }).fill(name);
   await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
-  if (shards === 1) await page.getByRole('button', { name: 'Test 1 shard', exact: true }).click();
-  else await page.getByPlaceholder('custom shards · 1+').fill(String(shards));
-  await page.getByRole('button', { name: 'Derive vault', exact: true }).click();
+  await page.getByLabel('Repeat passphrase', { exact: true }).fill(passphrase);
+  await page.getByTestId('create-advanced').locator('summary').click();
+  await page.getByLabel('Exact shards', { exact: true }).fill(String(shards));
+  await page.getByRole('button', { name: 'Create wallet', exact: true }).click();
   await page.locator('[data-testid="nav-home"]:visible, [role="alert"]').first().waitFor({ timeout: 30_000 });
   const errors = await page.getByRole('alert').allTextContents();
   if (errors.length) throw new Error(`BRAINVAULT_START_FAILED:${errors.join(';')}`);
@@ -260,7 +261,7 @@ test.describe('brainvault parity', () => {
       });
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'Continue', exact: true }).click();
-      await page.getByLabel('Password', { exact: true }).fill('ced-export-42');
+      await page.getByLabel('Passphrase', { exact: true }).fill('ced-export-42');
       await page.getByRole('button', { name: 'Unlock', exact: true }).click();
       const restored = await waitForCanonicalProfile(page, 'standalone live profile');
       await expect(page.locator('[data-testid="nav-home"]:visible')).toBeVisible();
@@ -268,7 +269,7 @@ test.describe('brainvault parity', () => {
       expect(restored.height).toBeGreaterThanOrEqual(canonical.height);
       expect(restored.pendingAccountIds).toEqual([]);
       await expectVaultMetadata(page, expectedId, 'standalone vault', oracle.mnemonic24, 1);
-      await expect(page.getByLabel('Vault name', { exact: true })).toHaveCount(0);
+      await expect(page.getByTestId('create-wallet')).toHaveCount(0);
     },
   );
 

@@ -6,17 +6,20 @@ import {
   unlockPasswordVault,
 } from '../../../frontend/src/lib/security/passwordVault';
 import { warmXLN } from '../runtime/xln-loader';
+import { ErrorText } from './ErrorText';
 
 type Props = {
   status?: string | null;
   id: string;
   name: string;
   seed?: string;
+  /** A wallet made from a passphrase is also unlocked with it; "Password" is only a secret of this device. */
+  secretName?: 'Password' | 'Passphrase';
   persistPassword?: 'before-open' | 'after-open';
   onOpen: (seed: string, afterOpen?: (isSessionOwned: () => boolean) => Promise<void>) => Promise<void>;
   onBack: () => void;
 };
-export function PasswordEntry({ status, id, name, seed, persistPassword = 'before-open', onOpen, onBack }: Props) {
+export function PasswordEntry({ status, id, name, seed, secretName = 'Password', persistPassword = 'before-open', onOpen, onBack }: Props) {
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
@@ -55,7 +58,8 @@ export function PasswordEntry({ status, id, name, seed, persistPassword = 'befor
         }
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(message.replace('Incorrect password', `Incorrect ${secretName.toLowerCase()}`));
     } finally {
       setConfirmation('');
       setBusy(false);
@@ -73,8 +77,8 @@ export function PasswordEntry({ status, id, name, seed, persistPassword = 'befor
         >
           <p className="muted">{name}</p>
           <h1>{seed ? 'Set a local password' : 'Unlock wallet'}</h1>
-          {seed && <p className="note">Encrypts this wallet on this device so you can reopen it after a reload. Save your recovery phrase in Settings to recover on another device.</p>}
-          <label htmlFor="wallet-password">Password</label>
+          {seed && <p className="note">Encrypts this wallet on this device so you can reopen it after a reload. It does not work on another device: there you need your recovery phrase and a backup.</p>}
+          <label htmlFor="wallet-password">{secretName}</label>
           <input
             className="input boxed"
             id="wallet-password"
@@ -101,7 +105,7 @@ export function PasswordEntry({ status, id, name, seed, persistPassword = 'befor
               />
             </>
           )}
-          {error && <p role="alert">{error}</p>}
+          {error && <div className="note st-dispute" role="alert"><ErrorText message={error} /></div>}
           <button type="submit" className="btn primary" disabled={busy || !password}>
             {busy ? status || 'Opening…' : seed ? 'Save and open' : 'Unlock'}
           </button>

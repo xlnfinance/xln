@@ -48,7 +48,7 @@ import {
 } from './e2e-cross-j-swap-helpers-a';
 import {
   clickCrossOrderbookLevel,
-  expectCrossNonTakeableClickNoop,
+  expectCrossLevelSetsOnlyPrice,
   expectCrossOrderbookReady,
   expectCrossTransfer,
   expectDirectCrossOrderbookReady,
@@ -1152,7 +1152,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         timeout: 10_000,
       });
 
-      await expectCrossNonTakeableClickNoop(page, 'ask', WETH, USDC);
+      await expectCrossLevelSetsOnlyPrice(page, 'ask', WETH, USDC);
       await clickCrossOrderbookLevel(page, 'bid', WETH, USDC);
     },
   );

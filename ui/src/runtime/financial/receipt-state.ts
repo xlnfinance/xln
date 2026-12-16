@@ -24,7 +24,8 @@ type ReceiptState = {
 	pendingSubmissions: Record<string, PendingSubmission[]>;
 	markSubmitted: (key: string, atMs?: number) => number;
 	clearSubmitted: (key: string, id: number) => void;
-	open: () => void;
+	/** Without an event it opens the notice on screen; with one, the receipt of that committed event. */
+	open: (event?: PaymentTerminalEvent) => void;
 	close: () => void;
 	dismissNotification: () => void;
 	show: (event: PaymentTerminalEvent) => void;
@@ -70,7 +71,9 @@ export const useReceipts = create<ReceiptState>((set, get) => ({
 			return { pendingSubmissions: next };
 		});
 	},
-	open: () => set({ opened: get().latest, latest: null }),
+	open: event => set(event
+		? { opened: { ...event, id: `receipt-${++receiptSeq}`, observedAt: Date.now(), elapsedMs: null } }
+		: { opened: get().latest, latest: null }),
 	close: () => set({ opened: null }),
 	dismissNotification: () => set({ latest: null }),
 	show: event => {

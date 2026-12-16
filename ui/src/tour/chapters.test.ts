@@ -215,7 +215,7 @@ test('Borrow and Repay skip only for an unavailable officer and missing lending 
     ),
   ).toBe('');
   expect(step('repay').skipReason?.(context({ ...unavailable, wallet: withClaim('loan', false) }))).toBe('');
-  expect(step('borrow').instruction(context())).toContain('wallet computes proof of work');
-  expect(step('borrow').instruction(context())).toContain('A denial is not a funded loan.');
-  expect(step('repay').instruction(context())).toContain('If no loan exists, return to Borrow and finish it first.');
+  expect(step('borrow').guide(context()).text).toContain('wallet computes proof of work');
+  expect(step('borrow').guide(context()).text).toContain('A denial is not a funded loan.');
+  expect(step('repay').guide(context()).text).toContain('If no loan exists, return to Borrow and finish it first.');
 });

@@ -121,14 +121,8 @@ export function visibleOrderbookRow(page: Page, side: 'ask' | 'bid') {
     .first();
 }
 
-async function readSwapLimitPrice(page: Page): Promise<string> {
-  const price = page.getByTestId('swap-limit-price');
-  if ((await price.count()) === 0) return '';
-  return String(await price.textContent())
-    .trim()
-    .split(/\s+/)[0]!
-    .replace(/,/g, '');
-}
+const readSwapLimitPrice = async (page: Page): Promise<number> =>
+  Number(await page.getByTestId('swap-limit-price').inputValue());
 
 export async function clickCrossOrderbookLevel(
   page: Page,
@@ -147,22 +141,11 @@ export async function clickCrossOrderbookLevel(
   await row.click({ timeout: 10_000 });
   await expectSwapTokens(page, expectedFromTokenId, expectedToTokenId);
   await expect
-    .poll(async () => String(await page.getByTestId('swap-give').inputValue()).trim(), {
-      timeout: 10_000,
-      intervals: [50, 100, 200],
-    })
-    .not.toBe('');
-  if (clickedDisplayedPrice) {
-    await expect
-      .poll(async () => String(await readSwapLimitPrice(page)).trim(), {
-        timeout: 10_000,
-        intervals: [50, 100, 200],
-      })
-      .toBe(clickedDisplayedPrice.replace(/,/g, '').trim());
-  }
+    .poll(() => readSwapLimitPrice(page), { timeout: 10_000, intervals: [50, 100, 200] })
+    .toBe(Number(clickedDisplayedPrice.replace(/,/g, '')));
 }
 
-export async function expectCrossNonTakeableClickNoop(
+export async function expectCrossLevelSetsOnlyPrice(
   page: Page,
   side: 'ask' | 'bid',
   expectedFromTokenId: number,
@@ -170,49 +153,39 @@ export async function expectCrossNonTakeableClickNoop(
 ): Promise<void> {
   const panel = page.getByTestId('orderbook').locator('visible=true').first();
   const row = visibleOrderbookRow(page, side);
-  await expect(row, `cross ${side} row must be visible to prove wrong-side click behavior`).toBeVisible({
+  await expect(row, `cross ${side} row must be visible before clicking it`).toBeVisible({
     timeout: 20_000,
   });
   const before = {
     pairId: String((await panel.getAttribute('data-pair-id')) || ''),
     hubIds: String((await panel.getAttribute('data-hub-id')) || ''),
     amount: String(await page.getByTestId('swap-give').inputValue()).trim(),
-    price: String(await readSwapLimitPrice(page)).trim(),
-    minimum: await page.getByTestId('swap-want').inputValue(),
   };
-  expect(before.pairId, 'cross wrong-side click guard needs an active cross venue').toMatch(/^cross:/);
+  expect(before.pairId, 'a cross level click needs an active cross venue').toMatch(/^cross:/);
 
   await row.click({ timeout: 10_000 });
   await expectSwapTokens(page, expectedFromTokenId, expectedToTokenId);
-  await expect(page.getByTestId('swap-want')).toHaveValue(before.minimum);
   await expect
     .poll(async () => String((await panel.getAttribute('data-pair-id')) || ''), {
       timeout: 5_000,
       intervals: [50, 100, 200],
-      message: 'cross wrong-side click must not switch the visible venue',
+      message: 'a cross level click must not switch the visible venue',
     })
     .toBe(before.pairId);
   await expect
     .poll(async () => String((await panel.getAttribute('data-hub-id')) || ''), {
       timeout: 5_000,
       intervals: [50, 100, 200],
-      message: 'cross wrong-side click must not switch the visible book hub',
+      message: 'a cross level click must not switch the visible book hub',
     })
     .toBe(before.hubIds);
   await expect
     .poll(async () => String(await page.getByTestId('swap-give').inputValue()).trim(), {
       timeout: 5_000,
       intervals: [50, 100, 200],
-      message: 'cross wrong-side click must not pin an amount from a non-takeable level',
+      message: 'a cross level click must not change the amount',
     })
     .toBe(before.amount);
-  await expect
-    .poll(async () => String(await readSwapLimitPrice(page)).trim(), {
-      timeout: 5_000,
-      intervals: [50, 100, 200],
-      message: 'cross wrong-side click must not pin a stale price from another route',
-    })
-    .toBe(before.price);
 }
 
 export async function placeCrossOrder(

@@ -2,8 +2,8 @@ import { useMemo } from 'react';
 import type { RuntimeAdapterReadQuery, RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead } from '../hooks';
 
-/** User-relevant money movements; consensus internals stay in the developer workspace. */
-export const USER_ACTIVITY_TYPES = ['payment', 'htlc', 'swap', 'cross_swap', 'settlement', 'account', 'j_event', 'j_batch'];
+/** Record types read for this wallet; `movement.technical` separates money from protocol records. */
+export const USER_ACTIVITY_TYPES = ['payment', 'htlc', 'swap', 'cross_swap', 'lending', 'settlement', 'account', 'j_event', 'j_batch'];
 
 export { walletMovements } from './movement-projection';
 export type { Movement } from './movement-projection';

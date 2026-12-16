@@ -1,7 +1,7 @@
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { getHealth } from '../e2e-baseline';
 import type { RuntimeAdapterViewFrame } from '../../../core/node/api/public/runtime-module';
-import { type DebugWindow, readAccount, readOrders } from '../../../ui/tests/swap-evidence';
+import { type DebugWindow, readAccount, readOrders, ticketAtBestLevel } from '../../../ui/tests/swap-evidence';
 import { capturePageScreenshot } from '../e2e-screenshots';
 import { safeStringify } from '../../../core/protocol/serialization';
 
@@ -91,7 +91,7 @@ export async function verifyBookSwitching(page: Page, info: TestInfo): Promise<v
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   await expect(book.locator('.bk-head .caps')).toHaveText('WETH/USDC · H1');
   await expect(book).toHaveAttribute('data-status', 'live');
-  await book.getByTestId('book-row-ask').last().click();
+  await ticketAtBestLevel(page, 'ask');
   await expect(page.getByTestId('swap-want')).not.toHaveValue('');
   for (const hub of hubs.slice(1)) {
     await observeSwitch(page, info, `WETH/USDC · ${hub.name}`, () =>

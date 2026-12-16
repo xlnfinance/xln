@@ -1,0 +1,55 @@
+import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
+import type { Movement } from './movement-projection';
+
+/** Records that say what became of a drafted chain batch, oldest first. */
+export type BatchMarks = readonly RuntimeActivityEvent[];
+
+const processed = (mark: RuntimeActivityEvent): boolean => mark.rawType === 'HankoBatchProcessed';
+const MARK_STATUS = new Set(['cleared', 'requeued']);
+
+export const batchMarks = (events: readonly RuntimeActivityEvent[]): BatchMarks => events
+	.filter(event => event.rawType === 'JBatchQueued' || processed(event) || MARK_STATUS.has(event.status))
+	// A frame applies chain events before it sends a new batch.
+	.sort((left, right) => left.height - right.height || Number(processed(right)) - Number(processed(left)));
+
+type Outcome = Pick<Movement, 'tone' | 'state' | 'txHash'>;
+
+/**
+ * Only one batch may be on its way at a time. A move drafted while another one travels
+ * waits for that one to end; the next batch sent after it carries the move.
+ */
+function outcome(height: number, marks: BatchMarks): Outcome {
+	const last = marks.filter(mark => mark.height < height).at(-1);
+	let earlier = last?.rawType === 'JBatchQueued';
+	let sent = false;
+	for (const mark of marks.filter(entry => entry.height >= height)) {
+		if (mark.rawType === 'JBatchQueued') sent = !earlier;
+		else if (earlier) earlier = false;
+		else if (mark.status === 'cleared') return { tone: 'failed', state: 'cancelled', txHash: null };
+		else if (mark.status === 'requeued') sent = false;
+		else if (sent) return { tone: 'settled', state: 'done', txHash: mark.txHash ?? null };
+	}
+	return sent ? { tone: 'inflight', state: 'confirming', txHash: null } : { tone: 'pending', state: 'not sent yet', txHash: null };
+}
+
+/** A transfer recipient outside xln is an address left-padded to 32 bytes; a person must see the address itself. */
+function externalAddress(value: string | null): string | null {
+	return value && /^0x0{24}[0-9a-f]{40}$/i.test(value) ? `0x${value.slice(26)}` : null;
+}
+
+const MOVE_TYPES = new Set(['e2r', 'r2c', 'r2r', 'r2e']);
+
+/** A deposit, withdrawal or reserve transfer with the fate of its batch; null for any other record. */
+export function reserveMove(movement: Movement, marks: BatchMarks): Movement | null {
+	const rawType = movement.events[0]?.rawType ?? '';
+	const fromAccount = rawType === 'settle_propose' && movement.amount !== null;
+	if (!fromAccount && !MOVE_TYPES.has(rawType)) return null;
+	const address = externalAddress(movement.counterpartyId);
+	return {
+		...movement,
+		...outcome(movement.height, marks),
+		technical: false,
+		...(fromAccount ? { title: address ? 'Withdrew' : 'Moved out of account', kind: 'onchain' as const, direction: address ? 'out' as const : 'neutral' as const } : {}),
+		...(address ? { counterpartyId: null, address } : {}),
+	};
+}

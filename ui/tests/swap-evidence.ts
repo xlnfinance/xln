@@ -1,3 +1,4 @@
+import { parseUnits } from 'ethers';
 import type { Page, expect as PlaywrightExpect } from '@playwright/test';
 import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter, RuntimeAdapterSwapHistoryPage } from '../../core/node/api/runtime-adapter/types';
@@ -91,3 +92,23 @@ export const expectDeliveryDrained = async (page: Page, expect: typeof Playwrigh
     )
     .toEqual({ network: 0, outputs: 0, inbox: 0, entityInputs: 0, pendingAccounts: 0, accountMempool: 0 });
 };
+
+/** A tapped level sets only the price: the side comes from Flip and the amount from the spendable limit. */
+export async function ticketAtBestLevel(page: Page, side: 'ask' | 'bid'): Promise<void> {
+  const picker = page.locator('.field-row').filter({ has: page.getByTestId('swap-give') }).getByRole('button');
+  if (!(await picker.innerText()).includes(side === 'ask' ? 'USDC' : 'WETH')) await page.getByTestId('swap-flip').click();
+  await page.getByRole('button', { name: /^Up to / }).click();
+  const rows = page.getByTestId('orderbook').locator('visible=true').first().getByTestId(`book-row-${side}`);
+  await (side === 'ask' ? rows.last() : rows.first()).click();
+}
+
+/** What a WETH/USDC ticket signs: the amount to receive as shown, and the payment its limit price makes of it. */
+export async function readTicket(page: Page, side: 'ask' | 'bid'): Promise<{ give: string; want: string }> {
+  const value = (id: string) => page.getByTestId(id).inputValue();
+  const priceTicks = parseUnits(await value('swap-limit-price'), 4);
+  const want = parseUnits(await value('swap-want'), side === 'ask' ? 18 : 6);
+  const scale = 10n ** 16n;
+  const give = side === 'ask' ? (want * priceTicks) / scale : (want * scale) / priceTicks;
+  if (give > parseUnits(await value('swap-give'), side === 'ask' ? 6 : 18)) throw new Error('SWAP_TICKET_PAYS_MORE_THAN_TYPED');
+  return { give: give.toString(), want: want.toString() };
+}

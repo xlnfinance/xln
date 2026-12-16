@@ -22,6 +22,8 @@ const accountRoute = (ctx: TourContext) =>
 type Exercise = {
   path: string | ((ctx: TourContext) => string);
   target: string;
+  /** What completes the exercise; a lesson that is only read has none. */
+  waiting?: string;
   instruction?: string;
   done?: (ctx: TourContext) => boolean;
   skipReason?: (ctx: TourContext) => string;
@@ -41,6 +43,7 @@ const exercises: Record<string, Exercise> = {
   cross: {
     path: '/swap',
     target: 'swap-cross-mode',
+    waiting: 'Waiting for the swap to settle or be cancelled',
     done: crossClosed,
     instruction:
       'Choose Across networks. Submit a small order with an explicit minimum. Clear delivery or cancel the unmatched remainder; wait for committed settled or cancelled state.',
@@ -52,6 +55,7 @@ const exercises: Record<string, Exercise> = {
   receive: {
     path: '/receive',
     target: 'receive-amount',
+    waiting: 'Waiting for $5 from another wallet',
     instruction:
       'Request 5 USDC, copy the payment link and pay it from a second test wallet. Wait here for the committed incoming balance increase.',
     done: received,
@@ -59,6 +63,7 @@ const exercises: Record<string, Exercise> = {
   hubs: {
     path: '/',
     target: 'home-open-account',
+    waiting: 'Waiting for the new hub to accept the account',
     done: ctx =>
       committed(ctx) &&
       ctx.wallet.accounts.some(
@@ -80,6 +85,7 @@ const exercises: Record<string, Exercise> = {
   limits: {
     path: accountRoute,
     target: 'account-extend-credit',
+    waiting: 'Waiting for the hub to sign the new limit',
     done: creditRaised,
     instruction:
       'Open Extend credit. Raise the USDC limit by 1 above its current value. Wait for the hub to countersign; this changes exposure, not your balance.',
@@ -87,6 +93,7 @@ const exercises: Record<string, Exercise> = {
   move: {
     path: '/move',
     target: 'move-amount',
+    waiting: 'Waiting for the collateral to be confirmed',
     done: moved,
     skipReason: noReserve,
     instruction:
@@ -95,6 +102,7 @@ const exercises: Record<string, Exercise> = {
   withdraw: {
     path: '/move?from=reserve&to=external',
     target: 'move-to-external',
+    waiting: 'Waiting for the money to reach your address',
     done: withdrawn,
     skipReason: noReserve,
     instruction:
@@ -103,6 +111,7 @@ const exercises: Record<string, Exercise> = {
   lending: {
     path: '/lend',
     target: 'lend-amount',
+    waiting: 'Waiting for the bank to sign your savings',
     done: ctx => newClaim(ctx, 'save'),
     instruction:
       'Choose Lend and On demand. Save 5 USDC and accept any explicitly disclosed risk change. Wait for a signed savings covenant; a submitted offer is not a position.',
@@ -112,9 +121,10 @@ const exercises: Record<string, Exercise> = {
   borrow: {
     path: '/lend',
     target: 'lend-side-borrow',
+    waiting: 'Waiting for the loan to be paid out',
     done: ctx => newClaim(ctx, 'loan'),
     instruction:
-      'Choose Borrow and request 2 test USDC. With the testnet credit officer enabled, the wallet computes proof of work and shows its decision. Wait for committed facility approval and an active loan below before continuing. A denial is not a funded loan.',
+      'Choose Borrow, enter 2 test USDC, review the total to repay and confirm. The wallet computes proof of work for the bank’s credit officer and shows its decision. A denial is not a funded loan.',
     skipReason: ctx =>
       ctx.dom.has('lending-no-facility') && ctx.creditOfficerUnavailable
         ? `Credit officer unavailable: ${ctx.creditOfficerUnavailable}. This bank has approved no borrowing facility for this wallet and term. A request alone cannot fund a loan; ask the bank to approve a facility manually.`
@@ -123,6 +133,7 @@ const exercises: Record<string, Exercise> = {
   repay: {
     path: '/lend',
     target: 'lending-repay',
+    waiting: 'Waiting for the loan to close',
     done: ctx => closedClaim(ctx, 'loan'),
     skipReason: noLoan,
     instruction:
@@ -131,6 +142,7 @@ const exercises: Record<string, Exercise> = {
   protection: {
     path: '/sovereignty',
     target: 'watchtower-url',
+    waiting: 'Waiting for a backup receipt from the server',
     instruction:
       'Add a reachable test tower, then Back up now. Wait for a remote receipt covering this chapter’s committed frame. Backup coverage and dispute appointments are separate.',
     done: ctx =>
@@ -144,6 +156,7 @@ const exercises: Record<string, Exercise> = {
   recovery: {
     path: '/sovereignty',
     target: 'watchtower-backup-now',
+    waiting: 'Waiting for a payment from the restored wallet',
     done: recovered,
     skipReason: () =>
       'New-device recovery requires a separate clean browser profile, the original secret and a reachable tower. Restore there, then open this recovery chapter on the restored wallet. Compare identity, committed balances and a 1 USDC payment; keeping the same secret alone is not recovery.',
@@ -151,6 +164,7 @@ const exercises: Record<string, Exercise> = {
   company: {
     path: '/ownership',
     target: 'entity-formation',
+    waiting: 'Waiting for the company to be registered',
     done: formed,
     instruction:
       'Get test gas from Assets. Create a named registered entity, then select it in the entity switcher. Completion requires its new committed identity and board, not the registration submission.',
@@ -158,6 +172,7 @@ const exercises: Record<string, Exercise> = {
   shares: {
     path: '/ownership',
     target: 'release-shares',
+    waiting: 'Waiting for both share classes to arrive',
     instruction:
       'On your new registered company, release treasury shares to the Depository. Wait until both share reserves are committed.',
     // The fold records the emitted nonce (first release: 1), not a zero-based
@@ -180,6 +195,7 @@ const exercises: Record<string, Exercise> = {
   governance: {
     path: '/ownership',
     target: 'takeover',
+    waiting: 'Waiting for the new board to take over',
     done: ctx =>
       ctx.governance?.runtimeId === ctx.runtimeId &&
       ctx.governance.entityId === ctx.wallet.entityId &&
@@ -198,6 +214,7 @@ const exercises: Record<string, Exercise> = {
   dispute: {
     path: accountRoute,
     target: 'account-dispute',
+    waiting: 'Waiting for the dispute to be settled on chain',
     done: ctx =>
       committed(ctx) &&
       ctx.wallet.accounts.some(
@@ -227,8 +244,11 @@ export const FEATURE_CHAPTERS: TourStep[] = WALLET_LESSONS.slice(4).map(lesson =
     id: lesson.id,
     title: lesson.title,
     example: lesson.example,
-    instruction: () => exercise.instruction ?? lesson.exercise,
-    target: ctx => (lesson.id === 'shares' && !ctx.dom.has('shares') ? 'entity-formation' : exercise.target),
+    guide: ctx => ({
+      target: lesson.id === 'shares' && !ctx.dom.has('shares') ? 'entity-formation' : exercise.target,
+      text: exercise.instruction ?? lesson.exercise,
+      waiting: exercise.waiting ?? '',
+    }),
     route: ctx => (typeof exercise.path === 'function' ? exercise.path(ctx) : exercise.path),
     ...(exercise.done ? { done: exercise.done } : {}),
     ...(exercise.skipReason ? { skipReason: exercise.skipReason } : {}),
@@ -244,9 +264,11 @@ FEATURE_CHAPTERS.splice(FEATURE_CHAPTERS.findIndex(step => step.id === 'repay') 
     'Requesting withdrawal settles your savings covenant with the bank and frees your funds for payments or swaps.',
   outcome: 'The savings covenant closes and your spendable balance reflects the returned 5 USDC.',
   route: () => '/lend',
-  target: () => 'lending-close',
-  instruction: () =>
-    'Request withdrawal of your 5 USDC savings. Wait for the signed savings covenant to close. A queued withdrawal is still a claim on the bank.',
+  guide: () => ({
+    target: 'lending-close',
+    text: 'Request withdrawal of your 5 USDC savings. A queued withdrawal is still a claim on the bank.',
+    waiting: 'Waiting for your savings to come back',
+  }),
   done: ctx => closedClaim(ctx, 'save'),
   skipReason: ctx =>
     claims(ctx.wallet, 'save').length === 0

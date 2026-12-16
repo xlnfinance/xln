@@ -1,6 +1,7 @@
 import { asTokenDecimals } from '@xln/core/account/tx/units';
+import { requantizeRemainingSwapAtPriceForDimensions } from '@xln/core/books/swap/types';
 import { expect, test } from 'bun:test';
-import { quoteAtBestLevel, swapMinimumError, swapPriceBandError } from './orderbook-quote';
+import { quoteAtBestLevel, smallestGiveAtPrice, swapMinimumError, swapPriceBandError } from './orderbook-quote';
 import type { BookView } from './orderbook';
 
 const level = {
@@ -45,16 +46,16 @@ test('an empty, zero-valued or mismatched market never produces a payable quote'
 
 test('minimum checks the rounded quote amount on either side and fails closed without policy', () => {
   const roundedBuy = { effectiveGive: 9_996_999n, effectiveWant: 3_998_000_000_000_000n };
-  expect(swapMinimumError(book, 1, roundedBuy, usdc)).toBe('Minimum swap is 10 USDC after lot rounding.');
+  expect(swapMinimumError(book, 1, roundedBuy, usdc)).toBe('The smallest swap here is 10 USDC; yours rounds to 9.996999 USDC.');
   expect(
     swapMinimumError(book, 2, { effectiveGive: roundedBuy.effectiveWant, effectiveWant: roundedBuy.effectiveGive }, usdc),
-  ).toBe('Minimum swap is 10 USDC after lot rounding.');
+  ).toBe('The smallest swap here is 10 USDC; yours rounds to 9.996999 USDC.');
   expect(swapMinimumError(book, 1, { ...roundedBuy, effectiveGive: 10_000_000n }, usdc)).toBeNull();
   expect(swapMinimumError({ ...book, minTradeSize: null }, 1, roundedBuy, usdc)).toBe('Waiting for the market minimum.');
   expect(swapMinimumError({ ...book, minTradeSize: 0n }, 1, roundedBuy, usdc)).toBeNull();
   expect(
     swapMinimumError({ ...book, minTradeSize: 1n }, 1, { effectiveGive: 0n, effectiveWant: 0n }, { decimals: asTokenDecimals(18), symbol: 'ETH' }),
-  ).toBe('Minimum swap is 0.000000000000000001 ETH after lot rounding.');
+  ).toBe('The smallest swap here is 0.000000000000000001 ETH; yours rounds to 0 ETH.');
 });
 
 test('price band uses the canonical midpoint and accepts exact boundaries, not one tick outside', () => {
@@ -101,8 +102,16 @@ test('cross-J identical token IDs (USDC<->USDC) use explicit crossSourceIsBase d
 
   expect(
     swapMinimumError(crossUsdcBook, 2, { effectiveGive: 5_000_000n, effectiveWant: 15_000_000n }, usdc, false),
-  ).toBe('Minimum swap is 10 USDC after lot rounding.');
+  ).toBe('The smallest swap here is 10 USDC; yours rounds to 5 USDC.');
   expect(
     swapMinimumError(crossUsdcBook, 2, { effectiveGive: 5_000_000n, effectiveWant: 15_000_000n }, usdc, true),
   ).toBeNull();
+});
+
+test('the smallest order at a price is one exact lot, and one unit less is none', () => {
+  const buy = { giveTokenDecimals: 6, wantTokenDecimals: 18, side: 0 as const };
+  const price = 25_000_001n;
+  const smallest = smallestGiveAtPrice(price, buy);
+  expect(requantizeRemainingSwapAtPriceForDimensions(1, 2, smallest, price, buy)?.effectiveGive).toBe(smallest);
+  expect(requantizeRemainingSwapAtPriceForDimensions(1, 2, smallest - 1n, price, buy)).toBeNull();
 });

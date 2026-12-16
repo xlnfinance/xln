@@ -186,13 +186,15 @@ async function createRuntimeViaUi(
 ): Promise<{ entityId: string; signerId: string; runtimeId: string }> {
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible();
   await page.getByRole('button', { name: /Create a wallet/ }).click();
-  await page.getByLabel('Vault name', { exact: true }).fill(label);
+  await page.getByLabel('Name', { exact: true }).fill(label);
   await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
-  await page.getByRole('button', { name: 'Test 1 shard', exact: true }).click();
+  await page.getByLabel('Repeat passphrase', { exact: true }).fill(passphrase);
+  await page.getByTestId('create-advanced').locator('summary').click();
+  await page.getByLabel('Exact shards', { exact: true }).fill('1');
   if (options.towerUrl) {
-    await page.getByText(/Backup and dispute protection ·/).click();
-    await page.getByLabel('Automatically back up this wallet').check();
-    await page.getByLabel('Backup tower', { exact: true }).fill(options.towerUrl);
+    await page.getByText(/Backup · /).click();
+    await page.getByTestId('create-backup').check();
+    await page.getByTestId('create-tower-url').fill(options.towerUrl);
   }
   if (options.restore) {
     if (!options.towerUrl) throw new Error('RECOVERY_TOWER_REQUIRED');
@@ -200,7 +202,7 @@ async function createRuntimeViaUi(
     await page.getByTestId('restore-tower-url').fill(options.towerUrl);
   }
   await page
-    .getByRole('button', { name: options.restore ? 'Derive and restore' : 'Derive vault', exact: true })
+    .getByRole('button', { name: options.restore ? 'Restore wallet' : 'Create wallet', exact: true })
     .click();
   await page.locator('[data-testid="nav-home"]:visible, [role="alert"]').first().waitFor({ timeout: 20_000 });
   const errors = await page.getByRole('alert').allTextContents();
@@ -546,7 +548,7 @@ test.describe('watchtower runtime recovery', () => {
         await reopenedSenderPage.goto(`${APP_BASE_URL}/ui/`, { waitUntil: 'domcontentloaded' });
         await reopenedSenderPage.getByRole('button', { name: 'Continue', exact: true }).click();
         await expect(reopenedSenderPage.getByRole('heading', { name: 'Unlock wallet', exact: true })).toBeVisible();
-        await reopenedSenderPage.getByLabel('Password', { exact: true }).fill(passphrase);
+        await reopenedSenderPage.getByLabel('Passphrase', { exact: true }).fill(passphrase);
         await reopenedSenderPage.getByRole('button', { name: 'Unlock', exact: true }).click();
         await expect(reopenedSenderPage.locator('[data-testid="nav-home"]:visible').first()).toBeVisible({
           timeout: 15_000,

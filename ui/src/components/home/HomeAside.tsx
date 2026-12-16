@@ -24,7 +24,7 @@ export function HomeAside({
 
   return (
     <aside className="dash-aside" aria-label="Wallet details">
-      <RecoveryCoverageCard accountCount={wallet.accounts.length} disputedCount={disputedCount} />
+      <RecoveryCoverageCard disputedCount={disputedCount} />
 
       <section className="side-card wallet-connections" data-testid="home-accounts">
         <div className="side-head">

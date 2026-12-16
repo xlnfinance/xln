@@ -17,6 +17,7 @@ import {
 import { createUnsecuredClaim } from './dispute-shortfall';
 import { decodeUint512, decodeUint768 } from '../../core/protocol/crypto/abi-money';
 import { privateChain, chainMoney, externalUsdc } from './dispute-chain';
+import { confirmWithdrawal } from './move-wallet';
 import { enterStack, reopenStack } from './stack';
 
 type DebugWindow = Window & { __xln?: { adapter: () => RuntimeAdapter | null } };
@@ -283,6 +284,7 @@ for (const shortfall of [false, true])
         expect(finished.incomingDebt).toBe(shortfall ? '50000000' : '0');
         await expect(page.getByTestId('token-net-USDC')).toHaveText(netText);
         await expect(page.getByTestId('home-send-capacity')).toContainText('Payment capacity: $0.00');
+        await page.getByTestId('mode-pro').click();
         await expect(page.getByTestId('home-reserve').locator('strong')).toHaveText(shortfall ? '$200.00' : '$100.00');
         await expect(page.getByTestId('home-risk').locator('strong')).toHaveText(shortfall ? '$50.00' : '$0.00');
         await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
@@ -333,7 +335,7 @@ for (const shortfall of [false, true])
         await page.getByTestId('move-to-external').click();
         await page.getByTestId('move-external-recipient').fill(funded.signerId);
         await page.getByTestId('move-amount').fill(shortfall ? '200' : '100');
-        await page.getByTestId('move-now').click();
+        await confirmWithdrawal(page);
         await expect.poll(() => externalUsdc(contract, funded.signerId, provider), WAIT).toBe(externalBefore + paid);
         await expect.poll(() => contract._reserves(wallet.entityId, 1), WAIT).toBe(0n);
         await expect.poll(async () => (await readState(page, hubId)).reserve, WAIT).toBe('0');

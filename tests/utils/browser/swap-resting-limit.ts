@@ -2,7 +2,7 @@ import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { formatUnits, parseUnits } from 'ethers';
 import { quoteAmountAtPriceForDecimals } from '../../../core/books/swap/types';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { readAccount, readOrders, expectDeliveryDrained, type DebugWindow } from '../../../ui/tests/swap-evidence';
+import { readAccount, readOrders, expectDeliveryDrained, type DebugWindow, ticketAtBestLevel } from '../../../ui/tests/swap-evidence';
 import { LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
 import { capturePageScreenshot } from '../e2e-screenshots';
 
@@ -27,13 +27,8 @@ export async function verifyRestingLimit(
   await expect(ask).toBeVisible();
   const clickedPrice = parseUnits((await ask.locator('.bk-price').innerText()).replaceAll(',', ''), 4);
   expect(clickedPrice).toBeGreaterThan(0n);
-  await ask.click();
-  const preview = page.locator('.kv').filter({ hasText: 'Limit price' });
-  const readPreviewPrice = async () => {
-    const [price] = (await preview.locator('.v').innerText()).split(' ');
-    if (!price) throw new Error('SWAP_LIMIT_PREVIEW_MISSING');
-    return parseUnits(price.replaceAll(',', ''), 4);
-  };
+  await ticketAtBestLevel(page, 'ask');
+  const readPreviewPrice = async () => parseUnits(await page.getByTestId('swap-limit-price').inputValue(), 4);
   expect(await readPreviewPrice()).toBe(clickedPrice);
   const bid = book.getByTestId('book-row-bid').first();
   await expect(bid).toBeVisible();

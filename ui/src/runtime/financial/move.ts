@@ -15,7 +15,6 @@ import {
 	MOVE_ENDPOINT_LABEL,
 	MOVE_ENDPOINTS,
 	buildMoveRouteSteps,
-	canAddMoveRouteToDraft,
 	getMoveRouteKey,
 	isExternalTransferMoveRoute,
 	isMoveRouteSupported,
@@ -173,7 +172,6 @@ export function validateMove(input: {
 	intent: MoveIntent;
 	mode: MoveMode;
 	self: string;
-	selfSigner: string;
 	available: bigint;
 	awaiting: boolean;
 	sentBatch: boolean;
@@ -184,10 +182,9 @@ export function validateMove(input: {
 	targetAccountHasToken?: boolean;
 }): string | null {
 	const { intent, mode } = input;
-	if (!isMoveRouteSupported(intent.from, intent.to)) return 'This route is not available';
+	if (!isMoveRouteSupported(intent.from, intent.to) || isExternalTransferMoveRoute(intent.from, intent.to)) return 'This route is not available';
 	if ((intent.from === 'account' || intent.to === 'account') && input.awaiting) return 'Wait for the current account settlement to finish';
 	if (mode === 'draft' && input.sentBatch) return 'A batch is already on its way; wait for it or clear it first';
-	if (mode === 'draft' && !canAddMoveRouteToDraft(intent.from, intent.to)) return 'Wallet-to-wallet sends go out directly, not in a batch';
 	if (intent.amount <= 0n) return 'Enter an amount';
 	if (intent.amount > input.available) return 'Amount exceeds what is available here';
 	const self = normalizeId(input.self);
@@ -203,7 +200,6 @@ export function validateMove(input: {
 	if (moveNeedsExternalRecipient(intent.from, intent.to)) {
 		if (!intent.externalRecipient) return 'Enter the receiving wallet address';
 		if (!isAddress(intent.externalRecipient)) return 'That is not a valid wallet address';
-		if (intent.from === 'external' && normalizeId(intent.externalRecipient) === normalizeId(input.selfSigner)) return 'That is your own wallet';
 	}
 	if (intent.from === 'account' && intent.to === 'account' && normalizeId(intent.targetEntityId) === self && normalizeId(intent.targetHubId) === normalizeId(intent.sourceAccountId)) {
 		return 'Same account on both sides';
@@ -211,7 +207,7 @@ export function validateMove(input: {
 	if (intent.from === 'reserve' && intent.to === 'reserve' && normalizeId(intent.reserveRecipientId) === self) return 'Your reserve to your reserve moves nothing';
 	if (intent.from === 'external' && !intent.tokenAddress) return 'This token has no on-chain contract here';
 	if (mode === 'draft' && routeRequiresExplicitExternalAllowance(intent.from, intent.to) && (input.allowance === null || input.allowance < intent.amount)) {
-		return 'Allow the Depository to pull this token first';
+		return 'Allow xln to take this token from your wallet first';
 	}
 	return null;
 }
@@ -326,10 +322,4 @@ export async function approveDepository(entityId: string, signerId: string, toke
 		if (Date.now() > deadline) throw new Error('APPROVAL_NOT_CONFIRMED');
 		await new Promise(resolve => setTimeout(resolve, 50));
 	}
-}
-
-/** Wallet-to-wallet ERC20 transfer signed by the entity's signer; no runtime input. */
-export async function sendExternal(entityId: string, signerId: string, tokenAddress: string, to: string, amount: bigint): Promise<string> {
-	const jadapter = await hostedJAdapter(entityId, signerId);
-	return jadapter.transferErc20(await signerPrivateKey(signerId), tokenAddress, to, amount);
 }

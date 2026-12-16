@@ -1,9 +1,8 @@
 import { PRICE_DECIMALS, formatMoney } from '../runtime/format';
 import { getTokenMeta, type TokenMeta } from '../runtime/token-meta';
-import { ORDERBOOK_PRICE_SCALE } from '@xln/core/books/swap/types';
 import type { BookLevel, BookView } from '../runtime/financial/orderbook';
 
-export type BookSide = 'bid' | 'ask';
+type BookSide = 'bid' | 'ask';
 
 /** Price in quote units per one base unit: ticks carry four decimals. */
 export function formatPrice(priceTicks: bigint): string {
@@ -21,12 +20,12 @@ function Row({
   side: BookSide;
   baseMeta: TokenMeta;
   deepest: bigint;
-  onPick?: ((side: BookSide, level: BookLevel) => void) | undefined;
+  onPick?: ((level: BookLevel) => void) | undefined;
 }) {
   const Tag = onPick ? 'button' : 'div';
   return (
     <Tag
-      {...(onPick ? { type: 'button' as const, onClick: () => onPick(side, level) } : {})}
+      {...(onPick ? { type: 'button' as const, onClick: () => onPick(level) } : {})}
       className={`bk-row ${side}${level.own ? ' own' : ''}`}
       data-testid={`book-row-${side}`}
       title={`${level.orders} ${level.orders === 1 ? 'order' : 'orders'} · total ${formatMoney(level.total, baseMeta.decimals, 4)} ${baseMeta.symbol}`}
@@ -65,7 +64,7 @@ export function Orderbook({
   relayUrl?: string;
   marketLabel?: string;
   metadata?: { base: TokenMeta; quote: TokenMeta };
-  onPick?: ((side: BookSide, level: BookLevel) => void) | undefined;
+  onPick?: ((level: BookLevel) => void) | undefined;
 }) {
   const baseMeta = metadata ? metadata.base : getTokenMeta(book.baseTokenId);
   const quoteMeta = metadata ? metadata.quote : getTokenMeta(book.quoteTokenId);
@@ -163,8 +162,7 @@ export function Orderbook({
         </>
       )}
       <p className="note" style={{ marginTop: 10 }}>
-        Tap a level to fill the ticket at that price. 1 tick = 1/{ORDERBOOK_PRICE_SCALE.toLocaleString('en-US')}{' '}
-        {quoteMeta.symbol}.
+        Tap a price to use it as your limit. Prices move in steps of {formatMoney(1n, PRICE_DECIMALS, 4)} {quoteMeta.symbol}.
       </p>
     </div>
   );

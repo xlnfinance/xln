@@ -4,6 +4,7 @@ import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { safeStringify } from '../../core/protocol/serialization';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { privateChain } from './dispute-chain';
+import { fundThroughAssets, openMove, readRoutes } from './move-wallet';
 import { enterStack } from './stack';
 
 test(
@@ -63,3 +64,31 @@ test(
     }
   },
 );
+
+test('a withdrawal is reviewed before it is signed and leaves a receipt with its transaction', { tag: '@functional' }, async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  const provider = privateChain(baseURL);
+  try {
+    await enterStack(page);
+    await fundThroughAssets(page, 'reserve', expect);
+    const recipient = '0x00000000000000000000000000000000000a11ce';
+    await openMove(page, 'reserve', 'external');
+    await page.getByTestId('move-amount').fill('10');
+    await page.getByTestId('move-external-recipient').fill(recipient);
+    await page.getByTestId('move-now').click();
+    const review = page.getByTestId('withdraw-review');
+    await expect(review).toContainText('10.00 USDC');
+    await expect(review).toContainText(recipient);
+    await expect(review).toContainText('This cannot be undone.');
+    expect((await readRoutes(page, recipient)).foreign).toBe('0');
+    await page.getByTestId('withdraw-confirm').click();
+    await expect.poll(async () => (await readRoutes(page, recipient)).foreign, { timeout: 20_000 }).toBe('10000000');
+    const shown = page.getByTestId('withdraw-receipt').locator('.kv').filter({ hasText: 'Transaction' }).locator('[title^="0x"]');
+    await expect(shown).toBeVisible({ timeout: 20_000 });
+    const mined = await provider.getTransactionReceipt((await shown.getAttribute('title'))!.slice(0, 66));
+    expect(mined?.status).toBe(1);
+    await page.getByTestId('withdraw-done').click();
+    await page.getByTestId('nav-activity').locator('visible=true').first().click();
+    await expect(page.getByTestId('activity-row').filter({ hasText: 'Withdrew' })).toHaveCount(1);
+  } finally { provider.destroy(); }
+});

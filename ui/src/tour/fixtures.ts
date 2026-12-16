@@ -62,7 +62,9 @@ export const token = (credit = 0n, coll = 0n, signed = 0n) =>
 export const context = (changes: Partial<TourContext> = {}): TourContext => ({
   wallet: wallet({ frameHeight: 11 }),
   before: wallet(),
+  tradePlaced: false,
   tradeFilled: false,
+  stepsDone: 0,
   runtimeId: 'runtime',
   pathname: '/',
   dom: { has: () => true, text: () => 'Submitted', value: () => '5' },

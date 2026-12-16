@@ -13,8 +13,8 @@ test('fixpay-8 rendering a scoped invoice is pure across jurisdiction switches',
 test('fixpay-8 apply and send reject another network, including after a wallet switch', () => {
   const invoice = parseXlnInvoice(`${raw}&jId=tron`);
   expect(() => payIntent.assertInvoiceJurisdiction(invoice, ['tron'])).not.toThrow();
-  expect(() => payIntent.assertInvoiceJurisdiction(invoice, ['sepolia'])).toThrow('jurisdiction');
-  expect(() => payIntent.assertInvoiceJurisdiction(invoice, [])).toThrow('jurisdiction');
+  expect(() => payIntent.assertInvoiceJurisdiction(invoice, ['sepolia'])).toThrow('different network');
+  expect(() => payIntent.assertInvoiceJurisdiction(invoice, [])).toThrow('different network');
 });
 
 test('fixpay-8 web accepts the same name, stack identity and contract-bound catalog keys as native', () => {
@@ -28,5 +28,5 @@ test('fixpay-8 web accepts the same name, stack identity and contract-bound cata
   for (const key of accepted) {
     expect(() => payIntent.assertInvoiceJurisdiction(parseXlnInvoice(`${raw}&jId=${key}`), accepted)).not.toThrow();
   }
-  expect(() => payIntent.assertInvoiceJurisdiction(parseXlnInvoice(`${raw}&jId=other`), accepted)).toThrow('jurisdiction');
+  expect(() => payIntent.assertInvoiceJurisdiction(parseXlnInvoice(`${raw}&jId=other`), accepted)).toThrow('different network');
 });

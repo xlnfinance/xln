@@ -11,6 +11,7 @@ export type ActivityType =
   | 'htlc'
   | 'settlement'
   | 'account'
+  | 'lending'
   | 'j_event'
   | 'j_batch'
   | 'system'
@@ -47,6 +48,13 @@ export type RuntimeActivityEvent = {
   quoteAmount?: string | undefined;
   orderId?: string | undefined;
   hash?: string | undefined;
+  /** What the owner paid for this action, only where the committed record names it. */
+  feeTokenId?: number | undefined;
+  feeAmount?: string | undefined;
+  /** The payer's own words for a payment. */
+  note?: string | undefined;
+  /** Chain transaction that carried the observed event. */
+  txHash?: string | undefined;
   rawType: string;
 };
 

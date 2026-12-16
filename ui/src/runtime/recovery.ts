@@ -93,8 +93,8 @@ export function saveRecovery(vaultId: string, config: RecoveryConfig): RecoveryC
 export function normalizeTowerUrl(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, '');
   if (!trimmed) throw new Error('Type the address of a tower first.');
-  const parsed = new URL(trimmed);
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')
+  const parsed = URL.canParse(trimmed) ? new URL(trimmed) : null;
+  if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:'))
     throw new Error('A tower address starts with https://');
   return parsed.toString().replace(/\/+$/, '');
 }
@@ -134,8 +134,11 @@ export async function towerHealth(towerUrl: string): Promise<TowerHealth> {
   const response = await fetch(towerRequestUrl(towerUrl, '/api/tower/healthz'), {
     method: 'GET',
     headers: { accept: 'application/json' },
+  }).catch((cause: unknown) => {
+    throw new Error(`BACKUP_TOWER_UNREACHABLE:${String(cause)}`);
   });
-  const payload = asRecord(await response.json());
+  // Any other web server answers with a page, not with JSON: that is "not a tower", not a parser error.
+  const payload = asRecord(await response.json().catch(() => null));
   if (!response.ok || payload['ok'] !== true)
     throw new Error(`This address did not answer as a tower (HTTP ${response.status}).`);
   return {

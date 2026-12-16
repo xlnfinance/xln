@@ -16,7 +16,8 @@ import type { RuntimeAdapterViewFrame } from '../../core/node/api/public/runtime
 import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '../../core/node/api/runtime-adapter/types';
 import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-adapter/resolve';
 import { safeStringify } from '../../core/protocol/serialization';
-import { enterStack, readWalletCheckpoint, reopenStack } from './stack';
+import { HDNodeWallet } from 'ethers';
+import { enterStack, importStackPhraseUi, readWalletCheckpoint, reopenStack } from './stack';
 import { readCommittedPayment, readUsdcAccount } from './payment-evidence';
 
 const PAYMENT_AMOUNT = '25';
@@ -76,6 +77,7 @@ test.describe('wallet UI payment', () => {
     }
     await page.getByTestId('pay-amount').fill(PAYMENT_AMOUNT);
     await page.getByTestId('pay-to').fill('unknown-recipient');
+    await expect(page.getByTestId('pay-handle-unresolved')).toHaveText('No wallet found for “unknown-recipient”. Ask for their payment link or ID.');
     await expect(submit).toBeDisabled();
     expect(await readUsdcAccount(page, wallet.entityId)).toEqual(before);
     await expect(page.getByTestId('payment-receipt')).toHaveCount(0);
@@ -135,9 +137,8 @@ test.describe('wallet UI payment', () => {
       const senderAmount = BigInt(senderText);
       expect(BigInt(recipientText)).toBe(25_000_000n);
       expect(senderAmount).toBe(25_000_000n + BigInt(feeText));
-      const exactWhole = senderAmount / 1_000_000n;
-      const exactFrac = (senderAmount % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '').padEnd(2, '0');
-      await expect(submit).toHaveText(`Pay ${exactWhole}.${exactFrac} USDC`);
+      const cents = (senderAmount + 5_000n) / 10_000n;
+      await expect(submit).toHaveText(`Pay ${cents / 100n}.${String(cents % 100n).padStart(2, '0')} USDC`);
       const fromHeight = (await readWalletCheckpoint(page)).frame.height;
       expect(await readPaymentStarts(page, wallet.entityId)).toHaveLength(0);
       // A rapid second click must not create a second payment.
@@ -219,6 +220,35 @@ test.describe('wallet UI payment', () => {
       expect(pageErrors, 'no uncaught browser errors during the flow').toEqual([]);
     },
   );
+});
+
+test('a stranger pays from the shared link and the payee screen says Paid', { tag: '@functional' }, async ({ page, browser, baseURL }) => {
+  test.setTimeout(120_000);
+  const other = await browser.newContext({ baseURL, viewport: { width: 375, height: 812 } });
+  try {
+    const payee = await other.newPage();
+    const { entityId } = await enterStack(payee);
+    await payee.getByTestId('home-receive').click();
+    await payee.getByTestId('receive-amount').fill('7');
+    await expect(payee.getByTestId('receive-payee')).toBeVisible();
+    await expect(payee.getByRole('img', { name: 'Invoice QR', exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(payee.getByTestId('receive-amount')).toBeInViewport({ ratio: 1 });
+    const link = (await payee.getByTestId('receive-copy-link').getAttribute('data-href'))!;
+    // The payer has never met the payee: the link alone, opened before any wallet exists, must be enough.
+    await page.goto(link);
+    await importStackPhraseUi(page, HDNodeWallet.createRandom().mnemonic!.phrase);
+    await expect(page.getByTestId('pay-to')).toHaveValue(entityId);
+    await expect(page.getByTestId('pay-amount')).toHaveValue('7');
+    await page.getByTestId('nav-home').locator('visible=true').first().click();
+    await page.getByTestId('home-faucet').click();
+    await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });
+    await page.evaluate(hash => { window.location.hash = hash; }, new URL(link).hash);
+    await expect(page.getByTestId('pay-submit')).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
+    await page.getByTestId('pay-submit').click();
+    await expect(payee.getByTestId('receive-paid')).toContainText('Paid 7.00 USDC', { timeout: 20_000 });
+    await payee.getByTestId('receive-receipt').click();
+    await expect(payee.getByTestId('receipt-kicker')).toHaveText('Received');
+  } finally { await other.close(); }
 });
 
 test('payment receipts and recovery dialogs keep keyboard focus inside and restore it on close', { tag: '@functional' }, async ({ page }) => {

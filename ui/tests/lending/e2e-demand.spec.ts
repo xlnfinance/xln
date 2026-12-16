@@ -26,7 +26,7 @@ test(
     await page.getByTestId('manage-lend').click();
     await expect(page.getByRole('button', { name: 'On demand', exact: true })).toHaveClass(/active/);
     await page.getByTestId('lend-amount').fill('5');
-    await expect(page.getByTestId('lend-rate')).toHaveValue('500');
+    await expect(page.getByTestId('lend-rate')).toHaveValue('5');
     await expect(page.getByTestId('lending-risk-consent')).toContainText('100.25 USDC');
     await page.getByTestId('lending-risk-authorize').click();
     await expect(page.getByTestId('lend-submit')).toBeEnabled();

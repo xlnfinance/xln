@@ -124,3 +124,10 @@ export async function openMove(page: Page, from: 'external' | 'reserve', to: 'ex
   await page.getByTestId(`move-from-${from}`).click();
   await page.getByTestId(`move-to-${to}`).click();
 }
+
+/** The review names amount and address before the signature; Done leaves the receipt for Home. */
+export async function confirmWithdrawal(page: Page): Promise<void> {
+  await page.getByTestId('move-now').click();
+  await page.getByTestId('withdraw-confirm').click();
+  await page.getByTestId('withdraw-done').click();
+}

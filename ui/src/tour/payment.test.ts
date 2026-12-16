@@ -2,12 +2,10 @@ import { afterEach, expect, test } from 'bun:test';
 import type { PaymentTerminalEvent } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
 import { context, done, owner, company, wallet } from './fixtures';
 import { observeTourPayment, observeTourRestore, pruneTourPayments, useTourObservations } from './observations';
-import { useReceipts } from '../runtime/financial/receipt-state';
 import type { TourContext } from './steps';
 
 afterEach(() => {
   useTourObservations.setState({}, true);
-  useReceipts.getState().dismiss();
 });
 
 const outgoing: PaymentTerminalEvent = {
@@ -17,38 +15,16 @@ const outgoing: PaymentTerminalEvent = {
 const initiated = { ...outgoing, name: 'HtlcInitiated' as const, height: 12 };
 const paying = () => context({
   before: wallet({ frameHeight: 11 }), wallet: wallet({ frameHeight: 13 }),
-  outgoing, openedReceipt: outgoing, initiations: [initiated], dom: { has: () => true, text: () => 'Paid', value: () => '' },
+  outgoing, initiations: [initiated], dom: { has: () => true, text: () => 'Paid', value: () => '' },
 });
 
 test('Pay rejects a Paid receipt for a payment sent before chapter entry', () => {
   const ctx = paying();
-  expect(done('pay', { ...ctx, openedReceipt: { ...outgoing, height: 11 }, initiations: [{ ...initiated, height: 10 }] })).toBe(false);
+  expect(done('pay', { ...ctx, outgoing: { ...outgoing, height: 11 }, initiations: [{ ...initiated, height: 10 }] })).toBe(false);
   // Finalizing a pre-chapter initiation later is also insufficient.
   for (const height of [10, 11]) {
     expect(done('pay', { ...ctx, initiations: [{ ...initiated, height }] })).toBe(false);
   }
-});
-
-test('Pay requires receipt opening in addition to a new committed payment', () => {
-  const ctx = paying();
-  expect(done('pay', ctx)).toBe(true);
-  expect(done('pay', { ...ctx, dom: { ...ctx.dom, text: () => '' } })).toBe(false);
-  expect(done('pay', { ...ctx, openedReceipt: null })).toBe(false);
-  expect(done('pay', { ...ctx, dom: { ...ctx.dom, has: () => false } })).toBe(false);
-});
-
-test('Pay waits for B to be opened when B commits while the user reads old receipt A', () => {
-  const a = { ...outgoing, height: 10, data: { ...outgoing.data, hashlock: `0x${'a'.repeat(64)}` } };
-  useReceipts.getState().show(a);
-  useReceipts.getState().open();
-  observeTourPayment(initiated);
-  observeTourPayment(outgoing);
-  useReceipts.getState().show(outgoing);
-  const ctx = () => ({ ...paying(), ...useTourObservations.getState(), openedReceipt: useReceipts.getState().opened });
-  expect(done('pay', ctx())).toBe(false);
-  useReceipts.getState().open();
-  expect(done('pay', ctx())).toBe(true);
-  expect(done('pay', { ...ctx(), openedReceipt: { ...outgoing, runtimeId: 'other' } })).toBe(false);
 });
 
 test('Recovery discards pre-restore evidence even when restored heights catch up', () => {
@@ -94,10 +70,7 @@ test('Pay and Recovery require the same bounded, correlated committed payment ev
   ];
   for (const id of ['pay', 'recovery']) {
     expect(done(id, ctx)).toBe(true);
-    for (const change of changes) {
-      const receipt = id === 'pay' && 'outgoing' in change ? { openedReceipt: change.outgoing } : {};
-      expect(done(id, { ...ctx, ...change, ...receipt })).toBe(false);
-    }
+    for (const change of changes) expect(done(id, { ...ctx, ...change })).toBe(false);
     // Same-frame initiation/finalization and offsetting credit are valid.
     expect(done(id, { ...ctx, initiations: [{ ...initiated, height: 13 }] })).toBe(true);
   }

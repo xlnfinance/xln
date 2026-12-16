@@ -8,7 +8,9 @@ import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
 import { Watchtower } from '../components/Watchtower';
 import { getAdapter, getEmbeddedEnv } from '../runtime/adapter';
-import { activeTowers } from '../runtime/recovery';
+import { RECOVERY_CHANGED, recordFileBackup } from '../runtime/backup-records';
+import { useBackupState } from '../runtime/backup-state';
+import { ErrorText } from '../components/ErrorText';
 import { useApp } from '../runtime/store';
 import { formatUsd, shortId, timeAgo } from '../runtime/format';
 import { useWallet } from '../runtime/views';
@@ -40,8 +42,8 @@ export function Sovereignty() {
 	useEffect(() => {
 		void refreshDesktopBackup();
 		const onUpdated = () => void refreshDesktopBackup();
-		window.addEventListener('xln-recovery-updated', onUpdated);
-		return () => window.removeEventListener('xln-recovery-updated', onUpdated);
+		window.addEventListener(RECOVERY_CHANGED, onUpdated);
+		return () => window.removeEventListener(RECOVERY_CHANGED, onUpdated);
 	}, [refreshDesktopBackup]);
 	const toast = useApp(s => s.toast);
 	const assetsLoaded = useApp(s => s.externalWallet !== null);
@@ -60,12 +62,12 @@ export function Sovereignty() {
 
 	const keysWhere =
 		vault?.kind === 'brainvault'
-			? 'Derived from your exact name, passphrase, and work factor. The encrypted wallet and transaction history are stored in this browser; configured towers hold encrypted backups.'
+			? 'Your exact name, passphrase and level recreate these keys on any device. Your account balances come back only from a backup.'
 			: vault?.kind === 'mnemonic'
-				? 'A recovery phrase unlocked on this device; it never leaves the page.'
+				? 'Your recovery phrase recreates these keys on any device. Your account balances come back only from a backup.'
 				: vault?.kind === 'remote'
 					? `Held by the runtime at ${vault.remote?.wsUrl ?? '—'}. This device only reads and, with an admin key, instructs.`
-					: 'A throwaway tour phrase on the live network. Test money only.';
+					: 'A throwaway demo key kept in this browser. Test money only.';
 
 	const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
 	const exportEvidence = async (): Promise<void> => {
@@ -79,17 +81,19 @@ export function Sovereignty() {
 			const url = URL.createObjectURL(new Blob([JSON.stringify({ bundles: [bundle] })], { type: 'application/json' }));
 			const anchor = document.createElement('a');
 			anchor.href = url;
-			anchor.download = `xln-recovery-${wallet.entityId.slice(2, 10)}.json`;
+			const fileName = `xln-backup-${wallet.entityId.slice(2, 10)}-frame-${bundle.height}.json`;
+			anchor.download = fileName;
 			anchor.click();
 			setTimeout(() => URL.revokeObjectURL(url), 1_000);
 			useTourObservations.setState({ exported: { runtimeId: String(env.runtimeId), entityId: wallet.entityId, height: wallet.frameHeight } });
-			toast('Encrypted backup saved');
+			if (activeVaultId) recordFileBackup(activeVaultId, bundle.height);
+			toast(`Saved ${fileName}. Look for it in your downloads folder.`);
 		} catch (error) {
 			setExportError(error instanceof Error ? error.message : String(error));
 		} finally { setExporting(false); }
 	};
 
-	const towers = activeTowers(activeVaultId);
+	const backup = useBackupState();
 	const focusTowerInput = () => {
 		const el = document.querySelector<HTMLInputElement>('[data-testid="watchtower-url"]');
 		el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -98,11 +102,14 @@ export function Sovereignty() {
 	return (
 		<div className="screen fade-in">
 			<PageHead title="Security and recovery" parent={MANAGE} />
-			{towers.length === 0 ? (
-				<div className="notice" role="status" data-testid="backup-notice" style={{ justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+			{backup ? (
+				<div className={`notice${backup.state === 'current' ? ' calm' : ''}`} role="status" data-testid="backup-notice" style={{ justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
 					<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
 						<Icon name="shield" size={16} />
-						<span><strong>Not backed up.</strong> Only this device holds your signed accounts.</span>
+						<span>
+							<strong>{backup.label}.</strong>
+							{backup.state === 'behind' ? ' Newer changes are on this device only.' : ''}
+						</span>
 					</span>
 					<span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
 						<button type="button" className="btn primary sm" onClick={focusTowerInput}>
@@ -152,7 +159,7 @@ export function Sovereignty() {
 						<p className="note" style={{ marginTop: 10 }}>
 							Green funds are enforceably backed on-chain; violet depends on counterparty credit until collateral is posted.
 						</p>
-						<details className="ux-help" style={{ marginTop: 6 }}>
+						<details className="disclosure" style={{ marginTop: 6 }}>
 							<summary>How on-chain recovery works</summary>
 							<p className="note">
 								Enforcing an account claim requires signed evidence and gas; outdated-state disputes must be answered before their deadlines.
@@ -235,7 +242,7 @@ export function Sovereignty() {
 						<p className="note" style={{ marginTop: 8 }}>
 							Keep a current copy off this device. Restore it with your recovery phrase on a fresh browser profile to recover signed accounts and enforce their claims.
 						</p>
-						{exportError && <p role="alert" className="note">{exportError}</p>}
+						{exportError && <div role="alert" className="note"><ErrorText message={exportError} /></div>}
 					</div>
 				</div>
 				<div className="aside">

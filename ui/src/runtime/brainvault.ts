@@ -48,6 +48,42 @@ export function customWork(shardCount: number, multiplier = 1): BrainvaultWork {
 	};
 }
 
+/** Quick is enough where the money is worthless; every other network starts at Standard. */
+export const TEST_NETWORK_SHARDS = 1_000;
+
+/** The level as a person chooses it and must repeat it, for example `Standard · 10,000 shards`. */
+export function workLabel({ shardCount, multiplier = 1 }: Pick<BrainvaultWork, 'shardCount' | 'multiplier'>): string {
+	const tier = WORK_PRESETS.find(preset => preset.shardCount === shardCount)?.tier ?? 'Custom';
+	const shards = `${shardCount.toLocaleString('en-US')} ${shardCount === 1 ? 'shard' : 'shards'}`;
+	return `${tier} · ${shards}${multiplier > 1 ? ` · memory ×${multiplier}` : ''}`;
+}
+
+const browserWorkers = (shardCount: number, multiplier: number): number =>
+	Math.max(1, Math.min(navigator.hardwareConcurrency ? navigator.hardwareConcurrency - 1 : 2, shardCount, multiplier > 1 ? 2 : 4));
+
+/** Time of one real round on this device: every worker derives one shard at once, exactly as creation does. */
+export async function measureRound(signal: AbortSignal): Promise<number> {
+	const work = customWork(browserWorkers(BRAINVAULT_MAX_SHARD_COUNT, 1));
+	let roundMs = 0;
+	await deriveBrainvaultMnemonic('speed', 'speed', work, progress => {
+		roundMs = Math.max(roundMs, progress.lastShardMs);
+	}, signal);
+	return roundMs;
+}
+
+/** Expected creation time from a measured round. Argon2id time grows with memory, so the multiplier scales each shard. */
+export function expectedWorkMs({ shardCount, multiplier = 1 }: BrainvaultWork, roundMs: number): number {
+	return Math.ceil(shardCount / browserWorkers(shardCount, multiplier)) * roundMs * multiplier;
+}
+
+/** A wait in the unit a person plans with: seconds, then minutes, then hours. */
+export function formatWait(ms: number): string {
+	const seconds = Math.max(1, Math.ceil(ms / 1000));
+	if (seconds < 90) return `${seconds} s`;
+	const minutes = Math.round(seconds / 60);
+	return minutes < 90 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
+}
+
 export type BrainvaultProgress = {
 	completed: number;
 	total: number;
@@ -101,10 +137,7 @@ export async function deriveBrainvaultMnemonic(
 	}
 	const shardMemoryKb = BRAINVAULT_V1.SHARD_MEMORY_KB * multiplier;
 	const algId = multiplier === 1 ? BRAINVAULT_V1.ALG_ID : BRAINVAULT_V1_CUSTOM_ALG_ID;
-	const workerCount = Math.max(
-		1,
-		Math.min(navigator.hardwareConcurrency ? navigator.hardwareConcurrency - 1 : 2, shardCount, multiplier > 1 ? 2 : 4),
-	);
+	const workerCount = browserWorkers(shardCount, multiplier);
 	const startedAt = performance.now();
 
 	const shards = createShardSlots(shardCount);

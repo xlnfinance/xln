@@ -2,7 +2,7 @@ import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { parseUnits } from 'ethers';
 import { rebalanceFeeFor } from '../../../core/account/tx/handlers/rebalance/request-collateral';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { readAccount, readOrders, type DebugWindow } from '../../../ui/tests/swap-evidence';
+import { readAccount, readOrders, type DebugWindow, ticketAtBestLevel } from '../../../ui/tests/swap-evidence';
 import { fundFromHubUi } from '../../../ui/tests/fund-from-hub';
 import { readCollateralPolicy } from './swap-account-evidence';
 
@@ -50,8 +50,7 @@ export async function verifySwapFlip(page: Page, info: TestInfo, side: 'ask' | '
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   await expect(book).toHaveAttribute('data-status', 'live');
-  const level = side === 'ask' ? book.getByTestId('book-row-ask').last() : book.getByTestId('book-row-bid').first();
-  await level.click();
+  await ticketAtBestLevel(page, side);
   const give = page.getByTestId('swap-give');
   const want = page.getByTestId('swap-want');
   const givePicker = page.locator('.field-row').filter({ has: give }).getByRole('button');

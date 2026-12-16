@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { peekXLN } from '../runtime/xln-loader';
 import { useApp } from '../runtime/store';
+import { ErrorText } from './ErrorText';
 import { appointProtection, type ProtectionResult } from '../runtime/protection';
 
 export function DisputeProtection({ towers, seed }: { towers: string[]; seed: string | undefined }) {
@@ -55,9 +56,9 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
         {busy ? 'Appointing…' : receipts.length ? 'Update account protection' : towers.length === 0 ? 'Appoint dispute protection · add a tower first' : 'Appoint dispute protection'}
       </button>
       {error || result?.errors.length ? (
-        <p className="note st-dispute" role="alert">
-          {error || result?.errors.join(' · ')}
-        </p>
+        <div className="note st-dispute" role="alert">
+          <ErrorText message={error || (result?.errors.join(' · ') ?? '')} />
+        </div>
       ) : null}
       {receipts.some(row => !row.automaticResponseEnabled) && <p className="note st-dispute" role="alert">Automatic dispute response is disabled on an appointed tower. Keep your wallet online.</p>}
       {receipts.map(row => (

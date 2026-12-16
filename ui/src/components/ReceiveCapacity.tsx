@@ -208,13 +208,12 @@ function ReceiveCapacityIntent(props: Props) {
       ) : null}
       {plan.status === 'credit-unavailable' ? (
         <p className="note" role="alert">
-          Requested limit {money(plan.requiredPeerCreditLimit)} exceeds the uint256 representation limit. Reduce the
-          receive amount.
+          This amount is too large to receive. Enter a smaller one.
         </p>
       ) : null}
       {!tokenMetadataVerified ? (
         <p className="note" role="alert">
-          Token metadata unavailable from Depository for token #{props.tokenId}. Extending credit limits requires verified decimals.
+          The network has not confirmed this currency yet, so the limit cannot change. Try again in a moment.
         </p>
       ) : null}
       {plan.status === 'collateral-unavailable' && !busy && pendingLimit === null ? (

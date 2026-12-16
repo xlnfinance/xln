@@ -68,10 +68,10 @@ test(
       await page.getByTestId('nav-manage').locator('visible=true').first().click();
       await page.getByTestId('manage-lend').click();
       await page.getByRole('button', { name: '1 day', exact: true }).click();
-      await expect(page.getByTestId('lend-rate')).toHaveValue('100');
+      await expect(page.getByTestId('lend-rate')).toHaveValue('1');
       await expect(page.getByTestId('bank-lending-policy')).toHaveCount(0);
       await expect.poll(async () => (await readAccount(page, ids)).balance).toBe('100000000');
-      await submitLoanRequest(page, '1 day', '200');
+      await submitLoanRequest(page, '1 day', '2');
       await expect(page.getByTestId('lending-request-status')).toContainText('No loan was funded');
       await expect.poll(readPolicy).toMatchObject({ loans: [] });
       await expect

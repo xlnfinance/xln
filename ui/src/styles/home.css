@@ -60,7 +60,7 @@
 .test-money > .disclosure > summary { min-height: 40px; align-content: center; }
 .test-money .disclosure[open] { flex-basis: 100%; }
 .test-money > [role] { flex-basis: 100%; font-size: 12px; }
-.wallet-sections { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 32px; margin-top: 28px; }
+.wallet-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 32px; margin-top: 28px; }
 .wallet-sections > section { min-width: 0; }
 .wallet-sections .sect { margin-top: 0; }
 .wallet-empty { padding: 20px 0; }
@@ -85,7 +85,6 @@
   .wallet-finances { grid-template-columns: minmax(0, 1fr); }
   .wallet-finances > section { padding: 18px; }
   .wallet-credit { border-left: 0; border-top: 1px solid var(--line); }
-  .wallet-sections { grid-template-columns: minmax(0, 1fr); gap: 28px; }
   .wallet-home .wallet-account { padding: 12px; }
   .wallet-account .rt .tx, .wallet-account .rt .r { flex-basis: 100%; text-align: left; white-space: normal; }
 }

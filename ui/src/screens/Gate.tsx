@@ -1,4 +1,3 @@
-import { validateInputs } from '../../../brainvault/src/core/index';
 import { RemoteRuntimeImport } from '../components/RemoteRuntimeImport';
 import {
   parseRemoteRuntimeLink,
@@ -9,7 +8,10 @@ import { unprotectVaultSecrets } from '../../../frontend/src/lib/security/vaultP
 import { isInactiveTabStandby } from '../../../frontend/src/lib/utils/control/activeTabLock';
 import { assertDemoNetwork } from '../../../frontend/src/lib/config/demo-accounts';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { explainWalletError } from '@xln/frontend/lib/utils/ui/walletError';
+import { ErrorText } from '../components/ErrorText';
+import { BackupChoice } from '../components/gate/BackupChoice';
+import { CreateWallet, EMPTY_DRAFT, type WalletDraft } from '../components/gate/CreateWallet';
+import { DiscoveryError } from '../components/gate/DiscoveryError';
 import { PasswordEntry } from '../components/PasswordEntry';
 import { hasPasswordVault, savePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -18,8 +20,8 @@ import { Logo } from '../components/Logo';
 import { GateWelcome } from '../components/GateWelcome';
 import { RestoreChoice } from '../components/RestoreChoice';
 import { discoverFileRestore, discoverTowerRestore } from '../runtime/restore';
-import { defaultTowerUrl, normalizeTowerUrl, saveRecovery } from '../runtime/recovery';
-import { useApp } from '../runtime/store';
+import { defaultTowerUrl, normalizeTowerUrl, saveRecovery, towerHealth } from '../runtime/recovery';
+import { useApp, type VaultMeta } from '../runtime/store';
 import {
   bootHostedVault,
   detectStack,
@@ -31,18 +33,14 @@ import {
 import { warmXLN } from '../runtime/xln-loader';
 import { settleStackDiscovery } from '../runtime/stack-discovery';
 import {
-  isDeployVersionMismatchError,
-  RESET_CONFIRMATION_PHRASE,
-  resetLocalRuntimeStorage,
-} from '../runtime/retired-testnet-reset';
-import {
   DEFAULT_BRAINVAULT_SHARDS,
-  WORK_PRESETS,
-  customWork,
+  TEST_NETWORK_SHARDS,
   deriveBrainvaultMnemonic,
+  formatWait,
   type BrainvaultProgress,
   type BrainvaultWork,
 } from '../runtime/brainvault';
+import { walletErrorParts } from '@xln/frontend/lib/utils/ui/walletError';
 import { isValidMnemonic, runtimeIdForSeed } from '../runtime/keys';
 import { connectRemote, requireAdapter } from '../runtime/adapter';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
@@ -57,6 +55,7 @@ export function Gate() {
     id: string;
     name: string;
     seed?: string;
+    secretName?: 'Passphrase';
     open: (seed: string, stack: Stack | null, afterOpen?: (isSessionOwned: () => boolean) => Promise<void>) => Promise<void>;
   } | null>(null);
 
@@ -64,9 +63,6 @@ export function Gate() {
   const [stack, setStack] = useState<Stack | null | undefined>(undefined);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [discoveryAttempt, setDiscoveryAttempt] = useState(0);
-  const [resetArmed, setResetArmed] = useState(false);
-  const [resetInput, setResetInput] = useState('');
-  const [resettingStorage, setResettingStorage] = useState(false);
   const discoveryPromiseRef = useRef<Promise<{ stack: Stack | null; error: string | null }> | null>(null);
   useEffect(() => {
     let alive = true;
@@ -107,17 +103,15 @@ export function Gate() {
   const activeVaultId = useApp(s => s.activeVaultId);
   const autoResumedRef = useRef(false);
 
-  const [name, setName] = useState('');
-  const [passphrase, setPassphrase] = useState('');
-  const [presetShards, setPresetShards] = useState<number>(DEFAULT_BRAINVAULT_SHARDS);
-  const [customShards, setCustomShards] = useState('');
-  const [multiplierInput, setMultiplierInput] = useState('1');
+  const [draft, setDraft] = useState<WalletDraft>(EMPTY_DRAFT);
+  const editDraft = (patch: Partial<WalletDraft>): void => setDraft(current => ({ ...current, ...patch }));
   const [phrase, setPhrase] = useState('');
   const [restore, setRestore] = useState(false);
   const [restoreSource, setRestoreSource] = useState<'tower' | 'file'>('tower');
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [towerUrl, setTowerUrl] = useState(defaultTowerUrl);
   const [backupEnabled, setBackupEnabled] = useState(() => Boolean(defaultTowerUrl()));
+  const [towerError, setTowerError] = useState('');
   const [wsUrl, setWsUrl] = useState('wss://xln.finance/ws');
   const [authKey, setAuthKey] = useState('');
   const [importSource, setImportSource] = useState('');
@@ -146,21 +140,6 @@ export function Gate() {
     }
   }, []);
 
-  const work: BrainvaultWork | null = useMemo(() => {
-    const mult = Number(multiplierInput.trim() || '1');
-    if (!Number.isSafeInteger(mult) || mult < 1 || mult > 7) return null;
-    const custom = customShards.trim();
-    if (custom) {
-      try {
-        return customWork(Number(custom), mult);
-      } catch {
-        return null;
-      }
-    }
-    const preset = WORK_PRESETS.find(p => p.shardCount === presetShards);
-    return preset ? { ...preset, multiplier: mult } : null;
-  }, [presetShards, customShards, multiplierInput]);
-
   const run = async (work: () => Promise<void>): Promise<void> => {
     setError(null);
     try {
@@ -182,13 +161,31 @@ export function Gate() {
     }
     return discoverTowerRestore(seed, towerUrl);
   };
+  const restoresFromTower = restore && restoreSource === 'tower';
+  const usesTower = restoresFromTower || backupEnabled;
   const rememberTower = (vaultId: string): void => {
-    if ((restore && restoreSource === 'tower') || backupEnabled)
-      saveRecovery(vaultId, { mode: 'tower', towers: [normalizeTowerUrl(towerUrl)] });
+    if (usesTower) saveRecovery(vaultId, { mode: 'tower', towers: [normalizeTowerUrl(towerUrl)] });
+  };
+  const editTowerUrl = (address: string): void => {
+    setTowerUrl(address);
+    setTowerError('');
+  };
+  /** Ask the tower before any long work; its failure belongs beside its address, not on top of the form. */
+  const towerAnswers = async (): Promise<boolean> => {
+    setTowerError('');
+    if (!usesTower) return true;
+    setBusyStep('Checking your backup tower');
+    try {
+      await towerHealth(normalizeTowerUrl(towerUrl));
+      return true;
+    } catch (cause) {
+      setTowerError(walletErrorParts(cause instanceof Error ? cause.message : String(cause)).sentence);
+      setBusyStep(null);
+      return false;
+    }
   };
 
-  const NO_STACK =
-    'No xln network answers at this address. Open the wallet from a running stack (bun run dev, or xln.finance/ui).';
+  const NO_STACK = 'No xln network answers at this address. Open the wallet at xln.finance/ui.';
 
   const testNetwork = useMemo(() => {
     if (!stack) return false;
@@ -210,11 +207,11 @@ export function Gate() {
     });
   };
 
-  const createVault = (): void => {
-    if (!work) return;
+  const createVault = (work: BrainvaultWork): void => {
+    const { name, passphrase } = draft;
     void run(async () => {
-      if (backupEnabled || (restore && restoreSource === 'tower')) normalizeTowerUrl(towerUrl);
-      setBusyStep('Deriving your vault');
+      if (!(await towerAnswers())) return;
+      setBusyStep('Creating your keys');
       deriveAbort.current = new AbortController();
       let result;
       try {
@@ -241,6 +238,7 @@ export function Gate() {
         vaultId,
         vaultName: name,
         kind: 'brainvault' as const,
+        brainvault: { shardCount: result.shardCount, multiplier: result.multiplier },
         selfLabel: name,
         onStep: (step: string) => setBusyStep(step),
       };
@@ -250,14 +248,13 @@ export function Gate() {
       // Intentional owner UX: public addresses are protected globally by full BrainVault
       // shards, while this trusted device caches the wallet under Argon2id (64 MiB, t=3)
       // for fast daily unlock without tying sovereignty to centralized passkey providers.
-      const secret = passphrase;
-      setPassphrase('');
+      editDraft({ passphrase: '', repeated: '' });
       await bootHostedVault(result.mnemonic, {
         ...vaultOptions,
         stack: activeStack,
         ...(recovery ? { recovery } : {}),
         afterOpen: async isSessionOwned => {
-          await savePasswordVault(vaultId, result.mnemonic, secret, isSessionOwned);
+          await savePasswordVault(vaultId, result.mnemonic, passphrase, isSessionOwned);
         },
       });
       rememberTower(vaultId);
@@ -268,9 +265,9 @@ export function Gate() {
 
   const importPhrase = (): void => {
     void run(async () => {
-      if (backupEnabled || (restore && restoreSource === 'tower')) normalizeTowerUrl(towerUrl);
       const seed = phrase.trim().toLowerCase().replace(/\s+/g, ' ');
-      if (!isValidMnemonic(seed)) throw new Error('That is not a valid BIP39 phrase');
+      if (!isValidMnemonic(seed)) throw new Error('These words are not a valid recovery phrase. Check their spelling and order.');
+      if (!(await towerAnswers())) return;
       const vaultId = runtimeIdForSeed(seed).toLowerCase();
       const vaultOptions = {
         vaultId,
@@ -336,7 +333,7 @@ export function Gate() {
     });
   };
 
-  const unlockVault = (vault: import('../runtime/store').VaultMeta): void => {
+  const unlockVault = (vault: VaultMeta): void => {
     if (vault.kind === 'remote') {
       // A remote runtime holds the keys; asking this person for a seed phrase
       // they never had is the wrong question. Reopen the endpoint instead.
@@ -348,6 +345,7 @@ export function Gate() {
       setPasswordEntry({
         id: vault.id,
         name: vault.name,
+        ...(vault.kind === 'brainvault' ? { secretName: 'Passphrase' as const } : {}),
         open: async (seed, currentStack) => {
           await bootHostedVault(seed, {
             runtimeId: vault.id,
@@ -366,7 +364,12 @@ export function Gate() {
       return;
     }
     if (vault.kind === 'brainvault') {
-      setName(vault.name);
+      const level = vault.brainvault;
+      setDraft({
+        ...EMPTY_DRAFT,
+        name: vault.name,
+        ...(level ? { shards: String(level.shardCount), multiplier: String(level.multiplier) } : {}),
+      });
       setMode('create');
       return;
     }
@@ -413,6 +416,24 @@ export function Gate() {
     unlockVault(selected);
   });
 
+  // Restoring from a tower keeps backing up to the same one, so its address is asked once.
+  const backupChoice = restoresFromTower ? null : (
+    <BackupChoice enabled={backupEnabled} address={towerUrl} error={towerError} onToggle={setBackupEnabled} onAddress={editTowerUrl} />
+  );
+  const restoreChoice = (secret: 'words' | 'name, passphrase and level') => (
+    <RestoreChoice
+      enabled={restore}
+      secret={secret}
+      address={towerUrl}
+      towerError={towerError}
+      source={restoreSource}
+      onToggle={setRestore}
+      onAddress={editTowerUrl}
+      onSource={setRestoreSource}
+      onFile={setRestoreFile}
+    />
+  );
+
   if (mode === 'remote-import')
     return (
       <RemoteRuntimeImport
@@ -456,12 +477,9 @@ export function Gate() {
     );
 
   if (busyStep) {
-    const etaSeconds =
+    const leftMs =
       progress && progress.completed > 0
-        ? Math.max(
-            0,
-            Math.round(((progress.elapsedMs / progress.completed) * (progress.total - progress.completed)) / 1000),
-          )
+        ? (progress.elapsedMs / progress.completed) * (progress.total - progress.completed)
         : null;
     return (
       <div className="gate" data-testid="gate-busy">
@@ -476,10 +494,8 @@ export function Gate() {
                 </div>
                 <p className="faint" style={{ fontSize: 12 }}>
                   Shard {progress.completed.toLocaleString('en-US')} of {progress.total.toLocaleString('en-US')} ·{' '}
-                  {(progress.elapsedMs / 1000).toFixed(0)}s elapsed
-                  {etaSeconds !== null
-                    ? ` · ~${etaSeconds >= 90 ? `${Math.round(etaSeconds / 60)} min` : `${etaSeconds}s`} left`
-                    : ''}
+                  {formatWait(progress.elapsedMs)} elapsed
+                  {leftMs ? ` · about ${formatWait(leftMs)} left` : ''}
                 </p>
                 <button
                   type="button"
@@ -547,65 +563,17 @@ export function Gate() {
         </p>
 
         {discoveryError ? (
-          <div className="gate-error" role="alert">
-            <p style={{ overflowWrap: 'anywhere' }}>{discoveryError}</p>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn" onClick={() => { setResetArmed(false); setResetInput(''); setDiscoveryAttempt(attempt => attempt + 1); }}>
-                Retry
-              </button>
-              {isDeployVersionMismatchError(discoveryError) && !resetArmed ? (
-                <button type="button" className="btn quiet" data-testid="gate-reset-arm" onClick={() => { setResetInput(''); setResetArmed(true); }}>
-                  Reset local data
-                </button>
-              ) : null}
-            </div>
-            {isDeployVersionMismatchError(discoveryError) && resetArmed ? (
-              <div style={{ marginTop: 10, display: 'grid', gap: 8 }} data-testid="gate-reset-confirm-box">
-                <p className="note" style={{ margin: 0 }}>
-                  Deletes local runtime state, signed account frames, and dispute evidence on this device (saved vault entries remain). Export a backup or confirm watchtower coverage before resetting any real-funds deployment. Type <code>{RESET_CONFIRMATION_PHRASE}</code> to confirm.
-                </p>
-                <input
-                  type="text"
-                  className="input mono"
-                  value={resetInput}
-                  onChange={event => setResetInput(event.target.value)}
-                  placeholder={RESET_CONFIRMATION_PHRASE}
-                  aria-label="Type DELETE XLN DATA to confirm reset"
-                  data-testid="gate-reset-input"
-                />
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn danger"
-                    data-testid="gate-reset-confirm"
-                    disabled={resettingStorage || resetInput.trim() !== RESET_CONFIRMATION_PHRASE}
-                    onClick={() => {
-                      setResettingStorage(true);
-                      void resetLocalRuntimeStorage({ confirmPhrase: resetInput.trim() })
-                        .then(() => {
-                          setResetArmed(false);
-                          setResetInput('');
-                          setDiscoveryAttempt(attempt => attempt + 1);
-                        })
-                        .catch(cause => setDiscoveryError(cause instanceof Error ? cause.message : String(cause)))
-                        .finally(() => setResettingStorage(false));
-                    }}
-                  >
-                    {resettingStorage ? 'Resetting…' : 'Confirm reset'}
-                  </button>
-                  <button type="button" className="btn quiet" data-testid="gate-reset-cancel" disabled={resettingStorage} onClick={() => { setResetArmed(false); setResetInput(''); }}>
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
+          <DiscoveryError
+            error={discoveryError}
+            onRetry={() => setDiscoveryAttempt(attempt => attempt + 1)}
+            onFailure={setDiscoveryError}
+          />
         ) : null}
 
         {error ? (
-          <p className="gate-error" role="alert">
-            {explainWalletError(error)}
-          </p>
+          <div className="gate-error" role="alert">
+            <ErrorText message={error} />
+          </div>
         ) : null}
 
         {mode === 'landing' && (
@@ -613,156 +581,17 @@ export function Gate() {
         )}
 
         {mode === 'create' && (
-          <form
-            className="gate-form fade-in"
-            onSubmit={event => {
-              event.preventDefault();
-              createVault();
-            }}
+          <CreateWallet
+            draft={draft}
+            onDraft={editDraft}
+            defaultShards={testNetwork ? TEST_NETWORK_SHARDS : DEFAULT_BRAINVAULT_SHARDS}
+            restoring={restore}
+            onSubmit={createVault}
+            onBack={() => switchMode('landing')}
           >
-            <label className="field">
-              <span className="field-label">Vault name</span>
-              <input
-                className="input"
-                value={name}
-                onChange={e => setName(e.target.value)}
-                placeholder="alice"
-                autoFocus
-              />
-            </label>
-            <label className="field">
-              <span className="field-label">Passphrase</span>
-              <input
-                className="input"
-                type="password"
-                value={passphrase}
-                onChange={e => setPassphrase(e.target.value)}
-                placeholder="Long and memorable"
-                aria-describedby="brainvault-passphrase-help"
-              />
-            </label>
-            <p id="brainvault-passphrase-help" className="note">
-              Use a long, unique passphrase for a new wallet. To recover an existing wallet, enter its exact original
-              passphrase.
-            </p>
-            <div className="field">
-              <span className="field-label">Security work (shards)</span>
-              <div className="gate-factors">
-                {WORK_PRESETS.map(preset => {
-                  const active = !customShards.trim() && preset.shardCount === presetShards;
-                  return (
-                    <button
-                      key={preset.shardCount}
-                      type="button"
-                      className={`gate-factor${active ? ' active' : ''}`}
-                      onClick={() => {
-                        setPresetShards(preset.shardCount);
-                        setCustomShards('');
-                      }}
-                    >
-                      <span className="gate-factor-tier">{preset.tier}</span>
-                      <span className="gate-factor-shards">
-                        {preset.shardCount.toLocaleString('en-US')} {preset.shardCount === 1 ? 'shard' : 'shards'}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="field-row">
-                <input
-                  className="input num"
-                  style={{ maxWidth: 180 }}
-                  placeholder="custom shards · 1+"
-                  inputMode="numeric"
-                  value={customShards}
-                  onChange={e => setCustomShards(e.target.value.replace(/[^\d]/g, ''))}
-                />
-                <input
-                  className="input num"
-                  style={{ maxWidth: 110 }}
-                  placeholder="multiplier 1"
-                  aria-label="Memory multiplier"
-                  inputMode="numeric"
-                  value={multiplierInput}
-                  onChange={e => setMultiplierInput(e.target.value.replace(/[^\d]/g, ''))}
-                />
-                <span className="faint" style={{ fontSize: 12 }}>
-                  {work
-                    ? `${work.tier} · ${work.shardCount.toLocaleString('en-US')} ${work.shardCount === 1 ? 'shard' : 'shards'} · ${((work.multiplier ?? 1) * 256).toLocaleString('en-US')} MiB/shard`
-                    : 'Enter 1+ shards and multiplier 1–7'}
-                </span>
-              </div>
-              {work?.doNotFund ? (
-                <span className="note" role="status">
-                  DO NOT FUND: {work.shardCount.toLocaleString('en-US')} {work.shardCount === 1 ? 'shard is' : 'shards are'} unsafe for real funds. Use Standard (10,000 shards) or higher.
-                </span>
-              ) : null}
-              <span className="note">
-                Each shard is one unit of Argon2id memory-hard work. The exact same name, passphrase, shard count, and
-                multiplier reopen this vault on any device. No password copy is saved in browser storage; enable a
-                hardware passkey in Settings for fast local unlock.
-              </span>
-            </div>
-            <details className="disclosure">
-              <summary>Backup and dispute protection · {backupEnabled ? 'encrypted backups' : 'local only'}</summary>
-              <label className="field">
-                <span>
-                  <input
-                    type="checkbox"
-                    checked={backupEnabled}
-                    onChange={event => setBackupEnabled(event.target.checked)}
-                  />{' '}
-                  Automatically back up this wallet
-                </span>
-              </label>
-              {backupEnabled && (
-                <label className="field">
-                  <span className="field-label">Backup tower</span>
-                  <input
-                    className="input"
-                    value={towerUrl}
-                    onChange={event => setTowerUrl(event.target.value)}
-                    placeholder="https://tower.example.com"
-                  />
-                </label>
-              )}
-              <p className="note">
-                Backups are encrypted before leaving your device and update while the wallet is open. Your exact name,
-                passphrase and work factor recover the keys; the backup recovers the latest signed wallet state. Older
-                activity remains on the original device.
-              </p>
-              <p className="note">
-                Dispute protection is offered on the home screen after your first account is signed. Check the tower’s
-                response status; storing a backup does not mean it will answer disputes.
-              </p>
-              {!defaultTowerUrl() && (
-                <p className="note">
-                  This local testnet has no default tower. Add a running local service to enable backups.
-                </p>
-              )}
-            </details>
-            <RestoreChoice
-              enabled={restore}
-              address={towerUrl}
-              onToggle={setRestore}
-              onAddress={setTowerUrl}
-              source={restoreSource}
-              onSource={setRestoreSource}
-              onFile={setRestoreFile}
-            />
-            <div className="gate-form-actions">
-              <button type="button" className="btn quiet" onClick={() => setMode('landing')}>
-                Back
-              </button>
-              <button
-                type="submit"
-                className="btn"
-                disabled={!work || !validateInputs(name, passphrase, work.factor).valid}
-              >
-                {restore ? 'Derive and restore' : 'Derive vault'}
-              </button>
-            </div>
-          </form>
+            {backupChoice}
+            {restoreChoice('name, passphrase and level')}
+          </CreateWallet>
         )}
 
         {mode === 'import' && (
@@ -784,21 +613,14 @@ export function Gate() {
                 autoFocus
               />
             </label>
-            <RestoreChoice
-              enabled={restore}
-              address={towerUrl}
-              onToggle={setRestore}
-              onAddress={setTowerUrl}
-              source={restoreSource}
-              onSource={setRestoreSource}
-              onFile={setRestoreFile}
-            />
+            {restoreChoice('words')}
+            {backupChoice}
             <div className="gate-form-actions">
-              <button type="button" className="btn quiet" onClick={() => setMode('landing')}>
+              <button type="button" className="btn quiet" onClick={() => switchMode('landing')}>
                 Back
               </button>
               <button type="submit" className="btn" disabled={phrase.trim().split(/\s+/).length < 12}>
-                {restore ? 'Restore wallet' : 'Unlock'}
+                {restore ? 'Restore wallet' : 'Restore keys'}
               </button>
             </div>
           </form>

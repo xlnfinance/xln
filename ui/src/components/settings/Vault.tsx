@@ -1,45 +1,42 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Sheet } from '../Sheet';
 import { Icon } from '../Icons';
-import { useApp } from '../../runtime/store';
+import { useApp, type VaultKind, type VaultMeta } from '../../runtime/store';
 import { lockEmbeddedRuntime } from '../../runtime/adapter';
+import { workLabel } from '../../runtime/brainvault';
+import { forgetBackups } from '../../runtime/backup-records';
 import { setManualGateFlag } from '../../runtime/hosted';
 import { hasPasswordVault } from '../../../../frontend/src/lib/security/passwordVault';
 import { hashToAvatar } from '@xln/core/presentation/identity-display';
 import { PasswordEntry } from '../PasswordEntry';
 import { NodeVault } from './NodeVault';
+import { RevealPhrase } from './RevealPhrase';
+
+const KIND_LABEL: Record<VaultKind, string> = {
+  brainvault: 'Opens with name, passphrase and level',
+  mnemonic: 'Opens with a recovery phrase',
+  test: 'Demo',
+  sandbox: 'Offline sandbox',
+  remote: 'Remote runtime',
+};
 
 export function Vault() {
-  const vaults = useApp(s => s.vaults);
-  const activeVaultId = useApp(s => s.activeVaultId);
-  const sessionSeeds = useApp(s => s.sessionSeeds);
-  const removeVault = useApp(s => s.removeVault);
+  const vault = useApp(s => s.vaults.find(entry => entry.id === s.activeVaultId) ?? null);
+  const seed = useApp(s => (s.activeVaultId ? s.sessionSeeds[s.activeVaultId] : undefined));
   const toast = useApp(s => s.toast);
-  const [forgetting, setForgetting] = useState(false);
   const [revealing, setRevealing] = useState(false);
-  const [revealConfirmed, setRevealConfirmed] = useState(false);
   const [enrolling, setEnrolling] = useState(false);
 
-  const activeVault = vaults.find(v => v.id === activeVaultId) ?? null;
-  const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
-  const activeAvatar = activeVault ? hashToAvatar(activeVault.id, 36) : '';
-
-  const lock = (): void => {
-    setManualGateFlag();
-    void lockEmbeddedRuntime().catch(error =>
-      toast(error instanceof Error ? error.message : String(error), 'danger'),
-    );
-  };
-
-  if (enrolling && activeVault && seed)
+  if (enrolling && vault && seed)
     return (
       <PasswordEntry
-        id={activeVault.id}
-        name={activeVault.name}
+        id={vault.id}
+        name={vault.name}
         seed={seed}
         onBack={() => setEnrolling(false)}
         onOpen={async () => {
-          await useApp.getState().finishPasswordEnrollment(activeVault.id);
+          await useApp.getState().finishPasswordEnrollment(vault.id);
           setEnrolling(false);
           toast('Local password saved.');
         }}
@@ -49,112 +46,94 @@ export function Vault() {
   return (
     <>
       <div className="sect">
-        <h3 className="caps">Vault</h3>
+        <h3 className="caps">Wallet</h3>
       </div>
-      <div className="setting first">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          {activeAvatar && (
-            <img
-              src={activeAvatar}
-              alt=""
-              width={36}
-              height={36}
-              style={{ borderRadius: 8, flexShrink: 0 }}
-            />
-          )}
-          <div>
-            <div className="t">{activeVault?.name ?? '—'}</div>
-            <div className="s">
-              {activeVault ? `${activeVault.kind} · ${activeVault.id.slice(0, 10)}…${activeVault.id.slice(-6)}` : ''}
-            </div>
-          </div>
-        </div>
-      </div>
+      {vault && <VaultIdentity vault={vault} />}
       <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
         <NodeVault />
-        {seed &&
-          activeVault &&
-          activeVault.kind !== 'sandbox' &&
-          !hasPasswordVault(activeVault.id) && (
-            <button type="button" className="btn ghost sm" onClick={() => setEnrolling(true)}>
-              <Icon name="lock" size={14} /> Set a local password
-            </button>
-          )}
+        {seed && vault && vault.kind !== 'sandbox' && !hasPasswordVault(vault.id) && (
+          <button type="button" className="btn ghost sm" onClick={() => setEnrolling(true)}>
+            <Icon name="lock" size={14} /> Set a local password
+          </button>
+        )}
         {seed && (
           <button type="button" className="btn ghost sm" onClick={() => setRevealing(true)}>
             <Icon name="eye" size={14} /> Reveal recovery phrase
           </button>
         )}
-        <button type="button" className="btn ghost sm" onClick={lock}>
-          <Icon name="lock" size={14} /> Lock
-        </button>
-        {activeVault && activeVault.kind !== 'sandbox' && (
-          <button type="button" className="btn danger sm" onClick={() => setForgetting(true)}>
-            <Icon name="trash" size={14} /> Forget vault
-          </button>
-        )}
       </div>
+      {revealing && vault && seed && <RevealPhrase vault={vault} seed={seed} onClose={() => setRevealing(false)} />}
+    </>
+  );
+}
 
-      {forgetting && activeVault && (
-        <Sheet title="Forget this wallet?" onClose={() => setForgetting(false)}>
+function VaultIdentity({ vault }: { vault: VaultMeta }) {
+  return (
+    <>
+      <div className="setting first">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <img src={hashToAvatar(vault.id, 36)} alt="" width={36} height={36} style={{ borderRadius: 8, flexShrink: 0 }} />
+          <div>
+            <div className="t">{vault.name}</div>
+            <div className="s">
+              {KIND_LABEL[vault.kind]} · {vault.id.slice(0, 10)}…{vault.id.slice(-6)}
+            </div>
+          </div>
+        </div>
+      </div>
+      {vault.kind === 'brainvault' && (
+        <div className="setting" data-testid="vault-level">
+          <div>
+            <div className="t">Level</div>
+            <div className="s">You need it, with your exact name and passphrase, to open this wallet on another device.</div>
+          </div>
+          <span className="num" style={{ whiteSpace: 'nowrap' }}>{vault.brainvault ? workLabel(vault.brainvault) : 'not recorded on this device'}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Forgetting destroys the only local copy of the keys, so it never sits next to Lock. */
+export function ForgetVault() {
+  const vault = useApp(s => s.vaults.find(entry => entry.id === s.activeVaultId));
+  const removeVault = useApp(s => s.removeVault);
+  const toast = useApp(s => s.toast);
+  const navigate = useNavigate();
+  const [asking, setAsking] = useState(false);
+  if (!vault || vault.kind === 'sandbox') return null;
+  const forget = async (): Promise<void> => {
+    setManualGateFlag();
+    try {
+      await lockEmbeddedRuntime();
+      await removeVault(vault.id);
+      forgetBackups(vault.id);
+      navigate('/', { replace: true });
+      toast('Wallet forgotten on this device.');
+    } catch (error) {
+      toast(`Could not forget wallet: ${error instanceof Error ? error.message : String(error)}`, 'danger');
+    }
+  };
+  return (
+    <div className="setting first" style={{ marginTop: 40 }}>
+      <div>
+        <div className="t">Forget this wallet</div>
+        <div className="s">Removes its key from this device. Only your recovery details and a backup bring it back.</div>
+      </div>
+      <button type="button" className="btn danger sm" onClick={() => setAsking(true)} data-testid="vault-forget">
+        <Icon name="trash" size={14} /> Forget
+      </button>
+      {asking && (
+        <Sheet title="Forget this wallet?" onClose={() => setAsking(false)}>
           <p className="note">
-            This removes its key from this device. Save your recovery phrase and encrypted backup first; they are needed
-            to recover your funds.
+            This removes its key from this device. Save your recovery phrase and a backup first; you need both to get your
+            balances back.
           </p>
-          <button
-            type="button"
-            className="btn danger"
-            onClick={() => {
-              setManualGateFlag();
-              void lockEmbeddedRuntime()
-                .then(() => removeVault(activeVault.id))
-                .then(
-                  () => toast('Wallet forgotten on this device.'),
-                  error =>
-                    toast(
-                      `Could not forget wallet: ${error instanceof Error ? error.message : String(error)}`,
-                      'danger',
-                    ),
-                );
-            }}
-          >
+          <button type="button" className="btn danger" onClick={() => void forget()}>
             I saved my recovery details · Forget wallet
           </button>
         </Sheet>
       )}
-      {revealing && seed && (
-        <Sheet
-          title="Recovery phrase"
-          onClose={() => {
-            setRevealing(false);
-            setRevealConfirmed(false);
-          }}
-        >
-          <p className="note">Anyone with these words controls the money. Read them in private.</p>
-          {!revealConfirmed ? (
-            <button type="button" className="btn" onClick={() => setRevealConfirmed(true)} data-testid="reveal-confirm">
-              <Icon name="eye" size={14} /> I am alone, show the words
-            </button>
-          ) : (
-            <p className="mono" style={{ fontSize: 14, lineHeight: 1.9, userSelect: 'all' }}>
-              {seed}
-            </p>
-          )}
-          <button
-            type="button"
-            className="btn ghost"
-            disabled={!revealConfirmed}
-            onClick={() => {
-              void navigator.clipboard.writeText(seed).then(
-                () => toast('Copied. Clear your clipboard after use.'),
-                () => toast('Could not copy the recovery phrase.', 'danger'),
-              );
-            }}
-          >
-            <Icon name="copy" size={14} /> Copy
-          </button>
-        </Sheet>
-      )}
-    </>
+    </div>
   );
 }

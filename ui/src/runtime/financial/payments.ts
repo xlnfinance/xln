@@ -16,12 +16,12 @@ export type DeliveryOption = {
 	recommended?: boolean;
 };
 
-/** Same four modes, same copy, same default as the SvelteKit PaymentPanel. */
+/** Same four modes and default as the SvelteKit PaymentPanel, said in plain words. */
 export const DELIVERY_OPTIONS: readonly DeliveryOption[] = [
-	{ value: 'instant', label: 'Instant', description: 'Atomic · recipient online', recommended: true },
-	{ value: 'async', label: 'Async', description: 'Atomic · recipient may be offline' },
-	{ value: 'direct', label: 'Direct', description: 'One hop · shared account' },
-	{ value: 'trusted', label: 'Trusted', description: 'Trusts the selected hub' },
+	{ value: 'instant', label: 'Instant', description: 'The recipient must be online', recommended: true },
+	{ value: 'async', label: 'Async', description: 'The recipient may be offline' },
+	{ value: 'direct', label: 'Direct', description: 'Only through an account you share' },
+	{ value: 'trusted', label: 'Trusted', description: 'The hub holds the money on the way' },
 ];
 
 const ENTITY_ID_RE = /^0x[0-9a-f]{64}$/;

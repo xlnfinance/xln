@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { getEmbeddedEnv } from './adapter';
 import { getDesktopBridge } from './desktop';
-import { activeTowers, backupToTowers, encryptTip } from './recovery';
+import { announceRecoveryChange, backUpToTowers } from './backup-records';
+import { activeTowers, encryptTip } from './recovery';
 import { useApp } from './store';
 import { peekXLN } from './xln-loader';
 
@@ -38,7 +39,7 @@ export function useRecoverySync(): void {
 									bundleJson: JSON.stringify({ bundles: [encrypted] }),
 								});
 								savedDesktopHeight = height;
-								window.dispatchEvent(new Event('xln-recovery-updated'));
+								announceRecoveryChange();
 							}
 						} catch (desktopErr) {
 							errors.push(desktopErr instanceof Error ? desktopErr.message : String(desktopErr));
@@ -46,11 +47,10 @@ export function useRecoverySync(): void {
 					}
 					if (needsTower) {
 						try {
-							const results = await backupToTowers(xln, env, seed, towers);
+							const results = await backUpToTowers(vaultId, xln, env, seed, towers);
 							const towerErrors = results.filter(row => row.error).map(row => `${row.url}: ${row.error}`);
 							if (towerErrors.length) throw new Error(towerErrors.join(' · '));
 							savedTowerKey = towerKey;
-							window.dispatchEvent(new Event('xln-recovery-updated'));
 						} catch (towerErr) {
 							errors.push(towerErr instanceof Error ? towerErr.message : String(towerErr));
 						}

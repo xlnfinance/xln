@@ -74,14 +74,12 @@ test('saved vault unlock fails closed on evicted local state and failed creation
   expect(passwordEntrySource).toContain("persistPassword === 'after-open'");
   expect(passwordEntrySource).toContain('await savePasswordVault(id, seed, secret, isSessionOwned);');
   expect(passwordEntrySource).toContain('PASSWORD_VAULT_SAVE_SKIPPED');
-  expect(gateSource).toContain('afterOpen: async isSessionOwned => {\n          await savePasswordVault(vaultId, result.mnemonic, secret, isSessionOwned);');
+  expect(gateSource).toContain('afterOpen: async isSessionOwned => {\n          await savePasswordVault(vaultId, result.mnemonic, passphrase, isSessionOwned);');
   expect(gateSource).toContain("openError.message.startsWith('WALLET_OPEN_IN_OTHER_TAB')");
   expect(gateSource).toContain('setPasswordEntry(null);');
   expect(passwordVaultSource).toContain("if (canCommit && !canCommit()) throw new Error('WALLET_OPEN_IN_OTHER_TAB');");
   const importPhraseSlice = gateSource.slice(gateSource.indexOf('const importPhrase ='));
-  expect(importPhraseSlice).toContain(
-    "if (backupEnabled || (restore && restoreSource === 'tower')) normalizeTowerUrl(towerUrl);",
-  );
+  expect(importPhraseSlice).toContain('if (!(await towerAnswers())) return;');
   expect(importPhraseSlice).toContain('...(afterOpen ? { afterOpen } : {})');
 });
 

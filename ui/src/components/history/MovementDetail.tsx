@@ -1,33 +1,88 @@
 import { CurrentCrossOrder } from './CurrentCrossOrder';
 import { CopyId } from '../CopyId';
-import { formatClock } from '../../runtime/format';
+import { downloadJson } from './export';
+import { formatClock, formatExactMoney } from '../../runtime/format';
+import { getTokenMeta } from '../../runtime/token-meta';
+import { useApp } from '../../runtime/store';
 import { displayEntityName } from '../../runtime/views';
 import { formatMovementAmount, movementParty, TONE_CLASS } from './ActivityRow';
 import type { Movement } from '../../runtime/financial/movements';
-export function MovementDetail({ movement, names, entityId }: { movement: Movement; names: Map<string, string>; entityId: string }) {
-	const orderId = movement.events.find(event => event.type === 'cross_swap' && event.orderId)?.orderId;
-	const amount = formatMovementAmount(movement);
-	const party = movementParty(movement, names);
+
+const feeLine = ({ fee, kind, direction }: Movement): string | null => {
+	if (fee) return fee.amount === 0n ? 'Free' : `${formatExactMoney(fee.amount, getTokenMeta(fee.tokenId).decimals)} ${getTokenMeta(fee.tokenId).symbol}`;
+	if (kind === 'payment' && direction === 'in') return null;
+	if (kind === 'onchain') return 'Network gas, paid from your wallet';
+	return kind === 'payment' || kind === 'swap' ? 'Not recorded' : null;
+};
+
+/** Frames and hashes prove the record; only Pro shows them. The copied and downloaded record always carries them. */
+function ProofRows({ movement }: { movement: Movement }) {
 	return (
 		<>
+			<div className="kv">
+				<span className="k">Frame</span>
+				<span className="v num">#{movement.height.toLocaleString('en-US')} · {movement.events.length} {movement.events.length === 1 ? 'entry' : 'entries'}</span>
+			</div>
+			{movement.hash ? (
+				<div className="kv">
+					<span className="k">Hash / identifier</span>
+					<span className="v"><CopyId value={movement.hash} label="Hash / identifier" /></span>
+				</div>
+			) : null}
+			{movement.detail ? (
+				<div className="kv">
+					<span className="k">Detail</span>
+					<span className="v" style={{ fontWeight: 400 }}>{movement.detail}</span>
+				</div>
+			) : null}
+		</>
+	);
+}
+
+function copyText(movement: Movement, party: string, amount: string | null, fee: string | null): void {
+	const lines = [
+		`${movement.title}${party ? ` ${party}` : ''}${amount ? ` · ${amount}` : ''}`,
+		movement.note ? `For: ${movement.note}` : '',
+		fee ? `Fee: ${fee}` : '',
+		`State: ${movement.state}`,
+		movement.timestamp ? `When: ${new Date(movement.timestamp).toISOString()}` : '',
+		movement.txHash ? `Transaction: ${movement.txHash}` : '',
+		`Frame: #${movement.height}`,
+		movement.hash ? `Hash / identifier: ${movement.hash}` : '',
+		'Activity record · xln',
+	].filter(Boolean);
+	void navigator.clipboard?.writeText(lines.join('\n'));
+}
+
+export function MovementDetail({ movement, names, entityId }: { movement: Movement; names: Map<string, string>; entityId: string }) {
+	const proMode = useApp(s => s.proMode);
+	const orderId = movement.events.find(event => event.type === 'cross_swap' && event.orderId)?.orderId;
+	const amount = formatMovementAmount(movement, true);
+	const party = movementParty(movement, names);
+	const fee = feeLine(movement);
+	return (
+		<div data-testid="activity-receipt" data-movement-id={movement.id}>
 			{orderId && <CurrentCrossOrder key={`${entityId}:${orderId}`} entityId={entityId} orderId={orderId} />}
 			{orderId && <div className="caps" style={{ marginTop: 16 }}>Historical activity entry</div>}
 			<div className="rcpt" style={{ textAlign: 'left', padding: 0 }}>
 				<div className="caps">
-					{movement.kind} · <span className={TONE_CLASS[movement.tone]}>{movement.state}</span>
+					{movement.title} · <span className={TONE_CLASS[movement.tone]}>{movement.state}</span>
 				</div>
-				<div className="a num" style={{ fontSize: 30, marginTop: 10 }}>
-					{amount ?? movement.title}
-				</div>
-				{amount ? <div className="to">{[movement.title, party ? party.charAt(0).toLowerCase() + party.slice(1) : ''].filter(Boolean).join(' ')}</div> : null}
+				<div className="a num" style={{ fontSize: 30, marginTop: 10, overflowWrap: 'anywhere' }}>{amount ?? movement.title}</div>
 			</div>
 			<div>
 				{movement.counterpartyId ? (
 					<div className="kv">
-						<span className="k">{movement.kind === 'payment' && movement.hash ? 'Observed account' : movement.direction === 'out' ? 'To' : movement.direction === 'in' ? 'From' : 'With'}</span>
+						<span className="k">{movement.kind === 'payment' && movement.hopOnly ? 'Through' : movement.direction === 'out' ? 'To' : movement.direction === 'in' ? 'From' : 'With'}</span>
 						<span className="v">
 							{displayEntityName(names, movement.counterpartyId)} <CopyId value={movement.counterpartyId} label="Entity id" head={8} tail={4} />
 						</span>
+					</div>
+				) : null}
+				{movement.address ? (
+					<div className="kv stack">
+						<span className="k">To address</span>
+						<span className="v" style={{ overflowWrap: 'anywhere' }}><CopyId value={movement.address} label="Address" full /></span>
 					</div>
 				) : null}
 				{movement.viaId ? (
@@ -36,81 +91,38 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 						<span className="v">{displayEntityName(names, movement.viaId)}</span>
 					</div>
 				) : null}
-				{movement.detail ? (
+				{movement.note ? (
 					<div className="kv">
-						<span className="k">Detail</span>
-						<span className="v" style={{ fontWeight: 400 }}>
-							{movement.detail}
-						</span>
+						<span className="k">Note</span>
+						<span className="v" style={{ fontWeight: 400, overflowWrap: 'anywhere' }}>{movement.note}</span>
 					</div>
 				) : null}
-				<div className="kv">
-					<span className="k">Frame</span>
-					<span className="v num">#{movement.height.toLocaleString('en-US')}</span>
-				</div>
+				{fee ? (
+					<div className="kv">
+						<span className="k">Fee</span>
+						<span className="v num" data-testid="movement-fee">{fee}</span>
+					</div>
+				) : null}
 				<div className="kv">
 					<span className="k">Time</span>
 					<span className="v mono" style={{ color: 'var(--ink-2)' }}>
-						{movement.timestamp ? formatClock(movement.timestamp) : '—'}
+						{movement.timestamp ? `${new Date(movement.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${formatClock(movement.timestamp)}` : '—'}
 					</span>
 				</div>
-				{movement.hash ? (
+				{movement.txHash ? (
 					<div className="kv">
-						<span className="k">Hash / identifier</span>
-						<span className="v">
-							<CopyId value={movement.hash} label="Hash / identifier" />
-						</span>
+						<span className="k">Transaction</span>
+						<span className="v"><CopyId value={movement.txHash} label="Transaction hash" /></span>
 					</div>
 				) : null}
-				{movement.events.length > 1 ? (
-					<div className="kv">
-						<span className="k">Frames</span>
-						<span className="v num">{movement.events.length} committed entries</span>
-					</div>
-				) : null}
-			</div>
-			<div className="state st-settled" style={{ justifyContent: 'center', display: 'flex' }}>
-				From your runtime's committed frames
+				{proMode ? <ProofRows movement={movement} /> : null}
 			</div>
 			<div className="actions" style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-				<button
-					type="button"
-					className="btn quiet"
-					style={{ flex: 1 }}
-					data-testid="movement-copy"
-					onClick={() => {
-						const lines = [
-							`${movement.title}${party ? ` ${party}` : ''}${amount ? ` · ${amount}` : ''}`,
-							`State: ${movement.state}`,
-							movement.timestamp ? `When: ${new Date(movement.timestamp).toISOString()}` : '',
-							`Frame: #${movement.height}`,
-							movement.hash ? `Hash / identifier: ${movement.hash}` : '',
-							'Activity record · xln',
-						].filter(Boolean);
-						void navigator.clipboard?.writeText(lines.join('\n'));
-					}}
-				>
-					Copy
-				</button>
-				<button
-					type="button"
-					className="btn quiet"
-					style={{ flex: 1 }}
-					data-testid="movement-download"
-					title="This entry with its frame, proof and every committed event, as a file for the books"
-					onClick={() => {
-						const blob = new Blob([JSON.stringify(movement, (_key, value) => (typeof value === 'bigint' ? String(value) : value), 2)], { type: 'application/json' });
-						const url = URL.createObjectURL(blob);
-						const link = document.createElement('a');
-						link.href = url;
-						link.download = `xln-activity-frame-${movement.height}.json`;
-						link.click();
-						setTimeout(() => URL.revokeObjectURL(url), 1_000);
-					}}
-				>
+				<button type="button" className="btn quiet" style={{ flex: 1 }} data-testid="movement-copy" onClick={() => copyText(movement, party, amount, fee)}>Copy</button>
+				<button type="button" className="btn quiet" style={{ flex: 1 }} data-testid="movement-download" title="This entry with its proof and every committed event, as a file for the books" onClick={() => downloadJson(`xln-activity-frame-${movement.height}.json`, movement)}>
 					Download record
 				</button>
 			</div>
-		</>
+		</div>
 	);
 }

@@ -4,6 +4,7 @@ import { Icon } from '../Icons';
 import { TokenIcon } from '../TokenPicker';
 import { useApp } from '../../runtime/store';
 import { formatAmount, formatMoney, formatUsd } from '../../runtime/format';
+import { walletLendingBalance } from '../../runtime/financial/lending-balance';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { isUsdStable, usdOf } from '../../runtime/financial/prices';
 import type { AccountView, TokenTotals, WalletView } from '../../runtime/views';
@@ -25,6 +26,7 @@ export function TokenRow({
 }) {
   const places = useApp(s => s.places);
   const meta = getTokenMeta(total.tokenId);
+  const lending = walletLendingBalance(wallet).get(total.tokenId) ?? 0n;
   const money = (value: bigint): string =>
     isUsdStable(total.tokenId) && value % 10n ** BigInt(Math.max(0, meta.decimals - 2)) === 0n
       ? formatMoney(value, meta.decimals)
@@ -39,7 +41,8 @@ export function TokenRow({
   const visibleNet =
     (places.onchain ? total.onchain : 0n) +
     (places.reserve ? total.reserve : 0n) +
-    (places.accounts ? total.receivable + total.owed : 0n);
+    (places.accounts ? total.receivable + total.owed + lending : 0n);
+  const owed = (total.owed < 0n ? -total.owed : 0n) + (lending < 0n ? -lending : 0n);
   const accounts = wallet.accounts.filter(account => account.tokens.some(token => token.tokenId === total.tokenId));
 
   return (
@@ -56,10 +59,10 @@ export function TokenRow({
           <span className="t">{meta.symbol}</span>
           <span className="s">
             {meta.name}
-            {places.accounts && total.owed < 0n ? (
+            {places.accounts && owed > 0n ? (
               <>
                 {' · '}
-                <span className="st-pending num">you owe {money(-total.owed)}</span>
+                <span className="st-pending num">you owe {money(owed)}</span>
               </>
             ) : null}
           </span>

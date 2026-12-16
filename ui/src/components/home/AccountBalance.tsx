@@ -1,4 +1,5 @@
 import { DeltaBar } from '../Bars';
+import { useApp } from '../../runtime/store';
 import type { AccountTokenView } from '../../runtime/views';
 
 /** Balance backing and payment limits are different quantities; both use canonical deriveDelta fields. */
@@ -16,20 +17,21 @@ export function AccountBalance({
   money: (amount: bigint) => string;
 }) {
   const d = token.derived;
+  const proMode = useApp(s => s.proMode);
   return (
     <div className="account-funding">
       <DeltaBar derived={d} tokenId={token.tokenId} />
       <div className="account-backing">
         <span>
           <i className="sw c-coll" />
-          Collateral-backed{' '}
+          {proMode ? 'Collateral-backed' : 'Backed on chain'}{' '}
           <b className="num">
             {money(d.outCollateral)} {symbol}
           </b>
         </span>
         <span>
           <i className="sw c-risk" />
-          At risk{' '}
+          {proMode ? 'At risk' : 'Owed to you, not backed yet'}{' '}
           <b className="num">
             {money(d.outPeerCredit)} {symbol}
           </b>
@@ -67,7 +69,7 @@ export function AccountBalance({
       </div>
       {(d.outTotalHold > 0n || d.inTotalHold > 0n) && (
         <p className="note">
-          HTLC in flight: {money(d.outTotalHold)} {symbol} out · {money(d.inTotalHold)} {symbol} in
+          {proMode ? 'HTLC in flight' : 'On the way'}: {money(d.outTotalHold)} {symbol} out · {money(d.inTotalHold)} {symbol} in
         </p>
       )}
       <span className="account-link">Manage limits &amp; safety →</span>

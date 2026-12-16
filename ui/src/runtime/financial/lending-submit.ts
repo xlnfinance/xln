@@ -102,7 +102,7 @@ async function ensureCreditFacility(
   capturedEntityId: string,
   deps: LendingSubmitDeps,
 ): Promise<LendingState | null> {
-  params.onCreditDecision('Checking borrowing facility…');
+  params.onCreditDecision('Checking what the bank approved for you…');
   const matchesFacility = (current: LendingState | null): boolean =>
     hasBorrowingFacility(current, params, amount, deps.now());
 
@@ -153,8 +153,8 @@ async function ensureCreditFacility(
   }
   params.onCreditDecision(
     matchesFacility(latestCommittedState)
-      ? 'Using committed bank approval.'
-      : 'Facility check complete. Submitting the ordinary loan request.',
+      ? 'The bank approved this amount. Sending your request…'
+      : 'The bank has not approved this amount yet. Sending your request anyway…',
   );
   return latestCommittedState;
 }

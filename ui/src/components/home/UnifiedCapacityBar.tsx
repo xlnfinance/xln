@@ -73,6 +73,7 @@ export function UnifiedCapacityBar({
   token: TokenTotals | undefined;
 }) {
   const proMode = useApp(s => s.proMode);
+  const [debtor, anotherDebtor] = wallet.accounts.filter(account => account.tokens.some(entry => (token === undefined || entry.tokenId === token.tokenId) && entry.derived.outPeerCredit > 0n));
   const toast = useApp(s => s.toast);
   const meta = token ? getTokenMeta(token.tokenId) : null;
   const rcpan = summarizeRcpan(wallet, token?.tokenId);
@@ -142,7 +143,7 @@ export function UnifiedCapacityBar({
       <div
         className="rcpan-scale"
         role="img"
-        aria-label={`RCPAN scale: send ${sendLabel}, receive ${receiveLabel}`}
+        aria-label={`Can send ${sendLabel}, can receive ${receiveLabel}`}
       >
         {totalSpan > 0 ? (
           <>
@@ -178,9 +179,9 @@ export function UnifiedCapacityBar({
       <div className="rcpan-security-strip" aria-label="Security posture">
         <span className="sec-chip secured">
           <i className="sw c-coll" />
-          Secured <b className="num">{securedLabel}</b>
+          {proMode ? 'Secured' : 'Backed on chain'} <b className="num">{securedLabel}</b>
         </span>
-        {riskUsd > 0 ? (
+        {riskUsd > 0 && proMode ? (
           <span className="sec-chip risk">
             <i className="sw c-risk" />
             At risk <b className="num">{fmt(token?.risk, riskUsd)}</b>
@@ -189,7 +190,7 @@ export function UnifiedCapacityBar({
         {owedUsd > 0 ? (
           <span className="sec-chip debt">
             <i className="sw c-debt" />
-            Owed <b className="num">{fmt(token ? -token.owed : undefined, owedUsd)}</b>
+            You owe <b className="num">{fmt(token ? -token.owed : undefined, owedUsd)}</b>
           </span>
         ) : null}
         {rcpan.holdUsd > 0 ? (
@@ -220,6 +221,12 @@ export function UnifiedCapacityBar({
           </>
         ) : null}
       </div>
+      {riskUsd > 0 && !proMode ? (
+        <p className="note" data-testid="home-credit-note">
+          {debtor && !anotherDebtor ? `${debtor.label} owes` : 'Your hubs owe'} you {fmt(token?.risk, riskUsd)} of this and it is not
+          backed on chain yet. You can spend it now; to withdraw it, ask the hub to back it first.
+        </p>
+      ) : null}
     </div>
   );
 }

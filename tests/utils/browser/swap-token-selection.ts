@@ -1,7 +1,7 @@
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { parseUnits } from 'ethers';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { readAccount, readOrders } from '../../../ui/tests/swap-evidence';
+import { readAccount, readOrders, ticketAtBestLevel } from '../../../ui/tests/swap-evidence';
 import { capturePageScreenshot } from '../e2e-screenshots';
 
 /** A selected asset changes the units of the ticket, so an old explicit quote must not survive it. */
@@ -23,7 +23,7 @@ export async function verifySwapTokenSelection(page: Page, info: TestInfo): Prom
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
   await expect(book).toHaveAttribute('data-status', 'live');
-  await book.getByTestId('book-row-ask').last().click();
+  await ticketAtBestLevel(page, 'ask');
   const give = page.getByTestId('swap-give');
   const want = page.getByTestId('swap-want');
   const givePicker = page.locator('.field-row').filter({ has: give }).getByRole('button');

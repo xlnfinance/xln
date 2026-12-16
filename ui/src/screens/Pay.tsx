@@ -18,12 +18,12 @@ import { resolveApiBase } from '../runtime/http';
 import { nativeInvoiceJurisdictionKeys } from '../native/payment-request';
 import { jurisdictionRef } from '../runtime/financial/swap';
 import { paymentMode } from '../runtime/financial/payment-funding';
-import { usdOf } from '../runtime/financial/prices';
+import { feeText, usdOf } from '../runtime/financial/prices';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { useApp } from '../runtime/store';
 import { peekXLN } from '../runtime/xln-loader';
 import { DELIVERY_OPTIONS, eligibleRoutes, quotePaymentRoutes, routeModeError, submitPayment, type PaymentRouteQuote } from '../runtime/financial/payments';
-import { amountInputText, formatAmount, formatExactMoney, formatMoney, formatLimit, parseAmount, shortId, signableAmount } from '../runtime/format';
+import { amountInputText, formatExactMoney, formatMoney, formatLimit, parseAmount, shortId, signableAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { displayEntityName, useWallet, type AccountView } from '../runtime/views';
 
@@ -59,7 +59,6 @@ export function Pay() {
 	const [invoice, setInvoice] = useState<ParsedXlnInvoice | null>(null);
 	const [invoiceError, setInvoiceError] = useState<string | null>(null);
 	const [handleResolution, setHandleResolution] = useState<HandleResolution | null>(null);
-	const [resolvingHandle, setResolvingHandle] = useState(false);
 	const [amountText, setAmountText] = useState(params.get('amount') ?? '');
 	const [tokenId, setTokenId] = useState(Number(params.get('token') ?? selectedTokenId) || selectedTokenId);
 	const [deliveryMode, setDeliveryMode] = useState<PaymentDeliveryMode>(paymentMode(params.get('mode')));
@@ -169,19 +168,14 @@ export function Pay() {
 		? normalizeXlnHandle(trimmedTo)
 		: null;
 	const activeHandle = invoice?.targetHandle ?? typedHandle;
-	const explicitHandleInput = Boolean(invoice?.targetHandle) || trimmedTo.startsWith('@');
 	useEffect(() => {
 		if (!activeHandle) {
 			setHandleResolution(null);
-			setResolvingHandle(false);
 			return;
 		}
 		let cancelled = false;
-		setResolvingHandle(true);
 		void resolveXlnHandle(activeHandle, known).then(result => {
-			if (cancelled) return;
-			setHandleResolution(result);
-			setResolvingHandle(false);
+			if (!cancelled) setHandleResolution(result);
 		});
 		return () => {
 			cancelled = true;
@@ -197,6 +191,12 @@ export function Pay() {
 		const clean = query.startsWith('@') ? query.slice(1) : query;
 		return known.filter(entry => entry.label.toLowerCase().includes(clean) || entry.entityId.includes(query));
 	}, [known, query, validTarget]);
+
+	// Said only once nothing can match any more: a typed prefix still has suggestions, a name may still be looked up.
+	const lookedUp = !activeHandle || handleResolution?.handle === activeHandle;
+	const unknownName = !validTarget && !ambiguous && lookedUp && !invoiceError && suggestions.length === 0
+		? invoice?.targetHandle ?? trimmedTo
+		: '';
 
 	const parsedAmount = signableAmount(amountText, meta);
 
@@ -319,6 +319,8 @@ export function Pay() {
 		}
 	};
 
+	// Cents are enough to decide; the fee row and the receipt keep the exact debit.
+	const payLabel = chosen && parsedAmount ? `Pay ${formatMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}` : 'Pay';
 	const nameOf = (id: string): string => (id === self ? 'You' : displayEntityName(wallet.names, id));
 
 	return (
@@ -343,10 +345,8 @@ export function Pay() {
 									<Icon name="check" size={12} />
 									{activeHandle && handleResolution?.verified ? 'Verified handle' : 'Ready'}
 								</span>
-							) : resolvingHandle && activeHandle && explicitHandleInput ? (
-								<span className="st-pending">resolving {activeHandle}…</span>
-							) : invoice ? (
-								<span className="st-pending">invoice</span>
+							) : !lookedUp ? (
+								<span className="st-pending">Looking for {activeHandle}…</span>
 							) : null}
 						</div>
 						<div className="picker">
@@ -358,7 +358,7 @@ export function Pay() {
 									fontFamily: query.startsWith('0x') || query.startsWith('@') || looksLikeInvoice(query) ? 'var(--font-mono)' : 'var(--font-ui)',
 									fontSize: 15,
 								}}
-								placeholder="Name, handle, entity id or invoice"
+								placeholder="Name, payment link or ID"
 								value={toText}
 								spellCheck={false}
 								data-testid="pay-to"
@@ -408,13 +408,13 @@ export function Pay() {
 									: 'Several entities share this name. Pick a recipient by entity ID.'}
 							</span>
 						) : null}
-						{explicitHandleInput && activeHandle && !validTarget && !ambiguous && !resolvingHandle && !invoiceError ? (
-							<span style={{ color: 'var(--muted)', fontSize: 12.5 }} data-testid="pay-handle-unresolved">
-								No matching profile found for {activeHandle}.
+						{unknownName ? (
+							<span role="status" style={{ color: 'var(--dispute)', fontSize: 13 }} data-testid="pay-handle-unresolved">
+								No wallet found for “{unknownName}”. Ask for their payment link or ID.
 							</span>
 						) : null}
 						{validTarget ? (() => {
-							const stampLabel = activeHandle || displayEntityName(wallet.names, target);
+							const stampLabel = (handleResolution?.verified ? activeHandle : wallet.names.get(target)) || activeHandle || displayEntityName(wallet.names, target);
 							const stampInitial = stampLabel.replace(/^@/, '').slice(0, 1).toUpperCase() || '?';
 							return (
 								<div className="recipient-stamp fade-in" data-testid="pay-recipient-stamp">
@@ -460,11 +460,7 @@ export function Pay() {
 								<span className="pay-qr-meta">
 									{parsedAmount ? `${formatExactMoney(parsedAmount, meta.decimals)} ${meta.symbol}` : checkout ? 'Checking asset' : 'Custom amount'}
 									{' · '}
-									{chosen
-										? chosen.totalFee === 0n
-											? 'Zero fee'
-											: `Fee ${formatExactMoney(chosen.totalFee, meta.decimals)} ${meta.symbol}`
-										: 'Waiting for a route'}
+									{chosen ? `Fee: ${feeText(tokenId, chosen.totalFee)}` : 'Waiting for a route'}
 								</span>
 							</div>
 						) : null}
@@ -474,7 +470,7 @@ export function Pay() {
 								<span>Recurring schedule requested (signs one payment now)</span>
 							</div>
 						) : null}
-						{invoiceError ? <span style={{ color: 'var(--dispute)', fontSize: 12.5 }}>{invoiceError}</span> : null}
+						{invoiceError ? <span role="alert" style={{ color: 'var(--dispute)', fontSize: 13 }}>{invoiceError}</span> : null}
 					</div>
 
 					{recents.length > 0 && !validTarget && (
@@ -580,11 +576,7 @@ export function Pay() {
 							<div className="kv">
 								<span className="k">Fee</span>
 								<span className={`v ${chosen.totalFee === 0n ? 'st-settled' : 'num'}`} title={`${amountInputText(chosen.totalFee, meta.decimals)} ${meta.symbol}`}>
-									{chosen.totalFee === 0n
-										? 'Free'
-										: chosen.totalFee * 100n < 10n ** BigInt(meta.decimals)
-											? `under 0.01 ${meta.symbol}`
-											: `${formatMoney(chosen.totalFee, meta.decimals)} ${meta.symbol}`}
+									{feeText(tokenId, chosen.totalFee)}
 								</span>
 							</div>
 							{!checkout && <div className="kv">
@@ -678,7 +670,7 @@ export function Pay() {
 							className="btn primary"
 							testId="pay-submit"
 							disabled={!canPay}
-							holdingLabel={`Holding · Pay ${formatExactMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}`}
+							holdingLabel={`Holding · ${payLabel}`}
 							onHoldComplete={() => void send()}
 							onQuickClick={() => {
 								if (largeArmed) {
@@ -693,7 +685,7 @@ export function Pay() {
 								? 'Sending…'
 								: largeArmed
 									? 'Confirm large payment · click again or hold 1s'
-									: `Hold 1s · Pay ${formatExactMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}`}
+									: `Hold 1s · ${payLabel}`}
 						</HoldConfirmButton>
 					) : (
 						<button
@@ -704,7 +696,7 @@ export function Pay() {
 							onClick={() => void send()}
 						>
 							<Icon name="pay" size={15} />
-							{sending ? 'Sending…' : chosen && parsedAmount ? `Pay ${formatExactMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}` : 'Pay'}
+							{sending ? 'Sending…' : payLabel}
 						</button>
 					)}
 				</div>
@@ -728,7 +720,7 @@ export function Pay() {
 													? wallet.jurisdiction || 'sender'
 													: index === chosen.path.length - 1
 														? shortId(hop, 10, 6)
-														: `forwards atomically · fee ${formatAmount(fee, meta.decimals, meta.decimals)}${chosen.totalFee !== fee ? ` of ${formatAmount(chosen.totalFee, meta.decimals, meta.decimals)} total` : ''}`}
+														: `forwards the payment · fee ${feeText(tokenId, fee)}`}
 											</div>
 										</div>
 									);
@@ -746,7 +738,7 @@ export function Pay() {
 					onDecode={value => {
 						setScanning(false);
 						void applyInvoice(value, true).then(applied => {
-							if (!applied) toast('That QR is not an xln invoice', 'danger');
+							if (!applied) toast('That QR code is not an xln payment link', 'danger');
 						});
 					}}
 				/>

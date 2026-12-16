@@ -111,7 +111,7 @@ test('USD totals retain the sign of term-loan liabilities', () => {
 test('overdue borrower repayment preserves the original claim and rejects a second payment', () => {
   const borrower = `0x${'20'.repeat(32)}`;
   const loan: LendingLoan = {
-    loanId: 'loan-1111111111111111', hubEntityId: `0x${'10'.repeat(32)}`,
+    loanId: 'loan-1111111111111111', requestId: 'borrow-1111111111111111', hubEntityId: `0x${'10'.repeat(32)}`,
     borrowerEntityId: borrower, tokenId: 1, principalAmount: 2_500n,
     accruedAt: 0, accruedInterest: 0n, interestRemainder: 0n, repaymentAmount: 2_525n, repaidAmount: 0n,
     interestBps: 100, termId: '1d', openedAt: 0, termMs: 86_400_000, lateMs: 0, dueAt: 86_400_000, status: 'defaulted',

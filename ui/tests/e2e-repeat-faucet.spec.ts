@@ -45,6 +45,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
       // The faucet is a plain payment over the default 10,000-USDC line; it never raises the limit.
       .toEqual({ owned: String(count * 100_000_000), credit: '10000000000', pending: false, mempool: 0 });
     expect(requests).toHaveLength(count);
+    await page.getByTestId('mode-pro').click();
     await expect(page.getByTestId('home-balance-breakdown')).toBeVisible();
     await expect(page.getByTestId('home-secured')).toHaveText('Collateral-backed$0.00');
     await expect(page.getByTestId('home-risk')).toHaveText(`At risk$${count * 100}.00`);

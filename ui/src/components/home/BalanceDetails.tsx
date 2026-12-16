@@ -1,7 +1,8 @@
 import { Bar } from '../Bars';
 import { formatAmount, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
-import { usdOf } from '../../runtime/financial/prices';
+import { claimsUsd, usdOf } from '../../runtime/financial/prices';
+import { walletLendingBalance } from '../../runtime/financial/lending-balance';
 import { useApp } from '../../runtime/store';
 import type { TokenTotals, WalletView } from '../../runtime/views';
 
@@ -14,7 +15,9 @@ export function BalanceDetails({ wallet, token }: { wallet: WalletView; token: T
     token && meta
       ? `${formatAmount(token[key], meta.decimals, meta.decimals)} ${meta.symbol}`
       : formatUsd(wallet.usd[key]);
-  const owed = token ? usdOf(token.tokenId, -token.owed) : wallet.usd.owed;
+  const loans = [...walletLendingBalance(wallet)].filter(([id, value]) => value < 0n && (!token || id === token.tokenId));
+  const owedToken = token ? -token.owed - loans.reduce((sum, [, value]) => sum + value, 0n) : 0n;
+  const owed = token ? usdOf(token.tokenId, owedToken) : wallet.usd.owed - claimsUsd(loans);
   const parts = [
     {
       visible: places.accounts,
@@ -77,7 +80,7 @@ export function BalanceDetails({ wallet, token }: { wallet: WalletView; token: T
           You owe{' '}
           <strong className="num">
             {token && meta
-              ? `${formatAmount(-token.owed, meta.decimals, meta.decimals)} ${meta.symbol}`
+              ? `${formatAmount(owedToken, meta.decimals, meta.decimals)} ${meta.symbol}`
               : formatUsd(owed)}
           </strong>
           {' · deducted from net balance'}

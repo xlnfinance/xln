@@ -1,0 +1,64 @@
+import { activeTowers, backupToTowers, type BackupResult } from './recovery';
+
+/**
+ * The one answer to "is this wallet backed up?". Only two facts count: a
+ * receipt that a tower returned for these exact bytes, or a file saved from
+ * this device. A configured tower that never confirmed anything is no backup.
+ */
+export type BackupRecord = { at: number; height: number };
+type VaultBackups = { file?: BackupRecord; towers: Record<string, BackupRecord> };
+
+const KEY = 'xln-ui-backups';
+export const RECOVERY_CHANGED = 'xln-recovery-updated';
+
+const isRecord = (value: unknown): value is BackupRecord =>
+  typeof value === 'object' && value !== null && 'at' in value && 'height' in value &&
+  Number.isSafeInteger(value.at) && Number.isSafeInteger(value.height);
+
+function readAll(): Record<string, VaultBackups> {
+  const raw = localStorage.getItem(KEY);
+  if (raw === null) return {};
+  const stored = JSON.parse(raw) as Record<string, VaultBackups>;
+  for (const entry of Object.values(stored)) {
+    if ([...(entry.file ? [entry.file] : []), ...Object.values(entry.towers)].some(record => !isRecord(record)))
+      throw new Error('BACKUP_RECORD_INVALID');
+  }
+  return stored;
+}
+
+function write(vaultId: string, change: (backups: VaultBackups) => VaultBackups): void {
+  const all = readAll();
+  localStorage.setItem(KEY, JSON.stringify({ ...all, [vaultId]: change(all[vaultId] ?? { towers: {} }) }));
+  announceRecoveryChange();
+}
+
+export const announceRecoveryChange = (): void => void window.dispatchEvent(new Event(RECOVERY_CHANGED));
+
+export const recordFileBackup = (vaultId: string, height: number): void =>
+  write(vaultId, backups => ({ ...backups, file: { at: Date.now(), height } }));
+
+export const recordTowerBackup = (vaultId: string, url: string, height: number): void =>
+  write(vaultId, backups => ({ ...backups, towers: { ...backups.towers, [url]: { at: Date.now(), height } } }));
+
+/** Upload to each tower and remember every verified receipt; the caller still reports each refusal. */
+export async function backUpToTowers(vaultId: string, ...upload: Parameters<typeof backupToTowers>): Promise<BackupResult[]> {
+  const results = await backupToTowers(...upload);
+  for (const { url, receipt } of results) {
+    if (receipt) recordTowerBackup(vaultId, url, receipt.height);
+  }
+  return results;
+}
+
+/** A forgotten wallet starts over: an old file belongs to a timeline this device no longer has. */
+export function forgetBackups(vaultId: string): void {
+  const { [vaultId]: _forgotten, ...rest } = readAll();
+  localStorage.setItem(KEY, JSON.stringify(rest));
+}
+
+/** The newest backup that still counts. A copy on a tower this wallet no longer uses is not protection. */
+export function latestBackup(vaultId: string | null): BackupRecord | null {
+  if (!vaultId) return null;
+  const { file, towers } = readAll()[vaultId] ?? { towers: {} };
+  const held = activeTowers(vaultId).flatMap(url => towers[url] ?? []);
+  return [...held, ...(file ? [file] : [])].sort((left, right) => right.at - left.at)[0] ?? null;
+}

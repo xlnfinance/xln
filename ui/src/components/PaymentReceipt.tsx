@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { isRebalancePolicyMemo } from '@xln/core/extensions/rebalance/policy';
 import type { RuntimeAdapterActivityPage } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead } from '../runtime/hooks';
 import { formatSettlementDuration, originatedRecipient, paymentReceiptFacts } from '../runtime/financial/payment-receipt-view';
@@ -8,6 +9,7 @@ import { Sheet } from './Sheet';
 import { useApp } from '../runtime/store';
 import { useReceipts } from '../runtime/financial/receipt-state';
 import { formatClock, formatExactMoney } from '../runtime/format';
+import { downloadJson } from './history/export';
 import { getTokenMeta } from '../runtime/token-meta';
 import { displayEntityName, useWallet } from '../runtime/views';
 
@@ -21,11 +23,13 @@ export function PaymentReceiptSheet() {
 	const entityId = useApp(s => s.activeEntityId);
 	// Same name source as Home: the entity's own view frame.
 	const { names } = useWallet(receipt ? entityId : null);
+	const proMode = useApp(s => s.proMode);
 
 	const hash = String(receipt?.data['hashlock'] ?? receipt?.data['lockId'] ?? '');
 	const query = useMemo(() => ({ entityId: entityId ?? '', q: hash, types: ['payment'], limit: 100, scanLimit: 1000 }), [entityId, hash]);
 	const history = useAdapterRead<RuntimeAdapterActivityPage>(receipt && hash ? 'activity' : null, query);
 	const recipient = originatedRecipient(history.data?.events ?? [], entityId ?? '', hash);
+	const feeAmount = history.data?.events.find(event => event.rawType === 'HtlcInitiated' && event.hash?.toLowerCase() === hash.toLowerCase())?.feeAmount;
 	if (!receipt) return null;
 
 	const data = receipt.data;
@@ -34,9 +38,12 @@ export function PaymentReceiptSheet() {
 	const counterparty = recipient ?? observedAccount;
 	const partyLabel = sent ? recipient ? 'to' : 'via account' : 'from account';
 	const meta = tokenId === null ? null : getTokenMeta(tokenId);
-	const amountLabel = amount !== null && meta ? `${formatExactMoney(amount, meta.decimals)} ${meta.symbol}` : 'Amount not recorded';
+	const money = (value: bigint | null): string => value !== null && meta ? `${formatExactMoney(value, meta.decimals)} ${meta.symbol}` : 'Not recorded';
+	const amountLabel = money(amount);
+	const fee = sent && feeAmount !== undefined ? BigInt(feeAmount) : null;
 	const durationLabel = isFailed ? null : formatSettlementDuration(receipt.elapsedMs);
-	const description = String(data['description'] || '').trim();
+	const written = String(data['description'] || '').trim();
+	const description = isRebalancePolicyMemo(written) ? '' : written;
 	const finalizedAt = Number(data['finalizedAtMs'] ?? 0);
 	const clock = Number.isFinite(finalizedAt) && finalizedAt > 0 ? formatClock(finalizedAt) : '';
 	const proof = String(data['hashlock'] || data['lockId'] || '');
@@ -57,40 +64,44 @@ export function PaymentReceiptSheet() {
 					{partyLabel} {counterparty ? displayEntityName(names, counterparty) : '—'}
 					{description ? ` · ${description}` : ''}
 				</div>
-				{!isFailed ? (
+				{durationLabel ? (
 					<div className="rcpt-speed" data-testid="receipt-latency">
 						<Icon name="bolt" size={13} />
-						<span>
-							{durationLabel
-								? `${sent ? 'Paid' : 'Received'} in ${durationLabel} · Zero L1 gas`
-								: 'Settled off-chain · Zero L1 gas'}
-						</span>
+						<span>{sent ? 'Paid' : 'Received'} in {durationLabel}</span>
 					</div>
 				) : null}
 			</div>
 			<div>
 				<div className="kv">
-					<span className="k">{isFailed ? 'Status' : 'Settled'}</span>
-					<span className={isFailed ? 'v' : 'v st-settled'} style={isFailed ? { color: 'var(--dispute)' } : undefined}>
-						{clock ? <span className="mono" style={{ color: 'var(--ink-2)', marginRight: 8 }}>{clock}</span> : null}
-						{isFailed ? 'Failed' : durationLabel ? `in ${durationLabel}` : 'Duration not recorded'}
-					</span>
+					<span className="k">{isFailed ? 'Failed' : 'Settled'}</span>
+					<span className="v mono">{clock || 'Time not recorded'}</span>
 				</div>
-				<div className="kv">
-					<span className="k">Frame</span>
-					<span className="v num">#{receipt.height.toLocaleString('en-US')}</span>
-				</div>
+				{sent ? (
+					<>
+						<div className="kv">
+							<span className="k">Fee</span>
+							<span className="v num" data-testid="receipt-fee">{fee === 0n ? 'Free' : money(fee)}</span>
+						</div>
+						<div className="kv">
+							<span className="k">Total paid</span>
+							<span className="v num" data-testid="receipt-total">{money(fee !== null && amount !== null ? amount + fee : null)}</span>
+						</div>
+					</>
+				) : null}
 				{proof ? (
 					<div className="kv">
-						<span className="k">Hashlock</span>
+						<span className="k">Payment ID</span>
 						<span className="v">
-							<CopyId value={proof} label="Hashlock" head={10} tail={4} />
+							<CopyId value={proof} label="Payment ID" head={10} tail={4} />
 						</span>
 					</div>
 				) : null}
-			</div>
-			<div className="state st-settled" style={{ justifyContent: 'center', display: 'flex' }}>
-				Recorded by your runtime
+				{proMode ? (
+					<div className="kv">
+						<span className="k">Frame</span>
+						<span className="v num">#{receipt.height.toLocaleString('en-US')}</span>
+					</div>
+				) : null}
 			</div>
 			<button type="button" className="btn primary" onClick={dismiss} data-testid="receipt-done">
 				Done
@@ -104,9 +115,10 @@ export function PaymentReceiptSheet() {
 						const lines = [
 							`${sent ? 'Paid' : 'Received'} ${amountLabel} ${partyLabel} ${counterparty ? displayEntityName(names, counterparty) : '—'}`,
 							description ? `For: ${description}` : '',
+							sent ? `Fee: ${money(fee)}` : '',
 							clock ? `Settled: ${clock}` : '',
 							`Frame: #${receipt.height}`,
-							proof ? `Hashlock: ${proof}` : '',
+							proof ? `Payment ID: ${proof}` : '',
 							'Committed payment event · xln',
 						].filter(Boolean);
 						void navigator.clipboard?.writeText(lines.join('\n'));
@@ -119,15 +131,7 @@ export function PaymentReceiptSheet() {
 					className="btn quiet"
 					data-testid="receipt-download"
 					title="The receipt with its frame, proof and every event, as a file for your books"
-					onClick={() => {
-						const blob = new Blob([JSON.stringify({ kind: sent ? 'paid' : 'received', amount: amount?.toString() ?? null, tokenId, counterparty, description: description || undefined, settledAt: clock || undefined, frame: receipt.height, proof: proof || undefined, event: receipt.name, data }, (_key, value) => (typeof value === 'bigint' ? String(value) : value), 2)], { type: 'application/json' });
-						const url = URL.createObjectURL(blob);
-						const link = document.createElement('a');
-						link.href = url;
-						link.download = `xln-receipt-frame-${receipt.height}.json`;
-						link.click();
-						setTimeout(() => URL.revokeObjectURL(url), 1_000);
-					}}
+					onClick={() => downloadJson(`xln-receipt-frame-${receipt.height}.json`, { kind: sent ? 'paid' : 'received', amount: amount?.toString() ?? null, tokenId, counterparty, description: description || undefined, fee: fee?.toString() ?? null, settledAt: clock || undefined, frame: receipt.height, proof: proof || undefined, event: receipt.name, data })}
 				>
 					Download
 				</button>

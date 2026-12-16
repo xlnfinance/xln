@@ -349,14 +349,14 @@ for (const scenario of [
     expect(needsCredit).toBe(receiveTokenId === 3);
     const feeDisclosure = page.getByTestId('swap-receive-fees');
     const tariff = feeDisclosure.getByTestId('swap-rebalance-tariff');
-    const tariffText = `${sourceHubLabel} collateral tariff: 0.1 ${receiveToken.symbol} base + 0 ${receiveToken.symbol} gas + 1 bps`;
+    const tariffText = `${sourceHubLabel} collateral tariff: 0.1 ${receiveToken.symbol} base + 0 ${receiveToken.symbol} gas + 0.01%`;
     await expect(tariff).toContainText(tariffText);
     await expect(tariff).toHaveAttribute('data-policy-version', String(baseline.target.feePolicy.policyVersion));
     const disclosedPolicyVersion = await tariff.getAttribute('data-policy-version');
     const submit = page.getByTestId('swap-submit');
     await expect(submit).toBeEnabled();
     const preview = needsCredit
-      ? `Placing this order also prepares incoming capacity with ${sourceHubLabel}.`
+      ? `To receive this, you let ${sourceHubLabel} owe you up to`
       : `account with ${sourceHubLabel} is ready to receive ${receiveToken.symbol}`;
     await expect(page.getByText(preview, { exact: false })).toBeVisible();
     await expect(feeDisclosure).toContainText(

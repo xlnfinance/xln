@@ -26,7 +26,6 @@ export type ParsedXlnInvoice = XlnInvoiceIntent & {
 };
 
 const CANONICAL_WALLET_ORIGIN = 'https://xln.finance';
-const ALLOWED_WALLET_ORIGINS = new Set([CANONICAL_WALLET_ORIGIN]);
 const HANDLE_BODY_RE = /^[a-z0-9][a-z0-9._-]{1,31}$/;
 const RECURRING_INTERVAL_RE = /^[1-9]\d*[hdwm]$/;
 const RESERVED_HANDLE_NAMES = new Set([
@@ -42,8 +41,10 @@ export function normalizeXlnHandle(input: string): string | null {
   return HANDLE_BODY_RE.test(lower) ? lower : null;
 }
 
+/** A link is ours when it points at xln.finance, at this machine, or at the address this wallet is served from. */
 const isAllowedWalletOrigin = (url: URL): boolean => {
-  if (ALLOWED_WALLET_ORIGINS.has(url.origin)) return true;
+  if (url.origin === CANONICAL_WALLET_ORIGIN) return true;
+  if (typeof window !== 'undefined' && isHttpUrl(url.href) && url.origin === window.location?.origin) return true;
   const isLoopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
   return isLoopback && (url.protocol === 'http:' || url.protocol === 'https:');
 };
@@ -189,14 +190,13 @@ export function buildXlnHandleDeepLink(handle: string, intent: XlnHandleLinkOpti
   return formatHandleLink('xln://pay/', handle, intent);
 }
 
+/** The payer opens the same wallet the payee uses; a wallet without a web address (an installed app) links to xln.finance. */
 export function buildWalletPayHref(
   intent: Partial<XlnInvoiceIntent> & { targetEntityId: string },
-  currentHref = typeof window === 'undefined' ? '' : window.location.href,
+  servedAt = typeof window === 'undefined' ? '' : window.location.href,
 ): string {
-  const current = currentHref ? new URL(currentHref) : null;
-  // Local test recipients belong to this stand, not the public deployment.
-  const local = current && isAllowedWalletOrigin(current) && current.origin !== CANONICAL_WALLET_ORIGIN;
-  const url = local ? new URL(current.pathname, current.origin) : new URL('/app', CANONICAL_WALLET_ORIGIN);
+  const served = isHttpUrl(servedAt) ? new URL(servedAt) : new URL('/app', CANONICAL_WALLET_ORIGIN);
+  const url = new URL(served.pathname, served.origin);
   url.hash = `pay/${encodeURIComponent(buildXlnInvoiceUri(intent))}`;
   return url.toString();
 }

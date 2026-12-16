@@ -488,7 +488,7 @@ button.crumb:hover {
 	display: none;
 }
 
-.dtable .rt .ap:has(.ap-time)::before {
+.dtable .rt .ap.empty::before {
 	content: '—';
 	color: var(--ink-3);
 }
@@ -508,10 +508,11 @@ button.crumb:hover {
 	}
 
 	.dtable .rt {
-		grid-template-columns: 34px minmax(0, 1fr) auto;
+		/* The extra column lets the detail line run under a wide amount. */
+		grid-template-columns: 34px minmax(0, 1fr) auto auto;
 		grid-template-areas:
-			'ic t a'
-			'ic p s';
+			'ic t a a'
+			'ic p p s';
 		row-gap: 2px;
 	}
 
@@ -532,7 +533,7 @@ button.crumb:hover {
 		display: inline;
 	}
 
-	.dtable .rt .ap:has(.ap-time)::before {
+	.dtable .rt .ap.empty::before {
 		content: none;
 	}
 }
@@ -1347,6 +1348,36 @@ details[open] > summary::before {
 	color: var(--debt);
 }
 
+/* A fact, not a warning. */
+.notice.calm {
+	background: var(--surface-2);
+	box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.notice.calm > svg,
+.notice.calm strong {
+	color: inherit;
+}
+
+.error-text details {
+	margin-top: 4px;
+	font-size: 12px;
+}
+
+.error-text summary {
+	cursor: pointer;
+	color: var(--ink-2);
+}
+
+.error-text code {
+	display: block;
+	max-height: 140px;
+	margin-top: 4px;
+	overflow: auto;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
 .account-tabs {
 	margin: 6px 0 4px;
 }
@@ -1519,16 +1550,40 @@ details[open] > summary::before {
 	}
 }
 
-/* Receive: the code lives in the Share card, under the one action that matters. */
+/* Receive: amount, payee and code stay together on one phone screen. */
+.receive-payee {
+	margin: 12px 0 0;
+	text-align: center;
+	font-size: 14px;
+}
+
+.receive-paid {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 10px;
+	color: var(--accent-2);
+}
+
 .receive-qr {
 	display: block;
 	width: fit-content;
-	margin: 16px auto 4px;
+	min-height: 224px;
+	margin: 12px auto 14px;
 }
 
 .receive-qr img {
 	width: 200px;
 	height: 200px;
+}
+
+.receive-more {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 8px;
 }
 
 /* A disabled text action reads as unavailable, with its reason in the label, not as broken text. */

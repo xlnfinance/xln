@@ -4,7 +4,7 @@ import { invoicePaid } from './outcomes';
 import type { TourContext } from './steps';
 
 /** Volatile observations of actual backup reads/exports, never a persisted completion flag. */
-export const useTourObservations = create<Pick<TourContext, 'backup' | 'exported' | 'restored' | 'shareTokens' | 'governance' | 'invoice' | 'incoming' | 'outgoing' | 'initiations' | 'takeover'>>(() => ({}));
+export const useTourObservations = create<Pick<TourContext, 'backup' | 'exported' | 'sharedLink' | 'restored' | 'shareTokens' | 'governance' | 'invoice' | 'incoming' | 'outgoing' | 'initiations' | 'takeover'>>(() => ({}));
 
 export function observeTourRestore(restored: NonNullable<TourContext['restored']>): void {
   // Restore can reuse runtime identity and heights; evidence from its old timeline is invalid.

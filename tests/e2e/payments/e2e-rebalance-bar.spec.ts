@@ -1464,6 +1464,7 @@ test.describe('Rebalance E2E', () => {
 
     // The React balance breakdown must show the same fully secured exposure.
     await page.getByTestId('nav-home').locator('visible=true').first().click();
+    await page.getByTestId('mode-pro').click();
     const accountCard = page.getByTestId('account-row');
     await expect(accountCard).toHaveCount(1);
     const securedUsd = Number(ethers.formatUnits(BigInt(snapshot.collateral), USDC_DECIMALS)).toFixed(2);
@@ -2118,6 +2119,7 @@ test.describe('Rebalance E2E', () => {
         1,
       );
       await page.getByTestId('nav-home').locator('visible=true').first().click();
+      await page.getByTestId('mode-pro').click();
       await expect(page.getByTestId('home-risk').locator('strong')).toHaveText('$300.00');
       await expect(page.getByTestId('home-secured').locator('strong')).toHaveText(
         `$${Number(ethers.formatUnits(requestedAmount, USDC_DECIMALS)).toFixed(2)}`,
@@ -2274,6 +2276,7 @@ test.describe('Rebalance E2E', () => {
     expect(BigInt(third.snapshot.collateral)).toBe(899_550_000n);
     expect(BigInt(third.snapshot.uncollateralized)).toBe(0n);
     await page.getByTestId('nav-home').locator('visible=true').first().click();
+    await page.getByTestId('mode-pro').click();
     await expect(page.getByTestId('home-risk').locator('strong')).toHaveText('$0.00');
     await expect(page.getByTestId('home-secured').locator('strong')).toHaveText('$899.55');
     await page.screenshot({ path: 'test-results/rebalance-cycle-r2c-c2r-r2c.png', fullPage: true });

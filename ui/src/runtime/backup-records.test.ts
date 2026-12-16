@@ -1,0 +1,42 @@
+import { afterAll, beforeEach, expect, test } from 'bun:test';
+
+const stored = new Map<string, string>();
+const previous = { storage: Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), window: Object.getOwnPropertyDescriptor(globalThis, 'window') };
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) },
+});
+Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
+afterAll(() => {
+  for (const [key, descriptor] of [['localStorage', previous.storage], ['window', previous.window]] as const) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+    else Reflect.deleteProperty(globalThis, key);
+  }
+});
+beforeEach(() => stored.clear());
+
+const TOWER = 'https://tower.example';
+const load = async () => ({ ...(await import('./backup-records')), ...(await import('./recovery')) });
+
+test('a configured tower is no backup until its receipt, and a saved file is one at once', async () => {
+  const { latestBackup, recordFileBackup, recordTowerBackup, saveRecovery } = await load();
+  saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
+  expect(latestBackup('vault')).toBeNull();
+  recordTowerBackup('vault', TOWER, 7);
+  expect(latestBackup('vault')?.height).toBe(7);
+  expect(latestBackup('other')).toBeNull();
+  recordFileBackup('other', 3);
+  expect(latestBackup('other')?.height).toBe(3);
+});
+
+test('a tower this wallet stopped using, and a forgotten wallet, no longer count as backed up', async () => {
+  const { forgetBackups, latestBackup, recordFileBackup, recordTowerBackup, saveRecovery } = await load();
+  saveRecovery('vault', { mode: 'tower', towers: [TOWER] });
+  recordTowerBackup('vault', TOWER, 7);
+  saveRecovery('vault', { mode: 'local', towers: [TOWER] });
+  expect(latestBackup('vault')).toBeNull();
+  recordFileBackup('vault', 5);
+  expect(latestBackup('vault')?.height).toBe(5);
+  forgetBackups('vault');
+  expect(latestBackup('vault')).toBeNull();
+});

@@ -176,7 +176,7 @@ export async function verifyLendingEntryAndPayment(
     await expect(page.getByTestId(`lend-side-${side}`)).toHaveCount(1);
     await page.getByTestId(`lend-side-${side}`).click();
     await page.getByTestId('lend-amount').fill('0');
-    if (side === 'borrow') await page.getByTestId('lend-rate').fill('100');
+    if (side === 'borrow') await page.getByTestId('lend-rate').fill('1');
     await expect(page.getByTestId('lend-submit')).toBeDisabled();
   }
   // Browsing and invalid amount entry must neither submit nor mutate financial state.

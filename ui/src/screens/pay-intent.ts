@@ -30,7 +30,7 @@ export function resolvePayRecipient(
 /** Validate at apply/send boundaries; note formatting must remain safe during render. */
 export function assertInvoiceJurisdiction(invoice: ParsedXlnInvoice, accepted: readonly string[]): void {
   if (invoice.jurisdictionId && !accepted.includes(invoice.jurisdictionId)) {
-    throw new Error('Invoice jurisdiction does not match the active jurisdiction');
+    throw new Error('This payment link is for a different network. Switch networks, or ask for a link on yours.');
   }
 }
 

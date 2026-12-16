@@ -1,12 +1,12 @@
 import { getJurisdictionBadgeInfo } from '@xln/frontend/lib/utils/identity/jurisdictionBadge';
 import { useApp } from '../runtime/store';
+import { setTourActive, useTour } from '../tour/progress';
 import { chainSyncText } from '../runtime/chain-catchup';
 import type { WalletView } from '../runtime/views';
 import '@xln/frontend/lib/utils/identity/jurisdiction-theme.css';
 
 export function JurisdictionBanner({ wallet }: { wallet: WalletView }) {
-  const setTour = useApp(s => s.setTour);
-  const tour = useApp(s => s.tour);
+  const touring = useTour(s => s.active);
   const chainSync = useApp(s => s.chainSync);
   const network = wallet.frame?.activeEntity?.core?.config.jurisdiction;
   const badge = getJurisdictionBadgeInfo(network?.name ?? wallet.jurisdiction, network?.chainId);
@@ -20,9 +20,9 @@ export function JurisdictionBanner({ wallet }: { wallet: WalletView }) {
         <button
           type="button"
           data-testid="wallet-tutorial"
-          onClick={() => setTour({ active: !tour.active, ...(tour.completed ? { index: 0, completed: false } : {}) })}
+          onClick={() => setTourActive(!touring)}
         >
-          {tour.active ? 'Pause tutorial' : 'Tutorial · all features'}
+          {touring ? 'Close tutorial' : 'Tutorial'}
         </button>
       </div>
       {chainSync && (

@@ -1,7 +1,8 @@
 import { originatedRecipient } from './payment-receipt-view';
+import { batchMarks, reserveMove } from './movement-batch';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 
-export type MovementKind = 'payment' | 'swap' | 'settlement' | 'account' | 'onchain';
+export type MovementKind = 'payment' | 'swap' | 'settlement' | 'account' | 'lending' | 'onchain';
 export type MovementTone = 'settled' | 'inflight' | 'pending' | 'failed' | 'neutral';
 
 /**
@@ -24,6 +25,17 @@ export type Movement = {
 	amount: bigint | null;
 	quoteTokenId?: number | null;
 	quoteAmount?: bigint | null;
+	/** The signed amount is a ceiling; the exact debit is not in this record. */
+	atMost?: boolean;
+	/** Null when the record does not name a fee: unknown, never zero. */
+	fee: { tokenId: number; amount: bigint } | null;
+	/** The payer's own words. */
+	note: string;
+	/** Chain transaction that carried a deposit or withdrawal, and the address outside xln that received it. */
+	txHash: string | null;
+	address?: string;
+	/** Protocol records (batches, secrets, settings) that moved no money by themselves. */
+	technical: boolean;
 	tone: MovementTone;
 	state: string;
 	detail: string;
@@ -74,7 +86,28 @@ function kindOf(event: RuntimeActivityEvent): MovementKind | null {
 	if (event.type === 'swap' || event.type === 'cross_swap') return 'swap';
 	if (event.type === 'settlement') return 'settlement';
 	if (event.type === 'account') return 'account';
+	if (event.type === 'lending') return 'lending';
 	return null;
+}
+
+function feeOf(events: readonly RuntimeActivityEvent[]): Movement['fee'] {
+	const named = events.find(event => event.feeAmount !== undefined && event.feeTokenId !== undefined);
+	const amount = parseAmount(named?.feeAmount);
+	return named?.feeTokenId !== undefined && amount !== null ? { tokenId: named.feeTokenId, amount } : null;
+}
+
+/** Records that are money or the opening of an account; every other record is technical. */
+const MONEY_TITLES: Record<string, string> = {
+	openAccount: 'Account opened',
+	DebtCreated: 'Debt recorded',
+	DebtEnforced: 'Debt repaid',
+	DebtForgiven: 'Debt forgiven',
+};
+
+function moneyTitle(event: RuntimeActivityEvent, kind: MovementKind): string | null {
+	if (kind === 'lending') return String(event.title);
+	if (kind === 'swap') return event.type === 'cross_swap' ? 'Swapped across networks' : event.status === 'filled' ? 'Swapped' : null;
+	return MONEY_TITLES[event.rawType] ?? null;
 }
 
 function paymentTone(events: RuntimeActivityEvent[], settled: RuntimeActivityEvent | undefined):
@@ -90,7 +123,7 @@ function paymentTone(events: RuntimeActivityEvent[], settled: RuntimeActivityEve
 
 function swapTone(event: RuntimeActivityEvent): { tone: MovementTone; state: string } {
 	const status = String(event.status || '').toLowerCase();
-	if (status === 'filled') return { tone: 'settled', state: 'filled' };
+	if (status === 'filled' || status === 'settled') return { tone: 'settled', state: status };
 	if (status === 'placed') return { tone: 'neutral', state: 'placed' };
 	if (status === 'cancel requested') return { tone: 'pending', state: 'cancelling' };
 	if (status === 'closed') return { tone: 'neutral', state: 'closed' };
@@ -146,6 +179,11 @@ function foldPayment(id: string, events: RuntimeActivityEvent[], self: string): 
 		hopOnly: hash !== null && direction !== 'in' && recipient === null,
 		tokenId: withAmount?.tokenId ?? null,
 		amount: withAmount ? parseAmount(withAmount.amount) : null,
+		// A fee belongs to whoever started the payment; the payee pays none.
+		fee: direction === 'out' ? feeOf(ownLogs) : null,
+		note: ordered.find(event => event.note)?.note ?? '',
+		txHash: null,
+		technical: false,
 		tone,
 		state,
 		detail,
@@ -157,13 +195,17 @@ function foldPayment(id: string, events: RuntimeActivityEvent[], self: string): 
 }
 
 function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind, 'payment'>): Movement {
-	const { tone, state } = kind === 'swap' ? swapTone(event) : kind === 'settlement' ? settlementTone(event) : { tone: 'neutral' as MovementTone, state: String(event.status || 'updated') };
+	const { tone, state } = kind === 'swap' ? swapTone(event)
+		: kind === 'settlement' ? settlementTone(event)
+			: kind === 'lending' ? { tone: 'settled' as MovementTone, state: 'done' }
+				: { tone: 'neutral' as MovementTone, state: String(event.status || 'updated') };
 	const direction = event.direction === 'in' || event.direction === 'out' ? event.direction : 'neutral';
+	const money = moneyTitle(event, kind);
 	return {
 		id: event.id,
 		kind,
 		direction,
-		title: humanTitle(String(event.title || event.type || 'Update')),
+		title: money ?? humanTitle(String(event.title || event.type || 'Update')),
 		counterpartyId: normalizeId(event.counterpartyId) || null,
 		viaId: null,
 		hopOnly: false,
@@ -173,12 +215,33 @@ function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind,
 		state,
 		quoteTokenId: event.quoteTokenId ?? null,
 		quoteAmount: parseAmount(event.quoteAmount),
+		atMost: event.status === 'at most',
+		fee: feeOf([event]),
+		note: event.note ?? '',
+		txHash: event.txHash ?? null,
+		technical: money === null,
 		detail: event.orderId ? `Order ${event.orderId}` : '',
 		height: event.height,
 		timestamp: event.timestamp,
 		hash: normalizeId(event.hash) || null,
 		events: [event],
 	};
+}
+
+const REPEATED_RECORDS = new Set(['lending_disburse', 'lending_close_payout']);
+
+/** One order across networks, one loan payout or one savings payout is one row, however many records carry it. Events arrive newest first. */
+function recordKey(event: RuntimeActivityEvent): string {
+	if (!event.orderId) return event.id;
+	if (event.type === 'cross_swap') return `cross_swap:${event.orderId}`;
+	return REPEATED_RECORDS.has(event.rawType) ? `${event.rawType}:${event.orderId}` : event.id;
+}
+
+/** The newest record owns the state; an older one may still be the only place that names the amounts. */
+function mergeRecord(newest: Movement | undefined, older: Movement): Movement {
+	if (!newest) return older;
+	const { tokenId, amount, quoteTokenId = null, quoteAmount = null } = newest.amount === null ? older : newest;
+	return { ...newest, tokenId, amount, quoteTokenId, quoteAmount, events: [...newest.events, ...older.events] };
 }
 
 /**
@@ -198,6 +261,7 @@ export function walletMovements(
 	const groups = new Map<string, RuntimeActivityEvent[]>();
 	const order: string[] = [];
 	const singles = new Map<string, Movement>();
+	const marks = batchMarks(events.filter(event => !self || normalizeId(event.entityId) === self));
 
 	const push = (key: string, event: RuntimeActivityEvent): void => {
 		const existing = groups.get(key);
@@ -219,8 +283,9 @@ export function walletMovements(
 		if (kind !== 'payment') {
 			// Structured frame entries only; raw runtime log lines duplicate them under internal names.
 			if ((kind !== 'onchain' && event.source !== 'runtime_input') || PLUMBING_TYPES.has(rawType)) continue;
+			const key = recordKey(event);
 			const single = singleMovement(event, kind);
-			singles.set(event.id, single);
+			singles.set(key, mergeRecord(singles.get(key), { ...(reserveMove(single, marks) ?? single), id: key }));
 			continue;
 		}
 		if (event.hash) {

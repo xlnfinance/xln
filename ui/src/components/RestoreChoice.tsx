@@ -1,33 +1,60 @@
+import { TowerError } from './gate/BackupChoice';
+
 type Props = {
-	enabled: boolean; address: string; onToggle: (enabled: boolean) => void; onAddress: (address: string) => void;
-	source: 'tower' | 'file'; onSource: (source: 'tower' | 'file') => void; onFile: (file: File | null) => void;
+  enabled: boolean;
+  /** What the person brings: it decides what comes back without a backup. */
+  secret: 'words' | 'name, passphrase and level';
+  address: string;
+  towerError: string;
+  source: 'tower' | 'file';
+  onToggle: (enabled: boolean) => void;
+  onAddress: (address: string) => void;
+  onSource: (source: 'tower' | 'file') => void;
+  onFile: (file: File | null) => void;
 };
 
-export function RestoreChoice({ enabled, address, onToggle, onAddress, source, onSource, onFile }: Props) {
-	return (
-		<div className="field">
-			<label className="field-row">
-				<input type="checkbox" checked={enabled} onChange={event => onToggle(event.target.checked)} data-testid="restore-from-tower" />
-				<span>Restore a backup on this device</span>
-			</label>
-			{enabled && <>
-				<label className="field">
-					<span className="field-label">Backup source</span>
-					<select className="input" value={source} onChange={event => onSource(event.target.value === 'file' ? 'file' : 'tower')} data-testid="restore-source">
-						<option value="tower">Backup tower</option>
-						<option value="file">Saved backup file</option>
-					</select>
-				</label>
-				{source === 'file' ? <label className="field">
-					<span className="field-label">Encrypted backup file</span>
-					<input className="input" type="file" accept=".json,application/json" required onChange={event => onFile(event.target.files?.[0] ?? null)} data-testid="restore-file" />
-				</label> :
-				<label className="field">
-					<span className="field-label">Your backup tower</span>
-					<input className="input" type="url" value={address} onChange={event => onAddress(event.target.value)} placeholder="https://your-tower.example" required data-testid="restore-tower-url" />
-				</label>}
-				<p className="note">Your phrase decrypts the backup here. Restoration checks its signatures and requires a device with no local data for this wallet.</p>
-			</>}
-		</div>
-	);
+export function RestoreChoice({ enabled, secret, address, towerError, source, onToggle, onAddress, onSource, onFile }: Props) {
+  return (
+    <div className="field">
+      <label className="check-row">
+        <input type="checkbox" checked={enabled} onChange={event => onToggle(event.target.checked)} data-testid="restore-from-tower" />
+        <span>{secret === 'words' ? 'I have a backup file or tower' : 'This wallet already exists and I have its backup'}</span>
+      </label>
+      {!enabled && (
+        <p className={`note${secret === 'words' ? ' st-pending' : ''}`} data-testid="restore-keys-only">
+          {secret === 'words' ? 'These words alone bring' : 'If this wallet already exists, its name, passphrase and level alone bring'} back
+          your keys, not your account balances. To bring the balances back, add your backup file or tower.
+        </p>
+      )}
+      {enabled && (
+        <>
+          <label className="field">
+            <span className="field-label">Backup source</span>
+            <select className="input" value={source} onChange={event => onSource(event.target.value === 'file' ? 'file' : 'tower')} data-testid="restore-source">
+              <option value="tower">Backup tower</option>
+              <option value="file">Saved backup file</option>
+            </select>
+          </label>
+          {source === 'file' ? (
+            <label className="field">
+              <span className="field-label">Encrypted backup file</span>
+              <input className="input" type="file" accept=".json,application/json" required onChange={event => onFile(event.target.files?.[0] ?? null)} data-testid="restore-file" />
+            </label>
+          ) : (
+            <>
+              <label className="field">
+                <span className="field-label">Your backup tower</span>
+                <input className="input" value={address} onChange={event => onAddress(event.target.value)} placeholder="https://your-tower.example" required data-testid="restore-tower-url" />
+              </label>
+              <TowerError error={towerError} />
+            </>
+          )}
+          <p className="note">
+            The backup is opened and checked here with your {secret}. It restores only into a browser that has no data for
+            this wallet yet.
+          </p>
+        </>
+      )}
+    </div>
+  );
 }

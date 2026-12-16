@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigationType } from 'react-router-dom';
 import { useApp } from '../runtime/store';
 import type { ComponentType, ReactNode } from 'react';
+import { ErrorText } from './ErrorText';
 import { Icon, type IconName } from './Icons';
 import { Toasts } from './Toasts';
 import { Palette } from './Palette';
@@ -122,7 +123,7 @@ export function Shell({ children, layout: Layout }: {
           </p>
           {assets.error && (
             <>
-              <p className="note">{assets.error}</p>
+              <div className="note"><ErrorText message={assets.error} /></div>
               <button className="btn" onClick={assets.retry}>
                 Retry
               </button>
@@ -180,7 +181,7 @@ export function Shell({ children, layout: Layout }: {
         ))}
         <div className="rail-spacer" />
         <div className="rail-foot">
-          <ShellSwitcher current="react" />
+          <ShellSwitcher current="react" compact />
           <span className="net-badge">{wallet.jurisdiction || 'Testnet'}</span>
           <span>Frame #{wallet.frameHeight.toLocaleString('en-US')}</span>
         </div>

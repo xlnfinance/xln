@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { RuntimeAdapterSwapHistoryPage } from '@xln/core/node/api/runtime-adapter/types';
 import { useAdapterRead } from '../../runtime/hooks';
+import { useApp } from '../../runtime/store';
 import { formatMoney } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { displayEntityName } from '../../runtime/views';
@@ -15,6 +16,7 @@ const amount = (value: bigint | null, tokenId: number): string => {
 };
 
 function OrderRecord({ order }: { order: Order }) {
+  const proMode = useApp(s => s.proMode);
   return <details className="card" data-testid="swap-history-order">
     <summary>
       <strong>{getTokenMeta(order.giveTokenId).symbol} → {getTokenMeta(order.wantTokenId).symbol}</strong>
@@ -23,7 +25,7 @@ function OrderRecord({ order }: { order: Order }) {
     <div className="kv"><span className="k">Requested</span><span className="v num">{amount(order.originalGiveAmount, order.giveTokenId)} → {amount(order.originalWantAmount, order.wantTokenId)}</span></div>
     {order.liveGiveAmount !== null && <div className="kv"><span className="k">Remaining</span><span className="v num">{amount(order.liveGiveAmount, order.giveTokenId)}</span></div>}
     {order.resolves.map((fill, index) => <div key={`${fill.height}:${index}`} className="card">
-      <div className="caps">Account frame #{fill.height} · {fill.cancelRemainder ? 'Remainder cancelled' : 'Execution'}</div>
+      <div className="caps">{fill.cancelRemainder ? 'Remainder cancelled' : 'Execution'}{proMode ? ` · frame #${fill.height}` : ''}</div>
       <div className="kv"><span className="k">Gave</span><span className="v num" data-field="gave" data-amount={fill.executionGiveAmount?.toString()}>{amount(fill.executionGiveAmount, order.giveTokenId)}</span></div>
       <div className="kv"><span className="k">Received</span><span className="v num" data-field="received" data-amount={fill.executionWantAmount?.toString()}>{amount(fill.executionWantAmount, order.wantTokenId)}</span></div>
       {fill.feeTokenId !== null && <div className="kv"><span className="k">Fee</span><span className="v num" data-field="fee" data-amount={fill.feeAmount?.toString()}>{amount(fill.feeAmount, fill.feeTokenId)}</span></div>}
@@ -31,7 +33,7 @@ function OrderRecord({ order }: { order: Order }) {
     </div>)}
     {order.resolves.length === 0 && <p className="note">No execution recorded.</p>}
     <div className="kv"><span className="k">Order</span><CopyId value={order.offerId} label="Order ID" /></div>
-    <p className="note">Account frames #{order.createdHeight}–{order.lastUpdatedHeight}. Executed amounts come from stored records; requested amounts are not fills.</p>
+    {proMode && <p className="note">Account frames #{order.createdHeight}–{order.lastUpdatedHeight}. Executed amounts come from stored records; requested amounts are not fills.</p>}
   </details>;
 }
 

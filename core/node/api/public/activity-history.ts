@@ -1,3 +1,4 @@
+import { isRebalancePolicyMemo } from '../../../extensions/rebalance/policy';
 import { compareStableText } from '../../../protocol/serialization';
 import type { FrameLogEntry } from '../../../types/logging';
 import type {
@@ -20,6 +21,10 @@ const shortId = (value: unknown): string => {
   const normalized = normalizeId(value);
   return normalized.length >= 10 ? `${normalized.slice(0, 6)}...${normalized.slice(-4)}` : 'unknown';
 };
+
+/** Words one person wrote to another; the fee terms a hub puts in the same field are not a message. */
+const personNote = (value: unknown): { note?: string } =>
+  typeof value === 'string' && value && !isRebalancePolicyMemo(value) ? { note: value } : {};
 
 const bigintText = (value: unknown): string | undefined => {
   if (typeof value === 'bigint') return value.toString();
@@ -121,6 +126,8 @@ const eventMatchesFilters = (event: RuntimeActivityEvent, filters: RuntimeActivi
       event.amount,
       event.orderId,
       event.hash,
+      event.note,
+      event.txHash,
       event.rawType,
     ].join(' ').toLowerCase();
     if (!haystack.includes(query)) return false;
@@ -256,6 +263,10 @@ const eventFromSwap = (
           amount: bigintText(data['executionGiveAmount']),
           quoteTokenId: numberValue(data['restingWantTokenId']),
           quoteAmount: netFillWant(data),
+          ...(bigintText(data['feeAmount']) ? {
+            feeTokenId: numberValue(data['feeTokenId'] ?? data['restingWantTokenId']),
+            feeAmount: bigintText(data['feeAmount']),
+          } : {}),
         }
       : {
           tokenId: numberValue(data['giveTokenId']),
@@ -303,6 +314,84 @@ const eventFromCrossJurisdiction = (
   });
 };
 
+/** Principal each lending transaction moves; requests and rate changes move none and stay generic. */
+const LENDING_TITLES: Record<string, { title: string; direction: ActivityDirection }> = {
+  lendingOffer: { title: 'Saved', direction: 'out' },
+  lending_close_payout: { title: 'Savings returned', direction: 'in' },
+  lending_disburse: { title: 'Borrowed', direction: 'in' },
+  lendingRepay: { title: 'Repaid', direction: 'out' },
+};
+
+const eventFromLending = (
+  journal: PersistedActivityJournal,
+  index: number,
+  txType: string,
+  data: RawRecord,
+  entityId: string,
+  viewedEntityId: string,
+): RuntimeActivityEvent | null => {
+  const entry = LENDING_TITLES[txType];
+  // Titles speak for the owner of the input; another Entity on this Runtime must not read them as its own.
+  if (!entry || (viewedEntityId && viewedEntityId !== entityId)) return null;
+  const counterpartyId = normalizeId(data['hubEntityId']);
+  return makeEvent(journal, index, {
+    kind: 'offchain',
+    type: 'lending',
+    source: 'runtime_input',
+    direction: entry.direction,
+    title: entry.title,
+    subtitle: `${bigintText(data['amount']) ?? '0'} token ${numberValue(data['tokenId']) ?? '?'}`,
+    // A repayment is signed as a ceiling; the Account settles its exact quote.
+    status: txType === 'lendingRepay' ? 'at most' : 'committed',
+    entityId,
+    ...(counterpartyId ? { counterpartyId } : {}),
+    tokenId: numberValue(data['tokenId']),
+    amount: bigintText(data['amount']),
+    orderId: String(data['loanId'] ?? data['positionId'] ?? ''),
+    rawType: txType,
+  });
+};
+
+/** Moves the owner signs into a chain batch: only the signed transaction names the amount and the destination. */
+const RESERVE_MOVES: Record<string, { title: string; direction: ActivityDirection; party: string }> = {
+  e2r: { title: 'Deposited', direction: 'in', party: 'targetEntityId' },
+  r2c: { title: 'Moved to account', direction: 'neutral', party: 'counterpartyId' },
+  r2r: { title: 'Sent from reserve', direction: 'out', party: 'toEntityId' },
+  r2e: { title: 'Withdrew', direction: 'out', party: 'receivingEntity' },
+};
+
+const eventFromBatchTx = (
+  journal: PersistedActivityJournal,
+  index: number,
+  txType: string,
+  data: RawRecord,
+  entityId: string,
+  viewedEntityId: string,
+): RuntimeActivityEvent | null => {
+  if (viewedEntityId && viewedEntityId !== entityId) return null;
+  const base = { kind: 'onchain' as const, type: 'j_batch' as const, source: 'runtime_input' as const, entityId, rawType: txType };
+  if (txType === 'j_clear_batch' || txType === 'j_abort_sent_batch') {
+    const requeued = data['requeueToCurrent'] === true;
+    return makeEvent(journal, index, {
+      ...base, direction: 'neutral', title: requeued ? 'Batch requeued' : 'Batch cleared',
+      subtitle: String(data['reason'] ?? ''), status: requeued ? 'requeued' : 'cleared',
+    });
+  }
+  const move = RESERVE_MOVES[txType];
+  if (!move) return null;
+  const counterpartyId = normalizeId(data[move.party]);
+  return makeEvent(journal, index, {
+    ...base,
+    direction: move.direction,
+    title: move.title,
+    subtitle: `${bigintText(data['amount']) ?? '0'} token ${numberValue(data['tokenId'] ?? data['internalTokenId']) ?? '?'}`,
+    status: 'queued',
+    ...(counterpartyId ? { counterpartyId } : {}),
+    tokenId: numberValue(data['tokenId'] ?? data['internalTokenId']),
+    amount: bigintText(data['amount']),
+  });
+};
+
 const accountCounterparty = (fromEntityId: string, toEntityId: string, viewedEntityId: string): string | undefined => {
   if (viewedEntityId === fromEntityId) return toEntityId || undefined;
   if (viewedEntityId === toEntityId) return fromEntityId || undefined;
@@ -346,6 +435,7 @@ const eventFromAccountFrameTx = (
         ...(paymentCounterparty ? { counterpartyId: paymentCounterparty } : {}),
         tokenId: numberValue(data['tokenId']),
         amount: bigintText(data['amount']),
+        ...personNote(data['description']),
         rawType: txType,
       });
     }
@@ -438,7 +528,7 @@ const eventFromAccountFrameTx = (
         rawType: txType,
       });
     default:
-      return makeEvent(journal, index, {
+      return eventFromLending(journal, index, txType, data, inputEntityId, viewedEntityId) ?? makeEvent(journal, index, {
         kind: normalizeKind(txType),
         type: normalizeType(txType),
         source: 'runtime_input',
@@ -527,6 +617,12 @@ const eventFromEntityTx = (
     case 'settle_execute':
     case 'settle_reject': {
       const counterpartyId = normalizeId(data['counterpartyEntityId']);
+      const ops = Array.isArray(data['ops']) ? data['ops'].map(recordValue) : [];
+      // Only the proposer's lone collateral withdrawal is one amount of one token.
+      const own = !viewedEntityId || normalizeId(inputEntityId) === viewedEntityId;
+      const withdrawal = own && ops.length === 1 && ops[0]?.['type'] === 'c2r' ? ops[0] : null;
+      const next = recordValue(Array.isArray(recordValue(data['continuation'])['actions']) ? (recordValue(data['continuation'])['actions'] as unknown[])[0] : null);
+      const recipient = withdrawal ? normalizeId(next['receivingEntity']) : '';
       return makeEvent(journal, index, {
         kind: 'offchain',
         type: 'settlement',
@@ -536,12 +632,15 @@ const eventFromEntityTx = (
         subtitle: `Account ${shortId(counterpartyId)}`,
         status: txType,
         entityId: viewedEntityId || normalizeId(inputEntityId),
-        counterpartyId,
+        counterpartyId: recipient || counterpartyId,
+        ...(withdrawal ? { tokenId: numberValue(withdrawal['tokenId']), amount: bigintText(withdrawal['amount']) } : {}),
         rawType: txType,
       });
     }
     default:
-      return makeEvent(journal, index, {
+      return eventFromLending(journal, index, txType, data, normalizeId(inputEntityId), viewedEntityId)
+        ?? eventFromBatchTx(journal, index, txType, data, normalizeId(inputEntityId), viewedEntityId)
+        ?? makeEvent(journal, index, {
         kind: normalizeKind(txType),
         type: normalizeType(txType),
         source: 'runtime_input',
@@ -618,6 +717,9 @@ const eventFromLog = (
     amount: bigintText(data['amount'] ?? data['amountPaid'] ?? data['amountForgiven']),
     orderId: typeof data['orderId'] === 'string' ? data['orderId'] : undefined,
     hash: typeof data['hashlock'] === 'string' ? data['hashlock'] : undefined,
+    ...personNote(data['description']),
+    ...(message === 'HtlcInitiated' ? { feeTokenId: numberValue(data['tokenId']), feeAmount: bigintText(data['fee']) } : {}),
+    ...(typeof data['txHash'] === 'string' ? { txHash: data['txHash'] } : {}),
     rawType: observedJEvent || message,
   });
 };

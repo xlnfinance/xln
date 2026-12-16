@@ -610,8 +610,12 @@ test('remote /app opens an existing hub runtime through radapter', { tag: '@func
   const walletResponse = await walletEvidence;
   const walletInput = await verifyExternalWalletSnapshotEvidence(page, walletResponse);
   await verifySiblingWalletDomains(page, walletResponse.url(), walletInput, endpoint.runtimeId);
+  // A hub's newest records are protocol work; only Pro lists them.
+  await page.locator('[data-testid="nav-home"]:visible').click();
+  await page.getByTestId('mode-pro').click();
   await page.locator('[data-testid="nav-activity"]:visible').click();
   await expect(page.getByTestId('activity-search')).toBeVisible();
+  await page.getByRole('button', { name: 'Technical', exact: true }).click();
   const history = await page.evaluate(async entityId => {
     const adapter = (window as Window & { __xln?: { adapter: () => RuntimeAdapter | null } }).__xln?.adapter();
     if (!adapter) throw new Error('CURRENT_REMOTE_ADAPTER_MISSING');

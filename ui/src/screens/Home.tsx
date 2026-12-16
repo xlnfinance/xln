@@ -34,7 +34,7 @@ export function Home() {
   const [selectedToken, setSelectedToken] = useState(0);
   const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
   const recent = useMovements(entityId, USER_ACTIVITY_TYPES, 80, accountIds);
-  const movements = recent.movements.filter(row => row.kind !== 'account').slice(0, 6);
+  const movements = recent.movements.filter(movement => !movement.technical).slice(0, 6);
   const totals = wallet.totals.filter(total => showZero || total.active);
   const emptyCount = wallet.totals.filter(total => !total.active).length;
   const balanceTokens = wallet.totals.filter(total => total.active || total.tokenId === 1);

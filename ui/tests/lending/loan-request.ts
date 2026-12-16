@@ -1,5 +1,14 @@
 import { expect, type Page } from '@playwright/test';
 
+/** Signs the reviewed loan; the receipt opens once the request left the wallet. */
+export async function confirmLoan(page: Page): Promise<void> {
+  await page.getByTestId('lend-submit').click();
+  await expect(page.getByTestId('loan-total')).toBeVisible();
+  await expect(page.getByTestId('loan-due')).toBeVisible();
+  await page.getByTestId('loan-confirm').click();
+}
+
+/** `rate` is the highest percent per term the borrower accepts. */
 export async function submitLoanRequest(page: Page, termLabel: string, rate: string): Promise<void> {
   await page.getByTestId('nav-manage').locator('visible=true').first().click();
   await page.getByTestId('manage-lend').click();
@@ -16,5 +25,6 @@ export async function submitLoanRequest(page: Page, termLabel: string, rate: str
     await page.getByTestId('receive-spectrum-confirm').click();
   }
   await expect(page.getByTestId('lend-submit')).toBeEnabled();
-  await page.getByTestId('lend-submit').click();
+  await confirmLoan(page);
+  await page.getByTestId('loan-done').click();
 }

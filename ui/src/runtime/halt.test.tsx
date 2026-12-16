@@ -101,8 +101,8 @@ test('a halt, a failed lock and a refused registration read as sentences', async
 
     const refused = renderToStaticMarkup(<MemoryRouter><FormationError
       error={`missing revert data (action="estimateGas", data=null, transaction={ "data": "0x${'ab'.repeat(300)}" }, code=CALL_EXCEPTION)`} /></MemoryRouter>);
-    expect(refused).toContain('too little ETH for gas');
-    expect(refused).not.toContain('abab');
+    expect(refused).toContain('enough ETH for gas');
+    expect(refused.replace(/<details>.*?<\/details>/, '')).not.toMatch(/abab|CALL_EXCEPTION/);
   } finally {
     for (const spy of [...spies, quiet]) spy.mockRestore();
     if (locks) Object.defineProperty(navigator, 'locks', locks);

@@ -1,5 +1,6 @@
 import { asTokenId } from '@xln/core/protocol/units';
 import { assertDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
+import { hasPasswordVault } from '@xln/frontend/lib/security/passwordVault';
 import { protectVaultSecrets } from '@xln/frontend/lib/security/vaultProtection';
 import { HDNodeWallet } from 'ethers';
 import { runtimeIdForSeed } from './keys';
@@ -30,7 +31,7 @@ import { entityTxOpensAccount } from './financial/open-account-match';
 import type { EntityTx, RuntimeAdapterEntitySummary, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import type { AccountDisputeConfig } from '@xln/core/account/config/dispute-config';
 import { deriveJurisdictionSignerIndex } from '@xln/core/jurisdiction/machine/config/signer-derivation';
-import { useApp, type VaultKind } from './store';
+import { useApp, type VaultKind, type VaultMeta } from './store';
 
 /**
  * The stack this page is served from. Identical resolution to the SvelteKit
@@ -255,6 +256,7 @@ export type HostedVaultOptions = {
   vaultId: string;
   vaultName: string;
   kind: VaultKind;
+  brainvault?: NonNullable<VaultMeta['brainvault']>;
   selfLabel: string;
   requireExistingLocalState?: boolean;
   recovery?: RuntimeRecoveryCandidate;
@@ -463,6 +465,10 @@ export function nextDemoRuntimeName(vaults: readonly { name: string }[]): string
   return `Demo #${max + 1}`;
 }
 
+/** A demo keeps its key on this device for anyone who opens the browser: closing it protects nothing. */
+export const opensWithoutPassword = (vault: Pick<VaultMeta, 'id' | 'kind'>): boolean =>
+  vault.kind === 'test' && !hasPasswordVault(vault.id);
+
 export function shouldAutoResumeVault(
   vault: { kind: string; deviceProtection?: unknown } | undefined,
   opts: { manualGate: boolean; hasPassword: boolean; standby?: boolean },
@@ -507,7 +513,6 @@ export async function openFreshTestWallet(options?: {
     await app.removeVault(id, { preservePasswordVault: true }).catch(() => undefined);
     throw error;
   }
-  useApp.getState().setTour({ active: false, index: 0 });
   return id;
 }
 
@@ -687,6 +692,8 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
         app.setActiveEntityId(entityId);
         app.setActiveVault(options.vaultId);
         app.unlockSeed(options.vaultId, seed);
+        const opened = useApp.getState().vaults.find(vault => vault.id === options.vaultId);
+        if (opened && options.brainvault) app.addVault({ ...opened, brainvault: options.brainvault });
       },
       clearSignerKeys: () => peekXLN()?.clearSignerKeys(seed),
       lockAll: () => useApp.getState().lockAll(),

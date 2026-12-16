@@ -8,9 +8,11 @@ export function Profile() {
   const commandReady = useApp(s => s.commandReady);
   const entityId = useApp(s => s.activeEntityId);
   const wallet = useWallet(entityId);
-  const [profileName, setProfileName] = useState('');
-  const [profileBio, setProfileBio] = useState('');
-  const [profileWebsite, setProfileWebsite] = useState('');
+  const signed = wallet.frame?.activeEntity?.core?.profile;
+  const [edits, setEdits] = useState<{ name?: string; bio?: string; website?: string }>({});
+  const name = edits.name ?? signed?.name ?? '';
+  const bio = edits.bio ?? signed?.bio ?? '';
+  const website = edits.website ?? signed?.website ?? '';
   const [publishing, setPublishing] = useState(false);
 
   /** The profile is signed state other entities read, so this is a committed tx, not a local label. */
@@ -24,9 +26,9 @@ export function Profile() {
           data: {
             profile: {
               entityId: wallet.entityId,
-              name: profileName.trim(),
-              bio: profileBio.trim(),
-              website: profileWebsite.trim(),
+              name: name.trim(),
+              bio: bio.trim(),
+              website: website.trim(),
             },
           },
         },
@@ -49,22 +51,21 @@ export function Profile() {
         <div>
           <div className="t">Published name</div>
           <div className="s">
-            Your signed profile is shared with your counterparties. Publish a name they can recognize.
+            People can pay you by this name once you publish it. Publish it again if someone cannot find you.
           </div>
         </div>
         <div className="field-row">
           <input
             aria-label="Published name"
             className="input boxed"
-            value={profileName}
-            placeholder={wallet.name}
-            onChange={event => setProfileName(event.target.value)}
+            value={name}
+            onChange={event => setEdits({ ...edits, name: event.target.value })}
             data-testid="profile-name"
           />
           <button
             type="button"
             className="btn sm"
-            disabled={publishing || !commandReady || !profileName.trim() || profileName.trim() === wallet.name}
+            disabled={publishing || !commandReady || !name.trim()}
             onClick={() => void publishProfile()}
             data-testid="profile-publish"
           >
@@ -74,18 +75,18 @@ export function Profile() {
         <input
           aria-label="Website"
           className="input boxed"
-          value={profileWebsite}
+          value={website}
           placeholder="website · optional"
-          onChange={event => setProfileWebsite(event.target.value)}
+          onChange={event => setEdits({ ...edits, website: event.target.value })}
           data-testid="profile-website"
         />
         <textarea
           aria-label="About you"
           className="input boxed profile-bio"
           rows={2}
-          value={profileBio}
+          value={bio}
           placeholder="a line about you · optional"
-          onChange={event => setProfileBio(event.target.value)}
+          onChange={event => setEdits({ ...edits, bio: event.target.value })}
           data-testid="profile-bio"
         />
       </div>

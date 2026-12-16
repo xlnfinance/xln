@@ -25,7 +25,7 @@ export async function walletHistory(wallet: WalletView, before: unknown) {
       page.events,
       wallet.entityId,
       wallet.accounts.map(account => account.counterpartyId),
-    ).map(item => ({
+    ).filter(item => !item.technical).map(item => ({
       id: item.id,
       title: item.title,
       state: item.state,

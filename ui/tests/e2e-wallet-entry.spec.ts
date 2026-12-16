@@ -1,0 +1,93 @@
+import { expect, test, type Page } from '@playwright/test';
+import { HDNodeWallet } from 'ethers';
+
+const PASSPHRASE = 'Disposable wallet entry E2E 2026!';
+const NOT_BACKED_UP = 'Not backed up: your balance is on this device only';
+const RAW_CODE = /[A-Z]{3,}_[A-Z]{3,}|0x[0-9a-f]{40}|HTTP \d{3}|\{"/;
+
+const open = (page: Page, tab: 'home' | 'settings') =>
+  page.getByTestId(`nav-${tab}`).locator('visible=true').first().click();
+
+async function createWallet(page: Page): Promise<void> {
+  await page.getByRole('button', { name: /Create a wallet/ }).click();
+  const level = page.getByTestId('create-level');
+  await expect(level).toContainText('Level Quick');
+  await expect(level).toContainText(/It takes about \d/, { timeout: 20_000 });
+  const create = page.getByRole('button', { name: 'Create wallet', exact: true });
+  await page.getByLabel('Name', { exact: true }).fill('entry wallet');
+  await page.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
+  await page.getByLabel('Repeat passphrase', { exact: true }).fill(`${PASSPHRASE}x`);
+  await expect(page.getByText('The passphrases do not match.')).toBeVisible();
+  await expect(create).toBeDisabled();
+  await page.getByLabel('Repeat passphrase', { exact: true }).fill(PASSPHRASE);
+  await page.getByTestId('create-advanced').locator('summary').click();
+  await page.getByLabel('Exact shards', { exact: true }).fill('1');
+  await expect(page.getByTestId('create-wallet')).toContainText('Do not put money in this wallet');
+  await create.click();
+  await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
+}
+
+test('a new wallet shows its level, its missing backup and its own passphrase', { tag: '@functional' }, async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('/');
+  await expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
+  await createWallet(page);
+  await expect(page.getByRole('button', { name: NOT_BACKED_UP })).toBeVisible();
+  await expect(page.getByTestId('mode-simple')).toHaveAttribute('aria-pressed', 'true');
+
+  await open(page, 'settings');
+  await expect(page.getByTestId('vault-level')).toContainText('1 shard');
+  await expect(page.getByTestId('profile-publish')).toBeEnabled();
+  await page.getByRole('button', { name: 'Reveal recovery phrase', exact: true }).click();
+  await page.getByTestId('reveal-secret').fill('not the passphrase');
+  await page.getByTestId('reveal-submit').click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Incorrect passphrase');
+  await expect(page.getByTestId('reveal-words')).toHaveCount(0);
+  await page.getByTestId('reveal-secret').fill(PASSPHRASE);
+  await page.getByTestId('reveal-submit').click();
+  await expect(page.getByTestId('reveal-words')).toHaveText(/^(\w+ ){11,23}\w+$/);
+  await page.keyboard.press('Escape');
+  await page.getByTestId('settings-lock').click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByLabel('Passphrase', { exact: true })).toBeVisible();
+
+  // Another wallet starts at its own Home, not on the page the first one left open.
+  await page.reload();
+  await expect(page).toHaveURL(/\/settings$/);
+  await page.getByTestId('gate-learn').click();
+  await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 55_000 });
+  await expect(page).toHaveURL(/\/$/);
+
+  // Only a saved file or a tower receipt turns the one backup state.
+  await page.getByRole('button', { name: NOT_BACKED_UP }).click();
+  const download = page.waitForEvent('download');
+  await page.getByTestId('evidence-export').click();
+  const fileName = (await download).suggestedFilename();
+  await expect(page.getByText(`Saved ${fileName}.`)).toBeVisible();
+  await expect(page.getByTestId('backup-notice')).toContainText('Backed up just now');
+  await open(page, 'settings');
+  await expect(page.getByText(`Saved ${fileName}.`)).toHaveCount(0);
+  await expect(page.getByTestId('settings-lock')).toHaveText('Close demo (no password)');
+});
+
+test('restoring from words says what is missing and keeps tower failures beside the address', { tag: '@functional' }, async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
+  await page.getByRole('button', { name: /Restore a wallet/ }).click();
+  await expect(page.getByTestId('restore-keys-only')).toContainText('your keys, not your account balances');
+  await page.locator('textarea').fill(HDNodeWallet.createRandom().mnemonic!.phrase);
+  await page.getByTestId('restore-from-tower').check();
+  await expect(page.getByTestId('restore-keys-only')).toHaveCount(0);
+  const restore = page.getByRole('button', { name: 'Restore wallet', exact: true });
+  for (const [address, sentence] of [
+    ['not an address', 'A tower address starts with https://'],
+    // Port 1 is closed: the tower does not answer.
+    ['http://127.0.0.1:1', 'did not answer'],
+  ] as const) {
+    await page.getByTestId('restore-tower-url').fill(address);
+    await restore.click();
+    await expect(page.getByTestId('tower-error')).toContainText(sentence, { timeout: 15_000 });
+    expect(await page.getByTestId('tower-error').innerText()).not.toMatch(RAW_CODE);
+  }
+  await expect(restore).toBeVisible();
+});

@@ -51,7 +51,7 @@ const normalizeId = (value: unknown): string =>
     .trim()
     .toLowerCase();
 
-export { quoteAtBestLevel, pickBookLevel, swapMinimumError, swapPriceBandError } from './orderbook-quote';
+export { quoteAtBestLevel, smallestGiveAtPrice, swapMinimumError, swapPriceBandError } from './orderbook-quote';
 
 // Hosted hub: the committed BookState through the canonical books read.
 

@@ -117,8 +117,8 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
     const metadata = gossipProfile(id)?.metadata;
     if (!metadata) return 'terms not published yet';
     const parts: string[] = [];
-    if (Number.isFinite(metadata.routingFeePPM)) parts.push(`${metadata.routingFeePPM} ppm to route`);
-    if (Number.isSafeInteger(metadata.swapTakerFeeBps)) parts.push(`${metadata.swapTakerFeeBps} bps to take a swap`);
+    if (Number.isFinite(metadata.routingFeePPM)) parts.push(`${metadata.routingFeePPM / 10_000}% fee to route a payment`);
+    if (Number.isSafeInteger(metadata.swapTakerFeeBps)) parts.push(`${Number(metadata.swapTakerFeeBps) / 100}% fee per swap`);
     const jurisdiction = String(metadata.jurisdiction?.name || '').trim();
     if (jurisdiction) parts.push(`on ${jurisdiction}`);
     return parts.length > 0 ? parts.join(' · ') : 'terms not published yet';

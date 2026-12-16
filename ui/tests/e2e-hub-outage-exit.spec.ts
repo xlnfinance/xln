@@ -4,6 +4,7 @@ import { safeStringify } from '../../core/protocol/serialization';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { chainMoney, externalUsdc, privateChain } from './dispute-chain';
 import { AMOUNT, WAIT, faucet, fundCollateral, manageDispute, readState } from './dispute-wallet';
+import { confirmWithdrawal } from './move-wallet';
 import { LOCAL_PASSWORD, enterStack } from './stack';
 import {
   outageTargets,
@@ -177,7 +178,7 @@ test(
       await page.getByTestId('move-to-external').click();
       await page.getByTestId('move-external-recipient').fill(external);
       await page.getByTestId('move-amount').fill('100');
-      await page.getByTestId('move-now').click();
+      await confirmWithdrawal(page);
       await expect
         .poll(() => externalUsdc(contract, external, provider), { timeout: 60_000, intervals: [250, 500] })
         .toBe(usdcBefore + AMOUNT);

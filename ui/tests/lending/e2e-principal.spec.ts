@@ -58,7 +58,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await page.getByTestId('tour-chapter').selectOption('lending');
     await page.getByRole('button', { name: '1 hour', exact: true }).click();
     await page.getByTestId('lend-amount').fill('5');
-    await expect(page.getByTestId('lend-rate')).toHaveValue('100');
+    await expect(page.getByTestId('lend-rate')).toHaveValue('1');
     await expect(page.getByTestId('lend-submit')).toBeDisabled();
     await expect(page.getByTestId('lending-risk-consent')).toContainText('100.05 USDC');
     await page.getByTestId('lending-risk-authorize').click();
@@ -82,9 +82,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await borrower.getByTestId('lend-side-borrow').click();
     await borrower.getByRole('button', { name: '1 hour', exact: true }).click();
     await borrower.getByTestId('lend-amount').fill('2');
-    await borrower.getByTestId('lend-rate').fill('200');
-    await expect(borrower.getByTestId('lending-borrow-preview')).toContainText('Term repayment: 2.04 USDC, due 1 hour after approval.');
-    await expect(borrower.getByTestId('lending-borrow-preview')).toContainText('Maximum repayment: 2.08 USDC');
+    await borrower.getByTestId('lend-rate').fill('2');
     await expect(borrower.getByTestId('lend-submit')).toBeDisabled();
     const receive = borrower.getByTestId('receive-spectrum');
     await receive.getByRole('button', { name: '0% collateral', exact: true }).click();
@@ -93,8 +91,14 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await expect.poll(async () => (await readAccount(borrower, borrowerIds)).credit).toBe('102000000');
     await expect(borrower.getByTestId('lend-submit')).toBeEnabled();
     await borrower.getByTestId('lend-submit').click();
+    await expect(borrower.getByTestId('loan-total')).toContainText('2.04 USDC');
+    await expect(borrower.getByTestId('loan-maximum')).toContainText('2.08 USDC');
+    await borrower.getByTestId('loan-confirm').click();
     await expect.poll(async () => (await loans(borrower, borrowerIds)).map(loan => loan.status)).toEqual(['active']);
     await expect(borrower.getByTestId('lending-request-status')).toContainText('Loan active');
+    await expect(borrower.getByTestId('loan-receipt')).toContainText('Borrowed2 USDC');
+    await expect(borrower.getByTestId('loan-total')).toContainText('2.04 USDC');
+    await borrower.getByTestId('loan-done').click();
     await expect.poll(async () => (await readAccount(borrower, borrowerIds)).balance).toBe('102000000');
     await expect.poll(async () => (await readPools(page, lenderIds)).map(pool => pool.principal)).toEqual(['5000000']);
     const [fundedPool] = await readPools(page, lenderIds);
@@ -125,6 +129,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     expect(disbursed.borrowingLimit).toBe(before.borrowingLimit);
     await home(borrower);
     await expect(borrower.getByTestId('home-total')).toContainText('100.00');
+    await expect(borrower.getByTestId('home-loan-debt')).toContainText('You owe $2.00');
     await borrower.getByTestId('home-pay').click();
     await borrower.getByTestId('pay-to').fill(lenderIds.ownerId);
     await borrower.getByTestId('pay-amount').fill('2');

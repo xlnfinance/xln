@@ -17,6 +17,7 @@ import {
   walletNetworks,
   type OutageTarget,
 } from './hub-outage';
+import { confirmWithdrawal } from './move-wallet';
 import { LOCAL_PASSWORD, enterStack } from './stack';
 
 // Owner payout drill in real elapsed time. `start` runs inside the private
@@ -217,7 +218,7 @@ test(
       await page.getByTestId('move-to-external').click();
       await page.getByTestId('move-external-recipient').fill(outage.externalAddress);
       await page.getByTestId('move-amount').fill(String(Number(BigInt(outage.funded.collateral)) / 1e6));
-      await page.getByTestId('move-now').click();
+      await confirmWithdrawal(page);
       await expect
         .poll(() => externalUsdc(contract, outage.externalAddress, provider), {
           timeout: 60_000,

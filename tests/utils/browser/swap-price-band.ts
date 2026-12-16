@@ -1,7 +1,7 @@
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { formatUnits, parseUnits } from 'ethers';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { readAccount, readOrders } from '../../../ui/tests/swap-evidence';
+import { readAccount, readOrders, ticketAtBestLevel } from '../../../ui/tests/swap-evidence';
 import { fundFromHubUi } from '../../../ui/tests/fund-from-hub';
 
 /** An out-of-band manual limit must never become a signed financial obligation. */
@@ -31,7 +31,7 @@ export async function verifyPriceBandRejection(page: Page, info: TestInfo, side:
   await expect(book).toHaveAttribute('data-status', 'live');
   const level = side === 'ask' ? book.getByTestId('book-row-ask').last() : book.getByTestId('book-row-bid').first();
   const marketPrice = parseUnits((await level.locator('.bk-price').innerText()).replaceAll(',', ''), 4);
-  await level.click();
+  await ticketAtBestLevel(page, side);
   const badPrice = (marketPrice * (side === 'ask' ? 140n : 59n)) / 100n;
   // For a 0.01-WETH lot, raw USDC units equal four-decimal price ticks.
   await page.getByTestId('swap-give').fill(side === 'ask' ? formatUnits(badPrice, 6) : '0.01');

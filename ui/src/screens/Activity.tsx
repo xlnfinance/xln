@@ -12,18 +12,17 @@ import { formatUsd } from '../runtime/format';
 import { useWallet } from '../runtime/views';
 import { usdOf } from '../runtime/financial/prices';
 import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
-export { ActivityRow, formatMovementAmount, movementParty } from '../components/history/ActivityRow';
-export { USER_ACTIVITY_TYPES };
 
 const FILTERS: Array<{ id: string; label: string; types: string[] }> = [
 	{ id: 'all', label: 'All', types: USER_ACTIVITY_TYPES },
 	{ id: 'payments', label: 'Payments', types: ['payment', 'htlc'] },
 	{ id: 'swaps', label: 'Swaps', types: [] },
 	{ id: 'cross-swaps', label: 'Across networks', types: ['cross_swap'] },
-	{ id: 'settlement', label: 'Settlement', types: ['settlement'] },
-	{ id: 'onchain', label: 'On-chain', types: ['j_event', 'j_batch'] },
-	{ id: 'accounts', label: 'Accounts', types: ['account'] },
+	{ id: 'lending', label: 'Savings and loans', types: ['lending'] },
+	{ id: 'onchain', label: 'On-chain', types: ['settlement', 'j_event', 'j_batch'] },
 ];
+/** Batches, secrets, limits and other protocol records: they moved no money by themselves. */
+const TECHNICAL_FILTER = { id: 'technical', label: 'Technical', types: USER_ACTIVITY_TYPES };
 
 const PAGE = 200;
 
@@ -65,11 +64,13 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 			scanLimit: 1000,
 		};
 	}, [cursors, debouncedSearch, from, to]);
-	const types = FILTERS.find(entry => entry.id === filter)?.types ?? USER_ACTIVITY_TYPES;
+	const proMode = useApp(s => s.proMode);
+	const shownFilters = proMode ? [...FILTERS, TECHNICAL_FILTER] : FILTERS;
+	const types = shownFilters.find(entry => entry.id === filter)?.types ?? USER_ACTIVITY_TYPES;
 	const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
 	const { movements: loaded, loading, error, nextBeforeHeight, partial } = useMovements(filter === 'swaps' ? null : entityId, types, limit, accountIds, filters);
 	const more = nextBeforeHeight !== null;
-	const movements = loaded;
+	const movements = useMemo(() => loaded.filter(movement => movement.technical === (filter === 'technical')), [loaded, filter]);
 	// Desktop shows the latest movement's receipt until the user picks another; on a phone the sheet opens only on tap.
 	const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1101px)').matches);
 	useEffect(() => {
@@ -80,7 +81,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 	}, []);
 	const selected = filter === 'swaps' ? null : movements.find(movement => movement.id === selectedId) ?? (desktop ? (movements[0] ?? null) : null);
 
-	// The day at a glance, for whoever closes the till: what came in, what went out, how many movements.
+	// The day at a glance, for whoever closes the till: what came in and what went out.
 	const today = useMemo(() => {
 		const startOfDay = new Date();
 		startOfDay.setHours(0, 0, 0, 0);
@@ -107,8 +108,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 				sub={
 					filter === 'swaps' ? null : today.count > 0 ? (
 						<span className="num" data-testid="activity-today">
-							This page today · in {formatUsd(today.received)} · out {formatUsd(today.sent)} · {today.count}{' '}
-							{today.count === 1 ? 'movement' : 'movements'}
+							Payments today on this page · in {formatUsd(today.received)} · out {formatUsd(today.sent)}
 						</span>
 					) : (
 						`${movements.length} ${movements.length === 1 ? 'movement' : 'movements'} on this page`
@@ -116,7 +116,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 				}
 				actions={
 					filter !== 'swaps' && movements.length > 0 ? (
-						<button type="button" className="btn sm" onClick={() => exportCsv(movements)} data-testid="activity-export" title="Every movement shown here, with frame height and hash, for your books">
+						<button type="button" className="btn sm" onClick={() => exportCsv(movements)} data-testid="activity-export" title="Every movement shown here, with its proof, for your books">
 							<Icon name="download" size={14} />
 							Export CSV
 						</button>
@@ -124,7 +124,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 				}
 			/>
 			<div className="tabs">
-				{FILTERS.map(entry => (
+				{shownFilters.map(entry => (
 					<button
 						key={entry.id}
 						type="button"
@@ -198,8 +198,8 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 							</button>
 							<span className="faint" style={{ fontSize: 12, marginLeft: 12 }}>
 								{searching
-									? `Searching the ${loaded.length.toLocaleString('en-US')} movements on this page.`
-									: `Showing the ${loaded.length.toLocaleString('en-US')} movements on this page.`}
+									? `Searching the ${movements.length.toLocaleString('en-US')} movements on this page.`
+									: `Showing the ${movements.length.toLocaleString('en-US')} movements on this page.`}
 							</span>
 						</div>
 					)}

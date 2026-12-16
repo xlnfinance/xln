@@ -204,7 +204,7 @@ test('entry-to-exit visual audit captures all screens in light, dark, and mobile
   await page.waitForTimeout(250);
   await assertScreenAndCapture(page, auditDir, shots, { id: '17-settings-light', title: 'Settings', route: '/settings', theme: 'light', viewport: desktop });
 
-  await page.getByRole('button', { name: 'Lock', exact: true }).click();
+  await page.getByTestId('settings-lock').click();
   await expect(page.getByTestId('gate-learn')).toBeVisible({ timeout: 30_000 });
   await assertScreenAndCapture(page, auditDir, shots, { id: '18-exit-gate-light', title: 'Locked Return to Gate', route: '/ (locked)', theme: 'light', viewport: desktop });
 
