@@ -1,4 +1,5 @@
 import type { EntityState, PaybookEntry } from '../types';
+import type { SecretAckPlan } from '../scheduler/wake/secret-ack-plan';
 
 export type BookIntent = Readonly<{
   kind: 'paybookSet';
@@ -18,6 +19,7 @@ export type BookIntentSlot = Readonly<{
 }>;
 
 export type BookIntentSlotWriter = Readonly<{
+  secretAcks?: Pick<SecretAckPlan, 'deferTimeout' | 'confirm'>;
   hasPaybookEntry(state: EntityState, hashlock: string): boolean;
   getPaybookEntry(state: EntityState, hashlock: string): PaybookEntry | undefined;
   getPaybookEntryForWrite(state: EntityState, hashlock: string): PaybookEntry | undefined;
@@ -46,7 +48,7 @@ export const paybookPhysicalSlot = (hashlock: string): number => {
  * workers may execute independent physical shards in any order, but the fold
  * always consumes these dense positions and each slot's natural intent order.
  */
-export const createBookIntentProgram = (): BookIntentProgram => {
+export const createBookIntentProgram = (secretAcks?: SecretAckPlan): BookIntentProgram => {
   const slots: Array<{ position: number; intents: BookIntent[] }> = [];
   const pendingPaybook = new Map<string, PaybookEntry | null>();
   let pendingFees: bigint | undefined;
@@ -60,6 +62,7 @@ export const createBookIntentProgram = (): BookIntentProgram => {
       const slot = { position: slots.length, intents: [] as BookIntent[] };
       slots.push(slot);
       return Object.freeze({
+        ...(secretAcks ? { secretAcks } : {}),
         hasPaybookEntry(state: EntityState, hashlock: string): boolean {
           return read(state, hashlock) !== undefined;
         },
@@ -96,6 +99,7 @@ export const createBookIntentProgram = (): BookIntentProgram => {
       });
     },
     slots(): readonly BookIntentSlot[] {
+      secretAcks?.assertConfirmed();
       return slots;
     },
   });

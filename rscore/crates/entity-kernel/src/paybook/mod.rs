@@ -86,7 +86,8 @@ impl<'a> SecretAckWait<'a> {
             started_at: entry.secret_ack_started_at?,
             deadline: entry.secret_ack_deadline_at?,
         };
-        (entry.secret_ack_pending && wait.deadline >= wait.started_at).then_some(wait)
+        (entry.secret_ack_pending && !entry.inbound_settled && wait.deadline >= wait.started_at)
+            .then_some(wait)
     }
 
     /// TS `secretDueAt`. In a dispute the secret leaves this set once it waits in
@@ -1397,9 +1398,13 @@ mod key_tests {
     fn self_cycle_commits_in_order(first: &str, second: &str) {
         let (hashlock, secret) = evidence();
         let mut state = EntityStateSlice::empty("local", 1_700_000_000_000);
-        let mut entry = route(&hashlock, Some("inbound"));
+        let inbound = format!("0x{}", "33".repeat(32));
+        let mut entry = route(&hashlock, Some(&inbound));
         entry.originated = true;
         entry.outbound_entity = Some("outbound".into());
+        entry.secret = Some(secret.clone());
+        entry.arm_secret_ack(state.timestamp).unwrap();
+        let deadline = entry.secret_ack_deadline_at.unwrap();
         state.paybook = PaybookState::from_entries([entry], BigInt::from(13)).unwrap();
         let output = xln_rscore_engine::AccountOutput::HtlcSecret {
             lock_id: hashlock.clone(),
@@ -1415,7 +1420,11 @@ mod key_tests {
             super::committed_htlc_resolve(
                 &mut state,
                 &mut changes,
-                account,
+                if account == "inbound" {
+                    &inbound
+                } else {
+                    account
+                },
                 &output,
                 None,
                 &mut PaybookEffects {
@@ -1433,6 +1442,22 @@ mod key_tests {
                 let retained = retained.expect("first leg preserves self-cycle route");
                 assert_eq!(retained.inbound_settled, first == "inbound");
                 assert_eq!(retained.outbound_settled, first == "outbound");
+                assert_eq!(
+                    super::SecretAckWait::of(retained).is_some(),
+                    first == "outbound",
+                    "only an unsettled inbound leg still needs a secret ACK"
+                );
+                if retained.inbound_settled {
+                    // A wake armed before the ACK now sees an active Account with no lock.
+                    state.timestamp = deadline;
+                    let account = super::SecretDueAccount {
+                        owes_ack: true,
+                        ..Default::default()
+                    };
+                    let accounts = [(super::peer_account(&inbound).unwrap(), account)].into();
+                    let due = super::due_secrets(&state, deadline, &accounts, 30_000).unwrap();
+                    assert!(due.is_empty(), "a stale wake must not terminate the route");
+                }
             } else {
                 assert!(
                     retained.is_none(),

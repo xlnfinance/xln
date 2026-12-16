@@ -32,6 +32,7 @@ import { mergeStorageOverlayRecords } from '../../../protocol/state/overlay';
 import { compareStableText, safeStringify } from '../../../protocol/serialization';
 import { getNextSettlementNonce } from '../../../protocol/settlement/operations';
 import { getScheduledWakeFrameOrderError } from '../../scheduler/wake/scheduled-wake-validation';
+import { planSecretAcks } from '../../scheduler/wake/secret-ack-plan';
 import { createEntityFrameCandidateState } from '../../state-clone';
 import { getEntityAccountForWrite } from '../../state/persistent-account-map';
 import { ensureEntityCollectionCandidate } from '../../state/persistent-collection-map';
@@ -1209,7 +1210,7 @@ const createEntityFrameApplyContext = (
     accountConsensusContext: createAccountConsensusContext(env, accountJClaimNodeStore, currentEntityState),
     entityTxs,
     currentEntityState,
-    bookIntents: createBookIntentProgram(),
+    bookIntents: createBookIntentProgram(planSecretAcks(currentEntityState, entityTxs)),
     allOutputs: [],
     allJOutputs: [],
     collectedHashes: [],

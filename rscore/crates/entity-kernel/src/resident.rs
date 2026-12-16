@@ -2471,10 +2471,39 @@ fn scheduled_collective_txs(
         .collect())
 }
 
+// The Account stage has already removed these locks. Their Paybook receipts
+// still belong to the corresponding ordered Account commits after the wake.
+fn collect_committed_secrets<'a>(
+    account: AccountId,
+    verdict: &'a AccountInputVerdict,
+    settled: &mut BTreeSet<(AccountId, &'a str)>,
+) {
+    match verdict {
+        AccountInputVerdict::AckCommitted {
+            committed_frame, ..
+        }
+        | AccountInputVerdict::FrameCommitted {
+            committed_frame, ..
+        } => {
+            for output in committed_frame.outputs_by_tx.iter().flatten() {
+                if let xln_rscore_engine::AccountOutput::HtlcSecret { hashlock, .. } = output {
+                    settled.insert((account, hashlock.as_str()));
+                }
+            }
+        }
+        AccountInputVerdict::AckFrameApplied { ack, frame } => {
+            collect_committed_secrets(account, ack, settled);
+            collect_committed_secrets(account, frame, settled);
+        }
+        _ => {}
+    }
+}
+
 fn apply_scheduled_wake(
     accounts: &mut ResidentConsensusEngine,
     state: &mut EntityStateSlice,
     paybook: &mut PaybookChanges,
+    inbound: &[xln_rscore_batch::AccountInputResult],
     wake: Option<&ScheduledWake>,
     expected_proposer_signer_id: &str,
     payment: crate::PaymentTiming,
@@ -2550,10 +2579,21 @@ fn apply_scheduled_wake(
 
     let mut withheld_acks = Vec::new();
     let mut reveals_queued = false;
+    let mut settled = BTreeSet::new();
+    if due_secrets
+        .iter()
+        .any(|due| due.action == SecretAction::Terminate)
+    {
+        for row in inbound {
+            collect_committed_secrets(row.account_id, &row.verdict, &mut settled);
+        }
+    }
     for due in due_secrets {
         match due.action {
             SecretAction::Terminate => {
-                terminate_route_in_frame(state, paybook, &due.hashlock)?;
+                if !settled.contains(&(account_id(&due.counterparty)?, due.hashlock.as_str())) {
+                    terminate_route_in_frame(state, paybook, &due.hashlock)?;
+                }
             }
             SecretAction::Dispute => {
                 withheld_acks.push((due.trigger_at, due.hashlock, due.counterparty));
@@ -3259,11 +3299,6 @@ fn apply_resident_entity_round_core_attempt(
                 })
         })
         .collect::<Result<BTreeMap<_, _>, ResidentEntityError>>()?;
-    let mut applied_slots = std::mem::take(&mut inbound.applied)
-        .into_iter()
-        .map(Some)
-        .collect::<Vec<_>>();
-    let mut ordered_applied = Vec::with_capacity(applied_slots.len());
     let mut commits_micros = 0_u128;
     let mut entity_apply_micros = 0_u128;
     let mut book_stage_micros = 0_u128;
@@ -3287,10 +3322,16 @@ fn apply_resident_entity_round_core_attempt(
         accounts,
         &mut state,
         &mut accumulated.paybook_changes,
+        &inbound.applied,
         request.scheduled_wake.as_ref(),
         &request.expected_proposer_signer_id,
         context.payment,
     )?;
+    let mut applied_slots = std::mem::take(&mut inbound.applied)
+        .into_iter()
+        .map(Some)
+        .collect::<Vec<_>>();
+    let mut ordered_applied = Vec::with_capacity(applied_slots.len());
     accumulated.local_events.extend(scheduled_events);
     // TS reports every Account that the wake itself rewrites as one sorted set.
     let mut wake_account_changes = scheduled_envelope_mutations

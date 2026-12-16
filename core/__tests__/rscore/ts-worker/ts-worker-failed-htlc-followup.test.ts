@@ -1,12 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 
 import { getEntityAccountForWrite } from '../../../entity/state/persistent-account-map';
+import { createBookIntentProgram } from '../../../entity/books/book-intents';
+import { runAccountAuthorityEntityStage } from '../../../entity/consensus/account/execution-stage';
+import { mergeEntityInputs } from '../../../entity/consensus/input/merge';
+import { computeCanonicalEntityConsensusStateHash } from '../../../entity/consensus/state-root';
+import { planSecretAcks } from '../../../entity/scheduler/wake/secret-ack-plan';
 import { createEmptyEnv } from '../../../runtime';
+import { collectDueScheduledWakeJobs } from '../../../runtime/mempool/scheduled-wake';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import { createJReplica } from '../../../scenarios/harness/boot';
 import { buildPreparedCrossJurisdictionRoute, buildCrossJurisdictionPullBinding } from '../../../extensions/cross-j';
 import { selectCrossJOpeningAccountProposalTxs } from '../../../entity/transition/cross-j-proposer-materialization';
 import type { AccountTx } from '../../../types/account';
+import { deliver, HASHLOCK, lockTx, openNet, propose, SECRET, START } from '../../helpers/consensus/entity-net';
+import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
 import {
   addReplica,
   addr,
@@ -18,6 +26,79 @@ import {
   openWritableEntityAccounts,
   putTestAccountDelta,
 } from '../../helpers/cross-j';
+
+const wakeWithSecretAck = async (peerProposes = false) => {
+  const net = await openNet(!peerProposes);
+  const { env, hub, user } = net;
+  // The worker serializes a full J snapshot. Keep the network's certified contracts.
+  for (const j of env.state.jReplicas.values()) {
+    if (!j.contracts?.depository) throw new Error('TEST_DEPOSITORY_REQUIRED');
+    Object.assign(createJReplica(env, j.name, j.contracts.depository), j);
+  }
+  const lock = await lockTx([hub, user], START + 180_000, 100n);
+  const reveal = await deliver(net, await propose(net, hub, user, [lock], START), START);
+  if (peerProposes) {
+    // Deliver the lock ACK alone. LEFT can commit the same secret in a competing proposal.
+    const tx = reveal[0]?.txs[0];
+    if (tx?.type !== 'accountInput' || tx.data.kind !== 'ack_frame' || !tx.data.ack) throw new Error('TEST_LOCK_ACK_REQUIRED');
+    const { proposal, ...envelope } = tx.data;
+    await deliver(net, [{ to: hub.id, txs: [{ type: 'accountInput', data: { ...envelope, kind: 'ack', ack: tx.data.ack } }] }], START);
+  }
+  const [ack] = peerProposes
+    ? await propose(net, hub, user, [{ type: 'htlc_resolve', data: { lockId: HASHLOCK, outcome: 'secret', secret: SECRET } }], START)
+    : await deliver(net, reveal, START);
+  const state = user.replica.state;
+  const dueAt = state.paybook.entries.get(HASHLOCK)?.secretAckDeadlineAt;
+  if (!ack || ack.to !== user.id || !dueAt) throw new Error('TEST_SECRET_ACK_REQUIRED');
+  const jobs = collectDueScheduledWakeJobs(state, dueAt, false);
+  const target = { entityId: user.id, signerId: user.signer };
+  const [merged] = mergeEntityInputs([
+    { ...target, entityTxs: ack.txs },
+    { ...target, entityTxs: [{ type: 'scheduledWake', data: { version: 1, proposerSignerId: user.signer, dueAt, jobs } }] },
+  ]);
+  const txs = merged?.entityTxs ?? [];
+  expect(txs.map(tx => tx.type)).toEqual(['scheduledWake', 'accountInput']);
+  env.state.timestamp = dueAt;
+  return { env, hub, user, state, txs, dueAt };
+};
+
+test('a deferred secret timeout requires the matching Account commit before publishing Books', async () => {
+  const { state, hub, user, txs } = await wakeWithSecretAck();
+  const books = createBookIntentProgram(planSecretAcks(state, txs));
+  const wake = books.openSlot();
+  expect(wake.secretAcks?.deferTimeout(user.id, HASHLOCK)).toBe(false);
+  expect(wake.secretAcks?.deferTimeout(hub.id, HASHLOCK)).toBe(true);
+  books.openSlot().secretAcks?.confirm(user.id, HASHLOCK);
+  expect(() => books.slots()).toThrow('HTLC_SECRET_ACK_NOT_COMMITTED');
+  expect(state.paybook.entries.get(HASHLOCK)?.secretAckPending).toBe(true);
+});
+
+const applyWakeWithSecretAck = async (fixture: Awaited<ReturnType<typeof wakeWithSecretAck>>, workers: number) => {
+  const { env, hub, user, state, txs, dueAt } = fixture;
+  const authority = workers ? new TsAccountWorkerAuthority(env, workers) : null;
+  try {
+    const { newState, candidateEffects } = await runAccountAuthorityEntityStage(env, authority ? {
+      ownerEntityId: user.id, ownerSignerId: user.signer, provider: authority.provider,
+      occurrence: { kind: 'runtime-input', inputIndex: 0 }, deferProposal: false,
+    } : null, () => applyEntityFrameWithMaterializedTestInfraContext(env, state, txs, dueAt));
+    expect(newState.accounts.get(hub.id)?.state.locks.has(HASHLOCK)).toBe(false);
+    expect(newState.paybook.entries.has(HASHLOCK)).toBe(false);
+    expect(candidateEffects.filter(effect => effect.kind === 'runtimeEvent' && effect.eventName === 'HtlcReceived'))
+      .toMatchObject([{ data: { hashlock: HASHLOCK, amount: '100', tokenId: 1 } }]);
+    expect(newState.accounts.get(hub.id)?.status).toBe('active');
+    expect(newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
+    return computeCanonicalEntityConsensusStateHash(newState);
+  } finally {
+    await authority?.close();
+  }
+};
+
+test.each([false, true])('a signed HTLC secret arriving with its wake emits one receipt and identical roots (peer proposes %s)', async peerProposes => {
+  const fixture = await wakeWithSecretAck(peerProposes);
+  const inline = await applyWakeWithSecretAck(fixture, 0);
+  expect(await applyWakeWithSecretAck(fixture, 1)).toBe(inline);
+  expect(await applyWakeWithSecretAck(fixture, 4)).toBe(inline);
+});
 
 describe('TS Account worker genuine HTLC proposal rejection', () => {
   test('runs one outbound continuation and returns only the canonical upstream admission', async () => {

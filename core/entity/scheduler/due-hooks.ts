@@ -14,7 +14,7 @@ import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/he
 import { createDueHookPlan, type DueHookPlan } from './due-hook-types';
 import { processDisputeDeadlineHook } from './dispute-deadline-hook';
 import { processBoardHankoRefreshHook } from './board-hanko-refresh-hook';
-import { isDisputeReadyPayment } from '../../books/pay/views';
+import { awaitsInboundSecretAck, isDisputeReadyPayment } from '../../books/pay/views';
 import { settleOverdueLendingLoan } from '../../books/lend/lifecycle';
 import { scheduleHook } from './hook-state';
 
@@ -47,13 +47,14 @@ const processSecretAckTimeout = (
   const route = bookIntentSlot.getPaybookEntry(replica.state, hashlock);
   if (!route) return;
   if (!isDisputeReadyPayment(route, replica.state.timestamp, hook.triggerAt)) {
-    if (route.secretAckPending) {
+    if (awaitsInboundSecretAck(route)) {
       throw new Error(`HTLC_SECRET_ACK_ROUTE_INVALID:${hashlock}`);
     }
     return;
   }
   const account = replica.state.accounts.get(counterpartyEntityId);
   if (!account) return;
+  if (bookIntentSlot.secretAcks?.deferTimeout(counterpartyEntityId, hashlock)) return;
   if (!account.state.locks?.has(hashlock)) {
     programPaymentTermination(replica.state, hashlock, bookIntentSlot);
     return;

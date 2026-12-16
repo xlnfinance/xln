@@ -23,11 +23,15 @@ export const isForwardingPayment = (
   entry: PaybookEntry,
 ): entry is ForwardingPayment => hasInboundPayment(entry) && hasOutboundPayment(entry);
 
+// A self-cycle can retain the inbound ACK fields while its outbound leg is still open.
+export const awaitsInboundSecretAck = (entry: PaybookEntry): boolean =>
+  entry.secretAckPending === true && !entry.inboundSettled;
+
 export const isSecretAckPendingPayment = (
   entry: PaybookEntry,
 ): entry is SecretAckPendingPayment => hasInboundPayment(entry)
   && hasNonEmptyString(entry.secret)
-  && entry.secretAckPending === true
+  && awaitsInboundSecretAck(entry)
   && typeof entry.secretAckStartedAt === 'number'
   && typeof entry.secretAckDeadlineAt === 'number'
   && Number.isSafeInteger(entry.secretAckStartedAt)

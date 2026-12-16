@@ -1,5 +1,57 @@
 use super::*;
 
+pub(super) fn ack_row(
+    hub: &EntityId,
+    peer: &EntityId,
+    signer: &SigningIdentity,
+    account: &AccountConsensus,
+    proposal: &xln_rscore_engine::ProposedFrame,
+) -> AccountInputRow {
+    use xln_rscore_engine::{Side, dispute_proof_hash};
+    let state = account.replica().state();
+    let id = state.identity();
+    let draft = proposal.dispute.as_ref().expect("signed secret proposal");
+    let nonce = draft.nonce + 1;
+    let hash = dispute_proof_hash(
+        id.domain().chain_id(),
+        id.domain().depository_address().bytes(),
+        id.entity(Side::Left).as_bytes(),
+        id.entity(Side::Right).as_bytes(),
+        nonce,
+        draft.proposer_is_left,
+        &draft.proof_body_hash,
+        id.watch_seed().bytes(),
+    );
+    AccountInputRow {
+        operation_index: 0,
+        account_id: AccountId::from_bytes(*peer.as_bytes()),
+        genesis_policy: None,
+        certified_board_authority: xln_rscore_batch::AccountInputBoardAuthority::Lazy,
+        local_certified_board_authority: xln_rscore_batch::AccountInputBoardAuthority::Lazy,
+        input: AccountInput {
+            envelope: AccountInputEnvelope {
+                from_entity_id: *peer.as_bytes(),
+                to_entity_id: *hub.as_bytes(),
+                domain: id.domain().clone(),
+                dispute_config: state.dispute_config(),
+                watch_seed: Some(id.watch_seed().clone()),
+            },
+            kind: AccountInputKind::Ack(IncomingAck {
+                height: proposal.frame.height,
+                frame_hash: proposal.state_hash,
+                frame_hanko: Some(signer.sign_frame(&proposal.state_hash).unwrap()),
+                dispute: Some(CounterpartyDispute {
+                    hanko: Some(signer.sign_frame(&hash).unwrap()),
+                    hash,
+                    proof_body_hash: draft.proof_body_hash,
+                    nonce,
+                    proposer_is_left: draft.proposer_is_left,
+                }),
+            }),
+        },
+    }
+}
+
 pub(super) fn signed_inbound_lock(
     hub: &EntityId,
     peer: &EntityId,

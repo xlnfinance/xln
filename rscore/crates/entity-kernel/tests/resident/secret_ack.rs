@@ -30,6 +30,69 @@ fn account_statuses(accounts: &mut ResidentConsensusEngine, peers: &[EntityId]) 
 }
 
 #[test]
+fn signed_ack_at_secret_deadline_emits_one_receipt_without_dispute_w1_w4() {
+    let signer = identity("ack-peer-0");
+    let now = DUE - 10;
+    let mut oracle = None;
+    for workers in [1, 4] {
+        let (result, mut accounts, peers) = fixture::run_with_ack(
+            workers,
+            Case {
+                wake_at: Some(now),
+                ..base_case()
+            },
+            Some(&signer),
+        );
+        assert!(matches!(
+            result.inbound.applied[0].verdict,
+            xln_rscore_batch::AccountInputVerdict::AckCommitted { .. }
+        ));
+        let entry = fixture::pending_entry(1, &peers[0], now);
+        let id = AccountId::from_bytes(*peers[0].as_bytes());
+        let views = accounts
+            .secret_due_accounts(vec![(id, vec![entry.hashlock.clone()])], None)
+            .unwrap();
+        assert!(
+            views[&id].owes_ack,
+            "account stays active without a dispute"
+        );
+        assert!(views[&id].timelocks.is_empty(), "the ACK released the lock");
+        assert!(result.state.paybook.entries.is_empty());
+        let mut receipts = result
+            .outputs
+            .iter()
+            .filter(|event| matches!(event, EntityKernelOutput::HtlcReceived { .. }));
+        let Some(EntityKernelOutput::HtlcReceived {
+            hashlock,
+            from_entity,
+            amount,
+            token_id,
+            received_at_ms,
+            ..
+        }) = receipts.next()
+        else {
+            panic!("the wake consumed the route before its receipt");
+        };
+        assert_eq!(hashlock, &entry.hashlock);
+        assert_eq!(from_entity, &peers[0].to_string());
+        assert_eq!(amount, &entry.amount);
+        assert_eq!(token_id, &entry.token_id);
+        assert_eq!(*received_at_ms, now);
+        assert!(receipts.next().is_none());
+        let evidence = (
+            result.commitments,
+            result.entity_frame_events,
+            result.outputs,
+        );
+        if let Some(expected) = &oracle {
+            assert_eq!(&evidence, expected);
+        } else {
+            oracle = Some(evidence);
+        }
+    }
+}
+
+#[test]
 fn due_secret_ack_prepares_in_same_frame_and_missing_lock_terminates_w1_w4() {
     for case in [
         base_case(),

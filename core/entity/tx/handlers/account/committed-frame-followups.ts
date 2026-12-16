@@ -76,6 +76,7 @@ const applyCommittedHtlcResolveFollowup = (
     && isForwardingPayment(route) && !route.originated;
   if (!resolvesInbound && !resolvesOriginatedOutbound && !resolvesForwardedOutbound) return;
   if (resolvesInbound) {
+    bookIntentSlot.secretAcks?.confirm(counterpartyId, hashlock);
     candidateEffects.push({
       kind: 'runtimeEvent',
       eventName: 'HtlcReceived',

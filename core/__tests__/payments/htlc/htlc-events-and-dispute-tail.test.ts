@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { executeCrontab, initCrontab } from '../../../entity/scheduler';
 import { collectDerivedDeadlines, earliestDerivedDeadline } from '../../../entity/scheduler/derived-deadlines';
+import { processDueHooks } from '../../../entity/scheduler/due-hooks';
 import { armPaymentSecretAckTimeout } from '../../../books/pay/lifecycle';
 
 import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
@@ -761,7 +762,7 @@ describe('htlc event contract and dispute tail', () => {
     });
   });
 
-  test('keeps both self-cycle legs until receive and origin finalization commit in either order', () => {
+  test('keeps both self-cycle legs until receive and origin finalization commit in either order', async () => {
     const entityId = `0x${'11'.repeat(32)}`;
     const outboundEntity = `0x${'22'.repeat(32)}`;
     const inboundEntity = `0x${'33'.repeat(32)}`;
@@ -787,11 +788,13 @@ describe('htlc event contract and dispute tail', () => {
         startedAtMs: replica.state.timestamp - 500,
         originated: true,
         outboundEntity,
-
         inboundEntity,
-
+        secret,
         createdTimestamp: replica.state.timestamp - 1_000,
       });
+      armPaymentSecretAckTimeout(replica.state, replica.state.paybook.entries.get(hashlock)!);
+      const armed = collectDerivedDeadlines(replica.state);
+      expect(armed).toMatchObject([{ type: 'htlc_secret_ack_timeout' }]);
       replica.state.paybook.feesEarned = 13n;
       const candidateEffects: EntityCandidateEffect[] = [];
       const commit = (counterpartyId: string, lockId: string, secret: string) =>
@@ -827,6 +830,25 @@ describe('htlc event contract and dispute tail', () => {
       const retained = replica.state.paybook.entries.get(hashlock)!;
       expect(retained.inboundSettled).toBe(order === 'inbound-first' ? true : undefined);
       expect(retained.outboundSettled).toBe(order === 'outbound-first' ? true : undefined);
+      // Rebuild the wake from the saved Paybook while the other leg is still outstanding.
+      replica.state.paybook.entries.set(hashlock, structuredClone(retained));
+      if (order === 'inbound-first') {
+        replica.state.timestamp = armed[0]!.triggerAt;
+        const program = createBookIntentProgram();
+        const context = {
+          manualBroadcastInInput: false,
+          accountChanges: new Set<string>(),
+          bookIntentSlot: program.openSlot(),
+        };
+        await executeCrontab(env, replica, replica.state.crontabState!, context);
+        // A wake collected before the ACK is harmless too.
+        expect(processDueHooks(env, armed, replica, context)).toEqual([]);
+        applyBookIntentProgram(replica.state, program);
+        expect(replica.state.paybook.entries.get(hashlock)).toMatchObject({ inboundSettled: true, amount: 10n });
+        expect(earliestDerivedDeadline(replica.state)).toBeNull();
+      } else {
+        expect(earliestDerivedDeadline(replica.state)).toBe(armed[0]!.triggerAt);
+      }
       expect(
         candidateEffects.filter(effect => effect.kind === 'runtimeEvent' && effect.eventName === 'HtlcFinalized'),
       ).toHaveLength(order === 'outbound-first' ? 1 : 0);

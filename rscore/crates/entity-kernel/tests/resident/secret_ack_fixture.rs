@@ -27,7 +27,7 @@ pub(super) struct Case {
 
 pub(super) const DUE: u64 = TIMESTAMP + 120_000;
 
-fn pending_entry(index: u8, peer: &EntityId, deadline: u64) -> PaybookEntry {
+pub(super) fn pending_entry(index: u8, peer: &EntityId, deadline: u64) -> PaybookEntry {
     PaybookEntry {
         hashlock: format!("0x{}", hex::encode(Keccak256::digest([index; 32]))),
         description: None,
@@ -79,6 +79,14 @@ pub(super) fn run_case(
     workers: usize,
     case: Case,
 ) -> (ResidentEntityResult, ResidentConsensusEngine, Vec<EntityId>) {
+    run_with_ack(workers, case, None)
+}
+
+pub(super) fn run_with_ack(
+    workers: usize,
+    case: Case,
+    signer: Option<&SigningIdentity>,
+) -> (ResidentEntityResult, ResidentConsensusEngine, Vec<EntityId>) {
     let hub = entity(&identity("hub"));
     // Deliberately reverse lexicographic peer order. Deadlines, not account ids,
     // decide which counterparty gets the last available dispute slot.
@@ -89,6 +97,7 @@ pub(super) fn run_case(
     peers.reverse();
     let mut entries = Vec::new();
     let mut seeds = Vec::new();
+    let mut rows = Vec::new();
     for (peer_index, peer) in peers.iter().enumerate() {
         let mut replica = AccountReplica::new(hub.clone(), account_state(&hub, peer)).unwrap();
         replica.set_clause_evaluator([0x77; 20]);
@@ -156,7 +165,7 @@ pub(super) fn run_case(
         } else {
             AccountConsensus::new(replica)
         };
-        if let Some(proposed) = case.withheld_resolve {
+        if let Some(proposed) = case.withheld_resolve.or(signer.map(|_| true)) {
             let entry = entries.last().unwrap();
             consensus
                 .admit_txs(
@@ -173,12 +182,22 @@ pub(super) fn run_case(
                 let result = propose_account_frame(
                     &mut consensus,
                     &identity("hub"),
-                    1_000,
+                    if signer.is_some() {
+                        TIMESTAMP + 1
+                    } else {
+                        1_000
+                    },
                     100,
                     &support::market(),
                 )
                 .unwrap();
-                assert!(matches!(result, ProposalOutcome::Proposed(_)));
+                let ProposalOutcome::Proposed(proposal) = result else {
+                    panic!("expected secret resolution proposal");
+                };
+                if let Some(signer) = signer {
+                    assert_eq!(entity(signer), *peer);
+                    rows.push(signed::ack_row(&hub, peer, signer, &consensus, &proposal));
+                }
                 assert!(consensus.pending().is_some());
             } else {
                 assert_eq!(consensus.mempool().len(), 1);
@@ -255,6 +274,15 @@ pub(super) fn run_case(
     let nonces = state.entity_command_nonces.clone();
     let root = accounts.accounts_root();
     let mut request = wake_request(&hub, root, jobs, 1);
+    if !rows.is_empty() {
+        request
+            .operations
+            .push(ResidentEntityOperation::AccountRange {
+                start: 0,
+                len: rows.len(),
+            });
+        request.inbound.rows = rows;
+    }
     if case.manual_prepare {
         request.operations.push(ResidentEntityOperation::Local(vec![
             AdmittedLocalEntityTx {
