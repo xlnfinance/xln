@@ -77,6 +77,7 @@ export function Receive() {
 	const [amountText, setAmountText] = useState('');
 	const [description, setDescription] = useState('');
 	const [accountId, setAccountId] = useState('');
+	const [copyRefused, setCopyRefused] = useState(false);
 	const meta = getTokenMeta(tokenId);
 	const jurisdictionId = jurisdictionRef(wallet.frame);
 	const intent = useMemo(
@@ -102,7 +103,8 @@ export function Receive() {
 	}, [intent, amount]);
 
 	const shareLink = async (): Promise<void> => {
-		if (await copy(link, 'Payment link')) useTourObservations.setState({ sharedLink: { entityId, amount } });
+		setCopyRefused(!await copy(link, 'Payment link'));
+		useTourObservations.setState({ sharedLink: { entityId, amount } });
 	};
 
 	return (
@@ -123,6 +125,9 @@ export function Receive() {
 					<button type="button" className="btn primary" style={{ width: '100%' }} onClick={() => void shareLink()} data-testid="receive-copy-link" data-href={link}>
 						<Icon name="link" size={14} /> Copy payment link
 					</button>
+					{copyRefused ? (
+						<input className="input mono" readOnly aria-label="Payment link, copy it by hand" value={link} onFocus={event => event.currentTarget.select()} data-testid="receive-link-text" />
+					) : null}
 					<p className="note" style={{ marginTop: 10 }}>
 						The link opens this wallet in any browser with the payee, amount and note filled in. The payer only confirms.
 					</p>

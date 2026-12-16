@@ -10,7 +10,6 @@ import { ManageSheet, type AccountManagePreview, type ManageTab } from '../compo
 import { FrameHistory } from '../components/account/FrameHistory';
 import { useApp } from '../runtime/store';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
-import { usdOf } from '../runtime/financial/prices';
 import { sendEntityTxs } from '../runtime/tx';
 import { formatMoney, formatUsd, parseAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
@@ -324,10 +323,6 @@ export function AccountDetail() {
 									<div className="kv">
 										<span className="k">Their debt covered by collateral</span>
 										<span className="v num" style={{ color: safety.securedUsd > 0 ? 'var(--coll)' : undefined }}>{formatUsd(safety.securedUsd)}</span>
-									</div>
-									<div className="kv">
-										<span className="k">Collateral you posted</span>
-										<span className="v num">{formatUsd(account.tokens.reduce((sum, token) => sum + usdOf(token.tokenId, token.derived.outCollateral), 0))}</span>
 									</div>
 									<div className="kv">
 										<span className="k">You owe</span>

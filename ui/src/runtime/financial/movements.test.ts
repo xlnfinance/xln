@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { buildRuntimeActivityEvents } from '@xln/core/node/api/public/activity-history';
-import { walletMovements } from './movement-projection';
+import { PAYMENT_FAILED_DETAIL, walletMovements } from './movement-projection';
 
 const swap = (type: 'swap' | 'cross_swap'): RuntimeActivityEvent => ({
   id: 'order-event', height: 7, timestamp: 1000, kind: 'offchain', type,
@@ -116,7 +116,7 @@ test('an inbound receipt cannot settle a forwarded payment or the sending leg of
 test('failure supplies the state and evidence frame even in the presence of a terminal receipt', () => {
   const failed = htlcEvent({ rawType: 'HtlcFailed', status: 'failed', subtitle: 'deadline', height: 8, timestamp: 800 });
   expect(walletMovements([htlcEvent({}), failed], 'self', ['hub'])[0]).toMatchObject({
-    tone: 'failed', state: 'failed', detail: 'deadline', height: 8, timestamp: 800,
+    tone: 'failed', state: 'failed', detail: PAYMENT_FAILED_DETAIL, height: 8, timestamp: 800,
   });
 });
 

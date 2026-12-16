@@ -22,5 +22,5 @@ test('the exact-quote 2/1 ladder matches the Rust orderbook sweep', () => {
   });
   expect(result.tradeQtySum).toBe('1000');
   expect(result.activeOrders).toBe(0);
-  expect(result.bookRoot).toBe('0xc9bcfbea512b2cf6bef746573f631fb5');
+  expect(result.bookRoot).toBe('0xc9bcfbea512b2cf6bef746573f631fb5c1b876a01f3f927065dc6a98b1319fe0');
 });

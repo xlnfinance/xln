@@ -237,10 +237,10 @@ export function Sovereignty() {
 						</button>
 						<button type="button" className="btn" style={{ marginTop: 12 }} onClick={exportEvidence} disabled={exporting || !seed || !getEmbeddedEnv()} data-testid="evidence-export">
 							<Icon name="shield" size={15} />
-							{exporting ? 'Saving backup…' : 'Save encrypted backup'}
+							{exporting ? 'Saving…' : 'Save backup file'}
 						</button>
 						<p className="note" style={{ marginTop: 8 }}>
-							Keep a current copy off this device. Restore it with your recovery phrase on a fresh browser profile to recover signed accounts and enforce their claims.
+							The file is encrypted. Keep a current copy off this device. To restore on another device, enter {vault?.kind === 'brainvault' ? 'the same name, passphrase and level' : 'your recovery phrase'} and choose this file.
 						</p>
 						{exportError && <div role="alert" className="note"><ErrorText message={exportError} /></div>}
 					</div>

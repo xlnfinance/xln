@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { HOME, PageHead } from '../components/PageHead';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Bar, type BarSegment } from '../components/Bars';
 import { Icon } from '../components/Icons';
 import { PendingBatch } from '../components/PendingBatch';
@@ -133,7 +133,7 @@ export function Move() {
 	// Money the hub owes on credit can be spent but has nothing on chain to withdraw.
 	const credit = wallet.accounts
 		.filter(account => from !== 'account' || account.counterpartyId === sourceAccountId)
-		.map(account => ({ label: account.label, owed: account.tokens.find(token => token.tokenId === tokenId)?.derived.outPeerCredit ?? 0n }))
+		.map(account => ({ id: account.counterpartyId, label: account.label, owed: account.tokens.find(token => token.tokenId === tokenId)?.derived.outPeerCredit ?? 0n }))
 		.find(entry => entry.owed > 0n);
 	const targetAccount = recipientId === wallet.entityId
 		? accounts.find(account => account.counterpartyId === intent.targetHubId) ?? null
@@ -301,7 +301,8 @@ export function Move() {
 
 					{credit && (available === 0n || amount > available) ? (
 						<p className="note" data-testid="move-credit-note">
-							Only backed money can be withdrawn: {credit.label} owes you {formatMoney(credit.owed, meta.decimals)} {meta.symbol} that is not backed on chain yet. You can still spend it.
+							Only backed money can be withdrawn: {credit.label} owes you {formatMoney(credit.owed, meta.decimals)} {meta.symbol} that is not backed on chain yet. You can still spend it, or{' '}
+							<Link to={`/accounts/${credit.id}`}>ask {credit.label} to cover it</Link> and then withdraw.
 						</p>
 					) : null}
 

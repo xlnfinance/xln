@@ -1,6 +1,7 @@
 import { observeTourPayment } from '../../tour/observations';
 import { useReceipts } from './receipt-state';
 import { routeTimings } from './route-timings';
+import { PAYMENT_FAILED_DETAIL } from './movement-projection';
 import type { RuntimeAdapterFrameReceiptResponse } from '@xln/core/node/api/runtime-adapter/types';
 import {
 	createPaymentTerminalMonitor,
@@ -58,8 +59,7 @@ export function startPaymentTerminal(): () => void {
 			routeTimings.terminal(event);
 			observeTourPayment(event);
 			if (event.name === 'HtlcFailed') {
-				const reason = String(event.data['reason'] || event.data['error'] || '').trim();
-				useApp.getState().toast(reason ? `Payment failed: ${reason}` : 'Payment failed', 'danger');
+				useApp.getState().toast(`Payment failed. ${PAYMENT_FAILED_DETAIL}`, 'danger');
 				return;
 			}
 			useReceipts.getState().show(event);

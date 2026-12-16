@@ -110,12 +110,14 @@ function moneyTitle(event: RuntimeActivityEvent, kind: MovementKind): string | n
 	return MONEY_TITLES[event.rawType] ?? null;
 }
 
+/** A failed payment released its lock, so the one thing the payer must know is that the money is back. */
+export const PAYMENT_FAILED_DETAIL = 'It did not reach the recipient, who may be offline. The money stays with you.';
+
 function paymentTone(events: RuntimeActivityEvent[], settled: RuntimeActivityEvent | undefined):
 	{ tone: MovementTone; state: string; detail: string; evidence?: RuntimeActivityEvent } {
 	const failed = events.find(event => /fail|reject|error|timeout/.test(String(event.status || '').toLowerCase()));
 	if (failed) {
-		const reason = String(failed.subtitle || '').trim();
-		return { tone: 'failed', state: 'failed', detail: /^(htlc resolved|failed)$/i.test(reason) ? '' : reason, evidence: failed };
+		return { tone: 'failed', state: 'failed', detail: PAYMENT_FAILED_DETAIL, evidence: failed };
 	}
 	if (settled) return { tone: 'settled', state: 'settled', detail: '', evidence: settled };
 	return { tone: 'inflight', state: 'in flight', detail: '' };
