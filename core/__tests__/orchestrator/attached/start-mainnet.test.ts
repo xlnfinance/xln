@@ -60,7 +60,9 @@ test('a missing, shared or malformed secret stops the start and is never created
     rmSync(path);
     expect(start(plan).err, name).toContain(`MAINNET_PRIVATE_PATH_REQUIRED:${path}`);
     expect(readdirSync(secrets), name).not.toContain(name);
-    writeFileSync(path, `${secretValue(name)}\n`, { mode: 0o644 });
+    writeFileSync(path, `${secretValue(name)}\n`, { mode: 0o600 });
+    // A restrictive process umask masks group and other bits on creation.
+    chmodSync(path, 0o644);
     expect(start(plan).err, name).toContain(`MAINNET_PRIVATE_PATH_REQUIRED:${path}`);
     writeFileSync(path, 'short\n');
     chmodSync(path, 0o600);

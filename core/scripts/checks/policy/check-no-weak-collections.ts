@@ -80,6 +80,22 @@ function findViolations(rel: string, text: string): Violation[] {
   return violations;
 }
 
+// Standalone design concepts may bundle browser dependencies for offline use.
+// A directory name alone never exempts local code. Compare the complete bytes
+// with an installed frontend build, and keep scanning if it is unavailable.
+async function isVendorBuild(rel: string, bytes: Buffer): Promise<boolean> {
+  if (!rel.startsWith('design/') || !rel.includes('/vendor/')) return false;
+  const file = path.basename(rel);
+  const name = /^([a-z0-9_-]+)\./.exec(file)?.[1];
+  if (!name) return false;
+  const installed = path.join(ROOT, 'frontend/node_modules', name, 'build', file);
+  try {
+    return bytes.equals(await promises.readFile(installed));
+  } catch {
+    return false;
+  }
+}
+
 async function main(): Promise<void> {
   const files: string[] = [];
   for (const root of SCAN_ROOTS) {
@@ -92,8 +108,9 @@ async function main(): Promise<void> {
 
   const violations: Violation[] = [];
   for (const rel of files.map(toRel).filter(isCodeFile).filter((file) => !shouldSkip(file))) {
-    const text = await promises.readFile(path.join(ROOT, rel), 'utf8');
-    violations.push(...findViolations(rel, text));
+    const bytes = await promises.readFile(path.join(ROOT, rel));
+    if (await isVendorBuild(rel, bytes)) continue;
+    violations.push(...findViolations(rel, bytes.toString('utf8')));
   }
 
   if (violations.length > 0) {

@@ -50,7 +50,8 @@ evidence never authorizes real-funds activation.
   workers and 27.777 s with eight (718–720/s, target 10,000/s). The one-second
   10,000-pair burst took 7.534 s to settle. It cannot certify a 20 s rate. The local Rust
   target of 5,000 completed trades/s remains unverified. Reproduce [live and replay runs](docs/parallel.md#7-commands)
-  separately. The live H1 launcher currently supports TS only.
+  separately. The local same-J HLT can also run Rust H1.
+  Compare the full native WAL in both engines, including the reconnect interval.
 - Architecture type-tightening wave (post-v1.1 zero-hurry refactor): expand branded IDs (`B1`),
   eliminate optional fields on `EntityState` (`B2`, state-root change) and schema-derived `AccountTx`/
   `EntityTx` unified hashing (`A3`, consensus-hash change), split `RuntimeReplica` (`B3`), unify
@@ -67,8 +68,8 @@ A candidate is publishable only after all of the following are green on the same
 and the independent contract/runtime audit reports no blocker:
 
 - `bun run check`
-- `bun run gate:release` (all 45 steps from step 1)
-- `bun run gate:mainnet` (includes 1h uninterrupted soak + native TRON)
+- `bun run gate:release` (all 47 steps from step 1)
+- `bun run gate:mainnet` (all 10 stages including 100k scale, 1h uninterrupted soak and native TRON)
 - post-deploy `bun run prod:health`
 - green unit tests, deterministic scenarios and React + Svelte browser E2E on the same bytes
 

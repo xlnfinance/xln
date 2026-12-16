@@ -154,8 +154,23 @@ export const buildMainnetPreflightSteps = (
   return steps;
 };
 
-export const completedMainnetPreflightVerdict = (releasePathsDirty: boolean) =>
-  releasePathsDirty ? 'MAINNET_PREFLIGHT_DIAGNOSTIC_ONLY' : 'MAINNET_PREFLIGHT_PASS';
+// A clean operator preflight may succeed without certifying both heavy stages.
+// Keep the existing full-gate marker exclusive to complete, clean runs.
+export const completedMainnetPreflightVerdict = (
+  releasePathsDirty: boolean,
+  options: Pick<MainnetPreflightArgs, 'includeSoak' | 'includeScale'>,
+  results: readonly Omit<GateStepResult<MainnetPreflightStep>, 'durationMs'>[],
+) => {
+  const plan = buildMainnetPreflightSteps(options);
+  if (results.length !== plan.length || plan.some((step, index) => {
+    const result = results[index];
+    return !result || result.category !== step.category || result.name !== step.name ||
+      result.command !== step.command || result.timeoutMs !== step.timeoutMs ||
+      result.status !== 'pass' || result.code !== 0;
+  })) throw new Error('MAINNET_PREFLIGHT_STEP_EVIDENCE_INVALID');
+  if (releasePathsDirty) return 'MAINNET_PREFLIGHT_DIAGNOSTIC_ONLY';
+  return options.includeScale && options.includeSoak ? 'MAINNET_PREFLIGHT_PASS' : 'MAINNET_PREFLIGHT_PARTIAL';
+};
 
 const writeReport = (path: string, payload: unknown): void => {
   mkdirSync(dirname(path), { recursive: true });
@@ -224,6 +239,7 @@ const main = async (): Promise<void> => {
   let evidence: NativeTronEvidence | undefined;
   let results: readonly GateStepResult<MainnetPreflightStep>[] = [];
   let childEnv: NodeJS.ProcessEnv;
+  let verdict: ReturnType<typeof completedMainnetPreflightVerdict>;
   try {
     const { firstRed } = await runGateSteps(steps, {
       label: step => `mainnet:${step.category}:${step.name}`,
@@ -255,6 +271,7 @@ const main = async (): Promise<void> => {
     if (!evidence) throw new Error('NATIVE_TRON_EVIDENCE_MISSING');
     checkSource();
     verifyNativeTronEvidence(stand, evidence, source);
+    verdict = completedMainnetPreflightVerdict(report.dirty, args, results);
   } catch (error) {
     writeReport(args.outPath, {
       ...report, verdict: 'MAINNET_PREFLIGHT_FAIL', results, nativeEvidence: evidence,
@@ -262,7 +279,6 @@ const main = async (): Promise<void> => {
     });
     throw error;
   }
-  const verdict = completedMainnetPreflightVerdict(report.dirty);
   writeReport(args.outPath, {
     ...report, verdict, results, nativeEvidence: evidence, finishedAt: new Date().toISOString(),
   });

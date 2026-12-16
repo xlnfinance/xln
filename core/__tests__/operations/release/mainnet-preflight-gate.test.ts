@@ -107,9 +107,38 @@ test('mainnet gate children get a fresh cleanup scope and the native child gets 
   }
 });
 
-test('a completed dirty diagnostic cannot certify the committed candidate', () => {
-  expect(completedMainnetPreflightVerdict(true)).toBe('MAINNET_PREFLIGHT_DIAGNOSTIC_ONLY');
-  expect(completedMainnetPreflightVerdict(false)).toBe('MAINNET_PREFLIGHT_PASS');
+test('only a clean gate with both heavy stages receives the full pass marker', () => {
+  for (const includeScale of [false, true]) {
+    for (const includeSoak of [false, true]) {
+      const options = { includeScale, includeSoak };
+      const results = buildMainnetPreflightSteps(options).map(step => ({
+        ...step, status: 'pass' as const, code: 0,
+      }));
+      expect(results).toHaveLength(8 + Number(includeScale) + Number(includeSoak));
+      expect(completedMainnetPreflightVerdict(true, options, results)).toBe('MAINNET_PREFLIGHT_DIAGNOSTIC_ONLY');
+      expect(completedMainnetPreflightVerdict(false, options, results)).toBe(
+        includeScale && includeSoak ? 'MAINNET_PREFLIGHT_PASS' : 'MAINNET_PREFLIGHT_PARTIAL',
+      );
+    }
+  }
+});
+
+test('full gate rejects missing, duplicated or failed stage evidence even with both flags', () => {
+  const options = { includeScale: true, includeSoak: true };
+  const results = buildMainnetPreflightSteps(options).map(step => ({
+    ...step, status: 'pass' as const, code: 0,
+  }));
+  for (const invalid of [
+    results.slice(0, -2),
+    results.map(row => row.category === 'native' ? { ...row, name: 'unexpected workflow' } : row),
+    results.map(row => row.category === 'soak' ? { ...row, command: 'true' } : row),
+    results.map(row => row.category === 'soak' ? { ...row, category: 'scale' as const } : row),
+    results.map(row => row.category === 'native' ? { ...row, status: 'fail' as const } : row),
+    results.map(row => row.category === 'scale' ? { ...row, code: 124 } : row),
+  ]) {
+    expect(() => completedMainnetPreflightVerdict(false, options, invalid))
+      .toThrow('MAINNET_PREFLIGHT_STEP_EVIDENCE_INVALID');
+  }
 });
 
 test('canonical mainnet package gate always includes soak and scale evidence', () => {
