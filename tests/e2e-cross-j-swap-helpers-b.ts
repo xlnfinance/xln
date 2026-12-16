@@ -604,6 +604,37 @@ export async function readHubCrossDeltas(
   );
 }
 
+/** Independent fee oracle: signed committed requests of the interval, never the balance delta under test. */
+export async function signedRebalanceFees(
+  page: Page,
+  entityId: string,
+  hubId: string,
+  before: { currentHeight: number },
+  after: { currentHeight: number },
+  tokenId: number,
+): Promise<bigint[]> {
+  const fees = await page.evaluate(
+    async ({ entityId, hubId, fromHeight, throughHeight, tokenId }) => {
+      const runtime = window as CrossRuntimeWindow;
+      const env = runtime.__xln?.env();
+      const api = await runtime.__xln?.xln();
+      if (!env || !api) throw new Error('COMMITTED_ACCOUNT_HISTORY_UNAVAILABLE');
+      const frames = await api.readPersistedAccountFrameHistory(env, entityId, hubId, throughHeight - fromHeight, {
+        maxAccountHeight: throughHeight,
+      });
+      const txs = frames.filter(frame => frame.height > fromHeight).flatMap(frame => frame.accountTxs);
+      if (txs.some(tx => tx.type === 'rebalance_refund')) throw new Error('UNEXPECTED_REBALANCE_REFUND');
+      return txs.flatMap(tx =>
+        tx.type === 'request_collateral' && (tx.data.feeTokenId ?? tx.data.tokenId) === tokenId
+          ? [tx.data.feeAmount.toString()]
+          : [],
+      );
+    },
+    { entityId, hubId, fromHeight: before.currentHeight, throughHeight: after.currentHeight, tokenId },
+  );
+  return fees.map(BigInt);
+}
+
 export function expectCrossTransfer(
   before: CrossDeltaSnapshot,
   after: CrossDeltaSnapshot,
@@ -617,10 +648,12 @@ export function expectCrossTransfer(
   expect(feeAmount, `${label} fee must not be negative`).toBeGreaterThanOrEqual(0n);
   expect(feeAmount, `${label} fee must not consume the transfer`).toBeLessThan(amount);
   const senderIsLeft = direction === 'spend' ? ownerIsLeft : !ownerIsLeft;
+  // The owner pays the fee on both legs: on top of what it spends, out of what it receives.
+  const moved = direction === 'spend' ? amount + feeAmount : amount - feeAmount;
   expect(
     BigInt(after.offdelta) - BigInt(before.offdelta),
     `${label} must apply the exact canonical offdelta movement net of its signed fee`,
-  ).toBe(deriveTransferOffdeltaChange(senderIsLeft, amount - feeAmount));
+  ).toBe(deriveTransferOffdeltaChange(senderIsLeft, moved));
   expect({ leftHold: after.leftHold, rightHold: after.rightHold }, `${label} must clear both bilateral holds`).toEqual({
     leftHold: '0',
     rightHold: '0',
