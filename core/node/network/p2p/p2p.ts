@@ -1278,7 +1278,10 @@ export class RuntimeP2P {
     this.updateConfig({ gossipPollMs: GOSSIP_POLL_MS });
   }
 
-  async syncProfiles(): Promise<boolean> {
+  /** The seed page lists hubs only, so a peer whose Accounts may have changed is asked for by name. */
+  async syncProfiles(entityIds: readonly string[] = []): Promise<boolean> {
+    const client = this.getActiveClient();
+    if (client) this.requestProfileIds(client, entityIds.map(normalizeId));
     return this.fetchProfilesWithRetry([]);
   }
 

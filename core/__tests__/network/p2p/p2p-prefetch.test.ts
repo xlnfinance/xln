@@ -59,6 +59,17 @@ test('concurrent exact profile misses share one relay fetch cohort', async () =>
   expect(p2p.profileFetches.size).toBe(0);
 });
 
+test('a quote asks for the known recipient by name, because the seed page lists hubs only', async () => {
+  const p2p = Object.create(RuntimeP2P.prototype) as RuntimeP2P & Record<string, any>;
+  const requests: unknown[] = [];
+  p2p.runtimeId = SOURCE_RUNTIME_ID;
+  p2p.getActiveClient = () => ({ sendGossipRequest: (_to: string, request: unknown) => requests.push(request) });
+  p2p.fetchProfilesWithRetry = async () => true;
+
+  expect(await p2p.syncProfiles([TARGET_ENTITY_ID.toUpperCase().replace('0X', '0x')])).toBe(true);
+  expect(requests).toEqual([{ ids: [TARGET_ENTITY_ID] }]);
+});
+
 const envelopeFor = (input: RoutedEntityInput): RuntimeEntityInputsEnvelope => ({
   sourceRuntimeId: SOURCE_RUNTIME_ID,
   sourceSignature: `0x${'11'.repeat(65)}`,

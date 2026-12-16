@@ -374,7 +374,10 @@ const proxyAnyHubGet = async (
         error: errorMessage(error),
       })), { status: 400, headers: CORS_JSON_HEADERS });
     }
-    const requestedHubId = String(parsedEndpoint.searchParams.get('hubEntityId') || '').trim().toLowerCase();
+    // Only the Hub that runs an Entity knows its chain.
+    const requestedHubId = String(
+      parsedEndpoint.searchParams.get('hubEntityId') || parsedEndpoint.searchParams.get('entityId') || '',
+    ).trim().toLowerCase();
     const child = requestedHubId ? deps.getHubChildByEntityId(requestedHubId) : deps.getHealthyHub();
     if (!child) {
       return new Response(safeStringify(requestedHubId

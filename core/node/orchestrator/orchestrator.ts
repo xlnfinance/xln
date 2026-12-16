@@ -1953,7 +1953,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
     if (metadataResponse) return metadataResponse;
 
     if (pathname === '/api/tokens' && request.method === 'GET') {
-      return await proxyAnyHubRequest(request, `${pathname}${url.search}`);
+      return await proxyAnyHubGet(request, `${pathname}${url.search}`);
     }
 
     if (pathname === '/api/watchtower-proxy' && (request.method === 'GET' || request.method === 'POST' || request.method === 'PUT')) {
