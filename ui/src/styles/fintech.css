@@ -111,7 +111,7 @@
 	font-weight: 650;
 	color: var(--display);
 	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 }
 
 .frame-live-pill {

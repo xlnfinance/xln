@@ -4,6 +4,8 @@ import { useAdapterRead, type ReadState } from './hooks';
 import { useApp } from './store';
 import { peekXLN } from './xln-loader';
 import { usdOf } from './financial/prices';
+import { nativeGasAsset } from './financial/move';
+import { getAssetValueUsd } from '@xln/frontend/lib/components/Entity/assets/entity-asset-values';
 import { walletTokenTotals } from './financial/token-totals';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { disputeView, settlementView, type AccountDoc, type DisputePhase, type SettlementPhase } from './financial/manage';
@@ -57,8 +59,11 @@ export type TokenTotals = {
 	onchain: bigint;
 	reserve: bigint;
 	pending: bigint;
-	/** Positive Account positions plus unresolved on-chain debts owed to us. */
+	/** Positive Account positions. Unpaid post-dispute claims are reported separately. */
 	receivable: bigint;
+	accountAvailable: bigint;
+	inDispute: bigint;
+	awaitingRepayment: bigint;
 	/** The part of `receivable` backed by collateral on-chain. */
 	secured: bigint;
 	/** The part of `receivable` backed by nothing but the counterparty's signature. */
@@ -100,6 +105,9 @@ export type WalletView = {
 		reserve: number;
 		pending: number;
 		receivable: number;
+		accountAvailable: number;
+		inDispute: number;
+		awaitingRepayment: number;
 		secured: number;
 		risk: number;
 		owed: number;
@@ -167,7 +175,7 @@ export function projectAccountView(
 		label: displayEntityName(names, counterpartyId),
 		isHub: hubs.has(counterpartyId),
 		tokens,
-		disputed: Boolean(doc.activeDispute) || String(doc.status || '').toLowerCase() === 'disputed',
+		disputed: dispute.phase !== 'none',
 		dispute: dispute.phase,
 		settlement: settlementView(doc, isLeft)?.phase ?? 'none',
 		frameHeight: Number(doc.currentFrame?.height ?? 0),
@@ -238,10 +246,16 @@ export function useWallet(entityId: string | null): WalletView {
 
 		const paybookFeesEarned = core?.paybook?.feesEarned ?? 0n;
 		const usd = {
-			onchain: 0,
+			// Native gas is not an ERC-20 row and must never be added to the wrapped token.
+			onchain: externalWallet?.native != null
+				? getAssetValueUsd(externalWallet.native, nativeGasAsset(externalWallet.chainId))
+				: 0,
 			reserve: 0,
 			pending: 0,
 			receivable: 0,
+			accountAvailable: 0,
+			inDispute: 0,
+			awaitingRepayment: 0,
 			secured: 0,
 			risk: 0,
 			owed: 0,
@@ -256,17 +270,20 @@ export function useWallet(entityId: string | null): WalletView {
 			usd.reserve += usdOf(total.tokenId, total.reserve);
 			usd.pending += usdOf(total.tokenId, total.pending);
 			usd.receivable += usdOf(total.tokenId, total.receivable);
+			usd.accountAvailable += usdOf(total.tokenId, total.accountAvailable);
+			usd.inDispute += usdOf(total.tokenId, total.inDispute);
+			usd.awaitingRepayment += usdOf(total.tokenId, total.awaitingRepayment);
+			usd.sendCapacity += usdOf(total.tokenId, total.sendCapacity);
+			usd.receiveCapacity += usdOf(total.tokenId, total.receiveCapacity);
 			usd.secured += usdOf(total.tokenId, total.secured);
 			usd.risk += usdOf(total.tokenId, total.risk);
 			usd.owed += usdOf(total.tokenId, -total.owed);
 		}
 		usd.net = usd.onchain + usd.reserve + usd.receivable - usd.owed;
 		for (const account of accounts) {
+			if (account.disputed || account.isHub) continue;
 			for (const token of account.tokens) {
-				if (account.disputed) continue;
-				usd.sendCapacity += usdOf(token.tokenId, token.derived.outCapacity);
-				usd.receiveCapacity += usdOf(token.tokenId, token.derived.inCapacity);
-				if (!account.isHub && token.signed !== 0n) {
+				if (token.signed !== 0n) {
 					const absPos = token.signed > 0n ? token.signed : -token.signed;
 					const unsecuredPart = token.signed > 0n
 						? (token.derived.outPeerCredit < absPos ? token.derived.outPeerCredit : absPos)

@@ -1,5 +1,6 @@
-import { accountNetBalance } from '#lib/utils/ui/accountBalance.ts';
-import type { AccountReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
+import { accountFunds, accountNetBalance } from '#lib/utils/ui/accountBalance.ts';
+import type { AccountReadView, EntityReadState } from '#lib/components/Entity/core/entity-panel-types.ts';
+import { accountPaymentsFrozen } from '../account/account-dispute-view';
 
 import { ZeroAddress } from 'ethers';
 import type { FrontendXlnFunctions } from '#lib/stores/xlnStore.ts';
@@ -22,6 +23,10 @@ export type ExternalTokenValueInput = {
 };
 
 export type AccountPortfolioData = {
+  available: number;
+  hasOpenDispute: boolean;
+  disputed: number;
+  awaitingRepayment: number;
   outbound: number;
   inbound: number;
   outCollateral: number;
@@ -122,7 +127,7 @@ export function getExternalTokenValueUsd(token: ExternalTokenValueInput): number
 }
 
 export function calculatePortfolioValueUsd(
-  reserves: Map<number | string, bigint>,
+  reserves: ReadonlyMap<number | string, bigint>,
   getTokenInfo: (tokenId: number) => AssetTokenInfo,
 ): number {
   let total = 0;
@@ -152,6 +157,10 @@ export function createEntityAssetValueFormatters(input: {
 
 function emptyAccountPortfolioData(): AccountPortfolioData {
   return {
+    available: 0,
+    hasOpenDispute: false,
+    disputed: 0,
+    awaitingRepayment: 0,
     outbound: 0,
     inbound: 0,
     outCollateral: 0,
@@ -163,15 +172,24 @@ function emptyAccountPortfolioData(): AccountPortfolioData {
 
 export function buildAccountPortfolioData(options: {
   accounts: ReadonlyMap<string, AccountReadView> | undefined;
+  debtTotals?: EntityReadState['debtTotals'];
   localEntityId: string;
   deriveDelta: FrontendXlnFunctions['deriveDelta'] | undefined;
   getTokenInfo: (tokenId: number) => AssetTokenInfo;
 }): AccountPortfolioData {
   const out = emptyAccountPortfolioData();
+  // An unpaid judgment is a possible recovery. Only our own liability affects net worth.
+  if (options.debtTotals) {
+    out.awaitingRepayment = calculatePortfolioValueUsd(options.debtTotals.incoming, options.getTokenInfo);
+    out.total -= calculatePortfolioValueUsd(options.debtTotals.outgoing, options.getTokenInfo);
+  }
   if (!isMapLike(options.accounts)) return out;
 
   for (const [counterpartyId, account] of options.accounts.entries()) {
     out.count++;
+    const frozen = accountPaymentsFrozen(account);
+    const closed = account.status === 'disputed' && !account.activeDispute;
+    if (frozen && !closed) out.hasOpenDispute = true;
     if (!account.state.deltas) continue;
 
     for (const [tokenId, delta] of account.state.deltas.entries()) {
@@ -182,8 +200,12 @@ export function buildAccountPortfolioData(options: {
       const derived = options.deriveDelta?.(delta, isLeftEntity);
       if (!derived) continue;
 
-      if (account.status === 'active' && !account.activeDispute && derived.outCapacity > 0n) out.outbound += getAssetValueUsd(derived.outCapacity, info, symbol);
-      if (account.status === 'active' && !account.activeDispute && derived.inCapacity > 0n) out.inbound += getAssetValueUsd(derived.inCapacity, info, symbol);
+      const funds = accountFunds(derived, frozen);
+      out.available += getAssetValueUsd(funds.available, info, symbol);
+      if (!closed) out.disputed += getAssetValueUsd(funds.disputed, info, symbol);
+      if (!frozen && derived.outCapacity > 0n) out.outbound += getAssetValueUsd(derived.outCapacity, info, symbol);
+      if (!frozen && derived.inCapacity > 0n) out.inbound += getAssetValueUsd(derived.inCapacity, info, symbol);
+      // J-finality already clears settled rows. An older winning proof can leave other collateral on chain.
       out.total += getAssetValueUsd(accountNetBalance(derived), info, symbol);
       if (derived.outCollateral > 0n) out.outCollateral += getAssetValueUsd(derived.outCollateral, info, symbol);
       if (derived.outOwnCredit > 0n) out.outOurCredit += getAssetValueUsd(derived.outOwnCredit, info, symbol);

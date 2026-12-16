@@ -7,6 +7,7 @@
   import type { ViewTab } from './entity-panel-routing';
   import { walletHelp } from '#lib/utils/ui/walletHelp.ts';
   import LendingBalance from '../assets/lending/LendingBalance.svelte';
+  import type { AccountPortfolioData } from '../assets/entity-asset-values';
   import type { SignedLendingAccount } from '#lib/utils/ui/lendingBalance.ts';
 
   type JurisdictionBadge = {
@@ -36,7 +37,8 @@
   export let netWorth = 0;
   export let lendingAccounts: readonly SignedLendingAccount[] = [];
   export let getAssetValue: (token: number, amount: bigint) => number;
-  export let availableToPay = 0;
+  export let accountsData: AccountPortfolioData;
+  export let partialBalance: boolean;
   export let tabs: TopTab[] = [];
   export let activeTab: ViewTab = 'assets';
   export let pendingBatchCount = 0;
@@ -109,8 +111,15 @@
   </div>
   <div class="hero-right">
     <LendingBalance entityId={tab.entityId} accounts={lendingAccounts} walletBalance={netWorth} {getAssetValue} {formatUsdExact} />
-    <div class="hero-label" title={walletHelp['balance']}>Total balance</div>
-    <div class="hero-label">Available to pay: {formatUsdExact(availableToPay)} · includes credit</div>
+    <div class="hero-label" title={walletHelp['balance']}>{partialBalance ? 'Partial balance · loaded data only' : 'Total balance'}</div>
+    <div class="hero-label" data-testid="home-available">Available to send {formatUsdExact(accountsData.outbound)}</div>
+    <div class="hero-label">Own {formatUsdExact(accountsData.available)} · Credit {formatUsdExact(accountsData.outbound - accountsData.available)}</div>
+    {#if accountsData.hasOpenDispute}
+      <div class="hero-label" data-testid="home-in-dispute">In dispute {formatUsdExact(accountsData.disputed)}</div>
+    {/if}
+    {#if accountsData.awaitingRepayment > 0}
+      <div class="hero-label" data-testid="home-awaiting-repayment">Awaiting repayment {formatUsdExact(accountsData.awaitingRepayment)}</div>
+    {/if}
     <details><summary>Balance explained</summary><p>{walletHelp['balance']}</p></details>
   </div>
 </section>

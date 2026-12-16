@@ -130,8 +130,7 @@ export function Move() {
 		tokenAddress: externalRow?.tokenAddress ?? '',
 	};
 	const available = availableAt(from, wallet, tokenId, sourceAccountId, external);
-	// Money the hub owes on credit can be spent but has nothing on chain to withdraw.
-	const credit = wallet.accounts
+	const credit = accounts
 		.filter(account => from !== 'account' || account.counterpartyId === sourceAccountId)
 		.map(account => ({ id: account.counterpartyId, label: account.label, owed: account.tokens.find(token => token.tokenId === tokenId)?.derived.outPeerCredit ?? 0n }))
 		.find(entry => entry.owed > 0n);
@@ -301,8 +300,8 @@ export function Move() {
 
 					{credit && (available === 0n || amount > available) ? (
 						<p className="note" data-testid="move-credit-note">
-							Only backed money can be withdrawn: {credit.label} owes you {formatMoney(credit.owed, meta.decimals)} {meta.symbol} that is not backed on chain yet. You can still spend it, or{' '}
-							<Link to={`/accounts/${credit.id}`}>ask {credit.label} to cover it</Link> and then withdraw.
+							{credit.label} owes you {formatMoney(credit.owed, meta.decimals)} {meta.symbol} without collateral.{' '}
+							<Link to={`/accounts/${credit.id}`}>Ask {credit.label} to cover it</Link> before withdrawing.
 						</p>
 					) : null}
 

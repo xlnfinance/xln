@@ -92,7 +92,7 @@ import {
   encodeExternalEoaAsEntity,
   type MovePostSettleOp,
 } from "../../account/entity-action-txs";
-import { buildDisputedAccountViews } from "../../account/account-dispute-view";
+import { accountPaymentsFrozen, buildDisputedAccountViews } from "../../account/account-dispute-view";
 export let tab: Tab;
 export let hideHeader: boolean = false;
 export let showJurisdiction: boolean = true;
@@ -801,12 +801,14 @@ $: accountIds = replica?.state?.accounts ? Array.from(replica.state.accounts.key
 $: workspaceAccountIds = accountIds.filter((id) => {
   const account = replica?.state?.accounts?.get?.(id);
   if (!account) return false;
-  return String(account.status || "") !== "disputed";
+  return !accountPaymentsFrozen(account);
 });
-$: if (!workspaceAccountId || !accountIds.includes(workspaceAccountId)) {
-  workspaceAccountId = workspaceAccountIds[0] || accountIds[0] || "";
+// Configuration must retain the frozen account through dispute finality.
+$: selectableAccountIds = activeTab === "accounts" && accountWorkspaceTab === "configure" ? accountIds : workspaceAccountIds;
+$: if (!workspaceAccountId || !selectableAccountIds.includes(workspaceAccountId)) {
+  workspaceAccountId = workspaceAccountIds[0] || selectableAccountIds[0] || "";
 }
-$: firstFaucetAccountId = workspaceAccountIds[0] || accountIds[0] || "";
+$: firstFaucetAccountId = workspaceAccountIds[0] || "";
 $: if (assetWorkspaceTab === "move" && workspaceAccountIds.length > 0) {
   const token = selectedMoveTransferToken;
   if (moveFromEndpoint === "account" && token) {
@@ -894,6 +896,7 @@ let assetFaucetSubmitting = false;
 // External tokens (ERC20 balances held by signer EOA)
 let externalTokens: ExternalToken[] = [];
 let externalTokensLoading = true;
+let externalBalancesRead = false;
 let externalWalletSnapshotSource: ExternalWalletSnapshotSource | null = null;
 let faucetAssetSymbol = "USDC";
 let externalToReserveSymbol = "USDC";
@@ -1487,6 +1490,7 @@ async function fetchExternalTokens(forceSnapshot = false) {
     const jurisdiction = String(currentEntityJurisdictionName || "").trim();
     const fetchKey = `${owner}|${runtimeId}|${jurisdiction}`;
     externalTokensLoading = true;
+    externalBalancesRead = false;
     if (!signerId || !isAddress(owner)) {
       externalTokens = [];
       externalWalletSnapshotSource = null;
@@ -1550,6 +1554,7 @@ async function fetchExternalTokens(forceSnapshot = false) {
       } else if (entityId) {
         const snapshot = await requestExternalWalletSnapshot(resolveApiBase(), entityId, owner, tokenList, allowanceReads, jadapter);
         if (!snapshot) {
+          externalWalletSnapshotSource = null;
           externalTokensLoading = false;
           if (moveAllowanceRouteEnabled) moveAllowanceLoading = false;
           return;
@@ -1602,6 +1607,7 @@ async function fetchExternalTokens(forceSnapshot = false) {
           (Number.isSafeInteger(activeChainId) && isTronChainId(activeChainId)) ||
           jurisdictionNow.toLowerCase().includes("tron");
         externalWalletSnapshotSource = snapshotSource;
+        externalBalancesRead = true;
         externalTokens = sortExternalTokens([
           {
             symbol: isTronJurisdiction ? "TRX" : "ETH",
@@ -2460,7 +2466,7 @@ $: ({ formatAmount, formatApproxUsd, formatUsdExact, getAssetValue, getExternalV
 $: externalTotal = (() => {
   let total = 0;
   for (const token of externalTokens) {
-    if (token.balance > 0n) {
+    if (!token.readError && token.balance > 0n) {
       total += getExternalValue(token);
     }
   }
@@ -2469,12 +2475,18 @@ $: externalTotal = (() => {
 $: reservesTotal = calculatePortfolioValue(onchainReserves);
 $: accountsData = buildAccountPortfolioData({
   accounts: replica?.state?.accounts,
+  debtTotals: replica?.state.debtTotals,
   localEntityId: tab.entityId,
   deriveDelta: activeXlnFunctions?.deriveDelta,
   getTokenInfo,
 });
 $: disputedAccounts = buildDisputedAccountViews(replica?.state?.accounts);
 $: netWorth = externalTotal + reservesTotal + accountsData.total;
+$: accountPage = displayProjectionFrame?.activeEntity?.accounts;
+$: partialBalance = !activeXlnFunctions?.deriveDelta || !replica?.state.debtTotals ||
+  !accountPage || (accountPage.totalItems ?? accountPage.items.length) !== accountsData.count ||
+  Boolean(accountPage.nextCursor || accountPage.prevCursor || accountPage.pageIndex || accountPage.summary?.hasMore) ||
+  !externalBalancesRead || !externalTokens.length || externalTokens.some(token => token.readError);
 $: lendingAccounts = Array.from(replica?.state.accounts?.values() ?? []);
 $: entityActivityRows = buildEntityActivityRows({
   replica,
@@ -2656,7 +2668,7 @@ $: if (typeof window !== "undefined") {
         {tab} {userModeHeader} {avatar}
         {activeXlnFunctions} {entityJurisdictionBadge} {heroDisplayName}
         {allowHeaderAddRuntime} {headerRuntimeAddLabel} {currentEntityValue}
-        {copiedMetaField} {netWorth} availableToPay={accountsData.outbound} {tabs}
+        {copiedMetaField} {netWorth} {partialBalance} {accountsData} {tabs}
         {lendingAccounts} {getAssetValue}
         {activeTab} {pendingBatchCount} {formatUsdExact}
         {copyMetaValue} {selectTopLevelTab} {handleHeaderAddRuntime}

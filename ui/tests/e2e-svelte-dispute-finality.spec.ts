@@ -83,6 +83,8 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
     await page.getByTestId('configure-dispute-prepare').click();
     await page.getByTestId('settle-sign-broadcast').click();
     await expect.poll(async () => (await state(page)).dispute?.observedOnChain, WAIT).toBe(true);
+    await expect(page.getByTestId('home-in-dispute')).toHaveText('In dispute $100.00', WAIT);
+    await expect(page.getByTestId('home-available')).toHaveText('Available to send $0.00');
     const started = await state(page);
     if (!started.dispute) throw new Error('SVELTE_DISPUTE_START_MISSING');
     await expect(page.getByTestId('configure-dispute-finalize')).toBeDisabled();
@@ -90,7 +92,7 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
     await provider.send('evm_setNextBlockTimestamp', [deadline]);
     await provider.send('evm_mine', []);
-    const host = await page.evaluate(() => Math.round(performance.timeOrigin + performance.now()));
+    const host = await page.evaluate(() => Date.now());
     try { await page.clock.fastForward(deadline * 1000 - host); }
     finally { await page.clock.resume(); }
     await expect.poll(async () => {
@@ -107,6 +109,8 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
     expect(finalReceipt.status).toBe(1);
     expect(finalReceipt.gasUsed).toBeLessThanOrEqual(5_000_000n);
     await expect(page.getByTestId('configure-dispute-closed')).toBeVisible();
+    await expect(page.getByTestId('home-in-dispute')).toHaveCount(0);
+    await expect(page.getByTestId('home-awaiting-repayment')).toHaveCount(0);
     await expect(page.locator('[data-testid="configure-dispute-prepare"], [data-testid="configure-dispute-finalize"]')).toHaveCount(0);
     expect(errors).toEqual([]);
     await info.attach('svelte-dispute-finality', { body: safeStringify({ before, funded, started, finished, fundedChain, finalChain }), contentType: 'application/json' });

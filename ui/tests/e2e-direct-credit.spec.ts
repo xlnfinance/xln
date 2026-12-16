@@ -178,6 +178,9 @@ test(
         });
 
       // Alice pays Bob 20 USDC directly over the credit line (0 routing fee).
+      await expect(a.getByTestId('home-available')).toHaveText('$50.00', WAIT);
+      await expect(a.getByTestId('home-credit')).toHaveText('$50.00');
+      await expect(a.getByTestId('home-own-funds')).toHaveText('$0.00');
       await a.getByTestId('home-pay').click();
       await a.getByTestId('pay-to').fill(bob.entityId);
       await a.getByTestId('pay-amount').fill('20');
@@ -228,6 +231,11 @@ test(
       // Reload both wallets and confirm the direct commercial obligation persists.
       await Promise.all([a.reload(), b.reload()]);
       await Promise.all([reopenStack(a, alice), reopenStack(b, bob)]);
+      await expect(a.getByTestId('home-available')).toHaveText('$30.00', WAIT);
+      await expect(a.getByTestId('home-credit')).toHaveText('$30.00');
+      await expect(b.getByTestId('home-available')).toHaveText('$20.00', WAIT);
+      await expect(b.getByTestId('home-own-funds')).toHaveText('$20.00');
+      await expect(b.getByTestId('home-credit')).toHaveText('$0.00');
       let lastAlice: CreditProbe | undefined;
       let lastBob: CreditProbe | undefined;
       try {

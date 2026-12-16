@@ -28,17 +28,25 @@ const summarizeRcpan = (wallet: WalletView, tokenId: number | undefined): RcpanT
   let disputedCount = 0;
 
   for (const account of wallet.accounts) {
-    if (account.disputed) disputedCount += 1;
+    if (account.disputed) {
+      if (account.dispute !== 'closed' && (tokenId === undefined || account.tokens.some(t => t.tokenId === tokenId))) disputedCount++;
+      continue;
+    }
     for (const entry of account.tokens) {
       if (tokenId !== undefined && entry.tokenId !== tokenId) continue;
       const d = entry.derived;
-      outRoomUsd += usdOf(entry.tokenId, d.outOwnCredit);
-      outCollUsd += usdOf(entry.tokenId, d.outCollateral);
-      outRiskUsd += usdOf(entry.tokenId, d.outPeerCredit);
-      inDebtUsd += usdOf(entry.tokenId, d.inOwnCredit);
-      inCollUsd += usdOf(entry.tokenId, d.inCollateral);
-      inRoomUsd += usdOf(entry.tokenId, d.inPeerCredit);
-      holdUsd += usdOf(entry.tokenId, (d.outTotalHold ?? 0n) + (d.inTotalHold ?? 0n));
+      // Holds and allowances consume the position nearest the notch first.
+      const outRoom = d.outOwnCredit < d.outCapacity ? d.outOwnCredit : d.outCapacity;
+      const inRoom = d.inPeerCredit < d.inCapacity ? d.inPeerCredit : d.inCapacity;
+      const out = d.outCapacity - outRoom;
+      const incoming = d.inCapacity - inRoom;
+      outRoomUsd += usdOf(entry.tokenId, outRoom);
+      outCollUsd += usdOf(entry.tokenId, out < d.outCollateral ? out : d.outCollateral);
+      outRiskUsd += usdOf(entry.tokenId, out > d.outCollateral ? out - d.outCollateral : 0n);
+      inDebtUsd += usdOf(entry.tokenId, incoming > d.inCollateral ? incoming - d.inCollateral : 0n);
+      inCollUsd += usdOf(entry.tokenId, incoming < d.inCollateral ? incoming : d.inCollateral);
+      inRoomUsd += usdOf(entry.tokenId, inRoom);
+      holdUsd += usdOf(entry.tokenId, d.outTotalHold + d.inTotalHold);
     }
   }
 
@@ -57,7 +65,7 @@ const summarizeRcpan = (wallet: WalletView, tokenId: number | undefined): RcpanT
 };
 
 const pct = (value: number, total: number): number =>
-  total > 0 && value > 0 ? Math.max(1.5, Math.min(100, (value / total) * 100)) : 0;
+  total > 0 ? (value / total) * 100 : 0;
 
 /**
  * Luminous XLN RCPAN bilateral scale (−L_left ≤ Δ ≤ C + L_right): renders
@@ -73,14 +81,13 @@ export function UnifiedCapacityBar({
   token: TokenTotals | undefined;
 }) {
   const proMode = useApp(s => s.proMode);
-  const [debtor, anotherDebtor] = wallet.accounts.filter(account => account.tokens.some(entry => (token === undefined || entry.tokenId === token.tokenId) && entry.derived.outPeerCredit > 0n));
   const toast = useApp(s => s.toast);
   const meta = token ? getTokenMeta(token.tokenId) : null;
   const rcpan = summarizeRcpan(wallet, token?.tokenId);
   const sendUsd = token ? usdOf(token.tokenId, token.sendCapacity) : wallet.usd.sendCapacity;
   const receiveUsd = token ? usdOf(token.tokenId, token.receiveCapacity) : wallet.usd.receiveCapacity;
   const totalSpan = rcpan.sendUsd + rcpan.receiveUsd;
-  const outHalfPct = totalSpan > 0 ? Math.max(6, Math.min(94, (rcpan.sendUsd / totalSpan) * 100)) : 50;
+  const outHalfPct = pct(rcpan.sendUsd, totalSpan);
   const inHalfPct = 100 - outHalfPct;
 
   const fmt = (tokenAmount: bigint | undefined, usdValue: number): string =>
@@ -223,11 +230,7 @@ export function UnifiedCapacityBar({
       </div>
       {riskUsd > 0 && !proMode ? (
         <p className="note" data-testid="home-credit-note">
-          {debtor && !anotherDebtor ? `${debtor.label} owes` : 'Your hubs owe'} you {fmt(token?.risk, riskUsd)} of this and it is not
-          backed on chain yet.{' '}
-          {rcpan.disputedCount > 0
-            ? 'What a disputed account owes you cannot be spent. It returns only if that hub pays.'
-            : 'You can spend it now; to withdraw it, ask the hub to back it first.'}
+          {fmt(token?.risk, riskUsd)} of the amount owed to you has no collateral backing it.
         </p>
       ) : null}
     </div>

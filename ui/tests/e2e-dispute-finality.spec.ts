@@ -8,6 +8,7 @@ import {
   AMOUNT,
   WAIT,
   readState,
+  replayDispute,
   readDisputeJournal,
   fundCollateral,
   manageDispute,
@@ -46,13 +47,14 @@ for (const shortfall of [false, true])
     { tag: '@functional' },
     async ({ page, baseURL }, testInfo) => {
       const paid = shortfall ? 200_000_000n : AMOUNT;
-      const netText = shortfall ? '250.00' : '100.00';
+      const netText = shortfall ? '200.00' : '100.00';
       test.setTimeout(60_000);
       const provider = privateChain(baseURL);
       const errors: string[] = [];
       let diagnosticHub: string | undefined;
       page.on('pageerror', error => errors.push(error.message));
       page.on('console', message => {
+        if (/RUNTIME_LOOP_HALTED|WS_RELAY_FATAL/.test(message.text())) errors.push(message.text());
         if (message.type() === 'error') console.log(`DISPUTE_BROWSER_ERROR ${message.text()}`);
       });
       try {
@@ -90,6 +92,12 @@ for (const shortfall of [false, true])
         await broadcast(page, 'Dispute start');
         await expect.poll(async () => (await readState(page, hubId)).dispute?.observedOnChain, WAIT).toBe(true);
         const started = await readState(page, hubId);
+        await expect(page.getByTestId('token-net-USDC')).toHaveText(shortfall ? '250.00' : '100.00', WAIT);
+        await expect(page.getByTestId('home-in-dispute').locator('strong')).toHaveText(shortfall ? '$250.00' : '$100.00');
+        await expect(page.getByTestId('home-available')).toHaveText('$0.00');
+        await expect(page.getByTestId('home-credit')).toHaveText('$0.00');
+        await expect(page.getByTestId('home-own-funds')).toHaveText('$0.00');
+        await expect(page.getByTestId('home-awaiting-repayment')).toHaveCount(0);
         const active = started.dispute;
         if (!active) throw new Error('Observed dispute disappeared');
         expect(active.startedByLeft).toBe(wallet.entityId < hubId);
@@ -141,9 +149,17 @@ for (const shortfall of [false, true])
           contentType: 'application/json',
         });
         await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
-        // The real host clock is performance.timeOrigin + performance.now(), not Date.
-        // Advancing elapsed time runs the existing deadline hook; its canonical output
-        // finalizes the UI-started dispute without another financial input from the test.
+        // Reconnect while the relay and the private chain still share a wall clock.
+        // The restored wallet must then run the deadline and submit the withdrawal.
+        if (shortfall) {
+          await page.reload();
+          await reopenStack(page, wallet);
+          await expect(page.getByTestId('home-pay')).toBeEnabled(WAIT);
+          expect(await readState(page, hubId)).toMatchObject({
+            dispute: active, accountRoot: rejected.accountRoot, reserve: rejected.reserve, jNonce: rejected.jNonce,
+          });
+        }
+        // Advance the private chain and the wallet's wall clock together.
         await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
         const deadline = active.disputeTimeout + 1;
         await provider.send('evm_setNextBlockTimestamp', [deadline]);
@@ -151,18 +167,12 @@ for (const shortfall of [false, true])
         const block = await provider.getBlock('latest');
         if (!block) throw new Error('Private deadline block unavailable');
         expect(block.timestamp).toBeGreaterThan(active.disputeTimeout);
-        const beforeClock = await page.evaluate(() => ({
-          date: Date.now(),
-          host: Math.round(performance.timeOrigin + performance.now()),
-        }));
-        let afterClock: typeof beforeClock;
+        const beforeClock = await page.evaluate(() => Date.now());
+        let afterClock: number;
         try {
-          await page.clock.fastForward(deadline * 1000 - beforeClock.host);
-          afterClock = await page.evaluate(() => ({
-            date: Date.now(),
-            host: Math.round(performance.timeOrigin + performance.now()),
-          }));
-          expect(afterClock.host).toBeGreaterThanOrEqual(deadline * 1000);
+          await page.clock.fastForward(deadline * 1000 - beforeClock);
+          afterClock = await page.evaluate(() => Date.now());
+          expect(afterClock).toBeGreaterThanOrEqual(deadline * 1000);
         } finally {
           await page.clock.resume();
         }
@@ -283,10 +293,13 @@ for (const shortfall of [false, true])
         ]);
         expect(finished.incomingDebt).toBe(shortfall ? '50000000' : '0');
         await expect(page.getByTestId('token-net-USDC')).toHaveText(netText);
-        await expect(page.getByTestId('home-send-capacity')).toContainText('Payment capacity: $0.00');
+        await expect(page.getByTestId('home-in-dispute')).toHaveCount(0);
+        await expect(page.getByTestId('home-available')).toHaveText('$0.00');
+        if (shortfall) await expect(page.getByTestId('home-awaiting-repayment').locator('b')).toHaveText('$50.00');
+        else await expect(page.getByTestId('home-awaiting-repayment')).toHaveCount(0);
         await page.getByTestId('mode-pro').click();
         await expect(page.getByTestId('home-reserve').locator('strong')).toHaveText(shortfall ? '$200.00' : '$100.00');
-        await expect(page.getByTestId('home-risk').locator('strong')).toHaveText(shortfall ? '$50.00' : '$0.00');
+        await expect(page.getByTestId('home-risk').locator('strong')).toHaveText('$0.00');
         await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
         await expect(page.getByTestId('account-status')).toHaveText('Closed after dispute');
         await expect(page.getByTestId('account-dispute-state')).toHaveText(
@@ -303,7 +316,6 @@ for (const shortfall of [false, true])
             '[data-testid="dispute-prepare"], [data-testid="dispute-prepare-confirm"], [data-testid="dispute-finalize"]',
           ),
         ).toHaveCount(0);
-        expect(errors, 'no uncaught browser errors').toEqual([]);
         await testInfo.attach('dispute-finality', {
           body: safeStringify({
             mode: 'canonical-auto-after-ui-start-and-early-prevention',
@@ -340,22 +352,20 @@ for (const shortfall of [false, true])
         await expect.poll(() => contract._reserves(wallet.entityId, 1), WAIT).toBe(0n);
         await expect.poll(async () => (await readState(page, hubId)).reserve, WAIT).toBe('0');
         if (shortfall) {
-          // The relay uses real wall time for authenticated handshakes. Restore Date
-          // after the private deadline jump before creating a fresh network session.
-          await page.clock.setSystemTime(Date.now());
-          await page.reload();
-          await reopenStack(page, wallet);
-          const restored = await readState(page, hubId);
+          const restored = await replayDispute(page, hubId);
           expect([restored.status, restored.reserve, restored.incomingDebt, restored.dispute]).toEqual([
             'disputed',
             '0',
             '50000000',
             null,
           ]);
-          await expect(page.getByTestId('home-risk').locator('strong')).toHaveText('$50.00');
+          await expect(page.getByTestId('home-awaiting-repayment').locator('b')).toHaveText('$50.00');
+          await expect(page.getByTestId('home-risk').locator('strong')).toHaveText('$0.00');
+          await expect(page.getByTestId('token-net-USDC')).toHaveText(netText, WAIT);
           expect(decodeUint768(await contract.debtOutstanding(hubId, 1))).toBe(50_000_000n);
           expect(await externalUsdc(contract, funded.signerId, provider)).toBe(externalBefore + paid);
         }
+        expect(errors, 'the wallet must keep running through withdrawal').toEqual([]);
         await testInfo.attach('withdrawn-dispute-proceeds', {
           body: safeStringify({
             signerId: funded.signerId,

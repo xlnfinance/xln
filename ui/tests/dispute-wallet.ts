@@ -73,6 +73,32 @@ export const readState = (page: Page, hubId: string) =>
     };
   }, hubId);
 
+/** Replay the persisted journal into a separate replica even when the requested height is HEAD. */
+export async function replayDispute(page: Page, hubId: string) {
+  const { height, entityId, accountRoot, jNonce } = await readState(page, hubId);
+  const result = await page.evaluate(async ({ height, entityId, hubId }) => {
+    const debug = (window as DebugWindow).__xln;
+    const env = debug?.env();
+    if (!debug || !env) throw new Error('Dispute runtime unavailable');
+    const xln = await debug.xln();
+    const state = await xln.loadEntityStateFromStorageDb(env, entityId, height);
+    const account = state?.accounts.get(hubId);
+    if (!state || !account) throw new Error('Persisted dispute account unavailable');
+    const debts = state.inDebtsByToken?.get(1);
+    return {
+      accountRoot: account.currentFrame.accountStateRoot,
+      jNonce: account.state.jNonce,
+      status: account.status,
+      dispute: account.activeDispute ?? null,
+      reserve: (state.reserves.get(1) ?? 0n).toString(),
+      collateral: account.state.deltas.get(1)?.collateral.toString(),
+      incomingDebt: Array.from(debts?.values() ?? []).reduce((sum, debt) => sum + debt.remainingAmount, 0n).toString(),
+    };
+  }, { height, entityId, hubId });
+  expect(result).toMatchObject({ accountRoot, jNonce });
+  return result;
+}
+
 export const readDisputeJournal = (page: Page, afterHeight: number, hubId: string) =>
   page.evaluate(
     async ({ afterHeight, hubId }) => {

@@ -8,6 +8,11 @@ export type DisputedAccountView = {
   status: 'active' | 'finalized';
 };
 
+/** Preparation freezes payments before an on-chain dispute has been observed. */
+export function accountPaymentsFrozen(account: Pick<AccountReadView, 'status' | 'activeDispute' | 'disputePrepare'>): boolean {
+  return Boolean(account.activeDispute || account.disputePrepare) || (account.status ?? 'active') !== 'active';
+}
+
 export function buildDisputedAccountViews(accounts: ReadonlyMap<string, AccountReadView> | undefined): DisputedAccountView[] {
   if (!isMapLike(accounts)) return [];
   const out: DisputedAccountView[] = [];

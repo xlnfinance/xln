@@ -4,6 +4,7 @@ import type { Delta, PaymentRoute, Profile as GossipProfile, RuntimeAdapterEntit
 
 import type { LocalAccountLike, LocalReplicaLike } from './../payment-routing';
 import { normalizeEntityId } from './../payment-routing';
+import { accountPaymentsFrozen } from '../account/account-dispute-view';
 
 /** Payment suggestions use the canonical chain + Depository identity, never the display name. */
 export function paymentRecipientProfiles(profiles: readonly GossipProfile[], entityId: string): GossipProfile[] {
@@ -40,7 +41,7 @@ export const emptyPaymentPanelView = (): PaymentPanelView => ({
 
 type PaymentAccountSource = Pick<
   NonNullable<RuntimeAdapterViewFrame['activeEntity']>['accounts']['items'][number],
-  'activeDispute' | 'status'
+  'activeDispute' | 'status' | 'disputePrepare'
 > & {
   state: {
     leftEntity: string;
@@ -64,11 +65,6 @@ function getCounterpartyForAccount(ownerEntityId: string, account: PaymentAccoun
   if (left === owner) return right;
   if (right === owner) return left;
   return '';
-}
-
-function isBlockedAccount(account: PaymentAccountSource): boolean {
-  return Boolean(account.activeDispute)
-    || String(account.status || '').trim().toLowerCase() === 'disputed';
 }
 
 function projectSummaryJurisdiction(summary: RuntimeAdapterEntitySummary): GossipProfile['metadata']['jurisdiction'] | undefined {
@@ -139,7 +135,7 @@ export function buildPaymentPanelViewFromRuntimeView(input: {
       const counterpartyId = getCounterpartyForAccount(activeEntityId, account);
       if (!counterpartyId) continue;
       accounts.set(counterpartyId, clonePaymentAccount(account));
-      if (isBlockedAccount(account)) blockedCounterpartyIds.add(counterpartyId);
+      if (accountPaymentsFrozen(account)) blockedCounterpartyIds.add(counterpartyId);
     }
     const signerId = String(active.core.signerId || active.summary.entityId || activeEntityId).trim().toLowerCase();
     replicaMap.set(`${activeEntityId}:${signerId}`, {
@@ -177,7 +173,7 @@ function buildBlockedCounterparties(
     const [replicaEntityId] = String(replicaKey).split(':');
     if (normalizeEntityId(replicaEntityId) !== self) continue;
     for (const account of replica.state.accounts.values()) {
-      if (!isBlockedAccount(account)) continue;
+      if (!accountPaymentsFrozen(account)) continue;
       const counterpartyId = getCounterpartyForAccount(entityId, account);
       if (counterpartyId) blocked.add(counterpartyId);
     }

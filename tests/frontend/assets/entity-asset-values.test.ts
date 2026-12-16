@@ -92,12 +92,32 @@ describe('entity asset value helpers', () => {
       deriveDelta,
       getTokenInfo: () => ({ symbol: 'USDC', decimals: 6 }),
     })).toEqual({
+      available: 4,
+      hasOpenDispute: false,
+      disputed: 0,
+      awaitingRepayment: 0,
       outbound: 5,
       inbound: 2,
       outCollateral: 3,
       outOurCredit: 1,
       count: 1,
       total: 4,
+    });
+  });
+
+  test('only outgoing debt reduces net worth while incoming debt awaits repayment', () => {
+    const portfolio = buildAccountPortfolioData({
+      accounts: new Map(),
+      localEntityId: '0xaa',
+      debtTotals: {
+        incoming: new Map([[1, 50_000_000n]]),
+        outgoing: new Map([[3, 7_000_000n]]),
+      },
+      deriveDelta: undefined,
+      getTokenInfo: tokenId => ({ symbol: tokenId === 1 ? 'USDC' : 'USDT', decimals: 6 }),
+    });
+    expect(portfolio).toMatchObject({
+      total: -7, awaitingRepayment: 50, available: 0, disputed: 0, outbound: 0, inbound: 0,
     });
   });
 

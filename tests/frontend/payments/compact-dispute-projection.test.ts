@@ -7,8 +7,8 @@ import {
   buildEntityPanelView,
   findReplicaForEntityTab,
 } from '../../../frontend/src/lib/components/Entity/core/entity-panel-model';
-import { buildPaymentPanelViewFromRuntimeView } from '../../../frontend/src/lib/components/Entity/payments/payment-panel-view';
-import { buildAccountBalancesByToken } from '../../../frontend/src/lib/components/Entity/assets/entity-asset-values';
+import { buildPaymentPanelView, buildPaymentPanelViewFromRuntimeView } from '../../../frontend/src/lib/components/Entity/payments/payment-panel-view';
+import { buildAccountBalancesByToken, buildAccountPortfolioData } from '../../../frontend/src/lib/components/Entity/assets/entity-asset-values';
 import type { ExternalToken } from '../../../frontend/src/lib/components/Entity/assets/entity-asset-catalog';
 import {
   buildExternalWalletStateSyncSignature,
@@ -57,6 +57,8 @@ const accountDoc = (): AccountDoc => ({
   },
   mempool: [],
   mempoolCount: 0,
+  lendingRisk: new Map(),
+  lendingBalances: new Map(),
   rollbackCount: 0,
   proofHeader: { fromEntity: OWNER, toEntity: HUB, nextProofNonce: 6 },
   pendingWithdrawals: new Map(),
@@ -81,6 +83,7 @@ const frameFor = (account: AccountDoc): RuntimeAdapterViewFrame => {
         nonces: new Map(), proposals: new Map(), entityEncryptionPublicKey: '',
         config: { mode: 'proposer-based', threshold: 1n, validators: [SIGNER], shares: { [SIGNER]: 1n } },
         reserves: new Map(), lastFinalizedJHeight: 3,
+        debtTotals: { incoming: new Map(), outgoing: new Map() },
         profile: { name: 'Owner', isHub: false, avatar: '', bio: '', website: '' },
         paybook: { entries: new Map(), feesEarned: 0n },
       },
@@ -102,15 +105,20 @@ const observed: Dispute = {
   selectedCounterProofbodyHash: HASH, selectedCounterProposerIsLeft: false, finalizeQueued: true,
 };
 
-const cases: Array<{ name: string; lifecycle: Pick<AccountDoc, 'status' | 'activeDispute'> }> = [
-  { name: 'unobserved placeholder', lifecycle: { status: 'active', activeDispute: placeholder } },
-  { name: 'observed dispute', lifecycle: { status: 'disputed', activeDispute: observed } },
-  { name: 'finalized closed account', lifecycle: { status: 'disputed' } },
+const cases: Array<{ name: string; lifecycle: Pick<AccountDoc, 'status' | 'activeDispute'>; disputed: number }> = [
+  { name: 'dispute preparation', lifecycle: { status: 'dispute_preparing' }, disputed: 25 },
+  { name: 'unobserved placeholder', lifecycle: { status: 'active', activeDispute: placeholder }, disputed: 25 },
+  { name: 'observed dispute', lifecycle: { status: 'disputed', activeDispute: observed }, disputed: 25 },
+  { name: 'finalized closed account', lifecycle: { status: 'disputed' }, disputed: 0 },
 ];
 
-for (const { name, lifecycle } of cases) {
+for (const { name, lifecycle, disputed } of cases) {
   test(`compact ${name} preserves lifecycle and blocks payment without proof arguments`, () => {
     const doc: AccountDoc = { ...accountDoc(), ...lifecycle };
+    doc.state.deltas.set(1, {
+      ...createDefaultDelta(1, { left: 100_000_000n, right: 80_000_000n }),
+      collateral: 25_000_000n, ondelta: 25_000_000n,
+    });
     const frame = frameFor(doc);
     const panel = buildEntityPanelView(null, OWNER, SIGNER, '', frame);
     const account = panel.replica?.state.accounts.get(HUB);
@@ -134,9 +142,27 @@ for (const { name, lifecycle } of cases) {
     expect(Object.keys(account.activeDispute ?? {})).not.toContain('starterCounterArguments');
     const payment = buildPaymentPanelViewFromRuntimeView({ entityId: OWNER, frame });
     expect(payment.blockedCounterpartyIds).toEqual(new Set([HUB]));
+    const local = buildPaymentPanelView({ entityId: OWNER, replicas: panel.replicas, profiles: [] });
+    expect(local.blockedCounterpartyIds).toEqual(new Set([HUB]));
+    const portfolio = buildAccountPortfolioData({
+      accounts: panel.replica?.state.accounts, localEntityId: OWNER, deriveDelta,
+      getTokenInfo: () => ({ symbol: 'USDC', decimals: 6 }),
+    });
+    // J-finality retains collateral from token rows omitted by an older winning proof.
+    expect(portfolio).toMatchObject({ total: 25, available: 0, outbound: 0, inbound: 0, disputed });
     expect(payment.replicaMap.get(`${OWNER}:${SIGNER}`)?.state.accounts.has(HUB)).toBe(true);
   });
 }
+
+test('an open dispute remains visible with zero funds until finality', () => {
+  const portfolio = (doc: AccountDoc) => buildAccountPortfolioData({
+    accounts: new Map([[HUB, doc]]), localEntityId: OWNER, deriveDelta,
+    getTokenInfo: () => ({ symbol: 'USDC', decimals: 6 }),
+  });
+  const closed: AccountDoc = { ...accountDoc(), status: 'disputed' };
+  expect(portfolio({ ...closed, activeDispute: observed })).toMatchObject({ disputed: 0, hasOpenDispute: true });
+  expect(portfolio(closed)).toMatchObject({ disputed: 0, hasOpenDispute: false });
+});
 
 test('compact active account permits payment and preparing metadata survives Entity projection', () => {
   const active = accountDoc();
@@ -185,6 +211,10 @@ test('remote projection without a live environment preserves nonzero assets for 
   expect(buildAccountBalancesByToken({
     accounts: visible.accounts, localEntityId: visible.entityId, deriveDelta,
   })).toEqual(new Map([[1, 50_000_000n]]));
+  expect(buildAccountPortfolioData({
+    accounts: visible.accounts, localEntityId: visible.entityId, deriveDelta,
+    getTokenInfo: () => ({ symbol: 'USDC', decimals: 6 }),
+  })).toMatchObject({ total: 50, available: 45, outbound: 65, disputed: 0 });
   expect(visible.externalWallet).toBe(frame.activeEntity.core.externalWallet);
   expect(readExternalWalletState(visible.externalWallet, tokens, SIGNER, [])).toEqual({
     nativeBalance: 500_000_000_000_000_000n, balances: [30_000_000n], allowanceValues: [], sourceHeight: 77,

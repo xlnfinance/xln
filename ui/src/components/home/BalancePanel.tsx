@@ -5,10 +5,10 @@ import { Icon } from '../Icons';
 import { KineticNumber } from '../KineticNumber';
 import { TokenIcon } from '../TokenPicker';
 import { useApp } from '../../runtime/store';
-import { formatAmount, formatLimit, formatUsd } from '../../runtime/format';
+import { formatAmount, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { walletLendingBalance } from '../../runtime/financial/lending-balance';
-import { claimsUsd, usdOf } from '../../runtime/financial/prices';
+import { claimsUsd } from '../../runtime/financial/prices';
 import { useBackupState } from '../../runtime/backup-state';
 import type { TokenTotals, WalletView } from '../../runtime/views';
 import { UnifiedCapacityBar } from './UnifiedCapacityBar';
@@ -36,7 +36,7 @@ function HeroAmount({ text }: { text: string }) {
 
 /**
  * Net balance with what is owed already taken off, what can be sent and received,
- * and the actions. The five-column split and the frame counter are Pro only.
+ * and the actions. Credit only increases payment capacity.
  */
 export function BalancePanel({
   wallet,
@@ -54,22 +54,24 @@ export function BalancePanel({
   const commandReadyReason = useApp(s => s.commandReadyReason);
   const adapterStatus = useApp(s => s.adapterStatus);
   const places = useApp(s => s.places);
+  const external = useApp(s => s.externalWallet);
   const proMode = useApp(s => s.proMode);
   const lending = walletLendingBalance(wallet);
-  const visibleUsd =
-    (places.onchain ? wallet.usd.onchain : 0) +
-    (places.reserve ? wallet.usd.reserve : 0) +
-    (places.accounts ? wallet.usd.receivable - wallet.usd.owed + claimsUsd(lending) : 0);
+  const cashUsd = (places.onchain ? wallet.usd.onchain : 0) + (places.reserve ? wallet.usd.reserve : 0);
+  const visibleUsd = cashUsd + (places.accounts ? wallet.usd.receivable - wallet.usd.owed + claimsUsd(lending) : 0);
   const meta = token ? getTokenMeta(token.tokenId) : null;
-  const visibleNet = token
-    ? (places.onchain ? token.onchain : 0n) +
-      (places.reserve ? token.reserve : 0n) +
-      (places.accounts ? token.receivable + token.owed + (lending.get(token.tokenId) ?? 0n) : 0n)
-    : 0n;
+  const cash = (places.onchain && token ? token.onchain : 0n) + (places.reserve && token ? token.reserve : 0n);
+  const visibleNet = cash + (places.accounts && token ? token.receivable + token.owed + (lending.get(token.tokenId) ?? 0n) : 0n);
   const money = (amount: bigint): string =>
     meta ? `${formatAmount(amount, meta.decimals, meta.decimals)} ${meta.symbol}` : '0';
-  const compactMoney = (amount: bigint | undefined, usdValue: number): string =>
-    meta && amount !== undefined ? `${formatLimit(amount, meta.decimals)} ${meta.symbol}` : formatUsd(usdValue);
+  const amount = (field: 'sendCapacity' | 'accountAvailable' | 'inDispute' | 'awaitingRepayment') =>
+    token ? money(token[field]) : formatUsd(wallet.usd[field]);
+  const credit = token
+    ? money(token.sendCapacity - token.accountAvailable)
+    : formatUsd(wallet.usd.sendCapacity - wallet.usd.accountAvailable);
+  const page = wallet.accountsPage;
+  const partial = (places.accounts && page && (page.nextCursor != null || page.totalItems !== wallet.accounts.length)) ||
+    (places.onchain && (!external || (!token && external.native == null) || external.rows.some(row => row.error && (!token || token.tokenId === row.tokenId))));
   const held = wallet.accounts.reduce(
     (sum, account) =>
       sum +
@@ -78,9 +80,10 @@ export function BalancePanel({
         .reduce((amount, entry) => amount + entry.derived.outTotalHold, 0n),
     0n,
   );
-  const blocked = !commandReady || !wallet.frame || Boolean(wallet.error);
+  const loaded = wallet.frame?.activeEntity && !wallet.error;
+  const blocked = !commandReady || !loaded;
   const all = places.onchain && places.reserve && places.accounts;
-  const disputedCount = wallet.accounts.filter(account => account.disputed).length;
+  const disputedCount = wallet.accounts.filter(account => account.disputed && account.dispute !== 'closed').length;
   const backup = useBackupState();
   const protectionTone = disputedCount > 0 ? 'danger' : backup && backup.state !== 'current' ? 'warn' : '';
 
@@ -90,75 +93,60 @@ export function BalancePanel({
         <div className="panel-head-row">
           <div className="panel-token">
             {token ? <TokenIcon tokenId={token.tokenId} size="sm" /> : null}
-            {meta ? meta.symbol : all ? 'Total balance' : 'Selected balances'}
-            {meta ? <span className="faint">· {all ? 'Net balance' : 'Selected'}</span> : null}
+            {meta && <span>{meta.symbol} · </span>}
+            {partial ? 'Partial balance · loaded data only' : all ? 'Total balance' : 'Selected balances'}
           </div>
           {assetSelector}
         </div>
-        {wallet.frame && !wallet.error ? (
-          <div className="panel-amount">
-            <HeroAmount text={meta ? formatAmount(visibleNet, meta.decimals, meta.decimals) : formatUsd(visibleUsd)} />
-            {meta ? <span className="sym">{meta.symbol}</span> : null}
-          </div>
+        {loaded ? (
+          <>
+            <div className="panel-amount">
+              <HeroAmount text={meta ? formatAmount(visibleNet, meta.decimals, meta.decimals) : formatUsd(visibleUsd)} />
+              {meta ? <span className="sym">{meta.symbol}</span> : null}
+            </div>
+            {places.accounts && (
+              <div className="balance-sheet-strip" aria-label="Balance summary">
+                <div className="bs-cell" data-testid="home-send-capacity">
+                  <span className="bs-k">Available to send</span>
+                  <strong className="bs-v num" data-testid="home-available">{amount('sendCapacity')}</strong>
+                </div>
+                <div className="bs-cell">
+                  <span className="bs-k">Own funds</span>
+                  <strong className="bs-v num" data-testid="home-own-funds">{amount('accountAvailable')}</strong>
+                </div>
+                <div className="bs-cell">
+                  <span className="bs-k">Credit</span>
+                  <strong className="bs-v num" data-testid="home-credit">{credit}</strong>
+                </div>
+                {disputedCount > 0 && (
+                  <div className="bs-cell" data-testid="home-in-dispute">
+                    <span className="bs-k">In dispute</span>
+                    <strong className="bs-v num">{amount('inDispute')}</strong>
+                  </div>
+                )}
+              </div>
+            )}
+            {places.accounts && (token ?? wallet.usd).awaitingRepayment > 0 && (
+              <p className="note" data-testid="home-awaiting-repayment">
+                Awaiting repayment <b className="num">{amount('awaitingRepayment')}</b> · excluded from your balance
+              </p>
+            )}
+          </>
         ) : (
           <p className="hero-label" role="status">
             {wallet.error ? 'Balance unavailable' : 'Loading balance…'}
           </p>
         )}
-        {places.accounts && <LendingNote claims={[...lending].filter(([id]) => !token || id === token.tokenId)} money={token ? money : null} />}
-        {wallet.frame && !wallet.error && proMode && (
-          <div className="balance-sheet-strip" aria-label="Balance summary">
-            <div className="bs-cell">
-              <span className="bs-k">
-                <i className="sw c-coll" /> Can pay (incl. credit)
-              </span>
-              <strong className="bs-v num">{compactMoney(token?.sendCapacity, wallet.usd.sendCapacity)}</strong>
-            </div>
-            <div className="bs-cell">
-              <span className="bs-k">
-                <i className="sw c-coll" /> Secured
-              </span>
-              <strong className="bs-v num">
-                {compactMoney(token?.secured, token ? usdOf(token.tokenId, token.secured) : wallet.usd.secured)}
-              </strong>
-            </div>
-            <div className="bs-cell">
-              <span className="bs-k">
-                <i className="sw c-room" /> Receive room
-              </span>
-              <strong className="bs-v num">{compactMoney(token?.receiveCapacity, wallet.usd.receiveCapacity)}</strong>
-            </div>
-            <div className="bs-cell">
-              <span className="bs-k">
-                <i className="sw c-reserve" /> Reserves
-              </span>
-              <strong className="bs-v num">
-                {compactMoney(token?.reserve, token ? usdOf(token.tokenId, token.reserve) : wallet.usd.reserve)}
-              </strong>
-            </div>
-            <div className="bs-cell">
-              <span className="bs-k">
-                <i className="sw c-onchain" /> On-chain
-              </span>
-              <strong className="bs-v num">
-                {compactMoney(token?.onchain, token ? usdOf(token.tokenId, token.onchain) : wallet.usd.onchain)}
-              </strong>
-            </div>
-          </div>
+        {loaded && places.accounts && <LendingNote claims={[...lending].filter(([id]) => !token || id === token.tokenId)} money={token ? money : null} />}
+        {loaded && places.accounts && <UnifiedCapacityBar wallet={wallet} token={token} />}
+        {loaded && !commandReady && (
+          <p className="note" role="status">
+            {adapterStatus === 'disconnected' || commandReadyReason === 'adapter-disconnected'
+              ? 'Wallet connection stopped. Reopen the wallet to continue.'
+              : 'Syncing network state…'}
+          </p>
         )}
-        {wallet.frame && places.accounts && (
-          <>
-            <UnifiedCapacityBar wallet={wallet} token={token} />
-            <p className="note mobile-only" data-testid="home-send-capacity">
-              {!commandReady
-                ? adapterStatus === 'disconnected' || commandReadyReason === 'adapter-disconnected'
-                  ? 'Wallet connection stopped. Reopen the wallet to continue.'
-                  : 'Syncing network state…'
-                : `Payment capacity: ${token ? money(token.sendCapacity) : formatUsd(wallet.usd.sendCapacity)} · includes available credit`}
-            </p>
-          </>
-        )}
-        {held > 0n && (
+        {loaded && places.accounts && held > 0n && (
           <button type="button" className="wallet-pending" onClick={() => navigate('/activity')}>
             {money(held)} pending · View activity <Icon name="chevronRight" size={14} />
           </button>

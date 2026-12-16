@@ -4,7 +4,7 @@ import { HDNodeWallet, ZeroHash } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { chooseFile, completeRestore } from './file-restore-ui';
 import { enterStack, readWalletCheckpoint, reopenStack, type StackWallet } from './stack';
-import { AMOUNT, WAIT, broadcast, finishSubmission, fundCollateral, manageDispute, readState } from './dispute-wallet';
+import { AMOUNT, WAIT, broadcast, finishSubmission, fundCollateral, manageDispute, readState, replayDispute } from './dispute-wallet';
 import { chainMoney, privateChain } from './dispute-chain';
 
 type FundedBackup = {
@@ -182,11 +182,16 @@ test(
     expect(startedReceipt.status).toBe(1);
     expect(startedReceipt.gasUsed).toBeLessThanOrEqual(5_000_000n);
 
+    // Reopen before advancing private time, while the relay and the wallet agree.
+    await restored.reload();
+    await reopenStack(restored, wallet);
+    await expect(restored.getByTestId('home-pay')).toBeEnabled(WAIT);
+    expect((await readState(restored, hubId)).dispute).toEqual(active);
     await restored.clock.pauseAt(await restored.evaluate(() => Date.now() + 1000));
     const deadline = active.disputeTimeout + 1;
     await provider.send('evm_setNextBlockTimestamp', [deadline]);
     await provider.send('evm_mine', []);
-    const hostClock = await restored.evaluate(() => Math.round(performance.timeOrigin + performance.now()));
+    const hostClock = await restored.evaluate(() => Date.now());
     try {
       await restored.clock.fastForward(deadline * 1000 - hostClock);
     } finally {
@@ -214,11 +219,7 @@ test(
     const receipt = await finalized[0]!.getTransactionReceipt();
     expect(receipt.status).toBe(1);
     expect(receipt.gasUsed).toBeLessThanOrEqual(5_000_000n);
-    // Restore real wall time before a new authenticated relay handshake.
-    await restored.clock.setSystemTime(Date.now());
-    await restored.reload();
-    await reopenStack(restored, wallet);
-    expect(await readState(restored, hubId)).toMatchObject({
+    expect(await replayDispute(restored, hubId)).toMatchObject({
       status: 'disputed',
       reserve: AMOUNT.toString(),
       collateral: '0',

@@ -63,7 +63,7 @@ export function CreditDetails({ wallet, tokenId }: { wallet: WalletView; tokenId
                 {line.note} <b className="num">{money(line.used)}</b>
               </span>
               <span>
-                Available <b className="num">{money(line.unused)}</b>
+                Unused limit <b className="num">{money(line.unused)}</b>
               </span>
             </div>
           </div>

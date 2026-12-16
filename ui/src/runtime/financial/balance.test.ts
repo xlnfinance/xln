@@ -10,16 +10,17 @@ import { projectEntityCoreDoc } from '../../../../core/node/storage/read/project
 import { compactEntityCoreForRemote } from '../../../../core/node/api/runtime-adapter/read/compact-view';
 import { addr, entity, makeJurisdiction, makeState } from '../../../../core/__tests__/helpers/cross-j';
 
-test('dispute shortfall remains an unsecured asset after the Account claim retires', () => {
+test('an unpaid shortfall is visible separately from the balance and cannot fund a payment', () => {
   const [total] = walletTokenTotals({
     onchain: [], accounts: [], jurisdiction: 'Ethereum',
     reserves: [{ tokenId: 1, amount: 950n, pending: 0n, jurisdiction: 'Ethereum' }],
     debtTotals: { incoming: new Map([[1, 50n]]), outgoing: new Map() },
   });
-  expect(total?.net).toBe(1_000n);
-  expect(total?.risk).toBe(50n);
+  expect(total?.net).toBe(950n);
+  expect(total?.risk).toBe(0n);
   expect(total?.secured).toBe(0n);
   expect(total?.sendCapacity).toBe(0n);
+  expect(total).toMatchObject({ accountAvailable: 0n, inDispute: 0n, awaitingRepayment: 50n });
 });
 
 test('a debt-only token stays visible as a liability with no payment capacity', () => {
@@ -52,7 +53,7 @@ test('wallet debt totals include every active J debt beyond both compact view li
   });
   const after = compactEntityCoreForRemote(projectEntityCoreDoc(state));
   const totals = walletTokenTotals({ onchain: [], accounts: [], reserves: [], jurisdiction: 'Ethereum', debtTotals: after.debtTotals });
-  expect(totals.find(total => total.tokenId === 21)?.net).toBe(1_020n);
+  expect(totals.find(total => total.tokenId === 21)).toMatchObject({ net: 0n, awaitingRepayment: 1_020n, active: true });
   expect(before.debtTotals.incoming.get(21)).toBe(1_050n);
 });
 
@@ -70,6 +71,24 @@ const delta = (collateral: bigint, ondelta: bigint): Delta => ({
 });
 
 describe('wallet ownership from the canonical Account perspective', () => {
+	test('only the free part of our position is available, including from the right side', () => {
+		const value = { ...delta(100n, 25n), leftCreditLimit: 100n, leftHold: 10n, leftAllowance: 4n, rightHold: 70n };
+		const token = (left: boolean) => {
+			const derived = deriveDelta(value, left);
+			return { tokenId: 1, delta: value, derived, signed: accountNetBalance(derived) };
+		};
+		for (const phase of ['none', 'preparing', 'queued', 'sent', 'active', 'closed'] as const) {
+			const [total] = walletTokenTotals({
+				accounts: [{ dispute: phase, tokens: [token(true)] }, { dispute: 'none', tokens: [token(false)] }],
+				onchain: [], reserves: [], jurisdiction: 'Ethereum',
+				debtTotals: { incoming: new Map(), outgoing: new Map() },
+			});
+			expect(total).toMatchObject({
+				net: 100n, accountAvailable: phase === 'none' ? 16n : 5n,
+				inDispute: phase === 'none' || phase === 'closed' ? 0n : 25n, sendCapacity: phase === 'none' ? 116n : 5n,
+			});
+		}
+	});
 	test.each([
 		[0n, 0n, 0n, 0n],
 		[100n, 0n, 0n, 100n],
