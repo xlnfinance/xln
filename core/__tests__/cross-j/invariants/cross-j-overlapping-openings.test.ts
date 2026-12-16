@@ -5,6 +5,7 @@ import { generateLazyEntityId } from '../../../entity/factory';
 import { cloneCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
 import { applyRuntimeInput, createEmptyEnv, admitAtomicCrossJAccountInputs } from '../../../runtime';
 import { groupAtomicCrossJAdmissionOutputs } from '../../../runtime/delivery/pending';
+import { enqueueSiblingLegResend } from '../../../runtime/mempool/propose-accounts-now';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { RoutedEntityInput, RuntimeReplica } from '../../../runtime/types';
@@ -41,10 +42,11 @@ const makeRuntime = (name: string, workers: number) => {
   return { env, authority, source: identity('source'), target: identity('target') };
 };
 
-/** The user can pay exactly one opening on the source Account. */
-const setup = (workers: number) => {
+/** The user can pay exactly `credit` on the source Account, where it is LEFT. */
+const setup = (workers: number, credit = AMOUNT) => {
   const hub = makeRuntime('hub', workers);
   const user = makeRuntime('user', workers);
+  if (user.source.id > hub.source.id) throw new Error('OVERLAP_USER_MUST_BE_LEFT');
   const routes = ['first', 'second'].map(orderId => withCanonicalCrossJurisdictionRouteHash({
     orderId, makerEntityId: user.source.id, hubEntityId: hub.source.id, bookOwnerEntityId: hub.source.id,
     sourceSignerId: user.source.signer, sourceHubSignerId: hub.source.signer,
@@ -67,7 +69,7 @@ const setup = (workers: number) => {
     if (jurisdiction === sourceJ) {
       const userIsLeft = account.state.leftEntity === user.source.id;
       const delta = account.state.deltas.get(1)!;
-      putTestAccountDelta(account, { ...delta, [userIsLeft ? 'leftCreditLimit' : 'rightCreditLimit']: AMOUNT });
+      putTestAccountDelta(account, { ...delta, [userIsLeft ? 'leftCreditLimit' : 'rightCreditLimit']: credit });
     }
     const intents = new Map(routes.map(route => [route.orderId, cloneCrossJurisdictionRoute(route)]));
     if (self === hub.source) state.crossJurisdictionSwaps = intents;
@@ -104,13 +106,18 @@ const createWire = (hub: RuntimeReplica, user: RuntimeReplica) => {
     const blocked = units.findIndex(unit => !unit.complete);
     const ready = blocked < 0 ? units : units.slice(0, blocked);
     lane.queue = blocked < 0 ? [] : units.slice(blocked).flatMap(unit => unit.outputs);
+    if (blocked >= 0) for (const leg of units[blocked]!.outputs) enqueueSiblingLegResend(lane.from, leg);
+    const resends = lane.from.runtimeMempool!.entityInputs.splice(0);
+    if (resends.length > 0) await run(lane.from, resends);
     for (const { outputs } of ready) {
-      await run(lane.to, (await admitAtomicCrossJAccountInputs(lane.to, outputs, false)).inputs);
+      // One envelope has one source frame, also when its legs were certified in two.
+      const sourceRuntimeFrame = outputs.at(-1)!.sourceRuntimeFrame!;
+      const enveloped = outputs.map(output => ({ ...output, sourceRuntimeFrame }));
+      await run(lane.to, (await admitAtomicCrossJAccountInputs(lane.to, enveloped, false)).inputs);
     }
-    return ready.length > 0;
+    return ready.length + resends.length > 0;
   };
-  return async (entityId: string, signerId: string, entityTxs: EntityTx[]): Promise<void> => {
-    await run(hub, [{ entityId, signerId, entityTxs }]);
+  const settle = async (): Promise<void> => {
     for (let round = 0; round < 20; round += 1) {
       let moved = false;
       for (const lane of lanes) moved = await deliver(lane) || moved;
@@ -118,32 +125,81 @@ const createWire = (hub: RuntimeReplica, user: RuntimeReplica) => {
     }
     throw new Error('OVERLAP_WIRE_NOT_QUIET');
   };
+  return { run, settle };
 };
+
+const committedPulls = (...sides: { env: RuntimeReplica }[]) => sides.flatMap(({ env }) =>
+  [...env.state.eReplicas.values()].map(({ state }) =>
+    [...state.accounts.values()].flatMap(account => [...account.state.pulls?.values() ?? []])
+      .map(pull => pull.crossJurisdiction!.orderId).sort()));
+
+const uncommitted = (...sides: { env: RuntimeReplica }[]) => sides.flatMap(({ env }) =>
+  [...env.state.eReplicas.values()].flatMap(({ state }) =>
+    [...state.accounts.values()].flatMap(account =>
+      [...account.mempool, ...account.pendingFrame?.accountTxs ?? []].map(tx => tx.type))));
+
+const clear = (orderId: string): EntityTx =>
+  ({ type: 'requestCrossJurisdictionClear', data: { orderId, cancelRemainder: true } });
+const extendCredit = (counterpartyEntityId: string): EntityTx =>
+  ({ type: 'extendCredit', data: { counterpartyEntityId, tokenId: 1, amount: 5n } });
 
 // An honest user asks for two swaps its Account can fund only one at a time.
 test.each([0, 1])('the second overlapping opening waits and the first still closes, workers=%d', async workers => {
   const { hub, user } = setup(workers);
   try {
-    const submit = createWire(hub.env, user.env);
-    const committedPulls = () => [hub, user].flatMap(({ env }) =>
-      [...env.state.eReplicas.values()].map(({ state }) =>
-        [...state.accounts.values()].flatMap(account => [...account.state.pulls?.values() ?? []])
-          .map(pull => pull.crossJurisdiction!.orderId)));
-    const uncommitted = () => [...hub.env.state.eReplicas.values()].flatMap(({ state }) =>
-      [...state.accounts.values()].flatMap(account => [...account.mempool, ...account.pendingFrame?.accountTxs ?? []].map(tx => tx.type)));
+    const { run, settle } = createWire(hub.env, user.env);
+    const submit = async (entityTxs: EntityTx[]) => {
+      await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
+      await settle();
+    };
+    await submit([]);
+    expect(committedPulls(hub, user)).toEqual([['first'], ['first'], ['first'], ['first']]);
 
-    await submit(hub.source.id, hub.source.signer, []);
-    expect(committedPulls()).toEqual([['first'], ['first'], ['first'], ['first']]);
-
-    await submit(hub.source.id, hub.source.signer, [
-      { type: 'requestCrossJurisdictionClear', data: { orderId: 'first', cancelRemainder: true } },
-    ]);
-    expect(committedPulls()).toEqual([[], [], [], []]);
-    expect(uncommitted()).toEqual([]);
+    await submit([clear('first')]);
+    expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+    expect(uncommitted(hub, user)).toEqual([]);
 
     // The close returned the capacity, so the waiting intent now opens.
-    await submit(hub.source.id, hub.source.signer, []);
-    expect(committedPulls()).toEqual([['second'], ['second'], ['second'], ['second']]);
+    await submit([]);
+    expect(committedPulls(hub, user)).toEqual([['second'], ['second'], ['second'], ['second']]);
+  } finally {
+    await hub.authority?.close();
+    await user.authority?.close();
+  }
+});
+
+// Nothing is lost on the way here: both sides stay connected and only their frames cross.
+test.each([0, 1])('a close finishes when the user wins the height of one leg, workers=%d', async workers => {
+  const { hub, user } = setup(workers);
+  try {
+    const { run, settle } = createWire(hub.env, user.env);
+    await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
+    await settle();
+    await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
+    await run(user.env, [{ entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id)] }]);
+    await settle();
+    expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+    expect(uncommitted(hub, user)).toEqual([]);
+    expect(user.env.infrastructure?.securityIncidents?.size ?? 0).toBe(0);
+  } finally {
+    await hub.authority?.close();
+    await user.authority?.close();
+  }
+});
+
+test.each([0, 1])('two closes finish when one leg was busy for the first of them, workers=%d', async workers => {
+  const { hub, user } = setup(workers, 2n * AMOUNT);
+  try {
+    const { run, settle } = createWire(hub.env, user.env);
+    const atHub = (entityTxs: EntityTx[]) => run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs }]);
+    for (let round = 0; round < 2; round += 1) { await atHub([]); await settle(); }
+    expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first', 'second']));
+    await atHub([extendCredit(user.source.id)]);
+    await atHub([clear('first')]);
+    await atHub([clear('second')]);
+    await settle();
+    expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+    expect(uncommitted(hub, user)).toEqual([]);
   } finally {
     await hub.authority?.close();
     await user.authority?.close();

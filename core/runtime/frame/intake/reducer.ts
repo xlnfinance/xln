@@ -178,7 +178,9 @@ const applyRuntimeEntityBatch = async (
       rejectedEntityIds: rejection.entityIds,
       detail: rejection.detail,
     });
-    recordRejectedAtomicCrossJInputs(env, rejection.code, rejection.detail);
+    if (rejection.code !== 'CROSS_J_ACCOUNT_PAIR_HEIGHT_CONTESTED') {
+      recordRejectedAtomicCrossJInputs(env, rejection.code, rejection.detail);
+    }
   }
   // A rejected pair ends the frame, so no later pair was attempted either.
   const accepted = {

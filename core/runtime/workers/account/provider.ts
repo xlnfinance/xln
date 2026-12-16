@@ -307,8 +307,8 @@ const batchNeedsCrossJOpeningSelection = (
   batch: AccountAuthorityEntityBatchOutbound,
   txs: ReturnType<typeof outboundAdmissions>,
 ): boolean =>
-  txs.some(row => row.txs.some(tx => tx.type === 'cross_pull_lock')) ||
-  batch.proposals.some(request => request.account.mempool.some(tx => tx.type === 'cross_pull_lock'));
+  [...txs, ...batch.proposals.map(request => ({ txs: request.account.mempool }))].some(row =>
+    row.txs.some(tx => tx.type === 'cross_pull_lock' || tx.type === 'cross_pull_close'));
 
 const verifyOutboundAdmissionEffects = (
   batch: AccountAuthorityEntityBatchOutbound,
@@ -733,7 +733,7 @@ export class TsAccountWorkerAuthority {
     extraCertifiedBoards: readonly TsAccountWorkerCertifiedBoard[] = [],
   ) {
     const crossJSelection = batchNeedsCrossJOpeningSelection(batch, txs);
-    // Without any `cross_pull_lock` in the batch or proposal mempools,
+    // Without any cross-market leg in the batch or proposal mempools,
     // `selectCrossJOpeningAccountProposalTxs` is guaranteed to return undefined,
     // so outbound enqueue and proposal run in one canonical worker pass.
     let admitted: TsAccountWorkerBatchResult | undefined;

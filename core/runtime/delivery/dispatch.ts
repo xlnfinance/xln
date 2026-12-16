@@ -29,6 +29,7 @@ import {
   type RuntimeEntityInputRoutingResult,
   type RuntimeOutputRoutingDeps,
 } from './pending';
+import { enqueueSiblingLegResend } from '../mempool/propose-accounts-now';
 import { planEntityOutputs } from './plan';
 import { canDeliverCommittedOutput, committedOutboxPaused } from './readiness';
 import { createPreparedOutputGraph, type PreparedOutputGraph } from './prepared-output';
@@ -511,6 +512,7 @@ export const dispatchEntityOutputs = (
     for (const group of groups) {
       if (!group.complete) {
         reportIncompleteCrossJCohort(group);
+        for (const leg of group.outputs) enqueueSiblingLegResend(env, leg);
         retainedTargets.add(group.targetRuntimeId);
         continue;
       }

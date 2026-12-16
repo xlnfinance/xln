@@ -97,6 +97,13 @@ const stagedAtomicLegCommitted = (staged: StagedEntityInput): boolean => {
   );
 };
 
+/** Our own frame holds the height of this leg. Both sides proposed at once: no fault, the peer sends the pair again. */
+const stagedAtomicLegContested = ({ input, result }: StagedEntityInput): boolean => {
+  const expected = expectedAtomicAccountFrame(input);
+  return expected !== null
+    && result.nextReplica.state.accounts.get(expected.counterpartyEntityId)?.pendingFrame?.height === expected.height;
+};
+
 /**
  * A peer chooses how many Account inputs ride in one leg: a valid ACK pair plus
  * one unrelated accountInput reaches this point. That is the sender's malformed
@@ -278,7 +285,7 @@ export const applyAtomicEntityInputPair = async (
     recordAtomicPairRejection(
       context,
       indexes,
-      'CROSS_J_ACCOUNT_PAIR_NOT_COMMITTED',
+      staged.some(stagedAtomicLegContested) ? 'CROSS_J_ACCOUNT_PAIR_HEIGHT_CONTESTED' : 'CROSS_J_ACCOUNT_PAIR_NOT_COMMITTED',
       safeStringify({
         reason: 'One or both signed Account legs were stale or rejected',
         legs: staged.map(describeStagedAtomicLeg),

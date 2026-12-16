@@ -239,6 +239,59 @@ const fitOpeningCohort = (
   return new Set();
 };
 
+const closeOrderId = (tx: AccountTx): string | undefined =>
+  tx.type === 'cross_pull_close' ? tx.data.proof.orderId : undefined;
+
+/**
+ * The wallet commits both legs of a close or neither, so both frames must carry the same closes. A leg whose
+ * sibling Account was busy used to batch a later close, matched nothing, and held every later message to that
+ * wallet. Closes of one sibling go together; those it already froze in its pending frame go first and alone.
+ */
+const selectHeldCloses = (env: EntityRuntimeContext, state: EntityState, mempool: readonly AccountTx[]): Set<AccountTx> => {
+  const groups = new Map<string, { sibling: CrossJSiblingAccount; txs: AccountTx[] }>();
+  for (const tx of mempool) {
+    const orderId = closeOrderId(tx);
+    const route = orderId === undefined ? undefined : state.crossJurisdictionSwaps?.get(orderId);
+    if (!route) continue;
+    const sibling = pairedCrossJSiblingAccount(state.entityId, route);
+    const group = groups.get(siblingKey(sibling)) ?? { sibling, txs: [] };
+    group.txs.push(tx);
+    groups.set(siblingKey(sibling), group);
+  }
+  const held = new Set([...groups.values()].flatMap(group => group.txs));
+  for (const { sibling, txs } of groups.values()) {
+    const reciprocal = siblingReplica(env, sibling.entityId, sibling.signerId);
+    const frozen = (reciprocal && accountOf(reciprocal.state, sibling.accountId))?.pendingFrame?.accountTxs
+      .flatMap(tx => closeOrderId(tx) ?? []) ?? [];
+    const ready = frozen.length === 0 ? txs : txs.filter(tx => frozen.includes(closeOrderId(tx)!));
+    if (frozen.length > 0 && ready.length !== frozen.length) continue;
+    for (const tx of ready) held.delete(tx);
+    break;
+  }
+  return held;
+};
+
+/**
+ * The exact replica and Account whose pending frame carries the other leg of `txs`. A wallet refuses a pair
+ * whole, so a leg that lost its height to the user's own frame returns alone while its sibling already left.
+ */
+export const pendingCrossJSiblingLeg = (
+  env: EntityRuntimeContext,
+  localEntityId: string,
+  txs: readonly AccountTx[],
+): { replica: EntityReplica; counterparty: string } | undefined => {
+  const orderIdOf = (tx: AccountTx) => closeOrderId(tx) ?? crossJOpeningOrderId(tx);
+  const orderId = txs.map(orderIdOf).find(id => id !== undefined);
+  const local = [...env.state.eReplicas.values()].find(({ entityId }) => normalizeEntityRef(entityId) === normalizeEntityRef(localEntityId));
+  const route = orderId === undefined ? undefined : local?.state.crossJurisdictionSwaps?.get(orderId);
+  if (!route) return undefined;
+  const sibling = pairedCrossJSiblingAccount(localEntityId, route);
+  const replica = siblingReplica(env, sibling.entityId, sibling.signerId);
+  const pending = replica && accountOf(replica.state, sibling.accountId)?.pendingFrame;
+  return replica && pending?.accountTxs.some(tx => orderIdOf(tx) === orderId)
+    ? { replica, counterparty: sibling.accountId } : undefined;
+};
+
 /**
  * Select one exact two-account opening cohort. The sibling Entities share one
  * Runtime, but their Account schedulers can run in adjacent Runtime frames.
@@ -247,9 +300,9 @@ const fitOpeningCohort = (
  * this partition, a new route appended between the two proposals permanently
  * prevents equality even though the already-signed pair is complete.
  *
- * `undefined` means this is an ordinary Account proposal. An opening that
- * cannot go yet never holds back other work: closes are what free its capacity.
- * `null` means nothing but such openings is queued.
+ * `undefined` means this is an ordinary Account proposal. A leg that cannot
+ * go yet never holds back other work: closes are what free its capacity.
+ * `null` means nothing but such legs is queued.
  */
 export const selectCrossJOpeningAccountProposalTxs = (
   env: EntityRuntimeContext,
@@ -257,7 +310,8 @@ export const selectCrossJOpeningAccountProposalTxs = (
   account: AccountReplica,
 ): AccountTx[] | null | undefined => {
   const localLegs = crossJOpeningLegs(account.mempool);
-  if (localLegs.length === 0) return undefined;
+  const heldCloses = selectHeldCloses(env, state, account.mempool);
+  if (localLegs.length === 0 && heldCloses.size === 0) return undefined;
   const localAccountCounterparty =
     normalizeEntityRef(account.proofHeader.fromEntity) === normalizeEntityRef(state.entityId)
       ? normalizeEntityRef(account.proofHeader.toEntity)
@@ -321,7 +375,7 @@ export const selectCrossJOpeningAccountProposalTxs = (
     const selectedOrderIds = fitOpeningCohort(account, siblingAccount, commonOrderIds);
     if (selectedOrderIds.size > 0) return selectOpeningTxs(account.mempool, selectedOrderIds);
   }
-  const unrelated = account.mempool.filter(tx => crossJOpeningOrderId(tx) === undefined);
+  const unrelated = account.mempool.filter(tx => crossJOpeningOrderId(tx) === undefined && !heldCloses.has(tx));
   return unrelated.length > 0 ? unrelated : null;
 };
 

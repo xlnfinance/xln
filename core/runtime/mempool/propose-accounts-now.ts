@@ -9,7 +9,7 @@
  * local proposer replica enqueues one marker per Entity, and Entity consensus
  * re-emits the retained bytes unchanged. Nothing here is durable state.
  */
-import type { EntityInput } from '../../entity/types';
+import type { EntityInput, EntityReplica } from '../../entity/types';
 import type { EntityTx } from '../../types/entity-tx';
 import type { RuntimeReplica } from '../types';
 import {
@@ -17,6 +17,8 @@ import {
   type ProposeAccountsNowTx,
 } from '../../entity/consensus/account/propose-accounts-now-validation';
 import { isEntityActiveLeader } from '../../entity/consensus/leader';
+import { pendingCrossJSiblingLeg } from '../../entity/transition/cross-j-proposer-materialization';
+import { accountInputProposal } from '../../account/consensus/flush';
 import { compareStableText } from '../../protocol/serialization';
 import { createStructuredLogger, shortId } from '../../support/logger';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
@@ -66,6 +68,15 @@ const alreadyQueuedCounterparties = (env: RuntimeReplica): Map<string, Set<strin
   return queued;
 };
 
+const proposeAccountsNowInput = (replica: EntityReplica, counterparties: string[]): EntityInput => {
+  const tx: ProposeAccountsNowTx = {
+    type: 'proposeAccountsNow',
+    data: { version: 1, proposerSignerId: replica.signerId, counterparties },
+  };
+  Object.defineProperty(tx, LOCAL_PROPOSE_ACCOUNTS_NOW, { value: true, enumerable: false });
+  return { entityId: replica.entityId, signerId: replica.signerId, entityTxs: [tx] };
+};
+
 /**
  * One marker per local proposer replica that owes this peer a retained Account
  * proposal. The counterparty list is the canonical ascending prefix so every
@@ -99,20 +110,34 @@ export const createProposeAccountsNowInputs = (
       .sort(compareStableText);
     if (allCounterparties.length === 0) continue;
     for (let offset = 0; offset < allCounterparties.length; offset += MAX_PROPOSE_ACCOUNTS_NOW_COUNTERPARTIES) {
-      const counterparties = allCounterparties.slice(offset, offset + MAX_PROPOSE_ACCOUNTS_NOW_COUNTERPARTIES);
-      const tx: ProposeAccountsNowTx = {
-        type: 'proposeAccountsNow',
-        data: {
-          version: 1,
-          proposerSignerId: replica.signerId,
-          counterparties,
-        },
-      };
-      Object.defineProperty(tx, LOCAL_PROPOSE_ACCOUNTS_NOW, { value: true, enumerable: false });
-      inputs.push({ entityId: replica.entityId, signerId: replica.signerId, entityTxs: [tx] });
+      inputs.push(proposeAccountsNowInput(
+        replica, allCounterparties.slice(offset, offset + MAX_PROPOSE_ACCOUNTS_NOW_COUNTERPARTIES),
+      ));
     }
   }
   return inputs;
+};
+
+// Derived from committed state, never peer ingress: a full mempool must
+// not throw out of the transport callback.
+const enqueueLocalMarkers = (env: RuntimeReplica, inputs: EntityInput[]): void => enqueueRuntimeInputsWithDeps(
+  env, { ensureRuntimeInfrastructure, requestRuntimeLoopWake }, inputs, undefined, undefined,
+  env.state.timestamp ?? 0, { localContinuation: true },
+);
+
+/**
+ * Sends the other leg of a cross-market pair again when only `leg` was proposed anew. The peer refused the pair
+ * whole, so nothing else would ever complete it, and its outbox keeps every later message behind this leg.
+ */
+export const enqueueSiblingLegResend = (env: RuntimeReplica, leg: EntityInput): void => {
+  for (const tx of leg.entityTxs ?? []) {
+    if (tx.type !== 'accountInput') continue;
+    const sibling = pendingCrossJSiblingLeg(env, tx.data.fromEntityId, accountInputProposal(tx.data)?.frame.accountTxs ?? []);
+    if (!sibling || !isEntityActiveLeader(sibling.replica)) continue;
+    const { replica, counterparty } = sibling;
+    if (alreadyQueuedCounterparties(env).get(replicaKey(replica.entityId, replica.signerId))?.has(counterparty)) continue;
+    enqueueLocalMarkers(env, [proposeAccountsNowInput(replica, [counterparty])]);
+  }
 };
 
 /**
@@ -138,17 +163,7 @@ export const enqueuePeerReadyProposeAccountsNow = (
       0,
     ),
   });
-  enqueueRuntimeInputsWithDeps(
-    env,
-    { ensureRuntimeInfrastructure, requestRuntimeLoopWake },
-    inputs,
-    undefined,
-    undefined,
-    env.state.timestamp ?? 0,
-    // Derived from committed state, never peer ingress: a full mempool must
-    // not throw out of the transport callback.
-    { localContinuation: true },
-  );
+  enqueueLocalMarkers(env, inputs);
 };
 
 /**

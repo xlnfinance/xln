@@ -60,7 +60,8 @@ export interface RuntimeEntityInputApplyResult {
     inputIndexes: [number, number];
     code:
       | 'CROSS_J_ACCOUNT_PAIR_PROTOCOL_REJECTED'
-      | 'CROSS_J_ACCOUNT_PAIR_NOT_COMMITTED';
+      | 'CROSS_J_ACCOUNT_PAIR_NOT_COMMITTED'
+      | 'CROSS_J_ACCOUNT_PAIR_HEIGHT_CONTESTED';
     detail: string;
     /** Both legs are stamped atomicCrossJurisdictionPair — never a payment entity. */
     entityIds: [string, string];
