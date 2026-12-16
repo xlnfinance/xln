@@ -14,28 +14,10 @@ import {
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
+import { openDisputeFinalizations } from '../dispute/shared';
+import { queueLocalJBatchBroadcast } from '../../j-events-batch';
 
 const jBatchActionLog = createStructuredLogger('entity.jbatch');
-
-const dropDisputeFinalizations = (
-  state: EntityState,
-  retained: JBatch,
-  dropped: Set<string>,
-): void => {
-  const finalizations = retained.disputeFinalizations;
-  if (finalizations.length === 0) return;
-  for (const operation of finalizations) {
-    dropped.add(String(operation.counterentity).toLowerCase());
-  }
-  retained.disputeFinalizations = [];
-  // Dispute finality is watcher-authoritative. An abort must never resurrect a
-  // finalize operation: if it landed, replay would poison the next batch; if
-  // it did not, crontab/manual flow drafts fresh evidence from current state.
-  jBatchActionLog.debug('abort.filtered_dispute_finalize', {
-    entity: shortId(state.entityId),
-    count: finalizations.length,
-  });
-};
 
 const accountByCounterparty = (state: EntityState, counterparty: string) =>
   state.accounts.get(counterparty) ?? state.accounts.get(counterparty.toLowerCase());
@@ -83,25 +65,6 @@ const releaseR2CSubmittedLatches = (
   }
 };
 
-const releaseFinalizeLatches = (
-  env: EntityRuntimeContext,
-  state: EntityState,
-  droppedFinalizers: Set<string>,
-): void => {
-  for (const counterpartyId of droppedFinalizers) {
-    const account = getEntityAccountForWrite(state.accounts, counterpartyId);
-    if (!account?.activeDispute) continue;
-    // The latch lives in the Account envelope, so it moves through the same
-    // typed transition the Account stage applies. Writing it here would leave
-    // the Account workers holding the pre-abort leaf.
-    applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, {
-      type: 'replaceDisputeLifecycle',
-      status: account.status,
-      activeDispute: { ...account.activeDispute, finalizeQueued: false },
-    });
-  }
-};
-
 export async function handleJAbortSentBatch(
   entityState: EntityState,
   entityTx: Extract<EntityTx, { type: 'j_abort_sent_batch' }>,
@@ -122,22 +85,15 @@ export async function handleJAbortSentBatch(
   const reason = entityTx.data.reason ? ` (${entityTx.data.reason})` : '';
   const sentSize = batchOpCount(sent.batch);
   const retained = requeue ? cloneJBatch(sent.batch) : createEmptyBatch();
-  const droppedFinalizeCounterparties = new Set<string>();
-  if (!requeue) {
-    for (const op of sent.batch.disputeFinalizations || []) {
-      droppedFinalizeCounterparties.add(String(op.counterentity).toLowerCase());
-    }
-  }
 
-  if (requeue) {
-    dropDisputeFinalizations(newState, retained, droppedFinalizeCounterparties);
-    dropStaleCollateralToReserve(newState, retained);
-  } else {
-    releaseR2CSubmittedLatches(env, newState, sent.batch);
-  }
+  if (requeue) dropStaleCollateralToReserve(newState, retained);
+  else releaseR2CSubmittedLatches(env, newState, sent.batch);
+  retained.disputeFinalizations = openDisputeFinalizations(newState, sent.batch);
   supersedeSentBatch(newState.jBatchState, retained);
-
-  releaseFinalizeLatches(env, newState, droppedFinalizeCounterparties);
+  // Nobody else may be left to send what waits. A draft the operator still collects stays a draft.
+  if (newState.jBatchState.recoveryBatches || newState.jBatchState.autoBroadcastDraft) {
+    queueLocalJBatchBroadcast(newState, outputs);
+  }
 
   addMessage(
     newState,

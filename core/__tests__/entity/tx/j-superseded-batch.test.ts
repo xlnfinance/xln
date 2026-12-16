@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { adoptMinedBatch, applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
 import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
-import { batchOpCount, createEmptyBatch, initJBatch, type JBatch } from '../../../jurisdiction/machine/batch';
+import { batchAddRevealSecret, batchOpCount, createEmptyBatch, initJBatch, supersedeSentBatch, type JBatch } from '../../../jurisdiction/machine/batch';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEmptyEnv } from '../../../runtime';
@@ -120,7 +120,31 @@ test('only one of two equal transfers leaves the queue when the batch with the f
 test('a hash this Entity never signed is still quarantined after an abort', async () => {
   const { env, state } = open(pay(5n));
   const again = await broadcast(env, await abort(env, await broadcast(env, state)));
-  await mined(again, `0x${'99'.repeat(32)}`, 1);
-  expect(again.jBatchState!.sentBatch!.terminalFailure?.message).toContain('NONCE_CONSUMED');
-  expect(again.jBatchState!.supersededBatches).toBeUndefined();
+  // The same while ours waits to be signed again: the foreign batch may have paid the same transfer already.
+  for (const current of [again, await abort(env, again)]) {
+    await mined(current, `0x${'99'.repeat(32)}`, 1);
+    expect(current.jBatchState!.sentBatch!.terminalFailure?.message).toContain('NONCE_CONSUMED');
+    expect(current.jBatchState!.supersededBatches).toBeUndefined();
+    expect(waiting(current)).toBe(1);
+  }
+});
+
+test('a foreign hash is quarantined also when an earlier event of its block withdrew our batch again', async () => {
+  const { env, state } = open(pay(5n));
+  const current = await abort(env, await broadcast(env, state));
+  const event = { type: 'HankoBatchProcessed', data: { entityId, batchHash: `0x${'99'.repeat(32)}`, nonce: 1 } } as const;
+  adoptMinedBatch(current, event);
+  supersedeSentBatch(current.jBatchState!, current.jBatchState!.sentBatch!.batch);
+  await applyHankoBatchProcessedEvent({ newState: current, event, blockNumber: 100, outputs: [] });
+  expect(current.jBatchState!.sentBatch!.terminalFailure?.message).toContain('NONCE_CONSUMED');
+  expect(waiting(current)).toBe(1);
+});
+
+test('a reveal leaves the aborted batch for the draft and is sent once', async () => {
+  const { env, state } = open({ ...reveal(), reserveToReserve: pay(5n).reserveToReserve });
+  const aborted = await abort(env, await broadcast(env, state));
+  const [{ transformer, secret }] = reveal().revealSecrets as [JBatch['revealSecrets'][number]];
+  batchAddRevealSecret(aborted.jBatchState!, transformer, secret);
+  expect(aborted.jBatchState!.batch.revealSecrets).toHaveLength(1);
+  expect(aborted.jBatchState!.recoveryBatches).toBeUndefined();
 });

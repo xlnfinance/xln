@@ -27,7 +27,7 @@ import { addMessage } from '../../../frame-events';
 import {
   J_BATCH_CONTRACT_LIMITS,
   isBatchEmpty, batchOpCount, cloneJBatch, encodeJBatch, encodedJBatchBytes,
-  computeBatchHankoHash, createEmptyBatch,
+  computeBatchHankoHash, createEmptyBatch, editRecoveryBatches,
   hasJBatchWork,
   assertJBatchWithinContractLimits,
   type JBatch,
@@ -171,6 +171,20 @@ const nextBroadcast = (jBatchState: NonNullable<EntityState['jBatchState']>, now
   return ordered.find(candidate => !isBatchEmpty(candidate.selected));
 };
 
+/** From T a counter-proof can only revert, and first in line it would hold back every other operation. */
+const dropExpiredCounterDisputes = (state: EntityState, jBatchState: NonNullable<EntityState['jBatchState']>): void => {
+  const drop = (batch: JBatch): number => {
+    const queued = batch.counterDisputes;
+    batch.counterDisputes = queued.filter(({ counterentity }) => {
+      const timeout = state.accounts.get(String(counterentity))?.activeDispute?.disputeTimeout;
+      return timeout !== undefined && state.timestamp < Number(timeout) * 1000;
+    });
+    return queued.length - batch.counterDisputes.length;
+  };
+  const dropped = drop(jBatchState.batch) + editRecoveryBatches(jBatchState, drop);
+  if (dropped > 0) addMessage(state, `❌ ${dropped} counter-proof(s) missed the dispute timeout`);
+};
+
 const prepareBroadcast = (
   jBatchState: NonNullable<EntityState['jBatchState']>,
   timestamp: number,
@@ -312,6 +326,7 @@ export async function handleJBroadcast(
 
   // An Entity's own wake can broadcast before it ever had a draft: no draft is an empty draft.
   const jBatchState = newState.jBatchState;
+  if (jBatchState) dropExpiredCounterDisputes(newState, jBatchState);
   if (!jBatchState || !hasJBatchWork(jBatchState)) {
     const msg = 'ℹ️ j_broadcast skipped: jBatch is empty';
     addMessage(newState, msg);

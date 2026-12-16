@@ -1,4 +1,5 @@
-import type { EntityOutput } from '../../types';
+import type { EntityOutput, EntityState } from '../../types';
+import { hasJBatchWork } from '../../../jurisdiction/machine/batch';
 
 const isPureSelfJBroadcast = (output: EntityOutput, selfEntityId: string): boolean =>
   output.entityId.toLowerCase() === selfEntityId.toLowerCase()
@@ -12,22 +13,20 @@ const isPureSelfJBroadcast = (output: EntityOutput, selfEntityId: string): boole
  * broadcasts from the same Entity frame are never independent work. The
  * first continuation submits the whole eligible draft; another would collide
  * with its immutable sentBatch. An enclosing manual broadcast owns the same
- * submission, while an existing sentBatch delegates the next attempt solely
- * to its exact HankoBatchProcessed acknowledgement.
+ * submission. A request that meets a batch in flight is latched on the draft,
+ * and the end of that batch sends it.
  */
 export const filterEntityFrameBroadcastContinuations = (
   accumulated: readonly EntityOutput[],
   candidates: readonly EntityOutput[],
-  selfEntityId: string,
+  { entityId, jBatchState }: Pick<EntityState, 'entityId' | 'jBatchState'>,
   manualBroadcastInInput: boolean,
-  sentBatchPending: boolean,
 ): EntityOutput[] => {
-  let continuationOwned = accumulated.some(output =>
-    isPureSelfJBroadcast(output, selfEntityId));
-  return candidates.filter((output) => {
-    if (!isPureSelfJBroadcast(output, selfEntityId)) return true;
-    if (manualBroadcastInInput || sentBatchPending || continuationOwned) return false;
-    continuationOwned = true;
-    return true;
-  });
+  const requests = new Set(candidates.filter(output => isPureSelfJBroadcast(output, entityId)));
+  if (requests.size === 0) return [...candidates];
+  if (jBatchState?.sentBatch && hasJBatchWork(jBatchState)) jBatchState.autoBroadcastDraft = true;
+  const owned = manualBroadcastInInput || jBatchState?.sentBatch !== undefined
+    || accumulated.some(output => isPureSelfJBroadcast(output, entityId));
+  const [continuation] = owned ? [] : requests;
+  return candidates.filter(output => !requests.has(output) || output === continuation);
 };

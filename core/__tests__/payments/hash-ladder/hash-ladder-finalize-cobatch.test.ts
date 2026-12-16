@@ -9,7 +9,7 @@ import { takeBroadcastBatch } from '../../../entity/tx/handlers/j-batch/j-broadc
 import {
   scrubDisputeFinalizationsForCounterparty,
   scrubDisputeStartsForCounterparty,
-  scrubCounterDisputesSupersededByObserved,
+  scrubOpsSupersededByObservedCounter,
   scrubSourceHashLadderRegistrationsForCounterparty,
 } from '../../../entity/tx/dispute-finalize-guards';
 import { hashProofBodyStruct } from '../../../protocol/dispute/proof-builder';
@@ -107,7 +107,7 @@ describe('hash-ladder / dispute batch ordering', () => {
       { counterentity: counterparty, counterNonce: 11, proposerIsLeft: false, counterProofbody: body } as never,
     );
 
-    expect(scrubCounterDisputesSupersededByObserved(
+    expect(scrubOpsSupersededByObservedCounter(
       batch, counterparty, 10, false, observedHash, false,
     )).toBe(2);
     expect(batch.counterDisputes.map(item => item.counterNonce)).toEqual([11]);
@@ -115,7 +115,7 @@ describe('hash-ladder / dispute batch ordering', () => {
     batch.counterDisputes.push(
       { counterentity: counterparty, counterNonce: 10, proposerIsLeft: false, counterProofbody: body } as never,
     );
-    expect(scrubCounterDisputesSupersededByObserved(
+    expect(scrubOpsSupersededByObservedCounter(
       batch, counterparty, 10, false, observedHash, true,
     )).toBe(0);
     expect(batch.counterDisputes.map(item => item.counterNonce)).toEqual([11, 10]);

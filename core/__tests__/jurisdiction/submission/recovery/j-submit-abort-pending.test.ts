@@ -110,7 +110,6 @@ describe('J-submit abort with durable pending attempt', () => {
       }],
     }], 'PAUSE_AFTER_DURABLE_ABORT');
     removeAbortBarrier();
-    expect(findJSubmitCrashReplica(env, sender.id).state.jBatchState?.sentBatch).toBeUndefined();
     await closeForRecovery(env);
 
     const restored = await loadEnvFromDB(runtimeId, seed);
@@ -128,31 +127,22 @@ describe('J-submit abort with durable pending attempt', () => {
       throw new Error('restored stale batch attempt missing');
     }
 
-    // Rebuild the exact same batch in the same restored tick. Hash and nonce
+    // The abort signed the exact same batch again in its own frame. Hash and nonce
     // repeat, so only the deterministic broadcast generation can prove that
-    // the old pre-abort attempt is tombstoned.
-    await processRuntime(restored, [{
-      entityId: sender.id,
-      signerId: sender.signer,
-      entityTxs: [{ type: 'j_broadcast', data: {} }],
-    }]);
-    expect(browserVM.getBlockNumber()).toBe(blockBefore);
-    expect(await jadapter.getEntityNonce(sender.id)).toBe(nonceBefore);
+    // the old pre-abort attempt is tombstoned and the batch goes out once.
+    await processRuntime(restored, []);
+    expect(browserVM.getBlockNumber()).toBe(blockBefore + 1n);
+    expect(await jadapter.getEntityNonce(sender.id)).toBe(nonceBefore + 1n);
     const rebuilt = findJSubmitCrashReplica(restored, sender.id).state.jBatchState?.sentBatch;
     expect(rebuilt?.batchHash).toBe(staleBatchTx.data.batchHash);
     expect(rebuilt?.entityNonce).toBe(staleBatchTx.data.entityNonce);
     expect(findJSubmitCrashReplica(restored, sender.id).state.jBatchState?.broadcastCount)
       .toBeGreaterThan(staleBatchTx.data.runtimeSubmitAttempt.batchGeneration);
-    const cancellationResult = restored.runtimeMempool?.runtimeTxs.find(
-      (runtimeTx) => runtimeTx.type === 'recordJSubmitResult',
-    );
-    expect(cancellationResult?.type).toBe('recordJSubmitResult');
-    if (cancellationResult?.type !== 'recordJSubmitResult') {
-      throw new Error('durable abort cancellation result missing');
-    }
-    expect(cancellationResult.data.outcome).toBe('reconciled');
-    await processRuntime(restored, []);
     const staleAttemptId = staleBatchTx.data.runtimeSubmitAttempt.attemptId;
+    const outcomes = restored.runtimeMempool?.runtimeTxs.flatMap(runtimeTx =>
+      runtimeTx.type === 'recordJSubmitResult' ? [[runtimeTx.data.attemptId === staleAttemptId, runtimeTx.data.outcome]] : []);
+    expect(outcomes).toEqual([[false, 'submitted']]);
+    await processRuntime(restored, []);
     const livePendingIds = (restored.infrastructure?.pendingCommittedJOutbox ?? []).flatMap(
       (input) => input.jTxs.flatMap((jTx) => (
         jTx.type === 'batch' && jTx.data.runtimeSubmitAttempt

@@ -125,7 +125,7 @@ const resolveBatchAvailability = (run: RebalanceRun): {
   }
   console.warn(
     `⚠️ Hub rebalance stale sentBatch (${ageMs}ms) - ` +
-    'queueing persisted abort, the next tick sends it again',
+    'queueing persisted abort, which sends it again',
   );
   localEntityTxs.push({
     type: 'j_abort_sent_batch',

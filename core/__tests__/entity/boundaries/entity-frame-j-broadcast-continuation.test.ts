@@ -39,23 +39,27 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
     expect(filterEntityFrameBroadcastContinuations(
       [],
       [broadcast(), unrelated, broadcast()],
-      self,
-      false,
+      { entityId: self },
       false,
     )).toEqual([broadcast(), unrelated]);
   });
 
-  test('manual enclosing broadcast and sentBatch each suppress handler continuation', () => {
-    expect(filterEntityFrameBroadcastContinuations([], [broadcast()], self, true, false)).toEqual([]);
-    expect(filterEntityFrameBroadcastContinuations([], [broadcast()], self, false, true)).toEqual([]);
+  test('a manual broadcast owns the request, and a batch in flight latches it until that batch ends', () => {
+    expect(filterEntityFrameBroadcastContinuations([], [broadcast()], { entityId: self }, true)).toEqual([]);
+    const jBatchState = initJBatch();
+    jBatchState.sentBatch = { entityNonce: 1 } as never;
+    expect(filterEntityFrameBroadcastContinuations([], [broadcast()], { entityId: self, jBatchState }, false)).toEqual([]);
+    expect(jBatchState.autoBroadcastDraft).toBeUndefined();
+    jBatchState.batch.reserveToReserve.push({ receivingEntity: entity('33'), tokenId: 1, amount: 2n });
+    expect(filterEntityFrameBroadcastContinuations([], [broadcast()], { entityId: self, jBatchState }, false)).toEqual([]);
+    expect(jBatchState.autoBroadcastDraft).toBe(true);
   });
 
   test('an earlier handler owns the only continuation for the frame', () => {
     expect(filterEntityFrameBroadcastContinuations(
       [broadcast()],
       [broadcast()],
-      self,
-      false,
+      { entityId: self },
       false,
     )).toEqual([]);
   });

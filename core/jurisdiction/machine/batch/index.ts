@@ -298,6 +298,16 @@ export function chainWaitStartedAt(state: JBatchState): number | null {
   return signed.length > 0 ? Math.min(...signed.map(batch => batch.firstSubmittedAt)) : null;
 }
 
+/** Change every batch that waits to be signed again; one left empty disappears. */
+export function editRecoveryBatches(state: JBatchState | undefined, edit: (batch: JBatch) => number): number {
+  if (!state?.recoveryBatches) return 0;
+  const removed = state.recoveryBatches.reduce((total, batch) => total + edit(batch), 0);
+  const waiting = state.recoveryBatches.filter(batch => !isBatchEmpty(batch));
+  if (waiting.length > 0) state.recoveryBatches = waiting;
+  else delete state.recoveryBatches;
+  return removed;
+}
+
 /** Preserve invalidated sent work without ever overflowing the editable draft. */
 const prependRecoveryBatch = (state: JBatchState, recovered: JBatch): void => {
   if (isBatchEmpty(recovered)) return;
@@ -339,15 +349,15 @@ const removeExecutedOps = (waiting: readonly JBatch[], executed: JBatch): void =
 /**
  * The chain mined a replaced batch, so it is the batch in flight after all and its replacement can never run.
  * Its operations leave the queues; without this a transfer would be paid again with the next nonce.
+ * A hash we never signed is judged against a batch in flight too, also when ours waits to be signed again.
  */
 export function restoreMinedBatch(state: JBatchState, batchHash: string, nonce: number): void {
-  const mined = state.supersededBatches?.find(batch => batch.entityNonce === nonce && batch.batchHash === batchHash);
+  const signed = state.supersededBatches?.filter(batch => batch.entityNonce === nonce) ?? [];
+  const mined = signed.find(batch => batch.batchHash === batchHash) ?? (state.sentBatch ? undefined : signed.at(-1));
   if (!mined || state.sentBatch?.batchHash === batchHash) return;
   if (state.sentBatch) prependRecoveryBatch(state, state.sentBatch.batch);
   removeExecutedOps([...(state.recoveryBatches ?? []), state.batch], mined.batch);
-  const waiting = (state.recoveryBatches ?? []).filter(batch => !isBatchEmpty(batch));
-  if (waiting.length > 0) state.recoveryBatches = waiting;
-  else delete state.recoveryBatches;
+  editRecoveryBatches(state, () => 0);
   state.sentBatch = mined;
   state.status = 'sent';
   if (hasJBatchWork(state)) state.autoBroadcastDraft = true;
@@ -759,9 +769,14 @@ export function batchAddReserveToExternal(
 /**
  * Add HTLC secret reveal to batch (idempotent per transformer+secret)
  */
+/** A reveal waits once, and in the draft: an aborted batch may keep reverting for another operation's sake. */
 export function batchAddRevealSecret(jBatchState: JBatchState, transformer: string, secret: string): void {
   // Block if batch has pending broadcast
   assertBatchNotPending(jBatchState, 'secret reveal');
+  editRecoveryBatches(jBatchState, batch => {
+    batch.revealSecrets = batch.revealSecrets.filter(reveal => reveal.secret !== secret);
+    return 0;
+  });
 
   const exists = jBatchState.batch.revealSecrets.find(r => r.transformer === transformer && r.secret === secret);
   if (exists) {

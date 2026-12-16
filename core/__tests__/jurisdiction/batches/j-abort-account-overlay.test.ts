@@ -1,6 +1,7 @@
 import { commitEntityFrameCandidateState } from "../../../entity/state-clone";
 import { expect, test } from 'bun:test';
 
+import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { createEmptyEnv } from '../../../runtime';
 import { buildCollectiveEntityProposalTx } from '../../../entity/auth/authorization';
 import { buildSignedEntityCommand } from '../../../entity/command';
@@ -8,10 +9,12 @@ import { signedEntityCommandTx } from '../../../entity/command/command-codec';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createEmptyBatch } from '../../../jurisdiction/machine/batch';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
+import { handleJClearBatch } from '../../../entity/tx/handlers/j-batch/j-clear-batch';
+import type { EntityState } from '../../../entity/types';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
 import { makeAccount, openWritableEntityAccounts, makeJurisdiction, makeState, entity, registerTestSigner } from '../../helpers/cross-j';
 
-const queuedFinalize = (signerId = `0x${'33'.repeat(20)}`, entityId = entity('31')) => {
+const signedBatch = (signerId = `0x${'33'.repeat(20)}`, entityId = entity('31')) => {
   const counterpartyId = entity('32');
   const state = makeState(entityId, signerId, makeJurisdiction('abort-overlay', 31_337, '34', '35'));
   const account = makeAccount(entityId, counterpartyId);
@@ -23,9 +26,9 @@ const queuedFinalize = (signerId = `0x${'33'.repeat(20)}`, entityId = entity('31
     initialNonce: 5,
     finalizeQueued: true,
   };
+  account.shadow.rebalance.submittedAtByToken = PersistentAccountStateMap.fromEntries('rebalanceShadowSubmitted', [[1, 900]]);
   openWritableEntityAccounts(state).set(counterpartyId, account);
   commitEntityFrameCandidateState(state);
-  const certifiedAccount = state.accounts.get(counterpartyId);
   const certifiedRoot = state.accounts.rootHash();
   state.jBatchState = {
     batch: createEmptyBatch(),
@@ -37,6 +40,7 @@ const queuedFinalize = (signerId = `0x${'33'.repeat(20)}`, entityId = entity('31
     sentBatch: {
       batch: {
         ...createEmptyBatch(),
+        reserveToCollateral: [{ tokenId: 1, receivingEntity: entityId, pairs: [{ entity: counterpartyId, amount: 5n }] }],
         disputeFinalizations: [{
           counterentity: counterpartyId,
           initialNonce: 5,
@@ -65,38 +69,58 @@ const queuedFinalize = (signerId = `0x${'33'.repeat(20)}`, entityId = entity('31
     },
   };
 
-  return { state, counterpartyId, certifiedAccount, certifiedRoot };
+  return { state, counterpartyId, certifiedRoot };
 };
 
-test('aborting a finalize claims an Account overlay without mutating the certified base', async () => {
-  const { state, counterpartyId, certifiedAccount, certifiedRoot } = queuedFinalize();
+const submitted = (state: EntityState, accountId: string): number | undefined =>
+  state.accounts.get(accountId)?.shadow.rebalance.submittedAtByToken.get(1);
+
+test('dropping a batch claims an Account overlay without mutating the certified base', async () => {
+  const { state, counterpartyId, certifiedRoot } = signedBatch();
   const result = await handleJAbortSentBatch(
     state,
     {
       type: 'j_abort_sent_batch',
-      data: { reason: 'submit_failed', requeueToCurrent: true },
+      data: { reason: 'submit_failed', requeueToCurrent: false },
     },
     createEmptyEnv('j-abort-account-overlay'),
   );
 
-  expect(certifiedAccount?.activeDispute?.finalizeQueued).toBe(true);
+  expect(submitted(state, counterpartyId)).toBe(900);
   expect(state.accounts.rootHash()).toBe(certifiedRoot);
-  expect(result.newState.accounts.get(counterpartyId)?.activeDispute?.finalizeQueued).toBe(false);
+  expect(submitted(result.newState, counterpartyId)).toBeUndefined();
   expect(result.newState.accounts.rootHash()).not.toBe(certifiedRoot);
-  expect(result.newState.jBatchState?.batch.disputeFinalizations).toEqual([]);
+});
+
+// It may close our own unacknowledged frame, which current state cannot draft again, and the deadline hook fires once.
+test.each(['abort', 'clear'])('no command drops the finalization of an open dispute: %s', async command => {
+  const { state } = signedBatch();
+  const env = createEmptyEnv('keep-open-finalization');
+  if (command === 'clear') {
+    const { batch } = state.jBatchState!.sentBatch!;
+    Object.assign(state.jBatchState!, { batch, sentBatch: undefined, status: 'accumulating' });
+    const { newState: { jBatchState } } = await handleJClearBatch(state, { type: 'j_clear_batch', data: {} }, env);
+    expect(jBatchState!.batch).toMatchObject({ reserveToCollateral: [], disputeFinalizations: [{ initialNonce: 5 }] });
+    return;
+  }
+  const { newState: { jBatchState }, outputs } = await handleJAbortSentBatch(
+    state, { type: 'j_abort_sent_batch', data: { requeueToCurrent: false } }, env,
+  );
+  expect(jBatchState!.recoveryBatches).toMatchObject([{ reserveToCollateral: [], disputeFinalizations: [{ initialNonce: 5 }] }]);
+  expect(outputs.flatMap(output => output.entityTxs)).toEqual([{ type: 'j_broadcast', data: {} }]);
 });
 
 test('a frame saves every Account it wrote, also one its handler did not name', async () => {
-  const seed = 'finalize-latch-saved';
+  const seed = 'submitted-latch-saved';
   const env = createEmptyEnv(seed);
   const signerId = registerTestSigner(env, seed);
-  const { state, counterpartyId, certifiedRoot } = queuedFinalize(signerId, generateLazyEntityId([signerId], 1n).toLowerCase());
+  const { state, counterpartyId, certifiedRoot } = signedBatch(signerId, generateLazyEntityId([signerId], 1n).toLowerCase());
   const abort = buildCollectiveEntityProposalTx(signerId, [{
-    type: 'j_abort_sent_batch', data: { reason: 'submit_failed', requeueToCurrent: true },
+    type: 'j_abort_sent_batch', data: { reason: 'submit_failed', requeueToCurrent: false },
   }]);
   const command = signedEntityCommandTx(buildSignedEntityCommand(env, state, signerId, [abort]));
   const applied = await applyEntityFrameWithMaterializedTestInfraContext(env, state, [command], 2_000);
-  expect(applied.newState.accounts.get(counterpartyId)?.activeDispute?.finalizeQueued).toBe(false);
+  expect(submitted(applied.newState, counterpartyId)).toBeUndefined();
   expect(applied.newState.accounts.rootHash()).not.toBe(certifiedRoot);
   // A checkpoint writes only the named Accounts. The root above is signed, so the store must hold this one.
   expect(applied.storageChanges).toContainEqual({ family: 'account', entityId: state.entityId, counterpartyId });

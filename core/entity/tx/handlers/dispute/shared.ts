@@ -6,7 +6,7 @@ import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { ProofBodyStruct } from '../../../../../jurisdictions/typechain-types/Depository.sol/Depository';
 import { isUsableContractAddress } from '../../../../jurisdiction/machine/contract-address';
-import { type OptionalDisputeArgumentWarning } from '../../../../jurisdiction/machine/batch';
+import type { JBatch, OptionalDisputeArgumentWarning } from '../../../../jurisdiction/machine/batch';
 import { type DepositoryHankoDomain } from '../../../../protocol/dispute/proof-builder';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
@@ -47,6 +47,14 @@ export const replaceDisputeRecovery = (
     activeDispute: { ...activeDispute, ...(recovery ? { crossJurisdictionRecovery: recovery } : {}) },
   });
 };
+
+/**
+ * No operator command drops the finalization of an open dispute: it may close our own unacknowledged frame, which
+ * current state cannot draft a second time. DisputeFinalized removes every copy.
+ */
+export const openDisputeFinalizations = (state: EntityState, batch: JBatch): JBatch['disputeFinalizations'] =>
+  batch.disputeFinalizations.filter(({ counterentity }) =>
+    state.accounts.get(String(counterentity).toLowerCase())?.activeDispute);
 
 export const reportOptionalArgumentWarnings = (
   env: EntityRuntimeContext,

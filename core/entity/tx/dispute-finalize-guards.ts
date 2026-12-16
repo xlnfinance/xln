@@ -75,7 +75,7 @@ export function scrubCounterDisputesForCounterparty(
  * Exact retries are harmless in an immutable sent batch (and may still own its
  * Hanko ACK), but are redundant in editable/recovery queues.
  */
-export function scrubCounterDisputesSupersededByObserved(
+export function scrubOpsSupersededByObservedCounter(
   batch: JBatch | null | undefined,
   counterpartyEntityId: unknown,
   observedNonce: number,
@@ -86,7 +86,11 @@ export function scrubCounterDisputesSupersededByObserved(
   if (!batch) return 0;
   const counterpartyId = normalizeCounterpartyId(counterpartyEntityId);
   const observedHash = observedProofbodyHash.toLowerCase();
-  const before = batch.counterDisputes.length;
+  const before = batch.counterDisputes.length + batch.disputeFinalizations.length;
+  // From now on the chain closes this dispute only with the registered proof.
+  batch.disputeFinalizations = batch.disputeFinalizations.filter(item =>
+    normalizeCounterpartyId(item.counterentity) !== counterpartyId
+    || (item.finalNonce === observedNonce && item.proposerIsLeft === observedProposerIsLeft));
   batch.counterDisputes = batch.counterDisputes.filter(item => {
     if (normalizeCounterpartyId(item.counterentity) !== counterpartyId) return true;
     if (item.counterNonce > observedNonce) return true;
@@ -97,7 +101,7 @@ export function scrubCounterDisputesSupersededByObserved(
     const exact = hashProofBodyStruct(item.counterProofbody).toLowerCase() === observedHash;
     return preserveExact && exact;
   });
-  return before - batch.counterDisputes.length;
+  return before - batch.counterDisputes.length - batch.disputeFinalizations.length;
 }
 
 /**

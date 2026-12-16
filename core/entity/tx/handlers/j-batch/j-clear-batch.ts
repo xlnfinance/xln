@@ -16,11 +16,12 @@ import type { EntityTx } from '../../../../types/entity-tx';
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
-import { createEmptyBatch, batchOpCount } from '../../../../jurisdiction/machine/batch';
+import { createEmptyBatch, batchOpCount, hasJBatchWork } from '../../../../jurisdiction/machine/batch';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 import { requirePersistentAccountStateMap } from '../../../../account/state/persistent-state-map';
+import { openDisputeFinalizations } from '../dispute/shared';
 
 const jBatchActionLog = createStructuredLogger('entity.jbatch');
 
@@ -46,15 +47,13 @@ export async function handleJClearBatch(
   }
 
   const oldBatchSize = batchOpCount(newState.jBatchState.batch);
-  const droppedFinalizeCounterparties = new Set<string>();
-  for (const op of newState.jBatchState.batch.disputeFinalizations || []) {
-    droppedFinalizeCounterparties.add(String(op.counterentity).toLowerCase());
-  }
   let resetSubmittedMarkers = 0;
 
   // Only the unsigned draft may be cleared.
-  newState.jBatchState.batch = createEmptyBatch();
-  newState.jBatchState.status = 'empty';
+  newState.jBatchState.batch = {
+    ...createEmptyBatch(), disputeFinalizations: openDisputeFinalizations(newState, newState.jBatchState.batch),
+  };
+  newState.jBatchState.status = hasJBatchWork(newState.jBatchState) ? 'accumulating' : 'empty';
 
   // Manual recovery: release stale "submitted" latches so hub can retry requests.
   for (const accountId of newState.accounts.keys()) {
@@ -73,22 +72,6 @@ export async function handleJClearBatch(
       applyEntityAccountEnvelopeUpdate(env, accountId, account, {
         type: 'setRebalanceSubmittedAt',
         tokenId,
-      });
-    }
-  }
-  if (droppedFinalizeCounterparties.size > 0) {
-    for (const counterpartyId of newState.accounts.keys()) {
-      const visible = newState.accounts.get(counterpartyId);
-      if (!visible?.activeDispute) continue;
-      if (!droppedFinalizeCounterparties.has(counterpartyId.toLowerCase())) continue;
-      const account = getEntityAccountForWrite(newState.accounts, counterpartyId);
-      if (!account?.activeDispute) continue;
-      // Same typed transition the Account stage applies; a direct write here
-      // would leave the Account workers holding the pre-clear leaf.
-      applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, {
-        type: 'replaceDisputeLifecycle',
-        status: account.status,
-        activeDispute: { ...account.activeDispute, finalizeQueued: false },
       });
     }
   }

@@ -62,6 +62,22 @@ const handleNonPendingBatch = (
   );
 };
 
+/** Ask for the next broadcast. Behind a batch in flight the frame latches the request until that batch ends. */
+export const queueLocalJBatchBroadcast = (
+  state: EntityState,
+  outputs: EntityInput[],
+): boolean => {
+  if (!state.jBatchState || !hasJBatchWork(state.jBatchState)) return false;
+  const signerId = state.config.validators[0];
+  if (!signerId) throw new Error('J_BATCH_AUTO_BROADCAST_SIGNER_MISSING');
+  outputs.push({
+    entityId: state.entityId,
+    signerId,
+    entityTxs: [{ type: 'j_broadcast', data: {} }],
+  });
+  return true;
+};
+
 const finalizePendingBatch = (
   state: EntityState,
   batchState: NonNullable<EntityState['jBatchState']>,
@@ -77,14 +93,7 @@ const finalizePendingBatch = (
     batchState.status = 'accumulating';
     batchState.autoBroadcastDraft = true;
   }
-  if (!batchState.autoBroadcastDraft || !hasJBatchWork(batchState)) return;
-  const signerId = state.config.validators[0];
-  if (!signerId) throw new Error('J_BATCH_AUTO_BROADCAST_SIGNER_MISSING');
-  outputs.push({
-    entityId: state.entityId,
-    signerId,
-    entityTxs: [{ type: 'j_broadcast', data: {} }],
-  });
+  if (batchState.autoBroadcastDraft) queueLocalJBatchBroadcast(state, outputs);
 };
 
 export const adoptMinedBatch = (state: EntityState, event: JurisdictionEvent): void => {
@@ -122,6 +131,8 @@ export async function applyHankoBatchProcessedEvent(opts: {
   // those nonces. Otherwise the first later rebalance restarts at nonce 1 and
   // can never pass Depository's strictly sequential nonce check.
   const batchState = (newState.jBatchState ??= initJBatch());
+  // An earlier event of this block may have withdrawn the batch again since adoptMinedBatch.
+  restoreMinedBatch(batchState, eventBatchHash, nonce);
   const sentBatch = batchState.sentBatch;
   if (batchState.supersededBatches?.some(batch => batch.entityNonce <= nonce)) delete batchState.supersededBatches;
   const matchesPending = !!sentBatch &&

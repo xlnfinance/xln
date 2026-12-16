@@ -22,7 +22,7 @@ import {
   scrubDisputeStartsForCounterparty,
   scrubCounterDisputesForActiveStart,
   scrubCounterDisputesForCounterparty,
-  scrubCounterDisputesSupersededByObserved,
+  scrubOpsSupersededByObservedCounter,
   scrubSourceHashLadderRegistrationsForCounterparty,
 } from './dispute-finalize-guards';
 import {
@@ -35,9 +35,8 @@ import {
   assertDisputeProofBodyWithinContractLimits,
   batchAddCounterDispute,
   cloneJBatch,
-  hasJBatchWork,
+  editRecoveryBatches,
   initJBatch,
-  isBatchEmpty,
   supersedeSentBatch,
 } from '../../jurisdiction/machine/batch';
 import { canonicalizeProofBodyStruct } from './handlers/dispute';
@@ -61,7 +60,7 @@ import {
 import { transitionTargetLegTerminal } from './handlers/account-cross-j-followups';
 import { mergeJEventClaimOps } from './j-events-account';
 import type { JEventApplyResult, JEventAccountTx } from './j-events-types';
-import { adoptMinedBatch, applyHankoBatchProcessedEvent } from './j-events-batch';
+import { adoptMinedBatch, applyHankoBatchProcessedEvent, queueLocalJBatchBroadcast } from './j-events-batch';
 import {
   applyEntityRegistryActionCancelled,
   applyEntityRegistryActionExecuted,
@@ -158,27 +157,6 @@ const syncJBatchEntityNonceFromEvent = (
   }
 };
 
-const queueLocalJBatchBroadcast = (
-  state: EntityState,
-  outputs: EntityInput[],
-): boolean => {
-  const jBatchState = state.jBatchState;
-  if (!jBatchState || jBatchState.sentBatch || !hasJBatchWork(jBatchState)) return false;
-  const self = String(state.entityId || '').toLowerCase();
-  if (outputs.some((output) =>
-    String(output.entityId || '').toLowerCase() === self
-    && output.entityTxs?.some((tx) => tx.type === 'j_broadcast')
-  )) return false;
-  const signerId = state.config.validators[0];
-  if (!signerId) throw new Error('J_BATCH_AUTO_BROADCAST_SIGNER_MISSING');
-  outputs.push({
-    entityId: state.entityId,
-    signerId,
-    entityTxs: [{ type: 'j_broadcast', data: {} }],
-  });
-  return true;
-};
-
 const retireSentBatchInvalidatedByDisputeFinality = (
   state: EntityState,
   counterpartyId: string,
@@ -249,7 +227,7 @@ const retireSentBatchSupersededByCounterDispute = (
   const sentBatch = jBatchState?.sentBatch;
   if (!jBatchState || !sentBatch) return 0;
   const remainingBatch = cloneJBatch(sentBatch.batch);
-  const removed = scrubCounterDisputesSupersededByObserved(
+  const removed = scrubOpsSupersededByObservedCounter(
     remainingBatch,
     counterpartyId,
     observedNonce,
@@ -560,9 +538,9 @@ const queueSelectedCounterProof = (
   context: FinalizedJEventContext,
   account: AccountReplica,
   counterpartyId: string,
-): boolean => {
+): 'queued' | 'missed' | 'none' => {
   const active = account.activeDispute;
-  if (!active) return false;
+  if (!active) return 'none';
   const callerIsLeft = account.state.leftEntity.toLowerCase() === context.newState.entityId.toLowerCase();
   const callerIsStarter = callerIsLeft === active.startedByLeft;
   if (
@@ -571,7 +549,7 @@ const queueSelectedCounterProof = (
     || account.counterpartyDisputeProofHanko === '0x'
     || account.counterpartyDisputeProofNonce === undefined
     || !account.counterpartyDisputeProofBodyHash
-  ) return false;
+  ) return 'none';
   // Rust order (ingress.rs queue_counter_pull): only a counter that outranks
   // the started body is ours to submit. Otherwise the chain's body may be our
   // own unACKed frame, which selectFinalProof cannot rebuild from state.
@@ -582,7 +560,7 @@ const queueSelectedCounterProof = (
       counterNonce === active.initialNonce
       && (account.counterpartyDisputeProofProposerIsLeft !== true || active.initialProposerIsLeft)
     )
-  ) return false;
+  ) return 'none';
   const selection = selectFinalProof(
     context.entityState,
     context.newState,
@@ -590,12 +568,12 @@ const queueSelectedCounterProof = (
     counterpartyId,
     context.env,
   );
-  if (!selection?.shouldUseCounterProof) return false;
+  if (!selection?.shouldUseCounterProof) return 'none';
   const clauseEvaluator = requireAccountClauseEvaluatorAddress(
     context.env.state,
     account.state,
   );
-  if (proofBodyRevealDeadline(selection.finalProofbody, clauseEvaluator) === undefined) return false;
+  if (proofBodyRevealDeadline(selection.finalProofbody, clauseEvaluator) === undefined) return 'none';
   verifyCounterProofIdentity(context.newState, account, counterpartyId, selection);
   const nowSec = unixMsToUnixSFloor(toUnixMs(Number(context.newState.timestamp || 0)));
   if (nowSec >= active.disputeTimeout) {
@@ -611,7 +589,7 @@ const queueSelectedCounterProof = (
       nowSec,
       timeoutSec: active.disputeTimeout,
     });
-    return false;
+    return 'missed';
   }
   context.newState.jBatchState ??= initJBatch();
   batchAddCounterDispute(context.newState.jBatchState, {
@@ -623,12 +601,6 @@ const queueSelectedCounterProof = (
     counterProofbody: selection.finalProofbody,
     sig: selection.finalizeSig,
   });
-  if (context.newState.jBatchState.sentBatch) {
-    // The immutable batch owns the current nonce. Keep this urgent response
-    // latched so its exact HankoBatchProcessed ACK emits the one continuation
-    // that broadcasts the counter-proof draft before T.
-    context.newState.jBatchState.autoBroadcastDraft = true;
-  }
   // The selected proof is already authenticated locally and the registry
   // write is processed after counterDisputes in the same processBatch. Queue
   // its Source evidence now: waiting for CounterDisputeRegistered would let a
@@ -644,7 +616,7 @@ const queueSelectedCounterProof = (
     context.newState,
     `🛡️ Locked newer state N${selection.finalNonce} before dispute T`,
   );
-  return true;
+  return 'queued';
 };
 
 const retireStartedDisputeBatchOps = (
@@ -652,8 +624,7 @@ const retireStartedDisputeBatchOps = (
   counterpartyId: string,
   initialProofbodyHash: string,
   weAreStarter: boolean,
-  outputs: EntityInput[],
-): { removedDraft: number; removedRecovery: number; removedSent: number } => {
+): number => {
   const removedDraft = scrubDisputeStartsForCounterparty(
     state.jBatchState?.batch,
     counterpartyId,
@@ -662,16 +633,9 @@ const retireStartedDisputeBatchOps = (
     counterpartyId,
     initialProofbodyHash,
   );
-  let removedRecovery = 0;
-  for (const recoveryBatch of state.jBatchState?.recoveryBatches ?? []) {
-    removedRecovery += scrubDisputeStartsForCounterparty(recoveryBatch, counterpartyId)
-      + scrubCounterDisputesForActiveStart(recoveryBatch, counterpartyId, initialProofbodyHash);
-  }
-  if (state.jBatchState?.recoveryBatches) {
-    state.jBatchState.recoveryBatches = state.jBatchState.recoveryBatches
-      .filter(batch => !isBatchEmpty(batch));
-    if (state.jBatchState.recoveryBatches.length === 0) delete state.jBatchState.recoveryBatches;
-  }
+  const removedRecovery = editRecoveryBatches(state.jBatchState, batch =>
+    scrubDisputeStartsForCounterparty(batch, counterpartyId)
+      + scrubCounterDisputesForActiveStart(batch, counterpartyId, initialProofbodyHash));
   const counterpartyKey = counterpartyId.toLowerCase();
   const proofKey = initialProofbodyHash.toLowerCase();
   const observedStartIsInOwnSentBatch = weAreStarter && Boolean(
@@ -692,28 +656,20 @@ const retireStartedDisputeBatchOps = (
       counterpartyId,
       initialProofbodyHash,
     );
-  const removed = removedDraft + removedRecovery + removedSent;
-  if (removed === 0) return { removedDraft, removedRecovery, removedSent };
-  // Requeueing a retired sent batch needs a new durable continuation: no
-  // periodic scheduler owns arbitrary accumulating J batches. A mutable draft
-  // already has the continuation emitted when its start/reveal was queued;
-  // emitting another across Entity frames could arrive after the first seals
-  // the batch and fail on the now-active sentBatch.
-  const broadcastQueued = removedSent > 0 || removedRecovery > 0
-    ? queueLocalJBatchBroadcast(state, outputs)
-    : false;
+  const removedSigned = removedRecovery + removedSent;
+  const removed = removedDraft + removedSigned;
+  if (removed === 0) return 0;
   jEventLog.info('dispute_started.stale_batch_ops_removed', {
     counterparty: shortId(counterpartyId),
     removedDraft,
     removedRecovery,
     removedSent,
-    broadcastQueued,
   });
   addMessage(
     state,
     `🧹 Removed ${removed} stale dispute-start op(s) for ${counterpartyId.slice(-4)}`,
   );
-  return { removedDraft, removedRecovery, removedSent };
+  return removedSigned;
 };
 
 const applyStartedDisputeAccountInput = async (
@@ -867,26 +823,22 @@ const initializeStartedDispute = async (
   if (!activeDispute) {
     throw new Error(`ACCOUNT_DISPUTE_STARTED_STATE_MISSING:${counterpartyId}`);
   }
-  const retired = retireStartedDisputeBatchOps(
+  const removedSigned = retireStartedDisputeBatchOps(
     newState,
     counterpartyId,
     String(proofbodyHash),
     weAreStarter,
-    context.outputs,
   );
-  const counterProofQueued = queueSelectedCounterProof(context, account, counterpartyId);
-  if (ownPendingSelected && !counterProofQueued) {
+  const counterProof = queueSelectedCounterProof(context, account, counterpartyId);
+  const counterProofQueued = counterProof === 'queued';
+  // After T the chain takes only the body it was started with. A starter that never returns must not keep the Account.
+  if (counterProof === 'missed' || (ownPendingSelected && !counterProofQueued)) {
     queueStartedProposalExit(context, account, counterpartyId, initialProofbody);
   }
   const flushedReveals = flushDeferredHashLadderReveals(newState);
-  if (
-    (flushedReveals > 0 || counterProofQueued)
-    && retired.removedDraft === 0
-    && retired.removedRecovery === 0
-    && retired.removedSent === 0
-  ) {
-    // Newly queued counter-proof/reveal work needs one durable continuation.
-    // Draft/sent retirement already owns it on the competing-batch path.
+  // No periodic scheduler sends an accumulating batch, so what is queued or requeued here asks for its broadcast
+  // itself, after all of it is queued.
+  if (removedSigned > 0 || flushedReveals > 0 || counterProofQueued) {
     queueLocalJBatchBroadcast(newState, context.outputs);
   }
   dirtyAccounts.add(counterpartyId.toLowerCase());
@@ -1126,7 +1078,7 @@ const retireObservedCounterDisputeOperations = (
   proofbodyHash: string,
 ): number => {
   const batchState = context.newState.jBatchState;
-  const removedDraft = scrubCounterDisputesSupersededByObserved(
+  const removedDraft = scrubOpsSupersededByObservedCounter(
     batchState?.batch,
     resolved.counterpartyId,
     nonce,
@@ -1134,21 +1086,14 @@ const retireObservedCounterDisputeOperations = (
     proofbodyHash,
     false,
   );
-  let removedRecovery = 0;
-  for (const recoveryBatch of batchState?.recoveryBatches ?? []) {
-    removedRecovery += scrubCounterDisputesSupersededByObserved(
-      recoveryBatch,
-      resolved.counterpartyId,
-      nonce,
-      proposerIsLeft,
-      proofbodyHash,
-      false,
-    );
-  }
-  if (batchState?.recoveryBatches) {
-    batchState.recoveryBatches = batchState.recoveryBatches.filter(batch => !isBatchEmpty(batch));
-    if (batchState.recoveryBatches.length === 0) delete batchState.recoveryBatches;
-  }
+  const removedRecovery = editRecoveryBatches(batchState, batch => scrubOpsSupersededByObservedCounter(
+    batch,
+    resolved.counterpartyId,
+    nonce,
+    proposerIsLeft,
+    proofbodyHash,
+    false,
+  ));
   const removedSent = retireSentBatchSupersededByCounterDispute(
     context.newState,
     resolved.counterpartyId,
@@ -1310,17 +1255,10 @@ const retireFinalizedDisputeState = (
     newState.jBatchState?.batch,
     candidateCounterpartyId,
   );
-  let removedRecovery = 0;
-  for (const recoveryBatch of newState.jBatchState?.recoveryBatches ?? []) {
-    removedRecovery += scrubDisputeFinalizationsForCounterparty(recoveryBatch, candidateCounterpartyId)
-      + scrubCounterDisputesForCounterparty(recoveryBatch, candidateCounterpartyId)
-      + scrubSourceHashLadderRegistrationsForCounterparty(recoveryBatch, candidateCounterpartyId);
-  }
-  if (newState.jBatchState?.recoveryBatches) {
-    newState.jBatchState.recoveryBatches = newState.jBatchState.recoveryBatches
-      .filter(batch => !isBatchEmpty(batch));
-    if (newState.jBatchState.recoveryBatches.length === 0) delete newState.jBatchState.recoveryBatches;
-  }
+  const removedRecovery = editRecoveryBatches(newState.jBatchState, batch =>
+    scrubDisputeFinalizationsForCounterparty(batch, candidateCounterpartyId)
+      + scrubCounterDisputesForCounterparty(batch, candidateCounterpartyId)
+      + scrubSourceHashLadderRegistrationsForCounterparty(batch, candidateCounterpartyId));
   const removedSent = ownSentBatchWillAck
     ? 0
     : retireSentBatchInvalidatedByDisputeFinality(

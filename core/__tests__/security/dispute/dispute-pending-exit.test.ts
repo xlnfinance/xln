@@ -19,6 +19,7 @@ import { createEmptyBatch, encodeJBatch } from '../../../jurisdiction/machine/ba
 import { decodeInt512, encodeInt512 } from '../../../protocol/crypto/abi-money';
 import { hashProofBodyStruct } from '../../../protocol/dispute/proof-builder';
 import { createEmptyEnv } from '../../../runtime';
+import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
 import { handleJBroadcast, takeBroadcastBatch } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { applyJEventRange } from '../../helpers/j-history';
 import { addReplica, installJurisdictions, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
@@ -124,7 +125,17 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
       queued.batch = createEmptyBatch();
     }
     queued.entityNonce = Number(funded.nextNonce);
-    const broadcastNext = async () => {
+    const mineSent = async () => {
+      const { batch } = result.newState.jBatchState!.sentBatch!;
+      const at = result.newState.timestamp;
+      const signed = prepareSignedBatch(batch, alice.id, alice.wallet.privateKey, 31337n,
+        adapter.addresses.depository, BigInt(result.newState.jBatchState!.entityNonce!));
+      vm.beginJurisdictionBlock(at);
+      const mined = await adapter.processBatch(alice.id, signed.encodedBatch, signed.hankoData, signed.nextNonce);
+      vm.endJurisdictionBlock();
+      return { batch, encoded: signed.encodedBatch, at, nonce: signed.nextNonce, mined };
+    };
+    const broadcastNext = async (): Promise<void> => {
       for (;;) {
         const due = Math.min(earliestDerivedDeadline(result.newState) ?? Infinity,
           result.newState.crontabState!.hooks.get(`dispute-deadline:${bob.id}`)!.triggerAt);
@@ -140,19 +151,13 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
         const broadcast = await handleJBroadcast(wake.newState, broadcastTx, env);
         expect(broadcast.jOutputs).toHaveLength(1);
         result.newState = broadcast.newState;
-        const jBatchState = broadcast.newState.jBatchState!;
-        const { batch } = jBatchState.sentBatch!;
-        const signed = prepareSignedBatch(batch, alice.id, alice.wallet.privateKey, 31337n,
-          adapter.addresses.depository, BigInt(jBatchState.entityNonce!));
-        vm.beginJurisdictionBlock(at);
-        const mined = await adapter.processBatch(alice.id, signed.encodedBatch, signed.hankoData, signed.nextNonce);
-        vm.endJurisdictionBlock();
-        return { batch, encoded: signed.encodedBatch, at, nonce: signed.nextNonce, mined };
+        return;
       }
     };
     if (secretAt !== 'none') {
       // The secret goes out at once, although the exit queued before it waits for the reveal deadline.
-      const reveal = await broadcastNext();
+      await broadcastNext();
+      const reveal = await mineSent();
       expect(reveal.at).toBeLessThan(10_000_000);
       expect(reveal.batch.revealSecrets.map(entry => entry.secret)).toEqual([secret]);
       expect(reveal.batch.disputeFinalizations).toHaveLength(0);
@@ -162,7 +167,14 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
       delete result.newState.jBatchState!.sentBatch;
       result.newState.jBatchState!.entityNonce = Number(reveal.nonce);
     }
-    const exit = await broadcastNext();
+    await broadcastNext();
+    if (secretAt === 'none') {
+      // The first exit never reaches the chain. It closes Alice's own unacknowledged frame, so state cannot draft it again.
+      const abort = { type: 'j_abort_sent_batch', data: { requeueToCurrent: true } } as const;
+      result.newState = (await handleJAbortSentBatch(result.newState, abort, env)).newState;
+      result.newState = (await handleJBroadcast(result.newState, { type: 'j_broadcast', data: {} }, env)).newState;
+    }
+    const exit = await mineSent();
     expect(exit.batch.revealSecrets).toHaveLength(0);
     expect(exit.batch.disputeFinalizations[0]!.starterArguments).toBe('0x');
     if (secretAt === 'none') expect(exit.encoded).toBe(encodeJBatch(expected));

@@ -280,9 +280,8 @@ const collectEntityTxResult = (context: ApplyEntityTxsInOrderContext, result: Ap
     ...filterEntityFrameBroadcastContinuations(
       context.allOutputs,
       result.outputs,
-      result.newState.entityId,
+      result.newState,
       context.entityTxs.some(tx => tx.type === 'j_broadcast'),
-      result.newState.jBatchState?.sentBatch !== undefined,
     ),
   );
   if (result.jOutputs) context.allJOutputs.push(...result.jOutputs);
