@@ -92,9 +92,8 @@ for (const [path, markers] of [
     'export const sameJurisdictionIdentity = (left: unknown, right: unknown): boolean => {',
     'return Boolean(leftRef && rightRef && leftRef === rightRef);',
     'if (!isJurisdictionStackRef(raw)) return undefined;',
-    'const replica = isJurisdictionStackRef(configuredName)',
-    '? getJReplicaByJurisdictionRef(env, configuredName)',
-    ': getJReplicaByName(env, configuredName);',
+    'isJurisdictionStackRef(name) ? getJReplicaByJurisdictionRef(env, name) : getJReplicaByName(env, name);',
+    'const replica = getNamedJReplica(env, configuredName);',
   ]],
   ['core/node/orchestrator/hub-node.ts', [
     'const sameJurisdictionRef = (left: unknown, right: unknown): boolean => {',
