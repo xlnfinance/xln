@@ -107,8 +107,10 @@ const NATIVE_TRON_FOUR_FLOWS = [
   ),
 ].join(' && ');
 
+type MainnetPreflightPlanOptions = Pick<MainnetPreflightArgs, 'includeSoak' | 'includeScale'> & { gitHead: string };
+
 export const buildMainnetPreflightSteps = (
-  options: Pick<MainnetPreflightArgs, 'includeSoak' | 'includeScale'>,
+  options: MainnetPreflightPlanOptions,
 ): MainnetPreflightStep[] => {
   const steps: MainnetPreflightStep[] = [
     { name: 'source and frontend checks', category: 'source', command: 'bun run check', timeoutMs: 1_200_000 },
@@ -130,7 +132,12 @@ export const buildMainnetPreflightSteps = (
     { name: 'full browser e2e evidence', category: 'e2e', command: 'bun run test:e2e:full', timeoutMs: 7_200_000 },
     { name: 'native TRON four flows', category: 'native', command: NATIVE_TRON_FOUR_FLOWS, timeoutMs: 4_500_000 },
     { name: 'watchtower recovery smoke', category: 'recovery', command: 'bun run test:watchtower:smoke', timeoutMs: 240_000 },
-    { name: 'one tower / three hub health', category: 'health', command: 'bun run prod:health:capped-testnet', timeoutMs: 180_000 },
+    {
+      name: 'one tower / three hub health',
+      category: 'health',
+      command: bindHealthToCandidate('bun run prod:health:capped-testnet', options.gitHead),
+      timeoutMs: 180_000,
+    },
   ];
 
   if (options.includeScale) {
@@ -158,7 +165,7 @@ export const buildMainnetPreflightSteps = (
 // Keep the existing full-gate marker exclusive to complete, clean runs.
 export const completedMainnetPreflightVerdict = (
   releasePathsDirty: boolean,
-  options: Pick<MainnetPreflightArgs, 'includeSoak' | 'includeScale'>,
+  options: MainnetPreflightPlanOptions,
   results: readonly Omit<GateStepResult<MainnetPreflightStep>, 'durationMs'>[],
 ) => {
   const plan = buildMainnetPreflightSteps(options);
@@ -206,10 +213,8 @@ const main = async (): Promise<void> => {
     assertMinDiskFree();
   }
 
-  // The live health step must describe this exact committed candidate, not merely a healthy stack.
-  const steps = buildMainnetPreflightSteps(args).map(step =>
-    step.category === 'health' ? { ...step, command: bindHealthToCandidate(step.command, gitHead) } : step,
-  );
+  const planOptions = { includeScale: args.includeScale, includeSoak: args.includeSoak, gitHead };
+  const steps = buildMainnetPreflightSteps(planOptions);
   const report = {
     verdict: args.dryRun ? 'DRY_RUN' : 'RUNNING',
     startedAt: new Date().toISOString(),
@@ -271,7 +276,7 @@ const main = async (): Promise<void> => {
     if (!evidence) throw new Error('NATIVE_TRON_EVIDENCE_MISSING');
     checkSource();
     verifyNativeTronEvidence(stand, evidence, source);
-    verdict = completedMainnetPreflightVerdict(report.dirty, args, results);
+    verdict = completedMainnetPreflightVerdict(report.dirty, planOptions, results);
   } catch (error) {
     writeReport(args.outPath, {
       ...report, verdict: 'MAINNET_PREFLIGHT_FAIL', results, nativeEvidence: evidence,

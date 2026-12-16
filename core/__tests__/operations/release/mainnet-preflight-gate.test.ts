@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 import { assertSoakSourceUnchanged, computeCodeFingerprint } from '../../../scripts/release/run-soak-gate';
+import { bindHealthToCandidate } from '../../../scripts/release/candidate-health-binding';
 import { MAINNET_GATE } from '../../../scripts/release/mainnet-gate-constants';
 
 import {
@@ -14,6 +15,8 @@ import {
 } from '../../../scripts/release/run-mainnet-preflight-gate';
 
 const repoRoot = join(import.meta.dir, '..', '..', '..', '..');
+
+const gitHead = 'a'.repeat(40);
 
 for (const profile of ['ci', 'release']) {
   test(`${profile} executes required credit and swap journeys on the owning wallet stand`, () => {
@@ -44,7 +47,7 @@ for (const profile of ['ci', 'release']) {
 }
 
 test('mainnet preflight builds money, recovery, health, and full e2e evidence by default', () => {
-  const steps = buildMainnetPreflightSteps({ includeSoak: false, includeScale: false });
+  const steps = buildMainnetPreflightSteps({ gitHead, includeSoak: false, includeScale: false });
   const categories = steps.map(step => step.category);
   const commands = steps.map(step => step.command);
 
@@ -52,7 +55,7 @@ test('mainnet preflight builds money, recovery, health, and full e2e evidence by
   expect(commands).toContain('bun run check');
   expect(commands).toContain('bun run gate:release');
   expect(commands).toContain('bun run test:e2e:full');
-  expect(commands).toContain('bun run prod:health:capped-testnet');
+  expect(commands).toContain(bindHealthToCandidate('bun run prod:health:capped-testnet', gitHead));
   expect(commands.some(command => command.includes('derive-delta-property.test.ts'))).toBe(true);
   // Execute the canonical local/peer rejection and historical-proof vectors.
   // Deferred lending must stay closed; completing it is not a launch requirement.
@@ -60,7 +63,7 @@ test('mainnet preflight builds money, recovery, health, and full e2e evidence by
 });
 
 test('mainnet preflight runs the native TRON four flows on one never-used TVM ledger', () => {
-  const native = buildMainnetPreflightSteps({ includeSoak: false, includeScale: false })
+  const native = buildMainnetPreflightSteps({ gitHead, includeSoak: false, includeScale: false })
     .find(step => step.category === 'native')!.command.split(' && ');
   expect(native.slice(0, 2)).toEqual(['test -d "$XLN_TRON_STAND_PATH"', 'test ! -e "$XLN_TRON_STAND_PATH/config.conf"']);
   const phases = native.slice(2).map(command => command.split('native-stand.ts ')[1]);
@@ -96,6 +99,9 @@ test('mainnet gate children get a fresh cleanup scope and the native child gets 
     } });
     expect(result.status, result.stderr).toBe(79);
     const report = JSON.parse(readFileSync(join(root, 'report.json'), 'utf8'));
+    expect(report.steps).toEqual(buildMainnetPreflightSteps({
+      gitHead: report.gitHead, includeScale: false, includeSoak: false,
+    }));
     expect(report.results.at(-1)).toMatchObject({ category: 'native', code: 79 });
     const observed = readFileSync(join(root, 'observed-stand'), 'utf8');
     expect(dirname(observed)).toBe(join(root, 'db'));
@@ -110,7 +116,7 @@ test('mainnet gate children get a fresh cleanup scope and the native child gets 
 test('only a clean gate with both heavy stages receives the full pass marker', () => {
   for (const includeScale of [false, true]) {
     for (const includeSoak of [false, true]) {
-      const options = { includeScale, includeSoak };
+      const options = { gitHead, includeScale, includeSoak };
       const results = buildMainnetPreflightSteps(options).map(step => ({
         ...step, status: 'pass' as const, code: 0,
       }));
@@ -124,12 +130,15 @@ test('only a clean gate with both heavy stages receives the full pass marker', (
 });
 
 test('full gate rejects missing, duplicated or failed stage evidence even with both flags', () => {
-  const options = { includeScale: true, includeSoak: true };
+  const options = { gitHead, includeScale: true, includeSoak: true };
   const results = buildMainnetPreflightSteps(options).map(step => ({
     ...step, status: 'pass' as const, code: 0,
   }));
+  expect(() => completedMainnetPreflightVerdict(false, { ...options, gitHead: 'b'.repeat(40) }, results))
+    .toThrow('MAINNET_PREFLIGHT_STEP_EVIDENCE_INVALID');
   for (const invalid of [
     results.slice(0, -2),
+    results.map(row => row.category === 'health' ? { ...row, command: 'bun run prod:health:capped-testnet' } : row),
     results.map(row => row.category === 'native' ? { ...row, name: 'unexpected workflow' } : row),
     results.map(row => row.category === 'soak' ? { ...row, command: 'true' } : row),
     results.map(row => row.category === 'soak' ? { ...row, category: 'scale' as const } : row),
@@ -151,7 +160,7 @@ test('canonical mainnet package gate always includes soak and scale evidence', (
 });
 
 test('mainnet preflight opts into one-hour soak and bounded radapter scale evidence', () => {
-  const steps = buildMainnetPreflightSteps({ includeSoak: true, includeScale: true });
+  const steps = buildMainnetPreflightSteps({ gitHead, includeSoak: true, includeScale: true });
 
   expect(steps.map(step => step.command)).toContain('bun run bench:radapter:hub100k:hot10k');
   expect(steps.map(step => step.command)).toContain(

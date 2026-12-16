@@ -1,0 +1,280 @@
+{
+  "candidate": "b7ee4a749db646685967e31bc21b0d42f09b4376",
+  "date": "2026-12-16",
+  "machine": "Apple M5 Max, Darwin arm64, Bun 1.4.3",
+  "scope": "Local live Rust H1 same-J with TypeScript wallets, one 20 s offer window plus drain. The TypeScript launch engine, 10000/s, sustained capacity and mainnet readiness are separate targets.",
+  "tree": "No changes to HLT inputs or tracked files. Untracked design/film and brainvault work outside release scope.",
+  "reproduction": "docs/parallel.md, Rust H1 with bounded same-J wallet traffic. XLN_RSCORE_PROFILE_ENTITY=1 and XLN_RSCORE_PROFILE_PROJECTION=1.",
+  "standLockVerified": true,
+  "binarySha256": "0x11f8ede2e8d91c3dfd9b543ae68aaf3d0cc576c272e54b6b5dfa70032c6bd2ae",
+  "workload": {
+    "engine": "rust",
+    "workload": "same",
+    "users": 1200,
+    "workers": 8,
+    "minFrameDelayMs": 100,
+    "offerBatchMs": 450,
+    "offeredWindowMs": 20000,
+    "perUser": {
+      "swapOrders": 200
+    },
+    "walletProcesses": 6,
+    "runtimesPerProcess": 200,
+    "runtimesPerWorker": 50,
+    "ordersPerUserPerSecond": 10,
+    "hubWalSync": true,
+    "walletPersistence": false
+  },
+  "settlement": {
+    "completionAuthority": "committed_trade_count_and_bilateral_account_heads",
+    "submittedSwapOrders": 240000,
+    "processedSwapOrders": 240000,
+    "matchedEconomicSwaps": 120000,
+    "matchedElapsedMs": 21658,
+    "fullySettledElapsedMs": 23058,
+    "fullySettledTps": 5204.267499349467,
+    "drainMs": 3058,
+    "gate": "XLN_HLT_MIN_SETTLED_SWAP_TPS=5000",
+    "calculation": "1000 * change in committed orderbookTradeCount / max(offeredWindowMs, fullySettledElapsedMs)",
+    "ordersInBookBefore": 60,
+    "ordersInBookAfter": 60
+  },
+  "ledger": {
+    "accepted": 240000,
+    "accounts": 1200,
+    "hosts": 24,
+    "offersHash": "0xe3840fe9904036208580e11dac5fa81f1b78e288bdc2388590b33c421e83a9bc",
+    "repeatedObservations": 2334
+  },
+  "wallets": {
+    "accountMempoolTxs": 0,
+    "openHubPeers": 1200,
+    "pendingAccountFrames": 0,
+    "pendingRuntimeWork": 0,
+    "runtimes": 1200
+  },
+  "hub": {
+    "queueRejections": 0,
+    "rejectedSessions": 0,
+    "outboxFailures": 0,
+    "outboxRowsPending": 0,
+    "entityTxsPending": 0,
+    "pendingBatches": 0,
+    "zeroFillSwapCancels": 0,
+    "resolvingSwapOffers": 0
+  },
+  "wal": {
+    "growthBytes": 319535139,
+    "before": {
+      "height": 39,
+      "postStateHash": "0x0218145c9ac54574471d56da840dfa4d27f41474a78fd9e70734ce6d10ddc434"
+    },
+    "after": {
+      "height": 220,
+      "postStateHash": "0xb8f92ad3c4563f49efe24ea6033e53ed07ed04662da7268255aea8bf0661d4b1"
+    }
+  },
+  "liveHeads": {
+    "accounts": 1200,
+    "accountsRoot": "0x6cb71d8b84cc1e412854d532774cb34f13927c3ebc13fcf7559e5ad66b36b339",
+    "firstRuntimeHeight": 220,
+    "headsHash": "0x6457ea466830f54bb09022523a86a5dcbd5545731db072311d7cabf6c930f272",
+    "pages": 5,
+    "runtimeFrameHash": "0x1a8d6e917a61e5010bd482644a26ebb39f05a48f4940facccdbc818866b3c6bc",
+    "runtimeHeight": 220
+  },
+  "economicPhase": {
+    "frames": 181,
+    "applyMicros": 10078080,
+    "projectionMicros": 2437260,
+    "storageMicros": 1263639,
+    "publicationMicros": 221894,
+    "workersWithWork": 8,
+    "workerItems": [
+      10336,
+      12212,
+      10617,
+      10438,
+      11081,
+      12244,
+      12015,
+      11040
+    ],
+    "workerNanos": [
+      1964538950,
+      2213356127,
+      1942525991,
+      1908364501,
+      1987457214,
+      2172385392,
+      2128951337,
+      1931166191
+    ]
+  },
+  "reconnected": {
+    "heads": {
+      "accounts": 1200,
+      "accountsRoot": "0x6cb71d8b84cc1e412854d532774cb34f13927c3ebc13fcf7559e5ad66b36b339",
+      "firstRuntimeHeight": 229,
+      "headsHash": "0x6457ea466830f54bb09022523a86a5dcbd5545731db072311d7cabf6c930f272",
+      "pages": 5,
+      "runtimeFrameHash": "0x9c0b04bdca6243204ebd7c9c48e7231a7873091f7e37c7193545d663d207a2ae",
+      "runtimeHeight": 229
+    },
+    "wallets": {
+      "accountMempoolTxs": 0,
+      "openHubPeers": 1200,
+      "pendingAccountFrames": 0,
+      "pendingRuntimeWork": 0,
+      "runtimes": 1200
+    },
+    "ledgerUnchanged": true,
+    "hub": {
+      "queueRejections": 0,
+      "rejectedSessions": 0,
+      "outboxFailures": 0,
+      "outboxRowsPending": 0,
+      "entityTxsPending": 0,
+      "pendingBatches": 0,
+      "zeroFillSwapCancels": 0,
+      "resolvingSwapOffers": 0,
+      "orderbookTradeCount": 120000
+    }
+  },
+  "rawSha256": {
+    "live": "0x2ff126a2d7759415e33bbe259eb9ea0333307e78d8b3d9c1b220a86049e0f0d6",
+    "reconnected": "0x207cbbf0748635dfd19fe8d2438097de1b492dbaecc06f5834d721fc541d737e",
+    "tsW1": "0x92bf94591d56925cc03f111562670e2a9da8cffce9985abcc7aae720f2a7bea5",
+    "rustW1": "0xadae89c70d166bf10e4d7ac92ab11b92d46316cee2393139c31de117173bdff1",
+    "tsW4": "0xe544347da41d89fa06d4d65b025ba252188971c1ade8d14110007e03ff9c1658",
+    "rustW4": "0xf9899556b26ad2decd939038eb7801dc696112f6b785e821b765837aba6c4af8",
+    "tsW8": "0xf76b0e7b89a91c3378fadaff5c22143466086ecfbc4eb4ee5cd32784466d775b",
+    "rustW8": "0x57d7638f8138a3b9960e9a806e0c84109c748113159cbe4b446c33d1276d46f8",
+    "comparison": "0x5c9b7956da522d6693d3d863f902342d662a0693840618e5b96ed62804bd702b"
+  },
+  "parity": {
+    "method": "core/__tests__/fixtures/hlt/parity/native-wal/compare.ts. Both engines replay the same WAL from genesis through reconnect and verify the recorded frame and output commitments at every height. TypeScript also checks metadata and the Entity chain. Materialized checkpoints are at heights 1, 101 and 201.",
+    "crossEngine": "Final runtimeFrameHash and accountsRoot plus whole-history frame sequence (frame, post-state and ordered outputs), metadata, Entity events and normalized supported effects. transcriptDigest compares Rust worker runs only.",
+    "accountsRoot": "0x6cb71d8b84cc1e412854d532774cb34f13927c3ebc13fcf7559e5ad66b36b339",
+    "afterRestartFrames": 9,
+    "entityEffectDigest": "0xcb6c797672ca7ed951fdee8f55ce576cdab3e3fb3d55731d2187fa6cba57a51e",
+    "entityEventDigest": "0xde5ca76654e3a828fe0c06e06ae27386dd816e44cdd248a24023b172349bde31",
+    "frameSequenceDigest": "0x27792a11829593ffd290db1be89464497598cd24a4836aa2a9aaee97b2a95043",
+    "matched": 120000,
+    "metadataDigest": "0xd774a4be51e857a1f6fa5f8e2cd9d368bc7f66380f7de5d8c86d7b0393066cf6",
+    "runtimeFrameHash": "0x9c0b04bdca6243204ebd7c9c48e7231a7873091f7e37c7193545d663d207a2ae",
+    "transcriptDigest": "0xdc784a72f059a24f13ddddae9d3770a9c6699bd3ec8d161848bd959138581338",
+    "verified": 229,
+    "workers": [
+      1,
+      4,
+      8
+    ],
+    "ts": {
+      "restartHeight": 220,
+      "bilateralHeadsVerified": 1200,
+      "metadataFrames": 229,
+      "materialized": [
+        1,
+        101,
+        201
+      ],
+      "inputs": 47616,
+      "entityFrames": 227,
+      "eventCount": 326175,
+      "effectCount": 166,
+      "executedOffers": 240000,
+      "duplicateDeliveries": 0,
+      "headsHash": "0x6457ea466830f54bb09022523a86a5dcbd5545731db072311d7cabf6c930f272",
+      "walTreeHash": "0x7cbadfb6969a31ef309645f1c02e589a9239146efd07b51b34ee9deb75acae54",
+      "reconnectedWalTreeHash": "0x63b1db39ced39db61d86cfced1bbdcb940f49b8daf974532fbbf980d795a6c8e"
+    },
+    "nativeReplay": [
+      {
+        "workers": 1,
+        "frames": 229,
+        "applyMs": 14750.289037,
+        "projectionMs": 1507.681414,
+        "storageMs": 1553.467924,
+        "elapsedMs": 25697.248208,
+        "inboundRows": [
+          47560
+        ],
+        "inboundWorkerNanos": [
+          6620266206
+        ]
+      },
+      {
+        "workers": 4,
+        "frames": 229,
+        "applyMs": 8185.880664999999,
+        "projectionMs": 1151.835169,
+        "storageMs": 1851.063036,
+        "elapsedMs": 20290.655709,
+        "inboundRows": [
+          11289,
+          12921,
+          11979,
+          11371
+        ],
+        "inboundWorkerNanos": [
+          1880066712,
+          2113597949,
+          1958572123,
+          1850787205
+        ]
+      },
+      {
+        "workers": 8,
+        "frames": 229,
+        "applyMs": 6875.298837,
+        "projectionMs": 1051.760457,
+        "storageMs": 2466.292794,
+        "elapsedMs": 19156.223667,
+        "inboundRows": [
+          5442,
+          6467,
+          5639,
+          5513,
+          5847,
+          6454,
+          6340,
+          5858
+        ],
+        "inboundWorkerNanos": [
+          989796454,
+          1171473461,
+          1021035014,
+          1011464873,
+          1072035374,
+          1155625410,
+          1138051669,
+          1044798790
+        ]
+      }
+    ],
+    "workerCounters": "Live workerItems measure work during the economic window across phases. Native replay inboundRows cover only the inbound phase across the full recording. Their totals measure different work."
+  },
+  "stretchTrials": [
+    {
+      "target": 10000,
+      "users": 1200,
+      "ordersPerUserPerSecond": 20,
+      "firstRejectedRound": 33,
+      "error": "HLT_BOUNDED_SAME_EXHAUSTED",
+      "open": 32,
+      "fullySettledTps": null,
+      "liveLogSha256": "0x61487df7f3069395c9906b436866991ccb20ee63e1874a511cee3f99674e642d"
+    },
+    {
+      "target": 10000,
+      "users": 2200,
+      "ordersPerUserPerSecond": 10,
+      "firstRejectedRound": 38,
+      "error": "HLT_BOUNDED_SAME_EXHAUSTED",
+      "open": 32,
+      "fullySettledTps": null,
+      "liveLogSha256": "0xde734466ad56358605d60b88e2b6f6bf160f7d56e5cf04e509eb7af605c7199c"
+    }
+  ]
+}

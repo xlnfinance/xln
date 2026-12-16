@@ -48,10 +48,12 @@ evidence never authorizes real-funds activation.
   include 20,000 payment deliveries and a best drain time of 26.046 s (limit 25 s). After
   deferred hashing, 2,000 users settled 20,000 trades in 27.871 s with four Account
   workers and 27.777 s with eight (718–720/s, target 10,000/s). The one-second
-  10,000-pair burst took 7.534 s to settle. It cannot certify a 20 s rate. The local Rust
-  target of 5,000 completed trades/s remains unverified. Reproduce [live and replay runs](docs/parallel.md#7-commands)
-  separately. The local same-J HLT can also run Rust H1.
-  Compare the full native WAL in both engines, including the reconnect interval.
+  10,000-pair burst took 7.534 s to settle. It cannot certify a 20 s rate.
+- Raise Rust same-J throughput to 10,000 settled trades/s. [Local H1 at b7ee4a749](docs/evidence/rust-h1-b7ee4a749.json)
+  passed 5,000/s with 120,000 trades in 23.058 s on 1,200 wallets and eight Account workers.
+  Both engines replayed 229 frames including nine after restart with 1, 4 and 8 workers.
+  Both higher loads exhausted 32 outstanding offers per Account. Measure time to a committed
+  fill before changing scheduling. [Live and replay commands](docs/parallel.md#rust-h1-with-bounded-same-j-wallet-traffic).
 - Architecture type-tightening wave (post-v1.1 zero-hurry refactor): expand branded IDs (`B1`),
   eliminate optional fields on `EntityState` (`B2`, state-root change) and schema-derived `AccountTx`/
   `EntityTx` unified hashing (`A3`, consensus-hash change), split `RuntimeReplica` (`B3`), unify
