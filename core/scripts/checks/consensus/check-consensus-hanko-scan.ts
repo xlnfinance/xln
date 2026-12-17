@@ -308,8 +308,8 @@ assertOrder(
   readText('core/entity/consensus/output/publication.ts'),
   'core/entity/consensus/output/publication.ts',
   [
+    'if (!emitOutputs) return [];',
     'if (requireRawAccountOutput(sourceEntityId, output, outputIndex))',
-    'if (!emitRuntimeOutputs) return [];',
     'RUNTIME_OUTPUT_ROUTE_MISSING',
     'RUNTIME_OUTPUT_ENTITY_TXS_MISSING',
     "type: 'runtimeOutput'",
