@@ -246,6 +246,8 @@ describe('production swap load evidence', () => {
       .toThrow('PRODUCTION_SWAP_LOAD_ACCOUNT_FIELDS_INVALID:missing=lendingRisk');
     expect(() => decodeAccountPage({ ...page, items: [{ ...item, futureField: true }] }))
       .toThrow('PRODUCTION_SWAP_LOAD_ACCOUNT_FIELDS_INVALID:missing=none:extra=futureField');
+    // A hub account pinned for its public profile carries this committed field.
+    expect(() => decodeAccountPage({ ...page, items: [{ ...item, publicPinned: true }] })).not.toThrow();
     const { disputeConfig: _disputeConfig, ...withoutDisputeConfig } = item.state;
     expect(() => decodeAccountPage({ ...page, items: [{ ...item, state: withoutDisputeConfig }] }))
       .toThrow('PRODUCTION_SWAP_LOAD_ACCOUNT_STATE_FIELDS_INVALID:missing=disputeConfig');

@@ -339,6 +339,7 @@ const ACCOUNT_VIEW_REQUIRED = [
   'lendingBalances',
 ] as const;
 const ACCOUNT_VIEW_OPTIONAL = [
+  'publicPinned',
   'pendingFrame',
   'pendingAccountInput',
   'lastOutboundAckFrame',
