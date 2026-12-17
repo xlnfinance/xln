@@ -11,6 +11,7 @@ const HEADER_BYTES = 24;
 const SALT_BYTES = 32;
 const OUTPUT_BYTES = 32;
 const MEMORY_BYTES_PER_SHARD = 256 * 1024 * 1024;
+const MAX_ACCELERATOR_WORKERS = 256; // Per-process input limit in both Metal and OpenCL.
 
 export type AcceleratorEngine = 'metal' | 'metal-generic' | 'opencl';
 
@@ -109,7 +110,7 @@ export function acceleratorPlan(
     cpuShards: shardCount - acceleratorShards,
     cpuWorkers: boundedWorkers(cpuWorkers, shardCount - acceleratorShards),
     acceleratorShards,
-    acceleratorWorkers: Math.min(acceleratorWorkers, acceleratorShards),
+    acceleratorWorkers: Math.min(acceleratorWorkers, acceleratorShards, MAX_ACCELERATOR_WORKERS),
     acceleratorProcesses: 1,
   };
 }

@@ -210,6 +210,17 @@ test('unmeasured entry M5 candidate stays within its shared-memory budget', () =
     .toBeLessThanOrEqual(16 * 1024 ** 3 * 0.58);
 });
 
+test('single-process defaults respect the native worker limit on a 128 GiB 14-core Mac', () => {
+  for (const engine of ['metal', 'metal-generic', 'opencl'] as const) {
+    const plan = acceleratorPlan(engine, 1_000, 14, 14, 128 * 1024 ** 3);
+    expect(plan.acceleratorProcesses).toBe(1);
+    expect(plan.cpuWorkers).toBe(14);
+    expect(plan.acceleratorWorkers).toBe(256);
+    expect(plan.acceleratorShards).toBe(engine === 'opencl' ? 500 : 620);
+    expect(plan.acceleratorShards + plan.cpuShards).toBe(1_000);
+  }
+});
+
 test('two-shard accelerator smoke uses one CPU and one GPU shard', () => {
   expect(acceleratorPlan('metal', 2, 32, 32, 256 * 1024 ** 3)).toEqual({
     cpuShards: 1,
