@@ -375,6 +375,7 @@ test('localhost debug env surfaces expose RuntimeView with matching live runtime
   const appTypes = readFileSync('frontend/src/app.d.ts', 'utf8');
 
   expect(xlnStoreSource).toContain("import { xlnEnvironment, setXlnEnvironment } from './bootstrap/embeddedRuntimeStore';");
+  expect(embeddedStoreSource).toContain('if (canPublishActiveEnv && runtimeEnv.infrastructure?.stateMutationInFlight) return;');
   expect(embeddedStoreSource).toContain('const viewEnv = createRuntimeViewEnv(runtimeEnv);');
   expect(embeddedStoreSource).toContain("registerDebugSurface('env', () => localDebugEnv);");
   expect(embeddedStoreSource).toContain('localDebugEnv = createDetachedRuntimeViewEnv(runtimeEnv);');
@@ -423,7 +424,10 @@ test('localhost debug env surfaces expose RuntimeView with matching live runtime
   expect(debugGetterStart).toBeGreaterThan(0);
   expect(debugGetterEnd).toBeGreaterThan(debugGetterStart);
   const debugGetterSource = viewSource.slice(debugGetterStart, debugGetterEnd);
-  expect(debugGetterSource).toContain('const runtimeEnv = resolveLocalDebugEnv();');
+  expect(publishSource).toContain('runtimeEnv?.infrastructure?.stateMutationInFlight');
+  expect(debugGetterSource).toContain('const runtimeEnv = get(localEnvStore);');
+  expect(debugGetterSource).toContain('runtimeEnvMatchesActiveSelection(runtimeEnv)');
+  expect(debugGetterSource).not.toContain('resolveLocalDebugEnv()');
   expect(debugGetterSource).toContain('return runtimeEnv ? createDetachedRuntimeViewEnv(runtimeEnv) : null;');
   expect(debugGetterSource).not.toContain('return get(localEnvStore);');
   expect(viewSource).toContain("registerDebugSurface('publishLiveRuntimeSnapshot', () => publishLocalEnv");

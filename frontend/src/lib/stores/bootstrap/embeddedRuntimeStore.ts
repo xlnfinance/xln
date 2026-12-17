@@ -98,11 +98,14 @@ export function setXlnEnvironment(env: RuntimeReplica | null): void {
     return;
   }
 
-  const viewEnv = createRuntimeViewEnv(runtimeEnv);
   const selectedRuntimeId = String(get(activeRuntimeId) || '').toLowerCase();
   const envRuntimeId = String(runtimeEnv.runtimeId || '').toLowerCase();
   const canPublishActiveEnv = !selectedRuntimeId || (envRuntimeId !== '' && envRuntimeId === selectedRuntimeId);
 
+  // A command may finish while the next frame is already being applied.
+  // The runtime's publication callback will deliver its committed state.
+  if (canPublishActiveEnv && runtimeEnv.infrastructure?.stateMutationInFlight) return;
+  const viewEnv = createRuntimeViewEnv(runtimeEnv);
   if (canPublishActiveEnv) {
     bootstrapEnvironment.set(viewEnv);
     localDebugEnv = createDetachedRuntimeViewEnv(runtimeEnv);

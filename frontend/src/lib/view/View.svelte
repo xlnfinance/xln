@@ -106,6 +106,12 @@
       localEnvRevisionStore.update((revision) => revision + 1);
       throw new Error(message);
     }
+    // The writer applies the next frame in place. Its commit notice will
+    // refresh this view when the durable write finishes.
+    if (runtimeEnv?.infrastructure?.stateMutationInFlight) {
+      if (unwrapLiveRuntimeEnv(get(localEnvStore)) !== runtimeEnv) publishLocalEnv(null);
+      return;
+    }
     const viewEnv = runtimeEnv ? createRuntimeViewEnv(runtimeEnv) : null;
     localEnvStore.set(viewEnv);
     commandPaletteView = viewEnv
@@ -215,7 +221,8 @@
 
   if (isLocalDebugSurfaceAllowed()) {
     registerDebugSurface('liveRuntimeSnapshot', () => {
-      const runtimeEnv = resolveLocalDebugEnv();
+      const runtimeEnv = get(localEnvStore);
+      if (!runtimeEnvMatchesActiveSelection(runtimeEnv)) return null;
       return runtimeEnv ? createDetachedRuntimeViewEnv(runtimeEnv) : null;
     }, { enumerable: true });
     registerDebugSurface('publishLiveRuntimeSnapshot', () => publishLocalEnv, { enumerable: true });

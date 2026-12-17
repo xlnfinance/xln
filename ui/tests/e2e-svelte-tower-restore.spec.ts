@@ -26,6 +26,16 @@ async function account(page: Page) {
   return { ...snapshot, owned: d.outCollateral + d.outPeerCredit - d.inOwnCredit };
 }
 
+async function persistedFrameHash(page: Page, height: number) {
+  return page.evaluate(async h => {
+    type Query = { frame(height: number): Promise<{ height: number; frameHash?: string }> };
+    const { query } = (window as Window & { __xln: { adapter: { query: Query } } }).__xln.adapter;
+    const frame = await query.frame(h);
+    if (frame.height !== h || !frame.frameHash) throw new Error('RECOVERY_FRAME_NOT_PERSISTED');
+    return frame.frameHash;
+  }, height);
+}
+
 async function derive(page: Page, name: string) {
   await page.goto(APP);
   await page.getByRole('button', { name: 'Create or restore a personal wallet', exact: true }).click();
@@ -93,20 +103,30 @@ test('Svelte restores 100 USDC on a new device and spends the recovered funds', 
     await restored.getByTestId('payment-amount-input').fill('1');
     await restored.getByRole('button', { name: 'Find routes', exact: true }).click();
     await expect(restored.locator('.route-option').first()).toContainText(/Fee\s+[0-9.]+\s+USDC/i);
+    const selected = restored.locator('[data-testid="payment-route"][data-selected="true"]');
+    const debit = BigInt((await selected.getAttribute('data-sender-amount')) ?? '0');
+    expect(debit).toBeGreaterThanOrEqual(1_000_000n);
+    expect(debit).toBeLessThan(1_010_000n);
     await restored.getByRole('button', { name: 'Pay now', exact: true }).click();
-    await expect.poll(async () => (await account(restored)).owned, WAIT).toBeLessThanOrEqual(99_000_000n);
+    // A cleared pending proposal alone can precede the durable payment receipt.
+    await expect(restored.getByTestId('payment-notification')).toContainText('Payment Sent', WAIT);
+    await expect.poll(() => account(restored), WAIT).toMatchObject({ owned: before.owned - debit, pending: false });
     const paid = await account(restored);
-    expect(paid.owned).toBeGreaterThan(98_990_000n);
     expect(paid.root).not.toBe(before.root);
-    await expect.poll(async () => (await account(restored)).pending, WAIT).toBe(false);
+    expect(paid.accountHeight).toBeGreaterThan(before.accountHeight);
+    const paidHash = await persistedFrameHash(restored, paid.height);
     await restored.reload();
     await restored.locator('button.wallet').first().click();
     await restored.getByLabel('Password', { exact: true }).fill(SECRET);
     await restored.getByRole('button', { name: 'Unlock', exact: true }).click();
     await expect(restored.getByTestId('context-current')).toBeVisible(WAIT);
-    await expect.poll(async () => (await account(restored)).owned, WAIT).toBe(paid.owned);
+    await expect.poll(() => account(restored), WAIT).toMatchObject({
+      runtimeId: paid.runtimeId, entityId: paid.entityId, hubId: paid.hubId,
+      root: paid.root, accountHeight: paid.accountHeight, owned: before.owned - debit, pending: false,
+    });
+    expect(await persistedFrameHash(restored, paid.height)).toBe(paidHash);
     expect(errors).toEqual([]);
-    await info.attach('restored-account-and-payment', { body: safeStringify({ before, after, paid }), contentType: 'application/json' });
+    await info.attach('restored-account-and-payment', { body: safeStringify({ before, after, paid, paidHash }), contentType: 'application/json' });
     await restored.screenshot({ path: info.outputPath('svelte-recovered-payment.png'), fullPage: true });
   } finally { await source.close(); await target.close(); }
 });
