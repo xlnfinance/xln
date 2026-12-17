@@ -42,7 +42,10 @@ async function readSelectedUiRuntimeIdentity(page: Page): Promise<{ entityId: st
 }
 
 type CurrentRuntimeWindow = Window & {
-  __xln?: { env(): RuntimeReplica | null; store: { getState(): { activeEntityId: string | null } } };
+  __xln?: {
+    env(): RuntimeReplica | null;
+    store: { getState(): { activeEntityId: string | null; openingFirstHub: readonly string[] } };
+  };
 };
 
 export async function ensureRuntimeOnline(page: Page, tag: string): Promise<void> {
@@ -105,8 +108,40 @@ async function openAccountsWorkspace(page: Page): Promise<void> {
   await expect(page.getByTestId('home-pay')).toBeVisible({ timeout: 20_000 });
 }
 
+/**
+ * A new wallet opens its first hub Account on its own after chain catch-up. Once that open commits, the
+ * sheet refuses a second Account for the same pair, so the fixture decides only after it has settled.
+ */
+async function ownerOpenedHubAutomatically(page: Page, hubId: string): Promise<boolean> {
+  const ownerState = () =>
+    page.evaluate(hubId => {
+      const debug = (window as CurrentRuntimeWindow).__xln;
+      const env = debug?.env();
+      const owner = debug?.store.getState().activeEntityId;
+      if (!debug || !env || !owner) throw new Error('CURRENT_WALLET_OWNER_MISSING');
+      return {
+        opening: debug.store.getState().openingFirstHub.includes(owner),
+        opened: [...env.state.eReplicas.values()].some(
+          replica => replica.entityId === owner && replica.state.accounts.has(hubId.toLowerCase()),
+        ),
+      };
+    }, hubId);
+  await expect
+    .poll(async () => (await ownerState()).opening, {
+      timeout: DEFAULT_OPEN_TIMEOUT_MS,
+      intervals: [100, 250, 500],
+      message: 'automatic first hub account must settle before the fixture opens one',
+    })
+    .toBe(false);
+  return (await ownerState()).opened;
+}
+
 async function connectHubThroughUi(page: Page, hubId: string): Promise<void> {
   await openAccountsWorkspace(page);
+  if (await ownerOpenedHubAutomatically(page, hubId)) {
+    await waitForRenderedCommittedAccountCard(page, hubId, 'automatic first hub account');
+    return;
+  }
   if (await hasRenderedCommittedAccountCard(page, hubId)) return;
   // The public sheet prepares its own transport. Do not pre-connect it from the fixture.
   await waitForHubRuntimeProfile(page, hubId);
