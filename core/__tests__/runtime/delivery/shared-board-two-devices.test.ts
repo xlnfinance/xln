@@ -8,6 +8,7 @@ import { getEntityLeaderTimeoutMs } from '../../../entity/consensus/leader';
 import { defaultAccountDisputeConfigForParties } from '../../../account/config/dispute-config';
 import { boardNetwork, closeDevices, connect, createDevice, type Device } from '../../helpers/consensus/board-devices';
 import type { EntityTx } from '../../../types/entity-tx';
+import type { RoutedEntityInput } from '../../../runtime/types';
 
 const importBoard = async (device: Device, validators: string[], threshold: bigint): Promise<string> => {
   const entityId = generateLazyEntityId(validators, threshold).toLowerCase();

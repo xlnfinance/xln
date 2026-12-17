@@ -46,9 +46,11 @@ export const collectBoardsBehindChain = (env: RuntimeReplica): Map<string, numbe
   for (const replica of env.state.eReplicas.values()) {
     const { entityId, jHistory, state } = replica;
     if (!jHistory || !needsAnotherDevice(env, replica)) continue;
-    const due = [...jHistory.eventBlocks.keys()]
-      .filter(height => height > state.lastFinalizedJHeight && height <= jHistory.scannedThroughHeight);
-    if (due.length > 0) behind.set(entityId.toLowerCase(), Math.max(...due, behind.get(entityId.toLowerCase()) ?? 0));
+    let due = 0;
+    for (const height of jHistory.eventBlocks.keys()) {
+      if (height > state.lastFinalizedJHeight && height <= jHistory.scannedThroughHeight) due = Math.max(due, height);
+    }
+    if (due > 0) behind.set(entityId.toLowerCase(), Math.max(due, behind.get(entityId.toLowerCase()) ?? 0));
   }
   return behind;
 };
