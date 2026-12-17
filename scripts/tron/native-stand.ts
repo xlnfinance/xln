@@ -66,14 +66,17 @@ ${features}
 if (await Bun.file(`${data}/config.conf`).exists()) {
   if ((await Bun.file(`${data}/config.conf`).text()) !== config) throw new Error('NATIVE_TRON_CONFIG_CHANGED');
 } else await Bun.write(`${data}/config.conf`, config);
-const java = `${cache}/jdk-17.0.20.1+1/Contents/Home/bin/java`;
+// java-tron ships one jar per CPU: the arm64 one runs on Java 17, the x64 one only on Java 8.
+const [java, jar] = process.arch === 'arm64'
+  ? [`${cache}/jdk-17.0.20.1+1/Contents/Home/bin/java`, 'FullNode-aarch64.jar']
+  : ['/usr/lib/jvm/java-8-openjdk-amd64/bin/java', 'FullNode.jar'];
 const node = Bun.spawn(
   [
     java,
     '-Xms256m',
     '-Xmx2g',
     '-jar',
-    `${cache}/FullNode-aarch64.jar`,
+    `${cache}/${jar}`,
     '--witness',
     '--p2p-disable',
     'true',
