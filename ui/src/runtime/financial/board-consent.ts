@@ -18,6 +18,8 @@ import {
 const ACTION = 'XLN_TESTNET_BOARD_SEAT_ONLY';
 const VERSION = 1;
 const TTL_MS = 10 * 60_000;
+// An invited phone can lag the creator. Only relax the upper bound on that device.
+const INVITEE_CLOCK_SKEW_MS = 30_000;
 
 export type BoardConsentContext = { chainId: number; registry: string; signerId: string };
 export type BoardConsentDraft = BoardConsentContext & {
@@ -85,10 +87,13 @@ function exactFields<K extends string>(value: unknown, keys: readonly K[]): valu
   );
 }
 
-function assertFresh(expiresAt: number) {
+function assertFresh(expiresAt: number, skewMs = 0) {
   const remaining = expiresAt - Date.now();
-  if (!Number.isSafeInteger(expiresAt) || remaining <= 0 || remaining > TTL_MS) {
+  if (!Number.isSafeInteger(expiresAt) || remaining <= 0) {
     throw new Error('Invalid or expired board invitation. Request a new one.');
+  }
+  if (remaining > TTL_MS + skewMs) {
+    throw new Error('Invalid or expired board invitation. Check the clock on both devices.');
   }
 }
 
@@ -104,7 +109,7 @@ const requestFields = [
   'expiresAt',
 ] as const;
 
-function readRequest(input: unknown, context: BoardConsentContext): BoardConsentRequest {
+function readRequest(input: unknown, context: BoardConsentContext, skewMs = 0): BoardConsentRequest {
   if (
     !exactFields(input, requestFields) ||
     input.version !== VERSION ||
@@ -122,7 +127,7 @@ function readRequest(input: unknown, context: BoardConsentContext): BoardConsent
   if (input.chainId !== context.chainId || address(input.registry) !== address(context.registry)) {
     throw new Error('Choose the network and registry shown in the invitation.');
   }
-  assertFresh(input.expiresAt);
+  assertFresh(input.expiresAt, skewMs);
   const directors = input.members.map((seat: unknown) => {
     if (!exactFields(seat, ['name', 'weight']) || typeof seat.name !== 'string' || typeof seat.weight !== 'number') {
       throw new Error('Invalid board seat.');
@@ -155,7 +160,7 @@ export function parseBoardConsent(json: string, context: BoardConsentContext): B
   } catch {
     throw new Error('Paste a complete XLN board invitation.');
   }
-  const request = readRequest(data, context);
+  const request = readRequest(data, context, INVITEE_CLOCK_SKEW_MS);
   requireSeat(request, context.signerId);
   return request;
 }
@@ -202,12 +207,12 @@ export async function signBoardConsent(
   context: BoardConsentContext,
   signer: Signer,
 ): Promise<string> {
-  const reviewed = readRequest(request, context);
+  const reviewed = readRequest(request, context, INVITEE_CLOCK_SKEW_MS);
   const seat = requireSeat(reviewed, context.signerId);
   if (address(await signer.getAddress()) !== seat) throw new Error('Unlock the invited signing key.');
-  assertFresh(reviewed.expiresAt);
+  assertFresh(reviewed.expiresAt, INVITEE_CLOCK_SKEW_MS);
   const signature = await signer.signTypedData(domain(reviewed), types, reviewed);
-  assertFresh(reviewed.expiresAt);
+  assertFresh(reviewed.expiresAt, INVITEE_CLOCK_SKEW_MS);
   if (recoverSeat(reviewed, signature) !== seat) throw new Error('Unexpected board signer.');
   return signature;
 }

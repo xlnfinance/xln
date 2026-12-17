@@ -45,6 +45,7 @@ async function openOwnership(page: Page) {
 async function registeredId(page: Page) {
   const result = page.getByTestId('formation-result');
   await expect(result).toHaveAttribute('data-entity-id', /^0x0{55}[0-9a-f]{9}$/i, { timeout: 15_000 });
+  await expect(result).toContainText('Save a new encrypted wallet backup');
   const id = await result.getAttribute('data-entity-id');
   if (!id) throw new Error('COMPANY_ID_MISSING');
   return id;

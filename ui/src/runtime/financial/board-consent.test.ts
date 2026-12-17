@@ -153,6 +153,16 @@ describe('Testnet board seat consent', () => {
       expect(() => parseBoardConsent(invalid, device)).toThrow();
   });
 
+  test('a phone up to 30 seconds behind can sign without extending the creator deadline', async () => {
+    const request = { ...createBoardConsent(draft), expiresAt: Date.now() + 620_000 };
+    const reviewed = parseBoardConsent(JSON.stringify(request), device);
+    const signature = await signBoardConsent(reviewed, device, phone);
+    expect(reviewed.expiresAt).toBe(request.expiresAt);
+    expect(() => assertBoardConsents(request, draft, [signature])).toThrow(/clock/);
+    const ahead = { ...request, expiresAt: Date.now() + 640_000 };
+    expect(() => parseBoardConsent(JSON.stringify(ahead), device)).toThrow(/clock/);
+  });
+
   test('both signing and submission revalidate the expiry independently', async () => {
     const request = createBoardConsent(draft);
     const signature = await signBoardConsent(request, device, phone);

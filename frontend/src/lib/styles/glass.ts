@@ -6,7 +6,7 @@ export function readGlass(): number {
     const value = localStorage.getItem(KEY);
     if (value !== null && /^(?:100|[1-9]?\d)$/.test(value)) return Number(value);
   } catch { /* Storage can be unavailable in a private window. */ }
-  return 100;
+  return typeof window !== 'undefined' && window.matchMedia?.('(max-width: 600px)').matches ? 0 : 100;
 }
 
 export function applyGlass(percent = readGlass()): void {

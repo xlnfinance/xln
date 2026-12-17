@@ -155,7 +155,7 @@
   <div class="field">
     <div class="field-label">2 · Entity name</div>
     <input type="text" bind:value={entityName} maxlength="256" placeholder="e.g., ACME" />
-    <p class="field-hint">Your profile name can change. Keep a backup of the wallet that created the entity.</p>
+    <p class="field-hint">Save a new encrypted wallet backup after registration. Your passphrase alone cannot restore this organization.</p>
   </div>
 
   <div class="field">

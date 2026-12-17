@@ -93,6 +93,7 @@ function BoardForm({
         <strong>Entity created · {name.trim()}</strong>
         <CopyId value={result.entityId} label="Created entity id" />
         {result.transactionHash && <CopyId value={result.transactionHash} label="Registration transaction" />}
+        <p className="note">Save a new encrypted wallet backup. Your passphrase alone cannot restore this organization.</p>
         {waiting && (
           <p className="note" data-testid="formation-pending">
             Waiting for quorum. Registration records the board. It does not connect the other signers. Do not fund this

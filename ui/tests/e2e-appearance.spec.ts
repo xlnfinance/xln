@@ -9,6 +9,9 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await settings.click();
   const slider = page.getByRole('slider', { name: 'Liquid Glass' });
   const sample = page.getByTestId('design-sample');
+  await expect(slider).toHaveValue('0');
+  await expect(sample).toHaveCSS('backdrop-filter', 'none');
+  await slider.press('End');
   await expect(slider).toHaveValue('100');
   await slider.press('Home');
   await expect(sample).toHaveCSS('backdrop-filter', 'none');
