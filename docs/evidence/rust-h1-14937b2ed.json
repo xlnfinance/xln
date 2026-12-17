@@ -1,0 +1,81 @@
+{
+  "revision": "14937b2ed382563643a7d8f4e3022fdf963777dc",
+  "diagnosticOnly": true,
+  "releaseEvidence": false,
+  "scope": "Local macOS Rust H1. Four seconds of input. Replayed the same sealed WAL separately at each worker count under the stand lease.",
+  "reproduce": "bun run qa:probe:parity 4 --throughput",
+  "binarySha256": "0x299b800a493e41a18ed5040ee04701f226a3af1e4bc9b8621a6fa7287446283c",
+  "liveSha256": "780bf55b26b2e93e0f26023753cbaa91c2ddd4e661562388b321fdc22278bc2c",
+  "processedOrders": 80000,
+  "offerBatchMs": 850,
+  "matchedElapsedMs": 8075,
+  "fullySettledElapsedMs": 8499,
+  "drainMs": 4499,
+  "settledSwapsPerSecond": 4706.44,
+  "queueRejections": 0,
+  "outboxFailures": 0,
+  "outboxRowsPending": 0,
+  "unchangedOpenOrders": 60,
+  "laneQuiescence": {
+    "accountMempoolTxs": 0,
+    "openHubPeers": 2000,
+    "pendingAccountFrames": 0,
+    "pendingRuntimeWork": 0,
+    "runtimes": 2000
+  },
+  "sameWalParity": {
+    "accountsRoot": "0xc705257add27cab6bba7f566f5265b6a1a30045c0c68ba9325855a80cba33724",
+    "bilateralHeadsVerified": 2000,
+    "diagnosticOnly": true,
+    "entityEffectDigest": "0xd0726272ff76ed0d7daa05edcec983e0bcc3d2bc6b75430e8cff5aa587d149d5",
+    "entityEventDigest": "0x0dbaead001c4c6d84449d17d5bb8bca7f8a61f32afbe344988fa2e149c53eed3",
+    "frameSequenceDigest": "0x8c1c4c74b88817b59fabfa48cd12ce3266b903a7c7c9a57d12e47a25a48e8a98",
+    "headsHash": "0xe6684766684bbf04b44a288a67b4f15984d10c8f12220a021d62afef8e8d47db",
+    "matched": 40000,
+    "metadataDigest": "0x165eee534226b08d35e44da36be5d8b893acff14050bab6cdc17a5b8f870f3c4",
+    "offeredWindowMs": 4000,
+    "releaseEvidence": false,
+    "runtimeFrameHash": "0xae8f943797b6398010a20e61f1c9a417a0ed4ca2d808c2a2bb37b77fa0857f1b",
+    "transcriptDigest": "0x2f600bfa4634a3e918a4964ffad344c5bc49d9f970146d695b7bdf1c1e607691",
+    "verified": 103,
+    "walTreeHash": "0xc3ad2d52cb3969c3424e6f0697fad601ead67d468e94f8083073098786dceb02",
+    "workers": [
+      1,
+      4,
+      8
+    ]
+  },
+  "rustReplay": [
+    {
+      "workers": 1,
+      "elapsedMs": 10087.663,
+      "inboundRows": [
+        17922
+      ]
+    },
+    {
+      "workers": 4,
+      "elapsedMs": 6039.193,
+      "inboundRows": [
+        4260,
+        4243,
+        4799,
+        4620
+      ]
+    },
+    {
+      "workers": 8,
+      "elapsedMs": 5535.498,
+      "inboundRows": [
+        2077,
+        2176,
+        2556,
+        2288,
+        2183,
+        2067,
+        2243,
+        2332
+      ]
+    }
+  ]
+}

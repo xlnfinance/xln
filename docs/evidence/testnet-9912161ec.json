@@ -1,0 +1,64 @@
+{
+  "network": "testnet",
+  "commit": "9912161ec83540116146fe449981c9b8ca7d8bdb",
+  "ci": {
+    "workflow": "build-and-test",
+    "run": 2119,
+    "url": "https://github.com/xlnfinance/xln/actions/runs/50095247263",
+    "conclusion": "success",
+    "jobsPassed": [
+      "Runtime Checks",
+      "Contracts",
+      "React Wallet Types",
+      "Unit Tests",
+      "Core scenarios without a browser",
+      "Frontend Build",
+      "E2E Tests"
+    ]
+  },
+  "health": {
+    "clean": true,
+    "coreOk": true,
+    "systemOk": true,
+    "hubs": 3,
+    "mesh": true,
+    "mm": true,
+    "custody": true,
+    "failures": 0,
+    "degraded": 0
+  },
+  "rollout": {
+    "publicFilePathsChecked": 10,
+    "matchingSha256": 10,
+    "hubsWithMatchingFrameAndReserves": 3,
+    "priorAccounts": 65,
+    "matchingBalances": 65,
+    "matchingRoots": 65
+  },
+  "macOS": {
+    "swap": {
+      "result": "pass",
+      "debitMicroUSDC": "19998999",
+      "grossWethWei": "7998000000000000",
+      "feeWethWei": "799800000000",
+      "receivedWethWei": "7997200200000000"
+    },
+    "backgroundQrPayment": {
+      "unreadCounts": [
+        0,
+        1
+      ],
+      "focusCheck": "failed",
+      "context": "Focus timed out while the screen was reported locked. An unlocked rerun is pending."
+    },
+    "recovery": {
+      "result": "pass",
+      "balanceTestUSDC": 200,
+      "sameWalletAndHub": true,
+      "wrongPassphraseRejected": true,
+      "receiveQR": true,
+      "secondPayment": "received"
+    }
+  },
+  "historicalIncidentGroupsOpen": 3
+}

@@ -6,13 +6,17 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 
 **17 December 2026** · 35 of 38 historical incident groups resolved. The [retained frame audit](docs/evidence/wal-cross-j-expiry-20261211.json) checked 610 hashes and 607 links. It covers December 11. December 6 predates the archive. Repeating all 54 delayed cancellations on fresh data closed both legs of each order. The original rejected inputs are missing.
 
+- [x] Deploy [9912161ec](docs/evidence/testnet-9912161ec.json) after all seven CI jobs passed. Verify ten public files, three hub histories and reserves, and 65 account roots and balances. Test a Mac swap and recovery with a second receipt totalling 200 test USDC.
+- [x] Recover cross-jurisdiction confirmations after reconnect when a second swap separates the two ACKs. Keep a deferred pair separate from its next retry. Verify nine expired orders after restart, including late duplicates, through signed delivery.
 - [x] Test registration of 1/1 and 2/2 boards, a personal QR payment after reload with a pending 2/2 board, renaming, initial C and D reserves and zero circulating stock before distribution.
 - [x] Exercise a 100,000 D sale and buyback in BrowserVM on a hub with a D/USDC book and zero fees. Reconcile both clients, the hub and on-chain reserves after withdrawal.
 - [x] Reconcile the delayed market maker acknowledgment on testnet. After the public capacity rounding change, 13 maker profiles needed new signatures. Publishing their roles cleared 91 queued messages. H1 and the maker agreed on frame 47 and the next swap at frame 48. The other 57 account roots and balances stayed unchanged through settlement.
 - [x] Test a cold direct connection with a missing source profile. Park the affected queue until the signed route is ready, keep other destinations moving and deliver the waiting frames in order.
 - [ ] Rehearse a future profile format upgrade with nonempty custom maker descriptions. Preserve operator text and renew certificates through the board before opening delivery.
-- [ ] Check first connection time on a fresh Mac wallet. One test timed out waiting 12 seconds for the account row. A repeat received 5 test USDC by QR in the background and cleared the unread count on focus.
+- [x] Measure the first account on a fresh Mac wallet. The hosted run took 4.808 seconds from the wallet screen. A background QR receipt of 5 test USDC raised the tray count from zero to one.
+- [ ] Repeat the 1 to 0 tray transition with the Mac unlocked. The December 17 run timed out on focus while the screen was locked. Reconcile both peers after the latest swap.
 - [ ] On one clean commit verify both wallets, CI, a personal payment after reopening a wallet with an unfinished 2/2 board, a Mac background receipt, backup recovery, custody and both swap legs.
+- [ ] Verify the new delivery fix on the public testnet. Keep the deployed v4 custody store intact. Exercise v5 with a separate test ledger before cutover.
 - [ ] Reconcile three historical hub failures from December 6 and 11. Verify retained commitments around each event. Keep any missing evidence explicit. The previous logger lost the cause when a long line was clipped.
 - [ ] Prove first device pairing, the first joint frame and payment, a lost-device recovery drill, and quorum rotation of the separate organization key. Consent to join a board does not connect a signer. Keep pending boards unfunded.
 - [ ] Test proportional distribution of C and D from the organization’s own reserve to separately verified recipient entities. Verify D buybacks through the wallet on a listed hub with nonzero fees. Reconcile settled balances and exclude issuer reserves from circulation.
@@ -26,7 +30,7 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [x] Verify seven deployed contracts, binding, Foundation #1, board hash, shares and the cap on every deployment receipt.
 - [x] Start a fifth FULL node, stop it and check a real missed block against the validator roots. Reject short windows and empty load as full-day evidence.
 - [x] Launch four full validators at 30 seconds on one host. Verify 27 consecutive intervals, three mock assets, the [reserve and collateral transfers](docs/evidence/xlnc-20261217/payments-30.json) and 25 event proofs.
-- [x] Merge account, R2R and R2C credits into one owner-scoped stream with a durable cursor. Exercise late signatures, duplicate delivery, manual assignment, paused deposits and restart.
+- [x] Merge account, R2R and R2C credits into one owner-scoped stream with a durable cursor. Exercise late signatures, duplicate delivery, manual assignment, paused deposits, restart, HTTP reconnect by Last-Event-ID and logout.
 - [x] Verify [two credits](docs/evidence/xlnc-20261217/credit-30.json) with a live XLNC observer and a fresh ledger. Check unassigned transfers, restart, signed tags, replay and exact balance.
 - [ ] Integrate continuous receipt and tag delivery with the hosted service. Keep unmatched operations pending. Preserve the existing guest ledger separately.
 - [ ] Verify 2,880 saturated 30-second blocks in 86,400 seconds and full replay within 600 seconds including shutdown. The separate December 17 experiment with 12-second blocks starts at height 13 and targets 7,213. Keep its measurements separate.
@@ -81,6 +85,9 @@ evidence never authorizes real-funds activation.
   deferred hashing, 2,000 users settled 20,000 trades in 27.871 s with four Account
   workers and 27.777 s with eight (718–720/s, target 10,000/s). The one-second
   10,000-pair burst took 7.534 s to settle. It cannot certify a 20 s rate.
+- [Rust H1 short replay](docs/evidence/rust-h1-14937b2ed.json) on 14937b2ed. 40,000 swaps settled
+  in 8.499 s including drain (4,706.44/s). All 103 TS and Rust frames agreed at W1, W4 and W8.
+  The four-second input window is diagnostic only.
 - [Local Rust H1 diagnostic](docs/evidence/rust-h1-3450f353c.json), target 4,000/s,
   reproducible with `bun run qa:probe:parity 4 --throughput`. At 3450f353c, 2,000 wallets settled 40,000 swaps
   in 8.205 s including drain. TypeScript and Rust agreed on 97 frames at W1, W4 and W8.
