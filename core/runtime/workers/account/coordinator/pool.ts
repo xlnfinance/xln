@@ -2,6 +2,7 @@ import type {
   TsAccountWorkerRequestEnvelope,
   TsAccountWorkerResponseEnvelope,
 } from '../protocol';
+import { runtimeIsBrowser } from '../../../../support/process/runtime-process';
 
 /**
  * Process-wide TypeScript Account worker pool.
@@ -197,9 +198,19 @@ export const canonicalTsAccountWorkerCount = (): number => {
     }
     return configured;
   }
-  const hardwareConcurrency = typeof navigator === 'undefined' ? 8 : navigator.hardwareConcurrency;
-  return Math.max(1, Math.min(8, hardwareConcurrency || 8));
+  return defaultTsAccountWorkerCount(
+    runtimeIsBrowser,
+    typeof navigator === 'undefined' ? undefined : navigator.hardwareConcurrency,
+  );
 };
+
+/**
+ * A browser Runtime is one wallet with a handful of Accounts: one isolate keeps their work off the
+ * UI thread, and each further one costs the device a module load and about 25 MB for parallelism a
+ * wallet cannot use. A server Runtime serves many Accounts at once and follows its cores.
+ */
+export const defaultTsAccountWorkerCount = (browser: boolean, hardwareConcurrency: number | undefined): number =>
+  browser ? 1 : Math.max(1, Math.min(8, hardwareConcurrency || 8));
 
 let poolSize: number | null = null;
 const threads: Array<TsAccountWorkerThread | undefined> = [];

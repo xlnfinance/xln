@@ -168,3 +168,10 @@ test('explicit worker count must be a bounded positive integer', async () => {
     else process.env['XLN_TS_ACCOUNT_WORKERS'] = previous;
   }
 });
+
+// Each isolate loads the whole Account engine. A wallet in a browser tab has too few Accounts to use more than one.
+test('a browser wallet starts one Account isolate, a server follows its cores up to eight', async () => {
+  const { defaultTsAccountWorkerCount } = await import('../../../runtime/workers/account/coordinator/pool');
+  expect([8, 16, undefined].map(cores => defaultTsAccountWorkerCount(true, cores))).toEqual([1, 1, 1]);
+  expect([2, 6, 16, undefined, 0].map(cores => defaultTsAccountWorkerCount(false, cores))).toEqual([2, 6, 8, 8, 8]);
+});
