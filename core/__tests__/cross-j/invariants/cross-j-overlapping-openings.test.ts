@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { getBytes } from 'ethers';
 
+import { accountInputAck } from '../../../account/consensus/flush';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { deliveryAccepted, deliveryDeferred } from '../../../protocol/payments/delivery-result';
 import { provisionEntityEncryptionKey } from '../../../entity/auth/crypto';
@@ -551,4 +552,74 @@ test.each([234, 364, 446, 873, 876, 1501, 1552, 2006])('no order of events leave
   expect(committedPulls(hub, user)).toEqual(Array(4).fill([...open].sort()));
   expect(uncommitted(hub, user)).toEqual([]);
   expect(user.env.infrastructure?.securityIncidents?.size ?? 0).toBe(0);
+});
+
+const ackCarriers = (inputs: readonly { entityTxs?: EntityTx[] }[]) => inputs.flatMap(input => input.entityTxs ?? [])
+  .filter(tx => tx.type === 'accountInput' && accountInputAck(tx.data)).length;
+const incidentCount = (...sides: { env: RuntimeReplica }[]) =>
+  sides.map(({ env }) => env.infrastructure?.securityIncidents?.size ?? 0);
+
+/** One order is open and the Hub's close pair for it waits in the returned lane. */
+const closeInFlight = async (beforeClose: (wire: ReturnType<typeof createWire>, sides: ReturnType<typeof setup>) => Promise<RoutedEntityInput[]>) => {
+  const sides = setup(0, AMOUNT, ['first']);
+  const { hub, user } = sides;
+  const wire = createWire(hub.env, user.env);
+  const lane = (from: RuntimeReplica, to: RuntimeReplica) => wire.lanes.find(l => l.from === from && l.to === to)!;
+  await wire.run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
+  await wire.settle();
+  await wire.run(hub.env, [
+    ...await beforeClose(wire, sides),
+    { entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] },
+  ]);
+  while (await wire.deliver(lane(hub.env, hub.env)));
+  return { ...sides, ...wire, outbound: lane(hub.env, user.env), inbound: lane(user.env, hub.env) };
+};
+
+// The user's own Account work shares a Runtime frame with the Hub's close pair. Its successor proposal
+// would repeat one leg's ACK: three carriers of two legs in one source frame, which no Hub admits.
+test('a user Account command behind a close pair leaves one ACK per leg', async () => {
+  const { hub, user, run, settle, outbound, inbound } = await closeInFlight(async () => []);
+  await run(user.env, [
+    ...receive(outbound, dispatchPair(outbound)),
+    { entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id)] },
+  ]);
+  const envelopes = dispatch(inbound);
+  expect(envelopes.map(e => [e.atomicCrossJurisdictionPair?.phase, e.entityInputs.length, ackCarriers(e.entityInputs)]))
+    .toEqual([['ack', 2, 2], [undefined, 1, 0]]);
+  // The Hub takes everything that user frame sent in one frame of its own.
+  await run(hub.env, envelopes.flatMap(envelope => receive(inbound, envelope)));
+  await settle();
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(uncommitted(hub, user)).toEqual([]);
+  expect(incidentCount(hub, user)).toEqual([0, 0]);
+});
+
+// A Hub signs its close pair once and sends it twice in one batch, the second time without the optional
+// bundled ACK. Both copies are valid Account input, so the user answers one pair and keeps running.
+test('a close pair repeated without its bundled ACK is answered once', async () => {
+  const { hub, user, run, settle, outbound, inbound } = await closeInFlight(async ({ run, lanes }, { hub, user }) => {
+    // The Hub ACKs a user frame first, so its close proposal bundles that ACK.
+    await run(user.env, [{ entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id)] }]);
+    const fromUser = lanes.find(l => l.from === user.env && l.to === hub.env)!;
+    return dispatch(fromUser).flatMap(envelope => receive(fromUser, envelope));
+  });
+  const envelopes = dispatch(outbound);
+  const pair = envelopes.find(e => e.atomicCrossJurisdictionPair?.phase === 'proposal')!;
+  const signed = receive(outbound, pair);
+  expect(ackCarriers(signed)).toBe(1);
+  const repeated = signed.map(input => {
+    const copy = structuredClone(input);
+    copy.sourceRuntimeFrame = { ...input.sourceRuntimeFrame!, height: input.sourceRuntimeFrame!.height + 1 };
+    for (const tx of copy.entityTxs ?? []) if (tx.type === 'accountInput' && tx.data.kind === 'ack_frame') delete tx.data.ack;
+    return copy;
+  });
+  await run(user.env, [
+    ...envelopes.filter(e => e !== pair).flatMap(e => receive(outbound, e)), ...signed, ...repeated,
+  ]);
+  expect(inbound.queue.map(output => [output.atomicCrossJurisdictionPair?.phase, ackCarriers([output])]))
+    .toEqual([['ack', 1], ['ack', 1]]);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(uncommitted(hub, user)).toEqual([]);
+  expect(incidentCount(hub, user)).toEqual([0, 0]);
 });
