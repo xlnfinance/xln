@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ProfileAuthorityUnavailableError } from '../../../node/network/relay/profile-authority-error';
-import { selectManagedProfileAuthority } from '../../../node/orchestrator/hub/node/profile-verifier';
+import { selectManagedProfileAuthority, verifyDuringHubStartup } from '../../../node/orchestrator/hub/node/profile-verifier';
 
 const hub = (name: string, engine: 'rust' | 'typescript', ok: boolean) => ({
   name, engine, proc: { exitCode: null, signalCode: null }, lastHealth: { ok },
@@ -34,5 +34,35 @@ test('relay rejects profiles when no managed verifier is available', () => {
     { ...ts, lastHealth: { ok: true, runtime: { halted: true } } },
   ]) {
     expect(() => selectManagedProfileAuthority([native, unavailable])).toThrow(ProfileAuthorityUnavailableError);
+  }
+});
+
+test('a wallet announcing before a verifier is listening gets the actual verdict after startup', async () => {
+  const hubs: ReturnType<typeof hub>[] = [];
+  const next = hub('H2', 'typescript', false);
+  const observed: string[] = [];
+  const verdict = { valid: false, reason: 'invalid signature' };
+  const pending = verifyDuringHubStartup(async () => {
+    const authority = selectManagedProfileAuthority(hubs);
+    observed.push(authority.name);
+    return verdict;
+  }, () => true);
+  expect(observed).toEqual([]);
+  hubs.push(next);
+  expect(await pending).toBe(verdict);
+  expect(observed).toEqual(['H2']);
+});
+
+test('a verifier response error or an outage outside startup is final', async () => {
+  for (const [err, starting] of [
+    [new Error('CONTROL_PROFILE_VERIFICATION_INVALID'), true],
+    [new ProfileAuthorityUnavailableError('H1', 'ECONNREFUSED', new Error()), false],
+  ] as const) {
+    let tries = 0;
+    await expect(verifyDuringHubStartup(async () => {
+      tries++;
+      throw err;
+    }, () => starting)).rejects.toBe(err);
+    expect(tries).toBe(1);
   }
 });

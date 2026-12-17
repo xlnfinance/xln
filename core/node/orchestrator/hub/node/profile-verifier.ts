@@ -1,3 +1,4 @@
+import { scheduler } from 'node:timers/promises';
 import { deriveSignerAddressSync } from '../../../../account/crypto';
 import { deriveRuntimeAdapterCapabilityToken } from '../../../api/runtime-adapter/security/auth';
 import type { Profile } from '../../../../entity/profile';
@@ -23,6 +24,23 @@ export const selectManagedProfileAuthority = <T extends AuthorityCandidate>(hubs
   }
   return authority;
 };
+
+// A reconnecting wallet can announce before any managed API is listening.
+// An unchanged wallet may not announce again for an hour. Retry only a typed
+// connection outage during boot, reselecting the authority on every attempt.
+export async function verifyDuringHubStartup(
+  verify: () => Promise<ProfileVerifyResult>,
+  starting: () => boolean,
+): Promise<ProfileVerifyResult> {
+  for (let delay = 100; ; delay *= 2) {
+    try {
+      return await verify();
+    } catch (error) {
+      if (!(error instanceof ProfileAuthorityUnavailableError) || !starting() || delay > 1_600) throw error;
+      await scheduler.wait(delay);
+    }
+  }
+}
 
 export const verifyManagedHubProfile = (
   hub: HubChild,

@@ -640,10 +640,14 @@ describe('production startup wiring', () => {
   });
 
   test('node orchestrators validate J adapters without mutating committed replicas', () => {
-    const sources = [readHubNodeSource(), readMarketMakerNodeModule('market-maker/node/mm-node-core.ts')];
-    for (const source of sources) {
-      expect(source).toContain('assertJStackAddressMatch(');
-      expect(source).toContain('attachLiveJAdapter(env, activeName, jadapter);');
+    const hub = readHubNodeSource();
+    const maker = readMarketMakerNodeModule('market-maker/node/mm-node-core.ts');
+    const binding = readFileSync(join(repoRoot, 'core/node/orchestrator/mesh/attach-jurisdiction.ts'), 'utf8');
+    expect(hub).toContain("attachManagedJurisdiction('HUB', env, jadapter, rpcUrl)");
+    expect(maker).toContain("attachManagedJurisdiction('MM', env, jadapter, rpcUrl)");
+    expect(binding).toContain('assertJStackAddressMatch(');
+    expect(binding).toContain('attachLiveJAdapter(env, name, jadapter);');
+    for (const source of [hub, maker, binding]) {
       expect(source).not.toMatch(/\breplica\.(?:depositoryAddress|entityRegistryAddress|contracts|rpcs|chainId)\s*=/);
     }
   });

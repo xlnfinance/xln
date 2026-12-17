@@ -1,12 +1,11 @@
 import type { JAdapter } from '../../../../jurisdiction/adapter/types';
-import { assertJStackAddressMatch } from '../../../../jurisdiction/adapter/operations/stack-binding';
+import { attachManagedJurisdiction } from '../../mesh/attach-jurisdiction';
 import {
   getJurisdictionIdentityRef,
   isJurisdictionStackRef,
 } from '../../../../jurisdiction/machine/jurisdiction-runtime';
-import { requireJurisdictionChainId } from '../../../../jurisdiction/machine/jurisdiction-stack';
 import { getEntityJAdapter } from '../../../../runtime';
-import { attachLiveJAdapter, getLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
+import { getLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import { normalizeJurisdictionDisplayName } from '../hub-visible-profiles';
@@ -48,46 +47,8 @@ const resolveJReplicaForJurisdictionIdentity = (
 export const hasLiveJAdapterForJurisdiction = (env: RuntimeReplica, jurisdictionName: string): boolean =>
   Boolean(getLiveJAdapter(env, resolveJReplicaForJurisdictionName(env, jurisdictionName)?.name ?? ''));
 
-const assertHubJAdapterBinding = (
-  env: RuntimeReplica,
-  name: string,
-  replica: JReplica,
-  jadapter: JAdapter,
-  rpcUrl: string,
-): void => {
-  // Restore selects transport by exact stack without rewriting committed rpcs.
-  const [singleReplicaRpc] = replica.rpcs ?? [];
-  const boundRpc = env.infrastructure?.trustedJurisdictionRpcUrls
-    ?.get(getJurisdictionIdentityRef(replica).toLowerCase()) ??
-    (replica.rpcs?.length === 1 && singleReplicaRpc ? singleReplicaRpc : '');
-  const expectedRpc = boundRpc ? new URL(boundRpc).toString() : '';
-  const actualRpc = new URL(rpcUrl).toString();
-  const actualChainId = requireJurisdictionChainId(jadapter.chainId, 'HUB_JADAPTER_CHAIN_ID_INVALID');
-  if (Number(replica.chainId) !== actualChainId || expectedRpc !== actualRpc) {
-    throw new Error(
-      `HUB_JADAPTER_IDENTITY_MISMATCH:${name}:` +
-      `chain=${String(replica.chainId)}/${actualChainId}:rpc=${expectedRpc || 'missing'}/${actualRpc}`,
-    );
-  }
-  const bindings = [
-    ['account', replica.contracts?.account, jadapter.addresses.account],
-    ['depository', replica.contracts?.depository, jadapter.addresses.depository],
-    ['entity_registry', replica.contracts?.entityRegistry, jadapter.addresses.entityRegistry],
-    ['clause_evaluator', replica.contracts?.clauseEvaluator, jadapter.addresses.clauseEvaluator],
-  ] as const;
-  for (const [contract, expected, actual] of bindings) {
-    assertJStackAddressMatch(`${name}:${contract}`, expected, actual);
-  }
-};
-
-export const attachValidatedJurisdictionAdapter = (env: RuntimeReplica, jadapter: JAdapter, rpcUrl: string): void => {
-  const activeName = env.activeJurisdiction || Array.from(env.state.jReplicas?.keys?.() || [])[0];
-  if (!activeName) throw new Error('HUB_JURISDICTION_REPLICA_MISSING:active');
-  const replica = env.state.jReplicas?.get(activeName);
-  if (!replica) throw new Error(`HUB_JURISDICTION_REPLICA_MISSING:${activeName}`);
-  assertHubJAdapterBinding(env, activeName, replica, jadapter, rpcUrl);
-  attachLiveJAdapter(env, activeName, jadapter);
-};
+export const attachValidatedJurisdictionAdapter = (env: RuntimeReplica, jadapter: JAdapter, rpcUrl: string): void =>
+  attachManagedJurisdiction('HUB', env, jadapter, rpcUrl);
 
 /** Non-local entities have no local binding: /api/debug/reserve callers must pass their exact jurisdiction stack ref. */
 export const requireJAdapterForDebugReserve = (

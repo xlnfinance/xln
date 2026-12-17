@@ -35,16 +35,15 @@ import {
 import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/orderbook';
 import { createStructuredLogger } from '../../../../support/logger';
 import type { JAdapter } from '../../../../jurisdiction/adapter/types';
-import { assertJStackAddressMatch } from '../../../../jurisdiction/adapter/operations/stack-binding';
+import { attachManagedJurisdiction } from '../../mesh/attach-jurisdiction';
 import {
-  attachLiveJAdapter,
   getLiveJAdapter,
   getLiveJAdapterEntries,
 } from '../../../../runtime/j-submit/live-jadapters';
 import { getTokenUsdMicros } from '../../../../jurisdiction/machine/config/usd-reference-rate';
 import { asTokenId } from '../../../../protocol/units';
 import { getJurisdictionIdentityRef } from '../../../../jurisdiction/machine/jurisdiction-runtime';
-import { getJurisdictionStackId, requireJurisdictionChainId } from '../../../../jurisdiction/machine/jurisdiction-stack';
+import { getJurisdictionStackId } from '../../../../jurisdiction/machine/jurisdiction-stack';
 import { type DirectWebSocket } from '../../../network/p2p/direct-runtime-bun';
 import { normalizeRuntimeId } from '../../../network/p2p/auth/runtime-id';
 import {
@@ -67,7 +66,6 @@ import type { AccountReplica, SwapOffer } from '../../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityInput } from '../../../../entity/types';
 import type { RuntimeReplica } from '../../../../runtime/types';
-import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import { hasLocalSignerForEntitySigner } from '../../../../runtime/loop/loop-identity';
 import { readInheritedChildSecrets, resolveChildSecret } from '../../../../support/process/child-secrets';
 import {
@@ -718,43 +716,8 @@ export const waitForReplicaReady = async (env: RuntimeReplica, entityId: string,
   }
 };
 
-const assertMarketMakerJAdapterBinding = (
-  name: string,
-  replica: JReplica,
-  jadapter: JAdapter,
-  rpcUrl: string,
-): void => {
-  const firstRpc = replica.rpcs?.length === 1 ? replica.rpcs[0] : undefined;
-  const expectedRpc = firstRpc
-    ? new URL(firstRpc).toString()
-    : '';
-  const actualRpc = new URL(rpcUrl).toString();
-  const actualChainId = requireJurisdictionChainId(jadapter.chainId, 'MM_JADAPTER_CHAIN_ID_INVALID');
-  if (Number(replica.chainId) !== actualChainId || expectedRpc !== actualRpc) {
-    throw new Error(
-      `MM_JADAPTER_IDENTITY_MISMATCH:${name}:` +
-      `chain=${String(replica.chainId)}/${actualChainId}:rpc=${expectedRpc || 'missing'}/${actualRpc}`,
-    );
-  }
-  const bindings = [
-    ['account', replica.contracts?.account, jadapter.addresses.account],
-    ['depository', replica.contracts?.depository, jadapter.addresses.depository],
-    ['entity_registry', replica.contracts?.entityRegistry, jadapter.addresses.entityRegistry],
-    ['clause_evaluator', replica.contracts?.clauseEvaluator, jadapter.addresses.clauseEvaluator],
-  ] as const;
-  for (const [contract, expected, actual] of bindings) {
-    assertJStackAddressMatch(`${name}:${contract}`, expected, actual);
-  }
-};
-
-export const ensureJurisdictionReplica = (env: RuntimeReplica, jadapter: JAdapter, rpcUrl: string): void => {
-  const activeName = env.activeJurisdiction || Array.from(env.state.jReplicas?.keys?.() || [])[0];
-  if (!activeName) throw new Error('MM_JURISDICTION_REPLICA_MISSING:active');
-  const replica = env.state.jReplicas?.get(activeName);
-  if (!replica) throw new Error(`MM_JURISDICTION_REPLICA_MISSING:${activeName}`);
-  assertMarketMakerJAdapterBinding(activeName, replica, jadapter, rpcUrl);
-  attachLiveJAdapter(env, activeName, jadapter);
-};
+export const ensureJurisdictionReplica = (env: RuntimeReplica, jadapter: JAdapter, rpcUrl: string): void =>
+  attachManagedJurisdiction('MM', env, jadapter, rpcUrl);
 
 const hubBaseName = (name: string): string =>
   String(name || '')

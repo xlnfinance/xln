@@ -672,11 +672,12 @@ const quiesceRuntime = (port: number, label: string): void => {
   }
 };
 
-const assertServerRunning = (): void => {
-  const server = children.findLast(child => child.name === 'server');
-  if (!server) throw new Error('LOCAL_PROD_SMOKE_SERVER_MISSING');
-  if (server.proc.exitCode !== null || server.proc.signalCode !== null) {
-    throw new Error(`LOCAL_PROD_SMOKE_SERVER_EXITED:code=${server.proc.exitCode}:signal=${server.proc.signalCode}:log=${logPath('server')}`);
+const assertManagedRunning = (name: 'server' | 'anvil' | 'anvil2'): void => {
+  const child = children.findLast(entry => entry.name === name);
+  if (!child) throw new Error(`LOCAL_PROD_SMOKE_${name.toUpperCase()}_MISSING`);
+  const { exitCode, signalCode } = child.proc;
+  if (exitCode !== null || signalCode !== null) {
+    throw new Error(`LOCAL_PROD_SMOKE_${name.toUpperCase()}_EXITED:code=${exitCode}:signal=${signalCode}:log=${logPath(name)}`);
   }
 };
 
@@ -686,7 +687,7 @@ const waitForRustH1AuthorityHead = async (): Promise<RustAuthorityHead> => {
   const deadline = Date.now() + 60_000;
   let lastError = 'RUST_H1_AUTHORITY_NOT_READY';
   while (Date.now() < deadline) {
-    assertServerRunning();
+    assertManagedRunning('server');
     try {
       return readRustH1AuthorityHead('startup');
     } catch (error) {
@@ -988,6 +989,7 @@ const waitForRpc = async (port: number, expectedChainId: string, label: string):
   const deadline = Date.now() + 45_000;
   let last = '';
   while (Date.now() < deadline) {
+    assertManagedRunning(port === rpcPort ? 'anvil' : 'anvil2');
     try {
       last = await rpcChainId(port);
       if (last === expectedChainId) {
@@ -1399,7 +1401,7 @@ const waitForHealth = async (): Promise<HealthPayload> => {
   let lastMarketMakerPhase: string | null = null;
   let causalProgress: CausalProgressState | null = null;
   while (Date.now() < deadline) {
-    assertServerRunning();
+    assertManagedRunning('server');
     assertNoFatalChildLogs('health-poll');
     try {
       const health = await fetchHealth();

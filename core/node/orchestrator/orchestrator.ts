@@ -43,7 +43,7 @@ import {
   listConnectedMarketHubEntityIds,
 } from './hub/market-client';
 import { handleMarketCapRequest } from './hub/market-cap-http';
-import { selectManagedProfileAuthority, verifyManagedHubProfile } from './hub/node/profile-verifier';
+import { selectManagedProfileAuthority, verifyManagedHubProfile, verifyDuringHubStartup } from './hub/node/profile-verifier';
 import {
   assertMinDiskFree,
   buildDiskSummary,
@@ -279,7 +279,10 @@ const routerConfig: RelayRouterConfig = {
   localRuntimeId: 'mesh-relay',
   send: (ws, data) => ws.send(data),
   consumeHelloChallenge: (ws, challenge) => relayHelloChallenges.consume(ws, challenge),
-  verifyProfile: profile => verifyManagedHubProfile(selectManagedProfileAuthority(hubChildren), args.host, profile),
+  verifyProfile: profile => verifyDuringHubStartup(
+    () => verifyManagedHubProfile(selectManagedProfileAuthority(hubChildren), args.host, profile),
+    () => resetState.inProgress && !orchestratorShutdownStarted,
+  ),
 };
 
 const timings: TimingMap = {
@@ -1586,9 +1589,12 @@ const runReset = async (options: OrchestratorResetOptions = configuredResetOptio
 
     const spawnH1StartedAt = startTiming('reset_spawn_h1');
     const h1Spawned = spawnHub(h1).finally(() => finishTiming('reset_spawn_h1', spawnH1StartedAt));
-    // The relay verifies profiles at H1. Restored hubs announce theirs at once, so without this wait
-    // every update would record an incident, and an open incident fails the release proof.
-    if (attached) await h1Spawned.then(() => waitForHubSelfReady(h1));
+    // Restored peers advertise immediately. Wait for the verifier's own API,
+    // never for mesh readiness (which itself requires verified profiles).
+    if (attached || (preserveState && h1.engine === 'typescript' && h23.length > 0)) {
+      await h1Spawned;
+      await waitForHubSelfReady(h1);
+    }
     const spawnH23StartedAt = startTiming('reset_spawn_h23');
     await Promise.all([
       h1Spawned,
