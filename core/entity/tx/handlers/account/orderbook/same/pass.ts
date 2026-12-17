@@ -57,6 +57,9 @@ export type SameOrderbookPass = SameOrderbookProcessInput & {
   queuedDebits: Map<string, bigint>;
   nextDebitTx: number;
   suspendedSameOrderIds: Set<string>;
+  // Makers the matcher already found waiting for an ACK. Account state is fixed and the resolve
+  // and debit queues only grow until matching ends, so that verdict holds for every later taker.
+  awaitingAckOrderIds: Set<string>;
   sweptPairs: Set<string>;
   pairSweepCount: number;
   zeroFillCancels: Map<string, number>;
@@ -68,6 +71,7 @@ export const createSameOrderbookPass = (input: SameOrderbookProcessInput): SameO
   queuedDebits: new Map(),
   nextDebitTx: 0,
   suspendedSameOrderIds: new Set(),
+  awaitingAckOrderIds: new Set(),
   sweptPairs: new Set(),
   pairSweepCount: 0,
   zeroFillCancels: new Map(),
@@ -239,6 +243,7 @@ export const classifySameBookMaker = (
   pairId: string,
   order: Readonly<BookOrderState>,
 ): 'eligible' | 'suspended' | 'cancel' => {
+  if (pass.awaitingAckOrderIds.has(order.orderId)) return 'suspended';
   const { accountId } = parseNamespacedOrderId(order.orderId, 'ORDERBOOK_MALFORMED_BOOK_ORDER');
   const account = pass.hubState.accounts.get(accountId);
   if (!account) {
@@ -258,8 +263,10 @@ export const classifySameBookMaker = (
   if (
     hasQueuedSwapResolveForEntityState(pass.hubState, pass.queuedSwapResolutions, meta.accountId, meta.offerId)
     || awaitsTokenDebit(pass, accountId, account, meta.wantTokenId)
-  )
+  ) {
+    pass.awaitingAckOrderIds.add(order.orderId);
     return 'suspended';
+  }
   pass.orderbookOfferMeta.set(order.orderId, meta);
   const side = deriveSide(meta.giveTokenId, meta.wantTokenId);
   const baseTokenDecimals = side === 1 ? meta.giveTokenDecimals : meta.wantTokenDecimals;

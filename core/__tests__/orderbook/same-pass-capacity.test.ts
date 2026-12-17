@@ -245,3 +245,40 @@ test('successive commands read each published resolve once and never double-char
   expect(reads).toHaveLength(2 * (trades - 1));
   expect(reads).toEqual(Array.from({ length: 2 * (trades - 1) }, (_, i) => i));
 });
+
+// Account state is fixed while one pass matches, so a maker found waiting for an ACK stays that
+// way for every later taker. Judging it again per taker made matching quadratic in book depth.
+test('a maker waiting for an ACK is judged once however many takers pass it', () => {
+  const pendingFrameReads = (bids: number): number => {
+    let reads = 0;
+    const orders: Order[] = [['held', seller, 1]];
+    for (let i = 0; i < bids; i++) orders.push([`bid-${i}`, buyer, 1]);
+    const { books, accountTxs } = match(orders, BigInt(bids), [], {
+      prepare: accounts => {
+        const held = accounts.get(seller);
+        assert(held, 'Missing seller account before matching');
+        const pendingFrame = {
+          ...held.currentFrame,
+          accountTxs: [{ type: 'set_credit_limit' as const, data: { tokenId: 1, amount: 0n } }],
+        };
+        Object.defineProperty(held, 'pendingFrame', {
+          configurable: true,
+          enumerable: true,
+          get: () => {
+            reads += 1;
+            return pendingFrame;
+          },
+        });
+      },
+    });
+    const book = books.get('1/2');
+    assert(book, 'Missing 1/2 book after the bids rested');
+    expect(book.tradeCount).toBe(0);
+    expect(book.orders.size).toBe(bids + 1);
+    expect(accountTxs).toHaveLength(0);
+    return reads;
+  };
+  const once = pendingFrameReads(1);
+  expect(once).toBeGreaterThan(0);
+  expect(pendingFrameReads(8)).toBe(once);
+});
