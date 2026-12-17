@@ -62,6 +62,8 @@ export type Stack = {
   jurisdiction: StackJurisdiction;
   jurisdictions: StackJurisdiction[];
   hubs: StackHub[];
+  /** The hub the user picked for the first Account; without it only the site operator's own hubs qualify. */
+  firstHubId?: string;
   preflight?: RetiredTestnetPreflight;
 };
 
@@ -265,7 +267,9 @@ export async function openFirstHubAccount(
     : stack.hubs;
   const alreadyStarted = () => Boolean(findReplicaState(env, entityId)?.state.accounts.size) || openAccountPending(env, entityId);
   if (alreadyStarted()) return;
-  const hub = matchingHubs.find(entry => entry.online);
+  // Anyone may list a hub, so a wallet never extends credit to a stranger's hub on its own.
+  const hub = matchingHubs.find(entry => entry.online && entry.entityId === stack.firstHubId)
+    ?? matchingHubs.find(entry => entry.online && entry.operator);
   if (hub && (await relayConnected(xln, env, owns))) {
     await prepareAccountRoutes(xln, env, [hub.entityId]);
     assertSessionOwned(owns);
@@ -335,6 +339,8 @@ export async function resumeWalletChainCatchup(
   newOwners: readonly { entityId: string; signerId: string }[] = [],
 ): Promise<void> {
   const owns = claimChainCatchupOwnership(() => getEmbeddedEnv() === env);
+  const opening = stack ? newOwners.map(owner => owner.entityId) : [];
+  useApp.getState().setOpeningFirstHub(opening);
   try {
     const xln = await getXLN();
     assertSessionOwned(owns);
@@ -396,6 +402,8 @@ export async function resumeWalletChainCatchup(
         `Chain sync stopped, so new payments stay paused. Reopen the wallet to retry. (${error instanceof Error ? error.message : String(error)})`,
         'danger',
       );
+  } finally {
+    if (useApp.getState().openingFirstHub === opening) useApp.getState().setOpeningFirstHub([]);
   }
 }
 

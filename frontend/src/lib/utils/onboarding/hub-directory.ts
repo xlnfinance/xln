@@ -6,6 +6,8 @@ export type HubDirectoryEntry = {
   entityId: string;
   name: string;
   online: boolean;
+  /** Run by the server that returned this list; any other hub named itself. */
+  operator: boolean;
   jurisdictionName?: string;
   chainId?: number;
   depositoryAddress?: string;
@@ -36,6 +38,7 @@ export function parseHubDirectory(payload: unknown): HubDirectoryEntry[] {
     const routing = readRouting(raw['routing'], online);
     hubs.push({
       entityId, online,
+      operator: raw['roleSource'] === 'operator-config',
       name: typeof raw['name'] === 'string' && raw['name'].trim() ? raw['name'].trim() : 'Hub',
       ...(typeof jur['name'] === 'string' ? { jurisdictionName: jur['name'].trim() } : {}),
       ...(typeof jur['chainId'] === 'number' && Number.isSafeInteger(jur['chainId']) && jur['chainId'] > 0 ? { chainId: jur['chainId'] } : {}),
@@ -53,12 +56,13 @@ export async function loadHubDirectory(apiBase: string, signal: AbortSignal): Pr
   return parseHubDirectory(await response.json());
 }
 
-export function hubDirectoryLabel({ online, routing }: HubDirectoryEntry): string {
+export function hubDirectoryLabel({ online, operator, routing }: HubDirectoryEntry): string {
   if (!online) return 'Offline';
-  if (!routing) return 'Online · connectivity unknown';
-  if (!routing.peers) return 'Online · no confirmed USDC links';
+  const owner = operator ? 'Run by this site · ' : '';
+  if (!routing) return `${owner}Online · connectivity unknown`;
+  if (!routing.peers) return `${owner}Online · no confirmed USDC links`;
   const units = BigInt(routing.outCapacity) / 1_000_000n;
   const amount = units > 0n ? units.toLocaleString('en-US') : routing.outCapacity === '0' ? '0' : '<1';
-  return (routing.recommended ? 'Recommended · ' : '') +
+  return owner + (routing.recommended ? 'Recommended · ' : '') +
     `${routing.peers} direct · ${routing.reachable} within two hops · ≈${amount} USDC capacity incl. credit · reported by relay`;
 }

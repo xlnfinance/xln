@@ -209,9 +209,11 @@ describe('dev process lifecycle', () => {
         return childPid > 0;
       }, `anvil-child-for-wrapper=${wrapper.pid}`);
       cleanupPids.add(childPid);
+      const children = Bun.spawnSync(['pgrep', '-P', String(wrapper.pid)]).stdout.toString().trim().split('\n').map(Number);
+      expect(children).toHaveLength(2);
       process.kill(wrapper.pid, 'SIGINT');
       await waitForExit(wrapper);
-      await waitUntil(() => !isAlive(childPid), `anvil-child=${childPid}`);
+      await waitUntil(() => !children.some(isAlive), `anvil-and-cache-pruner=${children}`);
       await waitUntil(() => !existsSync(recordPath), `removed-record=${recordPath}`);
     };
     await startAndStop();

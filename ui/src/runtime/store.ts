@@ -241,6 +241,9 @@ type AppState = {
   /** Shown while the j-catchup fence is closed; null once every chain drained. */
   chainSync: ChainSyncView | null;
   setChainSync: (view: ChainSyncView | null) => void;
+  /** Entities whose first hub Account this session is opening right now. */
+  openingFirstHub: readonly string[];
+  setOpeningFirstHub: (entityIds: readonly string[]) => void;
   operatorRuntimeId: string;
   /** True while an embedded runtime is booting or seeding: keep the gate up. */
   booting: boolean;
@@ -396,6 +399,8 @@ export const useApp = create<AppState>((set, get) => ({
   commandReadyReason: null,
   chainSync: null,
   setChainSync: chainSync => set({ chainSync }),
+  openingFirstHub: [],
+  setOpeningFirstHub: openingFirstHub => set({ openingFirstHub }),
   operatorRuntimeId: '',
   booting: false,
   setBooting: booting => set({ booting }),

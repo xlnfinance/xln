@@ -3,10 +3,12 @@ import {
   buildPublicHubDiscoveryPayload,
   getDebugEntityEntries,
   parseDebugEntityLimit,
+  shareHubListing,
 } from '../../../node/orchestrator/hub/public-discovery';
 import { maybeHandleOrchestratorDebugApi } from '../../../node/orchestrator/debug-api';
 import type { HubChild, MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
 import { createRelayStore } from '../../../node/network/relay/store';
+import type { Profile } from '../../../entity/profile';
 
 const RUNTIME_ID = '0x' + '11'.repeat(20);
 const TESTNET_HUB_ID = '0x' + 'aa'.repeat(32);
@@ -88,6 +90,33 @@ describe('public discovery', () => {
       expect(hub.routing?.recommended).not.toBe(true);
       expect(hub.publicAccounts).toEqual([]);
     }
+  });
+
+  test('a stranger named to sort first is listed after the operator hubs and under its own authority', () => {
+    const relayStore = createRelayStore('stranger');
+    const strangerRuntime = '0x' + '99'.repeat(20);
+    const profile = {
+      entityId: '0x' + '01'.repeat(32), runtimeId: strangerRuntime, name: 'A', lastUpdated: 1,
+      metadata: { isHub: true, jurisdiction: { name: 'Testnet', chainId: 31337 } },
+    } as unknown as Profile;
+    relayStore.gossipProfiles.set(profile.entityId, { profile, timestamp: 1, seq: 1 });
+    relayStore.clients.set(strangerRuntime, {} as never);
+    const { hubs } = buildPublicHubDiscoveryPayload({ hubChildren: [makeHubChild()], relayStore, defaultJurisdiction: null });
+    expect(hubs.map(hub => [hub.entityId, hub.roleSource])).toEqual([
+      [TESTNET_HUB_ID, 'operator-config'],
+      [TRON_HUB_ID, 'operator-config'],
+      [profile.entityId, 'verified-gossip-profile'],
+    ]);
+  });
+
+  test('a crowd shares one walk over the hubs, and the next interval sees fresh rows', async () => {
+    let walks = 0;
+    let clock = 1_000;
+    const read = shareHubListing(async offline => `${offline}:${++walks}`, () => clock);
+    expect(await Promise.all(Array.from({ length: 50 }, () => read(true)))).toEqual(Array(50).fill('true:1'));
+    expect(await read(false)).toBe('false:2');
+    clock += 2_000;
+    expect(await read(true)).toBe('true:3');
   });
 
   test('debug entities preserve all managed hub jurisdiction metadata', () => {

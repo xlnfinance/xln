@@ -49,7 +49,7 @@ const stack = {
   relayUrl: 'ws://localhost/relay',
   jurisdiction: { name: 'Testnet' },
   jurisdictions: [],
-  hubs: [{ entityId: hubId, name: 'H1', online: true }],
+  hubs: [{ entityId: hubId, name: 'H1', online: true, operator: true }],
 } as unknown as Parameters<typeof openFirstHubAccount>[2];
 const env = { state: { eReplicas: new Map() }, runtimeMempool: { runtimeTxs: [], entityInputs: [] } } as unknown as Parameters<
   typeof openFirstHubAccount
@@ -88,6 +88,24 @@ test('an open to another hub queued during policy hydration prevents automatic c
   await openFirstHubAccount(xlnWith(() => true), pending, stack, entityId, signerId, () => true);
   expect(entityInputs).toHaveLength(1);
   expect(sends).toEqual([]);
+});
+
+test('only an operator hub opens by itself; a stranger needs an explicit choice', async () => {
+  const stranger = { entityId: absentHub, name: 'A', online: true, operator: false };
+  const routed = async (candidate: typeof stack) => {
+    const ids: string[][] = [];
+    let session = true;
+    const xln = xlnWith(() => true, async requested => {
+      ids.push(requested);
+      session = false;
+      return true;
+    });
+    await settle(openFirstHubAccount(xln, env, candidate, entityId, signerId, () => session));
+    return ids;
+  };
+  expect(await routed({ ...stack, hubs: [stranger, ...stack.hubs] })).toEqual([[hubId]]);
+  expect(await routed({ ...stack, hubs: [stranger] })).toEqual([]);
+  expect(await routed({ ...stack, hubs: [stranger, ...stack.hubs], firstHubId: absentHub })).toEqual([[absentHub]]);
 });
 
 test('a session replaced during the first hub handshake cannot send a proposal', async () => {

@@ -12,7 +12,7 @@ export function chooseFirstTestHub(stack: Stack, selectedId: string): Stack {
   if (!selectedId) return stack;
   const chosen = firstTestHubs(stack).find(hub => hub.online && hub.entityId === selectedId);
   if (!chosen) throw new Error('Selected test hub unavailable. Please choose another hub.');
-  return { ...stack, hubs: [chosen, ...stack.hubs.filter(hub => hub !== chosen)] };
+  return { ...stack, firstHubId: chosen.entityId };
 }
 
 /** Gate discovery always reaches a terminal view; a failure grants no usable stack. */

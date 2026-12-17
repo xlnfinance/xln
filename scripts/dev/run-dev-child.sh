@@ -54,8 +54,11 @@ if [[ ! "$DEV_CHILD_TERM_TIMEOUT_MS" =~ ^[1-9][0-9]*$ ]]; then
 fi
 register_owned_dev_process "$role" "$REPO_ROOT"
 owned_child_pid=''
+anvil_cache_pruner_pid=''
 
 cleanup_owned_child() {
+  # The pruner loops forever, so whichever path ends this wrapper must stop it.
+  [[ -z "$anvil_cache_pruner_pid" ]] || kill "$anvil_cache_pruner_pid" 2>/dev/null || true
   remove_owned_dev_process_registration "$role" "$REPO_ROOT"
 }
 
@@ -128,7 +131,6 @@ run_anvil() {
     done
   ) &
   anvil_cache_pruner_pid=$!
-  trap 'kill "$anvil_cache_pruner_pid" 2>/dev/null || true' EXIT
   local args=(
     anvil --silent --host 0.0.0.0 --port "$port" --chain-id "$chain_id"
     --mixed-mining --block-time "$ANVIL_BLOCK_TIME" --block-gas-limit 60000000

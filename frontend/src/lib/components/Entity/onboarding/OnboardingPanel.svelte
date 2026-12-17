@@ -558,6 +558,8 @@ import { asTokenId } from "@xln/core/protocol/units";
         const jurisdiction = hub.metadata.jurisdiction?.name ?? '';
         const jurisdictionKey = hubDiscoveryJurisdictionKey(hub.metadata.jurisdiction);
         const evidence = authenticatedHubEvidence(normalized, hub.roleSource);
+        // Anyone may list a hub; only the site operator's own receive an automatic credit line.
+        if (evidence.source === 'verified-gossip-profile') continue;
         const candidate: OnboardingHubCandidate = {
           entityId: hub.entityId,
           isHub: true,

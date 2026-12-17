@@ -1088,7 +1088,8 @@ const verifyLocalGrowth = async (): Promise<void> => {
       throw new Error(`LOCAL_GROWTH_PROFILE_INVALID:${hub.name}`);
     return parsed;
   }));
-  const mesh = hubReach(profiles, new Set(primary.map(h => h.entityId)), HUB_MESH_TOKEN_ID);
+  const own = new Set(primary.map(h => h.entityId));
+  const mesh = hubReach(profiles, own, HUB_MESH_TOKEN_ID, own);
   if (mesh.size !== 3 || [...mesh.values()].some(h => h.peers !== 2 || h.outCapacity <= 0n))
     throw new Error('LOCAL_GROWTH_MUTUAL_LINKS_MISSING');
   recordStage('growth:ready', { ...localGrowth, verifiedDirectedLinks: [...mesh.values()].reduce((n, h) => n + h.peers, 0) });

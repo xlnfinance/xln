@@ -89,6 +89,15 @@ test('TestMoney offers a fresh throwaway test wallet when a test wallet hub acco
   }
 });
 
+test('a wallet without a hub account offers the choice instead of promising a connection nobody is making', async () => {
+  ensureDom();
+  const { TestMoney } = await import('./TestMoney');
+  const wallet = { ...mockWallet(false), accounts: [] };
+  const html = renderToStaticMarkup(<MemoryRouter><TestMoney wallet={wallet} /></MemoryRouter>);
+  expect(html).toContain('test-money-choose-hub');
+  expect(html).not.toContain('Connecting your hub account');
+});
+
 test('nextDemoRuntimeName increments Demo #N sequentially and shouldAutoResumeVault gates test runtimes', async () => {
   ensureDom();
   const [{ nextDemoRuntimeName, shouldAutoResumeVault }, { explainWalletError }] = await Promise.all([

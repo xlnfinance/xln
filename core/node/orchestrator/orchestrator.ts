@@ -116,7 +116,7 @@ import {
   type MarketSnapshotOrderDepth,
 } from './market-maker/health/market-maker-aggregated-health';
 import { buildPublicMarketMakerHealth } from './market-maker/health/market-maker-public-health';
-import { buildPublicHubDiscoveryPayload } from './hub/public-discovery';
+import { buildPublicHubDiscoveryPayload, shareHubListing } from './hub/public-discovery';
 import { handleResetHttpRequest } from './server/reset-http';
 import {
   deployRpc2JurisdictionStack,
@@ -723,6 +723,16 @@ const pollAllHubHealth = async (): Promise<void> => {
     });
   return hubHealthPollInFlight;
 };
+
+const readHubListing = shareHubListing(async includeOffline => {
+  await pollAllHubHealth();
+  return safeStringify(buildPublicHubDiscoveryPayload({
+    hubChildren,
+    relayStore,
+    includeOffline,
+    defaultJurisdiction: resolvePrimaryHubJurisdiction(jurisdictionsConfig),
+  }));
+});
 
 const marketMakerPoller = createMarketMakerChildPoller({
   child: marketMakerChild,
@@ -1932,13 +1942,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
     if (runtimeImportResponse) return runtimeImportResponse;
 
     if (pathname === '/api/hubs') {
-      await pollAllHubHealth();
-      return new Response(safeStringify(buildPublicHubDiscoveryPayload({
-        hubChildren,
-        relayStore,
-        includeOffline: url.searchParams.get('includeOffline') === '1',
-        defaultJurisdiction: resolvePrimaryHubJurisdiction(jurisdictionsConfig),
-      })), { headers });
+      return new Response(await readHubListing(url.searchParams.get('includeOffline') === '1'), { headers });
     }
 
     if (pathname === '/api/market-cap' && request.method === 'GET') {

@@ -211,6 +211,8 @@ export function buildOnboardingHubOpenRuntimeInput(
               if (normalizeEntityId(evidence.entityId) !== hubEntityId || evidence.isHub !== true) {
                 throw new Error(`Onboarding hub role invalid: ${hubEntityId}`);
               }
+              // Nobody picked this hub: a stranger's own signature never earns an automatic credit line.
+              if (evidence.source === 'verified-gossip-profile') throw new Error(`Onboarding hub is not run by this site: ${hubEntityId}`);
               return evidence;
             })(),
             committedRoles,

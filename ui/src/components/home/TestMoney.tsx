@@ -7,6 +7,7 @@ import { requireAdapter } from '../../runtime/adapter';
 import { receiveTestMoney } from '../../runtime/financial/test-money';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { openFreshTestWallet } from '../../runtime/hosted';
+import { OpenAccountSheet } from './OpenAccountSheet';
 
 export const formatFaucetError = (raw: string): string =>
   raw.startsWith('ACCOUNT_FROZEN:')
@@ -19,6 +20,7 @@ export const shouldOfferFreshTestWallet = (disputedHub: boolean, isTestWallet: b
 /** Test-credit consent stays beside the action; success requires committed funds. */
 export function TestMoney({ wallet }: { wallet: WalletView }) {
   const commandReady = useApp(state => state.commandReady);
+  const opening = useApp(state => state.openingFirstHub.includes(wallet.entityId));
   const activeVaultId = useApp(state => state.activeVaultId);
   const isTestWallet = useApp(state => state.vaults.some(v => v.id === state.activeVaultId && v.kind === 'test'));
   const { symbol } = getTokenMeta(1);
@@ -30,6 +32,7 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
   const navigate = useNavigate();
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const receive = async () => {
     if (busy || !hub || !requireAdapter().commandReady) return;
     setBusy(true);
@@ -114,9 +117,20 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
             ? wallet.accounts.some(account => account.isHub && account.disputed && account.dispute !== 'closed')
               ? 'Your hub account is frozen by a dispute. Start a fresh throwaway wallet or connect another hub below.'
               : 'Your hub account is closed after a dispute. Start a fresh throwaway wallet or connect another hub below.'
-            : 'Connecting your hub account…'}
+            : opening
+              ? 'Connecting your hub account…'
+              : 'No hub account yet. Choose a hub to receive test money.'}
+          {!disputedHub && !opening && (
+            <>
+              {' '}
+              <button type="button" className="btn sm" onClick={() => setChoosing(true)} data-testid="test-money-choose-hub">
+                Choose a hub
+              </button>
+            </>
+          )}
         </p>
       )}
+      {choosing && <OpenAccountSheet wallet={wallet} onClose={() => setChoosing(false)} />}
       {error && limitAccountId && (
         <p role="alert" data-testid="test-money-limit-full">
           {error}{' '}

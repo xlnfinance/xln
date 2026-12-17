@@ -82,7 +82,7 @@ export const buildPublicHubDiscoveryPayload = (input: {
     }
   };
 
-  hubChildren
+  const operatorHubs = hubChildren
     .flatMap((child) => {
       const entityId = String(child.lastInfo?.entityId || child.lastHealth?.entityId || '').trim();
       const runtimeId = String(child.lastInfo?.runtimeId || child.lastHealth?.runtimeId || '').trim();
@@ -131,8 +131,9 @@ export const buildPublicHubDiscoveryPayload = (input: {
           };
         })
         .filter((hub): hub is NonNullable<typeof hub> => Boolean(hub));
-    })
-    .forEach(addHub);
+    });
+  const operatorIds = new Set(operatorHubs.map(hub => hub.entityId.toLowerCase()));
+  operatorHubs.forEach(addHub);
 
   for (const entry of relayStore.gossipProfiles.values()) {
     const profile = entry.profile;
@@ -154,14 +155,14 @@ export const buildPublicHubDiscoveryPayload = (input: {
       },
       lastUpdated: Number(profile.lastUpdated || entry.timestamp || serverTime),
       online,
-      roleSource: 'verified-gossip-profile',
+      roleSource: operatorIds.has(profile.entityId.toLowerCase()) ? 'operator-config' : 'verified-gossip-profile',
     });
   }
 
   if (input.includeOffline) {
     const online = new Set([...hubsByEntityId].filter(([, hub]) => hub.online).map(([id]) => id));
     const profiles = Array.from(relayStore.gossipProfiles.values(), entry => entry.profile);
-    for (const [id, facts] of hubReach(profiles, online, HUB_MESH_TOKEN_ID)) {
+    for (const [id, facts] of hubReach(profiles, online, HUB_MESH_TOKEN_ID, operatorIds)) {
       const hub = hubsByEntityId.get(id);
       if (hub) hub.routing = {
         tokenId: HUB_MESH_TOKEN_ID, peers: facts.peers, reachable: facts.reachable,
@@ -169,8 +170,10 @@ export const buildPublicHubDiscoveryPayload = (input: {
       };
     }
   }
+  // Anyone may publish a hub under any name, so the operator's own come first.
   const hubs = Array.from(hubsByEntityId.values())
     .sort((left, right) =>
+      Number(right.roleSource === 'operator-config') - Number(left.roleSource === 'operator-config') ||
       compareStableText(String(left.metadata.jurisdiction?.name || ''), String(right.metadata.jurisdiction?.name || '')) ||
       compareStableText(left.name, right.name)
     );
@@ -180,6 +183,20 @@ export const buildPublicHubDiscoveryPayload = (input: {
     count: hubs.length,
     serverTime,
     hubs,
+  };
+};
+
+const HUB_LISTING_SHARED_MS = 2_000;
+
+/** The list walks every gossiped hub, which strangers add for free, so requests share one walk per interval. */
+export const shareHubListing = (build: (includeOffline: boolean) => Promise<string>, now = Date.now) => {
+  const recent = new Map<boolean, { at: number; body: Promise<string> }>();
+  return (includeOffline: boolean): Promise<string> => {
+    const shared = recent.get(includeOffline);
+    if (shared && now() - shared.at < HUB_LISTING_SHARED_MS) return shared.body;
+    const body = build(includeOffline);
+    recent.set(includeOffline, { at: now(), body });
+    return body;
   };
 };
 
