@@ -211,8 +211,8 @@ export const error = writable<string | null>(null);
 
 export function resolveRelayUrls(): string[] {
   if (typeof window === 'undefined') return ['wss://xln.finance/relay'];
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const relay = normalizeWsUrl(`${protocol}//${window.location.host}/relay`);
+  const { protocol, host } = new URL(window.xlnDesktop?.stackOrigin ?? window.location.origin);
+  const relay = normalizeWsUrl(`${protocol === 'https:' ? 'wss:' : 'ws:'}//${host}/relay`);
   const configured = get(settings)?.relayUrl;
   if (configured && !sameWsEndpoint(configured, relay)) {
     errorLog.log(

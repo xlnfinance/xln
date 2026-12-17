@@ -1,9 +1,25 @@
-const { app, dialog, ipcMain, Menu, nativeImage, Notification, Tray } = require('electron');
 const { paymentNotification } = require('./security.cjs');
+
+function unreadUpdate(previous, values, hidden) {
+	const [count] = values;
+	if (values.length !== 1 || !Number.isSafeInteger(count) || count < 0 || count === previous) return null;
+	// A fresh renderer replaces the lost projection without replaying its notifications.
+	return { count, notify: hidden && previous !== null && count > previous };
+}
+
+function trayStatus(unread, stopped) {
+	if (stopped) return {
+		title: 'XLN · stopped',
+		hint: 'This Mac is no longer receiving payments. Choose Open XLN and unlock your wallet to resume.',
+		payload: null,
+	};
+	const payload = unread ? paymentNotification(unread) : null;
+	return { title: unread ? `XLN · ${unread}` : 'XLN', hint: payload?.body ?? 'Open XLN', payload };
+}
 
 // This menu never opens a wallet on the user's behalf. At login even the
 // renderer stays unloaded until the user chooses Open or follows a link.
-function loginMenuItem() {
+function loginMenuItem(app, dialog) {
 	return {
 		label: 'Start XLN at login (locked)',
 		type: 'checkbox',
@@ -24,14 +40,15 @@ function loginMenuItem() {
 	};
 }
 
-function installWalletTray({ iconPath, baseUrl, getWindow, showWallet }) {
+function installWalletTray({ iconPath, baseUrl, getWindow, showWallet, isExiting }) {
+	const { app, dialog, ipcMain, Menu, nativeImage, Notification, Tray } = require('electron');
 	const mac = process.platform === 'darwin';
 	const tray = new Tray(mac ? nativeImage.createEmpty() : nativeImage.createFromPath(iconPath));
 	const menu = Menu.buildFromTemplate([
 		{ label: 'Open XLN', click: showWallet },
 		{ label: 'Hide wallet', click: () => getWindow()?.hide() },
 		{ type: 'separator' },
-		...(mac && app.isPackaged ? [loginMenuItem()] : []),
+		...(mac && app.isPackaged ? [loginMenuItem(app, dialog)] : []),
 		{ label: 'Quit XLN…', click: () => app.quit() },
 	]);
 	tray.setContextMenu(menu);
@@ -40,43 +57,58 @@ function installWalletTray({ iconPath, baseUrl, getWindow, showWallet }) {
 	let unread = 0;
 	let notice = null;
 	let timer = null;
-	function refresh() {
-		const payload = unread ? paymentNotification(unread) : null;
-		if (mac) tray.setTitle(unread ? `XLN · ${unread}` : 'XLN');
-		tray.setToolTip(payload?.body ?? 'Open XLN');
-		if (!payload || !Notification.isSupported()) return;
-		notice?.close();
-		notice = new Notification(payload);
-		notice.on('click', showWallet);
-		notice.on('failed', (_event, error) => console.error('XLN_NOTIFICATION_FAILED', error));
-		notice.show();
+	const inBackground = win => !win.isVisible() || !win.isFocused();
+	function refresh(stopped = false) {
+		const { title, hint, payload } = trayStatus(unread ?? 0, stopped);
+		if (mac) tray.setTitle(title);
+		tray.setToolTip(hint);
+		if (stopped) return dialog.showErrorBox('XLN wallet stopped', hint);
+		return payload;
 	}
 	refresh();
-	ipcMain.on('xln-desktop-payment-received', event => {
+	ipcMain.on('xln-desktop-unread-count', (event, ...values) => {
 		const win = getWindow();
-		if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return;
-		if (!event.senderFrame.url.startsWith(baseUrl + '/') || (win.isVisible() && win.isFocused())) return;
-		unread++;
-		// One native update for a burst of committed receipts, no idle polling.
-		timer ??= setTimeout(() => {
+		if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return;
+		if (!event.senderFrame?.url.startsWith(baseUrl + '/')) return;
+		const update = unreadUpdate(unread, values, inBackground(win));
+		if (!update) return;
+		clearNotice();
+		unread = update.count;
+		const payload = refresh();
+		if (!update.notify || !payload || !Notification.isSupported()) return;
+		// The menu is current immediately. Only the system banner is debounced.
+		timer = setTimeout(() => {
 			timer = null;
-			refresh();
+			if (win !== getWindow() || win.isDestroyed() || !inBackground(win)) return;
+			notice = new Notification(payload);
+			notice.on('click', showWallet);
+			notice.on('failed', (_event, error) => console.error('XLN_NOTIFICATION_FAILED', error));
+			notice.show();
 		}, 250);
 	});
-	app.on('browser-window-focus', (_event, win) => {
-		if (win !== getWindow() || !unread) return;
-		unread = 0;
+	function clearNotice() {
 		clearTimeout(timer);
 		timer = null;
 		notice?.close();
 		notice = null;
-		refresh();
+	}
+	// Normal window close hides the renderer. Only actual window loss gets
+	// here. Keep the tray alive so the user can reopen at the manual gate.
+	app.on('window-all-closed', () => {
+		if (isExiting() || tray.isDestroyed()) return;
+		clearNotice();
+		unread = null;
+		refresh(true);
+	});
+	app.on('browser-window-created', () => {
+		// Reopening clears only the stopped label. Read state belongs to the wallet.
+		if (unread === null) refresh();
 	});
 	app.on('will-quit', () => {
-		clearTimeout(timer);
+		clearNotice();
 		tray.destroy();
 	});
 	return tray;
 }
 
-module.exports = { installWalletTray };
+module.exports = { installWalletTray, trayStatus, unreadUpdate };

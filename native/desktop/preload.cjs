@@ -1,10 +1,24 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+let focused = false;
+const listeners = new Set();
+ipcRenderer.on('xln-wallet-focus', (_event, value) => {
+	focused = value === true;
+	for (const listener of listeners) listener(focused);
+});
+
 contextBridge.exposeInMainWorld('xlnDesktop', {
 	platform: 'desktop',
 	shell: 'electron',
-	paymentReceived() {
-		ipcRenderer.send('xln-desktop-payment-received');
+	stackOrigin: ipcRenderer.sendSync('xln-desktop-stack-origin'),
+	onWalletFocus(listener) {
+		listeners.add(listener);
+		listener(focused);
+		return () => listeners.delete(listener);
+	},
+	setUnreadCount(count) {
+		if (arguments.length !== 1 || !Number.isSafeInteger(count) || count < 0) throw new TypeError('XLN_DESKTOP_COUNT_INVALID');
+		ipcRenderer.send('xln-desktop-unread-count', count);
 	},
 	getVersion() {
 		return ipcRenderer.invoke('xln-desktop-version');

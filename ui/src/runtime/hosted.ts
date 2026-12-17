@@ -29,6 +29,7 @@ import type { RuntimeRecoveryCandidate } from './restore';
 import { connectEmbedded, getEmbeddedEnv, lockEmbeddedRuntime, requireAdapter } from './adapter';
 import { reconcileRetiredTestnetPayload, type RetiredTestnetPreflight } from './retired-testnet-reset';
 import { readJson } from './http';
+import { getDesktopBridge } from './desktop';
 import { waitFor } from './tx';
 import { accountDisputeConfig } from './financial/roles';
 import { entityTxOpensAccount } from './financial/open-account-match';
@@ -127,9 +128,8 @@ export async function sendEntity(entityId: string, signerId: string, entityTxs: 
 declare const __XLN_STACK_ORIGIN__: string;
 /** Same origin as the API (proxied in dev), except a TLS stack the dev server cannot WebSocket-proxy. */
 const socketOrigin = (apiBase: string): string =>
-  typeof __XLN_STACK_ORIGIN__ === 'string' && __XLN_STACK_ORIGIN__.startsWith('https:')
-    ? __XLN_STACK_ORIGIN__
-    : apiBase;
+  getDesktopBridge()?.stackOrigin ??
+  (typeof __XLN_STACK_ORIGIN__ === 'string' && __XLN_STACK_ORIGIN__.startsWith('https:') ? __XLN_STACK_ORIGIN__ : apiBase);
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {};

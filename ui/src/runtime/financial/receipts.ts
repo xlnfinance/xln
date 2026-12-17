@@ -2,7 +2,7 @@ import { observeTourPayment } from '../../tour/observations';
 import { useReceipts } from './receipt-state';
 import { routeTimings } from './route-timings';
 import { PAYMENT_FAILED_DETAIL } from './movement-projection';
-import type { RuntimeAdapterFrameReceiptResponse } from '@xln/core/node/api/runtime-adapter/types';
+import type { RuntimeNotificationPage } from '@xln/core/node/api/runtime-adapter/read/notification-feed';
 import {
 	createPaymentTerminalMonitor,
 	PAYMENT_TERMINAL_EVENT_NAMES,
@@ -30,7 +30,7 @@ async function readReceipts(request: PaymentTerminalReadRequest): Promise<Paymen
 	if (normalizeId(adapter.runtimeId) !== request.runtimeId) {
 		throw new Error(`PAYMENT_TERMINAL_ADAPTER_MISMATCH:${request.runtimeId}`);
 	}
-	const response = await adapter.read<RuntimeAdapterFrameReceiptResponse>('frame-receipts', {
+	const response = await adapter.read<RuntimeNotificationPage>('notification-feed', {
 		fromHeight: request.fromHeight,
 		toHeight: request.toHeight,
 		limit: 500,
@@ -45,7 +45,7 @@ async function readReceipts(request: PaymentTerminalReadRequest): Promise<Paymen
 			});
 		}
 	}
-	return { scannedThroughHeight: response.toHeight, receipts: response.receipts };
+	return { scannedThroughHeight: response.toHeight, receipts: response.receipts, incoming: response.incoming };
 }
 
 /**
@@ -82,7 +82,7 @@ export function startPaymentTerminal(): () => void {
 			runtimeId: adapter?.runtimeId ?? '',
 			entityId: state.activeEntityId ?? '',
 			height: state.height,
-			connected: Boolean(adapter) && state.adapterStatus === 'connected',
+			connected: Boolean(adapter) && state.adapterStatus === 'connected' && !state.booting,
 		};
 		const key = `${observation.runtimeId}|${observation.entityId}|${observation.height}|${observation.connected ? 1 : 0}`;
 		if (key === lastKey) return;

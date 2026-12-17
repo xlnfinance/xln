@@ -1,3 +1,4 @@
+import { browserRelayTransport } from './p2p-endpoints';
 import { CodedError } from '../../../protocol/errors/coded-error';
 import { haltRuntimeFailure, retryFailure } from '../../../protocol/errors/failure-taxonomy';
 import type { RuntimeEntityInputsEnvelope } from '../../../runtime/types';
@@ -181,7 +182,8 @@ const createWs = async (
 ): Promise<WebSocketLike | null> => {
   if (!shouldCreate()) return null;
   if (isBrowser) {
-    const ws = new WebSocket(url);
+    const xlnDesktop = 'xlnDesktop' in window ? window.xlnDesktop : undefined;
+    const ws = new WebSocket(browserRelayTransport(url, window.location, xlnDesktop));
     ws.binaryType = 'arraybuffer';
     onCreated(ws as BrowserWebSocket);
     return ws as BrowserWebSocket;

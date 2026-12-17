@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPaymentTerminalMonitor } from '../../frontend/src/lib/stores/network/paymentTerminalMonitor';
+import { browserRelayTransport } from '../../core/node/network/p2p/p2p-endpoints';
 
 const { listenForWallet, readDesktopPrefs, walletEntryPath, QuitGuard } = createRequire(import.meta.url)('../desktop/profile.cjs') as {
 	QuitGuard: new () => { quitting: boolean; request(): boolean; respond(response: number): boolean };
@@ -12,6 +12,33 @@ const { listenForWallet, readDesktopPrefs, walletEntryPath, QuitGuard } = create
 	readDesktopPrefs: (file: string) => Record<string, unknown>;
 	walletEntryPath: (flagship: boolean, loginLaunch: boolean) => string | null;
 };
+
+const { trayStatus, unreadUpdate } = createRequire(import.meta.url)('../desktop/tray.cjs') as {
+	unreadUpdate: (previous: number | null, values: unknown[], hidden: boolean) => { count: number; notify: boolean } | null;
+	trayStatus: (unread: number, stopped: boolean) => { title: string; hint: string; payload: unknown };
+};
+
+test('only a single absolute nonnegative safe integer can replace the unread count', () => {
+	for (const values of [[], [3, 4], [-1], [1.1], [NaN], [Infinity], [Number.MAX_SAFE_INTEGER + 1], ['4'], [null], [{}]]) {
+		expect(unreadUpdate(3, values, true)).toBeNull();
+	}
+	expect(unreadUpdate(3, [3], true)).toBeNull();
+	expect(unreadUpdate(3, [12], true)).toEqual({ count: 12, notify: true });
+	expect(unreadUpdate(3, [12], false)).toEqual({ count: 12, notify: false });
+	expect(unreadUpdate(12, [2], true)).toEqual({ count: 2, notify: false });
+	expect(unreadUpdate(2, [0], true)).toEqual({ count: 0, notify: false });
+	// Fresh renderer after a crash restores its current value without replaying a banner.
+	expect(unreadUpdate(null, [12], true)).toEqual({ count: 12, notify: false });
+});
+
+test('a stopped wallet takes priority over a pending payment notification until reopened', () => {
+	expect(trayStatus(2, false).title).toBe('XLN · 2');
+	const stopped = trayStatus(2, true);
+	expect(stopped.title).toBe('XLN · stopped');
+	expect(stopped.hint).toContain('unlock');
+	expect(stopped.payload).toBeNull();
+	expect(trayStatus(0, false)).toEqual({ title: 'XLN', hint: 'Open XLN', payload: null });
+});
 
 test('quit needs one explicit confirmation, cancel preserves the wallet, OS shutdown takes priority', () => {
 	const guard = new QuitGuard();
@@ -58,39 +85,14 @@ test('the wallet keeps its storage origin across launches and never changes it o
 	}
 });
 
-test('desktop only signals new committed incoming receipts, once per log, without payment details', async () => {
-	const entityId = '0x' + 'ab'.repeat(32);
-	const head = { runtimeId: 'wallet', entityId, height: 8, connected: true };
-	const cursorStore = new Map<string, number>();
-	const seenEventStore = new Map<string, number>();
-	const reads: number[] = [];
-	const signals: unknown[][] = [];
-	const makeMonitor = () => createPaymentTerminalMonitor({
-		cursorStore, seenEventStore,
-		readPage: async ({ fromHeight, toHeight }) => {
-			reads.push(fromHeight);
-			const incoming = { id: 1, message: 'HtlcReceived', entityId, data: { amount: '42' } };
-			return { scannedThroughHeight: toHeight, receipts: [{ height: toHeight, logs: [
-				incoming, incoming, { ...incoming, id: 2, message: 'HtlcFinalized' },
-				{ ...incoming, id: 3, message: 'HtlcFailed' },
-				{ ...incoming, id: 4, entityId: '0x' + 'cd'.repeat(32) },
-				{ ...incoming, id: 5 },
-			] }] };
-		},
-		onIncoming: (...args: unknown[]) => signals.push(args),
-		onEvent: () => {},
-		onError: error => { throw error; },
-	});
-	const monitor = makeMonitor();
-	monitor.observe(head);
-	expect(reads).toEqual([]);
-	monitor.observe({ ...head, height: 9 });
-	await Bun.sleep(0);
-	monitor.stop();
-	const resumed = makeMonitor();
-	resumed.observe({ ...head, height: 9 });
-	await Bun.sleep(0);
-	resumed.stop();
-	expect(reads).toEqual([9]);
-	expect(signals).toEqual([[], []]);
+test('only the selected desktop relay uses the local transport', () => {
+	const local = new URL('http://127.0.0.1:4080/ui/');
+	const relay = 'wss://xln.finance/relay';
+	const desktop = { shell: 'electron', stackOrigin: 'https://xln.finance' };
+	expect(browserRelayTransport(relay, local, desktop)).toBe('ws://127.0.0.1:4080/relay');
+	expect(browserRelayTransport(relay, local)).toBe(relay);
+	expect(browserRelayTransport(relay, new URL(desktop.stackOrigin), desktop)).toBe(relay);
+	for (const url of [relay + '/other', 'wss://other.example/relay', 'ws://xln.finance/relay']) {
+		expect(browserRelayTransport(url, local, desktop)).toBe(url);
+	}
 });

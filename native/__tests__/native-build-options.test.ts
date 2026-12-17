@@ -66,6 +66,13 @@ describe('native build pipeline options', () => {
 		expect(options.flags.has('--smoke')).toBe(true);
 	});
 
+	test('local macOS builds stay separate from signed distribution packages', () => {
+		const { flags, targets } = parseNativeBuildOptions(['desktop', '--local-app', '--smoke']);
+		expect(requiredNativeToolCommands(targets, flags)).toEqual(['codesign']);
+		expect(() => parseNativeBuildOptions(['all', '--local-app'])).toThrow('--local-app requires desktop');
+		expect(() => parseNativeBuildOptions(['desktop', '--local-app', '--package'])).toThrow('cannot be combined');
+	});
+
 	test('rejects the retired best-effort package path', () => {
 		expect(() => parseNativeBuildOptions(['all', '--package', '--best-effort']))
 			.toThrow('Unknown native flag: --best-effort');

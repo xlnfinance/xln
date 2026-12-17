@@ -46,7 +46,7 @@ function printHelp(): void {
 	console.log(`XLN native build pipeline
 
 Usage:
-  bun scripts/native/build-platforms.ts [mobile|ios|android|desktop|extension|all] [--open] [--smoke] [--no-build] [--package]
+  bun scripts/native/build-platforms.ts [mobile|ios|android|desktop|extension|all] [--open] [--smoke] [--no-build] [--local-app | --package]
 
 Targets:
   mobile     Build/sync iOS + Android from frontend/build
@@ -60,6 +60,7 @@ Flags:
   --no-build     Reuse frontend/build and, for desktop, the hosted ui/dist build
   --open         Open the native IDE/shell after sync
   --smoke        Launch desktop shell once and exit
+  --local-app    Build a locally signed macOS testnet app only, without distribution credentials
   --package      Produce signed release packages; missing signing/notarization fails closed
 
 Examples:
@@ -177,20 +178,22 @@ export function expandTargets(input: string[]): Platform[] {
 
 export function parseNativeBuildOptions(argv: string[]): NativeBuildOptions {
 	const flags = new Set(argv.filter(arg => arg.startsWith('--')));
-	const allowedFlags = new Set(['--help', '-h', '--no-build', '--open', '--smoke', '--package']);
+	const allowedFlags = new Set(['--help', '-h', '--no-build', '--open', '--smoke', '--package', '--local-app']);
 	for (const flag of flags) {
 		if (!allowedFlags.has(flag)) throw new Error(`Unknown native flag: ${flag}`);
 	}
 	const tokens = argv.filter(arg => !arg.startsWith('--'));
-	return {
-		flags,
-		targets: expandTargets(tokens),
-	};
+	const targets = expandTargets(tokens);
+	if (flags.has('--local-app') && (targets.length !== 1 || targets[0] !== 'desktop' || flags.has('--package'))) {
+		throw new Error('--local-app requires desktop alone and cannot be combined with --package');
+	}
+	return { flags, targets };
 }
 
 export function requiredNativeToolCommands(targets: Platform[], flags: Set<string>): string[] {
 	const required = new Set<string>();
 	if (flags.has('--open') && targets.includes('ios')) required.add('xcodebuild');
+	if (flags.has('--local-app')) required.add('codesign');
 	if (!flags.has('--package')) return [...required].sort();
 	if (targets.includes('android')) {
 		required.add('android-sdk');
@@ -214,6 +217,8 @@ function commandVersionArgs(command: string): string[] {
 
 function commandAvailable(command: string): boolean {
 	if (command === 'android-sdk') return existingAndroidHome() !== null;
+	// Neither macOS utility implements --version. Verify its location, then require the actual signing and assessment steps.
+	if (command === 'codesign' || command === 'spctl') return runCapture('xcrun', ['--find', command]).status === 0;
 	const result = spawnSync(command, commandVersionArgs(command), {
 		env: command === 'java' ? javaEnv() : process.env,
 		stdio: 'ignore',
@@ -512,19 +517,19 @@ function ensureDesktopUrlScheme(plist: string): string {
 	return insertBeforeRootDictClose(plist, `${urlTypes}\n`);
 }
 
-function updateDesktopInfoPlist(appPath: string): void {
+function updateDesktopInfoPlist(appPath: string, name: string, local: boolean): void {
 	const plistPath = path.join(appPath, 'Contents/Info.plist');
 	let plist = readFileSync(plistPath, 'utf8');
-	plist = setPlistString(plist, 'CFBundleName', APP_NAME);
-	plist = setPlistString(plist, 'CFBundleDisplayName', APP_NAME);
-	plist = setPlistString(plist, 'CFBundleIdentifier', DESKTOP_BUNDLE_ID);
+	plist = setPlistString(plist, 'CFBundleName', name);
+	plist = setPlistString(plist, 'CFBundleDisplayName', name);
+	plist = setPlistString(plist, 'CFBundleIdentifier', local ? DESKTOP_BUNDLE_ID + '.testnet' : DESKTOP_BUNDLE_ID);
 	plist = setPlistString(plist, 'CFBundleShortVersionString', packageJsonVersion());
 	plist = setPlistString(plist, 'CFBundleVersion', packageJsonVersion());
-	plist = ensureDesktopUrlScheme(plist);
+	if (!local) plist = ensureDesktopUrlScheme(plist);
 	writeFileSync(plistPath, plist);
 }
 
-function packageDesktopApp(): NativeArtifact[] {
+function packageDesktopApp(local: boolean): NativeArtifact[] {
 	if (process.platform !== 'darwin') {
 		throw new Error(`MACOS_RELEASE_REQUIRES_DARWIN:current=${process.platform}`);
 	}
@@ -545,15 +550,17 @@ function packageDesktopApp(): NativeArtifact[] {
 
 	const platformTag = `mac-${process.arch}`;
 	const outputDir = path.join(DIST_DIR, 'desktop', platformTag);
-	const appPath = path.join(outputDir, `${APP_NAME}.app`);
+	const name = local ? 'XLN Testnet' : APP_NAME;
+	const appPath = path.join(outputDir, `${name}.app`);
 	const resourcesApp = path.join(appPath, 'Contents/Resources/app');
 	rmSync(appPath, { recursive: true, force: true });
 	mkdirSync(outputDir, { recursive: true });
-	cpSync(electronApp, appPath, { recursive: true });
+	run('ditto', [electronApp, appPath], ROOT);
 	rmSync(resourcesApp, { recursive: true, force: true });
 	mkdirSync(resourcesApp, { recursive: true });
 	writeFileSync(path.join(resourcesApp, 'package.json'), JSON.stringify({
 		name: 'xln-wallet-desktop',
+		productName: name,
 		version: packageJsonVersion(),
 		main: 'native/desktop/main.cjs',
 		private: true,
@@ -564,8 +571,13 @@ function packageDesktopApp(): NativeArtifact[] {
 		filter: source => !source.includes(`${path.sep}.DS_Store`),
 	});
 	cpSync(UI_DIST, path.join(resourcesApp, 'ui/dist'), { recursive: true });
-	updateDesktopInfoPlist(appPath);
+	updateDesktopInfoPlist(appPath, name, local);
 	pruneGeneratedNoise(appPath);
+	if (local) {
+		run('codesign', ['--deep', '--force', '--sign', '-', appPath], ROOT);
+		run('codesign', ['--verify', '--deep', '--strict', appPath], ROOT);
+		return [{ target: 'desktop', kind: 'mac-local-app', status: 'built', path: appPath }];
+	}
 	const identity = String(process.env.XLN_MACOS_CODESIGN_IDENTITY);
 	run('codesign', ['--deep', '--force', '--options', 'runtime', '--timestamp', '--sign', identity, appPath], ROOT);
 	run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', appPath], ROOT);
@@ -653,11 +665,12 @@ function prepareDesktop(flags: Set<string>): NativeArtifact[] {
 	}
 	assertDesktopWallets(UI_DIST, BUILD_DIR);
 	const artifacts: NativeArtifact[] = [];
-	const packageArtifacts = flags.has('--package') ? packageDesktopApp() : [];
+	const local = flags.has('--local-app');
+	const packageArtifacts = local || flags.has('--package') ? packageDesktopApp(local) : [];
 	artifacts.push(...packageArtifacts);
 	console.log('\nDesktop shell ready: native/desktop/main.cjs');
 	if (flags.has('--open') || flags.has('--smoke')) {
-		const appArtifact = packageArtifacts.find(artifact => artifact.kind === 'mac-app') || null;
+		const appArtifact = packageArtifacts.find(artifact => artifact.kind === 'mac-app' || artifact.kind === 'mac-local-app') || null;
 		const [command, commandArgs, cwd] = desktopLaunchCommand(appArtifact);
 		run(command, commandArgs, cwd, {
 			...process.env,

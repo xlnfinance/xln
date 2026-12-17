@@ -224,7 +224,7 @@ async function startStaticServer() {
 }
 
 function showMainWindow() {
-	if (!serverBaseUrl) return;
+	if (!serverBaseUrl || quit.quitting) return;
 	if (!mainWindow) return createWindow(serverBaseUrl);
 	if (process.platform === 'darwin' && app.isHidden()) app.show();
 	if (mainWindow.isMinimized()) mainWindow.restore();
@@ -282,6 +282,8 @@ function createMenu() {
 		{
 			label: 'Wallet',
 			submenu: [
+				{ role: 'close' },
+				{ type: 'separator' },
 				{
 					label: 'Flagship Wallet (React /ui/)',
 					accelerator: 'CmdOrCtrl+1',
@@ -386,8 +388,28 @@ function createWindow(baseUrl, entryPath = walletEntryPath(hasFlagshipUi(), fals
 	mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedUrl) => {
 		finishSmoke(1, `XLN_ELECTRON_SMOKE_LOAD_FAILED code=${errorCode} url=${validatedUrl} error=${errorDescription}`);
 	});
-	mainWindow.webContents.on('render-process-gone', (_event, details) => {
-		finishSmoke(1, `XLN_ELECTRON_SMOKE_RENDER_GONE reason=${details.reason} exitCode=${details.exitCode}`);
+	const owner = mainWindow;
+	// backgroundThrottling is off. The document can report focus while the
+	// native window is hidden, so use macOS window state for acknowledgments.
+	const syncFocus = () => {
+		if (!owner.isDestroyed() && !owner.webContents.isDestroyed()) {
+			owner.webContents.send('xln-wallet-focus', owner.isVisible() && owner.isFocused() && !owner.isMinimized());
+		}
+	};
+	for (const event of ['hide', 'show', 'focus', 'blur', 'minimize', 'restore']) owner.on(event, syncFocus);
+	owner.webContents.on('did-finish-load', syncFocus);
+	owner.webContents.on('render-process-gone', (_event, details) => {
+		if (isSmokeMode()) return finishSmoke(1, `XLN_ELECTRON_SMOKE_RENDER_GONE reason=${details.reason} exitCode=${details.exitCode}`);
+		if (quit.quitting || owner.isDestroyed()) return;
+		console.error('XLN_WALLET_RENDERER_GONE', details.reason, details.exitCode);
+		// A crashed renderer cannot receive payments. Discard the dead window
+		// instead of reloading an unlocked session or showing a blank page.
+		owner.destroy();
+	});
+	owner.once('closed', () => {
+		if (mainWindow !== owner) return;
+		mainWindow = null;
+		pendingDeepLink = null;
 	});
 	mainWindow.webContents.once('did-finish-load', () => {
 		if (pendingDeepLink) {
@@ -452,19 +474,20 @@ if (!gotLock) {
 	});
 
 	app.whenReady().then(async () => {
-		app.name = APP_NAME;
+		if (app.getName() !== 'XLN Testnet') app.name = APP_NAME;
 		installSmokeTimeout();
 		app.on('web-contents-created', (_event, contents) => {
 			contents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
 			contents.session.setPermissionCheckHandler(() => false);
 		});
-		if (!isSmokeMode()) installProtocolHandler();
+		if (!isSmokeMode() && app.getName() !== 'XLN Testnet') installProtocolHandler();
 		createMenu();
 		powerMonitor.on('shutdown', () => { quit.quitting = true; });
 		await startStaticServer();
 		walletTray = installWalletTray({
 			iconPath: path.join(WEB_DIR, 'favicon-32x32.png'),
 			baseUrl: serverBaseUrl, getWindow: () => mainWindow, showWallet: showMainWindow,
+			isExiting: () => quit.quitting || isSmokeMode(),
 		});
 		const loginLaunch = process.platform === 'darwin' && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin;
 		const entry = walletEntryPath(hasFlagshipUi(), loginLaunch && !pendingDeepLink && !isSmokeMode());
@@ -481,6 +504,11 @@ if (!gotLock) {
 		if (staticServer) staticServer.close();
 	});
 }
+
+// Each preload captures the selected stack once, including after the Network menu reloads the window.
+ipcMain.on('xln-desktop-stack-origin', event => {
+	event.returnValue = new URL(activeUpstream).origin;
+});
 
 ipcMain.handle('xln-desktop-version', () => app.getVersion());
 

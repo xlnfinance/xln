@@ -20,6 +20,7 @@ type NativeEventName =
 
 type XlnDesktopBridge = DesktopPaymentBridge & {
 	platform: 'desktop';
+	stackOrigin: string;
 	getPushWakeToken?: () => Promise<{ value: string; platform?: 'desktop' | 'web' } | string>;
 };
 

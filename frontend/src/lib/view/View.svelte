@@ -4,7 +4,7 @@
   import { formatUnits } from 'ethers';
   import { requireTokenDecimals } from '#lib/components/Entity/token-metadata.ts';
   import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
-  import type { RuntimeAdapterFrameReceiptResponse } from '@xln/core/node/api/runtime-adapter/types';
+  import type { RuntimeNotificationPage } from '@xln/core/node/api/runtime-adapter/read/notification-feed';
   import type { EnvSnapshot } from '@xln/core/runtime/types';
   import { toasts } from '#lib/stores/ui/toastStore.ts';
   import { paymentSpotlight } from '#lib/stores/network/paymentSpotlightStore.ts';
@@ -189,14 +189,14 @@
     if (normalizeRuntimeId(handle.runtimeId) !== request.runtimeId) {
       throw new Error(`PAYMENT_TERMINAL_ADAPTER_MISMATCH:${request.runtimeId}`);
     }
-    const response = await adapter.read<RuntimeAdapterFrameReceiptResponse>('frame-receipts', {
+    const response = await adapter.read<RuntimeNotificationPage>('notification-feed', {
       fromHeight: request.fromHeight,
       toHeight: request.toHeight,
       limit: 500,
       entityId: request.entityId,
       eventNames: [...PAYMENT_TERMINAL_EVENT_NAMES],
     });
-    return { scannedThroughHeight: response.toHeight, receipts: response.receipts };
+    return { scannedThroughHeight: response.toHeight, receipts: response.receipts, incoming: response.incoming };
   };
 
   const surfacePaymentTerminalEvent = (event: PaymentTerminalEvent): void => {

@@ -1,6 +1,7 @@
 import { toEntityId, toRuntimeId, isValidEntityId } from '../../../protocol/identity';
 import { safeStringify } from '../../../protocol/serialization';
 import { batchResponseDeadline, quoteJReplacement } from '../../../runtime/j-submit/evm/evm-replacement';
+import { projectNotifications } from './read/notification-feed';
 import { readLendingEvidence } from './read/lending-evidence';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
@@ -33,6 +34,7 @@ import {
   assertRequestedHeightAvailable,
   envHeight,
   findReplica,
+  isHubState,
   listEntitySummaries,
   loadViewPageForHeight,
   readAtHeight,
@@ -598,11 +600,20 @@ const resolveRuntimeAdapterReadFromCommittedState = async <T = unknown>(
     return await projectActivityPage(ctx, query) as T;
   }
 
-  if (parts.length === 1 && parts[0] === 'frame-receipts') {
+  if (parts.length === 1 && (parts[0] === 'frame-receipts' || parts[0] === 'notification-feed')) {
     if (!ctx.readFrameReceipts) {
       throw new RuntimeAdapterError('E_BAD_QUERY', 'frame receipt reads are unavailable for this adapter');
     }
-    return await ctx.readFrameReceipts(query) as T;
+    if (parts[0] === 'frame-receipts') return await ctx.readFrameReceipts(query) as T;
+    const selected = readEntityIdParam(query?.entityId, 'E_BAD_QUERY', 'entityId');
+    if (!selected) throw new RuntimeAdapterError('E_BAD_QUERY', 'notification feed requires the selected entity');
+    const { entityId: _selected, ...range } = query ?? {};
+    const page = await ctx.readFrameReceipts(range);
+    return projectNotifications(page, selected, owner => {
+      if (!isValidEntityId(owner)) return false;
+      const replica = findReplica(ctx.env, owner);
+      return Boolean(replica?.signerId && !isHubState(replica.state));
+    }) as T;
   }
 
   if (parts.length === 1 && parts[0] === 'solvency-summary') {

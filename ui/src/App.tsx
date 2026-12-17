@@ -100,10 +100,8 @@ function WalletApp({ presentation }: { presentation: WalletPresentation | undefi
   useHomeOnWalletChange(connected);
   useInvoiceDeepLink(connected);
 
-  useEffect(() => {
-    if (!connected) return;
-    return startPaymentTerminal();
-  }, [connected]);
+  // The monitor pauses while disconnected and retains its delivered cursor.
+  useEffect(startPaymentTerminal, []);
 
   const Dashboard = presentation?.Dashboard ?? HomeOrDesk;
   const Entrance = presentation?.Entrance;

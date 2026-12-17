@@ -73,3 +73,18 @@ export const isSameWsUrlList = (a: string[], b: string[]): boolean => {
   const bSorted = [...b].map(value => getWsUrlKey(value) || value).sort();
   return aSorted.every((value, index) => value === bSorted[index]);
 };
+
+// Desktop serves the wallet on loopback and proxies its own relay there.
+// Keep the signed audience and peer identity bound to the upstream URL.
+export function browserRelayTransport(
+  url: string,
+  location: Pick<Location, 'hostname' | 'protocol' | 'host'>,
+  desktop?: unknown,
+): string {
+  if (!desktop || typeof desktop !== 'object' || !('shell' in desktop) || desktop.shell !== 'electron' ||
+      !('stackOrigin' in desktop) || typeof desktop.stackOrigin !== 'string' ||
+      location.protocol !== 'http:' || location.hostname !== '127.0.0.1') return url;
+  const relay = new URL('/relay', desktop.stackOrigin);
+  relay.protocol = relay.protocol === 'https:' ? 'wss:' : 'ws:';
+  return relay.href === url ? `ws://${location.host}/relay` : url;
+}

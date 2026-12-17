@@ -14,6 +14,7 @@ export type DesktopRecoveryStatus = {
 
 export type XlnDesktopApi = {
 	platform: 'desktop';
+	stackOrigin: string;
 	shell?: 'electron';
 	getVersion?: () => Promise<string>;
 	getRecoveryStatus?: () => Promise<DesktopRecoveryStatus>;

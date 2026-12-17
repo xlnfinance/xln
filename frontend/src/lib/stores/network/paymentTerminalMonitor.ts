@@ -1,3 +1,5 @@
+import { RuntimeNotificationFeed, type RuntimeNotificationPage } from '../../../../../core/node/api/runtime-adapter/read/notification-feed';
+
 export const PAYMENT_TERMINAL_EVENT_NAMES = [
   'HtlcFinalized',
   'HtlcReceived',
@@ -6,7 +8,10 @@ export const PAYMENT_TERMINAL_EVENT_NAMES = [
 
 export type PaymentTerminalEventName = typeof PAYMENT_TERMINAL_EVENT_NAMES[number];
 
-export type DesktopPaymentBridge = { paymentReceived: () => void };
+export type DesktopPaymentBridge = {
+  setUnreadCount: (count: number) => void;
+  onWalletFocus: (listener: (focused: boolean) => void) => () => void;
+};
 
 export type PaymentTerminalLog = {
   id: number;
@@ -22,6 +27,7 @@ export type PaymentTerminalReceipt = {
 
 export type PaymentTerminalReceiptPage = {
   scannedThroughHeight: number;
+  incoming?: RuntimeNotificationPage['incoming'];
   receipts: PaymentTerminalReceipt[];
 };
 
@@ -49,7 +55,7 @@ export type PaymentTerminalReadRequest = {
 type PaymentTerminalMonitorDeps = {
   readPage: (request: PaymentTerminalReadRequest) => Promise<PaymentTerminalReceiptPage>;
   onEvent: (event: PaymentTerminalEvent) => void;
-  onIncoming?: () => void;
+  desktop?: DesktopPaymentBridge;
   onError: (error: unknown) => void;
   cursorStore?: Map<string, number>;
   seenEventStore?: Map<string, number>;
@@ -109,7 +115,16 @@ const terminalEventFromLog = (
 };
 
 class PaymentTerminalMonitor {
-  private readonly onIncoming: (() => void) | undefined;
+  private readonly desktop: DesktopPaymentBridge | undefined;
+  private feed?: RuntimeNotificationFeed;
+  private focused = false;
+  private readonly unsubscribeFocus: (() => void) | undefined;
+  private lastUnread = -1;
+  private publish(count: number): void {
+    if (count === this.lastUnread) return;
+    this.desktop?.setUnreadCount(count);
+    this.lastUnread = count;
+  }
   private readonly waitBeforeRetry: () => Promise<void>;
   private readonly isRetryableGapError: (error: unknown) => boolean;
   private readonly maxGapRetries: number;
@@ -125,8 +140,11 @@ class PaymentTerminalMonitor {
   private paused = true;
 
   constructor(private readonly deps: PaymentTerminalMonitorDeps) {
-    const desktop = (globalThis as { xlnDesktop?: DesktopPaymentBridge }).xlnDesktop;
-    this.onIncoming = deps.onIncoming ?? desktop?.paymentReceived;
+    this.desktop = deps.desktop ?? (globalThis as { xlnDesktop?: DesktopPaymentBridge }).xlnDesktop;
+    this.unsubscribeFocus = this.desktop?.onWalletFocus(focused => {
+      this.focused = focused;
+      if (focused && this.feed) this.publish(this.feed.markRead());
+    });
     this.waitBeforeRetry = deps.waitBeforeRetry ?? defaultWaitBeforeRetry;
     this.isRetryableGapError = deps.isRetryableGapError ?? defaultIsRetryableGapError;
     this.maxGapRetries = deps.maxGapRetries ?? DEFAULT_MAX_GAP_RETRIES;
@@ -143,6 +161,12 @@ class PaymentTerminalMonitor {
       this.pause();
       return;
     }
+    if (this.desktop && (runtimeId !== this.activeRuntimeId || !this.feed)) {
+      this.feed = new RuntimeNotificationFeed(height);
+      this.publish(0);
+    } else if (this.feed && height < this.feed.through) {
+      this.publish(this.feed.advance(height, []));
+    }
     this.paused = false;
     const key = `${runtimeId}:${entityId}`;
     // Shared dedupe survives View remounts, so clean it from the durable head
@@ -150,7 +174,7 @@ class PaymentTerminalMonitor {
     // A Runtime rollback may happen while no View exists; the successor must
     // replay rewritten heights even when their log identity matches the old WAL.
     this.forgetEventsAfterHeight(key, height);
-    const rolledBack = key === this.activeKey && height < this.nextHeight - 1;
+    const rolledBack = key === this.activeKey && height < this.targetHeight;
     if (key !== this.activeKey || rolledBack) {
       this.reset({ ...observation, runtimeId, entityId, height });
       this.startDrain();
@@ -161,6 +185,7 @@ class PaymentTerminalMonitor {
   }
 
   stop(): void {
+    this.unsubscribeFocus?.();
     this.reset();
   }
 
@@ -172,6 +197,7 @@ class PaymentTerminalMonitor {
     const height = Math.max(0, Math.floor(Number(observation?.height || 0)));
     const storedNextHeight = this.activeKey ? this.cursorStore.get(this.activeKey) : undefined;
     this.nextHeight = Math.max(1, Math.min(storedNextHeight ?? height + 1, height + 1));
+    if (this.feed) this.nextHeight = Math.min(this.nextHeight, this.feed.through + 1);
     this.targetHeight = height;
     this.paused = !observation;
     if (this.activeKey) this.rememberCursor(this.nextHeight);
@@ -210,6 +236,12 @@ class PaymentTerminalMonitor {
       if (!page || this.generation !== expectedGeneration) return false;
       if (page.scannedThroughHeight >= pageEnd) {
         this.emitPageEvents(page, expectedGeneration);
+        if (this.generation !== expectedGeneration) return false;
+        if (this.feed && pageEnd > this.feed.through) {
+          if (!page.incoming) throw new Error('RUNTIME_NOTIFICATION_FEED_MISSING');
+          const count = this.feed.advance(pageEnd, page.incoming);
+          this.publish(this.focused ? this.feed.markRead() : count);
+        }
         this.nextHeight = pageEnd + 1;
         this.rememberCursor(this.nextHeight);
         return true;
@@ -246,8 +278,6 @@ class PaymentTerminalMonitor {
         if (this.seenEventStore.has(key)) continue;
         this.deps.onEvent(event);
         this.rememberEvent(key, receipt.height);
-        // Both wallet shells use this durable cursor. Never send the receipt to the OS.
-        if (event.name === 'HtlcReceived') this.onIncoming?.();
       }
     }
   }
