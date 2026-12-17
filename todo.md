@@ -1,9 +1,22 @@
-# xln mainnet release status
+# XLN release checklist
 
-This is the only live TODO/NEXT file. It is a fail-closed release queue, not a product
-backlog; long-term work belongs in `docs/roadmap.md`. Scope and authority come from
-[AGENTS.md](AGENTS.md) RELEASE SCOPE (2026-10-18, 2026-12-02); the current execution handoff is
-[docs/night-work-plan.md](docs/night-work-plan.md). Delete an item when it is done.
+This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roadmap](https://github.com/xlnfinance/xln/blob/main/docs/roadmap.md) for longer-term plans.
+
+## Testnet acceptance
+
+**17 December 2026** · 35 of 38 historical incident groups resolved. The [retained frame audit](docs/evidence/wal-cross-j-expiry-20261211.json) checked 610 hashes and 607 links. It covers December 11. December 6 predates the archive. Repeating all 54 delayed cancellations on fresh data closed both legs of each order. The original rejected inputs are missing.
+
+- [x] Test registration of 1/1 and 2/2 boards, a personal QR payment after reload with a pending 2/2 board, renaming, initial C and D reserves and zero circulating stock before distribution.
+- [x] Exercise a 100,000 D sale and buyback in BrowserVM on a hub with a D/USDC book and zero fees. Reconcile both clients, the hub and on-chain reserves after withdrawal.
+- [ ] On one clean commit verify both wallets, CI, a personal payment after reopening a wallet with an unfinished 2/2 board, a Mac background receipt, backup recovery, custody and both swap legs.
+- [ ] Reconcile three historical hub failures from December 6 and 11. Verify retained commitments around each event. Keep any missing evidence explicit. The previous logger lost the cause when a long line was clipped.
+- [ ] Prove first device pairing, the first joint frame and payment, a lost-device recovery drill, and quorum rotation of the separate organization key. Consent to join a board does not connect a signer. Keep pending boards unfunded.
+- [ ] Test proportional distribution of C and D from the organization’s own reserve to separately verified recipient entities. Verify D buybacks through the wallet on a listed hub with nonzero fees. Reconcile settled balances and exclude issuer reserves from circulation.
+- [ ] For a future registry only, offer a fixed supply by default or opt in at creation to increases by a strict majority of B voting weight or circulating C. Bind the choice to the signed charter. Cover replay, snapshots, additional issuance and existing organizations before deployment. The current registry fixes each supply at 100 billion.
+
+## Organization rules
+
+The creator proposes the board. B is the ordered set of signing seats and weights committed in the board hash. C is CONTROL stock. D is DIVIDEND stock. F is the stack Foundation, entity 1. Board replacement priority runs from C to B to D to F. A billion units are 1% of one full class. Votes count against eligible circulating shares. The first release credits the organization’s reserve. It does not pay each signer.
 
 ## Mainnet v1 scope
 
@@ -16,8 +29,7 @@ evidence never authorizes real-funds activation.
 ## Mainnet v1 blockers, in order
 
 1. Certify one clean SHA with `bun run gate:mainnet --include-soak --include-scale` and
-   retain receipts under `docs/evidence/`. Full local testing on this MacBook is authorized
-   for this run (owner, 2026-12-14). Include all browser tests, nine native TRON phases,
+   retain receipts under `docs/evidence/`. Only short local checks are authorized until the owner approves a longer run. Include all browser tests, nine native TRON phases,
    watchtower recovery, production health, 100k storage and uninterrupted 1h soak.
 2. Self-hosted controlled EVM (up to 3 EVM chains) and native TRON testnets on our production
    server (owner-controlled funds; no external public testnet faucets needed) on current bytecode
@@ -67,6 +79,12 @@ evidence never authorizes real-funds activation.
 - Custom transformer clause on one Account with explicit counterparty acceptance (TS + Rust
   parity, no Solidity change), then hub mirror rule and route-wide install.
 - Owner commercial adoption: 10 conversations with OTC/MM/payout firms -> >=2 written intents.
+
+## Client follow-up
+
+- [ ] Keep React web, desktop, Svelte, Android and iOS aligned on receiving, QR payment, test funds, swaps, company setup, recovery and accessible appearance controls. Test narrow screens with transparency disabled.
+- [ ] Recheck the browser extension, CLI install and Windows and Linux builds on their target systems.
+- [ ] Last priority for this release is mobile packaging. Build a signed Android APK with JDK 21 and Android SDK 36, replace sample Android assertions and install on a phone. Build the SwiftUI client with full Xcode and a valid development profile, install on an iPhone, and test the same flows including background and cold restart. Browser emulation and simulator receipts cover only their own environments.
 
 ## Release evidence contract
 

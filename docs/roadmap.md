@@ -258,10 +258,11 @@ blocker list:
 
 - Orchestrate one company-formation action that creates the company Entity,
   registers it, opens its Account with the selected hub, and proves restart
-  persistence. Cover both founder 1-of-1 and directors 2-of-3 companies.
-- Mint separate control and dividend token classes owned initially by the
-  company treasury; BOARD remains encoded Hanko authority and is never a token.
-  The listing hub receives no ownership.
+  persistence. Cover a 1/1 founder and a 2/2 board on a phone and a Mac.
+- Credit 100 billion C (control) and 100 billion D (dividend) to the company
+  reserve at first release. B (board seats and weights) belongs in the board hash.
+  F (Foundation, entity 1) has last priority in the replacement cascade. The listing
+  hub receives no ownership. The existing registry fixes both supplies.
 - Create CONTROL/USDT and DIVIDEND/USDT books automatically. The company may
   sell treasury shares, make ordinary payments and buy shares back with ordinary
   treasury bids; founders invest through ordinary buyer Accounts.

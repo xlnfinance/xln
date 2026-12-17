@@ -401,7 +401,10 @@ function copyDocsAndManifest() {
   cleanDir(docsDest);
   cpSync(docsSrc, docsDest, { recursive: true });
 
-  const manifest = buildDocsManifest(docsSrc);
+  // Keep a single release queue in the repository and expose it in the searchable docs.
+  const todo = readFileSync(join(REPO_ROOT, 'todo.md'), 'utf8');
+  writeFileSync(join(docsDest, 'todo.md'), todo.replaceAll('](docs/', ']('));
+  const manifest = buildDocsManifest(docsDest);
   writeFileSync(join(docsDest, 'manifest.json'), JSON.stringify(manifest, null, 2));
 
   console.log(`[static] copied docs/ -> static/docs-catalog/ (${manifest.counts.total} docs)`);

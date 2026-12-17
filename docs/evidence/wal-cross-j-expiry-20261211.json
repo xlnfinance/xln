@@ -1,0 +1,488 @@
+{
+  "scope": "Offline archive copies only. Event times are UTC. No runtime recovery, no changes to the service, no entity identifiers or raw payloads.",
+  "reader": "d6ff94cb1 schema6 readPersistedStorageFrameRecord and readPersistedFrameJournals(includeRuntimeMachine=false)",
+  "incident": "APPLY_INPUT_FAILED",
+  "eventsUTC": [
+    "2026-12-11T00:00:01.446Z",
+    "2026-12-11T00:00:01.607Z",
+    "2026-12-11T00:00:01.619Z"
+  ],
+  "coverage": {
+    "framesChecked": 610,
+    "previousLinksChecked": 607,
+    "hashDiscrepancies": 0,
+    "partialH3": true,
+    "window": "From height 1 through first importJ after the gap on each hub. Links checked between adjacent records. Chain continuity does not prove post-state replay.",
+    "archiveEarliestUTC": "2026-12-10T07:32:24.704Z",
+    "archiveLatestUTC": "2026-12-15T21:53:51.260Z"
+  },
+  "result": "Three hubs each persisted two scheduled wakes and two outgoing account proposals at UTC midnight. All 27 matching source/target pairs carried zero fill. Both legs per pair were proposed on time. No matching incoming ACK within the limited observation windows. The failed inputs and their errors are absent from the committed WAL. Earlier December 6 events predate these archives.",
+  "byHub": [
+    {
+      "hub": "h1",
+      "hi": 227,
+      "startTs": 1796887944704,
+      "scope": [
+        1,
+        213
+      ],
+      "checks": 213,
+      "links": 212,
+      "issueCount": 0,
+      "issues": [],
+      "previous": {
+        "h": 209,
+        "ts": 1796888339859
+      },
+      "rows": [
+        {
+          "h": 210,
+          "ts": 1796947200000,
+          "runtimeTypes": [
+            "observeJRange",
+            "observeJRange"
+          ],
+          "entityTypes": [
+            "scheduledWake",
+            "scheduledWake"
+          ],
+          "outputCount": 2,
+          "outputTypes": [
+            "accountInput",
+            "accountInput"
+          ],
+          "outJPrefix": 0,
+          "failedCount": 0,
+          "hooks": [
+            {
+              "dueAt": 1796947200000,
+              "count": 9,
+              "types": [
+                "cross-j-expiry"
+              ]
+            },
+            {
+              "dueAt": 1796947200000,
+              "count": 9,
+              "types": [
+                "cross-j-expiry"
+              ]
+            }
+          ],
+          "crossPullCloseCount": 18
+        },
+        {
+          "h": 211,
+          "ts": 1796947200000,
+          "runtimeTypes": [
+            "advanceJWatcherCursor"
+          ],
+          "entityTypes": [],
+          "outputCount": 0,
+          "outputTypes": [],
+          "outJPrefix": 0,
+          "failedCount": 0,
+          "hooks": [],
+          "crossPullCloseCount": 0
+        },
+        {
+          "h": 212,
+          "ts": 1796947200000,
+          "runtimeTypes": [
+            "advanceJWatcherCursor"
+          ],
+          "entityTypes": [],
+          "outputCount": 0,
+          "outputTypes": [],
+          "outJPrefix": 0,
+          "failedCount": 0,
+          "hooks": [],
+          "crossPullCloseCount": 0
+        },
+        {
+          "h": 213,
+          "ts": 1796965579813,
+          "runtimeTypes": [
+            "importJ"
+          ],
+          "entityTypes": [],
+          "outputCount": 0,
+          "outputTypes": [],
+          "outJPrefix": 0,
+          "failedCount": 0,
+          "hooks": [],
+          "crossPullCloseCount": 0
+        }
+      ],
+      "timing": {
+        "hub": "h1",
+        "scope": [
+          1,
+          227
+        ],
+        "matchedPairs": 9,
+        "acks": [],
+        "resentAt": [
+          220,
+          221,
+          222,
+          223,
+          224,
+          225,
+          226
+        ],
+        "packets": [
+          {
+            "kind": "ack_frame",
+            "accountHeight": 23,
+            "accountTimestamp": 1796947200000,
+            "leg": [
+              "source"
+            ],
+            "distinctDeadlines": [
+              1796947200
+            ],
+            "marginSec": [
+              0
+            ],
+            "closeCount": 9,
+            "zeroCount": 9,
+            "positiveCount": 0
+          },
+          {
+            "kind": "ack_frame",
+            "accountHeight": 23,
+            "accountTimestamp": 1796947200000,
+            "leg": [
+              "target"
+            ],
+            "distinctDeadlines": [
+              1796950800
+            ],
+            "marginSec": [
+              3600
+            ],
+            "closeCount": 9,
+            "zeroCount": 9,
+            "positiveCount": 0
+          }
+        ]
+      },
+      "archiveLastTs": 1796965595263,
+      "archiveEarliestUTC": "2026-12-10T07:32:24.704Z",
+      "archiveLatestUTC": "2026-12-11T05:06:35.263Z",
+      "restartBoundaryUTC": "2026-12-11T05:06:19.813Z"
+    },
+    {
+      "hub": "h2",
+      "hi": 213,
+      "startTs": 1796887944733,
+      "scope": [
+        1,
+        198
+      ],
+      "checks": 198,
+      "links": 197,
+      "issueCount": 0,
+      "issues": [],
+      "previous": {
+        "h": 194,
+        "ts": 1796887963949
+      },
+      "rows": [
+        {
+          "h": 195,
+          "ts": 1796947200000,
+          "runtimeTypes": [
+            "observeJRange",
+            "observeJRange"
+          ],
+          "entityTypes": [
+            "scheduledWake",
+            "scheduledWake"
+          ],
+          "outputCount": 2,
+          "outputTypes": [
+            "accountInput",
+            "accountInput"
+          ],
+          "outJPrefix": 0,
+          "failedCount": 0,
+          "hooks": [
+            {
+              "dueAt": 1796947200000,
+              "count": 9,
+              "types": [
+                "cross-j-expiry"
+              ]
+            },
+            {
+              "dueAt": 1796947200000,
+              "count": 9,
+              "types": [
+                "cross-j-expiry"
+              ]
+            }
+          ],
+          "crossPullCloseCount": 18
+        },
+        {
+          "h": 196,
+          "ts": 1796947200000,
+          "runtimeTypes": [
+            "advanceJWatcherCursor"
+          ],
+          "entityTypes": [],
+          "outputCount": 0,
+          "outputTypes": [],
+          "outJPrefix": 0,
+          "failedCount": 0,
+          "hooks": [],
+          "crossPullCloseCount": 0
+        },
+        {
+          "h": 197,
+          "ts": 1796947200000,
+          "runtimeTypes": [
+            "advanceJWatcherCursor"
+          ],
+          "entityTypes": [],
+          "outputCount": 0,
+          "outputTypes": [],
+          "outJPrefix": 0,
+          "failedCount": 0,
+          "hooks": [],
+          "crossPullCloseCount": 0
+        },
+        {
+          "h": 198,
+          "ts": 1796965580189,
+          "runtimeTypes": [
+            "importJ"
+          ],
+          "entityTypes": [],
+          "outputCount": 0,
+          "outputTypes": [],
+          "outJPrefix": 0,
+          "failedCount": 0,
+          "hooks": [],
+          "crossPullCloseCount": 0
+        }
+      ],
+      "timing": {
+        "hub": "h2",
+        "scope": [
+          1,
+          213
+        ],
+        "matchedPairs": 9,
+        "acks": [],
+        "resentAt": [
+          208,
+          209,
+          210,
+          211,
+          212,
+          213
+        ],
+        "packets": [
+          {
+            "kind": "ack_frame",
+            "accountHeight": 23,
+            "accountTimestamp": 1796947200000,
+            "leg": [
+              "source"
+            ],
+            "distinctDeadlines": [
+              1796947200
+            ],
+            "marginSec": [
+              0
+            ],
+            "closeCount": 9,
+            "zeroCount": 9,
+            "positiveCount": 0
+          },
+          {
+            "kind": "ack_frame",
+            "accountHeight": 23,
+            "accountTimestamp": 1796947200000,
+            "leg": [
+              "target"
+            ],
+            "distinctDeadlines": [
+              1796950800
+            ],
+            "marginSec": [
+              3600
+            ],
+            "closeCount": 9,
+            "zeroCount": 9,
+            "positiveCount": 0
+          }
+        ]
+      },
+      "archiveLastTs": 1796965594473,
+      "archiveEarliestUTC": "2026-12-10T07:32:24.733Z",
+      "archiveLatestUTC": "2026-12-11T05:06:34.473Z",
+      "restartBoundaryUTC": "2026-12-11T05:06:20.189Z"
+    },
+    {
+      "hub": "h3",
+      "hi": 57217,
+      "startTs": 1796887944854,
+      "scope": [
+        1,
+        199
+      ],
+      "checks": 199,
+      "links": 198,
+      "issueCount": 0,
+      "issues": [],
+      "previous": {
+        "h": 195,
+        "ts": 1796887964049
+      },
+      "rows": [
+        {
+          "h": 196,
+          "ts": 1796947200000,
+          "runtimeTypes": [
+            "observeJRange",
+            "observeJRange"
+          ],
+          "entityTypes": [
+            "scheduledWake",
+            "scheduledWake"
+          ],
+          "outputCount": 2,
+          "outputTypes": [
+            "accountInput",
+            "accountInput"
+          ],
+          "outJPrefix": 0,
+          "failedCount": 0,
+          "hooks": [
+            {
+              "dueAt": 1796947200000,
+              "count": 9,
+              "types": [
+                "cross-j-expiry"
+              ]
+            },
+            {
+              "dueAt": 1796947200000,
+              "count": 9,
+              "types": [
+                "cross-j-expiry"
+              ]
+            }
+          ],
+          "crossPullCloseCount": 18
+        },
+        {
+          "h": 197,
+          "ts": 1796947200000,
+          "runtimeTypes": [
+            "advanceJWatcherCursor"
+          ],
+          "entityTypes": [],
+          "outputCount": 0,
+          "outputTypes": [],
+          "outJPrefix": 0,
+          "failedCount": 0,
+          "hooks": [],
+          "crossPullCloseCount": 0
+        },
+        {
+          "h": 198,
+          "ts": 1796947200000,
+          "runtimeTypes": [
+            "advanceJWatcherCursor"
+          ],
+          "entityTypes": [],
+          "outputCount": 0,
+          "outputTypes": [],
+          "outJPrefix": 0,
+          "failedCount": 0,
+          "hooks": [],
+          "crossPullCloseCount": 0
+        },
+        {
+          "h": 199,
+          "ts": 1796965580029,
+          "runtimeTypes": [
+            "importJ"
+          ],
+          "entityTypes": [],
+          "outputCount": 0,
+          "outputTypes": [],
+          "outJPrefix": 0,
+          "failedCount": 0,
+          "hooks": [],
+          "crossPullCloseCount": 0
+        }
+      ],
+      "timing": {
+        "hub": "h3",
+        "scope": [
+          1,
+          214
+        ],
+        "matchedPairs": 9,
+        "acks": [],
+        "resentAt": [],
+        "packets": [
+          {
+            "kind": "ack_frame",
+            "accountHeight": 23,
+            "accountTimestamp": 1796947200000,
+            "leg": [
+              "source"
+            ],
+            "distinctDeadlines": [
+              1796947200
+            ],
+            "marginSec": [
+              0
+            ],
+            "closeCount": 9,
+            "zeroCount": 9,
+            "positiveCount": 0
+          },
+          {
+            "kind": "ack_frame",
+            "accountHeight": 23,
+            "accountTimestamp": 1796947200000,
+            "leg": [
+              "target"
+            ],
+            "distinctDeadlines": [
+              1796950800
+            ],
+            "marginSec": [
+              3600
+            ],
+            "closeCount": 9,
+            "zeroCount": 9,
+            "positiveCount": 0
+          }
+        ]
+      },
+      "archiveLastTs": 1797371631260,
+      "archiveEarliestUTC": "2026-12-10T07:32:24.854Z",
+      "archiveLatestUTC": "2026-12-15T21:53:51.260Z",
+      "restartBoundaryUTC": "2026-12-11T05:06:20.029Z"
+    }
+  ],
+  "currentRegression": {
+    "file": "core/__tests__/cross-j/invariants/cross-j-overlapping-openings.test.ts",
+    "filter": "nine expired orders",
+    "elapsedMs": 1990,
+    "passed": 3,
+    "failed": 0,
+    "assertions": 60,
+    "scope": "Three independent two-runtime scenarios using fresh local orders. Each emits nine pure cancellations on each of two distinct legs at the current source deadline. The receiver processes the proposal at offsets of 1446, 1607 or 1619 ms. Both recipient legs close before either author leg settles, then both author legs retire after ACK. No uncommitted work remains. Does not replay old data or equate incident timestamps with measured network latency."
+  },
+  "attribution": "The archived d6ff94cb1 verifier and commit path pass the signed frame timestamp to the cross_pull_close handler (core/account/consensus/index.ts:245, core/account/consensus/frame/commit-transition.ts:126, core/account/tx/mutation.ts:211). Arrival after the deadline cannot make these six timely frames late. A fresh proposal would have a separate timestamp. The timestamps alone do not establish the root cause of any APPLY_INPUT_FAILED group."
+}

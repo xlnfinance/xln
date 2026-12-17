@@ -33,7 +33,7 @@ Registration chooses the signers. A registered organization may have one signer.
 
 Before registration the creator collects a short-lived [seat consent](../../ui/src/runtime/financial/board-consent.ts) from every other signer. The QR carries public board details or a signature. Consent is checked by the wallet. It cannot authorize a payment, change the charter or certify a frame. A registered two-device board must stay unfunded until its first frame has a real quorum.
 
-The creator derives a separate initial encryption seed for each multi-signer registration. Its scope includes the registry, chain, name, ordered seats, weights and threshold. Renewing an invitation preserves the registration intent. The Runtime stores this input for replay, derives the Entity key with the assigned ID and includes it in encrypted recovery. The creator’s signing key stays local.
+The creator derives a separate initial encryption seed for each new numbered registration, including 1/1 in both wallets. Existing registrations retain their original seeds. Its scope includes the registry, chain, name, ordered seats, weights and threshold. Renewing an invitation preserves the registration intent. The Runtime stores this input for replay, derives the Entity key with the assigned ID and includes it in encrypted recovery. The creator’s signing key stays local.
 
 ### Manual key rotation proposal
 

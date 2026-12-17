@@ -15,6 +15,7 @@ export const FEATURED_DOC_IDS = [
 
 export const SHORT_NAV_LABELS = {
   readme: 'Overview',
+  todo: 'Release checklist',
   intro: 'Five-Minute Intro',
   'core/uft': 'Unified Financial Theory',
   'core/jea-machines': 'J / E / A Machines',
@@ -78,7 +79,7 @@ export const READING_PATHS = [
     id: 'release-readiness',
     title: 'Release readiness',
     description: 'Current launch blockers and binary acceptance gates, separate from architecture specs.',
-    items: ['status', 'mainnet', 'mainnet-acceptance-gate', 'testnet-flow-coverage'],
+    items: ['todo', 'status', 'mainnet', 'mainnet-acceptance-gate', 'testnet-flow-coverage'],
   },
   {
     id: 'runtime-and-storage',
@@ -220,7 +221,7 @@ const SECTION_DEFS = [
     description: 'Current launch state and release criteria; never an architecture score.',
     kind: 'live',
     order: 7,
-    items: ['status', 'mainnet', 'mainnet-acceptance-gate', 'improvement-loop', 'xln1000', 'testnet-flow-coverage', 'roadmap'],
+    items: ['todo', 'status', 'mainnet', 'mainnet-acceptance-gate', 'improvement-loop', 'xln1000', 'testnet-flow-coverage', 'roadmap'],
   },
   {
     id: 'evidence',
