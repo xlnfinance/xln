@@ -8,8 +8,9 @@ import { getTokenMeta } from '../token-meta';
  * reference rate that protocol fees, caps and the MM mid derive from.
  */
 export function usdOf(tokenId: number, amount: bigint): number {
+	if (amount === 0n) return 0;
 	const meta = getTokenMeta(tokenId);
-	if (meta.symbol === '?' || getAssetUsdPrice(meta.symbol) <= 0) return 0;
+	if (meta.symbol === '?') return 0;
 	return getAssetValueUsd(amount, meta);
 }
 

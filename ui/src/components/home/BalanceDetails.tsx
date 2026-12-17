@@ -2,11 +2,14 @@ import { Bar } from '../Bars';
 import { formatAmount, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { claimsUsd, usdOf } from '../../runtime/financial/prices';
-import { walletLendingBalance } from '../../runtime/financial/lending-balance';
 import { useApp } from '../../runtime/store';
 import type { TokenTotals, WalletView } from '../../runtime/views';
 
-export function BalanceDetails({ wallet, token }: { wallet: WalletView; token: TokenTotals | undefined }) {
+export function BalanceDetails({ wallet, token, lending }: {
+  wallet: WalletView;
+  token: TokenTotals | undefined;
+  lending: ReadonlyMap<number, bigint>;
+}) {
   const places = useApp(s => s.places);
   const meta = token ? getTokenMeta(token.tokenId) : null;
   const amount = (key: 'secured' | 'risk' | 'onchain' | 'reserve' | 'pending') =>
@@ -15,7 +18,7 @@ export function BalanceDetails({ wallet, token }: { wallet: WalletView; token: T
     token && meta
       ? `${formatAmount(token[key], meta.decimals, meta.decimals)} ${meta.symbol}`
       : formatUsd(wallet.usd[key]);
-  const loans = [...walletLendingBalance(wallet)].filter(([id, value]) => value < 0n && (!token || id === token.tokenId));
+  const loans = [...lending].filter(([id, value]) => value < 0n && (!token || id === token.tokenId));
   const owedToken = token ? -token.owed - loans.reduce((sum, [, value]) => sum + value, 0n) : 0n;
   const owed = token ? usdOf(token.tokenId, owedToken) : wallet.usd.owed - claimsUsd(loans);
   const parts = [

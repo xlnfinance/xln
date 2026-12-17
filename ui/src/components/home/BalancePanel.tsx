@@ -7,7 +7,6 @@ import { TokenIcon } from '../TokenPicker';
 import { useApp } from '../../runtime/store';
 import { formatAmount, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
-import { walletLendingBalance } from '../../runtime/financial/lending-balance';
 import { hasOpenDispute } from '../../runtime/financial/manage-accounts';
 import { claimsUsd } from '../../runtime/financial/prices';
 import { useBackupState } from '../../runtime/backup-state';
@@ -43,11 +42,13 @@ function HeroAmount({ text }: { text: string }) {
  */
 export function BalancePanel({
   wallet,
+  lending,
   token,
   onAddMoney,
   assetSelector,
 }: {
   wallet: WalletView;
+  lending: ReadonlyMap<number, bigint>;
   token: TokenTotals | undefined;
   onAddMoney: () => void;
   assetSelector?: ReactNode;
@@ -59,7 +60,6 @@ export function BalancePanel({
   const adapterStatus = useApp(s => s.adapterStatus);
   const places = useApp(s => s.places);
   const proMode = useApp(s => s.proMode);
-  const lending = walletLendingBalance(wallet);
   const cashUsd = (places.onchain ? wallet.usd.onchain : 0) + (places.reserve ? wallet.usd.reserve : 0);
   const visibleUsd = cashUsd + (places.accounts ? wallet.usd.receivable - wallet.usd.owed + claimsUsd(lending) : 0);
   const meta = token ? getTokenMeta(token.tokenId) : null;
@@ -116,7 +116,7 @@ export function BalancePanel({
                   <strong className="bs-v num" data-testid="home-own-funds">{amount('accountAvailable')}</strong>
                 </div>
                 <div className="bs-cell">
-                  <span className="bs-k">Credit</span>
+                  <span className="bs-k">Unused credit</span>
                   <strong className="bs-v num" data-testid="home-credit">{credit}</strong>
                 </div>
                 {disputedCount > 0 && (

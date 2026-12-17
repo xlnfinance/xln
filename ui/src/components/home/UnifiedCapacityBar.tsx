@@ -230,9 +230,17 @@ export function UnifiedCapacityBar({
       </div>
       {riskUsd > 0 && !proMode ? (
         <p className="note" data-testid="home-credit-note">
-          {fmt(token?.risk, riskUsd)} is held for you by the hub on its promise, like a bank balance. It is not locked on chain yet.
+          {fmt(token?.risk, riskUsd)} of your balance depends on others repaying you. No collateral covers this amount.
         </p>
       ) : null}
+      {!proMode && (
+        <details className="disclosure">
+          <summary>How do these limits work?</summary>
+          <p className="note">“Available to send” adds unused credit to your own available funds. Your balance excludes unused credit. You owe what you borrow.</p>
+          <p className="note">“Can receive” is room for incoming payments. A hub routes payments between wallets. The credit you give it limits how much it can owe you without collateral.</p>
+          <p className="note">“Backed on chain” is the part covered by locked funds if the other side stops paying.</p>
+        </details>
+      )}
     </div>
   );
 }

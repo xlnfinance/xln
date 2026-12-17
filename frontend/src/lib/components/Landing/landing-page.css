@@ -80,7 +80,8 @@
 .xln-minimal .btn-quiet {
   display: inline-flex;
   align-items: center;
-  height: 40px;
+  min-height: 44px;
+  gap: 6px;
   padding: 0 16px;
   border-radius: 4px;
   font-size: 13.5px;
@@ -120,15 +121,21 @@
   color: #000000;
 }
 
-/* Specimen balance-sheet bar (sharp 0px architectural grid) */
+.xln-minimal .technical summary {
+  border-top: 1px solid var(--line);
+  padding: 20px clamp(28px, 5vw, 64px);
+  cursor: pointer;
+  font-weight: 500;
+}
+
 .xln-minimal .bound-specimen {
-  margin-top: 64px;
   border: 1px solid #d4d4d4;
   background: #ffffff;
 }
 
 .xln-minimal .specimen-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   padding: 11px 20px;
@@ -318,9 +325,11 @@
   color: var(--muted);
 }
 
+.xln-minimal .minimal-footer,
 .xln-minimal .minimal-footer nav {
   display: flex;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 12px 24px;
 }
 
 .xln-minimal .minimal-footer nav a:hover {
@@ -370,6 +379,14 @@
 }
 
 @media (max-width: 640px) {
+  .xln-minimal .hero-band {
+    padding-block: 32px;
+  }
+  .xln-minimal .btn-ink {
+    width: 100%;
+    justify-content: center;
+    font-size: 16px;
+  }
   .xln-minimal .grid-frame {
     border-left: 0;
     border-right: 0;

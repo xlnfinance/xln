@@ -15,8 +15,8 @@
       <h1 id="agent-title">Pay a friend or swap tokens.</h1>
       <p class="hero-lead" id="testnet-start">
         {#if $testnet}
-          Choose <strong>Open test wallet</strong> for a demo without a password.
-          On Home, tap <strong>Get 100 test USDC</strong>. Test funds have no real value.
+          On the next screen, choose <strong>Open test wallet</strong> for a demo without a password.
+          Then tap <strong>Get 100 test USDC</strong> on Home. Test funds have no real value.
         {:else}
           Send a payment, share a QR code or exchange tokens. Check the network in your wallet before sending funds.
         {/if}
@@ -29,10 +29,11 @@
           Classic wallet →
         </button>
         <a class="btn-outline" href="/docs?doc=intro">5-Minute Overview</a>
-        <a class="btn-outline" href="/docs?doc=core%2Fuft">Read Unified Financial Theory →</a>
       </div>
-
-      <div class="bound-specimen" aria-label="Reserve-Credit Bound and unilateral recovery">
+    </section>
+    <details class="technical">
+      <summary>How XLN works · Formulas and technical guides</summary>
+      <div class="bound-specimen">
         <div class="specimen-head">
           <span>THE RESERVE–CREDIT BOUND</span>
           <span>−L<sub>L</sub> ≤ Δ ≤ C + L<sub>R</sub></span>
@@ -62,11 +63,10 @@
           </div>
           <div>
             <span class="metric-val">$12,500 paid · $1,500 queued</span>
-            <span class="metric-lbl">Dispute of $14k claim pays $12k collateral + $500 spendable reserve + queued FIFO claim</span>
+            <span class="metric-lbl">Example dispute over $14k. Collateral covers $12k and available reserves cover $500. The remaining $1,500 is not guaranteed.</span>
           </div>
         </div>
       </div>
-    </section>
 
     <section class="primitives-band" aria-label="Core financial primitives">
       <article>
@@ -106,6 +106,7 @@
         <li><a href="/docs?doc=glossary"><span class="paper-idx">06</span><span class="paper-name">Glossary</span><span class="paper-desc">TradFi ↔ DeFi ↔ UFT term mapping and state-machine vocabulary</span><span class="paper-arr">→</span></a></li>
       </ol>
     </section>
+    </details>
 
     <footer class="minimal-footer">
       <span>xln · AGPL-3.0</span>

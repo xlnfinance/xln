@@ -14,7 +14,7 @@ export function JurisdictionBanner({ wallet }: { wallet: WalletView }) {
     <aside className="jurisdiction-banner" data-testid="jurisdiction-banner" aria-label="Active jurisdiction">
       <div className="jurisdiction-heading">
         <span>
-          Jurisdiction · <strong>{badge?.name ?? 'Loading network…'}</strong>
+          Network · <strong>{badge?.name ?? 'Loading network…'}</strong>
         </span>
         {network?.chainId !== undefined && <span data-testid="jurisdiction-chain">Chain {network.chainId}</span>}
         <button
@@ -36,7 +36,7 @@ export function JurisdictionBanner({ wallet }: { wallet: WalletView }) {
         </p>
       )}
       <details className="jurisdiction-stack" data-testid="jurisdiction-stack">
-        <summary>Contract stack</summary>
+        <summary>Network details</summary>
         <p>This blockchain enforces the rules. Each stack has its own contracts and governance.</p>
         <p>
           Depository · <code>{network?.depositoryAddress || 'Not loaded'}</code>

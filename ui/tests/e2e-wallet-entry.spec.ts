@@ -21,6 +21,11 @@ async function createWallet(page: Page): Promise<void> {
   await expect(page.getByText('The passphrases do not match.')).toBeVisible();
   await expect(create).toBeDisabled();
   await page.getByLabel('Repeat passphrase', { exact: true }).fill(PASSPHRASE);
+  // Cancelling before the first progress update must also stop the derivation.
+  await create.click();
+  await page.getByTestId('gate-busy').getByRole('button', { name: 'Cancel' }).click();
+  await expect(create).toBeEnabled();
+  await expect(page.getByText('Cancelled. You can retry or switch wallets.')).toHaveCount(0);
   await page.getByTestId('create-advanced').locator('summary').click();
   await page.getByLabel('Exact shards', { exact: true }).fill('1');
   await expect(page.getByTestId('create-wallet')).toContainText('Do not put money in this wallet');

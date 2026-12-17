@@ -16,6 +16,7 @@ import { getTokenMeta } from '../runtime/token-meta';
 import { CreditDetails } from '../components/home/CreditDetails';
 import { useApp } from '../runtime/store';
 import { offersTestMoney } from '../runtime/financial/test-money';
+import { walletLendingBalance } from '../runtime/financial/lending-balance';
 import { useWallet } from '../runtime/views';
 import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
 import { ActivityHead, ActivityRow } from '../components/history/ActivityRow';
@@ -27,6 +28,7 @@ export function Home() {
   const proMode = useApp(s => s.proMode);
   const setProMode = useApp(s => s.setProMode);
   const wallet = useWallet(entityId);
+  const lending = walletLendingBalance(wallet);
   const testMoney = offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(() => new Set());
@@ -97,6 +99,7 @@ export function Home() {
           {testMoney ? <TestMoney key={wallet.entityId} wallet={wallet} /> : null}
           <BalancePanel
             wallet={wallet}
+            lending={lending}
             token={balanceToken}
             onAddMoney={() => setAddingMoney(true)}
             assetSelector={
@@ -133,7 +136,7 @@ export function Home() {
             </div>
           ) : null}
           <PendingBatch wallet={wallet} compact />
-          {proMode ? <BalanceDetails wallet={wallet} token={balanceToken} /> : null}
+          {proMode ? <BalanceDetails wallet={wallet} token={balanceToken} lending={lending} /> : null}
           {proMode ? <CreditDetails wallet={wallet} tokenId={balanceToken?.tokenId} /> : null}
           <div className="wallet-sections">
             <section aria-label="Assets">
@@ -143,6 +146,7 @@ export function Home() {
               {totals.map((total, index) => (
                 <TokenRow
                   key={total.tokenId}
+                  lending={lending.get(total.tokenId) ?? 0n}
                   total={total}
                   wallet={wallet}
                   first={index === 0}

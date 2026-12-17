@@ -31,7 +31,7 @@ export function AccountBalance({
         </span>
         <span>
           <i className="sw c-risk" />
-          {proMode ? 'At risk' : 'Held by the hub, not on chain yet'}{' '}
+          {proMode ? 'At risk' : 'Owed to you without collateral'}{' '}
           <b className="num">
             {money(d.outPeerCredit)} {symbol}
           </b>

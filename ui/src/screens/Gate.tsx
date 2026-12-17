@@ -216,13 +216,19 @@ export function Gate() {
       if (!(await towerAnswers())) return;
       setBusyStep('Creating your keys');
       deriveAbort.current = new AbortController();
+      let lastProgressMs = -Infinity;
       let result;
       try {
         result = await deriveBrainvaultMnemonic(
           name,
           passphrase,
           work,
-          p => setProgress(p),
+          p => {
+            // Show the first shard immediately, then coalesce bursts from parallel workers.
+            if (p.completed !== p.total && p.elapsedMs - lastProgressMs < 200) return;
+            lastProgressMs = p.elapsedMs;
+            setProgress(p);
+          },
           deriveAbort.current.signal,
         );
       } catch (deriveError) {
@@ -259,7 +265,7 @@ export function Gate() {
         },
       });
       rememberTower(vaultId);
-      toast(recovery ? 'Verified backup restored.' : 'Wallet opened.');
+      if (recovery) toast('Verified backup restored.');
       setBusyStep(null);
     });
   };
@@ -514,6 +520,10 @@ export function Gate() {
                   className="btn ghost sm"
                   style={{ marginTop: 12 }}
                   onClick={() => {
+                    if (deriveAbort.current) {
+                      deriveAbort.current.abort();
+                      return;
+                    }
                     setBusyStep(null);
                     setError('Cancelled. You can retry or switch wallets.');
                   }}

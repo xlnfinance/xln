@@ -4,13 +4,13 @@ import { Icon } from '../Icons';
 import { TokenIcon } from '../TokenPicker';
 import { useApp } from '../../runtime/store';
 import { formatAmount, formatMoney, formatUsd } from '../../runtime/format';
-import { walletLendingBalance } from '../../runtime/financial/lending-balance';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { isUsdStable, usdOf } from '../../runtime/financial/prices';
 import type { AccountView, TokenTotals, WalletView } from '../../runtime/views';
 
 export function TokenRow({
   total,
+  lending,
   wallet,
   first,
   open,
@@ -18,6 +18,7 @@ export function TokenRow({
   onAccount,
 }: {
   total: TokenTotals;
+  lending: bigint;
   wallet: WalletView;
   first: boolean;
   open: boolean;
@@ -26,7 +27,6 @@ export function TokenRow({
 }) {
   const places = useApp(s => s.places);
   const meta = getTokenMeta(total.tokenId);
-  const lending = walletLendingBalance(wallet).get(total.tokenId) ?? 0n;
   const money = (value: bigint): string =>
     isUsdStable(total.tokenId) && value % 10n ** BigInt(Math.max(0, meta.decimals - 2)) === 0n
       ? formatMoney(value, meta.decimals)
