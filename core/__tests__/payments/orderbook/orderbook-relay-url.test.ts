@@ -47,3 +47,18 @@ test('orchestrator sends peer challenges only to peer relay sockets', () => {
   expect(resolveOrchestratorSocketType(null)).toBe('relay');
   expect(resolveOrchestratorSocketType('unknown')).toBe('relay');
 });
+
+test('desktop books proxy only the selected stack relay before adding the market query', () => {
+  const local = new URL('http://127.0.0.1:49152');
+  const desktop = { shell: 'electron', stackOrigin: 'https://xln.finance' };
+  const hub = 'wss://xln.finance/relay';
+  expect(resolveOrderbookRelayWsUrl(hub, local).url).toBeNull();
+  expect(resolveOrderbookRelayWsUrl(hub, local, desktop)).toMatchObject({
+    url: 'ws://127.0.0.1:49152/relay?protocol=market', explicit: true, usedDefault: false,
+  });
+  for (const other of ['ws://xln.finance/relay', 'wss://other.example/relay', hub + '/other', hub + '?protocol=peer']) {
+    expect(resolveOrderbookRelayWsUrl(other, local, desktop).url).toBeNull();
+  }
+  expect(resolveOrderbookRelayWsUrl(hub, local, { ...desktop, stackOrigin: 'http://localhost:8080' }).url).toBeNull();
+  expect(resolveOrderbookRelayWsUrl(hub, new URL('https://other.example'), desktop).url).toBeNull();
+});

@@ -1,3 +1,5 @@
+import { browserRelayTransport } from '@xln/core/node/network/p2p/p2p-endpoints';
+
 export type BrowserLocationLike = {
   protocol: string;
   host: string;
@@ -40,6 +42,7 @@ const marketRelayUrl = (parsed: URL): string => {
 export const resolveOrderbookRelayWsUrl = (
   value: string,
   pageLocation: BrowserLocationLike | null | undefined,
+  desktop: unknown = typeof window !== 'undefined' && 'xlnDesktop' in window ? window.xlnDesktop : undefined,
 ): OrderbookRelayResolution => {
   if (!pageLocation) {
     return { url: null, explicit: Boolean(String(value || '').trim()), usedDefault: false, unavailableReason: '' };
@@ -53,7 +56,7 @@ export const resolveOrderbookRelayWsUrl = (
   try {
     const parsed = trimmed.startsWith('/')
       ? new URL(trimmed, pageLocation.origin)
-      : new URL(trimmed);
+      : new URL(browserRelayTransport(trimmed, pageLocation, desktop));
     if (!isTrustedBrowserRelayUrl(parsed, pageLocation)) {
       return {
         url: null,
