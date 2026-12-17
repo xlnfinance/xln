@@ -42,6 +42,7 @@ import {
 } from './boundary/worker-boundary';
 import { decodeLoadBookPage, type LoadBookSnapshot } from './boundary/worker-book-boundary';
 import { hltAuthorityEvidenceRecording } from './authority-evidence-policy';
+import { remoteDirectoryBytes, remoteStackFromEnv, remoteWalPath } from './remote/remote-stack';
 
 export type WorkerArgs = Readonly<{
   workDir: string;
@@ -466,6 +467,17 @@ export const directoryBytes = (path: string): number => readdirSync(path, { with
     const child = join(path, entry.name);
     return total + (entry.isDirectory() ? directoryBytes(child) : fileBytesOrZero(child));
   }, 0);
+
+/** A hub's WAL folder and its size, wherever the stack runs: here, or on the stack machine of a remote run. */
+export const hubWalPath = (workDir: string, hubLabel: string): string => {
+  const stack = remoteStackFromEnv(process.env);
+  return stack ? remoteWalPath(stack, hubLabel) : resolveWalPath(join(workDir, 'prod-mesh', hubLabel));
+};
+
+export const hubWalBytes = (walPath: string): number => {
+  const stack = remoteStackFromEnv(process.env);
+  return stack ? remoteDirectoryBytes(stack, walPath) : directoryBytes(walPath);
+};
 
 export const resolveWalPath = (runtimeDir: string): string => {
   const matches = readdirSync(runtimeDir, { withFileTypes: true })

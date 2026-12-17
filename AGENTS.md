@@ -234,6 +234,8 @@ transitions, one canonical production path, no silent fallback.
   `homakov` (m1, m3, m5, the testnet server) is the reference to copy, and
   `bun run test-env:status` shows which machines answer. Never point a run at a machine or server
   outside your own environment, and never put load into a mesh that guests use.
+  `XLN_HLT_STACK_MACHINE=<machine>` runs the load tool's hubs on that machine (a checkout of its
+  own at the same commit, its own ports and data) while the generator stays here.
 - Smallest failing boundary first: L1 unit/vector or first divergent frame; L2 focused
   production-equivalent scenario; L3 related suite, then `bun run check` once per candidate.
 - Budgets: 30 s default, up to 60 s for ordinary verification; 180 s for the HLT recorder, exact
