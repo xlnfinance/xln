@@ -26,10 +26,11 @@
 <nav class="topbar" class:transparent={variant === 'transparent'} class:editorial={isEditorialSite}>
   <div class="topbar-inner" class:editorial-inner={isEditorialSite}>
   <div class="topbar-left">
-    <a href="/" class="topbar-logo">
-      <img src="/img/l.png" alt="xln" />
+    <a href="/" class="topbar-logo" aria-label="XLN home">
       {#if isEditorialSite}
         <span class="topbar-wordmark">xln</span>
+      {:else}
+        <img src="/img/l.png" alt="xln" />
       {/if}
     </a>
     {#if !isEditorialSite}
@@ -148,11 +149,6 @@
     gap: 9px;
     text-decoration: none;
     color: #000000;
-  }
-
-  .topbar.editorial .topbar-logo img {
-    height: 22px;
-    filter: invert(1);
   }
 
   .topbar-wordmark {
@@ -381,7 +377,8 @@
   }
 
   @media (max-width: 360px) {
-    .topbar-wordmark { display: none; }
+    .topbar.editorial { padding-inline: 8px; }
+    .topbar.editorial .topbar-link { font-size: 12px; }
     .topbar.editorial .topbar-links { gap: 9px; }
     .topbar {
       padding-inline: 0.625rem;

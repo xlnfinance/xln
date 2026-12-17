@@ -84,6 +84,7 @@
   const pageSearch = $derived(browser ? page.url.search : '');
   const storageSchemaMismatch = $derived(parseStorageSchemaMismatch($error));
   let deployIsEphemeralTestnet = false;
+  let networkCheckFailed = $state(false);
   const DEPLOY_VERSION_KEY = 'xln-deploy-version';
   const DEPLOY_EPHEMERAL_KEY = 'xln-deploy-ephemeral';
   type DeployVersionPayload = {
@@ -360,6 +361,7 @@
 
   async function fetchCurrentDeployVersion(): Promise<DeployVersionPayload> {
     const response = await fetch(`/api/jurisdictions?ts=${Date.now()}`, {
+      signal: AbortSignal.timeout(8000),
       cache: 'no-store',
       headers: {
         'cache-control': 'no-cache, no-store, must-revalidate',
@@ -378,6 +380,7 @@
     try {
       current = await fetchCurrentDeployVersion();
     } catch (error) {
+      networkCheckFailed = true;
       logAppShellDiagnostic('Deploy version fetch failed', error);
       throw error;
     }
@@ -633,7 +636,15 @@
   <WalletUnlock runtimeId={passwordRuntimeId} on:unlocked={() => { error.set(null); passwordRuntimeId = ''; void bootApp(); }} />
 {:else if $error}
   <div class="error-screen" data-testid="app-initialization-error">
-    {#if storageSchemaMismatch}
+    {#if networkCheckFailed}
+      <h2>Couldn’t check the network</h2>
+      <p>Check your connection and try again. This check stopped before the wallet opened.</p>
+      <button onclick={() => window.location.reload()}>Retry</button>
+      <details class="schema-recovery-details">
+        <summary>Technical details</summary>
+        <code>{$error}</code>
+      </details>
+    {:else if storageSchemaMismatch}
       <h2>Obsolete testnet data rejected</h2>
       <p class="schema-recovery-copy">
         This device has storage schema {storageSchemaMismatch.storedVersion}, while this build requires

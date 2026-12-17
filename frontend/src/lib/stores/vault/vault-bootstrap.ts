@@ -37,7 +37,7 @@ export const resolveJurisdictionChainId = (config: JurisdictionConfig, context: 
   return chainId;
 };
 
-export const fetchJurisdictions = async (baseOrigin?: string): Promise<JurisdictionsPayload> => {
+export const fetchJurisdictions = async (baseOrigin?: string, signal?: AbortSignal): Promise<JurisdictionsPayload> => {
   const primaryOrigin = baseOrigin ?? (typeof window !== 'undefined' ? window.location.origin : 'https://xln.finance');
   const configuredApiBase =
     typeof window !== 'undefined'
@@ -46,6 +46,7 @@ export const fetchJurisdictions = async (baseOrigin?: string): Promise<Jurisdict
   const bust = `ts=${Date.now()}`;
   const resp = await fetch(`${configuredApiBase ?? primaryOrigin}/api/jurisdictions?${bust}`, {
     cache: 'no-store',
+    ...(signal ? { signal } : {}),
     headers: { 'cache-control': 'no-cache, no-store, must-revalidate', pragma: 'no-cache' },
   });
   if (!resp.ok) throw new Error(`JURISDICTIONS_HTTP_ERROR:${resp.status}`);

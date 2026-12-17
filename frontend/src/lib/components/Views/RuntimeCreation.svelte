@@ -189,8 +189,10 @@
   let showAdvanced = false;
 
   let createLoginType: 'manual' | 'demo' = 'manual';
-  const localTestEntry = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
-  let testEntry = localTestEntry;
+  let network: 'checking' | 'test' | 'personal' | 'offline' = isScenarioPreview() ? 'personal' : 'checking';
+  let testEntry = true;
+  $: browserSetup = !unlockRuntimeId && $runtimeControllerHandle.mode === 'embedded';
+  $: canOpenTestWallet = browserSetup && network === 'test';
   let openingTestWallet = false;
 
   // Input state
@@ -353,7 +355,7 @@
     // Screen 1 only creates/selects a runtime, then exits immediately to Screen 2.
     // Never show a post-seed "ready" screen here; account configuration owns that step.
     vaultOperations.initialize();
-    preselectTestNetworkLevel().catch(error => logRuntimeCreationDiagnostic('Network level unavailable', error));
+    void preselectWalletEntry();
 
     const demoLabel = new URLSearchParams(window.location.search).get('demo');
     if (demoLabel !== null) {
@@ -364,10 +366,24 @@
     }
   });
 
-  /** The same first level as in the React wallet. A level that the person is choosing stays. */
-  async function preselectTestNetworkLevel(): Promise<void> {
-    const chainIds = listDefaultJurisdictionImports(await fetchJurisdictions()).map(({ config }) => config.chainId);
-    if (isDemoNetwork(chainIds) && phase === 'input' && !showAdvanced) selectedShards = BRAINVAULT_TEST_NETWORK_SHARDS;
+  async function walletChainIds() {
+    const payload = await fetchJurisdictions(undefined, AbortSignal.timeout(8000));
+    if (!listDefaultJurisdictionImports(payload).length) return [];
+    // Import selection can omit a disabled or duplicate jurisdiction. Check the entire stack.
+    return Object.values(payload.jurisdictions).map(config => config.chainId);
+  }
+
+  async function preselectWalletEntry(): Promise<void> {
+    network = 'checking';
+    try {
+      network = isDemoNetwork(await walletChainIds()) ? 'test' : 'personal';
+      if (network === 'test' && !unlockRuntimeId && phase === 'input' && !showAdvanced) {
+        selectedShards = BRAINVAULT_TEST_NETWORK_SHARDS;
+      }
+    } catch (error) {
+      network = 'offline';
+      logRuntimeCreationDiagnostic('Network level unavailable', error);
+    }
   }
 
   async function openTestWallet(label = 'Test wallet'): Promise<void> {
@@ -376,9 +392,8 @@
     derivationError = '';
     const entropy = new Uint8Array(32);
     try {
+      assertDemoNetwork(await walletChainIds());
       if ($runtimeControllerHandle.mode !== 'embedded') throw new Error('Open test wallets in browser mode.');
-      const imports = listDefaultJurisdictionImports(await fetchJurisdictions());
-      assertDemoNetwork(imports.map(({ config }) => config.chainId));
       crypto.getRandomValues(entropy);
       mnemonic24 = await entropyToMnemonic(entropy);
       ethereumAddress = await deriveEthereumAddress(mnemonic24);
@@ -1543,7 +1558,13 @@
           </div>
         {/if}
 
-        {#if testEntry && !unlockRuntimeId}
+        {#if browserSetup && network === 'checking'}
+          <p role="status">Checking network…</p>
+        {:else if browserSetup && network === 'offline'}
+          <p role="alert">Couldn’t check the network. Check your connection and try again.</p>
+          <button class="derive-btn" on:click={preselectWalletEntry}>Retry</button>
+          <button class="back-to-create" on:click={() => { network = 'personal'; }}>Create or restore a personal wallet</button>
+        {:else if canOpenTestWallet && testEntry}
           <div class="wallet-create-title">
             <div>
               <span class="section-eyebrow">Test network</span>
@@ -1560,7 +1581,7 @@
           </button>
           {#if derivationError}<div class="matrix-status error" role="alert">{derivationError}</div>{/if}
         {:else}
-        {#if localTestEntry && !unlockRuntimeId}
+        {#if canOpenTestWallet}
           <button class="back-to-create" on:click={() => { reset(); testEntry = true; }}>← Back to test network</button>
         {/if}
         <div class="input-mode-tabs" role="tablist" aria-label="Wallet setup mode">

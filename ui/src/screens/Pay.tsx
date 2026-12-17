@@ -240,6 +240,7 @@ export function Pay() {
 		setQuoting(true);
 		let timer: ReturnType<typeof setTimeout>;
 		let retryDelayMs = QUOTE_RETRY_MS;
+		let discoveringInvoice = Boolean(invoice);
 		const attempt = (initial = false): void => {
 			if (invoice && !initial && (document.hidden || submissionStarted.current)) {
 				timer = setTimeout(attempt, QUOTE_RETRY_MS);
@@ -250,6 +251,7 @@ export function Pay() {
 					if (seq !== quoteSeq.current) return;
 					setRouteError(null);
 					setRoutes(found);
+					discoveringInvoice = false;
 					setQuoting(false);
 					retryDelayMs = QUOTE_RETRY_MS;
 					if (invoice) timer = setTimeout(attempt, INVOICE_REFRESH_MS);
@@ -259,20 +261,23 @@ export function Pay() {
 					setRoutes(null);
 					// The graph search names raw entity ids; the person needs the reason, not the ids.
 					const notFound = (error as { code?: unknown }).code === 'E_NOT_FOUND';
+					// A new payee's profile can arrive before the hub advertises the other side of the route.
+					// Retry only the quote, with bounded backoff. Never repeat a payment.
+					const retry = error as { retryable?: unknown; retryAfterMs?: unknown };
+					const syncing = discoveringInvoice && notFound && retryDelayMs <= 4_000;
+					if (retry.retryable === true || syncing) {
+						const hintMs = typeof retry.retryAfterMs === 'number' && retry.retryAfterMs > 0 ? retry.retryAfterMs : 0;
+						setQuoting(true);
+						setRouteError(retryDelayMs <= 4_000 ? null : 'Still waiting for the network to find a route.');
+						timer = setTimeout(attempt, Math.max(retryDelayMs, hintMs));
+						retryDelayMs = Math.min(retryDelayMs * 2, QUOTE_RETRY_MAX_MS);
+						return;
+					}
 					setRouteError(
 						notFound
 							? 'No route can carry this amount right now, fees included. Try a smaller amount or top up.'
 							: error instanceof Error ? error.message : String(error),
 					);
-					// A retryable read (route profiles still syncing after unlock) is
-					// asked again for the same draft; anything else is final.
-					const retry = error as { retryable?: unknown; retryAfterMs?: unknown };
-					if (retry.retryable === true) {
-						const hintMs = typeof retry.retryAfterMs === 'number' && retry.retryAfterMs > 0 ? retry.retryAfterMs : 0;
-						timer = setTimeout(attempt, Math.max(retryDelayMs, hintMs));
-						retryDelayMs = Math.min(retryDelayMs * 2, QUOTE_RETRY_MAX_MS);
-						return;
-					}
 					setQuoting(false);
 					if (invoice && notFound) timer = setTimeout(attempt, INVOICE_REFRESH_MS);
 				});

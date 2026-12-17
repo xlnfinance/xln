@@ -46,12 +46,71 @@
 }
 
 .xln-minimal .hero-band {
-  padding: 96px 64px 72px;
+  padding: 80px 64px;
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  align-items: center;
+  gap: 56px;
+}
+
+.xln-minimal .network-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 20px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.xln-minimal .network-label.demo {
+  color: #07664e;
+}
+
+.xln-minimal .network-label::before {
+  content: '';
+  background: currentColor;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.xln-minimal .first-payment {
+  padding: 32px;
+  border: 1px solid #dce8e1;
+  border-radius: 16px;
+  background: #f5faf7;
+  color: #263d35;
+}
+
+.xln-minimal .first-payment h2 {
+  margin: 0;
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+
+.xln-minimal .first-payment ol {
+  margin: 16px 0 0;
+  padding-left: 22px;
+}
+
+.xln-minimal .first-payment li {
+  padding-left: 8px;
+}
+
+.xln-minimal .first-payment li + li {
+  margin-top: 14px;
+}
+
+.xln-minimal .first-payment li::marker {
+  color: #07664e;
+  font-weight: 600;
 }
 
 .xln-minimal h1 {
   margin: 0;
-  max-width: 820px;
+  max-width: 16ch;
+  text-wrap: balance;
   font-size: clamp(42px, 5vw, 62px);
   font-weight: 600;
   letter-spacing: -0.045em;
@@ -62,6 +121,7 @@
 .xln-minimal .hero-lead {
   margin: 22px 0 0;
   max-width: 680px;
+  text-wrap: pretty;
   font-size: 18px;
   line-height: 1.58;
   color: var(--muted);
@@ -72,7 +132,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-top: 34px;
+  margin-top: 26px;
 }
 
 .xln-minimal .btn-ink,
@@ -121,7 +181,13 @@
   color: #000000;
 }
 
-.xln-minimal .technical summary {
+.xln-minimal .guide > p {
+  max-width: 74ch;
+  margin: 0 clamp(28px, 5vw, 64px) 18px;
+  color: var(--muted);
+}
+
+.xln-minimal .guide > summary {
   border-top: 1px solid var(--line);
   padding: 20px clamp(28px, 5vw, 64px);
   cursor: pointer;
@@ -338,7 +404,8 @@
 
 @media (max-width: 1020px) {
   .xln-minimal .hero-band {
-    padding: 56px 28px 48px;
+    padding: 44px 28px;
+    gap: 24px;
   }
   .xln-minimal .specimen-axis,
   .xln-minimal .specimen-metrics {
@@ -378,9 +445,36 @@
   }
 }
 
+@media (max-width: 800px) {
+  .xln-minimal .hero-band {
+    grid-template-columns: 1fr;
+  }
+  .xln-minimal .first-payment {
+    padding: 20px;
+    font-size: 15px;
+  }
+  .xln-minimal .first-payment h2 {
+    font-size: 20px;
+  }
+}
+
 @media (max-width: 640px) {
   .xln-minimal .hero-band {
-    padding-block: 32px;
+    padding: 24px 20px;
+  }
+  .xln-minimal .hero-lead {
+    font-size: 16px;
+    margin-top: 14px;
+  }
+  .xln-minimal .hero-actions {
+    margin-top: 18px;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .xln-minimal .btn-outline,
+  .xln-minimal .btn-quiet {
+    padding-inline: 6px;
+    font-size: 13px;
   }
   .xln-minimal .btn-ink {
     width: 100%;

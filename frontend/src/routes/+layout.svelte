@@ -9,7 +9,7 @@
 	import XlnMascot from '#lib/components/XlnMascot/XlnMascot.svelte';
 	import { initializeNativeShell } from '#lib/native/capacitor.ts';
 	import { installRangeSliderProgress } from '#lib/utils/rangeSliderProgress.ts';
-	import { optionalString, readJsonUnknown, rejectExtraKeys, requireUnknownRecord } from '#lib/utils/boundary/index.ts';
+	import { optionalBoolean, optionalString, readJsonUnknown, rejectExtraKeys, requireUnknownRecord } from '#lib/utils/boundary/index.ts';
 	import '#lib/styles/apple-glass.css';
 	import '#lib/styles/checkbox-controls.css';
 	import '#lib/styles/form-controls.css';
@@ -20,9 +20,6 @@
 		if (!browser) return;
 		const disposeRangeSliderProgress = installRangeSliderProgress();
 		void initializeNativeShell();
-		if (!skipDeployLabel && chromeMode === 'site') {
-			void loadDeployLabel();
-		}
 		return () => {
 			disposeRangeSliderProgress();
 		};
@@ -56,31 +53,43 @@
 		page.url.pathname === '/app' || page.url.pathname.startsWith('/app/')
 	));
 	let deployLabel = $state('');
-	const testnet = setContext('xln-testnet', writable(false));
+	const testnet = setContext('xln-testnet', writable<boolean | null>(null));
 
-	async function loadDeployLabel(): Promise<void> {
-		if (!browser) return;
+	$effect(() => {
+		if (skipDeployLabel || chromeMode !== 'site') return;
+		const controller = new AbortController();
+		testnet.set(null);
+		void loadDeployLabel(controller.signal);
+		return () => controller.abort();
+	});
+
+	async function loadDeployLabel(signal: AbortSignal): Promise<void> {
 		try {
 			const response = await fetch(`/api/jurisdictions?ts=${Date.now()}`, {
 				cache: 'no-store',
+				signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
 				headers: {
 					'cache-control': 'no-cache, no-store, must-revalidate',
 					pragma: 'no-cache',
 				},
 			});
-			if (!response.ok) return;
+			if (!response.ok) throw new Error('SITE_NETWORKS_UNAVAILABLE');
 			const payload = requireUnknownRecord(await readJsonUnknown(response), 'DEPLOY_LABEL_PAYLOAD_INVALID');
+			if (signal.aborted) return;
 			const networks = requireUnknownRecord(payload['jurisdictions'], 'SITE_NETWORKS_INVALID');
+			rejectExtraKeys(payload, ['deployVersion', 'networkVersion', 'version', 'jurisdictions', 'lastUpdated', 'defaults', 'ephemeralTestnet'], 'DEPLOY_LABEL_PAYLOAD_EXTRA_FIELD');
+			optionalBoolean(payload['ephemeralTestnet'], 'SITE_EPHEMERAL_FLAG_INVALID');
 			testnet.set(isDemoNetwork(Object.values(networks).map(entry =>
 				requireUnknownRecord(entry, 'SITE_NETWORK_INVALID')['chainId']
 			)));
-			rejectExtraKeys(payload, ['deployVersion', 'networkVersion', 'version', 'jurisdictions', 'lastUpdated', 'defaults'], 'DEPLOY_LABEL_PAYLOAD_EXTRA_FIELD');
 			const version = (optionalString(payload['deployVersion'], 'DEPLOY_LABEL_VERSION_INVALID')
 				?? optionalString(payload['networkVersion'], 'DEPLOY_LABEL_NETWORK_VERSION_INVALID')
 				?? optionalString(payload['version'], 'DEPLOY_LABEL_BASE_VERSION_INVALID')
 				?? '').trim();
 			deployLabel = /^\d{10,}$/.test(version) ? '' : version;
 		} catch {
+			if (signal.aborted) return;
+			testnet.set(false);
 			deployLabel = '';
 		}
 	}
@@ -102,7 +111,7 @@
 {#if showXlnMascot}
 	<XlnMascot />
 {/if}
-{#if deployLabel && chromeMode === 'site' && !isEmbed && !skipDeployLabel}
+{#if deployLabel && !isLandingPage && chromeMode === 'site' && !isEmbed && !skipDeployLabel}
 	<div class="build-badge">{deployLabel}</div>
 {/if}
 

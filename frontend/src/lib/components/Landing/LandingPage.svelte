@@ -5,33 +5,62 @@
   import { type WalletShellId } from '#lib/wallet-shells/registry.ts';
 
   export let onUnlock: (shell?: WalletShellId) => void;
-  const testnet = getContext<Readable<boolean>>('xln-testnet');
+  const testnet = getContext<Readable<boolean | null>>('xln-testnet');
 </script>
 
 <div class="xln-minimal" lang="en">
   <div class="grid-frame">
     <section class="hero-band" aria-labelledby="agent-title">
-      <p class="mono-kicker">XLN · {$testnet ? 'TESTNET' : 'WALLET'}</p>
-      <h1 id="agent-title">Pay a friend or swap tokens.</h1>
-      <p class="hero-lead" id="testnet-start">
-        {#if $testnet}
-          On the next screen, choose <strong>Open test wallet</strong> for a demo without a password.
-          Then tap <strong>Get 100 test USDC</strong> on Home. Test funds have no real value.
-        {:else}
-          Send a payment, share a QR code or exchange tokens. Check the network in your wallet before sending funds.
-        {/if}
-      </p>
-      <div class="hero-actions">
-        <button type="button" class="btn-ink" data-testid="landing-open-react" aria-describedby="testnet-start" on:click={() => onUnlock('react')}>
-          {$testnet ? 'Open test wallet' : 'Open wallet'} <span aria-hidden="true">→</span>
-        </button>
-        <button type="button" class="btn-quiet" data-testid="landing-open-svelte" on:click={() => onUnlock('svelte')}>
-          Classic wallet →
-        </button>
-        <a class="btn-outline" href="/docs?doc=intro">5-Minute Overview</a>
+      <div>
+        <p class="network-label" class:demo={$testnet} role="status">
+          {$testnet === null ? 'Checking network…' : $testnet ? 'XLN Testnet' : 'XLN Wallet'}
+        </p>
+        <h1 id="agent-title">Pay a friend or swap tokens.</h1>
+        <p class="hero-lead" id="testnet-start">
+          {#if $testnet}
+            Try XLN in your browser with <strong>100 test USDC</strong>. Test funds have no real value.
+          {:else}
+            Send money, share a QR code or trade tokens in your browser. Check the network in your wallet before sending funds.
+          {/if}
+        </p>
+        <div class="hero-actions">
+          <button type="button" class="btn-ink" data-testid="landing-open-react" aria-describedby={$testnet ? 'testnet-start first-steps' : 'testnet-start'} on:click={() => onUnlock('react')}>
+            {$testnet ? 'Open test wallet' : 'Open wallet'} <span aria-hidden="true">→</span>
+          </button>
+          <a class="btn-outline" href="/docs?doc=intro">5-Minute Overview</a>
+          <button type="button" class="btn-quiet" data-testid="landing-open-svelte" on:click={() => onUnlock('svelte')}>
+            Classic wallet <span aria-hidden="true">→</span>
+          </button>
+        </div>
       </div>
+      <aside class="first-payment" aria-labelledby="first-heading">
+        <h2 id="first-heading">Your first payment</h2>
+        <ol id="first-steps">
+          {#if $testnet}
+            <li>On the next screen, choose <strong>Open test wallet</strong> for a demo without a password.</li>
+            <li>On Home, tap <strong>Get 100 test USDC</strong>.</li>
+          {:else}
+            <li>Open your wallet or create one.</li>
+            <li>Check your network and available balance.</li>
+          {/if}
+          <li>Tap <strong>Pay</strong>, scan a friend’s QR code and check the recipient, amount and fee before sending.</li>
+        </ol>
+      </aside>
     </section>
-    <details class="technical">
+
+    {#if $testnet}
+      <details class="guide">
+        <summary>Which wallet should I use?</summary>
+        <p>Choose <strong>Open test wallet</strong> to try XLN. Clearing browser data can erase the demo wallet. For a wallet you can reopen with a passphrase, choose <strong>Create a wallet</strong> on the next screen and save a backup.</p>
+        <p><strong>Classic wallet</strong> opens an alternative interface on the same network. Check the wallet address before you receive a payment.</p>
+      </details>
+      <details class="guide">
+        <summary>How do I receive money or swap tokens?</summary>
+        <p>Tap <strong>Receive</strong> in your wallet to show a payment QR code. To trade from your wallet, tap <strong>Swap</strong>, choose two tokens and check how much you’ll receive after fees.</p>
+        <p><strong>Exchange</strong> has a separate balance. Log in with your wallet, deposit test funds, then trade. Withdraw to move funds back to your wallet.</p>
+      </details>
+    {/if}
+    <details class="technical guide">
       <summary>How XLN works · Formulas and technical guides</summary>
       <div class="bound-specimen">
         <div class="specimen-head">

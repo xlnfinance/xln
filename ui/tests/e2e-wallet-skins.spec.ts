@@ -123,6 +123,10 @@ test(
       const start = page.getByTestId('landing-open-react');
       await expect(start).toHaveAccessibleName('Open test wallet');
       await expect(start).toHaveAccessibleDescription(/demo without a password.*Get 100 test USDC/);
+      await expect(page.getByRole('heading', { name: 'Your first payment' })).toBeVisible();
+      await expect(page.locator('#testnet-start')).toContainText('Test funds have no real value');
+      await page.getByTestId('landing-open-svelte').click();
+      await expect(page.getByRole('heading', { name: 'Try xln' })).toBeVisible();
       await openSvelteWallet(page);
     } else {
       await page.goto('/');
