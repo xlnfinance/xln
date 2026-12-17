@@ -44,6 +44,16 @@ const ROOT_SUBPROCESS_TEST_FILES = [
 
 const STRESS_TEST_FILES = ['storage-hub-10k-checkpoint-rollover.test.ts'];
 
+// These suites wait on a real clock: mined blocks, dispute windows, RPC back-off. Run in line
+// they were 275 s of a 520 s gate, nearly all of it sleep. Each leases its own ports and works
+// in a fresh temp folder, so each runs in its own process beside the root suite.
+const REAL_CLOCK_TEST_FILES = [
+  'network/jurisdiction/public-proof-smoke.test.ts',
+  'jurisdiction/watchers/j-watcher-backlog-drain.test.ts',
+  'security/watchtower/watchtower-rpc-last-resort.test.ts',
+  'network/jurisdiction/wrapped-native-listing.test.ts',
+];
+
 // These pools deliberately live until process exit. As in the owning Rust
 // parity runner, isolate them so later financial/recovery tests retain their
 // normal timeout budgets instead of competing with resident test workers.
@@ -57,7 +67,7 @@ const looksLikeExplicitTarget = (arg: string): boolean =>
   !arg.startsWith('-') && (existsSync(arg) || arg.includes('*') || /\.(test|spec)\.[cm]?[tj]sx?$/.test(arg));
 const explicitTargets = passthrough.some(looksLikeExplicitTarget);
 if (!explicitTargets) {
-  for (const file of [...SUBPROCESS_STDIO_TEST_FILES, ...ROOT_SUBPROCESS_TEST_FILES]) {
+  for (const file of [...SUBPROCESS_STDIO_TEST_FILES, ...ROOT_SUBPROCESS_TEST_FILES, ...REAL_CLOCK_TEST_FILES]) {
     if (!existsSync(resolve(ROOT, 'core/__tests__', file))) {
       throw new Error(`UNIT_SUBPROCESS_TEST_MISSING:${file}`);
     }
@@ -73,6 +83,7 @@ const rootTestArgs = [
         ...SUBPROCESS_STDIO_TEST_FILES.map(file => `--path-ignore-patterns=**/${file}`),
         ...ROOT_SUBPROCESS_TEST_FILES.map(file => `--path-ignore-patterns=**/${file}`),
         ...STRESS_TEST_FILES.map(file => `--path-ignore-patterns=**/${file}`),
+        ...REAL_CLOCK_TEST_FILES.map(file => `--path-ignore-patterns=**/${file}`),
         `--path-ignore-patterns=**/rscore/ts-worker/**`,
       ]),
 ];
@@ -83,20 +94,33 @@ cleanupTestArtifactsBeforeRun({
   argv: rawArgs,
 });
 
-const runCommand = async (command: string, args: string[], cwd: string): Promise<number> => {
-  const child: ChildProcess = spawn(command, args, {
+const spawnCommand = (command: string, args: string[], cwd: string, stdio: 'inherit' | 'pipe'): ChildProcess =>
+  spawn(command, args, {
     cwd,
     env: sanitizeChildProcessEnv({
       ...process.env,
       [TEST_ARTIFACT_CLEANUP_DONE_ENV]: '1',
     }),
-    stdio: 'inherit',
+    stdio: stdio === 'pipe' ? ['ignore', 'pipe', 'pipe'] : 'inherit',
   });
-  return await new Promise<number>(resolveExit => {
+
+const exitCodeOf = (child: ChildProcess): Promise<number> =>
+  new Promise<number>(resolveExit => {
     child.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
       resolveExit(typeof code === 'number' ? code : signal ? 1 : 0);
     });
   });
+
+const runCommand = async (command: string, args: string[], cwd: string): Promise<number> =>
+  await exitCodeOf(spawnCommand(command, args, cwd, 'inherit'));
+
+/** A suite that runs beside the root one keeps its output until that one is done, so the two logs do not mix. */
+const runTestsBeside = (file: string, args: string[]): Promise<{ file: string; exitCode: number; output: string }> => {
+  const child = spawnCommand('bun', ['test', `core/__tests__/${file}`, ...args], ROOT, 'pipe');
+  const chunks: Buffer[] = [];
+  child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
+  child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk));
+  return exitCodeOf(child).then(exitCode => ({ file, exitCode, output: Buffer.concat(chunks).toString('utf8') }));
 };
 
 const ensureContractArtifacts = async (): Promise<void> => {
@@ -135,8 +159,18 @@ if (!explicitTargets) {
   if (workerExitCode !== 0) process.exit(workerExitCode);
 }
 
+const realClockRuns = explicitTargets ? [] : REAL_CLOCK_TEST_FILES.map(file => runTestsBeside(file, passthrough));
 const rootExitCode = await runTests(rootTestArgs, ROOT);
-if (rootExitCode !== 0 || explicitTargets) process.exit(rootExitCode);
+if (explicitTargets) process.exit(rootExitCode);
+// Wait for every suite even after a failure: each owns a chain process it must stop itself.
+const realClockResults = await Promise.all(realClockRuns);
+for (const { file, exitCode, output } of realClockResults) {
+  console.log(`\n[unit-tests] real-clock suite ${file} exit=${exitCode}`);
+  process.stdout.write(output);
+}
+const realClockFailure = realClockResults.find(result => result.exitCode !== 0);
+if (rootExitCode !== 0) process.exit(rootExitCode);
+if (realClockFailure) process.exit(realClockFailure.exitCode);
 
 const subprocessExitCode = await runTests(
   ['test', ...SUBPROCESS_STDIO_TEST_FILES.map(file => `__tests__/${file}`), ...passthrough],
