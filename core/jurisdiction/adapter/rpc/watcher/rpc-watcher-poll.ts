@@ -234,7 +234,7 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
         services.mode === 'tron'
           ? { commitment: 'tron-complete-receipts', nativeRpc: { chainId: services.chainId,
               rpcUrl: services.rpcUrl ?? '', solidifiedThroughHeight: safeHead } }
-          : { commitment: 'ethereum-trie' }, services.sendAuthenticatedBatch),
+          : { commitment: 'ethereum-trie', chainId: services.chainId }, services.sendAuthenticatedBatch),
     });
     if (!references || request.isCancelled() || isIngressPaused(session.env)) return;
     session.disputeReferences = references;

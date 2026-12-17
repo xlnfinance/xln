@@ -1,0 +1,163 @@
+import { provenance } from './provenance';
+import { AbiCoder, id, keccak256, ZeroHash } from 'ethers';
+import type { EntityRuntimeContext } from '../../core/entity/runtime-context';
+import type { EntityState } from '../../core/entity/types';
+import { verifyHankoForHash } from '../../core/hanko/signing';
+import {
+  batchOpCount,
+  computeBatchHankoHash,
+  decodeJBatch,
+  encodeJBatch,
+  J_BATCH_CONTRACT_LIMITS,
+} from '../../core/jurisdiction/machine/batch';
+import { isValidEntityId } from '../../core/protocol/identity';
+import { XLN_ASSETS } from '../bridge/markets';
+import { assertVerifiedHankoBatch, type VerifiedHankoBatch } from './receipt';
+
+export type ReserveAttribution = Readonly<{ description: string; hanko: string }>;
+type BatchIdentity = Pick<VerifiedHankoBatch, 'issuer' | 'batchHash' | 'nonce' | 'chainId' | 'depository'>;
+export type ReserveObserver = {
+  observerState: EntityState;
+  custodyEntityId: string;
+  hubEntityId?: string;
+};
+
+const domain = id('XLN_CUSTODY_RESERVE_ATTRIBUTION_V1');
+const verified = provenance<VerifiedHankoBatch>();
+const brand = Symbol('VerifiedReserveTransfer');
+
+/** Same locked note as XLN invoices. The complete description also identifies a shop order. */
+function paymentTag(batch: BatchIdentity, description: string) {
+  if (
+    typeof description !== 'string' ||
+    description.length > 200 + ' | uid:'.length + 96 ||
+    description.trim() !== description
+  )
+    throw new Error('CUSTODY_RESERVE_TAG_INVALID');
+  const match = /(?:^| \| )uid:([A-Za-z0-9_-]{1,96})$/.exec(description);
+  if (!match?.[1]) throw new Error('CUSTODY_RESERVE_TAG_INVALID');
+  const note = description.slice(0, match.index);
+  if (note.length > 200 || note.trim() !== note || /(?:^|[ |])uid:|[\r\n\t]|  /i.test(note))
+    throw new Error('CUSTODY_RESERVE_TAG_INVALID');
+  const digest = keccak256(
+    AbiCoder.defaultAbiCoder().encode(
+      ['bytes32', 'uint256', 'address', 'bytes32', 'uint256', 'bytes32', 'bytes32'],
+      [domain, batch.chainId, batch.depository, batch.issuer, batch.nonce, batch.batchHash, id(description)],
+    ),
+  );
+  return { digest, userId: match[1] };
+}
+
+/** Sign this digest with the paying Entity's current board, separately from the on-chain batch. */
+export const reserveAttributionDigest = (batch: BatchIdentity, description: string): string =>
+  paymentTag(batch, description).digest;
+
+function payment(receipt: VerifiedHankoBatch, encodedBatch: string, custody: string, hub?: string) {
+  if (typeof encodedBatch !== 'string' || encodedBatch.length > 2 + J_BATCH_CONTRACT_LIMITS.maxEncodedBatchBytes * 2)
+    throw new Error('CUSTODY_RESERVE_BATCH_SIZE');
+  const { issuer, chainId, depository, nonce, batchHash } = receipt;
+  if (computeBatchHankoHash(BigInt(chainId), depository, issuer, encodedBatch, nonce) !== batchHash.toLowerCase())
+    throw new Error('CUSTODY_RESERVE_BATCH_HASH');
+  const batch = decodeJBatch(encodedBatch);
+  if (encodeJBatch(batch) !== encodedBatch.toLowerCase()) throw new Error('CUSTODY_RESERVE_BATCH_ENCODING');
+  // R2C coalesces repeated payments to the same pair. One authorization covers the entire executed amount.
+  const [reserve] = batch.reserveToReserve;
+  const [collateral] = batch.reserveToCollateral;
+  const op = reserve ?? collateral;
+  if (batchOpCount(batch) !== 1 || !op) throw new Error('CUSTODY_RESERVE_SINGLE_OPERATION_REQUIRED');
+  if (op.receivingEntity.toLowerCase() !== custody || issuer.toLowerCase() === custody)
+    throw new Error('CUSTODY_RESERVE_RECIPIENT');
+  if (!XLN_ASSETS.some(asset => asset.tokenId === op.tokenId)) throw new Error('CUSTODY_RESERVE_ASSET');
+  if (reserve) {
+    if (reserve.amount <= 0n) throw new Error('CUSTODY_RESERVE_AMOUNT');
+    return { kind: 'r2r', tokenId: reserve.tokenId, amountMinor: reserve.amount, hubEntityId: null } as const;
+  }
+  const pair = collateral?.pairs[0];
+  if (
+    !pair ||
+    collateral.pairs.length !== 1 ||
+    !hub ||
+    !isValidEntityId(hub) ||
+    hub === ZeroHash ||
+    hub === custody ||
+    pair.entity.toLowerCase() !== hub
+  )
+    throw new Error('CUSTODY_RESERVE_COLLATERAL_PAIR');
+  if (pair.amount <= 0n) throw new Error('CUSTODY_RESERVE_AMOUNT');
+  return { kind: 'r2c', tokenId: collateral.tokenId, amountMinor: pair.amount, hubEntityId: hub } as const;
+}
+
+/** Store this proven transfer as pending even if no valid payment tag has arrived yet. */
+export function decodeVerifiedReserveTransfer(
+  receipt: VerifiedHankoBatch,
+  encodedBatch: string,
+  { observerState, custodyEntityId, hubEntityId }: ReserveObserver,
+) {
+  assertVerifiedHankoBatch(receipt, observerState);
+  const receivingEntity = custodyEntityId.toLowerCase();
+  if (
+    !isValidEntityId(receivingEntity) ||
+    receivingEntity === ZeroHash ||
+    observerState.entityId.toLowerCase() !== receivingEntity
+  )
+    throw new Error('CUSTODY_RESERVE_OBSERVER');
+  const transfer = payment(receipt, encodedBatch, receivingEntity, hubEntityId?.toLowerCase());
+  const payer = receipt.issuer.toLowerCase();
+  const { chainId, nonce, height, blockHash, timestamp, stackKey } = receipt;
+  const depository = receipt.depository.toLowerCase();
+  return verified.seal(
+    {
+      [brand]: true as const,
+      // One execution per (stack, issuer, nonce). Signing a second tag must never create a second deposit.
+      eventKey: `reserve:${chainId}:${depository}:${payer}:${nonce}`,
+      chainId,
+      depository,
+      stackKey,
+      payer,
+      receivingEntity,
+      batchHash: receipt.batchHash.toLowerCase(),
+      nonce,
+      height,
+      blockHash,
+      timestamp,
+      encodedBatch: encodedBatch.toLowerCase(),
+      ...transfer,
+    },
+    receipt,
+  );
+}
+
+export type VerifiedReserveTransfer = ReturnType<typeof decodeVerifiedReserveTransfer>;
+
+export function assertVerifiedReserveTransfer(value: unknown): asserts value is VerifiedReserveTransfer {
+  if (!verified.read(value)) throw new Error('CUSTODY_RESERVE_UNVERIFIED');
+}
+
+/** For a later tag, prove the original receipt up to the current tip before checking the current board. */
+export async function verifyReserveAttribution(
+  transfer: VerifiedReserveTransfer,
+  { description, hanko }: ReserveAttribution,
+  { env, observerState, custodyEntityId, hubEntityId }: ReserveObserver & { env: EntityRuntimeContext },
+) {
+  assertVerifiedReserveTransfer(transfer);
+  const receipt = verified.read(transfer);
+  assertVerifiedHankoBatch(receipt, observerState);
+  const { receivingEntity, payer } = transfer;
+  if (
+    receivingEntity !== custodyEntityId.toLowerCase() ||
+    (transfer.kind === 'r2c' && transfer.hubEntityId !== hubEntityId?.toLowerCase())
+  )
+    throw new Error('CUSTODY_RESERVE_OBSERVER');
+  const { digest, userId } = paymentTag(receipt, description);
+  const proof = await verifyHankoForHash(hanko, digest, payer, env, { observerState, allowPreviousBoard: false });
+  if (!proof.valid || proof.entityId !== payer) throw new Error('CUSTODY_RESERVE_TAG_SIGNATURE');
+  assertVerifiedHankoBatch(receipt, observerState);
+  return verified.seal({ ...transfer, userId, description, hanko: hanko.toLowerCase() }, receipt);
+}
+
+export type VerifiedReserveDeposit = Awaited<ReturnType<typeof verifyReserveAttribution>>;
+
+export function assertVerifiedReserveDeposit(value: unknown): asserts value is VerifiedReserveDeposit {
+  assertVerifiedReserveTransfer(value);
+  if (!Object.hasOwn(value, 'hanko')) throw new Error('CUSTODY_RESERVE_TAG_REQUIRED');
+}

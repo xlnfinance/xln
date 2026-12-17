@@ -1,0 +1,143 @@
+{
+  "observer": {
+    "ok": true,
+    "chainId": 391337,
+    "genesisHash": "0x91d07235359d6f156ff92928ebc6025aad9a62f947b0a24b51b66bb2faab027d",
+    "nodes": [
+      {
+        "port": 19451,
+        "validator": "0x3f721b3c13e5e893f910fbe6aa180b7d52b5cf46",
+        "head": {
+          "height": 39,
+          "hash": "0x618ff381743097941d6cf11d2f9a753bb2867b01fe3ca6e337250ef4cb405379",
+          "stateRoot": "0x9aff841b8e598543532c0fd313eab3199e8eba8668f2d808a358d656d2b6c6f7",
+          "receiptsRoot": "0x75fd8fe90eae7d1e2af7b7afab9a16faad6b21d3d821ebcdc601a60bc59d0eb2",
+          "transactionsRoot": "0x1784d771a52380b7b1e21fd39cc14ab3a4ebed182c1db73b31c11f1d19abfb0d",
+          "timestamp": 1797523896
+        }
+      },
+      {
+        "port": 19452,
+        "validator": "0x681998e6364404b25778abb3456e301c6a5fac22",
+        "head": {
+          "height": 39,
+          "hash": "0x618ff381743097941d6cf11d2f9a753bb2867b01fe3ca6e337250ef4cb405379",
+          "stateRoot": "0x9aff841b8e598543532c0fd313eab3199e8eba8668f2d808a358d656d2b6c6f7",
+          "receiptsRoot": "0x75fd8fe90eae7d1e2af7b7afab9a16faad6b21d3d821ebcdc601a60bc59d0eb2",
+          "transactionsRoot": "0x1784d771a52380b7b1e21fd39cc14ab3a4ebed182c1db73b31c11f1d19abfb0d",
+          "timestamp": 1797523896
+        }
+      },
+      {
+        "port": 19453,
+        "validator": "0x76e7603b2da07b77b4358171c21e8d8dc6553831",
+        "head": {
+          "height": 39,
+          "hash": "0x618ff381743097941d6cf11d2f9a753bb2867b01fe3ca6e337250ef4cb405379",
+          "stateRoot": "0x9aff841b8e598543532c0fd313eab3199e8eba8668f2d808a358d656d2b6c6f7",
+          "receiptsRoot": "0x75fd8fe90eae7d1e2af7b7afab9a16faad6b21d3d821ebcdc601a60bc59d0eb2",
+          "transactionsRoot": "0x1784d771a52380b7b1e21fd39cc14ab3a4ebed182c1db73b31c11f1d19abfb0d",
+          "timestamp": 1797523896
+        }
+      },
+      {
+        "port": 19454,
+        "validator": "0xa501390f04c7ac77ec04d66b17cce17efc219eaa",
+        "head": {
+          "height": 39,
+          "hash": "0x618ff381743097941d6cf11d2f9a753bb2867b01fe3ca6e337250ef4cb405379",
+          "stateRoot": "0x9aff841b8e598543532c0fd313eab3199e8eba8668f2d808a358d656d2b6c6f7",
+          "receiptsRoot": "0x75fd8fe90eae7d1e2af7b7afab9a16faad6b21d3d821ebcdc601a60bc59d0eb2",
+          "transactionsRoot": "0x1784d771a52380b7b1e21fd39cc14ab3a4ebed182c1db73b31c11f1d19abfb0d",
+          "timestamp": 1797523896
+        }
+      }
+    ],
+    "common": {
+      "height": 39,
+      "hash": "0x618ff381743097941d6cf11d2f9a753bb2867b01fe3ca6e337250ef4cb405379",
+      "stateRoot": "0x9aff841b8e598543532c0fd313eab3199e8eba8668f2d808a358d656d2b6c6f7",
+      "receiptsRoot": "0x75fd8fe90eae7d1e2af7b7afab9a16faad6b21d3d821ebcdc601a60bc59d0eb2",
+      "transactionsRoot": "0x1784d771a52380b7b1e21fd39cc14ab3a4ebed182c1db73b31c11f1d19abfb0d",
+      "timestamp": 1797523896
+    },
+    "from": 1,
+    "through": 39,
+    "watched": [
+      "0x13b6bf87119c862c6ffa3cd4b30d4421d70fde94",
+      "0x3d8303ff09659adfe88be1c10851803af1e6b056"
+    ],
+    "proofs": 25,
+    "events": {
+      "BoardCommitted": 1,
+      "TransferSingle": 2,
+      "GovernanceEnabled": 1,
+      "FoundationBootstrapped": 1,
+      "ShareDepositoryBound": 1,
+      "FoundationActionExecuted": 3,
+      "TokenRegistered": 3,
+      "ExternalTokenListed": 3,
+      "ReserveUpdated": 6,
+      "HankoBatchProcessed": 3,
+      "AccountSettled": 1
+    }
+  },
+  "payments": {
+    "chainId": 391337,
+    "genesisHash": "0x91d07235359d6f156ff92928ebc6025aad9a62f947b0a24b51b66bb2faab027d",
+    "depository": "0x13B6BF87119C862c6Ffa3cD4b30D4421D70FDe94",
+    "usdc": "0xeA74E5182e191977C303bae05C39A234847D720d",
+    "issuer": "0x0000000000000000000000000000000000000000000000000000000000000001",
+    "custody": "0x2900671a570f1b72ed9a9e2e209bd378f14402f46eef959091f6a64f9c9665be",
+    "hub": "0xf1371ff14bc3a9b0003384a7cf20a4b1ff4954f8c85ffb24b9b12c4f24898be3",
+    "capitalAuthorized": 0,
+    "initial": {
+      "backing": "1000000",
+      "collateral": "0",
+      "foundation": "1000000",
+      "hub": "0",
+      "ondelta": "0",
+      "reserve": "0"
+    },
+    "r2r": {
+      "after": {
+        "backing": "1000000",
+        "collateral": "0",
+        "foundation": "900000",
+        "hub": "0",
+        "ondelta": "0",
+        "reserve": "100000"
+      },
+      "batchHash": "0xb913b5e84f1d04492ddbb106aab128a6dbab706dde0b9882a04c8c17acd66ba4",
+      "blockNumber": 38,
+      "gasUsed": 143291,
+      "hash": "0x3ca121bdf69992323dbaf75cb23d7b4a34351b90efc9c1f194b61711c8225095",
+      "nonce": 2,
+      "receiptLogIndex": 2,
+      "stage": "r2r",
+      "stateRoot": "0xa6e46eb526a417fae9220aa3c84e5a53d35b1b6e8c6b22a32d66b4a6beebf2c0",
+      "transactionIndex": 0,
+      "txHash": "0x82e1899e70b40238b211082799069fc872e9bc45909be537a7cce77b4e546d6f"
+    },
+    "r2c": {
+      "after": {
+        "backing": "1000000",
+        "collateral": "200000",
+        "foundation": "700000",
+        "hub": "0",
+        "ondelta": "200000",
+        "reserve": "100000"
+      },
+      "batchHash": "0x3dd4bfcf8f7b116c7b4aa24718961cb1c64d148e238f8ac58bcebb03f68d98ea",
+      "blockNumber": 39,
+      "gasUsed": 183884,
+      "hash": "0x618ff381743097941d6cf11d2f9a753bb2867b01fe3ca6e337250ef4cb405379",
+      "nonce": 3,
+      "receiptLogIndex": 2,
+      "stage": "r2c",
+      "stateRoot": "0x9aff841b8e598543532c0fd313eab3199e8eba8668f2d808a358d656d2b6c6f7",
+      "transactionIndex": 0,
+      "txHash": "0xa7db485969e426adcde43b0b4b5a3b77a299163cd3c5793ba252d46101b5aafb"
+    }
+  }
+}

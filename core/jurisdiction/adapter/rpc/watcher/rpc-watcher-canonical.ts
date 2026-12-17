@@ -251,6 +251,7 @@ const createDepositoryBases = (services: RpcWatcherServices): DepositoryBases =>
     const cached = bases.get(key);
     if (cached) return cached;
     const base = readDepositoryAnchorBase({
+      chainId: services.chainId,
       send: (method, params) => services.provider.send(method, params),
       depositoryAddress: services.depositoryAddress,
       blockNumber: height,
@@ -493,7 +494,7 @@ const assertEntityDebtProvenance = async (
       }
       const linkKey = `link:${anchor.height}:${anchorHash}:${entry.createdAtBlock}:${blockHash}`;
       if (entry.createdAtBlock !== anchor.height && !session.debtProvenanceAudits.has(linkKey) && !audits.has(linkKey)) {
-        await assertBlockHashInAnchorHistory(send, { blockNumber: anchor.height, blockHash: anchorHash }, entry.createdAtBlock, blockHash);
+        await assertBlockHashInAnchorHistory(send, { blockNumber: anchor.height, blockHash: anchorHash, chainId: services.chainId }, entry.createdAtBlock, blockHash);
       }
       audits.add(linkKey);
       const creationKey = [
@@ -502,7 +503,7 @@ const assertEntityDebtProvenance = async (
       ].join(':').toLowerCase();
       if (!session.debtProvenanceAudits.has(creationKey) && !audits.has(creationKey)) {
         await assertDebtCreationProvenance({
-          send, sendBatch: calls => services.sendAuthenticatedBatch(calls),
+          chainId: services.chainId, send, sendBatch: calls => services.sendAuthenticatedBatch(calls),
           depository: services.depositoryAddress, authenticatedBlockHash: blockHash, entry,
         }).then(() => { proven += 1; }, error => {
           if (!(error instanceof RawTransactionsRefusedError)) throw error;

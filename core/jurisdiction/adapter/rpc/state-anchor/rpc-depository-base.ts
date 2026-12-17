@@ -25,6 +25,7 @@ const EMPTY_CODE_HASH = ethers.keccak256('0x').toLowerCase();
 
 export const readDepositoryAnchorBase = async (input: {
   send: RpcSend;
+  chainId?: number | undefined;
   depositoryAddress: string;
   blockNumber: number;
   authenticatedBlockHash: string;
@@ -33,7 +34,7 @@ export const readDepositoryAnchorBase = async (input: {
   const { send, blockNumber, fail } = input;
   if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) fail('BLOCK_INVALID', String(blockNumber));
   const address = ethers.getAddress(String(input.depositoryAddress ?? ''));
-  const stateRoot = await readHashBoundStateRoot(send, blockNumber, input.authenticatedBlockHash);
+  const stateRoot = await readHashBoundStateRoot(send, blockNumber, input.authenticatedBlockHash, input.chainId);
   const slot = depositoryTokenCountSlot();
   const proven = await readVerifiedGetProof(send, stateRoot, address, [slot], blockNumber);
   // A code-less account proves every slot zero; that is a wrong address.
@@ -53,6 +54,7 @@ export const readDepositoryAnchorBase = async (input: {
 /** Returns the supplied base only if it describes exactly this contract, block and fenced hash. */
 export const resolveDepositoryAnchorBase = async (input: {
   send: RpcSend;
+  chainId?: number | undefined;
   depositoryAddress: string;
   blockNumber: number;
   authenticatedBlockHash: string;

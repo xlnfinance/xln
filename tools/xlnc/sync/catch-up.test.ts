@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import { toQuantity } from 'ethers';
 import { loadCount } from './load';
 import { saveMarker } from './catch-up';
-import { fullNodeArgs, GAS_LIMIT, OBSERVER } from '../network';
+import { BLOCK_PERIOD_SECONDS, fullNodeArgs, GAS_LIMIT, OBSERVER } from '../network';
 import {
   anchorFields,
   checkFull,
   checkOffline,
   checkStopped,
   coverage,
+  DAY_BLOCKS,
   dayInterval,
   header,
   readAnchor,
@@ -30,10 +31,11 @@ const fixture = {
 };
 const head = header(fixture);
 const now = head.timestamp * 1000;
+const slotMs = BLOCK_PERIOD_SECONDS * 1000;
 const marker = { head: fixture, startedMs: now - 600_000, stoppedMs: now, fingerprint: '0x' + 'c'.repeat(64) };
 const old = readAnchor(marker);
-const cycle = { ...head, number: 7151, timestamp: head.timestamp + 85_800 };
-const day = { ...head, number: 7201, timestamp: head.timestamp + 86_400 };
+const cycle = { ...head, number: head.number + 2860, timestamp: head.timestamp + 85_800 };
+const day = { ...head, number: head.number + DAY_BLOCKS, timestamp: head.timestamp + 86_400 };
 
 describe('XLNC synthetic catch-up invariants', () => {
   test('three distinct pinned votes survive one dissent', () => {
@@ -43,7 +45,8 @@ describe('XLNC synthetic catch-up invariants', () => {
     expect(header(anchorFields(tip))).toEqual(head);
     expect(() => votedHead([...votes, { signer: 'a', head }], now)).toThrow('DUPLICATE_VOTE');
     expect(() => votedHead(votes.slice(0, 2), now)).toThrow('NO_COMMON_HEAD');
-    expect(() => votedHead(votes, now + 24001)).toThrow('STALE_OR_FUTURE_HEAD');
+    expect(votedHead(votes, now + 2 * slotMs).number).toBe(head.number);
+    expect(() => votedHead(votes, now + 2 * slotMs + 1)).toThrow('STALE_OR_FUTURE_HEAD');
     expect(() => votedHead(votes, now - 1)).toThrow('STALE_OR_FUTURE_HEAD');
   });
 
@@ -76,32 +79,42 @@ describe('XLNC synthetic catch-up invariants', () => {
       expect(() => header({ ...fixture, ...invalid })).toThrow();
   });
 
-  test('cycle requires the next daily slot, 23h50 offline and 7150 historic blocks', () => {
+  test('cycle requires the next daily slot, 23h50 offline and 2860 historic blocks', () => {
     const next = now + 85_800_000;
-    expect(checkOffline('cycle', old, cycle, next)).toEqual({ offlineMs: 85_800_000, backlog: 7150 });
+    expect(checkOffline('cycle', old, cycle, next)).toEqual({ offlineMs: 85_800_000, backlog: 2860 });
     expect(() => checkOffline('cycle', old, cycle, next - 1)).toThrow('SHORT_OFFLINE');
     expect(() => checkOffline('cycle', { ...old, startedMs: now - 1000 }, cycle, next)).toThrow('SHORT_OFFLINE');
-    expect(() => checkOffline('cycle', old, { ...cycle, number: 7150 }, next)).toThrow('SHORT_BACKLOG');
+    expect(() => checkOffline('cycle', old, { ...cycle, number: cycle.number - 1 }, next)).toThrow('SHORT_BACKLOG');
     expect(() => checkOffline('cycle', old, { ...cycle, timestamp: cycle.timestamp - 1 }, next)).toThrow(
       'SHORT_CHAIN_TIME',
     );
   });
 
   test('a shutdown across a slot boundary cannot overstate the backlog by one', () => {
-    const slow = readAnchor({ ...marker, startedMs: now, stoppedMs: now + 11_000 });
+    const slow = readAnchor({ ...marker, startedMs: now, stoppedMs: now + slotMs - 1000 });
     expect(slow.latestPossibleHeight).toBe(2);
     expect(() =>
-      checkOffline('smoke', slow, { ...head, number: 2, timestamp: head.timestamp + 12 }, now + 13_000),
+      checkOffline(
+        'smoke',
+        slow,
+        { ...head, number: 2, timestamp: head.timestamp + BLOCK_PERIOD_SECONDS },
+        now + slotMs,
+      ),
     ).toThrow('NO_COLD_BLOCK');
     expect(
-      checkOffline('smoke', slow, { ...head, number: 3, timestamp: head.timestamp + 24 }, now + 24_000).backlog,
+      checkOffline(
+        'smoke',
+        slow,
+        { ...head, number: 3, timestamp: head.timestamp + 2 * BLOCK_PERIOD_SECONDS },
+        now + 2 * slotMs,
+      ).backlog,
     ).toBe(1);
-    expect(() => checkOffline('day', slow, day, now + 86_412_000)).toThrow('SHORT_BACKLOG');
+    expect(() => checkOffline('day', slow, day, now + 86_400_000 + slotMs)).toThrow('SHORT_BACKLOG');
   });
 
-  test('day is a separate 7200-block stress case and rejects short coverage', () => {
+  test('day is a separate 2880-block stress case and rejects short coverage', () => {
     const next = now + 86_400_000;
-    expect(checkOffline('day', old, day, next)).toEqual({ offlineMs: 86_400_000, backlog: 7200 });
+    expect(checkOffline('day', old, day, next)).toEqual({ offlineMs: 86_400_000, backlog: 2880 });
     expect(() => checkOffline('day', old, day, next - 1)).toThrow('SHORT_OFFLINE');
     expect(() => checkOffline('day', old, { ...day, number: day.number - 1 }, next)).toThrow('SHORT_BACKLOG');
     expect(() => checkOffline('day', old, { ...day, timestamp: day.timestamp - 1 }, next)).toThrow('SHORT_CHAIN_TIME');
@@ -111,20 +124,20 @@ describe('XLNC synthetic catch-up invariants', () => {
 
   test('extra waiting cannot conceal a missed slot at the fixed target', () => {
     const votes = ['A', 'B', 'C'].map(signer => ({ signer, head: day }));
-    const late = { ...day, timestamp: day.timestamp + 12 };
+    const late = { ...day, timestamp: day.timestamp + BLOCK_PERIOD_SECONDS };
     expect(dayInterval(head, votedBlock(votes))).toEqual({ seconds: 86400, onSchedule: true });
-    expect(dayInterval(head, late)).toEqual({ seconds: 86412, onSchedule: false });
+    expect(dayInterval(head, late)).toEqual({ seconds: 86430, onSchedule: false });
     expect(() => votedBlock([...votes.slice(0, 2), { signer: 'C', head: late }])).toThrow('NO_COMMON_HEAD');
     expect(() => dayInterval(head, { ...late, number: late.number + 1 })).toThrow('BAD_DAY_TARGET');
     expect(() => dayInterval(head, { ...day, timestamp: day.timestamp - 1 })).toThrow('SHORT_CHAIN_TIME');
   });
 
   test('a smoke run, sparse blocks or an ordinary daily cycle cannot certify a full gas day', () => {
-    const full = { blocks: 7200, emptyBlocks: 0, meanGasUsedRatio: 1 };
+    const full = { blocks: DAY_BLOCKS, emptyBlocks: 0, meanGasUsedRatio: 1 };
     expect(coverage('anchor', undefined).dailyWindow).toBe(false);
     expect(coverage('smoke', full).dailyWindow).toBe(false);
     expect(coverage('cycle', full)).toEqual({ dailyWindow: true, fullDay: false, fullGasDay: false });
-    expect(coverage('day', { ...full, blocks: 7199 }).fullGasDay).toBe(false);
+    expect(coverage('day', { ...full, blocks: DAY_BLOCKS - 1 }).fullGasDay).toBe(false);
     expect(coverage('day', { ...full, emptyBlocks: 1 }).fullGasDay).toBe(false);
     expect(coverage('day', { ...full, meanGasUsedRatio: 0.99 }).fullGasDay).toBe(false);
     expect(coverage('day', full).fullGasDay).toBe(true);
@@ -171,7 +184,7 @@ describe('XLNC synthetic catch-up invariants', () => {
 
 test('a load run requires an explicit bounded block count', () => {
   expect(loadCount('1')).toBe(1);
-  expect(loadCount('7400')).toBe(7400);
-  for (const input of [undefined, '', '-1', '0', '01', '1.2', '3e2', '7401', '10000'])
-    expect(() => loadCount(input)).toThrow('LOAD_BLOCKS_1_TO_7400');
+  expect(loadCount('3000')).toBe(3000);
+  for (const input of [undefined, '', '-1', '0', '01', '1.2', '3e2', '3001', '10000'])
+    expect(() => loadCount(input)).toThrow('LOAD_BLOCKS_OUT_OF_RANGE');
 });

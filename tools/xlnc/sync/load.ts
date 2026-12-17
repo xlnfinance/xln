@@ -111,8 +111,10 @@ async function submit(wallet: Wallet, address: string, nonce: number) {
   return { ...tip, parentHash: block['parentHash'], transactionHash: hash };
 }
 
+// One day plus an hour for warm-up, both observer runs and the height wait.
+const MAX_LOAD_BLOCKS = (25 * 3600) / BLOCK_PERIOD_SECONDS;
 export function loadCount(input: string | undefined) {
-  requireFact(input && /^[1-9][0-9]{0,3}$/.test(input) && Number(input) <= 7400, 'LOAD_BLOCKS_1_TO_7400');
+  requireFact(input && /^[1-9][0-9]{0,3}$/.test(input) && Number(input) <= MAX_LOAD_BLOCKS, 'LOAD_BLOCKS_OUT_OF_RANGE');
   return Number(input);
 }
 
@@ -143,7 +145,8 @@ async function run(root: string, count: number) {
 
 if (import.meta.main) {
   const [root, blocks] = Bun.argv.slice(2);
-  if (!root || Bun.argv.length !== 4) throw new Error('Usage: bun --no-env-file tools/xlnc/sync/load.ts <dir> <blocks>');
+  if (!root || Bun.argv.length !== 4)
+    throw new Error('Usage: bun --no-env-file tools/xlnc/sync/load.ts <dir> <blocks>');
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.on(signal, () => {
       stopping = true;

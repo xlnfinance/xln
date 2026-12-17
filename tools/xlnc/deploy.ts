@@ -26,7 +26,7 @@ export const validatorProviders = () => [providerFor(0), providerFor(1), provide
 type Genesis = Awaited<ReturnType<typeof readGenesis>>;
 type Signer = Pick<Wallet, 'address' | 'privateKey'>;
 
-async function preflight(provider: JsonRpcProvider, genesis: Genesis, signer: string) {
+async function preflight(provider: JsonRpcProvider, genesis: Genesis) {
   const [chain, block, info, validators]: unknown[] = await Promise.all([
     provider.send('eth_chainId', []),
     provider.send('eth_getBlockByNumber', ['0x0', false]),
@@ -39,7 +39,7 @@ async function preflight(provider: JsonRpcProvider, genesis: Genesis, signer: st
     !isHexString(block['hash'], 32) ||
     block['extraData'] !== genesis.extraData ||
     block['gasLimit'] !== toQuantity(GAS_LIMIT) ||
-    (await provider.getBalance(signer, 0)) !== GENESIS_BALANCE
+    (await provider.getBalance(genesis.deployer, 0)) !== GENESIS_BALANCE
   )
     throw new Error('XLNC_RPC_GENESIS_MISMATCH');
   if (
@@ -59,8 +59,19 @@ async function preflight(provider: JsonRpcProvider, genesis: Genesis, signer: st
     genesis.validators.some(a => !validators.some((v: unknown) => typeof v === 'string' && v.toLowerCase() === a))
   )
     throw new Error('XLNC_RPC_VALIDATOR_MISMATCH');
-  if ((await provider.getTransactionCount(signer, 'pending')) !== 0) throw new Error('XLNC_SIGNER_ALREADY_USED');
   return { hash: block['hash'], validator };
+}
+
+export async function verifyValidators(providers: ReturnType<typeof validatorProviders>, genesis: Genesis) {
+  const nodes = await Promise.all(providers.map(p => preflight(p, genesis)));
+  const genesisHash = nodes[0]?.hash;
+  if (
+    !genesisHash ||
+    nodes.some(n => n.hash !== genesisHash) ||
+    new Set(nodes.map(n => n.validator)).size !== providers.length
+  )
+    throw new Error('XLNC_INCONSISTENT_VALIDATORS');
+  return genesisHash;
 }
 
 async function deploy(signer: Signer) {
@@ -92,14 +103,10 @@ export async function deployOnce(
   if (signer.address !== genesis.deployer) throw new Error('XLNC_WRONG_DEPLOYER');
   const output = join(root, 'deployment.json');
   if (await Bun.file(output).exists()) throw new Error('XLNC_ALREADY_DEPLOYED');
-  const nodes = await Promise.all(providers.map(p => preflight(p, genesis, signer.address)));
-  const genesisHash = nodes[0]?.hash;
-  if (
-    !genesisHash ||
-    nodes.some(n => n.hash !== genesisHash) ||
-    new Set(nodes.map(n => n.validator)).size !== providers.length
-  )
-    throw new Error('XLNC_INCONSISTENT_VALIDATORS');
+  const genesisHash = await verifyValidators(providers, genesis);
+  await Promise.all(providers.map(async p => {
+    if ((await p.getTransactionCount(signer.address, 'pending')) !== 0) throw new Error('XLNC_SIGNER_ALREADY_USED');
+  }));
   const first = (await providers[0].getBlockNumber()) + 1;
   await writeFile(join(root, 'deployment.started'), genesisHash, { flag: 'wx', mode: 0o600 });
   const addresses = await deploy(signer);

@@ -266,6 +266,7 @@ async function run(root: string, mode: Mode) {
   const next = { head: anchorFields(tip), startedMs, stoppedMs, fingerprint: fingerprint(database) };
   const elapsedMs = saveMarker(marker, mode, next, clock);
   const timing = {
+    blockPeriodSeconds: network.BLOCK_PERIOD_SECONDS,
     previousObserverStoppedMs: previous?.stoppedMs,
     cliStartedMs: startedMs,
     observerStoppedMs: stoppedMs,

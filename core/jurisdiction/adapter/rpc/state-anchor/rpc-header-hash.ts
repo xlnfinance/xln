@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { XLNC_CHAIN_ID, XLNC_GAS_LIMIT } from '../../chain-ids';
 import { raisePrefixedError } from '../../../../support/boundary-guards';
 
 // Binds an Ethereum header's stateRoot to an already authenticated block hash
@@ -69,6 +70,40 @@ export const ethereumHeaderHash = (header: Record<string, unknown>): string => {
   return ethers.keccak256(ethers.encodeRlp(fields)).toLowerCase();
 };
 
+// The trusted jurisdiction selects the codec. A node's header cannot opt another chain into QBFT.
+// Besu BftBlockHashing commits the real round in the signed digest but zeroes it in the block ID.
+// The certified parent/anchor or pinned FULL node still owns validator membership and finality.
+export function jurisdictionHeaderHash(header: Record<string, unknown>, chainId?: number): string {
+  if (chainId !== XLNC_CHAIN_ID) return ethereumHeaderHash(header);
+  const extra = bytes(header['extraData'], 'extraData');
+  if (header['mixHash'] !== '0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365' ||
+      header['gasLimit'] !== ethers.toQuantity(XLNC_GAS_LIMIT) || extra.length > 1026)
+    throw new Error('XLNC_HEADER_PROFILE');
+  const data = ethers.decodeRlp(extra);
+  if (!Array.isArray(data) || data.length !== 5 || ethers.encodeRlp(data) !== extra)
+    throw new Error('XLNC_HEADER_ENCODING');
+  const [vanity, validators, vote, round, seals] = data;
+  if (!ethers.isHexString(vanity, 32) || !Array.isArray(validators) || validators.length !== 4 ||
+      !validators.every(v => ethers.isHexString(v, 20)) || new Set(validators).size !== 4 ||
+      !Array.isArray(vote) || vote.length !== 0 || typeof round !== 'string' ||
+      !/^0x(?:[0-9a-f]{2}){0,4}$/.test(round) || round.startsWith('0x00') || !Array.isArray(seals))
+    throw new Error('XLNC_HEADER_QBFT');
+  if (header['number'] === '0x0' && round === '0x' && seals.length === 0) return ethereumHeaderHash(header);
+  if (seals.length < 3 || seals.length > 4) throw new Error('XLNC_HEADER_QUORUM');
+  const digest = (r: string) => ethereumHeaderHash({
+    ...header, extraData: ethers.encodeRlp([vanity, validators, vote, r, []]),
+  });
+  const signed = digest(round);
+  const signers = new Set<string>();
+  for (const seal of seals) {
+    if (!ethers.isHexString(seal, 65)) throw new Error('XLNC_HEADER_SEAL');
+    const signer = ethers.recoverAddress(signed, seal).toLowerCase();
+    if (signers.has(signer) || !validators.some(v => v === signer)) throw new Error('XLNC_HEADER_SIGNER');
+    signers.add(signer);
+  }
+  return round === '0x' ? signed : digest('0x');
+}
+
 export type HashBoundHeaderRoots = {
   stateRoot: string;
   transactionsRoot: string;
@@ -80,6 +115,7 @@ export const readHashBoundHeaderRoots = async (
   send: RpcSend,
   blockNumber: number,
   blockHash: string,
+  chainId?: number,
 ): Promise<HashBoundHeaderRoots> => {
   const raw = await send('eth_getBlockByNumber', [ethers.toQuantity(blockNumber), false]);
   if (!raw || typeof raw !== 'object') return raisePrefixedError('STATE_ANCHOR_HEADER', 'BLOCK_MISSING', String(blockNumber));
@@ -89,7 +125,7 @@ export const readHashBoundHeaderRoots = async (
   }
   const claimed = hash32(header['hash'], 'hash');
   if (claimed !== hash32(blockHash, 'blockHash')) raisePrefixedError('STATE_ANCHOR_HEADER', 'CLAIMED_HASH_MISMATCH', `${blockNumber}:${blockHash}:${claimed}`);
-  const computed = ethereumHeaderHash(header);
+  const computed = jurisdictionHeaderHash(header, chainId);
   if (computed !== claimed) raisePrefixedError('STATE_ANCHOR_HEADER', 'HASH_MISMATCH', `${blockNumber}:${claimed}:${computed}`);
   return {
     stateRoot: hash32(header['stateRoot'], 'stateRoot'),
@@ -103,4 +139,5 @@ export const readHashBoundStateRoot = async (
   send: RpcSend,
   blockNumber: number,
   blockHash: string,
-): Promise<string> => (await readHashBoundHeaderRoots(send, blockNumber, blockHash)).stateRoot;
+  chainId?: number,
+): Promise<string> => (await readHashBoundHeaderRoots(send, blockNumber, blockHash, chainId)).stateRoot;

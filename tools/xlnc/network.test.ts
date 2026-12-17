@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { encodeRlp, toBeHex, ZeroHash } from 'ethers';
+import { DEV_CHAIN_IDS, VALUELESS_CHAIN_IDS } from '../../core/jurisdiction/adapter/chain-ids';
 import { executionBlock } from './deployment-evidence';
 import {
   BLOCK_PERIOD_SECONDS,
@@ -20,15 +21,17 @@ import {
 test('XLNC devnet fixes four validators, a 3/4 quorum and a separately budgeted Cancun gas limit', () => {
   const { genesis, blockchain } = generatorConfig('0x0000000000000000000000000000000000000001', 'devnet');
   expect([VALIDATOR_COUNT, QUORUM, CHAIN_ID, GAS_LIMIT]).toEqual([4, 3, 391337, 6_000_000]);
+  expect(VALUELESS_CHAIN_IDS.has(CHAIN_ID)).toBe(true);
+  expect(DEV_CHAIN_IDS.has(CHAIN_ID)).toBe(false);
   expect(blockchain.nodes).toEqual({ generate: true, count: VALIDATOR_COUNT });
   expect(genesis.config.fixedBaseFee).toBe(true);
   expect(Number(genesis.baseFeePerGas)).toBe(1_000_000_000);
   expect(genesis.config.chainId).toBe(CHAIN_ID);
   expect(Number(genesis.gasLimit)).toBe(GAS_LIMIT);
   expect(genesis.config.blobSchedule.cancun).toMatchObject({ max: 0, target: 0 });
-  expect(genesis.config.qbft).toEqual({ blockperiodseconds: 12, requesttimeoutseconds: 24, epochlength: 30000 });
+  expect(genesis.config.qbft).toEqual({ blockperiodseconds: 30, requesttimeoutseconds: 60, epochlength: 30000 });
   expect(REQUEST_TIMEOUT_SECONDS).toBe(genesis.config.qbft.requesttimeoutseconds);
-  expect(86400 / BLOCK_PERIOD_SECONDS).toBe(7200);
+  expect(86400 / BLOCK_PERIOD_SECONDS).toBe(2880);
 });
 
 test('genesis pins QBFT encoding, four distinct validators, a separate deployer and the precise fork profile', () => {

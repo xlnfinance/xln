@@ -104,6 +104,7 @@ const decodeReceiptLogs = (encodedReceipt: string): { status: string; logs: Rece
 };
 
 export type DebtProvenanceClaim = {
+  chainId?: number;
   send: RpcSend;
   /** Batched transport for the per-transaction reads; sequential `send` without it. */
   sendBatch?: RpcBatchSend;
@@ -119,7 +120,7 @@ export const assertDebtCreationProvenance = async (claim: DebtProvenanceClaim): 
   const depository = claim.depository.toLowerCase();
   const blockHash = claim.authenticatedBlockHash.toLowerCase();
   const txHash = entry.createdTxHash.toLowerCase();
-  const roots = await readHashBoundHeaderRoots(send, entry.createdAtBlock, blockHash);
+  const roots = await readHashBoundHeaderRoots(send, entry.createdAtBlock, blockHash, claim.chainId);
   const transactionIndex = await proveTransactionIndex(send, claim.sendBatch, blockHash, roots.transactionsRoot, txHash);
   const receipts = await send('eth_getBlockReceipts', [ethers.toQuantity(entry.createdAtBlock)]);
   if (!Array.isArray(receipts)) return raisePrefixedError('DEBT_PROVENANCE', 'RECEIPTS_MISSING', String(entry.createdAtBlock));
@@ -159,13 +160,13 @@ const HISTORY_CODE_HASH = ethers.keccak256(
 /** Fails closed unless the anchor's hash-bound state records blockHash at blockNumber. */
 export const assertBlockHashInAnchorHistory = async (
   send: RpcSend,
-  anchor: { blockNumber: number; blockHash: string },
+  anchor: { blockNumber: number; blockHash: string; chainId?: number },
   blockNumber: number,
   blockHash: string,
 ): Promise<void> => {
   if (!(blockNumber < anchor.blockNumber)) raisePrefixedError('DEBT_PROVENANCE', 'HISTORY_NOT_BEFORE_ANCHOR', `${blockNumber}:${anchor.blockNumber}`);
   if (anchor.blockNumber - blockNumber > HISTORY_SERVE_WINDOW) raisePrefixedError('DEBT_PROVENANCE', 'HISTORY_OUT_OF_WINDOW', `${blockNumber}:${anchor.blockNumber}`);
-  const stateRoot = await readHashBoundStateRoot(send, anchor.blockNumber, anchor.blockHash);
+  const stateRoot = await readHashBoundStateRoot(send, anchor.blockNumber, anchor.blockHash, anchor.chainId);
   const slot = BigInt(blockNumber % HISTORY_SERVE_WINDOW);
   const proven = await readVerifiedGetProof(send, stateRoot, HISTORY_STORAGE_ADDRESS, [slot], anchor.blockNumber);
   if (proven.account?.codeHash.toLowerCase() !== HISTORY_CODE_HASH) raisePrefixedError('DEBT_PROVENANCE', 'HISTORY_CONTRACT_MISSING', HISTORY_STORAGE_ADDRESS);

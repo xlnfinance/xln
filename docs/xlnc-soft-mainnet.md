@@ -10,7 +10,7 @@ authorization. Keep its generated addresses out of the public wallet catalog. Th
 | Rule | Implementation | Evidence required |
 | --- | --- | --- |
 | Identity | Chain 391337, Cancun at genesis. Pin genesis, the QBFT module and the seven deployed code hashes. | Match the local manifest against all four RPCs before accepting the stack. |
-| Consensus | Four named validators, [Besu QBFT](https://docs.besu-eth.org/private-networks/how-to/configure/consensus/qbft), three commits. Block period 12 s, initial round timeout 24 s. | While one validator is down, a signed transfer must commit. With two down a pending transfer must wait. Restore both and compare the pre-halt and post-commit roots on all four. |
+| Consensus | Four named validators, [Besu QBFT](https://docs.besu-eth.org/private-networks/how-to/configure/consensus/qbft), three commits. Minimum block period 30 s, initial round timeout 60 s. | While one validator is down, a signed transfer must commit. With two down a pending transfer must wait. Restore both and compare the pre-halt and post-commit roots on all four. |
 | Execution | Exactly 6,000,000 gas per header, zero blob budget, fixed base fee of 1 gwei for the experiment. | Rebuild the QBFT module. Header tests accept full blocks and reject overuse, a limit off by one, a wrong fee and nonzero blob usage or excess. |
 | Membership | Only allowlisted peers on loopback. Every launcher selects FULL replay and FOREST storage. | Compare the observer's executed hash and state root with at least three distinct validator RPC identities at the same recent height. Refuse a stale head or changed validator set. |
 | Foundation | The EntityRegistry constructor creates entity 1. B weights are in its board hash. Its treasury starts with 100 billion C and 100 billion D. | Verify the deployment receipt, single bootstrap event, expected board, articles, epoch, balances and two-way Depository binding before registering entity 2. |
@@ -29,6 +29,76 @@ during proposal validation and block import. It pins the fee because an
 every block is full. Fee policy and admission under contention need a
 separate public network decision.
 
+### Live test deployment
+
+On 2026-12-17 the four full nodes on one testnet host produced a
+[new chain](evidence/xlnc-20261217/testnet-30.json). Each had three peers.
+Through height 28 all 27 block intervals were 30 seconds. A fresh start
+took longer to form the first block. Verify network identity by genesis
+and registry address. The older isolated 12-second run shares a chain ID
+and has a different genesis. Never import its stack or keys here.
+
+The first seven CREATEs and binding initialized the stack. The next
+three CREATEs deployed test USDC, WETH and USDT, registered in this order.
+One unit of each entered the Foundation reserve, with zero remaining
+allowances. We verified all 19 registry and Depository logs through block
+28 against their receipt roots. The [real header](evidence/xlnc-20261217/qbft-30-header.json)
+has three signatures. In [Besu block hashing](https://github.com/besu-eth/besu/blob/25.9.0/consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/BftBlockHashing.java)
+the signing digest uses the actual round and empty commit list. The block
+ID uses round zero and an empty commit list. Check both under the
+configured chain ID. The local FULL node enforces membership.
+
+Two [settlement transfers](evidence/xlnc-20261217/payments-30.json)
+moved 0.10 mock USDC to the custody reserve at block 38 and 0.20
+to the same recipient's collateral with a hub at block 39. All four
+nodes agreed on 0.70 remaining in the Foundation reserve and 1.00
+in total backing. The receipt reader verified 25 events through block 39.
+A custody account credit requires a separate proof and a payment tag.
+A live observer at head 59 certified block 47. In a separate ledger both
+transfers survived restart without a tag and credited once each on signed
+attribution. Replay left the [two-event balance](evidence/xlnc-20261217/credit-30.json)
+at 300,000 minor units. The public guest service is still on a different stack.
+
+The live client returned storage keys 1, 2, 3, 5 for a proof request in
+the order 5, 3, 2, 1. The reader requests unique slots, matches evidence by
+key, rejects omitted or repeated keys, and verifies each path under the
+authenticated state root. The result keeps the order of the request.
+
+### Foundation and validator operations
+
+The deployed board remains a test 1/1. Its signer is independent of the
+four block keys. The following is a proposal for the successor registry.
+
+1. Circulating C holders elect four operator Entities as the Foundation
+   board. Enforce a CONTROL election for this authority. The existing
+   governance cascade also permits other replacement classes.
+2. Each operator's local runtime signs an appointment for its server
+   key. Bind the stack, board epoch, operator, complete set, nonce and
+   expiry. Never grant a server key the ability to move treasury assets,
+   collect collateral or appoint its successor.
+3. C stays liquid. Buying, selling or depositing C never changes the live
+   QBFT set directly. Each seat has one vote and an independent service
+   bond. Model 1,000 mock USDC per seat for the test network. Track each
+   seat and term separately, including past terms with unresolved claims.
+   The bond has no governance rights. Only the operator's approved refund
+   address can receive it.
+4. Change one seat at an epoch boundary, finalized by the old quorum.
+   Require a funded, synced successor and proof of the new key before
+   activation. Wait for its first finalized signature before another
+   change. Release the old bond once, at least seven days after this
+   signature and only when all applicable disputes have closed.
+
+`operator-set.ts` checks a snapshot and signatures. It authorizes no
+updates. Before enabling rotation, persist the election class for the
+activated board, test every 3-of-4 signing combination, implement the
+escrow and dispute accounting, and verify the first successor signature
+against finalized consensus data. A list of four nested Entity IDs is
+insufficient under the current Hanko verifier's slot-zero rule. The
+deployed board cannot safely rotate the pinned client validator list.
+Separate roles draw on [Ethereum validator keys](https://ethereum.org/developers/docs/consensus-mechanisms/pos/keys/)
+and [Lido operator bonds](https://docs.lido.fi/staking-modules/csm/join-csm/).
+The C election and rotation rules are XLNC design choices.
+
 ### The daily budget
 
 The clock covers preflight, JVM start, peering, full replay, checking the
@@ -41,10 +111,10 @@ a database advanced outside the run. It gives local evidence only.
 | --- | --- |
 | `anchor` | Initial full sync of a fresh observer. Record the head at shutdown. |
 | `smoke` | Restart the same database and execute at least one missed block. Discard the lab after this test. |
-| `cycle` | At least 24 h between starts, 23 h 50 min offline and 7,150 missed blocks. |
-| `day` | At least 24 h offline, 7,200 missed blocks and 24 h of chain time. Check actual occupancy separately. |
+| `cycle` | At least 24 h between starts, 23 h 50 min offline and 2,860 missed blocks. |
+| `day` | At least 24 h offline, 2,880 missed blocks and 24 h of chain time. Check actual occupancy separately. |
 
-For `day`, pin the block at anchor + 7,200 before the observer starts.
+For `day`, pin the block at anchor + 2,880 before the observer starts.
 Compare its hash and state root with at least three validator RPCs and
 the local FULL history, even if the head advanced while waiting. Report
 the timestamp difference separately. The loaded run fails if this interval
@@ -52,9 +122,9 @@ exceeds 86,400 seconds. Waiting for more blocks can establish replay
 capacity but cannot make up for a missed slot. Check the continuous
 receipts over the same interval and the remaining tail.
 
-At 12 seconds per block a full day consumes 43.2 billion gas. Up to 50
+At 30 seconds per block a full day consumes 17.28 billion gas. Up to 20
 additional blocks can arrive in ten minutes. The resulting lower bound
-is 72.5 million gas/s, or 90.625 million gas/s with 120 seconds reserved
+is 29 million gas/s, or 36.25 million gas/s with 120 seconds reserved
 for other work. These are requirements. Measure each target device.
 The load contract measures repeated EVM computation. Also test state-heavy
 execution, large inputs, slow disks, interrupted sync and simultaneous
@@ -89,10 +159,24 @@ The short test accelerates the period to one second and the timeout to
 two seconds. Inspect `evidence.json` and `deployment.json`. The [local
 receipt](evidence/xlnc-20261217/quorum.json) includes the gas actually
 spent and the block where the waiting transaction was committed.
-In the [Linux rehearsal](evidence/xlnc-20261217/loaded-smoke.json), the
+In the earlier 12-second [Linux rehearsal](evidence/xlnc-20261217/loaded-smoke.json), the
 observer stopped at height 13 and rejoined at 17. It replayed three full
 missed blocks plus one new block in 11.831 seconds, including startup and
 shutdown. This covers 36 seconds offline. It gives no day-scale estimate.
+
+On a fresh, deployed 30-second test stack, use the following commands
+with the same directory. The first two submit transactions once. Wait for
+12 more blocks after the second payment before running the credit test.
+When running the bundle on another machine, install the pinned native
+dependencies for the target platform, including classic-level and secp256k1.
+The credit test uses an isolated ledger, the local runtime and signed
+tags from the test issuer. Its evidence window is 256 certified blocks.
+
+```sh
+bun --no-env-file tools/xlnc/reserve-payments/tokens.ts DIR
+bun --no-env-file tools/xlnc/reserve-payments/reserve-payments.ts DIR
+bun --no-env-file tools/xlnc/reserve-payments/credit.ts DIR
+```
 
 Keep all key files and databases private. Never copy the experiment's
 signer into a wallet.
@@ -104,6 +188,12 @@ run DIR N` with N from 1 through 4. After the first block, run
 with `bun --no-env-file tools/xlnc/sync/catch-up.ts anchor DIR`, followed by
 the chosen check using the same directory. Never run the observer in
 the gap. The devnet uses RPC ports 19451–19455 and P2P ports 29451–29455.
+
+For the economic network run `bun --no-env-file tools/xlnc/reserve-payments/tokens.ts DIR`
+after deployment from a host with the native `secp256k1/bindings` dependency.
+Verify signer nonce, genesis, deployment, mint receipts, contract code,
+amounts and allowances. Do not mix the independent load generator into
+this network. It needs nonce 8 on a fresh stack.
 
 The unattended Linux test uses Bash 5.1+, Bun, GNU timeout and the same
 client. Reserve a private network namespace and the test machine for

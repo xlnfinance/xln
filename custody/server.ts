@@ -1,3 +1,4 @@
+import { incomingStream } from './stream/incoming';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -238,6 +239,8 @@ const serializeActivity = (activity: ActivityRecord[]) => {
       return {
         kind: 'deposit' as const,
         id: item.eventKey,
+        rail: item.rail,
+        creditSeq: item.creditSeq,
         status: item.credited ? ('finalized' as const) : ('held' as const),
         tokenId: item.tokenId,
         amountMinor: item.amountMinor.toString(),
@@ -245,7 +248,7 @@ const serializeActivity = (activity: ActivityRecord[]) => {
         description: item.description,
         counterpartyEntityId: item.fromEntityId,
         hashlock: item.hashlock,
-        frameHeight: item.frameHeight,
+        ...(item.rail === 'account' ? { frameHeight: item.frameHeight } : { blockHeight: item.frameHeight }),
         createdAt: item.createdAt,
         updatedAt: item.createdAt,
         finalizedAt: item.credited ? item.createdAt : null,
@@ -830,6 +833,7 @@ const server = Bun.serve({
     if (!session || !store.runtimeId(session.userId)) return json({ error: 'LOGIN_REQUIRED' }, { status: 401 });
     if (req.method === 'GET' && (pathname === '/api/me' || pathname === '/api/session'))
       return json(buildDashboardPayload(session));
+    if (req.method === 'GET' && pathname === '/api/incoming') return incomingStream(req, store, session);
     if (req.method === 'GET' && pathname === '/api/payout' && payouts) {
       try {
         return json(payouts.status(session.userId, url.searchParams.get('id')));

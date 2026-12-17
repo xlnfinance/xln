@@ -15,10 +15,10 @@ class CheckHeaders {
   public static void main(String[] args) {
     var fee = Wei.of(1_000_000_000L);
     var rules = QbftBlockHeaderValidationRulesetFactory.blockHeaderValidator(
-        Duration.ofSeconds(12), false, Optional.of(FeeMarket.fixedBaseFee(0, fee))).build();
+        Duration.ofSeconds(30), false, Optional.of(FeeMarket.fixedBaseFee(0, fee))).build();
     var parent = BlockHeaderBuilder.createDefault().gasLimit(6_000_000).buildBlockHeader();
     Supplier<BlockHeaderBuilder> child = () -> BlockHeaderBuilder.createDefault()
-        .parentHash(parent.getHash()).number(1).timestamp(12).mixHash(BftHelpers.EXPECTED_MIX_HASH)
+        .parentHash(parent.getHash()).number(1).timestamp(30).mixHash(BftHelpers.EXPECTED_MIX_HASH)
         .gasLimit(6_000_000).baseFee(fee);
     Predicate<BlockHeaderBuilder> accepts = b ->
         rules.validateHeader(b.buildBlockHeader(), parent, null, HeaderValidationMode.DETACHED_ONLY);

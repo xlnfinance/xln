@@ -44,12 +44,14 @@ test('a deposit received during a pause is kept and credited once when the pause
   page();
   expect(balance()).toBe(0n);
   expect(store.getRecentActivity(user, 10)[0]).toMatchObject({ kind: 'deposit', credited: false });
+  expect(store.incoming(user, 0)).toEqual([]);
   expect(audit()).toMatchObject({ heldDeposits: '5', deposits: '0', total: '0' });
   bridge.listing.change('USDC', { deposits: true }, because);
   page();
   page();
   expect(balance()).toBe(5_000_000n);
   expect(store.getRecentActivity(user, 10)[0]).toMatchObject({ credited: true });
+  expect(store.incoming(user, 0)).toMatchObject([{ rail: 'account', creditSeq: 1 }]);
   expect(audit()).toMatchObject({ heldDeposits: '0', deposits: '5', total: '5' });
 });
 

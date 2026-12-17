@@ -134,7 +134,8 @@ function transfers(me) {
     items.push({
       ...item,
       symbol: asset?.symbol,
-      direction: item.kind,
+      direction:
+        item.kind === 'deposit' && item.rail !== 'account' ? 'Deposit · ' + item.rail.toUpperCase() : item.kind,
       amount: item.requestedAmountDisplay || item.amountDisplay,
       txId: item.hashlock || item.id,
       address: item.counterpartyEntityId,

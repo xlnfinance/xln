@@ -1,0 +1,28 @@
+{
+  "chainId": 391337,
+  "anchor": {
+    "blockHash": "0x0ebd5caae291a79c09913993cad2eb6c6e9c8e5b29e7de5019fbde281472eddd",
+    "height": 47,
+    "chainId": 391337,
+    "depository": "0x13b6bf87119c862c6ffa3cd4b30d4421d70fde94",
+    "stackKey": "0x1e0f1047b6922febe5b6c749bd87d38d4d222721e2182f337793a84bc89aba45"
+  },
+  "credits": [
+    {
+      "amountMinor": "100000",
+      "creditSeq": 1,
+      "eventKey": "reserve:391337:0x13b6bf87119c862c6ffa3cd4b30d4421d70fde94:0x0000000000000000000000000000000000000000000000000000000000000001:2",
+      "rail": "r2r",
+      "txHash": "0x82e1899e70b40238b211082799069fc872e9bc45909be537a7cce77b4e546d6f"
+    },
+    {
+      "amountMinor": "200000",
+      "creditSeq": 2,
+      "eventKey": "reserve:391337:0x13b6bf87119c862c6ffa3cd4b30d4421d70fde94:0x0000000000000000000000000000000000000000000000000000000000000001:3",
+      "rail": "r2c",
+      "txHash": "0xa7db485969e426adcde43b0b4b5a3b77a299163cd3c5793ba252d46101b5aafb"
+    }
+  ],
+  "balanceMinor": "300000",
+  "capitalAuthorized": 0
+}

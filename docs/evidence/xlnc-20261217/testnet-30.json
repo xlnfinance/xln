@@ -1,0 +1,365 @@
+{
+  "deployment": {
+    "chainId": 391337,
+    "blockPeriodSeconds": 30,
+    "blockGasLimit": 6000000,
+    "genesisHash": "0x91d07235359d6f156ff92928ebc6025aad9a62f947b0a24b51b66bb2faab027d",
+    "qbftModuleSha256": "341ed80718eda1a9d3d825e7ac344e79b31e327d500052e1a521b44fb53a02c3",
+    "contracts": {
+      "account": "0xae602A9Ed36946869475FDa89A32829dF9422272",
+      "clauseEvaluator": "0xE1ab27739F9cb9E51e053418522ecAa023302c64",
+      "depository": "0x13B6BF87119C862c6Ffa3cD4b30D4421D70FDe94",
+      "depositoryOps": "0x2089fC23cc52aAdfE2CB62dACFCa4D4A6339a864",
+      "entityRegistry": "0x3d8303ff09659AdFe88Be1C10851803Af1e6b056",
+      "hankoVerifier": "0xD4423A285d02fe9a666f454AaE4e23BAf8e93d61",
+      "hashLadderRegistry": "0x08Ce2999CB2aE0554FFb3e51E1E8A3B4BB09Efb2"
+    },
+    "validators": [
+      "0x76e7603b2da07b77b4358171c21e8d8dc6553831",
+      "0x3f721b3c13e5e893f910fbe6aa180b7d52b5cf46",
+      "0x681998e6364404b25778abb3456e301c6a5fac22",
+      "0xa501390f04c7ac77ec04d66b17cce17efc219eaa"
+    ],
+    "foundation": {
+      "blockHash": "0xc3b4b3e5804eaa0fd64f37b48599a55dad730d5054f2f2617b31c83528a55eac",
+      "boardHash": "0x2ec911b7da6945b1c08575d4b91241cc7e2a4bf3e9da1755f9b9c0c19a884f5d",
+      "bootstrapTx": "0x78c61f417a1b98f0433d3cfe6a0886ec65d1e5db7a5f7debb64022fab3b1dded",
+      "control": "100000000000",
+      "depository": "0x13B6BF87119C862c6Ffa3cD4b30D4421D70FDe94",
+      "dividend": "100000000000",
+      "entityId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+      "entityRegistry": "0x3d8303ff09659AdFe88Be1C10851803Af1e6b056",
+      "height": 9,
+      "recipient": "0x9A415Ae9b0B26BdF7A07E8B8D1E1F0A3643f419A",
+      "registered": 4,
+      "treasury": "0xa5da6571fAd4fa917e48312bea3A473B2A519e74"
+    },
+    "deploymentReceipts": [
+      {
+        "address": "0xae602A9Ed36946869475FDa89A32829dF9422272",
+        "blockNumber": 2,
+        "codeHash": "0x15451c246fe6fb362a5f4843c830e96a6398abc5f5fa6bd127b375aa3444d2a1",
+        "gasUsed": "5223637",
+        "hash": "0xbb807857555a4d0798055e3b09364cb012e46c4e243a7c94293fa64dad29f159"
+      },
+      {
+        "address": "0xD4423A285d02fe9a666f454AaE4e23BAf8e93d61",
+        "blockNumber": 3,
+        "codeHash": "0xc684433328102bc792ec20f07c03ee8aaa55c0fda39979c821d5959c266cfde8",
+        "gasUsed": "1856469",
+        "hash": "0x6f9a3e7a1a617a9cf97b62c02f44a97bd8de2b4ae8814eda612135c4d6b7b298"
+      },
+      {
+        "address": "0x3d8303ff09659AdFe88Be1C10851803Af1e6b056",
+        "blockNumber": 4,
+        "codeHash": "0x25444e23e50362e8a4e850a61e6d9014293da66ed2e05c75f22d6839123462a0",
+        "gasUsed": "5648142",
+        "hash": "0x78c61f417a1b98f0433d3cfe6a0886ec65d1e5db7a5f7debb64022fab3b1dded"
+      },
+      {
+        "address": "0xE1ab27739F9cb9E51e053418522ecAa023302c64",
+        "blockNumber": 5,
+        "codeHash": "0xf249eafbd0cf7cf70c92123a0b4bef3a8a65a0a4d0edf8c642f4419bff31175b",
+        "gasUsed": "1907291",
+        "hash": "0xdf6b073b895cc4943fa176c461ef79f2bd6e1f12180a7005080ae77aed6e3725"
+      },
+      {
+        "address": "0x2089fC23cc52aAdfE2CB62dACFCa4D4A6339a864",
+        "blockNumber": 6,
+        "codeHash": "0xa0dc08389b44831aadd04bc3b2eef02c5b308a1b4e72fdaa192719d347ca5391",
+        "gasUsed": "1634567",
+        "hash": "0x361cc62c717f5c6a7209babf80e72a287de8c3a70aa150b070505088bfb9367e"
+      },
+      {
+        "address": "0x08Ce2999CB2aE0554FFb3e51E1E8A3B4BB09Efb2",
+        "blockNumber": 7,
+        "codeHash": "0xa26e25832758eb9e136c4d1cfd37efe9a63894f6ce1de8f890ff788007c1360c",
+        "gasUsed": "326764",
+        "hash": "0x90e5b3645aa82e3b200443a468533b3cf22009b98a16444af7b68e62f998905c"
+      },
+      {
+        "address": "0x13B6BF87119C862c6Ffa3cD4b30D4421D70FDe94",
+        "blockNumber": 8,
+        "codeHash": "0x65ad5bdad5a7257f99623917ee886d483b0a1a2a4979daf309a9248ec96721c5",
+        "gasUsed": "5282674",
+        "hash": "0x13409d778b11bc324dd44ea24a721d3e1c4437a985dc72569dd94a30ff60f332"
+      },
+      {
+        "address": null,
+        "blockNumber": 9,
+        "codeHash": null,
+        "gasUsed": "94904",
+        "hash": "0x6a6f59ba0b676767aeb85219d2fd023703ad296106eabfc5ceded695149a07a2"
+      }
+    ],
+    "height": 9,
+    "hash": "0xc3b4b3e5804eaa0fd64f37b48599a55dad730d5054f2f2617b31c83528a55eac",
+    "stateRoot": "0x3ad08e4cc27f5c96a240e904d1d3ef5fe62104e7b2b2b679f6c84567e361b67a",
+    "capitalAuthorized": 0
+  },
+  "assets": {
+    "tokens": [
+      {
+        "address": "0xeA74E5182e191977C303bae05C39A234847D720d",
+        "allowance": "0",
+        "codeHash": "0xaf0a9a73b7e19ec15f88dbe0ee9a04739c1e5d494c4a87b43323221375abb1b3",
+        "decimals": 6,
+        "deposit": "1000000",
+        "depositoryBalance": "1000000",
+        "name": "USD Coin",
+        "receipts": {
+          "approve": {
+            "blockHash": "0xcfa759ad9e3e27adac65d4059135aaadc283fc367aa5f4b395c55b1f90aeac24",
+            "blockNumber": 27,
+            "gasUsed": 45921,
+            "hash": "0x1c1d934b0d5ae6242b2e80b1b205bcbfc4656b8384f462507f6357cdd93ffcd8"
+          },
+          "deploy": {
+            "blockHash": "0x284a0c3de27f27a64ee5247f585b2cf44b949834a54ca176462c3de9fd3c55a6",
+            "blockNumber": 12,
+            "gasUsed": 524661,
+            "hash": "0xf1452066114927981c087f86194e9e58a60d03c33660987808a48d8d954f4231"
+          },
+          "register": {
+            "actionNonce": 1,
+            "blockHash": "0xdbb438ed0295adb82e116c7c91a767c29ad519ac81d05a3bc587cf61cbb98f55",
+            "blockNumber": 24,
+            "gasUsed": 149220,
+            "hash": "0x46d7ddbdb427df71ae6b47c86d60b822d4fc39c0d1bae3c4c5e246eeb1dd20f7"
+          }
+        },
+        "reserveBalance": "1000000",
+        "supply": "1000000000000000000",
+        "symbol": "USDC",
+        "tokenId": 1,
+        "walletBalance": "999999999999000000"
+      },
+      {
+        "address": "0x6D91F7DeD1f7c2344bfB89238cA78261C93AD3c6",
+        "allowance": "0",
+        "codeHash": "0x4449c0a335d8597641364ce0fbaef022f8555e9b735d11382e7e474a5caba1b8",
+        "decimals": 18,
+        "deposit": "1000000000000000000",
+        "depositoryBalance": "1000000000000000000",
+        "name": "Wrapped Ether",
+        "receipts": {
+          "approve": {
+            "blockHash": "0xcfa759ad9e3e27adac65d4059135aaadc283fc367aa5f4b395c55b1f90aeac24",
+            "blockNumber": 27,
+            "gasUsed": 45957,
+            "hash": "0x4fd2f3cf1421dc1815a9c54c53251e1a1900b946ca15106366e8d8b50ef4a1d1"
+          },
+          "deploy": {
+            "blockHash": "0x284a0c3de27f27a64ee5247f585b2cf44b949834a54ca176462c3de9fd3c55a6",
+            "blockNumber": 12,
+            "gasUsed": 524769,
+            "hash": "0x935d7a54e0c331c9aa3f36b1fde2c450bc15cb5a844bbf30a7cc86bb0b4a9838"
+          },
+          "register": {
+            "actionNonce": 2,
+            "blockHash": "0xb1baa3f300848f31b60b819feff5cdba2e17b27f8c60f37fcaa4d5a46776915b",
+            "blockNumber": 25,
+            "gasUsed": 132132,
+            "hash": "0x410d080edf3fc6a4718f48a3747653378edc180bee1dcd0bee655b0683882150"
+          }
+        },
+        "reserveBalance": "1000000000000000000",
+        "supply": "1000000000000000000000000000000",
+        "symbol": "WETH",
+        "tokenId": 2,
+        "walletBalance": "999999999999000000000000000000"
+      },
+      {
+        "address": "0xC0d2759f31A3f27F71e6d1cD326a4eBE0617Dd7E",
+        "allowance": "0",
+        "codeHash": "0xaf0a9a73b7e19ec15f88dbe0ee9a04739c1e5d494c4a87b43323221375abb1b3",
+        "decimals": 6,
+        "deposit": "1000000",
+        "depositoryBalance": "1000000",
+        "name": "Tether USD",
+        "receipts": {
+          "approve": {
+            "blockHash": "0xcfa759ad9e3e27adac65d4059135aaadc283fc367aa5f4b395c55b1f90aeac24",
+            "blockNumber": 27,
+            "gasUsed": 45921,
+            "hash": "0x56d48fd4b23b525ead67997fdadf8d214775e21befcb35b55f3ef6101b9b362d"
+          },
+          "deploy": {
+            "blockHash": "0x284a0c3de27f27a64ee5247f585b2cf44b949834a54ca176462c3de9fd3c55a6",
+            "blockNumber": 12,
+            "gasUsed": 524685,
+            "hash": "0x4aa17dec85406fa01178513f8bf00bda59cafe85ac832f0d577a0f725a5dba46"
+          },
+          "register": {
+            "actionNonce": 3,
+            "blockHash": "0x6e961d77da9ad249b34efc8b296e09deb5026f803aba44369f138beafe18fc73",
+            "blockNumber": 26,
+            "gasUsed": 132120,
+            "hash": "0x82e2a2df0d39a2bb45b67eeb7da82183e7097aa4f5ca6b7429bdfdb7113c157a"
+          }
+        },
+        "reserveBalance": "1000000",
+        "supply": "1000000000000000000",
+        "symbol": "USDT",
+        "tokenId": 3,
+        "walletBalance": "999999999999000000"
+      }
+    ],
+    "batchReceipt": {
+      "batchHash": "0xd22ed8352c17282c746efd8c948eb9ab63e5ab4ea6dc99bef1f280b1615c03e9",
+      "blockHash": "0x24c8a91a846c90067314965e782085a99e77baff60d8f20ac86f6ccbf39910eb",
+      "blockNumber": 28,
+      "entityId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+      "gasUsed": 335248,
+      "hash": "0xc198791fa3e74ae60e51095a0e6701bf299d4994cf1e1e743771bf7064d60fdd"
+    },
+    "height": 28,
+    "hash": "0x24c8a91a846c90067314965e782085a99e77baff60d8f20ac86f6ccbf39910eb",
+    "stateRoot": "0xa969dbcb4d9e6db219df8944cffccbb4284c2ce43d8832201053b2de8a3ede47",
+    "capitalAuthorized": 0
+  },
+  "evidence": {
+    "ok": true,
+    "chainId": 391337,
+    "genesisHash": "0x91d07235359d6f156ff92928ebc6025aad9a62f947b0a24b51b66bb2faab027d",
+    "nodes": [
+      {
+        "port": 19451,
+        "validator": "0x3f721b3c13e5e893f910fbe6aa180b7d52b5cf46",
+        "head": {
+          "height": 28,
+          "hash": "0x24c8a91a846c90067314965e782085a99e77baff60d8f20ac86f6ccbf39910eb",
+          "stateRoot": "0xa969dbcb4d9e6db219df8944cffccbb4284c2ce43d8832201053b2de8a3ede47",
+          "receiptsRoot": "0x1e02ae91b17a6d5e929c02f274f290cdecec253268804371422d968b67150644",
+          "transactionsRoot": "0x099d53eeb348bdbf5ab70e7e33a7e97ae6258de6a3c2b1bdba3a37abc18a488f",
+          "timestamp": 1797523566
+        }
+      },
+      {
+        "port": 19452,
+        "validator": "0x681998e6364404b25778abb3456e301c6a5fac22",
+        "head": {
+          "height": 28,
+          "hash": "0x24c8a91a846c90067314965e782085a99e77baff60d8f20ac86f6ccbf39910eb",
+          "stateRoot": "0xa969dbcb4d9e6db219df8944cffccbb4284c2ce43d8832201053b2de8a3ede47",
+          "receiptsRoot": "0x1e02ae91b17a6d5e929c02f274f290cdecec253268804371422d968b67150644",
+          "transactionsRoot": "0x099d53eeb348bdbf5ab70e7e33a7e97ae6258de6a3c2b1bdba3a37abc18a488f",
+          "timestamp": 1797523566
+        }
+      },
+      {
+        "port": 19453,
+        "validator": "0x76e7603b2da07b77b4358171c21e8d8dc6553831",
+        "head": {
+          "height": 28,
+          "hash": "0x24c8a91a846c90067314965e782085a99e77baff60d8f20ac86f6ccbf39910eb",
+          "stateRoot": "0xa969dbcb4d9e6db219df8944cffccbb4284c2ce43d8832201053b2de8a3ede47",
+          "receiptsRoot": "0x1e02ae91b17a6d5e929c02f274f290cdecec253268804371422d968b67150644",
+          "transactionsRoot": "0x099d53eeb348bdbf5ab70e7e33a7e97ae6258de6a3c2b1bdba3a37abc18a488f",
+          "timestamp": 1797523566
+        }
+      },
+      {
+        "port": 19454,
+        "validator": "0xa501390f04c7ac77ec04d66b17cce17efc219eaa",
+        "head": {
+          "height": 28,
+          "hash": "0x24c8a91a846c90067314965e782085a99e77baff60d8f20ac86f6ccbf39910eb",
+          "stateRoot": "0xa969dbcb4d9e6db219df8944cffccbb4284c2ce43d8832201053b2de8a3ede47",
+          "receiptsRoot": "0x1e02ae91b17a6d5e929c02f274f290cdecec253268804371422d968b67150644",
+          "transactionsRoot": "0x099d53eeb348bdbf5ab70e7e33a7e97ae6258de6a3c2b1bdba3a37abc18a488f",
+          "timestamp": 1797523566
+        }
+      }
+    ],
+    "common": {
+      "height": 28,
+      "hash": "0x24c8a91a846c90067314965e782085a99e77baff60d8f20ac86f6ccbf39910eb",
+      "stateRoot": "0xa969dbcb4d9e6db219df8944cffccbb4284c2ce43d8832201053b2de8a3ede47",
+      "receiptsRoot": "0x1e02ae91b17a6d5e929c02f274f290cdecec253268804371422d968b67150644",
+      "transactionsRoot": "0x099d53eeb348bdbf5ab70e7e33a7e97ae6258de6a3c2b1bdba3a37abc18a488f",
+      "timestamp": 1797523566
+    },
+    "from": 1,
+    "through": 28,
+    "watched": [
+      "0x13b6bf87119c862c6ffa3cd4b30d4421d70fde94",
+      "0x3d8303ff09659adfe88be1c10851803af1e6b056"
+    ],
+    "proofs": 19,
+    "events": {
+      "BoardCommitted": 1,
+      "TransferSingle": 2,
+      "GovernanceEnabled": 1,
+      "FoundationBootstrapped": 1,
+      "ShareDepositoryBound": 1,
+      "FoundationActionExecuted": 3,
+      "TokenRegistered": 3,
+      "ExternalTokenListed": 3,
+      "ReserveUpdated": 3,
+      "HankoBatchProcessed": 1
+    }
+  },
+  "mesh": {
+    "chainId": 391337,
+    "gasLimit": 6000000,
+    "period": 30,
+    "checkedAt": 1797523576,
+    "matchingValidators": 4,
+    "peersPerNode": [
+      3,
+      3,
+      3,
+      3
+    ],
+    "validators": [
+      "0x3f721b3c13e5e893f910fbe6aa180b7d52b5cf46",
+      "0x681998e6364404b25778abb3456e301c6a5fac22",
+      "0x76e7603b2da07b77b4358171c21e8d8dc6553831",
+      "0xa501390f04c7ac77ec04d66b17cce17efc219eaa"
+    ],
+    "blocks": [
+      {
+        "height": 25,
+        "timestamp": 1797523476,
+        "hash": "0xb1baa3f300848f31b60b819feff5cdba2e17b27f8c60f37fcaa4d5a46776915b",
+        "stateRoot": "0xc7f86a4a0a7a4ccc51b697580b0c9f069ed27e0f8e090a784171223c5904ed82",
+        "parentHash": "0xdbb438ed0295adb82e116c7c91a767c29ad519ac81d05a3bc587cf61cbb98f55",
+        "gasUsed": 132132,
+        "txs": 1
+      },
+      {
+        "height": 26,
+        "timestamp": 1797523506,
+        "hash": "0x6e961d77da9ad249b34efc8b296e09deb5026f803aba44369f138beafe18fc73",
+        "stateRoot": "0x1b7d11002fd98e344a4bb7123db830664c5d8f6545c12d60832934022bb6c3ca",
+        "parentHash": "0xb1baa3f300848f31b60b819feff5cdba2e17b27f8c60f37fcaa4d5a46776915b",
+        "gasUsed": 132120,
+        "txs": 1
+      },
+      {
+        "height": 27,
+        "timestamp": 1797523536,
+        "hash": "0xcfa759ad9e3e27adac65d4059135aaadc283fc367aa5f4b395c55b1f90aeac24",
+        "stateRoot": "0x2af8d5c1e1366a8d4a8ab6618bcbe7b38a22983f463e8e964b46c71c6a8c744a",
+        "parentHash": "0x6e961d77da9ad249b34efc8b296e09deb5026f803aba44369f138beafe18fc73",
+        "gasUsed": 137799,
+        "txs": 3
+      },
+      {
+        "height": 28,
+        "timestamp": 1797523566,
+        "hash": "0x24c8a91a846c90067314965e782085a99e77baff60d8f20ac86f6ccbf39910eb",
+        "stateRoot": "0xa969dbcb4d9e6db219df8944cffccbb4284c2ce43d8832201053b2de8a3ede47",
+        "parentHash": "0xcfa759ad9e3e27adac65d4059135aaadc283fc367aa5f4b395c55b1f90aeac24",
+        "gasUsed": 335248,
+        "txs": 1
+      }
+    ],
+    "intervals": [
+      30,
+      30,
+      30
+    ]
+  }
+}

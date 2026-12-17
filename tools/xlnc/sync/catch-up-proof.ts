@@ -96,8 +96,7 @@ export function readAnchor(raw: unknown) {
   requireFact(stoppedMs > startedMs && stoppedMs - startedMs <= WINDOW_MS, 'BAD_ANCHOR_WINDOW');
   const age = stoppedMs / 1000 - head.timestamp;
   requireFact(head.number > 0 && age >= 0 && age <= 2 * BLOCK_PERIOD_SECONDS, 'BAD_ANCHOR_HEAD');
-  // While the JVM shuts down another block might arrive. At 12 s minimum spacing this
-  // upper bound includes one second of future timestamp tolerance at shutdown.
+  // Exclude every slot that could have arrived during shutdown, including 1 s of clock tolerance.
   const latestPossibleHeight = head.number + Math.floor((age + 1) / BLOCK_PERIOD_SECONDS);
   return { startedMs, stoppedMs, head, latestPossibleHeight, fingerprint: digest(a['fingerprint']) };
 }

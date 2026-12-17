@@ -25,7 +25,12 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [x] Pin the dedicated QBFT build, four test validators and 6M gas. Verify progress at 3/4, halt at 2/4 and convergence after recovery.
 - [x] Verify seven deployed contracts, binding, Foundation #1, board hash, shares and the cap on every deployment receipt.
 - [x] Start a fifth FULL node, stop it and check a real missed block against the validator roots. Reject short windows and empty load as full-day evidence.
-- [ ] Verify 7,200 saturated blocks in 86,400 seconds separately from full replay within 600 seconds including shutdown. The December 17 run starts at height 13 and fixes the target at 7,213. Its original collector checks the startup and final heads. Reconcile the intermediate target against the receipt chain separately.
+- [x] Launch four full validators at 30 seconds on one host. Verify 27 consecutive intervals, three mock assets, the [reserve and collateral transfers](docs/evidence/xlnc-20261217/payments-30.json) and 25 event proofs.
+- [x] Merge account, R2R and R2C credits into one owner-scoped stream with a durable cursor. Exercise late signatures, duplicate delivery, manual assignment, paused deposits and restart.
+- [x] Verify [two credits](docs/evidence/xlnc-20261217/credit-30.json) with a live XLNC observer and a fresh ledger. Check unassigned transfers, restart, signed tags, replay and exact balance.
+- [ ] Integrate continuous receipt and tag delivery with the hosted service. Keep unmatched operations pending. Preserve the existing guest ledger separately.
+- [ ] Verify 2,880 saturated 30-second blocks in 86,400 seconds and full replay within 600 seconds including shutdown. The separate December 17 experiment with 12-second blocks starts at height 13 and targets 7,213. Keep its measurements separate.
+- [ ] Keep C liquid. Verify a C-elected Foundation board and independent server keys with any three of four signatures. Test a separate operator bond, one replacement at a time, a successor commit and a seven-day exit delay subject to open disputes. No rotation is authorized by the read-only tool.
 - [ ] Measure initial join, missed cycles, disk growth, input-heavy blocks, state-heavy blocks and correlated exits on each supported device. Gate wallet activity on a fresh local full node.
 - [ ] Before a shared network, agree on independent validator hosts, Foundation board custody, admission, fee policy and a supported client release.
 

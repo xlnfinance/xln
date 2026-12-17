@@ -99,6 +99,25 @@ bun custody/operator.ts set SOL withdrawals=false --by alice --note "node upgrad
 
 ### When the journal stops
 
+### Incoming XLN payments
+
+`GET /api/incoming?after=0` is an authenticated EventSource stream for one owner.
+Each `deposit` event carries an opaque payment ID, `rail` (account, r2r or r2c),
+token ID, integer amount as a string, payer and original time in milliseconds.
+Save the numeric SSE ID after processing the event. The next request resumes
+after that ID. The browser's `Last-Event-ID` takes precedence over the query.
+Deduplicate by payment ID. Account frames and chain heights use separate clocks.
+
+A deposit enters the stream in the same database transaction that credits
+the owner. Unknown tags remain in the operator queue. A verified reserve
+payment retains the sender and encoded batch. A signed attribution or a
+manual assignment can name the owner once. Held deposits appear in Transfers
+and enter the stream only when credited. No receipt or tag signature is sent
+to other customers. The isolated XLNC exercise uses a fresh schema v5 ledger.
+The hosted schema v4 ledger must remain separate until cutover is verified.
+
+### Runtime journal
+
 The service credits XLN deposits and settles XLN withdrawals by reading every daemon frame in order. If it cannot read the next one, receipts may be missing, so it answers `JOURNAL_STOPPED` to everything except cancelling an order, and sends no new XLN payment. Payments already sent are still followed. `custody.stopped` in `/api/health` and the `journal.sync_failed` log line carry the reason. Work resumes by itself with the next frame that continues the ledger.
 
 - `CUSTODY_JOURNAL_NOT_READ_YET`: the daemon has not answered since the start. Check its address, its credentials and its log.

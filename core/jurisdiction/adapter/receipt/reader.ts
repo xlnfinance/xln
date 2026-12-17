@@ -14,7 +14,7 @@ import {
   type CanonicalRpcReceipt,
   type CanonicalReceiptMptProof,
 } from '../../machine/receipt-codec';
-import { ethereumHeaderHash } from '../rpc/state-anchor/rpc-header-hash';
+import { jurisdictionHeaderHash } from '../rpc/state-anchor/rpc-header-hash';
 
 type CanonicalRpcBlock = {
   number: number;
@@ -30,6 +30,7 @@ type CanonicalRpcBlock = {
 type RpcSend = (method: string, params: unknown[]) => Promise<unknown>;
 
 export type ReceiptReadProfile = {
+  chainId?: number;
   commitment?: 'ethereum-trie' | 'tron-complete-receipts';
   nativeRpc?: { chainId: number; rpcUrl: string; solidifiedThroughHeight: number };
   expectedParent?: {
@@ -91,6 +92,7 @@ const parseCanonicalBlock = (
   height: number,
   matchesWatchedBloom: (logsBloom: string) => boolean,
   withStateRoot: boolean,
+  chainId?: number,
 ): CanonicalRpcBlock => {
   if (!raw || typeof raw !== 'object') {
     throw new ReceiptAvailabilityError('J_RECEIPT_BLOCK_MISSING', String(height));
@@ -109,7 +111,7 @@ const parseCanonicalBlock = (
   // block hash. An RPC that zeroes the bloom to hide a DisputeStarted, or
   // swaps the root under a real hash, fails here instead of skipping a block.
   if (withStateRoot) {
-    const computed = ethereumHeaderHash(raw as Record<string, unknown>);
+    const computed = jurisdictionHeaderHash(raw as Record<string, unknown>, chainId);
     if (computed !== hash) throw new Error(`J_RECEIPT_HEADER_HASH_MISMATCH:${height}:${hash}:${computed}`);
   }
   if (!Array.isArray(block.transactions) || block.transactions.some(hash => typeof hash !== 'string')) {
@@ -134,6 +136,7 @@ const readCanonicalBlocks = async (
   concurrentChunks: 1 | 2 | 4 | 8,
   matchesWatchedBloom: (logsBloom: string) => boolean,
   withStateRoot: boolean,
+  chainId?: number,
   sendBatch?: RpcBatchSend,
 ): Promise<CanonicalRpcBlock[]> => {
   const calls = heights.map((height): RpcBatchCall => ({
@@ -149,7 +152,7 @@ const readCanonicalBlocks = async (
   return rawBlocks.map((raw, index) => {
     const height = heights[index];
     if (height === undefined) throw new Error(`J_RECEIPT_BATCH_LENGTH_MISMATCH:index=${index}`);
-    return parseCanonicalBlock(raw, height, matchesWatchedBloom, withStateRoot);
+    return parseCanonicalBlock(raw, height, matchesWatchedBloom, withStateRoot, chainId);
   });
 };
 
@@ -430,7 +433,7 @@ export const readAuthenticatedReceiptRange = async (
   const matchesWatchedBloom = createLogBloomMatcher([...addresses]);
   const withStateRoot = commitment === 'ethereum-trie';
   const rangeBlocks = await readCanonicalBlocks(
-    send, rangeHeights, concurrentChunks, matchesWatchedBloom, withStateRoot, sendBatch,
+    send, rangeHeights, concurrentChunks, matchesWatchedBloom, withStateRoot, profile.chainId, sendBatch,
   );
   assertContiguousBlocks(rangeBlocks, profile.expectedParent);
   const blocks = rangeBlocks.filter(block => block.number >= fromBlock);
@@ -451,17 +454,17 @@ export const readAuthenticatedReceiptRange = async (
   if (commitment === 'tron-complete-receipts') {
     await crossCheckTronLogs(send, fromBlock, toBlock, addresses, logs);
     const fenceBlocks = await readCanonicalBlocks(
-      send, rangeHeights, concurrentChunks, matchesWatchedBloom, withStateRoot, sendBatch,
+      send, rangeHeights, concurrentChunks, matchesWatchedBloom, withStateRoot, profile.chainId, sendBatch,
     );
     assertContiguousBlocks(fenceBlocks, profile.expectedParent);
     assertRangeFenceUnchanged(rangeBlocks, fenceBlocks);
   } else {
-    // Pass 1 already verified ethereumHeaderHash(header) === hash and continuous
+    // Pass 1 already verified jurisdictionHeaderHash(header) === hash and continuous
     // parentHash links from anchorHeight through toBlock. Re-reading only the
     // tip header authenticates the entire ancestor chain against post-receipt
     // reorgs without doubling header RPC traffic on catch-up and reload.
     const fenceTip = await readCanonicalBlocks(
-      send, [toBlock], 1, matchesWatchedBloom, true, sendBatch,
+      send, [toBlock], 1, matchesWatchedBloom, true, profile.chainId, sendBatch,
     );
     assertRangeFenceUnchanged([tipBlock], fenceTip);
   }

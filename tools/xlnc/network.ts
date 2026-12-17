@@ -28,7 +28,7 @@ type NodeIndex = ValidatorIndex | typeof OBSERVER;
 export const VALIDATOR_COUNT = VALIDATOR_INDEXES.length;
 export const QUORUM = Math.ceil((2 * VALIDATOR_COUNT) / 3);
 export const P2P_PORTS = [29451, 29452, 29453, 29454, 29455] as const;
-export const BLOCK_PERIOD_SECONDS = 12;
+export const BLOCK_PERIOD_SECONDS = 30;
 export const BESU_VERSION = 'besu/v25.9.0/';
 // Built from the two verified archives in ops/xlnc/client/build.sh. A stock Besu banner is identical.
 export const QBFT_MODULE_SHA256 = '341ed80718eda1a9d3d825e7ac344e79b31e327d500052e1a521b44fb53a02c3';

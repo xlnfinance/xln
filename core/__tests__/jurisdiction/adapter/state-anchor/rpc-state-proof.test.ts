@@ -90,6 +90,15 @@ describe('eth_getProof verification against an authenticated stateRoot', () => {
     expect(verified.storage.get(99n)).toBe(0n);
   });
 
+  test('binds reordered storage entries by slot and rejects a duplicate in place of a requested slot', async () => {
+    const response = await getProof(contract, [1n, 2n]);
+    const entries = response.storageProof as unknown[];
+    const verified = verifyGetProofResponse(stateRoot, contract, [2n, 1n], response);
+    expect([...verified.storage]).toEqual([[2n, 3n], [1n, 2n]]);
+    const duplicate = { ...response, storageProof: [entries[0], entries[0]] };
+    expect(() => verifyGetProofResponse(stateRoot, contract, [1n, 2n], duplicate)).toThrow('STATE_PROOF_STORAGE_KEY_MISMATCH');
+  });
+
   test('proves an externally owned balance and an absent account', async () => {
     const eoa = verifyGetProofResponse(stateRoot, deployer, [], await getProof(deployer, []));
     expect(eoa.account!.balance).toBe(await provider.getBalance(deployer, blockTag));

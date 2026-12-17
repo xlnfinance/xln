@@ -167,7 +167,7 @@ export const assertCertifiedBoardRegistryMatchesAnchor = async (input: {
   if (registry.finalizedJBlockHash.toLowerCase() !== String(input.authenticatedBlockHash).toLowerCase()) {
     raisePrefixedError('BOARD_ANCHOR', 'BLOCK_HASH_MISMATCH', `${registry.finalizedJHeight}:${registry.finalizedJBlockHash}:${input.authenticatedBlockHash}`);
   }
-  const stateRoot = await readHashBoundStateRoot(input.send, registry.finalizedJHeight, input.authenticatedBlockHash);
+  const stateRoot = await readHashBoundStateRoot(input.send, registry.finalizedJHeight, input.authenticatedBlockHash, input.jurisdiction.chainId);
   const anchor = await readCertifiedBoardAnchor({
     send: input.send,
     jurisdiction: input.jurisdiction,

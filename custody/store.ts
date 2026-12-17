@@ -20,13 +20,15 @@ export type BalanceRecord = {
 };
 
 type DepositRecord = {
+  rail: 'account' | 'r2r' | 'r2c';
+  creditSeq: number | null;
   eventKey: string;
   userId: string | null;
   tokenId: number;
   amountMinor: bigint;
   description: string;
   fromEntityId: string;
-  hashlock: string;
+  hashlock: string | null;
   frameHeight: number;
   createdAt: number;
   startedAtMs: number | null;
@@ -114,7 +116,7 @@ function xlnAsset(tokenId: number) {
 }
 
 /** Raised with every table change: an older ledger must be migrated on purpose, never opened as is. */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 export class CustodyStore {
   readonly db: Database;
@@ -178,12 +180,26 @@ export class CustodyStore {
         amount_minor TEXT NOT NULL,
         description TEXT NOT NULL,
         from_entity_id TEXT NOT NULL,
-        hashlock TEXT NOT NULL,
+        hashlock TEXT,
+        reserve_transfer TEXT,
+        attribution_hanko TEXT,
         frame_height INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
         started_at_ms INTEGER,
-        credited INTEGER NOT NULL DEFAULT 0
+        credited INTEGER NOT NULL DEFAULT 0,
+        credit_seq INTEGER,
+        UNIQUE(user_id, credit_seq),
+        CHECK ((hashlock IS NOT NULL) != (reserve_transfer IS NOT NULL)),
+        CHECK (attribution_hanko IS NULL OR reserve_transfer IS NOT NULL)
       );
+      -- A delayed tag or a listing change may credit an old payment after a newer one.
+      CREATE TRIGGER IF NOT EXISTS deposit_sequence AFTER UPDATE OF credited ON deposits
+      WHEN OLD.credited = 0 AND NEW.credited = 1
+      BEGIN
+        UPDATE deposits SET credit_seq =
+          (SELECT coalesce(max(credit_seq), 0) + 1 FROM deposits WHERE user_id = NEW.user_id)
+          WHERE event_key = NEW.event_key;
+      END;
       CREATE INDEX IF NOT EXISTS deposit_waiting
         ON deposits(token_id, length(amount_minor), amount_minor) WHERE credited = 0;
 
@@ -409,8 +425,8 @@ export class CustodyStore {
       .query<{ id: string; reason: string; event: string; created: number }, []>(
         `SELECT event_key AS id, 'DEPOSIT_OWNER_MISSING' AS reason, created_at AS created, json_object(
            'tokenId', token_id, 'amountMinor', amount_minor, 'description', description,
-           'fromEntityId', from_entity_id, 'hashlock', hashlock) AS event
-         FROM deposits WHERE credited = 0 AND user_id IS NULL ORDER BY frame_height, event_key`,
+           'fromEntityId', from_entity_id, 'hashlock', hashlock, 'reserve', json(reserve_transfer)) AS event
+         FROM deposits WHERE credited = 0 AND user_id IS NULL ORDER BY created_at, event_key`,
       )
       .all();
   }
@@ -885,29 +901,59 @@ export class CustodyStore {
     return row ? this.getWithdrawalById(row.id) : null;
   }
 
-  getRecentActivity(userId: string, limit = 20): ActivityRecord[] {
-    const depositRows = this.db
+  private deposits(userId: string, limit: number, after?: number) {
+    return this.db
       .query<
         {
+          rail: DepositRecord['rail'];
+          credit_seq: number | null;
           event_key: string;
           user_id: string | null;
           token_id: number;
           amount_minor: string;
           description: string;
           from_entity_id: string;
-          hashlock: string;
+          hashlock: string | null;
           frame_height: number;
           created_at: number;
           started_at_ms: number | null;
           credited: number;
         },
-        [string, number]
+        [string, number, number | null]
       >(
-        `SELECT event_key, user_id, token_id, amount_minor, description, from_entity_id, hashlock, frame_height, created_at, started_at_ms, credited
-         FROM deposits WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ?2`,
+        `SELECT event_key, user_id, token_id, amount_minor, description, from_entity_id, hashlock, frame_height, created_at, started_at_ms, credited, credit_seq,
+           CASE WHEN hashlock IS NOT NULL THEN 'account' ELSE json_extract(reserve_transfer, '$.kind') END AS rail
+         FROM deposits WHERE user_id = ?1 ${
+           after === undefined
+             ? 'AND ?3 IS NULL ORDER BY created_at DESC, event_key DESC LIMIT ?2'
+             : 'AND credit_seq > ?3 ORDER BY credit_seq LIMIT ?2'
+         }`,
       )
-      .all(userId, limit);
+      .all(userId, limit, after ?? null)
+      .map(row => ({
+        kind: 'deposit' as const,
+        rail: row.rail,
+        creditSeq: row.credit_seq,
+        eventKey: row.event_key,
+        userId: row.user_id,
+        tokenId: row.token_id,
+        amountMinor: toBigInt(row.amount_minor),
+        description: row.description,
+        fromEntityId: row.from_entity_id,
+        hashlock: row.hashlock,
+        frameHeight: row.frame_height,
+        createdAt: row.created_at,
+        startedAtMs: row.started_at_ms,
+        credited: row.credited === 1,
+      }));
+  }
 
+  incoming(userId: string, after: number) {
+    if (!Number.isSafeInteger(after) || after < 0) throw new Error('INVALID_DEPOSIT_CURSOR');
+    return this.deposits(userId, 64, after);
+  }
+
+  getRecentActivity(userId: string, limit = 20): ActivityRecord[] {
     const withdrawalRows = this.db
       .query<
         {
@@ -940,20 +986,7 @@ export class CustodyStore {
       .all(userId, limit);
 
     const activity: ActivityRecord[] = [
-      ...depositRows.map(row => ({
-        kind: 'deposit' as const,
-        eventKey: row.event_key,
-        userId: row.user_id,
-        tokenId: row.token_id,
-        amountMinor: toBigInt(row.amount_minor),
-        description: row.description,
-        fromEntityId: row.from_entity_id,
-        hashlock: row.hashlock,
-        frameHeight: row.frame_height,
-        createdAt: row.created_at,
-        startedAtMs: row.started_at_ms,
-        credited: row.credited === 1,
-      })),
+      ...this.deposits(userId, limit),
       ...withdrawalRows.map(row => ({
         kind: 'withdrawal' as const,
         id: row.id,

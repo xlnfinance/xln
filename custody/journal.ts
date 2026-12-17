@@ -212,6 +212,7 @@ export const applyJournalPage = (
   page: DaemonFrameReceiptResponse,
 ): void => {
   const apply = store.db.transaction(() => {
+    store.bind('deposit_recipient', custodyEntityId.toLowerCase());
     if (page.fromHeight !== journalHeight(store) + 1) throw new Error('CUSTODY_JOURNAL_CURSOR_CHANGED');
     // A daemon behind our cursor was restored from an older copy or is the wrong one.
     if (page.toHeight < page.fromHeight - 1) {

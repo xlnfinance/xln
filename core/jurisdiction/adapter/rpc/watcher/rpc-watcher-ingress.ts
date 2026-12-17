@@ -189,6 +189,7 @@ export const applyAuthenticatedWatcherRange = async (
       ...watchedTokens.map(token => token.address),
     ],
     {
+      chainId: request.services.chainId,
       commitment: request.services.mode === 'tron'
         ? 'tron-complete-receipts'
         : 'ethereum-trie',

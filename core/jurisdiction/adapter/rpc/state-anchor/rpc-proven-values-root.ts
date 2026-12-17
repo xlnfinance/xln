@@ -109,6 +109,7 @@ export const readEntityProvenValuesFromStorage = async (input: {
 }): Promise<StorageProvenValues> => {
   const entityId = provenValuesBytes32(input.entityId, 'entity');
   const base = await readDepositoryAnchorBase({
+    chainId: input.jurisdiction.chainId,
     send: input.send,
     depositoryAddress: String(input.jurisdiction.depositoryAddress ?? ''),
     blockNumber: input.blockNumber,

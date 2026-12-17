@@ -186,7 +186,7 @@ const quantity = (value: unknown, code: string): bigint => {
 
 /**
  * Binds one eth_getProof response to stateRoot. The response must cover exactly
- * the requested slots in order, and its summary fields must equal the proven
+ * the requested slots exactly once, and its summary fields must equal the proven
  * account; disagreement means the endpoint is inconsistent and is rejected.
  */
 export const verifyGetProofResponse = (
@@ -205,14 +205,22 @@ export const verifyGetProofResponse = (
 
   const entries = response.storageProof;
   if (!Array.isArray(entries) || entries.length !== slots.length) return fail('STORAGE_PROOF_COUNT');
+  // Besu enumerates keys independently of request order. Bind each proof to its
+  // requested trie path and preserve request order in the verified result.
+  const byKey = new Map<bigint, { value?: unknown; proof?: unknown }>();
+  for (const entry of entries) {
+    const key = quantity(entry?.key, 'STORAGE_KEY_SHAPE');
+    if (byKey.has(key)) return fail('STORAGE_KEY_MISMATCH');
+    byKey.set(key, entry);
+  }
   const storage = new Map<bigint, bigint>();
-  slots.forEach((slot, position) => {
-    const entry = entries[position] as { key?: unknown; value?: unknown; proof?: unknown } | undefined;
-    if (!entry || quantity(entry.key, 'STORAGE_KEY_SHAPE') !== slot) return fail('STORAGE_KEY_MISMATCH');
+  for (const slot of slots) {
+    const entry = byKey.get(slot);
+    if (!entry || storage.has(slot)) return fail('STORAGE_KEY_MISMATCH');
     const value = verifyStorageProof(proven.storageRoot, slot, proofList(entry.proof, 'STORAGE_PROOF_SHAPE'));
     if (quantity(entry.value, 'STORAGE_VALUE_SHAPE') !== value) fail('STORAGE_VALUE_MISMATCH');
     storage.set(slot, value);
-  });
+  }
   return { account, storage };
 };
 
@@ -246,12 +254,13 @@ export const readVerifiedGetProof = async (
   slots: readonly bigint[],
   blockNumber: number,
 ): Promise<VerifiedStateProof> => {
-  const params = [address, slots.map(slot => ethers.toBeHex(slot, 32)), ethers.toQuantity(blockNumber)];
+  const uniqueSlots = [...new Set(slots)];
+  const params = [address, uniqueSlots.map(slot => ethers.toBeHex(slot, 32)), ethers.toQuantity(blockNumber)];
   let response = (await send('eth_getProof', params)) as GetProofResponse;
   for (const delayMs of GET_PROOF_RETRY_DELAYS_MS) {
     if (!provesOtherStateRoot(stateRoot, response)) break;
     await new Promise(resolve => setTimeout(resolve, delayMs));
     response = (await send('eth_getProof', params)) as GetProofResponse;
   }
-  return verifyGetProofResponse(stateRoot, address, slots, response);
+  return verifyGetProofResponse(stateRoot, address, uniqueSlots, response);
 };

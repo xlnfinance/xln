@@ -45,7 +45,7 @@ cleanup() {
   set +e
   [[ -n $active ]] && stop stage 20 "$active"
   # Keep validators alive until the last in-flight receipt is confirmed.
-  [[ -n $loader ]] && stop loader 60 "$loader"
+  [[ -n $loader ]] && stop loader "$((5 * period))" "$loader"
   (( ${#nodes[@]} )) && stop jvm 30 "${nodes[@]}"
   df -Pk -- "$dir" >"$dir/filesystem-end.txt" || result=1
   du -sk -- "$dir" | tee "$dir/disk-kib.txt" || result=1
@@ -59,9 +59,9 @@ trap 'exit 130' INT
 # Readiness only. The observer independently checks the pinned identities, quorum and state.
 wait_blocks() {
   stage timeout -k 5 "$2" bun --no-env-file -e '
-    const [phase, root] = Bun.argv.slice(-2);
+    const [phase, root, count] = Bun.argv.slice(-3);
     // Two extra slots cover the maximum permitted staleness at the previous shutdown.
-    const floor = phase === "day" ? (await Bun.file(root + "/anchor.json").json()).tip.number + 7202 : 1;
+    const floor = phase === "day" ? (await Bun.file(root + "/anchor.json").json()).tip.number + Number(count) + 2 : 1;
     const read = tag => Promise.all([19451,19452,19453,19454].map(async port => {
       const res = await fetch("http://127.0.0.1:" + port, {
         method:"POST", redirect:"error", signal:AbortSignal.timeout(2500),
@@ -93,10 +93,16 @@ wait_blocks() {
       } catch (err) { console.error(err.message); }
       await Bun.sleep(2000);
     }
-  ' "$1" "$dir"
+  ' "$1" "$dir" "$day_blocks"
 }
 
 stage timeout -k 10 90 bun --no-env-file ./devnet.js init "$dir"
+period=$(bun --no-env-file -e '
+  const { blockperiodseconds } = (await Bun.file(Bun.argv.at(-1)).json()).config.qbft;
+  if (blockperiodseconds !== 30) throw Error("XLNC_DAY_WRONG_GENESIS");
+  console.log(blockperiodseconds);
+' "$dir/network/genesis.json")
+day_blocks=$((86400 / period))
 df -Pk -- "$dir" >"$dir/filesystem-start.txt"
 log "XLNC_VALIDATORS_START"
 for i in 1 2 3 4; do
@@ -104,15 +110,16 @@ for i in 1 2 3 4; do
   nodes+=("$!")
 done
 wait_blocks start 120
-stage timeout -k 10 180 bun --no-env-file ./deploy.js "$dir" >"$dir/deploy.log" 2>&1
+# Eight sequential deployment receipts plus headroom for RPC and final checks.
+stage timeout -k 10 "$((15 * period))" bun --no-env-file ./deploy.js "$dir" >"$dir/deploy.log" 2>&1
 log "XLNC_LOAD_START"
-bun --no-env-file ./load.js "$dir" 7360 >"$dir/load.log" 2>&1 &
+bun --no-env-file ./load.js "$dir" "$((25 * 3600 / period))" >"$dir/load.log" 2>&1 &
 loader=$!
 wait_blocks warm 180
 stage bun --no-env-file ./catch-up.js anchor "$dir" >"$dir/anchor.json"
 log "XLNC_OBSERVER_OFFLINE"
 if [[ $mode == smoke ]]; then
-  stage sleep 36
+  stage sleep "$((3 * period))"
   stage bun --no-env-file ./catch-up.js smoke "$dir" >"$dir/smoke.json"
   stage bun --no-env-file -e '
     const r = await Bun.file(Bun.argv.at(-1)).json();
@@ -128,10 +135,11 @@ wait_blocks day 1080
 log "XLNC_DAY_START"
 stage bun --no-env-file ./catch-up.js day "$dir" >"$dir/day.json"
 stage bun --no-env-file -e '
-  const r = await Bun.file(Bun.argv.at(-1)).json();
-  if (r.mode !== "day" || r.fullGasDay !== true || r.fullDay !== true ||
-      !(r.backlog >= 7200 && r.offlineMs >= 86400000 && r.elapsedMs > 0 && r.elapsedMs <= 600000))
+  const [period, file] = Bun.argv.slice(-2);
+  const r = await Bun.file(file).json();
+  if (r.blockPeriodSeconds !== Number(period) || r.mode !== "day" || r.fullGasDay !== true || r.fullDay !== true ||
+      !(r.backlog >= 86400 / r.blockPeriodSeconds && r.offlineMs >= 86400000 && r.elapsedMs > 0 && r.elapsedMs <= 600000))
     throw Error("XLNC_DAY_INCOMPLETE");
   console.log(JSON.stringify(r));
   if (r.interval.onSchedule !== true) throw Error("XLNC_MISSED_DAY_SLOT:" + r.interval.seconds);
-' "$dir/day.json"
+' "$period" "$dir/day.json"
