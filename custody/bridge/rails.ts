@@ -442,8 +442,8 @@ export class Rails {
 
   /** Operator decision for a final payment without an owner, for example a missing memo or reference. */
   assign(id: string, owner: string) {
-    // The journal names its deposits `deposit:HEIGHT:LOG`. A native id is a JSON list.
-    if (id.startsWith('deposit:')) return this.store.assignDeposit(id, owner);
+    // A native id is a JSON list. Every other id names a deposit of the XLN journal.
+    if (!id.startsWith('[')) return this.store.assignDeposit(id, owner);
     if (!this.store.userExists(owner)) throw new Error('UNKNOWN_OWNER');
     return this.db
       .transaction(() => {

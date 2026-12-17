@@ -10,6 +10,9 @@ type Payment = Omit<Deposit, 'owner'> & { owner?: string };
 import { bridgeConfig } from '../bridge/bridge-config';
 import { Bridge } from '../bridge/bridge-api';
 import { reconcile } from '../reconcile';
+import { recordReserveTransfer } from '../onchain/ledger';
+import { reserveDepositFixture } from '../onchain/attribution.fixture';
+import { operate } from '../operator';
 import { atoms, getAsset } from '../bridge/markets';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -490,4 +493,23 @@ describe('Bridge modes', () => {
     expect(atoms('0.000000000000000000000001', getAsset('NEAR'))).toEqual(1n);
     store.close();
   });
+});
+
+test('the operator assigns every deposit that `unmatched` lists, an untagged on-chain one included', async () => {
+  const store = new CustodyStore(':memory:');
+  const network: Network = {
+    address: async () => ({ address: 'a', memo: '', confirmations: 2 }),
+    poll: async cursor => ({ networks: {}, offline: [], cursor, events: [] }),
+    submit: async transfer => ({ id: transfer.id, status: 'pending' }),
+  };
+  const rails = new Rails(store, bridgeConfig({ BRIDGE_NATIVE_SOCKET: '/tmp/unused', BRIDGE_NATIVE_ASSETS: 'BTC' }), network);
+  const { userId } = store.openWalletSession('0x' + '51'.repeat(20), 'token');
+  const { transfer } = await reserveDepositFixture(userId, 'untagged');
+  recordReserveTransfer(store, transfer);
+
+  const [listed] = operate(rails, ['unmatched']) as { id: string }[];
+  operate(rails, ['assign', listed!.id, userId]);
+
+  expect(store.getBalanceAmount(userId, transfer.tokenId)).toBe(transfer.amountMinor);
+  expect(operate(rails, ['unmatched'])).toEqual([]);
 });
