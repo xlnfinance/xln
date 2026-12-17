@@ -2,6 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Wallet, getBytes } from 'ethers';
+import { verifyProfileSignature } from '../../../entity/profile/profile-signing';
+import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
+import { verifyDuringHubStartup } from '../../../node/orchestrator/hub/node/profile-verifier';
 import type { Profile } from '../../../entity/profile';
 import { relayRoute as productionRelayRoute } from '../../../node/network/relay/router';
 import {
@@ -846,6 +849,42 @@ describe('relay-router gossip fanout', () => {
       type: 'error',
       error: 'Hello challenge missing, expired, or already consumed',
     });
+  });
+
+  test('a verifier HTTP 500 rejects the profile without blaming its signer or retrying the response', async () => {
+    const store = createRelayStore(SERVER_RUNTIME_ID);
+    let calls = 0;
+    const profile = buildProfile(ENTITY_A, RUNTIME_A, KEY_A);
+    const service = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      fetch: async () => ++calls === 1
+        ? new Response('private verifier diagnostic', { status: 500 })
+        : Response.json(await verifyProfileSignature(profile)),
+    });
+    try {
+      const authority = new DaemonControlClient({ baseUrl: service.url.origin });
+      const config = {
+        store, localRuntimeId: SERVER_RUNTIME_ID, send: () => {},
+        verifyProfile: (profile: Profile) => verifyDuringHubStartup(() => authority.verifyProfile(profile), () => true),
+      };
+      const ws: FakeWs = { label: 'A' };
+      await relayRoute(config, ws, signedHello(RUNTIME_A, SEED_A, KEY_A));
+      const announce = (id: string) => relayRoute(config, ws, {
+        type: 'gossip_announce', id, from: RUNTIME_A, fromEncryptionPubKey: KEY_A, to: SERVER_RUNTIME_ID,
+        payload: { profiles: [profile], jurisdictions: [] },
+      });
+      await announce('outage');
+      expect(calls).toBe(1);
+      expect(store.gossipProfiles.size).toBe(0);
+      const errors = store.debugEvents.filter(event => event.event === 'error');
+      expect(errors.map(event => event.reason)).toEqual(['GOSSIP_PROFILE_AUTHORITY_UNAVAILABLE']);
+      expect(errors[0]?.details).toMatchObject({ message: 'PROFILE_AUTHORITY_HTTP:500' });
+      await announce('recovered');
+      expect(calls).toBe(2);
+      expect(store.gossipProfiles.size).toBe(1);
+    } finally {
+      service.stop(true);
+    }
   });
 
   test('drops unsigned gossip profiles when no verifier override is installed', async () => {

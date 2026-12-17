@@ -37,7 +37,7 @@ import {
 import { decodeGossipProfileBatchRequest } from '../p2p/gossip/profile-batch';
 import { countOp } from '../../../support/performance/op-counters';
 import { classifyWebSocketSendResult } from '../websocket-send-result';
-import { ProfileAuthorityUnavailableError } from './profile-authority-error';
+import { ProfileAuthorityHttpError, ProfileAuthorityUnavailableError } from './profile-authority-error';
 
 const SOCKET_RUNTIME_ID = Symbol.for('xln.relay.socketRuntimeId');
 const SOCKET_DUPLICATE_CLOSING = Symbol.for('xln.relay.duplicateClosing');
@@ -438,7 +438,7 @@ const storeAnnouncedProfiles = async (
         config.onGossipStore?.(normalized);
       }
     } catch (error) {
-      const authorityUnavailable = error instanceof ProfileAuthorityUnavailableError;
+      const authorityUnavailable = error instanceof ProfileAuthorityUnavailableError || error instanceof ProfileAuthorityHttpError;
       if (authorityUnavailable) result.droppedAuthorityUnavailable += 1;
       else result.droppedMalformed += 1;
       pushDebugEvent(config.store, {

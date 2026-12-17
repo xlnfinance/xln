@@ -18,7 +18,7 @@ import { canonicalEntitySeed, importEntity } from '../../runtime/registration/en
 import { parseProfile, type DecodedProfile, type Profile } from '../../entity/profile';
 import { computeProfileRouteHash, type ProfileVerifyResult } from '../../entity/profile/profile-signing';
 import { encodeBinaryPayload } from '../../protocol/serialization/binary-codec';
-import { ProfileAuthorityUnavailableError } from '../network/relay/profile-authority-error';
+import { ProfileAuthorityHttpError, ProfileAuthorityUnavailableError } from '../network/relay/profile-authority-error';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const WAIT_POLL_MS = 100;
@@ -326,7 +326,7 @@ const fetchAndReadControlResponse = async (
   init: RequestInit,
   timeoutMs: number,
   label: string,
-  onTransportError?: (error: unknown) => never,
+  profileAuthority?: string,
 ): Promise<unknown> => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(`${label} timed out after ${timeoutMs}ms`), timeoutMs);
@@ -335,12 +335,15 @@ const fetchAndReadControlResponse = async (
     try {
       response = await fetch(url, { ...init, signal: controller.signal });
     } catch (error) {
-      if (onTransportError) onTransportError(error);
+      if (profileAuthority && error instanceof Error && 'code' in error &&
+          (error.code === 'ECONNREFUSED' || error.code === 'ECONNRESET')) {
+        throw new ProfileAuthorityUnavailableError(profileAuthority, error.code, error);
+      }
       throw error;
     }
     // Keep AbortController active until the full response body is read so a
     // stalled peer that flushes headers cannot hang profile verification forever.
-    return await readControlResponse(response);
+    return await readControlResponse(response, profileAuthority !== undefined);
   } finally {
     clearTimeout(timer);
   }
@@ -367,8 +370,9 @@ export const deriveManagedEntityIdentity = (config: ManagedEntityConfig): Manage
   };
 };
 
-const readControlResponse = async (response: Response): Promise<unknown> => {
+const readControlResponse = async (response: Response, verifyingProfile: boolean): Promise<unknown> => {
   const raw = await response.text();
+  if (verifyingProfile && response.status >= 500) throw new ProfileAuthorityHttpError(response.status);
   if (!response.ok) {
     throw new Error(responseErrorMessage(raw, `${response.status} ${response.statusText}`));
   }
@@ -428,15 +432,7 @@ export class DaemonControlClient {
       },
       this.timeoutMs,
       'POST /api/control/gossip/verify-profile',
-      error => {
-        // Only a connection that was refused or dropped before any response is an
-        // authority outage (a hub restart drops in-flight requests with ECONNRESET).
-        // HTTP auth, registry/schema corruption and route-hash failures below remain errors.
-        if (error instanceof Error && 'code' in error && (error.code === 'ECONNREFUSED' || error.code === 'ECONNRESET')) {
-          throw new ProfileAuthorityUnavailableError(this.baseUrl, error.code, error);
-        }
-        throw error;
-      },
+      this.baseUrl,
     );
     const value = requireBoundaryRecord(rawValue, 'CONTROL_PROFILE_VERIFICATION_INVALID');
     requireExactBoundaryKeys(

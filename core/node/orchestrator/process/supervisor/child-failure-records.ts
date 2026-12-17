@@ -119,20 +119,26 @@ const persistManagedChildFatalReport = (
 
 const MANAGED_CHILD_ERROR_LINE_MAX = 8_192;
 const MANAGED_CHILD_ERROR_MESSAGE_MAX = 2_000;
+// The reducer writes error first, then stack. A clipped stack breaks JSON parsing.
+// Keep only a complete, known code at that boundary, never the rest of a partial record.
+const clippedApplyError = /^\s*\{\s*"error"\s*:\s*"(RUNTIME_ENTITY_INPUT_APPLY_FAILED|RUNTIME_CROSS_J_ATOMIC_ACCOUNT_INPUT_COUNT_INVALID|CROSS_J_PULL_CLOSE_PROPOSAL_FAILED)(?=[:"])/;
 
 const captureManagedChildErrorLine = (deps: ChildFailureRecordDeps, child: RecoverableChild, line: string): void => {
   // One oversized child stderr record must not crash the orchestrator: the
   // previous path threw DEBUG_EVENT_TOO_LARGE out of the stream handler and
   // took down the whole mesh mid-E2E.
-  const boundedLine = line.length > MANAGED_CHILD_ERROR_LINE_MAX
-    ? line.slice(0, MANAGED_CHILD_ERROR_LINE_MAX)
-    : line;
+  const truncated = line.length > MANAGED_CHILD_ERROR_LINE_MAX;
+  const boundedLine = line.slice(0, MANAGED_CHILD_ERROR_LINE_MAX);
   const match = boundedLine.match(/^\[ERROR\]\[([^\]]+)\]\s+([^\s{]+)/);
   if (!match) return;
   const [, scope = 'runtime', phase = 'MANAGED_CHILD_ERROR'] = match;
   const jsonStart = boundedLine.indexOf('{', match[0].length);
   let structuredError = '';
-  if (jsonStart >= 0) {
+  if (truncated) {
+    if (scope === 'runtime' && phase === 'apply_input.failed') {
+      structuredError = clippedApplyError.exec(boundedLine.slice(match[0].length))?.[1] ?? '';
+    }
+  } else if (jsonStart >= 0) {
     try {
       const parsed = requireBoundaryRecord(JSON.parse(boundedLine.slice(jsonStart)), 'MANAGED_CHILD_ERROR_JSON_INVALID');
       const error = parsed['error'];
@@ -147,7 +153,7 @@ const captureManagedChildErrorLine = (deps: ChildFailureRecordDeps, child: Recov
     pushManagedChildIncident(deps, child, normalizeRuntimeFailureCode(message), message, {
       scope,
       phase,
-      truncated: line.length > MANAGED_CHILD_ERROR_LINE_MAX,
+      truncated,
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

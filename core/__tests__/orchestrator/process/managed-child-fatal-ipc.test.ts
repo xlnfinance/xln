@@ -9,12 +9,76 @@ import {
 } from '../../../node/orchestrator/process/managed-child-fatal-ipc';
 import { openRelayIncidentJournal } from '../../../node/network/relay/incident-journal';
 import { createRelayStore, pushDebugEvent } from '../../../node/network/relay/store';
+import type { MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
+import { createChildFailureRecords } from '../../../node/orchestrator/process/supervisor/child-failure-records';
+import { safeStringify } from '../../../protocol/serialization';
+import { RuntimeEntityInputApplyError } from '../../../runtime/admit/entity-input-contract';
 
 const fixture = join(import.meta.dir, '../../fixtures/process/managed-child-fatal-ipc-child.ts');
 const tempPaths: string[] = [];
 
 afterEach(() => {
   for (const path of tempPaths.splice(0)) rmSync(path, { recursive: true, force: true });
+});
+
+const captureRuntimeLog = (relayStore: ReturnType<typeof createRelayStore>) => {
+  const marketMakerChild: MarketMakerChild = {
+    name: 'MM', seed: '', authSeed: '', signerLabel: 'mm-1', apiPort: 0, publicPort: 0, dbPath: '',
+    proc: null, startedAt: null, exitedAt: null, exitCode: null, exitSignal: null, restartTimer: null,
+    restartCount: 0, recoveryInProgress: false, failureCounts: {}, lastStartupPhase: null,
+    lastHealth: { runtimeId: 'runtime-1' }, lastInfo: null, recentStdout: [], recentStderr: [],
+  };
+  const records = createChildFailureRecords({
+    relayStore, marketMakerChild, managedChildFatalRoot: new Map(), persistedRuntimeHaltFingerprints: new Set(),
+    childDiagnosticsDir: '', orchestratorCodeFingerprint: null,
+    resetState: { inProgress: false, lastError: null, startedAt: null, completedAt: null, failedAt: null },
+  });
+  return (payload: object) => records.captureManagedChildErrorLine(
+    marketMakerChild, `[ERROR][runtime] apply_input.failed ${safeStringify(payload)}`,
+  );
+};
+
+test('truncated runtime errors retain only an exact leading code', () => {
+  const store = createRelayStore('bounded-child-log');
+  const capture = captureRuntimeLog(store);
+  const stack = 'x'.repeat(9_000);
+  const code = 'RUNTIME_ENTITY_INPUT_APPLY_FAILED';
+  capture({ error: `${code}:private-detail`, stack });
+  capture({ error: 'CROSS_J_PULL_CLOSE_PROPOSAL_FAILED:private-detail', stack });
+  capture({ error: 'RUNTIME_CROSS_J_ATOMIC_ACCOUNT_INPUT_COUNT_INVALID:private-detail', stack });
+  capture({ error: `${code}_PRIVATE:private-detail`, stack });
+  capture({ payload: { error: code }, stack });
+  capture({ before: stack, error: code });
+  expect(store.debugEvents.map(event => event.reason)).toEqual([
+    code, 'CROSS_J_PULL_CLOSE_PROPOSAL_FAILED', 'RUNTIME_CROSS_J_ATOMIC_ACCOUNT_INPUT_COUNT_INVALID',
+    'APPLY_INPUT_FAILED', 'APPLY_INPUT_FAILED', 'APPLY_INPUT_FAILED',
+  ]);
+  expect(safeStringify(store.debugEvents)).not.toContain('private-detail');
+});
+
+test('the supervisor journals a long apply failure under the same relay incident as a short one', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xln-child-log-'));
+  tempPaths.push(root);
+  const path = join(root, 'incidents.jsonl');
+  const journal = openRelayIncidentJournal(path);
+  const store = createRelayStore('child-log', { incidentSink: row => journal.record(row) });
+  const capture = captureRuntimeLog(store);
+  const error = new RuntimeEntityInputApplyError(
+    { entityId: `0x${'11'.repeat(32)}`, signerId: `0x${'22'.repeat(20)}` },
+    false, new Error('CROSS_J_PULL_CLOSE_PROPOSAL_FAILED: Cross-j source close deadline exceeded'),
+  );
+  capture({ error: error.message });
+  capture({ error: error.message, stack: 'x'.repeat(9_000) });
+  expect(store.debugEvents.map(event => event.details)).toMatchObject([
+    { truncated: false, message: error.message },
+    { truncated: true, message: 'RUNTIME_ENTITY_INPUT_APPLY_FAILED' },
+  ]);
+  const { incidents } = openRelayIncidentJournal(path);
+  expect(incidents).toHaveLength(1);
+  expect(incidents[0]).toMatchObject({
+    code: 'RUNTIME_ENTITY_INPUT_APPLY_FAILED', count: 2, runtimeId: 'runtime-1',
+    message: 'RUNTIME_ENTITY_INPUT_APPLY_FAILED',
+  });
 });
 
 test('fatal report parser accepts only bounded allowlisted metadata', () => {

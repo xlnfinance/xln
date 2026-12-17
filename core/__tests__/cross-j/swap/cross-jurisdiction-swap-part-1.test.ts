@@ -9,7 +9,7 @@ import { computeCanonicalEntityConsensusStateHash } from '../../../entity/consen
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import { createTestJReplica } from '../../helpers/j-replica';
 
-import { applyEntityInput } from '../../../entity/consensus/index';
+import { applyEntityInput, mergeEntityInputs } from '../../../entity/consensus/index';
 
 import {
   appendDefaultProposerCrossJMaterializations,
@@ -78,6 +78,7 @@ import { verifyHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
 import { signEntityHashes } from '../../../hanko/signing';
 
 import { applyMergedEntityInputs } from '../../../runtime/mempool/entity-inputs';
+import { admitAtomicCrossJAccountInputs, markPotentialAtomicCrossJInputPairs } from '../../../runtime/frame/cross-j/atomic-admission';
 
 import {
   selectPotentialCrossJAccountInputPairs,
@@ -403,7 +404,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     return { env, state, sourceUser, sourceHub, targetHub, sourceSigner, buildRoute };
   };
 
-  test('cross-j close proposals are accepted only as one exact source+target cohort', () => {
+  test('cross-j close proposals are accepted only as one exact source+target cohort', async () => {
     const env = createEmptyEnv('cross-j-close-cohort');
     env.state.timestamp = 10_000;
     env.quietRuntimeLogs = true;
@@ -465,6 +466,7 @@ describe('cross-jurisdiction hashledger swap', () => {
             fromEntityId,
             toEntityId: entityId,
             domain: account.state.domain,
+            disputeConfig: account.state.disputeConfig,
             proposal: {
               frame: {
                 ...account.currentFrame,
@@ -517,6 +519,52 @@ describe('cross-jurisdiction hashledger swap', () => {
     );
     expect(selectPotentialCrossJAccountInputPairs([sourceInput, mismatchedTarget])).toEqual([]);
     expect(selectMatchedCrossJAccountInputPairs(env, [sourceInput, mismatchedTarget]).inputs).toEqual([]);
+
+    // Three unrelated ACKs for either recipient must survive once, outside the atomic pair.
+    const legs = [sourceInput, targetInput].map(input => ({ ...input, from: addr('f0') }));
+    const roots = () => [...env.state.eReplicas.values()].map(({ state }) =>
+      [computeCanonicalEntityConsensusStateHash(state), state.accounts.rootHash()]);
+    const before = roots();
+    for (const leg of legs) {
+      const jurisdiction = leg.entityId === sourceUser ? sourceJ : targetJ;
+      const acks = ['a1', 'a2', 'a3'].map((byte): EntityTx => {
+        const fromEntityId = entity(byte);
+        const { domain, disputeConfig } = makeAccount(fromEntityId, leg.entityId, jurisdiction).state;
+        return { type: 'accountInput', data: {
+          kind: 'ack', fromEntityId, toEntityId: leg.entityId, domain, disputeConfig,
+          ack: { height: 1, frameHash: secret(byte) },
+        } };
+      });
+      const separate = [...legs, ...acks.map(tx => ({ ...leg, entityTxs: [tx] }))];
+      const isolated = mergeEntityInputs(markPotentialAtomicCrossJInputPairs(separate));
+      const split = admitAtomicCrossJAccountInputs(env, isolated, false);
+      expect(split.pairs).toMatchObject([{ sourceInputIndex: 0, targetInputIndex: 1 }]);
+      expect(split.inputs.map(input => input.entityTxs)).toEqual([sourceInput.entityTxs, targetInput.entityTxs, acks]);
+
+      // A sender can also deliver all four in one envelope. Reject both legs before staging.
+      const packed = legs.map(input => input === leg
+        ? { ...leg, entityTxs: [...(leg.entityTxs ?? []), ...acks] } : input);
+      const merged = mergeEntityInputs(markPotentialAtomicCrossJInputPairs(packed));
+      const admitted = admitAtomicCrossJAccountInputs(env, merged, false);
+      expect(admitted.pairs).toHaveLength(1);
+      const rejected = await applyMergedEntityInputs(env, admitted.inputs, [], {
+        isReplay: false, routingDeps: makeLocalCrossJRoutingDeps(),
+        beforeEntityApply: () => { throw new Error('OVERSIZED_ATOMIC_LEG_STAGED'); },
+      });
+      const code = 'CROSS_J_ACCOUNT_PAIR_PROTOCOL_REJECTED';
+      expect(rejected.rejectedAtomicPairs).toMatchObject([{
+        code, inputIndexes: [0, 1],
+        detail: expect.stringContaining(`RUNTIME_CROSS_J_ATOMIC_ACCOUNT_INPUT_COUNT_INVALID:${leg.entityId}:4`),
+      }]);
+      expect(rejected.inputOutcomes).toEqual([0, 1].map(inputIndex => ({
+        inputIndex, outcome: { kind: 'rejected', code }, entityFrameCommitted: false, committedAccountFrames: [],
+      })));
+      expect(rejected.appliedEntityInputs).toEqual([]);
+      expect(rejected.entityOutbox).toEqual([]);
+      expect(rejected.jOutbox).toEqual([]);
+      expect(rejected.deferredEntityInputs).toEqual([{ ...leg, entityTxs: acks }]);
+      expect(roots()).toEqual(before);
+    }
   });
 
   test('source hub materializes cross-j commitments once and validators replay them under different seeds', async () => {

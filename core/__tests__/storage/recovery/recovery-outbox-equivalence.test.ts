@@ -2,7 +2,15 @@ import { createEmptyEnv } from '../../../runtime';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { localOutputIncludedIn, retireAppliedLocalOutputs } from '../../../runtime/delivery/local-outbox';
 import { buildPendingNetworkOutputs } from '../../../runtime/delivery/pending';
-import { makeAccount } from '../../helpers/cross-j';
+import {
+  addReplica, addr, entity, installJurisdictions, makeAccount, makeJurisdiction,
+  makeState, openWritableEntityAccounts, registerTestSigner,
+} from '../../helpers/cross-j';
+import { prepareLocallyAuthoredEntityTxs } from '../../../entity/command';
+import { generateLazyEntityId } from '../../../entity/factory';
+import { applyEntityInput } from '../../../entity/consensus';
+import { accountInputProposal } from '../../../account/consensus/flush';
+import { verifyHankoForHash } from '../../../hanko/signing';
 import type { EntityInput } from '../../../entity/types';
 import type { EntityTx } from '../../../types/entity-tx';
 import { describe, expect, test } from 'bun:test';
@@ -97,6 +105,79 @@ test('a proposal reissued before a retained row must merge in its original slot 
       .toThrow('RECOVERY_JOURNAL_OUTBOX_HASH_MISMATCH');
   }
 });
+
+// Synthetic incident shapes. No historical WAL contents are assumed.
+const signedReissue = async (height: number, count: number, index: number) => {
+  const env = createEmptyEnv('signed-outbox-reissue');
+  env.state.height = height - 1;
+  env.state.timestamp = 1_000;
+  const chainId = 31_337;
+  const jurisdiction = makeJurisdiction('OutboxReissue', chainId, '91', '92');
+  installJurisdictions(env, jurisdiction);
+  const signerId = registerTestSigner(env, 'signed-outbox-reissue');
+  const entityId = generateLazyEntityId([signerId], 1n).toLowerCase();
+  const state = makeState(entityId, signerId, jurisdiction);
+  state.profile.isHub = true;
+  const accounts = openWritableEntityAccounts(state);
+  const peers = Array.from({ length: count }, (_, i) => entity((24 + i).toString(16)));
+  const domain = { chainId, depositoryAddress: jurisdiction.depositoryAddress };
+  for (const peer of peers) accounts.set(peer, makeAccount(entityId, peer, domain));
+  state.accounts = accounts.sealCandidate();
+  addReplica(env, state, signerId);
+
+  const commit = async (entityTxs: EntityTx[]): Promise<RoutedEntityInput[]> => {
+    const key = `${entityId}:${signerId}`;
+    const source = env.state.eReplicas.get(key)!;
+    const { timestamp } = env.state;
+    const result = await applyEntityInput(env, source, { entityId, signerId, entityTxs });
+    expect(result.outcome.kind).toBe('committed');
+    env.state.eReplicas.set(key, result.workingReplica);
+    const proposals = result.outputs.filter(row => row.entityTxs?.[0]?.type === 'accountInput');
+    for (const row of proposals) {
+      const tx = row.entityTxs?.[0];
+      const issued = tx?.type === 'accountInput' && accountInputProposal(tx.data);
+      if (!issued || !issued.frameHanko) throw new Error('Expected a signed Account proposal');
+      const proof = await verifyHankoForHash(issued.frameHanko, issued.frame.stateHash, entityId, env, { allowPreviousBoard: false });
+      expect(proof.valid).toBe(true);
+    }
+    return proposals.map(row => ({
+      ...row, runtimeId: addr('a8'), signerId: addr('45'), sourceRuntimeFrame: { height: env.state.height, timestamp },
+    }));
+  };
+  const prior = await commit(prepareLocallyAuthoredEntityTxs(env, state, signerId, peers.map(counterpartyEntityId => ({
+    type: 'extendCredit', data: { counterpartyEntityId, tokenId: 1, amount: 25n },
+  }))));
+  expect(prior).toHaveLength(count);
+  env.state.height = height;
+  env.state.timestamp++;
+  const issued = await commit([{
+    type: 'proposeAccountsNow', data: { version: 1, proposerSignerId: signerId, counterparties: [prior[index]!.entityId] },
+  }]);
+  expect(issued).toHaveLength(1);
+  return { prior, issued };
+};
+
+for (const [height, count, index] of [[212, 21, 5], [221, 12, 7]] as const) {
+  test(`signed outbox replay at height ${height} keeps row ${index} of ${count} in place`, async () => {
+    const live = await signedReissue(height, count, index);
+    const recorded = buildPendingNetworkOutputs([...live.prior, ...live.issued]);
+    expect(recorded).toHaveLength(count);
+    expect(recorded[index]?.sourceRuntimeFrame?.height).toBe(height);
+    const { commitment, rows } = prepareRuntimeOutputRows(height, recorded);
+    const { prior, issued } = await signedReissue(height, count, index);
+    // Dropping the prior slot and appending the retry preserves the count but changes the digest.
+    const misplaced = buildPendingNetworkOutputs([...prior.filter((_, i) => i !== index), ...issued]);
+    expect(misplaced).toHaveLength(count);
+    expect(() => assertRecoveryOutboxMatches(recorded, misplaced, commitment, height)).toThrow(
+      new RegExp(`RECOVERY_JOURNAL_OUTBOX_HASH_MISMATCH:height=${height}:.*"firstDifferentIndex":${index}[,}]`),
+    );
+    const retained = selectRetainedRecoveryOutbox(prior, recorded, height);
+    expect(retained[index]).toBe(prior[index]);
+    const replay = buildPendingNetworkOutputs([...retained, ...issued]);
+    assertRecoveryOutboxMatches(recorded, replay, commitment, height);
+    expect(prepareRuntimeOutputRows(height, replay).rows).toEqual(rows);
+  });
+}
 
 test('reissue keeps its verified slot when other proposals retire in the same frame', () => {
   const first = proposal('1b', 7);

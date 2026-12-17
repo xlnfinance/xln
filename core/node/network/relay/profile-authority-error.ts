@@ -5,3 +5,11 @@ export class ProfileAuthorityUnavailableError extends Error {
     this.name = 'ProfileAuthorityUnavailableError';
   }
 }
+
+/** A server response is final for this announcement. Do not log the control service's response body. */
+export class ProfileAuthorityHttpError extends Error {
+  constructor(status: number) {
+    super(`PROFILE_AUTHORITY_HTTP:${status}`);
+    this.name = 'ProfileAuthorityHttpError';
+  }
+}
