@@ -2,10 +2,9 @@ import { observeTourPayment } from '../../tour/observations';
 import { useReceipts } from './receipt-state';
 import { routeTimings } from './route-timings';
 import { PAYMENT_FAILED_DETAIL } from './movement-projection';
-import type { RuntimeNotificationPage } from '@xln/core/node/api/runtime-adapter/read/notification-feed';
 import {
 	createPaymentTerminalMonitor,
-	PAYMENT_TERMINAL_EVENT_NAMES,
+	readTerminalPage,
 	sharedPaymentTerminalCursorStore,
 	sharedPaymentTerminalSeenEventStore,
 	type PaymentTerminalReadRequest,
@@ -30,13 +29,7 @@ async function readReceipts(request: PaymentTerminalReadRequest): Promise<Paymen
 	if (normalizeId(adapter.runtimeId) !== request.runtimeId) {
 		throw new Error(`PAYMENT_TERMINAL_ADAPTER_MISMATCH:${request.runtimeId}`);
 	}
-	const response = await adapter.read<RuntimeNotificationPage>('notification-feed', {
-		fromHeight: request.fromHeight,
-		toHeight: request.toHeight,
-		limit: 500,
-		entityId: request.entityId,
-		eventNames: [...PAYMENT_TERMINAL_EVENT_NAMES, 'HtlcInitiated'],
-	});
+	const response = await readTerminalPage(adapter, request, true);
 	for (const receipt of response.receipts) for (const log of receipt.logs) {
 		if (log.message === 'HtlcInitiated' && log.data) {
 			routeTimings.initiated(request.runtimeId, receipt.height, log.data);
@@ -45,7 +38,7 @@ async function readReceipts(request: PaymentTerminalReadRequest): Promise<Paymen
 			});
 		}
 	}
-	return { scannedThroughHeight: response.toHeight, receipts: response.receipts, incoming: response.incoming };
+	return response;
 }
 
 /**

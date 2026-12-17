@@ -29,7 +29,8 @@ The active Runtime reads committed payment receipts once. The menu shows
 the number of new incoming payments across its local wallets while the window
 is in the background. Hub forwarding and other people's profiles are excluded.
 Only the count reaches macOS. Returning to the wallet marks the current feed
-read on this device. Open Activity for the selected wallet's receipts.
+read on this device. Reloading or quitting starts a new count at the latest
+committed frame. Payment history remains available in Activity.
 
 If the window process exits unexpectedly, the menu shows **XLN · stopped**.
 Choose **Open XLN** and unlock the wallet again to resume receiving payments.

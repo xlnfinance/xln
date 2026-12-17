@@ -1,6 +1,7 @@
+import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '../../../../../core/node/api/runtime-adapter/types';
 import { RuntimeNotificationFeed, type RuntimeNotificationPage } from '../../../../../core/node/api/runtime-adapter/read/notification-feed';
 
-export const PAYMENT_TERMINAL_EVENT_NAMES = [
+const PAYMENT_TERMINAL_EVENT_NAMES = [
   'HtlcFinalized',
   'HtlcReceived',
   'HtlcFailed',
@@ -51,6 +52,25 @@ export type PaymentTerminalReadRequest = {
   fromHeight: number;
   toHeight: number;
 };
+
+const desktopBridge = () => (globalThis as { xlnDesktop?: DesktopPaymentBridge }).xlnDesktop;
+
+// Browsers need only the selected wallet's receipts, including on older remote nodes.
+export async function readTerminalPage(
+  adapter: Pick<RuntimeAdapter, 'read'>,
+  { fromHeight, toHeight, entityId }: PaymentTerminalReadRequest,
+  includeInitiated = false,
+): Promise<PaymentTerminalReceiptPage> {
+  const eventNames: string[] = [...PAYMENT_TERMINAL_EVENT_NAMES];
+  if (includeInitiated) eventNames.push('HtlcInitiated');
+  const query = { fromHeight, toHeight, entityId, eventNames, limit: 500 };
+  if (desktopBridge()) {
+    const page = await adapter.read<RuntimeNotificationPage>('notification-feed', query);
+    return { scannedThroughHeight: page.toHeight, receipts: page.receipts, incoming: page.incoming };
+  }
+  const page = await adapter.read<RuntimeAdapterFrameReceiptResponse>('frame-receipts', query);
+  return { scannedThroughHeight: page.toHeight, receipts: page.receipts };
+}
 
 type PaymentTerminalMonitorDeps = {
   readPage: (request: PaymentTerminalReadRequest) => Promise<PaymentTerminalReceiptPage>;
@@ -140,7 +160,7 @@ class PaymentTerminalMonitor {
   private paused = true;
 
   constructor(private readonly deps: PaymentTerminalMonitorDeps) {
-    this.desktop = deps.desktop ?? (globalThis as { xlnDesktop?: DesktopPaymentBridge }).xlnDesktop;
+    this.desktop = deps.desktop ?? desktopBridge();
     this.unsubscribeFocus = this.desktop?.onWalletFocus(focused => {
       this.focused = focused;
       if (focused && this.feed) this.publish(this.feed.markRead());

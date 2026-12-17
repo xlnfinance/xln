@@ -4,7 +4,7 @@ import { expect, test } from 'bun:test';
 import { BRAINVAULT_V1_SPEC_ID } from '../../../../brainvault/src/core/primitives/spec';
 import {
   createPaymentTerminalMonitor,
-  PAYMENT_TERMINAL_EVENT_NAMES,
+  readTerminalPage,
 } from '../../../../frontend/src/lib/stores/network/paymentTerminalMonitor';
 import {
   decodeRuntimeAdapterBrowserMessage,
@@ -13,7 +13,7 @@ import {
 } from '../../../node/api/runtime-adapter/codec';
 import { RemoteRuntimeAdapter } from '../../../node/api/runtime-adapter/remote';
 import { signRuntimeAdapterServerIdentity } from '../../../node/api/runtime-adapter/security/server-identity-signer';
-import type { RuntimeAdapterFrameReceipt, RuntimeAdapterFrameReceiptResponse } from '../../../node/api/runtime-adapter/types';
+import type { RuntimeAdapterFrameReceipt } from '../../../node/api/runtime-adapter/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 
@@ -207,14 +207,7 @@ test('remote adapter refreshes authority and catches up durable payments across 
 
     const terminalEvents: Array<[number, string]> = [];
     const createMonitor = () => createPaymentTerminalMonitor({
-      readPage: ({ fromHeight, toHeight, entityId }) =>
-        adapter.read<RuntimeAdapterFrameReceiptResponse>('frame-receipts', {
-          fromHeight,
-          toHeight,
-          limit: 500,
-          entityId,
-          eventNames: [...PAYMENT_TERMINAL_EVENT_NAMES],
-        }).then(page => ({ scannedThroughHeight: page.toHeight, receipts: page.receipts })),
+      readPage: request => readTerminalPage(adapter, request),
       onEvent: event => terminalEvents.push([event.height, event.name]),
       onError: error => { throw error; },
     });

@@ -17,7 +17,11 @@ export function projectNotifications(
     const seen = new Set<string>();
     const logs = receipt.logs.filter(log => {
       const owner = String(log.entityId ?? log.data?.['entityId'] ?? '').toLowerCase();
-      if (log.message === 'HtlcReceived' && ownsWallet(owner)) seen.add(owner + ':' + log.id);
+      if (log.message === 'HtlcReceived' && ownsWallet(owner)) {
+        const hashlock = log.data?.['hashlock'];
+        if (typeof hashlock !== 'string' || !hashlock) throw new Error('RECEIPT_HASHLOCK_MISSING');
+        seen.add(owner + ':' + hashlock.toLowerCase());
+      }
       return owner === selected;
     });
     if (seen.size) incoming.push({ height: receipt.height, count: seen.size });

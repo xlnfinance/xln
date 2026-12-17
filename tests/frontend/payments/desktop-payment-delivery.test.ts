@@ -33,7 +33,7 @@ test('one committed page counts all owned wallets, hides payment details and onl
   const logs = [
     incoming(1, alice),
     payment,
-    payment,
+    { ...payment, id: 6 },
     incoming(3, hub),
     { ...payment, id: 4, message: 'HtlcFinalized' },
     { ...payment, id: 5, message: 'HtlcFailed' },
