@@ -1,5 +1,7 @@
 import { safeStringify } from '../../../protocol/serialization';
-import { isNumberedEntity, toEntityId } from '../../../protocol/identity';
+import { calculateQuorumPower } from '../../../entity/consensus/config-validation';
+import { getEntityLeaderState, getReplicaProposalLeader, isEntityActiveLeader } from '../../../entity/consensus/leader';
+import { hasPendingLocalJEvent } from '../../machine/history/j-prefix-consensus';
 import type { EntityReplica } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
@@ -97,49 +99,38 @@ export const relevantReplicas = (
   .filter(([, replica]) => isEntityReplicaRelevantToWatcher(env, replica, watcherReplica))
   .sort(([left], [right]) => left.localeCompare(right));
 
-const waitingForFirstQuorum = (env: RuntimeReplica, replica: EntityReplica): boolean => {
-  const { state, entityId } = replica;
-  const { validators, shares, threshold, jurisdiction } = state.config;
-  if (state.height !== 0 || validators.length < 2 || !jurisdiction?.registrationBlock ||
-      state.accounts.size || state.reserves.size || replica.mempool.length || replica.proposal ||
-      replica.lockedFrame || replica.commitQC || replica.certifiedFrameHead ||
-      replica.jPrefixRound?.certificate || !isNumberedEntity(toEntityId(entityId))) return false;
-  let localWeight = 0n;
-  for (const signer of validators) {
-    const weight = shares[signer];
-    if (weight === undefined || weight <= 0n) return false;
-    if (env.state.eReplicas.has(`${entityId}:${signer}`)) localWeight += weight;
-  }
-  return localWeight > 0n && localWeight < threshold;
+/**
+ * A board without a committed frame owns no Account, finalized reserve or chain
+ * submission, so the j-catchup fence protects nothing there. Behind the fence
+ * inbound votes are held and leader timers are off: when such a board needs another
+ * device, or is between two leaders, waiting never ends and keeps every Entity in
+ * this wallet closed. Its chain history stays due for the first joint frame.
+ * An active board still waits: releasing one safely needs a fence per Entity.
+ */
+const awaitsFirstJointFrame = (env: RuntimeReplica, replica: EntityReplica): boolean => {
+  const { state } = replica;
+  if (state.height !== 0) return false;
+  const id = replica.entityId.toLowerCase();
+  const seats = state.config.validators.flatMap(signerId => env.state.eReplicas.get(`${id}:${signerId.toLowerCase()}`) ?? []);
+  const leader = getEntityLeaderState(state).activeValidatorId;
+  return !seats.some(isEntityActiveLeader) ||
+    seats.some(seat => getReplicaProposalLeader(seat).activeValidatorId !== leader) ||
+    calculateQuorumPower(state.config, seats.map(seat => seat.signerId)) < state.config.threshold;
 };
 
 const hasPendingDueFinality = (
   env: RuntimeReplica,
   replica: EntityReplica,
-  localScannedThrough: number,
   entityFinalizedThrough: number,
 ): boolean => {
+  if (awaitsFirstJointFrame(env, replica)) return false;
   const certifiedThrough = replica.jPrefixRound?.certificate?.selected.scannedThroughHeight ?? 0;
   // A quorum-certified prefix is already authorized work. Catch-up may split
   // it across many bounded Entity frames, but the drain must not stop on a
   // final empty suffix shorter than the normal liveness interval.
-  if (certifiedThrough > entityFinalizedThrough) return true;
-  if (localScannedThrough <= entityFinalizedThrough) return false;
-  // Empty authenticated headers are validator-local scan progress. An offline
-  // Entity cannot sign them, and must never head-of-line block the shared
-  // watcher cursor. They piggyback the next real frame or online liveness roll.
-  // A newly registered board awaiting its other device cannot certify its
-  // registration yet. Keep the history pending on that board without holding
-  // the entire wallet. Any financial event still closes the shared fence.
-  let pending = false;
-  for (const block of replica.jHistory?.eventBlocks.values() ?? []) {
-    if (block.jHeight <= entityFinalizedThrough || block.jHeight > localScannedThrough) continue;
-    if (!pending && !waitingForFirstQuorum(env, replica)) return true;
-    if (!block.events.length || block.events.some(event =>
-      event.type !== 'EntityRegistered' && event.type !== 'FoundationBootstrapped')) return true;
-    pending = true;
-  }
-  return false;
+  // Empty authenticated headers alone are validator-local scan progress: they
+  // piggyback the next real frame and never hold the shared watcher cursor.
+  return certifiedThrough > entityFinalizedThrough || hasPendingLocalJEvent(replica.state, replica.jHistory);
 };
 
 export const replicaDrainStatus = (key: string, replica: EntityReplica, env: RuntimeReplica) => {
@@ -155,7 +146,7 @@ export const replicaDrainStatus = (key: string, replica: EntityReplica, env: Run
     key,
     localScannedThrough,
     entityFinalizedThrough,
-    pendingDueFinality: hasPendingDueFinality(env, replica, localScannedThrough, entityFinalizedThrough),
+    pendingDueFinality: hasPendingDueFinality(env, replica, entityFinalizedThrough),
   };
 };
 

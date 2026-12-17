@@ -193,6 +193,16 @@ test(
   },
 );
 
+/** Chain events this device keeps for a board that cannot sign them yet. */
+const unsignedBoardEvents = (page: Page, entityId: string): Promise<string[]> => page.evaluate(id => {
+  const env = (window as Window & { __xln?: { env: () => RuntimeReplica | null } }).__xln?.env();
+  const board = [...env?.state.eReplicas.values() ?? []].find(entry => entry.entityId === id);
+  if (!board) throw new Error('BOARD_REPLICA_MISSING');
+  return [...board.jHistory?.eventBlocks.values() ?? []]
+    .filter(block => block.jHeight > board.state.lastFinalizedJHeight)
+    .flatMap(block => block.events.map(event => event.type));
+}, entityId);
+
 async function requestApproval(page: Page) {
   const request = page.getByTestId('formation-request');
   await expect(request).toBeEnabled();
@@ -359,7 +369,10 @@ test(
       await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId);
       await expect(page.getByTestId('home-receive')).toBeEnabled();
       await expect(pending).toHaveCount(0);
-      // An absent board member must not block an unrelated personal wallet on reopen.
+      // Neither an absent board member nor a stranger's deposit to that board may hold the personal wallet on reopen.
+      const deposit = await phone.request.post('/api/faucet/reserve', { data: { userEntityId: entityId, tokenId: 1, amount: '1' } });
+      expect(deposit.ok(), await deposit.text()).toBe(true);
+      await expect.poll(() => unsignedBoardEvents(page, entityId), { timeout: 10_000 }).toContain('ReserveUpdated');
       await page.reload();
       await page.getByRole('button', { name: 'Continue', exact: true }).click();
       await page.getByLabel('Passphrase', { exact: true }).fill(mac.passphrase);
@@ -384,6 +397,7 @@ test(
       await page.getByTestId('entity-switcher-trigger').click();
       await page.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${entityId}"]`).click();
       await expect(selected).toHaveAttribute('data-entity-id', entityId);
+      expect(await unsignedBoardEvents(page, entityId)).toEqual(expect.arrayContaining(['EntityRegistered', 'ReserveUpdated']));
       expect(errors).toEqual([]);
     } finally {
       await phone.close();

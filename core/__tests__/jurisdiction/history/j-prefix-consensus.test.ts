@@ -37,11 +37,12 @@ import {
   verifyJPrefixCertificate,
 } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
+import { buildJHistoryRangeRuntimeInput } from '../../../jurisdiction/adapter/events/history-ingress';
 import { replicaDrainStatus } from '../../../jurisdiction/adapter/operations/backlog-drain-status';
 import { createEmptyEnv, hasRuntimeWork } from '../../../runtime';
 import { collectReplicaMempoolWakeInputs } from '../../../runtime/mempool/work';
 import { buildStorageLiveReplicaMetaCommitment } from '../../../node/storage/replica/replicas';
-import type { EntityReplica, EntityState, EntityFrame } from '../../../entity/types';
+import type { EntityLeaderCertificate, EntityReplica, EntityState, EntityFrame } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { JurisdictionEvent, ValidatorJHistory } from '../../../types/jurisdiction-events';
@@ -239,9 +240,9 @@ const buildOrdinaryProposal = async (
 };
 
 describe('validator J-prefix consensus', () => {
-  const pendingBoard = (withDeposit = false) => {
-    const env = createEmptyEnv('pending-formation-drain');
-    const peer = createEmptyEnv('pending-formation-peer');
+  const sharedBoard = (...later: Array<Pick<JurisdictionEvent, 'type' | 'data'>>) => {
+    const env = createEmptyEnv('shared-board-drain');
+    const peer = createEmptyEnv('shared-board-peer');
     const local = installOwnKey(env, 'local');
     const remote = installOwnKey(peer, 'remote');
     const state = makeState([local, remote]);
@@ -251,18 +252,14 @@ describe('validator J-prefix consensus', () => {
     state.config.jurisdiction!.entityRegistryDeploymentBlock = 11;
     state.config.jurisdiction!.registrationBlock = 12;
     delete state.jHistoryFinality;
-    const events: JurisdictionEvent[] = [{
-      blockNumber: 11, blockHash: blockHash(11), transactionHash: blockHash(85), logIndex: 0,
-      type: 'FoundationBootstrapped',
-      data: { recipient: local, boardHash: blockHash(2), controlTokenId: '2', dividendTokenId: '3' },
-    }, {
-      blockNumber: 12, blockHash: blockHash(12), transactionHash: blockHash(93), logIndex: 0,
-      type: 'EntityRegistered', data: { entityId: state.entityId, entityNumber: '42', boardHash: blockHash(1) },
-    }];
-    if (withDeposit) events.push({
-      blockNumber: 13, blockHash: blockHash(13), transactionHash: blockHash(94), logIndex: 0,
-      type: 'ReserveUpdated', data: { entity: state.entityId, tokenId: 1, newBalance: '100' },
-    });
+    const events = [
+      { type: 'FoundationBootstrapped',
+        data: { recipient: local, boardHash: blockHash(2), controlTokenId: '2', dividendTokenId: '3' } },
+      { type: 'EntityRegistered', data: { entityId: state.entityId, entityNumber: '42', boardHash: blockHash(1) } },
+      ...later,
+    ].map((event, i) => ({
+      blockNumber: 11 + i, blockHash: blockHash(11 + i), transactionHash: blockHash(85 + i), logIndex: 0, ...event,
+    }) as JurisdictionEvent);
     const tip = 10 + events.length;
     const jHistory = recordValidatorJHistory(undefined, {
       jurisdictionRef, scannedThroughHeight: tip, tipBlockHash: blockHash(tip),
@@ -281,46 +278,80 @@ describe('validator J-prefix consensus', () => {
     return { env, peer, state, replica, remote, local, waits };
   };
 
-  test('an unstarted numbered board retains its registration without freezing the wallet', () => {
-    const { state, replica, waits } = pendingBoard();
+  test.each<[string, Pick<JurisdictionEvent, 'type' | 'data'>]>([
+    ['a secret revealed in somebody else\'s dispute', {
+      type: 'SecretRevealed', data: { hashlock: blockHash(70), revealer: blockHash(71), secret: blockHash(72) },
+    }],
+    ['a board change of another Entity', {
+      type: 'BoardActivated', data: {
+        entityId: blockHash(7), previousBoardHash: blockHash(73), newBoardHash: blockHash(74),
+        previousBoardValidUntil: '9999999999', boardEpoch: '1',
+      },
+    }],
+    ['a stranger\'s deposit to the board', {
+      type: 'ReserveUpdated', data: { entity: blockHash(42), tokenId: 1, newBalance: '1' },
+    }],
+  ])('a board without its other device never holds the wallet: %s', (_name, event) => {
+    const { state, replica, waits } = sharedBoard(event);
     expect(waits()).toBe(false);
+    // Nothing is skipped: the whole history stays due for the first joint frame.
     expect(state.lastFinalizedJHeight).toBe(10);
-    expect(replica.jHistory?.eventBlocks.has(12)).toBe(true);
-    state.height = 1;
-    expect(waits()).toBe(true);
-    state.height = 0;
-    state.reserves.set(1, 1n);
-    expect(waits()).toBe(true);
-    state.reserves.clear();
+    expect([...replica.jHistory!.eventBlocks.keys()]).toEqual([11, 12, 13]);
+  });
+
+  test('neither a queued command nor a certified prefix makes an unstarted board hold the wallet', () => {
+    const { env, peer, state, replica, local, remote, waits } = sharedBoard();
     replica.mempool.push(hubConfigTx(123));
-    expect(waits()).toBe(true);
-  });
-
-  test('a reserve receipt following the unstarted board registration still fences the wallet', () => {
-    expect(pendingBoard(true).waits()).toBe(true);
-  });
-
-  test('a local quorum, an active single signer and a certified prefix still wait for finality', () => {
-    const { env, peer, replica, state, local, remote, waits } = pendingBoard();
+    expect(waits()).toBe(false);
     const second = { ...replica, signerId: remote, isProposer: false };
-    const key = `${state.entityId}:${remote}`;
-    env.state.eReplicas.set(key, second);
-    expect(waits()).toBe(true);
-    env.state.eReplicas.delete(key);
-    const attestations = new Map([
+    replica.jPrefixRound = mergeJPrefixAttestations(env, state, undefined, new Map([
       [local, buildLocalJPrefixAttestation(env, replica)!],
       [remote, buildLocalJPrefixAttestation(peer, second)!],
-    ]);
-    replica.jPrefixRound = mergeJPrefixAttestations(env, state, undefined, attestations);
+    ]));
+    // The certified prefix still needs the absent signature before it becomes a frame.
     expect(replica.jPrefixRound.certificate?.selected.scannedThroughHeight).toBe(12);
-    expect(waits()).toBe(true);
+    expect(waits()).toBe(false);
+    // Once a joint frame exists the board can own money and submissions: an event or a certificate alone closes the fence.
+    state.height = 1;
+    const certified = replica.jPrefixRound;
     delete replica.jPrefixRound;
+    expect(waits()).toBe(true);
+    replica.jHistory = { ...replica.jHistory!, eventBlocks: new Map() };
+    expect(waits()).toBe(false);
+    replica.jPrefixRound = certified;
+    expect(waits()).toBe(true);
+  });
+
+  test('the wallet waits for an unstarted board only when its leader and quorum are on this device', () => {
+    const { env, replica, state, local, remote, waits } = sharedBoard();
+    const leaderChange = (nextLeaderId: string) => ({ targetHeight: 1, nextLeaderId, toView: 1 }) as EntityLeaderCertificate;
     state.config.shares[local] = 2n;
     expect(waits()).toBe(true);
+    replica.pendingLeaderCertificate = leaderChange(remote);
+    expect(waits()).toBe(false);
+    state.config.validators = [remote, local];
+    replica.pendingLeaderCertificate = leaderChange(local);
+    expect(waits()).toBe(false);
+    delete replica.pendingLeaderCertificate;
+    expect(waits()).toBe(false);
+    const second = { ...replica, signerId: remote };
+    const secondKey = `${state.entityId}:${remote}`;
+    const bothWait = () => [waits(), replicaDrainStatus(secondKey, second, env).pendingDueFinality];
+    env.state.eReplicas.set(secondKey, second);
+    state.config.shares[local] = 1n;
+    expect(bothWait()).toEqual([true, true]);
+    // Only one seat may have recorded the leader change; neither can finalize until it settles.
+    replica.pendingLeaderCertificate = leaderChange(local);
+    expect(bothWait()).toEqual([false, false]);
+    delete replica.pendingLeaderCertificate;
+    env.state.eReplicas.delete(secondKey);
     state.config.validators = [local];
     state.config.shares = { [local]: 1n };
     state.config.threshold = 1n;
     expect(waits()).toBe(true);
+    // That wait ends by itself: the next watcher range signs the event again, with nothing queued.
+    const range = buildJHistoryRangeRuntimeInput(env, [], 13, blockHash(13), undefined, [{ jHeight: 13, jBlockHash: blockHash(13) }]);
+    expect(range?.input.entityInputs.map(input => [...input.jPrefixAttestations!.keys()])).toEqual([[local]]);
   });
 
   test('numbered bootstrap waits for registration beyond the first RPC history chunk', () => {
