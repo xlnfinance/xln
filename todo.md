@@ -25,7 +25,7 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [x] Pin the dedicated QBFT build, four test validators and 6M gas. Verify progress at 3/4, halt at 2/4 and convergence after recovery.
 - [x] Verify seven deployed contracts, binding, Foundation #1, board hash, shares and the cap on every deployment receipt.
 - [x] Start a fifth FULL node, stop it and check a real missed block against the validator roots. Reject short windows and empty load as full-day evidence.
-- [ ] Capture at least 7,200 saturated blocks over a real 24-hour offline interval and a verified full replay within 600 seconds including shutdown.
+- [ ] Verify 7,200 saturated blocks in 86,400 seconds separately from full replay within 600 seconds including shutdown. The December 17 run starts at height 13 and fixes the target at 7,213. Its original collector checks the startup and final heads. Reconcile the intermediate target against the receipt chain separately.
 - [ ] Measure initial join, missed cycles, disk growth, input-heavy blocks, state-heavy blocks and correlated exits on each supported device. Gate wallet activity on a fresh local full node.
 - [ ] Before a shared network, agree on independent validator hosts, Foundation board custody, admission, fee policy and a supported client release.
 

@@ -11,12 +11,15 @@ import {
   checkStopped,
   checkWindow,
   coverage,
+  DAY_BLOCKS,
+  dayInterval,
   fields,
   header,
   quantity,
   readAnchor,
   requireFact,
   same,
+  votedBlock,
   votedHead,
   WINDOW_MS,
   type EncodedAnchor,
@@ -60,15 +63,16 @@ async function collect<T>(reads: Promise<T>[]): Promise<T[]> {
 }
 
 // Ask for the same height even when one node has already advanced through a block boundary.
-async function quorum(validators: string[]) {
+async function quorum(validators: string[], fixedHeight?: number) {
   const tips = await collect(
     validators.map(async (signer, i) => {
       const port = network.RPC_PORTS[i];
       requireFact(port && port !== observer, 'VALIDATOR_PORT');
       await checkNode(port, signer);
-      return { signer, port, head: await block(port) };
+      return { signer, port, head: await block(port, fixedHeight) };
     }),
   );
+  if (fixedHeight !== undefined) return votedBlock(tips);
   const height = tips.map(t => t.head.number).sort((a, b) => b - a)[network.QUORUM - 1];
   requireFact(height, 'NO_BLOCKS');
   const votes = await collect<Vote>(
@@ -112,6 +116,7 @@ async function verify(
   net: Network,
   initial: Header,
   previous: ReturnType<typeof readAnchor> | undefined,
+  target: Header | undefined,
   alive: () => boolean,
 ) {
   while (alive()) {
@@ -131,6 +136,7 @@ async function verify(
     if ((await rpc(observer, 'eth_syncing')) !== false || (await block(observer)).number < initial.number) continue;
     if (!checked) {
       await checkHistory(initial);
+      if (target) await checkHistory(target);
       if (previous) {
         await checkHistory(previous.head);
         load = await gasProfile(previous.latestPossibleHeight, initial.number);
@@ -220,6 +226,9 @@ async function run(root: string, mode: Mode) {
   const initial = await quorum(validators);
   checkWindow(performance.now() - clock);
   const gap = mode !== 'anchor' && previous ? checkOffline(mode, previous, initial, startedMs) : undefined;
+  const target = mode === 'day' && previous ? await quorum(validators, previous.head.number + DAY_BLOCKS) : undefined;
+  const interval = target && previous ? dayInterval(previous.head, target) : undefined;
+  checkWindow(performance.now() - clock);
   const log = fs.openSync(join(data, 'catch-up.log'), 'a', 0o600);
   const child = Bun.spawn([besu, ...args], { stdout: log, stderr: log });
   fs.closeSync(log);
@@ -238,7 +247,7 @@ async function run(root: string, mode: Mode) {
   const alive = () => !interrupted && running() && performance.now() - clock < WINDOW_MS - 10_000;
   let result;
   try {
-    result = await verify({ validators, local }, initial, previous, alive);
+    result = await verify({ validators, local }, initial, previous, target, alive);
     requireFact(running(), 'OBSERVER_EXIT');
   } finally {
     const grace = setTimeout(hardStop, 10_000);
@@ -263,6 +272,8 @@ async function run(root: string, mode: Mode) {
     elapsedMs,
   };
   const heads = {
+    target,
+    interval,
     from: previous?.head,
     fromUpperBound: previous?.latestPossibleHeight,
     initial,

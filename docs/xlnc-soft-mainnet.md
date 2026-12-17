@@ -11,7 +11,7 @@ authorization. Keep its generated addresses out of the public wallet catalog. Th
 | --- | --- | --- |
 | Identity | Chain 391337, Cancun at genesis. Pin genesis, the QBFT module and the seven deployed code hashes. | Match the local manifest against all four RPCs before accepting the stack. |
 | Consensus | Four named validators, [Besu QBFT](https://docs.besu-eth.org/private-networks/how-to/configure/consensus/qbft), three commits. Block period 12 s, initial round timeout 24 s. | While one validator is down, a signed transfer must commit. With two down a pending transfer must wait. Restore both and compare the pre-halt and post-commit roots on all four. |
-| Execution | Exactly 6,000,000 gas per header, zero blob budget, fixed base fee of 1 gwei for the experiment. | Rebuild the QBFT module. Its header tests require rejection at ±1 gas, the wrong fee and nonzero blob gas. |
+| Execution | Exactly 6,000,000 gas per header, zero blob budget, fixed base fee of 1 gwei for the experiment. | Rebuild the QBFT module. Header tests accept full blocks and reject overuse, a limit off by one, a wrong fee and nonzero blob usage or excess. |
 | Membership | Only allowlisted peers on loopback. Every launcher selects FULL replay and FOREST storage. | Compare the observer's executed hash and state root with at least three distinct validator RPC identities at the same recent height. Refuse a stale head or changed validator set. |
 | Foundation | The EntityRegistry constructor creates entity 1. B weights are in its board hash. Its treasury starts with 100 billion C and 100 billion D. | Verify the deployment receipt, single bootstrap event, expected board, articles, epoch, balances and two-way Depository binding before registering entity 2. |
 
@@ -43,6 +43,14 @@ a database advanced outside the run. It gives local evidence only.
 | `smoke` | Restart the same database and execute at least one missed block. Discard the lab after this test. |
 | `cycle` | At least 24 h between starts, 23 h 50 min offline and 7,150 missed blocks. |
 | `day` | At least 24 h offline, 7,200 missed blocks and 24 h of chain time. Check actual occupancy separately. |
+
+For `day`, pin the block at anchor + 7,200 before the observer starts.
+Compare its hash and state root with at least three validator RPCs and
+the local FULL history, even if the head advanced while waiting. Report
+the timestamp difference separately. The loaded run fails if this interval
+exceeds 86,400 seconds. Waiting for more blocks can establish replay
+capacity but cannot make up for a missed slot. Check the continuous
+receipts over the same interval and the remaining tail.
 
 At 12 seconds per block a full day consumes 43.2 billion gas. Up to 50
 additional blocks can arrive in ten minutes. The resulting lower bound
@@ -112,7 +120,7 @@ bun run stand:run --reason=xlnc-loaded-day --timeout-ms=93600000 -- \
 
 The day test waits for two consecutive full blocks before taking the
 anchor. It continues producing while the observer is off. Require a clean
-exit, `fullGasDay: true`, the receipt log with no gaps, elapsed time within
+exit, `fullGasDay: true`, `interval.onSchedule: true`, the receipt log with no gaps, elapsed time within
 budget and matching state. Keep `anchor.json`, `day.json`, `day.log`,
 `load.jsonl`, `disk-kib.txt` and the public deployment manifest. The
 [release checklist](../todo.md) tracks the remaining gates.

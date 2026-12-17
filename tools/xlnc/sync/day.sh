@@ -133,4 +133,5 @@ stage bun --no-env-file -e '
       !(r.backlog >= 7200 && r.offlineMs >= 86400000 && r.elapsedMs > 0 && r.elapsedMs <= 600000))
     throw Error("XLNC_DAY_INCOMPLETE");
   console.log(JSON.stringify(r));
+  if (r.interval.onSchedule !== true) throw Error("XLNC_MISSED_DAY_SLOT:" + r.interval.seconds);
 ' "$dir/day.json"

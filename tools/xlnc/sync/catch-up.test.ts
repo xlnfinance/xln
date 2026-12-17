@@ -12,9 +12,11 @@ import {
   checkOffline,
   checkStopped,
   coverage,
+  dayInterval,
   header,
   readAnchor,
   same,
+  votedBlock,
   votedHead,
 } from './catch-up-proof';
 
@@ -105,6 +107,16 @@ describe('XLNC synthetic catch-up invariants', () => {
     expect(() => checkOffline('day', old, { ...day, timestamp: day.timestamp - 1 }, next)).toThrow('SHORT_CHAIN_TIME');
     expect(() => readAnchor({ ...marker, startedMs: now - 600_001 })).toThrow('BAD_ANCHOR_WINDOW');
     expect(() => readAnchor({ ...marker, fingerprint: null })).toThrow('HASH');
+  });
+
+  test('extra waiting cannot conceal a missed slot at the fixed target', () => {
+    const votes = ['A', 'B', 'C'].map(signer => ({ signer, head: day }));
+    const late = { ...day, timestamp: day.timestamp + 12 };
+    expect(dayInterval(head, votedBlock(votes))).toEqual({ seconds: 86400, onSchedule: true });
+    expect(dayInterval(head, late)).toEqual({ seconds: 86412, onSchedule: false });
+    expect(() => votedBlock([...votes.slice(0, 2), { signer: 'C', head: late }])).toThrow('NO_COMMON_HEAD');
+    expect(() => dayInterval(head, { ...late, number: late.number + 1 })).toThrow('BAD_DAY_TARGET');
+    expect(() => dayInterval(head, { ...day, timestamp: day.timestamp - 1 })).toThrow('SHORT_CHAIN_TIME');
   });
 
   test('a smoke run, sparse blocks or an ordinary daily cycle cannot certify a full gas day', () => {

@@ -54,17 +54,31 @@ export function same(a: Header, b: Header): boolean {
   );
 }
 
-export function votedHead(votes: Vote[], nowMs: number) {
+export function votedBlock(votes: Vote[]) {
   requireFact(
     votes.length <= VALIDATOR_COUNT && new Set(votes.map(v => v.signer.toLowerCase())).size === votes.length,
     'DUPLICATE_VOTE',
   );
   const match = votes.find(v => votes.filter(other => same(other.head, v.head)).length >= QUORUM);
   requireFact(match, 'NO_COMMON_HEAD');
-  const age = nowMs / 1000 - match.head.timestamp;
-  requireFact(match.head.number > 0 && age >= 0 && age <= 2 * BLOCK_PERIOD_SECONDS, 'STALE_OR_FUTURE_HEAD');
   const matchingRpcValidators = votes.filter(v => same(v.head, match.head)).map(v => v.signer);
   return { ...match.head, matchingRpcValidators };
+}
+
+export function votedHead(votes: Vote[], nowMs: number) {
+  const tip = votedBlock(votes);
+  const age = nowMs / 1000 - tip.timestamp;
+  requireFact(tip.number > 0 && age >= 0 && age <= 2 * BLOCK_PERIOD_SECONDS, 'STALE_OR_FUTURE_HEAD');
+  return tip;
+}
+
+// Fix T independently of any extra wait for validators. A later tip can hide a missed slot.
+export const DAY_BLOCKS = DAY_SECONDS / BLOCK_PERIOD_SECONDS;
+export function dayInterval(anchor: Header, target: Header) {
+  requireFact(target.number === anchor.number + DAY_BLOCKS, 'BAD_DAY_TARGET');
+  const seconds = target.timestamp - anchor.timestamp;
+  requireFact(seconds >= DAY_SECONDS, 'SHORT_CHAIN_TIME');
+  return { seconds, onSchedule: seconds === DAY_SECONDS };
 }
 
 export type EncodedAnchor = {
