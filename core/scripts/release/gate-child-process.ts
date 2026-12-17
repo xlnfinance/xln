@@ -49,14 +49,19 @@ export type GateStepResult<S extends GateCommand> = S & { status: 'pass' | 'fail
 
 /** One gate step in its own process group: prefixed live output, verified timeout kill. */
 export const runGateStep = async <S extends GateCommand>(
-  step: S, label: string, env: NodeJS.ProcessEnv,
+  step: S, label: string, env: NodeJS.ProcessEnv, onOutput?: (text: string) => void,
 ): Promise<GateStepResult<S>> => {
   const startedAt = Date.now();
   const proc = spawn('sh', ['-lc', step.command], {
     cwd: process.cwd(), env, detached: GATE_CHILD_PROCESS_DETACHED, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  proc.stdout.on('data', chunk => process.stdout.write(`[${label}] ${chunk.toString()}`));
-  proc.stderr.on('data', chunk => process.stderr.write(`[${label}] ${chunk.toString()}`));
+  const forward = (stream: NodeJS.WriteStream) => (chunk: Buffer): void => {
+    const text = chunk.toString();
+    stream.write(`[${label}] ${text}`);
+    onOutput?.(text);
+  };
+  proc.stdout.on('data', forward(process.stdout));
+  proc.stderr.on('data', forward(process.stderr));
   let termination: Promise<void> | null = null;
   const timer = setTimeout(() => { termination = terminateGateProcessGroup(proc); }, step.timeoutMs);
   timer.unref();
@@ -76,11 +81,12 @@ export const runGateSteps = async <S extends GateCommand>(steps: readonly S[], o
   env: () => NodeJS.ProcessEnv;
   beforeStep?: (step: S) => void;
   afterStep?: (results: readonly GateStepResult<S>[]) => void;
+  onOutput?: (text: string) => void;
 }>): Promise<{ results: GateStepResult<S>[]; firstRed: GateStepResult<S> | null }> => {
   const results: GateStepResult<S>[] = [];
   for (const step of steps) {
     options.beforeStep?.(step);
-    const result = await runGateStep(step, options.label(step), options.env());
+    const result = await runGateStep(step, options.label(step), options.env(), options.onOutput);
     results.push(result);
     options.afterStep?.(results);
     if (result.code !== 0) return { results, firstRed: result };

@@ -1,9 +1,37 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { describeGateFailure, gateFailureAnnotation, shardGateUnits } from '../../core/scripts/release/gate-ci.ts';
 import { XLN_RELEASE_PATHS } from '../../tools/release-snapshot/scope.ts';
+
+type Workflow = {
+  jobs: Record<string, {
+    needs?: string[];
+    strategy?: { 'fail-fast': boolean; matrix: { shard: number[] } };
+    steps: { name?: string; run?: string }[];
+  }>;
+};
+
+const buildWorkflow = (): Workflow =>
+  Bun.YAML.parse(readFileSync('.github/workflows/build-and-test.yml', 'utf8')) as Workflow;
+
+const collectTests = (path: string): string[] =>
+  statSync(path).isDirectory()
+    ? readdirSync(path).flatMap(name => collectTests(`${path}/${name}`))
+    : path.endsWith('.test.ts') ? [path] : [];
+
+const plannedSteps = (...args: string[]): string[] => {
+  const result = Bun.spawnSync({
+    cmd: ['bun', 'core/scripts/release/run-release-gate.ts', '--profile=ci', '--plan', ...args],
+    cwd: process.cwd(),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  expect(result.exitCode).toBe(0);
+  return [...result.stdout.toString().matchAll(/^\d+\. (.+)$/gm)].map(match => match[1]!);
+};
 
 const isCrossJReleaseTest = (name: string): boolean =>
   name.endsWith('.test.ts') &&
@@ -88,6 +116,117 @@ describe('release gate ordering', () => {
       expect(stdout).not.toMatch(/bun run test:e2e:(?:fast|core|full)/);
     });
   }
+
+  test('every unit lands in exactly one shard, whole and in profile order', () => {
+    const units = [3, 1, 2, 1, 1, 4, 1].map((steps, unit) =>
+      Array.from({ length: steps }, (_, step) => ({ name: `${unit}.${step}`, command: '', timeoutMs: steps * 10 })),
+    );
+    for (const total of [1, 2, 3, 4, 9]) {
+      const shards = Array.from({ length: total }, (_, index) => shardGateUnits(units, { index: index + 1, total }));
+      expect(shards.flat().map(step => step.name).sort()).toEqual(units.flat().map(step => step.name).sort());
+      for (const shard of shards) {
+        expect(shard).toEqual(units.flat().filter(step => shard.includes(step)));
+        for (const unit of units) expect([0, unit.length]).toContain(unit.filter(step => shard.includes(step)).length);
+      }
+    }
+  });
+
+  test('the E2E job matrix runs every ci gate step in exactly one shard', () => {
+    const job = buildWorkflow().jobs['e2e-tests']!;
+    const shards = job.strategy!.matrix.shard;
+    expect(job.strategy!['fail-fast']).toBe(false);
+    expect(job.steps.find(step => step.name === 'Run CI release gate')?.run).toBe(
+      `bun run gate:ci --shard=\${{ matrix.shard }}/${shards.length}`,
+    );
+    expect(buildWorkflow().jobs['e2e-tests-result']!.needs).toEqual(['e2e-tests']);
+    const plans = shards.map(shard => plannedSteps(`--shard=${shard}/${shards.length}`));
+    const all = plannedSteps();
+    expect(plans.flat().sort()).toEqual([...all].sort());
+    expect(new Set(all).size).toBe(all.length);
+    for (const plan of plans) {
+      // An artifact stand serves the build made by the step before it.
+      for (const [build, stand] of [
+        ['React production build', 'React production artifact E2E'],
+        ['React outage build', 'React Hub outage exit E2E'],
+      ] as const) {
+        if (plan.includes(stand)) expect(plan[plan.indexOf(stand) - 1]).toBe(build);
+      }
+    }
+  });
+
+  test('the unit job matrix runs every unit in exactly one shard', () => {
+    const job = buildWorkflow().jobs['unit-tests']!;
+    const step = job.steps.find(entry => entry.name === 'Run TS unit tests one directory per process') as {
+      run: string;
+      env: { SHARDS: number };
+    };
+    const shards = job.strategy!.matrix.shard;
+    expect(job.strategy!['fail-fast']).toBe(false);
+    expect(shards).toHaveLength(step.env.SHARDS);
+    expect(buildWorkflow().jobs['unit-tests-result']!.needs).toEqual(['unit-tests']);
+    // Replace the test runner with a recorder; the step's own shell decides what runs.
+    const bin = mkdtempSync(join(tmpdir(), 'xln-unit-shards-'));
+    try {
+      writeFileSync(join(bin, 'bun'), '#!/bin/sh\necho "RUN $*"\n', { mode: 0o755 });
+      const runs = shards.map(shard => {
+        const result = Bun.spawnSync(['bash', '-eo', 'pipefail', '-c', step.run], {
+          cwd: process.cwd(),
+          env: { PATH: `${bin}:/usr/bin:/bin`, SHARD: String(shard), SHARDS: String(step.env.SHARDS) },
+        });
+        expect(result.exitCode).toBe(0);
+        return result.stdout.toString().split('\n').filter(line => line.startsWith('::group::'));
+      });
+      const units = runs.flat();
+      expect(new Set(units).size).toBe(units.length);
+      const directories = readdirSync('core/__tests__')
+        .map(name => `core/__tests__/${name}`)
+        .filter(path => statSync(path).isDirectory() && !path.endsWith('/rscore') && collectTests(path).length > 0);
+      expect([...units].sort()).toEqual(
+        [
+          ...directories,
+          'tests/unit/',
+          'tests/frontend/',
+          'native/__tests__/',
+          'core/__tests__/*.test.ts',
+          'core/__tests__/development/dev/dev-anvil-shutdown.test.ts',
+          'core/__tests__/operations/hlt/sovereign-runtime-host.test.ts',
+          'core/__tests__/storage/durability/lending-real-crash-recovery.test.ts',
+        ]
+          .map(unit => `::group::${unit}`)
+          .sort(),
+      );
+      for (const run of runs) expect(run.length).toBeGreaterThan(units.length / 2 - 2);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  test('a red gate step is annotated with its spec, line and first assertion', () => {
+    const root = '/work/xln';
+    expect(describeGateFailure([
+      '420 |       \'browser\',',
+      `error: WALLET_GATE_PROCESS_FAILED:browser:1 :: ui/tests/e2e-swap.spec.ts:88:swap fills :: Error: expect(locator).toBeVisible() failed`,
+      `      at runWalletBrowserGate (${root}/core/scripts/operations/production/browser/wallet-gate.ts:425:23)`,
+    ].join('\n'), root)).toBe('ui/tests/e2e-swap.spec.ts:88 Error: expect(locator).toBeVisible() failed');
+    expect(describeGateFailure([
+      'error: expected rejection logged by a passing test',
+      '(pass) rejects a stale frame',
+      '\u001b[31merror\u001b[0m: expect(received).toBe(expected)',
+      'Expected: 2',
+      `      at <anonymous> (${root}/core/__tests__/finance/lending/loan-covenant.test.ts:41:20)`,
+      '(fail) covenant > holds the reserve [1.20ms]',
+    ].join('\n'), root)).toBe('core/__tests__/finance/lending/loan-covenant.test.ts:41 error: expect(received).toBe(expected)');
+    expect(describeGateFailure([
+      '  1) [chromium] › ui/tests/e2e-move.spec.ts:12:5 › moves funds',
+      '    Error: expect(received).toBe(expected)',
+    ].join('\n'), root)).toBe('ui/tests/e2e-move.spec.ts:12 Error: expect(received).toBe(expected)');
+    expect(describeGateFailure('one\n\ntwo\nthree\nSTAND_LOCK_TIMEOUT: 240000ms\n', root)).toBe(
+      'two | three | STAND_LOCK_TIMEOUT: 240000ms',
+    );
+    expect(gateFailureAnnotation('React swap, cancel: E2E', 'a\nb 100%\n')).toBe(
+      '::error title=React swap%2C cancel%3A E2E::a | b 100%25',
+    );
+  });
 
   test('build-and-test workflow runs automatically on pushes and PRs to main', () => {
     const workflow = readFileSync('.github/workflows/build-and-test.yml', 'utf8');

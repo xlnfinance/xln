@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 
-import { existsSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync } from 'node:fs';
 import { runGateSteps, type GateStepResult } from './gate-child-process';
+import { gateDurationTable, gateFailureAnnotation, parseGateShard, shardGateUnits, type GateShard } from './gate-ci';
 
 import { assertMinDiskFree, getMinDiskFreeBytes } from '../../support/storage-monitor';
 import {
@@ -20,6 +21,9 @@ type GateStep = {
 };
 
 type StepResult = GateStepResult<GateStep>;
+
+// A failing test prints its location and assertion at the end of the step's output.
+const FAILURE_OUTPUT_CHARS = 200_000;
 
 // Cross-j and hash-ladder tests are a release family, not a hand-maintained
 // sample. Discovering the family makes every new edge-case suite enter the
@@ -157,8 +161,9 @@ const ciPreE2eSteps: GateStep[] = [
 
 // React (/ui/) and Svelte (/app) are equally important launch wallets (owner 2026-11-09).
 // Each group uses the existing production stand, its real contracts and an isolated
-// state directory retained as CI evidence.
-const reactWalletE2eSteps: GateStep[] = (
+// state directory retained as CI evidence. A unit is what one CI shard must run
+// together: a stand alone, or a build followed by the stand that serves it.
+const reactWalletE2eUnits: GateStep[][] = (
   [
     [
       'React payment and admission E2E',
@@ -191,56 +196,64 @@ const reactWalletE2eSteps: GateStep[] = (
     ['React tutorial guide E2E', 'e2e-tour.spec.ts', 'tour'],
   ] as const
 )
-  .map<GateStep>(([name, tests, directory]) => ({
-    name,
-    command:
-      `XLN_LOCAL_PROD_SMOKE_DIR=.logs/gates/react-${directory} ` +
-      `XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=${tests} ` +
-      `bun run stand:run --reason react-${directory} --timeout-ms 240000 -- bun run prod:smoke:local`,
-    timeoutMs: 300_000,
-  }))
+  .map<GateStep[]>(([name, tests, directory]) => [
+    {
+      name,
+      command:
+        `XLN_LOCAL_PROD_SMOKE_DIR=.logs/gates/react-${directory} ` +
+        `XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=${tests} ` +
+        `bun run stand:run --reason react-${directory} --timeout-ms 240000 -- bun run prod:smoke:local`,
+      timeoutMs: 300_000,
+    },
+  ])
   .concat([
-    {
-      name: 'React production build',
-      command:
-        'NODE_ENV=production XLN_UI_BASE=/ XLN_UI_STACK_ORIGIN= ' +
-        'bun run stand:run --reason react-production-build --timeout-ms 240000 -- bun run --cwd "$PWD/ui" build',
-      timeoutMs: 300_000,
-    },
-    {
-      name: 'React production artifact E2E',
-      command:
-        'XLN_LOCAL_PROD_SMOKE_WALLET_ARTIFACT_DIR="$PWD/ui/dist" ' +
-        'XLN_LOCAL_PROD_SMOKE_DIR=.logs/gates/react-production ' +
-        'XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=e2e-production-wallet.spec.ts ' +
-        'bun run stand:run --reason react-production --timeout-ms 240000 -- bun run prod:smoke:local',
-      timeoutMs: 300_000,
-    },
-    {
-      name: 'React outage build',
-      command:
-        'NODE_ENV=production XLN_UI_BASE=/ XLN_UI_STACK_ORIGIN= XLN_UI_DIAGNOSTICS=1 XLN_UI_BUILD_DIR="$PWD/.logs/outage-ui" ' +
-        'bun run stand:run --reason react-outage-build --timeout-ms 240000 -- bun run --cwd "$PWD/ui" build',
-      timeoutMs: 300_000,
-    },
-    {
-      // The owner must still exit while the Hub, its server and the tower are all down.
-      name: 'React Hub outage exit E2E',
-      command:
-        'XLN_LOCAL_PROD_SMOKE_WALLET_ARTIFACT_DIR="$PWD/.logs/outage-ui" ' +
-        'XLN_LOCAL_PROD_SMOKE_DIR=.logs/gates/react-hub-outage ' +
-        'XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=e2e-hub-outage-exit.spec.ts ' +
-        'bun run stand:run --reason react-hub-outage --timeout-ms 240000 -- bun run prod:smoke:local',
-      timeoutMs: 300_000,
-    },
-    {
-      name: 'Ledger release archive E2E',
-      command: 'bun run stand:run --reason ledger-release-archive --timeout-ms 240000 -- bash scripts/verification/test-ledger-archive.sh',
-      timeoutMs: 300_000,
-    },
+    [
+      {
+        name: 'React production build',
+        command:
+          'NODE_ENV=production XLN_UI_BASE=/ XLN_UI_STACK_ORIGIN= ' +
+          'bun run stand:run --reason react-production-build --timeout-ms 240000 -- bun run --cwd "$PWD/ui" build',
+        timeoutMs: 300_000,
+      },
+      {
+        name: 'React production artifact E2E',
+        command:
+          'XLN_LOCAL_PROD_SMOKE_WALLET_ARTIFACT_DIR="$PWD/ui/dist" ' +
+          'XLN_LOCAL_PROD_SMOKE_DIR=.logs/gates/react-production ' +
+          'XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=e2e-production-wallet.spec.ts ' +
+          'bun run stand:run --reason react-production --timeout-ms 240000 -- bun run prod:smoke:local',
+        timeoutMs: 300_000,
+      },
+    ],
+    [
+      {
+        name: 'React outage build',
+        command:
+          'NODE_ENV=production XLN_UI_BASE=/ XLN_UI_STACK_ORIGIN= XLN_UI_DIAGNOSTICS=1 XLN_UI_BUILD_DIR="$PWD/.logs/outage-ui" ' +
+          'bun run stand:run --reason react-outage-build --timeout-ms 240000 -- bun run --cwd "$PWD/ui" build',
+        timeoutMs: 300_000,
+      },
+      {
+        // The owner must still exit while the Hub, its server and the tower are all down.
+        name: 'React Hub outage exit E2E',
+        command:
+          'XLN_LOCAL_PROD_SMOKE_WALLET_ARTIFACT_DIR="$PWD/.logs/outage-ui" ' +
+          'XLN_LOCAL_PROD_SMOKE_DIR=.logs/gates/react-hub-outage ' +
+          'XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=e2e-hub-outage-exit.spec.ts ' +
+          'bun run stand:run --reason react-hub-outage --timeout-ms 240000 -- bun run prod:smoke:local',
+        timeoutMs: 300_000,
+      },
+    ],
+    [
+      {
+        name: 'Ledger release archive E2E',
+        command: 'bun run stand:run --reason ledger-release-archive --timeout-ms 240000 -- bash scripts/verification/test-ledger-archive.sh',
+        timeoutMs: 300_000,
+      },
+    ],
   ]);
 
-const svelteWalletE2eSteps: GateStep[] = (
+const svelteWalletE2eUnits: GateStep[][] = (
   [
     [
       'Svelte payment, swap notification and onboarding E2E',
@@ -258,21 +271,22 @@ const svelteWalletE2eSteps: GateStep[] = (
       'dispute-recovery',
     ],
   ] as const
-).map<GateStep>(([name, tests, directory]) => ({
-  name,
-  command:
-    `XLN_LOCAL_PROD_SMOKE_DIR=.logs/gates/svelte-${directory} ` +
-    `XLN_LOCAL_PROD_SMOKE_WALLET_UI=svelte ` +
-    `XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=${tests} ` +
-    `bun run stand:run --reason svelte-${directory} --timeout-ms 240000 -- bun run prod:smoke:local`,
-  timeoutMs: 300_000,
-}));
+).map<GateStep[]>(([name, tests, directory]) => [
+  {
+    name,
+    command:
+      `XLN_LOCAL_PROD_SMOKE_DIR=.logs/gates/svelte-${directory} ` +
+      `XLN_LOCAL_PROD_SMOKE_WALLET_UI=svelte ` +
+      `XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=${tests} ` +
+      `bun run stand:run --reason svelte-${directory} --timeout-ms 240000 -- bun run prod:smoke:local`,
+    timeoutMs: 300_000,
+  },
+]);
 
-const walletE2eSteps: GateStep[] = [...reactWalletE2eSteps, ...svelteWalletE2eSteps];
+// Owning browser E2E for both launch wallets: React (/ui/) and Svelte (/app).
+const walletE2eUnits: GateStep[][] = [...reactWalletE2eUnits, ...svelteWalletE2eUnits];
 
-const ciSteps: GateStep[] = [...ciPreE2eSteps, ...walletE2eSteps];
-
-const releaseSteps: GateStep[] = [
+const releasePreE2eSteps: GateStep[] = [
   ...ciPreE2eSteps,
   { name: 'bootstrap epoch rotation', command: 'bun run prod:bootstrap:rotation', timeoutMs: 1_200_000 },
   // Live recording, verified export and W1/W4 replay require one complete WAL per
@@ -297,18 +311,18 @@ const releaseSteps: GateStep[] = [
   },
   { name: 'hub 10k storage benchmark', command: 'bun run bench:radapter:hub10k', timeoutMs: 1_200_000 },
   { name: 'Foundation release Hanko', command: 'bun run foundation-release:verify', timeoutMs: 30_000 },
-  // Owning browser E2E for both launch wallets: React (/ui/) and Svelte (/app).
-  ...walletE2eSteps,
 ];
 
 // A release candidate has not been deployed yet, so querying the current production
 // endpoint cannot validate this SHA. Deployment topology health stays mandatory in
 // the mainnet/capped-testnet preflight and the post-deploy operations gate.
 
-const profileSteps: Record<GateProfile, GateStep[]> = {
-  quick: quickSteps,
-  ci: ciSteps,
-  release: releaseSteps,
+// The checks before the browser stands are one unit: they keep their declared
+// order, generated aliases first.
+const profileUnits: Record<GateProfile, GateStep[][]> = {
+  quick: [quickSteps],
+  ci: [ciPreE2eSteps, ...walletE2eUnits],
+  release: [releasePreE2eSteps, ...walletE2eUnits],
 };
 
 function parseProfile(): GateProfile {
@@ -321,6 +335,14 @@ function parseProfile(): GateProfile {
   return 'quick';
 }
 
+function parseShard(): GateShard {
+  const raw = process.argv.slice(2).find(arg => arg.startsWith('--shard='))?.slice('--shard='.length);
+  return raw === undefined ? { index: 1, total: 1 } : parseGateShard(raw);
+}
+
+const gateTitle = (profile: GateProfile, shard: GateShard): string =>
+  shard.total === 1 ? profile : `${profile} shard ${shard.index}/${shard.total}`;
+
 function parseFromStep(totalSteps: number): number {
   const raw = process.argv.slice(2).find(arg => arg.startsWith('--from='))?.slice('--from='.length);
   if (!raw) return 1;
@@ -331,13 +353,13 @@ function parseFromStep(totalSteps: number): number {
   return parsed;
 }
 
-function printPlan(profile: GateProfile, steps: GateStep[], fromStep: number): void {
+function printPlan(profile: GateProfile, title: string, steps: GateStep[], fromStep: number): void {
   console.log('');
   console.log('='.repeat(76));
   console.log(
     fromStep > 1
-      ? `XLN release gate: ${profile} [DEBUG_PARTIAL_NOT_RELEASE from=${fromStep}/${steps.length}]`
-      : `XLN release gate: ${profile}`,
+      ? `XLN release gate: ${title} [DEBUG_PARTIAL_NOT_RELEASE from=${fromStep}/${steps.length}]`
+      : `XLN release gate: ${title}`,
   );
   console.log('='.repeat(76));
   if (profile !== 'quick') {
@@ -354,13 +376,13 @@ function printPlan(profile: GateProfile, steps: GateStep[], fromStep: number): v
   console.log('');
 }
 
-function printSummary(profile: GateProfile, results: StepResult[], fromStep: number): void {
+function printSummary(title: string, results: StepResult[], fromStep: number): void {
   console.log('');
   console.log('='.repeat(76));
   console.log(
     fromStep > 1
-      ? `XLN release gate summary: ${profile} [DEBUG_PARTIAL_NOT_RELEASE from=${fromStep}]`
-      : `XLN release gate summary: ${profile}`,
+      ? `XLN release gate summary: ${title} [DEBUG_PARTIAL_NOT_RELEASE from=${fromStep}]`
+      : `XLN release gate summary: ${title}`,
   );
   console.log('='.repeat(76));
   for (const result of results) {
@@ -373,27 +395,40 @@ function printSummary(profile: GateProfile, results: StepResult[], fromStep: num
 
 async function main(): Promise<void> {
   const profile = parseProfile();
-  const allSteps = profileSteps[profile];
+  const shard = parseShard();
+  const title = gateTitle(profile, shard);
+  const allSteps = shardGateUnits(profileUnits[profile], shard);
+  if (allSteps.length === 0) throw new Error(`RELEASE_GATE_SHARD_EMPTY:${title}`);
   const fromStep = parseFromStep(allSteps.length);
   if (fromStep > 1 && process.env['CI'] === 'true') {
     throw new Error('RELEASE_GATE_PARTIAL_FORBIDDEN_IN_CI');
   }
   const steps = allSteps.slice(fromStep - 1);
   if (process.argv.includes('--plan')) {
-    printPlan(profile, allSteps, fromStep);
+    printPlan(profile, title, allSteps, fromStep);
     return;
   }
   cleanupTestArtifactsBeforeRun({ reason: `release-gate:${profile}` });
   process.env[TEST_ARTIFACT_CLEANUP_DONE_ENV] = '1';
   if (profile !== 'quick') assertMinDiskFree();
-  printPlan(profile, allSteps, fromStep);
+  printPlan(profile, title, allSteps, fromStep);
 
+  let output = '';
   const { results, firstRed } = await runGateSteps(steps, {
     label: step => step.name,
     env: withoutTestArtifactCleanupDoneEnv,
+    beforeStep: () => {
+      output = '';
+    },
+    onOutput: text => {
+      output = (output + text).slice(-FAILURE_OUTPUT_CHARS);
+    },
   });
-  printSummary(profile, results, fromStep);
+  printSummary(title, results, fromStep);
+  const summaryPath = process.env['GITHUB_STEP_SUMMARY'];
+  if (summaryPath) appendFileSync(summaryPath, gateDurationTable(`Release gate: ${title}`, results));
   if (firstRed) {
+    console.log(gateFailureAnnotation(firstRed.name, output));
     console.error(`Release gate failed at step: ${firstRed.name}`);
     process.exit(firstRed.code ?? 1);
   }

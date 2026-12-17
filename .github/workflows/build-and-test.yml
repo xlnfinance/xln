@@ -202,9 +202,13 @@ jobs:
         run: bun test --isolate ./src
 
   unit-tests:
-    name: Unit Tests
+    name: Unit Tests (shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -251,7 +255,12 @@ jobs:
       # freeze. This job stays the TS suite; `rscore:check` is a separate gate
       # and is required once it is green on the pushed SHA. Real-runtime
       # lifecycle tests run separately under the machine-wide stand lock.
+      # Both shards walk the same ordered units and take alternate ones, so
+      # every unit runs in exactly one shard.
       - name: Run TS unit tests one directory per process
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: 2
         run: |
           runtime_stands=(
             core/__tests__/development/dev/dev-anvil-shutdown.test.ts
@@ -261,6 +270,11 @@ jobs:
           ignore=()
           for file in "${runtime_stands[@]}"; do ignore+=("--path-ignore-patterns=**/$file"); done
           failed=()
+          unit=0
+          mine() {
+            unit=$((unit + 1))
+            [ $((unit % SHARDS)) -eq $((SHARD % SHARDS)) ]
+          }
           run_shard() {
             local label=$1
             shift
@@ -268,12 +282,13 @@ jobs:
             if ! bun test "$@" "${ignore[@]}"; then failed+=("$label"); fi
             echo "::endgroup::"
           }
-          mapfile -t core_dirs < <(find core/__tests__ -mindepth 1 -maxdepth 1 -type d ! -name rscore | sort)
-          for dir in "${core_dirs[@]}" tests/unit/ tests/frontend/ native/__tests__/; do
-            if [ -n "$(find "$dir" -name '*.test.ts' -print -quit)" ]; then run_shard "$dir" "$dir"; fi
+          core_dirs=$(find core/__tests__ -mindepth 1 -maxdepth 1 -type d ! -name rscore | sort)
+          for dir in $core_dirs tests/unit/ tests/frontend/ native/__tests__/; do
+            if [ -n "$(find "$dir" -name '*.test.ts' -print -quit)" ] && mine; then run_shard "$dir" "$dir"; fi
           done
-          run_shard 'core/__tests__/*.test.ts' core/__tests__/*.test.ts
+          if mine; then run_shard 'core/__tests__/*.test.ts' core/__tests__/*.test.ts; fi
           for file in "${runtime_stands[@]}"; do
+            mine || continue
             echo "::group::$file"
             bun run stand:status
             runtime_wall_budget=180000
@@ -290,6 +305,16 @@ jobs:
             echo "::error::failed unit shards: ${failed[*]}"
             exit 1
           fi
+
+  # One check name for all shards, for branch protection.
+  unit-tests-result:
+    name: Unit Tests
+    if: always()
+    needs: [unit-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every unit shard
+        run: test "${{ needs.unit-tests.result }}" = success
 
   core-scenarios:
     name: Core scenarios without a browser
@@ -331,18 +356,22 @@ jobs:
       - name: Setup Foundry for isolated RPC scenarios
         uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1
         with:
-          version: stable
+          version: v1.7.1
 
       - name: Run core financial and recovery scenarios
         run: bun run test:scenarios:core
 
   e2e-tests:
-    name: E2E Tests
+    name: E2E Tests (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     # The gate:ci step watchdogs (React + Svelte wallet groups) require headroom
     # so any slow step fails with its own named watchdog.
     timeout-minutes: 115
     needs: [build-xln, frontend-build, contracts-test]
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -412,7 +441,7 @@ jobs:
           rm -rf jurisdictions/ignition/deployments/chain-* || true
 
       - name: Run CI release gate
-        run: bun run gate:ci
+        run: bun run gate:ci --shard=${{ matrix.shard }}/4
         env:
           CI: true
 
@@ -453,7 +482,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: e2e-test-results
+          name: e2e-test-results-${{ matrix.shard }}
           path: |
             .logs/bootstrap-soundcheck/*/*/bootstrap-events-timeline.jsonl
             .logs/gates/*.log
@@ -469,3 +498,13 @@ jobs:
             playwright-report/
           include-hidden-files: true
           retention-days: 7
+
+  # One check name for all shards, for branch protection.
+  e2e-tests-result:
+    name: E2E Tests
+    if: always()
+    needs: [e2e-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every E2E shard
+        run: test "${{ needs.e2e-tests.result }}" = success
