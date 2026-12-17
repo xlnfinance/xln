@@ -28,8 +28,12 @@ transitions, one canonical production path, no silent fallback.
 - The agent may create a dedicated Sepolia signer, obtain test ETH and deploy current contracts
   without another signing question. Mainnet is open to all participants using their own funds:
   no invite gates, no arbitrary protocol monetary caps; financial and recovery gates stay mandatory.
-- Arrakis remains cancelled. Companies/IPO, XLNC, Base, iOS/Electron/extension and custody are
-  outside this launch unless the owner explicitly changes their scope.
+- Arrakis remains cancelled. XLNC, Base and iOS/Electron/extension are outside this launch.
+  Owner 2026-12-18: organizations and custody are in v1. Custody withdrawals on real funds are
+  signed by a hot key on our own server; limits come later. A lost board seat is restored only
+  from that member's brainvault or mnemonic: no seat replacement by vote, no organization key
+  rotation. A mnemonic wallet requires a backup and generates 24 words (12-word import stays);
+  a brainvault wallet offers a backup as an option.
 - MML counts only obligations between unaffiliated Entities. A hub-routed payment counts once,
   on the commercial edge; hub hops and affiliated transfers never count.
 - XLN-1000 ([docs/xln1000.md](docs/xln1000.md), `bun run xln1000`) and
@@ -206,10 +210,12 @@ transitions, one canonical production path, no silent fallback.
 
 ## REVIEW AND EXTERNAL MODELS
 
-- External auditors/models run only when the owner explicitly requests them. Owner 2026-11-14:
-  a change lands after a green full verify; the three-AI quorum of 2026-10-26 is no
-  longer required. When the owner does request a review, each leg is smoke-tested on a known
-  answer first. Subscriptions first:
+- Owner 2026-12-18: every change to money, consensus, keys, contracts, recovery or network
+  admission needs three independent reviews of the same committed SHA by different models: a
+  fresh Claude subagent, GLM through pi, and a Grok Build (cursor-agent) model. Silence is not
+  a yes; every finding is reproduced before it is fixed; after the second AMEND on one change,
+  stop and write invariants and counterexample tests first. Everything else lands on green
+  tests. Each leg is smoke-tested on a known answer first. Subscriptions first:
   Codex, Claude (bounded `claude -p --model claude-opus-5-5`), Z.ai via pi
   `zai-coding-cn`. All paid external-model calls share USD 10 per rolling hour across
   providers, agents, harnesses and retries, administered by the sole integrator as the single

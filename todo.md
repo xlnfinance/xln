@@ -18,7 +18,11 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] On one clean commit verify both wallets, CI, a personal payment after reopening a wallet with an unfinished 2/2 board, a Mac background receipt, backup recovery, custody and both swap legs.
 - [ ] Verify the new delivery fix on the public testnet. Retire the old testnet custody ledger and simulated coins together. Start a fresh ledger, check unassigned receipts and fund the new maker through testnet deposits. Preserve signed hub state.
 - [ ] Reconcile three historical hub failures from December 6 and 11. Verify retained commitments around each event. Keep any missing evidence explicit. The previous logger lost the cause when a long line was clipped.
-- [ ] Prove first device pairing, the first joint frame and payment, a lost-device recovery drill, and quorum rotation of the separate organization key. Consent to join a board does not connect a signer. Keep pending boards unfunded.
+- [ ] Prove on the public testnet that a lost board seat comes back from its member's brainvault or mnemonic.
+- [ ] A device that accepts an invitation after its board moved past height 0 stays at height 0 while the wallet says "connected": show the real state.
+- [ ] A 2-of-2 board whose follower signed a timeout vote under the old rule waits forever; the new rule never creates that vote. Clear it with the fresh testnet, and decide whether a leader waits a full timeout from when its work arrived.
+- [ ] Stranger profile limits: nine counterexample tests fail at tag `flood-limits-wip`; write the fix against them.
+- [ ] Custody: hot-key withdrawal signer on our server, real-network adapters, reserve comparison against chain.
 - [ ] Test proportional distribution of C and D from the organization’s own reserve to separately verified recipient entities. Verify D buybacks through the wallet on a listed hub with nonzero fees. Reconcile settled balances and exclude issuer reserves from circulation.
 - [ ] For a future registry only, offer a fixed supply by default or opt in at creation to increases by a strict majority of B voting weight or circulating C. Bind the choice to the signed charter. Cover replay, snapshots, additional issuance and existing organizations before deployment. The current registry fixes each supply at 100 billion.
 
