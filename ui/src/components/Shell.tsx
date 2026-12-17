@@ -14,6 +14,7 @@ import { Guide } from './guide/Guide';
 import { useExternalWalletSync } from '../runtime/financial/external';
 import { useWallet, type WalletView } from '../runtime/views';
 import { Logo } from './Logo';
+import { walletScreen } from './wallet-screen';
 import { EntitySwitcher } from './EntitySwitcher';
 import { isNumbered } from '../runtime/financial/ownership';
 import { ShellSwitcher } from './ShellSwitcher';
@@ -58,10 +59,6 @@ const NAV: Array<{ to: string; label: string; icon: IconName; match: (pathname: 
 /** Screens with their own back control and one primary action; the tab bar would compete with them on a phone. */
 const FLOW_ROUTES = new Set(['/pay', '/receive', '/swap', '/move']);
 
-/** Keys, backups and RPC settings stay reachable even before the active board loads. */
-const RECOVERY_ROUTES = new Set(['/settings', '/sovereignty']);
-const OPEN_BEFORE_QUORUM = new Set([...RECOVERY_ROUTES, '/ownership', '/activity']);
-
 export type WalletLayoutProps = { wallet: WalletView; children: ReactNode };
 
 export function Shell({ children, layout: Layout }: {
@@ -89,8 +86,8 @@ export function Shell({ children, layout: Layout }: {
     network?.chainId,
   );
   const pendingBoard = boardReady && isNumbered(wallet.entityId) && (config?.validators.length ?? 0) > 1 && !board?.height;
-  const pendingScreen = pendingBoard && !OPEN_BEFORE_QUORUM.has(pathname);
-  const showContent = RECOVERY_ROUTES.has(pathname) || (boardReady && (pendingBoard || assets.ready || pathname === '/lend'));
+  const screen = walletScreen(pathname, boardReady, pendingBoard, assets.ready);
+  const showContent = screen !== 'loading';
   const [contentMounted, setContentMounted] = useState(false);
   useEffect(() => {
     if (showContent) setContentMounted(true);
@@ -116,7 +113,7 @@ export function Shell({ children, layout: Layout }: {
       {/* Preserve a flow's draft during refresh/entity changes without showing
           stale balances or allowing commands before the new snapshot is ready. */}
       <div hidden={!showContent} inert={!showContent} style={{ display: showContent ? 'contents' : 'none' }}>
-        {pendingScreen ? (
+        {screen === 'quorum' ? (
           <section className="screen" data-testid="quorum-pending">
             <EntitySwitcher name={wallet.name} status="Waiting for quorum" />
             <div className="card">

@@ -1,3 +1,4 @@
+import { walletScreen } from '../../../ui/src/components/wallet-screen';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { asTokenDecimals } from '../../../core/account/tx/units';
@@ -710,9 +711,19 @@ describe('wallet P1 regressions', () => {
     ];
     expect(catalogTokenSymbol(uniqueCatalog, 3, true, () => 'SIM')).toBe('USDT');
 
+    expect(walletScreen('/lend', true, false, false)).toBe('ready');
+    expect(walletScreen('/pay', true, false, false)).toBe('loading');
+    expect(walletScreen('/pay', true, false, true)).toBe('ready');
+    for (const assetsReady of [false, true]) {
+      expect(walletScreen('/lend', false, false, assetsReady)).toBe('loading');
+      expect(walletScreen('/lend', true, true, assetsReady)).toBe('quorum');
+      expect(walletScreen('/pay', true, true, assetsReady)).toBe('quorum');
+      expect(walletScreen('/ownership', true, true, assetsReady)).toBe('ready');
+      expect(walletScreen('/activity', true, true, assetsReady)).toBe('ready');
+      expect(walletScreen('/settings', false, false, assetsReady)).toBe('ready');
+      expect(walletScreen('/sovereignty', false, false, assetsReady)).toBe('ready');
+    }
     const shell = readFileSync('ui/src/components/Shell.tsx', 'utf8');
-    expect(shell).toContain('const showContent = assets.ready || OPEN_WITHOUT_ASSETS.has(pathname);');
-    expect(/OPEN_WITHOUT_ASSETS = new Set\(\[([^\]]*)\]\)/.exec(shell)?.[1]).toContain("'/lend'");
     expect(shell).toContain('<div hidden={!showContent} inert={!showContent}');
 
     const repay = readFileSync('ui/src/components/LendingRepay.tsx', 'utf8');
