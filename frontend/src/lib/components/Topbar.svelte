@@ -117,7 +117,7 @@
   .topbar.transparent {
     background: color-mix(
       in srgb,
-      var(--theme-glass-bg, rgba(17, 25, 40, 0.75)) 86%,
+      var(--theme-glass-bg, rgba(17, 25, 40, 0.75)) calc(100% - 14% * var(--xln-glass)),
       transparent
     );
     backdrop-filter: blur(var(--blur-lg));

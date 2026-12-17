@@ -1,3 +1,5 @@
+import { canonicalEntitySeed } from '../entity-creation';
+import { deriveInitialBoardSeed } from '../entity-creation/crypto';
 import { requireRuntimeJurisdictionConfigByName } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { registrationEvidenceKey } from '../../../jurisdiction/machine/registration-evidence';
 import { enqueueRuntimeInput } from '../../mempool/input-queue';
@@ -191,17 +193,36 @@ const enqueueRequest = (
   return task;
 };
 
+/** Changing the import seed must never buy a second registration on retry.
+ * The original request can be resumed only if its exact intent already exists.
+ * The regular driver checks the durable request hash before any submission. */
+export const resolveNumberedRegistrationRequest = (
+  env: RuntimeReplica,
+  command: NumberedRegistrationCommand,
+): NumberedRegistrationRequest => {
+  const jurisdiction = requireRuntimeJurisdictionConfigByName(env, command.jurisdictionRef);
+  const input = { jurisdiction, payerSignerId: command.payerSignerId, entities: command.entities };
+  const request = buildNumberedRegistrationRequest(env, input);
+  const records = env.infrastructure?.numberedRegistrationIntents;
+  const [entity] = command.entities;
+  if (!records?.size || records.has(request.intentId) || !env.runtimeSeed || !entity?.localSignerId ||
+      command.entities.length !== 1 || entity.validators.length !== 1 || !jurisdiction.chainId) return request;
+  const root = canonicalEntitySeed(env.runtimeSeed);
+  if (entity.entitySeed === root || entity.entitySeed !== deriveInitialBoardSeed(root, {
+    chainId: jurisdiction.chainId, registry: request.entityRegistryAddress, name: entity.name,
+    members: entity.validators, threshold: Number(entity.threshold),
+  })) return request;
+  const original = buildNumberedRegistrationRequest(env, {
+    ...input, entities: [{ ...entity, entitySeed: root }],
+  });
+  return records.has(original.intentId) ? original : request;
+};
+
 export const registerNumberedEntities = (
   env: RuntimeReplica,
   command: NumberedRegistrationCommand,
-): Promise<NumberedRegistrationCommandResult> => {
-  const jurisdiction = requireRuntimeJurisdictionConfigByName(env, command.jurisdictionRef);
-  return enqueueRequest(env, buildNumberedRegistrationRequest(env, {
-    jurisdiction,
-    payerSignerId: command.payerSignerId,
-    entities: command.entities,
-  }));
-};
+): Promise<NumberedRegistrationCommandResult> =>
+  enqueueRequest(env, resolveNumberedRegistrationRequest(env, command));
 
 const reportResumeFailure = (env: RuntimeReplica, record: PendingNumberedRegistration, error: unknown): void => {
   const resolved = getNumberedRegistrationRecord(env, record.request.intentId);

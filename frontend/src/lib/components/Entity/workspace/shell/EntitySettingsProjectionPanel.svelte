@@ -14,6 +14,7 @@
   import { errorLog } from '#lib/stores/errorLogStore.ts';
   import { runtimeControllerHandle } from '#lib/stores/runtimeControllerStore.ts';
   import { settings, settingsOperations } from '#lib/stores/settingsStore.ts';
+  import { glassSlider } from '#lib/styles/glass.ts';
   import {
     activeRuntime,
     buildRuntimeRecoveryConfigForMode,
@@ -586,6 +587,11 @@
           {/each}
         </select>
       </label>
+      <label class="xln-glass-slider">
+        <span>Liquid Glass</span><span data-glass-level=""></span>
+        <input type="range" min="0" max="100" aria-label="Liquid Glass" data-testid="design-glass" use:glassSlider />
+        <small>Opaque</small><small>Glass</small>
+      </label>
       <label class="settings-control settings-control--toggle">
         <span class="settings-control-copy">
           <strong>Time Machine</strong>
@@ -821,7 +827,7 @@
   .panel {
     border: 1px solid color-mix(in srgb, var(--theme-card-border, #27272a) 82%, transparent);
     border-radius: 8px;
-    background: color-mix(in srgb, var(--theme-card-bg, #111113) 94%, transparent);
+    background: color-mix(in srgb, var(--theme-card-bg, #111113) calc(100% - 6% * var(--xln-glass)), transparent);
     padding: 16px;
   }
 
@@ -924,13 +930,13 @@
     grid-column: 1 / -1;
   }
 
-  label {
+  label:not(.xln-glass-slider) {
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
 
-  input,
+  input:not([type='range']),
   textarea {
     width: 100%;
     box-sizing: border-box;

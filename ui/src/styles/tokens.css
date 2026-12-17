@@ -29,10 +29,10 @@
 :root[data-theme='light'] {
 	color-scheme: light;
 	--bg: #eef2f7;
-	--surface: rgba(255, 255, 255, 0.72);
+	--surface: rgba(255, 255, 255, calc(1 - .28 * var(--xln-glass, 1)));
 	--surface-solid: #ffffff;
-	--surface-2: rgba(244, 247, 252, 0.68);
-	--surface-3: rgba(232, 238, 247, 0.78);
+	--surface-2: rgba(244, 247, 252, calc(1 - .32 * var(--xln-glass, 1)));
+	--surface-3: rgba(232, 238, 247, calc(1 - .22 * var(--xln-glass, 1)));
 	--line: rgba(15, 23, 42, 0.08);
 	--line-2: rgba(15, 23, 42, 0.14);
 	--glass-highlight: rgba(255, 255, 255, 0.9);
@@ -83,10 +83,10 @@
 :root[data-theme='dark'] {
 	color-scheme: dark;
 	--bg: #070a10;
-	--surface: rgba(20, 26, 36, 0.68);
+	--surface: rgba(20, 26, 36, calc(1 - .32 * var(--xln-glass, 1)));
 	--surface-solid: #141a24;
-	--surface-2: rgba(28, 36, 49, 0.64);
-	--surface-3: rgba(38, 48, 66, 0.74);
+	--surface-2: rgba(28, 36, 49, calc(1 - .36 * var(--xln-glass, 1)));
+	--surface-3: rgba(38, 48, 66, calc(1 - .26 * var(--xln-glass, 1)));
 	--line: rgba(218, 230, 245, 0.095);
 	--line-2: rgba(218, 230, 245, 0.17);
 	--glass-highlight: rgba(255, 255, 255, 0.14);

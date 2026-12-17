@@ -1,3 +1,5 @@
+@import './glass.css';
+
 /**
  * XLN Apple Glass Design System
  * Liquid glassmorphism + SF Pro typography + Apple spacing
@@ -8,8 +10,8 @@
    ============================================================================ */
 :root {
   /* Obsidian + Sage Glass backgrounds (visual parity with React /ui/ shell) */
-  --glass-bg: rgba(15, 19, 25, 0.82);
-  --glass-bg-hover: rgba(20, 26, 35, 0.9);
+  --glass-bg: rgba(15, 19, 25, calc(1 - .18 * var(--xln-glass)));
+  --glass-bg-hover: rgba(20, 26, 35, calc(1 - .1 * var(--xln-glass)));
   --glass-border: rgba(110, 231, 183, 0.14);
   --glass-highlight: rgba(110, 231, 183, 0.06);
 
@@ -67,9 +69,9 @@
   --shadow-glow: 0 0 32px var(--accent-gold-glow);
 
   /* Blur */
-  --blur-sm: 16px;
-  --blur-md: 24px;
-  --blur-lg: 40px;
+  --blur-sm: calc(16px * var(--xln-glass));
+  --blur-md: calc(24px * var(--xln-glass));
+  --blur-lg: calc(40px * var(--xln-glass));
 
   /* Dropdown tokens (unified) */
   --dropdown-bg: var(--glass-bg);

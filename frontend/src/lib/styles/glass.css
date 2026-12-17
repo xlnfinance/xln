@@ -1,0 +1,49 @@
+:root {
+  --xln-glass: var(--xln-glass-preference, 1);
+  --xln-glass-mix: calc(100% * var(--xln-glass));
+  --xln-pane-filter: blur(calc(28px * var(--xln-glass))) saturate(calc(100% + 85% * var(--xln-glass)));
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root { --xln-glass: 0; --xln-pane-filter: none; }
+}
+
+.xln-glass-slider {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 10px;
+  width: 100%;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.xln-glass-slider [data-glass-level] {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.xln-glass-slider input[type='range'] {
+  appearance: auto;
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  margin: 0;
+  accent-color: var(--accent, var(--theme-accent));
+}
+/* The workspace has its own graph sliders. This preference uses the system control. */
+label.xln-glass-slider input[type='range']::-webkit-slider-runnable-track,
+label.xln-glass-slider input[type='range']::-webkit-slider-thumb { all: revert; }
+label.xln-glass-slider input[type='range']::-moz-range-track,
+label.xln-glass-slider input[type='range']::-moz-range-progress,
+label.xln-glass-slider input[type='range']::-moz-range-thumb { all: revert; }
+.xln-glass-slider input[type='range']:focus-visible {
+  outline: 2px solid var(--accent, var(--theme-accent));
+  outline-offset: 2px;
+}
+.xln-glass-slider small {
+  color: var(--ink-2, var(--theme-text-secondary));
+  font-size: 12px;
+}
+.xln-glass-slider small:last-child { text-align: end; }

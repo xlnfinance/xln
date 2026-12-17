@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { Wallet, ZeroAddress, isHexString } from 'ethers';
+import { Wallet, ZeroAddress, isHexString, keccak256 } from 'ethers';
+import { deriveInitialBoardSeed } from '@xln/core/runtime/registration/entity-creation/crypto';
 import {
   assertBoardConsents,
   createBoardConsent,
-  initialBoardSeed,
+  parseFormationBoard,
   parseBoardConsent,
   signBoardConsent,
   verifyBoardConsent,
@@ -20,21 +21,42 @@ const draft: BoardConsentDraft = { ...network, name: ' Studio ', signerId: mac.a
 describe('Testnet board seat consent', () => {
   test('the first entity key is scoped to the approved registration and stable across retries', () => {
     const source = '0x' + '57'.repeat(64);
-    const seed = initialBoardSeed(source, draft);
+    const registration = createBoardConsent(draft);
+    const seed = deriveInitialBoardSeed(source, registration);
     expect(isHexString(seed, 64)).toBe(true);
     expect(seed).not.toBe(source);
-    expect(seed).toBe(initialBoardSeed(source, { ...draft, name: 'Studio' }));
+    expect(seed).toBe(deriveInitialBoardSeed(source, createBoardConsent({ ...draft, name: 'Studio' })));
     expect(JSON.stringify(createBoardConsent(draft))).not.toContain(seed.slice(2));
-    expect(() => initialBoardSeed('not-a-seed', draft)).toThrow();
-    expect(initialBoardSeed('0x' + '58'.repeat(64), draft)).not.toBe(seed);
+    expect(() => deriveInitialBoardSeed('not-a-seed', registration)).toThrow();
+    expect(deriveInitialBoardSeed('0x' + '58'.repeat(64), registration)).not.toBe(seed);
     for (const change of [
       { name: 'Other studio' },
       { registry: '0x' + 'f1'.repeat(20) },
       { chainId: 31_338 },
-      { thresholdText: '1' },
-      { directors: directors.map(seat => ({ ...seat, weight: '2' })) },
+      { threshold: 1 },
+      { members: registration.members.toReversed() },
+      { members: registration.members.map(seat => ({ ...seat, weight: 2 })) },
     ])
-      expect(initialBoardSeed(source, { ...draft, ...change })).not.toBe(seed);
+      expect(deriveInitialBoardSeed(source, { ...registration, ...change })).not.toBe(seed);
+  });
+
+  test('single and shared registrations keep distinct, stable v1 import bytes', () => {
+    const source = '0x' + '57'.repeat(64);
+    const seats = ['11', '22'].map(byte => ({ name: '0x' + byte.repeat(20), weight: 1 }));
+    for (const [threshold, digest] of [
+      [1, '0xe11a3eb26147c7b7c90532b16bd296524ea5bf21596d0da66f9a3ab966870610'],
+      [2, '0x57b9f06902ef653484627c74607c1c83f72b49bbbfbe681aeab2f6d49ab33625'],
+    ] as const) {
+      const initial = { ...network, name: 'Studio', members: seats.slice(0, threshold), threshold };
+      const key = deriveInitialBoardSeed(source, initial);
+      expect(key).not.toBe(source);
+      expect(keccak256(key)).toBe(digest);
+      // Classic preserved surrounding whitespace in the original registration intent.
+      expect(deriveInitialBoardSeed(source, { ...initial, name: ' Studio ' })).not.toBe(key);
+      for (const invalid of [{ chainId: 0 }, { registry: ZeroAddress }, { name: ' ' }, { name: 'a\u202E' }]) {
+        expect(() => deriveInitialBoardSeed(source, { ...initial, ...invalid })).toThrow();
+      }
+    }
   });
 
   test('a phone approves the exact board and the Mac validates the signature before submission', async () => {
@@ -65,8 +87,7 @@ describe('Testnet board seat consent', () => {
       { registry: '0x' + 'ff'.repeat(20) },
       { chainId: 31_338 },
       { directors: [...directors].reverse(), signerId: phone.address },
-      { directors: directors.map(seat => ({ ...seat, weight: '2' })) },
-      { thresholdText: '1' },
+      { directors: directors.map((seat, i) => ({ ...seat, weight: String(i + 1) })) },
     ]) {
       const next = { ...draft, ...change };
       // Even a new, internally consistent pair of draft and request cannot reuse this signature.
@@ -143,20 +164,33 @@ describe('Testnet board seat consent', () => {
     }
   });
 
-  test('weighted boards require each other seat exactly once, even if the proposer meets the threshold', async () => {
+  test('rejects a shared board that can start with the creator alone, before invitation and before registration', () => {
+    const request = createBoardConsent(draft);
+    expect(() => parseFormationBoard(mac.address, directors, '1')).toThrow(/second signer/);
+    expect(() => createBoardConsent({ ...draft, thresholdText: '1' })).toThrow(/second signer/);
+    expect(() => parseBoardConsent(JSON.stringify({ ...request, threshold: 1 }), device)).toThrow(/second signer/);
+    expect(() => assertBoardConsents(request, { ...draft, thresholdText: '1' }, [])).toThrow(/second signer/);
+    expect(parseFormationBoard(mac.address, directors.slice(0, 1), '1').threshold).toBe(1);
+  });
+
+  test('weighted boards require each other seat exactly once and cannot grant the creator sole control', async () => {
     const third = Wallet.createRandom();
     const proposer = { address: mac.address, weight: '3' };
     const weighted = {
       ...draft,
       directors: [proposer, { address: phone.address, weight: '1' }, { address: third.address, weight: '1' }],
-      thresholdText: '3',
+      thresholdText: '4',
     };
+    expect(() => createBoardConsent({ ...weighted, thresholdText: '3' })).toThrow(/second signer/);
     const request = createBoardConsent(weighted);
     const a = await signBoardConsent(request, device, phone);
     const b = await signBoardConsent(request, { ...device, signerId: third.address }, third);
     expect(() => assertBoardConsents(request, weighted, [a])).toThrow(/Every invited/);
     expect(() => assertBoardConsents(request, weighted, [a, a])).toThrow(/distinct/);
     expect(() => assertBoardConsents(request, weighted, [b, a])).not.toThrow();
+    const higher = { ...weighted, thresholdText: '5' };
+    const raised = { ...request, threshold: 5 };
+    expect(() => assertBoardConsents(raised, higher, [b, a])).toThrow();
 
     // Even if both invited keys and their weights match, moving a seat changes what they approved.
     const reordered = { ...weighted, directors: [proposer, ...weighted.directors.slice(1).reverse()] };

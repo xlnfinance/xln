@@ -2367,8 +2367,8 @@ textarea.input.boxed {
 }
 .receive-spectrum input[type='range']::-webkit-slider-thumb {
 	appearance: none; width: 28px; height: 28px; border-radius: 50%;
-	background: color-mix(in srgb, var(--surface) 80%, transparent);
-	border: 2px solid var(--ink); backdrop-filter: blur(12px);
+	background: color-mix(in srgb, var(--surface) calc(100% - 20% * var(--xln-glass)), transparent);
+	border: 2px solid var(--ink); backdrop-filter: blur(calc(12px * var(--xln-glass)));
 	box-shadow: 0 2px 10px color-mix(in srgb, var(--ink) 15%, transparent), inset 0 1px 4px var(--line-2);
 }
 .receive-spectrum input[type='range']::-moz-range-thumb {

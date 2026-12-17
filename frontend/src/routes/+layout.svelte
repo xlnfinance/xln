@@ -303,7 +303,7 @@
 		gap: 6px !important;
 		border: 1px solid color-mix(in srgb, var(--theme-border, #27272a) var(--ui-border-mix, 52%), transparent) !important;
 		border-radius: var(--ui-radius-large, 16px) !important;
-		background: color-mix(in srgb, var(--theme-surface, #18181b) 68%, transparent) !important;
+		background: color-mix(in srgb, var(--theme-surface, #18181b) calc(100% - 32% * var(--xln-glass)), transparent) !important;
 	}
 
 	:global(html[data-ui-tabs='rail'] body.xln-user-mode .account-workspace-tab),
@@ -325,7 +325,7 @@
 	:global(html[data-ui-tabs='rail'] body.xln-user-mode .side-tab.active),
 	:global(html[data-ui-tabs='rail'] body.xln-user-mode .type-tab-text.active) {
 		border-color: color-mix(in srgb, var(--theme-accent, #fbbf24) 12%, transparent) !important;
-		background: color-mix(in srgb, var(--theme-surface-hover, #1c1c20) 96%, transparent) !important;
+		background: color-mix(in srgb, var(--theme-surface-hover, #1c1c20) calc(100% - 4% * var(--xln-glass)), transparent) !important;
 		box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--theme-accent, #fbbf24) 86%, transparent) !important;
 	}
 
@@ -350,7 +350,7 @@
 	:global(html[data-ui-tabs='pill'] body.xln-user-mode .type-tab-text) {
 		border-radius: var(--ui-radius-pill, 999px) !important;
 		border: 1px solid color-mix(in srgb, var(--theme-border, #27272a) var(--ui-border-mix, 56%), transparent) !important;
-		background: color-mix(in srgb, var(--theme-surface, #18181b) 70%, transparent) !important;
+		background: color-mix(in srgb, var(--theme-surface, #18181b) calc(100% - 30% * var(--xln-glass)), transparent) !important;
 		box-shadow: none !important;
 	}
 
@@ -374,7 +374,7 @@
 		gap: 3px !important;
 		border: 1px solid color-mix(in srgb, var(--theme-border, #27272a) var(--ui-border-mix, 56%), transparent) !important;
 		border-radius: var(--ui-radius-large, 10px) !important;
-		background: color-mix(in srgb, var(--theme-surface, #18181b) 58%, transparent) !important;
+		background: color-mix(in srgb, var(--theme-surface, #18181b) calc(100% - 42% * var(--xln-glass)), transparent) !important;
 	}
 
 	:global(html[data-ui-tabs='segmented'] body.xln-user-mode .account-workspace-tab),
@@ -397,7 +397,7 @@
 	:global(html[data-ui-tabs='segmented'] body.xln-user-mode .side-tab.active),
 	:global(html[data-ui-tabs='segmented'] body.xln-user-mode .type-tab-text.active) {
 		border-color: color-mix(in srgb, var(--theme-accent, #fbbf24) var(--ui-accent-border-mix, 22%), transparent) !important;
-		background: color-mix(in srgb, var(--theme-surface-hover, #1c1c20) 92%, transparent) !important;
+		background: color-mix(in srgb, var(--theme-surface-hover, #1c1c20) calc(100% - 8% * var(--xln-glass)), transparent) !important;
 		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-accent, #fbbf24) 18%, transparent) !important;
 	}
 
@@ -422,7 +422,7 @@
 	:global(html[data-ui-tabs='floating'] body.xln-user-mode .type-tab-text) {
 		border: 1px solid color-mix(in srgb, var(--theme-border, #27272a) var(--ui-border-mix, 56%), transparent) !important;
 		border-radius: var(--ui-radius-base, 12px) !important;
-		background: color-mix(in srgb, var(--theme-surface, #18181b) 70%, transparent) !important;
+		background: color-mix(in srgb, var(--theme-surface, #18181b) calc(100% - 30% * var(--xln-glass)), transparent) !important;
 		box-shadow: 0 10px 22px color-mix(in srgb, var(--theme-background, #09090b) 8%, transparent) !important;
 	}
 
@@ -433,7 +433,7 @@
 	:global(html[data-ui-tabs='floating'] body.xln-user-mode .side-tab.active),
 	:global(html[data-ui-tabs='floating'] body.xln-user-mode .type-tab-text.active) {
 		border-color: color-mix(in srgb, var(--theme-accent, #fbbf24) var(--ui-accent-border-mix, 20%), transparent) !important;
-		background: color-mix(in srgb, var(--theme-surface-hover, #1c1c20) 92%, transparent) !important;
+		background: color-mix(in srgb, var(--theme-surface-hover, #1c1c20) calc(100% - 8% * var(--xln-glass)), transparent) !important;
 		box-shadow:
 			inset 0 -1px 0 color-mix(in srgb, var(--theme-accent, #fbbf24) 82%, transparent),
 			0 14px 30px color-mix(in srgb, var(--theme-background, #09090b) 10%, transparent) !important;
@@ -467,7 +467,7 @@
 	:global(html[data-ui-cards='flat'] body.xln-user-mode .move-summary),
 	:global(html[data-ui-cards='flat'] body.xln-user-mode .trade-grid > .section),
 	:global(html[data-ui-cards='flat'] body.xln-user-mode .hub-card) {
-		background: color-mix(in srgb, var(--theme-surface, #18181b) 58%, transparent) !important;
+		background: color-mix(in srgb, var(--theme-surface, #18181b) calc(100% - 42% * var(--xln-glass)), transparent) !important;
 	}
 
 	:global(html[data-ui-cards='striped'] body.xln-user-mode .section-card),
@@ -480,7 +480,7 @@
 	:global(html[data-ui-cards='striped'] body.xln-user-mode .hub-card) {
 		background:
 			linear-gradient(180deg, color-mix(in srgb, var(--theme-accent, #fbbf24) 4%, transparent), transparent 24%),
-			color-mix(in srgb, var(--theme-surface, #18181b) var(--ui-card-fill-mix, 94%), transparent) !important;
+			color-mix(in srgb, var(--theme-surface, #18181b) calc(100% - (100% - var(--ui-card-fill-mix, 94%)) * var(--xln-glass)), transparent) !important;
 	}
 
 	:global(html[data-ui-inputs='minimal'] body.xln-user-mode .toolbar-select),
@@ -490,7 +490,7 @@
 	:global(html[data-ui-inputs='minimal'] body.xln-user-mode input:not([type='range']):not([type='checkbox'])),
 	:global(html[data-ui-inputs='minimal'] body.xln-user-mode select),
 	:global(html[data-ui-inputs='minimal'] body.xln-user-mode textarea) {
-		background: color-mix(in srgb, var(--theme-input-bg, #09090b) 58%, transparent) !important;
+		background: color-mix(in srgb, var(--theme-input-bg, #09090b) calc(100% - 42% * var(--xln-glass)), transparent) !important;
 		border-color: color-mix(in srgb, var(--theme-input-border, rgba(255, 255, 255, 0.12)) 40%, transparent) !important;
 	}
 
@@ -501,7 +501,7 @@
 	:global(html[data-ui-inputs='filled'] body.xln-user-mode input:not([type='range']):not([type='checkbox'])),
 	:global(html[data-ui-inputs='filled'] body.xln-user-mode select),
 	:global(html[data-ui-inputs='filled'] body.xln-user-mode textarea) {
-		background: color-mix(in srgb, var(--theme-input-bg, #09090b) 96%, transparent) !important;
+		background: color-mix(in srgb, var(--theme-input-bg, #09090b) calc(100% - 4% * var(--xln-glass)), transparent) !important;
 	}
 
 	:global(html[data-ui-shadows='flat'] body.xln-user-mode .section-card),

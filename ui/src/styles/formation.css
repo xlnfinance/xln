@@ -78,3 +78,27 @@
 .board-review .hash, .board-invite .hash { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 .board-review textarea, .board-invite textarea { min-width: 0; font-size: 12px; }
 .formation-preview > .st-dispute { color: var(--ink); border-left: 3px solid var(--debt); padding-left: 10px; }
+
+.organization { overflow-wrap: anywhere; }
+.organization h2 { margin: 10px 0; font-size: 24px; }
+.organization summary { color: var(--accent); cursor: pointer; font-weight: 550; }
+.authority-order {
+  display: grid;
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  gap: 6px;
+  grid-template-columns: repeat(4, 1fr);
+  text-align: center;
+  font-size: 11px;
+}
+.authority-order b {
+  display: block;
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-radius: 9px;
+  padding: 8px 2px;
+  margin-bottom: 6px;
+  font-size: 16px;
+}
+.formation-charter p.note + p.note { margin-top: 8px; }

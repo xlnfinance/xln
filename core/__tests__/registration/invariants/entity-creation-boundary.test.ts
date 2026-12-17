@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { deriveInitialBoardSeed } from '../../../runtime/registration/entity-creation/crypto';
 import { createEmptyEnv } from '../../../runtime';
 import { canonicalEntitySeed, importEntity } from '../../../runtime/registration/entity-creation';
 import { deriveManagedEntityIdentity } from '../../../node/orchestrator/daemon-control';
@@ -209,4 +210,15 @@ describe('Entity creation custody boundary', () => {
     expect(identity.entitySeed).toBe(canonicalEntitySeed(`xln:entity-encryption:${rawSeed}`));
     expect(identity.entitySeed).not.toBe(rawSeed);
   });
+});
+
+test('bad local organization inputs are refused before any registration intent is constructed', () => {
+  const creator = canonicalEntitySeed('registration-boundary');
+  const input = { chainId: 31_337, name: 'Board', registry: SIGNER_ID, members: [{ name: SIGNER_ID, weight: 1 }], threshold: 1 };
+  expect(() => deriveInitialBoardSeed('0x01', input)).toThrow('INITIAL_BOARD_CREATOR_SEED_INVALID');
+  expect(() => deriveInitialBoardSeed(creator, { ...input, chainId: 0 })).toThrow('INITIAL_BOARD_NETWORK_INVALID');
+  expect(() => deriveInitialBoardSeed(creator, { ...input, registry: '0x00' })).toThrow('INITIAL_BOARD_NETWORK_INVALID');
+  for (const name of [' ', 'X'.repeat(257), 'a\u202eb']) {
+    expect(() => deriveInitialBoardSeed(creator, { ...input, name })).toThrow('INITIAL_BOARD_NAME_INVALID');
+  }
 });

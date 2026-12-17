@@ -9,7 +9,14 @@ export function Charter({ terms = defaults }: { terms?: Terms }) {
   return (
     <div className="formation-charter" data-testid="entity-charter">
       <h3 className="caps">{terms === defaults ? 'Initial charter' : 'Current charter'}</h3>
-      <p className="note">Who can replace the board, and how long each proposal waits before activation.</p>
+      <p className="note">Board replacement priority, highest first</p>
+      <ol className="authority-order" aria-label="Board replacement priority" data-testid="authority-order">
+        <li><b>C</b> Control</li>
+        <li><b>B</b> Board</li>
+        <li><b>D</b> Dividend</li>
+        <li><b>F</b> Foundation</li>
+      </ol>
+      <p className="note">Waiting periods · B follows C</p>
       <dl>
         <div>
           <dt>Control</dt>
@@ -25,12 +32,15 @@ export function Charter({ terms = defaults }: { terms?: Terms }) {
         </div>
       </dl>
       <p className="note">
-        CONTROL shares govern the board. DIVIDEND shares carry economic rights. Both start in the entity treasury. Board
-        votes and share ownership are separate.
+        B is the board. Its hash commits to the signing seats and their weights. C governs board changes. D carries economic rights.
+      </p>
+      <p className="note" data-testid="share-supply">
+        C and D each start with 100 billion shares in the organization’s treasury. Supply is fixed.
+        One billion is 1% of a full class. Voting power depends on shares in circulation.
       </p>
       {terms.foundationDelay > 0n && (
         <p className="note">
-          The Foundation can propose a replacement board after registration. Its waiting period is shown above.
+          F is this network’s Foundation, entity #1. Its board proposals have the lowest priority.
         </p>
       )}
       {terms === defaults && (

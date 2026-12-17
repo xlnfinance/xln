@@ -3,6 +3,7 @@ import { JsonRpcProvider } from 'ethers';
 import { generateLazyEntityId } from '../../core/entity/factory';
 import type { RuntimeReplica } from '../../core/runtime/types';
 import { EntityRegistry__factory } from '../../jurisdictions/typechain-types/factories/EntityRegistry__factory';
+import { scanBridgeQr } from './bridge';
 import { enterStack } from './stack';
 import { readWalletIdentity } from './wallet-ui';
 
@@ -23,7 +24,7 @@ async function openBrainVault(page: Page) {
   await expect(page.getByTestId('create-wallet')).toContainText('Do not put money in this wallet');
   await page.getByRole('button', { name: 'Create wallet', exact: true }).click();
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
-  return readWalletIdentity(page);
+  return { ...await readWalletIdentity(page), passphrase };
 }
 
 async function fundRegistration(page: Page) {
@@ -51,6 +52,8 @@ async function registeredId(page: Page) {
 
 async function verifyCharter(page: Page, section: 'entity-formation' | 'corporate-passport') {
   const charter = page.getByTestId(section).getByTestId('entity-charter');
+  await expect(charter.getByTestId('authority-order').locator('li b')).toHaveText(['C', 'B', 'D', 'F']);
+  await expect(charter.getByTestId('share-supply')).toContainText('One billion is 1% of a full class');
   await expect(charter.locator('dt')).toHaveText(['Control', 'Dividend', 'Foundation']);
   await expect(charter.locator('dd')).toHaveText(['1d', '3d', '10d']);
 }
@@ -149,10 +152,22 @@ test(
     await expect(boardroom.getByLabel('Director 1 address')).toHaveValue(signer);
     await expect(boardroom.getByLabel('Quorum threshold')).toHaveValue('1');
     await rotate.click();
+    const company = page.getByTestId('organization-identity');
+    await expect(company.getByTestId('organization-name')).toHaveText(name);
+    await company.locator('summary').click();
+    await company.getByTestId('profile-name').fill(name + ' Studio');
+    await company.getByTestId('profile-publish').click();
+    await expect(company.getByTestId('organization-name')).toHaveText(name + ' Studio');
+    expect((await readWalletIdentity(page)).entityId).toBe(entityId);
+    await company.locator('summary').click();
     await page.getByTestId('release-shares').click();
     await expect(page.getByTestId('shares-control')).toHaveText('100,000,000,000', { timeout: 20_000 })
       .catch(async (error: Error) => { throw new Error(`SHARES_NOT_ISSUED:${await releaseState(page, entityId)}`, { cause: error }); });
     await expect(page.getByTestId('shares-dividend')).toHaveText('100,000,000,000');
+    for (const stock of ['control', 'dividend']) {
+      await expect(page.getByTestId(stock + '-circulating')).toHaveText('0 (0.00%)');
+    }
+    await expect(page.getByTestId('release-shares')).toBeDisabled();
     // The full registry, not ERC20 wallet balances, defines every screen's units.
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     const number = BigInt(entityId).toString();
@@ -343,6 +358,31 @@ test(
       await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId);
       await expect(page.getByTestId('home-receive')).toBeEnabled();
       await expect(pending).toHaveCount(0);
+      // An absent board member must not block an unrelated personal wallet on reopen.
+      await page.reload();
+      await page.getByRole('button', { name: 'Continue', exact: true }).click();
+      await page.getByLabel('Passphrase', { exact: true }).fill(mac.passphrase);
+      await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+      await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId, { timeout: 12_000 });
+      expect((await readWalletIdentity(page)).runtimeId).toBe(mac.runtimeId);
+      const faucet = page.getByTestId('home-faucet');
+      await expect(faucet).toBeEnabled({ timeout: 7_000 });
+      await faucet.click();
+      await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 10_000 });
+      await phone.getByTestId('nav-home').locator('visible=true').first().click();
+      await phone.getByTestId('home-receive').click();
+      await phone.getByTestId('receive-amount').fill('5');
+      await page.getByTestId('home-pay').click();
+      await scanBridgeQr(page, phone.getByRole('img', { name: 'Invoice QR', exact: true }));
+      await expect(page.getByTestId('pay-to')).toHaveValue(mobile.entityId);
+      await expect(page.getByTestId('pay-amount')).toHaveValue('5');
+      await page.getByTestId('pay-submit').click();
+      await expect(page.getByTestId('payment-notification')).toContainText('Paid 5 USDC');
+      await expect(phone.getByTestId('receive-paid')).toContainText('Paid 5.00 USDC');
+      await page.getByTestId('nav-home').locator('visible=true').first().click();
+      await page.getByTestId('entity-switcher-trigger').click();
+      await page.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${entityId}"]`).click();
+      await expect(selected).toHaveAttribute('data-entity-id', entityId);
       expect(errors).toEqual([]);
     } finally {
       await phone.close();

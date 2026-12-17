@@ -1,7 +1,8 @@
 import { Wallet } from 'ethers';
-import { assertBoardConsents, initialBoardSeed, signBoardConsent, type BoardConsentRequest } from './board-consent';
+import { deriveInitialBoardSeed } from '@xln/core/runtime/registration/entity-creation/crypto';
+import { assertBoardConsents, parseFormationBoard, signBoardConsent, type BoardConsentRequest } from './board-consent';
 import { WalletCommandsPausedError } from '../commands';
-import { assertFormationNetwork, parseFormationBoard, type BoardDirectorDraft } from './boardroom-view';
+import { assertFormationNetwork, type BoardDirectorDraft } from './boardroom-view';
 import { isTronChainId } from '@xln/core/node/api/public/runtime-module';
 import { getAdapter, getEmbeddedEnv, requireAdapter } from '../adapter';
 import { getXLN } from '../xln-loader';
@@ -55,7 +56,7 @@ export async function formEntity(
   if (adapter.runtimeId.toLowerCase() !== runtimeIdForSeed(seed))
     throw new Error('The connected runtime does not belong to this wallet.');
   const network = env.state.jReplicas.get(jurisdictionRef);
-  if (!network) throw new Error('Choose a connected network.');
+  if (!network?.chainId) throw new Error('Choose a connected network.');
   assertFormationNetwork(network.chainId, members.length);
   if (isTronChainId(Number(network.chainId))) {
     throw new Error('Registered entities are not supported on this network.');
@@ -85,14 +86,14 @@ export async function formEntity(
     throw new Error('RUNTIME_SESSION_CHANGED');
   }
   if (!adapter.commandReady) throw new WalletCommandsPausedError(adapter.commandReadyReason ?? 'not-ready');
-  let entitySeed = xln.canonicalEntitySeed(seed);
   if (members.length > 1) {
-    if (!approval || !chainId) throw new Error('Request approval from each additional signer.');
+    if (!approval) throw new Error('Request approval from each additional signer.');
     const board = { name, signerId: localSignerId, directors, thresholdText, chainId, registry };
     assertBoardConsents(approval.request, board, approval.signatures);
-    entitySeed = initialBoardSeed(entitySeed, board);
   }
+  const entitySeed = deriveInitialBoardSeed(xln.canonicalEntitySeed(seed), { chainId, registry, name, members, threshold });
   xln.prewarmNumericSigners(seed, [String(signerIndex + 1)]);
+  // The registry records the board hash. Seat consent is enforced by this wallet.
   const result = await adapter.registerNumberedEntities({
     jurisdictionRef,
     payerSignerId: localSignerId,

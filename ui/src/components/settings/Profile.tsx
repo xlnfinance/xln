@@ -3,21 +3,34 @@ import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
 import { useWallet } from '../../runtime/views';
 
+import { isNumbered } from '../../runtime/financial/ownership';
+
 export function Profile() {
+  const id = useApp(s => s.activeEntityId);
+  return <ProfileEditor key={id} />;
+}
+
+function ProfileEditor() {
   const toast = useApp(s => s.toast);
   const commandReady = useApp(s => s.commandReady);
   const entityId = useApp(s => s.activeEntityId);
   const wallet = useWallet(entityId);
-  const signed = wallet.frame?.activeEntity?.core?.profile;
+  const core = wallet.frame?.activeEntity?.core;
+  const signed = core?.profile;
+  const organization = isNumbered(wallet.entityId);
+
   const [edits, setEdits] = useState<{ name?: string; bio?: string; website?: string }>({});
   const name = edits.name ?? signed?.name ?? '';
   const bio = edits.bio ?? signed?.bio ?? '';
   const website = edits.website ?? signed?.website ?? '';
   const [publishing, setPublishing] = useState(false);
 
+  const enabled = !publishing && commandReady && !!name.trim() && core?.entityId === wallet.entityId &&
+    (!organization || (core.height > 0 && core.config.validators.some(id => id.toLowerCase() === wallet.signerId)));
+
   /** The profile is signed state other entities read, so this is a committed tx, not a local label. */
   const publishProfile = async (): Promise<void> => {
-    if (!wallet.entityId || !wallet.signerId) return;
+    if (!enabled || !wallet.entityId || !wallet.signerId) return;
     setPublishing(true);
     try {
       await sendEntityTxs(wallet.entityId, wallet.signerId, [
@@ -33,7 +46,7 @@ export function Profile() {
           },
         },
       ]);
-      toast('Profile published');
+      toast('Profile change submitted');
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), 'danger');
     } finally {
@@ -51,12 +64,14 @@ export function Profile() {
         <div>
           <div className="t">Published name</div>
           <div className="s">
-            People can pay you by this name once you publish it. Publish it again if someone cannot find you.
+            {organization
+              ? 'The board approves this public profile. The registered number and signing keys stay the same.'
+              : 'People can pay you by this name once you publish it. Publish it again if someone cannot find you.'}
           </div>
         </div>
         <div className="field-row">
           <input
-            aria-label="Published name"
+            aria-label="Published name" maxLength={256}
             className="input boxed"
             value={name}
             onChange={event => setEdits({ ...edits, name: event.target.value })}
@@ -65,7 +80,7 @@ export function Profile() {
           <button
             type="button"
             className="btn sm"
-            disabled={publishing || !commandReady || !name.trim()}
+            disabled={!enabled}
             onClick={() => void publishProfile()}
             data-testid="profile-publish"
           >

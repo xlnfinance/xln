@@ -1,16 +1,13 @@
-<!--
-  FormationPanel.svelte - Entity formation as proper panel
-
-  Entity formation with jurisdiction, type, validator, and threshold controls.
-  Features: Jurisdiction, numbered/lazy identity, validators with weights, threshold.
--->
+<!-- Classic supports one local signer. The shared wallet owns the invitation and signature review. -->
 <script lang="ts">
-  import { isTronChainId, type ConsensusConfig } from '@xln/core/node/api/public/runtime-module';
+  import { isTronChainId } from '@xln/core/node/api/public/runtime-module';
+  import { deriveInitialBoardSeed } from '@xln/core/runtime/registration/entity-creation/crypto';
   import { getXLN, registerActiveNumberedEntities, submitRuntimeInput } from '../../../stores/xlnStore';
   import { errorLog } from '../../../stores/errorLogStore';
+  import { runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
   import { activeRuntime } from '../../../stores/vault/vaultStore';
   import { generateLazyEntityIdPreview } from '../../../utils/identity/lazyEntityId';
-  import { Plus, X, Shield, Hash, UserRound, UsersRound, Zap } from 'lucide-svelte';
+  import { Shield, Hash, UsersRound, Zap } from 'lucide-svelte';
   import {
     emptyFormationRuntimeProjection,
     hasProjectedEntityId,
@@ -20,67 +17,29 @@
   export let onCreated: ((entityId: string) => void) | undefined = undefined;
   export let runtimeProjection: FormationRuntimeProjection = emptyFormationRuntimeProjection();
 
-  $: vault = $activeRuntime;
-
-  // Form state
-  type EntityType = 'numbered' | 'lazy';
-  type BoardMode = 'personal' | 'shared';
-  let entityType: EntityType = 'numbered';
-  let boardMode: BoardMode = 'personal';
+  let entityType: 'numbered' | 'lazy' = 'numbered';
   let entityName = '';
   let selectedJurisdiction = '';
-  let threshold = 1;
-  let validators: Array<{ name: string; weight: number }> = [{ name: '', weight: 1 }];
-  let seededSignerAddress = '';
   let creating = false;
   let error = '';
   let success = '';
-  let userModifiedThreshold = false;
 
+  $: vault = $activeRuntime;
+  $: mySignerAddress = vault?.signers?.[vault.activeSignerIndex]?.address.trim().toLowerCase() || '';
   $: jurisdictions = runtimeProjection.jurisdictions;
   $: selectableJurisdictions = entityType === 'numbered'
     ? jurisdictions.filter(jurisdiction => !isTronChainId(Number(jurisdiction.chainId)))
     : jurisdictions;
-
-  // Keep the selection inside the capabilities of the chosen entity type.
   $: if (!selectableJurisdictions.some(jurisdiction => jurisdiction.name === selectedJurisdiction)) {
     selectedJurisdiction = selectableJurisdictions[0]?.name || '';
-  }
-
-  // My signer address
-  $: mySignerAddress = vault?.signers?.[vault.activeSignerIndex]?.address || '';
-  $: if (mySignerAddress && mySignerAddress !== seededSignerAddress) {
-    if (
-      validators.length === 1 &&
-      (!validators[0]?.name || validators[0]?.name === seededSignerAddress)
-    ) {
-      validators = [{ name: mySignerAddress, weight: validators[0]?.weight || 1 }];
-    }
-    seededSignerAddress = mySignerAddress;
-  }
-
-  $: formationValidators = boardMode === 'personal'
-    ? [{ name: mySignerAddress, weight: 1 }]
-    : validators;
-  $: totalWeight = formationValidators.reduce((sum, validator) => sum + validator.weight, 0);
-
-  // Auto-update threshold when validators change (if user hasn't manually changed it)
-  $: {
-    if (!userModifiedThreshold && totalWeight > 0) {
-      if (boardMode === 'personal') {
-        threshold = 1;
-      } else {
-        threshold = totalWeight; // Default to all validators required
-      }
-    }
   }
 
   let quorumHash = '';
   let previewError = '';
   $: {
     try {
-      quorumHash = entityType === 'lazy'
-        ? generateLazyEntityIdPreview(formationValidators, BigInt(threshold))
+      quorumHash = entityType === 'lazy' && mySignerAddress
+        ? generateLazyEntityIdPreview([{ name: mySignerAddress, weight: 1 }], 1n)
         : '';
       previewError = '';
     } catch (cause) {
@@ -89,171 +48,62 @@
     }
   }
 
-  function addValidator() {
-    validators = [...validators, { name: '', weight: 1 }];
-    if (!userModifiedThreshold) {
-      threshold = validators.reduce((sum, v) => sum + v.weight, 0);
-    }
-  }
-
-  function selectPersonalBoard(): void {
-    boardMode = 'personal';
-    threshold = 1;
-    userModifiedThreshold = false;
-  }
-
-  function selectSharedBoard(): void {
-    boardMode = 'shared';
-    if (validators.length === 1) {
-      validators = [validators[0] ?? { name: mySignerAddress, weight: 1 }, { name: '', weight: 1 }];
-    }
-    threshold = validators.reduce((sum, validator) => sum + validator.weight, 0);
-    userModifiedThreshold = false;
-  }
-
-  function removeValidator(idx: number) {
-    if (validators.length > 1) {
-      validators = validators.filter((_, i) => i !== idx);
-      const newTotal = validators.reduce((sum, v) => sum + v.weight, 0);
-      if (threshold > newTotal) threshold = newTotal;
-    }
-  }
-
-  function onThresholdChange() {
-    userModifiedThreshold = true;
-  }
-
-  function formatShortId(id: string): string {
-    return id || '';
-  }
-
-  function requireSharedEntitySeed(seed: string | undefined): string {
-    if (!seed) throw new Error('NUMBERED_ENTITY_SHARED_SEED_REQUIRED');
-    return seed;
-  }
-
   async function createEntity() {
-    if (!selectedJurisdiction) {
-      error = 'Select a jurisdiction';
-      return;
-    }
-
-    if (formationValidators.some(validator => !validator.name.trim())) {
-      error = 'All validators must have names';
-      return;
-    }
-
+    if (creating) return;
+    // Classic registration committed the exact entered name. Trimming it would change a retry's intent ID.
+    const name = entityName;
+    const localSignerId = mySignerAddress;
+    const jurisdiction = selectableJurisdictions.find(j => j.name === selectedJurisdiction);
+    const runtimeId = vault?.id;
+    const kind = entityType;
     creating = true;
     error = '';
     success = '';
-
     try {
+      if (!name.trim() || name.length > 256) throw new Error('Enter a name with 1 to 256 characters.');
+      if (!jurisdiction) throw new Error('Select a connected jurisdiction.');
       const xln = await getXLN();
-      if (!xln) throw new Error('XLN not initialized');
-
-      const boardMembers = formationValidators.map((validator) => ({
-        name: validator.name.trim(),
-        weight: Number(validator.weight),
-      }));
-      const thresholdBigInt = BigInt(threshold);
-      if (boardMembers.some((member) => !Number.isInteger(member.weight) || member.weight <= 0 || member.weight > 0xffff)) {
-        throw new Error('Every board weight must be an integer from 1 to 65535');
+      if (!xln || !vault?.seed || !runtimeId || vault.id !== runtimeId || !localSignerId || mySignerAddress !== localSignerId) {
+        throw new Error('Unlock the original wallet and signer.');
       }
-      if (!Number.isInteger(threshold) || threshold <= 0 || threshold > totalWeight) {
-        throw new Error(`Board threshold must be between 1 and ${totalWeight}`);
+      if ($runtimeControllerHandle.mode !== 'embedded') {
+        throw new Error('Create entities on the device hosting this runtime.');
       }
-
-      // Get jurisdiction config
-      const jurisdictionReplica = selectableJurisdictions.find(j => j.name === selectedJurisdiction);
-      if (!jurisdictionReplica) {
-        throw new Error('Selected jurisdiction not found');
-      }
-
+      const members = [{ name: localSignerId, weight: 1 }];
       let entityId: string;
-      let config: ConsensusConfig;
-      let numberedImported = false;
-
-      if (entityType === 'lazy') {
-        // Lazy entity - ID is hash of quorum
-        entityId = xln.generateLazyEntityId(boardMembers, thresholdBigInt);
-
-        // Check for duplicates
-        if (hasProjectedEntityId(runtimeProjection, entityId)) {
-          throw new Error(`This validator configuration already exists! Entity ${formatShortId(entityId)} is in use.`);
-        }
-
-        const result = xln.createLazyEntity(entityName, boardMembers, thresholdBigInt, jurisdictionReplica);
-        config = result.config;
-      } else {
-        // Numbered entity - on-chain registration
-        const registrationSignerId = mySignerAddress.trim().toLowerCase();
-        if (!registrationSignerId) {
-          throw new Error('NUMBERED_ENTITY_ACTIVE_WALLET_SIGNER_REQUIRED');
-        }
-        const vaultRuntimeId = String(vault?.id || '').trim().toLowerCase();
-        const localSignerId = boardMembers.some(
-          member => member.name.toLowerCase() === registrationSignerId,
-        ) ? registrationSignerId : null;
-        const ownership = localSignerId === null
-          ? { localSignerId: null, entitySeed: null }
-          : {
-              localSignerId,
-              entitySeed: xln.canonicalEntitySeed(requireSharedEntitySeed(vault?.seed)),
-            };
-        const registration = await registerActiveNumberedEntities(
-          {
-            jurisdictionRef: selectedJurisdiction,
-            payerSignerId: registrationSignerId,
-            entities: [{
-              name: entityName,
-              validators: boardMembers,
-              threshold: thresholdBigInt,
-              ...ownership,
-              profileName: entityName,
-            }],
-          },
-          vaultRuntimeId,
-        );
-        const creation = registration.entities[0];
-        if (!creation) throw new Error('NUMBERED_ENTITY_REGISTRATION_RESULT_MISSING');
-        config = creation.config;
-        entityId = creation.entityId;
-        numberedImported = creation.imported;
-      }
-
-      const localSignerId = mySignerAddress.toLowerCase();
-      const localBoardIndex = config.validators.findIndex(
-        (member) => member.toLowerCase() === localSignerId,
-      );
-      if (entityType === 'lazy' && localBoardIndex >= 0) {
-        if (!vault?.seed) throw new Error('ENTITY_IMPORT_RUNTIME_SEED_REQUIRED');
+      if (kind === 'lazy') {
+        entityId = xln.generateLazyEntityId(members, 1n);
+        if (hasProjectedEntityId(runtimeProjection, entityId)) throw new Error('This personal entity already exists.');
+        const { config } = xln.createLazyEntity(name, members, 1n, jurisdiction);
         await submitRuntimeInput({
           runtimeTxs: [xln.importEntity({
             entityId,
             signerId: localSignerId,
             entitySeed: vault.seed,
-            data: {
-              config,
-              isProposer: localBoardIndex === 0,
-              profileName: entityName,
-            },
+            data: { config, isProposer: true, profileName: name },
           })],
           entityInputs: [],
-        });
-        success = `Entity created: ${formatShortId(entityId)}`;
-      } else if (entityType === 'numbered' && numberedImported) {
-        success = `Entity created: ${formatShortId(entityId)}`;
+        }, { expectedRuntimeId: runtimeId });
       } else {
-        success = `Board created: ${formatShortId(entityId)}. Import this configuration in a member wallet.`;
+        const { chainId, entityRegistryAddress: registry } = jurisdiction;
+        if (!chainId || !registry || isTronChainId(chainId)) throw new Error('Select a network with an entity registry.');
+        const entitySeed = deriveInitialBoardSeed(xln.canonicalEntitySeed(vault.seed), {
+          chainId, registry, name, members, threshold: 1,
+        });
+        const registration = await registerActiveNumberedEntities({
+          jurisdictionRef: jurisdiction.name,
+          payerSignerId: localSignerId,
+          entities: [{ name, profileName: name, validators: members, threshold: 1n, localSignerId, entitySeed }],
+        }, runtimeId);
+        const creation = registration.entities[0];
+        if (!creation?.imported) throw new Error('NUMBERED_ENTITY_REGISTRATION_RESULT_MISSING');
+        entityId = creation.entityId;
       }
-
-      // Callback
-      if (onCreated) onCreated(entityId);
-      // Reset form
+      success = `Entity created: ${entityId}`;
+      onCreated?.(entityId);
       resetForm();
-
     } catch (err) {
-      errorLog.log('Entity creation failed', 'Formation Panel', { entityName, entityType, selectedJurisdiction, err });
+      errorLog.log('Entity creation failed', 'Formation Panel', { kind, selectedJurisdiction });
       error = err instanceof Error ? err.message : 'Creation failed';
     } finally {
       creating = false;
@@ -263,12 +113,7 @@
   function resetForm() {
     entityName = '';
     entityType = 'numbered';
-    boardMode = 'personal';
-    validators = [{ name: mySignerAddress, weight: 1 }];
-    threshold = 1;
-    userModifiedThreshold = false;
   }
-
 </script>
 
 <div class="formation-panel" data-testid="entity-formation-panel">
@@ -309,81 +154,21 @@
 
   <div class="field">
     <div class="field-label">2 · Entity name</div>
-    <input type="text" bind:value={entityName} placeholder="e.g., ACME" />
-    <p class="field-hint">A display name only. The canonical identity comes from registration and the board.</p>
+    <input type="text" bind:value={entityName} maxlength="256" placeholder="e.g., ACME" />
+    <p class="field-hint">Your profile name can change. Keep a backup of the wallet that created the entity.</p>
   </div>
 
   <div class="field">
-    <div class="field-label">3 · Control</div>
-    <div class="type-selector">
-      <button data-testid="formation-personal" class="type-option" class:active={boardMode === 'personal'} on:click={selectPersonalBoard}>
-        <UserRound size={18} /><span>Personal</span><small>One Runtime signer</small>
-      </button>
-      <button data-testid="formation-shared" class="type-option" class:active={boardMode === 'shared'} on:click={selectSharedBoard}>
-        <UsersRound size={18} /><span>Shared board</span><small>Weighted multisig</small>
-      </button>
+    <div class="field-label">3 · Signing policy</div>
+    <div class="personal-signer" data-testid="formation-personal">
+      <small>Single signer · 1 of 1</small>
+      <code>{mySignerAddress || 'Unlock a wallet first'}</code>
     </div>
+    <a class="shared-board" data-testid="formation-shared" data-sveltekit-reload href="/ui/">
+      <UsersRound size={16} /> Open the wallet for a shared board ↗
+    </a>
+    <p class="field-hint">For two or more signers, open Manage → Ownership in the test wallet. Each invited signer must approve the board before registration.</p>
   </div>
-
-  {#if boardMode === 'personal'}
-    <div class="personal-signer">
-      <small>Runtime signer</small>
-      <code>{mySignerAddress || 'Unlock a Runtime signer first'}</code>
-    </div>
-  {:else}
-  <div class="field">
-    <div class="field-label">Board members ({validators.length})</div>
-    <div class="validators-list">
-      {#each validators as v, idx}
-        <div class="validator-row">
-          <span class="v-index">{idx + 1}</span>
-          <input
-            type="text"
-            bind:value={v.name}
-            class="v-name"
-            placeholder="EOA address or Entity ID"
-            aria-label={`Board member ${idx + 1}`}
-          />
-          <input
-            type="number"
-            bind:value={v.weight}
-            min="1"
-            class="v-weight"
-            placeholder="Weight"
-            aria-label={`Board member ${idx + 1} weight`}
-          />
-          <button class="v-remove" aria-label={`Remove board member ${idx + 1}`} on:click={() => removeValidator(idx)} disabled={validators.length <= 1}>
-            <X size={12} />
-          </button>
-        </div>
-      {/each}
-    </div>
-    <button class="btn-add-validator" on:click={addValidator}>
-      <Plus size={14} /> Add Board Member
-    </button>
-    <p class="field-hint">Member 1 proposes. Order, weights and threshold are part of the Entity ID.</p>
-  </div>
-
-  {#if validators.length > 1}
-    <div class="field">
-      <div class="field-label">Threshold</div>
-      <div class="threshold-selector">
-        <input
-          type="range"
-          min="1"
-          max={totalWeight}
-          bind:value={threshold}
-          on:input={onThresholdChange}
-          aria-label="Board signing threshold"
-        />
-        <span class="threshold-display">{threshold} of {totalWeight}</span>
-      </div>
-      <p class="field-hint">
-        {threshold === totalWeight ? 'All validators must sign' : `${threshold} weight required to sign`}
-      </p>
-    </div>
-  {/if}
-  {/if}
 
   <details class="advanced">
     <summary>Advanced identity settings</summary>
@@ -425,7 +210,7 @@
     <button
       class="btn-create"
       on:click={createEntity}
-      disabled={creating || !entityName.trim() || !selectedJurisdiction || formationValidators.some(validator => !validator.name) || Boolean(previewError)}
+      disabled={creating || !entityName.trim() || !selectedJurisdiction || !mySignerAddress || Boolean(previewError)}
     >
       {creating ? 'Creating...' : 'Create Entity'}
     </button>
@@ -611,97 +396,14 @@
     color: var(--theme-text-muted, #71717a);
   }
 
-  .validators-list {
-    display: flex;
-    flex-direction: column;
+  .shared-board {
+    display: inline-flex;
+    align-items: center;
     gap: 6px;
-    max-height: 180px;
-    overflow-y: auto;
-  }
-
-  .validator-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px;
-    background: color-mix(in srgb, var(--theme-surface, #18181b) 88%, transparent);
-    border: 1px solid color-mix(in srgb, var(--theme-border, #27272a) 76%, transparent);
-    border-radius: 6px;
-  }
-
-  .v-index {
-    width: 20px;
-    height: 20px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: color-mix(in srgb, var(--theme-input-bg, #09090b) 85%, transparent);
-    border-radius: 4px;
-    font-size: 10px;
-    color: var(--theme-text-muted, #71717a);
-    flex-shrink: 0;
-  }
-
-  .v-name {
-    flex: 1;
-    padding: 6px 8px;
-    background: color-mix(in srgb, var(--theme-input-bg, #09090b) 88%, transparent);
-    border: 1px solid color-mix(in srgb, var(--theme-input-border, #27272a) 82%, transparent);
-    border-radius: 4px;
-    color: var(--theme-text-primary, #e4e4e7);
-    font-size: 12px;
-  }
-
-  .v-weight {
-    width: 60px;
-    padding: 6px 8px;
-    background: color-mix(in srgb, var(--theme-input-bg, #09090b) 88%, transparent);
-    border: 1px solid color-mix(in srgb, var(--theme-input-border, #27272a) 82%, transparent);
-    border-radius: 4px;
-    color: var(--theme-text-primary, #e4e4e7);
-    font-size: 12px;
-    text-align: center;
-  }
-
-  .v-remove {
-    width: 24px;
-    height: 24px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: none;
-    border: none;
-    color: var(--theme-text-muted, #71717a);
-    cursor: pointer;
-    flex-shrink: 0;
-  }
-
-  .v-remove:hover:not(:disabled) {
-    color: #ef4444;
-  }
-
-  .v-remove:disabled {
-    opacity: 0.3;
-    cursor: not-allowed;
-  }
-
-  .btn-add-validator {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 8px;
-    background: color-mix(in srgb, var(--theme-surface, #18181b) 88%, transparent);
-    border: 1px dashed color-mix(in srgb, var(--theme-border, #27272a) 84%, white 16%);
-    border-radius: 6px;
-    color: var(--theme-text-muted, #71717a);
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  .btn-add-validator:hover {
-    border-color: var(--theme-accent, #fbbf24);
+    min-height: 40px;
     color: var(--theme-accent, #fbbf24);
+    font-size: 14px;
+    text-underline-offset: 3px;
   }
 
   .advanced {
@@ -721,34 +423,6 @@
     display: grid;
     gap: 14px;
     margin-top: 14px;
-  }
-
-  .threshold-selector {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-    padding: 12px;
-    background: color-mix(in srgb, var(--theme-surface, #18181b) 88%, transparent);
-    border-radius: 8px;
-    min-width: 0;
-    max-width: 100%;
-    box-sizing: border-box;
-  }
-
-  .threshold-selector input[type="range"] {
-    flex: 1 1 220px;
-    min-width: 0;
-    max-width: 100%;
-  }
-
-  .threshold-display {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--theme-accent, #fbbf24);
-    min-width: 60px;
-    text-align: right;
   }
 
   .preview-box {
@@ -841,17 +515,8 @@
     cursor: not-allowed;
   }
 
-  @media (max-width: 900px) {
-    .validators-list {
-      max-height: none;
-      overflow: visible;
-    }
-  }
-
   @media (max-width: 560px) {
     .formation-panel { padding: 16px; border-radius: 14px; }
     .type-selector { grid-template-columns: 1fr; }
-    .validator-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
-    .v-weight { grid-column: 2 / 3; width: auto; }
   }
 </style>

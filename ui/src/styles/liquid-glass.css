@@ -1,4 +1,10 @@
-/* Apple Liquid Glass Material System — optical translucency, specular rim refraction, capsule controls */
+@import '@xln/frontend/lib/styles/glass.css';
+
+:root {
+	--glass-dock: color-mix(in srgb, var(--surface) calc(100% - 12% * var(--xln-glass)), transparent);
+	--glass-card: color-mix(in srgb, var(--surface) calc(100% - 10% * var(--xln-glass)), transparent);
+	--glass-pane: color-mix(in srgb, var(--surface) calc(100% - 8% * var(--xln-glass)), transparent);
+}
 
 :root[data-theme='light'] body,
 :root[data-theme='light'] .gate,
@@ -53,8 +59,8 @@
 .id-box,
 .icon-btn,
 .pro-flow-chip {
-	backdrop-filter: blur(28px) saturate(185%);
-	-webkit-backdrop-filter: blur(28px) saturate(185%);
+	backdrop-filter: var(--xln-pane-filter);
+	-webkit-backdrop-filter: var(--xln-pane-filter);
 }
 
 /* Web Preview & Jurisdiction Glass Banners */
@@ -67,7 +73,7 @@
 	margin-bottom: 12px;
 	border-radius: 16px;
 	border: 1px solid var(--glass-border, var(--line));
-	background: color-mix(in srgb, var(--surface) 88%, transparent);
+	background: var(--glass-dock);
 	box-shadow: var(--shadow-card);
 	font-size: 12.5px;
 	line-height: 1.45;
@@ -107,7 +113,7 @@
 .app .jurisdiction-banner {
 	border-radius: 20px;
 	border: 1px solid var(--glass-border, var(--line));
-	background: color-mix(in srgb, var(--surface) 90%, transparent);
+	background: var(--glass-card);
 	box-shadow: var(--shadow-card);
 	padding: 12px 16px;
 	margin-bottom: 14px;
@@ -147,7 +153,7 @@
 	width: min(472px, 100%);
 	padding: 38px 34px 28px;
 	border-radius: 30px;
-	background: color-mix(in srgb, var(--surface) 92%, transparent);
+	background: var(--glass-pane);
 	border: 1px solid var(--glass-border, var(--line-2));
 	box-shadow: var(--shadow-lift);
 	gap: 14px;
@@ -329,7 +335,7 @@
 		width: calc(var(--side-w) - 18px);
 		border-radius: 26px;
 		border: 1px solid var(--glass-border, var(--line));
-		background: color-mix(in srgb, var(--surface) 88%, transparent);
+		background: var(--glass-dock);
 		box-shadow: var(--shadow-lift);
 		padding: 18px 12px 16px;
 	}
@@ -376,7 +382,7 @@
 		padding: 6px 8px;
 		border-radius: var(--radius-pill);
 		border: 1px solid var(--glass-border, var(--line-2));
-		background: color-mix(in srgb, var(--surface) 90%, transparent);
+		background: var(--glass-card);
 		box-shadow: var(--shadow-lift);
 	}
 
@@ -405,7 +411,7 @@
 .panel.wallet-overview {
 	border-radius: 28px;
 	border: 1px solid var(--glass-border, var(--line-2));
-	background: color-mix(in srgb, var(--surface) 92%, transparent);
+	background: var(--glass-pane);
 	box-shadow: var(--shadow-lift);
 	overflow: hidden;
 }
@@ -418,7 +424,7 @@
 }
 
 .panel.wallet-overview .panel-foot {
-	background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+	background: color-mix(in srgb, var(--surface-2) calc(100% - 28% * var(--xln-glass)), transparent);
 	border-top: 1px solid var(--line);
 	padding: 12px 28px;
 }
@@ -431,7 +437,7 @@
 .id-box {
 	border-radius: 22px;
 	border: 1px solid var(--glass-border, var(--line));
-	background: color-mix(in srgb, var(--surface) 90%, transparent);
+	background: var(--glass-card);
 	box-shadow: var(--shadow-card);
 }
 
@@ -441,10 +447,10 @@
 .mode-card {
 	border-radius: 20px;
 	border: 1px solid var(--glass-border, var(--line));
-	background: color-mix(in srgb, var(--surface) 90%, transparent);
+	background: var(--glass-card);
 	box-shadow: var(--shadow-card);
-	backdrop-filter: blur(28px) saturate(185%);
-	-webkit-backdrop-filter: blur(28px) saturate(185%);
+	backdrop-filter: var(--xln-pane-filter);
+	-webkit-backdrop-filter: var(--xln-pane-filter);
 }
 
 .resources {
@@ -491,14 +497,14 @@
 }
 
 .resource:hover {
-	background: color-mix(in srgb, var(--surface) 92%, transparent);
+	background: var(--glass-pane);
 	box-shadow: var(--shadow-card);
 }
 
 .icon-btn {
 	border-radius: var(--radius-pill);
 	border: 1px solid var(--glass-border, var(--line));
-	background: color-mix(in srgb, var(--surface) 90%, transparent);
+	background: var(--glass-card);
 	box-shadow: var(--shadow-card);
 }
 
@@ -510,13 +516,13 @@
 .pro-flow-chip {
 	border-radius: var(--radius-pill);
 	border: 1px solid var(--glass-border, var(--line));
-	background: color-mix(in srgb, var(--surface) 88%, transparent);
+	background: var(--glass-dock);
 	box-shadow: var(--shadow-card);
 }
 
 .anatomy-cell {
 	border-radius: 14px;
-	background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+	background: color-mix(in srgb, var(--surface-2) calc(100% - 22% * var(--xln-glass)), transparent);
 	border: 1px solid var(--line);
 }
 
@@ -534,7 +540,7 @@
 .unified-capacity.rcpan-panel {
 	border-radius: 16px;
 	border: 1px solid var(--line);
-	background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+	background: color-mix(in srgb, var(--surface-2) calc(100% - 22% * var(--xln-glass)), transparent);
 }
 
 .bs-cell {
@@ -553,7 +559,7 @@
 	padding: 13px 18px;
 	border-radius: 20px;
 	border: 1px solid var(--glass-border, var(--line));
-	background: color-mix(in srgb, var(--surface) 88%, transparent);
+	background: var(--glass-dock);
 	box-shadow: var(--shadow-card);
 }
 

@@ -66,14 +66,18 @@ export async function shareTokens(entityId: string, signerId: string, reserves: 
 	const registry = await jadapter.getTokenRegistry();
 	return projectEntityShareTokens(
 		xln.toEntityId(entityId),
-		registry.map(token => ({ tokenId: token.tokenId, tokenType: token.tokenType, externalTokenId: token.externalTokenId.toString() })),
+		registry.filter(token => normalize(token.address) === normalize(jadapter.addresses.entityRegistry)).map(token => ({ tokenId: token.tokenId, tokenType: token.tokenType, externalTokenId: token.externalTokenId.toString() })),
 		reserves,
 	);
 }
 
-export async function releaseShares(entityId: string, signerId: string, depositoryAddress: string): Promise<void> {
+export async function releaseShares(entityId: string, signerId: string, depositoryAddress: string, passport: CorporatePassport): Promise<void> {
 	const xln = await getXLN();
-	const input = buildEntityShareReleaseInput({ entityId: xln.toEntityId(entityId), signerId, depositoryAddress });
+	if (passport.entityNumber !== BigInt(entityId)) throw new Error('Refresh the current organization first.');
+	const controlAmount = passport.controlCapTable.inTreasury;
+	const dividendAmount = passport.dividendCapTable.inTreasury;
+	if (controlAmount > 0n && passport.controlCapTable.antiDilutionLocked) throw new Error('CONTROL majority required.');
+	const input = buildEntityShareReleaseInput({ entityId: xln.toEntityId(entityId), signerId, depositoryAddress, controlAmount, dividendAmount });
 	await sendRuntimeInput({ runtimeTxs: [], entityInputs: [input] } as RuntimeInput);
 }
 
@@ -137,11 +141,12 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 		jadapter.entityRegistry.balanceOf(treasury, ctrlTokenId),
 		jadapter.entityRegistry.balanceOf(treasury, divTokenId),
 	]);
-	const providerAddr = normalize(jadapter.addresses.entityRegistry);
-	const ctrlToken = registry.find(
-		token => token.tokenType === 2 && normalize(token.address) === providerAddr && token.externalTokenId === BigInt(ctrlTokenId),
-	);
-	const ownCtrlReserve = ctrlToken ? await jadapter.getReserves(canonicalId, ctrlToken.tokenId) : 0n;
+	const registryAddress = normalize(jadapter.addresses.entityRegistry);
+	const issuerReserve = async (externalId: bigint) => {
+		const token = registry.find(t => t.tokenType === 2 && normalize(t.address) === registryAddress && t.externalTokenId === externalId);
+		return token ? jadapter.getReserves(canonicalId, token.tokenId) : 0n;
+	};
+	const [ownCtrlReserve, ownDivReserve] = await Promise.all([issuerReserve(BigInt(ctrlTokenId)), issuerReserve(BigInt(divTokenId))]);
 	return {
 		entityNumber,
 		isFoundation: entityNumber === 1n,
@@ -159,7 +164,7 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 		foundationDelay: BigInt(entity.articles.foundationDelay),
 		currentUnix: BigInt(latestBlock.timestamp),
 		controlCapTable: computeCapTable(ENTITY_SHARE_SUPPLY, BigInt(ctrlInTreasury), ownCtrlReserve),
-		dividendCapTable: computeCapTable(ENTITY_SHARE_SUPPLY, BigInt(divInTreasury), 0n),
+		dividendCapTable: computeCapTable(ENTITY_SHARE_SUPPLY, BigInt(divInTreasury), ownDivReserve),
 	};
 }
 

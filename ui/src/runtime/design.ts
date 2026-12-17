@@ -5,6 +5,7 @@
  * them before first paint so nothing flashes.
  */
 import { isRecord } from '@xln/core/support/boundary-guards';
+import { applyGlass } from '@xln/frontend/lib/styles/glass';
 
 export type Material = 'obsidian' | 'bank' | 'terminal';
 export type Accent = 'sage' | 'indigo' | 'mono' | 'brass' | 'custom';
@@ -109,6 +110,7 @@ function ensureFont(google: string | null): void {
 
 export function applyDesign(prefs: DesignPrefs): void {
 	const root = document.documentElement;
+	applyGlass();
 	root.dataset['material'] = prefs.material;
 	root.dataset['accent'] = prefs.accent;
 	root.dataset['numbers'] = prefs.numbers;

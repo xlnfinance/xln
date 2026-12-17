@@ -1,6 +1,4 @@
 import {
-  AbiCoder,
-  computeHmac,
   hexlify,
   isAddress,
   isHexString,
@@ -13,7 +11,7 @@ import { isTronChainId } from '@xln/core/jurisdiction/adapter/chain-ids';
 import {
   assertFormationNetwork,
   MAX_BOARD_DIRECTORS,
-  parseFormationBoard,
+  parseFormationBoard as parseSeats,
   type BoardDirectorDraft,
 } from './boardroom-view';
 
@@ -41,6 +39,16 @@ function address(value: string): string {
   return value.toLowerCase();
 }
 
+/** Consent to register is not a connected replica. A founder must not open shared funds alone. */
+export function parseFormationBoard(signerId: string, directors: readonly BoardDirectorDraft[], thresholdText: string) {
+  const board = parseSeats(signerId, directors, thresholdText);
+  const creator = board.members[0];
+  if (board.members.length > 1 && creator && creator.weight >= board.threshold) {
+    throw new Error('A shared board must require a second signer. Raise the threshold or reduce your voting weight.');
+  }
+  return board;
+}
+
 function boardDetails(draft: BoardConsentDraft) {
   const { chainId, signerId, directors, thresholdText } = draft;
   if (directors.length < 2) throw new Error('A board invitation requires another signer.');
@@ -55,18 +63,6 @@ function boardDetails(draft: BoardConsentDraft) {
     name,
     ...parseFormationBoard(address(signerId), directors, thresholdText),
   };
-}
-
-// A retry of the same registration must produce the same durable intent, even after
-// renewing a QR invitation. Only the scoped result enters the multi-signer import.
-export function initialBoardSeed(creatorSeed: string, draft: BoardConsentDraft): string {
-  if (!isHexString(creatorSeed, 64)) throw new Error('Invalid wallet seed.');
-  const { chainId, registry, name, members, threshold } = boardDetails(draft);
-  const scope = AbiCoder.defaultAbiCoder().encode(
-    ['string', 'uint256', 'address', 'string', 'tuple(address name,uint16 weight)[]', 'uint16'],
-    ['xln:initial-board-encryption:v1', chainId, registry, name, members, threshold],
-  );
-  return computeHmac('sha512', creatorSeed, scope);
 }
 
 export function createBoardConsent(draft: BoardConsentDraft): BoardConsentRequest {

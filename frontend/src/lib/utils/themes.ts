@@ -1,4 +1,5 @@
 import type { ThemeName } from '#lib/types/ui.ts';
+import { applyGlass } from '../styles/glass';
 
 export interface ThemeColors {
   name: string;
@@ -387,6 +388,7 @@ export function applyThemeToDocument(themeName: ThemeName): void {
   if (typeof document === 'undefined') return;
 
   const root = document.documentElement;
+  applyGlass();
 
   // Core colors
   root.style.setProperty('--theme-background', theme.background);
@@ -403,7 +405,7 @@ export function applyThemeToDocument(themeName: ThemeName): void {
   root.style.setProperty('--theme-accent', theme.accentColor);
   root.style.setProperty('--theme-accent-hover', theme.accentHover);
   root.style.setProperty('--theme-border', theme.borderColor);
-  root.style.setProperty('--theme-glass-bg', theme.glassBackground);
+  root.style.setProperty('--theme-glass-bg', `color-mix(in srgb, ${theme.glassBackground} var(--xln-glass-mix), ${theme.surface})`);
   root.style.setProperty('--theme-glass-border', theme.glassBorder);
 
   // Surfaces

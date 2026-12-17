@@ -13,6 +13,7 @@ import {
   submitNumberedRegistrationIntent,
 } from '../../../runtime/registration/numbered/numbered-registration-intent';
 import {
+  resolveNumberedRegistrationRequest,
   assertNumberedRegistrationDriverActive,
   ensurePendingNumberedRegistrationsResumed,
 } from '../../../runtime/registration/numbered/numbered-registration-driver';
@@ -33,7 +34,8 @@ import { runtimeAdapterCommandLaneId } from '../../../runtime/command/frontier';
 import { dbRootPath } from '../../../runtime/replica/platform';
 import { restoreAndAssertLocalEntityCryptoKeys } from '../../../node/storage/recovery/machine';
 import { canonicalEntitySeed } from '../../../runtime/registration/entity-creation';
-import { encodeNumberedRegistrationCalldata } from '../../../runtime/registration/numbered/numbered-registration-codec';
+import { deriveInitialBoardSeed } from '../../../runtime/registration/entity-creation/crypto';
+import { computeNumberedRegistrationRequestHash, encodeNumberedRegistrationCalldata } from '../../../runtime/registration/numbered/numbered-registration-codec';
 
 const attach = (
   env: RuntimeReplica,
@@ -529,6 +531,39 @@ describe('durable numbered registration intent', () => {
       await adapter.close();
     }
   }, 30_000);
+
+  test('a scoped 1/1 key resumes only its own previously recorded registration', async () => {
+    const adapter = await createJAdapter({ mode: 'browservm', chainId: 31_338 });
+    try {
+      const seed = 'registration-before-key-separation';
+      const env = createEmptyEnv(seed);
+      const localSignerId = env.runtimeId!;
+      const registry = adapter.addresses.entityRegistry;
+      const name = 'Board';
+      const jurisdictionRef = 'RegistrationRetry';
+      attach(env, adapter, { name: jurisdictionRef, address: 'browservm://retry', chainId: adapter.chainId,
+        entityRegistryAddress: registry, depositoryAddress: adapter.addresses.depository });
+      const validators = [{ name: localSignerId, weight: 1 }];
+      const root = canonicalEntitySeed(seed);
+      const scoped = deriveInitialBoardSeed(root, { chainId: adapter.chainId, registry, name, members: validators, threshold: 1 });
+      const resolve = (entitySeed: string, profileName = name) => resolveNumberedRegistrationRequest(env, {
+        payerSignerId: localSignerId, jurisdictionRef,
+        entities: [{ name, localSignerId, profileName, validators, threshold: 1n, entitySeed }],
+      });
+      const original = resolve(root);
+      expect(resolve(scoped).intentId).not.toBe(original.intentId);
+      env.infrastructure ??= {};
+      env.infrastructure.numberedRegistrationIntents = new Map([[original.intentId, {
+        status: 'completed', intentId: original.intentId, transactionHash: ethers.id('mined'),
+        requestHash: computeNumberedRegistrationRequestHash(original), results: [],
+      }]]);
+      expect(resolve(scoped)).toEqual(original);
+      expect(resolve(scoped, 'Different')).not.toEqual(original);
+      expect(resolve(canonicalEntitySeed('unrelated')).intentId).not.toBe(original.intentId);
+    } finally {
+      await adapter.close();
+    }
+  });
 
   test('same intent rejects a different payload and a consumed payer nonce quarantines without registration', async () => {
     const adapter = await createJAdapter({ mode: 'browservm', chainId: 31_338 });

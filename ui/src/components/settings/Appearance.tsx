@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { openSkinEditor } from '@xln/frontend/lib/wallet-shells/skin-editor';
+import { glassSlider } from '@xln/frontend/lib/styles/glass';
 import { Bar } from '../Bars';
 import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
@@ -7,6 +8,8 @@ import { ACCENTS, MATERIALS, NUMBER_FONTS, RISK_COLORS } from '../../runtime/des
 import { FIRST_STEPS } from '../../tour/first-steps';
 import { openTourStep, restartTour, setTourActive, useTourProgress } from '../../tour/progress';
 import { MORE_LESSONS } from '../../tour/steps';
+
+const bindGlass = (input: HTMLInputElement) => glassSlider(input).destroy;
 
 export function Appearance() {
   const navigate = useNavigate();
@@ -60,6 +63,14 @@ export function Appearance() {
             <Icon name="sun" size={13} /> Light
           </button>
         </span>
+      </div>
+
+      <div className="setting">
+        <label className="xln-glass-slider">
+          <span>Liquid Glass</span><span data-glass-level="" />
+          <input type="range" min="0" max="100" aria-label="Liquid Glass" data-testid="design-glass" ref={bindGlass} />
+          <small>Opaque</small><small>Glass</small>
+        </label>
       </div>
 
       <div className="setting">

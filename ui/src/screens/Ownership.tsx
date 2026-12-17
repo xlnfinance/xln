@@ -1,6 +1,7 @@
 import { getAdapter } from '../runtime/adapter';
 import { useTourObservations } from '../tour/observations';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
+import { Profile } from '../components/settings/Profile';
 import { Charter } from '../components/ownership/Charter';
 import { Formation } from '../components/Formation';
 import { MANAGE, PageHead } from '../components/PageHead';
@@ -53,7 +54,7 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 			<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
 				<h3 className="caps" style={{ margin: 0 }}>Corporate Passport · #{passport.entityNumber.toString()}</h3>
 				<span className="chip hub">
-					{passport.isFoundation ? 'Entity #1 · Foundation Apex' : `Epoch ${passport.boardEpoch.toString()}`}
+					{passport.isFoundation ? 'F · Foundation #1' : `Epoch ${passport.boardEpoch.toString()}`}
 				</span>
 			</div>
 
@@ -71,7 +72,7 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 			</div>
 			<div className="kv">
 				<span className="k">External circulating (voting)</span>
-				<span className="v num">{formatMoney(ctrl.externalCirculating, SHARE_DECIMALS, 0)} ({formatBps(ctrl.circulatingBps)})</span>
+				<span className="v num" data-testid="control-circulating">{formatMoney(ctrl.externalCirculating, SHARE_DECIMALS, 0)} ({formatBps(ctrl.circulatingBps)})</span>
 			</div>
 			<div className="kv">
 				<span className="k">Issuer own reserve (non-voting)</span>
@@ -84,12 +85,12 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 			<div className="kv">
 				<span className="k">Anti-dilution gate</span>
 				<span className="v" style={{ fontWeight: 400 }}>
-					{ctrl.antiDilutionLocked ? 'Locked · >50% CONTROL required for new issuance' : 'Open · pre-circulation initial issuance'}
+					{ctrl.antiDilutionLocked ? 'Further C release requires a circulating C majority' : 'Fixed supply · no external C yet'}
 				</span>
 			</div>
 			<div className="kv">
 				<span className="k">DIVIDEND circulating</span>
-				<span className="v num">{formatMoney(div.externalCirculating, SHARE_DECIMALS, 0)} ({formatBps(div.circulatingBps)})</span>
+				<span className="v num" data-testid="dividend-circulating">{formatMoney(div.externalCirculating, SHARE_DECIMALS, 0)} ({formatBps(div.circulatingBps)})</span>
 			</div>
 			<Charter terms={passport} />
 			{canDiscuss && <>
@@ -110,7 +111,7 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 
 /**
  * Who owns this entity: its CONTROL and DIVIDEND share tokens on the
- * EntityRegistry, the treasury release that mints them into the Depository,
+ * EntityRegistry, the treasury release that moves them into the Depository,
  * and a takeover of another entity this signer already validates.
  */
 export function Ownership() {
@@ -127,7 +128,8 @@ export function Ownership() {
 	const boardReady = Number(core?.height ?? 0) > 0;
 	const canActOnBoard = !numbered || boardReady;
 	const [shares, setShares] = useState<readonly EntityShareTokenProjection[]>([]);
-	const [passport, setPassport] = useState<CorporatePassport | null>(null);
+	const [lastPassport, setPassport] = useState<CorporatePassport | null>(null);
+	const passport = numbered && lastPassport?.entityNumber === BigInt(wallet.entityId) ? lastPassport : null;
 	const [sharesError, setSharesError] = useState('');
 	const [busy, setBusy] = useState<string | null>(null);
 	const [targetId, setTargetId] = useState('');
@@ -163,6 +165,8 @@ export function Ownership() {
 			setSharesError('');
 		} catch (error) {
 			if (reqId !== sharesRequestId.current) return;
+			setShares([]);
+			setPassport(null);
 			setSharesError(error instanceof Error ? error.message : String(error));
 		}
 	}, [numbered, wallet.entityId, wallet.signerId, core?.reserves]);
@@ -216,6 +220,17 @@ export function Ownership() {
 				title="Ownership"
 				parent={MANAGE}
 			/>
+			{numbered && <section className="card organization" data-testid="organization-identity">
+				<div className="formation-summary">
+					<span className="caps">Registered organization · #{BigInt(wallet.entityId).toString()}</span>
+					<span className="chip hub">{validators.length === 1 ? 'Single signer' : 'Multi-signer'}</span>
+				</div>
+				<h2 data-testid="organization-name">{wallet.name}</h2>
+				{boardReady && <details key={wallet.entityId}>
+					<summary>Edit public profile</summary>
+					<Profile />
+				</details>}
+			</section>}
 			<Formation key={wallet.entityId} />
 			<div className="two-col">
 				<div>
@@ -279,7 +294,7 @@ export function Ownership() {
 							{shares.map(share => (
 								<div key={share.shareClass} className="kv">
 									<span className="k">{share.shareClass === 'control' ? 'CONTROL' : 'DIVIDEND'} in reserve</span>
-									<span className="v num" data-testid={`shares-${share.shareClass}`}>{share.internalTokenId === null ? 'not issued' : formatMoney(share.reserve, SHARE_DECIMALS, 0)}</span>
+									<span className="v num" data-testid={`shares-${share.shareClass}`}>{share.internalTokenId === null ? 'in treasury' : formatMoney(share.reserve, SHARE_DECIMALS, 0)}</span>
 								</div>
 							))}
 							<div className="kv">
@@ -297,18 +312,19 @@ export function Ownership() {
 									!commandReady ||
 									release.anyPending ||
 									!depository ||
-									!boardReady ||
-									Boolean(passport?.controlCapTable.antiDilutionLocked) ||
+									!boardReady || !passport ||
+									Boolean(passport?.controlCapTable.antiDilutionLocked && passport.controlCapTable.inTreasury > 0n) ||
 									Boolean(passport && passport.controlCapTable.inTreasury === 0n && passport.dividendCapTable.inTreasury === 0n)
 								}
-								onClick={() => void run('release', 'Share issuance submitted to the board', () => releaseShares(wallet.entityId, wallet.signerId, depository))}
+								onClick={() => passport && void run('release', 'Treasury release submitted to the board', () => releaseShares(wallet.entityId, wallet.signerId, depository, passport))}
 								data-testid="release-shares"
 							>
 								{!boardReady
 									? 'Syncing registered board…'
 									: busy === 'release'
 										? 'Submitting…'
-										: passport?.controlCapTable.antiDilutionLocked
+										: !passport ? 'Checking treasury…'
+										: passport.controlCapTable.antiDilutionLocked && passport.controlCapTable.inTreasury > 0n
 											? 'Anti-dilution locked · CONTROL majority required'
 											: passport && passport.controlCapTable.inTreasury === 0n && passport.dividendCapTable.inTreasury === 0n
 												? 'Treasury empty'
@@ -317,7 +333,7 @@ export function Ownership() {
 													: 'Release treasury shares to the Depository'}
 							</button>
 							<p className="note" style={{ marginTop: 8 }}>
-								Mints the full CONTROL and DIVIDEND supply into this entity's Depository reserve. From there they move like any other token.
+								Move the remaining C and D shares to this organization’s reserve. The first release puts 100 billion of each in its balance. The board can distribute them from there.
 							</p>
 						</div>
 					) : null}
