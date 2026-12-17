@@ -2,27 +2,29 @@ import { MAX_BOARD_DIRECTORS, type BoardDirectorDraft } from '../../runtime/fina
 
 type BoardDraftEditorProps = {
 	title: string;
-	submitLabel: string;
-	submitTestId: string;
 	directors: BoardDirectorDraft[];
 	thresholdText: string;
 	disabled: boolean;
 	onDirectorsChange: (next: BoardDirectorDraft[]) => void;
 	onThresholdChange: (next: string) => void;
-	onSubmit: () => void;
-};
+	keepFirst?: boolean;
+} & (
+  | { onSubmit: () => void; submitLabel: string; submitTestId: string }
+  | { onSubmit?: never; submitLabel?: never; submitTestId?: never }
+);
 
 /** Editable 1..15 director cap-weighted board builder shared by Board Self-Rotation and §228 Takeovers. */
 export function BoardDraftEditor({
 	title,
+	onSubmit,
 	submitLabel,
 	submitTestId,
+	keepFirst = false,
 	directors,
 	thresholdText,
 	disabled,
 	onDirectorsChange,
 	onThresholdChange,
-	onSubmit,
 }: BoardDraftEditorProps) {
 	const totalWeight = directors.reduce((sum, item) => {
 		try {
@@ -57,15 +59,16 @@ export function BoardDraftEditor({
 			</div>
 			<div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
 				{directors.map((director, idx) => (
-					<div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 84px auto', gap: 6, alignItems: 'center' }}>
+					<div key={idx} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 68px auto', gap: 6, alignItems: 'center' }}>
 						<input
 							type="text"
 							value={director.address}
+							readOnly={keepFirst && idx === 0}
 							onChange={event => updateDirector(idx, { address: event.target.value })}
 							placeholder="0x director signer address"
 							aria-label={`Director ${idx + 1} address`}
 							className="mono"
-							style={{ padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
+							style={{ minWidth: 0, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
 						/>
 						<input
 							type="text"
@@ -74,9 +77,9 @@ export function BoardDraftEditor({
 							placeholder="Weight"
 							aria-label={`Director ${idx + 1} weight`}
 							className="num"
-							style={{ padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
+							style={{ minWidth: 0, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
 						/>
-						{directors.length > 1 ? (
+						{directors.length > 1 && (!keepFirst || idx !== 0) ? (
 							<button type="button" className="btn ghost" style={{ padding: '6px 9px' }} onClick={() => removeDirector(idx)} aria-label={`Remove director ${idx + 1}`}>
 								×
 							</button>
@@ -101,9 +104,9 @@ export function BoardDraftEditor({
 						+ Add seat
 					</button>
 				) : null}
-				<button type="button" className="btn" disabled={disabled} onClick={onSubmit} data-testid={submitTestId}>
+				{onSubmit && <button type="button" className="btn" disabled={disabled} onClick={onSubmit} data-testid={submitTestId}>
 					{submitLabel}
-				</button>
+				</button>}
 			</div>
 		</div>
 	);

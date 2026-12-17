@@ -26,3 +26,21 @@ The E-machine is replicated state owned by one entity board. The proposer builds
 ## Invariant
 
 Validators never sign proposer-supplied secondary hashes blindly. Local replay must emit the same ordered `(type, context, hash)` manifest or the frame fails.
+
+## Registered boards on testnet
+
+Registration chooses the signers. A registered organization may have one signer. A two-device board uses two independent BrainVaults, one vote each and a threshold of two. Advanced boards assign weights explicitly. The same board editor is used for changes in Ownership.
+
+Before registration the creator collects a short-lived [seat consent](../../ui/src/runtime/financial/board-consent.ts) from every other signer. The QR carries public board details or a signature. Consent is checked by the wallet. It cannot authorize a payment, change the charter or certify a frame. A registered two-device board must stay unfunded until its first frame has a real quorum.
+
+The creator derives a separate initial encryption seed for each multi-signer registration. Its scope includes the registry, chain, name, ordered seats, weights and threshold. Renewing an invitation preserves the registration intent. The Runtime stores this input for replay, derives the Entity key with the assigned ID and includes it in encrypted recovery. The creator’s signing key stays local.
+
+### Manual key rotation proposal
+
+Cross-device signing and rotation are pending. Do not send a personal vault, a Runtime snapshot or a plaintext Entity secret to another signer.
+
+1. Each incoming device proves control of a signing address and binds its own encryption public key to it. Before a first joint frame the devices must also agree on the same registration and initial public key.
+2. For a change, an authorized member generates a fresh Entity secret locally. Deliver it separately to each retained device in an authenticated encrypted envelope. Each device checks the derived public key and confirms receipt. Bind confirmations to the network, registry, Entity ID, current board epoch, previous key, next key and activation height.
+3. The **current** board certifies one transition through ordinary frame consensus. Never count replacement keys toward that quorum. Consensus sees public commitments only. Reject stale epochs, mismatched keys, missing receipts and replay. A text resolution alone cannot change the key.
+4. Activate at the committed height, publish the new signed profile and refresh encrypted backups. Keep prior decryption material only for pending messages and authorized history. Removing a signer cannot revoke knowledge of earlier data.
+5. Before enabling this flow, test two independent devices, single-signature refusal, interruption before and after commit, lost acknowledgements, cold recovery, old-key rejection and identical frame hashes on both engines. Without the current quorum there is no manual override.

@@ -107,7 +107,7 @@ export function ScanSheet({ onDecode, onClose }: { onDecode: (value: string) => 
 					video.srcObject = stream;
 					await video.play();
 				}
-				setStatus('Point the camera at an XLN payment or Bridge QR code.');
+				setStatus('Point the camera at an XLN QR code.');
 				loop();
 			} catch {
 				if (stopped) return;

@@ -1,6 +1,7 @@
 import { getAdapter } from '../runtime/adapter';
 import { useTourObservations } from '../tour/observations';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
+import { Charter } from '../components/ownership/Charter';
 import { Formation } from '../components/Formation';
 import { MANAGE, PageHead } from '../components/PageHead';
 import { useCallback, useEffect, useState, useRef } from 'react';
@@ -30,7 +31,6 @@ import {
 	canInitiateControlCampaign,
 	classifyShareholderRole,
 	formatBps,
-	formatDelaySeconds,
 	SCHEDULE_13D_ACTIVIST_BPS,
 	takeoverActivationReady,
 } from '../runtime/financial/ownership-activation';
@@ -45,7 +45,7 @@ function graceSlotLabel(hash: string, validUntil: bigint, nowUnix: bigint): stri
 	return `${shortId(hash, 8, 4)} · ${state}`;
 }
 
-function CorporatePassportCard({ passport }: { passport: CorporatePassport }) {
+function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePassport; canDiscuss: boolean }) {
 	const ctrl = passport.controlCapTable;
 	const div = passport.dividendCapTable;
 	return (
@@ -58,7 +58,7 @@ function CorporatePassportCard({ passport }: { passport: CorporatePassport }) {
 			</div>
 
 			<div className="kv" style={{ marginTop: 10 }}>
-				<span className="k">CONTROL Cap Table (DGCL §160(c))</span>
+				<span className="k">CONTROL share distribution</span>
 				<span className="v num">{formatBps(ctrl.circulatingBps)} circulating</span>
 			</div>
 			<div
@@ -91,12 +91,13 @@ function CorporatePassportCard({ passport }: { passport: CorporatePassport }) {
 				<span className="k">DIVIDEND circulating</span>
 				<span className="v num">{formatMoney(div.externalCirculating, SHARE_DECIMALS, 0)} ({formatBps(div.circulatingBps)})</span>
 			</div>
-			<div className="kv">
-				<span className="k">Charter delays</span>
-				<span className="v num">
-					CTRL {formatDelaySeconds(passport.controlDelay)} · DIV {formatDelaySeconds(passport.dividendDelay)} · FDN {formatDelaySeconds(passport.foundationDelay)}
-				</span>
-			</div>
+			<Charter terms={passport} />
+			{canDiscuss && <>
+				<button type="button" className="btn ghost" data-testid="charter-discuss" onClick={() => document.getElementById('board-resolution')?.focus()}>
+					Discuss a charter change
+				</button>
+				<p className="note">A resolution records the board’s decision. Registry rules stay in effect. A <a href="https://delcode.delaware.gov/title8/c001/sc08/index.html#242" target="_blank" rel="noreferrer">Delaware amendment</a> needs a separate legal process.</p>
+			</>}
 			<div className="kv">
 				<span className="k">Historical grace slots</span>
 				<span className="v mono" style={{ fontWeight: 400 }}>
@@ -215,7 +216,7 @@ export function Ownership() {
 				title="Ownership"
 				parent={MANAGE}
 			/>
-			<Formation />
+			<Formation key={wallet.entityId} />
 			<div className="two-col">
 				<div>
 					<div className="card" data-testid="board">
@@ -238,7 +239,7 @@ export function Ownership() {
 						</div>
 						{validators.length === 1 ? (
 							<p className="note" style={{ marginTop: 8 }}>
-								This entity has one signing key. Losing it can prevent access. Keep your recovery phrase safe; a backup cannot replace a lost signing key.
+								One signer controls this entity. Check that you can restore your BrainVault and backup before relying on it.
 							</p>
 						) : null}
 						{validators.map(validator => (
@@ -320,11 +321,11 @@ export function Ownership() {
 							</p>
 						</div>
 					) : null}
-					{numbered && passport ? <CorporatePassportCard passport={passport} /> : null}
+					{numbered && passport ? <CorporatePassportCard passport={passport} canDiscuss={boardReady && validators.some(id => id.toLowerCase() === wallet.signerId)} /> : null}
 				</div>
 				<div className="aside">
 					<div className="card" data-testid="takeover">
-						<h3 className="caps">Shareholder Control (§228 / Schedule 13D)</h3>
+						<h3 className="caps">Shareholder control</h3>
 						{targets.length === 0 ? (
 							<p className="note" style={{ marginTop: 8 }}>
 								Nothing to take over: no other entity in this runtime lists your signer on its board.
@@ -350,7 +351,7 @@ export function Ownership() {
 												{seatRole === 'majority'
 													? 'Majority >50% CONTROL'
 													: seatRole === 'activist'
-														? 'Activist >=5% (Schedule 13D)'
+														? 'Holds at least 5%'
 														: seatRole === 'director'
 															? 'Board Director'
 															: seatRole === 'minority'
@@ -417,7 +418,7 @@ export function Ownership() {
 								</div>
 								{customTakeoverOpen && targetId ? (
 									<BoardDraftEditor
-										title="Replacement §228 director slate"
+										title="Replacement board"
 										submitLabel={busy === 'propose-custom' ? 'Proposing slate…' : 'Propose custom slate'}
 										submitTestId="takeover-propose-custom"
 										directors={takeoverDirectors}
@@ -426,7 +427,7 @@ export function Ownership() {
 										onDirectorsChange={setTakeoverDirectors}
 										onThresholdChange={setTakeoverThreshold}
 										onSubmit={() =>
-											void run('propose-custom', 'Custom §228 board proposal submitted', async () => {
+											void run('propose-custom', 'Custom board proposal submitted', async () => {
 												const nextBoard = parseBoardDraft(core?.config?.mode ?? 'proposer-based', takeoverDirectors, takeoverThreshold);
 												await proposeTakeover(wallet.entityId, wallet.signerId, targetId, nextBoard);
 												setCustomTakeoverOpen(false);
@@ -435,8 +436,8 @@ export function Ownership() {
 								) : null}
 								<p className="note" style={{ marginTop: 8 }}>
 									{status && !canInitiateCampaign
-										? 'Hold >= 5.00% circulating CONTROL (Schedule 13D) or a board seat to initiate a §228 campaign; smaller holders can co-sign active proposals.'
-										: 'Initiating requires >= 5.00% CONTROL (Schedule 13D) or a director seat; activation requires >50% circulating CONTROL after the statutory delay.'}
+										? 'Hold at least 5% of circulating CONTROL or a board seat to initiate a board change. Smaller holders can co-sign active proposals.'
+										: 'Initiating requires at least 5% of CONTROL or a director seat; activation requires >50% circulating CONTROL after the registry delay.'}
 								</p>
 							</>
 						)}

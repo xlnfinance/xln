@@ -31,6 +31,7 @@ import { attachLiveJAdapter, detachLiveJAdapter, getLiveJAdapter } from '../../.
 import { markLocalRuntimeAdapterCommandTx } from '../../../runtime/command/frontier-auth';
 import { runtimeAdapterCommandLaneId } from '../../../runtime/command/frontier';
 import { dbRootPath } from '../../../runtime/replica/platform';
+import { restoreAndAssertLocalEntityCryptoKeys } from '../../../node/storage/recovery/machine';
 import { canonicalEntitySeed } from '../../../runtime/registration/entity-creation';
 import { encodeNumberedRegistrationCalldata } from '../../../runtime/registration/numbered/numbered-registration-codec';
 
@@ -355,6 +356,7 @@ describe('durable numbered registration intent', () => {
     const adapter = await createJAdapter({ mode: 'browservm', chainId: 31_338 });
     try {
       const seed = 'numbered-registration:intent-recovery';
+      const organizationSeed = canonicalEntitySeed('independent-organization-encryption');
       const env = createEmptyEnv(seed);
       setScenarioStorageEnabled(env, false);
       if (!env.runtimeId || !adapter.fundSignerWallet) throw new Error('REGISTRATION_INTENT_TEST_SETUP_INVALID');
@@ -382,7 +384,7 @@ describe('durable numbered registration intent', () => {
             validators: [proposer],
             threshold: 1n,
             localSignerId: proposer,
-            entitySeed: canonicalEntitySeed(seed),
+            entitySeed: organizationSeed,
           },
           {
             name: 'payer-only',
@@ -393,9 +395,9 @@ describe('durable numbered registration intent', () => {
           },
         ],
       });
-      expect(request.entities[0]?.entitySeed).toBe(canonicalEntitySeed(seed));
+      expect(request.entities[0]?.entitySeed).toBe(organizationSeed);
       expect(encodeNumberedRegistrationCalldata(request))
-        .not.toContain(canonicalEntitySeed(seed).slice(2));
+        .not.toContain(organizationSeed.slice(2));
       const beforeFailedCommit = buildDurableRuntimeMachineSnapshot(env);
       const commitFailure = {
         commit: async () => 'rejected' as const,
@@ -459,7 +461,7 @@ describe('durable numbered registration intent', () => {
       ]);
       const importTx = completionTxs[0];
       if (importTx?.type !== 'importReplica') throw new Error('REGISTRATION_INTENT_IMPORT_TX_MISSING');
-      expect(importTx.data.entitySeed).toBe(canonicalEntitySeed(seed));
+      expect(importTx.data.entitySeed).toBe(organizationSeed);
       await commitRuntimeInput(restored, { runtimeTxs: completionTxs, entityInputs: [] });
       const completed = getNumberedRegistrationRecord(restored, request.intentId);
       if (!completed || completed.status !== 'completed') {
@@ -467,7 +469,17 @@ describe('durable numbered registration intent', () => {
       }
       expect(restored.state.eReplicas.size).toBe(1);
       expect(restored.infrastructure?.entityEncryptionSeeds?.get(completed.results[0]!.entityId))
-        .toBe(canonicalEntitySeed(seed));
+        .toBe(organizationSeed);
+
+      const reopened = createEmptyEnv(seed);
+      setScenarioStorageEnabled(reopened, false);
+      restoreDurableRuntimeSnapshot(reopened, buildDurableRuntimeMachineSnapshot(restored));
+      restoreAndAssertLocalEntityCryptoKeys(reopened);
+      const registeredId = completed.results[0]!.entityId;
+      const originalKey = restored.infrastructure?.entityEncryptionPrivateKeys?.get(registeredId);
+      expect(originalKey).toBeDefined();
+      expect(reopened.infrastructure?.entityEncryptionPrivateKeys?.get(registeredId)).toBe(originalKey);
+      expect(reopened.infrastructure?.entityEncryptionSeeds?.get(registeredId)).not.toBe(canonicalEntitySeed(seed));
 
       const effects = {
         commit: async (): Promise<void> => {
@@ -505,7 +517,7 @@ describe('durable numbered registration intent', () => {
           validators: [proposer],
           threshold: 1n,
           localSignerId: proposer,
-          entitySeed: canonicalEntitySeed(seed),
+          entitySeed: organizationSeed,
         }],
       });
       await expect(runNumberedRegistrationIntent(restored, adapter, changed, commit, drain))

@@ -14,6 +14,8 @@ import { Guide } from './guide/Guide';
 import { useExternalWalletSync } from '../runtime/financial/external';
 import { useWallet, type WalletView } from '../runtime/views';
 import { Logo } from './Logo';
+import { EntitySwitcher } from './EntitySwitcher';
+import { isNumbered } from '../runtime/financial/ownership';
 import { ShellSwitcher } from './ShellSwitcher';
 import { NetworkRpc } from './Networks';
 import { getEmbeddedEnv } from '../runtime/adapter';
@@ -56,8 +58,9 @@ const NAV: Array<{ to: string; label: string; icon: IconName; match: (pathname: 
 /** Screens with their own back control and one primary action; the tab bar would compete with them on a phone. */
 const FLOW_ROUTES = new Set(['/pay', '/receive', '/swap', '/move']);
 
-/** Screens that stay open while the chain RPC is down: keys, backups and the RPC setting itself must never wait for balances. */
-const OPEN_WITHOUT_ASSETS = new Set(['/lend', '/settings', '/sovereignty']);
+/** Keys, backups and RPC settings stay reachable even before the active board loads. */
+const RECOVERY_ROUTES = new Set(['/settings', '/sovereignty']);
+const OPEN_BEFORE_QUORUM = new Set([...RECOVERY_ROUTES, '/ownership', '/activity']);
 
 export type WalletLayoutProps = { wallet: WalletView; children: ReactNode };
 
@@ -74,18 +77,25 @@ export function Shell({ children, layout: Layout }: {
   const entityId = useApp(s => s.activeEntityId);
   const wallet = useWallet(entityId);
   useRecoverySync();
+  // During an entity switch the last frame can still describe the previous board.
+  const board = wallet.frame?.activeEntity?.core;
+  const config = board?.entityId?.toLowerCase() === wallet.entityId ? board.config : undefined;
+  const boardReady = Boolean(config?.validators?.length && config.threshold > 0n && config.shares);
+  const network = config?.jurisdiction;
   const assets = useExternalWalletSync(
     wallet.entityId,
-    wallet.signerId,
-    wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress,
-    wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId,
+    boardReady ? wallet.signerId : '',
+    network?.depositoryAddress,
+    network?.chainId,
   );
-  const showContent = assets.ready || OPEN_WITHOUT_ASSETS.has(pathname);
+  const pendingBoard = boardReady && isNumbered(wallet.entityId) && (config?.validators.length ?? 0) > 1 && !board?.height;
+  const pendingScreen = pendingBoard && !OPEN_BEFORE_QUORUM.has(pathname);
+  const showContent = RECOVERY_ROUTES.has(pathname) || (boardReady && (pendingBoard || assets.ready || pathname === '/lend'));
   const [contentMounted, setContentMounted] = useState(false);
   useEffect(() => {
     if (showContent) setContentMounted(true);
   }, [showContent]);
-  const batches = wallet.frame?.activeEntity?.core?.jBatchState;
+  const batches = boardReady ? board?.jBatchState : undefined;
   useEffect(() => {
     observeFundingBatches(wallet.entityId, [
       batches?.batch,
@@ -99,14 +109,23 @@ export function Shell({ children, layout: Layout }: {
 
   const content = (
     <>
-      <WebSecurityBanner chainId={wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId} />
-      <JurisdictionBanner wallet={wallet} />
+      <WebSecurityBanner chainId={network?.chainId} />
+      {config && <JurisdictionBanner wallet={wallet} />}
       {/* Asset refresh must not remount the guide and replay its chapter navigation. */}
       <Tour />
       {/* Preserve a flow's draft during refresh/entity changes without showing
           stale balances or allowing commands before the new snapshot is ready. */}
       <div hidden={!showContent} inert={!showContent} style={{ display: showContent ? 'contents' : 'none' }}>
-        {contentMounted || showContent ? children : null}
+        {pendingScreen ? (
+          <section className="screen" data-testid="quorum-pending">
+            <EntitySwitcher name={wallet.name} status="Waiting for quorum" />
+            <div className="card">
+              <h2>Waiting for quorum</h2>
+              <p>The board has not certified its first frame. Payments, deposits and receiving are unavailable in this wallet.</p>
+              <Link className="btn" to="/ownership">Review board</Link>
+            </div>
+          </section>
+        ) : (boardReady && contentMounted) || showContent ? children : null}
       </div>
       {!assets.ready ? (
         <section
@@ -151,7 +170,7 @@ export function Shell({ children, layout: Layout }: {
     <div
       className="app jurisdiction-surface"
       data-jurisdiction={
-        getJurisdictionBadgeInfo(wallet.jurisdiction, wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId)
+        getJurisdictionBadgeInfo(wallet.jurisdiction, network?.chainId)
           ?.className ?? 'generic'
       }
     >

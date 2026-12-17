@@ -98,7 +98,7 @@ export function BoardroomPanel({
 				</p>
 			) : !boardReady ? (
 				<p className="note" style={{ marginTop: 8 }} data-testid="boardroom-syncing-note">
-					Syncing registered board on-chain. Governance actions unlock once board certification commits.
+					{(config?.validators.length ?? 0) > 1 ? 'Waiting for quorum. The registered board needs a certified frame before it can act. Keep this entity unfunded.' : 'Syncing registered board on-chain. Governance actions unlock once board certification commits.'}
 				</p>
 			) : (
 				<div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, marginTop: 10 }}>
@@ -107,9 +107,9 @@ export function BoardroomPanel({
 						value={resolutionText}
 						maxLength={MAX_VOTE_COMMENT_CHARS}
 						onChange={event => setResolutionText(event.target.value)}
-						placeholder="Propose a binding board resolution…"
+						placeholder="Describe the decision for a vote…"
 						aria-label="Board resolution statement"
-						data-testid="boardroom-resolution-input"
+						id="board-resolution" data-testid="boardroom-resolution-input"
 						style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 13 }}
 					/>
 					<button

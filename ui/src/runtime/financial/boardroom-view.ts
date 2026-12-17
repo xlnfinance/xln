@@ -1,3 +1,5 @@
+import { isAddress, ZeroAddress } from 'ethers';
+import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
 import type { ConsensusConfig, Proposal } from '@xln/core/entity/types';
 import type { ControlTakeoverBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
 
@@ -104,7 +106,15 @@ export function projectBoardroomProposals(
 	return out.sort((left, right) => right.created - left.created);
 }
 
-/** Validate 1..15 unique director addresses, positive weights, and quorum threshold for board rotation. */
+// Both new and replacement boards are encoded with uint16 votes in the registry.
+function votingUnits(text: string, field: string): bigint {
+	const value = text.trim();
+	if (!/^[0-9]{1,5}$/.test(value) || Number(value) < 1 || Number(value) > 65535) {
+		throw new Error(`${field} must be a whole number from 1 to 65535.`);
+	}
+	return BigInt(value);
+}
+
 export function parseBoardDraft(
 	mode: ConsensusConfig['mode'],
 	directors: readonly BoardDirectorDraft[],
@@ -115,38 +125,41 @@ export function parseBoardDraft(
 	}
 	const validators: string[] = [];
 	const shares: Record<string, bigint> = {};
-	const seen = new Set<string>();
 	let totalWeight = 0n;
 	for (const director of directors) {
-		const address = normalize(director.address);
-		if (!/^0x[0-9a-f]{40}$/.test(address)) {
-			throw new Error(`Invalid director address: ${director.address || 'empty'}`);
+		const raw = director.address.trim().replace(/^0X/, '0x');
+		if (!/^0x[0-9a-f]{40}$/i.test(raw) || !isAddress(raw) || raw === ZeroAddress) {
+			throw new Error(`Enter a valid signer address for seat ${validators.length + 1}.`);
 		}
-		if (seen.has(address)) {
-			throw new Error(`Duplicate director address: ${address}`);
-		}
-		seen.add(address);
-		let weight: bigint;
-		try {
-			weight = BigInt(director.weight.trim());
-		} catch {
-			throw new Error(`Invalid voting weight for ${address}`);
-		}
-		if (weight <= 0n) {
-			throw new Error(`Director weight must be positive for ${address}`);
-		}
+		const address = raw.toLowerCase();
+		if (shares[address] !== undefined) throw new Error('Duplicate signer address. Use a different key for each seat.');
+		const weight = votingUnits(director.weight, 'Voting weight');
 		validators.push(address);
 		shares[address] = weight;
 		totalWeight += weight;
 	}
-	let threshold: bigint;
-	try {
-		threshold = BigInt(thresholdText.trim());
-	} catch {
-		throw new Error('Threshold must be a positive integer.');
-	}
-	if (threshold <= 0n || threshold > totalWeight) {
-		throw new Error(`Threshold (${threshold.toString()}) must be between 1 and ${totalWeight.toString()}.`);
-	}
+	const threshold = votingUnits(thresholdText, 'Threshold');
+	if (threshold > totalWeight) throw new Error(`Threshold cannot exceed the total weight of ${totalWeight}.`);
 	return { mode, threshold, validators, shares };
+}
+
+/** The wallet imports the proposing replica. Paying for an unrelated board would leave it with no local control. */
+export function parseFormationBoard(
+	signerId: string,
+	directors: readonly BoardDirectorDraft[],
+	thresholdText: string,
+) {
+	const board = parseBoardDraft('proposer-based', directors, thresholdText);
+	if (board.validators[0] !== normalize(signerId)) throw new Error('This wallet must be the first signer.');
+	return {
+		members: board.validators.map(name => ({ name, weight: Number(board.shares[name]) })),
+		threshold: Number(board.threshold),
+	};
+}
+
+/** Registering other keys does not provision their replicas or establish a signing route. */
+export function assertFormationNetwork(chainId: number | undefined, signerCount: number): void {
+	if (signerCount > 1 && !isDemoNetwork([chainId])) {
+		throw new Error('Multi-signer setup is available on test networks only.');
+	}
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import QRCode from 'qrcode';
+import { useQrCode } from '../components/use-qr-code';
 import {
 	buildWalletPayHref,
 	buildXlnInvoiceDeepLink,
@@ -34,19 +34,6 @@ async function copy(text: string, label: string): Promise<boolean> {
 		toast(`Could not copy ${label.toLowerCase()}`, 'danger');
 		return false;
 	}
-}
-
-function useQrCode(text: string | null): string | null {
-	const [image, setImage] = useState<{ text: string; src: string } | null>(null);
-	useEffect(() => {
-		if (!text) return;
-		let cancelled = false;
-		const show = (src: string | null): void => { if (!cancelled) setImage(src ? { text, src } : null); };
-		QRCode.toDataURL(text, { errorCorrectionLevel: 'M', margin: 1, width: 480, color: { dark: '#0f1720', light: '#f6f7f4' } })
-			.then(show, () => show(null));
-		return () => { cancelled = true; };
-	}, [text]);
-	return image?.text === text ? image.src : null;
 }
 
 /** The one payment this screen asked for, taken from the committed receipt, never from a balance change. */

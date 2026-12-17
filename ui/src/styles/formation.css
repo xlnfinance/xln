@@ -1,0 +1,80 @@
+.formation > summary {
+  cursor: pointer;
+  font-weight: 650;
+  font-size: 17px;
+  color: var(--ink);
+}
+.formation > summary .chip { margin-left: 8px; }
+.formation-layout, .formation-fields, .formation-preview, .formation-result {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.formation-layout {
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
+}
+.formation-result { margin-top: 14px; justify-items: start; }
+.formation-network, .formation-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.formation-network select.input { width: auto; max-width: 100%; }
+.formation-fields .field, .formation .note { margin: 0; }
+.formation-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.formation-choices button {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  text-align: left;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  border-radius: 14px;
+  padding: 14px 12px;
+  color: var(--ink);
+}
+.formation-choices span { font-size: 12px; color: var(--ink-2); }
+.formation [aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+.formation-preview {
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.formation-preview > h3 { margin: 0; font-size: 21px; }
+.formation-charter {
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+}
+.formation-charter dl { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
+.formation-charter dt { font-size: 12px; color: var(--ink-2); }
+.formation-charter dd { margin: 4px 0 0; font-weight: 650; }
+.formation-charter h3.caps { margin-bottom: 8px; }
+.formation > .note { margin: 12px 0; }
+.formation .board-invite { margin-block: 14px; }
+.charter-guide { margin-top: 12px; font-size: 13px; line-height: 1.5; }
+.charter-guide ul { padding-inline-start: 18px; margin-bottom: 0; }
+.charter-guide li + li { margin-top: 6px; }
+.charter-guide summary, .board-invite summary { color: var(--accent); cursor: pointer; font-size: 14px; }
+.board-review, .board-transfer { display: grid; gap: 10px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.board-review { margin-top: 14px; }
+.board-transfer img { width: min(100%, 280px); height: auto; border-radius: 10px; margin-inline: auto; }
+.board-review .hash, .board-invite .hash { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.board-review textarea, .board-invite textarea { min-width: 0; font-size: 12px; }
+.formation-preview > .st-dispute { color: var(--ink); border-left: 3px solid var(--debt); padding-left: 10px; }

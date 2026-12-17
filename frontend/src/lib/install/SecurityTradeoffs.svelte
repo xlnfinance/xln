@@ -20,20 +20,20 @@
     <div>
       <span class="section-kicker">Testnet · Test funds only</span>
       <h2>Choose how you approve payments</h2>
-      <p>These examples help you plan. No dollar amount guarantees safety. Test recovery before relying on any setup.</p>
+      <p>Use your total worth in USD as a guide. These amounts are recommendations only. XLN places no balance limit on your choice. Test recovery before relying on any setup.</p>
     </div>
     <div class="choices">
       <div>
         <h3>Browser</h3>
-        <p>Try a small spending wallet, for example under $10,000 in test funds. Setup is instant. The site and browser extensions can affect your wallet.</p>
+        <p>Under $10,000 in total worth, consider the browser for everyday spending. Setup is instant. The site and browser extensions can affect your wallet.</p>
       </div>
       <div>
         <h3>Desktop</h3>
-        <p>Run the same wallet locally. On Mac, hide the window to keep receiving while XLN is unlocked, online and awake. One key still controls payments.</p>
+        <p>Run the same wallet locally. On Mac, hide the window to keep receiving while XLN is unlocked, online and awake. A registered organization can also use a single signer (1 of 1).</p>
       </div>
       <div>
         <h3>Two devices</h3>
-        <p>For a $500,000 test portfolio, consider a 2-of-2 entity. A phone and a Mac each sign with a separate key. Losing either key can block payments.</p>
+        <p>At $500,000 or more, consider a 2-of-2 entity. Use independent BrainVaults on a phone and a MacBook. Both keys are required. Testnet currently supports board registration only.</p>
       </div>
       <div>
         <h3>Organization</h3>
