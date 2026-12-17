@@ -20,6 +20,7 @@ import { useReceipts } from '../runtime/financial/receipt-state';
 import { jurisdictionRef } from '../runtime/financial/swap';
 import { getTokenMeta } from '../runtime/token-meta';
 import { useWallet } from '../runtime/views';
+import { WALLET_PAYMENT_HINT } from './invoice-checkout';
 
 type Meta = ReturnType<typeof getTokenMeta>;
 
@@ -127,7 +128,7 @@ export function Receive() {
 						<input className="input mono" readOnly aria-label="Payment link, copy it by hand" value={link} onFocus={event => event.currentTarget.select()} data-testid="receive-link-text" />
 					) : null}
 					<p className="note" style={{ marginTop: 10 }}>
-						The link opens this wallet in any browser with the payee, amount and note filled in. The payer only confirms.
+						Ask the payer to scan this QR code or open the link. {WALLET_PAYMENT_HINT}
 					</p>
 				</div>
 

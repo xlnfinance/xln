@@ -16,6 +16,31 @@
 </script>
 
 <section class="tradeoffs" aria-labelledby="security-matrix-title" data-testid="install-security-matrix">
+  <div id="wallet-guide" class="section-label-card guide">
+    <div>
+      <span class="section-kicker">Testnet · Test funds only</span>
+      <h2>Choose how you approve payments</h2>
+      <p>These examples help you plan. No dollar amount guarantees safety. Test recovery before relying on any setup.</p>
+    </div>
+    <div class="choices">
+      <div>
+        <h3>Browser</h3>
+        <p>Try a small spending wallet, for example under $10,000 in test funds. Setup is instant. The site and browser extensions can affect your wallet.</p>
+      </div>
+      <div>
+        <h3>Desktop</h3>
+        <p>Run the same wallet locally. On Mac, hide the window to keep receiving while XLN is unlocked, online and awake. One key still controls payments.</p>
+      </div>
+      <div>
+        <h3>Two devices</h3>
+        <p>For a $500,000 test portfolio, consider a 2-of-2 entity. A phone and a Mac each sign with a separate key. Losing either key can block payments.</p>
+      </div>
+      <div>
+        <h3>Organization</h3>
+        <p>For a shared treasury, separate payment requests from approvals. Plan independent signers, monitored servers and a recovery drill. Someone must maintain them.</p>
+      </div>
+    </div>
+  </div>
   <div class="bento-row matrix-row">
     <aside class="section-label-card">
       <div class="section-icon"><ShieldCheck size={18} /></div>
@@ -23,7 +48,7 @@
         <span class="section-kicker">Compare</span>
         <h2 id="security-matrix-title">Security Tradeoffs</h2>
         <p>
-          Every option runs the same wallet. Pick the protection level built for your balance.
+          Compare where the code runs, who holds the keys and what stays online.
         </p>
       </div>
       <div class="tier-legend" aria-label="Security tier legend">
@@ -102,6 +127,27 @@
   .tradeoffs {
     width: min(1240px, calc(100% - 48px));
     margin: 0 auto 28px;
+  }
+
+  .guide {
+    margin-bottom: 10px;
+    scroll-margin-top: 84px;
+  }
+
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+    gap: 20px;
+  }
+
+  .choices h3 {
+    margin: 0 0 6px;
+    color: #a3e635;
+    font-size: 15px;
+  }
+
+  .guide p {
+    color: #c0c0c5;
   }
 
   .matrix-row {

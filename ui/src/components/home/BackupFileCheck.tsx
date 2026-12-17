@@ -7,7 +7,7 @@ export function BackupFileCheck({ backup }: { backup: ReturnType<typeof useBacku
     <div className="note" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
       {backup.fileName && (
         <label className="field">
-          Download started. Choose {backup.fileName} to verify it on this device.
+          Find {backup.fileName} in Downloads or the folder you chose. Select it below to verify your backup on this device.
           <input
             type="file"
             autoFocus

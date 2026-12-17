@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolvePayRecipient, invoiceNote, assertInvoiceJurisdiction } from './pay-intent';
-import { fixedCheckout, invoiceRoutes, routeKey, routeSelection } from './invoice-checkout';
+import { fixedCheckout, invoiceRoutes, routeKey, routeSelection, WALLET_PAYMENT_HINT } from './invoice-checkout';
 import { PaymentRoutes, useRouteTimings } from './PaymentRoutes';
 import { normalizeXlnHandle, resolveXlnHandle, type HandleResolution } from '../runtime/handles';
 import { HOME, PageHead } from '../components/PageHead';
@@ -486,6 +486,7 @@ export function Pay() {
 									{' · '}
 									{chosen ? `Fee: ${feeText(tokenId, chosen.totalFee)}` : 'Waiting for a route'}
 								</span>
+								{!invoice.recipientUserId && <span className="note">{WALLET_PAYMENT_HINT}</span>}
 							</div>
 						) : null}
 						{invoice?.recurringInterval ? (

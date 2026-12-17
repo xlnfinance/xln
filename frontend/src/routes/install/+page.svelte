@@ -111,8 +111,8 @@
       <p class="eyebrow">xln · {releaseTag}</p>
       <h1>Download <em>xln</em></h1>
       <p class="lede">
-        Same wallet on every screen. Try instantly in your browser, or install locally for full key isolation and 24/7
-        dispute protection.
+        Testnet only. Use test funds and a new wallet. Start in a browser or run XLN locally.
+        <a class="guide-link" href="#wallet-guide">Compare convenience and security ↓</a>
       </p>
     </div>
 
@@ -147,7 +147,7 @@
           <span class="section-kicker">Apps</span>
           <h3>Desktop, Mobile &amp; Extension</h3>
           <p>
-            Installed locally so a website can never silently swap your wallet code.
+            Installed apps bundle wallet code locally. Check the build and its source before installing.
           </p>
         </div>
         <a class="section-meta-link" href="/releases">
@@ -281,7 +281,7 @@
 
         <h4>Offline Keys &amp; Watchtower</h4>
         <p class="summary">
-          Generate keys completely outside the browser or run a 24/7 watchtower server.
+          Generate keys offline or run a watchtower on a server you maintain.
         </p>
         <div class="platforms">cli · server · xlnd</div>
 
@@ -296,7 +296,7 @@
         </button>
 
         <dl class="card-points">
-          <div><dt>+</dt><dd>Seed secrets stay out of browser memory; 24/7 watchtower defends disputes.</dd></div>
+          <div><dt>+</dt><dd>A connected, funded watchtower can respond to disputes while your wallet is offline.</dd></div>
           <div class="tradeoff"><dt>−</dt><dd>You manage server uptime and release checksum verification.</dd></div>
         </dl>
 

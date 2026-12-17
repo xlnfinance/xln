@@ -99,7 +99,7 @@ export function Shell({ children, layout: Layout }: {
 
   const content = (
     <>
-      <WebSecurityBanner />
+      <WebSecurityBanner chainId={wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId} />
       <JurisdictionBanner wallet={wallet} />
       {/* Asset refresh must not remount the guide and replay its chapter navigation. */}
       <Tour />

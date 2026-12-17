@@ -1,9 +1,9 @@
 import { useState } from 'react';
+import { isDemoNetwork } from '../../../frontend/src/lib/config/demo-accounts';
 
 const DISMISS_KEY = 'xln-web-security-banner-dismissed';
 
-const isDesktopShell = (): boolean =>
-  typeof window !== 'undefined' && 'xlnDesktop' in window;
+const isDesktopShell = (): boolean => typeof window !== 'undefined' && 'xlnDesktop' in window;
 
 const readDismissed = (): boolean => {
   try {
@@ -14,7 +14,7 @@ const readDismissed = (): boolean => {
 };
 
 /** Dismissible notice shown only in regular web browsers; hidden inside native Desktop. */
-export function WebSecurityBanner() {
+export function WebSecurityBanner({ chainId }: { chainId: number | undefined }) {
   const [dismissed, setDismissed] = useState<boolean>(() => isDesktopShell() || readDismissed());
 
   if (dismissed) return null;
@@ -30,14 +30,18 @@ export function WebSecurityBanner() {
 
   return (
     <aside className="web-sec-banner" aria-label="Web wallet security notice" data-testid="web-security-banner">
-      <span>
-        <strong>Web preview:</strong> browser wallets share attack surface with extensions and web origins. For real
-        funds, use the native{' '}
-        <a href="/install" className="web-sec-link">
-          xln Desktop app (macOS / Windows / Linux)
-        </a>
-        .
-      </span>
+      {isDemoNetwork([chainId]) ? (
+        <span>
+          <strong>Test funds only.</strong> Never import a real wallet here.
+        </span>
+      ) : (
+        <span>
+          <strong>Web preview.</strong> Browser extensions can access wallet data.{' '}
+          <a href="/install#wallet-guide" className="web-sec-link">
+            Compare wallet setups
+          </a>
+        </span>
+      )}
       <button
         type="button"
         onClick={dismiss}

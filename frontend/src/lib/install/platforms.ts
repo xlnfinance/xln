@@ -66,8 +66,8 @@ export const INSTALL_CHANNELS: readonly InstallChannel[] = [
     label: 'macOS · Win · Linux',
     summary: 'Standalone desktop app with local wallet code, native links, and background sync.',
     platforms: ['macOS Apple Silicon', 'Windows', 'Linux'],
-    benefit: 'Runs locally with OS keychain isolation and background dispute defense.',
-    tradeoff: 'OS trust requires signed installers and SHA256 verification.',
+    benefit: 'On Mac, the unlocked app can receive payments from the menu bar.',
+    tradeoff: 'Quitting XLN, losing connectivity or putting the Mac to sleep interrupts live receipt.',
     href: GITHUB_RELEASES_URL,
     action: 'Download',
   },
@@ -129,7 +129,7 @@ export const SECURITY_TRADEOFF_SURFACES: readonly SecuritySurfaceRow[] = [
   {
     id: 'cli',
     name: 'CLI Daemon / Server',
-    subtitle: 'Best for large balances',
+    subtitle: 'Self-managed uptime',
     href: NPM_PACKAGE_URL,
     codeIntegrity: {
       tier: 'high',
@@ -143,12 +143,12 @@ export const SECURITY_TRADEOFF_SURFACES: readonly SecuritySurfaceRow[] = [
     },
     liveness: {
       tier: 'high',
-      badge: 'Always On',
-      detail: 'Keeps syncing and guarding channels 24/7 even after you close every tab.',
+      badge: 'Independent service',
+      detail: 'Runs after you close the browser while the host stays online and the service is running.',
     },
     verification: {
       tier: 'high',
-      badge: 'Verified',
+      badge: 'Check the build',
       detail: 'Verify checksums against signed manifest on /releases or build from source.',
     },
   },
@@ -164,18 +164,18 @@ export const SECURITY_TRADEOFF_SURFACES: readonly SecuritySurfaceRow[] = [
     },
     keyCustody: {
       tier: 'high',
-      badge: 'OS Keychain',
-      detail: 'Isolated native storage gated by macOS/Windows/iOS/Android biometrics.',
+      badge: 'Device storage',
+      detail: 'Storage and unlock options depend on the operating system and build.',
     },
     liveness: {
       tier: 'medium',
       badge: 'Background',
-      detail: 'Desktop stays live in the background; mobile wakes via push dispute alerts.',
+      detail: 'Check background access on each device. On Mac, keep the wallet unlocked to receive.',
     },
     verification: {
       tier: 'high',
-      badge: 'Signed + SHA256',
-      detail: 'Check SHA256SUMS and signed manifests before opening installers.',
+      badge: 'Check signatures',
+      detail: 'Verify published signatures and checksums. Local test builds can be unsigned.',
     },
   },
   {
@@ -217,12 +217,12 @@ export const SECURITY_TRADEOFF_SURFACES: readonly SecuritySurfaceRow[] = [
     keyCustody: {
       tier: 'limited',
       badge: 'Browser Storage',
-      detail: 'Shares browser memory surface; use local daemon or apps for meaningful funds.',
+      detail: 'The site and browser extensions can affect locally stored wallet data.',
     },
     liveness: {
       tier: 'limited',
       badge: 'Tab Open Only',
-      detail: 'Stops when you close the tab; relies on your external watchtower.',
+      detail: 'Closing the tab stops this wallet. A separate watchtower requires its own setup.',
     },
     verification: {
       tier: 'limited',
