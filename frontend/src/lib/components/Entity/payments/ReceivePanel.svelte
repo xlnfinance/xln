@@ -53,12 +53,9 @@
     qrDataUrl = '';
     if (walletHref) QRCode.toDataURL(walletHref, {
       errorCorrectionLevel: 'M',
-      margin: 1,
-      width: 320,
-      color: {
-        dark: '#f5efe6',
-        light: '#171513',
-      },
+      // Preserve a four-module quiet zone and whole pixels per module in the downloaded PNG.
+      margin: 4,
+      scale: 8,
     }).then((url: string) => {
       if (nextJob !== qrJob) return;
       qrDataUrl = url;
@@ -325,6 +322,12 @@
     border: 1px solid rgba(255, 255, 255, 0.08);
     object-fit: contain;
     display: block;
+  }
+
+  .qr-image {
+    border: 0;
+    border-radius: 0;
+    image-rendering: pixelated;
   }
 
   .qr-placeholder {

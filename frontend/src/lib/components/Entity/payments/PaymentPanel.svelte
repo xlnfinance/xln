@@ -521,20 +521,28 @@
     scannerStatus = 'Starting camera…';
     scannerOpen = true;
     await tick();
+    const video = scannerVideoEl;
+    if (!video || !scannerOpen) return;
     try {
-      scannerStream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: 'environment' },
         },
         audio: false,
       });
-      if (scannerVideoEl) {
-        scannerVideoEl.srcObject = scannerStream;
-        await scannerVideoEl.play();
+      // A file can finish scanning while the camera permission prompt is still open.
+      if (!scannerOpen || video !== scannerVideoEl) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
       }
+      scannerStream = stream;
+      video.srcObject = stream;
+      await video.play();
+      if (!scannerOpen || video !== scannerVideoEl) return;
       scannerStatus = 'Point camera at an XLN invoice QR';
       loopInvoiceScanner();
     } catch (error) {
+      if (!scannerOpen || video !== scannerVideoEl) return;
       scannerError = error instanceof Error ? error.message : String(error);
       scannerStatus = '';
     }
@@ -591,7 +599,9 @@
     scannerFrame = requestAnimationFrame(async () => {
       if (!scannerOpen || !scannerVideoEl) return;
       if (scannerVideoEl.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && scannerVideoEl.videoWidth > 0 && scannerVideoEl.videoHeight > 0) {
-        const raw = await tryDetectQrFromVideo(scannerVideoEl);
+        const video = scannerVideoEl;
+        const raw = await tryDetectQrFromVideo(video);
+        if (!scannerOpen || video !== scannerVideoEl) return;
         if (raw) {
           try {
             const parsed = parseXlnInvoice(raw);
@@ -614,12 +624,17 @@
     scannerError = '';
     try {
       const bitmap = await createImageBitmap(file);
+      if (!scannerOpen || input !== scannerFileInputEl) {
+        bitmap.close();
+        return;
+      }
       const canvas = document.createElement('canvas');
       canvas.width = bitmap.width;
       canvas.height = bitmap.height;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) throw new Error('Failed to decode image');
       ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
       const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const result = jsQR(imageData.data, imageData.width, imageData.height);
       if (!result?.data) throw new Error('No QR code found in image');

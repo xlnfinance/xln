@@ -13,7 +13,9 @@ test('Svelte pays another wallet with exact quoted debit and survives reload', {
     await expect.poll(async () => (await accountMoney(page)).owned).toBe(100_000_000n);
     const target = await accountMoney(recipient);
     await recipient.getByRole('button', { name: 'Receive', exact: true }).click();
-    const qr = await recipient.getByRole('img', { name: 'XLN invoice QR' }).screenshot();
+    const image = recipient.getByRole('img', { name: 'XLN invoice QR' });
+    await image.evaluate((img: HTMLImageElement) => img.decode());
+    const qr = await image.screenshot({ animations: 'disabled' });
     await recipient.getByTestId('receive-invoice-amount').fill('0');
     await expect(recipient.getByRole('button', { name: 'Copy payment link' })).toBeDisabled();
     await expect(recipient.getByRole('img', { name: 'XLN invoice QR' })).toHaveCount(0);
@@ -21,10 +23,14 @@ test('Svelte pays another wallet with exact quoted debit and survives reload', {
     await page.getByRole('button', { name: 'Pay', exact: true }).click();
     await page.getByTestId('payment-amount-input').fill('32');
     await page.getByRole('button', { name: 'Scan QR code' }).click();
-    await page.getByRole('dialog', { name: 'Scan invoice QR' }).locator('input[type=file]').setInputFiles({
+    const scanner = page.getByRole('dialog', { name: 'Scan invoice QR' });
+    await scanner.locator('input[type=file]').setInputFiles({
       name: 'open.png', mimeType: 'image/png', buffer: qr,
     });
-    await expect(page.getByRole('dialog', { name: 'Scan invoice QR' })).toHaveCount(0);
+    await expect.poll(async () => ({
+      open: await scanner.count(),
+      errors: await scanner.locator('.form-error').allTextContents(),
+    })).toEqual({ open: 0, errors: [] });
     await expect(page.getByTestId('payment-amount-input')).toHaveValue('');
     await page.getByTestId('payment-amount-input').fill('2');
     await page.getByRole('button', { name: 'Find routes', exact: true }).click();
