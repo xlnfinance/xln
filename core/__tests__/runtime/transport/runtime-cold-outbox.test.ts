@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { makeAccount, putTestAccountDelta } from '../../helpers/cross-j';
+import { installJurisdictions, makeAccount, putTestAccountDelta } from '../../helpers/cross-j';
+import { createParty, local, START } from '../../helpers/consensus/entity-net';
+import { dispatchEntityOutputs, hasDeliverableCommittedOutputs } from '../../../runtime/delivery/dispatch';
+import { notifyRuntimeStateChanged } from '../../../runtime/frame/notifications';
+import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
 import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
 import { computeEntityProfileHash } from '../../../entity/profile/profile-descriptor';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
@@ -69,6 +73,76 @@ const createHub = (seed: string) => {
 };
 
 describe('cold committed Runtime outbox', () => {
+  test('a missing signed source profile parks only its direct FIFO until certification wakes the writer', async () => {
+    const seed = 'direct-source-profile-wake';
+    const env = createEmptyEnv(seed, 1);
+    const hub = createHub(seed + '-hub');
+    const other = createHub(seed + '-other');
+    try {
+      const p2p = startP2P(env, { relayUrls: [], signerId: '1' });
+      if (!p2p || !env.runtimeId || !env.infrastructure) throw new Error('TEST_P2P_MISSING');
+      for (const peer of [hub, other]) peer.route.setReady(true);
+      await p2p.admitSharedProfiles([hub.profile, other.profile]);
+      expect(await p2p.bootstrapEntityRoutes([hub.profile.entityId, other.profile.entityId], 2_000)).toBe(true);
+
+      // An Entity joins an already authenticated Runtime. Its signed Account
+      // proposal exists before P2P builds the local return route.
+      const owner = createParty(env, '1');
+      const state = owner.replica.state;
+      const jurisdiction = state.config.jurisdiction;
+      if (!jurisdiction?.chainId || !jurisdiction.depositoryAddress) throw new Error('TEST_JURISDICTION_MISSING');
+      if (!(state.accounts instanceof PersistentEntityAccountMap)) throw new Error('TEST_ACCOUNTS_NOT_COMMITTED');
+      state.profile.name = 'Cold outbox owner';
+      installJurisdictions(env, jurisdiction);
+      state.accounts = state.accounts.updated(hub.profile.entityId, makeAccount(owner.id, hub.profile.entityId, {
+        chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress,
+      }));
+      const [sent] = await local(env, owner, [{
+        type: 'extendCredit', data: { counterpartyEntityId: hub.profile.entityId, tokenId: 1, amount: 25n },
+      }], START);
+      if (!sent || sent.to !== hub.profile.entityId) throw new Error('TEST_PROPOSAL_MISSING');
+      env.state.eReplicas.set(`${owner.id}:${owner.signer}`, owner.replica);
+      const input = { entityId: sent.to, signerId: hub.runtimeId, runtimeId: hub.runtimeId, entityTxs: sent.txs };
+      const first = { ...input, sourceRuntimeFrame: { height: 1, timestamp: START } };
+      const later = { ...input, entityTxs: [], sourceRuntimeFrame: { height: 2, timestamp: START + 1 } };
+      const independent = { ...later, entityId: other.profile.entityId, signerId: other.runtimeId, runtimeId: other.runtimeId };
+      env.pendingNetworkOutputs = [first, later];
+      expect(hasDeliverableCommittedOutputs(env)).toBe(true);
+      expect(p2p.enqueueEntityInputsDelivery(hub.runtimeId, {
+        sourceRuntimeId: env.runtimeId, sourceRuntimeHeight: 1, sourceRuntimeTimestamp: START, entityInputs: [input],
+      }).code).toBe('P2P_DIRECT_SOURCE_PROFILE_NOT_READY');
+      expect(p2p.canDeliver(hub.runtimeId, [later])).toBe(true);
+      expect(hasDeliverableCommittedOutputs(env)).toBe(false);
+      env.pendingNetworkOutputs.push(independent);
+      expect(hasDeliverableCommittedOutputs(env)).toBe(true);
+      const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
+      const flush = () => dispatchEntityOutputs(env, (env.pendingNetworkOutputs ?? []).map(row => {
+        const output = validateDeliverableEntityInput(row);
+        return { output, targetRuntimeId: output.runtimeId };
+      }), routing);
+      flush();
+      expect(env.pendingNetworkOutputs).toEqual([first, later]);
+      expect(hasDeliverableCommittedOutputs(env)).toBe(false);
+      expect(hub.received).toEqual([]);
+      env.infrastructure.wakeRequested = false;
+      const [profile] = await p2p.getLocalProfilesForEntities([owner.id]);
+      expect(profile && (await verifyProfileSignature(profile)).valid).toBe(true);
+      expect(env.infrastructure.wakeRequested).toBe(true);
+      expect(hasDeliverableCommittedOutputs(env)).toBe(true);
+      flush();
+      await waitFor(() => hub.received.length === 2 && other.received.length === 1);
+      expect(hub.order).toEqual(['gossip_announce', 'entity_inputs', 'entity_inputs']);
+      expect(hub.received.map(frame => frame.sourceRuntimeHeight)).toEqual([1, 2]);
+      expect(hub.received[0]?.entityInputs).toEqual([input]);
+      expect(env.pendingNetworkOutputs).toEqual([]);
+    } finally {
+      await stopP2PAndWait(env);
+      await closeInfraDb(env);
+      hub.server.stop(true);
+      other.server.stop(true);
+    }
+  });
+
   test('certified routes and new credit limits publish on the authenticated socket without ordinary balance spam', async () => {
     const seed = 'late-local-direct-profile';
     const env = createEmptyEnv(seed, 1);

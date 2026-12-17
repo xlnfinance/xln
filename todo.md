@@ -8,6 +8,10 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 
 - [x] Test registration of 1/1 and 2/2 boards, a personal QR payment after reload with a pending 2/2 board, renaming, initial C and D reserves and zero circulating stock before distribution.
 - [x] Exercise a 100,000 D sale and buyback in BrowserVM on a hub with a D/USDC book and zero fees. Reconcile both clients, the hub and on-chain reserves after withdrawal.
+- [x] Reconcile the delayed market maker acknowledgment on testnet. After the public capacity rounding change, 13 maker profiles needed new signatures. Publishing their roles cleared 91 queued messages. H1 and the maker agreed on frame 47 and the next swap at frame 48. The other 57 account roots and balances stayed unchanged through settlement.
+- [x] Test a cold direct connection with a missing source profile. Park the affected queue until the signed route is ready, keep other destinations moving and deliver the waiting frames in order.
+- [ ] Rehearse a future profile format upgrade with nonempty custom maker descriptions. Preserve operator text and renew certificates through the board before opening delivery.
+- [ ] Check first connection time on a fresh Mac wallet. One test timed out waiting 12 seconds for the account row. A repeat received 5 test USDC by QR in the background and cleared the unread count on focus.
 - [ ] On one clean commit verify both wallets, CI, a personal payment after reopening a wallet with an unfinished 2/2 board, a Mac background receipt, backup recovery, custody and both swap legs.
 - [ ] Reconcile three historical hub failures from December 6 and 11. Verify retained commitments around each event. Keep any missing evidence explicit. The previous logger lost the cause when a long line was clipped.
 - [ ] Prove first device pairing, the first joint frame and payment, a lost-device recovery drill, and quorum rotation of the separate organization key. Consent to join a board does not connect a signer. Keep pending boards unfunded.

@@ -13,6 +13,7 @@ import { FailureDispositionError, retryFailure } from '../../../protocol/errors/
  */
 
 import type { RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope } from '../../../runtime/types';
+import { requestRuntimeLoopWake } from '../../../runtime/mempool/input-queue';
 import { canonicalizeProfile, parseProfile, type Profile } from '../../../entity/profile';
 import { RuntimeWsClient } from './ws-client';
 import { canonicalizeRuntimeWsAudience, directRuntimeWsAudience } from './ws-protocol';
@@ -330,6 +331,11 @@ const p2pNotDeliveredResult = (transport: EntityInputDeliveryTransport, message:
 const p2pShouldRefreshGossip = (delivery: DeliveryResult): boolean => delivery.code === 'P2P_NO_PUBKEY';
 
 const normalizeId = (value: string): string => value.toLowerCase();
+
+const directSourceIds = (inputs: readonly RoutedEntityInput[]): string[] =>
+  uniqueTransportValues(inputs.flatMap(input => (input.entityTxs ?? []).flatMap(tx =>
+    tx.type === 'accountInput' ? [normalizeId(tx.data.fromEntityId)] :
+    tx.type === 'runtimeOutput' ? [normalizeId(tx.data.sourceEntityId)] : [])));
 const getReplicaSignerId = (replicaKey: string): string => {
   const idx = replicaKey.lastIndexOf(':');
   return idx === -1 ? '' : replicaKey.slice(idx + 1);
@@ -424,6 +430,7 @@ export class RuntimeP2P {
    * the same signed profile and peers skip it on the timestamp compare.
    */
   private signedLocalProfiles = new Map<string, { key: string; profile: Profile }>();
+  private readonly waitingForSourceProfile = new Set<string>();
   /** Profiles already announced per open direct client; cleared when the client retires. */
   private directPublishedProfiles = new Map<RuntimeWsClient, Map<string, Profile>>();
   private directClientUrls = new Map<string, string>();
@@ -1030,12 +1037,17 @@ export class RuntimeP2P {
     }
   }
 
-  canDeliver(runtimeId: string): boolean {
+  canDeliver(runtimeId: string, inputs?: readonly RoutedEntityInput[]): boolean {
     const target = normalizeRuntimeId(runtimeId);
     if (!target || this.closing || this.closed) return false;
-    return this.hasDirectPeerEndpoint(target)
-      ? this.directClients.get(target)?.canDeliver() === true
-      : this.getActiveClient() !== null && this.resolveTargetEncryptionKey(target) !== null;
+    if (!this.hasDirectPeerEndpoint(target)) {
+      return this.getActiveClient() !== null && this.resolveTargetEncryptionKey(target) !== null;
+    }
+    if (!this.directClients.get(target)?.canDeliver()) return false;
+    // The first cold send schedules publication. A ready socket alone cannot
+    // make progress after that send was deferred for a missing certificate.
+    return !inputs || !this.waitingForSourceProfile.size ||
+      !directSourceIds(inputs).some(id => this.waitingForSourceProfile.has(id));
   }
 
   onDeliveryReadyChange(listener: (runtimeId: string, ready: boolean) => void): () => void {
@@ -1624,11 +1636,10 @@ export class RuntimeP2P {
   }
 
   private prepareDirectSourceProfiles(targetRuntimeId: string, client: RuntimeWsClient, envelope: RuntimeEntityInputsEnvelope): boolean {
-    const sourceIds = uniqueTransportValues(envelope.entityInputs.flatMap(input => (input.entityTxs ?? []).flatMap(tx =>
-      tx.type === 'accountInput' ? [normalizeId(tx.data.fromEntityId)] :
-      tx.type === 'runtimeOutput' ? [normalizeId(tx.data.sourceEntityId)] : [])));
+    const sourceIds = directSourceIds(envelope.entityInputs);
     const missing = sourceIds.filter(entityId => !this.signedLocalProfiles.has(entityId));
     if (missing.length > 0) {
+      for (const id of missing) this.waitingForSourceProfile.add(id);
       this.announceProfilesForEntities(missing, 'direct-source-profile');
       return false;
     }
@@ -1844,6 +1855,7 @@ export class RuntimeP2P {
       }
       const signedProfile = await signProfileRuntimeRoute(this.env as RuntimeReplica, profile, replicaSignerId);
       this.signedLocalProfiles.set(normalizedEntityId, { key: routeKey, profile: signedProfile });
+      if (this.waitingForSourceProfile.delete(normalizedEntityId)) requestRuntimeLoopWake(this.env);
       profiles.push(signedProfile);
     }
     return profiles;

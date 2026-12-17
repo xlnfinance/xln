@@ -121,6 +121,7 @@ import {
   emitMarketMakerBootstrapDebugEvent,
   ensureJurisdictionReplica,
   ensureMarketMakerHubConnectivity,
+  ensureMarketMakerProfiles,
   getMarketMakerRuntimeBacklogSnapshot,
   getMarketMakerTokenIds,
   hasMarketMakerAccountBacklog,
@@ -2236,6 +2237,7 @@ const startMarketMakerServices = async (context: MarketMakerNodeContext): Promis
   startJurisdictionWatchers(env);
   const watcherDrain = await drainJWatcherBacklog(env, async currentEnv => processRuntime(currentEnv));
   await ensurePendingNumberedRegistrationsResumed(env);
+  await ensureMarketMakerProfiles(env, state.contexts);
   state.externalIngressReady = true;
   setRuntimeDeliveryReady(env, true);
   directRuntimeWs.setReady(true);

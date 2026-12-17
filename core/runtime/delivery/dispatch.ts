@@ -316,8 +316,15 @@ export const hasDeliverableCommittedOutputs = (env: RuntimeReplica): boolean => 
     if (!output.runtimeId) throw new Error('RUNTIME_NETWORK_OUTBOX_TARGET_MISSING');
     return { output: validateDeliverableEntityInput(output), targetRuntimeId: output.runtimeId };
   });
-  return buildOutputEnvelopeGroups(outputs, createPreparedOutputGraph()).some(group =>
-    group.complete && canDeliverCommittedOutput(state, group.targetRuntimeId));
+  // Dispatch stops at the first deferred envelope for each destination. A
+  // later envelope to the same peer must not keep waking the writer.
+  const blocked = new Set<string>();
+  for (const group of buildOutputEnvelopeGroups(outputs, createPreparedOutputGraph())) {
+    if (!group.complete || blocked.has(group.targetRuntimeId)) continue;
+    if (canDeliverCommittedOutput(state, group.targetRuntimeId, group.outputs)) return true;
+    blocked.add(group.targetRuntimeId);
+  }
+  return false;
 };
 
 /** A peer-ready recovery marker can re-emit one already-signed Account leg
@@ -462,6 +469,7 @@ const dispatchOutputEnvelope = (
 const reportRetainedNetworkOutbox = (
   env: RuntimeReplica,
   deps: RuntimeOutputRoutingDeps,
+  deferred: ReadonlyMap<string, DeliverableEntityInput[]>,
 ): void => {
   const retained = env.pendingNetworkOutputs ?? [];
   const state = deps.ensureRuntimeInfrastructure(env);
@@ -478,7 +486,7 @@ const reportRetainedNetworkOutbox = (
   const targets = [...perTarget].map(([runtimeId, count]) => ({
     runtimeId,
     count,
-    deliverable: canDeliverCommittedOutput(state, runtimeId),
+    deliverable: deferred.has(runtimeId) && canDeliverCommittedOutput(state, runtimeId, deferred.get(runtimeId)),
   }));
   // Every dispatch re-reports the same offline peer; log only when the retained set changes.
   const signature = targets.map(target => `${target.runtimeId}:${target.count}:${target.deliverable}`).join(',');
@@ -498,7 +506,7 @@ export const dispatchEntityOutputs = (
   const accepted = new Set<string>();
   // A target whose envelope was retained keeps its later envelopes too, so
   // delivery to it stays in committed order.
-  const retainedTargets = new Set<string>();
+  const retainedTargets = new Map<string, DeliverableEntityInput[]>();
   try {
     for (const group of groups) {
       if (!group.complete) {
@@ -524,7 +532,7 @@ export const dispatchEntityOutputs = (
         });
       }
       if (!dispatchOutputEnvelope(env, group, sendable, envelope, deps)) {
-        retainedTargets.add(group.targetRuntimeId);
+        retainedTargets.set(group.targetRuntimeId, sendable);
         continue;
       }
       // Retirement follows exact accepted transport units. A later peer may still
@@ -535,7 +543,7 @@ export const dispatchEntityOutputs = (
     env.pendingNetworkOutputs = env.pendingNetworkOutputs.filter(
       output => !accepted.has(graph.prepare(output).routeKey),
     );
-    reportRetainedNetworkOutbox(env, deps);
+    reportRetainedNetworkOutbox(env, deps, retainedTargets);
   }
 };
 

@@ -1,4 +1,4 @@
-import type { RuntimeReplica } from '../types';
+import type { RoutedEntityInput, RuntimeReplica } from '../types';
 
 type RuntimeDeliveryInfrastructure = NonNullable<RuntimeReplica['infrastructure']>;
 
@@ -16,9 +16,10 @@ export const committedOutboxPaused = (state: RuntimeReplica['infrastructure']): 
 export const canDeliverCommittedOutput = (
   state: RuntimeDeliveryInfrastructure,
   runtimeId: string,
+  inputs?: readonly RoutedEntityInput[],
 ): boolean =>
   state.canDeliverEntityInputs
     ? state.canDeliverEntityInputs(runtimeId)
     // `canDeliver` is an optional member of the P2P dispatch contract: a
     // Runtime without that capability can never prove a peer is ready.
-    : state.p2p?.canDeliver?.(runtimeId) === true;
+    : state.p2p?.canDeliver?.(runtimeId, inputs) === true;

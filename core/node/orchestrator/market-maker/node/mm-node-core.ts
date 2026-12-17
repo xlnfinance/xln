@@ -62,6 +62,7 @@ import { registerRuntimeAdapterAuthSeed } from '../../../api/runtime-adapter/sec
 import { type RuntimeAdapterSocket } from '../../../api/runtime-adapter/session/context';
 import { enqueueRuntimeInput, getP2P } from '../../../../runtime';
 import { withRuntimeCommittedRead } from '../../../../runtime/frame/lifecycle/writer-lock';
+import { hasCertifiedCurrentProfileWitness } from '../../../../runtime/frame/dispatch';
 import type { AccountReplica, SwapOffer } from '../../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityInput } from '../../../../entity/types';
@@ -657,6 +658,42 @@ export const createMarketMakerEntityContext = async (
     ...(maker ? { maker } : {}),
     samePairIndex,
   };
+};
+
+// Imports accept a name only. Give each managed maker a public role once,
+// through consensus, so its return route has a current profile certificate.
+export const ensureMarketMakerProfiles = async (
+  env: RuntimeReplica,
+  contexts: readonly Pick<MarketMakerEntityContext, 'entityId' | 'signerId'>[],
+): Promise<void> => {
+  const bio = 'Automated market maker';
+  const entityInputs = await withRuntimeCommittedRead(env, () => {
+    const inputs: EntityInput[] = [];
+    for (const { entityId, signerId } of contexts) {
+      const replica = env.state.eReplicas.get(`${entityId}:${signerId}`);
+      if (!replica) throw new Error(`MM_PROFILE_REPLICA_MISSING:${entityId}`);
+      if (replica.state.profile.bio.trim()) {
+        // Replaying unchanged text cannot renew a stale descriptor. Never
+        // rewrite an operator's profile or claim a usable return route.
+        if (!hasCertifiedCurrentProfileWitness(replica)) throw new Error(`MM_PROFILE_CERTIFICATION_NOT_READY:${entityId}`);
+        continue;
+      }
+      inputs.push({ entityId, signerId, entityTxs: [{ type: 'profile-update', data: { profile: { entityId, bio } } }] });
+    }
+    return inputs;
+  });
+  if (entityInputs.length) {
+    enqueueRuntimeInput(env, { runtimeTxs: [], entityInputs });
+    const ready = await waitUntil(() => withRuntimeCommittedRead(env, () => entityInputs.every(({ entityId, signerId }) => {
+      const replica = env.state.eReplicas.get(`${entityId}:${signerId}`);
+      return replica?.state.profile.bio === bio && hasCertifiedCurrentProfileWitness(replica);
+    })), 200);
+    if (!ready) throw new Error('MM_PROFILE_CERTIFICATION_NOT_READY');
+  }
+  // Normal post-commit publication is paused until J catch-up releases the outbox.
+  const p2p = getP2P(env);
+  if (!p2p) throw new Error('P2P_START_FAILED');
+  await p2p.announceProfilesForEntitiesNow(contexts.map(context => context.entityId), 'market-maker-profile', false);
 };
 
 const findJurisdictionAdapters = (env: RuntimeReplica, jurisdiction: ResolvedMeshJurisdictionConfig): JAdapter[] =>
