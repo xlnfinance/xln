@@ -8,30 +8,29 @@ import {
 import { countOp, countOpWithSite } from '../../../support/performance/op-counters';
 import type { RuntimeDbLike } from '../types';
 
-export const encodeBuffer = (
-  value: unknown,
-  options: { omitSymbolKeys?: boolean } = {},
-): Buffer => {
-  const buffer = Buffer.from(encodeBinaryPayload(value, options));
-  countOpWithSite('storage.encode', buffer.byteLength, 1);
+/**
+ * Every encoder here returns a freshly framed array that nothing else references, so the
+ * row is a Buffer view of those bytes. Copying them again cost one pass per stored frame.
+ */
+const ownedBuffer = (bytes: Uint8Array, counter = 'storage.encode'): Buffer => {
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // Skip this helper too, so sampled call sites still start at the exported encoder.
+  countOpWithSite(counter, buffer.byteLength, 2);
   return buffer;
 };
 
+export const encodeBuffer = (
+  value: unknown,
+  options: { omitSymbolKeys?: boolean } = {},
+): Buffer => ownedBuffer(encodeBinaryPayload(value, options));
+
 /** Row bytes that are only ever decoded back into objects may skip the canonical walk. */
-export const encodeBufferAsIs = (value: unknown): Buffer => {
-  const buffer = Buffer.from(packPreorderedBinaryPayload(value));
-  countOpWithSite('storage.encode', buffer.byteLength, 1);
-  return buffer;
-};
+export const encodeBufferAsIs = (value: unknown): Buffer => ownedBuffer(packPreorderedBinaryPayload(value));
 
 export const encodeBufferPrepared = (
   value: unknown,
   options: { omitSymbolKeys?: boolean } = {},
-): Buffer => {
-  const buffer = Buffer.from(encodeBinaryPayload(value, options));
-  countOpWithSite('storage.encodePrepared', buffer.byteLength, 1);
-  return buffer;
-};
+): Buffer => ownedBuffer(encodeBinaryPayload(value, options), 'storage.encodePrepared');
 
 const requireStorageMsgpack = (buffer: Buffer): void => {
   if (buffer[0] !== XLN_BINARY_MSGPACK_MAGIC) {
