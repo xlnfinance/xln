@@ -8,7 +8,7 @@ import { privateChain, chainMoney, externalUsdc } from './dispute-chain';
 
 const WAIT = { timeout: 15_000, intervals: [100, 250, 500] };
 const AMOUNT = 100_000_000n;
-async function state(page: Page) {
+async function publishedState(page: Page) {
   const owner = await page.getByTestId('context-current').getAttribute('data-entity-id');
   if (!owner) throw new Error('SVELTE_DISPUTE_OWNER_MISSING');
   return page.evaluate(entityId => {
@@ -18,6 +18,8 @@ async function state(page: Page) {
     const jurisdiction = entity?.state.config.jurisdiction;
     if (!entity || !entry || !jurisdiction) throw new Error('SVELTE_DISPUTE_ACCOUNT_MISSING');
     const [hubId, account] = entry;
+    // Opening publishes the empty height-zero account before its first signed add_delta frame.
+    if (account.currentHeight === 0) return null;
     const delta = account.state.deltas.get(1);
     if (!delta) throw new Error('SVELTE_DISPUTE_USDC_MISSING');
     return { entityId, signerId: entity.signerId, hubId, depository: jurisdiction.depositoryAddress,
@@ -25,6 +27,11 @@ async function state(page: Page) {
       status: account.status, dispute: account.activeDispute ?? null, jNonce: account.state.jNonce,
       challengeSeconds: account.state.disputeConfig.leftResponseSeconds + account.state.disputeConfig.rightResponseSeconds };
   }, owner);
+}
+async function state(page: Page) {
+  const current = await publishedState(page);
+  if (!current) throw new Error('SVELTE_DISPUTE_ACCOUNT_NOT_COMMITTED');
+  return current;
 }
 const missingDisputeRpc = !process.env['XLN_UI_DISPUTE_PRIVATE_RPC'];
 const isCi = Boolean(process.env['CI']) && process.env['CI'] !== '0' && process.env['CI'] !== 'false';
@@ -60,8 +67,12 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
     await page.getByTestId('external-faucet-ETH').click();
     await page.getByTestId('asset-faucet-symbol').selectOption('USDC');
     await page.getByTestId('reserve-faucet-USDC').click();
-    await expect.poll(async () => BigInt((await state(page)).reserve), WAIT).toBeGreaterThanOrEqual(AMOUNT);
+    await expect.poll(async () => {
+      const current = await publishedState(page);
+      return current !== null && BigInt(current.reserve) >= AMOUNT;
+    }, WAIT).toBe(true);
     const before = await state(page);
+    expect(BigInt(before.reserve)).toBeGreaterThanOrEqual(AMOUNT);
     await page.getByTestId('asset-tab-move').click();
     await page.getByTestId('move-source-reserve').click();
     await page.getByTestId('move-target-account').click();
