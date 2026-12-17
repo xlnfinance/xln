@@ -22,7 +22,7 @@ import {
   getDefaultTokenSupply,
 } from '../../machine/config/default-tokens';
 import { requireUsableContractAddress } from '../../machine/contract-address';
-import { DEV_CHAIN_IDS } from '../chain-ids';
+import { DEV_CHAIN_IDS, XLNC_CHAIN_ID, XLNC_GAS_LIMIT } from '../chain-ids';
 import type { RpcChainIo } from './rpc-chain-io';
 import { rpcLog } from '../rpc-public';
 import { encodeSingleSignerFoundationBoardPayload } from '../../../hanko/onchain-domain';
@@ -116,10 +116,17 @@ const deployEntityRegistry = async (
   });
 };
 
-const resolveDepositoryDeployGas = async (
+export const resolveDepositoryDeployGas = async (
   config: JAdapterConfig,
   provider: ethers.JsonRpcProvider,
+  estimate: () => Promise<bigint>,
 ): Promise<bigint> => {
+  // XLNC's linked creation code alone exceeds the generic block-minus-1M allowance.
+  if (config.chainId === XLNC_CHAIN_ID) {
+    const gas = await estimate();
+    if (gas <= 0n || gas > BigInt(XLNC_GAS_LIMIT)) throw new Error(`XLNC_DEPOSITORY_DEPLOY_GAS_INVALID:${gas}`);
+    return gas;
+  }
   if (DEV_CHAIN_IDS.has(config.chainId)) {
     return BigInt(process.env['JADAPTER_DEPLOY_GAS_LIMIT'] ?? '60000000');
   }
@@ -159,16 +166,12 @@ const deployDepository = async (
     'project/solidity/DepositoryOps.sol:DepositoryOps': await ops.getAddress(),
     'project/solidity/HashLadderRegistry.sol:HashLadderRegistry': await registry.getAddress(),
   });
-  const factory = new ethers.ContractFactory(
-    Depository__factory.abi,
-    bytecode,
-    signer as ContractRunner,
+  const factory = new ethers.ContractFactory(Depository__factory.abi, bytecode, signer as ContractRunner);
+  const args = [addresses.entityRegistry, addresses.clauseEvaluator] as const;
+  const gasLimit = await resolveDepositoryDeployGas(config, provider, async () =>
+    signer.estimateGas(await factory.getDeployTransaction(...args)),
   );
-  const contract = await factory.deploy(
-    addresses.entityRegistry,
-    addresses.clauseEvaluator,
-    { gasLimit: await resolveDepositoryDeployGas(config, provider) },
-  );
+  const contract = await factory.deploy(...args, { gasLimit });
   await contract.waitForDeployment();
   addresses.depository = await contract.getAddress();
   state.depository = Depository__factory.connect(addresses.depository, signer);

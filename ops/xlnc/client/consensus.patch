@@ -1,0 +1,37 @@
+--- a/org/hyperledger/besu/consensus/qbft/QbftBlockHeaderValidationRulesetFactory.java
++++ b/org/hyperledger/besu/consensus/qbft/QbftBlockHeaderValidationRulesetFactory.java
+@@ -15,6 +15,4 @@
+ package org.hyperledger.besu.consensus.qbft;
+
+-import static org.hyperledger.besu.ethereum.mainnet.AbstractGasLimitSpecification.DEFAULT_MAX_GAS_LIMIT;
+-import static org.hyperledger.besu.ethereum.mainnet.AbstractGasLimitSpecification.DEFAULT_MIN_GAS_LIMIT;
+
+ import org.hyperledger.besu.consensus.common.bft.BftHelpers;
+@@ -29,4 +27,5 @@
+ import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.GasLimitRangeAndDeltaValidationRule;
+ import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.GasUsageValidationRule;
++import org.hyperledger.besu.datatypes.BlobGas;
+ import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.TimestampBoundedByFutureParameter;
+ import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.TimestampMoreRecentThanParent;
+@@ -60,6 +59,9 @@
+             .addRule(new GasUsageValidationRule())
+             .addRule(
+-                new GasLimitRangeAndDeltaValidationRule(
+-                    DEFAULT_MIN_GAS_LIMIT, DEFAULT_MAX_GAS_LIMIT, baseFeeMarket))
++                new GasLimitRangeAndDeltaValidationRule(6_000_000L, 6_000_000L, baseFeeMarket))
++            .addRule((header, parent) ->
++                header.getBaseFee().filter(org.hyperledger.besu.datatypes.Wei.of(1_000_000_000L)::equals).isPresent()
++                    && header.getBlobGasUsed().orElse(0L) == 0L
++                    && header.getExcessBlobGas().orElse(BlobGas.ZERO).equals(BlobGas.ZERO))
+             .addRule(new TimestampBoundedByFutureParameter(1))
+             .addRule(
+--- a/org/hyperledger/besu/consensus/qbft/QbftProtocolScheduleBuilder.java
++++ b/org/hyperledger/besu/consensus/qbft/QbftProtocolScheduleBuilder.java
+@@ -69,4 +69,7 @@
+       final boolean isBlockAccessListEnabled,
+       final MetricsSystem metricsSystem) {
++    checkArgument(
++        config.getChainId().orElseThrow().equals(java.math.BigInteger.valueOf(391337L)),
++        "This QBFT build is for XLNC devnet only");
+     return new QbftProtocolScheduleBuilder()
+         .createProtocolSchedule(

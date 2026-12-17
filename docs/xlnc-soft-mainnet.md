@@ -1,6 +1,124 @@
-# xlnc: programmable jurisdiction and multi-J launch
+# XLNC full-node test network
 
-## Current owner scope — 2026-10-10
+## Current specification · 2026-12-17
+
+XLNC is an isolated EVM settlement network for XLN. It settles contracts,
+disputes and batches. A wallet payment can finish inside the XLN runtime
+without creating an EVM transaction. This experiment has zero capital
+authorization. Keep its generated addresses out of the public wallet catalog. The XLN adapter only accepts literal loopback URLs on the five lab ports for this chain ID. A loopback address alone gives no proof of replay.
+
+| Rule | Implementation | Evidence required |
+| --- | --- | --- |
+| Identity | Chain 391337, Cancun at genesis. Pin genesis, the QBFT module and the seven deployed code hashes. | Match the local manifest against all four RPCs before accepting the stack. |
+| Consensus | Four named validators, [Besu QBFT](https://docs.besu-eth.org/private-networks/how-to/configure/consensus/qbft), three commits. Block period 12 s, initial round timeout 24 s. | While one validator is down, a signed transfer must commit. With two down a pending transfer must wait. Restore both and compare the pre-halt and post-commit roots on all four. |
+| Execution | Exactly 6,000,000 gas per header, zero blob budget, fixed base fee of 1 gwei for the experiment. | Rebuild the QBFT module. Its header tests require rejection at ±1 gas, the wrong fee and nonzero blob gas. |
+| Membership | Only allowlisted peers on loopback. Every launcher selects FULL replay and FOREST storage. | Compare the observer's executed hash and state root with at least three distinct validator RPC identities at the same recent height. Refuse a stale head or changed validator set. |
+| Foundation | The EntityRegistry constructor creates entity 1. B weights are in its board hash. Its treasury starts with 100 billion C and 100 billion D. | Verify the deployment receipt, single bootstrap event, expected board, articles, epoch, balances and two-way Depository binding before registering entity 2. |
+
+The four validators must keep producing while wallets sleep. At least three
+must be online. This lab uses one machine and four keys. It tests process
+loss and recovery. An outage of the machine stops all four. QBFT header
+voting governs validator membership. The Foundation board governs XLN.
+Each fresh lab has a disposable 1/1 board. A permanent Foundation needs
+an independently approved board and distinct signing devices.
+
+The [stock target gas limit](https://docs.besu-eth.org/public-networks/reference/options#target-gas-limit)
+permits drift. The dedicated build restricts the [QBFT validation rules](https://github.com/besu-eth/besu/blob/25.9.0/consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/QbftBlockHeaderValidationRulesetFactory.java)
+during proposal validation and block import. It pins the fee because an
+[EIP-1559](https://eips.ethereum.org/EIPS/eip-1559) base fee rises when
+every block is full. Fee policy and admission under contention need a
+separate public network decision.
+
+### The daily budget
+
+The clock covers preflight, JVM start, peering, full replay, checking the
+advancing tip, flush, exit and preparing the next local marker. Stop as
+soon as verification succeeds. At 600 seconds fail closed. A forced kill
+cannot pass. The marker tracks a database fingerprint to detect reuse of
+a database advanced outside the run. It gives local evidence only.
+
+| Command | What it proves |
+| --- | --- |
+| `anchor` | Initial full sync of a fresh observer. Record the head at shutdown. |
+| `smoke` | Restart the same database and execute at least one missed block. Discard the lab after this test. |
+| `cycle` | At least 24 h between starts, 23 h 50 min offline and 7,150 missed blocks. |
+| `day` | At least 24 h offline, 7,200 missed blocks and 24 h of chain time. Check actual occupancy separately. |
+
+At 12 seconds per block a full day consumes 43.2 billion gas. Up to 50
+additional blocks can arrive in ten minutes. The resulting lower bound
+is 72.5 million gas/s, or 90.625 million gas/s with 120 seconds reserved
+for other work. These are requirements. Measure each target device.
+The load contract measures repeated EVM computation. Also test state-heavy
+execution, large inputs, slow disks, interrupted sync and simultaneous
+exits. A 5 million gas dispute leaves room for only one such case per
+block. Measure inclusion delay and dispute safety over missed wake cycles.
+
+A new device must execute from genesis. Initial join cost grows with chain
+age. A missed window requires full recovery. Stop financial activity when
+the local node is stale. The private peer list limits who can join. It
+cannot prove what software a third party runs. Public wallet integration
+must require the device's own verified full node. No light, SNAP or
+trusted RPC alternative is provided here.
+
+### Reproduce
+
+Use a fresh private directory on an isolated host. Build with Temurin
+21.0.13.1 and the pinned [binary distribution](https://github.com/besu-eth/besu/releases/download/25.9.0/besu-25.9.0.tar.gz)
+and [source archive](https://codeload.github.com/besu-eth/besu/tar.gz/refs/tags/25.9.0).
+This client version is limited to the private experiment. Build against
+the project's current Solidity artifacts and TypeChain outputs.
+
+```sh
+export JAVA_HOME=/path/to/jdk-21
+lab=$(mktemp -d)
+bash ops/xlnc/client/build.sh besu-25.9.0.tar.gz source-25.9.0.tar.gz "$lab/client"
+export XLNC_BESU_BIN="$lab/client/bin/besu"
+bun run stand:status
+bun run xlnc:prototype "$lab/short"
+```
+
+The short test accelerates the period to one second and the timeout to
+two seconds. Inspect `evidence.json` and `deployment.json`. The [local
+receipt](evidence/xlnc-20261217/quorum.json) includes the gas actually
+spent and the block where the waiting transaction was committed.
+In the [Linux rehearsal](evidence/xlnc-20261217/loaded-smoke.json), the
+observer stopped at height 13 and rejoined at 17. It replayed three full
+missed blocks plus one new block in 11.831 seconds, including startup and
+shutdown. This covers 36 seconds offline. It gives no day-scale estimate.
+
+Keep all key files and databases private. Never copy the experiment's
+signer into a wallet.
+
+For a persistent lab run `bun --no-env-file tools/xlnc/devnet.ts init DIR`
+once. In four separate processes run `bun --no-env-file tools/xlnc/devnet.ts
+run DIR N` with N from 1 through 4. After the first block, run
+`bun --no-env-file tools/xlnc/deploy.ts DIR` once. Start the fifth process
+with `bun --no-env-file tools/xlnc/sync/catch-up.ts anchor DIR`, followed by
+the chosen check using the same directory. Never run the observer in
+the gap. The devnet uses RPC ports 19451–19455 and P2P ports 29451–29455.
+
+The unattended Linux test uses Bash 5.1+, Bun, GNU timeout and the same
+client. Reserve a private network namespace and the test machine for
+the duration. Package the contract artifacts with the verifier.
+
+```sh
+bash tools/xlnc/package.sh "$lab/package"
+script="$lab/package/core/jurisdiction/adapter/stack-manager"
+bun run stand:run --reason=xlnc-loaded-smoke --timeout-ms=540000 -- \
+  bash -c 'cd "$1" && exec bash day.sh smoke "$2"' _ "$script" "$lab/loaded"
+bun run stand:run --reason=xlnc-loaded-day --timeout-ms=93600000 -- \
+  bash -c 'cd "$1" && exec bash day.sh day "$2"' _ "$script" "$lab/day"
+```
+
+The day test waits for two consecutive full blocks before taking the
+anchor. It continues producing while the observer is off. Require a clean
+exit, `fullGasDay: true`, the receipt log with no gaps, elapsed time within
+budget and matching state. Keep `anchor.json`, `day.json`, `day.log`,
+`load.jsonl`, `disk-kib.txt` and the public deployment manifest. The
+[release checklist](../todo.md) tracks the remaining gates.
+
+## Historical design and measurements · 2026-10-10
+
 
 The owner selects Ethereum, TRON and **XLNC** as the three launch jurisdictions.
 A jurisdiction is the blockchain execution field; a stack is a concrete

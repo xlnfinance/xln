@@ -1,5 +1,14 @@
 import type { JAdapterConfig } from './types';
 
+/** XLNC QBFT test network uses the production contract stack and explicit signing. */
+export const XLNC_CHAIN_ID = 391337;
+export const XLNC_GAS_LIMIT = 6_000_000;
+export const XLNC_RPC_PORTS = [19451, 19452, 19453, 19454, 19455] as const;
+
+/** Only the isolated full-node launchers have addresses in this profile. */
+export const isXlncLocalRpc = (url: string): boolean =>
+  XLNC_RPC_PORTS.some(port => url === `http://127.0.0.1:${port}` || url === `http://127.0.0.1:${port}/`);
+
 /** Local EVM chains where development-only contract methods are allowed. */
 export const DEV_CHAIN_IDS = new Set<number>([31337, 31338]);
 

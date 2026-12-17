@@ -18,6 +18,17 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] Test proportional distribution of C and D from the organization’s own reserve to separately verified recipient entities. Verify D buybacks through the wallet on a listed hub with nonzero fees. Reconcile settled balances and exclude issuer reserves from circulation.
 - [ ] For a future registry only, offer a fixed supply by default or opt in at creation to increases by a strict majority of B voting weight or circulating C. Bind the choice to the signed charter. Cover replay, snapshots, additional issuance and existing organizations before deployment. The current registry fixes each supply at 100 billion.
 
+## XLNC full-node devnet
+
+[Specification and reproducible commands](docs/xlnc-soft-mainnet.md). Treat these as separate gates from the hosted guest testnet.
+
+- [x] Pin the dedicated QBFT build, four test validators and 6M gas. Verify progress at 3/4, halt at 2/4 and convergence after recovery.
+- [x] Verify seven deployed contracts, binding, Foundation #1, board hash, shares and the cap on every deployment receipt.
+- [x] Start a fifth FULL node, stop it and check a real missed block against the validator roots. Reject short windows and empty load as full-day evidence.
+- [ ] Capture at least 7,200 saturated blocks over a real 24-hour offline interval and a verified full replay within 600 seconds including shutdown.
+- [ ] Measure initial join, missed cycles, disk growth, input-heavy blocks, state-heavy blocks and correlated exits on each supported device. Gate wallet activity on a fresh local full node.
+- [ ] Before a shared network, agree on independent validator hosts, Foundation board custody, admission, fee policy and a supported client release.
+
 ## Organization rules
 
 The creator proposes the board. B is the ordered set of signing seats and weights committed in the board hash. C is CONTROL stock. D is DIVIDEND stock. F is the stack Foundation, entity 1. Board replacement priority runs from C to B to D to F. A billion units are 1% of one full class. Votes count against eligible circulating shares. The first release credits the organization’s reserve. It does not pay each signer.

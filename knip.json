@@ -17,6 +17,7 @@
     "tools/advisor/kaizen.ts",
     "tools/**/*.test.ts",
     "tools/xlnc/prototype.ts",
+    "tools/xlnc/devnet.ts",
     "tools/release-snapshot/assert-clean.ts",
     "tools/hlt-viz/*.ts",
     "tests/**/*.spec.ts",

@@ -2,7 +2,7 @@ import { ethers } from 'ethers';
 
 import { normalizeLoopbackUrl } from '../../../support/net/loopback-url';
 import { createBrowserVMAdapter } from '../browservm/browservm';
-import { DEV_CHAIN_IDS, TRON_CHAIN_IDS, sponsorsWithPublicDevKey } from '../chain-ids';
+import { DEV_CHAIN_IDS, TRON_CHAIN_IDS, XLNC_CHAIN_ID, isXlncLocalRpc, sponsorsWithPublicDevKey } from '../chain-ids';
 import { createRpcAdapter } from '../rpc/rpc-adapter';
 import { rpcLog } from '../rpc-public';
 import type { JAdapter, JAdapterConfig } from '../types';
@@ -222,7 +222,7 @@ const createNetworkAdapter = async (config: JAdapterConfig, privateKey: string |
 
   // Native authority attests the configured endpoint identity. Rewriting its
   // host here disconnects the observed receipt source from the committed J RPC.
-  const rpcUrl = config.mode === 'tron' ? config.rpcUrl : normalizeLoopbackUrl(config.rpcUrl);
+  const rpcUrl = config.mode === 'tron' || config.chainId === XLNC_CHAIN_ID ? config.rpcUrl : normalizeLoopbackUrl(config.rpcUrl);
   const provider = createXlnJsonRpcProvider(rpcUrl, config.chainId);
   configureRpcPolling(provider, config.chainId);
   const tronApiKey = config.mode === 'tron' ? config.tronApiKey || process.env['TRONGRID_API_KEY'] : undefined;
@@ -247,6 +247,8 @@ const createNetworkAdapter = async (config: JAdapterConfig, privateKey: string |
 
 /** Build the external Jurisdiction adapter selected by immutable Runtime config. */
 export const createJAdapter = async (config: JAdapterConfig): Promise<JAdapter> => {
+  if (config.chainId === XLNC_CHAIN_ID && (config.mode !== 'rpc' || !isXlncLocalRpc(config.rpcUrl ?? '')))
+    throw new Error('XLNC_LOCAL_FULL_NODE_REQUIRED');
   const effectiveConfig: JAdapterConfig =
     config.mode === 'rpc' && TRON_CHAIN_IDS.has(config.chainId) ? { ...config, mode: 'tron' } : config;
   const privateKey = resolveJAdapterPrivateKey(effectiveConfig);

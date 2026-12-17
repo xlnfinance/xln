@@ -1,0 +1,172 @@
+{
+  "blockGasLimit": 6000000,
+  "blockPeriodSeconds": 1,
+  "capitalAuthorized": 0,
+  "chainId": 391337,
+  "clientVersion": "besu/v25.9.0/osx-aarch_64/openjdk-java-21",
+  "contracts": {
+    "account": "0xB14d4dC7fC112020cE5bBe4d0bB962A4B14c1630",
+    "clauseEvaluator": "0x6b59ed1fA53b278Bf7063dBB785c6EA77688E7cC",
+    "depository": "0x970d8681C110e62E2351ee7986EC523c5A818cF5",
+    "depositoryOps": "0x0a8B250f4bb77e1011F5A4E34E5832236e1E5196",
+    "entityRegistry": "0x31d7546Eea2eB41c6aA138b51D9a0e7aF0a87635",
+    "hankoVerifier": "0xA4178d67B10eAd99B37aA14d43c1eD4C8c902b84",
+    "hashLadderRegistry": "0xca44E1c370068dDF88979D425105a87CA7657C9e"
+  },
+  "deployer": "0x64cd9a5fB459fd19780CC5C51ca8196E34e26A83",
+  "deploymentReceipts": [
+    {
+      "address": "0xB14d4dC7fC112020cE5bBe4d0bB962A4B14c1630",
+      "blockNumber": 1,
+      "codeHash": "0xa4c8007aab0def0779a66991fa405ac8273c68722de8f1782ef0caacc15641d4",
+      "gasUsed": "5223637",
+      "hash": "0x35af02d08b9b299519aa130539924d4e2d78974084c7611b393b9f1befdba790"
+    },
+    {
+      "address": "0xA4178d67B10eAd99B37aA14d43c1eD4C8c902b84",
+      "blockNumber": 2,
+      "codeHash": "0xc684433328102bc792ec20f07c03ee8aaa55c0fda39979c821d5959c266cfde8",
+      "gasUsed": "1856469",
+      "hash": "0x8b6b704b80d00c83a844e8577628fce22fb47062b8457dc6f8d940d3a7451977"
+    },
+    {
+      "address": "0x31d7546Eea2eB41c6aA138b51D9a0e7aF0a87635",
+      "blockNumber": 3,
+      "codeHash": "0xa318addae497b99cc1e27f8254358ecf976a66cb2b73a737ba1f5cbc24861acd",
+      "gasUsed": "5648142",
+      "hash": "0x6c46014b7c342d542ec82952e0b05c88363a3e533dd9348033a81d2dfa66b726"
+    },
+    {
+      "address": "0x6b59ed1fA53b278Bf7063dBB785c6EA77688E7cC",
+      "blockNumber": 4,
+      "codeHash": "0xf249eafbd0cf7cf70c92123a0b4bef3a8a65a0a4d0edf8c642f4419bff31175b",
+      "gasUsed": "1907291",
+      "hash": "0xfc2e1f7124c450d968ab46cc3e5fac7feb235eae274c1b5d8fdd0635af805490"
+    },
+    {
+      "address": "0x0a8B250f4bb77e1011F5A4E34E5832236e1E5196",
+      "blockNumber": 5,
+      "codeHash": "0x419f8706952a1cba58de72670e2a1f8e2be6ea703a098a991159ec28cec2349b",
+      "gasUsed": "1634567",
+      "hash": "0x127ea15a37bacff17f1ac3532c186c76a402703c98afb3c609ff880af9eb3f2a"
+    },
+    {
+      "address": "0xca44E1c370068dDF88979D425105a87CA7657C9e",
+      "blockNumber": 6,
+      "codeHash": "0x256aa96246c30ae4199175943da450ec7e944e3af0cea3a5175d0247489d3e12",
+      "gasUsed": "326764",
+      "hash": "0x7afd1940d0743633c3cb865ebb91bf35971d604c7853640fbd6a735258e1ea51"
+    },
+    {
+      "address": "0x970d8681C110e62E2351ee7986EC523c5A818cF5",
+      "blockNumber": 7,
+      "codeHash": "0x535fc7d9f0b5cfaf2972e75e5ca432a0c05e60ebcbb80f77a3fec6a722f2b667",
+      "gasUsed": "5282674",
+      "hash": "0x16a2f87ec6ae3c8c777de0ad04fa000fb313048088e555a1d9f8847eca659659"
+    },
+    {
+      "address": null,
+      "blockNumber": 8,
+      "codeHash": null,
+      "gasUsed": "94904",
+      "hash": "0x4e520d800f5a0e02748d3444a32caa9a0621267fee4a750709254e6f1df6a4ef"
+    }
+  ],
+  "entityRegistryDeploymentBlock": 3,
+  "evmContracts": {
+    "account": {
+      "address": "0xB14d4dC7fC112020cE5bBe4d0bB962A4B14c1630",
+      "deploymentBlock": 1,
+      "transactionHash": "0x35af02d08b9b299519aa130539924d4e2d78974084c7611b393b9f1befdba790"
+    },
+    "clauseEvaluator": {
+      "address": "0x6b59ed1fA53b278Bf7063dBB785c6EA77688E7cC",
+      "deploymentBlock": 4,
+      "transactionHash": "0xfc2e1f7124c450d968ab46cc3e5fac7feb235eae274c1b5d8fdd0635af805490"
+    },
+    "depository": {
+      "address": "0x970d8681C110e62E2351ee7986EC523c5A818cF5",
+      "deploymentBlock": 7,
+      "transactionHash": "0x16a2f87ec6ae3c8c777de0ad04fa000fb313048088e555a1d9f8847eca659659"
+    },
+    "depositoryOps": {
+      "address": "0x0a8B250f4bb77e1011F5A4E34E5832236e1E5196",
+      "deploymentBlock": 5,
+      "transactionHash": "0x127ea15a37bacff17f1ac3532c186c76a402703c98afb3c609ff880af9eb3f2a"
+    },
+    "entityRegistry": {
+      "address": "0x31d7546Eea2eB41c6aA138b51D9a0e7aF0a87635",
+      "deploymentBlock": 3,
+      "transactionHash": "0x6c46014b7c342d542ec82952e0b05c88363a3e533dd9348033a81d2dfa66b726"
+    },
+    "hankoVerifier": {
+      "address": "0xA4178d67B10eAd99B37aA14d43c1eD4C8c902b84",
+      "deploymentBlock": 2,
+      "transactionHash": "0x8b6b704b80d00c83a844e8577628fce22fb47062b8457dc6f8d940d3a7451977"
+    },
+    "hashLadderRegistry": {
+      "address": "0xca44E1c370068dDF88979D425105a87CA7657C9e",
+      "deploymentBlock": 6,
+      "transactionHash": "0x7afd1940d0743633c3cb865ebb91bf35971d604c7853640fbd6a735258e1ea51"
+    }
+  },
+  "foundation": {
+    "blockHash": "0x55937b61ecdaa4cb956eb83d8b3798e5a8af3a710a7175f32ebd2a889e34fb31",
+    "boardHash": "0x0f2d1f9fb90aeda5f5c369d0596bd0b8a369ea9381da5fe8e3098083ea4ea996",
+    "bootstrapTx": "0x6c46014b7c342d542ec82952e0b05c88363a3e533dd9348033a81d2dfa66b726",
+    "control": "100000000000",
+    "depository": "0x970d8681C110e62E2351ee7986EC523c5A818cF5",
+    "dividend": "100000000000",
+    "entityId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+    "entityRegistry": "0x31d7546Eea2eB41c6aA138b51D9a0e7aF0a87635",
+    "height": 8,
+    "recipient": "0x64cd9a5fB459fd19780CC5C51ca8196E34e26A83",
+    "registered": 3,
+    "treasury": "0xa5da6571fAd4fa917e48312bea3A473B2A519e74"
+  },
+  "foundationRecipient": "0x64cd9a5fB459fd19780CC5C51ca8196E34e26A83",
+  "genesisHash": "0x4374c0e5ae4267930548676a7b9ce1894aac3f7420b28d5f93432c735b01cc27",
+  "hash": "0x55937b61ecdaa4cb956eb83d8b3798e5a8af3a710a7175f32ebd2a889e34fb31",
+  "height": 8,
+  "kind": "experimental-stateful-evm",
+  "network": "xlnc-local-smoke",
+  "oneValidatorOutageVerified": true,
+  "outageTransactionHash": "0xd29486e1a6bec97f0a02c5a85acfc57dc27b0db7aebde4d204147b94b3e8cc8f",
+  "qbftModuleSha256": "341ed80718eda1a9d3d825e7ac344e79b31e327d500052e1a521b44fb53a02c3",
+  "quorumLoss": {
+    "elapsedMs": 4004,
+    "hash": "0xd049c788e7c15fd09ca090206e2f9b832ea581a3227aa604787f9094ec58ec91",
+    "pendingTransactionHash": "0xb04e15ee258e10999e60633c7a5e6d523c6ee8d8a2a55981e43baf8405286ecf",
+    "recoveredHeight": 12,
+    "stateRoot": "0x0acb3a03b29389b019e05aca6b356363dc097e7cec6bb63772ea0524e37a71f2",
+    "tip": 11
+  },
+  "reduction": 10,
+  "referenceBlockGasLimit": 60000000,
+  "restartVerified": true,
+  "runtimeCodeHashes": {
+    "account": "0xa4c8007aab0def0779a66991fa405ac8273c68722de8f1782ef0caacc15641d4",
+    "clauseEvaluator": "0xf249eafbd0cf7cf70c92123a0b4bef3a8a65a0a4d0edf8c642f4419bff31175b",
+    "depository": "0x535fc7d9f0b5cfaf2972e75e5ca432a0c05e60ebcbb80f77a3fec6a722f2b667",
+    "depositoryOps": "0x419f8706952a1cba58de72670e2a1f8e2be6ea703a098a991159ec28cec2349b",
+    "entityRegistry": "0xa318addae497b99cc1e27f8254358ecf976a66cb2b73a737ba1f5cbc24861acd",
+    "hankoVerifier": "0xc684433328102bc792ec20f07c03ee8aaa55c0fda39979c821d5959c266cfde8",
+    "hashLadderRegistry": "0x256aa96246c30ae4199175943da450ec7e944e3af0cea3a5175d0247489d3e12"
+  },
+  "sameOperator": true,
+  "stackVersion": "V1",
+  "stateRoot": "0x5c616698c7d31845267045232a913917c383c1476b23e67d931f8b369149935c",
+  "unmeasured": [
+    "phone resources",
+    "24-hour full-gas catch-up",
+    "correlated exits"
+  ],
+  "validatorCount": 4,
+  "validators": [
+    "0x6b9814caf1458fb0e51485cc21599d0f52642b38",
+    "0xb39a89ac69e13b3efacaf287c73489da009e15aa",
+    "0xadd02cec958e3915f97e5ad7f2a2b947d060b4ca",
+    "0x9d02e11963cf3e97db998de8edc0a71feaef220d"
+  ],
+  "zeroPriorityFeeDeploymentVerified": true
+}
