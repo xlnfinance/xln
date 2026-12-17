@@ -92,7 +92,9 @@ const runCommand = async (command: string, args: string[], cwd: string): Promise
     }),
     stdio: 'inherit',
   });
-  return await new Promise<number>(resolveExit => {
+  return await new Promise<number>((resolveExit, rejectSpawn) => {
+    // A binary missing from PATH emits `error` and never `exit`.
+    child.once('error', rejectSpawn);
     child.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
       resolveExit(typeof code === 'number' ? code : signal ? 1 : 0);
     });
