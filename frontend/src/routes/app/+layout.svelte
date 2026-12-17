@@ -85,6 +85,7 @@
   const storageSchemaMismatch = $derived(parseStorageSchemaMismatch($error));
   let deployIsEphemeralTestnet = false;
   let networkCheckFailed = $state(false);
+  let retryNetworkCheck: () => void;
   const DEPLOY_VERSION_KEY = 'xln-deploy-version';
   const DEPLOY_EPHEMERAL_KEY = 'xln-deploy-ephemeral';
   type DeployVersionPayload = {
@@ -507,7 +508,7 @@
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('hashchange', handleLocationChange);
 
-    void (async () => {
+    const initializeTab = async () => {
       const pairingToken = readLocalRuntimePairingToken();
       const importSource = readRemoteRuntimeImportSourceFromHash();
       const remoteRequest = readRemoteRuntimeRequestFromUrl();
@@ -517,8 +518,9 @@
         return;
       }
       if (!hasExplicitRemoteRuntimeBootstrap && await ensureCurrentDeployVersion()) return;
+      if (disposed) return;
       const bootstrapResult = await processRemoteRuntimeBootstrapFromLocation(remoteRequest);
-      if (bootstrapResult === 'pending-auth') return;
+      if (disposed || bootstrapResult === 'pending-auth') return;
       releaseActiveTabLock = adoptActiveTabLock(async () => {
         await deactivateThisTab();
       }) ?? await initializeActiveTabLock(async () => {
@@ -545,14 +547,26 @@
       } catch (error) {
         logAppShellDiagnostic('Deploy version persistence failed after app boot', error);
       }
-    })().catch((err) => {
+    };
+
+    const handleBootFailure = (err: unknown) => {
       if (disposed) return;
       logAppShellDiagnostic('Active tab lock initialization failed', err);
       error.set((err as Error)?.message || 'Active tab lock initialization failed');
       activeTabLockReady = true;
       hasActiveTabLock = false;
       isLoading.set(false);
-    });
+    };
+
+    retryNetworkCheck = () => {
+      if (disposed || !networkCheckFailed) return;
+      networkCheckFailed = false;
+      activeTabLockReady = false;
+      error.set(null);
+      isLoading.set(true);
+      void initializeTab().catch(handleBootFailure);
+    };
+    void initializeTab().catch(handleBootFailure);
 
     return () => {
       disposed = true;
@@ -639,7 +653,7 @@
     {#if networkCheckFailed}
       <h2>Couldn’t check the network</h2>
       <p>Check your connection and try again. This check stopped before the wallet opened.</p>
-      <button onclick={() => window.location.reload()}>Retry</button>
+      <button onclick={() => retryNetworkCheck()}>Retry</button>
       <details class="schema-recovery-details">
         <summary>Technical details</summary>
         <code>{$error}</code>
