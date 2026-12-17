@@ -504,7 +504,7 @@ test('the operator assigns every deposit that `unmatched` lists, an untagged on-
   };
   const rails = new Rails(store, bridgeConfig({ BRIDGE_NATIVE_SOCKET: '/tmp/unused', BRIDGE_NATIVE_ASSETS: 'BTC' }), network);
   const { userId } = store.openWalletSession('0x' + '51'.repeat(20), 'token');
-  const { transfer } = await reserveDepositFixture(userId, 'untagged');
+  const { transfer } = await reserveDepositFixture(userId, 'r2r');
   recordReserveTransfer(store, transfer);
 
   const [listed] = operate(rails, ['unmatched']) as { id: string }[];
