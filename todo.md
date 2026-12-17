@@ -14,9 +14,9 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [x] Test a cold direct connection with a missing source profile. Park the affected queue until the signed route is ready, keep other destinations moving and deliver the waiting frames in order.
 - [ ] Rehearse a future profile format upgrade with nonempty custom maker descriptions. Preserve operator text and renew certificates through the board before opening delivery.
 - [x] Measure the first account on a fresh Mac wallet. The hosted run took 4.808 seconds from the wallet screen. A background QR receipt of 5 test USDC raised the tray count from zero to one.
-- [ ] Repeat the 1 to 0 tray transition with the Mac unlocked. The December 17 run timed out on focus while the screen was locked. Reconcile both peers after the latest swap.
+- [x] Verify the complete Mac tray count 0 to 1 to 0 on 115a73901 after unlocking. The sender retained 94.999995 test USDC after paying 5. H1 and the market maker agreed on frame 50 and the account root with both queues empty.
 - [ ] On one clean commit verify both wallets, CI, a personal payment after reopening a wallet with an unfinished 2/2 board, a Mac background receipt, backup recovery, custody and both swap legs.
-- [ ] Verify the new delivery fix on the public testnet. Keep the deployed v4 custody store intact. Exercise v5 with a separate test ledger before cutover.
+- [ ] Verify the new delivery fix on the public testnet. Retire the old testnet custody ledger and simulated coins together. Start a fresh ledger, check unassigned receipts and fund the new maker through testnet deposits. Preserve signed hub state.
 - [ ] Reconcile three historical hub failures from December 6 and 11. Verify retained commitments around each event. Keep any missing evidence explicit. The previous logger lost the cause when a long line was clipped.
 - [ ] Prove first device pairing, the first joint frame and payment, a lost-device recovery drill, and quorum rotation of the separate organization key. Consent to join a board does not connect a signer. Keep pending boards unfunded.
 - [ ] Test proportional distribution of C and D from the organization’s own reserve to separately verified recipient entities. Verify D buybacks through the wallet on a listed hub with nonzero fees. Reconcile settled balances and exclude issuer reserves from circulation.
@@ -32,7 +32,7 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [x] Launch four full validators at 30 seconds on one host. Verify 27 consecutive intervals, three mock assets, the [reserve and collateral transfers](docs/evidence/xlnc-20261217/payments-30.json) and 25 event proofs.
 - [x] Merge account, R2R and R2C credits into one owner-scoped stream with a durable cursor. Exercise late signatures, duplicate delivery, manual assignment, paused deposits, restart, HTTP reconnect by Last-Event-ID and logout.
 - [x] Verify [two credits](docs/evidence/xlnc-20261217/credit-30.json) with a live XLNC observer and a fresh ledger. Check unassigned transfers, restart, signed tags, replay and exact balance.
-- [ ] Integrate continuous receipt and tag delivery with the hosted service. Keep unmatched operations pending. Preserve the existing guest ledger separately.
+- [ ] Integrate continuous receipt and tag delivery with the hosted service. Keep unmatched operations pending. Do not import retired balances or automatically reassign old payment tags.
 - [ ] Verify 2,880 saturated 30-second blocks in 86,400 seconds and full replay within 600 seconds including shutdown. The separate December 17 experiment with 12-second blocks starts at height 13 and targets 7,213. Keep its measurements separate.
 - [ ] Keep C liquid. Verify a C-elected Foundation board and independent server keys with any three of four signatures. Test a separate operator bond, one replacement at a time, a successor commit and a seven-day exit delay subject to open disputes. No rotation is authorized by the read-only tool.
 - [ ] Measure initial join, missed cycles, disk growth, input-heavy blocks, state-heavy blocks and correlated exits on each supported device. Gate wallet activity on a fresh local full node.
@@ -85,6 +85,8 @@ evidence never authorizes real-funds activation.
   deferred hashing, 2,000 users settled 20,000 trades in 27.871 s with four Account
   workers and 27.777 s with eight (718–720/s, target 10,000/s). The one-second
   10,000-pair burst took 7.534 s to settle. It cannot certify a 20 s rate.
+- [Short replay on 115a73901](docs/evidence/rust-h1-115a73901.json). 40,000 swaps in 8.572 s including
+  drain (4,666.36/s). The same 95 frames matched at W1, W4 and W8. All eight workers received input.
 - [Rust H1 short replay](docs/evidence/rust-h1-14937b2ed.json) on 14937b2ed. 40,000 swaps settled
   in 8.499 s including drain (4,706.44/s). All 103 TS and Rust frames agreed at W1, W4 and W8.
   The four-second input window is diagnostic only.

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { createEmptyEnv } from '../../../runtime.ts';
 import { keccak256, toUtf8Bytes } from 'ethers';
 import cancelAckVector from '../../../../rscore/fixtures/native-cross-cancel-ack-v1.json';
 import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
@@ -158,19 +159,14 @@ const dispatchFrameOutputs = (outputs: DeliverableEntityInput[]): DeliverableEnt
   const targetRuntimeId = outputs[0]?.runtimeId;
   if (!targetRuntimeId) throw new Error('TEST_COMMIT_TARGET_RUNTIME_MISSING');
   const delivered: DeliverableEntityInput[] = [];
-  const env = {
-    runtimeId: runtimeId('10'),
-    state: {
-  height: 25,
-  timestamp: 2_500,
-    },
-    infrastructure: {
-      directEntityInputsDispatch: (_runtimeId: string, envelope: RuntimeEntityInputsEnvelope) => {
-        delivered.push(...envelope.entityInputs);
-        return deliveryAccepted('ROUTE_DIRECT_DELIVERED');
-      },
-    },
-  } as unknown as RuntimeReplica;
+  const env = createEmptyEnv('dispatch-frame-outputs');
+  env.runtimeId = runtimeId('10');
+  env.state.height = 25;
+  env.state.timestamp = 2_500;
+  env.infrastructure!.directEntityInputsDispatch = (_runtimeId, envelope) => {
+    delivered.push(...envelope.entityInputs);
+    return deliveryAccepted('ROUTE_DIRECT_DELIVERED');
+  };
   dispatchEntityOutputs(env, outputs.map(output => ({
     output: {
       ...output,
