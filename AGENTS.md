@@ -229,6 +229,11 @@ transitions, one canonical production path, no silent fallback.
   `bun run stand:run --reason <why> -- <command>`. Capacity is one; never set
   `XLN_STAND_LOCK_DISABLED=1`. A performance number counts only if the lock was held throughout.
   After a timeout kill the exact process group and children before another measurement.
+- Machines (owner decision 2026-12-17): with no `XLN_TEST_ENV` every run uses this machine only.
+  A named environment, `ops/test-envs/<name>.json`, lists its owner's machines by SSH alias;
+  `homakov` (m1, m3, m5, the testnet server) is the reference to copy, and
+  `bun run test-env:status` shows which machines answer. Never point a run at a machine or server
+  outside your own environment, and never put load into a mesh that guests use.
 - Smallest failing boundary first: L1 unit/vector or first divergent frame; L2 focused
   production-equivalent scenario; L3 related suite, then `bun run check` once per candidate.
 - Budgets: 30 s default, up to 60 s for ordinary verification; 180 s for the HLT recorder, exact

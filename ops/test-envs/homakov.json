@@ -1,0 +1,9 @@
+{
+  "name": "homakov",
+  "machines": [
+    { "name": "m5", "ssh": "m5", "use": "development, quick checks, first load generator" },
+    { "name": "m3", "ssh": "m3", "use": "full gate and long E2E" },
+    { "name": "m1", "ssh": "m1", "use": "second load generator, E2E shards" },
+    { "name": "server", "ssh": "root@xln.finance", "use": "hubs under load on a stack of its own, never on the mesh guests use" }
+  ]
+}
