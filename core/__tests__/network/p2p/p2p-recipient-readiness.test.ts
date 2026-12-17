@@ -9,6 +9,7 @@ import {
 import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
 import { canonicalizeRuntimeWsAudience } from '../../../node/network/p2p/ws-protocol';
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
+import { getErrorCode } from '../../../protocol/errors/coded-error';
 import {
   buildCryptographicProfileFixture,
   certifySingleSignerProfileFixture,
@@ -463,6 +464,7 @@ test('relay sends peer_ready when an unavailable recipient connects and redelive
   const url = `ws://127.0.0.1:${relay.server.port}/`;
   const received: RuntimeEntityInputsEnvelope[] = [];
   const readiness: boolean[] = [];
+  const errorCodes: (string | undefined)[] = [];
 
   const recipient = new RuntimeWsClient({
     url,
@@ -488,6 +490,7 @@ test('relay sends peer_ready when an unavailable recipient connects and redelive
     onPeerDeliveryReady: (peerId, ready) => {
       if (peerId === target.runtimeId) readiness.push(ready);
     },
+    onError: error => { errorCodes.push(getErrorCode(error)); },
   });
   const envelope = decodeRuntimeEntityInputsEnvelope({
     sourceRuntimeId: source.runtimeId,
@@ -509,6 +512,8 @@ test('relay sends peer_ready when an unavailable recipient connects and redelive
     expect(sender.sendEntityInputsRaw(target.runtimeId, envelope)).toBe(true);
     await waitFor(() => received.length === 1);
     expect(readiness).toEqual([false, true]);
+    // A closed wallet is not a faulty one: only this code keeps the sender running.
+    expect(errorCodes).toEqual(['P2P_RECIPIENT_OFFLINE']);
   } finally {
     await Promise.all([sender.closeAndWait(), recipient.closeAndWait()]);
     relay.close();

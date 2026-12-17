@@ -914,7 +914,7 @@ export class RuntimeWsClient {
         inReplyTo: msg.inReplyTo,
       });
       this.options.onError?.(new CodedError(
-        'P2P_REMOTE_REJECTED',
+        reason === 'RELAY_RECIPIENT_UNAVAILABLE' ? 'P2P_RECIPIENT_OFFLINE' : 'P2P_REMOTE_REJECTED',
         `P2P_REMOTE_REJECTED:id=${msg.inReplyTo}:to=${String(msg.from || msg.to || '')}:reason=${reason}`,
       ));
       return true;

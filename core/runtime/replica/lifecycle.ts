@@ -43,7 +43,8 @@ export const haltRuntimeRequiresOperator = (
   const cause = error instanceof Error ? error : new Error(String(error));
   transitionRuntimeLifecycle(state, 'halted');
   state.operatorStatus = 'HALTED_REQUIRES_OPERATOR';
-  state.fatalDebugPayload = {
+  // Work that was already queued fails too, only because the Runtime has stopped. Keep the first cause.
+  state.fatalDebugPayload ??= {
     message: cause.message,
     ...(cause.stack ? { stack: cause.stack } : {}),
     height: Math.max(0, env.state.height ?? 0),

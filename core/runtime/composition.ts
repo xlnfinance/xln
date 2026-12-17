@@ -205,6 +205,7 @@ const runtimeStateApi = createRuntimeStateApi({
 export const prewarmRuntimeSignerCache = runtimeStateApi.prewarmRuntimeSignerCache;
 export const createEmptyEnv = runtimeStateApi.createEmptyEnv;
 export { canonicalEntitySeed, importEntity } from './registration/entity-creation';
+export { createBoardInvitation, reviewBoardInvitation } from './registration/entity-creation/board-invitation';
 
 const runtimeRecoveryApi = createRuntimeRecoveryApi({
   ensureRuntimeConfig,

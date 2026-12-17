@@ -4,6 +4,7 @@ import { createStructuredLogger, shortId } from '../../support/logger';
 import { normalizeRuntimeId } from '../../protocol/identity/runtime-id';
 import { createPreparedOutputGraph, type PreparedOutputGraph } from './prepared-output';
 import { resolveReplayOutputRuntimeRoute } from './replay-output-route';
+import { resolveBoardSeatRuntimeId } from './topology/board-seat';
 import {
   isTriggerOnlyOutput,
   isTxBearingOutput,
@@ -42,22 +43,20 @@ const isBoardMessage = (env: RuntimeReplica, output: RoutedEntityInput): boolean
 
 /**
  * A co-signer normally runs its own wallet, and may never have opened it. Its
- * route must name that exact signer: an Entity-level route names this Runtime.
- * Without one the message is dropped, not parked and not a halt. BFT already
- * tolerates a silent member, the follower keeps each forwarded command in its
- * mempool and an Account keeps its unacknowledged proposal, so nothing is lost.
+ * route is the one that seat signed for itself: an Entity-level route names this Runtime.
+ * Without one the message is dropped, not parked and not a halt. Each replica keeps its own
+ * part of the open height and sends it again once that seat is reachable (board-sync.ts).
  * The choice is made for the whole plan at once from evidence that replay has too.
  */
 const planBoardMessage = (
   env: RuntimeReplica,
   output: RoutedEntityInput,
   outputs: readonly RoutedEntityInput[],
-  deps: RuntimeOutputRoutingDeps,
 ): PlannedEntityOutput | { kind: 'unreachable' } => {
   const retained = outputs.find(other => other.runtimeId && sameRecipient(other, output));
   const targetRuntimeId = normalizeRuntimeId(
     resolveReplayOutputRuntimeRoute(env, output.entityId, output.signerId) ??
-    deps.resolveRuntimeIdForCrossJurisdictionEntity(env, output.entityId, output.signerId) ??
+    resolveBoardSeatRuntimeId(env, output.signerId) ??
     retained?.runtimeId ?? '',
   );
   if (targetRuntimeId && targetRuntimeId !== normalizeRuntimeId(String(env.runtimeId || ''))) {
@@ -80,7 +79,7 @@ const resolveLocalEntityOutput = (
     return { kind: 'local', output };
   }
   if (!deps.hasLocalSignerForEntity(env, output.entityId)) return null;
-  if (isBoardMessage(env, output)) return planBoardMessage(env, output, outputs, deps);
+  if (isBoardMessage(env, output)) return planBoardMessage(env, output, outputs);
 
   const resolvedSignerId = deps.resolveSoleLocalSignerForEntity(env, output.entityId);
   if (!resolvedSignerId) return null;

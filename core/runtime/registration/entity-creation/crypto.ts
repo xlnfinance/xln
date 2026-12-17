@@ -5,6 +5,10 @@ import { AbiCoder, computeHmac, isAddress, isHexString, ZeroAddress } from 'ethe
 const hex = (bytes: Uint8Array): string =>
   `0x${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
 
+/** A name every signer reads before approving a board: no control or direction-changing characters. */
+export const isBoardName = (name: unknown): name is string =>
+  typeof name === 'string' && Boolean(name.trim()) && name.length <= 256 && !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(name);
+
 /** Bind the initial registration only. Reopening an Entity uses the committed import seed,
  * never a renamed profile, later board, or renewed invitation. Keep the v1 bytes stable. */
 export function deriveInitialBoardSeed(
@@ -22,9 +26,7 @@ export function deriveInitialBoardSeed(
   if (!Number.isSafeInteger(chainId) || chainId < 1 || !isAddress(registry) || registry === ZeroAddress) {
     throw new Error('INITIAL_BOARD_NETWORK_INVALID');
   }
-  if (!name.trim() || name.length > 256 || /[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(name)) {
-    throw new Error('INITIAL_BOARD_NAME_INVALID');
-  }
+  if (!isBoardName(name)) throw new Error('INITIAL_BOARD_NAME_INVALID');
   const scope = AbiCoder.defaultAbiCoder().encode(
     ['string', 'uint256', 'address', 'string', 'tuple(address name,uint16 weight)[]', 'uint16'],
     ['xln:initial-board-encryption:v1', chainId, registry, name, members, threshold],

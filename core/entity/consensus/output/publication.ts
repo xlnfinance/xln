@@ -51,20 +51,22 @@ const requireRawAccountOutput = (
  * AccountInput carries Account Hankos. Every other mutating Entity output is
  * one canonical Runtime output: local targets are applied in this Runtime
  * transition; remote targets enter the committed flat Runtime outbox.
+ * One seat of a board sends for all of them. Another seat's device may not even know where
+ * the counterparty is, and the leader sends a retained Account frame again when it is needed.
  */
 export const materializeCommittedEntityOutputs = (
   outputs: EntityOutput[],
   sourceEntityId: string,
   sourceSignerId: string,
-  emitRuntimeOutputs: boolean,
+  emitOutputs: boolean,
 ): EntityOutput[] => outputs.flatMap((output, outputIndex): EntityOutput[] => {
   if (isNonMutatingWake(output)) return [structuredClone(output)];
+  if (!emitOutputs) return [];
   if (requireRawAccountOutput(sourceEntityId, output, outputIndex)) {
     const entityTxs = output.entityTxs;
     if (!entityTxs) throw new Error(`ACCOUNT_OUTPUT_ENTITY_TXS_MISSING:index=${outputIndex}`);
     return [{ ...output, entityId: output.entityId.trim().toLowerCase(), entityTxs: cloneIsolatedEntityTxs(entityTxs) }];
   }
-  if (!emitRuntimeOutputs) return [];
   const targetEntityId = output.entityId.trim().toLowerCase();
   const targetSignerId = output.signerId?.trim().toLowerCase() ?? '';
   const source = sourceEntityId.trim().toLowerCase();

@@ -55,6 +55,18 @@ test('offline target and ingress rejection are loud transport failures', () => {
   expect(warnings).toEqual([]);
 });
 
+test('a recipient that is offline on the relay never halts the sender', () => {
+  const env = createEmptyEnv('p2p-relay-recipient-offline');
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  let closed = 0;
+  env.error = (_category, message) => { errors.push(message); };
+  env.warn = (_category, message) => { warnings.push(message); };
+  reportRelayClientError(env, 'ws://relay', new CodedError('P2P_RECIPIENT_OFFLINE', 'RELAY_RECIPIENT_UNAVAILABLE'), () => { closed++; });
+  expect({ errors, warnings, closed }).toEqual({ errors: [], warnings: ['WS_RELAY_PEER_OFFLINE'], closed: 0 });
+  expect(env.infrastructure?.operatorStatus).toBeUndefined();
+});
+
 test('direct runtime rejection is a visible transport error, never a retry hint', () => {
   const env = createEmptyEnv('p2p-direct-quiesce-severity');
   const info: string[] = [];

@@ -11,6 +11,7 @@ import type {
 } from '../../types';
 import { createEntityFrameHashFromStateRoot } from '../frame';
 import { trustLocallyCertifiedEntityFrame } from './validation';
+import { isSingleSignerBoard } from '../replica-validation';
 import {
   buildEntityFrameAuthority,
   computeCanonicalEntityConsensusStateHash,
@@ -27,6 +28,13 @@ export const getPrevFrameHash = (state: EntityState): string => {
     `ENTITY_FRAME_CHAIN_CORRUPTED: missing prevFrameHash at height=${state.height} entity=${state.entityId}`,
   );
 };
+
+/**
+ * Entity time never runs back. Before the first frame `state.timestamp` is only the moment this
+ * device imported the Entity, and a co-signer may import it after the leader has proposed.
+ */
+export const earliestNextFrameTimestamp = (state: EntityState): number =>
+  state.height === 0 ? 0 : state.timestamp;
 
 export const assertFrameParentMatchesState = (
   state: EntityState,
@@ -105,17 +113,20 @@ export const buildCertifiedEntityFrameLink = (
   if (!manifestHead) {
     throw new Error(`ENTITY_CERTIFIED_LINK_FRAME_MANIFEST_MISSING:${frame.height}:${frame.hash}`);
   }
-  cloned.hashesToSign = [{ ...manifestHead }];
-  cloned.collectedSigs = new Map(
-    [...(cloned.collectedSigs ?? new Map<string, string[]>())].map(([signerId, signatures]) => {
-      const signature = signatures[0];
-      if (!signature) {
-        throw new Error(`ENTITY_CERTIFIED_LINK_FRAME_SIGNATURE_MISSING:${frame.height}:${signerId}`);
-      }
-      return [signerId, [signature]];
-    }),
-  );
-  if (cloned.hankos) cloned.hankos = cloned.hankos.slice(0, 1);
+  const signatures = [...(cloned.collectedSigs ?? new Map<string, string[]>())].map(([signerId, bundle]) => {
+    const signature = bundle[0];
+    if (!signature) {
+      throw new Error(`ENTITY_CERTIFIED_LINK_FRAME_SIGNATURE_MISSING:${frame.height}:${signerId}`);
+    }
+    return [signerId, [signature]] as const;
+  });
+  // The head is the only committed frame a board keeps. A seat that missed the commit can
+  // certify its own Account and chain proofs only from every co-signer's whole bundle.
+  if (isSingleSignerBoard(postState.config)) {
+    cloned.hashesToSign = [{ ...manifestHead }];
+    cloned.collectedSigs = new Map(signatures.map(([signerId, bundle]) => [signerId, [...bundle]]));
+    if (cloned.hankos) cloned.hankos = cloned.hankos.slice(0, 1);
+  }
   trustLocallyCertifiedEntityFrame(cloned);
   return { frame: cloned, postAuthority };
 };

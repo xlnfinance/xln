@@ -7,6 +7,15 @@ import {
   type BoardConsentContext,
   type BoardConsentDraft,
 } from '../../runtime/financial/board-consent';
+import {
+  inviteBoardDevice,
+  isDeviceInvitation,
+  joinBoardDevice,
+  reviewDeviceInvitation,
+  type ReviewedBoardInvitation,
+} from '../../runtime/financial/board-devices';
+import { switchActiveEntity } from '../../runtime/entities';
+import { ErrorText } from '../ErrorText';
 import { ScanSheet } from '../ScanSheet';
 import { CopyId } from '../CopyId';
 import { useQrCode } from '../use-qr-code';
@@ -76,14 +85,169 @@ function ScanInput({
   );
 }
 
+const Failure = ({ error }: { error: string }) =>
+  error ? (
+    <div className="note st-dispute" role="alert">
+      <ErrorText message={error} />
+    </div>
+  ) : null;
+
+function BoardMembers({
+  members,
+  signerId,
+  threshold,
+}: {
+  members: readonly { name: string; weight: number }[];
+  signerId: string;
+  threshold: number;
+}) {
+  return (
+    <>
+      {members.map(member => (
+        <div key={member.name}>
+          <CopyId full value={member.name} label="Signer" /> · weight {member.weight}
+          {member.name === signerId.toLowerCase() && ' · you'}
+        </div>
+      ))}
+      <b>Required voting weight · {threshold}</b>
+    </>
+  );
+}
+
+/** The creator's side: one sealed invitation for each device that is not connected yet. */
+export function ConnectDevices({ entityId, seats }: { entityId: string; seats: readonly string[] }) {
+  const [invitation, setInvitation] = useState<{ seat: string; value: string }>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  async function invite(seat: string) {
+    setBusy(seat);
+    setError('');
+    setInvitation(undefined);
+    try {
+      setInvitation({ seat, value: await inviteBoardDevice(entityId, seat) });
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setBusy('');
+    }
+  }
+  return (
+    <div className="board-review" data-testid="board-connect">
+      <b>Connect the other {seats.length === 1 ? 'device' : 'devices'}</b>
+      <p className="note">
+        Each device signs with its own wallet and needs the organization’s key once. The invitation opens on that device
+        only. Connect every device before the board signs for the first time.
+      </p>
+      {seats.map(seat => (
+        <div key={seat} className="board-review">
+          <CopyId value={seat} label="Board signer" />
+          {invitation?.seat === seat ? (
+            <>
+              <p className="note">
+                On that device open Ownership → Join an organization and scan this code. Keep both wallets open until the
+                board is ready.
+              </p>
+              <Transfer value={invitation.value} title="Device invitation" id="board-device-invite" />
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn primary"
+              data-testid="board-device-connect"
+              disabled={Boolean(busy)}
+              onClick={() => void invite(seat)}
+            >
+              {busy === seat ? 'Finding the device…' : 'Connect this device'}
+            </button>
+          )}
+        </div>
+      ))}
+      <Failure error={error} />
+    </div>
+  );
+}
+
+/** The invited side: check what the chain and the organizer vouch for, then join. */
+function JoinDevice({ text }: { text: string }) {
+  const [review, setReview] = useState<ReviewedBoardInvitation>();
+  const [joined, setJoined] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let current = true;
+    reviewDeviceInvitation(text).then(
+      next => current && setReview(next),
+      (cause: unknown) => current && setError(message(cause)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [text]);
+  async function join() {
+    setBusy(true);
+    setError('');
+    try {
+      setReview(await joinBoardDevice(text));
+      setJoined(true);
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="board-review" data-testid="board-device-review">
+      {review && (
+        <>
+          <b>
+            {review.name} · {review.jurisdiction}
+          </b>
+          <span>
+            Organization <CopyId value={review.entityId} label="Entity id" />
+          </span>
+          <BoardMembers {...review} />
+          {joined ? (
+            <>
+              <strong role="status">This device is connected</strong>
+              <p className="note">
+                Save a new encrypted wallet backup. Your passphrase alone cannot restore this organization.
+              </p>
+              <button
+                type="button"
+                className="btn primary"
+                data-testid="board-device-open"
+                onClick={() => switchActiveEntity(review.entityId)}
+              >
+                Open governance
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn primary"
+              data-testid="board-device-join"
+              disabled={busy}
+              onClick={() => void join()}
+            >
+              {busy ? 'Connecting…' : 'Connect this device'}
+            </button>
+          )}
+        </>
+      )}
+      <Failure error={error} />
+    </div>
+  );
+}
+
 export function JoinBoard({ context, network }: { context: BoardConsentContext; network: string }) {
   const [input, setInput] = useState('');
   const [response, setResponse] = useState<{ source: string; value: string }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const joining = isDeviceInvitation(input);
   let request;
   let invalid = '';
-  if (input) {
+  if (input && !joining) {
     try {
       request = parseBoardConsent(input, context);
     } catch (cause) {
@@ -105,7 +269,7 @@ export function JoinBoard({ context, network }: { context: BoardConsentContext; 
   }
   return (
     <details className="board-invite" data-testid="board-join">
-      <summary>Approve an invitation on this device</summary>
+      <summary>Join an organization on this device</summary>
       <ScanInput
         title="Board invitation"
         id="board-invite"
@@ -116,11 +280,8 @@ export function JoinBoard({ context, network }: { context: BoardConsentContext; 
           setResponse(undefined);
         }}
       />
-      {invalid && (
-        <p className="note st-dispute" role="alert">
-          {invalid}
-        </p>
-      )}
+      <Failure error={invalid} />
+      {joining && <JoinDevice key={input} text={input} />}
       {request && (
         <div className="board-review">
           <b>
@@ -129,13 +290,7 @@ export function JoinBoard({ context, network }: { context: BoardConsentContext; 
           <span>
             Registry <CopyId value={request.registry} label="Registry" />
           </span>
-          {request.members.map(member => (
-            <div key={member.name}>
-              <CopyId full value={member.name} label="Signer" /> · weight {member.weight}
-              {member.name === context.signerId.toLowerCase() && ' · you'}
-            </div>
-          ))}
-          <b>Required voting weight · {request.threshold}</b>
+          <BoardMembers members={request.members} signerId={context.signerId} threshold={request.threshold} />
           <p className="note">
             Check the name and every seat with the organizer. This confirms your testnet seat only. No payment, wallet
             access or legal filing is authorized.
@@ -155,11 +310,7 @@ export function JoinBoard({ context, network }: { context: BoardConsentContext; 
           )}
         </div>
       )}
-      {error && (
-        <p className="note st-dispute" role="alert">
-          {error}
-        </p>
-      )}
+      <Failure error={error} />
     </details>
   );
 }
@@ -223,7 +374,7 @@ export function InviteBoard({
       ) : (
         <>
           <p className="note">
-            On the other device open Ownership → Approve an invitation. Approval expires at{' '}
+            On the other device open Ownership → Join an organization. Approval expires at{' '}
             {new Date(approval.request.expiresAt).toLocaleTimeString()}.
           </p>
           <Transfer value={JSON.stringify(approval.request)} title="Board request" id="formation-request-value" />
@@ -238,11 +389,7 @@ export function InviteBoard({
           </button>
         </>
       )}
-      {error && (
-        <p className="note st-dispute" role="alert">
-          {error}
-        </p>
-      )}
+      <Failure error={error} />
     </div>
   );
 }

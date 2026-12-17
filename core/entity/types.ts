@@ -106,7 +106,12 @@ export interface EntityBftQC extends EntityBftVoteBody {
 
 export type EntityBftMessage =
   | { kind: 'vote'; vote: EntityBftVote }
-  | { kind: 'qc'; qc: EntityBftQC };
+  | { kind: 'qc'; qc: EntityBftQC }
+  /**
+   * Bring the named seat up to date. With `ask` it is this device's own order to ask
+   * that seat for the same in return; only the order without it ever crosses the network.
+   */
+  | { kind: 'sync'; signerId: string; ask?: true };
 
 export interface EntityBftRoundState {
   height: number;

@@ -118,8 +118,8 @@ export function Shell({ children, layout: Layout }: {
             <EntitySwitcher name={wallet.name} status="Waiting for quorum" />
             <div className="card">
               <h2>Waiting for quorum</h2>
-              <p>The board has not certified its first frame. Payments, deposits and receiving are unavailable in this wallet.</p>
-              <Link className="btn" to="/ownership">Review board</Link>
+              <p>The board starts once the required signers are online together. Payments, deposits and receiving open after that.</p>
+              <Link className="btn" to="/ownership">Connect devices</Link>
             </div>
           </section>
         ) : (boardReady && contentMounted) || showContent ? children : null}

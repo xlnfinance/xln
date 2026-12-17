@@ -166,6 +166,7 @@ export const entityInputMergeKey = (input: EntityConsensusInput): string => {
       const v = msg.vote;
       return `${base}:bft-vote:${v.phase}:${v.height}:${v.view}:${v.voterId.toLowerCase()}:${v.frameHash.toLowerCase()}`;
     }
+    if (msg.kind === 'sync') return `${base}:bft-sync:${msg.signerId.toLowerCase()}`;
     const q = msg.qc;
     return `${base}:bft-qc:${q.phase}:${q.height}:${q.view}:${q.frameHash.toLowerCase()}`;
   }

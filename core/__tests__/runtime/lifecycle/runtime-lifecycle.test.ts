@@ -87,6 +87,7 @@ describe('runtime lifecycle', () => {
       const env = createEmptyEnv('runtime-fatal-codes');
       await reportFatalLoopError(env, { onFatal: report => { reports.push(report.code); } }, error);
       expect(env.infrastructure?.operatorStatus).toBe('HALTED_REQUIRES_OPERATOR');
+      haltRuntimeRequiresOperator(env, new Error('RUNTIME_PROCESS_HALTED'));
       expect(env.infrastructure?.fatalDebugPayload?.message).toBe(error.message);
     }
     expect(reports).toEqual(['WAL_APPEND_FAILED', 'ROOT_CONFLICT', 'RUNTIME_TX_UNKNOWN']);

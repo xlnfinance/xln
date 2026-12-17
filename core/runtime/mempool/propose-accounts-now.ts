@@ -120,7 +120,7 @@ export const createProposeAccountsNowInputs = (
 
 // Derived from committed state, never peer ingress: a full mempool must
 // not throw out of the transport callback.
-const enqueueLocalMarkers = (env: RuntimeReplica, inputs: EntityInput[]): void => enqueueRuntimeInputsWithDeps(
+export const enqueueLocalMarkers = (env: RuntimeReplica, inputs: EntityInput[]): void => enqueueRuntimeInputsWithDeps(
   env, { ensureRuntimeInfrastructure, requestRuntimeLoopWake }, inputs, undefined, undefined,
   env.state.timestamp ?? 0, { localContinuation: true },
 );
@@ -140,19 +140,17 @@ export const enqueueSiblingLegResend = (env: RuntimeReplica, leg: EntityInput): 
   }
 };
 
-/**
- * Transport readiness callback. A peer coming online can never take this
- * Runtime down, so an unusable local queue is a skip, not a throw.
- */
+/** A peer coming online can never take this Runtime down: an unusable local queue is a skip, not a throw. */
+export const acceptsPeerReadyWork = ({ runtimeMempool, infrastructure }: RuntimeReplica): boolean =>
+  runtimeMempool !== undefined && infrastructure?.halted !== true && infrastructure?.persistenceQuiescing !== true;
+
+/** Transport readiness callback. */
 export const enqueuePeerReadyProposeAccountsNow = (
   env: RuntimeReplica,
   peerRuntimeId: string,
   ready: boolean,
 ): void => {
-  if (!ready) return;
-  if (!env.runtimeMempool) return;
-  const state = env.infrastructure;
-  if (state?.halted === true || state?.persistenceQuiescing === true) return;
+  if (!ready || !acceptsPeerReadyWork(env)) return;
   const inputs = createProposeAccountsNowInputs(env, peerRuntimeId);
   if (inputs.length === 0) return;
   proposeAccountsNowLog.info('peer_ready.enqueued', {

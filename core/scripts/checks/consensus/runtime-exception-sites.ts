@@ -149,7 +149,9 @@ const reviews: readonly Review[] = [
   ['mempool/input-completion.ts', 'defer', 'runtime/ingress/recovery/runtime-input-recovery', '1/f5ee97dc5dcb09df',
     site => site.owner === 'waitForRuntimeInputCommitted'],
   // Invalid local key material, registry or organization name fail before intent construction.
-  ['registration/entity-creation/*.ts', 'drop', 'registration/invariants/entity-creation-boundary', '7/7e244c8f8a176ff3'],
+  ['registration/entity-creation/{crypto,index,mnemonic-seed}.ts', 'drop', 'registration/invariants/entity-creation-boundary', '7/7e244c8f8a176ff3'],
+  // A refused invitation changes nothing: every check runs before the join becomes a Runtime input.
+  ['registration/entity-creation/board-invitation.ts', 'drop', 'registration/board-invitation', '18/d8a3df80e1f24f90'],
   ['registration/numbered/numbered-registration-codec.ts', 'drop/fatal',
     'registration/numbered/numbered-registration-intent', '27/b006ed007209b38b'],
   ['registration/numbered/numbered-registration-replacement.ts', 'fatal',

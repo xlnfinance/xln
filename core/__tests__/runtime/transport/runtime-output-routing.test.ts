@@ -17,6 +17,7 @@ import {
 } from '../../../runtime/delivery/topology/output-routing';
 import { deliveryAccepted, deliveryDeferred, deliveryFailure } from '../../../protocol/payments/delivery-result';
 import { LIMITS } from '../../../config/constants';
+import { generateLazyEntityId } from '../../../entity/factory';
 import type { DeliverableEntityInput, RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 import type { EntityLeaderTimeoutVote } from '../../../entity/types';
 import { deriveSignerAddressSync, signDigest } from '../../../account/crypto';
@@ -1495,7 +1496,9 @@ describe('runtime output routing', () => {
       runtimeId: localRuntimeId,
       warn: () => {},
       state: { eReplicas: new Map() },
-      infrastructure: {},
+      infrastructure: { verifiedProfileRoutes: new Map(coSignerRoute ? [[generateLazyEntityId([coSignerId], 1n).toLowerCase(), {
+        runtimeId: coSignerRoute, runtimeSignerId: coSignerId, runtimeEncPubKey: '', lastUpdated: 1,
+      }]] : []) },
     } as unknown as RuntimeReplica, [{
       entityId: boardEntityId,
       signerId: coSignerId,
@@ -1511,7 +1514,7 @@ describe('runtime output routing', () => {
       resolveSoleLocalSignerForEntity: () => localSignerId,
       // The Entity-level route of a board hosted here is this runtime itself.
       resolveRuntimeIdForEntity: () => localRuntimeId,
-      resolveRuntimeIdForCrossJurisdictionEntity: () => coSignerRoute,
+      resolveRuntimeIdForCrossJurisdictionEntity: () => null,
     });
     const targets = (result: ReturnType<typeof plan>) => result.remoteOutputs.map(output => output.targetRuntimeId);
 

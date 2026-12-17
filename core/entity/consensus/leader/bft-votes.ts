@@ -229,7 +229,14 @@ export const validateEntityBftMessageShape = (value: unknown, context: string): 
     validateEntityBftQCShape(msg['qc'], `${context}.qc`);
     return;
   }
-  throw new FinancialDataCorruptionError(`${context}.kind must be vote or qc`);
+  if (kind === 'sync') {
+    validateString(msg['signerId'], `${context}.signerId`);
+    if (msg['ask'] !== undefined && msg['ask'] !== true) {
+      throw new FinancialDataCorruptionError(`${context}.ask must be true or absent`);
+    }
+    return;
+  }
+  throw new FinancialDataCorruptionError(`${context}.kind must be vote, qc or sync`);
 };
 
 export const cloneEntityBftVote = (vote: EntityBftVote): EntityBftVote => ({ ...vote });
@@ -255,10 +262,10 @@ export const projectCommittedLockedQC = (
   return cloneEntityBftQC(lockedQC);
 };
 
-export const cloneEntityBftMessage = (message: EntityBftMessage): EntityBftMessage =>
-  message.kind === 'vote'
-    ? { kind: 'vote', vote: cloneEntityBftVote(message.vote) }
-    : { kind: 'qc', qc: cloneEntityBftQC(message.qc) };
+export const cloneEntityBftMessage = (message: EntityBftMessage): EntityBftMessage => {
+  if (message.kind === 'vote') return { kind: 'vote', vote: cloneEntityBftVote(message.vote) };
+  return message.kind === 'qc' ? { kind: 'qc', qc: cloneEntityBftQC(message.qc) } : { ...message };
+};
 
 export const cloneEntityBftRoundState = (round: EntityBftRoundState): EntityBftRoundState => ({
   ...round,

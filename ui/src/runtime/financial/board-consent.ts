@@ -8,6 +8,7 @@ import {
   type Signer,
 } from 'ethers';
 import { isTronChainId } from '@xln/core/jurisdiction/adapter/chain-ids';
+import { isBoardName } from '@xln/core/runtime/registration/entity-creation/crypto';
 import {
   assertFormationNetwork,
   MAX_BOARD_DIRECTORS,
@@ -57,8 +58,7 @@ function boardDetails(draft: BoardConsentDraft) {
   assertFormationNetwork(chainId, directors.length);
   if (isTronChainId(chainId)) throw new Error('This network does not support registered entities.');
   const name = draft.name.trim();
-  if (!name || name.length > 256 || /[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(name))
-    throw new Error('Invalid entity name.');
+  if (!isBoardName(name)) throw new Error('Invalid entity name.');
   return {
     chainId,
     registry: address(draft.registry),

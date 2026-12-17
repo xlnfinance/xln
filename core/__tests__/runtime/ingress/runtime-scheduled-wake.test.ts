@@ -9,6 +9,7 @@ import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fi
 import { deriveEntityEncryptionPublicKey } from '../../../entity/auth/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { applyEntityInput } from '../../../entity/consensus/index';
+import { buildReplicaLeaderVoteBody } from '../../../entity/consensus/leader';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
 import {
   createEmptyEnv,
@@ -100,6 +101,8 @@ describe('runtime scheduled wake', () => {
   test('rejects an Entity frame timestamp regression before applying transactions', async () => {
     const proposer = signerId('30');
     const state = makeState(entityId('20'), proposer, 2_000);
+    state.height = 1;
+    state.prevFrameHash = `0x${'20'.repeat(32)}`;
     const env = createEmptyEnv('entity-frame-timestamp-regression');
     env.state.timestamp = 2_100;
 
@@ -107,7 +110,7 @@ describe('runtime scheduled wake', () => {
       'ENTITY_FRAME_TIMESTAMP_REGRESSION:previous=2000:proposed=1999',
     );
     expect(state.timestamp).toBe(2_000);
-    expect(state.height).toBe(0);
+    expect(state.height).toBe(1);
   });
 
   test('a pending account frame schedules no automatic resend or unrelated hub wake', () => {
@@ -339,6 +342,36 @@ describe('runtime scheduled wake', () => {
     expect(inputs).toHaveLength(1);
     expect(inputs[0]).toMatchObject({ entityId: id, signerId: proposer });
     expect(inputs[0]?.entityTxs[0]?.data.jobs).toEqual([{ kind: 'hook', id: 'watchdog:due', dueAt: 9_000 }]);
+  });
+
+  test('a board votes out a silent leader only when the others can commit without it', () => {
+    const now = 10_000_000;
+    const [leader, follower, third] = [signerId('41'), signerId('42'), signerId('43')];
+    const board = (validators: string[], signer: string): EntityReplica => {
+      const replica = makeReplica(makeState(entityId('31'), leader, 1), signer, signer === leader);
+      replica.state.config.validators = validators;
+      replica.state.config.threshold = 2n;
+      replica.state.config.shares = Object.fromEntries(validators.map(validator => [validator, 1n]));
+      replica.mempool = [{ type: 'chat', data: { from: signer, message: 'waits for the board' } }];
+      return replica;
+    };
+    const votesAgainstLeader = (replica: EntityReplica) => {
+      const env = createEmptyEnv('leader-timeout-policy');
+      env.state.timestamp = now;
+      env.state.eReplicas.set(`${replica.entityId}:${replica.signerId}`, replica);
+      return createDueScheduledWakeInputs(env, now).filter(input => input.leaderTimeoutVote).length;
+    };
+    expect(votesAgainstLeader(board([leader, follower], follower))).toBe(0);
+    expect(votesAgainstLeader(board([leader, follower, third], follower))).toBe(1);
+
+    // A leader never starts this. It follows a seat that gave up on this very view.
+    const leading = board([leader, follower, third], leader);
+    expect(votesAgainstLeader(leading)).toBe(0);
+    const given = { ...buildReplicaLeaderVoteBody(leading), voterId: follower, signature: '0x' };
+    leading.leaderVotes = new Map([[follower, { ...given, fromView: 7, toView: 8 }]]);
+    expect(votesAgainstLeader(leading)).toBe(0);
+    leading.leaderVotes = new Map([[follower, given]]);
+    expect(votesAgainstLeader(leading)).toBe(1);
   });
 
   test('rejects a scheduled wake forged through external ingress', () => {

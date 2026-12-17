@@ -8,6 +8,7 @@ import {
   hasReadyCommittedJOutbox,
   makeJSubmitResultRuntimeTx,
   registerPendingCommittedJOutbox,
+  isBoardInputFenced,
 } from '../../../../runtime/j-submit/j-submit-state';
 import { J_SUBMIT_RESULT_FINGERPRINT_LIMIT } from '../../../../runtime/j-submit/j-submit-result';
 import { collectDueJSubmitRuntimeTxs } from '../../../../runtime/j-submit/j-submit-scheduler';
@@ -25,6 +26,9 @@ import {
   signerId,
 } from '../../../fixtures/jurisdiction/j-submit-durability-fixture';
 import { ensureRuntimeInfrastructure } from '../../../../runtime/envelope/replica-envelope';
+import { setRuntimeDeliveryReady } from '../../../../runtime/envelope/p2p-lifecycle';
+import { runCommittedRuntimeEffects } from '../../../../runtime/frame/lifecycle/post-commit';
+import { replicaDrainStatus } from '../../../../jurisdiction/adapter/operations/backlog-drain-status';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { JAdapter } from '../../../../jurisdiction/adapter/types';
 
@@ -187,6 +191,52 @@ describe('durable validator-local J submit state', () => {
     await applyRuntimeTx(env, queued[0]!, { isReplay: true });
     expect(replica.jSubmitState?.lastResultOutcome).toBe('eventBarrier');
     expect(collectDueJSubmitRuntimeTxs(env, env.state.timestamp)).toHaveLength(1);
+  });
+
+  test('a reopened wallet works while its 2-of-2 board waits for the other device before it submits', async () => {
+    const { env, replica, jOutbox } = await commitAttempt();
+    const { state } = replica;
+    state.height = 1;
+    state.config = { ...state.config, threshold: 2n, validators: [signerId, `0x${'42'.repeat(20)}`],
+      shares: { [signerId]: 1n, [`0x${'42'.repeat(20)}`]: 1n } };
+    // While the wallet was closed the chain changed the reserve that this batch spends.
+    const observe = (...heights: number[]) => {
+      replica.jHistory = { scannedThroughHeight: 20, eventBlocks: new Map(heights.map(height => [height, {}])) } as never;
+    };
+    state.lastFinalizedJHeight = 10;
+    observe(12);
+    let submitted: string[] = [];
+    installSubmitAdapter(env, {
+      pollNow: async () => {},
+      submitTx: async ({ type }: { type: string }) => { submitted.push(type); return { success: true, events: [] }; },
+    } as never);
+    const commitFrame = (outbox: typeof jOutbox) => runCommittedRuntimeEffects(env, {
+      appliedInput: undefined, changedEntityIds: new Set(), jOutbox: outbox, queuedJSubmitRetries: [],
+      outputPlan: { localOutputs: [], remoteOutputs: [] } as never, routing: { ensureRuntimeInfrastructure, getP2P: () => null } as never,
+    }, { mark: () => {}, metrics: {} } as never, { reconcileRuntimeInfraEffects: async () => {}, enqueueRuntimeInputs: () => {} });
+
+    expect(replicaDrainStatus(`${entityId}:${signerId}`, replica, env).pendingDueFinality).toBe(false);
+    setRuntimeDeliveryReady(env, false);
+    await commitFrame(jOutbox);
+    setRuntimeDeliveryReady(env, true);
+    await commitFrame(jOutbox);
+    expect(submitted).toEqual([]);
+    // Nothing spins while the other device is away, and another Entity in this wallet is not held.
+    expect(hasReadyCommittedJOutbox(env)).toBe(false);
+    const personal = structuredClone(jOutbox);
+    personal[0]!.jTxs[0]!.entityId = `0x${'32'.repeat(32)}`;
+    expect(isBoardInputFenced(env, personal[0]!)).toBe(false);
+    const maintenance = [{ jurisdictionName, jTxs: [{ type: 'debtEnforcement', entityId, data: {} }] }] as never;
+    await commitFrame(maintenance);
+    expect(submitted).toEqual(['debtEnforcement']);
+
+    // The joint frame finalizes that history. A later stranger's deposit does not close the fence again.
+    submitted = [];
+    state.lastFinalizedJHeight = 12;
+    observe(15);
+    expect(hasReadyCommittedJOutbox(env)).toBe(true);
+    await commitFrame(jOutbox);
+    expect(submitted).toEqual(['batch']);
   });
 
   test('an in-flight preparation alone owns its attempt result, even behind an event barrier', async () => {

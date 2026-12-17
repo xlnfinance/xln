@@ -1,5 +1,6 @@
 import type { RuntimeReplica, RoutedEntityInput } from '../types';
 import { hasEntityCommitCertificate } from '../../entity/auth/signatures';
+import type { EntityBftMessage } from '../../entity/types';
 import { normalizeRuntimeId } from '../../protocol/identity/runtime-id';
 import { txFingerprint } from '../../protocol/state/tx-multiset';
 import { safeStringify } from '../../protocol/serialization';
@@ -152,6 +153,16 @@ export const accountProposalSettledBySender = (env: RuntimeReplica, output: Rout
   });
 };
 
+const bftMessageKey = (message: EntityBftMessage): string => {
+  if (message.kind === 'sync') return `s:${message.signerId.toLowerCase()}`;
+  if (message.kind === 'vote') {
+    const { phase, height, view, voterId, frameHash } = message.vote;
+    return `v:${phase}:${height}:${view}:${voterId.toLowerCase()}:${frameHash.toLowerCase()}`;
+  }
+  const { phase, height, view, frameHash, votes } = message.qc;
+  return `q:${phase}:${height}:${view}:${frameHash.toLowerCase()}:${[...votes.keys()].map(v => v.toLowerCase()).sort().join(',')}`;
+};
+
 /** Dedup/merge key for one split routed output: route + exact payload kind. */
 export const buildRouteOutputKey = (output: RoutedEntityInput): string => {
   const accountProposalIdentity = accountProposalOutputIdentity(output);
@@ -163,7 +174,7 @@ export const buildRouteOutputKey = (output: RoutedEntityInput): string => {
     `|${output.proposedFrame ? `${output.proposedFrame.height}:${output.proposedFrame.hash}` : ''}` +
     `|${precommit ? `${precommit.height}:${precommit.frameHash}:${[...(output.hashPrecommits?.keys() ?? [])].sort().join(',')}` : ''}` +
     `|${output.leaderTimeoutVote ? `${output.leaderTimeoutVote.voterId.toLowerCase()}:${hashEntityLeaderVoteBody(output.leaderTimeoutVote)}` : ''}` +
-    `|${output.bftMessage ? (output.bftMessage.kind === 'vote' ? `v:${output.bftMessage.vote.phase}:${output.bftMessage.vote.height}:${output.bftMessage.vote.view}:${output.bftMessage.vote.voterId.toLowerCase()}:${output.bftMessage.vote.frameHash.toLowerCase()}` : `q:${output.bftMessage.qc.phase}:${output.bftMessage.qc.height}:${output.bftMessage.qc.view}:${output.bftMessage.qc.frameHash.toLowerCase()}:${[...output.bftMessage.qc.votes.keys()].map(v => v.toLowerCase()).sort().join(',')}`) : ''}` +
+    `|${output.bftMessage ? bftMessageKey(output.bftMessage) : ''}` +
     `|${[...(output.jPrefixAttestations?.keys() ?? [])].sort().join(',')}` +
     `|${(output.entityTxs || []).map(tx => txFingerprint(tx)).join('\u0001')}`;
 };

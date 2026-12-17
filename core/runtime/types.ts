@@ -538,6 +538,8 @@ interface RuntimeInfrastructure {
   offerBatchClock?: { admitted: number; firstEnqueuedAtMs: number };
   /** Process-local ingress fence owned by startup/catchup, never WAL State. */
   entityInputsReady?: boolean;
+  /** Boards the open fence could not wait for, with the chain height each must finalize first. */
+  boardsBehindChain?: ReadonlyMap<string, number>;
   /** Ephemeral keys owned by the active storage writer; never persisted. */
   storageReplicaMetaKeys?: Set<string>;
   scheduledWakeIndex?: {

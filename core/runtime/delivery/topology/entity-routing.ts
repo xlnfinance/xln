@@ -21,6 +21,7 @@ import { cloneCrossJurisdictionRoute } from '../../../extensions/cross-j';
 import { validatePreparedCrossJurisdictionRoute } from '../../../extensions/cross-j/prepared-route';
 import { assertRuntimeEntityInputsEnvelopeSource } from '../../admit/entity-input-envelope-auth.ts';
 import { traceAccountDeliveryHop } from '../../../support/performance/account-delivery-trace';
+import { resolveBoardSeatRuntimeId } from './board-seat.ts';
 import { assertCrossJLocalOwnerCohort, assertInboundCrossJRuntimeTopology } from './cross-j-topology.ts';
 
 type RuntimeLifecycleState = NonNullable<RuntimeReplica['infrastructure']>;
@@ -1544,6 +1545,16 @@ const validateInboundP2PEntityInput = (
       fromRuntimeId: from,
       entityId: input.entityId,
       txTypes: context.txTypes,
+    }, context);
+  }
+
+  // A seat may ask only for itself, and only its own order to ask stays on its device.
+  const sync = input.bftMessage?.kind === 'sync' ? input.bftMessage : undefined;
+  if (sync && (sync.ask || resolveBoardSeatRuntimeId(env, sync.signerId) !== normalizeRuntimeId(from))) {
+    return rejectUnavailableInboundTarget(env, input, 'INBOUND_BOARD_SYNC_SEAT_MISMATCH', {
+      fromRuntimeId: from,
+      entityId: input.entityId,
+      signerId: sync.signerId,
     }, context);
   }
 

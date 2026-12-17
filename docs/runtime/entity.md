@@ -31,13 +31,27 @@ Validators never sign proposer-supplied secondary hashes blindly. Local replay m
 
 Registration chooses the signers. A registered organization may have one signer. A two-device board uses two independent BrainVaults, one vote each and a threshold of two. Advanced boards assign weights explicitly. The same board editor is used for changes in Ownership.
 
-Before registration the creator collects a short-lived [seat consent](../../ui/src/runtime/financial/board-consent.ts) from every other signer. The QR carries public board details or a signature. Consent is checked by the wallet. It cannot authorize a payment, change the charter or certify a frame. A registered two-device board must stay unfunded until its first frame has a real quorum.
+Before registration the creator collects a short-lived [seat consent](../../ui/src/runtime/financial/board-consent.ts) from every other signer. The QR carries public board details or a signature. Consent is checked by the wallet. It cannot authorize a payment, change the charter or certify a frame. A registered two-device board must stay unfunded until both devices have signed its first frame.
 
 The creator derives a separate initial encryption seed for each new numbered registration, including 1/1 in both wallets. Existing registrations retain their original seeds. Its scope includes the registry, chain, name, ordered seats, weights and threshold. Renewing an invitation preserves the registration intent. The Runtime stores this input for replay, derives the Entity key with the assigned ID and includes it in encrypted recovery. The creator’s signing key stays local.
 
+### Connecting the other devices
+
+After registration the creator opens Connect devices and shows one [invitation](../../core/runtime/registration/entity-creation/board-invitation.ts) per seat. It is signed by the creator and carries the initial Entity secret sealed to the Runtime that the invited signer published for itself. That device rebuilds the board from its own certified chain evidence, compares it with the signed digest, opens the secret and checks the derived public key. It then joins at Entity height 0. No other secret leaves the creator's device.
+
+Limits on testnet:
+
+- Connect every device before the board signs its first frame. A device cannot join later, because Entity state is not transferred between Runtimes.
+- The invited wallet must have existed when the registration block was mined. A newer wallet has no local evidence of that registration and refuses the invitation.
+- A 2-of-2 board stops while either device is away. The other Entities of that wallet keep working.
+- A board with spare seats goes on without an absent device, but a device that misses two frames cannot catch up and stops voting.
+- Counterparties reach a board through its first seat. While that device is away, incoming Account messages wait for it.
+- The invitation exposes the Entity secret to whoever holds the invited wallet's keys. Every member can read what the organization receives.
+- The passphrase alone does not restore an organization. Save a new encrypted wallet backup after joining.
+
 ### Manual key rotation proposal
 
-Cross-device signing and rotation are pending. Do not send a personal vault, a Runtime snapshot or a plaintext Entity secret to another signer.
+Rotation is pending. Do not send a personal vault, a Runtime snapshot or a plaintext Entity secret to another signer.
 
 1. Each incoming device proves control of a signing address and binds its own encryption public key to it. Before a first joint frame the devices must also agree on the same registration and initial public key.
 2. For a change, an authorized member generates a fresh Entity secret locally. Deliver it separately to each retained device in an authenticated encrypted envelope. Each device checks the derived public key and confirms receipt. Bind confirmations to the network, registry, Entity ID, current board epoch, previous key, next key and activation height.

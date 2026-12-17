@@ -242,11 +242,68 @@ async function approveOnPhone(phone: Page, request: string, name: string) {
   return signature.inputValue();
 }
 
+async function unlock(page: Page, passphrase: string) {
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+}
+
+async function openOrganization(page: Page, entityId: string) {
+  await page.getByTestId('entity-switcher-trigger').click();
+  await page.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${entityId}"]`).click();
+}
+
+/** The organizer shows one sealed invitation; the phone scans it and joins with its own wallet. */
+async function connectDevice(page: Page, phone: Page, entityId: string, name: string) {
+  await page.getByTestId('quorum-pending').getByRole('link', { name: 'Connect devices' }).click();
+  await page.getByTestId('board-device-connect').click();
+  const code = page.getByAltText('Device invitation');
+  await expect(code).toBeVisible({ timeout: 15_000 });
+  // The phone still shows its paid invoice, where a flow hides the main navigation.
+  await phone.getByTestId('back').click();
+  await openOwnership(phone);
+  const form = phone.getByTestId('entity-formation');
+  await form.locator(':scope > summary').click();
+  const join = form.getByTestId('board-join');
+  await join.locator(':scope > summary').click();
+  await scanQr(code, join);
+  const review = join.getByTestId('board-device-review');
+  await expect(review).toContainText(name, { timeout: 15_000 });
+  await expect(review).toContainText('Required voting weight · 2');
+  await review.getByTestId('board-device-join').click();
+  await expect(review).toContainText('This device is connected');
+  await expect(review).toContainText('Save a new encrypted wallet backup');
+  await review.getByTestId('board-device-open').click();
+  expect((await readWalletIdentity(phone)).entityId).toBe(entityId);
+}
+
+/** One device proposes and the other approves: the decision needs both keys. */
+async function decideTogether(proposer: Page, approver: Page, statement: string) {
+  const room = proposer.getByTestId('boardroom-panel');
+  await expect(room.getByTestId('boardroom-resolution-input')).toBeVisible({ timeout: 20_000 });
+  await room.getByTestId('boardroom-resolution-input').fill(statement);
+  await room.getByTestId('boardroom-propose-resolution').click();
+  const open = approver.getByTestId('boardroom-proposal-row').filter({ hasText: statement });
+  await expect(open).toBeVisible({ timeout: 20_000 });
+  await expect(proposer.getByTestId('boardroom-proposal-row')).toContainText('Your vote: YES');
+  await open.getByTestId('vote-yes').click();
+  for (const device of [proposer, approver]) {
+    await expect(device.getByTestId('boardroom-proposal-row')).toHaveCount(0, { timeout: 20_000 });
+  }
+}
+
+/** What one device has committed for the board: both devices must hold the same frame. */
+const boardHead = (page: Page, entityId: string) => page.evaluate(id => {
+  const env = (window as Window & { __xln?: { env: () => RuntimeReplica | null } }).__xln?.env();
+  const state = [...env?.state.eReplicas.values() ?? []].find(entry => entry.entityId === id)?.state;
+  return state && { height: state.height, hash: state.prevFrameHash, reserve: String(state.reserves.get(1) ?? 0n) };
+}, entityId);
+
 test(
-  'two independent BrainVaults form a registered 2-of-2 board that cannot act on one device alone',
+  'two independent BrainVaults form a registered 2-of-2 board and sign together',
   { tag: '@functional' },
   async ({ browser, page, baseURL }, testInfo) => {
-    test.setTimeout(60_000);
+    test.setTimeout(150_000);
     if (!baseURL) throw new Error('COMPANY_TESTNET_URL_MISSING');
     const phone = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 } });
     const errors: string[] = [];
@@ -374,9 +431,7 @@ test(
       expect(deposit.ok(), await deposit.text()).toBe(true);
       await expect.poll(() => unsignedBoardEvents(page, entityId), { timeout: 10_000 }).toContain('ReserveUpdated');
       await page.reload();
-      await page.getByRole('button', { name: 'Continue', exact: true }).click();
-      await page.getByLabel('Passphrase', { exact: true }).fill(mac.passphrase);
-      await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+      await unlock(page, mac.passphrase);
       await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId, { timeout: 12_000 });
       expect((await readWalletIdentity(page)).runtimeId).toBe(mac.runtimeId);
       const faucet = page.getByTestId('home-faucet');
@@ -394,10 +449,71 @@ test(
       await expect(page.getByTestId('payment-notification')).toContainText('Paid 5 USDC');
       await expect(phone.getByTestId('receive-paid')).toContainText('Paid 5.00 USDC');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
-      await page.getByTestId('entity-switcher-trigger').click();
-      await page.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${entityId}"]`).click();
+      await openOrganization(page, entityId);
       await expect(selected).toHaveAttribute('data-entity-id', entityId);
       expect(await unsignedBoardEvents(page, entityId)).toEqual(expect.arrayContaining(['EntityRegistered', 'ReserveUpdated']));
+
+      await connectDevice(page, phone, entityId, name);
+      await decideTogether(page, phone, 'Open the first hub account');
+      await decideTogether(phone, page, 'Appoint an auditor');
+      await expect.poll(async () => (await boardHead(page, entityId))?.reserve).toBe('1000000');
+      await expect.poll(async () => JSON.stringify(await boardHead(phone, entityId)))
+        .toBe(JSON.stringify(await boardHead(page, entityId)));
+      await page.screenshot({ path: testInfo.outputPath('dual-ready.png'), fullPage: true });
+      await phone.screenshot({ path: testInfo.outputPath('dual-ready-phone.png'), fullPage: true });
+
+      // One device leaves. New chain history for the board must not hold the other wallet on reopen.
+      await phone.goto('about:blank');
+      const later = await page.request.post('/api/faucet/reserve', { data: { userEntityId: entityId, tokenId: 1, amount: '1' } });
+      expect(later.ok(), await later.text()).toBe(true);
+      await expect.poll(() => unsignedBoardEvents(page, entityId), { timeout: 15_000 }).toContain('ReserveUpdated');
+      await page.goto('/');
+      await unlock(page, mac.passphrase);
+      await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId, { timeout: 12_000 });
+      await expect(page.getByTestId('home-pay')).toBeEnabled({ timeout: 10_000 });
+      // It returns, and both sign again.
+      await phone.goto('/');
+      await unlock(phone, mobile.passphrase);
+      await expect(phone.getByTestId('home-entity-id')).toHaveText(mobile.entityId, { timeout: 12_000 });
+      for (const device of [page, phone]) {
+        await openOrganization(device, entityId);
+        await openOwnership(device);
+      }
+      await decideTogether(phone, page, 'Approve the first budget');
+      await expect.poll(async () => (await boardHead(phone, entityId))?.reserve).toBe('2000000');
+
+      // Off-chain money: the hub's messages reach the board's first seat, and every Account frame needs both keys.
+      await page.getByTestId('nav-home').locator('visible=true').first().click();
+      await page.getByTestId('home-open-account').click();
+      const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
+      await sheet.locator('.picker-option').filter({ has: page.locator('.chip.hub') }).first().click();
+      await sheet.getByTestId('open-account-credit').fill('500');
+      await sheet.getByTestId('open-account-submit').click();
+      await expect(sheet).toBeHidden({ timeout: 15_000 });
+      const account = phone.getByTestId('boardroom-proposal-row');
+      await expect(account).toHaveCount(1, { timeout: 20_000 });
+      await expect(page.getByTestId('account-row')).toHaveCount(0);
+      await account.getByTestId('vote-yes').click();
+      await phone.getByTestId('nav-home').locator('visible=true').first().click();
+      await expect(page.getByTestId('account-row')).toHaveCount(1, { timeout: 20_000 });
+      await expect(phone.getByTestId('account-row')).toHaveCount(1, { timeout: 20_000 });
+      await page.getByTestId('home-faucet').click();
+      await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });
+      // The company pays: one member drafts, the other approves.
+      await page.getByTestId('home-pay').click();
+      await page.getByTestId('pay-to').fill(mobile.entityId);
+      await page.getByTestId('pay-amount').fill('5');
+      await page.getByTestId('pay-submit').click();
+      await openOwnership(phone);
+      await expect(account).toHaveCount(1, { timeout: 20_000 });
+      await account.getByTestId('vote-yes').click();
+      await phone.getByTestId('nav-home').locator('visible=true').first().click();
+      // 2 in reserve and 100 in the Account, minus 5 and the fee of one or two hubs on the way.
+      for (const device of [page, phone]) {
+        await expect(device.getByTestId('token-net-USDC')).toHaveText(/^96\.99999/, { timeout: 20_000 });
+      }
+      await expect.poll(async () => JSON.stringify(await boardHead(phone, entityId)), { timeout: 20_000 })
+        .toBe(JSON.stringify(await boardHead(page, entityId)));
       expect(errors).toEqual([]);
     } finally {
       await phone.close();

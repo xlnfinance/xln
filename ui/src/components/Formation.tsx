@@ -96,8 +96,8 @@ function BoardForm({
         <p className="note">Save a new encrypted wallet backup. Your passphrase alone cannot restore this organization.</p>
         {waiting && (
           <p className="note" data-testid="formation-pending">
-            Waiting for quorum. Registration records the board. It does not connect the other signers. Do not fund this
-            entity.
+            Waiting for quorum. Open governance and connect the other signers’ devices. Fund this organization only after
+            the board is ready.
           </p>
         )}
         {result.imported && (
@@ -247,8 +247,8 @@ function BoardForm({
             <Charter />
             {directors.length > 1 && (
               <p className="note st-dispute">
-                Testnet board registration only. This wallet cannot connect a second signer yet. Keep this entity
-                unfunded.
+                Testnet only. After registration, connect every signer’s device before the board signs for the first time.
+                A device cannot join later.
               </p>
             )}
             {valid && directors.length > 1 && name.trim() && (

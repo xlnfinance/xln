@@ -94,6 +94,7 @@ import { createAccountConsensusContext } from '../../account/account-consensus-c
 import { getEntityFrameTxByteBudgetError } from '../frame';
 import { invalidateEntityAccountCommitment } from '../state-root';
 import type { ApplyEntityTxsInOrderContext } from './application-types';
+import { earliestNextFrameTimestamp } from './lineage';
 import { validateEntityInfraContext } from './infra-context-validation';
 import { filterEntityFrameBroadcastContinuations } from '../j-prefix/broadcast-continuation';
 import { releasedSamePairs } from '../../tx/handlers/account/orderbook/same/ack-resume';
@@ -1178,7 +1179,7 @@ const initializeEntityFrameState = (
   if (!Number.isSafeInteger(timestamp) || timestamp < 0) {
     throw new Error(`ENTITY_FRAME_TIMESTAMP_INVALID:${String(timestamp)}`);
   }
-  if (timestamp < state.timestamp) {
+  if (timestamp < earliestNextFrameTimestamp(state)) {
     throw new Error(`ENTITY_FRAME_TIMESTAMP_REGRESSION:previous=${state.timestamp}:` + `proposed=${timestamp}`);
   }
   state.timestamp = timestamp;

@@ -71,9 +71,14 @@ const logSuppressedEntityMempoolWake = (replica: EntityReplica, reason: string):
   });
 };
 
-const entityMempoolNeedsWake = (replica: EntityReplica): boolean => {
+/**
+ * Work that cannot start a frame now must not wake the Runtime: each pass would change nothing and leave
+ * no turn for the network that brings the missing vote.
+ */
+const replicaNeedsWake = (replica: EntityReplica, accountWork: boolean): boolean => {
   if (!isEntityActiveLeader(replica)) return false;
   const hasWork =
+    accountWork ||
     replica.mempool.length > 0 ||
     Boolean(
       replica.jPrefixRound?.certificate &&
@@ -115,8 +120,10 @@ export const collectReplicaMempoolWakeInputs = (env: RuntimeReplica): ReplicaMem
   for (const replica of env.state.eReplicas.values()) {
     const ids = replicaWakeIds(replica);
     if (!ids) continue;
-    if (entityMempoolNeedsWake(replica)) entityInputs.push({ ...ids, entityTxs: [] });
-    if (hasProposableAccount(env, replica.state)) accountInputs.push({ ...ids, entityTxs: [] });
+    if (replicaNeedsWake(replica, false)) entityInputs.push({ ...ids, entityTxs: [] });
+    if (hasProposableAccount(env, replica.state) && replicaNeedsWake(replica, true)) {
+      accountInputs.push({ ...ids, entityTxs: [] });
+    }
   }
   return { entityInputs, accountInputs };
 };

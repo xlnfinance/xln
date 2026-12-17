@@ -74,7 +74,7 @@
 .charter-guide summary, .board-invite summary { color: var(--accent); cursor: pointer; font-size: 14px; }
 .board-review, .board-transfer { display: grid; gap: 10px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
 .board-review { margin-top: 14px; }
-.board-transfer img { width: min(100%, 280px); height: auto; border-radius: 10px; margin-inline: auto; }
+.board-transfer img { width: min(100%, 340px); height: auto; border-radius: 10px; margin-inline: auto; }
 .board-review .hash, .board-invite .hash { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 .board-review textarea, .board-invite textarea { min-width: 0; font-size: 12px; }
 .formation-preview > .st-dispute { color: var(--ink); border-left: 3px solid var(--debt); padding-left: 10px; }

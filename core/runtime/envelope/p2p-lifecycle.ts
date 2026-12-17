@@ -21,6 +21,9 @@ import { ensureRuntimeInfrastructure } from './replica-envelope';
 import { notifyRuntimeStateChanged } from '../frame/notifications';
 import { requestRuntimeLoopWake } from '../mempool/input-queue';
 import { enqueuePeerReadyProposeAccountsNow } from '../mempool/propose-accounts-now';
+import { collectBoardsBehindChain } from '../j-submit/j-submit-state';
+import { enqueuePeerReadyBoardSync } from '../delivery/topology/board-sync';
+import { remoteBoardSeatEntityIds } from '../delivery/topology/board-seat';
 
 export type { P2PConfig } from '../../node/network/p2p/p2p';
 
@@ -77,6 +80,7 @@ const prepareCommittedPeerRoutes = (env: RuntimeReplica): void => {
   // inbound delivery, and a browser must dial the Hub before the Hub can send.
   for (const replica of env.state.eReplicas.values()) {
     for (const counterpartyId of replica.state.accounts.keys()) targets.add(counterpartyId);
+    for (const seatEntityId of remoteBoardSeatEntityIds(env, replica)) targets.add(seatEntityId);
   }
   for (const entityId of targets) p2p.prepareEntityRoutes([entityId]);
 };
@@ -84,6 +88,8 @@ const prepareCommittedPeerRoutes = (env: RuntimeReplica): void => {
 /** The startup owner opens this fence after its local J-catchup barrier. */
 export const setRuntimeDeliveryReady = (env: RuntimeReplica, ready: boolean): void => {
   const state = ensureRuntimeInfrastructure(env);
+  if (!ready) delete state.boardsBehindChain;
+  else if (state.entityInputsReady === false) state.boardsBehindChain = collectBoardsBehindChain(env);
   state.entityInputsReady = ready;
   // Delivery opens only once every held inbound entity input reached the mempool.
   let deliverable = ready;
@@ -280,6 +286,7 @@ export const startRuntimeP2P = (
   // visible re-emission, never a silent transport resend.
   state.p2p.onDeliveryReadyChange((peerRuntimeId, ready) => {
     enqueuePeerReadyProposeAccountsNow(env, peerRuntimeId, ready);
+    enqueuePeerReadyBoardSync(env, peerRuntimeId, ready);
     requestRuntimeLoopWake(env);
   });
   state.observeOnlineEntityIds = entityIds => {

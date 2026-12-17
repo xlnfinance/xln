@@ -162,7 +162,8 @@ test('commitment encoding of 100 fat frames is digest-only', async () => {
 test('AccountInput is raw-only and can never regain an outer certified envelope', async () => {
   const tx = frameInput(await makeFrame('raw-only'));
   const output = { entityId: ENTITY, signerId: '0xsigner', entityTxs: [tx] };
-  expect(materializeCommittedEntityOutputs([output], PEER, {} as never, false)).toEqual([output]);
-  expect(() => materializeCommittedEntityOutputs([output], ENTITY, {} as never, false))
+  expect(materializeCommittedEntityOutputs([output], PEER, '0xsigner', true)).toEqual([output]);
+  expect(materializeCommittedEntityOutputs([output], PEER, '0xsigner', false)).toEqual([]);
+  expect(() => materializeCommittedEntityOutputs([output], ENTITY, '0xsigner', true))
     .toThrow('ACCOUNT_OUTPUT_SOURCE_MISMATCH');
 });

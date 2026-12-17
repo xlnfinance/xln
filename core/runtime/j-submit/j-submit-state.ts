@@ -4,6 +4,7 @@ import type { RuntimeReplica, RuntimeTx } from '../types';
 import type { JInput } from '../../jurisdiction/machine/input';
 import type { JTx } from '../../types/jurisdiction-runtime';
 import { keccak256, toUtf8Bytes } from 'ethers';
+import { needsAnotherDevice } from '../../jurisdiction/adapter/operations/backlog-drain-status';
 import { batchOpCount, cloneJBatch } from '../../jurisdiction/machine/batch';
 import { safeStringify } from '../../protocol/serialization';
 import { getWallClockMs } from '../../support/time';
@@ -32,6 +33,36 @@ type DurableAttempt =
   | NonNullable<BatchJTx['data']['runtimeSubmitAttempt']>
   | NonNullable<ActionJTx['data']['runtimeSubmitAttempt']>
   | NonNullable<GovernanceJTx['data']['runtimeSubmitAttempt']>;
+
+/**
+ * The j-catchup fence opens once every Entity that this device can finalize alone has done so.
+ * A board that needs another device cannot promise that, and waiting for it would keep the whole
+ * wallet closed. The fence then stays up for that board only: chain submissions it has already
+ * committed wait until it finalizes the history that was known when the wallet opened. History
+ * that arrives later does not extend the wait, or a stranger's deposits could hold back a dispute.
+ */
+export const collectBoardsBehindChain = (env: RuntimeReplica): Map<string, number> => {
+  const behind = new Map<string, number>();
+  for (const replica of env.state.eReplicas.values()) {
+    const { entityId, jHistory, state } = replica;
+    if (!jHistory || !needsAnotherDevice(env, replica)) continue;
+    const due = [...jHistory.eventBlocks.keys()]
+      .filter(height => height > state.lastFinalizedJHeight && height <= jHistory.scannedThroughHeight);
+    if (due.length > 0) behind.set(entityId.toLowerCase(), Math.max(...due, behind.get(entityId.toLowerCase()) ?? 0));
+  }
+  return behind;
+};
+
+export const isBoardInputFenced = (env: RuntimeReplica, { jTxs }: JInput): boolean => {
+  const behind = env.infrastructure?.boardsBehindChain;
+  if (!behind?.size) return false;
+  return jTxs.some(({ entityId }) => {
+    const id = entityId.toLowerCase();
+    const knownHeight = behind.get(id);
+    return knownHeight !== undefined && ![...env.state.eReplicas.values()].some(replica =>
+      replica.entityId.toLowerCase() === id && replica.state.lastFinalizedJHeight >= knownHeight);
+  });
+};
 
 const LOCAL_J_SUBMIT_RUNTIME_TX = Symbol.for('xln.runtime.j-submit.local');
 
@@ -213,6 +244,7 @@ export const jSubmitDueClockMs = (env: RuntimeReplica): number =>
 export const hasReadyCommittedJOutbox = (env: RuntimeReplica): boolean => {
   const now = jSubmitDueClockMs(env);
   for (const input of env.infrastructure?.pendingCommittedJOutbox ?? []) {
+    if (isBoardInputFenced(env, input)) continue;
     for (const tx of input.jTxs) {
       if (completedJSubmitAttempt(env, tx) || hasInFlightJPreparation(env, tx)) continue;
       if (!isGovernanceJTx(tx) || governanceAttemptIsDue(tx, now)) return true;

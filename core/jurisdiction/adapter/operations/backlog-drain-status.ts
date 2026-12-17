@@ -100,16 +100,13 @@ export const relevantReplicas = (
   .sort(([left], [right]) => left.localeCompare(right));
 
 /**
- * A board without a committed frame owns no Account, finalized reserve or chain
- * submission, so the j-catchup fence protects nothing there. Behind the fence
- * inbound votes are held and leader timers are off: when such a board needs another
- * device, or is between two leaders, waiting never ends and keeps every Entity in
- * this wallet closed. Its chain history stays due for the first joint frame.
- * An active board still waits: releasing one safely needs a fence per Entity.
+ * Behind the j-catchup fence inbound votes are held and leader timers are off. When a board
+ * needs another device, or is between two leaders, waiting for it would never end and would keep
+ * every Entity in this wallet closed. Its chain history stays due and comes first in its next
+ * joint frame; its own committed submissions stay behind a fence of their own (j-submit-state.ts).
  */
-const awaitsFirstJointFrame = (env: RuntimeReplica, replica: EntityReplica): boolean => {
+export const needsAnotherDevice = (env: RuntimeReplica, replica: EntityReplica): boolean => {
   const { state } = replica;
-  if (state.height !== 0) return false;
   const id = replica.entityId.toLowerCase();
   const seats = state.config.validators.flatMap(signerId => env.state.eReplicas.get(`${id}:${signerId.toLowerCase()}`) ?? []);
   const leader = getEntityLeaderState(state).activeValidatorId;
@@ -123,7 +120,7 @@ const hasPendingDueFinality = (
   replica: EntityReplica,
   entityFinalizedThrough: number,
 ): boolean => {
-  if (awaitsFirstJointFrame(env, replica)) return false;
+  if (needsAnotherDevice(env, replica)) return false;
   const certifiedThrough = replica.jPrefixRound?.certificate?.selected.scannedThroughHeight ?? 0;
   // A quorum-certified prefix is already authorized work. Catch-up may split
   // it across many bounded Entity frames, but the drain must not stop on a

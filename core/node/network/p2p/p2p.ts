@@ -70,6 +70,7 @@ import {
   assertRuntimeEntityInputsEnvelopeSource,
   signRuntimeEntityInputsEnvelope,
 } from '../../../runtime/admit/entity-input-envelope-auth.ts';
+import { remoteBoardSeatEntityIds } from '../../../runtime/delivery/topology/board-seat';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../protocol/boundary-validation';
 import {
   decodeJurisdictionGossipAnnouncement,
@@ -94,10 +95,15 @@ export const reportRelayClientError = (
   error: Error,
   closeSession: () => void = () => undefined,
 ): void => {
-  // One sender delivering a corrupted/undecryptable envelope OR one offline
-  // counterparty returning P2P_REMOTE_REJECTED over the shared relay must never
-  // tear down the receiver's/sender's shared relay connection for all honest peers.
+  // One corrupted envelope or one P2P_REMOTE_REJECTED over the shared relay must
+  // never tear down that connection for all honest peers.
   const errorCode = getErrorCode(error);
+  if (errorCode === 'P2P_RECIPIENT_OFFLINE') {
+    // Nobody did anything wrong: the other device is closed. Its next readiness edge repeats
+    // what Account and board consensus still hold for it.
+    env.warn?.('network', 'WS_RELAY_PEER_OFFLINE', { relay, error: error.message });
+    return;
+  }
   const isRelayedPeerFault =
     errorCode === 'P2P_INBOUND_ENTITY_INPUT_REJECTED' ||
     errorCode === 'P2P_REMOTE_REJECTED';
@@ -1095,7 +1101,8 @@ export class RuntimeP2P {
     const ids = (this.env.pendingNetworkOutputs ?? [])
       .filter(output => output.runtimeId && normalizeRuntimeId(output.runtimeId) !== this.runtimeId)
       .map(output => normalizeId(output.entityId));
-    return uniqueTransportValues(ids).filter(id => !this.verifiedProfileRoutes.has(id));
+    const seats = [...this.env.state.eReplicas.values()].flatMap(replica => remoteBoardSeatEntityIds(this.env, replica));
+    return uniqueTransportValues([...ids, ...seats]).filter(id => !this.verifiedProfileRoutes.has(id));
   }
 
   private requestProfileIds(client: RuntimeWsClient, ids: string[], depth = 1): void {

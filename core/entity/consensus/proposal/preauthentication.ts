@@ -1,7 +1,7 @@
 import { verifyAccountSignature } from '../../../account/crypto';
 import type { EntityFrame } from '../../types';
 import { createEntityFrameHashFromStateRoot, isCanonicalEntityFrameDigest } from '../frame';
-import { getPrevFrameHash } from '../frame/lineage';
+import { earliestNextFrameTimestamp, getPrevFrameHash } from '../frame/lineage';
 import { getEntityFrameShapeError } from '../frame/application';
 import { buildEntityHashesToSign } from '../input/hanko-witness';
 import { getEntityFrameConsensusConfig } from '../authority/board-handover';
@@ -37,7 +37,7 @@ const hasCanonicalProposalEnvelope = (
   if (!Number.isSafeInteger(frame.height) || frame.height !== state.height + 1) {
     return 'PROPOSAL_HEIGHT_INVALID';
   }
-  if (!Number.isSafeInteger(frame.timestamp) || frame.timestamp < state.timestamp) {
+  if (!Number.isSafeInteger(frame.timestamp) || frame.timestamp < earliestNextFrameTimestamp(state)) {
     return 'PROPOSAL_TIMESTAMP_INVALID';
   }
   // The proposer signs the frame clock but does not own the receiver's time.

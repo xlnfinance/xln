@@ -1,6 +1,6 @@
 import { materializePendingJurisdictionImportResults } from '../../j-submit/jurisdiction-import';
 import { submitRuntimeJOutbox, type RuntimeJOutboxQueue } from '../../j-submit/j-submit';
-import { isMaintenanceJTx } from '../../j-submit/j-submit-state';
+import { isBoardInputFenced, isMaintenanceJTx } from '../../j-submit/j-submit-state';
 import { ensureRuntimeInfrastructure } from '../../envelope/replica-envelope';
 import type { RuntimeReplica, RuntimeInput, RuntimeTx } from '../../types';
 import type { JInput } from '../../../jurisdiction/machine/input';
@@ -81,9 +81,8 @@ export const runCommittedRuntimeEffects = async (
   // frame after it opens, in that order. Only permissionless maintenance
   // (mint, enforceDebts, activateBoard) is submitted meanwhile: the contract
   // validates it and it carries no Entity authority over stale J state.
-  const submittable = state.entityInputsReady === false
-    ? effects.jOutbox.filter(input => input.jTxs.every(isMaintenanceJTx))
-    : effects.jOutbox;
+  const submittable = effects.jOutbox.filter(input => input.jTxs.every(isMaintenanceJTx) ||
+    (state.entityInputsReady !== false && !isBoardInputFenced(env, input)));
   await submitRuntimeJOutbox(env, submittable, {
     enqueueRuntimeInputs: enqueueInputs,
   });

@@ -1,4 +1,4 @@
-import type { EntityInput, EntityLeaderTimeoutVote, EntityReplica, EntityState } from '../../entity/types';
+import type { EntityInput, EntityLeaderTimeoutVote, EntityLeaderTimeoutVoteBody, EntityReplica, EntityState } from '../../entity/types';
 import type { RuntimeReplica } from '../types';
 import type { EntityTx } from '../../types/entity-tx';
 import { crontabTaskDueAt, crontabTaskHasPendingWork } from '../../entity/scheduler';
@@ -18,6 +18,7 @@ import {
   leaderVoteCollectionKey,
   markLocalEntityLeaderTimeoutVote,
 } from '../../entity/consensus/leader';
+import { calculateQuorumPower } from '../../entity/consensus/config-validation';
 import { cloneEntityBftQC } from '../../entity/consensus/leader/bft-votes';
 
 type DeadlineEntry = {
@@ -130,16 +131,35 @@ export const collectDueScheduledWakeJobs = (
     left.dueAt - right.dueAt || compareStableText(left.kind, right.kind) || compareStableText(left.id, right.id));
 };
 
+/**
+ * The vote this replica signs against the current leader once its work has waited a full timeout.
+ * A signed vote is final: that seat never signs in the abandoned view again.
+ */
+const pendingLeaderTimeout = (replica: EntityReplica): { body: EntityLeaderTimeoutVoteBody; dueAt: number } | null => {
+  const votes = replica.leaderVotes;
+  const leads = isReplicaProposalLeader(replica);
+  if ((leads && !votes?.size) || !hasEntityLeaderWork(replica)) return null;
+  const body = buildReplicaLeaderVoteBody(replica);
+  const { config } = replica.state;
+  // A board that cannot commit without its leader gains nothing from another one. It waits for
+  // that device to return: a vote here would only cost both a new view and its full timeout.
+  const others = config.validators.filter(signerId => signerId.toLowerCase() !== body.previousLeaderId);
+  if (calculateQuorumPower(config, others) < config.threshold) return null;
+  const key = leaderVoteCollectionKey(body);
+  const voters = [...votes ?? []].filter(([, vote]) => leaderVoteCollectionKey(vote) === key).map(([voterId]) => voterId);
+  if (voters.includes(replica.signerId.toLowerCase())) return null;
+  // A leader follows only a seat that already gave up on it, and only when its own work is stuck too.
+  if (leads && voters.length === 0) return null;
+  return {
+    body,
+    dueAt: (replica.lastConsensusProgressAt ?? replica.state.timestamp) + getEntityLeaderTimeoutMs(body.toView),
+  };
+};
+
 const nextReplicaDeadline = (replica: EntityReplica): number | null => {
-  if (!isReplicaProposalLeader(replica)) {
-    if (!hasEntityLeaderWork(replica)) return null;
-    const voteBody = buildReplicaLeaderVoteBody(replica);
-    const alreadyVoted = replica.leaderVotes?.get(replica.signerId.toLowerCase());
-    if (alreadyVoted && leaderVoteCollectionKey(alreadyVoted) === leaderVoteCollectionKey(voteBody)) return null;
-    const startedAt = replica.lastConsensusProgressAt ?? replica.state.timestamp;
-    return startedAt + getEntityLeaderTimeoutMs(voteBody.toView);
-  }
-  let next = earliestDerivedDeadline(replica.state) ?? Infinity;
+  const leaderTimeout = pendingLeaderTimeout(replica)?.dueAt ?? Infinity;
+  if (!isReplicaProposalLeader(replica)) return Number.isFinite(leaderTimeout) ? leaderTimeout : null;
+  let next = Math.min(leaderTimeout, earliestDerivedDeadline(replica.state) ?? Infinity);
   for (const hook of replica.state.crontabState?.hooks?.values() ?? []) {
     next = Math.min(next, hook.triggerAt);
   }
@@ -242,12 +262,14 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     const key = replicaKey(entry.entityId, entry.signerId);
     const replica = index.replicas.get(key);
     if (!replica || queued.has(key)) continue;
-    if (!isReplicaProposalLeader(replica)) {
-      if (!hasEntityLeaderWork(replica)) {
-        refreshReplica(env, replica);
-        continue;
-      }
-      const body = buildReplicaLeaderVoteBody(replica);
+    const leaderTimeout = pendingLeaderTimeout(replica);
+    const timedOut = leaderTimeout !== null && leaderTimeout.dueAt <= now;
+    if (!timedOut && !isReplicaProposalLeader(replica)) {
+      refreshReplica(env, replica);
+      continue;
+    }
+    if (timedOut) {
+      const { body } = leaderTimeout;
       const hasMatchingHighQC = Boolean(
         replica.lockedQC &&
         replica.lockedFrame &&

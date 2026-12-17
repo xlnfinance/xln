@@ -299,7 +299,7 @@ describe('validator J-prefix consensus', () => {
     expect([...replica.jHistory!.eventBlocks.keys()]).toEqual([11, 12, 13]);
   });
 
-  test('neither a queued command nor a certified prefix makes an unstarted board hold the wallet', () => {
+  test('neither a queued command nor a certified prefix makes a board hold the wallet while it needs another device', () => {
     const { env, peer, state, replica, local, remote, waits } = sharedBoard();
     replica.mempool.push(hubConfigTx(123));
     expect(waits()).toBe(false);
@@ -311,18 +311,14 @@ describe('validator J-prefix consensus', () => {
     // The certified prefix still needs the absent signature before it becomes a frame.
     expect(replica.jPrefixRound.certificate?.selected.scannedThroughHeight).toBe(12);
     expect(waits()).toBe(false);
-    // Once a joint frame exists the board can own money and submissions: an event or a certificate alone closes the fence.
+    // A board with joint frames behind it needs the same absent signature, so it cannot hold the wallet either.
     state.height = 1;
-    const certified = replica.jPrefixRound;
-    delete replica.jPrefixRound;
-    expect(waits()).toBe(true);
-    replica.jHistory = { ...replica.jHistory!, eventBlocks: new Map() };
     expect(waits()).toBe(false);
-    replica.jPrefixRound = certified;
-    expect(waits()).toBe(true);
+    delete replica.jPrefixRound;
+    expect(waits()).toBe(false);
   });
 
-  test('the wallet waits for an unstarted board only when its leader and quorum are on this device', () => {
+  test('the wallet waits for a board only when its leader and quorum are on this device', () => {
     const { env, replica, state, local, remote, waits } = sharedBoard();
     const leaderChange = (nextLeaderId: string) => ({ targetHeight: 1, nextLeaderId, toView: 1 }) as EntityLeaderCertificate;
     state.config.shares[local] = 2n;
@@ -1449,7 +1445,7 @@ describe('validator J-prefix consensus', () => {
   });
 
   test('a multi-signer Account-only attempt sends no vote, and the ordinary wake sends it to every validator', async () => {
-    const { env, signers, wake, ask, ordinary, digest } = accountWorkFixture('j-prefix-account-work-board', 3);
+    const { env, key, signers, wake, ask, ordinary, digest } = accountWorkFixture('j-prefix-account-work-board', 3);
     const before = digest();
     const asked = await ask();
     expect(asked.outputs).toEqual([]);
@@ -1462,6 +1458,18 @@ describe('validator J-prefix consensus', () => {
     for (const output of woken.outputs) {
       expect(output.jPrefixAttestations?.get(signers[0]!)?.scannedThroughHeight).toBe(11);
     }
+    // A seat that missed the vote asks for it. Nobody outside the board gets an answer.
+    const sync = (seat: string) => applyEntityInput(env, woken.workingReplica, {
+      entityId, signerId: signers[0]!, bftMessage: { kind: 'sync', signerId: seat },
+    });
+    const answer = (await sync(signers[1]!)).outputs;
+    expect(answer.map(output => output.signerId)).toEqual([signers[1]]);
+    expect(answer[0]?.jPrefixAttestations?.get(signers[0]!)?.scannedThroughHeight).toBe(11);
+    expect((await sync(`0x${'66'.repeat(20)}`)).outputs).toEqual([]);
+    expect((await sync(signers[0]!)).outputs).toEqual([]);
+    // Its own vote is out. Until another vote arrives the Runtime must rest, or it never reads the network.
+    env.state.eReplicas.set(key, woken.workingReplica);
+    expect(hasRuntimeWork(env)).toBe(false);
   });
 
   test('a multi-signer Account-only attempt that made a proposal keeps it and sends it', async () => {
@@ -1475,6 +1483,13 @@ describe('validator J-prefix consensus', () => {
     expect(asked.workingReplica.proposal?.height).toBe(1);
     expect(asked.entityContext).toBeDefined();
     expect(asked.outputs.map(output => output.signerId)).toEqual(expect.arrayContaining(signers.slice(1)));
+    // The Account work stays queued until the board commits. Neither the waiting leader nor a follower may spin on it.
+    expect(hasRuntimeWork(env)).toBe(false);
+    env.state.eReplicas.clear();
+    env.state.eReplicas.set(`${entityId}:${signers[1]!}`, {
+      ...asked.workingReplica, signerId: signers[1]!, isProposer: false, proposal: undefined, lockedFrame: undefined,
+    } as EntityReplica);
+    expect(hasRuntimeWork(env)).toBe(false);
   });
 
   test('accepts only an empty common-base roll when its local round already has a stronger prefix', () => {
