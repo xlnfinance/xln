@@ -1,18 +1,32 @@
 import { expect, test } from 'bun:test';
+import { getBytes } from 'ethers';
 
+import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
+import { deliveryAccepted, deliveryDeferred } from '../../../protocol/payments/delivery-result';
+import { provisionEntityEncryptionKey } from '../../../entity/auth/crypto';
 import { buildCertifiedEntityHeadPlan, applyCertifiedEntityHeadPlan } from '../../../entity/consensus/certified-head-plan';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { cloneCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
-import { applyRuntimeInput, createEmptyEnv, admitAtomicCrossJAccountInputs } from '../../../runtime';
+import { applyRuntimeInput, createEmptyEnv, admitAtomicCrossJAccountInputs, closeInfraDb, closeRuntimeDb,
+  loadEnvFromStorageByReplay, persistRestoredEnvToDB } from '../../../runtime';
+import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
+import { deriveEntityEncryptionPrivateKey } from '../../../runtime/registration/entity-creation/crypto';
+import { signRuntimeEntityInputsEnvelope } from '../../../runtime/admit/entity-input-envelope-auth';
+import { validateInboundP2PEntityInputsEnvelope } from '../../../runtime/delivery/topology/entity-routing';
+import { dispatchEntityOutputs } from '../../../runtime/delivery/dispatch';
+import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
+import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
+import { notifyRuntimeStateChanged } from '../../../runtime/frame/notifications';
 import { buildPendingNetworkOutputs, groupAtomicCrossJAdmissionOutputs, pruneSettledOutputs } from '../../../runtime/delivery/pending';
 import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
-import { enqueueSiblingLegResend } from '../../../runtime/mempool/propose-accounts-now';
+import { createProposeAccountsNowInputs, enqueueSiblingLegResend } from '../../../runtime/mempool/propose-accounts-now';
 import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import type { EntityTx } from '../../../types/entity-tx';
-import type { RoutedEntityInput, RuntimeReplica } from '../../../runtime/types';
+import type { RoutedEntityInput, RuntimeReplica, RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 import {
-  addReplica, getTestAccountForWrite, installJurisdictions, jref, makeJurisdiction, makeState, putTestAccountDelta, registerTestSigner,
+  addReplica, getTestAccountForWrite, installJurisdictions, jref, makeJurisdiction, makeState, putTestAccountDelta,
 } from '../../helpers/cross-j';
 
 const AMOUNT = 1_000n;
@@ -21,8 +35,8 @@ const START = 10_000;
 const sourceJ = makeJurisdiction('Source', 1, '11', '12');
 const targetJ = makeJurisdiction('Target', 8453, '21', '22');
 
-const makeRuntime = (name: string, workers: number) => {
-  const env = createEmptyEnv(`overlap-${name}`);
+const makeEnv = (seed: string) => {
+  const env = createEmptyEnv(seed);
   env.scenarioMode = true;
   env.quietRuntimeLogs = true;
   env.state.timestamp = START;
@@ -32,22 +46,31 @@ const makeRuntime = (name: string, workers: number) => {
       blockNumber: 0n, stateRoot: null, mempool: [], blockDelayMs: 0, lastBlockTimestamp: 0, position: { x: 0, y: 0, z: 0 },
     });
   }
+  return env;
+};
+
+const makeRuntime = (name: string, workers: number, env = makeEnv(`overlap-${name}`)) => {
   const authority = workers > 0 ? new TsAccountWorkerAuthority(env, workers) : undefined;
   if (authority) {
     env.accountAuthorityExecutionMode = 'cutover';
     env.accountAuthorityEntityStageProvider = authority.provider;
   }
   const identity = (role: string) => {
-    const signer = registerTestSigner(env, 'overlap', `${name}-${role}`);
+    const slot = `${name}-${role}`;
+    const signer = deriveSignerAddressSync('overlap', slot);
+    registerSignerKey(env, signer, deriveSignerKeySync('overlap', slot));
     return { env, signer, id: generateLazyEntityId([signer], 1n).toLowerCase() };
   };
   return { env, authority, source: identity('source'), target: identity('target') };
 };
 
 /** The user can pay exactly `credit` on the source Account, where it is LEFT. */
-const setup = (workers: number, credit = AMOUNT, orderIds = ['first', 'second']) => {
-  const hub = makeRuntime('hub', workers);
-  const user = makeRuntime('user', workers);
+const setup = (
+  workers: number, credit = AMOUNT, orderIds = ['first', 'second'],
+  { hubSeed, cohost }: { hubSeed?: string; cohost?: { hub: RuntimeReplica; user: RuntimeReplica } } = {},
+) => {
+  const hub = makeRuntime(cohost ? 'other-hub' : 'hub', workers, cohost?.hub ?? (hubSeed ? makeEnv(hubSeed) : undefined));
+  const user = makeRuntime(cohost ? 'other-user' : 'user', workers, cohost?.user);
   if (user.source.id > hub.source.id) throw new Error('OVERLAP_USER_MUST_BE_LEFT');
   const routes = orderIds.map(orderId => withCanonicalCrossJurisdictionRouteHash({
     orderId, makerEntityId: user.source.id, hubEntityId: hub.source.id, bookOwnerEntityId: hub.source.id,
@@ -82,6 +105,19 @@ const setup = (workers: number, credit = AMOUNT, orderIds = ['first', 'second'])
     self.env.infrastructure!.verifiedProfileRoutes.set(peer.id, {
       runtimeId: peerRuntimeId, runtimeSignerId: peer.signer, runtimeEncPubKey: '', lastUpdated: START,
     });
+  }
+  if (hubSeed) {
+    // The restore path rederives owner keys from retained custody seeds, never from the test process's RAM.
+    const infra = hub.env.infrastructure!;
+    infra.entityEncryptionPrivateKeys = new Map();
+    infra.entityEncryptionSeeds = new Map();
+    for (const { entityId, state } of hub.env.state.eReplicas.values()) {
+      const seed = `0x${'51'.repeat(64)}`;
+      infra.entityEncryptionSeeds.set(entityId, seed);
+      state.entityEncryptionPublicKey = provisionEntityEncryptionKey(
+        hub.env, entityId, deriveEntityEncryptionPrivateKey(getBytes(seed), entityId),
+      );
+    }
   }
   for (const { env } of [hub, user]) applyCertifiedEntityHeadPlan(env, buildCertifiedEntityHeadPlan(env));
   return { hub, user };
@@ -249,9 +285,9 @@ const wakeAt = async (run: ReturnType<typeof createWire>['run'], envs: RuntimeRe
 
 // Dec 11: each of three Hubs emitted two Account proposals with nine zero-fill closes at D_source.
 // Exercise the observed timing offsets independently; the failed inputs were not in the WAL.
-test.each([1_446, 1_607, 1_619])('nine expired orders close on both legs after %d ms in transit', async delay => {
+const expireNine = async (delay: number, freshHubSeed?: string) => {
   const orders = Array.from({ length: 9 }, (_, i) => `expiry-${delay}-${i}`);
-  const { hub, user } = setup(0, 9n * AMOUNT, orders);
+  const { hub, user } = setup(0, 9n * AMOUNT, orders, freshHubSeed ? { hubSeed: freshHubSeed } : {});
   const { lanes, run, deliver, settle } = createWire(hub.env, user.env);
   for (let round = 0; round < orders.length; round++) {
     await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
@@ -279,6 +315,11 @@ test.each([1_446, 1_607, 1_619])('nine expired orders close on both legs after %
         ? tx.data.proof.orderId : null,
     ).sort()).toEqual(orders);
   }
+  return { hub, user, orders, lanes, outbound, at, run, deliver, settle };
+};
+
+test.each([1_446, 1_607, 1_619])('nine expired orders close on both legs after %d ms in transit', async delay => {
+  const { hub, user, orders, outbound, at, deliver, settle } = await expireNine(delay);
   for (const { env } of [hub, user]) env.state.timestamp = at + delay;
   await deliver(outbound);
   expect(committedPulls(user)).toEqual([[], []]);
@@ -287,6 +328,144 @@ test.each([1_446, 1_607, 1_619])('nine expired orders close on both legs after %
   expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
   expect(uncommitted(hub, user)).toEqual([]);
   for (const id of orders) expect(statusOf(hub.env, id)).toEqual(['expired', 'expired']);
+});
+
+const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged });
+type Lane = ReturnType<typeof createWire>['lanes'][number];
+const dispatch = (lane: Lane, ready = true) => {
+  const envelopes: RuntimeEntityInputsEnvelope[] = [];
+  lane.from.infrastructure!.directEntityInputsDispatch = (target, envelope) => {
+    envelopes.push(signRuntimeEntityInputsEnvelope(lane.from, target, envelope));
+    return ready ? deliveryAccepted() : deliveryDeferred({ outcome: 'deferred', code: 'ROUTE_DIRECT_RECIPIENT_NOT_READY' });
+  };
+  const pending = [...lane.from.pendingNetworkOutputs ?? [], ...lane.queue.splice(0)];
+  const rows = buildPendingNetworkOutputs(pruneSettledOutputs(lane.from, pending));
+  dispatchEntityOutputs(lane.from, rows.map(row => {
+    const output = validateDeliverableEntityInput(row);
+    return { output, targetRuntimeId: output.runtimeId };
+  }), routing.getRuntimeOutputRoutingDeps());
+  return envelopes;
+};
+const dispatchPair = (lane: Lane) => {
+  const envelopes = dispatch(lane);
+  expect(envelopes.map(e => e.entityInputs.length)).toEqual([2]);
+  return envelopes[0]!;
+};
+const receive = (lane: Lane, envelope: RuntimeEntityInputsEnvelope) =>
+  validateInboundP2PEntityInputsEnvelope(lane.to, lane.from.runtimeId!, envelope, routing.getRuntimeEntityRoutingDeps());
+
+test('nine expired orders survive WAL restore with late and duplicated ACKs', async () => {
+  const { hub, user, orders, lanes, outbound, at, run } =
+    await expireNine(1_619, `expiry-restart-${process.pid}-${Date.now()}`);
+  // Crash before delivery retirement. Only the User saw the first proposals.
+  const original = structuredClone(outbound.queue.splice(0));
+  hub.env.pendingNetworkOutputs = original;
+  const before = computeCanonicalStateHashFromEnv(hub.env);
+  try {
+    await persistRestoredEnvToDB(hub.env);
+  } finally {
+    await closeRuntimeDb(hub.env);
+    await closeInfraDb(hub.env);
+  }
+  user.env.state.timestamp = at + 1_619;
+  await run(user.env, receive(outbound, dispatchPair(outbound)));
+  const delayed = dispatchPair(lanes.find(lane => lane.from === user.env && lane.to === hub.env)!);
+  expect(committedPulls(user)).toEqual([[], []]);
+  expect(committedPulls(hub)).toEqual([orders, orders]);
+
+  const recovered = await loadEnvFromStorageByReplay(hub.env.runtimeId, hub.env.runtimeSeed, undefined, { readOnly: true });
+  if (!recovered) throw new Error('EXPIRY_WAL_RESTORE_MISSING');
+  const { env } = recovered;
+  try {
+    expect(computeCanonicalStateHashFromEnv(env)).toBe(before);
+    expect(encodeBuffer(env.pendingNetworkOutputs)).toEqual(encodeBuffer(original));
+    env.scenarioMode = true;
+    env.infrastructure!.verifiedProfileRoutes = new Map(hub.env.infrastructure!.verifiedProfileRoutes);
+    env.state.timestamp = user.env.state.timestamp = at + 5 * 60 * 60 * 1_000;
+    const wire = createWire(env, user.env);
+    const retry = wire.lanes.find(lane => lane.from === env && lane.to === user.env)!;
+    const inbound = wire.lanes.find(lane => lane.from === user.env && lane.to === env)!;
+    await wire.run(env, createProposeAccountsNowInputs(env, user.env.runtimeId!));
+    const signed = (rows: RoutedEntityInput[]) => rows.map(row => encodeBuffer(row.entityTxs).toString('hex')).sort();
+    expect(signed(retry.queue)).toEqual(signed(original));
+    await wire.run(user.env, receive(retry, dispatchPair(retry)));
+    await wire.run(env, receive(inbound, dispatchPair(inbound)));
+    await wire.settle();
+    expect(committedPulls({ env }, user)).toEqual([[], [], [], []]);
+    const heights = () => [env, user.env].flatMap(side => [...side.state.eReplicas.values()].flatMap(({ state }) =>
+      [...state.accounts.values()].map(a => [a.currentHeight, a.currentFrame.stateHash, a.state.deltas.get(1)?.offdelta])));
+    const settled = heights();
+    expect(settled.map(row => row[2])).toEqual([0n, 0n, 0n, 0n]);
+    await wire.run(env, receive(inbound, delayed));
+    await wire.settle();
+    expect(heights()).toEqual(settled);
+    expect(pruneSettledOutputs(env, original)).toEqual([]);
+    for (const side of [env, user.env]) {
+      expect(side.pendingNetworkOutputs).toEqual([]);
+      expect(side.infrastructure?.securityIncidents?.size ?? 0).toBe(0);
+    }
+    expect(uncommitted({ env }, user)).toEqual([]);
+    for (const order of orders) expect(statusOf(env, order)).toEqual(['expired', 'expired']);
+  } finally {
+    await closeRuntimeDb(env);
+    await closeInfraDb(env);
+  }
+});
+
+// A Runtime can host User A and Hub B. Reconnection resends their signed Account bytes in replica order.
+test('peer-ready keeps both replayed ACKs together across a second atomic pair', async () => {
+  const { hub, user } = setup(0, AMOUNT, ['first']);
+  const other = setup(0, AMOUNT, ['other'], { cohost: { hub: user.env, user: hub.env } });
+  // Registration order A.source, B.source, B.target, A.target. Never reorder packets in the test.
+  const replicas = user.env.state.eReplicas;
+  const last = `${user.target.id}:${user.target.signer}`;
+  const target = replicas.get(last)!;
+  replicas.delete(last);
+  replicas.set(last, target);
+  const { lanes, run, deliver, settle } = createWire(hub.env, user.env);
+  const inbound = lanes.find(l => l.from === user.env && l.to === hub.env)!;
+  const outbound = lanes.find(l => l.from === hub.env && l.to === user.env)!;
+  const propose = async (owner: typeof hub, entityTxs: EntityTx[]) => {
+    await run(owner.env, [{ entityId: owner.source.id, signerId: owner.source.signer, entityTxs }]);
+    const local = lanes.find(l => l.from === owner.env && l.to === owner.env)!;
+    for (let i = 0; i < 20 && local.queue.length; i++) await deliver(local);
+  };
+  await propose(hub, []);
+  await settle();
+  await propose(hub, [clear('first')]);
+  await run(user.env, receive(outbound, dispatchPair(outbound)));
+  // A deferred, marked pair must not merge with the next frame's retransmission.
+  const [deferred] = dispatch(inbound, false);
+  const ack = deferred?.atomicCrossJurisdictionPair;
+  expect(ack?.phase).toBe('ack');
+  expect(user.env.pendingNetworkOutputs).toHaveLength(2);
+  const retry = () => createProposeAccountsNowInputs(user.env, hub.env.runtimeId!);
+  await run(user.env, retry());
+  expect(inbound.queue.map(o => o.atomicCrossJurisdictionPair)).toEqual([undefined, undefined]);
+  const delayed = dispatch(inbound);
+  expect(delayed.map(e => [e.entityInputs.length, e.atomicCrossJurisdictionPair]))
+    .toEqual([[2, ack], [2, ack]]);
+  expect(user.env.pendingNetworkOutputs).toEqual([]);
+  // Hold both envelopes until the interleaved recovery has committed.
+  await propose(other.hub, []);
+  const proposal = dispatchPair(inbound).atomicCrossJurisdictionPair;
+  expect(proposal?.phase).toBe('proposal');
+  // One ACK must travel unmarked and leave the independent proposal free to dispatch.
+  await run(user.env, retry().filter(input => input.entityId !== user.target.id));
+  expect(dispatch(inbound).map(e => [e.entityInputs.length, e.atomicCrossJurisdictionPair]))
+    .toEqual([[1, undefined], [2, proposal]]);
+  expect(user.env.pendingNetworkOutputs).toEqual([]);
+  await run(user.env, retry());
+  const envelopes = dispatch(inbound);
+  for (const envelope of envelopes) await run(hub.env, receive(inbound, envelope));
+  expect(envelopes.map(e => [e.entityInputs.length, e.atomicCrossJurisdictionPair]))
+    .toEqual([[2, ack], [2, proposal]]);
+  expect(committedPulls(hub)).toEqual([[], [], ['other'], ['other']]);
+  for (const envelope of delayed) await run(hub.env, receive(inbound, envelope));
+  await settle();
+  expect(hub.env.infrastructure?.securityIncidents?.size ?? 0).toBe(0);
+  expect(user.env.infrastructure?.securityIncidents?.size ?? 0).toBe(0);
+  expect(uncommitted(hub, user)).toEqual([]);
 });
 
 // The user chooses when its ACK of an opening arrives. The Hub must survive any moment of it.

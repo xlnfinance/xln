@@ -23,7 +23,7 @@ import {
   deliveryQueued,
   type DeliveryResult,
 } from '../../protocol/payments/delivery-result';
-import { selectPotentialCrossJAccountInputPairs } from '../delivery/topology/entity-routing';
+import { crossJAdmissionCohortKey, selectPotentialCrossJAccountInputPairs } from '../delivery/topology/entity-routing';
 import {
   accountProposalSettledBySender,
   accountProposalEvidenceRank,
@@ -134,7 +134,10 @@ export const groupAtomicCrossJAdmissionOutputs = <T extends RoutedEntityInput>(
   for (const [index, output] of outputs.entries()) {
     const pair = output.atomicCrossJurisdictionPair;
     if (!pair) continue;
-    const key = safeStringify(pair);
+    // A deferred ACK and a later retry can echo the same proposal key.
+    const key = pair.phase === 'ack'
+      ? crossJAdmissionCohortKey(output, pair.phase, pair.pairKey)
+      : safeStringify(pair);
     const indexes = explicitGroups.get(key) ?? [];
     indexes.push(index);
     explicitGroups.set(key, indexes);

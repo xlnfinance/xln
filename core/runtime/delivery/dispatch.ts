@@ -15,7 +15,7 @@ import {
   isDeliveryRetainable,
   requireDeliveryResult,
 } from '../../protocol/payments/delivery-result';
-import { selectPotentialCrossJAccountInputPairs } from '../delivery/topology/entity-routing';
+import { restoreOutboundAckPairs, selectPotentialCrossJAccountInputPairs } from '../delivery/topology/entity-routing';
 import { buildUnsignedRuntimeEntityInputsEnvelope } from '../admit/entity-input-envelope-auth.ts';
 import {
   buildPendingNetworkOutputs,
@@ -245,6 +245,7 @@ type OutputEnvelopeGroup = {
 };
 
 const buildOutputEnvelopeGroups = (
+  env: RuntimeReplica,
   outputs: PlannedRemoteOutput[],
   graph: PreparedOutputGraph,
 ): OutputEnvelopeGroup[] => {
@@ -282,6 +283,7 @@ const buildOutputEnvelopeGroups = (
 
   return [...byTarget.values()]
     .flatMap(group => {
+      restoreOutboundAckPairs(env, group.outputs);
       const units = groupAtomicCrossJAdmissionOutputs(group.outputs);
       const runs: typeof units = [];
       for (const unit of units) {
@@ -319,7 +321,7 @@ export const hasDeliverableCommittedOutputs = (env: RuntimeReplica): boolean => 
   // Dispatch stops at the first deferred envelope for each destination. A
   // later envelope to the same peer must not keep waking the writer.
   const blocked = new Set<string>();
-  for (const group of buildOutputEnvelopeGroups(outputs, createPreparedOutputGraph())) {
+  for (const group of buildOutputEnvelopeGroups(env, outputs, createPreparedOutputGraph())) {
     if (!group.complete || blocked.has(group.targetRuntimeId)) continue;
     if (canDeliverCommittedOutput(state, group.targetRuntimeId, group.outputs)) return true;
     blocked.add(group.targetRuntimeId);
@@ -501,7 +503,7 @@ export const dispatchEntityOutputs = (
   deps: RuntimeOutputRoutingDeps,
   graph: PreparedOutputGraph = createPreparedOutputGraph(),
 ): void => {
-  const groups = buildOutputEnvelopeGroups(outputs, graph);
+  const groups = buildOutputEnvelopeGroups(env, outputs, graph);
   env.pendingNetworkOutputs = outputs.flatMap(({ output }) => graph.split(output));
   const accepted = new Set<string>();
   // A target whose envelope was retained keeps its later envelopes too, so

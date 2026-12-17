@@ -1,7 +1,7 @@
 import type { AccountInput, AccountFrame, AccountTx } from '../../../types/account';
 import { assertRuntimeMempoolCapacity, requireRuntimeMempool, type RuntimeInputQueueOptions } from '../../mempool/input-queue';
 import type { EntityInput, EntityReplica } from '../../../entity/types';
-import type { RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope, RuntimeTx } from '../../types';
+import type { DeliverableEntityInput, RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope, RuntimeTx } from '../../types';
 import type { JInput } from '../../../jurisdiction/machine/input';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { Profile } from '../../../entity/profile';
@@ -13,6 +13,7 @@ import {
 import { getEffectiveEntityInputTxs } from '../../../entity/consensus/output/envelope';
 import { normalizeRuntimeId } from '../../../protocol/identity/runtime-id';
 import { advanceEntityCommandNonce, assertSignedEntityCommand } from '../../../entity/command';
+import { senderAccountForOutput } from '../identity';
 import { validateDeliverableEntityInput } from './routing-validation';
 import { accountInputAck, accountInputProposal } from '../../../account/consensus/flush';
 import { safeStringify } from '../../../protocol/serialization';
@@ -96,10 +97,10 @@ const sameSourceRuntimeFrame = (
     sourceFrame.timestamp === targetFrame.timestamp;
 };
 
-const requireIndexedInput = (
-  inputs: readonly RoutedEntityInput[],
+const requireIndexedInput = <T extends RoutedEntityInput>(
+  inputs: readonly T[],
   index: number,
-): RoutedEntityInput => {
+): T => {
   const input = inputs[index];
   if (!input) throw new Error(`CROSS_J_INPUT_INDEX_OUT_OF_RANGE:${index}`);
   return input;
@@ -421,21 +422,24 @@ const buildCrossJAckFrameCandidate = (
   input: RoutedEntityInput,
   inputIndex: number,
   accountInput: AccountInput,
+  direction: 'inbound' | 'outbound',
 ): CrossJAdmissionFrameCandidate | null => {
   const ack = accountInputAck(accountInput);
   if (!ack) return null;
-  const account = findReplicaAccount(env, input, accountInput.fromEntityId);
+  const account = direction === 'outbound'
+    ? senderAccountForOutput(env, accountInput.fromEntityId, accountInput.toEntityId)
+    : findReplicaAccount(env, input, accountInput.fromEntityId);
   if (!account) return null;
   const frameMatchesAck = (frame: AccountFrame | undefined): frame is AccountFrame =>
     frame !== undefined &&
     frame.height === ack.height &&
     String(frame.stateHash || '').toLowerCase() === String(ack.frameHash || '').toLowerCase();
-  const frame = frameMatchesAck(account.pendingFrame)
+  const frame = direction === 'inbound' && frameMatchesAck(account.pendingFrame)
     ? account.pendingFrame
     : frameMatchesAck(account.currentFrame)
       ? account.currentFrame
       : null;
-  if (!frame) return null;
+  if (!frame || !frame.accountTxs.some(tx => tx.type === 'cross_pull_lock' || tx.type === 'cross_pull_close')) return null;
   const sourcePulls = crossPulls(frame.accountTxs, 'source');
   const targetPulls = crossPulls(frame.accountTxs, 'target');
   const sourceCloses = crossCloses(frame.accountTxs, 'source');
@@ -455,7 +459,8 @@ const buildCrossJAckFrameCandidate = (
   ];
   return {
     inputIndex,
-    pairKey: exactAdmissionPairKey(routeKeys, 'ack'),
+    // The sender echoes the original proposal key on the wire.
+    pairKey: exactAdmissionPairKey(routeKeys, direction === 'outbound' ? 'proposal' : 'ack'),
     originKey: admissionOriginKey(input),
     phase: 'ack',
     accountInput,
@@ -481,6 +486,39 @@ const admissionFramesMatch = (
   pairedPullListsMatch(right.sourcePulls, left.targetPulls) &&
   pairedCloseListsMatch(left.sourceCloses, right.targetCloses) &&
   pairedCloseListsMatch(right.sourceCloses, left.targetCloses);
+
+// Peer-ready replay retains the signed Account ACK, not its Runtime envelope.
+// Recover only a complete, exact pair within one destination and source frame.
+// A lone ACK can be a valid replay of an already committed leg.
+export const restoreOutboundAckPairs = (
+  env: RuntimeReplica,
+  outputs: DeliverableEntityInput[],
+): void => {
+  if (outputs.length < 2) return;
+  const groups = new Map<string, CrossJAdmissionFrameCandidate[]>();
+  for (const [index, output] of outputs.entries()) {
+    if (output.atomicCrossJurisdictionPair || !output.sourceRuntimeFrame) continue;
+    const [tx, extra] = output.entityTxs ?? [];
+    if (extra || tx?.type !== 'accountInput' || tx.data.kind !== 'ack') continue;
+    if (normalizeEntityKey(tx.data.toEntityId) !== normalizeEntityKey(output.entityId)) continue;
+    const leg = buildCrossJAckFrameCandidate(env, output, index, tx.data, 'outbound');
+    if (!leg) continue;
+    const key = crossJAdmissionCohortKey(output, 'ack', leg.pairKey);
+    const group = groups.get(key) ?? [];
+    group.push(leg);
+    groups.set(key, group);
+  }
+  for (const [left, right, extra] of groups.values()) {
+    if (!left || !right || extra || !admissionFramesMatch(left, right)) continue;
+    if (!targetsDistinctSiblingEntities(outputs, left.inputIndex, right.inputIndex)) continue;
+    for (const index of [left.inputIndex, right.inputIndex]) {
+      outputs[index] = {
+        ...requireIndexedInput(outputs, index),
+        atomicCrossJurisdictionPair: { phase: 'ack', pairKey: left.pairKey },
+      };
+    }
+  }
+};
 
 /** Structural only; monetary approval happens in the state-aware selector. */
 export const selectPotentialCrossJAccountInputPairs = (
@@ -588,7 +626,7 @@ const collectCrossJAdmissionCandidates = (
   const receivingHub = replica.state.profile?.isHub === true;
   return effectiveAccountInputs(input).flatMap(accountInput => {
     const candidate = receivingHub
-      ? buildCrossJAckFrameCandidate(env, input, inputIndex, accountInput)
+      ? buildCrossJAckFrameCandidate(env, input, inputIndex, accountInput, 'inbound')
       : buildCrossJProposalFrameCandidate(input, inputIndex, accountInput);
     if (!candidate) return [];
     if (!receivingHub) {
@@ -598,7 +636,7 @@ const collectCrossJAdmissionCandidates = (
   });
 });
 
-const crossJAdmissionCohortKey = (
+export const crossJAdmissionCohortKey = (
   input: RoutedEntityInput,
   phase: 'proposal' | 'ack',
   pairKey: string,

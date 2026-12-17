@@ -97,7 +97,7 @@ export const accountProposalEvidenceRank = (output: RoutedEntityInput): number =
     return rank + Number(Boolean(proposal.frameHanko)) + Number(Boolean(proposal.disputeHanko));
   }, 0);
 
-const senderAccountForProposal = (
+export const senderAccountForOutput = (
   env: RuntimeReplica,
   fromEntityId: string,
   toEntityId: string,
@@ -130,7 +130,7 @@ export const accountProposalSettledBySender = (env: RuntimeReplica, output: Rout
   });
   if (proposals.length === 0) return false;
   return proposals.every(({ accountInput, proposal }) => {
-    const account = senderAccountForProposal(env, accountInput.fromEntityId, accountInput.toEntityId);
+    const account = senderAccountForOutput(env, accountInput.fromEntityId, accountInput.toEntityId);
     if (!account) {
       throw new Error(
         `ACCOUNT_PROPOSAL_OUTBOX_SOURCE_ACCOUNT_MISSING:${safeStringify({
