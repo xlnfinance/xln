@@ -403,7 +403,7 @@ function copyDocsAndManifest() {
 
   // Keep a single release queue in the repository and expose it in the searchable docs.
   const todo = readFileSync(join(REPO_ROOT, 'todo.md'), 'utf8');
-  writeFileSync(join(docsDest, 'todo.md'), todo.replaceAll('](docs/', ']('));
+  writeFileSync(join(docsDest, 'todo.md'), todo.replaceAll('](docs/', '](/docs-catalog/'));
   const manifest = buildDocsManifest(docsDest);
   writeFileSync(join(docsDest, 'manifest.json'), JSON.stringify(manifest, null, 2));
 
