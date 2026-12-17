@@ -179,6 +179,28 @@ describe('bridge market maker', () => {
     expect(store.getBalanceAmount(userId, quote.tokenId)).toBe(atoms('500', quote));
   });
 
+  test('sub-tick marks preserve identical orders and holds but still reprice across a level boundary', () => {
+    const owner = existingAccount();
+    const maker = new MarketMaker(store, config, env);
+    store.setStateNumber('native_last_poll', now);
+    const snapshot = () => ({
+      orders: exchange.account(owner).orders.map(order => order.id),
+      held: exchange.account(owner).held,
+      posts: store.db.query('SELECT COUNT(*) FROM exchange_ledger').get(),
+    });
+    marks('90000.001');
+    expect(maker.tick()).toBe('quoting');
+    const initial = snapshot();
+    marks('90000.001001');
+    expect(maker.tick()).toBe('quoting');
+    expect(snapshot()).toEqual(initial);
+    // Same mid-price tick, but at this exact boundary all bid levels move down a tick.
+    marks('90000');
+    expect(maker.tick()).toBe('quoting');
+    expect(count()).toBe(initial.orders.length + 12);
+    maker.stop();
+  });
+
   test('a market that leaves the plan loses its quotes while another keeps trading', () => {
     existingAccount();
     const other = 'BTC-USDT';

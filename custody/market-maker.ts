@@ -1,7 +1,9 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { getBookSideLevels } from '../core/books/swap/core';
 import { type BridgeConfig, bridgeConfig } from './bridge/bridge-config';
 import { Exchange, type OrderInput } from './exchange/exchange';
+import { Books } from './exchange/exchange-books';
 import {
   type Feed,
   ladder,
@@ -10,9 +12,9 @@ import {
   SIMULATION_ACCOUNT,
   validPlan,
 } from './exchange/exchange-maker-plan';
-import { QuoteRefused } from './exchange/exchange-model';
+import { type OrderRow, orderView, QuoteRefused, reservation } from './exchange/exchange-model';
 import { Listing } from './bridge/listing';
-import { ASSETS } from './bridge/markets';
+import { ASSETS, getMarket, units } from './bridge/markets';
 import { CustodyStore } from './store';
 
 const LOCK_TTL = 15_000;
@@ -68,21 +70,44 @@ export class MarketMaker {
   }
 
   private quote(plan: Plan, scope: ReadonlySet<string> | undefined) {
-    // Release leased orders inside the outer write transaction. Manual orders,
-    // including the dedicated runtime's own, retain their holds and priority.
-    this.exchange.replaceQuotes(this.owner, [], 0, scope);
+    // Preview releasing all scoped holds together. Markets share funds, and a
+    // maker must not see its own old ladder as a crossing price.
+    if (!scope) this.exchange.replaceQuotes(this.owner, [], 0);
+    else this.exchange.sweep();
+    const books = new Books(this.store.db, new Map());
     const funds = new Map(ASSETS.map(asset => [asset.symbol, this.store.getBalanceAmount(this.owner, asset.tokenId)]));
+    const open = scope ? this.store.db.query<OrderRow, [string]>(
+      "SELECT * FROM exchange_orders WHERE owner=? AND status='open' AND expires_at IS NOT NULL ORDER BY seq",
+    ).all(this.owner).filter(row => scope.has(row.market)) : [];
+    for (const row of open) {
+      const market = getMarket(row.market);
+      const held = reservation(market, row.side, BigInt(row.remaining), BigInt(row.price));
+      funds.set(held.asset.symbol, funds.get(held.asset.symbol)! + held.atoms);
+      books.apply(market, { kind: 1, orderId: row.id, ownerId: row.owner });
+    }
+    const current = Map.groupBy(open, row => row.market);
+    const replace = new Set<string>();
     const quotes: OrderInput[] = [];
     const markets = new Map(scope && this.cycle?.markets);
     for (const pair of plan.pairs) {
       if (scope && !scope.has(pair.market.id)) continue;
-      const book = this.exchange.book(pair.market.id);
-      const bids = ladder(pair, 'buy', funds, book.asks[0]?.price);
-      const asks = ladder(pair, 'sell', funds, book.bids[0]?.price);
-      quotes.push(...bids, ...asks);
-      markets.set(pair.market.id, { mid: pair.mid, count: bids.length + asks.length });
+      const book = books.read(pair.market);
+      const best = (side: 0 | 1) => {
+        const level = getBookSideLevels(book, side, 1)[0];
+        return level && units(level.priceTicks * pair.market.tick, pair.market.quote);
+      };
+      const next = [...ladder(pair, 'buy', funds, best(1)), ...ladder(pair, 'sell', funds, best(0))];
+      markets.set(pair.market.id, { mid: pair.mid, count: next.length });
+      const previous = current.get(pair.market.id) ?? [];
+      if (previous.length === next.length && previous.every((row, i) => {
+        const order = orderView(row);
+        const quote = next[i]!;
+        return row.amount === row.remaining && order.side === quote.side && order.price === quote.price && order.amount === quote.amount;
+      })) continue;
+      replace.add(pair.market.id);
+      quotes.push(...next);
     }
-    this.exchange.replaceQuotes(this.owner, quotes, plan.expiresAt, scope);
+    if (replace.size) this.exchange.replaceQuotes(this.owner, quotes, plan.expiresAt, replace);
     return { markets, expiresAt: plan.expiresAt };
   }
 
