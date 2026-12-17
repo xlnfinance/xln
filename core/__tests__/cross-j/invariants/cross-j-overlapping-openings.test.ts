@@ -45,11 +45,11 @@ const makeRuntime = (name: string, workers: number) => {
 };
 
 /** The user can pay exactly `credit` on the source Account, where it is LEFT. */
-const setup = (workers: number, credit = AMOUNT) => {
+const setup = (workers: number, credit = AMOUNT, orderIds = ['first', 'second']) => {
   const hub = makeRuntime('hub', workers);
   const user = makeRuntime('user', workers);
   if (user.source.id > hub.source.id) throw new Error('OVERLAP_USER_MUST_BE_LEFT');
-  const routes = ['first', 'second'].map(orderId => withCanonicalCrossJurisdictionRouteHash({
+  const routes = orderIds.map(orderId => withCanonicalCrossJurisdictionRouteHash({
     orderId, makerEntityId: user.source.id, hubEntityId: hub.source.id, bookOwnerEntityId: hub.source.id,
     sourceSignerId: user.source.signer, sourceHubSignerId: hub.source.signer,
     targetHubSignerId: hub.target.signer, targetSignerId: user.target.signer, bookHubSignerId: hub.source.signer,
@@ -246,6 +246,48 @@ const wakeAt = async (run: ReturnType<typeof createWire>['run'], envs: RuntimeRe
     await run(env, createDueScheduledWakeInputs(env, at) as RoutedEntityInput[]);
   }
 };
+
+// Dec 11: each of three Hubs emitted two Account proposals with nine zero-fill closes at D_source.
+// Exercise the observed timing offsets independently; the failed inputs were not in the WAL.
+test.each([1_446, 1_607, 1_619])('nine expired orders close on both legs after %d ms in transit', async delay => {
+  const orders = Array.from({ length: 9 }, (_, i) => `expiry-${delay}-${i}`);
+  const { hub, user } = setup(0, 9n * AMOUNT, orders);
+  const { lanes, run, deliver, settle } = createWire(hub.env, user.env);
+  for (let round = 0; round < orders.length; round++) {
+    await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
+    await settle();
+    if (committedPulls(hub)[0]?.length === orders.length) break;
+  }
+  expect(committedPulls(hub, user)).toEqual(Array(4).fill(orders));
+  const source = [...hub.env.state.eReplicas.values()].find(r => r.entityId === hub.source.id);
+  const deadline = source?.state.crossJurisdictionSwaps?.values().next().value?.sourcePull?.deadline;
+  if (!deadline) throw new Error('EXPIRY_SOURCE_DEADLINE_MISSING');
+  const at = deadline * 1_000;
+  await wakeAt(run, [hub.env], at);
+  const inside = lanes.find(({ from, to }) => from === hub.env && to === hub.env);
+  const outbound = lanes.find(({ from, to }) => from === hub.env && to === user.env);
+  if (!inside || !outbound) throw new Error('EXPIRY_DELIVERY_LANE_MISSING');
+  for (let round = 0; round < 20 && inside.queue.length; round++) await deliver(inside);
+  const packets = outbound.queue.flatMap(input => input.entityTxs ?? []).flatMap(tx =>
+    tx.type === 'accountInput' && tx.data.kind === 'ack_frame' ? [tx.data] : []);
+  expect(packets).toHaveLength(2);
+  expect(packets.map(p => p.fromEntityId).sort()).toEqual([hub.source.id, hub.target.id].sort());
+  for (const { proposal: { frame: packet } } of packets) {
+    expect(packet.timestamp).toBe(at);
+    expect(packet.accountTxs.map(tx =>
+      tx.type === 'cross_pull_close' && tx.data.proof.fillRatio === 0 && tx.data.proof.closeMode === 'pure_cancel'
+        ? tx.data.proof.orderId : null,
+    ).sort()).toEqual(orders);
+  }
+  for (const { env } of [hub, user]) env.state.timestamp = at + delay;
+  await deliver(outbound);
+  expect(committedPulls(user)).toEqual([[], []]);
+  expect(committedPulls(hub)).toEqual([orders, orders]);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(uncommitted(hub, user)).toEqual([]);
+  for (const id of orders) expect(statusOf(hub.env, id)).toEqual(['expired', 'expired']);
+});
 
 // The user chooses when its ACK of an opening arrives. The Hub must survive any moment of it.
 test('an opening acknowledged after the order expired never trades and is cancelled', async () => {

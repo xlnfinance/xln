@@ -4305,12 +4305,14 @@ fn apply_entity_group(
     // TS appends materializations before signing consecutive fresh individual
     // inputs. A retained or already-signed command remains a nonce boundary.
     materialize_local_open_accounts(&mut group.pending, &slot, proposer_runtime_seed, runtime_id)?;
-    let stale_prefix = refresh_stale_j_prefix(&slot, &mut group)?;
-    if stale_prefix
-        && group.j_observation.is_none()
-        && group.pending.is_empty()
-        && group.wake.is_none()
-        && slot.replica.entity_mempool.is_empty()
+    // A frame-start mempool wake can outlive the work it selected. Replay has
+    // no such marker. After authenticating a stale vote, check actual work again.
+    if refresh_stale_j_prefix(&slot, &mut group)?
+        && external_entity_group_has_no_admitted_work(
+            &mut slot,
+            &group,
+            &cross_j_opening_sibling_views,
+        )?
     {
         return Ok(AppliedEntityGroup::without_frame(slot, None, apply_profile));
     }
@@ -7225,6 +7227,111 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn stale_j_prefix_after_mempool_wake_drains_replays_without_another_frame() {
+        let apply = |live: bool| {
+            let (mut runtime, input) = ordered_observation_fixture();
+            let prefix = &input.entity_inputs[0];
+            let key =
+                crate::RuntimeEntityKey::new(*prefix.entity_id(), prefix.signer_id()).unwrap();
+            let chat = RuntimeEntityInput::decode(serde_json::json!({
+                "entityId": super::render_word(&key.entity_id),
+                "signerId": key.signer_id,
+                "entityTxs": [{"type":"chat","data":{"from":key.signer_id,"message":"queued"}}],
+            }))
+            .unwrap();
+            runtime
+                .e_replicas
+                .get_mut(&key)
+                .unwrap()
+                .entity_mempool
+                .extend(chat.into_parts().1);
+            let mut materializer = crate::CanonicalEntityInfraMaterializer::new();
+            let first = super::apply_runtime_live(
+                runtime,
+                crate::RuntimeLiveInput {
+                    runtime_txs: input.runtime_txs,
+                    entity_inputs: input.entity_inputs,
+                    timestamp: input.frame.timestamp,
+                },
+                &mut materializer,
+            )
+            .unwrap();
+            let accepted = first.applied_frame.unwrap();
+            assert_eq!(accepted.entity_frame_count, 1);
+            assert_eq!(accepted.entity_inputs.len(), 1);
+            let wake = first.applied_input.unwrap().wakes.pop().unwrap().wake;
+            assert!(wake.entity_mempool && wake.scheduled.is_none());
+            // The earlier flush has spent the selected wake. Only live still has
+            // that RAM marker; the WAL carries just the signed, now stale vote.
+            let stale = RuntimeEntityInput::decode(accepted.entity_inputs[0].clone()).unwrap();
+            let mut runtime = first.replica;
+            let (state, replica) = runtime
+                .take_entity_slot(&key.entity_id, &key.signer_id)
+                .unwrap();
+            assert!(replica.entity_mempool.is_empty());
+            let mut groups = vec![];
+            super::push_pending_entity_input(
+                &mut groups,
+                &mut BTreeMap::new(),
+                key.entity_id,
+                key.signer_id,
+                vec![],
+                0,
+            )
+            .unwrap();
+            let mut group = groups.pop().unwrap();
+            super::attach_j_prefix_attestation(&mut group, stale.j_prefix_attestation()).unwrap();
+            group.wake = live.then_some(wake);
+            let mut frame = accepted.frame;
+            frame.timestamp += 1;
+            let applied = super::apply_entity_group(
+                EntityApplySlot { state, replica },
+                group,
+                runtime.state.height + 1,
+                &mut frame,
+                runtime.durable.j_replicas(),
+                runtime.durable.infrastructure(),
+                &runtime.proposer_runtime_seed,
+                runtime.durable.runtime_id(),
+                None,
+                runtime.limits,
+                false,
+                vec![],
+                &BTreeMap::new(),
+                &mut live.then_some(&mut materializer as &mut dyn super::EntityInfraMaterializer),
+                &mut super::FailedAttempts::new(vec![]),
+                true,
+                false,
+            )
+            .unwrap();
+            let head = applied
+                .replica
+                .entity_consensus
+                .certified_frame_head
+                .unwrap()
+                .frame;
+            let frames = usize::from(applied.outputs.is_some());
+            if !live {
+                assert_eq!(frames, 0);
+                assert_eq!(head.hash, first.outputs.entities[0].entity_frame_hash);
+                assert_eq!(
+                    applied.state.accounts_root,
+                    first.outputs.entities[0].accounts_root
+                );
+            }
+            (
+                frames,
+                applied.state.entity.height,
+                head.hash,
+                applied.state.accounts_root,
+                accepted.entity_inputs,
+            )
+        };
+        let replay = apply(false);
+        assert_eq!(apply(true), replay);
     }
 
     #[test]

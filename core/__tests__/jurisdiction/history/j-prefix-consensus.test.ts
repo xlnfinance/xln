@@ -37,6 +37,7 @@ import {
   verifyJPrefixCertificate,
 } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
+import { replicaDrainStatus } from '../../../jurisdiction/adapter/operations/backlog-drain-status';
 import { createEmptyEnv, hasRuntimeWork } from '../../../runtime';
 import { collectReplicaMempoolWakeInputs } from '../../../runtime/mempool/work';
 import { buildStorageLiveReplicaMetaCommitment } from '../../../node/storage/replica/replicas';
@@ -238,6 +239,90 @@ const buildOrdinaryProposal = async (
 };
 
 describe('validator J-prefix consensus', () => {
+  const pendingBoard = (withDeposit = false) => {
+    const env = createEmptyEnv('pending-formation-drain');
+    const peer = createEmptyEnv('pending-formation-peer');
+    const local = installOwnKey(env, 'local');
+    const remote = installOwnKey(peer, 'remote');
+    const state = makeState([local, remote]);
+    state.entityId = blockHash(42);
+    state.accounts = emptyEntityAccountMap(state.entityId);
+    state.config.threshold = 2n;
+    state.config.jurisdiction!.entityRegistryDeploymentBlock = 11;
+    state.config.jurisdiction!.registrationBlock = 12;
+    delete state.jHistoryFinality;
+    const events: JurisdictionEvent[] = [{
+      blockNumber: 11, blockHash: blockHash(11), transactionHash: blockHash(85), logIndex: 0,
+      type: 'FoundationBootstrapped',
+      data: { recipient: local, boardHash: blockHash(2), controlTokenId: '2', dividendTokenId: '3' },
+    }, {
+      blockNumber: 12, blockHash: blockHash(12), transactionHash: blockHash(93), logIndex: 0,
+      type: 'EntityRegistered', data: { entityId: state.entityId, entityNumber: '42', boardHash: blockHash(1) },
+    }];
+    if (withDeposit) events.push({
+      blockNumber: 13, blockHash: blockHash(13), transactionHash: blockHash(94), logIndex: 0,
+      type: 'ReserveUpdated', data: { entity: state.entityId, tokenId: 1, newBalance: '100' },
+    });
+    const tip = 10 + events.length;
+    const jHistory = recordValidatorJHistory(undefined, {
+      jurisdictionRef, scannedThroughHeight: tip, tipBlockHash: blockHash(tip),
+      headers: Array.from({ length: tip - 9 }, (_, i) => ({ jHeight: 10 + i, jBlockHash: blockHash(10 + i) })),
+      blocks: events.map((event, i) => ({
+        jurisdictionRef, jHeight: 11 + i, jBlockHash: blockHash(11 + i),
+        eventsHash: canonicalJurisdictionEventsHash([event]), events: [event],
+      })),
+    });
+    const replica: EntityReplica = {
+      entityId: state.entityId, signerId: local, state, mempool: [], isProposer: true, jHistory,
+    };
+    const key = `${state.entityId}:${local}`;
+    env.state.eReplicas.set(key, replica);
+    const waits = () => replicaDrainStatus(key, replica, env).pendingDueFinality;
+    return { env, peer, state, replica, remote, local, waits };
+  };
+
+  test('an unstarted numbered board retains its registration without freezing the wallet', () => {
+    const { state, replica, waits } = pendingBoard();
+    expect(waits()).toBe(false);
+    expect(state.lastFinalizedJHeight).toBe(10);
+    expect(replica.jHistory?.eventBlocks.has(12)).toBe(true);
+    state.height = 1;
+    expect(waits()).toBe(true);
+    state.height = 0;
+    state.reserves.set(1, 1n);
+    expect(waits()).toBe(true);
+    state.reserves.clear();
+    replica.mempool.push(hubConfigTx(123));
+    expect(waits()).toBe(true);
+  });
+
+  test('a reserve receipt following the unstarted board registration still fences the wallet', () => {
+    expect(pendingBoard(true).waits()).toBe(true);
+  });
+
+  test('a local quorum, an active single signer and a certified prefix still wait for finality', () => {
+    const { env, peer, replica, state, local, remote, waits } = pendingBoard();
+    const second = { ...replica, signerId: remote, isProposer: false };
+    const key = `${state.entityId}:${remote}`;
+    env.state.eReplicas.set(key, second);
+    expect(waits()).toBe(true);
+    env.state.eReplicas.delete(key);
+    const attestations = new Map([
+      [local, buildLocalJPrefixAttestation(env, replica)!],
+      [remote, buildLocalJPrefixAttestation(peer, second)!],
+    ]);
+    replica.jPrefixRound = mergeJPrefixAttestations(env, state, undefined, attestations);
+    expect(replica.jPrefixRound.certificate?.selected.scannedThroughHeight).toBe(12);
+    expect(waits()).toBe(true);
+    delete replica.jPrefixRound;
+    state.config.shares[local] = 2n;
+    expect(waits()).toBe(true);
+    state.config.validators = [local];
+    state.config.shares = { [local]: 1n };
+    state.config.threshold = 1n;
+    expect(waits()).toBe(true);
+  });
+
   test('numbered bootstrap waits for registration beyond the first RPC history chunk', () => {
     const state = makeState(['0x' + '11'.repeat(20)]);
     state.config.jurisdiction!.registrationBlock = 4098;

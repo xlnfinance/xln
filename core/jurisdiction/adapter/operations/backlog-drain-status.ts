@@ -1,4 +1,5 @@
 import { safeStringify } from '../../../protocol/serialization';
+import { isNumberedEntity, toEntityId } from '../../../protocol/identity';
 import type { EntityReplica } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
@@ -96,7 +97,24 @@ export const relevantReplicas = (
   .filter(([, replica]) => isEntityReplicaRelevantToWatcher(env, replica, watcherReplica))
   .sort(([left], [right]) => left.localeCompare(right));
 
+const waitingForFirstQuorum = (env: RuntimeReplica, replica: EntityReplica): boolean => {
+  const { state, entityId } = replica;
+  const { validators, shares, threshold, jurisdiction } = state.config;
+  if (state.height !== 0 || validators.length < 2 || !jurisdiction?.registrationBlock ||
+      state.accounts.size || state.reserves.size || replica.mempool.length || replica.proposal ||
+      replica.lockedFrame || replica.commitQC || replica.certifiedFrameHead ||
+      replica.jPrefixRound?.certificate || !isNumberedEntity(toEntityId(entityId))) return false;
+  let localWeight = 0n;
+  for (const signer of validators) {
+    const weight = shares[signer];
+    if (weight === undefined || weight <= 0n) return false;
+    if (env.state.eReplicas.has(`${entityId}:${signer}`)) localWeight += weight;
+  }
+  return localWeight > 0n && localWeight < threshold;
+};
+
 const hasPendingDueFinality = (
+  env: RuntimeReplica,
   replica: EntityReplica,
   localScannedThrough: number,
   entityFinalizedThrough: number,
@@ -110,13 +128,21 @@ const hasPendingDueFinality = (
   // Empty authenticated headers are validator-local scan progress. An offline
   // Entity cannot sign them, and must never head-of-line block the shared
   // watcher cursor. They piggyback the next real frame or online liveness roll.
+  // A newly registered board awaiting its other device cannot certify its
+  // registration yet. Keep the history pending on that board without holding
+  // the entire wallet. Any financial event still closes the shared fence.
+  let pending = false;
   for (const block of replica.jHistory?.eventBlocks.values() ?? []) {
-    if (block.jHeight > entityFinalizedThrough && block.jHeight <= localScannedThrough) return true;
+    if (block.jHeight <= entityFinalizedThrough || block.jHeight > localScannedThrough) continue;
+    if (!pending && !waitingForFirstQuorum(env, replica)) return true;
+    if (!block.events.length || block.events.some(event =>
+      event.type !== 'EntityRegistered' && event.type !== 'FoundationBootstrapped')) return true;
+    pending = true;
   }
   return false;
 };
 
-const replicaDrainStatus = (key: string, replica: EntityReplica) => {
+export const replicaDrainStatus = (key: string, replica: EntityReplica, env: RuntimeReplica) => {
   const localScannedThrough = requireSafeBlock(
     replica.jHistory?.scannedThroughHeight ?? replica.state.lastFinalizedJHeight,
     'J_WATCHER_LOCAL_HISTORY_HEIGHT_INVALID',
@@ -129,7 +155,7 @@ const replicaDrainStatus = (key: string, replica: EntityReplica) => {
     key,
     localScannedThrough,
     entityFinalizedThrough,
-    pendingDueFinality: hasPendingDueFinality(replica, localScannedThrough, entityFinalizedThrough),
+    pendingDueFinality: hasPendingDueFinality(env, replica, localScannedThrough, entityFinalizedThrough),
   };
 };
 
@@ -154,7 +180,7 @@ export const getJWatcherDrainStatus = (
     committedCursor: requireSafeBlock(watcherReplica.blockNumber, 'J_WATCHER_COMMITTED_CURSOR_INVALID'),
     authenticatedThrough,
     replicas: relevantReplicas(env, watcherReplica).map(([key, replica]) => ({
-      ...replicaDrainStatus(key, replica),
+      ...replicaDrainStatus(key, replica, env),
       authenticatedThrough: requireSafeBlock(
         authenticatedByReplica[key] ?? 0,
         `J_WATCHER_REPLICA_AUTHENTICATED_HEIGHT_INVALID:${key}`,

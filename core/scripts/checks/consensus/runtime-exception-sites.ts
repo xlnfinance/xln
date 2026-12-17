@@ -148,7 +148,8 @@ const reviews: readonly Review[] = [
     site => site.owner === 'requireRuntimeMempool'],
   ['mempool/input-completion.ts', 'defer', 'runtime/ingress/recovery/runtime-input-recovery', '1/f5ee97dc5dcb09df',
     site => site.owner === 'waitForRuntimeInputCommitted'],
-  ['registration/entity-creation/*.ts', 'drop', 'registration/invariants/entity-creation-boundary', '4/b5d494d62781b1c4'],
+  // Invalid local key material, registry or organization name fail before intent construction.
+  ['registration/entity-creation/*.ts', 'drop', 'registration/invariants/entity-creation-boundary', '7/7e244c8f8a176ff3'],
   ['registration/numbered/numbered-registration-codec.ts', 'drop/fatal',
     'registration/numbered/numbered-registration-intent', '27/b006ed007209b38b'],
   ['registration/numbered/numbered-registration-replacement.ts', 'fatal',
