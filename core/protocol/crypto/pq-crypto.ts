@@ -3,7 +3,7 @@
  * - FIPS 204 ML-DSA-65 (via @noble/post-quantum/ml-dsa.js)
  * - FIPS 203 ML-KEM-768 hybrid with X25519 + HKDF-SHA256
  * - Pure-hash XMSS-Keccak256 (w = 16, 67 chains, height 4..8) matching
- *   jurisdictions/solidity/PostQuantumGuardian1271.sol byte-for-byte.
+ *   jurisdictions/solidity/custody/PostQuantumGuardian1271.sol byte-for-byte.
  *
  * All PQ seeds derive deterministically from a 32-byte rootKey using
  * BrainVault's `derivePqSeed` and domain-separated BLAKE3 contexts.
@@ -433,7 +433,8 @@ export function signXmssDigest(xmss: XmssKeySet, leafIndex: number, digest: Uint
   const wotsSignature: Uint8Array[] = new Array(XMSS_WOTS_LEN);
   for (let chain = 0; chain < XMSS_WOTS_LEN; chain += 1) {
     const sk = wotsSecretNode(xmss.secretSeed, leafIndex, chain);
-    wotsSignature[chain] = wotsChain(xmss.pubSeed, leafIndex, chain, sk, 0, requireAt(nibbles, chain, 'NIBBLE'), stepBuf);
+    const nibble = nibbles[chain] ?? 0;
+    wotsSignature[chain] = wotsChain(xmss.pubSeed, leafIndex, chain, sk, 0, nibble, stepBuf);
   }
   const merkleProof: Uint8Array[] = new Array(xmss.height);
   let idx = leafIndex;
@@ -470,7 +471,7 @@ export function verifyXmssDigest(
     for (let chain = 0; chain < XMSS_WOTS_LEN; chain += 1) {
       const start = XMSS_SIG_HEADER_BYTES + chain * 32;
       const sigNode = signature.subarray(start, start + 32);
-      const nibble = requireAt(nibbles, chain, 'NIBBLE');
+      const nibble = nibbles[chain] ?? 0;
       const pk = wotsChain(pubSeedBytes, leafIndex, chain, sigNode, nibble, XMSS_WOTS_MAX_STEP - nibble, stepBuf);
       leafBuf.set(pk, 37 + chain * 32);
     }

@@ -301,6 +301,22 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
         pending_swap_fills: BTreeMap::from([("offer-zero".into(), (50.into(), 100.into()))]),
         ..dispute_view()
     };
-    let state = EntityStateSlice::empty(owner, 1_000);
-    assert!(own_arguments(&state, &view, &peer).unwrap().is_empty());
+    let encoded_body = ethabi::encode(&[Token::Tuple(vec![
+        Token::FixedBytes(vec![0x33; 32]),
+        Token::Uint(10.into()),
+        Token::Uint(20.into()),
+        Token::Array(vec![
+            Token::Tuple(vec![Token::Int(0.into()), Token::Uint(0.into())]),
+            Token::Tuple(vec![Token::Int(0.into()), Token::Uint(0.into())]),
+        ]),
+        Token::Array(vec![Token::Uint(1.into()), Token::Uint(2.into())]),
+        Token::Array(vec![Token::Tuple(vec![
+            Token::Address([0x44; 20].into()),
+            Token::Bytes(clause.encoded_batch.clone()),
+            Token::Array(Vec::new()),
+        ])]),
+    ])]);
+    let body = crate::j_batch::decode_proof_body(&encoded_body).unwrap();
+    let result = started_exit_swap_arguments(&body, &view, [0x44; 20]).unwrap();
+    assert!(result.is_empty());
 }

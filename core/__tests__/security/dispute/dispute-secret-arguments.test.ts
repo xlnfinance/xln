@@ -516,7 +516,7 @@ describe('audit dispute and HTLC regressions', () => {
       ...structuredClone(initialProof.proofBodyStruct),
       transformers: [
         { transformerAddress: subcontract, encodedBatch: '0x', allowances: [] },
-        { transformerAddress: auditTransformerAddress, encodedBatch: '0x', allowances: [] },
+        { transformerAddress: auditTransformerAddress, encodedBatch: AbiCoder.defaultAbiCoder().encode([BATCH_ABI], [[[], [], [], []]]), allowances: [] },
       ],
     };
     const registered = await applyJEventRange(started.newState, {

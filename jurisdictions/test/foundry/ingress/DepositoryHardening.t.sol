@@ -2,11 +2,11 @@
 pragma solidity ^0.8.24;
 
 import {Vm} from "forge-std/Vm.sol";
-import {XlnFixture} from "./helpers/XlnFixture.sol";
-import {XlnHanko} from "./helpers/XlnHanko.sol";
-import "../../solidity/HashLadder.sol";
-import "../../solidity/HashLadderRegistry.sol";
-import "../../solidity/Types.sol";
+import {XlnFixture} from "../helpers/XlnFixture.sol";
+import {XlnHanko} from "../helpers/XlnHanko.sol";
+import "../../../solidity/HashLadder.sol";
+import "../../../solidity/HashLadderRegistry.sol";
+import "../../../solidity/Types.sol";
 
 /// @notice Hardening tests for standalone Source hash-ladder reveal, permissionless
 ///         secret reveal, and zero-reserve debt-sweep skip in `_settleShortfall`.

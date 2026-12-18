@@ -4,7 +4,7 @@ import hre from 'hardhat';
 import {
   deriveWalletPqIdentity,
   signXmssDigest,
-} from '../../../core/protocol/crypto/pq-crypto.ts';
+} from '../../../../core/protocol/crypto/pq-crypto.ts';
 import {
   HANKO_ABI,
   addressEntityId,
@@ -12,7 +12,7 @@ import {
   deployEntityRegistry,
   deriveHardhatPrivateKey,
   encodeBoard,
-} from '../helpers/hanko.ts';
+} from '../../helpers/hanko.ts';
 
 const { ethers, networkHelpers } = await hre.network.getOrCreate('hardhat');
 const { loadFixture } = networkHelpers;

@@ -401,7 +401,10 @@ pub(crate) fn started_exit_swap_arguments(
                 else {
                     return false;
                 };
-                !q_give.is_zero() && !q_want.is_zero() && q_give == *add_amount && q_want == *sub_amount
+                !q_give.is_zero()
+                    && !q_want.is_zero()
+                    && q_give == *add_amount
+                    && q_want == *sub_amount
             });
             if let Some((pos, offer)) = matched {
                 used[pos] = true;
