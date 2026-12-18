@@ -55,13 +55,33 @@ export const readUsableCores = (): number => {
 };
 
 /**
- * One full stack per two usable cores, the ratio the pool was sized for. An
- * 8-core gate host shared with the live testnet stack (2026-12-18) took 60-150 s
- * to bring a stand up at sixteen lanes and ran into the 300 s stack timeout; at
- * six lanes one test still hit PERSISTENCE_DRAIN_TIMEOUT.
+ * Share of the usable cores the lanes may load. The gate host is a workstation
+ * that stays in use during a run (owner rule, 2026-12-18: under ~70 % load), and
+ * a host with no idle core starves stack bootstrap into its timeouts.
+ */
+const LOCAL_TEST_LOAD_PERCENT = 70;
+const LOCAL_TEST_CORES_PER_STACK = 2;
+
+/**
+ * One full stack per two cores of the load share, the ratio the pool was sized
+ * for. An 8-core gate host shared with the live testnet stack (2026-12-18) took
+ * 60-150 s to bring a stand up at sixteen lanes and ran into the 300 s stack
+ * timeout; at six lanes one test still hit PERSISTENCE_DRAIN_TIMEOUT.
  */
 export const localTestLaneCount = (cores: number): number =>
-  Math.max(2, Math.min(LOCAL_TEST_STACK_BASES.length, Math.floor(cores / 2)));
+  Math.max(2, Math.min(
+    LOCAL_TEST_STACK_BASES.length,
+    Math.floor((cores * LOCAL_TEST_LOAD_PERCENT) / (100 * LOCAL_TEST_CORES_PER_STACK)),
+  ));
+
+/**
+ * Stacks that may be in a heavy phase at once: market-maker stacks (six Runtime
+ * processes and two jurisdictions) and cold resets (three worker-backed hubs
+ * against the fixed 10 s ORDERBOOK_INIT_DRAIN_TIMEOUT_MS in hub-node.ts). Half
+ * the lanes gives each the cores of two lanes; four is the most at which no
+ * drain timeout has been observed.
+ */
+export const localTestHeavyLaneCount = (lanes: number): number => Math.max(1, Math.min(4, Math.floor(lanes / 2)));
 
 const LOCAL_TEST_STACK_GUARD_OFFSET = 19;
 const HLT_LANE_BLOCK_PORTS = 4_096;
