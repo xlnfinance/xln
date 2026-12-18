@@ -55,11 +55,18 @@ export const readUsableCores = (): number => {
 };
 
 /**
- * Share of the usable cores the lanes may load. The gate host is a workstation
- * that stays in use during a run (owner rule, 2026-12-18: under ~70 % load), and
- * a host with no idle core starves stack bootstrap into its timeouts.
+ * Share of the usable cores the lanes may load, in percent. The default is for a
+ * workstation that stays in use during a run (owner rule, 2026-12-18: under ~70 % load);
+ * a dedicated test host sets XLN_LOCAL_TEST_LOAD_PERCENT=100. A host with no idle core
+ * starves stack bootstrap into its timeouts. An invalid setting throws: no silent fallback.
  */
-const LOCAL_TEST_LOAD_PERCENT = 70;
+export const localTestLoadPercent = (env: NodeJS.ProcessEnv = process.env): number => {
+  const raw = env['XLN_LOCAL_TEST_LOAD_PERCENT'];
+  if (raw === undefined) return 70;
+  const percent = Number(raw);
+  if (!/^[1-9]\d{1,2}$/.test(raw) || percent > 100) throw new Error(`LOCAL_TEST_LOAD_PERCENT_INVALID:${raw}`);
+  return percent;
+};
 const LOCAL_TEST_CORES_PER_STACK = 2;
 
 /**
@@ -68,10 +75,10 @@ const LOCAL_TEST_CORES_PER_STACK = 2;
  * 60-150 s to bring a stand up at sixteen lanes and ran into the 300 s stack
  * timeout; at six lanes one test still hit PERSISTENCE_DRAIN_TIMEOUT.
  */
-export const localTestLaneCount = (cores: number): number =>
+export const localTestLaneCount = (cores: number, loadPercent = localTestLoadPercent()): number =>
   Math.max(2, Math.min(
     LOCAL_TEST_STACK_BASES.length,
-    Math.floor((cores * LOCAL_TEST_LOAD_PERCENT) / (100 * LOCAL_TEST_CORES_PER_STACK)),
+    Math.floor((cores * loadPercent) / (100 * LOCAL_TEST_CORES_PER_STACK)),
   ));
 
 /**

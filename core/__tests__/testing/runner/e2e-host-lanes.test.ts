@@ -5,10 +5,13 @@ import {
   LOCAL_TEST_STACK_BASES,
   localTestHeavyLaneCount,
   localTestLaneCount,
+  localTestLoadPercent,
   usableCores,
 } from '../../../scripts/e2e/harness/local-test-port-lease';
 
-const lanes = (hostCores: number, ...cpuMax: string[]): number => localTestLaneCount(usableCores(hostCores, cpuMax));
+// The share is passed explicitly so a host's own XLN_LOCAL_TEST_LOAD_PERCENT cannot move these vectors.
+const lanes = (hostCores: number, ...cpuMax: string[]): number =>
+  localTestLaneCount(usableCores(hostCores, cpuMax), localTestLoadPercent({}));
 
 test('one full stack per two cores of 70 % of the host, between two lanes and the port pool', () => {
   expect(lanes(1)).toBe(2);
@@ -21,6 +24,18 @@ test('one full stack per two cores of 70 % of the host, between two lanes and th
   expect(lanes(96)).toBe(LOCAL_TEST_STACK_BASES.length);
   for (let cores = 1; cores <= 96; cores += 1) {
     if (lanes(cores) > 2) expect(lanes(cores) * 2).toBeLessThanOrEqual(cores * 0.7);
+  }
+});
+
+test('the load share is a validated host setting: 70 % by default, never a silent fallback', () => {
+  const percent = (value: string) => localTestLoadPercent({ XLN_LOCAL_TEST_LOAD_PERCENT: value });
+  expect(localTestLoadPercent({})).toBe(70);
+  expect(['10', '70', '100'].map(percent)).toEqual([10, 70, 100]);
+  expect(localTestLaneCount(8, percent('100'))).toBe(4);
+  expect(localTestLaneCount(8, percent('70'))).toBe(2);
+  expect(localTestHeavyLaneCount(localTestLaneCount(8, percent('100')))).toBe(2);
+  for (const invalid of ['', ' 70', '9', '101', '0', '-70', '70.5', '7e1', '0x46', '070', '70%', 'max']) {
+    expect(() => percent(invalid), invalid).toThrow(`LOCAL_TEST_LOAD_PERCENT_INVALID:${invalid}`);
   }
 });
 
