@@ -21,6 +21,7 @@ import { deriveAnvilDevPrivateKey } from './support/anvil-dev-accounts';
 import { canonicalHubEngine } from './process/hub-engine-plan';
 import { requestChildQuiesce } from './process/node-runtime-quiesce';
 import { startCustodySupport, stopManagedChild } from './bootstrap/custody-bootstrap';
+import { CUSTODY_SIGNER_LABEL } from '../../../custody/identity/pin';
 import {
   clearDebugTimeline,
   createRelayStore,
@@ -151,7 +152,7 @@ import {
 } from './process/child-recovery-policy';
 import { buildRuntimeHealthFailures } from '../../protocol/errors/failure-taxonomy';
 import { STORAGE_WRITER_LOCK_TTL_MS } from '../storage/runtime-dbs';
-import { buildCrossLoadStartupSignerLabels, deriveManagedSignerInventory, deriveMeshChildSeed, readMeshSeedOverrides, requireMeshRootSeed, resolveMeshRuntimeSeed } from './mesh/mesh-seeds';
+import { buildCrossLoadStartupSignerLabels, deriveManagedSignerInventory, deriveMeshChildSeed, readMeshSeedOverrides, requireMeshRootSeed, resolveMeshRuntimeSeed, withCustodySeedFile } from './mesh/mesh-seeds';
 import {
   createResetCoordinator,
   resolveActiveResetOptions,
@@ -316,9 +317,10 @@ let activeResetOptions: OrchestratorResetOptions = {
 let pendingResetOptions: OrchestratorResetOptions | null = null;
 
 const meshRootSeed = attached ? '' : requireMeshRootSeed();
-const runtimeSeedOverrides = readMeshSeedOverrides(
-  process.env['XLN_MESH_RUNTIME_SEEDS_JSON'],
-  'XLN_MESH_RUNTIME_SEEDS_JSON',
+const runtimeSeedOverrides = withCustodySeedFile(
+  readMeshSeedOverrides(process.env['XLN_MESH_RUNTIME_SEEDS_JSON'], 'XLN_MESH_RUNTIME_SEEDS_JSON'),
+  args.custodySeedFile,
+  jurisdictionsConfig.ephemeralTestnet === true,
 );
 const radapterAuthSeeds = readMeshSeedOverrides(
   process.env['XLN_MESH_RADAPTER_AUTH_SEEDS_JSON'],
@@ -1646,7 +1648,7 @@ const runReset = async (options: OrchestratorResetOptions = configuredResetOptio
           walletUrl: args.walletUrl,
           dbRoot: args.custodyDbRoot,
           seed: runtimeSeedFor('CUSTODY'),
-          signerLabel: 'custody-mesh-1',
+          signerLabel: CUSTODY_SIGNER_LABEL,
           additionalStartupSigners: deriveManagedSignerInventory(runtimeSeedFor('CUSTODY'),
             process.env['XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_SMOKE'] === '1' &&
             process.env['XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE'] === 'cross'

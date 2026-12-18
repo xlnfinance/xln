@@ -2,9 +2,9 @@
 
 This is the canonical deployment document for xln.
 
-The commands below deploy the public **testnet**. `deploy:prod` resets Anvil
-and runtime data; it is not a mainnet rollout or rollback procedure. Do not use
-it for a funded network. The real-funds stack has its own command, host, state and
+The commands below deploy the public **testnet**. `deploy:prod` keeps the chains
+and stores; `deploy:prod:reset-mesh` deletes them. Neither is a mainnet rollout or
+rollback procedure. Do not use them for a funded network. The real-funds stack has its own command, host, state and
 secrets: [ops-runbook.md](ops-runbook.md#start-and-update-the-real-funds-stack). A mainnet release still requires an immutable verified
 candidate, explicit network/contracts/signing authority, preserved WAL and a
 recovery drill against that candidate. Reverting an executable alone does not
@@ -426,9 +426,25 @@ export USE_ANVIL=true
 - deploy from an explicit operator/release script
 - keep the repo clean before deploy except approved runtime data outside git
 - after deploy, verify health instead of assuming a process restart means success
-- `bun run deploy:prod` always rebuilds the public testnet from a clean Anvil, runtime, mesh, and custody state
-- do not restore hub or market-maker WAL during a normal deploy; those bootstrap identities are recreated deterministically
-- `bun run deploy:prod:fresh` is an explicit alias for the same clean deployment policy
+- `bun run deploy:prod` and `deploy:prod:runtime` roll out code and keep the chains, runtime, mesh and custody state
+- `bun run deploy:prod:reset-mesh` is the only command that rebuilds the public testnet from clean chains and stores
+- PM2 restarts a failing `xln-server` or `xln-watchtower` after 1 s, then 1.5 times later each time, at most every 15 s
+- a rollout ends only its own PM2 processes; it never ends a process by name or port, so test stands on the host keep
+  running, and a stack port that another process still holds fails the rollout with that process's pid and program
+- a dedicated Custody seed is the file `<rdb>/secrets/custody.seed`, read by the server itself: a regular file of the
+  server's user with mode exactly 600, a hard link at most, never a symlink (`CUSTODY_SEED_FILE_UNSAFE`); without the
+  file Custody derives from the mesh root seed. No shell reads it: a Custody seed in `XLN_MESH_RUNTIME_SEEDS_JSON` stops
+  every start except a test stand that names no file (`XLN_EPHEMERAL_TESTNET=1`; `CUSTODY_SEED_ENV_FORBIDDEN`), and a rollout before it ends
+  anything (`ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS`)
+- the Custody ledger records the entity it was created with: the first Custody step of a start claims the
+  `custody_entity` row in one transaction, before the Custody daemon exists. A seed that derives another entity stops
+  with `CUSTODY_IDENTITY_MISMATCH`, a ledger with any row and no pin with `CUSTODY_LEDGER_UNPINNED`, a pin of another
+  shape with `CUSTODY_LEDGER_PIN_MALFORMED`, a `-wal`, `-shm` or `-journal` file whose ledger is gone with
+  `CUSTODY_LEDGER_REMNANT`. Only `deploy:prod:reset-mesh` deletes the ledger
+- before a rollout ends the serving stack it asks the claim program (`custody/identity/claim.ts --check`) whether the
+  seed files the next start will read make the entity the ledger holds; a forgotten, swapped or damaged
+  `custody.seed` stops it with `ROLLOUT_CUSTODY_IDENTITY_UNPROVEN` and every process still running
+- the debug dump of a failed rollout prints named fields of the PM2 process list and never a process environment
 
 ## Verification Checklist
 

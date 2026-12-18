@@ -1,15 +1,18 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
+import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveRuntimeAdapterCapabilityToken } from '../../api/runtime-adapter/security/auth';
 import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
 } from '../../../protocol/boundary-validation';
 import { deserializeTaggedJson, safeStringify } from '../../../protocol/serialization';
+import { deriveManagedEntityIdentity } from '../daemon-control';
 import { fetchLoopback } from '../server/loopback-fetch';
+import { custodyEntityPin } from '../../../../custody/identity/pin';
 import { deriveAnvilDevPrivateKey } from '../support/anvil-dev-accounts';
 import {
   buildManagedRuntimeChildSecretEnv,
@@ -213,6 +216,13 @@ const waitForManagedChildExit = async (child: ManagedChild, timeoutMs: number): 
   });
 };
 
+/**
+ * Every Bun program this module starts runs on the Bun that runs this process: a PM2 daemon or a unit file can
+ * hand the orchestrator a PATH without `bun`, or with another release of it. The Custody browser test calls
+ * `startCustodySupport` inside Playwright's Node process, which has no Bun of its own; there the PATH names it.
+ */
+export const bunExecutable = (): string => (process.versions['bun'] ? process.execPath : 'bun');
+
 export const spawnBunChild = (
   name: string,
   args: string[],
@@ -238,9 +248,9 @@ export const spawnBunChild = (
   // starve the Hub under test of CPU. Opt-in niceness keeps the measurement
   // about the Hub rather than about the scheduler.
   const niceness = Number(env['XLN_CHILD_NICE'] ?? '');
-  const command = Number.isSafeInteger(niceness) && niceness > 0 ? 'nice' : 'bun';
+  const command = Number.isSafeInteger(niceness) && niceness > 0 ? 'nice' : bunExecutable();
   const commandArgs = command === 'nice'
-    ? ['-n', String(niceness), 'bun', ...profileArgs, ...args]
+    ? ['-n', String(niceness), bunExecutable(), ...profileArgs, ...args]
     : [...profileArgs, ...args];
   const proc = spawn(command, commandArgs, {
     cwd: process.cwd(),
@@ -395,7 +405,7 @@ export const runDaemonControl = async (
   env: NodeJS.ProcessEnv,
   secrets: ChildSecrets,
 ): Promise<DaemonControlCliResult> => {
-  const proc = spawn('bun', ['core/scripts/operations/production/daemon-control.ts', ...args], {
+  const proc = spawn(bunExecutable(), ['core/scripts/operations/production/daemon-control.ts', ...args], {
     cwd: process.cwd(),
     env: {
       ...buildManagedRuntimeChildSecretEnv(process.env, false),
@@ -698,8 +708,36 @@ type CustodyChildLaunch = Readonly<{
   secrets: ChildSecrets;
 }>;
 
-const custodyDaemonRuntimeSeed = (options: StartCustodySupportOptions): string =>
+const custodyDaemonRuntimeSeed = (options: Pick<StartCustodySupportOptions, 'seed' | 'daemonRuntimeSeed'>): string =>
   options.daemonRuntimeSeed || `${options.seed}:runtime`;
+
+/** The pin of the entity this seed makes: `setup-custody` derives the entity, the service its owner runtime id. */
+export const custodySeedPin = (
+  options: Pick<StartCustodySupportOptions, 'jurisdictionId' | 'profileName' | 'seed' | 'signerLabel' | 'daemonRuntimeSeed'>,
+): string => custodyEntityPin(
+  options.jurisdictionId,
+  deriveManagedEntityIdentity({ name: options.profileName, seed: options.seed, signerLabel: options.signerLabel }).entityId,
+  deriveSignerAddressSync(custodyDaemonRuntimeSeed(options), '1').toLowerCase(),
+);
+
+/**
+ * The claim of invariant I1 (custody/identity/claim.ts) as one short Bun program that ends before this function
+ * returns. It needs SQLite, which only Bun has, and the Custody browser test calls `startCustodySupport` inside
+ * Playwright's Node process: every start, there and in the orchestrator, takes this one step. The program gets
+ * the ledger path and the public pin on its command line and an environment without the parent's secrets.
+ */
+const claimCustodyLedger = (ledgerPath: string, seedPin: string): void => {
+  const claim = spawnSync(bunExecutable(), ['custody/identity/claim.ts', ledgerPath, seedPin], {
+    cwd: process.cwd(),
+    env: buildManagedRuntimeChildSecretEnv(process.env, false),
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+  if (claim.error) throw claim.error;
+  if (claim.status === 0) return;
+  // The program prints one line: the refusal, made of public ids and paths.
+  throw new Error(claim.stderr.trim().split('\n').at(-1) || `CUSTODY_CLAIM_FAILED:status=${String(claim.status)}:signal=${String(claim.signal)}`);
+};
 
 // Every secret crosses the stdin pipe: a child environment is readable by any
 // same-uid process and inherited by every grandchild.
@@ -766,12 +804,32 @@ export const buildCustodyServiceLaunch = (
   },
 });
 
+/** What `setup-custody` is told. The entity it makes from this and the seed is the entity the claim pinned. */
+export const buildSetupCustodyArgs = (
+  options: Pick<StartCustodySupportOptions, 'profileName' | 'signerLabel' | 'relayUrl'>,
+  daemonUrl: string,
+  hubIds: readonly string[],
+): string[] => [
+  'setup-custody',
+  '--base-url', daemonUrl,
+  '--name', options.profileName,
+  '--signer-label', options.signerLabel,
+  '--hub-ids', hubIds.join(','),
+  '--relay-url', options.relayUrl,
+  '--gossip-poll-ms', '250',
+];
+
 export const startCustodySupport = async (
-  options: StartCustodySupportOptions,
+  input: StartCustodySupportOptions,
 ): Promise<StartedCustodySupport> => {
   let daemonChild: ManagedChild | null = null;
   let custodyChild: ManagedChild | null = null;
   try {
+    // Read once, before the first await: the seed that is claimed below is the seed every later step uses,
+    // whatever the caller does to its object while this start waits.
+    const options: StartCustodySupportOptions = structuredClone(input);
+    // I1 comes first: no Custody process exists and nothing else is written for a seed the ledger does not hold.
+    claimCustodyLedger(`${options.dbRoot}/custody.sqlite`, custodySeedPin(options));
     const shardJurisdictionsPath = join(options.dbRoot, 'jurisdictions.json');
     await mkdir(options.dbRoot, { recursive: true });
     await writeFile(shardJurisdictionsPath, await readFile(resolveCustodyJurisdictionsJsonPath(), 'utf8'), 'utf8');
@@ -797,15 +855,7 @@ export const startCustodySupport = async (
       discoverHubIds(options.apiBaseUrl, 3, 30_000, jurisdictionTarget),
     ]);
     const controlResult = await runDaemonControl(
-      [
-        'setup-custody',
-        '--base-url', `http://127.0.0.1:${options.daemonPort}`,
-        '--name', options.profileName,
-        '--signer-label', options.signerLabel,
-        '--hub-ids', hubIds.join(','),
-        '--relay-url', options.relayUrl,
-        '--gossip-poll-ms', '250',
-      ],
+      buildSetupCustodyArgs(options, `http://127.0.0.1:${options.daemonPort}`, hubIds),
       {
         USE_ANVIL: 'true',
       },

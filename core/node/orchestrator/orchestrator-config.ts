@@ -130,6 +130,7 @@ export const parseArgs = (argv: readonly string[] = process.argv.slice(2)): Args
     throw new Error(`Invalid --node-public-port-base: ${String(nodePublicPortBase)}`);
   }
   const dbRoot = getArg('--db-root', join(process.cwd(), '.e2e-mesh-db'));
+  const custodySeedFile = getArg('--custody-seed-file', '');
   const publicWsBaseUrl = normalizeWsBaseUrl(getArg('--public-ws-base-url', ''), host, port);
   const defaultRelayUrl = new URL(publicWsBaseUrl);
   defaultRelayUrl.pathname = '/relay';
@@ -176,6 +177,7 @@ export const parseArgs = (argv: readonly string[] = process.argv.slice(2)): Args
     custodyPort: Number(getArg('--custody-port', String(port + 7))),
     custodyDaemonPort: Number(getArg('--custody-daemon-port', String(port + 8))),
     custodyDbRoot: resolve(getArg('--custody-db-root', join(dbRoot, 'custody'))),
+    custodySeedFile: custodySeedFile ? resolve(custodySeedFile) : null,
     walletUrl: getArg('--wallet-url', `https://localhost:${port + 4}/app`),
     manualDisputeHub,
     ...attached,

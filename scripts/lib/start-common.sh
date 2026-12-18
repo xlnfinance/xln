@@ -88,7 +88,10 @@ xln_assert_port_available() {
     echo "XLN_START_PORT_SCAN_FAILED:port=${port}:status=${status}" >&2
     return 1
   fi
-  echo "XLN_START_PORT_BUSY:port=${port}:pids=$(printf '%s' "$pids" | tr '\n' ',') prefix=${prefix}" >&2
+  # Only the program is named: a command line can carry a secret (Anvil is started with its mnemonic).
+  local holders="" pid
+  for pid in $pids; do holders="$holders$pid($(ps -o comm= -p "$pid" 2>/dev/null | tr -d '\n')),"; done
+  echo "XLN_START_PORT_BUSY:port=${port}:holders=${holders} prefix=${prefix}" >&2
   return 1
 }
 
@@ -98,39 +101,21 @@ xln_assert_ports_available() {
   for port in "$@"; do xln_assert_port_available "$port" "$prefix" || return 1; done
 }
 
-xln_kill_by_port() {
-  if [[ "$XLN_START_ASSERT_ONLY_ACTIVE" -eq 1 ]]; then
-    echo "LOCAL_TEST_PROCESS_KILL_FORBIDDEN:port" >&2
-    return 1
-  fi
-  local port="$1"
-  local prefix="${2:-xln-start}"
-  local pids
-  pids="$(/bin/sh "${BASH_SOURCE[0]%/*}/lsof.sh" -ti TCP:${port} -sTCP:LISTEN 2>/dev/null || true)"
-  if [ -n "$pids" ]; then
-    echo "[${prefix}] killing stale listeners on :${port} -> ${pids}"
-    echo "$pids" | xargs kill -9 2>/dev/null || true
-  fi
-}
-
-xln_kill_by_pattern() {
-  if [[ "$XLN_START_ASSERT_ONLY_ACTIVE" -eq 1 ]]; then
-    echo "LOCAL_TEST_PROCESS_KILL_FORBIDDEN:pattern" >&2
-    return 1
-  fi
-  local pattern="$1"
-  local prefix="${2:-xln-start}"
-  local pids
-  pids="$(pgrep -f -- "$pattern" 2>/dev/null || true)"
-  if [ -n "$pids" ]; then
-    echo "[${prefix}] killing stale process pattern '$pattern' -> ${pids}"
-    echo "$pids" | xargs kill -TERM 2>/dev/null || true
-    sleep 1
-    pids="$(pgrep -f -- "$pattern" 2>/dev/null || true)"
-    if [ -n "$pids" ]; then
-      echo "$pids" | xargs kill -KILL 2>/dev/null || true
+# Invariant I3: a start or a rollout never ends a process it finds by name, command line or port. Every child of
+# a stack ends itself after losing its parent: it notices within 5 s and is gone at most 20 s later even when its
+# own shutdown hangs (SHUTDOWN_HARD_DEADLINE_MS in core/support/process/parent-watch.ts), 25 s in all. Callers
+# wait longer than that: 60 s in a rollout, 30 s in a managed start. A port that is still held then belongs to
+# another stack, and the caller fails with the holder's pid and program for a person to decide.
+xln_wait_ports_released() {
+  local prefix="$1" deadline="$((SECONDS + $2))"
+  shift 2
+  while ! xln_assert_ports_available "$prefix" "$@" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      xln_assert_ports_available "$prefix" "$@"
+      return
     fi
-  fi
+    sleep 1
+  done
 }
 
 xln_ensure_jurisdictions_path() {

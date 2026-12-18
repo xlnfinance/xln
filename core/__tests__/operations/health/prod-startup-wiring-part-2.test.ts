@@ -522,9 +522,9 @@ describe('production startup wiring', () => {
     );
     expect(deploy).toContain('wait_for_anvil_state_checkpoint "$XLN_JDB_ROOT/anvil-state.json"');
     expect(deploy).toContain('wait_for_anvil_state_checkpoint "$XLN_JDB_ROOT/anvil2-state.json"');
-    expect(deploy).toContain('pm2 delete xln-server >/dev/null 2>&1 || true');
+    expect(deploy).toContain('run_or_fail_deploy "PM2 still runs xln-server" end_pm2_process xln-server');
     expect(deploy).toContain(
-      'run_or_fail_deploy "failed to start xln-server via pm2" pm2 start scripts/operations/start-server.sh --name xln-server --interpreter bash --max-memory-restart 900M',
+      'run_or_fail_deploy "failed to start xln-server via pm2" pm2 start scripts/operations/start-server.sh --name xln-server --interpreter bash --max-memory-restart 900M --no-treekill --kill-timeout 60000 --exp-backoff-restart-delay 1000',
     );
     expect(deploy).toContain('export XLN_MESH_PRESERVE_STATE_ON_RESET=1');
     expect(deploy).toContain('install -m 600 /dev/null "$XLN_RDB_ROOT/core/.mesh-reset-once"');
@@ -538,12 +538,9 @@ describe('production startup wiring', () => {
     expect(deploy).not.toContain('git checkout -B');
     expect(deploy).toContain('prepare-remote-main.sh');
     expect(deploy).not.toContain('pm2 restart xln-server');
-    expect(packageJson.scripts['deploy:prod']).toContain('--reset-mesh');
-    expect(packageJson.scripts['deploy:prod']).not.toContain('--code-only');
-    expect(packageJson.scripts['deploy:prod:runtime']).toContain('--reset-mesh');
-    expect(packageJson.scripts['deploy:prod:runtime']).not.toContain('--code-only');
-    expect(packageJson.scripts['deploy:prod:runtime:code']).toBeUndefined();
-    expect(packageJson.scripts['deploy:prod:fresh']).toContain('--reset-mesh');
+    expect(packageJson.scripts['deploy:prod']).not.toContain('--reset-mesh');
+    expect(packageJson.scripts['deploy:prod:runtime']).not.toContain('--reset-mesh');
+    expect(packageJson.scripts['deploy:prod:reset-mesh']).toContain('--reset-mesh');
   });
 
   test('prod remote runtime import e2e cannot reset the shared prod mesh implicitly', () => {
@@ -1806,19 +1803,17 @@ describe('production startup wiring', () => {
 
   test('fresh deploy stops runtime processes before deleting runtime state', () => {
     const deploy = readPlatformDeploy();
-    const stopIndex = deploy.indexOf('pm2 delete xln-server');
+    const stopIndex = deploy.indexOf('end_production_stack 60');
     const deleteIndex = deploy.indexOf('rm -rf "$XLN_RDB_ROOT/core/prod-main"');
     expect(stopIndex).toBeGreaterThan(0);
     expect(deleteIndex).toBeGreaterThan(0);
     expect(stopIndex).toBeLessThan(deleteIndex);
     // A running chain writes its state every minute and would restore what was just deleted.
     const reset = deploy.slice(deploy.indexOf('resetting production anvil + runtime'));
-    const order = ['pm2 delete anvil2', 'lsof -ti TCP:8546', 'anvil2-state.json"', 'create_production_chain_mnemonic', 'start_production_anvil anvil2']
+    const order = ['end_pm2_process anvil2', 'xln_wait_ports_released deploy 60 "${PRODUCTION_CHAIN_PORTS[@]}"', 'anvil2-state.json"', 'create_production_chain_mnemonic', 'start_production_anvil anvil2']
       .map(step => reset.indexOf(step));
     expect(order).toEqual([...order].sort((left, right) => left - right));
     expect(order[0]).toBeGreaterThan(0);
-    expect(deploy).toContain("pkill -KILL -f 'core/node/orchestrator/hub-node.ts'");
-    expect(deploy).toContain("pkill -KILL -f 'core/node/orchestrator/mm-node.ts'");
   });
 
   test('secondary anvil uses a persistent Tron chain id and state file', () => {

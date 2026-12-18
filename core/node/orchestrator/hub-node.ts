@@ -35,7 +35,7 @@ import { DEFAULT_SPREAD_DISTRIBUTION } from '../../books/swap';
 import { buildDefaultBankTermsTxs } from '../../books/lend/default-terms';
 import { accountStateDomainFromJurisdiction } from '../../account/commitment/state-root';
 import { toPublicRpcUrl } from '../network/p2p/loopback-url';
-import { startParentLivenessWatch } from '../../support/process/parent-watch';
+import { armShutdownDeadline, startParentLivenessWatch } from '../../support/process/parent-watch';
 import { createHttpDrainTracker, stopServerGracefully } from './graceful-server';
 import { quiesceNodeRuntime } from './process/node-runtime-quiesce';
 import { drainJWatcherBacklog } from '../../jurisdiction/adapter/operations/backlog-drain';
@@ -1393,14 +1393,13 @@ const installHubShutdownHandlers = (
     process.env['XLN_ORCHESTRATOR_PID'],
     () => void shutdown(1),
   );
-  process.on('SIGTERM', () => {
+  const shutdownFromSignal = (): void => {
+    armShutdownDeadline(resolvedArgs.name);
     stopParentWatch();
     void shutdown();
-  });
-  process.on('SIGINT', () => {
-    stopParentWatch();
-    void shutdown();
-  });
+  };
+  process.on('SIGTERM', shutdownFromSignal);
+  process.on('SIGINT', shutdownFromSignal);
 };
 
 const resolveAdvertisedRelayUrls = (localRelayUrl: string): string[] => {

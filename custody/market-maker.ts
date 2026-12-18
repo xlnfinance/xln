@@ -15,6 +15,7 @@ import {
 import { type OrderRow, orderView, QuoteRefused, reservation } from './exchange/exchange-model';
 import { Listing } from './bridge/listing';
 import { ASSETS, getMarket, units } from './bridge/markets';
+import { CUSTODY_ENTITY_PIN_KEY } from './identity/pin';
 import { CustodyStore } from './store';
 
 const LOCK_TTL = 15_000;
@@ -167,10 +168,29 @@ export class MarketMaker {
   }
 }
 
+/**
+ * In custody mode the maker never creates the ledger and never writes into one that has no entity pin. A maker
+ * that started first (the store was deleted, the server not yet up) would otherwise leave a ledger with a
+ * `bridge_mode` row and no pin, which every later Custody start refuses as unpinned.
+ */
+function openMakerLedger(config: BridgeConfig): CustodyStore {
+  if (config.mode === 'simulation') {
+    mkdirSync(dirname(config.dbPath), { recursive: true });
+    return new CustodyStore(config.dbPath);
+  }
+  const store = new CustodyStore(config.dbPath, { create: false });
+  try {
+    store.requireBound(CUSTODY_ENTITY_PIN_KEY);
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+  return store;
+}
+
 export function startMarketMaker(env: Record<string, string | undefined> = process.env) {
   const config = bridgeConfig(env);
-  mkdirSync(dirname(config.dbPath), { recursive: true });
-  const store = new CustodyStore(config.dbPath);
+  const store = openMakerLedger(config);
   const maker = new MarketMaker(store, config, env);
   let state = '';
   const timer = setInterval(tick, INTERVAL);

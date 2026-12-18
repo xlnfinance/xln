@@ -83,7 +83,7 @@ import { marketMakerBootstrapProgressSignature } from './mm-bootstrap-progress';
 import { areMarketMakerHubTransportsReady } from './mm-transport';
 import { quiesceNodeRuntime, refuseQuiesceDuringBootstrap } from '../../process/node-runtime-quiesce';
 import { MARKET_MAKER_BOOTSTRAP_STALL_TIMEOUT_MS } from '../../orchestrator-config';
-import { startParentLivenessWatch } from '../../../../support/process/parent-watch';
+import { armShutdownDeadline, startParentLivenessWatch } from '../../../../support/process/parent-watch';
 import {
   activateMarketMakerProcessArgs,
   type CrossQuoteJob,
@@ -1298,6 +1298,7 @@ const installMarketMakerShutdownSignals = (shutdown: (code?: number) => Promise<
     () => void shutdown(1),
   );
   const shutdownFromSignal = (): void => {
+    armShutdownDeadline(resolvedArgs.name);
     stopParentWatch();
     void shutdown();
   };

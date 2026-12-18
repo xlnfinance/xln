@@ -138,9 +138,10 @@ describe('orchestrator child secret channel', () => {
 
   test('managed child secret handshake fails with the child spawn error', async () => {
     const child = spawnBunChild(
-      'missing-bun-child',
+      'missing-nice-child',
       ['-e', 'process.exit(0)'],
-      { PATH: '' },
+      // Bun itself is started by its own path; `nice` is the one program a child start still finds by name.
+      { PATH: '/no-such-directory', XLN_CHILD_NICE: '1' },
       { runtimeSeed: 'spawn-failure-secret' },
     );
     await expect(child.startupSecretsWritten).rejects.toThrow('CHILD_SECRET_CHILD_SPAWN_FAILED');
@@ -195,7 +196,9 @@ describe('orchestrator child secret channel', () => {
     expect(hubRuntimeEnv).toContain('...buildManagedRuntimeChildSecretEnv(source),');
     expect(marketMakerSpawner.match(/buildManagedRuntimeChildSecretEnv\(process\.env\)/g)).toHaveLength(1);
     expect(orchestrator).not.toContain('...childSecretFdEnv(),');
-    expect(custody.match(/buildManagedRuntimeChildSecretEnv\(process\.env, false\)/g)).toHaveLength(2);
+    // The daemon and the service, the control program, and the ledger claim: each starts without the parent's secrets.
+    expect(custody.match(/buildManagedRuntimeChildSecretEnv\(process\.env, false\)/g)).toHaveLength(3);
+    expect(custody.match(/\bspawn(Sync)?\(bunExecutable\(\)|\bspawn\(command/g)).toHaveLength(3);
     expect(custody).not.toContain("'--seed', options.seed");
     expect(custody).not.toContain("'--auth-key', daemonAuthKey");
   });

@@ -146,12 +146,9 @@ if [ "${available_kb:-0}" -lt "$required_kb" ]; then
   exit 1
 fi
 
-if [[ "$XLN_START_ASSERT_ONLY_ACTIVE" -ne 1 ]]; then
-  xln_kill_by_pattern "core/node/api/server/index.ts --port ${XLN_MESH_CUSTODY_DAEMON_PORT} --host 127.0.0.1 --server-id custody-daemon-${XLN_MESH_CUSTODY_DAEMON_PORT}" start-server
-  xln_kill_by_port "$XLN_MESH_CUSTODY_PORT" start-server
-  xln_kill_by_port "$XLN_MESH_CUSTODY_DAEMON_PORT" start-server
-  xln_kill_by_port "$API_PORT" start-server
-fi
+# The orchestrator ends its own stale Hub and maker processes by their leases; these three listeners have none.
+# 30 s is longer than the 25 s a child of the previous server can last after it (see xln_wait_ports_released).
+xln_wait_ports_released start-server 30 "$API_PORT" "$XLN_MESH_CUSTODY_PORT" "$XLN_MESH_CUSTODY_DAEMON_PORT"
 
 unset XLN_LOCAL_TEST_LEASE_MODE XLN_LOCAL_TEST_LEASE_POOL XLN_LOCAL_TEST_LEASE_BASE
 unset XLN_LOCAL_TEST_LEASE_GUARD XLN_LOCAL_TEST_LEASE_OWNER_PID XLN_LOCAL_TEST_LEASE_REPO_ROOT
@@ -186,7 +183,8 @@ if [[ "${XLN_HLT_H1_ONLY:-0}" == "1" ]]; then
     ORCHESTRATOR_ARGS+=(--mm)
   fi
 else
-  ORCHESTRATOR_ARGS+=(--mm --custody)
+  # The orchestrator reads a dedicated Custody seed from this file itself; no shell ever holds its value.
+  ORCHESTRATOR_ARGS+=(--mm --custody --custody-seed-file "$RDB_ROOT/secrets/custody.seed")
 fi
 
 exec "$XLN_START_BUN" "${ORCHESTRATOR_ARGS[@]}"

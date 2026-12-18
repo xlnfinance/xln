@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 
 const MESH_SEED_DOMAIN = 'xln:mesh-child-seed:v1';
 
@@ -77,3 +78,64 @@ export const resolveMeshRuntimeSeed = (
   overrides: Readonly<Record<string, string>>,
   runtimeName: string,
 ): string => overrides[runtimeName.toUpperCase()] || deriveMeshChildSeed(rootSeed, `runtime:${runtimeName}`);
+
+const openSeedFile = (seedFile: string): number | null => {
+  try {
+    // O_NOFOLLOW: the name itself must be the file. A link could be pointed at another file after any check.
+    // O_NONBLOCK: a named pipe with no writer opens at once and is then refused as not a file; without the flag
+    // the open would wait for a writer forever.
+    return openSync(seedFile, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return null;
+    if (code === 'ELOOP') throw new Error(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:symlink`);
+    throw error;
+  }
+};
+
+/**
+ * A seed file is opened once and that one descriptor is checked and read: a regular file, owned by this user, mode
+ * exactly 600, 64 hex digits. Counterexample: the name is checked as a 600 file, is swapped, and another file is
+ * read. Null when there is no such file. No error quotes what the file holds.
+ */
+export const readSeedFile = (seedFile: string): string | null => {
+  const descriptor = openSeedFile(seedFile);
+  if (descriptor === null) return null;
+  try {
+    const stat = fstatSync(descriptor);
+    const unsafe = !stat.isFile() ? 'not-a-file'
+      : stat.uid !== process.getuid?.() ? `owner=${stat.uid}`
+      : (stat.mode & 0o7777) !== 0o600 ? `mode=${(stat.mode & 0o7777).toString(8)}`
+      : null;
+    if (unsafe) throw new Error(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:${unsafe}`);
+    const seed = readFileSync(descriptor, 'utf8').replace(/[\r\n]/g, '');
+    if (!/^[0-9a-fA-F]{64}$/.test(seed)) throw new Error(`CUSTODY_SEED_FILE_INVALID:${seedFile}`);
+    return seed;
+  } finally {
+    closeSync(descriptor);
+  }
+};
+
+/**
+ * Invariant I2: a dedicated Custody seed reaches the orchestrator only as the contents of its file. The managed
+ * start names the path; no shell reads the value, so it is in no shell variable, argument, PM2 environment or
+ * dump, and no error here quotes it. A Custody seed in the environment map is taken only by a start that
+ * declares itself a test stand (XLN_EPHEMERAL_TESTNET=1, set by the e2e runner, whose chains and stores are
+ * thrown away) and names no file. The rule does not read NODE_ENV. Counterexample: a manual start with NODE_ENV
+ * unset, no flag and a Custody entry left in the environment would create a real ledger under that entry.
+ * No file means Custody derives from the mesh root like every other runtime; whether that is the seed the ledger
+ * was created with is decided by the ledger's pin (custody/identity/claim.ts), not here.
+ */
+export const withCustodySeedFile = (
+  overrides: Readonly<Record<string, string>>,
+  seedFile: string | null,
+  testStand: boolean,
+): Readonly<Record<string, string>> => {
+  if (overrides['CUSTODY'] && (seedFile !== null || !testStand)) {
+    throw new Error(`CUSTODY_SEED_ENV_FORBIDDEN: ${seedFile === null
+      ? 'only a test stand (XLN_EPHEMERAL_TESTNET=1) takes a Custody seed from the environment'
+      : `the Custody seed is read from ${seedFile}`}`);
+  }
+  const seed = seedFile === null ? null : readSeedFile(seedFile);
+  return seed === null ? overrides : { ...overrides, CUSTODY: seed };
+};

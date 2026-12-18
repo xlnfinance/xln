@@ -6,6 +6,7 @@ import { safeStringify } from '../../../../protocol/serialization';
 import { canonicalEntitySeed } from '../../../../runtime/registration/entity-creation';
 import { deriveEntityEncryptionPrivateKey } from '../../../../runtime/registration/entity-creation/crypto';
 import { childSecretFdEnv } from '../../../../support/process/child-secrets';
+import { CUSTODY_SIGNER_LABEL } from '../../../../../custody/identity/pin';
 import { deriveManagedEntityIdentity } from '../../daemon-control';
 import type { HubChild } from '../../orchestrator-types';
 import { assertRustHubBinaryFresh, buildRustHubProcessPlan } from '../hub-engine-plan';
@@ -26,7 +27,7 @@ export const nativeH1PeerRoutes = (
     };
   });
   if (!custodySeed) return routes;
-  const identity = deriveManagedEntityIdentity({ name: 'Custody', seed: custodySeed, signerLabel: 'custody-mesh-1' });
+  const identity = deriveManagedEntityIdentity({ name: 'Custody', seed: custodySeed, signerLabel: CUSTODY_SIGNER_LABEL });
   return [...routes, {
     targetEntityId: identity.entityId, targetSignerId: identity.signerId,
     targetRuntimeId: deriveSignerAddressSync(`${custodySeed}:runtime`, '1').toLowerCase(),

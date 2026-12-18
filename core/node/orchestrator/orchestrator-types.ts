@@ -28,6 +28,8 @@ export type Args = {
   custodyPort: number;
   custodyDaemonPort: number;
   custodyDbRoot: string;
+  /** File that holds a dedicated Custody seed; the managed start names it. Null on stands that derive or override. */
+  custodySeedFile: string | null;
   walletUrl: string;
   /** Hub whose own disputes are never auto-finalized; set only by the E2E dispute stand. */
   manualDisputeHub: string;
