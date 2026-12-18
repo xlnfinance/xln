@@ -236,8 +236,8 @@ pub(crate) fn drop_refused_ops(
             for deposit in &mut remainder.reserve_to_collateral {
                 let (receiver, token_id) = (deposit.receiving_entity, deposit.token_id.low_u32());
                 extra += remove_matching(&mut deposit.pairs, |pair| {
-                    let refused = peer_of(owner, receiver, pair.entity)
-                        .is_some_and(|peer| in_dispute(&peer));
+                    let refused =
+                        peer_of(owner, receiver, pair.entity).is_some_and(|peer| in_dispute(&peer));
                     let account = encode_hex_prefixed(&pair.entity);
                     if refused && state.known_accounts.contains(&account) {
                         latches.push(release_submitted(account, token_id));

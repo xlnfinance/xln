@@ -232,7 +232,9 @@ pub(crate) fn retire_disputed(
         return Ok(());
     };
     for (_, loan) in &mut book.loans {
-        if text(loan, "status")? == "opening" && text(loan, "borrowerEntityId")?.eq_ignore_ascii_case(peer) {
+        if text(loan, "status")? == "opening"
+            && text(loan, "borrowerEntityId")?.eq_ignore_ascii_case(peer)
+        {
             set(loan, "status", s("disputed"));
             set(loan, "updatedAt", n(state.timestamp));
         }
