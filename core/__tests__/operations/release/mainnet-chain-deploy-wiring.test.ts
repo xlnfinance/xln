@@ -386,9 +386,14 @@ describe('mainnet chain deployment wiring', () => {
     expect(ignore).toContain('/build-tron');
   });
 
-  test('Hardhat and Foundry compile for the same EVM target as the TRON build', () => {
-    expect(readFileSync(join(repoRoot, 'jurisdictions/hardhat.config.ts'), 'utf8')).toContain("evmVersion: 'cancun'");
-    expect(readFileSync(join(repoRoot, 'jurisdictions/foundry.toml'), 'utf8')).toContain('evm_version = "cancun"');
+  test('Hardhat, Foundry and the TRON build name one EVM target', () => {
+    const configured = (file: string, pattern: RegExp): string[] =>
+      [...readFileSync(join(repoRoot, 'jurisdictions', file), 'utf8').matchAll(pattern)].map(match => String(match[1]));
+    expect({
+      hardhat: configured('hardhat.config.ts', /evmVersion: '(\w+)'/g),
+      foundry: configured('foundry.toml', /^evm_version = "(\w+)"/gm),
+      tron: configured('scripts/compile-tron.cjs', /evmVersion: '(\w+)'/g),
+    }).toEqual({ hardhat: ['cancun'], foundry: ['cancun'], tron: ['cancun'] });
   });
 
   test('TRON RPC watcher reads the SolidityNode solidified head instead of guessing a depth', () => {

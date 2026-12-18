@@ -179,10 +179,20 @@ async function main() {
     data => deployer.estimateGas({ data }),
   );
   for (const row of gasRows) console.log(`   ${describeDeployGas(row)}`);
+  // Invariant: each creation is sent with the gas limit the preflight checked
+  // and the nonce its planned address was derived from. Nothing is estimated
+  // again, and a transaction of the deployer that lands in between makes the
+  // next pinned nonce stale, so the node refuses the send before a contract
+  // can appear at an address the others were not linked to.
+  const creationSend = async offset => ({
+    ...await transactionFees(),
+    gasLimit: gasRows[offset].gasLimit,
+    nonce: firstNonce + offset,
+  });
 
   // 1. Deploy Account library
   console.log('1️⃣ Deploying Account library...');
-  const account = await Account.deploy(await transactionFees());
+  const account = await Account.deploy(await creationSend(0));
   await account.waitForDeployment();
   const accountAddr = await account.getAddress();
   const accountDeployment = await deploymentEvidence(account, accountAddr, 'ACCOUNT', planned(0));
@@ -190,7 +200,7 @@ async function main() {
 
   // 2. Deploy bounded Hanko verifier and linked EntityRegistry
   console.log('2️⃣ Deploying HankoVerifier + EntityRegistry...');
-  const hankoVerifier = await HankoVerifier.deploy(await transactionFees());
+  const hankoVerifier = await HankoVerifier.deploy(await creationSend(1));
   await hankoVerifier.waitForDeployment();
   const hankoVerifierAddr = await hankoVerifier.getAddress();
   const hankoVerifierDeployment = await deploymentEvidence(
@@ -202,7 +212,7 @@ async function main() {
   const entityRegistry = await EntityRegistry.deploy(
     foundationRecipient,
     initialFoundationBoard,
-    await transactionFees(),
+    await creationSend(2),
   );
   await entityRegistry.waitForDeployment();
   const entityRegistryAddr = await entityRegistry.getAddress();
@@ -218,7 +228,7 @@ async function main() {
 
   // 3. Deploy the immutable canonical transformer and both code-size libraries.
   console.log('3️⃣ Deploying ClauseEvaluator + Depository libraries...');
-  const clauseEvaluator = await ClauseEvaluator.deploy(await transactionFees());
+  const clauseEvaluator = await ClauseEvaluator.deploy(await creationSend(3));
   await clauseEvaluator.waitForDeployment();
   const clauseEvaluatorAddr = await clauseEvaluator.getAddress();
   const clauseEvaluatorDeployment = await deploymentEvidence(
@@ -227,7 +237,7 @@ async function main() {
     'CLAUSE_EVALUATOR',
     planned(3),
   );
-  const depositoryOps = await DepositoryOps.deploy(await transactionFees());
+  const depositoryOps = await DepositoryOps.deploy(await creationSend(4));
   await depositoryOps.waitForDeployment();
   const depositoryOpsAddr = await depositoryOps.getAddress();
   const depositoryOpsDeployment = await deploymentEvidence(
@@ -236,7 +246,7 @@ async function main() {
     'DEPOSITORY_OPS',
     planned(4),
   );
-  const hashLadderRegistry = await HashLadderRegistry.deploy(await transactionFees());
+  const hashLadderRegistry = await HashLadderRegistry.deploy(await creationSend(5));
   await hashLadderRegistry.waitForDeployment();
   const hashLadderRegistryAddr = await hashLadderRegistry.getAddress();
   const hashLadderRegistryDeployment = await deploymentEvidence(
@@ -248,7 +258,7 @@ async function main() {
 
   // 4. Deploy Depository with one immutable transformer and all linked logic.
   console.log('4️⃣ Deploying Depository...');
-  const depository = await Depository.deploy(entityRegistryAddr, clauseEvaluatorAddr, await transactionFees());
+  const depository = await Depository.deploy(entityRegistryAddr, clauseEvaluatorAddr, await creationSend(6));
   await depository.waitForDeployment();
   const depositoryAddr = await depository.getAddress();
   const depositoryDeployment = await deploymentEvidence(depository, depositoryAddr, 'DEPOSITORY', planned(6));
@@ -256,7 +266,10 @@ async function main() {
 
   console.log(`   ClauseEvaluator: ${clauseEvaluatorAddr}`);
 
-  const bindReceipt = await (await entityRegistry.bindShareDepository(depositoryAddr, await transactionFees())).wait();
+  const bindReceipt = await (await entityRegistry.bindShareDepository(
+    depositoryAddr,
+    { ...await transactionFees(), nonce: firstNonce + 7 },
+  )).wait();
   if (!bindReceipt || bindReceipt.status !== 1) {
     throw new Error('SHARE_DEPOSITORY_BINDING_RECEIPT_INVALID');
   }
@@ -274,7 +287,8 @@ async function main() {
       'USDT',
       6,
       ethers.parseUnits('1000000', 6),
-      await transactionFees(),
+      // A presigned listing is scoped to planned(8), so this send keeps that nonce.
+      { ...await transactionFees(), nonce: firstNonce + 8 },
     );
     await stablecoin.waitForDeployment();
     tokens[0].address = await stablecoin.getAddress();

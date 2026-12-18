@@ -14,7 +14,7 @@ use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::j_watcher::JsonRpc;
 
-use super::calldata::call_gas_limit;
+use super::calldata::{call_gas_limit, transaction_gas_cap};
 use super::transaction::Eip1559Transaction;
 use super::{Address, JSubmitError, SealedJBatch, Word, encode_j_batch};
 
@@ -363,8 +363,16 @@ impl<'a> JSubmitter<'a> {
             &self.call("eth_estimateGas", json!([request]))?,
             "gas-limit",
         )?;
-        let limit = call_gas_limit(calldata, estimated, self.config.gas_headroom_bps, false)?;
-        // Only the node can tell whether the call fits a limit we had to cut.
+        let block = self.call("eth_getBlockByNumber", json!(["latest", false]))?;
+        let block_gas_limit = quantity(
+            block
+                .get("gasLimit")
+                .ok_or(JSubmitError::Transaction("block-gas-limit"))?,
+            "block-gas-limit",
+        )?;
+        let cap = transaction_gas_cap(self.config.chain_id, block_gas_limit)?;
+        let limit = call_gas_limit(calldata, estimated, self.config.gas_headroom_bps, Some(cap))?;
+        // The node checks the call with the exact limit the transaction asks for.
         request["gas"] = json!(format!("{limit:#x}"));
         self.call("eth_call", json!([request, "latest"]))?;
         Ok(limit)

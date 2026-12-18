@@ -67,12 +67,20 @@ const requireContract = <T>(label: string, contract: T | undefined): T => {
   return contract;
 };
 
+/** The gas limit the preflight checked for one creation and the nonce that fixes its address. */
+type CreationSend = Readonly<{ gasLimit: bigint; nonce: number }>;
+type StackDeployPlan = Readonly<Record<
+  'account' | 'hankoVerifier' | 'entityRegistry' | 'clauseEvaluator' | 'depositoryOps' | 'hashLadderRegistry' | 'depository',
+  CreationSend
+>>;
+
 const deployAccount = async (
   signer: Signer,
   addresses: JAdapterAddresses,
   state: RpcContractStackState,
+  plan: StackDeployPlan,
 ): Promise<void> => {
-  const contract = await new Court__factory(signer).deploy();
+  const contract = await new Court__factory(signer).deploy(plan.account);
   await contract.waitForDeployment();
   addresses.account = await contract.getAddress();
   state.account = contract;
@@ -110,12 +118,18 @@ const depositoryFactory = (
  * The seven creations in the order deploy() sends them. No constructor calls
  * another unit, so each can be estimated before any exists; the CREATE
  * addresses stand in for the linked libraries and constructor arguments.
+ *
+ * Invariant: each creation is sent with the gas limit checked here and the
+ * nonce its planned address was derived from. Nothing is estimated again at
+ * send time, and a transaction of this signer that lands in between makes the
+ * next pinned nonce stale, so the node refuses the send before a contract can
+ * appear at an address the others were not linked to.
  */
 const preflightStackDeployGas = async (
   config: JAdapterConfig,
   provider: ethers.JsonRpcProvider,
   signer: Signer,
-): Promise<void> => {
+): Promise<StackDeployPlan> => {
   const [from, nonce, block] = await Promise.all([
     signer.getAddress(),
     signer.getNonce('pending'),
@@ -126,6 +140,8 @@ const preflightStackDeployGas = async (
   const creation = async (unit: string, factory: ethers.ContractFactory, ...args: unknown[]) =>
     ({ unit, data: (await factory.getDeployTransaction(...args)).data });
   const rows = await preflightDeployGas(
+    // config.chainId keys the cap table: createRpcAdapter refuses to build this
+    // stack unless eth_chainId of the provider equals it (readAndAssertRpcChainId).
     { chainId: config.chainId, blockGasLimit: block.gasLimit },
     [
       await creation('Court', new Court__factory(signer)),
@@ -149,6 +165,20 @@ const preflightStackDeployGas = async (
     data => signer.estimateGas({ data }),
   );
   rpcLog.info('contracts.deploy.gas_preflight', { chainId: config.chainId, units: rows.map(describeDeployGas) });
+  const send = (offset: number): CreationSend => {
+    const row = rows[offset];
+    if (!row) throw new Error(`STACK_DEPLOY_PLAN_UNIT_MISSING:${offset}`);
+    return { gasLimit: row.gasLimit, nonce: nonce + offset };
+  };
+  return {
+    account: send(0),
+    hankoVerifier: send(1),
+    entityRegistry: send(2),
+    clauseEvaluator: send(3),
+    depositoryOps: send(4),
+    hashLadderRegistry: send(5),
+    depository: send(6),
+  };
 };
 
 const deployEntityRegistry = async (
@@ -156,14 +186,16 @@ const deployEntityRegistry = async (
   signer: Signer,
   addresses: JAdapterAddresses,
   state: RpcContractStackState,
+  plan: StackDeployPlan,
 ): Promise<void> => {
-  const verifier = await new HankoVerifier__factory(signer).deploy();
+  const verifier = await new HankoVerifier__factory(signer).deploy(plan.hankoVerifier);
   await verifier.waitForDeployment();
   const verifierAddress = await verifier.getAddress();
   const foundationRecipient = await signer.getAddress();
   const deployedContract = await entityRegistryFactory(signer, verifierAddress).deploy(
     foundationRecipient,
     encodeSingleSignerFoundationBoardPayload(foundationRecipient),
+    plan.entityRegistry,
   );
   await deployedContract.waitForDeployment();
   const receipt = await deployedContract.deploymentTransaction()?.wait();
@@ -185,16 +217,17 @@ const deployDepository = async (
   signer: Signer,
   addresses: JAdapterAddresses,
   state: RpcContractStackState,
+  plan: StackDeployPlan,
 ): Promise<void> => {
-  const ops = await new DepositoryOps__factory(signer).deploy();
+  const ops = await new DepositoryOps__factory(signer).deploy(plan.depositoryOps);
   await ops.waitForDeployment();
-  const registry = await new HashLadderRegistry__factory(signer).deploy();
+  const registry = await new HashLadderRegistry__factory(signer).deploy(plan.hashLadderRegistry);
   await registry.waitForDeployment();
   const contract = await depositoryFactory(signer, {
     account: addresses.account,
     depositoryOps: await ops.getAddress(),
     hashLadderRegistry: await registry.getAddress(),
-  }).deploy(addresses.entityRegistry, addresses.clauseEvaluator);
+  }).deploy(addresses.entityRegistry, addresses.clauseEvaluator, plan.depository);
   await contract.waitForDeployment();
   addresses.depository = await contract.getAddress();
   state.depository = Depository__factory.connect(addresses.depository, signer);
@@ -204,8 +237,9 @@ const deployClauseEvaluator = async (
   signer: Signer,
   addresses: JAdapterAddresses,
   state: RpcContractStackState,
+  plan: StackDeployPlan,
 ): Promise<void> => {
-  const contract = await new ClauseEvaluator__factory(signer).deploy();
+  const contract = await new ClauseEvaluator__factory(signer).deploy(plan.clauseEvaluator);
   await contract.waitForDeployment();
   addresses.clauseEvaluator = await contract.getAddress();
   state.clauseEvaluator = contract;
@@ -287,11 +321,11 @@ export const createRpcContractStack = async (
       return;
     }
     rpcLog.info('contracts.deploy.start', { chainId: config.chainId });
-    await preflightStackDeployGas(config, provider, signer);
-    await deployAccount(signer, addresses, state);
-    await deployEntityRegistry(config, signer, addresses, state);
-    await deployClauseEvaluator(signer, addresses, state);
-    await deployDepository(signer, addresses, state);
+    const plan = await preflightStackDeployGas(config, provider, signer);
+    await deployAccount(signer, addresses, state, plan);
+    await deployEntityRegistry(config, signer, addresses, state, plan);
+    await deployClauseEvaluator(signer, addresses, state, plan);
+    await deployDepository(signer, addresses, state, plan);
     await chainIo.waitForReceipt(
       await requireContract('entity_registry', state.entityRegistry).bindShareDepository(
         addresses.depository,

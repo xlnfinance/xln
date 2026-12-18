@@ -1,4 +1,4 @@
-import { assertWatchtowerSubmissionSupported, createWatchtowerSigner } from './submission-support';
+import { assertWatchtowerSubmissionSupported, createWatchtowerSigner, isWatchtowerTronChain } from './submission-support';
 import { JsonRpcProvider, Wallet, ethers } from 'ethers';
 import { Depository__factory, EntityRegistry__factory } from '../../../jurisdictions/typechain-types/index.ts';
 import {
@@ -669,6 +669,27 @@ const readProviderBlockTimestamp = async (
   throw new Error('WATCHTOWER_PROVIDER_BLOCK_TIMESTAMP_INVALID');
 };
 
+/**
+ * The gas limit of the block a transaction must fit, read from the chain the
+ * tower is connected to. A provider that cannot report it is refused: sending
+ * without it could ask for more gas than any block of that chain holds.
+ */
+const readLatestBlockGasLimit = async (
+  provider: WatchtowerSweepProvider | JsonRpcProvider,
+  timeoutMs: number,
+): Promise<bigint> => {
+  const sender = provider as WatchtowerRpcSender;
+  const reading: Promise<unknown> = typeof sender.send === 'function'
+    ? sender.send('eth_getBlockByNumber', ['latest', false])
+    : Promise.resolve(provider.getBlock?.('latest'));
+  const block = await withWatchtowerRpcTimeout(reading, 'WATCHTOWER_BLOCK_GAS_LIMIT', timeoutMs);
+  const gasLimit = (block as { gasLimit?: unknown } | null)?.gasLimit;
+  if (typeof gasLimit !== 'bigint' && !(typeof gasLimit === 'string' && /^0x[0-9a-f]+$/i.test(gasLimit))) {
+    throw new Error('WATCHTOWER_PROVIDER_BLOCK_GAS_LIMIT_INVALID');
+  }
+  return BigInt(gasLimit);
+};
+
 /** A broadcast tx stays 'pending' until mined with a non-zero block and non-revert status. */
 const waitForReceiptWithTimeout = async (
   tx: { wait?: () => Promise<{ blockNumber?: number; status?: number | null } | null> },
@@ -1030,6 +1051,7 @@ type WatchtowerSweepContext = {
   allowedDepositories?: Readonly<Record<number, string>>;
   providerFactory: SweepProviderFactory;
   contractFactory: SweepContractFactory;
+  signsForTron: (chainId: number) => boolean;
   blockAnchorCache: BlockAnchorCache;
 };
 
@@ -1631,7 +1653,12 @@ const submitCounterDisputeTx = async (opened: OpenAppointment): Promise<void> =>
         remedy.appointmentSequence,
         remedy.ownerAuthorizationHanko,
         // The opponent chooses up to 64 KiB of evidence, so only the network cap is safe here.
-        { gasLimit: transactionGasCap(remedy.chainId) },
+        // The cap is bounded by the latest block of the connected chain; TRON spends energy instead.
+        {
+          gasLimit: opened.context.signsForTron(remedy.chainId)
+            ? transactionGasCap(remedy.chainId)
+            : transactionGasCap(remedy.chainId, await readLatestBlockGasLimit(opened.provider, opened.context.rpcTimeoutMs)),
+        },
       )
     : depository.watchtowerCounterDispute(
         remedy.watchedEntityId,
@@ -1824,6 +1851,7 @@ export const runWatchtowerSweep = async (
     ...(options?.allowedDepositories ? { allowedDepositories: options.allowedDepositories } : {}),
     providerFactory,
     contractFactory,
+    signsForTron: chainId => isWatchtowerTronChain(chainId, options?.tronChainIds),
     blockAnchorCache: new Map(),
   };
 

@@ -1,5 +1,5 @@
 // Plain Node loads this file for the deployment scripts, so the import names its extension.
-import { transactionGasCap } from '../chain-ids.ts';
+import { gasLimitWithinCap, transactionGasCap } from '../chain-ids.ts';
 import type { StackContractName } from './types';
 
 const artifact = (contractName: string) => {
@@ -35,11 +35,13 @@ export const checkRuntimeSize = (name: string, code: unknown): number => {
 };
 
 type DeployChain = Readonly<{ chainId: number; blockGasLimit: bigint }>;
-type DeployGasRow = Readonly<{ unit: string; gas: bigint; cap: bigint; percentOfCap: string }>;
+type DeployGasRow = Readonly<{ unit: string; gas: bigint; gasLimit: bigint; cap: bigint; percentOfCap: string }>;
 
 /**
  * Invariant: no creation transaction is sent unless every unit of the stack
- * fits one transaction on the target chain (transactionGasCap).
+ * fits one transaction on the target chain (transactionGasCap), and each is
+ * then sent with the gas limit computed here (gasLimitWithinCap), so the
+ * transaction that is sent is the one that was checked.
  * Counterexample: Tempo charges 1,000 gas per code byte, so a unit estimated
  * at 31M would be refused by the chain after the earlier units were paid for.
  */
@@ -47,7 +49,6 @@ export const checkDeployGas = (
   { chainId, blockGasLimit }: DeployChain,
   estimates: readonly Readonly<{ unit: string; gas: bigint }>[],
 ): DeployGasRow[] => {
-  if (blockGasLimit <= 0n) throw new Error(`STACK_DEPLOY_BLOCK_GAS_LIMIT_INVALID:${blockGasLimit}`);
   const cap = transactionGasCap(chainId, blockGasLimit);
   return estimates.map(({ unit, gas }) => {
     if (gas <= 0n) throw new Error(`STACK_DEPLOY_GAS_ESTIMATE_INVALID:${unit}:${gas}`);
@@ -55,20 +56,24 @@ export const checkDeployGas = (
       throw new Error(`STACK_DEPLOY_GAS_OVER_CAP:unit=${unit}:estimate=${gas}:cap=${cap}:chainId=${chainId}`);
     }
     const tenths = (gas * 1000n + cap / 2n) / cap;
-    return { unit, gas, cap, percentOfCap: `${tenths / 10n}.${tenths % 10n}` };
+    return { unit, gas, gasLimit: gasLimitWithinCap({ estimate: gas, cap }), cap, percentOfCap: `${tenths / 10n}.${tenths % 10n}` };
   });
 };
 
-/** Estimates every creation transaction in order, then applies checkDeployGas; nothing is sent. */
+/**
+ * Estimates the creation transactions in order and checks each as it arrives,
+ * so an over-cap unit is reported even when a later estimate would fail.
+ * Nothing is sent.
+ */
 export const preflightDeployGas = async (
   chain: DeployChain,
   units: readonly Readonly<{ unit: string; data: string }>[],
   estimateGas: (data: string) => Promise<bigint>,
 ): Promise<DeployGasRow[]> => {
-  const estimates: { unit: string; gas: bigint }[] = [];
-  for (const { unit, data } of units) estimates.push({ unit, gas: await estimateGas(data) });
-  return checkDeployGas(chain, estimates);
+  const rows: DeployGasRow[] = [];
+  for (const { unit, data } of units) rows.push(...checkDeployGas(chain, [{ unit, gas: await estimateGas(data) }]));
+  return rows;
 };
 
-export const describeDeployGas = ({ unit, gas, cap, percentOfCap }: DeployGasRow): string =>
-  `${unit}: estimate ${gas} gas = ${percentOfCap}% of the ${cap} per-transaction cap`;
+export const describeDeployGas = ({ unit, gas, gasLimit, cap, percentOfCap }: DeployGasRow): string =>
+  `${unit}: estimate ${gas} gas = ${percentOfCap}% of the ${cap} per-transaction cap, sent with ${gasLimit}`;

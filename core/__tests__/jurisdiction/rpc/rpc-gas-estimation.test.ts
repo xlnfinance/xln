@@ -25,9 +25,11 @@ test('every listed chain has one positive per-transaction gas cap', () => {
 test('deploy preflight reports each unit as a share of the chain cap', () => {
   // Measured: EntityRegistry is the largest unit on every schedule.
   expect(checkDeployGas(ETHEREUM, [{ unit: 'EntityRegistry', gas: 5_648_142n }])).toEqual([
-    { unit: 'EntityRegistry', gas: 5_648_142n, cap: 16_777_216n, percentOfCap: '33.7' },
+    { unit: 'EntityRegistry', gas: 5_648_142n, gasLimit: 6_777_771n, cap: 16_777_216n, percentOfCap: '33.7' },
   ]);
+  // The headroom of a unit near the cap is cut to the cap; the unit is still sent above its estimate.
   expect(checkDeployGas(TEMPO, [{ unit: 'EntityRegistry', gas: 27_600_000n }])[0]).toMatchObject({
+    gasLimit: 30_000_000n,
     cap: 30_000_000n,
     percentOfCap: '92.0',
   });
@@ -46,18 +48,17 @@ test('deploy preflight refuses a unit over the cap and names it', () => {
 
 test('an unlisted chain gets one cap for deploys and disputes, and no cap exceeds the block', () => {
   const unlisted = 31_337;
-  expect(transactionGasCap(unlisted)).toBe(16_777_216n);
   expect(transactionGasCap(unlisted, 60_000_000n)).toBe(16_777_216n);
   expect(transactionGasCap(unlisted, 5_000_000n)).toBe(5_000_000n);
   expect(transactionGasCap(42431, 500_000_000n)).toBe(30_000_000n);
   expect(checkDeployGas({ chainId: unlisted, blockGasLimit: 60_000_000n }, [{ unit: 'Court', gas: 16_777_216n }])[0]?.cap)
-    .toBe(transactionGasCap(unlisted));
+    .toBe(transactionGasCap(unlisted, 60_000_000n));
   expect(() => checkDeployGas({ chainId: unlisted, blockGasLimit: 60_000_000n }, [{ unit: 'Court', gas: 16_777_217n }]))
     .toThrow('STACK_DEPLOY_GAS_OVER_CAP:unit=Court:estimate=16777217:cap=16777216:chainId=31337');
   expect(() => checkDeployGas({ chainId: 1, blockGasLimit: 5_000_000n }, [{ unit: 'Court', gas: 5_262_464n }]))
     .toThrow('cap=5000000');
   expect(() => checkDeployGas({ chainId: unlisted, blockGasLimit: 0n }, []))
-    .toThrow('STACK_DEPLOY_BLOCK_GAS_LIMIT_INVALID');
+    .toThrow('J_BLOCK_GAS_LIMIT_INVALID:0');
 });
 
 test('deploy preflight estimates every unit before any is sent and propagates a failed estimate', async () => {
@@ -74,6 +75,14 @@ test('deploy preflight estimates every unit before any is sent and propagates a 
   })).rejects.toThrow('estimation reverted');
 });
 
+test('deploy preflight reports an over-cap unit even when a later estimate fails', async () => {
+  const units = [{ unit: 'EntityRegistry', data: '0x01' }, { unit: 'ClauseEvaluator', data: '0x02' }];
+  await expect(preflightDeployGas(TEMPO, units, async data => {
+    if (data === '0x02') throw new Error('estimation reverted');
+    return 31_000_000n;
+  })).rejects.toThrow('STACK_DEPLOY_GAS_OVER_CAP:unit=EntityRegistry:estimate=31000000:cap=30000000:chainId=42431');
+});
+
 test('RPC writes fail closed when gas estimation fails', async () => {
   const provider = new JsonRpcProvider('http://127.0.0.1:1', 31_337, {
     staticNetwork: true,
@@ -88,5 +97,8 @@ test('RPC writes fail closed when gas estimation fails', async () => {
   await expect(chainIo.estimateGas(async () => {
     throw new Error('execution reverted');
   })).rejects.toThrow('execution reverted');
+  // The cap needs the latest block of the connected chain, so an unreachable node fails the estimate too.
+  await expect(chainIo.estimateGas(async () => 100_000n)).rejects.toThrow();
+  provider.send = async () => ({ gasLimit: '0x1c9c380' });
   await expect(chainIo.estimateGas(async () => 100_000n)).resolves.toBe(120_000n);
 });

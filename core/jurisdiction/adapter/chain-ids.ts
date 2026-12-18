@@ -34,18 +34,47 @@ export const TRANSACTION_GAS_CAPS: ReadonlyMap<number, bigint> = new Map([
 ]);
 
 /**
- * Invariant: no deployment or dispute transaction asks for more gas than this.
- * A listed chain uses its published rule. An unlisted chain is held to
- * EIP-7825: the smallest published rule, and the one Account admission sizes
- * a dispute for (DisputeGasAdmission.t.sol). A caller that has read the latest
- * block passes its gas limit, and the cap never exceeds that block.
- * Dispute submission passes none: it clamps an estimate inside a synchronous
- * function, and a chain whose block is smaller than the cap rejects the
- * transaction itself.
+ * Invariant: no transaction asks for more gas than this. A listed chain uses
+ * its published rule. An unlisted chain is held to EIP-7825: the smallest
+ * published rule, and the one Account admission sizes a dispute for
+ * (DisputeGasAdmission.t.sol). The cap never exceeds the gas limit of the
+ * latest block, which every EVM sender reads from the chain it is connected
+ * to. Only a native TRON sender passes none: it spends energy under its own
+ * fee limit, and the gas field of a TRON JSON-RPC block does not bound a call.
  */
 export const transactionGasCap = (chainId: number, blockGasLimit?: bigint): bigint => {
   const published = TRANSACTION_GAS_CAPS.get(chainId) ?? EIP_7825_GAS_CAP;
-  return blockGasLimit !== undefined && blockGasLimit < published ? blockGasLimit : published;
+  if (blockGasLimit === undefined) return published;
+  if (blockGasLimit <= 0n) throw new Error(`J_BLOCK_GAS_LIMIT_INVALID:${blockGasLimit}`);
+  return blockGasLimit < published ? blockGasLimit : published;
+};
+
+/** The margin every sender adds to a gas estimate, in basis points of the estimate. */
+export const GAS_HEADROOM_BPS = 12_000;
+
+export const applyGasHeadroom = (value: bigint, headroomBps: number): bigint =>
+  (value * BigInt(headroomBps) + 9_999n) / 10_000n;
+
+/**
+ * Invariant: estimate <= gas limit <= cap for every transaction that is sent.
+ * Headroom and the floor are margins above the estimate, so clamping them to
+ * the cap is safe. Clamping below the estimate is not: the transaction would
+ * run out of gas after it was paid for. An estimate over the cap is therefore
+ * refused by name before anything is sent, never cut.
+ * Counterexample: an XLNC block holds 6,000,000 gas. An ordinary batch
+ * estimated at 5,200,000 asked for 6,240,000 with headroom and no validator
+ * could include it; a dispute estimated at 7,000,000 was cut to 6,000,000 and
+ * would have reverted out of gas.
+ */
+export const gasLimitWithinCap = (
+  { estimate, cap, headroomBps = GAS_HEADROOM_BPS, floor = 0n }:
+    Readonly<{ estimate: bigint; cap: bigint; headroomBps?: number; floor?: bigint }>,
+): bigint => {
+  if (estimate <= 0n) throw new Error(`J_GAS_ESTIMATE_INVALID:${estimate}`);
+  if (estimate > cap) throw new Error(`J_GAS_ESTIMATE_OVER_CAP:estimate=${estimate}:cap=${cap}`);
+  const padded = applyGasHeadroom(estimate, headroomBps);
+  const wanted = padded < floor ? floor : padded;
+  return wanted > cap ? cap : wanted;
 };
 
 /** Local EVM chains where development-only contract methods are allowed. */

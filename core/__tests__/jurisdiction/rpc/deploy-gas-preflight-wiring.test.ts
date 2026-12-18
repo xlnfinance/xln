@@ -1,24 +1,41 @@
 import { afterEach, expect, test } from 'bun:test';
-import { JsonRpcProvider, Wallet, getBytes } from 'ethers';
+import { AbiCoder, JsonRpcProvider, Transaction, Wallet, getBytes, getCreateAddress } from 'ethers';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import {
+  ClauseEvaluator__factory,
+  Court__factory,
+  DepositoryOps__factory,
+  Depository__factory,
+  EntityRegistry__factory,
+  HankoVerifier__factory,
+  HashLadderRegistry__factory,
+} from '../../../../jurisdictions/typechain-types/index.ts';
+import { createRpcAdapter } from '../../../jurisdiction/adapter/rpc/rpc-adapter';
 import { createRpcChainIo } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
 import { createRpcContractStack } from '../../../jurisdiction/adapter/rpc/rpc-contract-stack';
+import { linkArtifactBytecode } from '../../../jurisdiction/adapter/rpc-utils';
 import { deployJurisdictionStack } from '../../../jurisdiction/adapter/stack-manager/deploy';
 import { decodeDeployJurisdictionStackRequest } from '../../../jurisdiction/adapter/stack-manager/validation';
 import { safeStringify } from '../../../protocol/serialization';
 
 // Both deploy paths must refuse an over-cap stack before the first creation is
-// sent. The chain here is a JSON-RPC double that answers like Sepolia, prices
-// the third creation (EntityRegistry) one gas above the EIP-7825 cap and counts
-// every transaction it is asked to broadcast.
+// sent, and must send exactly what the preflight checked. The chain here is a
+// JSON-RPC double that answers like Sepolia. It prices a creation by the
+// bytecode it carries, linked to the planned CREATE addresses, so a unit linked
+// to any other address is an unknown creation and fails the estimate. It
+// decodes every transaction it is asked to broadcast.
 const SEPOLIA = 11_155_111;
-const OVER_CAP = 16_777_217n;
+const EIP_7825_CAP = 16_777_216n;
+const OVER_CAP = EIP_7825_CAP + 1n;
 const DEPLOYER_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
+const DEPLOYER = new Wallet(DEPLOYER_KEY).address;
+const FIRST_NONCE = 5;
 const WORD = `0x${'11'.repeat(32)}`;
 const quantity = (value: bigint | number): string => `0x${value.toString(16)}`;
+const planned = (offset: number): string => getCreateAddress({ from: DEPLOYER, nonce: FIRST_NONCE + offset });
 
 const LATEST_BLOCK = {
   number: '0x10',
@@ -44,12 +61,46 @@ const LATEST_BLOCK = {
   mixHash: WORD,
 };
 
-type RpcCall = Readonly<{ id: unknown; method: string }>;
+/** The seven creations in send order: the exact bytecode each must carry and the estimate the chain answers. */
+const UNITS = [
+  { unit: 'Court', code: Court__factory.bytecode, gas: 1_000_000n },
+  { unit: 'HankoVerifier', code: HankoVerifier__factory.bytecode, gas: 1_100_000n },
+  {
+    unit: 'EntityRegistry',
+    code: linkArtifactBytecode(EntityRegistry__factory.bytecode, {
+      'project/solidity/HankoVerifier.sol:HankoVerifier': planned(1),
+    }),
+    gas: 5_600_000n,
+  },
+  { unit: 'ClauseEvaluator', code: ClauseEvaluator__factory.bytecode, gas: 1_300_000n },
+  { unit: 'DepositoryOps', code: DepositoryOps__factory.bytecode, gas: 1_400_000n },
+  { unit: 'HashLadderRegistry', code: HashLadderRegistry__factory.bytecode, gas: 1_500_000n },
+  {
+    unit: 'Depository',
+    // The whole creation: the constructor takes the planned EntityRegistry and ClauseEvaluator.
+    code: linkArtifactBytecode(Depository__factory.bytecode, {
+      'project/solidity/Court.sol:Court': planned(0),
+      'project/solidity/DepositoryOps.sol:DepositoryOps': planned(4),
+      'project/solidity/HashLadderRegistry.sol:HashLadderRegistry': planned(5),
+    }) + AbiCoder.defaultAbiCoder().encode(['address', 'address'], [planned(2), planned(3)]).slice(2),
+    // 15M + 20% is over the cap: the headroom is cut to the cap, the estimate fits.
+    gas: 15_000_000n,
+  },
+].map(row => ({ ...row, code: row.code.toLowerCase() }));
+
+const unitOf = (data: unknown): (typeof UNITS)[number] | undefined =>
+  typeof data === 'string' ? UNITS.find(({ code }) => data.toLowerCase().startsWith(code)) : undefined;
+
+type RpcCall = Readonly<{ id: unknown; method: string; params?: readonly unknown[] }>;
+type SeenSend = { unit: string; nonce: number; gasLimit: bigint; to: string | null };
 const chains: Array<{ stop(force: boolean): Promise<void> }> = [];
 
-const startChainDouble = () => {
-  const seen = { estimates: 0, sends: 0, unanswered: [] as string[] };
-  const answer = ({ id, method }: RpcCall) => {
+const startChainDouble = (options: { gasOf?: (unit: string, gas: bigint) => bigint; refuseBroadcast?: boolean } = {}) => {
+  const seen = { estimates: [] as string[], sends: [] as SeenSend[], unanswered: [] as string[] };
+  const mined = new Map<string, Transaction>();
+  const fail = (id: unknown, message: string) => ({ jsonrpc: '2.0', id, error: { code: -32000, message } });
+  const minedFields = (hash: string) => ({ blockHash: WORD, blockNumber: LATEST_BLOCK.number, transactionIndex: '0x0', hash });
+  const answer = ({ id, method, params = [] }: RpcCall) => {
     const reply = (result: unknown) => ({ jsonrpc: '2.0', id, result });
     switch (method) {
       case 'eth_chainId': return reply(quantity(SEPOLIA));
@@ -57,19 +108,72 @@ const startChainDouble = () => {
       case 'eth_blockNumber': return reply(LATEST_BLOCK.number);
       case 'eth_getBlockByNumber': return reply(LATEST_BLOCK);
       case 'eth_getBalance': return reply(quantity(10n ** 18n));
-      case 'eth_getTransactionCount': return reply('0x0');
+      case 'eth_getTransactionCount': return reply(quantity(FIRST_NONCE));
       case 'eth_gasPrice': return reply('0x9');
       case 'eth_maxPriorityFeePerGas': return reply('0x1');
-      case 'eth_estimateGas':
-        seen.estimates += 1;
-        return reply(quantity(seen.estimates === 3 ? OVER_CAP : 5_000_000n));
-      case 'eth_sendRawTransaction':
-      case 'eth_sendTransaction':
-        seen.sends += 1;
-        return { jsonrpc: '2.0', id, error: { code: -32000, message: 'TEST_CHAIN_REFUSES_BROADCAST' } };
+      case 'eth_getCode': return reply('0x00');
+      case 'eth_estimateGas': {
+        const request = params[0] as { data?: unknown; input?: unknown };
+        const known = unitOf(request.data ?? request.input);
+        seen.estimates.push(known?.unit ?? 'unknown');
+        if (!known) return fail(id, 'TEST_CHAIN_UNKNOWN_CREATION');
+        return reply(quantity(options.gasOf?.(known.unit, known.gas) ?? known.gas));
+      }
+      case 'eth_sendRawTransaction': {
+        const transaction = Transaction.from(String(params[0]));
+        seen.sends.push({
+          unit: unitOf(transaction.data)?.unit ?? 'unknown',
+          nonce: transaction.nonce,
+          gasLimit: transaction.gasLimit,
+          to: transaction.to,
+        });
+        if (options.refuseBroadcast || !transaction.hash) return fail(id, 'TEST_CHAIN_REFUSES_BROADCAST');
+        mined.set(transaction.hash, transaction);
+        return reply(transaction.hash);
+      }
+      case 'eth_getTransactionByHash': {
+        const transaction = mined.get(String(params[0]));
+        if (!transaction?.hash || !transaction.signature) return reply(null);
+        return reply({
+          ...minedFields(transaction.hash),
+          type: '0x2',
+          chainId: quantity(SEPOLIA),
+          from: DEPLOYER,
+          to: null,
+          nonce: quantity(transaction.nonce),
+          gas: quantity(transaction.gasLimit),
+          value: '0x0',
+          input: transaction.data,
+          maxFeePerGas: quantity(transaction.maxFeePerGas ?? 0n),
+          maxPriorityFeePerGas: quantity(transaction.maxPriorityFeePerGas ?? 0n),
+          accessList: [],
+          yParity: quantity(transaction.signature.yParity),
+          v: quantity(transaction.signature.yParity),
+          r: transaction.signature.r,
+          s: transaction.signature.s,
+        });
+      }
+      case 'eth_getTransactionReceipt': {
+        const transaction = mined.get(String(params[0]));
+        if (!transaction?.hash) return reply(null);
+        return reply({
+          ...minedFields(transaction.hash),
+          transactionHash: transaction.hash,
+          from: DEPLOYER,
+          to: null,
+          contractAddress: getCreateAddress({ from: DEPLOYER, nonce: transaction.nonce }),
+          cumulativeGasUsed: '0x1',
+          gasUsed: '0x1',
+          effectiveGasPrice: '0x9',
+          logs: [],
+          logsBloom: LATEST_BLOCK.logsBloom,
+          status: '0x1',
+          type: '0x2',
+        });
+      }
       default:
         seen.unanswered.push(method);
-        return { jsonrpc: '2.0', id, error: { code: -32601, message: `TEST_CHAIN_METHOD_UNANSWERED:${method}` } };
+        return fail(id, `TEST_CHAIN_METHOD_UNANSWERED:${method}`);
     }
   };
   const server = Bun.serve({
@@ -90,51 +194,106 @@ afterEach(async () => {
   for (const chain of chains.splice(0)) await chain.stop(true);
 });
 
-test('the in-process RPC deploy refuses an over-cap unit before it sends anything', async () => {
-  const { rpcUrl, seen } = startChainDouble();
+const overCapEntityRegistry = (unit: string, gas: bigint): bigint => unit === 'EntityRegistry' ? OVER_CAP : gas;
+const OVER_CAP_ERROR =
+  `STACK_DEPLOY_GAS_OVER_CAP:unit=EntityRegistry:estimate=${OVER_CAP}:cap=${EIP_7825_CAP}:chainId=${SEPOLIA}`;
+const UNIT_NAMES = UNITS.map(({ unit }) => unit);
+/** What the preflight checked: estimate plus 20%, never above the cap, at the nonce the address was planned from. */
+const PLANNED_SENDS: SeenSend[] = UNITS.map(({ unit, gas }, offset) => ({
+  unit,
+  nonce: FIRST_NONCE + offset,
+  gasLimit: gas * 12n / 10n > EIP_7825_CAP ? EIP_7825_CAP : gas * 12n / 10n,
+  to: null,
+}));
+
+const deployInProcess = async (rpcUrl: string): Promise<void> => {
   const config = { mode: 'rpc' as const, chainId: SEPOLIA, rpcUrl };
   const provider = new JsonRpcProvider(rpcUrl, SEPOLIA, { staticNetwork: true });
   try {
     const signer = new Wallet(DEPLOYER_KEY, provider);
     const stack = await createRpcContractStack(config, provider, signer, createRpcChainIo(config, provider, signer));
-    await expect(stack.deploy()).rejects.toThrow(
-      `STACK_DEPLOY_GAS_OVER_CAP:unit=EntityRegistry:estimate=${OVER_CAP}:cap=16777216:chainId=${SEPOLIA}`,
-    );
-    expect(seen).toEqual({ estimates: 7, sends: 0, unanswered: [] });
+    await stack.deploy();
   } finally {
     provider.destroy();
   }
-});
+};
 
-test('the Stack Manager deploy script refuses an over-cap unit before it sends anything', async () => {
-  const { rpcUrl, seen } = startChainDouble();
+const deployWithScript = async (rpcUrl: string): Promise<void> => {
   const directory = await mkdtemp(join(tmpdir(), 'xln-deploy-gas-preflight-'));
   const previous = process.env['XLN_JURISDICTIONS_PATH'];
   process.env['XLN_JURISDICTIONS_PATH'] = join(directory, 'jurisdictions.json');
-  const wallet = new Wallet(DEPLOYER_KEY);
   try {
     const request = decodeDeployJurisdictionStackRequest({
       stackVersion: 'V1',
-      name: 'Over-cap chain',
-      key: 'over-cap',
+      name: 'Gas preflight chain',
+      key: 'gas-preflight',
       rpcUrl,
       expectedChainId: SEPOLIA,
       blockTimeMs: 250,
       currency: 'ETH',
       explorer: '',
-      signerId: wallet.address,
-      foundationRecipient: wallet.address,
+      signerId: DEPLOYER,
+      foundationRecipient: DEPLOYER,
       stablecoin: { kind: 'test' },
       publication: 'local',
       confirmations: 1,
     });
-    await expect(deployJurisdictionStack(request, { signerPrivateKey: getBytes(DEPLOYER_KEY) })).rejects.toThrow(
-      `STACK_DEPLOY_GAS_OVER_CAP:unit=EntityRegistry:estimate=${OVER_CAP}:cap=16777216:chainId=${SEPOLIA}`,
-    );
-    expect(seen).toEqual({ estimates: 7, sends: 0, unanswered: [] });
+    await deployJurisdictionStack(request, { signerPrivateKey: getBytes(DEPLOYER_KEY) });
   } finally {
     if (previous === undefined) delete process.env['XLN_JURISDICTIONS_PATH'];
     else process.env['XLN_JURISDICTIONS_PATH'] = previous;
     await rm(directory, { recursive: true, force: true });
   }
+};
+
+test('the in-process RPC deploy refuses an over-cap unit before it sends anything', async () => {
+  const { rpcUrl, seen } = startChainDouble({ gasOf: overCapEntityRegistry });
+  await expect(deployInProcess(rpcUrl)).rejects.toThrow(OVER_CAP_ERROR);
+  expect(seen).toEqual({ estimates: UNIT_NAMES.slice(0, 3), sends: [], unanswered: [] });
+});
+
+test('the Stack Manager deploy script refuses an over-cap unit before it sends anything', async () => {
+  const { rpcUrl, seen } = startChainDouble({ gasOf: overCapEntityRegistry });
+  await expect(deployWithScript(rpcUrl)).rejects.toThrow(OVER_CAP_ERROR);
+  expect(seen).toEqual({ estimates: UNIT_NAMES.slice(0, 3), sends: [], unanswered: [] });
 }, 180_000);
+
+// The double stops answering after the seventh creation: binding the share
+// Depository is the first call that is not a creation, so its estimate fails.
+test('the in-process RPC deploy sends each creation with the gas limit and nonce the preflight checked', async () => {
+  const { rpcUrl, seen } = startChainDouble();
+  await expect(deployInProcess(rpcUrl)).rejects.toThrow('action="estimateGas"');
+  expect(seen.sends).toEqual(PLANNED_SENDS);
+  // Seven preflight estimates and the binding: no creation is estimated again at send time.
+  expect(seen.estimates).toEqual([...UNIT_NAMES, 'unknown']);
+  expect(seen.unanswered).toEqual([]);
+});
+
+test('the Stack Manager deploy script sends each creation with the gas limit and nonce the preflight checked', async () => {
+  const { rpcUrl, seen } = startChainDouble();
+  await expect(deployWithScript(rpcUrl)).rejects.toThrow();
+  expect(seen.sends).toEqual(PLANNED_SENDS);
+  expect(seen.estimates).toEqual([...UNIT_NAMES, 'unknown']);
+  expect(seen.unanswered).toEqual([]);
+}, 180_000);
+
+// A transaction of the deployer that lands between two creations leaves the
+// next pinned nonce stale. The node refuses it; nothing is sent at a new nonce.
+test('a refused creation stops the deploy at its pinned nonce', async () => {
+  const { rpcUrl, seen } = startChainDouble({ refuseBroadcast: true });
+  await expect(deployInProcess(rpcUrl)).rejects.toThrow('TEST_CHAIN_REFUSES_BROADCAST');
+  expect(seen.sends).toEqual(PLANNED_SENDS.slice(0, 1));
+});
+
+test('the adapter refuses a chain whose eth_chainId is not the configured id, so the cap table is keyed by a verified id', async () => {
+  const { rpcUrl, seen } = startChainDouble();
+  // Configured as Ethereum mainnet, connected to the Sepolia double.
+  const provider = new JsonRpcProvider(rpcUrl, 1, { staticNetwork: true });
+  try {
+    await expect(createRpcAdapter({ mode: 'rpc', chainId: 1, rpcUrl }, provider, new Wallet(DEPLOYER_KEY, provider)))
+      .rejects.toThrow(`chainId mismatch: config=1 rpc=${SEPOLIA}`);
+    expect(seen).toEqual({ estimates: [], sends: [], unanswered: [] });
+  } finally {
+    provider.destroy();
+  }
+});

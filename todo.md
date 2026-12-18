@@ -32,7 +32,6 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] PM2 restarts `xln-server` with no delay, backoff or cap: a lasting start failure becomes thousands of restarts a day (about 150,000 exits on 2026-12-02) and inflates the incident counters. Add a restart delay and a cap.
 - [ ] Two browser tests pass alone 3 of 3 and fail in the 6-lane full suite: `e2e-radapter-remote-part-1.spec.ts` "real H2 replacement gates browser money commands" (the wallet polls `/api/tokens` on the killed H2 and the error guard counts the refused connection) and `e2e-runtime-persistence.spec.ts:66` (`PERSISTENCE_DRAIN_TIMEOUT`).
 - [ ] Open incident groups on the live journal are all ended episodes (notes in `/root/xln-rc-logs/incidents-20261218/` on the server); the operator has not marked them read, so the gate's production health stage stays red.
-- [ ] Rust clamps dispute gas to a flat 16,777,216 (`rscore/crates/runtime/src/j_submit/calldata.rs`) while TypeScript uses the chain's own cap (`transactionGasCap`): on XLNC Rust asks for more than the 6,000,000 block holds, on Tempo it cuts a dispute that may use up to 30,000,000.
 - [ ] Anvil receives the chain mnemonic on its command line, readable by any local process listing; pass it by file before real funds.
 - [ ] Check the Svelte wallet and the scan and paste paths for a payment link judged before the first view frame.
 - [ ] Custody: hot-key withdrawal signer on our server, real-network adapters, reserve comparison against chain.

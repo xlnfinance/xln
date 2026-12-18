@@ -7,7 +7,7 @@ import { decodeJBatch, type JBatch } from '../../../machine/batch';
 import { parseReceiptLogsToJEvents } from '../../../machine/events/log-decoder';
 import { DEV_CHAIN_IDS } from '../../chain-ids';
 import {
-  resolveProcessBatchGasLimit,
+  processBatchGasFloor,
 } from '../../rpc-public';
 import {
   eventCarriers,
@@ -43,16 +43,16 @@ const sendTypedTx = async (
   method: unknown,
   args: unknown[],
   options: {
-    resolveGasLimit?: (estimatedGasLimit: bigint) => bigint;
+    gasFloor?: bigint;
     txNonce: number | null;
     resetSignerNonce: boolean;
   },
 ): Promise<RpcReceipt> => {
   const txMethod = method as UntypedNonPayableMethod;
-  const estimated = await context.chainIo.estimateGas(
+  const gasLimit = await context.chainIo.estimateGas(
     () => txMethod.estimateGas(...args),
+    options.gasFloor,
   );
-  const gasLimit = options.resolveGasLimit?.(estimated) ?? estimated;
   if (options.resetSignerNonce) await context.sequencer.reset();
   const feeOverrides = await context.chainIo.buildFeeOverrides();
   const overrides: TxOverrides = options.txNonce === null
@@ -91,15 +91,15 @@ const processRpcSignedBatch = async (
       const depository = txSigner
         ? context.stack.depository.connect(txSigner)
         : context.stack.depository;
-      const estimatedGas = await context.chainIo.estimateGas(
+      const gasLimit = await context.chainIo.estimateGas(
         () => depository.processBatch.estimateGas(
           paddedEntityId,
           prepared.encodedBatch,
           prepared.hankoData,
           prepared.nextNonce,
         ),
+        processBatchGasFloor(batch),
       );
-      const gasLimit = resolveProcessBatchGasLimit(estimatedGas, batch, context.config);
       const tx = await depository.processBatch(
         paddedEntityId,
         prepared.encodedBatch,
@@ -138,8 +138,7 @@ const createCoreWriteMethods = (context: RpcWriteContext): Pick<RpcWriteMethods,
           context.stack.depository.processBatch,
           [toEntityId(entityId), encodedBatch, hankoData, nonce],
           {
-            resolveGasLimit: estimatedGasLimit =>
-              resolveProcessBatchGasLimit(estimatedGasLimit, batch, context.config),
+            gasFloor: processBatchGasFloor(batch),
             txNonce: await context.sequencer.allocate(),
             resetSignerNonce: true,
           },

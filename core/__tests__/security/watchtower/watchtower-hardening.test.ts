@@ -56,6 +56,8 @@ const buildActiveDisputeSweepFixture = async (opts: {
   submitThrows?: Error;
   /** The counter-proof is registered, T has passed and a payment can still be revealed for that many seconds after T. */
   paymentOpenAfterTimeout?: bigint;
+  /** Gas limit of the latest block; null is a provider that does not report one. */
+  blockGasLimit?: bigint | null;
 }) => {
   const dir = mkdtempSync(join(tmpdir(), 'xln-wt-harden-'));
   const store: WatchtowerStore = createWatchtowerStore({
@@ -175,16 +177,19 @@ const buildActiveDisputeSweepFixture = async (opts: {
     ],
   );
   let submitCalls = 0;
+  const submittedOverrides: unknown[] = [];
 
   return {
     dir,
     store,
     lookupKey,
     getSubmitCalls: () => submitCalls,
+    submittedOverrides,
     providerFactory: () => ({
       getBlockNumber: async () => 50,
       getBlock: async (n: string | number) => ({
         timestamp: Number(n) === 50 ? nowOnChain : Number(disputeStartTimestamp) + Number(n),
+        ...(opts.blockGasLimit === null ? {} : { gasLimit: opts.blockGasLimit ?? 60_000_000n }),
       }),
       getLogs: async () => [{ topics: disputeStartedEvent.topics, data: disputeStartedEvent.data }],
       call: async ({ data }: { to: string; data: string }) => {
@@ -214,8 +219,9 @@ const buildActiveDisputeSweepFixture = async (opts: {
         starterCounterProofCommitment: ZeroHash,
         disputeStartedByLeft: startedByLeft,
       }),
-      watchtowerCounterDispute: async () => {
+      watchtowerCounterDispute: async (...args: unknown[]) => {
         submitCalls += 1;
+        submittedOverrides.push(args[5]);
         if (opts.submitThrows) throw opts.submitThrows;
         return { hash: `0x${'12'.repeat(32)}`, wait: async () => ({ blockNumber: 51 }) };
       },
@@ -285,6 +291,53 @@ describe('Watchtower hardening', () => {
       });
       expect(result).toEqual({ scanned: 1, submitted, skipped: 1 - submitted, errors: 0 });
       expect(fixture.getSubmitCalls()).toBe(submitted);
+    } finally {
+      await fixture.store.close();
+      rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  });
+
+  // Counterexample: an unlisted chain with an 8M block. The published default cap is 16,777,216, and a
+  // counter-dispute asking for that much can never be included there.
+  test.each([
+    [8_000_000n, 8_000_000n],
+    [60_000_000n, 16_777_216n],
+  ] as const)('a transformer counter-dispute on a %s gas block asks for %s gas', async (blockGasLimit, gasLimit) => {
+    const towerWallet = Wallet.createRandom();
+    const fixture = await buildActiveDisputeSweepFixture({
+      towerWallet, appointmentSequence: 4, paymentOpenAfterTimeout: 5n, blockGasLimit,
+    });
+    try {
+      const result = await runWatchtowerSweep(fixture.store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: fixture.providerFactory as never,
+        contractFactory: fixture.contractFactory as never,
+        now: () => 1_700_000_200_000,
+      });
+      expect(result).toEqual({ scanned: 1, submitted: 1, skipped: 0, errors: 0 });
+      expect(fixture.submittedOverrides).toEqual([{ gasLimit }]);
+    } finally {
+      await fixture.store.close();
+      rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a transformer counter-dispute is not sent when the provider cannot report the block gas limit', async () => {
+    const towerWallet = Wallet.createRandom();
+    const fixture = await buildActiveDisputeSweepFixture({
+      towerWallet, appointmentSequence: 4, paymentOpenAfterTimeout: 5n, blockGasLimit: null,
+    });
+    try {
+      const result = await runWatchtowerSweep(fixture.store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: fixture.providerFactory as never,
+        contractFactory: fixture.contractFactory as never,
+        now: () => 1_700_000_200_000,
+      });
+      expect(result).toEqual({ scanned: 1, submitted: 0, skipped: 0, errors: 1 });
+      expect(fixture.getSubmitCalls()).toBe(0);
+      const [receipt] = await fixture.store.listActionReceipts(fixture.lookupKey);
+      expect(receipt?.error).toContain('WATCHTOWER_PROVIDER_BLOCK_GAS_LIMIT_INVALID');
     } finally {
       await fixture.store.close();
       rmSync(fixture.dir, { recursive: true, force: true });
