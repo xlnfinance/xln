@@ -154,7 +154,7 @@ export function applyCommittedAccountFrameFollowups(
       });
     }
     applyCommittedLendingFollowup(newState, counterpartyId, accountTx, committedFrame, proposerIsLeft, accountTxs);
-    applyCommittedCreditRequestFollowup(newState, counterpartyId, accountTx, proposerIsLeft, accountTxs);
+    applyCommittedCreditRequestFollowup(newState, counterpartyId, accountTx, proposerIsLeft, accountTxs, env?.state.jReplicas);
 
     // Account frames are canonical once committed; update Entity-local
     // indexes only after commit, never while the proposal is tentative.

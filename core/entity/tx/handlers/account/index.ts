@@ -1,3 +1,4 @@
+import { entityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import type { AccountInput } from '../../../../types/account';
 import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -171,6 +172,7 @@ const resolvePreparedInboundAccount = (
       input,
       hasAck,
       hasProposal,
+      entityTokenUsdAnchors(accountConsensusContext.jReplicas, state.config.jurisdiction),
       authorityScope?.hasPreparedAccountInput?.(input.fromEntityId, input) === true,
     );
   } catch (error) {

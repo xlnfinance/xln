@@ -124,9 +124,9 @@ describe('runtime scheduled wake', () => {
     state.accounts = accountsWith(state, counterparty, account);
     const replica = makeReplica(state, proposer, true);
 
-    expect(entityNeedsPeriodicWake(replica)).toBe(false);
-    expect(collectDueScheduledWakeJobs(state, HUB_REBALANCE_INTERVAL_MS, true)).toEqual([]);
-    expect(collectDueScheduledWakeJobs(state, 1_000_000, false)).toEqual([]);
+    expect(entityNeedsPeriodicWake(replica, new Map())).toBe(false);
+    expect(collectDueScheduledWakeJobs(state, HUB_REBALANCE_INTERVAL_MS, true, new Map())).toEqual([]);
+    expect(collectDueScheduledWakeJobs(state, 1_000_000, false, new Map())).toEqual([]);
   });
 
   test('real rebalance demand still activates the one-second hub task', () => {
@@ -140,8 +140,8 @@ describe('runtime scheduled wake', () => {
     state.accounts = accountsWith(state, counterparty, account);
     const replica = makeReplica(state, proposer, true);
 
-    expect(entityNeedsPeriodicWake(replica)).toBe(true);
-    expect(collectDueScheduledWakeJobs(state, HUB_REBALANCE_INTERVAL_MS, true)).toEqual([
+    expect(entityNeedsPeriodicWake(replica, new Map())).toBe(true);
+    expect(collectDueScheduledWakeJobs(state, HUB_REBALANCE_INTERVAL_MS, true, new Map())).toEqual([
       { kind: 'task', id: 'hubRebalance', dueAt: HUB_REBALANCE_INTERVAL_MS },
     ]);
   });

@@ -1,5 +1,6 @@
 import { deriveSameOrderbookPriceBandBounds, resolveOrderbookPriceReference } from '../../../../../books/swap/price-band';
 import { haltRuntimeFailure } from '../../../../../protocol/errors/failure-taxonomy';
+import type { CommittedTokenListing } from '../../../../../jurisdiction/machine/config/usd-reference-rate';
 
 import { LIMITS, SWAP_CONSTANTS } from '../../../../../config/constants';
 import {
@@ -52,7 +53,7 @@ import { resolveStoredOfferEntityRefs } from './offers';
 import type { SwapResolveEnqueueData } from './queue';
 
 export type OrderbookProcessOptions = {
-  tokenRegistry: readonly Readonly<{ tokenId: number; decimals: number }>[];
+  tokenRegistry: readonly CommittedTokenListing[];
   candidateEffects?: EntityCandidateEffect[];
   resumeSamePairIds?: readonly string[];
   stagedAccountTxs?: (accountId: string) => readonly AccountTx[];
@@ -228,6 +229,7 @@ const deriveSameOrderbookAmounts = (
 export const deriveSameOrderbookMaterialization = (
   offer: SameJurisdictionWorkingOrderbookOffer,
   minTradeSize: bigint,
+  anchoredTokenIds: ReadonlySet<number>,
 ): SameOrderbookMaterializationResult => {
   const { pairId, base, quote } = canonicalPair(offer.giveTokenId, offer.wantTokenId);
   const side = deriveSide(offer.giveTokenId, offer.wantTokenId);
@@ -236,7 +238,11 @@ export const deriveSameOrderbookMaterialization = (
   const { baseAmount, quoteAmount } = amounts;
   const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(side, offer);
   const pairPolicy = getSwapPairPolicyForDimensions(base, quote, baseTokenDecimals, quoteTokenDecimals);
-  const hasExplicitPairPolicy = hasSwapPairPolicyForDimensions(base, quote, baseTokenDecimals, quoteTokenDecimals);
+  // INVARIANT: the built-in policy mid bounds prices only when both legs are
+  // anchored. Matching ids and decimals alone would hold an unrelated pair,
+  // listed later in the same slots, to the catalog pair's price.
+  const hasExplicitPairPolicy = anchoredTokenIds.has(base) && anchoredTokenIds.has(quote) &&
+    hasSwapPairPolicyForDimensions(base, quote, baseTokenDecimals, quoteTokenDecimals);
   const bucketWidthTicks = Math.max(1, pairPolicy.bookBucketWidthTicks);
   const lotScale = getSwapLotScaleForDecimals(baseTokenDecimals);
   if (baseAmount <= 0n || quoteAmount <= 0n) {

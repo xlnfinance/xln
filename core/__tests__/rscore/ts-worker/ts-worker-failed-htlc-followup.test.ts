@@ -50,7 +50,7 @@ const wakeWithSecretAck = async (peerProposes = false) => {
   const state = user.replica.state;
   const dueAt = state.paybook.entries.get(HASHLOCK)?.secretAckDeadlineAt;
   if (!ack || ack.to !== user.id || !dueAt) throw new Error('TEST_SECRET_ACK_REQUIRED');
-  const jobs = collectDueScheduledWakeJobs(state, dueAt, false);
+  const jobs = collectDueScheduledWakeJobs(state, dueAt, false, new Map());
   const target = { entityId: user.id, signerId: user.signer };
   const [merged] = mergeEntityInputs([
     { ...target, entityTxs: ack.txs },

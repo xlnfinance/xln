@@ -7,10 +7,10 @@ import { isLeftEntity } from '../id';
 import { getEntityLeaderState } from '../consensus/leader';
 import { deriveDelta } from '../../account/utils';
 import { normalizeRebalanceMatchingStrategy } from '../../extensions/rebalance/policy';
+import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
 import {
   assertNoTokenlessHubRawOverrides,
-  getDefaultRebalancePolicyForToken,
-  hasRebalanceTokenMetadata,
+  getDefaultRebalancePolicy,
 } from '../../account/config/defaults';
 import { createStructuredLogger, shortId } from '../../support/logger';
 import {
@@ -39,6 +39,7 @@ type RebalanceDebug = (payload: Record<string, unknown>) => void;
 
 type RebalanceRun = {
   env: EntityRuntimeContext;
+  anchorOf: EntityTokenUsdAnchors;
   replica: EntityTransitionContext;
   execution: CrontabExecutionContext;
   outputs: EntityInput[];
@@ -85,6 +86,7 @@ const createRebalanceRun = (
   };
   return {
     env,
+    anchorOf: entityTokenUsdAnchors(env.state.jReplicas, replica.state.config.jurisdiction),
     replica,
     execution,
     outputs: [],
@@ -138,9 +140,11 @@ const validateR2CRequestPolicy = (
   // again; only finalized Account state or an explicit drop clears this
   // marker and permits a new economic operation.
   if (submittedAt > 0) return null;
-  if (!hasRebalanceTokenMetadata(asTokenId(tokenId))) {
+  // INVARIANT: the hub deposits collateral on its own only for an anchored
+  // token; a request in an unanchored token waits for a manual deposit.
+  if (run.anchorOf(asTokenId(tokenId)).kind !== 'anchored') {
     console.warn(
-      `⏸️ R→C request pending (no catalog metadata, manual action required): ` +
+      `⏸️ R→C request pending (token has no reference rate, manual action required): ` +
       `token=${tokenId} cp=${counterpartyId.slice(-4)}`,
     );
     run.debug({
@@ -394,9 +398,11 @@ const collectC2RAccountWork = (
       derived.outCollateral > derived.outTotalHold
         ? derived.outCollateral - derived.outTotalHold
         : 0n;
-    if (!hasRebalanceTokenMetadata(tokenId)) continue;
-    const softLimit =
-      getDefaultRebalancePolicyForToken(tokenId).r2cRequestSoftLimit;
+    // INVARIANT: the soft limit is a USD amount, so only an anchored token can
+    // exceed it. Collateral of an unanchored token stays where it was put.
+    const anchor = run.anchorOf(tokenId);
+    if (anchor.kind !== 'anchored') continue;
+    const softLimit = getDefaultRebalancePolicy(anchor).r2cRequestSoftLimit;
     if (free <= softLimit) continue;
     run.debug({
       step: 2,

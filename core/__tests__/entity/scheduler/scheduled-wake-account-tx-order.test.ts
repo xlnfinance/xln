@@ -179,7 +179,7 @@ test('a wake with an overdue loan and an expired lock emits the htlc resolve bef
     `htlc-timeout:${LOCK_ID}`,
     `lending-overdue:${LOAN_ID}`,
   ]);
-  const jobs = collectDueScheduledWakeJobs(state, TRIGGER_AT, false);
+  const jobs = collectDueScheduledWakeJobs(state, TRIGGER_AT, false, new Map());
   const tx: ScheduledWakeTx = {
     type: 'scheduledWake',
     data: { version: 1, proposerSignerId: PROPOSER, dueAt: TRIGGER_AT, jobs },

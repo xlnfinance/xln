@@ -41,7 +41,7 @@ export const materializeSameOffer = (
     cancelSameOffer(pass, accountId, offer.offerId, 'token-decimals-mismatch');
     return null;
   }
-  const materialized = deriveSameOrderbookMaterialization(offer, pass.minTradeSize);
+  const materialized = deriveSameOrderbookMaterialization(offer, pass.minTradeSize, pass.anchoredTokenIds);
   if (materialized.kind === 'reject') {
     orderbookSameLog.debug('offer.reject_materialization', {
       offer: shortOrder(offer.offerId, 8),

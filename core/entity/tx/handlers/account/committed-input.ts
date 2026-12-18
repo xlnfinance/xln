@@ -23,8 +23,8 @@ import { scheduleHook } from '../../../scheduler';
 import { getRebalanceAccountIds } from '../../../consensus/account/work-index';
 import { putEntityAccountCandidate } from '../../../state/persistent-account-map';
 import type { ApplyEntityTxOptions } from '../../apply';
-import { buildHubRebalancePolicyTx } from './lifecycle/admin';
-import { hasRebalanceTokenMetadata } from '../../../../account/config/defaults';
+import { buildHubRebalancePolicyTxs } from './lifecycle/admin';
+import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../account-cross-j-followups';
 import { processCommittedSettlementTransitionFollowup } from '../payments/settle';
 import { applyCommittedAccountFrameFollowups } from './committed-frame-followups';
@@ -412,32 +412,29 @@ export const buildInitialHubPolicyTargets = (
   counterpartyId: string,
   config: HubRebalanceConfig,
   committedInboundGenesis: Pick<AccountFrame, 'accountTxs'>,
+  anchorOf: EntityTokenUsdAnchors,
 ): AccountTxTarget[] => {
   // The opener picks genesis token ids (any u16). A hub has a default policy
-  // only for tokens with catalog metadata; any other id gets none instead of
-  // TOKEN_METADATA_UNAVAILABLE halting the hub after the frame committed.
+  // only for anchored tokens; any other id gets none instead of
+  // TOKEN_USD_RATE_UNAVAILABLE halting the hub after the frame committed.
   const tokenIds = new Set(committedInboundGenesis.accountTxs
     .filter(tx => tx.type === 'add_delta')
-    .map(tx => asTokenId(tx.data.tokenId))
-    .filter(hasRebalanceTokenMetadata));
-  return [...tokenIds]
-    .sort((left, right) => left - right)
-    .map(tokenId => ({
-      accountId: counterpartyId,
-      tx: buildHubRebalancePolicyTx(config, tokenId),
-    }));
+    .map(tx => asTokenId(tx.data.tokenId)));
+  return buildHubRebalancePolicyTxs(config, [...tokenIds].sort((left, right) => left - right), anchorOf)
+    .map(tx => ({ accountId: counterpartyId, tx }));
 };
 
 const queueInitialHubPolicies = (
   context: CommittedAccountInputContext,
   committedInboundGenesis: AccountFrame | undefined,
 ): void => {
-  const { state, counterpartyId, createdAccount, effects } = context;
+  const { env, state, counterpartyId, createdAccount, effects } = context;
   if (!createdAccount || !committedInboundGenesis || !state.hubRebalanceConfig) return;
   effects.accountTxs.push(...buildInitialHubPolicyTargets(
     counterpartyId,
     state.hubRebalanceConfig,
     committedInboundGenesis,
+    entityTokenUsdAnchors(env.state.jReplicas, state.config.jurisdiction),
   ));
 };
 

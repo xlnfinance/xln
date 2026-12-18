@@ -987,7 +987,7 @@ describe('runtime ingress timestamp', () => {
       computeEntityAccountValueHash,
     );
 
-    expect(entityNeedsPeriodicWake(replica)).toBe(false);
+    expect(entityNeedsPeriodicWake(replica, new Map())).toBe(false);
   });
 
   test('default runtime cadence commits consecutive queued frames without a delay gate', async () => {

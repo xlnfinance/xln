@@ -14,7 +14,8 @@ import { applyCommittedAccountFrameFollowups, type AccountTxTarget } from '../..
 import { handleRequestCreditEntityTx } from '../../../entity/tx/handlers/account/credit-request';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
-import { getCreditRequestCapForToken } from '../../../account/config/defaults';
+import { getCreditRequestCap } from '../../../account/config/defaults';
+import { requireCatalogAnchor } from '../../../jurisdiction/machine/config/usd-reference-rate';
 import type { AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
 import type { EntityState } from '../../../entity/types';
 
@@ -146,12 +147,13 @@ describe('credit_request AccountTx', () => {
 });
 
 describe('committed credit_request hub follow-up', () => {
-  const cap = getCreditRequestCapForToken(asTokenId(USDC))!;
+  const cap = getCreditRequestCap(requireCatalogAnchor(asTokenId(USDC)))!;
 
   test('the canonical auto-credit cap is disabled (0) at the committed reference rate', () => {
     expect(cap).toBe(0n);
-    expect(getCreditRequestCapForToken(asTokenId(2))).toBe(0n);
-    expect(getCreditRequestCapForToken(asTokenId(999))).toBeUndefined();
+    expect(getCreditRequestCap(requireCatalogAnchor(asTokenId(2)))).toBe(0n);
+    // A USD cap has no amount in a token with no reference rate: undefined, never 0.
+    expect(getCreditRequestCap({ kind: 'unanchored', tokenId: asTokenId(999) })).toBeUndefined();
   });
 
   test('hub does not grant automatic unsecured credit on committed credit_request', async () => {

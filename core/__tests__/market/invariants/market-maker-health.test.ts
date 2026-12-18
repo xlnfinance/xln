@@ -311,7 +311,7 @@ test('five-token market maker depth remains canonical through Account and hub ad
       if (working.orderbookKind !== 'same-jurisdiction') {
         throw new Error(`MARKET_MAKER_SAME_CHAIN_SPEC_BECAME_CROSS_J:${spec.offerId}`);
       }
-      const materialized = deriveSameOrderbookMaterialization(working, HUB_DEFAULT_MIN_TRADE_SIZE);
+      const materialized = deriveSameOrderbookMaterialization(working, HUB_DEFAULT_MIN_TRADE_SIZE, new Set([1, 2, 3, 4, 5]));
       if (materialized.kind === 'reject') rejected.push(`${spec.offerId}:${materialized.reason}`);
     }
     admittedOffers += account.state.swapOffers.size;

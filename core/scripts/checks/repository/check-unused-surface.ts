@@ -48,6 +48,10 @@ const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRunti
       specifier: '../rpc-proxy-safety',
     },
   }],
+  'core/jurisdiction/machine/config/usd-reference-rate.ts': [{
+    consumer: 'ui/src/components/home/OpenAccountSheet.tsx',
+    specifier: '@xln/core/jurisdiction/machine/config/usd-reference-rate',
+  }],
   'core/config/constants.ts': [{
     consumer: 'frontend/src/lib/view/core/TimeMachine.svelte',
     specifier: '@xln/core/config/constants',

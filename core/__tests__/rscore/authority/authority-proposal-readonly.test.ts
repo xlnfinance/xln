@@ -3,6 +3,7 @@ import { accountInputAck, accountInputProposal } from '../../../account/consensu
 import { requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { getEntityAccountForWrite } from '../../../entity/state/persistent-account-map';
+import { resolveTokenUsdAnchor } from '../../../jurisdiction/machine/config/usd-reference-rate';
 import { resolveInboundAccount } from '../../../entity/tx/handlers/account/inbound-account';
 import { runAccountAuthorityEntityStage } from '../../../entity/consensus/account/execution-stage';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
@@ -73,6 +74,7 @@ test('resident proposal selection does not claim an unchanged Account for writin
               input,
               Boolean(accountInputAck(input)),
               Boolean(accountInputProposal(input)),
+              tokenId => resolveTokenUsdAnchor(undefined, tokenId),
             );
             return {
               account: resolution.account,

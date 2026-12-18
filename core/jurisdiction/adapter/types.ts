@@ -36,6 +36,12 @@ export interface JAdapterConfig {
   txWaitConfirms?: number;            // Optional tx.wait confirmations override
   fromReplica?: JAdapterReplicaConnection; // Connect to an already deployed stack
   browserVMState?: BrowserVMState;    // Import BrowserVM state directly
+  /**
+   * Tokens `deployStack` lists on a local development chain. Absent lists the
+   * development catalog through the local admin lane; `none` lists nothing, so
+   * the caller lists every token through the Foundation lane as production does.
+   */
+  devGenesisTokens?: 'none';
 }
 
 export interface JAdapterAddresses {

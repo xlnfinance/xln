@@ -288,6 +288,30 @@ describe('release gate ordering', () => {
     expect(pkg.scripts['deploy:mainnet']).not.toContain('--fresh');
   });
 
+  test('release runs the isolated RPC scenarios in a pinned order after the shared RPC run', () => {
+    const result = Bun.spawnSync({
+      cmd: ['bun', 'core/scripts/release/run-release-gate.ts', '--profile=release', '--plan'],
+      cwd: process.cwd(),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const lines = result.stdout.toString().split('\n').map(line => line.trim());
+    const steps = lines.flatMap(line => line.match(/^\d+\. (.+)$/)?.[1] ?? []);
+    const first = steps.indexOf('RPC system scenarios');
+
+    expect(result.exitCode).toBe(0);
+    expect(steps.slice(first, first + 5)).toEqual([
+      'RPC system scenarios',
+      'live registration system scenario',
+      'cross-j system scenario',
+      'MM mesh system scenario',
+      'hub 10k storage benchmark',
+    ]);
+    expect(lines).toContain('bun core/scenarios/run.ts live-registration --mode=rpc --single');
+    // The scenario is also a catalog entry, so `--set=all` cannot skip it.
+    expect(readFileSync('core/scenarios/runner/catalog.ts', 'utf8')).toContain("id: 'live-registration'");
+  });
+
   test('release runtime core includes the exact recursive cross-j family', () => {
     const result = Bun.spawnSync({
       cmd: ['bun', 'core/scripts/release/run-release-gate.ts', '--profile=release', '--plan'],

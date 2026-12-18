@@ -2,7 +2,9 @@ import { rejectFailure } from '../../../protocol/errors/failure-taxonomy';
 import type { ConsensusConfig, EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { EntityRuntimeContext } from '../../../entity/runtime-context';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
+import type { TokenId } from '../../../protocol/units';
 import { firstUsableContractAddress } from '../contract-address';
+import { resolveTokenUsdAnchor, type TokenUsdAnchor } from '../config/usd-reference-rate';
 import {
   getJurisdictionStackId,
   isJurisdictionStackRef,
@@ -77,15 +79,34 @@ const getJReplicaByName = (env: EntityRuntimeContext, name?: string | null): JRe
   return undefined;
 };
 
-export const getJReplicaByJurisdictionRef = (env: EntityRuntimeContext, ref?: string | null): JReplica | undefined => {
+const findJReplicaByStackRef = (jReplicas: ReadonlyMap<string, JReplica> | undefined, ref?: string | null): JReplica | undefined => {
   const raw = String(ref || '').trim();
   if (!raw) return undefined;
   if (!isJurisdictionStackRef(raw)) return undefined;
   const wanted = raw.toLowerCase();
-  for (const replica of env.state.jReplicas?.values?.() || []) {
+  for (const replica of jReplicas?.values?.() || []) {
     if (getJReplicaStackId(replica) === wanted) return replica;
   }
   return undefined;
+};
+
+export const getJReplicaByJurisdictionRef = (env: EntityRuntimeContext, ref?: string | null): JReplica | undefined =>
+  findJReplicaByStackRef(env.state.jReplicas, ref);
+
+export type EntityTokenUsdAnchors = (tokenId: TokenId) => TokenUsdAnchor;
+
+/**
+ * USD anchors of the stack one Entity lives on, read from that stack's
+ * committed registry. INVARIANT: every Entity-frame money rule priced in USD
+ * (rebalance policy and fee, credit cap, swap policy mid) asks here, so a token
+ * id never borrows the rate of another asset.
+ */
+export const entityTokenUsdAnchors = (
+  jReplicas: ReadonlyMap<string, JReplica> | undefined,
+  jurisdiction: JurisdictionConfig | undefined,
+): EntityTokenUsdAnchors => {
+  const registry = findJReplicaByStackRef(jReplicas, getJurisdictionIdentityRef(jurisdiction))?.tokenRegistry;
+  return tokenId => resolveTokenUsdAnchor(registry, tokenId);
 };
 
 /** A jurisdiction is named either by its label or by its stack id. */

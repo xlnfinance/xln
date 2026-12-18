@@ -314,7 +314,7 @@ export function getJAdapterMode(): JAdapterMode {
 export async function ensureJAdapter(
   env?: RuntimeReplica,
   mode?: JAdapterMode,
-  options?: { deployStack?: boolean; rpcUrl?: string; chainId?: number },
+  options?: { deployStack?: boolean; rpcUrl?: string; chainId?: number; devGenesisTokens?: 'none' },
 ): Promise<JAdapter> {
   const { createJAdapter } = await import('../../jurisdiction/adapter');
   const { assertBrowserVMJurisdiction } = await import('../../jurisdiction/adapter');
@@ -346,6 +346,7 @@ export async function ensureJAdapter(
     mode: actualMode,
     chainId,
     ...(actualMode !== 'browservm' ? { rpcUrl } : {}),
+    ...(options?.devGenesisTokens ? { devGenesisTokens: options.devGenesisTokens } : {}),
   });
 
   if (options?.deployStack !== false) {

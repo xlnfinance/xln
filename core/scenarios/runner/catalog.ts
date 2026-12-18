@@ -147,6 +147,14 @@ export const SCENARIOS: ScenarioMetadata[] = [
     run: async (env) => (await import('../disputes/transformer')).runDisputeTransformer(env),
   },
   {
+    id: 'live-registration', name: 'Live Token and Entity Registration',
+    description: 'Tokens, a company and a hub registered after genesis, then deposit, payment, swap, dispute and withdrawal',
+    tags: ['registry', 'settlement', 'dispute', 'swap', 'rpc'],
+    browserSafe: false, browserUnsafeReason: 'Deploys ERC-20 contracts and lists them through the Foundation on a real RPC chain.',
+    requiresStress: true,
+    run: async (env) => (await import('../settlement/live-registration')).runLiveRegistration(env),
+  },
+  {
     id: 'cross-j', name: 'Cross-Jurisdiction Swap',
     description: 'Swap routed across jurisdiction adapters', tags: ['swap', 'cross-j', 'rpc'],
     browserSafe: false, browserUnsafeReason: 'Requires multiple external jurisdiction adapters.', requiresStress: true,
