@@ -166,7 +166,9 @@ pub(super) fn call_gas_limit(
         if call.proof.final_proofbody.transformers.is_empty() {
             padded
         } else {
-            padded.max(EIP_7825_GAS_CAP.into())
+            return Ok(cap.map_or(EIP_7825_GAS_CAP.into(), |cap| {
+                cap.min(EIP_7825_GAS_CAP.into())
+            }));
         }
     } else {
         padded

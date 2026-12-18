@@ -310,7 +310,7 @@ async function main() {
     const stablecoin = await TestStablecoin.deploy(...stablecoinArgs, await creationSend(7, 8));
     await stablecoin.waitForDeployment();
     tokens[0].address = await stablecoin.getAddress();
-    stablecoinDeployment = await deploymentEvidence(stablecoin, tokens[0].address, 'TEST_STABLECOIN');
+    stablecoinDeployment = await deploymentEvidence(stablecoin, tokens[0].address, 'TEST_STABLECOIN', planned(8));
   }
   // Depository.registerExternalToken is callable only by the EntityRegistry.
   // Listing goes through EntityRegistry.foundationRegisterExternalToken under a

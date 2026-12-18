@@ -364,6 +364,9 @@ export const createRpcChainIo = (
   const estimateGas = async (estimate: () => Promise<bigint>, floor = 0n): Promise<bigint> => {
     const estimated = await estimate();
     if (config.mode === 'tron') {
+      if (!Number.isInteger(settings.gasHeadroomBps) || settings.gasHeadroomBps < 10_000) {
+        throw new Error(`J_GAS_HEADROOM_INVALID:${settings.gasHeadroomBps}`);
+      }
       const padded = applyGasHeadroom(estimated, settings.gasHeadroomBps);
       return padded < floor ? floor : padded;
     }
