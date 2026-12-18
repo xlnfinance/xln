@@ -3192,6 +3192,7 @@ mod tests {
         let deltas = [upsert("account-a", &far_ask)];
 
         let mut unanchored_state = OrderbookState::empty(20_000);
+        let unanchored_capacity = test_capacity(&unanchored_state, &deltas);
         let mut prepared = prepare_orderbook_outputs(
             &mut unanchored_state,
             &deltas,
@@ -3199,7 +3200,7 @@ mod tests {
             "hub",
             None,
             Some(&anchored),
-            &test_capacity(&unanchored_state, &deltas),
+            &unanchored_capacity,
             &Default::default(),
         )
         .expect("prepare unanchored");
@@ -3214,6 +3215,7 @@ mod tests {
         // With both catalog slots anchored, the same off-band ask is cancelled.
         let both_anchored = BTreeSet::from([1_u32, 2_u32]);
         let mut anchored_state = OrderbookState::empty(20_000);
+        let anchored_capacity = test_capacity(&anchored_state, &deltas);
         let mut prepared = prepare_orderbook_outputs(
             &mut anchored_state,
             &deltas,
@@ -3221,7 +3223,7 @@ mod tests {
             "hub",
             None,
             Some(&both_anchored),
-            &test_capacity(&anchored_state, &deltas),
+            &anchored_capacity,
             &Default::default(),
         )
         .expect("prepare anchored");

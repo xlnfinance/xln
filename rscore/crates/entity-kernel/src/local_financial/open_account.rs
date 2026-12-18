@@ -91,8 +91,8 @@ pub(super) fn apply(
     let seed = build_local_genesis_seed(LocalGenesisSeedParams {
         owner_entity_id: *owner.as_bytes(),
         account_id: AccountId::from_bytes(*target.as_bytes()),
-        domain: tx.account_domain,
-        watch_seed: tx.watch_seed,
+        domain: tx.account_domain.clone(),
+        watch_seed: tx.watch_seed.clone(),
         dispute_config: tx.dispute_config,
         clause_evaluator: policy.clause_evaluator,
         public_pinned,
