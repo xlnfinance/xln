@@ -87,6 +87,77 @@ fn normalized_signer(value: &str) -> Result<String, EntityAuthorityError> {
 /// Mirrors TS `MAX_ACCOUNT_DISPUTE_SECONDS` (365 days).
 const MAX_ACCOUNT_DISPUTE_FLOOR_SECONDS: u64 = 365 * 24 * 60 * 60;
 
+/// Twin of TS `normalizeUsdReferenceTokens` in
+/// `core/jurisdiction/machine/config/usd-reference-rate.ts`.
+///
+/// INVARIANT: the rows that price an Entity's USD rules enter the authority
+/// root in one canonical form: known asset, unique token id and contract,
+/// lowercase address, ascending token id. Counterexample this rejects: two
+/// validators hold the same rows in a different order or letter case and sign
+/// different roots for one frame.
+fn project_usd_reference_tokens(
+    value: CanonicalValue,
+) -> Result<Option<CanonicalValue>, EntityAuthorityError> {
+    let invalid = |detail: String| EntityAuthorityError::Jurisdiction(detail);
+    let CanonicalValue::Array(rows) = value else {
+        return Err(invalid("USD_REFERENCE_TOKENS_ARRAY_REQUIRED".into()));
+    };
+    let mut ids = BTreeSet::new();
+    let mut addresses = BTreeSet::new();
+    let mut projected = Vec::with_capacity(rows.len());
+    for row in rows {
+        let CanonicalValue::Object(fields) = row else {
+            return Err(invalid("USD_REFERENCE_TOKEN_OBJECT_REQUIRED".into()));
+        };
+        if fields.len() != 3 {
+            return Err(invalid("USD_REFERENCE_TOKEN_FIELDS".into()));
+        }
+        let field = |name: &str| fields.iter().find_map(|(key, value)| (key == name).then_some(value));
+        let Some(CanonicalValue::String(asset)) = field("asset") else {
+            return Err(invalid("USD_REFERENCE_TOKEN_FIELDS".into()));
+        };
+        if xln_rscore_protocol::usd_reference_asset_terms(asset).is_none() {
+            return Err(invalid(format!("USD_REFERENCE_TOKEN_ASSET_UNKNOWN:{asset}")));
+        }
+        let token_id = match field("tokenId") {
+            Some(CanonicalValue::Number(number)) => number
+                .as_str()
+                .parse::<u64>()
+                .ok()
+                .filter(|id| (1..=MAX_SAFE_INTEGER).contains(id)),
+            _ => None,
+        };
+        let Some(token_id) = token_id.filter(|id| ids.insert(*id)) else {
+            return Err(invalid("USD_REFERENCE_TOKEN_ID_INVALID".into()));
+        };
+        let Some(CanonicalValue::String(address)) = field("address") else {
+            return Err(invalid("USD_REFERENCE_TOKEN_FIELDS".into()));
+        };
+        let address = address.to_ascii_lowercase();
+        let digits = address.strip_prefix("0x").unwrap_or_default();
+        let well_formed = digits.len() == 40
+            && digits.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            && digits.bytes().any(|byte| byte != b'0');
+        if !well_formed || !addresses.insert(address.clone()) {
+            return Err(invalid(format!("USD_REFERENCE_TOKEN_ADDRESS_INVALID:{token_id}")));
+        }
+        projected.push((
+            token_id,
+            CanonicalValue::Object(vec![
+                ("asset".into(), CanonicalValue::String(asset.clone())),
+                ("tokenId".into(), number("usdReferenceTokens.tokenId", token_id)?),
+                ("address".into(), CanonicalValue::String(address)),
+            ]),
+        ));
+    }
+    projected.sort_by_key(|(token_id, _)| *token_id);
+    Ok((!projected.is_empty())
+        .then(|| CanonicalValue::Array(projected.into_iter().map(|(_, row)| row).collect())))
+}
+
+/// JavaScript `Number.MAX_SAFE_INTEGER`; TS admits a token id up to it.
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
 fn project_jurisdiction(value: CanonicalValue) -> Result<CanonicalValue, EntityAuthorityError> {
     let CanonicalValue::Object(entries) = value else {
         return Err(EntityAuthorityError::Jurisdiction("OBJECT_REQUIRED".into()));
@@ -102,6 +173,7 @@ fn project_jurisdiction(value: CanonicalValue) -> Result<CanonicalValue, EntityA
         "blockTimeMs",
         "accountDisputeFloorSeconds",
         "rebalancePolicyUsd",
+        "usdReferenceTokens",
     ]);
     let committed = BTreeSet::from([
         "chainId",
@@ -112,6 +184,7 @@ fn project_jurisdiction(value: CanonicalValue) -> Result<CanonicalValue, EntityA
         "blockTimeMs",
         "accountDisputeFloorSeconds",
         "rebalancePolicyUsd",
+        "usdReferenceTokens",
     ]);
     let mut projected = Vec::new();
     for (key, mut value) in entries {
@@ -163,6 +236,13 @@ fn project_jurisdiction(value: CanonicalValue) -> Result<CanonicalValue, EntityA
                 return Err(EntityAuthorityError::Jurisdiction(
                     "REBALANCE_POLICY_EXTRA_PROPERTY".into(),
                 ));
+            }
+        }
+        if key == "usdReferenceTokens" {
+            // No rows and an absent field are one state with one committed form.
+            match project_usd_reference_tokens(value)? {
+                Some(rows) => value = rows,
+                None => continue,
             }
         }
         projected.push((key, value));
@@ -472,5 +552,111 @@ mod tests {
                 total: 1
             })
         ));
+    }
+
+    const USD_REFERENCE_ANCHOR_VECTOR: &str =
+        include_str!("../../../../fixtures/entity-kernel/usd-reference-anchor-v1.json");
+
+    fn string_field(value: &serde_json::Value, name: &str) -> CanonicalValue {
+        CanonicalValue::String(value[name].as_str().expect("vector string").to_string())
+    }
+
+    fn u64_field(value: &serde_json::Value, name: &'static str) -> CanonicalValue {
+        number(name, value[name].as_u64().expect("vector number")).expect("safe number")
+    }
+
+    /// TS/Rust parity for the committed reference rows: every case of the
+    /// shared vector yields the authority root TypeScript recorded.
+    #[test]
+    fn usd_reference_rows_match_the_typescript_authority_roots() {
+        let vector: serde_json::Value =
+            serde_json::from_str(USD_REFERENCE_ANCHOR_VECTOR).expect("vector json");
+        let fixture = &vector["authority"];
+        let validator = fixture["validator"].as_str().expect("validator").to_string();
+        let base = &fixture["jurisdiction"];
+        let cases = fixture["cases"].as_array().expect("cases");
+        assert_eq!(cases.len(), 5);
+        for case in cases {
+            let mut jurisdiction = vec![
+                ("name".to_string(), string_field(base, "name")),
+                ("address".to_string(), string_field(base, "address")),
+                ("chainId".to_string(), u64_field(base, "chainId")),
+                (
+                    "depositoryAddress".to_string(),
+                    string_field(base, "depositoryAddress"),
+                ),
+                (
+                    "entityRegistryAddress".to_string(),
+                    string_field(base, "entityRegistryAddress"),
+                ),
+            ];
+            if let Some(rows) = case["usdReferenceTokens"].as_array() {
+                let rows = rows
+                    .iter()
+                    .map(|row| {
+                        CanonicalValue::Object(vec![
+                            ("asset".to_string(), string_field(row, "asset")),
+                            ("tokenId".to_string(), u64_field(row, "tokenId")),
+                            ("address".to_string(), string_field(row, "address")),
+                        ])
+                    })
+                    .collect();
+                jurisdiction.push(("usdReferenceTokens".to_string(), CanonicalValue::Array(rows)));
+            }
+            let authority = EntityFrameAuthority {
+                config: EntityConsensusConfig {
+                    mode: ConsensusMode::ProposerBased,
+                    threshold: 1,
+                    validators: vec![validator.clone()],
+                    shares: BTreeMap::from([(validator.clone(), 1)]),
+                    jurisdiction: Some(CanonicalValue::Object(jurisdiction)),
+                },
+                leader_state: EntityLeaderState {
+                    active_validator_id: validator.clone(),
+                    view: 0,
+                    changed_at_height: 0,
+                },
+            };
+            assert_eq!(
+                authority.root().expect("authority root"),
+                case["authorityRoot"].as_str().expect("root"),
+                "case {}",
+                case["name"],
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_reference_rows_typescript_rejects() {
+        let row = |asset: &str, token_id: u64, address: &str| {
+            CanonicalValue::Object(vec![
+                ("asset".to_string(), CanonicalValue::String(asset.to_string())),
+                ("tokenId".to_string(), number("tokenId", token_id).expect("number")),
+                ("address".to_string(), CanonicalValue::String(address.to_string())),
+            ])
+        };
+        let usdt = format!("0x{}", "a1".repeat(20));
+        let other = format!("0x{}", "c2".repeat(20));
+        for (rows, detail) in [
+            (vec![row("DOGE", 1, &usdt)], "USD_REFERENCE_TOKEN_ASSET_UNKNOWN:DOGE"),
+            (vec![row("USDT", 0, &usdt)], "USD_REFERENCE_TOKEN_ID_INVALID"),
+            (
+                vec![row("USDT", 1, &usdt), row("WETH", 1, &other)],
+                "USD_REFERENCE_TOKEN_ID_INVALID",
+            ),
+            (
+                vec![row("USDT", 1, &usdt), row("WETH", 2, &usdt)],
+                "USD_REFERENCE_TOKEN_ADDRESS_INVALID:2",
+            ),
+            (
+                vec![row("USDT", 1, &format!("0x{}", "00".repeat(20)))],
+                "USD_REFERENCE_TOKEN_ADDRESS_INVALID:1",
+            ),
+        ] {
+            assert!(matches!(
+                project_usd_reference_tokens(CanonicalValue::Array(rows)),
+                Err(EntityAuthorityError::Jurisdiction(found)) if found == detail
+            ));
+        }
     }
 }

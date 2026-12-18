@@ -96,13 +96,12 @@ evidence never authorizes real-funds activation.
   [Two mixed H1 recordings](docs/evidence/runtime-parity-2bee3f708.json) matched on all
   1,458 frames with 1, 4 and 8 workers on each engine. Check history-reader counterexamples
   separately. TS remains the sole v1 launch engine.
-- Rust prices by token id; TypeScript prices by the Entity's committed `usdReferenceTokens`.
-  `rscore/crates/protocol/src/tokens.rs` and `mmMidPriceTicks` in `core/rscore/entity/round-wire.ts`
-  still take the catalog row of a token id, and the Rust Entity root does not hash the rows. The two
-  engines agree only on a development stack. Parity test that catches it: one hub on a stack whose
-  rows are USDT at id 1 only, with a second 18-decimal token listed at id 2, runs `setHubConfig`
-  and `openAccount` through both engines; `rebalance_policy` txs and the Entity root must match
-  (TypeScript: a policy for id 1 only).
+- Rust frame paths still price by token id; TypeScript prices by the Entity's committed
+  `usdReferenceTokens`. Rust commits the rows in the authority root exactly as TypeScript does
+  (`rscore/fixtures/entity-kernel/usd-reference-anchor-v1.json`, authority cases). Not ported:
+  hub policy fan-out, `openAccount`, inbound Account creation, initial hub policies, the rebalance
+  tick and the credit-request cap; each needs the Entity authority passed in. The same vector's
+  `setHubConfig` case catches it: Rust must offer a policy for token id 1 only.
 - Certify H1 payments and same-J exchange on a clean revision. The [local results](docs/evidence/exchange-local-20261214.json)
   include 20,000 payment deliveries and a best drain time of 26.046 s (limit 25 s). After
   deferred hashing, 2,000 users settled 20,000 trades in 27.871 s with four Account

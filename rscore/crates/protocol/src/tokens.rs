@@ -27,6 +27,17 @@ fn catalog(token_id: u32) -> Option<(u32, &'static str, u64)> {
     }
 }
 
+/// Decimals and USD micros per whole token of one reference asset. Twin of TS
+/// `USD_REFERENCE_ASSET_TERMS`: an Entity's committed `usdReferenceTokens` row
+/// names its asset by this key, never by the ERC-20 symbol of the contract.
+pub fn usd_reference_asset_terms(asset: &str) -> Option<(u32, u64)> {
+    (1..=5).find_map(|slot| {
+        catalog(slot)
+            .filter(|(_, symbol, _)| *symbol == asset)
+            .map(|(decimals, _, usd_micros)| (decimals, usd_micros))
+    })
+}
+
 pub fn canonical_token_metadata(token_id: u32) -> Option<(u32, &'static str)> {
     catalog(token_id).map(|(decimals, symbol, _)| (decimals, symbol))
 }
