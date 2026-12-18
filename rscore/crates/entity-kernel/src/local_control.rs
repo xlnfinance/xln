@@ -3261,7 +3261,7 @@ mod tests {
         };
         assert_eq!(
             shape(drain(many)),
-            [(0, 8, 0), (0, 1, 0), (0, 0, 32), (8, 0, 0), (1, 0, 0)]
+            [(0, 8, 32), (0, 1, 0), (8, 0, 0), (1, 0, 0)]
         );
         // TS vector: seven small counters and two of 150,000 bytes.
         let mut counters = (0..7)

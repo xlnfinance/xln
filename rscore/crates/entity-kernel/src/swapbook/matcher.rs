@@ -3345,7 +3345,7 @@ mod tests {
             ("status", s("resting")),
             ("createdAt", n(1_000)),
             ("updatedAt", n(1_000)),
-            ("expiresAt", n(5_000)),
+            ("expiresAt", n(61_000)),
             ("sourceSignerId", s("source-user-signer")),
             ("sourceHubSignerId", s("source-hub-signer")),
             ("targetHubSignerId", s("target-hub-signer")),
@@ -3377,7 +3377,7 @@ mod tests {
                 &offers,
                 &BTreeSet::new(),
                 &MakerOverrides::new(),
-                4_999,
+                60_999,
                 &order
             )
             .unwrap(),
@@ -3388,7 +3388,7 @@ mod tests {
                 &offers,
                 &BTreeSet::new(),
                 &MakerOverrides::new(),
-                5_000,
+                61_000,
                 &order
             )
             .unwrap(),
