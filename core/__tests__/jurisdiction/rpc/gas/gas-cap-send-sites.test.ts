@@ -13,10 +13,10 @@ import {
   EntityRegistry__factory,
   HankoVerifier__factory,
   HashLadderRegistry__factory,
-} from '../../../../jurisdictions/typechain-types/index.ts';
-import { createXlnJsonRpcProvider } from '../../../jurisdiction/adapter/kernel/factory';
-import { simulationFailure } from '../../../jurisdiction/adapter/rpc/write/rpc-batch-preflight';
-import { classifyJAdapterFailure, makeJAdapterFailureResult } from '../../../protocol/errors/j-adapter-failure';
+} from '../../../../../jurisdictions/typechain-types/index.ts';
+import { createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter/kernel/factory';
+import { simulationFailure } from '../../../../jurisdiction/adapter/rpc/write/rpc-batch-preflight';
+import { classifyJAdapterFailure, makeJAdapterFailureResult } from '../../../../protocol/errors/j-adapter-failure';
 
 // Invariant: no transaction this codebase broadcasts leaves without a gas limit
 // proven <= the cap of the chain it is connected to, and one over the cap is
@@ -27,7 +27,7 @@ import { classifyJAdapterFailure, makeJAdapterFailureResult } from '../../../pro
 // site counts when it calls a state-changing function of the stack's ABIs, a
 // contract creation, or a raw broadcast. Each site must be listed with the way
 // its gas limit is bounded; a new or changed site fails the test until it is.
-const REPO = join(import.meta.dir, '../../../..');
+const REPO = join(import.meta.dir, '../../../../..');
 const SURFACES = ['core/jurisdiction/adapter', 'core/node/watchtower', 'jurisdictions/scripts/deploy-stack.cjs'];
 // BrowserVM executes in memory: nothing is broadcast to a chain.
 const NOT_A_CHAIN = ['core/jurisdiction/adapter/browservm/'];

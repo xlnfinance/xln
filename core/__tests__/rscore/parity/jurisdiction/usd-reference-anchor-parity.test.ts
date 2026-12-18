@@ -2,13 +2,13 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { safeStringify } from '../../../protocol/serialization';
-import { executeUsdReferenceAnchorVector } from '../../../../rscore/fixtures/entity-kernel/usd-reference-anchor';
+import { safeStringify } from '../../../../protocol/serialization';
+import { executeUsdReferenceAnchorVector } from '../../../../../rscore/fixtures/entity-kernel/usd-reference-anchor';
 
 test('USD reference rows match the shared TypeScript vector the Rust engine checks', () => {
   const actual = executeUsdReferenceAnchorVector();
   const expected = readFileSync(
-    join(import.meta.dir, '../../../../rscore/fixtures/entity-kernel/usd-reference-anchor-v1.json'),
+    join(import.meta.dir, '../../../../../rscore/fixtures/entity-kernel/usd-reference-anchor-v1.json'),
     'utf8',
   );
   expect(`${safeStringify(actual, 2)}\n`).toBe(expected);
