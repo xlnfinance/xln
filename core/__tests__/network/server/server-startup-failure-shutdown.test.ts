@@ -39,6 +39,9 @@ test('startup failure closes the already-bound HTTP listener and exits nonzero',
       NODE_ENV: 'production',
       USE_ANVIL: 'true',
       XLN_RUNTIME_SEED: 'startup-failure-listener-regression',
+      // Earlier files in the same test process leave a short adapter seed in
+      // process.env; production rejects it before the storage check under test.
+      XLN_RADAPTER_AUTH_SEED: 'startup-failure-listener-regression-auth',
       XLN_DB_PATH: `/tmp/xln-startup-failure-${process.pid}-${port}`,
       XLN_STORAGE_FORCE_RESTORE: '1',
       XLN_SKIP_SERVER_BOOTSTRAP: '1',
