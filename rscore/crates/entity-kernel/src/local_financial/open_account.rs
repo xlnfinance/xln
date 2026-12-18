@@ -384,4 +384,55 @@ mod tests {
             policy.shadow_policy_root
         );
     }
+
+    #[test]
+    fn default_rebalance_policy_row_preserves_large_bigint_and_rejects_invalid_values() {
+        let trx_anchor = xln_rscore_protocol::TokenUsdAnchor {
+            token_id: 4,
+            decimals: 6,
+            usd_micros: 120_000,
+        };
+        let make_policy = |soft: &str, hard: &str, max_fee: &str| {
+            CanonicalValue::Object(vec![
+                (
+                    "r2cRequestSoftLimit".into(),
+                    CanonicalValue::Number(xln_rscore_protocol::CanonicalNumber::parse_js_canonical(soft).unwrap()),
+                ),
+                (
+                    "hardLimit".into(),
+                    CanonicalValue::Number(xln_rscore_protocol::CanonicalNumber::parse_js_canonical(hard).unwrap()),
+                ),
+                (
+                    "maxFee".into(),
+                    CanonicalValue::Number(xln_rscore_protocol::CanonicalNumber::parse_js_canonical(max_fee).unwrap()),
+                ),
+            ])
+        };
+        let huge = EntityTokenUsdAnchors::from_anchors([trx_anchor])
+            .with_raw_rebalance_policy_usd(make_policy("500", "1e20", "15"));
+        let row = crate::consensus::default_rebalance_policy_row(&huge, trx_anchor)
+            .expect("1e20 must not saturate to u64::MAX");
+        let expected_hard = xln_rscore_protocol::whole_usd_to_anchored_amount(
+            trx_anchor,
+            &"100000000000000000000".parse::<BigInt>().unwrap(),
+        )
+        .unwrap();
+        let CanonicalValue::Object(fields) = row else {
+            panic!("policy row object");
+        };
+        let hard = fields
+            .iter()
+            .find_map(|(k, v)| (k == "hardLimit").then_some(v))
+            .unwrap();
+        assert_eq!(hard, &CanonicalValue::BigInt(expected_hard));
+
+        // Negative or inverted values fail lazily when pricing a row, not during authority load.
+        let negative = EntityTokenUsdAnchors::from_anchors([trx_anchor])
+            .with_raw_rebalance_policy_usd(make_policy("-1", "500", "15"));
+        assert!(crate::consensus::default_rebalance_policy_row(&negative, trx_anchor).is_err());
+
+        let inverted = EntityTokenUsdAnchors::from_anchors([trx_anchor])
+            .with_raw_rebalance_policy_usd(make_policy("10000", "500", "15"));
+        assert!(crate::consensus::default_rebalance_policy_row(&inverted, trx_anchor).is_err());
+    }
 }

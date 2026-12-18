@@ -53,7 +53,7 @@ type ChainIoSettings = {
 };
 
 const readSettings = (config: JAdapterConfig): ChainIoSettings => ({
-  gasHeadroomBps: Math.max(10_000, Math.floor(Number(process.env['JADAPTER_GAS_HEADROOM_BPS'] ?? GAS_HEADROOM_BPS))),
+  gasHeadroomBps: process.env['JADAPTER_GAS_HEADROOM_BPS'] ? Number(process.env['JADAPTER_GAS_HEADROOM_BPS']) : GAS_HEADROOM_BPS,
   maxFeePerGasWei: ethers.parseUnits(
     String(Math.max(1, Math.floor(Number(process.env['JADAPTER_MAX_FEE_GWEI'] ?? '200')))),
     'gwei',

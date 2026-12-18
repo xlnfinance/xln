@@ -145,6 +145,17 @@ pub(super) fn call_gas_limit(
     if headroom_bps < 10_000 {
         return Err(JSubmitError::Transaction("gas-headroom-bps"));
     }
+    if calldata.starts_with(&dispute_call_selectors()[1]) {
+        let call = decode_watchtower_counter_dispute_calldata(calldata)?;
+        if !call.proof.final_proofbody.transformers.is_empty() {
+            // Mirror TS `counterDisputeGasLimit`: transformer counter-disputes never
+            // depend on `eth_estimateGas`; cap the protocol dispute ceiling to the
+            // connected chain's per-tx cap.
+            return Ok(cap.map_or(EIP_7825_GAS_CAP.into(), |cap| {
+                cap.min(EIP_7825_GAS_CAP.into())
+            }));
+        }
+    }
     if let Some(cap) = cap {
         if estimated.is_zero() {
             return Err(JSubmitError::Transaction("gas-estimate"));
@@ -161,18 +172,6 @@ pub(super) fn call_gas_limit(
     let wanted = if calldata.starts_with(&dispute_call_selectors()[0]) {
         let batch = decode_process_batch_calldata(calldata)?.3;
         process_batch_gas_floor(&batch, padded)?
-    } else if calldata.starts_with(&dispute_call_selectors()[1]) {
-        let call = decode_watchtower_counter_dispute_calldata(calldata)?;
-        if call.proof.final_proofbody.transformers.is_empty() {
-            padded
-        } else {
-            // Mirror TS `counterDisputeGasLimit`: cap the protocol dispute
-            // budget to the connected chain's per-tx cap (never estimate-driven
-            // when a transformer proof can take a cheap estimation path).
-            return Ok(cap.map_or(EIP_7825_GAS_CAP.into(), |cap| {
-                cap.min(EIP_7825_GAS_CAP.into())
-            }));
-        }
     } else {
         padded
     };

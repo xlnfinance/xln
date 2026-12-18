@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { RuntimeAdapterGraphFrame } from '@xln/core/node/api/public/runtime-module';
 import {
-  mergeRuntimeGraphs,
-  projectRuntimeAdapterGraphFrame,
-  projectRuntimeReplicaGraph,
+  mergeRuntimeGraphProjections,
+  projectRuntimeEnv,
+  projectRuntimeGraphFrame,
   type RuntimeGraphCanonicity,
+  type RuntimeGraphProjection,
 } from '@xln/frontend/lib/network3d/runtimeGraphProjection';
 import { getAdapter, getEmbeddedEnv } from '../../runtime/adapter';
 import { useApp } from '../../runtime/store';
@@ -51,21 +52,21 @@ export function GraphInspector() {
   const merged = useMemo(() => {
     const env = getEmbeddedEnv();
     const adapter = getAdapter();
-    const projections = [];
+    const projections: RuntimeGraphProjection[] = [];
     if (env) {
-      projections.push(projectRuntimeReplicaGraph(env, {
+      projections.push(projectRuntimeEnv(env, {
         runtimeId: String(env.runtimeId),
         label: 'Local Runtime',
         adapterKind: 'browser',
       }));
     } else if (graphFrame && adapter) {
-      projections.push(projectRuntimeAdapterGraphFrame(graphFrame, {
+      projections.push(projectRuntimeGraphFrame(graphFrame, {
         runtimeId: adapter.runtimeId,
         label: 'Remote Runtime',
         adapterKind: 'remote',
       }));
     }
-    return projections.length > 0 ? mergeRuntimeGraphs(projections, canonicity) : null;
+    return projections.length > 0 ? mergeRuntimeGraphProjections(projections, canonicity) : null;
   }, [graphFrame, canonicity]);
 
   const query = search.trim().toLowerCase();

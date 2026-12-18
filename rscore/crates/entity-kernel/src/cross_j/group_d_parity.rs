@@ -779,6 +779,7 @@ fn late_clear_removes_the_live_remainder_before_reporting_the_source_claim() {
             &context,
             &request.before.entity_id,
             None,
+            None,
             &Default::default(),
             &Default::default(),
         )
@@ -1019,6 +1020,7 @@ fn cross_quote_outside_same_j_anchor_uses_cross_admission() {
             &[delta],
             &context,
             &hub,
+            None,
             None,
             &Default::default(),
             &Default::default(),

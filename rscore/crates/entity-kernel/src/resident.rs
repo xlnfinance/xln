@@ -4020,8 +4020,13 @@ fn apply_resident_entity_round_core_attempt(
 
     let book_stage_started = Instant::now();
     let capacity = orderbook_capacity(accounts, &kernel, &mut book_debits)?;
-    let prepared_book_stage =
-        prepare_orderbook_stage(&mut kernel, context, &capacity, &book_debits)?;
+    let prepared_book_stage = prepare_orderbook_stage(
+        &mut kernel,
+        context,
+        request.entity_authority.as_ref(),
+        &capacity,
+        &book_debits,
+    )?;
     let paybook_changes = std::mem::take(&mut kernel.paybook_changes);
     commit_book_stage(
         accounts,

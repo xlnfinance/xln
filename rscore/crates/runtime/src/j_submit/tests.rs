@@ -358,6 +358,84 @@ fn a_call_asks_for_the_gas_limit_typescript_asks_for() {
     );
 }
 
+#[test]
+fn watchtower_transformer_counter_dispute_uses_capped_protocol_budget() {
+    use super::calldata::{call_gas_limit, dispute_call_selectors, transaction_gas_cap};
+    use ethabi::{Token, ethereum_types::H160};
+    let build = |has_transformer: bool| {
+        let transformers = if has_transformer {
+            vec![Token::Tuple(vec![
+                Token::Address(H160::from(address(9))),
+                Token::Bytes(vec![1]),
+                Token::Array(vec![]),
+            ])]
+        } else {
+            vec![]
+        };
+        let proof = Token::Tuple(vec![
+            Token::FixedBytes(word(2).to_vec()),
+            Token::Uint(1.into()),
+            Token::Uint(3.into()),
+            Token::Bool(true),
+            Token::FixedBytes(word(3).to_vec()),
+            Token::Tuple(vec![
+                Token::FixedBytes(word(4).to_vec()),
+                Token::Uint(10.into()),
+                Token::Uint(10.into()),
+                Token::Array(vec![Token::Tuple(vec![
+                    Token::Int(0.into()),
+                    Token::Uint(0.into()),
+                ])]),
+                Token::Array(vec![Token::Uint(1.into())]),
+                Token::Array(transformers),
+            ]),
+            Token::Bytes(vec![]),
+            Token::Bytes(vec![]),
+            Token::Bytes(vec![]),
+            Token::Bool(false),
+            Token::Bool(false),
+        ]);
+        let mut calldata = dispute_call_selectors()[1].to_vec();
+        calldata.extend_from_slice(&ethabi::encode(&[
+            Token::FixedBytes(word(1).to_vec()),
+            proof,
+            Token::Uint(60.into()),
+            Token::Uint(1.into()),
+            Token::Bytes(vec![]),
+        ]));
+        calldata
+    };
+    let transformer = build(true);
+    let plain = build(false);
+    let xlnc_cap = transaction_gas_cap(391_337, 6_000_000.into()).unwrap();
+    let polygon_cap = transaction_gas_cap(137, 30_000_000.into()).unwrap();
+    let tempo_cap = transaction_gas_cap(42_431, 500_000_000.into()).unwrap();
+    // Native TRON (cap = None) uses the full protocol dispute ceiling.
+    assert_eq!(
+        call_gas_limit(&transformer, U256::zero(), 12_000, None),
+        Ok((1_u64 << 24).into())
+    );
+    // XLNC caps even when eth_estimateGas exceeds the block gas limit.
+    assert_eq!(
+        call_gas_limit(&transformer, 7_000_000.into(), 12_000, Some(xlnc_cap)),
+        Ok(6_000_000.into())
+    );
+    // Tempo and Polygon cap to the 16,777,216 protocol dispute ceiling.
+    assert_eq!(
+        call_gas_limit(&transformer, 20_000_000.into(), 12_000, Some(tempo_cap)),
+        Ok((1_u64 << 24).into())
+    );
+    assert_eq!(
+        call_gas_limit(&transformer, 20_000_000.into(), 12_000, Some(polygon_cap)),
+        Ok((1_u64 << 24).into())
+    );
+    // Plain watchtower counter-disputes still refuse an estimate over cap.
+    assert_eq!(
+        call_gas_limit(&plain, 7_000_000.into(), 12_000, Some(xlnc_cap)),
+        Err(JSubmitError::Transaction("gas-estimate-over-cap"))
+    );
+}
+
 /// TS: "rejects multiple transformer finalizations that cannot fit the tx gas cap".
 /// Counterexample: looking at the first finalization only gave a batch whose
 /// second finalization runs a transformer no floor at all.

@@ -1362,9 +1362,18 @@ impl PreparedEntityBookStage {
 pub(crate) fn prepare_orderbook_stage(
     result: &mut EntityTransitionResult,
     context: &DeterministicContext,
+    entity_authority: Option<&crate::EntityFrameAuthority>,
     capacity: &crate::OrderbookCapacity,
     debits: &crate::swapbook::OrderbookDebits,
 ) -> Result<PreparedEntityBookStage, EntityKernelError> {
+    let anchored_tokens = entity_authority
+        .map(|authority| {
+            authority
+                .usd_token_anchors()
+                .map(|anchors| anchors.catalog_slot_token_ids().clone())
+                .map_err(|error| EntityKernelError::output(error.to_string()))
+        })
+        .transpose()?;
     // Both endpoints see a bilateral offer; only the one that owns a book matches it.
     let orderbook = if let Some(orderbook) = &mut result.state.orderbook {
         Some(prepare_orderbook_outputs(
@@ -1377,6 +1386,7 @@ pub(crate) fn prepare_orderbook_stage(
                 .orderbook_metadata
                 .as_ref()
                 .map(|metadata| &metadata.hub_profile),
+            anchored_tokens.as_ref(),
             capacity,
             debits,
         )?)
@@ -1471,7 +1481,7 @@ pub fn apply_entity_kernel(
         context,
     )?;
     let mut prepared =
-        prepare_orderbook_stage(&mut result, context, capacity, &Default::default())?;
+        prepare_orderbook_stage(&mut result, context, None, capacity, &Default::default())?;
     let pair_results = prepared
         .take_orderbook_jobs()
         .into_iter()

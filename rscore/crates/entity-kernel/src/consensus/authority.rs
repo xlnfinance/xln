@@ -93,34 +93,43 @@ const MAX_ACCOUNT_DISPUTE_FLOOR_SECONDS: u64 = 365 * 24 * 60 * 60;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EntityTokenUsdAnchors {
     anchors: Vec<xln_rscore_protocol::TokenUsdAnchor>,
-    policy_usd_defaults: Option<(u64, u64, u64)>,
+    catalog_slot_token_ids: BTreeSet<u32>,
+    raw_rebalance_policy_usd: Option<CanonicalValue>,
 }
 
 impl EntityTokenUsdAnchors {
-    pub const fn empty() -> Self {
+    pub fn empty() -> Self {
         Self {
             anchors: Vec::new(),
-            policy_usd_defaults: None,
+            catalog_slot_token_ids: BTreeSet::new(),
+            raw_rebalance_policy_usd: None,
         }
     }
 
     pub fn from_anchors(
         anchors: impl IntoIterator<Item = xln_rscore_protocol::TokenUsdAnchor>,
     ) -> Self {
+        let anchors: Vec<_> = anchors.into_iter().collect();
+        let catalog_slot_token_ids = anchors
+            .iter()
+            .copied()
+            .filter(|anchor| xln_rscore_protocol::catalog_token_anchor(anchor.token_id) == Some(*anchor))
+            .map(|anchor| anchor.token_id)
+            .collect();
         Self {
-            anchors: anchors.into_iter().collect(),
-            policy_usd_defaults: None,
+            anchors,
+            catalog_slot_token_ids,
+            raw_rebalance_policy_usd: None,
         }
     }
 
-    pub fn with_policy_usd_defaults(mut self, defaults: (u64, u64, u64)) -> Self {
-        self.policy_usd_defaults = Some(defaults);
+    pub fn with_raw_rebalance_policy_usd(mut self, value: CanonicalValue) -> Self {
+        self.raw_rebalance_policy_usd = Some(value);
         self
     }
 
-    pub fn policy_usd_defaults(&self) -> (u64, u64, u64) {
-        self.policy_usd_defaults
-            .unwrap_or(xln_rscore_protocol::DEFAULT_REBALANCE_POLICY_USD)
+    pub fn catalog_slot_token_ids(&self) -> &BTreeSet<u32> {
+        &self.catalog_slot_token_ids
     }
 
     pub fn from_jurisdiction(
@@ -264,12 +273,11 @@ pub fn usd_token_anchors_from_jurisdiction(
     else {
         return Ok(EntityTokenUsdAnchors::empty());
     };
-    let policy_usd_defaults = fields
+    let raw_rebalance_policy_usd = fields
         .iter()
-        .find_map(|(key, value)| (key == "rebalancePolicyUsd").then_some(value))
-        .map(parse_policy_usd_defaults)
-        .transpose()?;
+        .find_map(|(key, value)| (key == "rebalancePolicyUsd").then_some(value.clone()));
     let rows = parse_usd_reference_rows(value)?;
+    let mut catalog_slot_token_ids = BTreeSet::new();
     let anchors = rows
         .into_iter()
         .map(|(token_id, asset, _)| {
@@ -284,6 +292,11 @@ pub fn usd_token_anchors_from_jurisdiction(
                         "USD_REFERENCE_TOKEN_ASSET_UNKNOWN:{asset}"
                     ))
                 })?;
+            if xln_rscore_protocol::canonical_token_metadata(token_id)
+                .is_some_and(|(_, symbol)| symbol == asset)
+            {
+                catalog_slot_token_ids.insert(token_id);
+            }
             Ok(xln_rscore_protocol::TokenUsdAnchor {
                 token_id,
                 decimals,
@@ -293,40 +306,130 @@ pub fn usd_token_anchors_from_jurisdiction(
         .collect::<Result<Vec<_>, EntityAuthorityError>>()?;
     Ok(EntityTokenUsdAnchors {
         anchors,
-        policy_usd_defaults,
+        catalog_slot_token_ids,
+        raw_rebalance_policy_usd,
     })
+}
+
+const MAX_CANONICAL_DIGIT_SHIFT: i64 = 1024;
+
+struct CanonicalNumberParts<'a> {
+    negative: bool,
+    integer: &'a str,
+    fraction: &'a str,
+    exponent: i64,
+}
+
+fn parse_canonical_number_parts(text: &str) -> Option<CanonicalNumberParts<'_>> {
+    let bytes = text.as_bytes();
+    let mut index = 0_usize;
+    let negative = bytes.first() == Some(&b'-');
+    if negative {
+        index += 1;
+    }
+    let integer_start = index;
+    while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+        index += 1;
+    }
+    let integer = &text[integer_start..index];
+    if integer.is_empty() || (integer.len() > 1 && integer.as_bytes()[0] == b'0') {
+        return None;
+    }
+    let fraction = if bytes.get(index) == Some(&b'.') {
+        index += 1;
+        let fraction_start = index;
+        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+            index += 1;
+        }
+        let fraction = &text[fraction_start..index];
+        if fraction.is_empty() {
+            return None;
+        }
+        fraction
+    } else {
+        ""
+    };
+    let exponent = if matches!(bytes.get(index), Some(b'e') | Some(b'E')) {
+        index += 1;
+        let exponent_negative = match bytes.get(index) {
+            Some(b'+') => {
+                index += 1;
+                false
+            }
+            Some(b'-') => {
+                index += 1;
+                true
+            }
+            _ => false,
+        };
+        let exponent_start = index;
+        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+            index += 1;
+        }
+        if index == exponent_start {
+            return None;
+        }
+        let magnitude: i64 = text[exponent_start..index].parse().ok()?;
+        if exponent_negative {
+            -magnitude
+        } else {
+            magnitude
+        }
+    } else {
+        0
+    };
+    (index == bytes.len()).then_some(CanonicalNumberParts {
+        negative,
+        integer,
+        fraction,
+        exponent,
+    })
+}
+
+fn floor_canonical_decimal_text(text: &str, name: &str) -> Result<BigInt, EntityAuthorityError> {
+    let invalid = || EntityAuthorityError::Jurisdiction(format!("REBALANCE_POLICY_USD_INVALID:{name}"));
+    let parts = parse_canonical_number_parts(text).ok_or_else(invalid)?;
+    if parts.negative {
+        return Err(invalid());
+    }
+    let point = parts.integer.len() as i64 + parts.exponent;
+    if point <= 0 {
+        return Ok(BigInt::from(0_u8));
+    }
+    if point > MAX_CANONICAL_DIGIT_SHIFT {
+        return Err(EntityAuthorityError::Jurisdiction(format!(
+            "REBALANCE_POLICY_OVERFLOW:{name}"
+        )));
+    }
+    let digits_len = parts.integer.len() + parts.fraction.len();
+    let point = point as usize;
+    let mut integer_digits = String::with_capacity(point);
+    if point <= digits_len {
+        integer_digits.push_str(parts.integer);
+        integer_digits.push_str(parts.fraction);
+        integer_digits.truncate(point);
+    } else {
+        integer_digits.push_str(parts.integer);
+        integer_digits.push_str(parts.fraction);
+        integer_digits.extend(std::iter::repeat_n('0', point - digits_len));
+    }
+    BigInt::parse_bytes(integer_digits.as_bytes(), 10).ok_or_else(invalid)
 }
 
 fn parse_policy_usd_defaults(
     value: &CanonicalValue,
-) -> Result<(u64, u64, u64), EntityAuthorityError> {
+) -> Result<(BigInt, BigInt, BigInt), EntityAuthorityError> {
     let invalid = |detail: String| EntityAuthorityError::Jurisdiction(detail);
     let CanonicalValue::Object(fields) = value else {
         return Err(invalid("REBALANCE_POLICY_OBJECT".into()));
     };
-    let floor = |name: &str| -> Result<u64, EntityAuthorityError> {
+    let floor = |name: &str| -> Result<BigInt, EntityAuthorityError> {
         let value = fields
             .iter()
             .find_map(|(key, value)| (key == name).then_some(value))
             .ok_or_else(|| invalid(format!("REBALANCE_POLICY_FIELD_MISSING:{name}")))?;
         match value {
-            CanonicalValue::Number(num) => {
-                let parsed = num
-                    .as_str()
-                    .parse::<f64>()
-                    .map_err(|_| invalid(format!("REBALANCE_POLICY_NUMBER:{name}")))?;
-                if !parsed.is_finite() {
-                    return Err(invalid(format!("REBALANCE_POLICY_NON_FINITE:{name}")));
-                }
-                if parsed < 0.0 || parsed > (u64::MAX as f64) {
-                    return Err(invalid(format!("REBALANCE_POLICY_OUT_OF_RANGE:{name}")));
-                }
-                let floored = parsed.floor();
-                if floored >= 18_446_744_073_709_551_616.0 {
-                    return Err(invalid(format!("REBALANCE_POLICY_OUT_OF_RANGE:{name}")));
-                }
-                Ok(floored as u64)
-            }
+            CanonicalValue::Number(num) => floor_canonical_decimal_text(num.as_str(), name),
             _ => Err(invalid(format!("REBALANCE_POLICY_NUMBER:{name}"))),
         }
     };
@@ -345,16 +448,22 @@ pub fn default_rebalance_policy_row(
     anchor: xln_rscore_protocol::TokenUsdAnchor,
 ) -> Result<CanonicalValue, EntityAuthorityError> {
     let invalid = |detail: String| EntityAuthorityError::Jurisdiction(detail);
-    let (soft_usd, hard_usd, max_fee_usd) = usd_anchors.policy_usd_defaults();
-    let convert = |dollars: u64| -> Result<num_bigint::BigInt, EntityAuthorityError> {
-        xln_rscore_protocol::whole_usd_to_anchored_amount(anchor, &num_bigint::BigInt::from(dollars))
+    let (soft_usd, hard_usd, max_fee_usd) = match usd_anchors.raw_rebalance_policy_usd.as_ref() {
+        Some(raw) => parse_policy_usd_defaults(raw)?,
+        None => {
+            let (s, h, m) = xln_rscore_protocol::DEFAULT_REBALANCE_POLICY_USD;
+            (BigInt::from(s), BigInt::from(h), BigInt::from(m))
+        }
+    };
+    let convert = |dollars: BigInt| -> Result<BigInt, EntityAuthorityError> {
+        xln_rscore_protocol::whole_usd_to_anchored_amount(anchor, &dollars)
             .map_err(|error| invalid(format!("REBALANCE_POLICY_USD:{error}")))
     };
     let soft = convert(soft_usd)?;
     let hard = convert(hard_usd)?;
     let max_fee = convert(max_fee_usd)?;
-    if soft <= num_bigint::BigInt::from(0_u8) || hard < soft {
-        return Err(invalid("REBALANCE_POLICY_INVALID".into()));
+    if soft <= BigInt::from(0_u8) || hard < soft {
+        return Err(invalid("REBALANCE_POLICY_USD_INVALID".into()));
     }
     Ok(CanonicalValue::Object(vec![
         ("r2cRequestSoftLimit".into(), CanonicalValue::BigInt(soft)),

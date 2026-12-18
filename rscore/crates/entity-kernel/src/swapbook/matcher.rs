@@ -67,6 +67,7 @@ pub(crate) struct OrderbookPairJob {
     state: OrderbookState,
     commands: Vec<(usize, String, SameJOffer)>,
     usd_quote_authority: Option<UsdQuoteAuthority>,
+    anchored_tokens: Option<BTreeSet<u32>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +80,7 @@ struct OfferExecutionContext<'a> {
     deterministic: &'a DeterministicContext,
     overrides: &'a MakerOverrides,
     usd_quote_authority: Option<&'a UsdQuoteAuthority>,
+    anchored_tokens: Option<&'a BTreeSet<u32>>,
 }
 
 fn is_authorized_usd_reference_ask(
@@ -156,6 +158,7 @@ impl OrderbookPairJob {
             deterministic: context,
             overrides: &self.overrides,
             usd_quote_authority: self.usd_quote_authority.as_ref(),
+            anchored_tokens: self.anchored_tokens.as_ref(),
         };
         for (ordinal, account_id, offer) in &self.commands {
             let mut command_effects = OrderbookEffects::default();
@@ -1401,7 +1404,11 @@ fn sweep_pair_once(
     swept: &mut BTreeSet<String>,
 ) -> Result<(PairPolicy, bool), EntityKernelError> {
     let (base, quote, _) = canonical_pair(offer.give_token_id, offer.want_token_id);
-    let (policy, explicit) = canonical_pair_policy(base, quote, materialized.dimensions);
+    let (policy, catalog_explicit) = canonical_pair_policy(base, quote, materialized.dimensions);
+    let explicit = catalog_explicit
+        && execution
+            .anchored_tokens
+            .is_none_or(|ids| ids.contains(&base) && ids.contains(&quote));
     // Cross venues follow TS cross admission, which does not apply the same-J
     // anchor band. Its cancellation is a cross fill/close lifecycle, never a
     // unilateral SwapResolve on a signed Pull-bearing Account offer.
@@ -1825,12 +1832,17 @@ pub(crate) fn collect_orderbook_capacity_targets(
     Ok(requested)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "orderbook stage preparation keeps all inputs explicit"
+)]
 pub(crate) fn prepare_orderbook_outputs(
     state: &mut OrderbookState,
     deltas: &[SameJOutputDelta],
     context: &DeterministicContext,
     entity_id: &str,
     hub_profile: Option<&HubProfile>,
+    anchored_tokens: Option<&BTreeSet<u32>>,
     capacity: &OrderbookCapacity,
     debits: &super::OrderbookDebits,
 ) -> Result<PreparedOrderbookStage, EntityKernelError> {
@@ -1977,6 +1989,7 @@ pub(crate) fn prepare_orderbook_outputs(
                 reference_token_id: profile.reference_token_id,
                 entity_id: profile.usd_quote_authority_entity_id.clone(),
             }),
+            anchored_tokens: anchored_tokens.cloned(),
         });
     }
 
@@ -2176,6 +2189,7 @@ fn apply_with_debits(
         deltas,
         context,
         entity_id,
+        None,
         None,
         &test_capacity(state, deltas),
         debits,
@@ -2909,6 +2923,7 @@ mod tests {
             &DeterministicContext::hlt_default(),
             "hub",
             None,
+            None,
             &capacity,
             &Default::default(),
         )
@@ -2952,6 +2967,7 @@ mod tests {
             &deltas,
             &context,
             "hub",
+            None,
             None,
             &test_capacity(&sequential, &deltas),
             &Default::default(),
@@ -3115,5 +3131,58 @@ mod tests {
 
         assert_eq!(existing_effects.account_txs, fresh_effects.account_txs);
         assert_eq!(existing, fresh);
+    }
+
+    #[test]
+    fn unanchored_catalog_slot_skips_policy_mid_band() {
+        let context = DeterministicContext {
+            pair_policies: BTreeMap::new(),
+            ..DeterministicContext::hlt_default()
+        };
+        // Simulate `{asset: "TRX", tokenId: 1}` + `{asset: "WETH", tokenId: 2}`:
+        // only slot 2 matches its catalog symbol, so slot 1 is excluded from `anchored_tokens`.
+        let anchored = BTreeSet::from([2_u32]);
+        let far_ask = resting_ask("account-a", "far-ask", 2, 18, 90_000_000, 1);
+        let deltas = [upsert("account-a", &far_ask)];
+
+        let mut unanchored_state = OrderbookState::empty(20_000);
+        let mut prepared = prepare_orderbook_outputs(
+            &mut unanchored_state,
+            &deltas,
+            &context,
+            "hub",
+            None,
+            Some(&anchored),
+            &test_capacity(&unanchored_state, &deltas),
+            &Default::default(),
+        )
+        .expect("prepare unanchored");
+        let jobs = prepared.take_jobs();
+        let results = jobs.into_iter().map(|job| job.apply(&context)).collect();
+        let validated = validate_orderbook_outputs(prepared, results).expect("validate");
+        let effects = install_orderbook_outputs(&mut unanchored_state, validated);
+        assert!(effects.account_txs.is_empty());
+        let book = unanchored_state.books.values().next().expect("book rested");
+        assert!(book.orders.contains_key("account-a:far-ask"));
+
+        // With both catalog slots anchored, the same off-band ask is cancelled.
+        let both_anchored = BTreeSet::from([1_u32, 2_u32]);
+        let mut anchored_state = OrderbookState::empty(20_000);
+        let mut prepared = prepare_orderbook_outputs(
+            &mut anchored_state,
+            &deltas,
+            &context,
+            "hub",
+            None,
+            Some(&both_anchored),
+            &test_capacity(&anchored_state, &deltas),
+            &Default::default(),
+        )
+        .expect("prepare anchored");
+        let jobs = prepared.take_jobs();
+        let results = jobs.into_iter().map(|job| job.apply(&context)).collect();
+        let validated = validate_orderbook_outputs(prepared, results).expect("validate");
+        let effects = install_orderbook_outputs(&mut anchored_state, validated);
+        assert_eq!(effects.account_txs.len(), 1);
     }
 }
