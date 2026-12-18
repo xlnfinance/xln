@@ -13,9 +13,10 @@
 #   bun run deploy:fresh              Delete local db/log state, then rebuild.
 #   bun run deploy:mainnet --remote <user@host> --origin https://<public host>
 #                                     Start or update the real-funds stack; never clears state.
-#   bun run deploy:prod               Full remote public-testnet reset/rollout.
+#   bun run deploy:prod               Full remote public-testnet rollout; chains and stores stay.
 #   bun run deploy:prod:frontend      Upload frontend without restarting Runtime.
-#   bun run deploy:prod:runtime       Runtime-only public-testnet reset/rollout.
+#   bun run deploy:prod:runtime       Runtime-only public-testnet rollout; chains and stores stay.
+#   bun run deploy:prod:reset-mesh    Full rollout that deletes the chains and every store first.
 #
 # Option model
 #   --remote <user@host>   Operate on a remote checkout over SSH. When frontend
@@ -26,7 +27,7 @@
 #   --runtime-only         Skip frontend compilation and deploy Runtime services.
 #   --rpc-proxy-only       Validate/reload only production RPC proxy settings.
 #   --production           Enable production paths, health gates, and state roots.
-#   --code-only            Preserve existing production JDB/RDB mesh state.
+#   --code-only            Preserve existing production JDB/RDB mesh state (the default).
 #   --reset-mesh           Delete and bootstrap production mesh state explicitly.
 #   --mainnet              Roll out the stack attached to the pinned real-funds record
 #                          (`XLN_MAINNET_PROFILE`, default jurisdictions/deployments/mainnet.json).
@@ -37,9 +38,10 @@
 #   * Remote deploy requires clean main and fast-forwards to the published SHA.
 #   * Production persistence belongs under `${XLN_STATE_ROOT:-/var/lib/xln}`;
 #     checkout-local state is migrated once and never treated as authoritative.
-#   * `--reset-mesh` is the destructive production mode. The existing public
-#     testnet production commands intentionally use it for deterministic resets;
-#     this relocation does not change that established rollout policy.
+#   * `--reset-mesh` is the destructive production mode; only the command named
+#     after it passes it.
+#   * A rollout ends only the processes of its own PM2 stack and store, and keeps
+#     the Custody seed: `<rdb>/secrets/custody.seed`, read by the managed start.
 #   * Production frontend builds happen off-host to avoid starving live chains.
 #
 # Inputs and dependencies
@@ -1295,6 +1297,33 @@ if [ -d /root/.foundry/anvil/tmp ]; then
 fi
 }
 
+# The orchestrator owns child quiesce/termination. PM2 must signal only it;
+# 60s covers HTTP drain (5s), quiesce (5s), pause and two child deadlines (40s).
+# Invariant: a start that keeps failing is retried after 1 s, then 1.5 times later each time, at most every 15 s
+# (PM2's own cap), and from 1 s again after 30 s of uptime. Without a delay one lasting failure was 150,000 restarts.
+start_xln_server() {
+  run_or_fail_deploy "failed to start xln-server via pm2" pm2 start scripts/operations/start-server.sh --name xln-server --interpreter bash --max-memory-restart 900M --no-treekill --kill-timeout 60000 --exp-backoff-restart-delay 1000
+}
+
+custody_entity_id() {
+  curl --max-time 10 -fsS http://127.0.0.1:8080/api/health 2>/dev/null | jq -r '.custody.entityId // ""' 2>/dev/null || true
+}
+
+# Invariant: a rollout that keeps the stores leaves Custody under the entity it had; balances belong to that entity.
+require_custody_identity_unchanged() {
+  local before="$1" after
+  after="$(custody_entity_id)"
+  if [ -z "$before" ]; then
+    echo "[deploy] custody entity before the rollout unknown (no health answer); now ${after:-none}"
+    return 0
+  fi
+  if [ "$after" != "$before" ]; then
+    echo "CUSTODY_IDENTITY_CHANGED:before=$before:after=${after:-none}" >&2
+    return 1
+  fi
+  echo "[deploy] custody entity unchanged: $after"
+}
+
 run_local_deploy() {
   refuse_mainnet_host
   xln_require_pinned_bun "$REPO_ROOT"
@@ -1345,8 +1374,15 @@ run_local_deploy() {
 
   if command -v pm2 >/dev/null 2>&1; then
     echo "[deploy] restarting pm2 service"
+    local server_pid stack_processes custody_entity_before
     if [ "$PRODUCTION" = "1" ]; then
+      export XLN_STATE_ROOT="${XLN_STATE_ROOT:-/var/lib/xln}"
+      export XLN_JDB_ROOT="${XLN_JDB_ROOT:-$XLN_STATE_ROOT/jdb}"
+      export XLN_RDB_ROOT="${XLN_RDB_ROOT:-$XLN_STATE_ROOT/rdb}"
       run_or_fail_deploy "the chain keys are missing" require_production_chain_mnemonic
+      run_or_fail_deploy "the rollout would start Custody under another seed" \
+        xln_require_custody_seed_kept "$XLN_RDB_ROOT/secrets/custody.seed"
+      custody_entity_before="$(custody_entity_id)"
       run_or_fail_deploy "failed to enforce production host hygiene" ensure_production_host_hygiene
       run_or_fail_deploy "failed to configure production direct hub ports" ensure_production_direct_hub_ports
       run_or_fail_deploy "failed to configure the exchange site" ensure_production_bridge_site
@@ -1355,21 +1391,17 @@ run_local_deploy() {
       mkdir -p logs
       lsof -ti TCP:8087 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
       lsof -ti TCP:8088 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
+      # PM2 signals only the orchestrator, so its children are recorded while they still hang under it.
+      server_pid="$(pm2 pid xln-server 2>/dev/null | tail -1 | tr -d '[:space:]' || true)"
+      stack_processes="$(xln_stack_processes "$server_pid" "$XLN_RDB_ROOT/core/prod-mesh")" \
+        || fail_deploy_with_debug "failed to list the processes of this stack"
       pm2 delete xln-server >/dev/null 2>&1 || true
       pm2 delete xln-watchtower >/dev/null 2>&1 || true
       pm2 delete xln-custody >/dev/null 2>&1 || true
       pm2 delete xln-test-coins >/dev/null 2>&1 || true
-      pkill -TERM -f 'core/node/orchestrator/hub-node.ts' >/dev/null 2>&1 || true
-      pkill -TERM -f 'core/node/orchestrator/mm-node.ts' >/dev/null 2>&1 || true
-      pkill -TERM -f 'core/node/orchestrator/orchestrator.ts' >/dev/null 2>&1 || true
-      sleep 1
-      pkill -KILL -f 'core/node/orchestrator/hub-node.ts' >/dev/null 2>&1 || true
-      pkill -KILL -f 'core/node/orchestrator/mm-node.ts' >/dev/null 2>&1 || true
-      pkill -KILL -f 'core/node/orchestrator/orchestrator.ts' >/dev/null 2>&1 || true
+      run_or_fail_deploy "failed to end the processes of this stack" \
+        xln_end_stack_processes "$stack_processes" "$XLN_RDB_ROOT/core/prod-mesh"
 
-      export XLN_STATE_ROOT="${XLN_STATE_ROOT:-/var/lib/xln}"
-      export XLN_JDB_ROOT="${XLN_JDB_ROOT:-$XLN_STATE_ROOT/jdb}"
-      export XLN_RDB_ROOT="${XLN_RDB_ROOT:-$XLN_STATE_ROOT/rdb}"
       install -d -m 700 "$XLN_STATE_ROOT" "$XLN_JDB_ROOT" "$XLN_RDB_ROOT"
 
       chmod -R go-rwx "$XLN_STATE_ROOT"
@@ -1422,10 +1454,8 @@ run_local_deploy() {
       export BRIDGE_NATIVE_SOCKET="$XLN_RDB_ROOT/custody/prod/coins.sock"
       run_or_fail_deploy "failed to start xln-test-coins via pm2" pm2 start scripts/operations/start-test-coins.sh --name xln-test-coins --interpreter bash --max-memory-restart 256M --restart-delay 5000
 
-      # The orchestrator owns child quiesce/termination. PM2 must signal only it;
-      # 60s covers HTTP drain (5s), quiesce (5s), pause and two child deadlines (40s).
       export XLN_PROD_DEPLOY_STARTED_AT_MS="$(bun -e 'console.log(Date.now())')"
-      run_or_fail_deploy "failed to start xln-server via pm2" pm2 start scripts/operations/start-server.sh --name xln-server --interpreter bash --max-memory-restart 900M --no-treekill --kill-timeout 60000
+      start_xln_server
       run_or_fail_deploy "failed to start xln-watchtower via pm2" pm2 start scripts/operations/start-watchtower.sh --name xln-watchtower --interpreter bash --max-memory-restart 256M
       if ! wait_for_watchtower; then
         fail_deploy_with_debug "official watchtower did not become healthy"
@@ -1435,6 +1465,9 @@ run_local_deploy() {
       fi
       if ! wait_for_custody; then
         fail_deploy_with_debug "custody endpoints did not become healthy"
+      fi
+      if [ "$RESET_PRODUCTION_MESH" != "1" ]; then
+        run_or_fail_deploy "Custody came back as another entity" require_custody_identity_unchanged "$custody_entity_before"
       fi
       if ! wait_for_public_direct_mesh; then
         fail_deploy_with_debug "public direct ws mesh did not become reachable"
@@ -1446,7 +1479,7 @@ run_local_deploy() {
       # Recreate from the wrapper on every non-fresh deploy. Restarting the existing PM2
       # entry can preserve an old direct command/env and silently drop wrapper defaults.
       pm2 delete xln-server >/dev/null 2>&1 || true
-      run_or_fail_deploy "failed to start xln-server via pm2" pm2 start scripts/operations/start-server.sh --name xln-server --interpreter bash --max-memory-restart 900M --no-treekill --kill-timeout 60000
+      start_xln_server
     fi
     pm2 save
   else

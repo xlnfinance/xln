@@ -538,12 +538,9 @@ describe('production startup wiring', () => {
     expect(deploy).not.toContain('git checkout -B');
     expect(deploy).toContain('prepare-remote-main.sh');
     expect(deploy).not.toContain('pm2 restart xln-server');
-    expect(packageJson.scripts['deploy:prod']).toContain('--reset-mesh');
-    expect(packageJson.scripts['deploy:prod']).not.toContain('--code-only');
-    expect(packageJson.scripts['deploy:prod:runtime']).toContain('--reset-mesh');
-    expect(packageJson.scripts['deploy:prod:runtime']).not.toContain('--code-only');
-    expect(packageJson.scripts['deploy:prod:runtime:code']).toBeUndefined();
-    expect(packageJson.scripts['deploy:prod:fresh']).toContain('--reset-mesh');
+    expect(packageJson.scripts['deploy:prod']).not.toContain('--reset-mesh');
+    expect(packageJson.scripts['deploy:prod:runtime']).not.toContain('--reset-mesh');
+    expect(packageJson.scripts['deploy:prod:reset-mesh']).toContain('--reset-mesh');
   });
 
   test('prod remote runtime import e2e cannot reset the shared prod mesh implicitly', () => {
@@ -1817,8 +1814,9 @@ describe('production startup wiring', () => {
       .map(step => reset.indexOf(step));
     expect(order).toEqual([...order].sort((left, right) => left - right));
     expect(order[0]).toBeGreaterThan(0);
-    expect(deploy).toContain("pkill -KILL -f 'core/node/orchestrator/hub-node.ts'");
-    expect(deploy).toContain("pkill -KILL -f 'core/node/orchestrator/mm-node.ts'");
+    const endIndex = deploy.indexOf('xln_end_stack_processes "$stack_processes"');
+    expect(endIndex).toBeGreaterThan(stopIndex);
+    expect(endIndex).toBeLessThan(deleteIndex);
   });
 
   test('secondary anvil uses a persistent Tron chain id and state file', () => {

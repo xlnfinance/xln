@@ -172,6 +172,11 @@ xln_read_or_create_operator_seed() {
     umask 077
     openssl rand -hex 32 > "$seed_path"
   fi
+  xln_read_operator_seed "$seed_path"
+}
+
+xln_read_operator_seed() {
+  local seed_path="$1"
   chmod 600 "$seed_path"
   local seed
   seed="$(tr -d '\r\n' < "$seed_path")"
@@ -180,4 +185,85 @@ xln_read_or_create_operator_seed() {
     return 1
   fi
   printf '%s' "$seed"
+}
+
+# Invariant: Custody keeps one identity for as long as its seed file exists. The managed start reads a dedicated
+# Custody seed only from that file, so a PM2 process made anew cannot lose it. The file is never created here:
+# without it Custody derives from the mesh root seed, and a new file would move a derived Custody to a new identity.
+# An environment override that differs from the file stops the start; nothing chooses between two keys.
+xln_export_custody_seed_override() {
+  local seed_path="$1" seed override
+  [ -f "$seed_path" ] || return 0
+  seed="$(xln_read_operator_seed "$seed_path")" || return 1
+  override="{\"CUSTODY\":\"$seed\"}"
+  if [ -n "${XLN_MESH_RUNTIME_SEEDS_JSON:-}" ] && [ "$XLN_MESH_RUNTIME_SEEDS_JSON" != "$override" ]; then
+    echo "CUSTODY_SEED_SOURCES_DISAGREE:$seed_path differs from XLN_MESH_RUNTIME_SEEDS_JSON" >&2
+    return 1
+  fi
+  export XLN_MESH_RUNTIME_SEEDS_JSON="$override"
+}
+
+# Invariant: a rollout may replace the supervised process only when the next start gets the same seed override the
+# running one holds in its PM2 environment. It runs before anything is stopped and prints no seed.
+xln_require_custody_seed_kept() {
+  local seed_path="$1" running next
+  # A daemon that `jlist` itself has to launch prints its banner into the JSON.
+  pm2 ping >/dev/null 2>&1 || return 1
+  running="$(pm2 jlist | jq -r '[.[] | select(.name == "xln-server") | .pm2_env.XLN_MESH_RUNTIME_SEEDS_JSON // ""][0] // ""')" || return 1
+  next="$(xln_export_custody_seed_override "$seed_path" && printf '%s' "${XLN_MESH_RUNTIME_SEEDS_JSON:-}")" || return 1
+  if [ -n "$running" ] && [ "$running" != "$next" ]; then
+    echo "CUSTODY_SEED_OVERRIDE_WOULD_BE_LOST: xln-server runs with a seed override that $seed_path does not reproduce" >&2
+    return 1
+  fi
+}
+
+# Invariant: a stack owns the process tree under its supervisor PID and every process whose command line names its
+# store, and nothing else; test stands on the same host run the same programs from other stores. Prints `pid args`
+# lines; the caller and its ancestors are never listed.
+xln_stack_processes() {
+  # An empty or relative store would match every absolute path on the host.
+  if [[ "$2" != /?* || "$2" == */ ]]; then
+    echo "STACK_STORE_PATH_INVALID:$2" >&2
+    return 1
+  fi
+  ps -ww -eo pid=,ppid=,args= | awk -v root="$1" -v store="$2" -v self="$$" '
+    function grow(set,   n, grew) {
+      do {
+        grew = 0
+        for (n = 1; n <= NR; n++) if (!(pid[n] in set) && (parent[pid[n]] in set)) { set[pid[n]] = 1; grew = 1 }
+      } while (grew)
+    }
+    {
+      pid[NR] = $1; parent[$1] = $2; row[$1] = $1
+      for (i = 3; i <= NF; i++) {
+        row[$1] = row[$1] " " $i
+        if ($i == store || index($i, store "/") == 1) own[$1] = 1
+      }
+    }
+    END {
+      if (root > 1 && root in row) own[root] = 1
+      grow(own)
+      mine[self] = 1
+      grow(mine)
+      for (p = self; (p in row) && !(p in above); p = parent[p]) { above[p] = 1; mine[p] = 1 }
+      for (p in own) if (!(p in mine)) print row[p]
+    }' | sort
+}
+
+# Ends what `xln_stack_processes` recorded before the supervisor was stopped, plus what still names the store.
+# A recorded PID counts only while its command line is unchanged, so a reused PID is left alone.
+xln_end_stack_processes() {
+  local recorded="$1" store="$2" named pids
+  named="$(xln_stack_processes "" "$store")" || return 1
+  pids="$({
+    comm -12 <(printf '%s\n' "$recorded") <(ps -ww -eo pid=,args= | awk '{ $1 = $1; print }' | sort)
+    printf '%s\n' "$named"
+  } | awk '{ print $1 }' | sort -u | tr '\n' ' ')"
+  [ -n "${pids// /}" ] || return 0
+  echo "[deploy] ending stack processes: $pids"
+  # shellcheck disable=SC2086
+  kill -TERM $pids 2>/dev/null || true
+  sleep 1
+  # shellcheck disable=SC2086
+  kill -KILL $pids 2>/dev/null || true
 }

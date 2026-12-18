@@ -61,6 +61,7 @@ XLN_RUNTIME_SEED_FILE=${XLN_RUNTIME_SEED_FILE:-$RDB_ROOT/secrets/main-runtime.se
 export XLN_RUNTIME_SEED=${XLN_RUNTIME_SEED:-$(xln_read_or_create_operator_seed "$XLN_RUNTIME_SEED_FILE")}
 XLN_MESH_ROOT_SEED_FILE=${XLN_MESH_ROOT_SEED_FILE:-$RDB_ROOT/secrets/mesh-root.seed}
 export XLN_MESH_ROOT_SEED=${XLN_MESH_ROOT_SEED:-$(xln_read_or_create_operator_seed "$XLN_MESH_ROOT_SEED_FILE")}
+xln_export_custody_seed_override "$RDB_ROOT/secrets/custody.seed"
 xln_export_chain_mnemonic "$REPO_ROOT" "$RDB_ROOT"
 export XLN_DB_PATH=${XLN_DB_PATH:-$RDB_ROOT/core/prod-main}
 export XLN_USE_PREDEPLOYED_ADDRESSES=${XLN_USE_PREDEPLOYED_ADDRESSES:-true}

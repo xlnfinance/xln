@@ -2,9 +2,9 @@
 
 This is the canonical deployment document for xln.
 
-The commands below deploy the public **testnet**. `deploy:prod` resets Anvil
-and runtime data; it is not a mainnet rollout or rollback procedure. Do not use
-it for a funded network. The real-funds stack has its own command, host, state and
+The commands below deploy the public **testnet**. `deploy:prod` keeps the chains
+and stores; `deploy:prod:reset-mesh` deletes them. Neither is a mainnet rollout or
+rollback procedure. Do not use them for a funded network. The real-funds stack has its own command, host, state and
 secrets: [ops-runbook.md](ops-runbook.md#start-and-update-the-real-funds-stack). A mainnet release still requires an immutable verified
 candidate, explicit network/contracts/signing authority, preserved WAL and a
 recovery drill against that candidate. Reverting an executable alone does not
@@ -426,9 +426,11 @@ export USE_ANVIL=true
 - deploy from an explicit operator/release script
 - keep the repo clean before deploy except approved runtime data outside git
 - after deploy, verify health instead of assuming a process restart means success
-- `bun run deploy:prod` always rebuilds the public testnet from a clean Anvil, runtime, mesh, and custody state
-- do not restore hub or market-maker WAL during a normal deploy; those bootstrap identities are recreated deterministically
-- `bun run deploy:prod:fresh` is an explicit alias for the same clean deployment policy
+- `bun run deploy:prod` and `deploy:prod:runtime` roll out code and keep the chains, runtime, mesh and custody state
+- `bun run deploy:prod:reset-mesh` is the only command that rebuilds the public testnet from clean chains and stores
+- a dedicated Custody seed lives in `/var/lib/xln/rdb/secrets/custody.seed`; the managed start reads it, and a
+  rollout stops before it ends anything when the next start would not get the seed the running server has
+- a rollout ends only its own PM2 processes and what names its own store, so test stands on the host keep running
 
 ## Verification Checklist
 
