@@ -15,6 +15,7 @@ import {
 import { type OrderRow, orderView, QuoteRefused, reservation } from './exchange/exchange-model';
 import { Listing } from './bridge/listing';
 import { ASSETS, getMarket, units } from './bridge/markets';
+import { assertPinnedCustodyLedger } from './identity/claim';
 import { CUSTODY_ENTITY_PIN_KEY } from './identity/pin';
 import { CustodyStore } from './store';
 
@@ -178,6 +179,7 @@ function openMakerLedger(config: BridgeConfig): CustodyStore {
     mkdirSync(dirname(config.dbPath), { recursive: true });
     return new CustodyStore(config.dbPath);
   }
+  assertPinnedCustodyLedger(config.dbPath);
   const store = new CustodyStore(config.dbPath, { create: false });
   try {
     store.requireBound(CUSTODY_ENTITY_PIN_KEY);

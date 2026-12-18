@@ -1297,10 +1297,13 @@ fi
 # into its saved dump. A rollout with runtime seeds in its environment stops before it ends anything.
 # `+set` asks only whether the variable exists; its value is never expanded, so a trace prints none of it.
 refuse_runtime_seeds_in_environment() {
-  if [ -n "${XLN_MESH_RUNTIME_SEEDS_JSON+set}" ]; then
-    echo "ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS: unset XLN_MESH_RUNTIME_SEEDS_JSON; the server reads the Custody seed from its own file" >&2
-    return 1
-  fi
+  local name
+  for name in XLN_MESH_RUNTIME_SEEDS_JSON XLN_MESH_ROOT_SEED XLN_RUNTIME_SEED XLN_MESH_RADAPTER_AUTH_SEEDS_JSON; do
+    if [ -n "${!name+set}" ]; then
+      echo "ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS: unset ${name}; the server reads seeds from its own files" >&2
+      return 1
+    fi
+  done
 }
 
 # Invariant I3: a rollout ends only the PM2 processes of the stack it deploys. PM2 signals the orchestrator, the
@@ -1415,6 +1418,9 @@ run_local_deploy() {
     echo "[deploy] restarting pm2 service"
     if [ "$PRODUCTION" = "1" ]; then
       run_or_fail_deploy "the chain keys are missing" require_production_chain_mnemonic
+      if [ "$RESET_PRODUCTION_MESH" != "1" ]; then
+        run_or_fail_deploy "the Custody identity is unproven" prove_custody_identity
+      fi
       run_or_fail_deploy "failed to enforce production host hygiene" ensure_production_host_hygiene
       run_or_fail_deploy "failed to configure production direct hub ports" ensure_production_direct_hub_ports
       run_or_fail_deploy "failed to configure the exchange site" ensure_production_bridge_site

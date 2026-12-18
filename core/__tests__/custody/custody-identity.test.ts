@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -503,6 +504,21 @@ test('I1: the service started directly never creates a ledger and never gives on
   const elsewhere = startServiceDirectly(join(other, 'custody.sqlite'));
   expect(elsewhere.stderr.toString()).toContain('LEDGER_BOUND_ELSEWHERE:custody_entity');
   expect(elsewhere.exitCode).toBe(1);
+
+  // A refused service start must not repair missing indexes/tables before checking the pin.
+  const missingIndex = ledger(join(root, 'missing-index'), store => {
+    store.bind('custody_entity', custodySeedPin(options(join(root, 'missing-index'), seedA)));
+    store.db.exec('DROP INDEX session_expiry');
+  });
+  const missingIndexRefused = startServiceDirectly(join(missingIndex, 'custody.sqlite'));
+  expect(missingIndexRefused.stderr.toString()).toContain('LEDGER_BOUND_ELSEWHERE:custody_entity');
+  expect(missingIndexRefused.exitCode).toBe(1);
+  const checkDb = new Database(join(missingIndex, 'custody.sqlite'), { readonly: true });
+  try {
+    expect(checkDb.query("SELECT 1 FROM sqlite_master WHERE type='index' AND name='session_expiry'").get()).toBeNull();
+  } finally {
+    checkDb.close();
+  }
 }, 90_000);
 
 test('I1: the market maker never creates a custody ledger and writes nothing into one that has no pin', () => {

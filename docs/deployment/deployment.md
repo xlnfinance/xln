@@ -432,10 +432,11 @@ export USE_ANVIL=true
 - a rollout ends only its own PM2 processes; it never ends a process by name or port, so test stands on the host keep
   running, and a stack port that another process still holds fails the rollout with that process's pid and program
 - a dedicated Custody seed is the file `<rdb>/secrets/custody.seed`, read by the server itself: a regular file of the
-  server's user with mode exactly 600, a hard link at most, never a symlink (`CUSTODY_SEED_FILE_UNSAFE`); without the
-  file Custody derives from the mesh root seed. No shell reads it: a Custody seed in `XLN_MESH_RUNTIME_SEEDS_JSON` stops
-  every start except a test stand that names no file (`XLN_EPHEMERAL_TESTNET=1`; `CUSTODY_SEED_ENV_FORBIDDEN`), and a rollout before it ends
-  anything (`ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS`)
+  server's user with mode exactly 600, never a symlink (hard links are allowed; `CUSTODY_SEED_FILE_UNSAFE`); without the
+  file Custody derives from the mesh root seed. No shell reads it: a seed in `XLN_MESH_RUNTIME_SEEDS_JSON`,
+  `XLN_MESH_ROOT_SEED`, `XLN_RUNTIME_SEED` or `XLN_MESH_RADAPTER_AUTH_SEEDS_JSON` stops a rollout before it ends
+  anything (`ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS`), and a Custody seed in `XLN_MESH_RUNTIME_SEEDS_JSON` stops
+  every start except a test stand that names no file (`XLN_EPHEMERAL_TESTNET=1`; `CUSTODY_SEED_ENV_FORBIDDEN`)
 - the Custody ledger records the entity it was created with: the first Custody step of a start claims the
   `custody_entity` row in one transaction, before the Custody daemon exists. A seed that derives another entity stops
   with `CUSTODY_IDENTITY_MISMATCH`, a ledger with any row and no pin with `CUSTODY_LEDGER_UNPINNED`, a pin of another

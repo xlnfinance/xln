@@ -326,6 +326,18 @@ test('I2: no shell holds the Custody seed: the managed start passes a path and a
   expect(carried.code).not.toBe(0);
   expect(carried.stderr).toContain('ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS');
   expect(carried.stderr + carried.stdout).not.toContain(sentinel);
+  for (const name of ['XLN_MESH_ROOT_SEED', 'XLN_RUNTIME_SEED', 'XLN_MESH_RADAPTER_AUTH_SEEDS_JSON']) {
+    const blocked = guard({ [name]: sentinel });
+    expect(blocked.code).not.toBe(0);
+    expect(blocked.stderr).toContain(`ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS: unset ${name}`);
+    expect(blocked.stderr + blocked.stdout).not.toContain(sentinel);
+  }
+
+  // The rollout proves Custody identity before pausing the explorer or editing nginx.
+  const productionBlock = deploy.slice(deploy.indexOf('if [ "$PRODUCTION" = "1" ]; then'));
+  expect(productionBlock.indexOf('prove_custody_identity')).toBeGreaterThan(-1);
+  expect(productionBlock.indexOf('prove_custody_identity')).toBeLessThan(productionBlock.indexOf('ensure_production_nginx_site_consistency'));
+  expect(productionBlock.indexOf('prove_custody_identity')).toBeLessThan(productionBlock.indexOf('pause_production_explorer_backend'));
 
   // The rollout itself, on the host, with the variable in its environment: it ends with an error before it runs
   // a single command, so PM2 is never asked to stop or delete anything.

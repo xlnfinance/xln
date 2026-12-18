@@ -150,6 +150,22 @@ const refusingWritesHeldPin = (ledgerPath: string): string | null => {
   }
 };
 
+/**
+ * Read-only pin check for services (`custody/server.ts`, `custody/market-maker.ts`) that must never create or
+ * modify a ledger before proving it belongs to their entity. Uses `refusingWritesHeldPin` (`PRAGMA query_only = ON`)
+ * so a missing table or index is never repaired on a refused start.
+ */
+export const assertPinnedCustodyLedger = (ledgerPath: string, expectedPin?: string): void => {
+  if (inodeOf(ledgerPath) === null) {
+    throw new Error(`CUSTODY_LEDGER_MISSING:path=${ledgerPath}: the orchestrator creates and pins the ledger`);
+  }
+  const held = refusingWritesHeldPin(ledgerPath);
+  if (held === null) throw new Error(`LEDGER_NOT_BOUND:${CUSTODY_ENTITY_PIN_KEY}`);
+  if (expectedPin !== undefined && held !== expectedPin) {
+    throw new Error(`LEDGER_BOUND_ELSEWHERE:${CUSTODY_ENTITY_PIN_KEY}:${held}!=${expectedPin}`);
+  }
+};
+
 /** Only a ledger that holds nothing is opened for writing. The transaction reads again: another claimant may have won. */
 const pinEmptyLedger = (ledgerPath: string, seedPin: string): void => {
   const store = new CustodyStore(ledgerPath, { create: false });
