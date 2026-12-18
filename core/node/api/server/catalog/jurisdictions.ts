@@ -31,6 +31,8 @@ export const updateJurisdictionsJson = async (
   chainIdOverride?: number,
   targetKeyOverride?: string,
   entityRegistryDeploymentBlockOverride?: number,
+  /** Reference record of the stack this server just deployed; absent keeps the existing record. */
+  deployedTokens?: Record<string, unknown>,
 ): Promise<UpdatedRuntimeJurisdiction | null> => {
   const entityRegistryDeploymentBlock = Number(entityRegistryDeploymentBlockOverride);
   if (!Number.isSafeInteger(entityRegistryDeploymentBlock) || entityRegistryDeploymentBlock < 1) {
@@ -107,6 +109,7 @@ export const updateJurisdictionsJson = async (
       entityRegistryDeploymentBlock,
       rpc: publicRpc,
       rebalancePolicyUsd: previous['rebalancePolicyUsd'] ?? defaults['rebalancePolicyUsd'],
+      ...(deployedTokens ? { tokens: deployedTokens } : {}),
       contracts: {
         account: contracts.account,
         depository: contracts.depository,

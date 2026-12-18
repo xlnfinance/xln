@@ -131,6 +131,7 @@ export function processOrderbookSwaps(
       ext,
       sameAccountSwapOffers,
       tokenDecimals: new Map(options.tokenRegistry.map(token => [token.tokenId, token.decimals])),
+      anchoredTokenIds: new Set((hubState.config.jurisdiction?.usdReferenceTokens ?? []).map(row => row.tokenId)),
       minTradeSize,
       swapTakerFeeBps,
       bookCache,

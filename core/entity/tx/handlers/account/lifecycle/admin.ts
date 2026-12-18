@@ -10,9 +10,11 @@ import { prepareEntityTxState } from '../../../../state-clone';
 import { addMessage } from '../../../../frame-events';
 import { checkAutoRebalance } from '../../../../../account/tx/handlers/rebalance/request-collateral';
 import {
-  getDefaultRebalanceBaseFeeForToken,
+  getDefaultRebalanceBaseFee,
   tokenlessHubRawOverrideFields,
 } from '../../../../../account/config/defaults';
+import type { AnchoredToken } from '../../../../../jurisdiction/machine/config/usd-reference-rate';
+import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../../../../jurisdiction/machine/jurisdiction-runtime';
 import type { AccountTxTarget } from '..';
 import { getEntityAccountForWrite } from '../../../../state/persistent-account-map';
 import { applyEntityAccountEnvelopeUpdate } from '../../../../account-envelope-update';
@@ -36,20 +38,38 @@ const processingTrigger = (state: EntityState): EntityInput[] => {
     : [];
 };
 
-export const buildHubRebalancePolicyTx = (
+type RebalancePolicyTx = Extract<AccountTx, { type: 'rebalance_policy' }>;
+
+const buildHubRebalancePolicyTx = (
   config: NonNullable<EntityState['hubRebalanceConfig']>,
-  tokenId: number,
-): Extract<AccountTx, { type: 'rebalance_policy' }> => ({
+  anchor: AnchoredToken,
+): RebalancePolicyTx => ({
   type: 'rebalance_policy',
   data: {
-    tokenId,
+    tokenId: anchor.tokenId,
     policyVersion: config.policyVersion,
-    baseFee: getDefaultRebalanceBaseFeeForToken(asTokenId(tokenId)),
+    baseFee: getDefaultRebalanceBaseFee(anchor),
     liquidityFeeBps: config.rebalanceLiquidityFeeBps,
     gasFee: 0n,
     noticePeriodSeconds: config.termNoticePeriodSeconds ?? DEFAULT_TERM_NOTICE_SECONDS,
   },
 });
+
+/**
+ * The hub's rebalance offer for each token, in the given order.
+ * INVARIANT: a hub publishes a rebalance policy only for an anchored token. Its
+ * base fee is a USD amount; for an unanchored token the hub offers no automatic
+ * rebalance at all instead of a fee computed from another asset's rate.
+ */
+export const buildHubRebalancePolicyTxs = (
+  config: NonNullable<EntityState['hubRebalanceConfig']>,
+  tokenIds: readonly number[],
+  anchorOf: EntityTokenUsdAnchors,
+): RebalancePolicyTx[] =>
+  tokenIds.flatMap(tokenId => {
+    const anchor = anchorOf(asTokenId(tokenId));
+    return anchor.kind === 'anchored' ? [buildHubRebalancePolicyTx(config, anchor)] : [];
+  });
 
 type SetHubConfigTx = EntityTxOf<'setHubConfig'>;
 type HubRebalanceConfig = NonNullable<EntityState['hubRebalanceConfig']>;
@@ -149,17 +169,15 @@ export const buildHubConfig = (
 const buildHubPolicyTargets = (
   state: EntityState,
   config: HubRebalanceConfig,
-): AccountTxTarget[] =>
-  Array.from(state.accounts.entries())
+): AccountTxTarget[] => {
+  const anchorOf = entityTokenUsdAnchors(state.config.jurisdiction);
+  return Array.from(state.accounts.entries())
     .sort(([left], [right]) => compareStableText(left, right))
     .flatMap(([accountId, account]) =>
-      Array.from(account.state.deltas.keys())
-        .sort((left, right) => left - right)
-        .map(tokenId => ({
-          accountId,
-          tx: buildHubRebalancePolicyTx(config, tokenId),
-        })),
+      buildHubRebalancePolicyTxs(config, Array.from(account.state.deltas.keys()).sort((left, right) => left - right), anchorOf)
+        .map(tx => ({ accountId, tx })),
     );
+};
 
 export const handleExtendCreditEntityTx = (
   entityState: EntityState,

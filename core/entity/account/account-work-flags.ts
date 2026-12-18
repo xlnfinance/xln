@@ -1,5 +1,7 @@
 import { asTokenId } from '../../protocol/units';
-import { getDefaultRebalancePolicyForToken, hasRebalanceTokenMetadata } from '../../account/config/defaults';
+import { getDefaultRebalancePolicy } from '../../account/config/defaults';
+import { hasTokenUsdRate, requireCatalogAnchor } from '../../jurisdiction/machine/config/usd-reference-rate';
+import type { EntityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { hasPendingSettlementTransition } from '../../account/tx/handlers/settlement/transition';
 import { deriveDelta } from '../../account/utils';
 import type { AccountReplica } from '../../types/account';
@@ -20,6 +22,7 @@ const hasWithdrawalWork = (
   ownerEntityId: string,
   counterpartyId: string,
   account: AccountReplica,
+  anchorOf: EntityTokenUsdAnchors,
 ): boolean => {
   if (account.pendingFrame || hasPendingSettlementTransition(account)) return false;
   const workspace = account.state.settlementWorkspace;
@@ -40,8 +43,11 @@ const hasWithdrawalWork = (
     // Most Account rows have no withdrawable collateral. Avoid both registry
     // lookup and policy construction for that overwhelmingly common hot path.
     if (availableCollateral <= 0n) continue;
-    if (!hasRebalanceTokenMetadata(tokenId)) continue;
-    if (availableCollateral > getDefaultRebalancePolicyForToken(tokenId).r2cRequestSoftLimit) return true;
+    // INVARIANT: only an anchored token has a USD soft limit to exceed. The
+    // hub never withdraws collateral of an unanchored token on its own.
+    const anchor = anchorOf(tokenId);
+    if (anchor.kind !== 'anchored') continue;
+    if (availableCollateral > getDefaultRebalancePolicy(anchor).r2cRequestSoftLimit) return true;
   }
   return false;
 };
@@ -54,13 +60,17 @@ export const accountNeedsRebalanceTick = (
   ownerEntityId: string,
   counterpartyId: string,
   account: AccountReplica,
+  anchorOf: EntityTokenUsdAnchors,
 ): boolean => {
   if ((account.status ?? 'active') !== 'active') return false;
   const submitted = account.shadow.rebalance.submittedAtByToken;
   return [...account.state.requestedRebalance]
     .some(([tokenId, amount]) => amount > 0n && (submitted.get(tokenId) ?? 0) === 0)
-    || hasWithdrawalWork(ownerEntityId, counterpartyId, account);
+    || hasWithdrawalWork(ownerEntityId, counterpartyId, account, anchorOf);
 };
+
+const catalogSlotAnchor: EntityTokenUsdAnchors = tokenId =>
+  hasTokenUsdRate(tokenId) ? requireCatalogAnchor(tokenId) : { kind: 'unanchored', tokenId };
 
 /**
  * Deterministic projection of one committed Account leaf.
@@ -79,8 +89,12 @@ export const classifyAccountWork = (
   if (account.mempool.length > 0) mask |= ACCOUNT_WORK_QUEUED;
   if (account.pendingFrame) mask |= ACCOUNT_WORK_PENDING;
   // The flag also decides certified rebalance kicks, so it stays wider than accountNeedsRebalanceTick.
+  // A leaf projection has no Entity config in reach, so it indexes by the catalog row of the
+  // token id. This only selects which Accounts the tick looks at; the tick and the handler
+  // decide by the committed reference rows. It covers every row today (each sits on a catalog
+  // slot with the same decimals and rate); a row outside the catalog would not be indexed.
   if ([...account.state.requestedRebalance.values()].some(amount => amount > 0n)
-    || hasWithdrawalWork(ownerEntityId, counterpartyId, account)) mask |= ACCOUNT_WORK_REBALANCE;
+    || hasWithdrawalWork(ownerEntityId, counterpartyId, account, catalogSlotAnchor)) mask |= ACCOUNT_WORK_REBALANCE;
   return mask as AccountWorkMask;
 };
 

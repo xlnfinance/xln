@@ -1,4 +1,4 @@
-import { catalogTokenRegistry } from '../../helpers/j-replica';
+import { catalogAnchoredConfig, catalogTokenRegistry } from '../../helpers/j-replica';
 import { describe, expect, test } from 'bun:test';
 
 import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
@@ -230,6 +230,7 @@ describe('orderbook matching execution mapping', () => {
     };
 
     const entityState = {
+      config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map(),
       crossJurisdictionBookAdmissions: new Map([
@@ -337,6 +338,7 @@ describe('orderbook matching execution mapping', () => {
     }).state;
 
     const entityState = {
+      config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map([
         [MAKER_ACCOUNT, makeAccountMachine([makerAsk])],
@@ -433,6 +435,7 @@ describe('orderbook matching execution mapping', () => {
     };
 
     const entityState = {
+      config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map([
         [MAKER_ACCOUNT, makeAccountMachine([makerOfferA, makerOfferB])],
@@ -514,6 +517,7 @@ describe('orderbook matching execution mapping', () => {
     };
 
     const entityState = {
+      config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map([
         [
@@ -566,6 +570,7 @@ describe('orderbook matching execution mapping', () => {
     const anchorPriceTicks = 25_015_002n;
     const overflowPriceTicks = 25_262_625n;
     const entityState = {
+      config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map([[ALICE_ACCOUNT, makeAccountMachine([])]]),
       orderbookExt: {
@@ -640,6 +645,7 @@ describe('orderbook matching execution mapping', () => {
   test('queues cancelRemainder instead of throwing when a pair book reaches its order cap', () => {
     const maxOrders = 3;
     const entityState = {
+      config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map([[ALICE_ACCOUNT, makeAccountMachine([])]]),
       orderbookExt: {
@@ -748,6 +754,7 @@ describe('orderbook matching execution mapping', () => {
     setBookPageTree(corruptedBook, 1, corruptedBook.askPages.updated(pageKey, { ...page, slots }));
 
     const entityState = {
+      config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map([
         [MAKER_ACCOUNT, makeAccountMachine([makerOffer])],
@@ -830,6 +837,7 @@ describe('orderbook matching execution mapping', () => {
     );
 
     const entityState = {
+      config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map([[ALICE_ACCOUNT, aliceAccount]]),
       orderbookExt: {
@@ -919,6 +927,7 @@ describe('orderbook matching execution mapping', () => {
     }).state;
 
     const entityState = {
+      config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map([[ALICE_ACCOUNT, aliceAccount]]),
       orderbookExt: {
@@ -984,6 +993,7 @@ describe('orderbook matching execution mapping', () => {
     };
 
     const entityState = {
+      config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map([
         [TAKER_ACCOUNT, makeAccountMachine([])],
@@ -1060,6 +1070,7 @@ describe('orderbook matching execution mapping', () => {
     }
 
     const entityState = {
+      config: catalogAnchoredConfig,
       entityId: HUB_ENTITY,
       accounts: new Map([[ALICE_ACCOUNT, makeAccountMachine(offer as any)]]),
       orderbookExt: {

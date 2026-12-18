@@ -90,6 +90,34 @@ fn single_signer_authority(signer_id: &str) -> EntityFrameAuthority {
     }
 }
 
+fn anchored_single_signer_authority(signer_id: &str) -> EntityFrameAuthority {
+    let mut authority = single_signer_authority(signer_id);
+    let row = |asset: &str, token_id: u32, fill: &str| {
+        CanonicalValue::Object(vec![
+            ("asset".into(), CanonicalValue::String(asset.into())),
+            (
+                "tokenId".into(),
+                CanonicalValue::Number(CanonicalNumber::from_u32(token_id)),
+            ),
+            (
+                "address".into(),
+                CanonicalValue::String(format!("0x{}", fill.repeat(20))),
+            ),
+        ])
+    };
+    if let Some(CanonicalValue::Object(fields)) = authority.config.jurisdiction.as_mut() {
+        fields.push((
+            "usdReferenceTokens".into(),
+            CanonicalValue::Array(vec![
+                row("USDC", 1, "11"),
+                row("WETH", 2, "22"),
+                row("USDT", 3, "33"),
+            ]),
+        ));
+    }
+    authority
+}
+
 fn account_state(first: &EntityId, second: &EntityId) -> AccountState {
     let (left, right) = if first < second {
         (first.clone(), second.clone())
@@ -820,7 +848,7 @@ fn inbound_genesis_bundles_required_ack_with_hub_policy_proposal() {
             propose_accounts_now: Vec::new(),
             expected_proposer_signer_id: "hub".to_string(),
             finalized_j_events: None,
-            entity_authority: Some(single_signer_authority("hub")),
+            entity_authority: Some(anchored_single_signer_authority("hub")),
             local_account_genesis_policy: None,
             cross_j_opening_sibling_views: Vec::new(),
             operations: vec![
@@ -2169,7 +2197,7 @@ fn scheduled_rebalance(account_status: &str) {
         collect_due_scheduled_wake_jobs(&crontab, TIMESTAMP, Some(0)).expect("rebalance wake");
     state.crontab = Some(crontab);
     let command_nonces = state.entity_command_nonces.clone();
-    let authority = single_signer_authority("hub");
+    let authority = anchored_single_signer_authority("hub");
     let expected_accounts_root = accounts.accounts_root();
     let result = apply_resident_entity_round_core(
         &mut accounts,
@@ -3207,7 +3235,7 @@ fn set_hub_config_emits_rebalance_policy_proposals_and_self_wake_for_existing_ac
             propose_accounts_now: Vec::new(),
             expected_proposer_signer_id: hub_label.to_string(),
             finalized_j_events: None,
-            entity_authority: Some(single_signer_authority(hub_label)),
+            entity_authority: Some(anchored_single_signer_authority(hub_label)),
             local_account_genesis_policy: None,
             cross_j_opening_sibling_views: Vec::new(),
             operations: vec![ResidentEntityOperation::Local(vec![config_tx])],
@@ -3309,7 +3337,7 @@ fn set_hub_config_without_existing_accounts_or_on_reject_emits_no_proposals_or_w
             propose_accounts_now: Vec::new(),
             expected_proposer_signer_id: hub_label.to_string(),
             finalized_j_events: None,
-            entity_authority: Some(single_signer_authority(hub_label)),
+            entity_authority: Some(anchored_single_signer_authority(hub_label)),
             local_account_genesis_policy: None,
             cross_j_opening_sibling_views: Vec::new(),
             operations: vec![ResidentEntityOperation::Local(vec![
@@ -3355,7 +3383,7 @@ fn set_hub_config_without_existing_accounts_or_on_reject_emits_no_proposals_or_w
             propose_accounts_now: Vec::new(),
             expected_proposer_signer_id: hub_label.to_string(),
             finalized_j_events: None,
-            entity_authority: Some(single_signer_authority(hub_label)),
+            entity_authority: Some(anchored_single_signer_authority(hub_label)),
             local_account_genesis_policy: None,
             cross_j_opening_sibling_views: Vec::new(),
             operations: vec![ResidentEntityOperation::Local(vec![

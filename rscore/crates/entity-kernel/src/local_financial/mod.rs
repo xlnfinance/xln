@@ -73,6 +73,10 @@ pub(crate) struct LocalFinancialResult {
     pub orderbook_deltas: Vec<crate::swapbook::SameJOutputDelta>,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "local financial transitions take explicit committed authority inputs"
+)]
 pub(crate) fn apply_local_entity_financial_txs(
     state: &mut EntityStateSlice,
     paybook: &mut PaybookChanges,
@@ -80,6 +84,7 @@ pub(crate) fn apply_local_entity_financial_txs(
     context: &DeterministicContext,
     account_views: &BTreeMap<String, LocalAccountFinancialView>,
     genesis_policy: Option<&xln_rscore_batch::EntityAccountGenesisPolicy>,
+    usd_anchors: &crate::EntityTokenUsdAnchors,
     runtime_seed: Option<&str>,
 ) -> Result<LocalFinancialResult, EntityKernelError> {
     let mut account_creates = Vec::new();
@@ -170,6 +175,7 @@ pub(crate) fn apply_local_entity_financial_txs(
                 state,
                 tx,
                 genesis_policy,
+                usd_anchors,
                 &mut account_creates,
                 &mut account_txs,
                 &mut events,

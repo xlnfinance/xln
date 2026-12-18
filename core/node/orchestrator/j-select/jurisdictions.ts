@@ -5,7 +5,8 @@ import { createJAdapter } from '../../../jurisdiction/adapter';
 import type { JAdapter, JTokenInfo } from '../../../jurisdiction/adapter/types';
 import { resolveJurisdictionsJsonPath } from '../../../jurisdiction/adapter/jurisdictions-path';
 import { computeJurisdictionsNetworkVersion } from '../../../jurisdiction/adapter/kernel/jurisdictions-version';
-import { decodeJurisdictionTransport } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
+import { decodeJurisdictionTransport, encodeUsdReferenceTokensRecord } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
+import { devCatalogUsdReferenceTokens } from '../../../jurisdiction/machine/config/usd-reference-rate';
 import { DEV_CHAIN_IDS, isTronChainId, VALUELESS_CHAIN_IDS } from '../../../jurisdiction/adapter/chain-ids';
 import { isLoopbackUrl, normalizeLoopbackUrl, toPublicRpcUrl } from '../../network/p2p/loopback-url';
 import { requireBoundaryRecord, requireBoundaryUint } from '../../../protocol/boundary-validation';
@@ -123,7 +124,11 @@ export type PrimaryRpcProvisionResult = {
 type ProvisionedRpcStack = Pick<
   PrimaryRpcProvisionResult,
   'contracts' | 'entityRegistryDeploymentBlock'
-> & { tokenRegistry: PersistedJTokenInfo[] };
+> & {
+  tokenRegistry: PersistedJTokenInfo[];
+  /** Reference record of a stack this stand just deployed; absent keeps the configured record. */
+  tokens?: ReturnType<typeof encodeUsdReferenceTokensRecord>;
+};
 
 const persistableTokenRegistry = (tokens: readonly JTokenInfo[], code: string): PersistedJTokenInfo[] => {
   if (tokens.length === 0) throw new Error(`${code}_EMPTY`);
@@ -424,6 +429,7 @@ const deployRpcStack = async (
   let contracts: CompleteRpcContractAddresses | undefined;
   let entityRegistryDeploymentBlock: number | undefined;
   let tokenRegistry: PersistedJTokenInfo[] | undefined;
+  let tokens: ProvisionedRpcStack['tokens'];
   let deploymentError: unknown;
   try {
     await adapter.deployStack();
@@ -432,10 +438,13 @@ const deployRpcStack = async (
       adapter.entityRegistryDeploymentBlock,
       'PRIMARY_RPC_DEPLOYED',
     );
-    tokenRegistry = persistableTokenRegistry(
-      await adapter.getTokenRegistry(),
-      'PRIMARY_RPC_DEPLOYED_TOKEN_REGISTRY',
-    );
+    const deployedTokens = await adapter.getTokenRegistry();
+    tokenRegistry = persistableTokenRegistry(deployedTokens, 'PRIMARY_RPC_DEPLOYED_TOKEN_REGISTRY');
+    // This stand deployed the development catalog, so it records which contract
+    // is which reference asset in the same `tokens` record a production stack carries.
+    if (DEV_CHAIN_IDS.has(chainId)) {
+      tokens = encodeUsdReferenceTokensRecord(devCatalogUsdReferenceTokens({ chainId }, deployedTokens));
+    }
   } catch (error) {
     deploymentError = error;
   }
@@ -453,7 +462,7 @@ const deployRpcStack = async (
     throw new Error('PRIMARY_RPC_DEPLOYED_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_MISSING');
   }
   if (!tokenRegistry) throw new Error('PRIMARY_RPC_DEPLOYED_TOKEN_REGISTRY_MISSING');
-  return { contracts, entityRegistryDeploymentBlock, tokenRegistry };
+  return { contracts, entityRegistryDeploymentBlock, tokenRegistry, ...(tokens ? { tokens } : {}) };
 };
 
 const persistPrimaryRpcStack = (
@@ -465,6 +474,7 @@ const persistPrimaryRpcStack = (
   contracts: CompleteRpcContractAddresses,
   entityRegistryDeploymentBlock: number,
   tokenRegistry: PersistedJTokenInfo[],
+  tokens: ProvisionedRpcStack['tokens'],
 ): void => {
   const jurisdictions = payload.jurisdictions;
   const jurisdiction = jurisdictions?.[key];
@@ -474,6 +484,7 @@ const persistPrimaryRpcStack = (
     chainId,
     entityRegistryDeploymentBlock,
     tokenRegistry,
+    ...(tokens ? { tokens } : {}),
     rpc: toPublicRpcUrl(rpcUrl, '/rpc'),
     contracts: { ...(jurisdiction.contracts ?? {}), ...contracts },
   };
@@ -562,6 +573,7 @@ export const provisionPrimaryRpcJurisdictionStack = async (
         ),
       };
   const { contracts, entityRegistryDeploymentBlock, tokenRegistry } = provisioned;
+  const tokens = 'tokens' in provisioned ? provisioned.tokens : undefined;
   await assertCanonicalRpcContractStack(rpcUrl, contracts, 'PRIMARY_RPC');
   if (deployed || configuredDeploymentBlockMissing || blockTimeChanged) {
     persistPrimaryRpcStack(
@@ -573,6 +585,7 @@ export const provisionPrimaryRpcJurisdictionStack = async (
       contracts,
       entityRegistryDeploymentBlock,
       tokenRegistry,
+      tokens,
     );
   }
   return { key: primary.key, chainId, contracts, entityRegistryDeploymentBlock, deployed };
@@ -642,6 +655,7 @@ export async function deployRpc2JurisdictionStack(config: OrchestratorJurisdicti
       }
     : await deployRpcStack(config.rpc2Url, chainId);
   const { contracts, entityRegistryDeploymentBlock, tokenRegistry } = provisioned;
+  const tokens = 'tokens' in provisioned ? provisioned.tokens : undefined;
   await assertCanonicalRpcContractStack(config.rpc2Url, contracts, 'RPC2', 2_000, nativeTron ? 'tron' : 'rpc');
   const primaryContracts = requireCompleteRpcContracts(
     jurisdictions[primary.key]?.contracts as RpcContractAddresses | undefined,
@@ -655,6 +669,7 @@ export async function deployRpc2JurisdictionStack(config: OrchestratorJurisdicti
     chainId,
     entityRegistryDeploymentBlock,
     tokenRegistry,
+    ...(tokens ? { tokens } : {}),
     rpc: toPublicRpcUrl(config.rpc2Url, '/rpc2'),
     blockTimeMs: nativeTron ? 3_000 : LOCAL_TESTNET_BLOCK_TIME_MS,
     explorer: '',

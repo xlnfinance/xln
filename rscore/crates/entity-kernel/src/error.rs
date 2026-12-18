@@ -88,7 +88,6 @@ fn user_validation_reject(kind: &str, detail: &str) -> bool {
                 detail,
                 "OPEN_ACCOUNT_DOMAIN_MISMATCH" | "TARGET_ENTITY_ID" | "ACCOUNT_PARTIES_INVALID"
             ) || detail.starts_with("OPEN_ACCOUNT_ALREADY_EXISTS:")
-                || detail.starts_with("REBALANCE_POLICY_TOKEN_MISSING:")
         }
         "profile-update" => {
             detail == "ENTITY_SECTORS_NONCANONICAL"

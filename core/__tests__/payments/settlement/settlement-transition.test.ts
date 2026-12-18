@@ -96,6 +96,7 @@ import {
   entity,
   jref,
   makeAccount,
+  makeAnchoredJurisdiction,
   makeJurisdiction,
   makeState,
   openWritableEntityAccounts,
@@ -421,7 +422,7 @@ const commitHankoStep = async (env: RuntimeReplica, source: EntityState, peer: E
 describe('atomic settlement Account transition', () => {
   test('hub rebalance rejects an over-limit R2C set without committing its valid prefix', async () => {
     const env = createEmptyEnv('rebalance-r2c-atomic-batch');
-    const jurisdiction = makeJurisdiction('rebalance-r2c-atomic', 31337, 'a1', 'b2');
+    const jurisdiction = makeAnchoredJurisdiction('rebalance-r2c-atomic', 31337, 'a1', 'b2');
     const signer = registerTestSigner(env, 'rebalance-r2c-atomic-batch', '1');
     const state = makeState(LEFT, signer, jurisdiction, RIGHT);
     state.timestamp = 1_000;

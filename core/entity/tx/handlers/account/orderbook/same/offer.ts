@@ -71,7 +71,7 @@ const prepareRestingOrder = (
   const live = buildLiveSameOfferMeta(pass, orderId);
   const working = live && markWorkingOrderbookOffer(live);
   const materialized = working?.orderbookKind === 'same-jurisdiction'
-    ? deriveSameOrderbookMaterialization(working, 0n)
+    ? deriveSameOrderbookMaterialization(working, 0n, pass.anchoredTokenIds)
     : null;
   if (!working || working.orderbookKind !== 'same-jurisdiction' || materialized?.kind !== 'ok') {
     throw haltRuntimeFailure(

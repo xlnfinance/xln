@@ -1,0 +1,94 @@
+{
+  "authority": {
+    "cases": [
+      {
+        "authorityRoot": "0xaa6b6dd088c82e08002955c1e6260916230ba83c9ff887da709207e17097b6eb",
+        "name": "absent"
+      },
+      {
+        "authorityRoot": "0xaa6b6dd088c82e08002955c1e6260916230ba83c9ff887da709207e17097b6eb",
+        "name": "empty",
+        "usdReferenceTokens": []
+      },
+      {
+        "authorityRoot": "0xdcd43d39d9bb9e11aadfd3a5b8fb862cfcfc4142cd142c37e698def585d49413",
+        "name": "lateListedStack",
+        "usdReferenceTokens": [
+          {
+            "address": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "asset": "USDT",
+            "tokenId": 1
+          }
+        ]
+      },
+      {
+        "authorityRoot": "0x9882e880929b3ce5827b3d8ce58a9d09d7aea28c08a6dff02436b3663a057a07",
+        "name": "twoRows",
+        "usdReferenceTokens": [
+          {
+            "address": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "asset": "USDT",
+            "tokenId": 1
+          },
+          {
+            "address": "0xc2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+            "asset": "WETH",
+            "tokenId": 2
+          }
+        ]
+      },
+      {
+        "authorityRoot": "0x9882e880929b3ce5827b3d8ce58a9d09d7aea28c08a6dff02436b3663a057a07",
+        "name": "twoRowsReversedUpperCase",
+        "usdReferenceTokens": [
+          {
+            "address": "0xC2C2C2C2C2C2C2C2C2C2C2C2C2C2C2C2C2C2C2C2",
+            "asset": "WETH",
+            "tokenId": 2
+          },
+          {
+            "address": "0xA1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1",
+            "asset": "USDT",
+            "tokenId": 1
+          }
+        ]
+      }
+    ],
+    "jurisdiction": {
+      "address": "rpc://anchor-fixture",
+      "chainId": 31337,
+      "depositoryAddress": "0x8888888888888888888888888888888888888888",
+      "entityRegistryAddress": "0x7777777777777777777777777777777777777777",
+      "name": "anchor-fixture"
+    },
+    "validator": "H1-Hub"
+  },
+  "canonicalSource": "core/jurisdiction/machine/config/usd-reference-rate.ts",
+  "setHubConfig": {
+    "accountTxDigests": [
+      "0x706b668ef7bdebb28e627173268410d00ace4e57d4790d80f6a64193f4ce90fe"
+    ],
+    "deltaTokenIds": [
+      1,
+      2
+    ],
+    "input": {
+      "policyVersion": 4,
+      "rebalanceLiquidityFeeBps": {
+        "__xlnType": "BigInt",
+        "value": "5"
+      }
+    },
+    "policyTokenIds": [
+      1
+    ],
+    "usdReferenceTokens": [
+      {
+        "address": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "asset": "USDT",
+        "tokenId": 1
+      }
+    ]
+  },
+  "version": 1
+}

@@ -4,7 +4,8 @@ import { join } from 'node:path';
 
 import { asTokenId } from '../../protocol/units';
 import { BLOCKCHAIN, TIMING } from '../../config/constants';
-import { getCreditRequestCapForToken } from '../../account/config/defaults';
+import { getCreditRequestCap } from '../../account/config/defaults';
+import { requireCatalogAnchor } from '../../jurisdiction/machine/config/usd-reference-rate';
 import { CROSS_J_LEG_MARGIN } from '../../extensions/cross-j/deadlines';
 import { buildCrossJurisdictionFillInstruction } from '../../extensions/cross-j/orderbook';
 import { applyCommand, createBook, crossJurisdictionExecutableQtyLotsForDimensions, ORDERBOOK_PRICE_SCALE } from '../../books/swap';
@@ -251,7 +252,7 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
 
     expect(CROSS_J_LEG_MARGIN).toBe(3600);
     expect(rustCrossJ).toContain('pub const CROSS_J_LEG_MARGIN: u64 = 3600;');
-    expect(getCreditRequestCapForToken(asTokenId(1))).toBe(0n);
+    expect(getCreditRequestCap(requireCatalogAnchor(asTokenId(1)))).toBe(0n);
     expect(rustTokens).toContain('pub const CREDIT_REQUEST_CAP_USD: u64 = 0;');
     expect(rustCreditRequest).toContain('if cap <= BigInt::from(0)');
   });

@@ -29,7 +29,8 @@ import {
 import { applyAccountInput } from '../../../../../account/consensus';
 import { createEmptyAccountJClaimAccumulator } from '../../../../../account/j-claims/j-claim-accumulator';
 import { MAX_PROFILE_ADVERTISED_ACCOUNTS } from '../../../../profile/profile-descriptor';
-import { buildHubRebalancePolicyTx } from './admin';
+import { buildHubRebalancePolicyTxs } from './admin';
+import { entityTokenUsdAnchors } from '../../../../../jurisdiction/machine/jurisdiction-runtime';
 import { canonicalAccountDisputeConfig } from '../../../../../account/config/dispute-config';
 
 type OpenAccountEntityTx = Extract<EntityTx, { type: 'openAccount' }>;
@@ -157,10 +158,16 @@ const seedOpenAccountPolicies = async (
   // The policy is part of the Entity account leaf even though it is outside
   // AccountStateRoot. Install the complete H=0 envelope before admissions below
   // populate the mempool for the first signed frame.
+  const anchorOf = entityTokenUsdAnchors(state.config.jurisdiction);
   for (const policyTokenId of tokenIds) {
+    const anchor = anchorOf(policyTokenId);
     const policy = tx.data.rebalancePolicy && policyTokenId === tokenId
       ? tx.data.rebalancePolicy
-      : resolveJurisdictionRebalanceDefaults(state.config.jurisdiction, policyTokenId);
+      : anchor.kind === 'anchored'
+        ? resolveJurisdictionRebalanceDefaults(state.config.jurisdiction, anchor)
+        : undefined;
+    // An unanchored token has no default policy: a USD limit has no amount in it.
+    if (!policy) continue;
     account.shadow.rebalance.policy = requirePersistentAccountStateMap(
       account.shadow.rebalance.policy,
       'rebalanceShadowPolicy',
@@ -177,9 +184,7 @@ const seedOpenAccountPolicies = async (
       : []),
     // Last, because a receiver clock can refuse a policy: the opening frame
     // ends before it, so a peer that was offline can still open the Account.
-    ...(hubRebalanceConfig
-      ? tokenIds.map(policyTokenId => buildHubRebalancePolicyTx(hubRebalanceConfig, policyTokenId))
-      : []),
+    ...(hubRebalanceConfig ? buildHubRebalancePolicyTxs(hubRebalanceConfig, tokenIds, anchorOf) : []),
   ];
   const admission = await applyAccountInput(
     accountConsensusContext,

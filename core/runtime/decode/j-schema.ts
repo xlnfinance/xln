@@ -1,3 +1,4 @@
+import { validateUsdReferenceTokens } from './registrations';
 import { decodePreparedJWires } from './prepared-j-wire';
 import { validateEvmFeeLimits } from '../j-submit/evm/evm-fee-authorization';
 import { validateDisputeReferences } from '../../protocol/dispute/reference-state';
@@ -273,7 +274,7 @@ function assertJReplica(
     'lastBlockTimestamp', 'position',
   ], [
     'disputeReferences', 'blockTimeMs', 'blockReady', 'watcherConfirmationDepth', 'watcherReceiptCommitment',
-    'rpcs', 'chainId', 'entityRegistryDeploymentBlock', 'contracts', 'tokenRegistry',
+    'rpcs', 'chainId', 'entityRegistryDeploymentBlock', 'contracts', 'tokenRegistry', 'usdReferenceTokens',
   ], `${code}_FIELDS`);
   const name = requireString(replica['name'], `${code}_NAME`);
   if (name !== expectedName) throw new Error(`${code}_NAME_KEY_MISMATCH`);
@@ -325,6 +326,9 @@ function assertJReplica(
       }
       requireBigInt(token['externalTokenId'], `${tokenCode}_EXTERNAL_TOKEN_ID`, 0n);
     });
+  }
+  if (replica['usdReferenceTokens'] !== undefined) {
+    validateUsdReferenceTokens(replica['usdReferenceTokens'], `${code}_USD_REFERENCE_TOKENS`);
   }
   if (replica['contracts'] !== undefined) {
     const contracts = requireBoundaryRecord(replica['contracts'], `${code}_CONTRACTS`);

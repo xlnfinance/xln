@@ -1,3 +1,4 @@
+import { catalogUsdReferenceTokens } from './j-replica';
 import { deriveAccountWatchSeed } from '../../protocol/identity/account-watch-seed';
 import { createEmptyAccountJClaimAccumulator } from '../../account/j-claims/j-claim-accumulator';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../account/crypto';
@@ -39,6 +40,21 @@ export const makeJurisdiction = (name: string, chainId: number, depByte: string,
   blockTimeMs: 1_000,
   depositoryAddress: addr(depByte),
   entityRegistryAddress: addr(epByte),
+});
+
+/**
+ * The same stack with the development catalog's reference rows. The recorded
+ * TS/Rust vectors are built from `makeJurisdiction` and carry no rows; a test
+ * that expects a USD-priced rule (hub rebalance policy) asks for them here.
+ */
+export const makeAnchoredJurisdiction = (
+  name: string,
+  chainId: number,
+  depByte: string,
+  epByte: string,
+): JurisdictionConfig => ({
+  ...makeJurisdiction(name, chainId, depByte, epByte),
+  usdReferenceTokens: catalogUsdReferenceTokens,
 });
 
 export const jref = (jurisdiction: JurisdictionConfig): string => getJurisdictionStackId(jurisdiction);
@@ -259,6 +275,7 @@ export const installJurisdictions = (env: RuntimeReplica, ...jurisdictions: Juri
         clauseEvaluator: addr('99'),
       },
       blockTimeMs: jurisdiction.blockTimeMs,
+      usdReferenceTokens: jurisdiction.usdReferenceTokens,
     } as any);
   }
 };

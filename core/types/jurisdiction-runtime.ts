@@ -93,6 +93,12 @@ export interface JReplica {
     tokenType: 0 | 1 | 2;
     externalTokenId: bigint;
   }>;
+  /**
+   * USD reference assets the stack's signed configuration pins, verified against
+   * `tokenRegistry` when this replica was created (`verifyUsdReferenceTokens`).
+   * Fixed for the replica's life; the watcher never changes it.
+   */
+  usdReferenceTokens?: import('../protocol/config/jurisdiction-config').UsdReferenceToken[];
 
   // Visual position (for 3D rendering)
   position: { x: number; y: number; z: number };

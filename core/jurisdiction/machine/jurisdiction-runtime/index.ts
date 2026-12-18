@@ -2,7 +2,10 @@ import { rejectFailure } from '../../../protocol/errors/failure-taxonomy';
 import type { ConsensusConfig, EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { EntityRuntimeContext } from '../../../entity/runtime-context';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
+import type { TokenId } from '../../../protocol/units';
 import { firstUsableContractAddress } from '../contract-address';
+import { safeStringify } from '../../../protocol/serialization';
+import { normalizeUsdReferenceTokens, resolveTokenUsdAnchor, type TokenUsdAnchor } from '../config/usd-reference-rate';
 import {
   getJurisdictionStackId,
   isJurisdictionStackRef,
@@ -88,6 +91,21 @@ export const getJReplicaByJurisdictionRef = (env: EntityRuntimeContext, ref?: st
   return undefined;
 };
 
+export type EntityTokenUsdAnchors = (tokenId: TokenId) => TokenUsdAnchor;
+
+/**
+ * USD anchors of one Entity, read from the reference rows in its committed
+ * config. INVARIANT: every Entity-frame money rule priced in USD (rebalance
+ * policy and fee, credit cap, swap policy mid) asks here and nowhere else. The
+ * rows are part of the Entity state root, so two validators that watched the
+ * chain to different heights still build the same frame; a validator's live
+ * registry never reaches a frame output through this function.
+ */
+export const entityTokenUsdAnchors = (jurisdiction: JurisdictionConfig | undefined): EntityTokenUsdAnchors => {
+  const referenceTokens = jurisdiction?.usdReferenceTokens;
+  return tokenId => resolveTokenUsdAnchor(referenceTokens, tokenId);
+};
+
 /** A jurisdiction is named either by its label or by its stack id. */
 const getNamedJReplica = (env: EntityRuntimeContext, name?: string): JReplica | undefined =>
   isJurisdictionStackRef(name) ? getJReplicaByJurisdictionRef(env, name) : getJReplicaByName(env, name);
@@ -157,6 +175,11 @@ export function resolveRuntimeJurisdictionConfig(
   if (!name || !address || !depositoryAddress || !entityRegistryAddress) {
     return current;
   }
+  // Rows already in a config are that Entity's committed rows and stay as they
+  // are; a config without rows takes the J replica's verified rows.
+  const usdReferenceTokens = normalizeUsdReferenceTokens(
+    current?.usdReferenceTokens ?? replica?.usdReferenceTokens ?? [],
+  );
 
   return {
     ...current,
@@ -164,6 +187,8 @@ export function resolveRuntimeJurisdictionConfig(
     address,
     entityRegistryAddress,
     depositoryAddress,
+    // No rows and an absent field are one state, so it has one committed form.
+    ...(usdReferenceTokens.length > 0 ? { usdReferenceTokens } : {}),
     ...(chainId !== undefined ? { chainId } : {}),
     ...(blockTimeMs !== undefined ? { blockTimeMs } : {}),
     ...(entityRegistryDeploymentBlock !== undefined ? { entityRegistryDeploymentBlock } : {}),
@@ -214,6 +239,7 @@ export function requireRuntimeJurisdictionConfigByName(
       ? { accountDisputeFloorSeconds: current.accountDisputeFloorSeconds }
       : {}),
     ...(current?.rebalancePolicyUsd ? { rebalancePolicyUsd: current.rebalancePolicyUsd } : {}),
+    ...(current?.usdReferenceTokens ? { usdReferenceTokens: current.usdReferenceTokens } : {}),
   };
 
   const resolved = resolveRuntimeJurisdictionConfig(env, {
@@ -275,6 +301,13 @@ export function requireBoundEntityConfig(
     throw new Error(`ENTITY_JURISDICTION_MISSING: entity=${entityId}`);
   }
   const jurisdiction = requireRuntimeJurisdictionConfigByName(env, jurisdictionName, resolved.jurisdiction);
+  // INVARIANT: an Entity is created with exactly the reference rows its J
+  // replica verified against the registry. Rows the importer supplies must equal
+  // them, so nobody prices an Entity by a contract the chain lists elsewhere.
+  const replicaRows = normalizeUsdReferenceTokens(getNamedJReplica(env, jurisdiction.name)?.usdReferenceTokens ?? []);
+  if (safeStringify(normalizeUsdReferenceTokens(jurisdiction.usdReferenceTokens ?? [])) !== safeStringify(replicaRows)) {
+    throw rejectFailure('ENTITY_JURISDICTION_BINDING_MISMATCH', 'ENTITY_JURISDICTION_BINDING_MISMATCH:usdReferenceTokens');
+  }
   assertEntityJurisdictionBinding(env, entityId, jurisdiction);
   return {
     ...resolved,

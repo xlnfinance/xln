@@ -16,6 +16,7 @@ import { createOrderbookExtState, DEFAULT_SPREAD_DISTRIBUTION } from '../../../b
 import { applyEntityInput } from '../../../entity/consensus';
 import { encodeBoard, generateLazyEntityId, hashBoard } from '../../../entity/factory';
 import { provisionTestEntityEncryptionKey } from '../../helpers/cross-j';
+import { catalogUsdReferenceTokens } from '../../helpers/j-replica';
 import { isLeftEntity } from '../../../entity/id';
 import { applyAccountInputToEntity } from '../../../entity/tx/handlers/account/index';
 import { handleOpenAccountEntityTx } from '../../../entity/tx/handlers/account/lifecycle/open-account';
@@ -56,6 +57,7 @@ const jurisdiction: JurisdictionConfig = {
   accountDisputeFloorSeconds: 10,
   depositoryAddress: `0x${'44'.repeat(20)}`,
   entityRegistryAddress: `0x${'55'.repeat(20)}`,
+  usdReferenceTokens: catalogUsdReferenceTokens,
 };
 
 const makeAccount = (mempool: AccountTx[] = []): AccountReplica => ({

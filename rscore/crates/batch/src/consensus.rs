@@ -1512,14 +1512,15 @@ fn has_withdrawal_work(account: &AccountConsensus) -> Result<bool, BatchError> {
         if available <= zero {
             continue;
         }
-        // A delta may hold any u16 token id; only catalog tokens have a
-        // default rebalance policy (TS hasRebalanceTokenMetadata).
-        let token_id = u32::from(token_id.get());
-        if xln_rscore_protocol::canonical_token_usd_micros(token_id).is_none() {
+        // Leaf-only coarse index (TS `classifyAccountWork` `catalogSlotAnchor`):
+        // no Entity config is in reach here. The hub tick and handler decide by
+        // the Entity's committed `usdReferenceTokens`.
+        let Some(anchor) = xln_rscore_protocol::catalog_token_anchor(u32::from(token_id.get()))
+        else {
             continue;
-        }
-        let soft_limit = xln_rscore_protocol::whole_usd_to_token_amount(
-            token_id,
+        };
+        let soft_limit = xln_rscore_protocol::whole_usd_to_anchored_amount(
+            anchor,
             &BigInt::from(xln_rscore_protocol::DEFAULT_REBALANCE_POLICY_USD.0),
         )
         .map_err(|error| BatchError::FinancialView(error.to_string()))?;

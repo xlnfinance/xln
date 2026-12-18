@@ -1,3 +1,4 @@
+import { catalogUsdReferenceTokens } from '../../helpers/j-replica';
 import { expect, test } from 'bun:test';
 
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
@@ -23,6 +24,7 @@ const jurisdiction: JurisdictionConfig = {
   chainId: 31337,
   depositoryAddress: `0x${'11'.repeat(20)}`,
   entityRegistryAddress: `0x${'22'.repeat(20)}`,
+  usdReferenceTokens: catalogUsdReferenceTokens,
 };
 
 const makeHubState = (frozenTimestamp: number, lastSubmittedAt: number): EntityState => ({

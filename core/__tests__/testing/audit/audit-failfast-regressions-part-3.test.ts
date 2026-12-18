@@ -65,6 +65,7 @@ import {
   computeEntityAccountValueHash,
   computeCanonicalEntityConsensusStateHash,
   computeEntityFrameAuthorityRoot,
+  computeCanonicalEntityConsensusStateHashCold,
 } from '../../../entity/consensus/state-root';
 
 
@@ -84,6 +85,7 @@ import { handleSetHubConfigEntityTx, handleSetRebalancePolicyEntityTx } from '..
 
 
 
+import { catalogUsdReferenceTokens, createTestJReplica } from '../../helpers/j-replica';
 import { buildJEventRangeData } from '../../helpers/j-history';
 
 
@@ -1344,15 +1346,120 @@ describe('audit fail-fast regressions', () => {
     expect(liveTxs.map(tx => tx.data.tokenId)).toEqual([1, 2, 3]);
   });
 
-  test('setHubConfig publishes an explicit fee policy into every established Account lane', () => {
-    const env = createEmptyEnv('rebalance-policy-publish');
-    const hubId = `0x${'16'.repeat(32)}`;
-    const userId = `0x${'f6'.repeat(32)}`;
+  // One hub with one Account holding token ids 1 and 2; `referenceTokens` is
+  // what the hub's committed config pins (absent: nothing).
+  const makeAnchoredHubState = (
+    hubId: string,
+    userId: string,
+    referenceTokens: readonly { asset: 'USDC' | 'WETH' | 'USDT'; tokenId: number; address: string }[] | undefined,
+  ): EntityState => {
     const state = makeEntityState(hubId);
+    state.config = {
+      ...state.config,
+      jurisdiction: {
+        name: 'Testnet',
+        address: 'rpc://usd-anchor',
+        chainId: 31337,
+        depositoryAddress: ANCHOR_DEPOSITORY,
+        entityRegistryAddress: `0x${'e1'.repeat(20)}`,
+        ...(referenceTokens ? { usdReferenceTokens: referenceTokens } : {}),
+      } as NonNullable<EntityState['config']['jurisdiction']>,
+    };
     const account = makeProposalAccount([], hubId, userId);
     account.state.deltas = account.state.deltas.updated(1, createDefaultDelta(1));
     account.state.deltas = account.state.deltas.updated(2, createDefaultDelta(2));
     state.accounts.set(userId, account);
+    return state;
+  };
+  const ANCHOR_DEPOSITORY = `0x${'d1'.repeat(20)}`;
+  const USDT_CONTRACT = `0x${'a1'.repeat(20)}`;
+  const STRANGER_CONTRACT = `0x${'5e'.repeat(20)}`;
+  const listing = (tokenId: number, symbol: string, decimals: number, address: string) =>
+    ({ tokenId, symbol, name: symbol, decimals, address, tokenType: 0 as const, externalTokenId: 0n });
+  /** A validator Runtime whose watcher holds exactly this registry for the hub's stack. */
+  const validatorEnv = (label: string, registry: ReturnType<typeof listing>[] | undefined) => {
+    const env = createEmptyEnv(`usd-anchor-${label}`);
+    if (registry) {
+      env.state.jReplicas.set('Testnet', createTestJReplica({
+        name: 'Testnet',
+        chainId: 31337,
+        contracts: { depository: ANCHOR_DEPOSITORY },
+        tokenRegistry: registry,
+      }));
+    }
+    return env;
+  };
+  const policyTokenIds = (env: ReturnType<typeof createEmptyEnv>, state: EntityState): number[] =>
+    (handleSetHubConfigEntityTx(env, state, { type: 'setHubConfig', data: { policyVersion: 4, rebalanceLiquidityFeeBps: 5n } })
+      .accountTxs ?? []).map(({ tx }) => (tx.type === 'rebalance_policy' ? tx.data.tokenId : -1));
+  const PRODUCTION_ROWS = [{ asset: 'USDT' as const, tokenId: 1, address: USDT_CONTRACT }];
+  const hubAndUser = (seed: string) => [`0x${seed.repeat(32)}`, `0x${'f6'.repeat(32)}`] as const;
+
+  // Signer/authority: the stack deployer signs the reference rows; the token
+  // issuer controls symbol, decimals and (by timing) the id. Counterexample: a
+  // stranger lists a contract named WETH with 18 decimals and lands on id 2.
+  test('a stranger token named WETH with 18 decimals at id 2 gets no hub policy', () => {
+    const [hubId, userId] = hubAndUser('21');
+    const env = validatorEnv('stranger', [listing(1, 'USDT', 6, USDT_CONTRACT), listing(2, 'WETH', 18, STRANGER_CONTRACT)]);
+    expect(policyTokenIds(env, makeAnchoredHubState(hubId, userId, PRODUCTION_ROWS))).toEqual([1]);
+  });
+
+  test('a registry row whose symbol read failed prices the same token and yields the same account txs', () => {
+    const [hubId, userId] = hubAndUser('22');
+    const real = validatorEnv('symbol-real', [listing(1, 'USDT', 6, USDT_CONTRACT)]);
+    // rpc-reads.ts readOptionalDisplayMetadata: symbol() reverted on this node.
+    const placeholder = validatorEnv('symbol-placeholder', [listing(1, 'TKN-1', 6, USDT_CONTRACT)]);
+    const txsOf = (env: ReturnType<typeof createEmptyEnv>) => handleSetHubConfigEntityTx(
+      env, makeAnchoredHubState(hubId, userId, PRODUCTION_ROWS),
+      { type: 'setHubConfig', data: { policyVersion: 4, rebalanceLiquidityFeeBps: 5n } },
+    ).accountTxs;
+    expect(txsOf(placeholder)).toEqual(txsOf(real));
+    expect(txsOf(placeholder)?.map(({ tx }) => tx)).toEqual([{
+      type: 'rebalance_policy',
+      data: { tokenId: 1, policyVersion: 4, baseFee: 100_000n, liquidityFeeBps: 5n, gasFee: 0n, noticePeriodSeconds: 2592000 },
+    }]);
+  });
+
+  test('a Runtime with no registry for the stack never prices a token id by the catalog', () => {
+    const [hubId, userId] = hubAndUser('23');
+    // No J replica and no committed rows: by catalog slot id 2 would be WETH at $2,500.
+    expect(policyTokenIds(validatorEnv('no-registry', undefined), makeAnchoredHubState(hubId, userId, undefined))).toEqual([]);
+    // With committed rows the answer is the rows, with or without a local registry.
+    expect(policyTokenIds(validatorEnv('rows-only', undefined), makeAnchoredHubState(hubId, userId, PRODUCTION_ROWS))).toEqual([1]);
+  });
+
+  test('two validators that watched the chain to different heights build the same setHubConfig txs', () => {
+    const [hubId, userId] = hubAndUser('24');
+    const behind = validatorEnv('behind', [listing(1, 'USDT', 6, USDT_CONTRACT)]);
+    const ahead = validatorEnv('ahead', [listing(1, 'USDT', 6, USDT_CONTRACT), listing(2, 'WETH', 18, STRANGER_CONTRACT)]);
+    const run = (env: ReturnType<typeof createEmptyEnv>) => handleSetHubConfigEntityTx(
+      env, makeAnchoredHubState(hubId, userId, PRODUCTION_ROWS),
+      { type: 'setHubConfig', data: { policyVersion: 4, rebalanceLiquidityFeeBps: 5n } },
+    );
+    const [a, b] = [run(behind), run(ahead)];
+    expect(a.accountTxs).toEqual(b.accountTxs);
+    expect(a.newState.hubRebalanceConfig).toEqual(b.newState.hubRebalanceConfig);
+    expect(a.accountTxs?.map(({ tx }) => tx.type === 'rebalance_policy' && tx.data.tokenId)).toEqual([1]);
+  });
+
+  test('reference rows are part of the Entity state root in one canonical form', () => {
+    const [hubId, userId] = hubAndUser('25');
+    const root = (rows: Parameters<typeof makeAnchoredHubState>[2]): string =>
+      computeCanonicalEntityConsensusStateHashCold(makeAnchoredHubState(hubId, userId, rows));
+    const two = [...PRODUCTION_ROWS, { asset: 'WETH' as const, tokenId: 2, address: STRANGER_CONTRACT }];
+    expect(root(two)).not.toBe(root(PRODUCTION_ROWS));
+    expect(root([...two].reverse())).toBe(root(two));
+    expect(root(two.map(row => ({ ...row, address: `0x${row.address.slice(2).toUpperCase()}` })))).toBe(root(two));
+    // No rows and an absent field are one state and keep the root every existing Entity has.
+    expect(root([])).toBe(root(undefined));
+    expect(root(PRODUCTION_ROWS)).not.toBe(root(undefined));
+  });
+
+  test('setHubConfig publishes an explicit fee policy into every established Account lane', () => {
+    const env = createEmptyEnv('rebalance-policy-publish');
+    const hubId = `0x${'16'.repeat(32)}`;
+    const userId = `0x${'f6'.repeat(32)}`;
+    const state = makeAnchoredHubState(hubId, userId, catalogUsdReferenceTokens);
 
     const result = handleSetHubConfigEntityTx(env, state, {
       type: 'setHubConfig',

@@ -1,3 +1,4 @@
+import type { EntityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { normalizeEntityRef } from '../../account-key';
 import type { AccountInput, AccountReplica } from '../../../../types/account';
 import { PersistentAccountStateMap } from '../../../../account/state/persistent-state-map';
@@ -146,6 +147,7 @@ const createInboundAccountState = (
   domain: AccountReplica['state']['domain'],
   watchSeed: string,
   disputeConfig: AccountReplica['state']['disputeConfig'],
+  anchorOf: EntityTokenUsdAnchors,
 ): AccountReplica => {
   const leftEntity = isLeftEntity(state.entityId, counterpartyId)
     ? state.entityId
@@ -194,10 +196,13 @@ const createInboundAccountState = (
       rebalance: {
         policy: PersistentAccountStateMap.fromEntries(
           'rebalanceShadowPolicy',
-          DEFAULT_ACCOUNT_TOKEN_IDS.map(tokenId => [
-            tokenId,
-            resolveJurisdictionRebalanceDefaults(state.config.jurisdiction, tokenId),
-          ] as const),
+          // Same rule as the opener (seedOpenAccountPolicies): no default policy for an unanchored token.
+          DEFAULT_ACCOUNT_TOKEN_IDS.flatMap(tokenId => {
+            const anchor = anchorOf(tokenId);
+            return anchor.kind === 'anchored'
+              ? [[tokenId, resolveJurisdictionRebalanceDefaults(state.config.jurisdiction, anchor)] as const]
+              : [];
+          }),
         ),
         submittedAtByToken: PersistentAccountStateMap.empty('rebalanceShadowSubmitted'),
       },
@@ -252,6 +257,7 @@ export const resolveInboundAccount = (
   input: AccountInput,
   hasAck: boolean,
   hasProposal: boolean,
+  anchorOf: EntityTokenUsdAnchors,
   authorityPrepared = false,
 ): InboundAccountResolution => {
   const counterpartyId = assertAccountInputParticipants(state, input);
@@ -281,6 +287,7 @@ export const resolveInboundAccount = (
     domain,
     watchSeed,
     disputeConfig,
+    anchorOf,
   );
   accountHandlerLog.debug('machine.candidate_created', { counterparty: shortId(counterpartyId) });
   return { account, counterpartyId, createdAccount: true };

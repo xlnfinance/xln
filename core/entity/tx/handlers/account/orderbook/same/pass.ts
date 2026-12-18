@@ -41,6 +41,8 @@ export type SameOrderbookProcessInput = {
   ext: OrderbookExtState;
   sameAccountSwapOffers: SameJurisdictionWorkingOrderbookOffer[];
   tokenDecimals: ReadonlyMap<number, number>;
+  /** Tokens with a reference row in the hub's committed config (`entityTokenUsdAnchors`). */
+  anchoredTokenIds: ReadonlySet<number>;
   minTradeSize: bigint;
   swapTakerFeeBps: number;
   bookCache: Map<string, BookState>;

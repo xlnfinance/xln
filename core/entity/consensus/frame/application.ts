@@ -18,6 +18,7 @@ import { cumulativeMarksToPhases } from '../../../support/performance/profile';
 import { countOp } from '../../../support/performance/op-counters';
 import { getEntityFrameJRangeBudgetError } from '../../../jurisdiction/machine/range-budget';
 import {
+  entityTokenUsdAnchors,
   getJReplicaByJurisdictionRef,
   getJurisdictionIdentityRef,
 } from '../../../jurisdiction/machine/jurisdiction-runtime';
@@ -1358,6 +1359,7 @@ const prepareEntityFrameWorkingSet = async (
           input,
           Boolean(accountInputAck(input)),
           Boolean(accountInputProposal(input)),
+          entityTokenUsdAnchors(currentEntityState.config.jurisdiction),
         );
       } catch (error) {
         throw inboundAccountEvidenceFrameRejection(error, input, entityTxs);

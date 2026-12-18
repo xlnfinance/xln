@@ -15,18 +15,21 @@ use xln_rscore_engine::{AccountTx, TokenId};
 use crate::local_financial::LocalAccountFinancialView;
 use crate::types::TargetedAccountTx;
 use crate::{
-    CommittedAccountTransition, EntityKernelError, EntityStateSlice, OrderedAccountCommit,
+    CommittedAccountTransition, EntityKernelError, EntityStateSlice, EntityTokenUsdAnchors,
+    OrderedAccountCommit,
 };
 
-/// TS `getCreditRequestCapForToken`: fail-closed `$0` default disables automatic grants.
-/// `None` for a token without a catalog rate: no automatic grant.
-pub(crate) fn credit_request_cap(token_id: TokenId) -> Result<Option<BigInt>, EntityKernelError> {
-    let token_id = u32::from(token_id.get());
-    if xln_rscore_protocol::canonical_token_usd_micros(token_id).is_none() {
+/// TS `getCreditRequestCap`: fail-closed `$0` default disables automatic grants.
+/// `None` for a token without a committed reference row: no automatic grant.
+pub(crate) fn credit_request_cap(
+    usd_anchors: &EntityTokenUsdAnchors,
+    token_id: TokenId,
+) -> Result<Option<BigInt>, EntityKernelError> {
+    let Some(anchor) = usd_anchors.get(u32::from(token_id.get())) else {
         return Ok(None);
-    }
-    xln_rscore_protocol::whole_usd_to_token_amount(
-        token_id,
+    };
+    xln_rscore_protocol::whole_usd_to_anchored_amount(
+        anchor,
         &BigInt::from(xln_rscore_protocol::CREDIT_REQUEST_CAP_USD),
     )
     .map(Some)
@@ -38,6 +41,7 @@ pub(crate) fn apply_committed_credit_request_followup(
     commit: &OrderedAccountCommit,
     transition: &CommittedAccountTransition,
     account_view: Option<&LocalAccountFinancialView>,
+    usd_anchors: &EntityTokenUsdAnchors,
     account_txs: &mut Vec<TargetedAccountTx>,
 ) -> Result<bool, EntityKernelError> {
     let AccountTx::CreditRequest {
@@ -52,7 +56,7 @@ pub(crate) fn apply_committed_credit_request_followup(
     if !state.profile.is_hub || !commit.committed_via_new_frame {
         return Ok(true);
     }
-    let Some(cap) = credit_request_cap(*token_id)? else {
+    let Some(cap) = credit_request_cap(usd_anchors, *token_id)? else {
         return Ok(true);
     };
     if cap <= BigInt::from(0) {
@@ -187,6 +191,12 @@ mod tests {
         }
     }
 
+    fn catalog_anchors() -> EntityTokenUsdAnchors {
+        EntityTokenUsdAnchors::from_anchors(
+            (1..=5).filter_map(xln_rscore_protocol::catalog_token_anchor),
+        )
+    }
+
     fn answer(
         is_hub: bool,
         via_new_frame: bool,
@@ -204,6 +214,7 @@ mod tests {
                 &commit,
                 &commit.transitions[0],
                 Some(&view(hub_grant)),
+                &catalog_anchors(),
                 &mut queued,
             )
             .expect("credit request followup")
@@ -225,7 +236,7 @@ mod tests {
     #[test]
     fn hub_fails_closed_when_cap_is_zero() {
         assert_eq!(
-            credit_request_cap(usdc()).expect("cap"),
+            credit_request_cap(&catalog_anchors(), usdc()).expect("cap"),
             Some(BigInt::from(0))
         );
         assert!(answer(true, true, 25 * WHOLE, 0).is_empty());
@@ -255,7 +266,7 @@ mod tests {
     #[test]
     fn weth_cap_is_zero_when_auto_credit_disabled() {
         assert_eq!(
-            credit_request_cap(TokenId::new(2).expect("token")).expect("cap"),
+            credit_request_cap(&catalog_anchors(), TokenId::new(2).expect("token")).expect("cap"),
             Some(BigInt::from(0))
         );
     }
@@ -263,7 +274,15 @@ mod tests {
     #[test]
     fn unknown_token_has_no_cap() {
         assert_eq!(
-            credit_request_cap(TokenId::new(999).expect("token")).expect("cap"),
+            credit_request_cap(&catalog_anchors(), TokenId::new(999).expect("token")).expect("cap"),
+            None
+        );
+    }
+
+    #[test]
+    fn unanchored_catalog_slot_has_no_cap() {
+        assert_eq!(
+            credit_request_cap(&EntityTokenUsdAnchors::empty(), usdc()).expect("cap"),
             None
         );
     }

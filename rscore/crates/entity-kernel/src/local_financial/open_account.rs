@@ -6,7 +6,7 @@ use xln_rscore_batch::{
 use xln_rscore_engine::{AccountTx, EntityId, TokenId};
 use xln_rscore_protocol::CanonicalValue;
 
-use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice};
+use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTokenUsdAnchors};
 
 use super::types::OpenAccountEntityTx;
 
@@ -21,6 +21,7 @@ pub(super) fn apply(
     state: &mut EntityStateSlice,
     tx: OpenAccountEntityTx,
     genesis_policy: Option<&EntityAccountGenesisPolicy>,
+    usd_anchors: &EntityTokenUsdAnchors,
     account_creates: &mut Vec<AccountSeed>,
     account_txs: &mut Vec<(String, AccountTx)>,
     events: &mut Vec<EntityFrameEvent>,
@@ -66,15 +67,6 @@ pub(super) fn apply(
         } else {
             policy_rows.push((u32::from(tx.token_id.get()), value));
         }
-    }
-    if !policy_rows
-        .iter()
-        .any(|(token_id, _)| *token_id == u32::from(tx.token_id.get()))
-    {
-        return Err(invalid(format!(
-            "REBALANCE_POLICY_TOKEN_MISSING:{}",
-            tx.token_id
-        )));
     }
 
     // Existing pinned Accounts are immutable. The first hundred locally
@@ -137,9 +129,12 @@ pub(super) fn apply(
     // before it, so a peer that was offline can still open the Account.
     if let Some(config) = state.hub_rebalance_config.as_ref() {
         for token_id in token_ids {
+            let Some(anchor) = usd_anchors.get(token_id) else {
+                continue;
+            };
             account_txs.push((
                 tx.target_entity_id.clone(),
-                crate::kernel::build_hub_rebalance_policy_tx(config, token_id)?,
+                crate::kernel::build_hub_rebalance_policy_tx(config, anchor)?,
             ));
         }
     }
@@ -196,14 +191,15 @@ mod tests {
             (4, 833_333),                   // floor(0.1 / 0.12) TRX
             (5, 5_000_000_000_000_000_000), // 5 SUN at $0.02
         ] {
+            let anchor = xln_rscore_protocol::catalog_token_anchor(token).expect("catalog anchor");
             let AccountTx::RebalancePolicy { base_fee, .. } =
-                crate::kernel::build_hub_rebalance_policy_tx(&config, token).unwrap()
+                crate::kernel::build_hub_rebalance_policy_tx(&config, anchor).unwrap()
             else {
                 panic!("rebalance policy");
             };
             assert_eq!(base_fee, BigInt::from(expected_fee));
         }
-        assert!(crate::kernel::build_hub_rebalance_policy_tx(&config, 6).is_err());
+        assert!(xln_rscore_protocol::catalog_token_anchor(6).is_none());
     }
 
     #[test]
@@ -258,6 +254,7 @@ mod tests {
                 rebalance_policy: None,
             },
             Some(&policy),
+            &EntityTokenUsdAnchors::empty(),
             &mut creates,
             &mut txs,
             &mut events,

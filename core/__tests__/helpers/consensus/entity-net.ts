@@ -26,7 +26,7 @@ import { createEmptyEnv } from '../../../runtime';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { AccountReplica, AccountTx } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
-import { installJurisdictions, makeAccount, makeJurisdiction, makeState, putTestAccountDelta } from '../cross-j';
+import { installJurisdictions, makeAccount, makeAnchoredJurisdiction, makeState, putTestAccountDelta } from '../cross-j';
 
 export const START = 1_000_000;
 export const SECRET = `0x${'5e'.repeat(32)}`;
@@ -36,7 +36,7 @@ export type Party = { id: string; signer: string; replica: EntityReplica; sent: 
 export type Net = { env: RuntimeReplica; hub: Party; user: Party; payer: Party };
 export type Sent = { to: string; txs: EntityTx[] };
 
-const jurisdiction = makeJurisdiction('LateFrame', 31_337, '91', '92');
+const jurisdiction = makeAnchoredJurisdiction('LateFrame', 31_337, '91', '92');
 const domain = { chainId: jurisdiction.chainId!, depositoryAddress: jurisdiction.depositoryAddress! };
 
 export const createParty = (env: RuntimeReplica, slot: string): Party => {

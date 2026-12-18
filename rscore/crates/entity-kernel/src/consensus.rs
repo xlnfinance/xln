@@ -186,7 +186,7 @@ pub use production::{
     EntityEncodingError, EntityFrame, EntityFrameAuthority, EntityFrameBody, EntityFrameDraft,
     EntityFrameError, EntityFrameEvent, EntityFrameLeader, EntityFrameWireMeasure,
     EntityFrameWireMeasureBody, EntityHankoWitness, EntityHankoWitnessMap, EntityLeaderState,
-    EntityLineageError, EntityOutputError, EntitySingleSigner,
+    EntityLineageError, EntityOutputError, EntitySingleSigner, EntityTokenUsdAnchors,
     EntityTransitionCertificationRequest, EntityTransitionError, EntityTxCatalogError,
     EntityTxKind, HashToSign, HashType, JPrefixRangeClaim, LocalEntityOutput, LocalEntityOutputTx,
     MAX_ENTITY_FRAME_BYTES, MAX_ENTITY_FRAME_TX_BYTES, MAX_ENTITY_FRAME_TXS,
@@ -199,5 +199,5 @@ pub use production::{
     compute_entity_frame_hash, decode_propose_accounts_now, encode_entity_frame_context,
     entity_requires_j_prefix_certificate, is_entity_owned_consensus_field,
     measure_entity_frame_tx_bytes, measure_entity_frame_wire, project_entity_consensus_sections,
-    sign_j_event_range,
+    sign_j_event_range, usd_token_anchors_from_jurisdiction,
 };

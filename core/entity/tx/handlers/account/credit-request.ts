@@ -4,7 +4,8 @@ import type { EntityInput, EntityState } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
-import { getCreditRequestCapForToken } from '../../../../account/config/defaults';
+import { getCreditRequestCap } from '../../../../account/config/defaults';
+import { entityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { deriveDelta } from '../../../../account/utils';
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
 import type { AccountTxTarget } from './orderbook/queue';
@@ -74,7 +75,9 @@ export function applyCommittedCreditRequestFollowup(
   if (!account) throw new Error(`CREDIT_REQUEST_ACCOUNT_MISSING:${counterpartyIdRaw}`);
   const proposer = normalizeEntityRef(proposerIsLeft ? account.state.leftEntity : account.state.rightEntity);
   if (proposer !== counterpartyId) return;
-  const cap = getCreditRequestCapForToken(asTokenId(tx.data.tokenId));
+  // INVARIANT: the cap is a USD amount; an unanchored token has none, so the hub grants nothing.
+  const anchorOf = entityTokenUsdAnchors(state.config.jurisdiction);
+  const cap = getCreditRequestCap(anchorOf(asTokenId(tx.data.tokenId)));
   if (cap === undefined || cap <= 0n) return;
   const target = tx.data.amount < cap ? tx.data.amount : cap;
   const delta = account.state.deltas.get(tx.data.tokenId);

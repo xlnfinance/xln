@@ -767,8 +767,13 @@ fn run_with_dead_chain(hub: bool, quarantined: bool) -> (usize, Vec<u64>, Vec<u6
             .tasks
             .values_mut()
             .for_each(|task| task.last_run = now);
-        let result =
-            crate::hub_rebalance::apply_hub_rebalance(&mut state, &[], false).expect("rebalance");
+        let result = crate::hub_rebalance::apply_hub_rebalance(
+            &mut state,
+            &[],
+            &crate::EntityTokenUsdAnchors::empty(),
+            false,
+        )
+        .expect("rebalance");
         for tx in result
             .outputs
             .into_iter()

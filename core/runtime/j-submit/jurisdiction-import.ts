@@ -3,9 +3,12 @@ import { ethers } from 'ethers';
 
 import { createJAdapterThroughPort } from './live-jadapters';
 import { normalizeJurisdictionTokenRegistry } from '../../jurisdiction/machine/jurisdiction-runtime/token-registry';
+import { devCatalogUsdReferenceTokens, verifyUsdReferenceTokens } from '../../jurisdiction/machine/config/usd-reference-rate';
+import { resolveJurisdictionUsdReferenceTokens } from '../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { errorMessage } from '../../support/boundary-guards';
 import { createStructuredLogger } from '../../support/logger';
-import type { JAdapter, JAdapterConfig } from '../../jurisdiction/adapter/types';
+import type { JAdapter, JAdapterConfig, JTokenInfo } from '../../jurisdiction/adapter/types';
+import type { UsdReferenceToken } from '../../protocol/config/jurisdiction-config';
 import { safeStringify } from '../../protocol/serialization';
 import type {
   JurisdictionImportFailure,
@@ -189,6 +192,9 @@ const validateImportResult = (
     }
   }
   raw.tokenRegistry = normalizeJurisdictionTokenRegistry(raw.tokenRegistry);
+  // The result is local authority, but the rows price money: re-verify them
+  // against the registry of the same result before they enter Runtime state.
+  raw.usdReferenceTokens = verifyUsdReferenceTokens(raw.usdReferenceTokens, raw.tokenRegistry);
   return { ...structuredClone(raw), contracts };
 };
 
@@ -202,7 +208,8 @@ const assertReplicaMatchesResult = (
     Number(replica.watcherConfirmationDepth) !== result.watcherConfirmationDepth ||
     replica.watcherReceiptCommitment !== result.watcherReceiptCommitment ||
     Number(replica.entityRegistryDeploymentBlock) !== result.entityRegistryDeploymentBlock ||
-    safeStringify(replica.tokenRegistry) !== safeStringify(result.tokenRegistry)
+    safeStringify(replica.tokenRegistry) !== safeStringify(result.tokenRegistry) ||
+    safeStringify(replica.usdReferenceTokens ?? []) !== safeStringify(result.usdReferenceTokens)
   ) throw new Error(`IMPORT_J_RESULT_EXISTING_REPLICA_CONFLICT:${result.name}`);
 };
 
@@ -258,6 +265,7 @@ export const applyCompleteImportJurisdiction = (
       watcherConfirmationDepth: result.watcherConfirmationDepth,
       ...(result.watcherReceiptCommitment ? { watcherReceiptCommitment: result.watcherReceiptCommitment } : {}),
       tokenRegistry: structuredClone(result.tokenRegistry),
+      usdReferenceTokens: structuredClone(result.usdReferenceTokens),
     });
   }
   if (result.browserVMState) env.browserVMState = structuredClone(result.browserVMState);
@@ -353,6 +361,23 @@ const buildJurisdictionImportAdapterConfig = (
   return config;
 };
 
+/**
+ * Reference rows for a J replica this process is about to create.
+ * `deployedDevCatalogHere`: this process itself deployed the stack with the
+ * development catalog, so it is the deployer that knows which contract is which
+ * asset. Any other stack is priced only by the rows its jurisdictions.json
+ * record pins; a stack with no record has none.
+ */
+export const resolveReplicaUsdReferenceTokens = async (
+  deployedDevCatalogHere: boolean,
+  chainId: number,
+  depository: string,
+  tokenRegistry: readonly JTokenInfo[],
+): Promise<UsdReferenceToken[]> =>
+  deployedDevCatalogHere
+    ? devCatalogUsdReferenceTokens({ chainId }, tokenRegistry)
+    : verifyUsdReferenceTokens(await resolveJurisdictionUsdReferenceTokens(chainId, depository), tokenRegistry);
+
 const requireWatcherConfirmationDepth = (
   adapter: JAdapter,
   request: JurisdictionImportRequest,
@@ -385,6 +410,9 @@ const buildPreparedJurisdictionImportResult = async (
   }
   const browserVMState = isBrowserVM ? await adapter.dumpState() : undefined;
   const tokenRegistry = await adapter.getTokenRegistry();
+  const usdReferenceTokens = await resolveReplicaUsdReferenceTokens(
+    isBrowserVM, request.chainId, contracts.depository, tokenRegistry,
+  );
   if (isBrowserVM && (!browserVMState || typeof browserVMState === 'string')) {
     throw new JurisdictionImportRejectedError('IMPORT_J_BROWSERVM_STATE_UNAVAILABLE', request.name);
   }
@@ -401,6 +429,7 @@ const buildPreparedJurisdictionImportResult = async (
     watcherConfirmationDepth,
     ...(adapter.mode === 'tron' ? { watcherReceiptCommitment: 'tron-rpc-attested' as const } : {}),
     tokenRegistry,
+    usdReferenceTokens,
     entityRegistryDeploymentBlock,
     contracts,
     ...(browserVMState && typeof browserVMState !== 'string'

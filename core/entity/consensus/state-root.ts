@@ -37,6 +37,7 @@ import {
 import { entityCollectionCommitment } from '../state/persistent-collection-map';
 import { requirePersistentAccountStateMap } from '../../account/state/persistent-state-map';
 import { canonicalAccountDisputeFloorSeconds } from '../../account/config/dispute-config';
+import { normalizeUsdReferenceTokens } from '../../jurisdiction/machine/config/usd-reference-rate';
 import { RecencyMemo } from '../../support/collections/recency-memo';
 
 const entityRootLog = createStructuredLogger('entity.state-root');
@@ -383,6 +384,7 @@ const JURISDICTION_CONFIG_KEYS = new Set([
   'blockTimeMs',
   'accountDisputeFloorSeconds',
   'rebalancePolicyUsd',
+  'usdReferenceTokens',
 ]);
 const REBALANCE_POLICY_KEYS = new Set(['r2cRequestSoftLimit', 'hardLimit', 'maxFee']);
 
@@ -444,6 +446,11 @@ const projectConsensusConfigCommitment = (config: ConsensusConfig): Record<strin
               ? {
                   rebalancePolicyUsd: structuredClone(jurisdiction.rebalancePolicyUsd),
                 }
+              : {}),
+            // INVARIANT: the rows that price this Entity's USD rules are signed by
+            // every validator with the frame, in one canonical form.
+            ...(jurisdiction.usdReferenceTokens?.length
+              ? { usdReferenceTokens: normalizeUsdReferenceTokens(jurisdiction.usdReferenceTokens) }
               : {}),
           },
         }

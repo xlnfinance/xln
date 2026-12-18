@@ -2,9 +2,12 @@ import { asTokenId, type TokenId } from '../../protocol/units';
 import type { JurisdictionConfig } from '../../protocol/config/jurisdiction-config';
 import type { RebalancePolicy } from '../../types/finance/rebalance';
 import {
-  hasTokenUsdRate,
+  requireCatalogAnchor,
+  usdMicrosToAnchoredAmount,
   usdMicrosToTokenAmount,
-  wholeUsdToTokenAmount,
+  wholeUsdToAnchoredAmount,
+  type AnchoredToken,
+  type TokenUsdAnchor,
 } from '../../jurisdiction/machine/config/usd-reference-rate';
 
 export const DEFAULT_ACCOUNT_TOKEN_IDS = [asTokenId(1), asTokenId(3), asTokenId(2)] as const; // USDC, USDT, WETH
@@ -29,35 +32,44 @@ export const assertNoTokenlessHubRawOverrides = (config: TokenlessHubRawOverride
   }
 };
 
-/**
- * Default rebalance policy and fees exist only for catalog tokens. Account
- * deltas may hold any u16 token id (genesis add_delta, on-chain tokens beyond
- * the catalog), so every hub rebalance path checks this before pricing one.
- */
-export const hasRebalanceTokenMetadata = (tokenId: TokenId): boolean => hasTokenUsdRate(tokenId);
-
+// Default rebalance policy and fees exist only for anchored tokens: a token id
+// with a reference row in the Entity's committed config
+// (`entityTokenUsdAnchors`). Account deltas may hold any u16 token id (genesis
+// add_delta, tokens the Foundation listed after genesis), so every hub
+// rebalance path resolves the anchor before pricing one.
+//
+// The `...ForToken(tokenId)` forms price by the built-in catalog slot alone.
+// They are for callers outside an Entity frame (UI valuation, development
+// tooling); inside a frame use the anchor forms with `entityTokenUsdAnchors`.
+//
 // Protocol USD amounts; each converts to raw token units through the one
-// committed catalog rate (usd-reference-rate.ts). Rust twins:
+// committed reference rate (usd-reference-rate.ts). Rust twins:
 // `entity-kernel` hub_rebalance/open_account/credit_request, runtime inbound_genesis.
 const DEFAULT_REBALANCE_POLICY_USD = { r2cRequestSoftLimit: 500n, hardLimit: 10_000n, maxFee: 15n } as const;
 const REBALANCE_BASE_FEE_USD_MICROS = 100_000n; // $0.10
 const CREDIT_REQUEST_CAP_USD = 0n;
 
 const policyFromWholeUsd = (
-  tokenId: TokenId,
+  anchor: AnchoredToken,
   usd: { r2cRequestSoftLimit: bigint; hardLimit: bigint; maxFee: bigint },
 ): RebalancePolicy => {
-  const r2cRequestSoftLimit = wholeUsdToTokenAmount(tokenId, usd.r2cRequestSoftLimit);
-  const hardLimit = wholeUsdToTokenAmount(tokenId, usd.hardLimit);
-  const maxAcceptableFee = wholeUsdToTokenAmount(tokenId, usd.maxFee);
+  const r2cRequestSoftLimit = wholeUsdToAnchoredAmount(anchor, usd.r2cRequestSoftLimit);
+  const hardLimit = wholeUsdToAnchoredAmount(anchor, usd.hardLimit);
+  const maxAcceptableFee = wholeUsdToAnchoredAmount(anchor, usd.maxFee);
   if (r2cRequestSoftLimit <= 0n || hardLimit < r2cRequestSoftLimit) {
-    throw new Error(`REBALANCE_POLICY_USD_INVALID:token=${tokenId}`);
+    throw new Error(`REBALANCE_POLICY_USD_INVALID:token=${anchor.tokenId}`);
   }
   return { r2cRequestSoftLimit, hardLimit, maxAcceptableFee };
 };
 
+export const getDefaultRebalancePolicy = (anchor: AnchoredToken): RebalancePolicy =>
+  policyFromWholeUsd(anchor, DEFAULT_REBALANCE_POLICY_USD);
+
+export const getDefaultRebalanceBaseFee = (anchor: AnchoredToken): bigint =>
+  usdMicrosToAnchoredAmount(anchor, REBALANCE_BASE_FEE_USD_MICROS);
+
 export const getDefaultRebalancePolicyForToken = (tokenId: TokenId): RebalancePolicy =>
-  policyFromWholeUsd(tokenId, DEFAULT_REBALANCE_POLICY_USD);
+  getDefaultRebalancePolicy(requireCatalogAnchor(tokenId));
 
 export const getDefaultRebalanceBaseFeeForToken = (tokenId: TokenId): bigint =>
   usdMicrosToTokenAmount(tokenId, REBALANCE_BASE_FEE_USD_MICROS);
@@ -67,10 +79,11 @@ export const getDefaultRebalanceBaseFeeForToken = (tokenId: TokenId): bigint =>
  * `credit_request`. Disabled (`0n`) in canonical consensus to prevent
  * unauthenticated sybil drains; credit lines are granted explicitly by hub
  * governance (`set_credit_limit`) or an off-chain policy service (e.g.
- * testnet Hashcash CreditOfficer). `undefined` for non-catalog tokens.
+ * testnet Hashcash CreditOfficer). `undefined` for an unanchored token: a USD
+ * cap has no amount in a token with no reference rate.
  */
-export const getCreditRequestCapForToken = (tokenId: TokenId): bigint | undefined =>
-  hasTokenUsdRate(tokenId) ? wholeUsdToTokenAmount(tokenId, CREDIT_REQUEST_CAP_USD) : undefined;
+export const getCreditRequestCap = (anchor: TokenUsdAnchor): bigint | undefined =>
+  anchor.kind === 'anchored' ? wholeUsdToAnchoredAmount(anchor, CREDIT_REQUEST_CAP_USD) : undefined;
 
 const wholeUsd = (tokenId: TokenId, value: number): bigint => {
   if (!Number.isFinite(value) || value < 0) {
@@ -85,13 +98,13 @@ const wholeUsd = (tokenId: TokenId, value: number): bigint => {
  */
 export const resolveJurisdictionRebalanceDefaults = (
   jurisdiction: JurisdictionConfig | undefined,
-  tokenId: TokenId,
+  anchor: AnchoredToken,
 ): RebalancePolicy => {
   const raw = jurisdiction?.rebalancePolicyUsd;
-  if (!raw) return getDefaultRebalancePolicyForToken(tokenId);
-  return policyFromWholeUsd(tokenId, {
-    r2cRequestSoftLimit: wholeUsd(tokenId, raw.r2cRequestSoftLimit),
-    hardLimit: wholeUsd(tokenId, raw.hardLimit),
-    maxFee: wholeUsd(tokenId, raw.maxFee),
+  if (!raw) return getDefaultRebalancePolicy(anchor);
+  return policyFromWholeUsd(anchor, {
+    r2cRequestSoftLimit: wholeUsd(anchor.tokenId, raw.r2cRequestSoftLimit),
+    hardLimit: wholeUsd(anchor.tokenId, raw.hardLimit),
+    maxFee: wholeUsd(anchor.tokenId, raw.maxFee),
   });
 };

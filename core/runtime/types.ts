@@ -237,6 +237,8 @@ export type JurisdictionImportResult = {
   watcherConfirmationDepth: number;
   watcherReceiptCommitment?: 'tron-rpc-attested';
   tokenRegistry: import('../jurisdiction/adapter/types').JTokenInfo[];
+  /** Signed reference rows of the stack, verified against `tokenRegistry`. */
+  usdReferenceTokens: import('../protocol/config/jurisdiction-config').UsdReferenceToken[];
   entityRegistryDeploymentBlock: number;
   contracts: {
     depository: string;

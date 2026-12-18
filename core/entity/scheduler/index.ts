@@ -63,6 +63,7 @@ import { SENT_BATCH_STALE_MS, hubRebalanceHandler } from './rebalance';
 import { processDueHooks } from './due-hooks';
 import { collectDerivedDeadlines, compareDeadlines, type DerivedDeadline } from './derived-deadlines';
 import { accountNeedsRebalanceTick } from '../account/account-work-flags';
+import { entityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { getRebalanceAccountIds } from '../consensus/account/work-index';
 import { PersistentEntityCollectionMap } from '../state/persistent-collection-map';
 import { cancelHook } from './hook-state';
@@ -135,9 +136,10 @@ export const crontabTaskHasPendingWork = (
   if (batch?.sentBatch) return batch.sentBatch.terminalFailure === undefined;
   if (!state.hubRebalanceConfig) return false;
   if (batch?.recoveryBatches?.length) return true;
+  const anchorOf = entityTokenUsdAnchors(state.config.jurisdiction);
   for (const accountId of getRebalanceAccountIds(state)) {
     const account = state.accounts.get(accountId);
-    if (account && accountNeedsRebalanceTick(state.entityId, accountId, account)) return true;
+    if (account && accountNeedsRebalanceTick(state.entityId, accountId, account, anchorOf)) return true;
   }
   return false;
 };

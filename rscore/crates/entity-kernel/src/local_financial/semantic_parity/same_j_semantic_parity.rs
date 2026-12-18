@@ -346,6 +346,7 @@ fn same_j_financial_entity_projections_match_typescript() {
             &context,
             &account_views,
             policy.as_ref(),
+            &crate::EntityTokenUsdAnchors::empty(),
             None,
         );
         let result = result.unwrap_or_else(|error| panic!("{}: {error}", expected.name));

@@ -170,6 +170,7 @@ mod tests {
             &DeterministicContext::hlt_default(),
             &BTreeMap::from([(peer.clone(), view)]),
             None,
+            &crate::EntityTokenUsdAnchors::empty(),
             None,
         )
         .unwrap();

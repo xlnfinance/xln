@@ -8,10 +8,12 @@ import { prepareHubProcess } from '../../../node/orchestrator/process/spawn/hub'
 
 const contracts = { account: '0x' + '11'.repeat(20), depository: '0x' + '22'.repeat(20),
   entityRegistry: '0x' + '33'.repeat(20), clauseEvaluator: '0x' + '44'.repeat(20) };
-const token = (symbol: string, tokenId: number) => ({ [symbol]: { symbol, tokenId, decimals: 6, address: '0x' + '55'.repeat(20) } });
+// A `tokens` key names a reference asset, so each row carries that asset's decimals and its own contract.
+const token = (symbol: string, tokenId: number, decimals = 6) =>
+  ({ [symbol]: { symbol, tokenId, decimals, address: '0x' + (0x50 + tokenId).toString(16).repeat(20) } });
 const base = { status: 'active', blockTimeMs: 1000, entityRegistryDeploymentBlock: 2, explorer: '', currency: 'USD', contracts };
 const evm = { ...base, name: 'North', chainId: 1, mode: 'rpc', rpc: 'https://evm.example/rpc?key=fixture-secret',
-  tokens: { ...token('USDT', 1), ...token('WETH', 2), ...token('USDC', 3) } };
+  tokens: { ...token('USDT', 1), ...token('WETH', 2, 18), ...token('USDC', 3) } };
 const native = { ...base, name: 'South', chainId: 728126428, mode: 'tron', rpc: 'https://native.example/jsonrpc',
   tronFullHost: 'https://native.example', tronSolidityHost: 'https://solid.example',
   tokens: token('USDT', 1) };

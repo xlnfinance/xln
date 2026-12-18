@@ -303,6 +303,14 @@ const releasePreE2eSteps: GateStep[] = [
   // could regress while every documented release command stayed green.
   { name: 'all deterministic scenarios', command: 'bun core/scenarios/run.ts --set=all', timeoutMs: 1_200_000 },
   { name: 'RPC system scenarios', command: 'bun run test:system:parallel', timeoutMs: 1_200_000 },
+  // Tokens, a company and a hub registered on a running stack that listed only
+  // the production genesis token. Before it, no gate moved value in a token id
+  // outside the built-in catalog.
+  {
+    name: 'live registration system scenario',
+    command: 'bun core/scenarios/run.ts live-registration --mode=rpc --single',
+    timeoutMs: 600_000,
+  },
   {
     name: 'cross-j system scenario',
     command: 'bun core/scenarios/run.ts cross-j --mode=rpc --single',

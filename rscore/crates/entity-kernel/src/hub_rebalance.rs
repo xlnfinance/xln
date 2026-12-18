@@ -8,7 +8,7 @@ use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 use crate::j_batch::{JBatchState, SentJBatch};
 use crate::{
     AccountEnvelopeMutation, CanonicalEntityTx, EntityKernelError, EntityKernelOutput,
-    EntityStateSlice, EntityTxKind, LocalEntityOutput, LocalEntityOutputTx,
+    EntityStateSlice, EntityTokenUsdAnchors, EntityTxKind, LocalEntityOutput, LocalEntityOutputTx,
 };
 
 /// Above the normal 12-block finality of Ethereum, so a batch that is only waiting for its blocks is left alone.
@@ -229,11 +229,13 @@ fn usd_amount(
     })
 }
 
-/// TS `getDefaultRebalancePolicyForToken(...).r2cRequestSoftLimit`.
-fn default_soft_limit(token: TokenId) -> Result<BigInt, EntityKernelError> {
+/// TS `getDefaultRebalancePolicy(anchor).r2cRequestSoftLimit`.
+fn default_soft_limit(
+    anchor: xln_rscore_protocol::TokenUsdAnchor,
+) -> Result<BigInt, EntityKernelError> {
     let (soft_usd, _, _) = xln_rscore_protocol::DEFAULT_REBALANCE_POLICY_USD;
-    usd_amount(xln_rscore_protocol::whole_usd_to_token_amount(
-        u32::from(token.get()),
+    usd_amount(xln_rscore_protocol::whole_usd_to_anchored_amount(
+        anchor,
         &BigInt::from(soft_usd),
     ))
 }
@@ -280,6 +282,7 @@ fn collect_r2c_targets(
     state: &EntityStateSlice,
     views: &[HubRebalanceAccountView],
     strategy: MatchingStrategy,
+    usd_anchors: &EntityTokenUsdAnchors,
     effects: &mut Vec<EntityKernelOutput>,
 ) -> Result<Vec<R2cTarget>, EntityKernelError> {
     let mut targets = Vec::new();
@@ -345,9 +348,10 @@ fn collect_r2c_targets(
             if submitted_at > 0 {
                 continue;
             }
-            // Default fees exist only for catalog tokens; a delta may hold any
-            // u16 id (TS hasRebalanceTokenMetadata). Block, never halt.
-            if crate::canonical_token_decimals(u32::from(token_id.get())).is_none() {
+            // INVARIANT: the hub deposits collateral on its own only for an
+            // anchored token; a request in an unanchored token waits for a
+            // manual deposit (TS validateR2CRequestPolicy).
+            if usd_anchors.get(u32::from(token_id.get())).is_none() {
                 effects.push(diagnostic(
                     state,
                     2,
@@ -560,6 +564,7 @@ fn collect_c2r(
     state: &EntityStateSlice,
     views: &[HubRebalanceAccountView],
     can_touch_batch: bool,
+    usd_anchors: &EntityTokenUsdAnchors,
     effects: &mut Vec<EntityKernelOutput>,
 ) -> Result<(Vec<C2rPlan>, Vec<String>), EntityKernelError> {
     let mut plans = Vec::new();
@@ -586,10 +591,12 @@ fn collect_c2r(
             }
             let (_, out_collateral, out_hold) = delta_parts(delta, view.owner_side);
             let free = (&out_collateral - &out_hold).max(BigInt::from(0_u8));
-            if crate::canonical_token_decimals(u32::from(token_id.get())).is_none() {
+            // INVARIANT: the soft limit is a USD amount, so only an anchored
+            // token can exceed it (TS collectC2RAccountWork).
+            let Some(anchor) = usd_anchors.get(u32::from(token_id.get())) else {
                 continue;
-            }
-            let soft_limit = default_soft_limit(*token_id)?;
+            };
+            let soft_limit = default_soft_limit(anchor)?;
             if free <= soft_limit {
                 continue;
             }
@@ -663,6 +670,7 @@ fn self_output(state: &EntityStateSlice, txs: Vec<LocalEntityOutputTx>) -> Vec<L
 pub(crate) fn apply_hub_rebalance(
     state: &mut EntityStateSlice,
     views: &[HubRebalanceAccountView],
+    usd_anchors: &EntityTokenUsdAnchors,
     manual_broadcast_in_input: bool,
 ) -> Result<HubRebalanceResult, EntityKernelError> {
     if let Some(withdrawal) = withdraw_stale_batch(state)? {
@@ -679,7 +687,7 @@ pub(crate) fn apply_hub_rebalance(
     let can_touch_batch = lane.sent_batch.is_none();
     let mut envelope_mutations = Vec::new();
     let mut effects = Vec::new();
-    let targets = collect_r2c_targets(state, views, strategy, &mut effects)?;
+    let targets = collect_r2c_targets(state, views, strategy, usd_anchors, &mut effects)?;
     let mut queued_r2c = 0_usize;
     if can_touch_batch {
         let receiving = fixed_entity_id(&state.entity_id)?;
@@ -722,7 +730,8 @@ pub(crate) fn apply_hub_rebalance(
             queued_r2c += 1;
         }
     }
-    let (plans, executable) = collect_c2r(state, views, can_touch_batch, &mut effects)?;
+    let (plans, executable) =
+        collect_c2r(state, views, can_touch_batch, usd_anchors, &mut effects)?;
     let mut txs = Vec::new();
     for plan in plans {
         let account_id = plan.account_id.clone();
@@ -975,6 +984,12 @@ mod tests {
         }
     }
 
+    fn catalog_anchors() -> EntityTokenUsdAnchors {
+        EntityTokenUsdAnchors::from_anchors(
+            (1..=5).filter_map(xln_rscore_protocol::catalog_token_anchor),
+        )
+    }
+
     #[test]
     fn paid_old_terms_request_is_not_repriced_against_the_current_hub_config() {
         let mut state = hub_state(100);
@@ -991,7 +1006,8 @@ mod tests {
             }
         }
         let view = r2c_view(0x22, 400, 1);
-        let result = apply_hub_rebalance(&mut state, &[view], false).expect("fulfill paid request");
+        let result = apply_hub_rebalance(&mut state, &[view], &catalog_anchors(), false)
+            .expect("fulfill paid request");
         assert_eq!(result.envelope_mutations.len(), 1);
         let batch = &state.j_batch_state.as_ref().unwrap().batch;
         assert_eq!(
@@ -1007,8 +1023,14 @@ mod tests {
         let views = [r2c_view(0x22, 400, 1), r2c_view(0x33, 900, 2)];
         let mut effects = Vec::new();
 
-        let targets = collect_r2c_targets(&state, &views, MatchingStrategy::Amount, &mut effects)
-            .expect("targets");
+        let targets = collect_r2c_targets(
+            &state,
+            &views,
+            MatchingStrategy::Amount,
+            &catalog_anchors(),
+            &mut effects,
+        )
+        .expect("targets");
 
         assert_eq!(targets.len(), 1);
         assert_eq!(targets[0].account_id, format!("0x{}", "33".repeat(32)));
@@ -1029,14 +1051,77 @@ mod tests {
         let views = [r2c_view_for_token(77, 0x22, 400, 1)];
         let mut effects = Vec::new();
 
-        let targets = collect_r2c_targets(&state, &views, MatchingStrategy::Amount, &mut effects)
-            .expect("targets");
+        let targets = collect_r2c_targets(
+            &state,
+            &views,
+            MatchingStrategy::Amount,
+            &catalog_anchors(),
+            &mut effects,
+        )
+        .expect("targets");
 
         assert!(targets.is_empty());
         assert_eq!(
             effects.iter().map(diagnostic_event).collect::<Vec<_>>(),
             ["token_metadata_unavailable_manual"]
         );
+    }
+
+    #[test]
+    fn unanchored_catalog_slot_is_blocked_for_r2c_and_skipped_for_c2r() {
+        let mut state = hub_state(100);
+        let token = TokenId::new(1).expect("token");
+        state.reserves.insert(1, BigInt::from(1_000_000_u64));
+        let mut effects = Vec::new();
+        let targets = collect_r2c_targets(
+            &state,
+            &[r2c_view(0x22, 400, 1)],
+            MatchingStrategy::Amount,
+            &EntityTokenUsdAnchors::empty(),
+            &mut effects,
+        )
+        .expect("targets");
+        assert!(targets.is_empty());
+        assert_eq!(
+            effects.iter().map(diagnostic_event).collect::<Vec<_>>(),
+            ["token_metadata_unavailable_manual"]
+        );
+        let delta = Delta::new(
+            token,
+            BigInt::from(1_000_000_000_u64),
+            BigInt::from(600_000_000_u64),
+            BigInt::from(0_u8),
+            BigInt::from(0_u8),
+            BigInt::from(0_u8),
+            BigInt::from(0_u8),
+            BigInt::from(0_u8),
+            BigInt::from(0_u8),
+            BigInt::from(0_u8),
+        )
+        .expect("delta");
+        let view = HubRebalanceAccountView {
+            account_id: format!("0x{}", "22".repeat(32)),
+            owner_side: Side::Left,
+            pending_frame: false,
+            settlement_transition_pending: false,
+            settlement_workspace: None,
+            requested_rebalance: BTreeMap::new(),
+            fee_state: BTreeMap::new(),
+            submitted_at_by_token: BTreeMap::new(),
+            deltas: [(token, delta)].into_iter().collect(),
+        };
+        effects.clear();
+        let (plans, executable) = collect_c2r(
+            &state,
+            &[view],
+            true,
+            &EntityTokenUsdAnchors::empty(),
+            &mut effects,
+        )
+        .expect("c2r");
+        assert!(plans.is_empty());
+        assert!(executable.is_empty());
+        assert!(effects.is_empty());
     }
 
     #[test]
@@ -1083,7 +1168,8 @@ mod tests {
             submitted_at_by_token: BTreeMap::new(),
             deltas: [(token, delta)].into_iter().collect(),
         };
-        let result = apply_hub_rebalance(&mut state, &[view], false).expect("rebalance");
+        let result =
+            apply_hub_rebalance(&mut state, &[view], &catalog_anchors(), false).expect("rebalance");
         assert!(result.envelope_mutations.is_empty());
         assert!(matches!(
             result.outputs[0].entity_txs.as_slice(),
@@ -1146,7 +1232,8 @@ mod tests {
             submitted_at_by_token: BTreeMap::new(),
             deltas: [(token, delta)].into_iter().collect(),
         };
-        let result = apply_hub_rebalance(&mut state, &[view], false).expect("rebalance");
+        let result =
+            apply_hub_rebalance(&mut state, &[view], &catalog_anchors(), false).expect("rebalance");
         assert!(matches!(
             result.envelope_mutations.as_slice(),
             [(target, AccountEnvelopeMutation::SetRebalanceSubmittedAt { token_id: 1, submitted_at: Some(100) })]
@@ -1221,7 +1308,8 @@ mod tests {
             deltas: [(token, delta)].into_iter().collect(),
         };
 
-        let result = apply_hub_rebalance(&mut state, &[view], false).expect("rebalance");
+        let result =
+            apply_hub_rebalance(&mut state, &[view], &catalog_anchors(), false).expect("rebalance");
 
         assert!(result.envelope_mutations.is_empty());
         assert!(result.outputs.is_empty());
