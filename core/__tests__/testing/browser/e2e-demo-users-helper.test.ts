@@ -66,7 +66,7 @@ describe('e2e demo user helper', () => {
     const commandStore = readFileSync(join(repoRoot, 'frontend/src/lib/stores/xlnStore.ts'), 'utf8');
     expect(source).not.toContain('env.runtimeConfig');
     expect(source).toContain('setCheckpointPeriod(page, 5)');
-    expect(persistenceStore).toContain('await xln.waitForRuntimeWorkDrained(env, 5_000)');
+    expect(persistenceStore).toContain('await xln.waitForRuntimeWorkDrained(env, timeoutMs)');
     expect(commandStore).toContain('xln.waitForRuntimeWorkDrained(runtimeEnv, timeoutMs)');
     expect(persistenceStore).toContain('Number.isSafeInteger(period) || period < 1');
     expect(persistenceStore).toContain('snapshotPeriodFrames: period');

@@ -253,7 +253,8 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
     await cpu.send('Emulation.setCPUThrottlingRate', { rate: SLOW_PHONE_CPU });
     await page.goto(link);
     await importStackPhraseUi(page, HDNodeWallet.createRandom().mnemonic!.phrase);
-    await expect(page.getByTestId('pay-to')).toHaveValue(entityId);
+    // The page runs SLOW_PHONE_CPU times slower here, so the default wait is stretched by the same factor.
+    await expect(page.getByTestId('pay-to')).toHaveValue(entityId, { timeout: SLOW_PHONE_CPU * 5_000 });
     await expect(page.getByTestId('pay-amount')).toHaveValue('7');
     await cpu.send('Emulation.setCPUThrottlingRate', { rate: 1 });
     expect(await page.evaluate(() => (window as Window & { __payAlerts?: string[] }).__payAlerts)).toEqual([]);
