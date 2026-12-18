@@ -55,10 +55,8 @@ const sendTypedTx = async (
   );
   if (options.resetSignerNonce) await context.sequencer.reset();
   const feeOverrides = await context.chainIo.buildFeeOverrides();
-  const overrides: TxOverrides = options.txNonce === null
-    ? { gasLimit, ...feeOverrides }
-    : { gasLimit, nonce: options.txNonce, ...feeOverrides };
-  return context.chainIo.waitForReceipt(await txMethod(...args, overrides), label);
+  const nonce: Pick<TxOverrides, 'nonce'> = options.txNonce === null ? {} : { nonce: options.txNonce };
+  return context.chainIo.waitForReceipt(await txMethod(...args, { gasLimit, ...nonce, ...feeOverrides }), label);
 };
 
 const batchSignerPrivateKey = (context: RpcWriteContext): string => {

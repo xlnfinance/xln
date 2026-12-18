@@ -49,6 +49,28 @@ export const transactionGasCap = (chainId: number, blockGasLimit?: bigint): bigi
   return blockGasLimit < published ? blockGasLimit : published;
 };
 
+/** The gas limit field of a raw eth_getBlockByNumber answer; a block that reports none cannot bound a transaction. */
+export const blockGasLimitOf = (block: unknown): bigint => {
+  const raw = typeof block === 'object' && block !== null ? (block as { gasLimit?: unknown }).gasLimit : undefined;
+  if (typeof raw !== 'string' || !/^0x[0-9a-f]+$/i.test(raw)) {
+    throw new Error(`J_CHAIN_BLOCK_GAS_LIMIT_INVALID:${String(raw)}`);
+  }
+  return BigInt(raw);
+};
+
+/**
+ * Invariant: no signed EVM transaction is broadcast with a gas limit above the
+ * cap of the chain it is signed for. This is the last check before the node
+ * sees the bytes (XlnJsonRpcProvider.broadcastTransaction), so it also holds
+ * for a send whose gas limit the signer filled in from the node's own estimate.
+ */
+export const assertGasLimitWithinCap = (
+  { gasLimit, chainId, blockGasLimit }: Readonly<{ gasLimit: bigint; chainId: number; blockGasLimit: bigint }>,
+): void => {
+  const cap = transactionGasCap(chainId, blockGasLimit);
+  if (gasLimit > cap) throw new Error(`J_GAS_LIMIT_OVER_CAP:gasLimit=${gasLimit}:cap=${cap}:chainId=${chainId}`);
+};
+
 /** The margin every sender adds to a gas estimate, in basis points of the estimate. */
 export const GAS_HEADROOM_BPS = 12_000;
 

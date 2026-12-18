@@ -340,6 +340,67 @@ fn a_call_asks_for_the_gas_limit_typescript_asks_for() {
     );
 }
 
+/// TS: "rejects multiple transformer finalizations that cannot fit the tx gas cap".
+/// Counterexample: looking at the first finalization only gave a batch whose
+/// second finalization runs a transformer no floor at all.
+#[test]
+fn every_transformer_finalization_counts_toward_the_batch_limit() {
+    use super::calldata::call_gas_limit;
+    let plain = finalization();
+    let mut clauses = finalization();
+    clauses
+        .final_proofbody
+        .transformers
+        .push(TransformerClause {
+            transformer_address: address(9),
+            encoded_batch: vec![1],
+            allowances: vec![],
+        });
+    let limit = |rows: &[&FinalDisputeProof], cap: Option<u64>| {
+        let batch = JBatch {
+            dispute_finalizations: rows.iter().map(|row| (*row).clone()).collect(),
+            ..Default::default()
+        };
+        let calldata =
+            process_batch_calldata(&word(1), &encode_j_batch(&batch).unwrap(), &[2], 3.into());
+        call_gas_limit(&calldata, 267_000.into(), 12_000, cap.map(U256::from))
+    };
+    let too_many = || Err(JSubmitError::Transaction("transformer-finalization-batch-limit"));
+    for cap in [Some(1_u64 << 24), None] {
+        // The transformer finalization is second: it still earns the floor.
+        assert_eq!(limit(&[&plain, &clauses], cap), Ok(5_000_000.into()));
+        assert_eq!(limit(&[&clauses, &plain], cap), Ok(5_000_000.into()));
+        assert_eq!(limit(&[&plain, &plain], cap), Ok(320_400.into()));
+        assert_eq!(limit(&[&clauses, &clauses], cap), too_many());
+    }
+}
+
+#[test]
+fn a_submitter_refuses_headroom_that_would_cut_the_estimate() {
+    struct Silent;
+    impl crate::j_watcher::JsonRpc for Silent {
+        fn call(
+            &self,
+            method: &str,
+            _: serde_json::Value,
+        ) -> Result<serde_json::Value, crate::j_watcher::JWatcherError> {
+            panic!("unexpected RPC {method}")
+        }
+    }
+    let config = |gas_headroom_bps| JSubmitConfig {
+        chain_id: 1,
+        depository_address: address(2),
+        operator_private_key: word(3),
+        max_fee_per_gas: 1.into(),
+        gas_headroom_bps,
+    };
+    assert!(JSubmitter::new(&Silent, config(10_000)).is_ok());
+    assert!(matches!(
+        JSubmitter::new(&Silent, config(9_999)),
+        Err(JSubmitError::Transaction("config"))
+    ));
+}
+
 #[test]
 fn the_node_checks_the_call_with_the_gas_limit_the_transaction_asks_for() {
     struct Node(std::cell::RefCell<serde_json::Value>);

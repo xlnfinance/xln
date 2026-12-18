@@ -9,6 +9,7 @@ import {
   Court__factory,
   DepositoryOps__factory,
   Depository__factory,
+  ERC20Mock__factory,
   EntityRegistry__factory,
   HankoVerifier__factory,
   HashLadderRegistry__factory,
@@ -86,7 +87,16 @@ const UNITS = [
     // 15M + 20% is over the cap: the headroom is cut to the cap, the estimate fits.
     gas: 15_000_000n,
   },
+  // The faucet token of the deploy script: estimated with the stack, sent last.
+  { unit: 'TestStablecoin', code: ERC20Mock__factory.bytecode, gas: 900_000n },
+  // The one call both paths send after the creations, recognised by its selector and argument.
+  {
+    unit: 'bindShareDepository',
+    code: EntityRegistry__factory.createInterface().encodeFunctionData('bindShareDepository', [planned(6)]),
+    gas: 60_000n,
+  },
 ].map(row => ({ ...row, code: row.code.toLowerCase() }));
+const CREATIONS = UNITS.slice(0, 7);
 
 const unitOf = (data: unknown): (typeof UNITS)[number] | undefined =>
   typeof data === 'string' ? UNITS.find(({ code }) => data.toLowerCase().startsWith(code)) : undefined;
@@ -95,7 +105,9 @@ type RpcCall = Readonly<{ id: unknown; method: string; params?: readonly unknown
 type SeenSend = { unit: string; nonce: number; gasLimit: bigint; to: string | null };
 const chains: Array<{ stop(force: boolean): Promise<void> }> = [];
 
-const startChainDouble = (options: { gasOf?: (unit: string, gas: bigint) => bigint; refuseBroadcast?: boolean } = {}) => {
+const startChainDouble = (
+  options: { gasOf?: (unit: string, gas: bigint) => bigint; refuseBroadcast?: boolean; noLatestBlock?: boolean } = {},
+) => {
   const seen = { estimates: [] as string[], sends: [] as SeenSend[], unanswered: [] as string[] };
   const mined = new Map<string, Transaction>();
   const fail = (id: unknown, message: string) => ({ jsonrpc: '2.0', id, error: { code: -32000, message } });
@@ -106,9 +118,11 @@ const startChainDouble = (options: { gasOf?: (unit: string, gas: bigint) => bigi
       case 'eth_chainId': return reply(quantity(SEPOLIA));
       case 'net_version': return reply(String(SEPOLIA));
       case 'eth_blockNumber': return reply(LATEST_BLOCK.number);
-      case 'eth_getBlockByNumber': return reply(LATEST_BLOCK);
+      case 'eth_getBlockByNumber': return reply(options.noLatestBlock ? null : LATEST_BLOCK);
       case 'eth_getBalance': return reply(quantity(10n ** 18n));
-      case 'eth_getTransactionCount': return reply(quantity(FIRST_NONCE));
+      case 'eth_getTransactionCount': return reply(quantity(FIRST_NONCE + mined.size));
+      // Both paths read the binding back right after sending it; the double ends the deploy there.
+      case 'eth_call': return fail(id, 'TEST_CHAIN_STOPS_AT_FIRST_READ');
       case 'eth_gasPrice': return reply('0x9');
       case 'eth_maxPriorityFeePerGas': return reply('0x1');
       case 'eth_getCode': return reply('0x00');
@@ -139,7 +153,7 @@ const startChainDouble = (options: { gasOf?: (unit: string, gas: bigint) => bigi
           type: '0x2',
           chainId: quantity(SEPOLIA),
           from: DEPLOYER,
-          to: null,
+          to: transaction.to,
           nonce: quantity(transaction.nonce),
           gas: quantity(transaction.gasLimit),
           value: '0x0',
@@ -160,8 +174,8 @@ const startChainDouble = (options: { gasOf?: (unit: string, gas: bigint) => bigi
           ...minedFields(transaction.hash),
           transactionHash: transaction.hash,
           from: DEPLOYER,
-          to: null,
-          contractAddress: getCreateAddress({ from: DEPLOYER, nonce: transaction.nonce }),
+          to: transaction.to,
+          contractAddress: transaction.to ? null : getCreateAddress({ from: DEPLOYER, nonce: transaction.nonce }),
           cumulativeGasUsed: '0x1',
           gasUsed: '0x1',
           effectiveGasPrice: '0x9',
@@ -194,17 +208,22 @@ afterEach(async () => {
   for (const chain of chains.splice(0)) await chain.stop(true);
 });
 
-const overCapEntityRegistry = (unit: string, gas: bigint): bigint => unit === 'EntityRegistry' ? OVER_CAP : gas;
-const OVER_CAP_ERROR =
-  `STACK_DEPLOY_GAS_OVER_CAP:unit=EntityRegistry:estimate=${OVER_CAP}:cap=${EIP_7825_CAP}:chainId=${SEPOLIA}`;
-const UNIT_NAMES = UNITS.map(({ unit }) => unit);
-/** What the preflight checked: estimate plus 20%, never above the cap, at the nonce the address was planned from. */
-const PLANNED_SENDS: SeenSend[] = UNITS.map(({ unit, gas }, offset) => ({
+const overCap = (target: string) => (unit: string, gas: bigint): bigint => unit === target ? OVER_CAP : gas;
+const overCapError = (unit: string): string =>
+  `STACK_DEPLOY_GAS_OVER_CAP:unit=${unit}:estimate=${OVER_CAP}:cap=${EIP_7825_CAP}:chainId=${SEPOLIA}`;
+const names = (rows: readonly { unit: string }[]): string[] => rows.map(({ unit }) => unit);
+/** What was checked: estimate plus 20%, never above the cap. */
+const limitOf = (gas: bigint): bigint => gas * 12n / 10n > EIP_7825_CAP ? EIP_7825_CAP : gas * 12n / 10n;
+/** Each creation at the nonce its address was planned from, then the binding at the next one. */
+const CREATION_SENDS: SeenSend[] = CREATIONS.map(({ unit, gas }, offset) => ({
   unit,
   nonce: FIRST_NONCE + offset,
-  gasLimit: gas * 12n / 10n > EIP_7825_CAP ? EIP_7825_CAP : gas * 12n / 10n,
+  gasLimit: limitOf(gas),
   to: null,
 }));
+const BINDING_SEND: SeenSend = { unit: 'bindShareDepository', nonce: FIRST_NONCE + 7, gasLimit: limitOf(60_000n), to: planned(2) };
+/** The script also estimates its faucet token with the stack; the in-process deploy has none on Sepolia. */
+const SCRIPT_PREFLIGHT = names(UNITS.slice(0, 8));
 
 const deployInProcess = async (rpcUrl: string): Promise<void> => {
   const config = { mode: 'rpc' as const, chainId: SEPOLIA, rpcUrl };
@@ -247,34 +266,72 @@ const deployWithScript = async (rpcUrl: string): Promise<void> => {
 };
 
 test('the in-process RPC deploy refuses an over-cap unit before it sends anything', async () => {
-  const { rpcUrl, seen } = startChainDouble({ gasOf: overCapEntityRegistry });
-  await expect(deployInProcess(rpcUrl)).rejects.toThrow(OVER_CAP_ERROR);
-  expect(seen).toEqual({ estimates: UNIT_NAMES.slice(0, 3), sends: [], unanswered: [] });
+  const { rpcUrl, seen } = startChainDouble({ gasOf: overCap('EntityRegistry') });
+  await expect(deployInProcess(rpcUrl)).rejects.toThrow(overCapError('EntityRegistry'));
+  expect(seen).toEqual({ estimates: names(CREATIONS.slice(0, 3)), sends: [], unanswered: [] });
 });
 
 test('the Stack Manager deploy script refuses an over-cap unit before it sends anything', async () => {
-  const { rpcUrl, seen } = startChainDouble({ gasOf: overCapEntityRegistry });
-  await expect(deployWithScript(rpcUrl)).rejects.toThrow(OVER_CAP_ERROR);
-  expect(seen).toEqual({ estimates: UNIT_NAMES.slice(0, 3), sends: [], unanswered: [] });
+  const { rpcUrl, seen } = startChainDouble({ gasOf: overCap('EntityRegistry') });
+  await expect(deployWithScript(rpcUrl)).rejects.toThrow(overCapError('EntityRegistry'));
+  expect(seen).toEqual({ estimates: names(CREATIONS.slice(0, 3)), sends: [], unanswered: [] });
 }, 180_000);
 
-// The double stops answering after the seventh creation: binding the share
-// Depository is the first call that is not a creation, so its estimate fails.
-test('the in-process RPC deploy sends each creation with the gas limit and nonce the preflight checked', async () => {
+// Counterexample: the faucet token was estimated only when it was sent, after
+// seven creations and the binding had been paid for.
+test('the Stack Manager deploy script refuses an over-cap faucet token before it sends anything', async () => {
+  const { rpcUrl, seen } = startChainDouble({ gasOf: overCap('TestStablecoin') });
+  await expect(deployWithScript(rpcUrl)).rejects.toThrow(overCapError('TestStablecoin'));
+  expect(seen).toEqual({ estimates: SCRIPT_PREFLIGHT, sends: [], unanswered: [] });
+}, 180_000);
+
+// Both paths read the binding back right after it is mined, and the double
+// refuses that first read, so each run ends after exactly eight transactions.
+test('the in-process RPC deploy sends every transaction with a gas limit that was checked against the cap', async () => {
   const { rpcUrl, seen } = startChainDouble();
-  await expect(deployInProcess(rpcUrl)).rejects.toThrow('action="estimateGas"');
-  expect(seen.sends).toEqual(PLANNED_SENDS);
+  // Ethers reports the refused read as a call exception naming shareDepository().
+  await expect(deployInProcess(rpcUrl)).rejects.toThrow(/action="call"[^]*"data": "0x0bb18d3f"/);
+  expect(seen.sends).toEqual([...CREATION_SENDS, BINDING_SEND]);
   // Seven preflight estimates and the binding: no creation is estimated again at send time.
-  expect(seen.estimates).toEqual([...UNIT_NAMES, 'unknown']);
+  expect(seen.estimates).toEqual([...names(CREATIONS), 'bindShareDepository']);
   expect(seen.unanswered).toEqual([]);
 });
 
-test('the Stack Manager deploy script sends each creation with the gas limit and nonce the preflight checked', async () => {
+test('the Stack Manager deploy script sends every transaction with a gas limit that was checked against the cap', async () => {
   const { rpcUrl, seen } = startChainDouble();
-  await expect(deployWithScript(rpcUrl)).rejects.toThrow();
-  expect(seen.sends).toEqual(PLANNED_SENDS);
-  expect(seen.estimates).toEqual([...UNIT_NAMES, 'unknown']);
+  await expect(deployWithScript(rpcUrl)).rejects.toThrow(
+    /STACK_MANAGER_HARDHAT_DEPLOY_FAILED:exit=1[^]*TEST_CHAIN_STOPS_AT_FIRST_READ/,
+  );
+  expect(seen.sends).toEqual([...CREATION_SENDS, BINDING_SEND]);
+  expect(seen.estimates).toEqual([...SCRIPT_PREFLIGHT, 'bindShareDepository']);
   expect(seen.unanswered).toEqual([]);
+}, 180_000);
+
+// The binding cannot be estimated before the creations exist. It is refused by
+// name when its estimate arrives, and it is never broadcast.
+test('the in-process RPC deploy refuses an over-cap binding before it broadcasts it', async () => {
+  const { rpcUrl, seen } = startChainDouble({ gasOf: overCap('bindShareDepository') });
+  await expect(deployInProcess(rpcUrl)).rejects.toThrow(`J_GAS_ESTIMATE_OVER_CAP:estimate=${OVER_CAP}:cap=${EIP_7825_CAP}`);
+  expect(seen.sends).toEqual(CREATION_SENDS);
+});
+
+test('the Stack Manager deploy script refuses an over-cap binding before it broadcasts it', async () => {
+  const { rpcUrl, seen } = startChainDouble({ gasOf: overCap('bindShareDepository') });
+  await expect(deployWithScript(rpcUrl)).rejects.toThrow(
+    new RegExp(`STACK_MANAGER_HARDHAT_DEPLOY_FAILED:exit=1[^]*J_GAS_ESTIMATE_OVER_CAP:estimate=${OVER_CAP}:cap=${EIP_7825_CAP}`),
+  );
+  expect(seen.sends).toEqual(CREATION_SENDS);
+}, 180_000);
+
+test('both deploy paths name the missing latest block instead of failing on a null', async () => {
+  const inProcess = startChainDouble({ noLatestBlock: true });
+  await expect(deployInProcess(inProcess.rpcUrl)).rejects.toThrow('STACK_DEPLOY_LATEST_BLOCK_UNAVAILABLE');
+  expect(inProcess.seen.sends).toEqual([]);
+  const script = startChainDouble({ noLatestBlock: true });
+  await expect(deployWithScript(script.rpcUrl)).rejects.toThrow(
+    /STACK_MANAGER_HARDHAT_DEPLOY_FAILED:exit=1[^]*STACK_DEPLOY_LATEST_BLOCK_UNAVAILABLE/,
+  );
+  expect(script.seen.sends).toEqual([]);
 }, 180_000);
 
 // A transaction of the deployer that lands between two creations leaves the
@@ -282,7 +339,7 @@ test('the Stack Manager deploy script sends each creation with the gas limit and
 test('a refused creation stops the deploy at its pinned nonce', async () => {
   const { rpcUrl, seen } = startChainDouble({ refuseBroadcast: true });
   await expect(deployInProcess(rpcUrl)).rejects.toThrow('TEST_CHAIN_REFUSES_BROADCAST');
-  expect(seen.sends).toEqual(PLANNED_SENDS.slice(0, 1));
+  expect(seen.sends).toEqual(CREATION_SENDS.slice(0, 1));
 });
 
 test('the adapter refuses a chain whose eth_chainId is not the configured id, so the cap table is keyed by a verified id', async () => {

@@ -21,7 +21,7 @@ import {
   type RpcBatchSend,
   type RpcBatchResponse,
 } from '../rpc-utils';
-import { GAS_HEADROOM_BPS, applyGasHeadroom, gasLimitWithinCap, transactionGasCap } from '../chain-ids';
+import { GAS_HEADROOM_BPS, applyGasHeadroom, blockGasLimitOf, gasLimitWithinCap, transactionGasCap } from '../chain-ids';
 import type { JAdapterConfig } from '../types';
 import { resolveRpcFinalityDepth } from './rpc-finality';
 import { assertTronRpcHeaderBinding, parseNativeTronHeader } from '../operations/tron-authority';
@@ -358,13 +358,6 @@ export const createRpcChainIo = (
   };
   const readLatestBlockTimestamp = async (): Promise<number> =>
     parseBlockTimestamp((await readLatestBlock())['timestamp']);
-  const readBlockGasLimit = async (): Promise<bigint> => {
-    const raw = (await readLatestBlock())['gasLimit'];
-    if (typeof raw !== 'string' || !/^0x[0-9a-f]+$/i.test(raw)) {
-      throw new Error(`J_CHAIN_BLOCK_GAS_LIMIT_INVALID:${String(raw)}`);
-    }
-    return BigInt(raw);
-  };
   // config.chainId keys the cap table. createRpcAdapter refuses to build an
   // adapter unless eth_chainId of this provider equals it (readAndAssertRpcChainId),
   // and the block gas limit is read from the same provider at every estimate.
@@ -376,7 +369,7 @@ export const createRpcChainIo = (
     }
     return gasLimitWithinCap({
       estimate: estimated,
-      cap: transactionGasCap(config.chainId, await readBlockGasLimit()),
+      cap: transactionGasCap(config.chainId, blockGasLimitOf(await readLatestBlock())),
       headroomBps: settings.gasHeadroomBps,
       floor,
     });

@@ -9,6 +9,7 @@ const {
   describeDeployGas,
   preflightDeployGas,
 } = require('../../core/jurisdiction/adapter/stack-manager/artifacts.ts');
+const { gasLimitWithinCap, transactionGasCap } = require('../../core/jurisdiction/adapter/chain-ids.ts');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { dirname } = require('node:path');
 const { COURT_ARTIFACT, courtFactory, requireTokenList } = require('./deployment/prepare-court-deployment.cjs');
@@ -57,7 +58,7 @@ const deploymentEvidence = async (contract, address, label, plannedAddress = add
   };
 };
 
-const registerFoundationToken = async (ethers, entityRegistry, depository, token, privateKey, board, fees) => {
+const registerFoundationToken = async (ethers, entityRegistry, depository, token, privateKey, board, cappedSend) => {
   const listing = buildFoundationTokenListing(ethers, {
     chainId: (await entityRegistry.runner.provider.getNetwork()).chainId,
     entityRegistryAddress: await entityRegistry.getAddress(),
@@ -77,14 +78,10 @@ const registerFoundationToken = async (ethers, entityRegistry, depository, token
   if (actionHash.toLowerCase() !== listing.actionHash.toLowerCase()) {
     throw new Error(`FOUNDATION_ACTION_HASH_MISMATCH:${actionHash}:${listing.actionHash}`);
   }
+  const listingArgs = [depository, 0, token, 0, listing.hankoData, listing.actionNonce];
   const registration = await entityRegistry.foundationRegisterExternalToken(
-    depository,
-    0,
-    token,
-    0,
-    listing.hankoData,
-    listing.actionNonce,
-    fees,
+    ...listingArgs,
+    await cappedSend(fees => entityRegistry.foundationRegisterExternalToken.estimateGas(...listingArgs, fees)),
   );
   const receipt = await registration.wait();
   if (!receipt || receipt.status !== 1) throw new Error('FOUNDATION_TOKEN_REGISTRATION_RECEIPT_INVALID');
@@ -165,8 +162,19 @@ async function main() {
     unit,
     data: (await factory.getDeployTransaction(...args)).data,
   });
+  const latestBlockGasLimit = async () => {
+    const block = await ethers.provider.getBlock('latest');
+    if (!block) throw new Error('STACK_DEPLOY_LATEST_BLOCK_UNAVAILABLE');
+    return block.gasLimit;
+  };
+  // The test stablecoin is the last creation of the deployer (nonce +8), after
+  // the binding (+7). Its constructor reads no other unit, so it is estimated
+  // with the stack and an over-cap faucet token stops the deploy before the
+  // first creation is paid for.
+  const TestStablecoin = tokens[0].deployTestToken ? await ethers.getContractFactory('ERC20Mock') : null;
+  const stablecoinArgs = ['Tether USD Test', 'USDT', 6, ethers.parseUnits('1000000', 6)];
   const gasRows = await preflightDeployGas(
-    { chainId: Number(network.chainId), blockGasLimit: (await ethers.provider.getBlock('latest')).gasLimit },
+    { chainId: Number(network.chainId), blockGasLimit: await latestBlockGasLimit() },
     [
       await creation('Court', Account),
       await creation('HankoVerifier', HankoVerifier),
@@ -175,20 +183,37 @@ async function main() {
       await creation('DepositoryOps', DepositoryOps),
       await creation('HashLadderRegistry', HashLadderRegistry),
       await creation('Depository', Depository, planned(2), planned(3)),
+      ...(TestStablecoin ? [await creation('TestStablecoin', TestStablecoin, ...stablecoinArgs)] : []),
     ],
     data => deployer.estimateGas({ data }),
   );
   for (const row of gasRows) console.log(`   ${describeDeployGas(row)}`);
-  // Invariant: each creation is sent with the gas limit the preflight checked
-  // and the nonce its planned address was derived from. Nothing is estimated
-  // again, and a transaction of the deployer that lands in between makes the
-  // next pinned nonce stale, so the node refuses the send before a contract
-  // can appear at an address the others were not linked to.
-  const creationSend = async offset => ({
+  // Invariant: every transaction of this script leaves with a gas limit that
+  // is proven within the chain's cap, through one of the two functions below.
+  //
+  // A creation is sent with the gas limit the preflight checked and the nonce
+  // its planned address was derived from. Nothing is estimated again, and a
+  // transaction of the deployer that lands in between makes the next pinned
+  // nonce stale, so the node refuses the send before a contract can appear at
+  // an address the others were not linked to.
+  const creationSend = async (row, nonceOffset = row) => ({
     ...await transactionFees(),
-    gasLimit: gasRows[offset].gasLimit,
-    nonce: firstNonce + offset,
+    gasLimit: gasRows[row].gasLimit,
+    nonce: firstNonce + nonceOffset,
   });
+  // A call cannot be part of the preflight: its target has no code until the
+  // creations are mined, so the node can only estimate it now. It still never
+  // leaves above the cap: an over-cap estimate throws J_GAS_ESTIMATE_OVER_CAP
+  // here, before this transaction is broadcast.
+  const cappedSend = async (estimateWith, nonceOffset) => {
+    const fees = await transactionFees();
+    const cap = transactionGasCap(Number(network.chainId), await latestBlockGasLimit());
+    return {
+      ...fees,
+      gasLimit: gasLimitWithinCap({ estimate: await estimateWith(fees), cap }),
+      ...(nonceOffset === undefined ? {} : { nonce: firstNonce + nonceOffset }),
+    };
+  };
 
   // 1. Deploy Account library
   console.log('1️⃣ Deploying Account library...');
@@ -268,7 +293,7 @@ async function main() {
 
   const bindReceipt = await (await entityRegistry.bindShareDepository(
     depositoryAddr,
-    { ...await transactionFees(), nonce: firstNonce + 7 },
+    await cappedSend(fees => entityRegistry.bindShareDepository.estimateGas(depositoryAddr, fees), 7),
   )).wait();
   if (!bindReceipt || bindReceipt.status !== 1) {
     throw new Error('SHARE_DEPOSITORY_BINDING_RECEIPT_INVALID');
@@ -281,15 +306,8 @@ async function main() {
   // A public testnet may deploy its own USDT; mainnet must name the real one.
   let stablecoinDeployment;
   if (tokens[0].deployTestToken) {
-    const ERC20Mock = await ethers.getContractFactory('ERC20Mock');
-    const stablecoin = await ERC20Mock.deploy(
-      'Tether USD Test',
-      'USDT',
-      6,
-      ethers.parseUnits('1000000', 6),
-      // A presigned listing is scoped to planned(8), so this send keeps that nonce.
-      { ...await transactionFees(), nonce: firstNonce + 8 },
-    );
+    // A presigned listing is scoped to planned(8), so this send keeps that nonce.
+    const stablecoin = await TestStablecoin.deploy(...stablecoinArgs, await creationSend(7, 8));
     await stablecoin.waitForDeployment();
     tokens[0].address = await stablecoin.getAddress();
     stablecoinDeployment = await deploymentEvidence(stablecoin, tokens[0].address, 'TEST_STABLECOIN');
@@ -312,7 +330,7 @@ async function main() {
       address,
       foundationSignerKey,
       initialBoardSpec,
-      await transactionFees(),
+      cappedSend,
     ));
     const tokenId = Number((await depository.getTokensLength()) - 1n);
     if (tokenId !== index + 1) throw new Error(`LISTED_TOKEN_ID_MISMATCH:${symbol}:expected=${index + 1}:actual=${tokenId}`);

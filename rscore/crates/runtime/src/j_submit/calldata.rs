@@ -135,13 +135,22 @@ pub(super) fn call_gas_limit(
         .map(|v| v / U256::from(10_000_u32))
         .ok_or(JSubmitError::Transaction("gas-overflow"))?;
     let wanted = if calldata.starts_with(&dispute_call_selectors()[0]) {
-        // The encoder admits one finalization per batch, as TS does.
+        // TS `processBatchGasFloor`: every finalization that runs a transformer
+        // counts, and two of them cannot share one transaction.
         let batch = decode_process_batch_calldata(calldata)?.3;
-        match batch.dispute_finalizations.first() {
-            Some(row) if !row.final_proofbody.transformers.is_empty() => {
-                padded.max(CLAUSE_FINALIZATION_GAS.into())
+        let transformer_finalizations = batch
+            .dispute_finalizations
+            .iter()
+            .filter(|row| !row.final_proofbody.transformers.is_empty())
+            .count();
+        match transformer_finalizations {
+            0 => padded,
+            1 => padded.max(CLAUSE_FINALIZATION_GAS.into()),
+            _ => {
+                return Err(JSubmitError::Transaction(
+                    "transformer-finalization-batch-limit",
+                ));
             }
-            _ => padded,
         }
     } else {
         padded

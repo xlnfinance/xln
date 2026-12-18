@@ -245,6 +245,20 @@ const deployClauseEvaluator = async (
   state.clauseEvaluator = contract;
 };
 
+/**
+ * Overrides for a send that could not be part of the preflight: its target has
+ * no code until the creations are mined, so the node can only estimate it now.
+ * It still never leaves above the cap: an over-cap estimate throws
+ * J_GAS_ESTIMATE_OVER_CAP here, before this transaction is broadcast.
+ */
+const cappedOverrides = async (
+  chainIo: RpcChainIo,
+  estimate: () => Promise<bigint>,
+): Promise<{ gasLimit: bigint } & Awaited<ReturnType<RpcChainIo['buildFeeOverrides']>>> => ({
+  gasLimit: await chainIo.estimateGas(estimate),
+  ...await chainIo.buildFeeOverrides(),
+});
+
 const deployBootstrapTokens = async (
   config: JAdapterConfig,
   signer: Signer,
@@ -258,27 +272,42 @@ const deployBootstrapTokens = async (
   const tokens = defaultTokensForJurisdiction({ chainId: config.chainId });
   for (const token of tokens) {
     const supply = getDefaultTokenSupply(token.decimals);
-    const contract = await new ERC20Mock__factory(signer).deploy(token.name, token.symbol, token.decimals, supply);
+    const factory = new ERC20Mock__factory(signer);
+    const constructorArgs = [token.name, token.symbol, token.decimals, supply] as const;
+    const creation = await factory.getDeployTransaction(...constructorArgs);
+    const contract = await factory.deploy(
+      ...constructorArgs,
+      await cappedOverrides(chainIo, () => signer.estimateGas({ data: creation.data })),
+    );
     await contract.waitForDeployment();
     const tokenAddress = await contract.getAddress();
     await chainIo.waitForReceipt(
-      await contract.mint(addresses.depository, supply, await chainIo.buildFeeOverrides()),
+      await contract.mint(
+        addresses.depository,
+        supply,
+        await cappedOverrides(chainIo, () => contract.mint.estimateGas(addresses.depository, supply)),
+      ),
       `erc20.mint-to-depository.${token.symbol}`,
     );
     await chainIo.waitForReceipt(
-      await contract.approve(addresses.depository, TOKEN_REGISTRATION_AMOUNT, await chainIo.buildFeeOverrides()),
+      await contract.approve(
+        addresses.depository,
+        TOKEN_REGISTRATION_AMOUNT,
+        await cappedOverrides(chainIo, () => contract.approve.estimateGas(addresses.depository, TOKEN_REGISTRATION_AMOUNT)),
+      ),
       `erc20.approve.${token.symbol}`,
     );
+    const listing = {
+      entity: ethers.ZeroHash,
+      contractAddress: tokenAddress,
+      externalTokenId: 0,
+      tokenType: 0,
+      internalTokenId: 0,
+      amount: TOKEN_REGISTRATION_AMOUNT,
+    };
     const registration = await depository.adminRegisterExternalToken(
-      {
-        entity: ethers.ZeroHash,
-        contractAddress: tokenAddress,
-        externalTokenId: 0,
-        tokenType: 0,
-        internalTokenId: 0,
-        amount: TOKEN_REGISTRATION_AMOUNT,
-      },
-      await chainIo.buildFeeOverrides(),
+      listing,
+      await cappedOverrides(chainIo, () => depository.adminRegisterExternalToken.estimateGas(listing)),
     );
     await chainIo.waitForReceipt(registration, `depository.externalTokenToReserve.${token.symbol}`);
     const tokenId = (await depository.getTokensLength()) - 1n;
@@ -326,10 +355,11 @@ export const createRpcContractStack = async (
     await deployEntityRegistry(config, signer, addresses, state, plan);
     await deployClauseEvaluator(signer, addresses, state, plan);
     await deployDepository(signer, addresses, state, plan);
+    const registry = requireContract('entity_registry', state.entityRegistry);
     await chainIo.waitForReceipt(
-      await requireContract('entity_registry', state.entityRegistry).bindShareDepository(
+      await registry.bindShareDepository(
         addresses.depository,
-        await chainIo.buildFeeOverrides(),
+        await cappedOverrides(chainIo, () => registry.bindShareDepository.estimateGas(addresses.depository)),
       ),
       'entity-registry.bind-share-depository',
     );
