@@ -13,7 +13,13 @@ export const setCheckpointPeriod = (page: Page, frames: number) =>
     if (!debug || !env) throw new Error('PERSISTENCE_RUNTIME_UNAVAILABLE');
     if (!Number.isSafeInteger(period) || period < 1) throw new Error('PERSISTENCE_PERIOD_INVALID');
     const xln = await debug.xln();
-    if (!(await xln.waitForRuntimeWorkDrained(env, 5_000))) throw new Error('PERSISTENCE_DRAIN_TIMEOUT');
+    // A new wallet is still opening its hub accounts here, and that work takes as long as the CPU
+    // and its peers give it. The drain is late only when a whole window commits no Runtime frame.
+    let height = env.state.height;
+    while (!(await xln.waitForRuntimeWorkDrained(env, 5_000))) {
+      if (env.state.height === height) throw new Error('PERSISTENCE_DRAIN_TIMEOUT');
+      height = env.state.height;
+    }
     const storage = { ...env.runtimeConfig.storage, snapshotPeriodFrames: period };
     env.runtimeConfig = { ...env.runtimeConfig, storage };
     return storage.snapshotPeriodFrames;
