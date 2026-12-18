@@ -11,7 +11,7 @@ import {
 } from '../../protocol/boundary-validation';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/serialization';
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
-import { DISPUTE_GAS_CEILING, transactionGasCap } from '../../jurisdiction/adapter/chain-ids';
+import { DISPUTE_GAS_CEILING, gasLimitWithinCap, transactionGasCap } from '../../jurisdiction/adapter/chain-ids';
 import { computeAccountKey } from '../../jurisdiction/adapter/events/contract-codec';
 import { proofBodyPayments, proofBodyRevealDeadline } from '../../entity/tx/handlers/dispute/start-admission';
 import { decodeDisputeStarterInitialSecrets } from '../../entity/tx/j-events-htlc';
@@ -1618,6 +1618,31 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
   return true;
 };
 
+const plainCounterDisputeOverrides = async (
+  opened: OpenAppointment,
+  finalizationArg: Record<string, unknown>,
+): Promise<{ gasLimit: bigint } | null> => {
+  const { context, provider, depository, remedy } = opened;
+  if (context.signsForTron(remedy.chainId)) return null;
+  const estimateGas = (depository.watchtowerCounterDispute as unknown as {
+    estimateGas?: (...args: unknown[]) => Promise<bigint>;
+  }).estimateGas;
+  if (typeof estimateGas !== 'function') return null;
+  const cap = transactionGasCap(remedy.chainId, await readLatestBlockGasLimit(provider, context.rpcTimeoutMs));
+  const estimate = await withWatchtowerRpcTimeout(
+    estimateGas(
+      remedy.watchedEntityId,
+      finalizationArg,
+      remedy.lastResortWindowSeconds,
+      remedy.appointmentSequence,
+      remedy.ownerAuthorizationHanko,
+    ),
+    'WATCHTOWER_COUNTER_DISPUTE_ESTIMATE',
+    context.rpcTimeoutMs,
+  );
+  return { gasLimit: gasLimitWithinCap({ estimate, cap }) };
+};
+
 const submitCounterDisputeTx = async (opened: OpenAppointment): Promise<void> => {
   const { depository, disputeContext, remedy } = opened;
   // Solidity binds the counter-dispute to the side recorded in
@@ -1651,16 +1676,20 @@ const submitCounterDisputeTx = async (opened: OpenAppointment): Promise<void> =>
     startedByLeft: disputeContext.startedByLeft,
     cooperative: false as const,
   };
-  const sendCounterDispute = remedy.latestProof.finalProofbody.transformers.length > 0
+  const hasTransformers = remedy.latestProof.finalProofbody.transformers.length > 0;
+  const overrides = hasTransformers
+    ? { gasLimit: await counterDisputeGasLimit(opened) }
+    : await plainCounterDisputeOverrides(opened, finalizationArg);
+  // For transformer disputes, the opponent chooses up to 64 KiB of evidence and the estimator can take
+  // a cheap path, so the tower asks for the whole dispute budget, never more than the connected chain's cap.
+  const sendCounterDispute = overrides
     ? depository.watchtowerCounterDispute(
         remedy.watchedEntityId,
         finalizationArg,
         remedy.lastResortWindowSeconds,
         remedy.appointmentSequence,
         remedy.ownerAuthorizationHanko,
-        // The opponent chooses up to 64 KiB of evidence and the estimator can take a cheap path, so the
-        // tower asks for the whole dispute budget, never more than the connected chain's cap.
-        { gasLimit: await counterDisputeGasLimit(opened) },
+        overrides,
       )
     : depository.watchtowerCounterDispute(
         remedy.watchedEntityId,

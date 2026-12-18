@@ -388,7 +388,9 @@ fn every_transformer_finalization_counts_toward_the_batch_limit() {
     // Encoding itself also enforces the one-finalization section limit.
     assert_eq!(
         encode_j_batch(&batch_of(&[&clauses, &clauses])),
-        Err(JSubmitError::Batch("section-limit"))
+        Err(xln_rscore_entity_kernel::JBatchError::Batch(
+            "section-limit"
+        ))
     );
 }
 

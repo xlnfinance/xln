@@ -142,6 +142,9 @@ pub(super) fn call_gas_limit(
     headroom_bps: u32,
     cap: Option<U256>,
 ) -> Result<U256, JSubmitError> {
+    if headroom_bps < 10_000 {
+        return Err(JSubmitError::Transaction("gas-headroom-bps"));
+    }
     if let Some(cap) = cap {
         if estimated.is_zero() {
             return Err(JSubmitError::Transaction("gas-estimate"));
@@ -158,6 +161,13 @@ pub(super) fn call_gas_limit(
     let wanted = if calldata.starts_with(&dispute_call_selectors()[0]) {
         let batch = decode_process_batch_calldata(calldata)?.3;
         process_batch_gas_floor(&batch, padded)?
+    } else if calldata.starts_with(&dispute_call_selectors()[1]) {
+        let call = decode_watchtower_counter_dispute_calldata(calldata)?;
+        if call.proof.final_proofbody.transformers.is_empty() {
+            padded
+        } else {
+            padded.max(EIP_7825_GAS_CAP.into())
+        }
     } else {
         padded
     };

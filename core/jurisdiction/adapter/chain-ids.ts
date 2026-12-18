@@ -101,6 +101,9 @@ export const gasLimitWithinCap = (
   { estimate, cap, headroomBps = GAS_HEADROOM_BPS, floor = 0n }:
     Readonly<{ estimate: bigint; cap: bigint; headroomBps?: number; floor?: bigint }>,
 ): bigint => {
+  if (!Number.isInteger(headroomBps) || headroomBps < 10_000) {
+    throw new Error(`J_GAS_HEADROOM_INVALID:${headroomBps}`);
+  }
   if (estimate <= 0n) throw new Error(`J_GAS_ESTIMATE_INVALID:${estimate}`);
   if (estimate > cap) throw new Error(`J_GAS_ESTIMATE_OVER_CAP:estimate=${estimate}:cap=${cap}`);
   const padded = applyGasHeadroom(estimate, headroomBps);

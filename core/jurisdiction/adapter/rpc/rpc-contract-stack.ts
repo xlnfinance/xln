@@ -22,7 +22,7 @@ import {
   getDefaultTokenSupply,
 } from '../../machine/config/default-tokens';
 import { requireUsableContractAddress } from '../../machine/contract-address';
-import { DEV_CHAIN_IDS } from '../chain-ids';
+import { DEV_CHAIN_IDS, isTronChainId } from '../chain-ids';
 import type { RpcChainIo } from './rpc-chain-io';
 import { rpcLog } from '../rpc-public';
 import { encodeSingleSignerFoundationBoardPayload } from '../../../hanko/onchain-domain';
@@ -67,12 +67,20 @@ const requireContract = <T>(label: string, contract: T | undefined): T => {
   return contract;
 };
 
-/** The gas limit the preflight checked for one creation and the nonce that fixes its address. */
+/** The gas limit the preflight checked for one creation, the nonce that fixes its address, and the expected CREATE address. */
 type CreationSend = Readonly<{ gasLimit: bigint; nonce: number }>;
+type PlannedUnit = Readonly<{ unit: string; send: CreationSend; address: string }>;
 type StackDeployPlan = Readonly<Record<
   'account' | 'hankoVerifier' | 'entityRegistry' | 'clauseEvaluator' | 'depositoryOps' | 'hashLadderRegistry' | 'depository',
-  CreationSend
+  PlannedUnit
 >>;
+
+const assertPlannedAddress = (planned: PlannedUnit, actual: string): string => {
+  if (actual.toLowerCase() !== planned.address.toLowerCase()) {
+    throw new Error(`STACK_DEPLOY_ADDRESS_MISMATCH:${planned.unit}:expected=${planned.address}:actual=${actual}`);
+  }
+  return actual;
+};
 
 const deployAccount = async (
   signer: Signer,
@@ -80,9 +88,9 @@ const deployAccount = async (
   state: RpcContractStackState,
   plan: StackDeployPlan,
 ): Promise<void> => {
-  const contract = await new Court__factory(signer).deploy(plan.account);
+  const contract = await new Court__factory(signer).deploy(plan.account.send);
   await contract.waitForDeployment();
-  addresses.account = await contract.getAddress();
+  addresses.account = assertPlannedAddress(plan.account, await contract.getAddress());
   state.account = contract;
 };
 
@@ -130,6 +138,9 @@ const preflightStackDeployGas = async (
   provider: ethers.JsonRpcProvider,
   signer: Signer,
 ): Promise<StackDeployPlan> => {
+  if (config.mode === 'tron' || isTronChainId(config.chainId)) {
+    throw new Error(`STACK_DEPLOY_TRON_RPC_UNSUPPORTED:${config.chainId}`);
+  }
   const [from, nonce, block] = await Promise.all([
     signer.getAddress(),
     signer.getNonce('pending'),
@@ -165,10 +176,10 @@ const preflightStackDeployGas = async (
     data => signer.estimateGas({ data }),
   );
   rpcLog.info('contracts.deploy.gas_preflight', { chainId: config.chainId, units: rows.map(describeDeployGas) });
-  const send = (offset: number): CreationSend => {
+  const send = (offset: number): PlannedUnit => {
     const row = rows[offset];
     if (!row) throw new Error(`STACK_DEPLOY_PLAN_UNIT_MISSING:${offset}`);
-    return { gasLimit: row.gasLimit, nonce: nonce + offset };
+    return { unit: row.unit, send: { gasLimit: row.gasLimit, nonce: nonce + offset }, address: planned(offset) };
   };
   return {
     account: send(0),
@@ -188,14 +199,14 @@ const deployEntityRegistry = async (
   state: RpcContractStackState,
   plan: StackDeployPlan,
 ): Promise<void> => {
-  const verifier = await new HankoVerifier__factory(signer).deploy(plan.hankoVerifier);
+  const verifier = await new HankoVerifier__factory(signer).deploy(plan.hankoVerifier.send);
   await verifier.waitForDeployment();
-  const verifierAddress = await verifier.getAddress();
+  const verifierAddress = assertPlannedAddress(plan.hankoVerifier, await verifier.getAddress());
   const foundationRecipient = await signer.getAddress();
   const deployedContract = await entityRegistryFactory(signer, verifierAddress).deploy(
     foundationRecipient,
     encodeSingleSignerFoundationBoardPayload(foundationRecipient),
-    plan.entityRegistry,
+    plan.entityRegistry.send,
   );
   await deployedContract.waitForDeployment();
   const receipt = await deployedContract.deploymentTransaction()?.wait();
@@ -203,7 +214,7 @@ const deployEntityRegistry = async (
     throw new Error('ENTITY_REGISTRY_DEPLOYMENT_RECEIPT_MISSING');
   }
   state.entityRegistryDeploymentBlock = receipt.blockNumber;
-  addresses.entityRegistry = await deployedContract.getAddress();
+  addresses.entityRegistry = assertPlannedAddress(plan.entityRegistry, await deployedContract.getAddress());
   state.entityRegistry = EntityRegistry__factory.connect(addresses.entityRegistry, signer);
   rpcLog.debug('contracts.deploy.entity_registry', {
     chainId: config.chainId,
@@ -219,17 +230,17 @@ const deployDepository = async (
   state: RpcContractStackState,
   plan: StackDeployPlan,
 ): Promise<void> => {
-  const ops = await new DepositoryOps__factory(signer).deploy(plan.depositoryOps);
+  const ops = await new DepositoryOps__factory(signer).deploy(plan.depositoryOps.send);
   await ops.waitForDeployment();
-  const registry = await new HashLadderRegistry__factory(signer).deploy(plan.hashLadderRegistry);
+  const registry = await new HashLadderRegistry__factory(signer).deploy(plan.hashLadderRegistry.send);
   await registry.waitForDeployment();
   const contract = await depositoryFactory(signer, {
     account: addresses.account,
-    depositoryOps: await ops.getAddress(),
-    hashLadderRegistry: await registry.getAddress(),
-  }).deploy(addresses.entityRegistry, addresses.clauseEvaluator, plan.depository);
+    depositoryOps: assertPlannedAddress(plan.depositoryOps, await ops.getAddress()),
+    hashLadderRegistry: assertPlannedAddress(plan.hashLadderRegistry, await registry.getAddress()),
+  }).deploy(addresses.entityRegistry, addresses.clauseEvaluator, plan.depository.send);
   await contract.waitForDeployment();
-  addresses.depository = await contract.getAddress();
+  addresses.depository = assertPlannedAddress(plan.depository, await contract.getAddress());
   state.depository = Depository__factory.connect(addresses.depository, signer);
 };
 
@@ -239,9 +250,9 @@ const deployClauseEvaluator = async (
   state: RpcContractStackState,
   plan: StackDeployPlan,
 ): Promise<void> => {
-  const contract = await new ClauseEvaluator__factory(signer).deploy(plan.clauseEvaluator);
+  const contract = await new ClauseEvaluator__factory(signer).deploy(plan.clauseEvaluator.send);
   await contract.waitForDeployment();
-  addresses.clauseEvaluator = await contract.getAddress();
+  addresses.clauseEvaluator = assertPlannedAddress(plan.clauseEvaluator, await contract.getAddress());
   state.clauseEvaluator = contract;
 };
 
