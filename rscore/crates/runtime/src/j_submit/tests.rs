@@ -217,9 +217,10 @@ fn the_transaction_gas_cap_is_the_typescript_table() {
         (4_217, 500_000_000, 30_000_000),
         (42_431, 500_000_000, 30_000_000),
         (391_337, 6_000_000, 6_000_000),
-        // An unlisted chain is held to EIP-7825, and no cap exceeds the block.
-        (31_337, 60_000_000, 16_777_216),
+        // An unlisted chain is held to its block and to nothing lower.
+        (31_337, 60_000_000, 60_000_000),
         (31_337, 8_000_000, 8_000_000),
+        (137, 30_000_000, 30_000_000),
         (1, 5_000_000, 5_000_000),
     ] {
         assert_eq!(
@@ -252,6 +253,7 @@ fn a_call_asks_for_the_gas_limit_typescript_asks_for() {
     let tempo = (42_431, 500_000_000);
     let xlnc = (391_337, 6_000_000);
     let small_block = (31_337, 8_000_000);
+    let polygon = (137, 30_000_000);
     // (finalization, chain, estimate, EVM limit at 20% headroom, TRON limit)
     for (finalization, (chain_id, block), estimated, evm, tron) in [
         (
@@ -284,6 +286,10 @@ fn a_call_asks_for_the_gas_limit_typescript_asks_for() {
         (Some(&plain), tempo, 20_000_000, Ok(24_000_000), 24_000_000),
         (Some(&plain), tempo, 26_000_000, Ok(30_000_000), 31_200_000),
         (Some(&plain), tempo, 31_000_000, over_cap(), 37_200_000),
+        // No rule is assumed for an unlisted chain: a 20M dispute fits a 30M block.
+        (Some(&plain), polygon, 20_000_000, Ok(24_000_000), 24_000_000),
+        (Some(&plain), polygon, 26_000_000, Ok(30_000_000), 31_200_000),
+        (Some(&plain), polygon, 30_000_001, over_cap(), 36_000_001),
         // An ordinary batch is capped too: 5.2M + 20% does not fit a 6M XLNC block.
         (None, xlnc, 5_200_000, Ok(6_000_000), 6_240_000),
         (None, xlnc, 4_000_000, Ok(4_800_000), 4_800_000),

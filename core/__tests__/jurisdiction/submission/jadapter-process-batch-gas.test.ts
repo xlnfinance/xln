@@ -97,7 +97,12 @@ describe('processBatch gas limit', () => {
     const xlnc = transactionGasCap(XLNC_CHAIN_ID, 6_000_000n);
     expect(() => gasLimitWithinCap({ estimate: 7_000_000n, cap: xlnc })).toThrow('cap=6000000');
     expect(transactionGasCap(31337, 8_000_000n)).toBe(8_000_000n);
-    expect(transactionGasCap(31337, 60_000_000n)).toBe(ETHEREUM_CAP);
+    // No rule is assumed for a chain that published none: a 20M dispute response fits a 30M block.
+    const polygon = transactionGasCap(137, 30_000_000n);
+    expect(polygon).toBe(30_000_000n);
+    expect(gasLimitWithinCap({ estimate: 20_000_000n, cap: polygon, headroomBps: HEADROOM })).toBe(24_000_000n);
+    expect(() => gasLimitWithinCap({ estimate: 30_000_001n, cap: polygon })).toThrow('cap=30000000');
+    expect(transactionGasCap(31337, 60_000_000n)).toBe(60_000_000n);
     expect(() => transactionGasCap(31337, 0n)).toThrow('J_BLOCK_GAS_LIMIT_INVALID:0');
   });
 

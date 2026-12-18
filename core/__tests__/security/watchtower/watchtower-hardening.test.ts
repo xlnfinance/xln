@@ -297,8 +297,9 @@ describe('Watchtower hardening', () => {
     }
   });
 
-  // Counterexample: an unlisted chain with an 8M block. The published default cap is 16,777,216, and a
-  // counter-dispute asking for that much can never be included there.
+  // Counterexample: a chain with an 8M block. The dispute budget is 16,777,216, and a counter-dispute
+  // asking for that much can never be included there. On a larger block the tower asks for the budget,
+  // not for the whole block: the balance it must hold is gas limit times fee.
   test.each([
     [8_000_000n, 8_000_000n],
     [60_000_000n, 16_777_216n],

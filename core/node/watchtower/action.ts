@@ -11,7 +11,7 @@ import {
 } from '../../protocol/boundary-validation';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/serialization';
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
-import { transactionGasCap } from '../../jurisdiction/adapter/chain-ids';
+import { DISPUTE_GAS_CEILING, transactionGasCap } from '../../jurisdiction/adapter/chain-ids';
 import { computeAccountKey } from '../../jurisdiction/adapter/events/contract-codec';
 import { proofBodyPayments, proofBodyRevealDeadline } from '../../entity/tx/handlers/dispute/start-admission';
 import { decodeDisputeStarterInitialSecrets } from '../../entity/tx/j-events-htlc';
@@ -688,6 +688,12 @@ const readLatestBlockGasLimit = async (
     throw new Error('WATCHTOWER_PROVIDER_BLOCK_GAS_LIMIT_INVALID');
   }
   return BigInt(gasLimit);
+};
+
+const counterDisputeGasLimit = async ({ context, provider, remedy }: OpenAppointment): Promise<bigint> => {
+  if (context.signsForTron(remedy.chainId)) return DISPUTE_GAS_CEILING;
+  const cap = transactionGasCap(remedy.chainId, await readLatestBlockGasLimit(provider, context.rpcTimeoutMs));
+  return cap < DISPUTE_GAS_CEILING ? cap : DISPUTE_GAS_CEILING;
 };
 
 /** A broadcast tx stays 'pending' until mined with a non-zero block and non-revert status. */
@@ -1652,13 +1658,9 @@ const submitCounterDisputeTx = async (opened: OpenAppointment): Promise<void> =>
         remedy.lastResortWindowSeconds,
         remedy.appointmentSequence,
         remedy.ownerAuthorizationHanko,
-        // The opponent chooses up to 64 KiB of evidence, so only the network cap is safe here.
-        // The cap is bounded by the latest block of the connected chain; TRON spends energy instead.
-        {
-          gasLimit: opened.context.signsForTron(remedy.chainId)
-            ? transactionGasCap(remedy.chainId)
-            : transactionGasCap(remedy.chainId, await readLatestBlockGasLimit(opened.provider, opened.context.rpcTimeoutMs)),
-        },
+        // The opponent chooses up to 64 KiB of evidence and the estimator can take a cheap path, so the
+        // tower asks for the whole dispute budget, never more than the connected chain's cap.
+        { gasLimit: await counterDisputeGasLimit(opened) },
       )
     : depository.watchtowerCounterDispute(
         remedy.watchedEntityId,

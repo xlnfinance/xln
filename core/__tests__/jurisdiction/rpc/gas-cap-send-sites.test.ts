@@ -208,8 +208,10 @@ describe('the broadcast guard', () => {
     [1, 60_000_000n, 16_777_216n],
     [42431, 500_000_000n, 30_000_000n],
     [391337, 6_000_000n, 6_000_000n],
-    // Counterexample: an unlisted chain whose block is smaller than the published default.
+    // An unlisted chain is held to its block.
     [31337, 8_000_000n, 8_000_000n],
+    // No rule is assumed for a chain that published none: 20M and 30M fit a 30M block.
+    [137, 30_000_000n, 30_000_000n],
   ] as const)('on chain %s with a %s gas block, a transaction over %s gas is refused before the node sees it', async (chainId, block, cap) => {
     const wallet = guardedWallet(chainId, block);
     try {

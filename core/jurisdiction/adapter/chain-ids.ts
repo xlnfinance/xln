@@ -34,20 +34,29 @@ export const TRANSACTION_GAS_CAPS: ReadonlyMap<number, bigint> = new Map([
 ]);
 
 /**
- * Invariant: no transaction asks for more gas than this. A listed chain uses
- * its published rule. An unlisted chain is held to EIP-7825: the smallest
- * published rule, and the one Account admission sizes a dispute for
- * (DisputeGasAdmission.t.sol). The cap never exceeds the gas limit of the
- * latest block, which every EVM sender reads from the chain it is connected
- * to. Only a native TRON sender passes none: it spends energy under its own
- * fee limit, and the gas field of a TRON JSON-RPC block does not bound a call.
+ * Invariant: no transaction asks for more gas than this, and the table holds
+ * only caps that are confirmed. A listed chain is held to its published rule
+ * or to the latest block, whichever is smaller. An unlisted chain is held to
+ * the gas limit of its latest block and to nothing lower: no rule is assumed
+ * for a chain that has not published one.
+ * Counterexample: Polygon has a 30M block and no per-transaction rule. Holding
+ * it to EIP-7825 refused a 20M dispute response that the chain would execute.
+ * Every sender reads the block from the chain it is connected to.
  */
-export const transactionGasCap = (chainId: number, blockGasLimit?: bigint): bigint => {
-  const published = TRANSACTION_GAS_CAPS.get(chainId) ?? EIP_7825_GAS_CAP;
-  if (blockGasLimit === undefined) return published;
+export const transactionGasCap = (chainId: number, blockGasLimit: bigint): bigint => {
   if (blockGasLimit <= 0n) throw new Error(`J_BLOCK_GAS_LIMIT_INVALID:${blockGasLimit}`);
-  return blockGasLimit < published ? blockGasLimit : published;
+  const published = TRANSACTION_GAS_CAPS.get(chainId);
+  return published !== undefined && published < blockGasLimit ? published : blockGasLimit;
 };
+
+/**
+ * The most gas a watchtower asks for a transformer counter-dispute: the size
+ * Account admission bounds a dispute to (DisputeGasAdmission.t.sol). It is a
+ * budget of the protocol, not a rule of any chain, so the chain's own cap
+ * still applies on top of it. Native TRON requests it as energy under the
+ * signer's fee limit.
+ */
+export const DISPUTE_GAS_CEILING = EIP_7825_GAS_CAP;
 
 /** The gas limit field of a raw eth_getBlockByNumber answer; a block that reports none cannot bound a transaction. */
 export const blockGasLimitOf = (block: unknown): bigint => {

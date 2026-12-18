@@ -46,15 +46,19 @@ test('deploy preflight refuses a unit over the cap and names it', () => {
   expect(() => checkDeployGas(XLNC, [{ unit: 'Depository', gas: 0n }])).toThrow('STACK_DEPLOY_GAS_ESTIMATE_INVALID');
 });
 
-test('an unlisted chain gets one cap for deploys and disputes, and no cap exceeds the block', () => {
+// Counterexample: Polygon (30M block, no published rule) was held to EIP-7825 and a 20M send was refused.
+test('an unlisted chain is held to its block gas limit and to nothing lower, for deploys and disputes', () => {
   const unlisted = 31_337;
-  expect(transactionGasCap(unlisted, 60_000_000n)).toBe(16_777_216n);
+  expect(transactionGasCap(unlisted, 60_000_000n)).toBe(60_000_000n);
+  expect(transactionGasCap(137, 30_000_000n)).toBe(30_000_000n);
+  expect(checkDeployGas({ chainId: 137, blockGasLimit: 30_000_000n }, [{ unit: 'Court', gas: 20_000_000n }])[0]?.gasLimit)
+    .toBe(24_000_000n);
   expect(transactionGasCap(unlisted, 5_000_000n)).toBe(5_000_000n);
   expect(transactionGasCap(42431, 500_000_000n)).toBe(30_000_000n);
-  expect(checkDeployGas({ chainId: unlisted, blockGasLimit: 60_000_000n }, [{ unit: 'Court', gas: 16_777_216n }])[0]?.cap)
+  expect(checkDeployGas({ chainId: unlisted, blockGasLimit: 60_000_000n }, [{ unit: 'Court', gas: 60_000_000n }])[0]?.cap)
     .toBe(transactionGasCap(unlisted, 60_000_000n));
-  expect(() => checkDeployGas({ chainId: unlisted, blockGasLimit: 60_000_000n }, [{ unit: 'Court', gas: 16_777_217n }]))
-    .toThrow('STACK_DEPLOY_GAS_OVER_CAP:unit=Court:estimate=16777217:cap=16777216:chainId=31337');
+  expect(() => checkDeployGas({ chainId: unlisted, blockGasLimit: 60_000_000n }, [{ unit: 'Court', gas: 60_000_001n }]))
+    .toThrow('STACK_DEPLOY_GAS_OVER_CAP:unit=Court:estimate=60000001:cap=60000000:chainId=31337');
   expect(() => checkDeployGas({ chainId: 1, blockGasLimit: 5_000_000n }, [{ unit: 'Court', gas: 5_262_464n }]))
     .toThrow('cap=5000000');
   expect(() => checkDeployGas({ chainId: unlisted, blockGasLimit: 0n }, []))

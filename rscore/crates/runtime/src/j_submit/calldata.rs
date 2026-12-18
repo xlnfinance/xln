@@ -90,9 +90,13 @@ pub fn decode_process_batch_calldata(
     Ok((encoded.clone(), hanko.clone(), *nonce, batch))
 }
 
-/// TS `transactionGasCap`: the same table and rule. A listed chain uses its
-/// published rule, an unlisted chain EIP-7825, and the cap never exceeds the
-/// gas limit of the latest block of the connected chain.
+/// TS `transactionGasCap`: the same table and rule.
+/// Invariant: the table holds only caps that are confirmed. A listed chain is
+/// held to its published rule or to the latest block, whichever is smaller. An
+/// unlisted chain is held to the gas limit of its latest block and to nothing
+/// lower: no rule is assumed for a chain that has not published one.
+/// Counterexample: Polygon has a 30M block and no per-transaction rule; holding
+/// it to EIP-7825 refused a 20M dispute response the chain would execute.
 pub(super) fn transaction_gas_cap(
     chain_id: u64,
     block_gas_limit: U256,
@@ -105,7 +109,7 @@ pub(super) fn transaction_gas_cap(
         1 | 11_155_111 | 8_453 | 84_532 | 56 => EIP_7825_GAS_CAP,
         4_217 | 42_431 => TEMPO_GAS_CAP,
         391_337 => XLNC_GAS_CAP,
-        _ => EIP_7825_GAS_CAP,
+        _ => return Ok(block_gas_limit),
     };
     Ok(block_gas_limit.min(published.into()))
 }

@@ -360,11 +360,14 @@ const executeBatchSubmission = async (
     depositoryAddress: await context.stack.getDepositoryAddress(),
   });
   try {
+    // A batch with two transformer finalizations is refused here, outside the
+    // simulation: it is a fact of the batch, not an answer of the RPC.
+    const gasFloor = processBatchGasFloor(plan.batch);
     let gasLimit: bigint;
     try {
       gasLimit = await context.chainIo.estimateGas(
         () => depository.processBatch.estimateGas(plan.normalizedEntityId, data.encodedBatch, hankoData, entityNonce),
-        processBatchGasFloor(plan.batch),
+        gasFloor,
       );
     } catch (error) {
       return await reconcileFailure(simulationFailure(error), hasNoActiveDisputeSelector(error));
