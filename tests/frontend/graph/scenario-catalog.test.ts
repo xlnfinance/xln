@@ -14,7 +14,7 @@ describe('canonical scenario catalog', () => {
       'rebalance', 'lock-ahb', 'htlc-lazy', 'ahb', 'swap', 'settle', 'htlc-4hop',
       'grid', 'swap-market', 'multi-sig', 'rapid-fire',
       'settle-rebalance', 'processbatch', 'dispute-lifecycle', 'bank-default',
-      'dispute-transformer', 'cross-j', 'mm-mesh',
+      'dispute-transformer', 'live-registration', 'cross-j', 'mm-mesh',
     ]);
 
     for (const scenario of SCENARIOS) {

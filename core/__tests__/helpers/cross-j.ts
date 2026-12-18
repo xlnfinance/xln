@@ -40,6 +40,20 @@ export const makeJurisdiction = (name: string, chainId: number, depByte: string,
   blockTimeMs: 1_000,
   depositoryAddress: addr(depByte),
   entityRegistryAddress: addr(epByte),
+});
+
+/**
+ * The same stack with the development catalog's reference rows. The recorded
+ * TS/Rust vectors are built from `makeJurisdiction` and carry no rows; a test
+ * that expects a USD-priced rule (hub rebalance policy) asks for them here.
+ */
+export const makeAnchoredJurisdiction = (
+  name: string,
+  chainId: number,
+  depByte: string,
+  epByte: string,
+): JurisdictionConfig => ({
+  ...makeJurisdiction(name, chainId, depByte, epByte),
   usdReferenceTokens: catalogUsdReferenceTokens,
 });
 
