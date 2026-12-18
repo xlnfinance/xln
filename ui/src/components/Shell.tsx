@@ -122,7 +122,7 @@ export function Shell({ children, layout: Layout }: {
               <Link className="btn" to="/ownership">Connect devices</Link>
             </div>
           </section>
-        ) : (boardReady && contentMounted) || showContent ? children : null}
+        ) : contentMounted || showContent ? children : null}
       </div>
       {!assets.ready ? (
         <section

@@ -725,6 +725,8 @@ describe('wallet P1 regressions', () => {
     }
     const shell = readFileSync('ui/src/components/Shell.tsx', 'utf8');
     expect(shell).toContain('<div hidden={!showContent} inert={!showContent}');
+    // An entity switch passes through a frame of the previous board; the hidden flow must keep its draft.
+    expect(shell).toContain(') : contentMounted || showContent ? children : null}');
 
     const repay = readFileSync('ui/src/components/LendingRepay.tsx', 'utf8');
     expect(repay).toContain("tokenMetadataVerified ? meta.symbol : `Token #${loan.tokenId}`");
