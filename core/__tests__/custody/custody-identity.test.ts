@@ -389,6 +389,7 @@ test('I2: the seed file is one regular file of this user with mode 600, checked 
   expect(refusal(() => symlinkSync(target, seedFile))).toBe(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:symlink`);
   expect(refusal(() => symlinkSync(join(dir, 'nowhere'), seedFile))).toBe(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:symlink`);
   expect(refusal(() => { file(0o600)(); writeFileSync(seedFile, `${seedA.slice(2)}\n`); })).toBe(`CUSTODY_SEED_FILE_INVALID:${seedFile}`);
+  expect(refusal(() => { file(0o600)(); writeFileSync(seedFile, `${seedA.slice(0, 32)}\n${seedA.slice(32)}\n`); })).toBe(`CUSTODY_SEED_FILE_INVALID:${seedFile}`);
 });
 
 test('I2: the orchestrator itself, started by hand with NODE_ENV unset and no flag, stops on a Custody seed in its environment', () => {
@@ -492,10 +493,13 @@ test('I1: the service started directly never creates a ledger and never gives on
 
   // An empty ledger and a ledger that already served users: neither takes the entity this start names.
   const users = (store: CustodyStore) => store.openWalletSession(`0x${'11'.repeat(20)}`, 'session-token');
-  for (const [name, fill] of [['empty', () => {}], ['users', users]] as const) {
+  for (const [name, fill, expected] of [
+    ['empty', () => {}, 'LEDGER_NOT_BOUND:custody_entity'],
+    ['users', users, 'CUSTODY_LEDGER_UNPINNED:tables=sessions,wallet_owners'],
+  ] as const) {
     const dbRoot = ledger(join(root, name), fill);
     const refused = startServiceDirectly(join(dbRoot, 'custody.sqlite'));
-    expect(refused.stderr.toString()).toContain('LEDGER_NOT_BOUND:custody_entity');
+    expect(refused.stderr.toString()).toContain(expected);
     expect(refused.exitCode).toBe(1);
     expect(pinOnDisk(dbRoot)).toBeUndefined();
   }

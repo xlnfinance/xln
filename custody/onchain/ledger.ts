@@ -60,13 +60,12 @@ export function assignSignedReserve(store: CustodyStore, deposit: VerifiedReserv
           throw new Error('CUSTODY_RESERVE_ALREADY_ASSIGNED');
         return false;
       }
-      if (
-        existing.attribution_hanko !== null &&
-        (existing.attribution_hanko !== hanko || existing.description !== description)
-      )
+      if (existing.attribution_hanko !== null && existing.description !== description)
         throw new Error('CUSTODY_RESERVE_ALREADY_ASSIGNED');
       // Persist the verified payer intent before the owner check so operators
       // see who the transfer was tagged for even if that account does not exist yet.
+      // Compare description (which binds userId), not raw hanko bytes, so a
+      // re-signed valid proof for the same intent stays idempotent.
       if (existing.attribution_hanko === null)
         store.db.run('UPDATE deposits SET description=?,attribution_hanko=? WHERE event_key=?', [
           description,

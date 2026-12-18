@@ -130,13 +130,13 @@ const daemon = new DaemonRpcClient(
 // names. Every custody-mode start, the browser test included, goes through `startCustodySupport`.
 if (simulation) mkdirSync(dirname(config.dbPath), { recursive: true });
 else if (!existsSync(config.dbPath)) throw new Error(`CUSTODY_LEDGER_MISSING:path=${config.dbPath}: the orchestrator creates and pins the ledger`);
-const ledgerLock = claimLedger(config.dbPath);
 if (!simulation) {
   assertPinnedCustodyLedger(
     config.dbPath,
     custodyEntityPin(CUSTODY_JURISDICTION, CUSTODY_ENTITY_ID, daemon.ownerRuntimeId!),
   );
 }
+const ledgerLock = claimLedger(config.dbPath);
 const store = new CustodyStore(config.dbPath, { create: simulation });
 if (!simulation)
   store.requireBound(CUSTODY_ENTITY_PIN_KEY, custodyEntityPin(CUSTODY_JURISDICTION, CUSTODY_ENTITY_ID, daemon.ownerRuntimeId!));

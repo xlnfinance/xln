@@ -108,7 +108,7 @@ export const readSeedFile = (seedFile: string): string | null => {
       : (stat.mode & 0o7777) !== 0o600 ? `mode=${(stat.mode & 0o7777).toString(8)}`
       : null;
     if (unsafe) throw new Error(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:${unsafe}`);
-    const seed = readFileSync(descriptor, 'utf8').replace(/[\r\n]/g, '');
+    const seed = readFileSync(descriptor, 'utf8').replace(/\r?\n$/, '');
     if (!/^[0-9a-fA-F]{64}$/.test(seed)) throw new Error(`CUSTODY_SEED_FILE_INVALID:${seedFile}`);
     return seed;
   } finally {
