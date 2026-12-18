@@ -16,7 +16,8 @@ import type { JBatch } from '../machine/batch';
 import { type AuthenticatedReceiptRange, type ReceiptReadProfile } from './receipt-root';
 import { type RpcBatchResponse } from './rpc-utils';
 import { applyJBlockHeadersIngressTransform } from './watcher';
-import type { JAdapterMode } from './types';
+import { disputeTransactionGasCap } from './chain-ids';
+import type { JAdapterConfig } from './types';
 
 /**
  * A signed transformer is the dispute program, so finalization forwards every
@@ -31,7 +32,11 @@ export const PROCESS_BATCH_TRANSFORMER_GAS_LIMIT = BigInt(BLOCKCHAIN.PROCESS_BAT
  * the admission budget is still submitted: refusing it would lock the Account.
  * Only the network's own transaction cap limits it, and preflight decides there.
  */
-export const resolveProcessBatchGasLimit = (estimatedGasLimit: bigint, batch: JBatch, mode: JAdapterMode): bigint => {
+export const resolveProcessBatchGasLimit = (
+  estimatedGasLimit: bigint,
+  batch: JBatch,
+  { mode, chainId }: Pick<JAdapterConfig, 'mode' | 'chainId'>,
+): bigint => {
   const transformerFinalizationCount =
     batch.disputeFinalizations.filter(finalization => finalization.finalProofbody.transformers.length > 0).length;
   if (transformerFinalizationCount > 1) {
@@ -42,7 +47,7 @@ export const resolveProcessBatchGasLimit = (estimatedGasLimit: bigint, batch: JB
     : estimatedGasLimit;
   const hasDispute =
     batch.disputeStarts.length + batch.counterDisputes.length + batch.disputeFinalizations.length > 0;
-  const networkCap = BigInt(BLOCKCHAIN.TRANSACTION_GAS_LIMIT);
+  const networkCap = disputeTransactionGasCap(chainId);
   return mode !== 'tron' && hasDispute && required > networkCap ? networkCap : required;
 };
 

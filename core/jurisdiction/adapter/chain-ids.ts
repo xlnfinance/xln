@@ -9,6 +9,38 @@ export const XLNC_RPC_PORTS = [19451, 19452, 19453, 19454, 19455] as const;
 export const isXlncLocalRpc = (url: string): boolean =>
   XLNC_RPC_PORTS.some(port => url === `http://127.0.0.1:${port}` || url === `http://127.0.0.1:${port}/`);
 
+const EIP_7825_GAS_CAP = 1n << 24n;
+const TEMPO_GAS_CAP = 30_000_000n;
+
+/**
+ * The most gas one transaction may request, by chain id. Every entry cites the
+ * rule that sets it. A chain is absent when no primary source confirms a cap
+ * that is live there (Arbitrum and Polygon: only proposals were found).
+ */
+export const TRANSACTION_GAS_CAPS: ReadonlyMap<number, bigint> = new Map([
+  // Ethereum mainnet and Sepolia: https://eips.ethereum.org/EIPS/eip-7825
+  [1, EIP_7825_GAS_CAP],
+  [11155111, EIP_7825_GAS_CAP],
+  // Base mainnet and Sepolia: https://docs.base.org/base-chain/specs/upgrades/azul/exec-engine
+  [8453, EIP_7825_GAS_CAP],
+  [84532, EIP_7825_GAS_CAP],
+  // BNB Smart Chain (BEP-652): https://docs.bnbchain.org/announce/mendel-bsc/
+  [56, EIP_7825_GAS_CAP],
+  // Tempo mainnet and Moderato (TIP-1010): https://tips.sh/1010
+  [4217, TEMPO_GAS_CAP],
+  [42431, TEMPO_GAS_CAP],
+  // XLNC has no separate rule: one transaction may fill the genesis block limit (tools/xlnc/network.ts).
+  [XLNC_CHAIN_ID, BigInt(XLNC_GAS_LIMIT)],
+]);
+
+/**
+ * Gas a dispute transaction may request. Account admission sizes a dispute for
+ * Ethereum's cap (DisputeGasAdmission.t.sol), so a chain without an entry is
+ * asked for no more than that.
+ */
+export const disputeTransactionGasCap = (chainId: number): bigint =>
+  TRANSACTION_GAS_CAPS.get(chainId) ?? EIP_7825_GAS_CAP;
+
 /** Local EVM chains where development-only contract methods are allowed. */
 export const DEV_CHAIN_IDS = new Set<number>([31337, 31338]);
 

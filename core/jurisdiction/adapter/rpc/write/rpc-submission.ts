@@ -368,11 +368,7 @@ const executeBatchSubmission = async (
     } catch (error) {
       return await reconcileFailure(simulationFailure(error), hasNoActiveDisputeSelector(error));
     }
-    const gasLimit = resolveProcessBatchGasLimit(
-      estimatedGas,
-      plan.batch,
-      context.config.mode,
-    );
+    const gasLimit = resolveProcessBatchGasLimit(estimatedGas, plan.batch, context.config);
     const preflightFailure = await preflightProcessBatch({
       depository,
       entityId: plan.normalizedEntityId,

@@ -242,9 +242,6 @@ export const BLOCKCHAIN = {
   /** Gas one signed Account body may cost at finalization; bounds Account admission. */
   PROCESS_BATCH_GAS_LIMIT: 5_000_000,
 
-  /** EIP-7825: Ethereum rejects a transaction that asks for more gas than this. */
-  TRANSACTION_GAS_LIMIT: 16_777_216,
-
   /** Block confirmations before trusting J-event */
   CONFIRMATION_BLOCKS: 12, // ~3 minutes on Ethereum
 

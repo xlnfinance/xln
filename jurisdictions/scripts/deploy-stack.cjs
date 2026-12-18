@@ -3,7 +3,12 @@
  * Usage: bunx hardhat run scripts/deploy-stack.cjs --network localhost
  */
 
-const { STACK_ARTIFACTS, checkRuntimeSize } = require('../../core/jurisdiction/adapter/stack-manager/artifacts.ts');
+const {
+  STACK_ARTIFACTS,
+  checkRuntimeSize,
+  describeDeployGas,
+  preflightDeployGas,
+} = require('../../core/jurisdiction/adapter/stack-manager/artifacts.ts');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { dirname } = require('node:path');
 const { COURT_ARTIFACT, courtFactory, requireTokenList } = require('./deployment/prepare-court-deployment.cjs');
@@ -33,7 +38,12 @@ const resolveFoundationSignerKey = (ethers, deployerAddress) => {
   throw new Error(`FOUNDATION_SIGNER_KEY_UNAVAILABLE:${deployerAddress}`);
 };
 
-const deploymentEvidence = async (contract, address, label) => {
+// The preflight linked and estimated against the CREATE address of each unit,
+// so a unit that lands anywhere else must stop the deployment.
+const deploymentEvidence = async (contract, address, label, plannedAddress = address) => {
+  if (address !== plannedAddress) {
+    throw new Error(`${label}_ADDRESS_UNPLANNED:planned=${plannedAddress}:actual=${address}`);
+  }
   const transaction = contract.deploymentTransaction();
   if (!transaction) throw new Error(`${label}_DEPLOYMENT_TRANSACTION_MISSING`);
   const receipt = await transaction.wait();
@@ -119,11 +129,13 @@ async function main() {
     ? resolveFoundationSignerKey(ethers, deployer.address)
     : undefined;
   const initialFoundationBoard = resolveInitialFoundationBoard(ethers, foundationRecipient, initialBoardSpec);
+  // The deployer sends seven stack CREATEs, bindShareDepository, then the faucet token.
+  const firstNonce = await deployer.getNonce('pending');
+  const planned = offset => ethers.getCreateAddress({ from: deployer.address, nonce: firstNonce + offset });
   // A presigned listing for a faucet token is scoped to its CREATE address.
-  // Seven stack CREATEs and bindShareDepository precede that token.
   const listingAddresses = tokens.map(token => token.address);
   if (tokens[0].deployTestToken && process.env.XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON?.trim()) {
-    listingAddresses[0] = ethers.getCreateAddress({ from: deployer.address, nonce: (await deployer.getNonce('pending')) + 8 });
+    listingAddresses[0] = planned(8);
   }
   preflightFoundationListingAuth(ethers, network.chainId, listingAddresses, initialBoardSpec, foundationSignerKey);
   // Hardhat's last-block median can greatly exceed the RPC's current quote.
@@ -136,25 +148,57 @@ async function main() {
     return { maxFeePerGas, maxPriorityFeePerGas };
   };
 
+  // No constructor calls another unit, so all seven creations are linked to
+  // their planned addresses and estimated before the first one is sent.
+  const Account = courtFactory(await artifacts.readArtifact(COURT_ARTIFACT), deployer);
+  const HankoVerifier = await ethers.getContractFactory('HankoVerifier');
+  const EntityRegistry = await ethers.getContractFactory('EntityRegistry', {
+    libraries: { HankoVerifier: planned(1) },
+  });
+  const ClauseEvaluator = await ethers.getContractFactory('ClauseEvaluator');
+  const DepositoryOps = await ethers.getContractFactory('DepositoryOps');
+  const HashLadderRegistry = await ethers.getContractFactory('HashLadderRegistry');
+  const Depository = await ethers.getContractFactory('Depository', {
+    libraries: { Court: planned(0), DepositoryOps: planned(4), HashLadderRegistry: planned(5) },
+  });
+  const creation = async (unit, factory, ...args) => ({
+    unit,
+    data: (await factory.getDeployTransaction(...args)).data,
+  });
+  const gasRows = await preflightDeployGas(
+    { chainId: Number(network.chainId), blockGasLimit: (await ethers.provider.getBlock('latest')).gasLimit },
+    [
+      await creation('Court', Account),
+      await creation('HankoVerifier', HankoVerifier),
+      await creation('EntityRegistry', EntityRegistry, foundationRecipient, initialFoundationBoard),
+      await creation('ClauseEvaluator', ClauseEvaluator),
+      await creation('DepositoryOps', DepositoryOps),
+      await creation('HashLadderRegistry', HashLadderRegistry),
+      await creation('Depository', Depository, planned(2), planned(3)),
+    ],
+    data => deployer.estimateGas({ data }),
+  );
+  for (const row of gasRows) console.log(`   ${describeDeployGas(row)}`);
+
   // 1. Deploy Account library
   console.log('1️⃣ Deploying Account library...');
-  const Account = courtFactory(await artifacts.readArtifact(COURT_ARTIFACT), deployer);
   const account = await Account.deploy(await transactionFees());
   await account.waitForDeployment();
   const accountAddr = await account.getAddress();
-  const accountDeployment = await deploymentEvidence(account, accountAddr, 'ACCOUNT');
+  const accountDeployment = await deploymentEvidence(account, accountAddr, 'ACCOUNT', planned(0));
   console.log(`   Account: ${accountAddr}`);
 
   // 2. Deploy bounded Hanko verifier and linked EntityRegistry
   console.log('2️⃣ Deploying HankoVerifier + EntityRegistry...');
-  const HankoVerifier = await ethers.getContractFactory('HankoVerifier');
   const hankoVerifier = await HankoVerifier.deploy(await transactionFees());
   await hankoVerifier.waitForDeployment();
   const hankoVerifierAddr = await hankoVerifier.getAddress();
-  const hankoVerifierDeployment = await deploymentEvidence(hankoVerifier, hankoVerifierAddr, 'HANKO_VERIFIER');
-  const EntityRegistry = await ethers.getContractFactory('EntityRegistry', {
-    libraries: { HankoVerifier: hankoVerifierAddr },
-  });
+  const hankoVerifierDeployment = await deploymentEvidence(
+    hankoVerifier,
+    hankoVerifierAddr,
+    'HANKO_VERIFIER',
+    planned(1),
+  );
   const entityRegistry = await EntityRegistry.deploy(
     foundationRecipient,
     initialFoundationBoard,
@@ -162,14 +206,18 @@ async function main() {
   );
   await entityRegistry.waitForDeployment();
   const entityRegistryAddr = await entityRegistry.getAddress();
-  const entityRegistryDeployment = await deploymentEvidence(entityRegistry, entityRegistryAddr, 'ENTITY_REGISTRY');
+  const entityRegistryDeployment = await deploymentEvidence(
+    entityRegistry,
+    entityRegistryAddr,
+    'ENTITY_REGISTRY',
+    planned(2),
+  );
   console.log(`   EntityRegistry: ${entityRegistryAddr}`);
   console.log(`   HankoVerifier: ${hankoVerifierAddr}`);
   console.log(`   Foundation recipient: ${foundationRecipient}`);
 
   // 3. Deploy the immutable canonical transformer and both code-size libraries.
   console.log('3️⃣ Deploying ClauseEvaluator + Depository libraries...');
-  const ClauseEvaluator = await ethers.getContractFactory('ClauseEvaluator');
   const clauseEvaluator = await ClauseEvaluator.deploy(await transactionFees());
   await clauseEvaluator.waitForDeployment();
   const clauseEvaluatorAddr = await clauseEvaluator.getAddress();
@@ -177,8 +225,8 @@ async function main() {
     clauseEvaluator,
     clauseEvaluatorAddr,
     'CLAUSE_EVALUATOR',
+    planned(3),
   );
-  const DepositoryOps = await ethers.getContractFactory('DepositoryOps');
   const depositoryOps = await DepositoryOps.deploy(await transactionFees());
   await depositoryOps.waitForDeployment();
   const depositoryOpsAddr = await depositoryOps.getAddress();
@@ -186,8 +234,8 @@ async function main() {
     depositoryOps,
     depositoryOpsAddr,
     'DEPOSITORY_OPS',
+    planned(4),
   );
-  const HashLadderRegistry = await ethers.getContractFactory('HashLadderRegistry');
   const hashLadderRegistry = await HashLadderRegistry.deploy(await transactionFees());
   await hashLadderRegistry.waitForDeployment();
   const hashLadderRegistryAddr = await hashLadderRegistry.getAddress();
@@ -195,21 +243,15 @@ async function main() {
     hashLadderRegistry,
     hashLadderRegistryAddr,
     'HASH_LADDER_REGISTRY',
+    planned(5),
   );
 
   // 4. Deploy Depository with one immutable transformer and all linked logic.
   console.log('4️⃣ Deploying Depository...');
-  const Depository = await ethers.getContractFactory('Depository', {
-    libraries: {
-      Court: accountAddr,
-      DepositoryOps: depositoryOpsAddr,
-      HashLadderRegistry: hashLadderRegistryAddr,
-    },
-  });
   const depository = await Depository.deploy(entityRegistryAddr, clauseEvaluatorAddr, await transactionFees());
   await depository.waitForDeployment();
   const depositoryAddr = await depository.getAddress();
-  const depositoryDeployment = await deploymentEvidence(depository, depositoryAddr, 'DEPOSITORY');
+  const depositoryDeployment = await deploymentEvidence(depository, depositoryAddr, 'DEPOSITORY', planned(6));
   console.log(`   Depository: ${depositoryAddr}`);
 
   console.log(`   ClauseEvaluator: ${clauseEvaluatorAddr}`);

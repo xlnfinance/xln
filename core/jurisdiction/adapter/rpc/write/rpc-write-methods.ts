@@ -99,7 +99,7 @@ const processRpcSignedBatch = async (
           prepared.nextNonce,
         ),
       );
-      const gasLimit = resolveProcessBatchGasLimit(estimatedGas, batch, context.config.mode);
+      const gasLimit = resolveProcessBatchGasLimit(estimatedGas, batch, context.config);
       const tx = await depository.processBatch(
         paddedEntityId,
         prepared.encodedBatch,
@@ -139,7 +139,7 @@ const createCoreWriteMethods = (context: RpcWriteContext): Pick<RpcWriteMethods,
           [toEntityId(entityId), encodedBatch, hankoData, nonce],
           {
             resolveGasLimit: estimatedGasLimit =>
-              resolveProcessBatchGasLimit(estimatedGasLimit, batch, context.config.mode),
+              resolveProcessBatchGasLimit(estimatedGasLimit, batch, context.config),
             txNonce: await context.sequencer.allocate(),
             resetSignerNonce: true,
           },

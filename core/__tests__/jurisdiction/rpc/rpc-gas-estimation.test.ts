@@ -1,29 +1,70 @@
 import { expect, test } from 'bun:test';
 import { JsonRpcProvider, Wallet } from 'ethers';
 
-import { XLNC_CHAIN_ID, XLNC_GAS_LIMIT } from '../../../jurisdiction/adapter/chain-ids';
+import { TRANSACTION_GAS_CAPS, XLNC_CHAIN_ID, XLNC_GAS_LIMIT } from '../../../jurisdiction/adapter/chain-ids';
 import { createRpcChainIo } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
-import { resolveDepositoryDeployGas } from '../../../jurisdiction/adapter/rpc/rpc-contract-stack';
+import { checkDeployGas, preflightDeployGas } from '../../../jurisdiction/adapter/stack-manager/artifacts';
 
-test('XLNC accepts full-block Depository estimates and propagates estimation failures', async () => {
-  const config = { mode: 'rpc', chainId: XLNC_CHAIN_ID, rpcUrl: 'http://127.0.0.1:1' } as const;
-  const provider = new JsonRpcProvider(config.rpcUrl, config.chainId, { staticNetwork: true });
-  const resolve = (estimate: () => Promise<bigint>) => resolveDepositoryDeployGas(config, provider, estimate);
-  const limit = BigInt(XLNC_GAS_LIMIT);
-  try {
-    await expect(resolve(async () => 5_500_000n)).resolves.toBe(5_500_000n);
-    await expect(resolve(async () => limit)).resolves.toBe(limit);
-    for (const gas of [0n, limit + 1n]) {
-      await expect(resolve(async () => gas)).rejects.toThrow('XLNC_DEPOSITORY_DEPLOY_GAS_INVALID');
-    }
-    await expect(
-      resolve(async () => {
-        throw new Error('estimation reverted');
-      }),
-    ).rejects.toThrow('estimation reverted');
-  } finally {
-    provider.destroy();
-  }
+const ETHEREUM = { chainId: 1, blockGasLimit: 60_000_000n };
+const TEMPO = { chainId: 42431, blockGasLimit: 500_000_000n };
+const XLNC = { chainId: XLNC_CHAIN_ID, blockGasLimit: BigInt(XLNC_GAS_LIMIT) };
+
+test('every listed chain has one positive per-transaction gas cap', () => {
+  expect(Object.fromEntries(TRANSACTION_GAS_CAPS)).toEqual({
+    1: 16_777_216n,
+    11155111: 16_777_216n,
+    8453: 16_777_216n,
+    84532: 16_777_216n,
+    56: 16_777_216n,
+    4217: 30_000_000n,
+    42431: 30_000_000n,
+    [XLNC_CHAIN_ID]: 6_000_000n,
+  });
+});
+
+test('deploy preflight reports each unit as a share of the chain cap', () => {
+  // Measured: EntityRegistry is the largest unit on every schedule.
+  expect(checkDeployGas(ETHEREUM, [{ unit: 'EntityRegistry', gas: 5_648_142n }])).toEqual([
+    { unit: 'EntityRegistry', gas: 5_648_142n, cap: 16_777_216n, percentOfCap: '33.7' },
+  ]);
+  expect(checkDeployGas(TEMPO, [{ unit: 'EntityRegistry', gas: 27_600_000n }])[0]).toMatchObject({
+    cap: 30_000_000n,
+    percentOfCap: '92.0',
+  });
+  expect(checkDeployGas(XLNC, [{ unit: 'EntityRegistry', gas: 5_648_142n }])[0]?.percentOfCap).toBe('94.1');
+  expect(checkDeployGas(XLNC, [{ unit: 'Depository', gas: 6_000_000n }])[0]?.percentOfCap).toBe('100.0');
+});
+
+test('deploy preflight refuses a unit over the cap and names it', () => {
+  const units = [{ unit: 'Court', gas: 24_600_000n }, { unit: 'EntityRegistry', gas: 31_000_000n }];
+  expect(() => checkDeployGas(TEMPO, units)).toThrow(
+    'STACK_DEPLOY_GAS_OVER_CAP:unit=EntityRegistry:estimate=31000000:cap=30000000:chainId=42431',
+  );
+  expect(() => checkDeployGas(XLNC, [{ unit: 'Depository', gas: 6_000_001n }])).toThrow('cap=6000000');
+  expect(() => checkDeployGas(XLNC, [{ unit: 'Depository', gas: 0n }])).toThrow('STACK_DEPLOY_GAS_ESTIMATE_INVALID');
+});
+
+test('a chain without a published cap is bounded by its block, and a cap never exceeds the block', () => {
+  expect(checkDeployGas({ chainId: 31_337, blockGasLimit: 60_000_000n }, [{ unit: 'Court', gas: 20_000_000n }])[0]?.cap)
+    .toBe(60_000_000n);
+  expect(() => checkDeployGas({ chainId: 1, blockGasLimit: 5_000_000n }, [{ unit: 'Court', gas: 5_262_464n }]))
+    .toThrow('cap=5000000');
+  expect(() => checkDeployGas({ chainId: 31_337, blockGasLimit: 0n }, []))
+    .toThrow('STACK_DEPLOY_BLOCK_GAS_LIMIT_INVALID');
+});
+
+test('deploy preflight estimates every unit before any is sent and propagates a failed estimate', async () => {
+  const asked: string[] = [];
+  const units = [{ unit: 'Court', data: '0x01' }, { unit: 'EntityRegistry', data: '0x02' }];
+  const estimate = async (data: string) => {
+    asked.push(data);
+    return data === '0x02' ? 31_000_000n : 24_600_000n;
+  };
+  await expect(preflightDeployGas(TEMPO, units, estimate)).rejects.toThrow('unit=EntityRegistry');
+  expect(asked).toEqual(['0x01', '0x02']);
+  await expect(preflightDeployGas(TEMPO, units, async () => {
+    throw new Error('estimation reverted');
+  })).rejects.toThrow('estimation reverted');
 });
 
 test('RPC writes fail closed when gas estimation fails', async () => {
