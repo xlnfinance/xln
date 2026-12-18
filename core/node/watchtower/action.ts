@@ -463,6 +463,20 @@ type WatchtowerSweepOptions = {
 
 type WatchtowerTx = { hash?: string; wait?: () => Promise<{ blockNumber?: number } | null> };
 
+type WatchtowerFinalizationArg = {
+  counterentity: string;
+  initialNonce: number;
+  finalNonce: number;
+  proposerIsLeft: boolean;
+  initialProofbodyHash: string;
+  finalProofbody: ReturnType<typeof towerProofBodyForAbi>;
+  starterArguments: string;
+  otherArguments: string;
+  sig: string;
+  startedByLeft: boolean;
+  cooperative: false;
+};
+
 type WatchtowerDepositoryContract = {
   secretReveals?: (hashlock: string) => Promise<bigint>;
   entityNonces?: (entityId: string) => Promise<bigint>;
@@ -487,38 +501,14 @@ type WatchtowerDepositoryContract = {
   watchtowerCounterDispute:
     & ((
       entityId: string,
-      finalization: {
-        counterentity: string;
-        initialNonce: number;
-        finalNonce: number;
-        proposerIsLeft: boolean;
-        initialProofbodyHash: string;
-        finalProofbody: ReturnType<typeof towerProofBodyForAbi>;
-        starterArguments: string;
-        otherArguments: string;
-        sig: string;
-        startedByLeft: boolean;
-        cooperative: false;
-      },
+      finalization: WatchtowerFinalizationArg,
       lastResortWindowSeconds: number,
       appointmentSequence: number,
       ownerAuthorizationHanko: string,
     ) => Promise<WatchtowerTx>)
     & ((
       entityId: string,
-      finalization: {
-        counterentity: string;
-        initialNonce: number;
-        finalNonce: number;
-        proposerIsLeft: boolean;
-        initialProofbodyHash: string;
-        finalProofbody: ReturnType<typeof towerProofBodyForAbi>;
-        starterArguments: string;
-        otherArguments: string;
-        sig: string;
-        startedByLeft: boolean;
-        cooperative: false;
-      },
+      finalization: WatchtowerFinalizationArg,
       lastResortWindowSeconds: number,
       appointmentSequence: number,
       ownerAuthorizationHanko: string,
@@ -527,7 +517,7 @@ type WatchtowerDepositoryContract = {
     & {
       estimateGas?: (
         entityId: string,
-        finalization: Record<string, unknown>,
+        finalization: WatchtowerFinalizationArg,
         lastResortWindowSeconds: number,
         appointmentSequence: number,
         ownerAuthorizationHanko: string,
@@ -1639,7 +1629,7 @@ const configuredWatchtowerGasHeadroomBps = (): number => {
 
 const plainCounterDisputeOverrides = async (
   opened: OpenAppointment,
-  finalizationArg: Record<string, unknown>,
+  finalizationArg: WatchtowerFinalizationArg,
 ): Promise<{ gasLimit: bigint } | null> => {
   const { context, provider, depository, remedy } = opened;
   if (context.signsForTron(remedy.chainId)) return null;
