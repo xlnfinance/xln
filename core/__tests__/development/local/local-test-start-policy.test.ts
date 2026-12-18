@@ -38,7 +38,7 @@ const run = async (
   return { code, stdout, stderr };
 };
 
-test('local test lease capability enables assert-only startup and forbids process killing', async () => {
+test('local test lease capability enables assert-only startup', async () => {
   const lease = await acquireLocalTestPortLease({ timeoutMs: 1_000 });
   const env = {
     ...stripLocalTestLeaseEnv(process.env),
@@ -53,15 +53,6 @@ test('local test lease capability enables assert-only startup and forbids proces
     ], env);
     expect(accepted.code).toBe(0);
     expect(accepted.stdout).toBe(`1:${lease.basePort}`);
-
-    const killAttempt = await run('bash', [
-      '-c',
-      'source scripts/lib/start-common.sh; xln_configure_start_policy "$1"; xln_kill_by_port 1 test',
-      'lease-kill-policy',
-      repoRoot,
-    ], env);
-    expect(killAttempt.code).not.toBe(0);
-    expect(killAttempt.stderr).toContain('LOCAL_TEST_PROCESS_KILL_FORBIDDEN:port');
 
     const rejected = await run('bash', [
       '-c',

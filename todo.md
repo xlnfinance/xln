@@ -27,7 +27,6 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] Custody stream: a saved position from a wiped ledger silently skips the first credits (`custody/stream/incoming.ts`); answer 409 above the user's highest credit number.
 - [ ] Deploy: `deploy-platform.sh` recreates the PM2 process and drops the live custody seed override, which took custody down for ten minutes on 2026-12-18. Have the server read the custody seed from the secrets directory itself.
 - [ ] The mainnet gate cannot share one 8-core host with the live stack: 16 browser stands and the soak time out under a CPU quota. Give it its own machine or a profile sized for the host.
-- [ ] `deploy-platform.sh` ends every hub, maker and orchestrator process on the host by name, test stands included; scope it to the PM2 stack.
 - [ ] The install page no longer tells desktop users to verify the installer signature or SHA256; decide whether that sentence returns.
 - [ ] Two browser tests pass alone 3 of 3 and fail in the 6-lane full suite: `e2e-radapter-remote-part-1.spec.ts` "real H2 replacement gates browser money commands" (the wallet polls `/api/tokens` on the killed H2 and the error guard counts the refused connection) and `e2e-runtime-persistence.spec.ts:66` (`PERSISTENCE_DRAIN_TIMEOUT`).
 - [ ] Open incident groups on the live journal are all ended episodes (notes in `/root/xln-rc-logs/incidents-20261218/` on the server); the operator has not marked them read, so the gate's production health stage stays red.

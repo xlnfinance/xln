@@ -429,6 +429,8 @@ export USE_ANVIL=true
 - `bun run deploy:prod` and `deploy:prod:runtime` roll out code and keep the chains, runtime, mesh and custody state
 - `bun run deploy:prod:reset-mesh` is the only command that rebuilds the public testnet from clean chains and stores
 - PM2 restarts a failing `xln-server` or `xln-watchtower` after 1 s, then 1.5 times later each time, at most every 15 s
+- a rollout ends only its own PM2 processes; it never ends a process by name or port, so test stands on the host keep
+  running, and a stack port that another process still holds fails the rollout with that process's pid and program
 - the debug dump of a failed rollout prints named fields of the PM2 process list and never a process environment
 
 ## Verification Checklist

@@ -44,7 +44,7 @@ if [ -z "${XLN_WATCHTOWER_PRIVATE_KEY:-}" ]; then
   export XLN_WATCHTOWER_PRIVATE_KEY
   unset ANVIL_MNEMONIC
 fi
-xln_kill_by_port "$XLN_WATCHTOWER_PORT" start-watchtower
+xln_wait_ports_released start-watchtower 20 "$XLN_WATCHTOWER_PORT"
 
 WATCHTOWER_ARGS=(
   core/node/watchtower/standalone-server.ts

@@ -937,20 +937,15 @@ debug_dump_http_head() {
   curl -ksSI --max-time 10 "$url" || echo "[deploy][debug] ${label} unavailable"
 }
 
+# The listeners of the public testnet stack: main API, watchtower, custody, custody daemon and the four node APIs.
+PRODUCTION_SERVICE_PORTS=(8080 9100 8087 8088 18090 18091 18092 18093)
+PRODUCTION_CHAIN_PORTS=(8545 8546)
+
 debug_dump_ports() {
+  local port listeners=()
+  for port in "${PRODUCTION_CHAIN_PORTS[@]}" "${PRODUCTION_SERVICE_PORTS[@]}"; do listeners+=("-iTCP:$port"); done
   echo "[deploy][debug] listening ports"
-  lsof -nP \
-    -iTCP:8545 \
-    -iTCP:8546 \
-    -iTCP:8080 \
-    -iTCP:9100 \
-    -iTCP:8087 \
-    -iTCP:8088 \
-    -iTCP:18090 \
-    -iTCP:18091 \
-    -iTCP:18092 \
-    -iTCP:18093 \
-    -sTCP:LISTEN 2>/dev/null || true
+  lsof -nP "${listeners[@]}" -sTCP:LISTEN 2>/dev/null || true
 }
 
 debug_dump_pm2() {
@@ -1298,6 +1293,31 @@ if [ -d /root/.foundry/anvil/tmp ]; then
 fi
 }
 
+# Invariant I3: a rollout ends only the PM2 processes of the stack it deploys. PM2 signals the orchestrator, the
+# orchestrator stops its children, and a child that outlives it ends itself (parent-watch.ts). Nothing here looks
+# for a process by name, store path or port: test stands on this host run the same programs. A stack port that is
+# still held afterwards fails the rollout with the holder's pid and program (`xln_wait_ports_released`).
+end_pm2_process() {
+  local name="$1" supervised
+  # PM2 answers a failed delete and a name it never had the same way; only its own list tells them apart.
+  pm2 delete "$name" >/dev/null 2>&1 || true
+  supervised="$(pm2 jlist 2>/dev/null | jq --arg name "$name" '[.[] | select(.name == $name)] | length' 2>/dev/null)" || supervised=""
+  case "$supervised" in
+    0) return 0 ;;
+    ''|*[!0-9]*) echo "ROLLOUT_PM2_LIST_UNREADABLE:$name" >&2 ;;
+    *) echo "ROLLOUT_PM2_STILL_SUPERVISES:$name" >&2 ;;
+  esac
+  return 1
+}
+
+end_production_services() {
+  local seconds="$1" name
+  for name in xln-server xln-watchtower xln-custody xln-test-coins; do
+    end_pm2_process "$name" || return 1
+  done
+  xln_wait_ports_released deploy "$seconds" "${PRODUCTION_SERVICE_PORTS[@]}"
+}
+
 # Invariant I4: a start that keeps failing is retried after 1 s, then 1.5 times later each time, at most every
 # 15 s (PM2's own cap), and from 1 s again after 30 s of uptime. Without a delay one lasting failure was 150,000
 # restarts in six hours. Every PM2 start of the server and the watchtower goes through these two functions.
@@ -1369,19 +1389,7 @@ run_local_deploy() {
       run_or_fail_deploy "failed to enforce nginx site consistency" ensure_production_nginx_site_consistency
       run_or_fail_deploy "failed to pause production explorer backend" pause_production_explorer_backend
       mkdir -p logs
-      lsof -ti TCP:8087 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
-      lsof -ti TCP:8088 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
-      pm2 delete xln-server >/dev/null 2>&1 || true
-      pm2 delete xln-watchtower >/dev/null 2>&1 || true
-      pm2 delete xln-custody >/dev/null 2>&1 || true
-      pm2 delete xln-test-coins >/dev/null 2>&1 || true
-      pkill -TERM -f 'core/node/orchestrator/hub-node.ts' >/dev/null 2>&1 || true
-      pkill -TERM -f 'core/node/orchestrator/mm-node.ts' >/dev/null 2>&1 || true
-      pkill -TERM -f 'core/node/orchestrator/orchestrator.ts' >/dev/null 2>&1 || true
-      sleep 1
-      pkill -KILL -f 'core/node/orchestrator/hub-node.ts' >/dev/null 2>&1 || true
-      pkill -KILL -f 'core/node/orchestrator/mm-node.ts' >/dev/null 2>&1 || true
-      pkill -KILL -f 'core/node/orchestrator/orchestrator.ts' >/dev/null 2>&1 || true
+      run_or_fail_deploy "this stack did not end or another process holds one of its ports" end_production_services 60
 
       export XLN_STATE_ROOT="${XLN_STATE_ROOT:-/var/lib/xln}"
       export XLN_JDB_ROOT="${XLN_JDB_ROOT:-$XLN_STATE_ROOT/jdb}"
@@ -1394,10 +1402,9 @@ run_local_deploy() {
         export XLN_MESH_PRESERVE_STATE_ON_RESET=1
         echo "[deploy] resetting production anvil + runtime + chain-bound watchtower state"
         # A running Anvil writes its state every minute and would bring the old chain back.
-        pm2 delete anvil >/dev/null 2>&1 || true
-        pm2 delete anvil2 >/dev/null 2>&1 || true
-        lsof -ti TCP:8545 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
-        lsof -ti TCP:8546 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
+        run_or_fail_deploy "PM2 still runs the primary chain" end_pm2_process anvil
+        run_or_fail_deploy "PM2 still runs the secondary chain" end_pm2_process anvil2
+        run_or_fail_deploy "another process holds a chain port" xln_wait_ports_released deploy 60 "${PRODUCTION_CHAIN_PORTS[@]}"
         rm -rf "$XLN_RDB_ROOT/core/prod-main" "$XLN_RDB_ROOT/core/prod-mesh" "$XLN_RDB_ROOT/custody/prod" "$XLN_RDB_ROOT/custody-tmp" "$XLN_RDB_ROOT/watchtower/prod-main" "$XLN_RDB_ROOT/watchtower/push-main"
         rm -f "$XLN_JDB_ROOT/anvil-state.json" "$XLN_JDB_ROOT/anvil2-state.json"
         install -d -m 700 "$XLN_RDB_ROOT/core"
@@ -1459,7 +1466,7 @@ run_local_deploy() {
     else
       # Recreate from the wrapper on every non-fresh deploy. Restarting the existing PM2
       # entry can preserve an old direct command/env and silently drop wrapper defaults.
-      pm2 delete xln-server >/dev/null 2>&1 || true
+      run_or_fail_deploy "PM2 still runs xln-server" end_pm2_process xln-server
       start_xln_server
     fi
     pm2 save

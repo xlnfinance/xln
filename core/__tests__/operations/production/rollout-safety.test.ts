@@ -61,9 +61,10 @@ case "$name:$1" in
   bun:-p|bun:--version) exec "$TEST_BUN" "$@" ;;
   git:rev-parse) case "$*" in *verify*) echo ${'a1'.repeat(20)} ;; *) echo main ;; esac; exit 0 ;;
 esac
-printf '%s\\0' "$name $*" >> "$CALLS"`);
+printf '%s\\0' "$name $*" >> "$CALLS"
+if [ "$name $1" = "pm2 jlist" ]; then echo '[]'; fi`);
   for (const name of ['bun', 'git', 'ssh', 'scp', 'pm2']) symlinkSync(join(bin, 'recorded'), join(bin, name));
-  for (const name of ['bash', 'dirname', 'basename', 'cat', 'grep']) symlinkSync(Bun.which(name)!, join(bin, name));
+  for (const name of ['bash', 'dirname', 'basename', 'cat', 'grep', 'jq', 'lsof', 'sh', 'ps', 'tr', 'sleep']) symlinkSync(Bun.which(name)!, join(bin, name));
   writeFileSync(calls, '');
   const result = Bun.spawnSync({
     cmd: ['/bin/bash', join(root, 'scripts/deployment/deploy-platform.sh'), ...args],
@@ -163,4 +164,77 @@ test('I6: the debug snapshot of a failed rollout prints no process environment',
     const code = readFileSync(join(repoRoot, path), 'utf8').replace(/^\s*#.*$/gm, '');
     expect({ path, prints: code.match(printsEnvironment)?.[0] }).toEqual({ path, prints: undefined });
   }
+});
+
+const startLibrary = (script: string, env: Record<string, string>) =>
+  bash(`source scripts/lib/start-common.sh; ${script}`, { PATH: process.env['PATH']!, ...env });
+
+/** Another stand on the same host: it listens on a port and runs a program with the stack's own name and store path. */
+const startStand = async (dir: string) => {
+  const program = join(dir, 'core/node/orchestrator/hub-node.ts');
+  mkdirSync(join(dir, 'core/node/orchestrator'), { recursive: true });
+  writeFileSync(program, 'const server = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });\nconsole.log(server.port);\n');
+  const stand = Bun.spawn([process.execPath, program, '--db-path', '/var/lib/xln/rdb/core/prod-mesh/h1'], { stdout: 'pipe', stderr: 'ignore' });
+  cleanups.push(() => stand.kill('SIGKILL'));
+  const reader = stand.stdout.getReader();
+  const port = Number(new TextDecoder().decode((await reader.read()).value).trim());
+  reader.releaseLock();
+  expect(port).toBeGreaterThan(0);
+  return { pid: stand.pid, port: String(port), running: () => stand.exitCode === null && stand.signalCode === null };
+};
+
+test('I3: a port another process holds fails the start with its pid and program, and that process keeps running', async () => {
+  const stand = await startStand(tempDir());
+  const waited = startLibrary('xln_wait_ports_released rollout 1 "$PORT"', { PORT: stand.port });
+  expect(waited.code).not.toBe(0);
+  expect(waited.stderr).toMatch(new RegExp(`XLN_START_PORT_BUSY:port=${stand.port}:holders=${stand.pid}\\([^)]*bun\\)`));
+  // The command line names the store and could carry a secret; only the program is printed.
+  expect(waited.stderr).not.toContain('prod-mesh');
+  await Bun.sleep(1_200);
+  expect(stand.running()).toBeTrue();
+  expect(startLibrary('xln_wait_ports_released rollout 1 1', {}).code).toBe(0);
+
+  // Nothing in a rollout or a managed start can end a process by its name, its command line or its port.
+  const endsByNameOrPort = /\b(pkill|killall|pgrep|fuser)\b|xargs[^\n|]*\bkill\b|\bkill\s+-(?!0\b)\S+|\bkill\s+[^-\s]/;
+  for (const path of new Bun.Glob('scripts/{deployment,operations,lib}/**/*.sh').scanSync({ cwd: repoRoot })) {
+    const code = readFileSync(join(repoRoot, path), 'utf8').replace(/^\s*#.*$/gm, '');
+    expect({ path, ends: code.match(endsByNameOrPort)?.[0] }).toEqual({ path, ends: undefined });
+  }
+});
+
+test('I3: a rollout ends its PM2 processes, proves PM2 let go of each and leaves every other process alone', async () => {
+  const dir = tempDir();
+  const stand = await startStand(dir);
+  const calls = join(dir, 'calls');
+  const jlist = join(dir, 'jlist.json');
+  stub(dir, 'pm2', 'echo "$*" >> "$CALLS"\ncase "$1" in jlist) cat "$PM2_JLIST" ;; delete) exit "${PM2_DELETE_EXIT:-0}" ;; esac');
+  const env = { CALLS: calls, PM2_JLIST: jlist, PATH: `${dir}:${process.env['PATH']}` };
+  const functions = deployFunctions('end_pm2_process', 'end_production_services');
+  const end = (script: string, extra: Record<string, string> = {}) => {
+    writeFileSync(calls, '');
+    return startLibrary(`source "$FUNCTIONS"; ${script}`, { ...env, FUNCTIONS: functions, ...extra });
+  };
+
+  // PM2 answers a failed delete and a name it never had the same way; only its own list tells them apart.
+  writeFileSync(jlist, safeStringify([{ name: 'anvil' }]));
+  expect(end('end_pm2_process xln-server', { PM2_DELETE_EXIT: '1' }).code).toBe(0);
+  writeFileSync(jlist, safeStringify([{ name: 'anvil' }, { name: 'xln-server' }]));
+  const kept = end('end_pm2_process xln-server', { PM2_DELETE_EXIT: '1' });
+  expect(kept.code).not.toBe(0);
+  expect(kept.stderr).toContain('ROLLOUT_PM2_STILL_SUPERVISES:xln-server');
+  writeFileSync(jlist, 'PM2 daemon banner, not a list');
+  expect(end('end_pm2_process xln-server').stderr).toContain('ROLLOUT_PM2_LIST_UNREADABLE');
+
+  writeFileSync(jlist, '[]');
+  const ended = end('PRODUCTION_SERVICE_PORTS=(1); end_production_services 30');
+  expect(ended.code, ended.stderr).toBe(0);
+  expect(readFileSync(calls, 'utf8').split('\n').filter(call => call.startsWith('delete '))).toEqual(
+    ['delete xln-server', 'delete xln-watchtower', 'delete xln-custody', 'delete xln-test-coins'],
+  );
+  expect(stand.running()).toBeTrue();
+
+  const held = end('PRODUCTION_SERVICE_PORTS=("$PORT"); end_production_services 1', { PORT: stand.port });
+  expect(held.code).not.toBe(0);
+  expect(held.stderr).toContain(`XLN_START_PORT_BUSY:port=${stand.port}:holders=${stand.pid}(`);
+  expect(stand.running()).toBeTrue();
 });
