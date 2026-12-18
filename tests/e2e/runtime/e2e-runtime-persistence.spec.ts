@@ -5,7 +5,12 @@ import { gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
 import { connectRuntimeToHubWithCredit } from '../../utils/e2e-connect';
 import { APP_BASE_URL, API_BASE_URL, ensureE2EBaseline } from '../../utils/e2e-baseline';
 import { getPersistedRuntimeDbMeta } from '../../utils/e2e-runtime-receipts';
-import { readFinancialState, readWalProof, setCheckpointPeriod } from '../../utils/runtime/e2e-persistence-proof';
+import {
+  PERSISTENCE_DRAIN_TIMEOUT_MS,
+  readFinancialState,
+  readWalProof,
+  setCheckpointPeriod,
+} from '../../utils/runtime/e2e-persistence-proof';
 
 const WAIT = { timeout: 15_000, intervals: [100, 250, 500] };
 const FUNDED = 200_000_000n;
@@ -67,7 +72,9 @@ test(
   'reload restores complex runtime from a retained checkpoint plus WAL tail',
   { tag: '@resilience' },
   async ({ page, browser }, testInfo) => {
-    test.setTimeout(55_000);
+    // The checkpoint period is set twice in sequence (both wallets together, then Alice again) and
+    // each drain may take the product's whole bound, so its named error always beats this timeout.
+    test.setTimeout(55_000 + 2 * PERSISTENCE_DRAIN_TIMEOUT_MS);
     const health = await ensureE2EBaseline(page, {
       apiBaseUrl: API_BASE_URL,
       requireHubMesh: true,
