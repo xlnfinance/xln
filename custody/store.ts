@@ -136,7 +136,15 @@ export class CustodyStore {
     this.initSchema();
   }
 
+  /**
+   * One transaction: of two processes that open a new ledger at once, the second waits and finds the whole schema,
+   * never half of it. A ledger that already has the schema is not written, so opening it changes no byte of it.
+   */
   private initSchema(): void {
+    this.db.transaction(() => this.createSchema()).immediate();
+  }
+
+  private createSchema(): void {
     const version = this.db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version;
     const used = this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get();
     if (used && version !== SCHEMA_VERSION) throw new Error(`CUSTODY_SCHEMA_CHANGED:${version}->${SCHEMA_VERSION}`);
@@ -238,9 +246,9 @@ export class CustodyStore {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
-      PRAGMA user_version = ${SCHEMA_VERSION};
     `);
     initListing(this.db);
+    if (!used) this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
 
   close(): void {

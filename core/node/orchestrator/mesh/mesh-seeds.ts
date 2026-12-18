@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 
 const MESH_SEED_DOMAIN = 'xln:mesh-child-seed:v1';
 
@@ -79,26 +79,53 @@ export const resolveMeshRuntimeSeed = (
   runtimeName: string,
 ): string => overrides[runtimeName.toUpperCase()] || deriveMeshChildSeed(rootSeed, `runtime:${runtimeName}`);
 
+const openSeedFile = (seedFile: string): number | null => {
+  try {
+    // O_NOFOLLOW: the name itself must be the file. A link could be pointed at another file after any check.
+    return openSync(seedFile, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return null;
+    if (code === 'ELOOP') throw new Error(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:symlink`);
+    throw error;
+  }
+};
+
 /**
  * Invariant I2: a dedicated Custody seed reaches the orchestrator only as the contents of its file. The managed
  * start names the path; no shell reads the value, so it is in no shell variable, argument, PM2 environment or
- * dump, and no error here quotes it. With a path named, a Custody seed in the environment map stops the start:
- * that map is how stands and tests pass public test seeds, and on a managed host it would be a second source.
+ * dump, and no error here quotes it. The environment map is how stands and tests pass public test seeds: a
+ * Custody seed in it stops a start that names the file, and every production start (NODE_ENV=production), so a
+ * manual production start cannot bring a real seed through the environment by leaving the flag out.
+ * The file is opened once and that one descriptor is checked and read: a regular file, owned by this user, mode
+ * exactly 600. Counterexample: the name is checked as a 600 file, is swapped, and another file is read.
  * No file means Custody derives from the mesh root like every other runtime; whether that is the seed the ledger
  * was created with is decided by the ledger's pin (custody-identity.ts), not here.
  */
 export const withCustodySeedFile = (
   overrides: Readonly<Record<string, string>>,
   seedFile: string | null,
+  production: boolean,
 ): Readonly<Record<string, string>> => {
-  if (seedFile === null) return overrides;
-  if (overrides['CUSTODY']) throw new Error(`CUSTODY_SEED_ENV_FORBIDDEN: the Custody seed is read from ${seedFile}`);
-  if (!existsSync(seedFile)) return overrides;
-  const stat = statSync(seedFile);
-  if (!stat.isFile() || (stat.mode & 0o077) !== 0) {
-    throw new Error(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:mode=${(stat.mode & 0o777).toString(8)}`);
+  if (overrides['CUSTODY'] && (seedFile !== null || production)) {
+    throw new Error(`CUSTODY_SEED_ENV_FORBIDDEN: ${seedFile === null
+      ? 'a production start names --custody-seed-file'
+      : `the Custody seed is read from ${seedFile}`}`);
   }
-  const seed = readFileSync(seedFile, 'utf8').replace(/[\r\n]/g, '');
-  if (!/^[0-9a-fA-F]{64}$/.test(seed)) throw new Error(`CUSTODY_SEED_FILE_INVALID:${seedFile}`);
-  return { ...overrides, CUSTODY: seed };
+  if (seedFile === null) return overrides;
+  const descriptor = openSeedFile(seedFile);
+  if (descriptor === null) return overrides;
+  try {
+    const stat = fstatSync(descriptor);
+    const unsafe = !stat.isFile() ? 'not-a-file'
+      : stat.uid !== process.getuid?.() ? `owner=${stat.uid}`
+      : (stat.mode & 0o7777) !== 0o600 ? `mode=${(stat.mode & 0o7777).toString(8)}`
+      : null;
+    if (unsafe) throw new Error(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:${unsafe}`);
+    const seed = readFileSync(descriptor, 'utf8').replace(/[\r\n]/g, '');
+    if (!/^[0-9a-fA-F]{64}$/.test(seed)) throw new Error(`CUSTODY_SEED_FILE_INVALID:${seedFile}`);
+    return { ...overrides, CUSTODY: seed };
+  } finally {
+    closeSync(descriptor);
+  }
 };

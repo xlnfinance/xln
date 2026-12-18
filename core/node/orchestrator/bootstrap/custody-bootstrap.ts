@@ -12,7 +12,7 @@ import {
 import { deserializeTaggedJson, safeStringify } from '../../../protocol/serialization';
 import { deriveManagedEntityIdentity } from '../daemon-control';
 import { fetchLoopback } from '../server/loopback-fetch';
-import { custodyEntityPin, requireCustodyStoreIdentity } from './custody-identity';
+import { claimCustodyStoreIdentity, custodyEntityPin } from './custody-identity';
 import { deriveAnvilDevPrivateKey } from '../support/anvil-dev-accounts';
 import {
   buildManagedRuntimeChildSecretEnv,
@@ -779,13 +779,16 @@ export const buildCustodyServiceLaunch = (
 });
 
 export const startCustodySupport = async (
-  options: StartCustodySupportOptions,
+  input: StartCustodySupportOptions,
 ): Promise<StartedCustodySupport> => {
   let daemonChild: ManagedChild | null = null;
   let custodyChild: ManagedChild | null = null;
   try {
-    // I1 is checked first: nothing is written and no process exists for a seed the ledger does not know.
-    requireCustodyStoreIdentity(`${options.dbRoot}/custody.sqlite`, custodySeedPin(options));
+    // Read once, before the first await: the seed that is claimed below is the seed every later step uses,
+    // whatever the caller does to its object while this start waits.
+    const options: StartCustodySupportOptions = structuredClone(input);
+    // I1 comes first: no process exists and nothing else is written for a seed the ledger does not hold.
+    claimCustodyStoreIdentity(`${options.dbRoot}/custody.sqlite`, custodySeedPin(options));
     const shardJurisdictionsPath = join(options.dbRoot, 'jurisdictions.json');
     await mkdir(options.dbRoot, { recursive: true });
     await writeFile(shardJurisdictionsPath, await readFile(resolveCustodyJurisdictionsJsonPath(), 'utf8'), 'utf8');
