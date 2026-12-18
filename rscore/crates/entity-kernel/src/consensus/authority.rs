@@ -315,10 +315,17 @@ fn parse_policy_usd_defaults(
                     .as_str()
                     .parse::<f64>()
                     .map_err(|_| invalid(format!("REBALANCE_POLICY_NUMBER:{name}")))?;
-                if !parsed.is_finite() || parsed < 0.0 {
-                    return Err(invalid(format!("REBALANCE_POLICY_NEGATIVE:{name}")));
+                if !parsed.is_finite() {
+                    return Err(invalid(format!("REBALANCE_POLICY_NON_FINITE:{name}")));
                 }
-                Ok(parsed.floor() as u64)
+                if parsed < 0.0 || parsed > (u64::MAX as f64) {
+                    return Err(invalid(format!("REBALANCE_POLICY_OUT_OF_RANGE:{name}")));
+                }
+                let floored = parsed.floor();
+                if floored >= 18_446_744_073_709_551_616.0 {
+                    return Err(invalid(format!("REBALANCE_POLICY_OUT_OF_RANGE:{name}")));
+                }
+                Ok(floored as u64)
             }
             _ => Err(invalid(format!("REBALANCE_POLICY_NUMBER:{name}"))),
         }

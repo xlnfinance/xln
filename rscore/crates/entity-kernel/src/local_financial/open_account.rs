@@ -96,18 +96,29 @@ pub(super) fn apply(
         dispute_config: tx.dispute_config,
         clause_evaluator: policy.clause_evaluator,
         public_pinned,
-        policy_rows,
+        policy_rows: policy.shadow_policy_rows.clone(),
     })
     .map_err(|error| invalid(format!("CREATE:{error}")))?;
     if seed.replica.envelope().rebalance_shadow_policy_root() != policy.shadow_policy_root {
-        // A transaction override intentionally changes one row and therefore
-        // the root. Without an override the Runtime-derived policy must bind
-        // rows and root exactly; accepting a mismatched pair creates two
-        // authorities for the same Account leaf.
-        if !has_policy_override && !extends_default_policy_rows {
-            return Err(invalid("GENESIS_POLICY_ROWS_ROOT_MISMATCH"));
-        }
+        // Verify the unextended base rows bind to the committed root before
+        // applying either an explicit override or a non-default anchored row.
+        return Err(invalid("GENESIS_POLICY_ROWS_ROOT_MISMATCH"));
     }
+    let seed = if has_policy_override || extends_default_policy_rows {
+        build_local_genesis_seed(LocalGenesisSeedParams {
+            owner_entity_id: *owner.as_bytes(),
+            account_id: AccountId::from_bytes(*target.as_bytes()),
+            domain: tx.account_domain,
+            watch_seed: tx.watch_seed,
+            dispute_config: tx.dispute_config,
+            clause_evaluator: policy.clause_evaluator,
+            public_pinned,
+            policy_rows,
+        })
+        .map_err(|error| invalid(format!("CREATE:{error}")))?
+    } else {
+        seed
+    };
     account_creates.push(seed);
     state.known_accounts.insert(tx.target_entity_id.clone());
 
@@ -344,6 +355,30 @@ mod tests {
         )
         .expect("open token 4");
         assert_eq!(creates.len(), 1);
+        let expected_trx_row =
+            crate::consensus::default_rebalance_policy_row(&anchors, trx_anchor).expect("trx row");
+        let expected_seed = build_local_genesis_seed(LocalGenesisSeedParams {
+            owner_entity_id: *owner.as_bytes(),
+            account_id: AccountId::from_bytes(*peer.as_bytes()),
+            domain: AccountDomain::new(
+                1,
+                DepositoryAddress::parse(&format!("0x{}", "33".repeat(20))).expect("depository"),
+            )
+            .expect("domain"),
+            watch_seed: WatchSeed::parse(&format!("0x{}", "44".repeat(32))).expect("watch"),
+            dispute_config: dispute,
+            clause_evaluator: [0x55; 20],
+            public_pinned: false,
+            policy_rows: vec![(1, policy_value()), (4, expected_trx_row)],
+        })
+        .expect("expected seed");
+        assert_eq!(
+            creates[0].replica.envelope().rebalance_shadow_policy_root(),
+            expected_seed
+                .replica
+                .envelope()
+                .rebalance_shadow_policy_root()
+        );
         assert_ne!(
             creates[0].replica.envelope().rebalance_shadow_policy_root(),
             policy.shadow_policy_root
