@@ -146,6 +146,10 @@ fn retire_ops(
         scrub(batch, sealed).map_err(|error| invalid(error.to_string()))
     };
     retired.draft = scrub(&mut j_state.batch, false)?;
+    for batch in &mut j_state.recovery_batches {
+        retired.draft += scrub(batch, false)?;
+    }
+    crate::j_batch::prune_empty_recovery_batches(j_state);
     if !keep_sent && let Some(sent) = j_state.sent_batch.as_ref() {
         let mut remainder = sent.batch.clone();
         retired.sent = scrub(&mut remainder, true)?;

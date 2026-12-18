@@ -44,9 +44,9 @@ export const refreshDisputeSecretArguments = (
     changed = true;
     return encodeClauseEvaluatorArgs(swapFills, secrets);
   });
-  return changed
-    ? sanitizeOptionalDisputeArgument(wrapTransformerArgs(clauses), 'dispute.refresh.secrets').value
-    : existing;
+  if (!changed) return existing;
+  const refreshed = sanitizeOptionalDisputeArgument(wrapTransformerArgs(clauses), 'dispute.refresh.secrets');
+  return refreshed.value === '0x' && existing !== '0x' ? existing : refreshed.value;
 };
 
 export type PreFreezeSwapCandidate = Readonly<{

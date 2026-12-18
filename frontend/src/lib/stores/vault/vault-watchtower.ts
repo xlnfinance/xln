@@ -87,7 +87,7 @@ export async function collectWatchedEntities(
         fetchFn,
       );
       if (minSeq > 0) watchtowerMinSequence = minSeq;
-      const pairEntries = await Promise.all(
+      const pairResults = await Promise.allSettled(
         [...replica.state.accounts.keys()].map(async rawCounterpartyId => {
           const counterpartyId = String(rawCounterpartyId).trim().toLowerCase();
           const pairSeq = await readOnchainWatchtowerPairMinSequence(
@@ -100,8 +100,10 @@ export async function collectWatchedEntities(
           return [counterpartyId, pairSeq] as const;
         }),
       );
-      for (const [counterpartyId, pairSeq] of pairEntries) {
-        if (pairSeq > 0) watchtowerPairMinSequences[counterpartyId] = pairSeq;
+      for (const result of pairResults) {
+        if (result.status === 'fulfilled' && result.value[1] > 0) {
+          watchtowerPairMinSequences[result.value[0]] = result.value[1];
+        }
       }
     } catch (error) {
       failures.push({

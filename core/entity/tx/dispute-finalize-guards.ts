@@ -237,8 +237,8 @@ export const dropRefusedOps = (
     const remainingBatch = cloneJBatch(jBatchState.sentBatch.batch);
     const expiredSent = scrubExpiredCounterDisputes(remainingBatch, state);
     if (expiredSent > 0) {
+      dropped += expiredSent + drop(remainingBatch);
       supersedeSentBatch(jBatchState, remainingBatch);
-      dropped += expiredSent;
     }
   }
   releaseSubmittedDeposits(env, state, droppedDeposits);

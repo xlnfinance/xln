@@ -1860,10 +1860,11 @@ fn apply_materialize_clear(
     if !view.active {
         // Never disclose the hash-ladder binary through cross_pull_close while
         // the source Account is frozen/disputed; the on-chain dispute owns it.
+        let tail = &source_user[source_user.len().saturating_sub(4)..];
         return Ok(CrossJurisdictionApplyResult {
             events: vec![EntityFrameEvent::Status {
                 message: format!(
-                    "🌉 Cross-j clear {order_id} deferred: source Account {source_user} is not active"
+                    "🌉 Cross-j clear {order_id} deferred: source Account {tail} is not active"
                 ),
             }],
             ..CrossJurisdictionApplyResult::default()
@@ -5066,10 +5067,11 @@ fn apply_clear_request(
         if !view.active {
             // Never disclose the hash-ladder binary through cross_pull_close while
             // the source Account is frozen/disputed; the on-chain dispute owns it.
+            let tail = &source_user[source_user.len().saturating_sub(4)..];
             return Ok(CrossJurisdictionApplyResult {
                 events: vec![EntityFrameEvent::Status {
                     message: format!(
-                        "🌉 Cross-j clear {order_id} deferred: source Account {source_user} is not active"
+                        "🌉 Cross-j clear {order_id} deferred: source Account {tail} is not active"
                     ),
                 }],
                 ..CrossJurisdictionApplyResult::default()

@@ -1390,16 +1390,7 @@ impl ResidentConsensusEngine {
         }
         let requests = peers.into_iter().map(|id| (id, ())).collect();
         let read = |account: &AccountConsensus| {
-            let status = account
-                .replica()
-                .envelope()
-                .field("status")
-                .and_then(|value| match value {
-                    CanonicalValue::String(value) => Some(value.as_str()),
-                    _ => None,
-                })
-                .unwrap_or("active");
-            if !active(account)? && status != "disputed" {
+            if !active(account)? {
                 return Ok(Vec::new());
             }
             Ok(account

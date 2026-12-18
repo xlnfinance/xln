@@ -204,6 +204,7 @@ pub(super) fn own_arguments(
             .argument_counts()
             .map_err(|error| invalid(error.to_string()))?;
         if payments + left + right == 0 {
+            clauses.push(Token::Bytes(Vec::new()));
             continue;
         }
         let (own, tail) = rest
@@ -214,6 +215,12 @@ pub(super) fn own_arguments(
     }
     if !rest.is_empty() {
         return Err(invalid("DISPUTE_ARGUMENT_SWAP_COUNT_MISMATCH"));
+    }
+    while matches!(clauses.last(), Some(Token::Bytes(bytes)) if bytes.is_empty()) {
+        clauses.pop();
+    }
+    if clauses.is_empty() {
+        return Ok(Vec::new());
     }
     Ok(sanitized(ethabi::encode(&[Token::Array(clauses)])))
 }
@@ -302,7 +309,12 @@ pub(crate) fn refresh_dispute_secret_arguments(
         changed = true;
     }
     Ok(if changed {
-        sanitized(ethabi::encode(&[Token::Array(clauses)]))
+        let refreshed = sanitized(ethabi::encode(&[Token::Array(clauses)]));
+        if refreshed.is_empty() && !existing.is_empty() {
+            existing.to_vec()
+        } else {
+            refreshed
+        }
     } else {
         existing.to_vec()
     })

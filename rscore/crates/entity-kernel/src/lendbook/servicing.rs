@@ -232,7 +232,7 @@ pub(crate) fn retire_disputed(
         return Ok(());
     };
     for (_, loan) in &mut book.loans {
-        if text(loan, "status")? == "opening" && text(loan, "borrowerEntityId")? == peer {
+        if text(loan, "status")? == "opening" && text(loan, "borrowerEntityId")?.eq_ignore_ascii_case(peer) {
             set(loan, "status", s("disputed"));
             set(loan, "updatedAt", n(state.timestamp));
         }
@@ -240,7 +240,7 @@ pub(crate) fn retire_disputed(
     for claim in claims {
         if claim.kind == "loan" {
             if let Some(loan) = find_mut(&mut book.loans, &claim.id)
-                && text(loan, "borrowerEntityId")? == peer
+                && text(loan, "borrowerEntityId")?.eq_ignore_ascii_case(peer)
                 && number(loan, "tokenId")? == u64::from(claim.token_id)
                 && claim.creditor_is_left == bank_is_left
                 && !matches!(text(loan, "status")?, "repaid" | "disputed")
@@ -251,7 +251,7 @@ pub(crate) fn retire_disputed(
             continue;
         }
         if let Some(saving) = find_mut(&mut book.savings, &claim.id)
-            && text(saving, "lenderEntityId")? == peer
+            && text(saving, "lenderEntityId")?.eq_ignore_ascii_case(peer)
             && number(saving, "tokenId")? == u64::from(claim.token_id)
             && claim.creditor_is_left != bank_is_left
             && matches!(text(saving, "status")?, "open" | "queued")

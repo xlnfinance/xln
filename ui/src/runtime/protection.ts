@@ -123,7 +123,7 @@ export async function resolveProtectedEntities(
           entity.entityId,
           fetchFn,
         );
-        const pairEntries = await Promise.all(
+        const pairResults = await Promise.allSettled(
           [...entity.entityState.accounts.keys()].map(async rawCounterpartyId => {
             const counterpartyId = String(rawCounterpartyId).trim().toLowerCase();
             const pairSeq = await readOnchainWatchtowerPairMinSequence(
@@ -137,8 +137,10 @@ export async function resolveProtectedEntities(
           }),
         );
         const watchtowerPairMinSequences: Record<string, number> = {};
-        for (const [counterpartyId, pairSeq] of pairEntries) {
-          if (pairSeq > 0) watchtowerPairMinSequences[counterpartyId] = pairSeq;
+        for (const result of pairResults) {
+          if (result.status === 'fulfilled' && result.value[1] > 0) {
+            watchtowerPairMinSequences[result.value[0]] = result.value[1];
+          }
         }
         entities.push({
           ...entity,

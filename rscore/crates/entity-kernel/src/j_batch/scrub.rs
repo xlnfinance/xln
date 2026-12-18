@@ -226,9 +226,31 @@ pub(crate) fn drop_refused_ops(
         let mut remainder = sent.batch.clone();
         let expired_sent = scrub_expired_counter_disputes(&mut remainder, now_sec, accounts);
         if expired_sent > 0 {
+            let mut extra = remove_matching(&mut remainder.collateral_to_reserve, |op| {
+                !settles(&op.counterparty, op.nonce)
+            });
+            extra += remove_matching(&mut remainder.settlements, |op| {
+                peer_of(owner, op.left_entity, op.right_entity)
+                    .is_some_and(|peer| !settles(&peer, op.nonce))
+            });
+            for deposit in &mut remainder.reserve_to_collateral {
+                let (receiver, token_id) = (deposit.receiving_entity, deposit.token_id.low_u32());
+                extra += remove_matching(&mut deposit.pairs, |pair| {
+                    let refused = peer_of(owner, receiver, pair.entity)
+                        .is_some_and(|peer| in_dispute(&peer));
+                    let account = encode_hex_prefixed(&pair.entity);
+                    if refused && state.known_accounts.contains(&account) {
+                        latches.push(release_submitted(account, token_id));
+                    }
+                    refused
+                });
+            }
+            remainder
+                .reserve_to_collateral
+                .retain(|op| !op.pairs.is_empty());
             supersede_sent_batch(lane, remainder)
                 .map_err(|error| EntityKernelError::local("j_broadcast", error.to_string()))?;
-            dropped += expired_sent;
+            dropped += expired_sent + extra;
         }
     }
     prune_empty_recovery_batches(lane);

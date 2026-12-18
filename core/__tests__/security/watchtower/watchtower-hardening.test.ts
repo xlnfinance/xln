@@ -1202,14 +1202,14 @@ describe('Watchtower hardening', () => {
     const { readOnchainWatchtowerPairMinSequence } = await import('../../../node/watchtower/min-sequence');
     const okFetch: typeof fetch = Object.assign(
       async () =>
-        new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: `0x${(7n).toString(16).padStart(64, '0')}` }), {
+        new Response(serializeTaggedJson({ jsonrpc: '2.0', id: 1, result: `0x${(7n).toString(16).padStart(64, '0')}` }), {
           status: 200,
         }),
       fetch,
     );
     expect(await readOnchainWatchtowerPairMinSequence('http://127.0.0.1:8545', REGISTRY, WATCHED, COUNTER, okFetch)).toBe(7);
     const badFetch: typeof fetch = Object.assign(
-      async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x00' }), { status: 200 }),
+      async () => new Response(serializeTaggedJson({ jsonrpc: '2.0', id: 1, result: '0x00' }), { status: 200 }),
       fetch,
     );
     await expect(

@@ -44,6 +44,7 @@ import {
   batchAddCounterDispute,
   batchAddRevealSecret,
   cloneJBatch,
+  editRecoveryBatches,
   initJBatch,
   supersedeSentBatch,
 } from '../../jurisdiction/machine/batch';
@@ -306,7 +307,7 @@ const applyJRangeBlocks = async (
     const ownSentBatchWillAck = Boolean(pendingSent && block.events.some(ev =>
       ev.type === 'HankoBatchProcessed'
       && String(ev.data.entityId).toLowerCase() === state.entityId.toLowerCase()
-      && ev.data.nonce === pendingSent.entityNonce
+      && Number(ev.data.nonce) === Number(pendingSent.entityNonce)
       && String(ev.data.batchHash).toLowerCase() === pendingSent.batchHash.toLowerCase(),
     ));
     for (const event of block.events) {
@@ -655,21 +656,22 @@ const retireStartedDisputeBatchOps = (
   initialProofbodyHash: string,
   weAreStarter: boolean,
 ): number => {
-  const draftSettlement = scrubSettlementOpsForCounterparty(
-    state.jBatchState?.batch,
-    state.entityId,
-    counterpartyId,
-    { includeDeposits: true },
-  );
-  releaseSubmittedDeposits(env, state, draftSettlement.droppedDeposits);
-  const removedDraft = scrubDisputeStartsForCounterparty(
-    state.jBatchState?.batch,
-    counterpartyId,
-  ) + scrubCounterDisputesForActiveStart(
-    state.jBatchState?.batch,
-    counterpartyId,
-    initialProofbodyHash,
-  ) + draftSettlement.removed;
+  const jBatchState = state.jBatchState;
+  const scrubStart = (batch: NonNullable<EntityState['jBatchState']>['batch']): number => {
+    const settlement = scrubSettlementOpsForCounterparty(
+      batch,
+      state.entityId,
+      counterpartyId,
+      { includeDeposits: true },
+    );
+    releaseSubmittedDeposits(env, state, settlement.droppedDeposits);
+    return scrubDisputeStartsForCounterparty(batch, counterpartyId)
+      + scrubCounterDisputesForActiveStart(batch, counterpartyId, initialProofbodyHash)
+      + settlement.removed;
+  };
+  const removedDraft = jBatchState
+    ? scrubStart(jBatchState.batch) + editRecoveryBatches(jBatchState, scrubStart)
+    : 0;
   const counterpartyKey = counterpartyId.toLowerCase();
   const proofKey = initialProofbodyHash.toLowerCase();
   const observedStartIsInOwnSentBatch = weAreStarter && Boolean(
@@ -1339,21 +1341,15 @@ const retireFinalizedDisputeState = (
     initialProofbodyHash,
     batchNonce,
   );
-  const removedDraft = scrubDisputeFinalizationsForCounterparty(
-    newState.jBatchState?.batch,
-    candidateCounterpartyId,
-  ) + scrubCounterDisputesForCounterparty(
-    newState.jBatchState?.batch,
-    candidateCounterpartyId,
-  ) + scrubSourceHashLadderRegistrationsForCounterparty(
-    newState.jBatchState?.batch,
-    candidateCounterpartyId,
-  ) + scrubSettlementOpsForCounterparty(
-    newState.jBatchState?.batch,
-    newState.entityId,
-    candidateCounterpartyId,
-    { maxNonce: postEpochNonce },
-  ).removed;
+  const jBatchState = newState.jBatchState;
+  const scrubFinal = (batch: NonNullable<EntityState['jBatchState']>['batch']): number =>
+    scrubDisputeFinalizationsForCounterparty(batch, candidateCounterpartyId)
+    + scrubCounterDisputesForCounterparty(batch, candidateCounterpartyId)
+    + scrubSourceHashLadderRegistrationsForCounterparty(batch, candidateCounterpartyId)
+    + scrubSettlementOpsForCounterparty(batch, newState.entityId, candidateCounterpartyId, { maxNonce: postEpochNonce }).removed;
+  const removedDraft = jBatchState
+    ? scrubFinal(jBatchState.batch) + editRecoveryBatches(jBatchState, scrubFinal)
+    : 0;
   const removedSent = ownSentBatchWillAck
     ? 0
     : retireSentBatchInvalidatedByDisputeFinality(
