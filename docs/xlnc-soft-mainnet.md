@@ -1,5 +1,11 @@
 # XLNC full-node test network
 
+## Owner decisions · 2026-12-19
+
+- **Block gas-limit raise:** authorized by an on-chain contract-recorded general governance vote (at most `+5%` once per `525,600` blocks / 6 months), not discretionary validator-header voting.
+- **Fee floor:** keep the 1 gwei validator minimum priority-tip policy (no consensus minimum base fee).
+- **Validator fee recipient:** validators earn priority tips to deter free spam on empty blocks.
+
 ## Current specification · 2026-12-17
 
 XLNC is an isolated EVM settlement network for XLN. It settles contracts,
