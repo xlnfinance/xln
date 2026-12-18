@@ -113,7 +113,9 @@ impl EntityTokenUsdAnchors {
         let catalog_slot_token_ids = anchors
             .iter()
             .copied()
-            .filter(|anchor| xln_rscore_protocol::catalog_token_anchor(anchor.token_id) == Some(*anchor))
+            .filter(|anchor| {
+                xln_rscore_protocol::catalog_token_anchor(anchor.token_id) == Some(*anchor)
+            })
             .map(|anchor| anchor.token_id)
             .collect();
         Self {
@@ -387,7 +389,8 @@ fn parse_canonical_number_parts(text: &str) -> Option<CanonicalNumberParts<'_>> 
 }
 
 fn floor_canonical_decimal_text(text: &str, name: &str) -> Result<BigInt, EntityAuthorityError> {
-    let invalid = || EntityAuthorityError::Jurisdiction(format!("REBALANCE_POLICY_USD_INVALID:{name}"));
+    let invalid =
+        || EntityAuthorityError::Jurisdiction(format!("REBALANCE_POLICY_USD_INVALID:{name}"));
     let parts = parse_canonical_number_parts(text).ok_or_else(invalid)?;
     if parts.negative {
         return Err(invalid());

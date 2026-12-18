@@ -396,15 +396,21 @@ mod tests {
             CanonicalValue::Object(vec![
                 (
                     "r2cRequestSoftLimit".into(),
-                    CanonicalValue::Number(xln_rscore_protocol::CanonicalNumber::parse_js_canonical(soft).unwrap()),
+                    CanonicalValue::Number(
+                        xln_rscore_protocol::CanonicalNumber::parse_js_canonical(soft).unwrap(),
+                    ),
                 ),
                 (
                     "hardLimit".into(),
-                    CanonicalValue::Number(xln_rscore_protocol::CanonicalNumber::parse_js_canonical(hard).unwrap()),
+                    CanonicalValue::Number(
+                        xln_rscore_protocol::CanonicalNumber::parse_js_canonical(hard).unwrap(),
+                    ),
                 ),
                 (
                     "maxFee".into(),
-                    CanonicalValue::Number(xln_rscore_protocol::CanonicalNumber::parse_js_canonical(max_fee).unwrap()),
+                    CanonicalValue::Number(
+                        xln_rscore_protocol::CanonicalNumber::parse_js_canonical(max_fee).unwrap(),
+                    ),
                 ),
             ])
         };
