@@ -1083,6 +1083,11 @@ test('admin remote runtime opens normal app workspace', { tag: '@functional' }, 
     if (message.type() === 'error' || message.type() === 'warning') consoleProblems.push(`${message.type()}: ${text}`);
   });
   page.on('pageerror', error => consoleProblems.push(`pageerror: ${error.message}`));
+  const hubDirectoryOrigins = new Set<string>();
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/hubs') hubDirectoryOrigins.add(url.origin);
+  });
 
   const wire = await openReactRemoteWorkspace(page, h1Endpoint, adminKey, h1);
   await expect(page.locator('[data-testid="nav-home"]:visible')).toBeVisible({ timeout: REMOTE_E2E_WAIT_MS });
@@ -1113,7 +1118,12 @@ test('admin remote runtime opens normal app workspace', { tag: '@functional' }, 
     timeout: REMOTE_E2E_WAIT_MS,
   });
   await page.getByTestId('home-open-account').click();
-  await expect(page.getByRole('dialog', { name: 'Open account' })).toBeVisible({ timeout: REMOTE_E2E_WAIT_MS });
+  const openAccount = page.getByRole('dialog', { name: 'Open account' });
+  await expect(openAccount).toBeVisible({ timeout: REMOTE_E2E_WAIT_MS });
+  // The hub directory is the site's network listing; H1's own node serves none.
+  await expect(openAccount.getByText('Checking hub availability…')).toHaveCount(0, { timeout: REMOTE_E2E_WAIT_MS });
+  await expect(openAccount.getByText(/Hub availability unknown/)).toHaveCount(0);
+  expect([...hubDirectoryOrigins]).toEqual([new URL(page.url()).origin]);
   expect(wire.errors).toEqual([]);
   expect(
     consoleProblems.filter(message =>
