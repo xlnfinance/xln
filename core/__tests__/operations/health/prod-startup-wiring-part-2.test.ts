@@ -1803,7 +1803,7 @@ describe('production startup wiring', () => {
 
   test('fresh deploy stops runtime processes before deleting runtime state', () => {
     const deploy = readPlatformDeploy();
-    const stopIndex = deploy.indexOf('end_production_services 60');
+    const stopIndex = deploy.indexOf('end_production_stack 60');
     const deleteIndex = deploy.indexOf('rm -rf "$XLN_RDB_ROOT/core/prod-main"');
     expect(stopIndex).toBeGreaterThan(0);
     expect(deleteIndex).toBeGreaterThan(0);

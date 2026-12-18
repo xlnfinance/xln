@@ -183,7 +183,7 @@ test('every managed child that handles a stop signal sets the hard deadline ther
   }
   // A child is gone at most one watch interval plus the deadline after its parent died.
   const childGoneSeconds = (5_000 + SHUTDOWN_HARD_DEADLINE_MS) / 1000;
-  const rolloutWait = Number(/end_production_services (\d+)$/m.exec(read('scripts/deployment/deploy-platform.sh'))![1]);
+  const rolloutWait = Number(/end_production_stack (\d+)$/m.exec(read('scripts/deployment/deploy-platform.sh'))![1]);
   const startWait = Number(/xln_wait_ports_released start-server (\d+) /.exec(read('scripts/operations/start-server.sh'))![1]);
   expect(rolloutWait).toBeGreaterThan(childGoneSeconds);
   expect(startWait).toBeGreaterThan(childGoneSeconds);

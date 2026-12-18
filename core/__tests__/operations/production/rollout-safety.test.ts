@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from 'bun:test';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { custodySeedPin } from '../../../node/orchestrator/bootstrap/custody-bootstrap';
+import { resolveMeshRuntimeSeed } from '../../../node/orchestrator/mesh/mesh-seeds';
 import { safeStringify } from '../../../protocol/serialization';
 
 const repoRoot = resolve(import.meta.dir, '../../../..');
@@ -239,6 +241,81 @@ test('I3: a rollout ends its PM2 processes, proves PM2 let go of each and leaves
   expect(stand.running()).toBeTrue();
 });
 
+test('I1: a rollout whose seed files do not make the entity the ledger holds stops before it asks PM2 for anything', () => {
+  const dir = tempDir();
+  const calls = join(dir, 'calls');
+  stub(dir, 'pm2', 'echo "$*" >> "$CALLS"\nif [ "$1" = jlist ]; then echo "[]"; fi');
+  const seedA = 'a1'.repeat(32);
+  const seedB = 'b2'.repeat(32);
+  const meshRoot = 'd4'.repeat(32);
+  const pinOf = (seed: string) => custodySeedPin({ jurisdictionId: 'testnet', profileName: 'Custody', seed, signerLabel: 'custody-mesh-1' });
+  // A host: the ledger the claim program itself made for `seed`, and the two seed files as the test leaves them.
+  const host = (name: string, ledgerSeed: string | null, custodySeed: string | null, mode = 0o600) => {
+    const rdb = join(dir, name);
+    const ledgerPath = join(rdb, 'core/prod-mesh/custody/custody.sqlite');
+    mkdirSync(join(rdb, 'secrets'), { recursive: true });
+    writeFileSync(join(rdb, 'secrets/mesh-root.seed'), `${meshRoot}\n`, { mode: 0o600 });
+    if (custodySeed !== null) {
+      writeFileSync(join(rdb, 'secrets/custody.seed'), `${custodySeed}\n`);
+      chmodSync(join(rdb, 'secrets/custody.seed'), mode);
+    }
+    if (ledgerSeed !== null) {
+      const claim = Bun.spawnSync([process.execPath, 'custody/identity/claim.ts', ledgerPath, pinOf(ledgerSeed)], { cwd: repoRoot });
+      expect(claim.exitCode, claim.stderr.toString()).toBe(0);
+    }
+    return { rdb, ledgerPath };
+  };
+  const functions = deployFunctions('prove_custody_identity', 'end_pm2_process', 'end_production_services', 'end_production_stack');
+  const rollout = (rdb: string, reset = '0') => {
+    writeFileSync(calls, '');
+    // Traced, so the proof covers what xtrace would print as well as the messages.
+    const result = startLibrary('set -x; source "$FUNCTIONS"; PRODUCTION_SERVICE_PORTS=(1); end_production_stack 30', {
+      FUNCTIONS: functions, CALLS: calls, PATH: `${dir}:${process.env['PATH']}`, XLN_START_BUN: process.execPath,
+      XLN_RDB_ROOT: rdb, RESET_PRODUCTION_MESH: reset,
+    });
+    expect(result.stdout + result.stderr).not.toContain(seedA);
+    expect(result.stdout + result.stderr).not.toContain(seedB);
+    expect(result.stdout + result.stderr).not.toContain(meshRoot);
+    return { ...result, pm2: readFileSync(calls, 'utf8').split('\n').filter(Boolean) };
+  };
+  const refused = (name: string, ledgerSeed: string, custodySeed: string | null, code: string, mode = 0o600) => {
+    const { rdb, ledgerPath } = host(name, ledgerSeed, custodySeed, mode);
+    const before = `${statSync(ledgerPath, { bigint: true }).mtimeNs} ${Bun.hash(readFileSync(ledgerPath))}`;
+    const result = rollout(rdb);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain(`ROLLOUT_CUSTODY_IDENTITY_UNPROVEN:${code}`);
+    // The old stack still serves: PM2 was asked nothing, and the comparison wrote nothing into the ledger.
+    expect(result.pm2).toEqual([]);
+    expect(`${statSync(ledgerPath, { bigint: true }).mtimeNs} ${Bun.hash(readFileSync(ledgerPath))}`).toBe(before);
+    return rdb;
+  };
+  const derived = resolveMeshRuntimeSeed(meshRoot, {}, 'CUSTODY');
+
+  const wrong = refused('wrong', seedA, seedB, `CUSTODY_IDENTITY_MISMATCH:ledger=${pinOf(seedA)}:seed=${pinOf(seedB)}`);
+  // The file was forgotten: the start would derive Custody from the mesh root, another entity.
+  refused('forgotten', seedA, null, `CUSTODY_IDENTITY_MISMATCH:ledger=${pinOf(seedA)}:seed=${pinOf(derived)}`);
+  refused('malformed', seedA, seedA.slice(2), 'CUSTODY_SEED_FILE_INVALID:');
+  refused('readable', seedA, seedA, 'CUSTODY_SEED_FILE_UNSAFE:', 0o644);
+
+  const ends = ['delete xln-server', 'jlist', 'delete xln-watchtower', 'jlist', 'delete xln-custody', 'jlist', 'delete xln-test-coins', 'jlist'];
+  const proceeds = (rdb: string, reset = '0') => {
+    const result = rollout(rdb, reset);
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.pm2).toEqual(ends);
+  };
+  proceeds(host('right', seedA, seedA).rdb);
+  // No dedicated file and a ledger made from the mesh root: the same derivation the start makes.
+  proceeds(host('derived', derived, null).rdb);
+  // The first ever start: there is no ledger to disagree with.
+  proceeds(host('first', null, seedB).rdb);
+  // Even then a seed file the start would refuse stops the rollout while the old stack serves.
+  const unreadable = rollout(host('first-malformed', null, 'not a seed').rdb);
+  expect(unreadable.stderr).toContain('ROLLOUT_CUSTODY_IDENTITY_UNPROVEN:CUSTODY_SEED_FILE_INVALID:');
+  expect(unreadable.pm2).toEqual([]);
+  // A reset deletes the ledger it would compare with.
+  proceeds(wrong, '1');
+}, 120_000);
+
 test('I2: no shell holds the Custody seed: the managed start passes a path and a rollout refuses seeds in its environment', () => {
   const sentinel = `sentinel-${'ab'.repeat(28)}`;
   const functions = deployFunctions('refuse_runtime_seeds_in_environment');
@@ -265,9 +342,13 @@ test('I2: no shell holds the Custody seed: the managed start passes a path and a
 
   const startServer = readFileSync(join(repoRoot, 'scripts/operations/start-server.sh'), 'utf8');
   expect(startServer).toContain('--custody-seed-file "$RDB_ROOT/secrets/custody.seed"');
+  // The rollout names it the same way: as an argument of the program that compares it with the ledger.
+  const comparedPath = '"$rdb_root/secrets/custody.seed" "${XLN_MESH_ROOT_SEED_FILE:-$rdb_root/secrets/mesh-root.seed}" 2>&1 >/dev/null)"';
+  expect(deploy).toContain(comparedPath);
   // The testnet scripts never read that file and never build the seed map; only the real-funds start has one, for its Hubs.
   for (const path of new Bun.Glob('scripts/**/*.sh').scanSync({ cwd: repoRoot })) {
-    const code = readFileSync(join(repoRoot, path), 'utf8').replace(/^\s*#.*$/gm, '').replace('--custody-seed-file "$RDB_ROOT/secrets/custody.seed"', '');
+    const code = readFileSync(join(repoRoot, path), 'utf8').replace(/^\s*#.*$/gm, '')
+      .replace('--custody-seed-file "$RDB_ROOT/secrets/custody.seed"', '').replace(comparedPath, '');
     const names = path === 'scripts/operations/start-mainnet.sh' ? /custody\.seed/ : /custody\.seed|XLN_MESH_RUNTIME_SEEDS_JSON=/;
     expect({ path, touches: code.match(names)?.[0] }).toEqual({ path, touches: undefined });
   }

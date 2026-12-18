@@ -1329,6 +1329,25 @@ end_production_services() {
   xln_wait_ports_released deploy "$seconds" "${PRODUCTION_SERVICE_PORTS[@]}"
 }
 
+# Invariant I1, rollout side: the seed files the next start will read must make the entity the Custody ledger
+# holds. The claim program compares them without writing (custody/identity/claim.ts, `--check`); this shell
+# passes the three paths `start-server.sh` uses and reads no seed. A ledger that does not exist yet passes.
+prove_custody_identity() {
+  local rdb_root="${XLN_RDB_ROOT:-${XLN_STATE_ROOT:-/var/lib/xln}/rdb}" refusal
+  refusal="$("$XLN_START_BUN" custody/identity/claim.ts --check \
+    "${XLN_MESH_DB_ROOT:-$rdb_root/core/prod-mesh}/custody/custody.sqlite" \
+    "$rdb_root/secrets/custody.seed" "${XLN_MESH_ROOT_SEED_FILE:-$rdb_root/secrets/mesh-root.seed}" 2>&1 >/dev/null)" && return 0
+  echo "ROLLOUT_CUSTODY_IDENTITY_UNPROVEN:${refusal##*$'\n'}" >&2
+  return 1
+}
+
+# The stack that serves is ended only after the next start is known to find its own ledger: a rollout that would
+# leave Custody refused at its claim stops here with every process still running. A reset deletes that ledger.
+end_production_stack() {
+  if [ "$RESET_PRODUCTION_MESH" != "1" ]; then prove_custody_identity || return 1; fi
+  end_production_services "$1"
+}
+
 # Invariant I4: a start that keeps failing is retried after 1 s, then 1.5 times later each time, at most every
 # 15 s (PM2's own cap), and from 1 s again after 30 s of uptime. Without a delay one lasting failure was 150,000
 # restarts in six hours. Every PM2 start of the server and the watchtower goes through these two functions.
@@ -1402,7 +1421,7 @@ run_local_deploy() {
       run_or_fail_deploy "failed to enforce nginx site consistency" ensure_production_nginx_site_consistency
       run_or_fail_deploy "failed to pause production explorer backend" pause_production_explorer_backend
       mkdir -p logs
-      run_or_fail_deploy "this stack did not end or another process holds one of its ports" end_production_services 60
+      run_or_fail_deploy "the Custody identity is unproven, this stack did not end or another process holds one of its ports" end_production_stack 60
 
       export XLN_STATE_ROOT="${XLN_STATE_ROOT:-/var/lib/xln}"
       export XLN_JDB_ROOT="${XLN_JDB_ROOT:-$XLN_STATE_ROOT/jdb}"

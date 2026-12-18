@@ -11,6 +11,7 @@ import { custodyEntityPin } from '../../../custody/identity/pin';
 import { startMarketMaker } from '../../../custody/market-maker';
 import { CustodyStore } from '../../../custody/store';
 import {
+  bunExecutable,
   buildCustodyServiceLaunch,
   buildSetupCustodyArgs,
   custodySeedPin,
@@ -161,19 +162,57 @@ test('I1: a first start claims the ledger before any other step, so a crash befo
   expect(() => ledger(dbRoot, store => store.requireBound('custody_entity', custodySeedPin(options(dbRoot, seedB))))).toThrow('LEDGER_BOUND_ELSEWHERE');
 });
 
-test('I1: of first starts that race with different seeds exactly one claims the ledger', async () => {
+test('I1: starts that race with one seed all pass; with different seeds exactly one claims the ledger and the rest are refused as a mismatch', async () => {
+  const root = tempDir();
+  const race = async (dbRoot: string, seeds: string[]): Promise<string[]> => {
+    const starts = seeds.map(seed => Bun.spawn(
+      [process.execPath, 'core/__tests__/fixtures/process/custody-first-start.ts', safeStringify(options(dbRoot, seed))],
+      { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe' },
+    ));
+    return Promise.all(starts.map(async start => (await new Response(start.stdout).text()).trim()));
+  };
+  // A ledger that exists and holds nothing. Its many empty tables only make the claim's look at it last long
+  // enough for another claimant to commit meanwhile; the exchange and the bridge keep tables in this file too.
+  const initialised = (name: string) => ledger(join(root, name), store =>
+    store.db.transaction(() => {
+      for (let table = 0; table < 2_000; table += 1) store.db.run(`CREATE TABLE extra_${table}(value TEXT)`);
+    })());
+  const different = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(byte => byte.repeat(32));
+  const same = different.map(() => seedA);
+
+  for (const dbRoot of [join(root, 'absent-same'), initialised('empty-same')]) {
+    // A healthy start beside another healthy start of the same entity is never refused.
+    expect(await race(dbRoot, same)).toEqual(same.map(() => 'CUSTODY_JURISDICTION_NOT_FOUND'));
+    expect(pinOnDisk(dbRoot)).toBe(custodySeedPin(options(dbRoot, seedA)));
+  }
+  for (const dbRoot of [join(root, 'absent-different'), initialised('empty-different')]) {
+    const ends = await race(dbRoot, different);
+    expect(ends.toSorted()).toEqual(['CUSTODY_JURISDICTION_NOT_FOUND', ...different.slice(1).map(() => 'CUSTODY_IDENTITY_MISMATCH')].toSorted());
+    expect(pinOnDisk(dbRoot)).toBe(custodySeedPin(options(dbRoot, different[ends.indexOf('CUSTODY_JURISDICTION_NOT_FOUND')]!)));
+    // The private files the losers built their ledgers in are gone.
+    expect(readdirSync(dbRoot).filter(name => name.includes('.new'))).toEqual([]);
+  }
+}, 180_000);
+
+test('I1: a start under Bun runs the claim and its children with the Bun it runs on, whatever the PATH names', async () => {
   const dbRoot = join(tempDir(), 'custody');
-  const seeds = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(byte => byte.repeat(32));
-  const starts = seeds.map(seed => Bun.spawn(
-    ['bun', 'core/__tests__/fixtures/process/custody-first-start.ts', safeStringify(options(dbRoot, seed))],
-    { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe' },
-  ));
-  const ends = await Promise.all(starts.map(async start => (await new Response(start.stdout).text()).trim()));
-  expect(ends.toSorted()).toEqual(['CUSTODY_JURISDICTION_NOT_FOUND', ...seeds.slice(1).map(() => 'CUSTODY_IDENTITY_MISMATCH')].toSorted());
-  expect(pinOnDisk(dbRoot)).toBe(custodySeedPin(options(dbRoot, seeds[ends.indexOf('CUSTODY_JURISDICTION_NOT_FOUND')]!)));
-  // The private files the losers built their ledgers in are gone.
-  expect(readdirSync(dbRoot).filter(name => name.includes('.new'))).toEqual([]);
-}, 60_000);
+  const path = process.env['PATH'];
+  // A PM2 daemon or a unit file can hand the orchestrator a PATH that has no `bun`, or another release of it.
+  process.env['PATH'] = tempDir();
+  try {
+    expect(await failure(startCustodySupport(options(dbRoot, seedA)))).toBe(PASSED_THE_IDENTITY_STEP);
+    expect(pinOnDisk(dbRoot)).toBe(custodySeedPin(options(dbRoot, seedA)));
+    const child = spawnBunChild('path-proof', ['--version'], {});
+    const ended = await new Promise<number | string>(resolve => {
+      child.proc.once('error', error => resolve(error.message));
+      child.proc.once('close', code => resolve(code ?? -1));
+    });
+    expect(ended).toBe(0);
+    expect(bunExecutable()).toBe(process.execPath);
+  } finally {
+    process.env['PATH'] = path;
+  }
+}, 30_000);
 
 test('I1: a ledger that holds any row and no pin is refused; a ledger that holds nothing is pinned by its first start', async () => {
   const root = tempDir();

@@ -216,6 +216,13 @@ const waitForManagedChildExit = async (child: ManagedChild, timeoutMs: number): 
   });
 };
 
+/**
+ * Every Bun program this module starts runs on the Bun that runs this process: a PM2 daemon or a unit file can
+ * hand the orchestrator a PATH without `bun`, or with another release of it. The Custody browser test calls
+ * `startCustodySupport` inside Playwright's Node process, which has no Bun of its own; there the PATH names it.
+ */
+export const bunExecutable = (): string => (process.versions['bun'] ? process.execPath : 'bun');
+
 export const spawnBunChild = (
   name: string,
   args: string[],
@@ -241,9 +248,9 @@ export const spawnBunChild = (
   // starve the Hub under test of CPU. Opt-in niceness keeps the measurement
   // about the Hub rather than about the scheduler.
   const niceness = Number(env['XLN_CHILD_NICE'] ?? '');
-  const command = Number.isSafeInteger(niceness) && niceness > 0 ? 'nice' : 'bun';
+  const command = Number.isSafeInteger(niceness) && niceness > 0 ? 'nice' : bunExecutable();
   const commandArgs = command === 'nice'
-    ? ['-n', String(niceness), 'bun', ...profileArgs, ...args]
+    ? ['-n', String(niceness), bunExecutable(), ...profileArgs, ...args]
     : [...profileArgs, ...args];
   const proc = spawn(command, commandArgs, {
     cwd: process.cwd(),
@@ -398,7 +405,7 @@ export const runDaemonControl = async (
   env: NodeJS.ProcessEnv,
   secrets: ChildSecrets,
 ): Promise<DaemonControlCliResult> => {
-  const proc = spawn('bun', ['core/scripts/operations/production/daemon-control.ts', ...args], {
+  const proc = spawn(bunExecutable(), ['core/scripts/operations/production/daemon-control.ts', ...args], {
     cwd: process.cwd(),
     env: {
       ...buildManagedRuntimeChildSecretEnv(process.env, false),
@@ -720,7 +727,7 @@ export const custodySeedPin = (
  * the ledger path and the public pin on its command line and an environment without the parent's secrets.
  */
 const claimCustodyLedger = (ledgerPath: string, seedPin: string): void => {
-  const claim = spawnSync('bun', ['custody/identity/claim.ts', ledgerPath, seedPin], {
+  const claim = spawnSync(bunExecutable(), ['custody/identity/claim.ts', ledgerPath, seedPin], {
     cwd: process.cwd(),
     env: buildManagedRuntimeChildSecretEnv(process.env, false),
     encoding: 'utf8',

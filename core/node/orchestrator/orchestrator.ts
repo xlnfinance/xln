@@ -21,6 +21,7 @@ import { deriveAnvilDevPrivateKey } from './support/anvil-dev-accounts';
 import { canonicalHubEngine } from './process/hub-engine-plan';
 import { requestChildQuiesce } from './process/node-runtime-quiesce';
 import { startCustodySupport, stopManagedChild } from './bootstrap/custody-bootstrap';
+import { CUSTODY_SIGNER_LABEL } from '../../../custody/identity/pin';
 import {
   clearDebugTimeline,
   createRelayStore,
@@ -1647,7 +1648,7 @@ const runReset = async (options: OrchestratorResetOptions = configuredResetOptio
           walletUrl: args.walletUrl,
           dbRoot: args.custodyDbRoot,
           seed: runtimeSeedFor('CUSTODY'),
-          signerLabel: 'custody-mesh-1',
+          signerLabel: CUSTODY_SIGNER_LABEL,
           additionalStartupSigners: deriveManagedSignerInventory(runtimeSeedFor('CUSTODY'),
             process.env['XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_SMOKE'] === '1' &&
             process.env['XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE'] === 'cross'

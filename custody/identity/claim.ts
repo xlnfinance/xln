@@ -2,7 +2,8 @@ import { Database } from 'bun:sqlite';
 import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { CustodyStore, CUSTODY_SCHEMA_VERSION } from '../store';
-import { CUSTODY_ENTITY_PIN_KEY, PUBLIC_PIN } from './pin';
+import { readSeedFile, resolveMeshRuntimeSeed, withCustodySeedFile } from '../../core/node/orchestrator/mesh/mesh-seeds';
+import { CUSTODY_ENTITY_PIN_KEY, CUSTODY_SIGNER_LABEL, PUBLIC_PIN } from './pin';
 
 const syncDirectory = (path: string): void => {
   const directory = openSync(path, 'r');
@@ -103,18 +104,22 @@ const tablesWithRows = (db: Database): string[] =>
     // SQLite resolves the quoted name itself, in any letter case the file uses.
     .filter(name => db.query(`SELECT 1 FROM "${name.replaceAll('"', '""')}" LIMIT 1`).get() !== null);
 
-/** True when the ledger holds this pin, false when it holds nothing at all; every other ledger is refused. */
-const holdsPin = (db: Database, ledgerPath: string, seedPin: string): boolean => {
+/**
+ * The pin the ledger holds, or null when it holds nothing at all; every other ledger is refused. The caller runs
+ * this inside one transaction: the pin and the rows are then read from one state of the ledger. Counterexample:
+ * two starts with the same seed on an empty ledger; the first reads "no pin", the second commits its pin, and the
+ * first then finds a row in a ledger it believes unpinned and refuses a healthy start.
+ */
+const heldPin = (db: Database, ledgerPath: string): string | null => {
   const tables = db.query("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").get() !== null;
   const version = db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version;
   if (tables && version !== CUSTODY_SCHEMA_VERSION) throw new Error(`CUSTODY_SCHEMA_CHANGED:${version}->${CUSTODY_SCHEMA_VERSION}`);
   const held = tables
     ? db.query<{ value: string }, [string]>('SELECT value FROM service_state WHERE key=?').get(CUSTODY_ENTITY_PIN_KEY)?.value
     : undefined;
-  if (held === seedPin) return true;
   if (held !== undefined) {
     if (!PUBLIC_PIN.test(held)) throw new Error(`CUSTODY_LEDGER_PIN_MALFORMED:path=${ledgerPath}`);
-    throw new Error(`CUSTODY_IDENTITY_MISMATCH:ledger=${held}:seed=${seedPin}:path=${ledgerPath}`);
+    return held;
   }
   const used = tablesWithRows(db);
   if (used.length > 0) {
@@ -122,20 +127,24 @@ const holdsPin = (db: Database, ledgerPath: string, seedPin: string): boolean =>
       `CUSTODY_LEDGER_UNPINNED:tables=${used.join(',')}:path=${ledgerPath}: restore the ledger with its ${CUSTODY_ENTITY_PIN_KEY} row or reset the mesh`,
     );
   }
-  return false;
+  return null;
 };
 
+const mismatch = (held: string, seedPin: string, ledgerPath: string): Error =>
+  new Error(`CUSTODY_IDENTITY_MISMATCH:ledger=${held}:seed=${seedPin}:path=${ledgerPath}`);
+
 /**
- * The pin is compared through a connection that refuses every statement that writes (`query_only`) and does no
+ * The pin is read through a connection that refuses every statement that writes (`query_only`) and does no
  * schema work, so a refused start changes no row, no table and no index of the ledger. It is not opened with
  * the read-only flag: SQLite cannot open a write-ahead-log ledger that way once its `-shm` file is gone, which
- * is the state every clean stop leaves.
+ * is the state every clean stop leaves. The read is one transaction, which SQLite serves from one state of the
+ * ledger whatever another connection commits meanwhile.
  */
-const refusingWritesHoldsPin = (ledgerPath: string, seedPin: string): boolean => {
+const refusingWritesHeldPin = (ledgerPath: string): string | null => {
   const db = new Database(ledgerPath, { readwrite: true, strict: true });
   try {
     db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;');
-    return holdsPin(db, ledgerPath, seedPin);
+    return db.transaction(() => heldPin(db, ledgerPath))();
   } finally {
     db.close();
   }
@@ -147,8 +156,9 @@ const pinEmptyLedger = (ledgerPath: string, seedPin: string): void => {
   try {
     store.db
       .transaction(() => {
-        if (holdsPin(store.db, ledgerPath, seedPin)) return;
-        store.db.run('INSERT INTO service_state(key,value) VALUES (?,?)', [CUSTODY_ENTITY_PIN_KEY, seedPin]);
+        const held = heldPin(store.db, ledgerPath);
+        if (held === null) store.db.run('INSERT INTO service_state(key,value) VALUES (?,?)', [CUSTODY_ENTITY_PIN_KEY, seedPin]);
+        else if (held !== seedPin) throw mismatch(held, seedPin, ledgerPath);
       })
       // The write lock is taken before the read: a second claimant cannot read "no pin" while the first is writing it.
       .immediate();
@@ -156,6 +166,11 @@ const pinEmptyLedger = (ledgerPath: string, seedPin: string): void => {
     store.close();
   }
 };
+
+const namedBusy = (error: unknown, ledgerPath: string): unknown =>
+  String((error as { code?: unknown }).code).startsWith('SQLITE_BUSY')
+    ? new Error(`CUSTODY_LEDGER_BUSY:path=${ledgerPath}: another process held the ledger for more than 5 s`, { cause: error })
+    : error;
 
 /**
  * Invariant I1: Custody never runs under an entity other than the one its ledger was created with, whatever
@@ -194,22 +209,58 @@ export const claimCustodyStoreIdentity = (ledgerPath: string, seedPin: string): 
     if (absent) publishPinnedLedger(ledgerPath, seedPin);
     // The pin outlives a power loss only together with the name of the file that holds it.
     syncDirectory(directory);
-    if (!refusingWritesHoldsPin(ledgerPath, seedPin)) pinEmptyLedger(ledgerPath, seedPin);
+    const held = refusingWritesHeldPin(ledgerPath);
+    if (held === null) pinEmptyLedger(ledgerPath, seedPin);
+    else if (held !== seedPin) throw mismatch(held, seedPin, ledgerPath);
   } catch (error) {
-    if (String((error as { code?: unknown }).code).startsWith('SQLITE_BUSY')) {
-      throw new Error(`CUSTODY_LEDGER_BUSY:path=${ledgerPath}: another process held the ledger for more than 5 s`, { cause: error });
-    }
-    throw error;
+    throw namedBusy(error, ledgerPath);
   }
 };
 
-// Run as a program by `startCustodySupport`: SQLite exists only in Bun, and the Custody browser test runs that
-// function in Node. The arguments are the ledger path and the public pin; the seed never reaches this process.
-if (import.meta.main) {
-  const [ledgerPath, seedPin] = process.argv.slice(2);
+/**
+ * Invariant I1, rollout side: a rollout asks this before it ends the stack that still serves, so a forgotten,
+ * swapped or damaged seed file is found while there is something to keep running. It makes the seed the start
+ * would make (the dedicated file, or without it the Custody child of the mesh root) and compares the entity and
+ * the owner that seed gives with the ledger's pin, through the connection that refuses writes. The jurisdiction
+ * is not a property of the seed; it is taken from the pin, and the start compares it. A ledger that is absent or
+ * holds nothing has no pin to disagree with: the start will pin it. This program reads the seed files itself,
+ * under the rule of `readSeedFile`; the shell that calls it holds paths only.
+ */
+export const checkCustodyStoreIdentity = async (ledgerPath: string, seedFile: string, meshRootSeedFile: string): Promise<void> => {
   try {
-    if (!ledgerPath || !seedPin) throw new Error('CUSTODY_CLAIM_USAGE: claim.ts <ledger path> <pin>');
-    claimCustodyStoreIdentity(ledgerPath, seedPin);
+    // First, whatever the ledger is: a seed file the start would refuse stops the rollout too.
+    const overrides = withCustodySeedFile({}, seedFile, false);
+    const remnant = ledgerRemnant(ledgerPath);
+    if (inodeOf(ledgerPath) === null) {
+      if (remnant === null) return;
+      throw new Error(`CUSTODY_LEDGER_REMNANT:file=${remnant}: restore the ledger this file belongs to or reset the mesh`);
+    }
+    const held = refusingWritesHeldPin(ledgerPath);
+    if (held === null) return;
+    const meshRoot = overrides['CUSTODY'] ? '' : readSeedFile(meshRootSeedFile);
+    if (meshRoot === null) throw new Error(`CUSTODY_SEED_MISSING:${seedFile}:${meshRootSeedFile}`);
+    // Loaded here: the claim of every start does not need the code that derives an entity from a seed.
+    const { custodySeedPin } = await import('../../core/node/orchestrator/bootstrap/custody-bootstrap');
+    const seedPin = custodySeedPin({
+      jurisdictionId: held.slice(0, held.indexOf(':')), profileName: 'Custody',
+      seed: resolveMeshRuntimeSeed(meshRoot, overrides, 'CUSTODY'), signerLabel: CUSTODY_SIGNER_LABEL,
+    });
+    if (held !== seedPin) throw mismatch(held, seedPin, ledgerPath);
+  } catch (error) {
+    throw namedBusy(error, ledgerPath);
+  }
+};
+
+// Run as a program: SQLite exists only in Bun, and the Custody browser test runs `startCustodySupport` in Node.
+// `claim.ts <ledger path> <pin>` is the claim of a start; the seed never reaches this process.
+// `claim.ts --check <ledger path> <seed file> <mesh root seed file>` is the comparison a rollout asks for.
+// Both end with status 0 or print one line of codes, public ids and paths.
+if (import.meta.main) {
+  const [first, ...rest] = process.argv.slice(2);
+  try {
+    if (first === '--check' && rest.length === 3) await checkCustodyStoreIdentity(rest[0]!, rest[1]!, rest[2]!);
+    else if (first && first !== '--check' && rest.length === 1) claimCustodyStoreIdentity(first, rest[0]!);
+    else throw new Error('CUSTODY_CLAIM_USAGE: claim.ts <ledger path> <pin> | claim.ts --check <ledger path> <seed file> <mesh root seed file>');
   } catch (error) {
     console.error((error as Error).message);
     process.exit(1);

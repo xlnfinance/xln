@@ -94,14 +94,35 @@ const openSeedFile = (seedFile: string): number | null => {
 };
 
 /**
+ * A seed file is opened once and that one descriptor is checked and read: a regular file, owned by this user, mode
+ * exactly 600, 64 hex digits. Counterexample: the name is checked as a 600 file, is swapped, and another file is
+ * read. Null when there is no such file. No error quotes what the file holds.
+ */
+export const readSeedFile = (seedFile: string): string | null => {
+  const descriptor = openSeedFile(seedFile);
+  if (descriptor === null) return null;
+  try {
+    const stat = fstatSync(descriptor);
+    const unsafe = !stat.isFile() ? 'not-a-file'
+      : stat.uid !== process.getuid?.() ? `owner=${stat.uid}`
+      : (stat.mode & 0o7777) !== 0o600 ? `mode=${(stat.mode & 0o7777).toString(8)}`
+      : null;
+    if (unsafe) throw new Error(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:${unsafe}`);
+    const seed = readFileSync(descriptor, 'utf8').replace(/[\r\n]/g, '');
+    if (!/^[0-9a-fA-F]{64}$/.test(seed)) throw new Error(`CUSTODY_SEED_FILE_INVALID:${seedFile}`);
+    return seed;
+  } finally {
+    closeSync(descriptor);
+  }
+};
+
+/**
  * Invariant I2: a dedicated Custody seed reaches the orchestrator only as the contents of its file. The managed
  * start names the path; no shell reads the value, so it is in no shell variable, argument, PM2 environment or
  * dump, and no error here quotes it. A Custody seed in the environment map is taken only by a start that
  * declares itself a test stand (XLN_EPHEMERAL_TESTNET=1, set by the e2e runner, whose chains and stores are
  * thrown away) and names no file. The rule does not read NODE_ENV. Counterexample: a manual start with NODE_ENV
  * unset, no flag and a Custody entry left in the environment would create a real ledger under that entry.
- * The file is opened once and that one descriptor is checked and read: a regular file, owned by this user, mode
- * exactly 600. Counterexample: the name is checked as a 600 file, is swapped, and another file is read.
  * No file means Custody derives from the mesh root like every other runtime; whether that is the seed the ledger
  * was created with is decided by the ledger's pin (custody/identity/claim.ts), not here.
  */
@@ -115,20 +136,6 @@ export const withCustodySeedFile = (
       ? 'only a test stand (XLN_EPHEMERAL_TESTNET=1) takes a Custody seed from the environment'
       : `the Custody seed is read from ${seedFile}`}`);
   }
-  if (seedFile === null) return overrides;
-  const descriptor = openSeedFile(seedFile);
-  if (descriptor === null) return overrides;
-  try {
-    const stat = fstatSync(descriptor);
-    const unsafe = !stat.isFile() ? 'not-a-file'
-      : stat.uid !== process.getuid?.() ? `owner=${stat.uid}`
-      : (stat.mode & 0o7777) !== 0o600 ? `mode=${(stat.mode & 0o7777).toString(8)}`
-      : null;
-    if (unsafe) throw new Error(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:${unsafe}`);
-    const seed = readFileSync(descriptor, 'utf8').replace(/[\r\n]/g, '');
-    if (!/^[0-9a-fA-F]{64}$/.test(seed)) throw new Error(`CUSTODY_SEED_FILE_INVALID:${seedFile}`);
-    return { ...overrides, CUSTODY: seed };
-  } finally {
-    closeSync(descriptor);
-  }
+  const seed = seedFile === null ? null : readSeedFile(seedFile);
+  return seed === null ? overrides : { ...overrides, CUSTODY: seed };
 };
