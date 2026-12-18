@@ -82,7 +82,9 @@ export const resolveMeshRuntimeSeed = (
 const openSeedFile = (seedFile: string): number | null => {
   try {
     // O_NOFOLLOW: the name itself must be the file. A link could be pointed at another file after any check.
-    return openSync(seedFile, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // O_NONBLOCK: a named pipe with no writer opens at once and is then refused as not a file; without the flag
+    // the open would wait for a writer forever.
+    return openSync(seedFile, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOENT') return null;
@@ -100,7 +102,7 @@ const openSeedFile = (seedFile: string): number | null => {
  * The file is opened once and that one descriptor is checked and read: a regular file, owned by this user, mode
  * exactly 600. Counterexample: the name is checked as a 600 file, is swapped, and another file is read.
  * No file means Custody derives from the mesh root like every other runtime; whether that is the seed the ledger
- * was created with is decided by the ledger's pin (custody-identity.ts), not here.
+ * was created with is decided by the ledger's pin (custody/identity/claim.ts), not here.
  */
 export const withCustodySeedFile = (
   overrides: Readonly<Record<string, string>>,

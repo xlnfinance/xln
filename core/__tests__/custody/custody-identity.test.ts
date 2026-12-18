@@ -1,23 +1,27 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { DaemonRpcClient } from '../../../custody/daemon-client';
+import { createDirectoryDurably } from '../../../custody/identity/claim';
+import { custodyEntityPin } from '../../../custody/identity/pin';
+import { startMarketMaker } from '../../../custody/market-maker';
 import { CustodyStore } from '../../../custody/store';
 import {
+  buildCustodyServiceLaunch,
+  buildSetupCustodyArgs,
   custodySeedPin,
+  runDaemonControl,
   spawnBunChild,
   startCustodySupport,
   type StartCustodySupportOptions,
 } from '../../node/orchestrator/bootstrap/custody-bootstrap';
-import { custodyEntityPin } from '../../node/orchestrator/bootstrap/custody-identity';
-import { deriveManagedEntityIdentity } from '../../node/orchestrator/daemon-control';
 import { withCustodySeedFile } from '../../node/orchestrator/mesh/mesh-seeds';
 import { parseArgs } from '../../node/orchestrator/orchestrator-config';
-import { safeStringify } from '../../protocol/serialization';
+import { deserializeTaggedJson, safeStringify, serializeTaggedJson } from '../../protocol/serialization';
 
 const repoRoot = join(import.meta.dir, '../../..');
 const roots: string[] = [];
@@ -49,15 +53,18 @@ const failure = async (start: Promise<unknown>): Promise<string> =>
   start.then(() => 'STARTED', (error: Error) => error.message);
 
 /** The pin row as it is on disk, read by a connection of its own after the start under test has ended. */
-const pinOnDisk = (dbRoot: string): string | undefined => {
-  if (!existsSync(join(dbRoot, 'custody.sqlite'))) return undefined;
-  const store = new CustodyStore(join(dbRoot, 'custody.sqlite'));
+const readServiceState = (dbRoot: string, file = 'custody.sqlite'): { key: string; value: string }[] => {
+  if (!existsSync(join(dbRoot, file))) return [];
+  const store = new CustodyStore(join(dbRoot, file));
   try {
-    return store.db.query<{ value: string }, []>("SELECT value FROM service_state WHERE key='custody_entity'").get()?.value;
+    return store.db.query<{ key: string; value: string }, []>('SELECT key, value FROM service_state ORDER BY key').all();
   } finally {
     store.close();
   }
 };
+
+const pinOnDisk = (dbRoot: string, file = 'custody.sqlite'): string | undefined =>
+  readServiceState(dbRoot, file).find(row => row.key === 'custody_entity')?.value;
 
 /** A ledger a test fills by hand, as a restore or an earlier service left it. */
 const ledger = (dbRoot: string, fill: (store: CustodyStore) => void): string => {
@@ -76,12 +83,63 @@ const filesOf = (dir: string): string[] =>
     .sort()
     .map(path => `${path} ${statSync(path, { bigint: true }).mtimeNs} ${createHash('sha256').update(readFileSync(path)).digest('hex')}`);
 
-test('I1: the pin the orchestrator claims is the pin the Custody service binds', () => {
+test('I1: the pin the claim writes names the entity the real setup-custody creates and the owner the service signs as', async () => {
   const dbRoot = join(tempDir(), 'custody');
-  const entityId = deriveManagedEntityIdentity({ name: 'Custody', seed: seedA, signerLabel: 'custody-mesh-1' }).entityId;
-  const ownerRuntimeId = new DaemonRpcClient('ws://127.0.0.1:1/rpc', '', `${seedA}:runtime`).ownerRuntimeId!;
-  expect(custodySeedPin(options(dbRoot, seedA))).toBe(custodyEntityPin('no-such-jurisdiction', entityId, ownerRuntimeId));
-});
+  const start = options(dbRoot, seedA);
+  // The daemon's control API as `setup-custody` uses it up to the point where the entity exists: it records what
+  // it is told to import and advertise and lists the import, as the daemon does once it is committed. Connecting
+  // to Hubs is not under test, so the first question about a Hub ends the setup.
+  const imported: { entityId: string; signerId: string }[] = [];
+  const advertised: string[] = [];
+  const daemon = Bun.serve({
+    port: 0, hostname: '127.0.0.1',
+    fetch: async request => {
+      const path = new URL(request.url).pathname;
+      const body = request.method === 'POST' ? deserializeTaggedJson(await request.text()) as Record<string, unknown> : {};
+      const answer = (value: unknown) => new Response(serializeTaggedJson(value), { headers: { 'content-type': 'application/json' } });
+      if (path === '/api/control/signers/register') return answer({ ok: true, signerId: body['signerId'] });
+      if (path === '/api/control/runtime-input') {
+        for (const tx of body['runtimeTxs'] as { type: string; entityId: string; signerId: string }[]) {
+          if (tx.type === 'importReplica') imported.push({ entityId: tx.entityId, signerId: tx.signerId });
+        }
+        return answer({ ok: true });
+      }
+      if (path === '/api/control/entities') {
+        return answer({
+          ok: true, runtimeId: null,
+          entities: imported.map(entity => ({
+            ...entity, name: 'Custody', isRoutingEnabled: false, isHub: false, runtimeId: null,
+            accountCount: 0, publicAccountCount: 0, accountEntityIds: [],
+          })),
+        });
+      }
+      if (path === '/api/control/p2p') {
+        advertised.push(...(body['advertiseEntityIds'] as string[]));
+        return answer({ ok: true, config: { relayUrls: body['relayUrls'], advertiseEntityIds: body['advertiseEntityIds'], directEntityIds: null, directRoutesOpen: null, gossipPollMs: body['gossipPollMs'] } });
+      }
+      return new Response('', { status: 500 });
+    },
+  });
+  try {
+    // The same program, arguments and secret channel `startCustodySupport` uses after the claim.
+    const setup = await failure(runDaemonControl(
+      buildSetupCustodyArgs(start, `http://127.0.0.1:${daemon.port}`, [`0x${'44'.repeat(32)}`]),
+      { USE_ANVIL: 'true' },
+      { seed: start.seed, authKey: 'test-auth-key' },
+    ));
+    // It got as far as asking for the Hub's profile.
+    expect(setup).toContain('hasGossipProfile');
+    expect(imported).toHaveLength(1);
+    expect(advertised).toEqual([imported[0]!.entityId]);
+    const identity = { ...imported[0]!, name: start.profileName };
+    // The service derives its owner id from the seed `startCustodySupport` hands it, through its own client.
+    const service = buildCustodyServiceLaunch(start, identity, { seed: 'auth', audience: 'audience' }, false);
+    const ownerRuntimeId = new DaemonRpcClient(service.env['CUSTODY_DAEMON_WS']!, '', service.secrets.daemonRuntimeSeed).ownerRuntimeId!;
+    expect(custodySeedPin(start)).toBe(custodyEntityPin(service.env['CUSTODY_JURISDICTION_ID']!, service.env['CUSTODY_ENTITY_ID']!, ownerRuntimeId));
+  } finally {
+    await daemon.stop(true);
+  }
+}, 60_000);
 
 test('I1: a first start claims the ledger before any other step, so a crash before the service runs cannot admit another seed', async () => {
   const dbRoot = join(tempDir(), 'custody');
@@ -99,8 +157,8 @@ test('I1: a first start claims the ledger before any other step, so a crash befo
 
   // The same seed again is the same claim, and the service's bind finds its own pin.
   expect(await failure(startCustodySupport(options(dbRoot, seedA)))).toBe(PASSED_THE_IDENTITY_STEP);
-  ledger(dbRoot, store => store.bind('custody_entity', pinA));
-  expect(() => ledger(dbRoot, store => store.bind('custody_entity', custodySeedPin(options(dbRoot, seedB))))).toThrow('LEDGER_BOUND_ELSEWHERE');
+  ledger(dbRoot, store => store.requireBound('custody_entity', pinA));
+  expect(() => ledger(dbRoot, store => store.requireBound('custody_entity', custodySeedPin(options(dbRoot, seedB))))).toThrow('LEDGER_BOUND_ELSEWHERE');
 });
 
 test('I1: of first starts that race with different seeds exactly one claims the ledger', async () => {
@@ -173,19 +231,23 @@ test('I1: a pin row that is not three public ids stops the start and is never pr
   }
 });
 
-test('I1: a refused start starts no process and changes no file of the store', async () => {
+test('I1: a refused start starts no Custody process and changes no file of the store', async () => {
   const root = tempDir();
-  // Every child of this process is made by this one call, whatever program it runs; the watch calls through.
+  // Every lasting child of this process is made by this one call, whatever program it runs; the watch calls
+  // through. The claim itself is a program that has ended before the start returns.
   const spawned = spyOn(ChildProcess.prototype as unknown as { spawn: () => void }, 'spawn');
   try {
     const refusals: [string, string, string][] = [
       ['mismatch', seedB, 'CUSTODY_IDENTITY_MISMATCH:'],
+      // A restore that kept the pin and lost an index: a connection that writes would repair it before the refusal.
+      ['unrepaired', seedB, 'CUSTODY_IDENTITY_MISMATCH:'],
       ['unpinned', seedA, 'CUSTODY_LEDGER_UNPINNED:'],
       ['malformed', seedA, 'CUSTODY_LEDGER_PIN_MALFORMED:'],
     ];
     for (const [name, seed, code] of refusals) {
       const dbRoot = ledger(join(root, name), store => {
-        if (name === 'mismatch') store.bind('custody_entity', custodySeedPin(options(join(root, name), seedA)));
+        if (name === 'mismatch' || name === 'unrepaired') store.bind('custody_entity', custodySeedPin(options(join(root, name), seedA)));
+        if (name === 'unrepaired') store.db.exec('DROP INDEX session_expiry');
         if (name === 'unpinned') store.openWalletSession(`0x${'11'.repeat(20)}`, 'session-token');
         if (name === 'malformed') store.bind('custody_entity', seedA);
       });
@@ -300,3 +362,118 @@ test('I2: the orchestrator itself, started for production without the flag, stop
   expect(start.exitCode).toBe(1);
   expect(existsSync(join(dir, 'db'))).toBeFalse();
 }, 30_000);
+
+test('I1: every directory the first start creates is synced into its parent', () => {
+  const root = tempDir();
+  // A name lives in its parent: each new directory's parent is synced, up to the one that already existed.
+  expect(createDirectoryDurably(join(root, 'mesh', 'custody'))).toEqual([join(root, 'mesh'), root]);
+  expect(createDirectoryDurably(join(root, 'mesh', 'custody'))).toEqual([]);
+  expect(createDirectoryDurably(join(root, 'mesh', 'custody', 'deeper'))).toEqual([join(root, 'mesh', 'custody')]);
+  expect(existsSync(join(root, 'mesh', 'custody', 'deeper'))).toBeTrue();
+});
+
+test('I1: the first start publishes the ledger with its pin already in it and removes what a crashed claim left', async () => {
+  const dbRoot = join(tempDir(), 'mesh', 'custody');
+  const ledgerPath = join(dbRoot, 'custody.sqlite');
+  expect(await failure(startCustodySupport(options(dbRoot, seedA)))).toBe(PASSED_THE_IDENTITY_STEP);
+  // The pin is in the main file itself, not in a write-ahead log a link would not carry.
+  const copy = join(tempDir(), 'copy.sqlite');
+  writeFileSync(copy, readFileSync(ledgerPath));
+  expect(pinOnDisk(dirname(copy), 'copy.sqlite')).toBe(custodySeedPin(options(dbRoot, seedA)));
+
+  // A claim died after its link and before its cleanup; another died while it still built its private file.
+  const gone = Bun.spawnSync(['true']).pid;
+  linkSync(ledgerPath, `${ledgerPath}.${process.pid}.new`);
+  writeFileSync(`${ledgerPath}.${gone}.new`, 'half a ledger');
+  writeFileSync(`${ledgerPath}.${gone}.new-wal`, '');
+  // A claimant that still runs keeps its private file, and a file of another name is nobody's leftover.
+  writeFileSync(`${ledgerPath}.${process.ppid}.new`, 'being built');
+  writeFileSync(`${ledgerPath}.backup`, 'kept');
+  expect(await failure(startCustodySupport(options(dbRoot, seedA)))).toBe(PASSED_THE_IDENTITY_STEP);
+  expect(readdirSync(dbRoot).filter(name => name.includes('.new') || name.endsWith('.backup')).sort())
+    .toEqual([`custody.sqlite.${process.ppid}.new`, 'custody.sqlite.backup']);
+  expect(pinOnDisk(dbRoot)).toBe(custodySeedPin(options(dbRoot, seedA)));
+});
+
+test('I1: a ledger another process holds for longer than the wait is refused by name, not as a bare lock error', async () => {
+  const dbRoot = ledger(join(tempDir(), 'custody'), () => {});
+  const holder = new CustodyStore(join(dbRoot, 'custody.sqlite'));
+  try {
+    holder.db.exec('BEGIN IMMEDIATE');
+    expect(await failure(startCustodySupport(options(dbRoot, seedA))))
+      .toBe(`CUSTODY_LEDGER_BUSY:path=${join(dbRoot, 'custody.sqlite')}: another process held the ledger for more than 5 s`);
+  } finally {
+    holder.db.exec('ROLLBACK');
+    holder.close();
+  }
+  expect(pinOnDisk(dbRoot)).toBeUndefined();
+}, 30_000);
+
+/** The Custody service started directly, as `bun custody/server.ts` would, for an entity the environment names. */
+const startServiceDirectly = (ledgerPath: string) => Bun.spawnSync([process.execPath, 'custody/server.ts'], {
+  cwd: repoRoot, stdout: 'pipe', stderr: 'pipe', timeout: 15_000, killSignal: 'SIGKILL',
+  stdin: new Blob([safeStringify({ daemonRuntimeSeed: seedB, daemonAuthSeed: seedB })]),
+  env: {
+    PATH: process.env['PATH'] ?? '', CUSTODY_HOST: '127.0.0.1', CUSTODY_PORT: '39417', CUSTODY_HTTPS: '0',
+    CUSTODY_DB_PATH: ledgerPath, CUSTODY_DAEMON_WS: 'ws://127.0.0.1:1/rpc', CUSTODY_DAEMON_AUTH_AUDIENCE: 'audience',
+    CUSTODY_ENTITY_ID: `0x${'71'.repeat(32)}`, CUSTODY_SIGNER_ID: `0x${'81'.repeat(20)}`,
+    CUSTODY_JURISDICTION_ID: 'testnet', XLN_CHILD_SECRET_FD: '0',
+  },
+});
+
+test('I1: the service started directly never creates a ledger and never gives one its entity', () => {
+  const root = tempDir();
+  const missing = startServiceDirectly(join(root, 'none', 'custody.sqlite'));
+  expect(missing.stderr.toString()).toContain('CUSTODY_LEDGER_MISSING:');
+  expect(missing.exitCode).toBe(1);
+  expect(existsSync(join(root, 'none'))).toBeFalse();
+
+  // An empty ledger and a ledger that already served users: neither takes the entity this start names.
+  const users = (store: CustodyStore) => store.openWalletSession(`0x${'11'.repeat(20)}`, 'session-token');
+  for (const [name, fill] of [['empty', () => {}], ['users', users]] as const) {
+    const dbRoot = ledger(join(root, name), fill);
+    const refused = startServiceDirectly(join(dbRoot, 'custody.sqlite'));
+    expect(refused.stderr.toString()).toContain('LEDGER_NOT_BOUND:custody_entity');
+    expect(refused.exitCode).toBe(1);
+    expect(pinOnDisk(dbRoot)).toBeUndefined();
+  }
+
+  const other = ledger(join(root, 'other'), store => store.bind('custody_entity', custodySeedPin(options(join(root, 'other'), seedA))));
+  const elsewhere = startServiceDirectly(join(other, 'custody.sqlite'));
+  expect(elsewhere.stderr.toString()).toContain('LEDGER_BOUND_ELSEWHERE:custody_entity');
+  expect(elsewhere.exitCode).toBe(1);
+}, 90_000);
+
+test('I1: the market maker never creates a custody ledger and writes nothing into one that has no pin', () => {
+  const root = tempDir();
+  const maker = (ledgerPath: string) => () => startMarketMaker({
+    CUSTODY_DB_PATH: ledgerPath, BRIDGE_NATIVE_ASSETS: 'BTC', BRIDGE_NATIVE_SOCKET: join(root, 'coins.sock'),
+    BRIDGE_MM_RUNTIME: `0x${'31'.repeat(20)}`, BRIDGE_MM_MARKS: join(root, 'marks.json'), BRIDGE_MM_LIMITS: '{"BTC-USDC":"250"}',
+  });
+  expect(maker(join(root, 'none', 'custody.sqlite'))).toThrow('CUSTODY_LEDGER_MISSING:');
+  expect(existsSync(join(root, 'none'))).toBeFalse();
+
+  const unpinned = ledger(join(root, 'unpinned'), () => {});
+  expect(maker(join(unpinned, 'custody.sqlite'))).toThrow('LEDGER_NOT_BOUND:custody_entity');
+  // No `bridge_mode` row: the next Custody start still finds a ledger that holds nothing and pins it.
+  expect(readServiceState(unpinned)).toEqual([]);
+
+  // With the pin the maker goes on: it records its mode and stops at its own rule about its wallet.
+  const pin = custodySeedPin(options(join(root, 'pinned'), seedA));
+  const pinned = ledger(join(root, 'pinned'), store => store.bind('custody_entity', pin));
+  expect(maker(join(pinned, 'custody.sqlite'))).toThrow('BRIDGE_MM_RUNTIME must already own a funded account');
+  expect(readServiceState(pinned)).toEqual([{ key: 'bridge_mode', value: 'custody' }, { key: 'custody_entity', value: pin }]);
+});
+
+test('I2: a named pipe in place of the seed file is refused at once instead of waiting for a writer', () => {
+  const dir = tempDir();
+  const seedFile = join(dir, 'custody.seed');
+  expect(Bun.spawnSync(['mkfifo', '-m', '600', seedFile]).exitCode).toBe(0);
+  const read = Bun.spawnSync(
+    [process.execPath, '-e', `import { withCustodySeedFile } from './core/node/orchestrator/mesh/mesh-seeds';
+      try { withCustodySeedFile({}, process.argv[1], true); console.log('READ'); } catch (error) { console.log(error.message); }`, seedFile],
+    { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe', timeout: 10_000, killSignal: 'SIGKILL' },
+  );
+  expect(read.stdout.toString().trim()).toBe(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:not-a-file`);
+  expect(read.exitCode).toBe(0);
+}, 20_000);

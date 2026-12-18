@@ -57,7 +57,7 @@ import { enqueueRuntimeInput } from '../../../../runtime/mempool/input-queue';
 import { decodeRuntimeInput } from '../../../../runtime/decode';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { JReplica } from '../../../../types/jurisdiction-runtime';
-import { startParentLivenessWatch } from '../../../../support/process/parent-watch';
+import { armShutdownDeadline, startParentLivenessWatch } from '../../../../support/process/parent-watch';
 import {
   dumpRuntimeSamplingProfile,
   startRuntimeSamplingProfiler,
@@ -1533,7 +1533,10 @@ const runCoordinator = async (): Promise<void> => {
     250,
   );
   process.once('exit', stopParentWatch);
-  process.once('SIGTERM', () => void stopWorkers(0, 'sigterm'));
+  process.once('SIGTERM', () => {
+    armShutdownDeadline('hlt-sovereign-runtime-host-coordinator');
+    void stopWorkers(0, 'sigterm');
+  });
   console.log(
     `HLT_SOVEREIGN_HOST_READY ports=${processFirstPort}-${processFirstPort + processLaneSeeds.length - 1} ` +
     `runtimes=${processLaneSeeds.length} workers=${workers.length} pid=${process.pid}`,

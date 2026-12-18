@@ -42,7 +42,7 @@ const bash = (script: string, env: Record<string, string>) => {
 };
 
 /** A checkout that holds only the deploy script: every command it runs is recorded and none reaches a host. */
-const runDeploy = (args: string[]) => {
+const runDeploy = (args: string[], env: Record<string, string> = {}) => {
   const dir = tempDir();
   const root = join(dir, 'repo');
   const bin = join(dir, 'bin');
@@ -69,7 +69,7 @@ if [ "$name $1" = "pm2 jlist" ]; then echo '[]'; fi`);
   const result = Bun.spawnSync({
     cmd: ['/bin/bash', join(root, 'scripts/deployment/deploy-platform.sh'), ...args],
     cwd: dir, stdout: 'pipe', stderr: 'pipe',
-    env: { PATH: bin, TMPDIR: dir, TEST_BUN: process.execPath, CALLS: calls },
+    env: { PATH: bin, TMPDIR: dir, TEST_BUN: process.execPath, CALLS: calls, ...env },
   });
   return { code: result.exitCode, err: result.stderr.toString(), calls: readFileSync(calls, 'utf8').split('\0').filter(Boolean) };
 };
@@ -249,10 +249,19 @@ test('I2: no shell holds the Custody seed: the managed start passes a path and a
   expect(carried.code).not.toBe(0);
   expect(carried.stderr).toContain('ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS');
   expect(carried.stderr + carried.stdout).not.toContain(sentinel);
-  // It runs before the rollout ends anything.
-  const rollout = deploy.slice(deploy.indexOf('run_local_deploy() {'));
-  expect(rollout.indexOf('refuse_runtime_seeds_in_environment')).toBeGreaterThan(0);
-  expect(rollout.indexOf('refuse_runtime_seeds_in_environment')).toBeLessThan(rollout.indexOf('end_production_services'));
+
+  // The rollout itself, on the host, with the variable in its environment: it ends with an error before it runs
+  // a single command, so PM2 is never asked to stop or delete anything.
+  const production = ['--production', '--runtime-only', '--code-only'];
+  const refused = runDeploy(production, { XLN_MESH_RUNTIME_SEEDS_JSON: `{"CUSTODY":"${sentinel}"}` });
+  expect(refused.code).toBe(1);
+  expect(refused.err).toContain('ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS');
+  expect(refused.err).not.toContain(sentinel);
+  expect(refused.calls).toEqual([]);
+  // Without the variable the same rollout goes on: it asks PM2 about the host and installs dependencies.
+  const allowed = runDeploy(production);
+  expect(allowed.err).not.toContain('ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS');
+  expect(allowed.calls.slice(0, 2)).toEqual(['pm2 pid xln-mainnet', 'bun install --frozen-lockfile']);
 
   const startServer = readFileSync(join(repoRoot, 'scripts/operations/start-server.sh'), 'utf8');
   expect(startServer).toContain('--custody-seed-file "$RDB_ROOT/secrets/custody.seed"');

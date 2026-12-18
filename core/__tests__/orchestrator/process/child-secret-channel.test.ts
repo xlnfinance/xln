@@ -195,7 +195,9 @@ describe('orchestrator child secret channel', () => {
     expect(hubRuntimeEnv).toContain('...buildManagedRuntimeChildSecretEnv(source),');
     expect(marketMakerSpawner.match(/buildManagedRuntimeChildSecretEnv\(process\.env\)/g)).toHaveLength(1);
     expect(orchestrator).not.toContain('...childSecretFdEnv(),');
-    expect(custody.match(/buildManagedRuntimeChildSecretEnv\(process\.env, false\)/g)).toHaveLength(2);
+    // The daemon and the service, the control program, and the ledger claim: each starts without the parent's secrets.
+    expect(custody.match(/buildManagedRuntimeChildSecretEnv\(process\.env, false\)/g)).toHaveLength(3);
+    expect(custody.match(/\bspawn(Sync)?\('bun'|\bspawn\(command/g)).toHaveLength(3);
     expect(custody).not.toContain("'--seed', options.seed");
     expect(custody).not.toContain("'--auth-key', daemonAuthKey");
   });

@@ -147,7 +147,8 @@ if [ "${available_kb:-0}" -lt "$required_kb" ]; then
 fi
 
 # The orchestrator ends its own stale Hub and maker processes by their leases; these three listeners have none.
-xln_wait_ports_released start-server 20 "$API_PORT" "$XLN_MESH_CUSTODY_PORT" "$XLN_MESH_CUSTODY_DAEMON_PORT"
+# 30 s is longer than the 25 s a child of the previous server can last after it (see xln_wait_ports_released).
+xln_wait_ports_released start-server 30 "$API_PORT" "$XLN_MESH_CUSTODY_PORT" "$XLN_MESH_CUSTODY_DAEMON_PORT"
 
 unset XLN_LOCAL_TEST_LEASE_MODE XLN_LOCAL_TEST_LEASE_POOL XLN_LOCAL_TEST_LEASE_BASE
 unset XLN_LOCAL_TEST_LEASE_GUARD XLN_LOCAL_TEST_LEASE_OWNER_PID XLN_LOCAL_TEST_LEASE_REPO_ROOT

@@ -1304,9 +1304,10 @@ refuse_runtime_seeds_in_environment() {
 }
 
 # Invariant I3: a rollout ends only the PM2 processes of the stack it deploys. PM2 signals the orchestrator, the
-# orchestrator stops its children, and a child that outlives it ends itself (parent-watch.ts). Nothing here looks
-# for a process by name, store path or port: test stands on this host run the same programs. A stack port that is
-# still held afterwards fails the rollout with the holder's pid and program (`xln_wait_ports_released`).
+# orchestrator stops its children, and a child that outlives it ends itself at most 25 s later, hung or not
+# (parent-watch.ts); the rollout waits 60 s. Nothing here looks for a process by name, store path or port: test
+# stands on this host run the same programs. A stack port that is still held afterwards fails the rollout with
+# the holder's pid and program (`xln_wait_ports_released`).
 end_pm2_process() {
   local name="$1" supervised
   # PM2 answers a failed delete and a name it never had the same way; only its own list tells them apart.
@@ -1342,6 +1343,8 @@ start_xln_watchtower() {
 }
 
 run_local_deploy() {
+  # First of all: a production rollout whose environment carries runtime seeds runs no command at all.
+  if [ "$PRODUCTION" = "1" ]; then refuse_runtime_seeds_in_environment || exit 1; fi
   refuse_mainnet_host
   xln_require_pinned_bun "$REPO_ROOT"
 
@@ -1392,7 +1395,6 @@ run_local_deploy() {
   if command -v pm2 >/dev/null 2>&1; then
     echo "[deploy] restarting pm2 service"
     if [ "$PRODUCTION" = "1" ]; then
-      refuse_runtime_seeds_in_environment || exit 1
       run_or_fail_deploy "the chain keys are missing" require_production_chain_mnemonic
       run_or_fail_deploy "failed to enforce production host hygiene" ensure_production_host_hygiene
       run_or_fail_deploy "failed to configure production direct hub ports" ensure_production_direct_hub_ports

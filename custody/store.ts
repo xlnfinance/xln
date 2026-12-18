@@ -75,6 +75,8 @@ export const SESSION_SECONDS = 8 * 60 * 60;
 
 type CustodyStoreOptions = {
   maxSessions?: number;
+  /** False opens an existing ledger only. In custody mode the orchestrator's claim alone creates the ledger. */
+  create?: boolean;
 };
 
 function readAvailable(db: Database, userId: string, tokenId: number) {
@@ -116,7 +118,7 @@ function xlnAsset(tokenId: number) {
 }
 
 /** Raised with every table change: an older ledger must be migrated on purpose, never opened as is. */
-const SCHEMA_VERSION = 5;
+export const CUSTODY_SCHEMA_VERSION = 5;
 
 export class CustodyStore {
   readonly db: Database;
@@ -127,7 +129,14 @@ export class CustodyStore {
     if (!Number.isSafeInteger(this.maxSessions) || this.maxSessions < 1) {
       throw new Error('CUSTODY_SESSION_CAPACITY_INVALID');
     }
-    this.db = new Database(dbPath, { create: true, strict: true });
+    try {
+      this.db = new Database(dbPath, options.create === false ? { readwrite: true, strict: true } : { create: true, strict: true });
+    } catch (error) {
+      if (options.create === false && (error as { code?: unknown }).code === 'SQLITE_CANTOPEN') {
+        throw new Error(`CUSTODY_LEDGER_MISSING:path=${dbPath}: the orchestrator creates and pins the ledger`, { cause: error });
+      }
+      throw error;
+    }
     this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA journal_mode = WAL;');
     // Custody acknowledges money-state writes only after SQLite has requested
@@ -147,7 +156,7 @@ export class CustodyStore {
   private createSchema(): void {
     const version = this.db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version;
     const used = this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get();
-    if (used && version !== SCHEMA_VERSION) throw new Error(`CUSTODY_SCHEMA_CHANGED:${version}->${SCHEMA_VERSION}`);
+    if (used && version !== CUSTODY_SCHEMA_VERSION) throw new Error(`CUSTODY_SCHEMA_CHANGED:${version}->${CUSTODY_SCHEMA_VERSION}`);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS wallet_owners (
         runtime_id TEXT PRIMARY KEY,
@@ -248,7 +257,7 @@ export class CustodyStore {
       );
     `);
     initListing(this.db);
-    if (!used) this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    if (!used) this.db.exec(`PRAGMA user_version = ${CUSTODY_SCHEMA_VERSION}`);
   }
 
   close(): void {
@@ -284,6 +293,16 @@ export class CustodyStore {
   }
 
   /** Ties this ledger to one outside identity for good. A wrong setting must stop the start, not skip deposits. */
+  /**
+   * The row must already be there: the service and the market maker never give a ledger its entity. With a
+   * value, the row must hold exactly that value.
+   */
+  requireBound(key: string, value?: string): void {
+    const bound = this.db.query<{ value: string }, [string]>('SELECT value FROM service_state WHERE key=?').get(key);
+    if (!bound) throw new Error(`LEDGER_NOT_BOUND:${key}`);
+    if (value !== undefined && bound.value !== value) throw new Error(`LEDGER_BOUND_ELSEWHERE:${key}`);
+  }
+
   bind(key: string, value: string): void {
     this.db.run('INSERT OR IGNORE INTO service_state(key,value) VALUES (?,?)', [key, value]);
     const bound = this.db.query<{ value: string }, [string]>('SELECT value FROM service_state WHERE key=?').get(key);

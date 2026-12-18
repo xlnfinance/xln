@@ -102,9 +102,10 @@ xln_assert_ports_available() {
 }
 
 # Invariant I3: a start or a rollout never ends a process it finds by name, command line or port. Every child of
-# a stack ends itself within seconds of losing its parent (core/support/process/parent-watch.ts), so a port that
-# stays held belongs to another stack or to a hung process. The caller then fails with the holder's pid and
-# program, and a person decides what to end.
+# a stack ends itself after losing its parent: it notices within 5 s and is gone at most 20 s later even when its
+# own shutdown hangs (SHUTDOWN_HARD_DEADLINE_MS in core/support/process/parent-watch.ts), 25 s in all. Callers
+# wait longer than that: 60 s in a rollout, 30 s in a managed start. A port that is still held then belongs to
+# another stack, and the caller fails with the holder's pid and program for a person to decide.
 xln_wait_ports_released() {
   local prefix="$1" deadline="$((SECONDS + $2))"
   shift 2

@@ -4,6 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DaemonRpcClient } from '../../daemon-client';
+import { claimCustodyStoreIdentity } from '../../identity/claim';
+import { custodyEntityPin } from '../../identity/pin';
 import { CustodyStore } from '../../store';
 
 const root = mkdtempSync(join(tmpdir(), 'xln-custody-server-'));
@@ -24,12 +27,15 @@ const freePort = () =>
 
 test('while the journal cannot be followed the service takes no new work, says why, and still cancels', async () => {
   const path = join(root, 'custody.sqlite');
+  const seed = 'test test test test test test test test test test test junk';
+  const entity = '0x' + '71'.repeat(32);
+  // The orchestrator's claim comes before every service start: the service requires its pin and never writes it.
+  claimCustodyStoreIdentity(path, custodyEntityPin('testnet', entity, new DaemonRpcClient('', '', seed).ownerRuntimeId!));
   const store = new CustodyStore(path);
   const cookie = 'c'.repeat(64);
   store.openWalletSession('0x' + '51'.repeat(20), createHash('sha256').update(cookie).digest('hex'));
   store.close();
   const [port, closed] = [await freePort(), await freePort()];
-  const seed = 'test test test test test test test test test test test junk';
   service = Bun.spawn([process.execPath, join(import.meta.dir, '../../server.ts')], {
     env: {
       PATH: process.env['PATH'] ?? '',
@@ -39,7 +45,7 @@ test('while the journal cannot be followed the service takes no new work, says w
       CUSTODY_DB_PATH: path,
       CUSTODY_DAEMON_WS: `ws://127.0.0.1:${closed}/rpc`,
       CUSTODY_DAEMON_AUTH_AUDIENCE: '0x' + '61'.repeat(20),
-      CUSTODY_ENTITY_ID: '0x' + '71'.repeat(32),
+      CUSTODY_ENTITY_ID: entity,
       CUSTODY_SIGNER_ID: '0x' + '81'.repeat(20),
       CUSTODY_JURISDICTION_ID: 'testnet',
       XLN_CHILD_SECRET_FD: '0',

@@ -15,11 +15,10 @@ import { XlnLogin } from './login/xln-login';
 import { DEFAULT_TOKENS } from '../core/jurisdiction/machine/config/default-tokens';
 import { deriveRuntimeAdapterCapabilityToken } from '../core/node/api/runtime-adapter/security/auth';
 import { RuntimeAdapterError } from '../core/node/api/runtime-adapter/errors';
-import { CUSTODY_ENTITY_PIN_KEY, custodyEntityPin } from '../core/node/orchestrator/bootstrap/custody-identity';
 import { createStructuredLogger } from '../core/support/logger';
 import { deserializeTaggedJson, serializeTaggedJson } from '../core/protocol/serialization';
 import { readInheritedChildSecrets, resolveChildSecret } from '../core/support/process/child-secrets';
-import { startParentLivenessWatch } from '../core/support/process/parent-watch';
+import { armShutdownDeadline, startParentLivenessWatch } from '../core/support/process/parent-watch';
 import { DaemonRpcClient, PaymentNotStarted } from './daemon-client';
 import {
   CustodyStore,
@@ -36,6 +35,7 @@ import {
 import { applyJournalPage, askAboutUnanswered, JOURNAL_EVENTS, JournalGate, journalHeight } from './journal';
 import { rejectUnsafeCustodyMutation } from './http-security';
 import { claimLedger } from './node-gateway/process-lock';
+import { CUSTODY_ENTITY_PIN_KEY, custodyEntityPin } from './identity/pin';
 
 const config = bridgeConfig();
 const simulation = config.mode === 'simulation';
@@ -110,9 +110,29 @@ const TOKENS = DEFAULT_TOKENS.map((token, index) => ({
   accent: ['#0f766e', '#2563eb', '#b45309'][index] || '#334155',
 }));
 
-mkdirSync(dirname(config.dbPath), { recursive: true });
+const custodyLog = createStructuredLogger('custody.service');
+const daemon = new DaemonRpcClient(
+  DAEMON_WS_URL,
+  () =>
+    deriveRuntimeAdapterCapabilityToken(DAEMON_AUTH_SEED, 'full', Date.now() + 5 * 60_000, {
+      audience: DAEMON_AUTH_AUDIENCE,
+      keyId: 'custody',
+      tokenId: 'custody-service',
+    }),
+  DAEMON_RUNTIME_SEED,
+);
+// Invariant I1 on the service side: in custody mode the service never creates a ledger and never gives one its
+// entity. The orchestrator's claim (identity/claim.ts) did both before this process existed; the service opens
+// that ledger, which repairs a missing table or index as every writer does, and requires its own pin in it
+// before it reads or writes a single row. Counterexample: a direct `bun
+// custody/server.ts` on a ledger that lost its pin would otherwise pin it to whatever entity the environment
+// names. Every custody-mode start, the browser test included, goes through `startCustodySupport`.
+if (simulation) mkdirSync(dirname(config.dbPath), { recursive: true });
+else if (!existsSync(config.dbPath)) throw new Error(`CUSTODY_LEDGER_MISSING:path=${config.dbPath}: the orchestrator creates and pins the ledger`);
 const ledgerLock = claimLedger(config.dbPath);
-const store = new CustodyStore(config.dbPath);
+const store = new CustodyStore(config.dbPath, { create: simulation });
+if (!simulation)
+  store.requireBound(CUSTODY_ENTITY_PIN_KEY, custodyEntityPin(CUSTODY_JURISDICTION, CUSTODY_ENTITY_ID, daemon.ownerRuntimeId!));
 const bridge = new Bridge(store, config, WALLET_URL);
 const localDemo = !simulation && !ORIGIN && loopback(HOST) && loopback(new URL(WALLET_URL).hostname);
 const merchant = process.env['BRIDGE_SHOP_RUNTIME']?.toLowerCase();
@@ -134,19 +154,6 @@ const shop =
             ? demoMerchant
             : '',
       });
-const custodyLog = createStructuredLogger('custody.service');
-const daemon = new DaemonRpcClient(
-  DAEMON_WS_URL,
-  () =>
-    deriveRuntimeAdapterCapabilityToken(DAEMON_AUTH_SEED, 'full', Date.now() + 5 * 60_000, {
-      audience: DAEMON_AUTH_AUDIENCE,
-      keyId: 'custody',
-      tokenId: 'custody-service',
-    }),
-  DAEMON_RUNTIME_SEED,
-);
-if (!simulation)
-  store.bind(CUSTODY_ENTITY_PIN_KEY, custodyEntityPin(CUSTODY_JURISDICTION, CUSTODY_ENTITY_ID, daemon.ownerRuntimeId!));
 
 let stopping = false;
 let syncInFlight = false;
@@ -909,16 +916,14 @@ const stopParentWatch = managedParentPid
     )
   : () => {};
 
-process.on('SIGINT', () => {
+const shutdownFromSignal = (): void => {
   if (stopping) return;
+  armShutdownDeadline('custody-service');
   stopParentWatch();
   void shutdown().finally(() => process.exit(0));
-});
-process.on('SIGTERM', () => {
-  if (stopping) return;
-  stopParentWatch();
-  void shutdown().finally(() => process.exit(0));
-});
+};
+process.on('SIGINT', shutdownFromSignal);
+process.on('SIGTERM', shutdownFromSignal);
 
 console.log(`[custody] listening on ${tlsFiles ? 'https' : 'http'}://${HOST}:${PORT}`);
 console.log('[custody] bridge mode', config.mode);
