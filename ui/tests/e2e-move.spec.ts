@@ -7,7 +7,7 @@ import { generateLazyEntityId } from '../../core/entity/factory';
 import { isLeftEntity } from '../../core/protocol/identity/entity-id';
 import { safeStringify } from '../../core/protocol/serialization';
 import { deriveAddress } from '../src/runtime/keys';
-import { enterStack } from './stack';
+import { enterStack, firstHubChoices } from './stack';
 
 type DebugWindow = Window & {
   __xln?: {
@@ -17,25 +17,24 @@ type DebugWindow = Window & {
   };
 };
 
-/** Choose the side before import; no financial state or running wallet is changed to arrange the case. */
+/**
+ * Choose the side before import; no financial state or running wallet is changed to arrange the case.
+ * Left is the lower Entity id and hub ids differ per stand, so the fixture opens with the hub that leaves
+ * the most ids on the required side: the highest for LEFT, the lowest for RIGHT. A fresh phrase then lands
+ * there with the probability of that hub's distance from the edge, instead of a fixed number of attempts
+ * against whichever hub the stand lists first.
+ */
 async function walletForSide(page: Page, isLeft: boolean) {
-  const response = await page.request.get('/api/hubs');
-  expect(response.ok(), await response.text()).toBe(true);
-  const payload: unknown = await response.json();
-  if (!payload || typeof payload !== 'object' || !('hubs' in payload) || !Array.isArray(payload.hubs))
-    throw new Error('Move fixture hub catalogue unavailable');
-  const hub: unknown = payload.hubs.find(row => row && typeof row.entityId === 'string' && row.online !== false);
-  if (!hub || typeof hub !== 'object' || !('entityId' in hub) || typeof hub.entityId !== 'string')
-    throw new Error('Move fixture has no online hub');
-  const hubId = hub.entityId.toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('Move fixture hub identity is invalid');
-  for (let attempt = 0; attempt < 256; attempt += 1) {
+  // Equal-length lowercase hex sorts in numeric order.
+  const hubs = (await firstHubChoices(page)).sort();
+  const hubId = isLeft ? hubs.at(-1) : hubs[0];
+  if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('Move fixture hub identity is invalid');
+  for (;;) {
     const phrase = HDNodeWallet.createRandom().mnemonic?.phrase;
     if (!phrase) throw new Error('Move fixture mnemonic unavailable');
     const entityId = generateLazyEntityId([deriveAddress(phrase, 0)], 1n).toLowerCase();
     if (entityId !== hubId && isLeftEntity(entityId, hubId) === isLeft) return { phrase, entityId, hubId };
   }
-  throw new Error(`Move fixture could not choose ${isLeft ? 'LEFT' : 'RIGHT'} of ${hubId}`);
 }
 
 /** Read the same committed frame as Home; funding and movement use only real UI actions. */
@@ -92,7 +91,7 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
     if (message.type() === 'error') console.log(`BROWSER_ERROR: ${message.text().slice(0, 500)}`);
   });
   const selected = await walletForSide(page, isLeft);
-  const wallet = await enterStack(page, selected.phrase);
+  const wallet = await enterStack(page, selected.phrase, selected.hubId);
   expect(wallet.entityId).toBe(selected.entityId);
   await page.getByTestId('account-row').first().click();
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
