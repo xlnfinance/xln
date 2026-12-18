@@ -1084,9 +1084,11 @@ test('admin remote runtime opens normal app workspace', { tag: '@functional' }, 
   });
   page.on('pageerror', error => consoleProblems.push(`pageerror: ${error.message}`));
   const hubDirectoryOrigins = new Set<string>();
+  const networkCatalogOrigins = new Set<string>();
   page.on('request', request => {
     const url = new URL(request.url());
     if (url.pathname === '/api/hubs') hubDirectoryOrigins.add(url.origin);
+    if (url.pathname === '/api/jurisdictions') networkCatalogOrigins.add(url.origin);
   });
 
   const wire = await openReactRemoteWorkspace(page, h1Endpoint, adminKey, h1);
@@ -1117,6 +1119,20 @@ test('admin remote runtime opens normal app workspace', { tag: '@functional' }, 
   await expect(page.locator('[data-testid="account-row"][data-counterparty-id]').first()).toBeVisible({
     timeout: REMOTE_E2E_WAIT_MS,
   });
+  // A payment link names its network by the site's catalog label; H1's own node lists only its primary network.
+  const catalog = (await (await page.request.get(`${API_BASE_URL}/api/jurisdictions`)).json()) as {
+    jurisdictions: Record<string, { primary?: boolean }>;
+  };
+  const [networkLabel] = Object.entries(catalog.jurisdictions).find(([, entry]) => entry.primary === true)!;
+  const payee = await page
+    .locator('[data-testid="account-row"][data-counterparty-id]')
+    .first()
+    .getAttribute('data-counterparty-id');
+  await page.getByTestId('home-pay').click();
+  await page.getByTestId('pay-to').fill(`${payee}?amount=1&jId=${networkLabel}`);
+  await expect(page.getByTestId('pay-invoice-banner')).toBeVisible({ timeout: REMOTE_E2E_WAIT_MS });
+  expect([...networkCatalogOrigins]).toEqual([new URL(page.url()).origin]);
+  await page.getByTestId('nav-home').locator('visible=true').first().click();
   await page.getByTestId('home-open-account').click();
   const openAccount = page.getByRole('dialog', { name: 'Open account' });
   await expect(openAccount).toBeVisible({ timeout: REMOTE_E2E_WAIT_MS });

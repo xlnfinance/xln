@@ -14,7 +14,7 @@ import { ScanSheet } from '../components/ScanSheet';
 import { TokenIcon, TokenPicker } from '../components/TokenPicker';
 import { PaymentTopUp } from '../components/PaymentTopUp';
 import { loadStackJurisdictions } from '../runtime/hosted';
-import { resolveApiBase } from '../runtime/http';
+import { resolveSiteBase } from '../runtime/http';
 import { nativeInvoiceJurisdictionKeys } from '../native/payment-request';
 import { jurisdictionRef } from '../runtime/financial/swap';
 import { paymentMode } from '../runtime/financial/payment-funding';
@@ -89,7 +89,7 @@ export function Pay() {
 	const [heldInvoice, setHeldInvoice] = useState<{ raw: string; viaScan: boolean } | null>(null);
 	const invoiceJurisdictions = useCallback(async (): Promise<string[]> => [
 		wallet.jurisdiction, invoiceIdentity,
-		...nativeInvoiceJurisdictionKeys(invoiceIdentity, await loadStackJurisdictions(resolveApiBase())),
+		...nativeInvoiceJurisdictionKeys(invoiceIdentity, await loadStackJurisdictions(resolveSiteBase())),
 	], [wallet.jurisdiction, invoiceIdentity]);
 	const clearInvoice = useCallback(() => {
 		++invoiceSeq.current;

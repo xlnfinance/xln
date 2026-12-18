@@ -21,6 +21,7 @@ import type { WalletView } from '../../runtime/views';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead, useSubmission } from '../../runtime/hooks';
 import { getAdapter, getEmbeddedEnv, requireAdapter } from '../../runtime/adapter';
+import { resolveSiteBase } from '../../runtime/http';
 import { accountOpenedOrPending } from '../../runtime/hosted';
 import { prepareAccountRoutes } from '../../runtime/account-routes';
 import { getXLN } from '../../runtime/xln-loader';
@@ -35,8 +36,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
     const controller = new AbortController();
     setDirectory(null);
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(4_000)]);
-    // The hub list belongs to the network this site serves, as at first run; a runtime's own node has no directory.
-    void loadHubDirectory(window.location.origin, signal).then(
+    void loadHubDirectory(resolveSiteBase(), signal).then(
       entries => {
         if (!controller.signal.aborted) setDirectory(entries);
       },

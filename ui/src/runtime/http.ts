@@ -25,6 +25,15 @@ export function resolveApiBase(): string {
 	return window.location.origin;
 }
 
+/**
+ * HTTP origin of the site that serves this wallet. The hub directory and the network catalog with
+ * its labels are the site's: a remote runtime's own node has no directory and names only its
+ * primary network, under its own label.
+ */
+export function resolveSiteBase(): string {
+	return window.location.origin;
+}
+
 const NO_API = 'The runtime has no HTTP API at this address';
 
 export async function readJson(response: Response): Promise<Record<string, unknown>> {
