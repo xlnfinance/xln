@@ -52,8 +52,7 @@ const makeSeededAccount = async (leftEntity: string, rightEntity: string): Promi
   const delta = {
     ...createDefaultDelta(TOKEN_ID, { left: INITIAL_COLLATERAL, right: INITIAL_COLLATERAL }),
     collateral: INITIAL_COLLATERAL,
-    leftAllowance: INITIAL_COLLATERAL,
-    rightAllowance: INITIAL_COLLATERAL,
+    ondelta: INITIAL_COLLATERAL,
   };
   const account = makeCanonicalAccount(leftEntity, rightEntity);
   account.proofHeader = { fromEntity: leftEntity, toEntity: rightEntity, nextProofNonce: 1 };

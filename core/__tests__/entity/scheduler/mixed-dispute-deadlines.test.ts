@@ -101,7 +101,7 @@ test('a dispute start due behind a pending batch waits for its receipt instead o
 
 test('awaitsOnChainReveal uses inclusive sub-second revealedUntilTimestamp cutoff', () => {
   const state = makeState(owner, signer, jurisdiction, ackPeer);
-  const account = state.accounts.get(ackPeer)!;
+  const account = openWritableEntityAccounts(state).getForWrite(ackPeer)!;
   account.activeDispute = {
     startedByLeft: true,
     initialNonce: 1,
