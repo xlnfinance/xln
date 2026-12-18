@@ -66,6 +66,8 @@ export const requireCatalogAssetDecimals = (asset: UsdReferenceAsset): number =>
 export const isUsdReferenceAsset = (value: unknown): value is UsdReferenceAsset =>
   typeof value === 'string' && Object.hasOwn(USD_REFERENCE_ASSET_TERMS, value);
 
+const MAX_TOKEN_ID_U32 = 0xffff_ffff;
+
 /** Validate and canonicalize signed reference rows: known asset, unique id and contract, ascending id. */
 export const normalizeUsdReferenceTokens = (rows: readonly UsdReferenceToken[]): UsdReferenceToken[] => {
   const ids = new Set<number>();
@@ -73,7 +75,7 @@ export const normalizeUsdReferenceTokens = (rows: readonly UsdReferenceToken[]):
   return rows.map(row => {
     const address = String(row.address).toLowerCase();
     if (!isUsdReferenceAsset(row.asset)) throw new Error(`USD_REFERENCE_TOKEN_ASSET_UNKNOWN:${String(row.asset)}`);
-    if (!Number.isSafeInteger(row.tokenId) || row.tokenId < 1 || ids.has(row.tokenId)) {
+    if (!Number.isSafeInteger(row.tokenId) || row.tokenId < 1 || row.tokenId > MAX_TOKEN_ID_U32 || ids.has(row.tokenId)) {
       throw new Error(`USD_REFERENCE_TOKEN_ID_INVALID:${String(row.tokenId)}`);
     }
     if (!/^0x[0-9a-f]{40}$/.test(address) || /^0x0{40}$/.test(address) || addresses.has(address)) {

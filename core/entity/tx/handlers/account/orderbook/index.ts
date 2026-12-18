@@ -5,6 +5,7 @@ import { type BookState, type OrderbookExtState } from '../../../../../books/swa
 import { createStructuredLogger } from '../../../../../support/logger';
 import { type WorkingOrderbookOffer } from '../../../../../books/swap/swap-execution';
 import { type CrossJurisdictionFillInstruction } from '../../../../../extensions/cross-j/orderbook';
+import { CATALOG_TOKENS } from '../../../../../jurisdiction/machine/config/default-tokens';
 import { type AccountTxTarget } from './queue';
 import type { MatchResult } from './offers';
 import { sortSwapOffersForOrderbook } from '../../../../../books/swap/swap-execution';
@@ -131,7 +132,15 @@ export function processOrderbookSwaps(
       ext,
       sameAccountSwapOffers,
       tokenDecimals: new Map(options.tokenRegistry.map(token => [token.tokenId, token.decimals])),
-      anchoredTokenIds: new Set((hubState.config.jurisdiction?.usdReferenceTokens ?? []).map(row => row.tokenId)),
+      // Only a committed reference row whose asset matches the catalog slot may
+      // opt into the built-in pair policy mid; an unrelated asset listed at id 1
+      // (for example TRX at slot 1) stays unanchored for policy-mid bounds and
+      // keeps exact wire parity with Rust `swapbook/policy.rs`.
+      anchoredTokenIds: new Set(
+        (hubState.config.jurisdiction?.usdReferenceTokens ?? [])
+          .filter(row => CATALOG_TOKENS[row.tokenId - 1]?.symbol === row.asset)
+          .map(row => row.tokenId),
+      ),
       minTradeSize,
       swapTakerFeeBps,
       bookCache,

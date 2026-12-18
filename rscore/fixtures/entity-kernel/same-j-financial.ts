@@ -119,7 +119,7 @@ export const state = (lock?: Parameters<typeof account>[0]): EntityState => ({
       jurisdictionId: 'fixture',
       chainId: 31_337,
       depositoryAddress: `0x${'88'.repeat(20)}`,
-      // The stack lists the development catalog; Rust still prices by token id (todo.md).
+      // The stack lists the development catalog with matching committed reference rows.
       usdReferenceTokens: FIXTURE_USD_REFERENCE_TOKENS,
     },
   },

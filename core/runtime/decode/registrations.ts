@@ -1,3 +1,5 @@
+import type { UsdReferenceToken } from '../../protocol/config/jurisdiction-config';
+import { normalizeUsdReferenceTokens } from '../../jurisdiction/machine/config/usd-reference-rate';
 import {
   requireArray,
   requireBigInt,
@@ -40,13 +42,15 @@ const validateJurisdictionConfig = (value: unknown, code: string): void => {
 };
 
 export const validateUsdReferenceTokens = (value: unknown, code: string): void => {
-  requireArray(value, code).forEach((raw, index) => {
+  const rows = requireArray(value, code).map((raw, index) => {
     const row = requireBoundaryRecord(raw, `${code}_${index}`);
     requireExactBoundaryKeys(row, ['asset', 'tokenId', 'address'], [], `${code}_${index}_FIELDS`);
-    requireString(row['asset'], `${code}_${index}_ASSET`);
-    requireBoundaryInteger(row['tokenId'], `${code}_${index}_ID`, 1);
-    requireString(row['address'], `${code}_${index}_ADDRESS`);
+    const asset = requireString(row['asset'], `${code}_${index}_ASSET`);
+    const tokenId = requireBoundaryInteger(row['tokenId'], `${code}_${index}_ID`, 1);
+    const address = requireString(row['address'], `${code}_${index}_ADDRESS`);
+    return { asset, tokenId, address } as UsdReferenceToken;
   });
+  normalizeUsdReferenceTokens(rows);
 };
 
 export const validateConsensusConfig = (value: unknown, code: string): void => {

@@ -178,7 +178,7 @@ fn parse_usd_reference_rows(
                 .as_str()
                 .parse::<u64>()
                 .ok()
-                .filter(|id| (1..=MAX_SAFE_INTEGER).contains(id)),
+                .filter(|id| (1..=u64::from(u32::MAX)).contains(id)),
             _ => None,
         };
         let Some(token_id) = token_id.filter(|id| ids.insert(*id)) else {
@@ -248,16 +248,25 @@ pub fn usd_token_anchors_from_jurisdiction(
     let rows = parse_usd_reference_rows(value)?;
     let anchors = rows
         .into_iter()
-        .filter_map(|(token_id, asset, _)| {
-            let token_id = u32::try_from(token_id).ok()?;
-            let (decimals, usd_micros) = xln_rscore_protocol::usd_reference_asset_terms(&asset)?;
-            Some(xln_rscore_protocol::TokenUsdAnchor {
+        .map(|(token_id, asset, _)| {
+            let token_id = u32::try_from(token_id).map_err(|_| {
+                EntityAuthorityError::Jurisdiction(format!(
+                    "USD_REFERENCE_TOKEN_ID_INVALID:{token_id}"
+                ))
+            })?;
+            let (decimals, usd_micros) = xln_rscore_protocol::usd_reference_asset_terms(&asset)
+                .ok_or_else(|| {
+                    EntityAuthorityError::Jurisdiction(format!(
+                        "USD_REFERENCE_TOKEN_ASSET_UNKNOWN:{asset}"
+                    ))
+                })?;
+            Ok(xln_rscore_protocol::TokenUsdAnchor {
                 token_id,
                 decimals,
                 usd_micros,
             })
         })
-        .collect();
+        .collect::<Result<Vec<_>, EntityAuthorityError>>()?;
     Ok(EntityTokenUsdAnchors(anchors))
 }
 
