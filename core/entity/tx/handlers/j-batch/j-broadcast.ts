@@ -107,7 +107,7 @@ const cutToContractLimits = (selected: JBatch, remainder: JBatch): void => {
 };
 
 type NextBroadcast = {
-  batchClass: 'counter_dispute' | 'deadline' | 'dispute' | 'ordinary';
+  batchClass: 'deadline' | 'dispute' | 'ordinary';
   selected: JBatch;
   draft: JBatch;
   recoveryBatches: JBatch[];
@@ -115,12 +115,10 @@ type NextBroadcast = {
 
 /**
  * One processBatch is atomic, so an operation that can revert delays everything beside it until the batch is
- * withdrawn. `counter_dispute`: counter-proof responses alone, ahead of reveals and registrations so an unrelated
- * reveal/registration never delays or reverts an answer. `deadline`: reveals and registrations, which no peer can
- * make revert before their deadline. `dispute`: starts and one exit, which revert when the peer opened or closed
- * the dispute first. `ordinary`: the rest, down to a withdrawal that the token itself refuses. They never share a
- * batch. Counter-disputes and deadline work leave first, and the other two take turns, so neither can hold the other
- * for ever.
+ * withdrawn. `deadline`: answers, reveals and registrations, which no peer can make revert before their deadline.
+ * `dispute`: starts and one exit, which revert when the peer opened or closed the dispute first. `ordinary`: the rest,
+ * down to a withdrawal that the token itself refuses. They never share a batch. Deadline work always leaves first, and
+ * the other two take turns, so neither can hold the other for ever.
  */
 export const nextBroadcast = (
   jBatchState: Pick<JBatchState, 'batch' | 'recoveryBatches' | 'ordinaryNext'>,
@@ -130,10 +128,8 @@ export const nextBroadcast = (
   const recoveryBatches = [...(jBatchState.recoveryBatches ?? [])];
   const selected = createEmptyBatch();
   const take = (batchClass: NextBroadcast['batchClass']): JBatch => {
-    if (batchClass === 'counter_dispute') {
-      moveOps(draft, selected, 'counterDisputes', 0);
-    } else if (batchClass === 'deadline') {
-      for (const family of ['hashLadderRegistrations', 'revealSecrets'] as const) {
+    if (batchClass === 'deadline') {
+      for (const family of ['counterDisputes', 'hashLadderRegistrations', 'revealSecrets'] as const) {
         moveOps(draft, selected, family, 0);
       }
     } else if (batchClass === 'dispute') {
@@ -153,7 +149,7 @@ export const nextBroadcast = (
     return selected;
   };
   const turns = jBatchState.ordinaryNext ? ['ordinary', 'dispute'] as const : ['dispute', 'ordinary'] as const;
-  for (const batchClass of ['counter_dispute', 'deadline', ...turns] as const) {
+  for (const batchClass of ['deadline', ...turns] as const) {
     const batch = take(batchClass);
     if (!isBatchEmpty(batch)) return { batchClass, selected: batch, draft, recoveryBatches };
   }

@@ -379,7 +379,7 @@ mod tests {
         let lane = state.j_batch_state.as_ref().unwrap();
         assert!(lane.sent_batch.is_none());
         assert!(lane.batch.counter_disputes.is_empty());
-        assert_eq!(lane.recovery_batches.len(), 1);
-        assert_eq!(lane.recovery_batches[0].reveal_secrets.len(), 1);
+        assert_eq!(lane.batch.reveal_secrets.len(), 1);
+        assert!(lane.recovery_batches.is_empty());
     }
 }

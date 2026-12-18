@@ -883,8 +883,14 @@ pub(super) fn apply_counter_dispute_registered(
     if retired.sent > 0 {
         queue_j_broadcast(state, &mut context.outputs)?;
     }
-    // Always re-arm so a registered counter-proof schedules follow-up even when nothing was retired.
-    arm_dispute_deadline(state, &counterparty, 1)?;
+    let finalize_queued = view
+        .active_dispute
+        .as_ref()
+        .and_then(|value| value.bool_field("finalizeQueued"))
+        .unwrap_or(false);
+    if !finalize_queued || retired.total() > 0 {
+        arm_dispute_deadline(state, &counterparty, 1)?;
+    }
     if retired.total() > 0 {
         push_status(
             &mut context.events,

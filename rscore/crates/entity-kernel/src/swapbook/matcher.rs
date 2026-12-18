@@ -3283,14 +3283,82 @@ mod tests {
 
     #[test]
     fn cross_j_maker_honors_inactive_override_and_route_expiry_without_awaits_token_suspend() {
-        use xln_rscore_protocol::CanonicalValue;
-        let mut offer = resting_ask("account-a", "cross-1", 4, 6, 1_200, 1);
-        offer.cross_jurisdiction = Some(CanonicalValue::Object(vec![(
-            "expiresAt".into(),
-            CanonicalValue::Number(
-                xln_rscore_protocol::CanonicalNumber::try_from_u64(5_000).unwrap(),
+        use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
+        let obj = |entries: Vec<(&str, CanonicalValue)>| {
+            CanonicalValue::Object(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v))
+                    .collect(),
+            )
+        };
+        let s = |v: &str| CanonicalValue::String(v.into());
+        let n = |v: u64| CanonicalValue::Number(CanonicalNumber::try_from_u64(v).unwrap());
+        let mut offer = resting_ask("account-a", "cross-1", 2, 18, 25_000_000, 1);
+        offer.give_amount = BigInt::from(40_000_000_000_000_000_u64);
+        offer.want_amount = BigInt::from(100_000_000_u64);
+        offer.min_net_receive = offer.want_amount.clone();
+        offer.cross_jurisdiction = Some(obj(vec![
+            ("orderId", s("cross-1")),
+            ("makerEntityId", s("account-a")),
+            ("hubEntityId", s("hub")),
+            (
+                "source",
+                obj(vec![
+                    (
+                        "jurisdiction",
+                        s("stack:1:0x1111111111111111111111111111111111111111"),
+                    ),
+                    ("entityId", s("account-a")),
+                    ("counterpartyEntityId", s("hub")),
+                    ("tokenId", n(2)),
+                    ("amount", CanonicalValue::BigInt(offer.give_amount.clone())),
+                ]),
             ),
-        )]));
+            (
+                "target",
+                obj(vec![
+                    (
+                        "jurisdiction",
+                        s("stack:2:0x2222222222222222222222222222222222222222"),
+                    ),
+                    ("entityId", s("target-hub")),
+                    ("counterpartyEntityId", s("target-user")),
+                    ("tokenId", n(1)),
+                    ("amount", CanonicalValue::BigInt(offer.want_amount.clone())),
+                ]),
+            ),
+            (
+                "sourceDisputeConfig",
+                obj(vec![
+                    ("leftResponseSeconds", n(3_600)),
+                    ("rightResponseSeconds", n(86_400)),
+                ]),
+            ),
+            (
+                "targetDisputeConfig",
+                obj(vec![
+                    ("leftResponseSeconds", n(3_600)),
+                    ("rightResponseSeconds", n(86_400)),
+                ]),
+            ),
+            ("status", s("resting")),
+            ("createdAt", n(1_000)),
+            ("updatedAt", n(1_000)),
+            ("expiresAt", n(5_000)),
+            ("sourceSignerId", s("source-user-signer")),
+            ("sourceHubSignerId", s("source-hub-signer")),
+            ("targetHubSignerId", s("target-hub-signer")),
+            ("targetSignerId", s("target-user-signer")),
+            (
+                "sourcePull",
+                obj(vec![("pullId", s("source-pull")), ("deadline", n(3_661))]),
+            ),
+            (
+                "targetPull",
+                obj(vec![("pullId", s("target-pull")), ("deadline", n(7_261))]),
+            ),
+        ]));
         let materialized = materialize_committed("account-a", &offer).expect("materialize");
         let key = ("account-a".to_string(), "cross-1".to_string());
         let offers = BTreeMap::from([(key.clone(), offer.clone())]);

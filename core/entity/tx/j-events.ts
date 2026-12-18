@@ -1236,8 +1236,9 @@ const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): v
     data.proposerIsLeft,
     proofbodyHash,
   );
-  // Always re-arm so a registered counter-proof schedules follow-up even when nothing was retired.
-  armDisputeDeadline(context.newState, resolved.counterpartyId, 1);
+  if (!selected.account.activeDispute?.finalizeQueued || removedQueued > 0) {
+    armDisputeDeadline(context.newState, resolved.counterpartyId, 1);
+  }
   if (removedQueued > 0) {
     addMessage(
       context.newState,

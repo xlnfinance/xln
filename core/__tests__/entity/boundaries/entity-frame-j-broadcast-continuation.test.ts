@@ -121,7 +121,7 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
     });
 
     const { selected, draft, batchClass } = nextBroadcast(batchState, 1_000_000)!;
-    expect(batchClass).toBe('counter_dispute');
+    expect(batchClass).toBe('deadline');
     expect(selected.counterDisputes).toHaveLength(1);
     expect(selected.hashLadderRegistrations).toEqual([]);
     expect(selected.revealSecrets).toEqual([]);
