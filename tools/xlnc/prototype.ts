@@ -57,8 +57,8 @@ const verifyQuorumLoss = async (signer: Signer, timeoutSeconds: number) => {
 
 try {
   const { wallet, clientVersion, qbft } = await initializeNetwork(root, besu, 'smoke');
-  await Promise.all(NODE_INDEXES.map(startNode));
-  await Promise.all(NODE_INDEXES.map(waitForRpc));
+  await Promise.all(NODE_INDEXES.map(i => startNode(i)));
+  await Promise.all(NODE_INDEXES.map(i => waitForRpc(i)));
   console.log('XLNC_STAGE:four-validators-ready');
   const feeData = await providers[0].getFeeData();
   // The node must quote the validators' minimum tip, or a wallet that follows the quote is never included.
