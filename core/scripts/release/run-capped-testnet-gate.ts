@@ -10,6 +10,7 @@ import {
 } from '../e2e/harness/test-artifact-cleanup';
 import { sanitizeChildProcessEnv } from '../../node/api/server/child-process-env';
 import { readGateSource, runGateSteps } from './gate-child-process';
+import { soakBudgetMs } from './run-soak-gate';
 
 const DEFAULT_POLICY_PATH = 'ops/capped-testnet-policy.json';
 
@@ -175,7 +176,7 @@ export const buildCappedTestnetGateSteps = (
     steps.push({
       name: 'one-hour release soak',
       command: `bun core/scripts/release/run-soak-gate.ts --profile=release --minutes=${soakMinutes}`,
-      timeoutMs: (soakMinutes + 30) * 60_000,
+      timeoutMs: soakBudgetMs('release', soakMinutes),
     });
   }
   return steps;

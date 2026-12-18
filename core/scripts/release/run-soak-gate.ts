@@ -8,6 +8,7 @@ import { freemem, loadavg, totalmem } from 'node:os';
 import type { Readable } from 'node:stream';
 import { XLN_RELEASE_PATHS } from '../../../tools/release-snapshot/scope';
 import { readGateSource } from './gate-child-process';
+import { gateBudgetMs } from './run-release-gate';
 import { sanitizeChildProcessEnv } from '../../node/api/server/child-process-env';
 import { safeStringify } from '../../protocol/serialization';
 import { isRecord } from '../../support/boundary-guards';
@@ -147,7 +148,9 @@ const profileCommands: Record<SoakProfile, SoakCommand[]> = {
     { name: 'fast E2E matrix', command: 'bun run test:e2e:fast', timeoutMs: 900_000 },
   ],
   release: [
-    { name: 'CI gate', command: 'bun run gate:ci', timeoutMs: 1_800_000 },
+    // The gate stops its own steps at their budgets; this cap only ends a gate
+    // that outlived all of them. A fixed 30 minutes killed a green 42-minute gate.
+    { name: 'CI gate', command: 'bun run gate:ci', timeoutMs: gateBudgetMs('ci') },
     { name: 'hub 10k storage benchmark', command: 'bun run bench:radapter:hub10k', timeoutMs: 1_200_000 },
   ],
   swap: [
@@ -186,6 +189,10 @@ const profileCommands: Record<SoakProfile, SoakCommand[]> = {
     },
   ],
 };
+
+/** The deadline is read between commands, so a soak outlasts its minutes by at most one command. */
+export const soakBudgetMs = (profile: SoakProfile, minutes: number): number =>
+  minutes * 60_000 + Math.max(...profileCommands[profile].map(command => command.timeoutMs));
 
 const parseArgs = (): SoakArgs => {
   const flags = new Map<string, string | true>();

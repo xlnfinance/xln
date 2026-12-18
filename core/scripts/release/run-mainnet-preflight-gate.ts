@@ -11,6 +11,7 @@ import {
 import { assertMinDiskFree, getMinDiskFreeBytes } from '../../support/storage-monitor';
 import { MAINNET_GATE } from './mainnet-gate-constants';
 import { bindHealthToCandidate } from './candidate-health-binding';
+import { soakBudgetMs } from './run-soak-gate';
 import {
   cleanupTestArtifactsBeforeRun,
   TEST_ARTIFACT_CLEANUP_DONE_ENV,
@@ -154,7 +155,7 @@ export const buildMainnetPreflightSteps = (
       name: 'one-hour release soak',
       category: 'soak',
       command: `bun core/scripts/release/run-soak-gate.ts --profile=release --minutes=${MAINNET_GATE.soakMinutes}`,
-      timeoutMs: (MAINNET_GATE.soakMinutes + 30) * 60_000,
+      timeoutMs: soakBudgetMs('release', MAINNET_GATE.soakMinutes),
     });
   }
 
