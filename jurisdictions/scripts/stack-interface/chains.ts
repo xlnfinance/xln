@@ -3,8 +3,7 @@
  * Ethereum (Osaka) schedule. A chain whose gas schedule differs gets no prediction:
  * the page says "not measured on this chain" instead of applying a formula.
  */
-import { BLOCKCHAIN } from '../../../core/config/constants';
-import { XLNC_GAS_LIMIT } from '../../../core/jurisdiction/adapter/chain-ids';
+import { TRANSACTION_GAS_CAPS, XLNC_GAS_LIMIT } from '../../../core/jurisdiction/adapter/chain-ids';
 
 export type ChainGasCap = {
   key: string;
@@ -19,7 +18,11 @@ export type ChainGasCap = {
 };
 
 /** Ethereum, Base (Azul) and BNB Smart Chain (BEP-652) enforce the same EIP-7825 cap. */
-const EIP_7825_CAP = BLOCKCHAIN.TRANSACTION_GAS_LIMIT;
+const ethereumCap = TRANSACTION_GAS_CAPS.get(1);
+if (ethereumCap === undefined || ethereumCap <= 0n || ethereumCap > BigInt(Number.MAX_SAFE_INTEGER)) {
+  throw new Error(`STACK_INTERFACE_ETHEREUM_CAP_INVALID:${String(ethereumCap)}`);
+}
+const EIP_7825_CAP = Number(ethereumCap);
 
 export const chainGasCaps = (repositoryBlobUrl: (path: string) => string): ChainGasCap[] => [
   {

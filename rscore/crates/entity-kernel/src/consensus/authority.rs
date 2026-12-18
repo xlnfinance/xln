@@ -91,17 +91,36 @@ const MAX_ACCOUNT_DISPUTE_FLOOR_SECONDS: u64 = 365 * 24 * 60 * 60;
 /// Twin of TS `entityTokenUsdAnchors` + `resolveTokenUsdAnchor`: a token id
 /// with no committed row is unanchored; the built-in catalog never stands in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct EntityTokenUsdAnchors(Vec<xln_rscore_protocol::TokenUsdAnchor>);
+pub struct EntityTokenUsdAnchors {
+    anchors: Vec<xln_rscore_protocol::TokenUsdAnchor>,
+    policy_usd_defaults: Option<(u64, u64, u64)>,
+}
 
 impl EntityTokenUsdAnchors {
     pub const fn empty() -> Self {
-        Self(Vec::new())
+        Self {
+            anchors: Vec::new(),
+            policy_usd_defaults: None,
+        }
     }
 
     pub fn from_anchors(
         anchors: impl IntoIterator<Item = xln_rscore_protocol::TokenUsdAnchor>,
     ) -> Self {
-        Self(anchors.into_iter().collect())
+        Self {
+            anchors: anchors.into_iter().collect(),
+            policy_usd_defaults: None,
+        }
+    }
+
+    pub fn with_policy_usd_defaults(mut self, defaults: (u64, u64, u64)) -> Self {
+        self.policy_usd_defaults = Some(defaults);
+        self
+    }
+
+    pub fn policy_usd_defaults(&self) -> (u64, u64, u64) {
+        self.policy_usd_defaults
+            .unwrap_or(xln_rscore_protocol::DEFAULT_REBALANCE_POLICY_USD)
     }
 
     pub fn from_jurisdiction(
@@ -120,7 +139,7 @@ impl EntityTokenUsdAnchors {
     }
 
     pub fn get(&self, token_id: u32) -> Option<xln_rscore_protocol::TokenUsdAnchor> {
-        self.0
+        self.anchors
             .iter()
             .copied()
             .find(|anchor| anchor.token_id == token_id)
@@ -131,7 +150,7 @@ impl EntityTokenUsdAnchors {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.anchors.is_empty()
     }
 }
 
@@ -245,6 +264,11 @@ pub fn usd_token_anchors_from_jurisdiction(
     else {
         return Ok(EntityTokenUsdAnchors::empty());
     };
+    let policy_usd_defaults = fields
+        .iter()
+        .find_map(|(key, value)| (key == "rebalancePolicyUsd").then_some(value))
+        .map(parse_policy_usd_defaults)
+        .transpose()?;
     let rows = parse_usd_reference_rows(value)?;
     let anchors = rows
         .into_iter()
@@ -267,11 +291,70 @@ pub fn usd_token_anchors_from_jurisdiction(
             })
         })
         .collect::<Result<Vec<_>, EntityAuthorityError>>()?;
-    Ok(EntityTokenUsdAnchors(anchors))
+    Ok(EntityTokenUsdAnchors {
+        anchors,
+        policy_usd_defaults,
+    })
 }
 
-/// JavaScript `Number.MAX_SAFE_INTEGER`; TS admits a token id up to it.
-const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+fn parse_policy_usd_defaults(
+    value: &CanonicalValue,
+) -> Result<(u64, u64, u64), EntityAuthorityError> {
+    let invalid = |detail: String| EntityAuthorityError::Jurisdiction(detail);
+    let CanonicalValue::Object(fields) = value else {
+        return Err(invalid("REBALANCE_POLICY_OBJECT".into()));
+    };
+    let floor = |name: &str| -> Result<u64, EntityAuthorityError> {
+        let value = fields
+            .iter()
+            .find_map(|(key, value)| (key == name).then_some(value))
+            .ok_or_else(|| invalid(format!("REBALANCE_POLICY_FIELD_MISSING:{name}")))?;
+        match value {
+            CanonicalValue::Number(num) => {
+                let parsed = num
+                    .as_str()
+                    .parse::<f64>()
+                    .map_err(|_| invalid(format!("REBALANCE_POLICY_NUMBER:{name}")))?;
+                if !parsed.is_finite() || parsed < 0.0 {
+                    return Err(invalid(format!("REBALANCE_POLICY_NEGATIVE:{name}")));
+                }
+                Ok(parsed.floor() as u64)
+            }
+            _ => Err(invalid(format!("REBALANCE_POLICY_NUMBER:{name}"))),
+        }
+    };
+    Ok((
+        floor("r2cRequestSoftLimit")?,
+        floor("hardLimit")?,
+        floor("maxFee")?,
+    ))
+}
+
+/// Twin of TS `resolveJurisdictionRebalanceDefaults` and Rust
+/// `inbound_genesis::shadow_policy_rows`: converts committed whole-USD policy
+/// defaults (or the protocol default) through an anchored token.
+pub fn default_rebalance_policy_row(
+    usd_anchors: &EntityTokenUsdAnchors,
+    anchor: xln_rscore_protocol::TokenUsdAnchor,
+) -> Result<CanonicalValue, EntityAuthorityError> {
+    let invalid = |detail: String| EntityAuthorityError::Jurisdiction(detail);
+    let (soft_usd, hard_usd, max_fee_usd) = usd_anchors.policy_usd_defaults();
+    let convert = |dollars: u64| -> Result<num_bigint::BigInt, EntityAuthorityError> {
+        xln_rscore_protocol::whole_usd_to_anchored_amount(anchor, &num_bigint::BigInt::from(dollars))
+            .map_err(|error| invalid(format!("REBALANCE_POLICY_USD:{error}")))
+    };
+    let soft = convert(soft_usd)?;
+    let hard = convert(hard_usd)?;
+    let max_fee = convert(max_fee_usd)?;
+    if soft <= num_bigint::BigInt::from(0_u8) || hard < soft {
+        return Err(invalid("REBALANCE_POLICY_INVALID".into()));
+    }
+    Ok(CanonicalValue::Object(vec![
+        ("r2cRequestSoftLimit".into(), CanonicalValue::BigInt(soft)),
+        ("hardLimit".into(), CanonicalValue::BigInt(hard)),
+        ("maxAcceptableFee".into(), CanonicalValue::BigInt(max_fee)),
+    ]))
+}
 
 fn project_jurisdiction(value: CanonicalValue) -> Result<CanonicalValue, EntityAuthorityError> {
     let CanonicalValue::Object(entries) = value else {

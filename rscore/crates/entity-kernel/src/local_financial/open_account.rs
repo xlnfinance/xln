@@ -42,8 +42,10 @@ pub(super) fn apply(
         return Err(invalid("ACCOUNT_PARTIES_INVALID"));
     }
 
+    let requested_token_id = u32::from(tx.token_id.get());
     let mut policy_rows = policy.shadow_policy_rows.clone();
     let has_policy_override = tx.rebalance_policy.is_some();
+    let mut extends_default_policy_rows = false;
     if let Some(override_policy) = tx.rebalance_policy {
         let value = CanonicalValue::Object(vec![
             (
@@ -61,12 +63,23 @@ pub(super) fn apply(
         ]);
         if let Some((_, existing)) = policy_rows
             .iter_mut()
-            .find(|(token_id, _)| *token_id == u32::from(tx.token_id.get()))
+            .find(|(token_id, _)| *token_id == requested_token_id)
         {
             *existing = value;
         } else {
-            policy_rows.push((u32::from(tx.token_id.get()), value));
+            policy_rows.push((requested_token_id, value));
         }
+    } else if !policy_rows
+        .iter()
+        .any(|(token_id, _)| *token_id == requested_token_id)
+        && let Some(anchor) = usd_anchors.get(requested_token_id)
+    {
+        // Match TS `seedOpenAccountPolicies`: opening an anchored non-default
+        // token (for example tokenId 4 TRX) installs its default shadow policy.
+        let value = crate::consensus::authority::default_rebalance_policy_row(usd_anchors, anchor)
+            .map_err(|error| invalid(error.to_string()))?;
+        policy_rows.push((requested_token_id, value));
+        extends_default_policy_rows = true;
     }
 
     // Existing pinned Accounts are immutable. The first hundred locally
@@ -91,7 +104,7 @@ pub(super) fn apply(
         // the root. Without an override the Runtime-derived policy must bind
         // rows and root exactly; accepting a mismatched pair creates two
         // authorities for the same Account leaf.
-        if !has_policy_override {
+        if !has_policy_override && !extends_default_policy_rows {
             return Err(invalid("GENESIS_POLICY_ROWS_ROOT_MISMATCH"));
         }
     }
@@ -100,7 +113,6 @@ pub(super) fn apply(
 
     // Account outputs are positional protocol data: the requested token, then the
     // defaults in their TypeScript order.
-    let requested_token_id = u32::from(tx.token_id.get());
     let token_ids = std::iter::once(requested_token_id).chain(
         DEFAULT_TOKENS
             .into_iter()
@@ -269,5 +281,68 @@ mod tests {
             Some((account, AccountTx::SetCreditLimit { amount, .. }))
                 if account == &peer.to_string() && amount == &BigInt::from(7)
         ));
+    }
+
+    #[test]
+    fn anchored_non_default_token_gets_default_shadow_policy_row() {
+        let owner = EntityId::parse(&entity("11")).expect("owner");
+        let peer = EntityId::parse(&entity("22")).expect("peer");
+        let domain = AccountDomain::new(1, DepositoryAddress::from_bytes([0x33; 20])).expect("d");
+        let watch_seed = WatchSeed::from_bytes([0x44; 32]);
+        let dispute = AccountDisputeConfig::new(10, 20).expect("dispute");
+        let rows = vec![(1, policy_value())];
+        let reference = build_local_genesis_seed(LocalGenesisSeedParams {
+            owner_entity_id: *owner.as_bytes(),
+            account_id: AccountId::from_bytes(*peer.as_bytes()),
+            domain: domain.clone(),
+            watch_seed: watch_seed.clone(),
+            dispute_config: dispute,
+            clause_evaluator: [0x55; 20],
+            public_pinned: false,
+            policy_rows: rows.clone(),
+        })
+        .expect("reference seed");
+        let policy = EntityAccountGenesisPolicy {
+            expected_domain: domain.clone(),
+            shadow_policy_root: reference.replica.envelope().rebalance_shadow_policy_root(),
+            shadow_policy_rows: rows,
+            clause_evaluator: [0x55; 20],
+            public_pinned: false,
+            min_own_response_seconds: 10,
+        };
+        let trx_anchor = xln_rscore_protocol::TokenUsdAnchor {
+            token_id: 4,
+            decimals: 6,
+            usd_micros: 120_000,
+        };
+        let anchors = EntityTokenUsdAnchors::from_anchors([trx_anchor]);
+        let mut state = EntityStateSlice::empty(owner.to_string(), 100);
+        let mut creates = Vec::new();
+        let mut txs = Vec::new();
+        let mut events = Vec::new();
+        apply(
+            &mut state,
+            OpenAccountEntityTx {
+                target_entity_id: peer.to_string(),
+                dispute_config: dispute,
+                account_domain: domain,
+                watch_seed,
+                credit_amount: None,
+                token_id: TokenId::new(4).expect("token"),
+                pin_public: false,
+                rebalance_policy: None,
+            },
+            Some(&policy),
+            &anchors,
+            &mut creates,
+            &mut txs,
+            &mut events,
+        )
+        .expect("open token 4");
+        assert_eq!(creates.len(), 1);
+        assert_ne!(
+            creates[0].replica.envelope().rebalance_shadow_policy_root(),
+            policy.shadow_policy_root
+        );
     }
 }
