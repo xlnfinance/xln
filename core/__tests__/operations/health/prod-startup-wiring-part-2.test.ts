@@ -524,7 +524,7 @@ describe('production startup wiring', () => {
     expect(deploy).toContain('wait_for_anvil_state_checkpoint "$XLN_JDB_ROOT/anvil2-state.json"');
     expect(deploy).toContain('pm2 delete xln-server >/dev/null 2>&1 || true');
     expect(deploy).toContain(
-      'run_or_fail_deploy "failed to start xln-server via pm2" pm2 start scripts/operations/start-server.sh --name xln-server --interpreter bash --max-memory-restart 900M',
+      'run_or_fail_deploy "failed to start xln-server via pm2" pm2 start scripts/operations/start-server.sh --name xln-server --interpreter bash --max-memory-restart 900M --no-treekill --kill-timeout 60000 --exp-backoff-restart-delay 1000',
     );
     expect(deploy).toContain('export XLN_MESH_PRESERVE_STATE_ON_RESET=1');
     expect(deploy).toContain('install -m 600 /dev/null "$XLN_RDB_ROOT/core/.mesh-reset-once"');
@@ -538,12 +538,9 @@ describe('production startup wiring', () => {
     expect(deploy).not.toContain('git checkout -B');
     expect(deploy).toContain('prepare-remote-main.sh');
     expect(deploy).not.toContain('pm2 restart xln-server');
-    expect(packageJson.scripts['deploy:prod']).toContain('--reset-mesh');
-    expect(packageJson.scripts['deploy:prod']).not.toContain('--code-only');
-    expect(packageJson.scripts['deploy:prod:runtime']).toContain('--reset-mesh');
-    expect(packageJson.scripts['deploy:prod:runtime']).not.toContain('--code-only');
-    expect(packageJson.scripts['deploy:prod:runtime:code']).toBeUndefined();
-    expect(packageJson.scripts['deploy:prod:fresh']).toContain('--reset-mesh');
+    expect(packageJson.scripts['deploy:prod']).not.toContain('--reset-mesh');
+    expect(packageJson.scripts['deploy:prod:runtime']).not.toContain('--reset-mesh');
+    expect(packageJson.scripts['deploy:prod:reset-mesh']).toContain('--reset-mesh');
   });
 
   test('prod remote runtime import e2e cannot reset the shared prod mesh implicitly', () => {

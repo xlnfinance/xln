@@ -13,9 +13,10 @@
 #   bun run deploy:fresh              Delete local db/log state, then rebuild.
 #   bun run deploy:mainnet --remote <user@host> --origin https://<public host>
 #                                     Start or update the real-funds stack; never clears state.
-#   bun run deploy:prod               Full remote public-testnet reset/rollout.
+#   bun run deploy:prod               Full remote public-testnet rollout; chains and stores stay.
 #   bun run deploy:prod:frontend      Upload frontend without restarting Runtime.
-#   bun run deploy:prod:runtime       Runtime-only public-testnet reset/rollout.
+#   bun run deploy:prod:runtime       Runtime-only public-testnet rollout; chains and stores stay.
+#   bun run deploy:prod:reset-mesh    Full rollout that deletes the chains and every store first.
 #
 # Option model
 #   --remote <user@host>   Operate on a remote checkout over SSH. When frontend
@@ -26,7 +27,7 @@
 #   --runtime-only         Skip frontend compilation and deploy Runtime services.
 #   --rpc-proxy-only       Validate/reload only production RPC proxy settings.
 #   --production           Enable production paths, health gates, and state roots.
-#   --code-only            Preserve existing production JDB/RDB mesh state.
+#   --code-only            Preserve existing production JDB/RDB mesh state (the default).
 #   --reset-mesh           Delete and bootstrap production mesh state explicitly.
 #   --mainnet              Roll out the stack attached to the pinned real-funds record
 #                          (`XLN_MAINNET_PROFILE`, default jurisdictions/deployments/mainnet.json).
@@ -37,9 +38,8 @@
 #   * Remote deploy requires clean main and fast-forwards to the published SHA.
 #   * Production persistence belongs under `${XLN_STATE_ROOT:-/var/lib/xln}`;
 #     checkout-local state is migrated once and never treated as authoritative.
-#   * `--reset-mesh` is the destructive production mode. The existing public
-#     testnet production commands intentionally use it for deterministic resets;
-#     this relocation does not change that established rollout policy.
+#   * `--reset-mesh` is the destructive production mode. Invariant I5: of the package scripts only
+#     `deploy:prod:reset-mesh` passes it; `deploy:prod` keeps the chains and every store.
 #   * Production frontend builds happen off-host to avoid starving live chains.
 #
 # Inputs and dependencies
@@ -960,12 +960,15 @@ debug_dump_pm2() {
 
   echo "[deploy][debug] pm2 list"
   pm2 ls || true
-  echo "[deploy][debug] pm2 describe xln-server"
-  pm2 describe xln-server || true
-  echo "[deploy][debug] pm2 describe anvil"
-  pm2 describe anvil || true
-  echo "[deploy][debug] pm2 describe anvil2"
-  pm2 describe anvil2 || true
+  # Invariant I6: a debug dump prints no process environment. `pm2 describe`, `env`, `prettylist` and `jlist` all
+  # carry it, so only the fields named here leave the process list; jq's own errors can quote a value and are dropped.
+  echo "[deploy][debug] pm2 processes"
+  pm2 jlist 2>/dev/null | jq -r '
+    .[] | select(.name == "xln-server" or .name == "xln-watchtower" or .name == "anvil" or .name == "anvil2")
+    | "\(.name) status=\(.pm2_env.status) pid=\(.pid) restarts=\(.pm2_env.restart_time)"
+      + " unstable_restarts=\(.pm2_env.unstable_restarts) exit_code=\(.pm2_env.exit_code)"
+      + " up_since_ms=\(.pm2_env.pm_uptime) memory_restart=\(.pm2_env.max_memory_restart)"
+      + " script=\(.pm2_env.pm_exec_path)"' 2>/dev/null || true
 }
 
 debug_dump_runtime_logs() {
@@ -1295,6 +1298,19 @@ if [ -d /root/.foundry/anvil/tmp ]; then
 fi
 }
 
+# Invariant I4: a start that keeps failing is retried after 1 s, then 1.5 times later each time, at most every
+# 15 s (PM2's own cap), and from 1 s again after 30 s of uptime. Without a delay one lasting failure was 150,000
+# restarts in six hours. Every PM2 start of the server and the watchtower goes through these two functions.
+# The orchestrator owns child quiesce/termination. PM2 must signal only it;
+# 60s covers HTTP drain (5s), quiesce (5s), pause and two child deadlines (40s).
+start_xln_server() {
+  run_or_fail_deploy "failed to start xln-server via pm2" pm2 start scripts/operations/start-server.sh --name xln-server --interpreter bash --max-memory-restart 900M --no-treekill --kill-timeout 60000 --exp-backoff-restart-delay 1000
+}
+
+start_xln_watchtower() {
+  run_or_fail_deploy "failed to start xln-watchtower via pm2" pm2 start scripts/operations/start-watchtower.sh --name xln-watchtower --interpreter bash --max-memory-restart 256M --exp-backoff-restart-delay 1000
+}
+
 run_local_deploy() {
   refuse_mainnet_host
   xln_require_pinned_bun "$REPO_ROOT"
@@ -1422,11 +1438,9 @@ run_local_deploy() {
       export BRIDGE_NATIVE_SOCKET="$XLN_RDB_ROOT/custody/prod/coins.sock"
       run_or_fail_deploy "failed to start xln-test-coins via pm2" pm2 start scripts/operations/start-test-coins.sh --name xln-test-coins --interpreter bash --max-memory-restart 256M --restart-delay 5000
 
-      # The orchestrator owns child quiesce/termination. PM2 must signal only it;
-      # 60s covers HTTP drain (5s), quiesce (5s), pause and two child deadlines (40s).
       export XLN_PROD_DEPLOY_STARTED_AT_MS="$(bun -e 'console.log(Date.now())')"
-      run_or_fail_deploy "failed to start xln-server via pm2" pm2 start scripts/operations/start-server.sh --name xln-server --interpreter bash --max-memory-restart 900M --no-treekill --kill-timeout 60000
-      run_or_fail_deploy "failed to start xln-watchtower via pm2" pm2 start scripts/operations/start-watchtower.sh --name xln-watchtower --interpreter bash --max-memory-restart 256M
+      start_xln_server
+      start_xln_watchtower
       if ! wait_for_watchtower; then
         fail_deploy_with_debug "official watchtower did not become healthy"
       fi
@@ -1446,7 +1460,7 @@ run_local_deploy() {
       # Recreate from the wrapper on every non-fresh deploy. Restarting the existing PM2
       # entry can preserve an old direct command/env and silently drop wrapper defaults.
       pm2 delete xln-server >/dev/null 2>&1 || true
-      run_or_fail_deploy "failed to start xln-server via pm2" pm2 start scripts/operations/start-server.sh --name xln-server --interpreter bash --max-memory-restart 900M --no-treekill --kill-timeout 60000
+      start_xln_server
     fi
     pm2 save
   else

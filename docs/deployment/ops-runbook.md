@@ -3,7 +3,7 @@
 This runbook covers the production orchestrator surface exposed by `core/node/orchestrator/orchestrator.ts`.
 
 Scope: every section is public-testnet operations except [Mainnet operations](#mainnet-operations-real-funds),
-which is the only part that applies to real funds. `deploy:prod*` resets state and must never touch a funded
+which is the only part that applies to real funds. `deploy:prod*` is for the public testnet and must never touch a funded
 network. Revision audited against code: `ba8c7614d` (static read; no deploy, transaction or drill was run).
 
 ## Health Endpoints
@@ -169,8 +169,8 @@ so they never change after the first start.
 
 - `bun run deploy:mainnet --remote <user@host> --origin https://<host>` starts the stack or updates its code; see
   [Start and update the real-funds stack](#start-and-update-the-real-funds-stack).
-- `deploy:prod`, `deploy:prod:full`, `deploy:prod:fresh`, `deploy:prod:runtime`, `deploy:fresh` reset testnet
-  state. Never use them with real funds.
+- `deploy:prod` and `deploy:prod:runtime` keep testnet state; `deploy:prod:reset-mesh` and `deploy:fresh` delete
+  it. Never use them with real funds.
 - The bare `bun run deploy:chains:mainnet` exits before checking RPCs or broadcasting.
   Once the owner has reviewed the exact artifacts and transactions, the explicit manual invocation is
   `bun run deploy:chains:mainnet --yes`. The Ethereum path recompiles before deploying. The CLI has no
@@ -636,10 +636,9 @@ bun run security:audit-pack
 bun run prod:health
 ```
 
-Use `bun run deploy:prod` for the canonical production rollout. It always resets
-the public testnet chain, runtime, mesh, and custody state before bootstrapping.
-Hub and market-maker WAL is not a deployment input. `bun run deploy:prod:fresh`
-is an explicit alias for the same clean deployment policy.
+Use `bun run deploy:prod` for the canonical production rollout. It keeps the
+public testnet chains, runtime, mesh and custody state. `bun run deploy:prod:reset-mesh`
+deletes all of them before bootstrapping.
 
 Before a public-net release candidate, also run:
 
