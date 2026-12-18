@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { safeStringify } from '../../../protocol/serialization';
+import { acquireLocalTestPortLease, LOCAL_TEST_STACK_BASES } from '../../../scripts/e2e/harness/local-test-port-lease';
 
 const repo = resolve(import.meta.dir, '../../../..');
 const address = `0x${'22'.repeat(20)}`;
@@ -37,9 +38,39 @@ async function waitReady(check: () => Promise<boolean>, label: string, timeoutMs
   throw new Error(`SHUTDOWN_READINESS_TIMEOUT:${label}`, { cause: lastError });
 }
 
+// scripts/lib/port-layout.sh derives every listener of the stand from
+// XLN_PORT_BASE: both chains, API, wallets, custody, watchtower and hubs sit at
+// offsets 0..16, the React wallet at offset 20, which is offset 0 of the next
+// lane. Two adjacent leased lanes keep this stand off the canonical ports,
+// which a developer stack or a live node on the same host already owns.
+const STAND_OFFSETS = [0, 1, 2, 4, 5, 7, 8, 10, 12, 13, 14, 15, 16];
+const RPC_OFFSET = 0;
+const API_OFFSET = 2;
+
+async function leaseStandPorts(): Promise<{ basePort: number; release: () => void }> {
+  for (let slot = 0; slot + 1 < LOCAL_TEST_STACK_BASES.length; slot += 2) {
+    const held: Array<{ release: () => void }> = [];
+    try {
+      held.push(await acquireLocalTestPortLease({
+        slotBases: [LOCAL_TEST_STACK_BASES[slot]!], requiredOffsets: STAND_OFFSETS, timeoutMs: 0,
+      }));
+      held.push(await acquireLocalTestPortLease({
+        slotBases: [LOCAL_TEST_STACK_BASES[slot + 1]!], requiredOffsets: [0], timeoutMs: 0,
+      }));
+      return { basePort: LOCAL_TEST_STACK_BASES[slot]!, release: () => held.forEach(lease => lease.release()) };
+    } catch (error) {
+      held.forEach(lease => lease.release());
+      if (!(error instanceof Error && error.message.startsWith('LOCAL_TEST_PORT_SLOTS_EXHAUSTED:'))) throw error;
+    }
+  }
+  throw new Error('SHUTDOWN_STAND_PORT_LANES_EXHAUSTED');
+}
+
+// Port 0 gives this stand its own launcher capability listener, so it neither
+// takes nor needs the canonical dev singleton.
 const launcherSource = `
 import { acquireDevSingleton, runDevCommands } from './scripts/dev/run-dev.ts';
-const lease = acquireDevSingleton();
+const lease = acquireDevSingleton(0);
 try {
   process.exitCode = await runDevCommands([
     ['bash', 'scripts/dev/prepare-start.sh'], ['bash', 'scripts/dev/run-dev.sh'],
@@ -54,6 +85,9 @@ test('launcher shutdown preserves Anvil code and the exact mined block across re
   const temporary = mkdtempSync(join(tmpdir(), 'xln-anvil-shutdown-regression-'));
   const data = join(temporary, 'data');
   mkdirSync(data);
+  const ports = await leaseStandPorts();
+  const rpcPort = ports.basePort + RPC_OFFSET;
+  const apiPort = ports.basePort + API_OFFSET;
   const launcher = Bun.spawn(['bun', '-e', launcherSource], {
     cwd: repo,
     stdout: Bun.file(join(data, 'launcher.log')),
@@ -62,6 +96,7 @@ test('launcher shutdown preserves Anvil code and the exact mined block across re
       ...process.env,
       NODE_ENV: 'production',
       XLN_DEV_DATA_ROOT: data,
+      XLN_PORT_BASE: String(ports.basePort),
       XLN_DEV_LOG_DIR: join(data, 'logs'),
       XLN_HLT_ENGINE: 'ts',
       XLN_VITE_FORCE_HTTP: '1',
@@ -81,13 +116,13 @@ test('launcher shutdown preserves Anvil code and the exact mined block across re
             `LAUNCHER_EXITED:${launcher.exitCode}:${data}:${await Bun.file(join(data, 'launcher-error.log')).text()}`,
           );
         }
-        // A pre-existing dev server can be healthy while our launcher fails its
-        // singleton lease. Never mutate that unrelated chain as test evidence.
+        // Poll only after this launcher passed its own port preflight, so the
+        // answer below can come from no other stack.
         if (!(await Bun.file(join(data, 'launcher.log')).text()).includes('DEV_BOOTING ')) return false;
         // Use the launcher's canonical admission barrier: it requires healthy
         // hubs, MM/cross routes, custody and reserves. A full diagnostic snapshot
         // has a separate 60s server budget and cannot be polled with a 1s deadline.
-        const url = 'http://127.0.0.1:8082/api/runtime-import?access=admin';
+        const url = `http://127.0.0.1:${apiPort}/api/runtime-import?access=admin`;
         const startedAt = performance.now();
         try {
           const response = await fetch(url, { signal: AbortSignal.timeout(1000) });
@@ -111,9 +146,9 @@ test('launcher shutdown preserves Anvil code and the exact mined block across re
       'three-hub-stand',
       140_000,
     );
-    await rpc(8545, 'anvil_setCode', [address, code]);
-    await rpc(8545, 'anvil_mine', ['0x1']);
-    const before = await rpc(8545, 'eth_getBlockByNumber', ['latest', false]);
+    await rpc(rpcPort,'anvil_setCode', [address, code]);
+    await rpc(rpcPort,'anvil_mine', ['0x1']);
+    const before = await rpc(rpcPort,'eth_getBlockByNumber', ['latest', false]);
     if (!before || typeof before !== 'object' || !('number' in before) || !('hash' in before)) {
       throw new Error('MINED_BLOCK_EVIDENCE_MISSING');
     }
@@ -156,6 +191,7 @@ test('launcher shutdown preserves Anvil code and the exact mined block across re
       if (restored.exitCode === null) restored.kill('SIGTERM');
       await restored.exited;
     }
+    ports.release();
     if (passed) rmSync(temporary, { recursive: true, force: true });
     else {
       console.error(`ANVIL_SHUTDOWN_FAILURE_EVIDENCE:${data}`);
