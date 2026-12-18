@@ -18,7 +18,7 @@ local test funds. Only a fresh full run on the same clean candidate can certify 
 - **First external blocker** — The existing testnet fails Hub journal replay.
   On a fresh testnet check signed outbox order at cold restart before considering
   a release. The synthetic test passes. The deployed H2 failure is unverified.
-- **Next command** — Run `bun run gate:mainnet --include-soak --include-scale` on a clean
+- **Next command** — Run `bun run gate:mainnet` on a clean
   revision. Retain the first failed step, source identity and test receipts.
 
 ## Earlier local evidence

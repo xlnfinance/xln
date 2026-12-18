@@ -59,9 +59,8 @@ Concrete examples:
 - `bun run gate:release` is an integrated release gate: runtime tests,
   contracts, RPC settlement, persistence, watchtower smoke, fast e2e, system
   tests, deterministic replay, and the storage benchmark.
-- `bun run gate:mainnet-preflight` is the operator-facing preflight: it runs
-  source checks, deterministic money invariants, security audit pack, release
-  gate, full browser e2e, watchtower smoke, and capped topology health.
+- `bun run gate:mainnet` is the release criterion: the `gate:core`, `gate:paths` and
+  `gate:endurance` layers on one clean SHA ([AGENTS.md](../AGENTS.md), Mainnet gate layers).
 - `bun run gate:capped-testnet:preflight` is the capped launch preflight: it
   validates policy, dirty-worktree status, release evidence, full e2e,
   watchtower smoke, and one-tower / three-hub health without the 1-hour soak.

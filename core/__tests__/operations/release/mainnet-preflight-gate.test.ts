@@ -8,9 +8,12 @@ import { assertSoakSourceUnchanged, computeCodeFingerprint, soakBudgetMs } from 
 import { bindHealthToCandidate } from '../../../scripts/release/candidate-health-binding';
 import { MAINNET_GATE } from '../../../scripts/release/mainnet-gate-constants';
 
+import { runGateSteps } from '../../../scripts/release/gate-child-process';
 import {
   buildMainnetPreflightSteps,
   completedMainnetPreflightVerdict,
+  GATE_LAYERS,
+  layerBudgetsMs,
   parseMainnetPreflightArgs,
 } from '../../../scripts/release/run-mainnet-preflight-gate';
 
@@ -46,24 +49,70 @@ for (const profile of ['ci', 'release']) {
   });
 }
 
-test('mainnet preflight builds money, recovery, health, and full e2e evidence by default', () => {
-  const steps = buildMainnetPreflightSteps({ gitHead, includeSoak: false, includeScale: false });
-  const categories = steps.map(step => step.category);
-  const commands = steps.map(step => step.command);
+const packageScripts = (): Record<string, string> =>
+  (JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
 
-  expect(categories).toEqual(['source', 'invariant', 'security', 'release', 'e2e', 'native', 'recovery', 'health']);
-  expect(commands).toContain('bun run check');
-  expect(commands).toContain('bun run gate:release');
-  expect(commands).toContain('bun run test:e2e:full');
-  expect(commands).toContain(bindHealthToCandidate('bun run prod:health:capped-testnet', gitHead));
-  expect(commands.some(command => command.includes('derive-delta-property.test.ts'))).toBe(true);
+test('the three layers partition the stage table and the mainnet gate is their concatenation', () => {
+  const all = buildMainnetPreflightSteps({ gitHead, layer: null });
+  const byLayer = GATE_LAYERS.map(layer => buildMainnetPreflightSteps({ gitHead, layer }));
+
+  expect(byLayer.flat()).toEqual(all);
+  byLayer.forEach((steps, index) => {
+    expect(steps.length).toBeGreaterThan(0);
+    expect(steps.every(step => step.layer === GATE_LAYERS[index])).toBe(true);
+  });
+  expect(new Set(all.map(step => step.name)).size).toBe(all.length);
+  expect(new Set(all.map(step => step.command)).size).toBe(all.length);
+  expect(all.map(step => `${step.layer}:${step.category}`)).toEqual([
+    'core:source', 'core:unit', 'core:invariant', 'core:security',
+    'paths:release', 'paths:e2e', 'paths:native', 'paths:recovery', 'paths:health',
+    'endurance:scale', 'endurance:soak',
+  ]);
+  expect(layerBudgetsMs(all)).toEqual(Object.fromEntries(byLayer.map((steps, index) =>
+    [GATE_LAYERS[index]!, steps.reduce((sum, step) => sum + step.timeoutMs, 0)])));
+});
+
+test('unit tests gate every push and the stage commands carry the money, recovery and health evidence', () => {
+  const core = buildMainnetPreflightSteps({ gitHead, layer: 'core' }).map(step => step.command);
+  const paths = buildMainnetPreflightSteps({ gitHead, layer: 'paths' }).map(step => step.command);
+
+  expect(core).toContain('bun run check');
+  expect(core).toContain('bun run test:unit');
+  expect(core).toContain('bun run security:audit-pack');
+  expect(core.some(command => command.includes('derive-delta-property.test.ts'))).toBe(true);
   // Execute the canonical local/peer rejection and historical-proof vectors.
   // Deferred lending must stay closed; completing it is not a launch requirement.
-  expect(commands.some(command => command.includes('core/__tests__/proofs/fx-admission.test.ts'))).toBe(true);
+  expect(core.some(command => command.includes('core/__tests__/proofs/fx-admission.test.ts'))).toBe(true);
+  expect(paths).toContain('bun run gate:release');
+  expect(paths).toContain('bun run test:e2e:full');
+  expect(paths).toContain('bun run test:watchtower:smoke');
+  expect(paths).toContain(bindHealthToCandidate('bun run prod:health:capped-testnet', gitHead));
+});
+
+test('a red stage lets the rest of its layer run and stops the gate before the next layer', async () => {
+  const steps = buildMainnetPreflightSteps({ gitHead, layer: null });
+  const firstOf = (layer: string) => steps.find(step => step.layer === layer)!;
+  for (const [layer, index] of GATE_LAYERS.map((name, position) => [name, position] as const)) {
+    const ran: string[] = [];
+    const { results, firstRed } = await runGateSteps(steps, {
+      label: step => step.name,
+      env: () => ({}),
+      group: step => step.layer,
+      runStep: async step => {
+        ran.push(step.name);
+        const red = step === firstOf(layer);
+        return { ...step, status: red ? 'fail' : 'pass', code: red ? 7 : 0, durationMs: 0 };
+      },
+    });
+    const reached = steps.filter(step => GATE_LAYERS.indexOf(step.layer) <= index).map(step => step.name);
+    expect(ran).toEqual(reached);
+    expect(results.map(step => step.name)).toEqual(reached);
+    expect(firstRed).toMatchObject({ name: firstOf(layer).name, code: 7 });
+  }
 });
 
 test('mainnet preflight runs the native TRON four flows on one never-used TVM ledger', () => {
-  const native = buildMainnetPreflightSteps({ gitHead, includeSoak: false, includeScale: false })
+  const native = buildMainnetPreflightSteps({ gitHead, layer: 'paths' })
     .find(step => step.category === 'native')!.command.split(' && ');
   expect(native.slice(0, 2)).toEqual(['test -d "$XLN_TRON_STAND_PATH"', 'test ! -e "$XLN_TRON_STAND_PATH/config.conf"']);
   const phases = native.slice(2).map(command => command.split('native-stand.ts ')[1]);
@@ -82,8 +131,8 @@ test('mainnet gate children get a fresh cleanup scope and the native child gets 
     const bin = join(root, 'bin');
     mkdirSync(bin);
     for (const command of ['git', 'du']) symlinkSync(Bun.which(command)!, join(bin, command));
-    // Exercise the CLI and its real child-process boundary. The shell probe only observes env;
-    // it stops at the native step, before any release or ledger command can run.
+    // Exercise the CLI and its real child-process boundary. The shell probe only observes env
+    // and turns the native step red; no release or ledger command can run.
     writeFileSync(join(bin, 'sh'), [
       '#!/bin/sh',
       '[ -z "${XLN_TEST_ARTIFACT_CLEANUP_DONE+set}" ] && [ -n "$XLN_TEST_ARTIFACT_RUN_TOKEN" ] || exit 81',
@@ -99,10 +148,14 @@ test('mainnet gate children get a fresh cleanup scope and the native child gets 
     } });
     expect(result.status, result.stderr).toBe(79);
     const report = JSON.parse(readFileSync(join(root, 'report.json'), 'utf8'));
-    expect(report.steps).toEqual(buildMainnetPreflightSteps({
-      gitHead: report.gitHead, includeScale: false, includeSoak: false,
-    }));
-    expect(report.results.at(-1)).toMatchObject({ category: 'native', code: 79 });
+    const plan = buildMainnetPreflightSteps({ gitHead: report.gitHead, layer: null });
+    expect(report.steps).toEqual(plan);
+    expect(report.verdict).toBe('MAINNET_PREFLIGHT_FAIL');
+    // The red native stage does not hide the rest of its layer; the next layer never starts.
+    expect(report.results.map((row: { name: string }) => row.name))
+      .toEqual(plan.filter(step => step.layer !== 'endurance').map(step => step.name));
+    expect(report.results.filter((row: { code: number }) => row.code !== 0))
+      .toMatchObject([{ layer: 'paths', category: 'native', code: 79 }]);
     const observed = readFileSync(join(root, 'observed-stand'), 'utf8');
     expect(dirname(observed)).toBe(join(root, 'db'));
     expect(basename(observed)).toStartWith('native-tron-preflight-');
@@ -113,24 +166,21 @@ test('mainnet gate children get a fresh cleanup scope and the native child gets 
   }
 });
 
-test('only a clean gate with both heavy stages receives the full pass marker', () => {
-  for (const includeScale of [false, true]) {
-    for (const includeSoak of [false, true]) {
-      const options = { gitHead, includeScale, includeSoak };
-      const results = buildMainnetPreflightSteps(options).map(step => ({
-        ...step, status: 'pass' as const, code: 0,
-      }));
-      expect(results).toHaveLength(8 + Number(includeScale) + Number(includeSoak));
-      expect(completedMainnetPreflightVerdict(true, options, results)).toBe('MAINNET_PREFLIGHT_DIAGNOSTIC_ONLY');
-      expect(completedMainnetPreflightVerdict(false, options, results)).toBe(
-        includeScale && includeSoak ? 'MAINNET_PREFLIGHT_PASS' : 'MAINNET_PREFLIGHT_PARTIAL',
-      );
-    }
+test('only a clean gate with all three layers receives the full pass marker', () => {
+  for (const layer of [null, ...GATE_LAYERS]) {
+    const options = { gitHead, layer };
+    const results = buildMainnetPreflightSteps(options).map(step => ({
+      ...step, status: 'pass' as const, code: 0,
+    }));
+    expect(completedMainnetPreflightVerdict(true, options, results)).toBe('MAINNET_PREFLIGHT_DIAGNOSTIC_ONLY');
+    expect(completedMainnetPreflightVerdict(false, options, results)).toBe(
+      layer === null ? 'MAINNET_PREFLIGHT_PASS' : 'MAINNET_PREFLIGHT_PARTIAL',
+    );
   }
 });
 
-test('full gate rejects missing, duplicated or failed stage evidence even with both flags', () => {
-  const options = { gitHead, includeScale: true, includeSoak: true };
+test('full gate rejects missing, duplicated or failed stage evidence', () => {
+  const options = { gitHead, layer: null };
   const results = buildMainnetPreflightSteps(options).map(step => ({
     ...step, status: 'pass' as const, code: 0,
   }));
@@ -138,6 +188,7 @@ test('full gate rejects missing, duplicated or failed stage evidence even with b
     .toThrow('MAINNET_PREFLIGHT_STEP_EVIDENCE_INVALID');
   for (const invalid of [
     results.slice(0, -2),
+    results.filter(row => row.category !== 'unit'),
     results.map(row => row.category === 'health' ? { ...row, command: 'bun run prod:health:capped-testnet' } : row),
     results.map(row => row.category === 'native' ? { ...row, name: 'unexpected workflow' } : row),
     results.map(row => row.category === 'soak' ? { ...row, command: 'true' } : row),
@@ -150,22 +201,20 @@ test('full gate rejects missing, duplicated or failed stage evidence even with b
   }
 });
 
-test('canonical mainnet package gate always includes soak and scale evidence', () => {
-  const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
-    scripts?: Record<string, string>;
-  };
-  expect(pkg.scripts?.['gate:mainnet']).toBe(
-    'bun core/scripts/release/run-mainnet-preflight-gate.ts --include-soak --include-scale',
-  );
+test('the mainnet package gate takes no layer flag and each layer gate reuses its runner', () => {
+  const scripts = packageScripts();
+  const runner = 'bun core/scripts/release/run-mainnet-preflight-gate.ts';
+  expect(scripts['gate:mainnet']).toBe(runner);
+  for (const layer of GATE_LAYERS) expect(scripts[`gate:${layer}`]).toBe(`${runner} --layer=${layer}`);
 });
 
-test('mainnet preflight opts into one-hour soak and bounded radapter scale evidence', () => {
-  const steps = buildMainnetPreflightSteps({ gitHead, includeSoak: true, includeScale: true });
+test('the endurance layer holds the one-hour soak and bounded radapter scale evidence', () => {
+  const steps = buildMainnetPreflightSteps({ gitHead, layer: 'endurance' });
 
-  expect(steps.map(step => step.command)).toContain('bun run bench:radapter:hub100k:hot10k');
-  expect(steps.map(step => step.command)).toContain(
+  expect(steps.map(step => step.command)).toEqual([
+    'bun run bench:radapter:hub100k:hot10k',
     `bun core/scripts/release/run-soak-gate.ts --profile=release --minutes=${MAINNET_GATE.soakMinutes}`,
-  );
+  ]);
   expect(MAINNET_GATE.soakMinutes).toBe(60);
   expect(MAINNET_GATE.regressionThresholdPct).toBe(20);
 });
@@ -185,22 +234,25 @@ test('the soak never ends a CI gate that is still inside its own step budgets', 
   expect(readFileSync(join(repoRoot, 'AGENTS.md'), 'utf8')).toContain(
     `an uninterrupted 1 h soak up to ${Math.ceil(soakMs / 3_600_000)} h (\`soakBudgetMs\`:`,
   );
-  const soak = buildMainnetPreflightSteps({ gitHead, includeSoak: true, includeScale: false }).at(-1)!;
+  const soak = buildMainnetPreflightSteps({ gitHead, layer: null }).at(-1)!;
   expect(soak.category).toBe('soak');
   expect(soak.timeoutMs).toBe(soakMs);
 });
 
-test('mainnet preflight arg parser supports dry-run reports and explicit heavy gates', () => {
+test('mainnet preflight arg parser supports dry-run reports and one named layer', () => {
   expect(
-    parseMainnetPreflightArgs(['--dry-run', '--allow-dirty', '--include-soak', '--include-scale', '--out', 'out.json']),
+    parseMainnetPreflightArgs(['--dry-run', '--allow-dirty', '--layer=paths', '--out', 'out.json']),
   ).toEqual({
     dryRun: true,
     allowDirty: true,
-    includeSoak: true,
-    includeScale: true,
+    layer: 'paths',
     keepTestArtifacts: false,
     outPath: 'out.json',
   });
+  expect(parseMainnetPreflightArgs([]).layer).toBeNull();
+  for (const retired of ['--layer=all', '--include-soak', '--include-scale']) {
+    expect(() => parseMainnetPreflightArgs([retired])).toThrow();
+  }
 });
 
 test('mainnet preflight arg parser accepts explicit test artifact retention', () => {

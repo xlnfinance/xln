@@ -242,6 +242,13 @@ transitions, one canonical production path, no silent fallback.
   up to 2 h; an uninterrupted 1 h soak up to 4 h (`soakBudgetMs`: the CI gate in flight at the
   hour runs to its own step budgets). Inspect prior receipts before choosing a budget (the full
   unit suite took ~19 min); never cut assertions or individual test deadlines.
+- Mainnet gate layers (one stage table with layers and budgets:
+  `core/scripts/release/run-mainnet-preflight-gate.ts`; print it with `bun run gate:mainnet:plan`):
+  `bun run gate:core` before every push (source checks, unit tests, money invariants, audit
+  pack), `bun run gate:paths` before every deploy (release gate, browser E2E, native TRON,
+  watchtower, production health on that SHA), `bun run gate:endurance` before a release candidate
+  (100k benchmark, 1 h soak). A layer runs all its stages and reports every red one. A release
+  needs `bun run gate:mainnet`: all three layers green on one clean SHA, stopping at a red layer.
 - Poll a live process by its handle; do not restart because observation timed out. Ordinary
   check failures need a canonical fix and exact rerun; never bypass safety/frozen/usage/budget
   denials with a new chat or model. Show output/counts; a build, codec/catalog equality or smoke

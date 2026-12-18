@@ -82,12 +82,15 @@ Before mainnet approval, also run the full release bar:
 ```bash
 bun run gate:release
 bun run soak:release
-bun run gate:mainnet-preflight
+bun run gate:core
+bun run gate:paths
+bun run gate:endurance
 bun run gate:mainnet
 ```
 
-The soak release command is deliberately long. `gate:mainnet` is the current
-operator-facing mainnet preflight with the one-hour soak enabled. These are
+The soak release command is deliberately long. `gate:mainnet` is the release
+criterion: the core, paths and endurance layers on one clean SHA, including the
+one-hour soak ([AGENTS.md](../../AGENTS.md), Mainnet gate layers). These are
 operational evidence for restart/load stability, not unit-test substitutes.
 
 ## High-Risk Files

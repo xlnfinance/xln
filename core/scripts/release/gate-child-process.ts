@@ -75,23 +75,31 @@ export const runGateStep = async <S extends GateCommand>(
   return { ...step, status: resultCode === 0 ? 'pass' : 'fail', code: resultCode, durationMs: Date.now() - startedAt };
 };
 
-/** Fail-fast sequence shared by every release gate: the first red stops the run. */
+/**
+ * Sequence shared by every release gate: a red stage stops the run. With `group`, the other
+ * stages of the red stage's group still run, so one run reports every red stage in it.
+ */
 export const runGateSteps = async <S extends GateCommand>(steps: readonly S[], options: Readonly<{
   label: (step: S) => string;
   env: () => NodeJS.ProcessEnv;
+  group?: (step: S) => string;
+  runStep?: (step: S, label: string, env: NodeJS.ProcessEnv, onOutput?: (text: string) => void) => Promise<GateStepResult<S>>;
   beforeStep?: (step: S) => void;
   afterStep?: (results: readonly GateStepResult<S>[]) => void;
   onOutput?: (text: string) => void;
 }>): Promise<{ results: GateStepResult<S>[]; firstRed: GateStepResult<S> | null }> => {
+  const { group, runStep = runGateStep } = options;
   const results: GateStepResult<S>[] = [];
+  let firstRed: GateStepResult<S> | null = null;
   for (const step of steps) {
+    if (firstRed && (!group || group(step) !== group(firstRed))) break;
     options.beforeStep?.(step);
-    const result = await runGateStep(step, options.label(step), options.env(), options.onOutput);
+    const result = await runStep(step, options.label(step), options.env(), options.onOutput);
     results.push(result);
     options.afterStep?.(results);
-    if (result.code !== 0) return { results, firstRed: result };
+    if (result.code !== 0) firstRed ??= result;
   }
-  return { results, firstRed: null };
+  return { results, firstRed };
 };
 
 const git = (args: string[]): string => {

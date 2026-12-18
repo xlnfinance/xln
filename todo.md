@@ -68,7 +68,7 @@ evidence never authorizes real-funds activation.
 
 ## Mainnet v1 blockers, in order
 
-1. Certify one clean SHA with `bun run gate:mainnet --include-soak --include-scale` and
+1. Certify one clean SHA with `bun run gate:mainnet` and
    retain receipts under `docs/evidence/`. Only short local checks are authorized until the owner approves a longer run. Include all browser tests, nine native TRON phases,
    watchtower recovery, production health, 100k storage and uninterrupted 1h soak.
 2. Self-hosted controlled EVM (up to 3 EVM chains) and native TRON testnets on our production
@@ -138,7 +138,7 @@ and the independent contract/runtime audit reports no blocker:
 
 - `bun run check`
 - `bun run gate:release` (all 47 steps from step 1)
-- `bun run gate:mainnet` (all 10 stages including 100k scale, 1h uninterrupted soak and native TRON)
+- `bun run gate:mainnet` (all three layers including unit tests, native TRON, 100k scale and 1h uninterrupted soak)
 - post-deploy `bun run prod:health`
 - green unit tests, deterministic scenarios and React + Svelte browser E2E on the same bytes
 
