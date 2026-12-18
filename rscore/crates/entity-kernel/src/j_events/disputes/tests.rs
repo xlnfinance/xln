@@ -70,6 +70,7 @@ impl Range {
             mutations: Vec::new(),
             outputs: Vec::new(),
             events: Vec::new(),
+            orderbook_deltas: Vec::new(),
         };
         let result = event(&mut self.state, &mut context);
         self.views = context.views;

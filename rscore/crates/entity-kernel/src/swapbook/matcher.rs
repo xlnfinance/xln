@@ -3283,6 +3283,7 @@ mod tests {
 
     #[test]
     fn cross_j_maker_honors_inactive_override_and_route_expiry_without_awaits_token_suspend() {
+        use xln_rscore_protocol::CanonicalValue;
         let mut offer = resting_ask("account-a", "cross-1", 4, 6, 1_200, 1);
         offer.cross_jurisdiction = Some(CanonicalValue::Object(vec![(
             "expiresAt".into(),
@@ -3300,6 +3301,8 @@ mod tests {
             price_ticks: offer.price_ticks.clone(),
             qty_lots: materialized.qty_lots.clone(),
             seq: 1,
+            page_sequence: 0,
+            page_slot: 0,
         };
         assert_eq!(
             classify_maker(

@@ -142,7 +142,7 @@ fn retire_ops(
     let Some(j_state) = state.j_batch_state.as_mut() else {
         return Ok(retired);
     };
-    let scrub = |batch: &mut JBatch, sealed| {
+    let mut scrub = |batch: &mut JBatch, sealed| {
         scrub(batch, sealed).map_err(|error| invalid(error.to_string()))
     };
     retired.draft = scrub(&mut j_state.batch, false)?;

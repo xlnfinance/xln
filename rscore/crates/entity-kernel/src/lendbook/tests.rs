@@ -387,10 +387,22 @@ fn servicing_and_dispute_retirement_match_ts() {
             .unwrap(),
             &canonical(&row["projection"]),
         );
+        let claims = view
+            .lending
+            .claims
+            .iter()
+            .map(|(id, claim)| xln_rscore_batch::DisputedLendingClaim {
+                id: id.clone(),
+                kind: claim.kind.clone(),
+                token_id: claim.token_id,
+                creditor_is_left: claim.creditor_is_left,
+            })
+            .collect::<Vec<_>>();
         servicing::retire_disputed(
             &mut state,
             PEER,
-            &view.lending.claims.keys().cloned().collect::<Vec<_>>(),
+            view.owner_side == xln_rscore_engine::Side::Left,
+            &claims,
         )
         .unwrap();
         equal(
@@ -717,7 +729,7 @@ fn repayment_account(
 #[test]
 fn retire_disputed_enforces_counterparty_token_kind_and_role_bindings() {
     let other_peer = "0x3333333333333333333333333333333333333333333333333333333333333333";
-    let mut state = EntityStateSlice::empty(HUB.into(), 500);
+    let mut state = EntityStateSlice::empty(HUB, 500);
     state.lending = Some(crate::lendbook::state::LendingState {
         loans: vec![(
             "pos-1".into(),

@@ -232,7 +232,7 @@ fn replace_active(
 
 /// The Account may be finalized now, or the reason why not.
 fn admit_finalize<'a>(
-    state: &EntityStateSlice,
+    state: &mut EntityStateSlice,
     counterparty: &str,
     dispute: Option<&'a ResidentAccountDisputeView>,
     mutations: &mut Vec<(String, AccountEnvelopeMutation)>,
