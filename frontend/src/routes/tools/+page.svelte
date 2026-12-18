@@ -22,6 +22,7 @@
     { id: 'explore', title: 'Explore', links: [
       ['/app', 'Svelte wallet', 'Open the alternative wallet interface.'],
       ['/rcpan', 'RCPAN', 'Explore how bilateral accounts settle.'],
+      ['/stack', 'Contract stack', 'Read every contract function and predict its gas.'],
     ] },
   ] as const;
 </script>
