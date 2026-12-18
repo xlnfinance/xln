@@ -9,6 +9,7 @@ import "./Types.sol";
 import "./EntityTypes.sol";
 import "./HankoEncoding.sol";
 import "./IEntityRegistry.sol";
+import {WideMath} from "./math/WideMath.sol";
 
 /// @notice Batch admission, dispute evidence and token transfers for Depository.
 /// @dev Linked code runs in Depository's context and keeps it below EIP-170.
@@ -22,6 +23,8 @@ library DepositoryOps {
     bytes proofbody,
     DisputeFinalizationData finalization
   );
+  event DebtForgiven(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, Uint512 amountForgiven, uint256 debtIndex);
+  event TokenRegistered(uint256 indexed tokenId, uint8 tokenType, address indexed contractAddress, uint256 externalTokenId);
 
   uint256 private constant MAX_BATCH_SETTLEMENTS = 32;
   uint256 private constant MAX_BATCH_DISPUTE_STARTS = 8;
@@ -187,7 +190,7 @@ library DepositoryOps {
     address token,
     uint256 externalTokenId,
     address entityRegistry
-  ) external view returns (bool) {
+  ) public view returns (bool) {
     if (tokenType > TypeERC1155) return false;
     if (tokenType == TypeERC721) return true;
     if (tokenType == TypeERC1155 && token == entityRegistry) {
@@ -271,37 +274,20 @@ library DepositoryOps {
     if (!valid || entityId == bytes32(0) || signerEntity != entityId) revert E4();
   }
 
-  /// @notice Resolve and verify deposit token metadata before moving external custody.
-  function resolveDepositTokenId(
-    TokenMetadata[] storage tokens,
-    mapping(bytes32 => uint256) storage tokenToId,
-    ExternalTokenToReserve memory params
-  ) external view returns (uint256 tokenId) {
-    tokenId = params.internalTokenId;
-    if (tokenId == 0) {
-      tokenId = tokenToId[keccak256(abi.encode(params.tokenType, params.contractAddress, params.externalTokenId))];
-      if (tokenId == 0) revert E11();
-      return tokenId;
-    }
-    if (tokenId >= tokens.length) revert E11();
-    if (params.contractAddress != address(0)) {
-      TokenMetadata storage meta = tokens[tokenId];
-      if (
-        meta.tokenType != params.tokenType ||
-        meta.contractAddress != params.contractAddress ||
-        meta.externalTokenId != params.externalTokenId
-      ) revert E11();
-    }
-  }
-
-  /// @notice True when `entity` holds its own Class A CONTROL share reserve while
-  ///         external CONTROL shares circulate (either now or at the prior-second
-  ///         checkpoint in EntityRegistry).
-  function _isOwnLockedControl(
+  /// @notice True when moving `entity`'s own Class A CONTROL reserve must be
+  ///         blocked because external CONTROL shares circulate (either now or
+  ///         at the prior-second checkpoint in EntityRegistry).
+  /// @dev Consolidating repurchased shares back to the statutory treasury via
+  ///      R2E (`receivingEntity == entityTreasury(entityNumber)`) remains allowed;
+  ///      every other outflow (R2R, R2C, other R2E, negative Settlement diff)
+  ///      reverts `E4()`. Involuntary recourse (`_settleShortfall` / `_enforceDebts`)
+  ///      passes `bytes32(0)` and skips seizing locked own CONTROL reserves.
+  function isBlockedGovReserveOutflow(
     bytes32 entity,
     TokenMetadata storage meta,
-    address entityRegistry
-  ) private view returns (bool) {
+    address entityRegistry,
+    bytes32 receivingEntity
+  ) external view returns (bool) {
     if (
       meta.tokenType != TypeERC1155 ||
       meta.contractAddress != entityRegistry ||
@@ -309,59 +295,76 @@ library DepositoryOps {
       (meta.externalTokenId >> 255) != 0 ||
       uint256(entity) != meta.externalTokenId
     ) return false;
+    if (
+      receivingEntity != bytes32(0) &&
+      receivingEntity == bytes32(uint256(uint160(entityTreasury(meta.externalTokenId))))
+    ) return false;
     return IEntityRegistry(entityRegistry).hasExternalCirculatingControl(meta.externalTokenId);
   }
 
-  /// @notice External DELEGATECALL wrapper so Depository does not inline the lock logic.
-  function isOwnLockedControlReserve(
-    bytes32 entity,
-    TokenMetadata storage meta,
-    address entityRegistry
-  ) external view returns (bool) {
-    return _isOwnLockedControl(entity, meta, entityRegistry);
-  }
-
-  /// @notice Block Board outflow of an entity's own retained Class A CONTROL
-  ///         reserve once external CONTROL shares circulate.
-  /// @dev Consolidating repurchased shares back to the statutory treasury via
-  ///      R2E (`receivingEntity == entityTreasury(entityNumber)`) remains allowed;
-  ///      every other outflow (R2R, R2C, other R2E, negative Settlement diff)
-  ///      reverts `E4()`. Involuntary recourse (`_settleShortfall` / `_enforceDebts`)
-  ///      skips seizing locked own CONTROL reserves so honest counterparties can
-  ///      still finalize disputes and record the shortfall as Debt.
-  function requireGovReserveOutflowAllowed(
-    bytes32 entity,
-    TokenMetadata storage meta,
-    address entityRegistry,
-    bytes32 receivingEntity
-  ) external view {
-    if (!_isOwnLockedControl(entity, meta, entityRegistry)) return;
-    if (receivingEntity == bytes32(uint256(uint160(entityTreasury(meta.externalTokenId))))) return;
-    revert E4();
-  }
-
-  /// @notice Validate deposit token lookup AND optional metadata equality in DELEGATECALL context.
-  function isOwnLockedControlByToken(
-    bytes32 entity,
-    uint256 tokenId,
+  /// @notice Register an external token in Depository storage via DELEGATECALL.
+  function registerExternalToken(
     TokenMetadata[] storage tokens,
+    mapping(bytes32 => uint256) storage tokenToId,
+    uint8 tokenType,
+    address contractAddress,
+    uint256 externalTokenId,
     address entityRegistry
-  ) external view returns (bool) {
-    if (!GovReserveCheckpoints.isGovShareToken(tokenId)) return false;
-    return _isOwnLockedControl(entity, tokens[tokenId], entityRegistry);
+  ) external returns (uint256 tokenId) {
+    if (contractAddress.code.length == 0) revert E11();
+    if (tokenType == TypeERC20 && externalTokenId != 0) revert E11();
+    bytes32 packedToken = keccak256(abi.encode(tokenType, contractAddress, externalTokenId));
+    tokenId = tokenToId[packedToken];
+    if (tokenId != 0) return tokenId;
+    if (!isValidExternalToken(tokenType, contractAddress, externalTokenId, entityRegistry)) revert E11();
+
+    tokens.push(TokenMetadata({
+      contractAddress: contractAddress,
+      externalTokenId: externalTokenId,
+      tokenType: tokenType
+    }));
+    tokenId = tokens.length - 1;
+    tokenToId[packedToken] = tokenId;
+    if (tokenType == TypeERC1155 && contractAddress == entityRegistry) {
+      GovReserveCheckpoints.markGovShareToken(tokenId);
+    }
+    emit TokenRegistered(tokenId, tokenType, contractAddress, externalTokenId);
   }
 
-  /// @notice Gate negative settlement reserve outflows via DELEGATECALL so Depository stays under EIP-170.
-  function requireGovOutflowByToken(
-    bytes32 entity,
+  /// @notice Forgive an indexed FIFO debt entry in Depository storage via DELEGATECALL.
+  function forgiveDebt(
+    mapping(bytes32 => mapping(uint256 => Debt[])) storage debts,
+    mapping(bytes32 => mapping(uint256 => uint256)) storage debtIndices,
+    mapping(bytes32 => mapping(uint256 => Uint768)) storage debtOutstanding,
+    mapping(bytes32 => uint256) storage activeDebts,
+    mapping(bytes32 => uint256) storage inActiveDebts,
+    bytes32 debtor,
+    bytes32 creditor,
     uint256 tokenId,
-    TokenMetadata[] storage tokens,
-    address entityRegistry,
-    bytes32 receivingEntity
-  ) external view {
-    if (!GovReserveCheckpoints.isGovShareToken(tokenId)) return;
-    if (!_isOwnLockedControl(entity, tokens[tokenId], entityRegistry)) return;
-    if (receivingEntity == bytes32(uint256(uint160(entityTreasury(tokens[tokenId].externalTokenId))))) return;
-    revert E4();
+    uint256 debtIndex,
+    uint192 createdSeq
+  ) external {
+    uint256 head = debtIndices[debtor][tokenId];
+    Debt[] storage queue = debts[debtor][tokenId];
+    uint256 len = queue.length;
+    if (debtIndex < head || debtIndex >= len) revert E2();
+    Debt storage current = queue[debtIndex];
+    Uint512 memory amount = current.amount;
+    if (WideMath.isZero(amount) || current.creditor != creditor || current.createdSeq != createdSeq) {
+      revert E2();
+    }
+    delete queue[debtIndex];
+    debtOutstanding[debtor][tokenId] = WideMath.sub(debtOutstanding[debtor][tokenId], WideMath.expand(amount));
+    activeDebts[debtor]--;
+    inActiveDebts[creditor]--;
+    emit DebtForgiven(debtor, creditor, tokenId, amount, debtIndex);
+    if (WideMath.isZero(debtOutstanding[debtor][tokenId])) {
+      debtIndices[debtor][tokenId] = 0;
+      assembly ("memory-safe") {
+        sstore(queue.slot, 0)
+      }
+    } else if (debtIndex == head) {
+      debtIndices[debtor][tokenId] = head + 1;
+    }
   }
 }

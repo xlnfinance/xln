@@ -249,31 +249,14 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     private
     returns (uint256 tokenId)
   {
-    if (contractAddress.code.length == 0) revert E11();
-    if (tokenType == TypeERC20 && externalTokenId != 0) revert E11();
-    bytes32 packedToken = _packTokenReference(tokenType, contractAddress, externalTokenId);
-    tokenId = tokenToId[packedToken];
-    if (tokenId != 0) return tokenId;
-    if (!DepositoryOps.isValidExternalToken(
+    return DepositoryOps.registerExternalToken(
+      _tokens,
+      tokenToId,
       tokenType,
       contractAddress,
       externalTokenId,
       entityRegistry
-    )) revert E11();
-
-    _tokens.push(TokenMetadata({
-      contractAddress: contractAddress,
-      externalTokenId: externalTokenId,
-      tokenType: tokenType
-    }));
-    tokenId = _tokens.length - 1;
-    tokenToId[packedToken] = tokenId;
-    // Mark EntityRegistry governance share tokens (CONTROL + DIVIDEND) for
-    // historical reserve checkpointing while external tokens stay lightweight.
-    if (tokenType == TypeERC1155 && contractAddress == entityRegistry) {
-      GovReserveCheckpoints.markGovShareToken(tokenId);
-    }
-    emit TokenRegistered(tokenId, tokenType, contractAddress, externalTokenId);
+    );
   }
 
   /// @notice Historical settled reserve balance of a CONTROL or DIVIDEND share
@@ -628,10 +611,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     inActiveDebts[creditor]++;
   }
 
-  function _reduceDebtOutstanding(bytes32 entity, uint256 tokenId, Uint512 memory amount) internal {
-    debtOutstanding[entity][tokenId] = WideMath.sub(debtOutstanding[entity][tokenId], WideMath.expand(amount));
-  }
-
   function _spendableReserve(bytes32 entity, uint256 tokenId) internal view returns (uint256) {
     return WideMath.spendable(debtOutstanding[entity][tokenId], _reserves[entity][tokenId]);
   }
@@ -677,17 +656,28 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes32 targetEntity = params.entity == bytes32(0) ? defaultEntity : params.entity;
     if (params.amount == 0) revert E1();
 
-    uint256 tokenId = DepositoryOps.resolveDepositTokenId(_tokens, tokenToId, params);
+    uint256 tokenId = params.internalTokenId;
+    if (tokenId == 0) {
+      tokenId = tokenToId[_packTokenReference(params.tokenType, params.contractAddress, params.externalTokenId)];
+      if (tokenId == 0) revert E11();
+    } else if (
+      tokenId >= _tokens.length ||
+      (params.contractAddress != address(0) &&
+        tokenToId[_packTokenReference(params.tokenType, params.contractAddress, params.externalTokenId)] != tokenId)
+    ) {
+      revert E11();
+    }
     uint256 received = DepositoryOps.moveToken(_tokens[tokenId], msg.sender, address(this), params.amount);
     _increaseReserve(targetEntity, tokenId, received);
   }
 
-  function _requireGovOutflowAllowed(bytes32 entity, uint256 tokenId, bytes32 receivingEntity) private view {
-    DepositoryOps.requireGovOutflowByToken(entity, tokenId, _tokens, entityRegistry, receivingEntity);
+  function _isOwnLockedControl(bytes32 entity, uint256 tokenId, bytes32 receivingEntity) private view returns (bool) {
+    return GovReserveCheckpoints.isGovShareToken(tokenId)
+      && DepositoryOps.isBlockedGovReserveOutflow(entity, _tokens[tokenId], entityRegistry, receivingEntity);
   }
 
-  function _isOwnLockedControl(bytes32 entity, uint256 tokenId) private view returns (bool) {
-    return DepositoryOps.isOwnLockedControlByToken(entity, tokenId, _tokens, entityRegistry);
+  function _requireGovOutflowAllowed(bytes32 entity, uint256 tokenId, bytes32 receivingEntity) private view {
+    if (_isOwnLockedControl(entity, tokenId, receivingEntity)) revert E4();
   }
 
   function _reserveToExternalToken(bytes32 entity, ReserveToExternalToken memory params) private {
@@ -724,7 +714,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   }
 
   function _enforceDebts(bytes32 entity, uint256 tokenId, uint256 maxIterations) internal {
-    if (_isOwnLockedControl(entity, tokenId)) return;
+    if (_isOwnLockedControl(entity, tokenId, bytes32(0))) return;
     Court.enforceDebts(
       _reserves,
       _debts,
@@ -760,29 +750,18 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     uint256 debtIndex,
     uint192 createdSeq
   ) internal {
-    uint256 head = _debtIndex[debtor][tokenId];
-    Debt[] storage queue = _debts[debtor][tokenId];
-    uint256 len = queue.length;
-    if (debtIndex < head || debtIndex >= len) revert E2();
-    Debt storage current = queue[debtIndex];
-    Uint512 memory amount = current.amount;
-    if (WideMath.isZero(amount) || current.creditor != creditor || current.createdSeq != createdSeq) {
-      revert E2();
-    }
-    delete queue[debtIndex];
-    _reduceDebtOutstanding(debtor, tokenId, amount);
-    activeDebts[debtor]--;
-    inActiveDebts[creditor]--;
-    emit DebtForgiven(debtor, creditor, tokenId, amount, debtIndex);
-    if (WideMath.isZero(debtOutstanding[debtor][tokenId])) {
-      _debtIndex[debtor][tokenId] = 0;
-      // All entries in [0..len-1] are zeroed when debtOutstanding reaches zero.
-      assembly ("memory-safe") {
-        sstore(queue.slot, 0)
-      }
-    } else if (debtIndex == head) {
-      _debtIndex[debtor][tokenId] = head + 1;
-    }
+    DepositoryOps.forgiveDebt(
+      _debts,
+      _debtIndex,
+      debtOutstanding,
+      activeDebts,
+      inActiveDebts,
+      debtor,
+      creditor,
+      tokenId,
+      debtIndex,
+      createdSeq
+    );
   }
 
   function _increaseReserve(bytes32 entity, uint256 tokenId, uint256 amount) internal {
@@ -965,7 +944,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   function _settleShortfall(bytes32 debtor, bytes32 creditor, uint256 tokenId, Uint512 memory amount) private {
     uint256 payAmount = 0;
     if (_reserves[debtor][tokenId] > 0) {
-      uint256 available = _isOwnLockedControl(debtor, tokenId) ? 0 : _spendableReserve(debtor, tokenId);
+      uint256 available = _isOwnLockedControl(debtor, tokenId, bytes32(0)) ? 0 : _spendableReserve(debtor, tokenId);
       payAmount = WideMath.payableAmount(amount, available);
       if (payAmount > 0) {
         _decreaseReserve(debtor, tokenId, payAmount);
