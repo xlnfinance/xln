@@ -297,11 +297,11 @@ library DepositoryOps {
   /// @notice True when `entity` holds its own Class A CONTROL share reserve while
   ///         external CONTROL shares circulate (either now or at the prior-second
   ///         checkpoint in EntityRegistry).
-  function isOwnLockedControlReserve(
+  function _isOwnLockedControl(
     bytes32 entity,
     TokenMetadata storage meta,
     address entityRegistry
-  ) public view returns (bool) {
+  ) private view returns (bool) {
     if (
       meta.tokenType != TypeERC1155 ||
       meta.contractAddress != entityRegistry ||
@@ -310,6 +310,15 @@ library DepositoryOps {
       uint256(entity) != meta.externalTokenId
     ) return false;
     return IEntityRegistry(entityRegistry).hasExternalCirculatingControl(meta.externalTokenId);
+  }
+
+  /// @notice External DELEGATECALL wrapper so Depository does not inline the lock logic.
+  function isOwnLockedControlReserve(
+    bytes32 entity,
+    TokenMetadata storage meta,
+    address entityRegistry
+  ) external view returns (bool) {
+    return _isOwnLockedControl(entity, meta, entityRegistry);
   }
 
   /// @notice Block Board outflow of an entity's own retained Class A CONTROL
@@ -326,8 +335,33 @@ library DepositoryOps {
     address entityRegistry,
     bytes32 receivingEntity
   ) external view {
-    if (!isOwnLockedControlReserve(entity, meta, entityRegistry)) return;
+    if (!_isOwnLockedControl(entity, meta, entityRegistry)) return;
     if (receivingEntity == bytes32(uint256(uint160(entityTreasury(meta.externalTokenId))))) return;
+    revert E4();
+  }
+
+  /// @notice Validate deposit token lookup AND optional metadata equality in DELEGATECALL context.
+  function isOwnLockedControlByToken(
+    bytes32 entity,
+    uint256 tokenId,
+    TokenMetadata[] storage tokens,
+    address entityRegistry
+  ) external view returns (bool) {
+    if (!GovReserveCheckpoints.isGovShareToken(tokenId)) return false;
+    return _isOwnLockedControl(entity, tokens[tokenId], entityRegistry);
+  }
+
+  /// @notice Gate negative settlement reserve outflows via DELEGATECALL so Depository stays under EIP-170.
+  function requireGovOutflowByToken(
+    bytes32 entity,
+    uint256 tokenId,
+    TokenMetadata[] storage tokens,
+    address entityRegistry,
+    bytes32 receivingEntity
+  ) external view {
+    if (!GovReserveCheckpoints.isGovShareToken(tokenId)) return;
+    if (!_isOwnLockedControl(entity, tokens[tokenId], entityRegistry)) return;
+    if (receivingEntity == bytes32(uint256(uint160(entityTreasury(tokens[tokenId].externalTokenId))))) return;
     revert E4();
   }
 }

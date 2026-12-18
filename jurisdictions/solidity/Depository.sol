@@ -683,14 +683,11 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   }
 
   function _requireGovOutflowAllowed(bytes32 entity, uint256 tokenId, bytes32 receivingEntity) private view {
-    if (GovReserveCheckpoints.isGovShareToken(tokenId)) {
-      DepositoryOps.requireGovReserveOutflowAllowed(entity, _tokens[tokenId], entityRegistry, receivingEntity);
-    }
+    DepositoryOps.requireGovOutflowByToken(entity, tokenId, _tokens, entityRegistry, receivingEntity);
   }
 
   function _isOwnLockedControl(bytes32 entity, uint256 tokenId) private view returns (bool) {
-    return GovReserveCheckpoints.isGovShareToken(tokenId)
-      && DepositoryOps.isOwnLockedControlReserve(entity, _tokens[tokenId], entityRegistry);
+    return DepositoryOps.isOwnLockedControlByToken(entity, tokenId, _tokens, entityRegistry);
   }
 
   function _reserveToExternalToken(bytes32 entity, ReserveToExternalToken memory params) private {
