@@ -53,7 +53,7 @@ fn hub_config_field<'a>(
 
 pub(crate) fn build_hub_rebalance_policy_tx(
     config: &CanonicalValue,
-    token_id: u32,
+    anchor: xln_rscore_protocol::TokenUsdAnchor,
 ) -> Result<AccountTx, EntityKernelError> {
     let CanonicalValue::Number(version) = hub_config_field(config, "policyVersion")? else {
         return Err(EntityKernelError::HubRebalanceConfigInvalid {
@@ -97,11 +97,11 @@ pub(crate) fn build_hub_rebalance_policy_tx(
         None => Some(2_592_000),
         _ => return Err(EntityKernelError::output("HUB_TERM_NOTICE_INVALID")),
     };
-    let base_fee = xln_rscore_protocol::rebalance_base_fee(token_id)
+    let base_fee = xln_rscore_protocol::rebalance_base_fee_for_anchor(anchor)
         .map_err(|error| EntityKernelError::output(format!("HUB_POLICY_BASE_FEE:{error}")))?;
     Ok(AccountTx::RebalancePolicy {
         notice_period_seconds,
-        token_id,
+        token_id: anchor.token_id,
         policy_version,
         base_fee,
         liquidity_fee_bps: liquidity_fee_bps.clone(),
@@ -112,6 +112,7 @@ pub(crate) fn build_hub_rebalance_policy_tx(
 fn append_set_hub_config_policy_targets(
     state: &EntityStateSlice,
     local_account_views: &BTreeMap<String, LocalAccountFinancialView>,
+    usd_anchors: &crate::EntityTokenUsdAnchors,
     local_account_txs: &mut Vec<(String, AccountTx)>,
     local_wake_targets: &mut Vec<String>,
 ) -> Result<(), EntityKernelError> {
@@ -135,9 +136,12 @@ fn append_set_hub_config_policy_targets(
         token_ids.sort_unstable();
         token_ids.dedup();
         for token_id in token_ids {
+            let Some(anchor) = usd_anchors.get(token_id) else {
+                continue;
+            };
             local_account_txs.push((
                 account_id.clone(),
-                build_hub_rebalance_policy_tx(config, token_id)?,
+                build_hub_rebalance_policy_tx(config, anchor)?,
             ));
             emitted = true;
         }
@@ -152,6 +156,7 @@ fn initial_hub_policy_txs(
     state: &EntityStateSlice,
     commit: &OrderedAccountCommit,
     created_accounts: &BTreeSet<String>,
+    usd_anchors: &crate::EntityTokenUsdAnchors,
 ) -> Result<Vec<AccountTx>, EntityKernelError> {
     if !created_accounts.contains(&commit.account_id)
         || !commit.committed_via_new_frame
@@ -163,8 +168,8 @@ fn initial_hub_policy_txs(
         return Ok(Vec::new());
     };
     // The opener picks genesis token ids (any u16). A hub has a default policy
-    // only for tokens with catalog metadata; any other id gets none instead of
-    // TOKEN_METADATA_UNAVAILABLE halting the hub after the frame committed
+    // only for anchored tokens; any other id gets none instead of
+    // TOKEN_USD_RATE_UNAVAILABLE halting the hub after the frame committed
     // (TS buildInitialHubPolicyTargets).
     commit
         .transitions
@@ -175,8 +180,8 @@ fn initial_hub_policy_txs(
         })
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .filter(|token_id| xln_rscore_protocol::canonical_token_usd_micros(*token_id).is_some())
-        .map(|token_id| build_hub_rebalance_policy_tx(config, token_id))
+        .filter_map(|token_id| usd_anchors.get(token_id))
+        .map(|anchor| build_hub_rebalance_policy_tx(config, anchor))
         .collect()
 }
 
@@ -529,10 +534,11 @@ fn apply_commit_transitions(
     timed_out: Vec<AccountOutput>,
     revealed: Vec<AccountOutput>,
     local_account_views: &BTreeMap<String, LocalAccountFinancialView>,
+    usd_anchors: &crate::EntityTokenUsdAnchors,
     staged_before: usize,
 ) -> Result<(), EntityKernelError> {
     let mut direct_forwards = Vec::new();
-    let initial_policy_txs = initial_hub_policy_txs(state, commit, created_accounts)?;
+    let initial_policy_txs = initial_hub_policy_txs(state, commit, created_accounts, usd_anchors)?;
     let transitions = std::mem::take(&mut commit.transitions);
     let last_settlement_transition = transitions
         .iter()
@@ -581,6 +587,7 @@ fn apply_commit_transitions(
             commit,
             &transition,
             local_account_views.get(&commit.account_id),
+            usd_anchors,
             account_txs,
         )? {
             continue;
@@ -965,6 +972,8 @@ pub(crate) fn apply_entity_transitions(
 ) -> Result<EntityTransitionResult, EntityKernelError> {
     let total_started = Instant::now();
     let profile = profile_entity();
+    let usd_anchors = crate::EntityTokenUsdAnchors::from_authority(entity_authority)
+        .map_err(|error| EntityKernelError::output(error.to_string()))?;
     let paybook_rows_before = state.paybook.entries.len();
     // This cardinality exists only for the opt-in profiler. Keeping the scan
     // outside the guard made ordinary production walk every committed Account
@@ -1057,6 +1066,7 @@ pub(crate) fn apply_entity_transitions(
             timed_out,
             revealed,
             local_account_views,
+            &usd_anchors,
             account_txs_before,
         )?;
         if let Some(started) = started {
@@ -1100,6 +1110,7 @@ pub(crate) fn apply_entity_transitions(
                     context,
                     &views.accounts,
                     local_account_genesis_policy,
+                    &usd_anchors,
                     runtime_seed,
                 )
                 .map_err(|error| {
@@ -1161,6 +1172,7 @@ pub(crate) fn apply_entity_transitions(
                     append_set_hub_config_policy_targets(
                         &state,
                         &views.accounts,
+                        &usd_anchors,
                         &mut local_account_txs,
                         &mut local_wake_targets,
                     )?;
@@ -1636,5 +1648,123 @@ mod htlc_timeout_tests {
         assert_eq!(account_txs.len(), 1);
         assert_eq!(account_txs[0].0, INBOUND);
         assert!(!route_live(&state));
+    }
+
+    /// TS/Rust parity for the hub policy fan-out on a stack with a late-listed
+    /// token: the shared vector pins USDT at id 1, the Account also holds id 2
+    /// (the catalog slot of WETH, no reference row), and TypeScript offers a
+    /// policy for id 1 only.
+    #[test]
+    fn set_hub_config_offers_policies_only_for_committed_reference_rows() {
+        let vector: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/entity-kernel/usd-reference-anchor-v1.json"
+        ))
+        .expect("vector json");
+        let case = &vector["setHubConfig"];
+        let ids = |name: &str| -> Vec<u32> {
+            case[name]
+                .as_array()
+                .expect("token ids")
+                .iter()
+                .map(|id| u32::try_from(id.as_u64().expect("token id")).expect("u32"))
+                .collect()
+        };
+        let rows: Vec<CanonicalValue> = case["usdReferenceTokens"]
+            .as_array()
+            .expect("usdReferenceTokens")
+            .iter()
+            .map(|row| {
+                CanonicalValue::Object(vec![
+                    (
+                        "asset".into(),
+                        CanonicalValue::String(row["asset"].as_str().expect("asset").into()),
+                    ),
+                    (
+                        "tokenId".into(),
+                        CanonicalValue::Number(
+                            xln_rscore_protocol::CanonicalNumber::try_from_u64(
+                                row["tokenId"].as_u64().expect("tokenId"),
+                            )
+                            .expect("safe"),
+                        ),
+                    ),
+                    (
+                        "address".into(),
+                        CanonicalValue::String(row["address"].as_str().expect("address").into()),
+                    ),
+                ])
+            })
+            .collect();
+        let jurisdiction = CanonicalValue::Object(vec![(
+            "usdReferenceTokens".into(),
+            CanonicalValue::Array(rows),
+        )]);
+        let usd_anchors =
+            crate::usd_token_anchors_from_jurisdiction(Some(&jurisdiction)).expect("anchors");
+        let mut state = EntityStateSlice::empty(HUB, 1_000);
+        state.known_accounts.insert(INBOUND.to_string());
+        state.hub_rebalance_config = Some(CanonicalValue::Object(vec![
+            (
+                "policyVersion".into(),
+                CanonicalValue::Number(xln_rscore_protocol::CanonicalNumber::from_u32(
+                    u32::try_from(case["input"]["policyVersion"].as_u64().expect("version"))
+                        .expect("u32"),
+                )),
+            ),
+            (
+                "rebalanceLiquidityFeeBps".into(),
+                CanonicalValue::BigInt(
+                    case["input"]["rebalanceLiquidityFeeBps"]["value"]
+                        .as_str()
+                        .expect("bps")
+                        .parse()
+                        .expect("bigint"),
+                ),
+            ),
+        ]));
+        let mut view = crate::lendbook::tests::view();
+        view.delta_token_ids = ids("deltaTokenIds")
+            .into_iter()
+            .map(|id| xln_rscore_engine::TokenId::new(id).expect("token"))
+            .collect();
+        let views = BTreeMap::from([(INBOUND.to_string(), view)]);
+        let mut account_txs = Vec::new();
+        let mut wake_targets = Vec::new();
+        append_set_hub_config_policy_targets(
+            &state,
+            &views,
+            &usd_anchors,
+            &mut account_txs,
+            &mut wake_targets,
+        )
+        .expect("policy fan-out");
+        let offered: Vec<u32> = account_txs
+            .iter()
+            .map(|(_, tx)| match tx {
+                AccountTx::RebalancePolicy { token_id, .. } => *token_id,
+                other => panic!("unexpected account tx {other:?}"),
+            })
+            .collect();
+        assert_eq!(offered, ids("policyTokenIds"));
+        let digests: Vec<String> = account_txs
+            .iter()
+            .map(|(_, tx)| {
+                let digest = xln_rscore_engine::canonical_tx_digest(tx).expect("tx digest");
+                format!(
+                    "0x{}",
+                    digest
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>()
+                )
+            })
+            .collect();
+        let expected: Vec<String> = case["accountTxDigests"]
+            .as_array()
+            .expect("digests")
+            .iter()
+            .map(|digest| digest.as_str().expect("digest").to_string())
+            .collect();
+        assert_eq!(digests, expected);
     }
 }

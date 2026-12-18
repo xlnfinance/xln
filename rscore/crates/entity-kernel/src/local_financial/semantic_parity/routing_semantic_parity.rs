@@ -38,6 +38,7 @@ fn process_htlc_timeouts_matches_typescript_ordered_account_outbox() {
         &DeterministicContext::hlt_default(),
         &BTreeMap::new(),
         None,
+        &crate::EntityTokenUsdAnchors::empty(),
         None,
     )
     .expect("production timeout reducer");

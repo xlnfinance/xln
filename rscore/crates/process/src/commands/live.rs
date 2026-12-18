@@ -642,6 +642,7 @@ fn parse_token_amount(value: &str, decimals: u32) -> Result<num_bigint::BigInt, 
 
 fn faucet_policy_description(
     config: Option<&CanonicalValue>,
+    jurisdiction: Option<&CanonicalValue>,
     token_id: u32,
 ) -> Result<String, String> {
     let policy_version = config
@@ -659,8 +660,12 @@ fn faucet_policy_description(
             _ => None,
         })
         .unwrap_or_else(|| "1".to_string());
-    let base_fee =
-        xln_rscore_protocol::rebalance_base_fee(token_id).map_err(|error| error.to_string())?;
+    let anchor = xln_rscore_entity_kernel::usd_token_anchors_from_jurisdiction(jurisdiction)
+        .map_err(|error| error.to_string())?
+        .get(token_id)
+        .ok_or_else(|| format!("TOKEN_USD_RATE_UNAVAILABLE:{token_id}"))?;
+    let base_fee = xln_rscore_protocol::rebalance_base_fee_for_anchor(anchor)
+        .map_err(|error| error.to_string())?;
     Ok(format!(
         "rebalance-policy:reason=faucet-offchain;v={policy_version};base={base_fee};liq={liquidity_fee};gas=0"
     ))
@@ -702,6 +707,13 @@ fn native_offchain_faucet(
             decimals,
             faucet_policy_description(
                 entity_state.entity.hub_rebalance_config.as_ref(),
+                entity_replica
+                    .entity_consensus
+                    .state
+                    .authority
+                    .config
+                    .jurisdiction
+                    .as_ref(),
                 u32::from(request.token_id.get()),
             )?,
             replica.state.height,
@@ -2209,6 +2221,31 @@ mod profile_owner_tests {
 
     #[test]
     fn faucet_memo_uses_usd_reference_base_fee() {
+        let row = |asset: &str, token_id: u32, fill: &str| {
+            CanonicalValue::Object(vec![
+                ("asset".into(), CanonicalValue::String(asset.into())),
+                (
+                    "tokenId".into(),
+                    CanonicalValue::Number(xln_rscore_protocol::CanonicalNumber::from_u32(
+                        token_id,
+                    )),
+                ),
+                (
+                    "address".into(),
+                    CanonicalValue::String(format!("0x{}", fill.repeat(20))),
+                ),
+            ])
+        };
+        let jurisdiction = CanonicalValue::Object(vec![(
+            "usdReferenceTokens".into(),
+            CanonicalValue::Array(vec![
+                row("USDC", 1, "11"),
+                row("WETH", 2, "22"),
+                row("USDT", 3, "33"),
+                row("TRX", 4, "44"),
+                row("SUN", 5, "55"),
+            ]),
+        )]);
         for (token, fee) in [
             (1, "100000"),
             (2, "40000000000000"),
@@ -2217,13 +2254,17 @@ mod profile_owner_tests {
             (5, "5000000000000000000"),
         ] {
             assert_eq!(
-                faucet_policy_description(None, token).unwrap(),
+                faucet_policy_description(None, Some(&jurisdiction), token).unwrap(),
                 format!("rebalance-policy:reason=faucet-offchain;v=1;base={fee};liq=1;gas=0")
             );
         }
         assert_eq!(
-            faucet_policy_description(None, 999).unwrap_err(),
+            faucet_policy_description(None, Some(&jurisdiction), 999).unwrap_err(),
             "TOKEN_USD_RATE_UNAVAILABLE:999"
+        );
+        assert_eq!(
+            faucet_policy_description(None, None, 1).unwrap_err(),
+            "TOKEN_USD_RATE_UNAVAILABLE:1"
         );
     }
 

@@ -3509,9 +3509,13 @@ fn apply_resident_entity_round_core_attempt(
                 })
             })
             .collect::<Result<Vec<_>, EntityKernelError>>()?;
+        let usd_anchors =
+            crate::EntityTokenUsdAnchors::from_authority(request.entity_authority.as_ref())
+                .map_err(|error| EntityKernelError::output(error.to_string()))?;
         let mut rebalance = crate::hub_rebalance::apply_hub_rebalance(
             &mut state,
             &views,
+            &usd_anchors,
             manual_broadcast_in_input,
         )?;
         // The scheduled rebalance explicitly returns submitted Accounts in

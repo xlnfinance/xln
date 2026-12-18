@@ -38,6 +38,26 @@ pub fn usd_reference_asset_terms(asset: &str) -> Option<(u32, u64)> {
     })
 }
 
+/// Twin of TS `AnchoredToken` in
+/// `core/jurisdiction/machine/config/usd-reference-rate.ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TokenUsdAnchor {
+    pub token_id: u32,
+    pub decimals: u32,
+    pub usd_micros: u64,
+}
+
+/// Built-in catalog anchor for a token id. Only for callers outside an Entity
+/// frame (coarse leaf-only scheduler index, dev tooling, unit fixtures); never
+/// inside an Entity transition, which must use committed `usdReferenceTokens`.
+pub fn catalog_token_anchor(token_id: u32) -> Option<TokenUsdAnchor> {
+    catalog(token_id).map(|(decimals, _, usd_micros)| TokenUsdAnchor {
+        token_id,
+        decimals,
+        usd_micros,
+    })
+}
+
 pub fn canonical_token_metadata(token_id: u32) -> Option<(u32, &'static str)> {
     catalog(token_id).map(|(decimals, symbol, _)| (decimals, symbol))
 }
@@ -60,39 +80,75 @@ pub enum UsdAmountError {
     Unrepresentable { token_id: u32, usd_micros: BigInt },
 }
 
-/// Floor of `usd_micros` worth of the token in raw units; a positive USD
-/// amount never silently becomes zero. Twin of TS `usdMicrosToTokenAmount`.
-pub fn usd_micros_to_token_amount(
-    token_id: u32,
+/// Floor of `usd_micros` worth of an anchored token in raw units; a positive
+/// USD amount never silently becomes zero. Twin of TS `usdMicrosToAnchoredAmount`.
+pub fn usd_micros_to_anchored_amount(
+    anchor: TokenUsdAnchor,
     usd_micros: &BigInt,
 ) -> Result<BigInt, UsdAmountError> {
-    let (decimals, _, rate) = catalog(token_id).ok_or(UsdAmountError::RateUnavailable(token_id))?;
     let zero = BigInt::from(0_u8);
     if *usd_micros < zero {
         return Err(UsdAmountError::Negative {
-            token_id,
+            token_id: anchor.token_id,
             usd_micros: usd_micros.clone(),
         });
     }
-    let amount = usd_micros * BigInt::from(10_u8).pow(decimals) / BigInt::from(rate);
+    let amount =
+        usd_micros * BigInt::from(10_u8).pow(anchor.decimals) / BigInt::from(anchor.usd_micros);
     if *usd_micros > zero && amount == zero {
         return Err(UsdAmountError::Unrepresentable {
-            token_id,
+            token_id: anchor.token_id,
             usd_micros: usd_micros.clone(),
         });
     }
     Ok(amount)
 }
 
+/// Twin of TS `wholeUsdToAnchoredAmount`.
+pub fn whole_usd_to_anchored_amount(
+    anchor: TokenUsdAnchor,
+    dollars: &BigInt,
+) -> Result<BigInt, UsdAmountError> {
+    usd_micros_to_anchored_amount(anchor, &(dollars * BigInt::from(USD_MICROS_PER_DOLLAR)))
+}
+
+/// Twin of TS `getDefaultRebalanceBaseFee`.
+pub fn rebalance_base_fee_for_anchor(anchor: TokenUsdAnchor) -> Result<BigInt, UsdAmountError> {
+    usd_micros_to_anchored_amount(anchor, &BigInt::from(REBALANCE_BASE_FEE_USD_MICROS))
+}
+
+/// Quote per one base in `price_scale` ticks, floored: rate(base) / rate(quote).
+pub fn anchored_reference_mid_price_ticks(
+    base: TokenUsdAnchor,
+    quote: TokenUsdAnchor,
+    price_scale: u64,
+) -> Option<BigInt> {
+    let mid =
+        BigInt::from(base.usd_micros) * BigInt::from(price_scale) / BigInt::from(quote.usd_micros);
+    (mid > BigInt::from(0_u8)).then_some(mid)
+}
+
+/// Floor of `usd_micros` worth of the token in raw units; a positive USD
+/// amount never silently becomes zero. Twin of TS `usdMicrosToTokenAmount`.
+pub fn usd_micros_to_token_amount(
+    token_id: u32,
+    usd_micros: &BigInt,
+) -> Result<BigInt, UsdAmountError> {
+    let anchor = catalog_token_anchor(token_id).ok_or(UsdAmountError::RateUnavailable(token_id))?;
+    usd_micros_to_anchored_amount(anchor, usd_micros)
+}
+
 pub fn whole_usd_to_token_amount(
     token_id: u32,
     dollars: &BigInt,
 ) -> Result<BigInt, UsdAmountError> {
-    usd_micros_to_token_amount(token_id, &(dollars * BigInt::from(USD_MICROS_PER_DOLLAR)))
+    let anchor = catalog_token_anchor(token_id).ok_or(UsdAmountError::RateUnavailable(token_id))?;
+    whole_usd_to_anchored_amount(anchor, dollars)
 }
 
 pub fn rebalance_base_fee(token_id: u32) -> Result<BigInt, UsdAmountError> {
-    usd_micros_to_token_amount(token_id, &BigInt::from(REBALANCE_BASE_FEE_USD_MICROS))
+    let anchor = catalog_token_anchor(token_id).ok_or(UsdAmountError::RateUnavailable(token_id))?;
+    rebalance_base_fee_for_anchor(anchor)
 }
 
 /// Quote per one base in `price_scale` ticks, floored: rate(base) / rate(quote).
@@ -101,9 +157,11 @@ pub fn canonical_reference_mid_price_ticks(
     quote: u32,
     price_scale: u64,
 ) -> Option<BigInt> {
-    let mid = BigInt::from(canonical_token_usd_micros(base)?) * BigInt::from(price_scale)
-        / BigInt::from(canonical_token_usd_micros(quote)?);
-    (mid > BigInt::from(0_u8)).then_some(mid)
+    anchored_reference_mid_price_ticks(
+        catalog_token_anchor(base)?,
+        catalog_token_anchor(quote)?,
+        price_scale,
+    )
 }
 
 #[cfg(test)]

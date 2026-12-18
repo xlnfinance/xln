@@ -103,6 +103,7 @@ fn policies_and_ts_bank_snapshot_round_trip() {
             &DeterministicContext::hlt_default(),
             &BTreeMap::from([(PEER.into(), view())]),
             None,
+            &crate::EntityTokenUsdAnchors::empty(),
             None,
         );
         if row.get("error").is_some() {
@@ -425,6 +426,7 @@ fn invalid_policies_die_before_the_board_can_sign_them() {
             &DeterministicContext::hlt_default(),
             &BTreeMap::from([(PEER.into(), view())]),
             None,
+            &crate::EntityTokenUsdAnchors::empty(),
             None,
         )
         .unwrap();
@@ -489,6 +491,7 @@ fn oversized_token_reject(kind: &str, expected: &str) {
         &DeterministicContext::hlt_default(),
         &BTreeMap::from([(PEER.into(), view)]),
         None,
+        &crate::EntityTokenUsdAnchors::empty(),
         None,
     );
     assert!(
@@ -570,6 +573,7 @@ fn repayment_raw_tokens_commit_entity_then_reject_at_account_like_ts() {
             &DeterministicContext::hlt_default(),
             &BTreeMap::from([(PEER.into(), view.clone())]),
             None,
+            &crate::EntityTokenUsdAnchors::empty(),
             None,
         )
         .expect("TS commits a repayment with a wrong token at Entity admission");

@@ -69,10 +69,13 @@ pub(super) fn derive_policy(
         .map_err(|_| policy_error("DEPOSITORY_ADDRESS_INVALID"))?;
     let expected_domain =
         AccountDomain::new(chain_id, depository).map_err(|_| policy_error("DOMAIN_INVALID"))?;
+    let usd_anchors =
+        xln_rscore_entity_kernel::usd_token_anchors_from_jurisdiction(Some(jurisdiction))
+            .map_err(|error| policy_error(&error.to_string()))?;
     let overrides = fields
         .iter()
         .find_map(|(name, value)| (name == "rebalancePolicyUsd").then_some(value));
-    let shadow_policy_rows = shadow_policy_rows(overrides)?;
+    let shadow_policy_rows = shadow_policy_rows(overrides, &usd_anchors)?;
     let min_own_response_seconds = match fields
         .iter()
         .find_map(|(name, value)| (name == "accountDisputeFloorSeconds").then_some(value))
@@ -100,6 +103,7 @@ pub(super) fn derive_policy(
 
 fn shadow_policy_rows(
     overrides: Option<&CanonicalValue>,
+    usd_anchors: &xln_rscore_entity_kernel::EntityTokenUsdAnchors,
 ) -> Result<Vec<(u32, CanonicalValue)>, RuntimeMachineError> {
     let override_fields = overrides
         .map(|value| canonical_object(value, "REBALANCE_POLICY_OBJECT"))
@@ -108,8 +112,13 @@ fn shadow_policy_rows(
     let (default_soft, default_hard, default_max_fee) =
         xln_rscore_protocol::DEFAULT_REBALANCE_POLICY_USD;
     for token_id in DEFAULT_POLICY_TOKENS {
+        // Same rule as TS `createInboundAccountState` and `seedOpenAccountPolicies`:
+        // no default shadow policy for an unanchored token.
+        let Some(anchor) = usd_anchors.get(u32::from(token_id)) else {
+            continue;
+        };
         // Whole USD from committed jurisdiction config (or the protocol
-        // default), converted through the catalog reference rate exactly like
+        // default), converted through the committed reference anchor like
         // TS `resolveJurisdictionRebalanceDefaults`.
         let amount = |name: &str, default: u64| -> Result<BigInt, RuntimeMachineError> {
             let dollars = match override_fields {
@@ -118,7 +127,7 @@ fn shadow_policy_rows(
                 }
                 None => BigInt::from(default),
             };
-            xln_rscore_protocol::whole_usd_to_token_amount(u32::from(token_id), &dollars)
+            xln_rscore_protocol::whole_usd_to_anchored_amount(anchor, &dollars)
                 .map_err(|error| policy_error(&format!("REBALANCE_POLICY_USD:{error}")))
         };
         let soft = amount("r2cRequestSoftLimit", default_soft)?;
@@ -455,14 +464,65 @@ mod tests {
         CanonicalValue::Number(CanonicalNumber::try_from_u64(value).expect("safe fixture"))
     }
 
+    fn catalog_usd_reference_rows() -> CanonicalValue {
+        let row = |asset: &str, token_id: u64, fill: &str| {
+            CanonicalValue::Object(vec![
+                ("asset".into(), CanonicalValue::String(asset.into())),
+                ("tokenId".into(), number(token_id)),
+                (
+                    "address".into(),
+                    CanonicalValue::String(format!("0x{}", fill.repeat(20))),
+                ),
+            ])
+        };
+        CanonicalValue::Array(vec![
+            row("USDC", 1, "11"),
+            row("WETH", 2, "22"),
+            row("USDT", 3, "33"),
+        ])
+    }
+
+    fn catalog_anchors() -> xln_rscore_entity_kernel::EntityTokenUsdAnchors {
+        xln_rscore_entity_kernel::EntityTokenUsdAnchors::from_anchors(
+            (1..=3).filter_map(xln_rscore_protocol::catalog_token_anchor),
+        )
+    }
+
     #[test]
     fn default_shadow_policy_root_matches_typescript() {
-        let rows = shadow_policy_rows(None).expect("default policy rows");
+        let rows = shadow_policy_rows(None, &catalog_anchors()).expect("default policy rows");
         let root = shadow_policy_root(&rows).expect("default policy");
         assert_eq!(
             hex::encode(root),
             "29d86f0619ead274f88e66d73dc2fe583a2d0a087f1978ae36c37cf29a936755"
         );
+    }
+
+    #[test]
+    fn unanchored_and_late_listed_jurisdictions_seed_only_committed_rows() {
+        let empty = shadow_policy_rows(
+            None,
+            &xln_rscore_entity_kernel::EntityTokenUsdAnchors::empty(),
+        )
+        .expect("empty rows");
+        assert!(empty.is_empty());
+        let late_listed = CanonicalValue::Object(vec![(
+            "usdReferenceTokens".into(),
+            CanonicalValue::Array(vec![CanonicalValue::Object(vec![
+                ("asset".into(), CanonicalValue::String("USDT".into())),
+                ("tokenId".into(), number(1)),
+                (
+                    "address".into(),
+                    CanonicalValue::String(format!("0x{}", "a1".repeat(20))),
+                ),
+            ])]),
+        )]);
+        let anchors =
+            xln_rscore_entity_kernel::usd_token_anchors_from_jurisdiction(Some(&late_listed))
+                .expect("late-listed anchors");
+        let rows = shadow_policy_rows(None, &anchors).expect("late-listed rows");
+        let token_ids: Vec<u32> = rows.iter().map(|(token_id, _)| *token_id).collect();
+        assert_eq!(token_ids, vec![1]);
     }
 
     #[test]
@@ -473,6 +533,7 @@ mod tests {
                 "depositoryAddress".into(),
                 CanonicalValue::String(format!("0x{}", "a5".repeat(20))),
             ),
+            ("usdReferenceTokens".into(), catalog_usd_reference_rows()),
         ]);
         let j_replicas = serde_json::json!([["Testnet", {
             "name":"Testnet",

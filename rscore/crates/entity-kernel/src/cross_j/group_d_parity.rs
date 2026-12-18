@@ -498,6 +498,7 @@ fn assert_force_sibling_dispute(case: &Case) {
         &crate::DeterministicContext::hlt_default(),
         &views,
         None,
+        &crate::EntityTokenUsdAnchors::empty(),
         Some("cross-j-entity-kinds-group-d-v1"),
     )
     .unwrap_or_else(|error| panic!("{} Rust transition: {error}", case.name));

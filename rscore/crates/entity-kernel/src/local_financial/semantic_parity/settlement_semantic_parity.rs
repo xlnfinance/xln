@@ -340,6 +340,7 @@ fn run(case: &Value) -> LocalFinancialResult {
         &DeterministicContext::hlt_default(),
         &views,
         None,
+        &crate::EntityTokenUsdAnchors::empty(),
         Some("entity-settlement-semantic-fixture"),
     )
     .unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -530,6 +531,7 @@ fn settlement_propose_and_unsigned_update_reject_invalid_sender_ops() {
                 &DeterministicContext::hlt_default(),
                 &views,
                 None,
+                &crate::EntityTokenUsdAnchors::empty(),
                 Some("entity-settlement-semantic-fixture"),
             );
             let error = result

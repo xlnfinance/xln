@@ -1,4 +1,3 @@
-import { validateUsdReferenceTokens } from './registrations';
 import { decodePreparedJTransaction } from './prepared-j-wire';
 import { validateEvmFeeAuthorization } from '../j-submit/evm/evm-fee-authorization';
 import { validateDisputeReferences } from '../../protocol/dispute/reference-state';
@@ -24,6 +23,7 @@ import {
   validateJurisdictionImportRequest,
   validateNumberedRecord,
   validateRegistrationEvidence,
+  validateUsdReferenceTokens,
 } from './registrations';
 
 const SUBMIT_OUTCOMES = new Set(['submitted', 'eventBarrier', 'transientFailure', 'terminalFailure', 'reconciled']);
