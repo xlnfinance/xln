@@ -103,7 +103,7 @@ const SEND_SITES: Readonly<Record<string, readonly [count: number, bound: Bound]
   'jurisdictions/scripts/deploy-stack.cjs#registerFoundationToken#foundationRegisterExternalToken': [1, 'explicit'],
 };
 
-const EXPLICIT_LAST_ARGUMENT = /gasLimit|^plan\.\w+$|^creationSend\(|^cappedSend\(|^cappedOverrides\(/;
+const EXPLICIT_LAST_ARGUMENT = /gasLimit|^plan\.\w+\.send$|^creationSend\(|^cappedSend\(|^cappedOverrides\(/;
 
 const filesOf = (path: string): string[] => {
   const absolute = join(REPO, path);

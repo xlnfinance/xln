@@ -11,7 +11,7 @@ import {
 } from '../../protocol/boundary-validation';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/serialization';
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
-import { DISPUTE_GAS_CEILING, gasLimitWithinCap, transactionGasCap } from '../../jurisdiction/adapter/chain-ids';
+import { DISPUTE_GAS_CEILING, GAS_HEADROOM_BPS, gasLimitWithinCap, transactionGasCap } from '../../jurisdiction/adapter/chain-ids';
 import { computeAccountKey } from '../../jurisdiction/adapter/events/contract-codec';
 import { proofBodyPayments, proofBodyRevealDeadline } from '../../entity/tx/handlers/dispute/start-admission';
 import { decodeDisputeStarterInitialSecrets } from '../../entity/tx/j-events-htlc';
@@ -1618,6 +1618,16 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
   return true;
 };
 
+const configuredWatchtowerGasHeadroomBps = (): number => {
+  const raw = process.env['JADAPTER_GAS_HEADROOM_BPS'];
+  if (!raw) return GAS_HEADROOM_BPS;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 10_000) {
+    throw new Error(`J_GAS_HEADROOM_INVALID:${raw}`);
+  }
+  return parsed;
+};
+
 const plainCounterDisputeOverrides = async (
   opened: OpenAppointment,
   finalizationArg: Record<string, unknown>,
@@ -1640,7 +1650,7 @@ const plainCounterDisputeOverrides = async (
     'WATCHTOWER_COUNTER_DISPUTE_ESTIMATE',
     context.rpcTimeoutMs,
   );
-  return { gasLimit: gasLimitWithinCap({ estimate, cap }) };
+  return { gasLimit: gasLimitWithinCap({ estimate, cap, headroomBps: configuredWatchtowerGasHeadroomBps() }) };
 };
 
 const submitCounterDisputeTx = async (opened: OpenAppointment): Promise<void> => {
