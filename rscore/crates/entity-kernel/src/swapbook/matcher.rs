@@ -918,7 +918,13 @@ fn sweep_pair(
         {
             cached
         } else {
-            classify_maker(&state.offers, &state.resolving_offers, overrides, now_ms, &order)?
+            classify_maker(
+                &state.offers,
+                &state.resolving_offers,
+                overrides,
+                now_ms,
+                &order,
+            )?
         };
         if disposition == MakerDisposition::Suspended {
             continue;
@@ -1626,7 +1632,15 @@ fn process_one_offer<'a>(
                 book,
                 input,
                 materialized.dimensions,
-                |maker| classify_maker(offers, resolving, execution.overrides, execution.now_ms, maker),
+                |maker| {
+                    classify_maker(
+                        offers,
+                        resolving,
+                        execution.overrides,
+                        execution.now_ms,
+                        maker,
+                    )
+                },
                 |maker, taker| {
                     // Source savings: execution is always at the ask, never
                     // generic maker price when a bid rests first.
@@ -1643,7 +1657,15 @@ fn process_one_offer<'a>(
                 book,
                 input,
                 materialized.dimensions,
-                |maker| classify_maker(offers, resolving, execution.overrides, execution.now_ms, maker),
+                |maker| {
+                    classify_maker(
+                        offers,
+                        resolving,
+                        execution.overrides,
+                        execution.now_ms,
+                        maker,
+                    )
+                },
                 Some(&mut admit),
             )?
         };
@@ -3264,7 +3286,9 @@ mod tests {
         let mut offer = resting_ask("account-a", "cross-1", 4, 6, 1_200, 1);
         offer.cross_jurisdiction = Some(CanonicalValue::Object(vec![(
             "expiresAt".into(),
-            CanonicalValue::Number(xln_rscore_protocol::CanonicalNumber::try_from_u64(5_000).unwrap()),
+            CanonicalValue::Number(
+                xln_rscore_protocol::CanonicalNumber::try_from_u64(5_000).unwrap(),
+            ),
         )]));
         let materialized = materialize_committed("account-a", &offer).expect("materialize");
         let key = ("account-a".to_string(), "cross-1".to_string());
@@ -3278,19 +3302,33 @@ mod tests {
             seq: 1,
         };
         assert_eq!(
-            classify_maker(&offers, &BTreeSet::new(), &MakerOverrides::new(), 4_999, &order)
-                .unwrap(),
+            classify_maker(
+                &offers,
+                &BTreeSet::new(),
+                &MakerOverrides::new(),
+                4_999,
+                &order
+            )
+            .unwrap(),
             MakerDisposition::Eligible
         );
         assert_eq!(
-            classify_maker(&offers, &BTreeSet::new(), &MakerOverrides::new(), 5_000, &order)
-                .unwrap(),
+            classify_maker(
+                &offers,
+                &BTreeSet::new(),
+                &MakerOverrides::new(),
+                5_000,
+                &order
+            )
+            .unwrap(),
             MakerDisposition::Cancel
         );
 
         let mut state = OrderbookState::empty(20_000);
         let mut debits = super::super::OrderbookDebits::default();
-        debits.pending.insert(("account-a".to_string(), offer.want_token_id));
+        debits
+            .pending
+            .insert(("account-a".to_string(), offer.want_token_id));
         let deltas = [upsert("account-a", &offer)];
         let mut prepared = prepare_orderbook_outputs(
             &mut state,

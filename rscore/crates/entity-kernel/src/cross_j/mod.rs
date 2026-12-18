@@ -5064,18 +5064,18 @@ fn apply_clear_request(
             )));
         };
         if !view.active {
-        // Never disclose the hash-ladder binary through cross_pull_close while
-        // the source Account is frozen/disputed; the on-chain dispute owns it.
-        return Ok(CrossJurisdictionApplyResult {
-            events: vec![EntityFrameEvent::Status {
-                message: format!(
-                    "🌉 Cross-j clear {order_id} deferred: source Account {source_user} is not active"
-                ),
-            }],
-            ..CrossJurisdictionApplyResult::default()
-        });
-    }
-    if !view.pulls.contains_key(&source_pull_id) {
+            // Never disclose the hash-ladder binary through cross_pull_close while
+            // the source Account is frozen/disputed; the on-chain dispute owns it.
+            return Ok(CrossJurisdictionApplyResult {
+                events: vec![EntityFrameEvent::Status {
+                    message: format!(
+                        "🌉 Cross-j clear {order_id} deferred: source Account {source_user} is not active"
+                    ),
+                }],
+                ..CrossJurisdictionApplyResult::default()
+            });
+        }
+        if !view.pulls.contains_key(&source_pull_id) {
             return Ok(status_only(format!(
                 "🌉 Cross-j clear {order_id} ignored: source pull already closed"
             )));

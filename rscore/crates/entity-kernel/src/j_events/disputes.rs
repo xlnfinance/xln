@@ -571,7 +571,13 @@ pub(super) fn apply_dispute_started(
         &view,
         block_number,
     )?;
-    queue_known_payment_reveals(state, context, &counterparty, &body, clause_evaluator(&view)?)?;
+    queue_known_payment_reveals(
+        state,
+        context,
+        &counterparty,
+        &body,
+        clause_evaluator(&view)?,
+    )?;
     if !we_are_starter {
         crate::local_financial::remove_resting_orders(
             state,
@@ -855,7 +861,13 @@ pub(super) fn apply_counter_dispute_registered(
         &view,
         block_number,
     )?;
-    queue_known_payment_reveals(state, context, &counterparty, &body, clause_evaluator(&view)?)?;
+    queue_known_payment_reveals(
+        state,
+        context,
+        &counterparty,
+        &body,
+        clause_evaluator(&view)?,
+    )?;
     queue_source_claims(state, context, &counterparty, &body, &view)?;
     let peer = hex_word(&counterparty, "COUNTER_DISPUTE_COUNTERPARTY")?;
     let retired = retire_ops(state, false, |batch, sealed| {

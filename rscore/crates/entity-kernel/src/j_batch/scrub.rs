@@ -115,7 +115,11 @@ fn peer_of(owner: [u8; 32], left: [u8; 32], right: [u8; 32]) -> Option<[u8; 32]>
     }
 }
 
-fn scrub_expired_counter_disputes(batch: &mut JBatch, now_sec: u64, accounts: &AccountViews) -> usize {
+fn scrub_expired_counter_disputes(
+    batch: &mut JBatch,
+    now_sec: u64,
+    accounts: &AccountViews,
+) -> usize {
     remove_matching(&mut batch.counter_disputes, |proof| {
         accounts
             .get(&encode_hex_prefixed(&proof.counterentity))
@@ -204,8 +208,8 @@ pub(crate) fn drop_refused_ops(
         for deposit in &mut batch.reserve_to_collateral {
             let (receiver, token_id) = (deposit.receiving_entity, deposit.token_id.low_u32());
             dropped += remove_matching(&mut deposit.pairs, |pair| {
-                let refused = peer_of(owner, receiver, pair.entity)
-                    .is_some_and(|peer| in_dispute(&peer));
+                let refused =
+                    peer_of(owner, receiver, pair.entity).is_some_and(|peer| in_dispute(&peer));
                 let account = encode_hex_prefixed(&pair.entity);
                 // Out of the queue, so the Hub may serve this request again.
                 if refused && state.known_accounts.contains(&account) {
