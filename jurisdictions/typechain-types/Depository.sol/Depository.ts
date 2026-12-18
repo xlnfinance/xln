@@ -304,8 +304,10 @@ export interface DepositoryInterface extends Interface {
       | "onERC1155Received"
       | "processBatch"
       | "registerExternalToken"
+      | "registerSourceHashLadderReveal"
       | "registerTargetHashLadderReveal"
       | "reserveBalanceAt"
+      | "revealSecret"
       | "secretReveals"
       | "watchtowerCounterDispute"
       | "watchtowerStartDispute"
@@ -442,12 +444,20 @@ export interface DepositoryInterface extends Interface {
     values: [BigNumberish, AddressLike, BigNumberish]
   ): string;
   encodeFunctionData(
+    functionFragment: "registerSourceHashLadderReveal",
+    values: [BytesLike, HashLadderRegistrationStruct, BytesLike]
+  ): string;
+  encodeFunctionData(
     functionFragment: "registerTargetHashLadderReveal",
     values: [BytesLike, HashLadderRegistrationStruct, BytesLike]
   ): string;
   encodeFunctionData(
     functionFragment: "reserveBalanceAt",
     values: [BytesLike, BigNumberish, BigNumberish]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "revealSecret",
+    values: [BytesLike]
   ): string;
   encodeFunctionData(
     functionFragment: "secretReveals",
@@ -563,11 +573,19 @@ export interface DepositoryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "registerSourceHashLadderReveal",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "registerTargetHashLadderReveal",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
     functionFragment: "reserveBalanceAt",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "revealSecret",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1295,6 +1313,16 @@ export interface Depository extends BaseContract {
     "nonpayable"
   >;
 
+  registerSourceHashLadderReveal: TypedContractMethod<
+    [
+      sourceHub: BytesLike,
+      registration: HashLadderRegistrationStruct,
+      hankoData: BytesLike
+    ],
+    [void],
+    "nonpayable"
+  >;
+
   registerTargetHashLadderReveal: TypedContractMethod<
     [
       beneficiary: BytesLike,
@@ -1310,6 +1338,8 @@ export interface Depository extends BaseContract {
     [bigint],
     "view"
   >;
+
+  revealSecret: TypedContractMethod<[secret: BytesLike], [void], "nonpayable">;
 
   secretReveals: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
 
@@ -1564,6 +1594,17 @@ export interface Depository extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "registerSourceHashLadderReveal"
+  ): TypedContractMethod<
+    [
+      sourceHub: BytesLike,
+      registration: HashLadderRegistrationStruct,
+      hankoData: BytesLike
+    ],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
     nameOrSignature: "registerTargetHashLadderReveal"
   ): TypedContractMethod<
     [
@@ -1581,6 +1622,9 @@ export interface Depository extends BaseContract {
     [bigint],
     "view"
   >;
+  getFunction(
+    nameOrSignature: "revealSecret"
+  ): TypedContractMethod<[secret: BytesLike], [void], "nonpayable">;
   getFunction(
     nameOrSignature: "secretReveals"
   ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;

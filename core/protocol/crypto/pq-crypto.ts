@@ -265,15 +265,22 @@ export function buildXmssKeySet(
 
   const levels: Uint8Array[][] = [leafLayer];
   for (let level = 0; level < height; level += 1) {
-    const prev = levels[level]!;
+    const prev = requireAt(levels, level, 'LEVEL');
     const next: Uint8Array[] = new Array(prev.length >> 1);
     for (let parentIdx = 0; parentIdx < next.length; parentIdx += 1) {
-      next[parentIdx] = xmssParentHash(pubSeed, level, parentIdx, prev[parentIdx * 2]!, prev[parentIdx * 2 + 1]!, nodeBuf);
+      next[parentIdx] = xmssParentHash(
+        pubSeed,
+        level,
+        parentIdx,
+        requireAt(prev, parentIdx * 2, 'LEFT'),
+        requireAt(prev, parentIdx * 2 + 1, 'RIGHT'),
+        nodeBuf,
+      );
     }
     levels.push(next);
   }
 
-  const root = levels[height]![0]!;
+  const root = requireAt(requireAt(levels, height, 'ROOT_LEVEL'), 0, 'ROOT');
   return {
     height,
     leafCount,
@@ -284,6 +291,12 @@ export function buildXmssKeySet(
     pubSeedHex: toHex0x(pubSeed),
     levels,
   };
+}
+
+function requireAt<T>(items: readonly T[], index: number, label: string): T {
+  const value = items[index];
+  if (value === undefined) throw new Error(`PQ_XMSS_MISSING_${label}:${index}`);
+  return value;
 }
 
 /** Encode XMSS signature in exact ERC-1271 mode 0x01 format. */
@@ -298,12 +311,12 @@ export function encodeXmssSignature(parts: XmssSignatureParts): Uint8Array {
   out[0] = XMSS_MODE_BYTE;
   new DataView(out.buffer).setUint32(1, parts.leafIndex, false);
   for (let i = 0; i < XMSS_WOTS_LEN; i += 1) {
-    const node = parts.wotsSignature[i]!;
+    const node = requireAt(parts.wotsSignature, i, 'WOTS_NODE');
     if (node.length !== 32) throw new Error(`PQ_XMSS_NODE_LEN_INVALID:${i}`);
     out.set(node, XMSS_SIG_HEADER_BYTES + i * 32);
   }
   for (let level = 0; level < proofLen; level += 1) {
-    const sibling = parts.merkleProof[level]!;
+    const sibling = requireAt(parts.merkleProof, level, 'PROOF_NODE');
     if (sibling.length !== 32) throw new Error(`PQ_XMSS_PROOF_LEN_INVALID:${level}`);
     out.set(sibling, XMSS_PROOF_OFFSET + level * 32);
   }
@@ -321,12 +334,12 @@ export function signXmssDigest(xmss: XmssKeySet, leafIndex: number, digest: Uint
   const wotsSignature: Uint8Array[] = new Array(XMSS_WOTS_LEN);
   for (let chain = 0; chain < XMSS_WOTS_LEN; chain += 1) {
     const sk = wotsSecretNode(xmss.secretSeed, leafIndex, chain);
-    wotsSignature[chain] = wotsChain(xmss.pubSeed, leafIndex, chain, sk, 0, nibbles[chain]!, stepBuf);
+    wotsSignature[chain] = wotsChain(xmss.pubSeed, leafIndex, chain, sk, 0, requireAt(nibbles, chain, 'NIBBLE'), stepBuf);
   }
   const merkleProof: Uint8Array[] = new Array(xmss.height);
   let idx = leafIndex;
   for (let level = 0; level < xmss.height; level += 1) {
-    merkleProof[level] = xmss.levels[level]![idx ^ 1]!;
+    merkleProof[level] = requireAt(requireAt(xmss.levels, level, 'LEVEL'), idx ^ 1, 'SIBLING');
     idx >>= 1;
   }
   return encodeXmssSignature({ leafIndex, wotsSignature, merkleProof });
@@ -358,7 +371,7 @@ export function verifyXmssDigest(
     for (let chain = 0; chain < XMSS_WOTS_LEN; chain += 1) {
       const start = XMSS_SIG_HEADER_BYTES + chain * 32;
       const sigNode = signature.subarray(start, start + 32);
-      const nibble = nibbles[chain]!;
+      const nibble = requireAt(nibbles, chain, 'NIBBLE');
       const pk = wotsChain(pubSeedBytes, leafIndex, chain, sigNode, nibble, XMSS_WOTS_MAX_STEP - nibble, stepBuf);
       leafBuf.set(pk, 37 + chain * 32);
     }

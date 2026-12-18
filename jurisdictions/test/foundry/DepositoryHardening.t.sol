@@ -15,8 +15,10 @@ contract DepositoryHardeningTest is XlnFixture {
   bytes32 private constant SOURCE_HASH_LADDER_REVEAL_DOMAIN =
     keccak256("XLN_SOURCE_HASH_LADDER_REVEAL");
 
+  uint256 private constant FIRST_TS = 1_700_000_000;
+
   function setUp() public {
-    vm.warp(1_700_000_000);
+    vm.warp(FIRST_TS);
     _deployXln();
   }
 
@@ -75,18 +77,17 @@ contract DepositoryHardeningTest is XlnFixture {
     bytes32 ladderHash = keccak256(abi.encodePacked(reg.fullHash, reg.partialRoot));
     bytes memory hanko = _hanko(0, _sourceRevealDigest(entity[0], reg));
 
-    uint256 firstTs = block.timestamp;
     dep.registerSourceHashLadderReveal(entity[0], reg, hanko);
     (uint16 ratio, uint256 revealedAt) = dep.getHashLadderReveal(entity[0], entity[1], ladderHash, false);
     assertEq(ratio, type(uint16).max);
-    assertEq(revealedAt, firstTs);
+    assertEq(revealedAt, FIRST_TS);
 
     // Exact replay after time advances preserves the original first-seen timestamp.
-    vm.warp(firstTs + 30);
+    vm.warp(FIRST_TS + 30);
     dep.registerSourceHashLadderReveal(entity[0], reg, hanko);
     (ratio, revealedAt) = dep.getHashLadderReveal(entity[0], entity[1], ladderHash, false);
     assertEq(ratio, type(uint16).max);
-    assertEq(revealedAt, firstTs);
+    assertEq(revealedAt, FIRST_TS);
   }
 
   function test_registerSourceHashLadderReveal_rejectsWrongRoleWrongSignerAndConflict() public {
@@ -136,23 +137,22 @@ contract DepositoryHardeningTest is XlnFixture {
 
     assertEq(dep.secretReveals(hashlock), 0);
 
-    uint256 firstTs = block.timestamp;
     vm.expectEmit(true, true, false, true, address(dep));
     emit SecretRevealed(hashlock, revealer, secret);
     vm.prank(signer[2]);
     dep.revealSecret(secret);
 
-    assertEq(dep.secretReveals(hashlock), firstTs);
+    assertEq(dep.secretReveals(hashlock), FIRST_TS);
 
     // Duplicate reveal by another caller later preserves first-seen timestamp.
-    vm.warp(firstTs + 42);
+    vm.warp(FIRST_TS + 42);
     bytes32 secondRevealer = bytes32(uint256(uint160(signer[3])));
     vm.expectEmit(true, true, false, true, address(dep));
     emit SecretRevealed(hashlock, secondRevealer, secret);
     vm.prank(signer[3]);
     dep.revealSecret(secret);
 
-    assertEq(dep.secretReveals(hashlock), firstTs);
+    assertEq(dep.secretReveals(hashlock), FIRST_TS);
   }
 
   function _openShortfallDebt(uint256 debtorIdx, uint256 creditorIdx, uint256 debtAmount, bytes32 tag) internal {

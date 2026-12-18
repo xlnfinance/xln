@@ -49,7 +49,12 @@ const OPAQUE = {
 const hexId = (seed: number): string => `0x${seed.toString(16).padStart(64, '0')}`;
 
 const makeSeededAccount = async (leftEntity: string, rightEntity: string): Promise<AccountReplica> => {
-  const delta = { ...createDefaultDelta(TOKEN_ID), collateral: INITIAL_COLLATERAL };
+  const delta = {
+    ...createDefaultDelta(TOKEN_ID, { left: INITIAL_COLLATERAL, right: INITIAL_COLLATERAL }),
+    collateral: INITIAL_COLLATERAL,
+    leftAllowance: INITIAL_COLLATERAL,
+    rightAllowance: INITIAL_COLLATERAL,
+  };
   const account = makeCanonicalAccount(leftEntity, rightEntity);
   account.proofHeader = { fromEntity: leftEntity, toEntity: rightEntity, nextProofNonce: 1 };
   account.currentHeight = 1;

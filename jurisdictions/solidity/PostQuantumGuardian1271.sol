@@ -155,7 +155,7 @@ contract PostQuantumGuardian1271 {
     if (signature.length != XMSS_PROOF_OFFSET + height * 32) return false;
 
     uint32 leafIndex = uint32(bytes4(signature[1:5]));
-    if (leafIndex >= (uint32(1) << height)) return false;
+    if (leafIndex >= (uint32(1) << uint32(height))) return false;
 
     bytes32 seed = pubSeed;
     bytes32 expectedRoot = xmssRoot;

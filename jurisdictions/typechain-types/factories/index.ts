@@ -18,3 +18,4 @@ export { HankoVerifier__factory } from "./HankoVerifier__factory";
 export { HashLadder__factory } from "./HashLadder__factory";
 export { HashLadderRegistry__factory } from "./HashLadderRegistry__factory";
 export { IEntityRegistry__factory } from "./IEntityRegistry__factory";
+export { PostQuantumGuardian1271__factory } from "./PostQuantumGuardian1271__factory";

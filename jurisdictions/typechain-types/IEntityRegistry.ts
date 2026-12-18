@@ -3,10 +3,12 @@
 /* eslint-disable */
 import type {
   BaseContract,
+  BigNumberish,
   BytesLike,
   FunctionFragment,
   Result,
   Interface,
+  AddressLike,
   ContractRunner,
   ContractMethod,
   Listener,
@@ -22,6 +24,8 @@ import type {
 export interface IEntityRegistryInterface extends Interface {
   getFunction(
     nameOrSignature:
+      | "TOTAL_CONTROL_SUPPLY"
+      | "depositoryControlBalanceAt"
       | "retiredBoardValidUntil"
       | "verifyCurrentHankoSignature"
       | "verifyHankoSignature"
@@ -30,6 +34,14 @@ export interface IEntityRegistryInterface extends Interface {
       | "watchtowerPairMinSequence"
   ): FunctionFragment;
 
+  encodeFunctionData(
+    functionFragment: "TOTAL_CONTROL_SUPPLY",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "depositoryControlBalanceAt",
+    values: [BigNumberish, AddressLike, BigNumberish]
+  ): string;
   encodeFunctionData(
     functionFragment: "retiredBoardValidUntil",
     values: [BytesLike, BytesLike]
@@ -55,6 +67,14 @@ export interface IEntityRegistryInterface extends Interface {
     values: [BytesLike, BytesLike]
   ): string;
 
+  decodeFunctionResult(
+    functionFragment: "TOTAL_CONTROL_SUPPLY",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "depositoryControlBalanceAt",
+    data: BytesLike
+  ): Result;
   decodeFunctionResult(
     functionFragment: "retiredBoardValidUntil",
     data: BytesLike
@@ -124,6 +144,18 @@ export interface IEntityRegistry extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
+  TOTAL_CONTROL_SUPPLY: TypedContractMethod<[], [bigint], "view">;
+
+  depositoryControlBalanceAt: TypedContractMethod<
+    [
+      controlTokenId: BigNumberish,
+      depository: AddressLike,
+      timestamp: BigNumberish
+    ],
+    [bigint],
+    "view"
+  >;
+
   retiredBoardValidUntil: TypedContractMethod<
     [entityId: BytesLike, boardHash: BytesLike],
     [bigint],
@@ -171,6 +203,20 @@ export interface IEntityRegistry extends BaseContract {
     key: string | FunctionFragment
   ): T;
 
+  getFunction(
+    nameOrSignature: "TOTAL_CONTROL_SUPPLY"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "depositoryControlBalanceAt"
+  ): TypedContractMethod<
+    [
+      controlTokenId: BigNumberish,
+      depository: AddressLike,
+      timestamp: BigNumberish
+    ],
+    [bigint],
+    "view"
+  >;
   getFunction(
     nameOrSignature: "retiredBoardValidUntil"
   ): TypedContractMethod<

@@ -10,6 +10,48 @@ import type {
 
 const _abi = [
   {
+    inputs: [],
+    name: "TOTAL_CONTROL_SUPPLY",
+    outputs: [
+      {
+        internalType: "uint256",
+        name: "",
+        type: "uint256",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint256",
+        name: "controlTokenId",
+        type: "uint256",
+      },
+      {
+        internalType: "address",
+        name: "depository",
+        type: "address",
+      },
+      {
+        internalType: "uint48",
+        name: "timestamp",
+        type: "uint48",
+      },
+    ],
+    name: "depositoryControlBalanceAt",
+    outputs: [
+      {
+        internalType: "uint256",
+        name: "",
+        type: "uint256",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
     inputs: [
       {
         internalType: "bytes32",

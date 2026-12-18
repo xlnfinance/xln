@@ -24,6 +24,7 @@ export type { HankoVerifier } from "./HankoVerifier";
 export type { HashLadder } from "./HashLadder";
 export type { HashLadderRegistry } from "./HashLadderRegistry";
 export type { IEntityRegistry } from "./IEntityRegistry";
+export type { PostQuantumGuardian1271 } from "./PostQuantumGuardian1271";
 export * as factories from "./factories";
 export type { ClauseEvaluator } from "./ClauseEvaluator.sol/ClauseEvaluator";
 export { ClauseEvaluator__factory } from "./factories/ClauseEvaluator.sol/ClauseEvaluator__factory";
@@ -80,5 +81,6 @@ export type { ToggleNoopERC721Mock } from "./mocks/token/NoopNftMocks.sol/Toggle
 export { ToggleNoopERC721Mock__factory } from "./factories/mocks/token/NoopNftMocks.sol/ToggleNoopERC721Mock__factory";
 export type { TransformerLivenessHarness } from "./mocks/TransformerLivenessHarness";
 export { TransformerLivenessHarness__factory } from "./factories/mocks/TransformerLivenessHarness__factory";
+export { PostQuantumGuardian1271__factory } from "./factories/PostQuantumGuardian1271__factory";
 export type { IDepositoryDelegateErrorAbi } from "./Types.sol/IDepositoryDelegateErrorAbi";
 export { IDepositoryDelegateErrorAbi__factory } from "./factories/Types.sol/IDepositoryDelegateErrorAbi__factory";

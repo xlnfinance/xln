@@ -1773,8 +1773,7 @@ impl ResidentConsensusEngine {
                             .map(|lock| lock.hashlock().as_str().to_string())
                             .collect();
                         let pending = account.pending().map(|pending| &pending.frame.txs);
-                        let owner_is_left =
-                            replica.owner_side() == xln_rscore_engine::Side::Left;
+                        let owner_is_left = replica.owner_side() == xln_rscore_engine::Side::Left;
                         let pending_swap_fills = pending_swap_fills(
                             state,
                             owner_is_left,
