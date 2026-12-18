@@ -29,6 +29,16 @@ contract DisputeIngressGasTest is DisputeGasFixture {
       bytes32 releaseHash = ep.computeReleaseControlSharesHankoHash(company, address(dep), 2, 0, "fund", 1);
       ep.releaseControlShares(company, address(dep), 2, 0, "fund", _hanko(2, releaseHash));
       assertEq(dep.getTokensLength() - 1, tokenId);
+      // Move all 2 shares out of the issuer's own reserve in a single R2R (anti-dilution locks
+      // subsequent issuer outflows once external shares circulate), then fund both R2C legs from entity[3].
+      Batch memory distribute = XlnHanko.emptyBatch();
+      distribute.reserveToReserve = new ReserveToReserve[](1);
+      distribute.reserveToReserve[0] = ReserveToReserve(entity[3], tokenId, 2);
+      bytes memory distEncoded = abi.encode(distribute);
+      uint256 distNonce = dep.entityNonces(entity[2]) + 1;
+      bytes memory distSig = _hanko(2, XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[2], distEncoded, distNonce));
+      dep.processBatch(entity[2], distEncoded, distSig, distNonce);
+
       Batch memory funding = XlnHanko.emptyBatch();
       funding.reserveToCollateral = new ReserveToCollateral[](2);
       for (uint256 side; side < 2; side++) {
@@ -37,9 +47,9 @@ contract DisputeIngressGasTest is DisputeGasFixture {
         funding.reserveToCollateral[side] = ReserveToCollateral(tokenId, entity[side], pairs);
       }
       bytes memory encoded = abi.encode(funding);
-      uint256 nonce = dep.entityNonces(entity[2]) + 1;
-      bytes memory sig = _hanko(2, XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[2], encoded, nonce));
-      dep.processBatch(entity[2], encoded, sig, nonce);
+      uint256 nonce = dep.entityNonces(entity[3]) + 1;
+      bytes memory sig = _hanko(3, XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[3], encoded, nonce));
+      dep.processBatch(entity[3], encoded, sig, nonce);
       assertEq(dep._reserves(entity[2], tokenId), 0, "donor deliberately spends its own shares");
       (uint256 collateral,) = dep._collaterals(XlnHanko.accountKey(entity[0], entity[1]), tokenId);
       assertEq(collateral, 2, "unsolicited custody is not signed asset admission");

@@ -289,9 +289,10 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
     uint256 total = ep.TOTAL_CONTROL_SUPPLY();
     uint256 internalTokenId = _releaseControlToDepository(entityNum, (total * 40) / 100, 0);
-    // Keep 10% in entityId's own Depository reserve; distribute 16% to actor 0 and 14% to actor 1.
-    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, (total * 16) / 100);
-    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[1], internalTokenId, (total * 14) / 100);
+    // Release 40% to issuer's own Depository reserve; distribute 30% in one R2R while 0% circulates
+    // (leaving 10% in issuer's own reserve), then entity[0] transfers 14% to entity[1].
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, (total * 30) / 100);
+    _r2rFromNumberedEntity(entity[0], pk[0], entity[1], internalTokenId, (total * 14) / 100);
 
     vm.warp(block.timestamp + 10);
     uint256 pNonce = ep.controlActionNonces(entityId) + 1;
@@ -660,8 +661,8 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
     uint256 total = ep.TOTAL_CONTROL_SUPPLY();
     uint256 internalTokenId = _releaseControlToDepository(entityNum, total, 0);
-    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, (total * 60) / 100);
-    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[1], internalTokenId, (total * 40) / 100);
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, total);
+    _r2rFromNumberedEntity(entity[0], pk[0], entity[1], internalTokenId, (total * 40) / 100);
 
     // Advance 10s so both holders are checkpointed, then actor 1 withdraws its 40% via R2E in block T!
     vm.warp(block.timestamp + 10);
