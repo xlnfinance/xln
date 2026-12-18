@@ -179,7 +179,7 @@ export function Assets() {
                 </>
               ) : (
                 <p className="note" style={{ marginTop: 8 }}>
-                  Reading the chain…
+                  Reading the Jurisdiction…
                 </p>
               )}
             </div>
@@ -315,13 +315,13 @@ export function Assets() {
                   : `Receive ${faucetMeta.symbol} from ${faucetHub?.label ?? 'hub'}`}
               </button>
               <details className="disclosure" open={!faucetOnly}>
-                <summary>On-chain & reserve funding</summary>
+                <summary>Jurisdiction & reserve funding</summary>
                 <p className="note">
                   For deposits and settlement. Move these funds into an Account before making instant payments.
                 </p>
                 <div className="stack">
                   {!wallet.jurisdiction && (
-                    <p id="faucet-network-pending" className="note" role="status">Waiting for the wallet network before requesting gas or on-chain tokens.</p>
+                    <p id="faucet-network-pending" className="note" role="status">Waiting for the wallet network before requesting gas or Jurisdiction tokens.</p>
                   )}
                   <button
                     type="button"
@@ -331,7 +331,7 @@ export function Assets() {
                     onClick={() => void faucet('erc20')}
                     data-testid="faucet-erc20"
                   >
-                    {busy === 'faucet-erc20' ? 'Minting…' : `${faucetMeta.symbol} to my on-chain wallet`}
+                    {busy === 'faucet-erc20' ? 'Minting…' : `${faucetMeta.symbol} to my Jurisdiction wallet`}
                   </button>
                   <button
                     type="button"

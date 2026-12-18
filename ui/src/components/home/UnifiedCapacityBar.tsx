@@ -186,7 +186,7 @@ export function UnifiedCapacityBar({
       <div className="rcpan-security-strip" aria-label="Security posture">
         <span className="sec-chip secured">
           <i className="sw c-coll" />
-          {proMode ? 'Secured' : 'Backed on chain'} <b className="num">{securedLabel}</b>
+          {proMode ? 'Secured' : 'Backed in Jurisdiction'} <b className="num">{securedLabel}</b>
         </span>
         {riskUsd > 0 && proMode ? (
           <span className="sec-chip risk">
@@ -238,7 +238,7 @@ export function UnifiedCapacityBar({
           <summary>How do these limits work?</summary>
           <p className="note">“Available to send” adds unused credit to your own available funds. Your balance excludes unused credit. You owe what you borrow.</p>
           <p className="note">“Can receive” is room for incoming payments. A hub routes payments between wallets. The credit you give it limits how much it can owe you without collateral.</p>
-          <p className="note">“Backed on chain” is the part covered by locked funds if the other side stops paying.</p>
+          <p className="note">“Backed in Jurisdiction” is the part covered by locked funds if the other side stops paying.</p>
         </details>
       )}
     </div>

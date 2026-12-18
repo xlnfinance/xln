@@ -35,7 +35,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 					) : dispute.phase === 'active' ? (
 						<>
 							<p className="state st-dispute" style={{ marginBottom: 10 }}>
-								Dispute {dispute.observedOnChain ? 'on-chain' : 'queued'} · started by {dispute.startedByUs ? 'you' : account.label}
+								Dispute {dispute.observedOnChain ? 'in Jurisdiction' : 'queued'} · started by {dispute.startedByUs ? 'you' : account.label}
 							</p>
 							<DisputeFinalization dispute={dispute} finalizationReady={finalizationReady} commandReady={commandReady}
 								commandReadyReason={commandReadyReason} busy={busy}
@@ -47,7 +47,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								Dispute start queued
 							</p>
 							<p className="note">
-								This account is frozen and the on-chain dispute start sits in your batch. Sign and send the batch from Home; the chain then opens the challenge
+								This account is frozen and the Jurisdiction dispute start sits in your batch. Sign and send the batch from Home; the Jurisdiction then opens the challenge
 								window.
 							</p>
 							<button type="button" className="btn primary" onClick={() => { onClose(); navigate('/'); }} data-testid="dispute-go-batch">
@@ -60,7 +60,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								Dispute start sent
 							</p>
 							<p className="note">
-								The batch with the dispute start went to the chain. The account stays frozen; the challenge window and the finalize step appear once the
+								The batch with the dispute start went to the Jurisdiction. The account stays frozen; the challenge window and the finalize step appear once the
 								runtime observes DisputeStarted.
 							</p>
 						</>
@@ -70,7 +70,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								Preparing the dispute
 							</p>
 							<p className="note">
-								Traffic on this account is frozen and open orders are being withdrawn. The on-chain dispute start joins your batch as soon as the evidence is
+								Traffic on this account is frozen and open orders are being withdrawn. The Jurisdiction dispute start joins your batch as soon as the evidence is
 								stable.
 							</p>
 						</>
@@ -81,7 +81,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 							<>
 								<div className="field-head" style={{ marginBottom: 10 }}>
 									<span className="note" style={{ margin: 0 }}>
-										Freezes account, pulls hub orders, and stages on-chain exit. Permanent.
+										Freezes account, pulls hub orders, and stages Jurisdiction exit. Permanent.
 									</span>
 									<details className="ux-help">
 										<summary>?</summary>
@@ -99,7 +99,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								</div>
 								{zeroGas ? (
 									<p className="note st-dispute" role="alert" style={{ marginBottom: 12 }} data-testid="dispute-zero-gas-warning">
-										Your signer has no ETH for gas, so a dispute cannot reach the chain. Add some in{' '}
+										Your signer has no ETH for gas, so a dispute cannot reach the Jurisdiction. Add some in{' '}
 										<button type="button" className="more" onClick={() => { onClose(); navigate('/assets'); }}>
 											Assets
 										</button>{' '}
@@ -108,7 +108,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								) : null}
 								<div className="dispute-figures" data-testid="dispute-figures">
 									<div className="kv">
-										<span className="k">Enforceable on-chain</span>
+										<span className="k">Enforceable in Jurisdiction</span>
 										<span className="v num st-settled">{formatUsd(safety.securedUsd)}</span>
 									</div>
 									<div className="kv">

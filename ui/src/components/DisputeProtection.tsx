@@ -44,7 +44,7 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
         {receipts.length
           ? `${receipts.length} account appointment receipts received`
           : 'No appointments verified in this session'}
-        . A receipt confirms acceptance, not a successful on-chain response.
+        . A receipt confirms acceptance, not a successful Jurisdiction response.
       </p>
       <button
         className="btn quiet"

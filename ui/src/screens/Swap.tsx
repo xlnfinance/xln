@@ -955,8 +955,8 @@ export function Swap() {
           {!inboundReady && receiveRequired > 0n ? (
             <p className="note">
               {inboundCreditPreview
-                ? `To receive this, you let ${receivingHubLabel} owe you up to ${formatMoney(inboundCreditPreview.requiredLimit, wantMeta.decimals, 6)} ${wantMeta.symbol} (now ${formatMoney(inboundCreditPreview.currentLimit, wantMeta.decimals, 6)}) until it is backed on chain. The limit stays after the swap.`
-                : `${receivingHubLabel} may owe you the received amount until it is backed on chain.`}
+                ? `To receive this, you let ${receivingHubLabel} owe you up to ${formatMoney(inboundCreditPreview.requiredLimit, wantMeta.decimals, 6)} ${wantMeta.symbol} (now ${formatMoney(inboundCreditPreview.currentLimit, wantMeta.decimals, 6)}) until it is backed in Jurisdiction. The limit stays after the swap.`
+                : `${receivingHubLabel} may owe you the received amount until it is backed in Jurisdiction.`}
             </p>
           ) : null}
           {mode === 'cross' && targetAccount && inboundReady && targetEntity && targetHub && (
@@ -1064,7 +1064,7 @@ export function Swap() {
               <DeltaBar derived={giveToken.derived} tokenId={giveTokenId} />
               <DeltaCaption derived={giveToken.derived} format={value => formatLimit(value, giveMeta.decimals)} />
               <p className="note" style={{ marginTop: 12 }}>
-                The order rests on this account: when it fills, your balance with the hub changes at once, without a blockchain transaction.
+                The order rests on this account: when it fills, your balance with the hub changes at once, without a Jurisdiction transaction.
               </p>
             </div>
           ) : null}

@@ -195,25 +195,6 @@ export const boundaryStates = (): EntitlementCase[] => [
 
 type FifoSweep = Readonly<{ paid: bigint; outstanding: bigint; reserve: bigint; queueCleared: boolean }>;
 
-/**
- * Account.enforceDebts for one fresh queue (no zero slots): at most
- * DEBT_ENFORCEMENT_CHUNK entries, each paid min(entry, available). The TS
- * mirror documents FIFO routing as the caller's job; this is that caller.
- */
-const sweepFifo = (reserve: bigint, amounts: readonly bigint[]): FifoSweep => {
-  let available = reserve;
-  let cleared = 0;
-  for (const amount of amounts.slice(0, DEBT_ENFORCEMENT_CHUNK)) {
-    if (available === 0n) break;
-    const pay = minBig(amount, available);
-    available -= pay;
-    if (pay < amount) break;
-    cleared++;
-  }
-  const paid = reserve - available;
-  return { paid, outstanding: sum(amounts) - paid, reserve: available, queueCleared: cleared === amounts.length };
-};
-
 export type EntitlementExpectation = Readonly<{
   mirror: DisputeTokenFinalization;
   debtorSide: Side | null;
@@ -222,7 +203,7 @@ export type EntitlementExpectation = Readonly<{
   newDebtIndex: number;
 }>;
 
-/** Compose the caller's FIFO sweep with the canonical TS mirror, exactly as Depository orders them. */
+/** Compose prior debt with the canonical TS mirror; _settleShortfall is O(1) and never sweeps FIFO. */
 export const expectEntitlement = (state: EntitlementCase, tokenId: number): EntitlementExpectation => {
   const base = { tokenId, collateral: state.collateral, ondelta: state.ondelta, offdelta: state.offdelta };
   const probe = deriveDisputeTokenFinalization({ ...base, leftReserve: state.leftReserve, rightReserve: state.rightReserve });
@@ -230,14 +211,7 @@ export const expectEntitlement = (state: EntitlementCase, tokenId: number): Enti
   const reserves = { left: state.leftReserve, right: state.rightReserve };
   const debt = { left: 0n, right: 0n };
   const prior = state.priorDebt;
-  let sweep: FifoSweep | null = null;
-  if (prior !== null && prior.side === debtorSide) {
-    sweep = sweepFifo(reserves[prior.side], prior.amounts);
-    reserves[prior.side] = sweep.reserve;
-    debt[prior.side] = sweep.outstanding;
-    const peer: Side = prior.side === 'left' ? 'right' : 'left';
-    if (prior.creditor === 'peer') reserves[peer] += sweep.paid;
-  } else if (prior !== null) {
+  if (prior !== null) {
     debt[prior.side] = sum(prior.amounts);
   }
   const mirror = deriveDisputeTokenFinalization({
@@ -246,6 +220,6 @@ export const expectEntitlement = (state: EntitlementCase, tokenId: number): Enti
     rightReserve: reserves.right,
     existingDebtOutstanding: debt,
   });
-  const priorSlots = prior !== null && prior.side === debtorSide && !(sweep?.queueCleared ?? false) ? prior.amounts.length : 0;
-  return { mirror, debtorSide, sweep, newDebtIndex: priorSlots };
+  const priorSlots = prior !== null && prior.side === debtorSide ? prior.amounts.length : 0;
+  return { mirror, debtorSide, sweep: null, newDebtIndex: priorSlots };
 };

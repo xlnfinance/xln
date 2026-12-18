@@ -74,9 +74,13 @@ describe('PostQuantumGuardian1271: XMSS-Keccak256 ERC-1271 & HankoVerifier', fun
     expect(byteSize).to.be.lessThan(3072);
 
     const hash = ethers.keccak256(ethers.toUtf8Bytes('xln-pq-erc1271-valid'));
+    const domainDigest = await guardian.computeErc1271Digest(hash);
     for (const leafIndex of [0, 3, 63]) {
-      const sig = ethers.hexlify(signXmssDigest(pq0.xmss, leafIndex, hash));
+      const sig = ethers.hexlify(signXmssDigest(pq0.xmss, leafIndex, domainDigest));
       expect(await guardian.isValidSignature(hash, sig)).to.equal(ERC1271_MAGIC);
+      // Raw (un-domain-separated) signature must be rejected.
+      const rawSig = ethers.hexlify(signXmssDigest(pq0.xmss, leafIndex, hash));
+      expect(await guardian.isValidSignature(hash, rawSig)).to.equal(ERC1271_INVALID);
     }
   });
 
@@ -84,7 +88,7 @@ describe('PostQuantumGuardian1271: XMSS-Keccak256 ERC-1271 & HankoVerifier', fun
     const { pq0, guardian } = await loadFixture(fixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes('xln-pq-erc1271-invalid'));
     const otherHash = ethers.keccak256(ethers.toUtf8Bytes('xln-pq-erc1271-other'));
-    const valid = signXmssDigest(pq0.xmss, 2, hash);
+    const valid = signXmssDigest(pq0.xmss, 2, await guardian.computeErc1271Digest(hash));
 
     expect(await guardian.isValidSignature(otherHash, ethers.hexlify(valid))).to.equal(ERC1271_INVALID);
 
@@ -108,7 +112,7 @@ describe('PostQuantumGuardian1271: XMSS-Keccak256 ERC-1271 & HankoVerifier', fun
     expect(await guardian.isValidSignature(hash, ethers.hexlify(mode02))).to.equal(ERC1271_INVALID);
   });
 
-  it('rotates epochs with strict monotonic replay protection', async function () {
+  it('rotates epochs with strict monotonic replay protection and ERC-1271 domain separation', async function () {
     const { pq0, pq1, guardian } = await loadFixture(fixture);
     const args1 = pq1.guardianInitArgs;
     const digest = await guardian.computeRotationDigest(
@@ -120,6 +124,24 @@ describe('PostQuantumGuardian1271: XMSS-Keccak256 ERC-1271 & HankoVerifier', fun
       args1.initialMlDsa65PublicKeyHash,
     );
     const rotSig0 = ethers.hexlify(signXmssDigest(pq0.xmss, 0, digest));
+    // Cross-domain adversarial checks:
+    // 1. A rotateEpoch signature MUST be rejected by isValidSignature(rotationDigest, sig).
+    expect(await guardian.isValidSignature(digest, rotSig0)).to.equal(ERC1271_INVALID);
+    // 2. An ERC-1271 signature over rotationDigest MUST be rejected by rotateEpoch.
+    const erc1271SigOverRotDigest = ethers.hexlify(
+      signXmssDigest(pq0.xmss, 0, await guardian.computeErc1271Digest(digest)),
+    );
+    expect(await guardian.isValidSignature(digest, erc1271SigOverRotDigest)).to.equal(ERC1271_MAGIC);
+    await expect(
+      guardian.rotateEpoch(
+        1,
+        args1.initialXmssRoot,
+        args1.initialPubSeed,
+        args1.initialXmssHeight,
+        args1.initialMlDsa65PublicKeyHash,
+        erc1271SigOverRotDigest,
+      ),
+    ).to.be.revertedWithCustomError(guardian, 'InvalidRotationSignature');
 
     // Skipping epoch must revert.
     await expect(
@@ -172,19 +194,20 @@ describe('PostQuantumGuardian1271: XMSS-Keccak256 ERC-1271 & HankoVerifier', fun
 
     // Epoch 0 signature no longer validates; epoch 1 signature does.
     const msg = ethers.keccak256(ethers.toUtf8Bytes('post-rotation-check'));
-    expect(await guardian.isValidSignature(msg, ethers.hexlify(signXmssDigest(pq0.xmss, 1, msg)))).to.equal(ERC1271_INVALID);
-    expect(await guardian.isValidSignature(msg, ethers.hexlify(signXmssDigest(pq1.xmss, 1, msg)))).to.equal(ERC1271_MAGIC);
+    const postDigest = await guardian.computeErc1271Digest(msg);
+    expect(await guardian.isValidSignature(msg, ethers.hexlify(signXmssDigest(pq0.xmss, 1, postDigest)))).to.equal(ERC1271_INVALID);
+    expect(await guardian.isValidSignature(msg, ethers.hexlify(signXmssDigest(pq1.xmss, 1, postDigest)))).to.equal(ERC1271_MAGIC);
   });
 
   it('acts as a live ERC-1271 board member inside EntityRegistry / HankoVerifier', async function () {
-    const { signers, pq0, guardianAddress, registry } = await loadFixture(fixture);
+    const { signers, pq0, guardian, guardianAddress, registry } = await loadFixture(fixture);
     const guardianId = addressEntityId(guardianAddress);
     const eoa = signers[1]!;
     const soloId = boardHashOf(encodeBoard(1, [guardianAddress], [1]));
     const mixedId = boardHashOf(encodeBoard(2, [guardianAddress, eoa.address], [1, 1]));
 
     const hash = ethers.keccak256(ethers.toUtf8Bytes('hanko-pq-guardian-member'));
-    const xmssSig = ethers.hexlify(signXmssDigest(pq0.xmss, 4, hash));
+    const xmssSig = ethers.hexlify(signXmssDigest(pq0.xmss, 4, await guardian.computeErc1271Digest(hash)));
 
     const soloHanko = buildMemberHanko(hash, [], [guardianId], [[soloId, [0], [1], 1]], [xmssSig]);
     expect(await registry.verifyHankoSignature(soloHanko, hash)).to.deep.equal([soloId, true]);
@@ -198,7 +221,11 @@ describe('PostQuantumGuardian1271: XMSS-Keccak256 ERC-1271 & HankoVerifier', fun
     );
     expect(await registry.verifyHankoSignature(mixedHanko, hash)).to.deep.equal([mixedId, true]);
 
-    const badSig = signXmssDigest(pq0.xmss, 4, ethers.keccak256(ethers.toUtf8Bytes('wrong')));
+    const badSig = signXmssDigest(
+      pq0.xmss,
+      4,
+      await guardian.computeErc1271Digest(ethers.keccak256(ethers.toUtf8Bytes('wrong'))),
+    );
     const badHanko = buildMemberHanko(hash, [], [guardianId], [[soloId, [0], [1], 1]], [ethers.hexlify(badSig)]);
     expect(await registry.verifyHankoSignature(badHanko, hash)).to.deep.equal([ethers.ZeroHash, false]);
   });

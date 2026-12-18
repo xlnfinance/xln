@@ -26,6 +26,7 @@ contract PostQuantumGuardian1271 {
   uint256 private constant ML_DSA_65_TOTAL_LEN = 1 + ML_DSA_65_PUBKEY_LEN + ML_DSA_65_SIG_LEN;
 
   bytes32 public constant ROTATE_TYPEHASH = keccak256("XLN_PQ_GUARDIAN_ROTATE");
+  bytes32 public constant ERC1271_TYPEHASH = keccak256("XLN_PQ_GUARDIAN_ERC1271");
 
   address public immutable eip8051Precompile;
 
@@ -91,9 +92,14 @@ contract PostQuantumGuardian1271 {
     );
   }
 
+  /// @notice Domain-separated ERC-1271 digest bound to chainId, contract address, and epoch.
+  function computeErc1271Digest(bytes32 appHash) public view returns (bytes32) {
+    return keccak256(abi.encode(ERC1271_TYPEHASH, block.chainid, address(this), epoch, appHash));
+  }
+
   /// @notice ERC-1271 signature verification. Returns 0xffffffff on any invalid input.
   function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4) {
-    return _verifyCurrent(hash, signature) ? ERC1271_MAGIC : ERC1271_INVALID;
+    return _verifyCurrent(computeErc1271Digest(hash), signature) ? ERC1271_MAGIC : ERC1271_INVALID;
   }
 
   /// @notice Rotate to the strictly next epoch using a valid current-epoch PQ signature.

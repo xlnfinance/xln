@@ -128,8 +128,12 @@ const coverageKey = (item: Planned): string => {
   const debt = mirror.before.debtOutstanding[debtorSide];
   const free = reserve > debt ? reserve - debt : 0n;
   const kind = free === 0n ? 'reserve-zero' : free < shortfall ? 'reserve-partial' : free === shortfall ? 'reserve-exact' : 'reserve-full';
-  // Reserve left after one FIFO chunk while unswept slots still lock it.
-  const lockedTail = sweep !== null && sweep.reserve > 0n && sweep.outstanding > 0n ? '/locked-tail' : '';
+  // Reserve locked by unswept FIFO debt (O(1) _settleShortfall never sweeps prior queues).
+  const lockedTail =
+    (sweep !== null && sweep.reserve > 0n && sweep.outstanding > 0n) ||
+    (sweep === null && reserve > 0n && debt > 0n)
+      ? '/locked-tail'
+      : '';
   return `${item.state.regime}/${kind}${lockedTail}`;
 };
 
@@ -228,7 +232,7 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
     expect(mismatches).to.deep.equal([]);
   });
 
-  it('sweeps prior FIFO debt before the shortfall, then settles as the mirror says', async function () {
+  it('leaves prior FIFO debt unswept in O(1) _settleShortfall, then settles as the mirror says', async function () {
     this.timeout(120_000);
     const stand = await deployStand(SEED, true);
     const rng = createRng(SEED ^ 0xdeb7n);
@@ -794,6 +798,9 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
       existingDebtOutstanding: { left: remainingDebt, right: 0n },
     });
 
+    // Explicitly call enforceDebts(32) before finalizing: O(1) _settleShortfall
+    // never sweeps prior FIFO debts, so slots 32..33 remain unswept.
+    await stand.target.enforceDebts(pair.left.entityId, tokenId, 32);
     const receipt = await disputeAndFinalize(stand, pair, [{ tokenId, state: baseState }]);
     const debtRows = createdDebtRows(stand, receipt);
     const actual = await readOutcome(stand, pair, { tokenId, state: baseState }, debtRows);

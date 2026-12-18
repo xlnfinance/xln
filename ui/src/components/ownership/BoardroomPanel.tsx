@@ -101,7 +101,7 @@ export function BoardroomPanel({
 			) : !boardReady ? (
 				<>
 					<p className="note" style={{ marginTop: 8 }} data-testid="boardroom-syncing-note">
-						{otherSeats.length > 0 ? 'Waiting for quorum. The board starts once the required signers are online together. Keep this entity unfunded until then.' : 'Syncing registered board on-chain. Governance actions unlock once board certification commits.'}
+						{otherSeats.length > 0 ? 'Waiting for quorum. The board starts once the required signers are online together. Keep this entity unfunded until then.' : 'Syncing registered board in Jurisdiction. Governance actions unlock once board certification commits.'}
 					</p>
 					{otherSeats.length > 0 && normalize(config?.validators[0] ?? '') === me ? <ConnectDevices entityId={entityId} seats={otherSeats} /> : null}
 				</>

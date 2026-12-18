@@ -684,9 +684,9 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
     uint256 outstandingBefore;
     if (debtorActor != type(uint256).max) {
       outstandingBefore = _boundedOutstanding(entityOf[debtorActor], t);
-      paid = _ghostEnforce(debtorActor, t, DEBT_ENFORCEMENT_CHUNK, _reserve(debtorActor, t));
+      // O(1) _settleShortfall never sweeps prior FIFO debts.
       uint256 outstanding = _ghostOutstanding(debtorActor, t);
-      uint256 reserve = _reserve(debtorActor, t) - paid;
+      uint256 reserve = _reserve(debtorActor, t);
       uint256 spendable = reserve > outstanding ? reserve - outstanding : 0;
       uint256 payAmount = spendable > magnitude ? magnitude : spendable;
       magnitude = magnitude - payAmount; // remaining → _addDebt

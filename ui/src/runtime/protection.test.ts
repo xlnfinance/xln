@@ -156,6 +156,73 @@ describe('acceptProtectionReceipt cryptographic signature binding', () => {
       expect(() => acceptProtectionReceipt(null, dummyAppointment)).toThrow('TOWER_RECEIPT_MISSING');
       expect(() => acceptProtectionReceipt('bad', dummyAppointment)).toThrow('TOWER_RECEIPT_MISSING');
       expect(() => acceptProtectionReceipt([], dummyAppointment)).toThrow('TOWER_PROTECTION_RECEIPT_MISMATCH_OR_EXPIRED');
+
+      // Non-Map accounts surface must fail closed instead of silently skipping pair floors.
+      const envBadAccounts = {
+        state: {
+          jReplicas: env.state.jReplicas,
+          eReplicas: new Map([
+            [
+              entityId,
+              {
+                entityId,
+                signerId: signerAddress,
+                state: {
+                  entityId,
+                  accounts: {},
+                  config: {
+                    validators: [signerAddress],
+                    jurisdiction: { name: 'primary', address: 'jreplica://primary', chainId: 31337 },
+                  },
+                },
+              },
+            ],
+          ]),
+        },
+      } as unknown as RuntimeReplica;
+      const badAccountsRes = await resolveProtectedEntities(envBadAccounts, seed, seq5Fetch);
+      expect(badAccountsRes.entities).toEqual([]);
+      expect(badAccountsRes.errors).toContain(`${entityId}:WATCHTOWER_ACCOUNTS_INVALID`);
+
+      // Any pair-floor RPC failure must exclude the entity (fail-closed).
+      const counterpartyId = `0x${'bb'.repeat(32)}`;
+      const envWithPair = {
+        state: {
+          jReplicas: env.state.jReplicas,
+          eReplicas: new Map([
+            [
+              entityId,
+              {
+                entityId,
+                signerId: signerAddress,
+                state: {
+                  entityId,
+                  accounts: new Map([[counterpartyId, {}]]),
+                  config: {
+                    validators: [signerAddress],
+                    jurisdiction: { name: 'primary', address: 'jreplica://primary', chainId: 31337 },
+                  },
+                },
+              },
+            ],
+          ]),
+        },
+      } as unknown as RuntimeReplica;
+      let callCount = 0;
+      const pairFailFetch = (async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Response(
+            JSON.stringify({ jsonrpc: '2.0', id: 1, result: `0x${(5n).toString(16).padStart(64, '0')}` }),
+            { status: 200 },
+          );
+        }
+        return new Response('pair floor unavailable', { status: 503 });
+      }) as unknown as typeof fetch;
+      const pairFailRes = await resolveProtectedEntities(envWithPair, seed, pairFailFetch);
+      expect(pairFailRes.entities).toEqual([]);
+      expect(pairFailRes.errors.length).toBe(1);
+      expect(pairFailRes.errors[0]).toContain(`${entityId}:${counterpartyId}:WATCHTOWER_PAIR_MIN_SEQUENCE_HTTP_FAILED:503`);
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
     }

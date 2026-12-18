@@ -389,8 +389,9 @@ contract EntityRegistry is ERC1155 {
       for (uint256 j = 0; j < i; j++) {
         if (board.entityIds[j] == id) revert InvalidBoard();
       }
-      if (i == 0 && first <= nextNumber) continue; // numbered entity (or about-to-be-assigned id) at slot 0 cannot sign
       uint256 raw = uint256(id);
+      if (raw < (uint256(1) << 64) && raw > nextNumber) revert InvalidBoard();
+      if (raw == nextNumber || (i == 0 && raw < nextNumber)) continue; // self/future id or numbered entity at slot 0 cannot sign
       if (raw <= type(uint160).max && address(uint160(raw)).code.length > 0) {
         // HankoVerifier accepts at most MAX_HANKO_MEMBER_SIGNATURES contract signatures per proof.
         // Insert into the descending list and discard any power below the top eight.
@@ -1043,6 +1044,13 @@ contract EntityRegistry is ERC1155 {
     uint256 circulating = _circulatingShares(TOTAL_CONTROL_SUPPLY, excluded);
     if (totalSupport == 0) revert ShareSupporterHasNoShares();
     if (totalSupport <= circulating / 2) revert InsufficientShareSupport();
+  }
+
+  /// @notice True once at least 1 Class A CONTROL share circulates outside both
+  ///         `entityTreasury(entityNumber)` and the issuer's own Depository reserves
+  ///         either now or at the prior-second checkpoint.
+  function hasExternalCirculatingControl(uint256 entityNumber) external view returns (bool) {
+    return _hasExternalCirculatingControl(entityNumber);
   }
 
   /// @dev True once at least 1 Class A CONTROL share circulates outside both

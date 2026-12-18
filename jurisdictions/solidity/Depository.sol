@@ -225,8 +225,8 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes32 hashlock = keccak256(abi.encode(secret));
     if (secretReveals[hashlock] == 0) {
       secretReveals[hashlock] = block.timestamp;
+      emit SecretRevealed(hashlock, revealer, secret);
     }
-    emit SecretRevealed(hashlock, revealer, secret);
   }
 
   function getTokensLength() external view returns (uint) {
@@ -650,8 +650,14 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       Settlement memory settlement = settlements[i];
       for (uint256 j = 0; j < settlement.diffs.length; j++) {
         SettlementDiff memory diff = settlement.diffs[j];
-        if (diff.leftDiff.negative) _enforceDebts(settlement.leftEntity, diff.tokenId, DEBT_ENFORCEMENT_CHUNK);
-        if (diff.rightDiff.negative) _enforceDebts(settlement.rightEntity, diff.tokenId, DEBT_ENFORCEMENT_CHUNK);
+        if (diff.leftDiff.negative) {
+          _requireGovOutflowAllowed(settlement.leftEntity, diff.tokenId, bytes32(0));
+          _enforceDebts(settlement.leftEntity, diff.tokenId, DEBT_ENFORCEMENT_CHUNK);
+        }
+        if (diff.rightDiff.negative) {
+          _requireGovOutflowAllowed(settlement.rightEntity, diff.tokenId, bytes32(0));
+          _enforceDebts(settlement.rightEntity, diff.tokenId, DEBT_ENFORCEMENT_CHUNK);
+        }
       }
     }
   }
@@ -671,24 +677,25 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes32 targetEntity = params.entity == bytes32(0) ? defaultEntity : params.entity;
     if (params.amount == 0) revert E1();
 
-    uint256 tokenId = params.internalTokenId;
-    if (tokenId == 0) {
-      tokenId = tokenToId[_packTokenReference(params.tokenType, params.contractAddress, params.externalTokenId)];
-      if (tokenId == 0) revert E11();
-    }
+    uint256 tokenId = DepositoryOps.resolveDepositTokenId(_tokens, tokenToId, params);
     uint256 received = DepositoryOps.moveToken(_tokens[tokenId], msg.sender, address(this), params.amount);
     _increaseReserve(targetEntity, tokenId, received);
   }
 
-  function _requireGovOutflowAllowed(bytes32 entity, uint256 tokenId) private view {
+  function _requireGovOutflowAllowed(bytes32 entity, uint256 tokenId, bytes32 receivingEntity) private view {
     if (GovReserveCheckpoints.isGovShareToken(tokenId)) {
-      DepositoryOps.requireGovReserveOutflowAllowed(entity, tokenId, _tokens[tokenId], entityRegistry);
+      DepositoryOps.requireGovReserveOutflowAllowed(entity, _tokens[tokenId], entityRegistry, receivingEntity);
     }
+  }
+
+  function _isOwnLockedControl(bytes32 entity, uint256 tokenId) private view returns (bool) {
+    return GovReserveCheckpoints.isGovShareToken(tokenId)
+      && DepositoryOps.isOwnLockedControlReserve(entity, _tokens[tokenId], entityRegistry);
   }
 
   function _reserveToExternalToken(bytes32 entity, ReserveToExternalToken memory params) private {
     if (params.amount == 0) revert E1();
-    _requireGovOutflowAllowed(entity, params.tokenId);
+    _requireGovOutflowAllowed(entity, params.tokenId, params.receivingEntity);
     _enforceDebts(entity, params.tokenId, DEBT_ENFORCEMENT_CHUNK);
 
     TokenMetadata storage meta = _tokens[params.tokenId];
@@ -704,7 +711,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   function _reserveToReserve(bytes32 entity, ReserveToReserve memory params) private {
     // Entity 0 can never sign; a transfer there burns reserves silently.
     if (params.receivingEntity == bytes32(0)) revert E7();
-    _requireGovOutflowAllowed(entity, params.tokenId);
+    _requireGovOutflowAllowed(entity, params.tokenId, bytes32(0));
     _enforceDebts(entity, params.tokenId, DEBT_ENFORCEMENT_CHUNK);
     _requireSpendable(entity, params.tokenId, params.amount);
     _decreaseReserve(entity, params.tokenId, params.amount);
@@ -720,6 +727,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   }
 
   function _enforceDebts(bytes32 entity, uint256 tokenId, uint256 maxIterations) internal {
+    if (_isOwnLockedControl(entity, tokenId)) return;
     Court.enforceDebts(
       _reserves,
       _debts,
@@ -737,7 +745,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     uint tokenId = params.tokenId;
     bytes32 receivingEntity = params.receivingEntity;
     if (receivingEntity == bytes32(0) || params.pairs.length == 0) revert E7();
-    _requireGovOutflowAllowed(entity, tokenId);
+    _requireGovOutflowAllowed(entity, tokenId, bytes32(0));
    
     // debts must be paid before any transfers from reserve 
     _enforceDebts(entity, tokenId, DEBT_ENFORCEMENT_CHUNK);
@@ -960,8 +968,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   function _settleShortfall(bytes32 debtor, bytes32 creditor, uint256 tokenId, Uint512 memory amount) private {
     uint256 payAmount = 0;
     if (_reserves[debtor][tokenId] > 0) {
-      _enforceDebts(debtor, tokenId, DEBT_ENFORCEMENT_CHUNK);
-      uint256 available = _spendableReserve(debtor, tokenId);
+      uint256 available = _isOwnLockedControl(debtor, tokenId) ? 0 : _spendableReserve(debtor, tokenId);
       payAmount = WideMath.payableAmount(amount, available);
       if (payAmount > 0) {
         _decreaseReserve(debtor, tokenId, payAmount);

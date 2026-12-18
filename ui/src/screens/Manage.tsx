@@ -53,7 +53,7 @@ export function Manage() {
 							<span className="rt">
 								<span className="tx">
 									<span className="t">Sign the settlement with {account.label}</span>
-									<span className="s">They proposed; your signature lets it go on-chain.</span>
+									<span className="s">They proposed; your signature sends it to Jurisdiction.</span>
 								</span>
 								<span className="chev">
 									<Icon name="chevronRight" size={16} />
@@ -66,7 +66,7 @@ export function Manage() {
 							<span className="rt">
 								<span className="tx">
 									<span className="t">Settlement with {account.label}</span>
-									<span className="s">{account.settlement === 'awaiting_them' ? 'Waiting for their signature.' : account.settlement === 'submitted' ? 'On the chain, waiting for confirmation.' : 'Both signed, going on-chain.'}</span>
+									<span className="s">{account.settlement === 'awaiting_them' ? 'Waiting for their signature.' : account.settlement === 'submitted' ? 'In the Jurisdiction, waiting for confirmation.' : 'Both signed, going to Jurisdiction.'}</span>
 								</span>
 								<span className="chev">
 									<Icon name="chevronRight" size={16} />
@@ -83,11 +83,11 @@ export function Manage() {
 									</span>
 									<span className="s">
 										{account.dispute === 'active'
-											? 'On-chain challenge window open.'
+											? 'Jurisdiction challenge window open.'
 											: account.dispute === 'queued'
 												? 'Dispute start waits in your batch.'
 												: account.dispute === 'sent'
-													? 'Dispute start sent; waiting for the chain.'
+													? 'Dispute start sent; waiting for the Jurisdiction.'
 													: 'Preparing: orders withdrawn, traffic frozen.'}
 									</span>
 								</span>

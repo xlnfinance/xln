@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { keccak_256 } from '@noble/hashes/sha3.js';
+import { AbiCoder, getBytes, keccak256 } from 'ethers';
 import {
   XMSS_MODE_BYTE,
+  XmssLeafAllocator,
+  computePqGuardianErc1271Digest,
   derivePqRootFromWalletSeed,
   deriveWalletPqIdentity,
   hybridKemDecapsulate,
@@ -136,5 +139,77 @@ describe('pq-crypto', () => {
 
     // Out-of-range leaf index throws loudly.
     expect(() => signXmssDigest(id.xmss, 64, digest)).toThrow('PQ_XMSS_LEAF_OUT_OF_RANGE');
+  });
+
+  it('computes domain-separated ERC-1271 guardian digest matching Solidity abi.encode', () => {
+    const guardian = '0x1111111111111111111111111111111111111111';
+    const appHash = `0x${'ab'.repeat(32)}`;
+    const expected = getBytes(
+      keccak256(
+        AbiCoder.defaultAbiCoder().encode(
+          ['bytes32', 'uint256', 'address', 'uint32', 'bytes32'],
+          [keccak256(new TextEncoder().encode('XLN_PQ_GUARDIAN_ERC1271')), 1n, guardian, 7, appHash],
+        ),
+      ),
+    );
+    const actual = computePqGuardianErc1271Digest(1, guardian, 7, appHash);
+    expect(bytesEqual(actual, expected)).toBe(true);
+    expect(bytesEqual(computePqGuardianErc1271Digest(1n, guardian, 7, appHash), expected)).toBe(true);
+    expect(bytesEqual(computePqGuardianErc1271Digest(10, guardian, 7, appHash), expected)).toBe(false);
+    expect(bytesEqual(computePqGuardianErc1271Digest(1, guardian, 8, appHash), expected)).toBe(false);
+    expect(() => computePqGuardianErc1271Digest(0, guardian, 7, appHash)).toThrow('PQ_CHAIN_ID_INVALID');
+  });
+
+  it('isolates derived PQ key trees across different chainId and guardian domains', async () => {
+    const guardianA = '0x1111111111111111111111111111111111111111';
+    const guardianB = '0x2222222222222222222222222222222222222222';
+    const base = await deriveWalletPqIdentity(ROOT_A, { account: 0, epoch: 0, xmssHeight: 4 });
+    const chain1 = await deriveWalletPqIdentity(ROOT_A, {
+      account: 0,
+      epoch: 0,
+      xmssHeight: 4,
+      domain: { chainId: 1, guardianAddress: guardianA },
+    });
+    const chain1Same = await deriveWalletPqIdentity(ROOT_A, {
+      account: 0,
+      epoch: 0,
+      xmssHeight: 4,
+      domain: { chainId: 1n, guardianAddress: guardianA },
+    });
+    const chain137 = await deriveWalletPqIdentity(ROOT_A, {
+      account: 0,
+      epoch: 0,
+      xmssHeight: 4,
+      domain: { chainId: 137, guardianAddress: guardianA },
+    });
+    const otherGuardian = await deriveWalletPqIdentity(ROOT_A, {
+      account: 0,
+      epoch: 0,
+      xmssHeight: 4,
+      domain: { chainId: 1, guardianAddress: guardianB },
+    });
+
+    expect(chain1.xmss.rootHex).toBe(chain1Same.xmss.rootHex);
+    expect(chain1.mlDsa65.publicKeyHash).toBe(chain1Same.mlDsa65.publicKeyHash);
+    for (const distinct of [base, chain137, otherGuardian]) {
+      expect(distinct.xmss.rootHex).not.toBe(chain1.xmss.rootHex);
+      expect(distinct.mlDsa65.publicKeyHash).not.toBe(chain1.mlDsa65.publicKeyHash);
+    }
+  });
+
+  it('allocates XMSS leaves strictly monotonically and rejects reuse or exhaustion', () => {
+    const allocator = new XmssLeafAllocator(3);
+    expect(allocator.getNextLeaf()).toBe(0);
+    expect(allocator.allocate()).toBe(0);
+    expect(allocator.allocate()).toBe(1);
+    expect(allocator.getNextLeaf()).toBe(2);
+    expect(() => allocator.claim(1)).toThrow('PQ_XMSS_LEAF_REUSED');
+    expect(allocator.claim(2)).toBe(2);
+    expect(allocator.getNextLeaf()).toBe(3);
+    expect(() => allocator.allocate()).toThrow('PQ_XMSS_LEAVES_EXHAUSTED');
+
+    const restored = new XmssLeafAllocator(3, allocator.getNextLeaf());
+    expect(() => restored.allocate()).toThrow('PQ_XMSS_LEAVES_EXHAUSTED');
+    expect(() => new XmssLeafAllocator(3, 4)).toThrow('PQ_XMSS_START_LEAF_INVALID');
   });
 });

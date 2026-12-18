@@ -390,11 +390,18 @@ pub(crate) fn started_exit_swap_arguments(
                 continue;
             };
             let matched = candidates.iter().enumerate().find(|(pos, offer)| {
-                !used[*pos]
-                    && offer.give_token_id == give_token
-                    && offer.want_token_id == want_token
-                    && word(&offer.quantized_give).ok() == Some(*add_amount)
-                    && word(&offer.quantized_want).ok() == Some(*sub_amount)
+                if used[*pos]
+                    || offer.give_token_id != give_token
+                    || offer.want_token_id != want_token
+                {
+                    return false;
+                }
+                let (Ok(q_give), Ok(q_want)) =
+                    (word(&offer.quantized_give), word(&offer.quantized_want))
+                else {
+                    return false;
+                };
+                !q_give.is_zero() && !q_want.is_zero() && q_give == *add_amount && q_want == *sub_amount
             });
             if let Some((pos, offer)) = matched {
                 used[pos] = true;

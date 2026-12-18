@@ -134,10 +134,15 @@ export async function resolveProtectedEntities(
           fetchFn,
         );
         const accounts = entity.entityState.accounts;
-        const counterpartyIds = isMapLike(accounts)
-          ? [...accounts.keys()].map(rawCounterpartyId => String(rawCounterpartyId).trim().toLowerCase())
-          : [];
+        if (!isMapLike(accounts)) {
+          errors.push(`${entity.entityId}:WATCHTOWER_ACCOUNTS_INVALID`);
+          return;
+        }
+        const counterpartyIds = [...accounts.keys()].map(rawCounterpartyId =>
+          String(rawCounterpartyId).trim().toLowerCase(),
+        );
         const watchtowerPairMinSequences: Record<string, number> = {};
+        let pairFloorFailed = false;
         for (let i = 0; i < counterpartyIds.length; i += MAX_PAIR_FLOOR_CONCURRENCY) {
           const chunk = counterpartyIds.slice(i, i + MAX_PAIR_FLOOR_CONCURRENCY);
           const pairResults = await Promise.allSettled(
@@ -160,12 +165,14 @@ export async function resolveProtectedEntities(
                 watchtowerPairMinSequences[result.value[0]] = result.value[1];
               }
             } else {
+              pairFloorFailed = true;
               const counterpartyId = chunk[j] ?? 'unknown';
               const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
               errors.push(`${entity.entityId}:${counterpartyId}:${reason}`);
             }
           }
         }
+        if (pairFloorFailed) return;
         entities.push({
           ...entity,
           ...(minSeq > 0 ? { watchtowerMinSequence: minSeq } : {}),

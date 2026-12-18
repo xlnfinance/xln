@@ -246,3 +246,61 @@ fn every_signed_swap_clause_gets_its_own_exact_fills() {
     view.pending_swap_fills.clear();
     assert!(own_arguments(&state, &view, &peer).unwrap().is_empty());
 }
+
+#[test]
+fn zero_quantized_swap_offers_never_match_raw_amounts() {
+    use xln_rscore_engine::{DisputeProofBody, DisputeTransformerClause, SwapOfferSnapshot};
+    let (owner, peer) = (hex(&[0x11; 32]), hex(&[0x22; 32]));
+    let clause = DisputeTransformerClause {
+        transformer_address: [0x44; 20],
+        allowances: Vec::new(),
+        encoded_batch: ethabi::encode(&[Token::Tuple(vec![
+            Token::Array(Vec::new()),
+            Token::Array(vec![Token::Tuple(vec![
+                Token::Bool(false),
+                Token::Uint(0.into()),
+                Token::Uint(0.into()),
+                Token::Uint(1.into()),
+                Token::Uint(200.into()),
+            ])]),
+            Token::Array(Vec::new()),
+            Token::Array(Vec::new()),
+        ])]),
+    };
+    let view = xln_rscore_batch::ResidentAccountDisputeView {
+        owner_is_left: true,
+        clause_evaluator: Some([0x44; 20]),
+        proof_body: Ok(DisputeProofBody {
+            watch_seed: [0x33; 32],
+            left_response_seconds: 10,
+            right_response_seconds: 20,
+            offdeltas: vec![BigInt::from(0), BigInt::from(0)],
+            token_ids: vec![1, 2],
+            transformers: vec![clause],
+        }),
+        swap_offers: vec![SwapOfferSnapshot {
+            offer_id: "offer-zero".into(),
+            left_entity: owner.clone(),
+            right_entity: peer.clone(),
+            give_token_id: 1,
+            give_token_decimals: 6,
+            give_amount: 100.into(),
+            want_token_id: 2,
+            want_token_decimals: 6,
+            want_amount: 200.into(),
+            max_fee: 0.into(),
+            min_net_receive: 0.into(),
+            price_ticks: 0.into(),
+            time_in_force: None,
+            maker_is_left: false,
+            created_height: 1,
+            quantized_give: 0.into(),
+            quantized_want: 200.into(),
+            cross_jurisdiction: None,
+        }],
+        pending_swap_fills: BTreeMap::from([("offer-zero".into(), (50.into(), 100.into()))]),
+        ..dispute_view()
+    };
+    let state = EntityStateSlice::empty(owner, 1_000);
+    assert!(own_arguments(&state, &view, &peer).unwrap().is_empty());
+}

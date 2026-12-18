@@ -28,7 +28,7 @@ const TEMPLATES: readonly ClauseTemplate[] = [
 	{
 		id: 'call-option',
 		title: 'CallOption · Covered Exercise Clause',
-		summary: 'Holder exercises up to baseAmount at strikeTotal before expiry by revealing preimage or on-chain secret.',
+		summary: 'Holder exercises up to baseAmount at strikeTotal before expiry by revealing preimage or Jurisdiction secret.',
 		schema: 'bool writerIsLeft, uint8 baseIdx, uint8 quoteIdx, uint256 baseAmount, uint256 strikeTotal, uint64 expiry',
 		initcodeHash: '0x9c1e52a1b40811e02f9d4c3e8a71b6f50983c1d2e4f6a8b0c2d4e6f800020002',
 		defaultParamsHex: '0x00000000000000000000000000000000000000000000000000000000b2d05e00',
@@ -177,7 +177,7 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 					</span>
 				</div>
 				<div className="kv">
-					<span className="k">Happy-path on-chain gas</span>
+					<span className="k">Happy-path Jurisdiction gas</span>
 					<span className="v num st-settled">0 gas (off-chain settlement)</span>
 				</div>
 			</div> : <p role="alert">{preview.error}</p>}

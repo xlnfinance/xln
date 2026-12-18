@@ -465,6 +465,10 @@ library Court {
     for (uint256 i = 0; i < proofbody.tokenIds.length; i++) {
       if (i > 0 && proofbody.tokenIds[i - 1] >= proofbody.tokenIds[i]) revert E8();
     }
+    for (uint256 i = 0; i < proofbody.transformers.length; i++) {
+      (bool ok,) = _allowanceBitmask(proofbody.transformers[i].allowances, proofbody.tokenIds.length);
+      if (!ok) revert E8();
+    }
     encodedProofbody = abi.encode(proofbody);
     if (encodedProofbody.length > MAX_DISPUTE_PROOF_BODY_BYTES) revert E10();
     bodyHash = keccak256(encodedProofbody);
@@ -1776,6 +1780,8 @@ library Court {
     // its latest state within boardChangeDelay instead of relying on this path.
     // Do not narrow this to verifyCurrentHankoSignature without first replacing
     // the repudiation defence it provides.
+    // Owner canon (recorded in docs/rejected-ideas.md): retired boards retain
+    // full counterfactual promise authority for the 7-day grace window by design.
     (bytes32 recoveredEntity, bool valid) =
       IEntityRegistry(entityRegistry).verifyHankoSignature(params.sig, hash);
     if (!valid || recoveredEntity != params.counterentity) revert E4();

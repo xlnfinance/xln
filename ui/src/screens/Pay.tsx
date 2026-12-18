@@ -838,7 +838,7 @@ function BeforeAfter({ account, tokenId, senderAmount }: { account: AccountView;
 			<DeltaCaption derived={after} format={value => formatLimit(value, meta.decimals)} />
 			{parts.length > 0 ? (
 				<p className="note" style={{ marginTop: 14 }}>
-					{parts.join('. ')}. Nothing moves on-chain.
+					{parts.join('. ')}. Nothing moves in the Jurisdiction.
 				</p>
 			) : null}
 		</div>

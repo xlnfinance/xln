@@ -271,42 +271,63 @@ library DepositoryOps {
     if (!valid || entityId == bytes32(0) || signerEntity != entityId) revert E4();
   }
 
-  /// @notice Block unilateral Board outflow of an entity's own retained Class A
-  ///         CONTROL reserve once external CONTROL shares circulate.
-  /// @dev EntityRegistry excludes BOTH `entityTreasury(N)` and
-  ///      `_reserves[bytes32(N)][controlInternalId]` from voting and circulating
-  ///      supply. Without this guard, a rogue Board under `controlDelay` could
-  ///      move its retained CONTROL reserve out via `processBatch`
-  ///      (R2R/R2C/R2E) to a colluder and hijack `cancelBoardProposal`.
-  ///      Checking `block.timestamp - 1` defeats same-block flash-return
-  ///      attacks; checking live `entityTreasury + address(this)` fails closed
-  ///      when shares circulate outside this Depository (e.g. EOAs or another
-  ///      Depository). Involuntary debt recourse (`_settleShortfall`) bypasses
-  ///      this guard intentionally.
-  function requireGovReserveOutflowAllowed(
+  /// @notice Resolve and verify deposit token metadata before moving external custody.
+  function resolveDepositTokenId(
+    TokenMetadata[] storage tokens,
+    mapping(bytes32 => uint256) storage tokenToId,
+    ExternalTokenToReserve memory params
+  ) external view returns (uint256 tokenId) {
+    tokenId = params.internalTokenId;
+    if (tokenId == 0) {
+      tokenId = tokenToId[keccak256(abi.encode(params.tokenType, params.contractAddress, params.externalTokenId))];
+      if (tokenId == 0) revert E11();
+      return tokenId;
+    }
+    if (tokenId >= tokens.length) revert E11();
+    if (params.contractAddress != address(0)) {
+      TokenMetadata storage meta = tokens[tokenId];
+      if (
+        meta.tokenType != params.tokenType ||
+        meta.contractAddress != params.contractAddress ||
+        meta.externalTokenId != params.externalTokenId
+      ) revert E11();
+    }
+  }
+
+  /// @notice True when `entity` holds its own Class A CONTROL share reserve while
+  ///         external CONTROL shares circulate (either now or at the prior-second
+  ///         checkpoint in EntityRegistry).
+  function isOwnLockedControlReserve(
     bytes32 entity,
-    uint256 internalTokenId,
     TokenMetadata storage meta,
     address entityRegistry
-  ) external view {
+  ) public view returns (bool) {
     if (
       meta.tokenType != TypeERC1155 ||
       meta.contractAddress != entityRegistry ||
       meta.externalTokenId == 0 ||
       (meta.externalTokenId >> 255) != 0 ||
       uint256(entity) != meta.externalTokenId
-    ) return;
+    ) return false;
+    return IEntityRegistry(entityRegistry).hasExternalCirculatingControl(meta.externalTokenId);
+  }
 
-    uint256 controlTokenId = meta.externalTokenId;
-    IEntityRegistry reg = IEntityRegistry(entityRegistry);
-    uint48 snapshotTs = uint48(block.timestamp - 1);
-    uint256 heldAtSnap = reg.depositoryControlBalanceAt(controlTokenId, address(this), snapshotTs);
-    uint256 ownAtSnap = GovReserveCheckpoints.balanceAt(entity, internalTokenId, snapshotTs);
-    if (ownAtSnap > heldAtSnap) ownAtSnap = heldAtSnap;
-    if (heldAtSnap > ownAtSnap) revert E4();
-
-    uint256 inTreasury = IERC1155(entityRegistry).balanceOf(entityTreasury(controlTokenId), controlTokenId);
-    uint256 inDepository = IERC1155(entityRegistry).balanceOf(address(this), controlTokenId);
-    if (inTreasury + inDepository < reg.TOTAL_CONTROL_SUPPLY()) revert E4();
+  /// @notice Block Board outflow of an entity's own retained Class A CONTROL
+  ///         reserve once external CONTROL shares circulate.
+  /// @dev Consolidating repurchased shares back to the statutory treasury via
+  ///      R2E (`receivingEntity == entityTreasury(entityNumber)`) remains allowed;
+  ///      every other outflow (R2R, R2C, other R2E, negative Settlement diff)
+  ///      reverts `E4()`. Involuntary recourse (`_settleShortfall` / `_enforceDebts`)
+  ///      skips seizing locked own CONTROL reserves so honest counterparties can
+  ///      still finalize disputes and record the shortfall as Debt.
+  function requireGovReserveOutflowAllowed(
+    bytes32 entity,
+    TokenMetadata storage meta,
+    address entityRegistry,
+    bytes32 receivingEntity
+  ) external view {
+    if (!isOwnLockedControlReserve(entity, meta, entityRegistry)) return;
+    if (receivingEntity == bytes32(uint256(uint160(entityTreasury(meta.externalTokenId))))) return;
+    revert E4();
   }
 }

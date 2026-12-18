@@ -133,7 +133,7 @@ export function Shell({ children, layout: Layout }: {
         >
           <p>
             {assets.sourceAdvance
-              ? 'The chain advanced during the balance read. Waiting for a consistent snapshot…'
+              ? 'The Jurisdiction advanced during the balance read. Waiting for a consistent snapshot…'
               : assets.error
                 ? 'Could not load your assets.'
                 : 'Loading your assets…'}

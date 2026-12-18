@@ -71,6 +71,7 @@ export async function rpcWithFailover(
     ports?: readonly number[];
     call?: (port: number, method: string, params: unknown[]) => Promise<unknown>;
     sleep?: (ms: number) => Promise<void>;
+    onRetry?: (attempt: number, port: number, error: unknown) => void;
     maxRetries?: number;
     initialBackoffMs?: number;
     maxBackoffMs?: number;
@@ -87,18 +88,47 @@ export async function rpcWithFailover(
   let cursor = options?.ports ? 0 : rpcCursor;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const port = ports[cursor % ports.length]!;
-    cursor = (cursor + 1) % ports.length;
-    if (!options?.ports) rpcCursor = cursor;
     try {
       return await call(port, method, params);
     } catch (error) {
       if (!isTransientRpcError(error) || attempt === maxRetries) throw error;
       lastError = error;
+      options?.onRetry?.(attempt + 1, port, error);
+      cursor = (cursor + 1) % ports.length;
+      if (!options?.ports) rpcCursor = cursor;
       const delayMs = Math.min(maxBackoffMs, initialBackoffMs * 2 ** attempt);
       await sleep(delayMs);
     }
   }
   throw lastError;
+}
+
+const ALREADY_SUBMITTED_RPC_RE = /already known|known transaction|nonce too low/i;
+
+/**
+ * Broadcast a signed transaction and fall through to `waitForReceipt(hash)`
+ * only after a retry or an already-known / nonce-too-low error. Accepts only
+ * a receipt matching the exact `hash` with `status === 1`.
+ */
+export async function sendSignedTransaction(
+  hash: string,
+  send: (onRetry: () => void) => Promise<unknown>,
+  waitForReceipt: (txHash: string) => Promise<Record<string, unknown>>,
+): Promise<Record<string, unknown>> {
+  let retried = false;
+  try {
+    const sent = await send(() => {
+      retried = true;
+    });
+    requireFact(sent === hash, 'LOAD_WRONG_TX_HASH');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!retried && !ALREADY_SUBMITTED_RPC_RE.test(message)) throw error;
+    const mined = await waitForReceipt(hash);
+    requireFact(mined['transactionHash'] === hash && quantity(mined['status']) === 1, 'LOAD_FAILED_TX');
+    return mined;
+  }
+  return waitForReceipt(hash);
 }
 
 const rpc = (method: string, params: unknown[]) => rpcWithFailover(method, params);
@@ -167,8 +197,11 @@ async function submit(wallet: Wallet, address: string, nonce: number, gas: numbe
     ...(setup ? { data: call.initCode, gasLimit: SETUP_GAS } : { to: address, data: call.data, gasLimit: gas }),
   });
   const hash = keccak256(signed);
-  requireFact((await rpc('eth_sendRawTransaction', [signed])) === hash, 'LOAD_WRONG_TX_HASH');
-  const mined = await receipt(hash);
+  const mined = await sendSignedTransaction(
+    hash,
+    onRetry => rpcWithFailover('eth_sendRawTransaction', [signed], { onRetry }),
+    receipt,
+  );
   const number = quantity(mined['blockNumber']);
   const height = toQuantity(number);
   const block = fields(await rpc('eth_getBlockByNumber', [height, false]));

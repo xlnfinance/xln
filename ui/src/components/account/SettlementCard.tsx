@@ -70,7 +70,7 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 				</span>
 			</div>
 			<div className="kv">
-				<span className="k">Submits on-chain</span>
+				<span className="k">Submits to Jurisdiction</span>
 				<span className="v" style={{ fontWeight: 400 }}>
 					{view.weExecute ? 'you' : account.label}
 				</span>

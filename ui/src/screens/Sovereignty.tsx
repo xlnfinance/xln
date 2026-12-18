@@ -102,7 +102,7 @@ export function Sovereignty() {
 					{assetsLoaded ? <div className="hero" data-testid="sovereignty-hero">
 						<div className="hero-pair">
 							<div>
-								<div className="hero-label">Backed on-chain</div>
+								<div className="hero-label">Backed in Jurisdiction</div>
 								<div className="display num" style={{ fontSize: 40, lineHeight: 1.1 }}>
 									{formatUsd(wallet.usd.onchain + wallet.usd.reserve + totals.secured)}
 								</div>
@@ -126,16 +126,16 @@ export function Sovereignty() {
 							/>
 						</div>
 						<div className="tiers">
-							<span><i className="sw c-onchain" /> On-chain <b className="num">{formatUsd(wallet.usd.onchain)}</b></span>
+							<span><i className="sw c-onchain" /> Jurisdiction <b className="num">{formatUsd(wallet.usd.onchain)}</b></span>
 							<span><i className="sw c-reserve" /> Reserve <b className="num">{formatUsd(wallet.usd.reserve)}</b></span>
 							<span><i className="sw c-coll" /> Collateral-backed <b className="num">{formatUsd(totals.secured)}</b></span>
 							<span data-testid="sovereignty-risk"><i className="sw c-risk" /> At risk <b className="num">{formatUsd(totals.risk)}</b></span>
 						</div>
 						<p className="note" style={{ marginTop: 10 }}>
-							Green funds are enforceably backed on-chain; violet depends on counterparty credit until collateral is posted.
+							Green funds are enforceably backed in Jurisdiction; violet depends on counterparty credit until collateral is posted.
 						</p>
 						<details className="disclosure" style={{ marginTop: 6 }}>
-							<summary>How on-chain recovery works</summary>
+							<summary>How Jurisdiction recovery works</summary>
 							<p className="note">
 								Enforcing an account claim requires signed evidence and gas; outdated-state disputes must be answered before their deadlines.
 								Keep your wallet online or add a watchtower. Unsecured promises are not guaranteed if a counterparty defaults.

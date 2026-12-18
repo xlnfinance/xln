@@ -173,7 +173,7 @@ export function ManageSheet({
               <span className="field-label">Token</span>
               <details className="ux-help">
                 <summary>?</summary>
-                <p className="note">Ask {account.label} to lock collateral on-chain for what they owe you. Fee comes from the amount.</p>
+                <p className="note">Ask {account.label} to lock collateral in Jurisdiction for what they owe you. Fee comes from the amount.</p>
               </details>
             </div>
             <div className="mode-grid">

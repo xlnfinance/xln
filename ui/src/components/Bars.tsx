@@ -93,7 +93,7 @@ export function Legend({ places = false }: { places?: boolean }) {
 			{places ? (
 				<>
 					<span>
-						<i className="c-onchain" /> on-chain
+						<i className="c-onchain" /> jurisdiction
 					</span>
 					<span>
 						<i className="c-reserve" /> reserve
@@ -104,7 +104,7 @@ export function Legend({ places = false }: { places?: boolean }) {
 				<i className="c-coll" /> collateral
 			</span>
 			<span>
-				<i className="c-risk" /> owed to you, not backed on chain yet
+				<i className="c-risk" /> owed to you, not backed in Jurisdiction yet
 			</span>
 			<span>
 				<i className="c-debt" /> you owe

@@ -24,7 +24,7 @@ export function AccountBalance({
       <div className="account-backing">
         <span>
           <i className="sw c-coll" />
-          {proMode ? 'Collateral-backed' : 'Backed on chain'}{' '}
+          {proMode ? 'Collateral-backed' : 'Backed in Jurisdiction'}{' '}
           <b className="num">
             {money(d.outCollateral)} {symbol}
           </b>

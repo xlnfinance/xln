@@ -260,7 +260,7 @@ function BoardForm({
             )}
             <p className="note">This wallet pays network gas. XLN registration does not form a legal corporation.</p>
             <button className="btn primary" disabled={!ready} data-testid="formation-submit">
-              {busy ? 'Registering…' : 'Register on-chain'}
+              {busy ? 'Registering…' : 'Register in Jurisdiction'}
             </button>
             {error && <FormationError error={error} />}
           </div>

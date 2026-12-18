@@ -34,4 +34,9 @@ interface IEntityRegistry {
 
   /// @notice Fixed Class A CONTROL total supply for every registered entity.
   function TOTAL_CONTROL_SUPPLY() external view returns (uint256);
+
+  /// @notice True when at least 1 Class A CONTROL share circulates outside both
+  ///         `entityTreasury(entityNumber)` and the issuer's own Depository reserves
+  ///         either now or at the prior-second checkpoint.
+  function hasExternalCirculatingControl(uint256 entityNumber) external view returns (bool);
 }

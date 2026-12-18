@@ -7,7 +7,11 @@ import { executeCrontab, initCrontab, scheduleHook } from '../../../entity/sched
 import { earliestDerivedDeadline } from '../../../entity/scheduler/derived-deadlines';
 import { applyBookIntentProgram, createBookIntentProgram } from '../../../entity/books/book-intents';
 import { getEntityLeaderState } from '../../../entity/consensus/leader';
-import { refreshDisputeSecretArguments } from '../../../entity/dispute-secret-arguments';
+import {
+  buildStartedExitSwapArguments,
+  capturePreFreezeSwapFills,
+  refreshDisputeSecretArguments,
+} from '../../../entity/dispute-secret-arguments';
 import { readEntityFrameEvents } from '../../../entity/frame-events';
 import { applyKnownHtlcSecret } from '../../../entity/tx/j-events-htlc';
 import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
@@ -536,4 +540,78 @@ describe('audit dispute and HTLC regressions', () => {
     }, env);
     expect(registered.newState.paybook.entries.get(hashlock)?.secret).toBe(preimage.toLowerCase());
   });
+});
+
+test('pre-freeze swap fill capture and matching reject missing or zero quantized amounts', () => {
+  const coder = AbiCoder.defaultAbiCoder();
+  const evaluator = addr('44');
+  const offer = {
+    offerId: 'offer-zero',
+    giveTokenId: 1,
+    giveTokenDecimals: 6,
+    giveAmount: 100n,
+    wantTokenId: 2,
+    wantTokenDecimals: 6,
+    wantAmount: 200n,
+    maxFee: 0n,
+    minNetReceive: 0n,
+    priceTicks: 0n,
+    makerIsLeft: false,
+    createdHeight: 1,
+    quantizedGive: 0n,
+    quantizedWant: 200n,
+  };
+  const missingOffer = {
+    ...offer,
+    offerId: 'offer-missing',
+    quantizedGive: undefined as unknown as bigint,
+    quantizedWant: undefined as unknown as bigint,
+  };
+  const account = {
+    state: { swapOffers: new Map([['offer-zero', offer], ['offer-missing', missingOffer]]) },
+    pendingFrame: {
+      accountTxs: [
+        { type: 'swap_resolve', data: { offerId: 'offer-zero', executionGiveAmount: 50n, executionWantAmount: 100n } },
+        { type: 'swap_resolve', data: { offerId: 'offer-missing', executionGiveAmount: 50n, executionWantAmount: 100n } },
+      ],
+    },
+    mempool: [],
+  } as unknown as Parameters<typeof capturePreFreezeSwapFills>[0];
+  const candidates = capturePreFreezeSwapFills(account, true);
+  expect(candidates.every(item => item.fill.give === 0n && item.fill.want === 0n)).toBe(true);
+
+  const body = {
+    watchSeed: entity('33'),
+    leftResponseSeconds: 10,
+    rightResponseSeconds: 20,
+    offdeltas: [encodeInt512(0n), encodeInt512(0n)],
+    tokenIds: [1, 2],
+    transformers: [
+      {
+        transformerAddress: evaluator,
+        allowances: [],
+        encodedBatch: coder.encode(
+          [BATCH_ABI],
+          [
+            {
+              payment: [],
+              swap: [
+                { flags: 0n, addDeltaIndex: 0n, addAmount: 100n, subDeltaIndex: 1n, subAmount: 200n },
+                { flags: 0n, addDeltaIndex: 0n, addAmount: 0n, subDeltaIndex: 1n, subAmount: 200n },
+              ],
+              pull: [],
+              loans: [],
+            },
+          ],
+        ),
+      },
+    ],
+  };
+  const result = buildStartedExitSwapArguments(
+    body,
+    evaluator,
+    true,
+    candidates.map(item => ({ ...item, fill: { give: 50n, want: 100n } })),
+  );
+  expect(result).toBe('0x');
 });

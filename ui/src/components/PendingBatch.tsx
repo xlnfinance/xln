@@ -100,7 +100,7 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 				action === 'clear'
 					? 'Batch cleared'
 					: action === 'broadcast'
-						? 'Batch submitted; waiting for the chain to confirm'
+						? 'Batch submitted; waiting for the Jurisdiction to confirm'
 						: 'Fee replacement requested',
 			);
 		});

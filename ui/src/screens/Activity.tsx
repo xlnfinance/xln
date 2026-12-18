@@ -19,7 +19,7 @@ const FILTERS: Array<{ id: string; label: string; types: string[] }> = [
 	{ id: 'swaps', label: 'Swaps', types: [] },
 	{ id: 'cross-swaps', label: 'Across networks', types: ['cross_swap'] },
 	{ id: 'lending', label: 'Savings and loans', types: ['lending'] },
-	{ id: 'onchain', label: 'On-chain', types: ['settlement', 'j_event', 'j_batch'] },
+	{ id: 'onchain', label: 'Jurisdiction', types: ['settlement', 'j_event', 'j_batch'] },
 ];
 /** Batches, secrets, limits and other protocol records: they moved no money by themselves. */
 const TECHNICAL_FILTER = { id: 'technical', label: 'Technical', types: USER_ACTIVITY_TYPES };

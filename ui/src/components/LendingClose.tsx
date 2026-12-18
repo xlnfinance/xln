@@ -101,7 +101,7 @@ export function LendingClose({
         {tariff
           ? `${account.label} collateral tariff: ${formatTariffAmount(tariff.baseFee)} base + ${formatTariffAmount(tariff.gasFee)} gas + ${Number(tariff.liquidityFeeBps) / 100}% of the collateral.`
           : 'Collateral tariff unavailable; this does not mean zero fees.'}{' '}
-        Charged only if your account asks the bank to back the payout on chain; taken from your balance.
+        Charged only if your account asks the bank to back the payout in Jurisdiction; taken from your balance.
       </p>
       {pool.termId === 'demand' && <p className="note">The final payout is calculated when the bank confirms. Earned interest is kept; only collateral secures recovery.</p>}
       {!queued ? (

@@ -126,7 +126,7 @@ for (const shortfall of [false, true])
         expect(startedChain.disputeHash).not.toBe(ZeroHash);
         expect(startedChain.reserve).toBe(fundedChain.reserve);
         await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
-        await expect(page.getByTestId('account-dispute-state')).toContainText('on-chain', WAIT);
+        await expect(page.getByTestId('account-dispute-state')).toContainText('in the Jurisdiction', WAIT);
         await expect(page.getByRole('status').filter({ hasText: 'Sending and receiving are paused' })).toHaveCount(1);
         await expect(tokenLanes.getByRole('status')).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Pay', exact: true })).toBeDisabled();

@@ -51,7 +51,15 @@ export async function collectWatchedEntities(
     if (!entityId || !signerAddress) continue;
 
     const replica = findEntityReplicaByEntityAndSigner(env, entityId, signerAddress);
-    if (!replica || !isMapLike(replica.state?.accounts)) continue;
+    if (!replica) continue;
+    if (!isMapLike(replica.state?.accounts)) {
+      failures.push({
+        entityId,
+        counterpartyId: '*',
+        error: 'WATCHTOWER_ACCOUNTS_INVALID',
+      });
+      continue;
+    }
 
     const jurisdictionName =
       getEntityReplicaJurisdictionName(replica) ||
@@ -92,6 +100,7 @@ export async function collectWatchedEntities(
       const counterpartyIds = [...replica.state.accounts.keys()].map(rawCounterpartyId =>
         String(rawCounterpartyId).trim().toLowerCase(),
       );
+      let pairFloorFailed = false;
       for (let i = 0; i < counterpartyIds.length; i += MAX_PAIR_FLOOR_CONCURRENCY) {
         const chunk = counterpartyIds.slice(i, i + MAX_PAIR_FLOOR_CONCURRENCY);
         const pairResults = await Promise.allSettled(
@@ -114,6 +123,7 @@ export async function collectWatchedEntities(
               watchtowerPairMinSequences[result.value[0]] = result.value[1];
             }
           } else {
+            pairFloorFailed = true;
             const counterpartyId = chunk[j] ?? 'unknown';
             failures.push({
               entityId,
@@ -123,6 +133,7 @@ export async function collectWatchedEntities(
           }
         }
       }
+      if (pairFloorFailed) continue;
     } catch (error) {
       failures.push({
         entityId,

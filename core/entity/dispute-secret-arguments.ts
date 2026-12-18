@@ -57,6 +57,12 @@ export type PreFreezeSwapCandidate = Readonly<{
 const MAX_FILL_RATIO = 65_535;
 const ZERO_FILL: SwapFillArg = { give: 0n, want: 0n };
 
+const hasPositiveQuantized = (offer: SwapOffer): boolean => {
+  const give: bigint | undefined = offer.quantizedGive;
+  const want: bigint | undefined = offer.quantizedWant;
+  return give !== undefined && want !== undefined && give > 0n && want > 0n;
+};
+
 /** Capture pre-freeze `swap_resolve` fills from `pendingFrame` and `mempool` before dispute freeze deletes `pendingFrame`. */
 export const capturePreFreezeSwapFills = (
   account: AccountReplica,
@@ -70,8 +76,9 @@ export const capturePreFreezeSwapFills = (
     if (fills.has(offerId)) continue;
     const offer = offers.get(offerId);
     if (!offer || offer.crossJurisdiction || offer.makerIsLeft === callerIsLeft) continue;
-    const maxGive = offer.quantizedGive ?? offer.giveAmount;
-    const maxWant = offer.quantizedWant ?? offer.wantAmount;
+    if (!hasPositiveQuantized(offer)) continue;
+    const maxGive = offer.quantizedGive;
+    const maxWant = offer.quantizedWant;
     const { executionGiveAmount, executionWantAmount, fillRatio } = tx.data;
     if (executionGiveAmount !== undefined && executionWantAmount !== undefined) {
       if (executionGiveAmount <= 0n || executionWantAmount <= 0n || executionGiveAmount > maxGive) continue;
@@ -125,8 +132,9 @@ export const buildStartedExitSwapArguments = (
         && giveToken !== undefined && wantToken !== undefined
         && item.offer.giveTokenId === Number(giveToken)
         && item.offer.wantTokenId === Number(wantToken)
-        && (item.offer.quantizedGive ?? item.offer.giveAmount) === giveAmount
-        && (item.offer.quantizedWant ?? item.offer.wantAmount) === wantAmount
+        && hasPositiveQuantized(item.offer)
+        && item.offer.quantizedGive === giveAmount
+        && item.offer.quantizedWant === wantAmount
       ));
       if (matchIndex >= 0) {
         used[matchIndex] = true;

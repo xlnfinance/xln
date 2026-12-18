@@ -155,7 +155,7 @@ export function AccountDetail() {
 					Manage
 				</button>
 				{account && account.dispute === 'none' ? (
-					<button type="button" className="btn" onClick={() => { setExtending(false); setManaging('dispute'); }} data-testid="account-dispute" title="Take the last page you both signed to the chain. You never need the other side's permission.">
+					<button type="button" className="btn" onClick={() => { setExtending(false); setManaging('dispute'); }} data-testid="account-dispute" title="Take the last page you both signed to the Jurisdiction. You never need the other side's permission.">
 						<Icon name="shield" size={18} />
 						Dispute
 					</button>
@@ -169,18 +169,18 @@ export function AccountDetail() {
 				</p>
 			) : disputePhase === 'active' ? (
 				<p role="status" className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
-					Dispute in progress on-chain. Sending and receiving are paused.
+					Dispute in progress in the Jurisdiction. Sending and receiving are paused.
 				</p>
 			) : disputePhase === 'queued' ? (
 				<div className="state st-dispute" style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }} data-testid="account-dispute-state">
-					<span role="status">Dispute start queued in your on-chain batch. Sending and receiving are paused.</span>
+					<span role="status">Dispute start queued in your Jurisdiction batch. Sending and receiving are paused.</span>
 					<button type="button" className="btn sm" onClick={() => navigate('/manage')}>
 						Review &amp; sign batch →
 					</button>
 				</div>
 			) : disputePhase === 'sent' ? (
 				<p role="status" className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
-					Dispute start sent to the chain. Sending and receiving are paused while confirmation is pending.
+					Dispute start sent to the Jurisdiction. Sending and receiving are paused while confirmation is pending.
 				</p>
 			) : disputePhase === 'preparing' ? (
 				<p role="status" className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">

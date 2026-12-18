@@ -6,6 +6,7 @@ import {
   signXmssDigest,
   verifyMlDsa65,
   verifyXmssDigest,
+  type GuardianInitArgs,
   type WalletPqIdentity,
 } from '@xln/core/protocol/crypto/pq-crypto';
 import { getBytes, keccak256 } from 'ethers';
@@ -21,10 +22,28 @@ type VerificationResult = Readonly<{
   error?: string;
 }>;
 
+type WalletPqPublicSummary = Readonly<{
+  epoch: number;
+  height: number;
+  leafCount: number;
+  publicKeyHash: `0x${string}`;
+  rootHex: `0x${string}`;
+  pubSeedHex: `0x${string}`;
+  guardianInitArgs: GuardianInitArgs;
+}>;
+
+function zeroizeIdentitySecrets(derived: WalletPqIdentity): void {
+  derived.mlDsa65.secretKey.fill(0);
+  derived.hybridKem.secretKey.x25519PrivateKey.fill(0);
+  derived.hybridKem.secretKey.mlKemSecretKey.fill(0);
+  derived.xmss.secretSeed.fill(0);
+}
+
 /**
  * Post-quantum readiness card for the active wallet.
- * Derives public fingerprints and verifies real FIPS 204 ML-DSA-65 and
- * XMSS-Keccak256 signatures locally in the browser; never displays secrets.
+ * Derives public fingerprints locally (immediately zeroizing secret material)
+ * and verifies real FIPS 204 ML-DSA-65 and XMSS-Keccak256 signatures using a
+ * fresh ephemeral keyset so production XMSS leaves are never consumed.
  */
 export function PostQuantumShield() {
   const activeVaultId = useApp(s => s.activeVaultId);
@@ -32,7 +51,7 @@ export function PostQuantumShield() {
   const toast = useApp(s => s.toast);
   const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
 
-  const [identity, setIdentity] = useState<WalletPqIdentity | null>(null);
+  const [summary, setSummary] = useState<WalletPqPublicSummary | null>(null);
   const [deriving, setDeriving] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [result, setResult] = useState<VerificationResult | null>(null);
@@ -42,7 +61,7 @@ export function PostQuantumShield() {
     setResult(null);
     setDeriveError(null);
     if (!seed) {
-      setIdentity(null);
+      setSummary(null);
       return;
     }
     let cancelled = false;
@@ -50,11 +69,25 @@ export function PostQuantumShield() {
     const root = derivePqRootFromWalletSeed(seed);
     void deriveWalletPqIdentity(root, { account: 0, epoch: 0, xmssHeight: 6 })
       .then(derived => {
-        if (!cancelled) setIdentity(derived);
+        try {
+          if (!cancelled) {
+            setSummary({
+              epoch: derived.epoch,
+              height: derived.xmss.height,
+              leafCount: derived.xmss.leafCount,
+              publicKeyHash: derived.mlDsa65.publicKeyHash,
+              rootHex: derived.xmss.rootHex,
+              pubSeedHex: derived.xmss.pubSeedHex,
+              guardianInitArgs: derived.guardianInitArgs,
+            });
+          }
+        } finally {
+          zeroizeIdentitySecrets(derived);
+        }
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setIdentity(null);
+          setSummary(null);
           setDeriveError(error instanceof Error ? error.message : String(error));
         }
       })
@@ -67,21 +100,25 @@ export function PostQuantumShield() {
     };
   }, [seed]);
 
-  const runSelfTest = (): void => {
-    if (!identity) return;
+  const runSelfTest = async (): Promise<void> => {
+    if (!summary) return;
     setVerifying(true);
     setResult(null);
+    const ephemeralRoot = new Uint8Array(32);
+    crypto.getRandomValues(ephemeralRoot);
+    let ephemeral: WalletPqIdentity | null = null;
     try {
-      const challengeBytes = new TextEncoder().encode(`xln-pq-check:${Date.now()}:${identity.xmss.rootHex}`);
+      ephemeral = await deriveWalletPqIdentity(ephemeralRoot, { account: 0, epoch: 0, xmssHeight: 4 });
+      const challengeBytes = new TextEncoder().encode(`xln-pq-ephemeral-check:${Date.now()}:${ephemeral.xmss.rootHex}`);
       const mlStart = performance.now();
-      const mlSig = signMlDsa65(challengeBytes, identity.mlDsa65.secretKey);
-      const mlOk = verifyMlDsa65(mlSig, challengeBytes, identity.mlDsa65.publicKey);
+      const mlSig = signMlDsa65(challengeBytes, ephemeral.mlDsa65.secretKey);
+      const mlOk = verifyMlDsa65(mlSig, challengeBytes, ephemeral.mlDsa65.publicKey);
       const mlDsaMs = Math.max(0, Math.round(performance.now() - mlStart));
 
       const digest = getBytes(keccak256(challengeBytes));
       const xmssStart = performance.now();
-      const xmssSig = signXmssDigest(identity.xmss, 0, digest);
-      const xmssOk = verifyXmssDigest(digest, xmssSig, identity.xmss.root, identity.xmss.pubSeed, identity.xmss.height);
+      const xmssSig = signXmssDigest(ephemeral.xmss, 0, digest);
+      const xmssOk = verifyXmssDigest(digest, xmssSig, ephemeral.xmss.root, ephemeral.xmss.pubSeed, ephemeral.xmss.height);
       const xmssMs = Math.max(0, Math.round(performance.now() - xmssStart));
 
       setResult({ ok: mlOk && xmssOk, mlDsaMs, xmssMs });
@@ -89,13 +126,15 @@ export function PostQuantumShield() {
     } catch (error: unknown) {
       setResult({ ok: false, mlDsaMs: 0, xmssMs: 0, error: error instanceof Error ? error.message : String(error) });
     } finally {
+      ephemeralRoot.fill(0);
+      if (ephemeral) zeroizeIdentitySecrets(ephemeral);
       setVerifying(false);
     }
   };
 
   const copyGuardianArgs = async (): Promise<void> => {
-    if (!identity) return;
-    const payload = JSON.stringify(identity.guardianInitArgs, null, 2);
+    if (!summary) return;
+    const payload = JSON.stringify(summary.guardianInitArgs, null, 2);
     try {
       await navigator.clipboard.writeText(payload);
       toast('Guardian init args copied');
@@ -119,24 +158,24 @@ export function PostQuantumShield() {
         <p className="note" style={{ marginTop: 8 }}>Deriving post-quantum identity…</p>
       ) : deriveError ? (
         <p className="note st-dispute" style={{ marginTop: 8 }}>{deriveError}</p>
-      ) : identity ? (
+      ) : summary ? (
         <>
           <div className="kv" style={{ marginTop: 8 }}>
             <span className="k">FIPS 204 ML-DSA-65</span>
             <span className="v mono" style={{ fontWeight: 400 }} data-testid="pq-mldsa-fingerprint">
-              <CopyId value={identity.mlDsa65.publicKeyHash} label="ML-DSA-65 public key hash" />
+              <CopyId value={summary.publicKeyHash} label="ML-DSA-65 public key hash" />
             </span>
           </div>
           <div className="kv">
             <span className="k">XMSS-Keccak256 root</span>
             <span className="v mono" style={{ fontWeight: 400 }} data-testid="pq-xmss-root">
-              <CopyId value={identity.xmss.rootHex} label="XMSS-Keccak256 Merkle root" />
+              <CopyId value={summary.rootHex} label="XMSS-Keccak256 Merkle root" />
             </span>
           </div>
           <div className="kv">
             <span className="k">Epoch / OTS leaves</span>
             <span className="v num">
-              #{identity.epoch} · {identity.xmss.leafCount} leaves (H={identity.xmss.height})
+              #{summary.epoch} · {summary.leafCount} leaves (H={summary.height})
             </span>
           </div>
           <div className="kv">
@@ -147,7 +186,7 @@ export function PostQuantumShield() {
           </div>
           <div className="kv">
             <span className="k">Pub seed</span>
-            <span className="v mono faint" style={{ fontWeight: 400 }}>{shortId(identity.xmss.pubSeedHex, 8, 6)}</span>
+            <span className="v mono faint" style={{ fontWeight: 400 }}>{shortId(summary.pubSeedHex, 8, 6)}</span>
           </div>
 
           {result ? (
@@ -166,7 +205,7 @@ export function PostQuantumShield() {
             <button
               type="button"
               className="btn primary sm"
-              onClick={runSelfTest}
+              onClick={() => void runSelfTest()}
               disabled={verifying}
               data-testid="pq-verify-button"
             >
@@ -183,7 +222,7 @@ export function PostQuantumShield() {
             </button>
           </div>
           <p className="note" style={{ marginTop: 8 }}>
-            Public fingerprints only. Secret keys stay in memory and are never printed, copied, or uploaded.
+            Public fingerprints only. Secret material is zeroized immediately; self-test uses an ephemeral keyset and never touches your wallet leaves.
           </p>
         </>
       ) : null}

@@ -17,6 +17,7 @@ import { keccak_256 } from '@noble/hashes/sha3.js';
 import { bytesToHex, concatBytes, hexToBytes } from '@noble/hashes/utils.js';
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
+import { AbiCoder, getAddress, keccak256 } from 'ethers';
 import { derivePqSeed } from '../../../brainvault/src/core/index.ts';
 
 export const XMSS_MODE_BYTE = 0x01;
@@ -34,6 +35,13 @@ const XMSS_PROOF_OFFSET = XMSS_SIG_HEADER_BYTES + XMSS_WOTS_SIG_BYTES; // 2149
 const HYBRID_KEM_INFO = new TextEncoder().encode('xln-hybrid-x25519-mlkem768-v1');
 const X25519_KEM_CONTEXT = new TextEncoder().encode('xln/pq/x25519-kem/v1.0');
 const WALLET_PQ_ROOT_CONTEXT = new TextEncoder().encode('xln/pq/wallet-root/v1.0');
+const PQ_GUARDIAN_ERC1271_TYPEHASH = keccak256(new TextEncoder().encode('XLN_PQ_GUARDIAN_ERC1271'));
+const PQ_GUARDIAN_ABI_CODER = AbiCoder.defaultAbiCoder();
+
+export type PqKeyDomain = Readonly<{
+  chainId?: bigint | number;
+  guardianAddress?: string;
+}>;
 
 export type MlDsa65KeyPair = Readonly<{
   publicKey: Uint8Array;
@@ -143,6 +151,97 @@ function buildDomainMaterial(rootKey: Uint8Array, account: number, epoch: number
   view.setUint32(32, account, false);
   view.setUint32(36, epoch, false);
   return material;
+}
+
+function buildDomainSuffix(domain?: PqKeyDomain): string {
+  if (!domain) return '';
+  const parts: string[] = [];
+  if (domain.chainId !== undefined) {
+    if (typeof domain.chainId === 'number' && !Number.isSafeInteger(domain.chainId)) {
+      throw new Error(`PQ_CHAIN_ID_INVALID:${String(domain.chainId)}`);
+    }
+    const chain = typeof domain.chainId === 'bigint' ? domain.chainId : BigInt(domain.chainId);
+    if (chain <= 0n) {
+      throw new Error(`PQ_CHAIN_ID_INVALID:${chain.toString()}`);
+    }
+    parts.push(`chain=${chain.toString()}`);
+  }
+  if (domain.guardianAddress !== undefined) {
+    parts.push(`guardian=${getAddress(domain.guardianAddress).toLowerCase()}`);
+  }
+  return parts.length > 0 ? `|${parts.join('|')}` : '';
+}
+
+/**
+ * Domain-separated ERC-1271 signing digest matching PostQuantumGuardian1271:
+ * keccak256(abi.encode(keccak256("XLN_PQ_GUARDIAN_ERC1271"), uint256(chainId), address(guardianAddress), uint32(epoch), bytes32(appHash)))
+ */
+export function computePqGuardianErc1271Digest(
+  chainId: bigint | number,
+  guardianAddress: string,
+  epoch: number,
+  appHash: string,
+): Uint8Array {
+  if (typeof chainId === 'number' && !Number.isSafeInteger(chainId)) {
+    throw new Error(`PQ_CHAIN_ID_INVALID:${String(chainId)}`);
+  }
+  const chain = typeof chainId === 'bigint' ? chainId : BigInt(chainId);
+  if (chain <= 0n) {
+    throw new Error(`PQ_CHAIN_ID_INVALID:${chain.toString()}`);
+  }
+  assertUint32(epoch, 'EPOCH');
+  const normalizedGuardian = getAddress(guardianAddress);
+  const normalizedAppHash = normalizeDigest32(appHash);
+  const encoded = PQ_GUARDIAN_ABI_CODER.encode(
+    ['bytes32', 'uint256', 'address', 'uint32', 'bytes32'],
+    [PQ_GUARDIAN_ERC1271_TYPEHASH, chain, normalizedGuardian, epoch, toHex0x(normalizedAppHash)],
+  );
+  return hexToBytes(keccak256(encoded).slice(2));
+}
+
+/**
+ * Strictly monotonic allocator for single-use XMSS-Keccak256 leaves.
+ * Persist `getNextLeaf()` after every allocation and restore via `startLeaf`;
+ * reusing or exhausting a leaf throws loudly.
+ */
+export class XmssLeafAllocator {
+  private nextLeaf: number;
+  readonly leafCount: number;
+
+  constructor(leafCount: number, startLeaf: number = 0) {
+    if (!Number.isSafeInteger(leafCount) || leafCount <= 0) {
+      throw new Error(`PQ_XMSS_LEAF_COUNT_INVALID:${String(leafCount)}`);
+    }
+    if (!Number.isSafeInteger(startLeaf) || startLeaf < 0 || startLeaf > leafCount) {
+      throw new Error(`PQ_XMSS_START_LEAF_INVALID:${String(startLeaf)}`);
+    }
+    this.leafCount = leafCount;
+    this.nextLeaf = startLeaf;
+  }
+
+  getNextLeaf(): number {
+    return this.nextLeaf;
+  }
+
+  allocate(): number {
+    if (this.nextLeaf >= this.leafCount) {
+      throw new Error(`PQ_XMSS_LEAVES_EXHAUSTED:${this.nextLeaf}/${this.leafCount}`);
+    }
+    const leaf = this.nextLeaf;
+    this.nextLeaf += 1;
+    return leaf;
+  }
+
+  claim(leafIndex: number): number {
+    if (!Number.isSafeInteger(leafIndex) || leafIndex < 0 || leafIndex >= this.leafCount) {
+      throw new Error(`PQ_XMSS_LEAF_OUT_OF_RANGE:${String(leafIndex)}`);
+    }
+    if (leafIndex < this.nextLeaf) {
+      throw new Error(`PQ_XMSS_LEAF_REUSED:${leafIndex}<${this.nextLeaf}`);
+    }
+    this.nextLeaf = leafIndex + 1;
+    return leafIndex;
+  }
 }
 
 /**
@@ -498,7 +597,7 @@ export function hybridKemDecapsulate(
  */
 export async function deriveWalletPqIdentity(
   rootKey: Uint8Array,
-  options?: { account?: number; epoch?: number; xmssHeight?: number },
+  options?: { account?: number; epoch?: number; xmssHeight?: number; domain?: PqKeyDomain },
 ): Promise<WalletPqIdentity> {
   assertRootKey(rootKey);
   const account = options?.account ?? 0;
@@ -507,18 +606,34 @@ export async function deriveWalletPqIdentity(
   assertUint32(account, 'ACCOUNT');
   assertUint32(epoch, 'EPOCH');
   assertXmssHeight(xmssHeight);
+  const domainSuffix = buildDomainSuffix(options?.domain);
 
-  const mlDsaSeed = await derivePqSeed(rootKey, { suite: 'ml-dsa-65', account, epoch });
-  const mlKemSeed = await derivePqSeed(rootKey, { suite: 'ml-kem-768', account, epoch });
+  const baseMlDsaSeed = await derivePqSeed(rootKey, { suite: 'ml-dsa-65', account, epoch });
+  const baseMlKemSeed = await derivePqSeed(rootKey, { suite: 'ml-kem-768', account, epoch });
+  const mlDsaSeed = domainSuffix
+    ? blake3(baseMlDsaSeed, {
+      context: new TextEncoder().encode(`xln/pq/ml-dsa-65/v1.0${domainSuffix}`),
+      dkLen: baseMlDsaSeed.length,
+    })
+    : baseMlDsaSeed;
+  const mlKemSeed = domainSuffix
+    ? blake3(baseMlKemSeed, {
+      context: new TextEncoder().encode(`xln/pq/ml-kem-768/v1.0${domainSuffix}`),
+      dkLen: baseMlKemSeed.length,
+    })
+    : baseMlKemSeed;
   const material = buildDomainMaterial(rootKey, account, epoch);
-  const xmssSkCtx = new TextEncoder().encode(`xln/pq/xmss-keccak256-sk/v1.0|h=${xmssHeight}`);
-  const xmssPubCtx = new TextEncoder().encode(`xln/pq/xmss-keccak256-pub/v1.0|h=${xmssHeight}`);
+  const x25519Ctx = domainSuffix
+    ? new TextEncoder().encode(`xln/pq/x25519-kem/v1.0${domainSuffix}`)
+    : X25519_KEM_CONTEXT;
+  const xmssSkCtx = new TextEncoder().encode(`xln/pq/xmss-keccak256-sk/v1.0|h=${xmssHeight}${domainSuffix}`);
+  const xmssPubCtx = new TextEncoder().encode(`xln/pq/xmss-keccak256-pub/v1.0|h=${xmssHeight}${domainSuffix}`);
 
   try {
     const mlDsaKeys = ml_dsa65.keygen(mlDsaSeed);
     const mlDsaPkHash = toHex0x(keccak_256(mlDsaKeys.publicKey));
     const mlKemKeys = ml_kem768.keygen(mlKemSeed);
-    const rawX25519 = blake3(material, { context: X25519_KEM_CONTEXT, dkLen: 32 });
+    const rawX25519 = blake3(material, { context: x25519Ctx, dkLen: 32 });
     const x25519PrivateKey = clampX25519Scalar(rawX25519);
     rawX25519.fill(0);
     const x25519PublicKey = x25519.getPublicKey(x25519PrivateKey);
@@ -552,6 +667,8 @@ export async function deriveWalletPqIdentity(
       },
     };
   } finally {
+    if (mlDsaSeed !== baseMlDsaSeed) baseMlDsaSeed.fill(0);
+    if (mlKemSeed !== baseMlKemSeed) baseMlKemSeed.fill(0);
     mlDsaSeed.fill(0);
     mlKemSeed.fill(0);
     material.fill(0);

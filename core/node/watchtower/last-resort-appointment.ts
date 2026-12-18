@@ -175,15 +175,33 @@ const buildLastResortPayload = async (
   lastResortWindowSeconds: number,
   finalProofbody: TowerProofBody,
 ): Promise<TowerLastResortPayloadV1> => {
-  const minSequence =
-    entity.watchtowerMinSequence !== undefined && Number.isSafeInteger(entity.watchtowerMinSequence)
-      ? Math.max(0, entity.watchtowerMinSequence)
-      : 0;
+  const totalResponseSeconds =
+    Number(finalProofbody.leftResponseSeconds) + Number(finalProofbody.rightResponseSeconds);
+  if (
+    !Number.isSafeInteger(lastResortWindowSeconds)
+    || lastResortWindowSeconds <= 0
+    || (Number.isSafeInteger(totalResponseSeconds) && lastResortWindowSeconds > totalResponseSeconds)
+  ) {
+    throw new Error(
+      `WATCHTOWER_LAST_RESORT_WINDOW_INVALID:${entity.entityId}:${claim.counterpartyId}:${String(lastResortWindowSeconds)}`,
+    );
+  }
+  if (
+    entity.watchtowerMinSequence !== undefined
+    && (!Number.isSafeInteger(entity.watchtowerMinSequence) || entity.watchtowerMinSequence < 0)
+  ) {
+    throw new Error(
+      `WATCHTOWER_MIN_SEQUENCE_INVALID:${entity.entityId}:${String(entity.watchtowerMinSequence)}`,
+    );
+  }
+  const minSequence = entity.watchtowerMinSequence ?? 0;
   const rawPairMin = entity.watchtowerPairMinSequences?.[claim.counterpartyId.toLowerCase()];
-  const pairMinSequence =
-    rawPairMin !== undefined && Number.isSafeInteger(rawPairMin)
-      ? Math.max(0, rawPairMin)
-      : 0;
+  if (rawPairMin !== undefined && (!Number.isSafeInteger(rawPairMin) || rawPairMin < 0)) {
+    throw new Error(
+      `WATCHTOWER_MIN_SEQUENCE_INVALID:${entity.entityId}:${claim.counterpartyId}:${String(rawPairMin)}`,
+    );
+  }
+  const pairMinSequence = rawPairMin ?? 0;
   const appointmentSequence = Math.max(claim.proofNonce, minSequence, pairMinSequence);
   const ownerAuthorizationHash = computeWatchtowerCounterDisputeAuthorizationHash(
     entity.chainId,

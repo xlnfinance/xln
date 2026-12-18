@@ -268,7 +268,7 @@ export function Ownership() {
 						))}
 						<p className="note" style={{ marginTop: 10 }}>
 							{numbered
-								? 'A registered entity has a number on-chain; its CONTROL shares decide the board and its DIVIDEND shares carry the economics.'
+								? 'A registered entity has a number in the Jurisdiction; its CONTROL shares decide the board and its DIVIDEND shares carry the economics.'
 								: 'A lazy entity is identified by the hash of its board. Register it on the EntityRegistry to issue shares or change owners.'}
 						</p>
 					</div>
@@ -288,7 +288,7 @@ export function Ownership() {
 							<h3 className="caps">Shares</h3>
 							{sharesError ? (
 								<div className="note" style={{ color: 'var(--debt)' }}>
-									{sharesError.includes('LOCAL_RUNTIME') ? 'Share balances are read from the chain by a local runtime only.' : <ErrorText message={sharesError} />}
+									{sharesError.includes('LOCAL_RUNTIME') ? 'Share balances are read from the Jurisdiction by a local runtime only.' : <ErrorText message={sharesError} />}
 								</div>
 							) : null}
 							{shares.map(share => (
@@ -399,7 +399,7 @@ export function Ownership() {
 										<div className="kv">
 											<span className="k">Activation time</span>
 											<span className="v num">
-												{formatUnix(status.activateAt)} · chain now {formatUnix(status.currentUnix)}
+												{formatUnix(status.activateAt)} · Jurisdiction now {formatUnix(status.currentUnix)}
 											</span>
 										</div>
 										{status.externalCirculating !== undefined ? (
