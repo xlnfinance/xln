@@ -1667,11 +1667,17 @@ test(
         runtimeId: h2Endpoint.runtimeId,
       });
 
-    await page.getByTestId('home-open-account').click();
-    const recipient = page.getByTestId('open-account-target');
-    await expect(recipient).toBeVisible();
-    await recipient.fill(h1);
-    const submit = page.getByTestId('open-account-submit');
+    // H2 holds accounts with every hub of the mesh, so the money command it can really sign is a
+    // credit line on the existing H1 account; proposing that account again is refused by the wallet.
+    const extendCredit = page.getByRole('dialog', { name: 'Extend credit', exact: true });
+    const submit = extendCredit.getByRole('button', { name: 'Extend credit', exact: true });
+    const draftCreditLine = async (): Promise<void> => {
+      await page.getByTestId('nav-home').locator('visible=true').first().click();
+      await page.locator(`[data-testid="account-row"][data-counterparty-id="${h1}"]`).click();
+      await page.getByTestId('account-extend-credit').click();
+      await extendCredit.getByPlaceholder('0.00', { exact: true }).fill('1');
+    };
+    await draftCreditLine();
     await expect(submit).toBeEnabled();
 
     const beforeStatus = await page.evaluate(() => {
@@ -1737,8 +1743,11 @@ test(
           gate: document.querySelector('[data-testid="runtime-command-gate"]') !== null,
           unavailable: document.querySelector('[data-testid="entity-workspace-action-unavailable"]') !== null,
           submitDisabled:
-            (document.querySelector('[data-testid="open-account-submit"]') as HTMLButtonElement | null)?.disabled ??
-            null,
+            (
+              document.querySelector(
+                '[data-testid="extend-credit-inspector"] button.btn.primary',
+              ) as HTMLButtonElement | null
+            )?.disabled ?? null,
         };
         const previous = samples.at(-1);
         if (!previous || JSON.stringify({ ...previous, at: 0 }) !== JSON.stringify({ ...next, at: 0 })) {
@@ -1868,9 +1877,7 @@ test(
         runtimeId: beforeStatus.runtimeId,
       });
     await expect(gate).toBeHidden();
-    await page.getByTestId('home-open-account').click();
-    await expect(recipient).toBeVisible();
-    await recipient.fill(h1);
+    await draftCreditLine();
     await expect(submit).toBeEnabled();
     const restoredHeight = await page.evaluate(() =>
       Number(
