@@ -27,6 +27,8 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] Custody stream: a saved position from a wiped ledger silently skips the first credits (`custody/stream/incoming.ts`); answer 409 above the user's highest credit number.
 - [ ] Deploy: `deploy-platform.sh` recreates the PM2 process and drops the live custody seed override, which took custody down for ten minutes on 2026-12-18. Read the custody seed from the secrets directory in `start-server.sh`, and make `deploy:prod` preserve chains by default.
 - [ ] The mainnet gate cannot share one 8-core host with the live stack: 16 browser stands and the soak time out under a CPU quota. Give it its own machine or a profile sized for the host.
+- [ ] `deploy-platform.sh` ends every hub, maker and orchestrator process on the host by name, test stands included; scope it to the PM2 stack.
+- [ ] The install page no longer tells desktop users to verify the installer signature or SHA256; decide whether that sentence returns.
 - [ ] Anvil receives the chain mnemonic on its command line, readable by any local process listing; pass it by file before real funds.
 - [ ] Check the Svelte wallet and the scan and paste paths for a payment link judged before the first view frame.
 - [ ] Custody: hot-key withdrawal signer on our server, real-network adapters, reserve comparison against chain.

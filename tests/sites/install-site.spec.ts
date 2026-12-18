@@ -37,7 +37,7 @@ const assertInstallContent = async (page: Page): Promise<void> => {
   await expect(page.getByTestId('install-channel-web')).toContainText('fundamental');
   await expect(page.getByTestId('install-channel-cli')).toContainText('Recommended');
   await expect(page.getByTestId('install-channel-cli').locator('code')).toHaveText('bunx --bun xlnfinance');
-  await expect(page.getByTestId('install-channel-desktop')).toContainText('signed installers');
+  await expect(page.getByTestId('install-channel-desktop')).toContainText('interrupts live receipt');
   await expect(page.getByTestId('install-channel-mobile')).toContainText('TestFlight');
   await expect(page.getByTestId('install-channel-extension')).toContainText('Developer mode');
   await expect(page.getByRole('link', { name: 'Install', exact: true })).toHaveClass(/active/);
