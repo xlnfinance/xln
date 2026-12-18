@@ -29,8 +29,22 @@ jobs:
         with:
           bun-version: 1.4.3
 
+      - name: Cache Foundry toolchain
+        id: foundry-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.foundry
+          key: ${{ runner.os }}-foundry-v1.7.1
+
+      - name: Add cached Foundry to PATH
+        if: steps.foundry-cache.outputs.cache-hit == 'true'
+        run: echo "$HOME/.foundry/bin" >> "$GITHUB_PATH"
+
       - name: Setup Foundry
+        if: steps.foundry-cache.outputs.cache-hit != 'true'
         uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           version: v1.7.1
 
@@ -84,8 +98,22 @@ jobs:
         with:
           bun-version: 1.4.3
 
+      - name: Cache Foundry toolchain
+        id: foundry-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.foundry
+          key: ${{ runner.os }}-foundry-v1.7.1
+
+      - name: Add cached Foundry to PATH
+        if: steps.foundry-cache.outputs.cache-hit == 'true'
+        run: echo "$HOME/.foundry/bin" >> "$GITHUB_PATH"
+
       - name: Setup Foundry
+        if: steps.foundry-cache.outputs.cache-hit != 'true'
         uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           version: v1.7.1
 
@@ -223,8 +251,22 @@ jobs:
         with:
           bun-version: 1.4.3
 
+      - name: Cache Foundry toolchain
+        id: foundry-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.foundry
+          key: ${{ runner.os }}-foundry-v1.7.1
+
+      - name: Add cached Foundry to PATH
+        if: steps.foundry-cache.outputs.cache-hit == 'true'
+        run: echo "$HOME/.foundry/bin" >> "$GITHUB_PATH"
+
       - name: Setup Foundry
+        if: steps.foundry-cache.outputs.cache-hit != 'true'
         uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           version: v1.7.1
 
@@ -353,8 +395,22 @@ jobs:
       - name: Build contracts
         run: bun run env:build
 
+      - name: Cache Foundry toolchain
+        id: foundry-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.foundry
+          key: ${{ runner.os }}-foundry-v1.7.1
+
+      - name: Add cached Foundry to PATH
+        if: steps.foundry-cache.outputs.cache-hit == 'true'
+        run: echo "$HOME/.foundry/bin" >> "$GITHUB_PATH"
+
       - name: Setup Foundry for isolated RPC scenarios
+        if: steps.foundry-cache.outputs.cache-hit != 'true'
         uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           version: v1.7.1
 
@@ -386,8 +442,22 @@ jobs:
         with:
           bun-version: 1.4.3
 
+      - name: Cache Foundry toolchain
+        id: foundry-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.foundry
+          key: ${{ runner.os }}-foundry-v1.7.1
+
+      - name: Add cached Foundry to PATH
+        if: steps.foundry-cache.outputs.cache-hit == 'true'
+        run: echo "$HOME/.foundry/bin" >> "$GITHUB_PATH"
+
       - name: Setup Foundry
+        if: steps.foundry-cache.outputs.cache-hit != 'true'
         uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           version: v1.7.1
 
