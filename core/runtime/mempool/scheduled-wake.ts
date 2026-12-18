@@ -1,6 +1,5 @@
 import type { EntityInput, EntityLeaderTimeoutVote, EntityLeaderTimeoutVoteBody, EntityReplica, EntityState } from '../../entity/types';
 import type { RuntimeReplica } from '../types';
-import type { JReplica } from '../../types/jurisdiction-runtime';
 import type { EntityTx } from '../../types/entity-tx';
 import { crontabTaskDueAt, crontabTaskHasPendingWork } from '../../entity/scheduler';
 import { collectDerivedDeadlines, earliestDerivedDeadline } from '../../entity/scheduler/derived-deadlines';
@@ -101,9 +100,9 @@ const getIndex = (env: RuntimeReplica): DeadlineIndex => {
   return index;
 };
 
-export const entityNeedsPeriodicWake = (replica: EntityReplica, jReplicas: ReadonlyMap<string, JReplica>): boolean => {
+export const entityNeedsPeriodicWake = (replica: EntityReplica): boolean => {
   for (const method of replica.state.crontabState?.tasks.keys() ?? []) {
-    if (crontabTaskHasPendingWork(replica.state, method, jReplicas)) return true;
+    if (crontabTaskHasPendingWork(replica.state, method)) return true;
   }
   return false;
 };
@@ -112,7 +111,6 @@ export const collectDueScheduledWakeJobs = (
   state: EntityState,
   now: number,
   includePeriodicTasks: boolean,
-  jReplicas: ReadonlyMap<string, JReplica>,
 ): ScheduledWakeJob[] => {
   const jobs: ScheduledWakeJob[] = collectDerivedDeadlines(state, now)
     .map(deadline => ({ kind: 'hook' as const, id: deadline.id, dueAt: deadline.triggerAt }));
@@ -124,7 +122,7 @@ export const collectDueScheduledWakeJobs = (
       const dueAt = crontabTaskDueAt(state, task);
       if (
         task.enabled &&
-        crontabTaskHasPendingWork(state, task.method, jReplicas) &&
+        crontabTaskHasPendingWork(state, task.method) &&
         dueAt <= now
       ) jobs.push({ kind: 'task', id: task.method, dueAt });
     }
@@ -158,17 +156,17 @@ const pendingLeaderTimeout = (replica: EntityReplica): { body: EntityLeaderTimeo
   };
 };
 
-const nextReplicaDeadline = (replica: EntityReplica, jReplicas: ReadonlyMap<string, JReplica>): number | null => {
+const nextReplicaDeadline = (replica: EntityReplica): number | null => {
   const leaderTimeout = pendingLeaderTimeout(replica)?.dueAt ?? Infinity;
   if (!isReplicaProposalLeader(replica)) return Number.isFinite(leaderTimeout) ? leaderTimeout : null;
   let next = Math.min(leaderTimeout, earliestDerivedDeadline(replica.state) ?? Infinity);
   for (const hook of replica.state.crontabState?.hooks?.values() ?? []) {
     next = Math.min(next, hook.triggerAt);
   }
-  if (entityNeedsPeriodicWake(replica, jReplicas)) {
+  if (entityNeedsPeriodicWake(replica)) {
     for (const task of replica.state.crontabState?.tasks?.values() ?? []) {
       if (!task.enabled) continue;
-      if (!crontabTaskHasPendingWork(replica.state, task.method, jReplicas)) continue;
+      if (!crontabTaskHasPendingWork(replica.state, task.method)) continue;
       next = Math.min(next, crontabTaskDueAt(replica.state, task));
     }
   }
@@ -181,7 +179,7 @@ const refreshReplica = (env: RuntimeReplica, replica: EntityReplica): void => {
   index.replicas.set(key, replica);
   const generation = (index.generations.get(key) ?? 0) + 1;
   index.generations.set(key, generation);
-  const dueAt = nextReplicaDeadline(replica, env.state.jReplicas);
+  const dueAt = nextReplicaDeadline(replica);
   if (dueAt !== null) {
     heapPush(index.heap, {
       dueAt,
@@ -296,8 +294,7 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
       queued.add(key);
       continue;
     }
-    const { jReplicas } = env.state;
-    const dueJobs = collectDueScheduledWakeJobs(replica.state, now, entityNeedsPeriodicWake(replica, jReplicas), jReplicas);
+    const dueJobs = collectDueScheduledWakeJobs(replica.state, now, entityNeedsPeriodicWake(replica));
     if (dueJobs.length === 0) {
       refreshReplica(env, replica);
       continue;

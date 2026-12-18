@@ -32,14 +32,15 @@ export const assertNoTokenlessHubRawOverrides = (config: TokenlessHubRawOverride
   }
 };
 
-// Default rebalance policy and fees exist only for anchored tokens
-// (`resolveTokenUsdAnchor`). Account deltas may hold any u16 token id (genesis
+// Default rebalance policy and fees exist only for anchored tokens: a token id
+// with a reference row in the Entity's committed config
+// (`entityTokenUsdAnchors`). Account deltas may hold any u16 token id (genesis
 // add_delta, tokens the Foundation listed after genesis), so every hub
 // rebalance path resolves the anchor before pricing one.
 //
 // The `...ForToken(tokenId)` forms price by the built-in catalog slot alone.
-// They are for callers with no committed registry in reach; inside an Entity
-// frame use the anchor forms with `entityTokenUsdAnchors`.
+// They are for callers outside an Entity frame (UI valuation, development
+// tooling); inside a frame use the anchor forms with `entityTokenUsdAnchors`.
 //
 // Protocol USD amounts; each converts to raw token units through the one
 // committed reference rate (usd-reference-rate.ts). Rust twins:

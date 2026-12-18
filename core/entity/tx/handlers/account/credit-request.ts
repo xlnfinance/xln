@@ -6,7 +6,6 @@ import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import { getCreditRequestCap } from '../../../../account/config/defaults';
 import { entityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
-import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import { deriveDelta } from '../../../../account/utils';
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
 import type { AccountTxTarget } from './orderbook/queue';
@@ -69,7 +68,6 @@ export function applyCommittedCreditRequestFollowup(
   tx: AccountTx,
   proposerIsLeft: boolean,
   accountTxs: AccountTxTarget[],
-  jReplicas: ReadonlyMap<string, JReplica> | undefined,
 ): void {
   if (tx.type !== 'credit_request' || state.profile?.isHub !== true) return;
   const counterpartyId = normalizeEntityRef(counterpartyIdRaw);
@@ -78,7 +76,7 @@ export function applyCommittedCreditRequestFollowup(
   const proposer = normalizeEntityRef(proposerIsLeft ? account.state.leftEntity : account.state.rightEntity);
   if (proposer !== counterpartyId) return;
   // INVARIANT: the cap is a USD amount; an unanchored token has none, so the hub grants nothing.
-  const anchorOf = entityTokenUsdAnchors(jReplicas, state.config.jurisdiction);
+  const anchorOf = entityTokenUsdAnchors(state.config.jurisdiction);
   const cap = getCreditRequestCap(anchorOf(asTokenId(tx.data.tokenId)));
   if (cap === undefined || cap <= 0n) return;
   const target = tx.data.amount < cap ? tx.data.amount : cap;

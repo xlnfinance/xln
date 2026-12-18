@@ -1,6 +1,5 @@
 import { deriveSameOrderbookPriceBandBounds, resolveOrderbookPriceReference } from '../../../../../books/swap/price-band';
 import { haltRuntimeFailure } from '../../../../../protocol/errors/failure-taxonomy';
-import type { CommittedTokenListing } from '../../../../../jurisdiction/machine/config/usd-reference-rate';
 
 import { LIMITS, SWAP_CONSTANTS } from '../../../../../config/constants';
 import {
@@ -53,7 +52,7 @@ import { resolveStoredOfferEntityRefs } from './offers';
 import type { SwapResolveEnqueueData } from './queue';
 
 export type OrderbookProcessOptions = {
-  tokenRegistry: readonly CommittedTokenListing[];
+  tokenRegistry: readonly Readonly<{ tokenId: number; decimals: number }>[];
   candidateEffects?: EntityCandidateEffect[];
   resumeSamePairIds?: readonly string[];
   stagedAccountTxs?: (accountId: string) => readonly AccountTx[];

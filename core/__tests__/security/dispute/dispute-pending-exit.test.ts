@@ -139,7 +139,7 @@ test.each(['none', 'ingress', 'seal'] as const)('review 2: Alice exits certified
         const at = result.newState.timestamp;
         const wake = await handleScheduledWakeEntityTx(env, result.newState, {
           type: 'scheduledWake', data: { version: 1, proposerSignerId: signer, dueAt: due,
-            jobs: collectDueScheduledWakeJobs(result.newState, at, true, new Map()) },
+            jobs: collectDueScheduledWakeJobs(result.newState, at, true) },
         }, false, createBookIntentProgram().openSlot());
         result.newState = wake.newState;
         const broadcastTx = wake.approvedEntityTxs?.find(tx => tx.type === 'j_broadcast');

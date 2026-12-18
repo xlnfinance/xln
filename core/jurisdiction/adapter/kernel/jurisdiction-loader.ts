@@ -27,6 +27,13 @@ import {
   type JurisdictionGossipAnnouncement,
 } from '../../../protocol/gossip-announcement';
 
+import type { UsdReferenceToken } from '../../../protocol/config/jurisdiction-config';
+import {
+  isUsdReferenceAsset,
+  normalizeUsdReferenceTokens,
+  requireCatalogAssetDecimals,
+} from '../../machine/config/usd-reference-rate';
+
 const jurisdictionLoaderLog = createStructuredLogger('runtime.jurisdiction_loader');
 
 export type JurisdictionTransport =
@@ -58,6 +65,8 @@ type LoadedJurisdictionConfig = {
   status: string;
   /** Registry ids of the assets a deployment record lists for this chain. */
   listedTokenIds?: number[];
+  /** The listed contracts this record pins as USD reference assets. */
+  usdReferenceTokens?: UsdReferenceToken[];
 } & JurisdictionTransport;
 
 export interface JurisdictionsData {
@@ -149,6 +158,33 @@ const decodeListedTokenIds = (value: unknown, code: string): number[] => {
   return ids;
 };
 
+/**
+ * INVARIANT: the key of a `tokens` entry is the record's own statement of which
+ * asset the contract is. Only a key that names a protocol reference asset with
+ * that asset's decimals becomes a row; the contract's symbol is never asked.
+ */
+const decodeUsdReferenceTokens = (value: unknown, code: string): UsdReferenceToken[] =>
+  normalizeUsdReferenceTokens(Object.entries(requireBoundaryRecord(value, code)).flatMap(([asset, raw]) => {
+    if (!isUsdReferenceAsset(asset)) return [];
+    const token = requireBoundaryRecord(raw, `${code}_${asset}`);
+    const tokenId = requireBoundaryInteger(token['tokenId'], `${code}_${asset}_ID`, 1);
+    const address = requireString(token['address'], `${code}_${asset}_ADDRESS`);
+    const decimals = requireBoundaryInteger(token['decimals'], `${code}_${asset}_DECIMALS`);
+    if (decimals !== requireCatalogAssetDecimals(asset)) throw new Error(`${code}_${asset}_DECIMALS_MISMATCH:${decimals}`);
+    return [{ asset, tokenId, address }];
+  }));
+
+/** The `tokens` record a deploying stand writes for the rows it deployed; `decodeUsdReferenceTokens` reads it back. */
+export const encodeUsdReferenceTokensRecord = (
+  rows: readonly UsdReferenceToken[],
+): Record<string, { symbol: string; decimals: number; tokenId: number; address: string }> =>
+  Object.fromEntries(normalizeUsdReferenceTokens(rows).map(row => [row.asset, {
+    symbol: row.asset,
+    decimals: requireCatalogAssetDecimals(row.asset),
+    tokenId: row.tokenId,
+    address: row.address,
+  }]));
+
 const decodeJurisdiction = (
   value: unknown,
   code: string,
@@ -225,7 +261,10 @@ const decodeJurisdiction = (
     status: requireString(entry['status'], `${code}_STATUS`),
     ...(entry['tokens'] === undefined
       ? {}
-      : { listedTokenIds: decodeListedTokenIds(entry['tokens'], `${code}_TOKENS`) }),
+      : {
+          listedTokenIds: decodeListedTokenIds(entry['tokens'], `${code}_TOKENS`),
+          usdReferenceTokens: decodeUsdReferenceTokens(entry['tokens'], `${code}_TOKENS`),
+        }),
     ...(entry['primary'] === undefined
       ? {}
       : { primary: requireBoolean(entry['primary'], `${code}_PRIMARY`) }),
@@ -449,6 +488,24 @@ export const resolveJurisdictionTransport = async (
   }
   const jurisdiction = matches[0];
   return jurisdiction === undefined ? undefined : decodeJurisdictionTransport(jurisdiction, 'JURISDICTION_TRANSPORT');
+};
+
+/**
+ * Signed USD reference rows of one stack, by its chain and Depository. A stack
+ * this node has no record for has no rows: every token on it is unanchored.
+ */
+export const resolveJurisdictionUsdReferenceTokens = async (
+  chainId: number,
+  depository: string,
+): Promise<UsdReferenceToken[]> => {
+  const data = await loadJurisdictionsAsync();
+  const normalizedDepository = depository.toLowerCase();
+  const matches = Object.values(data.jurisdictions).filter(jurisdiction =>
+    jurisdiction.chainId === chainId && jurisdiction.contracts.depository.toLowerCase() === normalizedDepository);
+  if (matches.length > 1) {
+    throw new Error(`JURISDICTION_REFERENCE_TOKENS_BINDING_AMBIGUOUS:${chainId}:${normalizedDepository}`);
+  }
+  return matches[0]?.usdReferenceTokens ?? [];
 };
 
 export const getConfiguredOfficialFoundationSignerId = (): string | undefined => {

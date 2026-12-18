@@ -3,7 +3,7 @@ import { accountInputAck, accountInputProposal } from '../../../account/consensu
 import { requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { getEntityAccountForWrite } from '../../../entity/state/persistent-account-map';
-import { resolveTokenUsdAnchor } from '../../../jurisdiction/machine/config/usd-reference-rate';
+import { entityTokenUsdAnchors } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { resolveInboundAccount } from '../../../entity/tx/handlers/account/inbound-account';
 import { runAccountAuthorityEntityStage } from '../../../entity/consensus/account/execution-stage';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
@@ -62,7 +62,7 @@ test('an inadmissible tx keeps both the worker apply and discard errors in the l
         entityTxs: [], accounts: state.accounts,
         accountForWrite: id => getEntityAccountForWrite(state.accounts, id),
         createInboundAccount: input => {
-          const resolution = resolveInboundAccount(state, input, Boolean(accountInputAck(input)), Boolean(accountInputProposal(input)), tokenId => resolveTokenUsdAnchor(undefined, tokenId));
+          const resolution = resolveInboundAccount(state, input, Boolean(accountInputAck(input)), Boolean(accountInputProposal(input)), entityTokenUsdAnchors(state.config.jurisdiction));
           return { account: resolution.account,
             clauseEvaluator: requireAccountClauseEvaluatorAddress(context, resolution.account.state) };
         },

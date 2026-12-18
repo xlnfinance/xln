@@ -86,7 +86,7 @@ const createRebalanceRun = (
   };
   return {
     env,
-    anchorOf: entityTokenUsdAnchors(env.state.jReplicas, replica.state.config.jurisdiction),
+    anchorOf: entityTokenUsdAnchors(replica.state.config.jurisdiction),
     replica,
     execution,
     outputs: [],

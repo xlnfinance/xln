@@ -46,6 +46,7 @@ function importShares(externalIds: bigint[]) {
       name: 'Company share',
       symbol: `SHARE${index}`,
     })),
+    usdReferenceTokens: [],
   };
   return { env, apply: () => applyCompleteImportJurisdiction(env, { type: 'completeImportJ', data }) };
 }

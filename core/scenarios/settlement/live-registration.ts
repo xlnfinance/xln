@@ -2,10 +2,20 @@
  * Live registration scenario, part 2: money moves in tokens listed after boot.
  *
  * Every amount is asserted in raw units of the token's own on-chain decimals,
- * on the chain and in both replicas. None of the three tokens has a committed
- * reference rate, so each is unanchored: payments, deposits, swaps, disputes
- * and withdrawals work; no rebalance policy, hub rebalance offer or built-in
- * price band applies, although ids 2 and 3 match catalog rows by id and decimals.
+ * on the chain and in both replicas. None of the three tokens has a reference
+ * row in the stack's signed configuration, so each is unanchored: no rebalance
+ * policy, hub rebalance offer or built-in price band applies. That holds for id 2
+ * although its contract calls itself WETH, has 18 decimals and sits in the
+ * catalog slot of WETH, and for id 3 although it matches a catalog row by id and
+ * decimals.
+ *
+ * What this covers, exactly:
+ * - ids 2 (18 decimals) and 3 (6 decimals) inside an Account: collateral deposit,
+ *   routed payment, same-chain swap. They enter the Account only because 2 and 3
+ *   are in DEFAULT_ACCOUNT_TOKEN_IDS; no step adds a token to an existing Account.
+ * - id 4 (8 decimals) on the chain edge only: wallet deposit to reserve,
+ *   reserve-to-reserve transfer, withdrawal to a wallet. It never enters an Account.
+ * - the 2-of-3 company only receives a reserve transfer and withdraws part of it.
  */
 
 import type { RuntimeReplica } from '../../runtime/types';

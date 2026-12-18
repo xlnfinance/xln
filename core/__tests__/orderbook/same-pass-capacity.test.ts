@@ -25,7 +25,7 @@ import {
   putTestAccountDelta,
   putTestAccountSwapOffer,
 } from '../helpers/cross-j';
-import { catalogTokenRegistry } from '../helpers/j-replica';
+import { catalogTokenRegistry, catalogUsdReferenceTokens } from '../helpers/j-replica';
 
 const hub = entity('11');
 const seller = entity('22');
@@ -107,6 +107,7 @@ const match = (
     minTradeSize,
     swapTakerFeeBps: 0,
     tokenDecimals: new Map(catalogTokenRegistry.map(t => [t.tokenId, t.decimals])),
+    anchoredTokenIds: new Set(catalogUsdReferenceTokens.map(row => row.tokenId)),
     bookCache: new Map(),
     bookUpdates: [],
     accountTxs,

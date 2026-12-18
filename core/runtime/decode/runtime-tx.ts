@@ -1,3 +1,4 @@
+import { validateUsdReferenceTokens } from './registrations';
 import { decodePreparedJTransaction } from './prepared-j-wire';
 import { validateEvmFeeAuthorization } from '../j-submit/evm/evm-fee-authorization';
 import { validateDisputeReferences } from '../../protocol/dispute/reference-state';
@@ -236,7 +237,7 @@ const validateCompleteImport = (value: unknown, code: string): void => {
   requireExactBoundaryKeys(data, [
     'importId', 'requestHash', 'name', 'chainId', 'ticker', 'rpcs', 'blockNumber', 'stateRoot',
     'watcherConfirmationDepth', 'entityRegistryDeploymentBlock', 'contracts',
-    'tokenRegistry',
+    'tokenRegistry', 'usdReferenceTokens',
   ], ['blockTimeMs', 'browserVMState', 'watcherReceiptCommitment'], `${code}_FIELDS`);
   for (const field of ['importId', 'requestHash', 'name', 'ticker', 'blockNumber']) {
     requireString(data[field], `${code}_${field.toUpperCase()}`);
@@ -251,6 +252,7 @@ const validateCompleteImport = (value: unknown, code: string): void => {
   }
   requireBoundaryInteger(data['entityRegistryDeploymentBlock'], `${code}_DEPLOYMENT_BLOCK`, 1);
   validateTokenRegistry(data['tokenRegistry'], code);
+  validateUsdReferenceTokens(data['usdReferenceTokens'], `${code}_USD_REFERENCE_TOKENS`);
   if (data['blockTimeMs'] !== undefined) requireBoundaryInteger(data['blockTimeMs'], `${code}_BLOCK_TIME`, 1);
   const contracts = requireBoundaryRecord(data['contracts'], `${code}_CONTRACTS`);
   requireExactBoundaryKeys(

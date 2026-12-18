@@ -172,7 +172,7 @@ const resolvePreparedInboundAccount = (
       input,
       hasAck,
       hasProposal,
-      entityTokenUsdAnchors(accountConsensusContext.jReplicas, state.config.jurisdiction),
+      entityTokenUsdAnchors(state.config.jurisdiction),
       authorityScope?.hasPreparedAccountInput?.(input.fromEntityId, input) === true,
     );
   } catch (error) {

@@ -100,7 +100,9 @@ import {
   handleKnownProfileRequest,
 } from './network/gossip-profiles';
 import { attachLiveJAdapter, getLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
-import { assertReplicaMatchesRequest } from '../../../runtime/j-submit/jurisdiction-import';
+import { assertReplicaMatchesRequest, resolveReplicaUsdReferenceTokens } from '../../../runtime/j-submit/jurisdiction-import';
+import { devCatalogUsdReferenceTokens } from '../../../jurisdiction/machine/config/usd-reference-rate';
+import { DEV_CHAIN_IDS } from '../../../jurisdiction/adapter/chain-ids';
 import { normalizeJurisdictionTokenRegistry } from '../../../jurisdiction/machine/jurisdiction-runtime/token-registry';
 import { getJReplicaByJurisdictionRef, getJurisdictionIdentityRef } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { maybeHandleDebugDumpsRequest } from './health/debug-dumps';
@@ -119,7 +121,7 @@ import { handleGossipProfilesSendReady } from './control/gossip-send-ready';
 import { handleRuntimeInputControl } from './control/runtime-input';
 import { handleSignerRegistration } from './control/signer';
 import { createStackManagerController } from './control/stack-manager';
-import { getConfiguredOfficialFoundationSignerId, loadJurisdictionsAsync } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
+import { encodeUsdReferenceTokensRecord, getConfiguredOfficialFoundationSignerId, loadJurisdictionsAsync } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { configuredNativeServerJurisdiction } from './native-jurisdiction';
 import { fetchRpcCode, probeLocalAnvilContractStack } from './rpc/stack-probe';
 import { handleRuntimeActivityRequest } from './health/activity';
@@ -1096,6 +1098,8 @@ type ServerJurisdictionRegistration = {
   rpcs: string[];
   requireStateRoot: boolean;
   blockTimeMs?: number;
+  /** This server deployed the stack with the development catalog (`resolveReplicaUsdReferenceTokens`). */
+  deployedDevCatalogHere: boolean;
 };
 
 const registerServerJurisdiction = async (
@@ -1128,6 +1132,9 @@ const registerServerJurisdiction = async (
     ...(adapter.mode === 'tron' ? { watcherReceiptCommitment: 'tron-rpc-attested' as const } : {}),
     contracts: adapter.addresses,
     tokenRegistry: normalizeJurisdictionTokenRegistry(tokenRegistry),
+    usdReferenceTokens: await resolveReplicaUsdReferenceTokens(
+      registration.deployedDevCatalogHere, Number(adapter.chainId), adapter.addresses.depository, tokenRegistry,
+    ),
     rpcs: registration.rpcs,
     chainId: adapter.chainId,
   });
@@ -1152,6 +1159,7 @@ const initializeBrowserVmJurisdiction = async (env: RuntimeReplica): Promise<JAd
     rpcs: [],
     requireStateRoot: true,
     blockTimeMs: 300,
+    deployedDevCatalogHere: true,
   });
   if (!env.activeJurisdiction) env.activeJurisdiction = 'local';
   return adapter;
@@ -1256,7 +1264,8 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
     } else {
       globalJAdapter = await withStartupStepTimeout('createJAdapter', createJAdapter(configured.adapterConfig));
       await registerServerJurisdiction(env, { name, adapter: globalJAdapter,
-        rpcs: [configured.rpcUrl], requireStateRoot: false, blockTimeMs: configured.blockTimeMs });
+        rpcs: [configured.rpcUrl], requireStateRoot: false, blockTimeMs: configured.blockTimeMs,
+        deployedDevCatalogHere: false });
     }
     if (!env.activeJurisdiction) env.activeJurisdiction = name;
     serverLog.info('jurisdiction.connected', { chainId: globalJAdapter.chainId, mode: globalJAdapter.mode, name });
@@ -1302,6 +1311,7 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
     }
     globalJAdapter = await withStartupStepTimeout('createJAdapter(rpc)', createJAdapter(rpcAdapterConfig));
 
+    let deployedDevCatalogHere = false;
     const deployFreshLocalStack = async (reason: string): Promise<void> => {
       if (usePredeployedAddresses) {
         throw new Error(`PREDEPLOYED_STACK_DEPLOY_FORBIDDEN:${reason}`);
@@ -1321,6 +1331,7 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
         globalJAdapter.deployStack(),
         Math.max(STARTUP_STEP_TIMEOUT_MS, 60_000),
       );
+      deployedDevCatalogHere = DEV_CHAIN_IDS.has(detectedChainId);
       serverLog.info('anvil.contracts.deployed');
     };
 
@@ -1354,6 +1365,11 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
           detectedChainId,
           predeployedJurisdictionKey,
           globalJAdapter.entityRegistryDeploymentBlock,
+          deployedDevCatalogHere
+            ? encodeUsdReferenceTokensRecord(devCatalogUsdReferenceTokens(
+                { chainId: detectedChainId }, await globalJAdapter.getTokenRegistry(),
+              ))
+            : undefined,
         ),
       );
     }
@@ -1367,6 +1383,7 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
       rpcs: [anvilRpc],
       requireStateRoot: false,
       blockTimeMs: updatedRuntimeJurisdiction?.blockTimeMs ?? 1_000,
+      deployedDevCatalogHere,
     });
     if (!env.activeJurisdiction) env.activeJurisdiction = jurisdictionName;
   } else if (useLocalSimulation) {

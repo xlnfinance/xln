@@ -35,7 +35,7 @@ import type { ConsensusConfig, JurisdictionConfig } from '../../../entity/types'
 import type { RuntimeReplica } from '../../../runtime/types';
 import { installCanonicalRegistrationEvidence } from '../../helpers/registration-evidence';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
-import { createTestJReplica } from '../../helpers/j-replica';
+import { catalogUsdReferenceTokens, createTestJReplica } from '../../helpers/j-replica';
 import { resolveDbPath } from '../../../node/storage/runtime-dbs';
 import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 
@@ -68,6 +68,7 @@ const makeJurisdiction = (name: string, chainId: number, depByte: string, epByte
   chainId,
   depositoryAddress: addr(depByte),
   entityRegistryAddress: addr(epByte),
+  usdReferenceTokens: catalogUsdReferenceTokens,
   // Explicit test floor: fixtures sign short dispute windows.
   accountDisputeFloorSeconds: 10,
 });
@@ -85,6 +86,7 @@ const installJurisdiction = (env: RuntimeReplica, jurisdiction: JurisdictionConf
     },
     ...(jurisdiction.blockTimeMs !== undefined ? { blockTimeMs: jurisdiction.blockTimeMs } : {}),
     watcherConfirmationDepth: 0,
+    ...(jurisdiction.usdReferenceTokens ? { usdReferenceTokens: jurisdiction.usdReferenceTokens } : {}),
   }));
   if (adapter) attachLiveJAdapter(env, jurisdiction.name, adapter);
 };

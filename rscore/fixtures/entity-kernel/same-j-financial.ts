@@ -34,6 +34,7 @@ import { createEmptyEnv } from '../../../core/runtime';
 import type { EntityState } from '../../../core/entity/types';
 import type { AccountReplica, AccountTx } from '../../../core/types/account';
 import type { EntityTx } from '../../../core/types/entity-tx';
+import type { UsdReferenceToken } from '../../../core/protocol/config/jurisdiction-config';
 
 const OWNER = `0x${'11'.repeat(32)}`;
 const PEER = `0x${'22'.repeat(32)}`;
@@ -99,6 +100,12 @@ const account = (lock?: AccountReplica['state']['locks'] extends { get(key: stri
   };
 };
 
+const FIXTURE_USD_REFERENCE_TOKENS: UsdReferenceToken[] = [
+  { asset: 'USDC', tokenId: 1, address: `0x${'a1'.repeat(20)}` },
+  { asset: 'WETH', tokenId: 2, address: `0x${'a2'.repeat(20)}` },
+  { asset: 'USDT', tokenId: 3, address: `0x${'a3'.repeat(20)}` },
+];
+
 export const state = (lock?: Parameters<typeof account>[0]): EntityState => ({
   entityId: OWNER,
   entityEncryptionPublicKey: `0x${'55'.repeat(32)}`,
@@ -112,6 +119,8 @@ export const state = (lock?: Parameters<typeof account>[0]): EntityState => ({
       jurisdictionId: 'fixture',
       chainId: 31_337,
       depositoryAddress: `0x${'88'.repeat(20)}`,
+      // The stack lists the development catalog; Rust still prices by token id (todo.md).
+      usdReferenceTokens: FIXTURE_USD_REFERENCE_TOKENS,
     },
   },
   reserves: new Map(),

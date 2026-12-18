@@ -167,11 +167,10 @@ export const buildHubConfig = (
 };
 
 const buildHubPolicyTargets = (
-  env: EntityRuntimeContext,
   state: EntityState,
   config: HubRebalanceConfig,
 ): AccountTxTarget[] => {
-  const anchorOf = entityTokenUsdAnchors(env.state.jReplicas, state.config.jurisdiction);
+  const anchorOf = entityTokenUsdAnchors(state.config.jurisdiction);
   return Array.from(state.accounts.entries())
     .sort(([left], [right]) => compareStableText(left, right))
     .flatMap(([accountId, account]) =>
@@ -212,7 +211,7 @@ export const handleExtendCreditEntityTx = (
 };
 
 export const handleSetHubConfigEntityTx = (
-  env: EntityRuntimeContext,
+  _env: EntityRuntimeContext,
   entityState: EntityState,
   entityTx: EntityTxOf<'setHubConfig'>,
   mutableFrameState = false,
@@ -241,7 +240,7 @@ export const handleSetHubConfigEntityTx = (
     feePolicyChanged,
   });
 
-  const accountTxs = buildHubPolicyTargets(env, newState, config);
+  const accountTxs = buildHubPolicyTargets(newState, config);
 
   return {
     newState,

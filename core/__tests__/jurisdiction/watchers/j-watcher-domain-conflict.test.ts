@@ -55,6 +55,7 @@ test('jurisdiction import rejects a duplicate watcher domain before publication'
       watcherConfirmationDepth: 0,
       entityRegistryDeploymentBlock: 1,
       tokenRegistry: [],
+      usdReferenceTokens: [],
       contracts,
     },
   })).toThrow('IMPORT_J_WATCHER_IDENTITY_CONFLICT:duplicate:primary');

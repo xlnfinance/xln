@@ -194,6 +194,8 @@ export const buildCanonicalJReplicaSnapshot = (jr: JReplica): JReplica => ({
   // Same-J matching reads token dimensions from this registry inside the Entity
   // transition, so it is committed Runtime state and must survive a checkpoint.
   ...(jr.tokenRegistry ? { tokenRegistry: jr.tokenRegistry.map(token => ({ ...token })) } : {}),
+  // Entities bound after a restart copy these rows into their committed config.
+  ...(jr.usdReferenceTokens ? { usdReferenceTokens: jr.usdReferenceTokens.map(row => ({ ...row })) } : {}),
   position: requireFinitePosition(jr.position),
   ...(jr.entityRegistryDeploymentBlock !== undefined
     ? { entityRegistryDeploymentBlock: jr.entityRegistryDeploymentBlock }

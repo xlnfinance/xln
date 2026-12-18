@@ -1,6 +1,4 @@
 import { haltRuntimeFailure } from '../../../../../protocol/errors/failure-taxonomy';
-import { asTokenId } from '../../../../../protocol/units';
-import { resolveTokenUsdAnchor } from '../../../../../jurisdiction/machine/config/usd-reference-rate';
 
 import type { EntityState } from '../../../../types';
 import { type BookState, type OrderbookExtState } from '../../../../../books/swap';
@@ -133,9 +131,7 @@ export function processOrderbookSwaps(
       ext,
       sameAccountSwapOffers,
       tokenDecimals: new Map(options.tokenRegistry.map(token => [token.tokenId, token.decimals])),
-      anchoredTokenIds: new Set(options.tokenRegistry
-        .filter(token => resolveTokenUsdAnchor(options.tokenRegistry, asTokenId(token.tokenId)).kind === 'anchored')
-        .map(token => token.tokenId)),
+      anchoredTokenIds: new Set((hubState.config.jurisdiction?.usdReferenceTokens ?? []).map(row => row.tokenId)),
       minTradeSize,
       swapTakerFeeBps,
       bookCache,

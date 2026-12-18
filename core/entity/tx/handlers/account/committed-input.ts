@@ -428,13 +428,13 @@ const queueInitialHubPolicies = (
   context: CommittedAccountInputContext,
   committedInboundGenesis: AccountFrame | undefined,
 ): void => {
-  const { env, state, counterpartyId, createdAccount, effects } = context;
+  const { state, counterpartyId, createdAccount, effects } = context;
   if (!createdAccount || !committedInboundGenesis || !state.hubRebalanceConfig) return;
   effects.accountTxs.push(...buildInitialHubPolicyTargets(
     counterpartyId,
     state.hubRebalanceConfig,
     committedInboundGenesis,
-    entityTokenUsdAnchors(env.state.jReplicas, state.config.jurisdiction),
+    entityTokenUsdAnchors(state.config.jurisdiction),
   ));
 };
 

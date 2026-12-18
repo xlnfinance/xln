@@ -1359,7 +1359,7 @@ const prepareEntityFrameWorkingSet = async (
           input,
           Boolean(accountInputAck(input)),
           Boolean(accountInputProposal(input)),
-          entityTokenUsdAnchors(env.state.jReplicas, currentEntityState.config.jurisdiction),
+          entityTokenUsdAnchors(currentEntityState.config.jurisdiction),
         );
       } catch (error) {
         throw inboundAccountEvidenceFrameRejection(error, input, entityTxs);

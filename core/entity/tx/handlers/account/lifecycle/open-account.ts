@@ -158,7 +158,7 @@ const seedOpenAccountPolicies = async (
   // The policy is part of the Entity account leaf even though it is outside
   // AccountStateRoot. Install the complete H=0 envelope before admissions below
   // populate the mempool for the first signed frame.
-  const anchorOf = entityTokenUsdAnchors(accountConsensusContext.jReplicas, state.config.jurisdiction);
+  const anchorOf = entityTokenUsdAnchors(state.config.jurisdiction);
   for (const policyTokenId of tokenIds) {
     const anchor = anchorOf(policyTokenId);
     const policy = tx.data.rebalancePolicy && policyTokenId === tokenId

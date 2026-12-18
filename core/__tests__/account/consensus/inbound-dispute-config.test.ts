@@ -9,6 +9,7 @@ import {
   resolveInboundAccount,
 } from '../../../entity/tx/handlers/account/inbound-account';
 import { MalformedEntityFrameInputError } from '../../../entity/tx/processing/invariant-errors';
+import { entityTokenUsdAnchors } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { createEmptyEnv } from '../../../runtime';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import type { AccountInput } from '../../../types/account';
@@ -53,12 +54,16 @@ const receiverState = (receiver: string, floor?: Floor) => {
   return state;
 };
 
-const resolveAt = (receiver: string, input: AccountInput, floor?: Floor) => resolveInboundAccount(
-  receiverState(receiver, floor),
-  input,
-  Boolean(accountInputAck(input)),
-  Boolean(accountInputProposal(input)),
-);
+const resolveAt = (receiver: string, input: AccountInput, floor?: Floor) => {
+  const state = receiverState(receiver, floor);
+  return resolveInboundAccount(
+    state,
+    input,
+    Boolean(accountInputAck(input)),
+    Boolean(accountInputProposal(input)),
+    entityTokenUsdAnchors(state.config.jurisdiction),
+  );
+};
 const resolve = (input: AccountInput) => resolveAt(owner, input);
 
 const rejection = (run: () => unknown): AccountInputEvidenceError => {

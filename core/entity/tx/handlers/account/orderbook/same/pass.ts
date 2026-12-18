@@ -41,7 +41,7 @@ export type SameOrderbookProcessInput = {
   ext: OrderbookExtState;
   sameAccountSwapOffers: SameJurisdictionWorkingOrderbookOffer[];
   tokenDecimals: ReadonlyMap<number, number>;
-  /** Tokens of the committed registry that carry a reference rate (`resolveTokenUsdAnchor`). */
+  /** Tokens with a reference row in the hub's committed config (`entityTokenUsdAnchors`). */
   anchoredTokenIds: ReadonlySet<number>;
   minTradeSize: bigint;
   swapTakerFeeBps: number;

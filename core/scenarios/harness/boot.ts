@@ -21,6 +21,8 @@ import {
   getLiveJAdapterEntries,
 } from '../../runtime/j-submit/live-jadapters';
 import { normalizeJurisdictionTokenRegistry } from '../../jurisdiction/machine/jurisdiction-runtime/token-registry';
+import { devCatalogUsdReferenceTokens, verifyUsdReferenceTokens } from '../../jurisdiction/machine/config/usd-reference-rate';
+import type { UsdReferenceToken } from '../../protocol/config/jurisdiction-config';
 
 export type { JAdapterMode };
 import { createTestEntityImportRuntimeTx } from '../../qa/entity-creation-fixture';
@@ -651,6 +653,8 @@ export async function bindScenarioJReplica(
   env: RuntimeReplica,
   replica: JReplica,
   adapter: JAdapter,
+  /** Rows of a stack whose tokens the scenario listed itself; absent means the adapter's own development deploy. */
+  signedReferenceTokens?: readonly UsdReferenceToken[],
 ): Promise<JReplica> {
   const chainId = Number(adapter.chainId);
   const confirmationDepth = adapter.getFinalityDepth?.();
@@ -671,6 +675,12 @@ export async function bindScenarioJReplica(
     entityRegistryDeploymentBlock: adapter.entityRegistryDeploymentBlock,
     contracts: { ...adapter.addresses },
     tokenRegistry,
+    // The scenario is the stand that deployed this stack. A deploy that listed
+    // nothing (`devGenesisTokens: 'none'`, a non-development chain) has no rows.
+    usdReferenceTokens: signedReferenceTokens
+      ? verifyUsdReferenceTokens(signedReferenceTokens, tokenRegistry)
+      : replica.usdReferenceTokens ??
+        (tokenRegistry.length === 0 ? [] : devCatalogUsdReferenceTokens({ chainId }, tokenRegistry)),
   });
   attachLiveJAdapter(env, replica.name, adapter);
   return replica;

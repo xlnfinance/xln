@@ -14,7 +14,7 @@ const validateJurisdictionConfig = (value: unknown, code: string): void => {
   const jurisdiction = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(jurisdiction, ['address', 'name', 'entityRegistryAddress', 'depositoryAddress'], [
     'chainId', 'blockTimeMs', 'registrationBlock', 'entityRegistryDeploymentBlock',
-    'accountDisputeFloorSeconds', 'rebalancePolicyUsd',
+    'accountDisputeFloorSeconds', 'rebalancePolicyUsd', 'usdReferenceTokens',
   ], `${code}_FIELDS`);
   for (const field of ['address', 'name', 'entityRegistryAddress', 'depositoryAddress']) {
     requireString(jurisdiction[field], `${code}_${field.toUpperCase()}`);
@@ -34,6 +34,19 @@ const validateJurisdictionConfig = (value: unknown, code: string): void => {
       if (typeof policy[field] !== 'number' || !Number.isFinite(policy[field])) throw new Error(`${code}_REBALANCE_${field}`);
     }
   }
+  if (jurisdiction['usdReferenceTokens'] !== undefined) {
+    validateUsdReferenceTokens(jurisdiction['usdReferenceTokens'], `${code}_USD_REFERENCE_TOKENS`);
+  }
+};
+
+export const validateUsdReferenceTokens = (value: unknown, code: string): void => {
+  requireArray(value, code).forEach((raw, index) => {
+    const row = requireBoundaryRecord(raw, `${code}_${index}`);
+    requireExactBoundaryKeys(row, ['asset', 'tokenId', 'address'], [], `${code}_${index}_FIELDS`);
+    requireString(row['asset'], `${code}_${index}_ASSET`);
+    requireBoundaryInteger(row['tokenId'], `${code}_${index}_ID`, 1);
+    requireString(row['address'], `${code}_${index}_ADDRESS`);
+  });
 };
 
 export const validateConsensusConfig = (value: unknown, code: string): void => {

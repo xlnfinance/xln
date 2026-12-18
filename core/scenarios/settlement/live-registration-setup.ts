@@ -9,7 +9,8 @@
  * The tokens are listed in the order 18, 6, 8 decimals on purpose. They take ids 2, 3
  * and 4, which the built-in development catalog uses for WETH (18 decimals), USDT
  * (6 decimals) and TRX. Ids 2 and 3 therefore match that table in both id and
- * decimals: only the committed registry can tell these tokens from the catalog assets.
+ * decimals, and the token at id 2 also calls itself WETH: only a reference row
+ * that pins the contract address tells these tokens from the catalog assets.
  */
 
 import { ethers } from 'ethers';
@@ -55,7 +56,9 @@ export type LiveToken = Readonly<{ tokenId: number; address: string; symbol: str
 type TokenSpec = Readonly<{ symbol: string; name: string; decimals: number }>;
 
 const NEW_TOKENS = [
-  { symbol: 'LRC', name: 'Live Registered C', decimals: 18 },
+  // The counterexample for the USD anchor: a stranger's contract that calls itself
+  // WETH, has WETH's 18 decimals and lands on id 2, the catalog slot of WETH.
+  { symbol: 'WETH', name: 'Wrapped Ether', decimals: 18 },
   { symbol: 'LRA', name: 'Live Registered A', decimals: 6 },
   { symbol: 'LRB', name: 'Live Registered B', decimals: 8 },
 ] as const satisfies readonly TokenSpec[];
@@ -135,7 +138,10 @@ const bootProductionGenesis = async (
     contractAddress: await stablecoin.getAddress(),
     externalTokenId: 0n,
   }, foundationKey);
-  await bindScenarioJReplica(env, createJReplica(env, JURISDICTION, jadapter.addresses.depository), jadapter);
+  // The stack's signed configuration pins one reference asset: this contract is USDT.
+  await bindScenarioJReplica(env, createJReplica(env, JURISDICTION, jadapter.addresses.depository), jadapter, [
+    { asset: 'USDT', tokenId: GENESIS_STABLECOIN.tokenId, address: await stablecoin.getAddress() },
+  ]);
   jadapter.startWatching(env);
   const genesis = committedRegistry(env);
   assert(

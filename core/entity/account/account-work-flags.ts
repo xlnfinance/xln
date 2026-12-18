@@ -1,6 +1,6 @@
 import { asTokenId } from '../../protocol/units';
 import { getDefaultRebalancePolicy } from '../../account/config/defaults';
-import { resolveTokenUsdAnchor } from '../../jurisdiction/machine/config/usd-reference-rate';
+import { hasTokenUsdRate, requireCatalogAnchor } from '../../jurisdiction/machine/config/usd-reference-rate';
 import type { EntityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { hasPendingSettlementTransition } from '../../account/tx/handlers/settlement/transition';
 import { deriveDelta } from '../../account/utils';
@@ -69,7 +69,8 @@ export const accountNeedsRebalanceTick = (
     || hasWithdrawalWork(ownerEntityId, counterpartyId, account, anchorOf);
 };
 
-const catalogSlotAnchor: EntityTokenUsdAnchors = tokenId => resolveTokenUsdAnchor(undefined, tokenId);
+const catalogSlotAnchor: EntityTokenUsdAnchors = tokenId =>
+  hasTokenUsdRate(tokenId) ? requireCatalogAnchor(tokenId) : { kind: 'unanchored', tokenId };
 
 /**
  * Deterministic projection of one committed Account leaf.
@@ -88,8 +89,10 @@ export const classifyAccountWork = (
   if (account.mempool.length > 0) mask |= ACCOUNT_WORK_QUEUED;
   if (account.pendingFrame) mask |= ACCOUNT_WORK_PENDING;
   // The flag also decides certified rebalance kicks, so it stays wider than accountNeedsRebalanceTick.
-  // A leaf projection has no jurisdiction registry in reach: it takes the catalog row for the
-  // token id, a superset of the anchored tokens. Tick and handler then decide by the registry.
+  // A leaf projection has no Entity config in reach, so it indexes by the catalog row of the
+  // token id. This only selects which Accounts the tick looks at; the tick and the handler
+  // decide by the committed reference rows. It covers every row today (each sits on a catalog
+  // slot with the same decimals and rate); a row outside the catalog would not be indexed.
   if ([...account.state.requestedRebalance.values()].some(amount => amount > 0n)
     || hasWithdrawalWork(ownerEntityId, counterpartyId, account, catalogSlotAnchor)) mask |= ACCOUNT_WORK_REBALANCE;
   return mask as AccountWorkMask;

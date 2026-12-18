@@ -1,3 +1,4 @@
+import { catalogUsdReferenceTokens } from '../../helpers/j-replica';
 import { expect, test } from 'bun:test';
 
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
@@ -23,6 +24,7 @@ const jurisdiction: JurisdictionConfig = {
   chainId: 31337,
   depositoryAddress: `0x${'11'.repeat(20)}`,
   entityRegistryAddress: `0x${'22'.repeat(20)}`,
+  usdReferenceTokens: catalogUsdReferenceTokens,
 };
 
 const makeHubState = (frozenTimestamp: number, lastSubmittedAt: number): EntityState => ({
@@ -373,7 +375,7 @@ const runWithDeadChain = async (batch: Partial<JBatch>, request: boolean, second
   const broadcasts: { second: number; batch: JBatch }[] = [];
   for (let second = 1; second <= seconds; second += 1) {
     const now = start + second * 1_000;
-    if (collectDueScheduledWakeJobs(state, now, true, new Map()).length === 0) continue;
+    if (collectDueScheduledWakeJobs(state, now, true).length === 0) continue;
     wakes += 1;
     state.timestamp = now;
     const replica = { entityId, signerId, mempool: [], isProposer: true, state } as unknown as EntityReplica;
@@ -435,7 +437,7 @@ test('a leftover request wakes the hub only while a tick can still move it', () 
     state.jBatchState = undefined;
     state.accounts = state.accounts.updated(userId, account);
     state.crontabState = initCrontab();
-    return collectDueScheduledWakeJobs(state, 1_000_000, true, new Map()).length > 0;
+    return collectDueScheduledWakeJobs(state, 1_000_000, true).length > 0;
   };
   expect(wakes('active', 0), 'an open request is work').toBe(true);
   expect(wakes('active', 5), 'a submitted request waits for the chain').toBe(false);
