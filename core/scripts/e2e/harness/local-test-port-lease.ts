@@ -58,7 +58,7 @@ export const readUsableCores = (): number => {
  * Share of the usable cores the lanes may load, in percent. The default is for a
  * workstation that stays in use during a run (owner rule, 2026-12-18: under ~70 % load);
  * a dedicated test host sets XLN_LOCAL_TEST_LOAD_PERCENT=100. A host with no idle core
- * starves stack bootstrap into its timeouts. An invalid setting throws: no silent fallback.
+ * starves stack bootstrap into its timeouts. An invalid setting throws; nothing is assumed in its place.
  */
 export const localTestLoadPercent = (env: NodeJS.ProcessEnv = process.env): number => {
   const raw = env['XLN_LOCAL_TEST_LOAD_PERCENT'];

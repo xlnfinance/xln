@@ -27,7 +27,7 @@ test('one full stack per two cores of 70 % of the host, between two lanes and th
   }
 });
 
-test('the load share is a validated host setting: 70 % by default, never a silent fallback', () => {
+test('the load share is a validated host setting: 70 % by default, and an invalid value throws', () => {
   const percent = (value: string) => localTestLoadPercent({ XLN_LOCAL_TEST_LOAD_PERCENT: value });
   expect(localTestLoadPercent({})).toBe(70);
   expect(['10', '70', '100'].map(percent)).toEqual([10, 70, 100]);
