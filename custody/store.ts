@@ -425,7 +425,8 @@ export class CustodyStore {
       .query<{ id: string; reason: string; event: string; created: number }, []>(
         `SELECT event_key AS id, 'DEPOSIT_OWNER_MISSING' AS reason, created_at AS created, json_object(
            'tokenId', token_id, 'amountMinor', amount_minor, 'description', description,
-           'fromEntityId', from_entity_id, 'hashlock', hashlock, 'reserve', json(reserve_transfer)) AS event
+           'attributionHanko', attribution_hanko, 'fromEntityId', from_entity_id,
+           'hashlock', hashlock, 'reserve', json(reserve_transfer)) AS event
          FROM deposits WHERE credited = 0 AND user_id IS NULL ORDER BY created_at, event_key`,
       )
       .all();
@@ -946,6 +947,14 @@ export class CustodyStore {
         startedAtMs: row.started_at_ms,
         credited: row.credited === 1,
       }));
+  }
+
+  maxCreditSeq(userId: string): number {
+    return this.db
+      .query<{ seq: number }, [string]>(
+        'SELECT coalesce(max(credit_seq), 0) AS seq FROM deposits WHERE user_id = ?',
+      )
+      .get(userId)!.seq;
   }
 
   incoming(userId: string, after: number) {

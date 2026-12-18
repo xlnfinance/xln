@@ -6,6 +6,9 @@ export function incomingStream(req: Request, store: CustodyStore, session: Sessi
   if (!/^(0|[1-9][0-9]*)$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))
     return new Response('INVALID_DEPOSIT_CURSOR', { status: 400 });
   let after = Number(cursor);
+  // A saved position above this owner's highest credit comes from a reset or wiped ledger;
+  // silently streaming from `after` would skip the first credits.
+  if (after > store.maxCreditSeq(session.userId)) return new Response('STALE_DEPOSIT_CURSOR', { status: 409 });
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {

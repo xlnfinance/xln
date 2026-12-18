@@ -63,3 +63,26 @@ test('incoming SSE delivers late credits, resumes by Last-Event-ID and stops on 
     store.close();
   }
 }, 9_000);
+
+test('incoming SSE returns 409 when Last-Event-ID or after exceeds the owner credit sequence', async () => {
+  const store = new CustodyStore(':memory:');
+  try {
+    const session = store.openWalletSession('0x' + '43'.repeat(20), 'owner');
+    const url = (after: string) => new URL(`/api/incoming?after=${after}`, 'http://localhost');
+    expect(incomingStream(new Request(url('1')), store, session).status).toBe(409);
+    expect(
+      incomingStream(new Request(url('0'), { headers: { 'Last-Event-ID': '5' } }), store, session).status,
+    ).toBe(409);
+    const first = await reserveDepositFixture(session.userId, 'r2r', 12n);
+    recordReserveTransfer(store, first.transfer);
+    expect(assignSignedReserve(store, first.deposit)).toBe(true);
+    const atHead = incomingStream(new Request(url('0'), { headers: { 'Last-Event-ID': '1' } }), store, session);
+    expect(atHead.status).toBe(200);
+    await atHead.body?.cancel();
+    expect(
+      incomingStream(new Request(url('0'), { headers: { 'Last-Event-ID': '2' } }), store, session).status,
+    ).toBe(409);
+  } finally {
+    store.close();
+  }
+});

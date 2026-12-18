@@ -50,8 +50,8 @@ export function assignSignedReserve(store: CustodyStore, deposit: VerifiedReserv
   return store.db
     .transaction(() => {
       const existing = store.db
-        .query<{ user_id: string | null; description: string }, [string, string]>(
-          'SELECT user_id, description FROM deposits WHERE event_key=? AND reserve_transfer=?',
+        .query<{ user_id: string | null; description: string; attribution_hanko: string | null }, [string, string]>(
+          'SELECT user_id, description, attribution_hanko FROM deposits WHERE event_key=? AND reserve_transfer=?',
         )
         .get(eventKey, transferRecord(deposit));
       if (!existing) throw new Error('CUSTODY_RESERVE_NOT_RECORDED');
@@ -60,12 +60,20 @@ export function assignSignedReserve(store: CustodyStore, deposit: VerifiedReserv
           throw new Error('CUSTODY_RESERVE_ALREADY_ASSIGNED');
         return false;
       }
-      if (!store.userExists(userId)) throw new Error('UNKNOWN_OWNER');
-      store.db.run('UPDATE deposits SET description=?,attribution_hanko=? WHERE event_key=?', [
-        description,
-        hanko,
-        eventKey,
-      ]);
+      if (
+        existing.attribution_hanko !== null &&
+        (existing.attribution_hanko !== hanko || existing.description !== description)
+      )
+        throw new Error('CUSTODY_RESERVE_ALREADY_ASSIGNED');
+      // Persist the verified payer intent before the owner check so operators
+      // see who the transfer was tagged for even if that account does not exist yet.
+      if (existing.attribution_hanko === null)
+        store.db.run('UPDATE deposits SET description=?,attribution_hanko=? WHERE event_key=?', [
+          description,
+          hanko,
+          eventKey,
+        ]);
+      if (!store.userExists(userId)) return false;
       store.assignDeposit(eventKey, userId);
       return true;
     })

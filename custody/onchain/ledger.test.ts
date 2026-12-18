@@ -98,3 +98,29 @@ test('one owner stream resumes across delayed tags, replays, concurrent owners a
     store.close();
   }
 });
+
+test('assignSignedReserve persists a verified tag for an unknown user before crediting later', async () => {
+  const store = new CustodyStore(':memory:');
+  try {
+    const unknownUser = 'usr_pending_signup';
+    const { transfer, deposit, sign, context } = await reserveDepositFixture(unknownUser, 'r2r', 11n);
+    recordReserveTransfer(store, transfer);
+    expect(assignSignedReserve(store, deposit)).toBe(false);
+    expect(store.getBalanceAmount(unknownUser, 2)).toBe(0n);
+    const [pending] = store.unassignedDeposits();
+    expect(JSON.parse(pending!.event)).toMatchObject({
+      description: deposit.description,
+      attributionHanko: deposit.hanko,
+    });
+    const conflicting = await verifyReserveAttribution(transfer, await sign(`other | uid:${unknownUser}`), context);
+    expect(() => assignSignedReserve(store, conflicting)).toThrow('ALREADY_ASSIGNED');
+    expect(assignSignedReserve(store, deposit)).toBe(false);
+
+    store.createSession('late-signup', unknownUser);
+    expect(assignSignedReserve(store, deposit)).toBe(true);
+    expect(store.getBalanceAmount(unknownUser, 2)).toBe(transfer.amountMinor);
+    expect(store.unassignedDeposits()).toEqual([]);
+  } finally {
+    store.close();
+  }
+});
