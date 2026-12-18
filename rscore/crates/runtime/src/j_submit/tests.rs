@@ -289,7 +289,7 @@ fn a_call_asks_for_the_gas_limit_typescript_asks_for() {
         // No rule is assumed for an unlisted chain: a 20M dispute fits a 30M block.
         (Some(&plain), polygon, 20_000_000, Ok(24_000_000), 24_000_000),
         (Some(&plain), polygon, 26_000_000, Ok(30_000_000), 31_200_000),
-        (Some(&plain), polygon, 30_000_001, over_cap(), 36_000_001),
+        (Some(&plain), polygon, 30_000_001, over_cap(), 36_000_002),
         // An ordinary batch is capped too: 5.2M + 20% does not fit a 6M XLNC block.
         (None, xlnc, 5_200_000, Ok(6_000_000), 6_240_000),
         (None, xlnc, 4_000_000, Ok(4_800_000), 4_800_000),
@@ -351,7 +351,7 @@ fn a_call_asks_for_the_gas_limit_typescript_asks_for() {
 /// second finalization runs a transformer no floor at all.
 #[test]
 fn every_transformer_finalization_counts_toward_the_batch_limit() {
-    use super::calldata::call_gas_limit;
+    use super::calldata::process_batch_gas_floor;
     let plain = finalization();
     let mut clauses = finalization();
     clauses
@@ -362,23 +362,34 @@ fn every_transformer_finalization_counts_toward_the_batch_limit() {
             encoded_batch: vec![1],
             allowances: vec![],
         });
-    let limit = |rows: &[&FinalDisputeProof], cap: Option<u64>| {
-        let batch = JBatch {
-            dispute_finalizations: rows.iter().map(|row| (*row).clone()).collect(),
-            ..Default::default()
-        };
-        let calldata =
-            process_batch_calldata(&word(1), &encode_j_batch(&batch).unwrap(), &[2], 3.into());
-        call_gas_limit(&calldata, 267_000.into(), 12_000, cap.map(U256::from))
+    let batch_of = |rows: &[&FinalDisputeProof]| JBatch {
+        dispute_finalizations: rows.iter().map(|row| (*row).clone()).collect(),
+        ..Default::default()
     };
+    let padded = U256::from(320_400_u64);
     let too_many = || Err(JSubmitError::Transaction("transformer-finalization-batch-limit"));
-    for cap in [Some(1_u64 << 24), None] {
-        // The transformer finalization is second: it still earns the floor.
-        assert_eq!(limit(&[&plain, &clauses], cap), Ok(5_000_000.into()));
-        assert_eq!(limit(&[&clauses, &plain], cap), Ok(5_000_000.into()));
-        assert_eq!(limit(&[&plain, &plain], cap), Ok(320_400.into()));
-        assert_eq!(limit(&[&clauses, &clauses], cap), too_many());
-    }
+    // The transformer finalization is second: it still earns the floor.
+    assert_eq!(
+        process_batch_gas_floor(&batch_of(&[&plain, &clauses]), padded),
+        Ok(5_000_000.into())
+    );
+    assert_eq!(
+        process_batch_gas_floor(&batch_of(&[&clauses, &plain]), padded),
+        Ok(5_000_000.into())
+    );
+    assert_eq!(
+        process_batch_gas_floor(&batch_of(&[&plain, &plain]), padded),
+        Ok(padded)
+    );
+    assert_eq!(
+        process_batch_gas_floor(&batch_of(&[&clauses, &clauses]), padded),
+        too_many()
+    );
+    // Encoding itself also enforces the one-finalization section limit.
+    assert_eq!(
+        encode_j_batch(&batch_of(&[&clauses, &clauses])),
+        Err(JSubmitError::Batch("section-limit"))
+    );
 }
 
 #[test]

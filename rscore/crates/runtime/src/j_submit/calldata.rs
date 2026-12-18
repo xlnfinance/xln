@@ -114,6 +114,23 @@ pub(super) fn transaction_gas_cap(
     Ok(block_gas_limit.min(published.into()))
 }
 
+/// TS `processBatchGasFloor`: every finalization that runs a transformer
+/// counts, and two of them cannot share one transaction.
+pub(super) fn process_batch_gas_floor(batch: &JBatch, padded: U256) -> Result<U256, JSubmitError> {
+    let transformer_finalizations = batch
+        .dispute_finalizations
+        .iter()
+        .filter(|row| !row.final_proofbody.transformers.is_empty())
+        .count();
+    match transformer_finalizations {
+        0 => Ok(padded),
+        1 => Ok(padded.max(CLAUSE_FINALIZATION_GAS.into())),
+        _ => Err(JSubmitError::Transaction(
+            "transformer-finalization-batch-limit",
+        )),
+    }
+}
+
 /// TS `gasLimitWithinCap` with the floor of `processBatchGasFloor`.
 /// Invariant: estimate <= gas limit <= cap. Headroom and the clause floor are
 /// margins above the estimate, so clamping them to the cap is safe. An
@@ -139,23 +156,8 @@ pub(super) fn call_gas_limit(
         .map(|v| v / U256::from(10_000_u32))
         .ok_or(JSubmitError::Transaction("gas-overflow"))?;
     let wanted = if calldata.starts_with(&dispute_call_selectors()[0]) {
-        // TS `processBatchGasFloor`: every finalization that runs a transformer
-        // counts, and two of them cannot share one transaction.
         let batch = decode_process_batch_calldata(calldata)?.3;
-        let transformer_finalizations = batch
-            .dispute_finalizations
-            .iter()
-            .filter(|row| !row.final_proofbody.transformers.is_empty())
-            .count();
-        match transformer_finalizations {
-            0 => padded,
-            1 => padded.max(CLAUSE_FINALIZATION_GAS.into()),
-            _ => {
-                return Err(JSubmitError::Transaction(
-                    "transformer-finalization-batch-limit",
-                ));
-            }
-        }
+        process_batch_gas_floor(&batch, padded)?
     } else {
         padded
     };
