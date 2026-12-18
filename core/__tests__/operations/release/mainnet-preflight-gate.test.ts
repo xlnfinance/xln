@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 
-import { assertSoakSourceUnchanged, computeCodeFingerprint } from '../../../scripts/release/run-soak-gate';
+import { assertSoakSourceUnchanged, computeCodeFingerprint, soakBudgetMs } from '../../../scripts/release/run-soak-gate';
 import { bindHealthToCandidate } from '../../../scripts/release/candidate-health-binding';
 import { MAINNET_GATE } from '../../../scripts/release/mainnet-gate-constants';
 
@@ -168,6 +168,22 @@ test('mainnet preflight opts into one-hour soak and bounded radapter scale evide
   );
   expect(MAINNET_GATE.soakMinutes).toBe(60);
   expect(MAINNET_GATE.regressionThresholdPct).toBe(20);
+});
+
+test('the soak never ends a CI gate that is still inside its own step budgets', () => {
+  const plan = spawnSync(process.execPath, ['core/scripts/release/run-release-gate.ts', '--profile=ci', '--plan'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+  const gateBudgetMs = [...plan.stdout.matchAll(/^ +timeoutMs=(\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0);
+  // Measured 2531 s on the 8-core gate host, 2026-12-18.
+  expect(gateBudgetMs).toBeGreaterThan(2_531_000);
+  const soakMs = soakBudgetMs('release', MAINNET_GATE.soakMinutes);
+  expect(soakMs).toBe(MAINNET_GATE.soakMinutes * 60_000 + gateBudgetMs);
+  const soak = buildMainnetPreflightSteps({ gitHead, includeSoak: true, includeScale: false }).at(-1)!;
+  expect(soak.category).toBe('soak');
+  expect(soak.timeoutMs).toBe(soakMs);
 });
 
 test('mainnet preflight arg parser supports dry-run reports and explicit heavy gates', () => {

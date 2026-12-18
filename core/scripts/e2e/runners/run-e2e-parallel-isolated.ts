@@ -32,7 +32,6 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { availableParallelism } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { scheduler } from 'node:timers/promises';
@@ -62,6 +61,8 @@ import {
   assertLocalTestPortsFree,
   LOCAL_TEST_PORT_POOL_VERSION,
   LOCAL_TEST_STACK_BASES,
+  localTestLaneCount,
+  readUsableCores,
   type LocalTestPortLease,
 } from '../harness/local-test-port-lease';
 import {
@@ -412,8 +413,6 @@ export const parsePlaywrightFilesFlag = (raw: string): string[] => {
 const parseArgs = (): CliArgs => {
   const args = process.argv.slice(2);
   const longMode = process.env['E2E_LONG'] === '1';
-  const cpu = Math.max(1, availableParallelism());
-  const defaultShards = Math.max(2, Math.min(16, Math.floor(cpu / 2)));
   const getFlag = (name: string): string | undefined => {
     const prefix = `--${name}=`;
     const eq = args.find(a => a.startsWith(prefix));
@@ -427,7 +426,7 @@ const parseArgs = (): CliArgs => {
   };
   const hasFlag = (name: string): boolean => args.includes(`--${name}`);
 
-  const shardsRaw = Number(getFlag('shards') || String(defaultShards));
+  const shardsRaw = Number(getFlag('shards') || String(localTestLaneCount(readUsableCores())));
   if (args.some(arg => arg === '--base-port' || arg.startsWith('--base-port='))) {
     throw new Error('E2E_BASE_PORT_OVERRIDE_FORBIDDEN');
   }
@@ -519,7 +518,7 @@ export const ISOLATED_E2E_RUNNER_USAGE = [
   '  --all                         Include every E2E spec',
   '',
   'Isolation:',
-  '  --shards=<count>              Isolated stack count',
+  '  --shards=<count>              Isolated stack count (default: one per two usable cores, 2..16)',
   '  Ports are leased automatically from machine-wide isolated slots.',
   '  --workers-per-shard=<count>   Playwright workers per stack',
   '  --strict-browser-health       Fail on unapproved browser/runtime incidents',

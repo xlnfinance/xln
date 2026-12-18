@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { appendFileSync, existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { runGateSteps, type GateStepResult } from './gate-child-process';
 import { gateDurationTable, gateFailureAnnotation, parseGateShard, shardGateUnits, type GateShard } from './gate-ci';
 
@@ -25,6 +26,9 @@ type StepResult = GateStepResult<GateStep>;
 // A failing test prints its location and assertion at the end of the step's output.
 const FAILURE_OUTPUT_CHARS = 200_000;
 
+// The soak and the launch gates import this plan's budget from any working directory.
+const REPO_ROOT = join(import.meta.dir, '..', '..', '..');
+
 // Cross-j and hash-ladder tests are a release family, not a hand-maintained
 // sample. Discovering the family makes every new edge-case suite enter the
 // release gate automatically; a static list previously left nine financial
@@ -37,7 +41,7 @@ const isCrossJRuntimeCoreTest = (name: string): boolean =>
     name.includes('pull-registry'));
 
 const collectCrossJRuntimeCoreTests = (directory: string): string[] =>
-  readdirSync(directory, { withFileTypes: true })
+  readdirSync(join(REPO_ROOT, directory), { withFileTypes: true })
     .sort((left, right) => left.name.localeCompare(right.name))
     .flatMap(entry => {
       const path = `${directory}/${entry.name}`;
@@ -113,7 +117,7 @@ const RUNTIME_CORE_TESTS = [
   'native/__tests__/watchtower-recovery-flow.test.ts',
 ]
   .map(path => {
-    if (!existsSync(path)) throw new Error(`RELEASE_GATE_TEST_MISSING:${path}`);
+    if (!existsSync(join(REPO_ROOT, path))) throw new Error(`RELEASE_GATE_TEST_MISSING:${path}`);
     return path;
   })
   .join(' ');
@@ -325,6 +329,10 @@ const profileUnits: Record<GateProfile, GateStep[][]> = {
   release: [releasePreE2eSteps, ...walletE2eUnits],
 };
 
+/** The longest a profile may run before one of its own step watchdogs has fired. */
+export const gateBudgetMs = (profile: GateProfile): number =>
+  profileUnits[profile].flat().reduce((sum, step) => sum + step.timeoutMs, 0);
+
 function parseProfile(): GateProfile {
   const args = process.argv.slice(2);
   const explicit =
@@ -434,7 +442,7 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch(error => {
+if (import.meta.main) main().catch(error => {
   console.error('Release gate runner failed:', error instanceof Error ? error.stack || error.message : String(error));
   process.exit(1);
 });

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { safeStringify } from '../../../protocol/serialization';
 import { runGateSteps } from '../../../scripts/release/gate-child-process';
+import { soakBudgetMs } from '../../../scripts/release/run-soak-gate';
 
 import {
   buildCappedTestnetGateSteps,
@@ -63,6 +64,7 @@ test('capped testnet policy rejects operator-only cap claims and weak exceptions
 test('capped testnet gate includes agreed one-hour soak unless explicitly skipped', () => {
   const full = buildCappedTestnetGateSteps(validPolicy(), { skipSoak: false });
   expect(full.map(step => step.command)).toContain('bun core/scripts/release/run-soak-gate.ts --profile=release --minutes=60');
+  expect(full.at(-1)!.timeoutMs).toBe(soakBudgetMs('release', 60));
 
   const preflight = buildCappedTestnetGateSteps(validPolicy(), { skipSoak: true });
   expect(preflight.some(step => step.command.includes('--minutes=60'))).toBe(false);

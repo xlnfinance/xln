@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -32,6 +33,36 @@ export const LOCAL_TEST_STACK_BASES = Object.freeze([
   20_280,
   20_300,
 ] as const);
+
+/** Cores this process may use: the tightest cgroup v2 `cpu.max` quota above it, else the host count. */
+export const usableCores = (hostCores: number, cpuMaxFiles: readonly string[]): number =>
+  cpuMaxFiles.reduce((cores, text) => {
+    // `<quota> <period>` in microseconds; an unlimited group reads `max <period>`.
+    const [quota, period] = text.trim().split(/\s+/).map(Number);
+    return quota! > 0 && period! > 0 ? Math.min(cores, quota! / period!) : cores;
+  }, hostCores);
+
+export const readUsableCores = (): number => {
+  if (process.platform !== 'linux') return availableParallelism();
+  const own = /^0::\/(.*)$/m.exec(readFileSync('/proc/self/cgroup', 'utf8'))?.[1] ?? '';
+  const groups = own.split('/').filter(Boolean);
+  const files = groups
+    .map((_, depth) => groups.slice(0, depth + 1).join('/'))
+    .concat('')
+    .map(group => `/sys/fs/cgroup/${group}/cpu.max`)
+    .filter(file => existsSync(file));
+  return usableCores(availableParallelism(), files.map(file => readFileSync(file, 'utf8')));
+};
+
+/**
+ * One full stack per two usable cores, the ratio the pool was sized for. An
+ * 8-core gate host shared with the live testnet stack (2026-12-18) took 60-150 s
+ * to bring a stand up at sixteen lanes and ran into the 300 s stack timeout; at
+ * six lanes one test still hit PERSISTENCE_DRAIN_TIMEOUT.
+ */
+export const localTestLaneCount = (cores: number): number =>
+  Math.max(2, Math.min(LOCAL_TEST_STACK_BASES.length, Math.floor(cores / 2)));
+
 const LOCAL_TEST_STACK_GUARD_OFFSET = 19;
 const HLT_LANE_BLOCK_PORTS = 4_096;
 const HLT_LANE_BLOCK_COUNT = 10;
