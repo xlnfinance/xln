@@ -1774,26 +1774,34 @@ test(
       global.__xlnH2TransitionProbe = { samples, timer: setInterval(sample, 10) };
     });
 
-    // The wallet reads H2's token catalog every 3 s and stops when it sees the connection drop
-    // (App replaces the Shell). Only the read already on its way when H2 dies can be refused; a
-    // second one, or one after the replacement, would mean it asks a runtime it knows is down.
-    const refused = 'net::ERR_CONNECTION_REFUSED';
-    const tokensUrl = new URL('/api/tokens', h2Endpoint.wsUrl.replace(/^ws/, 'http'));
+    // While H2 is its runtime the wallet reads H2's token catalog and then its wallet snapshot over
+    // HTTP, again 3 s after each answer, until it sees the connection drop (App replaces the Shell).
+    // The kill can catch one such read. Chromium ends a request H2 never answered with
+    // ERR_EMPTY_RESPONSE or ERR_CONNECTION_RESET, and one that needs a new connection, as a first
+    // attempt or as its own retry after the kept socket died, with ERR_CONNECTION_REFUSED. A second
+    // failed read would mean the wallet keeps asking a runtime it knows is down.
+    const h2Http = h2Endpoint.wsUrl.replace(/^ws/, 'http');
+    const tokensUrl = new URL('/api/tokens', h2Http);
     tokensUrl.searchParams.set('entityId', String(hubs.h2).toLowerCase());
-    let h2Down = true;
-    const refusedTokenReads: Array<'down' | 'up'> = [];
+    const walletReads = [
+      { method: 'GET', url: tokensUrl.href },
+      { method: 'POST', url: new URL('/api/external-wallet/snapshot', h2Http).href },
+    ];
+    const killed = 'net::ERR_(?:CONNECTION_REFUSED|CONNECTION_RESET|EMPTY_RESPONSE)';
+    const killedRead = new RegExp(`^${killed}$`);
+    let failedWalletReads = 0;
     page.on('requestfailed', request => {
-      if (request.url() !== tokensUrl.href || request.failure()?.errorText !== refused) return;
-      refusedTokenReads.push(h2Down ? 'down' : 'up');
+      const read = walletReads.some(({ method, url }) => request.method() === method && request.url() === url);
+      if (read && killedRead.test(request.failure()?.errorText ?? '')) failedWalletReads += 1;
     });
+    for (const read of walletReads) {
+      allowBrowserIssue({ type: 'requestfailed', severity: 'error', ...read, message: killedRead });
+    }
     allowBrowserIssue({
-      type: 'requestfailed',
+      type: 'console',
       severity: 'error',
-      method: 'GET',
-      url: tokensUrl.href,
-      message: refused,
+      message: new RegExp(`^Failed to load resource: ${killed}$`),
     });
-    allowBrowserIssue({ type: 'console', severity: 'error', message: `Failed to load resource: ${refused}` });
     process.kill(oldPid, 'SIGKILL');
 
     await expect
@@ -1885,7 +1893,6 @@ test(
         online: true,
         systemOk: true,
       });
-    h2Down = false;
 
     await expect
       .poll(
@@ -1916,7 +1923,6 @@ test(
     await expect(gate).toBeHidden();
     await draftCreditLine();
     await expect(submit).toBeEnabled();
-    expect([[], ['down']]).toContainEqual(refusedTokenReads);
     const restoredHeight = await page.evaluate(() =>
       Number(
         (window as Window & { __xln?: { adapter: () => RuntimeAdapterInspection | null } }).__xln?.adapter()
@@ -1957,5 +1963,6 @@ test(
       body: Buffer.from(JSON.stringify({ before: beforePersisted, restored: restoredPersisted }, null, 2)),
       contentType: 'application/json',
     });
+    expect(failedWalletReads).toBeLessThanOrEqual(1);
   },
 );
