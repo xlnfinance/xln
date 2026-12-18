@@ -96,6 +96,16 @@ export function acceptProtectionReceipt(
   return receipt;
 }
 
+const MAX_PAIR_FLOOR_CONCURRENCY = 16;
+
+const isMapLike = (value: unknown): value is ReadonlyMap<unknown, unknown> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const candidate = value as Partial<ReadonlyMap<unknown, unknown>> & { size?: unknown };
+  return typeof candidate.keys === 'function'
+    && typeof candidate.get === 'function'
+    && typeof candidate.size === 'number';
+};
+
 /** Resolve entities with fail-closed `watchtowerMinSequence` check for every configured registry. */
 export async function resolveProtectedEntities(
   env: RuntimeReplica,
@@ -123,23 +133,37 @@ export async function resolveProtectedEntities(
           entity.entityId,
           fetchFn,
         );
-        const pairResults = await Promise.allSettled(
-          [...entity.entityState.accounts.keys()].map(async rawCounterpartyId => {
-            const counterpartyId = String(rawCounterpartyId).trim().toLowerCase();
-            const pairSeq = await readOnchainWatchtowerPairMinSequence(
-              entity.rpcUrl,
-              entityRegistry,
-              entity.entityId,
-              counterpartyId,
-              fetchFn,
-            );
-            return [counterpartyId, pairSeq] as const;
-          }),
-        );
+        const accounts = entity.entityState.accounts;
+        const counterpartyIds = isMapLike(accounts)
+          ? [...accounts.keys()].map(rawCounterpartyId => String(rawCounterpartyId).trim().toLowerCase())
+          : [];
         const watchtowerPairMinSequences: Record<string, number> = {};
-        for (const result of pairResults) {
-          if (result.status === 'fulfilled' && result.value[1] > 0) {
-            watchtowerPairMinSequences[result.value[0]] = result.value[1];
+        for (let i = 0; i < counterpartyIds.length; i += MAX_PAIR_FLOOR_CONCURRENCY) {
+          const chunk = counterpartyIds.slice(i, i + MAX_PAIR_FLOOR_CONCURRENCY);
+          const pairResults = await Promise.allSettled(
+            chunk.map(async counterpartyId => {
+              const pairSeq = await readOnchainWatchtowerPairMinSequence(
+                entity.rpcUrl,
+                entityRegistry,
+                entity.entityId,
+                counterpartyId,
+                fetchFn,
+              );
+              return [counterpartyId, pairSeq] as const;
+            }),
+          );
+          for (let j = 0; j < pairResults.length; j += 1) {
+            const result = pairResults[j];
+            if (!result) continue;
+            if (result.status === 'fulfilled') {
+              if (result.value[1] > 0) {
+                watchtowerPairMinSequences[result.value[0]] = result.value[1];
+              }
+            } else {
+              const counterpartyId = chunk[j] ?? 'unknown';
+              const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
+              errors.push(`${entity.entityId}:${counterpartyId}:${reason}`);
+            }
           }
         }
         entities.push({

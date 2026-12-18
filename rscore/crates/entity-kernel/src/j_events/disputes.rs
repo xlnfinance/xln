@@ -136,6 +136,7 @@ impl RetiredOps {
 fn retire_ops(
     state: &mut EntityStateSlice,
     keep_sent: bool,
+    scrub_recovery: bool,
     mut scrub: impl FnMut(&mut JBatch, bool) -> Result<usize, JBatchError>,
 ) -> Result<RetiredOps, EntityKernelError> {
     let mut retired = RetiredOps::default();
@@ -146,10 +147,12 @@ fn retire_ops(
         scrub(batch, sealed).map_err(|error| invalid(error.to_string()))
     };
     retired.draft = scrub(&mut j_state.batch, false)?;
-    for batch in &mut j_state.recovery_batches {
-        retired.draft += scrub(batch, false)?;
+    if scrub_recovery {
+        for batch in &mut j_state.recovery_batches {
+            retired.draft += scrub(batch, false)?;
+        }
+        crate::j_batch::prune_empty_recovery_batches(j_state);
     }
-    crate::j_batch::prune_empty_recovery_batches(j_state);
     if !keep_sent && let Some(sent) = j_state.sent_batch.as_ref() {
         let mut remainder = sent.batch.clone();
         retired.sent = scrub(&mut remainder, true)?;
@@ -692,7 +695,7 @@ fn retire_started_ops(
             });
     let known_accounts = state.known_accounts.clone();
     let mut dropped_deposits = Vec::new();
-    let retired = retire_ops(state, is_our_start, |batch, _| {
+    let retired = retire_ops(state, is_our_start, true, |batch, _| {
         Ok(scrub_dispute_starts_for_counterparty(batch, &peer)
             + scrub_counter_disputes_for_active_start(batch, &peer, &initial_hash)
             + scrub_settlement_ops_for_counterparty(
@@ -874,7 +877,7 @@ pub(super) fn apply_counter_dispute_registered(
     )?;
     queue_source_claims(state, context, &counterparty, &body, &view)?;
     let peer = hex_word(&counterparty, "COUNTER_DISPUTE_COUNTERPARTY")?;
-    let retired = retire_ops(state, false, |batch, sealed| {
+    let retired = retire_ops(state, false, false, |batch, sealed| {
         scrub_counter_disputes_superseded_by_observed(
             batch,
             &peer,
@@ -1126,7 +1129,7 @@ fn retire_finalized_ops(
     )?;
     let own_batch_will_ack = we_are_finalizer
         && sent_batch_owns_finality_ack(state, peer, initial_hash, event.batch_nonce);
-    let retired = retire_ops(state, own_batch_will_ack, |batch, _| {
+    let retired = retire_ops(state, own_batch_will_ack, true, |batch, _| {
         Ok(scrub_dispute_finalizations_for_counterparty(batch, &peer)
             + scrub_counter_disputes_for_counterparty(batch, &peer)
             + scrub_source_registrations_for_counterparty(batch, &peer)

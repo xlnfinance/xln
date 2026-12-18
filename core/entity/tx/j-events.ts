@@ -1203,6 +1203,7 @@ const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): v
   }
   const nonce = requireBoundaryUint(data.nonce, 'COUNTER_DISPUTE_NONCE_INVALID');
   const proofbodyHash = String(data.proofbodyHash || '').toLowerCase();
+  const hadFinalizeQueued = Boolean(resolved.account.activeDispute?.finalizeQueued);
   const selected = selectObservedCounterDispute(
     context,
     resolved,
@@ -1238,7 +1239,7 @@ const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): v
     data.proposerIsLeft,
     proofbodyHash,
   );
-  if (!selected.account.activeDispute?.finalizeQueued || removedQueued > 0) {
+  if (!hadFinalizeQueued || removedQueued > 0) {
     armDisputeDeadline(context.newState, resolved.counterpartyId, 1);
   }
   if (removedQueued > 0) {

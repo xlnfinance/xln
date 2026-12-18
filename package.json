@@ -347,6 +347,7 @@
     "@noble/ciphers": "^2.4.0",
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
+    "@noble/post-quantum": "^0.8.0",
     "@noble/secp256k1": "^3.2.0",
     "@node-rs/argon2": "^2.2.2",
     "@x402/core": "2.28.0",

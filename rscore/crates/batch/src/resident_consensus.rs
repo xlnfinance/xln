@@ -663,6 +663,7 @@ pub struct ResidentAccountDisputeView {
 /// a later fill cannot apply before it (TS `buildPendingSwapFills`).
 fn pending_swap_fills<'a>(
     state: &xln_rscore_engine::AccountState,
+    owner_is_left: bool,
     txs: impl Iterator<Item = &'a AccountTx>,
 ) -> BTreeMap<String, (BigInt, BigInt)> {
     let zero = BigInt::from(0);
@@ -679,18 +680,23 @@ fn pending_swap_fills<'a>(
         else {
             continue;
         };
+        if fills.contains_key(offer_id) {
+            continue;
+        }
         let Some(offer) = state.swap_offer(offer_id) else {
             continue;
         };
-        if fills.contains_key(offer_id) {
+        if offer.cross_jurisdiction().is_some() || offer.maker_is_left() == owner_is_left {
             continue;
         }
         let (max_give, max_want) = (offer.quantized_give(), offer.quantized_want());
         let (give, want) = match (execution_give_amount, execution_want_amount) {
-            (Some(give), Some(_)) if give > max_give => continue,
+            (Some(give), Some(want)) if give <= &zero || want <= &zero || give > max_give => {
+                continue;
+            }
             // The signed offer caps what the peer allowed to leave.
             (Some(give), Some(want)) => (give.clone(), want.min(max_want).clone()),
-            _ if *fill_ratio > u32::from(u16::MAX) => continue,
+            _ if *fill_ratio == 0 || *fill_ratio > u32::from(u16::MAX) => continue,
             _ => (
                 max_give * fill_ratio / &full,
                 (max_want * fill_ratio + &full - 1) / &full,
@@ -1767,8 +1773,11 @@ impl ResidentConsensusEngine {
                             .map(|lock| lock.hashlock().as_str().to_string())
                             .collect();
                         let pending = account.pending().map(|pending| &pending.frame.txs);
+                        let owner_is_left =
+                            replica.owner_side() == xln_rscore_engine::Side::Left;
                         let pending_swap_fills = pending_swap_fills(
                             state,
+                            owner_is_left,
                             pending.into_iter().flatten().chain(account.mempool()),
                         );
                         let clause_evaluator = replica.clause_evaluator().copied();

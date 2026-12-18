@@ -188,6 +188,18 @@ fn validate_proof_body(value: &ProofBody) -> Result<(), StateError> {
     {
         return Err(j_error("PROOF_TOKEN_ID_NEGATIVE"));
     }
+    let token_count = BigInt::from(value.token_ids.len());
+    for clause in &value.transformers {
+        let mut seen_indices = BTreeSet::new();
+        for allowance in &clause.allowances {
+            if allowance.delta_index.sign() == Sign::Minus || allowance.delta_index >= token_count {
+                return Err(j_error("PROOF_ALLOWANCE_INDEX_INVALID"));
+            }
+            if !seen_indices.insert(&allowance.delta_index) {
+                return Err(j_error("PROOF_ALLOWANCE_INDEX_DUPLICATE"));
+            }
+        }
+    }
     Ok(())
 }
 

@@ -24,6 +24,8 @@ import {
 
 export type { LastResortTowerAppointmentUpload };
 
+const MAX_PAIR_FLOOR_CONCURRENCY = 16;
+
 /**
  * Vault-side adapter for the canonical last-resort appointment builder.
  *
@@ -87,22 +89,38 @@ export async function collectWatchedEntities(
         fetchFn,
       );
       if (minSeq > 0) watchtowerMinSequence = minSeq;
-      const pairResults = await Promise.allSettled(
-        [...replica.state.accounts.keys()].map(async rawCounterpartyId => {
-          const counterpartyId = String(rawCounterpartyId).trim().toLowerCase();
-          const pairSeq = await readOnchainWatchtowerPairMinSequence(
-            rpcUrl,
-            entityRegistryAddress,
-            entityId,
-            counterpartyId,
-            fetchFn,
-          );
-          return [counterpartyId, pairSeq] as const;
-        }),
+      const counterpartyIds = [...replica.state.accounts.keys()].map(rawCounterpartyId =>
+        String(rawCounterpartyId).trim().toLowerCase(),
       );
-      for (const result of pairResults) {
-        if (result.status === 'fulfilled' && result.value[1] > 0) {
-          watchtowerPairMinSequences[result.value[0]] = result.value[1];
+      for (let i = 0; i < counterpartyIds.length; i += MAX_PAIR_FLOOR_CONCURRENCY) {
+        const chunk = counterpartyIds.slice(i, i + MAX_PAIR_FLOOR_CONCURRENCY);
+        const pairResults = await Promise.allSettled(
+          chunk.map(async counterpartyId => {
+            const pairSeq = await readOnchainWatchtowerPairMinSequence(
+              rpcUrl,
+              entityRegistryAddress,
+              entityId,
+              counterpartyId,
+              fetchFn,
+            );
+            return [counterpartyId, pairSeq] as const;
+          }),
+        );
+        for (let j = 0; j < pairResults.length; j += 1) {
+          const result = pairResults[j];
+          if (!result) continue;
+          if (result.status === 'fulfilled') {
+            if (result.value[1] > 0) {
+              watchtowerPairMinSequences[result.value[0]] = result.value[1];
+            }
+          } else {
+            const counterpartyId = chunk[j] ?? 'unknown';
+            failures.push({
+              entityId,
+              counterpartyId,
+              error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+            });
+          }
         }
       }
     } catch (error) {

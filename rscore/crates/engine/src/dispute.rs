@@ -11,6 +11,8 @@
 //! `Depository`: ABI words, `payment → swap → pull` clause order, allowances
 //! ascending by delta index.
 
+use std::collections::BTreeSet;
+
 use num_bigint::{BigInt, Sign};
 use sha3::{Digest, Keccak256};
 
@@ -852,9 +854,16 @@ fn encode_proof_body(body: &DisputeProofBody) -> Result<Vec<u8>, StateError> {
     for clause_value in &body.transformers {
         let batch = &clause_value.encoded_batch;
         let allowances = &clause_value.allowances;
+        let mut seen_indices = BTreeSet::new();
         let mut allowance_bytes = Vec::new();
         allowance_bytes.extend_from_slice(&word_from_u64(allowances.len() as u64));
         for allowance in allowances {
+            if allowance.delta_index >= body.token_ids.len() {
+                return Err(StateError::DisputeProof("allowanceIndexRange".into()));
+            }
+            if !seen_indices.insert(allowance.delta_index) {
+                return Err(StateError::DisputeProof("allowanceIndexDuplicate".into()));
+            }
             allowance_bytes.extend_from_slice(&word_from_u64(allowance.delta_index as u64));
             allowance_bytes.extend_from_slice(&word_from_uint(
                 &allowance.right_allowance,

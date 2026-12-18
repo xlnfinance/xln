@@ -38,6 +38,13 @@ import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-upda
 
 type FinalizeTx = Extract<EntityTx, { type: 'disputeFinalize' }>;
 
+const finalizeRetryDelayMs = (nowMs: number, timeoutSec: number): number => {
+  if (timeoutSec <= 0) return 1_000;
+  const timeoutMs = unixSToUnixMsClamped(toUnixS(timeoutSec));
+  if (nowMs < timeoutMs) return 1_000;
+  return Math.min(30_000, Math.max(1_000, Math.floor((nowMs - timeoutMs) / 2) + 1_000));
+};
+
 /**
  * Timing gate mirrors Account.sol:
  * - no Payments or Pulls: the non-starter may immediately accept the state
@@ -93,9 +100,11 @@ const resolveFinalizeSubmitNotBefore = (
     && selection.shouldUseCounterProof
     && activeDispute.selectedCounterNonce === undefined
   ) {
+    const nowMs = toUnixMs(Number(state.timestamp ?? 0));
+    const retryDelayMs = finalizeRetryDelayMs(nowMs, timeoutSec);
     if (state.crontabState) scheduleHook(state.crontabState, {
       id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
-      triggerAt: toUnixMs(Number(state.timestamp ?? 0) + 1000),
+      triggerAt: toUnixMs(nowMs + retryDelayMs),
       type: 'dispute_deadline',
       data: { accountId: counterpartyId },
     });

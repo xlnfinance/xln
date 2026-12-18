@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toQuantity } from 'ethers';
-import { loadCount } from './load';
+import { isTransientRpcError, loadCall, loadCount, rpcWithFailover } from './load';
 import { saveMarker } from './catch-up';
 import { BLOCK_PERIOD_SECONDS, fullNodeArgs, GAS_LIMIT, OBSERVER } from '../network';
 import {
@@ -132,15 +132,15 @@ describe('XLNC synthetic catch-up invariants', () => {
     expect(() => dayInterval(head, { ...day, timestamp: day.timestamp - 1 })).toThrow('SHORT_CHAIN_TIME');
   });
 
-  test('a smoke run, sparse blocks or an ordinary daily cycle cannot certify a full gas day', () => {
-    const full = { blocks: DAY_BLOCKS, emptyBlocks: 0, meanGasUsedRatio: 1 };
+  test('a smoke run, sparse blocks or an ordinary daily cycle cannot certify a day at the gas target', () => {
+    const full = { blocks: DAY_BLOCKS, emptyBlocks: 0, meanGasUsedRatio: 0.5 };
     expect(coverage('anchor', undefined).dailyWindow).toBe(false);
     expect(coverage('smoke', full).dailyWindow).toBe(false);
-    expect(coverage('cycle', full)).toEqual({ dailyWindow: true, fullDay: false, fullGasDay: false });
-    expect(coverage('day', { ...full, blocks: DAY_BLOCKS - 1 }).fullGasDay).toBe(false);
-    expect(coverage('day', { ...full, emptyBlocks: 1 }).fullGasDay).toBe(false);
-    expect(coverage('day', { ...full, meanGasUsedRatio: 0.99 }).fullGasDay).toBe(false);
-    expect(coverage('day', full).fullGasDay).toBe(true);
+    expect(coverage('cycle', full)).toEqual({ dailyWindow: true, fullDay: false, targetGasDay: false });
+    expect(coverage('day', { ...full, blocks: DAY_BLOCKS - 1 }).targetGasDay).toBe(false);
+    expect(coverage('day', { ...full, emptyBlocks: 1 }).targetGasDay).toBe(false);
+    expect(coverage('day', { ...full, meanGasUsedRatio: 0.499 }).targetGasDay).toBe(false);
+    expect(coverage('day', full).targetGasDay).toBe(true);
   });
 
   test('a marker cannot advance on timeout, invalid input or a smoke restart', () => {
@@ -187,4 +187,71 @@ test('a load run requires an explicit bounded block count', () => {
   expect(loadCount('3000')).toBe(3000);
   for (const input of [undefined, '', '-1', '0', '01', '1.2', '3e2', '3001', '10000'])
     expect(() => loadCount(input)).toThrow('LOAD_BLOCKS_OUT_OF_RANGE');
+});
+
+test('the load call is sized to exactly the gas target or the gas limit', () => {
+  const gas = (rounds: number, zeroBytes: number) => 21000 + 3 + 1399 + 2 + rounds * (66 + 6 * 375) + 4 * zeroBytes;
+  expect(gas(2149, 128)).toBe(5_000_000);
+  expect(gas(4308, 67)).toBe(10_000_000);
+  expect(loadCall(5_000_000)).toMatchObject({ code: '0x6108655b612ee05f205f5260019003806003575000', data: '0x' + '00'.repeat(128) });
+  expect(loadCall(10_000_000)).toMatchObject({ code: '0x6110d45b612ee05f205f5260019003806003575000', data: '0x' + '00'.repeat(67) });
+  expect(() => loadCall(5_000_001)).toThrow('LOAD_GAS_NOT_EXACT');
+});
+
+test('transient RPC errors fail over round-robin across validators with bounded exponential backoff', async () => {
+  const seen: number[] = [];
+  const waits: number[] = [];
+  const refused = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:19451'), { code: 'ECONNREFUSED' });
+  const reset = () => new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+  const timedOut = () => new DOMException('aborted', 'TimeoutError');
+  const errors = [refused(), reset(), timedOut(), refused(), refused()];
+
+  expect(isTransientRpcError(refused())).toBe(true);
+  expect(isTransientRpcError(reset())).toBe(true);
+  expect(isTransientRpcError(timedOut())).toBe(true);
+  expect(isTransientRpcError(new Error('XLNC_RPC_eth_getBlockByNumber_19451'))).toBe(false);
+
+  const result = await rpcWithFailover('eth_blockNumber', [], {
+    ports: [19451, 19452, 19453, 19454],
+    call: async port => {
+      seen.push(port);
+      const err = errors.shift();
+      if (err) throw err;
+      return '0x10';
+    },
+    sleep: async ms => {
+      waits.push(ms);
+    },
+  });
+  expect(result).toBe('0x10');
+  expect(seen).toEqual([19451, 19452, 19453, 19454, 19451, 19452]);
+  expect(waits).toEqual([500, 1000, 2000, 4000, 8000]);
+
+  const fatalWaits: number[] = [];
+  await expect(
+    rpcWithFailover('eth_blockNumber', [], {
+      ports: [19451, 19452],
+      call: async () => {
+        throw new Error('XLNC_RPC_eth_blockNumber_19451');
+      },
+      sleep: async ms => {
+        fatalWaits.push(ms);
+      },
+    }),
+  ).rejects.toThrow('XLNC_RPC_eth_blockNumber_19451');
+  expect(fatalWaits).toEqual([]);
+
+  const exhaustedPorts: number[] = [];
+  await expect(
+    rpcWithFailover('eth_blockNumber', [], {
+      ports: [19451, 19452, 19453, 19454],
+      maxRetries: 2,
+      call: async port => {
+        exhaustedPorts.push(port);
+        throw refused();
+      },
+      sleep: async () => {},
+    }),
+  ).rejects.toThrow('ECONNREFUSED');
+  expect(exhaustedPorts).toEqual([19451, 19452, 19453]);
 });

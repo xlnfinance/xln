@@ -908,7 +908,7 @@ export class BrowserVMProvider {
 
     if (result.execResult.exceptionError) {
       const errObj = result.execResult.exceptionError;
-      const errStr = errObj?.error || JSON.stringify(errObj);
+      const errStr = errObj?.error || safeStringify(errObj);
       // Log revert events before they are discarded by the failed transaction.
       if (result.execResult.logs && result.execResult.logs.length > 0) {
         console.log('[BrowserVM] Events before revert:', result.execResult.logs.length);
@@ -1321,7 +1321,7 @@ export class BrowserVMProvider {
     console.log(`  hash: ${hash}`);
     console.log(`  accountKey: ${accountKey} (${(accountKey.length - 2) / 2} bytes)`);
     console.log(`  nonce: ${jNonce}`);
-    console.log(`  diffs: ${JSON.stringify(diffs.map(d => ({ tokenId: d.tokenId, leftDiff: d.leftDiff.toString(), rightDiff: d.rightDiff.toString(), collateralDiff: d.collateralDiff.toString(), ondeltaDiff: d.ondeltaDiff.toString() })))}`);
+    console.log(`  diffs: ${safeStringify(diffs.map(d => ({ tokenId: d.tokenId, leftDiff: d.leftDiff.toString(), rightDiff: d.rightDiff.toString(), collateralDiff: d.collateralDiff.toString(), ondeltaDiff: d.ondeltaDiff.toString() })))}`);
 
     const counterpartyWallet = this.getSigningWallet(counterpartyEntityId);
     const hankoEncoded = buildSingleSignerHanko(counterpartyEntityId, hash, counterpartyWallet.privateKey);

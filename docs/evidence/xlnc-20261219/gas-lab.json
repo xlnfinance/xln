@@ -1,0 +1,112 @@
+{
+  "baseFee": {
+    "after20QuietBlocksWei": "168842269877205",
+    "beforeBurstWei": "1294",
+    "everyHeaderMatchesEip1559": true,
+    "firstFullBlockWei": "1133",
+    "lastFullBlockWei": "1897473206953575"
+  },
+  "blockGasLimit": 10000000,
+  "blockGasTarget": 5000000,
+  "blockPeriodSeconds": 1,
+  "burst": {
+    "first": 107,
+    "fullBlocks": 240,
+    "last": 346
+  },
+  "catchUp": {
+    "fromBlock": 33,
+    "gas": 2400057692,
+    "importFromBlock": 48,
+    "importGas": 2400000000,
+    "importMgasPerSecond": 44.777790216052836,
+    "importMs": 53598,
+    "toBlock": 366,
+    "wallMgasPerSecond": 36.54835980995309,
+    "wallMs": 65668
+  },
+  "chainId": 391337,
+  "footprint": {
+    "javaOptions": "-Xms128m -Xmx768m -XX:ActiveProcessorCount=2",
+    "validatorDatabaseBytes": 1786908,
+    "validatorRssKib": 376816
+  },
+  "fullBlockHeader": {
+    "baseFeePerGas": "0x6bdbde878a667",
+    "difficulty": "0x1",
+    "extraData": "0xf90144a0000000000000000000000000000000000000000000626573752032352e392e30f854940efeca133fa16e2946dcc47cf4c63baecf1a382a946a953b1c99d58cd60927b9bd95f7a97f13e16a0194745e6519f12c9f3d7077fe0ee46bd50d5423623894b641fcf468e4e7ff16c38c34e8c4715bb03edd93c080f8c9b841fda09174ccc42987d81aecec9a32cbac322b7e79227741160a3e9de86fa8345c3d641d3ad848552b3ea0b8dde804cfd5ed6c1f902b8c88c3e1f00e36267561d801b8419374e48872cc4382c1231f5633df3d7c0ad3620feebfd913323a9d54f16f49e26be168e90ef3fed6dc0198972adb6076b30ab101153c4955d19be2428aefb5d801b8415fecc4702c0898798c468de4281d857becaa45a9c24125d10e04bc2a9791005d4c8412297faaa2ea1d767e9d473c04603605e0d25cd07dfa227d4f00afbee20901",
+    "gasLimit": "0x989680",
+    "gasUsed": "0x989680",
+    "hash": "0xc328f7eae32deade361495bbc6eccedc331e0a15d4bd99ae7cee22ae98f05ec8",
+    "logsBloom": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "miner": "0x6a953b1c99d58cd60927b9bd95f7a97f13e16a01",
+    "mixHash": "0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365",
+    "nonce": "0x0000000000000000",
+    "number": "0x15a",
+    "parentHash": "0xe9dd9316fef154213cbc7ff8eb0d52158b2c02c5db5da3c29f1870f1c86a83b6",
+    "receiptsRoot": "0x8c2a04783496445d7eb1dca5ae38f9dec046310edd4d7250956f2ef5086f6569",
+    "sha3Uncles": "0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347",
+    "size": "0x40e",
+    "stateRoot": "0x36a35ea23bd120a7ced0f9022903b813e615d04b2c82cb66df8fb3ddd8a59396",
+    "timestamp": "0x6b259771",
+    "totalDifficulty": "0x15b",
+    "transactions": [
+      "0x38c81a9fe77bdfce1887b9ed97d1c153225baf73d5f3f2f20e6c47af53e719bc"
+    ],
+    "transactionsRoot": "0xee163ac20deb6ccc343d9927920b6ef475f5a25644020e15a9fd40ee61797c07",
+    "uncles": []
+  },
+  "kind": "xlnc-gas-rules-lab",
+  "minPriorityFeeWei": 1000000000,
+  "qbftModuleSha256": "d572208c11d6a353670a8f048002e26f8b6c930f5f06c8ca749119a6aca36c20",
+  "rejection": {
+    "acceptedAgainAtBlock": 21,
+    "blocksWhileDeviating": 12,
+    "deviatingTarget": 10500000,
+    "proposedGasLimit": 10009764,
+    "proposersWhileDeviating": 3,
+    "refusalsLogged": 4
+  },
+  "stack": [
+    {
+      "gasUsed": 5223637,
+      "percentOfBlock": 52.2,
+      "unit": "Account"
+    },
+    {
+      "gasUsed": 1856469,
+      "percentOfBlock": 18.6,
+      "unit": "HankoVerifier"
+    },
+    {
+      "gasUsed": 5648142,
+      "percentOfBlock": 56.5,
+      "unit": "EntityRegistry"
+    },
+    {
+      "gasUsed": 1907291,
+      "percentOfBlock": 19.1,
+      "unit": "ClauseEvaluator"
+    },
+    {
+      "gasUsed": 1634567,
+      "percentOfBlock": 16.3,
+      "unit": "DepositoryOps"
+    },
+    {
+      "gasUsed": 326764,
+      "percentOfBlock": 3.3,
+      "unit": "HashLadderRegistry"
+    },
+    {
+      "gasUsed": 5282674,
+      "percentOfBlock": 52.8,
+      "unit": "Depository"
+    },
+    {
+      "gasUsed": 94904,
+      "percentOfBlock": 0.9,
+      "unit": "bindShareDepository call"
+    }
+  ]
+}

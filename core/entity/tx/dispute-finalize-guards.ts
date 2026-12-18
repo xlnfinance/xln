@@ -231,8 +231,7 @@ export const dropRefusedOps = (
       + collateralToReserve.length - batch.collateralToReserve.length
       + settlements.length - batch.settlements.length;
   };
-  let dropped = drop(jBatchState.batch) + editRecoveryBatches(jBatchState, drop)
-    + droppedDeposits.length;
+  let dropped = drop(jBatchState.batch) + editRecoveryBatches(jBatchState, drop);
   if (jBatchState.sentBatch) {
     const remainingBatch = cloneJBatch(jBatchState.sentBatch.batch);
     const expiredSent = scrubExpiredCounterDisputes(remainingBatch, state);
@@ -241,6 +240,7 @@ export const dropRefusedOps = (
       supersedeSentBatch(jBatchState, remainingBatch);
     }
   }
+  dropped += droppedDeposits.length;
   releaseSubmittedDeposits(env, state, droppedDeposits);
   if (dropped > 0) addMessage(state, `❌ ${dropped} queued on-chain operation(s) dropped: the chain refuses them now`);
 };

@@ -125,8 +125,8 @@ export const buildStartedExitSwapArguments = (
         && giveToken !== undefined && wantToken !== undefined
         && item.offer.giveTokenId === Number(giveToken)
         && item.offer.wantTokenId === Number(wantToken)
-        && item.offer.giveAmount === giveAmount
-        && item.offer.wantAmount === wantAmount
+        && (item.offer.quantizedGive ?? item.offer.giveAmount) === giveAmount
+        && (item.offer.quantizedWant ?? item.offer.wantAmount) === wantAmount
       ));
       if (matchIndex >= 0) {
         used[matchIndex] = true;

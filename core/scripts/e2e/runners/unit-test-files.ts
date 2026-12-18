@@ -17,13 +17,34 @@ export const discoverUnitTestFiles = (
     .sort();
 };
 
-/** Tests per file from Bun's JUnit report: one entry for every time a file was run. */
-const reportedUnitTestFiles = (junitXml: string): Array<{ file: string; tests: number }> =>
+export interface UnitTestFileReport {
+  file: string;
+  tests: number;
+  seconds: number;
+}
+
+/** Tests and wall time per file from Bun's JUnit report: one entry for every time a file was run. */
+export const reportedUnitTestFiles = (junitXml: string): UnitTestFileReport[] =>
   // Bun writes one suite named after the file per run of that file; `describe` suites carry their own name.
-  Array.from(junitXml.matchAll(/<testsuite name="([^"]+)" file="\1" tests="(\d+)"/g), match => ({
-    file: match[1]!,
-    tests: Number(match[2]),
-  }));
+  Array.from(junitXml.matchAll(/<testsuite\s+([^>]+)>/g), match => {
+    const attrs = match[1]!;
+    const name = attrs.match(/\bname="([^"]+)"/)?.[1];
+    const file = attrs.match(/\bfile="([^"]+)"/)?.[1];
+    const tests = attrs.match(/\btests="(\d+)"/)?.[1];
+    if (!name || !file || name !== file || tests === undefined) return null;
+    const time = Number(attrs.match(/\btime="([0-9.eE+-]+)"/)?.[1] ?? '0');
+    return { file, tests: Number(tests), seconds: Number.isFinite(time) ? time : 0 };
+  }).filter((entry): entry is UnitTestFileReport => entry !== null);
+
+/** Top N slowest files combining JUnit file entries with optional beside-runner wall timings. */
+export const slowestUnitTestFiles = (
+  junitXml: string,
+  extra: readonly UnitTestFileReport[] = [],
+  limit = 10,
+): UnitTestFileReport[] =>
+  [...reportedUnitTestFiles(junitXml), ...extra]
+    .sort((left, right) => right.seconds - left.seconds || left.file.localeCompare(right.file))
+    .slice(0, limit);
 
 /**
  * Invariant: parallel workers run every discovered file exactly once. A file that a worker

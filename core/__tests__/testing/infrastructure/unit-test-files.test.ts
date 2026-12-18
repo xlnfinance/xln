@@ -4,11 +4,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { localTestLoadPercent, localUnitTestWorkerCount } from '../../../scripts/e2e/harness/local-test-port-lease';
-import { assertEveryUnitTestFileRanOnce, discoverUnitTestFiles } from '../../../scripts/e2e/runners/unit-test-files';
+import {
+  assertEveryUnitTestFileRanOnce,
+  discoverUnitTestFiles,
+  slowestUnitTestFiles,
+} from '../../../scripts/e2e/runners/unit-test-files';
 
-const suite = (file: string, tests: number): string =>
-  `<testsuite name="${file}" file="${file}" tests="${tests}" assertions="1" failures="0">` +
-  `<testsuite name="a describe block" file="${file}" line="3" tests="${tests}"></testsuite></testsuite>`;
+const suite = (file: string, tests: number, seconds?: number): string =>
+  `<testsuite name="${file}" file="${file}" tests="${tests}" assertions="1" failures="0"` +
+  (seconds === undefined ? '' : ` time="${seconds}"`) +
+  `><testsuite name="a describe block" file="${file}" line="3" tests="${tests}"></testsuite></testsuite>`;
 const report = (...suites: string[]): string => `<testsuites name="bun test">${suites.join('')}</testsuites>`;
 
 test('unit workers take one core each of the host load share, and at least one', () => {
@@ -62,4 +67,12 @@ test('a dropped, repeated or undiscovered file fails the run', () => {
     assertEveryUnitTestFileRanOnce(discovered, report(suite('a.test.ts', 5), suite('b.test.ts', 2), suite('c.test.ts', 1))),
   ).toThrow('UNIT_TEST_FILE_SET_MISMATCH:discovered=2:ran=3:missing=:repeated=:unlisted=c.test.ts');
   expect(() => assertEveryUnitTestFileRanOnce(discovered, '')).toThrow('missing=a.test.ts,b.test.ts');
+});
+
+test('slowest file summary ranks JUnit and beside-runner durations descending', () => {
+  const xml = report(suite('fast.test.ts', 3, 0.25), suite('slow.test.ts', 7, 12.5), suite('mid.test.ts', 4, 2.0));
+  expect(slowestUnitTestFiles(xml, [{ file: 'real-clock.test.ts', tests: 1, seconds: 42.1 }], 2)).toEqual([
+    { file: 'real-clock.test.ts', tests: 1, seconds: 42.1 },
+    { file: 'slow.test.ts', tests: 7, seconds: 12.5 },
+  ]);
 });

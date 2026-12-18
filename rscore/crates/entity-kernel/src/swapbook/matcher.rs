@@ -762,7 +762,7 @@ fn classify_maker(
         .cross_jurisdiction
         .as_ref()
         .and_then(|route| route.u64_field("expiresAt"))
-        .is_some_and(|expires_at| expires_at <= now_ms)
+        .is_some_and(|expires_at| expires_at > 0 && expires_at <= now_ms)
     {
         return Ok(MakerDisposition::Cancel);
     }
@@ -792,6 +792,9 @@ pub(super) fn validate_restored_state(state: &OrderbookState) -> Result<(), Enti
             ));
         }
         for order in book.orders.values() {
+            // Static restore has no wall clock; passing `now_ms = 0` skips expiry
+            // (`expires_at > 0 && expires_at <= 0` is always false) while still
+            // validating snapshot existence and canonical order dimensions.
             classify_maker(
                 &state.offers,
                 &state.resolving_offers,

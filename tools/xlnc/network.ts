@@ -31,8 +31,26 @@ export const P2P_PORTS = [29451, 29452, 29453, 29454, 29455] as const;
 export const BLOCK_PERIOD_SECONDS = 30;
 export const BESU_VERSION = 'besu/v25.9.0/';
 // Built from the two verified archives in ops/xlnc/client/build.sh. A stock Besu banner is identical.
-export const QBFT_MODULE_SHA256 = '341ed80718eda1a9d3d825e7ac344e79b31e327d500052e1a521b44fb53a02c3';
-export const BASE_FEE = 1_000_000_000;
+export const QBFT_MODULE_SHA256 = 'd572208c11d6a353670a8f048002e26f8b6c930f5f06c8ca749119a6aca36c20';
+// EIP-1559 as on Ethereum: the base fee holds when a block uses GAS_TARGET and moves by at most 1/8 per block.
+export const GAS_TARGET = GAS_LIMIT / 2;
+const BASE_FEE_CHANGE_DENOMINATOR = 8n;
+const GENESIS_BASE_FEE = 1_000_000_000;
+// Operator policy, not consensus: a validator only includes transactions that tip its block at least this much.
+export const MIN_PRIORITY_FEE = 1_000_000_000;
+
+/** The only base fee the client accepts for the child of a block with this fee and gas use. */
+export function nextBaseFee(parentBaseFee: bigint, parentGasUsed: number): bigint {
+  if (parentBaseFee < 0n || !Number.isSafeInteger(parentGasUsed) || parentGasUsed < 0 || parentGasUsed > GAS_LIMIT)
+    throw new Error('XLNC_BASE_FEE_PARENT_INVALID');
+  const target = BigInt(GAS_TARGET);
+  const used = BigInt(parentGasUsed);
+  if (used === target) return parentBaseFee;
+  const step = (delta: bigint) => (parentBaseFee * delta) / target / BASE_FEE_CHANGE_DENOMINATOR;
+  if (used < target) return parentBaseFee - step(target - used);
+  const rise = step(used - target);
+  return parentBaseFee + (rise > 1n ? rise : 1n);
+}
 export const GENESIS_BALANCE = 10n ** 24n;
 export const REQUEST_TIMEOUT_SECONDS = 2 * BLOCK_PERIOD_SECONDS;
 export type Profile = 'devnet' | 'smoke';
@@ -44,7 +62,6 @@ export function generatorConfig(deployer: string, profile: Profile) {
       config: {
         chainId: CHAIN_ID,
         londonBlock: 0,
-        fixedBaseFee: true,
         shanghaiTime: 0,
         cancunTime: 0,
         blobSchedule: { cancun: { target: 0, max: 0, baseFeeUpdateFraction: 3338477 } },
@@ -54,7 +71,7 @@ export function generatorConfig(deployer: string, profile: Profile) {
       timestamp: '0x0',
       gasLimit: toBeHex(GAS_LIMIT),
       difficulty: '0x1',
-      baseFeePerGas: toBeHex(BASE_FEE),
+      baseFeePerGas: toBeHex(GENESIS_BASE_FEE),
       mixHash: '0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365',
       coinbase: ZeroAddress,
       alloc: { [deployer.slice(2)]: { balance: toBeHex(GENESIS_BALANCE) } },
@@ -143,7 +160,8 @@ export function fullNodeArgs(root: string, index: NodeIndex): string[] {
     `--rpc-http-port=${RPC_PORTS[index]}`,
     '--rpc-http-api=ETH,NET,WEB3,ADMIN,QBFT',
     '--host-allowlist=localhost,127.0.0.1',
-    `--min-gas-price=${BASE_FEE}`,
+    '--min-gas-price=0',
+    `--min-priority-fee=${MIN_PRIORITY_FEE}`,
     '--logging=INFO',
   ];
 }

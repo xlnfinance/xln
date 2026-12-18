@@ -82,8 +82,8 @@ wait_blocks() {
               const blocks = await read("0x" + n.toString(16));
               if (!blocks.every(b => Number(b.number) === n && b.hash === blocks[0].hash &&
                   /^0x[a-f0-9]{64}$/i.test(b.hash) && (!parent || b.parentHash === parent) &&
-                  Number(b.gasLimit) === 6000000 && Number(b.gasUsed) === 6000000 &&
-                  b.transactions.length === 1)) throw Error("XLNC_WAIT_FULL_BLOCKS");
+                  Number(b.gasLimit) === 10000000 && Number(b.gasUsed) === 5000000 &&
+                  b.transactions.length === 1)) throw Error("XLNC_WAIT_TARGET_BLOCKS");
               parent = blocks[0].hash;
             }
           }
@@ -113,7 +113,7 @@ wait_blocks start 120
 # Eight sequential deployment receipts plus headroom for RPC and final checks.
 stage timeout -k 10 "$((15 * period))" bun --no-env-file ./deploy.js "$dir" >"$dir/deploy.log" 2>&1
 log "XLNC_LOAD_START"
-bun --no-env-file ./load.js "$dir" "$((25 * 3600 / period))" >"$dir/load.log" 2>&1 &
+bun --no-env-file ./load.js "$dir" "$((25 * 3600 / period))" target >"$dir/load.log" 2>&1 &
 loader=$!
 wait_blocks warm 180
 stage bun --no-env-file ./catch-up.js anchor "$dir" >"$dir/anchor.json"
@@ -123,8 +123,8 @@ if [[ $mode == smoke ]]; then
   stage bun --no-env-file ./catch-up.js smoke "$dir" >"$dir/smoke.json"
   stage bun --no-env-file -e '
     const r = await Bun.file(Bun.argv.at(-1)).json();
-    if (r.mode !== "smoke" || r.dailyWindow !== false || r.fullDay !== false || r.fullGasDay !== false ||
-      !(r.backlog > 0 && r.load.meanGasUsedRatio === 1 && r.elapsedMs > 0 && r.elapsedMs <= 600000))
+    if (r.mode !== "smoke" || r.dailyWindow !== false || r.fullDay !== false || r.targetGasDay !== false ||
+      !(r.backlog > 0 && r.load.meanGasUsedRatio === 0.5 && r.elapsedMs > 0 && r.elapsedMs <= 600000))
       throw Error("XLNC_SMOKE_INCOMPLETE");
     console.log(JSON.stringify(r));
   ' "$dir/smoke.json"
@@ -137,7 +137,7 @@ stage bun --no-env-file ./catch-up.js day "$dir" >"$dir/day.json"
 stage bun --no-env-file -e '
   const [period, file] = Bun.argv.slice(-2);
   const r = await Bun.file(file).json();
-  if (r.blockPeriodSeconds !== Number(period) || r.mode !== "day" || r.fullGasDay !== true || r.fullDay !== true ||
+  if (r.blockPeriodSeconds !== Number(period) || r.mode !== "day" || r.targetGasDay !== true || r.fullDay !== true ||
       !(r.backlog >= 86400 / r.blockPeriodSeconds && r.offlineMs >= 86400000 && r.elapsedMs > 0 && r.elapsedMs <= 600000))
     throw Error("XLNC_DAY_INCOMPLETE");
   console.log(JSON.stringify(r));

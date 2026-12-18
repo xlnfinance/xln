@@ -191,13 +191,42 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     HashLadderRegistration calldata registration,
     bytes calldata hankoData
   ) external nonReentrant {
-    if (!registration.targetRole) revert E1();
-    bytes32 digest = keccak256(abi.encode(
-      keccak256("XLN_TARGET_HASH_LADDER_REVEAL"), block.chainid, address(this), beneficiary, registration
-    ));
-    (bytes32 signerEntity, bool valid) = EntityRegistry(entityRegistry).verifyCurrentHankoSignature(hankoData, digest);
-    if (!valid || beneficiary == bytes32(0) || signerEntity != beneficiary) revert E4();
-    HashLadderRegistry.registerReveal(hashLadderReveals, beneficiary, registration);
+    _registerHashLadderReveal(beneficiary, registration, hankoData, true);
+  }
+
+  /// @notice Source witness publication has no processBatch nonce dependency.
+  /// @dev The source hub's current Hanko binds chain, Depository, ordered pair,
+  /// role and all witness bytes. Replay is safe because registry records are immutable.
+  function registerSourceHashLadderReveal(
+    bytes32 sourceHub,
+    HashLadderRegistration calldata registration,
+    bytes calldata hankoData
+  ) external nonReentrant {
+    _registerHashLadderReveal(sourceHub, registration, hankoData, false);
+  }
+
+  function _registerHashLadderReveal(
+    bytes32 entityId,
+    HashLadderRegistration calldata registration,
+    bytes calldata hankoData,
+    bool expectTargetRole
+  ) private {
+    DepositoryOps.verifyHashLadderReveal(entityId, registration, hankoData, entityRegistry, expectTargetRole);
+    HashLadderRegistry.registerReveal(hashLadderReveals, entityId, registration);
+  }
+
+  /// @notice Permissionless HTLC secret reveal without a processBatch nonce dependency.
+  /// @dev Knowing the preimage is its own authority; first-seen timestamp is sticky.
+  function revealSecret(bytes32 secret) external nonReentrant {
+    _recordSecretReveal(bytes32(uint256(uint160(msg.sender))), secret);
+  }
+
+  function _recordSecretReveal(bytes32 revealer, bytes32 secret) private {
+    bytes32 hashlock = keccak256(abi.encode(secret));
+    if (secretReveals[hashlock] == 0) {
+      secretReveals[hashlock] = block.timestamp;
+    }
+    emit SecretRevealed(hashlock, revealer, secret);
   }
 
   function getTokensLength() external view returns (uint) {
@@ -541,11 +570,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     for (uint i = 0; i < batch.revealSecrets.length; i++) {
       SecretReveal memory reveal = batch.revealSecrets[i];
       if (reveal.transformer != clauseEvaluator) revert E2();
-      bytes32 hashlock = keccak256(abi.encode(reveal.secret));
-      if (secretReveals[hashlock] == 0) {
-        secretReveals[hashlock] = block.timestamp;
-      }
-      emit SecretRevealed(hashlock, entityId, reveal.secret);
+      _recordSecretReveal(entityId, reveal.secret);
     }
 
     // Reveals are Sprites-like public evidence authenticated by this batch's
@@ -655,8 +680,15 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     _increaseReserve(targetEntity, tokenId, received);
   }
 
+  function _requireGovOutflowAllowed(bytes32 entity, uint256 tokenId) private view {
+    if (GovReserveCheckpoints.isGovShareToken(tokenId)) {
+      DepositoryOps.requireGovReserveOutflowAllowed(entity, tokenId, _tokens[tokenId], entityRegistry);
+    }
+  }
+
   function _reserveToExternalToken(bytes32 entity, ReserveToExternalToken memory params) private {
     if (params.amount == 0) revert E1();
+    _requireGovOutflowAllowed(entity, params.tokenId);
     _enforceDebts(entity, params.tokenId, DEBT_ENFORCEMENT_CHUNK);
 
     TokenMetadata storage meta = _tokens[params.tokenId];
@@ -672,6 +704,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   function _reserveToReserve(bytes32 entity, ReserveToReserve memory params) private {
     // Entity 0 can never sign; a transfer there burns reserves silently.
     if (params.receivingEntity == bytes32(0)) revert E7();
+    _requireGovOutflowAllowed(entity, params.tokenId);
     _enforceDebts(entity, params.tokenId, DEBT_ENFORCEMENT_CHUNK);
     _requireSpendable(entity, params.tokenId, params.amount);
     _decreaseReserve(entity, params.tokenId, params.amount);
@@ -704,6 +737,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     uint tokenId = params.tokenId;
     bytes32 receivingEntity = params.receivingEntity;
     if (receivingEntity == bytes32(0) || params.pairs.length == 0) revert E7();
+    _requireGovOutflowAllowed(entity, tokenId);
    
     // debts must be paid before any transfers from reserve 
     _enforceDebts(entity, tokenId, DEBT_ENFORCEMENT_CHUNK);
@@ -924,12 +958,15 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   ///      inflows and reputation up to this amount." Hubs must size credit by
   ///      that, not by any assumption of on-chain recourse.
   function _settleShortfall(bytes32 debtor, bytes32 creditor, uint256 tokenId, Uint512 memory amount) private {
-    _enforceDebts(debtor, tokenId, DEBT_ENFORCEMENT_CHUNK);
-    uint256 available = _spendableReserve(debtor, tokenId);
-    uint256 payAmount = WideMath.payableAmount(amount, available);
-    if (payAmount > 0) {
-      _decreaseReserve(debtor, tokenId, payAmount);
-      _increaseReserve(creditor, tokenId, payAmount);
+    uint256 payAmount = 0;
+    if (_reserves[debtor][tokenId] > 0) {
+      _enforceDebts(debtor, tokenId, DEBT_ENFORCEMENT_CHUNK);
+      uint256 available = _spendableReserve(debtor, tokenId);
+      payAmount = WideMath.payableAmount(amount, available);
+      if (payAmount > 0) {
+        _decreaseReserve(debtor, tokenId, payAmount);
+        _increaseReserve(creditor, tokenId, payAmount);
+      }
     }
 
     Uint512 memory remaining = WideMath.subtract(amount, payAmount);

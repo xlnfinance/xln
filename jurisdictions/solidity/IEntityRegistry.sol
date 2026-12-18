@@ -25,4 +25,13 @@ interface IEntityRegistry {
 
   /// @notice Unix expiry timestamp of a retired board still in its grace window (0 if not retired).
   function retiredBoardValidUntil(bytes32 entityId, bytes32 boardHash) external view returns (uint256);
+
+  /// @notice Historical Class A CONTROL ERC-1155 custody balance of an approved Depository at `timestamp`.
+  function depositoryControlBalanceAt(uint256 controlTokenId, address depository, uint48 timestamp)
+    external
+    view
+    returns (uint256);
+
+  /// @notice Fixed Class A CONTROL total supply for every registered entity.
+  function TOTAL_CONTROL_SUPPLY() external view returns (uint256);
 }

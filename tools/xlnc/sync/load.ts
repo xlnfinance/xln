@@ -3,12 +3,15 @@ import { join, resolve } from 'node:path';
 import { getCreateAddress, isHexString, keccak256, toQuantity, type Wallet } from 'ethers';
 import { safeParse, safeStringify } from '../../../core/protocol/serialization';
 import {
-  BASE_FEE,
   BLOCK_PERIOD_SECONDS,
   CHAIN_ID,
   GAS_LIMIT,
+  GAS_TARGET,
+  MIN_PRIORITY_FEE,
   QBFT_MODULE_SHA256,
+  nextBaseFee,
   RPC_PORTS,
+  VALIDATOR_INDEXES,
   readGenesis,
   readLocalSigner,
   localRpc,
@@ -16,15 +19,89 @@ import {
 import { fields, header, quantity, requireFact } from './catch-up-proof';
 
 // Cancun computation profile only. No storage writes, external calls or value transfers.
-// PUSH2 2581; loop: MSTORE(0, KECCAK256(0, 12000)); decrement; jump if nonzero; POP; STOP.
-// Intrinsic 21000 + PUSH2 3 + memory 1399 + 2581 * (66 + 6 * 375) + POP 2 = 6000000.
-const LOAD_CODE = '0x610a155b612ee05f205f5260019003806003575000';
-const INIT_CODE = '0x60158060095f395ff3' + LOAD_CODE.slice(2);
+// PUSH2 rounds; loop: MSTORE(0, KECCAK256(0, 12000)); decrement; jump if nonzero; POP; STOP.
+// Gas = intrinsic 21000 + PUSH2 3 + memory 1399 + POP 2 + rounds * (66 + 6 * 375) + 4 per zero calldata byte.
+const FIXED_GAS = 21000 + 3 + 1399 + 2;
+const ROUND_GAS = 66 + 6 * 375;
+/** A contract and calldata whose call uses exactly `gas`: 2149 rounds + 128 bytes for 5,000,000, 4308 + 67 for 10,000,000. */
+export function loadCall(gas: number) {
+  const rounds = Math.floor((gas - FIXED_GAS) / ROUND_GAS);
+  const rest = gas - FIXED_GAS - rounds * ROUND_GAS;
+  requireFact(rounds > 0 && rounds <= 0xffff && rest % 4 === 0, 'LOAD_GAS_NOT_EXACT');
+  const code = '0x61' + rounds.toString(16).padStart(4, '0') + '5b612ee05f205f5260019003806003575000';
+  return { code, initCode: '0x60158060095f395ff3' + code.slice(2), data: '0x' + '00'.repeat(rest / 4) };
+}
+const LOAD_PROFILES = { target: GAS_TARGET, limit: GAS_LIMIT } as const;
 const SETUP_NONCE = 8; // Seven CREATEs and bindShareDepository on a fresh local stack.
 const SETUP_GAS = 100_000;
 let stopping = false;
 
-const rpc = (method: string, params: unknown[]) => localRpc(RPC_PORTS[0], method, params);
+const VALIDATOR_RPC_PORTS: readonly number[] = VALIDATOR_INDEXES.map(index => RPC_PORTS[index]);
+const TRANSIENT_RPC_ERROR_CODES = new Set(['ECONNREFUSED', 'ConnectionRefused', 'ECONNRESET', 'ETIMEDOUT']);
+const RPC_MAX_RETRIES = 5;
+const RPC_INITIAL_BACKOFF_MS = 500;
+const RPC_MAX_BACKOFF_MS = 8_000;
+let rpcCursor = 0;
+
+/** Identify transient socket or timeout failures safe to retry on another validator RPC. */
+export function isTransientRpcError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'TimeoutError' || error.name === 'AbortError') return true;
+  if ('code' in error && typeof error.code === 'string' && TRANSIENT_RPC_ERROR_CODES.has(error.code)) return true;
+  const cause = 'cause' in error ? error.cause : undefined;
+  if (
+    cause &&
+    typeof cause === 'object' &&
+    'code' in cause &&
+    typeof cause.code === 'string' &&
+    TRANSIENT_RPC_ERROR_CODES.has(cause.code)
+  )
+    return true;
+  return /fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT/i.test(error.message);
+}
+
+/**
+ * Call a validator RPC with round-robin failover across configured ports and
+ * bounded exponential backoff (500ms -> 8s, up to 5 retries) on transient errors.
+ */
+export async function rpcWithFailover(
+  method: string,
+  params: unknown[],
+  options?: {
+    ports?: readonly number[];
+    call?: (port: number, method: string, params: unknown[]) => Promise<unknown>;
+    sleep?: (ms: number) => Promise<void>;
+    maxRetries?: number;
+    initialBackoffMs?: number;
+    maxBackoffMs?: number;
+  },
+): Promise<unknown> {
+  const ports = options?.ports ?? VALIDATOR_RPC_PORTS;
+  requireFact(ports.length > 0, 'LOAD_NO_RPC_PORTS');
+  const call = options?.call ?? localRpc;
+  const sleep = options?.sleep ?? (ms => Bun.sleep(ms));
+  const maxRetries = options?.maxRetries ?? RPC_MAX_RETRIES;
+  const initialBackoffMs = options?.initialBackoffMs ?? RPC_INITIAL_BACKOFF_MS;
+  const maxBackoffMs = options?.maxBackoffMs ?? RPC_MAX_BACKOFF_MS;
+  let lastError: unknown;
+  let cursor = options?.ports ? 0 : rpcCursor;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const port = ports[cursor % ports.length]!;
+    cursor = (cursor + 1) % ports.length;
+    if (!options?.ports) rpcCursor = cursor;
+    try {
+      return await call(port, method, params);
+    } catch (error) {
+      if (!isTransientRpcError(error) || attempt === maxRetries) throw error;
+      lastError = error;
+      const delayMs = Math.min(maxBackoffMs, initialBackoffMs * 2 ** attempt);
+      await sleep(delayMs);
+    }
+  }
+  throw lastError;
+}
+
+const rpc = (method: string, params: unknown[]) => rpcWithFailover(method, params);
 
 async function verifyStack(root: string) {
   const genesis = await readGenesis(root);
@@ -48,10 +125,7 @@ async function verifyStack(root: string) {
   const height = manifest['height'];
   requireFact(typeof height === 'number' && Number.isSafeInteger(height) && height > 0, 'LOAD_INVALID_HEIGHT');
   const stack = fields(await rpc('eth_getBlockByNumber', [toQuantity(height), false]));
-  requireFact(
-    header(stack).hash === manifest['hash'] && quantity(stack['baseFeePerGas']) === BASE_FEE,
-    'LOAD_STACK_MISMATCH',
-  );
+  requireFact(header(stack).hash === manifest['hash'], 'LOAD_STACK_MISMATCH');
   for (const tag of ['latest', 'pending']) {
     const nonce = quantity(await rpc('eth_getTransactionCount', [genesis.deployer, tag]));
     requireFact(nonce === SETUP_NONCE, 'LOAD_FRESH_STACK_REQUIRED');
@@ -72,43 +146,56 @@ async function receipt(hash: string) {
   throw new Error(`XLNC_LOAD_RECEIPT_TIMEOUT:${hash}`);
 }
 
-async function submit(wallet: Wallet, address: string, nonce: number) {
+const baseFee = (block: Record<string, unknown>) => {
+  const raw = block['baseFeePerGas'];
+  requireFact(isHexString(raw), 'LOAD_BASE_FEE');
+  return BigInt(raw);
+};
+
+async function submit(wallet: Wallet, address: string, nonce: number, gas: number) {
   const setup = nonce === SETUP_NONCE;
+  const call = loadCall(gas);
+  const tip = fields(await rpc('eth_getBlockByNumber', ['latest', false]));
   const signed = await wallet.signTransaction({
-    type: 0,
+    type: 2,
     chainId: CHAIN_ID,
     nonce,
-    gasPrice: BASE_FEE * 2,
+    // Twice the next base fee stays payable for five more full blocks.
+    maxFeePerGas: 2n * nextBaseFee(baseFee(tip), header(tip).gasUsed) + BigInt(MIN_PRIORITY_FEE),
+    maxPriorityFeePerGas: MIN_PRIORITY_FEE,
     value: 0,
-    ...(setup ? { data: INIT_CODE, gasLimit: SETUP_GAS } : { to: address, gasLimit: GAS_LIMIT }),
+    ...(setup ? { data: call.initCode, gasLimit: SETUP_GAS } : { to: address, data: call.data, gasLimit: gas }),
   });
   const hash = keccak256(signed);
   requireFact((await rpc('eth_sendRawTransaction', [signed])) === hash, 'LOAD_WRONG_TX_HASH');
   const mined = await receipt(hash);
-  const height = toQuantity(quantity(mined['blockNumber']));
+  const number = quantity(mined['blockNumber']);
+  const height = toQuantity(number);
   const block = fields(await rpc('eth_getBlockByNumber', [height, false]));
-  const tip = header(block);
+  const parent = fields(await rpc('eth_getBlockByNumber', [toQuantity(number - 1), false]));
+  const head = header(block);
   const txs = block['transactions'];
   requireFact(
     block['number'] === height &&
-      tip.hash === mined['blockHash'] &&
-      quantity(block['baseFeePerGas']) === BASE_FEE &&
+      head.hash === mined['blockHash'] &&
+      block['parentHash'] === header(parent).hash &&
+      baseFee(block) === nextBaseFee(baseFee(parent), header(parent).gasUsed) &&
       Array.isArray(txs) &&
       txs.length === 1 &&
       txs[0] === hash &&
-      quantity(mined['gasUsed']) === tip.gasUsed,
+      quantity(mined['gasUsed']) === head.gasUsed,
     'LOAD_BLOCK_MISMATCH',
   );
   if (setup) {
     requireFact(
-      tip.gasUsed < SETUP_GAS &&
+      head.gasUsed < SETUP_GAS &&
         isHexString(mined['contractAddress'], 20) &&
         mined['contractAddress'].toLowerCase() === address.toLowerCase() &&
-        (await rpc('eth_getCode', [address, height])) === LOAD_CODE,
+        (await rpc('eth_getCode', [address, height])) === call.code,
       'LOAD_CONTRACT_MISMATCH',
     );
-  } else requireFact(tip.gasUsed === GAS_LIMIT, 'LOAD_INCOMPLETE_BLOCK');
-  return { ...tip, parentHash: block['parentHash'], transactionHash: hash };
+  } else requireFact(head.gasUsed === gas, 'LOAD_INCOMPLETE_BLOCK');
+  return { ...head, baseFeePerGas: toQuantity(baseFee(block)), parentHash: block['parentHash'], transactionHash: hash };
 }
 
 // One day plus an hour for warm-up, both observer runs and the height wait.
@@ -118,7 +205,7 @@ export function loadCount(input: string | undefined) {
   return Number(input);
 }
 
-async function run(root: string, count: number) {
+async function run(root: string, count: number, gas: number) {
   const deployer = await verifyStack(root);
   const wallet = await readLocalSigner(root);
   requireFact(wallet.address === deployer, 'LOAD_WRONG_SIGNER');
@@ -126,11 +213,11 @@ async function run(root: string, count: number) {
   const address = getCreateAddress({ from: wallet.address, nonce: SETUP_NONCE });
   const log = await open(join(root, 'load.jsonl'), 'wx', 0o600);
   try {
-    let previous = await submit(wallet, address, SETUP_NONCE);
+    let previous = await submit(wallet, address, SETUP_NONCE, gas);
     await log.writeFile(safeStringify({ setup: address, ...previous }) + '\n');
     let completed = 0;
     while (!stopping && completed < count) {
-      const current = await submit(wallet, address, SETUP_NONCE + completed + 1);
+      const current = await submit(wallet, address, SETUP_NONCE + completed + 1, gas);
       requireFact(current.number === previous.number + 1 && current.parentHash === previous.hash, 'LOAD_GAP');
       await log.writeFile(safeStringify(current) + '\n');
       previous = current;
@@ -144,12 +231,12 @@ async function run(root: string, count: number) {
 }
 
 if (import.meta.main) {
-  const [root, blocks] = Bun.argv.slice(2);
-  if (!root || Bun.argv.length !== 4)
-    throw new Error('Usage: bun --no-env-file tools/xlnc/sync/load.ts <dir> <blocks>');
+  const [root, blocks, profile] = Bun.argv.slice(2);
+  if (!root || Bun.argv.length !== 5 || (profile !== 'target' && profile !== 'limit'))
+    throw new Error('Usage: bun --no-env-file tools/xlnc/sync/load.ts <dir> <blocks> <target|limit>');
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.on(signal, () => {
       stopping = true;
     });
-  await run(resolve(root), loadCount(blocks));
+  await run(resolve(root), loadCount(blocks), LOAD_PROFILES[profile]);
 }

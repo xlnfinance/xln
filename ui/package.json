@@ -17,6 +17,7 @@
     "ui:visual-audit": "PW_SKIP_WEBSERVER=1 UI_E2E_BASE_URL=http://localhost:8080/ui/ bunx playwright test -c playwright.config.ts tests/e2e-visual-pipeline.spec.ts"
   },
   "dependencies": {
+    "@noble/post-quantum": "^0.8.0",
     "ethers": "^6.17.0",
     "events": "3.3.0",
     "hash-wasm": "^4.12.0",

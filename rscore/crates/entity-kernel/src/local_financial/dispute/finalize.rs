@@ -231,6 +231,19 @@ fn replace_active(
 }
 
 /// The Account may be finalized now, or the reason why not.
+fn finalize_retry_delay_ms(now_ms: u64, timeout_sec: u64) -> u64 {
+    if timeout_sec == 0 {
+        return 1_000;
+    }
+    let timeout_ms = timeout_sec.saturating_mul(1_000);
+    if now_ms < timeout_ms {
+        return 1_000;
+    }
+    ((now_ms - timeout_ms) / 2)
+        .saturating_add(1_000)
+        .clamp(1_000, 30_000)
+}
+
 fn admit_finalize<'a>(
     state: &mut EntityStateSlice,
     counterparty: &str,
@@ -272,7 +285,13 @@ fn admit_finalize<'a>(
     }
     let issues = readiness_issues(dispute.dispute_prepare.as_ref(), state.timestamp)?;
     if !issues.is_empty() {
-        schedule_deadline(state, counterparty, state.timestamp.saturating_add(1_000))?;
+        let timeout_sec = value.u64_field("disputeTimeout").unwrap_or(0);
+        let retry_delay_ms = finalize_retry_delay_ms(state.timestamp, timeout_sec);
+        schedule_deadline(
+            state,
+            counterparty,
+            state.timestamp.saturating_add(retry_delay_ms),
+        )?;
         return Ok(Err(format!(
             "⏳ disputeFinalize blocked until evidence is stable for {last4}: {}",
             issues.join("; ")
@@ -394,9 +413,10 @@ fn submit_time(
     Ok(if awaits_reveal && now < submit_at {
         wait_until_submit(format!("⏳ Finalization waits until {submit_at}"))
     } else if awaits_reveal && proof.uses_counter && !selected {
+        let retry_delay_ms = finalize_retry_delay_ms(state.timestamp, timeout);
         SubmitTime::Wait {
             reason: "⏳ Counter-proof must be locked on-chain before finalization".to_string(),
-            retry_at: Some(state.timestamp.saturating_add(1_000)),
+            retry_at: Some(state.timestamp.saturating_add(retry_delay_ms)),
         }
     } else if timeout > 0 && now >= submit_at {
         SubmitTime::Ready((awaits_reveal || caller_is_starter || selected).then_some(submit_at))

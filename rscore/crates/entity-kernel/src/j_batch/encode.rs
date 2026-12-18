@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use ethabi::Token;
 use ethabi::ethereum_types::{H160, U256};
 use num_bigint::{BigInt, Sign};
@@ -59,6 +61,20 @@ fn int512(value: &BigInt) -> Result<Token, JSubmitError> {
 }
 
 pub(crate) fn proof_body_token(body: &ProofBody) -> Result<Token, JSubmitError> {
+    // Each transformer clause must have unique, in-range allowance delta indices
+    // (TS `assertTransformerAllowancesValid`).
+    let token_count = U256::from(body.token_ids.len());
+    for clause in &body.transformers {
+        let mut seen_indices = BTreeSet::new();
+        for allowance in &clause.allowances {
+            if allowance.delta_index >= token_count {
+                return Err(JSubmitError::Batch("proofbody-allowance-index-invalid"));
+            }
+            if !seen_indices.insert(allowance.delta_index) {
+                return Err(JSubmitError::Batch("proofbody-allowance-index-duplicate"));
+            }
+        }
+    }
     Ok(tuple([
         fixed(&body.watch_seed),
         uint(U256::from(body.left_response_seconds)),

@@ -1,6 +1,6 @@
 import { haltRuntimeFailure, rejectFailure } from "../../../protocol/errors/failure-taxonomy";
 
-import { normalizeEntityRef } from '../account-key';
+import { findAccountKey, normalizeEntityRef } from '../account-key';
 import { crossJurisdictionPullRole } from '../j-events-htlc/cross-jurisdiction-helpers';
 import type { AccountTx, RuntimeOverlayRecord } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';

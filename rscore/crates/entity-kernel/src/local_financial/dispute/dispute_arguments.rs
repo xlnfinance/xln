@@ -393,8 +393,8 @@ pub(crate) fn started_exit_swap_arguments(
                 !used[*pos]
                     && offer.give_token_id == give_token
                     && offer.want_token_id == want_token
-                    && word(&offer.give_amount).ok() == Some(*add_amount)
-                    && word(&offer.want_amount).ok() == Some(*sub_amount)
+                    && word(&offer.quantized_give).ok() == Some(*add_amount)
+                    && word(&offer.quantized_want).ok() == Some(*sub_amount)
             });
             if let Some((pos, offer)) = matched {
                 used[pos] = true;

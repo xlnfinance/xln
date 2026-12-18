@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { localUnitTestWorkerCount, readUsableCores } from '../harness/local-test-port-lease';
 import { cleanupTestArtifactsBeforeRun, TEST_ARTIFACT_CLEANUP_DONE_ENV } from '../harness/test-artifact-cleanup';
-import { assertEveryUnitTestFileRanOnce, discoverUnitTestFiles } from './unit-test-files';
+import { assertEveryUnitTestFileRanOnce, discoverUnitTestFiles, slowestUnitTestFiles, type UnitTestFileReport } from './unit-test-files';
 import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
 import { assertCheckEnvironment } from '../../../../tools/checks/check-environment';
 
@@ -46,6 +46,15 @@ const ROOT_SUBPROCESS_TEST_FILES = [
 
 const STRESS_TEST_FILES = ['storage-hub-10k-checkpoint-rollover.test.ts'];
 
+// These suites wait on a real clock (mined blocks, dispute windows, RPC back-off). Launching them
+// beside the root --parallel pool guarantees none of them starts late and dominates the tail.
+const REAL_CLOCK_TEST_FILES = [
+  'network/jurisdiction/public-proof-smoke.test.ts',
+  'jurisdiction/watchers/j-watcher-backlog-drain.test.ts',
+  'security/watchtower/watchtower-rpc-last-resort.test.ts',
+  'network/jurisdiction/wrapped-native-listing.test.ts',
+];
+
 // These pools deliberately live until process exit. As in the owning Rust
 // parity runner, isolate them so later financial/recovery tests retain their
 // normal timeout budgets instead of competing with resident test workers.
@@ -59,19 +68,22 @@ const looksLikeExplicitTarget = (arg: string): boolean =>
   !arg.startsWith('-') && (existsSync(arg) || arg.includes('*') || /\.(test|spec)\.[cm]?[tj]sx?$/.test(arg));
 const explicitTargets = passthrough.some(looksLikeExplicitTarget);
 if (!explicitTargets) {
-  for (const file of [...SUBPROCESS_STDIO_TEST_FILES, ...ROOT_SUBPROCESS_TEST_FILES]) {
+  for (const file of [...SUBPROCESS_STDIO_TEST_FILES, ...ROOT_SUBPROCESS_TEST_FILES, ...REAL_CLOCK_TEST_FILES]) {
     if (!existsSync(resolve(ROOT, 'core/__tests__', file))) {
       throw new Error(`UNIT_SUBPROCESS_TEST_MISSING:${file}`);
     }
   }
 }
 const ROOT_IGNORE_PATTERNS = [
-  ...[...SUBPROCESS_STDIO_TEST_FILES, ...ROOT_SUBPROCESS_TEST_FILES, ...STRESS_TEST_FILES].map(file => `**/${file}`),
+  ...[...SUBPROCESS_STDIO_TEST_FILES, ...ROOT_SUBPROCESS_TEST_FILES, ...STRESS_TEST_FILES, ...REAL_CLOCK_TEST_FILES].map(
+    file => `**/${file}`,
+  ),
   '**/rscore/ts-worker/**',
 ];
 // Bun hands the files of the root run to one worker process per core of the host's load
 // share. A worker keeps one module registry across its files, as the single process did.
 const ROOT_JUNIT_REPORT = resolve(ROOT, '.logs/unit-tests/root.junit.xml');
+const ROOT_RSS_REPORT = resolve(ROOT, '.logs/unit-tests/root.rss');
 const rootTestArgs = [
   'test',
   ...(explicitTargets
@@ -93,22 +105,65 @@ cleanupTestArtifactsBeforeRun({
   argv: rawArgs,
 });
 
-const runCommand = async (command: string, args: string[], cwd: string): Promise<number> => {
-  const child: ChildProcess = spawn(command, args, {
+const spawnCommand = (command: string, args: string[], cwd: string, stdio: 'inherit' | 'pipe'): ChildProcess =>
+  spawn(command, args, {
     cwd,
     env: sanitizeChildProcessEnv({
       ...process.env,
       [TEST_ARTIFACT_CLEANUP_DONE_ENV]: '1',
     }),
-    stdio: 'inherit',
+    stdio: stdio === 'pipe' ? ['ignore', 'pipe', 'pipe'] : 'inherit',
   });
-  return await new Promise<number>((resolveExit, rejectSpawn) => {
+
+const exitCodeOf = (child: ChildProcess): Promise<number> =>
+  new Promise<number>((resolveExit, rejectSpawn) => {
     // A binary missing from PATH emits `error` and never `exit`.
     child.once('error', rejectSpawn);
     child.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
       resolveExit(typeof code === 'number' ? code : signal ? 1 : 0);
     });
   });
+
+const runCommand = async (command: string, args: string[], cwd: string): Promise<number> =>
+  await exitCodeOf(spawnCommand(command, args, cwd, 'inherit'));
+
+/** Run a real-clock suite beside the root pool, buffering output so logs do not interleave. */
+const runTestsBeside = (
+  file: string,
+  args: string[],
+): Promise<{ file: string; exitCode: number; output: string; seconds: number }> => {
+  const startedAt = performance.now();
+  const child = spawnCommand('bun', ['test', `core/__tests__/${file}`, ...args], ROOT, 'pipe');
+  const chunks: Buffer[] = [];
+  child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
+  child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk));
+  return exitCodeOf(child).then(exitCode => ({
+    file: `core/__tests__/${file}`,
+    exitCode,
+    output: Buffer.concat(chunks).toString('utf8'),
+    seconds: (performance.now() - startedAt) / 1000,
+  }));
+};
+
+const readPeakRssMib = (readReport: boolean): { mib: number; scope: 'children' | 'parent' } => {
+  if (readReport && existsSync(ROOT_RSS_REPORT)) {
+    const match = readFileSync(ROOT_RSS_REPORT, 'utf8').match(/XLN_MAX_RSS_KIB=(\d+)/);
+    if (match) return { mib: Number(match[1]) / 1024, scope: 'children' };
+  }
+  const raw = process.resourceUsage().maxRSS;
+  const kib = process.platform === 'darwin' ? raw / 1024 : raw;
+  return { mib: kib / 1024, scope: 'parent' };
+};
+
+const reportTimingSummary = (junitXml: string, extra: readonly UnitTestFileReport[], readRssReport: boolean): void => {
+  const rss = readPeakRssMib(readRssReport);
+  console.log(`[unit-tests] peak RSS (${rss.scope}): ${rss.mib.toFixed(1)} MiB`);
+  const slowest = slowestUnitTestFiles(junitXml, extra, 10);
+  if (slowest.length === 0) return;
+  console.log('[unit-tests] top 10 slowest files:');
+  for (const entry of slowest) {
+    console.log(`  ${entry.seconds.toFixed(2)}s  ${entry.file} (${entry.tests} tests)`);
+  }
 };
 
 const ensureContractArtifacts = async (): Promise<void> => {
@@ -147,16 +202,42 @@ if (!explicitTargets) {
   if (workerExitCode !== 0) process.exit(workerExitCode);
 }
 
-if (!explicitTargets) mkdirSync(dirname(ROOT_JUNIT_REPORT), { recursive: true });
-const rootExitCode = await runTests(rootTestArgs, ROOT);
-if (rootExitCode !== 0 || explicitTargets) process.exit(rootExitCode);
+if (!explicitTargets) {
+  mkdirSync(dirname(ROOT_JUNIT_REPORT), { recursive: true });
+  rmSync(ROOT_JUNIT_REPORT, { force: true });
+  rmSync(ROOT_RSS_REPORT, { force: true });
+}
+const useGnuTime = !explicitTargets && process.platform === 'linux' && existsSync('/usr/bin/time');
+const realClockRuns = explicitTargets ? [] : REAL_CLOCK_TEST_FILES.map(file => runTestsBeside(file, passthrough));
+const rootExitCode = useGnuTime
+  ? await runCommand('/usr/bin/time', ['-f', 'XLN_MAX_RSS_KIB=%M', '-o', ROOT_RSS_REPORT, 'bun', ...rootTestArgs], ROOT)
+  : await runTests(rootTestArgs, ROOT);
+if (explicitTargets) process.exit(rootExitCode);
+// Wait for every real-clock suite even after a failure: each owns a chain process it must stop itself.
+const realClockResults = await Promise.all(realClockRuns);
+for (const { file, exitCode, output, seconds } of realClockResults) {
+  console.log(`\n[unit-tests] real-clock suite ${file} exit=${exitCode} (${seconds.toFixed(2)}s)`);
+  process.stdout.write(output);
+}
+const rootJunitXml = existsSync(ROOT_JUNIT_REPORT) ? readFileSync(ROOT_JUNIT_REPORT, 'utf8') : '';
+const realClockTimings: UnitTestFileReport[] = realClockResults.map(({ file, output, seconds }) => ({
+  file,
+  tests: Number(output.match(/Ran (\d+) tests? across/)?.[1] ?? '0'),
+  seconds,
+}));
+reportTimingSummary(rootJunitXml, realClockTimings, useGnuTime);
+const realClockFailure = realClockResults.find(result => result.exitCode !== 0);
+if (rootExitCode !== 0) process.exit(rootExitCode);
+if (realClockFailure) process.exit(realClockFailure.exitCode);
 // A name filter or other pass-through flag narrows the run on purpose; the unfiltered run owes every file.
 if (passthrough.length === 0) {
   const ran = assertEveryUnitTestFileRanOnce(
     discoverUnitTestFiles(ROOT, DEFAULT_UNIT_TEST_TARGETS, ROOT_IGNORE_PATTERNS),
-    readFileSync(ROOT_JUNIT_REPORT, 'utf8'),
+    rootJunitXml,
   );
-  console.log(`[unit-tests] root run: ${ran.tests} tests in ${ran.files} files, each file run exactly once`);
+  console.log(
+    `[unit-tests] root run: ${ran.tests} tests in ${ran.files} files (plus ${realClockResults.length} real-clock suites), each file run exactly once`,
+  );
 }
 
 const subprocessExitCode = await runTests(

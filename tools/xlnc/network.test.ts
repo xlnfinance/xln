@@ -7,7 +7,10 @@ import {
   CHAIN_ID,
   fullNodeArgs,
   GAS_LIMIT,
+  GAS_TARGET,
   generatorConfig,
+  MIN_PRIORITY_FEE,
+  nextBaseFee,
   OBSERVER,
   P2P_PORTS,
   QUORUM,
@@ -18,13 +21,15 @@ import {
   VALIDATOR_INDEXES,
 } from './network';
 
-test('XLNC devnet fixes four validators, a 3/4 quorum and a separately budgeted Cancun gas limit', () => {
+test('XLNC devnet fixes four validators, a 3/4 quorum, a 10M gas limit and a floating base fee', () => {
   const { genesis, blockchain } = generatorConfig('0x0000000000000000000000000000000000000001', 'devnet');
-  expect([VALIDATOR_COUNT, QUORUM, CHAIN_ID, GAS_LIMIT]).toEqual([4, 3, 391337, 6_000_000]);
+  expect([VALIDATOR_COUNT, QUORUM, CHAIN_ID, GAS_LIMIT, GAS_TARGET]).toEqual([4, 3, 391337, 10_000_000, 5_000_000]);
   expect(VALUELESS_CHAIN_IDS.has(CHAIN_ID)).toBe(true);
   expect(DEV_CHAIN_IDS.has(CHAIN_ID)).toBe(false);
   expect(blockchain.nodes).toEqual({ generate: true, count: VALIDATOR_COUNT });
-  expect(genesis.config.fixedBaseFee).toBe(true);
+  // Either key pins the fee and keeps the same genesis hash; the client refuses to start with them.
+  expect(genesis.config).not.toHaveProperty('fixedBaseFee');
+  expect(genesis.config).not.toHaveProperty('zeroBaseFee');
   expect(Number(genesis.baseFeePerGas)).toBe(1_000_000_000);
   expect(genesis.config.chainId).toBe(CHAIN_ID);
   expect(Number(genesis.gasLimit)).toBe(GAS_LIMIT);
@@ -32,6 +37,29 @@ test('XLNC devnet fixes four validators, a 3/4 quorum and a separately budgeted 
   expect(genesis.config.qbft).toEqual({ blockperiodseconds: 30, requesttimeoutseconds: 60, epochlength: 30000 });
   expect(REQUEST_TIMEOUT_SECONDS).toBe(genesis.config.qbft.requesttimeoutseconds);
   expect(86400 / BLOCK_PERIOD_SECONDS).toBe(2880);
+});
+
+test('the base fee follows EIP-1559 around the 5M target and never leaves 7 wei by itself', () => {
+  const gwei = 1_000_000_000n;
+  expect(nextBaseFee(gwei, GAS_TARGET)).toBe(gwei);
+  expect(nextBaseFee(gwei, GAS_LIMIT)).toBe(1_125_000_000n);
+  expect(nextBaseFee(gwei, 0)).toBe(875_000_000n);
+  expect(nextBaseFee(gwei, 7_500_000)).toBe(1_062_500_000n);
+  expect(nextBaseFee(gwei, GAS_TARGET + 1)).toBe(gwei + 25n);
+  expect(nextBaseFee(gwei, GAS_TARGET - 1)).toBe(gwei - 25n);
+  // Integer division: below 8 wei an empty block no longer lowers the fee, and a busy one adds at least 1 wei.
+  expect(nextBaseFee(8n, 0)).toBe(7n);
+  expect(nextBaseFee(7n, 0)).toBe(7n);
+  expect(nextBaseFee(7n, GAS_TARGET + 1)).toBe(8n);
+  let fee = gwei;
+  for (let block = 0; block < 200; block++) fee = nextBaseFee(fee, 0);
+  expect(fee).toBe(7n);
+  // One hour of full blocks multiplies the fee by more than a million: a full-gas day cannot be bought.
+  fee = gwei;
+  for (let block = 0; block < 120; block++) fee = nextBaseFee(fee, GAS_LIMIT);
+  expect(fee > 1_000_000n * gwei).toBe(true);
+  expect(() => nextBaseFee(gwei, GAS_LIMIT + 1)).toThrow('XLNC_BASE_FEE_PARENT_INVALID');
+  expect(() => nextBaseFee(-1n, 0)).toThrow('XLNC_BASE_FEE_PARENT_INVALID');
 });
 
 test('genesis pins QBFT encoding, four distinct validators, a separate deployer and the precise fork profile', () => {
@@ -52,6 +80,15 @@ test('genesis pins QBFT encoding, four distinct validators, a separate deployer 
   );
   genesis.config.blobSchedule.cancun.max = 1;
   expect(() => validateGenesis(genesis, 'devnet')).toThrow('XLNC_GENESIS_PROFILE_MISMATCH');
+  for (const pin of ['fixedBaseFee', 'zeroBaseFee']) {
+    const pinned = make(validators);
+    expect(() => validateGenesis({ ...pinned, config: { ...pinned.config, [pin]: true } }, 'devnet')).toThrow(
+      'XLNC_GENESIS_PROFILE_MISMATCH',
+    );
+  }
+  expect(() => validateGenesis({ ...make(validators), gasLimit: '0x5b8d80' }, 'devnet')).toThrow(
+    'XLNC_GENESIS_PROFILE_MISMATCH',
+  );
 });
 
 test('smoke timing never changes validator count, fork rules, target gas or allocation', () => {
@@ -76,7 +113,9 @@ test('all five nodes have isolated local state, explicit peer permissioning and 
         `--node-private-key-file=${dir}/key`,
         '--genesis-file=/chain/network/genesis.json',
         '--data-storage-format=FOREST',
-        '--target-gas-limit=6000000',
+        '--target-gas-limit=10000000',
+        '--min-gas-price=0',
+        `--min-priority-fee=${MIN_PRIORITY_FEE}`,
         '--discovery-enabled=false',
         '--permissions-nodes-config-file-enabled',
         '--p2p-host=127.0.0.1',
@@ -105,8 +144,8 @@ test('missing QBFT blob metadata still requires complete non-blob transactions',
     expect(() => executionBlock({ ...block, transactions: [tx, invalid] }, 1)).toThrow('XLNC_TX_TYPE_INVALID');
   }
   expect(() => executionBlock({ ...block, blobGasUsed: '0x20000' }, 1)).toThrow('XLNC_BLOB_GAS_MISMATCH');
-  expect(() => executionBlock({ ...block, gasLimit: '0x5b8d81' }, 1)).toThrow('XLNC_DEPLOY_BLOCK_INVALID');
-  expect(() => executionBlock({ ...block, gasUsed: '0x5b8d81' }, 1)).toThrow('XLNC_DEPLOY_BLOCK_INVALID');
+  expect(() => executionBlock({ ...block, gasLimit: '0x989681' }, 1)).toThrow('XLNC_DEPLOY_BLOCK_INVALID');
+  expect(() => executionBlock({ ...block, gasUsed: '0x989681' }, 1)).toThrow('XLNC_DEPLOY_BLOCK_INVALID');
   expect(() => executionBlock(block, 2)).toThrow('XLNC_DEPLOY_BLOCK_INVALID');
 });
 

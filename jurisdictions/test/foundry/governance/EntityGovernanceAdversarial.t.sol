@@ -1039,4 +1039,96 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     vm.expectRevert(EntityRegistry.ControlAuthorityRequired.selector);
     ep.releaseControlShares(entityNum, address(dep), 500, 0, "dilute", _signHanko(entityId, BOARD_PK, h));
   }
+
+  /// @notice Audit HIGH #1: Once external Class A CONTROL circulates, an outgoing rogue
+  ///         Board under `controlDelay` cannot drain its own retained Depository reserve
+  ///         (`_reserves[entityId][internalControlTokenId]`) via R2R, R2C, or R2E to hijack
+  ///         `cancelBoardProposal`. Class B DIVIDEND reserve outflow remains allowed.
+  function test_rogueBoardCannotDrainOwnControlReserveDuringControlDelay() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 total = ep.TOTAL_CONTROL_SUPPLY();
+    // Retain 50% CONTROL and 100% DIVIDEND in issuer's own Depository reserve; seed 20% CONTROL to actor 0.
+    uint256 internalCtrlId = _releaseControlToDepository(entityNum, (total * 70) / 100, 0);
+    {
+      uint256 rNonce = ep.entityActionNonces(entityId) + 1;
+      bytes32 rHash = ep.computeReleaseControlSharesHankoHash(
+        entityNum, address(dep), 0, 1_000, "div-seed", rNonce
+      );
+      ep.releaseControlShares(
+        entityNum, address(dep), 0, 1_000, "div-seed", _signHanko(entityId, BOARD_PK, rHash)
+      );
+    }
+    uint256 internalDivId = dep.getTokensLength() - 1;
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalCtrlId, (total * 20) / 100);
+
+    // Advance past seed timestamp so actor 0 becomes the checkpointed >50% external CONTROL holder.
+    vm.warp(vm.getBlockTimestamp() + 10);
+    uint256 cNonce = ep.controlActionNonces(entityId) + 1;
+    bytes32 propDigest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, cNonce);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_hanko(0, propDigest)));
+
+    // 1. Rogue Board tries R2R of retained CONTROL reserve to colluder entity[2] -> REVERTS E4!
+    {
+      Batch memory r2r = XlnHanko.emptyBatch();
+      r2r.reserveToReserve = new ReserveToReserve[](1);
+      r2r.reserveToReserve[0] = ReserveToReserve({
+        receivingEntity: entity[2],
+        tokenId: internalCtrlId,
+        amount: (total * 50) / 100
+      });
+      bytes memory enc = abi.encode(r2r);
+      uint256 dNonce = dep.entityNonces(entityId) + 1;
+      bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entityId, enc, dNonce);
+      vm.expectRevert(E4.selector);
+      dep.processBatch(entityId, enc, _signHanko(entityId, BOARD_PK, bh), dNonce);
+    }
+
+    // 2. Rogue Board tries R2C of retained CONTROL reserve into a channel with colluder -> REVERTS E4!
+    {
+      Batch memory r2c = XlnHanko.emptyBatch();
+      r2c.reserveToCollateral = new ReserveToCollateral[](1);
+      EntityAmount[] memory pairs = new EntityAmount[](1);
+      pairs[0] = EntityAmount(entity[2], (total * 50) / 100);
+      r2c.reserveToCollateral[0] = ReserveToCollateral({
+        tokenId: internalCtrlId,
+        receivingEntity: entityId,
+        pairs: pairs
+      });
+      bytes memory enc = abi.encode(r2c);
+      uint256 dNonce = dep.entityNonces(entityId) + 1;
+      bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entityId, enc, dNonce);
+      vm.expectRevert(E4.selector);
+      dep.processBatch(entityId, enc, _signHanko(entityId, BOARD_PK, bh), dNonce);
+    }
+
+    // 3. Rogue Board tries R2E withdrawal of retained CONTROL reserve to colluder EOA -> REVERTS E4!
+    {
+      Batch memory r2e = XlnHanko.emptyBatch();
+      r2e.reserveToExternalToken = new ReserveToExternalToken[](1);
+      r2e.reserveToExternalToken[0] = ReserveToExternalToken({
+        receivingEntity: bytes32(uint256(uint160(signer[2]))),
+        tokenId: internalCtrlId,
+        amount: (total * 50) / 100
+      });
+      bytes memory enc = abi.encode(r2e);
+      uint256 dNonce = dep.entityNonces(entityId) + 1;
+      bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entityId, enc, dNonce);
+      vm.expectRevert(E4.selector);
+      dep.processBatch(entityId, enc, _signHanko(entityId, BOARD_PK, bh), dNonce);
+    }
+
+    // Retained CONTROL reserve is untouched; colluder never gained voting shares.
+    assertEq(dep._reserves(entityId, internalCtrlId), (total * 50) / 100);
+    assertEq(dep._reserves(entity[2], internalCtrlId), 0);
+
+    // 4. Class B DIVIDEND reserve outflow is NOT blocked by the CONTROL anti-dilution guard.
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[2], internalDivId, 250);
+    assertEq(dep._reserves(entity[2], internalDivId), 250);
+
+    // 5. After controlDelay elapses, the shareholder-proposed new board activates cleanly.
+    vm.warp(vm.getBlockTimestamp() + 1 days);
+    ep.activateBoard(entityId);
+    (, bytes32 cur, , ) = ep.getEntityInfo(entityId);
+    assertEq(cur, newBoardHash);
+  }
 }

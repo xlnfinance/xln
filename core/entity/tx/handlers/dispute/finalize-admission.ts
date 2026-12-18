@@ -7,7 +7,7 @@ import { getEntityAccountForWrite } from '../../../state/persistent-account-map'
 import { initJBatch } from '../../../../jurisdiction/machine/batch';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 import { scheduleHook } from '../../../scheduler';
-import { toUnixMs } from '../../../../protocol/units';
+import { toUnixMs, toUnixS, unixSToUnixMsClamped } from '../../../../protocol/units';
 import {
   collectDisputeEvidenceReadinessIssues,
   hasQueuedDisputeFinalize,
@@ -73,10 +73,16 @@ export const admitDisputeFinalize = (
     Number(state.timestamp ?? 0),
   );
   if (readinessIssues.length > 0) {
+    const nowMs = toUnixMs(Number(state.timestamp ?? 0));
+    const timeoutSec = Number(account.activeDispute?.disputeTimeout ?? 0);
+    const timeoutMs = timeoutSec > 0 ? unixSToUnixMsClamped(toUnixS(timeoutSec)) : nowMs;
+    const retryDelayMs = timeoutSec > 0 && nowMs >= timeoutMs
+      ? Math.min(30_000, Math.max(1_000, Math.floor((nowMs - timeoutMs) / 2) + 1_000))
+      : 1_000;
     if (state.crontabState) {
       scheduleHook(state.crontabState, {
         id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
-        triggerAt: toUnixMs(Number(state.timestamp ?? 0) + 1000),
+        triggerAt: toUnixMs(nowMs + retryDelayMs),
         type: 'dispute_deadline',
         data: { accountId: counterpartyId },
       });

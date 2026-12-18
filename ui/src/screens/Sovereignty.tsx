@@ -6,6 +6,7 @@ import { Bar } from '../components/Bars';
 import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
 import { Watchtower } from '../components/Watchtower';
+import { PostQuantumShield } from '../components/PostQuantumShield';
 import { getAdapter } from '../runtime/adapter';
 import { RECOVERY_CHANGED } from '../runtime/backup-records';
 import { useBackupFile } from '../runtime/backup-file';
@@ -251,6 +252,7 @@ export function Sovereignty() {
 						</div>
 					) : null}
 					<Watchtower accountCount={safety.length} />
+					<PostQuantumShield />
 					<div className="card" data-testid="sovereignty-accounts">
 						<h3 className="caps">Per counterparty</h3>
 						{safety.length === 0 ? (

@@ -33,6 +33,7 @@ import {
   type JBatch,
   type JBatchState,
 } from '../../../../jurisdiction/machine/batch';
+import { findAccountKey } from '../../account-key';
 import { flushDeferredHashLadderReveals } from '../../j-events-htlc';
 import { dropRefusedOps } from '../../dispute-finalize-guards';
 import {
@@ -253,7 +254,8 @@ const refreshBroadcastDisputeArguments = (
   for (const proof of selected.disputeFinalizations) {
     if (proof.finalProofbody.transformers.length === 0 || proof.cooperative
       || (state.entityId.toLowerCase() < String(proof.counterentity).toLowerCase()) === proof.startedByLeft) continue;
-    const account = state.accounts.get(String(proof.counterentity));
+    const counterpartyKey = findAccountKey(state, String(proof.counterentity));
+    const account = counterpartyKey ? state.accounts.get(counterpartyKey) : undefined;
     if (!account) throw new Error(`DISPUTE_ARGUMENT_ACCOUNT_MISSING:${proof.counterentity}`);
     proof.otherArguments = refreshDisputeSecretArguments(
       proof.finalProofbody, proof.otherArguments, readEntry, String(proof.counterentity),
