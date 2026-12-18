@@ -82,6 +82,13 @@ export const localTestLaneCount = (cores: number, loadPercent = localTestLoadPer
   ));
 
 /**
+ * Unit-test worker processes: one per core of the load share. A worker runs test files
+ * on one thread, where a full stack needs the two cores of a lane.
+ */
+export const localUnitTestWorkerCount = (cores: number, loadPercent = localTestLoadPercent()): number =>
+  Math.max(1, Math.floor((cores * loadPercent) / 100));
+
+/**
  * Stacks that may be in a heavy phase at once: market-maker stacks (six Runtime
  * processes and two jurisdictions) and cold resets (three worker-backed hubs
  * against the fixed 10 s ORDERBOOK_INIT_DRAIN_TIMEOUT_MS in hub-node.ts). Half

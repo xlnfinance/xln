@@ -1,11 +1,13 @@
 #!/usr/bin/env bun
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { localUnitTestWorkerCount, readUsableCores } from '../harness/local-test-port-lease';
 import { cleanupTestArtifactsBeforeRun, TEST_ARTIFACT_CLEANUP_DONE_ENV } from '../harness/test-artifact-cleanup';
+import { assertEveryUnitTestFileRanOnce, discoverUnitTestFiles } from './unit-test-files';
 import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
 import { assertCheckEnvironment } from '../../../../tools/checks/check-environment';
 
@@ -63,6 +65,13 @@ if (!explicitTargets) {
     }
   }
 }
+const ROOT_IGNORE_PATTERNS = [
+  ...[...SUBPROCESS_STDIO_TEST_FILES, ...ROOT_SUBPROCESS_TEST_FILES, ...STRESS_TEST_FILES].map(file => `**/${file}`),
+  '**/rscore/ts-worker/**',
+];
+// Bun hands the files of the root run to one worker process per core of the host's load
+// share. A worker keeps one module registry across its files, as the single process did.
+const ROOT_JUNIT_REPORT = resolve(ROOT, '.logs/unit-tests/root.junit.xml');
 const rootTestArgs = [
   'test',
   ...(explicitTargets
@@ -70,10 +79,11 @@ const rootTestArgs = [
     : [
         ...DEFAULT_UNIT_TEST_TARGETS,
         ...passthrough,
-        ...SUBPROCESS_STDIO_TEST_FILES.map(file => `--path-ignore-patterns=**/${file}`),
-        ...ROOT_SUBPROCESS_TEST_FILES.map(file => `--path-ignore-patterns=**/${file}`),
-        ...STRESS_TEST_FILES.map(file => `--path-ignore-patterns=**/${file}`),
-        `--path-ignore-patterns=**/rscore/ts-worker/**`,
+        ...ROOT_IGNORE_PATTERNS.map(pattern => `--path-ignore-patterns=${pattern}`),
+        `--parallel=${localUnitTestWorkerCount(readUsableCores())}`,
+        '--no-isolate',
+        '--reporter=junit',
+        `--reporter-outfile=${ROOT_JUNIT_REPORT}`,
       ]),
 ];
 
@@ -137,8 +147,17 @@ if (!explicitTargets) {
   if (workerExitCode !== 0) process.exit(workerExitCode);
 }
 
+if (!explicitTargets) mkdirSync(dirname(ROOT_JUNIT_REPORT), { recursive: true });
 const rootExitCode = await runTests(rootTestArgs, ROOT);
 if (rootExitCode !== 0 || explicitTargets) process.exit(rootExitCode);
+// A name filter or other pass-through flag narrows the run on purpose; the unfiltered run owes every file.
+if (passthrough.length === 0) {
+  const ran = assertEveryUnitTestFileRanOnce(
+    discoverUnitTestFiles(ROOT, DEFAULT_UNIT_TEST_TARGETS, ROOT_IGNORE_PATTERNS),
+    readFileSync(ROOT_JUNIT_REPORT, 'utf8'),
+  );
+  console.log(`[unit-tests] root run: ${ran.tests} tests in ${ran.files} files, each file run exactly once`);
+}
 
 const subprocessExitCode = await runTests(
   ['test', ...SUBPROCESS_STDIO_TEST_FILES.map(file => `__tests__/${file}`), ...passthrough],
