@@ -46,6 +46,11 @@ export const parseWatchtowerTronChainIds = (raw: string | undefined): readonly n
       return chainId;
     });
 
+/** Whether the tower signs for this chain as native TRON: a built-in network or one the operator declared. */
+export const isWatchtowerTronChain = (chainId: number, tronChainIds?: readonly number[]): boolean =>
+  isTronChainId(chainId)
+  || (tronChainIds ?? parseWatchtowerTronChainIds(process.env['XLN_WATCHTOWER_TRON_CHAIN_IDS'])).includes(chainId);
+
 /**
  * Build the chain-appropriate signer for `Depository.watchtowerCounterDispute`.
  * On native TRON, `TronSigner` verifies that the derived TRON address equals
@@ -56,9 +61,7 @@ export const createWatchtowerSigner = async (
   params: WatchtowerSignerParams,
 ): Promise<Signer> => {
   assertWatchtowerSubmissionSupported(params.chainId);
-  const trustedTronChainIds = params.tronChainIds
-    ?? parseWatchtowerTronChainIds(process.env['XLN_WATCHTOWER_TRON_CHAIN_IDS']);
-  if (!isTronChainId(params.chainId) && !trustedTronChainIds.includes(params.chainId)) {
+  if (!isWatchtowerTronChain(params.chainId, params.tronChainIds)) {
     return params.towerWallet.connect(params.provider);
   }
   const fullHost = params.tronFullHost ?? process.env['XLN_WATCHTOWER_TRON_FULL_HOST'];

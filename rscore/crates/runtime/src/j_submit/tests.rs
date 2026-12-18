@@ -204,9 +204,41 @@ fn finalization_checks_chain_deadline_and_exact_account_identity() {
     assert_eq!(gate(&finalization, &account, 99), Ok(()));
 }
 
-/// The rows of TS `jadapter-process-batch-gas.test.ts`.
+/// The rows of TS `jadapter-process-batch-gas.test.ts` and `rpc-gas-estimation.test.ts`.
 #[test]
-fn a_batch_asks_for_the_gas_limit_typescript_asks_for() {
+fn the_transaction_gas_cap_is_the_typescript_table() {
+    use super::calldata::transaction_gas_cap;
+    for (chain_id, block, cap) in [
+        (1_u64, 60_000_000_u64, 16_777_216_u64),
+        (11_155_111, 60_000_000, 16_777_216),
+        (8_453, 60_000_000, 16_777_216),
+        (84_532, 60_000_000, 16_777_216),
+        (56, 60_000_000, 16_777_216),
+        (4_217, 500_000_000, 30_000_000),
+        (42_431, 500_000_000, 30_000_000),
+        (391_337, 6_000_000, 6_000_000),
+        // An unlisted chain is held to its block and to nothing lower.
+        (31_337, 60_000_000, 60_000_000),
+        (31_337, 8_000_000, 8_000_000),
+        (137, 30_000_000, 30_000_000),
+        (1, 5_000_000, 5_000_000),
+    ] {
+        assert_eq!(
+            transaction_gas_cap(chain_id, block.into()),
+            Ok(cap.into()),
+            "{chain_id}, block={block}"
+        );
+    }
+    assert_eq!(
+        transaction_gas_cap(31_337, U256::zero()),
+        Err(JSubmitError::Transaction("block-gas-limit"))
+    );
+}
+
+#[test]
+fn a_call_asks_for_the_gas_limit_typescript_asks_for() {
+    use super::calldata::{call_gas_limit, transaction_gas_cap};
+    let over_cap = || Err(JSubmitError::Transaction("gas-estimate-over-cap"));
     let plain = finalization();
     let mut clauses = finalization();
     clauses
@@ -217,15 +249,73 @@ fn a_batch_asks_for_the_gas_limit_typescript_asks_for() {
             encoded_batch: vec![1],
             allowances: vec![],
         });
-    for (finalization, estimated, evm, tron) in [
-        (Some(&clauses), 267_000, 5_000_000_u64, 5_000_000_u64),
-        (Some(&clauses), 4_999_999, 5_000_000, 5_000_000),
-        (Some(&clauses), 8_600_000, 8_600_000, 8_600_000),
-        (Some(&clauses), 20_000_000, 1 << 24, 20_000_000),
-        (Some(&plain), 267_000, 267_000, 267_000),
-        (Some(&plain), 5_000_001, 5_000_001, 5_000_001),
-        (Some(&plain), 20_000_000, 1 << 24, 20_000_000),
-        (None, 20_000_000, 20_000_000, 20_000_000),
+    let ethereum = (1_u64, 60_000_000_u64);
+    let tempo = (42_431, 500_000_000);
+    let xlnc = (391_337, 6_000_000);
+    let small_block = (31_337, 8_000_000);
+    let polygon = (137, 30_000_000);
+    // (finalization, chain, estimate, EVM limit at 20% headroom, TRON limit)
+    for (finalization, (chain_id, block), estimated, evm, tron) in [
+        (
+            Some(&clauses),
+            ethereum,
+            267_000_u64,
+            Ok(5_000_000_u64),
+            5_000_000_u64,
+        ),
+        (
+            Some(&clauses),
+            ethereum,
+            8_600_000,
+            Ok(10_320_000),
+            10_320_000,
+        ),
+        (Some(&plain), ethereum, 267_000, Ok(320_400), 320_400),
+        // Headroom is cut to the cap; the estimate still fits.
+        (Some(&plain), ethereum, 15_000_000, Ok(1 << 24), 18_000_000),
+        (Some(&plain), ethereum, 1 << 24, Ok(1 << 24), 20_132_660),
+        // An estimate over the cap is refused, never cut.
+        (
+            Some(&plain),
+            ethereum,
+            (1 << 24) + 1,
+            over_cap(),
+            20_132_661,
+        ),
+        (Some(&clauses), ethereum, 20_000_000, over_cap(), 24_000_000),
+        (Some(&plain), tempo, 20_000_000, Ok(24_000_000), 24_000_000),
+        (Some(&plain), tempo, 26_000_000, Ok(30_000_000), 31_200_000),
+        (Some(&plain), tempo, 31_000_000, over_cap(), 37_200_000),
+        // No rule is assumed for an unlisted chain: a 20M dispute fits a 30M block.
+        (Some(&plain), polygon, 20_000_000, Ok(24_000_000), 24_000_000),
+        (Some(&plain), polygon, 26_000_000, Ok(30_000_000), 31_200_000),
+        (Some(&plain), polygon, 30_000_001, over_cap(), 36_000_001),
+        // An ordinary batch is capped too: 5.2M + 20% does not fit a 6M XLNC block.
+        (None, xlnc, 5_200_000, Ok(6_000_000), 6_240_000),
+        (None, xlnc, 4_000_000, Ok(4_800_000), 4_800_000),
+        (None, xlnc, 6_000_001, over_cap(), 7_200_002),
+        (Some(&plain), xlnc, 7_000_000, over_cap(), 8_400_000),
+        (
+            Some(&clauses),
+            small_block,
+            267_000,
+            Ok(5_000_000),
+            5_000_000,
+        ),
+        (
+            Some(&clauses),
+            small_block,
+            7_000_000,
+            Ok(8_000_000),
+            8_400_000,
+        ),
+        (
+            Some(&clauses),
+            small_block,
+            8_600_000,
+            over_cap(),
+            10_320_000,
+        ),
     ] {
         let batch = JBatch {
             dispute_finalizations: finalization.into_iter().cloned().collect(),
@@ -233,12 +323,88 @@ fn a_batch_asks_for_the_gas_limit_typescript_asks_for() {
         };
         let calldata =
             process_batch_calldata(&word(1), &encode_j_batch(&batch).unwrap(), &[2], 3.into());
-        for (on_tron, expected) in [(false, evm), (true, tron)] {
-            let limit =
-                super::calldata::call_gas_limit(&calldata, U256::from(estimated), 10_000, on_tron);
-            assert_eq!(limit, Ok(expected.into()), "{estimated}, tron={on_tron}");
+        let cap = transaction_gas_cap(chain_id, block.into()).unwrap();
+        let note = format!("chain={chain_id}, estimate={estimated}");
+        let limit = call_gas_limit(&calldata, estimated.into(), 12_000, Some(cap));
+        assert_eq!(limit, evm.map(U256::from), "{note}");
+        let energy = call_gas_limit(&calldata, estimated.into(), 12_000, None);
+        assert_eq!(energy, Ok(tron.into()), "tron, {note}");
+    }
+    // A call that is not a processBatch has no floor and the same cap.
+    let cap = transaction_gas_cap(391_337, 6_000_000.into()).unwrap();
+    assert_eq!(
+        call_gas_limit(&[1], 5_200_000.into(), 12_000, Some(cap)),
+        Ok(6_000_000.into())
+    );
+    assert_eq!(
+        call_gas_limit(&[1], 6_000_001.into(), 12_000, Some(cap)),
+        over_cap().map(U256::from)
+    );
+    assert_eq!(
+        call_gas_limit(&[1], U256::zero(), 12_000, Some(cap)),
+        Err(JSubmitError::Transaction("gas-estimate"))
+    );
+}
+
+/// TS: "rejects multiple transformer finalizations that cannot fit the tx gas cap".
+/// Counterexample: looking at the first finalization only gave a batch whose
+/// second finalization runs a transformer no floor at all.
+#[test]
+fn every_transformer_finalization_counts_toward_the_batch_limit() {
+    use super::calldata::call_gas_limit;
+    let plain = finalization();
+    let mut clauses = finalization();
+    clauses
+        .final_proofbody
+        .transformers
+        .push(TransformerClause {
+            transformer_address: address(9),
+            encoded_batch: vec![1],
+            allowances: vec![],
+        });
+    let limit = |rows: &[&FinalDisputeProof], cap: Option<u64>| {
+        let batch = JBatch {
+            dispute_finalizations: rows.iter().map(|row| (*row).clone()).collect(),
+            ..Default::default()
+        };
+        let calldata =
+            process_batch_calldata(&word(1), &encode_j_batch(&batch).unwrap(), &[2], 3.into());
+        call_gas_limit(&calldata, 267_000.into(), 12_000, cap.map(U256::from))
+    };
+    let too_many = || Err(JSubmitError::Transaction("transformer-finalization-batch-limit"));
+    for cap in [Some(1_u64 << 24), None] {
+        // The transformer finalization is second: it still earns the floor.
+        assert_eq!(limit(&[&plain, &clauses], cap), Ok(5_000_000.into()));
+        assert_eq!(limit(&[&clauses, &plain], cap), Ok(5_000_000.into()));
+        assert_eq!(limit(&[&plain, &plain], cap), Ok(320_400.into()));
+        assert_eq!(limit(&[&clauses, &clauses], cap), too_many());
+    }
+}
+
+#[test]
+fn a_submitter_refuses_headroom_that_would_cut_the_estimate() {
+    struct Silent;
+    impl crate::j_watcher::JsonRpc for Silent {
+        fn call(
+            &self,
+            method: &str,
+            _: serde_json::Value,
+        ) -> Result<serde_json::Value, crate::j_watcher::JWatcherError> {
+            panic!("unexpected RPC {method}")
         }
     }
+    let config = |gas_headroom_bps| JSubmitConfig {
+        chain_id: 1,
+        depository_address: address(2),
+        operator_private_key: word(3),
+        max_fee_per_gas: 1.into(),
+        gas_headroom_bps,
+    };
+    assert!(JSubmitter::new(&Silent, config(10_000)).is_ok());
+    assert!(matches!(
+        JSubmitter::new(&Silent, config(9_999)),
+        Err(JSubmitError::Transaction("config"))
+    ));
 }
 
 #[test]
@@ -252,6 +418,9 @@ fn the_node_checks_the_call_with_the_gas_limit_the_transaction_asks_for() {
         ) -> Result<serde_json::Value, crate::j_watcher::JWatcherError> {
             if method == "eth_estimateGas" {
                 return Ok(serde_json::json!("0x186a0"));
+            }
+            if method == "eth_getBlockByNumber" {
+                return Ok(serde_json::json!({ "gasLimit": "0x3938700" }));
             }
             *self.0.borrow_mut() = params[0]["gas"].clone();
             Ok(serde_json::json!("0x"))

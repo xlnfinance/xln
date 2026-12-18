@@ -158,9 +158,6 @@ export const decodeRpcReceipt = (value: unknown): RpcReceipt => {
   };
 };
 
-export const applyGasHeadroom = (value: bigint, headroomBps: number): bigint =>
-  (value * BigInt(headroomBps) + 9_999n) / 10_000n;
-
 type ErrorWithMessage = { message?: unknown };
 
 export const isNonceSyncError = (error: unknown): boolean => {

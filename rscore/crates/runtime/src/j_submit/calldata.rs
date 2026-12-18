@@ -20,7 +20,11 @@ pub struct WatchtowerCounterDisputeCall {
 const WATCHTOWER_COUNTER_DISPUTE_SIGNATURE: &[u8] = b"watchtowerCounterDispute(bytes32,(bytes32,uint256,uint256,bool,bytes32,(bytes32,uint32,uint32,(int256,uint256)[],uint256[],(address,bytes,(uint256,uint256,uint256)[])[]),bytes,bytes,bytes,bool,bool),uint256,uint256,bytes)";
 
 /// EIP-7825: Ethereum rejects a transaction that asks for more gas than this.
-const TRANSACTION_GAS_LIMIT: u32 = 16_777_216;
+const EIP_7825_GAS_CAP: u64 = 1 << 24;
+/// TIP-1010: Tempo mainnet and Moderato.
+const TEMPO_GAS_CAP: u64 = 30_000_000;
+/// XLNC has no separate rule: one transaction may fill the genesis block limit.
+const XLNC_GAS_CAP: u64 = 6_000_000;
 /// What Account admission lets one signed clause body cost at finalization.
 const CLAUSE_FINALIZATION_GAS: u32 = 5_000_000;
 
@@ -86,39 +90,76 @@ pub fn decode_process_batch_calldata(
     Ok((encoded.clone(), hanko.clone(), *nonce, batch))
 }
 
-/// The estimate plus headroom; a `processBatch` then follows TS
-/// `resolveProcessBatchGasLimit`.
+/// TS `transactionGasCap`: the same table and rule.
+/// Invariant: the table holds only caps that are confirmed. A listed chain is
+/// held to its published rule or to the latest block, whichever is smaller. An
+/// unlisted chain is held to the gas limit of its latest block and to nothing
+/// lower: no rule is assumed for a chain that has not published one.
+/// Counterexample: Polygon has a 30M block and no per-transaction rule; holding
+/// it to EIP-7825 refused a 20M dispute response the chain would execute.
+pub(super) fn transaction_gas_cap(
+    chain_id: u64,
+    block_gas_limit: U256,
+) -> Result<U256, JSubmitError> {
+    if block_gas_limit.is_zero() {
+        return Err(JSubmitError::Transaction("block-gas-limit"));
+    }
+    let published = match chain_id {
+        // Ethereum and Sepolia, Base and Base Sepolia, BNB Smart Chain.
+        1 | 11_155_111 | 8_453 | 84_532 | 56 => EIP_7825_GAS_CAP,
+        4_217 | 42_431 => TEMPO_GAS_CAP,
+        391_337 => XLNC_GAS_CAP,
+        _ => return Ok(block_gas_limit),
+    };
+    Ok(block_gas_limit.min(published.into()))
+}
+
+/// TS `gasLimitWithinCap` with the floor of `processBatchGasFloor`.
+/// Invariant: estimate <= gas limit <= cap. Headroom and the clause floor are
+/// margins above the estimate, so clamping them to the cap is safe. An
+/// estimate over the cap is refused, never cut: the transaction would run out
+/// of gas after it was paid for. Native TRON spends energy and passes no cap.
 pub(super) fn call_gas_limit(
     calldata: &[u8],
     estimated: U256,
     headroom_bps: u32,
-    tron: bool,
+    cap: Option<U256>,
 ) -> Result<U256, JSubmitError> {
-    let limit = estimated
+    if let Some(cap) = cap {
+        if estimated.is_zero() {
+            return Err(JSubmitError::Transaction("gas-estimate"));
+        }
+        if estimated > cap {
+            return Err(JSubmitError::Transaction("gas-estimate-over-cap"));
+        }
+    }
+    let padded = estimated
         .checked_mul(headroom_bps.into())
         .and_then(|v| v.checked_add(U256::from(9_999_u32)))
         .map(|v| v / U256::from(10_000_u32))
         .ok_or(JSubmitError::Transaction("gas-overflow"))?;
-    if !calldata.starts_with(&dispute_call_selectors()[0]) {
-        return Ok(limit);
-    }
-    // The encoder admits one finalization per batch, as TS does.
-    let batch = decode_process_batch_calldata(calldata)?.3;
-    let finalization = batch.dispute_finalizations.first();
-    let required = match finalization {
-        Some(row) if !row.final_proofbody.transformers.is_empty() => {
-            limit.max(CLAUSE_FINALIZATION_GAS.into())
+    let wanted = if calldata.starts_with(&dispute_call_selectors()[0]) {
+        // TS `processBatchGasFloor`: every finalization that runs a transformer
+        // counts, and two of them cannot share one transaction.
+        let batch = decode_process_batch_calldata(calldata)?.3;
+        let transformer_finalizations = batch
+            .dispute_finalizations
+            .iter()
+            .filter(|row| !row.final_proofbody.transformers.is_empty())
+            .count();
+        match transformer_finalizations {
+            0 => padded,
+            1 => padded.max(CLAUSE_FINALIZATION_GAS.into()),
+            _ => {
+                return Err(JSubmitError::Transaction(
+                    "transformer-finalization-batch-limit",
+                ));
+            }
         }
-        _ => limit,
-    };
-    let disputes = finalization.is_some()
-        || !batch.dispute_starts.is_empty()
-        || !batch.counter_disputes.is_empty();
-    Ok(if !tron && disputes {
-        required.min(TRANSACTION_GAS_LIMIT.into())
     } else {
-        required
-    })
+        padded
+    };
+    Ok(cap.map_or(wanted, |cap| wanted.min(cap)))
 }
 
 pub fn decode_watchtower_counter_dispute_calldata(

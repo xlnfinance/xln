@@ -9,7 +9,6 @@ import { normalizeReceiptHash, parseReceiptQuantity } from '../../machine/receip
 import { applyJBlockHeadersIngressTransform } from '../watcher';
 import type { RpcBatchCall } from '../receipt-root';
 import {
-  applyGasHeadroom,
   decodeRpcReceipt,
   asRpcTxResponse,
   type FeeOverrides,
@@ -22,6 +21,7 @@ import {
   type RpcBatchSend,
   type RpcBatchResponse,
 } from '../rpc-utils';
+import { GAS_HEADROOM_BPS, applyGasHeadroom, blockGasLimitOf, gasLimitWithinCap, transactionGasCap } from '../chain-ids';
 import type { JAdapterConfig } from '../types';
 import { resolveRpcFinalityDepth } from './rpc-finality';
 import { assertTronRpcHeaderBinding, parseNativeTronHeader } from '../operations/tron-authority';
@@ -31,7 +31,12 @@ export type RpcChainIo = {
   buildFeeOverrides(): Promise<FeeOverrides>;
   waitForReceipt(txLike: unknown, label: string): Promise<RpcReceipt>;
   signerForPrivateKey(privateKey: string): Promise<Signer>;
-  estimateGas(estimate: () => Promise<bigint>): Promise<bigint>;
+  /**
+   * The gas limit to send with: the estimate plus headroom, at least `floor`,
+   * within the chain's transaction cap. Throws J_GAS_ESTIMATE_OVER_CAP when
+   * the estimate itself does not fit (gasLimitWithinCap).
+   */
+  estimateGas(estimate: () => Promise<bigint>, floor?: bigint): Promise<bigint>;
   readCurrentBlockNumber(): Promise<number>;
   readLatestBlockTimestamp(): Promise<number>;
   readSafeBlockNumber(): Promise<number>;
@@ -48,7 +53,7 @@ type ChainIoSettings = {
 };
 
 const readSettings = (config: JAdapterConfig): ChainIoSettings => ({
-  gasHeadroomBps: Math.max(10_000, Math.floor(Number(process.env['JADAPTER_GAS_HEADROOM_BPS'] ?? '12000'))),
+  gasHeadroomBps: Math.max(10_000, Math.floor(Number(process.env['JADAPTER_GAS_HEADROOM_BPS'] ?? GAS_HEADROOM_BPS))),
   maxFeePerGasWei: ethers.parseUnits(
     String(Math.max(1, Math.floor(Number(process.env['JADAPTER_MAX_FEE_GWEI'] ?? '200')))),
     'gwei',
@@ -346,17 +351,31 @@ export const createRpcChainIo = (
   signer: Signer,
 ): RpcChainIo => {
   const settings = readSettings(config);
-  const estimateGas = async (estimate: () => Promise<bigint>): Promise<bigint> =>
-    applyGasHeadroom(await estimate(), settings.gasHeadroomBps);
+  const readLatestBlock = async (): Promise<Record<string, unknown>> => {
+    const raw = await provider.send('eth_getBlockByNumber', ['latest', false]);
+    if (typeof raw !== 'object' || raw === null) throw new Error('J_CHAIN_LATEST_BLOCK_INVALID');
+    return raw as Record<string, unknown>;
+  };
+  const readLatestBlockTimestamp = async (): Promise<number> =>
+    parseBlockTimestamp((await readLatestBlock())['timestamp']);
+  // config.chainId keys the cap table. createRpcAdapter refuses to build an
+  // adapter unless eth_chainId of this provider equals it (readAndAssertRpcChainId),
+  // and the block gas limit is read from the same provider at every estimate.
+  const estimateGas = async (estimate: () => Promise<bigint>, floor = 0n): Promise<bigint> => {
+    const estimated = await estimate();
+    if (config.mode === 'tron') {
+      const padded = applyGasHeadroom(estimated, settings.gasHeadroomBps);
+      return padded < floor ? floor : padded;
+    }
+    return gasLimitWithinCap({
+      estimate: estimated,
+      cap: transactionGasCap(config.chainId, blockGasLimitOf(await readLatestBlock())),
+      headroomBps: settings.gasHeadroomBps,
+      floor,
+    });
+  };
   const readCurrentBlockNumber = async (): Promise<number> =>
     parseBlockNumber(await provider.send('eth_blockNumber', []));
-  const readLatestBlockTimestamp = async (): Promise<number> => {
-    const raw = await provider.send('eth_getBlockByNumber', ['latest', false]);
-    if (typeof raw !== 'object' || raw === null || !('timestamp' in raw)) {
-      throw new Error('J_CHAIN_LATEST_BLOCK_INVALID');
-    }
-    return parseBlockTimestamp((raw as { timestamp: unknown }).timestamp);
-  };
   return {
     maxFeePerGasWei: settings.maxFeePerGasWei,
     buildFeeOverrides: createFeeReader(config, provider, settings.maxFeePerGasWei),

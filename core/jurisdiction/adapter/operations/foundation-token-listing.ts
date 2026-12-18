@@ -14,6 +14,7 @@ import { ethers } from 'ethers';
 
 import type { EntityRegistry } from '../../../../jurisdictions/typechain-types/index.ts';
 import { buildSingleSignerHanko } from '../../../hanko/batch';
+import { gasLimitWithinCap, transactionGasCap } from '../chain-ids';
 
 const FOUNDATION_ENTITY_ID = ethers.zeroPadValue(ethers.toBeHex(1), 32) as `0x${string}`;
 
@@ -59,14 +60,25 @@ export const foundationRegisterExternalToken = async (
     listing,
     foundationSignerPrivateKey,
   );
-  const tx = await entityRegistry.foundationRegisterExternalToken(
+  const provider = entityRegistry.runner?.provider;
+  if (!provider) throw new Error('FOUNDATION_TOKEN_LISTING_PROVIDER_MISSING');
+  const [network, block] = await Promise.all([provider.getNetwork(), provider.getBlock('latest')]);
+  if (!block) throw new Error('FOUNDATION_TOKEN_LISTING_LATEST_BLOCK_UNAVAILABLE');
+  const args = [
     listing.depository,
     listing.tokenType,
     listing.contractAddress,
     listing.externalTokenId,
     authorization.hankoData,
     authorization.actionNonce,
-  );
+  ] as const;
+  // The caller supplies the signer, so the gas limit is bounded here (gasLimitWithinCap).
+  const tx = await entityRegistry.foundationRegisterExternalToken(...args, {
+    gasLimit: gasLimitWithinCap({
+      estimate: await entityRegistry.foundationRegisterExternalToken.estimateGas(...args),
+      cap: transactionGasCap(Number(network.chainId), block.gasLimit),
+    }),
+  });
   const receipt = await tx.wait();
   if (!receipt || receipt.status !== 1) {
     throw new Error(`FOUNDATION_TOKEN_LISTING_RECEIPT_INVALID:${listing.contractAddress}`);

@@ -16,7 +16,6 @@ import type { JBatch } from '../machine/batch';
 import { type AuthenticatedReceiptRange, type ReceiptReadProfile } from './receipt-root';
 import { type RpcBatchResponse } from './rpc-utils';
 import { applyJBlockHeadersIngressTransform } from './watcher';
-import type { JAdapterMode } from './types';
 
 /**
  * A signed transformer is the dispute program, so finalization forwards every
@@ -26,24 +25,20 @@ import type { JAdapterMode } from './types';
 export const PROCESS_BATCH_TRANSFORMER_GAS_LIMIT = BigInt(BLOCKCHAIN.PROCESS_BATCH_GAS_LIMIT);
 
 /**
- * Admission prices the signed body only. The counterparty also chooses up to
- * 64 KiB of evidence that the finalizer must pay to decode, so a dispute above
- * the admission budget is still submitted: refusing it would lock the Account.
- * Only the network's own transaction cap limits it, and preflight decides there.
+ * The least gas a processBatch may ask for, passed to RpcChainIo.estimateGas.
+ * The estimator can succeed on a cheap path that skips the transformer, so one
+ * transformer finalization is given the whole admission budget. Admission
+ * prices the signed body only: the counterparty also chooses up to 64 KiB of
+ * evidence the finalizer must pay to decode, so a larger estimate is still
+ * sent, up to the chain's cap (gasLimitWithinCap).
  */
-export const resolveProcessBatchGasLimit = (estimatedGasLimit: bigint, batch: JBatch, mode: JAdapterMode): bigint => {
+export const processBatchGasFloor = (batch: JBatch): bigint => {
   const transformerFinalizationCount =
     batch.disputeFinalizations.filter(finalization => finalization.finalProofbody.transformers.length > 0).length;
   if (transformerFinalizationCount > 1) {
     throw new Error('J_TRANSFORMER_FINALIZATION_BATCH_LIMIT');
   }
-  const required = transformerFinalizationCount === 1 && estimatedGasLimit < PROCESS_BATCH_TRANSFORMER_GAS_LIMIT
-    ? PROCESS_BATCH_TRANSFORMER_GAS_LIMIT
-    : estimatedGasLimit;
-  const hasDispute =
-    batch.disputeStarts.length + batch.counterDisputes.length + batch.disputeFinalizations.length > 0;
-  const networkCap = BigInt(BLOCKCHAIN.TRANSACTION_GAS_LIMIT);
-  return mode !== 'tron' && hasDispute && required > networkCap ? networkCap : required;
+  return transformerFinalizationCount === 1 ? PROCESS_BATCH_TRANSFORMER_GAS_LIMIT : 0n;
 };
 
 export const rpcLog = createStructuredLogger('jadapter.rpc');

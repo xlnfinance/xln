@@ -22,11 +22,12 @@ import {
   getDefaultTokenSupply,
 } from '../../machine/config/default-tokens';
 import { requireUsableContractAddress } from '../../machine/contract-address';
-import { DEV_CHAIN_IDS, XLNC_CHAIN_ID, XLNC_GAS_LIMIT } from '../chain-ids';
+import { DEV_CHAIN_IDS } from '../chain-ids';
 import type { RpcChainIo } from './rpc-chain-io';
 import { rpcLog } from '../rpc-public';
 import { encodeSingleSignerFoundationBoardPayload } from '../../../hanko/onchain-domain';
 import { linkArtifactBytecode } from '../rpc-utils';
+import { describeDeployGas, preflightDeployGas } from '../stack-manager/artifacts';
 import { assertDepositoryEntityRegistryBinding } from '../operations/stack-binding';
 import type { JAdapterAddresses, JAdapterConfig } from '../types';
 
@@ -66,15 +67,118 @@ const requireContract = <T>(label: string, contract: T | undefined): T => {
   return contract;
 };
 
+/** The gas limit the preflight checked for one creation and the nonce that fixes its address. */
+type CreationSend = Readonly<{ gasLimit: bigint; nonce: number }>;
+type StackDeployPlan = Readonly<Record<
+  'account' | 'hankoVerifier' | 'entityRegistry' | 'clauseEvaluator' | 'depositoryOps' | 'hashLadderRegistry' | 'depository',
+  CreationSend
+>>;
+
 const deployAccount = async (
   signer: Signer,
   addresses: JAdapterAddresses,
   state: RpcContractStackState,
+  plan: StackDeployPlan,
 ): Promise<void> => {
-  const contract = await new Court__factory(signer).deploy();
+  const contract = await new Court__factory(signer).deploy(plan.account);
   await contract.waitForDeployment();
   addresses.account = await contract.getAddress();
   state.account = contract;
+};
+
+// Hardhat 3 prefixes the project's own compiled source paths with "project/"
+// in the fully-qualified names it uses for link references (distinguishing the
+// local project root from dependency source roots). solc derives each
+// __$...$__ placeholder from this exact string, so the prefix must match here
+// for manual bytecode linking to find it.
+const entityRegistryFactory = (signer: Signer, hankoVerifier: string): ethers.ContractFactory =>
+  new ethers.ContractFactory(
+    EntityRegistry__factory.abi,
+    linkArtifactBytecode(EntityRegistry__factory.bytecode, {
+      'project/solidity/HankoVerifier.sol:HankoVerifier': hankoVerifier,
+    }),
+    signer,
+  );
+
+const depositoryFactory = (
+  signer: Signer,
+  libraries: Readonly<{ account: string; depositoryOps: string; hashLadderRegistry: string }>,
+): ethers.ContractFactory =>
+  new ethers.ContractFactory(
+    Depository__factory.abi,
+    linkArtifactBytecode(Depository__factory.bytecode, {
+      'project/solidity/Court.sol:Court': libraries.account,
+      'project/solidity/DepositoryOps.sol:DepositoryOps': libraries.depositoryOps,
+      'project/solidity/HashLadderRegistry.sol:HashLadderRegistry': libraries.hashLadderRegistry,
+    }),
+    signer as ContractRunner,
+  );
+
+/**
+ * The seven creations in the order deploy() sends them. No constructor calls
+ * another unit, so each can be estimated before any exists; the CREATE
+ * addresses stand in for the linked libraries and constructor arguments.
+ *
+ * Invariant: each creation is sent with the gas limit checked here and the
+ * nonce its planned address was derived from. Nothing is estimated again at
+ * send time, and a transaction of this signer that lands in between makes the
+ * next pinned nonce stale, so the node refuses the send before a contract can
+ * appear at an address the others were not linked to.
+ */
+const preflightStackDeployGas = async (
+  config: JAdapterConfig,
+  provider: ethers.JsonRpcProvider,
+  signer: Signer,
+): Promise<StackDeployPlan> => {
+  const [from, nonce, block] = await Promise.all([
+    signer.getAddress(),
+    signer.getNonce('pending'),
+    provider.getBlock('latest'),
+  ]);
+  if (!block) throw new Error('STACK_DEPLOY_LATEST_BLOCK_UNAVAILABLE');
+  const planned = (offset: number): string => ethers.getCreateAddress({ from, nonce: nonce + offset });
+  const creation = async (unit: string, factory: ethers.ContractFactory, ...args: unknown[]) =>
+    ({ unit, data: (await factory.getDeployTransaction(...args)).data });
+  const rows = await preflightDeployGas(
+    // config.chainId keys the cap table: createRpcAdapter refuses to build this
+    // stack unless eth_chainId of the provider equals it (readAndAssertRpcChainId).
+    { chainId: config.chainId, blockGasLimit: block.gasLimit },
+    [
+      await creation('Court', new Court__factory(signer)),
+      await creation('HankoVerifier', new HankoVerifier__factory(signer)),
+      await creation(
+        'EntityRegistry',
+        entityRegistryFactory(signer, planned(1)),
+        from,
+        encodeSingleSignerFoundationBoardPayload(from),
+      ),
+      await creation('ClauseEvaluator', new ClauseEvaluator__factory(signer)),
+      await creation('DepositoryOps', new DepositoryOps__factory(signer)),
+      await creation('HashLadderRegistry', new HashLadderRegistry__factory(signer)),
+      await creation(
+        'Depository',
+        depositoryFactory(signer, { account: planned(0), depositoryOps: planned(4), hashLadderRegistry: planned(5) }),
+        planned(2),
+        planned(3),
+      ),
+    ],
+    data => signer.estimateGas({ data }),
+  );
+  rpcLog.info('contracts.deploy.gas_preflight', { chainId: config.chainId, units: rows.map(describeDeployGas) });
+  const send = (offset: number): CreationSend => {
+    const row = rows[offset];
+    if (!row) throw new Error(`STACK_DEPLOY_PLAN_UNIT_MISSING:${offset}`);
+    return { gasLimit: row.gasLimit, nonce: nonce + offset };
+  };
+  return {
+    account: send(0),
+    hankoVerifier: send(1),
+    entityRegistry: send(2),
+    clauseEvaluator: send(3),
+    depositoryOps: send(4),
+    hashLadderRegistry: send(5),
+    depository: send(6),
+  };
 };
 
 const deployEntityRegistry = async (
@@ -82,23 +186,16 @@ const deployEntityRegistry = async (
   signer: Signer,
   addresses: JAdapterAddresses,
   state: RpcContractStackState,
+  plan: StackDeployPlan,
 ): Promise<void> => {
-  const verifier = await new HankoVerifier__factory(signer).deploy();
+  const verifier = await new HankoVerifier__factory(signer).deploy(plan.hankoVerifier);
   await verifier.waitForDeployment();
   const verifierAddress = await verifier.getAddress();
-  const bytecode = linkArtifactBytecode(EntityRegistry__factory.bytecode, {
-    // Hardhat 3 prefixes the project's own compiled source paths with
-    // "project/" in the fully-qualified names it uses for link references
-    // (distinguishing the local project root from dependency source roots).
-    // solc derives each __$...$__ placeholder from this exact string, so the
-    // prefix must match here for manual bytecode linking to find it.
-    'project/solidity/HankoVerifier.sol:HankoVerifier': verifierAddress,
-  });
-  const factory = new ethers.ContractFactory(EntityRegistry__factory.abi, bytecode, signer);
   const foundationRecipient = await signer.getAddress();
-  const deployedContract = await factory.deploy(
+  const deployedContract = await entityRegistryFactory(signer, verifierAddress).deploy(
     foundationRecipient,
     encodeSingleSignerFoundationBoardPayload(foundationRecipient),
+    plan.entityRegistry,
   );
   await deployedContract.waitForDeployment();
   const receipt = await deployedContract.deploymentTransaction()?.wait();
@@ -116,62 +213,21 @@ const deployEntityRegistry = async (
   });
 };
 
-export const resolveDepositoryDeployGas = async (
-  config: JAdapterConfig,
-  provider: ethers.JsonRpcProvider,
-  estimate: () => Promise<bigint>,
-): Promise<bigint> => {
-  // XLNC's linked creation code alone exceeds the generic block-minus-1M allowance.
-  if (config.chainId === XLNC_CHAIN_ID) {
-    const gas = await estimate();
-    if (gas <= 0n || gas > BigInt(XLNC_GAS_LIMIT)) throw new Error(`XLNC_DEPOSITORY_DEPLOY_GAS_INVALID:${gas}`);
-    return gas;
-  }
-  if (DEV_CHAIN_IDS.has(config.chainId)) {
-    return BigInt(process.env['JADAPTER_DEPLOY_GAS_LIMIT'] ?? '60000000');
-  }
-  let gasLimit = 30_000_000n;
-  try {
-    const latestBlock = await provider.getBlock('latest');
-    if (latestBlock?.gasLimit) {
-      const margin = 1_000_000n;
-      gasLimit = latestBlock.gasLimit > margin ? latestBlock.gasLimit - margin : latestBlock.gasLimit;
-    }
-  } catch (error) {
-    rpcLog.warn('contracts.deploy.gas_limit_lookup_failed', {
-      chainId: config.chainId,
-      defaultGasLimit: gasLimit.toString(),
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-  return gasLimit;
-};
-
 const deployDepository = async (
-  config: JAdapterConfig,
-  provider: ethers.JsonRpcProvider,
   signer: Signer,
   addresses: JAdapterAddresses,
   state: RpcContractStackState,
+  plan: StackDeployPlan,
 ): Promise<void> => {
-  const ops = await new DepositoryOps__factory(signer).deploy();
+  const ops = await new DepositoryOps__factory(signer).deploy(plan.depositoryOps);
   await ops.waitForDeployment();
-  const registry = await new HashLadderRegistry__factory(signer).deploy();
+  const registry = await new HashLadderRegistry__factory(signer).deploy(plan.hashLadderRegistry);
   await registry.waitForDeployment();
-  const bytecode = linkArtifactBytecode(Depository__factory.bytecode, {
-    // See the matching comment in deployEntityRegistry: Hardhat 3 prefixes
-    // the project's own source paths with "project/" in fully-qualified
-    // names used for link-reference placeholders.
-    'project/solidity/Court.sol:Court': addresses.account,
-    'project/solidity/DepositoryOps.sol:DepositoryOps': await ops.getAddress(),
-    'project/solidity/HashLadderRegistry.sol:HashLadderRegistry': await registry.getAddress(),
-  });
-  const factory = new ethers.ContractFactory(Depository__factory.abi, bytecode, signer as ContractRunner);
-  const args = [addresses.entityRegistry, addresses.clauseEvaluator] as const;
-  const gasLimit = await resolveDepositoryDeployGas(config, provider, async () =>
-    signer.estimateGas(await factory.getDeployTransaction(...args)),
-  );
-  const contract = await factory.deploy(...args, { gasLimit });
+  const contract = await depositoryFactory(signer, {
+    account: addresses.account,
+    depositoryOps: await ops.getAddress(),
+    hashLadderRegistry: await registry.getAddress(),
+  }).deploy(addresses.entityRegistry, addresses.clauseEvaluator, plan.depository);
   await contract.waitForDeployment();
   addresses.depository = await contract.getAddress();
   state.depository = Depository__factory.connect(addresses.depository, signer);
@@ -181,12 +237,27 @@ const deployClauseEvaluator = async (
   signer: Signer,
   addresses: JAdapterAddresses,
   state: RpcContractStackState,
+  plan: StackDeployPlan,
 ): Promise<void> => {
-  const contract = await new ClauseEvaluator__factory(signer).deploy();
+  const contract = await new ClauseEvaluator__factory(signer).deploy(plan.clauseEvaluator);
   await contract.waitForDeployment();
   addresses.clauseEvaluator = await contract.getAddress();
   state.clauseEvaluator = contract;
 };
+
+/**
+ * Overrides for a send that could not be part of the preflight: its target has
+ * no code until the creations are mined, so the node can only estimate it now.
+ * It still never leaves above the cap: an over-cap estimate throws
+ * J_GAS_ESTIMATE_OVER_CAP here, before this transaction is broadcast.
+ */
+const cappedOverrides = async (
+  chainIo: RpcChainIo,
+  estimate: () => Promise<bigint>,
+): Promise<{ gasLimit: bigint } & Awaited<ReturnType<RpcChainIo['buildFeeOverrides']>>> => ({
+  gasLimit: await chainIo.estimateGas(estimate),
+  ...await chainIo.buildFeeOverrides(),
+});
 
 const deployBootstrapTokens = async (
   config: JAdapterConfig,
@@ -201,27 +272,42 @@ const deployBootstrapTokens = async (
   const tokens = defaultTokensForJurisdiction({ chainId: config.chainId });
   for (const token of tokens) {
     const supply = getDefaultTokenSupply(token.decimals);
-    const contract = await new ERC20Mock__factory(signer).deploy(token.name, token.symbol, token.decimals, supply);
+    const factory = new ERC20Mock__factory(signer);
+    const constructorArgs = [token.name, token.symbol, token.decimals, supply] as const;
+    const creation = await factory.getDeployTransaction(...constructorArgs);
+    const contract = await factory.deploy(
+      ...constructorArgs,
+      await cappedOverrides(chainIo, () => signer.estimateGas({ data: creation.data })),
+    );
     await contract.waitForDeployment();
     const tokenAddress = await contract.getAddress();
     await chainIo.waitForReceipt(
-      await contract.mint(addresses.depository, supply, await chainIo.buildFeeOverrides()),
+      await contract.mint(
+        addresses.depository,
+        supply,
+        await cappedOverrides(chainIo, () => contract.mint.estimateGas(addresses.depository, supply)),
+      ),
       `erc20.mint-to-depository.${token.symbol}`,
     );
     await chainIo.waitForReceipt(
-      await contract.approve(addresses.depository, TOKEN_REGISTRATION_AMOUNT, await chainIo.buildFeeOverrides()),
+      await contract.approve(
+        addresses.depository,
+        TOKEN_REGISTRATION_AMOUNT,
+        await cappedOverrides(chainIo, () => contract.approve.estimateGas(addresses.depository, TOKEN_REGISTRATION_AMOUNT)),
+      ),
       `erc20.approve.${token.symbol}`,
     );
+    const listing = {
+      entity: ethers.ZeroHash,
+      contractAddress: tokenAddress,
+      externalTokenId: 0,
+      tokenType: 0,
+      internalTokenId: 0,
+      amount: TOKEN_REGISTRATION_AMOUNT,
+    };
     const registration = await depository.adminRegisterExternalToken(
-      {
-        entity: ethers.ZeroHash,
-        contractAddress: tokenAddress,
-        externalTokenId: 0,
-        tokenType: 0,
-        internalTokenId: 0,
-        amount: TOKEN_REGISTRATION_AMOUNT,
-      },
-      await chainIo.buildFeeOverrides(),
+      listing,
+      await cappedOverrides(chainIo, () => depository.adminRegisterExternalToken.estimateGas(listing)),
     );
     await chainIo.waitForReceipt(registration, `depository.externalTokenToReserve.${token.symbol}`);
     const tokenId = (await depository.getTokensLength()) - 1n;
@@ -264,14 +350,16 @@ export const createRpcContractStack = async (
       return;
     }
     rpcLog.info('contracts.deploy.start', { chainId: config.chainId });
-    await deployAccount(signer, addresses, state);
-    await deployEntityRegistry(config, signer, addresses, state);
-    await deployClauseEvaluator(signer, addresses, state);
-    await deployDepository(config, provider, signer, addresses, state);
+    const plan = await preflightStackDeployGas(config, provider, signer);
+    await deployAccount(signer, addresses, state, plan);
+    await deployEntityRegistry(config, signer, addresses, state, plan);
+    await deployClauseEvaluator(signer, addresses, state, plan);
+    await deployDepository(signer, addresses, state, plan);
+    const registry = requireContract('entity_registry', state.entityRegistry);
     await chainIo.waitForReceipt(
-      await requireContract('entity_registry', state.entityRegistry).bindShareDepository(
+      await registry.bindShareDepository(
         addresses.depository,
-        await chainIo.buildFeeOverrides(),
+        await cappedOverrides(chainIo, () => registry.bindShareDepository.estimateGas(addresses.depository)),
       ),
       'entity-registry.bind-share-depository',
     );

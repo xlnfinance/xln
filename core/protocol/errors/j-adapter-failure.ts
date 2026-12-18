@@ -106,6 +106,12 @@ const classifyCategory = (code: string, message: string): JAdapterFailureCategor
   if (TERMINAL_CODES.has(code)) return 'terminal';
   if (/staticCall revert|execution reverted|\brevert(?:ed)?\b|panic\b/i.test(message)) return 'terminal';
   if (TRANSIENT_CODES.has(code)) return 'transient';
+  // A gas estimate and a block gas limit are answers of one unauthenticated
+  // RPC, which may lag or lie. Like a simulated revert, they never latch a
+  // terminal failure: a node could otherwise block a counter-dispute for good.
+  if (/J_GAS_(?:ESTIMATE_OVER_CAP|ESTIMATE_INVALID|LIMIT_OVER_CAP)|J_(?:CHAIN_)?BLOCK_GAS_LIMIT_INVALID/.test(message)) {
+    return 'transient';
+  }
   if (
     /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|ENOTFOUND|Failed to fetch|NetworkError|Load failed/i.test(message) ||
     /transaction was not mined|timeout exceeded|request timeout|gateway timeout|\b503\b|\b504\b|rate limit/i.test(message) ||

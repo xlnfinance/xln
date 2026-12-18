@@ -2,7 +2,15 @@ import { ethers } from 'ethers';
 
 import { normalizeLoopbackUrl } from '../../../support/net/loopback-url';
 import { createBrowserVMAdapter } from '../browservm/browservm';
-import { DEV_CHAIN_IDS, TRON_CHAIN_IDS, XLNC_CHAIN_ID, isXlncLocalRpc, sponsorsWithPublicDevKey } from '../chain-ids';
+import {
+  DEV_CHAIN_IDS,
+  TRON_CHAIN_IDS,
+  XLNC_CHAIN_ID,
+  assertGasLimitWithinCap,
+  blockGasLimitOf,
+  isXlncLocalRpc,
+  sponsorsWithPublicDevKey,
+} from '../chain-ids';
 import { createRpcAdapter } from '../rpc/rpc-adapter';
 import { rpcLog } from '../rpc-public';
 import type { JAdapter, JAdapterConfig } from '../types';
@@ -98,6 +106,22 @@ class XlnJsonRpcProvider extends ethers.JsonRpcProvider {
     } finally {
       this.pendingReads.delete(pending);
     }
+  }
+
+  /**
+   * Every EVM send of the adapter, the in-process deploy and the watchtower
+   * ends here, whatever built its gas limit. The transaction names the chain
+   * it is signed for, and the block is read from the node that will receive it.
+   * Native TRON never reaches this method: its signer broadcasts a Protobuf wire.
+   */
+  override async broadcastTransaction(signedTx: string): Promise<ethers.TransactionResponse> {
+    const transaction = ethers.Transaction.from(signedTx);
+    assertGasLimitWithinCap({
+      gasLimit: transaction.gasLimit,
+      chainId: Number(transaction.chainId),
+      blockGasLimit: blockGasLimitOf(await this.send('eth_getBlockByNumber', ['latest', false])),
+    });
+    return super.broadcastTransaction(signedTx);
   }
 
   /** TRON sends an empty stateRoot ("0x"), and Ethers refuses the whole block for it. */

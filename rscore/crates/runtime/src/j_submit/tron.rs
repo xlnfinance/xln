@@ -125,7 +125,7 @@ pub(super) fn prepare(
         .and_then(Value::as_u64)
         .filter(|v| *v > 0)
         .ok_or(JSubmitError::Transaction("tron-energy-price"))?;
-    let fee = super::calldata::call_gas_limit(data, energy.into(), headroom, true)?
+    let fee = super::calldata::call_gas_limit(data, energy.into(), headroom, None)?
         .checked_mul(price.into())
         .filter(|fee| *fee <= u64::MAX.into())
         .ok_or(JSubmitError::Transaction("tron-fee-overflow"))?

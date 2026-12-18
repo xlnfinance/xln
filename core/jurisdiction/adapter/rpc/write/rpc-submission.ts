@@ -18,7 +18,7 @@ import { eventCarriers } from '../rpc-boundary';
 import type { RpcChainIo } from '../rpc-chain-io';
 import type { RpcContractStack } from '../rpc-contract-stack';
 import {
-  resolveProcessBatchGasLimit,
+  processBatchGasFloor,
   rpcLog,
 } from '../../rpc-public';
 import { submitDebtEnforcement, submitMint } from './rpc-submit-basic';
@@ -360,19 +360,18 @@ const executeBatchSubmission = async (
     depositoryAddress: await context.stack.getDepositoryAddress(),
   });
   try {
-    let estimatedGas: bigint;
+    // A batch with two transformer finalizations is refused here, outside the
+    // simulation: it is a fact of the batch, not an answer of the RPC.
+    const gasFloor = processBatchGasFloor(plan.batch);
+    let gasLimit: bigint;
     try {
-      estimatedGas = await context.chainIo.estimateGas(
+      gasLimit = await context.chainIo.estimateGas(
         () => depository.processBatch.estimateGas(plan.normalizedEntityId, data.encodedBatch, hankoData, entityNonce),
+        gasFloor,
       );
     } catch (error) {
       return await reconcileFailure(simulationFailure(error), hasNoActiveDisputeSelector(error));
     }
-    const gasLimit = resolveProcessBatchGasLimit(
-      estimatedGas,
-      plan.batch,
-      context.config.mode,
-    );
     const preflightFailure = await preflightProcessBatch({
       depository,
       entityId: plan.normalizedEntityId,
