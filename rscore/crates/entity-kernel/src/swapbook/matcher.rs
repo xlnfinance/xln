@@ -3139,9 +3139,55 @@ mod tests {
             pair_policies: BTreeMap::new(),
             ..DeterministicContext::hlt_default()
         };
-        // Simulate `{asset: "TRX", tokenId: 1}` + `{asset: "WETH", tokenId: 2}`:
-        // only slot 2 matches its catalog symbol, so slot 1 is excluded from `anchored_tokens`.
-        let anchored = BTreeSet::from([2_u32]);
+        // Parse `{asset: "TRX", tokenId: 1}` + `{asset: "WETH", tokenId: 2}` through
+        // `usd_token_anchors_from_jurisdiction`: only slot 2 matches its catalog symbol.
+        let jurisdiction = xln_rscore_protocol::CanonicalValue::Object(vec![(
+            "usdReferenceTokens".into(),
+            xln_rscore_protocol::CanonicalValue::Array(vec![
+                xln_rscore_protocol::CanonicalValue::Object(vec![
+                    (
+                        "asset".into(),
+                        xln_rscore_protocol::CanonicalValue::String("TRX".into()),
+                    ),
+                    (
+                        "tokenId".into(),
+                        xln_rscore_protocol::CanonicalValue::Number(
+                            xln_rscore_protocol::CanonicalNumber::from_u32(1),
+                        ),
+                    ),
+                    (
+                        "address".into(),
+                        xln_rscore_protocol::CanonicalValue::String(format!(
+                            "0x{}",
+                            "11".repeat(20)
+                        )),
+                    ),
+                ]),
+                xln_rscore_protocol::CanonicalValue::Object(vec![
+                    (
+                        "asset".into(),
+                        xln_rscore_protocol::CanonicalValue::String("WETH".into()),
+                    ),
+                    (
+                        "tokenId".into(),
+                        xln_rscore_protocol::CanonicalValue::Number(
+                            xln_rscore_protocol::CanonicalNumber::from_u32(2),
+                        ),
+                    ),
+                    (
+                        "address".into(),
+                        xln_rscore_protocol::CanonicalValue::String(format!(
+                            "0x{}",
+                            "22".repeat(20)
+                        )),
+                    ),
+                ]),
+            ]),
+        )]);
+        let parsed = crate::consensus::usd_token_anchors_from_jurisdiction(Some(&jurisdiction))
+            .expect("parse jurisdiction");
+        let anchored = parsed.catalog_slot_token_ids().clone();
+        assert_eq!(anchored, BTreeSet::from([2_u32]));
         let far_ask = resting_ask("account-a", "far-ask", 2, 18, 90_000_000, 1);
         let deltas = [upsert("account-a", &far_ask)];
 

@@ -272,121 +272,9 @@ fn canonical_floor_nonnegative(
     let CanonicalValue::Number(value) = value else {
         return Err(policy_error(&format!("{code}_NUMBER_REQUIRED")));
     };
-    floor_canonical_decimal_text(value.as_str(), code)
-}
-
-/// Decimal digit-shift ceiling for [`floor_canonical_decimal_text`]. A finite
-/// f64's magnitude never needs more than ~309 digits of shift, so this stays
-/// a generous, allocation-safe bound rather than a tight one.
-const MAX_CANONICAL_DIGIT_SHIFT: i64 = 1024;
-
-struct CanonicalNumberParts<'a> {
-    negative: bool,
-    integer: &'a str,
-    fraction: &'a str,
-    exponent: i64,
-}
-
-/// Splits `text` into sign/integer/fraction/exponent parts if it matches the
-/// JSON-number grammar `-?digits(\.digits)?([eE][+-]?digits)?` with no
-/// leading zeros — the only shape a canonical JS `Number` rendering (and
-/// therefore a wire-received [`crate::CanonicalNumber`]) can ever take.
-fn parse_canonical_number_parts(text: &str) -> Option<CanonicalNumberParts<'_>> {
-    let bytes = text.as_bytes();
-    let mut index = 0_usize;
-    let negative = bytes.first() == Some(&b'-');
-    if negative {
-        index += 1;
-    }
-    let integer_start = index;
-    while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-        index += 1;
-    }
-    let integer = &text[integer_start..index];
-    if integer.is_empty() || (integer.len() > 1 && integer.as_bytes()[0] == b'0') {
-        return None;
-    }
-    let fraction = if bytes.get(index) == Some(&b'.') {
-        index += 1;
-        let fraction_start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-            index += 1;
-        }
-        let fraction = &text[fraction_start..index];
-        if fraction.is_empty() {
-            return None;
-        }
-        fraction
-    } else {
-        ""
-    };
-    let exponent = if matches!(bytes.get(index), Some(b'e') | Some(b'E')) {
-        index += 1;
-        let exponent_negative = match bytes.get(index) {
-            Some(b'+') => {
-                index += 1;
-                false
-            }
-            Some(b'-') => {
-                index += 1;
-                true
-            }
-            _ => false,
-        };
-        let exponent_start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-            index += 1;
-        }
-        if index == exponent_start {
-            return None;
-        }
-        let magnitude: i64 = text[exponent_start..index].parse().ok()?;
-        if exponent_negative {
-            -magnitude
-        } else {
-            magnitude
-        }
-    } else {
-        0
-    };
-    (index == bytes.len()).then_some(CanonicalNumberParts {
-        negative,
-        integer,
-        fraction,
-        exponent,
-    })
-}
-
-/// Deterministic `floor()` over a canonical JSON-number's exact text —
-/// integer/string arithmetic only, no f64 in the path. Matches TypeScript's
-/// `Math.floor(value)` on the same double for every representable input,
-/// without ever reconstructing that double.
-fn floor_canonical_decimal_text(text: &str, code: &str) -> Result<BigInt, RuntimeMachineError> {
-    let invalid = || policy_error(&format!("{code}_INVALID"));
-    let parts = parse_canonical_number_parts(text).ok_or_else(invalid)?;
-    if parts.negative {
-        return Err(invalid());
-    }
-    let point = parts.integer.len() as i64 + parts.exponent;
-    if point <= 0 {
-        return Ok(BigInt::from(0_u8));
-    }
-    if point > MAX_CANONICAL_DIGIT_SHIFT {
-        return Err(policy_error(&format!("{code}_OVERFLOW")));
-    }
-    let digits_len = parts.integer.len() + parts.fraction.len();
-    let point = point as usize;
-    let mut integer_digits = String::with_capacity(point);
-    if point <= digits_len {
-        integer_digits.push_str(parts.integer);
-        integer_digits.push_str(parts.fraction);
-        integer_digits.truncate(point);
-    } else {
-        integer_digits.push_str(parts.integer);
-        integer_digits.push_str(parts.fraction);
-        integer_digits.extend(std::iter::repeat_n('0', point - digits_len));
-    }
-    BigInt::parse_bytes(integer_digits.as_bytes(), 10).ok_or_else(invalid)
+    value
+        .floor_nonnegative_js_bigint()
+        .ok_or_else(|| policy_error(&format!("{code}_INVALID")))
 }
 
 fn token_key(token_id: u16) -> Vec<u8> {
@@ -456,7 +344,7 @@ mod tests {
     use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
     use super::{
-        derive_policy, floor_canonical_decimal_text, parse_address, shadow_policy_root,
+        canonical_floor_nonnegative, derive_policy, parse_address, shadow_policy_root,
         shadow_policy_rows,
     };
 
@@ -656,7 +544,9 @@ mod tests {
     }
 
     fn floor(text: &str) -> Result<BigInt, super::RuntimeMachineError> {
-        floor_canonical_decimal_text(text, "TEST")
+        let parsed = CanonicalNumber::parse_js_canonical(text)
+            .map_err(|_| super::policy_error("TEST_INVALID"))?;
+        canonical_floor_nonnegative(&CanonicalValue::Number(parsed), "TEST")
     }
 
     #[test]
@@ -670,18 +560,18 @@ mod tests {
     }
 
     #[test]
-    fn floor_canonical_applies_positive_exponent() {
-        assert_eq!(floor("1e3").unwrap(), BigInt::from(1000));
+    fn floor_canonical_matches_js_ieee754_large_numbers() {
+        assert_eq!(floor("1000").unwrap(), BigInt::from(1000));
+        assert_eq!(floor("1500").unwrap(), BigInt::from(1500));
+        assert_eq!(
+            floor("1e+23").unwrap(),
+            "99999999999999991611392".parse::<BigInt>().unwrap()
+        );
     }
 
     #[test]
-    fn floor_canonical_applies_exponent_over_a_fraction() {
-        assert_eq!(floor("1.5e3").unwrap(), BigInt::from(1500));
-    }
-
-    #[test]
-    fn floor_canonical_applies_negative_exponent_below_zero() {
-        assert_eq!(floor("1.5e-3").unwrap(), BigInt::from(0));
+    fn floor_canonical_handles_small_values_and_zero() {
+        assert_eq!(floor("0.0015").unwrap(), BigInt::from(0));
         assert_eq!(floor("0").unwrap(), BigInt::from(0));
     }
 

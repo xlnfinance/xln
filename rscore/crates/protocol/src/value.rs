@@ -75,6 +75,30 @@ impl CanonicalNumber {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Exact Rust twin of JavaScript `BigInt(Math.floor(value))` for a finite
+    /// non-negative number: extracts the IEEE-754 binary64 integer from
+    /// `value.floor().to_bits()` (`1e+23` -> `99999999999999991611392`, matching
+    /// JS `BigInt(Math.floor(1e23))` bit-for-bit).
+    pub fn floor_nonnegative_js_bigint(&self) -> Option<BigInt> {
+        let parsed = self.0.parse::<f64>().ok()?;
+        if !parsed.is_finite() || parsed < 0.0 {
+            return None;
+        }
+        let floored = parsed.floor();
+        if floored == 0.0 {
+            return Some(BigInt::from(0_u8));
+        }
+        let bits = floored.to_bits();
+        let biased_exp = ((bits >> 52) & 0x7ff) as i32;
+        let significand = (bits & ((1_u64 << 52) - 1)) | (1_u64 << 52);
+        let shift = biased_exp - 1023 - 52;
+        Some(if shift >= 0 {
+            BigInt::from(significand) << (shift as usize)
+        } else {
+            BigInt::from(significand >> ((-shift) as u32))
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

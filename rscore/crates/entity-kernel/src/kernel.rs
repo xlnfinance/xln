@@ -1366,16 +1366,16 @@ pub(crate) fn prepare_orderbook_stage(
     capacity: &crate::OrderbookCapacity,
     debits: &crate::swapbook::OrderbookDebits,
 ) -> Result<PreparedEntityBookStage, EntityKernelError> {
-    let anchored_tokens = entity_authority
-        .map(|authority| {
-            authority
-                .usd_token_anchors()
-                .map(|anchors| anchors.catalog_slot_token_ids().clone())
-                .map_err(|error| EntityKernelError::output(error.to_string()))
-        })
-        .transpose()?;
     // Both endpoints see a bilateral offer; only the one that owns a book matches it.
     let orderbook = if let Some(orderbook) = &mut result.state.orderbook {
+        let anchored_tokens = entity_authority
+            .map(|authority| {
+                authority
+                    .usd_token_anchors()
+                    .map(|anchors| anchors.catalog_slot_token_ids().clone())
+                    .map_err(|error| EntityKernelError::output(error.to_string()))
+            })
+            .transpose()?;
         Some(prepare_orderbook_outputs(
             orderbook,
             &result.orderbook_deltas,
@@ -1462,6 +1462,8 @@ pub(crate) fn finish_orderbook_stage(
     Ok(())
 }
 
+/// Authority-free leaf unit-test wrapper. Production and replay execute
+/// through `resident.rs`, which passes `request.entity_authority.as_ref()`.
 pub fn apply_entity_kernel(
     state: EntityStateSlice,
     commits: &[OrderedAccountCommit],

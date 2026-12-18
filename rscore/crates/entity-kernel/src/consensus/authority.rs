@@ -98,7 +98,7 @@ pub struct EntityTokenUsdAnchors {
 }
 
 impl EntityTokenUsdAnchors {
-    pub fn empty() -> Self {
+    pub const fn empty() -> Self {
         Self {
             anchors: Vec::new(),
             catalog_slot_token_ids: BTreeSet::new(),
@@ -106,6 +106,8 @@ impl EntityTokenUsdAnchors {
         }
     }
 
+    /// Unit-test fixture helper. `usd_token_anchors_from_jurisdiction` is the
+    /// sole production constructor.
     pub fn from_anchors(
         anchors: impl IntoIterator<Item = xln_rscore_protocol::TokenUsdAnchor>,
     ) -> Self {
@@ -313,112 +315,6 @@ pub fn usd_token_anchors_from_jurisdiction(
     })
 }
 
-const MAX_CANONICAL_DIGIT_SHIFT: i64 = 1024;
-
-struct CanonicalNumberParts<'a> {
-    negative: bool,
-    integer: &'a str,
-    fraction: &'a str,
-    exponent: i64,
-}
-
-fn parse_canonical_number_parts(text: &str) -> Option<CanonicalNumberParts<'_>> {
-    let bytes = text.as_bytes();
-    let mut index = 0_usize;
-    let negative = bytes.first() == Some(&b'-');
-    if negative {
-        index += 1;
-    }
-    let integer_start = index;
-    while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-        index += 1;
-    }
-    let integer = &text[integer_start..index];
-    if integer.is_empty() || (integer.len() > 1 && integer.as_bytes()[0] == b'0') {
-        return None;
-    }
-    let fraction = if bytes.get(index) == Some(&b'.') {
-        index += 1;
-        let fraction_start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-            index += 1;
-        }
-        let fraction = &text[fraction_start..index];
-        if fraction.is_empty() {
-            return None;
-        }
-        fraction
-    } else {
-        ""
-    };
-    let exponent = if matches!(bytes.get(index), Some(b'e') | Some(b'E')) {
-        index += 1;
-        let exponent_negative = match bytes.get(index) {
-            Some(b'+') => {
-                index += 1;
-                false
-            }
-            Some(b'-') => {
-                index += 1;
-                true
-            }
-            _ => false,
-        };
-        let exponent_start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-            index += 1;
-        }
-        if index == exponent_start {
-            return None;
-        }
-        let magnitude: i64 = text[exponent_start..index].parse().ok()?;
-        if exponent_negative {
-            -magnitude
-        } else {
-            magnitude
-        }
-    } else {
-        0
-    };
-    (index == bytes.len()).then_some(CanonicalNumberParts {
-        negative,
-        integer,
-        fraction,
-        exponent,
-    })
-}
-
-fn floor_canonical_decimal_text(text: &str, name: &str) -> Result<BigInt, EntityAuthorityError> {
-    let invalid =
-        || EntityAuthorityError::Jurisdiction(format!("REBALANCE_POLICY_USD_INVALID:{name}"));
-    let parts = parse_canonical_number_parts(text).ok_or_else(invalid)?;
-    if parts.negative {
-        return Err(invalid());
-    }
-    let point = parts.integer.len() as i64 + parts.exponent;
-    if point <= 0 {
-        return Ok(BigInt::from(0_u8));
-    }
-    if point > MAX_CANONICAL_DIGIT_SHIFT {
-        return Err(EntityAuthorityError::Jurisdiction(format!(
-            "REBALANCE_POLICY_OVERFLOW:{name}"
-        )));
-    }
-    let digits_len = parts.integer.len() + parts.fraction.len();
-    let point = point as usize;
-    let mut integer_digits = String::with_capacity(point);
-    if point <= digits_len {
-        integer_digits.push_str(parts.integer);
-        integer_digits.push_str(parts.fraction);
-        integer_digits.truncate(point);
-    } else {
-        integer_digits.push_str(parts.integer);
-        integer_digits.push_str(parts.fraction);
-        integer_digits.extend(std::iter::repeat_n('0', point - digits_len));
-    }
-    BigInt::parse_bytes(integer_digits.as_bytes(), 10).ok_or_else(invalid)
-}
-
 fn parse_policy_usd_defaults(
     value: &CanonicalValue,
 ) -> Result<(BigInt, BigInt, BigInt), EntityAuthorityError> {
@@ -432,7 +328,9 @@ fn parse_policy_usd_defaults(
             .find_map(|(key, value)| (key == name).then_some(value))
             .ok_or_else(|| invalid(format!("REBALANCE_POLICY_FIELD_MISSING:{name}")))?;
         match value {
-            CanonicalValue::Number(num) => floor_canonical_decimal_text(num.as_str(), name),
+            CanonicalValue::Number(num) => num
+                .floor_nonnegative_js_bigint()
+                .ok_or_else(|| invalid(format!("REBALANCE_POLICY_USD_INVALID:{name}"))),
             _ => Err(invalid(format!("REBALANCE_POLICY_NUMBER:{name}"))),
         }
     };
@@ -466,7 +364,7 @@ pub fn default_rebalance_policy_row(
     let hard = convert(hard_usd)?;
     let max_fee = convert(max_fee_usd)?;
     if soft <= BigInt::from(0_u8) || hard < soft {
-        return Err(invalid("REBALANCE_POLICY_USD_INVALID".into()));
+        return Err(invalid("REBALANCE_POLICY_INVALID".into()));
     }
     Ok(CanonicalValue::Object(vec![
         ("r2cRequestSoftLimit".into(), CanonicalValue::BigInt(soft)),

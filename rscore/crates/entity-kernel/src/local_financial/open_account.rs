@@ -386,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn default_rebalance_policy_row_preserves_large_bigint_and_rejects_invalid_values() {
+    fn default_rebalance_policy_row_matches_js_ieee754_and_rejects_invalid_values() {
         let trx_anchor = xln_rscore_protocol::TokenUsdAnchor {
             token_id: 4,
             decimals: 6,
@@ -414,10 +414,33 @@ mod tests {
                 ),
             ])
         };
-        let huge = EntityTokenUsdAnchors::from_anchors([trx_anchor])
-            .with_raw_rebalance_policy_usd(make_policy("500", "1e20", "15"));
+        let make_jurisdiction = |policy: CanonicalValue| {
+            CanonicalValue::Object(vec![
+                (
+                    "usdReferenceTokens".into(),
+                    CanonicalValue::Array(vec![CanonicalValue::Object(vec![
+                        ("asset".into(), CanonicalValue::String("TRX".into())),
+                        (
+                            "tokenId".into(),
+                            CanonicalValue::Number(xln_rscore_protocol::CanonicalNumber::from_u32(
+                                4,
+                            )),
+                        ),
+                        (
+                            "address".into(),
+                            CanonicalValue::String(format!("0x{}", "44".repeat(20))),
+                        ),
+                    ])]),
+                ),
+                ("rebalancePolicyUsd".into(), policy),
+            ])
+        };
+        // Exact JS canonical string for 10^20 (above u64::MAX, exact in binary64).
+        let j_huge = make_jurisdiction(make_policy("500", "100000000000000000000", "15"));
+        let huge = crate::consensus::usd_token_anchors_from_jurisdiction(Some(&j_huge))
+            .expect("jurisdiction load");
         let row = crate::consensus::default_rebalance_policy_row(&huge, trx_anchor)
-            .expect("1e20 must not saturate to u64::MAX");
+            .expect("10^20 must not saturate to u64::MAX");
         let expected_hard = xln_rscore_protocol::whole_usd_to_anchored_amount(
             trx_anchor,
             &"100000000000000000000".parse::<BigInt>().unwrap(),
@@ -432,13 +455,35 @@ mod tests {
             .unwrap();
         assert_eq!(hard, &CanonicalValue::BigInt(expected_hard));
 
-        // Negative or inverted values fail lazily when pricing a row, not during authority load.
-        let negative = EntityTokenUsdAnchors::from_anchors([trx_anchor])
-            .with_raw_rebalance_policy_usd(make_policy("-1", "500", "15"));
+        // Exact JS BigInt(Math.floor(1e23)) = 99999999999999991611392n (not 10^23).
+        let j_23 = make_jurisdiction(make_policy("500", "1e+23", "15"));
+        let a_23 = crate::consensus::usd_token_anchors_from_jurisdiction(Some(&j_23))
+            .expect("jurisdiction load 1e+23");
+        let row_23 = crate::consensus::default_rebalance_policy_row(&a_23, trx_anchor)
+            .expect("1e+23 policy row");
+        let expected_23 = xln_rscore_protocol::whole_usd_to_anchored_amount(
+            trx_anchor,
+            &"99999999999999991611392".parse::<BigInt>().unwrap(),
+        )
+        .unwrap();
+        let CanonicalValue::Object(fields_23) = row_23 else {
+            panic!("policy row object");
+        };
+        let hard_23 = fields_23
+            .iter()
+            .find_map(|(k, v)| (k == "hardLimit").then_some(v))
+            .unwrap();
+        assert_eq!(hard_23, &CanonicalValue::BigInt(expected_23));
+
+        // Negative or inverted values survive jurisdiction load and fail lazily when pricing.
+        let j_neg = make_jurisdiction(make_policy("-1", "500", "15"));
+        let negative = crate::consensus::usd_token_anchors_from_jurisdiction(Some(&j_neg))
+            .expect("negative policy must not fail non-pricing load");
         assert!(crate::consensus::default_rebalance_policy_row(&negative, trx_anchor).is_err());
 
-        let inverted = EntityTokenUsdAnchors::from_anchors([trx_anchor])
-            .with_raw_rebalance_policy_usd(make_policy("10000", "500", "15"));
+        let j_inv = make_jurisdiction(make_policy("10000", "500", "15"));
+        let inverted = crate::consensus::usd_token_anchors_from_jurisdiction(Some(&j_inv))
+            .expect("inverted policy must not fail non-pricing load");
         assert!(crate::consensus::default_rebalance_policy_row(&inverted, trx_anchor).is_err());
     }
 }
