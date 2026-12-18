@@ -28,7 +28,7 @@ export function BalanceDetails({ wallet, token, lending }: {
       key: 'secured' as const,
       id: 'home-secured',
       label: 'Collateral-backed',
-      description: 'Locked on-chain',
+      description: 'Locked in Depository',
     },
     {
       visible: places.accounts,
@@ -44,8 +44,8 @@ export function BalanceDetails({ wallet, token, lending }: {
       kind: 'onchain' as const,
       key: 'onchain' as const,
       id: 'home-onchain',
-      label: 'On-chain wallet',
-      description: 'Direct L1 balance',
+      label: 'Jurisdiction',
+      description: 'Direct balance',
     },
     {
       visible: places.reserve,

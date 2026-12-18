@@ -16,6 +16,7 @@ import { usdOf } from '../runtime/financial/prices';
 import {
 	MOVE_ENDPOINTS,
 	approveDepository,
+	approveDepositoryMax,
 	availableAt,
 	awaitingCounterparty,
 	buildMoveRouteSteps,
@@ -24,6 +25,7 @@ import {
 	isMoveRouteSupported,
 	normalizeMoveRecipient,
 	resolveMoveJurisdictionMode,
+	routeRequiresExplicitExternalAllowance,
 	submitMove,
 	validateMove,
 	type MoveEndpoint,
@@ -36,12 +38,12 @@ import { paymentReviewHref, readPaymentFunding } from '../runtime/financial/paym
 import { batchFundsAccount, claimFundingSubmission, fundingSubmissionKey, releaseFundingSubmission, useFundingSubmission } from '../runtime/financial/funding-submission';
 
 const PLACE_LABEL: Record<MoveEndpoint, { title: string; hint: Record<'from' | 'to', string>; kind: 'onchain' | 'reserve' | 'coll' }> = {
-	external: { title: 'Wallet', hint: { from: 'Your own blockchain address', to: 'Any blockchain address' }, kind: 'onchain' },
-	reserve: { title: 'Reserve', hint: { from: 'On chain, ready to move', to: 'On chain, ready to move' }, kind: 'reserve' },
-	account: { title: 'Account', hint: { from: 'Backed money held with a hub', to: 'With a hub, for instant payments' }, kind: 'coll' },
+	external: { title: 'Jurisdiction', hint: { from: 'Direct in your jurisdiction', to: 'Any jurisdiction address' }, kind: 'onchain' },
+	reserve: { title: 'Reserve', hint: { from: 'Depository reserve, ready to move', to: 'Depository reserve, ready to move' }, kind: 'reserve' },
+	account: { title: 'Account', hint: { from: 'Backed money with a hub', to: 'With a hub, for instant payments' }, kind: 'coll' },
 };
-/** An address pays another address from any blockchain wallet; here money only enters or leaves xln. */
-const isOffered = (from: MoveEndpoint, to: MoveEndpoint): boolean => isMoveRouteSupported(from, to) && !isExternalTransferMoveRoute(from, to);
+/** All nine transitions across Jurisdiction, Reserve and Account are offered. */
+const isOffered = (from: MoveEndpoint, to: MoveEndpoint): boolean => isMoveRouteSupported(from, to);
 
 const isPlace = (value: string | null): value is MoveEndpoint => value === 'external' || value === 'reserve' || value === 'account';
 
@@ -66,7 +68,7 @@ export function Move() {
 	const [reserveRecipientId, setReserveRecipientId] = useState('');
 	const [externalRecipient, setExternalRecipient] = useState('');
 	const [reviewing, setReviewing] = useState(false);
-	const { busy, submit } = useSubmission<MoveMode | 'approve'>();
+	const { busy, submit } = useSubmission<MoveMode | 'approve' | 'approve-max'>();
 	const fundingRequest = useMemo(() => {
 		try { return { funding: readPaymentFunding(params), error: '' }; }
 		catch (error) { return { funding: null, error: error instanceof Error ? error.message : String(error) }; }
@@ -153,10 +155,14 @@ export function Move() {
 			targetAccountHasToken,
 		});
 	const draftIssue = check('draft');
+	const directTransfer = isExternalTransferMoveRoute(from, to);
+	const sameDirectRecipient = directTransfer && Boolean(wallet.signerId && intent.externalRecipient && intent.externalRecipient.toLowerCase() === wallet.signerId.toLowerCase());
 	const nowIssue = fundingRequest.error || (meta.verified ? null : 'The network has not confirmed this currency yet. Try again in a moment.')
 		|| (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)
-		|| (funding && hasSentBatch(wallet.frame) ? 'Wait for your on-chain batch to be confirmed.' : null) || check('now');
-	const needsAllowance = from === 'external' && amount > 0n && (externalRow?.allowance ?? 0n) < amount;
+		|| (funding && hasSentBatch(wallet.frame) ? 'Wait for your Depository batch to be confirmed.' : null)
+		|| (sameDirectRecipient ? 'Same jurisdiction address on both sides' : null)
+		|| check('now');
+	const needsAllowance = routeRequiresExplicitExternalAllowance(from, to) && amount > 0n && (externalRow?.allowance ?? 0n) < amount;
 	const destination = to === 'reserve' ? intent.reserveRecipientId : recipientId;
 	const steps = buildMoveRouteSteps(from, to, {
 		targetEntityLabel: intent.targetEntityId === wallet.entityId ? 'you' : displayEntityName(wallet.names, intent.targetEntityId),
@@ -177,7 +183,7 @@ export function Move() {
 				throw error;
 			}
 			sent = true;
-			if (mode === 'draft' || to !== 'external') toast(mode === 'draft' ? 'Added to the on-chain batch' : from === 'account' ? 'Sent to the hub to sign' : 'Sent; waiting for the network to confirm');
+			if (mode === 'draft' || to !== 'external') toast(mode === 'draft' ? 'Added to the Depository batch' : from === 'account' ? 'Sent to the hub to sign' : 'Sent; waiting for the jurisdiction to confirm');
 			if (!funding) {
 				setAmountText('');
 				if (mode === 'now' && to !== 'external') navigate('/');
@@ -185,11 +191,12 @@ export function Move() {
 		});
 		return sent;
 	};
-	const approve = async (): Promise<void> => {
+	const approve = async (max = false): Promise<void> => {
 		if (!wallet.signerId || !externalRow) return;
-		await submit('approve', async () => {
-			await approveDepository(wallet.entityId, wallet.signerId, externalRow.tokenAddress, amount, tokenId);
-			toast(`xln may now take ${formatMoney(amount, meta.decimals)} ${meta.symbol} from your wallet`);
+		await submit(max ? 'approve-max' : 'approve', async () => {
+			if (max) await approveDepositoryMax(wallet.entityId, wallet.signerId, externalRow.tokenAddress, tokenId);
+			else await approveDepository(wallet.entityId, wallet.signerId, externalRow.tokenAddress, amount, tokenId);
+			toast(max ? `Depository may now pull ${meta.symbol} from your jurisdiction balance` : `Depository may now take ${formatMoney(amount, meta.decimals)} ${meta.symbol} from your jurisdiction balance`);
 		});
 	};
 	const accountIdFor = (side: 'from' | 'to'): string =>
@@ -343,6 +350,7 @@ export function Move() {
 								<span className="field-label">Recipient entity ID · leave empty for yourself</span>
 								<input
 									className="input"
+									list="move-entity-directory"
 									placeholder="0x… entity id"
 									value={to === 'reserve' ? reserveRecipientId : targetEntityId}
 									onChange={event => {
@@ -353,25 +361,35 @@ export function Move() {
 										}
 									}}
 								/>
+								<datalist id="move-entity-directory">
+									{wallet.summaries.filter(summary => summary.entityId.toLowerCase() !== wallet.entityId).map(summary => (
+										<option key={summary.entityId} value={summary.entityId.toLowerCase()}>{summary.label}</option>
+									))}
+								</datalist>
 							</label>
 						</details>
 					) : null}
 					{to === 'external' ? (
 						<div className="field">
-							<span className="field-label">Receiving wallet address</span>
-							<input className="input" placeholder="0x…" value={externalRecipient} onChange={event => setExternalRecipient(event.target.value)} data-testid="move-external-recipient" />
+							<span className="field-label">Receiving jurisdiction address</span>
+							<input className="input" placeholder={jurisdictionMode === 'tron' ? 'T… or 0x…' : '0x…'} value={externalRecipient} onChange={event => setExternalRecipient(event.target.value)} data-testid="move-external-recipient" />
 						</div>
 					) : null}
 
 					<div className="actions">
 						{needsAllowance ? (
-							<button type="button" className="btn" disabled={busy !== null || !commandReady || amount <= 0n} onClick={() => void approve()} data-testid="move-approve">
-								{busy === 'approve' ? 'Allowing…' : `Allow ${meta.symbol}`}
-							</button>
+							<>
+								<button type="button" className="btn" disabled={busy !== null || !commandReady || amount <= 0n} onClick={() => void approve(false)} data-testid="move-approve">
+									{busy === 'approve' ? 'Allowing…' : `Allow ${meta.symbol}`}
+								</button>
+								<button type="button" className="btn ghost" disabled={busy !== null || !commandReady} onClick={() => void approve(true)} data-testid="move-approve-max">
+									{busy === 'approve-max' ? 'Allowing…' : 'Allow max'}
+								</button>
+							</>
 						) : null}
 						<button type="button" className="btn primary" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(nowIssue) || needsAllowance} onClick={() => (to === 'external' ? setReviewing(true) : void go('now'))} data-testid="move-now">
 							<Icon name="check" size={15} />
-							{busy === 'now' ? 'Sending…' : to === 'external' ? 'Review withdrawal' : 'Sign & send'}
+							{busy === 'now' ? 'Sending…' : directTransfer ? 'Review transfer' : to === 'external' ? 'Review withdrawal' : 'Sign & send'}
 						</button>
 						<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(draftIssue) || Boolean(fundingRequest.error) || !fundingOwnerMatches} onClick={() => void go('draft')} data-testid="move-draft">
 							{busy === 'draft' ? 'Adding…' : 'Add to batch'}
@@ -395,16 +413,18 @@ export function Move() {
 							))}
 						</div>
 						<p className="note" style={{ marginTop: 12 }}>
-							{from === 'account'
-								? 'The hub signs the release first; the blockchain transfer follows.'
-								: to === 'account'
-									? 'Your money is locked on chain as backing for this account, and you can spend it instantly.'
-									: 'One blockchain transaction, signed by you.'}
+							{directTransfer
+								? 'One direct transfer inside this jurisdiction, signed by you.'
+								: from === 'account'
+									? 'The hub signs the release first; the jurisdiction transfer follows.'
+									: to === 'account'
+										? 'Your money is locked in the Depository as backing for this account, and you can spend it instantly.'
+										: 'One Depository transaction, signed by you.'}
 						</p>
 					</div>
 					{from === 'external' && external.length === 0 ? (
 						<div className="card">
-							<p className="note">No tokens at your blockchain address yet. Deposits appear here once the network confirms them.</p>
+							<p className="note">No tokens at your jurisdiction address yet. Deposits appear here once the jurisdiction confirms them.</p>
 						</div>
 					) : null}
 				</div>

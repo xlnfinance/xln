@@ -1,4 +1,4 @@
-import { concat, dataSlice, encodeBase58, isAddress, sha256 } from 'ethers';
+import { concat, dataSlice, encodeBase58, isAddress, MaxUint256, sha256 } from 'ethers';
 import { asTokenDecimals, type TokenDecimals } from '@xln/core/account/tx/units';
 import { isTronChainId, type EntityTx, type JBatch, type RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import {
@@ -189,7 +189,10 @@ export function validateMove(input: {
 	targetAccountHasToken?: boolean;
 }): string | null {
 	const { intent, mode } = input;
-	if (!isMoveRouteSupported(intent.from, intent.to) || isExternalTransferMoveRoute(intent.from, intent.to)) return 'This route is not available';
+	if (!isMoveRouteSupported(intent.from, intent.to)) return 'This route is not available';
+	if (isExternalTransferMoveRoute(intent.from, intent.to) && mode === 'draft') {
+		return 'Direct jurisdiction transfer sends immediately (cannot add to batch)';
+	}
 	if ((intent.from === 'account' || intent.to === 'account') && input.awaiting) return 'Wait for the current account settlement to finish';
 	if (mode === 'draft' && input.sentBatch) return 'A batch is already on its way; wait for it or clear it first';
 	if (intent.amount <= 0n) return 'Enter an amount';
@@ -212,7 +215,7 @@ export function validateMove(input: {
 		return 'Same account on both sides';
 	}
 	if (intent.from === 'reserve' && intent.to === 'reserve' && normalizeId(intent.reserveRecipientId) === self) return 'Your reserve to your reserve moves nothing';
-	if (intent.from === 'external' && !intent.tokenAddress) return 'This token has no on-chain contract here';
+	if (intent.from === 'external' && !intent.tokenAddress) return 'This token has no contract in this jurisdiction';
 	if (mode === 'draft' && routeRequiresExplicitExternalAllowance(intent.from, intent.to) && (input.allowance === null || input.allowance < intent.amount)) {
 		return 'Allow xln to take this token from your wallet first';
 	}
@@ -282,11 +285,17 @@ export function buildMoveTxs(self: string, intent: MoveIntent, mode: MoveMode): 
 }
 
 export async function submitMove(entityId: string, signerId: string, intent: MoveIntent, mode: MoveMode): Promise<void> {
+	if (isExternalTransferMoveRoute(intent.from, intent.to)) {
+		if (mode === 'draft') throw new Error('DIRECT_JURISDICTION_TRANSFER_NO_DRAFT');
+		const jadapter = await hostedJAdapter(entityId, signerId);
+		await jadapter.transferErc20(await signerPrivateKey(signerId), intent.tokenAddress, intent.externalRecipient, intent.amount);
+		return;
+	}
 	const { sendEntityTxs } = await import('../tx');
 	await sendEntityTxs(entityId, signerId, buildMoveTxs(entityId, intent, mode));
 }
 
-export { isExternalTransferMoveRoute };
+export { isExternalTransferMoveRoute, routeRequiresExplicitExternalAllowance };
 
 // ---------------------------------------------------------------------------
 // On-chain signer actions: only where this runtime holds the jurisdiction
@@ -321,12 +330,20 @@ export async function hostedJAdapter(entityId: string, signerId: string) {
 export async function approveDepository(entityId: string, signerId: string, tokenAddress: string, amount: bigint, tokenId: number): Promise<bigint> {
 	const jadapter = await hostedJAdapter(entityId, signerId);
 	const spender = jadapter.addresses.depository;
-	await jadapter.approveErc20(await signerPrivateKey(signerId), tokenAddress, spender, amount, { entityId, tokenId });
+	const targetAmount = amount === MaxUint256 ? MaxUint256 : amount;
+	await jadapter.approveErc20(await signerPrivateKey(signerId), tokenAddress, spender, targetAmount, { entityId, tokenId });
 	const deadline = Date.now() + 5_000;
 	for (;;) {
 		const allowance = await jadapter.getErc20Allowance(tokenAddress, signerId, spender);
-		if (allowance >= amount) return allowance;
+		if (allowance >= targetAmount) return allowance;
 		if (Date.now() > deadline) throw new Error('APPROVAL_NOT_CONFIRMED');
 		await new Promise(resolve => setTimeout(resolve, 50));
 	}
 }
+
+export const approveDepositoryMax = (
+	entityId: string,
+	signerId: string,
+	tokenAddress: string,
+	tokenId: number,
+): Promise<bigint> => approveDepository(entityId, signerId, tokenAddress, MaxUint256, tokenId);

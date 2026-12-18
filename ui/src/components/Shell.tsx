@@ -47,6 +47,7 @@ const NAV: Array<{ to: string; label: string; icon: IconName; match: (pathname: 
     icon: 'accounts',
     match: pathname =>
       pathname.startsWith('/manage') ||
+      pathname.startsWith('/inspector') ||
       pathname.startsWith('/assets') ||
       pathname.startsWith('/lend') ||
       pathname.startsWith('/ownership') ||

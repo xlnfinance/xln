@@ -19,7 +19,7 @@ export function HomeAside({
   const resources: Array<{ to: string; icon: IconName; title: string; hint: string }> = [
     { to: '/sovereignty', icon: 'shield', title: 'Security & Watchtower', hint: 'Keys, proofs, disputes' },
     { to: '/lend', icon: 'bank', title: 'Lending & Savings', hint: 'Hub facilities & term loans' },
-    { to: '/assets', icon: 'wallet', title: 'Assets & Reserve', hint: 'On-chain deposits & withdrawals' },
+    { to: '/assets', icon: 'wallet', title: 'Assets & Reserve', hint: 'Jurisdiction deposits & withdrawals' },
     { to: '/ownership', icon: 'accounts', title: 'Ownership', hint: 'Board, shares, governance' },
   ];
 

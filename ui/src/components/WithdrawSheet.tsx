@@ -47,23 +47,24 @@ export function WithdrawSheet({ wallet, intent, busy, onConfirm, onClose }: {
 		const height = useApp.getState().height;
 		if (await onConfirm()) setSentAtHeight(height);
 	};
+	const direct = reviewed.from === 'external' && reviewed.to === 'external';
 	if (sentAtHeight !== null) return (
-		<Sheet title="Withdrawal" testId="withdraw-receipt" onClose={() => onClose(true)}>
+		<Sheet title={direct ? 'Transfer' : 'Withdrawal'} testId="withdraw-receipt" onClose={() => onClose(true)}>
 			<WithdrawReceipt wallet={wallet} recipient={reviewed.externalRecipient} sentAtHeight={sentAtHeight} onClose={() => onClose(true)} />
 		</Sheet>
 	);
 	return (
-		<Sheet title="Review withdrawal" testId="withdraw-review" onClose={() => onClose(false)}>
+		<Sheet title={direct ? 'Review transfer' : 'Review withdrawal'} testId="withdraw-review" onClose={() => onClose(false)}>
 			<div className="kv"><span className="k">Amount</span><span className="v num">{formatExactMoney(reviewed.amount, meta.decimals)} {meta.symbol}</span></div>
 			<div className="kv stack"><span className="k">To address</span><span className="v" style={{ overflowWrap: 'anywhere' }}><CopyId value={networkAddress(reviewed.externalRecipient, chainId)} label="Address" full /></span></div>
-			<div className="kv"><span className="k">Network</span><span className="v">{wallet.jurisdiction || 'Unknown'}</span></div>
+			<div className="kv"><span className="k">Jurisdiction</span><span className="v">{wallet.jurisdiction || 'Unknown'}</span></div>
 			<div className="kv">
 				<span className="k">Gas</span>
 				<span className="v">Paid in {gas.symbol}; exact cost known after sending{native === null ? '' : ` · you have ${formatAmount(native, gas.decimals, 6)} ${gas.symbol}`}</span>
 			</div>
-			<p className="note"><b>This cannot be undone.</b> Check that the address is right and that it is on {wallet.jurisdiction || 'this network'}.</p>
+			<p className="note"><b>This cannot be undone.</b> Check that the address is right and that it is in {wallet.jurisdiction || 'this jurisdiction'}.</p>
 			<button type="button" className="btn primary" disabled={busy} onClick={() => void confirm()} data-testid="withdraw-confirm">
-				{busy ? 'Signing…' : `Withdraw ${formatExactMoney(reviewed.amount, meta.decimals)} ${meta.symbol}`}
+				{busy ? 'Signing…' : `${direct ? 'Send' : 'Withdraw'} ${formatExactMoney(reviewed.amount, meta.decimals)} ${meta.symbol}`}
 			</button>
 		</Sheet>
 	);

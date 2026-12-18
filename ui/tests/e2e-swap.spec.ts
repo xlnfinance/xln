@@ -288,7 +288,7 @@ test(
 test('Home opens each swap in the requested network mode', { tag: '@functional' }, async ({ page }) => {
   await enterStack(page);
   await page.getByTestId('mode-pro').click();
-  await page.getByRole('button', { name: 'Cross-Chain Swap', exact: true }).click();
+  await page.getByRole('button', { name: 'Cross-Jurisdiction Swap', exact: true }).click();
   const screen = page.getByTestId('swap-screen');
   await expect(screen).toHaveAttribute('data-route-mode', 'cross');
   await expect(page.getByTestId('swap-cross-mode')).toHaveAttribute('aria-pressed', 'true');

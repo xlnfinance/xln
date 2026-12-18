@@ -125,13 +125,16 @@ export function Home() {
                 <Icon name="bank" size={14} /> Lending &amp; Savings
               </button>
               <button type="button" className="pro-flow-chip" onClick={() => navigate('/swap?mode=cross')}>
-                <Icon name="swap" size={14} /> Cross-Chain Swap
+                <Icon name="swap" size={14} /> Cross-Jurisdiction Swap
               </button>
               <button type="button" className="pro-flow-chip" onClick={() => navigate('/sovereignty')}>
                 <Icon name="shield" size={14} /> Watchtower &amp; Disputes
               </button>
               <button type="button" className="pro-flow-chip" onClick={() => navigate('/desk')}>
                 <Icon name="activity" size={14} /> Trading Desk
+              </button>
+              <button type="button" className="pro-flow-chip" onClick={() => navigate('/inspector')} data-testid="pro-flow-inspector">
+                <Icon name="accounts" size={14} /> Graph &amp; DB Inspector
               </button>
             </div>
           ) : null}
@@ -163,7 +166,7 @@ export function Home() {
                 />
               ))}
               {totals.length === 0 && !wallet.loading && !wallet.error && (
-                <p className="note wallet-empty">{testMoney ? 'No funds yet. Get test money above to make your first payment.' : 'No funds yet. Deposit from the blockchain or receive a payment.'}</p>
+                <p className="note wallet-empty">{testMoney ? 'No funds yet. Get test money above to make your first payment.' : 'No funds yet. Deposit from your jurisdiction or receive a payment.'}</p>
               )}
               {emptyCount > 0 && (
                 <button
@@ -244,7 +247,7 @@ export function Home() {
               Receive a payment
             </button>
             <button type="button" className="btn" data-testid="add-money-onchain" onClick={() => navigate('/assets')}>
-              Deposit from the blockchain
+              Deposit from jurisdiction
             </button>
           </div>
         </Sheet>

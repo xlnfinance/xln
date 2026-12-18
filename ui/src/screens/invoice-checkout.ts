@@ -5,6 +5,8 @@ import { routeKey, type RouteTiming } from '../runtime/financial/route-timings';
 export { routeKey };
 
 export const WALLET_PAYMENT_HINT =
+  'Keep both wallets online and unlocked until the payment arrives.';
+export const DESKTOP_WALLET_PAYMENT_HINT =
   'Keep both wallets online and unlocked until the payment arrives. On Mac, you can hide the window while XLN runs in the menu bar.';
 
 /** A demo unlock can replace the URL with Home before the wallet is connected. */

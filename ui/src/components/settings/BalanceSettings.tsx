@@ -13,10 +13,10 @@ const roundUsd = (usd: number): number => (usd >= 10 ? Math.round(usd) : Math.ro
 const PLACES: Array<{ key: PlaceKey; title: string; detail: string }> = [
   {
     key: 'onchain',
-    title: 'On-chain wallet',
-    detail: 'Tokens held by your signer on the chain itself. Slow, fully yours.',
+    title: 'Jurisdiction',
+    detail: 'Tokens held by your signer directly in the jurisdiction. Fully yours.',
   },
-  { key: 'reserve', title: 'Reserve', detail: 'Escrowed in the Depository. Enforceable on-chain, funds collateral.' },
+  { key: 'reserve', title: 'Reserve', detail: 'Escrowed in the Depository. Enforceable in your jurisdiction, funds collateral.' },
   { key: 'accounts', title: 'Accounts', detail: 'Bilateral credit and collateral with hubs and people. Instant.' },
 ];
 

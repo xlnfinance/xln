@@ -111,6 +111,10 @@ export function Lending() {
 		if (!hubId && firstHub) setHubId(firstHub.counterpartyId);
 	}, [hubs, hubId]);
 
+	useEffect(() => {
+		setCreditDecision('');
+	}, [side, tokenId, hubId, wallet.entityId]);
+
 	const refresh = useCallback(async (silent = false) => {
 		if (!hubId || !wallet.entityId) return;
 		const version = ++refreshVersion.current;
@@ -188,7 +192,7 @@ export function Lending() {
 				setLoanSheet('sent');
 			} else toast(`Saved ${formatMoney(amount, meta.decimals)} ${meta.symbol} with ${hub.label}`);
 			setAmountText('');
-			if (tx.type !== 'lendingBorrow') void refresh();
+			if (tx.type !== 'lendingBorrow') await refresh(true);
 		} catch (error) {
 			setCreditDecision(error instanceof Error ? error.message : String(error));
 			toast(error instanceof Error ? error.message : String(error), 'danger');

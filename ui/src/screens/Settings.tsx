@@ -17,7 +17,8 @@ import { useApp } from '../runtime/store';
 export function SettingsScreen() {
   const { hash } = useLocation();
   const navigate = useNavigate();
-  const section = hash === '#consensus' ? 'consensus' : 'general';
+  const proMode = useApp(s => s.proMode);
+  const section = hash === '#consensus' ? 'consensus' : hash === '#inspector' ? 'inspector' : 'general';
   const height = useApp(s => s.height);
   const usdPerPx = useApp(s => s.usdPerPx);
   const adapter = getAdapter();
@@ -78,6 +79,17 @@ export function SettingsScreen() {
         >
           Consensus
         </button>
+        {proMode ? (
+          <button
+            type="button"
+            className={section === 'inspector' ? 'active' : ''}
+            data-testid="settings-inspector-tab"
+            aria-pressed={section === 'inspector'}
+            onClick={() => navigate('/inspector')}
+          >
+            Inspector
+          </button>
+        ) : null}
       </div>
       {section === 'consensus' ? (
         <Consensus />

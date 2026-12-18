@@ -1,0 +1,196 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import type { RuntimeAdapterGraphFrame } from '@xln/core/node/api/public/runtime-module';
+import {
+  mergeRuntimeGraphs,
+  projectRuntimeAdapterGraphFrame,
+  projectRuntimeReplicaGraph,
+  type RuntimeGraphCanonicity,
+} from '@xln/frontend/lib/network3d/runtimeGraphProjection';
+import { getAdapter, getEmbeddedEnv } from '../../runtime/adapter';
+import { useApp } from '../../runtime/store';
+import { shortId } from '../../runtime/format';
+
+const CANONICITY_OPTIONS: RuntimeGraphCanonicity[] = ['timestamp', 'height', 'left', 'right', 'hub'];
+
+type PositionedNode = {
+  id: string;
+  label: string;
+  isHub: boolean;
+  jurisdiction: string;
+  height: number;
+  x: number;
+  y: number;
+  desynced: boolean;
+};
+
+const WIDTH = 680;
+const HEIGHT = 360;
+
+export function GraphInspector() {
+  const navigate = useNavigate();
+  const height = useApp(s => s.height);
+  const [canonicity, setCanonicity] = useState<RuntimeGraphCanonicity>('height');
+  const [search, setSearch] = useState('');
+  const [graphFrame, setGraphFrame] = useState<RuntimeAdapterGraphFrame | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState('');
+  const [selectedAccountId, setSelectedAccountId] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const adapter = getAdapter();
+    if (!adapter) return;
+    let active = true;
+    void adapter.read<RuntimeAdapterGraphFrame>('graph-frame').then(
+      frame => { if (active) { setGraphFrame(frame); setError(''); } },
+      cause => { if (active) setError(cause instanceof Error ? cause.message : String(cause)); },
+    );
+    return () => { active = false; };
+  }, [height]);
+
+  const merged = useMemo(() => {
+    const env = getEmbeddedEnv();
+    const adapter = getAdapter();
+    const projections = [];
+    if (env) {
+      projections.push(projectRuntimeReplicaGraph(env, {
+        runtimeId: String(env.runtimeId),
+        label: 'Local Runtime',
+        adapterKind: 'browser',
+      }));
+    } else if (graphFrame && adapter) {
+      projections.push(projectRuntimeAdapterGraphFrame(graphFrame, {
+        runtimeId: adapter.runtimeId,
+        label: 'Remote Runtime',
+        adapterKind: 'remote',
+      }));
+    }
+    return projections.length > 0 ? mergeRuntimeGraphs(projections, canonicity) : null;
+  }, [graphFrame, canonicity]);
+
+  const query = search.trim().toLowerCase();
+  const nodes: PositionedNode[] = useMemo(() => {
+    if (!merged) return [];
+    const filtered = merged.nodes.filter(node =>
+      !query ||
+      node.entityId.toLowerCase().includes(query) ||
+      node.selected.label.toLowerCase().includes(query) ||
+      node.selected.jurisdiction.toLowerCase().includes(query),
+    );
+    const hubs = filtered.filter(n => n.selected.isHub);
+    const users = filtered.filter(n => !n.selected.isHub);
+    const place = (list: typeof filtered, radiusX: number, radiusY: number, isHub: boolean): PositionedNode[] =>
+      list.map((node, index) => {
+        const angle = (Math.PI * 2 * index) / Math.max(1, list.length) - Math.PI / 2;
+        return {
+          id: node.entityId,
+          label: node.selected.label || shortId(node.entityId),
+          isHub,
+          jurisdiction: node.selected.jurisdiction,
+          height: node.selected.height,
+          x: WIDTH / 2 + Math.cos(angle) * radiusX,
+          y: HEIGHT / 2 + Math.sin(angle) * radiusY,
+          desynced: node.desynchronized,
+        };
+      });
+    return [...place(hubs, hubs.length > 1 ? 110 : 0, hubs.length > 1 ? 65 : 0, true), ...place(users, 240, 128, false)];
+  }, [merged, query]);
+
+  const nodeMap = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes]);
+  const edges = useMemo(
+    () => (merged?.accounts ?? []).filter(edge => nodeMap.has(edge.selected.leftEntityId) && nodeMap.has(edge.selected.rightEntityId)),
+    [merged, nodeMap],
+  );
+  const selectedNode = merged?.nodes.find(node => node.entityId === selectedNodeId) ?? null;
+  const selectedAccount = merged?.accounts.find(account => account.accountId === selectedAccountId) ?? null;
+  const deltas = selectedAccount ? Array.from(selectedAccount.selected.account.state.deltas.entries()) : [];
+
+  return (
+    <div className="stack" data-testid="pro-graph-inspector">
+      <div className="card">
+        <div className="inspector-toolbar">
+          <input className="input" placeholder="Search entity, hub, or jurisdiction…" value={search} onChange={event => setSearch(event.target.value)} />
+          <label className="field-row" style={{ gap: 6 }}>
+            <span className="caps">Lens</span>
+            <select className="input" value={canonicity} onChange={event => setCanonicity(event.target.value as RuntimeGraphCanonicity)}>
+              {CANONICITY_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
+            </select>
+          </label>
+          <span className="note num">{nodes.length} entities · {edges.length} accounts · {merged?.jMachines.length ?? 0} jurisdictions</span>
+        </div>
+        {error ? <p role="alert" className="note" style={{ color: 'var(--dispute)' }}>{error}</p> : null}
+        <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="inspector-graph-svg" role="img" aria-label="Network topology graph">
+          {edges.map(edge => {
+            const left = nodeMap.get(edge.selected.leftEntityId);
+            const right = nodeMap.get(edge.selected.rightEntityId);
+            if (!left || !right) return null;
+            const active = edge.accountId === selectedAccountId;
+            const disputed = Boolean(edge.selected.account.activeDispute);
+            return (
+              <line
+                key={edge.accountId}
+                x1={left.x}
+                y1={left.y}
+                x2={right.x}
+                y2={right.y}
+                stroke={disputed ? 'var(--dispute)' : active ? 'var(--accent)' : edge.desynchronized ? 'var(--risk)' : 'var(--line-2, #4a5b6a)'}
+                strokeWidth={active ? 3 : 1.75}
+                style={{ cursor: 'pointer' }}
+                onClick={() => { setSelectedAccountId(edge.accountId); setSelectedNodeId(''); }}
+              />
+            );
+          })}
+          {nodes.map(node => {
+            const active = node.id === selectedNodeId;
+            return (
+              <g key={node.id} style={{ cursor: 'pointer' }} onClick={() => { setSelectedNodeId(node.id); setSelectedAccountId(''); }}>
+                <circle
+                  cx={node.x}
+                  cy={node.y}
+                  r={node.isHub ? 18 : 12}
+                  fill={node.isHub ? 'var(--accent)' : 'var(--coll)'}
+                  stroke={active ? 'var(--ink)' : node.desynced ? 'var(--dispute)' : 'transparent'}
+                  strokeWidth={active ? 2.5 : 1.5}
+                />
+                <text x={node.x} y={node.y + (node.isHub ? 32 : 26)} textAnchor="middle" fill="var(--ink)" fontSize="11">
+                  {node.label.slice(0, 18)}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+
+      {selectedNode ? (
+        <div className="card">
+          <div className="sect" style={{ marginTop: 0 }}>
+            <h3 className="caps">{selectedNode.selected.isHub ? 'Hub' : 'Entity'} · {selectedNode.selected.label}</h3>
+            <span className="actions" style={{ marginTop: 0 }}>
+              <button type="button" className="btn sm" onClick={() => navigate(`/accounts/${selectedNode.entityId}`)}>Open account</button>
+              <button type="button" className="btn sm ghost" onClick={() => navigate(`/move?to=account&account=${selectedNode.entityId}`)}>Move funds</button>
+            </span>
+          </div>
+          <div className="kv"><span className="k">Entity ID</span><span className="v mono">{selectedNode.entityId}</span></div>
+          <div className="kv"><span className="k">Jurisdiction</span><span className="v">{selectedNode.selected.jurisdiction || '—'}</span></div>
+          <div className="kv"><span className="k">Height</span><span className="v num">E{selectedNode.selected.height}</span></div>
+          <div className="kv"><span className="k">Desynchronized</span><span className="v">{selectedNode.desynchronized ? 'yes' : 'no'}</span></div>
+        </div>
+      ) : null}
+
+      {selectedAccount ? (
+        <div className="card">
+          <h3 className="caps">Account · {shortId(selectedAccount.selected.leftEntityId)} ↔ {shortId(selectedAccount.selected.rightEntityId)}</h3>
+          <div className="kv"><span className="k">Frame height</span><span className="v num">A{selectedAccount.selected.height}</span></div>
+          <div className="kv"><span className="k">Mempool</span><span className="v num">{selectedAccount.selected.account.mempool.length}</span></div>
+          <div className="kv"><span className="k">Dispute</span><span className="v">{selectedAccount.selected.account.activeDispute ? `active (timeout ${selectedAccount.selected.account.activeDispute.disputeTimeout})` : 'none'}</span></div>
+          {deltas.map(([tokenId, delta]) => (
+            <div key={tokenId} className="kv">
+              <span className="k">Token #{tokenId} inequality</span>
+              <span className="v mono">-{delta.leftCreditLimit.toString()} ≤ {(delta.ondelta + delta.offdelta).toString()} ≤ {(delta.collateral + delta.rightCreditLimit).toString()}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}

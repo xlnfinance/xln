@@ -565,7 +565,12 @@ export function Pay() {
 							{meta.verified ? 'The invoice amount is invalid for this asset.' : `Waiting for the ${checkout ? 'invoice ' : ''}asset on this network.`}
 						</p>
 					)}
-					{quoting && (
+					{amountText.trim().startsWith('-') && (
+						<p role="alert" style={{ color: 'var(--dispute)', fontSize: 13 }}>
+							Enter a positive amount.
+						</p>
+					)}
+					{quoting && !routeError && (
 						<p className="faint" style={{ fontSize: 12 }}>
 							Quoting routes…
 						</p>

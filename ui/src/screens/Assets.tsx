@@ -83,7 +83,7 @@ export function Assets() {
       `faucet-${kind}`,
       kind === 'offchain'
         ? 'Payment requested. Your Account balance updates when the hub payment is confirmed.'
-        : `Request accepted. Check ${kind === 'reserve' ? 'your Reserve on Home' : 'your on-chain wallet balance'}.`,
+        : `Request accepted. Check ${kind === 'reserve' ? 'your Reserve on Home' : 'your Jurisdiction balance'}.`,
       async () => {
         if (kind === 'offchain' && !canReceiveFaucet)
           throw new Error('Prepare capacity in the selected account before requesting this payment.');
@@ -109,7 +109,7 @@ export function Assets() {
           <div>
             <div className="card" data-testid="external-wallet">
               <div className="sect" style={{ marginTop: 0 }}>
-                <h3 className="caps">On-chain wallet</h3>
+                <h3 className="caps">Jurisdiction</h3>
                 <button type="button" className="more" onClick={requestExternalWalletRefresh}>
                   Refresh
                 </button>

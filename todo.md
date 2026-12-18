@@ -23,8 +23,9 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] A 2-of-2 board whose follower signed a timeout vote under the old rule waits forever; the new rule never creates that vote. Clear it with the fresh testnet, and decide whether a leader waits a full timeout from when its work arrived.
 - [ ] Stranger profile limits: nine counterexample tests fail at tag `flood-limits-wip`; write the fix against them.
 - [ ] Cross-jurisdiction close stalls until the next reconnect when a deferred or restarted dispatch retries the leg ACK inside a successor proposal and the Hub takes both envelopes in one frame (`pair-match-failed(cohort-size:4)`). Reproducer: `/Users/ra/xln-audit/.audit/rv4/t2.test.ts`, test B1.
-- [ ] Custody: a signed deposit tag for a user who does not exist yet is dropped (`custody/onchain/ledger.ts:63`); store the verified tag before the owner check so the operator sees the payer's intent.
-- [ ] Custody stream: a saved position from a wiped ledger silently skips the first credits (`custody/stream/incoming.ts`); answer 409 above the user's highest credit number.
+- [x] Custody: a signed deposit tag for a user who does not exist yet is dropped (`custody/onchain/ledger.ts:63`); store the verified tag before the owner check so the operator sees the payer's intent.
+- [x] Custody stream: a saved position from a wiped ledger silently skips the first credits (`custody/stream/incoming.ts`); answer 409 above the user's highest credit number.
+- [ ] Svelte vs React parity matrix & PRO inspector roadmap: [svelte-react-parity.md](docs/ui/svelte-react-parity.md) (keep `frontend/` untouched).
 - [ ] Live testnet: link the Custody seed to `/var/lib/xln/rdb/secrets/custody.seed`, roll out from a shell without `XLN_MESH_RUNTIME_SEEDS_JSON`, reinstall `pm2-logrotate` (its environment still carries the seed) and confirm `/api/health` reports the same `custody.entityId`.
 - [ ] Live testnet, after that first rollout: run `pm2 save` twice (or remove `~/.pm2/dump.pm2.bak`), reinstall `pm2-logrotate`, and confirm `grep -c XLN_MESH_RUNTIME_SEEDS_JSON ~/.pm2/dump.pm2 ~/.pm2/dump.pm2.bak` prints 0 for both files.
 - [ ] The mainnet gate cannot share one 8-core host with the live stack: 16 browser stands and the soak time out under a CPU quota. Give it its own machine or a profile sized for the host.

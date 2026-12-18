@@ -29,8 +29,8 @@ export function Manage() {
 
 	const doors: Array<{ to: string; icon: IconName; title: string; hint: string; testId: string }> = [
 		{ to: '/sovereignty', icon: 'shield', title: 'Security and recovery', hint: 'Keys, backups, what is at risk', testId: 'manage-sovereignty' },
-		{ to: '/move', icon: 'arrow', title: 'Move', hint: 'Wallet ↔ reserve ↔ accounts', testId: 'manage-move' },
-		{ to: '/assets', icon: 'wallet', title: 'Assets', hint: 'On-chain wallet, faucets, debts', testId: 'manage-assets' },
+		{ to: '/move', icon: 'arrow', title: 'Move', hint: 'Jurisdiction ↔ Reserve ↔ Account', testId: 'manage-move' },
+		{ to: '/assets', icon: 'wallet', title: 'Assets', hint: 'Jurisdiction, faucets, debts', testId: 'manage-assets' },
 		{ to: '/lend', icon: 'bank', title: 'Lending', hint: 'Lend to a hub pool or borrow', testId: 'manage-lend' },
 		{ to: '/ownership', icon: 'accounts', title: 'Ownership', hint: 'Board, shares, takeovers', testId: 'manage-ownership' },
 	];
@@ -42,7 +42,7 @@ export function Manage() {
 			<PageHead
 				title="Manage"
 				eyebrow={`Wallet${wallet.jurisdiction ? ` · ${wallet.jurisdiction}` : ''}`}
-				sub="Keys, collateral, on-chain funds and everything that is not a payment."
+				sub="Keys, collateral, jurisdiction funds and everything that is not a payment."
 			/>
 			<PendingBatch wallet={wallet} />
 			{hasAttention ? (
@@ -132,7 +132,7 @@ export function Manage() {
 					<div className="card" data-testid="manage-position">
 						<h3 className="caps">Where your money stands</h3>
 						<div className="kv"><span className="k">{partial ? 'Partial balance' : 'Total'}</span><span className="v num">{formatUsd(position.net)}</span></div>
-						<div className="kv"><span className="k">Backed on-chain</span><span className="v num" style={{ color: 'var(--coll)' }}>{formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}</span></div>
+						<div className="kv"><span className="k">Backed in Depository</span><span className="v num" style={{ color: 'var(--coll)' }}>{formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}</span></div>
 						<div className="kv"><span className="k">At risk · unbacked</span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(wallet.usd.risk)}</span></div>
 						<div className="kv"><span className="k">You owe</span><span className="v num">{formatUsd(position.owed)}</span></div>
 					</div>
@@ -142,6 +142,15 @@ export function Manage() {
 							<p className="note" style={{ marginTop: 8 }}>Nothing waiting on you.</p>
 						</div>
 					) : null}
+					<div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+						<div>
+							<strong>Graph &amp; DB Inspector</strong>
+							<span className="note" style={{ display: 'block', marginTop: 2 }}>Network graph, IndexedDB / WAL, replicas &amp; bytecode</span>
+						</div>
+						<button type="button" className="btn quiet sm" onClick={() => navigate('/inspector')} data-testid="manage-inspector">
+							Open →
+						</button>
+					</div>
 					<div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
 						<div>
 							<strong>Clause lab</strong>

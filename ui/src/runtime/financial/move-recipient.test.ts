@@ -134,3 +134,23 @@ test('external->reserve and account->reserve preserve a remote reserve recipient
 		expect(acctToRemote[0].data.continuation?.actions).toEqual([{ type: 'r2r', toEntityId: recipient, tokenId: 1, amount: 25n }]);
 	}
 });
+
+test('direct jurisdiction->jurisdiction transfer sends now without allowance and refuses batch draft', () => {
+	const direct: MoveIntent = {
+		from: 'external',
+		to: 'external',
+		tokenId: 1,
+		amount: 10n,
+		sourceAccountId: '',
+		targetEntityId: '',
+		targetHubId: '',
+		reserveRecipientId: '',
+		externalRecipient: hex,
+		tokenAddress: '0x0000000000000000000000000000000000000001',
+	};
+	expect(validateMove({ intent: direct, mode: 'now', self, available: 20n, awaiting: false, sentBatch: false, allowance: 0n })).toBeNull();
+	expect(validateMove({ intent: direct, mode: 'draft', self, available: 20n, awaiting: false, sentBatch: false, allowance: 0n }))
+		.toBe('Direct jurisdiction transfer sends immediately (cannot add to batch)');
+	expect(validateMove({ intent: { ...direct, tokenAddress: '' }, mode: 'now', self, available: 20n, awaiting: false, sentBatch: false, allowance: 0n }))
+		.toBe('This token has no contract in this jurisdiction');
+});

@@ -114,7 +114,7 @@ export function PaymentTopUp({
 			<p className="note">
 				{quotedAmount === null
 					? quoteError || 'Checking the route and its fees…'
-					: `Move ${formatMoney(plan.requiredDeposit, meta.decimals, meta.decimals)} ${meta.symbol} from ${source === 'reserve' ? 'your reserve' : 'your on-chain wallet'} into ${account.label}.`}
+					: `Move ${formatMoney(plan.requiredDeposit, meta.decimals, meta.decimals)} ${meta.symbol} from ${source === 'reserve' ? 'your reserve' : 'your jurisdiction balance'} into ${account.label}.`}
 			</p>
 			<p className="note">
 				Includes the current routing fee. You will review the live route and fee again before paying.

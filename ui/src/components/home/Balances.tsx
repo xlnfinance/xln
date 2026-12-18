@@ -94,8 +94,8 @@ export function TokenRow({
                 <div key={`onchain-${row.jurisdiction}`} className="sub">
                   <div className="rt">
                     <span className="tx">
-                      <span className="t">Blockchain wallet{row.jurisdiction ? ` · ${row.jurisdiction}` : ''}</span>
-                      <span className="s">Your wallet</span>
+                      <span className="t">Jurisdiction{row.jurisdiction ? ` · ${row.jurisdiction}` : ''}</span>
+                      <span className="s">Direct in your jurisdiction</span>
                     </span>
                     <span className="r">
                       <span className="v num">{money(row.amount)}</span>

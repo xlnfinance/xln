@@ -31,7 +31,7 @@ export function batchItems(batch: JBatch, self: string, names: Map<string, strin
 	const who = (id: unknown): string => displayEntityName(names, String(id || ''));
 	const items: Item[] = [];
 	(batch.externalTokenToReserve ?? []).forEach((op, index) =>
-		items.push({ key: `e2r-${index}`, title: 'Wallet → Reserve', detail: `${money(op.internalTokenId, op.amount)} to ${normalizeId(op.entity) === self || !op.entity ? 'you' : who(op.entity)}` }),
+		items.push({ key: `e2r-${index}`, title: 'Jurisdiction → Reserve', detail: `${money(op.internalTokenId, op.amount)} to ${normalizeId(op.entity) === self || !op.entity ? 'you' : who(op.entity)}` }),
 	);
 	(batch.reserveToReserve ?? []).forEach((op, index) =>
 		items.push({ key: `r2r-${index}`, title: normalizeId(op.receivingEntity) === self ? 'Reserve ← Reserve' : 'Reserve → Reserve', detail: `${money(op.tokenId, op.amount)} to ${who(op.receivingEntity)}` }),
@@ -47,12 +47,12 @@ export function batchItems(batch: JBatch, self: string, names: Map<string, strin
 		for (const pair of op.pairs ?? []) items.push({ key: `r2c-${index}-${pair.entity}`, title: 'Reserve → Account', detail: `${money(op.tokenId, pair.amount)} with ${who(pair.entity)}` });
 	});
 	(batch.reserveToExternalToken ?? []).forEach((op, index) =>
-		items.push({ key: `r2e-${index}`, title: 'Reserve → Wallet', detail: `${money(op.tokenId, op.amount)} to ${walletAddress(op.receivingEntity)}` }),
+		items.push({ key: `r2e-${index}`, title: 'Reserve → Jurisdiction', detail: `${money(op.tokenId, op.amount)} to ${walletAddress(op.receivingEntity)}` }),
 	);
-	(batch.disputeStarts ?? []).forEach((_, index) => items.push({ key: `ds-${index}`, title: 'Dispute start', detail: 'on-chain proof' }));
-	(batch.counterDisputes ?? []).forEach((_, index) => items.push({ key: `cd-${index}`, title: 'Dispute answer', detail: 'on-chain proof' }));
-	(batch.disputeFinalizations ?? []).forEach((_, index) => items.push({ key: `df-${index}`, title: 'Dispute finalize', detail: 'on-chain proof' }));
-	(batch.revealSecrets ?? []).forEach((_, index) => items.push({ key: `rs-${index}`, title: 'Claim a locked payment', detail: 'on-chain proof' }));
+	(batch.disputeStarts ?? []).forEach((_, index) => items.push({ key: `ds-${index}`, title: 'Dispute start', detail: 'jurisdiction proof' }));
+	(batch.counterDisputes ?? []).forEach((_, index) => items.push({ key: `cd-${index}`, title: 'Dispute answer', detail: 'jurisdiction proof' }));
+	(batch.disputeFinalizations ?? []).forEach((_, index) => items.push({ key: `df-${index}`, title: 'Dispute finalize', detail: 'jurisdiction proof' }));
+	(batch.revealSecrets ?? []).forEach((_, index) => items.push({ key: `rs-${index}`, title: 'Claim a locked payment', detail: 'jurisdiction proof' }));
 	(batch.hashLadderRegistrations ?? []).forEach((_, index) => items.push({ key: `hl-${index}`, title: 'Cross-network swap', detail: 'registration' }));
 	return items;
 }
@@ -110,7 +110,7 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 		<div className="card batch" data-testid="pending-batch" data-mode={mode}>
 			<div className="sect" style={{ marginTop: 0 }}>
 				<h3 className="caps">
-					{mode === 'draft' ? 'On-chain batch' : 'Batch on the chain'} · {mode === 'draft' ? draftCount : sentCount}
+					{mode === 'draft' ? 'Depository batch' : 'Batch in jurisdiction'} · {mode === 'draft' ? draftCount : sentCount}
 					{!open ? (
 						<span className="faint" style={{ textTransform: 'none', letterSpacing: 0, marginLeft: 8 }}>
 							{Array.from(new Set(items.map(item => item.title))).slice(0, 3).join(' · ')}
@@ -157,8 +157,8 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 			</div>
 			<p className="note" style={{ marginTop: 8 }}>
 				{mode === 'draft'
-					? `These go out together in one blockchain transaction. Nothing moves until you sign${withdraws ? '; a withdrawal cannot be undone' : ''}.`
-					: 'Waiting for the chain to confirm. Re-send only if it stalls.'}
+					? `These go out together in one jurisdiction transaction. Nothing moves until you sign${withdraws ? '; a withdrawal cannot be undone' : ''}.`
+					: 'Waiting for the jurisdiction to confirm. Re-send only if it stalls.'}
 			</p>
 		</div>
 	);

@@ -79,7 +79,7 @@ export function Sovereignty() {
 					<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
 						<Icon name="shield" size={16} />
 						<span>
-							<strong>{backup.label}.</strong>
+							<strong>{backup.state === 'none' && document.querySelector('[data-testid="sovereignty-watchtower"]')?.getAttribute('data-covered') === 'yes' ? 'Tower ready · awaiting backup' : backup.label}.</strong>
 							{backup.state === 'behind' ? ' Newer changes are on this device only.' : ''}
 							{backup.state === 'none' ? ' Keep the encrypted file and your recovery details to restore balances on another device.' : ''}
 						</span>
