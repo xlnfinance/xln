@@ -1759,10 +1759,18 @@ library Court {
     //
     // Grace stays on because the second attack is broader, cheaper, and needs
     // no collusion: one innocent-looking rotation dumps the entire counterparty
-    // set, while the first needs a retired quorum, a funded account with the
-    // victim, and action inside the window. Seven days is kept because it is a
-    // widely understood revocation horizon and long enough for a counterparty
-    // to observe a rotation and force its state on-chain.
+    // set. Note that the first attack does NOT require a pre-existing or funded
+    // on-chain account either: off-chain bilateral accounts are lazy (zero
+    // on-chain history or collateral) and proofs carry no trusted wall-clock
+    // timestamp, so signing an off-chain obligation for arbitrary amounts is
+    // inherently equivalent to obligating the Entity's Depository reserve.
+    // Seven days of non-repudiation grace is therefore fundamentally equivalent
+    // to seven days of Depository reserve-obligation authority for the retired
+    // quorum; restricting virgin accounts, response windows, or shortfall
+    // recourse cannot remove that property without breaking non-repudiation.
+    // Seven days is kept because it is a widely understood revocation horizon
+    // and long enough for a counterparty to observe a rotation and force its
+    // state on-chain.
     //
     // A counterparty that does not trust an entity's retired board must force
     // its latest state within boardChangeDelay instead of relying on this path.

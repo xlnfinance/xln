@@ -29,22 +29,13 @@ Opcode scan (`build-tron` and `artifacts` identical today):
 
 ## 2. Verified Findings
 
-### CRITICAL — Retired-Board 7-Day Grace Global Reserve Drain & `2^511` Debt
+### By Design (Rejected Idea) — Retired-Board 7-Day Grace Global Reserve Drain & `2^511` Debt
+- **Owner decision (2026-12-19):** Rejected attempting to restrict retired-board 7-day grace via virgin-account checks, minimum response windows, or shortfall recourse caps. Off-chain accounts are lazy (zero on-chain history/collateral) and signed proofs carry no wall-clock timestamp; signing an off-chain obligation for arbitrary amounts is mathematically equivalent to obligating the Entity's Depository reserve, so 7-day non-repudiation grace fundamentally includes 7-day reserve-obligation power. Recorded in `Court.sol` and `docs/rejected-ideas.md`.
 - **Locations:** `Court.sol:1702-1825` (`_disputeStart`), `Court.sol:552-574` (`verifyDisputeProofHanko`), `Court.sol:1455-1464` (`_registerCounterDisputeValidated`), `Court.sol:690-710` (`prepareDisputeFinalization`, `params.sig.length > 0`), `Depository.sol:524-578` (`_processBatch`), `Depository.sol:896-939` (`_applyAccountDelta` / `_settleShortfall`).
-- **Mechanism:**
+- **Context (unchanged):**
   - `verifyHankoSignature` accepts `previousBoardHash` and `previousBoardHash2` for `BOARD_GRACE_PERIOD = 7 days` (`EntityRegistry.sol:127, 708-712`).
   - `_disputeStart` accepts virgin accounts (`nonce == 0`, zero collateral), throwaway EOAs, `leftResponseSeconds = rightResponseSeconds = 0` (`timeout = block.timestamp`), and `ProofBody.offdeltas` typed as `Int512[]` (`Types.sol:190`).
-  - `_processBatch` executes `disputeStarts -> counterDisputes -> disputeFinalizations -> reserveToExternalToken` atomically in one transaction.
-  - `_settleShortfall` drains 100% of `_spendableReserve(V, tokenId)` across up to `128` tokens and books up to **`2^511` permanent `Debt` per token** (not merely `2^255`).
-  - The same retired-board acceptance reaches `_registerCounterDisputeValidated` and `prepareDisputeFinalization` (`params.sig.length > 0`, which skips timeout entirely!).
-- **Why `responseSeconds >= 1 day` or `nonce > 0` alone fails:**
-  - Counter-disputing requires a Hanko from `params.counterentity` (the throwaway EOA), and choosing `nonce = JS_SAFE_NONCE_MAX - 1` prevents any higher live nonce anyway.
-  - Any colluding historical zero-collateral partner (`nonce > 0, col == 0`) still drains 100% of global reserves and books `2^511` Debt.
-- **Canonical Fix (`retiredBoardMask` + Recourse Policy):**
-  - Pack `uint8 retiredBoardMask` in `AccountInfo` Slot 3 (beside `disputeInitialProposerIsLeft`, 0 extra storage slots; verify `eth_getProof` anchors first).
-  - Switch all 3 inner dispute proof verification sites to `verifyHankoWithExpiry`; set bit `0` (left) or bit `1` (right) when a retired board authenticates an inner proof; include `retiredBoardMask` in `_encodeDisputeHash` (4 sites), return from `prepareDisputeFinalization`, and clear on finalize.
-  - Move `_applyAccountDelta` / `_settleShortfall` into `DepositoryOps` (16,758 B free) to stay below `24,076 B`.
-  - **Owner policy fork:** (a) strict collateral cap when debtor retired bit is set (eliminates global drain & `2^511` debt, lets board rotation evade unsecured credit), vs (b) collateral cap plus mandatory `boardChangeDelay >= 7 days` for hubs offering unsecured credit, vs (c) explicit on-chain bilateral credit cap.
+  - `_settleShortfall` drains `_spendableReserve(V, tokenId)` across up to `128` tokens and books any remainder as permanent `Debt`. No change will be made here.
 
 ### HIGH — `EntityRegistry` ↔ `Depository` CONTROL Anti-Dilution Bypass
 - **Locations:** `EntityRegistry.sol:744-756, 1230-1232, 1361-1386, 1428-1439`, `Depository.sol:316-338, 658-679, 703-714`, `Court.sol:1513-1688`.

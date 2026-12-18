@@ -16,3 +16,4 @@ Owner decisions. Do not propose these again; argue only with new evidence that c
 | Selling provable payment authorization to corporate treasuries as the angle | Rejected by owner. |
 | T+0 DvP for tokenized securities as a product direction | Rejected by owner. |
 | Live dashboards of hub reserves or "exposure" as a selling point | Same premise as proof-of-solvency. |
+| Restricting retired-board 7-day grace on virgin accounts, response windows, or shortfall recourse | Off-chain accounts are lazy (0 on-chain history/collateral) and proofs carry no wall-clock timestamp; signing an off-chain obligation is equivalent to obligating the Entity's Depository reserve, so 7-day non-repudiation grace inherently carries 7-day reserve-obligation power. |
