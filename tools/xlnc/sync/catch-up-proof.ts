@@ -1,6 +1,6 @@
 import { toQuantity } from 'ethers';
 import { isRecord } from '../../../core/support/boundary-guards';
-import { BLOCK_PERIOD_SECONDS, GAS_LIMIT, QUORUM, VALIDATOR_COUNT } from '../network';
+import { BLOCK_PERIOD_SECONDS, GAS_LIMIT, GAS_TARGET, QUORUM, VALIDATOR_COUNT } from '../network';
 
 export const WINDOW_MS = 600_000;
 const DAY_SECONDS = 86_400;
@@ -137,8 +137,9 @@ export function coverage(mode: Mode, load: Load | undefined) {
   const fullDay = mode === 'day' && load !== undefined && load.blocks * BLOCK_PERIOD_SECONDS >= DAY_SECONDS;
   const dailyWindow =
     fullDay || (mode === 'cycle' && load !== undefined && load.blocks * BLOCK_PERIOD_SECONDS >= CYCLE_SECONDS);
-  const fullGasDay = fullDay && load.emptyBlocks === 0 && load.meanGasUsedRatio === 1;
-  return { dailyWindow, fullDay, fullGasDay };
+  // EIP-1559 raises the base fee by 1/8 per full block, so the heaviest day that can be paid for runs at the target.
+  const targetGasDay = fullDay && load.emptyBlocks === 0 && load.meanGasUsedRatio >= GAS_TARGET / GAS_LIMIT;
+  return { dailyWindow, fullDay, targetGasDay };
 }
 
 export function checkWindow(elapsedMs: number) {

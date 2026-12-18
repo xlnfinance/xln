@@ -18,6 +18,7 @@
     "tools/**/*.test.ts",
     "tools/xlnc/prototype.ts",
     "tools/xlnc/devnet.ts",
+    "tools/xlnc/sync/gas-lab.ts",
     "tools/xlnc/reserve-payments/credit.ts",
     "tools/release-snapshot/assert-clean.ts",
     "tools/hlt-viz/*.ts",

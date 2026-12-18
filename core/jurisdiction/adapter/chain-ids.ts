@@ -2,7 +2,11 @@ import type { JAdapterConfig } from './types';
 
 /** XLNC QBFT test network uses the production contract stack and explicit signing. */
 export const XLNC_CHAIN_ID = 391337;
-export const XLNC_GAS_LIMIT = 6_000_000;
+/**
+ * Constitutional block gas limit. The XLNC client rejects every header that carries another value
+ * (ops/xlnc/client/consensus.patch); the growth rule is in docs/xlnc-soft-mainnet.md.
+ */
+export const XLNC_GAS_LIMIT = 10_000_000;
 export const XLNC_RPC_PORTS = [19451, 19452, 19453, 19454, 19455] as const;
 
 /** Only the isolated full-node launchers have addresses in this profile. */

@@ -1,37 +1,52 @@
 --- a/org/hyperledger/besu/consensus/qbft/QbftBlockHeaderValidationRulesetFactory.java
 +++ b/org/hyperledger/besu/consensus/qbft/QbftBlockHeaderValidationRulesetFactory.java
-@@ -15,6 +15,4 @@
- package org.hyperledger.besu.consensus.qbft;
-
+@@ -16,4 +16,2 @@ package org.hyperledger.besu.consensus.qbft;
+ 
 -import static org.hyperledger.besu.ethereum.mainnet.AbstractGasLimitSpecification.DEFAULT_MAX_GAS_LIMIT;
 -import static org.hyperledger.besu.ethereum.mainnet.AbstractGasLimitSpecification.DEFAULT_MIN_GAS_LIMIT;
-
- import org.hyperledger.besu.consensus.common.bft.BftHelpers;
-@@ -29,4 +27,5 @@
- import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.GasLimitRangeAndDeltaValidationRule;
+ 
+@@ -30,2 +28,5 @@ import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.GasLimitRange
  import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.GasUsageValidationRule;
 +import org.hyperledger.besu.datatypes.BlobGas;
++import org.hyperledger.besu.datatypes.Wei;
++import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.BaseFeeMarketBlockHeaderGasPriceValidationRule;
  import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.TimestampBoundedByFutureParameter;
- import org.hyperledger.besu.ethereum.mainnet.headervalidationrules.TimestampMoreRecentThanParent;
-@@ -60,6 +59,9 @@
+@@ -60,5 +61,12 @@ public class QbftBlockHeaderValidationRulesetFactory {
              .addRule(new GasUsageValidationRule())
-             .addRule(
+-            .addRule(
 -                new GasLimitRangeAndDeltaValidationRule(
 -                    DEFAULT_MIN_GAS_LIMIT, DEFAULT_MAX_GAS_LIMIT, baseFeeMarket))
-+                new GasLimitRangeAndDeltaValidationRule(6_000_000L, 6_000_000L, baseFeeMarket))
++            // XLNC constitution: every header carries exactly 10,000,000 gas. A proposer whose
++            // target differs builds a header that no node imports and no validator commits. A raise
++            // needs a new rule here, adopted by every node (docs/xlnc-soft-mainnet.md, growth rule).
++            .addRule(new GasLimitRangeAndDeltaValidationRule(10_000_000L, 10_000_000L, baseFeeMarket))
++            // Stock QBFT never compares the header base fee with its parent. XLNC requires the
++            // EIP-1559 value: target = limit / 2, at most 1/8 up or down per block.
++            .addRule(new BaseFeeMarketBlockHeaderGasPriceValidationRule(floatingBaseFee(baseFeeMarket)))
 +            .addRule((header, parent) ->
-+                header.getBaseFee().filter(org.hyperledger.besu.datatypes.Wei.of(1_000_000_000L)::equals).isPresent()
-+                    && header.getBlobGasUsed().orElse(0L) == 0L
++                header.getBlobGasUsed().orElse(0L) == 0L
 +                    && header.getExcessBlobGas().orElse(BlobGas.ZERO).equals(BlobGas.ZERO))
              .addRule(new TimestampBoundedByFutureParameter(1))
-             .addRule(
+@@ -85,2 +93,14 @@ public class QbftBlockHeaderValidationRulesetFactory {
+   }
++
++  // A genesis with fixedBaseFee or zeroBaseFee shares this chain's genesis hash, so refuse it at startup:
++  // an empty parent must lower 800 wei to exactly 700 wei.
++  private static BaseFeeMarket floatingBaseFee(final Optional<BaseFeeMarket> market) {
++    final BaseFeeMarket fee = market.orElseThrow();
++    if (fee.getSlackCoefficient() != 2L
++        || fee.getBasefeeMaxChangeDenominator() != 8L
++        || !fee.computeBaseFee(2L, Wei.of(800L), 0L, 5_000_000L).equals(Wei.of(700L))) {
++      throw new IllegalArgumentException("XLNC requires the floating EIP-1559 base fee");
++    }
++    return fee;
++  }
+ }
 --- a/org/hyperledger/besu/consensus/qbft/QbftProtocolScheduleBuilder.java
 +++ b/org/hyperledger/besu/consensus/qbft/QbftProtocolScheduleBuilder.java
-@@ -69,4 +69,7 @@
-       final boolean isBlockAccessListEnabled,
+@@ -70,2 +70,5 @@ public class QbftProtocolScheduleBuilder extends BaseBftProtocolScheduleBuilder
        final MetricsSystem metricsSystem) {
 +    checkArgument(
 +        config.getChainId().orElseThrow().equals(java.math.BigInteger.valueOf(391337L)),
-+        "This QBFT build is for XLNC devnet only");
++        "This QBFT build is for XLNC only");
      return new QbftProtocolScheduleBuilder()
-         .createProtocolSchedule(

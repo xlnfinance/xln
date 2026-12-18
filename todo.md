@@ -43,6 +43,9 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 [Specification and reproducible commands](docs/xlnc-soft-mainnet.md). Treat these as separate gates from the hosted guest testnet.
 
 - [x] Pin the dedicated QBFT build, four test validators and 6M gas. Verify progress at 3/4, halt at 2/4 and convergence after recovery.
+- [x] Make 10,000,000 gas per block a consensus rule with a 5,000,000 target and the EIP-1559 base fee. In a lab, refuse a proposer with a higher target, fit every stack deployment and follow the fee up and down.
+- [ ] Reset the hosted XLNC testnet to the 10,000,000 gas genesis and the new client build. Rerun the day test at the gas target.
+- [ ] Before block 525,600, ship the growth rule: at most 5% per vote, once per 525,600 blocks. The owner decides who votes.
 - [x] Verify seven deployed contracts, binding, Foundation #1, board hash, shares and the cap on every deployment receipt.
 - [x] Start a fifth FULL node, stop it and check a real missed block against the validator roots. Reject short windows and empty load as full-day evidence.
 - [x] Launch four full validators at 30 seconds on one host. Verify 27 consecutive intervals, three mock assets, the [reserve and collateral transfers](docs/evidence/xlnc-20261217/payments-30.json) and 25 event proofs.

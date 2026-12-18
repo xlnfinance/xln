@@ -1,6 +1,6 @@
 # XLNC full-node test network
 
-## Current specification · 2026-12-17
+## Current specification · 2026-12-19
 
 XLNC is an isolated EVM settlement network for XLN. It settles contracts,
 disputes and batches. A wallet payment can finish inside the XLN runtime
@@ -11,7 +11,7 @@ authorization. Keep its generated addresses out of the public wallet catalog. Th
 | --- | --- | --- |
 | Identity | Chain 391337, Cancun at genesis. Pin genesis, the QBFT module and the seven deployed code hashes. | Match the local manifest against all four RPCs before accepting the stack. |
 | Consensus | Four named validators, [Besu QBFT](https://docs.besu-eth.org/private-networks/how-to/configure/consensus/qbft), three commits. Minimum block period 30 s, initial round timeout 60 s. | While one validator is down, a signed transfer must commit. With two down a pending transfer must wait. Restore both and compare the pre-halt and post-commit roots on all four. |
-| Execution | Exactly 6,000,000 gas per header, zero blob budget, fixed base fee of 1 gwei for the experiment. | Rebuild the QBFT module. Header tests accept full blocks and reject overuse, a limit off by one, a wrong fee and nonzero blob usage or excess. |
+| Execution | Exactly 10,000,000 gas per header, a 5,000,000 gas target, the [EIP-1559](https://eips.ethereum.org/EIPS/eip-1559) base fee, zero blob budget. | Rebuild the QBFT module. Header tests accept full blocks and reject overuse, a limit off by one or raised by 5%, a base fee off by one wei, a pinned fee market and nonzero blob usage or excess. |
 | Membership | Only allowlisted peers on loopback. Every launcher selects FULL replay and FOREST storage. | Compare the observer's executed hash and state root with at least three distinct validator RPC identities at the same recent height. Refuse a stale head or changed validator set. |
 | Foundation | The EntityRegistry constructor creates entity 1. B weights are in its board hash. Its treasury starts with 100 billion C and 100 billion D. | Verify the deployment receipt, single bootstrap event, expected board, articles, epoch, balances and two-way Depository binding before registering entity 2. |
 
@@ -22,14 +22,100 @@ voting governs validator membership. The Foundation board governs XLN.
 Each fresh lab has a disposable 1/1 board. A permanent Foundation needs
 an independently approved board and distinct signing devices.
 
+### Gas budget · owner decision 2026-12-19
+
+| Parameter | Value | Enforced by |
+| --- | --- | --- |
+| Block period | 30 s, 2,880 blocks a day | Genesis (QBFT) and the timestamp rule |
+| Block gas limit | 10,000,000, in every header | Consensus: header rule in the XLNC client |
+| Block gas target | 5,000,000 (limit / 2) | Consensus: base fee rule |
+| Base fee | EIP-1559: unchanged at the target, at most 1/8 up or down per block, burned | Consensus: base fee rule |
+| Genesis base fee | 1 gwei | Genesis |
+| Minimum tip | 1 gwei, paid to the validator that proposed the block | Each validator's own setting |
+
 The [stock target gas limit](https://docs.besu-eth.org/public-networks/reference/options#target-gas-limit)
-permits drift. The dedicated build restricts the [QBFT validation rules](https://github.com/besu-eth/besu/blob/25.9.0/consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/QbftBlockHeaderValidationRulesetFactory.java)
-during proposal validation and block import. It pins the fee because an
-[EIP-1559](https://eips.ethereum.org/EIPS/eip-1559) base fee rises when
-every block is full. Fee policy and admission under contention need a
-separate public network decision.
+lets every proposer move the limit by 1/1024 per block, and the stock
+[QBFT validation rules](https://github.com/besu-eth/besu/blob/25.9.0/consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/QbftBlockHeaderValidationRulesetFactory.java)
+never compare a header's base fee with its parent. The dedicated build
+changes both, for proposal validation and for block import. A header with
+any other gas limit, or with a base fee that EIP-1559 does not derive
+from its parent, is invalid for every node. The client also refuses to
+start on a genesis that pins the fee (`fixedBaseFee`, `zeroBaseFee`):
+those keys do not change the genesis hash. In the
+[lab](evidence/xlnc-20261219/gas-lab.json) a validator started with a
+10,500,000 target proposed 10,009,764. The other three refused every
+such block and produced all twelve blocks of the period themselves. The
+same validator proposed again once it ran with the constitutional limit.
+
+**Daily budget.** At the target XLNC executes 2,880 × 5,000,000 =
+14.4 billion gas a day. Ethereum used 217.9 billion gas a day on average
+from 2026-10-18 to 2026-12-17 (minimum 215.5, maximum 219.1;
+[Etherscan daily gas used](https://etherscan.io/chart/gasused)). The XLNC
+target is 6.6% of that, about 15 times lighter. The hard limit is 28.8
+billion gas a day, 13.2%, about 7.6 times lighter. The limit bounds a
+burst, not a day: every full block raises the base fee by 1/8, so one
+hour of full blocks multiplies it by more than a million. A sender can
+buy a few full blocks. Sustained load settles at the target.
+
+**Fees.** The sender pays in the native coin. The base fee is burned.
+The tip goes to the address of the validator that proposed the block.
+There is no block reward. Genesis gives the whole supply of 1,000,000
+coins to the deployer, so a fee has no market price on this network yet.
+The base fee has no consensus floor above the 7 wei where integer
+division stops lowering it; an idle chain reaches that in about 150
+blocks. The 1 gwei minimum tip is what keeps an outsider from filling
+blocks to the target for nothing. It is each validator's setting. A
+validator can still fill its own blocks, and pays only the burn.
+
+**Contract stack.** Every deployment of the current stack fits one
+block. Measured in the lab: EntityRegistry 5,648,142 gas (56.5% of a
+block), Depository 5,282,626 (52.8%), Account 5,223,637 (52.2%),
+ClauseEvaluator 1,907,291 (19.1%), HankoVerifier 1,856,469 (18.6%),
+DepositoryOps 1,634,567 (16.3%), HashLadderRegistry 326,764 (3.3%). The
+three largest each exceed the target, so each raises the base fee for
+the next block.
+
+### Growth rule · owner decision 2026-12-19
+
+The block gas limit is a constitutional constant. It may be raised by a
+vote, at most once every 525,600 blocks (six months at 30 seconds) and
+by at most 5% per vote. It is never lowered and never raised any other
+way. From 10,000,000 the first vote can reach 10,500,000; doubling takes
+at least 15 votes, seven and a half years.
+
+Today the client accepts exactly 10,000,000 and has no raise path. For
+the first 525,599 blocks that is the whole rule. The raise needs a client
+release that every node adopts before block 525,600. Its header rule,
+checked by every node from the parent header alone:
+
+- at a height that 525,600 does not divide, the limit equals the parent's;
+- at a height that 525,600 divides, the limit is at least the parent's
+  and at most `floor(parent × 105 / 100)`.
+
+That rule alone would let the one proposer of the boundary block raise
+the limit. The vote decides whether that block may use the room, and who
+votes is open:
+
+1. **Validators.** Each operator configures the limit it accepts for the
+   next period. A validator commits the boundary block only if the
+   proposed limit equals its setting, so a raise needs the commit seals
+   of three of the four validators, and those seals are the public
+   record. The setting must apply to a proposal only. A node that
+   applied it to an already committed block would leave the chain.
+2. **A general vote.** A contract on XLNC records the limit that the
+   holders of C, or the Foundation board, approved. The client reads it
+   from the parent state at the boundary, as Besu reads a validator set
+   from a contract. Every node checks the same stored value, so the
+   voters need not be validators.
+
+Neither exists yet. A raise that fails its vote leaves the limit
+unchanged until the next boundary, six months later.
 
 ### Live test deployment
+
+The hosted chain described here still runs the earlier genesis: 6,000,000
+gas per block and a fixed 1 gwei base fee. Moving it to the current
+specification is a chain reset with the new client build.
 
 On 2026-12-17 the four full nodes on one testnet host produced a
 [new chain](evidence/xlnc-20261217/testnet-30.json). Each had three peers.
@@ -112,7 +198,7 @@ a database advanced outside the run. It gives local evidence only.
 | `anchor` | Initial full sync of a fresh observer. Record the head at shutdown. |
 | `smoke` | Restart the same database and execute at least one missed block. Discard the lab after this test. |
 | `cycle` | At least 24 h between starts, 23 h 50 min offline and 2,860 missed blocks. |
-| `day` | At least 24 h offline, 2,880 missed blocks and 24 h of chain time. Check actual occupancy separately. |
+| `day` | At least 24 h offline, 2,880 missed blocks and 24 h of chain time. `targetGasDay` is true when every block was loaded and the mean reached the 5,000,000 target. |
 
 For `day`, pin the block at anchor + 2,880 before the observer starts.
 Compare its hash and state root with at least three validator RPCs and
@@ -122,14 +208,38 @@ exceeds 86,400 seconds. Waiting for more blocks can establish replay
 capacity but cannot make up for a missed slot. Check the continuous
 receipts over the same interval and the remaining tail.
 
-At 30 seconds per block a full day consumes 17.28 billion gas. Up to 20
-additional blocks can arrive in ten minutes. The resulting lower bound
-is 29 million gas/s, or 36.25 million gas/s with 120 seconds reserved
-for other work. These are requirements. Measure each target device.
-The load contract measures repeated EVM computation. Also test state-heavy
-execution, large inputs, slow disks, interrupted sync and simultaneous
-exits. A 5 million gas dispute leaves room for only one such case per
-block. Measure inclusion delay and dispute safety over missed wake cycles.
+At 30 seconds per block a day at the target is 14.4 billion gas, and a
+day of full blocks would be 28.8 billion. Up to 20 more blocks arrive
+during a ten-minute window. Replaying a target day inside that window
+needs 24 million gas/s, or 30 million with 120 seconds reserved for
+other work. These are requirements. Measure each target device.
+
+**Measured replay, 2026-12-18 UTC.** In the [lab](evidence/xlnc-20261219/gas-lab.json)
+a stopped full node missed 240 consecutive full blocks,
+2.4 billion gas. After restart it executed them in 53.6
+seconds, 44.8 million gas/s, and 65.7 seconds passed from process start
+to the matching head, 12 of them for JVM start and peering. At that
+rate a missed day at the target takes 5.4 minutes. A day of full
+blocks would take 10.7 minutes, and the base fee makes such a day
+unaffordable.
+
+The limits of this number:
+
+- It is a server: an 8-core x86 host shared with other services, the
+  whole lab of four JVMs held to two cores and each JVM to a 768 MB heap.
+  Another test run was using the host at the same time. No laptop or phone was measured.
+- It is full replay of every transaction with FOREST storage. There is
+  no snapshot or state sync.
+- The load is repeated hashing in one contract. It writes no storage.
+  Blocks that grow or touch a large state will replay slower. Also test
+  large inputs, slow disks, interrupted sync and simultaneous exits.
+- Replay time grows with time offline. A month at the target is 432
+  billion gas, 2.7 hours at this rate. A node that was away that
+  long needs a verified snapshot, which does not exist yet.
+
+A 5 million gas dispute fills one target block and half of a full one.
+Two fit a full block. Measure inclusion delay and dispute safety over
+missed wake cycles.
 
 A new device must execute from genesis. Initial join cost grows with chain
 age. A missed window requires full recovery. Stop financial activity when
@@ -153,6 +263,13 @@ bash ops/xlnc/client/build.sh besu-25.9.0.tar.gz source-25.9.0.tar.gz "$lab/clie
 export XLNC_BESU_BIN="$lab/client/bin/besu"
 bun run stand:status
 bun run xlnc:prototype "$lab/short"
+```
+
+The gas rules have their own lab on the same one-second network. It
+needs a Linux host and about ten minutes:
+
+```sh
+bun --no-env-file tools/xlnc/sync/gas-lab.ts "$lab/gas" 240
 ```
 
 The short test accelerates the period to one second and the timeout to
@@ -208,9 +325,11 @@ bun run stand:run --reason=xlnc-loaded-day --timeout-ms=93600000 -- \
   bash -c 'cd "$1" && exec bash day.sh day "$2"' _ "$script" "$lab/day"
 ```
 
-The day test waits for two consecutive full blocks before taking the
+The day test loads every block to exactly the 5,000,000 target, the
+heaviest load a floating base fee lets anyone sustain. It waits for two
+such blocks before taking the
 anchor. It continues producing while the observer is off. Require a clean
-exit, `fullGasDay: true`, `interval.onSchedule: true`, the receipt log with no gaps, elapsed time within
+exit, `targetGasDay: true`, `interval.onSchedule: true`, the receipt log with no gaps, elapsed time within
 budget and matching state. Keep `anchor.json`, `day.json`, `day.log`,
 `load.jsonl`, `disk-kib.txt` and the public deployment manifest. The
 [release checklist](../todo.md) tracks the remaining gates.

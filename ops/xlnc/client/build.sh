@@ -24,5 +24,6 @@ find "$work/org" -name '*.java' -print0 | xargs -0 "$jdk/javac" -proc:none -g:no
   find org -type f | LC_ALL=C sort > ../entries
   "$jdk/jar" --create --no-manifest --file "$out/lib/$module" --date=2025-09-24T00:00:00Z @../entries
 )
-"$jdk/java" -cp "$out/lib/*" "$here/CheckHeaders.java"
+"$jdk/javac" -proc:none -cp "$out/lib/*" -d "$work/check" "$here/CheckHeaders.java"
+"$jdk/java" -cp "$work/check:$out/lib/*" CheckHeaders
 shasum -a 256 "$out/lib/$module"

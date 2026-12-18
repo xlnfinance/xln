@@ -1,17 +1,15 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { open } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { toQuantity, type Signer } from 'ethers';
+import type { Signer } from 'ethers';
 import { safeStringify } from '../../core/protocol/serialization';
-import { signalProcessGroup, stopProcessGroup } from '../../core/scripts/e2e/runners/process-group';
 import { agreedBlock } from './deployment-evidence';
 import { deployOnce, validatorProviders } from './deploy';
+import { localNodes } from './sync/local-nodes';
 import {
-  CHAIN_ID,
-  RPC_PORTS,
+  GAS_LIMIT,
+  GAS_TARGET,
+  MIN_PRIORITY_FEE,
   VALIDATOR_COUNT,
   VALIDATOR_INDEXES as NODE_INDEXES,
-  fullNodeArgs,
   initializeNetwork,
   type ValidatorIndex as NodeIndex,
 } from './network';
@@ -24,85 +22,7 @@ if (!besu || !rootArg || !process.env['JAVA_HOME']) {
 }
 const root = resolve(rootArg);
 const providers = validatorProviders();
-const children: ChildProcess[] = [];
-let nodeStartError: Error | undefined;
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.on(signal, () => {
-    for (const child of children) if (child?.pid) signalProcessGroup(child.pid, 'SIGKILL');
-    console.error(`XLNC_INTERRUPTED:${signal}`);
-    process.exit(signal === 'SIGTERM' ? 143 : 130);
-  });
-}
-
-const startNode = async (index: NodeIndex): Promise<void> => {
-  const name = `validator-${index + 1}`;
-  const log = await open(join(root, `${name}.log`), 'a');
-  try {
-    const args = fullNodeArgs(root, index);
-    const child = spawn(besu, args, { detached: true, stdio: ['ignore', log.fd, log.fd] });
-    child.on('error', error => {
-      nodeStartError = error;
-    });
-    children[index] = child;
-  } finally {
-    await log.close();
-  }
-};
-
-const waitFor = async (predicate: () => Promise<boolean>, label: string, timeoutMs = 12000): Promise<void> => {
-  const deadline = performance.now() + timeoutMs;
-  while (performance.now() < deadline) {
-    if (nodeStartError) throw nodeStartError;
-    const dead = children.find(child => child && (child.exitCode !== null || child.signalCode !== null));
-    if (dead) throw new Error(`XLNC_NODE_EXIT:${dead.exitCode}:${dead.signalCode}:${label}`);
-    if (await predicate()) return;
-    await Bun.sleep(100);
-  }
-  throw new Error(`XLNC_TIMEOUT:${label}:logs=${root}`);
-};
-
-const waitForRpc = async (index: NodeIndex): Promise<void> => {
-  await waitFor(async () => {
-    const response = await fetch(`http://127.0.0.1:${RPC_PORTS[index]}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: safeStringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
-    }).catch(error => {
-      if (
-        error instanceof Error &&
-        'code' in error &&
-        (error.code === 'ECONNREFUSED' || error.code === 'ConnectionRefused')
-      )
-        return null;
-      throw error;
-    });
-    if (!response) return false;
-    if (!response.ok) throw new Error(`XLNC_RPC_HTTP:${response.status}`);
-    const payload: unknown = await response.json();
-    if (!payload || typeof payload !== 'object' || !('result' in payload) || payload.result !== toQuantity(CHAIN_ID)) {
-      throw new Error('XLNC_RPC_CHAIN_MISMATCH');
-    }
-    return true;
-  }, `rpc-${index}`);
-};
-
-const stopNode = async (index: NodeIndex): Promise<void> => {
-  const child = children[index];
-  if (child?.pid && child.exitCode === null && child.signalCode === null) {
-    await stopProcessGroup({
-      pid: child.pid,
-      signal: 'SIGTERM',
-      termTimeoutMs: 3000,
-      killTimeoutMs: 3000,
-      timeoutError: 'XLNC_NODE_STOP_TIMEOUT',
-    });
-  }
-  delete children[index];
-};
-const shutdown = async (): Promise<void> => {
-  const results = await Promise.allSettled(NODE_INDEXES.map(stopNode));
-  for (const result of results) if (result.status === 'rejected') throw result.reason;
-};
+const { start: startNode, stop: stopNode, waitFor, waitForRpc, shutdown } = localNodes(root, besu);
 const verifyRoots = (height: number, indexes: readonly NodeIndex[] = NODE_INDEXES) =>
   agreedBlock(
     indexes.map(i => providers[i]),
@@ -141,8 +61,9 @@ try {
   await Promise.all(NODE_INDEXES.map(waitForRpc));
   console.log('XLNC_STAGE:four-validators-ready');
   const feeData = await providers[0].getFeeData();
-  if (feeData.maxFeePerGas === null || feeData.maxPriorityFeePerGas !== 0n) {
-    throw new Error('XLNC_ZERO_PRIORITY_FEE_REGRESSION_NOT_EXERCISED');
+  // The node must quote the validators' minimum tip, or a wallet that follows the quote is never included.
+  if (feeData.maxFeePerGas === null || feeData.maxPriorityFeePerGas !== BigInt(MIN_PRIORITY_FEE)) {
+    throw new Error(`XLNC_PRIORITY_FEE_QUOTE:${feeData.maxPriorityFeePerGas}`);
   }
   const deployment = await deployOnce(root, 'smoke', providers, wallet);
   const { height } = deployment;
@@ -167,16 +88,16 @@ try {
     kind: 'experimental-stateful-evm',
     clientVersion,
     ...deployment,
-    referenceBlockGasLimit: 60_000_000,
-    reduction: 10,
+    blockGasTarget: GAS_TARGET,
+    blockGasLimitEnforcedByConsensus: GAS_LIMIT,
     validatorCount: VALIDATOR_COUNT,
     oneValidatorOutageVerified: true,
     outageTransactionHash: outageTx.hash,
     sameOperator: true,
-    zeroPriorityFeeDeploymentVerified: true,
+    quotedPriorityFeeDeploymentVerified: true,
     restartVerified: true,
     quorumLoss,
-    unmeasured: ['phone resources', '24-hour full-gas catch-up', 'correlated exits'],
+    unmeasured: ['phone resources', '24-hour target-gas catch-up', 'correlated exits'],
   };
   await Bun.write(join(root, 'evidence.json'), safeStringify(evidence, 2));
   console.log(`XLNC_PROTOTYPE_OK:${join(root, 'evidence.json')}`);
