@@ -239,10 +239,24 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
     await expect(payee.getByTestId('receive-amount')).toBeInViewport({ ratio: 1 });
     const link = (await payee.getByTestId('receive-copy-link').getAttribute('data-href'))!;
     // The payer has never met the payee: the link alone, opened before any wallet exists, must be enough.
+    // On a slow device Pay mounts before the first view frame names the payer's network. Every alert it
+    // ever renders is recorded: a refusal that the next frame withdraws is still a false statement.
+    await page.addInitScript(() => {
+      const alerts: string[] = [];
+      Object.assign(window, { __payAlerts: alerts });
+      new MutationObserver(() => {
+        for (const node of document.querySelectorAll('[role="alert"]')) alerts.push(node.textContent ?? '');
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
+    const cpu = await page.context().newCDPSession(page);
+    const SLOW_PHONE_CPU = 6;
+    await cpu.send('Emulation.setCPUThrottlingRate', { rate: SLOW_PHONE_CPU });
     await page.goto(link);
     await importStackPhraseUi(page, HDNodeWallet.createRandom().mnemonic!.phrase);
     await expect(page.getByTestId('pay-to')).toHaveValue(entityId);
     await expect(page.getByTestId('pay-amount')).toHaveValue('7');
+    await cpu.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    expect(await page.evaluate(() => (window as Window & { __payAlerts?: string[] }).__payAlerts)).toEqual([]);
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });

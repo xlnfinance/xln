@@ -83,12 +83,17 @@ export function Pay() {
 	const manualDescription = useRef(description);
 	const invoiceSeq = useRef(0);
 	const invoiceIdentity = jurisdictionRef(wallet.frame);
+	// Pay can mount before the first view frame names this wallet's network. A network-bound invoice
+	// has no verdict until then: refusing it early would call the payer's own network a different one.
+	const networkKnown = Boolean(wallet.frame?.activeEntity);
+	const [heldInvoice, setHeldInvoice] = useState<{ raw: string; viaScan: boolean } | null>(null);
 	const invoiceJurisdictions = useCallback(async (): Promise<string[]> => [
 		wallet.jurisdiction, invoiceIdentity,
 		...nativeInvoiceJurisdictionKeys(invoiceIdentity, await loadStackJurisdictions(resolveApiBase())),
 	], [wallet.jurisdiction, invoiceIdentity]);
 	const clearInvoice = useCallback(() => {
 		++invoiceSeq.current;
+		setHeldInvoice(null);
 		setInvoice(null);
 		setInvoiceViaScan(false);
 		setDescription(manualDescription.current);
@@ -102,6 +107,10 @@ export function Pay() {
 		const seq = ++invoiceSeq.current;
 		try {
 			const parsed = parseXlnInvoice(raw);
+			if (parsed.jurisdictionId && !networkKnown) {
+				setHeldInvoice({ raw, viaScan });
+				return true;
+			}
 			const accepted = parsed.jurisdictionId ? await invoiceJurisdictions() : [];
 			if (seq !== invoiceSeq.current) return false;
 			assertInvoiceJurisdiction(parsed, accepted);
@@ -114,6 +123,7 @@ export function Pay() {
 				setModeOpen(false);
 			}
 			setManualPath(null);
+			setHeldInvoice(null);
 			setInvoice(parsed);
 			setInvoiceViaScan(viaScan);
 			setInvoiceError(null);
@@ -139,7 +149,11 @@ export function Pay() {
 			setInvoiceError(error instanceof Error ? error.message : String(error));
 			return false;
 		}
-	}, [clearInvoice, invoiceJurisdictions]);
+	}, [clearInvoice, invoiceJurisdictions, networkKnown]);
+
+	useEffect(() => {
+		if (heldInvoice && networkKnown) void applyInvoice(heldInvoice.raw, heldInvoice.viaScan);
+	}, [heldInvoice, networkKnown, applyInvoice]);
 
 	const onScan = useCallback((value: string) => {
 		setScanning(false);
