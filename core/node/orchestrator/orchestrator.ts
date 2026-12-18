@@ -151,7 +151,7 @@ import {
 } from './process/child-recovery-policy';
 import { buildRuntimeHealthFailures } from '../../protocol/errors/failure-taxonomy';
 import { STORAGE_WRITER_LOCK_TTL_MS } from '../storage/runtime-dbs';
-import { buildCrossLoadStartupSignerLabels, deriveManagedSignerInventory, deriveMeshChildSeed, readMeshSeedOverrides, requireMeshRootSeed, resolveMeshRuntimeSeed } from './mesh/mesh-seeds';
+import { buildCrossLoadStartupSignerLabels, deriveManagedSignerInventory, deriveMeshChildSeed, readMeshSeedOverrides, requireMeshRootSeed, resolveMeshRuntimeSeed, withCustodySeedFile } from './mesh/mesh-seeds';
 import {
   createResetCoordinator,
   resolveActiveResetOptions,
@@ -316,9 +316,9 @@ let activeResetOptions: OrchestratorResetOptions = {
 let pendingResetOptions: OrchestratorResetOptions | null = null;
 
 const meshRootSeed = attached ? '' : requireMeshRootSeed();
-const runtimeSeedOverrides = readMeshSeedOverrides(
-  process.env['XLN_MESH_RUNTIME_SEEDS_JSON'],
-  'XLN_MESH_RUNTIME_SEEDS_JSON',
+const runtimeSeedOverrides = withCustodySeedFile(
+  readMeshSeedOverrides(process.env['XLN_MESH_RUNTIME_SEEDS_JSON'], 'XLN_MESH_RUNTIME_SEEDS_JSON'),
+  args.custodySeedFile,
 );
 const radapterAuthSeeds = readMeshSeedOverrides(
   process.env['XLN_MESH_RADAPTER_AUTH_SEEDS_JSON'],

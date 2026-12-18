@@ -431,6 +431,12 @@ export USE_ANVIL=true
 - PM2 restarts a failing `xln-server` or `xln-watchtower` after 1 s, then 1.5 times later each time, at most every 15 s
 - a rollout ends only its own PM2 processes; it never ends a process by name or port, so test stands on the host keep
   running, and a stack port that another process still holds fails the rollout with that process's pid and program
+- a dedicated Custody seed is the file `<rdb>/secrets/custody.seed` (mode 600), read by the server itself; without the
+  file Custody derives from the mesh root seed. No shell reads it: a Custody seed in `XLN_MESH_RUNTIME_SEEDS_JSON` stops
+  a managed start (`CUSTODY_SEED_ENV_FORBIDDEN`) and a rollout before it ends anything
+  (`ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS`)
+- the Custody ledger records the entity it was created with; a start whose seed derives another entity stops with
+  `CUSTODY_IDENTITY_MISMATCH` before the Custody daemon exists. Only `deploy:prod:reset-mesh` deletes the ledger
 - the debug dump of a failed rollout prints named fields of the PM2 process list and never a process environment
 
 ## Verification Checklist

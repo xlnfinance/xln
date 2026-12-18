@@ -182,7 +182,8 @@ if [[ "${XLN_HLT_H1_ONLY:-0}" == "1" ]]; then
     ORCHESTRATOR_ARGS+=(--mm)
   fi
 else
-  ORCHESTRATOR_ARGS+=(--mm --custody)
+  # The orchestrator reads a dedicated Custody seed from this file itself; no shell ever holds its value.
+  ORCHESTRATOR_ARGS+=(--mm --custody --custody-seed-file "$RDB_ROOT/secrets/custody.seed")
 fi
 
 exec "$XLN_START_BUN" "${ORCHESTRATOR_ARGS[@]}"

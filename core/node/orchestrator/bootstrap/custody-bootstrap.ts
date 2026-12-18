@@ -3,13 +3,16 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
+import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveRuntimeAdapterCapabilityToken } from '../../api/runtime-adapter/security/auth';
 import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
 } from '../../../protocol/boundary-validation';
 import { deserializeTaggedJson, safeStringify } from '../../../protocol/serialization';
+import { deriveManagedEntityIdentity } from '../daemon-control';
 import { fetchLoopback } from '../server/loopback-fetch';
+import { custodyEntityPin, requireCustodyStoreIdentity } from './custody-identity';
 import { deriveAnvilDevPrivateKey } from '../support/anvil-dev-accounts';
 import {
   buildManagedRuntimeChildSecretEnv,
@@ -698,8 +701,17 @@ type CustodyChildLaunch = Readonly<{
   secrets: ChildSecrets;
 }>;
 
-const custodyDaemonRuntimeSeed = (options: StartCustodySupportOptions): string =>
+const custodyDaemonRuntimeSeed = (options: Pick<StartCustodySupportOptions, 'seed' | 'daemonRuntimeSeed'>): string =>
   options.daemonRuntimeSeed || `${options.seed}:runtime`;
+
+/** The pin of the entity this seed makes: `setup-custody` derives the entity, the service its owner runtime id. */
+export const custodySeedPin = (
+  options: Pick<StartCustodySupportOptions, 'jurisdictionId' | 'profileName' | 'seed' | 'signerLabel' | 'daemonRuntimeSeed'>,
+): string => custodyEntityPin(
+  options.jurisdictionId,
+  deriveManagedEntityIdentity({ name: options.profileName, seed: options.seed, signerLabel: options.signerLabel }).entityId,
+  deriveSignerAddressSync(custodyDaemonRuntimeSeed(options), '1').toLowerCase(),
+);
 
 // Every secret crosses the stdin pipe: a child environment is readable by any
 // same-uid process and inherited by every grandchild.
@@ -772,6 +784,8 @@ export const startCustodySupport = async (
   let daemonChild: ManagedChild | null = null;
   let custodyChild: ManagedChild | null = null;
   try {
+    // I1 is checked first: nothing is written and no process exists for a seed the ledger does not know.
+    requireCustodyStoreIdentity(`${options.dbRoot}/custody.sqlite`, custodySeedPin(options));
     const shardJurisdictionsPath = join(options.dbRoot, 'jurisdictions.json');
     await mkdir(options.dbRoot, { recursive: true });
     await writeFile(shardJurisdictionsPath, await readFile(resolveCustodyJurisdictionsJsonPath(), 'utf8'), 'utf8');

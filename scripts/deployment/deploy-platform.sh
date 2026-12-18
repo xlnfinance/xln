@@ -1293,6 +1293,16 @@ if [ -d /root/.foundry/anvil/tmp ]; then
 fi
 }
 
+# Invariant I2, rollout side: PM2 copies the environment of the shell that starts a process into that process and
+# into its saved dump. A rollout with runtime seeds in its environment stops before it ends anything.
+# `+set` asks only whether the variable exists; its value is never expanded, so a trace prints none of it.
+refuse_runtime_seeds_in_environment() {
+  if [ -n "${XLN_MESH_RUNTIME_SEEDS_JSON+set}" ]; then
+    echo "ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS: unset XLN_MESH_RUNTIME_SEEDS_JSON; the server reads the Custody seed from its own file" >&2
+    return 1
+  fi
+}
+
 # Invariant I3: a rollout ends only the PM2 processes of the stack it deploys. PM2 signals the orchestrator, the
 # orchestrator stops its children, and a child that outlives it ends itself (parent-watch.ts). Nothing here looks
 # for a process by name, store path or port: test stands on this host run the same programs. A stack port that is
@@ -1382,6 +1392,7 @@ run_local_deploy() {
   if command -v pm2 >/dev/null 2>&1; then
     echo "[deploy] restarting pm2 service"
     if [ "$PRODUCTION" = "1" ]; then
+      refuse_runtime_seeds_in_environment || exit 1
       run_or_fail_deploy "the chain keys are missing" require_production_chain_mnemonic
       run_or_fail_deploy "failed to enforce production host hygiene" ensure_production_host_hygiene
       run_or_fail_deploy "failed to configure production direct hub ports" ensure_production_direct_hub_ports

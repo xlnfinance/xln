@@ -238,3 +238,28 @@ test('I3: a rollout ends its PM2 processes, proves PM2 let go of each and leaves
   expect(held.stderr).toContain(`XLN_START_PORT_BUSY:port=${stand.port}:holders=${stand.pid}(`);
   expect(stand.running()).toBeTrue();
 });
+
+test('I2: no shell holds the Custody seed: the managed start passes a path and a rollout refuses seeds in its environment', () => {
+  const sentinel = `sentinel-${'ab'.repeat(28)}`;
+  const functions = deployFunctions('refuse_runtime_seeds_in_environment');
+  // Traced, so the proof covers what xtrace would print as well as the message.
+  const guard = (env: Record<string, string>) => bash('set -x; source "$FUNCTIONS"; refuse_runtime_seeds_in_environment', { FUNCTIONS: functions, PATH: '/usr/bin:/bin', ...env });
+  expect(guard({}).code).toBe(0);
+  const carried = guard({ XLN_MESH_RUNTIME_SEEDS_JSON: `{"CUSTODY":"${sentinel}"}` });
+  expect(carried.code).not.toBe(0);
+  expect(carried.stderr).toContain('ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS');
+  expect(carried.stderr + carried.stdout).not.toContain(sentinel);
+  // It runs before the rollout ends anything.
+  const rollout = deploy.slice(deploy.indexOf('run_local_deploy() {'));
+  expect(rollout.indexOf('refuse_runtime_seeds_in_environment')).toBeGreaterThan(0);
+  expect(rollout.indexOf('refuse_runtime_seeds_in_environment')).toBeLessThan(rollout.indexOf('end_production_services'));
+
+  const startServer = readFileSync(join(repoRoot, 'scripts/operations/start-server.sh'), 'utf8');
+  expect(startServer).toContain('--custody-seed-file "$RDB_ROOT/secrets/custody.seed"');
+  // The testnet scripts never read that file and never build the seed map; only the real-funds start has one, for its Hubs.
+  for (const path of new Bun.Glob('scripts/**/*.sh').scanSync({ cwd: repoRoot })) {
+    const code = readFileSync(join(repoRoot, path), 'utf8').replace(/^\s*#.*$/gm, '').replace('--custody-seed-file "$RDB_ROOT/secrets/custody.seed"', '');
+    const names = path === 'scripts/operations/start-mainnet.sh' ? /custody\.seed/ : /custody\.seed|XLN_MESH_RUNTIME_SEEDS_JSON=/;
+    expect({ path, touches: code.match(names)?.[0] }).toEqual({ path, touches: undefined });
+  }
+});

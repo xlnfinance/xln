@@ -15,6 +15,7 @@ import { XlnLogin } from './login/xln-login';
 import { DEFAULT_TOKENS } from '../core/jurisdiction/machine/config/default-tokens';
 import { deriveRuntimeAdapterCapabilityToken } from '../core/node/api/runtime-adapter/security/auth';
 import { RuntimeAdapterError } from '../core/node/api/runtime-adapter/errors';
+import { custodyEntityPin } from '../core/node/orchestrator/bootstrap/custody-identity';
 import { createStructuredLogger } from '../core/support/logger';
 import { deserializeTaggedJson, serializeTaggedJson } from '../core/protocol/serialization';
 import { readInheritedChildSecrets, resolveChildSecret } from '../core/support/process/child-secrets';
@@ -145,7 +146,7 @@ const daemon = new DaemonRpcClient(
   DAEMON_RUNTIME_SEED,
 );
 if (!simulation)
-  store.bind('custody_entity', [CUSTODY_JURISDICTION, CUSTODY_ENTITY_ID, daemon.ownerRuntimeId].join(':'));
+  store.bind('custody_entity', custodyEntityPin(CUSTODY_JURISDICTION, CUSTODY_ENTITY_ID, daemon.ownerRuntimeId!));
 
 let stopping = false;
 let syncInFlight = false;

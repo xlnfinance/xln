@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 
 const MESH_SEED_DOMAIN = 'xln:mesh-child-seed:v1';
 
@@ -77,3 +78,27 @@ export const resolveMeshRuntimeSeed = (
   overrides: Readonly<Record<string, string>>,
   runtimeName: string,
 ): string => overrides[runtimeName.toUpperCase()] || deriveMeshChildSeed(rootSeed, `runtime:${runtimeName}`);
+
+/**
+ * Invariant I2: a dedicated Custody seed reaches the orchestrator only as the contents of its file. The managed
+ * start names the path; no shell reads the value, so it is in no shell variable, argument, PM2 environment or
+ * dump, and no error here quotes it. With a path named, a Custody seed in the environment map stops the start:
+ * that map is how stands and tests pass public test seeds, and on a managed host it would be a second source.
+ * No file means Custody derives from the mesh root like every other runtime; whether that is the seed the ledger
+ * was created with is decided by the ledger's pin (custody-identity.ts), not here.
+ */
+export const withCustodySeedFile = (
+  overrides: Readonly<Record<string, string>>,
+  seedFile: string | null,
+): Readonly<Record<string, string>> => {
+  if (seedFile === null) return overrides;
+  if (overrides['CUSTODY']) throw new Error(`CUSTODY_SEED_ENV_FORBIDDEN: the Custody seed is read from ${seedFile}`);
+  if (!existsSync(seedFile)) return overrides;
+  const stat = statSync(seedFile);
+  if (!stat.isFile() || (stat.mode & 0o077) !== 0) {
+    throw new Error(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:mode=${(stat.mode & 0o777).toString(8)}`);
+  }
+  const seed = readFileSync(seedFile, 'utf8').replace(/[\r\n]/g, '');
+  if (!/^[0-9a-fA-F]{64}$/.test(seed)) throw new Error(`CUSTODY_SEED_FILE_INVALID:${seedFile}`);
+  return { ...overrides, CUSTODY: seed };
+};
