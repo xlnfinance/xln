@@ -54,6 +54,25 @@ const _abi = [
   {
     inputs: [
       {
+        internalType: "uint256",
+        name: "entityNumber",
+        type: "uint256",
+      },
+    ],
+    name: "hasExternalCirculatingControl",
+    outputs: [
+      {
+        internalType: "bool",
+        name: "",
+        type: "bool",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
         internalType: "bytes32",
         name: "entityId",
         type: "bytes32",

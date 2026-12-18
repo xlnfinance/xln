@@ -91,6 +91,7 @@ export interface EntityRegistryInterface extends Interface {
       | "foundationRegisterExternalToken"
       | "getEntityInfo"
       | "getTokenIds"
+      | "hasExternalCirculatingControl"
       | "isApprovedForAll"
       | "nextNumber"
       | "pendingProposalNonce"
@@ -382,6 +383,10 @@ export interface EntityRegistryInterface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "getTokenIds",
+    values: [BigNumberish]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "hasExternalCirculatingControl",
     values: [BigNumberish]
   ): string;
   encodeFunctionData(
@@ -707,6 +712,10 @@ export interface EntityRegistryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "getTokenIds",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "hasExternalCirculatingControl",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1695,6 +1704,12 @@ export interface EntityRegistry extends BaseContract {
     "view"
   >;
 
+  hasExternalCirculatingControl: TypedContractMethod<
+    [entityNumber: BigNumberish],
+    [boolean],
+    "view"
+  >;
+
   isApprovedForAll: TypedContractMethod<
     [account: AddressLike, operator: AddressLike],
     [boolean],
@@ -2285,6 +2300,9 @@ export interface EntityRegistry extends BaseContract {
     [[bigint, bigint] & { controlTokenId: bigint; dividendTokenId: bigint }],
     "view"
   >;
+  getFunction(
+    nameOrSignature: "hasExternalCirculatingControl"
+  ): TypedContractMethod<[entityNumber: BigNumberish], [boolean], "view">;
   getFunction(
     nameOrSignature: "isApprovedForAll"
   ): TypedContractMethod<

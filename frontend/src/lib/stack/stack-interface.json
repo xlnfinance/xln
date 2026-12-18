@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "repository": "xlnfinance/xln",
- "sourceCommit": "573951bba33fb7cc833bc1628d0f1810560d45ca",
+ "sourceCommit": "11d0f3379b4c71a6bee692f02eeef1663f222f35",
  "compiler": {
   "solc": "0.8.37",
   "evmVersion": "cancun",
@@ -42,9 +42,9 @@
    "name": "XLNC",
    "nativeSymbol": "XLNC",
    "capKind": "block",
-   "gasCap": 6000000,
+   "gasCap": 10000000,
    "ethereumSchedule": true,
-   "sourceUrl": "https://github.com/xlnfinance/xln/blob/573951bba33fb7cc833bc1628d0f1810560d45ca/core/jurisdiction/adapter/chain-ids.ts"
+   "sourceUrl": "https://github.com/xlnfinance/xln/blob/11d0f3379b4c71a6bee692f02eeef1663f222f35/core/jurisdiction/adapter/chain-ids.ts"
   },
   {
    "key": "tempo",
@@ -116,7 +116,7 @@
   },
   {
    "path": "jurisdictions/solidity/Court.sol",
-   "lines": 1859,
+   "lines": 1865,
    "declarations": [
     {
      "name": "Court",
@@ -126,7 +126,7 @@
   },
   {
    "path": "jurisdictions/solidity/Depository.sol",
-   "lines": 966,
+   "lines": 986,
    "declarations": [
     {
      "name": "ReentrancyGuardLite",
@@ -140,7 +140,7 @@
   },
   {
    "path": "jurisdictions/solidity/DepositoryOps.sol",
-   "lines": 254,
+   "lines": 370,
    "declarations": [
     {
      "name": "DepositoryOps",
@@ -160,7 +160,7 @@
   },
   {
    "path": "jurisdictions/solidity/EntityRegistry.sol",
-   "lines": 1640,
+   "lines": 1648,
    "declarations": [
     {
      "name": "EntityRegistry",
@@ -215,7 +215,7 @@
   },
   {
    "path": "jurisdictions/solidity/IEntityRegistry.sol",
-   "lines": 28,
+   "lines": 42,
    "declarations": [
     {
      "name": "IEntityRegistry",
@@ -354,7 +354,7 @@
      "selector": "0x21f7d06e",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 583,
+     "line": 587,
      "notice": "Validate a finalization against durable dispute commitments and return the exact left/right transformer evidence to apply."
     },
     {
@@ -364,7 +364,7 @@
      "selector": "0x0d7dd9a4",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1019,
+     "line": 1023,
      "notice": "Derive the exact bilateral settlement deltas before custody effects.",
      "events": [
       "TransformerDeltaClamped"
@@ -377,7 +377,7 @@
      "selector": "0x5147f14e",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1217,
+     "line": 1221,
      "notice": "Process C2R shortcut directly (skip Settlement[] allocation)",
      "events": [
       "AccountSettled",
@@ -391,7 +391,7 @@
      "selector": "0x6a211acd",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1310,
+     "line": 1314,
      "notice": "Lock the highest mutually signed counter-proof before T.",
      "events": [
       "CounterDisputeRegistered"
@@ -404,7 +404,7 @@
      "selector": "0x6f58bfcc",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1294,
+     "line": 1298,
      "notice": "Process dispute starts only",
      "events": [
       "DisputeStarted"
@@ -417,7 +417,7 @@
      "selector": "0xf521d91e",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1144,
+     "line": 1148,
      "events": [
       "AccountSettled",
       "ReserveUpdated"
@@ -430,7 +430,7 @@
      "selector": "0x941a66ed",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1118,
+     "line": 1122,
      "notice": "Process settlements - diffs only (debt handled by Depository).",
      "events": [
       "AccountSettled",
@@ -444,7 +444,7 @@
      "selector": "0x19da25fb",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1337,
+     "line": 1341,
      "events": [
       "CounterDisputeRegistered"
      ]
@@ -456,14 +456,14 @@
      "selector": "0x52cf8628",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Court.sol",
-     "line": 1405,
+     "line": 1409,
      "events": [
       "DisputeStarted"
      ]
     }
    ],
-   "bytecodeBytes": 23907,
-   "bytecodeLimitPercent": 97.3,
+   "bytecodeBytes": 23971,
+   "bytecodeLimitPercent": 97.5,
    "linkedLibraries": []
   },
   {
@@ -658,7 +658,7 @@
      "selector": "0x680c3ff2",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 693,
+     "line": 694,
      "notice": "Activate a previously proposed board (with delay enforcement)",
      "events": [
       "BoardActivated"
@@ -722,7 +722,7 @@
      "selector": "0x3486e224",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 734,
+     "line": 735,
      "notice": "Cancel a pending board proposal.",
      "authority": [
       "Hanko signature"
@@ -738,7 +738,7 @@
      "selector": "0x6c3ae150",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1330,
+     "line": 1338,
      "notice": "Consume the next EntityRegistry action nonce without executing its action.",
      "authority": [
       "Hanko signature"
@@ -785,7 +785,7 @@
      "selector": "0x322bb6a2",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 597
+     "line": 598
     },
     {
      "name": "computeBoardProposalHash",
@@ -794,7 +794,7 @@
      "selector": "0xd850ea67",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 570
+     "line": 571
     },
     {
      "name": "computeCancelEntityRegistryActionHankoHash",
@@ -803,7 +803,7 @@
      "selector": "0x36c01985",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1311
+     "line": 1319
     },
     {
      "name": "computeEntityTransferHankoHash",
@@ -812,7 +812,7 @@
      "selector": "0x3b527cf7",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1184
+     "line": 1192
     },
     {
      "name": "computeFoundationActionHash",
@@ -821,7 +821,7 @@
      "selector": "0x51b90f80",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 410
+     "line": 411
     },
     {
      "name": "computeReleaseControlSharesHankoHash",
@@ -830,7 +830,7 @@
      "selector": "0x52de3fe4",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1276
+     "line": 1284
     },
     {
      "name": "computeWatchtowerMinSequenceHankoHash",
@@ -839,7 +839,7 @@
      "selector": "0xd1da6769",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1504
+     "line": 1512
     },
     {
      "name": "computeWatchtowerPairMinSequenceHankoHash",
@@ -848,7 +848,7 @@
      "selector": "0xc6de27d7",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1553
+     "line": 1561
     },
     {
      "name": "controlActionNonces",
@@ -866,7 +866,7 @@
      "selector": "0x2daee174",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1627,
+     "line": 1635,
      "notice": "Historical Class A CONTROL ERC-1155 custody balance of an approved Depository at unix second `timestamp` (checkpointed)."
     },
     {
@@ -876,7 +876,7 @@
      "selector": "0xb8ed638d",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1636,
+     "line": 1644,
      "notice": "Dividend balance of `account` as of unix second `timestamp` (checkpointed)."
     },
     {
@@ -886,7 +886,7 @@
      "selector": "0x87370f89",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 609
+     "line": 610
     },
     {
      "name": "encodeBoardProposalHankoPayload",
@@ -895,7 +895,7 @@
      "selector": "0x78b2d353",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 579
+     "line": 580
     },
     {
      "name": "encodeCancelEntityRegistryActionHankoPayload",
@@ -904,7 +904,7 @@
      "selector": "0x503c5e3d",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1294
+     "line": 1302
     },
     {
      "name": "encodeEntityTransferHankoPayload",
@@ -913,7 +913,7 @@
      "selector": "0x5d881abd",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1165
+     "line": 1173
     },
     {
      "name": "encodeReleaseControlSharesHankoPayload",
@@ -922,7 +922,7 @@
      "selector": "0xbe91f412",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1255
+     "line": 1263
     },
     {
      "name": "entities",
@@ -949,7 +949,7 @@
      "selector": "0x65efdbeb",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1208,
+     "line": 1216,
      "notice": "Transfer tokens from entity using hanko signature authorization",
      "authority": [
       "Hanko signature"
@@ -967,7 +967,7 @@
      "selector": "0x4f6c78e9",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 483,
+     "line": 484,
      "notice": "Monotonically strengthen an entity's Foundation rescue delay via checkpointed Class A CONTROL majority (`oldDelay -> longerDelay -> 0`).",
      "authority": [
       "Hanko signature"
@@ -1010,7 +1010,7 @@
      "selector": "0x7f54d39f",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1144,
+     "line": 1152,
      "notice": "Foundation can create entity with custom governance articles",
      "authority": [
       "Hanko signature"
@@ -1049,7 +1049,7 @@
      "selector": "0xedd2133b",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 767
+     "line": 768
     },
     {
      "name": "getTokenIds",
@@ -1058,8 +1058,18 @@
      "selector": "0x57991d30",
      "mutability": "pure",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 855,
+     "line": 856,
      "notice": "Get token IDs for an entity (first bit determines control vs dividend)"
+    },
+    {
+     "name": "hasExternalCirculatingControl",
+     "signature": "hasExternalCirculatingControl(uint256 entityNumber) returns (bool)",
+     "abiSignature": "hasExternalCirculatingControl(uint256)",
+     "selector": "0xdaa80533",
+     "mutability": "view",
+     "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
+     "line": 1052,
+     "notice": "True once at least 1 Class A CONTROL share circulates outside both `entityTreasury(entityNumber)` and the issuer's own Depository reserves either now or at the prior-second checkpoint."
     },
     {
      "name": "isApprovedForAll",
@@ -1095,7 +1105,7 @@
      "selector": "0x55a38ec9",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 643,
+     "line": 644,
      "notice": "Propose a board replacement through one of the configured authority lanes.",
      "authority": [
       "Hanko signature"
@@ -1111,7 +1121,7 @@
      "selector": "0x1c94b119",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 561,
+     "line": 562,
      "notice": "Batch register multiple numbered entities in one transaction",
      "events": [
       "BoardCommitted",
@@ -1128,7 +1138,7 @@
      "selector": "0x2ea92485",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 455,
+     "line": 456,
      "notice": "Register a new numbered entity with automatic governance setup.",
      "events": [
       "BoardCommitted",
@@ -1145,7 +1155,7 @@
      "selector": "0x26e3beb2",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 465,
+     "line": 466,
      "notice": "Register a numbered entity choosing a custom Foundation rescue delay (`0` = permanently sovereign, or `>= DEFAULT_FOUNDATION_DELAY`).",
      "events": [
       "BoardCommitted",
@@ -1162,7 +1172,7 @@
      "selector": "0x6d70f2ee",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1401,
+     "line": 1409,
      "notice": "Release entity control and/or dividend shares to an explicit custodian.",
      "authority": [
       "Hanko signature"
@@ -1181,7 +1191,7 @@
      "selector": "0xc843ffa2",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1451,
+     "line": 1459,
      "notice": "Release additional treasury CONTROL (and/or DIVIDEND) shares once external CONTROL shares are already circulating, authorized by a checkpointed >50% Class A CONTROL majority and credited DIRECTLY to `beneficiaryEntity`'s Depository reserve (CRIT-3 Option 1A).",
      "authority": [
       "Hanko signature"
@@ -1200,7 +1210,7 @@
      "selector": "0x9fc7680a",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1520,
+     "line": 1528,
      "notice": "Unix expiry timestamp of a retired board still in its grace window (0 if absent or expired)."
     },
     {
@@ -1248,7 +1258,7 @@
      "selector": "0x2ec44534",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1533,
+     "line": 1541,
      "notice": "Raise the minimum accepted watchtower appointment sequence.",
      "authority": [
       "Hanko signature"
@@ -1264,7 +1274,7 @@
      "selector": "0xfd60a7ae",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1571,
+     "line": 1579,
      "notice": "Raise the minimum accepted watchtower appointment sequence for one counterparty pair.",
      "authority": [
       "Hanko signature"
@@ -1308,7 +1318,7 @@
      "selector": "0x2f27d6bd",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 543,
+     "line": 544,
      "events": [
       "ControlReserveTokenSynced"
      ]
@@ -1329,7 +1339,7 @@
      "selector": "0xf0f58074",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 826
+     "line": 827
     },
     {
      "name": "verifyHankoSignature",
@@ -1338,7 +1348,7 @@
      "selector": "0x8aad0628",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 819,
+     "line": 820,
      "notice": "Verify an ordered recursive Hanko proof"
     },
     {
@@ -1348,7 +1358,7 @@
      "selector": "0xeb5bc282",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 833
+     "line": 834
     },
     {
      "name": "watchtowerMinSequence",
@@ -1369,8 +1379,8 @@
      "line": 122
     }
    ],
-   "bytecodeBytes": 23965,
-   "bytecodeLimitPercent": 97.5,
+   "bytecodeBytes": 24066,
+   "bytecodeLimitPercent": 97.9,
    "linkedLibraries": [
     "HankoVerifier"
    ]
@@ -1442,7 +1452,7 @@
    "deployOrder": 4,
    "kind": "library",
    "sourcePath": "jurisdictions/solidity/DepositoryOps.sol",
-   "line": 14,
+   "line": 16,
    "summary": "Batch admission, dispute evidence and token transfers for Depository.",
    "functions": [
     {
@@ -1452,7 +1462,7 @@
      "selector": "0xab551cf9",
      "mutability": "pure",
      "sourcePath": "jurisdictions/solidity/DepositoryOps.sol",
-     "line": 36
+     "line": 42
     },
     {
      "name": "computeBatchHankoHash",
@@ -1461,7 +1471,7 @@
      "selector": "0xc0028e6a",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/DepositoryOps.sol",
-     "line": 67
+     "line": 73
     },
     {
      "name": "emitDisputeFinalized",
@@ -1470,10 +1480,23 @@
      "selector": "0x4b252c27",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/DepositoryOps.sol",
-     "line": 150,
+     "line": 156,
      "notice": "Emit DisputeFinalized from the linked library via delegatecall to keep Depository under EIP-170.",
      "events": [
       "DisputeFinalized"
+     ]
+    },
+    {
+     "name": "forgiveDebt",
+     "signature": "forgiveDebt(mapping(bytes32 => mapping(uint256 => Debt[])) debts, mapping(bytes32 => mapping(uint256 => uint256)) debtIndices, mapping(bytes32 => mapping(uint256 => Uint768)) debtOutstanding, mapping(bytes32 => uint256) activeDebts, mapping(bytes32 => uint256) inActiveDebts, bytes32 debtor, bytes32 creditor, uint256 tokenId, uint256 debtIndex, uint192 createdSeq)",
+     "abiSignature": "forgiveDebt(mapping(bytes32 => mapping(uint256 => Debt[])) storage,mapping(bytes32 => mapping(uint256 => uint256)) storage,mapping(bytes32 => mapping(uint256 => Uint768)) storage,mapping(bytes32 => uint256) storage,mapping(bytes32 => uint256) storage,bytes32,bytes32,uint256,uint256,uint192)",
+     "selector": "0x9efe768a",
+     "mutability": "nonpayable",
+     "sourcePath": "jurisdictions/solidity/DepositoryOps.sol",
+     "line": 335,
+     "notice": "Forgive an indexed FIFO debt entry in Depository storage via DELEGATECALL.",
+     "events": [
+      "DebtForgiven"
      ]
     },
     {
@@ -1483,8 +1506,18 @@
      "selector": "0x7ca2c27e",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/DepositoryOps.sol",
-     "line": 251,
+     "line": 257,
      "notice": "Historical settled reserve balance of a CONTROL or DIVIDEND share at `timestamp`."
+    },
+    {
+     "name": "isBlockedGovReserveOutflow",
+     "signature": "isBlockedGovReserveOutflow(bytes32 entity, TokenMetadata meta, address entityRegistry, bytes32 receivingEntity) returns (bool)",
+     "abiSignature": "isBlockedGovReserveOutflow(bytes32,TokenMetadata storage,address,bytes32)",
+     "selector": "0x8fc0377d",
+     "mutability": "view",
+     "sourcePath": "jurisdictions/solidity/DepositoryOps.sol",
+     "line": 285,
+     "notice": "True when moving `entity`'s own Class A CONTROL reserve must be blocked because external CONTROL shares circulate (either now or at the prior-second checkpoint in EntityRegistry)."
     },
     {
      "name": "isValidExternalToken",
@@ -1493,7 +1526,7 @@
      "selector": "0xbf4e5404",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/DepositoryOps.sol",
-     "line": 182
+     "line": 188
     },
     {
      "name": "moveToken",
@@ -1502,7 +1535,30 @@
      "selector": "0xdf642b70",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/DepositoryOps.sol",
-     "line": 213
+     "line": 219
+    },
+    {
+     "name": "registerExternalToken",
+     "signature": "registerExternalToken(TokenMetadata[] tokens, mapping(bytes32 => uint256) tokenToId, uint8 tokenType, address contractAddress, uint256 externalTokenId, address entityRegistry) returns (uint256 tokenId)",
+     "abiSignature": "registerExternalToken(TokenMetadata[] storage,mapping(bytes32 => uint256) storage,uint8,address,uint256,address)",
+     "selector": "0x03446a16",
+     "mutability": "nonpayable",
+     "sourcePath": "jurisdictions/solidity/DepositoryOps.sol",
+     "line": 306,
+     "notice": "Register an external token in Depository storage via DELEGATECALL.",
+     "events": [
+      "TokenRegistered"
+     ]
+    },
+    {
+     "name": "verifyHashLadderReveal",
+     "signature": "verifyHashLadderReveal(bytes32 entityId, HashLadderRegistration registration, bytes hankoData, address entityRegistry, bool expectTargetRole)",
+     "abiSignature": "verifyHashLadderReveal(bytes32,HashLadderRegistration,bytes,address,bool)",
+     "selector": "0x5b3c98dc",
+     "mutability": "view",
+     "sourcePath": "jurisdictions/solidity/DepositoryOps.sol",
+     "line": 263,
+     "notice": "Verify standalone Source or Target hash-ladder reveal Hanko authorization."
     },
     {
      "name": "verifyWatchtowerStartDispute",
@@ -1511,12 +1567,12 @@
      "selector": "0x58d7f7bf",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/DepositoryOps.sol",
-     "line": 84,
+     "line": 90,
      "notice": "Verify delegated watchtower dispute start authorization and retired-board expiry window."
     }
    ],
-   "bytecodeBytes": 7318,
-   "bytecodeLimitPercent": 29.8,
+   "bytecodeBytes": 9866,
+   "bytecodeLimitPercent": 40.1,
    "linkedLibraries": []
   },
   {
@@ -1569,7 +1625,7 @@
      "selector": "0x3644e515",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 288,
+     "line": 300,
      "notice": "Domain separator used when hashing Hanko payloads for verification."
     },
     {
@@ -1579,7 +1635,7 @@
      "selector": "0x40530a9a",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 289
+     "line": 301
     },
     {
      "name": "WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR",
@@ -1588,7 +1644,7 @@
      "selector": "0x94b06bdf",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 291
+     "line": 303
     },
     {
      "name": "_accounts",
@@ -1669,7 +1725,7 @@
      "selector": "0x19b75acc",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 635,
+     "line": 645,
      "authority": [
       "msg.sender: admin"
      ],
@@ -1694,7 +1750,7 @@
      "selector": "0x82f437b1",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 346,
+     "line": 358,
      "notice": "Hash that an entity authorizes for a tower-only delayed counter-dispute."
     },
     {
@@ -1713,7 +1769,7 @@
      "selector": "0x399868c9",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 277,
+     "line": 289,
      "notice": "Count of debts ever created; each new queue entry stores its value so a storage proof can tell a recreated debt from a retired one. Appended last so every earlier storage slot keeps its position."
     },
     {
@@ -1723,7 +1779,7 @@
      "selector": "0x10340ce3",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 685,
+     "line": 712,
      "events": [
       "DebtEnforced",
       "ReserveUpdated"
@@ -1736,7 +1792,7 @@
      "selector": "0xedcc1b04",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 265,
+     "line": 277,
      "notice": "Sequential nonce for each entity authorising batches via Hanko."
     },
     {
@@ -1765,7 +1821,7 @@
      "selector": "0xb0c26ecf",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 203
+     "line": 232
     },
     {
      "name": "inActiveDebts",
@@ -1774,7 +1830,7 @@
      "selector": "0x406de3e9",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 272,
+     "line": 284,
      "notice": "Live (unpaid) debt entries owed TO each creditor, across all debtors and tokens: the creditor-keyed mirror of activeDebts. Debt queues are debtor-keyed, so without this count a storage proof cannot show that a creditor's open-debt set is complete. Appended last so every earlier storage slot keeps its position."
     },
     {
@@ -1784,7 +1840,7 @@
      "selector": "0x1addb771",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 257,
+     "line": 269,
      "notice": "True when `tokenId` is a checkpointed CONTROL or DIVIDEND share token."
     },
     {
@@ -1794,7 +1850,7 @@
      "selector": "0xe812c569",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 463,
+     "line": 475,
      "notice": "Mint new reserves to an entity (local dev admin only).",
      "authority": [
       "msg.sender: admin"
@@ -1810,7 +1866,7 @@
      "selector": "0xf23a6e61",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 948,
+     "line": 968,
      "authority": [
       "msg.sender: entityRegistry"
      ],
@@ -1825,7 +1881,7 @@
      "selector": "0x28d4bf9e",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 316,
+     "line": 328,
      "notice": "Process a batch authorized by entity Hanko.",
      "authority": [
       "Hanko signature"
@@ -1852,13 +1908,29 @@
      "selector": "0x8c57a3aa",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 211,
+     "line": 240,
      "notice": "Listing entrypoint. Only the immutable EntityRegistry may call it: EP share releases auto-register, and every external token is listed through EntityRegistry.foundationRegisterExternalToken under a Foundation Hanko. No deployer key holds listing power on any chain.",
      "authority": [
       "msg.sender: entityRegistry"
      ],
      "events": [
       "TokenRegistered"
+     ]
+    },
+    {
+     "name": "registerSourceHashLadderReveal",
+     "signature": "registerSourceHashLadderReveal(bytes32 sourceHub, HashLadderRegistration registration, bytes hankoData)",
+     "abiSignature": "registerSourceHashLadderReveal(bytes32,(bytes32,bool,bytes32,bytes32,(uint16,bytes32,bytes32[4])),bytes)",
+     "selector": "0x425f81ad",
+     "mutability": "nonpayable",
+     "sourcePath": "jurisdictions/solidity/Depository.sol",
+     "line": 200,
+     "notice": "Source witness publication has no processBatch nonce dependency.",
+     "authority": [
+      "Hanko signature"
+     ],
+     "events": [
+      "HashLadderRevealRegistered"
      ]
     },
     {
@@ -1884,8 +1956,21 @@
      "selector": "0x17cf5f7c",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 252,
+     "line": 264,
      "notice": "Historical settled reserve balance of a CONTROL or DIVIDEND share at `timestamp` (unix seconds). Returns 0 for non-governance tokens."
+    },
+    {
+     "name": "revealSecret",
+     "signature": "revealSecret(bytes32 secret)",
+     "abiSignature": "revealSecret(bytes32)",
+     "selector": "0x60307545",
+     "mutability": "nonpayable",
+     "sourcePath": "jurisdictions/solidity/Depository.sol",
+     "line": 220,
+     "notice": "Permissionless HTLC secret reveal without a processBatch nonce dependency.",
+     "events": [
+      "SecretRevealed"
+     ]
     },
     {
      "name": "secretReveals",
@@ -1894,7 +1979,7 @@
      "selector": "0xec1c7241",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 285,
+     "line": 297,
      "notice": "Canonical HTLC payment-secret reveal store (`hashlock -> first-seen block.timestamp`)."
     },
     {
@@ -1904,7 +1989,7 @@
      "selector": "0x91ced9d8",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 380,
+     "line": 392,
      "notice": "Delegated last-resort counter-dispute for a designated watchtower.",
      "authority": [
       "Hanko signature"
@@ -1912,7 +1997,6 @@
      "events": [
       "CounterDisputeRegistered",
       "DebtCreated",
-      "DebtEnforced",
       "DisputeFinalized",
       "ReserveUpdated",
       "TransformerDeltaClamped",
@@ -1926,7 +2010,7 @@
      "selector": "0x07e11667",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/Depository.sol",
-     "line": 423,
+     "line": 435,
      "notice": "Delegated watchtower dispute start before counterparty's retired board expires.",
      "authority": [
       "Hanko signature"
@@ -1937,8 +2021,8 @@
      ]
     }
    ],
-   "bytecodeBytes": 23933,
-   "bytecodeLimitPercent": 97.4,
+   "bytecodeBytes": 23854,
+   "bytecodeLimitPercent": 97.1,
    "linkedLibraries": [
     "Court",
     "DepositoryOps",
@@ -2283,7 +2367,7 @@
   ]
  },
  "measured": {
-  "inputsSha256": "32bf257e60c51b5947d21bbc9eec7aa415081680ef4631f147d8fa6972e1f475",
+  "inputsSha256": "1f09249655bc0f653ab4b4ae0fbf1acfbcf309cc3a302e3494a812ff87d3714d",
   "chain": "local anvil and forge EVM, Osaka hardfork",
   "toolchain": {
    "forge": "1.7.1",
@@ -2316,13 +2400,13 @@
    "forgeIsolatedGas": 1907291
   },
   "deployGas": {
-   "Court": 5223637,
+   "Court": 5237531,
    "HankoVerifier": 1856469,
-   "EntityRegistry": 5648142,
+   "EntityRegistry": 5670771,
    "ClauseEvaluator": 1907291,
-   "DepositoryOps": 1634567,
+   "DepositoryOps": 2185336,
    "HashLadderRegistry": 326764,
-   "Depository": 5282566,
+   "Depository": 5261183,
    "ERC20Mock": 524721
   },
   "functionGas": {
@@ -2330,7 +2414,7 @@
     "min": 1484,
     "median": 1484,
     "max": 1484,
-    "calls": 1570
+    "calls": 1558
    },
    "EntityRegistry.0x379d806a": {
     "min": 597,
@@ -2342,19 +2426,19 @@
     "min": 1374,
     "median": 1374,
     "max": 1374,
-    "calls": 3416
+    "calls": 3527
    },
    "EntityRegistry.0xdf063602": {
-    "min": 1572,
-    "median": 1572,
-    "max": 1572,
-    "calls": 230
+    "min": 1594,
+    "median": 1594,
+    "max": 1594,
+    "calls": 239
    },
    "EntityRegistry.0xa74f77e7": {
     "min": 1301,
     "median": 1301,
     "max": 1301,
-    "calls": 17
+    "calls": 22
    },
    "EntityRegistry.0x03db7616": {
     "min": 223,
@@ -2366,19 +2450,19 @@
     "min": 26538,
     "median": 33314,
     "max": 106128,
-    "calls": 389
+    "calls": 381
    },
    "EntityRegistry.0x00fdd58e": {
     "min": 522,
     "median": 2522,
     "max": 2522,
-    "calls": 6118
+    "calls": 6130
    },
    "EntityRegistry.0xe452ef44": {
-    "min": 94904,
-    "median": 94904,
-    "max": 94904,
-    "calls": 201
+    "min": 94939,
+    "median": 94939,
+    "max": 94939,
+    "calls": 210
    },
    "EntityRegistry.0x2de857fa": {
     "min": 2589,
@@ -2390,31 +2474,31 @@
     "min": 3249,
     "median": 3249,
     "max": 3249,
-    "calls": 4987
+    "calls": 5086
    },
    "EntityRegistry.0x3486e224": {
     "min": 36242,
-    "median": 113904,
-    "max": 125742,
-    "calls": 384
+    "median": 110766,
+    "max": 123410,
+    "calls": 414
    },
    "EntityRegistry.0xff120254": {
-    "min": 37973,
-    "median": 61677,
-    "max": 61677,
-    "calls": 71
+    "min": 38094,
+    "median": 61798,
+    "max": 61798,
+    "calls": 73
    },
    "EntityRegistry.0x322bb6a2": {
     "min": 3433,
     "median": 3433,
     "max": 3433,
-    "calls": 382
+    "calls": 412
    },
    "EntityRegistry.0xd850ea67": {
     "min": 4283,
     "median": 4283,
     "max": 4283,
-    "calls": 6683
+    "calls": 6962
    },
    "EntityRegistry.0x3b527cf7": {
     "min": 3378,
@@ -2426,13 +2510,13 @@
     "min": 1121,
     "median": 1121,
     "max": 1121,
-    "calls": 230
+    "calls": 239
    },
    "EntityRegistry.0x52de3fe4": {
     "min": 4024,
     "median": 4024,
     "max": 4024,
-    "calls": 2940
+    "calls": 2880
    },
    "EntityRegistry.0xd1da6769": {
     "min": 4056,
@@ -2450,7 +2534,7 @@
     "min": 2325,
     "median": 2325,
     "max": 2325,
-    "calls": 11653
+    "calls": 12031
    },
    "EntityRegistry.0x2daee174": {
     "min": 7823,
@@ -2459,40 +2543,40 @@
     "calls": 1
    },
    "EntityRegistry.0xe5b338fd": {
-    "min": 23305,
-    "median": 23305,
-    "max": 23305,
+    "min": 23327,
+    "median": 23327,
+    "max": 23327,
     "calls": 1
    },
    "EntityRegistry.0x8c67e169": {
     "min": 3337,
     "median": 3337,
     "max": 3337,
-    "calls": 6122
+    "calls": 6004
    },
    "EntityRegistry.0x65efdbeb": {
-    "min": 86716,
+    "min": 86790,
     "median": 148122,
     "max": 148152,
     "calls": 8
    },
    "EntityRegistry.0x4f6c78e9": {
-    "min": 31650,
+    "min": 31638,
     "median": 31710,
-    "max": 139077,
-    "calls": 3416
+    "max": 135931,
+    "calls": 3527
    },
    "EntityRegistry.0xe8ccdcc4": {
-    "min": 132132,
-    "median": 149220,
-    "max": 217299,
-    "calls": 230
+    "min": 131974,
+    "median": 149062,
+    "max": 217159,
+    "calls": 239
    },
    "EntityRegistry.0xedd2133b": {
-    "min": 8146,
-    "median": 8146,
-    "max": 8146,
-    "calls": 11922
+    "min": 8168,
+    "median": 8168,
+    "max": 8168,
+    "calls": 12159
    },
    "EntityRegistry.0x57991d30": {
     "min": 886,
@@ -2500,47 +2584,53 @@
     "max": 886,
     "calls": 13
    },
+   "EntityRegistry.0xdaa80533": {
+    "min": 8621,
+    "median": 30905,
+    "max": 45048,
+    "calls": 5952
+   },
    "EntityRegistry.0x848202fe": {
     "min": 1206,
     "median": 3206,
     "max": 3206,
-    "calls": 176
+    "calls": 186
    },
    "EntityRegistry.0x4d15bd20": {
     "min": 2809,
     "median": 2809,
     "max": 2809,
-    "calls": 385
+    "calls": 415
    },
    "EntityRegistry.0x55a38ec9": {
     "min": 34851,
     "median": 65632,
-    "max": 227417,
-    "calls": 6688
+    "max": 227578,
+    "calls": 6967
    },
    "EntityRegistry.0x2ea92485": {
-    "min": 30450,
-    "median": 275796,
-    "max": 319424,
-    "calls": 161
+    "min": 30522,
+    "median": 275895,
+    "max": 319523,
+    "calls": 166
    },
    "EntityRegistry.0x26e3beb2": {
     "min": 23947,
-    "median": 161817,
-    "max": 299688,
+    "median": 161867,
+    "max": 299787,
     "calls": 2
    },
    "EntityRegistry.0x6d70f2ee": {
-    "min": 90563,
-    "median": 99239,
-    "max": 429746,
-    "calls": 2939
+    "min": 90637,
+    "median": 99301,
+    "max": 429628,
+    "calls": 2879
    },
    "EntityRegistry.0xc843ffa2": {
     "min": 34064,
-    "median": 243783,
-    "max": 294057,
-    "calls": 1571
+    "median": 250895,
+    "max": 294177,
+    "calls": 1559
    },
    "EntityRegistry.0x9fc7680a": {
     "min": 3509,
@@ -2549,16 +2639,16 @@
     "calls": 7
    },
    "EntityRegistry.0xf242432a": {
-    "min": 113526,
-    "median": 113526,
-    "max": 113526,
+    "min": 113604,
+    "median": 113604,
+    "max": 113604,
     "calls": 1
    },
    "EntityRegistry.0xa22cb465": {
     "min": 47164,
     "median": 47164,
     "max": 47164,
-    "calls": 1
+    "calls": 3
    },
    "EntityRegistry.0x2ec44534": {
     "min": 81207,
@@ -2567,33 +2657,33 @@
     "calls": 1
    },
    "EntityRegistry.0xfd60a7ae": {
-    "min": 100364,
-    "median": 100364,
-    "max": 100364,
+    "min": 100386,
+    "median": 100386,
+    "max": 100386,
     "calls": 1
    },
    "EntityRegistry.0x2f27d6bd": {
-    "min": 175268,
-    "median": 175268,
-    "max": 302363,
-    "calls": 15
+    "min": 176004,
+    "median": 176004,
+    "max": 302013,
+    "calls": 20
    },
    "EntityRegistry.0xf0f58074": {
-    "min": 12357,
-    "median": 24458,
-    "max": 58085,
-    "calls": 263118
+    "min": 12379,
+    "median": 24480,
+    "max": 58107,
+    "calls": 262676
    },
    "EntityRegistry.0x8aad0628": {
     "min": 20251,
     "median": 21458,
     "max": 21458,
-    "calls": 29671
+    "calls": 29622
    },
    "EntityRegistry.0xeb5bc282": {
-    "min": 29266,
-    "median": 29266,
-    "max": 29266,
+    "min": 29288,
+    "median": 29288,
+    "max": 29288,
     "calls": 1
    },
    "EntityRegistry.0x6b206679": {
@@ -2603,16 +2693,16 @@
     "calls": 7
    },
    "EntityRegistry.0xf1f81d8b": {
-    "min": 4023,
-    "median": 4023,
-    "max": 4023,
+    "min": 4045,
+    "median": 4045,
+    "max": 4045,
     "calls": 9
    },
    "ClauseEvaluator.0xf391c0d0": {
     "min": 4732,
-    "median": 20176,
-    "max": 692426,
-    "calls": 161
+    "median": 20210,
+    "max": 694862,
+    "calls": 158
    },
    "ClauseEvaluator.0xe3af37e3": {
     "min": 426,
@@ -2630,211 +2720,217 @@
     "min": 397,
     "median": 1609,
     "max": 147532,
-    "calls": 273
+    "calls": 267
    },
    "DepositoryOps.0xc0028e6a": {
-    "min": 1453,
-    "median": 1957,
-    "max": 127256,
-    "calls": 182708
+    "min": 1530,
+    "median": 2034,
+    "max": 127333,
+    "calls": 182510
    },
    "DepositoryOps.0x7ca2c27e": {
-    "min": 748,
-    "median": 7048,
-    "max": 15316,
-    "calls": 65305
-   },
-   "DepositoryOps.0xbf4e5404": {
-    "min": 2173,
-    "median": 3209,
-    "max": 4173,
-    "calls": 404
+    "min": 810,
+    "median": 5110,
+    "max": 15378,
+    "calls": 72642
    },
    "DepositoryOps.0x58d7f7bf": {
-    "min": 69555,
-    "median": 69555,
-    "max": 69555,
+    "min": 69718,
+    "median": 69718,
+    "max": 69718,
     "calls": 1
    },
    "Depository.0x3644e515": {
-    "min": 481,
-    "median": 481,
-    "max": 481,
-    "calls": 178668
+    "min": 494,
+    "median": 494,
+    "max": 494,
+    "calls": 178542
    },
    "Depository.0x94b06bdf": {
-    "min": 723,
-    "median": 723,
-    "max": 723,
+    "min": 780,
+    "median": 780,
+    "max": 780,
     "calls": 1
    },
    "Depository.0x125c2cc4": {
-    "min": 2421,
-    "median": 24421,
-    "max": 24421,
-    "calls": 145879
+    "min": 2434,
+    "median": 24434,
+    "max": 24434,
+    "calls": 145422
    },
    "Depository.0x0dedd624": {
-    "min": 1360,
-    "median": 7360,
-    "max": 7360,
-    "calls": 1239635
+    "min": 1372,
+    "median": 7372,
+    "max": 7372,
+    "calls": 1236946
    },
    "Depository.0x7508b916": {
-    "min": 867,
-    "median": 2867,
-    "max": 2867,
-    "calls": 27726
+    "min": 924,
+    "median": 2924,
+    "max": 2924,
+    "calls": 27570
    },
    "Depository.0x88a1cd76": {
-    "min": 1864,
-    "median": 2892,
-    "max": 11864,
-    "calls": 19946
+    "min": 1777,
+    "median": 2951,
+    "max": 11777,
+    "calls": 20101
    },
    "Depository.0xacd6f208": {
-    "min": 1043,
-    "median": 3043,
-    "max": 3043,
-    "calls": 1003363
+    "min": 1100,
+    "median": 3100,
+    "max": 3100,
+    "calls": 998351
    },
    "Depository.0x0fb3844c": {
-    "min": 2382,
-    "median": 2382,
-    "max": 2382,
-    "calls": 4872
+    "min": 2395,
+    "median": 2395,
+    "max": 2395,
+    "calls": 4850
    },
    "Depository.0x2d28ca63": {
-    "min": 602,
-    "median": 2602,
-    "max": 2602,
-    "calls": 15285
+    "min": 615,
+    "median": 2615,
+    "max": 2615,
+    "calls": 15102
    },
    "Depository.0x82f437b1": {
-    "min": 1149,
-    "median": 1149,
-    "max": 1149,
+    "min": 1206,
+    "median": 1206,
+    "max": 1206,
     "calls": 5
    },
    "Depository.0x9e8de819": {
-    "min": 1256,
-    "median": 7256,
-    "max": 7256,
-    "calls": 234736
+    "min": 1313,
+    "median": 7313,
+    "max": 7313,
+    "calls": 234211
    },
    "Depository.0x399868c9": {
-    "min": 577,
-    "median": 2577,
-    "max": 2577,
-    "calls": 15180
+    "min": 590,
+    "median": 2590,
+    "max": 2590,
+    "calls": 14994
    },
    "Depository.0x10340ce3": {
-    "min": 32820,
-    "median": 32844,
-    "max": 1077801,
-    "calls": 12809
+    "min": 35073,
+    "median": 35097,
+    "max": 1078004,
+    "calls": 12814
    },
    "Depository.0xedcc1b04": {
-    "min": 1042,
-    "median": 3042,
-    "max": 3042,
-    "calls": 197421
+    "min": 1099,
+    "median": 3099,
+    "max": 3099,
+    "calls": 197295
    },
    "Depository.0x0bb18d3f": {
-    "min": 253,
-    "median": 253,
-    "max": 253,
-    "calls": 431
+    "min": 266,
+    "median": 266,
+    "max": 266,
+    "calls": 449
    },
    "Depository.0x58fd97ec": {
-    "min": 3772,
-    "median": 3779,
-    "max": 6279,
-    "calls": 149
+    "min": 1813,
+    "median": 3813,
+    "max": 6313,
+    "calls": 150
    },
    "Depository.0xb0c26ecf": {
-    "min": 2885,
-    "median": 2885,
-    "max": 2885,
-    "calls": 128
+    "min": 2942,
+    "median": 2942,
+    "max": 2942,
+    "calls": 129
    },
    "Depository.0x406de3e9": {
-    "min": 690,
-    "median": 2690,
-    "max": 2690,
-    "calls": 60674
+    "min": 703,
+    "median": 2703,
+    "max": 2703,
+    "calls": 59933
    },
    "Depository.0x1addb771": {
-    "min": 2595,
-    "median": 2595,
-    "max": 2595,
+    "min": 2579,
+    "median": 2579,
+    "max": 2579,
     "calls": 1
    },
    "Depository.0xe812c569": {
-    "min": 24915,
-    "median": 39860,
-    "max": 57260,
-    "calls": 48143
+    "min": 24971,
+    "median": 39916,
+    "max": 57316,
+    "calls": 48113
    },
    "Depository.0x28d4bf9e": {
     "min": 0,
-    "median": 199797,
-    "max": 17187119,
-    "calls": 182653
+    "median": 200072,
+    "max": 16940948,
+    "calls": 182455
+   },
+   "Depository.0x425f81ad": {
+    "min": 39129,
+    "median": 72252,
+    "max": 96813,
+    "calls": 7
    },
    "Depository.0x63efa300": {
-    "min": 70554,
-    "median": 98443,
-    "max": 102487,
-    "calls": 3834
+    "min": 74827,
+    "median": 102776,
+    "max": 106760,
+    "calls": 3720
    },
    "Depository.0x17cf5f7c": {
-    "min": 1562,
-    "median": 10362,
-    "max": 18630,
-    "calls": 65305
+    "min": 1636,
+    "median": 8136,
+    "max": 18704,
+    "calls": 72642
+   },
+   "Depository.0x60307545": {
+    "min": 26918,
+    "median": 37840,
+    "max": 48762,
+    "calls": 2
    },
    "Depository.0xec1c7241": {
-    "min": 2998,
-    "median": 2998,
-    "max": 2998,
-    "calls": 206
+    "min": 3055,
+    "median": 3055,
+    "max": 3055,
+    "calls": 209
    },
    "Depository.0x91ced9d8": {
-    "min": 55298,
-    "median": 233721,
-    "max": 1558949,
+    "min": 55356,
+    "median": 233889,
+    "max": 1567937,
     "calls": 7
    },
    "Depository.0x07e11667": {
-    "min": 303340,
-    "median": 303340,
-    "max": 303340,
+    "min": 303583,
+    "median": 303583,
+    "max": 303583,
     "calls": 1
    },
    "ERC20Mock.0x095ea7b3": {
-    "min": 25997,
+    "min": 26057,
     "median": 45909,
     "max": 46269,
-    "calls": 29349
+    "calls": 29241
    },
    "ERC20Mock.0x70a08231": {
     "min": 537,
     "median": 2537,
     "max": 2537,
-    "calls": 191162
+    "calls": 189968
    },
    "ERC20Mock.0x40c10f19": {
     "min": 33866,
     "median": 50966,
     "max": 51074,
-    "calls": 29345
+    "calls": 29237
    },
    "ERC20Mock.0x18160ddd": {
     "min": 2300,
     "median": 2300,
     "max": 2300,
-    "calls": 237
+    "calls": 246
    },
    "ERC20Mock.0xa9059cbb": {
     "min": 46539,
@@ -2844,30 +2940,30 @@
    }
   },
   "model": {
-   "base": 79924,
+   "base": 79973,
    "perItem": {
-    "signers": 10333,
-    "firstBatch": 14208,
-    "r2rNew": 34844,
-    "r2rExisting": 17612,
-    "r2cEntries": 10982,
-    "r2cNewPairs": 63006,
-    "r2cExistingPairs": 28923,
-    "c2r": 77425,
-    "settlements": 39871,
-    "settlementNewDiffs": 90972,
-    "settlementExistingDiffs": 51226,
-    "deposits": 15852,
-    "withdrawals": 40965,
-    "secretReveals": 25858,
-    "disputeStarts": 205479,
+    "signers": 10335,
+    "firstBatch": 14209,
+    "r2rNew": 35359,
+    "r2rExisting": 18126,
+    "r2cEntries": 11336,
+    "r2cNewPairs": 62971,
+    "r2cExistingPairs": 28887,
+    "c2r": 77239,
+    "settlements": 39673,
+    "settlementNewDiffs": 91442,
+    "settlementExistingDiffs": 51676,
+    "deposits": 17040,
+    "withdrawals": 41054,
+    "secretReveals": 25846,
+    "disputeStarts": 205132,
     "disputeStartTokens": 2892,
-    "disputeFinalizations": 69826,
-    "disputeFinalizationTokens": 23599
+    "disputeFinalizations": 69893,
+    "disputeFinalizationTokens": 23518
    },
    "oneTime": {
-    "reserve": 17275,
-    "token": 17318
+    "reserve": 17274,
+    "token": 18502
    },
    "measuredRange": {
     "signers": {
@@ -2949,36 +3045,36 @@
       "signers": 1,
       "c2r": 1
      },
-     "gas": 182050,
+     "gas": 181918,
      "validation": false,
-     "predicted": 184957
+     "predicted": 184821
     },
     {
      "params": {
       "signers": 1,
       "c2r": 2
      },
-     "gas": 260798,
+     "gas": 260477,
      "validation": false,
-     "predicted": 262382
+     "predicted": 262060
     },
     {
      "params": {
       "signers": 1,
       "c2r": 4
      },
-     "gas": 418456,
+     "gas": 417757,
      "validation": false,
-     "predicted": 417232
+     "predicted": 416538
     },
     {
      "params": {
       "signers": 1,
       "c2r": 8
      },
-     "gas": 734086,
+     "gas": 732631,
      "validation": false,
-     "predicted": 726932
+     "predicted": 725494
     },
     {
      "params": {
@@ -2986,9 +3082,9 @@
       "disputeFinalizations": 1,
       "disputeFinalizationTokens": 1
      },
-     "gas": 183813,
+     "gas": 183851,
      "validation": false,
-     "predicted": 183682
+     "predicted": 183719
     },
     {
      "params": {
@@ -2996,9 +3092,9 @@
       "disputeFinalizations": 1,
       "disputeFinalizationTokens": 2
      },
-     "gas": 207297,
+     "gas": 207254,
      "validation": false,
-     "predicted": 207281
+     "predicted": 207237
     },
     {
      "params": {
@@ -3006,9 +3102,9 @@
       "disputeFinalizations": 1,
       "disputeFinalizationTokens": 4
      },
-     "gas": 254357,
+     "gas": 254151,
      "validation": false,
-     "predicted": 254479
+     "predicted": 254273
     },
     {
      "params": {
@@ -3016,9 +3112,9 @@
       "disputeFinalizations": 1,
       "disputeFinalizationTokens": 8
      },
-     "gas": 348569,
+     "gas": 348039,
      "validation": false,
-     "predicted": 348875
+     "predicted": 348345
     },
     {
      "params": {
@@ -3026,9 +3122,9 @@
       "disputeFinalizations": 1,
       "disputeFinalizationTokens": 16
      },
-     "gas": 537328,
+     "gas": 536149,
      "validation": false,
-     "predicted": 537667
+     "predicted": 536489
     },
     {
      "params": {
@@ -3036,9 +3132,9 @@
       "disputeFinalizations": 1,
       "disputeFinalizationTokens": 32
      },
-     "gas": 916347,
+     "gas": 913870,
      "validation": false,
-     "predicted": 915251
+     "predicted": 912777
     },
     {
      "params": {
@@ -3046,9 +3142,9 @@
       "disputeStarts": 1,
       "disputeStartTokens": 1
      },
-     "gas": 300441,
+     "gas": 300150,
      "validation": false,
-     "predicted": 298628
+     "predicted": 298332
     },
     {
      "params": {
@@ -3056,9 +3152,9 @@
       "disputeStarts": 2,
       "disputeStartTokens": 2
      },
-     "gas": 506807,
+     "gas": 506167,
      "validation": false,
-     "predicted": 506999
+     "predicted": 506356
     },
     {
      "params": {
@@ -3066,9 +3162,9 @@
       "disputeStarts": 4,
       "disputeStartTokens": 4
      },
-     "gas": 919943,
+     "gas": 918607,
      "validation": false,
-     "predicted": 923741
+     "predicted": 922404
     },
     {
      "params": {
@@ -3076,9 +3172,9 @@
       "disputeStarts": 8,
       "disputeStartTokens": 8
      },
-     "gas": 1747662,
+     "gas": 1744931,
      "validation": false,
-     "predicted": 1757225
+     "predicted": 1754500
     },
     {
      "params": {
@@ -3086,9 +3182,9 @@
       "disputeStarts": 1,
       "disputeStartTokens": 4
      },
-     "gas": 308792,
+     "gas": 308501,
      "validation": false,
-     "predicted": 307304
+     "predicted": 307008
     },
     {
      "params": {
@@ -3096,9 +3192,9 @@
       "disputeStarts": 1,
       "disputeStartTokens": 8
      },
-     "gas": 319985,
+     "gas": 319694,
      "validation": false,
-     "predicted": 318872
+     "predicted": 318576
     },
     {
      "params": {
@@ -3106,9 +3202,9 @@
       "disputeStarts": 1,
       "disputeStartTokens": 16
      },
-     "gas": 342416,
+     "gas": 342127,
      "validation": false,
-     "predicted": 342008
+     "predicted": 341712
     },
     {
      "params": {
@@ -3116,71 +3212,71 @@
       "disputeStarts": 1,
       "disputeStartTokens": 32
      },
-     "gas": 387418,
+     "gas": 387130,
      "validation": false,
-     "predicted": 388280
+     "predicted": 387984
     },
     {
      "params": {
       "signers": 1
      },
-     "gas": 90176,
+     "gas": 90221,
      "validation": false,
-     "predicted": 90257
+     "predicted": 90308
     },
     {
      "params": {
       "signers": 1,
       "deposits": 1
      },
-     "gas": 141569,
+     "gas": 144510,
      "validation": false,
-     "predicted": 140702
+     "predicted": 143124
     },
     {
      "params": {
       "signers": 1,
       "deposits": 2
      },
-     "gas": 156885,
+     "gas": 160708,
      "validation": false,
-     "predicted": 156554
+     "predicted": 160164
     },
     {
      "params": {
       "signers": 1,
       "deposits": 4
      },
-     "gas": 187638,
+     "gas": 193228,
      "validation": false,
-     "predicted": 188258
+     "predicted": 194244
     },
     {
      "params": {
       "signers": 1,
       "withdrawals": 1
      },
-     "gas": 164551,
+     "gas": 165182,
      "validation": false,
-     "predicted": 165815
+     "predicted": 167138
     },
     {
      "params": {
       "signers": 1,
       "withdrawals": 2
      },
-     "gas": 206419,
+     "gas": 207622,
      "validation": false,
-     "predicted": 206780
+     "predicted": 208192
     },
     {
      "params": {
       "signers": 1,
       "withdrawals": 4
      },
-     "gas": 290048,
+     "gas": 292397,
      "validation": false,
-     "predicted": 288710
+     "predicted": 290300
     },
     {
      "params": {
@@ -3188,18 +3284,18 @@
       "r2rExisting": 1,
       "firstBatch": 1
      },
-     "gas": 151544,
+     "gas": 152114,
      "validation": false,
-     "predicted": 149685
+     "predicted": 150252
     },
     {
      "params": {
       "signers": 2,
       "r2rExisting": 1
      },
-     "gas": 134444,
+     "gas": 135014,
      "validation": false,
-     "predicted": 135477
+     "predicted": 136043
     },
     {
      "params": {
@@ -3207,18 +3303,18 @@
       "r2rExisting": 1,
       "firstBatch": 1
      },
-     "gas": 168111,
+     "gas": 168682,
      "validation": false,
-     "predicted": 170351
+     "predicted": 170922
     },
     {
      "params": {
       "signers": 4,
       "r2rExisting": 1
      },
-     "gas": 151011,
+     "gas": 151582,
      "validation": false,
-     "predicted": 156143
+     "predicted": 156713
     },
     {
      "params": {
@@ -3226,18 +3322,18 @@
       "r2rExisting": 1,
       "firstBatch": 1
      },
-     "gas": 206470,
+     "gas": 207041,
      "validation": false,
-     "predicted": 211683
+     "predicted": 212262
     },
     {
      "params": {
       "signers": 8,
       "r2rExisting": 1
      },
-     "gas": 189382,
+     "gas": 189953,
      "validation": false,
-     "predicted": 197475
+     "predicted": 198053
     },
     {
      "params": {
@@ -3245,18 +3341,18 @@
       "r2rExisting": 1,
       "firstBatch": 1
      },
-     "gas": 305605,
+     "gas": 306176,
      "validation": false,
-     "predicted": 294347
+     "predicted": 294942
     },
     {
      "params": {
       "signers": 16,
       "r2rExisting": 1
      },
-     "gas": 288553,
+     "gas": 289124,
      "validation": false,
-     "predicted": 280139
+     "predicted": 280733
     },
     {
      "params": {
@@ -3264,9 +3360,9 @@
       "r2cEntries": 1,
       "r2cNewPairs": 1
      },
-     "gas": 182625,
+     "gas": 182996,
      "validation": false,
-     "predicted": 181520
+     "predicted": 181889
     },
     {
      "params": {
@@ -3274,9 +3370,9 @@
       "r2cEntries": 1,
       "r2cExistingPairs": 1
      },
-     "gas": 148401,
+     "gas": 148772,
      "validation": false,
-     "predicted": 147437
+     "predicted": 147805
     },
     {
      "params": {
@@ -3284,9 +3380,9 @@
       "r2cEntries": 1,
       "r2cNewPairs": 4
      },
-     "gas": 371652,
+     "gas": 371916,
      "validation": false,
-     "predicted": 370538
+     "predicted": 370802
     },
     {
      "params": {
@@ -3294,9 +3390,9 @@
       "r2cEntries": 1,
       "r2cExistingPairs": 4
      },
-     "gas": 234852,
+     "gas": 235116,
      "validation": false,
-     "predicted": 234206
+     "predicted": 234466
     },
     {
      "params": {
@@ -3304,9 +3400,9 @@
       "r2cEntries": 1,
       "r2cNewPairs": 16
      },
-     "gas": 1127906,
+     "gas": 1127739,
      "validation": false,
-     "predicted": 1126610
+     "predicted": 1126454
     },
     {
      "params": {
@@ -3314,9 +3410,9 @@
       "r2cEntries": 1,
       "r2cExistingPairs": 16
      },
-     "gas": 580706,
+     "gas": 580539,
      "validation": false,
-     "predicted": 581282
+     "predicted": 581110
     },
     {
      "params": {
@@ -3324,9 +3420,9 @@
       "r2cEntries": 1,
       "r2cNewPairs": 64
      },
-     "gas": 4154576,
+     "gas": 4152684,
      "validation": false,
-     "predicted": 4150898
+     "predicted": 4149062
     },
     {
      "params": {
@@ -3334,9 +3430,9 @@
       "r2cEntries": 1,
       "r2cExistingPairs": 64
      },
-     "gas": 1965788,
+     "gas": 1963896,
      "validation": false,
-     "predicted": 1969586
+     "predicted": 1967686
     },
     {
      "params": {
@@ -3344,9 +3440,9 @@
       "r2cEntries": 2,
       "r2cNewPairs": 2
      },
-     "gas": 255807,
+     "gas": 256493,
      "validation": false,
-     "predicted": 255508
+     "predicted": 256196
     },
     {
      "params": {
@@ -3354,9 +3450,9 @@
       "r2cEntries": 4,
       "r2cNewPairs": 4
      },
-     "gas": 402202,
+     "gas": 403516,
      "validation": false,
-     "predicted": 403484
+     "predicted": 404810
     },
     {
      "params": {
@@ -3364,171 +3460,171 @@
       "r2cEntries": 8,
       "r2cNewPairs": 8
      },
-     "gas": 695059,
+     "gas": 697630,
      "validation": false,
-     "predicted": 699436
+     "predicted": 702038
     },
     {
      "params": {
       "signers": 1,
       "r2rNew": 1
      },
-     "gas": 143984,
+     "gas": 144555,
      "validation": false,
-     "predicted": 142376
+     "predicted": 142941
     },
     {
      "params": {
       "signers": 1,
       "r2rExisting": 1
      },
-     "gas": 126908,
+     "gas": 127479,
      "validation": false,
-     "predicted": 125144
+     "predicted": 125708
     },
     {
      "params": {
       "signers": 1,
       "r2rNew": 2
      },
-     "gas": 178609,
+     "gas": 179692,
      "validation": false,
-     "predicted": 177220
+     "predicted": 178300
     },
     {
      "params": {
       "signers": 1,
       "r2rExisting": 2
      },
-     "gas": 144397,
+     "gas": 145480,
      "validation": false,
-     "predicted": 142756
+     "predicted": 143834
     },
     {
      "params": {
       "signers": 1,
       "r2rNew": 4
      },
-     "gas": 247764,
+     "gas": 249873,
      "validation": false,
-     "predicted": 246908
+     "predicted": 249018
     },
     {
      "params": {
       "signers": 1,
       "r2rExisting": 4
      },
-     "gas": 179352,
+     "gas": 181461,
      "validation": false,
-     "predicted": 177980
+     "predicted": 180086
     },
     {
      "params": {
       "signers": 1,
       "r2rNew": 8
      },
-     "gas": 386124,
+     "gas": 390286,
      "validation": false,
-     "predicted": 386284
+     "predicted": 390454
     },
     {
      "params": {
       "signers": 1,
       "r2rExisting": 8
      },
-     "gas": 249336,
+     "gas": 253498,
      "validation": false,
-     "predicted": 248428
+     "predicted": 252590
     },
     {
      "params": {
       "signers": 1,
       "r2rNew": 16
      },
-     "gas": 662839,
+     "gas": 671106,
      "validation": false,
-     "predicted": 665036
+     "predicted": 673326
     },
     {
      "params": {
       "signers": 1,
       "r2rExisting": 16
      },
-     "gas": 389239,
+     "gas": 397506,
      "validation": false,
-     "predicted": 389324
+     "predicted": 397598
     },
     {
      "params": {
       "signers": 1,
       "r2rNew": 32
      },
-     "gas": 1216391,
+     "gas": 1232868,
      "validation": false,
-     "predicted": 1222540
+     "predicted": 1239070
     },
     {
      "params": {
       "signers": 1,
       "r2rExisting": 32
      },
-     "gas": 669191,
+     "gas": 685668,
      "validation": false,
-     "predicted": 671116
+     "predicted": 687614
     },
     {
      "params": {
       "signers": 1,
       "secretReveals": 1
      },
-     "gas": 115909,
+     "gas": 115953,
      "validation": false,
-     "predicted": 116115
+     "predicted": 116154
     },
     {
      "params": {
       "signers": 1,
       "secretReveals": 2
      },
-     "gas": 141774,
+     "gas": 141806,
      "validation": false,
-     "predicted": 141973
+     "predicted": 142000
     },
     {
      "params": {
       "signers": 1,
       "secretReveals": 4
      },
-     "gas": 193578,
+     "gas": 193583,
      "validation": false,
-     "predicted": 193689
+     "predicted": 193692
     },
     {
      "params": {
       "signers": 1,
       "secretReveals": 8
      },
-     "gas": 297127,
+     "gas": 297080,
      "validation": false,
-     "predicted": 297121
+     "predicted": 297076
     },
     {
      "params": {
       "signers": 1,
       "secretReveals": 16
      },
-     "gas": 504245,
+     "gas": 504095,
      "validation": false,
-     "predicted": 503985
+     "predicted": 503844
     },
     {
      "params": {
       "signers": 1,
       "secretReveals": 32
      },
-     "gas": 918523,
+     "gas": 918166,
      "validation": false,
-     "predicted": 917713
+     "predicted": 917380
     },
     {
      "params": {
@@ -3536,9 +3632,9 @@
       "settlements": 1,
       "settlementNewDiffs": 1
      },
-     "gas": 248579,
+     "gas": 248890,
      "validation": false,
-     "predicted": 238375
+     "predicted": 238697
     },
     {
      "params": {
@@ -3546,9 +3642,9 @@
       "settlements": 1,
       "settlementExistingDiffs": 1
      },
-     "gas": 197279,
+     "gas": 197590,
      "validation": false,
-     "predicted": 198629
+     "predicted": 198931
     },
     {
      "params": {
@@ -3556,9 +3652,9 @@
       "settlements": 2,
       "settlementNewDiffs": 2
      },
-     "gas": 386032,
+     "gas": 386592,
      "validation": false,
-     "predicted": 369218
+     "predicted": 369812
     },
     {
      "params": {
@@ -3566,9 +3662,9 @@
       "settlements": 2,
       "settlementExistingDiffs": 2
      },
-     "gas": 283468,
+     "gas": 284028,
      "validation": false,
-     "predicted": 289726
+     "predicted": 290280
     },
     {
      "params": {
@@ -3576,9 +3672,9 @@
       "settlements": 4,
       "settlementNewDiffs": 4
      },
-     "gas": 661456,
+     "gas": 662513,
      "validation": false,
-     "predicted": 630904
+     "predicted": 632042
     },
     {
      "params": {
@@ -3586,9 +3682,9 @@
       "settlements": 4,
       "settlementExistingDiffs": 4
      },
-     "gas": 456304,
+     "gas": 457361,
      "validation": false,
-     "predicted": 471920
+     "predicted": 472978
     },
     {
      "params": {
@@ -3596,9 +3692,9 @@
       "settlements": 8,
       "settlementNewDiffs": 8
      },
-     "gas": 1214142,
+     "gas": 1216193,
      "validation": false,
-     "predicted": 1154276
+     "predicted": 1156502
     },
     {
      "params": {
@@ -3606,9 +3702,9 @@
       "settlements": 8,
       "settlementExistingDiffs": 8
      },
-     "gas": 803742,
+     "gas": 805793,
      "validation": false,
-     "predicted": 836308
+     "predicted": 838374
     },
     {
      "params": {
@@ -3616,9 +3712,9 @@
       "settlements": 1,
       "settlementNewDiffs": 2
      },
-     "gas": 333023,
+     "gas": 333797,
      "validation": false,
-     "predicted": 329347
+     "predicted": 330139
     },
     {
      "params": {
@@ -3626,9 +3722,9 @@
       "settlements": 1,
       "settlementExistingDiffs": 2
      },
-     "gas": 247535,
+     "gas": 248309,
      "validation": false,
-     "predicted": 249855
+     "predicted": 250607
     },
     {
      "params": {
@@ -3636,9 +3732,9 @@
       "settlements": 1,
       "settlementNewDiffs": 4
      },
-     "gas": 502852,
+     "gas": 504550,
      "validation": false,
-     "predicted": 511291
+     "predicted": 513023
     },
     {
      "params": {
@@ -3646,9 +3742,9 @@
       "settlements": 1,
       "settlementExistingDiffs": 4
      },
-     "gas": 348952,
+     "gas": 350650,
      "validation": false,
-     "predicted": 352307
+     "predicted": 353959
     },
     {
      "params": {
@@ -3656,9 +3752,9 @@
       "settlements": 1,
       "settlementNewDiffs": 8
      },
-     "gas": 845863,
+     "gas": 849411,
      "validation": false,
-     "predicted": 875179
+     "predicted": 878791
     },
     {
      "params": {
@@ -3666,9 +3762,9 @@
       "settlements": 1,
       "settlementExistingDiffs": 8
      },
-     "gas": 555139,
+     "gas": 558687,
      "validation": false,
-     "predicted": 557211
+     "predicted": 560663
     },
     {
      "params": {
@@ -3676,9 +3772,9 @@
       "settlements": 1,
       "settlementNewDiffs": 16
      },
-     "gas": 1545344,
+     "gas": 1552591,
      "validation": false,
-     "predicted": 1602955
+     "predicted": 1610327
     },
     {
      "params": {
@@ -3686,9 +3782,9 @@
       "settlements": 1,
       "settlementExistingDiffs": 16
      },
-     "gas": 981020,
+     "gas": 988267,
      "validation": false,
-     "predicted": 967019
+     "predicted": 974071
     },
     {
      "params": {
@@ -3696,9 +3792,9 @@
       "settlements": 1,
       "settlementNewDiffs": 32
      },
-     "gas": 2998297,
+     "gas": 3012942,
      "validation": false,
-     "predicted": 3058507
+     "predicted": 3073399
     },
     {
      "params": {
@@ -3706,9 +3802,9 @@
       "settlements": 1,
       "settlementExistingDiffs": 32
      },
-     "gas": 1886833,
+     "gas": 1901478,
      "validation": false,
-     "predicted": 1786635
+     "predicted": 1800887
     },
     {
      "params": {
@@ -3719,9 +3815,9 @@
       "secretReveals": 2,
       "deposits": 1
      },
-     "gas": 443454,
+     "gas": 448186,
      "validation": true,
-     "predicted": 433944
+     "predicted": 438171
     },
     {
      "params": {
@@ -3733,9 +3829,9 @@
       "disputeStarts": 1,
       "disputeStartTokens": 8
      },
-     "gas": 1216590,
+     "gas": 1219961,
      "validation": true,
-     "predicted": 1279373
+     "predicted": 1283527
     },
     {
      "params": {
@@ -3747,13 +3843,13 @@
       "settlements": 2,
       "settlementExistingDiffs": 8
      },
-     "gas": 988518,
+     "gas": 993841,
      "validation": true,
-     "predicted": 1044758
+     "predicted": 1050015
     }
    ],
-   "maxRelativeError": 0.056893,
-   "validationMaxRelativeError": 0.056893
+   "maxRelativeError": 0.056522,
+   "validationMaxRelativeError": 0.056522
   }
  }
 }

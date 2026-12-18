@@ -93,6 +93,7 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "getTokenIds"
       | "harnessBurn"
       | "harnessMint"
+      | "hasExternalCirculatingControl"
       | "isApprovedForAll"
       | "nextNumber"
       | "pendingProposalNonce"
@@ -393,6 +394,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
   encodeFunctionData(
     functionFragment: "harnessMint",
     values: [AddressLike, BigNumberish, BigNumberish]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "hasExternalCirculatingControl",
+    values: [BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "isApprovedForAll",
@@ -725,6 +730,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "harnessMint",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "hasExternalCirculatingControl",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1725,6 +1734,12 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "nonpayable"
   >;
 
+  hasExternalCirculatingControl: TypedContractMethod<
+    [entityNumber: BigNumberish],
+    [boolean],
+    "view"
+  >;
+
   isApprovedForAll: TypedContractMethod<
     [account: AddressLike, operator: AddressLike],
     [boolean],
@@ -2329,6 +2344,9 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     [void],
     "nonpayable"
   >;
+  getFunction(
+    nameOrSignature: "hasExternalCirculatingControl"
+  ): TypedContractMethod<[entityNumber: BigNumberish], [boolean], "view">;
   getFunction(
     nameOrSignature: "isApprovedForAll"
   ): TypedContractMethod<

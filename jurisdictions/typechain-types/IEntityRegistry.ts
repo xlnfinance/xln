@@ -26,6 +26,7 @@ export interface IEntityRegistryInterface extends Interface {
     nameOrSignature:
       | "TOTAL_CONTROL_SUPPLY"
       | "depositoryControlBalanceAt"
+      | "hasExternalCirculatingControl"
       | "retiredBoardValidUntil"
       | "verifyCurrentHankoSignature"
       | "verifyHankoSignature"
@@ -41,6 +42,10 @@ export interface IEntityRegistryInterface extends Interface {
   encodeFunctionData(
     functionFragment: "depositoryControlBalanceAt",
     values: [BigNumberish, AddressLike, BigNumberish]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "hasExternalCirculatingControl",
+    values: [BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "retiredBoardValidUntil",
@@ -73,6 +78,10 @@ export interface IEntityRegistryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "depositoryControlBalanceAt",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "hasExternalCirculatingControl",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -156,6 +165,12 @@ export interface IEntityRegistry extends BaseContract {
     "view"
   >;
 
+  hasExternalCirculatingControl: TypedContractMethod<
+    [entityNumber: BigNumberish],
+    [boolean],
+    "view"
+  >;
+
   retiredBoardValidUntil: TypedContractMethod<
     [entityId: BytesLike, boardHash: BytesLike],
     [bigint],
@@ -217,6 +232,9 @@ export interface IEntityRegistry extends BaseContract {
     [bigint],
     "view"
   >;
+  getFunction(
+    nameOrSignature: "hasExternalCirculatingControl"
+  ): TypedContractMethod<[entityNumber: BigNumberish], [boolean], "view">;
   getFunction(
     nameOrSignature: "retiredBoardValidUntil"
   ): TypedContractMethod<

@@ -276,7 +276,7 @@ fn zero_quantized_swap_offers_never_match_raw_amounts() {
             right_response_seconds: 20,
             offdeltas: vec![BigInt::from(0), BigInt::from(0)],
             token_ids: vec![1, 2],
-            transformers: vec![clause],
+            transformers: vec![clause.clone()],
         }),
         swap_offers: vec![SwapOfferSnapshot {
             offer_id: "offer-zero".into(),

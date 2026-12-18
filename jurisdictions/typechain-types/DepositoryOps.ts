@@ -23,6 +23,13 @@ import type {
   TypedContractMethod,
 } from "./common";
 
+export type Uint512Struct = { high: BigNumberish; low: BigNumberish };
+
+export type Uint512StructOutput = [high: bigint, low: bigint] & {
+  high: bigint;
+  low: bigint;
+};
+
 export type DisputeFinalizationDataStruct = {
   initialProofbodyHash: BytesLike;
   finalNonce: BigNumberish;
@@ -482,7 +489,12 @@ export interface DepositoryOpsInterface extends Interface {
       | "verifyWatchtowerStartDispute"
   ): FunctionFragment;
 
-  getEvent(nameOrSignatureOrTopic: "DisputeFinalized"): EventFragment;
+  getEvent(
+    nameOrSignatureOrTopic:
+      | "DebtForgiven"
+      | "DisputeFinalized"
+      | "TokenRegistered"
+  ): EventFragment;
 
   encodeFunctionData(
     functionFragment: "assertBatch",
@@ -551,6 +563,34 @@ export interface DepositoryOpsInterface extends Interface {
   ): Result;
 }
 
+export namespace DebtForgivenEvent {
+  export type InputTuple = [
+    debtor: BytesLike,
+    creditor: BytesLike,
+    tokenId: BigNumberish,
+    amountForgiven: Uint512Struct,
+    debtIndex: BigNumberish
+  ];
+  export type OutputTuple = [
+    debtor: string,
+    creditor: string,
+    tokenId: bigint,
+    amountForgiven: Uint512StructOutput,
+    debtIndex: bigint
+  ];
+  export interface OutputObject {
+    debtor: string;
+    creditor: string;
+    tokenId: bigint;
+    amountForgiven: Uint512StructOutput;
+    debtIndex: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
 export namespace DisputeFinalizedEvent {
   export type InputTuple = [
     sender: BytesLike,
@@ -578,6 +618,31 @@ export namespace DisputeFinalizedEvent {
     finalizationEvidenceHash: string;
     proofbody: string;
     finalization: DisputeFinalizationDataStructOutput;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace TokenRegisteredEvent {
+  export type InputTuple = [
+    tokenId: BigNumberish,
+    tokenType: BigNumberish,
+    contractAddress: AddressLike,
+    externalTokenId: BigNumberish
+  ];
+  export type OutputTuple = [
+    tokenId: bigint,
+    tokenType: bigint,
+    contractAddress: string,
+    externalTokenId: bigint
+  ];
+  export interface OutputObject {
+    tokenId: bigint;
+    tokenType: bigint;
+    contractAddress: string;
+    externalTokenId: bigint;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -756,14 +821,39 @@ export interface DepositoryOps extends BaseContract {
   >;
 
   getEvent(
+    key: "DebtForgiven"
+  ): TypedContractEvent<
+    DebtForgivenEvent.InputTuple,
+    DebtForgivenEvent.OutputTuple,
+    DebtForgivenEvent.OutputObject
+  >;
+  getEvent(
     key: "DisputeFinalized"
   ): TypedContractEvent<
     DisputeFinalizedEvent.InputTuple,
     DisputeFinalizedEvent.OutputTuple,
     DisputeFinalizedEvent.OutputObject
   >;
+  getEvent(
+    key: "TokenRegistered"
+  ): TypedContractEvent<
+    TokenRegisteredEvent.InputTuple,
+    TokenRegisteredEvent.OutputTuple,
+    TokenRegisteredEvent.OutputObject
+  >;
 
   filters: {
+    "DebtForgiven(bytes32,bytes32,uint256,tuple,uint256)": TypedContractEvent<
+      DebtForgivenEvent.InputTuple,
+      DebtForgivenEvent.OutputTuple,
+      DebtForgivenEvent.OutputObject
+    >;
+    DebtForgiven: TypedContractEvent<
+      DebtForgivenEvent.InputTuple,
+      DebtForgivenEvent.OutputTuple,
+      DebtForgivenEvent.OutputObject
+    >;
+
     "DisputeFinalized(bytes32,bytes32,uint256,bytes32,bytes32,bytes,tuple)": TypedContractEvent<
       DisputeFinalizedEvent.InputTuple,
       DisputeFinalizedEvent.OutputTuple,
@@ -773,6 +863,17 @@ export interface DepositoryOps extends BaseContract {
       DisputeFinalizedEvent.InputTuple,
       DisputeFinalizedEvent.OutputTuple,
       DisputeFinalizedEvent.OutputObject
+    >;
+
+    "TokenRegistered(uint256,uint8,address,uint256)": TypedContractEvent<
+      TokenRegisteredEvent.InputTuple,
+      TokenRegisteredEvent.OutputTuple,
+      TokenRegisteredEvent.OutputObject
+    >;
+    TokenRegistered: TypedContractEvent<
+      TokenRegisteredEvent.InputTuple,
+      TokenRegisteredEvent.OutputTuple,
+      TokenRegisteredEvent.OutputObject
     >;
   };
 }

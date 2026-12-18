@@ -4,6 +4,7 @@
 export * as clauseEvaluatorSol from "./ClauseEvaluator.sol";
 export * as depositorySol from "./Depository.sol";
 export * as typesSol from "./Types.sol";
+export * as custody from "./custody";
 export * as interfaces from "./interfaces";
 export * as math from "./math";
 export * as mocks from "./mocks";
@@ -18,4 +19,3 @@ export { HankoVerifier__factory } from "./HankoVerifier__factory";
 export { HashLadder__factory } from "./HashLadder__factory";
 export { HashLadderRegistry__factory } from "./HashLadderRegistry__factory";
 export { IEntityRegistry__factory } from "./IEntityRegistry__factory";
-export { PostQuantumGuardian1271__factory } from "./PostQuantumGuardian1271__factory";

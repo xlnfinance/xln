@@ -30,6 +30,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.Court__factory>;
     getContractFactory(
+      name: "PostQuantumGuardian1271",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.PostQuantumGuardian1271__factory>;
+    getContractFactory(
       name: "Depository",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.Depository__factory>;
@@ -146,10 +150,6 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.TransformerLivenessHarness__factory>;
     getContractFactory(
-      name: "PostQuantumGuardian1271",
-      signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.PostQuantumGuardian1271__factory>;
-    getContractFactory(
       name: "IDepositoryDelegateErrorAbi",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.IDepositoryDelegateErrorAbi__factory>;
@@ -175,6 +175,11 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.Court>;
     getContractAt(
+      name: "PostQuantumGuardian1271",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.PostQuantumGuardian1271>;
+    getContractAt(
       name: "Depository",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
@@ -319,11 +324,6 @@ declare module "hardhat/types/runtime" {
       address: string | ethers.Addressable,
       signer?: ethers.Signer
     ): Promise<Contracts.TransformerLivenessHarness>;
-    getContractAt(
-      name: "PostQuantumGuardian1271",
-      address: string | ethers.Addressable,
-      signer?: ethers.Signer
-    ): Promise<Contracts.PostQuantumGuardian1271>;
     getContractAt(
       name: "IDepositoryDelegateErrorAbi",
       address: string | ethers.Addressable,
@@ -347,6 +347,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Court>;
     deployContract(
+      name: "PostQuantumGuardian1271",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.PostQuantumGuardian1271>;
+    deployContract(
       name: "Depository",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Depository>;
@@ -462,10 +466,6 @@ declare module "hardhat/types/runtime" {
       name: "TransformerLivenessHarness",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.TransformerLivenessHarness>;
-    deployContract(
-      name: "PostQuantumGuardian1271",
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.PostQuantumGuardian1271>;
     deployContract(
       name: "IDepositoryDelegateErrorAbi",
       signerOrOptions?: ethers.Signer | DeployContractOptions
@@ -492,6 +492,11 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Court>;
     deployContract(
+      name: "PostQuantumGuardian1271",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.PostQuantumGuardian1271>;
+    deployContract(
       name: "Depository",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
@@ -636,11 +641,6 @@ declare module "hardhat/types/runtime" {
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.TransformerLivenessHarness>;
-    deployContract(
-      name: "PostQuantumGuardian1271",
-      args: any[],
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.PostQuantumGuardian1271>;
     deployContract(
       name: "IDepositoryDelegateErrorAbi",
       args: any[],

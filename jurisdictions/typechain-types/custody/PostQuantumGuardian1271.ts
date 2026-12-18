@@ -20,16 +20,18 @@ import type {
   TypedLogDescription,
   TypedListener,
   TypedContractMethod,
-} from "./common";
+} from "../common";
 
 export interface PostQuantumGuardian1271Interface extends Interface {
   getFunction(
     nameOrSignature:
+      | "ERC1271_TYPEHASH"
       | "MAX_XMSS_HEIGHT"
       | "MIN_XMSS_HEIGHT"
       | "MODE_ML_DSA_65"
       | "MODE_XMSS_KECCAK256"
       | "ROTATE_TYPEHASH"
+      | "computeErc1271Digest"
       | "computeRotationDigest"
       | "eip8051Precompile"
       | "epoch"
@@ -43,6 +45,10 @@ export interface PostQuantumGuardian1271Interface extends Interface {
 
   getEvent(nameOrSignatureOrTopic: "EpochRotated"): EventFragment;
 
+  encodeFunctionData(
+    functionFragment: "ERC1271_TYPEHASH",
+    values?: undefined
+  ): string;
   encodeFunctionData(
     functionFragment: "MAX_XMSS_HEIGHT",
     values?: undefined
@@ -62,6 +68,10 @@ export interface PostQuantumGuardian1271Interface extends Interface {
   encodeFunctionData(
     functionFragment: "ROTATE_TYPEHASH",
     values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "computeErc1271Digest",
+    values: [BytesLike]
   ): string;
   encodeFunctionData(
     functionFragment: "computeRotationDigest",
@@ -106,6 +116,10 @@ export interface PostQuantumGuardian1271Interface extends Interface {
   encodeFunctionData(functionFragment: "xmssRoot", values?: undefined): string;
 
   decodeFunctionResult(
+    functionFragment: "ERC1271_TYPEHASH",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "MAX_XMSS_HEIGHT",
     data: BytesLike
   ): Result;
@@ -123,6 +137,10 @@ export interface PostQuantumGuardian1271Interface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "ROTATE_TYPEHASH",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "computeErc1271Digest",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -225,6 +243,8 @@ export interface PostQuantumGuardian1271 extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
+  ERC1271_TYPEHASH: TypedContractMethod<[], [string], "view">;
+
   MAX_XMSS_HEIGHT: TypedContractMethod<[], [bigint], "view">;
 
   MIN_XMSS_HEIGHT: TypedContractMethod<[], [bigint], "view">;
@@ -234,6 +254,12 @@ export interface PostQuantumGuardian1271 extends BaseContract {
   MODE_XMSS_KECCAK256: TypedContractMethod<[], [bigint], "view">;
 
   ROTATE_TYPEHASH: TypedContractMethod<[], [string], "view">;
+
+  computeErc1271Digest: TypedContractMethod<
+    [appHash: BytesLike],
+    [string],
+    "view"
+  >;
 
   computeRotationDigest: TypedContractMethod<
     [
@@ -284,6 +310,9 @@ export interface PostQuantumGuardian1271 extends BaseContract {
   ): T;
 
   getFunction(
+    nameOrSignature: "ERC1271_TYPEHASH"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
     nameOrSignature: "MAX_XMSS_HEIGHT"
   ): TypedContractMethod<[], [bigint], "view">;
   getFunction(
@@ -298,6 +327,9 @@ export interface PostQuantumGuardian1271 extends BaseContract {
   getFunction(
     nameOrSignature: "ROTATE_TYPEHASH"
   ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "computeErc1271Digest"
+  ): TypedContractMethod<[appHash: BytesLike], [string], "view">;
   getFunction(
     nameOrSignature: "computeRotationDigest"
   ): TypedContractMethod<
