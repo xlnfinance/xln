@@ -20,6 +20,7 @@ pub struct WatchtowerCounterDisputeCall {
 const WATCHTOWER_COUNTER_DISPUTE_SIGNATURE: &[u8] = b"watchtowerCounterDispute(bytes32,(bytes32,uint256,uint256,bool,bytes32,(bytes32,uint32,uint32,(int256,uint256)[],uint256[],(address,bytes,(uint256,uint256,uint256)[])[]),bytes,bytes,bytes,bool,bool),uint256,uint256,bytes)";
 
 /// EIP-7825: Ethereum rejects a transaction that asks for more gas than this.
+/// Applied to every chain here; TS `transactionGasCap` reads a per-chain table.
 const TRANSACTION_GAS_LIMIT: u32 = 16_777_216;
 /// What Account admission lets one signed clause body cost at finalization.
 const CLAUSE_FINALIZATION_GAS: u32 = 5_000_000;
@@ -87,7 +88,9 @@ pub fn decode_process_batch_calldata(
 }
 
 /// The estimate plus headroom; a `processBatch` then follows TS
-/// `resolveProcessBatchGasLimit`.
+/// `resolveProcessBatchGasLimit`, except for the dispute cap: this clamps to
+/// the flat EIP-7825 limit, so it differs from TS on XLNC (6,000,000 there)
+/// and Tempo (30,000,000 there).
 pub(super) fn call_gas_limit(
     calldata: &[u8],
     estimated: U256,

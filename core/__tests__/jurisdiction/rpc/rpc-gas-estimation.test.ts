@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { JsonRpcProvider, Wallet } from 'ethers';
 
-import { TRANSACTION_GAS_CAPS, XLNC_CHAIN_ID, XLNC_GAS_LIMIT } from '../../../jurisdiction/adapter/chain-ids';
+import { TRANSACTION_GAS_CAPS, XLNC_CHAIN_ID, XLNC_GAS_LIMIT, transactionGasCap } from '../../../jurisdiction/adapter/chain-ids';
 import { createRpcChainIo } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
 import { checkDeployGas, preflightDeployGas } from '../../../jurisdiction/adapter/stack-manager/artifacts';
 
@@ -44,12 +44,19 @@ test('deploy preflight refuses a unit over the cap and names it', () => {
   expect(() => checkDeployGas(XLNC, [{ unit: 'Depository', gas: 0n }])).toThrow('STACK_DEPLOY_GAS_ESTIMATE_INVALID');
 });
 
-test('a chain without a published cap is bounded by its block, and a cap never exceeds the block', () => {
-  expect(checkDeployGas({ chainId: 31_337, blockGasLimit: 60_000_000n }, [{ unit: 'Court', gas: 20_000_000n }])[0]?.cap)
-    .toBe(60_000_000n);
+test('an unlisted chain gets one cap for deploys and disputes, and no cap exceeds the block', () => {
+  const unlisted = 31_337;
+  expect(transactionGasCap(unlisted)).toBe(16_777_216n);
+  expect(transactionGasCap(unlisted, 60_000_000n)).toBe(16_777_216n);
+  expect(transactionGasCap(unlisted, 5_000_000n)).toBe(5_000_000n);
+  expect(transactionGasCap(42431, 500_000_000n)).toBe(30_000_000n);
+  expect(checkDeployGas({ chainId: unlisted, blockGasLimit: 60_000_000n }, [{ unit: 'Court', gas: 16_777_216n }])[0]?.cap)
+    .toBe(transactionGasCap(unlisted));
+  expect(() => checkDeployGas({ chainId: unlisted, blockGasLimit: 60_000_000n }, [{ unit: 'Court', gas: 16_777_217n }]))
+    .toThrow('STACK_DEPLOY_GAS_OVER_CAP:unit=Court:estimate=16777217:cap=16777216:chainId=31337');
   expect(() => checkDeployGas({ chainId: 1, blockGasLimit: 5_000_000n }, [{ unit: 'Court', gas: 5_262_464n }]))
     .toThrow('cap=5000000');
-  expect(() => checkDeployGas({ chainId: 31_337, blockGasLimit: 0n }, []))
+  expect(() => checkDeployGas({ chainId: unlisted, blockGasLimit: 0n }, []))
     .toThrow('STACK_DEPLOY_BLOCK_GAS_LIMIT_INVALID');
 });
 

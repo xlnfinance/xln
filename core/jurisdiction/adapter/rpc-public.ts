@@ -16,7 +16,7 @@ import type { JBatch } from '../machine/batch';
 import { type AuthenticatedReceiptRange, type ReceiptReadProfile } from './receipt-root';
 import { type RpcBatchResponse } from './rpc-utils';
 import { applyJBlockHeadersIngressTransform } from './watcher';
-import { disputeTransactionGasCap } from './chain-ids';
+import { transactionGasCap } from './chain-ids';
 import type { JAdapterConfig } from './types';
 
 /**
@@ -47,7 +47,7 @@ export const resolveProcessBatchGasLimit = (
     : estimatedGasLimit;
   const hasDispute =
     batch.disputeStarts.length + batch.counterDisputes.length + batch.disputeFinalizations.length > 0;
-  const networkCap = disputeTransactionGasCap(chainId);
+  const networkCap = transactionGasCap(chainId);
   return mode !== 'tron' && hasDispute && required > networkCap ? networkCap : required;
 };
 

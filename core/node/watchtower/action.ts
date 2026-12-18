@@ -11,7 +11,7 @@ import {
 } from '../../protocol/boundary-validation';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/serialization';
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
-import { disputeTransactionGasCap } from '../../jurisdiction/adapter/chain-ids';
+import { transactionGasCap } from '../../jurisdiction/adapter/chain-ids';
 import { computeAccountKey } from '../../jurisdiction/adapter/events/contract-codec';
 import { proofBodyPayments, proofBodyRevealDeadline } from '../../entity/tx/handlers/dispute/start-admission';
 import { decodeDisputeStarterInitialSecrets } from '../../entity/tx/j-events-htlc';
@@ -1631,7 +1631,7 @@ const submitCounterDisputeTx = async (opened: OpenAppointment): Promise<void> =>
         remedy.appointmentSequence,
         remedy.ownerAuthorizationHanko,
         // The opponent chooses up to 64 KiB of evidence, so only the network cap is safe here.
-        { gasLimit: disputeTransactionGasCap(remedy.chainId) },
+        { gasLimit: transactionGasCap(remedy.chainId) },
       )
     : depository.watchtowerCounterDispute(
         remedy.watchedEntityId,

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import { transactionGasCap } from '../../../jurisdiction/adapter/chain-ids';
 import { createEmptyBatch } from '../../../jurisdiction/machine/batch';
 import {
   PROCESS_BATCH_TRANSFORMER_GAS_LIMIT,
@@ -74,6 +75,8 @@ describe('processBatch transformer gas limit', () => {
     expect(resolveProcessBatchGasLimit(20_000_000n, batch, tempo)).toBe(20_000_000n);
     expect(resolveProcessBatchGasLimit(31_000_000n, batch, tempo)).toBe(30_000_000n);
     expect(resolveProcessBatchGasLimit(7_000_000n, batch, { mode: 'rpc', chainId: 391337 })).toBe(6_000_000n);
+    // An unlisted chain is held to the same cap a deployment gets there.
+    expect(resolveProcessBatchGasLimit(20_000_000n, batch, { mode: 'rpc', chainId: 31337 })).toBe(transactionGasCap(31337));
   });
 
   test('rejects multiple transformer finalizations that cannot fit the tx gas cap', () => {

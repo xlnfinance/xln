@@ -1,5 +1,5 @@
 // Plain Node loads this file for the deployment scripts, so the import names its extension.
-import { TRANSACTION_GAS_CAPS } from '../chain-ids.ts';
+import { transactionGasCap } from '../chain-ids.ts';
 import type { StackContractName } from './types';
 
 const artifact = (contractName: string) => {
@@ -39,9 +39,7 @@ type DeployGasRow = Readonly<{ unit: string; gas: bigint; cap: bigint; percentOf
 
 /**
  * Invariant: no creation transaction is sent unless every unit of the stack
- * fits one transaction on the target chain. The cap is the chain's published
- * per-transaction rule, and never more than its block; a chain without a
- * published rule is bounded by the block alone.
+ * fits one transaction on the target chain (transactionGasCap).
  * Counterexample: Tempo charges 1,000 gas per code byte, so a unit estimated
  * at 31M would be refused by the chain after the earlier units were paid for.
  */
@@ -50,8 +48,7 @@ export const checkDeployGas = (
   estimates: readonly Readonly<{ unit: string; gas: bigint }>[],
 ): DeployGasRow[] => {
   if (blockGasLimit <= 0n) throw new Error(`STACK_DEPLOY_BLOCK_GAS_LIMIT_INVALID:${blockGasLimit}`);
-  const published = TRANSACTION_GAS_CAPS.get(chainId);
-  const cap = published !== undefined && published < blockGasLimit ? published : blockGasLimit;
+  const cap = transactionGasCap(chainId, blockGasLimit);
   return estimates.map(({ unit, gas }) => {
     if (gas <= 0n) throw new Error(`STACK_DEPLOY_GAS_ESTIMATE_INVALID:${unit}:${gas}`);
     if (gas > cap) {

@@ -13,9 +13,9 @@ const EIP_7825_GAS_CAP = 1n << 24n;
 const TEMPO_GAS_CAP = 30_000_000n;
 
 /**
- * The most gas one transaction may request, by chain id. Every entry cites the
- * rule that sets it. A chain is absent when no primary source confirms a cap
- * that is live there (Arbitrum and Polygon: only proposals were found).
+ * Published per-transaction gas rules by chain id. Every entry cites the rule
+ * that sets it. A chain is absent when no primary source confirms a cap that
+ * is live there (Arbitrum and Polygon: only proposals were found).
  */
 export const TRANSACTION_GAS_CAPS: ReadonlyMap<number, bigint> = new Map([
   // Ethereum mainnet and Sepolia: https://eips.ethereum.org/EIPS/eip-7825
@@ -34,12 +34,19 @@ export const TRANSACTION_GAS_CAPS: ReadonlyMap<number, bigint> = new Map([
 ]);
 
 /**
- * Gas a dispute transaction may request. Account admission sizes a dispute for
- * Ethereum's cap (DisputeGasAdmission.t.sol), so a chain without an entry is
- * asked for no more than that.
+ * Invariant: no deployment or dispute transaction asks for more gas than this.
+ * A listed chain uses its published rule. An unlisted chain is held to
+ * EIP-7825: the smallest published rule, and the one Account admission sizes
+ * a dispute for (DisputeGasAdmission.t.sol). A caller that has read the latest
+ * block passes its gas limit, and the cap never exceeds that block.
+ * Dispute submission passes none: it clamps an estimate inside a synchronous
+ * function, and a chain whose block is smaller than the cap rejects the
+ * transaction itself.
  */
-export const disputeTransactionGasCap = (chainId: number): bigint =>
-  TRANSACTION_GAS_CAPS.get(chainId) ?? EIP_7825_GAS_CAP;
+export const transactionGasCap = (chainId: number, blockGasLimit?: bigint): bigint => {
+  const published = TRANSACTION_GAS_CAPS.get(chainId) ?? EIP_7825_GAS_CAP;
+  return blockGasLimit !== undefined && blockGasLimit < published ? blockGasLimit : published;
+};
 
 /** Local EVM chains where development-only contract methods are allowed. */
 export const DEV_CHAIN_IDS = new Set<number>([31337, 31338]);
