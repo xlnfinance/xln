@@ -285,33 +285,38 @@ test('I1: the seed is read from the caller once, before the first wait', async (
   expect(pinOnDisk(dbRoot)).toBe(custodySeedPin(options(dbRoot, seedA)));
 });
 
-test('I2: the orchestrator reads a dedicated Custody seed from its file and refuses it from the environment', () => {
+test('I2: the orchestrator reads a dedicated Custody seed from its file and takes one from the environment only on a test stand', () => {
   const dir = tempDir();
   const seedFile = join(dir, 'custody.seed');
   expect(parseArgs(['--custody', '--custody-seed-file', seedFile]).custodySeedFile).toBe(seedFile);
   expect(parseArgs(['--custody']).custodySeedFile).toBeNull();
 
-  // Stands and tests name no file: their public test seeds come through the environment map as before.
-  expect(withCustodySeedFile({ CUSTODY: 'xln-mesh-custody-seed' }, null, false)).toEqual({ CUSTODY: 'xln-mesh-custody-seed' });
+  // A test stand names no file: its public test seed comes through the environment map.
+  expect(withCustodySeedFile({ CUSTODY: 'xln-mesh-custody-seed' }, null, true)).toEqual({ CUSTODY: 'xln-mesh-custody-seed' });
+  // The one launcher that passes a Custody seed this way declares the stand in the same environment.
+  const runner = readFileSync(join(repoRoot, 'core/scripts/e2e/runners/run-e2e-parallel-isolated.ts'), 'utf8');
+  expect(runner).toMatch(/XLN_EPHEMERAL_TESTNET: '1',[\s\S]{0,1500}XLN_MESH_RUNTIME_SEEDS_JSON: JSON\.stringify\(\{[^}]*CUSTODY:/);
   // No dedicated seed: Custody derives from the mesh root.
-  expect(withCustodySeedFile({ H1: 'hub' }, seedFile, true)).toEqual({ H1: 'hub' });
-  expect(withCustodySeedFile({ H1: 'hub' }, null, true)).toEqual({ H1: 'hub' });
+  expect(withCustodySeedFile({ H1: 'hub' }, seedFile, false)).toEqual({ H1: 'hub' });
+  expect(withCustodySeedFile({ H1: 'hub' }, null, false)).toEqual({ H1: 'hub' });
 
   writeFileSync(seedFile, `${seedA}\n`, { mode: 0o600 });
-  expect(withCustodySeedFile({ H1: 'hub' }, seedFile, true)).toEqual({ H1: 'hub', CUSTODY: seedA });
-  // The managed start names the file, so a seed in its environment (a PM2 environment, a shell export) stops it.
+  expect(withCustodySeedFile({ H1: 'hub' }, seedFile, false)).toEqual({ H1: 'hub', CUSTODY: seedA });
+  // The managed start names the file, so a seed in its environment (a PM2 environment, a shell export) stops it,
+  // stand or not.
   expect(() => withCustodySeedFile({ CUSTODY: seedB }, seedFile, false)).toThrow('CUSTODY_SEED_ENV_FORBIDDEN');
-  expect(() => withCustodySeedFile({ CUSTODY: seedA }, join(dir, 'missing.seed'), false)).toThrow('CUSTODY_SEED_ENV_FORBIDDEN');
-  // A manual production start that leaves the flag out cannot bring the seed through the environment either.
+  expect(() => withCustodySeedFile({ CUSTODY: seedB }, seedFile, true)).toThrow('CUSTODY_SEED_ENV_FORBIDDEN');
+  expect(() => withCustodySeedFile({ CUSTODY: seedA }, join(dir, 'missing.seed'), true)).toThrow('CUSTODY_SEED_ENV_FORBIDDEN');
+  // Any other start that leaves the flag out, whatever its NODE_ENV, cannot bring the seed through the environment.
   const manual = (() => {
     try {
-      withCustodySeedFile({ CUSTODY: seedB }, null, true);
+      withCustodySeedFile({ CUSTODY: seedB }, null, false);
     } catch (error) {
       return (error as Error).message;
     }
     return '';
   })();
-  expect(manual).toBe('CUSTODY_SEED_ENV_FORBIDDEN: a production start names --custody-seed-file');
+  expect(manual).toBe('CUSTODY_SEED_ENV_FORBIDDEN: only a test stand (XLN_EPHEMERAL_TESTNET=1) takes a Custody seed from the environment');
 });
 
 test('I2: the seed file is one regular file of this user with mode 600, checked and read through one descriptor', () => {
@@ -321,7 +326,7 @@ test('I2: the seed file is one regular file of this user with mode 600, checked 
     rmSync(seedFile, { recursive: true, force: true });
     prepare();
     try {
-      withCustodySeedFile({}, seedFile, true);
+      withCustodySeedFile({}, seedFile, false);
     } catch (error) {
       expect((error as Error).message).not.toContain(seedA);
       return (error as Error).message;
@@ -346,22 +351,39 @@ test('I2: the seed file is one regular file of this user with mode 600, checked 
   expect(refusal(() => { file(0o600)(); writeFileSync(seedFile, `${seedA.slice(2)}\n`); })).toBe(`CUSTODY_SEED_FILE_INVALID:${seedFile}`);
 });
 
-test('I2: the orchestrator itself, started for production without the flag, stops on a Custody seed in its environment', () => {
+test('I2: the orchestrator itself, started by hand with NODE_ENV unset and no flag, stops on a Custody seed in its environment', () => {
   const dir = tempDir();
+  const env: Record<string, string | undefined> = {
+    ...process.env, XLN_MESH_ROOT_SEED: 'e5'.repeat(32), XLN_MESH_RUNTIME_SEEDS_JSON: `{"custody":"${seedB}"}`,
+  };
+  delete env['NODE_ENV'];
+  delete env['XLN_EPHEMERAL_TESTNET'];
   // No chain, no free port to find: if the rule were gone this start could reach nothing and is killed below.
   const start = Bun.spawnSync(
     ['bun', 'core/node/orchestrator/orchestrator.ts', '--custody', '--db-root', join(dir, 'db'), '--port', '39411', '--rpc-url', 'http://127.0.0.1:1'],
-    {
-      cwd: repoRoot, stdout: 'pipe', stderr: 'pipe', timeout: 20_000, killSignal: 'SIGKILL',
-      env: { ...process.env, NODE_ENV: 'production', XLN_MESH_ROOT_SEED: 'e5'.repeat(32), XLN_MESH_RUNTIME_SEEDS_JSON: `{"custody":"${seedB}"}` },
-    },
+    { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe', timeout: 20_000, killSignal: 'SIGKILL', env },
   );
   const output = start.stdout.toString() + start.stderr.toString();
-  expect(output).toContain('CUSTODY_SEED_ENV_FORBIDDEN: a production start names --custody-seed-file');
+  expect(output).toContain('CUSTODY_SEED_ENV_FORBIDDEN: only a test stand (XLN_EPHEMERAL_TESTNET=1) takes a Custody seed from the environment');
   expect(output).not.toContain(seedB);
   expect(start.exitCode).toBe(1);
-  expect(existsSync(join(dir, 'db'))).toBeFalse();
+  expect(readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory())).toEqual([]);
 }, 30_000);
+
+test('I1: a ledger file SQLite left beside a ledger that is gone stops the start and stays as it was', async () => {
+  for (const remnant of ['custody.sqlite-wal', 'custody.sqlite-shm', 'custody.sqlite-journal']) {
+    const dbRoot = join(tempDir(), 'custody');
+    // An incomplete restore: the ledger of another identity is gone and one of its SQLite files is still there.
+    // A fresh ledger published beside it would be opened together with that file.
+    mkdirSync(dbRoot, { recursive: true });
+    writeFileSync(join(dbRoot, remnant), 'pages of another ledger');
+    const before = readdirSync(dbRoot).map(name => `${name} ${statSync(join(dbRoot, name), { bigint: true }).mtimeNs} ${readFileSync(join(dbRoot, name), 'utf8')}`);
+    for (const seed of [seedA, seedB]) {
+      expect(await failure(startCustodySupport(options(dbRoot, seed)))).toBe(`CUSTODY_LEDGER_REMNANT:file=${join(dbRoot, remnant)}: restore the ledger this file belongs to or reset the mesh`);
+    }
+    expect(readdirSync(dbRoot).map(name => `${name} ${statSync(join(dbRoot, name), { bigint: true }).mtimeNs} ${readFileSync(join(dbRoot, name), 'utf8')}`)).toEqual(before);
+  }
+});
 
 test('I1: every directory the first start creates is synced into its parent', () => {
   const root = tempDir();
@@ -471,7 +493,7 @@ test('I2: a named pipe in place of the seed file is refused at once instead of w
   expect(Bun.spawnSync(['mkfifo', '-m', '600', seedFile]).exitCode).toBe(0);
   const read = Bun.spawnSync(
     [process.execPath, '-e', `import { withCustodySeedFile } from './core/node/orchestrator/mesh/mesh-seeds';
-      try { withCustodySeedFile({}, process.argv[1], true); console.log('READ'); } catch (error) { console.log(error.message); }`, seedFile],
+      try { withCustodySeedFile({}, process.argv[1], false); console.log('READ'); } catch (error) { console.log(error.message); }`, seedFile],
     { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe', timeout: 10_000, killSignal: 'SIGKILL' },
   );
   expect(read.stdout.toString().trim()).toBe(`CUSTODY_SEED_FILE_UNSAFE:${seedFile}:not-a-file`);

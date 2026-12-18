@@ -10,7 +10,6 @@ import { REMOTE_RUNTIME } from '../../config/constants';
 import { readBooleanEnv, readNonNegativeIntegerEnv, readPositiveIntegerEnv } from '../../config/environment';
 import { errorMessage, isRecord } from '../../support/boundary-guards';
 import { createStructuredLogger, registerStructuredLogSink } from '../../support/logger';
-import { isProductionRuntime } from '../../support/process/runtime-process';
 import { createHubSpawner } from './process/spawn/hub';
 import { createMarketMakerSpawner } from './process/spawn/market-maker';
 import { createWatchtowerChild } from './process/spawn/watchtower';
@@ -320,7 +319,7 @@ const meshRootSeed = attached ? '' : requireMeshRootSeed();
 const runtimeSeedOverrides = withCustodySeedFile(
   readMeshSeedOverrides(process.env['XLN_MESH_RUNTIME_SEEDS_JSON'], 'XLN_MESH_RUNTIME_SEEDS_JSON'),
   args.custodySeedFile,
-  isProductionRuntime,
+  jurisdictionsConfig.ephemeralTestnet === true,
 );
 const radapterAuthSeeds = readMeshSeedOverrides(
   process.env['XLN_MESH_RADAPTER_AUTH_SEEDS_JSON'],

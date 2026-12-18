@@ -96,9 +96,10 @@ const openSeedFile = (seedFile: string): number | null => {
 /**
  * Invariant I2: a dedicated Custody seed reaches the orchestrator only as the contents of its file. The managed
  * start names the path; no shell reads the value, so it is in no shell variable, argument, PM2 environment or
- * dump, and no error here quotes it. The environment map is how stands and tests pass public test seeds: a
- * Custody seed in it stops a start that names the file, and every production start (NODE_ENV=production), so a
- * manual production start cannot bring a real seed through the environment by leaving the flag out.
+ * dump, and no error here quotes it. A Custody seed in the environment map is taken only by a start that
+ * declares itself a test stand (XLN_EPHEMERAL_TESTNET=1, set by the e2e runner, whose chains and stores are
+ * thrown away) and names no file. The rule does not read NODE_ENV. Counterexample: a manual start with NODE_ENV
+ * unset, no flag and a Custody entry left in the environment would create a real ledger under that entry.
  * The file is opened once and that one descriptor is checked and read: a regular file, owned by this user, mode
  * exactly 600. Counterexample: the name is checked as a 600 file, is swapped, and another file is read.
  * No file means Custody derives from the mesh root like every other runtime; whether that is the seed the ledger
@@ -107,11 +108,11 @@ const openSeedFile = (seedFile: string): number | null => {
 export const withCustodySeedFile = (
   overrides: Readonly<Record<string, string>>,
   seedFile: string | null,
-  production: boolean,
+  testStand: boolean,
 ): Readonly<Record<string, string>> => {
-  if (overrides['CUSTODY'] && (seedFile !== null || production)) {
+  if (overrides['CUSTODY'] && (seedFile !== null || !testStand)) {
     throw new Error(`CUSTODY_SEED_ENV_FORBIDDEN: ${seedFile === null
-      ? 'a production start names --custody-seed-file'
+      ? 'only a test stand (XLN_EPHEMERAL_TESTNET=1) takes a Custody seed from the environment'
       : `the Custody seed is read from ${seedFile}`}`);
   }
   if (seedFile === null) return overrides;

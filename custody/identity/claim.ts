@@ -59,6 +59,14 @@ const removeStalePrivateNames = (ledgerPath: string): void => {
 };
 
 /**
+ * SQLite opens a database together with the `-wal`, `-shm` or `-journal` file beside it and replays the pages it
+ * finds there. Such a file without its ledger is what an incomplete restore leaves, and its pages belong to a
+ * ledger of an unknown entity; it is named and never deleted here.
+ */
+const ledgerRemnant = (ledgerPath: string): string | null =>
+  ['-wal', '-shm', '-journal'].map(suffix => `${ledgerPath}${suffix}`).find(path => inodeOf(path) !== null) ?? null;
+
+/**
  * A new ledger is made whole under a private name, its pin included, and published by a hard link, which fails
  * when the name is taken. So the ledger never exists without its pin: no other process (the market maker opens
  * the same file) can write a row into it before the claim. SQLite also cannot make two processes wait for each
@@ -166,15 +174,24 @@ const pinEmptyLedger = (ledgerPath: string, seedPin: string): void => {
  *   and no pin cannot prove its entity, so it does not take the seed at hand;
  * - a restored ledger lacks an index and the start comes with a wrong seed: it is refused unchanged, because the
  *   schema is repaired only by a connection that writes;
- * - a recovery wrote something else into the pin row: it is refused and never printed.
+ * - a recovery wrote something else into the pin row: it is refused and never printed;
+ * - a restore lost the ledger and kept its write-ahead log: a fresh ledger beside it would replay the pages of
+ *   another entity under the new pin, so "no ledger" means none of the ledger's four file names exists.
  */
 export const claimCustodyStoreIdentity = (ledgerPath: string, seedPin: string): void => {
   if (!PUBLIC_PIN.test(seedPin)) throw new Error('CUSTODY_IDENTITY_INVALID: the derived pin is not three public ids');
   const directory = dirname(ledgerPath);
   createDirectoryDurably(directory);
   try {
+    // Read before the ledger's own name: a claimant that published the ledger meanwhile and opened it has made
+    // these files too, and then the ledger is found below and they are its own.
+    const remnant = ledgerRemnant(ledgerPath);
+    const absent = inodeOf(ledgerPath) === null;
+    if (absent && remnant !== null) {
+      throw new Error(`CUSTODY_LEDGER_REMNANT:file=${remnant}: restore the ledger this file belongs to or reset the mesh`);
+    }
     removeStalePrivateNames(ledgerPath);
-    if (inodeOf(ledgerPath) === null) publishPinnedLedger(ledgerPath, seedPin);
+    if (absent) publishPinnedLedger(ledgerPath, seedPin);
     // The pin outlives a power loss only together with the name of the file that holds it.
     syncDirectory(directory);
     if (!refusingWritesHoldsPin(ledgerPath, seedPin)) pinEmptyLedger(ledgerPath, seedPin);

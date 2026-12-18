@@ -434,12 +434,13 @@ export USE_ANVIL=true
 - a dedicated Custody seed is the file `<rdb>/secrets/custody.seed`, read by the server itself: a regular file of the
   server's user with mode exactly 600, a hard link at most, never a symlink (`CUSTODY_SEED_FILE_UNSAFE`); without the
   file Custody derives from the mesh root seed. No shell reads it: a Custody seed in `XLN_MESH_RUNTIME_SEEDS_JSON` stops
-  a managed start and any start with `NODE_ENV=production` (`CUSTODY_SEED_ENV_FORBIDDEN`), and a rollout before it ends
+  every start except a test stand that names no file (`XLN_EPHEMERAL_TESTNET=1`; `CUSTODY_SEED_ENV_FORBIDDEN`), and a rollout before it ends
   anything (`ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS`)
 - the Custody ledger records the entity it was created with: the first Custody step of a start claims the
   `custody_entity` row in one transaction, before the Custody daemon exists. A seed that derives another entity stops
   with `CUSTODY_IDENTITY_MISMATCH`, a ledger with any row and no pin with `CUSTODY_LEDGER_UNPINNED`, a pin of another
-  shape with `CUSTODY_LEDGER_PIN_MALFORMED`. Only `deploy:prod:reset-mesh` deletes the ledger
+  shape with `CUSTODY_LEDGER_PIN_MALFORMED`, a `-wal`, `-shm` or `-journal` file whose ledger is gone with
+  `CUSTODY_LEDGER_REMNANT`. Only `deploy:prod:reset-mesh` deletes the ledger
 - the debug dump of a failed rollout prints named fields of the PM2 process list and never a process environment
 
 ## Verification Checklist
