@@ -523,7 +523,16 @@ type WatchtowerDepositoryContract = {
       appointmentSequence: number,
       ownerAuthorizationHanko: string,
       overrides: { gasLimit: bigint },
-    ) => Promise<WatchtowerTx>);
+    ) => Promise<WatchtowerTx>)
+    & {
+      estimateGas?: (
+        entityId: string,
+        finalization: Record<string, unknown>,
+        lastResortWindowSeconds: number,
+        appointmentSequence: number,
+        ownerAuthorizationHanko: string,
+      ) => Promise<bigint>;
+    };
   watchtowerStartDispute?: (
     entityId: string,
     encodedInitialProof: string,
@@ -1634,9 +1643,7 @@ const plainCounterDisputeOverrides = async (
 ): Promise<{ gasLimit: bigint } | null> => {
   const { context, provider, depository, remedy } = opened;
   if (context.signsForTron(remedy.chainId)) return null;
-  const estimateGas = (depository.watchtowerCounterDispute as unknown as {
-    estimateGas?: (...args: unknown[]) => Promise<bigint>;
-  }).estimateGas;
+  const estimateGas = depository.watchtowerCounterDispute.estimateGas;
   if (typeof estimateGas !== 'function') return null;
   const cap = transactionGasCap(remedy.chainId, await readLatestBlockGasLimit(provider, context.rpcTimeoutMs));
   const estimate = await withWatchtowerRpcTimeout(
