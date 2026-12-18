@@ -59,15 +59,6 @@ test('React grants direct credit and Ledger reopens both sides of the payment', 
     const recipientId = await openDemoReceive(recipient);
     expect(senderId).not.toBe(recipientId);
 
-    await test.step('Recipient grants the sender 50 USDC of credit in React', async () => {
-      await recipient.getByTestId('shell-switch-react').click();
-      await expect(recipient).toHaveURL(/\/ui\/$/);
-      await recipient.getByTestId('home-open-account').click();
-      await recipient.getByTestId('open-account-target').fill(senderId);
-      await recipient.getByTestId('open-account-credit').fill('50');
-      await recipient.getByTestId('open-account-submit').click();
-    });
-
     await test.step('Sender chooses a skin with Swap first, then deliberately opens Pay', async () => {
       await sender.getByRole('link', { name: 'Wallet settings' }).click();
       await sender.getByTestId('wallet-skins').click();
@@ -77,13 +68,29 @@ test('React grants direct credit and Ledger reopens both sides of the payment', 
       const actions = sender.getByRole('group', { name: 'Wallet actions' });
       await expect(actions.getByRole('button').first()).toHaveAccessibleName('Swap');
       await actions.getByRole('button', { name: 'Pay' }).click();
+      // The payer writes the payment before the credit line exists: the quote must follow the route.
+      await sender.getByTestId('pay-to').fill(recipientId);
+      await sender.getByTestId('pay-amount').fill('20');
+    });
+
+    // The payer's wallet commits the credit line before the recipient publishes the signed profile
+    // that makes it routable. A slow recipient device keeps that order whatever the test host's load.
+    const recipientCpu = await recipientContext.newCDPSession(recipient);
+    await test.step('Recipient grants the sender 50 USDC of credit in React, on a slow device', async () => {
+      await recipient.getByTestId('shell-switch-react').click();
+      await expect(recipient).toHaveURL(/\/ui\/$/);
+      await recipient.getByTestId('home-open-account').click();
+      await recipient.getByTestId('open-account-target').fill(senderId);
+      await recipient.getByTestId('open-account-credit').fill('50');
+      await recipient.getByTestId('open-account-submit').click();
+      await recipientCpu.send('Emulation.setCPUThrottlingRate', { rate: 6 });
     });
 
     await test.step('Sender pays 20 USDC with zero fee and receives a paid receipt', async () => {
-      await sender.getByTestId('pay-to').fill(recipientId);
-      await sender.getByTestId('pay-amount').fill('20');
+      await expect(sender.getByRole('button', { name: 'Up to 50.00 instantly' })).toBeVisible({ timeout: 25_000 });
       const quote = sender.getByTestId('pay-quote');
       await expect(quote).toHaveAttribute('data-route-path', new RegExp('^' + senderId + ',' + recipientId + '$', 'i'), { timeout: 25_000 });
+      await recipientCpu.send('Emulation.setCPUThrottlingRate', { rate: 1 });
       await expect(quote).toHaveAttribute('data-fee-amount', '0');
       await expect(quote).toHaveAttribute('data-sender-amount', '20000000');
       await sender.getByTestId('pay-submit').click();

@@ -27,7 +27,7 @@ import { amountInputText, formatExactMoney, formatMoney, formatLimit, parseAmoun
 import { getTokenMeta } from '../runtime/token-meta';
 import { displayEntityName, useWallet, type AccountView } from '../runtime/views';
 
-/** Re-ask a retryable route quote (profiles still syncing) with doubling delays up to the cap:
+/** Re-ask a route quote that is retryable or found no route, with doubling delays up to the cap:
  * each attempt re-syncs gossip profiles from the relay, so an unknown target must not poll it at 1 Hz. */
 const QUOTE_RETRY_MS = 1_000;
 const QUOTE_RETRY_MAX_MS = 30_000;
@@ -256,7 +256,7 @@ export function Pay() {
 		let retryDelayMs = QUOTE_RETRY_MS;
 		let discoveringInvoice = Boolean(invoice);
 		const attempt = (initial = false): void => {
-			if (invoice && !initial && (document.hidden || submissionStarted.current)) {
+			if (!initial && (document.hidden || submissionStarted.current)) {
 				timer = setTimeout(attempt, QUOTE_RETRY_MS);
 				return;
 			}
@@ -280,20 +280,23 @@ export function Pay() {
 					const retry = error as { retryable?: unknown; retryAfterMs?: unknown };
 					const syncing = discoveringInvoice && notFound && retryDelayMs <= 4_000;
 					if (retry.retryable === true || syncing) {
-						const hintMs = typeof retry.retryAfterMs === 'number' && retry.retryAfterMs > 0 ? retry.retryAfterMs : 0;
 						setQuoting(true);
 						setRouteError(retryDelayMs <= 4_000 ? null : 'Still waiting for the network to find a route.');
-						timer = setTimeout(attempt, Math.max(retryDelayMs, hintMs));
-						retryDelayMs = Math.min(retryDelayMs * 2, QUOTE_RETRY_MAX_MS);
-						return;
+					} else {
+						setRouteError(
+							notFound
+								? 'No route can carry this amount right now, fees included. Try a smaller amount or top up.'
+								: error instanceof Error ? error.message : String(error),
+						);
+						setQuoting(false);
+						if (!notFound) return;
 					}
-					setRouteError(
-						notFound
-							? 'No route can carry this amount right now, fees included. Try a smaller amount or top up.'
-							: error instanceof Error ? error.message : String(error),
-					);
-					setQuoting(false);
-					if (invoice && notFound) timer = setTimeout(attempt, INVOICE_REFRESH_MS);
+					// No event says a route became ready: gossip is pulled, and an Account the payee opened is
+					// routable only once the payee's signed profile names it, after this wallet already shows
+					// its capacity. So a draft without a route keeps asking and is never left with a stale refusal.
+					const hintMs = typeof retry.retryAfterMs === 'number' && retry.retryAfterMs > 0 ? retry.retryAfterMs : 0;
+					timer = setTimeout(attempt, Math.max(retryDelayMs, hintMs));
+					retryDelayMs = Math.min(retryDelayMs * 2, QUOTE_RETRY_MAX_MS);
 				});
 		};
 		timer = setTimeout(() => attempt(true), invoice ? 0 : 80);
