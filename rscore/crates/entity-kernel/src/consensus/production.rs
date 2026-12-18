@@ -23,7 +23,8 @@ mod transition;
 
 pub use authority::{
     ConsensusMode, EntityAuthorityError, EntityConsensusConfig, EntityFrameAuthority,
-    EntityLeaderState, EntityTokenUsdAnchors, usd_token_anchors_from_jurisdiction,
+    EntityLeaderState, EntityTokenUsdAnchors, default_rebalance_policy_row,
+    usd_token_anchors_from_jurisdiction,
 };
 pub use catalog::{ENTITY_TX_TYPES, EntityTxCatalogError, EntityTxKind};
 pub use encoding::EntityEncodingError;

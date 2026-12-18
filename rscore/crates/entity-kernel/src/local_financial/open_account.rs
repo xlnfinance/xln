@@ -76,7 +76,7 @@ pub(super) fn apply(
     {
         // Match TS `seedOpenAccountPolicies`: opening an anchored non-default
         // token (for example tokenId 4 TRX) installs its default shadow policy.
-        let value = crate::consensus::authority::default_rebalance_policy_row(usd_anchors, anchor)
+        let value = crate::consensus::default_rebalance_policy_row(usd_anchors, anchor)
             .map_err(|error| invalid(error.to_string()))?;
         policy_rows.push((requested_token_id, value));
         extends_default_policy_rows = true;
@@ -287,8 +287,12 @@ mod tests {
     fn anchored_non_default_token_gets_default_shadow_policy_row() {
         let owner = EntityId::parse(&entity("11")).expect("owner");
         let peer = EntityId::parse(&entity("22")).expect("peer");
-        let domain = AccountDomain::new(1, DepositoryAddress::from_bytes([0x33; 20])).expect("d");
-        let watch_seed = WatchSeed::from_bytes([0x44; 32]);
+        let domain = AccountDomain::new(
+            1,
+            DepositoryAddress::parse(&format!("0x{}", "33".repeat(20))).expect("depository"),
+        )
+        .expect("domain");
+        let watch_seed = WatchSeed::parse(&format!("0x{}", "44".repeat(32))).expect("watch");
         let dispute = AccountDisputeConfig::new(10, 20).expect("dispute");
         let rows = vec![(1, policy_value())];
         let reference = build_local_genesis_seed(LocalGenesisSeedParams {

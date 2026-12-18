@@ -187,6 +187,7 @@ pub use production::{
     EntityFrameError, EntityFrameEvent, EntityFrameLeader, EntityFrameWireMeasure,
     EntityFrameWireMeasureBody, EntityHankoWitness, EntityHankoWitnessMap, EntityLeaderState,
     EntityLineageError, EntityOutputError, EntitySingleSigner, EntityTokenUsdAnchors,
+    default_rebalance_policy_row,
     EntityTransitionCertificationRequest, EntityTransitionError, EntityTxCatalogError,
     EntityTxKind, HashToSign, HashType, JPrefixRangeClaim, LocalEntityOutput, LocalEntityOutputTx,
     MAX_ENTITY_FRAME_BYTES, MAX_ENTITY_FRAME_TX_BYTES, MAX_ENTITY_FRAME_TXS,
