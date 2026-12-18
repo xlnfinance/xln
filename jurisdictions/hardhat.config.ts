@@ -39,7 +39,9 @@ const config = defineConfig({
     // Hardhat hashes this path into buildInfoId; keep checkout paths out of it.
     path: '../node_modules/solc/soljson.js',
     settings: {
-      evmVersion: 'osaka',
+      // The oldest target that emits this stack's bytecode unchanged, so one
+      // build serves every chain at Cancun or later, TRON included.
+      evmVersion: 'cancun',
       optimizer: {
         enabled: true,
         runs: 1,

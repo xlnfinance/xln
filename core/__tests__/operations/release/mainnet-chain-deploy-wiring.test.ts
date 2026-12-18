@@ -386,6 +386,11 @@ describe('mainnet chain deployment wiring', () => {
     expect(ignore).toContain('/build-tron');
   });
 
+  test('Hardhat and Foundry compile for the same EVM target as the TRON build', () => {
+    expect(readFileSync(join(repoRoot, 'jurisdictions/hardhat.config.ts'), 'utf8')).toContain("evmVersion: 'cancun'");
+    expect(readFileSync(join(repoRoot, 'jurisdictions/foundry.toml'), 'utf8')).toContain('evm_version = "cancun"');
+  });
+
   test('TRON RPC watcher reads the SolidityNode solidified head instead of guessing a depth', () => {
     const rpc = readRpcAdapterSource();
     expect(rpc).toContain('const TRON_CHAIN_IDS = new Set<number>([728126428, 3448148188])');
