@@ -43,6 +43,6 @@ pub struct EntityJEventIngress {
     pub account_envelope_mutations: Vec<(String, AccountEnvelopeMutation)>,
     pub queued_claims: Vec<JEventClaimQueued>,
     pub routed_entity_outputs: Vec<LocalEntityOutput>,
-    pub orderbook_deltas: Vec<crate::swapbook::SameJOutputDelta>,
+    pub(crate) orderbook_deltas: Vec<crate::swapbook::SameJOutputDelta>,
     pub frame_events: Vec<EntityFrameEvent>,
 }

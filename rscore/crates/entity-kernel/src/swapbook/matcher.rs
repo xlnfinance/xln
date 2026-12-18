@@ -3333,6 +3333,7 @@ mod tests {
             .pending
             .insert(("account-a".to_string(), offer.want_token_id));
         let deltas = [upsert("account-a", &offer)];
+        let pending_capacity = test_capacity(&state, &deltas);
         let mut prepared = prepare_orderbook_outputs(
             &mut state,
             &deltas,
@@ -3340,7 +3341,7 @@ mod tests {
             "hub",
             None,
             None,
-            &test_capacity(&state, &deltas),
+            &pending_capacity,
             &debits,
             1_000,
         )
@@ -3348,6 +3349,7 @@ mod tests {
         assert!(prepared.take_jobs()[0].overrides.is_empty());
 
         debits.inactive.insert("account-a".to_string());
+        let inactive_capacity = test_capacity(&state, &deltas);
         let mut prepared_inactive = prepare_orderbook_outputs(
             &mut state,
             &deltas,
@@ -3355,7 +3357,7 @@ mod tests {
             "hub",
             None,
             None,
-            &test_capacity(&state, &deltas),
+            &inactive_capacity,
             &debits,
             1_000,
         )
