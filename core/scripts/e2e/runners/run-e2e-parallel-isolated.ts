@@ -61,6 +61,7 @@ import {
   assertLocalTestPortsFree,
   LOCAL_TEST_PORT_POOL_VERSION,
   LOCAL_TEST_STACK_BASES,
+  localTestHeavyLaneCount,
   localTestLaneCount,
   readUsableCores,
   type LocalTestPortLease,
@@ -437,12 +438,9 @@ const parseArgs = (): CliArgs => {
   );
   const phaseWarnRaw = Number(getFlag('phase-warn-ms') || '30000');
   const maxFailuresRaw = Number(getFlag('max-failures') || '1');
-  const maxMmConcurrencyRaw = Number(getFlag('max-mm-concurrency') || '1');
-  // Cold resets each start three worker-backed hubs against the fixed 10 s
-  // ORDERBOOK_INIT_DRAIN_TIMEOUT_MS (hub-node.ts). Default 1 is the conservative
-  // CI/unknown-host setting; test:e2e:full uses 4 on high-core hosts where no
-  // drain timeout has been observed at x4.
-  const maxResetConcurrencyRaw = Number(getFlag('max-reset-concurrency') || '1');
+  const heavyLanes = String(localTestHeavyLaneCount(shardsRaw));
+  const maxMmConcurrencyRaw = Number(getFlag('max-mm-concurrency') || heavyLanes);
+  const maxResetConcurrencyRaw = Number(getFlag('max-reset-concurrency') || heavyLanes);
   const workersPerShardRaw = Number(getFlag('workers-per-shard') || '1');
   const startAtRaw = Number(getFlag('start-at') || '0');
   const videoRaw = String(getFlag('video') || 'on').toLowerCase();
@@ -518,7 +516,7 @@ export const ISOLATED_E2E_RUNNER_USAGE = [
   '  --all                         Include every E2E spec',
   '',
   'Isolation:',
-  '  --shards=<count>              Isolated stack count (default: one per two usable cores, 2..16)',
+  '  --shards=<count>              Isolated stack count (default: one per two cores of 70 % of the usable cores, 2..16)',
   '  Ports are leased automatically from machine-wide isolated slots.',
   '  --workers-per-shard=<count>   Playwright workers per stack',
   '  --strict-browser-health       Fail on unapproved browser/runtime incidents',

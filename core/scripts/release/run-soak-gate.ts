@@ -190,9 +190,23 @@ const profileCommands: Record<SoakProfile, SoakCommand[]> = {
   ],
 };
 
-/** The deadline is read between commands, so a soak outlasts its minutes by at most one command. */
+const SOAK_KILL_GRACE_MS = 5_000;
+// After the deadline the soak still prunes E2E runs twice (before and after the
+// command in flight), fingerprints the source once (0.4 s for 6995 files,
+// 2026-12-18) and writes two summaries.
+const SOAK_BOOKKEEPING_BUDGET_MS = 60_000;
+
+/**
+ * The longest a soak runs before it has written its own summary: its minutes,
+ * then the one command in flight at the deadline (the deadline is read between
+ * commands and an interval sleep stops at it), that command's kill grace, and
+ * the bookkeeping. An outer step timeout below this hides the soak's result.
+ */
 export const soakBudgetMs = (profile: SoakProfile, minutes: number): number =>
-  minutes * 60_000 + Math.max(...profileCommands[profile].map(command => command.timeoutMs));
+  minutes * 60_000 +
+  Math.max(...profileCommands[profile].map(command => command.timeoutMs)) +
+  SOAK_KILL_GRACE_MS +
+  SOAK_BOOKKEEPING_BUDGET_MS;
 
 const parseArgs = (): SoakArgs => {
   const flags = new Map<string, string | true>();
@@ -585,7 +599,7 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
     proc.kill('SIGTERM');
     setTimeout(() => {
       if (proc.exitCode === null) proc.kill('SIGKILL');
-    }, 5_000).unref();
+    }, SOAK_KILL_GRACE_MS).unref();
   }, command.timeoutMs);
   timer.unref();
 
@@ -758,7 +772,7 @@ const main = async (): Promise<void> => {
 
     iteration += 1;
     if (args.intervalMs > 0 && (args.iterations === null || iteration <= args.iterations)) {
-      await sleep(args.intervalMs);
+      await sleep(deadline === null ? args.intervalMs : Math.max(0, Math.min(args.intervalMs, deadline - Date.now())));
     }
   }
 

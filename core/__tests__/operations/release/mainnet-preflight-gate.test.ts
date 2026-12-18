@@ -180,7 +180,11 @@ test('the soak never ends a CI gate that is still inside its own step budgets', 
   // Measured 2531 s on the 8-core gate host, 2026-12-18.
   expect(gateBudgetMs).toBeGreaterThan(2_531_000);
   const soakMs = soakBudgetMs('release', MAINNET_GATE.soakMinutes);
-  expect(soakMs).toBe(MAINNET_GATE.soakMinutes * 60_000 + gateBudgetMs);
+  // The hour, the gate in flight at the deadline, its 5 s kill grace and 60 s of bookkeeping.
+  expect(soakMs).toBe(MAINNET_GATE.soakMinutes * 60_000 + gateBudgetMs + 5_000 + 60_000);
+  expect(readFileSync(join(repoRoot, 'AGENTS.md'), 'utf8')).toContain(
+    `an uninterrupted 1 h soak up to ${Math.ceil(soakMs / 3_600_000)} h (\`soakBudgetMs\`:`,
+  );
   const soak = buildMainnetPreflightSteps({ gitHead, includeSoak: true, includeScale: false }).at(-1)!;
   expect(soak.category).toBe('soak');
   expect(soak.timeoutMs).toBe(soakMs);

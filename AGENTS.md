@@ -239,8 +239,9 @@ transitions, one canonical production path, no silent fallback.
   production-equivalent scenario; L3 related suite, then `bun run check` once per candidate.
 - Budgets: 30 s default, up to 60 s for ordinary verification; 180 s for the HLT recorder, exact
   replay, live economic stand and Solidity generation under the lock; complete E2E/release runs
-  up to 2 h; uninterrupted 1 h soak within 90 min. Inspect prior receipts before choosing a
-  budget (the full unit suite took ~19 min); never cut assertions or individual test deadlines.
+  up to 2 h; an uninterrupted 1 h soak up to 4 h (`soakBudgetMs`: the CI gate in flight at the
+  hour runs to its own step budgets). Inspect prior receipts before choosing a budget (the full
+  unit suite took ~19 min); never cut assertions or individual test deadlines.
 - Poll a live process by its handle; do not restart because observation timed out. Ordinary
   check failures need a canonical fix and exact rerun; never bypass safety/frozen/usage/budget
   denials with a new chat or model. Show output/counts; a build, codec/catalog equality or smoke
