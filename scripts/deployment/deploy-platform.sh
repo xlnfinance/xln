@@ -962,12 +962,8 @@ debug_dump_pm2() {
 
   echo "[deploy][debug] pm2 list"
   pm2 ls || true
-  echo "[deploy][debug] pm2 describe xln-server"
-  pm2 describe xln-server || true
-  echo "[deploy][debug] pm2 describe anvil"
-  pm2 describe anvil || true
-  echo "[deploy][debug] pm2 describe anvil2"
-  pm2 describe anvil2 || true
+  echo "[deploy][debug] pm2 processes"
+  xln_pm2_process_summary xln-server xln-watchtower anvil anvil2 || true
 }
 
 debug_dump_runtime_logs() {
@@ -1301,6 +1297,7 @@ fi
 # 60s covers HTTP drain (5s), quiesce (5s), pause and two child deadlines (40s).
 # Invariant: a start that keeps failing is retried after 1 s, then 1.5 times later each time, at most every 15 s
 # (PM2's own cap), and from 1 s again after 30 s of uptime. Without a delay one lasting failure was 150,000 restarts.
+# The watchtower start carries the same delay.
 start_xln_server() {
   run_or_fail_deploy "failed to start xln-server via pm2" pm2 start scripts/operations/start-server.sh --name xln-server --interpreter bash --max-memory-restart 900M --no-treekill --kill-timeout 60000 --exp-backoff-restart-delay 1000
 }
@@ -1309,7 +1306,18 @@ custody_entity_id() {
   curl --max-time 10 -fsS http://127.0.0.1:8080/api/health 2>/dev/null | jq -r '.custody.entityId // ""' 2>/dev/null || true
 }
 
+# PM2 signals only the orchestrator, so its children are recorded while they still hang under it.
+end_xln_server_stack() {
+  local store="$XLN_RDB_ROOT/core/prod-mesh" server_pid stack_processes
+  server_pid="$(pm2 pid xln-server 2>/dev/null | tail -1 | tr -d '[:space:]' || true)"
+  stack_processes="$(xln_stack_processes "$server_pid" "$store")" || return 1
+  pm2 delete xln-server >/dev/null 2>&1 || true
+  xln_end_stack_processes "$stack_processes" "$store"
+}
+
 # Invariant: a rollout that keeps the stores leaves Custody under the entity it had; balances belong to that entity.
+# Custody under any other entity does not keep serving: the server is ended and taken out of PM2 and its saved
+# list, so neither a restart nor a reboot brings it back. A stopped testnet is the safe state.
 require_custody_identity_unchanged() {
   local before="$1" after
   after="$(custody_entity_id)"
@@ -1319,6 +1327,11 @@ require_custody_identity_unchanged() {
   fi
   if [ "$after" != "$before" ]; then
     echo "CUSTODY_IDENTITY_CHANGED:before=$before:after=${after:-none}" >&2
+    if end_xln_server_stack && pm2 save --force >/dev/null 2>&1; then
+      echo "CUSTODY_IDENTITY_CONTAINED: xln-server is ended and removed from PM2; the testnet stays down until Custody starts as $before" >&2
+    else
+      echo "CUSTODY_IDENTITY_NOT_CONTAINED: xln-server may still serve Custody as another entity; run pm2 delete xln-server now" >&2
+    fi
     return 1
   fi
   echo "[deploy] custody entity unchanged: $after"
@@ -1374,7 +1387,7 @@ run_local_deploy() {
 
   if command -v pm2 >/dev/null 2>&1; then
     echo "[deploy] restarting pm2 service"
-    local server_pid stack_processes custody_entity_before
+    local custody_entity_before
     if [ "$PRODUCTION" = "1" ]; then
       export XLN_STATE_ROOT="${XLN_STATE_ROOT:-/var/lib/xln}"
       export XLN_JDB_ROOT="${XLN_JDB_ROOT:-$XLN_STATE_ROOT/jdb}"
@@ -1391,16 +1404,10 @@ run_local_deploy() {
       mkdir -p logs
       lsof -ti TCP:8087 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
       lsof -ti TCP:8088 -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
-      # PM2 signals only the orchestrator, so its children are recorded while they still hang under it.
-      server_pid="$(pm2 pid xln-server 2>/dev/null | tail -1 | tr -d '[:space:]' || true)"
-      stack_processes="$(xln_stack_processes "$server_pid" "$XLN_RDB_ROOT/core/prod-mesh")" \
-        || fail_deploy_with_debug "failed to list the processes of this stack"
-      pm2 delete xln-server >/dev/null 2>&1 || true
+      run_or_fail_deploy "failed to end the processes of this stack" end_xln_server_stack
       pm2 delete xln-watchtower >/dev/null 2>&1 || true
       pm2 delete xln-custody >/dev/null 2>&1 || true
       pm2 delete xln-test-coins >/dev/null 2>&1 || true
-      run_or_fail_deploy "failed to end the processes of this stack" \
-        xln_end_stack_processes "$stack_processes" "$XLN_RDB_ROOT/core/prod-mesh"
 
       install -d -m 700 "$XLN_STATE_ROOT" "$XLN_JDB_ROOT" "$XLN_RDB_ROOT"
 
@@ -1456,7 +1463,7 @@ run_local_deploy() {
 
       export XLN_PROD_DEPLOY_STARTED_AT_MS="$(bun -e 'console.log(Date.now())')"
       start_xln_server
-      run_or_fail_deploy "failed to start xln-watchtower via pm2" pm2 start scripts/operations/start-watchtower.sh --name xln-watchtower --interpreter bash --max-memory-restart 256M
+      run_or_fail_deploy "failed to start xln-watchtower via pm2" pm2 start scripts/operations/start-watchtower.sh --name xln-watchtower --interpreter bash --max-memory-restart 256M --exp-backoff-restart-delay 1000
       if ! wait_for_watchtower; then
         fail_deploy_with_debug "official watchtower did not become healthy"
       fi
@@ -1467,7 +1474,7 @@ run_local_deploy() {
         fail_deploy_with_debug "custody endpoints did not become healthy"
       fi
       if [ "$RESET_PRODUCTION_MESH" != "1" ]; then
-        run_or_fail_deploy "Custody came back as another entity" require_custody_identity_unchanged "$custody_entity_before"
+        run_or_fail_deploy "Custody came back as another entity; xln-server was ended, see CUSTODY_IDENTITY_ above" require_custody_identity_unchanged "$custody_entity_before"
       fi
       if ! wait_for_public_direct_mesh; then
         fail_deploy_with_debug "public direct ws mesh did not become reachable"

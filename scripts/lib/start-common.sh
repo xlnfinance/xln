@@ -209,7 +209,7 @@ xln_require_custody_seed_kept() {
   local seed_path="$1" running next
   # A daemon that `jlist` itself has to launch prints its banner into the JSON.
   pm2 ping >/dev/null 2>&1 || return 1
-  running="$(pm2 jlist | jq -r '[.[] | select(.name == "xln-server") | .pm2_env.XLN_MESH_RUNTIME_SEEDS_JSON // ""][0] // ""')" || return 1
+  running="$(pm2 jlist | jq -r '[.[] | select(.name == "xln-server") | .pm2_env.XLN_MESH_RUNTIME_SEEDS_JSON // ""][0] // ""' 2>/dev/null)" || return 1
   next="$(xln_export_custody_seed_override "$seed_path" && printf '%s' "${XLN_MESH_RUNTIME_SEEDS_JSON:-}")" || return 1
   if [ -n "$running" ] && [ "$running" != "$next" ]; then
     echo "CUSTODY_SEED_OVERRIDE_WOULD_BE_LOST: xln-server runs with a seed override that $seed_path does not reproduce" >&2
@@ -217,28 +217,37 @@ xln_require_custody_seed_kept() {
   fi
 }
 
-# Invariant: a stack owns the process tree under its supervisor PID and every process whose command line names its
-# store, and nothing else; test stands on the same host run the same programs from other stores. Prints `pid args`
-# lines; the caller and its ancestors are never listed.
+# The programs a stack runs from its store: the orchestrator and the nodes it starts.
+XLN_STACK_ENTRYPOINTS="core/node/orchestrator/orchestrator.ts core/node/orchestrator/hub-node.ts core/node/orchestrator/mm-node.ts rscore/target/release/xlnrs"
+
+# Invariant: a stack owns the process tree under its supervisor PID and every process that runs one of its own
+# programs on its store, and nothing else. A program name alone is not enough: test stands on the same host run the
+# same programs from other stores. The store alone is not enough: a backup, a log reader or a database shell names
+# it too. Prints `pid args` lines; the caller and its ancestors are never listed.
 xln_stack_processes() {
   # An empty or relative store would match every absolute path on the host.
   if [[ "$2" != /?* || "$2" == */ ]]; then
     echo "STACK_STORE_PATH_INVALID:$2" >&2
     return 1
   fi
-  ps -ww -eo pid=,ppid=,args= | awk -v root="$1" -v store="$2" -v self="$$" '
+  ps -ww -eo pid=,ppid=,args= | awk -v root="$1" -v store="$2" -v self="$$" -v programs="$XLN_STACK_ENTRYPOINTS" '
     function grow(set,   n, grew) {
       do {
         grew = 0
         for (n = 1; n <= NR; n++) if (!(pid[n] in set) && (parent[pid[n]] in set)) { set[pid[n]] = 1; grew = 1 }
       } while (grew)
     }
+    function ends_with(text, tail) { return length(text) >= length(tail) && substr(text, length(text) - length(tail) + 1) == tail }
+    BEGIN { program_count = split(programs, program, " ") }
     {
       pid[NR] = $1; parent[$1] = $2; row[$1] = $1
+      on_store = 0; stack_program = 0
       for (i = 3; i <= NF; i++) {
         row[$1] = row[$1] " " $i
-        if ($i == store || index($i, store "/") == 1) own[$1] = 1
+        if ($i == store || index($i, store "/") == 1) on_store = 1
+        for (k = 1; k <= program_count; k++) if ($i == program[k] || ends_with($i, "/" program[k])) stack_program = 1
       }
+      if (on_store && stack_program) own[$1] = 1
     }
     END {
       if (root > 1 && root in row) own[root] = 1
@@ -250,7 +259,7 @@ xln_stack_processes() {
     }' | sort
 }
 
-# Ends what `xln_stack_processes` recorded before the supervisor was stopped, plus what still names the store.
+# Ends what `xln_stack_processes` recorded before the supervisor was stopped, plus the stack's programs still on the store.
 # A recorded PID counts only while its command line is unchanged, so a reused PID is left alone.
 xln_end_stack_processes() {
   local recorded="$1" store="$2" named pids
@@ -266,4 +275,16 @@ xln_end_stack_processes() {
   sleep 1
   # shellcheck disable=SC2086
   kill -KILL $pids 2>/dev/null || true
+}
+
+# Invariant: a diagnostic prints no PM2 environment. The seeds live there, and `pm2 describe`, `pm2 env` and
+# `pm2 prettylist` print it. Only the fields named here leave the process list; jq's own errors can quote a value
+# and are dropped.
+xln_pm2_process_summary() {
+  pm2 jlist 2>/dev/null | jq -r '
+    .[] | select(.name as $name | $ARGS.positional | index($name))
+    | "\(.name) status=\(.pm2_env.status) pid=\(.pid) restarts=\(.pm2_env.restart_time)"
+      + " unstable_restarts=\(.pm2_env.unstable_restarts) exit_code=\(.pm2_env.exit_code)"
+      + " up_since_ms=\(.pm2_env.pm_uptime) memory_restart=\(.pm2_env.max_memory_restart)"
+      + " script=\(.pm2_env.pm_exec_path)"' --args "$@" 2>/dev/null
 }

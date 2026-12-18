@@ -430,7 +430,11 @@ export USE_ANVIL=true
 - `bun run deploy:prod:reset-mesh` is the only command that rebuilds the public testnet from clean chains and stores
 - a dedicated Custody seed lives in `/var/lib/xln/rdb/secrets/custody.seed`; the managed start reads it, and a
   rollout stops before it ends anything when the next start would not get the seed the running server has
-- a rollout ends only its own PM2 processes and what names its own store, so test stands on the host keep running
+- a rollout ends only its own PM2 processes and its own programs running on its own store, so test stands, backups
+  and log readers on the host keep running
+- when Custody answers as another entity after a rollout that kept the stores, the rollout ends `xln-server`, removes
+  it from PM2 and its saved list, and fails; the testnet stays down until Custody starts as the entity it was
+- the debug dump of a failed rollout prints named fields of the PM2 process list and never a process environment
 
 ## Verification Checklist
 
