@@ -40,6 +40,7 @@ import {
 } from '../../../../books/swap/cross-j';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
+import { scheduleHook } from '../../../scheduler';
 import {
   mergeCrossJurisdictionRoute,
   validateCrossJurisdictionRouteTransition,
@@ -282,6 +283,15 @@ export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
   admission.status = 'admitted';
   admission.admittedAt ??= now;
   admission.updatedAt = now;
+  const expiresAt = Number(admission.route.expiresAt);
+  if (newState.crontabState && Number.isSafeInteger(expiresAt) && expiresAt > 0) {
+    scheduleHook(newState.crontabState, {
+      id: `cross-j-expiry:${route.orderId}`,
+      type: 'cross_j_orderbook_sweep',
+      triggerAt: expiresAt,
+      data: { reason: `cross-j-expiry:${route.orderId}` },
+    });
+  }
   addMessage(newState, `🌉 Cross-j book admit ${route.orderId}${entityTx.data.reason ? `: ${entityTx.data.reason}` : ''}`);
   return { newState, outputs: [], swapOffersCreated: [offerEvent] };
 };

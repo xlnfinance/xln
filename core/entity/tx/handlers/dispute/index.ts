@@ -89,7 +89,7 @@ const removeOrderbookRowForDispute = (
   return { localRemoved: false, remoteQueued: true };
 };
 
-const removeDisputedAccountOrdersFromBook = (
+export const removeDisputedAccountOrdersFromBook = (
   state: EntityState,
   outputs: EntityInput[],
   counterpartyEntityId: string,

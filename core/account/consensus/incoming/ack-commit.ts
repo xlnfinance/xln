@@ -290,6 +290,7 @@ const verifyPendingAckCertificate = async (
       nonce: account.currentDisputeProofNonce,
       proposerIsLeft: account.currentDisputeProofProposerIsLeft,
     },
+    account.counterpartyDisputeProofProposerIsLeft,
   );
   if (hankoError) {
     return {

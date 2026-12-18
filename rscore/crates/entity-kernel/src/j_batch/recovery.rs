@@ -55,7 +55,7 @@ fn retain_open_finalizations(batch: &mut JBatch, views: &AccountViews) {
     });
 }
 
-pub(super) fn release_submitted(
+pub(crate) fn release_submitted(
     account: String,
     token_id: u32,
 ) -> (String, AccountEnvelopeMutation) {

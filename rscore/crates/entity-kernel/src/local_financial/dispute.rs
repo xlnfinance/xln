@@ -812,7 +812,7 @@ pub(super) fn apply_prepare(
 /// Once preparation freezes Account consensus, its resting orders must stop
 /// matching before calldata is committed. Returns the sorted orders whose
 /// removal another Entity still has to confirm.
-fn remove_resting_orders(
+pub(super) fn remove_resting_orders(
     state: &EntityStateSlice,
     counterparty: &str,
     dispute: &ResidentAccountDisputeView,

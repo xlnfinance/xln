@@ -6,6 +6,8 @@ import { addMessage } from '../../../frame-events';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
 import { initJBatch } from '../../../../jurisdiction/machine/batch';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
+import { scheduleHook } from '../../../scheduler';
+import { toUnixMs } from '../../../../protocol/units';
 import {
   collectDisputeEvidenceReadinessIssues,
   hasQueuedDisputeFinalize,
@@ -71,6 +73,14 @@ export const admitDisputeFinalize = (
     Number(state.timestamp ?? 0),
   );
   if (readinessIssues.length > 0) {
+    if (state.crontabState) {
+      scheduleHook(state.crontabState, {
+        id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
+        triggerAt: toUnixMs(Number(state.timestamp ?? 0) + 1000),
+        type: 'dispute_deadline',
+        data: { accountId: counterpartyId },
+      });
+    }
     addMessage(
       state,
       `⏳ disputeFinalize blocked until evidence is stable for ${counterpartyId.slice(-4)}: ${readinessIssues.join('; ')}`,

@@ -31,7 +31,7 @@ pub(crate) use scrub::{
     drop_refused_ops, prune_empty_recovery_batches, scrub_counter_disputes_for_active_start,
     scrub_counter_disputes_for_counterparty, scrub_counter_disputes_superseded_by_observed,
     scrub_dispute_finalizations_for_counterparty, scrub_dispute_starts_for_counterparty,
-    scrub_source_registrations_for_counterparty,
+    scrub_settlement_ops_for_counterparty, scrub_source_registrations_for_counterparty,
 };
 pub(crate) use superseded::{restore_mined_batch, supersede_sent_batch};
 pub use types::*;

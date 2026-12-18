@@ -613,13 +613,23 @@ pub struct SecretDueAccount {
     pub timelocks: BTreeMap<String, u64>,
 }
 
+/// Binding metadata for one committed lending covenant on a disputed Account
+/// so Entity retirement enforces counterparty, token, and role equality.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisputedLendingClaim {
+    pub id: String,
+    pub kind: String,
+    pub token_id: u32,
+    pub creditor_is_left: bool,
+}
+
 /// Point projection for one explicitly disputed Account.  The worker remains
 /// the sole owner of Account state; Entity receives only the exact evidence it
 /// must place in JBatch and the bounded order/argument plan derived from that
 /// same frozen head.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResidentAccountDisputeView {
-    pub lending_claim_ids: Vec<String>,
+    pub lending_claims: Vec<DisputedLendingClaim>,
     pub status: String,
     pub dispute_prepare: Option<CanonicalValue>,
     pub active_dispute: Option<CanonicalValue>,
@@ -1380,7 +1390,16 @@ impl ResidentConsensusEngine {
         }
         let requests = peers.into_iter().map(|id| (id, ())).collect();
         let read = |account: &AccountConsensus| {
-            if !active(account)? {
+            let status = account
+                .replica()
+                .envelope()
+                .field("status")
+                .and_then(|value| match value {
+                    CanonicalValue::String(value) => Some(value.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("active");
+            if !active(account)? && status != "disputed" {
                 return Ok(Vec::new());
             }
             Ok(account
@@ -1763,11 +1782,16 @@ impl ResidentConsensusEngine {
                         );
                         let clause_evaluator = replica.clause_evaluator().copied();
                         Ok(ResidentAccountDisputeView {
-                            lending_claim_ids: state
+                            lending_claims: state
                                 .lending_claims()
                                 .map_err(|e| BatchError::FinancialView(e.to_string()))?
                                 .into_iter()
-                                .map(|(id, _)| id)
+                                .map(|(id, claim)| DisputedLendingClaim {
+                                    id,
+                                    kind: claim.kind,
+                                    token_id: claim.token_id,
+                                    creditor_is_left: claim.creditor_is_left,
+                                })
                                 .collect(),
                             status: replica
                                 .envelope()

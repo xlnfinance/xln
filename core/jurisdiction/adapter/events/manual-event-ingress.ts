@@ -52,6 +52,9 @@ const normalizeManualJEvents = (
       blockHash: event.blockHash,
       transactionHash: event.transactionHash,
       ...(event.logIndex === undefined ? {} : { logIndex: event.logIndex }),
+      ...(event.disputeFinalizationEvidence === undefined
+        ? {}
+        : { disputeFinalizationEvidence: event.disputeFinalizationEvidence }),
     };
   });
 };

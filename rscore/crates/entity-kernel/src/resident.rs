@@ -3612,6 +3612,7 @@ fn apply_resident_entity_round_core_attempt(
         next.proposal_work = ingress.proposal_work;
         next.account_envelope_mutations = ingress.account_envelope_mutations;
         next.routed_entity_outputs = ingress.routed_entity_outputs;
+        next.orderbook_deltas = ingress.orderbook_deltas;
         state = accumulated.merge(next, None);
     }
     let j_ingress_micros = j_ingress_started.elapsed().as_micros();

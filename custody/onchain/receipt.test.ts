@@ -128,3 +128,17 @@ test('the trusted XLNC chain selects QBFT header validation, including the seals
   evidence.header['extraData'] = encodeRlp(decoded);
   await expect(verifyHankoBatchReceipt(state, evidence)).rejects.toThrow('XLNC_HEADER_QUORUM');
 });
+
+test('H13 consecutive blocks sharing the same second timestamp are accepted', async () => {
+  const [state, evidence] = await hankoReceiptFixture(input);
+  const history = state.jHistoryFinality;
+  const board = state.certifiedBoardState;
+  if (!history || !board) throw new Error('MISSING_TEST_STACK');
+  const child = sealedHeader({ number: input.height + 1, parentHash: history.tipBlockHash, stateRoot: id('same-sec') });
+  child['timestamp'] = toQuantity(input.timestamp);
+  child.hash = ethereumHeaderHash(child);
+  history.tipBlockHash = board.finalizedJBlockHash = child.hash;
+  state.lastFinalizedJHeight = history.finalizedThroughHeight = board.finalizedJHeight = input.height + 1;
+  const result = await verifyHankoBatchReceipt(state, { ...evidence, descendants: [child] });
+  expect(result).toMatchObject({ ...input, blockHash: evidence.header['hash'] });
+});

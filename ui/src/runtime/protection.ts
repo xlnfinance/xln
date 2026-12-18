@@ -3,7 +3,10 @@ import { isAddress, verifyMessage } from 'ethers';
 import type { RuntimeReplica, TowerReceiptV1, XLNModule } from '@xln/core/node/api/public/runtime-module';
 import { withRuntimeCommittedRead } from '@xln/core/runtime/frame/lifecycle/writer-lock';
 import { buildWatchtowerReceiptMessage } from '@xln/core/node/storage/recovery/bundle/crypto';
-import { readOnchainWatchtowerMinSequence } from '@xln/core/node/watchtower/min-sequence';
+import {
+  readOnchainWatchtowerMinSequence,
+  readOnchainWatchtowerPairMinSequence,
+} from '@xln/core/node/watchtower/min-sequence';
 import type {
   LastResortEntityContext,
   LastResortTowerAppointmentUpload,
@@ -120,7 +123,28 @@ export async function resolveProtectedEntities(
           entity.entityId,
           fetchFn,
         );
-        entities.push(minSeq > 0 ? { ...entity, watchtowerMinSequence: minSeq } : entity);
+        const pairEntries = await Promise.all(
+          [...entity.entityState.accounts.keys()].map(async rawCounterpartyId => {
+            const counterpartyId = String(rawCounterpartyId).trim().toLowerCase();
+            const pairSeq = await readOnchainWatchtowerPairMinSequence(
+              entity.rpcUrl,
+              entityRegistry,
+              entity.entityId,
+              counterpartyId,
+              fetchFn,
+            );
+            return [counterpartyId, pairSeq] as const;
+          }),
+        );
+        const watchtowerPairMinSequences: Record<string, number> = {};
+        for (const [counterpartyId, pairSeq] of pairEntries) {
+          if (pairSeq > 0) watchtowerPairMinSequences[counterpartyId] = pairSeq;
+        }
+        entities.push({
+          ...entity,
+          ...(minSeq > 0 ? { watchtowerMinSequence: minSeq } : {}),
+          ...(Object.keys(watchtowerPairMinSequences).length > 0 ? { watchtowerPairMinSequences } : {}),
+        });
       } catch (error) {
         errors.push(`${entity.entityId}:${error instanceof Error ? error.message : String(error)}`);
       }

@@ -4,7 +4,10 @@ import {
   type LastResortEntityContext,
   type LastResortTowerAppointmentUpload,
 } from '@xln/core/node/watchtower/last-resort-appointment';
-import { readOnchainWatchtowerMinSequence } from '@xln/core/node/watchtower/min-sequence';
+import {
+  readOnchainWatchtowerMinSequence,
+  readOnchainWatchtowerPairMinSequence,
+} from '@xln/core/node/watchtower/min-sequence';
 import { isMapLike } from '#lib/utils/runtime/liveRuntimeEnv.ts';
 import { resolveRpcUrl } from './vault-helpers';
 import {
@@ -67,6 +70,7 @@ export async function collectWatchedEntities(
     const rpcUrl = resolveRpcUrl(rpcBase);
 
     let watchtowerMinSequence: number | undefined;
+    const watchtowerPairMinSequences: Record<string, number> = {};
     if (!entityRegistryAddress) {
       failures.push({
         entityId,
@@ -83,6 +87,22 @@ export async function collectWatchedEntities(
         fetchFn,
       );
       if (minSeq > 0) watchtowerMinSequence = minSeq;
+      const pairEntries = await Promise.all(
+        [...replica.state.accounts.keys()].map(async rawCounterpartyId => {
+          const counterpartyId = String(rawCounterpartyId).trim().toLowerCase();
+          const pairSeq = await readOnchainWatchtowerPairMinSequence(
+            rpcUrl,
+            entityRegistryAddress,
+            entityId,
+            counterpartyId,
+            fetchFn,
+          );
+          return [counterpartyId, pairSeq] as const;
+        }),
+      );
+      for (const [counterpartyId, pairSeq] of pairEntries) {
+        if (pairSeq > 0) watchtowerPairMinSequences[counterpartyId] = pairSeq;
+      }
     } catch (error) {
       failures.push({
         entityId,
@@ -100,6 +120,7 @@ export async function collectWatchedEntities(
       rpcUrl,
       entityState: replica.state,
       ...(watchtowerMinSequence !== undefined ? { watchtowerMinSequence } : {}),
+      ...(Object.keys(watchtowerPairMinSequences).length > 0 ? { watchtowerPairMinSequences } : {}),
     });
   }
   return { entities, failures };

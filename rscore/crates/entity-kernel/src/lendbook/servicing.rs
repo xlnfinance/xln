@@ -220,10 +220,13 @@ pub fn deadlines(
 }
 
 /// Only authenticated J finality releases reservations from the old Account epoch.
+/// Bind every retirement to this Account's counterparty, token, and role so
+/// disputing an unrelated Account sharing a positionId cannot retire this book row.
 pub(crate) fn retire_disputed(
     state: &mut EntityStateSlice,
     peer: &str,
-    claim_ids: &[String],
+    bank_is_left: bool,
+    claims: &[xln_rscore_batch::DisputedLendingClaim],
 ) -> Result<(), E> {
     let Some(book) = &mut state.lending else {
         return Ok(());
@@ -234,13 +237,23 @@ pub(crate) fn retire_disputed(
             set(loan, "updatedAt", n(state.timestamp));
         }
     }
-    for id in claim_ids {
-        if let Some(loan) = find_mut(&mut book.loans, id) {
-            if !matches!(text(loan, "status")?, "repaid" | "disputed") {
+    for claim in claims {
+        if claim.kind == "loan" {
+            if let Some(loan) = find_mut(&mut book.loans, &claim.id)
+                && text(loan, "borrowerEntityId")? == peer
+                && number(loan, "tokenId")? == u64::from(claim.token_id)
+                && claim.creditor_is_left == bank_is_left
+                && !matches!(text(loan, "status")?, "repaid" | "disputed")
+            {
                 set(loan, "status", s("disputed"));
                 set(loan, "updatedAt", n(state.timestamp));
             }
-        } else if let Some(saving) = find_mut(&mut book.savings, id)
+            continue;
+        }
+        if let Some(saving) = find_mut(&mut book.savings, &claim.id)
+            && text(saving, "lenderEntityId")? == peer
+            && number(saving, "tokenId")? == u64::from(claim.token_id)
+            && claim.creditor_is_left != bank_is_left
             && matches!(text(saving, "status")?, "open" | "queued")
         {
             set(saving, "status", s("disputed"));

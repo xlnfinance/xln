@@ -8,6 +8,9 @@ import { getKnownTokenIds } from '../../account/utils';
 import { requireCanonicalJurisdictionEvents } from '../../jurisdiction/machine/events/event-normalization';
 import { createStructuredLogger, shortId } from '../../support/logger';
 import { getEntityAccountForWrite } from '../state/persistent-account-map';
+import { cloneJBatch, editRecoveryBatches, supersedeSentBatch } from '../../jurisdiction/machine/batch';
+import { scrubSettlementOpsForCounterparty } from './dispute-finalize-guards';
+import { queueLocalJBatchBroadcast } from './j-events-batch';
 import type { FinalizedJEventContext } from './j-events';
 
 const jEventLog = createStructuredLogger('j.event');
@@ -53,6 +56,36 @@ const suppressNonActiveAccountClaim = (
   return true;
 };
 
+const retireSettledBatchOps = (
+  state: EntityState,
+  counterpartyId: string,
+  settledNonce: number,
+  ownSentBatchWillAck: boolean,
+  outputs: FinalizedJEventContext['outputs'],
+): void => {
+  const jBatchState = state.jBatchState;
+  if (!jBatchState || !Number.isSafeInteger(settledNonce) || settledNonce <= 0) return;
+  const scrub = (batch: Parameters<typeof scrubSettlementOpsForCounterparty>[0]): number =>
+    scrubSettlementOpsForCounterparty(batch, state.entityId, counterpartyId, { maxNonce: settledNonce }).removed;
+  const removedDraft = scrub(jBatchState.batch) + editRecoveryBatches(jBatchState, scrub);
+  let removedSent = 0;
+  if (!ownSentBatchWillAck && jBatchState.sentBatch) {
+    const remainingBatch = cloneJBatch(jBatchState.sentBatch.batch);
+    removedSent = scrub(remainingBatch);
+    if (removedSent > 0) {
+      supersedeSentBatch(jBatchState, remainingBatch);
+      queueLocalJBatchBroadcast(state, outputs);
+    }
+  }
+  const removed = removedDraft + removedSent;
+  if (removed > 0) {
+    addMessage(
+      state,
+      `🧹 Removed ${removed} stale settlement op(s) for ${counterpartyId.slice(-4)} (<= nonce ${settledNonce})`,
+    );
+  }
+};
+
 /**
  * Observing settlement never mutates Account deltas directly. It updates the
  * local reserve and queues a normalized bilateral claim for Account consensus.
@@ -60,6 +93,7 @@ const suppressNonActiveAccountClaim = (
 export const applyAccountSettledJEvent = (
   context: FinalizedJEventContext,
   candidateEffects: EntityCandidateEffect[],
+  ownSentBatchWillAck = false,
 ): void => {
   const {
     entityState,
@@ -68,11 +102,12 @@ export const applyAccountSettledJEvent = (
     blockNumber,
     accountTxs,
     dirtyAccounts,
+    outputs,
   } = context;
   if (event.type !== 'AccountSettled') {
     throw haltRuntimeFailure("J_EVENT_ACCOUNT_SETTLED_ROUTE_MISMATCH", `J_EVENT_ACCOUNT_SETTLED_ROUTE_MISMATCH:${event.type}`);
   }
-  const { leftEntity, rightEntity, tokenId, leftReserve, rightReserve, collateral } =
+  const { leftEntity, rightEntity, tokenId, leftReserve, rightReserve, collateral, nonce } =
     event.data;
   const tokenIdNum = Number(tokenId);
   const myEntityId = entityState.entityId.toLowerCase();
@@ -98,6 +133,7 @@ export const applyAccountSettledJEvent = (
     });
     return;
   }
+  retireSettledBatchOps(newState, counterpartyId, Number(nonce), ownSentBatchWillAck, outputs);
   // A persisted dispute_preparing Account has no return-to-active transition:
   // the sole empty-result return happens atomically inside the initial prepare
   // EntityTx, before another certified J range can interleave. Preserve claims

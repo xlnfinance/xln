@@ -93,6 +93,12 @@ const resolveFinalizeSubmitNotBefore = (
     && selection.shouldUseCounterProof
     && activeDispute.selectedCounterNonce === undefined
   ) {
+    if (state.crontabState) scheduleHook(state.crontabState, {
+      id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
+      triggerAt: toUnixMs(Number(state.timestamp ?? 0) + 1000),
+      type: 'dispute_deadline',
+      data: { accountId: counterpartyId },
+    });
     addMessage(state, '⏳ Counter-proof must be locked on-chain before finalization');
     return undefined;
   }
@@ -223,9 +229,12 @@ const deferFinalizeForPendingReveals = (
     const timeoutMs = timeoutSec > 0
       ? unixSToUnixMsClamped(timeoutSec)
       : toUnixMs(nowMs + 1000);
+    const triggerAt = nowMs >= timeoutMs
+      ? toUnixMs(nowMs + 1000)
+      : toUnixMs(Math.min(toUnixMs(nowMs + 1000), timeoutMs));
     scheduleHook(state.crontabState, {
       id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
-      triggerAt: toUnixMs(Math.min(toUnixMs(nowMs + 1000), timeoutMs)),
+      triggerAt,
       type: 'dispute_deadline',
       data: { accountId: counterpartyId },
     });

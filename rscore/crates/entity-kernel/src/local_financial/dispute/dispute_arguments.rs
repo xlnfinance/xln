@@ -117,8 +117,19 @@ fn known_secrets(
         let Some(entry) = paybook.entry(state, hashlock)? else {
             continue;
         };
-        if entry.inbound_entity.as_deref() != Some(counterparty)
-            && entry.outbound_entity.as_deref() != Some(counterparty)
+        let peer = counterparty.to_ascii_lowercase();
+        if entry
+            .inbound_entity
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+            != Some(peer.as_str())
+            && entry
+                .outbound_entity
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+                != Some(peer.as_str())
         {
             continue;
         }
@@ -291,10 +302,156 @@ pub(crate) fn refresh_dispute_secret_arguments(
         changed = true;
     }
     Ok(if changed {
-        ethabi::encode(&[Token::Array(clauses)])
+        sanitized(ethabi::encode(&[Token::Array(clauses)]))
     } else {
         existing.to_vec()
     })
+}
+
+/// Build pre-freeze `swapFills` arguments matched against `body`'s open
+/// counterparty-owned `Swap` clauses so a non-starter exit for an unACKed
+/// frame preserves its `swap_resolve` fills (TS `buildStartedExitSwapArguments`).
+pub(crate) fn started_exit_swap_arguments(
+    body: &ProofBody,
+    view: &ResidentAccountDisputeView,
+    clause_evaluator: [u8; 20],
+) -> Result<Vec<u8>, EntityKernelError> {
+    if view.pending_swap_fills.is_empty() {
+        return Ok(Vec::new());
+    }
+    let word = |value: &BigInt| {
+        crate::j_batch::nonnegative_u256(value, "swapFill")
+            .map_err(|error| invalid(error.to_string()))
+    };
+    let mut candidates = view
+        .swap_offers
+        .iter()
+        .filter(|offer| {
+            offer.cross_jurisdiction.is_none() && offer.maker_is_left != view.owner_is_left
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by(|left, right| left.offer_id.cmp(&right.offer_id));
+    let mut used = vec![false; candidates.len()];
+    let mut has_nonzero = false;
+    let mut clauses = Vec::new();
+    for clause in &body.transformers {
+        if clause.transformer_address != clause_evaluator {
+            clauses.push(Token::Bytes(Vec::new()));
+            continue;
+        }
+        let batch = decode_list(&clause.encoded_batch, crate::cross_j::delta_batch_param())?;
+        let Some(Token::Array(swaps)) = batch.get(1) else {
+            return Err(invalid("DISPUTE_ARGUMENT_SWAPS"));
+        };
+        let mut own_fills = Vec::new();
+        for swap in swaps {
+            let Token::Tuple(fields) = swap else {
+                return Err(invalid("DISPUTE_ARGUMENT_SWAP"));
+            };
+            let [
+                Token::Uint(flags),
+                Token::Uint(add_idx),
+                Token::Uint(add_amount),
+                Token::Uint(sub_idx),
+                Token::Uint(sub_amount),
+            ] = fields.as_slice()
+            else {
+                return Err(invalid("DISPUTE_ARGUMENT_SWAP_FIELDS"));
+            };
+            let owner_is_left = (flags.low_u64() & 1) != 0;
+            if owner_is_left == view.owner_is_left {
+                continue;
+            }
+            let token_at = |idx: U256| -> Option<u32> {
+                if idx > U256::from(usize::MAX) {
+                    return None;
+                }
+                let raw = body.token_ids.get(idx.low_u64() as usize)?;
+                if *raw > U256::from(u32::MAX) {
+                    return None;
+                }
+                Some(raw.low_u32())
+            };
+            let (Some(give_token), Some(want_token)) = (token_at(*add_idx), token_at(*sub_idx))
+            else {
+                own_fills.push(SwapFill::default());
+                continue;
+            };
+            let matched = candidates.iter().enumerate().find(|(pos, offer)| {
+                !used[*pos]
+                    && offer.give_token_id == give_token
+                    && offer.want_token_id == want_token
+                    && word(&offer.give_amount).ok() == Some(*add_amount)
+                    && word(&offer.want_amount).ok() == Some(*sub_amount)
+            });
+            if let Some((pos, offer)) = matched {
+                used[pos] = true;
+                let fill = match view.pending_swap_fills.get(&offer.offer_id) {
+                    Some((give, want)) => (word(give)?, word(want)?),
+                    None => SwapFill::default(),
+                };
+                if !fill.0.is_zero() && !fill.1.is_zero() {
+                    has_nonzero = true;
+                }
+                own_fills.push(fill);
+            } else {
+                own_fills.push(SwapFill::default());
+            }
+        }
+        clauses.push(Token::Bytes(argument_tuple(&own_fills, &[])));
+    }
+    Ok(if has_nonzero {
+        sanitized(ethabi::encode(&[Token::Array(clauses)]))
+    } else {
+        Vec::new()
+    })
+}
+
+/// Preimages known for unrevealed `Payment` hashlocks in `body` whose on-chain
+/// reveal window (`now_sec <= revealedUntilTimestamp`) is still open.
+pub(crate) fn known_payment_reveal_secrets(
+    body: &ProofBody,
+    state: &EntityStateSlice,
+    paybook: &PaybookChanges,
+    counterparty: &str,
+    clause_evaluator: [u8; 20],
+    now_sec: u64,
+) -> Result<Vec<Secret>, EntityKernelError> {
+    let mut hashlocks = Vec::new();
+    let now = U256::from(now_sec);
+    for clause in &body.transformers {
+        if clause.transformer_address != clause_evaluator {
+            continue;
+        }
+        let batch = decode_list(&clause.encoded_batch, crate::cross_j::delta_batch_param())?;
+        let Some(Token::Array(payments)) = batch.first() else {
+            return Err(invalid("DISPUTE_ARGUMENT_PAYMENTS"));
+        };
+        for payment in payments {
+            let Token::Tuple(fields) = payment else {
+                return Err(invalid("DISPUTE_ARGUMENT_PAYMENT"));
+            };
+            let (Some(Token::Uint(revealed_until)), Some(Token::FixedBytes(hash))) =
+                (fields.get(2), fields.get(3))
+            else {
+                return Err(invalid("DISPUTE_ARGUMENT_PAYMENT_FIELDS"));
+            };
+            if *revealed_until < now {
+                continue;
+            }
+            let hashlock = hex(hash);
+            if paybook
+                .entry(state, &hashlock)?
+                .is_some_and(|entry| !entry.revealed_on_chain)
+            {
+                hashlocks.push(hashlock);
+            }
+        }
+    }
+    if hashlocks.is_empty() {
+        return Ok(Vec::new());
+    }
+    known_secrets(state, paybook, &hashlocks, counterparty)
 }
 
 /// The only reader of the frame overlay: a preimage learned earlier in this Entity
@@ -311,7 +468,8 @@ pub(crate) fn refresh_broadcast_dispute_arguments(
     let counterparty = hex(&proof.counterentity);
     if proof.cooperative
         || proof.final_proofbody.transformers.is_empty()
-        || (state.entity_id < counterparty) == proof.started_by_left
+        || (state.entity_id.to_ascii_lowercase() < counterparty.to_ascii_lowercase())
+            == proof.started_by_left
     {
         return Ok(());
     }

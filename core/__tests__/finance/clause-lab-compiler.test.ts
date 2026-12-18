@@ -35,9 +35,15 @@ describe('wallet-authored Solidity compilation and Int768 execution', () => {
     expect((await simulate(secret, params, coder.encode(['bytes32'], [entity('b')]))).deltas[0]).toBe(1n << 300n);
     expect((await simulate(secret, params, '0x')).deltas[0]).toBe(1n << 300n);
   });
-  test('fails loudly for malformed arguments or an unknown token', async () => {
-    await expect(simulate(conditional, [7, 100, true], '0x01')).rejects.toThrow('CLAUSE_EXECUTION_FAILED');
+  test('treats malformed beneficiary arguments as no-op and fails on unknown token or short return', async () => {
+    expect((await simulate(conditional, [7, 100, true], '0x01')).deltas[0]).toBe(1n << 300n);
+    expect((await simulate(conditional, [7, 100, true], coder.encode(['uint256'], [2]))).deltas[0]).toBe(1n << 300n);
+    const secretTemplate = CUSTOM_CONTRACT_TEMPLATES[1];
+    const secret = await compileCustomContract(secretTemplate.source, secretTemplate.contractName);
+    const preimage = entity('a');
+    expect((await simulate(secret, [7, 100, true, keccak256(coder.encode(['bytes32'], [preimage])), 100], '0x01')).deltas[0]).toBe(1n << 300n);
     await expect(simulate(conditional, [55, 100, true], coder.encode(['bool'], [true]))).rejects.toThrow('CLAUSE_EXECUTION_FAILED');
+    await expect(simulate({ ...conditional, runtimeBytecode: '0x60206000f3' }, [7, 100, true], '0x')).rejects.toThrow('CLAUSE_RETURN_SIZE_INVALID');
   });
   test('constructor and storage are rejected before artifact admission', async () => {
     const template = CUSTOM_CONTRACT_TEMPLATES[0];

@@ -158,30 +158,35 @@ export function buildDisputeArgumentsFromState(
   let leftSwapIndex = 0;
   let rightSwapIndex = 0;
   // Solidity restarts its counterparty-owned swap indexes in every clause.
-  // Slice those fills by the exact signed chunk plan; repeating the complete
-  // array would let a later swap consume another order's authorization.
-  const argumentsByClause = buildCanonicalProofBatches(account)
-    .filter(batch => batch.payments.length > 0 || batch.swaps.length > 0)
-    .map(batch => {
-      const leftCount = batch.swaps.filter(swap => (swap.flags & 1) === 0).length;
-      const rightCount = batch.swaps.length - leftCount;
-      const leftFills = leftSwapFills.slice(leftSwapIndex, leftSwapIndex + leftCount);
-      const rightFills = rightSwapFills.slice(rightSwapIndex, rightSwapIndex + rightCount);
-      leftSwapIndex += leftCount;
-      rightSwapIndex += rightCount;
-      return {
-        left: encodeClauseEvaluatorArgs(leftFills, leftSecrets),
-        right: encodeClauseEvaluatorArgs(rightFills, rightSecrets),
-      };
-    });
+  // Keep a 1:1 positional slot for every canonical batch so a pull/loan batch
+  // never shifts a later clause's index; trim only trailing empty slots so
+  // canonical proofs without trailing arg-bearing subcontracts stay byte-identical.
+  const argumentsByClause = buildCanonicalProofBatches(account).map(batch => {
+    const leftCount = batch.swaps.filter(swap => (swap.flags & 1) === 0).length;
+    const rightCount = batch.swaps.length - leftCount;
+    const leftFills = leftSwapFills.slice(leftSwapIndex, leftSwapIndex + leftCount);
+    const rightFills = rightSwapFills.slice(rightSwapIndex, rightSwapIndex + rightCount);
+    leftSwapIndex += leftCount;
+    rightSwapIndex += rightCount;
+    const hasArgBatch = batch.payments.length > 0 || batch.swaps.length > 0;
+    return {
+      left: hasArgBatch ? encodeClauseEvaluatorArgs(leftFills, leftSecrets) : '0x',
+      right: hasArgBatch ? encodeClauseEvaluatorArgs(rightFills, rightSecrets) : '0x',
+    };
+  });
+  const wrapTrimmed = (entries: string[]): string => {
+    const trimmed = [...entries];
+    while (trimmed.length > 0 && trimmed[trimmed.length - 1] === '0x') {
+      trimmed.pop();
+    }
+    return trimmed.length === 0 ? '0x' : wrapTransformerArgs(trimmed);
+  };
   const left = sanitizeOptionalDisputeArgument(
-    hasArgumentData(leftSwapFills, leftSecrets) ? wrapTransformerArgs(argumentsByClause.map(args => args.left)) : '0x',
+    hasArgumentData(leftSwapFills, leftSecrets) ? wrapTrimmed(argumentsByClause.map(args => args.left)) : '0x',
     'dispute.state.left',
   );
   const right = sanitizeOptionalDisputeArgument(
-    hasArgumentData(rightSwapFills, rightSecrets)
-      ? wrapTransformerArgs(argumentsByClause.map(args => args.right))
-      : '0x',
+    hasArgumentData(rightSwapFills, rightSecrets) ? wrapTrimmed(argumentsByClause.map(args => args.right)) : '0x',
     'dispute.state.right',
   );
   return {

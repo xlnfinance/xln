@@ -582,3 +582,59 @@ test('BrowserVM rejects invalid restore addresses before mutating the trie', asy
     expect(() => vm.getLogs({ fromBlock })).toThrow('BROWSERVM_BLOCK_FILTER_INVALID');
   }
 });
+
+test('M3 BrowserVMProvider.getDebts skips forgiven mid-queue holes and estimateGas applies EIP-7623 floor', async () => {
+  const { BrowserVMProvider } = await import('../../../jurisdiction/adapter/browservm/browservm-provider');
+  const { BrowserVMEthersProvider } = await import('../../../jurisdiction/adapter/browservm/browservm-ethers-provider');
+  const { createAddressFromString } = await import('@ethereumjs/util');
+  const { Depository__factory } = await import('../../../../jurisdictions/typechain-types/index.ts');
+  const vm = new BrowserVMProvider();
+  await vm.init({ chainId: 31337 });
+  const iface = Depository__factory.createInterface();
+  const creditor = `0x${'ab'.repeat(32)}`;
+  const abiCoder = ethers.AbiCoder.defaultAbiCoder();
+  const origRun = vm.runReadOnlyCall.bind(vm);
+  const calls: string[] = [];
+  let mode: 'empty' | 'hole' = 'empty';
+  Object.assign(vm, {
+    depositoryAddress: createAddressFromString(`0x${'11'.repeat(20)}`),
+    depositoryInterface: iface,
+    runReadOnlyCall: async ({ data }: { data: Uint8Array }) => {
+      const hex = ethers.hexlify(data);
+      const decoded = iface.parseTransaction({ data: hex });
+      calls.push(decoded?.name ?? 'unknown');
+      if (decoded?.name === '_debtIndex') {
+        return { execResult: { returnValue: ethers.getBytes(abiCoder.encode(['uint256'], [2n])), executionGasUsed: 0n } } as Awaited<ReturnType<typeof origRun>>;
+      }
+      if (decoded?.name === 'debtOutstanding') {
+        const value = mode === 'empty' ? 0n : 50n;
+        return { execResult: { returnValue: ethers.getBytes(abiCoder.encode(['uint256', 'uint256', 'uint256'], [0n, 0n, value])), executionGasUsed: 0n } } as Awaited<ReturnType<typeof origRun>>;
+      }
+      if (decoded?.name === '_debts') {
+        const idx = BigInt(decoded.args[2] as bigint);
+        const amount = idx === 2n ? 0n : 50n;
+        return {
+          execResult: {
+            returnValue: ethers.getBytes(
+              abiCoder.encode(['bytes32', 'tuple(uint256 high, uint256 low)'], [creditor, { high: 0n, low: amount }]),
+            ),
+            executionGasUsed: 0n,
+          },
+        } as Awaited<ReturnType<typeof origRun>>;
+      }
+      return { execResult: { returnValue: new Uint8Array(), executionGasUsed: 100n } } as Awaited<ReturnType<typeof origRun>>;
+    },
+  });
+  expect(await vm.getDebts(creditor, 1)).toEqual([]);
+  expect(calls).not.toContain('activeDebts');
+  calls.length = 0;
+  mode = 'hole';
+  expect(await vm.getDebts(creditor, 1)).toEqual([{ creditor, amount: 50n }]);
+  expect(calls.filter(name => name === '_debts')).toHaveLength(2);
+
+  const ethersProvider = new BrowserVMEthersProvider(vm);
+  const bigNonZeroData = `0x${'ff'.repeat(1_000)}`;
+  const est = await ethersProvider.estimateGas({ to: `0x${'11'.repeat(20)}`, data: bigNonZeroData });
+  const expectedFloor = 21_000n + 1_000n * 40n;
+  expect(est).toBe((expectedFloor * 120n) / 100n + 10_000n);
+});

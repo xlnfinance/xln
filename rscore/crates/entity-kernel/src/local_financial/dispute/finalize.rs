@@ -272,6 +272,7 @@ fn admit_finalize<'a>(
     }
     let issues = readiness_issues(dispute.dispute_prepare.as_ref(), state.timestamp)?;
     if !issues.is_empty() {
+        schedule_deadline(state, counterparty, state.timestamp.saturating_add(1_000))?;
         return Ok(Err(format!(
             "⏳ disputeFinalize blocked until evidence is stable for {last4}: {}",
             issues.join("; ")
@@ -393,7 +394,10 @@ fn submit_time(
     Ok(if awaits_reveal && now < submit_at {
         wait_until_submit(format!("⏳ Finalization waits until {submit_at}"))
     } else if awaits_reveal && proof.uses_counter && !selected {
-        wait("⏳ Counter-proof must be locked on-chain before finalization".to_string())
+        SubmitTime::Wait {
+            reason: "⏳ Counter-proof must be locked on-chain before finalization".to_string(),
+            retry_at: Some(state.timestamp.saturating_add(1_000)),
+        }
     } else if timeout > 0 && now >= submit_at {
         SubmitTime::Ready((awaits_reveal || caller_is_starter || selected).then_some(submit_at))
     } else if selected && caller_is_starter && now >= timeout && now < submit_at {
@@ -534,7 +538,12 @@ pub(crate) fn apply_finalize(
             0 => u64::MAX,
             timeout => timeout.saturating_mul(1_000),
         };
-        schedule_deadline(state, counterparty, timeout.min(now + 1_000))?;
+        let trigger_at = if now >= timeout {
+            now.saturating_add(1_000)
+        } else {
+            timeout.min(now.saturating_add(1_000))
+        };
+        schedule_deadline(state, counterparty, trigger_at)?;
         status(
             events,
             format!(

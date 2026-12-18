@@ -38,6 +38,8 @@ impl HtlcTiming {
     }
 }
 
+/// Smallest timelock whose exclusive unix-second deadline `(t - 1) / 1000` is >= 1.
+const MIN_HTLC_TIMELOCK_MS: u64 = 1_001;
 /// JavaScript `Number.MAX_SAFE_INTEGER`, the TS UnixMs domain.
 const MAX_HTLC_TIMELOCK_MS: u64 = 9_007_199_254_740_991;
 
@@ -69,8 +71,15 @@ pub(crate) fn apply_lock(
         }));
     }
     // Parity target: validateHtlcLock (core/account/tx/handlers/htlc/lock.ts).
-    // The ProofBody deadline is a safe-integer unix second on the TS side, so
-    // a larger timelock is refused here instead of diverging at proof build.
+    // The ProofBody deadline is a positive safe-integer unix second on the TS side,
+    // so timelocks outside [1_001, MAX_SAFE_INTEGER] are refused before proof build.
+    let minimum = BigInt::from(MIN_HTLC_TIMELOCK_MS);
+    if tx.timelock < minimum {
+        return Ok(rejected(HtlcRejection::TimelockBelowMinimum {
+            timelock: tx.timelock.clone(),
+            minimum,
+        }));
+    }
     let maximum = BigInt::from(MAX_HTLC_TIMELOCK_MS);
     if tx.timelock > maximum {
         return Ok(rejected(HtlcRejection::TimelockOutOfRange {

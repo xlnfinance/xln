@@ -8,6 +8,8 @@ import {
 } from '../../../entity/state/persistent-collection-map';
 import { queueCrossJurisdictionSiblingDisputeFanout } from '../../../entity/tx/j-events-htlc';
 import { handleCrossJurisdictionForceSiblingDisputeEntityTx } from '../../../entity/tx/handlers/cross-j/force-sibling-dispute';
+import { handleMaterializeCrossJurisdictionClearEntityTx } from '../../../entity/tx/handlers/cross-j/clear';
+import { collectDerivedDeadlines } from '../../../entity/scheduler/derived-deadlines';
 import { createEmptyEnv } from '../../../runtime';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityInput } from '../../../entity/types';
@@ -374,5 +376,80 @@ describe('cross-j sibling dispute fanout', () => {
     expect(() => committedCrossJSourceResponseWindowMs(state, route)).toThrow(
       /CROSS_J_PREPARED_SOURCE_ACCOUNT_CLOCK_MISMATCH/,
     );
+  });
+
+  test('materializeCrossJurisdictionClear refuses to disclose binary while source Account is disputed', () => {
+    const parties = {
+      sourceUser: entity('81'),
+      sourceHub: entity('82'),
+      targetHub: entity('83'),
+      targetUser: entity('84'),
+      sourceSigner: addr('b1'),
+      targetSigner: addr('b2'),
+      sourceHubSigner: addr('b3'),
+      targetHubSigner: addr('b4'),
+    };
+    const env = createEmptyEnv('cross-j-disputed-clear');
+    const state = makeState(
+      parties.sourceHub,
+      parties.sourceHubSigner,
+      makeJurisdiction('Ethereum', 1, '11', '12'),
+      parties.sourceUser,
+    );
+    const route = baseRoute('disputed-clear-guard', parties);
+    route.status = 'clear_requested';
+    route.fillNumerator = 1n;
+    route.fillDenominator = 1n;
+    route.cumulativeFillRatio = 65_535;
+    route.sourcePull = {
+      pullId: 'pull-source-disputed',
+      tokenId: 1,
+      signedAmount: 100n,
+      deadline: 50_000,
+      fullHash: `0x${'11'.repeat(32)}`,
+      partialRoot: `0x${'22'.repeat(32)}`,
+      targetRole: false,
+    };
+    state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
+    const account = getTestAccountForWrite(state, parties.sourceUser);
+    account.status = 'disputed';
+    account.state.pulls = new Map([[route.sourcePull.pullId, {
+      pullId: route.sourcePull.pullId,
+      tokenId: 1,
+      amount: 100n,
+      claimedRatio: 0,
+      deadline: 50_000,
+      fullHash: route.sourcePull.fullHash,
+      partialRoot: route.sourcePull.partialRoot,
+      crossJurisdiction: {
+        orderId: route.orderId,
+        routeHash: route.routeHash ?? `0x${'00'.repeat(32)}`,
+        leg: 'source',
+      },
+      createdHeight: 1,
+      createdTimestamp: 1_000,
+    }]]);
+
+    const result = handleMaterializeCrossJurisdictionClearEntityTx(env, state, {
+      type: 'materializeCrossJurisdictionClear',
+      data: {
+        orderId: route.orderId,
+        proposerSignerId: parties.sourceHubSigner,
+        binary: `0x${'33'.repeat(32)}`,
+        proof: {
+          orderId: route.orderId,
+          routeHash: route.routeHash ?? `0x${'00'.repeat(32)}`,
+          binaryHash: `0x${'44'.repeat(32)}`,
+          fillRatio: 65_535,
+          cumulativeSourceAmount: 100n,
+          cumulativeTargetAmount: 100n,
+        },
+      },
+    });
+    expect(result.accountTxs).toEqual([]);
+    expect(result.outputs).toEqual([]);
+
+    const due = collectDerivedDeadlines(state, 50_000);
+    expect(due.some(item => item.type === 'cross_j_source_claim' && item.data.accountId === parties.sourceUser)).toBe(true);
   });
 });

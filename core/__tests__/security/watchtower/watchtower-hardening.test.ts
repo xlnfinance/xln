@@ -202,6 +202,7 @@ const buildActiveDisputeSweepFixture = async (opts: {
     }),
     contractFactory: async () => ({
       entityRegistry: async () => REGISTRY,
+      clauseEvaluator: async () => CLAUSE_EVALUATOR,
       _accounts: async () => ({
         nonce: 1n,
         disputeHash,
@@ -1170,5 +1171,49 @@ describe('Watchtower hardening', () => {
       await store.close();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('H9 post-T reveal-free proof with no registered counter is still rescued', async () => {
+    const towerWallet = Wallet.createRandom();
+    const fixture = await buildActiveDisputeSweepFixture({ towerWallet, appointmentSequence: 4 });
+    const baseProvider = fixture.providerFactory();
+    try {
+      const result = await runWatchtowerSweep(fixture.store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: () => ({
+          ...baseProvider,
+          getBlock: async (n: string | number) => ({
+            timestamp: Number(n) === 50 ? 1_700_000_130 : 1_700_000_000 + Number(n),
+            gasLimit: 60_000_000n,
+          }),
+        }),
+        contractFactory: fixture.contractFactory as never,
+        now: () => 1_700_000_200_000,
+      });
+      expect(result).toEqual({ scanned: 1, submitted: 1, skipped: 0, errors: 0 });
+      expect(fixture.getSubmitCalls()).toBe(1);
+    } finally {
+      await fixture.store.close();
+      rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  });
+
+  test('H10 readOnchainWatchtowerPairMinSequence parses ABI response and fails closed', async () => {
+    const { readOnchainWatchtowerPairMinSequence } = await import('../../../node/watchtower/min-sequence');
+    const okFetch: typeof fetch = Object.assign(
+      async () =>
+        new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: `0x${(7n).toString(16).padStart(64, '0')}` }), {
+          status: 200,
+        }),
+      fetch,
+    );
+    expect(await readOnchainWatchtowerPairMinSequence('http://127.0.0.1:8545', REGISTRY, WATCHED, COUNTER, okFetch)).toBe(7);
+    const badFetch: typeof fetch = Object.assign(
+      async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x00' }), { status: 200 }),
+      fetch,
+    );
+    await expect(
+      readOnchainWatchtowerPairMinSequence('http://127.0.0.1:8545', REGISTRY, WATCHED, COUNTER, badFetch),
+    ).rejects.toThrow('WATCHTOWER_PAIR_MIN_SEQUENCE_RESULT_INVALID');
   });
 });

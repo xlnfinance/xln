@@ -469,6 +469,38 @@ export const queueSourceHubClaimRegistrationsForAccount = (
   return claims;
 };
 
+/** Queue committed Source claims for an already-disputed Account whose pull deadline arrived. */
+export const queueSourceHubClaimRegistrationsForDisputedAccount = (
+  state: EntityState,
+  counterpartyId: string,
+  runtimeSeed: string | undefined,
+): SourceHubClaimRegistration[] => {
+  const self = String(state.entityId).toLowerCase();
+  const counterparty = counterpartyId.toLowerCase();
+  const routes = state.crossJurisdictionSwaps;
+  if (!routes) return [];
+  const routeIds = Array.from(routes.values())
+    .filter(route => (
+      !isCrossJurisdictionTerminalStatus(route.status)
+      && Boolean(route.sourcePull)
+      && route.source.counterpartyEntityId.toLowerCase() === self
+      && route.source.entityId.toLowerCase() === counterparty
+    ))
+    .map(route => route.orderId)
+    .sort(compareStableText);
+  const claims: SourceHubClaimRegistration[] = [];
+  for (const routeId of routeIds) {
+    const claim = queueSourceHubClaimRegistrationForRoute(
+      state,
+      routeId,
+      counterpartyId,
+      runtimeSeed,
+    );
+    if (claim) claims.push(claim);
+  }
+  return claims;
+};
+
 /**
  * The compact off-chain reveal encoding shared with the account close path:
  * 32-byte full secret for a 100% fill, otherwise 2-byte big-endian uint16

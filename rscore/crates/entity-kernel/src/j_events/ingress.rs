@@ -48,6 +48,7 @@ pub(super) struct JEventContext<'a> {
     pub(super) mutations: Vec<(String, AccountEnvelopeMutation)>,
     /// Outputs of the current event only: each event may ask for one broadcast.
     pub(super) outputs: Vec<LocalEntityOutput>,
+    pub(super) orderbook_deltas: Vec<crate::swapbook::SameJOutputDelta>,
     pub(super) events: Vec<EntityFrameEvent>,
 }
 
@@ -518,6 +519,65 @@ pub fn project_finalized_j_event_batch(
         reserve_updates,
         account_claims,
     })
+}
+
+fn retire_settled_ops(
+    state: &mut EntityStateSlice,
+    context: &mut JEventContext<'_>,
+    counterparty: &str,
+    settled_nonce: u64,
+    own_batch_will_ack: bool,
+) -> Result<(), EntityKernelError> {
+    if settled_nonce == 0 {
+        return Ok(());
+    }
+    let owner = hex_word(&state.entity_id, "J_EVENT_ACCOUNT_SETTLED_OWNER")?;
+    let peer = hex_word(counterparty, "J_EVENT_ACCOUNT_SETTLED_COUNTERPARTY")?;
+    let Some(j_state) = state.j_batch_state.as_mut() else {
+        return Ok(());
+    };
+    let mut removed_draft = 0;
+    for batch in std::iter::once(&mut j_state.batch).chain(&mut j_state.recovery_batches) {
+        removed_draft += crate::j_batch::scrub_settlement_ops_for_counterparty(
+            batch,
+            owner,
+            peer,
+            Some(settled_nonce),
+            false,
+            |_, _| {},
+        );
+    }
+    crate::j_batch::prune_empty_recovery_batches(j_state);
+    let mut removed_sent = 0;
+    if !own_batch_will_ack && let Some(sent) = j_state.sent_batch.as_ref() {
+        let mut remainder = sent.batch.clone();
+        removed_sent = crate::j_batch::scrub_settlement_ops_for_counterparty(
+            &mut remainder,
+            owner,
+            peer,
+            Some(settled_nonce),
+            false,
+            |_, _| {},
+        );
+        if removed_sent > 0 {
+            crate::j_batch::supersede_sent_batch(j_state, remainder)
+                .map_err(|error| invalid(error.to_string()))?;
+        }
+    }
+    if removed_sent > 0 {
+        queue_j_broadcast(state, &mut context.outputs)?;
+    }
+    let removed = removed_draft + removed_sent;
+    if removed > 0 {
+        push_status(
+            &mut context.events,
+            format!(
+                "🧹 Removed {removed} stale settlement op(s) for {} (<= nonce {settled_nonce})",
+                suffix(counterparty, 4)
+            ),
+        );
+    }
+    Ok(())
 }
 
 fn apply_reserve_event(
@@ -1040,6 +1100,7 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
         proposals: BTreeMap::new(),
         mutations: Vec::new(),
         outputs: Vec::new(),
+        orderbook_deltas: Vec::new(),
         events: Vec::new(),
     };
     for batch in validated {
@@ -1053,6 +1114,21 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
         for event in &events {
             adopt_mined_batch(state, event)?;
         }
+        let own_batch_will_ack = state
+            .j_batch_state
+            .as_ref()
+            .and_then(|j_state| j_state.sent_batch.as_ref())
+            .is_some_and(|sent| {
+                let owner_hex = state.entity_id.to_ascii_lowercase();
+                events.iter().any(|ev| match ev {
+                    JurisdictionEvent::HankoBatchProcessed(hbp) => {
+                        hbp.entity_id.as_hex() == owner_hex
+                            && hbp.nonce == sent.entity_nonce
+                            && hbp.batch_hash == sent.batch_hash
+                    }
+                    _ => false,
+                })
+            });
         for event in events {
             match &event {
                 JurisdictionEvent::FoundationBootstrapped(_)
@@ -1088,6 +1164,13 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
                     else {
                         continue;
                     };
+                    retire_settled_ops(
+                        state,
+                        &mut context,
+                        &counterparty,
+                        value.nonce,
+                        own_batch_will_ack,
+                    )?;
                     // The closed ACK lane could never drain such a claim.
                     if let Some(status) = context.frozen_status(&counterparty, active_accounts)? {
                         push_status(
@@ -1268,6 +1351,7 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
         account_envelope_mutations: context.mutations,
         queued_claims,
         routed_entity_outputs,
+        orderbook_deltas: context.orderbook_deltas,
         frame_events: context.events,
     })
 }

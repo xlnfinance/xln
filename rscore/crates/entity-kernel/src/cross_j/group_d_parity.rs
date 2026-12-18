@@ -782,6 +782,7 @@ fn late_clear_removes_the_live_remainder_before_reporting_the_source_claim() {
             None,
             &Default::default(),
             &Default::default(),
+            0,
         )
         .unwrap();
         let results = prepared
@@ -1024,6 +1025,7 @@ fn cross_quote_outside_same_j_anchor_uses_cross_admission() {
             None,
             &Default::default(),
             &Default::default(),
+            0,
         )
         .unwrap();
         let results = prepared

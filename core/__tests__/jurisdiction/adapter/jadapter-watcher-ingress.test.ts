@@ -2258,3 +2258,65 @@ test('wallet snapshots reject present non-array collections', async () => {
     }
   }
 });
+
+test('H12 manual event ingress preserves disputeFinalizationEvidence', () => {
+  const env = createEmptyEnv('manual-finalization-evidence');
+  const entityId = `0x${'11'.repeat(32)}`;
+  const counterentity = `0x${'22'.repeat(32)}`;
+  const signerId = '1';
+  const depository = `0x${'33'.repeat(20)}`;
+  const jurisdiction = makeJurisdiction('j1', 31_337, depository);
+  const jReplica = makeJReplica('j1', 1n, depository, 31_337, jurisdiction.entityRegistryAddress);
+  env.state.jReplicas.set('j1', jReplica);
+  const replica = makeReplica(entityId, signerId, true);
+  replica.state.config.jurisdiction = jurisdiction;
+  env.state.eReplicas.set(`${entityId}:${signerId}`, replica);
+  const finalProofbody = {
+    watchSeed: `0x${'44'.repeat(32)}`,
+    leftResponseSeconds: 10,
+    rightResponseSeconds: 10,
+    offdeltas: [encodeInt512(5n)],
+    tokenIds: [1n],
+    transformers: [],
+  };
+  const bodyHash = keccak256(AbiCoder.defaultAbiCoder().encode([PROOF_BODY_ABI], [finalProofbody]));
+  const evidence = {
+    sender: entityId,
+    counterentity,
+    initialNonce: '1',
+    finalNonce: '2',
+    initialProofbodyHash: bodyHash,
+    finalProofbodyHash: bodyHash,
+    proposerIsLeft: true,
+    leftArguments: '0x',
+    rightArguments: '0x',
+    startedByLeft: true,
+    sig: '0x01',
+  };
+  const input = buildJEventsRuntimeInput(
+    env,
+    [
+      {
+        name: 'DisputeFinalized',
+        args: {
+          sender: entityId,
+          counterentity,
+          initialNonce: 1n,
+          initialProofbodyHash: bodyHash,
+          finalProofbodyHash: bodyHash,
+          finalizationEvidenceHash: `0x${'66'.repeat(32)}`,
+          finalProofbody,
+        },
+        blockNumber: 5,
+        blockHash: `0x${'44'.repeat(32)}`,
+        transactionHash: `0x${'55'.repeat(32)}`,
+        logIndex: 0,
+        disputeFinalizationEvidence: evidence,
+      },
+    ],
+    'manual-test',
+    jReplica,
+  );
+  const rangeTx = input?.runtimeTxs.find(tx => tx.type === 'observeJRange');
+  expect(rangeTx?.data.blocks[0]?.disputeFinalizationEvidence).toEqual([evidence]);
+});

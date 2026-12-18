@@ -289,7 +289,7 @@ impl AccountEnvelopeMutation {
                 view.post_settlement_dispute = None;
                 view.settlement_workspace = false;
                 view.queued_settlement = false;
-                view.lending_claim_ids.clear();
+                view.lending_claims.clear();
                 view.payment_hashlocks.clear();
                 view.pull_ids.clear();
                 view.pull_count = 0;

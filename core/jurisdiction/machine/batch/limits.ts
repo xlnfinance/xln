@@ -136,6 +136,29 @@ const assertOrderedProofTokens = (proofbody: ProofBodyStruct, context: string): 
   }
 };
 
+const assertTransformerAllowancesValid = (proofbody: ProofBodyStruct, context: string): void => {
+  const tokenCount = proofbody.tokenIds.length;
+  for (let i = 0; i < proofbody.transformers.length; i += 1) {
+    const transformer = proofbody.transformers[i];
+    if (!transformer) continue;
+    const seenIndices = new Set<number>();
+    for (const allowance of transformer.allowances) {
+      const raw = allowance.deltaIndex;
+      const idx = Number(raw);
+      const outOfRange = typeof raw === 'bigint'
+        ? raw < 0n || raw >= BigInt(tokenCount)
+        : !Number.isInteger(idx) || idx < 0 || idx >= tokenCount;
+      if (outOfRange) {
+        throw new Error(`J_DISPUTE_PROOFBODY_ALLOWANCE_INDEX_INVALID:${context}:${i}:${String(raw)}`);
+      }
+      if (seenIndices.has(idx)) {
+        throw new Error(`J_DISPUTE_PROOFBODY_ALLOWANCE_INDEX_DUPLICATE:${context}:${i}:${idx}`);
+      }
+      seenIndices.add(idx);
+    }
+  }
+};
+
 export const assertDisputeProofBodyWithinContractLimits = (
   proofbody: ProofBodyStruct,
   context: string,
@@ -151,6 +174,7 @@ export const assertDisputeProofBodyWithinContractLimits = (
     throw new Error(`J_DISPUTE_PROOFBODY_TRANSFORMER_LIMIT:${context}:${proofbody.transformers.length}`);
   }
   assertOrderedProofTokens(proofbody, context);
+  assertTransformerAllowancesValid(proofbody, context);
   const encoded = encodedProofBody ?? ethers.AbiCoder.defaultAbiCoder().encode([PROOF_BODY_PARAM], [proofbody]);
   const size = encodedHexBytes(encoded, `${context}.proofbody`);
   if (size > J_BATCH_CONTRACT_LIMITS.maxDisputeProofBodyBytes) {

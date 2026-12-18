@@ -1389,6 +1389,7 @@ pub(crate) fn prepare_orderbook_stage(
             anchored_tokens.as_ref(),
             capacity,
             debits,
+            result.state.timestamp,
         )?)
     } else {
         None

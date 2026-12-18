@@ -22,11 +22,13 @@ use crate::j_batch::{
     proof_body_hash, scrub_counter_disputes_for_active_start,
     scrub_counter_disputes_for_counterparty, scrub_counter_disputes_superseded_by_observed,
     scrub_dispute_finalizations_for_counterparty, scrub_dispute_starts_for_counterparty,
-    scrub_source_registrations_for_counterparty, supersede_sent_batch,
+    scrub_settlement_ops_for_counterparty, scrub_source_registrations_for_counterparty,
+    supersede_sent_batch,
 };
 use crate::local_financial::{
-    ActiveDispute, assert_counter_identity, outranking_counter, proof_digest,
-    refresh_dispute_secret_arguments, revealed_secrets, select_final_proof, submit_at,
+    ActiveDispute, assert_counter_identity, known_payment_reveal_secrets, outranking_counter,
+    proof_digest, refresh_dispute_secret_arguments, revealed_secrets, select_final_proof,
+    started_exit_swap_arguments, submit_at,
 };
 use crate::paybook::PaybookChanges;
 use crate::{
@@ -134,7 +136,7 @@ impl RetiredOps {
 fn retire_ops(
     state: &mut EntityStateSlice,
     keep_sent: bool,
-    scrub: impl Fn(&mut JBatch, bool) -> Result<usize, JBatchError>,
+    mut scrub: impl FnMut(&mut JBatch, bool) -> Result<usize, JBatchError>,
 ) -> Result<RetiredOps, EntityKernelError> {
     let mut retired = RetiredOps::default();
     let Some(j_state) = state.j_batch_state.as_mut() else {
@@ -460,13 +462,15 @@ fn queue_started_proposal_exit(
     let other_arguments = if we_are_starter {
         Vec::new()
     } else {
+        let evaluator = clause_evaluator(view)?;
+        let swap_args = started_exit_swap_arguments(body, view, evaluator)?;
         refresh_dispute_secret_arguments(
             body,
-            &[],
+            &swap_args,
             state,
             &PaybookChanges::default(),
             counterparty,
-            clause_evaluator(view)?,
+            evaluator,
         )?
     };
     let (nonce, proposer_is_left) = active.initial_rank;
@@ -567,6 +571,17 @@ pub(super) fn apply_dispute_started(
         &view,
         block_number,
     )?;
+    queue_known_payment_reveals(state, context, &counterparty, &body, clause_evaluator(&view)?)?;
+    if !we_are_starter {
+        crate::local_financial::remove_resting_orders(
+            state,
+            &counterparty,
+            &view,
+            &mut context.outputs,
+            &mut context.events,
+            &mut context.orderbook_deltas,
+        )?;
+    }
     if answer != CounterAnswer::Queued {
         if !we_are_starter {
             let current = value.field("crossJurisdictionRecovery");
@@ -606,6 +621,43 @@ pub(super) fn apply_dispute_started(
     arm_dispute_deadline(state, &counterparty, if we_are_starter { 1 } else { 5_000 })
 }
 
+fn queue_known_payment_reveals(
+    state: &mut EntityStateSlice,
+    context: &mut JEventContext<'_>,
+    counterparty: &str,
+    body: &ProofBody,
+    evaluator: [u8; 20],
+) -> Result<(), EntityKernelError> {
+    let secrets = known_payment_reveal_secrets(
+        body,
+        state,
+        context.paybook,
+        counterparty,
+        evaluator,
+        state.timestamp / 1_000,
+    )?;
+    if secrets.is_empty() {
+        return Ok(());
+    }
+    let j_state = state.j_batch_state.get_or_insert_with(Default::default);
+    let before = j_state.batch.reveal_secrets.len();
+    for secret in secrets {
+        j_state.add_secret_reveal(evaluator, secret);
+    }
+    let added = j_state.batch.reveal_secrets.len() - before;
+    if added > 0 {
+        queue_j_broadcast(state, &mut context.outputs)?;
+        push_status(
+            &mut context.events,
+            format!(
+                "🔓 Queued {added} immediate payment reveal(s) for disputed {}",
+                suffix(counterparty, 4)
+            ),
+        );
+    }
+    Ok(())
+}
+
 fn retire_started_ops(
     state: &mut EntityStateSlice,
     context: &mut JEventContext<'_>,
@@ -613,6 +665,7 @@ fn retire_started_ops(
     initial_hash: [u8; 32],
     we_are_starter: bool,
 ) -> Result<usize, EntityKernelError> {
+    let owner = hex_word(&state.entity_id, "J_EVENT_DISPUTE_OWNER")?;
     let peer = hex_word(counterparty, "J_EVENT_DISPUTE_COUNTERPARTY")?;
     // Our own matching batch waits for HankoBatchProcessed; any other start of
     // this Account now fails E6.
@@ -627,10 +680,29 @@ fn retire_started_ops(
                     .iter()
                     .any(|row| row.counterentity == peer && row.proofbody_hash == initial_hash)
             });
+    let known_accounts = state.known_accounts.clone();
+    let mut dropped_deposits = Vec::new();
     let retired = retire_ops(state, is_our_start, |batch, _| {
         Ok(scrub_dispute_starts_for_counterparty(batch, &peer)
-            + scrub_counter_disputes_for_active_start(batch, &peer, &initial_hash))
+            + scrub_counter_disputes_for_active_start(batch, &peer, &initial_hash)
+            + scrub_settlement_ops_for_counterparty(
+                batch,
+                owner,
+                peer,
+                None,
+                true,
+                |entity, token_id| {
+                    let account = prefixed_hex(&entity);
+                    if known_accounts.contains(&account) {
+                        dropped_deposits.push((account, token_id));
+                    }
+                },
+            ))
     })?;
+    for (account, token_id) in dropped_deposits {
+        let (acc, mutation) = crate::j_batch::recovery::release_submitted(account, token_id);
+        context.mutate(&acc, mutation);
+    }
     if retired.total() > 0 {
         push_status(
             &mut context.events,
@@ -783,6 +855,7 @@ pub(super) fn apply_counter_dispute_registered(
         &view,
         block_number,
     )?;
+    queue_known_payment_reveals(state, context, &counterparty, &body, clause_evaluator(&view)?)?;
     queue_source_claims(state, context, &counterparty, &body, &view)?;
     let peer = hex_word(&counterparty, "COUNTER_DISPUTE_COUNTERPARTY")?;
     let retired = retire_ops(state, false, |batch, sealed| {
@@ -798,9 +871,9 @@ pub(super) fn apply_counter_dispute_registered(
     if retired.sent > 0 {
         queue_j_broadcast(state, &mut context.outputs)?;
     }
+    // Always re-arm so a registered counter-proof schedules follow-up even when nothing was retired.
+    arm_dispute_deadline(state, &counterparty, 1)?;
     if retired.total() > 0 {
-        // The previous deadline may have fired and queued the very close we just retired.
-        arm_dispute_deadline(state, &counterparty, 1)?;
         push_status(
             &mut context.events,
             format!(
@@ -928,7 +1001,12 @@ pub(super) fn apply_dispute_finalized(
     // finality. The emitted status order is protocol-visible in EntityFrame;
     // moving this below finality changes the frame hash even when state agrees.
     sync_j_batch_nonce(state, &event.sender, event.batch_nonce, &mut context.events)?;
-    crate::lendbook::servicing::retire_disputed(state, &counterparty, &view.lending_claim_ids)?;
+    crate::lendbook::servicing::retire_disputed(
+        state,
+        &counterparty,
+        view.owner_is_left,
+        &view.lending_claims,
+    )?;
     let arguments = |value: &str| {
         xln_rscore_protocol::hex_util::decode_hex_bytes_ascii(value).unwrap_or_default()
     };
@@ -974,7 +1052,14 @@ pub(super) fn apply_dispute_finalized(
         &view,
         &mut context.events,
     )?;
-    retire_finalized_ops(state, context, &counterparty, event, we_are_finalizer)
+    retire_finalized_ops(
+        state,
+        context,
+        &counterparty,
+        event,
+        we_are_finalizer,
+        view.j_nonce.max(event_j_nonce),
+    )
 }
 
 /// A settlement drafted or signed before the dispute cannot be used after it.
@@ -1009,7 +1094,9 @@ fn retire_finalized_ops(
     counterparty: &str,
     event: &DisputeFinalizedEvent,
     we_are_finalizer: bool,
+    post_epoch_nonce: u64,
 ) -> Result<(), EntityKernelError> {
+    let owner = hex_word(&state.entity_id, "J_EVENT_DISPUTE_OWNER")?;
     let peer = hex_word(counterparty, "J_EVENT_DISPUTE_COUNTERPARTY")?;
     let initial_hash = hex_word(
         &event.initial_proofbody_hash,
@@ -1020,7 +1107,15 @@ fn retire_finalized_ops(
     let retired = retire_ops(state, own_batch_will_ack, |batch, _| {
         Ok(scrub_dispute_finalizations_for_counterparty(batch, &peer)
             + scrub_counter_disputes_for_counterparty(batch, &peer)
-            + scrub_source_registrations_for_counterparty(batch, &peer))
+            + scrub_source_registrations_for_counterparty(batch, &peer)
+            + scrub_settlement_ops_for_counterparty(
+                batch,
+                owner,
+                peer,
+                Some(post_epoch_nonce),
+                false,
+                |_, _| {},
+            ))
     })?;
     if retired.total() == 0 {
         return Ok(());

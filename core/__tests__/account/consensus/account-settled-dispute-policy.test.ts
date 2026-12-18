@@ -20,6 +20,7 @@ import {
   openWritableEntityAccounts,
 } from '../../helpers/cross-j';
 import { getEntityAccountForWrite } from '../../../entity/state/persistent-account-map';
+import { initJBatch } from '../../../jurisdiction/machine/batch';
 
 test('persisted dispute preparation suppresses unbounded settlement claims without losing reserve finality', () => {
   const env = createEmptyEnv('account-settled-dispute-policy');
@@ -151,4 +152,97 @@ test('one certified AccountSettled then DisputeStarted range cannot requeue a te
   expect(result.accountTxs).toHaveLength(1);
   expect(result.accountTxs.filter(() => !shouldSuppressReturnedAccountTx(finalized))).toEqual([]);
   expect(result.newState.reserves.get(1)).toBe(9n);
+});
+
+test('AccountSettled supersedes invalidated sentBatch settlement ops unless own batch will ack', () => {
+  const setup = () => {
+    const env = createEmptyEnv('account-settled-supersede');
+    env.quietRuntimeLogs = true;
+    const jurisdiction = makeJurisdiction('settled-supersede-j', 31_337, 'd3', 'e3');
+    installJurisdictions(env, jurisdiction);
+    const signerId = registerTestSigner(env, 'account-settled-supersede');
+    const entityId = entity('14');
+    const counterpartyId = entity('24');
+    const state = makeState(entityId, signerId, jurisdiction, counterpartyId);
+    openWritableEntityAccounts(state);
+    const account = getEntityAccountForWrite(state.accounts, counterpartyId)!;
+    const jBatchState = initJBatch();
+    jBatchState.sentBatch = {
+      batch: {
+        ...jBatchState.batch,
+        collateralToReserve: [{
+          counterparty: counterpartyId,
+          tokenId: 1,
+          amount: 10n,
+          nonce: 5,
+          sig: '0x',
+        }],
+        reserveToReserve: [{
+          receivingEntity: entity('25'),
+          tokenId: 1,
+          amount: 1n,
+        }],
+      },
+      batchHash: secret('aa'),
+      encodedBatch: '0x',
+      entityNonce: 2,
+      firstSubmittedAt: 1,
+      lastSubmittedAt: 1,
+      submitAttempts: 1,
+    };
+    state.jBatchState = jBatchState;
+    const event: JurisdictionEvent = {
+      blockNumber: 1,
+      blockHash: secret('81'),
+      transactionHash: secret('82'),
+      logIndex: 0,
+      type: 'AccountSettled',
+      data: {
+        leftEntity: account.state.leftEntity,
+        rightEntity: account.state.rightEntity,
+        tokenId: 1,
+        leftReserve: '10',
+        rightReserve: '0',
+        collateral: '10',
+        ondelta: '0',
+        nonce: 5,
+      },
+    };
+    const outputs: FinalizedJEventContext['outputs'] = [];
+    return { env, state, event, outputs };
+  };
+
+  const competing = setup();
+  applyAccountSettledJEvent({
+    entityState: competing.state,
+    newState: competing.state,
+    event: competing.event,
+    env: competing.env,
+    accountConsensusContext: createAccountConsensusContext(competing.env),
+    blockNumber: 1,
+    transactionHash: competing.event.transactionHash!,
+    accountTxs: [],
+    outputs: competing.outputs,
+    dirtyAccounts: new Set(),
+  }, [], false);
+  expect(competing.state.jBatchState?.sentBatch).toBeUndefined();
+  expect(competing.state.jBatchState?.recoveryBatches?.[0]?.reserveToReserve).toHaveLength(1);
+  expect(competing.state.jBatchState?.recoveryBatches?.[0]?.collateralToReserve ?? []).toEqual([]);
+  expect(competing.outputs.some(out => out.entityTxs.some(tx => tx.type === 'j_broadcast'))).toBe(true);
+
+  const acked = setup();
+  applyAccountSettledJEvent({
+    entityState: acked.state,
+    newState: acked.state,
+    event: acked.event,
+    env: acked.env,
+    accountConsensusContext: createAccountConsensusContext(acked.env),
+    blockNumber: 1,
+    transactionHash: acked.event.transactionHash!,
+    accountTxs: [],
+    outputs: acked.outputs,
+    dirtyAccounts: new Set(),
+  }, [], true);
+  expect(acked.state.jBatchState?.sentBatch).toBeDefined();
+  expect(acked.outputs).toEqual([]);
 });

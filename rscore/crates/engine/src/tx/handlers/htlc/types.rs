@@ -209,6 +209,10 @@ pub enum HtlcRejection {
     TimelockExpired {
         timelock: BigInt,
     },
+    TimelockBelowMinimum {
+        timelock: BigInt,
+        minimum: BigInt,
+    },
     TimelockOutOfRange {
         timelock: BigInt,
         maximum: BigInt,
@@ -266,6 +270,9 @@ impl HtlcRejection {
             Self::LockExists { lock_id } => format!("Lock {lock_id} already exists"),
             Self::TimelockExpired { timelock } => {
                 format!("Timelock {timelock} already expired (timestamp)")
+            }
+            Self::TimelockBelowMinimum { timelock, minimum } => {
+                format!("Timelock {timelock} below minimum {minimum}")
             }
             Self::TimelockOutOfRange { timelock, maximum } => {
                 format!("Timelock {timelock} exceeds maximum {maximum}")

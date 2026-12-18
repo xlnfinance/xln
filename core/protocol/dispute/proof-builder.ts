@@ -235,17 +235,36 @@ const buildProofPulls = (account: Pick<AccountReplica, 'state'>, deltaIndex: Rea
     targetRole: pull.crossJurisdiction?.leg === 'target',
   }));
 
-const buildSubcontractTransformers = (account: Pick<AccountReplica, 'state'>): RuntimeTransformerClause[] =>
-  Array.from(account.state.subcontracts ?? [])
+const buildSubcontractTransformers = (
+  account: Pick<AccountReplica, 'state'>,
+  tokenCount: number,
+  clauseEvaluatorAddress: string,
+): RuntimeTransformerClause[] => {
+  const evaluatorLower = clauseEvaluatorAddress.toLowerCase();
+  return Array.from(account.state.subcontracts ?? [])
     .sort(([left], [right]) => compareStableText(left, right))
     .flatMap(([subcontractId, subcontract]) => {
       if ('kind' in subcontract) return [];
       const transformerAddress = requireContractAddress(`subcontract_${subcontractId}`, subcontract.transformerAddress);
+      if (transformerAddress.toLowerCase() === evaluatorLower) {
+        throw new Error(`SUBCONTRACT_TRANSFORMER_COLLIDES_WITH_EVALUATOR:${subcontractId}:${transformerAddress}`);
+      }
       if (!ethers.isHexString(subcontract.encodedBatch)) {
         throw new Error(`SUBCONTRACT_ENCODED_BATCH_INVALID:${subcontractId}`);
       }
+      const seenIndices = new Set<number>();
       const allowances = subcontract.allowances
-        .map(allowance => ({ ...allowance }))
+        .map(allowance => {
+          const idx = allowance.deltaIndex;
+          if (!Number.isInteger(idx) || idx < 0 || idx >= tokenCount) {
+            throw new Error(`SUBCONTRACT_ALLOWANCE_INDEX_OUT_OF_RANGE:${subcontractId}:${String(idx)}`);
+          }
+          if (seenIndices.has(idx)) {
+            throw new Error(`SUBCONTRACT_ALLOWANCE_INDEX_DUPLICATE:${subcontractId}:${idx}`);
+          }
+          seenIndices.add(idx);
+          return { ...allowance };
+        })
         .sort((left, right) => left.deltaIndex - right.deltaIndex);
       return {
         transformerAddress,
@@ -253,6 +272,7 @@ const buildSubcontractTransformers = (account: Pick<AccountReplica, 'state'>): R
         allowances,
       };
     });
+};
 
 const buildProofTermLoans = (account: Pick<AccountReplica, 'state'>, deltaIndex: ReadonlyMap<number, number>): RuntimeTermLoan[] =>
   sortTransformerEntries((account.state.subcontracts ?? new Map()).entries()).flatMap(([id, claim]) => {
@@ -526,8 +546,9 @@ const buildProofTransformers = (
   deltaIndex: ReadonlyMap<number, number>,
   clauseEvaluatorAddress: string,
 ): RuntimeTransformerClause[] => {
+  const tokenCount = deltaIndex.size;
   const batches = buildCanonicalProofBatches(account, deltaIndex);
-  if (batches.length === 0) return buildSubcontractTransformers(account);
+  if (batches.length === 0) return buildSubcontractTransformers(account, tokenCount, clauseEvaluatorAddress);
   const transformerAddress = requireContractAddress('clause_evaluator', clauseEvaluatorAddress);
   // ClauseEvaluator executes clauses sequentially. The canonical order
   // payment→swap→pull→savings preserves every obligation and its order. Each
@@ -540,7 +561,7 @@ const buildProofTransformers = (
     batch,
     allowances: buildTransformerAllowances(batch),
   }));
-  return [...batchTransformers, ...buildSubcontractTransformers(account)];
+  return [...batchTransformers, ...buildSubcontractTransformers(account, tokenCount, clauseEvaluatorAddress)];
 };
 
 /**

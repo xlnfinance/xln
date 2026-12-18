@@ -79,6 +79,11 @@ export type LastResortEntityContext = {
    * dispute without waiting for a new proof nonce.
    */
   watchtowerMinSequence?: number;
+  /**
+   * Optional on-chain `watchtowerPairMinSequence[entity][counterparty]` floors
+   * keyed by lowercase counterparty entity id.
+   */
+  watchtowerPairMinSequences?: Readonly<Record<string, number>>;
   /** Optional extra local derivation indices owned by this wallet for M-of-N board signing. */
   additionalSignerDerivationIndices?: readonly number[];
   /** Optional pre-collected M-of-N Hanko authorizing this counter-dispute appointment. */
@@ -174,7 +179,12 @@ const buildLastResortPayload = async (
     entity.watchtowerMinSequence !== undefined && Number.isSafeInteger(entity.watchtowerMinSequence)
       ? Math.max(0, entity.watchtowerMinSequence)
       : 0;
-  const appointmentSequence = Math.max(claim.proofNonce, minSequence);
+  const rawPairMin = entity.watchtowerPairMinSequences?.[claim.counterpartyId.toLowerCase()];
+  const pairMinSequence =
+    rawPairMin !== undefined && Number.isSafeInteger(rawPairMin)
+      ? Math.max(0, rawPairMin)
+      : 0;
+  const appointmentSequence = Math.max(claim.proofNonce, minSequence, pairMinSequence);
   const ownerAuthorizationHash = computeWatchtowerCounterDisputeAuthorizationHash(
     entity.chainId,
     entity.depositoryAddress,
@@ -391,4 +401,4 @@ export async function buildDelayedLastResortAppointments(
   return { uploads: [...uploads.values()], failures };
 }
 
-export { readOnchainWatchtowerMinSequence } from './min-sequence';
+export { readOnchainWatchtowerMinSequence, readOnchainWatchtowerPairMinSequence } from './min-sequence';

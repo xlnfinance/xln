@@ -6,7 +6,9 @@ import {
   wrapTransformerArgs,
   type SwapFillArg,
 } from '../protocol/dispute/arguments';
+import { sanitizeOptionalDisputeArgument } from '../jurisdiction/machine/batch';
 import { collectKnownDisputeSecretsForHashlocks } from './dispute-arguments';
+import type { AccountReplica, SwapOffer } from '../types/account';
 import type { PaybookEntry } from './types';
 
 const coder = ethers.AbiCoder.defaultAbiCoder();
@@ -42,5 +44,128 @@ export const refreshDisputeSecretArguments = (
     changed = true;
     return encodeClauseEvaluatorArgs(swapFills, secrets);
   });
-  return changed ? wrapTransformerArgs(clauses) : existing;
+  return changed
+    ? sanitizeOptionalDisputeArgument(wrapTransformerArgs(clauses), 'dispute.refresh.secrets').value
+    : existing;
+};
+
+export type PreFreezeSwapCandidate = Readonly<{
+  offer: SwapOffer;
+  fill: SwapFillArg;
+}>;
+
+const MAX_FILL_RATIO = 65_535;
+const ZERO_FILL: SwapFillArg = { give: 0n, want: 0n };
+
+/** Capture pre-freeze `swap_resolve` fills from `pendingFrame` and `mempool` before dispute freeze deletes `pendingFrame`. */
+export const capturePreFreezeSwapFills = (
+  account: AccountReplica,
+  callerIsLeft: boolean,
+): PreFreezeSwapCandidate[] => {
+  const fills = new Map<string, SwapFillArg>();
+  const offers = account.state.swapOffers ?? new Map<string, SwapOffer>();
+  for (const tx of [...(account.pendingFrame?.accountTxs ?? []), ...(account.mempool ?? [])]) {
+    if (tx.type !== 'swap_resolve') continue;
+    const offerId = tx.data.offerId;
+    if (fills.has(offerId)) continue;
+    const offer = offers.get(offerId);
+    if (!offer || offer.crossJurisdiction || offer.makerIsLeft === callerIsLeft) continue;
+    const maxGive = offer.quantizedGive ?? offer.giveAmount;
+    const maxWant = offer.quantizedWant ?? offer.wantAmount;
+    const { executionGiveAmount, executionWantAmount, fillRatio } = tx.data;
+    if (executionGiveAmount !== undefined && executionWantAmount !== undefined) {
+      if (executionGiveAmount <= 0n || executionWantAmount <= 0n || executionGiveAmount > maxGive) continue;
+      fills.set(offerId, { give: executionGiveAmount, want: executionWantAmount > maxWant ? maxWant : executionWantAmount });
+      continue;
+    }
+    if (!Number.isSafeInteger(fillRatio) || fillRatio <= 0 || fillRatio > MAX_FILL_RATIO) continue;
+    const ratio = BigInt(fillRatio);
+    const full = BigInt(MAX_FILL_RATIO);
+    const give = (maxGive * ratio) / full;
+    const want = (maxWant * ratio + full - 1n) / full;
+    if (give > 0n && want > 0n) fills.set(offerId, { give, want });
+  }
+  return Array.from(offers.values())
+    .filter(offer => !offer.crossJurisdiction && offer.makerIsLeft !== callerIsLeft)
+    .sort((left, right) => (left.offerId < right.offerId ? -1 : left.offerId > right.offerId ? 1 : 0))
+    .map(offer => ({ offer, fill: fills.get(offer.offerId) ?? ZERO_FILL }));
+};
+
+/** Match pre-freeze `swap_resolve` fills against `body`'s open counterparty-owned `Swap` clauses. */
+export const buildStartedExitSwapArguments = (
+  body: ProofBodyStruct,
+  clauseEvaluator: string,
+  callerIsLeft: boolean,
+  candidates: readonly PreFreezeSwapCandidate[],
+): string => {
+  if (!candidates.some(item => item.fill.give > 0n && item.fill.want > 0n)) return '0x';
+  const used = candidates.map(() => false);
+  const evaluator = clauseEvaluator.toLowerCase();
+  let hasNonZero = false;
+  const clauses = body.transformers.map(clause => {
+    if (String(clause.transformerAddress).toLowerCase() !== evaluator) return '0x';
+    const batch = coder.decode([batchType], clause.encodedBatch)[0];
+    const swaps = Array.from(batch.swap as readonly {
+      flags: bigint | number;
+      addDeltaIndex: bigint;
+      addAmount: bigint;
+      subDeltaIndex: bigint;
+      subAmount: bigint;
+    }[]);
+    const ownFills: SwapFillArg[] = [];
+    for (const swap of swaps) {
+      const ownerIsLeft = (Number(swap.flags) & 1) !== 0;
+      if (ownerIsLeft === callerIsLeft) continue;
+      const giveToken = body.tokenIds[Number(swap.addDeltaIndex)];
+      const wantToken = body.tokenIds[Number(swap.subDeltaIndex)];
+      const giveAmount = BigInt(swap.addAmount);
+      const wantAmount = BigInt(swap.subAmount);
+      const matchIndex = candidates.findIndex((item, index) => (
+        !used[index]
+        && giveToken !== undefined && wantToken !== undefined
+        && item.offer.giveTokenId === Number(giveToken)
+        && item.offer.wantTokenId === Number(wantToken)
+        && item.offer.giveAmount === giveAmount
+        && item.offer.wantAmount === wantAmount
+      ));
+      if (matchIndex >= 0) {
+        used[matchIndex] = true;
+        const matched = candidates[matchIndex];
+        const fill = matched ? matched.fill : ZERO_FILL;
+        if (fill.give > 0n && fill.want > 0n) hasNonZero = true;
+        ownFills.push(fill);
+      } else {
+        ownFills.push(ZERO_FILL);
+      }
+    }
+    return encodeClauseEvaluatorArgs(ownFills, []);
+  });
+  return hasNonZero
+    ? sanitizeOptionalDisputeArgument(wrapTransformerArgs(clauses), 'dispute.started_exit.swaps').value
+    : '0x';
+};
+
+/** Preimages known for unrevealed `Payment` hashlocks in `body` whose on-chain reveal window is still open. */
+export const collectKnownProofBodyPaymentRevealSecrets = (
+  body: ProofBodyStruct,
+  readEntry: (hashlock: string) => PaybookEntry | undefined,
+  counterparty: string,
+  clauseEvaluator: string,
+  nowSec: number,
+): string[] => {
+  const evaluator = clauseEvaluator.toLowerCase();
+  const hashlocks: string[] = [];
+  const now = BigInt(Math.max(0, Math.floor(nowSec)));
+  for (const clause of body.transformers) {
+    if (String(clause.transformerAddress).toLowerCase() !== evaluator) continue;
+    const batch = coder.decode([batchType], clause.encodedBatch)[0];
+    const payments = Array.from(batch.payment as readonly { revealedUntilTimestamp: bigint; hash: string }[]);
+    for (const payment of payments) {
+      if (BigInt(payment.revealedUntilTimestamp) < now) continue;
+      const hashlock = payment.hash.toLowerCase();
+      const entry = readEntry(hashlock);
+      if (entry && !entry.revealedOnChain) hashlocks.push(hashlock);
+    }
+  }
+  return hashlocks.length === 0 ? [] : collectKnownDisputeSecretsForHashlocks(hashlocks, readEntry, counterparty);
 };

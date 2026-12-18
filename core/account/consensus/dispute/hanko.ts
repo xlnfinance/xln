@@ -235,6 +235,7 @@ export const getDisputeHankoRequirementError = (
   jNonce: number,
   disputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
   localIssuedProof?: LocalIssuedDisputeProof,
+  previousCounterpartyProofProposerIsLeft?: boolean | undefined,
 ): string | undefined => {
   if (!expectedProofBodyHash) {
     return disputeHanko ? 'DISPUTE_HANKO_UNEXPECTED_WITHOUT_LOCAL_PROOF' : undefined;
@@ -248,6 +249,15 @@ export const getDisputeHankoRequirementError = (
     && disputeHanko.nonce < previousCounterpartyProofNonce
   ) {
     return `DISPUTE_HANKO_NONCE_REGRESSION: received=${disputeHanko.nonce} previous=${previousCounterpartyProofNonce}`;
+  }
+  if (
+    disputeHanko
+    && previousCounterpartyProofNonce !== undefined
+    && disputeHanko.nonce === previousCounterpartyProofNonce
+    && previousCounterpartyProofProposerIsLeft === true
+    && !disputeHanko.proposerIsLeft
+  ) {
+    return `DISPUTE_HANKO_NONCE_REGRESSION: received=(${disputeHanko.nonce},${String(disputeHanko.proposerIsLeft)}) previous=(${previousCounterpartyProofNonce},${String(previousCounterpartyProofProposerIsLeft)})`;
   }
   if (
     disputeHanko

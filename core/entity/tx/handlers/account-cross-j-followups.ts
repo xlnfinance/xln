@@ -546,6 +546,15 @@ export const applySourceHubCrossJurisdictionFillProgress = (
   if (resolveLocalBookOwner(newState, route).isCurrent) {
     removeOrRouteCrossJurisdictionBookOrder(env, newState, route, outputs, 'fill_closed', storageChanges);
   }
+  const sourceAccountId = findAccountKey(newState, route.source.entityId);
+  const sourceAccount = sourceAccountId ? newState.accounts.get(sourceAccountId) : undefined;
+  if (sourceAccount && (sourceAccount.status ?? 'active') !== 'active') {
+    addMessage(
+      newState,
+      `🌉 Cross-j clear ${route.orderId} deferred: source Account ${sourceAccountId?.slice(-4) ?? ''} is not active`,
+    );
+    return true;
+  }
   requestClearFromSourceHub(newState, route, Boolean(fill.cancelRemainder), outputs);
   return true;
 };

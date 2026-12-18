@@ -447,7 +447,7 @@ export const handleTowerBoardExpiry = async (
   assertActionRpcUrl?: TowerActionRpcPolicy,
 ): Promise<Response> => {
   try {
-    const body = await parseJsonBody(req, DEFAULT_MAX_JSON_BODY_BYTES, true);
+    const body = await parseJsonBody(req, resolveAppointmentBodyLimit(store), true);
     const verified = verifyTowerBoardExpiry(body, assertActionRpcUrl);
     const stored = await store.upsertBoardExpiryStart(verified);
     return new Response(serializeTaggedJson({

@@ -110,7 +110,9 @@ impl<'a> SecretAckWait<'a> {
         }
         if !account.dispute_on_chain
             || entry.revealed_on_chain
-            || timelock.is_none_or(|timelock| timelock <= state.timestamp)
+            || timelock.is_none_or(|timelock| {
+                timelock == 0 || state.timestamp / 1_000 > (timelock - 1) / 1_000
+            })
         {
             return Ok(None);
         }

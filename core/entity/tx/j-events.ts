@@ -1,4 +1,10 @@
-import { refreshDisputeSecretArguments } from '../dispute-secret-arguments';
+import {
+  buildStartedExitSwapArguments,
+  capturePreFreezeSwapFills,
+  collectKnownProofBodyPaymentRevealSecrets,
+  refreshDisputeSecretArguments,
+  type PreFreezeSwapCandidate,
+} from '../dispute-secret-arguments';
 import type { EntityCandidateEffect, EntityInput, EntityState, HashToSign } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type { AccountReplica } from '../../types/account';
@@ -18,11 +24,13 @@ import {
 } from '../../protocol/errors/failure-taxonomy';
 import { cancelHook, scheduleHook } from '../scheduler';
 import {
+  releaseSubmittedDeposits,
   scrubDisputeFinalizationsForCounterparty,
   scrubDisputeStartsForCounterparty,
   scrubCounterDisputesForActiveStart,
   scrubCounterDisputesForCounterparty,
   scrubOpsSupersededByObservedCounter,
+  scrubSettlementOpsForCounterparty,
   scrubSourceHashLadderRegistrationsForCounterparty,
 } from './dispute-finalize-guards';
 import {
@@ -34,11 +42,12 @@ import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/he
 import {
   assertDisputeProofBodyWithinContractLimits,
   batchAddCounterDispute,
+  batchAddRevealSecret,
   cloneJBatch,
   initJBatch,
   supersedeSentBatch,
 } from '../../jurisdiction/machine/batch';
-import { canonicalizeProofBodyStruct } from './handlers/dispute';
+import { canonicalizeProofBodyStruct, removeDisputedAccountOrdersFromBook } from './handlers/dispute';
 import { replaceDisputeRecovery } from './handlers/dispute/shared';
 import { createStructuredLogger, shortHash, shortId } from '../../support/logger';
 import {
@@ -159,6 +168,7 @@ const syncJBatchEntityNonceFromEvent = (
 const retireSentBatchInvalidatedByDisputeFinality = (
   state: EntityState,
   counterpartyId: string,
+  postEpochNonce: number,
 ): number => {
   const jBatchState = state.jBatchState;
   const sentBatch = jBatchState?.sentBatch;
@@ -166,7 +176,10 @@ const retireSentBatchInvalidatedByDisputeFinality = (
   const remainingBatch = cloneJBatch(sentBatch.batch);
   const removed = scrubDisputeFinalizationsForCounterparty(remainingBatch, counterpartyId)
     + scrubCounterDisputesForCounterparty(remainingBatch, counterpartyId)
-    + scrubSourceHashLadderRegistrationsForCounterparty(remainingBatch, counterpartyId);
+    + scrubSourceHashLadderRegistrationsForCounterparty(remainingBatch, counterpartyId)
+    + scrubSettlementOpsForCounterparty(remainingBatch, state.entityId, counterpartyId, {
+      maxNonce: postEpochNonce,
+    }).removed;
   if (removed === 0) return 0;
 
   // The editable draft and recovered sent remainder are independently valid
@@ -196,6 +209,7 @@ export const sentBatchOwnsDisputeFinalityAck = (
 };
 
 const retireSentBatchInvalidatedByDisputeStart = (
+  env: EntityRuntimeContext,
   state: EntityState,
   counterpartyId: string,
   initialProofbodyHash: string,
@@ -204,14 +218,22 @@ const retireSentBatchInvalidatedByDisputeStart = (
   const sentBatch = jBatchState?.sentBatch;
   if (!jBatchState || !sentBatch) return 0;
   const remainingBatch = cloneJBatch(sentBatch.batch);
+  const settlementScrub = scrubSettlementOpsForCounterparty(
+    remainingBatch,
+    state.entityId,
+    counterpartyId,
+    { includeDeposits: true },
+  );
   const removed = scrubDisputeStartsForCounterparty(remainingBatch, counterpartyId)
-    + scrubCounterDisputesForActiveStart(remainingBatch, counterpartyId, initialProofbodyHash);
+    + scrubCounterDisputesForActiveStart(remainingBatch, counterpartyId, initialProofbodyHash)
+    + settlementScrub.removed;
   if (removed === 0) return 0;
 
   // The competing start is already final, so this sealed transaction can only
   // revert with E6. Requeue every still-valid operation, especially the Target
   // registration whose lazy authority is the newly active exact ProofBody.
   supersedeSentBatch(jBatchState, remainingBatch);
+  releaseSubmittedDeposits(env, state, settlementScrub.droppedDeposits);
   return removed;
 };
 
@@ -280,6 +302,13 @@ const applyJRangeBlocks = async (
     state.lastFinalizedJHeight = block.blockNumber;
     // Every event of a transaction is judged against the batch that was mined, not against its replacement.
     for (const event of block.events) adoptMinedBatch(state, event);
+    const pendingSent = state.jBatchState?.sentBatch;
+    const ownSentBatchWillAck = Boolean(pendingSent && block.events.some(ev =>
+      ev.type === 'HankoBatchProcessed'
+      && String(ev.data.entityId).toLowerCase() === state.entityId.toLowerCase()
+      && ev.data.nonce === pendingSent.entityNonce
+      && String(ev.data.batchHash).toLowerCase() === pendingSent.batchHash.toLowerCase(),
+    ));
     for (const event of block.events) {
       const result = await applyFinalizedJEvent(
         state,
@@ -290,6 +319,7 @@ const applyJRangeBlocks = async (
         candidateEffects,
         true,
         bookIntentSlot,
+        ownSentBatchWillAck,
       );
       state = applied.state = result.newState;
       applied.accountTxs.push(...result.accountTxs);
@@ -619,11 +649,19 @@ const queueSelectedCounterProof = (
 };
 
 const retireStartedDisputeBatchOps = (
+  env: EntityRuntimeContext,
   state: EntityState,
   counterpartyId: string,
   initialProofbodyHash: string,
   weAreStarter: boolean,
 ): number => {
+  const draftSettlement = scrubSettlementOpsForCounterparty(
+    state.jBatchState?.batch,
+    state.entityId,
+    counterpartyId,
+    { includeDeposits: true },
+  );
+  releaseSubmittedDeposits(env, state, draftSettlement.droppedDeposits);
   const removedDraft = scrubDisputeStartsForCounterparty(
     state.jBatchState?.batch,
     counterpartyId,
@@ -631,7 +669,7 @@ const retireStartedDisputeBatchOps = (
     state.jBatchState?.batch,
     counterpartyId,
     initialProofbodyHash,
-  );
+  ) + draftSettlement.removed;
   const counterpartyKey = counterpartyId.toLowerCase();
   const proofKey = initialProofbodyHash.toLowerCase();
   const observedStartIsInOwnSentBatch = weAreStarter && Boolean(
@@ -648,6 +686,7 @@ const retireStartedDisputeBatchOps = (
   const removedSent = observedStartIsInOwnSentBatch
     ? 0
     : retireSentBatchInvalidatedByDisputeStart(
+      env,
       state,
       counterpartyId,
       initialProofbodyHash,
@@ -734,6 +773,7 @@ const queueStartedProposalExit = (
   counterpartyId: string,
   initialProofbody: ProofBodyStruct,
   outranked: boolean,
+  preFreezeSwapFills: readonly PreFreezeSwapCandidate[],
 ): void => {
   const active = account.activeDispute;
   if (!active) throw new Error(`DISPUTE_EXIT_ACTIVE_MISSING:${counterpartyId}`);
@@ -741,7 +781,8 @@ const queueStartedProposalExit = (
   state.jBatchState ??= initJBatch();
   const clauseEvaluator = requireAccountClauseEvaluatorAddress(context.env.state, account.state);
   const revealDeadline = proofBodyRevealDeadline(initialProofbody, clauseEvaluator);
-  const callerIsStarter = (account.state.leftEntity === state.entityId) === active.startedByLeft;
+  const callerIsLeft = account.state.leftEntity.toLowerCase() === state.entityId.toLowerCase();
+  const callerIsStarter = callerIsLeft === active.startedByLeft;
   const baseSubmitAt = revealDeadline !== undefined ? Math.max(active.disputeTimeout, revealDeadline) + 1 : active.disputeTimeout;
   const nonStarterGrace = callerIsStarter && revealDeadline !== undefined
     ? (active.startedByLeft
@@ -749,6 +790,9 @@ const queueStartedProposalExit = (
         : Number(initialProofbody.leftResponseSeconds || 0))
     : 0;
   const submitNotBeforeTimestamp = baseSubmitAt + nonStarterGrace;
+  const swapArgs = callerIsStarter
+    ? '0x'
+    : buildStartedExitSwapArguments(initialProofbody, clauseEvaluator, callerIsLeft, preFreezeSwapFills);
   state.jBatchState.batch.disputeFinalizations.push({
     counterentity: counterpartyId,
     initialNonce: active.initialNonce,
@@ -758,7 +802,7 @@ const queueStartedProposalExit = (
     finalProofbody: initialProofbody,
     starterArguments: active.starterInitialArguments,
     otherArguments: callerIsStarter ? '0x' : refreshDisputeSecretArguments(
-      initialProofbody, '0x', hashlock => state.paybook.entries.get(hashlock), counterpartyId,
+      initialProofbody, swapArgs, hashlock => state.paybook.entries.get(hashlock), counterpartyId,
       clauseEvaluator,
     ),
     sig: '0x',
@@ -804,6 +848,8 @@ const initializeStartedDispute = async (
 
   const ownPendingSelected = matchesPendingDispute(account, data);
   const weAreStarter = senderStr === entityIdNorm;
+  const callerIsLeft = account.state.leftEntity.toLowerCase() === entityIdNorm;
+  const preFreezeSwapFills = weAreStarter ? [] : capturePreFreezeSwapFills(account, callerIsLeft);
   const disputeTimeout = toUnixS(Number(data.disputeTimeout));
   await applyStartedDisputeAccountInput(
     context,
@@ -820,6 +866,7 @@ const initializeStartedDispute = async (
     throw new Error(`ACCOUNT_DISPUTE_STARTED_STATE_MISSING:${counterpartyId}`);
   }
   const removedSigned = retireStartedDisputeBatchOps(
+    env,
     newState,
     counterpartyId,
     String(proofbodyHash),
@@ -832,7 +879,7 @@ const initializeStartedDispute = async (
   // Account, so this exit waits beside the answer until CounterDisputeRegistered retires it.
   const outranked = counterProof !== 'none';
   if (outranked || ownPendingSelected) {
-    queueStartedProposalExit(context, account, counterpartyId, initialProofbody, outranked);
+    queueStartedProposalExit(context, account, counterpartyId, initialProofbody, outranked, preFreezeSwapFills);
   }
   const flushedReveals = flushDeferredHashLadderReveals(newState);
   // No periodic scheduler sends an accumulating batch, so what is queued or requeued here asks for its broadcast
@@ -895,6 +942,37 @@ const armDisputeDeadline = (state: EntityState, counterpartyId: string, delayMs:
   });
 };
 
+const queueKnownProofBodyPaymentReveals = (
+  context: FinalizedJEventContext,
+  counterpartyId: string,
+  proofbody: ProofBodyStruct,
+  canonicalClauseEvaluatorAddress: string,
+): void => {
+  const state = context.newState;
+  const readEntry = (hashlock: string) => context.bookIntentSlot
+    ? context.bookIntentSlot.getPaybookEntry(state, hashlock)
+    : state.paybook.entries.get(hashlock);
+  const nowSec = unixMsToUnixSFloor(toUnixMs(Number(state.timestamp || 0)));
+  const secrets = collectKnownProofBodyPaymentRevealSecrets(
+    proofbody,
+    readEntry,
+    counterpartyId,
+    canonicalClauseEvaluatorAddress,
+    nowSec,
+  );
+  if (secrets.length === 0) return;
+  const jBatchState = (state.jBatchState ??= initJBatch());
+  const before = jBatchState.batch.revealSecrets.length;
+  for (const secret of secrets) {
+    batchAddRevealSecret(jBatchState, canonicalClauseEvaluatorAddress, secret);
+  }
+  const added = jBatchState.batch.revealSecrets.length - before;
+  if (added > 0) {
+    queueLocalJBatchBroadcast(state, context.outputs);
+    addMessage(state, `🔓 Queued ${added} immediate payment reveal(s) for disputed ${counterpartyId.slice(-4)}`);
+  }
+};
+
 const applyStartedDisputeFollowups = (
   context: FinalizedJEventContext,
   dispute: StartedDispute,
@@ -922,6 +1000,18 @@ const applyStartedDisputeFollowups = (
     initialProofbody,
     canonicalClauseEvaluatorAddress,
   );
+  queueKnownProofBodyPaymentReveals(
+    context,
+    counterpartyId,
+    initialProofbody,
+    canonicalClauseEvaluatorAddress,
+  );
+  if (!weAreStarter) {
+    const disputedAccount = newState.accounts.get(counterpartyId);
+    if (disputedAccount) {
+      removeDisputedAccountOrdersFromBook(newState, outputs, counterpartyId, disputedAccount, []);
+    }
+  }
   if (!weAreStarter && !counterProofQueued) {
     const visible = newState.accounts.get(counterpartyId);
     const visibleActive = visible?.activeDispute;
@@ -1127,6 +1217,12 @@ const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): v
     selected.proofbody,
     canonicalClauseEvaluatorAddress,
   );
+  queueKnownProofBodyPaymentReveals(
+    context,
+    resolved.counterpartyId,
+    selected.proofbody,
+    canonicalClauseEvaluatorAddress,
+  );
   queueSourceHubClaimRegistration(
     context,
     resolved.counterpartyId,
@@ -1140,9 +1236,9 @@ const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): v
     data.proposerIsLeft,
     proofbodyHash,
   );
+  // Always re-arm so a registered counter-proof schedules follow-up even when nothing was retired.
+  armDisputeDeadline(context.newState, resolved.counterpartyId, 1);
   if (removedQueued > 0) {
-    // The removed operation may be the close this deadline had already sent, so the deadline drafts the next one.
-    armDisputeDeadline(context.newState, resolved.counterpartyId, 1);
     addMessage(
       context.newState,
       `🧹 Retired ${removedQueued} superseded counter-proof operation(s)`,
@@ -1227,6 +1323,7 @@ const retireFinalizedDisputeState = (
   entityIdNorm: string,
   initialProofbodyHash: string,
   batchNonce: number | undefined,
+  postEpochNonce: number,
 ): void => {
   const { newState, blockNumber } = context;
   const weAreFinalizer = senderStr === entityIdNorm;
@@ -1250,12 +1347,18 @@ const retireFinalizedDisputeState = (
   ) + scrubSourceHashLadderRegistrationsForCounterparty(
     newState.jBatchState?.batch,
     candidateCounterpartyId,
-  );
+  ) + scrubSettlementOpsForCounterparty(
+    newState.jBatchState?.batch,
+    newState.entityId,
+    candidateCounterpartyId,
+    { maxNonce: postEpochNonce },
+  ).removed;
   const removedSent = ownSentBatchWillAck
     ? 0
     : retireSentBatchInvalidatedByDisputeFinality(
       newState,
       candidateCounterpartyId,
+      postEpochNonce,
     );
   const removed = removedDraft + removedSent;
   const broadcastQueued = removedSent > 0
@@ -1341,6 +1444,7 @@ async function applyDisputeFinalizedJEvent(
     entityIdNorm,
     data.initialProofbodyHash,
     data.batchNonce,
+    resolved.finalizedJNonce,
   );
 }
 
@@ -1702,6 +1806,7 @@ async function applyFinalizedJEvent(
   candidateEffects: EntityCandidateEffect[] = [],
   mutableFrameState = false,
   bookIntentSlot?: BookIntentSlotWriter,
+  ownSentBatchWillAck = false,
 ): Promise<JEventApplyResult> {
   const blockNumber = event.blockNumber ?? 0;
   const transactionHash = event.transactionHash || 'unknown';
@@ -1748,7 +1853,7 @@ async function applyFinalizedJEvent(
       applySecretRevealedJEvent(context);
       break;
     case 'AccountSettled':
-      applyAccountSettledJEvent(context, candidateEffects);
+      applyAccountSettledJEvent(context, candidateEffects, ownSentBatchWillAck);
       break;
     case 'DebtCreated':
     case 'DebtEnforced':

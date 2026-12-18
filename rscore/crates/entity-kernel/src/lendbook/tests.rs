@@ -713,3 +713,69 @@ fn repayment_account(
         .unwrap();
     AccountReplica::new(owner, state).unwrap()
 }
+
+#[test]
+fn retire_disputed_enforces_counterparty_token_kind_and_role_bindings() {
+    let other_peer = "0x3333333333333333333333333333333333333333333333333333333333333333";
+    let mut state = EntityStateSlice::empty(HUB.into(), 500);
+    state.lending = Some(crate::lendbook::state::LendingState {
+        loans: vec![(
+            "pos-1".into(),
+            V::Object(vec![
+                ("status".into(), s("active")),
+                ("borrowerEntityId".into(), s(other_peer)),
+                ("tokenId".into(), n(1)),
+                ("updatedAt".into(), n(100)),
+            ]),
+        )],
+        savings: vec![(
+            "sav-1".into(),
+            V::Object(vec![
+                ("status".into(), s("open")),
+                ("lenderEntityId".into(), s(PEER)),
+                ("tokenId".into(), n(2)),
+                ("updatedAt".into(), n(100)),
+            ]),
+        )],
+        ..crate::lendbook::state::LendingState::default()
+    });
+    let claims = vec![
+        // Wrong counterparty for pos-1.
+        xln_rscore_batch::DisputedLendingClaim {
+            id: "pos-1".into(),
+            kind: "loan".into(),
+            token_id: 1,
+            creditor_is_left: true,
+        },
+        // Wrong token for sav-1.
+        xln_rscore_batch::DisputedLendingClaim {
+            id: "sav-1".into(),
+            kind: "savings".into(),
+            token_id: 1,
+            creditor_is_left: false,
+        },
+        // Wrong role (creditor_is_left == bank_is_left) for sav-1.
+        xln_rscore_batch::DisputedLendingClaim {
+            id: "sav-1".into(),
+            kind: "savings".into(),
+            token_id: 2,
+            creditor_is_left: true,
+        },
+    ];
+    servicing::retire_disputed(&mut state, PEER, true, &claims).unwrap();
+    let book = state.lending.as_ref().unwrap();
+    assert_eq!(text(&book.loans[0].1, "status").unwrap(), "active");
+    assert_eq!(text(&book.savings[0].1, "status").unwrap(), "open");
+
+    // Matching 4-field binding retires sav-1.
+    let valid = vec![xln_rscore_batch::DisputedLendingClaim {
+        id: "sav-1".into(),
+        kind: "savings".into(),
+        token_id: 2,
+        creditor_is_left: false,
+    }];
+    servicing::retire_disputed(&mut state, PEER, true, &valid).unwrap();
+    let book = state.lending.as_ref().unwrap();
+    assert_eq!(text(&book.loans[0].1, "status").unwrap(), "active");
+    assert_eq!(text(&book.savings[0].1, "status").unwrap(), "disputed");
+}

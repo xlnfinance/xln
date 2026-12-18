@@ -39,7 +39,8 @@ pub use error::BatchError;
 pub use parallel::{AccountPhaseKind, AccountPhaseMetric, AccountShardMetric};
 pub use resident_consensus::{
     CertifiedSettlementHankoDraft, DeferredSettlementApproval, OrderbookDebit,
-    PendingSettlementHankoDraft, PreparedEntityOutbound, ProposalHead, ResidentAccountDisputeView,
+    DisputedLendingClaim, PendingSettlementHankoDraft, PreparedEntityOutbound, ProposalHead,
+    ResidentAccountDisputeView,
     ResidentAccountFinancialView, ResidentAccountFinancialViewRequest, ResidentAccountStatusView,
     ResidentConsensusEngine, ResidentCrossJFrame, ResidentCrossJMaterializationView,
     ResidentCrossJOpeningAccountView, ResidentHubRebalanceAccountView,

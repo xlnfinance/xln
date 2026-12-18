@@ -132,3 +132,29 @@ fn hold_underflow_is_a_typed_atomic_rejection() {
     assert!(rejected.candidate().is_none());
     assert!(rejected.outputs().is_empty());
 }
+
+#[test]
+fn timelock_below_minimum_is_a_typed_rejection() {
+    let context = AccountExecutionContext::new(0, 0, 10, 7, 10);
+    let lock = AccountTx::HtlcLock(HtlcLockTx {
+        lock_id: HASHLOCK.into(),
+        hashlock: HtlcHashlock::parse(HASHLOCK).expect("literal hashlock"),
+        timelock: 1_000.into(),
+        reveal_before_height: 20,
+        amount: 10.into(),
+        token_id: TokenId::new(1).expect("literal token"),
+        delivery_mode: None,
+        envelope: None,
+    });
+    let rejected =
+        SequentialAccountEngine::apply_with_context(&replica(), Side::Left, &lock, &context)
+            .expect("typed minimum timelock rejection");
+    assert!(matches!(
+        rejected.verdict(),
+        AccountVerdict::Rejected(AccountRejection::Validation(ValidationRejection::Htlc(
+            HtlcRejection::TimelockBelowMinimum { timelock, minimum }
+        ))) if timelock == &BigInt::from(1_000) && minimum == &BigInt::from(1_001)
+    ));
+    assert!(rejected.candidate().is_none());
+    assert!(rejected.outputs().is_empty());
+}

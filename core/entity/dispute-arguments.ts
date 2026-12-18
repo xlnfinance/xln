@@ -53,7 +53,8 @@ export const collectKnownDisputeSecretsForHashlocks = (
     const route = readEntry(hashlock);
     if (!route || route.hashlock.toLowerCase() !== hashlock) continue;
     if (!route.secret || !/^0x[0-9a-fA-F]{64}$/.test(route.secret)) continue;
-    if (route.inboundEntity !== counterpartyEntityId && route.outboundEntity !== counterpartyEntityId) {
+    const counterparty = counterpartyEntityId.toLowerCase();
+    if (route.inboundEntity?.toLowerCase() !== counterparty && route.outboundEntity?.toLowerCase() !== counterparty) {
       continue;
     }
     if (hashHtlcSecret(route.secret) !== hashlock || seen.has(route.secret)) continue;

@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { createEmptyEnv } from '../../../runtime';
 import { initCrontab, scheduleHook } from '../../../entity/scheduler';
+import { awaitsOnChainReveal } from '../../../entity/scheduler/derived-deadlines';
+import { admitDisputeFinalize } from '../../../entity/tx/handlers/dispute/finalize-admission';
 import { createBookIntentProgram } from '../../../entity/books/book-intents';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { handleScheduledWakeEntityTx } from '../../../entity/tx/handlers/system/scheduled-wake';
@@ -95,4 +97,85 @@ test('a dispute start due behind a pending batch waits for its receipt instead o
   const wake = await runMixedWake(0, 1000, 1000, { sentPending: true });
   expect(wake.txTypes).toEqual(['prepareDispute', 'prepareDispute']);
   expect(wake.resumesAfterReceipt).toBe(true);
+});
+
+test('awaitsOnChainReveal uses inclusive sub-second revealedUntilTimestamp cutoff', () => {
+  const state = makeState(owner, signer, jurisdiction, ackPeer);
+  const account = state.accounts.get(ackPeer)!;
+  account.activeDispute = {
+    startedByLeft: true,
+    initialNonce: 1,
+    initialProposerIsLeft: true,
+    initialProofbodyHash: `0x${'01'.repeat(32)}`,
+    starterInitialArguments: '0x',
+    starterCounterArguments: '0x',
+    disputeStartTimestamp: 10,
+    disputeTimeout: 20,
+    leftResponseSeconds: 5,
+    rightResponseSeconds: 5,
+    observedOnChain: true,
+    observedBlockNumber: 1,
+  };
+  account.state.locks = new Map([[hashlock, {
+    lockId: 'lock-1',
+    hashlock,
+    timelock: 15_500n,
+    revealBeforeHeight: 100,
+    amount: 10n,
+    tokenId: 1,
+    senderIsLeft: true,
+    createdHeight: 1,
+  }]]);
+  const entry = {
+    hashlock,
+    secret: `0x${'42'.repeat(32)}`,
+    inboundEntity: ackPeer,
+    outboundEntity: owner,
+    secretAckPending: true,
+    secretAckStartedAt: 10_000,
+    secretAckDeadlineAt: 12_000,
+    createdTimestamp: 10_000,
+  };
+  // (15_500 - 1) / 1000 = 15s: eligible at 15_999ms (15s), expired at 16_000ms (16s).
+  state.timestamp = 15_999;
+  expect(awaitsOnChainReveal(state, account, entry)).toBe(true);
+  state.timestamp = 16_000;
+  expect(awaitsOnChainReveal(state, account, entry)).toBe(false);
+});
+
+test('admitDisputeFinalize re-arms dispute-deadline when readinessIssues block finalization', () => {
+  const env = createEmptyEnv('readiness-rearm');
+  installJurisdictions(env, jurisdiction);
+  const state = makeState(owner, signer, jurisdiction, finalizePeer);
+  state.timestamp = 10_000;
+  state.crontabState = initCrontab();
+  const accounts = openWritableEntityAccounts(state);
+  const account = accounts.getForWrite(finalizePeer)!;
+  account.status = 'disputed';
+  account.disputePrepare = {
+    startedAt: 9_000,
+    readyAfter: 12_000,
+    reason: 'pending-cooldown',
+  };
+  account.activeDispute = {
+    startedByLeft: true,
+    initialNonce: 1,
+    initialProposerIsLeft: true,
+    initialProofbodyHash: `0x${'01'.repeat(32)}`,
+    starterInitialArguments: '0x',
+    starterCounterArguments: '0x',
+    disputeStartTimestamp: 9,
+    disputeTimeout: 20,
+    leftResponseSeconds: 5,
+    rightResponseSeconds: 5,
+    observedOnChain: true,
+    observedBlockNumber: 1,
+  };
+
+  expect(admitDisputeFinalize(env, state, {
+    type: 'disputeFinalize',
+    data: { counterpartyEntityId: finalizePeer },
+  })).toBeNull();
+  const hook = state.crontabState.hooks.get(`dispute-deadline:${finalizePeer.toLowerCase()}`);
+  expect(hook?.triggerAt).toBe(11_000);
 });

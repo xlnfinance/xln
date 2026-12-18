@@ -1,6 +1,12 @@
 import type { EntityState } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
-import { editRecoveryBatches, filterDeposits, type JBatch } from '../../jurisdiction/machine/batch';
+import {
+  cloneJBatch,
+  editRecoveryBatches,
+  filterDeposits,
+  supersedeSentBatch,
+  type JBatch,
+} from '../../jurisdiction/machine/batch';
 import { addMessage } from '../frame-events';
 import { getEntityAccountForWrite } from '../state/persistent-account-map';
 import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
@@ -133,6 +139,57 @@ export function scrubSourceHashLadderRegistrationsForCounterparty(
 
 type Deposits = JBatch['reserveToCollateral'];
 
+const peerOfSelf = (self: string, left: string, right: string): string | undefined => {
+  const [a, b] = [left.toLowerCase(), right.toLowerCase()];
+  return a === self ? b : b === self ? a : undefined;
+};
+
+const scrubExpiredCounterDisputes = (batch: JBatch, state: EntityState): number => {
+  const before = batch.counterDisputes.length;
+  batch.counterDisputes = batch.counterDisputes.filter(({ counterentity }) => {
+    const timeout = state.accounts.get(counterentity.toLowerCase())?.activeDispute?.disputeTimeout;
+    return timeout !== undefined && state.timestamp < Number(timeout) * 1000;
+  });
+  return before - batch.counterDisputes.length;
+};
+
+/**
+ * Scrub collateralToReserve, settlements, and (when `includeDeposits` is true)
+ * reserveToCollateral targeting `counterpartyEntityId`. When `maxNonce` is set,
+ * only nonce-bound withdrawals/settlements with `op.nonce <= maxNonce` are dropped.
+ */
+export function scrubSettlementOpsForCounterparty(
+  batch: JBatch | null | undefined,
+  selfEntityId: string,
+  counterpartyEntityId: unknown,
+  options: { maxNonce?: number; includeDeposits?: boolean } = {},
+): { removed: number; droppedDeposits: Deposits } {
+  const droppedDeposits: Deposits = [];
+  if (!batch) return { removed: 0, droppedDeposits };
+  const self = normalizeCounterpartyId(selfEntityId);
+  const counterparty = normalizeCounterpartyId(counterpartyEntityId);
+  if (!self || !counterparty) return { removed: 0, droppedDeposits };
+  const { maxNonce, includeDeposits = false } = options;
+  const matchesNonce = (nonce: number): boolean => maxNonce === undefined || nonce <= maxNonce;
+  const c2rBefore = batch.collateralToReserve.length;
+  batch.collateralToReserve = batch.collateralToReserve.filter(op =>
+    !(normalizeCounterpartyId(op.counterparty) === counterparty && matchesNonce(op.nonce)));
+  const settlementsBefore = batch.settlements.length;
+  batch.settlements = batch.settlements.filter(op =>
+    !(peerOfSelf(self, op.leftEntity, op.rightEntity) === counterparty && matchesNonce(op.nonce)));
+  if (includeDeposits) {
+    batch.reserveToCollateral = filterDeposits(batch.reserveToCollateral, (op, pair) => {
+      const refused = peerOfSelf(self, op.receivingEntity, pair.entity) === counterparty;
+      if (refused) droppedDeposits.push({ ...op, pairs: [pair] });
+      return !refused;
+    });
+  }
+  const removed = (c2rBefore - batch.collateralToReserve.length)
+    + (settlementsBefore - batch.settlements.length)
+    + droppedDeposits.length;
+  return { removed, droppedDeposits };
+}
+
 /** The operations left the queue, so the Hub may serve these requests again. */
 export const releaseSubmittedDeposits = (env: EntityRuntimeContext, state: EntityState, deposits: Deposits): void => {
   for (const { tokenId, pairs } of deposits) {
@@ -155,34 +212,35 @@ export const dropRefusedOps = (
   jBatchState: NonNullable<EntityState['jBatchState']>,
 ): void => {
   const self = state.entityId.toLowerCase();
-  const peerOf = (left: string, right: string): string | undefined => {
-    const [a, b] = [left.toLowerCase(), right.toLowerCase()];
-    return a === self ? b : b === self ? a : undefined;
-  };
   const inDispute = (peer: string | undefined): boolean =>
     peer !== undefined && state.accounts.get(peer)?.activeDispute !== undefined;
   const settles = (peer: string | undefined, nonce: number): boolean =>
     !inDispute(peer) && (peer === undefined || nonce > (state.accounts.get(peer)?.state.jNonce ?? 0));
   const droppedDeposits: Deposits = [];
   const drop = (batch: JBatch): number => {
-    const { counterDisputes, collateralToReserve, settlements, reserveToCollateral } = batch;
-    batch.counterDisputes = counterDisputes.filter(({ counterentity }) => {
-      const timeout = state.accounts.get(counterentity.toLowerCase())?.activeDispute?.disputeTimeout;
-      return timeout !== undefined && state.timestamp < Number(timeout) * 1000;
-    });
+    const expiredCounters = scrubExpiredCounterDisputes(batch, state);
+    const { collateralToReserve, settlements, reserveToCollateral } = batch;
     batch.collateralToReserve = collateralToReserve.filter(op => settles(op.counterparty.toLowerCase(), op.nonce));
-    batch.settlements = settlements.filter(op => settles(peerOf(op.leftEntity, op.rightEntity), op.nonce));
+    batch.settlements = settlements.filter(op => settles(peerOfSelf(self, op.leftEntity, op.rightEntity), op.nonce));
     batch.reserveToCollateral = filterDeposits(reserveToCollateral, (op, pair) => {
-      const refused = inDispute(peerOf(op.receivingEntity, pair.entity));
+      const refused = inDispute(peerOfSelf(self, op.receivingEntity, pair.entity));
       if (refused) droppedDeposits.push({ ...op, pairs: [pair] });
       return !refused;
     });
-    return counterDisputes.length - batch.counterDisputes.length
+    return expiredCounters
       + collateralToReserve.length - batch.collateralToReserve.length
       + settlements.length - batch.settlements.length;
   };
-  const dropped = drop(jBatchState.batch) + editRecoveryBatches(jBatchState, drop)
+  let dropped = drop(jBatchState.batch) + editRecoveryBatches(jBatchState, drop)
     + droppedDeposits.length;
+  if (jBatchState.sentBatch) {
+    const remainingBatch = cloneJBatch(jBatchState.sentBatch.batch);
+    const expiredSent = scrubExpiredCounterDisputes(remainingBatch, state);
+    if (expiredSent > 0) {
+      supersedeSentBatch(jBatchState, remainingBatch);
+      dropped += expiredSent;
+    }
+  }
   releaseSubmittedDeposits(env, state, droppedDeposits);
   if (dropped > 0) addMessage(state, `❌ ${dropped} queued on-chain operation(s) dropped: the chain refuses them now`);
 };

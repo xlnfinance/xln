@@ -478,6 +478,7 @@ type WatchtowerFinalizationArg = {
 };
 
 type WatchtowerDepositoryContract = {
+  clauseEvaluator?: () => Promise<string>;
   secretReveals?: (hashlock: string) => Promise<bigint>;
   entityNonces?: (entityId: string) => Promise<bigint>;
   processBatch?: (entityId: string, encodedBatch: string, hankoData: string, nonce: bigint) => Promise<WatchtowerTx>;
@@ -1058,6 +1059,7 @@ type WatchtowerSweepContext = {
   contractFactory: SweepContractFactory;
   signsForTron: (chainId: number) => boolean;
   blockAnchorCache: BlockAnchorCache;
+  clauseEvaluatorCache: Map<string, string>;
 };
 
 const appendAppointmentReceipt = (
@@ -1093,12 +1095,13 @@ const counterSubmissionIsMoot = (
   account: { disputeCounterNonce?: bigint; disputeCounterProofbodyHash?: string; disputeCounterProposerIsLeft?: boolean },
   counter: Readonly<{ nonce: bigint; proposerIsLeft: boolean; bodyHash: string }>,
   atOrAfterDeadline: boolean,
+  hasRevealDeadline: boolean,
 ): boolean => {
   const selectedNonce = BigInt(account.disputeCounterNonce || 0n);
   // Once T has passed with no registered counter-dispute, the contract clears
-  // the signature path and requires the original proof, so a newer counter can
-  // never execute. Mark it moot instead of retrying forever.
-  if (selectedNonce === 0n) return atOrAfterDeadline;
+  // the signature path only when a reveal deadline is still relevant; reveal-free
+  // proofs can still be rescued post-T.
+  if (selectedNonce === 0n) return atOrAfterDeadline && hasRevealDeadline;
   const selectedIsLeft = Boolean(account.disputeCounterProposerIsLeft);
   if (atOrAfterDeadline) {
     return counter.nonce !== selectedNonce
@@ -1163,6 +1166,53 @@ const hasTerminalRevertReceipt = async (
     && typeof entry.error === 'string'
     && entry.error.startsWith(WATCHTOWER_TERMINAL_REVERT_PREFIX)
   ));
+};
+
+const resolveClauseEvaluatorAddress = async (
+  context: WatchtowerSweepContext,
+  provider: WatchtowerSweepProvider | JsonRpcProvider,
+  depository: WatchtowerDepositoryContract,
+  chainId: number,
+  depositoryAddress: string,
+): Promise<string> => {
+  const cacheKey = `${chainId}:${depositoryAddress.toLowerCase()}`;
+  const cached = context.clauseEvaluatorCache.get(cacheKey);
+  if (cached) return cached;
+  const sender = provider as WatchtowerRpcSender & {
+    call?: (tx: { to: string; data: string }) => Promise<string>;
+  };
+  let resolved = '';
+  if (typeof depository.clauseEvaluator === 'function') {
+    const rawAddr = await withWatchtowerRpcTimeout(
+      depository.clauseEvaluator(),
+      'WATCHTOWER_CLAUSE_EVALUATOR_READ',
+      context.rpcTimeoutMs,
+    );
+    if (isHexLike(rawAddr, 42)) resolved = rawAddr.toLowerCase();
+  } else if (typeof sender.call === 'function') {
+    const raw = await withWatchtowerRpcTimeout(
+      sender.call({ to: depositoryAddress, data: DEPOSITORY_INTERFACE.encodeFunctionData('clauseEvaluator') }),
+      'WATCHTOWER_CLAUSE_EVALUATOR_READ',
+      context.rpcTimeoutMs,
+    );
+    if (isHexLike(raw) && raw !== '0x') {
+      resolved = String(DEPOSITORY_INTERFACE.decodeFunctionResult('clauseEvaluator', raw)[0]).toLowerCase();
+    }
+  } else if (typeof sender.send === 'function') {
+    const raw = await withWatchtowerRpcTimeout(
+      sender.send('eth_call', [{ to: depositoryAddress, data: DEPOSITORY_INTERFACE.encodeFunctionData('clauseEvaluator') }, 'latest']),
+      'WATCHTOWER_CLAUSE_EVALUATOR_READ',
+      context.rpcTimeoutMs,
+    );
+    if (typeof raw === 'string' && isHexLike(raw) && raw !== '0x') {
+      resolved = String(DEPOSITORY_INTERFACE.decodeFunctionResult('clauseEvaluator', raw)[0]).toLowerCase();
+    }
+  }
+  if (!resolved || resolved === ethers.ZeroAddress.toLowerCase()) {
+    throw new Error('WATCHTOWER_CLAUSE_EVALUATOR_UNREADABLE');
+  }
+  context.clauseEvaluatorCache.set(cacheKey, resolved);
+  return resolved;
 };
 
 const resolveWatchtowerEntityRegistry = async (
@@ -1585,8 +1635,14 @@ const sendAndRecord = async (
 const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> => {
   const { context, provider, depository, remedy, appointment, currentTimestamp } = opened;
   const { finalProofbody, leftArguments, rightArguments, counterentity } = remedy.latestProof;
-  const evaluator = finalProofbody.transformers[0]?.transformerAddress;
-  if (!evaluator) return false;
+  if (finalProofbody.transformers.length === 0) return false;
+  const evaluator = await resolveClauseEvaluatorAddress(
+    context,
+    provider,
+    depository,
+    remedy.chainId,
+    remedy.depositoryAddress,
+  );
   const watchedIsLeft = remedy.watchedEntityId.toLowerCase() < counterentity.toLowerCase();
   const secrets = new Map(decodeDisputeStarterInitialSecrets(watchedIsLeft ? leftArguments : rightArguments, {
     transformers: finalProofbody.transformers, canonicalClauseEvaluatorAddress: evaluator,
@@ -1725,16 +1781,28 @@ const answerStaleProof = async (opened: OpenAppointment): Promise<boolean> => {
   // at equal nonce the signed LEFT branch beats an active RIGHT branch. The
   // old >= shortcut silently skipped the one equal-nonce remedy that matters.
   if (finalNonce < accountNonce || (finalNonce === accountNonce && !equalNonceLeftOverride)) return false;
+  const { finalProofbody } = remedy.latestProof;
+  const revealDeadline = finalProofbody.transformers.length === 0
+    ? undefined
+    : proofBodyRevealDeadline(
+      towerProofBodyForAbi(finalProofbody),
+      await resolveClauseEvaluatorAddress(
+        context,
+        provider,
+        opened.depository,
+        remedy.chainId,
+        remedy.depositoryAddress,
+      ),
+    );
+  const atOrAfterDeadline = currentTimestamp >= disputeTimeout;
+  const hasRevealDeadline = revealDeadline !== undefined;
   if (counterSubmissionIsMoot(account, {
     nonce: finalNonce,
     proposerIsLeft: remedy.latestProof.proposerIsLeft,
     bodyHash: computeProofBodyHash(remedy.latestProof.finalProofbody),
-  }, currentTimestamp >= disputeTimeout)) return false;
+  }, atOrAfterDeadline, hasRevealDeadline)) return false;
   // From T the call finalizes, and that reverts at the tower's cost while a Payment or Pull may still be revealed.
-  const { finalProofbody } = remedy.latestProof;
-  const evaluator = finalProofbody.transformers[0]?.transformerAddress;
-  const revealDeadline = evaluator ? proofBodyRevealDeadline(towerProofBodyForAbi(finalProofbody), evaluator) : undefined;
-  if (currentTimestamp >= disputeTimeout && currentTimestamp <= BigInt(revealDeadline ?? 0)) return false;
+  if (atOrAfterDeadline && hasRevealDeadline && currentTimestamp <= BigInt(revealDeadline)) return false;
   if (await hasPendingSubmission(context, provider, appointment, 'counter_dispute_only')) return false;
   await submitCounterDisputeTx(opened);
   return true;
@@ -1891,6 +1959,7 @@ export const runWatchtowerSweep = async (
     contractFactory,
     signsForTron: chainId => isWatchtowerTronChain(chainId, options?.tronChainIds),
     blockAnchorCache: new Map(),
+    clauseEvaluatorCache: new Map(),
   };
 
   await Promise.all(groupAppointmentsByChain(lastResortAppointments).map(async (chainGroup) => {

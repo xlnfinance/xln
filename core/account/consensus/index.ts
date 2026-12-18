@@ -331,6 +331,7 @@ const getIncomingFrameDisputeHankoError = (
     Number(account.state.jNonce ?? 0),
     validated,
     own,
+    account.counterpartyDisputeProofProposerIsLeft,
   );
 };
 
@@ -1032,6 +1033,7 @@ const handleStandaloneDispute = async (
         nonce: account.currentDisputeProofNonce,
         proposerIsLeft: account.currentDisputeProofProposerIsLeft,
       },
+      account.counterpartyDisputeProofProposerIsLeft,
     );
     if (hankoError) {
       return rejectAccountInput(

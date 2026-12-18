@@ -233,4 +233,29 @@ describe('counterparty dispute Hanko monotonicity', () => {
       getDisputeHankoRequirementError(body, body, 5, 4, { ...disputeHanko(7, body), proposerIsLeft: true }, localIssuedLeft),
     ).toBeUndefined();
   });
+
+  test('M2 rejects equal-nonce proposerIsLeft regression from LEFT to RIGHT', () => {
+    expect(
+      getDisputeHankoRequirementError(
+        body,
+        body,
+        5,
+        4,
+        { ...disputeHanko(5, body), proposerIsLeft: false },
+        undefined,
+        true,
+      ),
+    ).toContain('DISPUTE_HANKO_NONCE_REGRESSION');
+    expect(
+      getDisputeHankoRequirementError(
+        body,
+        body,
+        5,
+        4,
+        { ...disputeHanko(5, body), proposerIsLeft: true },
+        undefined,
+        false,
+      ),
+    ).toBeUndefined();
+  });
 });

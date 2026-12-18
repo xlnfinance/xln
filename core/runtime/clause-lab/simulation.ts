@@ -55,6 +55,15 @@ export async function simulateCustomContract(input: ClauseSimulationInput): Prom
     input.leftEntity, input.rightEntity, timestamp, timestamp, 0, 0,
   ]);
   const execution = await execute(input.artifact.runtimeBytecode, calldata, input);
+  const raw = getBytes(execution.result);
+  const expectedBytes = 0x40 + input.deltas.length * 0x60;
+  if (raw.length !== expectedBytes) {
+    throw new Error(`CLAUSE_RETURN_SIZE_INVALID:${raw.length}:${expectedBytes}`);
+  }
+  const wordAt = (offset: number): bigint => BigInt(bytesToHex(raw.subarray(offset, offset + 32)));
+  if (wordAt(0) !== 0x20n || wordAt(32) !== BigInt(input.deltas.length)) {
+    throw new Error('CLAUSE_RETURN_HEADER_INVALID');
+  }
   const result: unknown = customTransformerInterface.decodeFunctionResult('applyBatch', execution.result)[0];
   if (!Array.isArray(result) || result.length !== input.deltas.length) throw new Error('CLAUSE_DELTA_DIMENSIONS_INVALID');
   return { deltas: result.map(decodeInt768), gas: execution.gas };

@@ -1409,6 +1409,7 @@ fn cut_to_contract_limits(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BatchClass {
+    CounterDispute,
     Deadline,
     Dispute,
     Ordinary,
@@ -1424,10 +1425,11 @@ pub(crate) struct NextBroadcast {
 }
 
 /// Exact TS `nextBroadcast`. One processBatch is atomic, so an operation that can revert delays
-/// everything beside it until the batch is withdrawn. `Deadline`: answers, reveals and
-/// registrations, which no peer can make revert before their deadline. `Dispute`: starts and one
-/// exit, which revert when the peer opened or closed the dispute first. `Ordinary`: the rest. They
-/// never share a batch. Deadline work always leaves first, and the other two take turns.
+/// everything beside it until the batch is withdrawn. `CounterDispute`: counter-proof responses
+/// alone, ahead of reveals and registrations. `Deadline`: reveals and registrations, which no peer
+/// can make revert before their deadline. `Dispute`: starts and one exit, which revert when the
+/// peer opened or closed the dispute first. `Ordinary`: the rest. They never share a batch.
+/// Counter-disputes and deadline work leave first, and the other two take turns.
 pub(crate) fn next_broadcast(
     state: &JBatchState,
     now_sec: u64,
@@ -1437,12 +1439,20 @@ pub(crate) fn next_broadcast(
     } else {
         [BatchClass::Dispute, BatchClass::Ordinary]
     };
-    for class in [BatchClass::Deadline, turns[0], turns[1]] {
+    for class in [
+        BatchClass::CounterDispute,
+        BatchClass::Deadline,
+        turns[0],
+        turns[1],
+    ] {
         let mut draft = state.batch.clone();
         let mut recovery_batches = state.recovery_batches.clone();
         let mut selected = match class {
-            BatchClass::Deadline => JBatch {
+            BatchClass::CounterDispute => JBatch {
                 counter_disputes: std::mem::take(&mut draft.counter_disputes),
+                ..JBatch::default()
+            },
+            BatchClass::Deadline => JBatch {
                 hash_ladder_registrations: std::mem::take(&mut draft.hash_ladder_registrations),
                 reveal_secrets: std::mem::take(&mut draft.reveal_secrets),
                 ..JBatch::default()
@@ -1708,7 +1718,7 @@ fn broadcast(
         (batch_state.batch, batch_state.recovery_batches) = waiting.expect("selected batch");
         batch_state.auto_broadcast_draft = has_queued_batch_work(batch_state);
         match class {
-            BatchClass::Deadline => {}
+            BatchClass::CounterDispute | BatchClass::Deadline => {}
             BatchClass::Dispute => batch_state.ordinary_next = true,
             BatchClass::Ordinary => batch_state.ordinary_next = false,
         }
@@ -3261,7 +3271,7 @@ mod tests {
         };
         assert_eq!(
             shape(drain(many)),
-            [(0, 8, 32), (0, 1, 0), (8, 0, 0), (1, 0, 0)]
+            [(0, 8, 0), (0, 1, 0), (0, 0, 32), (8, 0, 0), (1, 0, 0)]
         );
         // TS vector: seven small counters and two of 150,000 bytes.
         let mut counters = (0..7)

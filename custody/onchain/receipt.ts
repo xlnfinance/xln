@@ -123,7 +123,7 @@ function receiptBlock(anchor: ReturnType<typeof localAnchor>, { header, descenda
     if (
       !Number.isSafeInteger(seconds) ||
       seconds <= 0 ||
-      seconds >= timestamp ||
+      seconds > timestamp ||
       block['timestamp'] !== toQuantity(seconds)
     )
       throw new Error('CUSTODY_RECEIPT_TIMESTAMP');

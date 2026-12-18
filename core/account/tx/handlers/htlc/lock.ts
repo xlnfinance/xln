@@ -25,6 +25,7 @@ import { accountTxApplied, accountTxHtlcLockCapacityRejected, accountTxValidatio
 
 type HtlcLockTx = Extract<AccountTx, { type: 'htlc_lock' }>;
 
+const MIN_HTLC_TIMELOCK_MS = 1_001n;
 const MAX_HTLC_TIMELOCK_MS = BigInt(Number.MAX_SAFE_INTEGER);
 
 const validateHtlcLock = (
@@ -39,10 +40,13 @@ const validateHtlcLock = (
   if (isHtlcTimelockExpired(currentTimestamp, timelock)) {
     return `Timelock ${timelock} already expired (timestamp)`;
   }
-  // The dispute ProofBody carries the deadline as a safe-integer unix second.
-  // A larger timelock made the receiver's proof build throw
-  // HTLC_LOCK_INVALID_TIMELOCK before the peer signature was even checked.
-  // Parity: HtlcRejection::TimelockOutOfRange (Rust htlc/transition.rs).
+  // The dispute ProofBody carries the deadline as a positive safe-integer unix second
+  // (`(timelock - 1) / 1000 >= 1`). Rejecting out-of-range values here prevents the
+  // receiver's proof build from throwing HTLC_LOCK_INVALID_TIMELOCK before signature check.
+  // Parity: HtlcRejection::TimelockBelowMinimum / TimelockOutOfRange (Rust htlc/transition.rs).
+  if (timelock < MIN_HTLC_TIMELOCK_MS) {
+    return `Timelock ${timelock} below minimum ${MIN_HTLC_TIMELOCK_MS}`;
+  }
   if (timelock > MAX_HTLC_TIMELOCK_MS) {
     return `Timelock ${timelock} exceeds maximum ${MAX_HTLC_TIMELOCK_MS}`;
   }

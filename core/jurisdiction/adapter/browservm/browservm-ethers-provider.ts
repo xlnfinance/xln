@@ -202,9 +202,12 @@ export class BrowserVMEthersProvider extends ethers.AbstractProvider {
           throw new Error(`BROWSERVM_ESTIMATE_GAS_FAILED:${String(result.execResult.exceptionError)}`);
         }
         const zeroBytes = data.reduce((count, byte) => count + (byte === 0 ? 1 : 0), 0);
-        const intrinsicGas = 21_000n + BigInt(zeroBytes * 4 + (data.length - zeroBytes) * 16);
+        const nonZeroBytes = data.length - zeroBytes;
+        const intrinsicGas = 21_000n + BigInt(zeroBytes * 4 + nonZeroBytes * 16);
+        const calldataFloorGas = 21_000n + BigInt(zeroBytes * 10 + nonZeroBytes * 40);
         const measured = result.execResult.executionGasUsed + intrinsicGas;
-        return asResponse((measured * 120n) / 100n + 10_000n);
+        const effective = measured > calldataFloorGas ? measured : calldataFloorGas;
+        return asResponse((effective * 120n) / 100n + 10_000n);
       }
 
       case 'getBlock': {

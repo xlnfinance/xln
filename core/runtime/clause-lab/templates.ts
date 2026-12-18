@@ -52,7 +52,9 @@ export const CUSTOM_CONTRACT_TEMPLATES = [
       [{ name: 'execute', type: 'bool', label: 'Execute payment' }], `
       (uint256 tokenId, uint256 amount, bool payerIsLeft) = abi.decode(encodedBatch, (uint256,uint256,bool));
       bytes calldata beneficiaryArgs = payerIsLeft ? rightArguments : leftArguments;
-      if (beneficiaryArgs.length == 0 || !abi.decode(beneficiaryArgs, (bool))) return result;
+      if (beneficiaryArgs.length != 32) return result;
+      uint256 flag = abi.decode(beneficiaryArgs, (uint256));
+      if (flag != 1) return result;
       move(result, tokenIds, tokenId, amount, payerIsLeft);`),
   },
   {
@@ -66,7 +68,7 @@ export const CUSTOM_CONTRACT_TEMPLATES = [
       (uint256 tokenId, uint256 amount, bool payerIsLeft, bytes32 hash, uint256 expiry) = abi.decode(encodedBatch, (uint256,uint256,bool,bytes32,uint256));
       bytes calldata beneficiaryArgs = payerIsLeft ? rightArguments : leftArguments;
       uint256 suppliedAt = payerIsLeft ? rightArgumentsTimestamp : leftArgumentsTimestamp;
-      if (beneficiaryArgs.length == 0 || suppliedAt > expiry) return result;
+      if (beneficiaryArgs.length != 32 || suppliedAt > expiry) return result;
       bytes32 secret = abi.decode(beneficiaryArgs, (bytes32));
       if (keccak256(abi.encode(secret)) != hash) return result;
       move(result, tokenIds, tokenId, amount, payerIsLeft);`),

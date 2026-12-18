@@ -1362,12 +1362,11 @@ export class BrowserVMProvider {
   async getDebts(entityId: string, tokenId: number): Promise<Array<{ amount: bigint; creditor: string }>> {
     if (!this.depositoryAddress || !this.depositoryInterface) throw new Error('Depository not deployed');
 
-    // activeDebts is one aggregate counter per entity across all tokens
-    // (Depository.activeDebts); the per-token cursor and outstanding total remain.
+    // Use per-token _debtIndex and debtOutstanding (Depository.activeDebts is entity-wide
+    // across all tokens, and forgiven mid-queue entries leave zero-amount holes).
     const { address: depositoryAddress, iface: depositoryIface } = this.requireDepository();
-    const readUint = async (functionName: '_debtIndex' | 'activeDebts' | 'debtOutstanding'): Promise<bigint> => {
-      const args = functionName === 'activeDebts' ? [entityId] : [entityId, tokenId];
-      const call = depositoryIface.encodeFunctionData(functionName, args);
+    const readUint = async (functionName: '_debtIndex' | 'debtOutstanding'): Promise<bigint> => {
+      const call = depositoryIface.encodeFunctionData(functionName, [entityId, tokenId]);
       const result = await this.runReadOnlyCall({
         to: depositoryAddress,
         caller: this.deployerAddress,
@@ -1386,22 +1385,24 @@ export class BrowserVMProvider {
       );
       return functionName === 'debtOutstanding' ? decodeUint768(decoded) : BigInt(decoded[0]);
     };
-    const [cursor, activeCount, outstanding] = await Promise.all([
+    const [cursor, outstanding] = await Promise.all([
       readUint('_debtIndex'),
-      readUint('activeDebts'),
       readUint('debtOutstanding'),
     ]);
-    if (activeCount > BigInt(MAX_BROWSER_VM_DEBT_QUEUE_READS)) {
-      throw new Error(
-        `BROWSERVM_DEBT_QUEUE_READ_LIMIT:entity=${entityId}:token=${tokenId}:` +
-        `active=${activeCount}:limit=${MAX_BROWSER_VM_DEBT_QUEUE_READS}`,
-      );
-    }
+    if (outstanding === 0n) return [];
     const debts: Array<{ amount: bigint; creditor: string }> = [];
     let observedOutstanding = 0n;
+    let offset = 0n;
 
-    for (let offset = 0n; offset < activeCount; offset += 1n) {
+    while (observedOutstanding < outstanding) {
+      if (offset >= BigInt(MAX_BROWSER_VM_DEBT_QUEUE_READS)) {
+        throw new Error(
+          `BROWSERVM_DEBT_QUEUE_READ_LIMIT:entity=${entityId}:token=${tokenId}:` +
+          `reads=${offset}:limit=${MAX_BROWSER_VM_DEBT_QUEUE_READS}`,
+        );
+      }
       const index = cursor + offset;
+      offset += 1n;
       const debtCall = this.depositoryInterface.encodeFunctionData('_debts', [entityId, tokenId, index]);
       const debtResult = await this.runReadOnlyCall({
         to: this.depositoryAddress,
@@ -1420,7 +1421,8 @@ export class BrowserVMProvider {
         debtResult.execResult.returnValue,
       );
       const amount = decodeUint512(amountRaw);
-      if (amount <= 0n) throw new Error(`BROWSERVM_DEBT_ENTRY_ZERO:index=${index}`);
+      if (amount === 0n) continue;
+      if (amount < 0n) throw new Error(`BROWSERVM_DEBT_ENTRY_ZERO:index=${index}`);
       observedOutstanding += amount;
       debts.push({ creditor: String(creditor), amount });
     }
@@ -1493,7 +1495,7 @@ export class BrowserVMProvider {
       createAddressFromPrivateKey(txPrivKey),
       (currentNonce) => createLegacyTx({
         to: depositoryAddress,
-        gasLimit: 15_000_000n,
+        gasLimit: 16_777_216n,
         gasPrice: 10n,
         data: hexToBytes(callData as `0x${string}`),
         nonce: currentNonce,

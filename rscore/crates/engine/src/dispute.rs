@@ -336,6 +336,18 @@ pub(crate) fn counterparty_dispute_requirement_error(
                 ));
             }
             if dispute.nonce == previous.nonce
+                && previous.proposer_is_left
+                && !dispute.proposer_is_left
+            {
+                return Some(format!(
+                    "DISPUTE_HANKO_NONCE_REGRESSION: received=({},{}) previous=({},{})",
+                    dispute.nonce,
+                    dispute.proposer_is_left,
+                    previous.nonce,
+                    previous.proposer_is_left
+                ));
+            }
+            if dispute.nonce == previous.nonce
                 && dispute.proof_body_hash != previous.proof_body_hash
             {
                 return Some(format!(
@@ -1040,6 +1052,46 @@ mod counterparty_requirement_tests {
         assert_eq!(
             counterparty_dispute_requirement_error(None, None, 0, Some(&previous), None).as_deref(),
             Some("DISPUTE_HANKO_UNEXPECTED_WITHOUT_LOCAL_PROOF"),
+        );
+    }
+
+    #[test]
+    fn equal_nonce_proposer_side_regression_is_rejected() {
+        let body = [0x11; 32];
+        let previous_left = CounterpartyDispute {
+            hanko: Some(vec![1]),
+            hash: [0; 32],
+            proof_body_hash: body,
+            nonce: 5,
+            proposer_is_left: true,
+        };
+        let received_right = CounterpartyDispute {
+            hanko: Some(vec![2]),
+            hash: [0; 32],
+            proof_body_hash: body,
+            nonce: 5,
+            proposer_is_left: false,
+        };
+        assert_eq!(
+            counterparty_dispute_requirement_error(
+                Some(&body),
+                Some(&previous_left),
+                3,
+                Some(&received_right),
+                None,
+            )
+            .as_deref(),
+            Some("DISPUTE_HANKO_NONCE_REGRESSION: received=(5,false) previous=(5,true)"),
+        );
+        assert_eq!(
+            counterparty_dispute_requirement_error(
+                Some(&body),
+                Some(&received_right),
+                3,
+                Some(&previous_left),
+                None,
+            ),
+            None,
         );
     }
 }

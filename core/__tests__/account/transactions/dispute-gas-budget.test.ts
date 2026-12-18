@@ -8,6 +8,7 @@ import { expect, test } from 'bun:test';
 import { makeAccount, entity, jref, makeJurisdiction, putTestAccountDelta } from '../../helpers/cross-j';
 import { applyAccountDisputeFinality } from '../../../account/settlement/j-finality';
 import { createDefaultDelta } from '../../../account/state/delta';
+import { assertDisputeProofBodyWithinContractLimits } from '../../../jurisdiction/machine/batch';
 import { buildAccountProofBody, buildCanonicalProofBatches, summarizeCanonicalProofFootprint } from '../../../protocol/dispute/proof-builder';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
@@ -296,4 +297,56 @@ test('summarizeCanonicalProofFootprint matches buildCanonicalProofBatches across
   // Full ProofBody encoding must succeed under both contract and storage atom limits.
   const proof = buildAccountProofBody(account, '0x1111111111111111111111111111111111111111');
   expect(proof.proofBodyStruct.transformers).toHaveLength(4);
+});
+
+test('H5 rejects external subcontracts colliding with clauseEvaluator or with invalid/duplicate allowance deltaIndex', () => {
+  const evaluator = '0x1111111111111111111111111111111111111111';
+  const external = '0x2222222222222222222222222222222222222222';
+  const makeSubAccount = (transformerAddress: string, indices: number[]) => {
+    const account = makeAccount(LEFT, RIGHT);
+    account.state.subcontracts = PersistentAccountStateMap.fromEntries('subcontracts', [
+      [
+        'ext-1',
+        {
+          transformerAddress,
+          encodedBatch: '0x',
+          allowances: indices.map(deltaIndex => ({ deltaIndex, leftAllowance: 1n, rightAllowance: 0n })),
+        },
+      ],
+    ]);
+    return account;
+  };
+  expect(() => buildAccountProofBody(makeSubAccount(evaluator, [0]), evaluator)).toThrow(
+    'SUBCONTRACT_TRANSFORMER_COLLIDES_WITH_EVALUATOR',
+  );
+  expect(() => buildAccountProofBody(makeSubAccount(external, [1]), evaluator)).toThrow(
+    'SUBCONTRACT_ALLOWANCE_INDEX_OUT_OF_RANGE',
+  );
+  expect(() => buildAccountProofBody(makeSubAccount(external, [0, 0]), evaluator)).toThrow(
+    'SUBCONTRACT_ALLOWANCE_INDEX_DUPLICATE',
+  );
+  const valid = buildAccountProofBody(makeSubAccount(external, [0]), evaluator).proofBodyStruct;
+  const outOfRange = {
+    ...valid,
+    transformers: valid.transformers.map(t => ({
+      ...t,
+      allowances: [{ deltaIndex: 1, leftAllowance: 1n, rightAllowance: 0n }],
+    })),
+  };
+  const duplicated = {
+    ...valid,
+    transformers: valid.transformers.map(t => ({
+      ...t,
+      allowances: [
+        { deltaIndex: 0, leftAllowance: 1n, rightAllowance: 0n },
+        { deltaIndex: 0, leftAllowance: 1n, rightAllowance: 0n },
+      ],
+    })),
+  };
+  expect(() => assertDisputeProofBodyWithinContractLimits(outOfRange, 'test')).toThrow(
+    'J_DISPUTE_PROOFBODY_ALLOWANCE_INDEX_INVALID',
+  );
+  expect(() => assertDisputeProofBodyWithinContractLimits(duplicated, 'test')).toThrow(
+    'J_DISPUTE_PROOFBODY_ALLOWANCE_INDEX_DUPLICATE',
+  );
 });

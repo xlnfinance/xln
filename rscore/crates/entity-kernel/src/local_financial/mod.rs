@@ -7,10 +7,12 @@ mod dispute_arguments;
 mod lending;
 pub(crate) use dispute::{
     ActiveDispute, assert_counter_identity, clause_evaluator, closes_at_once,
-    draft_prepared_dispute_start, outranking_counter, proof_digest, select_final_proof, submit_at,
+    draft_prepared_dispute_start, outranking_counter, proof_digest, remove_resting_orders,
+    select_final_proof, submit_at,
 };
 pub(crate) use dispute_arguments::{
-    refresh_broadcast_dispute_arguments, refresh_dispute_secret_arguments, revealed_secrets,
+    known_payment_reveal_secrets, refresh_broadcast_dispute_arguments,
+    refresh_dispute_secret_arguments, revealed_secrets, started_exit_swap_arguments,
 };
 #[path = "payments/credit_request.rs"]
 mod credit_request;

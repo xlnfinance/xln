@@ -7,6 +7,7 @@ import { applyBookIntentProgram, createBookIntentProgram } from '../../../../ent
 import { hashHtlcSecret, calculateHopTimelock, calculateHopRevealHeight } from '../../../../protocol/htlc/utils';
 import { applyAccountTxToMutableReplica } from '../../../../account/tx/apply';
 import { resolvePaymentDeadlineWindow } from '../../../../protocol/payments/delivery';
+import { buildAccountProofBody } from '../../../../protocol/dispute/proof-builder';
 
 import { toJHeight, toUnixMs } from '../../../../protocol/units';
 import { collectDerivedDeadlines } from '../../../../entity/scheduler/derived-deadlines';
@@ -152,4 +153,27 @@ test('fixpay-5 height-expired lock retains the timelock-based 70s ACK enforcemen
     { id: `htlc-secret-ack:${hashlock}`, triggerAt: 100_000, type: 'htlc_secret_ack_timeout',
       data: { hashlock, counterpartyEntityId: peer } },
   ]);
+});
+
+test('C3 timelock below 1001ms at timestamp 0 is rejected cleanly without proof-builder throw', async () => {
+  const account = makeAccount(self, peer, j);
+  const result = await applyAccountTxToMutableReplica(
+    account,
+    {
+      type: 'htlc_lock',
+      data: {
+        ...lock,
+        timelock: 1_000n,
+        amount: 10n,
+      },
+    },
+    true,
+    0,
+    0,
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) throw new Error('EXPECTED_TIMELOCK_BELOW_MINIMUM_REJECTION');
+  expect(result.rejection.message).toBe('Timelock 1000 below minimum 1001');
+  expect(account.state.locks.size).toBe(0);
+  expect(() => buildAccountProofBody(account, `0x${'44'.repeat(20)}`)).not.toThrow();
 });

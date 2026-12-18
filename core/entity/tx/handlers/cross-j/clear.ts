@@ -367,6 +367,18 @@ export const handleMaterializeCrossJurisdictionClearEntityTx = (
   const { orderId, binary } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
+  const storedBefore = newState.crossJurisdictionSwaps?.get(orderId);
+  if (storedBefore && storedBefore.status === 'clear_requested') {
+    const sourceAccountId = findAccountKey(newState, storedBefore.source.entityId);
+    const sourceAccount = sourceAccountId ? newState.accounts.get(sourceAccountId) : undefined;
+    if (sourceAccount && (sourceAccount.status ?? 'active') !== 'active') {
+      addMessage(
+        newState,
+        `🌉 Cross-j clear ${orderId} deferred: source Account ${sourceAccountId?.slice(-4) ?? ''} is not active`,
+      );
+      return { newState, outputs, accountTxs: [] };
+    }
+  }
   const { route: validatedRoute, accountId, fillRatio, proof } = validateClearMaterialization(newState, entityTx);
   const routes = newState.crossJurisdictionSwaps;
   const route = routes

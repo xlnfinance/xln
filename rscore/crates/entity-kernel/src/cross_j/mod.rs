@@ -1857,6 +1857,18 @@ fn apply_materialize_clear(
     let view = account_views
         .get(&source_user)
         .ok_or_else(|| invalid(tx.kind, format!("ACCOUNT_VIEW_MISSING:{source_user}")))?;
+    if !view.active {
+        // Never disclose the hash-ladder binary through cross_pull_close while
+        // the source Account is frozen/disputed; the on-chain dispute owns it.
+        return Ok(CrossJurisdictionApplyResult {
+            events: vec![EntityFrameEvent::Status {
+                message: format!(
+                    "🌉 Cross-j clear {order_id} deferred: source Account {source_user} is not active"
+                ),
+            }],
+            ..CrossJurisdictionApplyResult::default()
+        });
+    }
     if !view.pulls.contains_key(&source_pull_id) {
         return Err(invalid(
             tx.kind,
@@ -3346,6 +3358,21 @@ fn apply_admit(
     }
     if field(&admission, "admittedAt").is_none() {
         set(&mut admission, "admittedAt", now)?;
+    }
+    if let Some(crontab) = state.crontab.as_mut()
+        && let Some(expires_at) = unsigned(&admitted_route, "expiresAt")
+        && expires_at > 0
+    {
+        crate::schedule_hook(
+            crontab,
+            crate::ScheduledHook {
+                id: format!("cross-j-expiry:{order_id}"),
+                trigger_at: expires_at,
+                kind: crate::ScheduledHookKind::CrossJOrderbookSweep {
+                    reason: format!("cross-j-expiry:{order_id}"),
+                },
+            },
+        )?;
     }
     collection(&mut state.cross_jurisdiction_book_admissions).insert(admission_key, admission)?;
     let (account_id, offer) = cross_jurisdiction_working_offer(&admitted_route)?;
@@ -5036,7 +5063,19 @@ fn apply_clear_request(
                 "❌ Cross-j clear {order_id} blocked: no source account with {source_user}"
             )));
         };
-        if !view.pulls.contains_key(&source_pull_id) {
+        if !view.active {
+        // Never disclose the hash-ladder binary through cross_pull_close while
+        // the source Account is frozen/disputed; the on-chain dispute owns it.
+        return Ok(CrossJurisdictionApplyResult {
+            events: vec![EntityFrameEvent::Status {
+                message: format!(
+                    "🌉 Cross-j clear {order_id} deferred: source Account {source_user} is not active"
+                ),
+            }],
+            ..CrossJurisdictionApplyResult::default()
+        });
+    }
+    if !view.pulls.contains_key(&source_pull_id) {
             return Ok(status_only(format!(
                 "🌉 Cross-j clear {order_id} ignored: source pull already closed"
             )));
@@ -6112,6 +6151,7 @@ mod tests {
                 None,
                 &Default::default(),
                 &Default::default(),
+                0,
             )
             .expect("prepare canonical matcher");
             let results = prepared
