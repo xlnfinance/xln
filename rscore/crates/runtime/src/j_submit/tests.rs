@@ -287,8 +287,20 @@ fn a_call_asks_for_the_gas_limit_typescript_asks_for() {
         (Some(&plain), tempo, 26_000_000, Ok(30_000_000), 31_200_000),
         (Some(&plain), tempo, 31_000_000, over_cap(), 37_200_000),
         // No rule is assumed for an unlisted chain: a 20M dispute fits a 30M block.
-        (Some(&plain), polygon, 20_000_000, Ok(24_000_000), 24_000_000),
-        (Some(&plain), polygon, 26_000_000, Ok(30_000_000), 31_200_000),
+        (
+            Some(&plain),
+            polygon,
+            20_000_000,
+            Ok(24_000_000),
+            24_000_000,
+        ),
+        (
+            Some(&plain),
+            polygon,
+            26_000_000,
+            Ok(30_000_000),
+            31_200_000,
+        ),
         (Some(&plain), polygon, 30_000_001, over_cap(), 36_000_002),
         // An ordinary batch is capped too: 5.2M + 20% does not fit a 6M XLNC block.
         (None, xlnc, 5_200_000, Ok(6_000_000), 6_240_000),
@@ -367,7 +379,11 @@ fn every_transformer_finalization_counts_toward_the_batch_limit() {
         ..Default::default()
     };
     let padded = U256::from(320_400_u64);
-    let too_many = || Err(JSubmitError::Transaction("transformer-finalization-batch-limit"));
+    let too_many = || {
+        Err(JSubmitError::Transaction(
+            "transformer-finalization-batch-limit",
+        ))
+    };
     // The transformer finalization is second: it still earns the floor.
     assert_eq!(
         process_batch_gas_floor(&batch_of(&[&plain, &clauses]), padded),
