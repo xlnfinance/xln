@@ -53,7 +53,9 @@ D proceeds. Simulate the exact batch, limit outstanding unpaid submissions and r
 Reverting an included transaction costs the signer gas. Neither D transfer survives that revert.
 
 [The market test](../core/__tests__/payments/swap/xlnc-foundation-market.test.ts) exercises a local
-Foundation sale through one hub, withdrawals to reserves, and the two transfers in one signed batch.
+genesis distribution to the founders through a signed contract batch. They sell 10 billion C and
+200,000 D through one hub. The test reconciles the 51/10/39 C split, seller proceeds and buyer
+withdrawals to reserves. These are secondary sales. No primary proceeds accrue to the Foundation.
 The buyer can pay 100 D plus 2 D and spend zero native units on this submission. The quote is a fee,
 independent of gas used. The authorization names the D recipient but does not bind the outer sender.
 A production relayer still needs submission ownership, duplicate protection, reconciliation and fee
@@ -244,6 +246,10 @@ bun --no-env-file tools/xlnc/releases/cli.ts stage "$policy" "$bundle" "$new_dir
 - Rehearse Board key loss, C and D replacement cases, unsigned release refusal, cancellation while
   offline, compromised publisher recovery, conflicting pins, stalled rollout and recovery from disk
   exhaustion. Require a clean check and the independent reviews on the exact candidate.
+- Resolve direct primary issuance in Runtime. At the original base, reserve admission passed a
+  20-byte treasury address to a 32-byte Entity ID validator when attempting to move issuer C to
+  collateral. Check the registered issuance path, historical external circulation and treasury
+  exceptions against DepositoryOps before opening a primary book. Never disable the statutory lock.
 - Demonstrate funded quoting and withdrawals with multiple hubs, relayer risk limits, accounting for
   failed transactions, real distribution reconciliation and independent wallet recovery.
   No production issuer, investment terms or entitlement to sell are established by these tests.

@@ -48,6 +48,7 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] Demonstrate the C-elected Board and 1 → 4 → 9 handovers on independent Besu hosts. Check each 3-of-4 combination, first successor commit, quorum loss, recovery and replay. Keep C liquid. No service bond in the candidate.
 - [ ] Prove a voted limit at 525,600 through proposal, import, wallet verification and independent replay. Test a cancelled release at the staging boundary on a synchronized local node. Keep installation and data transitions out of 0.2.
 - [ ] Exercise funded competing D relayers, duplicate suppression, failed gas costs and cross-jurisdiction settlement. Reconcile the Foundation's primary proceeds independently of secondary sales.
+- [ ] Reproduce the issuer's first C collateral deposit after the concurrent reserve-admission changes land. A treasury address must resolve to its canonical 32-byte identity. Preserve the contract lock on own C outflows when external C circulates.
 - [ ] Measure initial join, missed cycles, disk growth, input-heavy blocks, state-heavy blocks and correlated exits on each supported device. Gate wallet activity on a fresh local full node.
 - [ ] Before a shared network, agree on independent validator hosts, Foundation board custody, admission, fee policy and a supported client release.
 

@@ -18,22 +18,26 @@ import type { EntityTx } from '../../../types/entity-tx';
 
 // BrowserVM runs the EVM contracts with test USDT. This checks the market mechanics
 // proposed for XLNC without assuming its live deployment, backing or market prices.
-test('Foundation #1 sells C and D through a hub and the buyer pays the relaying hub in settled D', async () => {
+test('Founders sell Foundation #1 C and D through a hub and the buyer pays the relaying hub in settled D', async () => {
   const { env, jadapter, jurisdiction } = await bootScenario({
     name: 'Foundation market',
     mode: 'browservm',
-    signerIds: ['2', '3', '4'],
+    signerIds: ['2', '3', '4', '5'],
     storageEnabled: false,
   });
   try {
     env.quietRuntimeLogs = true;
-    const [hub, buyer, recipient] = await registerEntities(
+    const [hub, buyer, recipient, seller] = await registerEntities(
       env,
       jadapter,
-      ['Hub', 'Buyer', 'Recipient'].map((name, i) => ({ name, signer: String(i + 2), position: { x: i, y: 0, z: 0 } })),
+      ['Hub', 'Buyer', 'Recipient', 'Founders'].map((name, i) => ({
+        name,
+        signer: String(i + 2),
+        position: { x: i, y: 0, z: 0 },
+      })),
       jurisdiction,
     );
-    if (!hub || !buyer || !recipient) throw new Error('FOUNDATION_MARKET_PARTIES_MISSING');
+    if (!hub || !buyer || !recipient || !seller) throw new Error('FOUNDATION_MARKET_PARTIES_MISSING');
     // The deployer is the 1/1 board committed by the BrowserVM Registry constructor.
     const signer = new ethers.Wallet(DEFAULT_PRIVATE_KEY).address.toLowerCase();
     const issuer = { id: ethers.toBeHex(1n, 32), name: 'Foundation', signer };
@@ -70,7 +74,8 @@ test('Foundation #1 sells C and D through a hub and the buyer pays the relaying 
       await send(actor, ...ops, { type: 'j_broadcast', data: {} });
       await syncChain(env);
     };
-    const controlAmount = 100_000n;
+    const retained = 51_000_000_000n;
+    const controlAmount = 10_000_000_000n;
     const dividendAmount = 200_000n;
     const { depository, entityRegistry } = jadapter.addresses;
     const treasury = entityTreasuryAddress(1n);
@@ -84,9 +89,9 @@ test('Foundation #1 sells C and D through a hub and the buyer pays the relaying 
       type: 'entityRegistryReleaseControlShares',
       data: {
         recipientAddress: depository,
-        controlAmount,
+        controlAmount: retained + controlAmount,
         dividendAmount,
-        purpose: 'Primary sale',
+        purpose: 'Genesis allocation',
       },
     });
     await syncChain(env);
@@ -108,6 +113,23 @@ test('Foundation #1 sells C and D through a hub and the buyer pays the relaying 
       expect(token.decimals).toBe(0);
       return { token, ...terms };
     });
+    // Allocate before opening the book. The founders retain a voting majority.
+    // This is an initial signed distribution, followed by two secondary sales.
+    const allocation = initJBatch();
+    for (const { token, amount } of shares) {
+      const issued = amount + (token.externalTokenId === controlId ? retained : 0n);
+      batchAddReserveToReserve(allocation, seller.id, token.tokenId, issued);
+    }
+    const initial = prepareSignedBatch(
+      allocation.batch,
+      issuer.id,
+      DEFAULT_PRIVATE_KEY,
+      BigInt(jadapter.chainId),
+      depository,
+      await jadapter.getEntityNonce(issuer.id),
+    );
+    await jadapter.processBatch(issuer.id, initial.encodedBatch, initial.hankoData, initial.nextNonce);
+    await syncChain(env);
     const total = shares.reduce((sum, row) => sum + row.cost, 0n);
     const buyerKey = getSignerPrivateKey(env, buyer.signer);
     await jadapter.fundSignerWallet(buyer.signer, total, quote.symbol);
@@ -126,7 +148,7 @@ test('Foundation #1 sells C and D through a hub and the buyer pays the relaying 
         supportedPairs: shares.map(({ token }) => getSwapPairOrientation(quote.tokenId, token.tokenId).pairId),
       },
     });
-    for (const actor of [issuer, buyer]) {
+    for (const actor of [seller, buyer]) {
       await send(actor, {
         type: 'openAccount',
         data: {
@@ -146,7 +168,7 @@ test('Foundation #1 sells C and D through a hub and the buyer pays the relaying 
         });
       }
     }
-    await send(issuer, {
+    await send(seller, {
       type: 'extendCredit',
       data: {
         counterpartyEntityId: hub.id,
@@ -158,7 +180,7 @@ test('Foundation #1 sells C and D through a hub and the buyer pays the relaying 
       type: 'r2c',
       data: { counterpartyId: peer.id, tokenId: token.tokenId, amount },
     });
-    await broadcast(issuer, ...shares.map(({ token, amount }) => deposit(hub, token, amount)));
+    await broadcast(seller, ...shares.map(({ token, amount }) => deposit(hub, token, amount)));
     await broadcast(buyer, deposit(hub, quote, total));
 
     const position = (actor: RegisteredEntity, token: JTokenInfo) => {
@@ -172,9 +194,9 @@ test('Foundation #1 sells C and D through a hub and the buyer pays the relaying 
     expect(position(buyer, quote)).toEqual({ secured: total, credit: 0n });
     let paid = 0n;
     for (const { token, amount, cost } of shares) {
-      expect(position(issuer, token)).toEqual({ secured: amount, credit: 0n });
+      expect(position(seller, token)).toEqual({ secured: amount, credit: 0n });
       for (const [actor, give, giveAmount, want, wantAmount] of [
-        [issuer, token, amount, quote, cost],
+        [seller, token, amount, quote, cost],
         [buyer, quote, cost, token, amount],
       ] as const) {
         await send(actor, {
@@ -191,13 +213,13 @@ test('Foundation #1 sells C and D through a hub and the buyer pays the relaying 
             ...deriveSwapNetAuthorization(wantAmount, 0),
           },
         });
-        const orders = findReplica(env, hub.id)[1].state.accounts.get(issuer.id)?.state.swapOffers;
-        expect(orders?.size).toBe(actor === issuer ? 1 : 0);
+        const orders = findReplica(env, hub.id)[1].state.accounts.get(seller.id)?.state.swapOffers;
+        expect(orders?.size).toBe(actor === seller ? 1 : 0);
       }
       paid += cost;
       expect(position(buyer, quote)).toEqual({ secured: total - paid, credit: 0n });
-      expect(position(issuer, quote)).toEqual({ secured: 0n, credit: paid });
-      expect(position(issuer, token)).toEqual({ secured: 0n, credit: 0n });
+      expect(position(seller, quote)).toEqual({ secured: 0n, credit: paid });
+      expect(position(seller, token)).toEqual({ secured: 0n, credit: 0n });
       expect(position(buyer, token)).toEqual({ secured: 0n, credit: amount });
       expect(await jadapter.getReserves(buyer.id, token.tokenId)).toBe(0n);
     }
@@ -218,24 +240,26 @@ test('Foundation #1 sells C and D through a hub and the buyer pays the relaying 
       expect(findReplica(env, actor.id)[1].state.reserves.get(token.tokenId)).toBe(amount);
     };
     for (const { token, amount } of shares) {
-      await withdraw(hub, issuer, token, amount);
+      await withdraw(hub, seller, token, amount);
       await broadcast(hub, deposit(buyer, token, amount));
       expect(position(buyer, token)).toEqual({ secured: amount, credit: 0n });
       await withdraw(buyer, hub, token, amount);
       expect(position(buyer, token)).toEqual({ secured: 0n, credit: 0n });
     }
     await withdraw(hub, buyer, quote, total);
-    await broadcast(hub, deposit(issuer, quote, total));
-    await withdraw(issuer, hub, quote, total);
-    expect(position(issuer, quote)).toEqual({ secured: 0n, credit: 0n });
+    await broadcast(hub, deposit(seller, quote, total));
+    await withdraw(seller, hub, quote, total);
+    expect(position(seller, quote)).toEqual({ secured: 0n, credit: 0n });
     const block = await jadapter.provider.getBlock('latest');
     if (!block) throw new Error('MISSING_SETTLEMENT_BLOCK');
     for (const { token, amount } of shares) {
       const { tokenId, externalTokenId } = token;
-      expect(await jadapter.entityRegistry.balanceOf(treasury, externalTokenId)).toBe(supply - amount);
-      expect(await jadapter.entityRegistry.balanceOf(depository, externalTokenId)).toBe(amount);
+      const kept = externalTokenId === controlId ? retained : 0n;
+      expect(await jadapter.entityRegistry.balanceOf(treasury, externalTokenId)).toBe(supply - amount - kept);
+      expect(await jadapter.entityRegistry.balanceOf(depository, externalTokenId)).toBe(amount + kept);
       expect(await jadapter.depository.reserveBalanceAt(buyer.id, tokenId, block.timestamp)).toBe(amount);
       expect(await jadapter.getReserves(hub.id, tokenId)).toBe(0n);
+      expect(await jadapter.getReserves(seller.id, tokenId)).toBe(kept);
       expect(await jadapter.getReserves(issuer.id, tokenId)).toBe(0n);
     }
 

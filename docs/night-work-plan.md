@@ -2,8 +2,9 @@
 
 ## XLNC · isolated candidate outside v1
 
-- Contract revision `255337a543d0724e98016adb0e37a4c8fffceacb` passed six governance cases. The first Studio check reproduced measurement drift after the new Solidity input. The generator rebuilt the report on Studio and the local drift check passed.
-- The contract-profile QBFT build passed header checks and the solo smoke through height 16. The [runbook](xlnc.md#reproduce-on-a-dedicated-test-host) includes the 30-second trial and reproduction commands. Use `xln-macs check --rev "$(git rev-parse HEAD)"` for the integrated candidate on Studio.
+- Contract revision `12fb46fa80723d0eb550311b08821496ebdc7b92` passed seven governance cases including the minimum notice lifetime. Studio regenerated measurements and local drift passed.
+- The contract-profile QBFT build passed header checks and the first solo run reached height 5 at 30 seconds. The [runbook](xlnc.md#reproduce-on-a-dedicated-test-host) includes reproduction commands. Use `xln-macs check --rev "$(git rev-parse HEAD)"` for the integrated candidate on Studio.
+- Studio exposed the baseline issuer collateral admission failure. The current trade fixture exercises a separate genesis allocation and secondary seller. Keep primary issuance and the three-review gate open. GLM preflight returned provider code 1113.
 - Keep the [acceptance work](xlnc.md#acceptance-before-public-operation) open. No shared launch, executable updater, wallet migration, publication or real-funds authority.
 
 ## Hosted release
