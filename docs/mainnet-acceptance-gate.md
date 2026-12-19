@@ -3,23 +3,23 @@
 **[Index](readme.md)** | **[Mainnet Bar](mainnet.md)** | **[Ops Runbook](deployment/ops-runbook.md)**
 
 This document is the strict release gate for the next public xln launch loop.
-Scope follows [AGENTS.md](../AGENTS.md) RELEASE SCOPE (owner decision 2026-10-18):
+Scope follows [AGENTS.md](../AGENTS.md) release scope:
 Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON through the React
-and Svelte wallets. Participation is open to everyone spending their own funds; there is no
+and Svelte wallets, plus organizations and custody in v1. Participation is open to everyone spending their own funds; there is no
 protocol funding ceiling. Testnet evidence precedes and never authorizes mainnet.
 Financial, signer-authority and recovery gates remain mandatory. Existing
 `capped-testnet` command names identify the operator gate; they no longer promise or
 require a monetary cap.
 
-External audit sign-off is optional. The owner’s review policy of 2026-11-14 requires
-a green full verification of the candidate. See [AGENTS.md](../AGENTS.md#review-and-external-models)
-for external reviews and [mainnet.md](mainnet.md) for real-funds activation.
+Independent external audit sign-off is optional. Required engineering reviews of sensitive
+changes follow [AGENTS.md](../AGENTS.md#review-and-external-models). See [mainnet.md](mainnet.md)
+for real-funds activation. Each capability needs cooperative and unilateral recovery evidence.
 
 ## Decision Snapshot
 
 | Item | Decision |
 |------|----------|
-| Launch scope | Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON in both React and Svelte |
+| Launch scope | Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON in both React and Svelte, plus organizations and custody |
 | Value cap | None at protocol level; each creditor accepts its own bilateral risk |
 | Soak duration | 1 hour uninterrupted on the release candidate |
 | External audit | Optional. The release candidate must pass its engineering and security gates. |
@@ -60,7 +60,7 @@ Concrete examples:
   contracts, RPC settlement, persistence, watchtower smoke, fast e2e, system
   tests, deterministic replay, and the storage benchmark.
 - `bun run gate:mainnet` is the release criterion: the `gate:core`, `gate:paths` and
-  `gate:endurance` layers on one clean SHA ([AGENTS.md](../AGENTS.md), Mainnet gate layers).
+  `gate:endurance` layers on one clean SHA ([deployment order](deployment/deployment.md#promotion-order)).
 - `bun run gate:capped-testnet:preflight` is the capped launch preflight: it
   validates policy, dirty-worktree status, release evidence, full e2e,
   watchtower smoke, and one-tower / three-hub health without the 1-hour soak.
@@ -191,6 +191,8 @@ Report format:
 | Payments | Direct payment survives reload, recovery, and hub reconnect | e2e full and browser drill |
 | Swaps | Same-account and cross-j swaps settle or fail loudly | e2e full, flow coverage, cross-j tests |
 | Lending | Funding, draw, repayment, maturity/default and savings close settle exactly and survive crash recovery | lending financial scenarios, `tests/e2e/product/e2e-lending.spec.ts` |
+| Organizations | Verify signed board participation, lost-seat recovery and asset distribution | Board histories, wallet recovery and reconciled reserves |
+| Custody | Reconcile deposits, withdrawals, unassigned receipts and restart against chain | Testnet ledger, signer and chain receipts |
 | Native TRON | Pay, Swap, Cross-swap and Lending pass on genuine TVM/native RPC with finality | native TRON stand evidence |
 | Landing | Landing does not bypass security, recovery, or onboarding warnings | browser drill and console evidence |
 | Topology | One tower and three hubs are healthy from the production endpoint | `bun run prod:health` plus deployment health payload |
@@ -257,7 +259,7 @@ The launch owner must paste this block into the release issue:
 Verdict:
 Commit:
 Dirty worktree:
-Scope: Pay, same-J Swap, Cross-swap, Lending on EVM and native TRON + landing
+Scope: Pay, same-J Swap, Cross-swap, Lending on EVM and native TRON, organizations, custody + landing
 Topology: one tower, three hubs
 1h soak artifact:
 Gate artifacts:

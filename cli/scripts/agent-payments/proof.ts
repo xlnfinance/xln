@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { standLockRoot } from '../../../tools/stand-lock';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { Mppx } from 'mppx/server';
@@ -19,9 +20,10 @@ const started = performance.now();
 const sourceSha = Bun.spawnSync(['git', 'rev-parse', 'HEAD']).stdout.toString().trim();
 const sourceDirty = Bun.spawnSync(['git', 'status', '--porcelain']).stdout.toString().trim().length > 0;
 mkdirSync(output, { recursive: true, mode: 0o700 });
-const holderPath = '.xln-stand-lock/slot-0/holder.json';
+const holderPath = join(standLockRoot(), 'slot-0', 'holder.json');
 const holder = readFileSync(holderPath, 'utf8');
-assert(JSON.parse(holder).reason === 'dev', 'EXISTING_DEV_STAND_REQUIRED');
+const owner = JSON.parse(holder);
+assert(owner.reason === 'dev' && owner.worktree === process.cwd(), 'EXISTING_DEV_STAND_REQUIRED');
 // This is a client of the already locked dev stand. It starts no Runtime or chain.
 const payer = await connectParticipant('H2');
 const merchant = await connectParticipant('H3');

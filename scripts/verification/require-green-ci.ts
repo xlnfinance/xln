@@ -1,0 +1,55 @@
+// Public GitHub data only. Reject incomplete responses instead of accepting an older success.
+const repository = 'xlnfinance/xln';
+const workflow = 'build-and-test.yml';
+const api = `https://api.github.com/repos/${repository}`;
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const positive = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+function readRun(value: unknown, sha: string) {
+  if (!record(value) || !positive(value.run_number) || !positive(value.run_attempt) ||
+    !record(value.repository) || value.repository.full_name !== repository ||
+    !record(value.head_repository) || value.head_repository.full_name !== repository ||
+    value.path !== `.github/workflows/${workflow}` || value.event !== 'push' ||
+    value.head_branch !== 'main' || value.head_sha !== sha) {
+    throw new Error('DEPLOY_CI_IDENTITY_MISMATCH');
+  }
+  return { number: value.run_number, attempt: value.run_attempt, status: value.status, conclusion: value.conclusion };
+}
+
+export function requireGreenPush(sha: string, tip: unknown, response: unknown): string {
+  if (!/^[0-9a-f]{40}$/.test(sha) || !record(tip) || tip.sha !== sha) throw new Error('DEPLOY_CI_NOT_MAIN_TIP');
+  if (!record(response) || !Array.isArray(response.workflow_runs) || !positive(response.total_count) ||
+    response.total_count !== response.workflow_runs.length) throw new Error('DEPLOY_CI_MISSING_OR_INCOMPLETE');
+  const runs = response.workflow_runs.map((item: unknown) => readRun(item, sha));
+  runs.sort((a, b) => b.number - a.number || b.attempt - a.attempt);
+  const latest = runs[0];
+  if (!latest || (runs[1]?.number === latest.number && runs[1].attempt === latest.attempt)) {
+    throw new Error('DEPLOY_CI_AMBIGUOUS');
+  }
+  const label = `${sha} run=${latest.number} attempt=${latest.attempt}`;
+  if (latest.status !== 'completed' || latest.conclusion !== 'success') {
+    throw new Error(`DEPLOY_CI_NOT_GREEN ${label} status=${String(latest.status)} result=${String(latest.conclusion)}`);
+  }
+  return `DEPLOY_CI_OK ${label}`;
+}
+
+async function github(path: string): Promise<unknown> {
+  const response = await fetch(api + path, {
+    headers: { Accept: 'application/vnd.github+json', 'Cache-Control': 'no-cache', 'User-Agent': 'xln-deploy' },
+    signal: AbortSignal.timeout(15_000), redirect: 'error',
+  });
+  if (!response.ok) throw new Error(`DEPLOY_CI_GITHUB_HTTP_${response.status}`);
+  return response.json();
+}
+
+if (import.meta.main) {
+  const sha = process.argv[2] ?? '';
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('DEPLOY_CI_HEAD_INVALID');
+  const query = `branch=main&event=push&head_sha=${sha}&per_page=100`;
+  const runs = await github(`/actions/workflows/${workflow}/runs?${query}`);
+  console.log(requireGreenPush(sha, await github('/commits/main'), runs));
+}

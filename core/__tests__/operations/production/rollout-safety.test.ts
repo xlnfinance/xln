@@ -64,6 +64,8 @@ case "$name:$1" in
   git:rev-parse) case "$*" in *verify*) echo ${'a1'.repeat(20)} ;; *) echo main ;; esac; exit 0 ;;
 esac
 printf '%s\\0' "$name $*" >> "$CALLS"
+if [ "$name $1" = "bun scripts/verification/require-green-ci.ts" ]; then exit "\${FAIL_CI:-0}"; fi
+if [ "$name" = bun ] && [ "\${FAIL_CLEAN:-0}" = 1 ]; then exit 42; fi
 if [ "$name $1" = "pm2 jlist" ]; then echo '[]'; fi`);
   for (const name of ['bun', 'git', 'ssh', 'scp', 'pm2']) symlinkSync(join(bin, 'recorded'), join(bin, name));
   for (const name of ['bash', 'dirname', 'basename', 'cat', 'grep', 'jq', 'lsof', 'sh', 'ps', 'tr', 'sleep']) symlinkSync(Bun.which(name)!, join(bin, name));
@@ -96,7 +98,29 @@ test('I5: only the script named after the reset deletes chains and stores; the p
     expect(host.includes('--reset-mesh')).toBe(!keeps);
     expect(host.includes('KEEP_CHAINS=1')).toBe(keeps);
   }
-  expect(packageScriptArgs('deploy:prod')).toEqual(['--remote', 'root@xln.finance', '--push', '--frontend', '--production']);
+  expect(packageScriptArgs('deploy:prod')).toEqual(['--remote', 'root@xln.finance', '--frontend', '--production']);
+});
+
+test('a refused CI or dirty source stops every remote mode before host contact', () => {
+  for (const name of ['deploy:prod', 'deploy:prod:frontend', 'deploy:prod:runtime', 'deploy:prod:reset-mesh']) {
+    for (const [env, code] of [[{ FAIL_CI: '41' }, 41], [{ FAIL_CLEAN: '1' }, 42]] as const) {
+      const result = runDeploy(packageScriptArgs(name), env);
+      expect(result.code, result.err).toBe(code);
+      expect(result.calls.filter(call => /^(ssh|scp|git push|pm2) /.test(call))).toEqual([]);
+    }
+  }
+  expect(runDeploy(['--remote', 'test@host', '--push']).err).toContain('DEPLOY_PUSH_SEPARATE');
+}, 30_000);
+
+test('backend rollout checks CI before ssh and health after ssh', () => {
+  const { calls, code, err } = runDeploy(packageScriptArgs('deploy:prod:runtime'));
+  expect(code, err).toBe(0);
+  const check = calls.indexOf(`bun scripts/verification/require-green-ci.ts ${'a1'.repeat(20)}`);
+  const rollout = calls.findIndex(call => call.startsWith('ssh '));
+  expect(check).toBeGreaterThan(-1);
+  expect(rollout).toBeGreaterThan(check);
+  expect(calls.indexOf('bun run prod:health:capped-testnet')).toBeGreaterThan(rollout);
+  expect(calls.some(call => call.startsWith('git push'))).toBe(false);
 });
 
 test('I4: PM2 backs off a failing server and a failing watchtower on every start the rollout makes', () => {
@@ -350,7 +374,12 @@ test('I2: no shell holds the Custody seed: the managed start passes a path and a
   // Without the variable the same rollout goes on: it asks PM2 about the host and installs dependencies.
   const allowed = runDeploy(production);
   expect(allowed.err).not.toContain('ROLLOUT_ENVIRONMENT_CARRIES_RUNTIME_SEEDS');
-  expect(allowed.calls.slice(0, 2)).toEqual(['pm2 pid xln-mainnet', 'bun install --frozen-lockfile']);
+  const gate = allowed.calls.findIndex(call => call.includes('require-green-ci.ts'));
+  expect(gate).toBeGreaterThan(-1);
+  expect(allowed.calls.slice(gate + 1, gate + 3)).toEqual(['pm2 pid xln-mainnet', 'bun install --frozen-lockfile']);
+  const blocked = runDeploy(production, { FAIL_CI: '41' });
+  expect(blocked.code).toBe(41);
+  expect(blocked.calls.some(call => call.startsWith('pm2 '))).toBe(false);
 
   const startServer = readFileSync(join(repoRoot, 'scripts/operations/start-server.sh'), 'utf8');
   expect(startServer).toContain('--custody-seed-file "$RDB_ROOT/secrets/custody.seed"');

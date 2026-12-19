@@ -21,7 +21,6 @@
 # Option model
 #   --remote <user@host>   Operate on a remote checkout over SSH. When frontend
 #                          is selected, build it locally and upload the artifact.
-#   --push                 With `--remote`, require clean `main` and push first.
 #   --fresh                Delete checkout-local `db/`, `db-tmp/`, and `logs/*.log`.
 #   --frontend-only        Install web artifacts and production RPC proxy settings.
 #   --runtime-only         Skip frontend compilation and deploy Runtime services.
@@ -34,7 +33,6 @@
 #   --origin <https url>   Public origin of the mainnet stack; required with `--mainnet`.
 #
 # Safety boundaries
-#   * Remote `--push` refuses non-main, tracked changes, and untracked files.
 #   * Remote deploy requires clean main and fast-forwards to the published SHA.
 #   * Production persistence belongs under `${XLN_STATE_ROOT:-/var/lib/xln}`;
 #     checkout-local state is migrated once and never treated as authoritative.
@@ -78,7 +76,6 @@ Usage: bun run deploy [options]
 
 Options:
   --remote <user@host>  Operate remotely; selected frontend builds locally.
-  --push                With --remote, push a clean main before rollout.
   --fresh               Delete local db/, db-tmp/, and logs/*.log.
   --frontend            Build frontend (default).
   --frontend-only       Upload frontend without restarting Runtime.
@@ -95,7 +92,6 @@ EOF
 }
 
 REMOTE_HOST=""
-PUSH=0
 FRESH=0
 BUILD_FRONTEND=1
 FRONTEND_ONLY=0
@@ -143,8 +139,8 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     --push)
-      PUSH=1
-      shift
+      echo "DEPLOY_PUSH_SEPARATE: publish main and wait for green push CI before deploying" >&2
+      exit 1
       ;;
     --fresh)
       FRESH=1
@@ -237,18 +233,23 @@ if [ "$FRONTEND_ONLY" = "1" ] && [ -z "$REMOTE_HOST" ]; then
   exit 1
 fi
 
-if [ "$PUSH" = "1" ] && [ -z "$REMOTE_HOST" ]; then
-  echo "DEPLOY_PUSH_REQUIRES_REMOTE" >&2
-  exit 1
-fi
-
-ensure_main_branch_for_push() {
-  local branch
-  branch="$(git rev-parse --abbrev-ref HEAD)"
-  if [ "$branch" != "main" ]; then
-    echo "Refusing --push from branch '$branch'. Switch to main first." >&2
+require_green_candidate() {
+  ensure_clean_worktree_for_remote_deploy
+  if [ "$(git rev-parse --abbrev-ref HEAD)" != main ]; then
+    echo "REMOTE_DEPLOY_REQUIRES_MAIN" >&2
     exit 1
   fi
+  if [ "$(git rev-parse --verify 'HEAD^{commit}')" != "$EXPECTED_DEPLOY_SHA" ]; then
+    echo "REMOTE_DEPLOY_HEAD_CHANGED_DURING_BUILD" >&2
+    exit 1
+  fi
+  local dirty
+  dirty="$(git status --porcelain=v1 --untracked-files=all)"
+  if [ -n "$dirty" ]; then
+    echo "DEPLOY_DIRTY_SOURCE" >&2
+    exit 1
+  fi
+  bun scripts/verification/require-green-ci.ts "$EXPECTED_DEPLOY_SHA"
 }
 
 ensure_clean_worktree_for_remote_deploy() {
@@ -313,6 +314,7 @@ upload_mainnet_inputs() {
   bun run contracts:tron:compile
   PREBUILT_TVM_ARCHIVE="$(mktemp "${TMPDIR:-/tmp}/xln-tvm-build.XXXXXX")"
   COPYFILE_DISABLE=1 tar -czf "$PREBUILT_TVM_ARCHIVE" jurisdictions/build-tron
+  require_green_candidate
   scp "$PREBUILT_TVM_ARCHIVE" "$REMOTE_HOST:/tmp/$(basename "$PREBUILT_TVM_ARCHIVE")"
 }
 
@@ -1365,8 +1367,6 @@ start_xln_watchtower() {
 }
 
 run_local_deploy() {
-  # First of all: a production rollout whose environment carries runtime seeds runs no command at all.
-  if [ "$PRODUCTION" = "1" ]; then refuse_runtime_seeds_in_environment || exit 1; fi
   refuse_mainnet_host
   xln_require_pinned_bun "$REPO_ROOT"
 
@@ -1515,9 +1515,6 @@ run_local_deploy() {
 
 if [ -n "$REMOTE_HOST" ]; then
   ensure_clean_worktree_for_remote_deploy
-  if [ "$PUSH" = "1" ]; then
-    ensure_main_branch_for_push
-  fi
 
   EXPECTED_DEPLOY_SHA="$(git rev-parse --verify 'HEAD^{commit}')"
   if ! [[ "$EXPECTED_DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -1525,6 +1522,7 @@ if [ -n "$REMOTE_HOST" ]; then
     exit 1
   fi
 
+  require_green_candidate
   if [ "$MAINNET" = "1" ]; then
     upload_mainnet_inputs
     # Without it a wallet on another domain would send its recovery bundles to the testnet tower.
@@ -1533,21 +1531,11 @@ if [ -n "$REMOTE_HOST" ]; then
   remote_frontend_archive=""
   if [ "$BUILD_FRONTEND" = "1" ]; then
     build_remote_frontend_archive
-    ensure_clean_worktree_for_remote_deploy
+    require_green_candidate
     remote_frontend_archive="/tmp/$(basename "$PREBUILT_FRONTEND_ARCHIVE")"
     echo "[deploy] uploading prebuilt frontend to $REMOTE_HOST"
     scp "$PREBUILT_FRONTEND_ARCHIVE" "$REMOTE_HOST:$remote_frontend_archive"
   fi
-  if [ "$PUSH" = "1" ]; then
-    ensure_clean_worktree_for_remote_deploy
-    if [ "$(git rev-parse --verify 'HEAD^{commit}')" != "$EXPECTED_DEPLOY_SHA" ]; then
-      echo "REMOTE_DEPLOY_HEAD_CHANGED_DURING_BUILD" >&2
-      exit 1
-    fi
-    echo "[deploy] pushing main to origin"
-    git push origin main
-  fi
-
   # Hosts keep the packageManager Bun beside an older system Bun; put it first
   # so the remote start guards and PM2 children run the pinned release.
   pinned_bun="$(bun -p 'require(process.argv[1]).packageManager' "$REPO_ROOT/package.json")"
@@ -1597,10 +1585,22 @@ STATE_ROOT='$MAINNET_STATE_ROOT'; RECORD_SHA256='$MAINNET_RECORD_SHA256'; ORIGIN
     fi
   fi
 
+  require_green_candidate
   echo "[deploy] running remote deploy on $REMOTE_HOST"
   ssh "$REMOTE_HOST" "$remote_cmd"
-  if [ "$MAINNET" = "1" ]; then prove_mainnet_origin; fi
+  if [ "$MAINNET" = "1" ]; then
+    prove_mainnet_origin
+  elif [ "$PRODUCTION" = "1" ] && [ "$FRONTEND_ONLY" = "0" ] && [ "$RPC_PROXY_ONLY" = "0" ]; then
+    XLN_EXPECTED_GIT_HEAD="$EXPECTED_DEPLOY_SHA" XLN_EXPECTED_CODE_HASH="$EXPECTED_DEPLOY_SHA" \
+      XLN_REQUIRE_SOURCE_MATCH=1 XLN_REQUIRE_CLEAN_SOURCE=1 bun run prod:health:capped-testnet
+  fi
   exit 0
+fi
+
+if [ "$PRODUCTION" = "1" ]; then
+  refuse_runtime_seeds_in_environment || exit 1
+  EXPECTED_DEPLOY_SHA="$(git rev-parse --verify 'HEAD^{commit}')"
+  require_green_candidate
 fi
 
 if [ "$RPC_PROXY_ONLY" = "1" ]; then

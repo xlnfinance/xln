@@ -4,6 +4,11 @@ Use `bun run stand:status`, then `bun run stand:run --reason <task> -- <command>
 for a heavy command that does not acquire the stand itself. Capacity remains one.
 Do not clear RAM/caches, disable the lock, or kill processes by executable name.
 
+The lock lives in `.xln-stand-lock` inside the OS account's home, independent of `HOME`.
+An occupied or unreadable slot in the current checkout also blocks acquisition during migration.
+Before switching, drain other clones using checkout-local locks and upgrade them together.
+Use one runner account per host. Different accounts or containers do not share this lock.
+
 ## Current guarantees
 
 - Metadata publication, dead-owner reclamation and release share a kernel

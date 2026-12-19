@@ -10,6 +10,23 @@ candidate, explicit network/contracts/signing authority, preserved WAL and a
 recovery drill against that candidate. Reverting an executable alone does not
 prove that its storage format can read the current WAL.
 
+## Promotion order
+
+1. Use a clean checkout on main. Run `bun run gate:core` before the integrator pushes.
+   Deployment commands never publish source. Require the current GitHub main tip. Check the latest `build-and-test.yml` push run
+   for this exact SHA on GitHub main. A pending run, API error or failed rerun blocks rollout.
+2. Run `bun run gate:predeploy` for release integration, browser E2E, native TRON and
+   watchtower recovery. Retain the partial receipt. Obtain rollout authority separately.
+3. On the approved testnet run `bun run deploy:prod`. Use a clean deployment checkout without untracked files, including outside the release paths. The launcher checks GitHub before
+   remote work and on direct production starts. The public API needs no credentials.
+   Incomplete responses, including more than 100 matching runs, fail closed. If blocked, inspect Actions and retry only after success on the same clean SHA.
+4. Verify live source and topology after a backend rollout. Check both wallet artifact hashes
+   separately. A frontend-only rollout cannot establish backend parity. On failure stop promotion,
+   preserve logs and WAL, and use the approved storage-compatible rollback plan.
+5. `bun run gate:paths` includes live health for the deployed SHA. A release requires the
+   full `bun run gate:mainnet` on that clean candidate including endurance. Testnet approval
+   never grants authority to activate mainnet or move real funds.
+
 ## Mainnet release authority — owner decision 2026-10-10
 
 Codex prepares the release; Egor approves activation of the exact reviewed build

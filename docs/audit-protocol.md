@@ -417,7 +417,7 @@ and deployment-binding invariant. A locally green build is necessary evidence,
 not permission to deploy; historical public deployments remain unchanged until
 the exact candidate satisfies this gate.
 
-For xln, the current [release scope](owner-profile.md#agreed-release) and
+For xln, the current [release scope](../AGENTS.md#release-scope) and
 [evidence coverage](improvement-loop.md) govern launch. Mainnet still requires
 current public-chain exits, recovery, operational evidence, no unresolved
 high-impact defects, and approval of the exact release package. The owner

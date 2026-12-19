@@ -393,7 +393,7 @@ describe('production startup wiring', () => {
     expect(deploy).toContain('if [ "$BUILD_FRONTEND" = "1" ]; then');
     expect(deploy).not.toContain('|| [ ! -d frontend/build ]');
     expect(deploy).toContain('PRODUCTION_WEB_ARTIFACT_MISSING');
-    expect(deploy).toContain('DEPLOY_PUSH_REQUIRES_REMOTE');
+    expect(deploy).not.toContain('git push origin main');
     expect(deploy).toContain('EXPECTED_DEPLOY_SHA="$(git rev-parse --verify \'HEAD^{commit}\')"');
     expect(prepareMain).toContain('git cat-file -e "$EXPECTED_DEPLOY_SHA^{commit}"');
     expect(prepareMain).toContain('git merge-base --is-ancestor "$EXPECTED_DEPLOY_SHA" FETCH_HEAD');

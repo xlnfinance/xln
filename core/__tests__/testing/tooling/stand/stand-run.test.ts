@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { acquireStandLock, readStandLockHolder } from '../../../../../tools/stand-lock';
+import { acquireStandLock, readStandLockHolder, standLockRoot } from '../../../../../tools/stand-lock';
 import { runStandChild } from '../../../../../tools/stand/run';
 import { safeStringify } from '../../../../protocol/serialization';
 
@@ -63,12 +63,22 @@ test('independent competing processes never overlap slot ownership', async () =>
 });
 
 
+// A private CLI entry point keeps nested lease tests off the account's real slot.
+const isolatedCli = (dir: string): string => {
+  const modulePath = new URL('../../../../../tools/stand-lock.ts', import.meta.url).pathname;
+  const file = join(dir, 'stand-cli.ts');
+  writeFileSync(file, `import {runStandCli} from ${safeStringify(modulePath)};
+    export {readStandLockHolder,STAND_LOCK_TOKEN_ENV} from ${safeStringify(modulePath)};
+    export const standLockRoot=()=>${safeStringify(join(dir, '.xln-stand-lock'))};
+    if(import.meta.main) await runStandCli(standLockRoot());`);
+  return file;
+};
+
 test('nested stand CLI preserves the parent lease through child exit and timeout', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xln-nested-stand-test-'));
-  const cli = new URL('../../../../../tools/stand-lock.ts', import.meta.url).pathname;
+  const cli = isolatedCli(root);
   const resultFile = join(root, 'result.json');
   try {
-    // An isolated Git fixture gives the actual CLI its own canonical lock root.
     // Neither this test nor its children touch the live machine's stand metadata.
     const initialized = spawnSync('git', ['init', '-q', root]);
     expect(initialized.status).toBe(0);
@@ -118,7 +128,7 @@ test('nested stand CLI preserves the parent lease through child exit and timeout
 
 test('stand CLI reads --flag=value and never the child argv', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xln-stand-flags-test-'));
-  const cli = new URL('../../../../../tools/stand-lock.ts', import.meta.url).pathname;
+  const cli = isolatedCli(root);
   try {
     expect(spawnSync('git', ['init', '-q', root]).status).toBe(0);
     const run = async (args: string[]) => {
@@ -139,5 +149,40 @@ test('stand CLI reads --flag=value and never the child argv', async () => {
     expect(readStandLockHolder(join(root, '.xln-stand-lock'), 0)).toBeNull();
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('independent checkouts and overridden HOME share one stand per OS account', () => {
+  const home = mkdtempSync(join(tmpdir(), 'xln-stand-home-'));
+  const cli = new URL('../../../../../tools/stand-lock.ts', import.meta.url).pathname;
+  try {
+    for (const name of ['first', 'second']) {
+      const cwd = join(home, name);
+      expect(spawnSync('git', ['init', '-q', cwd]).status).toBe(0);
+      const result = spawnSync(process.execPath, [cli, 'status'], { cwd, env: { ...process.env, HOME: cwd } });
+      expect(result.status).toBe(0);
+      expect(result.stdout.toString()).toContain(`root=${standLockRoot()}`);
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('a checkout with an occupied old slot cannot start a second stand', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'xln-stand-upgrade-'));
+  const cli = new URL('../../../../../tools/stand-lock.ts', import.meta.url).pathname;
+  try {
+    expect(spawnSync('git', ['init', '-q', cwd]).status).toBe(0);
+    const slot = join(cwd, '.xln-stand-lock', 'slot-0');
+    mkdirSync(slot, { recursive: true });
+    writeFileSync(join(slot, 'holder.json'), safeStringify({
+      pid: process.pid, startedAt: new Date().toISOString(), worktree: cwd, reason: 'dev', token: 'occupied',
+    }));
+    const result = spawnSync(process.execPath, [cli, 'run', '--wait-ms=0', '--', process.execPath, '-e', 'process.exit(0)'],
+      { cwd, env: { ...process.env, HOME: cwd, XLN_STAND_LOCK_TOKEN: '' } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr.toString()).toContain('STAND_LOCK_CHECKOUT_OCCUPIED');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
   }
 });

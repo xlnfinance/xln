@@ -89,6 +89,15 @@ test('unit tests gate every push and the stage commands carry the money, recover
   expect(paths).toContain(bindHealthToCandidate('bun run prod:health:capped-testnet', gitHead));
 });
 
+test('predeploy runs every path except live health and cannot certify a release', () => {
+  const options = { gitHead, layer: parseMainnetPreflightArgs(['--layer=predeploy']).layer };
+  const plan = buildMainnetPreflightSteps(options);
+  expect(plan.map(step => step.category)).toEqual(['release', 'e2e', 'native', 'recovery']);
+  const results = plan.map(step => ({ ...step, status: 'pass' as const, code: 0 }));
+  expect(completedMainnetPreflightVerdict(false, options, results)).toBe('MAINNET_PREFLIGHT_PARTIAL');
+  expect(() => completedMainnetPreflightVerdict(false, { gitHead, layer: null }, results)).toThrow();
+});
+
 test('a red stage lets the rest of its layer run and stops the gate before the next layer', async () => {
   const steps = buildMainnetPreflightSteps({ gitHead, layer: null });
   const firstOf = (layer: string) => steps.find(step => step.layer === layer)!;

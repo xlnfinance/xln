@@ -110,7 +110,7 @@ exit 97
       env: { PATH: dir, TEST_BUN: process.execPath, DEPLOY_CALLS: calls, XLN_MAINNET_PROFILE: profile, XLN_MAINNET: mainnetEnv },
       stdout: 'pipe', stderr: 'pipe',
     });
-    const remote = ['--remote', 'root@unused.invalid', '--push'];
+    const remote = ['--remote', 'root@unused.invalid'];
     const origin = ['--origin', 'https://bank.example'];
     const refused: Array<[string[], string, string]> = [
       [[...remote, ...origin], join(dir, 'absent.json'), 'ENOENT'],
@@ -172,7 +172,7 @@ name="\${0##*/}"
 case "$name:$1" in
   bun:-p|bun:--version) exec "$TEST_BUN" "$@" ;;
   bun:${GUARD}) exec "$TEST_BUN" "$REAL_ROOT/$1" "$2" ;;
-  git:rev-parse) case "$*" in *verify*) echo ${'a1'.repeat(20)} ;; *) echo a1a1a1 ;; esac; exit 0 ;;
+  git:rev-parse) case "$*" in *verify*) echo ${'a1'.repeat(20)} ;; *) echo main ;; esac; exit 0 ;;
   git:status) exit 0 ;;
 esac
 printf '%s\\0' "$name $*" >> "$CALLS"
@@ -203,7 +203,7 @@ test('one command uploads, plans, replaces only the mainnet process and then pro
     expect(result.out).toContain(`DEPLOY_MAINNET_OK commit=${'a1'.repeat(20)} record=${sha256} origin=https://bank.example`);
     expect(result.stdin).toBe(readFileSync(rollout.record, 'utf8'));
     const at = (text: string) => result.calls.findIndex(call => call.includes(text));
-    const order = ['release-snapshot/assert-clean.ts', 'DEPLOY_MAINNET_HOST_RUNS_TESTNET', 'contracts:tron:compile', 'scp ', 'pm2 start', 'prod-health-smoke.ts', ':8093/ws'].map(at);
+    const order = ['release-snapshot/assert-clean.ts', 'require-green-ci.ts', 'DEPLOY_MAINNET_HOST_RUNS_TESTNET', 'contracts:tron:compile', 'scp ', 'pm2 start', 'prod-health-smoke.ts', ':8093/ws'].map(at);
     expect(order.every(index => index >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((left, right) => left - right));
 

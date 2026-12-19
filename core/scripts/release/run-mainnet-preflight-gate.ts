@@ -22,7 +22,7 @@ import {
  * Release invariant: a release needs all three layers green on one clean SHA. `gate:mainnet`
  * runs them in this order and takes no flag that skips one; a single-layer run (`--layer`)
  * can only end `MAINNET_PREFLIGHT_PARTIAL`.
- * core: before every push. paths: before every deploy. endurance: before a release candidate.
+ * core: before every push. predeploy: paths before rollout. paths: includes live candidate health. endurance: before a release candidate.
  */
 export const GATE_LAYERS = ['core', 'paths', 'endurance'] as const;
 export type GateLayer = typeof GATE_LAYERS[number];
@@ -31,7 +31,7 @@ export type MainnetPreflightArgs = {
   dryRun: boolean;
   allowDirty: boolean;
   /** One layer to run; null runs all three. */
-  layer: GateLayer | null;
+  layer: GateLayer | 'predeploy' | null;
   keepTestArtifacts: boolean;
   outPath: string;
 };
@@ -59,7 +59,7 @@ const readFlagValue = (args: string[], index: number, flag: string): string => {
 export const parseMainnetPreflightArgs = (argv = process.argv.slice(2)): MainnetPreflightArgs => {
   let dryRun = false;
   let allowDirty = false;
-  let layer: GateLayer | null = null;
+  let layer: MainnetPreflightArgs['layer'] = null;
   let keepTestArtifacts = false;
   // Watchtower and soak clean .logs/gates before the final native manifest verification.
   let outPath = join('.logs', `mainnet-preflight-${timestampForPath()}.json`);
@@ -77,7 +77,7 @@ export const parseMainnetPreflightArgs = (argv = process.argv.slice(2)): Mainnet
     }
     if (arg.startsWith('--layer=')) {
       const name = arg.slice('--layer='.length);
-      const known = GATE_LAYERS.find(candidate => candidate === name);
+      const known = name === 'predeploy' ? name : GATE_LAYERS.find(candidate => candidate === name);
       if (!known) throw new Error(`Unknown mainnet gate layer: ${name}`);
       layer = known;
       continue;
@@ -167,6 +167,7 @@ export const buildMainnetPreflightSteps = (
       timeoutMs: soakBudgetMs('release', MAINNET_GATE.soakMinutes),
     },
   ];
+  if (options.layer === 'predeploy') return steps.filter(step => step.layer === 'paths' && step.category !== 'health');
   return options.layer ? steps.filter(step => step.layer === options.layer) : steps;
 };
 

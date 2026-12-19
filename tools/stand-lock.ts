@@ -8,9 +8,8 @@
  * it does not stop them from sharing 32 cores, and a contended run produces a
  * number nobody may trust. This lock is the missing serializer.
  *
- * The lock lives next to the main checkout (`<git-common-dir>/../`), so every
- * worktree of this repository resolves the exact same directory. A slot is a
- * directory. A kernel advisory lock serializes its publication, reaping and
+ * Clones and worktrees under one local user share a lock in the home directory.
+ * Each slot is a directory. A kernel advisory lock serializes publication, reaping and
  * release, so a stale reader cannot delete a new owner. Capacity is one today;
  * an owner may raise it once concurrent stands are
  * proven not to distort each other.
@@ -18,7 +17,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { withStandMetadata } from './stand/metadata';
 import { safeStringify } from '../core/protocol/serialization';
@@ -42,13 +41,16 @@ export type StandLockHolder = Readonly<{
   childGroup?: number;
 }>;
 
+// Bun 1.4.3 caches HOME even for os.userInfo(). Read the account home once in
+// a clean child so wrappers with a private HOME still contend for the same slot.
+let accountRoot: string | undefined;
 export const standLockRoot = (): string => {
-  const result = spawnSync('git', ['rev-parse', '--git-common-dir'], {
-    cwd: process.cwd(),
-    encoding: 'utf8',
-  });
-  if (result.status !== 0) throw new Error('STAND_LOCK_GIT_COMMON_DIR_UNAVAILABLE');
-  return join(dirname(resolve(String(result.stdout).trim())), STAND_LOCK_DIR_NAME);
+  if (accountRoot) return accountRoot;
+  const result = spawnSync(process.execPath, ['-e', 'process.stdout.write(require("node:os").userInfo().homedir)'],
+    { env: {}, encoding: 'utf8', timeout: 5_000 });
+  if (result.status !== 0 || !isAbsolute(result.stdout)) throw new Error('STAND_LOCK_HOME_UNAVAILABLE');
+  accountRoot = join(result.stdout, STAND_LOCK_DIR_NAME);
+  return accountRoot;
 };
 
 export const standLockCapacity = (env: NodeJS.ProcessEnv = process.env): number => {
@@ -96,6 +98,21 @@ const holderIsStale = (holder: StandLockHolder | null): boolean => {
   if (!holder) return false;
   if (holder.childGroup && pidAlive(-holder.childGroup)) return false;
   return !pidAlive(holder.pid);
+};
+
+// During rollout an older binary may still own this checkout's previous slot.
+// Never reap that slot here. Its owner uses a different metadata lock.
+const assertCheckoutDrained = (): void => {
+  const result = spawnSync('git', ['rev-parse', '--git-common-dir'], { encoding: 'utf8', timeout: 5_000 });
+  if (result.status !== 0 || !result.stdout.trim()) throw new Error('STAND_LOCK_GIT_COMMON_DIR_UNAVAILABLE');
+  const root = join(dirname(resolve(result.stdout.trim())), STAND_LOCK_DIR_NAME);
+  if (!existsSync(root) || root === standLockRoot()) return;
+  for (const entry of readdirSync(root)) {
+    if (!/^slot-\d+$/.test(entry)) continue;
+    if (!holderIsStale(readStandLockHolder(root, Number(entry.slice(5))))) {
+      throw new Error(`STAND_LOCK_CHECKOUT_OCCUPIED:${root}/${entry}`);
+    }
+  }
 };
 
 /** Drop slots whose owner exited without releasing, so a crash cannot wedge the machine. */
@@ -170,6 +187,7 @@ export const acquireStandLock = async (options: Readonly<{
   root?: string;
 }>): Promise<StandLockGrant> => {
   const root = options.root ?? standLockRoot();
+  if (root === standLockRoot()) assertCheckoutDrained();
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const capacity = standLockCapacity();
   const token = randomUUID();
@@ -226,7 +244,7 @@ export const standLockStatus = (rootOverride?: string): string => {
   return [`root=${root}`, `capacity=${capacity}`, ...rows].join('\n');
 };
 
-if (import.meta.main) {
+export const runStandCli = async (root: string): Promise<void> => {
   const command = String(process.argv[2] ?? 'status');
   // Own flags end at `--`; the child's argv is never read as ours. Both
   // `--name value` and `--name=value` are accepted.
@@ -238,11 +256,11 @@ if (import.meta.main) {
     const index = ownArgs.indexOf(`--${name}`);
     return index >= 0 ? String(ownArgs[index + 1] ?? '') : '';
   };
-  if (command === 'status') console.log(standLockStatus());
-  else if (command === 'reap') console.log(`reaped=${reapStandLockSlots(standLockRoot())}`);
+  if (command === 'status') console.log(standLockStatus(root));
+  else if (command === 'reap') console.log(`reaped=${reapStandLockSlots(root)}`);
   else if (command === 'acquire') {
     const grant = await acquireStandLock({
-      reason: flag('reason') || 'manual',
+      root, reason: flag('reason') || 'manual',
       waitMs: Number(flag('wait-ms') || '0'),
     });
     console.log(`STAND_LOCK_ACQUIRED slot=${grant.slot} token=${grant.token}`);
@@ -251,9 +269,9 @@ if (import.meta.main) {
     // wired (cargo bench, an ad-hoc profile run), and release it on exit.
     const child = separator >= 0 ? process.argv.slice(separator + 1) : [];
     if (child.length === 0) throw new Error('STAND_LOCK_RUN_COMMAND_REQUIRED');
-    const inherited = inheritedStandLock();
+    const inherited = inheritedStandLock(root);
     const grant = inherited ?? await acquireStandLock({
-      reason: flag('reason') || child.join(' ').slice(0, 60),
+      root, reason: flag('reason') || child.join(' ').slice(0, 60),
       waitMs: Number(flag('wait-ms') || '1800000'),
     });
     const { runStandChild } = await import('./stand/run');
@@ -263,7 +281,9 @@ if (import.meta.main) {
   } else if (command === 'release') {
     const slot = Number(flag('slot'));
     if (!Number.isSafeInteger(slot) || slot < 0) throw new Error('STAND_LOCK_RELEASE_SLOT_REQUIRED');
-    releaseStandLock({ root: standLockRoot(), slot, token: flag('token') });
+    releaseStandLock({ root, slot, token: flag('token') });
     console.log(`STAND_LOCK_RELEASED slot=${slot}`);
   } else throw new Error(`STAND_LOCK_COMMAND_UNKNOWN:${command}`);
-}
+};
+
+if (import.meta.main) await runStandCli(standLockRoot());

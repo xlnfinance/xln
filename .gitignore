@@ -133,7 +133,7 @@ frontend/ios/App/CapApp-SPM/.build/
 /proofs/**/target/
 /proofs/tla/states/
 
-# Machine-wide stand semaphore (tools/stand-lock.ts); lives beside the main checkout.
+# Keep old checkout-local stand metadata out of Git during the transition.
 .xln-stand-lock/
 
 # design review raw model streams (contain the screenshots as base64)
