@@ -87,6 +87,49 @@ const prepareRoute = (orderId: string, bookOwnerEntityId: string, runtimeSeed = 
   status: 'resting',
 });
 
+function installSourceOffer(account: ReturnType<typeof makeAccount>, route: CrossJurisdictionSwapRoute) {
+  putTestAccountSwapOffer(account, {
+    offerId: route.orderId,
+    ...getStaticSwapTokenDimensions(1, 1),
+    giveTokenId: 1,
+    giveAmount: SOURCE_TOTAL,
+    quantizedGive: SOURCE_TOTAL,
+    quantizedWant: TARGET_TOTAL,
+    wantTokenId: 1,
+    wantAmount: TARGET_TOTAL,
+    maxFee: 0n,
+    minNetReceive: TARGET_TOTAL,
+    priceTicks: 2_500n * ORDERBOOK_PRICE_SCALE,
+    timeInForce: 0,
+    makerIsLeft: account.state.leftEntity === sourceUser,
+    createdHeight: 0,
+    crossJurisdiction: { ...route },
+  });
+}
+
+function installSourcePull(account: ReturnType<typeof makeAccount>, prepared: CrossJurisdictionSwapRoute) {
+  const sourcePull = prepared.sourcePull!;
+  const delta = { ...(account.state.deltas.get(sourcePull.tokenId) ?? createDefaultDelta(sourcePull.tokenId)) };
+  const held = sourcePull.signedAmount >= 0n ? sourcePull.signedAmount : -sourcePull.signedAmount;
+  if (sourcePull.signedAmount > 0n) delta.rightHold = held;
+  else delta.leftHold = held;
+  putTestAccountDelta(account, delta);
+  account.state.pulls = PersistentAccountStateMap.fromEntries('pulls', [
+    [sourcePull.pullId, {
+      pullId: sourcePull.pullId,
+      tokenId: sourcePull.tokenId,
+      amount: sourcePull.signedAmount,
+      claimedRatio: 0,
+      claimedAmount: 0n,
+      fullHash: sourcePull.fullHash,
+      partialRoot: sourcePull.partialRoot, deadline: sourcePull.deadline,
+      crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'source'),
+      createdHeight: 0,
+      createdTimestamp: NOW,
+    }],
+  ]);
+}
+
 /** Book-owner Entity state with the admitted route, its live book and (on the source Hub) the Account offer. */
 const bookOwnerState = (route: CrossJurisdictionSwapRoute, ownerId: string, signerId: string): {
   state: EntityState;
@@ -98,21 +141,7 @@ const bookOwnerState = (route: CrossJurisdictionSwapRoute, ownerId: string, sign
   state.crossJurisdictionSwaps?.set(route.orderId, { ...route });
   if (ownerId === sourceHub) {
     const account = getTestAccountForWrite(state, sourceUser);
-    putTestAccountSwapOffer(account, {
-      offerId: route.orderId,
-      ...getStaticSwapTokenDimensions(1, 1),
-      giveTokenId: 1,
-      giveAmount: SOURCE_TOTAL,
-      wantTokenId: 1,
-      wantAmount: TARGET_TOTAL,
-      maxFee: 0n,
-      minNetReceive: TARGET_TOTAL,
-      priceTicks: 2_500n * ORDERBOOK_PRICE_SCALE,
-      timeInForce: 0,
-      makerIsLeft: account.state.leftEntity === sourceUser,
-      createdHeight: 0,
-      crossJurisdiction: { ...route },
-    });
+    installSourceOffer(account, route);
   }
   const admission = mergeCrossJurisdictionBookAdmission(state, route, NOW);
   admission.status = 'admitted';
@@ -164,7 +193,7 @@ describe('cross-j ratio-only fill progress', () => {
     const { state } = bookOwnerState(route, sourceHub, sourceHubSigner);
     const offer = state.accounts.get(sourceUser)?.state.swapOffers.get(route.orderId);
     if (!offer) throw new Error('TEST_CROSS_OFFER_MISSING');
-    const normalized = normalizeSwapOfferForOrderbook(offer, sourceUser);
+    const normalized = normalizeSwapOfferForOrderbook({ ...offer, fromEntity: sourceUser, toEntity: sourceHub }, sourceUser);
     const intent = {
       ...route,
       source: { ...route.source, tokenId: 2, amount: 40_000_000_000_000_000n },
@@ -264,7 +293,7 @@ describe('cross-j ratio-only fill progress', () => {
       type: 'crossJurisdictionFillNotice',
       data: {
         orderId: route.orderId,
-        routeHash: route.routeHash,
+        routeHash: route.routeHash!,
         fillSeq: 1,
         cumulativeFillRatio: instruction.fillRatio,
         cumulativeExecutionSourceAmount: instruction.executionSourceAmount,
@@ -326,7 +355,9 @@ describe('cross-j ratio-only fill progress', () => {
 
     await expect(applyEntityTx(env, state, {
       type: 'crossJurisdictionFillNotice',
-      data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 1, cumulativeFillRatio: 40_000 },
+      data: { orderId: route.orderId, routeHash: route.routeHash!, fillSeq: 1, cumulativeFillRatio: 40_000,
+        cumulativeExecutionSourceAmount: SOURCE_TOTAL * 40_000n / 65_535n,
+        cumulativeExecutionTargetAmount: TARGET_TOTAL * 40_000n / 65_535n },
     })).rejects.toThrow(/CROSS_J_FILL_NOTICE_STALE_CONFLICT/);
 
     const requested = makeState(sourceHub, sourceHubSigner, eth, sourceUser);
@@ -341,7 +372,8 @@ describe('cross-j ratio-only fill progress', () => {
     });
     const late = await applyEntityTx(env, requested, {
       type: 'crossJurisdictionFillNotice',
-      data: { orderId: route.orderId, routeHash: route.routeHash, fillSeq: 2, cumulativeFillRatio: 65_535 },
+      data: { orderId: route.orderId, routeHash: route.routeHash!, fillSeq: 2, cumulativeFillRatio: 65_535,
+        cumulativeExecutionSourceAmount: SOURCE_TOTAL, cumulativeExecutionTargetAmount: TARGET_TOTAL },
     });
     expect(late.outputs).toHaveLength(0);
     const after = late.newState.crossJurisdictionSwaps?.get(route.orderId);
@@ -371,40 +403,8 @@ describe('cross-j ratio-only fill progress', () => {
     }, binary);
     const account = makeAccount(sourceUser, sourceHub);
     const sourcePull = prepared.sourcePull!;
-    const delta = { ...(account.state.deltas.get(sourcePull.tokenId) ?? createDefaultDelta(sourcePull.tokenId)) };
-    const held = sourcePull.signedAmount >= 0n ? sourcePull.signedAmount : -sourcePull.signedAmount;
-    if (sourcePull.signedAmount > 0n) delta.rightHold = held;
-    else delta.leftHold = held;
-    putTestAccountDelta(account, delta);
-    account.state.pulls = PersistentAccountStateMap.fromEntries('pulls', [
-      [sourcePull.pullId, {
-        pullId: sourcePull.pullId,
-        tokenId: sourcePull.tokenId,
-        amount: sourcePull.signedAmount,
-        claimedRatio: 0,
-        claimedAmount: 0n,
-        fullHash: sourcePull.fullHash,
-        partialRoot: sourcePull.partialRoot, deadline: sourcePull.deadline,
-        crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'source'),
-        createdHeight: 0,
-        createdTimestamp: NOW,
-      }],
-    ]);
-    putTestAccountSwapOffer(account, {
-      offerId: prepared.orderId,
-      ...getStaticSwapTokenDimensions(1, 1),
-      giveTokenId: 1,
-      giveAmount: SOURCE_TOTAL,
-      wantTokenId: 1,
-      wantAmount: TARGET_TOTAL,
-      maxFee: 0n,
-      minNetReceive: TARGET_TOTAL,
-      priceTicks: 2_500n * ORDERBOOK_PRICE_SCALE,
-      timeInForce: 0,
-      makerIsLeft: account.state.leftEntity === sourceUser,
-      createdHeight: 0,
-      crossJurisdiction: { ...prepared },
-    });
+    installSourcePull(account, prepared);
+    installSourceOffer(account, prepared);
 
     const result = await applyAccountTx(
       account,
@@ -418,6 +418,32 @@ describe('cross-j ratio-only fill progress', () => {
     expect(account.state.swapOffers.has(prepared.orderId)).toBe(false);
     expect(account.state.pulls?.has(sourcePull.pullId)).toBe(false);
   });
+
+  for (const owner of [sourceHub, targetHub]) {
+    test(`source user preparing a dispute never requests removal of the mirrored offer at ${owner}`, async () => {
+      const env = createEmptyEnv('source-user-dispute');
+      const route = prepareRoute('source-user-dispute', owner, env.runtimeSeed!);
+      const state = makeState(sourceUser, addr('b1'), eth, sourceHub);
+      state.timestamp = NOW;
+      env.state.timestamp = NOW;
+      state.crossJurisdictionSwaps!.set(route.orderId, route);
+      const account = getTestAccountForWrite(state, sourceHub);
+      installSourcePull(account, route);
+      installSourceOffer(account, route);
+
+      const result = await applyEntityTx(env, state, {
+        type: 'prepareDispute',
+        data: { counterpartyEntityId: sourceHub, crossJurisdictionRouteId: route.orderId, minCooldownMs: 1 },
+      });
+      const frozen = result.newState.accounts.get(sourceHub)!;
+      expect(frozen.status).toBe('dispute_preparing');
+      expect(frozen.disputePrepare?.pendingOrderbookRemovalIds).toBeUndefined();
+      expect(result.outputs).toEqual([]);
+      expect(frozen.state.pulls?.get(route.sourcePull!.pullId)?.amount).toBe(route.sourcePull!.signedAmount);
+      expect(frozen.state.swapOffers.has(route.orderId)).toBe(true);
+      expect(account.status).toBe('active');
+    });
+  }
 
   test('source user mirror at resting settles from the committed close alone', () => {
     const env = createEmptyEnv('fill-progress-user-close');
@@ -451,6 +477,9 @@ describe('cross-j ratio-only fill progress', () => {
       sourceHub,
       { type: 'cross_pull_close', data: { pullId: prepared.sourcePull!.pullId, binary, proof } },
       outputs,
+      NOW,
+      [],
+      [],
     );
     expect(handled).toBe(true);
     const route = state.crossJurisdictionSwaps!.get(prepared.orderId)!;

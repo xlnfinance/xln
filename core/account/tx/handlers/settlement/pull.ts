@@ -1,4 +1,4 @@
-import { toUnixMs, unixMsToUnixSFloor } from '../../../../protocol/units';
+import { crossJSourceCloseDeadlineExceeded } from '../../../../extensions/cross-j/deadlines';
 import { accountDisputeGasCharge, disputeGasAdmissionError } from '../../../validation/dispute-gas-budget';
 import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import type { AccountState, AccountTx, PullCommitment } from '../../../../types/account';
@@ -298,7 +298,7 @@ export async function handleCrossPullClose(
   if (!binding) return accountTxValidationRejected(`Cross-j close requires pull binding`, events);
   // A late Source signature pays the Hub after the Target port can no longer settle.
   // Target closes pay the user and retain their cooperative late-close authority.
-  if (binding.leg === 'source' && unixMsToUnixSFloor(toUnixMs(currentTimestamp)) > pull.deadline) {
+  if (binding.leg === 'source' && crossJSourceCloseDeadlineExceeded(currentTimestamp, pull.deadline)) {
     return accountTxValidationRejected('Cross-j source close deadline exceeded', events);
   }
   const evidence = validateCrossPullCloseEvidence(pull, binding, accountTx);

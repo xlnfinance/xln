@@ -190,6 +190,7 @@ export const hasQueuedDisputeFinalize = (state: EntityState, counterpartyEntityI
 
 export const collectDisputeEvidenceReadinessIssues = (account: AccountReplica, now: number): string[] => {
   const issues: string[] = [];
+  if (account.disputePrepare?.startIntent?.awaitingPeerStart) issues.push('awaitingPeerDisputeStart');
   const readyAfter = Number(account.disputePrepare?.readyAfter ?? 0);
   if (readyAfter > now) issues.push(`cooldown:${readyAfter - now}ms`);
   const pendingOrderbookRemovals = account.disputePrepare?.pendingOrderbookRemovalIds?.length ?? 0;

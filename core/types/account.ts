@@ -284,6 +284,8 @@ export interface AccountReplica {
     /** Exact start request retained until every asynchronous cleanup ACK commits. */
     startIntent?: {
       crossJurisdictionRouteId?: string;
+      /** Freeze retires the proposal. Retain the wait until certified DisputeStarted consumes this intent. */
+      awaitingPeerStart?: true;
       starterInitialArguments?: string;
       description?: string;
     };

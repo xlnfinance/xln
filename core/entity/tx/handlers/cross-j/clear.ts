@@ -2,6 +2,8 @@ import { MalformedEntityFrameInputError } from '../../processing/invariant-error
 import { haltRuntimeFailure, rejectFailure } from "../../../../protocol/errors/failure-taxonomy";
 
 import { deterministicEntityTimestamp } from '../../../../swapbook/cross-j/orderbook';
+import { crossJSourceCloseDeadlineExceeded } from '../../../../extensions/cross-j/deadlines';
+import { removeOrRouteCrossJurisdictionBookOrder } from '../account-cross-j-followups';
 import {
   CROSS_J_MAX_FILL_RATIO,
   buildCrossJurisdictionCloseProof,
@@ -107,6 +109,31 @@ const requestClearThroughSourceAccount = (
   newState.crossJurisdictionSwaps?.set(orderId, route);
   addMessage(newState, `🌉 Cross-j clear ${orderId} queued through source Account`);
   return { newState, outputs, accountTxs };
+};
+
+const retireExpiredUnfilledQuote = (
+  context: ClearContext,
+  route: CrossJurisdictionSwapRoute,
+  accountId: string,
+  storageChanges: RuntimeOverlayRecord[],
+): boolean => {
+  const { env, newState, outputs, orderId } = context;
+  const { sourcePull } = route;
+  if (!sourcePull) throw haltRuntimeFailure('CROSS_J_CLEAR_CORRUPT_ROUTE', `CROSS_J_CLEAR_CORRUPT_ROUTE:${orderId}`);
+  const pull = newState.accounts.get(accountId)?.state.pulls?.get(sourcePull.pullId);
+  if (!pull || !crossJSourceCloseDeadlineExceeded(deterministicEntityTimestamp(newState, env), pull.deadline)) {
+    return false;
+  }
+  // Neither Hub can authorize a late Source close, even for zero. Retire
+  // only the quote. A terminal route would also block a route-bound dispute.
+  if (pull.crossJurisdiction?.leg !== 'source' || pull.crossJurisdiction.routeHash !== route.routeHash ||
+      pull.crossJurisdiction.orderId !== orderId || pull.deadline !== sourcePull.deadline ||
+      pull.claimedAmount !== 0n || pull.claimedRatio !== 0) {
+    throw haltRuntimeFailure('CROSS_J_EXPIRED_CANCEL_MISMATCH', `CROSS_J_EXPIRED_CANCEL_MISMATCH:${orderId}`);
+  }
+  removeOrRouteCrossJurisdictionBookOrder(env, newState, route, outputs, 'source_deadline_elapsed', storageChanges);
+  addMessage(newState, `🌉 Cross-j clear ${orderId} source deadline elapsed, pulls retained for dispute`);
+  return true;
 };
 
 const requestPureCancel = (
@@ -254,6 +281,11 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   const committedFill = getCrossJurisdictionCommittedFillAmounts(canonicalRoute);
   const ratio = committedFill.fillRatio;
   const accountId = findAccountKey(newState, canonicalRoute.source.entityId);
+  if (accountId && cancelRemainder && ratio === 0 &&
+      committedFill.filledSourceAmount === 0n && committedFill.filledTargetAmount === 0n &&
+      retireExpiredUnfilledQuote(context, canonicalRoute, accountId, storageChanges)) {
+    return { newState, outputs, accountTxs };
+  }
   // The user-side Account offer stays open until the pull close deletes it;
   // only a still-resting local book row has to leave before the reveal.
   if (accountId && cancelOrderbookOfferIfPresent(newState, accountId, orderId, storageChanges)) {

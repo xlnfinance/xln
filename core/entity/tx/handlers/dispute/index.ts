@@ -25,8 +25,10 @@ import { removeBookOrderById } from '../../../../swapbook/cross-j';
 import { swapKey } from '../../../../swapbook/swap-keys';
 import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/orderbook';
 import { crossJurisdictionRouteSignerHint } from '../../j-events-htlc/cross-j-outputs';
+import { normalizeEntityRef } from '../../account-key';
 import { collectDisputeEvidenceReadinessIssues } from './shared';
 import { handleDisputeStart } from './start';
+import { requiresPeerPullStart } from './pending-pull';
 import { planCrossJurisdictionTargetRecovery } from '../../j-events-htlc';
 
 export { canonicalizeProofBodyStruct } from './shared';
@@ -55,6 +57,12 @@ const removeOrderbookRowForDispute = (
     };
   }
   const route = offer.crossJurisdiction;
+  // Only the source Hub can request book removal and receive its ACK. The
+  // user's mirror keeps the signed Pull but owns no orderbook row.
+  if (
+    normalizeEntityRef(state.entityId) === normalizeEntityRef(route.source.entityId) &&
+    normalizeEntityRef(counterpartyEntityId) === normalizeEntityRef(route.source.counterpartyEntityId)
+  ) return { localRemoved: false, remoteQueued: false };
   const bookOwnerEntityId = crossJurisdictionBookOwnerRef(route);
   const sourceEntityId = route.source.entityId;
   if (bookOwnerEntityId === String(state.entityId).toLowerCase()) {
@@ -308,6 +316,10 @@ export const handlePrepareDispute = async (
     suppliedCrossJurisdictionResults,
   );
   const recovery = recoveryPlan?.recovery ?? null;
+  const intent = buildDisputeStartIntent(entityTx, recovery, recoveryPlan?.representativeRouteId);
+  if (intent && await requiresPeerPullStart(env, newState, account, counterpartyEntityId, intent.crossJurisdictionRouteId)) {
+    intent.awaitingPeerStart = true;
+  }
   const removal = removeDisputedAccountOrdersFromBook(
     newState,
     outputs,
@@ -323,7 +335,7 @@ export const handlePrepareDispute = async (
     description,
     entityTx.data.minCooldownMs ?? 0,
     removal.remoteOrderIds,
-    buildDisputeStartIntent(entityTx, recovery, recoveryPlan?.representativeRouteId),
+    intent,
     recovery,
   );
   return finishDisputePreparation(

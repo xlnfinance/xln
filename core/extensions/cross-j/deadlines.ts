@@ -1,5 +1,6 @@
 import { haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
 import { BLOCKCHAIN, TIMING } from '../../config/constants';
+import { toUnixMs, unixMsToUnixSFloor } from '../../protocol/units';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 
 // Configured testnet delivery bounds, seconds. Admission assumes these bounds;
@@ -15,6 +16,9 @@ const CROSS_J_DELIVERY_BOUNDS = {
 // clock skew after the last valid Source reveal. Target publication is standalone,
 // independent of dispute starts and every pending processBatch nonce/ACK.
 export const CROSS_J_LEG_MARGIN = Object.values(CROSS_J_DELIVERY_BOUNDS).reduce((sum, seconds) => sum + seconds, 0);
+
+export const crossJSourceCloseDeadlineExceeded = (timestamp: number, deadline: number): boolean =>
+  unixMsToUnixSFloor(toUnixMs(timestamp)) > deadline;
 
 export const crossJDeadlines = (route: Pick<CrossJurisdictionSwapRoute, 'expiresAt'>) => {
   const expiry = route.expiresAt;

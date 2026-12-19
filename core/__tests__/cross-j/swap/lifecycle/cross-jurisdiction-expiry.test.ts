@@ -10,6 +10,11 @@ import {
   buildCrossJurisdictionPullBinding,
   isCrossJurisdictionTerminalStatus,
 } from '../../../../extensions/cross-j';
+import {
+  crossJurisdictionBookAdmissionKey,
+  mergeCrossJurisdictionBookAdmission,
+} from '../../../../extensions/cross-j/orderbook';
+import { handleRemoveCrossJurisdictionBookOrderEntityTx } from '../../../../entity/tx/handlers/cross-j/book-order';
 import { getStaticSwapTokenDimensions } from '../../../../swapbook/types';
 import { createEmptyEnv } from '../../../../runtime';
 import type { EntityInput } from '../../../../entity/types';
@@ -25,7 +30,7 @@ import {
   putTestAccountSwapOffer,
 } from '../../../helpers/cross-j';
 
-test('cross-j orderbook sweep closes expired unfilled route instead of being a no-op', async () => {
+const expiryFixture = (remoteBook = false) => {
   const createdAt = 10_000;
   const expiresAt = 70_000;
   const env = createEmptyEnv('cross-expiry-holds');
@@ -42,10 +47,10 @@ test('cross-j orderbook sweep closes expired unfilled route instead of being a n
         orderId: 'expiry-unfilled',
         makerEntityId: sourceUser,
         hubEntityId: sourceHub,
-        bookOwnerEntityId: sourceHub,
+        bookOwnerEntityId: remoteBook ? targetHub : sourceHub,
         sourceHubSignerId: addr('b2'),
         targetHubSignerId: addr('b3'),
-        bookHubSignerId: addr('b2'),
+        bookHubSignerId: addr(remoteBook ? 'b3' : 'b2'),
         sourceDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
         targetDisputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
         source: {
@@ -110,6 +115,48 @@ test('cross-j orderbook sweep closes expired unfilled route instead of being a n
     createdHeight: 0,
     crossJurisdiction: route,
   });
+  return { env, route, expiresAt, source, target, sourceHub, targetHub, sourceUser, targetUser };
+};
+
+for (const remote of [false, true]) {
+  test(`late zero-fill sweep retires the ${remote ? 'sibling' : 'local'} book admission and preserves both dispute legs`, () => {
+    const { env, route, source, target, sourceUser, targetUser } = expiryFixture(remote);
+    const owner = remote ? target : source;
+    mergeCrossJurisdictionBookAdmission(owner, route, source.timestamp).status = 'admitted';
+    const root = (state: typeof source, id: string) => computeAccountStateRoot(state.accounts.get(id)!.state);
+    const roots = [root(source, sourceUser), root(target, targetUser)];
+    const lastMs = (route.sourcePull!.deadline + 1) * 1000 - 1;
+    const sweep = (timestamp: number) => {
+      source.timestamp = env.state.timestamp = timestamp;
+      return handleOrderbookSweepCrossJurisdictionEntityTx(env, source, {
+        type: 'orderbookSweepCrossJurisdiction', data: { reason: 'restored-after-deadline' },
+      });
+    };
+    expect(sweep(lastMs).accountTxs?.[0]?.tx.type).toBe('cross_pull_close');
+    const late = sweep(lastMs + 1);
+    expect(late.accountTxs).toEqual([]);
+    expect(late.outputs).toHaveLength(remote ? 1 : 0);
+    let book = late.newState;
+    if (remote) {
+      const tx = late.outputs[0]?.entityTxs?.[0];
+      if (tx?.type !== 'removeCrossJurisdictionBookOrder') throw new Error('EXPECTED_SIBLING_BOOK_REMOVAL');
+      expect(late.outputs[0]?.entityId).toBe(target.entityId);
+      target.timestamp = lastMs + 1;
+      const removed = handleRemoveCrossJurisdictionBookOrderEntityTx(env, target, tx);
+      expect(removed.outputs).toEqual([]);
+      book = removed.newState;
+    }
+    const key = crossJurisdictionBookAdmissionKey(route);
+    expect(book.crossJurisdictionBookAdmissions?.get(key)?.status).toBe('closed');
+    expect(late.newState.crossJurisdictionSwaps?.get(route.orderId)).toEqual(route);
+    expect([root(late.newState, sourceUser), root(remote ? book : target, targetUser)]).toEqual(roots);
+    expect(late.newState.accounts.get(sourceUser)!.state.pulls.has(route.sourcePull!.pullId)).toBe(true);
+    expect((remote ? book : target).accounts.get(targetUser)!.state.pulls.has(route.targetPull!.pullId)).toBe(true);
+  });
+}
+
+test('cross-j orderbook sweep closes expired unfilled route instead of being a no-op', async () => {
+  const { env, route, expiresAt, source, target, sourceHub, targetHub, sourceUser, targetUser } = expiryFixture();
   source.timestamp = expiresAt - 1;
   env.state.timestamp = expiresAt - 1;
   const beforeExpiry = handleOrderbookSweepCrossJurisdictionEntityTx(env, source, {

@@ -182,7 +182,7 @@ const requireRouteSignerHint = (
   return signerId;
 };
 
-const removeOrRouteCrossJurisdictionBookOrder = (
+export const removeOrRouteCrossJurisdictionBookOrder = (
   env: EntityRuntimeContext,
   newState: EntityState,
   route: CrossJurisdictionSwapRoute,

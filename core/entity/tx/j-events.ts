@@ -29,6 +29,7 @@ import {
 } from '../../jurisdiction/machine/event-observation';
 import { verifyAccountSignature } from '../../account/crypto';
 import { createDisputeProofHashWithNonce, hashProofBodyStruct } from '../../protocol/dispute/proof-builder';
+import { reuseCertifiedDisputeHanko } from '../../account/consensus/dispute/proof-views';
 import { requireAccountDeltaTransformerAddress } from '../../account/consensus/helpers';
 import {
   assertDisputeProofBodyWithinContractLimits,
@@ -766,8 +767,12 @@ const applyStartedDisputeAccountInput = async (
 // freeze clears it. Bob can withhold the ACK and then disappear: Alice must keep
 // the exit bytes in Entity J-batch consensus, never Account state or a watcher
 // cache. Do not pair the committed N7 state's positional arguments with N8.
-const matchesPendingDispute = (account: AccountReplica, data: DisputeStartedEventData): boolean => {
-  const pending = account.pendingAccountInput?.proposal.disputeHanko;
+const matchesPendingDispute = (account: AccountReplica, data: DisputeStartedEventData, peerStarted: boolean): boolean => {
+  // Sibling preparation has already frozen the Account and retired this exact
+  // proposal. Only the peer's certified selection can recover its exit body.
+  const pending = peerStarted && account.disputePrepare?.startIntent?.awaitingPeerStart
+    ? reuseCertifiedDisputeHanko(account, data.proofbodyHash, data.proposerIsLeft, account.state.jNonce)
+    : account.pendingAccountInput?.proposal.disputeHanko;
   return pending !== undefined
     && pending.proofNonce === Number(data.nonce)
     && pending.proposerIsLeft === data.proposerIsLeft
@@ -845,8 +850,8 @@ const initializeStartedDispute = async (
     'jEvent.disputeStarted',
   ).proofbody;
 
-  const ownPendingSelected = matchesPendingDispute(account, data);
   const weAreStarter = senderStr === entityIdNorm;
+  const ownPendingSelected = matchesPendingDispute(account, data, !weAreStarter);
   const disputeTimeout = toUnixS(Number(data.disputeTimeout));
   await applyStartedDisputeAccountInput(
     context,

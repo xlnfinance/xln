@@ -9,6 +9,7 @@ import { deserializeTaggedJson, serializeTaggedJson } from '../protocol/serializ
 import { createXlnJsonRpcProvider } from '../jurisdiction/adapter';
 import { computeAccountKey } from '../jurisdiction/adapter/events/contract-codec';
 import { PROOF_BODY_ABI } from '../protocol/dispute/proof-body';
+import { disputeArgumentCommitment, encodeDisputeHash } from '../protocol/dispute/commitment';
 import { assertInt512, encodeInt512 } from '../protocol/crypto/abi-money';
 import type {
   TowerCounterDisputeRemedy,
@@ -518,52 +519,6 @@ type OnchainDisputeAccount = {
   starterCounterProofCommitment: string;
   disputeStartedByLeft: boolean;
 };
-
-const disputeArgumentCommitment = (
-  value: string,
-  startedByLeft: boolean,
-  disputeStartTimestamp: bigint,
-): string => ethers.keccak256(ABI_CODER.encode(
-  ['bytes', 'bool', 'uint256'],
-  [value, startedByLeft, disputeStartTimestamp],
-));
-
-const encodeDisputeHash = (
-  initialNonce: number,
-  startedByLeft: boolean,
-  initialProposerIsLeft: boolean,
-  disputeTimeout: bigint,
-  leftResponseSeconds: bigint,
-  rightResponseSeconds: bigint,
-  initialProofbodyHash: string,
-  disputeStartTimestamp: bigint,
-  starterInitialArgumentsCommitment: string,
-  starterCounterArgumentsCommitment: string,
-  starterCounterProofCommitment: string,
-  counterNonce: bigint,
-  counterProofbodyHash: string,
-  counterProposerIsLeft: boolean,
-): string => ethers.keccak256(
-  ethers.solidityPacked(
-    ['uint256', 'bool', 'bool', 'uint256', 'uint32', 'uint32', 'bytes32', 'uint256', 'bytes32', 'bytes32', 'bytes32', 'uint256', 'bytes32', 'bool'],
-    [
-      BigInt(initialNonce),
-      startedByLeft,
-      initialProposerIsLeft,
-      disputeTimeout,
-      leftResponseSeconds,
-      rightResponseSeconds,
-      initialProofbodyHash,
-      disputeStartTimestamp,
-      starterInitialArgumentsCommitment,
-      starterCounterArgumentsCommitment,
-      starterCounterProofCommitment,
-      counterNonce,
-      counterProofbodyHash,
-      counterProposerIsLeft,
-    ],
-  ),
-);
 
 const findFirstBlockAtOrAfterTimestamp = async (
   provider: Pick<WatchtowerSweepProvider, 'getBlock'>,
