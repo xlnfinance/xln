@@ -257,7 +257,7 @@ const installPrepareLock = (replica: EntityReplica, prepareQC: EntityBftQC, fram
       : undefined;
   const effectiveQC = matchingHigherPending ?? prepareQC;
   const current = replica.lockedQC;
-  if (!current || effectiveQC.height > current.height || effectiveQC.view >= current.view) {
+  if (!current || effectiveQC.height > current.height || (effectiveQC.height === current.height && effectiveQC.view >= current.view)) {
     replica.lockedQC = cloneEntityBftQC(effectiveQC);
     replica.lockedFrame = stripFrameForLockEvidence(frame);
   }

@@ -332,6 +332,9 @@ const applyRegularEntityTx = async (
     ...(context.authorizedBoardHandoverConfig
       ? { authorizedBoardHandoverConfig: context.authorizedBoardHandoverConfig }
       : {}),
+    ...(context.authorizedBoardHandoverLeaderState
+      ? { authorizedBoardHandoverLeaderState: context.authorizedBoardHandoverLeaderState }
+      : {}),
   });
   if (result.skippedError) {
     throw new MalformedEntityFrameInputError(String(tx.type), result.skippedError);
@@ -845,6 +848,7 @@ async function proposePendingAccountFrames(context: ProposePendingAccountFramesC
 
     const crossJOpeningProposalTxs = resolveCrossJOpeningProposalTxs(context, accountKey, account);
     if (crossJOpeningProposalTxs === null && !force) {
+      worklist.unschedule(accountKey);
       entityLog.debug('account.cross_j_opening_cohort_wait', {
         account: shortId(accountKey),
         entity: shortId(currentEntityState.entityId),
@@ -1198,6 +1202,7 @@ const createEntityFrameApplyContext = (
   currentEntityState: EntityState,
   authorizedBoardHandoverConfig: EntityState['config'] | undefined,
   plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
+  authorizedBoardHandoverLeaderState?: NonNullable<EntityState['leaderState']>,
 ): ApplyEntityTxsInOrderContext => {
   const accountJClaimNewNodes = new Map<string, AccountJClaimNode>();
   const committedClaimNodes = getAccountJClaimNodeStore(env);
@@ -1234,6 +1239,9 @@ const createEntityFrameApplyContext = (
     candidateEffects: [],
     storageChanges: [],
     ...(authorizedBoardHandoverConfig ? { authorizedBoardHandoverConfig } : {}),
+    ...(authorizedBoardHandoverConfig && authorizedBoardHandoverLeaderState
+      ? { authorizedBoardHandoverLeaderState }
+      : {}),
     plainTxErrorPolicy,
   };
 };
@@ -1314,6 +1322,7 @@ const prepareEntityFrameWorkingSet = async (
   entityTxs: EntityTx[],
   frameTimestamp: number | undefined,
   plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
+  handoverFrameLeader?: NonNullable<EntityState['leaderState']>,
 ): Promise<EntityFrameWorkingSet> => {
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.validate');
   const shapeError = getEntityFrameShapeError(entityState, entityContext, entityTxs);
@@ -1345,6 +1354,7 @@ const prepareEntityFrameWorkingSet = async (
     currentEntityState,
     authorizedBoardHandoverConfig ?? undefined,
     plainTxErrorPolicy,
+    handoverFrameLeader,
   );
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.authority-begin');
   await env.accountAuthorityEntityStage?.beginEntityAccountFrame({
@@ -1657,6 +1667,7 @@ const applyEntityFrameWithIsolation = async (
   frameTimestamp: number | undefined,
   inProcessInfraValidated = false,
   plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
+  handoverFrameLeader?: NonNullable<EntityState['leaderState']>,
 ): Promise<EntityFrameResult> => {
   // Live proposal already ran validateEntityInfraContext in materialize.
   // Do not stamp that object — Entity frame/state hashing rejects symbol keys
@@ -1670,7 +1681,7 @@ const applyEntityFrameWithIsolation = async (
   const previousProfileHash = computeEntityProfileHash(entityState);
   const previousProfileHashMs = Math.round(getPerfMs() - profileHashStartedAt);
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare');
-  const working = await prepareEntityFrameWorkingSet(env, entityState, entityContext, entityTxs, frameTimestamp, plainTxErrorPolicy);
+  const working = await prepareEntityFrameWorkingSet(env, entityState, entityContext, entityTxs, frameTimestamp, plainTxErrorPolicy, handoverFrameLeader);
   markRuntimeEntityFramePhase(env, `apply.entity.frame.tx-loop:${entityTxs.map(tx => tx.type).join('+') || 'empty'}`);
   working.currentEntityState = await applyEntityTxsInOrder(working.context);
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.settlement');
@@ -1712,5 +1723,6 @@ export const applyEntityFrame = (
   frameTimestamp?: number,
   inProcessInfraValidated = false,
   plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
+  handoverFrameLeader?: NonNullable<EntityState['leaderState']>,
 ): Promise<EntityFrameResult> =>
-  applyEntityFrameWithIsolation(env, entityState, entityContext, entityTxs, frameTimestamp, inProcessInfraValidated, plainTxErrorPolicy);
+  applyEntityFrameWithIsolation(env, entityState, entityContext, entityTxs, frameTimestamp, inProcessInfraValidated, plainTxErrorPolicy, handoverFrameLeader);

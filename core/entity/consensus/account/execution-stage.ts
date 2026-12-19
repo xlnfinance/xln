@@ -88,6 +88,7 @@ type AccountAuthorityPreparedOutbound = Readonly<{
     input: AccountTxBatch;
     result: HandleAccountInputResult;
   }>[];
+  deferredWave1AccountIds?: readonly string[];
 }>;
 
 /** Entity-owned fields a peer is never allowed to choose at Account genesis. */
@@ -492,7 +493,8 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     if (this.preparedProposalIds.length !== new Set(this.preparedProposalIds).size) {
       throw new Error('ACCOUNT_AUTHORITY_PROPOSAL_RESULT_DUPLICATE');
     }
-    const originalProposalIds = new Set(proposalIds);
+    const deferredWave1 = new Set((prepared.deferredWave1AccountIds ?? []).map(toEntityId));
+    const originalProposalIds = new Set(proposalIds.filter(id => !deferredWave1.has(toEntityId(id))));
     const retainedOriginalOrder = this.preparedProposalIds.filter(accountId =>
       originalProposalIds.has(toEntityId(accountId)));
     const retainedSet = new Set(retainedOriginalOrder);

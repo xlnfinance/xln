@@ -372,9 +372,18 @@ export const applyJEvent = async (
   mutableFrameState = false,
   bookIntentSlot?: BookIntentSlotWriter,
   authorizedBoardHandoverConfig?: EntityState['config'],
+  authorizedBoardHandoverLeaderState?: NonNullable<EntityState['leaderState']>,
 ): Promise<JEventApplyResult> => {
   const leaderViewState = authorizedBoardHandoverConfig
-    ? { ...entityState, config: authorizedBoardHandoverConfig }
+    ? {
+        ...entityState,
+        config: authorizedBoardHandoverConfig,
+        leaderState: authorizedBoardHandoverLeaderState ?? {
+          activeValidatorId: authorizedBoardHandoverConfig.validators[0] ?? '',
+          view: 0,
+          changedAtHeight: entityState.height + 1,
+        },
+      }
     : entityState;
   const activeProposerId = normalizeEntityRef(getEntityLeaderState(leaderViewState).activeValidatorId);
   // Reject unauthorized senders before canonicalizing attacker-controlled bytes.

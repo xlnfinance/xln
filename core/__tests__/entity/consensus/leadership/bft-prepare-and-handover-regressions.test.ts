@@ -348,4 +348,56 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
     const staleOldCert = buildEntityLeaderCertificate(oldVoteBody, oldVotes);
     expect(isHandoverLeaderCertificateValid(env, authorityState, staleOldCert)).toBe(false);
   });
+
+  test('resolves active proposer from handover leaderState for disjoint and overlapping boards', async () => {
+    const { resolveReplayLeaderBaseState } = await import('../../../../entity/consensus/commit/replay-verify');
+    const { applyJEvent } = await import('../../../../entity/tx/j-events');
+    const { env, oldState, handoverBoard, newSigners, handoverTxs, certificate } = buildHandoverFixture();
+    // 1) Disjoint board handover at view 0: old active leader is absent from handoverBoard.
+    const view0Frame = {
+      height: oldState.height + 1,
+      parentFrameHash: 'genesis',
+      hash: `0x${'10'.repeat(32)}`,
+      txs: handoverTxs,
+      leader: { proposerSignerId: newSigners[0]!, view: 0 },
+    } as unknown as EntityFrame;
+    const r0 = resolveReplayLeaderBaseState(env, oldState, view0Frame);
+    expect(r0.handoverFrameLeader?.activeValidatorId).toBe(newSigners[0]);
+    expect(r0.replayBaseState.config).toBe(oldState.config);
+    // applyJEvent must authenticate against newSigners[0], never throw ENTITY_LEADER_NOT_VALIDATOR.
+    const badSender0 = await applyJEvent(
+      r0.replayBaseState,
+      { from: oldState.leaderState?.activeValidatorId ?? newSigners[1]!, jurisdictionRef: 'x', blocks: [] } as never,
+      env,
+      {} as never,
+      [],
+      false,
+      undefined,
+      handoverBoard,
+      r0.handoverFrameLeader,
+    ).catch(error => (error instanceof Error ? error.message : String(error)));
+    expect(String(badSender0)).not.toContain('ENTITY_LEADER_NOT_VALIDATOR');
+    expect(String(badSender0)).toContain('J_RANGE_NOT_ACTIVE_PROPOSER');
+
+    // 2) View >= 1 handover with certificate selecting newSigners[1] (non-zero index).
+    const view1Frame = {
+      ...view0Frame,
+      leader: { proposerSignerId: certificate.nextLeaderId, view: certificate.toView, certificate },
+    } as unknown as EntityFrame;
+    const r1 = resolveReplayLeaderBaseState(env, oldState, view1Frame);
+    expect(r1.handoverFrameLeader?.activeValidatorId).toBe(certificate.nextLeaderId);
+    const badSender1 = await applyJEvent(
+      r1.replayBaseState,
+      { from: newSigners[0]!, jurisdictionRef: 'x', blocks: [] } as never,
+      env,
+      {} as never,
+      [],
+      false,
+      undefined,
+      handoverBoard,
+      r1.handoverFrameLeader,
+    ).catch(error => (error instanceof Error ? error.message : String(error)));
+    expect(String(badSender1)).not.toContain('ENTITY_LEADER_NOT_VALIDATOR');
+    expect(String(badSender1)).toContain('J_RANGE_NOT_ACTIVE_PROPOSER');
+  });
 });

@@ -28,6 +28,7 @@ type CanonicalAccountWork = Readonly<{
 
 export type CanonicalAccountWorklist = Readonly<{
   add(accountId: string, force?: boolean): boolean;
+  unschedule(accountId: string): void;
   take(): CanonicalAccountWork | undefined;
 }>;
 
@@ -84,6 +85,9 @@ export const createCanonicalAccountWorklist = (
       forced.set(key, force);
       queue.push(key);
       return true;
+    },
+    unschedule(accountId: string): void {
+      scheduled.delete(normalizeAccountId(accountId));
     },
     take(): CanonicalAccountWork | undefined {
       const accountId = queue[cursor];

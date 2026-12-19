@@ -29,7 +29,7 @@ export const replayCommitFrame = async (
   options: { readonly skipJRangeCheck?: boolean } = {},
 ): Promise<CommitExecutionResolution> => {
   const { env, workingReplica } = context;
-  const { replayBaseState, frameLeader } = resolveReplayLeaderBaseState(
+  const { replayBaseState, frameLeader, handoverFrameLeader } = resolveReplayLeaderBaseState(
     env,
     workingReplica.state,
     frame,
@@ -61,6 +61,9 @@ export const replayCommitFrame = async (
       frame.entityContext,
       frame.txs,
       frame.timestamp,
+      false,
+      'halt',
+      handoverFrameLeader,
     );
   } catch (error) {
     if (error instanceof MalformedEntityFrameInputError) {

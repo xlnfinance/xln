@@ -347,38 +347,56 @@ const selectPlainWorkerProposals = (
 export const mergeOutboundProposalWaves = <T extends Readonly<{ accountId: string }>>(
   preparedProposals: readonly T[],
   continuationProposals: readonly T[],
+  inlineWave1IndexById?: ReadonlyMap<string, number>,
 ): T[] => {
+  const inlineContinuations: T[] = [];
+  const tailContinuations: T[] = [];
+  for (const entry of continuationProposals) {
+    if (inlineWave1IndexById?.has(normalizeEntityRef(entry.accountId))) {
+      inlineContinuations.push(entry);
+    } else {
+      tailContinuations.push(entry);
+    }
+  }
   const byAccountId = new Map<string, T>();
   for (const entry of preparedProposals) byAccountId.set(entry.accountId, entry);
-  for (const entry of continuationProposals) byAccountId.set(entry.accountId, entry);
-  const merged: T[] = [];
+  for (const entry of inlineContinuations) byAccountId.set(entry.accountId, entry);
+  const head: T[] = [];
   const seen = new Set<string>();
-  for (const entry of preparedProposals) {
+  for (const entry of [...preparedProposals, ...inlineContinuations]) {
     if (seen.has(entry.accountId)) continue;
     seen.add(entry.accountId);
     const resolved = byAccountId.get(entry.accountId);
-    if (resolved !== undefined) merged.push(resolved);
+    if (resolved !== undefined) head.push(resolved);
   }
-  for (const entry of continuationProposals) {
+  if (inlineWave1IndexById && inlineContinuations.length > 0) {
+    head.sort((left, right) => {
+      const li = inlineWave1IndexById.get(normalizeEntityRef(left.accountId)) ?? Number.MAX_SAFE_INTEGER;
+      const ri = inlineWave1IndexById.get(normalizeEntityRef(right.accountId)) ?? Number.MAX_SAFE_INTEGER;
+      return li - ri;
+    });
+  }
+  for (const entry of tailContinuations) {
     if (seen.has(entry.accountId)) continue;
     seen.add(entry.accountId);
-    merged.push(entry);
+    head.push(entry);
   }
-  return merged;
+  return head;
 };
 
 const failedProposalContinuationRows = (
   entityState: AccountAuthorityEntityBatchOutbound['entityState'],
-  preparedProposals: readonly Readonly<{ result: ProposeAccountFrameResult }>[],
-): readonly Readonly<{ accountId: string; input: AccountTxBatch }>[] =>
+  preparedProposals: readonly Readonly<{ accountId: string; result: ProposeAccountFrameResult }>[],
+): readonly Readonly<{ sourceAccountId: string; accountId: string; input: AccountTxBatch }>[] =>
   preparedProposals.flatMap(proposal => {
     const failures = 'failedHtlcLocks' in proposal.result
       ? proposal.result.failedHtlcLocks ?? []
       : [];
+    const sourceAccountId = normalizeEntityRef(proposal.accountId);
     return failures.flatMap(({ hashlock, reason }) => {
       const followup = failedProposalHtlcFollowup(entityState, { hashlock, reason });
       return followup.kind === 'forwarded'
-        ? [{ accountId: normalizeEntityRef(followup.accountId), input: followup.input }]
+        ? [{ sourceAccountId, accountId: normalizeEntityRef(followup.accountId), input: followup.input }]
         : [];
     });
   });
@@ -396,30 +414,45 @@ const selectContinuationProposalIds = (
   env: RuntimeReplica,
   batch: AccountAuthorityEntityBatchOutbound,
   preparedProposals: readonly Readonly<{ accountId: string; result: ProposeAccountFrameResult }>[],
-  generated: readonly Readonly<{ accountId: string; input: AccountTxBatch }>[],
-): string[] => {
-  const emittedInWave1 = new Set(preparedProposals.map(row => normalizeEntityRef(row.accountId)));
+  generated: readonly Readonly<{ sourceAccountId: string; accountId: string; input: AccountTxBatch }>[],
+): {
+  continuationProposalIds: string[];
+  inlineWave1IndexById: Map<string, number>;
+  deferredWave1AccountIds: string[];
+} => {
+  // Match canonical-worklist.ts: an Account that already attempted proposeAccountFrame
+  // in Wave 1 (even if it only returned failedHtlcLocks) must not be re-proposed here.
+  const attemptedInWave1 = new Set(preparedProposals.map(row => normalizeEntityRef(row.accountId)));
   const wave1ById = new Map(
-    batch.proposals.map((row, index) => [normalizeEntityRef(row.account.proofHeader.toEntity), { index, account: row.account }]),
+    batch.proposals.map((row, index) => [
+      normalizeEntityRef(row.account.proofHeader.toEntity),
+      {
+        index,
+        waitingCohort: selectCrossJOpeningAccountProposalTxs(env, batch.entityState, row.account) === null,
+      },
+    ]),
   );
-  let maxFailingWave1Index = -1;
-  for (const row of preparedProposals) {
-    const failures = 'failedHtlcLocks' in row.result ? row.result.failedHtlcLocks ?? [] : [];
-    if (failures.length === 0) continue;
-    const wave1 = wave1ById.get(normalizeEntityRef(row.accountId));
-    if (wave1 && wave1.index > maxFailingWave1Index) maxFailingWave1Index = wave1.index;
+  const deferredWave1AccountIds: string[] = [];
+  const inlineWave1IndexById = new Map<string, number>();
+  for (const [id, info] of wave1ById) {
+    if (info.waitingCohort) deferredWave1AccountIds.push(id);
+    else inlineWave1IndexById.set(id, info.index);
   }
-  return [...new Set(generated.map(row => row.accountId))].filter(accountId => {
+  const maxSourceIndexByTarget = new Map<string, number>();
+  for (const row of generated) {
+    const srcIdx = wave1ById.get(row.sourceAccountId)?.index ?? -1;
+    const prev = maxSourceIndexByTarget.get(row.accountId) ?? -1;
+    if (srcIdx > prev) maxSourceIndexByTarget.set(row.accountId, srcIdx);
+  }
+  const continuationProposalIds = [...new Set(generated.map(row => row.accountId))].filter(accountId => {
     const normalized = normalizeEntityRef(accountId);
-    if (emittedInWave1.has(normalized)) return false;
+    if (attemptedInWave1.has(normalized)) return false;
     const wave1 = wave1ById.get(normalized);
-    if (wave1 && wave1.index < maxFailingWave1Index) {
-      // Preserve waiting cross_pull_lock cohort follow-up (ts-worker-failed-htlc-followup.test.ts),
-      // while avoiding out-of-order re-proposals of earlier non-waiting Wave-1 accounts.
-      return selectCrossJOpeningAccountProposalTxs(env, batch.entityState, wave1.account) === null;
-    }
-    return true;
+    if (!wave1 || wave1.waitingCohort) return true;
+    const maxSrc = maxSourceIndexByTarget.get(normalized) ?? -1;
+    return maxSrc >= 0 && wave1.index > maxSrc;
   });
+  return { continuationProposalIds, inlineWave1IndexById, deferredWave1AccountIds };
 };
 
 const outboundAdmissions = (
@@ -712,7 +745,11 @@ export class TsAccountWorkerAuthority {
     preparedProposals: readonly Readonly<{ accountId: string; result: ProposeAccountFrameResult }>[],
   ) {
     const generated = failedProposalContinuationRows(batch.entityState, preparedProposals);
-    const continuationProposalIds = selectContinuationProposalIds(
+    const {
+      continuationProposalIds,
+      inlineWave1IndexById,
+      deferredWave1AccountIds,
+    } = selectContinuationProposalIds(
       this.#env,
       batch,
       preparedProposals,
@@ -775,6 +812,8 @@ export class TsAccountWorkerAuthority {
     return {
       generated,
       continuationProposalIds,
+      inlineWave1IndexById,
+      deferredWave1AccountIds,
       continuationAdmitted,
       generatedAdmissions,
       continuation,
@@ -887,6 +926,8 @@ export class TsAccountWorkerAuthority {
     const {
       generated,
       continuationProposalIds,
+      inlineWave1IndexById,
+      deferredWave1AccountIds,
       continuationAdmitted,
       generatedAdmissions,
       continuation,
@@ -918,8 +959,9 @@ export class TsAccountWorkerAuthority {
       entityRoot: batch.entityState.accounts.rootHash(),
     });
     return {
-      proposals: mergeOutboundProposalWaves(preparedProposals, continuationProposals),
+      proposals: mergeOutboundProposalWaves(preparedProposals, continuationProposals, inlineWave1IndexById),
       generatedAdmissions,
+      ...(deferredWave1AccountIds.length > 0 ? { deferredWave1AccountIds } : {}),
     };
   }
 

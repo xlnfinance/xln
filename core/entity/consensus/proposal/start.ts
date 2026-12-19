@@ -132,7 +132,16 @@ const replayPreparedFrameForRelay = async (
   const frameInputState = handoverConfig
     ? replica.state
     : withFrameLeaderState(replica.state, frameLeader);
-  const applied = await applyEntityFrame(env, frameInputState, frame.entityContext, frame.txs, frame.timestamp);
+  const applied = await applyEntityFrame(
+    env,
+    frameInputState,
+    frame.entityContext,
+    frame.txs,
+    frame.timestamp,
+    false,
+    'halt',
+    handoverConfig ? frameLeader : undefined,
+  );
   if (!entityFrameEventsEqual(applied.events, frame.events)) {
     throw new Error('ENTITY_PREPARED_EVENTS_MISMATCH');
   }
@@ -510,7 +519,10 @@ const fitAndApplyEntityProposal = async (
   await (context.hankoPriming ??
     primeProposalHankos(selection.proposalTxs, env.accountAuthorityEntityStage ? 'frame' : 'frame-and-dispute'));
   markProposalPhase(env, 'apply.entity.proposal.frame-apply');
-  const frameInputState = withFrameLeaderState(workingReplica.state, leader);
+  const isHandover = authorityConfig !== workingReplica.state.config;
+  const frameInputState = isHandover
+    ? workingReplica.state
+    : withFrameLeaderState(workingReplica.state, leader);
   const applied = await applyEntityFrame(
     env,
     frameInputState,
@@ -519,6 +531,7 @@ const fitAndApplyEntityProposal = async (
     resolveEntityProposalTimestamp(env, workingReplica.state),
     !fitted.replayed,
     'reject',
+    isHandover ? leader : undefined,
   );
   profile.checkpoint('frameApply');
   if (!shouldKeepPreparedEntityFrame(selection, applied.accountsToProposeFramesCount)) {

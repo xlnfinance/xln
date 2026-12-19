@@ -41,7 +41,11 @@ export const resolveReplayLeaderBaseState = (
   env: ApplyEntityInputContext['env'],
   baseState: EntityState,
   frame: EntityFrame,
-): { replayBaseState: EntityState; frameLeader: ReturnType<typeof expectedCommittedLeaderState> } => {
+): {
+  replayBaseState: EntityState;
+  frameLeader: ReturnType<typeof expectedCommittedLeaderState>;
+  handoverFrameLeader?: ReturnType<typeof expectedCommittedLeaderState> | undefined;
+} => {
   const committedLeader = getEntityLeaderState(baseState);
   const handoverConfig = getBoardHandoverFrameConfig(env, baseState, frame.txs);
   const authorityBase = handoverConfig
@@ -54,7 +58,7 @@ export const resolveReplayLeaderBaseState = (
         frameLeader.activeValidatorId.toLowerCase() !== committedLeader.activeValidatorId.toLowerCase()
       ? { ...baseState, leaderState: frameLeader }
       : baseState;
-  return { replayBaseState, frameLeader };
+  return { replayBaseState, frameLeader, handoverFrameLeader: handoverConfig ? frameLeader : undefined };
 };
 
 const rejectReplayedFrame = async (

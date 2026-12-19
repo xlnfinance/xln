@@ -287,6 +287,7 @@ export const validateProposedFrameLeader = (
   state: EntityState,
   frame: EntityFrame,
 ): boolean => {
+  if (!frame.leader || typeof frame.leader.proposerSignerId !== 'string') return false;
   const handoverConfig = getBoardHandoverFrameConfig(env, state, frame.txs);
   if (handoverConfig) {
     // Handover-only envelope rules; non-handover frames proceed straight to

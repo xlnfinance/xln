@@ -146,6 +146,8 @@ export interface ApplyEntityTxOptions {
   candidateEffects?: EntityCandidateEffect[];
   /** Exact authority resolved from this frame's contiguous BoardActivated chain. */
   authorizedBoardHandoverConfig?: EntityState['config'];
+  /** Active handover proposer state matched to authorizedBoardHandoverConfig. */
+  authorizedBoardHandoverLeaderState?: NonNullable<EntityState['leaderState']>;
 }
 
 type EntityTxExecutionOptions = ApplyEntityTxOptions & {
@@ -205,6 +207,7 @@ const handleJEventEntityTx: EntityTxDispatcherFor<'j_event'> = async (env, entit
     options?.mutableFrameState,
     options?.bookIntentSlot,
     options?.authorizedBoardHandoverConfig,
+    options?.authorizedBoardHandoverLeaderState,
   );
   return {
     newState,

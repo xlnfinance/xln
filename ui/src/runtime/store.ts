@@ -4,6 +4,7 @@ import { deleteVaultDeviceKey, type ProtectedVaultSecrets } from '../../../front
 import type { ChainSyncView } from './chain-catchup';
 import { niceUsdPerPx } from './bar-scale';
 import { hasPasswordVault, removePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
+import { registerPerfAppSnapshotReader } from './perf-watchdog';
 import { create } from 'zustand';
 import {
   DEFAULT_XLN_MASCOT_DOCK,
@@ -461,3 +462,8 @@ export const useApp = create<AppState>((set, get) => ({
   dismissToast: id => set({ toasts: get().toasts.filter(t => t.id !== id) }),
   clearToasts: () => set({ toasts: [] }),
 }));
+
+registerPerfAppSnapshotReader(() => {
+  const state = useApp.getState();
+  return { booting: state.booting, chainSync: state.chainSync, vaultCount: state.vaults.length };
+});

@@ -1,6 +1,11 @@
 import { getRecentBrowserErrors, submitClientReport } from '@xln/frontend/lib/debug/browser-telemetry';
 import { getAdapter } from './adapter';
-import { useApp } from './store';
+
+export type PerfAppSnapshot = { booting: boolean; chainSync: unknown; vaultCount: number };
+let readAppSnapshot: (() => PerfAppSnapshot) | null = null;
+export function registerPerfAppSnapshotReader(reader: () => PerfAppSnapshot): void {
+  readAppSnapshot = reader;
+}
 
 /**
  * Owner SLA thresholds:
@@ -18,7 +23,7 @@ export type PerfSpan = { step: string; startMs: number; durationMs: number };
 const nowMs = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 async function collectEnvSnapshot(phase: string): Promise<Record<string, unknown>> {
-  const app = useApp.getState();
+  const app = readAppSnapshot ? readAppSnapshot() : null;
   const adapter = getAdapter();
   const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & {
     connection?: { effectiveType?: string; rtt?: number; downlink?: number };
@@ -61,9 +66,9 @@ async function collectEnvSnapshot(phase: string): Promise<Record<string, unknown
           commandReadyReason: adapter.commandReadyReason,
         }
       : null,
-    booting: app.booting,
-    chainSync: app.chainSync,
-    vaultCount: app.vaults.length,
+    booting: app?.booting ?? false,
+    chainSync: app?.chainSync ?? null,
+    vaultCount: app?.vaultCount ?? 0,
     heldLocks,
     pendingLocks,
     recentErrors: getRecentBrowserErrors(),
@@ -90,8 +95,8 @@ export async function withPerfWatchdog<T>(
     phaseStartedAt = t;
   };
 
-  const timers = STALL_DUMP_SCHEDULE_MS.map(delayMs =>
-    setTimeout(() => {
+  const timers = STALL_DUMP_SCHEDULE_MS.map(delayMs => {
+    const timer = setTimeout(() => {
       if (finished) return;
       const elapsed = Math.round(nowMs() - startedAt);
       const snapshotPhase = currentPhase;
@@ -113,8 +118,12 @@ export async function withPerfWatchdog<T>(
           env,
         });
       });
-    }, delayMs),
-  );
+    }, delayMs);
+    if (typeof (timer as { unref?: () => void }).unref === 'function') {
+      (timer as { unref: () => void }).unref();
+    }
+    return timer;
+  });
 
   try {
     const result = await fn(mark);
