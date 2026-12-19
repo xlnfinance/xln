@@ -15,6 +15,8 @@ import type * as math from "./math";
 export type { math };
 import type * as mocks from "./mocks";
 export type { mocks };
+import type * as xlnc from "./xlnc";
+export type { xlnc };
 export type { Court } from "./Court";
 export type { DepositoryOps } from "./DepositoryOps";
 export type { ERC1155Mock } from "./ERC1155Mock";
@@ -86,3 +88,5 @@ export type { TransformerLivenessHarness } from "./mocks/TransformerLivenessHarn
 export { TransformerLivenessHarness__factory } from "./factories/mocks/TransformerLivenessHarness__factory";
 export type { IDepositoryDelegateErrorAbi } from "./Types.sol/IDepositoryDelegateErrorAbi";
 export { IDepositoryDelegateErrorAbi__factory } from "./factories/Types.sol/IDepositoryDelegateErrorAbi__factory";
+export type { XLNCGovernance } from "./xlnc/XLNCGovernance";
+export { XLNCGovernance__factory } from "./factories/xlnc/XLNCGovernance__factory";

@@ -153,6 +153,10 @@ declare module "hardhat/types/runtime" {
       name: "IDepositoryDelegateErrorAbi",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.IDepositoryDelegateErrorAbi__factory>;
+    getContractFactory(
+      name: "XLNCGovernance",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.XLNCGovernance__factory>;
 
     getContractAt(
       name: "ClauseEvaluator",
@@ -329,6 +333,11 @@ declare module "hardhat/types/runtime" {
       address: string | ethers.Addressable,
       signer?: ethers.Signer
     ): Promise<Contracts.IDepositoryDelegateErrorAbi>;
+    getContractAt(
+      name: "XLNCGovernance",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.XLNCGovernance>;
 
     deployContract(
       name: "ClauseEvaluator",
@@ -470,6 +479,10 @@ declare module "hardhat/types/runtime" {
       name: "IDepositoryDelegateErrorAbi",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.IDepositoryDelegateErrorAbi>;
+    deployContract(
+      name: "XLNCGovernance",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.XLNCGovernance>;
 
     deployContract(
       name: "ClauseEvaluator",
@@ -646,6 +659,11 @@ declare module "hardhat/types/runtime" {
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.IDepositoryDelegateErrorAbi>;
+    deployContract(
+      name: "XLNCGovernance",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.XLNCGovernance>;
 
     // default types
     getContractFactory(
