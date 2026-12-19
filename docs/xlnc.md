@@ -100,8 +100,8 @@ fallback to a lower threshold during a partition. Never use solo for public fund
    epoch, set epoch, action and nonce. Keep at least the previous quorum of unchanged pairs. Empty lists,
    duplicate or crossed keys, two- and three-person sets and wholesale purges fail. No simultaneous
    proposals. Sign a new proposal after a Board change, withdrawal or expiry.
-4. Allow 5,760 blocks for inspection at a minimum of 30 seconds each. Use an expiry well beyond two days
-   and within seven days. Select a finalized height at or after the notice boundary. Within 32 blocks,
+4. Allow 5,760 blocks for inspection at a minimum of 30 seconds each. Use a lifetime of three to seven days
+   measured from proposal inclusion. If late blocks exhaust that window, propose again. Select a finalized height at or after the notice boundary. Within 32 blocks,
    collect old operator quorum signatures in old-set order, then each new operator in next-set order on
    `challenge(height,false)`. Each proposed server signs `challenge(height,true)` in next-set order.
    Use EIP-191 over the 32 raw bytes. A receipt proves key possession. Check independent live replay

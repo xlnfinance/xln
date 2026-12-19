@@ -134,6 +134,25 @@ describe('XLNC Foundation authority', function () {
     expect(await gov.setEpoch()).to.equal(2n);
   });
 
+  it('rejects an expiry too short for notice and the subsequent activation block', async function () {
+    const d = await setup();
+    const list = seats(grow([d], 4));
+    const { gov } = d;
+    const proposeIn = async (seconds: number) => {
+      const start = (await networkHelpers.time.latest()) + 30;
+      const expires = start + seconds;
+      const signature = sign(await gov.proposalHash(list, expires));
+      await networkHelpers.time.setNextBlockTimestamp(start);
+      return gov.propose(list, expires, signature);
+    };
+    for (const seconds of [2 * DAY + 1, 3 * DAY - 1, 7 * DAY + 1]) {
+      await expect(proposeIn(seconds)).to.be.revertedWithCustomError(gov, 'BadWindow');
+      expect(await gov.proposalNonce()).to.equal(0n);
+    }
+    await (await proposeIn(3 * DAY)).wait();
+    expect(await gov.proposalNonce()).to.equal(1n);
+  });
+
   it('rejects empty, duplicate, crossed, undersized and wholesale replacements', async function () {
     const d = await setup();
     const good = seats(grow([d], 4));

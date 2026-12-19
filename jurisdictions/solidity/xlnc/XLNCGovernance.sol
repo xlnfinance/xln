@@ -94,7 +94,8 @@ contract XLNCGovernance {
     uint256 boardEpoch = registry.boardEpochs(FOUNDATION);
     if (pending.digest != 0 && pending.boardEpoch == boardEpoch && block.timestamp <= pending.expires)
       revert BadWindow();
-    if (expires <= block.timestamp + 2 days) revert BadWindow();
+    // Notice takes at least two days. A fresh challenge needs a later block.
+    if (expires < block.timestamp + 3 days) revert BadWindow();
     _validateSeats(next);
     bytes32 digest = proposalHash(next, expires);
     _vote(digest, expires, hanko);
