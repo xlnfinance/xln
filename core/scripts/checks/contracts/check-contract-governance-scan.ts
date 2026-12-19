@@ -79,9 +79,11 @@ const entityRegistryPath = 'jurisdictions/solidity/EntityRegistry.sol';
 const hankoVerifierPath = 'jurisdictions/solidity/HankoVerifier.sol';
 const accountPath = 'jurisdictions/solidity/Court.sol';
 const clauseEvaluatorPath = 'jurisdictions/solidity/ClauseEvaluator.sol';
+const depositoryOpsPath = 'jurisdictions/solidity/DepositoryOps.sol';
 const auditDocPath = 'docs/security/contract-governance-scan.md';
 
 const depository = readText(depositoryPath);
+const depositoryOps = readText(depositoryOpsPath);
 const entityRegistry = readText(entityRegistryPath);
 const hankoVerifier = readText(hankoVerifierPath);
 const account = readText(accountPath);
@@ -94,6 +96,7 @@ for (const [path, source] of [
   [hankoVerifierPath, hankoVerifier],
   [accountPath, account],
   [clauseEvaluatorPath, clauseEvaluator],
+  [depositoryOpsPath, depositoryOps],
 ] as const) {
   for (const forbidden of ['tx.origin', 'selfdestruct', 'onlyOwner', 'Ownable']) {
     assertNotIncludes(source, forbidden, path);
@@ -111,8 +114,10 @@ assertFunctionAllowlist(depository, depositoryPath, [
   'onERC1155Received',
   'processBatch',
   'registerExternalToken',
+  'registerSourceHashLadderReveal',
   'registerTargetHashLadderReveal',
   'reserveBalanceAt',
+  'revealSecret',
   'watchtowerCounterDispute',
   'watchtowerStartDispute',
 ]);
@@ -158,6 +163,7 @@ assertFunctionAllowlist(entityRegistry, entityRegistryPath, [
   'foundationRegisterEntity',
   'getEntityInfo',
   'getTokenIds',
+  'hasExternalCirculatingControl',
   'proposeBoard',
   'registerNumberedEntitiesBatch',
   'registerNumberedEntity',
@@ -181,25 +187,33 @@ assertIncludes(depository, 'msg.sender != admin', depositoryPath);
 assertIncludes(depository, 'block.chainid != LOCAL_DEV_CHAIN_ID', depositoryPath);
 assertIncludes(depository, 'block.chainid != SECONDARY_LOCAL_DEV_CHAIN_ID', depositoryPath);
 assertFunctionHeaderIncludes(depository, depositoryPath, 'processBatch', 'external nonReentrant');
+assertFunctionHeaderIncludes(depository, depositoryPath, 'registerSourceHashLadderReveal', 'external nonReentrant');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'registerTargetHashLadderReveal', 'external nonReentrant');
+assertFunctionHeaderIncludes(depository, depositoryPath, 'revealSecret', 'external nonReentrant');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'watchtowerCounterDispute', 'external nonReentrant');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'watchtowerStartDispute', 'external nonReentrant');
 const targetReveal = getFunctionBody(depository, 'registerTargetHashLadderReveal', depositoryPath);
-assertIncludes(targetReveal, 'if (!registration.targetRole) revert E1();', `${depositoryPath}:registerTargetHashLadderReveal`);
+assertIncludes(targetReveal, '_registerHashLadderReveal(beneficiary, registration, hankoData, true);', `${depositoryPath}:registerTargetHashLadderReveal`);
+const sourceReveal = getFunctionBody(depository, 'registerSourceHashLadderReveal', depositoryPath);
+assertIncludes(sourceReveal, '_registerHashLadderReveal(sourceHub, registration, hankoData, false);', `${depositoryPath}:registerSourceHashLadderReveal`);
+const sharedReveal = getFunctionBody(depository, '_registerHashLadderReveal', depositoryPath);
+assertIncludes(sharedReveal, 'DepositoryOps.verifyHashLadderReveal(entityId, registration, hankoData, entityRegistry, expectTargetRole);', `${depositoryPath}:_registerHashLadderReveal`);
+const verifyReveal = getFunctionBody(depositoryOps, 'verifyHashLadderReveal', depositoryOpsPath);
+assertIncludes(verifyReveal, 'if (registration.targetRole != expectTargetRole) revert E1();', `${depositoryOpsPath}:verifyHashLadderReveal`);
 assertIncludes(
-  targetReveal,
-  'keccak256("XLN_TARGET_HASH_LADDER_REVEAL"), block.chainid, address(this), beneficiary, registration',
-  `${depositoryPath}:registerTargetHashLadderReveal`,
+  verifyReveal,
+  'keccak256(abi.encode(domain, block.chainid, address(this), entityId, registration))',
+  `${depositoryOpsPath}:verifyHashLadderReveal`,
 );
 assertIncludes(
-  targetReveal,
-  'EntityRegistry(entityRegistry).verifyCurrentHankoSignature(hankoData, digest);',
-  `${depositoryPath}:registerTargetHashLadderReveal`,
+  verifyReveal,
+  'IEntityRegistry(entityRegistry).verifyCurrentHankoSignature(hankoData, digest);',
+  `${depositoryOpsPath}:verifyHashLadderReveal`,
 );
 assertIncludes(
-  targetReveal,
-  'if (!valid || beneficiary == bytes32(0) || signerEntity != beneficiary) revert E4();',
-  `${depositoryPath}:registerTargetHashLadderReveal`,
+  verifyReveal,
+  'if (!valid || entityId == bytes32(0) || signerEntity != entityId) revert E4();',
+  `${depositoryOpsPath}:verifyHashLadderReveal`,
 );
 assertFunctionHeaderIncludes(depository, depositoryPath, 'mintToReserve', 'external onlyLocalDevAdmin');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'adminRegisterExternalToken', 'external onlyLocalDevAdmin nonReentrant');

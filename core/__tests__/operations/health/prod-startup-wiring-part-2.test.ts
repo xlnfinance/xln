@@ -1210,7 +1210,7 @@ describe('production startup wiring', () => {
     expect(unitTestsRunner).toContain("'--keep-test-artifacts'");
     expect(unitTestsRunner).toContain("'--no-cleanup'");
     expect(unitTestsRunner).toContain('const SUBPROCESS_STDIO_TEST_FILES = [');
-    expect(unitTestsRunner).toContain('`--path-ignore-patterns=**/${file}`');
+    expect(unitTestsRunner).toContain('ROOT_IGNORE_PATTERNS.map(pattern => `--path-ignore-patterns=${pattern}`)');
     expect(unitTestsRunner).toContain("resolve(ROOT, 'core')");
     expect(unitTestsRunner).toContain('await ensureContractArtifacts();');
     expect(e2eFastRunner).toContain('cleanupTestArtifactsBeforeRun({');
