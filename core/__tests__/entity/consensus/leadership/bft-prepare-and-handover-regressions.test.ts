@@ -245,7 +245,13 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
   const buildHandoverFixture = () => {
     const { proposer } = { proposer: fourSigner.createValidator('1') };
     const env = proposer.env;
-    const oldState = structuredClone(proposer.replica.state);
+    const oldState = {
+      ...proposer.replica.state,
+      config: structuredClone(proposer.replica.state.config),
+      ...(proposer.replica.state.leaderState
+        ? { leaderState: structuredClone(proposer.replica.state.leaderState) }
+        : {}),
+    };
     const newSigners = ['1', '2', '3'].map(slot =>
       registerTestSigner(env, 'handover-seed', slot).toLowerCase(),
     );
