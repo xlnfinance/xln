@@ -65,6 +65,9 @@ export const forkEntityReplicaForInput = (
     ...(replica.lockedQC && {
       lockedQC: cloneEntityBftQC(replica.lockedQC),
     }),
+    ...(replica.pendingPrepareQC && {
+      pendingPrepareQC: cloneEntityBftQC(replica.pendingPrepareQC),
+    }),
     ...(replica.commitQC && {
       commitQC: cloneEntityBftQC(replica.commitQC),
     }),

@@ -66,8 +66,10 @@ const entityId = (value: unknown, code: string): string => {
   return normalized;
 };
 
+const UINT256_MAX = (1n << 256n) - 1n;
+
 const positive = (value: unknown, code: string): bigint => {
-  if (typeof value !== 'bigint' || value <= 0n) return rejectHtlcPayment(code);
+  if (typeof value !== 'bigint' || value <= 0n || value > UINT256_MAX) return rejectHtlcPayment(code);
   return value;
 };
 

@@ -16,8 +16,15 @@ export function buildSingleSignerHanko(
   entityId: string,
   hash: string,
   privateKey: string | Uint8Array,
+  options?: Readonly<{
+    weight?: bigint;
+    threshold?: bigint;
+    boardDelays?: Partial<HankoBoardDelays>;
+  }>,
 ): string {
   const paddedEntityId = toEntityId(entityId);
+  const weight = options?.weight ?? 1n;
+  const threshold = options?.threshold ?? 1n;
   const envelope = encodeSignedHanko({
     digest: hash,
     privateKeys: [typeof privateKey === 'string' ? ethers.getBytes(privateKey) : privateKey],
@@ -25,9 +32,9 @@ export function buildSingleSignerHanko(
     claims: [{
       entityId: paddedEntityId,
       entityIndexes: [0n],
-      weights: [1n],
-      threshold: 1n,
-      ...resolveHankoBoardDelays(),
+      weights: [weight],
+      threshold,
+      ...resolveHankoBoardDelays(options?.boardDelays),
     }],
     memberSignatures: [],
   });
@@ -48,6 +55,19 @@ export function buildBoardQuorumHanko(input: Readonly<{
   boardDelays?: Partial<HankoBoardDelays>;
   privateKeysByAddress: ReadonlyMap<string, string | Uint8Array>;
 }>): string {
+  const normalizedKeys = new Map<string, Uint8Array>();
+  for (const [rawAddress, rawKey] of input.privateKeysByAddress.entries()) {
+    const address = rawAddress.trim().toLowerCase();
+    if (normalizedKeys.has(address)) {
+      throw new Error(`WATCHTOWER_DUPLICATE_SIGNER_KEY:${address}`);
+    }
+    const keyBytes = typeof rawKey === 'string' ? ethers.getBytes(rawKey) : rawKey;
+    const derivedAddress = ethers.computeAddress(keyBytes).toLowerCase();
+    if (derivedAddress !== address) {
+      throw new Error(`WATCHTOWER_SIGNER_KEY_ADDRESS_MISMATCH:expected=${address}:derived=${derivedAddress}`);
+    }
+    normalizedKeys.set(address, keyBytes);
+  }
   const board = input.validators.map(raw => {
     const address = raw.trim().toLowerCase();
     const share = input.shares[raw] ?? input.shares[address];
@@ -56,9 +76,9 @@ export function buildBoardQuorumHanko(input: Readonly<{
     }
     return { address, share };
   });
-  const signing = board.filter(v => input.privateKeysByAddress.has(v.address))
+  const signing = board.filter(v => normalizedKeys.has(v.address))
     .sort((a, b) => a.address.localeCompare(b.address));
-  const missing = board.filter(v => !input.privateKeysByAddress.has(v.address))
+  const missing = board.filter(v => !normalizedKeys.has(v.address))
     .sort((a, b) => a.address.localeCompare(b.address));
   const signedWeight = signing.reduce((sum, v) => sum + v.share, 0n);
   if (signedWeight < input.threshold) {
@@ -70,9 +90,9 @@ export function buildBoardQuorumHanko(input: Readonly<{
     v => ethers.zeroPadValue(v.address, 32).toLowerCase() as HankoHex,
   );
   const privateKeys = signing.map(v => {
-    const key = input.privateKeysByAddress.get(v.address);
+    const key = normalizedKeys.get(v.address);
     if (!key) throw new Error(`WATCHTOWER_SIGNER_KEY_MISSING:${v.address}`);
-    return typeof key === 'string' ? ethers.getBytes(key) : key;
+    return key;
   });
   const signerIndexByAddress = new Map(signing.map((v, i) => [v.address, i]));
   const placeholderIndexByAddress = new Map(missing.map((v, i) => [v.address, i]));

@@ -267,7 +267,8 @@ const buildSameJurisdictionPlan = (
     input.maxFee < 0n ||
     input.minNetReceive <= 0n ||
     input.maxFee >= preparedOrder.effectiveWant ||
-    input.minNetReceive > preparedOrder.effectiveWant
+    input.minNetReceive > preparedOrder.effectiveWant ||
+    input.maxFee + input.minNetReceive > preparedOrder.effectiveWant
   ) throw rejectFailure('SWAP_COMMAND_NET_AUTHORIZATION_INVALID');
   const capacityPlan = inboundPlan(source, input.wantTokenId, preparedOrder.effectiveWant, false);
   return {

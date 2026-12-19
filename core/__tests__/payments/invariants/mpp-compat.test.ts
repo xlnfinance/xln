@@ -66,6 +66,16 @@ describe('mpp core compatibility', () => {
     ).toThrow('MPP_CHALLENGE_ID:MPP_STRING_REQUIRED');
     expect(() => buildMppChallengeHeader({ ...challenge(), method: 'EVM' })).toThrow('MPP_CHALLENGE_INVALID_METHOD');
     expect(() => buildMppChallengeHeader({ ...challenge(), request: `${request}=` })).toThrow('MPP_BASE64URL_NOPAD_INVALID');
+    expect(() => buildMppChallengeHeader({ ...challenge(), description: 'bad\r\nheader' })).toThrow('MPP_AUTH_PARAM_VALUE_INVALID');
+  });
+
+  test('preserves challenge extensions through credential header round-trip', () => {
+    const credential = {
+      challenge: { ...challenge(), extensions: { priority: 'high', 'x-tier': 'pro' } },
+      payload: { proof: '0xabc123' },
+    };
+    const header = buildMppCredentialHeader(credential);
+    expect(parseMppCredentialHeader(header)).toEqual(credential);
   });
 
   test('encodes and parses Authorization Payment credentials', () => {

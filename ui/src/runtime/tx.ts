@@ -1,7 +1,7 @@
 import { haltSentence, sendRuntimeInput, type SendRuntimeInputOptions } from './commands';
 import type { EntityTx, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeAdapterSendResult } from '@xln/core/node/api/runtime-adapter/types';
-import { getEmbeddedEnv } from './adapter';
+import { getAdapter, getEmbeddedEnv } from './adapter';
 
 export function buildEntityInput(entityId: string, signerId: string, entityTxs: EntityTx[]): RuntimeInput {
 	return {
@@ -23,13 +23,25 @@ export async function waitFor(
 	predicate: () => boolean | Promise<boolean>,
 	label: string,
 	timeoutMs = 30_000,
-	pollMs = 60,
+	pollMs = 20,
 ): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
 	for (;;) {
-    if (getEmbeddedEnv()?.infrastructure?.halted) throw new Error(haltSentence());
+		if (getEmbeddedEnv()?.infrastructure?.halted) throw new Error(haltSentence());
 		if (await predicate()) return;
 		if (Date.now() > deadline) throw new Error(`TIMEOUT: ${label}`);
-		await new Promise(resolve => setTimeout(resolve, pollMs));
+		await new Promise<void>(resolve => {
+			let settled = false;
+			let off: (() => void) | undefined;
+			const timer = setTimeout(finish, pollMs);
+			function finish(): void {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				off?.();
+				resolve();
+			}
+			off = getAdapter()?.onChange(finish);
+		});
 	}
 }

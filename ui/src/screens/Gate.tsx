@@ -126,6 +126,7 @@ export function Gate() {
   const [importSource, setImportSource] = useState('');
   const [remoteEntities, setRemoteEntities] = useState<RuntimeAdapterEntitySummary[] | null>(null);
   const deriveAbort = useRef<AbortController | null>(null);
+  const bootAbort = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -201,12 +202,30 @@ export function Gate() {
 
   const learn = (): void => {
     void run(async () => {
-      const { stack: activeStack } = await resolveCurrentStack();
-      if (!activeStack) throw new Error(NO_STACK);
-      await openFreshTestWallet({ stack: chooseFirstTestHub(activeStack, testHubId), onStep: setBusyStep });
-      // Keep an outstanding approval link, including on reload after demo setup.
-      const { hash } = window.location;
-      navigate({ pathname: '/', hash: hash.startsWith('#xln-login?') ? hash : '' }, { replace: true });
+      const controller = new AbortController();
+      bootAbort.current = controller;
+      try {
+        const { stack: activeStack } = await resolveCurrentStack();
+        if (!activeStack) throw new Error(NO_STACK);
+        if (controller.signal.aborted) return;
+        await openFreshTestWallet({
+          stack: chooseFirstTestHub(activeStack, testHubId),
+          signal: controller.signal,
+          onStep: setBusyStep,
+        });
+        if (controller.signal.aborted) return;
+        // Keep an outstanding approval link, including on reload after demo setup.
+        const { hash } = window.location;
+        navigate({ pathname: '/', hash: hash.startsWith('#xln-login?') ? hash : '' }, { replace: true });
+      } catch (err) {
+        if (err instanceof Error && err.message === 'BOOT_CANCELLED') {
+          setBusyStep(null);
+          return;
+        }
+        throw err;
+      } finally {
+        if (bootAbort.current === controller) bootAbort.current = null;
+      }
     });
   };
 
@@ -524,6 +543,7 @@ export function Gate() {
                       deriveAbort.current.abort();
                       return;
                     }
+                    bootAbort.current?.abort();
                     setBusyStep(null);
                     setError('Cancelled. You can retry or switch wallets.');
                   }}

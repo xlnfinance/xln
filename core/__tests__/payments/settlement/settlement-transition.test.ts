@@ -1348,7 +1348,7 @@ describe('atomic settlement Account transition', () => {
       ops: [{ type: 'forgive', leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
       executorIsLeft: true,
     })).ok).toBe(true);
-    expect(canAutoApproveWorkspace(pureForgiveness.state.settlementWorkspace!, false)).toBe(false);
+    expect(canAutoApproveWorkspace(pureForgiveness.state.settlementWorkspace!, false, pureForgiveness)).toBe(false);
   });
 
   test('a committed rawDiff never auto-attaches a Hanko for its counterparty', async () => {
@@ -1376,7 +1376,7 @@ describe('atomic settlement Account transition', () => {
 
     const { result: applied, account: rightAccount } = await applyOnEntity(rightState, LEFT, tx, true);
     expect(applied.ok).toBe(true);
-    expect(canAutoApproveWorkspace(rightAccount.state.settlementWorkspace!, false)).toBe(false);
+    expect(canAutoApproveWorkspace(rightAccount.state.settlementWorkspace!, false, rightAccount)).toBe(false);
 
     const followup = await processCommittedSettlementTransitionFollowup(
       rightAccount,
@@ -1541,7 +1541,7 @@ describe('atomic settlement Account transition', () => {
       ],
       executorIsLeft: true,
     })).ok).toBe(true);
-    expect(canAutoApproveWorkspace(mixedForgiveness.state.settlementWorkspace!, false)).toBe(false);
+    expect(canAutoApproveWorkspace(mixedForgiveness.state.settlementWorkspace!, false, mixedForgiveness)).toBe(false);
   });
 
   test('duplicate execute is a typed rejection that preserves signed settlement and queued work', async () => {
@@ -2978,5 +2978,99 @@ describe('atomic settlement Account transition', () => {
         3_000,
       ),
     ).rejects.toThrow('SETTLEMENT_WORKSPACE_HASH_CORRUPTION');
+  });
+
+  test('Board 4.1: c2r exceeding outCollateral is rejected even when outCapacity suffices', async () => {
+    const account = makeAccount(LEFT, RIGHT);
+    putDelta(account, {
+      ...createDefaultDelta(1),
+      collateral: 100n,
+      ondelta: 50n,
+      offdelta: 0n,
+      leftCreditLimit: 1_000n,
+      rightCreditLimit: 1_000n,
+    });
+    const result = await upsert(account, {
+      revision: 1,
+      ops: [{ type: 'c2r', tokenId: 1, amount: 80n }],
+      executorIsLeft: true,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.rejection.message).toBe('SETTLEMENT_HOLD_COLLATERAL:left:token=1');
+    }
+    expect(account.state.settlementWorkspace).toBeUndefined();
+  });
+
+  test('Board 4.1: canAutoApproveWorkspace rejects peer c2r that drains local collateral or expands peer credit', () => {
+    const account = makeAccount(LEFT, RIGHT);
+    putDelta(account, {
+      ...createDefaultDelta(1),
+      collateral: 100n,
+      ondelta: 100n,
+      offdelta: -120n,
+      leftCreditLimit: 1_000n,
+      rightCreditLimit: 1_000n,
+    });
+    const base = {
+      revision: 1,
+      ops: [{ type: 'c2r' as const, tokenId: 1, amount: 50n }],
+      lastModifiedByLeft: true,
+      executorIsLeft: true,
+      status: 'awaiting_counterparty' as const,
+      createdAt: 1_000,
+      lastUpdatedAt: 1_000,
+    };
+    const draining = { ...base, workspaceHash: createSettlementWorkspaceHash(account.state, base) };
+    expect(canAutoApproveWorkspace(draining, false, account)).toBe(false);
+
+    const safeAccount = makeAccount(LEFT, RIGHT);
+    putDelta(safeAccount, {
+      ...createDefaultDelta(1),
+      collateral: 100n,
+      ondelta: 100n,
+      offdelta: 0n,
+      leftCreditLimit: 1_000n,
+      rightCreditLimit: 1_000n,
+    });
+    const safe = { ...base, workspaceHash: createSettlementWorkspaceHash(safeAccount.state, base) };
+    expect(canAutoApproveWorkspace(safe, false, safeAccount)).toBe(true);
+  });
+
+  test('Board 4.3: handleSettleUpdate rejects any post-upsert workspace state before queuing mempool', async () => {
+    const ops: SettlementOp[] = [{ type: 'r2r', tokenId: 1, amount: 1n }];
+    const cases: Array<Record<string, unknown>> = [
+      { settlementHash: `0x${'44'.repeat(32)}` },
+      { nonceAtSign: 1 },
+      { compiledDiffs: [] },
+      { compiledForgiveDebts: [] },
+      { postSettlementDisputeProof: { disputeHash: `0x${'55'.repeat(32)}`, proofBodyHash: `0x${'66'.repeat(32)}`, nonce: 2, proposerIsLeft: true } },
+      { status: 'ready_to_submit' },
+      { status: 'submitted' },
+    ];
+    for (const patch of cases) {
+      const account = makeAccount(LEFT, RIGHT);
+      const base = {
+        revision: 1,
+        ops,
+        lastModifiedByLeft: true,
+        executorIsLeft: true,
+        status: 'awaiting_counterparty' as const,
+        createdAt: 1_000,
+        lastUpdatedAt: 1_000,
+      };
+      const workspaceHash = createSettlementWorkspaceHash(account.state, base);
+      account.state.settlementWorkspace = { ...base, workspaceHash, ...patch };
+      const state = makeState(LEFT, 100);
+      openWritableEntityAccounts(state).set(RIGHT, account);
+      await expect(
+        handleSettleUpdate(
+          state,
+          { type: 'settle_update', data: { counterpartyEntityId: RIGHT, ops } },
+          createEmptyEnv('settle-update-post-upsert') as never,
+        ),
+      ).rejects.toBeInstanceOf(FailureDispositionError);
+      expect(account.mempool).toHaveLength(0);
+    }
   });
 });

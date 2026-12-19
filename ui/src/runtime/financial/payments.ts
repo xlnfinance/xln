@@ -1,4 +1,5 @@
 import { sendRuntimeInput } from '../commands';
+import { withPerfWatchdog } from '../perf-watchdog';
 import { paymentSubmissionKey } from './payment-receipt-view';
 import { useReceipts } from './receipt-state';
 import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-module';
@@ -116,7 +117,7 @@ export async function submitPayment(input: {
 		})
 		: null;
 	try {
-		return await sendRuntimeInput(runtimeInput, { expectedAdapter: adapter });
+		return await withPerfWatchdog('payment', () => sendRuntimeInput(runtimeInput, { expectedAdapter: adapter }));
 	} catch (error) {
 		dropTiming?.();
 		useReceipts.getState().clearSubmitted(key, submissionId);

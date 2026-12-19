@@ -1,10 +1,24 @@
-type BrowserErrorKind = 'console_error' | 'window_error' | 'unhandled_rejection' | 'svelte_error';
+export type BrowserErrorKind =
+  | 'console_error'
+  | 'window_error'
+  | 'unhandled_rejection'
+  | 'svelte_error'
+  | 'perf_investigate'
+  | 'perf_hard_debug'
+  | 'action_stalled';
 
-type BrowserErrorEvent = {
+export type BrowserErrorEvent = {
   kind: BrowserErrorKind;
+  severity?: 'info' | 'warn' | 'error';
   message: string;
   stack?: string;
   code?: string;
+  action?: string;
+  phase?: string;
+  durationMs?: number;
+  tier?: string;
+  spans?: unknown;
+  env?: unknown;
   route: string;
   sessionId: string;
   runtimeId?: string;
@@ -47,7 +61,8 @@ const telemetryState = (): TelemetryState => {
 const redactText = (value: string): string =>
   value
     .replace(/xlnra1\.[A-Za-z0-9._~-]+/g, '[REDACTED_CAPABILITY]')
-    .replace(/Bearer\s+[A-Za-z0-9._~-]+/gi, 'Bearer [REDACTED]');
+    .replace(/Bearer\s+[A-Za-z0-9._~-]+/gi, 'Bearer [REDACTED]')
+    .replace(/\b(seed|mnemonic|passphrase|password|privateKey|secret)\s*[:=]\s*["']?[^"'\s,;}{]+["']?/gi, '$1=[REDACTED]');
 
 const serializeValue = (value: unknown, depth = 0): string => {
   if (value instanceof Error) return redactText(value.stack || value.message || value.name);
@@ -110,30 +125,49 @@ const scheduleFlush = (): void => {
   flushTimer = setTimeout(() => void flush(), FLUSH_DELAY_MS);
 };
 
-export const captureBrowserError = (kind: BrowserErrorKind, error: unknown, context: unknown[] = []): void => {
+const recentErrors: string[] = [];
+
+export const getRecentBrowserErrors = (): readonly string[] => recentErrors.slice(-10);
+
+export const submitClientReport = (
+  report: Omit<BrowserErrorEvent, 'route' | 'sessionId' | 'build' | 'at'>,
+): void => {
   if (typeof window === 'undefined') return;
-  const serialized = [error, ...context].map(value => serializeValue(value)).filter(Boolean);
-  const message = redactText(serialized.join(' ')).slice(0, 4000) || 'UNKNOWN_BROWSER_ERROR';
-  const stack = error instanceof Error ? redactText(error.stack || '').slice(0, 8000) : undefined;
-  const code =
-    error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string'
-      ? String((error as { code: string }).code).slice(0, 200)
-      : undefined;
   const build = String(import.meta.env['VITE_COMMIT_SHA'] || '').slice(0, 200) || undefined;
-  if (queue.length >= MAX_QUEUE) queue.shift();
-  queue.push({
-    kind,
-    message,
-    ...(stack ? { stack } : {}),
-    ...(code ? { code } : {}),
+  const entry: BrowserErrorEvent = {
+    ...report,
+    message: redactText(report.message).slice(0, 4000) || 'CLIENT_REPORT',
+    ...(report.stack ? { stack: redactText(report.stack).slice(0, 8000) } : {}),
     route: window.location.pathname.slice(0, 500),
     sessionId,
     ...currentIdentity(),
     ...(build ? { build } : {}),
     at: Date.now(),
-  });
+  };
+  if (queue.length >= MAX_QUEUE) queue.shift();
+  queue.push(entry);
   telemetryState().queued = queue.length;
   scheduleFlush();
+};
+
+export const captureBrowserError = (kind: BrowserErrorKind, error: unknown, context: unknown[] = []): void => {
+  if (typeof window === 'undefined') return;
+  const serialized = [error, ...context].map(value => serializeValue(value)).filter(Boolean);
+  const message = redactText(serialized.join(' ')).slice(0, 4000) || 'UNKNOWN_BROWSER_ERROR';
+  recentErrors.push(message.slice(0, 400));
+  if (recentErrors.length > 10) recentErrors.shift();
+  const stack = error instanceof Error ? redactText(error.stack || '').slice(0, 8000) : undefined;
+  const code =
+    error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string'
+      ? String((error as { code: string }).code).slice(0, 200)
+      : undefined;
+  submitClientReport({
+    kind,
+    severity: 'error',
+    message,
+    ...(stack ? { stack } : {}),
+    ...(code ? { code } : {}),
+  });
 };
 
 export const installBrowserErrorTelemetry = (canSend: () => boolean): void => {

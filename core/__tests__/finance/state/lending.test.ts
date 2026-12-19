@@ -192,7 +192,7 @@ describe('payer-authenticated hub lending', () => {
   test('partial repayment reduces bank exposure, restores its signed facility and survives book recovery', async () => {
     const state = makeState();
     state.accounts = state.accounts.updated(BORROWER, makeAccount(BORROWER));
-    authorizeTestLending(state, BORROWER, { loanInterestBps: 200, maxPrincipal: 2_500n });
+    authorizeTestLending(state, BORROWER, { loanInterestBps: 200, maxPrincipal: 2_550n });
     const request = { requestId: BORROW_REQUEST_ID, hubEntityId: HUB, borrowerEntityId: BORROWER,
       tokenId: 1, amount: 2_500n, termId: '1d' as const, maxInterestBps: 200,
       maxLateMs: 0, expiresAt: 9_000_000_000_000 };
@@ -214,7 +214,7 @@ describe('payer-authenticated hub lending', () => {
     const approval = (amount: bigint) => approvedLendingDraw(state, state.accounts.get(BORROWER)!, BORROWER,
       { ...request, requestId: 'borrow-3333333333333333', amount }, at);
     expect(approval(1_000n).ok).toBe(true);
-    expect(approval(1_001n)).toEqual({ ok: false, reason: 'approved facility exhausted' });
+    expect(approval(1_016n)).toEqual({ ok: false, reason: 'approved facility exhausted' });
     expect((await applyOnly(state, BORROWER, partial, false, at + 1)).ok).toBe(false);
     await commit(state, BORROWER, { type: 'lending_repay', data: {
       ...partial.data, amount: 2_000n, claimHash: currentClaimHash(state, loan.loanId),
@@ -228,7 +228,7 @@ describe('payer-authenticated hub lending', () => {
     for (const party of [LENDER, otherSaver, BORROWER]) {
       state.accounts = state.accounts.updated(party, makeAccount(party));
     }
-    authorizeTestLending(state, BORROWER, { maxPrincipal: amount });
+    authorizeTestLending(state, BORROWER, { maxPrincipal: amount + (amount * 100n) / 10_000n });
     for (const [lenderEntityId, positionId] of [
       [LENDER, POSITION_ID], [otherSaver, 'lend-3333333333333333'],
     ] as const) {
@@ -307,7 +307,7 @@ describe('payer-authenticated hub lending', () => {
       if (constraint === 'absent') state.lending!.facilities!.clear();
       if (constraint === 'wrong-epoch') {
         const key = lendingFacilityKey(BORROWER, 1, '1d');
-        state.lending!.facilities!.set(key, { ...state.lending!.facilities!.get(key)!, jNonce: 1 });
+        state.lending!.facilities!.set(key, { ...state.lending!.facilities!.get(key)!, jNonce: 2 ** 40 });
       }
       await commit(state, LENDER, { type: 'lending_fund', data: {
         positionId: POSITION_ID, hubEntityId: HUB, lenderEntityId: LENDER,
@@ -366,7 +366,7 @@ describe('payer-authenticated hub lending', () => {
     expect(state.lending.savings.get(POSITION_ID)?.status).toBe('closed');
   });
 
-  test('restored withdrawals use maturity then request admission, never map order or creditor id', async () => {
+  test('restored withdrawals use request admission order, never map order, maturity jump or creditor id', async () => {
     const state = makeState();
     const third = entity('40');
     const positions = [
@@ -396,7 +396,7 @@ describe('payer-authenticated hub lending', () => {
     for (const { peer } of positions) await applyOnly(state, peer, {
       type: 'set_credit_limit', data: { tokenId: 1, amount: 100n },
     }, false, state.timestamp + 1);
-    expect(collectLendingWithdrawals(state).map(value => value.accountId)).toEqual([third, LENDER, BORROWER]);
+    expect(collectLendingWithdrawals(state).map(value => value.accountId)).toEqual([BORROWER, third, LENDER]);
     const position = state.lending.savings.get(POSITION_ID);
     if (!position) throw new Error('Queued position missing');
     const before = await createEntityFrameHash(FRAME_HASH, 1, state.timestamp, [], state);
@@ -905,4 +905,63 @@ test('disbursement ACK followed by full repayment uses each committed frame cloc
   applyCommittedAccountFrameFollowups(state, BORROWER, frame(draw.tx, 2_001), true, followups, undefined, []);
   applyCommittedAccountFrameFollowups(state, BORROWER, frame(repay, 2_002), false, followups, undefined, []);
   expect(state.lending!.loans.get(draw.tx.data.loanId)).toMatchObject({ status: 'repaid', openedAt: 2_001, accruedAt: 2_002, principalAmount: 0n });
+});
+
+test('Board 5.2: cooperative jNonce increment keeps facility valid; cross-default and max coupon reserve block draws', async () => {
+  const state = makeState();
+  state.accounts = state.accounts.updated(BORROWER, makeAccount(BORROWER));
+  authorizeTestLending(state, BORROWER, { loanInterestBps: 200, maxPrincipal: 1_019n });
+  const key = lendingFacilityKey(BORROWER, 1, '1d');
+  state.lending!.facilities!.set(key, { ...state.lending!.facilities!.get(key)!, jNonce: 1 });
+  const req = {
+    requestId: BORROW_REQUEST_ID, hubEntityId: HUB, borrowerEntityId: BORROWER,
+    tokenId: 1, amount: 1_000n, termId: '1d' as const, maxInterestBps: 200, maxLateMs: 0, expiresAt: 9_000_000_000_000,
+  };
+  // Principal fits (1_000 <= 1_019), but principal + max coupon (1_020) exceeds facility.
+  expect(approvedLendingDraw(state, state.accounts.get(BORROWER)!, BORROWER, req, 2_000))
+    .toEqual({ ok: false, reason: 'approved facility exhausted' });
+  state.lending!.facilities!.set(key, { ...state.lending!.facilities!.get(key)!, maxPrincipal: 1_020n });
+  expect(approvedLendingDraw(state, state.accounts.get(BORROWER)!, BORROWER, req, 2_000).ok).toBe(true);
+  // Overdue or defaulted loan on another token blocks new draw.
+  state.lending!.loans.set('loan-defaulted', {
+    requestId: 'borrow-default', loanId: 'loan-defaulted', hubEntityId: HUB, borrowerEntityId: BORROWER,
+    tokenId: 2, principalAmount: 100n, accruedAt: 1_000, accruedInterest: 0n, interestRemainder: 0n,
+    repaymentAmount: 100n, repaidAmount: 0n, interestBps: 0, termId: '1h', termMs: 3_600_000,
+    openedAt: 1_000, lateMs: 0, dueAt: 1_500, updatedAt: 1_500, status: 'defaulted',
+  });
+  expect(approvedLendingDraw(state, state.accounts.get(BORROWER)!, BORROWER, req, 2_000))
+    .toEqual({ ok: false, reason: 'borrower has defaulted or overdue loan' });
+});
+
+test('Board 5.3/5.4: blocked larger withdrawal does not head-of-line block a smaller payable one on the same lane', async () => {
+  const state = makeState();
+  state.accounts = state.accounts.updated(LENDER, makeAccount(LENDER));
+  const bigId = 'lend-aaaaaaaaaaaaaaaa';
+  const smallId = 'lend-bbbbbbbbbbbbbbbb';
+  await commit(state, LENDER, { type: 'lending_fund', data: {
+    positionId: bigId, hubEntityId: HUB, lenderEntityId: LENDER,
+    tokenId: 1, amount: 10_000n, termId: '1d', interestBps: 0,
+  } }, false, 1_000);
+  await commit(state, LENDER, { type: 'lending_fund', data: {
+    positionId: smallId, hubEntityId: HUB, lenderEntityId: LENDER,
+    tokenId: 1, amount: 50n, termId: '1d', interestBps: 0,
+  } }, false, 1_001);
+  state.timestamp = 86_410_000;
+  for (const [positionId, at] of [[bigId, state.timestamp], [smallId, state.timestamp + 1]] as const) {
+    const close: AccountTx = { type: 'lending_close_request', data: { positionId, hubEntityId: HUB, lenderEntityId: LENDER } };
+    expect((await applyOnly(state, LENDER, close, false, at)).ok).toBe(true);
+    applyCommittedAccountFrameFollowups(state, LENDER, frame(close, at), false, [], undefined, []);
+  }
+  const acct = state.accounts.get(LENDER)!;
+  const delta = acct.state.deltas.get(1)!;
+  state.accounts = state.accounts.updated(LENDER, {
+    ...acct,
+    state: {
+      ...acct.state,
+      deltas: PersistentAccountStateMap.fromEntries('deltas', [[1, { ...delta, ondelta: 0n, offdelta: 0n, leftCreditLimit: 100n }]]),
+    },
+  });
+  const payouts = collectLendingWithdrawals(state);
+  expect(payouts).toHaveLength(1);
+  expect(payouts[0]!.tx).toMatchObject({ type: 'lending_close_payout', data: { positionId: smallId, amount: 50n } });
 });

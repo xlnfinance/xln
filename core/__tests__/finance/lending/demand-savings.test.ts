@@ -313,3 +313,35 @@ test('a risk-reducing rate remains serviceable after the saver lowers the credit
   expect((await applyAccountTxToMutableReplica(account, work.tx, false, state.timestamp)).ok).toBe(true);
   expect(lendingMaximumAmount(claimOf(account))).toBe(10_125n);
 });
+
+test('Board 5.4: a queued demand deposit only skips itself and never blocks sibling open renewals', async () => {
+  const account = await funded(true);
+  putTestAccountDelta(account, { ...account.state.deltas.get(1)!, collateral: 30_000n, ondelta: 20_000n });
+  const second = 'lend-2222222222222222';
+  expect(
+    (
+      await applyAccountTxToMutableReplica(
+        account,
+        {
+          type: 'lending_fund',
+          data: {
+            positionId: second,
+            hubEntityId: BANK,
+            lenderEntityId: SAVER,
+            tokenId: 1,
+            amount: 100n,
+            termId: 'demand',
+            interestBps: 500,
+          },
+        },
+        true,
+        1_001,
+      )
+    ).ok,
+  ).toBe(true);
+  const state = bankState(account, YEAR - 86_400_000 + 1_001, 500);
+  state.lending!.savings.get(POSITION)!.status = 'queued';
+  state.lending!.savings.get(POSITION)!.closeOrder = 1;
+  const due = demandSavingsRenewals(state).filter(work => work.triggerAt <= state.timestamp);
+  expect(due.map(work => (work.tx.type === 'lending_rate' ? work.tx.data.positionId : ''))).toEqual([second]);
+});

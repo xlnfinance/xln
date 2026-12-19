@@ -1,7 +1,7 @@
 import type { AccountReplica, AccountState, Delta } from '../../types/account';
 import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 import { compileOps } from '../../protocol/settlement/operations';
-import { projectSettlementDeltaOverrides } from '../settlement/settlement-projection';
+import { createSettlementDeltaValue } from '../settlement/settlement-projection';
 import { deriveDelta } from '../utils';
 import { lendingMaximumAmount } from '../../protocol/dispute/lending-covenant';
 
@@ -29,15 +29,28 @@ const projectedRisk = (state: AccountState, delta: Delta, isLeft: boolean) => {
 };
 
 /** One ephemeral reservation for ordinary debt, outstanding signed claims and
- * pending financial work. A C2R must reserve its loss of collateral before
- * signatures authorize it; the eventual chain observation cannot be rejected.
- * R2C holds offset pending incoming collateral until the chain confirms it. */
+ * pending financial work. Committed holds already reserve non-submitted c2r
+ * collateral reductions; never double-subtract them or credit unconfirmed r2c
+ * collateral inflows before on-chain finality confirms them. */
 export const accountLendingRisk = (account: AccountReplica): LendingRisk => {
   const deltas = new Map(account.state.deltas);
   const workspace = account.state.settlementWorkspace;
   if (workspace) {
     const { diffs, forgiveDebts } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
-    for (const [id, delta] of projectSettlementDeltaOverrides(account, diffs, forgiveDebts)) deltas.set(id, delta);
+    for (const diff of diffs) {
+      if (!deltas.has(diff.tokenId)) deltas.set(diff.tokenId, createSettlementDeltaValue(account, diff.tokenId));
+      if (workspace.status !== 'submitted') continue;
+      // Submit releases workspace holds from Delta before AccountSettled finality;
+      // keep reserving c2r collateral reductions without crediting unconfirmed r2c inflows.
+      const base = deltas.get(diff.tokenId)!;
+      const leftReduction = diff.ondeltaDiff < 0n ? -diff.ondeltaDiff : 0n;
+      const rightReduction = diff.collateralDiff < diff.ondeltaDiff ? diff.ondeltaDiff - diff.collateralDiff : 0n;
+      if (leftReduction === 0n && rightReduction === 0n) continue;
+      deltas.set(diff.tokenId, { ...base, leftHold: base.leftHold + leftReduction, rightHold: base.rightHold + rightReduction });
+    }
+    for (const forgive of forgiveDebts) {
+      if (!deltas.has(forgive.tokenId)) deltas.set(forgive.tokenId, createSettlementDeltaValue(account, forgive.tokenId));
+    }
   }
   return new Map([...deltas].map(([id, delta]) => {
     const left = projectedRisk(account.state, delta, true);

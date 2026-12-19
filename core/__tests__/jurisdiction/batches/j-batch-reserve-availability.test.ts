@@ -497,4 +497,87 @@ describe('j-batch draft reserve availability', () => {
       remainingDebtAfterSweep: 2n,
     });
   });
+
+  test('Board 4.2: sweepOutgoingDebt caps at DEBT_ENFORCEMENT_CHUNK=32 without forgiveness and blocks implicit flash deficit', () => {
+    const debtor = `0x${'11'.repeat(32)}`;
+    const creditor = `0x${'22'.repeat(32)}`;
+    const other = `0x${'33'.repeat(32)}`;
+    const rows = Array.from({ length: 33 }, (_, currentDebtIndex) => ({
+      tokenId: 1,
+      debtor,
+      creditor,
+      currentDebtIndex,
+      remainingAmount: 1n,
+      createdSeq: 10n + BigInt(currentDebtIndex),
+      status: 'open' as const,
+    }));
+    const debts = new Map([[1, new Map(rows.map(debt => [String(debt.currentDebtIndex), debt]))]]);
+    const batch = createEmptyBatch();
+    batch.reserveToReserve.push({ receivingEntity: other, tokenId: 1, amount: 10n });
+    batch.collateralToReserve.push({ counterparty: other, tokenId: 1, amount: 20n, nonce: 1, sig: '0x1234' });
+
+    const simulation = simulateDraftBatchReserveAvailability(
+      debtor,
+      new Map([[1, 35n]]),
+      batch,
+      getOpenOutgoingDebtTotals(debts),
+      debts,
+    );
+
+    expect(simulation.issues).toHaveLength(1);
+    expect(simulation.issues[0]).toMatchObject({
+      tokenId: 1,
+      opType: 'reserveToReserve',
+      opIndex: 0,
+      failureMode: 'batchRevert',
+      debtClaimPaid: 32n,
+      remainingDebtAfterSweep: 1n,
+    });
+  });
+
+  test('Board 4.2: incomplete ledger sample blocks implicit flash deficit', () => {
+    const debtor = `0x${'11'.repeat(32)}`;
+    const creditor = `0x${'22'.repeat(32)}`;
+    const other = `0x${'33'.repeat(32)}`;
+    const partial = new Map([[1, new Map([['0', {
+      tokenId: 1, debtor, creditor, currentDebtIndex: 0, remainingAmount: 10n, createdSeq: 10n, status: 'open' as const,
+    }]])]]);
+    const batch = createEmptyBatch();
+    batch.reserveToReserve.push({ receivingEntity: other, tokenId: 1, amount: 10n });
+    batch.collateralToReserve.push({ counterparty: other, tokenId: 1, amount: 50n, nonce: 1, sig: '0x1234' });
+
+    const simulation = simulateDraftBatchReserveAvailability(
+      debtor,
+      new Map([[1, 15n]]),
+      batch,
+      new Map([[1, 20n]]),
+      partial,
+    );
+
+    expect(simulation.issues).toHaveLength(1);
+    expect(simulation.issues[0]).toMatchObject({
+      tokenId: 1,
+      opType: 'reserveToReserve',
+      debtClaimPaid: 0n,
+      remainingDebtAfterSweep: 20n,
+    });
+  });
+
+  test('Board 4.2: finalizeImplicitFlash reports every unrepaid token deficit', () => {
+    const entityId = `0x${'ab'.repeat(32)}`;
+    const other = `0x${'cd'.repeat(32)}`;
+    const batch = createEmptyBatch();
+    batch.reserveToReserve.push(
+      { receivingEntity: other, tokenId: 1, amount: 10n },
+      { receivingEntity: other, tokenId: 2, amount: 20n },
+    );
+
+    const simulation = simulateDraftBatchReserveAvailability(entityId, new Map(), batch, new Map());
+
+    expect(simulation.issues).toHaveLength(2);
+    expect(simulation.issues.map(issue => ({ tokenId: issue.tokenId, unrepaidDeficit: issue.unrepaidDeficit }))).toEqual([
+      { tokenId: 1, unrepaidDeficit: 10n },
+      { tokenId: 2, unrepaidDeficit: 20n },
+    ]);
+  });
 });

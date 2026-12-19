@@ -43,6 +43,7 @@ import { listLocalControlEntities } from './control/entities';
 import { getAccountReplica, getEntityReplicaById } from './entities/lookup';
 import { createRelayStore, pushDebugEvent } from '../../network/relay/store';
 import { openRelayIncidentJournal } from '../../network/relay/incident-journal';
+import { openClientReportJournal } from '../../network/relay/client-reports';
 import { maybeHandleRelayDebugRequest } from '../../network/relay/debug-http';
 import { type RelayRouterConfig } from '../../network/relay/router';
 import { cleanupSharedRelaySocket, handleSharedRelayMessage, type SharedRelayWsOptions } from '../../network/relay/ws-handler';
@@ -1402,6 +1403,10 @@ const bindServerSession = (options: XlnServerOptions): BoundServerSession => {
     process.env['XLN_SERVER_DEBUG_INCIDENT_JOURNAL_PATH'] || `${dbRootPath}.debug-incidents.jsonl`,
   ).trim();
   const incidentJournal = openRelayIncidentJournal(incidentJournalPath);
+  const clientReportJournalPath = String(
+    process.env['XLN_CLIENT_REPORTS_PATH'] || `${dbRootPath}.client-reports.jsonl`,
+  ).trim();
+  const clientReportJournal = openClientReportJournal(clientReportJournalPath);
   const officialFoundationSignerId = getConfiguredOfficialFoundationSignerId();
   relayStore = createRelayStore(options.serverId ?? DEFAULT_OPTIONS.serverId ?? 'xln-server', {
     ...(officialFoundationSignerId ? { officialFoundationSignerId } : {}),
@@ -1409,6 +1414,9 @@ const bindServerSession = (options: XlnServerOptions): BoundServerSession => {
     initialIncidents: incidentJournal.incidents,
     debugIdAllocator: () => incidentJournal.allocateDebugId(),
     incidentSink: incident => incidentJournal.record(incident),
+    initialClientReports: clientReportJournal.initialReports,
+    initialClientReportSeq: clientReportJournal.lastId,
+    clientReportSink: report => clientReportJournal.record(report),
   });
   installProcessSafetyGuards();
   serverLog.info('start', { port: options.port, host: options.host, staticDir: options.staticDir });

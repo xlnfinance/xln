@@ -86,3 +86,33 @@ test('incoming SSE returns 409 when Last-Event-ID or after exceeds the owner cre
     store.close();
   }
 });
+
+test('incoming SSE caps concurrent streams per user and releases on abort', async () => {
+  const store = new CustodyStore(':memory:');
+  const controllers: AbortController[] = [];
+  try {
+    const session = store.openWalletSession('0x' + '44'.repeat(20), 'owner');
+    const url = new URL('/api/incoming?after=0', 'http://localhost');
+    const responses: Response[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const controller = new AbortController();
+      controllers.push(controller);
+      const response = incomingStream(new Request(url, { signal: controller.signal }), store, session);
+      expect(response.status).toBe(200);
+      responses.push(response);
+    }
+    expect(incomingStream(new Request(url), store, session).status).toBe(429);
+
+    controllers[0]!.abort();
+    await responses[0]!.body?.cancel();
+    const replacement = incomingStream(new Request(url), store, session);
+    expect(replacement.status).toBe(200);
+    await replacement.body?.cancel();
+    for (let i = 1; i < responses.length; i += 1) {
+      controllers[i]!.abort();
+      await responses[i]!.body?.cancel();
+    }
+  } finally {
+    store.close();
+  }
+});

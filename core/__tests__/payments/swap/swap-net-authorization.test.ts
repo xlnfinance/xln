@@ -161,6 +161,10 @@ describe('swap net authorization', () => {
     expect(() => assertSwapNetAuthorization(offer, 50n, 50n, 6n, false)).toThrow('SWAP_NET_AUTH_MAX_FEE_EXCEEDED');
     expect(() => assertSwapNetAuthorization(offer, 50n, 49n, 5n, false)).toThrow('SWAP_NET_AUTH_MIN_RECEIVE_NOT_MET');
     expect(() => assertSwapNetAuthorization(offer, 100n, 200n, 11n, false)).toThrow('SWAP_NET_AUTH_MAX_FEE_EXCEEDED');
+    expect(() => assertSwapNetAuthorization(
+      authorizationOffer({ wantAmount: 100n, maxFee: 60n, minNetReceive: 50n }),
+      100n, 100n, 10n, false,
+    )).toThrow('SWAP_NET_AUTH_SUM_EXCEEDS_WANT');
   });
 
   test('terminal price improvement may consume full signed authority exactly once', () => {

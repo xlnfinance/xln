@@ -29,6 +29,7 @@ import type { RuntimeRecoveryCandidate } from './restore';
 import { connectEmbedded, getEmbeddedEnv, lockEmbeddedRuntime, requireAdapter } from './adapter';
 import { reconcileRetiredTestnetPayload, type RetiredTestnetPreflight } from './retired-testnet-reset';
 import { readJson } from './http';
+import { withPerfWatchdog } from './perf-watchdog';
 import { getDesktopBridge } from './desktop';
 import { waitFor } from './tx';
 import { accountDisputeConfig } from './financial/roles';
@@ -238,6 +239,7 @@ export type HostedVaultOptions = {
   selfLabel: string;
   requireExistingLocalState?: boolean;
   recovery?: RuntimeRecoveryCandidate;
+  signal?: AbortSignal;
   onStep?: (step: string) => void;
   afterOpen?: (isSessionOwned: () => boolean) => Promise<void>;
 } & (
@@ -464,39 +466,54 @@ export function shouldAutoResumeVault(
 export async function openFreshTestWallet(options?: {
   stack?: Stack | null;
   replaceVaultId?: string;
+  signal?: AbortSignal;
   onStep?: (step: string) => void;
 }): Promise<string> {
-  const activeStack = options?.stack ?? (await detectStack());
-  if (!activeStack) {
-    throw new Error('No xln network answers at this address. Open the wallet from a running stack (bun run dev, or xln.finance/ui).');
-  }
-  assertDemoNetwork(activeStack.jurisdictions.map(chain => chain.chainId));
-  options?.onStep?.('Creating throwaway demo runtime');
-  const seed = HDNodeWallet.createRandom().mnemonic?.phrase;
-  if (!seed) throw new Error('MNEMONIC_GENERATION_FAILED');
-  const id = runtimeIdForSeed(seed).toLowerCase();
-  const deviceProtection = await protectVaultSecrets(id, { seed }, null);
-  await lockEmbeddedRuntime();
-  const app = useApp.getState();
-  const demoName = nextDemoRuntimeName(app.vaults);
-  if (options?.replaceVaultId) {
-    await app.removeVault(options.replaceVaultId);
-  }
-  app.addVault({ id, name: demoName, kind: 'test', createdAt: Date.now(), deviceProtection });
-  try {
-    await bootHostedVault(seed, {
-      vaultId: id,
-      vaultName: demoName,
-      kind: 'test',
-      selfLabel: demoName,
-      stack: activeStack,
-      ...(options?.onStep ? { onStep: options.onStep } : {}),
-    });
-  } catch (error) {
-    await app.removeVault(id, { preservePasswordVault: true }).catch(() => undefined);
-    throw error;
-  }
-  return id;
+  return withPerfWatchdog('open_test_wallet', async mark => {
+    const assertNotAborted = () => {
+      if (options?.signal?.aborted) throw new Error('BOOT_CANCELLED');
+    };
+    mark('detectStack');
+    const activeStack = options?.stack ?? (await detectStack());
+    assertNotAborted();
+    if (!activeStack) {
+      throw new Error('No xln network answers at this address. Open the wallet from a running stack (bun run dev, or xln.finance/ui).');
+    }
+    assertDemoNetwork(activeStack.jurisdictions.map(chain => chain.chainId));
+    options?.onStep?.('Creating throwaway demo runtime');
+    mark('generateSeed');
+    const seed = HDNodeWallet.createRandom().mnemonic?.phrase;
+    if (!seed) throw new Error('MNEMONIC_GENERATION_FAILED');
+    const id = runtimeIdForSeed(seed).toLowerCase();
+    mark('protectVaultSecrets');
+    const deviceProtection = await protectVaultSecrets(id, { seed }, null);
+    assertNotAborted();
+    mark('lockPreviousRuntime');
+    await lockEmbeddedRuntime();
+    assertNotAborted();
+    const app = useApp.getState();
+    const demoName = nextDemoRuntimeName(app.vaults);
+    if (options?.replaceVaultId) {
+      await app.removeVault(options.replaceVaultId);
+    }
+    app.addVault({ id, name: demoName, kind: 'test', createdAt: Date.now(), deviceProtection });
+    try {
+      mark('bootHostedVault');
+      await bootHostedVault(seed, {
+        vaultId: id,
+        vaultName: demoName,
+        kind: 'test',
+        selfLabel: demoName,
+        stack: activeStack,
+        ...(options?.signal ? { signal: options.signal } : {}),
+        ...(options?.onStep ? { onStep: options.onStep } : {}),
+      });
+    } catch (error) {
+      await app.removeVault(id, { preservePasswordVault: true }).catch(() => undefined);
+      throw error;
+    }
+    return id;
+  });
 }
 
 let bootInFlight: Promise<void> | null = null;
@@ -519,24 +536,35 @@ export async function bootHostedVault(seed: string, options: HostedVaultOptions)
 }
 
 async function runBootHostedVault(seed: string, options: HostedVaultOptions): Promise<void> {
+  return withPerfWatchdog('boot_hosted_vault', async mark => {
+  const assertNotAborted = (): void => {
+    if (options.signal?.aborted) throw new Error('BOOT_CANCELLED');
+  };
   const { stack } = options;
   if (options.kind === 'test' && stack) assertDemoNetwork(stack.jurisdictions.map(chain => chain.chainId));
-  const step = (text: string): void => options.onStep?.(text);
+  const step = (text: string): void => {
+    mark(text);
+    options.onStep?.(text);
+  };
   const appBeforeBoot = useApp.getState();
   const createdNewVault = !appBeforeBoot.vaults.some(v => v.id === options.vaultId);
   let ownershipLostAtFinalize = false;
   useApp.getState().setBooting(true);
   try {
+    assertNotAborted();
     // Keep the wallet discoverable while bootstrapping; rolled back in catch if creation fails.
     const app = useApp.getState();
     if (createdNewVault) {
       app.addVault({ id: options.vaultId, name: options.vaultName, kind: options.kind, createdAt: Date.now() });
     }
     step('Starting your runtime');
+    mark('getXLN');
     const xln = await getXLN();
+    assertNotAborted();
     // Replay can sign for any local jurisdiction before main() returns. Warm
     // every seed-derived EOA used at creation from one BIP-39 root before the
     // WAL opens; numeric signer 1 is also the Runtime id main() reuses.
+    mark('prewarmSigners');
     const chains = stack?.jurisdictions ?? [];
     const signerIndex = (chain: Stack['jurisdictions'][number]): number =>
       chain.key === stack?.jurisdiction.key ? 0 : deriveJurisdictionSignerIndex(chain.name);
@@ -555,7 +583,9 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     if (!runtimeId) throw new Error('STACK_PRIMARY_SIGNER_MISSING');
     if (options.runtimeId && options.runtimeId.toLowerCase() !== runtimeId)
       throw new Error('Wallet identity mismatch.');
+    mark('connectEmbedded');
     await connectEmbedded(seed, runtimeId, options.recovery);
+    assertNotAborted();
     const env = getEmbeddedEnv();
     if (!env) throw new Error('EMBEDDED_ENV_MISSING');
     const signerId = runtimeId;
@@ -701,4 +731,5 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
   } finally {
     useApp.getState().setBooting(false);
   }
+  });
 }

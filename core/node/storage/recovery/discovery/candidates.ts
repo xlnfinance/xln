@@ -82,6 +82,41 @@ type RuntimeRecoveryCandidateInput = {
   receipt?: TowerReceiptV1 | undefined;
 };
 
+const selectConnectedRecoveryChain = (
+  bundles: readonly RuntimeRecoveryBundleV1[],
+): { metadataBundle: RuntimeRecoveryBundleV1; tipBundle: RuntimeRecoveryBundleV1; chain: RuntimeRecoveryBundleV1[] } => {
+  const snapshots = bundles
+    .filter(bundle => (bundle.kind ?? 'snapshot') === 'snapshot')
+    .sort(sortRecoveryBundlesByTip);
+  const snapshot = snapshots[0];
+  if (!snapshot) {
+    throw new Error('RECOVERY_CANDIDATE_SNAPSHOT_MISSING');
+  }
+  const tails = bundles
+    .filter(bundle => bundle.kind === 'journal_tail')
+    .sort((left, right) => {
+      const leftBase = left.baseRuntimeHeight ?? -1;
+      const rightBase = right.baseRuntimeHeight ?? -1;
+      if (leftBase !== rightBase) return leftBase - rightBase;
+      return sortRecoveryBundlesByTip(left, right);
+    });
+  const chain: RuntimeRecoveryBundleV1[] = [snapshot];
+  let current = snapshot;
+  while (true) {
+    const currentHash = current.checkpointHash ? String(current.checkpointHash).trim().toLowerCase() : '';
+    const next = tails.find(tail =>
+      tail.baseRuntimeHeight === current.runtimeHeight &&
+      tail.runtimeHeight >= current.runtimeHeight &&
+      (!currentHash || String(tail.baseCheckpointHash || '').trim().toLowerCase() === currentHash) &&
+      !chain.includes(tail),
+    );
+    if (!next) break;
+    chain.push(next);
+    current = next;
+  }
+  return { metadataBundle: snapshot, tipBundle: current, chain };
+};
+
 export const buildRuntimeRecoveryCandidate = async (
   input: RuntimeRecoveryCandidateInput,
 ): Promise<RuntimeRecoveryCandidate> => {
@@ -103,8 +138,12 @@ export const buildRuntimeRecoveryCandidate = async (
     }
   }
 
-  const tipBundle = bundles.reduce((best, bundle) => (sortRecoveryBundlesByTip(best, bundle) > 0 ? bundle : best));
-  const metadataBundle = bundles.find(bundle => (bundle.kind ?? 'snapshot') === 'snapshot') ?? tipBundle;
+  const { metadataBundle, tipBundle, chain } = selectConnectedRecoveryChain(bundles);
+  const chainSet = new Set(chain);
+  const encryptedChain = input.encryptedBundles.filter((_, index) => {
+    const decoded = bundles[index];
+    return decoded !== undefined && chainSet.has(decoded);
+  });
   const checkpointHash = getBundleReferenceHash(metadataBundle) || getBundleReferenceHash(tipBundle);
   const sourceKey = input.towerUrl || input.sourceLabel;
   const id = [
@@ -112,7 +151,7 @@ export const buildRuntimeRecoveryCandidate = async (
     sourceKey,
     tipBundle.runtimeHeight,
     tipBundle.createdAt,
-    checkpointHash || input.encryptedBundles[0]?.bundleHash || 'no-hash',
+    checkpointHash || encryptedChain[0]?.bundleHash || 'no-hash',
   ].join(':');
 
   return {
@@ -122,8 +161,8 @@ export const buildRuntimeRecoveryCandidate = async (
     ...(input.towerUrl ? { towerUrl: input.towerUrl } : {}),
     ...(input.peerId ? { peerId: input.peerId } : {}),
     ...(input.receipt ? { receipt: input.receipt } : {}),
-    encryptedBundles: input.encryptedBundles,
-    bundles,
+    encryptedBundles: encryptedChain,
+    bundles: chain,
     tipBundle,
     metadataBundle,
     runtimeId: input.expectedRuntimeId,
@@ -131,7 +170,7 @@ export const buildRuntimeRecoveryCandidate = async (
     createdAt: Math.max(tipBundle.createdAt, metadataBundle.createdAt),
     signerCount: metadataBundle.signers.length,
     checkpointHash,
-    bundleCount: bundles.length,
+    bundleCount: chain.length,
   };
 };
 

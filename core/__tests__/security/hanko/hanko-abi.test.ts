@@ -110,4 +110,19 @@ describe('direct Hanko ABI codec', () => {
     expect(decodeHankoAbi(wide)).toEqual(normalize(CODER.decode([HANKO_TYPE], wide)));
     expect(encodeHankoAbi(decodeHankoAbi(wide))).not.toBe(wide);
   });
+  test('rejects oversized lengths and overlapping offsets before allocation', () => {
+    const valid = encodeHankoAbi([
+      [randHex(32)],
+      randHex(65),
+      [[randHex(32), [0n], [1n], 1n, 0n, 0n, 0n]],
+      [randHex(70)],
+    ]);
+    // Set placeholders offset to overlap tuple header (0x20 < 0x80).
+    const overlapped = `${valid.slice(0, 2 + 64)}${'20'.padStart(64, '0')}${valid.slice(2 + 128)}`;
+    expect(() => decodeHankoAbi(overlapped)).toThrow('HANKO_ABI_OFFSET_ORDER_INVALID:placeholders');
+    // Construct a minimal header with placeholderCount = 257 (exceeds MAX_ENTITIES=256).
+    const word = (n: number) => n.toString(16).padStart(64, '0');
+    const oversized = `0x${word(32)}${word(128)}${word(160)}${word(192)}${word(224)}${word(257)}`;
+    expect(() => decodeHankoAbi(oversized)).toThrow('HANKO_ABI_ARRAY_TOO_LARGE:placeholders:257');
+  });
 });

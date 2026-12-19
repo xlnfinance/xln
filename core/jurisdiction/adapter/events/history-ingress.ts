@@ -11,7 +11,7 @@ import {
   buildLocalJPrefixAttestation,
   getLocalJPrefixAttestableHeight,
   hasDueLocalJPrefixAdvance,
-  hasCurrentRoundJPrefixAttestation,
+  hasSignedCurrentRoundJPrefixAttestation,
 } from '../../machine/history/j-prefix-consensus';
 import { markLocalJAuthorityRuntimeTx } from '../../machine/registration-evidence';
 import {
@@ -253,7 +253,7 @@ export function buildJHistoryRangeRuntimeInput(
     // after an event because no proposal is supposed to exist for that suffix.
     if (!hasDuePrefixAdvance) continue;
     if (!tentativeHistory) throw new Error(`J_HISTORY_DUE_WITHOUT_HISTORY:${replicaKey}`);
-    if (hasCurrentRoundJPrefixAttestation(replica)) continue;
+    if (hasSignedCurrentRoundJPrefixAttestation(replica)) continue;
     if (getLocalJPrefixAttestableHeight(replica.state, tentativeHistory) === null) {
       log.debug('j_prefix.attestation_deferred', {
         entity: shortId(entityId),

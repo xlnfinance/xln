@@ -1,10 +1,17 @@
 import { safeStringify } from '../../../protocol/serialization';
 import {
+  pushClientReport,
   pushDebugEvent,
   setDebugIncidentState,
   type RelayDebugIncidentState,
   type RelayStore,
 } from './store';
+import {
+  isClientPerfKind,
+  queryClientReports,
+  sanitizeClientReportPayload,
+  type ClientReportKind,
+} from './client-reports';
 import { requireBoundaryRecord, requireBoundaryUint } from '../../../protocol/boundary-validation';
 
 export type RelayDebugHttpInput = {
@@ -144,27 +151,92 @@ const handleBrowserIngest = async (input: RelayDebugHttpInput): Promise<Response
     const event = requireBoundaryRecord(item, 'DEBUG_INGEST_EVENT_INVALID');
     const message = boundedString(event['message'], 4000);
     if (!message) return json(input, { ok: false, error: 'DEBUG_INGEST_MESSAGE_REQUIRED' }, 400);
-    const kind = boundedString(event['kind'], 80) ?? 'console_error';
+    const rawKind = boundedString(event['kind'], 80) ?? 'console_error';
+    const perfEvent = isClientPerfKind(rawKind);
+    const kind = rawKind as ClientReportKind;
+    const rawDuration = Number(event['durationMs']);
+    const durationMs = Number.isFinite(rawDuration) && rawDuration >= 0 ? Math.floor(rawDuration) : undefined;
+    const severity = event['severity'] === 'info' || event['severity'] === 'warn' || event['severity'] === 'error'
+      ? event['severity']
+      : (rawKind === 'perf_investigate' ? 'warn' : 'error');
+    const runtimeId = boundedString(event['runtimeId'], 200);
+    const entityId = boundedString(event['entityId'], 200);
+    const code = boundedString(event['code'], 200);
+    const action = boundedString(event['action'], 120);
+    const phase = boundedString(event['phase'], 160);
+    const tier = boundedString(event['tier'], 80);
+    const route = boundedString(event['route'], 500);
+    const sessionId = boundedString(event['sessionId'], 100);
+    const build = boundedString(event['build'], 200);
+    const stack = boundedString(event['stack'], 8000);
+    const spans = sanitizeClientReportPayload(event['spans']);
+    const env = sanitizeClientReportPayload(event['env']);
+    const clientAt = Number.isFinite(Number(event['at'])) ? Math.floor(Number(event['at'])) : undefined;
+
+    // Persist every browser error, >=500ms investigate trace, and >=1000ms/stall dump
+    // in the dedicated durable client-reports journal so gossip churn never evicts them.
+    pushClientReport(input.store, {
+      kind,
+      severity,
+      message,
+      code,
+      action,
+      phase,
+      durationMs,
+      tier,
+      route,
+      sessionId,
+      runtimeId,
+      entityId,
+      build,
+      stack,
+      spans,
+      env,
+      ...(clientAt !== undefined ? { ts: clientAt } : {}),
+    });
+
+    // Perf/stall reports stay out of server blocking incidents so a slow visitor network
+    // never trips release health checks.
+    if (perfEvent) continue;
+
     pushDebugEvent(input.store, {
       event: 'browser_error',
-      runtimeId: boundedString(event['runtimeId'], 200),
+      runtimeId,
       status: 'error',
-      reason: boundedString(event['code'], 200) ?? kind,
+      reason: code ?? kind,
       details: {
         source: 'browser',
         severity: 'error',
         kind,
         message,
-        stack: boundedString(event['stack'], 8000),
-        route: boundedString(event['route'], 500),
-        sessionId: boundedString(event['sessionId'], 100),
-        entityId: boundedString(event['entityId'], 200),
-        build: boundedString(event['build'], 200),
-        clientAt: Number.isFinite(Number(event['at'])) ? Math.floor(Number(event['at'])) : undefined,
+        stack,
+        route,
+        sessionId,
+        entityId,
+        build,
+        action,
+        durationMs,
+        phase,
+        clientAt,
       },
     });
   }
   return json(input, { ok: true, accepted: records.length }, 202);
+};
+
+const handleReports = (input: RelayDebugHttpInput): Response => {
+  const kind = boundedString(input.url.searchParams.get('kind'), 80);
+  const action = boundedString(input.url.searchParams.get('action'), 120);
+  const minDurationMs = Number(input.url.searchParams.get('minDurationMs') || '0');
+  const since = Number(input.url.searchParams.get('since') || '0');
+  const limit = Number(input.url.searchParams.get('limit') || '100');
+  const reports = queryClientReports(input.store.clientReports, { kind, action, minDurationMs, since, limit });
+  return json(input, {
+    ok: true,
+    total: input.store.clientReports.length,
+    returned: reports.length,
+    reports,
+  });
 };
 
 const handleIncidents = (input: RelayDebugHttpInput): Response => {
@@ -222,6 +294,7 @@ export const maybeHandleRelayDebugRequest = async (
   if (input.pathname === '/api/debug/events/ingest' && input.request.method === 'POST') {
     return await handleBrowserIngest(input);
   }
+  if (input.pathname === '/api/debug/reports' && input.request.method === 'GET') return handleReports(input);
   if (input.pathname === '/api/debug/incidents' && input.request.method === 'GET') return handleIncidents(input);
   if (input.pathname === '/api/debug/incidents/state' && input.request.method === 'POST') {
     return await handleIncidentState(input);

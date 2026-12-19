@@ -42,7 +42,12 @@ import {
   hasPendingSettlementTransition,
   nonexecutorMayRelease,
 } from '../../../../account/tx/handlers/settlement/transition';
-import { projectSettlementDeltaOverrides } from '../../../../account/settlement/settlement-projection';
+import {
+  createSettlementDeltaValue,
+  projectSettlementDeltaOverrides,
+} from '../../../../account/settlement/settlement-projection';
+import { isUnsignedSettlementWorkspace } from '../../../../account/tx/handlers/settlement/workspace-views';
+import { deriveDelta } from '../../../../account/utils';
 import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
 
 
@@ -321,8 +326,8 @@ export async function handleSettleUpdate(
   }
   assertNoPendingSettlementTransition(account);
 
-  // Guard 2: Cannot update after signing
-  if (account.state.settlementWorkspace.leftHanko || account.state.settlementWorkspace.rightHanko) {
+  // Guard 2: Cannot update after any post-upsert field is populated
+  if (!isUnsignedSettlementWorkspace(account.state.settlementWorkspace)) {
     throw rejectFailure('SETTLEMENT_WORKSPACE_ALREADY_SIGNED', `Cannot update after signing. Use settle_reject to start over.`);
   }
 
@@ -850,7 +855,7 @@ export async function processCommittedSettlementTransitionFollowup(
   // when that side authored the already-committed workspace body. Forgiveness
   // therefore always waits for one explicit counterparty approval.
   const locallyAuthored = workspace.lastModifiedByLeft === iAmLeft;
-  if (!releaseDue && !locallyAuthored && !canAutoApproveWorkspace(workspace, iAmLeft)) return empty();
+  if (!releaseDue && !locallyAuthored && !canAutoApproveWorkspace(workspace, iAmLeft, account)) return empty();
 
   settleLog.debug('committed.auto_hanko.start', {
     from: shortId(counterpartyEntityId),
@@ -876,12 +881,28 @@ export async function processCommittedSettlementTransitionFollowup(
 /**
  * Check if workspace ops are safe to auto-approve (compiles then checks)
  */
-export function canAutoApproveWorkspace(workspace: SettlementWorkspace, iAmLeft: boolean): boolean {
+export function canAutoApproveWorkspace(
+  workspace: SettlementWorkspace,
+  iAmLeft: boolean,
+  account: AccountReplica,
+): boolean {
   // Forgiveness and rawDiff are explicit bilateral escape hatches. In
   // particular, rawDiff can move collateral ownership through ondelta while
   // leaving total collateral and reserves unchanged; no generic safety
   // predicate may turn that proposal into the counterparty's signature.
   if (workspace.ops.some((op) => op.type === 'forgive' || op.type === 'rawDiff')) return false;
   const { diffs } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
-  return diffs.every(diff => userAutoApprove(diff, iAmLeft));
+  if (!diffs.every(diff => userAutoApprove(diff, iAmLeft))) return false;
+  // Project settlement diffs against committed bilateral state: never auto-sign
+  // away local collateral or expand unsecured peer credit (e.g. peer c2r backed
+  // by credit limit instead of its own Depository collateral share).
+  const projected = projectSettlementDeltaOverrides(account, diffs, []);
+  return diffs.every((diff) => {
+    const beforeDelta = account.state.deltas.get(diff.tokenId) ?? createSettlementDeltaValue(account, diff.tokenId);
+    const afterDelta = projected.get(diff.tokenId);
+    if (!afterDelta) return false;
+    const before = deriveDelta(beforeDelta, iAmLeft);
+    const after = deriveDelta(afterDelta, iAmLeft);
+    return after.outCollateral >= before.outCollateral && after.outPeerCredit <= before.outPeerCredit;
+  });
 }

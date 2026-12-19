@@ -54,6 +54,17 @@ const ensureSignerEntityExternalWalletState = (
   return state.externalWallet;
 };
 
+export const pruneExternalWalletNonSigners = (state: EntityState): void => {
+  const wallet = state.externalWallet;
+  if (!wallet) return;
+  for (const owner of [...wallet.balances.keys()]) {
+    if (!isSignerEntityExternalWalletOwner(state, owner)) wallet.balances.delete(owner);
+  }
+  for (const owner of [...wallet.allowances.keys()]) {
+    if (!isSignerEntityExternalWalletOwner(state, owner)) wallet.allowances.delete(owner);
+  }
+};
+
 export const applySignerEntityExternalWalletSnapshot = (
   state: EntityState,
   event: ExternalWalletSnapshotEvent,
@@ -116,7 +127,11 @@ export const applySignerEntityExternalWalletDelta = (
 ): string => {
   const { entityId, owner, tokenAddress, tokenId, balanceDelta, spender, allowance } = event.data;
   const normalizedOwner = normalizeExternalWalletAddress(owner, 'owner');
-  assertSignerEntityExternalWalletOwner(state, normalizedOwner);
+  if (!isSignerEntityExternalWalletOwner(state, normalizedOwner)) {
+    state.externalWallet?.balances.delete(normalizedOwner);
+    state.externalWallet?.allowances.delete(normalizedOwner);
+    return normalizedOwner;
+  }
 
   const normalizedToken = normalizeExternalWalletAddress(tokenAddress, 'tokenAddress');
   const wallet = state.externalWallet;
@@ -134,20 +149,21 @@ export const applySignerEntityExternalWalletDelta = (
     }
     const nextBalance = current.balance + BigInt(balanceDelta);
     if (nextBalance < 0n) {
-      throw new Error(
-        `EXTERNAL_WALLET_BALANCE_UNDERFLOW entity=${String(entityId).slice(0, 12)} owner=${normalizedOwner} token=${normalizedToken}`,
-      );
+      // Negative deltas without an observed inbound deposit (e.g. WETH9 wrap/burn)
+      // drop the stale cached balance until the next snapshot rather than halting j_event consensus.
+      balancesByToken.delete(tokenKey);
+    } else {
+      const nextTokenId = typeof tokenId === 'number' && Number.isInteger(tokenId) && tokenId >= 0
+        ? tokenId
+        : current.tokenId;
+      balancesByToken.set(tokenKey, {
+        tokenAddress: normalizedToken,
+        ...(nextTokenId !== undefined ? { tokenId: nextTokenId } : {}),
+        balance: nextBalance,
+        jHeight,
+        transactionHash,
+      });
     }
-    const nextTokenId = typeof tokenId === 'number' && Number.isInteger(tokenId) && tokenId >= 0
-      ? tokenId
-      : current.tokenId;
-    balancesByToken.set(tokenKey, {
-      tokenAddress: normalizedToken,
-      ...(nextTokenId !== undefined ? { tokenId: nextTokenId } : {}),
-      balance: nextBalance,
-      jHeight,
-      transactionHash,
-    });
   }
 
   if (allowance !== undefined || spender !== undefined) {

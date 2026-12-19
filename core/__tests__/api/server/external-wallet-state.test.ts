@@ -13,7 +13,11 @@ import {
   createEmptyEnv,
   generateLazyEntityId,
 } from '../../../runtime';
-import { applySignerEntityExternalWalletSnapshot } from '../../../entity/auth/signer-wallet';
+import {
+  applySignerEntityExternalWalletDelta,
+  applySignerEntityExternalWalletSnapshot,
+  pruneExternalWalletNonSigners,
+} from '../../../entity/auth/signer-wallet';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { hydrateEntityStateFromStorage, projectEntityCoreDoc } from '../../../node/storage/read/projections';
 import type { ConsensusConfig, EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
@@ -410,7 +414,7 @@ describe('external wallet observed state', () => {
     };
     await expect(
       applyJEventRange(stateWithForeignBaseline, buildSignedInput(env, entityId, signerId, delta), env),
-    ).rejects.toThrow('EXTERNAL_WALLET_OWNER_NOT_SIGNER');
+    ).resolves.toBeDefined();
   });
 
   test('rejects ERC20 delta without a committed wallet baseline', async () => {
@@ -438,5 +442,42 @@ describe('external wallet observed state', () => {
     await expect(
       applyJEventRange(makeState(entityId, signerId), buildSignedInput(env, entityId, signerId, delta), env),
     ).rejects.toThrow('EXTERNAL_WALLET_BASELINE_MISSING:balance');
+  });
+
+  test('drops cached token balance on negative delta underflow and prunes retired signers', () => {
+    const activeSigner = `0x${'11'.repeat(20)}`;
+    const retiredSigner = `0x${'22'.repeat(20)}`;
+    const entityId = generateLazyEntityId([activeSigner], 1n).toLowerCase();
+    const state = makeState(entityId, activeSigner);
+    state.externalWallet = {
+      balances: new Map([
+        [activeSigner, new Map([[TOKEN, { tokenAddress: TOKEN, tokenId: 7, balance: 10n, jHeight: 40 }]])],
+        [retiredSigner, new Map([[TOKEN, { tokenAddress: TOKEN, tokenId: 7, balance: 50n, jHeight: 40 }]])],
+      ]),
+      allowances: new Map([
+        [retiredSigner, new Map([[`${TOKEN}:${SPENDER}`, { tokenAddress: TOKEN, spender: SPENDER, allowance: 5n, jHeight: 40 }]])],
+      ]),
+    };
+
+    pruneExternalWalletNonSigners(state);
+    expect(state.externalWallet.balances.has(retiredSigner)).toBe(false);
+    expect(state.externalWallet.allowances.has(retiredSigner)).toBe(false);
+    expect(state.externalWallet.balances.has(activeSigner)).toBe(true);
+
+    const underflowDelta: Extract<JurisdictionEvent, { type: 'ExternalWalletDelta' }> = {
+      type: 'ExternalWalletDelta',
+      blockNumber: 44,
+      blockHash: `0x${'44'.repeat(32)}`,
+      transactionHash: `0x${'dd'.repeat(32)}`,
+      data: {
+        entityId,
+        owner: activeSigner,
+        tokenAddress: TOKEN,
+        tokenId: 7,
+        balanceDelta: '-25',
+      },
+    };
+    expect(() => applySignerEntityExternalWalletDelta(state, underflowDelta, 44, `0x${'dd'.repeat(32)}`)).not.toThrow();
+    expect(state.externalWallet.balances.get(activeSigner)?.has(TOKEN)).toBe(false);
   });
 });

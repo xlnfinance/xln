@@ -43,10 +43,22 @@ export class BookBranchMap<Value> implements Map<string, Value> {
     return this.#size;
   }
   get(key: string): Value | undefined {
-    return this.#deleted.has(key) ? undefined : this.#changes.get(key) ?? this.#base.get(key);
+    let current: ReadonlyMap<string, Value> = this;
+    while (current instanceof BookBranchMap) {
+      if (current.#deleted.has(key)) return undefined;
+      if (current.#changes.has(key)) return current.#changes.get(key);
+      current = current.#base;
+    }
+    return current.get(key);
   }
   has(key: string): boolean {
-    return !this.#deleted.has(key) && (this.#changes.has(key) || this.#base.has(key));
+    let current: ReadonlyMap<string, Value> = this;
+    while (current instanceof BookBranchMap) {
+      if (current.#deleted.has(key)) return false;
+      if (current.#changes.has(key)) return true;
+      current = current.#base;
+    }
+    return current.has(key);
   }
   set(key: string, value: Value): this {
     if (!this.has(key)) this.#size += 1;
@@ -71,7 +83,7 @@ export class BookBranchMap<Value> implements Map<string, Value> {
     const existed = this.has(key);
     if (existed) this.#size -= 1;
     this.#changes.delete(key);
-    if (this.#base.has(key)) this.#deleted.add(key);
+    this.#deleted.add(key);
     return existed;
   }
   clear(): void {

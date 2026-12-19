@@ -97,6 +97,8 @@ export type RecoveryReplayOptions = Readonly<{
    * verify.
    */
   verify: boolean;
+  /** Preserve `frameEvents` and `currentStorageOverlayMarks` for an immediate `saveEnvToDB` call (archive import). */
+  preserveFrameStateForSave?: boolean;
   /** Receives events only after this frame's roots and ordered outbox match. */
   onVerifiedFrame?: (
     frame: PersistedFrameJournal,
@@ -193,11 +195,13 @@ const replayOneFrame = async (
     // impossible to derive from the verified transition. Record only after
     // the persisted frame passes every equivalence check, then clear it.
     recordCommittedRuntimeEntityMetrics(env, height, committedEvents);
-    clearRuntimeFrameEvents(env);
-    // Replay has no live storage commit to release these per-frame marks.
-    // Keep the cumulative overlay for checkpoint materialization, but never
-    // let verified history become the next live frame's change list.
-    env.infrastructure.currentStorageOverlayMarks = new Map();
+    if (!options.preserveFrameStateForSave) {
+      clearRuntimeFrameEvents(env);
+      // Replay has no live storage commit to release these per-frame marks.
+      // Keep the cumulative overlay for checkpoint materialization, but never
+      // let verified history become the next live frame's change list.
+      env.infrastructure.currentStorageOverlayMarks = new Map();
+    }
   } catch (error) {
     runtimeLog.error('recovery.frame.failed', {
       height,

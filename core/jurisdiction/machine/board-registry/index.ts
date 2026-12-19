@@ -263,20 +263,34 @@ const rebuildAncestors = (
   return hash;
 };
 
+const canonicalizeRecord = (record: CertifiedBoardRecord): CertifiedBoardRecord => ({
+  stackKey: normalizeBytes32(record.stackKey, 'STACK_KEY'),
+  entityId: normalizeBytes32(record.entityId, 'ENTITY_ID'),
+  boardHash: normalizeBytes32(record.boardHash, 'HASH'),
+  boardEpoch: record.boardEpoch,
+  previousBoardHash: normalizeBytes32(record.previousBoardHash, 'PREVIOUS_HASH'),
+  previousBoardValidUntil: normalizeUnixSeconds(record.previousBoardValidUntil, 'PREVIOUS_VALID_UNTIL'),
+  previousBoardHash2: normalizeBytes32(record.previousBoardHash2, 'PREVIOUS_HASH_2'),
+  previousBoardValidUntil2: normalizeUnixSeconds(record.previousBoardValidUntil2, 'PREVIOUS_VALID_UNTIL_2'),
+  source: record.source,
+});
+
 export const putCertifiedBoardRecord = (
   store: ReadonlyMap<string, CertifiedBoardPatriciaNode>,
   root: string,
   record: CertifiedBoardRecord,
 ): { root: string; newNodes: CertifiedBoardNodeStore } => {
-  const key = getCertifiedBoardEntityKey(record.stackKey, record.entityId);
-  const leaf: CertifiedBoardPatriciaNode = { version: 1, type: 'leaf', key, record: { ...record } };
+  const normalizedRoot = normalizeBytes32(root, 'ROOT');
+  const normalizedRecord = canonicalizeRecord(record);
+  const key = getCertifiedBoardEntityKey(normalizedRecord.stackKey, normalizedRecord.entityId);
+  const leaf: CertifiedBoardPatriciaNode = { version: 1, type: 'leaf', key, record: normalizedRecord };
   const newNodes: CertifiedBoardNodeStore = new Map();
   const leafHash = putNode(newNodes, leaf);
-  if (root === EMPTY_CERTIFIED_BOARD_ROOT) return { root: leafHash, newNodes };
+  if (normalizedRoot === EMPTY_CERTIFIED_BOARD_ROOT) return { root: leafHash, newNodes };
 
-  const walked = walkToLeaf(store, root, key);
+  const walked = walkToLeaf(store, normalizedRoot, key);
   if (walked.leaf.key === key) {
-    if (sameRecord(walked.leaf.record, record)) return { root, newNodes: new Map() };
+    if (sameRecord(walked.leaf.record, normalizedRecord)) return { root: normalizedRoot, newNodes: new Map() };
     return { root: rebuildAncestors(newNodes, walked.path, leafHash), newNodes };
   }
 

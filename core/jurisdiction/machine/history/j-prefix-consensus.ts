@@ -466,19 +466,32 @@ export const buildLocalJPrefixAttestation = (
   return { ...unsigned, signature: signAccountFrame(env, unsigned.validatorId, hashJPrefixAttestation(unsigned)) };
 };
 
-export const hasCurrentRoundJPrefixAttestation = (replica: EntityReplica): boolean => {
+const isCurrentJPrefixRound = (replica: EntityReplica): boolean => {
   const round = replica.jPrefixRound;
   if (!round) return false;
-  if (
-    round.targetEntityHeight !== replica.state.height + 1 ||
-    normalizeText(round.parentFrameHash) !== normalizeText(currentParentFrameHash(replica.state)) ||
-    normalizeText(round.jurisdictionRef) !== getJEventJurisdictionRef(replica.state.config.jurisdiction) ||
-    round.baseHeight !== replica.state.lastFinalizedJHeight
-  ) {
-    return false;
-  }
+  return (
+    round.targetEntityHeight === replica.state.height + 1 &&
+    normalizeText(round.parentFrameHash) === normalizeText(currentParentFrameHash(replica.state)) &&
+    normalizeText(round.jurisdictionRef) === getJEventJurisdictionRef(replica.state.config.jurisdiction) &&
+    round.baseHeight === replica.state.lastFinalizedJHeight
+  );
+};
+
+/**
+ * True when this validator already recorded a vote in the current Entity round.
+ * Intentionally does not inspect `replica.jHistory` so an unfinalized tail
+ * rewind cannot throw `J_PREFIX_LOCAL_HISTORY_BEHIND` and wedge `observeJRange`.
+ */
+export const hasSignedCurrentRoundJPrefixAttestation = (replica: EntityReplica): boolean =>
+  isCurrentJPrefixRound(replica) &&
+  Boolean(replica.jPrefixRound?.attestations.has(normalizeText(replica.signerId)));
+
+export const hasCurrentRoundJPrefixAttestation = (replica: EntityReplica): boolean => {
+  if (!isCurrentJPrefixRound(replica)) return false;
+  const round = replica.jPrefixRound!;
   const attestation = round.attestations.get(normalizeText(replica.signerId));
   if (!attestation || !replica.jHistory) return false;
+  if (replica.jHistory.scannedThroughHeight < attestation.scannedThroughHeight) return false;
   // A signed prefix is immutable once the Entity frame commits. Until then,
   // watcher catch-up can still fill an already-scanned height. Re-attest the
   // exact current local claim instead of proposing a stale 1-block certificate

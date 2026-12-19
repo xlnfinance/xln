@@ -8,6 +8,7 @@ import type { EntityState } from '../../types';
 import { encodeBoard, hashBoard } from '../../factory';
 import { prepareEntityTxState } from '../../state-clone';
 import { validateConsensusConfig } from '../../consensus/config-validation';
+import { pruneExternalWalletNonSigners } from '../../auth/signer-wallet';
 import type { EntityTxReducerResult } from '../apply';
 
 type BoardHandoverTx = Extract<EntityTx, { type: 'boardHandover' }>;
@@ -60,6 +61,7 @@ export const handleBoardHandoverEntityTx = (
     shares: { ...config.shares },
     ...(config.jurisdiction ? { jurisdiction: config.jurisdiction } : {}),
   };
+  pruneExternalWalletNonSigners(newState);
   newState.leaderState = {
     activeValidatorId,
     view: 0,

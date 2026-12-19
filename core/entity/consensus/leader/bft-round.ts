@@ -229,19 +229,36 @@ const releasePostDecisionHankos = async (
   return tryFinalizeMultiSignerCommit(context, frame, execution);
 };
 
-const installPrepareLock = (replica: EntityReplica, prepareQC: EntityBftQC, frame?: EntityFrame): void => {
+const bufferPendingPrepareQC = (replica: EntityReplica, prepareQC: EntityBftQC): void => {
+  if (prepareQC.height <= replica.state.height) return;
+  const current = replica.pendingPrepareQC;
+  if (
+    !current ||
+    prepareQC.height > current.height ||
+    (prepareQC.height === current.height && prepareQC.view >= current.view)
+  ) {
+    replica.pendingPrepareQC = cloneEntityBftQC(prepareQC);
+  }
+};
+
+const installPrepareLock = (replica: EntityReplica, prepareQC: EntityBftQC, frame: EntityFrame): void => {
+  if (frame.height !== prepareQC.height || normalizeEntityRef(frame.hash) !== normalizeEntityRef(prepareQC.frameHash)) {
+    bufferPendingPrepareQC(replica, prepareQC);
+    return;
+  }
   const current = replica.lockedQC;
   if (!current || prepareQC.height > current.height || prepareQC.view >= current.view) {
     replica.lockedQC = cloneEntityBftQC(prepareQC);
-    if (frame && normalizeEntityRef(frame.hash) === normalizeEntityRef(prepareQC.frameHash)) {
-      replica.lockedFrame = stripFrameForLockEvidence(frame);
-    } else if (
-      replica.lockedFrame &&
-      (replica.lockedFrame.height !== prepareQC.height ||
-        normalizeEntityRef(replica.lockedFrame.hash) !== normalizeEntityRef(prepareQC.frameHash))
-    ) {
-      delete replica.lockedFrame;
-    }
+    replica.lockedFrame = stripFrameForLockEvidence(frame);
+  }
+  const pending = replica.pendingPrepareQC;
+  if (
+    pending &&
+    (pending.height < prepareQC.height ||
+      (pending.height === prepareQC.height && pending.view <= prepareQC.view) ||
+      normalizeEntityRef(pending.frameHash) === normalizeEntityRef(prepareQC.frameHash))
+  ) {
+    delete replica.pendingPrepareQC;
   }
 };
 
@@ -349,6 +366,17 @@ export const initBftRoundForProposal = (
   ) {
     round.prepareQC = cloneEntityBftQC(replica.lockedQC);
     installPrepareLock(replica, replica.lockedQC, frame);
+  } else if (
+    replica.pendingPrepareQC?.height === frame.height &&
+    replica.pendingPrepareQC.view === round.view &&
+    normalizeEntityRef(replica.pendingPrepareQC.frameHash) === round.frameHash &&
+    normalizeEntityRef(replica.pendingPrepareQC.boardHash) === round.boardHash &&
+    verifyEntityBftQC(env, authorityConfig, boardHash, replica.pendingPrepareQC, 'prepare')
+  ) {
+    const pendingPrepareQC = cloneEntityBftQC(replica.pendingPrepareQC);
+    round.prepareQC = pendingPrepareQC;
+    installPrepareLock(replica, pendingPrepareQC, frame);
+    delete replica.pendingPrepareQC;
   }
   if (
     replica.commitQC?.height === frame.height &&
@@ -530,11 +558,15 @@ const handleIncomingBftQC = async (
     return rejectEntityConsensusInput(context, 'BFT_QC_INVALID');
   }
   if (qc.phase === 'prepare') {
-    installPrepareLock(workingReplica, qc, matchingProposal ? proposal : undefined);
-    if (matchingProposal && proposal && execution && workingReplica.bftRound && workingReplica.bftRound.view === qc.view) {
-      workingReplica.bftRound.prepareQC = cloneEntityBftQC(qc);
-      return advanceBftRound(context, proposal, execution, targetConfig, targetBoardHash);
+    if (matchingProposal && proposal && execution) {
+      installPrepareLock(workingReplica, qc, proposal);
+      if (workingReplica.bftRound && workingReplica.bftRound.view === qc.view) {
+        workingReplica.bftRound.prepareQC = cloneEntityBftQC(qc);
+        return advanceBftRound(context, proposal, execution, targetConfig, targetBoardHash);
+      }
+      return null;
     }
+    bufferPendingPrepareQC(workingReplica, qc);
     return null;
   }
   const canAdvanceCommitQC =

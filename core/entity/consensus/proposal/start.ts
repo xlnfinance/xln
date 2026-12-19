@@ -18,7 +18,10 @@ import {
   entityFrameEventsEqual,
 } from '../frame';
 import { applyEntityFrame, getEntityFrameShapeError } from '../frame/application';
-import { findCounterpartyBoardActivationConflict } from './policy';
+import {
+  findCounterpartyBoardActivationConflict,
+  isHandoverLeaderCertificateValid,
+} from './policy';
 import { copyProposableAccounts } from '../account/touched-accounts';
 import {
   buildEntityHashesToSign,
@@ -475,6 +478,13 @@ const fitAndApplyEntityProposal = async (
   const authorityReplica = authorityConfig === workingReplica.state.config
     ? workingReplica
     : { ...workingReplica, state: withBoardAuthority(workingReplica.state, authorityConfig) };
+  if (
+    authorityConfig !== workingReplica.state.config &&
+    workingReplica.pendingLeaderCertificate &&
+    !isHandoverLeaderCertificateValid(env, authorityReplica.state, workingReplica.pendingLeaderCertificate)
+  ) {
+    delete workingReplica.pendingLeaderCertificate;
+  }
   const leader = getReplicaProposalLeader(authorityReplica);
   assertProposalPrefix(env, workingReplica, authorityReplica, selection, leader.view, leader.activeValidatorId);
   markProposalPhase(env, 'apply.entity.proposal.wire-fit');

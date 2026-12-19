@@ -517,10 +517,17 @@ export class RscoreProcessClient {
       // request deadline and every process-death path. Awaiting 'drain' alone
       // parked this call forever when the engine died with a full pipe: the
       // waiter was already rejected, but execution had not reached it yet.
-      await Promise.race([
-        once(this.#child.stdin, 'drain'),
-        reply.then(() => undefined),
-      ]);
+      const drainAbort = new AbortController();
+      try {
+        await Promise.race([
+          once(this.#child.stdin, 'drain', { signal: drainAbort.signal }).catch(error => {
+            if (!drainAbort.signal.aborted) throw error;
+          }),
+          reply.then(() => undefined),
+        ]);
+      } finally {
+        drainAbort.abort();
+      }
     }
     let decoded: DecodedReply;
     try {
@@ -714,12 +721,19 @@ export class RscoreProcessClient {
     accounts: RscoreWireValue[],
     importExisting = false,
   ): Promise<unknown> {
-    return this.#request(RSCORE_OP.bootstrapAccounts, [
+    const payload = ownWirePayload([
       RSCORE_PROCESS_PROFILE,
       revision,
       accounts,
       importExisting,
     ]);
+    return this.#withRequestTurn(async () => {
+      try {
+        return (await this.#authorityRequestOwnedNow(RSCORE_OP.bootstrapAccounts, payload)).result;
+      } catch (cause) {
+        throw this.#poisonAuthority(cause);
+      }
+    });
   }
 
   /** Replace an authority session from materialized canonical Account rows. */

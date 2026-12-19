@@ -5,6 +5,7 @@ import { useApp } from '../../runtime/store';
 import type { WalletView } from '../../runtime/views';
 import { requireAdapter } from '../../runtime/adapter';
 import { receiveTestMoney } from '../../runtime/financial/test-money';
+import { withPerfWatchdog } from '../../runtime/perf-watchdog';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { openFreshTestWallet } from '../../runtime/hosted';
 import { OpenAccountSheet } from './OpenAccountSheet';
@@ -40,7 +41,7 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
     setLimitAccountId('');
     setDone(false);
     try {
-      await receiveTestMoney(wallet, setStage);
+      await withPerfWatchdog('faucet', () => receiveTestMoney(wallet, setStage));
       setDone(true);
       setStage('');
     } catch (failure) {

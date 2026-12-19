@@ -177,13 +177,17 @@ export class DaemonRpcClient {
   }
 
   private async connect(requireOwner: boolean): Promise<RemoteRuntimeAdapter> {
-    if (this.adapter?.status === 'connected') {
-      if (!requireOwner || this.adapter.commandLaneKind === 'owner') return this.adapter;
+    if (this.adapter) {
+      if (this.adapter.status === 'connected') {
+        if (!requireOwner || this.adapter.commandLaneKind === 'owner') return this.adapter;
+      }
       this.resetAdapter();
     }
     if (this.connectPromise) {
       const connected = await this.connectPromise;
-      if (!requireOwner || connected.commandLaneKind === 'owner') return connected;
+      if (connected.status === 'connected' && (!requireOwner || connected.commandLaneKind === 'owner')) {
+        return connected;
+      }
       this.resetAdapter();
     }
     if (requireOwner && (!this.ownerRuntimeId || !this.ownerSigningKey)) {
@@ -215,6 +219,11 @@ export class DaemonRpcClient {
         if (requireOwner) await adapter.ensureOwnerCommandLane();
         this.adapter = adapter;
         return adapter;
+      })
+      .catch(error => {
+        adapter.disconnect();
+        if (this.adapter === adapter) this.adapter = null;
+        throw error;
       })
       .finally(() => {
         this.connectPromise = null;

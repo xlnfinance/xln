@@ -123,24 +123,24 @@ const decodeInboundPayload = (
   );
   const entityTimestamp = requireInteger(input['entityTimestamp'], 'TS_ACCOUNT_WORKER_INBOUND_TIMESTAMP');
   const finalizedJHeight = requireInteger(input['finalizedJHeight'], 'TS_ACCOUNT_WORKER_INBOUND_JHEIGHT');
+  const batchCreatedAccounts = new Set<string>();
   const inputs = requireArray(input['inputs'], 'TS_ACCOUNT_WORKER_INBOUND_INPUTS').map((entry, index) => {
     const row = requireRecord(entry, `TS_ACCOUNT_WORKER_INBOUND_${index}`);
     const rawInitialAccount = row['initialAccount'];
     const existingAccounts = restorePrevious && worker.candidateBaseAccounts !== null
       ? worker.candidateBaseAccounts
       : worker.accounts;
-    const accountId = rawInitialAccount === undefined
-      ? requireWorkerAccount(
-          worker,
-          requireString(row['accountId'], `TS_ACCOUNT_WORKER_INBOUND_${index}_ACCOUNT`),
-          existingAccounts,
-        )
-      : requireWorkerOwnedAccountId(
-          worker,
-          requireString(row['accountId'], `TS_ACCOUNT_WORKER_INBOUND_${index}_ACCOUNT`),
-        );
-    if (rawInitialAccount !== undefined && existingAccounts.has(accountId)) {
-      throw new Error(`TS_ACCOUNT_WORKER_INBOUND_GENESIS_EXISTS:${accountId}`);
+    const normalizedAccountId = normalizeTsWorkerAccountId(
+      requireString(row['accountId'], `TS_ACCOUNT_WORKER_INBOUND_${index}_ACCOUNT`),
+    );
+    const accountId = rawInitialAccount !== undefined || batchCreatedAccounts.has(normalizedAccountId)
+      ? requireWorkerOwnedAccountId(worker, normalizedAccountId)
+      : requireWorkerAccount(worker, normalizedAccountId, existingAccounts);
+    if (rawInitialAccount !== undefined) {
+      if (existingAccounts.has(accountId)) {
+        throw new Error(`TS_ACCOUNT_WORKER_INBOUND_GENESIS_EXISTS:${accountId}`);
+      }
+      batchCreatedAccounts.add(accountId);
     }
     const accountInput = decodeAccountInput(row['input'], `TS_ACCOUNT_WORKER_INBOUND_${index}_INPUT`);
     if (
@@ -198,16 +198,19 @@ const decodeInboundPayload = (
 const decodeOutboundEnvelopeUpdates = (
   worker: TsAccountWorkerState,
   input: Record<string, unknown>,
+  createdAccountIds: ReadonlySet<string>,
 ): TsAccountWorkerOutboundPayload['envelopeUpdates'] => {
   const envelopeUpdates = requireArray(
     input['envelopeUpdates'],
     'TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_UPDATES',
   ).map((entry, index) => {
     const row = requireRecord(entry, `TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_${index}`);
-    const accountId = requireWorkerAccount(
-      worker,
+    const normalizedAccountId = normalizeTsWorkerAccountId(
       requireString(row['accountId'], `TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_${index}_ACCOUNT`),
     );
+    const accountId = createdAccountIds.has(normalizedAccountId)
+      ? requireWorkerOwnedAccountId(worker, normalizedAccountId)
+      : requireWorkerAccount(worker, normalizedAccountId);
     const update = requireRecord(
       row['update'],
       `TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_${index}_UPDATE`,
@@ -247,9 +250,10 @@ const decodeOutboundTransactions = (
       row['accountId'],
       `TS_ACCOUNT_WORKER_OUTBOUND_TXS_${index}_ACCOUNT`,
     );
-    const accountId = rawInitialAccount === undefined
-      ? requireWorkerAccount(worker, accountIdInput)
-      : requireWorkerOwnedAccountId(worker, accountIdInput);
+    const normalizedAccountId = normalizeTsWorkerAccountId(accountIdInput);
+    const accountId = rawInitialAccount !== undefined || createdAccountIds.has(normalizedAccountId)
+      ? requireWorkerOwnedAccountId(worker, normalizedAccountId)
+      : requireWorkerAccount(worker, normalizedAccountId);
     if (rawInitialAccount !== undefined) createdAccountIds.add(accountId);
     const counterpartyBoardAuthority = decodeCertifiedBoard(
       row['counterpartyBoardAuthority'],
@@ -283,8 +287,8 @@ const decodeOutboundPayload = (
   input: Record<string, unknown>,
 ): TsAccountWorkerOutboundPayload => {
   const createdAccountIds = new Set<string>();
-  const envelopeUpdates = decodeOutboundEnvelopeUpdates(worker, input);
   const txs = decodeOutboundTransactions(worker, input, createdAccountIds);
+  const envelopeUpdates = decodeOutboundEnvelopeUpdates(worker, input, createdAccountIds);
   const proposals = requireArray(input['proposals'], 'TS_ACCOUNT_WORKER_OUTBOUND_PROPOSALS')
     .map((entry, index) => {
       const row = requireRecord(entry, `TS_ACCOUNT_WORKER_OUTBOUND_PROPOSAL_${index}`);

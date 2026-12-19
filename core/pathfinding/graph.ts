@@ -20,6 +20,7 @@ export interface AccountEdge {
 
 export interface NetworkGraph {
   nodes: Set<string>; // Entity IDs
+  nonHubNodes?: Set<string>; // Entities with isHub !== true (cannot act as intermediate transit hops)
   edges: Map<string, AccountEdge[]>; // from -> edges[]
 
   // Quick lookup for account capacities
@@ -54,6 +55,7 @@ export function buildNetworkGraph(
   funding?: { sourceEntityId: string; accountId: string },
 ): NetworkGraph {
   const nodes = new Set<string>();
+  const nonHubNodes = new Set<string>();
   const edges = new Map<string, AccountEdge[]>();
   const accountCapacities = new Map<
     string,
@@ -66,6 +68,7 @@ export function buildNetworkGraph(
   // Add all entities as nodes
   for (const profile of profiles.values()) {
     nodes.add(profile.entityId);
+    if (!isHubLikeProfile(profile)) nonHubNodes.add(profile.entityId);
   }
 
   // A hub pair has two signed rows. Each supplies one forward edge bounded
@@ -90,8 +93,12 @@ export function buildNetworkGraph(
       continue;
     }
 
+    const seenCounterparties = new Set<string>();
     for (const account of profile.accounts) {
       const toEntity = account.counterpartyId;
+      const counterpartyKey = toEntity.toLowerCase();
+      if (seenCounterparties.has(counterpartyKey)) continue;
+      seenCounterparties.add(counterpartyKey);
 
       const toProfile = profiles.get(toEntity);
       if (!toProfile || (isHubLikeProfile(toProfile) && !hasRequiredRoutingMetadata(toProfile))) continue;
@@ -163,6 +170,7 @@ export function buildNetworkGraph(
 
   return {
     nodes,
+    nonHubNodes,
     edges,
     accountCapacities,
   };

@@ -238,4 +238,44 @@ for (const saverIsLeft of [true, false]) {
     expect(result.ok, result.ok ? undefined : result.rejection.message).toBe(true);
     expect(account.state.subcontracts?.has(POSITION)).toBe(true);
   });
+
+  test(`Board 5.1: unconfirmed r2c adds zero phantom collateral to accountLendingRisk, left=${saverIsLeft}`, async () => {
+    const account = riskAccount(0n, 0n);
+    const before = accountLendingRisk(account).get(1)!;
+    const beforeCap = saverIsLeft ? before.rightCouponCapacity : before.leftCouponCapacity;
+    expect(beforeCap).toBe(0n);
+    const topup: AccountTx = { type: 'settle_transition', data: {
+      kind: 'upsert', revision: 1, executorIsLeft: !saverIsLeft,
+      ops: [{ type: 'r2c', tokenId: 1, amount: 1_000n }],
+    } };
+    expect((await applyAccountTxToMutableReplica(account, topup, !saverIsLeft, 1_000)).ok).toBe(true);
+    const after = accountLendingRisk(account).get(1)!;
+    expect(saverIsLeft ? after.rightCouponCapacity : after.leftCouponCapacity).toBe(0n);
+    expect((await applyAccountTxToMutableReplica(account, fundTx(saverIsLeft, 100), saverIsLeft, 1_001)).ok).toBe(false);
+  });
+
+  test(`Board 4.4: valid c2r is not double-subtracted and submitted c2r keeps reserving risk, left=${saverIsLeft}`, async () => {
+    const account = riskAccount(1_000n, 0n);
+    expect((await applyAccountTxToMutableReplica(account, fundTx(saverIsLeft, 100), saverIsLeft, 1_000)).ok).toBe(true);
+    const withdraw: AccountTx = { type: 'settle_transition', data: {
+      kind: 'upsert', revision: 1, executorIsLeft: !saverIsLeft,
+      ops: [{ type: 'c2r', tokenId: 1, amount: 900n }],
+    } };
+    const result = await applyAccountTxToMutableReplica(account, withdraw, !saverIsLeft, 2_000);
+    expect(result.ok, result.ok ? undefined : result.rejection.message).toBe(true);
+    const after = accountLendingRisk(account).get(1)!;
+    expect(saverIsLeft ? after.rightCouponCapacity : after.leftCouponCapacity).toBe(0n);
+    expect(saverIsLeft ? after.right : after.left).toBe(0n);
+    // Simulate submit releasing the workspace hold before on-chain finality confirms.
+    const delta = account.state.deltas.get(1)!;
+    putTestAccountDelta(account, {
+      ...delta,
+      leftHold: saverIsLeft ? delta.leftHold : delta.leftHold - 900n,
+      rightHold: saverIsLeft ? delta.rightHold - 900n : delta.rightHold,
+    });
+    account.state.settlementWorkspace = { ...account.state.settlementWorkspace!, status: 'submitted' };
+    const submitted = accountLendingRisk(account).get(1)!;
+    expect(saverIsLeft ? submitted.rightCouponCapacity : submitted.leftCouponCapacity).toBe(0n);
+    expect(saverIsLeft ? submitted.right : submitted.left).toBe(0n);
+  });
 }

@@ -344,6 +344,29 @@ const selectPlainWorkerProposals = (
  * Compensation the Entity owes upstream when a proposed Account frame could not
  * carry an HTLC lock forward. Each row becomes one continuation admission.
  */
+export const mergeOutboundProposalWaves = <T extends Readonly<{ accountId: string }>>(
+  preparedProposals: readonly T[],
+  continuationProposals: readonly T[],
+): T[] => {
+  const byAccountId = new Map<string, T>();
+  for (const entry of preparedProposals) byAccountId.set(entry.accountId, entry);
+  for (const entry of continuationProposals) byAccountId.set(entry.accountId, entry);
+  const merged: T[] = [];
+  const seen = new Set<string>();
+  for (const entry of preparedProposals) {
+    if (seen.has(entry.accountId)) continue;
+    seen.add(entry.accountId);
+    const resolved = byAccountId.get(entry.accountId);
+    if (resolved !== undefined) merged.push(resolved);
+  }
+  for (const entry of continuationProposals) {
+    if (seen.has(entry.accountId)) continue;
+    seen.add(entry.accountId);
+    merged.push(entry);
+  }
+  return merged;
+};
+
 const failedProposalContinuationRows = (
   entityState: AccountAuthorityEntityBatchOutbound['entityState'],
   preparedProposals: readonly Readonly<{ result: ProposeAccountFrameResult }>[],
@@ -860,7 +883,7 @@ export class TsAccountWorkerAuthority {
       entityRoot: batch.entityState.accounts.rootHash(),
     });
     return {
-      proposals: [...preparedProposals, ...continuationProposals],
+      proposals: mergeOutboundProposalWaves(preparedProposals, continuationProposals),
       generatedAdmissions,
     };
   }

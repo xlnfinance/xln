@@ -2,9 +2,9 @@ import type { AccountReplica, AccountTx } from '../../types/account';
 import type { LendingBankTerms, LendingFacility, LendingTermId } from '../../types/finance/lending';
 import type { EntityState } from '../../entity/types';
 import { requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys, requireBigInt, requireMap } from '../../protocol/boundary-validation';
-import { LENDING_TERM_MS } from './state';
+import { LENDING_TERM_MS, lendingLoanMaximumAmount } from './state';
 import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
-import { assertLendingClock } from '../../protocol/dispute/lending-covenant';
+import { assertLendingClock, lendingMaximumAmount } from '../../protocol/dispute/lending-covenant';
 
 const term = (value: unknown): LendingTermId => {
   if (value !== '1h' && value !== '1d' && value !== '1m' && value !== 'demand') throw new Error('LENDING_POLICY_TERM_INVALID');
@@ -128,7 +128,11 @@ export const approvedLendingDraw = (
   const approval = state.lending?.facilities?.get(lendingFacilityKey(borrower, request.tokenId, request.termId));
   if (!approval || approval.expiresAt <= now || approval.maxPrincipal === 0n) return { ok: false, reason: 'no active bank approval' };
   const domain = account.state.domain;
-  if (approval.chainId !== domain.chainId || approval.depositoryAddress !== domain.depositoryAddress || approval.jNonce !== account.state.jNonce) {
+  if (
+    approval.chainId !== domain.chainId
+    || approval.depositoryAddress !== domain.depositoryAddress
+    || (BigInt(approval.jNonce) >> 40n) !== (BigInt(account.state.jNonce) >> 40n)
+  ) {
     return { ok: false, reason: 'approval belongs to another Account epoch' };
   }
   for (const position of state.lending?.savings.values() ?? []) {
@@ -138,9 +142,24 @@ export const approvedLendingDraw = (
   }
   let reserved = 0n;
   for (const loan of state.lending?.loans.values() ?? []) {
-    if (loan.borrowerEntityId === borrower && loan.tokenId === request.tokenId && loan.termId === request.termId
-      && loan.status !== 'repaid' && loan.status !== 'disputed') reserved += loan.principalAmount;
+    if (loan.borrowerEntityId !== borrower || loan.status === 'repaid' || loan.status === 'disputed') continue;
+    if (loan.status === 'defaulted' || loan.dueAt < now) {
+      return { ok: false, reason: 'borrower has defaulted or overdue loan' };
+    }
+    if (loan.tokenId === request.tokenId && loan.termId === request.termId) {
+      reserved += lendingLoanMaximumAmount(loan);
+    }
   }
-  if (reserved + request.amount > approval.maxPrincipal) return { ok: false, reason: 'approved facility exhausted' };
+  const requestedMax = lendingMaximumAmount({
+    principal: request.amount,
+    interestBps: terms.loanInterestBps,
+    openedAt: now,
+    accruedAt: now,
+    accruedInterest: 0n,
+    interestRemainder: 0n,
+    termMs: LENDING_TERM_MS[request.termId],
+    lateMs: terms.loanLateMs,
+  });
+  if (reserved + requestedMax > approval.maxPrincipal) return { ok: false, reason: 'approved facility exhausted' };
   return { ok: true, approval, interestBps: terms.loanInterestBps, lateMs: terms.loanLateMs };
 };

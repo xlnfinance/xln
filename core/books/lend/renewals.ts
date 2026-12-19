@@ -14,18 +14,8 @@ const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 
  * Withdrawal and existing in-flight work have priority over new rate coverage. */
 export const demandSavingsRenewals = (state: EntityState): Array<AccountTxTarget & { triggerAt: number }> => {
   const candidates: Array<AccountTxTarget & { triggerAt: number; positionId: string }> = [];
-  const queued = new Set(
-    [...(state.lending?.savings.values() ?? [])]
-      .filter(position => position.status === 'queued')
-      .map(position => position.lenderEntityId + ':' + position.tokenId),
-  );
   for (const position of state.lending?.savings.values() ?? []) {
-    if (
-      position.termId !== 'demand' ||
-      position.status !== 'open' ||
-      queued.has(position.lenderEntityId + ':' + position.tokenId)
-    )
-      continue;
+    if (position.termId !== 'demand' || position.status !== 'open') continue;
     const accountId = position.lenderEntityId;
     const account = state.accounts.get(accountId);
     if (!account) throw new Error(`LENDING_DEMAND_ACCOUNT_MISSING:${position.positionId}`);

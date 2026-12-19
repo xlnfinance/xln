@@ -100,7 +100,7 @@ export async function fundedLoan(savingsTerm: '1h' | 'demand' = '1h', dbNamespac
     loanLateMs: termMs, expiresAt,
   } });
   await command(env, bank, { type: 'lendingApprove', data: {
-    borrowerEntityId: borrower.entityId, tokenId: 1, termId: '1h', maxPrincipal: 2_500n, expiresAt,
+    borrowerEntityId: borrower.entityId, tokenId: 1, termId: '1h', maxPrincipal: 2_600n, expiresAt,
   } });
   if (savingsTerm === 'demand') await command(env, bank, { type: 'lendingSetTerms', data: {
     chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress,

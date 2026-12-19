@@ -128,6 +128,15 @@ const assertContractHankoShape = (envelope: HankoEnvelope): void => {
   if (memberCount > HANKO_MAX_MEMBER_SIGNATURES) invalidHanko('HANKO_PROOF_TOO_LARGE');
   const packedBytes = (envelope.packedSignatures.length - 2) / 2;
   const signatures = signatureCount(packedBytes);
+  if (signatures > 0) {
+    const usedBits = signatures % 8;
+    if (usedBits !== 0) {
+      const lastByte = Number.parseInt(envelope.packedSignatures.slice(-2), 16);
+      if ((lastByte >> usedBits) !== 0) {
+        invalidHanko('HANKO_PACKED_SIGNATURE_PADDING_NONZERO');
+      }
+    }
+  }
   const totalEntities = envelope.placeholders.length + signatures + envelope.claims.length;
   if (
     envelope.claims.length > HANKO_MAX_CLAIMS

@@ -126,7 +126,7 @@ test(
     await page.getByTestId('wallet-tutorial').click();
     await page.getByTestId('tour-chapter').selectOption('company');
     await page.getByTestId('entity-formation').locator(':scope > summary').click();
-    await expect(page.getByTestId('formation-single')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('formation-board-donut')).toContainText('1 / 1');
     await verifyCharter(page, 'entity-formation');
     const checklist = page.getByTestId('entity-formation').locator('details[data-testid="delaware-checklist"]');
     await checklist.locator(':scope > summary').click();
@@ -323,8 +323,9 @@ test(
       const name = `Shared company ${crypto.randomUUID().slice(0, 8)}`;
       // Review from the phone as well, but pay for exactly one registration.
       await phone.getByTestId('formation-name').fill(name);
-      await phone.getByTestId('formation-dual').click();
+      await phone.getByTestId('formation-add-signer').click();
       await phone.getByTestId('formation-cosigner').fill(owner);
+      await expect(phone.getByTestId('formation-board-donut')).toContainText('2 / 2');
       await expect(phone.getByTestId('formation-request')).toBeEnabled();
       await expect(phone.getByTestId('formation-submit')).toBeDisabled();
       await verifyCharter(phone, 'entity-formation');
@@ -334,7 +335,7 @@ test(
       ])).toEqual([390, 390, 0]);
       await mobileForm.screenshot({ path: testInfo.outputPath('dual-phone.png') });
       await page.getByTestId('formation-name').fill(name);
-      await page.getByTestId('formation-dual').click();
+      await page.getByTestId('formation-add-signer').click();
       const cosigner = page.getByTestId('formation-cosigner');
       const submit = page.getByTestId('formation-submit');
       const request = page.getByTestId('formation-request');
@@ -348,15 +349,14 @@ test(
       await expect(submit).toBeDisabled();
       await verifyCharter(page, 'entity-formation');
       const form = page.getByTestId('entity-formation');
-      await form.getByTestId('formation-advanced').click();
-      await expect(form.getByLabel('Director 1 address')).toHaveValue(owner);
-      await expect(form.getByLabel('Director 1 address')).not.toBeEditable();
+      await expect(form.getByTestId('formation-signer')).toHaveAttribute('data-signer-id', owner);
       await expect(form.getByLabel('Director 2 address')).toHaveValue(partner);
       await expect(form.getByLabel('Quorum threshold')).toHaveValue('2');
+      await expect(form.getByTestId('formation-board-donut')).toContainText('2 / 2');
       await form.getByLabel('Quorum threshold').fill('3');
       await expect(request).toHaveCount(0);
       await expect(submit).toBeDisabled();
-      await form.getByTestId('formation-dual').click();
+      await form.getByLabel('Quorum threshold').fill('2');
       await expect(cosigner).toHaveValue(partner);
 
       const join = mobileForm.getByTestId('board-join');

@@ -1,6 +1,7 @@
 import { createStructuredLogger } from '../../support/logger';
 
 const durabilityLog = createStructuredLogger('runtime.storage');
+let tmpFileSeq = 0;
 
 type StorageFileHandle = {
   writeFile(data: string, options?: { encoding?: BufferEncoding }): Promise<void>;
@@ -105,14 +106,15 @@ export const writeDurableFile = async (
 ): Promise<void> => {
   if (!body) throw new Error(`STORAGE_FILE_BODY_EMPTY:path=${targetPath}`);
   const fs = await import('fs/promises');
-  const tmpPath = `${targetPath}.tmp`;
+  const tmpPath = `${targetPath}.${process.pid}.${++tmpFileSeq}.tmp`;
   let file: StorageFileHandle;
   try {
-    file = await fs.open(tmpPath, 'w', 0o600) as StorageFileHandle;
+    file = await fs.open(tmpPath, 'wx', 0o600) as StorageFileHandle;
   } catch (error) {
     throw durabilityError('STORAGE_FILE_TMP_OPEN_FAILED', tmpPath, error);
   }
 
+  let renamed = false;
   try {
     try {
       await file.writeFile(body, { encoding: 'utf8' });
@@ -126,13 +128,18 @@ export const writeDurableFile = async (
       throw durabilityError('STORAGE_FILE_FSYNC_FAILED', tmpPath, error);
     }
     await options.onBoundary?.('after-file-sync');
-  } finally {
-    await file.close();
+  } catch (error) {
+    await file.close().catch(() => {});
+    await fs.unlink(tmpPath).catch(() => {});
+    throw error;
   }
+  await file.close();
 
   try {
     await fs.rename(tmpPath, targetPath);
+    renamed = true;
   } catch (error) {
+    if (!renamed) await fs.unlink(tmpPath).catch(() => {});
     throw durabilityError('STORAGE_FILE_RENAME_FAILED', targetPath, error);
   }
   await options.onBoundary?.('after-file-rename');

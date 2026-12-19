@@ -1,6 +1,9 @@
+import { getPerfMs } from '../../../support/time';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { evaluateStorageProgressDeadline } from './progress-deadline';
 import type { RuntimeStorageApiDeps } from '../runtime-storage-deps';
+
+const monotonicNowMs = (): number => Math.floor(getPerfMs());
 
 export type RuntimeProcessGlobal = {
   env?: Record<string, string | undefined>;
@@ -55,11 +58,12 @@ export const waitForRuntimeProcessingIdle = async (
   env: RuntimeReplica,
   timeoutMs = 5_000,
 ): Promise<boolean> => {
-  const startedAt = Date.now();
+  const startedAt = monotonicNowMs();
   while (true) {
     const pending = env.infrastructure?.processingPromise;
     if (!pending) return true;
-    const remaining = timeoutMs - (Date.now() - startedAt);
+    const elapsedMs = Math.max(0, monotonicNowMs() - startedAt);
+    const remaining = timeoutMs - elapsedMs;
     if (remaining <= 0) return false;
     const completed = await deps.waitForPromiseBeforeTimeout(
       pending,
@@ -75,7 +79,7 @@ export const withStorageWriteDeadline = async <T>(
 ): Promise<T> => {
   const timeoutMs = resolveStorageWriteTimeoutMs();
   const markRuntimeProgress = (step: string): void => {
-    env.activeProcessProgressAt = Date.now();
+    env.activeProcessProgressAt = monotonicNowMs();
     env.activeProcessProgressStep = `storage:${step}`;
   };
   if (timeoutMs <= 0) return await operation(markRuntimeProgress);
@@ -83,7 +87,8 @@ export const withStorageWriteDeadline = async <T>(
   return await new Promise<T>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let settled = false;
-    let lastProgressAtMs = Date.now();
+    let operationStillRunning = true;
+    let lastProgressAtMs = monotonicNowMs();
     let lastProgressStep = 'start';
 
     const clearTimer = (): void => {
@@ -96,13 +101,17 @@ export const withStorageWriteDeadline = async <T>(
         if (settled) return;
         let deadline: ReturnType<typeof evaluateStorageProgressDeadline>;
         try {
+          const nowMs = Math.max(lastProgressAtMs, monotonicNowMs());
           deadline = evaluateStorageProgressDeadline(
             lastProgressAtMs,
-            Date.now(),
+            nowMs,
             timeoutMs,
           );
         } catch (error) {
           settled = true;
+          if (operationStillRunning && error && typeof error === 'object') {
+            (error as { operationStillRunning?: boolean }).operationStillRunning = true;
+          }
           reject(error);
           return;
         }
@@ -124,7 +133,7 @@ export const withStorageWriteDeadline = async <T>(
     const markProgress = (step: string): void => {
       if (settled) return;
       markRuntimeProgress(step);
-      lastProgressAtMs = Date.now();
+      lastProgressAtMs = Math.max(lastProgressAtMs, monotonicNowMs());
       lastProgressStep = step;
       schedule(timeoutMs);
     };
@@ -134,12 +143,14 @@ export const withStorageWriteDeadline = async <T>(
       .then(() => operation(markProgress))
       .then(
         value => {
+          operationStillRunning = false;
           if (settled) return;
           settled = true;
           clearTimer();
           resolve(value);
         },
         (error: unknown) => {
+          operationStillRunning = false;
           if (settled) return;
           settled = true;
           clearTimer();

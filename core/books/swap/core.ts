@@ -191,6 +191,12 @@ const addOrder = (state: MutableBookState, input: Omit<BookOrderState, 'pageSequ
     seq: input.seq,
   });
   setBookPageTree(state, input.side, appended.tree);
+  if (appended.relocated) {
+    for (const moved of appended.relocated) {
+      const existing = getWritableBookOrder(state, moved.orderId);
+      if (existing) existing.pageSlot = moved.slot;
+    }
+  }
   state.orders.set(input.orderId, {
     ...input,
     pageSequence: appended.location.key.pageSequence,

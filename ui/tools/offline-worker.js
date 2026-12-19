@@ -10,7 +10,11 @@ addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(RELEASE);
   try {
     await cache.addAll(Object.entries(FILES).map(([name, digest]) =>
-      new Request(url(name), { integrity: `sha256-${digest}`, cache: 'no-cache' })));
+      new Request(url(name), {
+        integrity: `sha256-${digest}`,
+        // Content-hashed assets are immutable and verified by SRI; reuse warmXLN() cache hits.
+        cache: name.startsWith('assets/') ? 'force-cache' : 'no-cache',
+      })));
   } catch (error) {
     await caches.delete(RELEASE);
     throw error;

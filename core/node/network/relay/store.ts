@@ -36,6 +36,10 @@ import {
   jurisdictionGossipScopeIsFull,
   type JurisdictionGossipAnnouncement,
 } from '../../../protocol/gossip-announcement';
+import {
+  MAX_CLIENT_REPORTS,
+  type ClientReportRecord,
+} from './client-reports';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -124,6 +128,9 @@ export type RelayStore = {
   debugId: number;
   debugIdAllocator?: (() => number) | undefined;
   incidentSink?: ((incident: RelayDebugIncident) => void) | undefined;
+  clientReports: ClientReportRecord[];
+  clientReportSeq: number;
+  clientReportSink?: ((report: ClientReportRecord) => void) | undefined;
   wsCounter: number;
   activeHubEntityIds: string[];
 };
@@ -167,6 +174,9 @@ export type RelayStoreOptions = {
   initialIncidents?: Iterable<RelayDebugIncident>;
   debugIdAllocator?: () => number;
   incidentSink?: (incident: RelayDebugIncident) => void;
+  initialClientReports?: Iterable<ClientReportRecord>;
+  initialClientReportSeq?: number;
+  clientReportSink?: (report: ClientReportRecord) => void;
   officialFoundationSignerId?: string;
 };
 
@@ -202,9 +212,30 @@ export const createRelayStore = (serverId: string, options: RelayStoreOptions = 
     debugId,
     ...(options.debugIdAllocator ? { debugIdAllocator: options.debugIdAllocator } : {}),
     ...(options.incidentSink ? { incidentSink: options.incidentSink } : {}),
+    clientReports: Array.from(options.initialClientReports ?? []).slice(-MAX_CLIENT_REPORTS),
+    clientReportSeq: Math.max(0, Math.floor(Number(options.initialClientReportSeq ?? 0))),
+    ...(options.clientReportSink ? { clientReportSink: options.clientReportSink } : {}),
     wsCounter: 0,
     activeHubEntityIds: [],
   };
+};
+
+export const pushClientReport = (
+  store: RelayStore,
+  input: Omit<ClientReportRecord, 'id' | 'ts'> & { ts?: number },
+): ClientReportRecord => {
+  store.clientReportSeq += 1;
+  const record: ClientReportRecord = {
+    ...input,
+    id: store.clientReportSeq,
+    ts: typeof input.ts === 'number' && Number.isFinite(input.ts) ? Math.floor(input.ts) : Date.now(),
+  };
+  store.clientReports.push(record);
+  if (store.clientReports.length > MAX_CLIENT_REPORTS) {
+    store.clientReports.splice(0, store.clientReports.length - MAX_CLIENT_REPORTS);
+  }
+  store.clientReportSink?.(record);
+  return record;
 };
 
 // ---------------------------------------------------------------------------

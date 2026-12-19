@@ -3,7 +3,7 @@ import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityTx } from '../../../types/entity-tx';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
 import { signAccountFrame, verifyAccountSignature } from '../../../account/crypto';
-import { initJBatch } from '../../../jurisdiction/machine/batch';
+import { hasJBatchWork, initJBatch } from '../../../jurisdiction/machine/batch';
 import {
   advanceCertifiedBoardFinality,
   cacheCertifiedBoardNodes,
@@ -44,15 +44,29 @@ const fail = (code: string, detail = ''): never => {
 const hasEntries = (ledger: EntityState['outDebtsByToken']): boolean =>
   [...(ledger?.values() ?? [])].some((byId) => byId.size > 0);
 
+const hasActiveAccountLocksOrPulls = (state: EntityState): boolean => {
+  for (const account of state.accounts?.values() ?? []) {
+    if ((account.state?.locks?.size ?? 0) > 0 || (account.state?.pulls?.size ?? 0) > 0) return true;
+  }
+  return false;
+};
+
 /**
  * Local state an anchor start can never be admitted over (applyJHistoryAnchor
  * fails on it). The proposer drops a queued 'j_anchor' on it instead of
  * proposing a frame every validator must halt on; the Entity keeps full history.
  */
 export const getJAnchorLocalRefusal = (state: EntityState): string | null => {
+  if (!isSingleSignerEntity(state)) return 'SINGLE_SIGNER_ONLY';
+  if (state.config.jurisdiction?.registrationBlock !== undefined) return 'REGISTRATION_BLOCK_SET';
   if (state.jHistoryFinality) return 'FINALITY_EXISTS';
   if (hasEntries(state.outDebtsByToken) || hasEntries(state.inDebtsByToken)) return 'DEBT_PRESENT';
-  if (state.jBatchState?.sentBatch || state.jBatchState?.supersededBatches) return 'SENT_BATCH_PRESENT';
+  if (hasActiveAccountLocksOrPulls(state)) return 'ACCOUNT_LOCKS_OR_PULLS_PRESENT';
+  if (
+    state.jBatchState?.sentBatch ||
+    state.jBatchState?.supersededBatches ||
+    (state.jBatchState && hasJBatchWork(state.jBatchState))
+  ) return 'SENT_BATCH_PRESENT';
   if (state.entityRegistryActionState?.pending) return 'ACTION_PENDING';
   return null;
 };

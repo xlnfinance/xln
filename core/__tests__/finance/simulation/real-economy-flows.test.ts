@@ -142,7 +142,7 @@ describe('unified real financial economy simulation', () => {
           },
           {
             type: 'lendingApprove',
-            data: { borrowerEntityId: bob.id, tokenId: USDC, termId: '1h', maxPrincipal: 2_500n, expiresAt: termsExpiresAt },
+            data: { borrowerEntityId: bob.id, tokenId: USDC, termId: '1h', maxPrincipal: 2_600n, expiresAt: termsExpiresAt },
           },
         ]);
         const lendingPositionId = 'lend-0000000000000001';

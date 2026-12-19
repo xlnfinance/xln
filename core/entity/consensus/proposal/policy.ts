@@ -268,6 +268,20 @@ export const isSelfBoardAuthorityTransitionFrame = async (
   return finalTarget === configBoardHash;
 };
 
+export const isHandoverLeaderCertificateValid = (
+  env: EntityRuntimeContext,
+  authorityState: EntityState,
+  certificate: NonNullable<EntityFrame['leader']['certificate']>,
+): boolean =>
+  verifyEntityLeaderCertificate(env, authorityState, {
+    hash: certificate.preparedFrameHash ?? '',
+    leader: {
+      proposerSignerId: certificate.nextLeaderId,
+      view: certificate.toView,
+      certificate,
+    },
+  } as EntityFrame);
+
 export const validateProposedFrameLeader = (
   env: EntityRuntimeContext,
   state: EntityState,
@@ -275,14 +289,18 @@ export const validateProposedFrameLeader = (
 ): boolean => {
   const handoverConfig = getBoardHandoverFrameConfig(env, state, frame.txs);
   if (handoverConfig) {
+    if (!Number.isSafeInteger(frame.leader.view) || frame.leader.view < 0) return false;
     const handoverLeader = handoverConfig.validators[0];
-    if (
-      !handoverLeader ||
-      frame.leader.view !== 0 ||
-      frame.leader.certificate ||
-      frame.leader.relayCertificate ||
-      frame.leader.proposerSignerId.toLowerCase() !== handoverLeader.toLowerCase()
-    ) return false;
+    if (frame.leader.view === 0) {
+      if (
+        !handoverLeader ||
+        frame.leader.certificate ||
+        frame.leader.relayCertificate ||
+        frame.leader.proposerSignerId.toLowerCase() !== handoverLeader.toLowerCase()
+      ) return false;
+    } else if (!frame.leader.certificate && !frame.leader.relayCertificate) {
+      return false;
+    }
   }
   const authorityState = handoverConfig
     ? withBoardAuthority(state, handoverConfig, frame.height)

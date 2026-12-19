@@ -54,6 +54,9 @@ const assertOfferAuthorization = (offer: SwapNetAuthorizedOffer): void => {
   ) {
     rejectSwapNetAuthorization('SWAP_NET_AUTH_MIN_RECEIVE_INVALID');
   }
+  if (offer.maxFee + offer.minNetReceive > offer.wantAmount) {
+    rejectSwapNetAuthorization('SWAP_NET_AUTH_SUM_EXCEEDS_WANT');
+  }
 };
 
 export const deriveSwapNetAuthorization = (

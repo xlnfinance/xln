@@ -114,6 +114,12 @@ const replicaWakeIds = (replica: EntityReplica): { entityId: string; signerId: s
   return { entityId, signerId };
 };
 
+const isReplicaConsensusWakeReady = (replica: EntityReplica): boolean =>
+  isEntityActiveLeader(replica) &&
+  !replica.proposal &&
+  !replica.lockedFrame &&
+  entityJPrefixReadyForWake(replica);
+
 export const collectReplicaMempoolWakeInputs = (env: RuntimeReplica): ReplicaMempoolWakeInputs => {
   const entityInputs: EntityInput[] = [];
   const accountInputs: EntityInput[] = [];
@@ -121,7 +127,7 @@ export const collectReplicaMempoolWakeInputs = (env: RuntimeReplica): ReplicaMem
     const ids = replicaWakeIds(replica);
     if (!ids) continue;
     if (replicaNeedsWake(replica, false)) entityInputs.push({ ...ids, entityTxs: [] });
-    if (hasProposableAccount(env, replica.state) && replicaNeedsWake(replica, true)) {
+    if (isReplicaConsensusWakeReady(replica) && hasProposableAccount(env, replica.state)) {
       accountInputs.push({ ...ids, entityTxs: [] });
     }
   }

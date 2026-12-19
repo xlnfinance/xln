@@ -58,13 +58,35 @@ const gzipBytes = async (bytes: Uint8Array): Promise<Uint8Array | null> => {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 };
 
+const MAX_RECOVERY_BUNDLE_PLAINTEXT_BYTES = 256 * 1024 * 1024;
+const AES_GCM_IV_BYTES = 12;
+
 const gunzipBytes = async (bytes: Uint8Array): Promise<Uint8Array> => {
   const DecompressionStreamCtor = globalThis.DecompressionStream;
   if (typeof DecompressionStreamCtor !== 'function') {
     throw new Error('RECOVERY_BUNDLE_COMPRESSION_UNSUPPORTED: gzip');
   }
   const stream = new Blob([toOwnedArrayBuffer(bytes)]).stream().pipeThrough(new DecompressionStreamCtor('gzip'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_RECOVERY_BUNDLE_PLAINTEXT_BYTES) {
+      await reader.cancel();
+      throw new Error(`RECOVERY_BUNDLE_DECOMPRESSED_TOO_LARGE:${total}:${MAX_RECOVERY_BUNDLE_PLAINTEXT_BYTES}`);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 };
 
 const deriveTowerWatchSeedPayloadAesKeyBytes = (watchSeed: string): Uint8Array =>
@@ -130,10 +152,14 @@ export const decryptTowerPayloadWithWatchSeed = async (
   if (typeof parsed['iv'] !== 'string' || typeof parsed['ciphertext'] !== 'string') {
     throw new Error('TOWER_PAYLOAD_CIPHERTEXT_INVALID');
   }
+  const ivBytes = ethers.getBytes(parsed['iv']);
+  if (ivBytes.byteLength !== AES_GCM_IV_BYTES) {
+    throw new Error(`TOWER_PAYLOAD_IV_LENGTH_INVALID:${ivBytes.byteLength}`);
+  }
   const key = await importTowerWatchSeedPayloadAesKey(watchSeed);
   return decoder.decode(new Uint8Array(
     await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: toOwnedArrayBuffer(ethers.getBytes(parsed['iv'])) },
+      { name: 'AES-GCM', iv: toOwnedArrayBuffer(ivBytes) },
       key,
       toOwnedArrayBuffer(ethers.getBytes(parsed['ciphertext'])),
     ),
@@ -247,6 +273,7 @@ export const encryptRuntimeRecoveryBundle = async (
 export const decryptRuntimeRecoveryBundle = async (
   encrypted: EncryptedRuntimeRecoveryBundleV1,
   runtimeSeed: string,
+  options?: Readonly<{ expectedLookupKey?: string }>,
 ): Promise<RuntimeRecoveryBundleV1> => {
   if (!encrypted || encrypted.version !== 1) {
     throw new Error(`RECOVERY_BUNDLE_ENCRYPTED_VERSION_UNSUPPORTED: ${String(encrypted?.version ?? 'unknown')}`);
@@ -257,10 +284,14 @@ export const decryptRuntimeRecoveryBundle = async (
       `RECOVERY_BUNDLE_TRUSTED_RUNTIME_ID_MISMATCH:derived=${trustedRuntimeId}:encrypted=${encrypted.runtimeId}`,
     );
   }
+  const ivBytes = ethers.getBytes(encrypted.iv);
+  if (ivBytes.byteLength !== AES_GCM_IV_BYTES) {
+    throw new Error(`RECOVERY_BUNDLE_IV_LENGTH_INVALID:${ivBytes.byteLength}`);
+  }
   const key = await importAesKey(trustedRuntimeId, runtimeSeed);
   const encryptedPlaintext = new Uint8Array(
     await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: toOwnedArrayBuffer(ethers.getBytes(encrypted.iv)) },
+      { name: 'AES-GCM', iv: toOwnedArrayBuffer(ivBytes) },
       key,
       toOwnedArrayBuffer(ethers.getBytes(encrypted.ciphertext)),
     ),
@@ -274,7 +305,7 @@ export const decryptRuntimeRecoveryBundle = async (
   if (bundleHash !== encrypted.bundleHash) {
     throw new Error(`RECOVERY_BUNDLE_HASH_MISMATCH: expected=${encrypted.bundleHash} actual=${bundleHash}`);
   }
-  const lookupKey = deriveRuntimeRecoveryLookupKey(validated.runtimeId, runtimeSeed);
+  const lookupKey = options?.expectedLookupKey ?? deriveRuntimeRecoveryLookupKey(validated.runtimeId, runtimeSeed);
   if (lookupKey !== encrypted.lookupKey) {
     throw new Error(`RECOVERY_LOOKUP_KEY_MISMATCH: expected=${encrypted.lookupKey} actual=${lookupKey}`);
   }

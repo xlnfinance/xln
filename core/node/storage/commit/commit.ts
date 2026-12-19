@@ -81,7 +81,12 @@ class RuntimeFrameStorageError extends Error {
       cause,
     });
     this.name = 'RuntimeFrameStorageError';
-    this.operationStillRunning = cause instanceof RuntimeStorageWriteTimeoutError;
+    this.operationStillRunning =
+      cause instanceof RuntimeStorageWriteTimeoutError ||
+      (typeof cause === 'object' &&
+        cause !== null &&
+        'operationStillRunning' in cause &&
+        Boolean((cause as { operationStillRunning?: unknown }).operationStillRunning));
     if (cause instanceof Error && cause.stack && this.stack) {
       this.stack = `${this.stack}\nCaused by: ${cause.stack}`;
     }

@@ -16,8 +16,11 @@ const scalarNode = (value: null | boolean | number | bigint | string): RlpNode =
   if (value === null) return [textNode('null')];
   if (typeof value === 'boolean') return [textNode('bool'), value ? '0x01' : '0x00'];
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error(`ACCOUNT_STATE_RLP_NON_FINITE_NUMBER:${String(value)}`);
-    return [textNode('number'), textNode(String(value))];
+    if (!Number.isSafeInteger(value)) {
+      throw new Error(`ACCOUNT_STATE_RLP_NON_SAFE_INTEGER:${String(value)}`);
+    }
+    const normalized = value === 0 ? 0 : value;
+    return [textNode('number'), textNode(String(normalized))];
   }
   if (typeof value === 'bigint') {
     const magnitude = value < 0n ? -value : value;
@@ -33,6 +36,20 @@ const compareBytes = (left: Uint8Array, right: Uint8Array): number => {
     if (difference !== 0) return difference;
   }
   return left.byteLength - right.byteLength;
+};
+
+const assertNoDuplicateSortKeys = <T>(
+  entries: readonly T[],
+  getKey: (entry: T) => Uint8Array,
+  code: string,
+): void => {
+  for (let index = 1; index < entries.length; index += 1) {
+    const previous = entries[index - 1];
+    const current = entries[index];
+    if (previous !== undefined && current !== undefined && compareBytes(getKey(previous), getKey(current)) === 0) {
+      throw new Error(code);
+    }
+  }
 };
 
 const rlpLengthBytes = (length: number): Uint8Array => {
@@ -129,6 +146,7 @@ const canonicalRlpNode = (value: unknown): RlpNode => {
       };
     });
     entries.sort((left, right) => compareBytes(left.sortKey, right.sortKey));
+    assertNoDuplicateSortKeys(entries, entry => entry.sortKey, 'ACCOUNT_STATE_RLP_DUPLICATE_MAP_KEY');
     return [textNode('map'), ...entries.map(entry => entry.node)];
   }
   if (value instanceof Set) {
@@ -136,6 +154,7 @@ const canonicalRlpNode = (value: unknown): RlpNode => {
       const node = canonicalRlpNode(entry);
       return { node, sortKey: nodeSortKey(node) };
     }).sort((left, right) => compareBytes(left.sortKey, right.sortKey));
+    assertNoDuplicateSortKeys(entries, entry => entry.sortKey, 'ACCOUNT_STATE_RLP_DUPLICATE_SET_ENTRY');
     return [textNode('set'), ...entries.map(entry => entry.node)];
   }
   if (typeof value === 'object' && value !== null) {
@@ -262,10 +281,14 @@ const writeAccountStateValue = (w: RlpWriter, value: unknown): void => {
     case 'boolean':
       w.list(() => { w.bytes(TYPE_TAGS.bool); w.payload(value ? RLP_BYTE_1 : RLP_BYTE_0); });
       return;
-    case 'number':
-      if (!Number.isFinite(value)) throw new Error(`ACCOUNT_STATE_RLP_NON_FINITE_NUMBER:${String(value)}`);
-      w.list(() => { w.bytes(TYPE_TAGS.number); w.bytes(encodeText(String(value))); });
+    case 'number': {
+      if (!Number.isSafeInteger(value)) {
+        throw new Error(`ACCOUNT_STATE_RLP_NON_SAFE_INTEGER:${String(value)}`);
+      }
+      const normalized = value === 0 ? 0 : value;
+      w.list(() => { w.bytes(TYPE_TAGS.number); w.bytes(encodeText(String(normalized))); });
       return;
+    }
     case 'bigint':
       w.list(() => {
         w.bytes(TYPE_TAGS.bigint);
@@ -291,6 +314,7 @@ const writeAccountStateValue = (w: RlpWriter, value: unknown): void => {
   if (value instanceof Map) {
     const entries = Array.from(value.entries(), ([key, entry]) => ({ encodedKey: encodeStandalone(key), entry }))
       .sort((left, right) => compareBytes(left.encodedKey, right.encodedKey));
+    assertNoDuplicateSortKeys(entries, entry => entry.encodedKey, 'ACCOUNT_STATE_RLP_DUPLICATE_MAP_KEY');
     w.list(() => {
       w.bytes(TYPE_TAGS.map);
       for (const { encodedKey, entry } of entries) {
@@ -301,6 +325,7 @@ const writeAccountStateValue = (w: RlpWriter, value: unknown): void => {
   }
   if (value instanceof Set) {
     const entries = Array.from(value.values(), encodeStandalone).sort(compareBytes);
+    assertNoDuplicateSortKeys(entries, entry => entry, 'ACCOUNT_STATE_RLP_DUPLICATE_SET_ENTRY');
     w.list(() => {
       w.bytes(TYPE_TAGS.set);
       for (const entry of entries) w.bytes(entry);

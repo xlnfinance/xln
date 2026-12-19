@@ -71,6 +71,7 @@ type Simulation = {
   state: DraftBatchReserveSimulation;
   deficitOrigins: Map<number, DeficitOrigin>;
   forgivenessQueues: Map<number, DebtQueue>;
+  incompleteDebtTokens: Set<number>;
 };
 
 const readAmount = (source: Map<number, bigint> | null | undefined, tokenId: number): bigint =>
@@ -137,13 +138,15 @@ function spendableReserve(
   return reserve > debt ? reserve - debt : 0n;
 }
 
-/** Only a signed forgiveness needs individual slots. A sampled ledger cannot prove a full FIFO. */
-function indexForgivenessQueues(
+/** Index full FIFO queues whenever a ledger is supplied so DEBT_ENFORCEMENT_CHUNK
+ * applies uniformly, not only to tokens with forgiveness ops. Incomplete samples
+ * cannot prove a full FIFO clearing, so they block implicit flash overdraws. */
+function indexDebtQueues(
   entityId: string,
   settlements: JBatch['settlements'],
   totals: Map<number, bigint>,
   ledger: OutgoingDebts | undefined,
-): Map<number, DebtQueue> {
+): { queues: Map<number, DebtQueue>; incomplete: Set<number> } {
   const firstReferences = new Map<number, number>();
   for (const settlement of settlements) {
     for (const ref of settlement.forgiveDebts) {
@@ -153,20 +156,26 @@ function indexForgivenessQueues(
     }
   }
   const queues = new Map<number, DebtQueue>();
-  for (const [tokenId, firstForgiveness] of firstReferences) {
+  const incomplete = new Set<number>();
+  if (!ledger) return { queues, incomplete };
+  const tokenIds = new Set<number>([...firstReferences.keys(), ...totals.keys()]);
+  for (const tokenId of tokenIds) {
+    const firstForgiveness = firstReferences.get(tokenId) ?? Infinity;
     const slots = new Map<number, OutgoingDebt>();
     let head = Infinity;
     let total = 0n;
-    for (const debt of ledger?.get(tokenId)?.values() ?? []) {
+    for (const debt of ledger.get(tokenId)?.values() ?? []) {
       if (debt.status !== 'open' || debt.tokenId !== tokenId || debt.debtor !== entityId) continue;
       if (slots.has(debt.currentDebtIndex) || debt.remainingAmount <= 0n) continue;
       slots.set(debt.currentDebtIndex, debt);
       head = Math.min(head, debt.currentDebtIndex);
       total += debt.remainingAmount;
     }
-    if (total === totals.get(tokenId)) queues.set(tokenId, { head, slots, firstForgiveness });
+    const expected = totals.get(tokenId) ?? 0n;
+    if (total === expected) queues.set(tokenId, { head, slots, firstForgiveness });
+    else if (expected > 0n) incomplete.add(tokenId);
   }
-  return queues;
+  return { queues, incomplete };
 }
 
 // Court.enforceDebts consumes up to Depository.DEBT_ENFORCEMENT_CHUNK slots, including holes.
@@ -193,7 +202,13 @@ function sweepOutgoingDebt(simulation: Simulation, tokenId: number): DebtSweep {
   const reserve = readAmount(reservesByToken, tokenId);
   const debt = readAmount(outgoingDebtByToken, tokenId);
   const queue = simulation.forgivenessQueues.get(tokenId);
-  const paid = queue ? sweepQueue(queue, reserve) : reserve < debt ? reserve : debt;
+  // Incomplete ledger samples cannot prove a full FIFO clearing in one chunk;
+  // leave remainingDebt intact so implicit flash overdraws stay blocked.
+  const paid = queue
+    ? sweepQueue(queue, reserve)
+    : simulation.incompleteDebtTokens.has(tokenId)
+      ? 0n
+      : reserve < debt ? reserve : debt;
   writeAmount(reservesByToken, tokenId, reserve - paid);
   writeAmount(outgoingDebtByToken, tokenId, debt - paid);
   return {
@@ -322,7 +337,7 @@ function finalizeImplicitFlash(simulation: Simulation): void {
     if (!origin) throw new Error(`DRAFT_BATCH_DEFICIT_WITHOUT_ORIGIN:${tokenId}`);
     const { opType, opIndex, requiredAmount, ...sweep } = origin;
     pushRevertIssue(state.issues, sweep, tokenId, opType, opIndex, requiredAmount, deficit);
-    return;
+    continue;
   }
 }
 
@@ -365,9 +380,11 @@ export function simulateDraftBatchReserveAvailability(
     issues: state.issues, reservesByToken: startingReserves, outgoingDebtByToken: startingDebts, deficitByToken: new Map(),
   });
   const entityId = toEntityId(entityIdInput);
+  const { queues, incomplete } = indexDebtQueues(entityId, batch.settlements, startingDebts, outgoingDebts);
   const simulation: Simulation = {
     state, deficitOrigins: new Map(),
-    forgivenessQueues: indexForgivenessQueues(entityId, batch.settlements, startingDebts, outgoingDebts),
+    forgivenessQueues: queues,
+    incompleteDebtTokens: incomplete,
   };
   const settlementDebtSweeps = new Map<number, DebtSweep>();
 
@@ -379,15 +396,14 @@ export function simulateDraftBatchReserveAvailability(
     if (!spendOrRecordRevert(simulation, op.tokenId, op.amount, 'reserveToReserve', index)) continue;
     if (toEntityId(op.receivingEntity) === entityId) creditInitiator(state, op.tokenId, op.amount);
   }
-  if (simulation.forgivenessQueues.size) {
-    const caps = new Map<number, bigint>();
-    for (const [tokenId, queue] of simulation.forgivenessQueues) {
-      // An extra R2R either retires the signed slot or must leave all outstanding debt covered.
-      const retiresReference = queue.firstForgiveness < queue.head + DEBT_ENFORCEMENT_CHUNK;
-      caps.set(tokenId, retiresReference ? 0n : spendableReserve(state.reservesByToken, state.outgoingDebtByToken, tokenId));
-    }
-    state.reserveToReserveCaps = caps;
+  const caps = new Map<number, bigint>();
+  for (const [tokenId, queue] of simulation.forgivenessQueues) {
+    if (queue.firstForgiveness === Infinity) continue;
+    // An extra R2R either retires the signed slot or must leave all outstanding debt covered.
+    const retiresReference = queue.firstForgiveness < queue.head + DEBT_ENFORCEMENT_CHUNK;
+    caps.set(tokenId, retiresReference ? 0n : spendableReserve(state.reservesByToken, state.outgoingDebtByToken, tokenId));
   }
+  if (caps.size) state.reserveToReserveCaps = caps;
   for (const op of batch.collateralToReserve) creditInitiator(state, op.tokenId, op.amount);
 
   // R2R can retire a referenced slot. All signed forgiveness then precedes

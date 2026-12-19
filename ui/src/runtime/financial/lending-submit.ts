@@ -1,3 +1,4 @@
+import { withPerfWatchdog } from '../perf-watchdog';
 import type { AccountState, EntityTx } from '@xln/core/node/api/public/runtime-module';
 import type { CreditRequest } from '@xln/core/node/orchestrator/credit-officer/proof';
 import type { RuntimeAdapter } from '@xln/core/node/api/runtime-adapter/types';
@@ -198,6 +199,13 @@ function verifyLiveAccountAndMetadata(
 
 /** Captures the owning adapter/domain synchronously before awaits so a Runtime switch never misroutes a loan or deposit. */
 export async function submitLendingOrder(
+  params: LendingSubmitParams,
+  deps: LendingSubmitDeps,
+): Promise<{ tx: EntityTx; amount: bigint }> {
+  return withPerfWatchdog(`lending_${params.side}`, () => runSubmitLendingOrder(params, deps));
+}
+
+async function runSubmitLendingOrder(
   params: LendingSubmitParams,
   deps: LendingSubmitDeps,
 ): Promise<{ tx: EntityTx; amount: bigint }> {

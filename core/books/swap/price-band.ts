@@ -4,8 +4,9 @@ export const deriveSameOrderbookPriceBandBounds = (
   anchor: bigint,
 ): Readonly<{ minAllowed: bigint; maxAllowed: bigint }> => {
   if (anchor <= 0n) throw new Error('ORDERBOOK_PRICE_BAND_ANCHOR_INVALID');
-  const offset = (anchor * BigInt(SWAP_CONSTANTS.PRICE_REJECT_BPS)) / BigInt(SWAP_CONSTANTS.BPS_BASE);
-  return { minAllowed: anchor - offset, maxAllowed: anchor + offset };
+  const rawOffset = (anchor * BigInt(SWAP_CONSTANTS.PRICE_REJECT_BPS)) / BigInt(SWAP_CONSTANTS.BPS_BASE);
+  const offset = rawOffset === 0n ? 1n : rawOffset;
+  return { minAllowed: anchor > offset ? anchor - offset : 1n, maxAllowed: anchor + offset };
 };
 
 /** Canonical market anchor; the Entity alone adds its committed policy for an empty book. */

@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App, { type WalletPresentation } from './App';
 import { installBrowserErrorTelemetry } from '@xln/frontend/lib/debug/browser-telemetry';
-import { getAdapter } from './runtime/adapter';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/app.css';
@@ -18,20 +17,32 @@ export function mountWallet(shell: string, presentation?: WalletPresentation, ba
   document.documentElement.dataset['walletShell'] = shell;
 
   installBrowserErrorTelemetry(() => {
-    const adapter = getAdapter();
-    return adapter?.mode === 'remote' && adapter.authLevel === 'admin';
+    const protocol = window.location.protocol;
+    return protocol === 'http:' || protocol === 'https:';
   });
 
   const root = document.getElementById('root');
   if (!root) throw new Error('UI_ROOT_MISSING');
 
   // Account proofs live only in this browser: ask it not to evict them, and keep the page that can
-  // use them, so the owner can leave even when nobody serves this address any more.
+  // use them, so the owner can leave even when nobody serves this address any more. Defer registration
+  // until after first load so it never competes with warmXLN() or Opening a wallet for bandwidth.
   if (import.meta.env.PROD && 'serviceWorker' in navigator && window.location.protocol !== 'chrome-extension:') {
     void navigator.storage.persist();
-    navigator.serviceWorker
-      .register(`${import.meta.env.BASE_URL}offline-worker.js`)
-      .catch(error => console.error('[xln] this wallet has no offline copy', error));
+    const registerOfflineCopy = () => {
+      navigator.serviceWorker
+        .register(`${import.meta.env.BASE_URL}offline-worker.js`)
+        .catch(error => console.error('[xln] this wallet has no offline copy', error));
+    };
+    const scheduleOfflineCopy = () => {
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(registerOfflineCopy, { timeout: 10_000 });
+      } else {
+        window.setTimeout(registerOfflineCopy, 8_000);
+      }
+    };
+    if (document.readyState === 'complete') window.setTimeout(scheduleOfflineCopy, 8_000);
+    else window.addEventListener('load', () => window.setTimeout(scheduleOfflineCopy, 8_000), { once: true });
   }
 
   createRoot(root).render(

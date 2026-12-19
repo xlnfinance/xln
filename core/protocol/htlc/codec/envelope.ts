@@ -182,25 +182,29 @@ export async function createOnionEnvelopes(
   // MEDIUM-8: Detect loops (duplicate entities in route)
   // Allow exactly one special case for privacy routes:
   // - sender === recipient (self-pay), with unique intermediate hops.
-  const uniqueEntities = new Set(route);
-  const isSelfRoute = route[0] === route[route.length - 1];
+  const normalizedRoute = route.map(entity => entity.toLowerCase());
+  const uniqueEntities = new Set(normalizedRoute);
+  const isSelfRoute = normalizedRoute[0] === normalizedRoute[normalizedRoute.length - 1];
   if (isSelfRoute) {
-    const intermediates = route.slice(1, -1);
+    const intermediates = normalizedRoute.slice(1, -1);
     if (intermediates.length < 2) {
       throw new Error('Self-pay route must include at least 2 intermediate entities');
     }
     const uniqueIntermediates = new Set(intermediates);
-    const expectedUnique = route.length - 1; // all unique except sender repeated at end
+    const expectedUnique = normalizedRoute.length - 1; // all unique except sender repeated at end
     const hasOnlyAllowedRepeat = uniqueEntities.size === expectedUnique;
     const hasDuplicateIntermediates = uniqueIntermediates.size !== intermediates.length;
     if (!hasOnlyAllowedRepeat || hasDuplicateIntermediates) {
       throw new Error(`Route contains invalid self-loop duplicates`);
     }
-  } else if (uniqueEntities.size !== route.length) {
-    throw new Error(`Route contains loops: ${route.length} entities but only ${uniqueEntities.size} unique`);
+  } else if (uniqueEntities.size !== normalizedRoute.length) {
+    throw new Error(`Route contains loops: ${normalizedRoute.length} entities but only ${uniqueEntities.size} unique`);
   }
   if (!entityEncryptionPublicKeys || !hopAccountDomains || !hopForwardAmounts || !binding || !ephemeralPrivateKeyAt) {
     throw new Error('Onion envelope encryption requires Entity keys, aligned Account domains, amounts, lock binding, and proposer entropy');
+  }
+  if (!Number.isSafeInteger(binding.revealBeforeHeight) || binding.revealBeforeHeight <= 0 || binding.timelock <= 0n) {
+    throw new Error('HTLC_ENVELOPE_BINDING_DEADLINE_INVALID');
   }
   if (hopAccountDomains.length !== route.length - 1) throw new Error('HTLC_ACCOUNT_DOMAIN_COUNT_MISMATCH');
 

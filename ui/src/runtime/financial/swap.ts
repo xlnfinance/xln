@@ -1,4 +1,5 @@
 import { sendRuntimeInput } from '../commands';
+import { withPerfWatchdog } from '../perf-watchdog';
 import type { RuntimeAdapter } from '@xln/core/node/api/runtime-adapter/types';
 import type {
 	AccountReplica,
@@ -200,22 +201,27 @@ async function submitCrossIntent(route: CrossJurisdictionSwapRoute, waitForTarge
 }
 
 export async function submitSwapPlan(plan: SwapCommandPlan): Promise<void> {
-	if (plan.mode === 'same') {
-		await sendRuntimeInput(plan.runtimeInput);
-		return;
-	}
-	if (plan.targetSetupInput) {
-		const env = getEmbeddedEnv();
-		if (!env) throw new Error('SWAP_TARGET_SETUP_REQUIRES_EMBEDDED_RUNTIME');
-		const xln = await getXLN();
-		const targets = plan.targetSetupInput.entityInputs.flatMap(input =>
-			(input.entityTxs ?? []).flatMap(tx => (tx.type === 'openAccount' ? [tx.data.targetEntityId] : [])),
-		);
-		await prepareAccountRoutes(xln, env, targets);
-		if (getEmbeddedEnv() !== env) throw new Error('Wallet changed. Reopen the swap form.');
-		await sendRuntimeInput(plan.targetSetupInput);
-	}
-	await submitCrossIntent(plan.crossJurisdictionIntent, plan.targetSetupInput !== null);
+	return withPerfWatchdog(`swap_${plan.mode}`, async mark => {
+		if (plan.mode === 'same') {
+			mark('sendSameJ');
+			await sendRuntimeInput(plan.runtimeInput);
+			return;
+		}
+		if (plan.targetSetupInput) {
+			mark('targetSetup');
+			const env = getEmbeddedEnv();
+			if (!env) throw new Error('SWAP_TARGET_SETUP_REQUIRES_EMBEDDED_RUNTIME');
+			const xln = await getXLN();
+			const targets = plan.targetSetupInput.entityInputs.flatMap(input =>
+				(input.entityTxs ?? []).flatMap(tx => (tx.type === 'openAccount' ? [tx.data.targetEntityId] : [])),
+			);
+			await prepareAccountRoutes(xln, env, targets);
+			if (getEmbeddedEnv() !== env) throw new Error('Wallet changed. Reopen the swap form.');
+			await sendRuntimeInput(plan.targetSetupInput);
+		}
+		mark('submitCrossIntent');
+		await submitCrossIntent(plan.crossJurisdictionIntent, plan.targetSetupInput !== null);
+	});
 }
 
 /**

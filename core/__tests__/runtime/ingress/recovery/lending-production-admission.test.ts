@@ -39,7 +39,7 @@ const commands: EntityTx[] = [
       borrowerEntityId: peer,
       tokenId: 1,
       termId: '1h',
-      maxPrincipal: 2_500n,
+      maxPrincipal: 2_600n,
       expiresAt: 10_000_000,
     },
   },

@@ -12,6 +12,7 @@ import { assertRuntimeActivityViewEmpty, resetRuntimeActivityViewAtFloor } from 
 import { validateRuntimeRecording } from './recording';
 import { assertRuntimeRecoveryBundleAuthenticity } from './index';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../../account/crypto';
+import { clearRuntimeFrameEvents } from '../../../../runtime/observability/env-events';
 import type { RuntimeRecording } from './types';
 
 type RuntimeModule = typeof import('../../../../runtime');
@@ -63,10 +64,20 @@ const registerArchiveSigners = (recording: RuntimeRecording, seed: string): void
 const persistVerifiedFrame = async (
   deps: RecoveryArchiveImportDeps, stage: RuntimeReplica, frame: PersistedFrameJournal,
 ): Promise<void> => {
-  await deps.replayRecoveryFrameJournals(stage, [frame]);
+  await deps.replayRecoveryFrameJournals(stage, [frame], {
+    verify: true,
+    preserveFrameStateForSave: true,
+  });
   // The replay guard has been released. This is the ordinary writer, with
-  // original accepted input, verified outputs and signed Entity contexts.
-  const saved = await deps.saveEnvToDB(stage, frame.runtimeInput, frame.runtimeOutputs, frame.entityContexts ?? new Map());
+  // original accepted input, verified outputs, preserved overlay marks/logs,
+  // and signed Entity contexts.
+  let saved: Awaited<ReturnType<RecoveryArchiveImportDeps['saveEnvToDB']>>;
+  try {
+    saved = await deps.saveEnvToDB(stage, frame.runtimeInput, frame.runtimeOutputs, frame.entityContexts ?? new Map());
+  } finally {
+    clearRuntimeFrameEvents(stage);
+    if (stage.infrastructure) stage.infrastructure.currentStorageOverlayMarks = new Map();
+  }
   if (saved.staleWriterStopped) throw new Error('RECOVERY_IMPORT_STAGE_WRITER_STOPPED');
   const stored = await deps.readPersistedFrameJournal(stage, frame.height);
   for (const key of ['replicaMetaDigest', 'postStateHash', 'runtimeOutputsDigest', 'runtimeOutputCount'] as const) {

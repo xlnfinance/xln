@@ -116,6 +116,8 @@ export function broadcastHardResetRequest(): void {
   postChannelMessage({ type: 'hard-reset', tabId, timestamp });
 }
 
+const ACTIVE_TAB_TAKEOVER_TIMEOUT_MS = 8_000;
+
 const acquireWebLock = async (tabId: string): Promise<void> => {
   if (!navigator.locks?.request) throw new Error('ACTIVE_TAB_WEB_LOCKS_UNAVAILABLE');
   let resolveAcquired!: () => void;
@@ -125,8 +127,16 @@ const acquireWebLock = async (tabId: string): Promise<void> => {
     rejectAcquired = reject;
   });
   let acquiredLock = false;
+  let timedOut = false;
+  const timeoutTimer = window.setTimeout(() => {
+    if (acquiredLock) return;
+    timedOut = true;
+    rejectAcquired(new Error('ACTIVE_TAB_LOCK_TAKEOVER_TIMEOUT'));
+  }, ACTIVE_TAB_TAKEOVER_TIMEOUT_MS);
   void navigator.locks.request(ACTIVE_TAB_WEB_LOCK_NAME, { mode: 'exclusive' }, async (lock) => {
     if (!lock) throw new Error('ACTIVE_TAB_WEB_LOCK_MISSING');
+    window.clearTimeout(timeoutTimer);
+    if (timedOut) return;
     acquiredLock = true;
     ownsWebLock = true;
     clearInactiveTabStandby();
@@ -137,8 +147,9 @@ const acquireWebLock = async (tabId: string): Promise<void> => {
       releaseHeldLock = resolve;
     });
   }).catch((error) => {
-    if (!acquiredLock) rejectAcquired(error);
-    else failAsync(error);
+    window.clearTimeout(timeoutTimer);
+    if (!acquiredLock && !timedOut) rejectAcquired(error);
+    else if (acquiredLock) failAsync(error);
   });
   await acquired;
 };

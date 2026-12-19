@@ -108,13 +108,43 @@ export const applyImportJurisdictionIntent = (
   }
   const requestHash = buildJurisdictionImportRequestHash(request);
   const importId = requestHash;
+  const requestedDepository = request.contracts?.depository
+    ? normalizeJurisdictionImportAddress(request.contracts.depository, 'DEPOSITORY')
+    : undefined;
+  if (requestedDepository) {
+    for (const [name, replica] of env.state.jReplicas.entries()) {
+      if (Number(replica.chainId) !== request.chainId) continue;
+      const rawDepository = replica.contracts?.depository;
+      if (!rawDepository) continue;
+      const existingDepository = normalizeJurisdictionImportAddress(rawDepository, 'EXISTING_DEPOSITORY');
+      if (existingDepository === requestedDepository) {
+        throw new Error(
+          `IMPORT_J_WATCHER_IDENTITY_CONFLICT:${request.name}:${name}:` +
+          `${request.chainId}:${requestedDepository}`,
+        );
+      }
+    }
+  }
   env.infrastructure ??= {};
   env.infrastructure.pendingJurisdictionImports ??= new Map();
   const nameKey = jurisdictionNameKey(request.name);
   for (const pending of env.infrastructure.pendingJurisdictionImports.values()) {
-    if (jurisdictionNameKey(pending.request.name) !== nameKey) continue;
-    if (pending.importId === importId && pending.requestHash === requestHash) return;
-    throw new Error(`IMPORT_J_PENDING_CONFLICT:${request.name}`);
+    if (jurisdictionNameKey(pending.request.name) === nameKey) {
+      if (pending.importId === importId && pending.requestHash === requestHash) return;
+      throw new Error(`IMPORT_J_PENDING_CONFLICT:${request.name}`);
+    }
+    if (requestedDepository && pending.request.chainId === request.chainId && pending.request.contracts?.depository) {
+      const pendingDepository = normalizeJurisdictionImportAddress(
+        pending.request.contracts.depository,
+        'PENDING_DEPOSITORY',
+      );
+      if (pendingDepository === requestedDepository) {
+        throw new Error(
+          `IMPORT_J_WATCHER_IDENTITY_CONFLICT:${request.name}:${pending.request.name}:` +
+          `${request.chainId}:${requestedDepository}`,
+        );
+      }
+    }
   }
   env.infrastructure.pendingJurisdictionImports.set(importId, {
     importId,
@@ -283,6 +313,7 @@ export const applyCompleteImportJurisdiction = (
 const resolveInitialBlockNumber = async (
   adapter: JAdapter,
   request: JurisdictionImportRequest,
+  watcherConfirmationDepth: number,
 ): Promise<bigint> => {
   if (!request.startAtCurrentBlock) {
     if (request.rpcs.length === 0) return 0n;
@@ -299,7 +330,10 @@ const resolveInitialBlockNumber = async (
   if (!Number.isSafeInteger(current) || current < 0) {
     throw new Error(`IMPORT_J_CURRENT_BLOCK_INVALID:${request.name}:${String(current)}`);
   }
-  return BigInt(current);
+  if (!Number.isSafeInteger(watcherConfirmationDepth) || watcherConfirmationDepth < 0) {
+    throw new Error(`IMPORT_J_WATCHER_CONFIRMATION_DEPTH_INVALID:${request.name}:${String(watcherConfirmationDepth)}`);
+  }
+  return BigInt(Math.max(0, current - watcherConfirmationDepth));
 };
 
 const assertAdapterAddresses = (
@@ -424,7 +458,7 @@ const buildPreparedJurisdictionImportResult = async (
     ticker: request.ticker,
     rpcs: [...request.rpcs],
     ...(request.blockTimeMs ? { blockTimeMs: request.blockTimeMs } : {}),
-    blockNumber: (await resolveInitialBlockNumber(adapter, request)).toString(),
+    blockNumber: (await resolveInitialBlockNumber(adapter, request, watcherConfirmationDepth)).toString(),
     stateRoot: stateRootBytes ? ethers.hexlify(stateRootBytes) : null,
     watcherConfirmationDepth,
     ...(adapter.mode === 'tron' ? { watcherReceiptCommitment: 'tron-rpc-attested' as const } : {}),

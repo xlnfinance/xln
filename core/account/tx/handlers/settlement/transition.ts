@@ -231,13 +231,24 @@ const planWorkspaceHoldAdd = (
   planned: SettlementDeltaPlan,
 ): void => {
   const { diffs } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
-  for (const plan of holdPlan(diffs)) {
+  const plans = holdPlan(diffs);
+  for (let i = 0; i < diffs.length; i++) {
+    const diff = diffs[i]!;
+    const plan = plans[i]!;
     if (plan.left === 0n && plan.right === 0n) continue;
     const delta = deltaForPlan(draft, planned, plan.tokenId, 'add');
-    if (plan.left > deriveDelta(delta, true).outCapacity) {
+    const leftView = deriveDelta(delta, true);
+    const rightView = deriveDelta(delta, false);
+    if (diff.collateralDiff < 0n && plan.left > leftView.outCollateral) {
+      throw new Error(`SETTLEMENT_HOLD_COLLATERAL:left:token=${plan.tokenId}`);
+    }
+    if (diff.collateralDiff < 0n && plan.right > rightView.outCollateral) {
+      throw new Error(`SETTLEMENT_HOLD_COLLATERAL:right:token=${plan.tokenId}`);
+    }
+    if (plan.left > leftView.outCapacity) {
       throw new Error(`SETTLEMENT_HOLD_CAPACITY:left:token=${plan.tokenId}`);
     }
-    if (plan.right > deriveDelta(delta, false).outCapacity) {
+    if (plan.right > rightView.outCapacity) {
       throw new Error(`SETTLEMENT_HOLD_CAPACITY:right:token=${plan.tokenId}`);
     }
     const leftError = addHold(delta, 'left', plan.left);
@@ -640,7 +651,7 @@ const buildUpsertWorkspace = (
     }
   } else {
     if (!current) throw new Error('SETTLEMENT_WORKSPACE_PREVIOUS_MISSING');
-    if (current.leftHanko || current.rightHanko) throw new Error('SETTLEMENT_WORKSPACE_SIGNED_UPDATE_FORBIDDEN');
+    if (!isUnsignedSettlementWorkspace(current)) throw new Error('SETTLEMENT_WORKSPACE_SIGNED_UPDATE_FORBIDDEN');
     if (current.revision + 1 !== transition.revision) {
       throw new Error(`SETTLEMENT_WORKSPACE_NON_CONTIGUOUS_VERSION:${current.revision}:${transition.revision}`);
     }

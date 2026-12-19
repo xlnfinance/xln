@@ -577,6 +577,8 @@ export interface EntityReplica {
   bftRound?: EntityBftRoundState;
   /** Highest verified PrepareQC locked by this validator for the current height (RAM-only). */
   lockedQC?: EntityBftQC;
+  /** Verified PrepareQC received before its matching proposal body arrived (RAM-only). */
+  pendingPrepareQC?: EntityBftQC;
   /** Irreversible CommitQC certifying the active height while Hanko shares finish (RAM-only). */
   commitQC?: EntityBftQC;
   /** Per-(height, view, phase) signed vote fence preventing cross-branch equivocation (RAM-only). */

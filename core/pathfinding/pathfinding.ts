@@ -54,6 +54,7 @@ export class PathFinder {
     // them until the complete route is checked; bound total search work.
     const MAX_PATHFINDER_POPS = 4_096;
     let pops = 0;
+    const bestCostByNodeHops = new Map<string, bigint>();
 
     // Priority queue: [cost, node, path, totalFee]
     const queue: QueueEntry[] = [
@@ -87,6 +88,9 @@ export class PathFinder {
         continue;
       }
 
+      // Non-hub entities may originate or receive payments, never transit them.
+      if (current.node !== source && this.graph.nonHubNodes?.has(current.node)) continue;
+
       // Respect the HTLC hop ceiling so pathfinding never emits un-admittable >MAX_HOPS routes.
       if (current.path.length > HTLC.MAX_HOPS) continue;
 
@@ -108,25 +112,36 @@ export class PathFinder {
         // Recipient principal is a lower bound for every edge. Exact fees are
         // checked on the completed route, on the Account that actually locks them.
         if (!(current.node === source && fundingAccountId) && amount > edge.capacity) continue;
-        const prefix = this.buildRoute([...current.path, edge.to], amount, tokenId);
+        const nextPath = [...current.path, edge.to];
+        const prefix = this.buildRoute(nextPath, amount, tokenId);
         if (!prefix) continue;
         const newTotalFee = prefix.totalFee;
+        const nextHops = nextPath.length - 1;
+        const score = newTotalFee * 16n + BigInt(nextHops);
+        const stateKey = `${edge.to}:${nextHops}`;
+        const bestScore = bestCostByNodeHops.get(stateKey);
+        if (bestScore !== undefined && score > bestScore && maxRoutes === 1) continue;
+        if (bestScore === undefined || score < bestScore) {
+          if (this.capacityFits(prefix, tokenId, Boolean(fundingAccountId))) {
+            bestCostByNodeHops.set(stateKey, score);
+          }
+        }
 
-        // Add to queue with updated cost
+        // Add to queue with updated cost (micro hop tie-breaker favors fewer hops)
         queue.push({
-          cost: newTotalFee, // Use total fee as cost
+          cost: score,
           node: edge.to,
-          path: [...current.path, edge.to],
+          path: nextPath,
           totalFee: newTotalFee,
         });
       }
     }
 
-    // Sort routes by total fee
+    // Sort routes by total fee, then fewer hops
     return routes.sort((a, b) => {
       if (a.totalFee < b.totalFee) return -1;
       if (a.totalFee > b.totalFee) return 1;
-      return 0;
+      return a.hops.length - b.hops.length;
     });
   }
 

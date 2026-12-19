@@ -5,21 +5,20 @@
   color: var(--ink);
 }
 .formation > summary .chip { margin-left: 8px; }
-.formation-layout, .formation-fields, .formation-preview, .formation-result {
+.formation-stack, .formation-outcome, .formation-result, .formation-board-panel {
   display: grid;
   min-width: 0;
   gap: 14px;
   align-content: start;
   overflow-wrap: anywhere;
 }
-.formation-layout {
+.formation-stack {
   margin: 14px 0 0;
   padding: 0;
   border: 0;
-  grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
 }
 .formation-result { margin-top: 14px; justify-items: start; }
-.formation-network, .formation-summary {
+.formation-network, .formation-summary, .formation-panel-head, .formation-footer {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -28,36 +27,137 @@
   font-size: 13px;
 }
 .formation-network select.input { width: auto; max-width: 100%; }
-.formation-fields .field, .formation .note { margin: 0; }
-.formation-choices {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.formation-choices button {
-  display: grid;
-  gap: 6px;
-  align-content: start;
-  text-align: left;
-  border: 1px solid var(--line-2);
-  background: var(--surface-2);
-  border-radius: 14px;
-  padding: 14px 12px;
-  color: var(--ink);
-}
-.formation-choices span { font-size: 12px; color: var(--ink-2); }
-.formation [aria-pressed='true'] {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: var(--accent-dim);
-}
-.formation-preview {
-  padding: 18px;
+.formation-stack .field, .formation .note { margin: 0; }
+.formation-panel-head .field-label { margin: 0; font-weight: 600; font-size: 13px; color: var(--ink); }
+
+.formation-board-panel {
+  padding: 16px;
   border-radius: 16px;
   background: var(--surface-2);
   border: 1px solid var(--line);
 }
-.formation-preview > h3 { margin: 0; font-size: 21px; }
+.formation-seat-list { display: grid; gap: 8px; }
+.formation-seat-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px 34px;
+  gap: 8px;
+  align-items: center;
+}
+.formation-self-seat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--surface-1, var(--bg));
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.formation-you-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-weight: 650;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+.formation-weight-input {
+  width: 76px;
+  text-align: right;
+  padding: 9px 10px;
+}
+.formation-remove-btn {
+  padding: 0;
+  width: 34px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+}
+.formation-controls-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.formation-quorum-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.formation-threshold-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.formation-preset-chips { display: inline-flex; gap: 6px; }
+
+.formation-outcome {
+  padding: 18px;
+  border-radius: 18px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.quorum-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--surface-1, var(--bg));
+  border: 1px solid var(--line);
+}
+.quorum-visual {
+  position: relative;
+  width: 156px;
+  height: 156px;
+  flex-shrink: 0;
+  margin-inline: auto;
+}
+.quorum-svg { width: 100%; height: 100%; display: block; }
+.quorum-track { fill: none; stroke: var(--line); stroke-width: 12; }
+.quorum-outer-track { fill: none; stroke: var(--line); stroke-width: 3.5; opacity: 0.45; }
+.quorum-origin-tick { stroke: var(--ink-2); stroke-width: 1.5; opacity: 0.6; }
+.quorum-majority-arc { stroke: var(--ink); }
+.quorum-threshold-tick { stroke: var(--ink); stroke-width: 2.5; stroke-linecap: round; }
+.quorum-center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+.quorum-center strong { font-size: 24px; line-height: 1.1; color: var(--ink); letter-spacing: -0.02em; }
+.quorum-center span { font-size: 11px; color: var(--ink-2); margin-top: 2px; }
+
+.quorum-legend { display: grid; gap: 10px; flex: 1; min-width: 180px; }
+.quorum-headline { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.quorum-pills { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.quorum-pills li {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+.quorum-dot { width: 10px; height: 10px; border-radius: 999px; }
+.quorum-label { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quorum-weight { color: var(--ink-2); font-size: 12px; }
+
 .formation-charter {
   padding: 14px 0;
   border-block: 1px solid var(--line);
@@ -67,8 +167,8 @@
 .formation-charter dd { margin: 4px 0 0; font-weight: 650; }
 .formation-charter h3.caps { margin-bottom: 8px; }
 .formation > .note { margin: 12px 0; }
-.formation .board-invite { margin-block: 14px; }
-.charter-guide { margin-top: 12px; font-size: 13px; line-height: 1.5; }
+.formation .board-invite { margin-block: 10px; }
+.charter-guide { margin-top: 10px; font-size: 13px; line-height: 1.5; }
 .charter-guide ul { padding-inline-start: 18px; margin-bottom: 0; }
 .charter-guide li + li { margin-top: 6px; }
 .charter-guide summary, .board-invite summary { color: var(--accent); cursor: pointer; font-size: 14px; }
@@ -77,7 +177,7 @@
 .board-transfer img { width: min(100%, 340px); height: auto; border-radius: 10px; margin-inline: auto; }
 .board-review .hash, .board-invite .hash { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 .board-review textarea, .board-invite textarea { min-width: 0; font-size: 12px; }
-.formation-preview > .st-dispute { color: var(--ink); border-left: 3px solid var(--debt); padding-left: 10px; }
+.formation-outcome > .st-dispute { color: var(--ink); border-left: 3px solid var(--debt); padding-left: 10px; }
 
 .organization { overflow-wrap: anywhere; }
 .organization h2 { margin: 10px 0; font-size: 24px; }

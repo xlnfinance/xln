@@ -39,10 +39,17 @@ export const buildReserveAnchorRoot = (
   reserves: ReadonlyMap<string, ReadonlyMap<number, bigint>>,
 ): string => {
   if (tokenCount < 1n) raisePrefixedError('RESERVE_ANCHOR', 'TOKEN_COUNT_INVALID', tokenCount.toString());
-  const entities = [...reserves.keys()].map(entityKey).sort();
-  if (new Set(entities).size !== entities.length) raisePrefixedError('RESERVE_ANCHOR', 'ENTITY_DUPLICATE');
+  const normalizedReserves = new Map<string, ReadonlyMap<number, bigint>>();
+  for (const [rawEntityId, entityReserves] of reserves) {
+    const normalizedId = entityKey(rawEntityId);
+    if (normalizedReserves.has(normalizedId)) {
+      raisePrefixedError('RESERVE_ANCHOR', 'ENTITY_DUPLICATE', normalizedId);
+    }
+    normalizedReserves.set(normalizedId, entityReserves);
+  }
+  const entities = [...normalizedReserves.keys()].sort();
   const leaves = entities.map(entityId => {
-    const balances = [...projectNonZeroReserves(reserves.get(entityId) ?? raisePrefixedError('RESERVE_ANCHOR', 'ENTITY_MISSING', entityId))]
+    const balances = [...projectNonZeroReserves(normalizedReserves.get(entityId) ?? raisePrefixedError('RESERVE_ANCHOR', 'ENTITY_MISSING', entityId))]
       .sort(([left], [right]) => left - right);
     for (const [tokenId] of balances) {
       if (BigInt(tokenId) >= tokenCount) raisePrefixedError('RESERVE_ANCHOR', 'TOKEN_UNLISTED', `${entityId}:${tokenId}:${tokenCount.toString()}`);

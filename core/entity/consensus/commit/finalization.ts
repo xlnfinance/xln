@@ -343,6 +343,7 @@ export const finalizeCommitNotification = async (
   delete workingReplica.lockedFrame;
   delete workingReplica.bftRound;
   delete workingReplica.lockedQC;
+  delete workingReplica.pendingPrepareQC;
   delete workingReplica.commitQC;
   if (workingReplica.bftVotedViews && workingReplica.state.height >= workingReplica.bftVotedViews.height) {
     delete workingReplica.bftVotedViews;

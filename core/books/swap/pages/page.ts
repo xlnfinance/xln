@@ -268,13 +268,53 @@ const appendToPage = (
   };
 };
 
+const compactPageForAppend = (
+  page: BookPricePage,
+  entry: BookPricePageEntry,
+): Readonly<{ page: BookPricePage; slot: number; relocated: ReadonlyArray<{ orderId: string; slot: number }> }> => {
+  const slots = Array<BookPricePageEntry | null>(BOOK_PRICE_PAGE_CAPACITY).fill(null);
+  const relocated: Array<{ orderId: string; slot: number }> = [];
+  let cursor = 0;
+  for (let oldSlot = page.headSlot; oldSlot < page.nextSlot; oldSlot += 1) {
+    const live = page.slots[oldSlot];
+    if (live === null || live === undefined) continue;
+    slots[cursor] = live;
+    if (cursor !== oldSlot) relocated.push({ orderId: live.orderId, slot: cursor });
+    cursor += 1;
+  }
+  slots[cursor] = entry;
+  return {
+    slot: cursor,
+    relocated,
+    page: {
+      headSlot: 0,
+      nextSlot: cursor + 1,
+      liveCount: cursor + 1,
+      totalQtyLots: page.totalQtyLots + entry.qtyLots,
+      slots,
+    },
+  };
+};
+
 export const appendBookPricePageOrder = (
   tree: BookPricePageTree,
   priceTicks: bigint,
   entry: BookPricePageEntry,
-): Readonly<{ tree: BookPricePageTree; location: BookPricePageLocation }> => {
+): Readonly<{
+  tree: BookPricePageTree;
+  location: BookPricePageLocation;
+  relocated?: ReadonlyArray<{ orderId: string; slot: number }>;
+}> => {
   requireEntry(entry);
   const tail = tree.lastEntryWithPrefix(encodeBookPricePrefix(priceTicks));
+  if (tail && tail[1].nextSlot === BOOK_PRICE_PAGE_CAPACITY && tail[1].liveCount <= 8) {
+    const compacted = compactPageForAppend(tail[1], entry);
+    return {
+      tree: tree.updated(tail[0], compacted.page),
+      location: { key: tail[0], slot: compacted.slot },
+      relocated: compacted.relocated,
+    };
+  }
   const sequence = tail?.[1].nextSlot === BOOK_PRICE_PAGE_CAPACITY
     ? tail[0].pageSequence + 1
     : tail?.[0].pageSequence ?? 0;

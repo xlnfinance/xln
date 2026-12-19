@@ -848,7 +848,8 @@ const server = Bun.serve({
     if (!session || !store.runtimeId(session.userId)) return json({ error: 'LOGIN_REQUIRED' }, { status: 401 });
     if (req.method === 'GET' && (pathname === '/api/me' || pathname === '/api/session'))
       return json(buildDashboardPayload(session));
-    if (req.method === 'GET' && pathname === '/api/incoming') return incomingStream(req, store, session);
+    if (req.method === 'GET' && pathname === '/api/incoming')
+      return incomingStream(req, store, session, incomingShutdown.signal);
     if (req.method === 'GET' && pathname === '/api/payout' && payouts) {
       try {
         return json(payouts.status(session.userId, url.searchParams.get('id')));
@@ -896,8 +897,11 @@ const server = Bun.serve({
   },
 });
 
+const incomingShutdown = new AbortController();
+
 const shutdown = async (): Promise<void> => {
   stopping = true;
+  incomingShutdown.abort();
   const stopped = server.stop(false);
   if (syncTimer) clearTimeout(syncTimer);
   if (resumeTimer) clearTimeout(resumeTimer);

@@ -285,14 +285,17 @@ export function buildMoveTxs(self: string, intent: MoveIntent, mode: MoveMode): 
 }
 
 export async function submitMove(entityId: string, signerId: string, intent: MoveIntent, mode: MoveMode): Promise<void> {
-	if (isExternalTransferMoveRoute(intent.from, intent.to)) {
-		if (mode === 'draft') throw new Error('DIRECT_JURISDICTION_TRANSFER_NO_DRAFT');
-		const jadapter = await hostedJAdapter(entityId, signerId);
-		await jadapter.transferErc20(await signerPrivateKey(signerId), intent.tokenAddress, intent.externalRecipient, intent.amount);
-		return;
-	}
-	const { sendEntityTxs } = await import('../tx');
-	await sendEntityTxs(entityId, signerId, buildMoveTxs(entityId, intent, mode));
+	const { withPerfWatchdog } = await import('../perf-watchdog');
+	return withPerfWatchdog(`move_${intent.from}_to_${intent.to}`, async () => {
+		if (isExternalTransferMoveRoute(intent.from, intent.to)) {
+			if (mode === 'draft') throw new Error('DIRECT_JURISDICTION_TRANSFER_NO_DRAFT');
+			const jadapter = await hostedJAdapter(entityId, signerId);
+			await jadapter.transferErc20(await signerPrivateKey(signerId), intent.tokenAddress, intent.externalRecipient, intent.amount);
+			return;
+		}
+		const { sendEntityTxs } = await import('../tx');
+		await sendEntityTxs(entityId, signerId, buildMoveTxs(entityId, intent, mode));
+	});
 }
 
 export { isExternalTransferMoveRoute, routeRequiresExplicitExternalAllowance };

@@ -202,6 +202,9 @@ const challengeToWireObject = (challenge: MppChallenge): MppJsonRecord => {
   for (const key of ['description', 'digest', 'expires', 'opaque'] as const) {
     if (normalized[key] !== undefined) record[key] = normalized[key];
   }
+  if (normalized.extensions) {
+    for (const [key, value] of Object.entries(normalized.extensions)) record[key] = value;
+  }
   return record;
 };
 
@@ -218,10 +221,18 @@ const challengeFromUnknown = (value: unknown, context: string): MppChallenge => 
     const optionalValue = value[key];
     if (optionalValue !== undefined) challenge[key] = optionalValue as string;
   }
+  const extensions: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (!FORBIDDEN_EXTENSION_KEYS.has(key)) extensions[key] = entry as string;
+  }
+  if (Object.keys(extensions).length > 0) challenge.extensions = extensions;
   return validateChallenge(challenge);
 };
 
+const CTL_BYTE_RE = /[\x00-\x1f\x7f]/;
+
 const quoteAuthValue = (value: string): string => {
+  if (CTL_BYTE_RE.test(value)) throw new Error('MPP_AUTH_PARAM_VALUE_INVALID');
   if (HTTP_TOKEN_RE.test(value)) return value;
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 };

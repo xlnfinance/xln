@@ -30,6 +30,7 @@ import {
   type RelayStore,
 } from '../network/relay/store';
 import { openRelayIncidentJournal } from '../network/relay/incident-journal';
+import { openClientReportJournal } from '../network/relay/client-reports';
 import type { RelayRouterConfig } from '../network/relay/router';
 import { closeRelayClientsForReset } from '../network/relay/reset';
 import { canonicalizeRuntimeWsAudience } from '../network/p2p/ws-protocol';
@@ -238,6 +239,10 @@ const debugIncidentJournalPath = String(
   process.env['XLN_DEBUG_INCIDENT_JOURNAL_PATH'] || `${args.dbRoot}.debug-incidents.jsonl`,
 ).trim();
 const debugIncidentJournal = openRelayIncidentJournal(debugIncidentJournalPath);
+const clientReportJournalPath = String(
+  process.env['XLN_CLIENT_REPORTS_PATH'] || join(controlPlaneDir, 'client-reports.jsonl'),
+).trim();
+const clientReportJournal = openClientReportJournal(clientReportJournalPath);
 const managedRuntimeLeases = createManagedRuntimeLeaseManager({
   controlPlaneDir,
   ownerId: orchestratorOwnerId,
@@ -259,6 +264,9 @@ const relayStore: RelayStore = createRelayStore('mesh-relay', {
   initialIncidents: debugIncidentJournal.incidents,
   debugIdAllocator: () => debugIncidentJournal.allocateDebugId(),
   incidentSink: incident => debugIncidentJournal.record(incident),
+  initialClientReports: clientReportJournal.initialReports,
+  initialClientReportSeq: clientReportJournal.lastId,
+  clientReportSink: report => clientReportJournal.record(report),
 });
 const syncManagedRuntimeSecurityTelemetry = createManagedRuntimeSecurityTelemetrySync(relayStore);
 registerStructuredLogSink((entry) => {
