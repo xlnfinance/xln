@@ -678,7 +678,7 @@ const isPreviousBoardGraceAllowed = (
     )
   );
 
-export async function verifyHankoForHash(
+export function verifyHankoForHashSync(
   hankoBytes: HankoString,
   hash: string,
   expectedEntityId: string,
@@ -715,7 +715,7 @@ export async function verifyHankoForHash(
     /** Parent Entity clock paired with `certifiedBoardRecord`. */
     observerTimestamp?: number;
   },
-): Promise<{ valid: boolean; entityId: string | null; usedPreviousBoard?: boolean }> {
+): { valid: boolean; entityId: string | null; usedPreviousBoard?: boolean } {
   countOp('hanko.verifyHankoForHash');
   try {
     const expectedTarget = encodeQuorumEntityId(expectedEntityId);
@@ -818,6 +818,37 @@ export async function verifyHankoForHash(
       error instanceof Error ? error.message : String(error),
       error,
     );
+  }
+}
+
+export async function verifyHankoForHash(
+  hankoBytes: HankoString,
+  hash: string,
+  expectedEntityId: string,
+  env?: EntityRuntimeContext,
+  authority?: Parameters<typeof verifyHankoForHashSync>[4],
+): Promise<{ valid: boolean; entityId: string | null; usedPreviousBoard?: boolean }> {
+  return verifyHankoForHashSync(hankoBytes, hash, expectedEntityId, env, authority);
+}
+
+/** Non-throwing peer Hanko check for ancestor transport replay admission. */
+export function isValidPeerHankoForHashSync(
+  hankoBytes: HankoString,
+  hash: string,
+  expectedEntityId: string,
+  env?: EntityRuntimeContext,
+  observerState?: EntityState,
+): boolean {
+  if (typeof hankoBytes !== 'string' || hankoBytes.length === 0 || !ethers.isHexString(hash, 32)) return false;
+  try {
+    const verified = verifyHankoForHashSync(hankoBytes, hash, expectedEntityId, env, {
+      ...(observerState ? { observerState } : {}),
+      ...(observerState?.config?.jurisdiction ? { jurisdiction: observerState.config.jurisdiction } : {}),
+      allowPreviousBoard: true,
+    });
+    return verified.valid && verified.entityId?.toLowerCase() === expectedEntityId.toLowerCase();
+  } catch {
+    return false;
   }
 }
 

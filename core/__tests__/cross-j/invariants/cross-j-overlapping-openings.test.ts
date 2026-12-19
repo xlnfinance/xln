@@ -14,7 +14,9 @@ import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonica
 import { encodeBuffer } from '../../../node/storage/codec/codec';
 import { deriveEntityEncryptionPrivateKey } from '../../../runtime/registration/entity-creation/crypto';
 import { signRuntimeEntityInputsEnvelope } from '../../../runtime/admit/entity-input-envelope-auth';
-import { validateInboundP2PEntityInputsEnvelope } from '../../../runtime/delivery/topology/entity-routing';
+import { validateInboundP2PEntityInputsEnvelope, selectMatchedCrossJAccountInputPairs } from '../../../runtime/delivery/topology/entity-routing';
+import { computeFrameHash } from '../../../account/consensus/frame/hash';
+import { signEntityHashes } from '../../../hanko/signing';
 import { dispatchEntityOutputs } from '../../../runtime/delivery/dispatch';
 import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
 import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
@@ -622,4 +624,354 @@ test('a close pair repeated without its bundled ACK is answered once', async () 
   expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
   expect(uncommitted(hub, user)).toEqual([]);
   expect(incidentCount(hub, user)).toEqual([0, 0]);
+});
+
+const captureOpeningPair = async () => {
+  const sides = setup(0, AMOUNT, ['first']);
+  const { hub, user } = sides;
+  const wire = createWire(hub.env, user.env);
+  const lane = (from: RuntimeReplica, to: RuntimeReplica) => wire.lanes.find(l => l.from === from && l.to === to)!;
+  await wire.run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
+  while (await wire.deliver(lane(hub.env, hub.env)));
+  const outbound = lane(hub.env, user.env);
+  const envelopes = dispatch(outbound);
+  const pair = envelopes.find(e => e.atomicCrossJurisdictionPair?.phase === 'proposal')!;
+  const openingInputs = receive(outbound, pair);
+  await wire.run(user.env, [...envelopes.filter(e => e !== pair).flatMap(e => receive(outbound, e)), ...openingInputs]);
+  await wire.settle();
+  return { ...sides, ...wire, outbound, inbound: lane(user.env, hub.env), openingInputs };
+};
+
+const replayWithNextSourceFrame = (inputs: readonly RoutedEntityInput[]): RoutedEntityInput[] =>
+  inputs.map(input => {
+    const copy = structuredClone(input);
+    copy.sourceRuntimeFrame = {
+      height: (input.sourceRuntimeFrame?.height ?? 0) + 10,
+      timestamp: (input.sourceRuntimeFrame?.timestamp ?? START) + 10,
+    };
+    return copy;
+  });
+
+const resignHubProposal = async (
+  hub: ReturnType<typeof setup>['hub'],
+  input: RoutedEntityInput,
+): Promise<void> => {
+  for (const tx of input.entityTxs ?? []) {
+    if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
+    const hubEntityId = tx.data.fromEntityId;
+    const hubSignerId = hubEntityId === hub.source.id ? hub.source.signer : hub.target.signer;
+    tx.data.proposal.frame.stateHash = computeFrameHash(tx.data.proposal.frame);
+    const [hanko] = await signEntityHashes(hub.env, hubEntityId, hubSignerId, [tx.data.proposal.frame.stateHash]);
+    tx.data.proposal.frameHanko = hanko!;
+  }
+};
+
+const userAccountHeight = (user: ReturnType<typeof setup>['user'], leg: 'source' | 'target') =>
+  [...user.env.state.eReplicas.values()]
+    .find(r => r.entityId === user[leg].id)!.state.accounts.values().next().value!.currentHeight;
+
+// Delayed transport duplicate after both user legs committed and closed past the opening height.
+test('an already-committed opening pair replayed after both legs advanced raises no incident', async () => {
+  const { hub, user, run, settle, openingInputs, inbound } = await captureOpeningPair();
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  const replayed = replayWithNextSourceFrame(openingInputs);
+  const selected = selectMatchedCrossJAccountInputPairs(user.env, replayed);
+  expect(selected.rejectedLegs).toEqual([]);
+  expect(selected.inputs.map(input => input.atomicCrossJurisdictionPair)).toEqual([undefined, undefined]);
+  const inboundBefore = inbound.queue.length;
+  await run(user.env, replayed);
+  expect(inbound.queue.length).toBe(inboundBefore);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(uncommitted(hub, user)).toEqual([]);
+  expect(incidentCount(hub, user)).toEqual([0, 0]);
+});
+
+// Real mixed ('ancestor', 'current') duplicate: only user.source advanced past opening height; user.target stays at height 1.
+test('an already-committed opening pair replayed after one leg advanced raises no incident', async () => {
+  const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
+  const openHeight = userAccountHeight(user, 'target');
+  await run(user.env, [{ entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id)] }]);
+  await settle();
+  expect(userAccountHeight(user, 'source')).toBeGreaterThan(openHeight);
+  expect(userAccountHeight(user, 'target')).toBe(openHeight);
+  expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
+  const replayed = replayWithNextSourceFrame(openingInputs);
+  const selected = selectMatchedCrossJAccountInputPairs(user.env, replayed);
+  expect(selected.rejectedLegs).toEqual([]);
+  expect(selected.inputs.map(input => input.atomicCrossJurisdictionPair)).toEqual([undefined, undefined]);
+  await run(user.env, replayed);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual(Array(4).fill(['first']));
+  expect(uncommitted(hub, user)).toEqual([]);
+  expect(incidentCount(hub, user)).toEqual([0, 0]);
+});
+
+// Delayed transport duplicate of a close proposal pair after both user legs advanced past the close height.
+test('an already-committed close pair replayed after both legs advanced does not throw or alarm', async () => {
+  const { hub, user, run, settle, outbound, inbound } = await closeInFlight(async () => []);
+  const envelopes = dispatch(outbound);
+  const pair = envelopes.find(e => e.atomicCrossJurisdictionPair?.phase === 'proposal')!;
+  const closeInputs = receive(outbound, pair);
+  await run(user.env, [...envelopes.filter(e => e !== pair).flatMap(e => receive(outbound, e)), ...closeInputs]);
+  await settle();
+  await run(user.env, [
+    { entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id, AMOUNT + 10n)] },
+    { entityId: user.target.id, signerId: user.target.signer, entityTxs: [extendCredit(hub.target.id, AMOUNT + 10n)] },
+  ]);
+  await settle();
+  const replayed = replayWithNextSourceFrame(closeInputs);
+  const selected = selectMatchedCrossJAccountInputPairs(user.env, replayed);
+  expect(selected.rejectedLegs).toEqual([]);
+  expect(selected.inputs.map(input => input.atomicCrossJurisdictionPair)).toEqual([undefined, undefined]);
+  const inboundBefore = inbound.queue.length;
+  await run(user.env, replayed);
+  expect(inbound.queue.length).toBe(inboundBefore);
+  await settle();
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(uncommitted(hub, user)).toEqual([]);
+  expect(incidentCount(hub, user)).toEqual([0, 0]);
+});
+
+// Adversarial control: a never-committed proposal stamped with height < currentFrame.height must still be rejected.
+test('a forged uncommitted opening pair at an ancestor height still raises a structural mismatch incident', async () => {
+  const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
+  await settle();
+  const forgedRouteHash = `0x${'ab'.repeat(32)}`;
+  const forgedFullHash = `0x${'cd'.repeat(32)}`;
+  const forgedPartialRoot = `0x${'ef'.repeat(32)}`;
+  const forgedPairKey = `proposal\u0000open\u0000forged-never-committed\u0000${forgedRouteHash}\u0001open\u0000forged-never-committed\u0000${forgedRouteHash}`;
+  const forged = await Promise.all(replayWithNextSourceFrame(openingInputs).map(async input => {
+    const copy = structuredClone(input);
+    copy.atomicCrossJurisdictionPair = { phase: 'proposal', pairKey: forgedPairKey };
+    for (const tx of copy.entityTxs ?? []) {
+      if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
+      for (const accountTx of tx.data.proposal.frame.accountTxs) {
+        if (accountTx.type === 'cross_pull_lock' && accountTx.data.crossJurisdiction) {
+          accountTx.data.fullHash = forgedFullHash;
+          accountTx.data.partialRoot = forgedPartialRoot;
+          accountTx.data.crossJurisdiction.orderId = 'forged-never-committed';
+          accountTx.data.crossJurisdiction.routeHash = forgedRouteHash;
+          if (accountTx.data.crossJurisdictionRoute) {
+            accountTx.data.crossJurisdictionRoute.orderId = 'forged-never-committed';
+            accountTx.data.crossJurisdictionRoute.routeHash = forgedRouteHash;
+            if (accountTx.data.crossJurisdictionRoute.sourcePull) {
+              accountTx.data.crossJurisdictionRoute.sourcePull.fullHash = forgedFullHash;
+              accountTx.data.crossJurisdictionRoute.sourcePull.partialRoot = forgedPartialRoot;
+            }
+            if (accountTx.data.crossJurisdictionRoute.targetPull) {
+              accountTx.data.crossJurisdictionRoute.targetPull.fullHash = forgedFullHash;
+              accountTx.data.crossJurisdictionRoute.targetPull.partialRoot = forgedPartialRoot;
+            }
+          }
+        }
+        if (accountTx.type === 'swap_offer' && accountTx.data.crossJurisdiction) {
+          accountTx.data.crossJurisdiction.orderId = 'forged-never-committed';
+          accountTx.data.crossJurisdiction.routeHash = forgedRouteHash;
+        }
+      }
+    }
+    await resignHubProposal(hub, copy);
+    return copy;
+  }));
+  await run(user.env, forged);
+  expect(user.env.infrastructure?.securityIncidents?.size ?? 0).toBe(1);
+  const incident = [...user.env.infrastructure!.securityIncidents!.values()][0];
+  expect(incident?.code).toBe('CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH');
+  expect(incident?.summary).toContain('opening-authorization-absent');
+  expect(committedPulls(user)).toEqual([[], []]);
+});
+
+// Per-field adversarial control (opening): real committed orderId/routeHash with mutated pull amount.
+test('a replayed ancestor opening pair with a mutated amount still raises a structural mismatch incident', async () => {
+  const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
+  await settle();
+  const tampered = await Promise.all(replayWithNextSourceFrame(openingInputs).map(async (input, index) => {
+    if (index !== 0) return input;
+    const copy = structuredClone(input);
+    for (const tx of copy.entityTxs ?? []) {
+      if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
+      for (const accountTx of tx.data.proposal.frame.accountTxs) {
+        if (accountTx.type === 'cross_pull_lock') accountTx.data.amount += 1n;
+      }
+    }
+    await resignHubProposal(hub, copy);
+    return copy;
+  }));
+  await run(user.env, tampered);
+  expect(user.env.infrastructure?.securityIncidents?.size ?? 0).toBe(1);
+  expect([...user.env.infrastructure!.securityIncidents!.values()][0]?.code)
+    .toBe('CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH');
+  expect(committedPulls(user)).toEqual([[], []]);
+});
+
+// Per-field adversarial control (close): real committed orderId/routeHash with mutated close proof fillRatio.
+test('a replayed ancestor close pair with a mutated close proof still raises a structural mismatch incident', async () => {
+  const { hub, user, run, settle, outbound } = await closeInFlight(async () => []);
+  const envelopes = dispatch(outbound);
+  const pair = envelopes.find(e => e.atomicCrossJurisdictionPair?.phase === 'proposal')!;
+  const closeInputs = receive(outbound, pair);
+  await run(user.env, [...envelopes.filter(e => e !== pair).flatMap(e => receive(outbound, e)), ...closeInputs]);
+  await settle();
+  await run(user.env, [
+    { entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id, AMOUNT + 10n)] },
+    { entityId: user.target.id, signerId: user.target.signer, entityTxs: [extendCredit(hub.target.id, AMOUNT + 10n)] },
+  ]);
+  await settle();
+  const tampered = await Promise.all(replayWithNextSourceFrame(closeInputs).map(async (input, index) => {
+    if (index !== 0) return input;
+    const copy = structuredClone(input);
+    for (const tx of copy.entityTxs ?? []) {
+      if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
+      for (const accountTx of tx.data.proposal.frame.accountTxs) {
+        if (accountTx.type === 'cross_pull_close') accountTx.data.proof.fillRatio += 1;
+      }
+    }
+    await resignHubProposal(hub, copy);
+    return copy;
+  }));
+  await run(user.env, tampered);
+  expect(user.env.infrastructure?.securityIncidents?.size ?? 0).toBe(1);
+  expect([...user.env.infrastructure!.securityIncidents!.values()][0]?.code)
+    .toBe('CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH');
+  expect(committedPulls(user)).toEqual([[], []]);
+});
+
+// Cryptographic adversarial control: valid committed tx subset wrapped in a bad Hanko signature.
+test('a replayed ancestor opening pair with a tampered frameHanko still raises a structural mismatch incident', async () => {
+  const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
+  await settle();
+  const tampered = replayWithNextSourceFrame(openingInputs).map((input, index) => {
+    if (index !== 1) return input;
+    const copy = structuredClone(input);
+    for (const tx of copy.entityTxs ?? []) {
+      if (tx.type === 'accountInput' && tx.data.kind === 'ack_frame' && tx.data.proposal.frameHanko) {
+        const raw = tx.data.proposal.frameHanko;
+        tx.data.proposal.frameHanko = `${raw.slice(0, -2)}${raw.endsWith('00') ? '11' : '00'}`;
+      }
+    }
+    return copy;
+  });
+  await run(user.env, tampered);
+  expect(incidentCount(hub, user)).toEqual([0, 1]);
+  expect([...user.env.infrastructure!.securityIncidents!.values()][0]?.code)
+    .toBe('CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH');
+});
+
+// Cryptographic adversarial control: valid signed fake stateHash mismatches recomputed Merkle frame hash.
+test('a replayed ancestor opening pair with a tampered stateHash still raises a structural mismatch incident', async () => {
+  const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
+  await settle();
+  const fakeHash = `0x${'22'.repeat(32)}`;
+  const [fakeHanko] = await signEntityHashes(hub.env, hub.target.id, hub.target.signer, [fakeHash]);
+  const tampered = replayWithNextSourceFrame(openingInputs).map((input, index) => {
+    if (index !== 1) return input;
+    const copy = structuredClone(input);
+    for (const tx of copy.entityTxs ?? []) {
+      if (tx.type === 'accountInput' && tx.data.kind === 'ack_frame') {
+        tx.data.proposal.frame.stateHash = fakeHash;
+        tx.data.proposal.frameHanko = fakeHanko!;
+      }
+    }
+    return copy;
+  });
+  await run(user.env, tampered);
+  expect(incidentCount(hub, user)).toEqual([0, 1]);
+  expect([...user.env.infrastructure!.securityIncidents!.values()][0]?.code)
+    .toBe('CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH');
+});
+
+// Bundled ACK guard: an ancestor proposal carrying a non-predecessor ACK (height >= proposal.frame.height) must never be stripped.
+test('a replayed ancestor opening pair carrying a live bundled ACK still raises a structural mismatch incident', async () => {
+  const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
+  await settle();
+  const tampered = replayWithNextSourceFrame(openingInputs).map((input, index) => {
+    if (index !== 0) return input;
+    const copy = structuredClone(input);
+    for (const tx of copy.entityTxs ?? []) {
+      if (tx.type === 'accountInput' && tx.data.kind === 'ack_frame') {
+        tx.data.ack = {
+          height: tx.data.proposal.frame.height,
+          frameHash: tx.data.proposal.frame.stateHash,
+          frameHanko: tx.data.proposal.frameHanko!,
+        };
+      }
+    }
+    return copy;
+  });
+  await run(user.env, tampered);
+  expect(incidentCount(hub, user)).toEqual([0, 1]);
+  expect([...user.env.infrastructure!.securityIncidents!.values()][0]?.code)
+    .toBe('CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH');
+});
+
+// Exact-height ('current', 'current') replays keep their atomicCrossJurisdictionPair marker intact.
+test('an exact-height committed opening replay retains its atomic marker', async () => {
+  const { user, openingInputs } = await captureOpeningPair();
+  const selected = selectMatchedCrossJAccountInputPairs(user.env, replayWithNextSourceFrame(openingInputs));
+  expect(selected.rejectedLegs).toEqual([]);
+  expect(selected.pairs).toEqual([]);
+  expect(selected.inputs.map(input => input.atomicCrossJurisdictionPair?.phase)).toEqual(['proposal', 'proposal']);
+});
+
+// Adversarial control isolating swap_offer field binding (re-signed with real Hub key).
+test('a replayed ancestor opening pair with a mutated swap_offer still raises a structural mismatch incident', async () => {
+  const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
+  await settle();
+  const tampered = await Promise.all(replayWithNextSourceFrame(openingInputs).map(async input => {
+    const copy = structuredClone(input);
+    let touched = false;
+    for (const tx of copy.entityTxs ?? []) {
+      if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
+      for (const accountTx of tx.data.proposal.frame.accountTxs) {
+        if (accountTx.type === 'swap_offer') { accountTx.data.giveAmount += 1n; touched = true; }
+      }
+    }
+    if (touched) await resignHubProposal(hub, copy);
+    return copy;
+  }));
+  await run(user.env, tampered);
+  expect(incidentCount(hub, user)).toEqual([0, 1]);
+  expect([...user.env.infrastructure!.securityIncidents!.values()][0]?.code)
+    .toBe('CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH');
+});
+
+// Mixed ('ancestor', 'current') adversarial controls: tampered or live-ACK 'current' leg must reject the whole pair.
+test.each(['frameHanko', 'liveAck'] as const)('a mixed ancestor+current pair with tampered current %s rejects atomically', async mode => {
+  const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
+  const openHeight = userAccountHeight(user, 'target');
+  await run(user.env, [{ entityId: user.source.id, signerId: user.source.signer, entityTxs: [extendCredit(hub.source.id)] }]);
+  await settle();
+  expect(userAccountHeight(user, 'source')).toBeGreaterThan(openHeight);
+  expect(userAccountHeight(user, 'target')).toBe(openHeight);
+  const tampered = replayWithNextSourceFrame(openingInputs).map(input => {
+    if (input.entityId !== user.target.id) return input;
+    const copy = structuredClone(input);
+    for (const tx of copy.entityTxs ?? []) {
+      if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
+      if (mode === 'frameHanko' && tx.data.proposal.frameHanko) {
+        const raw = tx.data.proposal.frameHanko;
+        tx.data.proposal.frameHanko = `${raw.slice(0, -2)}${raw.endsWith('00') ? '11' : '00'}`;
+      } else if (mode === 'liveAck') {
+        tx.data.ack = {
+          height: tx.data.proposal.frame.height,
+          frameHash: tx.data.proposal.frame.stateHash,
+          frameHanko: tx.data.proposal.frameHanko!,
+        };
+      }
+    }
+    return copy;
+  });
+  await run(user.env, tampered);
+  expect(incidentCount(hub, user)).toEqual([0, 1]);
+  expect([...user.env.infrastructure!.securityIncidents!.values()][0]?.code)
+    .toBe('CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH');
 });

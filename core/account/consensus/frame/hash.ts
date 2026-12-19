@@ -138,6 +138,17 @@ export function assertAccountFrameHash(frame: AccountFrame, code: string): void 
   if (computeCanonicalAccountFrameHash(frame) !== frame.stateHash) throw new Error(code);
 }
 
+/** Non-throwing Merkle frame-hash check for transport replay admission. */
+export function verifyAccountFrameHashMatches(frame: AccountFrame): boolean {
+  if (!frame || typeof frame !== 'object' || !Array.isArray(frame.accountTxs)) return false;
+  try {
+    if (!ethers.isHexString(frame.stateHash, 32) || getAccountFrameStructuralError(frame) !== '') return false;
+    return computeCanonicalAccountFrameHash(frame).toLowerCase() === frame.stateHash.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 export const computeFrameHash = computeCanonicalAccountFrameHash;
 
 export const accountTxFrameDigest = (tx: AccountTx): string =>

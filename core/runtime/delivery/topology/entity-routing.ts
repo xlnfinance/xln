@@ -1,9 +1,10 @@
-import type { AccountInput, AccountFrame, AccountTx } from '../../../types/account';
+import type { AccountInput, AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
 import { assertRuntimeMempoolCapacity, requireRuntimeMempool, type RuntimeInputQueueOptions } from '../../mempool/input-queue';
 import type { EntityInput, EntityReplica } from '../../../entity/types';
 import type { DeliverableEntityInput, RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope, RuntimeTx } from '../../types';
 import type { JInput } from '../../../jurisdiction/machine/input';
 import type { EntityTx } from '../../../types/entity-tx';
+import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { Profile } from '../../../entity/profile';
 import type { RuntimeOutputRoutingDeps } from './output-routing';
 import {
@@ -16,6 +17,8 @@ import { advanceEntityCommandNonce, assertSignedEntityCommand } from '../../../e
 import { senderAccountForOutput } from '../identity';
 import { validateDeliverableEntityInput } from './routing-validation';
 import { accountInputAck, accountInputProposal } from '../../../account/consensus/flush';
+import { verifyAccountFrameHashMatches } from '../../../account/consensus/frame/hash';
+import { isValidPeerHankoForHashSync } from '../../../hanko/signing';
 import { safeStringify } from '../../../protocol/serialization';
 import { cloneCrossJurisdictionRoute } from '../../../extensions/cross-j';
 import { validatePreparedCrossJurisdictionRoute } from '../../../extensions/cross-j/prepared-route';
@@ -65,6 +68,11 @@ type RuntimeInboundEntityInputValidation =
   | { kind: 'ignored' };
 
 export const normalizeEntityKey = (value: string): string => String(value || '').toLowerCase();
+const normalizeNonEmptyHex = (value: string | undefined): string =>
+  typeof value === 'string' && /^0x[0-9a-fA-F]+$/.test(value) ? value.toLowerCase() : '';
+const COMMITTED_CROSS_J_ROUTE_STATUSES = new Set<CrossJurisdictionSwapRoute['status']>([
+  'resting', 'partially_filled', 'clear_requested', 'clearing', 'settled', 'cancelled', 'expired',
+]);
 const RUNTIME_HINT_TTL_MS = 60_000;
 
 const admissionKey = (orderId: string, routeHash: string): string =>
@@ -191,17 +199,179 @@ const findReplicaAccount = (
   return replica.state.accounts.get(normalizeEntityKey(counterpartyId)) ?? null;
 };
 
-const proposalAlreadyCommitted = (
+const ancestorPullLegMatchesEntity = (
+  stored: CrossJurisdictionSwapRoute,
+  leg: 'source' | 'target',
+  entityId: string,
+  counterpartyId: string,
+): boolean => {
+  if (!stored.source || !stored.target) return false;
+  const self = normalizeEntityKey(entityId);
+  const peer = normalizeEntityKey(counterpartyId);
+  return leg === 'source'
+    ? normalizeEntityKey(stored.source.entityId) === self &&
+      normalizeEntityKey(stored.source.counterpartyEntityId) === peer
+    : normalizeEntityKey(stored.target.counterpartyEntityId) === self &&
+      normalizeEntityKey(stored.target.entityId) === peer;
+};
+
+const ancestorPullLockCommitted = (
+  replica: EntityReplica,
+  counterpartyId: string,
+  tx: Extract<AccountTx, { type: 'cross_pull_lock' }>,
+): boolean => {
+  const binding = tx.data?.crossJurisdiction;
+  if (!binding || (binding.leg !== 'source' && binding.leg !== 'target') || !tx.data.pullId) return false;
+  const stored = replica.state.crossJurisdictionSwaps?.get(binding.orderId);
+  if (!stored || !COMMITTED_CROSS_J_ROUTE_STATUSES.has(stored.status)) return false;
+  if (!ancestorPullLegMatchesEntity(stored, binding.leg, replica.state.entityId, counterpartyId)) return false;
+  const routeHash = normalizeNonEmptyHex(stored.routeHash);
+  const pull = binding.leg === 'source' ? stored.sourcePull : stored.targetPull;
+  const fullHash = normalizeNonEmptyHex(pull?.fullHash);
+  const partialRoot = normalizeNonEmptyHex(pull?.partialRoot);
+  if (!routeHash || !pull || !fullHash || !partialRoot) return false;
+  if (normalizeNonEmptyHex(binding.routeHash) !== routeHash) return false;
+  const carried = tx.data.crossJurisdictionRoute;
+  const carriedPull = binding.leg === 'source' ? carried?.sourcePull : carried?.targetPull;
+  if (carried && (carried.orderId !== stored.orderId || normalizeNonEmptyHex(carried.routeHash) !== routeHash)) return false;
+  if (carriedPull && (carriedPull.pullId !== pull.pullId ||
+    normalizeNonEmptyHex(carriedPull.fullHash) !== fullHash ||
+    normalizeNonEmptyHex(carriedPull.partialRoot) !== partialRoot)) return false;
+  return tx.data.pullId === pull.pullId && tx.data.tokenId === pull.tokenId &&
+    tx.data.amount === pull.signedAmount && tx.data.deadline === pull.deadline &&
+    normalizeNonEmptyHex(tx.data.fullHash) === fullHash && normalizeNonEmptyHex(tx.data.partialRoot) === partialRoot;
+};
+
+const ancestorPullCloseCommitted = (
+  replica: EntityReplica,
+  account: AccountReplica,
+  counterpartyId: string,
+  tx: CrossJCloseTx,
+): boolean => {
+  if (!tx.data?.pullId || !tx.data?.proof || account.state.pulls?.has(tx.data.pullId)) return false;
+  const { proof, pullId } = tx.data;
+  const stored = replica.state.crossJurisdictionSwaps?.get(proof.orderId);
+  if (!stored || !COMMITTED_CROSS_J_ROUTE_STATUSES.has(stored.status)) return false;
+  const leg = pullId === stored.sourcePull?.pullId ? 'source'
+    : pullId === stored.targetPull?.pullId ? 'target' : null;
+  if (!leg || !ancestorPullLegMatchesEntity(stored, leg, replica.state.entityId, counterpartyId)) return false;
+  const committed = leg === 'source' ? stored.sourceCloseProof : stored.targetCloseProof;
+  const routeHash = normalizeNonEmptyHex(committed?.routeHash);
+  const binaryHash = normalizeNonEmptyHex(committed?.binaryHash);
+  return Boolean(committed && routeHash && binaryHash &&
+    normalizeNonEmptyHex(proof.routeHash) === routeHash &&
+    proof.sourcePullId === committed.sourcePullId &&
+    proof.targetPullId === committed.targetPullId &&
+    proof.fillRatio === committed.fillRatio &&
+    proof.cumulativeSourceAmount === committed.cumulativeSourceAmount &&
+    proof.cumulativeTargetAmount === committed.cumulativeTargetAmount &&
+    normalizeNonEmptyHex(proof.binaryHash) === binaryHash &&
+    proof.closeMode === committed.closeMode);
+};
+
+const ancestorSwapOfferCommitted = (
+  replica: EntityReplica,
+  tx: Extract<AccountTx, { type: 'swap_offer' }>,
+): boolean => {
+  const b = tx.data?.crossJurisdiction;
+  if (!b || !b.routeHash) return false;
+  const stored = replica.state.crossJurisdictionSwaps?.get(b.orderId);
+  if (!stored || !COMMITTED_CROSS_J_ROUTE_STATUSES.has(stored.status)) return false;
+  const routeHash = normalizeNonEmptyHex(stored.routeHash);
+  return Boolean(routeHash && normalizeNonEmptyHex(b.routeHash) === routeHash &&
+    stored.source && stored.target &&
+    tx.data.offerId === stored.orderId &&
+    tx.data.giveTokenId === stored.source.tokenId &&
+    tx.data.giveAmount === stored.source.amount &&
+    tx.data.wantTokenId === stored.target.tokenId &&
+    tx.data.wantAmount === stored.target.amount &&
+    tx.data.maxFee === 0n &&
+    tx.data.minNetReceive === stored.target.amount &&
+    tx.data.priceTicks === stored.priceTicks &&
+    tx.data.timeInForce === 0);
+};
+
+const ancestorFrameTxsAllCommitted = (
+  replica: EntityReplica,
+  account: AccountReplica,
+  counterpartyId: string,
+  accountTxs: readonly AccountTx[],
+): boolean => {
+  if (accountTxs.length === 0 || !accountTxs.every(tx => Boolean(tx && typeof tx === 'object'))) return false;
+  const locks = accountTxs.filter((tx): tx is Extract<AccountTx, { type: 'cross_pull_lock' }> => tx.type === 'cross_pull_lock');
+  const closes = accountTxs.filter((tx): tx is CrossJCloseTx => tx.type === 'cross_pull_close');
+  if ((locks.length > 0) === (closes.length > 0)) return false;
+  const lockKeys = new Set(locks.flatMap(lock => {
+    const b = lock.data?.crossJurisdiction;
+    return b ? [admissionKey(b.orderId, b.routeHash)] : [];
+  }));
+  return accountTxs.every(tx => {
+    if (tx.type === 'cross_pull_lock') return ancestorPullLockCommitted(replica, counterpartyId, tx);
+    if (tx.type === 'cross_pull_close') return ancestorPullCloseCommitted(replica, account, counterpartyId, tx);
+    if (tx.type === 'swap_offer') {
+      const b = tx.data?.crossJurisdiction;
+      return Boolean(b && b.routeHash && lockKeys.has(admissionKey(b.orderId, b.routeHash)) &&
+        ancestorSwapOfferCommitted(replica, tx));
+    }
+    return false;
+  });
+};
+
+type ProposalCommitmentStatus = 'uncommitted' | 'current' | 'ancestor';
+
+// Security invariant (network transport replay, zero state mutation):
+// Ancestor recognition (`0 < height < account.currentHeight`) requires:
+// (1) exact `currentHeight === currentFrame.height` agreement with Stage 1,
+// (2) no bundled live ACK (`ack.height < proposal.frame.height`),
+// (3) full Merkle frame-hash match (`verifyAccountFrameHashMatches`),
+// (4) cryptographic Hub Hanko signature verification (`isValidPeerHankoForHashSync`),
+// (5) every tx in the frame matching a committed route/pull/close-proof on this replica.
+// Stripping the atomic marker on a coherent 2-leg committed pair lets Stage 1
+// `classifyAccountInputReplay` / `handleStaleIncomingFrame` drop stale frames
+// with zero state changes and zero proposal ACKs. Counterexample: forged Hanko,
+// tampered stateHash/tx/amount/fillRatio, or a bundled live ACK returns
+// `'uncommitted'` and still raises a structural mismatch incident.
+const isVerifiedStaleOrCurrentProposal = (
   env: RuntimeReplica,
-  input: RoutedEntityInput,
+  replica: EntityReplica,
+  account: AccountReplica,
   accountInput: AccountInput,
 ): boolean => {
   const proposal = accountInputProposal(accountInput);
-  if (!proposal) return false;
-  const account = findReplicaAccount(env, input, accountInput.fromEntityId);
-  return account?.currentFrame.height === proposal.frame.height &&
-    String(account.currentFrame.stateHash || '').toLowerCase() ===
-      String(proposal.frame.stateHash || '').toLowerCase();
+  if (!proposal || !proposal.frame || !Array.isArray(proposal.frame.accountTxs)) return false;
+  if (!Number.isSafeInteger(account.currentHeight) || account.currentHeight !== account.currentFrame.height) return false;
+  const height = proposal.frame.height;
+  if (!Number.isSafeInteger(height) || height <= 0 || height > account.currentHeight) return false;
+  const ack = accountInputAck(accountInput);
+  if (ack && (!Number.isSafeInteger(ack.height) || ack.height < 0 || ack.height >= height)) return false;
+  if (!verifyAccountFrameHashMatches(proposal.frame)) return false;
+  return Boolean(proposal.frameHanko && isValidPeerHankoForHashSync(
+    proposal.frameHanko, proposal.frame.stateHash, accountInput.fromEntityId, env, replica.state,
+  ));
+};
+
+const proposalCommitmentStatus = (
+  env: RuntimeReplica,
+  input: RoutedEntityInput,
+  accountInput: AccountInput,
+): ProposalCommitmentStatus => {
+  const proposal = accountInputProposal(accountInput);
+  if (!proposal || !proposal.frame) return 'uncommitted';
+  const replica = findInputReplica(env, input);
+  const account = replica?.state.accounts.get(normalizeEntityKey(accountInput.fromEntityId)) ?? null;
+  if (!replica || !account) return 'uncommitted';
+  if (account.currentFrame.height === proposal.frame.height) {
+    return String(account.currentFrame.stateHash || '').toLowerCase() ===
+      String(proposal.frame.stateHash || '').toLowerCase()
+      ? 'current'
+      : 'uncommitted';
+  }
+  if (!Number.isSafeInteger(proposal.frame.height) || proposal.frame.height <= 0 ||
+    proposal.frame.height >= account.currentFrame.height) return 'uncommitted';
+  if (!isVerifiedStaleOrCurrentProposal(env, replica, account, accountInput)) return 'uncommitted';
+  return ancestorFrameTxsAllCommitted(replica, account, accountInput.fromEntityId, proposal.frame.accountTxs)
+    ? 'ancestor'
+    : 'uncommitted';
 };
 
 const targetProposalResolved = (accountInput: AccountInput): boolean => {
@@ -346,6 +516,7 @@ type CrossJAdmissionFrameCandidate = {
   sourceCloses: CrossJCloseTx[];
   targetCloses: CrossJCloseTx[];
   alreadyCommitted: boolean;
+  ancestorCommitted: boolean;
   valid: boolean;
   /**
    * Which of the validity conditions failed, empty when the candidate is valid.
@@ -413,6 +584,7 @@ const buildCrossJProposalFrameCandidate = (
     sourceCloses,
     targetCloses,
     alreadyCommitted: false,
+    ancestorCommitted: false,
     valid: invalidReasons.length === 0,
     invalidReasons,
   };
@@ -471,6 +643,7 @@ const buildCrossJAckFrameCandidate = (
     sourceCloses,
     targetCloses,
     alreadyCommitted: frame === account?.currentFrame,
+    ancestorCommitted: false,
     valid: new Set(routeKeys).size === routeKeys.length,
     invalidReasons: new Set(routeKeys).size === routeKeys.length ? [] : ['duplicate-route-key'],
   };
@@ -630,8 +803,10 @@ const collectCrossJAdmissionCandidates = (
       ? buildCrossJAckFrameCandidate(env, input, inputIndex, accountInput, 'inbound')
       : buildCrossJProposalFrameCandidate(input, inputIndex, accountInput);
     if (!candidate) return [];
-    if (!receivingHub) {
-      candidate.alreadyCommitted = proposalAlreadyCommitted(env, input, accountInput);
+    if (!receivingHub && candidate.valid) {
+      const status = proposalCommitmentStatus(env, input, accountInput);
+      candidate.alreadyCommitted = status !== 'uncommitted';
+      candidate.ancestorCommitted = status === 'ancestor';
     }
     return [candidate];
   });
@@ -1155,6 +1330,63 @@ export const removeRejectedCrossJAccountInputsByIndex = (
   return removeRejectedCrossJAccountInputs(inputs, rejectedLegs).inputs;
 };
 
+const candidateLegCryptographicallyVerified = (
+  env: RuntimeReplica,
+  input: RoutedEntityInput,
+  candidate: CrossJAdmissionFrameCandidate,
+): boolean => {
+  if (candidate.ancestorCommitted) return true;
+  const replica = findInputReplica(env, input);
+  const account = replica?.state.accounts.get(normalizeEntityKey(candidate.accountInput.fromEntityId)) ?? null;
+  return Boolean(replica && account &&
+    isVerifiedStaleOrCurrentProposal(env, replica, account, candidate.accountInput));
+};
+
+const classifyAncestorAtomicGroups = (
+  env: RuntimeReplica,
+  inputs: readonly RoutedEntityInput[],
+  candidates: readonly CrossJAdmissionFrameCandidate[],
+  atomicGroups: Iterable<number[]>,
+  committedCandidateIndexes: ReadonlySet<number>,
+  ancestorCommittedIndexes: ReadonlySet<number>,
+): { stripIndexes: Set<number>; invalidIndexes: Set<number> } => {
+  const stripIndexes = new Set<number>();
+  const invalidIndexes = new Set<number>();
+  for (const group of atomicGroups) {
+    if (!group.some(index => ancestorCommittedIndexes.has(index))) continue;
+    const [leftIdx, rightIdx] = group;
+    const coherent = group.length === 2 && leftIdx !== undefined && rightIdx !== undefined &&
+      committedCandidateIndexes.has(leftIdx) && committedCandidateIndexes.has(rightIdx);
+    const leftMatches = coherent ? candidates.filter(c => c.inputIndex === leftIdx) : [];
+    const rightMatches = coherent ? candidates.filter(c => c.inputIndex === rightIdx) : [];
+    const [left] = leftMatches;
+    const [right] = rightMatches;
+    const verified = Boolean(coherent && left && right && leftMatches.length === 1 && rightMatches.length === 1 &&
+      targetsDistinctSiblingEntities(inputs, leftIdx, rightIdx) &&
+      sameSourceRuntimeFrame(requireIndexedInput(inputs, leftIdx), requireIndexedInput(inputs, rightIdx)) &&
+      admissionFramesMatch(left, right) &&
+      candidateLegCryptographicallyVerified(env, requireIndexedInput(inputs, leftIdx), left) &&
+      candidateLegCryptographicallyVerified(env, requireIndexedInput(inputs, rightIdx), right));
+    const target = verified ? stripIndexes : invalidIndexes;
+    group.forEach(index => target.add(index));
+  }
+  return { stripIndexes, invalidIndexes };
+};
+
+const stripMarkedAtomicInputs = (
+  retainedInputs: RoutedEntityInput[],
+  retainedIndexes: readonly number[],
+  stripIndexes: ReadonlySet<number>,
+): RoutedEntityInput[] => {
+  if (stripIndexes.size === 0) return retainedInputs;
+  return retainedInputs.map((input, newIndex) => {
+    const originalIndex = retainedIndexes[newIndex];
+    if (originalIndex === undefined || !stripIndexes.has(originalIndex)) return input;
+    const { atomicCrossJurisdictionPair: _marker, ...stripped } = input;
+    return stripped;
+  });
+};
+
 /**
  * Opening and closing both cross-j legs are atomic Runtime cohorts. Proposals
  * and ACKs must carry the exact source/target pair from one source Runtime
@@ -1185,11 +1417,25 @@ export const selectMatchedCrossJAccountInputPairs = (
   const committedCandidateIndexes = new Set(candidates
     .filter(candidate => candidate.alreadyCommitted)
     .map(candidate => candidate.inputIndex));
-  const atomicInvalidIndexes = findInvalidAtomicCrossJIndexes(
+  const ancestorCommittedIndexes = new Set(candidates
+    .filter(candidate => candidate.ancestorCommitted)
+    .map(candidate => candidate.inputIndex));
+  const ancestorGroups = classifyAncestorAtomicGroups(
+    env,
+    inputs,
+    candidates,
     atomicGroups.values(),
     committedCandidateIndexes,
-    pairs,
+    ancestorCommittedIndexes,
   );
+  const atomicInvalidIndexes = new Set([
+    ...findInvalidAtomicCrossJIndexes(
+      atomicGroups.values(),
+      committedCandidateIndexes,
+      pairs,
+    ),
+    ...ancestorGroups.invalidIndexes,
+  ]);
   const atomicInvalid = new Set(atomicInvalidIndexes);
   const rejectedInputIndexes = [...new Set([
     ...[...allCandidateIndexes]
@@ -1230,7 +1476,11 @@ export const selectMatchedCrossJAccountInputPairs = (
     retained.retainedIndexes.map((oldIndex, newIndex) => [oldIndex, newIndex]),
   );
   return {
-    inputs: retained.inputs,
+    inputs: stripMarkedAtomicInputs(
+      retained.inputs,
+      retained.retainedIndexes,
+      ancestorGroups.stripIndexes,
+    ),
     pairs: pairs.flatMap(pair => {
       if (rejected.has(pair.sourceInputIndex) || rejected.has(pair.targetInputIndex)) return [];
       const sourceInputIndex = remappedIndexes.get(pair.sourceInputIndex);
