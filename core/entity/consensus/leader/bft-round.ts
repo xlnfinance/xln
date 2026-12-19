@@ -16,7 +16,7 @@ import type {
   EntityReplica,
 } from '../../types';
 import { finalizeCommitNotification } from '../commit/finalization';
-import { getPendingBoardHandoverConfig } from '../authority/board-handover';
+import { getEntityFrameConsensusConfig, getPendingBoardHandoverConfig } from '../authority/board-handover';
 import { entityLog } from '../entity-log';
 import { getPrevFrameHash } from '../frame/lineage';
 import {
@@ -530,12 +530,20 @@ const handleIncomingBftQC = async (
   const { env, workingReplica } = context;
   const proposal = workingReplica.proposal;
   const execution = proposal ? getValidatorExecutionForFrame(workingReplica, proposal) : undefined;
-  const matchingProposal = Boolean(
-    proposal && execution && proposal.height === qc.height && normalizeEntityRef(proposal.hash) === normalizeEntityRef(qc.frameHash),
+  const matchingProposalBody = Boolean(
+    proposal && proposal.height === qc.height && normalizeEntityRef(proposal.hash) === normalizeEntityRef(qc.frameHash),
   );
-  const baseConfig = matchingProposal && execution
-    ? execution.state.config
-    : workingReplica.state.config;
+  const matchingExecution = Boolean(matchingProposalBody && execution);
+  let baseConfig: ConsensusConfig = workingReplica.state.config;
+  if (matchingExecution && execution) {
+    baseConfig = execution.state.config;
+  } else if (matchingProposalBody && proposal) {
+    try {
+      baseConfig = getEntityFrameConsensusConfig(env, workingReplica.state, proposal.txs);
+    } catch {
+      return rejectEntityConsensusInput(context, 'BFT_AUTHORITY_BOARD_INVALID');
+    }
+  }
   const baseBoardHash = computeSafeAuthorityBoardHash(env, baseConfig);
   if (!baseBoardHash) {
     return rejectEntityConsensusInput(context, 'BFT_AUTHORITY_BOARD_INVALID');
@@ -558,9 +566,9 @@ const handleIncomingBftQC = async (
     return rejectEntityConsensusInput(context, 'BFT_QC_INVALID');
   }
   if (qc.phase === 'prepare') {
-    if (matchingProposal && proposal) {
+    if (matchingProposalBody && proposal) {
       installPrepareLock(workingReplica, qc, proposal);
-      if (workingReplica.bftRound && workingReplica.bftRound.view === qc.view && execution) {
+      if (workingReplica.bftRound && workingReplica.bftRound.view === qc.view && matchingExecution && execution) {
         workingReplica.bftRound.prepareQC = cloneEntityBftQC(qc);
         return advanceBftRound(context, proposal, execution, targetConfig, targetBoardHash);
       }
@@ -571,7 +579,7 @@ const handleIncomingBftQC = async (
   }
   const canAdvanceCommitQC =
     !workingReplica.commitQC || workingReplica.commitQC.height !== qc.height || qc.view >= workingReplica.commitQC.view;
-  if (matchingProposal && proposal && execution) {
+  if (matchingExecution && proposal && execution) {
     const activeView = effectiveProposalView(proposal);
     if (qc.view < activeView) return noopEntityConsensusInput(context, 'BFT_QC_STALE_VIEW');
     if (canAdvanceCommitQC) workingReplica.commitQC = cloneEntityBftQC(qc);

@@ -181,7 +181,7 @@ describe('Board 7.3: collectReplicaMempoolWakeInputs gates hasProposableAccount 
 
 describe('Board 7.4: rscore client drain signal, stdin error handler, and bootstrap cleanup', () => {
   test('wires AbortController signal to drain wait, persistent stdin error listener, and authority error poisoning on bootstrap', () => {
-    const source = readFileSync(join(import.meta.dir, '../../../rscore/client.ts'), 'utf8');
+    const source = readFileSync(join(import.meta.dir, '../../../../rscore/client.ts'), 'utf8');
     expect(source).toContain("this.#child.stdin.on('error', error => this.#fail(error as Error));");
     expect(source).toContain("once(this.#child.stdin, 'drain', { signal: drainAbort.signal })");
     expect(source).toContain('drainAbort.abort();');

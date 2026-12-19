@@ -9,14 +9,17 @@ export const CLIENT_PERF_KINDS = new Set([
   'action_stalled',
 ]);
 
-export type ClientReportKind =
-  | 'console_error'
-  | 'window_error'
-  | 'unhandled_rejection'
-  | 'svelte_error'
-  | 'perf_investigate'
-  | 'perf_hard_debug'
-  | 'action_stalled';
+export const CLIENT_REPORT_KINDS = [
+  'console_error',
+  'window_error',
+  'unhandled_rejection',
+  'svelte_error',
+  'perf_investigate',
+  'perf_hard_debug',
+  'action_stalled',
+] as const;
+
+export type ClientReportKind = (typeof CLIENT_REPORT_KINDS)[number];
 
 export type ClientReportRecord = {
   id: number;
@@ -52,15 +55,7 @@ const MAX_SERIALIZED_FIELD_BYTES = 4 * 1024;
 const MAX_DISK_REPORTS_PER_MINUTE = 120;
 const MAX_UNAUTH_REPORTS_PER_MINUTE = 120;
 
-const VALID_REPORT_KINDS = new Set<string>([
-  'console_error',
-  'window_error',
-  'unhandled_rejection',
-  'svelte_error',
-  'perf_investigate',
-  'perf_hard_debug',
-  'action_stalled',
-]);
+const VALID_REPORT_KINDS = new Set<string>(CLIENT_REPORT_KINDS);
 
 const optionalStr = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 const optionalNum = (v: unknown): number | undefined =>
@@ -78,8 +73,8 @@ const parsePersistedClientReport = (raw: unknown): ClientReportRecord | null => 
   if (typeof kind !== 'string' || !VALID_REPORT_KINDS.has(kind)) return null;
   if (typeof message !== 'string') return null;
   const severityRaw = obj['severity'];
-  const severity: 'info' | 'warn' | 'error' =
-    severityRaw === 'info' || severityRaw === 'warn' || severityRaw === 'error' ? severityRaw : 'error';
+  if (severityRaw !== 'info' && severityRaw !== 'warn' && severityRaw !== 'error') return null;
+  const severity: 'info' | 'warn' | 'error' = severityRaw;
   return {
     id,
     ts,

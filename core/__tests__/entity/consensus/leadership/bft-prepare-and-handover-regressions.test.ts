@@ -110,6 +110,92 @@ describe('Board 6.1: prepareQC without proposal body stays ephemeral', () => {
     expect(result.workingReplica.lockedFrame?.hash).toBe(frame.hash);
     expect(result.workingReplica.pendingPrepareQC?.frameHash).toBe(otherHash);
   });
+
+  test('installs lockedQC from matching proposal body even when candidate execution was evicted', async () => {
+    const { frame, proposer } = await fourSigner.buildHonestProposal();
+    const v2 = fourSigner.createValidator('2');
+    const v3 = fourSigner.createValidator('3');
+    const v4 = fourSigner.createValidator('4');
+
+    const accepted = await applyEntityInput(v4.env, v4.replica, {
+      entityId: fourSigner.entityId,
+      signerId: v4.signerId,
+      proposedFrame: structuredClone(frame),
+    });
+    expect(accepted.outcome.kind).not.toBe('rejected');
+    expect(accepted.workingReplica.proposal?.hash).toBe(frame.hash);
+
+    // Reproduce timeout-input clearing candidate while keeping same-view proposal body.
+    const replicaWithoutCandidate = accepted.workingReplica;
+    delete replicaWithoutCandidate.candidate;
+    expect(replicaWithoutCandidate.lockedQC).toBeUndefined();
+
+    const boardHash = computeAuthorityBoardHash(proposer.env, proposer.replica.state.config);
+    const prepareBody = buildEntityBftVoteBody(
+      'prepare',
+      fourSigner.entityId,
+      boardHash,
+      frame.parentFrameHash,
+      frame.height,
+      frame.leader.view,
+      frame.hash,
+    );
+    const votes = new Map<string, string>();
+    for (const signer of [proposer, v2, v3]) {
+      const vote = await signEntityBftVote(signer.env, signer.signerId, prepareBody);
+      votes.set(signer.signerId, vote.signature);
+    }
+    const prepareQC = buildEntityBftQC(prepareBody, votes);
+
+    const locked = await applyEntityInput(v4.env, replicaWithoutCandidate, {
+      entityId: fourSigner.entityId,
+      signerId: v4.signerId,
+      bftMessage: { kind: 'qc', qc: prepareQC },
+    });
+    expect(locked.outcome.kind).not.toBe('rejected');
+    expect(locked.workingReplica.lockedQC).toEqual(prepareQC);
+    expect(locked.workingReplica.lockedFrame?.hash).toBe(frame.hash);
+    expect(locked.workingReplica.pendingPrepareQC).toBeUndefined();
+
+    // A higher-view conflicting proposal without a higher highQC must be rejected.
+    const conflictingView = frame.leader.view + 1;
+    const conflictState = {
+      ...v4.replica.state,
+      leaderState: {
+        activeValidatorId: proposer.signerId,
+        view: frame.leader.view,
+        changedAtHeight: frame.height,
+      },
+    };
+    const voteBody = buildEntityLeaderVoteBody(conflictState);
+    const voteDigest = hashEntityLeaderVoteBody(voteBody);
+    const timeoutVotes = new Map<string, EntityLeaderTimeoutVote>();
+    for (const signer of [proposer, v2, v3]) {
+      timeoutVotes.set(signer.signerId, {
+        ...voteBody,
+        voterId: signer.signerId,
+        signature: signAccountFrame(signer.env, signer.signerId, voteDigest),
+      });
+    }
+    const cert = buildEntityLeaderCertificate(voteBody, timeoutVotes);
+    const conflictingFrame: EntityFrame = {
+      ...structuredClone(frame),
+      hash: `0x${'cd'.repeat(32)}`,
+      leader: {
+        ...frame.leader,
+        proposerSignerId: cert.nextLeaderId,
+        view: conflictingView,
+        certificate: cert,
+      },
+    };
+    const rejected = await applyEntityInput(v4.env, locked.workingReplica, {
+      entityId: fourSigner.entityId,
+      signerId: v4.signerId,
+      proposedFrame: conflictingFrame,
+    });
+    expect(rejected.outcome.kind).toBe('rejected');
+    expect(rejected.workingReplica.lockedFrame?.hash).toBe(frame.hash);
+  });
 });
 
 describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board LeaderCertificate', () => {
