@@ -76,7 +76,7 @@ export const getRuntimeCommandReadiness = (env: RuntimeReplica, input?: RuntimeI
   if (state.persistencePaused === true || state.persistenceQuiescing === true) {
     return { ready: false, reason: 'persistence-fenced' };
   }
-  if (state.entityInputsReady === false && !(input && isJCatchupBootstrapInput(input))) {
+  if (state.supervisedObservation || (state.entityInputsReady === false && !(input && isJCatchupBootstrapInput(input)))) {
     return { ready: false, reason: 'j-catchup' };
   }
   return { ready: true, reason: null };

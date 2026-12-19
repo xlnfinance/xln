@@ -1,4 +1,6 @@
 import { batchResponseDeadline, quoteJReplacement } from '../../runtime/j-submit/evm/evm-replacement';
+import { safeStringify } from '../../protocol/serialization';
+import { readWatcherCoverage } from './read/watcher-coverage';
 import { readLendingEvidence } from './read/lending-evidence';
 import type { EntityReplica, EntityState } from '../../entity/types';
 import type { RuntimeReplica } from '../../runtime/types';
@@ -110,7 +112,7 @@ const decodeSwapHistoryCursor = (
 };
 
 const encodeSwapHistoryCursor = (cursor: Readonly<{ height: number; offerId: string }> | null): string | null =>
-  cursor ? encodeURIComponent(JSON.stringify([cursor.height, cursor.offerId])) : null;
+  cursor ? encodeURIComponent(safeStringify([cursor.height, cursor.offerId])) : null;
 
 const normalizeRuntimeIdForRecovery = (value: unknown): string =>
   String(value || '').trim().toLowerCase();
@@ -503,6 +505,8 @@ const resolveScopedRuntimeAdapterRead = async <T>(
       return compactEntityCoreForRemote(core) as RuntimeAdapterEntityCoreDoc as T;
     }
   }
+
+  if (parts[0] === 'watcher-coverage') return readWatcherCoverage(ctx.env, parts) as T;
 
   if (parts[0] === 'frame' && parts.length === 2) {
     if (!ctx.readFrame) throw new RuntimeAdapterError('E_BAD_QUERY', 'frame reads are unavailable for this adapter');

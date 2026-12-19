@@ -4,7 +4,7 @@ import { createStructuredLogger } from '../../support/logger';
 import { announceCertifiedLocalProfiles } from '../../network/p2p/gossip/local-profile-lifecycle';
 import { computeEntityProfileHash } from '../../entity/profile/profile-descriptor';
 import type { EntityReplica } from '../../entity/types';
-import type { RuntimeReplica } from '../types';
+import type { RoutedEntityInput, RuntimeReplica } from '../types';
 import {
   dispatchEntityOutputs,
   planEntityOutputs,
@@ -54,6 +54,9 @@ export const dispatchCommittedEntityOutputs = async (
   plan: CommittedEntityOutputPlan,
   routing: RuntimeOutputRoutingDeps,
 ): Promise<void> => {
+  // A restored outbox can exist before the first watcher frame. Keep the
+  // committed order intact until the supervisor releases all peers.
+  if (env.infrastructure?.supervisedObservation) return;
   const p2p = ensureRuntimeInfrastructure(env).p2p ?? null;
   const localIds = collectLocallySignableEntityIds(env);
   const changedLocalIds = [...changedEntityIds].filter(
@@ -131,14 +134,32 @@ export const dispatchCommittedEntityOutputs = async (
 
 };
 
+const verifyRestoredCrossJRoutes = async (env: RuntimeReplica, pending: readonly RoutedEntityInput[]) => {
+  const p2p = env.infrastructure?.p2p;
+  if (!p2p) return;
+  // The WAL pins the original destination, not current transport authority.
+  // Re-admit cached profiles through P2P before the first live plan. A forged
+  // endpoint or another signer must still fail the normal route checks.
+  const targets = new Set<string>();
+  for (const output of pending) {
+    if (output.entityTxs?.[0]?.type !== 'runtimeOutput' || isLocalRuntimeOutput(env, output)) continue;
+    if (!p2p.getVerifiedRuntimeRoute(output.entityId)) targets.add(output.entityId.toLowerCase());
+  }
+  if (!targets.size) return;
+  const profiles = Array.from(targets, id => env.gossip.getProfile(id)).filter(profile => profile !== undefined);
+  if (profiles.length) await p2p.admitSharedProfiles(profiles);
+};
+
 /** Called only under the Runtime writer: delivery never manufactures a frame. */
 export const flushCommittedNetworkOutputs = async (
   env: RuntimeReplica,
   routing: RuntimeOutputRoutingDeps,
 ): Promise<void> => {
-  if (!env.pendingNetworkOutputs?.length) return;
+  if (env.infrastructure?.supervisedObservation || !env.pendingNetworkOutputs?.length) return;
   const graph = createPreparedOutputGraph();
-  const plan = planEntityOutputs(env, pruneSettledOutputs(env, env.pendingNetworkOutputs), routing, graph);
+  const pending = pruneSettledOutputs(env, env.pendingNetworkOutputs);
+  await verifyRestoredCrossJRoutes(env, pending);
+  const plan = planEntityOutputs(env, pending, routing, graph);
   env.pendingNetworkOutputs = plan.orderedOutputs;
   if (plan.localOutputs.length > 0) {
     const queued = localOutputIncludedIn(env.runtimeMempool?.entityInputs ?? [], plan.localOutputs);

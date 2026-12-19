@@ -45,7 +45,7 @@ import { startParentLivenessWatch } from '../support/process/parent-watch';
 import { createHttpDrainTracker, stopServerGracefully } from './graceful-server';
 import { quiesceNodeRuntime } from './process/node-runtime-quiesce';
 import { pauseJurisdictionWatchersAndWait } from '../runtime/loop/loop-watchers';
-import { drainJWatcherBacklog } from '../jurisdiction/adapter/operations/backlog-drain';
+import { beginWatcherStartup, drainStartupWatchers } from '../api/runtime-adapter/session/watcher-startup';
 import { createRelayStore } from '../network/relay/store';
 import { safeStringify } from '../protocol/serialization';
 import { writeDurableFile } from '../storage/fs-durability';
@@ -1456,7 +1456,7 @@ const run = async (): Promise<void> => {
     localSigners: localSignerLabels.map(label => ({ label })),
     trustedJurisdictionRpcBindings: resolveMeshJurisdictionRpcBindings(resolvedArgs.rpcUrl, resolveLocalApiUrl),
   });
-  setRuntimeDeliveryReady(env, false);
+  beginWatcherStartup(env);
   nodeLog.info('signer_keys.ready', { name: resolvedArgs.name, count: localSignerLabels.length });
   if (
     restoredRuntimeRouteRelocated(env.gossip.getProfiles(), {
@@ -1538,7 +1538,7 @@ const run = async (): Promise<void> => {
 
   if (stop.aborted) return;
   startJurisdictionWatchers(env);
-  const watcherDrain = await drainJWatcherBacklog(env, async currentEnv => processRuntime(currentEnv), stop);
+  const watcherDrain = await drainStartupWatchers(env, async currentEnv => processRuntime(currentEnv), stop);
   if (stop.aborted) return;
 
   startRuntimeLoop(env, {

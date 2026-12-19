@@ -9,8 +9,8 @@ export type EslintFile = Readonly<{
 }>;
 
 const DEBT_RULES = new Set(['import/no-duplicates', 'no-restricted-properties']);
-const DEBT_COUNT = 315;
-const DEBT_SHA256 = '2ce06efcf0394912defbc97dd5cf74e07401c8a3b395569fadeaf757634b7008';
+const DEBT_COUNT = 314;
+const DEBT_SHA256 = 'cf9367ae6cf1057b23a1fd5651fdeed78494e42c68225c5ab4a744173f4b1d7f';
 const hashRows = (rows: readonly string[]): string => createHash('sha256').update(rows.join('\n')).digest('hex');
 
 const approvedRows = (): string[] => {

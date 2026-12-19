@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ethers } from 'ethers';
 
+import { readWatcherCoverage } from '../../../api/runtime-adapter/read/watcher-coverage';
 import { BLOCKCHAIN } from '../../../config/constants';
 import { createEmptyEnv, processRuntime } from '../../../runtime';
 import { safeStringify } from '../../../protocol/serialization';
@@ -717,6 +718,17 @@ describe('RPC J-watcher backlog drain', () => {
       await waitForGate('shutdown', shutdownGate, inFlightPoll);
       const cursorBeforeStop = adapter.getWatcherScanProgress?.();
       try {
+        // Yesterday's completed startup cannot admit a new target one block
+        // ahead of authenticated coverage while today's RPC is still held.
+        const depth = adapter.getFinalityDepth?.();
+        if (!cursorBeforeStop || depth === undefined) throw new Error('J_WATCHER_COVERAGE_UNAVAILABLE');
+        const target = cursorBeforeStop.scannedThroughHeight + 1;
+        const path = ['watcher-coverage', String(CHAIN_ID), adapter.addresses.depository.toLowerCase()];
+        const coverage = readWatcherCoverage(env, [...path, String(target + depth)]);
+        expect(coverage.targetBlock).toBe(target);
+        expect(coverage.authenticatedThrough).toBe(target - 1);
+        expect(coverage.complete).toBe(false);
+        expect(() => readWatcherCoverage(env, [...path, '1.5'])).toThrow('Expected watcher-coverage');
         await Promise.race([
           Promise.all([adapter.stopWatchingAndWait(), inFlightPoll]),
           Bun.sleep(1_500).then(() => { throw new Error('J_WATCHER_SHUTDOWN_WAITED_FOR_RPC'); }),

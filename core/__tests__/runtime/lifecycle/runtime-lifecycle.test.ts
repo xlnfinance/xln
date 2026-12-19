@@ -131,6 +131,24 @@ describe('runtime lifecycle', () => {
     expect(env.state).toBe(committedState);
   });
 
+  test('a supervised restore holds even bootstrap commands until the local watcher drain releases it', () => {
+    const env = createEmptyEnv('supervised-watcher-command-hold');
+    env.infrastructure = { lifecyclePhase: 'running', loopActive: true, supervisedObservation: true };
+    const join = {
+      entityInputs: [],
+      runtimeTxs: [{ type: 'importJ' as const, data: { name: 'local', chainId: 31_337, ticker: 'SIM', rpcs: [] } }],
+    };
+    setRuntimeDeliveryReady(env, false);
+    expect(() => assertRuntimeCommandReady(env, join)).toThrow('RUNTIME_COMMAND_NOT_READY:j-catchup');
+    expect(() => setRuntimeDeliveryReady(env, true)).toThrow('STARTUP_HOLD_NOT_RELEASED');
+    expect(env.infrastructure.entityInputsReady).toBe(false);
+    delete env.infrastructure.supervisedObservation;
+    expect(() => assertRuntimeCommandReady(env, join)).not.toThrow();
+    expect(() => assertRuntimeCommandReady(env)).toThrow('RUNTIME_COMMAND_NOT_READY:j-catchup');
+    setRuntimeDeliveryReady(env, true);
+    expect(() => assertRuntimeCommandReady(env)).not.toThrow();
+  });
+
   test('durable resume clears the persistence fence before restarting the loop', async () => {
     const env = createEmptyEnv('runtime-durable-resume');
     env.infrastructure ??= {};

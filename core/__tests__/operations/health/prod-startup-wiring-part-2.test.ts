@@ -312,9 +312,15 @@ describe('production startup wiring', () => {
     expect(nodeQuiesce.indexOf('runtimeDrained = await waitForRuntimeWorkDrained(')).toBeLessThan(
       nodeQuiesce.indexOf('runtimeIdle = await stopRuntimeLoopAndWait('),
     );
-    expect(nodeQuiesce.indexOf('runtimeIdle = await stopRuntimeLoopAndWait(')).toBeLessThan(
-      nodeQuiesce.indexOf('await stopP2PAndWait('),
-    );
+    // A fenced restore can be waiting on a peer route. Stop that transport
+    // before waiting for the loop, while normal shutdown still drains first.
+    const stopLoop = nodeQuiesce.indexOf('runtimeIdle = await stopRuntimeLoopAndWait(');
+    const stopFenced = nodeQuiesce.indexOf('const stoppingPeers = preserveStartupPrefix ? stopPeerTransport() : null;');
+    expect(nodeQuiesce).toContain('options.preserveStartupPrefix && !afterInitialDrain && isJCatchupFenced(env)');
+    expect(nodeQuiesce).toContain('await stopP2PAndWait(env, options.loopTimeoutMs);');
+    expect(stopFenced).toBeGreaterThan(0);
+    expect(stopFenced).toBeLessThan(stopLoop);
+    expect(nodeQuiesce.indexOf('await (stoppingPeers ?? stopPeerTransport());')).toBeGreaterThan(stopLoop);
     const checkpoint = extractSourceBlock(
       nodeQuiesce,
       'export const checkpointNodeRuntime = async (',
@@ -370,9 +376,12 @@ describe('production startup wiring', () => {
 
   test('production nodes authenticate P2P early and open financial ingress only after J catchup and registrations', () => {
     const hubSource = readHubNodeSource();
-    const hubDeliveryBlocked = hubSource.indexOf('setRuntimeDeliveryReady(env, false);');
+    const barrier = readFileSync(join(repoRoot, 'core/api/runtime-adapter/session/watcher-startup.ts'), 'utf8');
+    expect(barrier).toContain('setRuntimeDeliveryReady(env, false);');
+    expect(barrier).toContain('const final = await drainJWatcherBacklog(...args);');
+    const hubDeliveryBlocked = hubSource.indexOf('beginWatcherStartup(env);');
     const hubIngressBlocked = hubSource.indexOf('externalIngressReady: false,');
-    const hubCatchup = hubSource.indexOf('const watcherDrain = await drainJWatcherBacklog(');
+    const hubCatchup = hubSource.indexOf('const watcherDrain = await drainStartupWatchers(');
     const hubShutdown = hubSource.indexOf('const stop = installHubShutdownHandlers(');
     const hubLoopStart = hubSource.indexOf('startRuntimeLoop(env, {');
     const hubResume = hubSource.indexOf('await ensurePendingNumberedRegistrationsResumed(env);', hubLoopStart);
@@ -396,7 +405,7 @@ describe('production startup wiring', () => {
 
     const mmSource = readMarketMakerNodeSource();
     const mmInitialization = mmSource.indexOf('const initializeMarketMakerContexts = async (');
-    const mmDeliveryBlocked = mmSource.indexOf('setRuntimeDeliveryReady(env, false);');
+    const mmDeliveryBlocked = mmSource.indexOf('beginWatcherStartup(env);');
     const mmContextCreated = mmSource.indexOf('const context = createMarketMakerNodeContext(env,');
     const mmLoopStart = mmSource.indexOf('startRuntimeLoop(env, {');
     const mmServicesStart = mmSource.indexOf('const startMarketMakerServices = async (');
@@ -414,7 +423,7 @@ describe('production startup wiring', () => {
       mmServicesStart,
     );
     const mmResume = mmSource.indexOf('await ensurePendingNumberedRegistrationsResumed(env);', mmInitializationCall);
-    const mmCatchup = mmSource.indexOf('const watcherDrain = await drainJWatcherBacklog(');
+    const mmCatchup = mmSource.indexOf('const watcherDrain = await drainStartupWatchers(');
     const mmShutdown = mmSource.indexOf('const stop = installMarketMakerShutdownSignals(');
     const mmIngressReady = mmSource.indexOf('state.externalIngressReady = true;');
     const mmDeliveryReady = mmSource.indexOf('setRuntimeDeliveryReady(env, true);');
@@ -1521,7 +1530,11 @@ describe('production startup wiring', () => {
 
   test('hub support-peer provisioning uses full jurisdiction token sets', () => {
     const hubNode = readHubNodeSource();
-    expect(hubNode).toContain("import { getTokenIdsForJurisdiction } from '../../../account/utils';");
+    const mesh = readFileSync(join(repoRoot, 'core/orchestrator/mesh/mesh-jurisdictions.ts'), 'utf8');
+    expect(hubNode).toContain('normalizePositiveTokenIds(getMeshJurisdictionTokenIds({');
+    expect(mesh).toContain('if (DEV_CHAIN_IDS.has(identity.chainId)) return getTokenIdsForJurisdiction(identity);');
+    expect(mesh).toContain('entry.chainId === identity.chainId && entry.name === identity.name');
+    expect(mesh).toContain("const ids = Object.values(entry['tokens']).map(");
     expect(hubNode).toContain('const tokenIdsForHubJurisdiction = (');
     expect(hubNode).toContain('const tokenCatalogForHubJurisdiction = (');
 

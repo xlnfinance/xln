@@ -81,6 +81,7 @@ const prepareCommittedPeerRoutes = (env: RuntimeReplica): void => {
 /** The startup owner opens this fence after its local J-catchup barrier. */
 export const setRuntimeDeliveryReady = (env: RuntimeReplica, ready: boolean): void => {
   const state = ensureRuntimeInfrastructure(env);
+  if (ready && state.supervisedObservation) throw new Error('STARTUP_HOLD_NOT_RELEASED');
   state.entityInputsReady = ready;
   // Delivery opens only once every held inbound entity input reached the mempool.
   let deliverable = ready;

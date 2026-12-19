@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { createHash } from 'node:crypto';
-import { drainJWatcherBacklog } from '../../../jurisdiction/adapter/operations/backlog-drain';
+import { beginWatcherStartup, drainStartupWatchers } from '../../../api/runtime-adapter/session/watcher-startup';
 import { createDirectRuntimeWsRoute } from '../../../network/p2p/direct-runtime-bun';
 import { assertRuntimeEntityInputsEnvelopeSource } from '../../../runtime/admit/entity-input-envelope-auth.ts';
 import { compareStableText, safeStringify } from '../../../protocol/serialization';
@@ -2254,7 +2254,7 @@ const startMarketMakerServices = async (context: MarketMakerNodeContext): Promis
   p2p.updateConfig({ advertiseEntityIds: state.contexts.map(item => item.entityId) });
   state.phase = 'j-catchup';
   startJurisdictionWatchers(env);
-  const watcherDrain = await drainJWatcherBacklog(env, async currentEnv => processRuntime(currentEnv), stop);
+  const watcherDrain = await drainStartupWatchers(env, async currentEnv => processRuntime(currentEnv), stop);
   if (stop.aborted) return null;
   await ensurePendingNumberedRegistrationsResumed(env);
   if (stop.aborted) return null;
@@ -2481,7 +2481,7 @@ export const runMarketMakerNode = async (): Promise<void> => {
     localSigners: localSignerLabels.map(label => ({ label })),
     trustedJurisdictionRpcBindings: resolveMeshJurisdictionRpcBindings(resolvedArgs.rpcUrl, resolveLocalApiUrl),
   });
-  setRuntimeDeliveryReady(env, false);
+  beginWatcherStartup(env);
   nodeLog.info('signer_keys.ready', { name: resolvedArgs.name, count: localSignerLabels.length });
   // Capture the persistence oracle before the runtime loop or jurisdiction
   // watchers can apply new, legitimate inputs. A post-startup raw Entity hash

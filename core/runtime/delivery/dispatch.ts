@@ -282,7 +282,7 @@ const buildOutputEnvelopeGroups = (
  */
 export const hasDeliverableCommittedOutputs = (env: RuntimeReplica): boolean => {
   const state = env.infrastructure;
-  if (!state) return false;
+  if (!state || state.supervisedObservation) return false;
   const outputs = (env.pendingNetworkOutputs ?? []).map(output => {
     if (!output.runtimeId) throw new Error('RUNTIME_NETWORK_OUTBOX_TARGET_MISSING');
     return { output: validateDeliverableEntityInput(output), targetRuntimeId: output.runtimeId };
@@ -474,6 +474,8 @@ export const dispatchEntityOutputs = (
 ): void => {
   const groups = buildOutputEnvelopeGroups(outputs, graph);
   env.pendingNetworkOutputs = outputs.flatMap(({ output }) => graph.split(output));
+  // Direct routing and post-commit delivery both retain the exact outbox.
+  if (env.infrastructure?.supervisedObservation) return;
   const accepted = new Set<string>();
   // A target whose envelope was retained keeps its later envelopes too, so
   // delivery to it stays in committed order.

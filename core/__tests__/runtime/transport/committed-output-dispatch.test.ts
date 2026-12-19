@@ -3,7 +3,7 @@ import retryVector from '../../fixtures/storage/cross-j-proposal-retry.json';
 import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
 import { decodeRuntimeEntityInputsEnvelope } from '../../../network/p2p/auth/entity-input-envelope';
 import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
-import { dispatchEntityOutputs } from '../../../runtime/delivery/dispatch';
+import { dispatchEntityOutputs, hasDeliverableCommittedOutputs } from '../../../runtime/delivery/dispatch';
 import { groupAtomicCrossJAdmissionOutputs } from '../../../runtime/delivery/pending';
 
 import { createEmptyEnv } from '../../../runtime.ts';
@@ -42,8 +42,8 @@ describe('committed Runtime output dispatch', () => {
     await expect(dispatchCommittedEntityOutputs(env, new Set(), planFor(pending), routing)).resolves.toBeUndefined();
     expect(env.pendingNetworkOutputs).toEqual([pending]);
     expect(errors).toEqual([]);
-    // The fence opened and P2P started: the same durable outbox is sent once.
-    env.infrastructure!.entityInputsReady = true;
+    // A connected peer can be ready before our own funding reconciliation.
+    env.infrastructure!.supervisedObservation = true;
     let attempts = 0;
     env.infrastructure!.p2p = {
       bootstrapEntityRoutes: async () => true,
@@ -52,6 +52,12 @@ describe('committed Runtime output dispatch', () => {
         return deliveryAccepted();
       },
     } as never;
+    await dispatchCommittedEntityOutputs(env, new Set(), planFor(pending), routing);
+    expect(attempts).toBe(0);
+    expect(hasDeliverableCommittedOutputs(env)).toBe(false);
+    expect(env.pendingNetworkOutputs).toEqual([pending]);
+    delete env.infrastructure!.supervisedObservation;
+    env.infrastructure!.entityInputsReady = true;
     await dispatchCommittedEntityOutputs(env, new Set(), planFor(pending), routing);
     expect(attempts).toBe(1);
     expect(env.pendingNetworkOutputs).toEqual([]);

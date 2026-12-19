@@ -16,7 +16,7 @@ export type RuntimeLiveRestoreDeps = {
     runtimeSeed?: string | null,
     fromSnapshotHeight?: number,
     options?: Record<string, never>,
-  ): Promise<{ env: RuntimeReplica } | null>;
+  ): Promise<{ env: RuntimeReplica; checkpointHeight: number } | null>;
   rehydrate(
     env: RuntimeReplica,
     trustedJurisdictionRpcBindings?: readonly TrustedJurisdictionRpcBinding[],
@@ -35,9 +35,18 @@ export const loadLiveRuntimeFromDB = async (
     const snapshotHeight = Number.isFinite(options?.fromSnapshotHeight)
       ? Math.floor(Number(options?.fromSnapshotHeight))
       : undefined;
+    const replayStartedAt = performance.now();
     const restored = await deps.loadByReplay(runtimeId, runtimeSeed, snapshotHeight, {});
-    const env = restored?.env ?? null;
-    if (!env) return null;
+    const replayDurationMs = performance.now() - replayStartedAt;
+    if (!restored) return null;
+    const { env, checkpointHeight } = restored;
+    runtimeLog.info('recovery.replay_complete', {
+      runtimeId: env.runtimeId,
+      checkpointHeight,
+      height: env.state.height,
+      replayedFrameCount: env.state.height - checkpointHeight,
+      replayDurationMs,
+    });
 
     await deps.rehydrate(env, options?.trustedJurisdictionRpcBindings);
     deps.registerCommittedSingleSignerWallets(env);

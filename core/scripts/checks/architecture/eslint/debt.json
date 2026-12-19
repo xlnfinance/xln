@@ -152,7 +152,6 @@
   "core/__tests__/testing/runner/e2e-runner-isolation.test.ts|no-restricted-properties|writeFileSync(join(root, 'manifest.json'), JSON.stringify({",
   "core/__tests__/testing/runner/e2e-runner-lock.test.ts|no-restricted-properties|expect(() => parseE2ERunnerLock(JSON.stringify({ pid: 1, startedAt: 1, cwd: '' }), '/lock'))",
   "core/api/runtime-adapter/remote.ts|no-restricted-properties|`[radapter-client] socket closed: code=${code} reason=${JSON.stringify(reason)} url=${wsUrl}`,",
-  "core/api/runtime-adapter/resolve.ts|no-restricted-properties|cursor ? encodeURIComponent(JSON.stringify([cursor.height, cursor.offerId])) : null;",
   "core/api/server/assistant/proxy.ts|no-restricted-properties|body: JSON.stringify({ ...body, stream: true }),",
   "core/api/server/catalog/jurisdictions.ts|no-restricted-properties|return JSON.stringify(payload);",
   "core/api/server/health/api.ts|no-restricted-properties|return { fullBody: JSON.stringify(payload), publicBody: publicRuntimeHealthBody(payload) };",

@@ -18,6 +18,9 @@ import { createDirectRuntimeWsRoute } from '../../../network/p2p/direct-runtime-
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
 import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
+import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
+import { notifyRuntimeStateChanged } from '../../../runtime/frame/notifications';
+import { flushCommittedNetworkOutputs } from '../../../runtime/frame/dispatch';
 import type { RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 import { bootstrapHub } from '../../../../scripts/bootstrap-hub';
 import { verifyProfileSignature } from '../../../entity/profile/profile-signing';
@@ -68,21 +71,74 @@ const createHub = (seed: string) => {
   return { runtimeId, route, server, profile, received, failures, announcements, order };
 };
 
+const configureLocalJurisdiction = (env: ReturnType<typeof createEmptyEnv>) => {
+  env.runtimeConfig = { minFrameDelayMs: 0, loopIntervalMs: 1, storage: { enabled: false } };
+  env.activeJurisdiction = 'Late Testnet';
+  env.state.jReplicas.set('Late Testnet', {
+    name: 'Late Testnet', chainId: 31337, blockNumber: 0n, stateRoot: new Uint8Array(32),
+    mempool: [], blockDelayMs: 0, blockTimeMs: 1_000, lastBlockTimestamp: 0,
+    position: { x: 0, y: 0, z: 0 }, rpcs: ['http://127.0.0.1:18545'],
+    contracts: {
+      account: `0x${'11'.repeat(20)}`, depository: `0x${'22'.repeat(20)}`,
+      entityProvider: `0x${'33'.repeat(20)}`, deltaTransformer: `0x${'44'.repeat(20)}`,
+    },
+  });
+};
+
 describe('cold committed Runtime outbox', () => {
+  test('rechecks the cached Hub profile before flushing a restored Cross-J output', async () => {
+    const seed = 'cold-market-' + crypto.randomUUID();
+    const env = createEmptyEnv(seed, 1);
+    configureLocalJurisdiction(env);
+    const local = await bootstrapHub(env, { name: 'Cold owner', seed, signerId: '1' });
+    if (!local) throw new Error('TEST_COLD_OWNER_MISSING');
+    const hub = createHub(seed + '-hub');
+    const deps = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
+    const entityId = hub.profile.entityId;
+    env.state.height = 53;
+    env.state.timestamp = Date.now();
+    const output = validateDeliverableEntityInput({
+      entityId, signerId: hub.runtimeId, runtimeId: hub.runtimeId,
+      sourceRuntimeFrame: { height: 53, timestamp: env.state.timestamp },
+      entityTxs: [{ type: 'runtimeOutput', data: {
+        protocol: 'cross-j', sourceEntityId: local.entityId,
+        sourceSignerId: env.runtimeId!, targetEntityId: entityId,
+        entityTxs: [{ type: 'crossJurisdictionFillNotice', data: {
+          orderId: 'restored-maker', fillSeq: 1, cumulativeFillRatio: 100,
+          cumulativeExecutionSourceAmount: 100n, cumulativeExecutionTargetAmount: 90n,
+        } }],
+      } }],
+    });
+    try {
+      env.pendingNetworkOutputs = [output];
+      env.gossip.announce(hub.profile);
+      const p2p = startP2P(env, { relayUrls: [], signerId: '1' });
+      if (!p2p) throw new Error('TEST_P2P_MISSING');
+      await p2p.announceProfilesForEntitiesNow([local.entityId]);
+      expect(p2p.getVerifiedRuntimeRoute(entityId)).toBeNull();
+      hub.route.setReady(true);
+      await flushCommittedNetworkOutputs(env, deps);
+      await waitFor(() => hub.received.length === 1);
+      expect(p2p.getVerifiedRuntimeRoute(entityId)?.runtimeId).toBe(hub.runtimeId);
+      expect(hub.received[0]?.sourceRuntimeHeight).toBe(53);
+      expect(hub.received[0]?.entityInputs[0]?.entityTxs).toEqual(output.entityTxs);
+      expect(env.pendingNetworkOutputs).toEqual([]);
+      env.pendingNetworkOutputs = [{ ...output, signerId: env.runtimeId! }];
+      await expect(flushCommittedNetworkOutputs(env, deps)).rejects.toThrow('CROSS_J_RUNTIME_OUTPUT_TARGET_UNVERIFIED');
+      expect(env.pendingNetworkOutputs).toHaveLength(1);
+      expect(hub.received).toHaveLength(1);
+      expect(env.state.height).toBe(53);
+    } finally {
+      await stopP2PAndWait(env);
+      await closeInfraDb(env);
+      hub.server.stop(true);
+    }
+  });
+
   test('certified routes and new credit limits publish on the authenticated socket without ordinary balance spam', async () => {
     const seed = 'late-local-direct-profile';
     const env = createEmptyEnv(seed, 1);
-    env.runtimeConfig = { minFrameDelayMs: 0, loopIntervalMs: 1, storage: { enabled: false } };
-    env.activeJurisdiction = 'Late Testnet';
-    env.state.jReplicas.set('Late Testnet', {
-      name: 'Late Testnet', chainId: 31337, blockNumber: 0n, stateRoot: new Uint8Array(32),
-      mempool: [], blockDelayMs: 0, blockTimeMs: 1_000, lastBlockTimestamp: 0,
-      position: { x: 0, y: 0, z: 0 }, rpcs: ['http://127.0.0.1:18545'],
-      contracts: {
-        account: `0x${'11'.repeat(20)}`, depository: `0x${'22'.repeat(20)}`,
-        entityProvider: `0x${'33'.repeat(20)}`, deltaTransformer: `0x${'44'.repeat(20)}`,
-      },
-    });
+    configureLocalJurisdiction(env);
     const hub = createHub(`${seed}-hub`);
     const p2p = startP2P(env, { relayUrls: [], signerId: '1' });
     if (!p2p) throw new Error('TEST_P2P_MISSING');
