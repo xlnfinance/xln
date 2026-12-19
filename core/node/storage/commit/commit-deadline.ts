@@ -79,7 +79,8 @@ export const withStorageWriteDeadline = async <T>(
 ): Promise<T> => {
   const timeoutMs = resolveStorageWriteTimeoutMs();
   const markRuntimeProgress = (step: string): void => {
-    env.activeProcessProgressAt = monotonicNowMs();
+    // activeProcessProgressAt is compared against Date.now() by bootstrap/watchdog deadlines.
+    env.activeProcessProgressAt = Date.now();
     env.activeProcessProgressStep = `storage:${step}`;
   };
   if (timeoutMs <= 0) return await operation(markRuntimeProgress);

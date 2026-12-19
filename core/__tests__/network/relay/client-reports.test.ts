@@ -6,6 +6,7 @@ import { openClientReportJournal } from '../../../node/network/relay/client-repo
 import { maybeHandleRelayDebugRequest } from '../../../node/network/relay/debug-http';
 import { createRelayStore } from '../../../node/network/relay/store';
 import { requiresLocalNodeOperator } from '../../../node/api/server/control/node-http-access';
+import { safeStringify } from '../../../protocol/serialization';
 
 const tempDirs: string[] = [];
 
@@ -52,7 +53,7 @@ test('perf investigate, hard debug and stall dumps persist durably without pollu
   const ingest = await callDebug(store, '/api/debug/events/ingest', {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: 'https://xln.finance' },
-    body: JSON.stringify({
+    body: safeStringify({
       events: [
         {
           kind: 'perf_investigate',
@@ -93,11 +94,27 @@ test('perf investigate, hard debug and stall dumps persist durably without pollu
     action: 'open_test_wallet',
     durationMs: 1050,
   });
-  expect(JSON.stringify(reports[0]?.['env'])).not.toContain('should-redact');
+  expect(safeStringify(reports[0]?.['env'])).not.toContain('should-redact');
 
   // Unauthorized GET /api/debug/reports is rejected even at the handler boundary.
   const denied = await callDebug(store2, '/api/debug/reports', {}, false);
   expect(denied).toMatchObject({ status: 403, body: { ok: false, error: 'OPERATOR_AUTH_REQUIRED' } });
+
+  // Spoofed loopback Host with no Origin must be rejected for unauthenticated callers.
+  const spoofedReq = new Request('http://127.0.0.1:8080/api/debug/events/ingest', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', host: '127.0.0.1' },
+    body: safeStringify({ events: [{ kind: 'console_error', message: 'SPOOFED_NO_ORIGIN' }] }),
+  });
+  const spoofedRes = await maybeHandleRelayDebugRequest({
+    request: spoofedReq,
+    pathname: '/api/debug/events/ingest',
+    url: new URL(spoofedReq.url),
+    headers: { 'content-type': 'application/json' },
+    store: store2,
+    operatorAuthorized: false,
+  });
+  expect(spoofedRes?.status).toBe(403);
 
   // Nginx-proxied HTTPS origin is accepted, foreign origins are rejected, and remote console_error
   // enters clientReports without creating blocking server incidents.
@@ -110,7 +127,7 @@ test('perf investigate, hard debug and stall dumps persist durably without pollu
       'x-forwarded-for': '203.0.113.10',
       origin: 'https://xln.finance',
     },
-    body: JSON.stringify({
+    body: safeStringify({
       events: [{ kind: 'console_error', message: 'VISITOR_EXT_NOISE', route: '/ui/' }],
     }),
   });
@@ -134,7 +151,7 @@ test('perf investigate, hard debug and stall dumps persist durably without pollu
       'x-forwarded-proto': 'https',
       origin: 'https://attacker.example',
     },
-    body: JSON.stringify({ events: [{ kind: 'console_error', message: 'BLOCKED' }] }),
+    body: safeStringify({ events: [{ kind: 'console_error', message: 'BLOCKED' }] }),
   });
   const foreignRes = await maybeHandleRelayDebugRequest({
     request: foreignReq,

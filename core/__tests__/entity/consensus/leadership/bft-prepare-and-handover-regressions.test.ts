@@ -200,14 +200,15 @@ describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board Le
     expect(validateProposedFrameLeader(env, oldState, view0WithCert)).toBe(false);
 
     // Old-board certificate must fail validation against the new handover authority.
+    const oldV1 = fourSigner.createValidator('1');
     const oldV2 = fourSigner.createValidator('2');
     const oldVoteBody = buildEntityLeaderVoteBody(oldState);
     const oldDigest = hashEntityLeaderVoteBody(oldVoteBody);
     const oldVotes = new Map<string, EntityLeaderTimeoutVote>([
-      [oldState.config.validators[0]!, {
+      [oldV1.signerId, {
         ...oldVoteBody,
-        voterId: oldState.config.validators[0]!,
-        signature: signAccountFrame(env, oldState.config.validators[0]!, oldDigest),
+        voterId: oldV1.signerId,
+        signature: signAccountFrame(oldV1.env, oldV1.signerId, oldDigest),
       }],
       [oldV2.signerId, {
         ...oldVoteBody,

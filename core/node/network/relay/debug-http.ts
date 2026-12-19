@@ -7,6 +7,7 @@ import {
   type RelayStore,
 } from './store';
 import {
+  allowUnauthenticatedClientReport,
   isClientPerfKind,
   queryClientReports,
   sanitizeClientReportPayload,
@@ -45,9 +46,10 @@ const json = (
 const loopback = (hostname: string): boolean =>
   hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]';
 
-const ingestOriginAllowed = (request: Request): boolean => {
+const ingestOriginAllowed = (request: Request, operatorAuthorized: boolean): boolean => {
   const origin = request.headers.get('origin');
-  if (!origin) return true;
+  // Require an explicit same-origin browser Origin for unauthenticated public ingest.
+  if (!origin) return operatorAuthorized;
   try {
     const requestUrl = new URL(request.url);
     const originUrl = new URL(origin);
@@ -63,19 +65,6 @@ const ingestOriginAllowed = (request: Request): boolean => {
       return originUrl.origin === `${forwardedProto}://${forwardedHost}`;
     }
     return false;
-  } catch {
-    return false;
-  }
-};
-
-const isLoopbackIngest = (request: Request): boolean => {
-  try {
-    const requestUrl = new URL(request.url);
-    if (!loopback(requestUrl.hostname)) return false;
-    if (request.headers.get('x-forwarded-for')) return false;
-    const origin = request.headers.get('origin');
-    if (!origin) return true;
-    return loopback(new URL(origin).hostname);
   } catch {
     return false;
   }
@@ -144,7 +133,7 @@ const handleMark = async (input: RelayDebugHttpInput): Promise<Response> => {
 };
 
 const handleBrowserIngest = async (input: RelayDebugHttpInput): Promise<Response> => {
-  if (!ingestOriginAllowed(input.request)) {
+  if (!ingestOriginAllowed(input.request, input.operatorAuthorized)) {
     return json(input, { ok: false, error: 'DEBUG_INGEST_ORIGIN_REJECTED' }, 403);
   }
   const declaredBytes = Number(input.request.headers.get('content-length') || '0');
@@ -198,29 +187,32 @@ const handleBrowserIngest = async (input: RelayDebugHttpInput): Promise<Response
 
     // Persist every browser error, >=500ms investigate trace, and >=1000ms/stall dump
     // in the dedicated durable client-reports journal so gossip churn never evicts them.
-    pushClientReport(input.store, {
-      kind,
-      severity,
-      message,
-      code,
-      action,
-      phase,
-      durationMs,
-      tier,
-      route,
-      sessionId,
-      runtimeId,
-      entityId,
-      build,
-      stack,
-      spans,
-      env,
-      ...(clientAt !== undefined ? { ts: clientAt } : {}),
-    });
+    // Rate-limit unauthenticated public ingestion so bots cannot inflate memory or disk.
+    if (input.operatorAuthorized || allowUnauthenticatedClientReport()) {
+      pushClientReport(input.store, {
+        kind,
+        severity,
+        message,
+        code,
+        action,
+        phase,
+        durationMs,
+        tier,
+        route,
+        sessionId,
+        runtimeId,
+        entityId,
+        build,
+        stack,
+        spans,
+        env,
+        ...(clientAt !== undefined ? { ts: clientAt } : {}),
+      });
+    }
 
-    // Perf/stall reports and untrusted remote visitor errors stay out of blocking server incidents
-    // so a slow visitor network or browser extension never trips release health checks.
-    if (perfEvent || (!input.operatorAuthorized && !isLoopbackIngest(input.request))) continue;
+    // Only socket-local/Bearer operator traffic (never spoofable Host headers) may
+    // escalate non-perf browser errors into blocking server incidents.
+    if (perfEvent || !input.operatorAuthorized) continue;
 
     pushDebugEvent(input.store, {
       event: 'browser_error',

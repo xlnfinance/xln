@@ -64,7 +64,7 @@ test('browser errors enter the shared incident registry without exposing samples
         sessionId: 'page-1',
       }],
     }),
-  });
+  }, true);
   expect(ingested).toMatchObject({ status: 202, body: { ok: true, accepted: 1 } });
 
   const queried = await call(store, '/api/debug/incidents?state=unread', {}, true);

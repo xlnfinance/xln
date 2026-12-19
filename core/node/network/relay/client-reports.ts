@@ -46,10 +46,74 @@ export type ClientReportJournal = {
   record(report: ClientReportRecord): void;
 };
 
-export const MAX_CLIENT_REPORTS = 2_000;
+export const MAX_CLIENT_REPORTS = 500;
 const MAX_CLIENT_REPORT_FILE_BYTES = 16 * 1024 * 1024;
-const MAX_SERIALIZED_FIELD_BYTES = 16 * 1024;
+const MAX_SERIALIZED_FIELD_BYTES = 4 * 1024;
 const MAX_DISK_REPORTS_PER_MINUTE = 120;
+const MAX_UNAUTH_REPORTS_PER_MINUTE = 120;
+
+const VALID_REPORT_KINDS = new Set<string>([
+  'console_error',
+  'window_error',
+  'unhandled_rejection',
+  'svelte_error',
+  'perf_investigate',
+  'perf_hard_debug',
+  'action_stalled',
+]);
+
+const optionalStr = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+const optionalNum = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+
+const parsePersistedClientReport = (raw: unknown): ClientReportRecord | null => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const id = obj['id'];
+  const ts = obj['ts'];
+  const kind = obj['kind'];
+  const message = obj['message'];
+  if (typeof id !== 'number' || !Number.isFinite(id)) return null;
+  if (typeof ts !== 'number' || !Number.isFinite(ts)) return null;
+  if (typeof kind !== 'string' || !VALID_REPORT_KINDS.has(kind)) return null;
+  if (typeof message !== 'string') return null;
+  const severityRaw = obj['severity'];
+  const severity: 'info' | 'warn' | 'error' =
+    severityRaw === 'info' || severityRaw === 'warn' || severityRaw === 'error' ? severityRaw : 'error';
+  return {
+    id,
+    ts,
+    kind: kind as ClientReportKind,
+    severity,
+    message,
+    code: optionalStr(obj['code']),
+    action: optionalStr(obj['action']),
+    phase: optionalStr(obj['phase']),
+    durationMs: optionalNum(obj['durationMs']),
+    tier: optionalStr(obj['tier']),
+    route: optionalStr(obj['route']),
+    sessionId: optionalStr(obj['sessionId']),
+    runtimeId: optionalStr(obj['runtimeId']),
+    entityId: optionalStr(obj['entityId']),
+    build: optionalStr(obj['build']),
+    stack: optionalStr(obj['stack']),
+    spans: obj['spans'],
+    env: obj['env'],
+  };
+};
+
+let unauthWindowStartMs = 0;
+let unauthWindowCount = 0;
+
+export const allowUnauthenticatedClientReport = (nowMs = Date.now()): boolean => {
+  if (nowMs - unauthWindowStartMs >= 60_000) {
+    unauthWindowStartMs = nowMs;
+    unauthWindowCount = 0;
+  }
+  if (unauthWindowCount >= MAX_UNAUTH_REPORTS_PER_MINUTE) return false;
+  unauthWindowCount += 1;
+  return true;
+};
 
 export const sanitizeClientReportPayload = (value: unknown): unknown => {
   if (value === undefined || value === null) return undefined;
@@ -69,8 +133,9 @@ export const openClientReportJournal = (path: string): ClientReportJournal => {
     const lines = readFileSync(path, 'utf8').split('\n').filter(line => line.trim().length > 0);
     for (const line of lines.slice(-MAX_CLIENT_REPORTS)) {
       try {
-        const parsed = JSON.parse(line) as ClientReportRecord;
-        if (parsed && typeof parsed.id === 'number' && typeof parsed.kind === 'string' && typeof parsed.message === 'string') {
+        const parsedRaw: unknown = JSON.parse(line);
+        const parsed = parsePersistedClientReport(parsedRaw);
+        if (parsed) {
           initialReports.push(parsed);
           if (parsed.id > lastId) lastId = parsed.id;
         }

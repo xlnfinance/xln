@@ -130,22 +130,19 @@ async function closeAndLockRuntime(): Promise<void> {
   const seed = env?.runtimeSeed;
   disconnectAdapter();
   useApp.getState().lockAll();
-  try {
-    if (env) {
-      const xln = await getXLN();
-      try {
-        await closeRuntimeSession(env, xln, { maxWaitMs: 5_000 });
-      } finally {
-        if (seed) xln.clearSignerKeys(seed);
-        env.runtimeSeed = undefined;
-      }
+  if (env) {
+    const xln = await getXLN();
+    try {
+      await closeRuntimeSession(env, xln);
+    } finally {
+      if (seed) xln.clearSignerKeys(seed);
+      env.runtimeSeed = undefined;
     }
-  } finally {
-    // Always release the tab lease after keys are revoked so a slow or crashed session
-    // cannot permanently block subsequent wallet opens across tabs.
-    releaseOwnership?.();
-    releaseOwnership = null;
   }
+  // A failed drain retains the lease: a second Runtime must not sign against
+  // the same namespace until all accepted work and database handles are closed.
+  releaseOwnership?.();
+  releaseOwnership = null;
 }
 
 /** `runtimeId` is the caller's already-derived numeric signer 1 address for `seed`. */
