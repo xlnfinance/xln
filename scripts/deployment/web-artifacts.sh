@@ -60,6 +60,13 @@ case "$mode" in
     trap 'rm -rf "$stage"' EXIT
     tar -xzf "$archive" -C "$stage"
     validate_web_builds "$stage"
+    # The dashboard has a single optional public receipt, independent of HTML.
+    # Carry only the version understood by this build and discard the obsolete static feed.
+    receipt=frontend/build/agentic/evidence-v1.json
+    if [ -f "$stage/$receipt" ] && [ -f "$receipt" ] && [ ! -L frontend/build ] &&
+       [ ! -L frontend/build/agentic ] && [ ! -L "$receipt" ]; then
+      cp "$receipt" "$stage/$receipt"
+    fi
     # These validated trees contain public assets only. A private build umask
     # must not make the installed site unreadable to the web server.
     find "$stage/frontend/build" "$stage/ui/dist" -type d -exec chmod 755 {} +

@@ -178,3 +178,16 @@ test('rejects a link in an archive before extracting or replacing current builds
   expect(result.stderr.toString()).toContain('WEB_ARTIFACT_LINK_OR_SPECIAL_FILE_FORBIDDEN');
   expect(readFileSync(join(target, 'ui/dist/index.html'), 'utf8')).toBe(before);
 });
+
+test('a full install serves the tracked dashboard and keeps only its versioned public receipt', () => {
+  const root = site();
+  const target = join(root, 'frontend/build/agentic');
+  mkdirSync(target);
+  const previous = '{"data":null,"generation":"before-install"}\n';
+  writeFileSync(join(target, 'evidence-v1.json'), previous);
+  writeFileSync(join(target, 'data.json'), '{}');
+  expect(run(root, ['bash', script, 'install', archive]).exitCode).toBe(0);
+  expect(readFileSync(join(target, 'index.html'))).toEqual(readFileSync(join(project, 'frontend/static/agentic/index.html')));
+  expect(readFileSync(join(target, 'evidence-v1.json'), 'utf8')).toBe(previous);
+  expect(existsSync(join(target, 'data.json'))).toBe(false);
+}, 30000);
