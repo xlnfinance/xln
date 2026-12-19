@@ -41,13 +41,18 @@ export function incomingStream(
   // A saved position above this owner's highest credit comes from a reset or wiped ledger;
   // silently streaming from `after` would skip the first credits.
   if (after > store.maxCreditSeq(session.userId)) return new Response('STALE_DEPOSIT_CURSOR', { status: 409 });
+  const signal = shutdownSignal ? AbortSignal.any([req.signal, shutdownSignal]) : req.signal;
+  if (signal.aborted) {
+    return new Response(new ReadableStream<Uint8Array>({ start: c => c.close() }), {
+      headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' },
+    });
+  }
   const counts = getStoreStreamCounts(store);
   const currentCount = counts.get(session.userId) ?? 0;
   if (currentCount >= MAX_INCOMING_STREAMS_PER_USER) {
     return new Response('TOO_MANY_STREAMS', { status: 429 });
   }
   counts.set(session.userId, currentCount + 1);
-  const signal = shutdownSignal ? AbortSignal.any([req.signal, shutdownSignal]) : req.signal;
   let released = false;
   const release = (): void => {
     if (released) return;

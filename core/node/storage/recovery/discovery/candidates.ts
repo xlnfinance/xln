@@ -104,10 +104,11 @@ const selectConnectedRecoveryChain = (
   let current = snapshot;
   while (true) {
     const currentHash = current.checkpointHash ? String(current.checkpointHash).trim().toLowerCase() : '';
+    if (!currentHash) break;
     const next = tails.find(tail =>
       tail.baseRuntimeHeight === current.runtimeHeight &&
       tail.runtimeHeight >= current.runtimeHeight &&
-      (!currentHash || String(tail.baseCheckpointHash || '').trim().toLowerCase() === currentHash) &&
+      String(tail.baseCheckpointHash || '').trim().toLowerCase() === currentHash &&
       !chain.includes(tail),
     );
     if (!next) break;

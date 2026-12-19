@@ -41,7 +41,9 @@ export async function waitFor(
 				off?.();
 				resolve();
 			}
-			off = getAdapter()?.onChange(finish);
+			const unsubscribe = getAdapter()?.onChange(finish);
+			if (settled) unsubscribe?.();
+			else off = unsubscribe;
 		});
 	}
 }

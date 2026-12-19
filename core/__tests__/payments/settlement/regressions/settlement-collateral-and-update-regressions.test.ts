@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 
-import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
-import { createDefaultDelta } from '../../../account/state/delta';
-import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
-import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
-import { canAutoApproveWorkspace, handleSettleUpdate } from '../../../entity/tx/handlers/payments/settle';
-import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
-import { createEmptyEnv } from '../../../runtime';
-import type { AccountReplica, AccountTx, Delta, SettlementOp } from '../../../types/account';
-import { entity, makeAccount, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
+import { applyAccountTxToMutableReplica } from '../../../../account/tx/apply';
+import { createDefaultDelta } from '../../../../account/state/delta';
+import { requirePersistentAccountStateMap } from '../../../../account/state/persistent-state-map';
+import { createSettlementWorkspaceHash } from '../../../../account/tx/handlers/settlement/transition';
+import { canAutoApproveWorkspace, handleSettleUpdate } from '../../../../entity/tx/handlers/payments/settle';
+import { FailureDispositionError } from '../../../../protocol/errors/failure-taxonomy';
+import { createEmptyEnv } from '../../../../runtime';
+import type { AccountReplica, AccountTx, Delta, SettlementOp } from '../../../../types/account';
+import { entity, makeAccount, makeState, openWritableEntityAccounts } from '../../../helpers/cross-j';
 
 const LEFT = entity('11');
 const RIGHT = entity('22');

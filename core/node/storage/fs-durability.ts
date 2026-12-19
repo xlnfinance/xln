@@ -128,12 +128,12 @@ export const writeDurableFile = async (
       throw durabilityError('STORAGE_FILE_FSYNC_FAILED', tmpPath, error);
     }
     await options.onBoundary?.('after-file-sync');
+    await file.close();
   } catch (error) {
     await file.close().catch(() => {});
     await fs.unlink(tmpPath).catch(() => {});
     throw error;
   }
-  await file.close();
 
   try {
     await fs.rename(tmpPath, targetPath);

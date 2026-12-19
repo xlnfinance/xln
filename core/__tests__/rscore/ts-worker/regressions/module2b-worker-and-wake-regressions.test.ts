@@ -2,15 +2,15 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
-import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
-import type { EntityReplica } from '../../../entity/types';
-import { createEmptyEnv } from '../../../runtime';
-import { collectReplicaMempoolWakeInputs } from '../../../runtime/mempool/work';
-import { mergeOutboundProposalWaves } from '../../../runtime/workers/account/provider';
-import { tsAccountLogicalShard } from '../../../runtime/workers/account/sharding';
-import { decodeWorkerPhasePayload } from '../../../runtime/workers/account/worker-boundary';
-import type { TsAccountWorkerState } from '../../../runtime/workers/account/worker-state';
+import { computeEntityAccountValueHash } from '../../../../entity/consensus/state-root';
+import { PersistentEntityAccountMap } from '../../../../entity/state/persistent-account-map';
+import type { EntityReplica } from '../../../../entity/types';
+import { createEmptyEnv } from '../../../../runtime';
+import { collectReplicaMempoolWakeInputs } from '../../../../runtime/mempool/work';
+import { mergeOutboundProposalWaves } from '../../../../runtime/workers/account/provider';
+import { tsAccountLogicalShard } from '../../../../runtime/workers/account/sharding';
+import { decodeWorkerPhasePayload } from '../../../../runtime/workers/account/worker-boundary';
+import type { TsAccountWorkerState } from '../../../../runtime/workers/account/worker-state';
 
 const OWNER = `0x${'11'.repeat(32)}`;
 const NEW_PEER = `0x${'22'.repeat(32)}`;

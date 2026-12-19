@@ -558,9 +558,9 @@ const handleIncomingBftQC = async (
     return rejectEntityConsensusInput(context, 'BFT_QC_INVALID');
   }
   if (qc.phase === 'prepare') {
-    if (matchingProposal && proposal && execution) {
+    if (matchingProposal && proposal) {
       installPrepareLock(workingReplica, qc, proposal);
-      if (workingReplica.bftRound && workingReplica.bftRound.view === qc.view) {
+      if (workingReplica.bftRound && workingReplica.bftRound.view === qc.view && execution) {
         workingReplica.bftRound.prepareQC = cloneEntityBftQC(qc);
         return advanceBftRound(context, proposal, execution, targetConfig, targetBoardHash);
       }
