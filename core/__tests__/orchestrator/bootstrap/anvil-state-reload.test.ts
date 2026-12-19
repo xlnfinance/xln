@@ -2,13 +2,13 @@ import { expect, test } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { HDNodeWallet, keccak256, Wallet } from 'ethers';
 
 import { safeStringify } from '../../../protocol/serialization';
 import { stopProcess, type ManagedChildProcess } from '../../../scripts/e2e/harness/e2e-managed-process';
+import { acquireLocalTestPortLease } from '../../../scripts/e2e/harness/local-test-port-lease';
 
 const CORE_ROOT = join(import.meta.dir, '../../..');
 const REPO_ROOT = join(CORE_ROOT, '..');
@@ -19,20 +19,6 @@ const SLOT_WRITER = '0x5fbdb2315678afecb367f032d93f642f64180aa3';
 // Runtime code: store calldata word 0 at slot 0 (PUSH0 CALLDATALOAD PUSH0 SSTORE STOP).
 const SLOT_WRITER_INITCODE = '0x6005600c60003960056000f35f355f5500';
 const SLOT_0 = `0x${'0'.repeat(64)}`;
-
-const reservePort = (): Promise<number> => new Promise((resolve, reject) => {
-  const server = createServer();
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', () => {
-    const address = server.address();
-    if (!address || typeof address === 'string') {
-      server.close();
-      reject(new Error('ANVIL_RELOAD_TEST_PORT_RESERVATION_FAILED'));
-      return;
-    }
-    server.close(error => error ? reject(error) : resolve(address.port));
-  });
-});
 
 const rpcCall = async (rpcUrl: string, method: string, params: unknown[] = []): Promise<unknown> => {
   const response = await fetch(rpcUrl, {
@@ -58,6 +44,9 @@ const startAnvil = async (port: number, root: string): Promise<ManagedChildProce
       if (await rpcCall(rpcUrl, 'eth_chainId') === '0x7a69') return child;
     } catch {
       // Not listening yet.
+    }
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`ANVIL_RELOAD_TEST_EXITED:code=${String(child.exitCode)}:signal=${String(child.signalCode)}`);
     }
     await Bun.sleep(50);
   }
@@ -99,19 +88,34 @@ const headEvidence = async (rpcUrl: string): Promise<HeadEvidence> => {
   };
 };
 
+const sendAndMine = async (rpcUrl: string, tx: Record<string, string>): Promise<void> => {
+  const txHash = String(await rpcCall(rpcUrl, 'eth_sendTransaction', [tx]));
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const receipt = await rpcCall(rpcUrl, 'eth_getTransactionReceipt', [txHash]) as { status?: string } | null;
+    if (receipt) {
+      if (receipt.status !== '0x1') throw new Error(`ANVIL_RELOAD_TEST_TX_REVERTED:${txHash}:${String(receipt.status)}`);
+      return;
+    }
+    await Bun.sleep(10);
+  }
+  throw new Error(`ANVIL_RELOAD_TEST_RECEIPT_TIMEOUT:${txHash}`);
+};
+
 const writeSlots = async (rpcUrl: string): Promise<void> => {
   const word = (value: number): string => `0x${value.toString(16).padStart(64, '0')}`;
-  await rpcCall(rpcUrl, 'eth_sendTransaction', [{ from: STACK_DEPLOYER, data: SLOT_WRITER_INITCODE }]);
-  await rpcCall(rpcUrl, 'eth_sendTransaction', [{ from: STACK_DEPLOYER, to: SLOT_WRITER, data: word(7) }]);
-  await rpcCall(rpcUrl, 'eth_sendTransaction', [{ from: STACK_DEPLOYER, to: SLOT_WRITER, data: word(0) }]);
+  await sendAndMine(rpcUrl, { from: STACK_DEPLOYER, data: SLOT_WRITER_INITCODE });
+  await sendAndMine(rpcUrl, { from: STACK_DEPLOYER, to: SLOT_WRITER, data: word(7) });
+  await sendAndMine(rpcUrl, { from: STACK_DEPLOYER, to: SLOT_WRITER, data: word(0) });
 };
 
 const expectReloadProvesHeader = async (prepare: (rpcUrl: string) => Promise<void>): Promise<HeadEvidence> => {
-  const port = await reservePort();
+  const lease = await acquireLocalTestPortLease({ requiredOffsets: [0] });
+  const port = lease.basePort;
   const root = await mkdtemp(join(tmpdir(), 'xln-anvil-state-reload-'));
   const rpcUrl = `http://127.0.0.1:${port}`;
-  let child: ManagedChildProcess | null = await startAnvil(port, root);
+  let child: ManagedChildProcess | null = null;
   try {
+    child = await startAnvil(port, root);
     await prepare(rpcUrl);
     const live = await headEvidence(rpcUrl);
     expect(live.roots).toEqual([live.header, live.header, live.header]);
@@ -121,8 +125,9 @@ const expectReloadProvesHeader = async (prepare: (rpcUrl: string) => Promise<voi
     expect(reloaded).toEqual(live);
     return reloaded;
   } finally {
-    await stopProcess(child, 3_000);
+    if (child) await stopProcess(child, 3_000);
     await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    lease.release();
   }
 };
 
@@ -195,7 +200,8 @@ test('every non-test Anvil start disables CREATE2 deployer injection', () => {
 
 test('a chain with its own mnemonic gives the public test accounts nothing and listens on loopback only', async () => {
   const root = await mkdtemp(join(tmpdir(), 'xln-anvil-keys-'));
-  const port = await reservePort();
+  const lease = await acquireLocalTestPortLease({ requiredOffsets: [0] });
+  const port = lease.basePort;
   const own = Wallet.createRandom();
   const mnemonicPath = join(root, 'chain.mnemonic');
   await writeFile(mnemonicPath, `${own.mnemonic!.phrase}\n`, { mode: 0o600 });
@@ -210,6 +216,7 @@ test('a chain with its own mnemonic gives the public test accounts nothing and l
     const rpcUrl = `http://127.0.0.1:${port}`;
     for (let attempt = 0; ; attempt += 1) {
       if (await rpcCall(rpcUrl, 'eth_chainId').catch(() => null) === '0x7a69') break;
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error('ANVIL_KEYS_TEST_EXITED');
       if (attempt === 200) throw new Error('ANVIL_KEYS_TEST_NOT_READY');
       await Bun.sleep(50);
     }
@@ -226,6 +233,7 @@ test('a chain with its own mnemonic gives the public test accounts nothing and l
   } finally {
     await stopProcess(child);
     await rm(root, { recursive: true, force: true });
+    lease.release();
   }
 }, 30_000);
 
