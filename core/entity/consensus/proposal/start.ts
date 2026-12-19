@@ -519,7 +519,7 @@ const fitAndApplyEntityProposal = async (
   await (context.hankoPriming ??
     primeProposalHankos(selection.proposalTxs, env.accountAuthorityEntityStage ? 'frame' : 'frame-and-dispute'));
   markProposalPhase(env, 'apply.entity.proposal.frame-apply');
-  const isHandover = authorityConfig !== workingReplica.state.config;
+  const isHandover = getBoardHandoverFrameConfig(env, workingReplica.state, selection.proposalTxs) !== null;
   const frameInputState = isHandover
     ? workingReplica.state
     : withFrameLeaderState(workingReplica.state, leader);

@@ -443,6 +443,8 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
     const w0 = await runEntityFrameWithWorkers(build, 0);
     const w1 = await runEntityFrameWithWorkers(build, 1);
     const w4 = await runEntityFrameWithWorkers(build, 4);
+    expect(w0.outputs.length).toBeGreaterThanOrEqual(1);
+    expect(w0.outputs.some(out => out.types.some(t => Array.isArray(t) && t.includes('htlc_resolve')))).toBe(true);
     expect(w1.outputs).toEqual(w0.outputs);
     expect(w4.outputs).toEqual(w0.outputs);
     expect(w1.root).toBe(w0.root);
@@ -477,6 +479,8 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
     const w0 = await runEntityFrameWithWorkers(build, 0);
     const w1 = await runEntityFrameWithWorkers(build, 1);
     const w4 = await runEntityFrameWithWorkers(build, 4);
+    expect(w0.outputs.map(o => o.entityId)).toEqual([entity('22')]);
+    expect(w0.outputs[0]?.types[0]).toContain('htlc_resolve');
     expect(w1.outputs).toEqual(w0.outputs);
     expect(w4.outputs).toEqual(w0.outputs);
     expect(w1.root).toBe(w0.root);
@@ -504,6 +508,8 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
     const w0 = await runEntityFrameWithWorkers(build, 0);
     const w1 = await runEntityFrameWithWorkers(build, 1);
     const w4 = await runEntityFrameWithWorkers(build, 4);
+    expect(w0.outputs.length).toBeGreaterThanOrEqual(1);
+    expect(w0.outputs.some(out => out.types.some(t => Array.isArray(t) && t.includes('htlc_resolve')))).toBe(true);
     expect(w1.outputs).toEqual(w0.outputs);
     expect(w4.outputs).toEqual(w0.outputs);
     expect(w1.root).toBe(w0.root);
@@ -526,7 +532,60 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
       getEntityAccountForWrite(f.state.accounts, a0)!.mempool.push(expiredLockTx(h0));
       f.account.mempool.push(...f.txs);
       getEntityAccountForWrite(f.state.accounts, a2)!.mempool.push(expiredLockTx(h2));
-      return { env: f.env, state: f.state, signerId: f.signerId, a1Id: f.accountId };
+      return { env: f.env, state: f.state, signerId: f.signerId };
+    };
+    const w0 = await runEntityFrameWithWorkers(build, 0);
+    const w1 = await runEntityFrameWithWorkers(build, 1);
+    const w4 = await runEntityFrameWithWorkers(build, 4);
+    expect(w0.outputs.length).toBeGreaterThanOrEqual(1);
+    expect(w1.outputs).toEqual(w0.outputs);
+    expect(w4.outputs).toEqual(w0.outputs);
+    expect(w1.root).toBe(w0.root);
+    expect(w4.root).toBe(w0.root);
+    const a1MempoolW0 = w0.applied.newState.accounts.get(entity('44'))?.mempool.map(tx => tx.type) ?? [];
+    const a1MempoolW1 = w1.applied.newState.accounts.get(entity('44'))?.mempool.map(tx => tx.type) ?? [];
+    const a1MempoolW4 = w4.applied.newState.accounts.get(entity('44'))?.mempool.map(tx => tx.type) ?? [];
+    expect(a1MempoolW1).toEqual(a1MempoolW0);
+    expect(a1MempoolW4).toEqual(a1MempoolW0);
+    expect(a1MempoolW0).toContain('htlc_resolve');
+  });
+
+  test('case 5: Wave-2 cascade [P0(waiting + expired h2 -> P1), P1, P2(fails h1 -> P0)] matches W0===W1===W4', async () => {
+    const build = () => {
+      const f = crossJWorkerFixture(false);
+      const p1 = entity('50');
+      const p2 = entity('99');
+      const j = f.state.config.jurisdiction!;
+      const accounts = openWritableEntityAccounts(f.state);
+      accounts.set(p1, makeAccount(f.state.entityId, p1, j));
+      accounts.set(p2, makeAccount(f.state.entityId, p2, j));
+      const h1 = `0x${'a1'.repeat(32)}`;
+      const h2 = `0x${'b2'.repeat(32)}`;
+      seedInboundHtlc(f.state, f.accountId, p2, h1);
+      seedInboundHtlc(f.state, p1, f.accountId, h2);
+      f.account.mempool.push(...f.txs, expiredLockTx(h2));
+      getEntityAccountForWrite(f.state.accounts, p2)!.mempool.push(expiredLockTx(h1));
+      return { env: f.env, state: f.state, signerId: f.signerId };
+    };
+    const w0 = await runEntityFrameWithWorkers(build, 0);
+    const w1 = await runEntityFrameWithWorkers(build, 1);
+    const w4 = await runEntityFrameWithWorkers(build, 4);
+    expect(w1.outputs).toEqual(w0.outputs);
+    expect(w4.outputs).toEqual(w0.outputs);
+    expect(w1.root).toBe(w0.root);
+    expect(w4.root).toBe(w0.root);
+  });
+
+  test('case 6: duplicate hashlock failure emits one follow-up with W0===W1===W4', async () => {
+    const build = () => {
+      const f = crossJWorkerFixture(false);
+      const downstream = entity('99');
+      const j = f.state.config.jurisdiction!;
+      openWritableEntityAccounts(f.state).set(downstream, makeAccount(f.state.entityId, downstream, j));
+      const h = `0x${'d4'.repeat(32)}`;
+      seedInboundHtlc(f.state, f.accountId, downstream, h);
+      getEntityAccountForWrite(f.state.accounts, downstream)!.mempool.push(expiredLockTx(h), expiredLockTx(h));
+      return { env: f.env, state: f.state, signerId: f.signerId };
     };
     const w0 = await runEntityFrameWithWorkers(build, 0);
     const w1 = await runEntityFrameWithWorkers(build, 1);

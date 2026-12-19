@@ -262,7 +262,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     update: AccountEnvelopeUpdate;
   }>> = [];
   private preparedProposalIds: string[] = [];
-  private readonly deferredWave1WaitPending = new Set<string>();
+  private readonly deferredWave1WaitPending = new Map<string, number>();
   private proposalResults: ProposeAccountFrameResult[] = [];
   private proposalSelections: Array<readonly AccountTx[] | undefined> = [];
   private proposalCursor = 0;
@@ -458,6 +458,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     const prepareStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
     const proposalIds = [...new Set(request.proposalAccountIds.map(toEntityId))]
       .filter(accountId => request.accounts.has(accountId));
+    const forcedIds = new Set([...(request.forcedProposalAccountIds ?? [])].map(toEntityId));
     const proposals = proposalIds.map(accountId => {
       // Selection only reads the replica. Claiming it for write would fork an
       // idle Account and invalidate its sealed leaf before any worker result.
@@ -469,7 +470,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         jHeight: request.jHeight,
         entityTimestamp: request.timestamp,
         finalizedJHeight: request.jHeight,
-        ...(request.forcedProposalAccountIds?.has(accountId) ? { force: true } : {}),
+        ...(forcedIds.has(accountId) ? { force: true } : {}),
       };
     });
     const run = this.options.provider.executeAccountOutboundBatch;
@@ -496,9 +497,12 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     if (this.preparedProposalIds.length !== new Set(this.preparedProposalIds).size) {
       throw new Error('ACCOUNT_AUTHORITY_PROPOSAL_RESULT_DUPLICATE');
     }
-    const deferredWave1 = new Set((prepared.deferredWave1AccountIds ?? []).map(toEntityId));
     this.deferredWave1WaitPending.clear();
-    for (const id of deferredWave1) this.deferredWave1WaitPending.add(id);
+    for (const rawId of prepared.deferredWave1AccountIds ?? []) {
+      const id = toEntityId(rawId);
+      this.deferredWave1WaitPending.set(id, (this.deferredWave1WaitPending.get(id) ?? 0) + 1);
+    }
+    const deferredWave1 = new Set(this.deferredWave1WaitPending.keys());
     const originalProposalIds = new Set(proposalIds.filter(id => !deferredWave1.has(toEntityId(id))));
     const retainedOriginalOrder = this.preparedProposalIds.filter(accountId =>
       originalProposalIds.has(toEntityId(accountId)));
@@ -517,7 +521,12 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   }
 
   consumeDeferredAccountProposalWait(accountId: string): boolean {
-    return this.deferredWave1WaitPending.delete(toEntityId(accountId));
+    const key = toEntityId(accountId);
+    const remaining = this.deferredWave1WaitPending.get(key) ?? 0;
+    if (remaining <= 0) return false;
+    if (remaining === 1) this.deferredWave1WaitPending.delete(key);
+    else this.deferredWave1WaitPending.set(key, remaining - 1);
+    return true;
   }
 
   hasPreparedAccountProposal(accountId: string): boolean {

@@ -195,9 +195,8 @@ describe('Neon P0/P2: W4 continuation exclusion and duplicate genesis guard', ()
       join(import.meta.dir, '../../../../runtime/workers/account/provider.ts'),
       'utf8',
     );
-    expect(providerSource).toContain('const selectContinuationProposalIds = (');
-    expect(providerSource).toContain('const attemptedInWave1 = new Set(');
-    expect(providerSource).toContain('if (attemptedInWave1.has(normalized)) return false;');
+    expect(providerSource).toContain('const seenHashlocks = new Set<string>();');
+    expect(providerSource).toContain('this.#executeSequentialCanonicalOutbound(');
 
     const boundarySource = readFileSync(
       join(import.meta.dir, '../../../../runtime/workers/account/worker-boundary.ts'),
@@ -223,7 +222,7 @@ describe('Neon P0/P2: W4 continuation exclusion and duplicate genesis guard', ()
       join(import.meta.dir, '../../../../runtime/workers/account/provider.ts'),
       'utf8',
     );
-    expect(providerSource).toContain('hasForwardWave1Edge(');
+    expect(providerSource).toContain('if (generated.length > 0) {');
     expect(providerSource).toContain('this.#executeSequentialCanonicalOutbound(');
   });
 });

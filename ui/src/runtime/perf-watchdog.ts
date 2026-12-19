@@ -114,9 +114,8 @@ export async function withPerfWatchdog<T>(
         });
       });
     }, delayMs);
-    const unref = (timer as unknown as { unref?: () => void }).unref;
-    if (typeof unref === 'function') {
-      unref.call(timer);
+    if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') {
+      timer.unref();
     }
     return timer;
   });

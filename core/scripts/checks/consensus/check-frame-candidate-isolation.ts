@@ -32,6 +32,7 @@ if (frameApplication.includes('cloneEntityState(normalized)')) {
 const isolated = /export const applyEntityFrame\s*=\s*\(([^;]*?)\)\s*:\s*Promise<EntityFrameResult>\s*=>\s*applyEntityFrameWithIsolation\(([^()]*)\);/.exec(frameApplication);
 const args = ['env', 'entityState', 'entityContext', 'entityTxs', 'frameTimestamp', 'inProcessInfraValidated'];
 if (isolated?.[1]?.includes('plainTxErrorPolicy')) args.push('plainTxErrorPolicy');
+if (isolated?.[1]?.includes('handoverFrameLeader')) args.push('handoverFrameLeader');
 if (!isolated || isolated[2]?.replace(/\s/g, '').replace(/,$/, '') !== args.join(',')) {
   throw new Error('SINGLE_SIGNER_ENTITY_CANDIDATE_BOUNDARY_MISSING');
 }
