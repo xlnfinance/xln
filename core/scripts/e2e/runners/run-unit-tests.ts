@@ -79,6 +79,8 @@ const ROOT_IGNORE_PATTERNS = [
     file => `**/${file}`,
   ),
   '**/rscore/ts-worker/**',
+  // Bun's directory filter matches `tests/unit` as a path substring; exclude the unrelated lab package.
+  '**/lab/debates/**',
 ];
 // Bun hands the files of the root run to one worker process per core of the host's load
 // share. A worker keeps one module registry across its files, as the single process did.
