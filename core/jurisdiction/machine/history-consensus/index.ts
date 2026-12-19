@@ -147,6 +147,35 @@ export const buildJHistoryAnchorClaimDigest = (input: JHistoryAnchorClaimDigestI
   ));
 };
 
+const jHistoryAnchorClaimTypes = {
+  JHistoryAnchorClaim: [
+    { name: 'entityId', type: 'bytes32' },
+    { name: 'proposerSignerId', type: 'string' },
+    { name: 'baseHeight', type: 'uint256' },
+    { name: 'anchorHeight', type: 'uint256' },
+    { name: 'claimDigest', type: 'bytes32' },
+  ],
+};
+
+export const getJHistoryAnchorClaimTypedData = (domain: DepositoryHankoDomain, input: JHistoryAnchorClaimDigestInput) => ({
+  domain: xlnDepositoryTypedDataDomain(domain),
+  types: jHistoryAnchorClaimTypes,
+  message: {
+    entityId: input.entityId,
+    proposerSignerId: input.signerId.trim().toLowerCase(),
+    baseHeight: input.baseHeight,
+    anchorHeight: input.anchorHeight,
+    claimDigest: buildJHistoryAnchorClaimDigest(input),
+  },
+});
+
+export const computeJHistoryAnchorClaimDigest = (expectedJurisdictionRef: string, input: JHistoryAnchorClaimDigestInput): string => {
+  const stack = parseJurisdictionStackIdentity(expectedJurisdictionRef);
+  if (!stack) throw new Error(`J_ANCHOR_STACK_IDENTITY_INVALID:${expectedJurisdictionRef}`);
+  const { domain, types, message } = getJHistoryAnchorClaimTypedData(stack, input);
+  return ethers.TypedDataEncoder.hash(domain, types, message);
+};
+
 const normalizeRangeBlocks = (
   jurisdictionRef: string,
   blocks: readonly JurisdictionEventBlock[],

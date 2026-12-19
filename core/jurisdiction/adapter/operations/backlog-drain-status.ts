@@ -44,6 +44,8 @@ export type JWatcherDrainStatus = {
   targetBlock: number;
   committedCursor: number;
   authenticatedThrough: number;
+  hostedAnchorRequired?: boolean;
+  awaitingHostedAnchor?: boolean;
   replicas: Array<{
     key: string;
     localScannedThrough: number;
@@ -147,13 +149,20 @@ export const getJWatcherDrainStatus = (
     'J_WATCHER_AUTHENTICATED_HEIGHT_INVALID',
   );
   const authenticatedByReplica = scanProgress.replicaScannedThrough;
+  const replicas = relevantReplicas(env, watcherReplica);
+  const hostedSignerId = env.infrastructure?.hostedWalletSignerId;
+  const hostedAnchorRequired = Boolean(hostedSignerId && replicas.some(([, replica]) =>
+    replica.signerId.toLowerCase() === hostedSignerId && !replica.state.jHistoryFinality));
+  const awaitingHostedAnchor = replicas.some(([, replica]) => target.adapter.readPendingHostedJAnchor?.(replica));
   return {
     chainId: Number(target.adapter.chainId),
     depositoryAddress: target.adapter.addresses.depository.toLowerCase(),
     targetBlock: target.targetBlock,
     committedCursor: requireSafeBlock(watcherReplica.blockNumber, 'J_WATCHER_COMMITTED_CURSOR_INVALID'),
     authenticatedThrough,
-    replicas: relevantReplicas(env, watcherReplica).map(([key, replica]) => ({
+    ...(hostedAnchorRequired && { hostedAnchorRequired }),
+    ...(awaitingHostedAnchor && { awaitingHostedAnchor }),
+    replicas: replicas.map(([key, replica]) => ({
       ...replicaDrainStatus(key, replica),
       authenticatedThrough: requireSafeBlock(
         authenticatedByReplica[key] ?? 0,
@@ -168,6 +177,7 @@ const requiresDurableWatcherCursor = (status: JWatcherDrainStatus): boolean =>
   status.replicas.every((replica) => replica.entityFinalizedThrough >= status.targetBlock);
 
 export const isJWatcherDrainComplete = (status: JWatcherDrainStatus): boolean =>
+  !status.hostedAnchorRequired &&
   status.authenticatedThrough >= status.targetBlock &&
   (!requiresDurableWatcherCursor(status) || status.committedCursor >= status.targetBlock) &&
   status.replicas.every((replica) =>
@@ -176,6 +186,7 @@ export const isJWatcherDrainComplete = (status: JWatcherDrainStatus): boolean =>
   );
 
 export const needsJWatcherPoll = (status: JWatcherDrainStatus): boolean =>
+  status.hostedAnchorRequired === true ||
   status.authenticatedThrough < status.targetBlock ||
   (requiresDurableWatcherCursor(status) && status.committedCursor < status.targetBlock) ||
   status.replicas.some((replica) =>

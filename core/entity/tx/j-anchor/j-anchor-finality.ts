@@ -10,7 +10,7 @@ import {
 } from '../../../jurisdiction/machine/board-registry';
 import { getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
 import {
-  buildJHistoryAnchorClaimDigest,
+  computeJHistoryAnchorClaimDigest,
   getJHistoryRegistrationBaseHeight,
 } from '../../../jurisdiction/machine/history-consensus';
 import {
@@ -162,21 +162,19 @@ const assertJAnchorFrameBudget =(data: JHistoryAnchorTxData): void => {
 };
 
 /**
- * Proposer side of 'j_anchor', the sibling of buildCertifiedJPrefixTx. The
- * header fields must come from a hash-bound header and the values from
- * storage proven against its stateRoot; the claim roots them over that block
- * and is signed with the proposer's own key. Admission stays in applyJAnchor.
+ * Prepare the same claim for local and external signers from a hash-bound
+ * header and storage proven against its state root.
  */
-export const buildJAnchorTx = (
-  env: EntityRuntimeContext,
+export const buildUnsignedJAnchorData = (
   entityState: EntityState,
   proposerSignerId: string,
   header: { anchorHeight: number; anchorBlockHash: string; stateRoot: string },
   values: JHistoryAnchorValues,
-): Extract<EntityTx, { type: 'j_anchor' }> => {
+): Omit<JHistoryAnchorTxData, 'signature'> => {
   const jurisdiction = entityState.config.jurisdiction ?? fail('JURISDICTION_MISSING');
-  const from = normalizeSignerId(proposerSignerId);
-  const anchor = {
+  return {
+    from: normalizeSignerId(proposerSignerId),
+    baseHeight: getJHistoryRegistrationBaseHeight(jurisdiction),
     jurisdictionRef: getJEventJurisdictionRef(jurisdiction),
     anchorHeight: header.anchorHeight,
     anchorBlockHash: header.anchorBlockHash.toLowerCase(),
@@ -188,15 +186,23 @@ export const buildJAnchorTx = (
       blockHash: header.anchorBlockHash,
       values,
     }).root,
-  };
-  const baseHeight = getJHistoryRegistrationBaseHeight(jurisdiction);
-  const digest = buildJHistoryAnchorClaimDigest({ ...anchor, entityId: entityState.entityId, signerId: from, baseHeight });
-  const data: JHistoryAnchorTxData = {
-    from,
-    baseHeight,
-    ...anchor,
-    signature: signAccountFrame(env, from, digest).toLowerCase(),
     values,
+  };
+};
+
+export const buildJAnchorTx = (
+  env: EntityRuntimeContext,
+  entityState: EntityState,
+  proposerSignerId: string,
+  header: Parameters<typeof buildUnsignedJAnchorData>[2],
+  values: JHistoryAnchorValues,
+): Extract<EntityTx, { type: 'j_anchor' }> => {
+  const claim = buildUnsignedJAnchorData(entityState, proposerSignerId, header, values);
+  const digest = computeJHistoryAnchorClaimDigest(claim.jurisdictionRef, {
+    ...claim, entityId: entityState.entityId, signerId: claim.from,
+  });
+  const data: JHistoryAnchorTxData = {
+    ...claim, signature: signAccountFrame(env, claim.from, digest).toLowerCase(),
   };
   assertJAnchorFrameBudget(data);
   return { type: 'j_anchor', data };

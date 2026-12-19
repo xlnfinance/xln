@@ -56,6 +56,7 @@ test('both current signers need durable coverage and the lagging signer bounds t
       })),
     };
     expect(isJWatcherDrainComplete(status)).toBe(true);
+    expect(isJWatcherDrainComplete({ ...status, hostedAnchorRequired: true })).toBe(false);
     expect(isJWatcherDrainComplete({ ...status, replicas: status.replicas.map(r => ({ ...r, pendingDueFinality: true })) })).toBe(false);
     expect(isJWatcherDrainComplete({ ...status, replicas: status.replicas.map(r => ({ ...r, entityFinalizedThrough: 42 })) })).toBe(false);
   } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }

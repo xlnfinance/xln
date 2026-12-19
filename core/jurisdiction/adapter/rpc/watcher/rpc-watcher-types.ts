@@ -4,6 +4,8 @@ import type {
   EntityProvider,
 } from '../../../../../jurisdictions/typechain-types/index';
 import type { RuntimeReplica } from '../../../../runtime/types';
+import type { EntityReplica } from '../../../../entity/types';
+import type { JHistoryAnchorTxData } from '../../../../entity/tx/j-anchor/j-anchor-finality';
 import type { EntityProvenValues } from '../state-anchor/rpc-proven-values-root';
 import type {
   EventBatchCounter,
@@ -18,6 +20,15 @@ import type { WatcherReceiptBatch } from './rpc-watcher-block-range';
 type RpcWatcherScanProgress = {
   scannedThroughHeight: number;
   replicaScannedThrough: Record<string, number>;
+};
+
+export type HostedJAnchorDraft = Omit<JHistoryAnchorTxData, 'signature'>;
+
+export type RpcWatcherPendingAnchor = {
+  height: number;
+  replicaKeys: string[];
+  /** Verified drafts live only in the watcher session until admitted by the wallet. */
+  hostedClaims?: ReadonlyMap<string, HostedJAnchorDraft>;
 };
 
 export type RpcWatcherTrace = {
@@ -68,8 +79,8 @@ export type RpcWatcherSession = {
   pendingBlocks: PendingWatcherJBlockMap;
   pendingHistoryRange: PendingWatcherJHistoryRange | null;
   pendingHistoryWaitKey: string;
-  /** A fresh-import 'j_anchor' enqueued at this height; scanning waits until every replica committed it. */
-  pendingAnchor: { height: number; replicaKeys: string[] } | null;
+  /** First anchor selected at this height; scanning waits for its Entity commit. */
+  pendingAnchor: RpcWatcherPendingAnchor | null;
   pendingRewindReplicaKeys: string[];
   lastAuthorityAuditKey: string;
   /** Finalized board registries proven equal to EntityProvider storage: audit key -> storage registry root. */
@@ -123,6 +134,8 @@ export type RpcWatcherMethods = {
   stopWatching(): void;
   stopWatchingAndWait(): Promise<void>;
   getWatcherScanProgress(): RpcWatcherScanProgress;
+  readPendingHostedJAnchor(replica: EntityReplica): HostedJAnchorDraft | null;
+  revalidatePendingHostedJAnchor(replica: EntityReplica, claim: HostedJAnchorDraft): Promise<boolean>;
   /** Per-Entity proven-values roots (fold == storage) of the last canonical audit. Observation only. */
   getWatcherProvenValues(): EntityProvenValues[];
 };

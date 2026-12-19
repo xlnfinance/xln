@@ -1,5 +1,6 @@
 import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
 import {
+  buildPendingBaseJPrefixAttestation,
   buildPendingJPrefixAttestation,
   getJPrefixAttestationTemporalDisposition,
   hasDueLocalJPrefixAdvance,
@@ -147,7 +148,7 @@ export const handleJPrefixAttestations = (
     if (voteOnly) {
       // Runtime applies J observations and rewinds before this input. An HTTP
       // preflight against the old tip cannot authorize a vote on the new fork.
-      const local = buildPendingJPrefixAttestation(authorityReplica);
+      const local = buildPendingJPrefixAttestation(authorityReplica) ?? buildPendingBaseJPrefixAttestation(authorityReplica);
       const vote = incoming.get(workingReplica.signerId.toLowerCase());
       if (!local || !vote) return rejectEntityConsensusInput(context, 'J_PREFIX_WALLET_VOTE_NOT_PENDING');
       const { signature: _signature, ...unsigned } = vote;

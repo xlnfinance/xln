@@ -34,6 +34,20 @@ const logDrainProgress = (statuses: readonly JWatcherDrainStatus[], complete: bo
   });
 };
 
+const logFirstCompletedChains = (
+  statuses: readonly JWatcherDrainStatus[], logged: Set<string>, elapsedMs: number,
+): void => {
+  for (const { chainId, depositoryAddress, targetBlock, committedCursor, authenticatedThrough, replicas } of statuses) {
+    const stack = `${chainId}:${depositoryAddress}`;
+    if (logged.has(stack)) continue;
+    logged.add(stack);
+    rpcLog.info('watcher.startup_chain_complete', {
+      chainId, depositoryAddress, targetBlock, committedCursor, authenticatedThrough, elapsedMs,
+      entityFinalizedThrough: replicas.length ? Math.min(...replicas.map(replica => replica.entityFinalizedThrough)) : null,
+    });
+  }
+};
+
 type ProcessRuntimeFrame = (env: RuntimeReplica, inputs?: EntityInput[]) => Promise<RuntimeReplica>;
 
 const getUniqueWatcherAdapters = (env: RuntimeReplica): JAdapter[] => {
@@ -146,7 +160,7 @@ const pollCapturedTargets = async (
 ): Promise<void> => {
   for (const [index, target] of targets.entries()) {
     const status = statuses[index];
-    if (!status || !needsJWatcherPoll(status)) continue;
+    if (!status || status.awaitingHostedAnchor || !needsJWatcherPoll(status)) continue;
     const pollNow = target.adapter.pollNow;
     if (!pollNow) throw new Error(`J_WATCHER_DRAIN_API_LOST:${target.adapter.chainId}`);
     await pollNow.call(target.adapter);
@@ -159,6 +173,7 @@ export const drainJWatcherBacklog = async (
   stop?: AbortSignal,
   hostedReplicaKeys?: ReadonlySet<string>,
 ): Promise<JWatcherDrainStatus[]> => {
+  const startedAt = performance.now();
   const targets = await captureTrustedJWatcherTargets(env, stop, hostedReplicaKeys).catch(error => {
     if (stop?.aborted) return [];
     throw error;
@@ -171,28 +186,41 @@ export const drainJWatcherBacklog = async (
 
   let progress: JWatcherDrainProgress | null = null;
   let lastLoggedAt = -Infinity;
+  const loggedCompleted = new Set<string>();
   while (!stop?.aborted) {
-    const { statuses, complete, fingerprint } = await withRuntimeCommittedRead(env, () => {
+    const { statuses, complete, fingerprint, completedChains, sampledAt } = await withRuntimeCommittedRead(env, () => {
       const statuses = targets.map(target => getJWatcherDrainStatus(env, target));
       // The watcher reports authenticated progress when it enqueues a page.
       // Hosted startup must wait for that observation or rewind to reach WAL.
-      const observationQueued = hostedReplicaKeys && env.runtimeMempool.runtimeTxs.some(tx =>
-        (tx.type === 'observeJRange' || tx.type === 'rewindJHistory') &&
-        hostedReplicaKeys.has(`${tx.data.entityId}:${tx.data.signerId}`));
+      const observedKeys = new Set<string>();
+      if (hostedReplicaKeys) {
+        for (const tx of env.runtimeMempool.runtimeTxs) {
+          if (tx.type !== 'observeJRange' && tx.type !== 'rewindJHistory') continue;
+          const replica = `${tx.data.entityId}:${tx.data.signerId}`;
+          if (hostedReplicaKeys.has(replica)) observedKeys.add(replica);
+        }
+      }
+      const observationQueued = observedKeys.size > 0;
       const complete = !observationQueued && statuses.every(isJWatcherDrainComplete);
+      const completedChains = hostedReplicaKeys ? statuses.filter(status =>
+        isJWatcherDrainComplete(status) && !status.replicas.some(replica => observedKeys.has(replica.key))) : [];
       const awaitingWallet = hostedReplicaKeys && !observationQueued && statuses.every(status =>
-        !needsJWatcherPoll(status) && status.replicas.every(replica =>
-          !replica.pendingDueFinality || hostedReplicaKeys.has(replica.key)));
-      return { statuses, complete, fingerprint: complete || awaitingWallet ? null : getDrainFingerprint(env, targets, statuses) };
+        status.awaitingHostedAnchor || (!needsJWatcherPoll(status) && status.replicas.every(replica =>
+          !replica.pendingDueFinality || hostedReplicaKeys.has(replica.key))));
+      return {
+        statuses, complete, completedChains, sampledAt: performance.now(),
+        fingerprint: complete || awaitingWallet ? null : getDrainFingerprint(env, targets, statuses),
+      };
     });
     const now = performance.now();
+    logFirstCompletedChains(completedChains, loggedCompleted, sampledAt - startedAt);
     if (complete || now - lastLoggedAt >= J_WATCHER_DRAIN_PROGRESS_INTERVAL_MS) {
       logDrainProgress(statuses, complete);
       lastLoggedAt = now;
     }
     if (complete) return statuses;
-    // Authenticated history is present. The running hosted Runtime can wait
-    // for the wallet to authorize finality independently of the RPC stall timer.
+    // A verified first anchor or authenticated history can wait for MetaMask
+    // without exhausting the RPC stall timer or opening command readiness.
     if (fingerprint === null) {
       progress = null;
       await scheduler.wait(J_WATCHER_DRAIN_RETRY_DELAY_MS);

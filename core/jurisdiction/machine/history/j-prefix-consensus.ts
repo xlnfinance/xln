@@ -899,6 +899,14 @@ export const buildPendingJPrefixAttestation = (replica: EntityReplica): Omit<JPr
   return claim?.scannedThroughHeight === firstEventHeight ? buildUnsignedLocalAttestation(replica, history, claim) : null;
 };
 
+/** An ordinary frame may attest the certified base while no observed event is due. */
+export const buildPendingBaseJPrefixAttestation = (replica: EntityReplica): Omit<JPrefixAttestation, 'signature'> | null => {
+  const { state, jHistory: history } = replica;
+  if (!state.jHistoryFinality || !history || hasCurrentRoundJPrefixAttestation(replica) ||
+      hasPendingLocalJEvent(state, history) || history.scannedThroughHeight < state.lastFinalizedJHeight) return null;
+  return buildUnsignedLocalAttestation(replica, history, buildCertifiedBaseClaim(state));
+};
+
 const assertJPrefixCertificateMatchesLocalHistory = (
   env: EntityRuntimeContext,
   state: EntityState,

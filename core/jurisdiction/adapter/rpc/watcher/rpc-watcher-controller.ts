@@ -12,6 +12,7 @@ import { rpcLog } from '../../rpc-public';
 import { getMinimumScannedSignerJHeight, getWatcherStartBlock } from '../../watcher';
 import { requireWatcherJurisdictionReplica } from '../../watcher/observe/watcher-replica';
 import { runWatcherPoll } from './rpc-watcher-poll';
+import { readWatcherHostedJAnchor, revalidateWatcherHostedJAnchor } from './rpc-watcher-anchor-start';
 import { createWatchedErc20TokenReader } from '../../rpc-watcher-inputs';
 import type {
   ActiveRpcWatcherSession,
@@ -367,6 +368,16 @@ export const createRpcWatcherController = (
 
     getWatcherScanProgress() {
       return state.session?.scanProgress ?? state.lastScanProgress;
+    },
+
+    readPendingHostedJAnchor(replica) {
+      return state.session && !state.fatalError ? readWatcherHostedJAnchor(state.session, replica) : null;
+    },
+
+    revalidatePendingHostedJAnchor(replica, claim) {
+      return state.session && !state.fatalError
+        ? revalidateWatcherHostedJAnchor(state.session, replica, claim)
+        : Promise.resolve(false);
     },
 
     getWatcherProvenValues() {

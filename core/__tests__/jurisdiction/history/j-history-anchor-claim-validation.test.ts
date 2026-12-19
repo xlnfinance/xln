@@ -3,9 +3,11 @@ import { ethers } from 'ethers';
 
 import type { EntityState } from '../../../entity/types';
 import { buildProvenValuesRoot } from '../../../jurisdiction/adapter/rpc/state-anchor/rpc-proven-values-root';
+import { getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
 import {
   buildJHistoryAnchorClaimDigest,
   buildJHistoryAnchorRoot,
+  computeJHistoryAnchorClaimDigest,
 } from '../../../jurisdiction/machine/history-consensus';
 import {
   type JHistoryAnchorClaimData,
@@ -16,13 +18,13 @@ const proposer = new ethers.Wallet(ethers.keccak256(ethers.toUtf8Bytes('anchor-c
 const forger = new ethers.Wallet(ethers.keccak256(ethers.toUtf8Bytes('anchor-claim-forger')));
 const proposerId = proposer.address.toLowerCase();
 const entityId = `0x${'00'.repeat(31)}2a`;
-const jurisdictionRef = 'eip155:31337:0x5fbdb2315678afecb367f032d93f642f64180aa3';
 const jurisdiction = {
   chainId: 31337,
   depositoryAddress: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
   entityProviderAddress: '0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512',
   entityProviderDeploymentBlock: 10,
 };
+const jurisdictionRef = getJEventJurisdictionRef(jurisdiction);
 const registrationBase = 9;
 const anchorHeight = 2049;
 const anchorBlockHash = ethers.keccak256(ethers.toUtf8Bytes('anchor-block'));
@@ -56,7 +58,7 @@ const verifySignature = (signerId: string, digest: string, signature: string): b
 };
 
 const sign = (wallet: ethers.Wallet, data: Omit<JHistoryAnchorClaimData, 'signature'>): string =>
-  wallet.signingKey.sign(buildJHistoryAnchorClaimDigest({ ...data, entityId, signerId: data.from })).serialized;
+  wallet.signingKey.sign(computeJHistoryAnchorClaimDigest(jurisdictionRef, { ...data, entityId, signerId: data.from })).serialized;
 
 const unsignedClaim = (): Omit<JHistoryAnchorClaimData, 'signature'> => ({
   from: proposerId,
@@ -87,6 +89,27 @@ const signedClaim = (): JHistoryAnchorClaimData => {
 };
 
 describe('J history anchor claim admission', () => {
+  test('admits a typed anchor claim signed by the active proposer', async () => {
+    const unsigned = unsignedClaim();
+    const signature = await proposer.signTypedData(
+      { name: 'XLN', version: '1', chainId: jurisdiction.chainId, verifyingContract: jurisdiction.depositoryAddress },
+      {
+        JHistoryAnchorClaim: [
+          { name: 'entityId', type: 'bytes32' },
+          { name: 'proposerSignerId', type: 'string' },
+          { name: 'baseHeight', type: 'uint256' },
+          { name: 'anchorHeight', type: 'uint256' },
+          { name: 'claimDigest', type: 'bytes32' },
+        ],
+      },
+      {
+        entityId, proposerSignerId: proposerId, baseHeight: registrationBase, anchorHeight,
+        claimDigest: buildJHistoryAnchorClaimDigest({ ...unsigned, entityId, signerId: proposerId }),
+      },
+    );
+    expect(validate({ ...unsigned, signature })).toMatchObject({ ok: true, signerId: proposerId });
+  });
+
   test('admits a signed claim at registration base and yields the anchor root as fold base', () => {
     const result = validate(signedClaim());
     expect(result.ok).toBe(true);
@@ -107,6 +130,20 @@ describe('J history anchor claim admission', () => {
     const unsigned = unsignedClaim();
     expect(validate({ ...unsigned, signature: sign(forger, unsigned) }))
       .toEqual({ ok: false, code: 'J_ANCHOR_PROPOSER_SIGNATURE_INVALID' });
+  });
+
+  test('rejects the superseded raw signature and a typed signature on another chain or Depository', () => {
+    const unsigned = unsignedClaim();
+    const claim = { ...unsigned, entityId, signerId: proposerId };
+    const digests = [
+      buildJHistoryAnchorClaimDigest(claim),
+      computeJHistoryAnchorClaimDigest(getJEventJurisdictionRef({ ...jurisdiction, chainId: 1 }), claim),
+      computeJHistoryAnchorClaimDigest(getJEventJurisdictionRef({ ...jurisdiction, depositoryAddress: forger.address }), claim),
+    ];
+    for (const digest of digests) {
+      const signature = proposer.signingKey.sign(digest).serialized;
+      expect(validate({ ...unsigned, signature })).toEqual({ ok: false, code: 'J_ANCHOR_PROPOSER_SIGNATURE_INVALID' });
+    }
   });
 
   test('rejects any claim field changed after signing', () => {

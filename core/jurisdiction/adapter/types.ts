@@ -8,8 +8,10 @@ import type { Provider, Signer } from 'ethers';
 import type { Address } from '@ethereumjs/util';
 import type { Account, Depository, EntityProvider, DeltaTransformer } from '../../../jurisdictions/typechain-types/index.ts';
 import type { BrowserVMState, RuntimeReplica } from '../../runtime/types';
+import type { EntityReplica } from '../../entity/types';
 import type { DisputeFinalizationEvidence } from '../../types/jurisdiction-events';
 import type { EntityProvenValues } from './rpc/state-anchor/rpc-proven-values-root';
+import type { HostedJAnchorDraft } from './rpc/watcher/rpc-watcher-types';
 import type { JAdapterFailure, JReplica, JTx } from '../../types/jurisdiction-runtime';
 
 export type JAdapterMode = 'browservm' | 'anvil' | 'rpc' | 'tron';
@@ -252,6 +254,8 @@ export interface JAdapter {
     scannedThroughHeight: number;
     replicaScannedThrough: Record<string, number>;
   };
+  readPendingHostedJAnchor?(replica: EntityReplica): HostedJAnchorDraft | null;
+  revalidatePendingHostedJAnchor?(replica: EntityReplica, claim: HostedJAnchorDraft): Promise<boolean>;
   /** Per-Entity proven-values roots (fold == storage) of the last canonical audit. Observation only. */
   getWatcherProvenValues?(): EntityProvenValues[];
 

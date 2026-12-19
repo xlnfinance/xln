@@ -38,7 +38,7 @@ import {
   lookupCertifiedBoardRecord,
   putCertifiedBoardRecord,
 } from '../../../jurisdiction/machine/board-registry';
-import { buildJHistoryAnchorClaimDigest, buildJHistoryAnchorRoot } from '../../../jurisdiction/machine/history-consensus';
+import { buildJHistoryAnchorRoot, computeJHistoryAnchorClaimDigest } from '../../../jurisdiction/machine/history-consensus';
 import { validateJHistoryAnchorClaim } from '../../../jurisdiction/machine/j-event-range-validation';
 import { buildCarriedProvenValues } from '../../../jurisdiction/machine/state-anchor/proven-values-root';
 import type { CertifiedBoardRecord } from '../../../types/entity-board-registry';
@@ -46,13 +46,13 @@ import type { CertifiedBoardRecord } from '../../../types/entity-board-registry'
 const proposer = new ethers.Wallet(ethers.keccak256(ethers.toUtf8Bytes('anchor-apply-proposer')));
 const proposerId = proposer.address.toLowerCase();
 const entityId = `0x${'00'.repeat(31)}2a`;
-const jurisdictionRef = 'eip155:31337:0x5fbdb2315678afecb367f032d93f642f64180aa3';
 const jurisdiction = {
   chainId: 31337,
   depositoryAddress: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
   entityProviderAddress: '0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512',
   entityProviderDeploymentBlock: 10,
 };
+const jurisdictionRef = getJEventJurisdictionRef(jurisdiction);
 const registrationBase = 9;
 const anchorHeight = 2049;
 const anchorBlockHash = ethers.keccak256(ethers.toUtf8Bytes('anchor-block'));
@@ -116,7 +116,7 @@ const admit = (provenValuesRoot: string) => {
     from: proposerId, jurisdictionRef, baseHeight: registrationBase, anchorHeight, anchorBlockHash, stateRoot, provenValuesRoot,
   };
   const signature = proposer.signingKey.sign(
-    buildJHistoryAnchorClaimDigest({ ...unsigned, entityId, signerId: proposerId }),
+    computeJHistoryAnchorClaimDigest(jurisdictionRef, { ...unsigned, entityId, signerId: proposerId }),
   ).serialized;
   const validated = validateJHistoryAnchorClaim({
     entityId,
@@ -199,7 +199,9 @@ const signedTx = (values: JHistoryAnchorValues, height = anchorHeight, signer = 
     baseHeight: registrationBase, anchorHeight: height,
     anchorBlockHash: blockHash, stateRoot, provenValuesRoot,
   };
-  const signed = signer.signingKey.sign(buildJHistoryAnchorClaimDigest({ ...unsigned, entityId, signerId: unsigned.from }));
+  const signed = signer.signingKey.sign(computeJHistoryAnchorClaimDigest(jurisdictionRef, {
+    ...unsigned, entityId, signerId: unsigned.from,
+  }));
   // Canonical compact form: r || s || recovery(0|1).
   const signature = ethers.concat([signed.r, signed.s, signed.v === 27 ? '0x00' : '0x01']).toLowerCase();
   return { ...unsigned, signature, values };

@@ -17,11 +17,13 @@ import {
   computeEntityFrameAuthorityRoot,
 } from '../../../entity/consensus/state-root';
 import { canonicalJurisdictionEventsHash } from '../../../jurisdiction/machine/event-observation';
-import { EMPTY_J_HISTORY_ROOT } from '../../../jurisdiction/machine/history-consensus';
+import { canonicalJEventRangeHash, EMPTY_J_HISTORY_ROOT } from '../../../jurisdiction/machine/history-consensus';
 import {
   assertFrameJPrefix,
   buildJPrefixCertificate,
   buildLocalJPrefixAttestation,
+  buildPendingBaseJPrefixAttestation,
+  buildPendingJPrefixAttestation,
   computeJPrefixAttestationDigest,
   getLocalJPrefixAttestableHeight,
   mergeJPrefixAttestations,
@@ -225,6 +227,67 @@ describe('validator J-prefix consensus', () => {
     // Lazy entities still advance the same complete prefix without a registration prerequisite.
     delete state.config.jurisdiction!.registrationBlock;
     expect(getLocalJPrefixAttestableHeight(state, observedThrough(2058, false))).toBe(2058);
+  });
+
+  test('admits a hosted base vote for ordinary financial work only while no observed event is due', async () => {
+    const env = createEmptyEnv('j-prefix-hosted-base-vote');
+    const validatorId = installOwnKey(env, 'hosted-base-validator');
+    entityId = generateLazyEntityId([validatorId], 1n);
+    const state = makeState([validatorId]);
+    state.config.threshold = 1n;
+    delete state.config.jurisdiction!.registrationBlock;
+    state.height = 2;
+    state.prevFrameHash = blockHash(100);
+    const replica: EntityReplica = {
+      entityId,
+      signerId: validatorId,
+      state,
+      isProposer: true,
+      mempool: [],
+      jHistory: observedThrough(12, false),
+    };
+
+    const vote = buildPendingBaseJPrefixAttestation(replica)!;
+    expect(vote).toEqual({
+      version: 1,
+      entityId,
+      validatorId,
+      targetEntityHeight: 3,
+      parentFrameHash: blockHash(100),
+      jurisdictionRef,
+      baseHeight: 10,
+      scannedThroughHeight: 10,
+      tipBlockHash: blockHash(10),
+      eventHistoryRoot: EMPTY_J_HISTORY_ROOT,
+      rangeHash: canonicalJEventRangeHash(jurisdictionRef, []),
+      blocks: [],
+      headers: [],
+    });
+    const signature = signAccountFrame(env, validatorId, computeJPrefixAttestationDigest(state, vote));
+    const frame = {
+      height: 3,
+      parentFrameHash: blockHash(100),
+      leader: { proposerSignerId: validatorId, view: 0 },
+      txs: [hubConfigTx(50)],
+      jPrefixCertificate: buildJPrefixCertificate(state, new Map([[validatorId, { ...vote, signature }]]))!,
+    };
+    expect(() => assertFrameJPrefix(env, replica, frame)).not.toThrow();
+    const seedless = createEmptyEnv(null);
+    const submit = (target: EntityReplica) => applyEntityInput(seedless, target, {
+      entityId, signerId: validatorId, jPrefixAttestations: new Map([[validatorId, { ...vote, signature }]]),
+    }, { jPrefixVoteOnly: true });
+    const accepted = await submit(replica);
+    expect(accepted.outcome).toEqual({ kind: 'committed' });
+    expect(accepted.workingReplica.jPrefixRound?.certificate).toEqual(frame.jPrefixCertificate);
+    expect(accepted.newState).toEqual(state);
+
+    const eventDue = { ...replica, jHistory: observedThrough(12, true) };
+    expect(buildPendingBaseJPrefixAttestation(eventDue)).toBeNull();
+    expect(buildPendingJPrefixAttestation(eventDue)).toMatchObject({ scannedThroughHeight: 11 });
+    expect(() => assertFrameJPrefix(env, eventDue, frame)).toThrow('J_PREFIX_REQUIRED_LOCAL_EVENT');
+    const stale = await submit(eventDue);
+    expect(stale.outcome).toEqual({ kind: 'rejected', code: 'J_PREFIX_WALLET_VOTE_HISTORY_CHANGED' });
+    expect(stale.workingReplica.jPrefixRound).toBeUndefined();
   });
 
   test('locally derives a pending-event prefix before finalizing a lazy single-validator collective action', async () => {

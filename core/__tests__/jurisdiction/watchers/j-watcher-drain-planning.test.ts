@@ -110,6 +110,26 @@ describe('scenario J-watcher drain planning', () => {
     expect(isJWatcherDrainComplete(emptyTail)).toBe(true);
   });
 
+  test('keeps hosted spending fenced while the first anchor awaits MetaMask', () => {
+    const scanned = status({
+      replicas: [{
+        key: 'hosted:validator',
+        localScannedThrough: 100,
+        authenticatedThrough: 100,
+        entityFinalizedThrough: 0,
+        pendingDueFinality: false,
+      }],
+    });
+    const unanchored = { ...scanned, hostedAnchorRequired: true };
+    expect(isJWatcherDrainComplete(unanchored)).toBe(false);
+    expect(needsJWatcherPoll(unanchored)).toBe(true);
+    expect(isJWatcherDrainComplete({ ...unanchored, awaitingHostedAnchor: true })).toBe(false);
+    expect(isJWatcherDrainComplete({
+      ...scanned,
+      replicas: scanned.replicas.map(replica => ({ ...replica, entityFinalizedThrough: 100 })),
+    })).toBe(true);
+  });
+
   test('commits the WAL cursor after a meaningful range becomes durable', () => {
     expect(needsJWatcherPoll(status({
       committedCursor: 99,

@@ -4,13 +4,21 @@ import type { RuntimeReplica } from '../../../../runtime/types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import { getEntityConfigBoardHash } from '../../../../hanko/signing';
-import { buildJAnchorTx } from '../../../../entity/tx/j-anchor/j-anchor-finality';
+import { buildJAnchorTx, buildUnsignedJAnchorData } from '../../../../entity/tx/j-anchor/j-anchor-finality';
 import { isSingleSignerEntity } from '../../../../entity/consensus/replica-validation';
+import { canonicalConsensusValuesEqual } from '../../../../protocol/serialization/binary-codec';
+import { getLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
 import { enqueueRuntimeInput } from '../../../../runtime/mempool/input-queue';
 import { getJScanHistory } from '../../../../runtime/mempool/j-scan-carry';
-import { isEntityReplicaRelevantToWatcher } from '../../watcher';
+import { getMinimumCommittedSignerJHeight, isEntityReplicaRelevantToWatcher } from '../../watcher';
 import { readJHistoryAnchorStartFromStorage, type JHistoryAnchorStart } from '../state-anchor/rpc-proven-values-root';
-import type { RpcWatcherServices, RpcWatcherSession } from './rpc-watcher-types';
+import type {
+  ActiveRpcWatcherSession,
+  HostedJAnchorDraft,
+  RpcWatcherPendingAnchor,
+  RpcWatcherServices,
+  RpcWatcherSession,
+} from './rpc-watcher-types';
 
 type AnchorStartRequest = {
   session: RpcWatcherSession;
@@ -44,6 +52,56 @@ const isAnchorCandidate = (env: RuntimeReplica, replicaKey: string, replica: Ent
     && !hasEntries(state.outDebtsByToken) && !hasEntries(state.inDebtsByToken);
 };
 
+const replicaKeyOf = (replica: EntityReplica): string => `${replica.entityId}:${replica.signerId}`;
+
+const isHostedReplica = (env: RuntimeReplica, replica: EntityReplica): boolean =>
+  env.infrastructure?.hostedWalletSignerId === normalize(replica.signerId);
+
+export const readWatcherHostedJAnchor = (
+  session: RpcWatcherSession, replica: EntityReplica,
+): HostedJAnchorDraft | null => {
+  const key = replicaKeyOf(replica);
+  const claim = session.pendingAnchor?.hostedClaims?.get(key);
+  if (!claim) return null;
+  const live = session.env.state.eReplicas.get(key);
+  if (!live || !isHostedReplica(session.env, live) || !isAnchorCandidate(session.env, key, live)) return null;
+  return claim;
+};
+
+const hostedAdapter = (env: RuntimeReplica, replica: EntityReplica) => {
+  const jurisdiction = replica.state.config.jurisdiction?.name;
+  return jurisdiction && isHostedReplica(env, replica) ? getLiveJAdapter(env, jurisdiction) : undefined;
+};
+
+export const readPendingHostedJAnchor = (
+  env: RuntimeReplica, replica: EntityReplica,
+): HostedJAnchorDraft | null => hostedAdapter(env, replica)?.readPendingHostedJAnchor?.(replica) ?? null;
+
+export const revalidatePendingHostedJAnchor = (
+  env: RuntimeReplica, replica: EntityReplica, claim: HostedJAnchorDraft,
+): Promise<boolean> => hostedAdapter(env, replica)?.revalidatePendingHostedJAnchor?.(replica, claim) ?? Promise.resolve(false);
+
+export const revalidateWatcherHostedJAnchor = async (
+  session: ActiveRpcWatcherSession, replica: EntityReplica, claim: HostedJAnchorDraft,
+): Promise<boolean> => {
+  const pending = session.pendingAnchor;
+  const selected = readWatcherHostedJAnchor(session, replica);
+  if (!selected || !canonicalConsensusValuesEqual(selected, claim)) return false;
+  const { services } = session.reads;
+  // The storage proof was verified against this exact header's state root when
+  // selecting the draft. New heads leave it valid; a different hash cannot.
+  const head = await services.readCurrentBlockNumber();
+  const [header] = head - session.confirmationDepth >= selected.anchorHeight
+    ? await services.readBlockHeaders([selected.anchorHeight])
+    : [];
+  if (session.abort.signal.aborted || session.pendingAnchor !== pending) return false;
+  if (header?.jHeight !== selected.anchorHeight || normalize(header.jBlockHash) !== selected.anchorBlockHash) {
+    session.pendingAnchor = null;
+    return false;
+  }
+  return readWatcherHostedJAnchor(session, replica) === selected;
+};
+
 const isAnchorTxAt = (height: number) => (tx: EntityTx): boolean =>
   tx.type === 'j_anchor' && tx.data.anchorHeight === height;
 
@@ -60,6 +118,39 @@ const isJAnchorQueued = (env: RuntimeReplica, replicaKey: string, height: number
     || Boolean(replica.lockedFrame?.txs.some(atHeight));
 };
 
+const awaitSelectedAnchor = (request: AnchorStartRequest, pending: RpcWatcherPendingAnchor): boolean => {
+  const { session, watcherReplica } = request;
+  const { env } = session;
+  const uncommitted = pending.replicaKeys.filter(key => {
+    const finality = env.state.eReplicas.get(key)?.state.jHistoryFinality;
+    const claim = pending.hostedClaims?.get(key);
+    return finality?.finalizedThroughHeight !== pending.height ||
+      Boolean(claim && finality.tipBlockHash !== claim.anchorBlockHash);
+  });
+  if (uncommitted.length) {
+    const waiting = uncommitted.some(key => {
+      const replica = env.state.eReplicas.get(key);
+      return isJAnchorQueued(env, key, pending.height) || (replica && readWatcherHostedJAnchor(session, replica));
+    });
+    if (waiting) return true;
+    if (uncommitted.length !== pending.replicaKeys.length) {
+      throw new Error(`J_ANCHOR_START_PARTIALLY_REFUSED:${pending.height}:${uncommitted.join(',')}`);
+    }
+    session.pendingAnchor = null;
+    request.emitDebug({ event: 'j_watch_anchor_refused', height: pending.height, replicas: uncommitted });
+    return false;
+  }
+  session.pendingAnchor = null;
+  // A hosted wallet can share a watcher with a native replica. Its single
+  // approved anchor must never move the cursor past that peer's finality.
+  if ((getMinimumCommittedSignerJHeight(env, watcherReplica) ?? 0) >= pending.height) {
+    session.disputeReferences = referencesThrough(watcherReplica.disputeReferences ?? emptyDisputeReferences(), pending.height);
+    session.lastSyncedBlock = Math.max(session.lastSyncedBlock, pending.height);
+  }
+  request.emitDebug({ event: 'j_watch_anchor_committed', height: pending.height, replicas: pending.replicaKeys });
+  return false;
+};
+
 /**
  * Starts a fresh import at the confirmed tip instead of the EntityProvider
  * deployment: values only from eth_getProof under the authenticated tip
@@ -73,34 +164,13 @@ export const startWatcherFromStorageAnchor = async (request: AnchorStartRequest)
   const { session, services } = request;
   const env = session.env;
   const pending = session.pendingAnchor;
-  if (pending) {
-    const isCommitted = (replicaKey: string): boolean =>
-      env.state.eReplicas.get(replicaKey)?.state.jHistoryFinality?.finalizedThroughHeight === pending.height;
-    const committed = pending.replicaKeys.every(isCommitted);
-    if (!committed) {
-      const uncommitted = pending.replicaKeys.filter(replicaKey => !isCommitted(replicaKey));
-      if (uncommitted.some(replicaKey => isJAnchorQueued(env, replicaKey, pending.height))) return true;
-      // The proposer dropped the anchor on local state it refuses: nothing was
-      // admitted and the cursor never moved, so full history resumes from it.
-      if (uncommitted.length !== pending.replicaKeys.length) {
-        throw new Error(`J_ANCHOR_START_PARTIALLY_REFUSED:${pending.height}:${uncommitted.join(',')}`);
-      }
-      session.pendingAnchor = null;
-      request.emitDebug({ event: 'j_watch_anchor_refused', height: pending.height, replicas: uncommitted });
-      return false;
-    }
-    session.pendingAnchor = null;
-    session.disputeReferences = referencesThrough(
-      request.watcherReplica.disputeReferences ?? emptyDisputeReferences(), pending.height,
-    );
-    session.lastSyncedBlock = Math.max(session.lastSyncedBlock, pending.height);
-    request.emitDebug({ event: 'j_watch_anchor_committed', height: pending.height, replicas: pending.replicaKeys });
-    return false;
-  }
+  if (pending) return awaitSelectedAnchor(request, pending);
   if (services.mode !== 'rpc' && services.mode !== 'anvil') return false;
   if (session.pendingHistoryRange) return false;
-  const relevant = [...env.state.eReplicas.entries()]
+  const watched = [...env.state.eReplicas.entries()]
     .filter(([, replica]) => isEntityReplicaRelevantToWatcher(env, replica, request.watcherReplica));
+  const hosted = watched.filter(([, replica]) => isHostedReplica(env, replica) && !replica.state.jHistoryFinality);
+  const relevant = hosted.length ? hosted : watched;
   if (relevant.length === 0) return false;
   if (!relevant.every(([replicaKey, replica]) => isAnchorCandidate(env, replicaKey, replica))) return false;
   if (relevant.some(([, replica]) => Number(replica.state.lastFinalizedJHeight) >= request.safeToBlock)) return false;
@@ -127,6 +197,7 @@ export const startWatcherFromStorageAnchor = async (request: AnchorStartRequest)
       authenticatedBlockHash: header.jBlockHash,
     });
     if (start.kind === 'history') {
+      if (hosted.length) throw new Error(`HOSTED_J_ANCHOR_STATE_UNAVAILABLE:${replicaKey}:${start.reason}`);
       request.emitDebug({ event: 'j_watch_anchor_history', replica: replicaKey, reason: start.reason });
       return false;
     }
@@ -134,6 +205,16 @@ export const startWatcherFromStorageAnchor = async (request: AnchorStartRequest)
   }
   // Read-only up to here; the Runtime is touched only below.
   if (request.isCancelled() || request.isPaused()) return true;
+  const replicaKeys = starts.map(({ replicaKey }) => replicaKey);
+  if (hosted.length) {
+    if (starts.some(({ replicaKey, replica }) => env.state.eReplicas.get(replicaKey)?.state !== replica.state)) return true;
+    const hostedClaims = new Map(starts.map(({ replicaKey, replica, start }) => [
+      replicaKey, buildUnsignedJAnchorData(replica.state, replica.signerId, start.header, start.values),
+    ]));
+    session.pendingAnchor = { height: request.safeToBlock, replicaKeys, hostedClaims };
+    request.emitDebug({ event: 'j_watch_anchor_awaiting_wallet', height: request.safeToBlock, replicas: replicaKeys });
+    return true;
+  }
   enqueueRuntimeInput(env, {
     runtimeTxs: [],
     entityInputs: starts.map(({ replica, start }) => ({
@@ -142,7 +223,7 @@ export const startWatcherFromStorageAnchor = async (request: AnchorStartRequest)
       entityTxs: [buildJAnchorTx(env, replica.state, replica.signerId, start.header, start.values)],
     })),
   });
-  session.pendingAnchor = { height: request.safeToBlock, replicaKeys: starts.map(({ replicaKey }) => replicaKey) };
-  request.emitDebug({ event: 'j_watch_anchor_enqueued', height: request.safeToBlock, replicas: session.pendingAnchor.replicaKeys });
+  session.pendingAnchor = { height: request.safeToBlock, replicaKeys };
+  request.emitDebug({ event: 'j_watch_anchor_enqueued', height: request.safeToBlock, replicas: replicaKeys });
   return true;
 };

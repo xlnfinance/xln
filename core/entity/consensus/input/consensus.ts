@@ -182,25 +182,27 @@ const createEntityConsensusProfile = (): EntityConsensusProfile => {
 export const prepareEntityTransactionForSigning = async (
   env: EntityRuntimeContext,
   replica: EntityReplica,
-  transaction: Extract<EntityTx, { type: 'entityCommand' | 'accountInput' | 'j_event' }>,
+  transaction?: Extract<EntityTx, { type: 'entityCommand' | 'accountInput' | 'j_event' | 'j_anchor' }>,
 ) => {
+  const accountWorkOnly = transaction === undefined;
   const previewEnv = { ...env, infrastructure: { ...env.infrastructure } };
   const ingress = prepareEntityInputIngress(previewEnv, replica, {
     entityId: replica.entityId, signerId: replica.signerId,
-    entityTxs: transaction.type === 'j_event' ? [] : [transaction],
+    entityTxs: transaction && transaction.type !== 'j_event' ? [transaction] : [],
   }, undefined, false);
   if (!ingress.accepted) return { kind: 'blocked', reason: ingress.result.outcome.kind } as const;
   const { context } = ingress;
   const profile = createEntityConsensusProfile();
-  const { localCanPropose, trustedLocalEntityTxs } = await admitEntityTransactions(context, false);
+  const { localCanPropose, trustedLocalEntityTxs } = await admitEntityTransactions(context, false, accountWorkOnly);
   const selection = await selectEntityProposal(previewEnv, context.workingReplica, {
     localCanPropose, trustedLocalCrossJurisdiction: false, trustedLocalEntityTxs,
-    accountWorkOnly: false, externalSigning: true, checkpoint: profile.checkpoint,
-    ...(transaction.type === 'j_event' ? { externalJEvent: transaction } : {}),
+    accountWorkOnly, externalSigning: true, checkpoint: profile.checkpoint,
+    ...(transaction?.type === 'j_event' ? { externalJEvent: transaction } : {}),
   });
   const [selected] = selection.proposalTxs;
-  if (selection.proposalTxs.length !== 1 || !canonicalConsensusValuesEqual(selected, transaction)) {
-    const reason = transaction.type === 'entityCommand' ? 'ENTITY_COMMAND_NOT_SELECTED' : 'ENTITY_TRANSACTION_NOT_SELECTED';
+  if (selection.proposalTxs.length !== (transaction ? 1 : 0) ||
+    (transaction && !canonicalConsensusValuesEqual(selected, transaction))) {
+    const reason = transaction?.type === 'entityCommand' ? 'ENTITY_COMMAND_NOT_SELECTED' : 'ENTITY_TRANSACTION_NOT_SELECTED';
     return { kind: 'blocked', reason: selection.proposalSelection.reason ?? reason } as const;
   }
   const prepared = await prepareEntityProposalForSigning(context, selection, profile);

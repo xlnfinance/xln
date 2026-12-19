@@ -12,7 +12,7 @@ import {
 import type { EntityState } from '../../../entity/types';
 import {
   computeJEventRangeDigest,
-  buildJHistoryAnchorClaimDigest,
+  computeJHistoryAnchorClaimDigest,
   buildJHistoryAnchorRoot,
   canonicalJEventRangeHash,
   getJHistoryRegistrationBaseHeight,
@@ -273,7 +273,9 @@ export const validateJHistoryAnchorClaim = (input: {
     }
     const signature = text(input.data.signature);
     if (!signature) return { ok: false, code: 'J_ANCHOR_PROPOSER_SIGNATURE_INVALID' };
-    const digest = buildJHistoryAnchorClaimDigest({ ...anchor, entityId: input.entityId, signerId, baseHeight });
+    const digest = computeJHistoryAnchorClaimDigest(input.expectedJurisdictionRef, {
+      ...anchor, entityId: input.entityId, signerId, baseHeight,
+    });
     if (!input.verifySignature(signerId, digest, signature)) {
       return { ok: false, code: 'J_ANCHOR_PROPOSER_SIGNATURE_INVALID' };
     }
