@@ -15,6 +15,7 @@
     "cli/scripts/agent-payments/*.ts",
     "tools/*.ts",
     "tools/advisor/kaizen.ts",
+    "tools/agentic-dashboard/publish.ts",
     "tools/**/*.test.ts",
     "tools/xlnc/prototype.ts",
     "tools/xlnc/devnet.ts",
