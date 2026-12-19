@@ -1,3 +1,4 @@
+import { getHostedWalletBindings } from '../../../runtime/j-submit/evm/hosted-wallet-binding';
 import { TypedDataEncoder } from 'ethers';
 import { canonicalizeProfile } from '../../../entity/profile';
 import { computeProfileRouteHash, getProfileRuntimeRouteTypedData } from '../../../entity/profile/profile-signing';
@@ -6,7 +7,7 @@ import { getP2P } from '../../../runtime';
 import { drainInfraDbWrites, tryOpenRuntimeInfraDb } from '../../../runtime/loop/loop-envelope';
 import { requestRuntimeLoopWake } from '../../../runtime/mempool/input-queue';
 import type { RuntimeReplica } from '../../../runtime/types';
-import { getHostedWalletBindings, readHostedWalletSignature } from './command';
+import { readHostedWalletSignature } from './command';
 import { HostedWalletRequestError, type Session } from './session';
 
 const resolveRouteContext = (env: RuntimeReplica, wallet: string, body: Record<string, unknown>, publish: boolean) => {

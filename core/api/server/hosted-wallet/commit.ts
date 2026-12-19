@@ -1,4 +1,5 @@
 import { getPrevFrameHash } from '../../../entity/consensus/frame/lineage';
+import { getFrameJPrefixValidationError } from '../../../entity/consensus/j-prefix/prefix-round';
 import { verifyHashPrecommitSignatures } from '../../../entity/consensus/leader/certificates';
 import type { EntityReplica } from '../../../entity/types';
 import { encodeSingleSignerEntityHankos } from '../../../hanko/signing';
@@ -13,12 +14,13 @@ import {
   waitForRuntimeInputCommitted,
 } from '../../../runtime/mempool/input-completion';
 import type { RuntimeReplica } from '../../../runtime/types';
-import { getHostedWalletBindings, readHostedWalletSignature, requireHostedCommandReady, requireHostedWalletHash } from './command';
+import { readHostedWalletSignature, requireHostedCommandReady, requireHostedWalletHash } from './command';
+import { hostedAnchorBootstrapPending, resolveHostedJAnchor, revalidateHostedJAnchorCommit } from './j-prefix/j-anchor';
 import { resolveHostedJEvent } from './j-prefix/j-event';
 import { hostedFrameReceipt, readHostedFrameReceipt, type HostedFrameLane, type HostedFrameSubmission } from './receipt';
-import { HostedWalletRequestError, type HostedFrameDraft, type Session } from './session';
+import { readHostedSessionBinding, HostedWalletRequestError, type HostedFrameDraft, type Session } from './session';
 
-const readFrameSubmission = (body: Record<string, unknown>): HostedFrameSubmission => {
+export const readFrameSubmission = (body: Record<string, unknown>): HostedFrameSubmission => {
   try {
     requireExactBoundaryKeys(body, ['entityId', 'digest', 'frameHash', 'signatures'], [],
       'HOSTED_FRAME_FIELDS_INVALID');
@@ -46,7 +48,7 @@ const requireCounterpartyRoute = (env: RuntimeReplica, targetEntityId: string): 
   }
 };
 
-const enqueueHostedFrame = (
+export const certifyHostedFrame = (
   env: RuntimeReplica, replica: EntityReplica,
   draft: HostedFrameDraft, signatures: string[],
 ) => {
@@ -62,23 +64,37 @@ const enqueueHostedFrame = (
   if (state.height + 1 !== frame.height || getPrevFrameHash(state) !== frame.parentFrameHash) {
     throw new HostedWalletRequestError(409, 'HOSTED_FRAME_STALE');
   }
+  const prefix = frame.jPrefixCertificate;
+  if (prefix && prefix.selected.scannedThroughHeight === prefix.baseHeight) {
+    const invalid = getFrameJPrefixValidationError(env, replica, frame);
+    if (invalid) throw new HostedWalletRequestError(409, invalid.code);
+  }
   if (draft.targetEntityId) requireCounterpartyRoute(env, draft.targetEntityId);
-  const submitted = { runtimeTxs: [], entityInputs: [{ entityId, signerId, proposedFrame }] };
-  enqueueRuntimeInput(env, submitted);
-  return submitted;
+  return { entityId, signerId, proposedFrame };
 };
+
+export const waitForHostedFrameCommit = (env: RuntimeReplica, submitted: Parameters<typeof enqueueRuntimeInput>[1], afterHeight: number) =>
+  waitForRuntimeInputCommitted({
+    env, submitted, afterHeight, readPersistedFrame: height => readPersistedFrameJournal(env, height),
+  }).catch((error: unknown) => {
+    if (!(error instanceof RuntimeInputCommitTimeoutError)) throw error;
+    throw new HostedWalletRequestError(503, 'HOSTED_FRAME_COMMIT_PENDING');
+  });
 
 export const commitHostedFrame = async (
   env: RuntimeReplica, wallet: string, session: Session, lane: HostedFrameLane, body: Record<string, unknown>,
+  requireIngress?: (draft: HostedFrameDraft) => Promise<void>,
 ) => {
   if (env.runtimeConfig.storage?.enabled === false) throw new HostedWalletRequestError(503, 'HOSTED_FRAME_WAL_REQUIRED');
   const submission = readFrameSubmission(body);
   const { entityId, digest, frameHash, signatures } = submission;
   const drafts = {
     command: session.preparedCommands, ack: session.preparedAcks, 'j-event': session.preparedJEvents,
+    'j-anchor': session.preparedJAnchors,
   }[lane];
-  const result = await withRuntimeCommittedRead(env, () => {
-    const binding = getHostedWalletBindings(env, wallet).find(entry => entry.entityId === entityId && entry.chainId === session.chainId);
+  const anchorRevalidated = lane === 'j-anchor' && await revalidateHostedJAnchorCommit(env, wallet, session, submission);
+  const result = await withRuntimeCommittedRead(env, async () => {
+    const binding = readHostedSessionBinding(env, wallet, session, entityId);
     if (!binding) throw new HostedWalletRequestError(403, 'HOSTED_ENTITY_NOT_OWNED');
     const { replica } = binding;
     const prepared = drafts.get(entityId);
@@ -86,11 +102,21 @@ export const commitHostedFrame = async (
     if (!draft || replica.state.height >= draft.frame.height) {
       return { kind: 'receipt', signerId: replica.signerId, draft, hasCommittedFrames: replica.state.height > 0 } as const;
     }
+    if (lane === 'j-anchor') {
+      if (!anchorRevalidated || resolveHostedJAnchor(env, binding)?.request.signingRequest.digest !== digest) {
+        throw new HostedWalletRequestError(409, 'HOSTED_J_ANCHOR_STALE');
+      }
+    } else if (hostedAnchorBootstrapPending(env, wallet)) {
+      throw new HostedWalletRequestError(409, 'HOSTED_J_ANCHOR_REQUIRED');
+    }
     if (lane === 'command') requireHostedCommandReady(env);
+    await requireIngress?.(draft);
     if (lane === 'j-event' && resolveHostedJEvent(env, replica, binding)?.request.signingRequest.digest !== digest) {
       throw new HostedWalletRequestError(409, 'HOSTED_FRAME_STALE');
     }
-    return { kind: 'enqueued', draft, submitted: enqueueHostedFrame(env, replica, draft, signatures) } as const;
+    const submitted = { runtimeTxs: [], entityInputs: [certifyHostedFrame(env, replica, draft, signatures)] };
+    enqueueRuntimeInput(env, submitted);
+    return { kind: 'enqueued', draft, submitted } as const;
   });
   if (result.kind === 'receipt') {
     const receipt = result.hasCommittedFrames
@@ -101,12 +127,6 @@ export const commitHostedFrame = async (
   }
   // The writer replays the certified proposal and atomically persists its
   // effects. The HTTP receipt only waits for durable input acceptance.
-  const height = await waitForRuntimeInputCommitted({
-    env, submitted: result.submitted, afterHeight: result.draft.afterRuntimeHeight,
-    readPersistedFrame: height => readPersistedFrameJournal(env, height),
-  }).catch((error: unknown) => {
-    if (!(error instanceof RuntimeInputCommitTimeoutError)) throw error;
-    throw new HostedWalletRequestError(503, 'HOSTED_FRAME_COMMIT_PENDING');
-  });
+  const height = await waitForHostedFrameCommit(env, result.submitted, result.draft.afterRuntimeHeight);
   return hostedFrameReceipt(digest, result.draft.frame, height);
 };

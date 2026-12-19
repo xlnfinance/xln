@@ -8,10 +8,12 @@ import type { RebalanceFeeTerms } from '../../../types/finance/rebalance';
 export const readPocPayoutTimestamp = (runtimeTimestamp: number): number =>
   Math.max(runtimeTimestamp, getWallClockMs());
 
+export const pocMinimumPayout = 850_000n;
+
 const pricePayout = (policy: RebalanceFeeTerms, gross: bigint) => {
   const fee = rebalanceFeeFor(policy, gross);
   const net = gross - fee;
-  if (fee <= 0n || net < 850_000n)
+  if (fee <= 0n || net < pocMinimumPayout)
     throw new Error(`USDC_POC_NET_PAYOUT_BELOW_MINIMUM:gross=${gross}:fee=${fee}:net=${net}`);
   if (net > 1_000_000n) throw new Error(`USDC_POC_NET_PAYOUT_ABOVE_MAXIMUM:net=${net}`);
   return { fee, net };

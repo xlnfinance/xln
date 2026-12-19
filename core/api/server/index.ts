@@ -38,6 +38,7 @@ import type { JAdapterConfig } from '../../jurisdiction/adapter/types';
 import { createMarketMakerServerState, resetMarketMakerServerState } from './health/market-maker';
 import { serveStaticApp } from './static-assets';
 import { hasDaemonControlAuth, parseTaggedControlBody, requireDaemonControlAuth } from './control/auth';
+import { handleEvmAttemptInspection } from './control/runtime/evm-attempts';
 import { resolveSocketPeerAddress } from './health/redaction';
 import { listLocalControlEntities } from './control/entities';
 import { getAccountReplica, getEntityReplicaById } from './entities/lookup';
@@ -102,7 +103,7 @@ import {
   handleKnownProfileRequest,
 } from './network/gossip-profiles';
 import { attachLiveJAdapter, getLiveJAdapter } from '../../runtime/j-submit/live-jadapters';
-import { setRuntimeDeliveryReady } from '../../runtime/envelope/p2p-lifecycle';
+import { beginWatcherStartup } from '../runtime-adapter/session/watcher-startup';
 import { maybeHandleDebugDumpsRequest } from './health/debug-dumps';
 import { handleLendingStateRequest } from './entities/lending';
 import { handleWatchtowerProxy } from './rpc/watchtower-proxy';
@@ -118,7 +119,9 @@ import { handleGossipProfileCounterparties } from './control/gossip-counterparti
 import { handleGossipProfilesSendReady } from './control/gossip-send-ready';
 import { handleRuntimeInputControl } from './control/runtime-input';
 import { createHostedWalletApi, readHostedWalletOptions } from './hosted-wallet';
+import { holdRestoredHostedWires } from '../../runtime/j-submit/evm/hosted-e2r-recovery';
 import { completeHostedWalletStartup } from './hosted-wallet/j-prefix/startup';
+import { resolveHostedJourneyAdapters } from './hosted-wallet/journey/market';
 import type { HostedWalletOptions } from './hosted-wallet/session';
 import { handleSignerRegistration } from './control/signer';
 import { createStackManagerController } from './control/stack-manager';
@@ -933,6 +936,10 @@ const handleHttpRequest = async (
       // Bun's default error page (stack included) instead of a typed answer.
       const localPairingResponse = await localPairingController.handle(req, pathname, session.env);
       if (localPairingResponse) return localPairingResponse;
+      // The publisher can be waiting inside the Runtime writer. This exact Hosted
+      // read requires the same inspect capability and storage-only lease as the Hub.
+      if (session.hostedWallet && session.env && req.method === 'GET' && pathname === '/api/control/evm-attempts')
+        return await handleEvmAttemptInspection(req, new URL(req.url), session.env);
       const hostedWalletResponse = await session.hostedWallet?.(req, pathname, session.env);
       if (hostedWalletResponse) return hostedWalletResponse;
       const directClientIp = resolveAssistantDirectClientIp(server, req);
@@ -1520,7 +1527,8 @@ export async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Prom
     const hostedSignerId = options.hostedWallet?.walletAddress.toLowerCase();
     if (hostedSignerId) {
       (env.infrastructure ??= {}).hostedWalletSignerId = hostedSignerId;
-      setRuntimeDeliveryReady(env, false);
+      holdRestoredHostedWires(env, Boolean(options.hostedWallet?.journey));
+      beginWatcherStartup(env);
     }
     serverEnv = env;
     bound.session.env = env;
@@ -1552,7 +1560,12 @@ export async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Prom
     });
     serverLog.info('runtime.loop.started');
 
-    await initializeJurisdictionAdapter(env);
+    if (options.hostedWallet?.journey && hostedSignerId) {
+      const { source } = resolveHostedJourneyAdapters(env, hostedSignerId);
+      globalJAdapter = source.adapter;
+    } else {
+      await initializeJurisdictionAdapter(env);
+    }
 
     if (LOCAL_RUNTIME_OWNER) {
       throw new Error(
@@ -1606,6 +1619,7 @@ export async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Prom
       gossipSet: hubEntityIds.length > 0 ? 'default' : 'hubs',
     });
     if (hostedSignerId) await completeHostedWalletStartup(env, hostedSignerId);
+    await bound.session.hostedWallet?.resumeApprovals(env);
     serverBootPhase = 'ready';
     serverBootCompletedAt = Date.now();
   } catch (error) {

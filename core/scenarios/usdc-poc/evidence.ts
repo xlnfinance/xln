@@ -1,8 +1,28 @@
 import type { JsonRpcProvider, TransactionReceipt, TransactionResponse } from 'ethers';
 import { safeStringify } from '../../protocol/serialization';
 import { Depository__factory } from '../../../jurisdictions/typechain-types';
+import { readPersistedAccountFrameHistoryRecords } from '../../runtime';
+import type { RuntimeReplica } from '../../runtime/types';
+import type { AccountFrame } from '../../types/account';
+import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 
 export type MinedReceipt = Readonly<{ transaction: TransactionResponse; receipt: TransactionReceipt }>;
+
+export const isPocCrossJClose = (frame: AccountFrame, route: CrossJurisdictionSwapRoute, pullId: string) =>
+  frame.accountTxs.some(tx => tx.type === 'cross_pull_close' && tx.data.pullId === pullId &&
+    tx.data.proof.orderId === route.orderId && tx.data.proof.routeHash === route.routeHash && tx.data.proof.closeMode === 'full');
+
+export const readPocCrossJClose = async (
+  env: RuntimeReplica, entityId: string, hubId: string, route: CrossJurisdictionSwapRoute, pullId: string, maxRuntimeHeight: number,
+) => {
+  const history = await readPersistedAccountFrameHistoryRecords(env, entityId, hubId, 10_000, {
+    maxRuntimeHeight, requireLazyCertificate: true,
+  });
+  const result = history.findLast(({ frame }) => isPocCrossJClose(frame, route, pullId));
+  if (!result?.certificate) return null;
+  const { height, stateHash, accountStateRoot } = result.frame;
+  return { height, stateHash, accountStateRoot, runtimeHeight: result.runtimeHeight, pullId, ...result.certificate };
+};
 
 export const receiptFields = ({ transaction, receipt }: MinedReceipt) => ({
   hash: receipt.hash,

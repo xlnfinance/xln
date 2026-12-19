@@ -1,8 +1,8 @@
-import { accountInputAck } from '../../../account/consensus/flush';
+import { accountInputAck, accountInputProposal } from '../../../account/consensus/flush';
 import { hashEntityCommand } from '../../../entity/command/command-codec';
 import { hasCertifiedEntityFrameProofShape } from '../../../entity/consensus/frame/phase-views';
 import type { EntityFrame } from '../../../entity/types';
-import { computeJEventRangeDigest } from '../../../jurisdiction/machine/history-consensus';
+import { computeJEventRangeDigest, computeJHistoryAnchorClaimDigest } from '../../../jurisdiction/machine/history-consensus';
 import { getRuntimeWalDb, tryOpenRuntimeWalDb } from '../../../runtime';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { assertStorageFrameHash } from '../../../storage/read/integrity/native-authority';
@@ -12,7 +12,7 @@ import { getPerfMs } from '../../../support/time';
 import { hashHostedAccountAck } from './ack';
 import { HostedWalletRequestError } from './session';
 
-export type HostedFrameLane = 'command' | 'ack' | 'j-event';
+export type HostedFrameLane = 'command' | 'ack' | 'j-event' | 'j-anchor';
 export type HostedFrameSubmission = Readonly<{
   entityId: string;
   digest: string;
@@ -25,12 +25,20 @@ export const hostedFrameReceipt = (digest: string, frame: Pick<EntityFrame, 'has
 
 const committedOperationDigest = (frame: EntityFrame, lane: HostedFrameLane, entityId: string): string | undefined => {
   const [tx] = frame.txs;
+  // A queued settlement Hanko uses the exact certified Entity frame as its
+  // receipt identity because the frame carries only derived Account work.
+  if (lane === 'ack' && frame.txs.length === 0) return frame.hash;
   if (frame.txs.length !== 1) return undefined;
   if (lane === 'command' && tx?.type === 'entityCommand') return hashEntityCommand(tx.data);
-  if (lane === 'ack' && tx?.type === 'accountInput' && accountInputAck(tx.data)) return hashHostedAccountAck(tx.data);
+  if (lane === 'ack' && tx?.type === 'accountInput' && (accountInputAck(tx.data) || accountInputProposal(tx.data))) return hashHostedAccountAck(tx.data);
   if (lane === 'j-event' && tx?.type === 'j_event' && frame.jPrefixCertificate) {
     return computeJEventRangeDigest(frame.jPrefixCertificate.jurisdictionRef, {
       entityId, signerId: tx.data.from, ...tx.data,
+    });
+  }
+  if (lane === 'j-anchor' && tx?.type === 'j_anchor') {
+    return computeJHistoryAnchorClaimDigest(tx.data.jurisdictionRef, {
+      ...tx.data, entityId, signerId: tx.data.from,
     });
   }
   return undefined;

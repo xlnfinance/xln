@@ -8,7 +8,7 @@ import { getEntityProfileCertificateTypedData } from '../../../entity/profile/pr
 import { getAccountDisputeProofTypedData, getDepositoryBatchTypedData } from '../../../hanko/onchain-domain';
 import { getCanonicalAccountKey } from '../../../protocol/dispute/proof-builder';
 import { normalizeAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
-import type { AccountAckFrame, AccountInput } from '../../../types/account';
+import type { AccountAckFrame, AccountInput, AccountReplica } from '../../../types/account';
 import { HostedWalletRequestError } from './session';
 
 const accountFrameTypedData = (input: AccountInput, frame: AccountAckFrame) => {
@@ -20,6 +20,19 @@ const accountFrameTypedData = (input: AccountInput, frame: AccountAckFrame) => {
   const { proofNonce, proposerIsLeft, proofBodyHash } = disputeHanko;
   const watchSeed = normalizeAccountWatchSeed(input.watchSeed, 'HOSTED_ACCOUNT_DISPUTE');
   return [certificate, getAccountDisputeProofTypedData(domain, accountKey, proofNonce, proposerIsLeft, proofBodyHash, watchSeed)];
+};
+
+const settlementProofs = (account: AccountReplica | undefined) => {
+  if (!account) return [];
+  const { domain, watchSeed } = account.state;
+  const accountKey = getCanonicalAccountKey(account.state);
+  // An executor only signs post-settlement dispute evidence. Its peer signs
+  // the cooperative update before this witness can enter an Account proposal.
+  return account.mempool.flatMap(tx => {
+    if (tx.type !== 'settle_transition' || tx.data.kind !== 'hanko' || tx.data.postProof.hanko) return [];
+    const { proofBodyHash, nonce, proposerIsLeft } = tx.data.postProof;
+    return [getAccountDisputeProofTypedData(domain, accountKey, nonce, proposerIsLeft, proofBodyHash, watchSeed)];
+  });
 };
 
 const accountTypedData = (input: AccountInput) => {
@@ -55,6 +68,7 @@ export const buildHostedFrameManifest = (
   const payloads = [
     getEntityFrameCertificateTypedData(entityId, frame.height, frame.hash),
     ...inputs.flatMap(accountTypedData),
+    ...settlementProofs(targetEntityId ? state.accounts.get(targetEntityId) : undefined),
     ...(frame.hashesToSign.some(entry => entry.type === 'profile') ? [getEntityProfileCertificateTypedData(state)] : []),
     ...batchProof,
   ];
@@ -67,5 +81,5 @@ export const buildHostedFrameManifest = (
   const status = manifest.some(entry => entry.typedData === null)
     ? 'frameSigningUnavailable'
     : 'awaitingFrameSignatures';
-  return { status, frame, manifest };
+  return { status, frame, manifest, ...(batchProof.length && batch ? { encodedBatch: batch.encodedBatch } : {}) };
 };

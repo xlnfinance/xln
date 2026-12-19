@@ -13,12 +13,15 @@ import type { EntityFrame, EntityReplica, EntityState } from '../../../../entity
 import { encodeSingleSignerEntityHankos } from '../../../../hanko/signing';
 import { deserializeTaggedJson, safeStringify } from '../../../../protocol/serialization';
 import { provisionTestEntityEncryptionKey } from '../../../../qa/entity-creation-fixture';
-import { closeInfraDb, closeRuntimeDb, createEmptyEnv, getPersistedLatestHeight, handleInboundP2PEntityInput, saveEnvToDB } from '../../../../runtime';
+import { closeInfraDb, closeRuntimeDb, createEmptyEnv, getPersistedLatestHeight, handleInboundP2PEntityInput, handleInboundP2PEntityInputs, saveEnvToDB } from '../../../../runtime';
+import { signRuntimeEntityInputsEnvelope } from '../../../../runtime/admit/entity-input-envelope-auth';
 import { ensureRuntimeInfrastructure } from '../../../../runtime/envelope/replica-envelope';
 import { setRuntimeDeliveryReady } from '../../../../runtime/envelope/p2p-lifecycle';
 import { createRuntimeFrameTransaction, publishRuntimeFrameTransaction } from '../../../../runtime/frame/transaction';
+import { hostedAccountAckDisposition } from '../../../../runtime/mempool/hosted-account-ack';
 import { transitionRuntimeLifecycle } from '../../../../runtime/replica/lifecycle';
 import { installTsAccountWorkerAuthority } from '../../../../runtime/workers/account/provider';
+import { makeAccount } from '../../../helpers/cross-j';
 import { createTestJReplica } from '../../../helpers/j-replica';
 
 const origin = 'https://wallet.xln.test';
@@ -94,6 +97,93 @@ const setup = () => {
 };
 
 describe('hosted wallet command boundary', () => {
+  test('retains the LEFT Account proposal after the hosted RIGHT commits a competing candidate', () => {
+    const { env, replica, hub } = setup();
+    const [left, right] = replica.entityId < hub.entityId ? [replica, hub] : [hub, replica];
+    ensureRuntimeInfrastructure(env).hostedWalletSignerId = right.signerId;
+    const account = makeAccount(right.entityId, left.entityId, jurisdiction);
+    const accounts = PersistentEntityAccountMap.empty(right.entityId, computeEntityAccountValueHash);
+    const pendingFrame = { ...account.currentFrame, height: 1, stateHash: `0x${'01'.repeat(32)}` };
+    right.state.accounts = accounts.updated(left.entityId, account);
+    const incoming = {
+      entityId: right.entityId, signerId: right.signerId, from: left.signerId,
+      entityTxs: [{ type: 'accountInput' as const, data: {
+        kind: 'ack_frame' as const, fromEntityId: left.entityId, toEntityId: right.entityId,
+        domain: account.state.domain, disputeConfig: account.state.disputeConfig,
+        proposal: { frame: { ...pendingFrame, stateHash: `0x${'02'.repeat(32)}` } },
+      } }],
+    };
+    expect(hostedAccountAckDisposition(env, incoming)).toBe('pending');
+    env.runtimeMempool.entityInputs.push(incoming);
+    const transaction = createRuntimeFrameTransaction(env);
+    right.state.accounts = accounts.updated(left.entityId, { ...account, pendingFrame });
+    publishRuntimeFrameTransaction(transaction);
+    expect(env.runtimeMempool.entityInputs).toEqual([incoming]);
+  });
+
+  test('admits a next Account proposal carrying the exact committed peer ACK', () => {
+    const { env, replica, hub } = setup();
+    ensureRuntimeInfrastructure(env).hostedWalletSignerId = replica.signerId;
+    const account = makeAccount(replica.entityId, hub.entityId, jurisdiction);
+    const parent = { ...account.currentFrame, height: 1, stateHash: `0x${'01'.repeat(32)}` };
+    const partnerProof = '0x01';
+    replica.state.accounts = PersistentEntityAccountMap.empty(replica.entityId, computeEntityAccountValueHash)
+      .updated(hub.entityId, { ...account, currentHeight: 1, currentFrame: parent, counterpartyFrameHanko: partnerProof });
+    const input = (frameHanko: string) => ({
+      entityId: replica.entityId, signerId: replica.signerId, from: hub.signerId,
+      entityTxs: [{ type: 'accountInput' as const, data: {
+        kind: 'ack_frame' as const, fromEntityId: hub.entityId, toEntityId: replica.entityId,
+        domain: account.state.domain, disputeConfig: account.state.disputeConfig,
+        ack: { height: parent.height, frameHash: parent.stateHash, frameHanko },
+        proposal: { frame: { ...parent, height: 2, prevFrameHash: parent.stateHash, stateHash: `0x${'02'.repeat(32)}` } },
+      } }],
+    });
+    expect(hostedAccountAckDisposition(env, input(partnerProof))).toBe('pending');
+    expect(hostedAccountAckDisposition(env, input('0x02'))).toBeUndefined();
+  });
+
+  test('admits a coalesced peer ACK and follow-up proposal as two ordered hosted signing requests', () => {
+    const { env, replica, hub } = setup();
+    const sender = createEmptyEnv('hosted-coalesced-account-input-source');
+    const localRuntimeId = env.runtimeId!;
+    const sourceRuntimeId = sender.runtimeId!;
+    ensureRuntimeInfrastructure(env).hostedWalletSignerId = replica.signerId;
+    const account = makeAccount(replica.entityId, hub.entityId, jurisdiction);
+    const pending = { ...account.currentFrame, height: 1, stateHash: `0x${'01'.repeat(32)}` };
+    replica.state.accounts = replica.state.accounts.updated(hub.entityId, { ...account, pendingFrame: pending });
+    const common = { fromEntityId: hub.entityId, toEntityId: replica.entityId, domain: account.state.domain,
+      disputeConfig: account.state.disputeConfig, watchSeed: account.state.watchSeed };
+    const ack = { height: pending.height, frameHash: pending.stateHash, frameHanko: '0x01' };
+    const first = { type: 'accountInput' as const, data: { ...common, kind: 'ack' as const, ack } };
+    const second = { type: 'accountInput' as const, data: { ...common, kind: 'ack_frame' as const, ack, proposal: {
+      frame: { ...pending, height: 2, prevFrameHash: pending.stateHash, stateHash: `0x${'02'.repeat(32)}` }, frameHanko: '0x02',
+    } } };
+    const routed = { entityId: replica.entityId, signerId: replica.signerId, runtimeId: localRuntimeId,
+      entityTxs: [first, second] };
+    const body = { sourceRuntimeId, sourceRuntimeHeight: 55, sourceRuntimeTimestamp: 6_000, entityInputs: [routed] };
+    const envelope = signRuntimeEntityInputsEnvelope(sender, localRuntimeId, body);
+    expect(() => handleInboundP2PEntityInputs(env, sourceRuntimeId, { ...envelope,
+      entityInputs: [{ ...routed, entityTxs: [second, first] }],
+    })).toThrow('INBOUND_ENTITY_INPUTS_SOURCE_SIGNATURE_INVALID');
+    const wrongWatchSeed = { ...second, data: { ...second.data, watchSeed: `0x${'ab'.repeat(32)}` } };
+    const wrongEnvelope = signRuntimeEntityInputsEnvelope(sender, localRuntimeId, { ...body,
+      entityInputs: [{ ...routed, entityTxs: [first, wrongWatchSeed] }],
+    });
+    expect(() => handleInboundP2PEntityInputs(env, sourceRuntimeId, wrongEnvelope)).toThrow('INBOUND_ENTITY_SIGNER_MISMATCH');
+    expect(env.runtimeMempool.entityInputs).toHaveLength(0);
+    expect(handleInboundP2PEntityInputs(env, sourceRuntimeId, envelope).kind).toBe('queued');
+    expect(env.runtimeMempool.entityInputs.map(input => input.entityTxs)).toEqual([[first], [second]]);
+    expect(env.runtimeMempool.entityInputs.map(input => ({ from: input.from, frame: input.sourceRuntimeFrame })))
+      .toEqual([0, 1].map(() => ({ from: sourceRuntimeId, frame: { height: 55, timestamp: 6_000 } })));
+    const transaction = createRuntimeFrameTransaction(env);
+    expect(transaction.frameMempool.entityInputs).toHaveLength(0);
+    const parent = { ...account, pendingFrame: undefined, currentHeight: pending.height, currentFrame: pending,
+      counterpartyFrameHanko: ack.frameHanko };
+    replica.state.accounts = replica.state.accounts.updated(hub.entityId, parent);
+    publishRuntimeFrameTransaction(transaction);
+    expect(env.runtimeMempool.entityInputs.map(input => input.entityTxs)).toEqual([[second]]);
+  });
+
   test('binds a one-time ERC-4361 proof to the configured wallet, origin, chain and Runtime', async () => {
     const { env, wallet, peer, call, challenge, login } = setup();
     expect((await call('session')).status).toBe(401);

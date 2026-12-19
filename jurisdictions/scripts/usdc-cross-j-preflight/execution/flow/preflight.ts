@@ -23,7 +23,11 @@ const readPreflightState = async <T>(
   return { block, state };
 };
 
-export const requireTargetBacking = async (chain: ChainAuthority, providers: ExecutionProviders, net: bigint) => {
+export const requireTargetBacking = async (
+  chain: Pick<ChainAuthority, 'depository' | 'token' | 'hubEntity' | 'userEntity'>,
+  providers: ExecutionProviders,
+  net: bigint,
+) => {
   const {
     block,
     state: [reserve, backing, hubDebts, userDebts],

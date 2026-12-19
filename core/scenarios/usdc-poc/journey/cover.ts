@@ -8,7 +8,19 @@ import { verifyHubCommit } from '../hub-proof';
 import { send, userReplica, waitFor, type PocUser } from '../user';
 import { readPocPayoutTimestamp, requirePayoutTerms } from './payout-terms';
 
-type CoverRequest = Extract<EntityTx, { type: 'requestCollateral' }>;
+export type CoverRequest = Extract<EntityTx, { type: 'requestCollateral' }>;
+export const buildCoverRequest = (hub: string, gross: bigint, payout: ReturnType<typeof requirePayoutTerms>): CoverRequest => ({
+  type: 'requestCollateral',
+  data: {
+    counterpartyEntityId: hub,
+    tokenId: 1,
+    amount: gross,
+    feeTokenId: 1,
+    feeAmount: payout.fee,
+    policyVersion: payout.policy.policyVersion,
+  },
+});
+
 export type CoverGuard = Readonly<{ validThrough: number; verifyBacking(amount: bigint): Promise<void> }>;
 
 const readRequestOutcome = (target: PocUser, request: CoverRequest, net: bigint, policyRejected: boolean) => {
@@ -109,17 +121,7 @@ export const requestCover = async (
       guard?.validThrough,
     );
     await guard?.verifyBacking(payout.backingRequired);
-    const request: CoverRequest = {
-      type: 'requestCollateral',
-      data: {
-        counterpartyEntityId: hub,
-        tokenId: 1,
-        amount: gross,
-        feeTokenId: 1,
-        feeAmount: payout.fee,
-        policyVersion: payout.policy.policyVersion,
-      },
-    };
+    const request = buildCoverRequest(hub, gross, payout);
     // A stale request is evicted by Account before it can debit a fee. Wait for
     // that exact result before trying the new version. A delayed ACK or an
     // existing cover must never cause us to request a second debit.

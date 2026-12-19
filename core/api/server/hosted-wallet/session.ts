@@ -2,6 +2,10 @@ import { randomBytes } from 'node:crypto';
 import { getAddress, verifyMessage } from 'ethers';
 import type { EntityFrame } from '../../../entity/types';
 import type { Profile } from '../../../entity/profile';
+import { getHostedWalletBindings } from '../../../runtime/j-submit/evm/hosted-wallet-binding';
+import type { RoutedEntityInput, RuntimeReplica } from '../../../runtime/types';
+import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
+import type { HostedJourneyOperator } from './journey';
 
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const SESSION_TTL_MS = 30 * 60_000;
@@ -11,6 +15,7 @@ export type HostedWalletOptions = Readonly<{
   origin: string;
   walletAddress: string;
   runId: string;
+  journey?: HostedJourneyOperator;
 }>;
 
 export class HostedWalletRequestError extends Error {
@@ -21,14 +26,42 @@ export class HostedWalletRequestError extends Error {
 
 type WalletGrant = Readonly<{ runtimeId: string; expiresAt: number; chainId: number }>;
 type Challenge = WalletGrant & Readonly<{ message: string }>;
-export type HostedFrameDraft = Readonly<{ frame: EntityFrame; afterRuntimeHeight: number; targetEntityId?: string }>;
-type HostedFrameDrafts = Map<string, { digest: string; draft?: HostedFrameDraft }>;
+export type HostedFrameDraft = Readonly<{
+  frame: EntityFrame;
+  afterRuntimeHeight: number;
+  targetEntityId?: string;
+  ingress?: 'e2r' | 'r2c';
+  ingressTermsDigest?: string;
+  payout?: Readonly<{ step: 'cover' | 'withdrawal'; termsDigest: string }>;
+}>;
+type HostedFrameDrafts = Map<string, { digest: string; termsDigest?: string; draft?: HostedFrameDraft }>;
+export type HostedCrossJPair<T> = readonly [target: T, source: T];
+export type HostedCrossJFrameDraft = Readonly<{ entityId: string; digest: string; draft: HostedFrameDraft }>;
+export type HostedCrossJIntentDraft = {
+  route: CrossJurisdictionSwapRoute;
+  termsDigest: string;
+  frames?: HostedCrossJPair<HostedCrossJFrameDraft>;
+};
 export type Session = WalletGrant & Readonly<{
+  paired: boolean;
   preparedCommands: HostedFrameDrafts;
   preparedAcks: HostedFrameDrafts;
   preparedJEvents: HostedFrameDrafts;
+  preparedJAnchors: HostedFrameDrafts;
   preparedProfiles: Map<string, Profile>;
+  crossJ: {
+    intent?: HostedCrossJIntentDraft;
+    account?: Readonly<{ frames: HostedCrossJPair<HostedCrossJFrameDraft>; queued: HostedCrossJPair<RoutedEntityInput> }>;
+  };
 }>;
+
+export const readHostedSessionBinding = (env: RuntimeReplica, wallet: string, session: Session, entityId: string) => {
+  const bindings = getHostedWalletBindings(env, wallet);
+  const source = bindings.find(entry => entry.boardWeight === 1n);
+  const target = bindings.find(entry => entry.boardWeight === 2n);
+  const paired = session.paired && bindings.length === 2 && source && target && source.chainId !== target.chainId;
+  return bindings.find(entry => entry.entityId === entityId && (entry.chainId === session.chainId || paired));
+};
 
 const issueToken = (): string => randomBytes(32).toString('hex');
 const tokenPattern = /^[a-f0-9]{64}$/;
@@ -94,7 +127,10 @@ export const createHostedWalletSessions = (options: HostedWalletOptions) => {
     const token = issueToken();
     sessions.set(token, {
       runtimeId, expiresAt: now + SESSION_TTL_MS, chainId: challenge.chainId,
-      preparedCommands: new Map(), preparedAcks: new Map(), preparedJEvents: new Map(), preparedProfiles: new Map(),
+      paired: Boolean(options.journey),
+      preparedCommands: new Map(), preparedAcks: new Map(), preparedJEvents: new Map(),
+      preparedJAnchors: new Map(), preparedProfiles: new Map(),
+      crossJ: {},
     });
     return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL_MS / 1_000}${secure ? '; Secure' : ''}`;
   };

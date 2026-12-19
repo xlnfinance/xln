@@ -148,6 +148,9 @@ import { buildAccountProofBody, createDisputeProofHashWithNonce } from '../../..
 
 
 import { signEntityHashes } from '../../../hanko/signing';
+import { hashAccountInputFrameCertificate } from '../../../account/consensus/frame/certificate';
+import { prepareEntityTransactionForSigning } from '../../../entity/consensus/input/consensus';
+import { certifyHostedFrame } from '../../../api/server/hosted-wallet/commit';
 
 
 import { queueCrossJurisdictionSourceDisputeFromTargetDispute } from '../../../entity/tx/j-events-htlc';
@@ -297,7 +300,7 @@ const certifyNamedSignerProfile = (
 describe('cross-jurisdiction hashledger swap', () => {
   test('atomic Account pair rejection preserves both siblings and intact retry equals control', async () => {
     const seed = 'atomic-signed-account-pair';
-    const fixture = async () => {
+    const fixture = async (cutover = true) => {
       const env = createEmptyEnv(seed);
       env.state.timestamp = 10_000;
       env.quietRuntimeLogs = true;
@@ -336,7 +339,8 @@ describe('cross-jurisdiction hashledger swap', () => {
         const hashes = proposed.hashesToSign ?? [];
         const hankos = await signEntityHashes(env, sender, senderSigner, hashes.map(row => row.hash));
         const signatures = new Map(hashes.map((row, index) => [row.hash, hankos[index]]));
-        const frameHanko = signatures.get(input.proposal.frame.stateHash);
+        const { height, stateHash } = input.proposal.frame;
+        const frameHanko = signatures.get(hashAccountInputFrameCertificate(input, height, stateHash));
         if (!frameHanko) throw new Error('ATOMIC_PAIR_FRAME_HANKO_MISSING');
         input.proposal.frameHanko = frameHanko;
         if (input.proposal.disputeHanko) {
@@ -357,8 +361,10 @@ describe('cross-jurisdiction hashledger swap', () => {
       }
       installTestGenesisLineage(env);
       const authority = new TsAccountWorkerAuthority(env, 1);
-      env.accountAuthorityExecutionMode = 'cutover';
-      env.accountAuthorityEntityStageProvider = authority.provider;
+      if (cutover) {
+        env.accountAuthorityExecutionMode = 'cutover';
+        env.accountAuthorityEntityStageProvider = authority.provider;
+      }
       const snapshot = () => safeStringify([...env.state.eReplicas.values()]
         .map(replica => ({
           entityRoot: computeCanonicalEntityConsensusStateHash(replica.state),
@@ -369,6 +375,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     };
     const victim = await fixture();
     const control = await fixture();
+    const hosted = await fixture(false);
     try {
       const before = victim.snapshot();
       expect(before).toBe(control.snapshot());
@@ -410,9 +417,28 @@ describe('cross-jurisdiction hashledger swap', () => {
       for (const replica of victim.env.state.eReplicas.values()) {
         expect(replica.state.accounts.get(victim.sender)?.currentHeight).toBe(1);
       }
+
+      const signed = await Promise.all(hosted.inputs.map(async input => {
+        const { entityTxs, ...provenance } = input;
+        const tx = entityTxs[0];
+        const replica = hosted.env.state.eReplicas.get(`${input.entityId}:${input.signerId}`);
+        if (tx?.type !== 'accountInput' || !replica) throw new Error('HOSTED_ACCOUNT_PAIR_FIXTURE_REQUIRED');
+        const prepared = await prepareEntityTransactionForSigning(hosted.env, replica, tx);
+        if (prepared.kind !== 'prepared') throw new Error(prepared.reason);
+        const signatures = prepared.frame.hashesToSign.map(({ hash }) => signDigest(hosted.env, replica.signerId, hash));
+        return { ...provenance, ...certifyHostedFrame(hosted.env, replica, {
+          frame: prepared.frame, afterRuntimeHeight: hosted.env.state.height,
+        }, signatures) };
+      }));
+      const certified = await applyMergedEntityInputs(hosted.env, signed, [], options);
+      expect(certified.rejectedAtomicPairs).toEqual([]);
+      expect(certified.inputOutcomes.map(row => row.outcome.kind)).toEqual(['committed', 'committed']);
+      expect(safeStringify(certified.entityOutbox)).toBe(safeStringify(clean.entityOutbox));
+      expect(hosted.snapshot()).toBe(control.snapshot());
     } finally {
       await victim.authority.close();
       await control.authority.close();
+      await hosted.authority.close();
     }
   });
 
@@ -580,6 +606,33 @@ describe('cross-jurisdiction hashledger swap', () => {
       inputs: [sourceInput, targetInput],
       rejectedLegs: [],
     });
+
+    const [pair] = selectPotentialCrossJAccountInputPairs([sourceInput, targetInput]);
+    if (!pair) throw new Error('CROSS_J_CLOSE_COHORT_FIXTURE_MISSING');
+    const certifiedLegs: RoutedEntityInput[] = [sourceInput, targetInput].map((input, index) => {
+      const { entityTxs, ...provenance } = input;
+      return {
+        ...provenance,
+        atomicCrossJurisdictionPair: { phase: 'proposal', pairKey: pair.pairKey },
+        proposedFrame: {
+          height: 1, parentFrameHash: 'genesis', stateRoot: secret('71'), authorityRoot: secret('72'),
+          timestamp: env.state.timestamp, txs: entityTxs!, events: [], hash: secret(index === 0 ? '73' : '74'),
+          entityContext: {
+            version: 1, entityId: input.entityId, proposerSignerId: input.signerId,
+            proposerReplicaId: `${input.entityId}:${input.signerId}`, height: 1, parentFrameHash: 'genesis',
+            gossipProfiles: [], peerAssertions: [], htlc: { version: 1, entries: [], originated: [] },
+          },
+          leader: { proposerSignerId: input.signerId, view: 0 }, hashesToSign: [], collectedSigs: new Map(),
+        },
+      };
+    });
+    // The pair selector runs before Entity certificate validation. It must see
+    // both exact Account inputs inside the certified frames and drop an orphan
+    // frame in full, since stripping its nested leg would invalidate the proof.
+    expect(selectMatchedCrossJAccountInputPairs(env, certifiedLegs)).toMatchObject({
+      inputs: certifiedLegs, pairs: [{ pairKey: pair.pairKey }], rejectedLegs: [],
+    });
+    expect(selectMatchedCrossJAccountInputPairs(env, certifiedLegs.slice(0, 1)).inputs).toEqual([]);
 
     const mismatchedTarget = closeInput(
       targetUser,

@@ -1,6 +1,6 @@
 import { verifyAccountSignature } from '../../../../account/crypto';
 import {
-  buildPendingJPrefixAttestation, computeJPrefixAttestationDigest, hasCurrentRoundJPrefixAttestation,
+  buildPendingBaseJPrefixAttestation, buildPendingJPrefixAttestation, computeJPrefixAttestationDigest, hasCurrentRoundJPrefixAttestation,
 } from '../../../../jurisdiction/machine/history/j-prefix-consensus';
 import { requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
 import { canonicalConsensusValuesEqual } from '../../../../protocol/serialization/binary-codec';
@@ -9,8 +9,8 @@ import { withRuntimeCommittedRead } from '../../../../runtime/frame/lifecycle/wr
 import { RuntimeInputCommitTimeoutError, waitForRuntimeInputCommitted } from '../../../../runtime/mempool/input-completion';
 import type { RuntimeInput, RuntimeReplica } from '../../../../runtime/types';
 import type { JPrefixAttestation } from '../../../../types/jurisdiction-events';
-import { getHostedWalletBindings, readHostedWalletSignature, requireHostedWalletHash } from '../command';
-import { HostedWalletRequestError, type Session } from '../session';
+import { readHostedWalletSignature, requireHostedWalletHash } from '../command';
+import { readHostedSessionBinding, HostedWalletRequestError, type Session } from '../session';
 
 const readVote = (body: Record<string, unknown>) => {
   try {
@@ -48,7 +48,7 @@ const resolveVote = (
   env: RuntimeReplica, wallet: string, session: Session, request: ReturnType<typeof readVote>,
 ) => {
   const { entityId, digest, signature } = request;
-  const binding = getHostedWalletBindings(env, wallet).find(entry => entry.entityId === entityId && entry.chainId === session.chainId);
+  const binding = readHostedSessionBinding(env, wallet, session, entityId);
   if (!binding) throw new HostedWalletRequestError(403, 'HOSTED_ENTITY_NOT_OWNED');
   const { replica } = binding;
   const current = replica.jPrefixRound?.attestations.get(wallet);
@@ -59,7 +59,7 @@ const resolveVote = (
     if (current.signature !== signature) throw new HostedWalletRequestError(403, 'HOSTED_J_PREFIX_SIGNATURE_REJECTED');
     return { vote: current, committed: true };
   }
-  const draft = buildPendingJPrefixAttestation(replica);
+  const draft = buildPendingJPrefixAttestation(replica) ?? buildPendingBaseJPrefixAttestation(replica);
   if (!draft || computeJPrefixAttestationDigest(replica.state, draft) !== digest) {
     throw new HostedWalletRequestError(409, 'HOSTED_J_PREFIX_VOTE_STALE');
   }
@@ -95,7 +95,8 @@ export const attestHostedJPrefix = async (
   });
   if (queued) await waitForVote(env, wallet, session, request, queued);
   return {
-    status: 'awaitingJEventSignature', runId, entityId: vote.entityId, digest: request.digest,
+    status: vote.scannedThroughHeight === vote.baseHeight ? 'baseAttested' : 'awaitingJEventSignature',
+    runId, entityId: vote.entityId, digest: request.digest,
     targetEntityHeight: vote.targetEntityHeight, scannedThroughHeight: vote.scannedThroughHeight,
   };
 };

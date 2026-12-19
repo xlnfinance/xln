@@ -1,11 +1,11 @@
-import { drainJWatcherBacklog } from '../../../../jurisdiction/adapter/operations/backlog-drain';
+import { getHostedWalletBindings } from '../../../../runtime/j-submit/evm/hosted-wallet-binding';
+import { drainStartupWatchers } from '../../../runtime-adapter/session/watcher-startup';
 import { processRuntime } from '../../../../runtime';
 import { setRuntimeDeliveryReady } from '../../../../runtime/envelope/p2p-lifecycle';
 import { withRuntimeCommittedRead } from '../../../../runtime/frame/lifecycle/writer-lock';
 import { registerRuntimePublishedCallback } from '../../../../runtime/loop/loop-environment';
 import { getRuntimeCommandReadiness } from '../../../../runtime/replica/lifecycle';
 import type { RuntimeReplica } from '../../../../runtime/types';
-import { getHostedWalletBindings } from '../command';
 
 const requireHostedCatchup = (env: RuntimeReplica): void => {
   const { reason } = getRuntimeCommandReadiness(env);
@@ -24,7 +24,8 @@ export const completeHostedWalletStartup = async (env: RuntimeReplica, wallet: s
     }
   });
   try {
-    if (keys.size > 0) await drainJWatcherBacklog(env, processRuntime, stop.signal, keys);
+    if (keys.size === 0 && env.infrastructure?.supervisedObservation) throw new Error('HOSTED_STARTUP_BINDINGS_MISSING');
+    if (keys.size > 0) await drainStartupWatchers(env, processRuntime, stop.signal, keys);
     stop.signal.throwIfAborted();
     await withRuntimeCommittedRead(env, () => {
       requireHostedCatchup(env);

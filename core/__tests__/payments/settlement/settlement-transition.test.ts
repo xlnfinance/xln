@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { keccak256 } from 'ethers';
 
 import { applyAccountTx, applyAccountTxToMutableReplica } from '../../../account/tx/apply';
+import { buildHostedFrameManifest } from '../../../api/server/hosted-wallet/manifest';
+import { signAccountFrame } from '../../../account/crypto';
+import { announcedRebalancePolicy, DEFAULT_TERM_NOTICE_SECONDS } from '../../../account/config/term-notice';
 import { createAccountJClaimSession } from '../../../account/j-claims/j-claim-session';
 import {
   cacheCommittedAccountJClaimNodeChanges,
@@ -30,11 +33,12 @@ import {
 import { buildSignedEntityCommand } from '../../../entity/command';
 import { signedEntityCommandTx } from '../../../entity/command/command-codec';
 import { buildCollectiveEntityProposalTx } from '../../../entity/auth/authorization';
+import { prepareEntityTransactionForSigning } from '../../../entity/consensus/input/consensus';
 import {
   attachHankoWitnessesToState,
   type HankoWitnessEntry,
 } from '../../../entity/consensus/input/hanko-witness';
-import { signEntityHashes } from '../../../hanko/signing';
+import { encodeSingleSignerEntityHankos, signEntityHashes } from '../../../hanko/signing';
 import { generateLazyEntityId, generateNumberedEntityId } from '../../../entity/factory';
 import {
   canAutoApproveWorkspace,
@@ -63,19 +67,21 @@ import {
   getCertifiedBoardNodeStore,
   resolveObserverCertifiedBoardHash,
 } from '../../../jurisdiction/machine/board-registry';
-import { createEmptyEnv } from '../../../runtime';
+import { applyRuntimeInput, createEmptyEnv } from '../../../runtime';
+import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
+import { collectReplicaMempoolWakeInputs } from '../../../runtime/loop/loop-work';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import type { AccountReplica, AccountTx, Delta, SettlementOp } from '../../../types/account';
 import type { RebalanceRequestFeeState } from '../../../types/finance/rebalance';
-import type { EntityState, HashToSign, JurisdictionConfig } from '../../../entity/types';
+import type { EntityFrame, EntityState, HashToSign, JurisdictionConfig } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 import { createDefaultDelta } from '../../../account/state/delta';
 import { LIMITS, TOKENS } from '../../../config/constants';
 import { getDefaultCreditLimit } from '../../../account/utils';
 import { projectSettlementDeltaOverrides } from '../../../account/settlement/settlement-projection';
-import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
+import { PersistentAccountStateMap, requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import {
   EntityAccountCandidateMap,
   PersistentEntityAccountMap,
@@ -360,6 +366,15 @@ const installProofStack = (env: RuntimeReplica, state: EntityState): void => {
   });
 };
 
+const certifyFixtureFrame = (env: RuntimeReplica, state: EntityState, signerId: string, frame: EntityFrame): EntityFrame => {
+  const signatures = frame.hashesToSign.map(({ hash }) => signAccountFrame(env, signerId, hash));
+  return {
+    ...frame,
+    collectedSigs: new Map([[signerId, signatures]]),
+    hankos: encodeSingleSignerEntityHankos(env, state.entityId, signerId, signatures.slice(0, 1), state),
+  };
+};
+
 const attachSettlementHankoWitness = async (
   env: RuntimeReplica,
   state: EntityState,
@@ -558,6 +573,7 @@ describe('atomic settlement Account transition', () => {
 
   test('keeps an unsigned settlement Hanko queued until its Entity quorum Hanko exists', async () => {
     const env = createEmptyEnv('settlement-transition-two-phase-hanko');
+    env.scenarioMode = true;
     const jurisdiction = makeJurisdiction('settlement-transition-two-phase', 31337, 'a5', 'b6');
     const signerA = registerTestSigner(env, 'settlement-transition-two-phase-hanko', '1');
     const signerB = registerTestSigner(env, 'settlement-transition-two-phase-hanko', '2');
@@ -587,9 +603,12 @@ describe('atomic settlement Account transition', () => {
       data: { counterpartyEntityId: leftEntity, workspaceHash: account.state.settlementWorkspace!.workspaceHash },
     } as const;
     const proposal = buildCollectiveEntityProposalTx(rightSigner, [approve]);
-    const execution = await applyEntityFrameWithMaterializedTestInfraContext(env, rightState, [
-      signedEntityCommandTx(buildSignedEntityCommand(env, rightState, rightSigner, [proposal])),
-    ], 2_000);
+    const command = signedEntityCommandTx(buildSignedEntityCommand(env, rightState, rightSigner, [proposal]));
+    const rightReplica = env.state.eReplicas.get(`${rightEntity}:${rightSigner}`)!;
+    const preview = await prepareEntityTransactionForSigning(env, rightReplica, command);
+    if (preview.kind !== 'prepared') throw new Error(preview.reason);
+    const postProof = buildHostedFrameManifest(rightReplica, leftEntity, preview).manifest.find(entry => entry.type === 'dispute');
+    const execution = await applyEntityFrameWithMaterializedTestInfraContext(env, rightState, [command], 2_000);
     expect(assertEntityStateRootCache(execution.newState)).toBe(
       computeCanonicalEntityConsensusStateHash(execution.newState),
     );
@@ -608,6 +627,11 @@ describe('atomic settlement Account transition', () => {
       throw new Error('TEST_UNSIGNED_SETTLEMENT_HANKO_MISSING');
     }
     expect(hankoTx.data.postProof.hanko).toBeUndefined();
+    expect(postProof?.hash).toBe(hankoTx.data.postProof.disputeHash);
+    expect(postProof?.typedData).toMatchObject({
+      primaryType: 'AccountDisputeProof',
+      message: { nonce: String(hankoTx.data.postProof.nonce), proofBodyHash: hankoTx.data.postProof.proofBodyHash },
+    });
     expect(queued.pendingFrame).toBeUndefined();
     const unsignedEntityStateRoot = computeCanonicalEntityConsensusStateHash(execution.newState);
 
@@ -641,14 +665,58 @@ describe('atomic settlement Account transition', () => {
     expect(attached.data.postProof.hanko).toBeDefined();
     expect(computeCanonicalEntityConsensusStateHash(execution.newState)).toBe(unsignedEntityStateRoot);
 
-    const nextExecution = await applyEntityFrameWithMaterializedTestInfraContext(env, execution.newState, [], 2_001);
-    expect(assertEntityStateRootCache(nextExecution.newState)).toBe(
-      computeCanonicalEntityConsensusStateHash(nextExecution.newState),
+    const proposedFrame = certifyFixtureFrame(env, rightState, rightSigner, preview.frame);
+    await applyRuntimeInput(env, { runtimeTxs: [], entityInputs: [{ entityId: rightEntity, signerId: rightSigner, proposedFrame }] });
+    const replica = env.state.eReplicas.get(`${rightEntity}:${rightSigner}`)!;
+    expect(replica.state.accounts.get(leftEntity)?.mempool).toEqual([attached]);
+    ensureRuntimeInfrastructure(env).hostedWalletSignerId = rightSigner;
+    expect(collectReplicaMempoolWakeInputs(env).accountInputs).toHaveLength(0);
+    const nextExecution = await prepareEntityTransactionForSigning(env, replica);
+    if (nextExecution.kind !== 'prepared') throw new Error(nextExecution.reason);
+    expect(nextExecution.frame.txs).toHaveLength(0);
+    expect(assertEntityStateRootCache(nextExecution.state)).toBe(
+      computeCanonicalEntityConsensusStateHash(nextExecution.state),
     );
-    const proposed = nextExecution.newState.accounts.get(leftEntity)!;
+    const proposed = nextExecution.state.accounts.get(leftEntity)!;
     expect(proposed.mempool).toHaveLength(0);
     expect(proposed.pendingFrame?.accountTxs).toHaveLength(1);
     expect(proposed.pendingFrame?.accountTxs[0]).toEqual(attached);
+  });
+
+  test('a pre-certified cover request retains its financial Account proposal without a native self wake', async () => {
+    const seed = 'settlement-transition-cover-request';
+    const env = createEmptyEnv(seed);
+    env.scenarioMode = true;
+    const jurisdiction = makeJurisdiction('settlement-transition-cover', 31337, 'a5', 'b6');
+    const signerId = registerTestSigner(env, seed, '1');
+    const hubSigner = registerTestSigner(env, seed, '2');
+    const entityId = generateLazyEntityId([signerId], 1n).toLowerCase();
+    const hub = generateLazyEntityId([hubSigner], 1n).toLowerCase();
+    const state = makeState(entityId, signerId, jurisdiction, hub);
+    addReplica(env, state, signerId);
+    addReplica(env, makeState(hub, hubSigner, jurisdiction, entityId), hubSigner);
+    installProofStack(env, state);
+    const account = writableAccount(state, hub);
+    const side = entityId < hub ? 'right' : 'left';
+    const policy = announcedRebalancePolicy(undefined, {
+      policyVersion: 1, baseFee: 100n, liquidityFeeBps: 0n, gasFee: 0n, updatedAt: 1,
+      noticePeriodSeconds: DEFAULT_TERM_NOTICE_SECONDS,
+    });
+    account.state.rebalanceFeePolicies = PersistentAccountStateMap.fromEntries('rebalanceFeePolicies', [[1, { [side]: policy }]]);
+    const command = signedEntityCommandTx(buildSignedEntityCommand(env, state, signerId, [
+      buildCollectiveEntityProposalTx(signerId, [{ type: 'requestCollateral', data: {
+        counterpartyEntityId: hub, tokenId: 1, amount: 1_000n, feeTokenId: 1, feeAmount: 100n, policyVersion: 1,
+      } }]),
+    ]));
+    const replica = env.state.eReplicas.get(`${entityId}:${signerId}`)!;
+    const preview = await prepareEntityTransactionForSigning(env, replica, command);
+    if (preview.kind !== 'prepared') throw new Error(preview.reason);
+    expect(preview.outputs.some(output => output.entityId === entityId && output.entityTxs?.length === 0)).toBe(true);
+    const proposedFrame = certifyFixtureFrame(env, state, signerId, preview.frame);
+    const result = await applyRuntimeInput(env, { runtimeTxs: [], entityInputs: [{ entityId, signerId, proposedFrame }] });
+    expect(result.entityOutbox.map(output => output.entityId)).toEqual([hub]);
+    const pending = env.state.eReplicas.get(`${entityId}:${signerId}`)?.state.accounts.get(hub)?.pendingFrame;
+    expect(pending?.accountTxs.map(tx => tx.type)).toEqual(['request_collateral']);
   });
 
   test('materializes an exact approval only after earlier Account work drains and uses the first unused nonce', async () => {

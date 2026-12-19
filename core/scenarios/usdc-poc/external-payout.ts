@@ -1,4 +1,3 @@
-import { zeroPadValue } from 'ethers';
 import { deriveDelta, isLeftEntity } from '../../account/utils';
 import { getOpenOutgoingDebtTotals } from '../../jurisdiction/machine/batch';
 import { verifyHubCommit } from './hub-proof';
@@ -6,6 +5,7 @@ import { send, userReplica, waitFor, type PocUser } from './user';
 import { targetContracts, targetSnapshot, type TargetContracts } from './target-evidence';
 import { targetUser } from './journey/context';
 import { requestCover, type CoverGuard } from './journey/cover';
+import { buildExternalPayoutSettlement } from './journey/withdrawal-command';
 import type { executeCrossSwap } from './cross-swap';
 
 const coverClaim = async (
@@ -41,19 +41,7 @@ const coverClaim = async (
 };
 
 export const withdrawTargetCollateral = async (target: PocUser, hub: string, amount: bigint) => {
-  const receivingEntity = zeroPadValue(target.signerId, 32).toLowerCase();
-  send(target, [
-    {
-      type: 'settle_propose',
-      data: {
-        counterpartyEntityId: hub,
-        executorIsLeft: isLeftEntity(target.entityId, hub),
-        memo: 'asset-c2r',
-        ops: [{ type: 'c2r', tokenId: 1, amount }],
-        continuation: { broadcast: true, actions: [{ type: 'r2e', receivingEntity, tokenId: 1, amount }] },
-      },
-    },
-  ]);
+  send(target, [buildExternalPayoutSettlement(target.entityId, target.signerId, hub, amount)]);
   await waitFor('target-account-to-external-finalized', () => {
     const replica = userReplica(target);
     const account = replica.state.accounts.get(hub);

@@ -1,4 +1,5 @@
 import * as runtime from '../../runtime';
+import type { RemoteRuntimeAdapter } from '../../api/runtime-adapter/remote';
 import { deriveDelta, isLeftEntity } from '../../account/utils';
 import { requantizeRemainingSwapAtPriceForDimensions } from '../../swapbook/types';
 import { isCrossJurisdictionRouteExpired } from '../../extensions/cross-j';
@@ -86,18 +87,28 @@ const closedProof = (route: CrossJurisdictionSwapRoute) => ({
   settledAt: route.settledAt,
 });
 
+export const readPocMakerQuote = async (
+  adapter: RemoteRuntimeAdapter,
+  sourceHub: string,
+  targetHub: string,
+  partial: boolean,
+) => {
+  const { routes, timestamp: hubTimestamp } = decodeCommittedCrossRouteSnapshot(
+    await adapter.read<unknown>(`entity/${sourceHub}`),
+  );
+  return { hubTimestamp, ...selectPocMakerQuote(routes, sourceHub, targetHub, partial, hubTimestamp, Date.now()) };
+};
+
 const readCrossQuote = async (user: PocUser, sourceHub: string, apiBase: string, workDir: string, partial: boolean) => {
   const adapter = await connectPocHub(workDir, 'H1', undefined, user.hubConnection);
   try {
     const target = targetUser(user, apiBase);
     const entities = decodeEntitySummaries(await adapter.read<unknown>('entities'));
     const targetHub = selectLocalHubIdentity(entities, adapter.runtimeId, target.jurisdiction.chainId).entityId;
-    const { routes, timestamp } = decodeCommittedCrossRouteSnapshot(await adapter.read<unknown>(`entity/${sourceHub}`));
     return {
       target,
       targetHub,
-      hubTimestamp: timestamp,
-      ...selectPocMakerQuote(routes, sourceHub, targetHub, partial, timestamp, Date.now()),
+      ...(await readPocMakerQuote(adapter, sourceHub, targetHub, partial)),
     };
   } finally {
     adapter.disconnect();

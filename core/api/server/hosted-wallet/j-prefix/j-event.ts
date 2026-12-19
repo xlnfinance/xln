@@ -10,9 +10,9 @@ import {
 } from '../../../../jurisdiction/machine/history/j-prefix-consensus';
 import { requireBoundaryInteger, requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
 import type { RuntimeReplica } from '../../../../runtime/types';
-import { getHostedWalletBindings, readHostedWalletSignature, requireHostedWalletHash } from '../command';
+import { readHostedWalletSignature, requireHostedWalletHash } from '../command';
 import { buildHostedFrameManifest } from '../manifest';
-import { HostedWalletRequestError, type Session } from '../session';
+import { readHostedSessionBinding, HostedWalletRequestError, type Session } from '../session';
 
 export const resolveHostedJEvent = (env: RuntimeReplica, replica: EntityReplica, stack: DepositoryHankoDomain) => {
   const certificate = replica.jPrefixRound?.certificate;
@@ -64,8 +64,7 @@ export const verifyHostedJEvent = async (
   env: RuntimeReplica, wallet: string, session: Session, body: Record<string, unknown>,
 ) => {
   const proof = readRangeProof(body);
-  const binding = getHostedWalletBindings(env, wallet).find(entry => entry.entityId === proof.entityId &&
-    entry.chainId === session.chainId);
+  const binding = readHostedSessionBinding(env, wallet, session, proof.entityId);
   if (!binding) throw new HostedWalletRequestError(403, 'HOSTED_ENTITY_NOT_OWNED');
   const pending = resolveHostedJEvent(env, binding.replica, binding);
   if (!pending || pending.request.signingRequest.digest !== proof.digest
@@ -80,10 +79,19 @@ export const verifyHostedJEvent = async (
     type: 'j_event', data: { ...pending.data, signature: proof.signature },
   });
   if (prepared.kind !== 'prepared') throw new HostedWalletRequestError(409, prepared.reason);
-  const manifest = buildHostedFrameManifest(binding.replica, undefined, prepared);
+  const peer = prepared.outputs.find(output => output.entityTxs?.some(tx => tx.type === 'accountInput'))?.entityId;
+  if (peer && !pending.data.blocks.some(block => block.events.some(event =>
+    event.type === 'AccountSettled' &&
+    ((event.data.leftEntity === proof.entityId && event.data.rightEntity === peer) ||
+      (event.data.rightEntity === proof.entityId && event.data.leftEntity === peer))))) {
+    throw new HostedWalletRequestError(409, 'HOSTED_J_EVENT_ACCOUNT_CONTEXT_MISMATCH');
+  }
+  const manifest = buildHostedFrameManifest(binding.replica, peer, prepared);
   if (manifest.status === 'awaitingFrameSignatures') {
     session.preparedJEvents.set(proof.entityId, {
-      digest: proof.digest, draft: { frame: manifest.frame, afterRuntimeHeight: env.state.height },
+      digest: proof.digest, draft: {
+        frame: manifest.frame, afterRuntimeHeight: env.state.height, ...(peer ? { targetEntityId: peer } : {}),
+      },
     });
   }
   return { digest: proof.digest, ...manifest };
