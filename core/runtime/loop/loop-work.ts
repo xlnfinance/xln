@@ -114,8 +114,9 @@ export const collectReplicaMempoolWakeInputs = (env: RuntimeReplica): ReplicaMem
   for (const replica of env.state.eReplicas.values()) {
     const ids = replicaWakeIds(replica);
     if (!ids) continue;
-    if (env.infrastructure?.hostedWalletSignerId === ids.signerId &&
-      (replica.jPrefixRound?.certificate || hasPendingLocalJEvent(replica.state, replica.jHistory))) continue;
+    // Implicit local wakeups would ask the Runtime to sign queued Account
+    // work. The hosted wallet owns that signature even with an empty J round.
+    if (env.infrastructure?.hostedWalletSignerId === ids.signerId) continue;
     if (entityMempoolNeedsWake(replica)) entityInputs.push({ ...ids, entityTxs: [] });
     if (hasProposableAccount(replica.state)) accountInputs.push({ ...ids, entityTxs: [] });
   }

@@ -1,6 +1,6 @@
 import type { AccountInput, AccountFrame, AccountTx } from '../../../types/account';
 import { assertRuntimeMempoolCapacity, requireRuntimeMempool, type RuntimeInputQueueOptions } from '../../mempool/input-queue';
-import { hostedAccountAckDisposition } from '../../mempool/hosted-account-ack';
+import { hostedAccountAckDisposition, splitHostedAccountAckInputs } from '../../mempool/hosted-account-ack';
 import type { EntityInput, EntityReplica } from '../../../entity/types';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope, RuntimeTx } from '../../types';
 import type { JInput } from '../../../jurisdiction/machine/input';
@@ -136,8 +136,14 @@ const crossCloseKey = (tx: CrossJCloseTx): string => safeStringify({
   binary: tx.data.binary,
 });
 
-const effectiveAccountInputs = (input: RoutedEntityInput): AccountInput[] =>
-  getEffectiveEntityInputTxs(input).flatMap(tx => tx.type === 'accountInput' ? [tx.data] : []);
+export const effectiveAccountInputs = (input: RoutedEntityInput): AccountInput[] => {
+  // Hosted signers certify each Account leg inside their Entity frame. The
+  // exact authenticated cohort marker still selects both legs for atomic apply.
+  const txs = input.atomicCrossJurisdictionPair && input.proposedFrame && !input.entityTxs?.length
+    ? input.proposedFrame.txs
+    : getEffectiveEntityInputTxs(input);
+  return txs.flatMap(tx => tx.type === 'accountInput' ? [tx.data] : []);
+};
 
 const sourceAdmissionResolved = (accountInput: AccountInput): boolean => {
   const proposal = accountInputProposal(accountInput);
@@ -994,6 +1000,8 @@ const stripRejectedAccountTxs = (
   input: RoutedEntityInput,
   rejected: ReadonlySet<AccountInput>,
 ): RoutedEntityInput | null => {
+  // Removing transactions from a certified frame invalidates its certificate.
+  if (input.atomicCrossJurisdictionPair && input.proposedFrame && !input.entityTxs?.length) return null;
   const entityTxs: EntityTx[] = [];
   for (const tx of input.entityTxs ?? []) {
     if (tx.type === 'accountInput') {
@@ -1600,24 +1608,31 @@ const validateEnvelopeEntityInputs = (
       `INBOUND_ENTITY_INPUTS_TARGET_RUNTIME_MISMATCH:expected=${localRuntimeId}:actual=${input.runtimeId}`,
     );
   }
-  const validation = validateInboundP2PEntityInput(env, from, input, deps, options);
-  return validation.kind === 'accepted'
-    ? [{
-        ...input,
-        from: transportSource,
-        sourceRuntimeFrame: {
-          height: envelope.sourceRuntimeHeight,
-          timestamp: envelope.sourceRuntimeTimestamp,
-        },
-        ...(atomicPair ? { atomicCrossJurisdictionPair: { ...atomicPair } } : {}),
-      }]
-    : [];
+  // Transport authenticated the original coalesced bytes. Preserve their
+  // order while restoring one hosted signing request per Account input.
+  // Cross-J cohorts retain their exact pair contract.
+  const lanes = atomicPair ? [input] : splitHostedAccountAckInputs(env, input);
+  return lanes.flatMap(lane => {
+    const validation = validateInboundP2PEntityInput(env, from, lane, deps, options);
+    return validation.kind === 'accepted'
+      ? [{
+          ...lane,
+          from: transportSource,
+          sourceRuntimeFrame: {
+            height: envelope.sourceRuntimeHeight,
+            timestamp: envelope.sourceRuntimeTimestamp,
+          },
+          ...(atomicPair ? { atomicCrossJurisdictionPair: { ...atomicPair } } : {}),
+        }]
+      : [];
+  });
 });
 
 const assertAtomicCrossJEnvelope = (
   inputs: RoutedEntityInput[],
   atomicPair: AtomicCrossJPair | undefined,
 ): void => {
+  if (inputs.length === 0) return; // Both legs of the certified cohort were already committed.
   const hasCrossJProposal = inputs.some(input =>
     effectiveAccountInputs(input).some(accountInput => {
       const proposal = accountInputProposal(accountInput);

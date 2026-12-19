@@ -32,6 +32,8 @@ import {
 import { captureCommittedEntityParityEvidence } from '../observability/parity-evidence.ts';
 import { hasProposableAccount } from '../../entity/consensus/account/work-index';
 import { getEntityLeaderState } from '../../entity/consensus/leader';
+import { isSingleSignerEntity } from '../../entity/consensus/replica-validation';
+import { isProposalDeferrableEntityInput } from '../../entity/consensus/input/consensus';
 import type { EntityReplica, EntityState } from '../../entity/types';
 
 const runtimeCrossJLog = createStructuredLogger('runtime.cross_j');
@@ -180,11 +182,17 @@ const routeCommittedEntityOutputs = (
   env: RuntimeReplica,
   outputs: RoutedEntityInput[],
   context: RuntimeEntityInputBatchContext,
+  externallyCertifiedOwner?: Pick<RoutedEntityInput, 'entityId' | 'signerId'>,
 ): void => {
   // Coalesce only inside one Entity frame; crossing it breaks causality.
   const commands: CrossJCommand[] = [];
   const indexes = new Map<string, number>();
   for (const output of outputs) {
+    // An empty self wake only asks the local proposer to drain work. For a
+    // wallet-certified frame the pending Account work remains available to
+    // the wallet, while its actual Account proposal follows ordinary routing.
+    if (output.entityId === externallyCertifiedOwner?.entityId && output.signerId === externallyCertifiedOwner.signerId &&
+        output.entityTxs?.length === 0 && isProposalDeferrableEntityInput(output)) continue;
     if (isCrossJCommandEnvelope(output)) {
       const targetIsLocal = findEntityReplicaKey(
         env,
@@ -261,6 +269,7 @@ const queueCommittedAccountWork = (
   result: Awaited<ReturnType<typeof applyEntityInputToReplica>>,
   context: RuntimeEntityInputBatchContext,
   causedByAccountWork: boolean,
+  externalSigner?: string,
 ): void => {
   if (!result.entityFrameCommitted || causedByAccountWork) return;
   // Cross-j Account readiness depends on sibling Entity state in this same
@@ -271,6 +280,7 @@ const queueCommittedAccountWork = (
   for (const target of collectReadyLocalAccountWorkTargets(
     env.state.eReplicas.values(),
   )) {
+    if (target.signerId === externalSigner) continue;
     if (context.crossJCommandQueue.some(command =>
       command.kind === 'account-work' &&
       command.targetEntityId === target.entityId &&
@@ -294,12 +304,17 @@ export const collectCommittedEntityResult = (
   context: RuntimeEntityInputBatchContext,
   causedByAccountWork = false,
 ): void => {
+  const { appliedInput } = result;
+  // A pre-certified local single-signer frame supplies exactly that frame's
+  // authority. The WAL preserves its ingress even without wallet config.
+  const externallyCertifiedOwner = !appliedInput.from && isSingleSignerEntity(result.nextReplica.state) &&
+    appliedInput.proposedFrame?.collectedSigs?.has(appliedInput.signerId) ? appliedInput : undefined;
   env.state.eReplicas.set(replicaKey, result.nextReplica);
   applyStorageChanges(env, result.nextReplica.state, result.storageChanges);
   captureCommittedEntityParityEvidence(env, result.candidateEffects);
   publishEntityCandidateEffects(env, result.nextReplica, result.candidateEffects);
-  routeCommittedEntityOutputs(env, result.outputs, context);
-  queueCommittedAccountWork(env, result, context, causedByAccountWork);
+  routeCommittedEntityOutputs(env, result.outputs, context, externallyCertifiedOwner);
+  queueCommittedAccountWork(env, result, context, causedByAccountWork, externallyCertifiedOwner?.signerId);
   if (result.jOutputs.length === 0) return;
   entityInputLog.debug('j_outputs.collected', {
     count: result.jOutputs.length,

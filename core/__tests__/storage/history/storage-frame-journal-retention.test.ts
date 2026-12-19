@@ -56,16 +56,18 @@ import {
   keySnapshotReplicaMeta,
 } from '../../../storage/keys';
 import { validateStorageFrameRecordValue } from '../../../storage/schema/authoritative-schema';
-import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
+import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../account/crypto';
 import { hashAccountFrameCertificate } from '../../../account/consensus/frame/certificate';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
+import { createEntityFrameHashFromStateRoot } from '../../../entity/consensus/frame';
+import { buildEntityHashesToSign } from '../../../entity/consensus/input/hanko-witness';
 import { signEntityHashes } from '../../../hanko/signing';
 import { readEvmAttemptHistory } from '../../../storage/queries/evm-attempts';
 import { generateLazyEntityId } from '../../../entity/factory';
 import type { RuntimeFrame } from '../../../storage/types';
 import type { RoutedEntityInput } from '../../../runtime/types';
 import type { AccountFrame, AccountInput } from '../../../types/account';
-import type { JurisdictionConfig } from '../../../entity/types';
+import type { EntityFrame, JurisdictionConfig } from '../../../entity/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import {
   resolveRuntimeWalDbPath,
@@ -238,7 +240,7 @@ describe('storage frame journal retention', () => {
     await closeInfraDb(env);
   });
 
-  test('Account history excludes an unacknowledged collision branch', async () => {
+  test('Account history reads certified hosted input and excludes an unacknowledged collision branch', async () => {
     const env = await createSavedEmptyEnv('account-history-collision');
     const signers = ['1', '2'].map(slot => {
       const seed = env.runtimeSeed!;
@@ -293,6 +295,31 @@ describe('storage frame journal retention', () => {
       hashAccountFrameCertificate(domain, hub, user, winner.height, winner.stateHash),
       hashAccountFrameCertificate(domain, hub, user, final.height, final.stateHash),
     ]);
+    const finalInput = accountInput(hub, user, {
+      kind: 'ack_frame',
+      ack: { height: winner.height, frameHash: winner.stateHash, frameHanko: hubWinner },
+      proposal: { frame: final, frameHanko: hubFinal },
+    });
+    const signerId = owner!.signer;
+    const frameHeight = 1;
+    const parentFrameHash = 'genesis';
+    const txs = [{ type: 'accountInput' as const, data: finalInput }];
+    const stateRoot = hex('8');
+    const authorityRoot = hex('9');
+    const hash = createEntityFrameHashFromStateRoot(parentFrameHash, frameHeight, 3_000, txs, [], user, stateRoot, authorityRoot);
+    const hashesToSign = buildEntityHashesToSign(user, frameHeight, hash);
+    const hashes = hashesToSign.map(entry => entry.hash);
+    const hostedFrame: EntityFrame = {
+      height: frameHeight, parentFrameHash, timestamp: 3_000, txs, events: [], hash, stateRoot, authorityRoot,
+      entityContext: {
+        version: 1, entityId: user, proposerSignerId: signerId, proposerReplicaId: `${user}:${signerId}`,
+        height: frameHeight, parentFrameHash, gossipProfiles: [], peerAssertions: [],
+        htlc: { version: 1, entries: [], originated: [] },
+      },
+      leader: { proposerSignerId: signerId, view: 0 }, hashesToSign,
+      hankos: await signEntityHashes(env, user, signerId, hashes),
+      collectedSigs: new Map([[signerId, hashes.map(digest => signAccountFrame(env, signerId, digest))]]),
+    };
 
     env.state.height = 2;
     env.state.timestamp = 2_000;
@@ -333,13 +360,7 @@ describe('storage frame journal retention', () => {
               ack: { height: winner.height, frameHash: winner.stateHash, frameHanko: userWinner },
             }),
           ),
-          routed(
-            accountInput(hub, user, {
-              kind: 'ack_frame',
-              ack: { height: winner.height, frameHash: winner.stateHash, frameHanko: hubWinner },
-              proposal: { frame: final, frameHanko: hubFinal },
-            }),
-          ),
+          { entityId: user, signerId, from: hex('f', 20), proposedFrame: hostedFrame },
         ],
       },
       [
@@ -383,7 +404,7 @@ describe('storage frame journal retention', () => {
     const wal = getRuntimeWalDb(env);
     const original = await wal.get(keyFrame(3));
     const altered = decodeBuffer<RuntimeFrame>(original);
-    const input = altered.runtimeInput.entityInputs[1]?.entityTxs?.[0];
+    const input = altered.runtimeInput.entityInputs[1]?.proposedFrame?.txs[0];
     if (input?.type !== 'accountInput' || input.data.kind !== 'ack_frame' || !input.data.ack)
       throw new Error('TEST_HISTORY_ACK_MISSING');
     input.data.ack.frameHanko = `0x${'48'.repeat(65)}`;

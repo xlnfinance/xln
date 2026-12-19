@@ -1,8 +1,8 @@
 import {
   collectCrossJurisdictionRemoteEntityHints,
+  effectiveAccountInputs,
   registerEntityRuntimeHintWithDeps,
 } from '../delivery/topology/entity-routing.ts';
-import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
 import {
   accountInputAck,
   accountInputProposal,
@@ -43,12 +43,8 @@ export const collectCommittedAccountFrames = (
   input: RoutedEntityInput,
   replica: EntityReplica,
 ): RuntimeEntityInputApplyResult['inputOutcomes'][number]['committedAccountFrames'] => {
-  const accountInputs = getEffectiveEntityInputTxs(input).flatMap(tx =>
-    tx.type === 'accountInput' &&
-    (accountInputProposal(tx.data) || accountInputAck(tx.data))
-      ? [tx.data]
-      : [],
-  );
+  const accountInputs = effectiveAccountInputs(input).filter(accountInput =>
+    accountInputProposal(accountInput) || accountInputAck(accountInput));
   return accountInputs.flatMap(accountInput => {
     const counterpartyEntityId = accountInput.fromEntityId.toLowerCase();
     const account = replica.state.accounts.get(counterpartyEntityId);

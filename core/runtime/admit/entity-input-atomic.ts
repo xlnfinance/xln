@@ -1,8 +1,8 @@
 import {
+  effectiveAccountInputs,
   normalizeEntityKey,
   removeRejectedCrossJAccountInputsByIndex,
 } from '../delivery/topology/entity-routing.ts';
-import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
 import {
   accountInputAck,
   accountInputProposal,
@@ -54,22 +54,21 @@ const expectedAtomicAccountFrame = (
   stateHash: string;
 } | null => {
   const phase = input.atomicCrossJurisdictionPair?.phase;
-  const expected = getEffectiveEntityInputTxs(input).flatMap(tx => {
-    if (tx.type !== 'accountInput') return [];
+  const expected = effectiveAccountInputs(input).flatMap(accountInput => {
     if (phase === 'proposal') {
-      const frame = accountInputProposal(tx.data)?.frame;
+      const frame = accountInputProposal(accountInput)?.frame;
       return frame
         ? [{
-            counterpartyEntityId: tx.data.fromEntityId.toLowerCase(),
+            counterpartyEntityId: accountInput.fromEntityId.toLowerCase(),
             height: frame.height,
             stateHash: String(frame.stateHash || '').toLowerCase(),
           }]
         : [];
     }
-    const ack = accountInputAck(tx.data);
+    const ack = accountInputAck(accountInput);
     return ack
       ? [{
-          counterpartyEntityId: tx.data.fromEntityId.toLowerCase(),
+          counterpartyEntityId: accountInput.fromEntityId.toLowerCase(),
           height: ack.height,
           stateHash: String(ack.frameHash || '').toLowerCase(),
         }]
@@ -98,7 +97,8 @@ const stagedAtomicLegCommitted = (staged: StagedEntityInput): boolean => {
   );
 };
 
-const requiredAtomicAccountInputIndex = (input: RoutedEntityInput): number => {
+const requiredAtomicAccountInputIndex = (input: RoutedEntityInput): number | undefined => {
+  if (input.proposedFrame && !input.entityTxs?.length && effectiveAccountInputs(input).length === 1) return;
   const indexes = (input.entityTxs ?? []).flatMap((tx, index) =>
     tx.type === 'accountInput' ? [index] : []);
   if (indexes.length !== 1) {
@@ -242,7 +242,7 @@ export const applyAtomicEntityInputPair = async (
   ];
   let staged: [StagedEntityInput, StagedEntityInput];
   try {
-    const requiredIndexes: [number, number] = [
+    const requiredIndexes = [
       requiredAtomicAccountInputIndex(pair[0]),
       requiredAtomicAccountInputIndex(pair[1]),
     ];

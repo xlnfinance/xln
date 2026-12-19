@@ -9,6 +9,7 @@ import { computeFrameHash } from '../../account/consensus/frame/hash';
 import { verifyCanonicalHanko } from '../../hanko/claims';
 import { asHankoBytes32, HankoValidationError } from '../../hanko/codec';
 import { getEntityReplicaById } from '../../entity/replica/replica-lookup';
+import { hasCertifiedEntityFrameProofShape } from '../../entity/consensus/frame/phase-views';
 import { toLowerAddressOrNull } from '../../protocol/crypto/address-cache';
 import type { RuntimeReplica, RoutedEntityInput } from '../../runtime/types';
 import type { AccountAckFrame, AccountFrame, AccountFrameProposal, AccountInput, AccountStateDomain, AccountTx } from '../../types/account';
@@ -160,11 +161,21 @@ const accountFrameHistoryKey = (domain: AccountStateDomain, height: number, fram
 
 const accountInputsOf = (
   envelopes: readonly RoutedEntityInput[],
+  committedInputs = false,
 ): Array<Readonly<{ envelope: RoutedEntityInput; input: AccountInput }>> => {
   const inputs: Array<Readonly<{ envelope: RoutedEntityInput; input: AccountInput }>> = [];
   for (const envelope of envelopes) {
     for (const tx of envelope.entityTxs ?? []) {
       if (tx.type === 'accountInput') inputs.push({ envelope, input: tx.data });
+    }
+    // Externally signed Account inputs are applied inside the owner's exact
+    // certified Entity frame. Its original Runtime envelope supplies recipient
+    // provenance. Output proposals alone cannot establish inbound evidence.
+    const frame = envelope.proposedFrame;
+    if (committedInputs && frame && hasCertifiedEntityFrameProofShape(frame)) {
+      for (const tx of frame.txs) {
+        if (tx.type === 'accountInput') inputs.push({ envelope, input: tx.data });
+      }
     }
   }
   return inputs;
@@ -225,7 +236,7 @@ const readAccountFrameHistoryRecords = async (
       digest: runtimeFrame.runtimeOutputsDigest,
     });
     const inputs = [
-      ...accountInputsOf(runtimeFrame.runtimeInput.entityInputs as RoutedEntityInput[]),
+      ...accountInputsOf(runtimeFrame.runtimeInput.entityInputs as RoutedEntityInput[], true),
       ...accountInputsOf(runtimeOutputs),
     ];
     for (const { envelope, input } of inputs) {
