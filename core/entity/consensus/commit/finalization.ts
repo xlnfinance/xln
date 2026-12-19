@@ -1,7 +1,7 @@
 import { buildQuorumHanko } from '../../../hanko/signing';
 import { logError, shortHash, shortId } from '../../../support/logger';
 import { removeCommittedTxsFromMempool } from '../../../protocol/state/tx-multiset';
-import type { EntityFrame, EntityCandidate } from '../../types';
+import type { EntityFrame, EntityCandidate, EntityReplica } from '../../types';
 import type { HankoString } from '../../../types/hanko';
 import type { AccountAuthorityCommittedHanko } from '../../runtime-context';
 import { commitEntityFrameCandidateState } from '../../state-clone';

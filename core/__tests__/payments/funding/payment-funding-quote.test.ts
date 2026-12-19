@@ -35,7 +35,9 @@ const graph = (downstream: bigint, sourceFeePPM = 1) => {
   const gossip = createGossipLayer();
   const source = profile(OWNER, HUB, 0n);
   source.metadata.routingFeePPM = sourceFeePPM;
-  gossip.setProfiles([source, profile(HUB, TARGET, downstream), profile(TARGET, null, 0n)]);
+  const hub = profile(HUB, TARGET, downstream);
+  hub.metadata.isHub = true;
+  gossip.setProfiles([source, hub, profile(TARGET, null, 0n)]);
   return gossip.getNetworkGraph();
 };
 

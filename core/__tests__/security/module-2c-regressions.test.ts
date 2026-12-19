@@ -379,7 +379,7 @@ describe('Module 2C regressions', () => {
       iv: `0x${'00'.repeat(12)}`,
       ciphertext: '0x00',
     });
-    const all = [s1, s2, t1, t2];
+    const all = [t2, s1, t1, s2];
     const candidate = await buildRuntimeRecoveryCandidate({
       source: 'file',
       sourceLabel: 'test',
@@ -397,6 +397,10 @@ describe('Module 2C regressions', () => {
     expect(candidate.runtimeHeight).toBe(20);
     expect(candidate.bundleCount).toBe(4);
     expect(candidate.metadataBundle).toBe(s1);
+    expect(candidate.bundles[0]?.kind).toBe('snapshot');
+    expect(candidate.bundles[1]?.kind).toBe('snapshot');
+    expect(candidate.bundles[2]?.kind).toBe('journal_tail');
+    expect(candidate.bundles[3]?.kind).toBe('journal_tail');
   });
 
   test('Neon P1 #4: PathFinder preserves higher-slack prefix when cheaper prefix cannot carry downstream fee', () => {

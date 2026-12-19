@@ -289,6 +289,8 @@ export const validateProposedFrameLeader = (
 ): boolean => {
   const handoverConfig = getBoardHandoverFrameConfig(env, state, frame.txs);
   if (handoverConfig) {
+    // Handover-only envelope rules; non-handover frames proceed straight to
+    // verifyEntityLeaderCertificate and verifyEntityRelayCertificate below.
     if (!Number.isSafeInteger(frame.leader.view) || frame.leader.view < 0) return false;
     const handoverLeader = handoverConfig.validators[0];
     if (frame.leader.view === 0) {
@@ -297,7 +299,7 @@ export const validateProposedFrameLeader = (
         frame.leader.certificate ||
         frame.leader.proposerSignerId.toLowerCase() !== handoverLeader.toLowerCase()
       ) return false;
-    } else if (!frame.leader.certificate) {
+    } else if (!frame.leader.certificate && !frame.leader.relayCertificate) {
       return false;
     }
   }

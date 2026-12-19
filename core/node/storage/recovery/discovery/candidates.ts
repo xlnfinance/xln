@@ -124,9 +124,9 @@ const analyzeConnectedRecoveryBundles = (
   });
   const best = pairs[0];
   if (!best) throw new Error('RECOVERY_CANDIDATE_SNAPSHOT_MISSING');
-  // Preserve every snapshot and reachable tail so restore.ts sees conflicting forks/equivocation;
-  // drop only unreachable orphan journal_tail bundles.
-  const connected = bundles.filter(bundle => rootByBundle.has(bundle));
+  // Preserve every snapshot and reachable tail in BFS order (snapshots first, then tails)
+  // so restore.ts sees conflicting forks/equivocation without replaying a tail before its snapshot.
+  const connected = [...rootByBundle.keys()];
   return { metadataBundle: best.metadataBundle, tipBundle: best.tipBundle, connected };
 };
 
@@ -152,11 +152,15 @@ export const buildRuntimeRecoveryCandidate = async (
   }
 
   const { metadataBundle, tipBundle, connected } = analyzeConnectedRecoveryBundles(bundles);
-  const connectedSet = new Set(connected);
-  const encryptedConnected = input.encryptedBundles.filter((_, index) => {
-    const decoded = bundles[index];
-    return decoded !== undefined && connectedSet.has(decoded);
-  });
+  const encryptedByDecoded = new Map<RuntimeRecoveryBundleV1, (typeof input.encryptedBundles)[number]>();
+  for (let i = 0; i < bundles.length; i += 1) {
+    const decoded = bundles[i];
+    const enc = input.encryptedBundles[i];
+    if (decoded !== undefined && enc !== undefined) encryptedByDecoded.set(decoded, enc);
+  }
+  const encryptedConnected = connected
+    .map(bundle => encryptedByDecoded.get(bundle))
+    .filter((enc): enc is NonNullable<typeof enc> => enc !== undefined);
   const checkpointHash = getBundleReferenceHash(metadataBundle) || getBundleReferenceHash(tipBundle);
   const sourceKey = input.towerUrl || input.sourceLabel;
   const id = [

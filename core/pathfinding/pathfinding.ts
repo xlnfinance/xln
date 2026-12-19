@@ -90,7 +90,7 @@ export class PathFinder {
       }
 
       // Non-hub entities may originate or receive payments, never transit them.
-      if (current.node !== source && this.graph.nonHubNodes?.has(current.node)) continue;
+      if (current.node !== source && current.node !== target && this.graph.nonHubNodes?.has(current.node)) continue;
 
       // Respect the HTLC hop ceiling so pathfinding never emits un-admittable >MAX_HOPS routes.
       if (current.path.length > HTLC.MAX_HOPS) continue;

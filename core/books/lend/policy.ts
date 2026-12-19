@@ -147,6 +147,8 @@ export const approvedLendingDraw = (
       return { ok: false, reason: 'borrower has defaulted or overdue loan' };
     }
     if (loan.tokenId === request.tokenId && loan.termId === request.termId) {
+      // LendingFacility.maxPrincipal caps principal (core/types/finance/lending.ts:15, CreditOfficer);
+      // max coupon/interest exposure (lendingMaximumAmount) is enforced separately by accountLendingRisk.
       reserved += loan.principalAmount;
     }
   }

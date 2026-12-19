@@ -219,7 +219,7 @@ export class DaemonRpcClient {
         if (requireOwner) await adapter.ensureOwnerCommandLane();
         if (this.connectPromise !== pending) {
           adapter.disconnect();
-          throw new RuntimeAdapterError('E_DISCONNECTED', 'custody daemon client reset during connect');
+          throw new RuntimeAdapterError('E_INTERNAL', 'custody daemon client reset during connect');
         }
         this.adapter = adapter;
         return adapter;

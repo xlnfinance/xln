@@ -109,7 +109,13 @@ const genesisState = (): EntityState => ({
   height: 5,
   lastFinalizedJHeight: registrationBase,
   reserves: new Map(),
-  config: { jurisdiction },
+  config: {
+    mode: 'proposer-based',
+    threshold: 1n,
+    validators: [proposerId],
+    shares: { [proposerId]: 1n },
+    jurisdiction,
+  },
   entityRegistryActionState: { version: 1, confirmedNonce: 0n, generation: 3 },
 } as unknown as EntityState);
 
