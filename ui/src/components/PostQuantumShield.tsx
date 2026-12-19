@@ -6,7 +6,6 @@ import {
   signXmssDigest,
   verifyMlDsa65,
   verifyXmssDigest,
-  type GuardianInitArgs,
   type WalletPqIdentity,
 } from '@xln/core/protocol/crypto/pq-crypto';
 import { getBytes, keccak256 } from 'ethers';
@@ -29,7 +28,7 @@ type WalletPqPublicSummary = Readonly<{
   publicKeyHash: `0x${string}`;
   rootHex: `0x${string}`;
   pubSeedHex: `0x${string}`;
-  guardianInitArgs: GuardianInitArgs;
+  guardianInitArgs: WalletPqIdentity['guardianInitArgs'];
 }>;
 
 function zeroizeIdentitySecrets(derived: WalletPqIdentity): void {

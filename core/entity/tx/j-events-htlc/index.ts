@@ -470,7 +470,7 @@ export const queueSourceHubClaimRegistrationsForAccount = (
 };
 
 /** Queue committed Source claims for an already-disputed Account whose pull deadline arrived. */
-export const queueSourceHubClaimRegistrationsForDisputedAccount = (
+const queueSourceHubClaimRegistrationsForDisputedAccount = (
   state: EntityState,
   counterpartyId: string,
   runtimeSeed: string | undefined,

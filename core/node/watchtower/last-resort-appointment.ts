@@ -419,4 +419,4 @@ export async function buildDelayedLastResortAppointments(
   return { uploads: [...uploads.values()], failures };
 }
 
-export { readOnchainWatchtowerMinSequence, readOnchainWatchtowerPairMinSequence } from './min-sequence';
+export { readOnchainWatchtowerMinSequence } from './min-sequence';

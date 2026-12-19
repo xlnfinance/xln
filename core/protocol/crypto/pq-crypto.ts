@@ -21,13 +21,13 @@ import { AbiCoder, getAddress, keccak256 } from 'ethers';
 import { derivePqSeed } from '../../../brainvault/src/core/index.ts';
 
 export const XMSS_MODE_BYTE = 0x01;
-export const ML_DSA_65_MODE_BYTE = 0x02;
-export const XMSS_WOTS_LEN = 67;
-export const XMSS_WOTS_MAX_STEP = 15;
-export const XMSS_CHECKSUM_MAX = 64 * XMSS_WOTS_MAX_STEP; // 960
-export const XMSS_MIN_HEIGHT = 4;
-export const XMSS_MAX_HEIGHT = 8;
-export const XMSS_DEFAULT_HEIGHT = 6;
+const ML_DSA_65_MODE_BYTE = 0x02;
+const XMSS_WOTS_LEN = 67;
+const XMSS_WOTS_MAX_STEP = 15;
+const XMSS_CHECKSUM_MAX = 64 * XMSS_WOTS_MAX_STEP; // 960
+const XMSS_MIN_HEIGHT = 4;
+const XMSS_MAX_HEIGHT = 8;
+const XMSS_DEFAULT_HEIGHT = 6;
 const XMSS_SIG_HEADER_BYTES = 5;
 const XMSS_WOTS_SIG_BYTES = XMSS_WOTS_LEN * 32; // 2144
 const XMSS_PROOF_OFFSET = XMSS_SIG_HEADER_BYTES + XMSS_WOTS_SIG_BYTES; // 2149
@@ -43,7 +43,7 @@ export type PqKeyDomain = Readonly<{
   guardianAddress?: string;
 }>;
 
-export type MlDsa65KeyPair = Readonly<{
+type MlDsa65KeyPair = Readonly<{
   publicKey: Uint8Array;
   secretKey: Uint8Array;
   publicKeyHash: `0x${string}`;
@@ -65,7 +65,7 @@ export type HybridKemCiphertext = Readonly<{
   mlKemCipherText: Uint8Array;
 }>;
 
-export type HybridKemKeyPair = Readonly<{
+type HybridKemKeyPair = Readonly<{
   publicKey: HybridKemPublicKey;
   secretKey: HybridKemSecretKey;
 }>;
@@ -81,13 +81,13 @@ export type XmssKeySet = Readonly<{
   levels: readonly (readonly Uint8Array[])[];
 }>;
 
-export type XmssSignatureParts = Readonly<{
+type XmssSignatureParts = Readonly<{
   leafIndex: number;
   wotsSignature: readonly Uint8Array[];
   merkleProof: readonly Uint8Array[];
 }>;
 
-export type GuardianInitArgs = Readonly<{
+type GuardianInitArgs = Readonly<{
   initialEpoch: number;
   initialXmssRoot: `0x${string}`;
   initialPubSeed: `0x${string}`;
@@ -339,7 +339,7 @@ function xmssParentHash(
 }
 
 /** Build one XMSS-Keccak256 epoch key tree from deterministic secretSeed and pubSeed. */
-export function buildXmssKeySet(
+function buildXmssKeySet(
   secretSeed: Uint8Array,
   pubSeed: Uint8Array,
   height: number = XMSS_DEFAULT_HEIGHT,
@@ -399,7 +399,7 @@ function requireAt<T>(items: readonly T[], index: number, label: string): T {
 }
 
 /** Encode XMSS signature in exact ERC-1271 mode 0x01 format. */
-export function encodeXmssSignature(parts: XmssSignatureParts): Uint8Array {
+function encodeXmssSignature(parts: XmssSignatureParts): Uint8Array {
   if (parts.wotsSignature.length !== XMSS_WOTS_LEN) {
     throw new Error(`PQ_XMSS_WOTS_LEN_INVALID:${parts.wotsSignature.length}`);
   }
