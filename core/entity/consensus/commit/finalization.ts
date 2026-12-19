@@ -271,6 +271,36 @@ const installCommittedState = (
   }
 };
 
+const clearCommittedRoundEnvelope = (
+  workingReplica: EntityReplica,
+  frame: EntityFrame,
+): void => {
+  delete workingReplica.proposal;
+  delete workingReplica.lockedFrame;
+  delete workingReplica.bftRound;
+  delete workingReplica.lockedQC;
+  delete workingReplica.pendingPrepareQC;
+  delete workingReplica.commitQC;
+  if (workingReplica.bftVotedViews && workingReplica.state.height >= workingReplica.bftVotedViews.height) {
+    delete workingReplica.bftVotedViews;
+  }
+  delete workingReplica.candidate;
+  if (frame.leader.relayCertificate?.preparedFrameHash === frame.hash) {
+    workingReplica.pendingLeaderCertificate = structuredClone(
+      frame.leader.relayCertificate,
+    );
+  } else {
+    delete workingReplica.pendingLeaderCertificate;
+  }
+  workingReplica.leaderVotes = new Map();
+  if (
+    workingReplica.localLeaderTimeoutView &&
+    workingReplica.state.height >= workingReplica.localLeaderTimeoutView.targetHeight
+  ) {
+    delete workingReplica.localLeaderTimeoutView;
+  }
+};
+
 export const finalizeCommitNotification = async (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
@@ -339,30 +369,7 @@ export const finalizeCommitNotification = async (
     }
   }
 
-  delete workingReplica.proposal;
-  delete workingReplica.lockedFrame;
-  delete workingReplica.bftRound;
-  delete workingReplica.lockedQC;
-  delete workingReplica.pendingPrepareQC;
-  delete workingReplica.commitQC;
-  if (workingReplica.bftVotedViews && workingReplica.state.height >= workingReplica.bftVotedViews.height) {
-    delete workingReplica.bftVotedViews;
-  }
-  delete workingReplica.candidate;
-  if (frame.leader.relayCertificate?.preparedFrameHash === frame.hash) {
-    workingReplica.pendingLeaderCertificate = structuredClone(
-      frame.leader.relayCertificate,
-    );
-  } else {
-    delete workingReplica.pendingLeaderCertificate;
-  }
-  workingReplica.leaderVotes = new Map();
-  if (
-    workingReplica.localLeaderTimeoutView &&
-    workingReplica.state.height >= workingReplica.localLeaderTimeoutView.targetHeight
-  ) {
-    delete workingReplica.localLeaderTimeoutView;
-  }
+  clearCommittedRoundEnvelope(workingReplica, frame);
   workingReplica.lastConsensusProgressAt = env.state.timestamp;
   workingReplica.isProposer = isEntityActiveLeader(workingReplica);
   await runLocalPostCommitHooks(env, workingReplica, entityOutbox);

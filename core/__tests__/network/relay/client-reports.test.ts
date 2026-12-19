@@ -162,4 +162,22 @@ test('perf investigate, hard debug and stall dumps persist durably without pollu
     operatorAuthorized: false,
   });
   expect(foreignRes?.status).toBe(403);
+
+  // Unknown kind is rejected with 400 and null at/durationMs never coerce to 0.
+  const badKind = await callDebug(store2, '/api/debug/events/ingest', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'https://xln.finance' },
+    body: safeStringify({ events: [{ kind: 'custom_err', message: 'BAD' }] }),
+  });
+  expect(badKind).toMatchObject({ status: 400, body: { ok: false, error: 'DEBUG_INGEST_KIND_INVALID' } });
+
+  const nullFields = await callDebug(store2, '/api/debug/events/ingest', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'https://xln.finance' },
+    body: safeStringify({ events: [{ kind: 'console_error', message: 'NULL_NUMS', at: null, durationMs: null }] }),
+  });
+  expect(nullFields.status).toBe(202);
+  const storedNull = store2.clientReports.find(entry => entry.message === 'NULL_NUMS');
+  expect(storedNull?.durationMs).toBeUndefined();
+  expect((storedNull?.ts ?? 0) > 1_700_000_000_000).toBe(true);
 });

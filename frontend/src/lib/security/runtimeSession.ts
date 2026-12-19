@@ -2,12 +2,8 @@ import type { RuntimeReplica, XLNModule } from '@xln/core/node/api/public/runtim
 import { runtimeQuiesceWorkSummary } from '../stores/vault/vault-lifecycle-helpers';
 import { RUNTIME_P2P_SHUTDOWN_TIMEOUT_MS } from '../stores/vault/vault-recovery';
 
-export async function closeRuntimeSession(
-  env: RuntimeReplica,
-  xln: XLNModule,
-  options?: { maxWaitMs?: number },
-): Promise<void> {
-  await suspendRuntimeActivity(env, xln, options);
+export async function closeRuntimeSession(env: RuntimeReplica, xln: XLNModule): Promise<void> {
+  await suspendRuntimeActivity(env, xln);
 
   if (typeof xln.closeRuntimeDb === 'function') {
     await xln.closeRuntimeDb(env);
@@ -17,13 +13,8 @@ export async function closeRuntimeSession(
   }
 }
 
-export async function suspendRuntimeActivity(
-  env: RuntimeReplica,
-  xln: XLNModule,
-  options?: { maxWaitMs?: number },
-): Promise<void> {
+export async function suspendRuntimeActivity(env: RuntimeReplica, xln: XLNModule): Promise<void> {
   const failures: string[] = [];
-  const waitMs = Math.max(500, Math.min(30_000, Math.floor(options?.maxWaitMs ?? 30_000)));
 
   // Stop new chain observations, but keep peer replies admissible while accepted
   // financial work drains. Fencing P2P here rejects the ACK for a payment that
@@ -41,7 +32,7 @@ export async function suspendRuntimeActivity(
   // Runtime finishes nothing more: its last committed frame is already durable.
   if (!env.infrastructure?.halted) {
     try {
-      const drained = await xln.waitForRuntimeWorkDrained(env, waitMs);
+      const drained = await xln.waitForRuntimeWorkDrained(env, 30_000);
       if (!drained) failures.push('runtime_work:drain_timeout');
     } catch (error) {
       failures.push(`runtime_work:${error instanceof Error ? error.message : String(error)}`);
@@ -55,14 +46,14 @@ export async function suspendRuntimeActivity(
     env.infrastructure.persistencePaused = true;
   }
 
-  const idle = await xln.stopRuntimeLoopAndWait(env, waitMs);
+  const idle = await xln.stopRuntimeLoopAndWait(env, 30_000);
   if (!idle) failures.push('runtime_loop:drain_timeout');
 
   // Keep transport alive until every accepted output has drained. Reliable
   // consensus lanes can emit their final delivery/receipt while the runtime
   // becomes idle; stopping P2P earlier strands that durable output locally.
   try {
-    await xln.stopP2PAndWait(env, Math.min(RUNTIME_P2P_SHUTDOWN_TIMEOUT_MS, waitMs));
+    await xln.stopP2PAndWait(env, RUNTIME_P2P_SHUTDOWN_TIMEOUT_MS);
   } catch (error) {
     failures.push(`p2p:${error instanceof Error ? error.message : String(error)}`);
   }

@@ -335,4 +335,97 @@ describe('Module 2C regressions', () => {
     expect(candidate.bundleCount).toBe(1);
     expect(candidate.tipBundle).toBe(snapshot);
   });
+
+  test('Neon P1 #3: recovery preserves conflicting tails and picks highest connected tip over bare snapshot', async () => {
+    const runtimeId = addrHex(0x88);
+    const mkSnap = (height: number, hashByte: number): RuntimeRecoveryBundleV1 => ({
+      version: 1,
+      kind: 'snapshot',
+      runtimeId,
+      runtimeHeight: height,
+      runtimeTimestamp: height * 10,
+      createdAt: height * 10,
+      signers: [{ index: 0, address: runtimeId, name: 'owner' }],
+      checkpoint: {},
+      checkpointHash: entityHex(hashByte),
+      signature: '0x00',
+    });
+    const mkTail = (baseH: number, baseByte: number, tipH: number, tipByte: number): RuntimeRecoveryBundleV1 => ({
+      version: 1,
+      kind: 'journal_tail',
+      runtimeId,
+      runtimeHeight: tipH,
+      baseRuntimeHeight: baseH,
+      baseCheckpointHash: entityHex(baseByte),
+      runtimeTimestamp: tipH * 10,
+      createdAt: tipH * 10,
+      signers: [{ index: 0, address: runtimeId, name: 'owner' }],
+      frames: [],
+      checkpointHash: entityHex(tipByte),
+      signature: '0x00',
+    });
+    const s1 = mkSnap(10, 0x10);
+    const s2 = mkSnap(12, 0x12);
+    const t1 = mkTail(10, 0x10, 20, 0x20);
+    const t2 = mkTail(10, 0x10, 20, 0x21);
+    const enc = (bundle: RuntimeRecoveryBundleV1, id: number) => ({
+      version: 1 as const,
+      kind: bundle.kind,
+      runtimeId,
+      lookupKey: entityHex(id),
+      height: bundle.runtimeHeight,
+      createdAt: bundle.createdAt,
+      bundleHash: entityHex(id),
+      iv: `0x${'00'.repeat(12)}`,
+      ciphertext: '0x00',
+    });
+    const all = [s1, s2, t1, t2];
+    const candidate = await buildRuntimeRecoveryCandidate({
+      source: 'file',
+      sourceLabel: 'test',
+      seed: 'unused',
+      expectedRuntimeId: runtimeId,
+      encryptedBundles: all.map((b, i) => enc(b, i + 1)),
+      crypto: {
+        decryptRuntimeRecoveryBundle: async encrypted => {
+          const item = all[Number.parseInt(encrypted.bundleHash.slice(-2), 16) - 1];
+          if (!item) throw new Error('TEST_MISSING_BUNDLE');
+          return item;
+        },
+      },
+    });
+    expect(candidate.runtimeHeight).toBe(20);
+    expect(candidate.bundleCount).toBe(4);
+    expect(candidate.metadataBundle).toBe(s1);
+  });
+
+  test('Neon P1 #4: PathFinder preserves higher-slack prefix when cheaper prefix cannot carry downstream fee', () => {
+    const s = entityHex(0x11);
+    const a = entityHex(0x12);
+    const b = entityHex(0x13);
+    const x = entityHex(0x14);
+    const t = entityHex(0x15);
+    const domain = { chainId: 31_337, depositoryAddress: addrHex(0x44) };
+    const mkEdge = (peer: string, outCapacity: bigint) => ({
+      counterpartyId: peer,
+      domain,
+      tokenCapacities: { '1': { inCapacity: outCapacity, outCapacity } },
+    });
+    const mkProf = (entityId: string, isHub: boolean, baseFee: bigint, accounts: ReturnType<typeof mkEdge>[]): Profile => ({
+      entityId,
+      name: entityId.slice(0, 8),
+      metadata: { isHub, routingFeePPM: 0, baseFee },
+      accounts,
+    } as unknown as Profile);
+    const profiles = new Map<string, Profile>([
+      [s, mkProf(s, false, 0n, [mkEdge(a, 100n), mkEdge(b, 1_000n)])],
+      [a, mkProf(a, true, 0n, [mkEdge(x, 100n)])],
+      [b, mkProf(b, true, 1n, [mkEdge(x, 1_000n)])],
+      [x, mkProf(x, true, 10n, [mkEdge(t, 1_000n)])],
+      [t, mkProf(t, false, 0n, [])],
+    ]);
+    const routes = new PathFinder(buildNetworkGraph(profiles, 1)).findRoutes(s, t, 100n, 1, 1);
+    expect(routes).toHaveLength(1);
+    expect(routes[0]?.path).toEqual([s, b, x, t]);
+  });
 });

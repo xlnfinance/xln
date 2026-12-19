@@ -196,6 +196,49 @@ describe('Board 6.1: prepareQC without proposal body stays ephemeral', () => {
     expect(rejected.outcome.kind).toBe('rejected');
     expect(rejected.workingReplica.lockedFrame?.hash).toBe(frame.hash);
   });
+
+  test('preserves higher-view pendingPrepareQC for the same frame hash when a lower-view prepareQC locks', async () => {
+    const { frame, proposer } = await fourSigner.buildHonestProposal();
+    const v2 = fourSigner.createValidator('2');
+    const v3 = fourSigner.createValidator('3');
+    const v4 = fourSigner.createValidator('4');
+    const boardHash = computeAuthorityBoardHash(proposer.env, proposer.replica.state.config);
+    const makeQC = async (view: number) => {
+      const body = buildEntityBftVoteBody(
+        'prepare',
+        fourSigner.entityId,
+        boardHash,
+        frame.parentFrameHash,
+        frame.height,
+        view,
+        frame.hash,
+      );
+      const votes = new Map<string, string>();
+      for (const signer of [proposer, v2, v3]) {
+        const vote = await signEntityBftVote(signer.env, signer.signerId, body);
+        votes.set(signer.signerId, vote.signature);
+      }
+      return buildEntityBftQC(body, votes);
+    };
+    const highQC = await makeQC(frame.leader.view + 1);
+    const lowQC = await makeQC(frame.leader.view);
+
+    const accepted = await applyEntityInput(v4.env, v4.replica, {
+      entityId: fourSigner.entityId,
+      signerId: v4.signerId,
+      proposedFrame: structuredClone(frame),
+    });
+    accepted.workingReplica.pendingPrepareQC = highQC;
+    delete accepted.workingReplica.candidate;
+
+    const locked = await applyEntityInput(v4.env, accepted.workingReplica, {
+      entityId: fourSigner.entityId,
+      signerId: v4.signerId,
+      bftMessage: { kind: 'qc', qc: lowQC },
+    });
+    expect(locked.workingReplica.lockedQC).toEqual(lowQC);
+    expect(locked.workingReplica.pendingPrepareQC).toEqual(highQC);
+  });
 });
 
 describe('Board 6.2: boardHandover frames allow view >= 0 with handover-board LeaderCertificate', () => {

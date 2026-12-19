@@ -313,7 +313,6 @@ export const applyCompleteImportJurisdiction = (
 const resolveInitialBlockNumber = async (
   adapter: JAdapter,
   request: JurisdictionImportRequest,
-  watcherConfirmationDepth: number,
 ): Promise<bigint> => {
   if (!request.startAtCurrentBlock) {
     if (request.rpcs.length === 0) return 0n;
@@ -330,9 +329,7 @@ const resolveInitialBlockNumber = async (
   if (!Number.isSafeInteger(current) || current < 0) {
     throw new Error(`IMPORT_J_CURRENT_BLOCK_INVALID:${request.name}:${String(current)}`);
   }
-  if (!Number.isSafeInteger(watcherConfirmationDepth) || watcherConfirmationDepth < 0) {
-    throw new Error(`IMPORT_J_WATCHER_CONFIRMATION_DEPTH_INVALID:${request.name}:${String(watcherConfirmationDepth)}`);
-  }
+  const watcherConfirmationDepth = requireWatcherConfirmationDepth(adapter, request);
   return BigInt(Math.max(0, current - watcherConfirmationDepth));
 };
 
@@ -458,7 +455,7 @@ const buildPreparedJurisdictionImportResult = async (
     ticker: request.ticker,
     rpcs: [...request.rpcs],
     ...(request.blockTimeMs ? { blockTimeMs: request.blockTimeMs } : {}),
-    blockNumber: (await resolveInitialBlockNumber(adapter, request, watcherConfirmationDepth)).toString(),
+    blockNumber: (await resolveInitialBlockNumber(adapter, request)).toString(),
     stateRoot: stateRootBytes ? ethers.hexlify(stateRootBytes) : null,
     watcherConfirmationDepth,
     ...(adapter.mode === 'tron' ? { watcherReceiptCommitment: 'tron-rpc-attested' as const } : {}),

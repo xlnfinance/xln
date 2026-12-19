@@ -37,6 +37,9 @@ const isHubLikeProfile = (profile: Profile): boolean => {
   return profile.metadata.isHub === true;
 };
 
+const canTransitProfile = (profile: Profile): boolean =>
+  isHubLikeProfile(profile) || (Array.isArray(profile.publicAccounts) && profile.publicAccounts.length > 0);
+
 const routingGraphLog = createStructuredLogger('routing.graph');
 
 const hasRequiredRoutingMetadata = (profile: Profile): boolean => {
@@ -68,7 +71,7 @@ export function buildNetworkGraph(
   // Add all entities as nodes
   for (const profile of profiles.values()) {
     nodes.add(profile.entityId);
-    if (!isHubLikeProfile(profile)) nonHubNodes.add(profile.entityId);
+    if (!canTransitProfile(profile)) nonHubNodes.add(profile.entityId);
   }
 
   // A hub pair has two signed rows. Each supplies one forward edge bounded

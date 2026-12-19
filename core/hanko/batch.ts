@@ -25,6 +25,9 @@ export function buildSingleSignerHanko(
   const paddedEntityId = toEntityId(entityId);
   const weight = options?.weight ?? 1n;
   const threshold = options?.threshold ?? 1n;
+  if (threshold <= 0n || weight < threshold) {
+    throw new Error('HANKO_SINGLE_SIGNER_THRESHOLD_UNSATISFIED');
+  }
   const envelope = encodeSignedHanko({
     digest: hash,
     privateKeys: [typeof privateKey === 'string' ? ethers.getBytes(privateKey) : privateKey],

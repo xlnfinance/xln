@@ -11,6 +11,7 @@ export type RuntimeProcessGlobal = {
 };
 
 export class RuntimeStorageWriteTimeoutError extends Error {
+  operationStillRunning?: boolean;
   constructor(
     readonly timeoutMs: number,
     readonly frameHeight: number,
@@ -121,14 +122,14 @@ export const withStorageWriteDeadline = async <T>(
           return;
         }
         settled = true;
-        reject(
-          new RuntimeStorageWriteTimeoutError(
-            timeoutMs,
-            env.state.height,
-            String(env.runtimeId || ''),
-            lastProgressStep,
-          ),
+        const timeoutError = new RuntimeStorageWriteTimeoutError(
+          timeoutMs,
+          env.state.height,
+          String(env.runtimeId || ''),
+          lastProgressStep,
         );
+        if (operationStillRunning) timeoutError.operationStillRunning = true;
+        reject(timeoutError);
       }, delayMs);
     };
     const markProgress = (step: string): void => {

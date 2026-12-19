@@ -188,3 +188,20 @@ describe('Board 7.4: rscore client drain signal, stdin error handler, and bootst
     expect(source).toContain('this.#poisonAuthority(cause)');
   });
 });
+
+describe('Neon P0/P2: W4 continuation exclusion and duplicate genesis guard', () => {
+  test('excludes wave-1 scheduled accounts from continuation re-proposals and blocks duplicate batch genesis', () => {
+    const providerSource = readFileSync(
+      join(import.meta.dir, '../../../../runtime/workers/account/provider.ts'),
+      'utf8',
+    );
+    expect(providerSource).toContain('const scheduledInWave1 = new Set(');
+    expect(providerSource).toContain('!scheduledInWave1.has(normalizeEntityRef(accountId))');
+
+    const boundarySource = readFileSync(
+      join(import.meta.dir, '../../../../runtime/workers/account/worker-boundary.ts'),
+      'utf8',
+    );
+    expect(boundarySource).toContain('if (existingAccounts.has(accountId) || batchCreatedAccounts.has(accountId))');
+  });
+});

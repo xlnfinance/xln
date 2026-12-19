@@ -255,8 +255,7 @@ const installPrepareLock = (replica: EntityReplica, prepareQC: EntityBftQC, fram
   if (
     pending &&
     (pending.height < prepareQC.height ||
-      (pending.height === prepareQC.height && pending.view <= prepareQC.view) ||
-      normalizeEntityRef(pending.frameHash) === normalizeEntityRef(prepareQC.frameHash))
+      (pending.height === prepareQC.height && pending.view <= prepareQC.view))
   ) {
     delete replica.pendingPrepareQC;
   }
@@ -529,17 +528,20 @@ const handleIncomingBftQC = async (
 ): Promise<ApplyEntityInputResult | null> => {
   const { env, workingReplica } = context;
   const proposal = workingReplica.proposal;
+  const knownFrame = proposal ?? workingReplica.lockedFrame;
   const execution = proposal ? getValidatorExecutionForFrame(workingReplica, proposal) : undefined;
   const matchingProposalBody = Boolean(
-    proposal && proposal.height === qc.height && normalizeEntityRef(proposal.hash) === normalizeEntityRef(qc.frameHash),
+    knownFrame && knownFrame.height === qc.height && normalizeEntityRef(knownFrame.hash) === normalizeEntityRef(qc.frameHash),
   );
-  const matchingExecution = Boolean(matchingProposalBody && execution);
+  const matchingExecution = Boolean(
+    proposal && execution && proposal.height === qc.height && normalizeEntityRef(proposal.hash) === normalizeEntityRef(qc.frameHash),
+  );
   let baseConfig: ConsensusConfig = workingReplica.state.config;
   if (matchingExecution && execution) {
     baseConfig = execution.state.config;
-  } else if (matchingProposalBody && proposal) {
+  } else if (matchingProposalBody && knownFrame) {
     try {
-      baseConfig = getEntityFrameConsensusConfig(env, workingReplica.state, proposal.txs);
+      baseConfig = getEntityFrameConsensusConfig(env, workingReplica.state, knownFrame.txs);
     } catch {
       return rejectEntityConsensusInput(context, 'BFT_AUTHORITY_BOARD_INVALID');
     }
@@ -566,9 +568,9 @@ const handleIncomingBftQC = async (
     return rejectEntityConsensusInput(context, 'BFT_QC_INVALID');
   }
   if (qc.phase === 'prepare') {
-    if (matchingProposalBody && proposal) {
-      installPrepareLock(workingReplica, qc, proposal);
-      if (workingReplica.bftRound && workingReplica.bftRound.view === qc.view && matchingExecution && execution) {
+    if (matchingProposalBody && knownFrame) {
+      installPrepareLock(workingReplica, qc, knownFrame);
+      if (workingReplica.bftRound && workingReplica.bftRound.view === qc.view && matchingExecution && proposal && execution) {
         workingReplica.bftRound.prepareQC = cloneEntityBftQC(qc);
         return advanceBftRound(context, proposal, execution, targetConfig, targetBoardHash);
       }

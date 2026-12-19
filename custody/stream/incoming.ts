@@ -68,6 +68,7 @@ export function incomingStream(
   };
   signal.addEventListener('abort', release, { once: true });
   const encoder = new TextEncoder();
+  let closed = false;
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
       if (signal.aborted || store.getSessionByToken(session.token)?.userId !== session.userId) {
@@ -96,7 +97,11 @@ export function incomingStream(
           await sleepUntilAbort(3000, signal);
           if (signal.aborted) {
             release();
-            return controller.close();
+            if (!closed) {
+              closed = true;
+              controller.close();
+            }
+            return;
           }
         }
       } catch (error) {
@@ -105,6 +110,7 @@ export function incomingStream(
       }
     },
     cancel() {
+      closed = true;
       release();
     },
   });

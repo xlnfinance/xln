@@ -57,7 +57,7 @@ const hasActiveAccountLocksOrPulls = (state: EntityState): boolean => {
  * proposing a frame every validator must halt on; the Entity keeps full history.
  */
 export const getJAnchorLocalRefusal = (state: EntityState): string | null => {
-  if (!isSingleSignerEntity(state)) return 'SINGLE_SIGNER_ONLY';
+  if (Array.isArray(state.config?.validators) && !isSingleSignerEntity(state)) return 'SINGLE_SIGNER_ONLY';
   if (state.config.jurisdiction?.registrationBlock !== undefined) return 'REGISTRATION_BLOCK_SET';
   if (state.jHistoryFinality) return 'FINALITY_EXISTS';
   if (hasEntries(state.outDebtsByToken) || hasEntries(state.inDebtsByToken)) return 'DEBT_PRESENT';

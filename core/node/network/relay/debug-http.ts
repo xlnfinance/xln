@@ -9,9 +9,9 @@ import {
 import {
   allowUnauthenticatedClientReport,
   isClientPerfKind,
+  isValidClientReportKind,
   queryClientReports,
   sanitizeClientReportPayload,
-  type ClientReportKind,
 } from './client-reports';
 import { requireBoundaryRecord, requireBoundaryUint } from '../../../protocol/boundary-validation';
 
@@ -62,7 +62,7 @@ const ingestOriginAllowed = (request: Request, operatorAuthorized: boolean): boo
     const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
     const forwardedHost = request.headers.get('host')?.trim() || requestUrl.host;
     if ((forwardedProto === 'https' || forwardedProto === 'http') && forwardedHost) {
-      return originUrl.origin === `${forwardedProto}://${forwardedHost}`;
+      return originUrl.origin === new URL(`${forwardedProto}://${forwardedHost}`).origin;
     }
     return false;
   } catch {
@@ -164,10 +164,16 @@ const handleBrowserIngest = async (input: RelayDebugHttpInput): Promise<Response
     const message = boundedString(event['message'], 4000);
     if (!message) return json(input, { ok: false, error: 'DEBUG_INGEST_MESSAGE_REQUIRED' }, 400);
     const rawKind = boundedString(event['kind'], 80) ?? 'console_error';
+    if (!isValidClientReportKind(rawKind)) {
+      return json(input, { ok: false, error: 'DEBUG_INGEST_KIND_INVALID' }, 400);
+    }
     const perfEvent = isClientPerfKind(rawKind);
-    const kind = rawKind as ClientReportKind;
-    const rawDuration = Number(event['durationMs']);
-    const durationMs = Number.isFinite(rawDuration) && rawDuration >= 0 ? Math.floor(rawDuration) : undefined;
+    const kind = rawKind;
+    const rawDuration = event['durationMs'];
+    const durationMs =
+      typeof rawDuration === 'number' && Number.isFinite(rawDuration) && rawDuration >= 0
+        ? Math.floor(rawDuration)
+        : undefined;
     const severity = event['severity'] === 'info' || event['severity'] === 'warn' || event['severity'] === 'error'
       ? event['severity']
       : (rawKind === 'perf_investigate' ? 'warn' : 'error');
@@ -183,7 +189,11 @@ const handleBrowserIngest = async (input: RelayDebugHttpInput): Promise<Response
     const stack = boundedString(event['stack'], 8000);
     const spans = sanitizeClientReportPayload(event['spans']);
     const env = sanitizeClientReportPayload(event['env']);
-    const clientAt = Number.isFinite(Number(event['at'])) ? Math.floor(Number(event['at'])) : undefined;
+    const rawAt = event['at'];
+    const clientAt =
+      input.operatorAuthorized && typeof rawAt === 'number' && Number.isFinite(rawAt) && rawAt > 0
+        ? Math.floor(rawAt)
+        : undefined;
 
     // Persist every browser error, >=500ms investigate trace, and >=1000ms/stall dump
     // in the dedicated durable client-reports journal so gossip churn never evicts them.

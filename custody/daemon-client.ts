@@ -199,7 +199,7 @@ export class DaemonRpcClient {
 
     const adapter = new RemoteRuntimeAdapter();
     const authKey = this.currentAuthKey();
-    this.connectPromise = adapter
+    const pending: Promise<RemoteRuntimeAdapter> = adapter
       .connect({
         mode: 'remote',
         wsUrl: this.url,
@@ -217,6 +217,10 @@ export class DaemonRpcClient {
       })
       .then(async () => {
         if (requireOwner) await adapter.ensureOwnerCommandLane();
+        if (this.connectPromise !== pending) {
+          adapter.disconnect();
+          throw new RuntimeAdapterError('E_DISCONNECTED', 'custody daemon client reset during connect');
+        }
         this.adapter = adapter;
         return adapter;
       })
@@ -226,9 +230,10 @@ export class DaemonRpcClient {
         throw error;
       })
       .finally(() => {
-        this.connectPromise = null;
+        if (this.connectPromise === pending) this.connectPromise = null;
       });
-    return await this.connectPromise;
+    this.connectPromise = pending;
+    return await pending;
   }
 
   private async withAdapter<T>(

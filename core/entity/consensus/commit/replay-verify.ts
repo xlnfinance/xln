@@ -1,6 +1,6 @@
 import { logError } from '../../../support/logger';
 import type { EntityCandidate, EntityFrame, EntityState } from '../../types';
-import { getBoardHandoverLeaderState } from '../authority/board-handover';
+import { getBoardHandoverFrameConfig, withBoardAuthority } from '../authority/board-handover';
 import { copyProposableAccounts } from '../account/touched-accounts';
 import { entityLog } from '../entity-log';
 import {
@@ -43,9 +43,11 @@ export const resolveReplayLeaderBaseState = (
   frame: EntityFrame,
 ): { replayBaseState: EntityState; frameLeader: ReturnType<typeof expectedCommittedLeaderState> } => {
   const committedLeader = getEntityLeaderState(baseState);
-  const frameLeader =
-    getBoardHandoverLeaderState(env, baseState, frame.txs) ??
-    expectedCommittedLeaderState(baseState, frame);
+  const handoverConfig = getBoardHandoverFrameConfig(env, baseState, frame.txs);
+  const authorityBase = handoverConfig
+    ? withBoardAuthority(baseState, handoverConfig, frame.height)
+    : baseState;
+  const frameLeader = expectedCommittedLeaderState(authorityBase, frame);
   const replayBaseState =
     frameLeader.view > committedLeader.view ||
     frameLeader.activeValidatorId.toLowerCase() !== committedLeader.activeValidatorId.toLowerCase()

@@ -682,7 +682,11 @@ export class TsAccountWorkerAuthority {
     preparedProposals: Parameters<typeof failedProposalContinuationRows>[1],
   ) {
     const generated = failedProposalContinuationRows(batch.entityState, preparedProposals);
-    const continuationProposalIds = [...new Set(generated.map(row => row.accountId))];
+    const scheduledInWave1 = new Set(
+      batch.proposals.map(req => normalizeEntityRef(req.account.proofHeader.toEntity)),
+    );
+    const continuationProposalIds = [...new Set(generated.map(row => row.accountId))]
+      .filter(accountId => !scheduledInWave1.has(normalizeEntityRef(accountId)));
     const continuationAdmitted = generated.length === 0 ? undefined : await coordinator.prepareAccountFrames({
       frameId,
       ...outboundFrameClock(batch),

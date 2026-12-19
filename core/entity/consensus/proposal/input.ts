@@ -9,6 +9,7 @@ import {
   type ApplyEntityInputResult,
 } from '../input/types';
 import { replayProposedEntityFrame } from './replay';
+import { getBoardHandoverFrameConfig, withBoardAuthority } from '../authority/board-handover';
 import { expectedCommittedLeaderState } from '../leader/certificates';
 import { entityLog } from '../entity-log';
 import { validateFrameJRange } from '../j-prefix/prefix-round';
@@ -129,7 +130,11 @@ const validateProposalViewAndJRange = (
       return rejectEntityConsensusInput(context, 'PROPOSAL_CONFLICTS_WITH_LOCKED_QC');
     }
   }
-  const expectedProposerId = expectedCommittedLeaderState(workingReplica.state, frame).activeValidatorId;
+  const handoverConfig = getBoardHandoverFrameConfig(context.env, workingReplica.state, frame.txs);
+  const authorityBase = handoverConfig
+    ? withBoardAuthority(workingReplica.state, handoverConfig, frame.height)
+    : workingReplica.state;
+  const expectedProposerId = expectedCommittedLeaderState(authorityBase, frame).activeValidatorId;
   return validateFrameJRange(context, frame, expectedProposerId, 'PROPOSAL');
 };
 

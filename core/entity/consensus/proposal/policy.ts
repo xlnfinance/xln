@@ -295,10 +295,9 @@ export const validateProposedFrameLeader = (
       if (
         !handoverLeader ||
         frame.leader.certificate ||
-        frame.leader.relayCertificate ||
         frame.leader.proposerSignerId.toLowerCase() !== handoverLeader.toLowerCase()
       ) return false;
-    } else if (!frame.leader.certificate && !frame.leader.relayCertificate) {
+    } else if (!frame.leader.certificate) {
       return false;
     }
   }

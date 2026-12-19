@@ -120,10 +120,12 @@ export const sanitizeClientReportPayload = (value: unknown): unknown => {
 
 export const isClientPerfKind = (kind: string): boolean => CLIENT_PERF_KINDS.has(kind);
 
+export const isValidClientReportKind = (kind: string): kind is ClientReportKind =>
+  VALID_REPORT_KINDS.has(kind);
+
 export const openClientReportJournal = (path: string): ClientReportJournal => {
   const initialReports: ClientReportRecord[] = [];
   let lastId = 0;
-  mkdirSync(dirname(path), { recursive: true });
   if (existsSync(path)) {
     const lines = readFileSync(path, 'utf8').split('\n').filter(line => line.trim().length > 0);
     for (const line of lines.slice(-MAX_CLIENT_REPORTS)) {
@@ -154,6 +156,7 @@ export const openClientReportJournal = (path: string): ClientReportJournal => {
         }
         if (windowWrites >= MAX_DISK_REPORTS_PER_MINUTE) return;
         windowWrites += 1;
+        mkdirSync(dirname(path), { recursive: true });
         if (existsSync(path) && statSync(path).size >= MAX_CLIENT_REPORT_FILE_BYTES) {
           renameSync(path, `${path}.prev`);
         }

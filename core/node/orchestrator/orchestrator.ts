@@ -240,7 +240,7 @@ const debugIncidentJournalPath = String(
 ).trim();
 const debugIncidentJournal = openRelayIncidentJournal(debugIncidentJournalPath);
 const clientReportJournalPath = String(
-  process.env['XLN_CLIENT_REPORTS_PATH'] || join(controlPlaneDir, 'client-reports.jsonl'),
+  process.env['XLN_CLIENT_REPORTS_PATH'] || `${args.dbRoot}.client-reports.jsonl`,
 ).trim();
 const clientReportJournal = openClientReportJournal(clientReportJournalPath);
 const managedRuntimeLeases = createManagedRuntimeLeaseManager({

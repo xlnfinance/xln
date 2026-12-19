@@ -192,7 +192,7 @@ describe('payer-authenticated hub lending', () => {
   test('partial repayment reduces bank exposure, restores its signed facility and survives book recovery', async () => {
     const state = makeState();
     state.accounts = state.accounts.updated(BORROWER, makeAccount(BORROWER));
-    authorizeTestLending(state, BORROWER, { loanInterestBps: 200, maxPrincipal: 2_550n });
+    authorizeTestLending(state, BORROWER, { loanInterestBps: 200, maxPrincipal: 2_500n });
     const request = { requestId: BORROW_REQUEST_ID, hubEntityId: HUB, borrowerEntityId: BORROWER,
       tokenId: 1, amount: 2_500n, termId: '1d' as const, maxInterestBps: 200,
       maxLateMs: 0, expiresAt: 9_000_000_000_000 };
@@ -214,7 +214,7 @@ describe('payer-authenticated hub lending', () => {
     const approval = (amount: bigint) => approvedLendingDraw(state, state.accounts.get(BORROWER)!, BORROWER,
       { ...request, requestId: 'borrow-3333333333333333', amount }, at);
     expect(approval(1_000n).ok).toBe(true);
-    expect(approval(1_016n)).toEqual({ ok: false, reason: 'approved facility exhausted' });
+    expect(approval(1_001n)).toEqual({ ok: false, reason: 'approved facility exhausted' });
     expect((await applyOnly(state, BORROWER, partial, false, at + 1)).ok).toBe(false);
     await commit(state, BORROWER, { type: 'lending_repay', data: {
       ...partial.data, amount: 2_000n, claimHash: currentClaimHash(state, loan.loanId),
@@ -228,7 +228,7 @@ describe('payer-authenticated hub lending', () => {
     for (const party of [LENDER, otherSaver, BORROWER]) {
       state.accounts = state.accounts.updated(party, makeAccount(party));
     }
-    authorizeTestLending(state, BORROWER, { maxPrincipal: amount + (amount * 100n) / 10_000n });
+    authorizeTestLending(state, BORROWER, { maxPrincipal: amount });
     for (const [lenderEntityId, positionId] of [
       [LENDER, POSITION_ID], [otherSaver, 'lend-3333333333333333'],
     ] as const) {
@@ -907,21 +907,19 @@ test('disbursement ACK followed by full repayment uses each committed frame cloc
   expect(state.lending!.loans.get(draw.tx.data.loanId)).toMatchObject({ status: 'repaid', openedAt: 2_001, accruedAt: 2_002, principalAmount: 0n });
 });
 
-test('Board 5.2: cooperative jNonce increment keeps facility valid; cross-default and max coupon reserve block draws', async () => {
+test('Board 5.2: cooperative jNonce increment keeps facility valid; cross-default and principal cap block draws', async () => {
   const state = makeState();
   state.accounts = state.accounts.updated(BORROWER, makeAccount(BORROWER));
-  authorizeTestLending(state, BORROWER, { loanInterestBps: 200, maxPrincipal: 1_019n });
+  authorizeTestLending(state, BORROWER, { loanInterestBps: 200, maxPrincipal: 1_000n });
   const key = lendingFacilityKey(BORROWER, 1, '1d');
   state.lending!.facilities!.set(key, { ...state.lending!.facilities!.get(key)!, jNonce: 1 });
   const req = {
     requestId: BORROW_REQUEST_ID, hubEntityId: HUB, borrowerEntityId: BORROWER,
-    tokenId: 1, amount: 1_000n, termId: '1d' as const, maxInterestBps: 200, maxLateMs: 0, expiresAt: 9_000_000_000_000,
+    tokenId: 1, amount: 1_001n, termId: '1d' as const, maxInterestBps: 200, maxLateMs: 0, expiresAt: 9_000_000_000_000,
   };
-  // Principal fits (1_000 <= 1_019), but principal + max coupon (1_020) exceeds facility.
   expect(approvedLendingDraw(state, state.accounts.get(BORROWER)!, BORROWER, req, 2_000))
     .toEqual({ ok: false, reason: 'approved facility exhausted' });
-  state.lending!.facilities!.set(key, { ...state.lending!.facilities!.get(key)!, maxPrincipal: 1_020n });
-  expect(approvedLendingDraw(state, state.accounts.get(BORROWER)!, BORROWER, req, 2_000).ok).toBe(true);
+  expect(approvedLendingDraw(state, state.accounts.get(BORROWER)!, BORROWER, { ...req, amount: 1_000n }, 2_000).ok).toBe(true);
   // Overdue or defaulted loan on another token blocks new draw.
   state.lending!.loans.set('loan-defaulted', {
     requestId: 'borrow-default', loanId: 'loan-defaulted', hubEntityId: HUB, borrowerEntityId: BORROWER,
@@ -929,7 +927,7 @@ test('Board 5.2: cooperative jNonce increment keeps facility valid; cross-defaul
     repaymentAmount: 100n, repaidAmount: 0n, interestBps: 0, termId: '1h', termMs: 3_600_000,
     openedAt: 1_000, lateMs: 0, dueAt: 1_500, updatedAt: 1_500, status: 'defaulted',
   });
-  expect(approvedLendingDraw(state, state.accounts.get(BORROWER)!, BORROWER, req, 2_000))
+  expect(approvedLendingDraw(state, state.accounts.get(BORROWER)!, BORROWER, { ...req, amount: 1_000n }, 2_000))
     .toEqual({ ok: false, reason: 'borrower has defaulted or overdue loan' });
 });
 

@@ -137,7 +137,7 @@ const decodeInboundPayload = (
       ? requireWorkerOwnedAccountId(worker, normalizedAccountId)
       : requireWorkerAccount(worker, normalizedAccountId, existingAccounts);
     if (rawInitialAccount !== undefined) {
-      if (existingAccounts.has(accountId)) {
+      if (existingAccounts.has(accountId) || batchCreatedAccounts.has(accountId)) {
         throw new Error(`TS_ACCOUNT_WORKER_INBOUND_GENESIS_EXISTS:${accountId}`);
       }
       batchCreatedAccounts.add(accountId);
