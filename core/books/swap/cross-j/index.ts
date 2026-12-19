@@ -5,8 +5,10 @@ import type { EntityState } from '../../../entity/types';
 import type { RuntimeOverlayRecord } from '../../../types/account';
 import {
   applyCommand,
+  commitBookOverlay,
   getBookOrder,
   getOrderbookPairsForOrder,
+  isBookOverlay,
   materializeCommittedRemainder,
   MAX_ORDERBOOK_QTY_LOTS,
   reduceBookOrderQuantity,
@@ -50,7 +52,8 @@ export const removeBookOrderByIdWithPair = (
     ownerId: match.ownerId,
     orderId: namespacedOrderId,
   });
-  replaceOrderbookPair(ext, match.pairId, result.state);
+  const nextBook = isBookOverlay(match.book) ? commitBookOverlay(result.state) : result.state;
+  replaceOrderbookPair(ext, match.pairId, nextBook);
   storageChanges.push({ family: 'book', entityId: state.entityId, pairId: match.pairId });
   return match.pairId;
 };
@@ -124,7 +127,8 @@ const resizeBookOrderById = (
   // This is not matcher repair. Cross-j book quantity changes only when the
   // book owner applies an explicit committed account-ACK progress event.
   const working = reduceBookOrderQuantity(match.book, namespacedOrderId, nextQtyLots);
-  replaceOrderbookPair(ext, match.pairId, working);
+  const nextBook = isBookOverlay(match.book) ? commitBookOverlay(working) : working;
+  replaceOrderbookPair(ext, match.pairId, nextBook);
   storageChanges.push({ family: 'book', entityId: state.entityId, pairId: match.pairId });
   return true;
 };
@@ -164,13 +168,14 @@ export const materializeCrossJurisdictionBookRemainder = (
   }
   const book = ext.books.get(input.pairId);
   if (!book) return false;
-  const nextBook = materializeCommittedRemainder(book, {
+  const working = materializeCommittedRemainder(book, {
     orderId: namespacedOrderId,
     ownerId: input.ownerId,
     side: input.side,
     priceTicks: input.priceTicks,
     qtyLots: input.qtyLots,
   });
+  const nextBook = isBookOverlay(book) ? commitBookOverlay(working) : working;
   replaceOrderbookPair(ext, input.pairId, nextBook);
   storageChanges.push({ family: 'book', entityId: state.entityId, pairId: input.pairId });
   return true;

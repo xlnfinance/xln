@@ -549,6 +549,19 @@ export const applySourceHubCrossJurisdictionFillProgress = (
   const sourceAccountId = findAccountKey(newState, route.source.entityId);
   const sourceAccount = sourceAccountId ? newState.accounts.get(sourceAccountId) : undefined;
   if (sourceAccount && (sourceAccount.status ?? 'active') !== 'active') {
+    if (
+      sourceAccount.status === 'disputed'
+      && sourceAccount.activeDispute
+      && ratio > 0
+      && route.sourcePull
+      && route.sourceRegistryFillRatio === undefined
+      && !route.pendingSourceRegistryReveal
+    ) {
+      const firstValidator = newState.config.validators[0];
+      if (firstValidator) {
+        outputs.push({ entityId: newState.entityId, signerId: firstValidator, entityTxs: [] });
+      }
+    }
     addMessage(
       newState,
       `🌉 Cross-j clear ${route.orderId} deferred: source Account ${sourceAccountId?.slice(-4) ?? ''} is not active`,

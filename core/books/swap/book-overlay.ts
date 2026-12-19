@@ -92,8 +92,38 @@ export class BookBranchMap<Value> implements Map<string, Value> {
     this.#size = 0;
   }
   *keys(): MapIterator<string> {
-    for (const key of this.#base.keys()) if (!this.#deleted.has(key)) yield key;
-    for (const key of this.#changes.keys()) if (!this.#base.has(key)) yield key;
+    const layers: BookBranchMap<Value>[] = [];
+    let root: ReadonlyMap<string, Value> = this;
+    while (root instanceof BookBranchMap) {
+      layers.push(root);
+      root = root.#base;
+    }
+    const emitted = new Set<string>();
+    const isVisibleAbove = (key: string, fromIndex: number): boolean => {
+      for (let index = fromIndex; index >= 0; index -= 1) {
+        const layer = layers[index];
+        if (!layer) continue;
+        if (layer.#deleted.has(key)) return false;
+        if (layer.#changes.has(key)) return true;
+      }
+      return true;
+    };
+    for (const key of root.keys()) {
+      if (isVisibleAbove(key, layers.length - 1)) {
+        emitted.add(key);
+        yield key;
+      }
+    }
+    for (let index = layers.length - 1; index >= 0; index -= 1) {
+      const layer = layers[index];
+      if (!layer) continue;
+      for (const key of layer.#changes.keys()) {
+        if (!emitted.has(key) && isVisibleAbove(key, index - 1)) {
+          emitted.add(key);
+          yield key;
+        }
+      }
+    }
   }
   *entries(): MapIterator<[string, Value]> {
     for (const key of this.keys()) {

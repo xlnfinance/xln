@@ -4871,6 +4871,16 @@ fn apply_entity_group(
             .map_or(&[], |(observation, _)| observation.batches.as_slice()),
     )
     .map_err(RuntimeMachineError::EntityFinancial)?;
+    if selected
+        .txs
+        .iter()
+        .any(|tx| tx.kind == EntityTxKind::BoardHandover)
+        && let Some(wallet) = core.state.external_wallet.as_mut()
+    {
+        wallet
+            .prune_non_signers(&post_authority.config.validators)
+            .map_err(RuntimeMachineError::EntityFinancial)?;
+    }
     assert_j_prefix_attestation_certified(
         fit_j_prefix_certificate.as_ref(),
         &group.signer_id,

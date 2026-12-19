@@ -201,6 +201,70 @@ impl ExternalWalletState {
             (owner, value)
         })
     }
+
+    pub fn remove_owner(&mut self, owner: &[u8; 20]) -> Result<(), EntityKernelError> {
+        let balance_keys = self
+            .balances
+            .iter_prefix(owner)
+            .map(|(key, _)| key.to_vec())
+            .collect::<Vec<_>>();
+        for key in balance_keys {
+            self.balances = self
+                .balances
+                .removed(&key)
+                .map_err(|error| invalid(error.to_string()))?;
+        }
+        let allowance_keys = self
+            .allowances
+            .iter_prefix(owner)
+            .map(|(key, _)| key.to_vec())
+            .collect::<Vec<_>>();
+        for key in allowance_keys {
+            self.allowances = self
+                .allowances
+                .removed(&key)
+                .map_err(|error| invalid(error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    pub fn prune_non_signers(&mut self, validators: &[String]) -> Result<(), EntityKernelError> {
+        let is_validator = |owner: &[u8; 20]| {
+            let owner_hex = hex(owner);
+            validators
+                .iter()
+                .any(|validator| validator.trim().eq_ignore_ascii_case(&owner_hex))
+        };
+        let retired_balance_keys = self
+            .balances
+            .iter()
+            .filter_map(|(key, _)| {
+                let owner: [u8; 20] = key[..20].try_into().expect("validated wallet key");
+                (!is_validator(&owner)).then(|| key.to_vec())
+            })
+            .collect::<Vec<_>>();
+        for key in retired_balance_keys {
+            self.balances = self
+                .balances
+                .removed(&key)
+                .map_err(|error| invalid(error.to_string()))?;
+        }
+        let retired_allowance_keys = self
+            .allowances
+            .iter()
+            .filter_map(|(key, _)| {
+                let owner: [u8; 20] = key[..20].try_into().expect("validated wallet key");
+                (!is_validator(&owner)).then(|| key.to_vec())
+            })
+            .collect::<Vec<_>>();
+        for key in retired_allowance_keys {
+            self.allowances = self
+                .allowances
+                .removed(&key)
+                .map_err(|error| invalid(error.to_string()))?;
+        }
+        Ok(())
+    }
 }
 
 pub fn canonical_external_wallet(

@@ -167,13 +167,30 @@ impl<'a> AbiReader<'a> {
         Ok(value)
     }
 
-    fn word_array(&self, offset: usize) -> Result<Vec<Word>, HankoError> {
+    fn word_array_bounded(
+        &self,
+        offset: usize,
+        max_length: usize,
+    ) -> Result<(Vec<Word>, usize), HankoError> {
         let length = self.size(offset)?;
+        if length > max_length {
+            return Err(HankoError::Invalid("HANKO_ABI_ARRAY_TOO_LARGE"));
+        }
+        let body_bytes = length
+            .checked_add(1)
+            .and_then(|count| count.checked_mul(WORD))
+            .ok_or(HankoError::AbiOutOfBounds(offset))?;
+        let end = offset
+            .checked_add(body_bytes)
+            .ok_or(HankoError::AbiOutOfBounds(offset))?;
+        if end > self.bytes.len() {
+            return Err(HankoError::AbiOutOfBounds(offset));
+        }
         let mut values = Vec::with_capacity(length);
         for index in 0..length {
             values.push(self.word(offset + WORD * (1 + index))?);
         }
-        Ok(values)
+        Ok((values, end))
     }
 
     /// AbiCoder masks fixed-width integers to their size; the canonical
@@ -183,54 +200,137 @@ impl<'a> AbiReader<'a> {
         Ok(u32::from_be_bytes(word[28..].try_into().expect("4 bytes")))
     }
 
-    fn bytes(&self, offset: usize) -> Result<Vec<u8>, HankoError> {
+    fn bytes_with_end(&self, offset: usize) -> Result<(Vec<u8>, usize), HankoError> {
         let length = self.size(offset)?;
-        let start = offset + WORD;
+        let start = offset
+            .checked_add(WORD)
+            .ok_or(HankoError::AbiOutOfBounds(offset))?;
         let end = start
             .checked_add(length)
             .ok_or(HankoError::AbiOutOfBounds(offset))?;
         if end > self.bytes.len() {
             return Err(HankoError::AbiOutOfBounds(offset));
         }
-        Ok(self.bytes[start..end].to_vec())
+        let padded_len = length.div_ceil(WORD) * WORD;
+        let padded_end = start
+            .checked_add(padded_len)
+            .ok_or(HankoError::AbiOutOfBounds(offset))?;
+        if padded_end > self.bytes.len() {
+            return Err(HankoError::AbiOutOfBounds(offset));
+        }
+        Ok((self.bytes[start..end].to_vec(), padded_end))
     }
+}
+
+const HANKO_ABI_MAX_ENTITIES: usize = 256;
+const HANKO_ABI_MAX_CLAIMS: usize = 64;
+const HANKO_ABI_MAX_MEMBERS_PER_CLAIM: usize = 256;
+const HANKO_ABI_MAX_TOTAL_MEMBERS: usize = 1024;
+
+fn require_min_offset(offset: usize, min_offset: usize) -> Result<(), HankoError> {
+    if offset < min_offset {
+        return Err(HankoError::Invalid("HANKO_ABI_OFFSET_ORDER_INVALID"));
+    }
+    Ok(())
 }
 
 pub fn decode_hanko_abi(encoded: &[u8]) -> Result<AbiEnvelope, HankoError> {
     let reader = AbiReader { bytes: encoded };
     let tuple = reader.size(0)?;
-    let placeholders_at = tuple + reader.size(tuple)?;
-    let packed_at = tuple + reader.size(tuple + WORD)?;
-    let claims_at = tuple + reader.size(tuple + 2 * WORD)?;
-    let members_at = tuple + reader.size(tuple + 3 * WORD)?;
+    require_min_offset(tuple, WORD)?;
+    let placeholders_at = tuple
+        .checked_add(reader.size(tuple)?)
+        .ok_or(HankoError::AbiOutOfBounds(tuple))?;
+    let packed_at = tuple
+        .checked_add(reader.size(tuple + WORD)?)
+        .ok_or(HankoError::AbiOutOfBounds(tuple + WORD))?;
+    let claims_at = tuple
+        .checked_add(reader.size(tuple + 2 * WORD)?)
+        .ok_or(HankoError::AbiOutOfBounds(tuple + 2 * WORD))?;
+    let members_at = tuple
+        .checked_add(reader.size(tuple + 3 * WORD)?)
+        .ok_or(HankoError::AbiOutOfBounds(tuple + 3 * WORD))?;
+    require_min_offset(placeholders_at, tuple + 4 * WORD)?;
 
-    let placeholders = reader.word_array(placeholders_at)?;
-    let packed_signatures = reader.bytes(packed_at)?;
+    let (placeholders, placeholders_end) =
+        reader.word_array_bounded(placeholders_at, HANKO_ABI_MAX_ENTITIES)?;
+    require_min_offset(packed_at, placeholders_end)?;
+    let (packed_signatures, packed_end) = reader.bytes_with_end(packed_at)?;
+    require_min_offset(claims_at, packed_end)?;
 
     let claim_count = reader.size(claims_at)?;
-    let claims_base = claims_at + WORD;
+    if claim_count > HANKO_ABI_MAX_CLAIMS {
+        return Err(HankoError::Invalid("HANKO_ABI_ARRAY_TOO_LARGE"));
+    }
+    let claims_base = claims_at
+        .checked_add(WORD)
+        .ok_or(HankoError::AbiOutOfBounds(claims_at))?;
+    let claims_head_end = claims_base
+        .checked_add(WORD * claim_count)
+        .ok_or(HankoError::AbiOutOfBounds(claims_at))?;
+    if claims_head_end > encoded.len() {
+        return Err(HankoError::AbiOutOfBounds(claims_at));
+    }
+    let mut claim_cursor = claims_head_end;
+    let mut total_members = 0usize;
     let mut claims = Vec::with_capacity(claim_count);
     for index in 0..claim_count {
-        let claim_at = claims_base + reader.size(claims_base + WORD * index)?;
-        let indexes_at = claim_at + reader.size(claim_at + WORD)?;
-        let weights_at = claim_at + reader.size(claim_at + 2 * WORD)?;
+        let claim_at = claims_base
+            .checked_add(reader.size(claims_base + WORD * index)?)
+            .ok_or(HankoError::AbiOutOfBounds(claims_base + WORD * index))?;
+        require_min_offset(claim_at, claim_cursor)?;
+        let indexes_at = claim_at
+            .checked_add(reader.size(claim_at + WORD)?)
+            .ok_or(HankoError::AbiOutOfBounds(claim_at + WORD))?;
+        let weights_at = claim_at
+            .checked_add(reader.size(claim_at + 2 * WORD)?)
+            .ok_or(HankoError::AbiOutOfBounds(claim_at + 2 * WORD))?;
+        require_min_offset(indexes_at, claim_at + 7 * WORD)?;
+        let (entity_indexes, indexes_end) =
+            reader.word_array_bounded(indexes_at, HANKO_ABI_MAX_MEMBERS_PER_CLAIM)?;
+        require_min_offset(weights_at, indexes_end)?;
+        let (weights, weights_end) =
+            reader.word_array_bounded(weights_at, HANKO_ABI_MAX_MEMBERS_PER_CLAIM)?;
+        total_members += entity_indexes.len();
+        if total_members > HANKO_ABI_MAX_TOTAL_MEMBERS {
+            return Err(HankoError::Invalid("HANKO_ABI_ARRAY_TOO_LARGE"));
+        }
         claims.push(AbiClaim {
             entity_id: reader.word(claim_at)?,
-            entity_indexes: reader.word_array(indexes_at)?,
-            weights: reader.word_array(weights_at)?,
+            entity_indexes,
+            weights,
             threshold: reader.word(claim_at + 3 * WORD)?,
             board_change_delay: reader.uint32(claim_at + 4 * WORD)?,
             control_change_delay: reader.uint32(claim_at + 5 * WORD)?,
             dividend_change_delay: reader.uint32(claim_at + 6 * WORD)?,
         });
+        claim_cursor = weights_end;
     }
+    require_min_offset(members_at, claim_cursor)?;
 
     let member_count = reader.size(members_at)?;
-    let members_base = members_at + WORD;
+    if member_count > HANKO_ABI_MAX_ENTITIES {
+        return Err(HankoError::Invalid("HANKO_ABI_ARRAY_TOO_LARGE"));
+    }
+    let members_base = members_at
+        .checked_add(WORD)
+        .ok_or(HankoError::AbiOutOfBounds(members_at))?;
+    let members_head_end = members_base
+        .checked_add(WORD * member_count)
+        .ok_or(HankoError::AbiOutOfBounds(members_at))?;
+    if members_head_end > encoded.len() {
+        return Err(HankoError::AbiOutOfBounds(members_at));
+    }
+    let mut member_cursor = members_head_end;
     let mut member_signatures = Vec::with_capacity(member_count);
     for index in 0..member_count {
-        let at = members_base + reader.size(members_base + WORD * index)?;
-        member_signatures.push(reader.bytes(at)?);
+        let at = members_base
+            .checked_add(reader.size(members_base + WORD * index)?)
+            .ok_or(HankoError::AbiOutOfBounds(members_base + WORD * index))?;
+        require_min_offset(at, member_cursor)?;
+        let (bytes, end) = reader.bytes_with_end(at)?;
+        member_signatures.push(bytes);
+        member_cursor = end;
     }
     Ok(AbiEnvelope {
         placeholders,

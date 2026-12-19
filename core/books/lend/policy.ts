@@ -143,7 +143,7 @@ export const approvedLendingDraw = (
   let reserved = 0n;
   for (const loan of state.lending?.loans.values() ?? []) {
     if (loan.borrowerEntityId !== borrower || loan.status === 'repaid' || loan.status === 'disputed') continue;
-    if (loan.status === 'defaulted' || loan.dueAt < now) {
+    if (loan.status === 'defaulted' || loan.dueAt <= now) {
       return { ok: false, reason: 'borrower has defaulted or overdue loan' };
     }
     if (loan.tokenId === request.tokenId && loan.termId === request.termId) {

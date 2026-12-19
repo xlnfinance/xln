@@ -35,7 +35,7 @@ import {
 } from '../../../../jurisdiction/machine/batch';
 import { findAccountKey } from '../../account-key';
 import { flushDeferredHashLadderReveals } from '../../j-events-htlc';
-import { dropRefusedOps } from '../../dispute-finalize-guards';
+import { dropRefusedOps, scrubRefusedSentBatch } from '../../dispute-finalize-guards';
 import {
   getJurisdictionConfigName,
   requireRuntimeJurisdictionConfigByName,
@@ -275,8 +275,10 @@ export async function handleJBroadcast(
   const outputs: EntityInput[] = [];
   const jOutputs: JInput[] = [];
 
-  // A user retry may race a real receipt. Reject before mutating the draft;
-  // the immutable sent batch and the remaining user queue must survive.
+  // A sentBatch holding an expired counter-dispute or disputed/stale settlement
+  // would revert on every retry; supersede it before rejecting as pending.
+  // Healthy in-flight batches still reject untouched before mutating the draft.
+  if (newState.jBatchState) scrubRefusedSentBatch(env, newState, newState.jBatchState);
   const sent = newState.jBatchState?.sentBatch;
   if (sent) {
     throw rejectFailure('SENT_BATCH_PENDING',

@@ -14,6 +14,8 @@ import type { DisputeArgumentSide } from '../../../../protocol/dispute/arguments
 import { buildDisputeArgumentsForCurrentState } from '../../../dispute-arguments';
 import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
 import type { AccountJurisdictionView } from '../../../../account/consensus/helpers';
+import { forkAccountReplicaShell } from '../../../../account/state/account-replica-shell';
+import { applyAccountTxToMutableReplica } from '../../../../account/tx/apply';
 import { shortHash, shortId } from '../../../../support/logger';
 import {
   canonicalizeProofBodyStruct,
@@ -158,19 +160,78 @@ export const resolveStartNonce = (
   return { signedNonce, nonceSource, jNonce };
 };
 
-export const buildStarterArguments = (
+const buildPendingCounterArguments = async (
+  state: EntityState,
+  account: AccountReplica,
+  counterpartyId: string,
+  starterIsLeft: boolean,
+  starterSide: DisputeArgumentSide,
+  env: EntityRuntimeContext,
+): Promise<{
+  rawCounter: string;
+  commitment: string;
+  warnings: readonly import('../../../../jurisdiction/machine/batch').OptionalDisputeArgumentWarning[];
+}> => {
+  const pendingFrame = account.pendingFrame;
+  const pendingDispute = account.pendingAccountInput?.proposal.disputeHanko;
+  if (!pendingFrame || !pendingDispute) {
+    return { rawCounter: '0x', commitment: ethers.ZeroHash, warnings: [] };
+  }
+  const candidate = forkAccountReplicaShell(account);
+  delete candidate.pendingFrame;
+  delete candidate.pendingAccountInput;
+  candidate.mempool = [...(account.mempool ?? [])];
+  for (const tx of pendingFrame.accountTxs) {
+    const applied = await applyAccountTxToMutableReplica(
+      candidate,
+      tx,
+      pendingDispute.proposerIsLeft,
+      pendingFrame.timestamp,
+      pendingFrame.jHeight ?? candidate.state.lastFinalizedJHeight ?? 0,
+      false,
+    );
+    if (!applied.ok) {
+      return { rawCounter: '0x', commitment: ethers.ZeroHash, warnings: [] };
+    }
+  }
+  const candidateProof = buildAccountProofBodyFromJurisdictions(env.state, candidate);
+  if (candidateProof.proofBodyHash.toLowerCase() !== pendingDispute.proofBodyHash.toLowerCase()) {
+    return { rawCounter: '0x', commitment: ethers.ZeroHash, warnings: [] };
+  }
+  const built = buildDisputeArgumentsForCurrentState(
+    candidate,
+    state,
+    env.state,
+    counterpartyId,
+    pendingDispute.proofBodyHash,
+    { secretsSide: starterSide },
+  );
+  const rawCounter = starterIsLeft ? built.leftArguments : built.rightArguments;
+  if (!rawCounter || rawCounter === '0x') {
+    return { rawCounter: '0x', commitment: ethers.ZeroHash, warnings: built.warnings };
+  }
+  const commitment = ethers.keccak256(
+    ethers.AbiCoder.defaultAbiCoder().encode(
+      ['uint256', 'bool', 'bytes32'],
+      [BigInt(pendingDispute.proofNonce), pendingDispute.proposerIsLeft, pendingDispute.proofBodyHash],
+    ),
+  );
+  return { rawCounter, commitment, warnings: built.warnings };
+};
+
+export const buildStarterArguments = async (
   state: EntityState,
   account: AccountReplica,
   counterpartyId: string,
   proofBodyHash: string,
   overrideInitial: string | undefined,
   env: EntityRuntimeContext,
-): Pick<
+): Promise<Pick<
   StartEvidence,
   | 'starterInitialArguments'
   | 'starterCounterArguments'
   | 'starterCounterProofCommitment'
-> => {
+>> => {
   const starterIsLeft = account.state.leftEntity === state.entityId;
   const starterSide: DisputeArgumentSide = starterIsLeft ? 'left' : 'right';
   const initial = buildDisputeArgumentsForCurrentState(
@@ -187,10 +248,18 @@ export const buildStarterArguments = (
       : starterIsLeft
         ? initial.leftArguments
         : initial.rightArguments;
-  const warnings = [...initial.warnings];
+  const pendingCounter = await buildPendingCounterArguments(
+    state,
+    account,
+    counterpartyId,
+    starterIsLeft,
+    starterSide,
+    env,
+  );
+  const warnings = [...initial.warnings, ...pendingCounter.warnings];
   const sanitized = sanitizeOptionalDisputeStarterArgumentPair(
     rawInitial,
-    '0x',
+    pendingCounter.rawCounter,
     'disputeStart.starterArguments',
   );
   warnings.push(...sanitized.warnings);
@@ -202,6 +271,7 @@ export const buildStarterArguments = (
   return {
     starterInitialArguments: sanitized.initial,
     starterCounterArguments: sanitized.counter,
-    starterCounterProofCommitment: ethers.ZeroHash,
+    starterCounterProofCommitment:
+      sanitized.counter !== '0x' ? pendingCounter.commitment : ethers.ZeroHash,
   };
 };

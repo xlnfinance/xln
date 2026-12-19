@@ -1560,7 +1560,9 @@ fn prepare_new_broadcast(
     accounts: &recovery::AccountViews,
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<recovery::Latches, EntityKernelError> {
-    // A retry can race a real receipt. Reject before touching the mutable queue.
+    // Supersede an in-flight sentBatch if any op inside it is now refused by the chain;
+    // healthy in-flight batches still reject before touching the mutable draft.
+    let mut latches = crate::j_batch::scrub_refused_sent_batch(state, accounts, events)?;
     if state
         .j_batch_state
         .as_ref()
@@ -1577,7 +1579,8 @@ fn prepare_new_broadcast(
             message: format!("🌉 Flushed {flushed} deferred hash-ladder reveal(s) into jBatch"),
         });
     }
-    crate::j_batch::drop_refused_ops(state, accounts, events)
+    latches.extend(crate::j_batch::drop_refused_ops(state, accounts, events)?);
+    Ok(latches)
 }
 
 fn broadcast(

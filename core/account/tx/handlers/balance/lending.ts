@@ -103,7 +103,8 @@ const borrowAuthorizationKey = (
   account: AccountReplica,
   data: Extract<AccountTx, { type: 'lending_borrow_request' }>['data'],
 ): string => `authorize:${keccakTextHash(safeStringify([
-  'xln:borrow', account.state.domain.chainId, account.state.domain.depositoryAddress, account.state.jNonce,
+  'xln:borrow', account.state.domain.chainId, account.state.domain.depositoryAddress,
+  Number(BigInt(account.state.jNonce) >> 40n),
   data.requestId, data.hubEntityId, data.borrowerEntityId, data.tokenId,
   data.amount, data.termId, data.maxInterestBps, data.maxLateMs, data.expiresAt,
 ]))}`;

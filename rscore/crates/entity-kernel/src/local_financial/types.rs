@@ -351,9 +351,11 @@ pub struct LocalAccountFinancialView {
     pub dispute_config: xln_rscore_engine::AccountDisputeConfig,
     pub owner_side: xln_rscore_engine::Side,
     pub owner_out_capacity: BTreeMap<TokenId, BigInt>,
+    pub queued_debits: BTreeMap<TokenId, BigInt>,
     pub owner_peer_credit_limit: BTreeMap<TokenId, BigInt>,
     pub settlement_workspace: Option<xln_rscore_protocol::CanonicalValue>,
     pub settlement_transition_pending: bool,
+    pub settlement_auto_approvable: Option<Result<bool, String>>,
     pub settlement_execution: Result<xln_rscore_engine::PreparedSettlementExecution, String>,
     pub rebalance_active_quote: Option<xln_rscore_protocol::CanonicalValue>,
     pub submitted_rebalance_tokens: Vec<u32>,
@@ -390,9 +392,17 @@ impl From<xln_rscore_batch::ResidentAccountFinancialView> for LocalAccountFinanc
             dispute_config: view.dispute_config,
             owner_side: view.owner_side,
             owner_out_capacity: view.owner_out_capacity,
+            queued_debits: {
+                let mut combined = view.queued_debits;
+                for (token_id, amount) in view.pending_debits {
+                    *combined.entry(token_id).or_default() += amount;
+                }
+                combined
+            },
             owner_peer_credit_limit: view.owner_peer_credit_limit,
             settlement_workspace: view.settlement_workspace,
             settlement_transition_pending: view.settlement_transition_pending,
+            settlement_auto_approvable: view.settlement_auto_approvable,
             settlement_execution: view.settlement_execution,
             rebalance_active_quote: view.rebalance_active_quote,
             submitted_rebalance_tokens: view.submitted_rebalance_tokens,

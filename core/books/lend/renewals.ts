@@ -13,9 +13,14 @@ const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 
  * persisted rate queue/checkpoint, no history scan, and no renewal above risk.
  * Withdrawal and existing in-flight work have priority over new rate coverage. */
 export const demandSavingsRenewals = (state: EntityState): Array<AccountTxTarget & { triggerAt: number }> => {
+  const queued = new Set<string>();
+  for (const position of state.lending?.savings.values() ?? []) {
+    if (position.status === 'queued') queued.add(`${position.lenderEntityId}:${position.tokenId}`);
+  }
   const candidates: Array<AccountTxTarget & { triggerAt: number; positionId: string }> = [];
   for (const position of state.lending?.savings.values() ?? []) {
     if (position.termId !== 'demand' || position.status !== 'open') continue;
+    if (queued.has(`${position.lenderEntityId}:${position.tokenId}`)) continue;
     const accountId = position.lenderEntityId;
     const account = state.accounts.get(accountId);
     if (!account) throw new Error(`LENDING_DEMAND_ACCOUNT_MISSING:${position.positionId}`);

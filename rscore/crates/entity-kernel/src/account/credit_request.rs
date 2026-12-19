@@ -175,6 +175,8 @@ mod tests {
             owner_peer_credit_limit: BTreeMap::from([(usdc(), BigInt::from(hub_grant))]),
             settlement_workspace: None,
             settlement_transition_pending: false,
+            settlement_auto_approvable: None,
+            queued_debits: Default::default(),
             settlement_execution: Err("SETTLEMENT_WORKSPACE_MISSING".into()),
             rebalance_active_quote: None,
             submitted_rebalance_tokens: Vec::new(),

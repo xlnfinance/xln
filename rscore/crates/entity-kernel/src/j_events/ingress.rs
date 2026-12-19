@@ -631,7 +631,10 @@ fn validate_batch(
             validate_external_wallet_audience(state, authority, &value.entity_id, &value.owner)?;
         }
         if let JurisdictionEvent::ExternalWalletDelta(value) = event {
-            validate_external_wallet_audience(state, authority, &value.entity_id, &value.owner)?;
+            validate_wallet_event_entity(state, &value.entity_id)?;
+            if authority.is_none() {
+                return Err(invalid("EXTERNAL_WALLET_AUTHORITY_MISSING"));
+            }
         }
     }
     let evidence = normalize_dispute_finalization_evidence(&batch.dispute_finalization_evidence)
@@ -711,7 +714,7 @@ fn validate_batch(
 
 /// The frame binds the first validator and latches work behind a sent batch
 /// once the event has finished modifying the draft.
-pub(super) fn queue_j_broadcast(
+pub(crate) fn queue_j_broadcast(
     state: &EntityStateSlice,
     outputs: &mut Vec<LocalEntityOutput>,
 ) -> Result<(), EntityKernelError> {
@@ -939,9 +942,23 @@ fn apply_wallet_snapshot(
 
 fn apply_wallet_delta(
     state: &mut EntityStateSlice,
+    authority: Option<&crate::EntityFrameAuthority>,
     event: &ExternalWalletDeltaEvent,
 ) -> Result<(), EntityKernelError> {
     validate_wallet_event_entity(state, &event.entity_id)?;
+    let authority = authority.ok_or_else(|| invalid("EXTERNAL_WALLET_AUTHORITY_MISSING"))?;
+    let owner_hex = prefixed_hex(&event.owner);
+    let is_signer = authority
+        .config
+        .validators
+        .iter()
+        .any(|validator| validator.trim().eq_ignore_ascii_case(&owner_hex));
+    if !is_signer {
+        if let Some(wallet) = state.external_wallet.as_mut() {
+            wallet.remove_owner(&event.owner)?;
+        }
+        return Ok(());
+    }
     let j_height = event
         .metadata
         .block_number
@@ -958,10 +975,15 @@ fn apply_wallet_delta(
             .balance(&event.owner, &event.token_address)
             .cloned()
             .ok_or_else(|| invalid("EXTERNAL_WALLET_BASELINE_MISSING:BALANCE"))?;
-        let balance = current.balance + delta;
-        if balance < BigInt::from(0) {
-            return Err(invalid("EXTERNAL_WALLET_BALANCE_UNDERFLOW"));
-        }
+        let raw_balance = current.balance + delta;
+        // Negative deltas without an observed inbound deposit (e.g. WETH9 wrap/burn)
+        // clamp to 0 while preserving the baseline row so consecutive transfers in
+        // the same block range never fail with EXTERNAL_WALLET_BASELINE_MISSING.
+        let balance = if raw_balance < BigInt::from(0) {
+            BigInt::from(0)
+        } else {
+            raw_balance
+        };
         let token_id = event
             .token_id
             .map(|value| {
@@ -1004,11 +1026,14 @@ fn apply_wallet_delta(
 
 fn apply_wallet_event(
     state: &mut EntityStateSlice,
+    authority: Option<&crate::EntityFrameAuthority>,
     event: &JurisdictionEvent,
 ) -> Result<(), EntityKernelError> {
     match event {
         JurisdictionEvent::ExternalWalletSnapshot(event) => apply_wallet_snapshot(state, event),
-        JurisdictionEvent::ExternalWalletDelta(event) => apply_wallet_delta(state, event),
+        JurisdictionEvent::ExternalWalletDelta(event) => {
+            apply_wallet_delta(state, authority, event)
+        }
         _ => Err(invalid("EXTERNAL_WALLET_EVENT_KIND")),
     }
 }
@@ -1204,7 +1229,7 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
                 }
                 JurisdictionEvent::ExternalWalletSnapshot(_)
                 | JurisdictionEvent::ExternalWalletDelta(_) => {
-                    apply_wallet_event(state, &event)?;
+                    apply_wallet_event(state, authority, &event)?;
                     let (wallet_owner, kind) = match &event {
                         JurisdictionEvent::ExternalWalletSnapshot(value) => {
                             (prefixed_hex(&value.owner), "snapshot")

@@ -121,6 +121,13 @@ const contextAt = (
   const domain = hopAccountDomains[hopIndex - 1];
   if (!fromEntityId || !toEntityId) throw new Error(`Missing Entity hop for index ${hopIndex}`);
   if (!domain) throw new Error(`Missing Account domain for hop ${hopIndex}`);
+  const timelock =
+    binding.timelock - BigInt(hopIndex - 1) * BigInt(resolveHtlcTimingProfile(binding.chainId).minTimelockDeltaMs);
+  const revealBeforeHeight =
+    binding.revealBeforeHeight - (hopIndex - 1) * paymentRevealHeightDeltaBlocks(binding.blockTimeMs, binding.chainId);
+  if (timelock <= 0n || !Number.isSafeInteger(revealBeforeHeight) || revealBeforeHeight <= 0) {
+    throw new Error('HTLC_ENVELOPE_BINDING_DEADLINE_INVALID');
+  }
   return {
     fromEntityId,
     toEntityId,
@@ -128,9 +135,8 @@ const contextAt = (
     hashlock: binding.hashlock,
     tokenId: binding.tokenId,
     amount: inboundAmountAt(route, hopIndex, binding.senderLockAmount, hopForwardAmounts),
-    timelock: binding.timelock - BigInt(hopIndex - 1) * BigInt(resolveHtlcTimingProfile(binding.chainId).minTimelockDeltaMs),
-    revealBeforeHeight: binding.revealBeforeHeight
-      - (hopIndex - 1) * paymentRevealHeightDeltaBlocks(binding.blockTimeMs, binding.chainId),
+    timelock,
+    revealBeforeHeight,
   };
 };
 
@@ -213,11 +219,19 @@ export async function createOnionEnvelopes(
   // intermediary can learn it before the recipient proposes the downstream
   // Account resolution; upstream propagation begins only after that resolution
   // is durably committed.
-  const finalRecipient = route[route.length - 1];
+  const normalizedPublicKeys = new Map<string, string>();
+  for (const [key, value] of entityEncryptionPublicKeys) {
+    normalizedPublicKeys.set(key.toLowerCase(), value);
+  }
+  const normalizedForwardAmounts = new Map<string, bigint>();
+  for (const [key, value] of hopForwardAmounts) {
+    normalizedForwardAmounts.set(key.toLowerCase(), value);
+  }
+  const finalRecipient = normalizedRoute[normalizedRoute.length - 1];
   if (!finalRecipient) {
     throw new Error('Route must have at least one recipient');
   }
-  const finalPublicKey = entityEncryptionPublicKeys.get(finalRecipient);
+  const finalPublicKey = normalizedPublicKeys.get(finalRecipient);
   if (!finalPublicKey) {
     throw new Error(`Missing Entity encryption key for final recipient ${finalRecipient}`);
   }
@@ -230,8 +244,10 @@ export async function createOnionEnvelopes(
   let encryptedBlob = encryptOpaqueHtlcBytes(
     finalPayload,
     finalPublicKey,
-    computeHtlcEnvelopeContextHash(contextAt(route, route.length - 1, binding, hopForwardAmounts, hopAccountDomains)),
-    ephemeralPrivateKeyAt(route.length - 1),
+    computeHtlcEnvelopeContextHash(
+      contextAt(normalizedRoute, normalizedRoute.length - 1, binding, normalizedForwardAmounts, hopAccountDomains),
+    ),
+    ephemeralPrivateKeyAt(normalizedRoute.length - 1),
   );
 
   // Step 2: Wrap each hop's layer (from final backwards to first)
@@ -239,15 +255,15 @@ export async function createOnionEnvelopes(
   // Route [Alice, Hub1, Hub2, Bob]:
   // - i=2 (Hub2): encrypt {nextHop: Bob, innerEnvelope: <enc for Bob>} FOR Hub2
   // - i=1 (Hub1): encrypt {nextHop: Hub2, innerEnvelope: <enc for Hub2>} FOR Hub1
-  for (let i = route.length - 2; i >= 1; i--) {
-    const currentHop = route[i];
-    const nextHop = route[i + 1];
+  for (let i = normalizedRoute.length - 2; i >= 1; i--) {
+    const currentHop = normalizedRoute[i];
+    const nextHop = normalizedRoute[i + 1];
 
     if (!currentHop || !nextHop) {
       throw new Error(`Invalid route segment at index ${i}`);
     }
 
-    const forwardAmount = hopForwardAmounts.get(currentHop);
+    const forwardAmount = normalizedForwardAmounts.get(currentHop);
     if (forwardAmount === undefined) {
       throw new Error(`Missing forward amount for route hop ${currentHop}`);
     }
@@ -257,14 +273,16 @@ export async function createOnionEnvelopes(
       forwardAmount: forwardAmount.toString(),
     });
 
-    const currentHopPublicKey = entityEncryptionPublicKeys.get(currentHop);
+    const currentHopPublicKey = normalizedPublicKeys.get(currentHop);
     if (!currentHopPublicKey) {
       throw new Error(`Missing Entity encryption key for hop ${currentHop}`);
     }
     encryptedBlob = encryptOpaqueHtlcBytes(
       layerPayload,
       currentHopPublicKey,
-      computeHtlcEnvelopeContextHash(contextAt(route, i, binding, hopForwardAmounts, hopAccountDomains)),
+      computeHtlcEnvelopeContextHash(
+        contextAt(normalizedRoute, i, binding, normalizedForwardAmounts, hopAccountDomains),
+      ),
       ephemeralPrivateKeyAt(i),
     );
   }

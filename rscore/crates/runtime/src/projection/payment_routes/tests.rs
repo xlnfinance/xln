@@ -10,6 +10,7 @@ fn four_hop_exact_capacity_fee_inversion_and_funding_boundary() {
             capacity: a(25_000_075),
             base: a(0),
             ppm: 1,
+            to_is_hub: true,
         },
         Edge {
             from: "h1".into(),
@@ -17,6 +18,7 @@ fn four_hop_exact_capacity_fee_inversion_and_funding_boundary() {
             capacity: a(25_000_050),
             base: a(0),
             ppm: 1,
+            to_is_hub: true,
         },
         Edge {
             from: "h2".into(),
@@ -24,6 +26,7 @@ fn four_hop_exact_capacity_fee_inversion_and_funding_boundary() {
             capacity: a(25_000_025),
             base: a(0),
             ppm: 1,
+            to_is_hub: true,
         },
         Edge {
             from: "h3".into(),
@@ -31,6 +34,7 @@ fn four_hop_exact_capacity_fee_inversion_and_funding_boundary() {
             capacity: a(25_000_000),
             base: a(0),
             ppm: 1,
+            to_is_hub: true,
         },
     ];
     let routes = search(&edges, "s", "t", &a(25_000_000), None).unwrap();
@@ -76,6 +80,7 @@ fn fee_order_stable_and_big_integer_precision() {
         capacity: &amount * 10,
         base: base.into(),
         ppm: 0,
+        to_is_hub: true,
     };
     let edges = vec![
         edge("s", "a", 0),

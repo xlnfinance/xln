@@ -444,7 +444,7 @@ describe('external wallet observed state', () => {
     ).rejects.toThrow('EXTERNAL_WALLET_BASELINE_MISSING:balance');
   });
 
-  test('drops cached token balance on negative delta underflow and prunes retired signers', () => {
+  test('clamps cached token balance to 0n on negative delta underflow and prunes retired signers', () => {
     const activeSigner = `0x${'11'.repeat(20)}`;
     const retiredSigner = `0x${'22'.repeat(20)}`;
     const entityId = generateLazyEntityId([activeSigner], 1n).toLowerCase();
@@ -478,6 +478,13 @@ describe('external wallet observed state', () => {
       },
     };
     expect(() => applySignerEntityExternalWalletDelta(state, underflowDelta, 44, `0x${'dd'.repeat(32)}`)).not.toThrow();
-    expect(state.externalWallet.balances.get(activeSigner)?.has(TOKEN)).toBe(false);
+    expect(state.externalWallet.balances.get(activeSigner)?.get(TOKEN)?.balance).toBe(0n);
+    const secondUnderflowDelta: Extract<JurisdictionEvent, { type: 'ExternalWalletDelta' }> = {
+      ...underflowDelta,
+      transactionHash: `0x${'ee'.repeat(32)}`,
+      data: { ...underflowDelta.data, balanceDelta: '-5' },
+    };
+    expect(() => applySignerEntityExternalWalletDelta(state, secondUnderflowDelta, 44, `0x${'ee'.repeat(32)}`)).not.toThrow();
+    expect(state.externalWallet.balances.get(activeSigner)?.get(TOKEN)?.balance).toBe(0n);
   });
 });

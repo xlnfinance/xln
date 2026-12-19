@@ -76,6 +76,14 @@ impl CanonicalNumber {
         &self.0
     }
 
+    pub fn is_safe_integer(&self) -> bool {
+        let maximum = JS_MAX_SAFE_INTEGER as i64;
+        self.0
+            .parse::<i64>()
+            .ok()
+            .is_some_and(|n| (-maximum..=maximum).contains(&n) && n.to_string() == self.0.as_ref())
+    }
+
     /// Exact Rust twin of JavaScript `BigInt(Math.floor(value))` for a finite
     /// non-negative number: extracts the IEEE-754 binary64 integer from
     /// `value.floor().to_bits()` (`1e+23` -> `99999999999999991611392`, matching
@@ -149,6 +157,8 @@ impl CanonicalValue {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ValueEncodingError {
+    #[error("ACCOUNT_STATE_RLP_NON_SAFE_INTEGER:{0}")]
+    NonSafeInteger(String),
     #[error("ACCOUNT_STATE_RLP_DUPLICATE_OBJECT_KEY:{0}")]
     DuplicateObjectKey(String),
     #[error("ACCOUNT_STATE_RLP_DUPLICATE_MAP_KEY")]
@@ -179,6 +189,9 @@ fn cmp_utf16(left: &str, right: &str) -> Ordering {
 }
 
 fn encode_number(value: &CanonicalNumber) -> Result<Vec<u8>, ValueEncodingError> {
+    if !value.is_safe_integer() {
+        return Err(ValueEncodingError::NonSafeInteger(value.as_str().into()));
+    }
     Ok(scalar("number", &[text(value.as_str())?])?)
 }
 
@@ -258,9 +271,14 @@ pub fn write_account_state_value(
         CanonicalValue::Bool(flag) => write_scalar(writer, "bool", |writer| {
             Ok(writer.push_payload(&[u8::from(*flag)])?)
         }),
-        CanonicalValue::Number(number) => write_scalar(writer, "number", |writer| {
-            Ok(writer.push_payload(number.as_str().as_bytes())?)
-        }),
+        CanonicalValue::Number(number) => {
+            if !number.is_safe_integer() {
+                return Err(ValueEncodingError::NonSafeInteger(number.as_str().into()));
+            }
+            write_scalar(writer, "number", |writer| {
+                Ok(writer.push_payload(number.as_str().as_bytes())?)
+            })
+        }
         CanonicalValue::BigInt(value) => {
             let (sign, magnitude) = magnitude_bytes(value);
             write_scalar(writer, "bigint", |writer| {
@@ -404,7 +422,7 @@ mod tests {
             (CanonicalValue::Bool(true), "c684626f6f6c01"),
             (number("0"), "c8866e756d62657230"),
             (number("42"), "ca866e756d626572823432"),
-            (number("-3.5"), "cc866e756d626572842d332e35"),
+            (number("-42"), "cb866e756d626572832d3432"),
             (CanonicalValue::BigInt(0.into()), "c986626967696e740000"),
             (
                 CanonicalValue::BigInt((-255).into()),
@@ -415,6 +433,10 @@ mod tests {
         for (value, expected) in vectors {
             assert_eq!(encoded_hex(value), expected);
         }
+        assert!(matches!(
+            encode_account_state_value(&number("-3.5")),
+            Err(ValueEncodingError::NonSafeInteger(text)) if text == "-3.5"
+        ));
     }
 
     #[test]

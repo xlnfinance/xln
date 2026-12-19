@@ -92,6 +92,7 @@ export async function handleHtlcPayment(
     entityTx,
     infraContext,
     hashlock => bookIntentSlot.hasPaybookEntry(entityState, hashlock),
+    accountId => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [],
   );
   const trace = (message: string, fields: Record<string, unknown> = {}): void => {
     if (env.quietRuntimeLogs !== true) htlcLog.debug(message, fields);

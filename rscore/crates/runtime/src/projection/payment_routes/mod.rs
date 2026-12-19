@@ -10,6 +10,7 @@ pub struct Edge {
     pub capacity: BigInt,
     pub base: BigInt,
     pub ppm: u32,
+    pub to_is_hub: bool,
 }
 #[derive(Clone)]
 pub struct Route {
@@ -68,6 +69,25 @@ fn build(edges: &[Edge], path: Vec<String>, amount: &BigInt) -> Result<Route, St
         probability,
     })
 }
+fn route_min_slack(edges: &[Edge], route: &Route, funding: Option<&str>) -> Option<Option<BigInt>> {
+    let mut min_slack: Option<BigInt> = None;
+    for (i, pair) in route.path.windows(2).enumerate() {
+        let e = edge(edges, &pair[0], &pair[1])?;
+        if i == 0 && funding.is_some() {
+            continue;
+        }
+        if route.amounts[i] > e.capacity {
+            return None;
+        }
+        let slack = &e.capacity - &route.amounts[i];
+        min_slack = Some(match min_slack {
+            Some(current) => current.min(slack),
+            None => slack,
+        });
+    }
+    Some(min_slack)
+}
+
 pub fn search(
     edges: &[Edge],
     source: &str,
@@ -75,31 +95,63 @@ pub fn search(
     amount: &BigInt,
     funding: Option<&str>,
 ) -> Result<Vec<Route>, String> {
-    if source == target {
-        return Ok(Vec::new());
-    }
-    let mut queue = vec![(BigInt::from(0), vec![source.to_owned()])];
+    const MAX_HOPS: usize = 100;
+    const HOP_TIE_BREAKER_SCALE: u64 = 1_024;
+    const MAX_DOMINATED_PER_NODE: usize = 2;
+    let is_self_route = source == target;
+    let mut queue: Vec<(BigInt, BigInt, Vec<String>)> =
+        vec![(BigInt::from(0), BigInt::from(0), vec![source.to_owned()])];
+    let mut frontier: std::collections::BTreeMap<String, Vec<(BigInt, Option<BigInt>)>> =
+        std::collections::BTreeMap::new();
     let mut routes = Vec::new();
     for _ in 0..4096 {
         if queue.is_empty() || routes.len() >= 100 {
             break;
         }
         queue.sort_by(|a, b| a.0.cmp(&b.0)); // Stable tie order matches TS Array.sort.
-        let (_, path) = queue.remove(0);
-        let current = path.last().ok_or("E_INTERNAL:ROUTE_PATH_EMPTY")?;
-        if current == target {
+        let (_, total_fee, path) = queue.remove(0);
+        let current = path.last().ok_or("E_INTERNAL:ROUTE_PATH_EMPTY")?.clone();
+        if current == target && path.len() > 1 {
             let route = build(edges, path, amount)?;
-            if route.path.windows(2).enumerate().all(|(i, pair)| {
-                (i == 0 && funding.is_some())
-                    || edge(edges, &pair[0], &pair[1])
-                        .is_some_and(|e| route.amounts[i] <= e.capacity)
-            }) {
+            if route_min_slack(edges, &route, funding).is_some() {
                 routes.push(route);
             }
             continue;
         }
-        for e in edges.iter().filter(|e| &e.from == current) {
-            if (current == source && funding.is_some_and(|f| e.to != f)) || path.contains(&e.to) {
+        if path.len() > MAX_HOPS {
+            continue;
+        }
+        if path.len() > 1 {
+            let prefix = build(edges, path.clone(), amount)?;
+            let Some(min_slack) = route_min_slack(edges, &prefix, funding) else {
+                continue;
+            };
+            let existing = frontier.entry(current.clone()).or_default();
+            let dominated = existing
+                .iter()
+                .filter(|(seen_fee, seen_slack)| {
+                    let slack_dominates = match (seen_slack, &min_slack) {
+                        (None, _) => true,
+                        (Some(s), Some(m)) => s >= m,
+                        (Some(_), None) => false,
+                    };
+                    seen_fee <= &total_fee && slack_dominates
+                })
+                .count();
+            if dominated >= MAX_DOMINATED_PER_NODE {
+                continue;
+            }
+            existing.push((total_fee, min_slack));
+        }
+        for e in edges.iter().filter(|e| e.from == current) {
+            if current == source && funding.is_some_and(|f| e.to != f) {
+                continue;
+            }
+            if e.to != target && !e.to_is_hub {
+                continue;
+            }
+            let closes_self_route = is_self_route && e.to == target && path.len() >= 3;
+            if path.contains(&e.to) && !closes_self_route {
                 continue;
             }
             if !(current == source && funding.is_some()) && *amount > e.capacity {
@@ -108,10 +160,20 @@ pub fn search(
             let mut next = path.clone();
             next.push(e.to.clone());
             let quote = build(edges, next.clone(), amount)?;
-            queue.push((&quote.total - amount, next));
+            if route_min_slack(edges, &quote, funding).is_none() {
+                continue;
+            }
+            let fee = &quote.total - amount;
+            let hops = (next.len() - 1) as u64;
+            let score = &fee * BigInt::from(HOP_TIE_BREAKER_SCALE) + BigInt::from(hops);
+            queue.push((score, fee, next));
         }
     }
-    routes.sort_by(|a, b| a.total.cmp(&b.total));
+    routes.sort_by(|a, b| {
+        a.total
+            .cmp(&b.total)
+            .then_with(|| a.path.len().cmp(&b.path.len()))
+    });
     Ok(routes)
 }
 

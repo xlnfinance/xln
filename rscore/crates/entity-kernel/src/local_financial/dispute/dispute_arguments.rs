@@ -14,6 +14,7 @@ use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 /// `J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes`.
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
+const MAX_CLAUSE_SECRETS: usize = 64;
 
 type Secret = [u8; 32];
 /// `(give, want)` of `ClauseEvaluator.SwapFill`.
@@ -145,56 +146,40 @@ fn known_secrets(
     Ok(secrets)
 }
 
-/// What this Entity could reveal from its committed Paybook.
-pub(super) fn committed_secrets(
+fn build_own_arguments(
     state: &EntityStateSlice,
-    dispute: &ResidentAccountDisputeView,
-    counterparty: &str,
-) -> Result<Vec<Secret>, EntityKernelError> {
-    known_secrets(
-        state,
-        &PaybookChanges::default(),
-        &dispute.payment_hashlocks,
-        counterparty,
-    )
-}
-
-/// This Entity's arguments for its committed ProofBody: fills of the offers
-/// the peer made, and the preimages this Entity knows.
-pub(super) fn own_arguments(
-    state: &EntityStateSlice,
-    dispute: &ResidentAccountDisputeView,
+    owner_is_left: bool,
+    swap_offers: &[xln_rscore_engine::SwapOfferSnapshot],
+    swap_fills: &BTreeMap<String, (BigInt, BigInt)>,
+    payment_hashlocks: &[String],
+    proof: &xln_rscore_engine::DisputeProofBody,
     counterparty: &str,
 ) -> Result<Vec<u8>, EntityKernelError> {
     let word = |value: &BigInt| {
         crate::j_batch::nonnegative_u256(value, "swapFill")
             .map_err(|error| invalid(error.to_string()))
     };
-    let mut offers = dispute
-        .swap_offers
+    let mut offers = swap_offers
         .iter()
-        .filter(|offer| {
-            offer.cross_jurisdiction.is_none() && offer.maker_is_left != dispute.owner_is_left
-        })
+        .filter(|offer| offer.cross_jurisdiction.is_none() && offer.maker_is_left != owner_is_left)
         .collect::<Vec<_>>();
     offers.sort_by(|left, right| left.offer_id.cmp(&right.offer_id));
     let fills = offers
         .iter()
-        .map(
-            |offer| match dispute.pending_swap_fills.get(&offer.offer_id) {
-                Some((give, want)) => Ok((word(give)?, word(want)?)),
-                None => Ok(SwapFill::default()),
-            },
-        )
+        .map(|offer| match swap_fills.get(&offer.offer_id) {
+            Some((give, want)) => Ok((word(give)?, word(want)?)),
+            None => Ok(SwapFill::default()),
+        })
         .collect::<Result<Vec<_>, EntityKernelError>>()?;
-    let secrets = committed_secrets(state, dispute, counterparty)?;
+    let secrets = known_secrets(
+        state,
+        &PaybookChanges::default(),
+        payment_hashlocks,
+        counterparty,
+    )?;
     if secrets.is_empty() && fills.iter().all(|fill| *fill == SwapFill::default()) {
         return Ok(Vec::new());
     }
-    let proof = dispute
-        .proof_body
-        .as_ref()
-        .map_err(|error| invalid(error.to_string()))?;
     let mut rest = fills.as_slice();
     let mut clauses = Vec::new();
     // Solidity restarts its swap index in every clause, so each clause gets
@@ -208,7 +193,7 @@ pub(super) fn own_arguments(
             continue;
         }
         let (own, tail) = rest
-            .split_at_checked(if dispute.owner_is_left { left } else { right })
+            .split_at_checked(if owner_is_left { left } else { right })
             .ok_or_else(|| invalid("DISPUTE_ARGUMENT_SWAP_COUNT_MISMATCH"))?;
         rest = tail;
         clauses.push(Token::Bytes(argument_tuple(own, &secrets)));
@@ -223,6 +208,71 @@ pub(super) fn own_arguments(
         return Ok(Vec::new());
     }
     Ok(sanitized(ethabi::encode(&[Token::Array(clauses)])))
+}
+
+/// This Entity's arguments for its committed ProofBody: fills of the offers
+/// the peer made, and the preimages this Entity knows.
+pub(super) fn own_arguments(
+    state: &EntityStateSlice,
+    dispute: &ResidentAccountDisputeView,
+    counterparty: &str,
+) -> Result<Vec<u8>, EntityKernelError> {
+    let proof = dispute
+        .proof_body
+        .as_ref()
+        .map_err(|error| invalid(error.to_string()))?;
+    build_own_arguments(
+        state,
+        dispute.owner_is_left,
+        &dispute.swap_offers,
+        &dispute.pending_swap_fills,
+        &dispute.payment_hashlocks,
+        proof,
+        counterparty,
+    )
+}
+
+/// Starter-side arguments & commitment for our unACKed `pendingFrame` branch (H1).
+pub(super) fn own_pending_arguments(
+    state: &EntityStateSlice,
+    dispute: &ResidentAccountDisputeView,
+    counterparty: &str,
+) -> Result<(Vec<u8>, [u8; 32]), EntityKernelError> {
+    let (Some(pending), Some(post_pending)) = (
+        dispute.pending_dispute.as_ref(),
+        dispute.post_pending.as_ref(),
+    ) else {
+        return Ok((Vec::new(), [0_u8; 32]));
+    };
+    let Ok(proof) = post_pending.proof_body.as_ref() else {
+        return Ok((Vec::new(), [0_u8; 32]));
+    };
+    let Ok(body) = crate::j_batch::proof_body_from_engine(proof.clone()) else {
+        return Ok((Vec::new(), [0_u8; 32]));
+    };
+    if !matches!(crate::j_batch::proof_body_hash(&body), Ok(hash) if hash == pending.proof_body_hash)
+    {
+        return Ok((Vec::new(), [0_u8; 32]));
+    }
+    let counter_args = build_own_arguments(
+        state,
+        dispute.owner_is_left,
+        &post_pending.swap_offers,
+        &post_pending.mempool_swap_fills,
+        &post_pending.payment_hashlocks,
+        proof,
+        counterparty,
+    )?;
+    if counter_args.is_empty() {
+        return Ok((Vec::new(), [0_u8; 32]));
+    }
+    let commitment: [u8; 32] = Keccak256::digest(ethabi::encode(&[
+        Token::Uint(U256::from(pending.nonce)),
+        Token::Bool(pending.proposer_is_left),
+        Token::FixedBytes(pending.proof_body_hash.to_vec()),
+    ]))
+    .into();
+    Ok((counter_args, commitment))
 }
 
 /// Preimages that the submitter's arguments reveal in the ClauseEvaluator
@@ -266,15 +316,21 @@ pub(crate) fn refresh_dispute_secret_arguments(
 ) -> Result<Vec<u8>, EntityKernelError> {
     let previous = decode_list(existing, clause_list_param())?;
     let mut changed = false;
-    let mut clauses = Vec::new();
-    for (index, clause) in body.transformers.iter().enumerate() {
+    let mut clauses = Vec::with_capacity(body.transformers.len());
+    for index in 0..body.transformers.len() {
         let original = match previous.get(index) {
             Some(Token::Bytes(bytes)) => bytes.clone(),
             None => Vec::new(),
             _ => return Err(invalid("DISPUTE_ARGUMENT_BYTES")),
         };
+        clauses.push(Token::Bytes(original));
+    }
+    for (index, clause) in body.transformers.iter().enumerate() {
+        let original = match clauses.get(index) {
+            Some(Token::Bytes(bytes)) => bytes.clone(),
+            _ => Vec::new(),
+        };
         if clause.transformer_address != clause_evaluator {
-            clauses.push(Token::Bytes(original));
             continue;
         }
         let batch = decode_list(&clause.encoded_batch, crate::cross_j::delta_batch_param())?;
@@ -295,18 +351,29 @@ pub(crate) fn refresh_dispute_secret_arguments(
             .collect::<Result<Vec<_>, _>>()?;
         let known = known_secrets(state, paybook, &hashlocks, counterparty)?;
         if known.is_empty() {
-            clauses.push(Token::Bytes(original));
             continue;
         }
-        let (fills, previous_secrets) = decode_arguments(&original)?;
-        let mut secrets = Vec::new();
-        for secret in previous_secrets.into_iter().chain(known) {
-            if !secrets.contains(&secret) {
-                secrets.push(secret);
+        let (fills, mut secrets) = decode_arguments(&original)?;
+        let mut clause_changed = false;
+        for secret in known {
+            if secrets.contains(&secret) || secrets.len() >= MAX_CLAUSE_SECRETS {
+                continue;
             }
+            let mut trial_secrets = secrets.clone();
+            trial_secrets.push(secret);
+            let encoded_clause = argument_tuple(&fills, &trial_secrets);
+            let mut trial_clauses = clauses.clone();
+            trial_clauses[index] = Token::Bytes(encoded_clause.clone());
+            if ethabi::encode(&[Token::Array(trial_clauses)]).len() > MAX_ARGUMENT_BYTES {
+                break;
+            }
+            secrets.push(secret);
+            clauses[index] = Token::Bytes(encoded_clause);
+            clause_changed = true;
         }
-        clauses.push(Token::Bytes(argument_tuple(&fills, &secrets)));
-        changed = true;
+        if clause_changed {
+            changed = true;
+        }
     }
     Ok(if changed {
         let refreshed = sanitized(ethabi::encode(&[Token::Array(clauses)]));
@@ -327,16 +394,23 @@ pub(crate) fn started_exit_swap_arguments(
     body: &ProofBody,
     view: &ResidentAccountDisputeView,
     clause_evaluator: [u8; 20],
+    own_pending_selected: bool,
 ) -> Result<Vec<u8>, EntityKernelError> {
-    if view.pending_swap_fills.is_empty() {
+    let (offer_slice, fill_map) = match (own_pending_selected, view.post_pending.as_ref()) {
+        (true, Some(post_pending)) => (
+            post_pending.swap_offers.as_slice(),
+            &post_pending.mempool_swap_fills,
+        ),
+        _ => (view.swap_offers.as_slice(), &view.pending_swap_fills),
+    };
+    if fill_map.is_empty() {
         return Ok(Vec::new());
     }
     let word = |value: &BigInt| {
         crate::j_batch::nonnegative_u256(value, "swapFill")
             .map_err(|error| invalid(error.to_string()))
     };
-    let mut candidates = view
-        .swap_offers
+    let mut candidates = offer_slice
         .iter()
         .filter(|offer| {
             offer.cross_jurisdiction.is_none() && offer.maker_is_left != view.owner_is_left
@@ -408,7 +482,7 @@ pub(crate) fn started_exit_swap_arguments(
             });
             if let Some((pos, offer)) = matched {
                 used[pos] = true;
-                let fill = match view.pending_swap_fills.get(&offer.offer_id) {
+                let fill = match fill_map.get(&offer.offer_id) {
                     Some((give, want)) => (word(give)?, word(want)?),
                     None => SwapFill::default(),
                 };

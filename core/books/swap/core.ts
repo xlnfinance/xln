@@ -492,6 +492,8 @@ export function applyCommand(
       mutable.nextSeq += 1;
       events.push({ type: 'ACK', orderId, ownerId });
       bumpHash(mutable, 1, priceTicks, resting);
+    } else if (matched.remaining === qtyLots && !events.some(event => event.type === 'REJECT' && event.orderId === orderId)) {
+      events.push({ type: 'REJECT', orderId, ownerId, reason: 'no fill' });
     }
   // Maker cancellations do not resolve the unfilled IOC taker's hold.
   } else if (matched.remaining === qtyLots && !events.some(event => event.type === 'REJECT' && event.orderId === orderId)) {

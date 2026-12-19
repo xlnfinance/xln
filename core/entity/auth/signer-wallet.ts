@@ -147,23 +147,21 @@ export const applySignerEntityExternalWalletDelta = (
         `EXTERNAL_WALLET_BASELINE_MISSING:balance entity=${String(entityId).slice(0, 12)} owner=${normalizedOwner} token=${normalizedToken}`,
       );
     }
-    const nextBalance = current.balance + BigInt(balanceDelta);
-    if (nextBalance < 0n) {
-      // Negative deltas without an observed inbound deposit (e.g. WETH9 wrap/burn)
-      // drop the stale cached balance until the next snapshot rather than halting j_event consensus.
-      balancesByToken.delete(tokenKey);
-    } else {
-      const nextTokenId = typeof tokenId === 'number' && Number.isInteger(tokenId) && tokenId >= 0
-        ? tokenId
-        : current.tokenId;
-      balancesByToken.set(tokenKey, {
-        tokenAddress: normalizedToken,
-        ...(nextTokenId !== undefined ? { tokenId: nextTokenId } : {}),
-        balance: nextBalance,
-        jHeight,
-        transactionHash,
-      });
-    }
+    const rawNextBalance = current.balance + BigInt(balanceDelta);
+    // Negative deltas without an observed inbound deposit (e.g. WETH9 wrap/burn)
+    // clamp to 0n while preserving the baseline row so consecutive transfers in
+    // the same block range never fail with EXTERNAL_WALLET_BASELINE_MISSING.
+    const nextBalance = rawNextBalance < 0n ? 0n : rawNextBalance;
+    const nextTokenId = typeof tokenId === 'number' && Number.isInteger(tokenId) && tokenId >= 0
+      ? tokenId
+      : current.tokenId;
+    balancesByToken.set(tokenKey, {
+      tokenAddress: normalizedToken,
+      ...(nextTokenId !== undefined ? { tokenId: nextTokenId } : {}),
+      balance: nextBalance,
+      jHeight,
+      transactionHash,
+    });
   }
 
   if (allowance !== undefined || spender !== undefined) {

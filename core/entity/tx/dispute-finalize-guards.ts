@@ -201,6 +201,84 @@ export const releaseSubmittedDeposits = (env: EntityRuntimeContext, state: Entit
   }
 };
 
+type RefusedBatchPredicate = {
+  inDispute: (peer: string | undefined) => boolean;
+  settles: (peer: string | undefined, nonce: number) => boolean;
+  self: string;
+};
+
+const makeRefusedBatchPredicate = (state: EntityState): RefusedBatchPredicate => {
+  const self = state.entityId.toLowerCase();
+  const inDispute = (peer: string | undefined): boolean =>
+    peer !== undefined && state.accounts.get(peer)?.activeDispute !== undefined;
+  const settles = (peer: string | undefined, nonce: number): boolean =>
+    !inDispute(peer) && (peer === undefined || nonce > (state.accounts.get(peer)?.state.jNonce ?? 0));
+  return { inDispute, settles, self };
+};
+
+const dropRefusedOpsFromBatch = (
+  batch: JBatch,
+  state: EntityState,
+  pred: RefusedBatchPredicate,
+  droppedDeposits: Deposits,
+): number => {
+  const expiredCounters = scrubExpiredCounterDisputes(batch, state);
+  const { collateralToReserve, settlements, reserveToCollateral } = batch;
+  batch.collateralToReserve = collateralToReserve.filter(op => pred.settles(op.counterparty.toLowerCase(), op.nonce));
+  batch.settlements = settlements.filter(op => pred.settles(peerOfSelf(pred.self, op.leftEntity, op.rightEntity), op.nonce));
+  batch.reserveToCollateral = filterDeposits(reserveToCollateral, (op, pair) => {
+    const refused = pred.inDispute(peerOfSelf(pred.self, op.receivingEntity, pair.entity));
+    if (refused) droppedDeposits.push({ ...op, pairs: [pair] });
+    return !refused;
+  });
+  return expiredCounters
+    + collateralToReserve.length - batch.collateralToReserve.length
+    + settlements.length - batch.settlements.length;
+};
+
+/** Pure check: true when a non-quarantined sentBatch holds any op the chain now refuses. */
+export const hasRefusedSentBatchOps = (
+  state: EntityState,
+  jBatchState: EntityState['jBatchState'],
+): boolean => {
+  const sent = jBatchState?.sentBatch;
+  if (!sent || sent.terminalFailure) return false;
+  const pred = makeRefusedBatchPredicate(state);
+  const nowSec = Math.floor(state.timestamp / 1000);
+  if (sent.batch.counterDisputes.some(op => {
+    const timeout = state.accounts.get(op.counterentity.toLowerCase())?.activeDispute?.disputeTimeout;
+    return timeout !== undefined && nowSec >= timeout;
+  })) return true;
+  if (sent.batch.collateralToReserve.some(op => !pred.settles(op.counterparty.toLowerCase(), op.nonce))) return true;
+  if (sent.batch.settlements.some(op => !pred.settles(peerOfSelf(pred.self, op.leftEntity, op.rightEntity), op.nonce))) return true;
+  return sent.batch.reserveToCollateral.some(op =>
+    op.pairs.some(pair => pred.inDispute(peerOfSelf(pred.self, op.receivingEntity, pair.entity))));
+};
+
+/**
+ * Supersede an in-flight sentBatch if any op inside it is now refused by the chain
+ * (expired counterDispute, disputed account deposit/settlement, or consumed settlement nonce).
+ * Leaves healthy sentBatches and quarantined terminalFailure batches untouched.
+ */
+export const scrubRefusedSentBatch = (
+  env: EntityRuntimeContext,
+  state: EntityState,
+  jBatchState: NonNullable<EntityState['jBatchState']>,
+): number => {
+  const sent = jBatchState.sentBatch;
+  if (!sent || sent.terminalFailure) return 0;
+  const pred = makeRefusedBatchPredicate(state);
+  const droppedDeposits: Deposits = [];
+  const remainingBatch = cloneJBatch(sent.batch);
+  const droppedNonDeposits = dropRefusedOpsFromBatch(remainingBatch, state, pred, droppedDeposits);
+  const dropped = droppedNonDeposits + droppedDeposits.length;
+  if (dropped === 0) return 0;
+  supersedeSentBatch(jBatchState, remainingBatch);
+  releaseSubmittedDeposits(env, state, droppedDeposits);
+  addMessage(state, `❌ ${dropped} queued on-chain operation(s) dropped: the chain refuses them now`);
+  return dropped;
+};
+
 /**
  * Take out of every waiting batch what the chain refuses by now. One such operation reverts all that travels with it,
  * on every retry, and a peer can cause it at will: from T an answer is late, an open dispute refuses deposits and
@@ -211,36 +289,12 @@ export const dropRefusedOps = (
   state: EntityState,
   jBatchState: NonNullable<EntityState['jBatchState']>,
 ): void => {
-  const self = state.entityId.toLowerCase();
-  const inDispute = (peer: string | undefined): boolean =>
-    peer !== undefined && state.accounts.get(peer)?.activeDispute !== undefined;
-  const settles = (peer: string | undefined, nonce: number): boolean =>
-    !inDispute(peer) && (peer === undefined || nonce > (state.accounts.get(peer)?.state.jNonce ?? 0));
+  const pred = makeRefusedBatchPredicate(state);
   const droppedDeposits: Deposits = [];
-  const drop = (batch: JBatch): number => {
-    const expiredCounters = scrubExpiredCounterDisputes(batch, state);
-    const { collateralToReserve, settlements, reserveToCollateral } = batch;
-    batch.collateralToReserve = collateralToReserve.filter(op => settles(op.counterparty.toLowerCase(), op.nonce));
-    batch.settlements = settlements.filter(op => settles(peerOfSelf(self, op.leftEntity, op.rightEntity), op.nonce));
-    batch.reserveToCollateral = filterDeposits(reserveToCollateral, (op, pair) => {
-      const refused = inDispute(peerOfSelf(self, op.receivingEntity, pair.entity));
-      if (refused) droppedDeposits.push({ ...op, pairs: [pair] });
-      return !refused;
-    });
-    return expiredCounters
-      + collateralToReserve.length - batch.collateralToReserve.length
-      + settlements.length - batch.settlements.length;
-  };
+  const drop = (batch: JBatch): number => dropRefusedOpsFromBatch(batch, state, pred, droppedDeposits);
   let dropped = drop(jBatchState.batch) + editRecoveryBatches(jBatchState, drop);
-  if (jBatchState.sentBatch) {
-    const remainingBatch = cloneJBatch(jBatchState.sentBatch.batch);
-    const expiredSent = scrubExpiredCounterDisputes(remainingBatch, state);
-    if (expiredSent > 0) {
-      dropped += expiredSent + drop(remainingBatch);
-      supersedeSentBatch(jBatchState, remainingBatch);
-    }
-  }
   dropped += droppedDeposits.length;
   releaseSubmittedDeposits(env, state, droppedDeposits);
   if (dropped > 0) addMessage(state, `❌ ${dropped} queued on-chain operation(s) dropped: the chain refuses them now`);
+  scrubRefusedSentBatch(env, state, jBatchState);
 };

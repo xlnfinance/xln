@@ -1,4 +1,7 @@
 import type { EntityState } from '../../../types';
+import type { EntityRuntimeContext } from '../../../runtime-context';
+import { entityTreasuryAddress } from '../../../factory';
+import { toEntityId } from '../../../../protocol/identity';
 import {
   cloneJBatch,
   createEmptyBatch,
@@ -6,6 +9,7 @@ import {
   simulateDraftBatchReserveAvailability,
   type DraftBatchReserveIssue,
   type JBatch,
+  type LockedOwnControlConfig,
 } from '../../../../jurisdiction/machine/batch';
 
 type ReserveCandidate =
@@ -65,9 +69,38 @@ function appendCandidate(batch: JBatch, candidate: ReserveCandidate): number {
   return operations.length - 1;
 }
 
+const resolveLockedOwnControl = (
+  state: EntityState,
+  env?: EntityRuntimeContext,
+): LockedOwnControlConfig | undefined => {
+  const jurisdictionName = state.config.jurisdiction?.name;
+  const jReplica = jurisdictionName ? env?.state?.jReplicas?.get(jurisdictionName) : undefined;
+  const entityRegistry = jReplica?.contracts?.entityRegistry?.toLowerCase();
+  const registry = jReplica?.tokenRegistry;
+  if (!entityRegistry || !registry) return undefined;
+  const entityNum = BigInt(toEntityId(state.entityId));
+  if (entityNum <= 0n || (entityNum >> 255n) !== 0n) return undefined;
+  const tokenIds = new Set<number>();
+  for (const token of registry) {
+    if (
+      token.tokenType === 2
+      && token.address.toLowerCase() === entityRegistry
+      && token.externalTokenId !== undefined
+      && BigInt(token.externalTokenId) === entityNum
+    ) {
+      tokenIds.add(token.tokenId);
+    }
+  }
+  if (tokenIds.size === 0) return undefined;
+  return { tokenIds, treasuryEntityId: toEntityId(entityTreasuryAddress(entityNum)) };
+};
+
 // A new transfer can invalidate a different operation later in the batch.
 // Describe the simulated failure, including its own token and amount.
 export const describeReserveIssue = (issue: DraftBatchReserveIssue): string => {
+  if (issue.lockedControlReserve) {
+    return `❌ Locked own CONTROL reserve cannot leave Depository except to statutory treasury (token ${issue.tokenId}, ${issue.opType}[${issue.opIndex}])`;
+  }
   if (issue.unresolvedDebtIndex !== undefined) {
     return `❌ Settlement ${issue.opIndex} cannot forgive debt ${issue.unresolvedDebtIndex} for token ${issue.tokenId}`;
   }
@@ -79,6 +112,7 @@ export const describeReserveIssue = (issue: DraftBatchReserveIssue): string => {
 export function getReserveCandidateIssue(
   state: EntityState,
   candidate: ReserveCandidate,
+  env?: EntityRuntimeContext,
 ): DraftBatchReserveIssue | null {
   const batch = cloneJBatch(state.jBatchState?.batch ?? createEmptyBatch());
   const operationIndex = appendCandidate(batch, candidate);
@@ -88,6 +122,7 @@ export function getReserveCandidateIssue(
     batch,
     getOpenOutgoingDebtTotals(state.outDebtsByToken),
     state.outDebtsByToken,
+    resolveLockedOwnControl(state, env),
   );
   const candidateIssue = simulation.issues.find((issue) =>
     issue.opType === candidate.type && issue.opIndex === operationIndex

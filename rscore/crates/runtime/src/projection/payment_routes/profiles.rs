@@ -128,12 +128,15 @@ pub fn edges(
     funding: Option<&str>,
 ) -> Result<Vec<Edge>, String> {
     let mut edges = Vec::new();
-    let mut recorded = BTreeSet::new();
+    let mut direct_keys = BTreeSet::new();
+    let mut pending_mirrors = Vec::new();
+    let mut mirror_keys = BTreeSet::new();
     for profile in profiles {
         let from = profile["entityId"]
             .as_str()
             .ok_or_else(|| error("PROFILE_ID"))?;
-        let mut forward = Vec::new();
+        let from_is_hub = profile["metadata"]["isHub"] == true;
+        let mut seen_counterparties = BTreeSet::new();
         for row in profile["accounts"]
             .as_array()
             .ok_or_else(|| error("PROFILE_ACCOUNTS"))?
@@ -141,9 +144,13 @@ pub fn edges(
             let to = row["counterpartyId"]
                 .as_str()
                 .ok_or_else(|| error("PEER_ID"))?;
+            if !seen_counterparties.insert(to.to_ascii_lowercase()) {
+                continue;
+            }
             let Some(other) = profiles.iter().find(|p| p["entityId"] == to) else {
                 continue;
             };
+            let to_is_hub = other["metadata"]["isHub"] == true;
             let (out, inbound, bilateral) = match hub_link(profile, other, token) {
                 Err(_) => continue,
                 Ok(Some(link)) => (link.out, link.inbound, true),
@@ -158,36 +165,42 @@ pub fn edges(
                     )
                 }
             };
-            if !recorded.insert((from.to_owned(), to.to_owned())) && bilateral {
+            if !direct_keys.insert((from.to_owned(), to.to_owned())) {
                 continue;
             }
             let (ppm, base) = fee(profile, &out, &inbound)?;
             if out > BigInt::from(0) || (source == from && funding == Some(to)) {
-                forward.push(Edge {
+                edges.push(Edge {
                     from: from.into(),
                     to: to.into(),
                     capacity: out.clone(),
                     base,
                     ppm,
+                    to_is_hub,
                 });
             }
             if bilateral {
                 continue; // The peer's own signed row emits the other direction.
             }
-            if recorded.insert((to.to_owned(), from.to_owned()))
+            if mirror_keys.insert((to.to_owned(), from.to_owned()))
                 && (inbound > BigInt::from(0) || (source == to && funding == Some(from)))
             {
                 let (ppm, base) = fee(other, &inbound, &out)?;
-                edges.push(Edge {
+                pending_mirrors.push(Edge {
                     from: to.into(),
                     to: from.into(),
                     capacity: inbound,
                     base,
                     ppm,
+                    to_is_hub: from_is_hub,
                 });
             }
         }
-        edges.extend(forward);
+    }
+    for mirror in pending_mirrors {
+        if !direct_keys.contains(&(mirror.from.clone(), mirror.to.clone())) {
+            edges.push(mirror);
+        }
     }
     Ok(edges)
 }

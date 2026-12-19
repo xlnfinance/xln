@@ -12,7 +12,7 @@ use crate::j_batch::{
 use crate::swapbook::SameJOutputDelta;
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, LocalEntityOutput};
 
-use super::dispute_arguments::{own_arguments, sanitized};
+use super::dispute_arguments::{own_arguments, own_pending_arguments, sanitized};
 use super::types::{
     AccountEnvelopeMutation, DisputeStartEntityTx, LocalAccountFinancialView,
     PrepareDisputeEntityTx,
@@ -536,10 +536,8 @@ pub(super) fn start(
         Some(value) => sanitized(bytes(value, KIND, "STARTER_ARGUMENTS").unwrap_or_default()),
         None => own_arguments(state, dispute, counterparty)?,
     };
-    // Start with the peer's stored signed proof, as TS buildStarterArguments
-    // does. A newer local draft nonce is not evidence of a separately admitted
-    // counter branch and cannot authorize arguments reconstructed from current
-    // state. Binding it changed the Account envelope and J batch at WAL h474.
+    let (starter_counter_arguments, starter_counter_proof_commitment) =
+        own_pending_arguments(state, dispute, counterparty)?;
     let proof = InitialDisputeProof {
         counterentity: entity_word(counterparty, KIND)?,
         nonce: U256::from(stored.nonce),
@@ -549,8 +547,8 @@ pub(super) fn start(
         initial_proofbody: body,
         sig: hanko,
         starter_initial_arguments,
-        starter_counter_arguments: Vec::new(),
-        starter_counter_proof_commitment: ZERO_WORD,
+        starter_counter_arguments,
+        starter_counter_proof_commitment,
     };
     if !start_hanko_is_valid(
         state,

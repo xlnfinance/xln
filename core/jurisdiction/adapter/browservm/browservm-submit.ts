@@ -1,5 +1,5 @@
 import { toEntityId } from '../../../protocol/identity';
-import { hashTargetReveal } from '../../../protocol/htlc/target-reveal';
+import { hashHashLadderReveal } from '../../../protocol/htlc/target-reveal';
 
 import { compactHankoForChain } from '../../../hanko/short';
 import { batchOpCount, isBatchEmpty } from '../../machine/batch';
@@ -204,7 +204,7 @@ export const createBrowserVmSubmitTx =
     }
     if (jTx.type === 'hashLadderReveal') {
       try {
-        const expected = hashTargetReveal(context.chainId, context.addresses.depository, jTx.entityId, jTx.data.registration);
+        const expected = hashHashLadderReveal(context.chainId, context.addresses.depository, jTx.entityId, jTx.data.registration);
         if (expected !== jTx.data.revealHash || !jTx.data.hankoSignature) throw new Error('TARGET_REVEAL_AUTHORITY_INVALID');
         const result = await context.browserVM.submitTargetReveal(jTx.entityId, jTx.data.registration,
           compactHankoForChain(jTx.data.hankoSignature, expected));

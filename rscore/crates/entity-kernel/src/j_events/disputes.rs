@@ -431,19 +431,32 @@ fn queue_selected_counter_proof(
     Ok(CounterAnswer::Queued)
 }
 
+struct StartedProposalExit<'a> {
+    counterparty: &'a str,
+    view: &'a ResidentAccountDisputeView,
+    active: &'a ActiveDispute,
+    event: &'a DisputeStartedEvent,
+    body: &'a ProofBody,
+    outranked: bool,
+}
+
 /// The event holds the exact started body. The freeze drops a pending frame of
 /// ours, and an answer can still miss T behind another batch, so this exit must
 /// be queued now or a silent peer strands us. `outranked`: we hold a newer state,
 /// so accepting the started body before T would give away the difference.
 fn queue_started_proposal_exit(
     state: &mut EntityStateSlice,
-    counterparty: &str,
-    view: &ResidentAccountDisputeView,
-    active: &ActiveDispute,
-    event: &DisputeStartedEvent,
-    body: &ProofBody,
-    outranked: bool,
+    paybook: &PaybookChanges,
+    exit: StartedProposalExit<'_>,
 ) -> Result<(), EntityKernelError> {
+    let StartedProposalExit {
+        counterparty,
+        view,
+        active,
+        event,
+        body,
+        outranked,
+    } = exit;
     let selected = match view.pending_dispute.as_ref() {
         Some(pending)
             if (pending.nonce, pending.proposer_is_left) == active.initial_rank
@@ -470,15 +483,8 @@ fn queue_started_proposal_exit(
         Vec::new()
     } else {
         let evaluator = clause_evaluator(view)?;
-        let swap_args = started_exit_swap_arguments(body, view, evaluator)?;
-        refresh_dispute_secret_arguments(
-            body,
-            &swap_args,
-            state,
-            &PaybookChanges::default(),
-            counterparty,
-            evaluator,
-        )?
+        let swap_args = started_exit_swap_arguments(body, view, evaluator, selected)?;
+        refresh_dispute_secret_arguments(body, &swap_args, state, paybook, counterparty, evaluator)?
     };
     let (nonce, proposer_is_left) = active.initial_rank;
     state
@@ -549,20 +555,6 @@ pub(super) fn apply_dispute_started(
     sync_j_batch_nonce(state, &event.sender, event.batch_nonce, &mut context.events)?;
     let removed = retire_started_ops(state, context, &counterparty, hash, we_are_starter)?;
     let answer = queue_selected_counter_proof(state, context, &counterparty, &view, &active)?;
-    queue_started_proposal_exit(
-        state,
-        &counterparty,
-        &view,
-        &active,
-        event,
-        &body,
-        answer != CounterAnswer::None,
-    )?;
-    let flushed = crate::cross_j::flush_deferred_hash_ladder_reveals(state, None)?;
-    // Ask once after retirements, counter proofs and reveals have all run.
-    if removed > 0 || flushed > 0 || answer == CounterAnswer::Queued {
-        queue_j_broadcast(state, &mut context.outputs)?;
-    }
     let block_number = event
         .metadata
         .block_number
@@ -578,6 +570,23 @@ pub(super) fn apply_dispute_started(
         &view,
         block_number,
     )?;
+    queue_started_proposal_exit(
+        state,
+        context.paybook,
+        StartedProposalExit {
+            counterparty: &counterparty,
+            view: &view,
+            active: &active,
+            event,
+            body: &body,
+            outranked: answer != CounterAnswer::None,
+        },
+    )?;
+    let flushed = crate::cross_j::flush_deferred_hash_ladder_reveals(state, None)?;
+    // Ask once after retirements, counter proofs and reveals have all run.
+    if removed > 0 || flushed > 0 || answer == CounterAnswer::Queued {
+        queue_j_broadcast(state, &mut context.outputs)?;
+    }
     queue_known_payment_reveals(
         state,
         context,

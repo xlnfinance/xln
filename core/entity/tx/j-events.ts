@@ -7,7 +7,7 @@ import {
 } from '../dispute-secret-arguments';
 import type { EntityCandidateEffect, EntityInput, EntityState, HashToSign } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
-import type { AccountReplica } from '../../types/account';
+import type { AccountReplica, RuntimeOverlayRecord } from '../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { AccountConsensusContext } from '../../account/consensus/context';
 import type { DisputeFinalizationEvidence, JurisdictionEvent, JurisdictionEventData } from '../../types/jurisdiction-events';
@@ -268,6 +268,7 @@ type AppliedJRange = {
   outputs: EntityInput[];
   hashesToSign: HashToSign[];
   dirtyAccounts: Set<string>;
+  storageChanges: RuntimeOverlayRecord[];
   certifiedPrefixRoot: string;
 };
 
@@ -288,6 +289,7 @@ const applyJRangeBlocks = async (
     outputs: [],
     hashesToSign: [],
     dirtyAccounts: new Set(),
+    storageChanges: [],
     certifiedPrefixRoot: finalizedJHistoryRoot(entityState),
   };
   for (const block of range.blocks) {
@@ -326,6 +328,7 @@ const applyJRangeBlocks = async (
       applied.accountTxs.push(...result.accountTxs);
       applied.outputs.push(...result.outputs);
       if (result.hashesToSign) applied.hashesToSign.push(...result.hashesToSign);
+      if (result.storageChanges) applied.storageChanges.push(...result.storageChanges);
       for (const accountId of result.dirtyAccounts) applied.dirtyAccounts.add(accountId);
     }
   }
@@ -454,6 +457,7 @@ export const applyJEvent = async (
     outputs: applied.outputs,
     dirtyAccounts: [...applied.dirtyAccounts],
     ...(applied.hashesToSign.length > 0 ? { hashesToSign: applied.hashesToSign } : {}),
+    ...(applied.storageChanges.length > 0 ? { storageChanges: applied.storageChanges } : {}),
   };
 };
 
@@ -468,6 +472,7 @@ export type FinalizedJEventContext = {
   accountTxs: JEventAccountTx[];
   outputs: EntityInput[];
   dirtyAccounts: Set<string>;
+  storageChanges: RuntimeOverlayRecord[];
   bookIntentSlot?: BookIntentSlotWriter;
 };
 
@@ -817,7 +822,12 @@ const queueStartedProposalExit = (
     finalProofbody: initialProofbody,
     starterArguments: active.starterInitialArguments,
     otherArguments: callerIsStarter ? '0x' : refreshDisputeSecretArguments(
-      initialProofbody, swapArgs, hashlock => state.paybook.entries.get(hashlock), counterpartyId,
+      initialProofbody,
+      swapArgs,
+      hashlock => (context.bookIntentSlot
+        ? context.bookIntentSlot.getPaybookEntry(state, hashlock)
+        : state.paybook.entries.get(hashlock)),
+      counterpartyId,
       clauseEvaluator,
     ),
     sig: '0x',
@@ -864,7 +874,7 @@ const initializeStartedDispute = async (
   const ownPendingSelected = matchesPendingDispute(account, data);
   const weAreStarter = senderStr === entityIdNorm;
   const callerIsLeft = account.state.leftEntity.toLowerCase() === entityIdNorm;
-  const preFreezeSwapFills = weAreStarter ? [] : capturePreFreezeSwapFills(account, callerIsLeft);
+  const preFreezeSwapFills = weAreStarter ? [] : capturePreFreezeSwapFills(account, callerIsLeft, ownPendingSelected);
   const disputeTimeout = toUnixS(Number(data.disputeTimeout));
   await applyStartedDisputeAccountInput(
     context,
@@ -893,6 +903,20 @@ const initializeStartedDispute = async (
   // with. A queued answer can still miss T behind another batch, and a starter that never returns must not keep the
   // Account, so this exit waits beside the answer until CounterDisputeRegistered retires it.
   const outranked = counterProof !== 'none';
+  const canonicalClauseEvaluatorAddress = requireAccountClauseEvaluatorAddress(
+    env.state,
+    account.state,
+  );
+  // Learn any preimages revealed in the starter's arguments BEFORE building
+  // started-proposal exit arguments so our finalizer carries every known secret.
+  applyDisputeArgumentSecrets(
+    context,
+    'DisputeStarted',
+    data.starterInitialArguments || '0x',
+    data.starterCounterArguments || '0x',
+    initialProofbody,
+    canonicalClauseEvaluatorAddress,
+  );
   if (outranked || ownPendingSelected) {
     queueStartedProposalExit(context, account, counterpartyId, initialProofbody, outranked, preFreezeSwapFills);
   }
@@ -911,10 +935,7 @@ const initializeStartedDispute = async (
     disputeTimeout,
     counterProofQueued,
     initialProofbody,
-    canonicalClauseEvaluatorAddress: requireAccountClauseEvaluatorAddress(
-      env.state,
-      account.state,
-    ),
+    canonicalClauseEvaluatorAddress,
   };
 };
 
@@ -1024,7 +1045,7 @@ const applyStartedDisputeFollowups = (
   if (!weAreStarter) {
     const disputedAccount = newState.accounts.get(counterpartyId);
     if (disputedAccount) {
-      removeDisputedAccountOrdersFromBook(newState, outputs, counterpartyId, disputedAccount, []);
+      removeDisputedAccountOrdersFromBook(newState, outputs, counterpartyId, disputedAccount, context.storageChanges);
     }
   }
   if (!weAreStarter && !counterProofQueued) {
@@ -1089,6 +1110,7 @@ type DisputeFinalizedEventData = {
   initialNonce: string;
   initialProofbodyHash: string;
   finalProofbodyHash: string;
+  finalizationEvidenceHash?: string;
   finalProofbody: ProofBodyStruct;
   batchNonce?: number;
 };
@@ -1302,6 +1324,15 @@ const resolveFinalizationEvidence = (
   const finalProofMatchesInitial =
     finalProofbodyHash.toLowerCase() === String(data.initialProofbodyHash || '').toLowerCase();
   const active = account.activeDispute;
+  const evidenceHash = String(data.finalizationEvidenceHash ?? '').toLowerCase();
+  const hasNonZeroEvidenceHash =
+    /^0x[0-9a-f]{64}$/.test(evidenceHash) && evidenceHash !== `0x${'00'.repeat(32)}`;
+  if (!primary && hasNonZeroEvidenceHash) {
+    throw haltRuntimeFailure(
+      'J_EVENT_DISPUTE_FINALIZATION_EVIDENCE_MISSING',
+      `J_EVENT_DISPUTE_FINALIZATION_EVIDENCE_MISSING:${senderStr}:${counterentityStr}:${String(data.initialNonce)}`,
+    );
+  }
   let settledNonce = initialNonce;
   if (primary) {
     const finalNonce = requireBoundaryUint(
@@ -1808,6 +1839,65 @@ const queueSourceHubClaimRegistration = (
   }
 };
 
+const dispatchFinalizedJEvent = async (
+  context: FinalizedJEventContext,
+  disputeFinalizationEvidence: DisputeFinalizationEvidence[],
+  candidateEffects: EntityCandidateEffect[],
+  ownSentBatchWillAck: boolean,
+): Promise<void> => {
+  const { event, newState, blockNumber, outputs } = context;
+  switch (event.type) {
+    case 'FoundationBootstrapped':
+    case 'EntityRegistered':
+    case 'BoardActivated':
+      applyCertifiedBoardJEvent(context);
+      return;
+    case 'ReserveUpdated':
+      applyReserveUpdatedJEvent(context);
+      return;
+    case 'ExternalWalletSnapshot':
+    case 'ExternalWalletDelta':
+      applyExternalWalletJEvent(context);
+      return;
+    case 'SecretRevealed':
+      applySecretRevealedJEvent(context);
+      return;
+    case 'AccountSettled':
+      applyAccountSettledJEvent(context, candidateEffects, ownSentBatchWillAck);
+      return;
+    case 'DebtCreated':
+    case 'DebtEnforced':
+    case 'DebtForgiven':
+      applyDebtJEvent(context);
+      return;
+    case 'DisputeStarted':
+      await applyDisputeStartedJEvent(context);
+      return;
+    case 'CounterDisputeRegistered':
+      applyCounterDisputeRegisteredJEvent(context);
+      return;
+    case 'DisputeFinalized':
+      await applyDisputeFinalizedJEvent(context, disputeFinalizationEvidence);
+      return;
+    case 'HashLadderRevealRegistered':
+      applyHashLadderRevealRegisteredJEvent(context);
+      return;
+    case 'HankoBatchProcessed':
+      await applyHankoBatchProcessedEvent({ newState, event, blockNumber, outputs });
+      return;
+    case 'EntityRegistryActionExecuted':
+      applyEntityRegistryActionExecuted(newState, event.data, blockNumber);
+      return;
+    case 'EntityRegistryActionCancelled':
+      applyEntityRegistryActionCancelled(newState, event.data, blockNumber);
+      return;
+    default: {
+      const unhandledEvent: never = event;
+      throw new Error(`FINALIZED_J_EVENT_HANDLER_MISSING:${String(unhandledEvent)}`);
+    }
+  }
+};
+
 async function applyFinalizedJEvent(
   entityState: EntityState,
   event: JurisdictionEvent,
@@ -1826,13 +1916,7 @@ async function applyFinalizedJEvent(
   const outputs: EntityInput[] = [];
   const hashesToSign: HashToSign[] = [];
   const dirtyAccounts = new Set<string>();
-  const done = (): JEventApplyResult => ({
-    newState,
-    accountTxs,
-    outputs,
-    dirtyAccounts: Array.from(dirtyAccounts),
-    ...(hashesToSign.length > 0 ? { hashesToSign } : {}),
-  });
+  const storageChanges: RuntimeOverlayRecord[] = [];
   const context: FinalizedJEventContext = {
     entityState,
     newState,
@@ -1844,66 +1928,16 @@ async function applyFinalizedJEvent(
     accountTxs,
     outputs,
     dirtyAccounts,
+    storageChanges,
     ...(bookIntentSlot ? { bookIntentSlot } : {}),
   };
-
-  switch (event.type) {
-    case 'FoundationBootstrapped':
-    case 'EntityRegistered':
-    case 'BoardActivated':
-      applyCertifiedBoardJEvent(context);
-      break;
-    case 'ReserveUpdated':
-      applyReserveUpdatedJEvent(context);
-      break;
-    case 'ExternalWalletSnapshot':
-    case 'ExternalWalletDelta':
-      applyExternalWalletJEvent(context);
-      break;
-    case 'SecretRevealed':
-      applySecretRevealedJEvent(context);
-      break;
-    case 'AccountSettled':
-      applyAccountSettledJEvent(context, candidateEffects, ownSentBatchWillAck);
-      break;
-    case 'DebtCreated':
-    case 'DebtEnforced':
-    case 'DebtForgiven':
-      applyDebtJEvent(context);
-      break;
-    case 'DisputeStarted':
-      await applyDisputeStartedJEvent(context);
-      break;
-    case 'CounterDisputeRegistered':
-      applyCounterDisputeRegisteredJEvent(context);
-      break;
-    case 'DisputeFinalized':
-      await applyDisputeFinalizedJEvent(context, disputeFinalizationEvidence);
-      break;
-    case 'HashLadderRevealRegistered':
-      applyHashLadderRevealRegisteredJEvent(context);
-      break;
-    case 'HankoBatchProcessed':
-      await applyHankoBatchProcessedEvent({
-        newState,
-        event,
-        blockNumber,
-        outputs,
-      });
-      break;
-    case 'EntityRegistryActionExecuted':
-      applyEntityRegistryActionExecuted(newState, event.data, blockNumber);
-      break;
-    case 'EntityRegistryActionCancelled':
-      applyEntityRegistryActionCancelled(newState, event.data, blockNumber);
-      break;
-    default: {
-      const unhandledEvent: never = event;
-      throw new Error(
-        `FINALIZED_J_EVENT_HANDLER_MISSING:${String(unhandledEvent)}`,
-      );
-    }
-  }
-
-  return done();
+  await dispatchFinalizedJEvent(context, disputeFinalizationEvidence, candidateEffects, ownSentBatchWillAck);
+  return {
+    newState,
+    accountTxs,
+    outputs,
+    dirtyAccounts: Array.from(dirtyAccounts),
+    ...(hashesToSign.length > 0 ? { hashesToSign } : {}),
+    ...(storageChanges.length > 0 ? { storageChanges } : {}),
+  };
 }

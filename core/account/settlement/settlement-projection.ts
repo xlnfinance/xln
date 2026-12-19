@@ -9,7 +9,7 @@
 import type { AccountReplica, DebtForgiveness, Delta, SettlementDiff } from '../../types/account';
 import { getDefaultCreditLimit } from '../utils';
 import { INT512_MAX, INT512_MIN, UINT256_MAX } from '../../protocol/boundary/integer-ranges';
-import { assertSettlementTokenId } from '../../protocol/settlement/operations';
+import { assertSettlementTokenId, compileOps } from '../../protocol/settlement/operations';
 import { assertAccountDeltaCapacity, createDefaultDelta } from '../state/delta';
 
 export const createSettlementDeltaValue = (account: AccountReplica, tokenId: number): Delta => {
@@ -29,6 +29,20 @@ export const projectSettlementDeltaOverrides = (
   forgiveDebts: readonly DebtForgiveness[],
 ): ReadonlyMap<number, Delta> => {
   const projected = new Map<number, Delta>();
+  const workspace = account.state.settlementWorkspace;
+  const workspaceHolds = new Map<number, { left: bigint; right: bigint }>();
+  if (workspace && workspace.status !== 'submitted') {
+    for (const diff of compileOps(workspace.ops, workspace.lastModifiedByLeft).diffs) {
+      const left = diff.ondeltaDiff < 0n ? -diff.ondeltaDiff : 0n;
+      const right = diff.collateralDiff < diff.ondeltaDiff ? diff.ondeltaDiff - diff.collateralDiff : 0n;
+      if (left === 0n && right === 0n) continue;
+      const existing = workspaceHolds.get(diff.tokenId);
+      workspaceHolds.set(diff.tokenId, {
+        left: (existing?.left ?? 0n) + left,
+        right: (existing?.right ?? 0n) + right,
+      });
+    }
+  }
   const getProjected = (tokenId: number): Delta => {
     const current = projected.get(tokenId);
     if (current) return current;
@@ -38,6 +52,11 @@ export const projectSettlementDeltaOverrides = (
       assertAccountDeltaCapacity(account.state.deltas.size + projectedNewRows + 1, 'insert');
     }
     const created = createSettlementDeltaValue(account, tokenId);
+    const held = workspaceHolds.get(tokenId);
+    if (held) {
+      created.leftHold = created.leftHold > held.left ? created.leftHold - held.left : 0n;
+      created.rightHold = created.rightHold > held.right ? created.rightHold - held.right : 0n;
+    }
     projected.set(tokenId, created);
     return created;
   };

@@ -12,6 +12,8 @@ pub(crate) fn account_view() -> LocalAccountFinancialView {
         owner_peer_credit_limit: BTreeMap::new(),
         settlement_workspace: None,
         settlement_transition_pending: false,
+        settlement_auto_approvable: None,
+        queued_debits: Default::default(),
         settlement_execution: Err("no settlement".into()),
         rebalance_active_quote: None,
         submitted_rebalance_tokens: Vec::new(),
@@ -50,6 +52,7 @@ pub(crate) fn dispute_view() -> xln_rscore_batch::ResidentAccountDisputeView {
         lending_claims: Vec::new(),
         swap_offers: Vec::new(),
         pending_swap_fills: BTreeMap::new(),
+        post_pending: None,
         domain: xln_rscore_engine::AccountDomain::new(
             31_337,
             xln_rscore_engine::DepositoryAddress::parse(&format!("0x{}", "44".repeat(20))).unwrap(),

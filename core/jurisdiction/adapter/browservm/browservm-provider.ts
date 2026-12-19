@@ -960,7 +960,7 @@ export class BrowserVMProvider {
     data: string,
     receipt: BrowserVmRunTxResult['receipt'],
     transactionType: number,
-    metadata?: { from?: string; to?: string | null; contractAddress?: string | null },
+    metadata?: { from?: string; to?: string | null; contractAddress?: string | null; gasUsed?: bigint },
   ): Promise<void> {
     if (!transactionHash || transactionHash === '0x') {
       throw new Error('BROWSERVM_RECEIPT_TRANSACTION_HASH_MISSING');
@@ -985,6 +985,7 @@ export class BrowserVMProvider {
       status: 'status' in receipt ? receipt.status : 1,
       type: transactionType,
       transactionIndex,
+      gasUsed: (metadata?.gasUsed ?? receipt.cumulativeBlockGasUsed).toString(),
       cumulativeGasUsed: receipt.cumulativeBlockGasUsed.toString(),
       logsBloom: bytesToHex(receipt.bitvector),
       logs,
@@ -1583,7 +1584,8 @@ export class BrowserVMProvider {
   ): Promise<{ txHash: string; blockNumber: number; events: JEvent[] }> {
     if (!this.depositoryAddress || !this.depositoryInterface) throw new Error('Depository not deployed');
     const depository = this.depositoryAddress;
-    const callData = this.depositoryInterface.encodeFunctionData('registerTargetHashLadderReveal',
+    const fnName = registration.targetRole ? 'registerTargetHashLadderReveal' : 'registerSourceHashLadderReveal';
+    const callData = this.depositoryInterface.encodeFunctionData(fnName,
       [beneficiary, registration, hankoData]);
     const { tx, result } = await this.runTxWithNonce(this.deployerAddress, nonce => createLegacyTx({
       to: depository, gasLimit: 3_000_000n, gasPrice: 10n,
@@ -2640,6 +2642,7 @@ export class BrowserVMProvider {
         from: tx.getSenderAddress().toString(),
         to: tx.to?.toString() ?? null,
         contractAddress: !tx.to && result.createdAddress ? result.createdAddress.toString() : null,
+        gasUsed: result.totalGasSpent,
       },
     );
     return result;

@@ -321,6 +321,11 @@ impl PendingFrame {
     pub const fn proposal_dispute(&self) -> Option<&DisputeDraft> {
         self.proposal_dispute.as_ref()
     }
+
+    /// The candidate AccountReplica after applying this pending frame's txs.
+    pub const fn candidate(&self) -> &AccountReplica {
+        &self.candidate
+    }
 }
 
 #[derive(Clone)]

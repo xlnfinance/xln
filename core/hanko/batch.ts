@@ -71,9 +71,22 @@ export function buildBoardQuorumHanko(input: Readonly<{
     }
     normalizedKeys.set(address, keyBytes);
   }
+  const normalizedShares = new Map<string, bigint>();
+  for (const [rawAddress, share] of Object.entries(input.shares)) {
+    const address = rawAddress.trim().toLowerCase();
+    if (normalizedShares.has(address)) {
+      throw new Error(`WATCHTOWER_DUPLICATE_BOARD_SHARE:${address}`);
+    }
+    normalizedShares.set(address, share);
+  }
+  const seenValidators = new Set<string>();
   const board = input.validators.map(raw => {
     const address = raw.trim().toLowerCase();
-    const share = input.shares[raw] ?? input.shares[address];
+    if (seenValidators.has(address)) {
+      throw new Error(`WATCHTOWER_DUPLICATE_VALIDATOR:${address}`);
+    }
+    seenValidators.add(address);
+    const share = normalizedShares.get(address);
     if (typeof share !== 'bigint' || share <= 0n) {
       throw new Error(`WATCHTOWER_BOARD_SHARE_MISSING:${raw}`);
     }
@@ -129,6 +142,11 @@ export function prepareSignedBatch(
   chainId: bigint,
   depositoryAddress: string,
   currentNonce: bigint,
+  options?: Readonly<{
+    weight?: bigint;
+    threshold?: bigint;
+    boardDelays?: Partial<HankoBoardDelays>;
+  }>,
 ): {
   encodedBatch: string;
   hankoData: string;
@@ -139,6 +157,6 @@ export function prepareSignedBatch(
   const nextNonce = currentNonce + 1n;
   const paddedEntityId = toEntityId(entityId);
   const batchHash = computeBatchHankoHash(chainId, depositoryAddress, paddedEntityId, encodedBatch, nextNonce);
-  const hankoData = buildSingleSignerHanko(paddedEntityId, batchHash, privateKey);
+  const hankoData = buildSingleSignerHanko(paddedEntityId, batchHash, privateKey, options);
   return { encodedBatch, hankoData, nextNonce, batchHash };
 }

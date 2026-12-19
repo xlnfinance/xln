@@ -484,9 +484,13 @@ export const resolvePairBandReference = (
   bestBid: bigint | null,
   bestAsk: bigint | null,
 ): { anchor: bigint | null; label: string } => {
-  const market = resolveOrderbookPriceReference(bestBid, bestAsk);
-  if (market.anchor !== null || !hasExplicitPairPolicy) return market;
-  return { anchor: pairPolicy.mmMidPriceTicks, label: 'policyMid' };
+  if (bestBid !== null && bestAsk !== null) {
+    return resolveOrderbookPriceReference(bestBid, bestAsk);
+  }
+  if (hasExplicitPairPolicy) {
+    return { anchor: pairPolicy.mmMidPriceTicks, label: 'policyMid' };
+  }
+  return resolveOrderbookPriceReference(bestBid, bestAsk);
 };
 
 export const rejectEventsForOrder = (

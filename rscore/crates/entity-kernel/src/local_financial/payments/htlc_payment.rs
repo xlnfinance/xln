@@ -27,10 +27,11 @@ fn valid_hash(value: &str) -> bool {
 }
 
 fn validate_raw(tx: &HtlcPaymentEntityTx) -> Result<(), EntityKernelError> {
-    if tx.amount <= BigInt::from(0) {
+    let uint256_max = (BigInt::from(1) << 256_usize) - BigInt::from(1);
+    if tx.amount <= BigInt::from(0) || tx.amount > uint256_max {
         return Err(invalid("HTLC_PAYMENT_AMOUNT_INVALID"));
     }
-    if tx.max_sender_debit <= BigInt::from(0) {
+    if tx.max_sender_debit <= BigInt::from(0) || tx.max_sender_debit > uint256_max {
         return Err(invalid("HTLC_PAYMENT_MAX_SENDER_DEBIT_INVALID"));
     }
     if tx.max_sender_debit < tx.amount {
@@ -71,10 +72,34 @@ fn require_capacity<'a>(
             "HTLC_PAYMENT_OUTBOUND_ACCOUNT_UNAVAILABLE:{tx_hash}"
         )));
     }
+    let staged_debit: BigInt = view
+        .staged
+        .iter()
+        .filter_map(|tx| match tx {
+            AccountTx::HtlcLock(lock) if lock.token_id == token_id => Some(lock.amount.clone()),
+            AccountTx::DirectPayment {
+                token_id: tx_token,
+                amount,
+                ..
+            } if *tx_token == token_id => Some(amount.clone()),
+            AccountTx::SwapOffer {
+                give_token_id,
+                give_amount,
+                ..
+            } if *give_token_id == u32::from(token_id.get()) => Some(give_amount.clone()),
+            _ => None,
+        })
+        .sum();
+    let uncommitted = view
+        .queued_debits
+        .get(&token_id)
+        .cloned()
+        .unwrap_or_default()
+        + staged_debit;
     if view
         .owner_out_capacity
         .get(&token_id)
-        .is_none_or(|available| available < required)
+        .is_none_or(|available| available - &uncommitted < *required)
     {
         return Err(invalid(format!(
             "HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:{tx_hash}"
@@ -261,6 +286,8 @@ mod tests {
                 owner_peer_credit_limit: BTreeMap::new(),
                 settlement_workspace: None,
                 settlement_transition_pending: false,
+                settlement_auto_approvable: None,
+                queued_debits: Default::default(),
                 settlement_execution: Err("SETTLEMENT_WORKSPACE_MISSING".into()),
                 rebalance_active_quote: None,
                 submitted_rebalance_tokens: Vec::new(),

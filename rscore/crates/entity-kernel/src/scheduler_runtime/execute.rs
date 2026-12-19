@@ -517,6 +517,16 @@ pub fn execute_crontab(
                         active,
                         sent_has_finalize || active.bool_field("finalizeQueued") == Some(true),
                     )?);
+                    if !dispute_broadcast_planned
+                        && crate::j_batch::has_refused_sent_batch_ops(
+                            now / 1_000,
+                            j_batch_state,
+                            dispute_views,
+                        )
+                    {
+                        dispute_broadcast_planned = true;
+                        commands.push(SchedulerCommand::BroadcastQueuedDisputeFinalization);
+                    }
                     rearm(&mut next, hook, now, 1_000)?;
                     continue;
                 }

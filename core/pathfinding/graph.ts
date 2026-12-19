@@ -71,9 +71,11 @@ export function buildNetworkGraph(
     if (!isHubLikeProfile(profile)) nonHubNodes.add(profile.entityId);
   }
 
-  // A hub pair has two signed rows. Each supplies one forward edge bounded
-  // by its peer. A customer can advertise a private hub account alone.
+  // Two-pass edge assembly: direct signed edges first, then non-mesh mirrors
+  // only when the peer did not publish its own edge for that direction.
   const edgesByFrom = new Map<string, AccountEdge[]>();
+  const directEdgeKeys = new Set<string>();
+  const pendingMirrors: AccountEdge[] = [];
   const pushEdge = (edge: AccountEdge): void => {
     const existing = edgesByFrom.get(edge.from);
     if (existing) existing.push(edge);
@@ -81,7 +83,6 @@ export function buildNetworkGraph(
   };
   for (const profile of profiles.values()) {
     const fromEntity = profile.entityId;
-    const fromEdges: AccountEdge[] = [];
     const fromIsHubLike = isHubLikeProfile(profile);
 
     if (fromIsHubLike && !hasRequiredRoutingMetadata(profile)) {
@@ -112,11 +113,13 @@ export function buildNetworkGraph(
       const basePpm = sanitizeFeePPM(profile.metadata.routingFeePPM, 1);
       const feePPM = calculateDirectionalFeePPM(basePpm, tokenCapacity.outCapacity, tokenCapacity.inCapacity);
 
+      const accountKey = `${fromEntity}:${toEntity}:${tokenId}`;
+      directEdgeKeys.add(accountKey);
       if (
         tokenCapacity.outCapacity > 0n ||
         (funding?.sourceEntityId === fromEntity && funding.accountId === toEntity)
       ) {
-        fromEdges.push({
+        pushEdge({
           from: fromEntity,
           to: toEntity,
           tokenId,
@@ -127,15 +130,14 @@ export function buildNetworkGraph(
         });
       }
 
-      // Store account capacities
-      const accountKey = `${fromEntity}:${toEntity}:${tokenId}`;
+      // Store account capacities (direct profile row always wins over mirror)
       accountCapacities.set(accountKey, {
         outbound: tokenCapacity.outCapacity,
         inbound: tokenCapacity.inCapacity,
       });
       if (mesh) continue;
       const mirrorKey = `${toEntity}:${fromEntity}:${tokenId}`;
-      if (!accountCapacities.has(mirrorKey)) {
+      if (!directEdgeKeys.has(mirrorKey) && !accountCapacities.has(mirrorKey)) {
         accountCapacities.set(mirrorKey, {
           outbound: tokenCapacity.inCapacity,
           inbound: tokenCapacity.outCapacity,
@@ -144,7 +146,7 @@ export function buildNetworkGraph(
           tokenCapacity.inCapacity > 0n ||
           (funding?.sourceEntityId === toEntity && funding.accountId === fromEntity)
         ) {
-          pushEdge({
+          pendingMirrors.push({
             from: toEntity,
             to: fromEntity,
             tokenId,
@@ -160,8 +162,11 @@ export function buildNetworkGraph(
         }
       }
     }
+  }
 
-    for (const edge of fromEdges) pushEdge(edge);
+  for (const mirror of pendingMirrors) {
+    const mirrorKey = `${mirror.from}:${mirror.to}:${mirror.tokenId}`;
+    if (!directEdgeKeys.has(mirrorKey)) pushEdge(mirror);
   }
 
   for (const [fromEntity, fromEdges] of edgesByFrom) {

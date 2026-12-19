@@ -747,7 +747,8 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
                 }
             }
             EntityTxKind::RequestCrossJurisdictionClear
-            | EntityTxKind::MaterializeCrossJurisdictionClear => {
+            | EntityTxKind::MaterializeCrossJurisdictionClear
+            | EntityTxKind::CrossJurisdictionFillNotice => {
                 let Some((order_id, route)) = semantic_order_id(tx).and_then(|order_id| {
                     let routes = state.cross_jurisdiction_swaps.as_ref()?;
                     Some((order_id, routes.get(order_id)?))
@@ -767,7 +768,12 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
                 let pull_id = field(route, "sourcePull")
                     .and_then(|pull| text(pull, "pullId"))
                     .map(str::to_string);
-                add(account, pull_id, Some(order_id.into()), false);
+                let needs_dispute = matches!(
+                    tx.kind,
+                    EntityTxKind::MaterializeCrossJurisdictionClear
+                        | EntityTxKind::CrossJurisdictionFillNotice
+                );
+                add(account, pull_id, Some(order_id.into()), needs_dispute);
             }
             EntityTxKind::CrossJurisdictionSalvage => {
                 let Some(route) = text(data, "routeId")
@@ -1058,12 +1064,62 @@ pub fn build_proposer_materializations(
             ]),
         )?);
     }
+    let has_source_reveal_queued = |route: &CanonicalValue, source_user: &str| -> bool {
+        if field(route, "sourceRegistryFillRatio").is_some()
+            || field(route, "pendingSourceRegistryReveal").is_some()
+        {
+            return true;
+        }
+        let Some(pull) = field(route, "sourcePull") else {
+            return false;
+        };
+        let Some(j_state) = state.j_batch_state.as_ref() else {
+            return false;
+        };
+        let (Some(full_hash), Some(partial_root)) = (
+            text(pull, "fullHash").and_then(|h| {
+                word(
+                    h,
+                    EntityTxKind::MaterializeCrossJurisdictionClear,
+                    "FULL_HASH",
+                )
+                .ok()
+            }),
+            text(pull, "partialRoot").and_then(|h| {
+                word(
+                    h,
+                    EntityTxKind::MaterializeCrossJurisdictionClear,
+                    "PARTIAL_ROOT",
+                )
+                .ok()
+            }),
+        ) else {
+            return false;
+        };
+        let Ok(peer) = word(
+            source_user,
+            EntityTxKind::MaterializeCrossJurisdictionClear,
+            "PEER",
+        ) else {
+            return false;
+        };
+        std::iter::once(&j_state.batch)
+            .chain(j_state.sent_batch.as_ref().map(|sent| &sent.batch))
+            .chain(j_state.recovery_batches.iter())
+            .any(|batch| {
+                batch.hash_ladder_registrations.iter().any(|reg| {
+                    !reg.target_role
+                        && reg.counterparty_entity == peer
+                        && reg.full_hash == full_hash
+                        && reg.partial_root == partial_root
+                })
+            })
+    };
     for (order_id, route) in &routes {
         if text(route, "status") != Some("clear_requested")
             || field(route, "sourcePull").is_none()
             || field(route, "targetPull").is_none()
             || pending_keys.contains(&format!("clear:{order_id}"))
-            || source_claim_due(route, runtime_timestamp)
             || nested_text(route, "source", "counterpartyEntityId")
                 .is_none_or(|value| normalized(value) != local)
         {
@@ -1097,6 +1153,21 @@ pub fn build_proposer_materializations(
         if !view.pull_ids.contains(source_pull_id)
             || view.pending_cross_pull_close_ids.contains(source_pull_id)
         {
+            continue;
+        }
+        if view.active {
+            if source_claim_due(route, runtime_timestamp) {
+                continue;
+            }
+        } else if view.disputed_with_active {
+            let deadline = field(route, "sourcePull")
+                .and_then(|pull| unsigned(pull, "deadline"))
+                .unwrap_or(0);
+            if runtime_timestamp / 1_000 > deadline || has_source_reveal_queued(route, &source_user)
+            {
+                continue;
+            }
+        } else {
             continue;
         }
         let route_hash = text(route, "routeHash").ok_or_else(|| {
@@ -1858,6 +1929,32 @@ fn apply_materialize_clear(
         .get(&source_user)
         .ok_or_else(|| invalid(tx.kind, format!("ACCOUNT_VIEW_MISSING:{source_user}")))?;
     if !view.active {
+        let deadline = unsigned(source_pull, "deadline").unwrap_or(0);
+        if view
+            .dispute
+            .as_ref()
+            .is_some_and(|dispute| dispute.status == "disputed" && dispute.active_dispute.is_some())
+            && field(&route, "sourceRegistryFillRatio").is_none()
+            && field(&route, "pendingSourceRegistryReveal").is_none()
+            && state.timestamp / 1_000 <= deadline
+        {
+            let witness = salvage_witness(binary, ratio, tx.kind)?;
+            let queued = queue_source_reveal(state, &order_id, &source_user, witness, tx.kind)?;
+            let mut outputs = Vec::new();
+            if queued == RevealQueueResult::Queued {
+                crate::j_events::queue_j_broadcast(state, &mut outputs)?;
+            }
+            let tail = &source_user[source_user.len().saturating_sub(4)..];
+            return Ok(CrossJurisdictionApplyResult {
+                outputs,
+                events: vec![EntityFrameEvent::Status {
+                    message: format!(
+                        "🌉 Cross-j clear {order_id} queued on-chain source reveal for disputed Account {tail}"
+                    ),
+                }],
+                ..CrossJurisdictionApplyResult::default()
+            });
+        }
         // Never disclose the hash-ladder binary through cross_pull_close while
         // the source Account is frozen/disputed; the on-chain dispute owns it.
         let tail = &source_user[source_user.len().saturating_sub(4)..];
@@ -2766,7 +2863,9 @@ pub(crate) fn commit_cross_jurisdiction_book_fill(
         ..CrossJurisdictionApplyResult::default()
     };
     if normalized(&state.entity_id) == source_hub {
-        if let Some(applied) = committed::apply_source_hub_fill_progress(state, &fill.data, kind)? {
+        if let Some(applied) =
+            committed::apply_source_hub_fill_progress(state, None, &fill.data, kind)?
+        {
             extend_cross_jurisdiction_result(&mut result, applied);
         }
         return Ok(result);
@@ -3663,8 +3762,12 @@ fn apply_book_order_removed(
         ),
         ("cancelRemainder".into(), CanonicalValue::Bool(true)),
     ]);
-    let applied =
-        committed::apply_source_hub_fill_progress(state, &CanonicalValue::Object(fields), tx.kind)?;
+    let applied = committed::apply_source_hub_fill_progress(
+        state,
+        Some(account_views),
+        &CanonicalValue::Object(fields),
+        tx.kind,
+    )?;
     let message = if applied.is_some() {
         format!("🌉 Cross-j book removal committed {order_id}")
     } else {
@@ -4999,6 +5102,14 @@ fn apply_clear_request(
             .ok_or_else(|| invalid(tx.kind, "SOURCE_PULL_ID_MISSING"))?
             .to_string();
         if ratio == 0 {
+            if let Some(account) = view
+                && !account.active
+            {
+                let tail = &source_user[source_user.len().saturating_sub(4)..];
+                return Ok(status_only(format!(
+                    "🌉 Cross-j clear {order_id} deferred: source Account {tail} is not active"
+                )));
+            }
             if !cancel_remainder {
                 return Ok(status_only(format!(
                     "🌉 Cross-j clear {order_id} ignored: no pending fill"
@@ -5583,6 +5694,10 @@ fn canonical_bool(value: &CanonicalValue, name: &str) -> bool {
 /// for the reveal. Users learn the outcome from the pull close.
 fn apply_fill_notice(
     state: &mut EntityStateSlice,
+    account_views: &std::collections::BTreeMap<
+        String,
+        crate::local_financial::LocalAccountFinancialView,
+    >,
     tx: &CanonicalEntityTx,
 ) -> Result<CrossJurisdictionApplyResult, EntityKernelError> {
     let data = tx
@@ -5595,7 +5710,8 @@ fn apply_fill_notice(
     let seq = unsigned(data, "fillSeq").ok_or_else(|| invalid(tx.kind, "FILL_SEQ_MISSING"))?;
     let ratio = unsigned(data, "cumulativeFillRatio")
         .ok_or_else(|| invalid(tx.kind, "FILL_RATIO_MISSING"))?;
-    let applied = committed::apply_source_hub_fill_progress(state, data, tx.kind)?;
+    let applied =
+        committed::apply_source_hub_fill_progress(state, Some(account_views), data, tx.kind)?;
     let message = if applied.is_some() {
         format!("🌉 Cross-j fill notice {order_id} applied {ratio}")
     } else {
@@ -5664,7 +5780,9 @@ pub fn apply_cross_jurisdiction_entity_txs(
             EntityTxKind::OrderbookSweepCrossJurisdiction => {
                 apply_orderbook_sweep(state, account_views, tx)?
             }
-            EntityTxKind::CrossJurisdictionFillNotice => apply_fill_notice(state, tx)?,
+            EntityTxKind::CrossJurisdictionFillNotice => {
+                apply_fill_notice(state, account_views, tx)?
+            }
             EntityTxKind::RemoveCrossJurisdictionBookOrder => apply_remove_book_order(state, tx)?,
             EntityTxKind::CrossJurisdictionBookOrderRemoved => {
                 apply_book_order_removed(state, account_views, tx)?
@@ -6564,6 +6682,8 @@ mod tests {
                 owner_peer_credit_limit: BTreeMap::new(),
                 settlement_workspace: None,
                 settlement_transition_pending: false,
+                settlement_auto_approvable: None,
+                queued_debits: Default::default(),
                 settlement_execution: Err("unused".into()),
                 rebalance_active_quote: None,
                 submitted_rebalance_tokens: Vec::new(),
@@ -6739,6 +6859,8 @@ mod tests {
             pull_ids: [pull_id.clone()].into_iter().collect(),
             swap_offer_ids: ["order-1".into()].into_iter().collect(),
             pending_cross_pull_close_ids: Default::default(),
+            active: true,
+            disputed_with_active: false,
         };
         let materialize = |view, signer| {
             build_proposer_materializations(

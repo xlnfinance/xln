@@ -200,15 +200,21 @@ pub(crate) fn add_resting(state: &mut BookState, input: AddOrder) -> Result<(), 
         .next_seq
         .checked_add(1)
         .ok_or_else(|| EntityKernelError::orderbook("ORDERBOOK_SEQUENCE_OVERFLOW"))?;
-    let location = page_tree_mut(&mut state.bid_pages, &mut state.ask_pages, input.side).append(
-        &input.price_ticks,
-        BookPricePageEntry {
-            order_id: input.order_id.clone(),
-            owner_id: input.owner_id.clone(),
-            qty_lots: input.qty_lots.clone(),
-            seq: state.next_seq,
-        },
-    )?;
+    let (location, relocated) =
+        page_tree_mut(&mut state.bid_pages, &mut state.ask_pages, input.side).append(
+            &input.price_ticks,
+            BookPricePageEntry {
+                order_id: input.order_id.clone(),
+                owner_id: input.owner_id.clone(),
+                qty_lots: input.qty_lots.clone(),
+                seq: state.next_seq,
+            },
+        )?;
+    for (order_id, new_slot) in relocated {
+        if let Some(existing) = state.orders.get_mut(&order_id) {
+            existing.page_slot = new_slot;
+        }
+    }
     let order = BookOrder {
         order_id: input.order_id,
         owner_id: input.owner_id,
@@ -489,9 +495,6 @@ where
         }
         apply_fill(state, &maker, taker, &remaining, &fill, &price, events)?;
         remaining -= &fill;
-        if fill < maker.qty_lots {
-            break;
-        }
     }
     Ok(MatchResult {
         remaining,
@@ -599,21 +602,21 @@ where
         && matched.blocking_order_id.is_none()
         && input.time_in_force == 0
     {
-        // TS `OrderbookCapacityError`: a full book is a per-offer outcome
-        // (book-full cancel of this offer), never a Runtime halt. The check
-        // precedes lot rounding exactly like TS `applyCommand`.
-        if state.orders.len() >= state.max_orders {
-            *state = full_book_snapshot.ok_or_else(|| {
-                EntityKernelError::orderbook("ORDERBOOK_CAPACITY_SNAPSHOT_MISSING")
-            })?;
-            return Ok(vec![BookEvent::Reject {
-                reason: BOOK_FULL_REJECT,
-                blocking_order_id: None,
-            }]);
-        }
         let multiple = exact_quote_lot_multiple(dimensions, &input.price_ticks)?;
         let resting = execution_qty(&matched.remaining, &multiple);
         if resting > BigInt::from(0) {
+            // TS `OrderbookCapacityError`: a full book is a per-offer outcome
+            // (book-full cancel of this offer), never a Runtime halt. Checked
+            // only when a quantized remainder would actually rest.
+            if state.orders.len() >= state.max_orders {
+                *state = full_book_snapshot.ok_or_else(|| {
+                    EntityKernelError::orderbook("ORDERBOOK_CAPACITY_SNAPSHOT_MISSING")
+                })?;
+                return Ok(vec![BookEvent::Reject {
+                    reason: BOOK_FULL_REJECT,
+                    blocking_order_id: None,
+                }]);
+            }
             let added = add_resting(
                 state,
                 AddOrder {
@@ -636,6 +639,15 @@ where
                 result => result?,
             }
             events.push(BookEvent::Ack);
+        } else if matched.remaining == input.qty_lots
+            && !events
+                .iter()
+                .any(|event| matches!(event, BookEvent::Reject { .. }))
+        {
+            events.push(BookEvent::Reject {
+                reason: "no fill",
+                blocking_order_id: None,
+            });
         }
     // Maker cancellations cannot release the unfilled IOC taker hold.
     } else if matched.remaining == input.qty_lots

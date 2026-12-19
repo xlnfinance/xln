@@ -72,6 +72,20 @@ fn assert_contract_hanko_shape(envelope: &HankoEnvelope) -> HankoResult<()> {
         return Err(HankoError::Invalid("HANKO_PROOF_TOO_LARGE"));
     }
     let signatures = signature_count(envelope.packed_signatures.len())?;
+    if signatures > 0 {
+        let used_bits = signatures % 8;
+        if used_bits != 0 {
+            let last_byte = envelope.packed_signatures[envelope.packed_signatures.len() - 1];
+            if (last_byte >> used_bits) != 0 {
+                return Err(HankoError::Invalid(
+                    "HANKO_PACKED_SIGNATURE_PADDING_NONZERO",
+                ));
+            }
+        }
+    }
+    if envelope.claims.is_empty() {
+        return Err(HankoError::Invalid("HANKO_CLAIM_REQUIRED"));
+    }
     let total_entities = envelope.placeholders.len() + signatures + envelope.claims.len();
     if envelope.claims.len() > HANKO_MAX_CLAIMS
         || total_entities > HANKO_MAX_ENTITIES

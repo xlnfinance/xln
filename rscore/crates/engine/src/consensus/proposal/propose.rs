@@ -53,13 +53,17 @@ pub enum Disposition {
 fn is_retryable(tx: &AccountTx, rejection: &AccountRejection) -> bool {
     match rejection {
         AccountRejection::HtlcLockCapacity { .. }
-        | AccountRejection::SettlementSignedAccountFrozen { .. }
         | AccountRejection::JClaimSkipsSettlement { .. }
         // The Entity discards this Hanko and signs a fresh one at the new nonce.
         | AccountRejection::SettlementHankoNonce {
             account_basis: true,
             ..
         } => true,
+        // Stale unsigned workspace upserts/clears can never apply once the
+        // workspace is signed; keeping them deferred deadlocks counter-Hanko.
+        AccountRejection::SettlementSignedAccountFrozen { .. } => {
+            !matches!(tx, AccountTx::SettleTransition { .. })
+        }
         // The peer can spend or revoke the capacity a queued fill or opening was
         // admitted on. Both wait for it to return.
         AccountRejection::ExposureCapacity { .. } => matches!(

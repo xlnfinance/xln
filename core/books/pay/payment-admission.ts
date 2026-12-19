@@ -3,6 +3,8 @@ import { mutualHubCapacity } from '../../pathfinding/capacity';
 import { sameAccountStateDomain } from '../../account/commitment/state-root';
 import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
 import { deriveDelta } from '../../account/utils';
+import { queuedTokenDebit } from '../../entity/tx/handlers/account/orderbook/same/pass';
+import type { AccountStateDomain, AccountTx } from '../../types/account';
 import { HTLC, LIMITS, TOKENS } from '../../config/constants';
 import {
   buildRoutingProfileIndex,
@@ -39,7 +41,6 @@ const HTLC_PROFILE_ERROR_CODES: ReadonlySet<string> = new Set([
 import { compareStableText } from '../../protocol/serialization';
 import type { Profile } from '../../entity/profile';
 import type { EntityState } from '../../entity/types';
-import type { AccountStateDomain } from '../../types/account';
 import { MalformedEntityFrameInputError } from '../../entity/tx/processing/invariant-errors';
 
 type HtlcPaymentTx = Extract<EntityTx, { type: 'htlcPayment' }>;
@@ -146,6 +147,20 @@ const hopAccountDomain = (
   const soleAccount = fromAccount ?? toAccount;
   if (!soleAccount) return reject(`HTLC_PAYMENT_PROFILE_ACCOUNT_MISSING:${from}:${to}`);
   return soleAccount.domain;
+};
+
+const assertHubIntermediates = (
+  profileIndex: RoutingProfileIndex,
+  route: readonly string[],
+): void => {
+  for (let index = 1; index < route.length - 1; index += 1) {
+    const hop = route[index];
+    if (!hop) rejectHtlcPayment('HTLC_PAYMENT_ROUTE_INVALID');
+    const profile = uniqueProfile(profileIndex, hop);
+    if (profile.metadata?.isHub !== true) {
+      rejectHtlcPayment(`HTLC_PAYMENT_ROUTE_NON_HUB_INTERMEDIATE:${hop}`);
+    }
+  }
 };
 
 const normalizeRoute = (raw: readonly string[], source: string, target: string): string[] => {
@@ -256,6 +271,7 @@ export const materializeOriginatedHtlcPayments = async (
       if (sourceProfile.entityEncryptionPublicKey !== input.state.entityEncryptionPublicKey) {
         rejectHtlcPayment('HTLC_PAYMENT_SOURCE_PROFILE_KEY_MISMATCH');
       }
+      assertHubIntermediates(profileIndex, route);
       const nextHopEntityId = route[1];
       if (!nextHopEntityId) rejectHtlcPayment('HTLC_PAYMENT_ROUTE_INVALID');
       const publicKeys = new Map(route.map(id => [id, uniqueProfile(profileIndex, id).entityEncryptionPublicKey]));
@@ -334,6 +350,7 @@ const assertOriginRouteEvidence = (
   if (sourceProfile.entityEncryptionPublicKey !== input.state.entityEncryptionPublicKey) {
     rejectHtlcPayment('HTLC_PAYMENT_SOURCE_PROFILE_KEY_MISMATCH');
   }
+  assertHubIntermediates(profileIndex, route);
   for (let index = 0; index < route.length - 1; index += 1) {
     const from = route[index];
     const to = route[index + 1];
@@ -419,6 +436,7 @@ export const validatePreparedHtlcPayment = (
   tx: HtlcPaymentTx,
   infraContext: EntityInfraContext | undefined,
   hasPaybookEntry: (hashlock: string) => boolean = hashlock => state.paybook.entries.has(hashlock),
+  stagedAccountTxs: (accountId: string) => readonly AccountTx[] = () => [],
 ): PreparedOriginatedHtlcPayment => {
   assertRawHtlcPayment(tx);
   if (!infraContext) rejectHtlcPayment('HTLC_PAYMENT_INFRA_CONTEXT_REQUIRED');
@@ -445,7 +463,14 @@ export const validatePreparedHtlcPayment = (
     rejectHtlcPayment(`HTLC_PAYMENT_OUTBOUND_ACCOUNT_UNAVAILABLE:${txHash}`);
   }
   const delta = account.state.deltas.get(prepared.tokenId);
-  if (!delta || deriveDelta(delta, getAccountPerspective(account.state, state.entityId).iAmLeft).outCapacity < prepared.senderLockAmount) {
+  const iAmLeft = getAccountPerspective(account.state, state.entityId).iAmLeft;
+  const committedCapacity = delta ? deriveDelta(delta, iAmLeft).outCapacity : 0n;
+  const pendingOutbound = account.pendingFrame ? account.pendingFrame.accountTxs : [];
+  const uncommittedTxs = [...pendingOutbound, ...(account.mempool ?? []), ...stagedAccountTxs(prepared.nextHopEntityId)];
+  const uncommittedDebit = uncommittedTxs.length > 0
+    ? queuedTokenDebit(account, uncommittedTxs, prepared.tokenId, iAmLeft)
+    : 0n;
+  if (!delta || committedCapacity - uncommittedDebit < prepared.senderLockAmount) {
     rejectHtlcPayment(`HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:${txHash}`);
   }
   return prepared;

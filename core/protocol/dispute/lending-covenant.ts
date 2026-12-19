@@ -103,12 +103,58 @@ const receiptKeys = (id: string) => id.startsWith('lend-')
   ? { open: 'fund', close: 'payout', kind: 'savings' }
   : { open: 'disburse', close: 'repay', kind: 'loan' };
 
+const assertExternalSubcontract = (
+  claim: Record<string, unknown>,
+  id: unknown,
+  deltaCount: number,
+): void => {
+  if (typeof id !== 'string' || id.length === 0) throw new Error('ACCOUNT_SUBCONTRACT_ID_INVALID');
+  const address = claim['transformerAddress'];
+  if (typeof address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(address)) {
+    throw new Error(`ACCOUNT_SUBCONTRACT_ADDRESS_INVALID:${id}`);
+  }
+  const encodedBatch = claim['encodedBatch'];
+  if (typeof encodedBatch !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(encodedBatch)) {
+    throw new Error(`ACCOUNT_SUBCONTRACT_BATCH_INVALID:${id}`);
+  }
+  const allowances = claim['allowances'];
+  if (!Array.isArray(allowances)) {
+    throw new Error(`ACCOUNT_SUBCONTRACT_ALLOWANCES_INVALID:${id}`);
+  }
+  const seen = new Set<number>();
+  for (const entry of allowances) {
+    const record = requireBoundaryRecord(entry, 'ACCOUNT_SUBCONTRACT_ALLOWANCE');
+    const deltaIndex = record['deltaIndex'];
+    const leftAllowance = record['leftAllowance'];
+    const rightAllowance = record['rightAllowance'];
+    if (
+      typeof deltaIndex !== 'number'
+      || !Number.isInteger(deltaIndex)
+      || deltaIndex < 0
+      || deltaIndex >= deltaCount
+      || seen.has(deltaIndex)
+    ) {
+      throw new Error(`ACCOUNT_SUBCONTRACT_ALLOWANCE_INDEX_INVALID:${id}:${String(deltaIndex)}`);
+    }
+    seen.add(deltaIndex);
+    if (typeof leftAllowance !== 'bigint' || leftAllowance < 0n || leftAllowance > UINT256_MAX) {
+      throw new Error(`ACCOUNT_SUBCONTRACT_LEFT_ALLOWANCE_INVALID:${id}`);
+    }
+    if (typeof rightAllowance !== 'bigint' || rightAllowance < 0n || rightAllowance > UINT256_MAX) {
+      throw new Error(`ACCOUNT_SUBCONTRACT_RIGHT_ALLOWANCE_INVALID:${id}`);
+    }
+  }
+};
+
 /** Cold restore validation only; the hot proof path visits active claims. */
 export const assertAccountLendingCovenants = (state: LendingStateView): void => {
   const intents = state.lendingIntents;
   for (const [id, value] of state.subcontracts ?? []) {
     const claim = requireBoundaryRecord(value, 'ACCOUNT_SUBCONTRACT');
-    if (!('kind' in claim)) continue;
+    if (!('kind' in claim)) {
+      assertExternalSubcontract(claim, id, state.deltas.size);
+      continue;
+    }
     assertLendingCovenant(claim);
     if (typeof id !== 'string' || !/^(lend|loan)-[0-9a-f]{16}$/.test(id)) throw new Error('LENDING_COVENANT_ID');
     const closeIntent = intents?.get('close:' + id);

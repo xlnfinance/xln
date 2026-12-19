@@ -162,9 +162,12 @@ export const requantizeSwapNetAuthorization = (
     rejectSwapNetAuthorization('SWAP_NET_AUTH_REMAINDER_INVALID');
   }
   const removed = proRataAuthorization(offer, offer.giveAmount - nextGiveAmount);
+  const minNetReceive = offer.minNetReceive - removed.minNetReceive;
+  const rawMaxFee = offer.maxFee - removed.maxFee;
+  const maxAllowedFee = nextWantAmount > minNetReceive ? nextWantAmount - minNetReceive : 0n;
   const authorization = {
-    maxFee: offer.maxFee - removed.maxFee,
-    minNetReceive: offer.minNetReceive - removed.minNetReceive,
+    maxFee: rawMaxFee > maxAllowedFee ? maxAllowedFee : rawMaxFee,
+    minNetReceive,
   };
   assertOfferAuthorization({
     giveAmount: nextGiveAmount,

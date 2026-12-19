@@ -16,3 +16,29 @@ export const hashTargetReveal = (
     [id('XLN_TARGET_HASH_LADDER_REVEAL'), chainId, depositoryAddress, beneficiary, registration],
   ));
 };
+
+/** Source Hub authority, independent of the Depository Entity batch nonce. */
+const hashSourceReveal = (
+  chainId: number,
+  depositoryAddress: string,
+  sourceHub: string,
+  registration: HashLadderRegistration,
+): string => {
+  if (registration.targetRole) throw new Error('SOURCE_REVEAL_ROLE_REQUIRED');
+  return keccak256(AbiCoder.defaultAbiCoder().encode(
+    ['bytes32', 'uint256', 'address', 'bytes32', REGISTRATION_ABI],
+    [id('XLN_SOURCE_HASH_LADDER_REVEAL'), chainId, depositoryAddress, sourceHub, registration],
+  ));
+};
+
+/** Role-dispatched standalone hash-ladder reveal digest (mirrors DepositoryOps.verifyHashLadderReveal). */
+export const hashHashLadderReveal = (
+  chainId: number,
+  depositoryAddress: string,
+  entityId: string,
+  registration: HashLadderRegistration,
+): string => (
+  registration.targetRole
+    ? hashTargetReveal(chainId, depositoryAddress, entityId, registration)
+    : hashSourceReveal(chainId, depositoryAddress, entityId, registration)
+);

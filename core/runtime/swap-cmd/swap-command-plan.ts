@@ -17,6 +17,10 @@ import {
   buildCrossJurisdictionSwapIntent,
   buildDeterministicSwapOfferId,
 } from '../../account/swap/swap-command-route';
+import {
+  requantizeSwapNetAuthorization,
+  type SwapNetAuthorization,
+} from '../../account/swap/swap-net-authorization';
 import { deriveCanonicalCrossJurisdictionMarketForLegs } from '../../extensions/cross-j/market';
 import {
   defaultAccountDisputeConfigForRoleEvidence,
@@ -253,6 +257,55 @@ const buildCrossIntent = (
   });
 };
 
+const resolveSameJurisdictionAuthorization = (
+  input: SwapCommandPlanInput,
+  preparedOrder: SwapCommandPreparedOrder,
+): SwapNetAuthorization => {
+  if (input.maxFee < 0n || input.minNetReceive <= 0n) {
+    throw rejectFailure('SWAP_COMMAND_NET_AUTHORIZATION_INVALID');
+  }
+  const fitsEffective =
+    input.maxFee < preparedOrder.effectiveWant &&
+    input.minNetReceive <= preparedOrder.effectiveWant &&
+    input.maxFee + input.minNetReceive <= preparedOrder.effectiveWant;
+  if (fitsEffective) {
+    return { maxFee: input.maxFee, minNetReceive: input.minNetReceive };
+  }
+  if (preparedOrder.unspentGiveAmount <= 0n) {
+    throw rejectFailure('SWAP_COMMAND_NET_AUTHORIZATION_INVALID');
+  }
+  const unquantizedWantCeiling =
+    (preparedOrder.effectiveWant * input.giveAmount + preparedOrder.effectiveGive - 1n)
+    / preparedOrder.effectiveGive;
+  if (
+    input.maxFee >= unquantizedWantCeiling ||
+    input.minNetReceive > unquantizedWantCeiling ||
+    input.maxFee + input.minNetReceive > unquantizedWantCeiling
+  ) {
+    throw rejectFailure('SWAP_COMMAND_NET_AUTHORIZATION_INVALID');
+  }
+  const requantized = requantizeSwapNetAuthorization(
+    {
+      giveAmount: input.giveAmount,
+      wantAmount: unquantizedWantCeiling,
+      maxFee: input.maxFee,
+      minNetReceive: input.minNetReceive,
+    },
+    preparedOrder.effectiveGive,
+    preparedOrder.effectiveWant,
+  );
+  if (
+    requantized.maxFee < 0n ||
+    requantized.minNetReceive <= 0n ||
+    requantized.maxFee >= preparedOrder.effectiveWant ||
+    requantized.minNetReceive > preparedOrder.effectiveWant ||
+    requantized.maxFee + requantized.minNetReceive > preparedOrder.effectiveWant
+  ) {
+    throw rejectFailure('SWAP_COMMAND_NET_AUTHORIZATION_INVALID');
+  }
+  return requantized;
+};
+
 const buildSameJurisdictionPlan = (
   input: SwapCommandPlanInput,
   source: SwapCommandParty,
@@ -263,13 +316,7 @@ const buildSameJurisdictionPlan = (
   if (input.giveTokenId === input.wantTokenId) {
     throw rejectFailure('SWAP_COMMAND_SAME_J_TOKEN_PAIR_INVALID');
   }
-  if (
-    input.maxFee < 0n ||
-    input.minNetReceive <= 0n ||
-    input.maxFee >= preparedOrder.effectiveWant ||
-    input.minNetReceive > preparedOrder.effectiveWant ||
-    input.maxFee + input.minNetReceive > preparedOrder.effectiveWant
-  ) throw rejectFailure('SWAP_COMMAND_NET_AUTHORIZATION_INVALID');
+  const netAuth = resolveSameJurisdictionAuthorization(input, preparedOrder);
   const capacityPlan = inboundPlan(source, input.wantTokenId, preparedOrder.effectiveWant, false);
   return {
     mode: 'same',
@@ -289,8 +336,8 @@ const buildSameJurisdictionPlan = (
           wantTokenId: input.wantTokenId,
           wantTokenDecimals: input.wantTokenDecimals,
           wantAmount: preparedOrder.effectiveWant,
-          maxFee: input.maxFee,
-          minNetReceive: input.minNetReceive,
+          maxFee: netAuth.maxFee,
+          minNetReceive: netAuth.minNetReceive,
           priceTicks: preparedOrder.priceTicks,
         },
       },
@@ -329,7 +376,15 @@ export const planSwapCommand = (input: SwapCommandPlanInput): SwapCommandPlan =>
 
   const target = input.target ? requireParty(input.target, 'TARGET') : null;
   if (!target) throw rejectFailure('SWAP_COMMAND_TARGET_REQUIRED');
-  if (input.maxFee !== 0n || input.minNetReceive !== preparedOrder.effectiveWant) {
+  const unquantizedCrossWantCeiling = preparedOrder.unspentGiveAmount > 0n
+    ? (preparedOrder.effectiveWant * input.giveAmount + preparedOrder.effectiveGive - 1n)
+      / preparedOrder.effectiveGive
+    : preparedOrder.effectiveWant;
+  if (
+    input.maxFee !== 0n ||
+    input.minNetReceive < preparedOrder.effectiveWant ||
+    input.minNetReceive > unquantizedCrossWantCeiling
+  ) {
     throw rejectFailure('SWAP_COMMAND_CROSS_J_NET_AUTHORIZATION_INVALID');
   }
   if (source.jurisdiction === target.jurisdiction) {

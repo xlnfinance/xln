@@ -152,6 +152,13 @@ export async function htlcLazy(env: RuntimeReplica): Promise<void> {
     console.log(`✅ Alice, Hub, Bob created (3 lazy 1-of-1 entities)`);
     console.log(`   eReplicas = ${env.state.eReplicas.size}`);
 
+    await proc(env, [{
+      entityId: hub.id,
+      signerId: hub.signer,
+      entityTxs: [{ type: 'setHubConfig', data: { termNoticePeriodSeconds: 2 } }],
+    }]);
+    await converge(env);
+
     // ============================================================================
     // Hub opens account with Alice, extend credit both directions
     // ============================================================================
@@ -195,6 +202,15 @@ export async function htlcLazy(env: RuntimeReplica): Promise<void> {
             tokenId: USDC_TOKEN_ID,
             amount: usd(50_000),
           }
+        }, {
+          type: 'setRebalancePolicy',
+          data: {
+            counterpartyEntityId: hub.id,
+            tokenId: USDC_TOKEN_ID,
+            r2cRequestSoftLimit: usd(100_000),
+            hardLimit: usd(200_000),
+            maxAcceptableFee: 0n,
+          },
         }]
       }
     ]);
@@ -244,6 +260,15 @@ export async function htlcLazy(env: RuntimeReplica): Promise<void> {
             tokenId: USDC_TOKEN_ID,
             amount: usd(50_000),
           }
+        }, {
+          type: 'setRebalancePolicy',
+          data: {
+            counterpartyEntityId: hub.id,
+            tokenId: USDC_TOKEN_ID,
+            r2cRequestSoftLimit: usd(100_000),
+            hardLimit: usd(200_000),
+            maxAcceptableFee: 0n,
+          },
         }]
       }
     ]);

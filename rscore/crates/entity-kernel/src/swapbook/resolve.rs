@@ -101,6 +101,7 @@ fn authorization_valid(offer: &ExecutionOffer) -> bool {
         && offer.max_fee <= offer.want_amount
         && offer.min_net_receive >= BigInt::from(0)
         && offer.min_net_receive <= offer.want_amount
+        && &offer.max_fee + &offer.min_net_receive <= offer.want_amount
 }
 
 fn requantized_authorization(
@@ -119,12 +120,19 @@ fn requantized_authorization(
     let removed_give = &source.give_amount - next_give;
     let removed_fee = &source.max_fee * &removed_give / &source.give_amount;
     let removed_min = ceil_div(&source.min_net_receive * removed_give, &source.give_amount);
-    let max_fee = &source.max_fee - removed_fee;
     let min_net_receive = &source.min_net_receive - removed_min;
+    let raw_max_fee = &source.max_fee - removed_fee;
+    let max_allowed_fee = if next_want > &min_net_receive {
+        next_want - &min_net_receive
+    } else {
+        BigInt::from(0)
+    };
+    let max_fee = raw_max_fee.min(max_allowed_fee);
     if max_fee < BigInt::from(0)
         || max_fee > *next_want
         || min_net_receive < BigInt::from(0)
         || min_net_receive > *next_want
+        || &max_fee + &min_net_receive > *next_want
     {
         return Err(EntityKernelError::SwapRejected {
             code: "SWAP_NET_AUTH_OFFER_AMOUNT_INVALID",

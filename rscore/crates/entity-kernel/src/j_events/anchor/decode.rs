@@ -117,6 +117,9 @@ impl Anchor {
             .jurisdiction
             .as_ref()
             .ok_or_else(|| invalid("J_ANCHOR_JURISDICTION_MISSING"))?;
+        if jurisdiction.field("registrationBlock").is_some() {
+            return Err(invalid("J_ANCHOR_REGISTERED_ENTITY"));
+        }
         budget(data)?;
         let chain = height(jurisdiction, "chainId")?;
         let depository = byte_field(jurisdiction, "depositoryAddress")?;
