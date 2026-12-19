@@ -4,7 +4,11 @@ import { raisePrefixedError } from '../../../support/boundary-guards';
 import type { EntityState, JurisdictionConfig } from '../../../entity/types';
 import type { CertifiedBoardNodeStore, CertifiedBoardRecord } from '../../../types/entity-board-registry';
 import type { DebtEntry } from '../../../types/finance/debt';
-import { createEmptyCertifiedBoardRegistryState, putCertifiedBoardRecord } from '../board-registry';
+import {
+  collectReachableCertifiedBoardNodes,
+  createEmptyCertifiedBoardRegistryState,
+  putCertifiedBoardRecord,
+} from '../board-registry';
 import { buildNonceAnchorRoot, nonceViewFromFold } from './nonce-root';
 import { buildReserveAnchorRoot, projectNonZeroReserves } from './reserve-root';
 
@@ -185,15 +189,24 @@ export const buildCarriedBoardRegistry = (
   records: readonly CertifiedBoardRecord[],
 ): { root: string; nodes: CertifiedBoardNodeStore } => {
   const empty = createEmptyCertifiedBoardRegistryState(jurisdiction);
+  const expectedStackKey = empty.stackKey.toLowerCase();
+  const seenEntities = new Set<string>();
   const nodes: CertifiedBoardNodeStore = new Map();
   let root = empty.boardRegistryRoot;
   for (const record of records) {
-    if (record.stackKey !== empty.stackKey) raisePrefixedError('PROVEN_VALUES', 'BOARD_STACK_MISMATCH', record.entityId);
+    if (String(record.stackKey).toLowerCase() !== expectedStackKey) {
+      raisePrefixedError('PROVEN_VALUES', 'BOARD_STACK_MISMATCH', record.entityId);
+    }
+    const entityKey = bytes32(record.entityId, 'entity');
+    if (seenEntities.has(entityKey)) {
+      raisePrefixedError('PROVEN_VALUES', 'BOARD_ENTITY_DUPLICATE', entityKey);
+    }
+    seenEntities.add(entityKey);
     const put = putCertifiedBoardRecord(nodes, root, record);
     for (const [hash, node] of put.newNodes) nodes.set(hash, node);
     root = put.root;
   }
-  return { root, nodes };
+  return { root, nodes: collectReachableCertifiedBoardNodes(nodes, [root]) };
 };
 
 /**

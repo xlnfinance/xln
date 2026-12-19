@@ -7,7 +7,8 @@ import type {
   HandleAccountInputResult,
   ProposeAccountFrameResult,
 } from '../../../account/consensus/types';
-import type { AccountTxBatch, AccountInput, AccountTx } from '../../../types/account';
+import type { AccountTxBatch, AccountInput, AccountReplica, AccountTx } from '../../../types/account';
+import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import type { EntityTx } from '../../../types/entity-tx';
 import type {
   AccountAuthorityFrameBeginRequest,
@@ -127,11 +128,14 @@ export type AccountAuthorityEntityBatchOutbound = AccountAuthorityEntityParent &
   entityHeight: AccountAuthorityFrameOutboundRequest['entityHeight'];
   accountForWrite(accountId: string): AccountAuthorityInputRequest['account'] | undefined;
   admissions: readonly AccountAuthorityInputRequest[];
+  admissionCausalOrders?: readonly number[];
   proposals: readonly AccountAuthorityProposalRequest[];
   envelopeUpdates: readonly Readonly<{
     accountId: string;
     update: AccountEnvelopeUpdate;
+    causalOrder?: number;
   }>[];
+  genesisAccounts?: ReadonlyMap<string, AccountReplica>;
   materializeAccountIds: readonly string[];
 }>;
 
@@ -256,10 +260,14 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   private inboundResults: HandleAccountInputResult[] = [];
   private inboundCursor = 0;
   private admissionRequests: AccountAuthorityInputRequest[] = [];
+  private admissionCausalOrders: number[] = [];
+  private outboundEventSeq = 0;
+  private readonly outboundGenesisAccounts = new Map<string, AccountReplica>();
   private readonly stagedTxs = new Map<string, AccountTx[]>();
   private envelopeUpdates: Array<Readonly<{
     accountId: string;
     update: AccountEnvelopeUpdate;
+    causalOrder: number;
   }>> = [];
   private preparedProposalIds: string[] = [];
   private readonly deferredWave1WaitPending = new Map<string, number>();
@@ -320,6 +328,9 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     this.inboundResults = [];
     this.inboundCursor = 0;
     this.admissionRequests = [];
+    this.admissionCausalOrders = [];
+    this.outboundEventSeq = 0;
+    this.outboundGenesisAccounts.clear();
     this.stagedTxs.clear();
     this.envelopeUpdates = [];
     this.preparedProposalIds = [];
@@ -439,12 +450,25 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     });
   }
 
-  recordAccountEnvelopeUpdate(accountId: string, update: AccountEnvelopeUpdate): void {
+  recordAccountEnvelopeUpdate(
+    accountId: string,
+    update: AccountEnvelopeUpdate,
+    preUpdateGenesisAccount?: AccountReplica,
+  ): void {
     if (!this.frameOpened) throw new Error(`ACCOUNT_AUTHORITY_FRAME_NOT_OPEN:${this.ownerEntityId}`);
     if (this.frameOutboundPrepared) {
       throw new Error(`ACCOUNT_AUTHORITY_ENVELOPE_UPDATE_AFTER_OUTBOUND:${this.ownerEntityId}`);
     }
-    this.envelopeUpdates.push({ accountId: toEntityId(accountId), update });
+    const normalizedId = toEntityId(accountId);
+    if (preUpdateGenesisAccount !== undefined && !this.outboundGenesisAccounts.has(normalizedId)) {
+      this.outboundGenesisAccounts.set(normalizedId, preUpdateGenesisAccount);
+    }
+    this.envelopeUpdates.push({
+      accountId: normalizedId,
+      update,
+      causalOrder: this.outboundEventSeq,
+    });
+    this.outboundEventSeq += 1;
   }
 
   async prepareEntityAccountOutbound(request: AccountAuthorityFrameOutboundRequest): Promise<void> {
@@ -484,8 +508,10 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       entityHeight: request.entityHeight,
       accountForWrite: request.accountForWrite,
       admissions: this.admissionRequests,
+      admissionCausalOrders: this.admissionCausalOrders,
       proposals,
       envelopeUpdates: this.envelopeUpdates,
+      genesisAccounts: this.outboundGenesisAccounts,
       materializeAccountIds,
     });
     countFrameApplyPhase('outbound.provider', providerStartedAt);
@@ -670,8 +696,17 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         this.generatedAdmissionCursor += 1;
         return prepared.result;
       }
-      this.admissionRequests.push(request);
       const stagedId = toEntityId(request.account.proofHeader.toEntity);
+      if (
+        request.account.currentHeight === 0
+        && request.account.currentFrame.height === 0
+        && !this.outboundGenesisAccounts.has(stagedId)
+      ) {
+        this.outboundGenesisAccounts.set(stagedId, forkAccountReplicaShell(request.account));
+      }
+      this.admissionRequests.push(request);
+      this.admissionCausalOrders.push(this.outboundEventSeq);
+      this.outboundEventSeq += 1;
       const staged = this.stagedTxs.get(stagedId);
       if (staged) staged.push(...request.input.txs);
       else this.stagedTxs.set(stagedId, [...request.input.txs]);

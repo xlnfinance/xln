@@ -70,10 +70,14 @@ export type TsProposeAccountFramesRequest = Readonly<{
   envelopeUpdates: readonly Readonly<{
     accountId: string;
     update: AccountEnvelopeUpdate;
+    causalOrder?: number;
+    /** Canonical local H=0 shell when this envelope update is the first outbound touch. */
+    initialAccount?: Record<string, unknown>;
   }>[];
   txs: readonly Readonly<{
     accountId: string;
     txs: readonly AccountTx[];
+    causalOrder?: number;
     /** Canonical local H=0 shell for an Account created in this EntityFrame. */
     initialAccount?: Record<string, unknown>;
     counterpartyBoardAuthority?: TsAccountWorkerCertifiedBoard;
@@ -230,11 +234,14 @@ export type TsAccountWorkerOutboundPayload = Readonly<{
   envelopeUpdates: readonly Readonly<{
     accountId: string;
     update: AccountEnvelopeUpdate;
+    causalOrder?: number;
+    initialAccount?: Record<string, unknown>;
   }>[];
   txs: readonly Readonly<{
     order: number;
     accountId: string;
     txs: readonly AccountTx[];
+    causalOrder?: number;
     initialAccount?: Record<string, unknown>;
     counterpartyBoardAuthority?: TsAccountWorkerCertifiedBoard;
   }>[];

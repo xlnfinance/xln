@@ -14,6 +14,11 @@ export type CompiledClause = Readonly<{
   codeHash: string;
   schemas: ClauseSchemas;
 }>;
+type ClauseAllowance = Readonly<{
+  deltaIndex: number;
+  leftAllowance: bigint;
+  rightAllowance: bigint;
+}>;
 export type ClauseSimulationInput = Readonly<{
   artifact: CompiledClause;
   tokenIds: readonly number[];
@@ -28,4 +33,5 @@ export type ClauseSimulationInput = Readonly<{
   transformerAddress: string;
   chainId: number;
   rpcUrl?: string;
+  allowances?: readonly ClauseAllowance[];
 }>;

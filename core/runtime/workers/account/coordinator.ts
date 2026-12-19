@@ -624,13 +624,19 @@ export class TsAccountWorkerCoordinator {
       const workerIndex = this.#outboundWorkerIndex(accountId);
       const bucket = envelopeUpdateBuckets[workerIndex];
       if (!bucket) throw new Error(`TS_ACCOUNT_WORKER_ENVELOPE_BUCKET_MISSING:${workerIndex}`);
-      bucket.push({ accountId, update: item.update });
+      bucket.push({
+        accountId,
+        update: item.update,
+        ...(item.causalOrder === undefined ? {} : { causalOrder: item.causalOrder }),
+        ...(item.initialAccount === undefined ? {} : { initialAccount: item.initialAccount }),
+      });
     }
     const txBuckets = Array.from({ length: this.#workerCount }, () =>
       [] as Array<{
         order: number;
         accountId: string;
         txs: typeof input.txs[number]['txs'];
+        causalOrder?: number;
         initialAccount?: Record<string, unknown>;
         counterpartyBoardAuthority?: NonNullable<typeof input.txs[number]['counterpartyBoardAuthority']>;
       }>);
@@ -643,6 +649,7 @@ export class TsAccountWorkerCoordinator {
         order,
         accountId,
         txs: item.txs,
+        ...(item.causalOrder === undefined ? {} : { causalOrder: item.causalOrder }),
         ...(item.initialAccount === undefined ? {} : { initialAccount: item.initialAccount }),
         ...(item.counterpartyBoardAuthority ? { counterpartyBoardAuthority: item.counterpartyBoardAuthority } : {}),
       });
@@ -676,6 +683,7 @@ export class TsAccountWorkerCoordinator {
         order: number;
         accountId: string;
         txs: TsProposeAccountFramesRequest['txs'][number]['txs'];
+        causalOrder?: number;
         initialAccount?: Record<string, unknown>;
         counterpartyBoardAuthority?: NonNullable<TsProposeAccountFramesRequest['txs'][number]['counterpartyBoardAuthority']>;
       }>>;

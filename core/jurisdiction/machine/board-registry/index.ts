@@ -263,16 +263,36 @@ const rebuildAncestors = (
   return hash;
 };
 
+const CERTIFIED_BOARD_SOURCES = new Set<CertifiedBoardRecord['source']>([
+  'FoundationBootstrapped',
+  'EntityRegistered',
+  'BoardActivated',
+]);
+
+const normalizeBoardEpoch = (value: number): number => {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`CERTIFIED_BOARD_EPOCH_INVALID:${String(value)}`);
+  }
+  return value;
+};
+
+const normalizeBoardSource = (value: CertifiedBoardRecord['source']): CertifiedBoardRecord['source'] => {
+  if (!CERTIFIED_BOARD_SOURCES.has(value)) {
+    throw new Error(`CERTIFIED_BOARD_SOURCE_INVALID:${String(value)}`);
+  }
+  return value;
+};
+
 const canonicalizeRecord = (record: CertifiedBoardRecord): CertifiedBoardRecord => ({
   stackKey: normalizeBytes32(record.stackKey, 'STACK_KEY'),
   entityId: normalizeBytes32(record.entityId, 'ENTITY_ID'),
   boardHash: normalizeBytes32(record.boardHash, 'HASH'),
-  boardEpoch: record.boardEpoch,
+  boardEpoch: normalizeBoardEpoch(record.boardEpoch),
   previousBoardHash: normalizeBytes32(record.previousBoardHash, 'PREVIOUS_HASH'),
   previousBoardValidUntil: normalizeUnixSeconds(record.previousBoardValidUntil, 'PREVIOUS_VALID_UNTIL'),
   previousBoardHash2: normalizeBytes32(record.previousBoardHash2, 'PREVIOUS_HASH_2'),
   previousBoardValidUntil2: normalizeUnixSeconds(record.previousBoardValidUntil2, 'PREVIOUS_VALID_UNTIL_2'),
-  source: record.source,
+  source: normalizeBoardSource(record.source),
 });
 
 export const putCertifiedBoardRecord = (

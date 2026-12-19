@@ -73,7 +73,13 @@ const persistVerifiedFrame = async (
   // and signed Entity contexts.
   let saved: Awaited<ReturnType<RecoveryArchiveImportDeps['saveEnvToDB']>>;
   try {
-    saved = await deps.saveEnvToDB(stage, frame.runtimeInput, frame.runtimeOutputs, frame.entityContexts ?? new Map());
+    saved = await deps.saveEnvToDB(
+      stage,
+      frame.runtimeInput,
+      frame.runtimeOutputs,
+      frame.entityContexts ?? new Map(),
+      { forceMaterialize: frame.materializedState },
+    );
   } finally {
     clearRuntimeFrameEvents(stage);
     if (stage.infrastructure) stage.infrastructure.currentStorageOverlayMarks = new Map();

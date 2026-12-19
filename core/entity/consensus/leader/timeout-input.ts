@@ -24,14 +24,16 @@ import { cloneEntityBftQC } from './bft-votes';
 import { effectiveProposalView } from './bft-round';
 import { entityLog } from '../entity-log';
 import { calculateQuorumPower } from '../replica-validation';
+import { resolvePendingBoardHandoverAuthorityReplica } from '../proposal/policy';
 
 const broadcastLocalTimeoutVote = (
   context: ApplyEntityInputContext,
   vote: EntityLeaderTimeoutVote,
+  validators: readonly string[],
 ): void => {
   const { env, entityInput, entityOutbox, workingReplica } = context;
   workingReplica.lastConsensusProgressAt = env.state.timestamp;
-  for (const validatorId of workingReplica.state.config.validators) {
+  for (const validatorId of validators) {
     if (validatorId.toLowerCase() === workingReplica.signerId.toLowerCase()) {
       continue;
     }
@@ -66,28 +68,75 @@ const signLocalTimeoutVote = async (
   return vote;
 };
 
+const applySelectedPreparedCertificateLock = (
+  context: ApplyEntityInputContext,
+  certificate: ReturnType<typeof buildEntityLeaderCertificate>,
+  selected: SelectedPreparedEvidence,
+): ApplyEntityInputResult | null => {
+  const { workingReplica } = context;
+  certificate.preparedFrameHash = selected.frame.hash;
+  certificate.highQC = cloneEntityBftQC(selected.highQC);
+  if (workingReplica.lockedQC && selected.highQC.view < workingReplica.lockedQC.view) {
+    if (selected.frame.hash.toLowerCase() !== workingReplica.lockedQC.frameHash.toLowerCase()) {
+      return rejectEntityConsensusInput(context, 'LEADER_CERTIFICATE_STALE_HIGH_QC');
+    }
+    const baseFrame =
+      workingReplica.lockedFrame &&
+      workingReplica.lockedFrame.height === selected.frame.height &&
+      workingReplica.lockedFrame.hash.toLowerCase() === selected.frame.hash.toLowerCase()
+        ? workingReplica.lockedFrame
+        : selected.frame;
+    workingReplica.lockedFrame = {
+      ...baseFrame,
+      leader: {
+        ...baseFrame.leader,
+        relayCertificate: cloneIsolatedEntityLeaderCertificate(certificate),
+      },
+    };
+  } else if (!workingReplica.lockedQC || selected.highQC.view >= workingReplica.lockedQC.view) {
+    workingReplica.lockedQC = cloneEntityBftQC(selected.highQC);
+    workingReplica.lockedFrame = {
+      ...selected.frame,
+      leader: {
+        ...selected.frame.leader,
+        relayCertificate: cloneIsolatedEntityLeaderCertificate(certificate),
+      },
+    };
+  }
+  if (
+    workingReplica.candidate &&
+    (workingReplica.candidate.height !== selected.frame.height ||
+      workingReplica.candidate.frameHash.toLowerCase() !== selected.frame.hash.toLowerCase())
+  ) {
+    delete workingReplica.candidate;
+  }
+  return null;
+};
+
 const installLeaderCertificate = (
   context: ApplyEntityInputContext,
   vote: EntityLeaderTimeoutVote,
+  authorityState: ApplyEntityInputContext['workingReplica']['state'],
 ): ApplyEntityInputResult | null => {
   const { env, workingReplica } = context;
   const collectionKey = leaderVoteCollectionKey(vote);
   const votes = new Map([...workingReplica.leaderVotes ?? []]
     .filter(([, other]) => leaderVoteCollectionKey(other) === collectionKey));
-  const power = calculateQuorumPower(workingReplica.state.config, [...votes.keys()]);
-  if (power < workingReplica.state.config.threshold) return null;
+  const power = calculateQuorumPower(authorityState.config, [...votes.keys()]);
+  if (power < authorityState.config.threshold) return null;
   const existingCertificate = workingReplica.pendingLeaderCertificate;
   if (
     existingCertificate &&
     existingCertificate.targetHeight === vote.targetHeight &&
-    existingCertificate.toView >= vote.toView
+    existingCertificate.toView >= vote.toView &&
+    authorityState.config === workingReplica.state.config
   ) {
     return null;
   }
   const certificate = buildEntityLeaderCertificate(vote, votes);
   let selected: SelectedPreparedEvidence | null;
   try {
-    selected = selectPreparedFrameFromCertificate(env, workingReplica.state, certificate);
+    selected = selectPreparedFrameFromCertificate(env, authorityState, certificate);
   } catch (error) {
     entityLog.error('leader.prepared_certificate_rejected', {
       error: error instanceof Error ? error.message : String(error),
@@ -95,53 +144,17 @@ const installLeaderCertificate = (
     return rejectEntityConsensusInput(context, 'LEADER_PREPARED_CERTIFICATE_REJECTED');
   }
   if (selected) {
-    certificate.preparedFrameHash = selected.frame.hash;
-    certificate.highQC = cloneEntityBftQC(selected.highQC);
-    if (workingReplica.lockedQC && selected.highQC.view < workingReplica.lockedQC.view) {
-      if (selected.frame.hash.toLowerCase() !== workingReplica.lockedQC.frameHash.toLowerCase()) {
-        return rejectEntityConsensusInput(context, 'LEADER_CERTIFICATE_STALE_HIGH_QC');
-      }
-      const baseFrame =
-        workingReplica.lockedFrame &&
-        workingReplica.lockedFrame.height === selected.frame.height &&
-        workingReplica.lockedFrame.hash.toLowerCase() === selected.frame.hash.toLowerCase()
-          ? workingReplica.lockedFrame
-          : selected.frame;
-      workingReplica.lockedFrame = {
-        ...baseFrame,
-        leader: {
-          ...baseFrame.leader,
-          relayCertificate: cloneIsolatedEntityLeaderCertificate(certificate),
-        },
-      };
-    } else if (!workingReplica.lockedQC || selected.highQC.view >= workingReplica.lockedQC.view) {
-      workingReplica.lockedQC = cloneEntityBftQC(selected.highQC);
-      workingReplica.lockedFrame = {
-        ...selected.frame,
-        leader: {
-          ...selected.frame.leader,
-          relayCertificate: cloneIsolatedEntityLeaderCertificate(certificate),
-        },
-      };
-    }
-    if (
-      workingReplica.candidate &&
-      (workingReplica.candidate.height !== selected.frame.height ||
-        workingReplica.candidate.frameHash.toLowerCase() !== selected.frame.hash.toLowerCase())
-    ) {
-      delete workingReplica.candidate;
-    }
-  } else {
+    const lockRejection = applySelectedPreparedCertificateLock(context, certificate, selected);
+    if (lockRejection) return lockRejection;
+  } else if (workingReplica.proposal && workingReplica.proposal.height === vote.targetHeight) {
     // Phase-1 prepare votes carry no raw Hankos. When the timeout certificate
     // carries no PrepareQC, clear any speculative earlier-view proposal cleanly.
-    if (workingReplica.proposal && workingReplica.proposal.height === vote.targetHeight) {
-      delete workingReplica.proposal;
-      if (
-        !workingReplica.lockedFrame ||
-        workingReplica.candidate?.frameHash.toLowerCase() !== workingReplica.lockedFrame.hash.toLowerCase()
-      ) {
-        delete workingReplica.candidate;
-      }
+    delete workingReplica.proposal;
+    if (
+      !workingReplica.lockedFrame ||
+      workingReplica.candidate?.frameHash.toLowerCase() !== workingReplica.lockedFrame.hash.toLowerCase()
+    ) {
+      delete workingReplica.candidate;
     }
   }
   if (
@@ -172,8 +185,10 @@ export const handleLeaderTimeoutVote = async (
   const { env, entityInput, workingReplica } = context;
   const incoming = entityInput.leaderTimeoutVote;
   if (!incoming) return null;
+  const { authorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, workingReplica);
+  const authorityState = authorityReplica.state;
   try {
-    assertEntityLeaderVoteMatchesState(workingReplica.state, incoming, getReplicaProposalLeader(workingReplica).view);
+    assertEntityLeaderVoteMatchesState(authorityState, incoming, getReplicaProposalLeader(authorityReplica).view);
   } catch (error) {
     entityLog.warn('leader.vote.rejected', {
       error: error instanceof Error ? error.message : String(error),
@@ -181,7 +196,7 @@ export const handleLeaderTimeoutVote = async (
     return rejectEntityConsensusInput(context);
   }
   const voterId = incoming.voterId.toLowerCase();
-  if (!workingReplica.state.config.validators.some(validator => validator.toLowerCase() === voterId)) {
+  if (!authorityState.config.validators.some(validator => validator.toLowerCase() === voterId)) {
     return rejectEntityConsensusInput(context);
   }
   const voteHash = hashEntityLeaderVoteBody(incoming);
@@ -210,7 +225,7 @@ export const handleLeaderTimeoutVote = async (
   try {
     selectPreparedFrameFromCertificate(
       env,
-      workingReplica.state,
+      authorityState,
       buildEntityLeaderCertificate(vote, new Map([[voterId, vote]])),
     );
   } catch (error) {
@@ -228,7 +243,7 @@ export const handleLeaderTimeoutVote = async (
     } else if (vote.targetHeight === prevFence.targetHeight && vote.toView > prevFence.toView) {
       workingReplica.localLeaderTimeoutView = { targetHeight: vote.targetHeight, toView: vote.toView };
     }
-    broadcastLocalTimeoutVote(context, vote);
+    broadcastLocalTimeoutVote(context, vote, authorityState.config.validators);
   }
-  return installLeaderCertificate(context, vote);
+  return installLeaderCertificate(context, vote, authorityState);
 };

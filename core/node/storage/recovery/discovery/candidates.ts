@@ -75,6 +75,7 @@ type RuntimeRecoveryCandidateInput = {
   sourceLabel: string;
   seed: string;
   expectedRuntimeId: string;
+  expectedLookupKey?: string | undefined;
   encryptedBundles: EncryptedRuntimeRecoveryBundleV1[];
   crypto?: RuntimeRecoveryCryptoPort | undefined;
   towerUrl?: string | undefined;
@@ -137,9 +138,16 @@ export const buildRuntimeRecoveryCandidate = async (
     throw new Error('RECOVERY_CANDIDATE_EMPTY');
   }
   const decrypt = input.crypto?.decryptRuntimeRecoveryBundle ?? decryptRuntimeRecoveryBundle;
+  const decryptOptions = input.expectedLookupKey !== undefined
+    ? { expectedLookupKey: input.expectedLookupKey }
+    : undefined;
   const bundles: RuntimeRecoveryBundleV1[] = [];
   for (const encryptedBundle of input.encryptedBundles) {
-    bundles.push(await decrypt(encryptedBundle, input.seed));
+    bundles.push(
+      decryptOptions === undefined
+        ? await decrypt(encryptedBundle, input.seed)
+        : await decrypt(encryptedBundle, input.seed, decryptOptions),
+    );
   }
   for (const bundle of bundles) {
     const runtimeId = normalizeRuntimeId(bundle.runtimeId);

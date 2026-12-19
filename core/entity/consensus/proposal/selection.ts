@@ -8,7 +8,7 @@ import {
   isFrozenBaseJPrefixRollAuthorized,
 } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { nodeProcess } from '../../../support/process/runtime-process';
-import type { EntityReplica } from '../../types';
+import type { EntityReplica, EntityState } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityTx } from '../../../types/entity-tx';
 import { getJAnchorLocalRefusal } from '../../tx/j-anchor/j-anchor-finality';
@@ -17,12 +17,8 @@ import { prioritizeScheduledWakeTransactions } from '../input/merge';
 import { getReplicaProposalLeader } from '../leader';
 import { entityLog } from '../entity-log';
 import { isSingleSignerEntity } from '../replica-validation';
-import { selectProposableEntityTxs } from './policy';
-import {
-  getBoardHandoverFrameConfig,
-  getPendingBoardHandoverConfig,
-  withBoardAuthority,
-} from '../authority/board-handover';
+import { resolvePendingBoardHandoverAuthorityReplica, selectProposableEntityTxs } from './policy';
+import { getBoardHandoverFrameConfig } from '../authority/board-handover';
 import { isCertifiedPrefixBeyondLocalHistory, projectCommittedJPrefixRound } from '../j-prefix/prefix-round';
 
 export type EntityProposalSelection = {
@@ -103,7 +99,7 @@ const dropLocallyRefusedJAnchors = (replica: EntityReplica): void => {
 const resolveFinalProposalJPrefix = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
-  pendingConfig: ReturnType<typeof getPendingBoardHandoverConfig>,
+  pendingConfig: EntityState['config'] | null,
   proposalTxs: EntityTx[],
   proposalJPrefixCertificate: ReturnType<typeof buildJPrefixCertificate>,
 ): {
@@ -185,10 +181,9 @@ export const selectEntityProposal = async (
   options: EntityProposalSelectionOptions,
 ): Promise<EntityProposalSelection> => {
   // Account work never carries a handover, so the current board alone decides it.
-  const pendingConfig = options.accountWorkOnly ? null : getPendingBoardHandoverConfig(replica.state, replica.mempool);
-  const authorityReplica = pendingConfig
-    ? { ...replica, state: withBoardAuthority(replica.state, pendingConfig) }
-    : replica;
+  const { authorityReplica, handoverConfig } = options.accountWorkOnly
+    ? { authorityReplica: replica, handoverConfig: null }
+    : resolvePendingBoardHandoverAuthorityReplica(env, replica);
   const hasProposableAccountMempool = hasProposableAccount(env, replica.state);
   const quorumJPrefixCertificate =
     options.localCanPropose && replica.jPrefixRound
@@ -246,7 +241,7 @@ export const selectEntityProposal = async (
   const resolvedJPrefix = resolveFinalProposalJPrefix(
     env,
     replica,
-    pendingConfig,
+    handoverConfig,
     preliminaryRoll ? [] : proposalSelection.txs,
     proposalJPrefixCertificate,
   );

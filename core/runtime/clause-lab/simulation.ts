@@ -66,5 +66,39 @@ export async function simulateCustomContract(input: ClauseSimulationInput): Prom
   }
   const result: unknown = customTransformerInterface.decodeFunctionResult('applyBatch', execution.result)[0];
   if (!Array.isArray(result) || result.length !== input.deltas.length) throw new Error('CLAUSE_DELTA_DIMENSIONS_INVALID');
-  return { deltas: result.map(decodeInt768), gas: execution.gas };
+  const nextDeltas = result.map(decodeInt768);
+  if (input.allowances) {
+    const allowedIndices = new Set<number>();
+    for (const allow of input.allowances) {
+      if (
+        !Number.isInteger(allow.deltaIndex)
+        || allow.deltaIndex < 0
+        || allow.deltaIndex >= input.deltas.length
+        || allow.deltaIndex >= 256
+        || allowedIndices.has(allow.deltaIndex)
+        || allow.leftAllowance < 0n
+        || allow.rightAllowance < 0n
+      ) {
+        throw new Error(`CLAUSE_ALLOWANCE_INVALID:${String(allow.deltaIndex)}`);
+      }
+      allowedIndices.add(allow.deltaIndex);
+    }
+    for (let j = 0; j < input.deltas.length; j += 1) {
+      if (!allowedIndices.has(j) && nextDeltas[j] !== input.deltas[j]) {
+        throw new Error(`CLAUSE_UNALLOWED_DELTA_MODIFIED:${j}`);
+      }
+    }
+    for (const allow of input.allowances) {
+      const base = input.deltas[allow.deltaIndex] ?? 0n;
+      const requested = nextDeltas[allow.deltaIndex] ?? 0n;
+      const minAllowed = base - allow.rightAllowance;
+      const maxAllowed = base + allow.leftAllowance;
+      nextDeltas[allow.deltaIndex] = requested < minAllowed
+        ? minAllowed
+        : requested > maxAllowed
+          ? maxAllowed
+          : requested;
+    }
+  }
+  return { deltas: nextDeltas, gas: execution.gas };
 }

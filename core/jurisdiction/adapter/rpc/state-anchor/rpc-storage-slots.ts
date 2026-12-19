@@ -115,6 +115,14 @@ export const depositoryEntityNonceSlot = (entityId: string): bigint =>
 
 export const depositoryTokenCountSlot = (): bigint => DEPOSITORY_SLOTS.tokens;
 
+// Types.TokenMetadata is { address contractAddress; uint256 externalTokenId; uint8 tokenType }:
+// three words in Depository._tokens[tokenId].
+const TOKEN_ENTRY_WORDS = 3n;
+
+/** Word `offset` (0 contractAddress, 1 externalTokenId, 2 tokenType) of `_tokens[tokenId]`. */
+export const depositoryTokenEntrySlot = (tokenId: bigint, offset: 0n | 1n | 2n): bigint =>
+  word(BigInt(ethers.keccak256(ABI.encode(['uint256'], [DEPOSITORY_SLOTS.tokens]))) + tokenId * TOKEN_ENTRY_WORDS + offset);
+
 export const entityRegistryFieldSlot = (
   entityId: string,
   field: keyof typeof ENTITY_FIELD_OFFSETS,

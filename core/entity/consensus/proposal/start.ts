@@ -21,6 +21,7 @@ import { applyEntityFrame, getEntityFrameShapeError } from '../frame/application
 import {
   findCounterpartyBoardActivationConflict,
   isHandoverLeaderCertificateValid,
+  resolvePendingBoardHandoverAuthorityReplica,
 } from './policy';
 import { copyProposableAccounts } from '../account/touched-accounts';
 import {
@@ -220,11 +221,12 @@ export const relayPreparedFrameIfReady = async (
     !certificate.preparedFrameHash
   ) return;
 
+  const { authorityReplica: relayAuthorityReplica } = resolvePendingBoardHandoverAuthorityReplica(env, workingReplica);
   const locked = workingReplica.lockedFrame;
   const preparedFrame = locked && locked.hash === certificate.preparedFrameHash
     ? locked
     : (() => {
-        const recovered = selectPreparedFrameFromCertificate(env, workingReplica.state, certificate)?.frame;
+        const recovered = selectPreparedFrameFromCertificate(env, relayAuthorityReplica.state, certificate)?.frame;
         if (recovered && recovered.hash === certificate.preparedFrameHash) {
           workingReplica.lockedFrame = recovered;
           return recovered;
@@ -239,7 +241,11 @@ export const relayPreparedFrameIfReady = async (
   }
   // The certificate stays pending: this leader relays once its watcher agrees,
   // or the next view picks another leader. A lagging watcher is not corruption.
-  const proposerId = expectedCommittedLeaderState(workingReplica.state, preparedFrame).activeValidatorId;
+  const preparedHandoverConfig = getBoardHandoverFrameConfig(env, workingReplica.state, preparedFrame.txs);
+  const relayBaseState = preparedHandoverConfig
+    ? withBoardAuthority(workingReplica.state, preparedHandoverConfig, preparedFrame.height)
+    : workingReplica.state;
+  const proposerId = expectedCommittedLeaderState(relayBaseState, preparedFrame).activeValidatorId;
   if (validateFrameJRange(context, preparedFrame, proposerId, 'RELAY')) return;
   const candidate = await replayPreparedFrameForRelay(
     env,
@@ -322,12 +328,17 @@ const buildProposalState = (
   view: number,
 ): EntityState => {
   const handoverLeader = getBoardHandoverLeaderState(env, replica.state, txs);
+  const effectiveHandoverLeader = handoverLeader
+    ? (view > 0
+        ? { activeValidatorId: replica.signerId.toLowerCase(), view, changedAtHeight: height }
+        : handoverLeader)
+    : null;
   return {
     ...appliedState,
     entityId: replica.state.entityId,
     height,
     timestamp,
-    leaderState: handoverLeader ?? {
+    leaderState: effectiveHandoverLeader ?? {
       activeValidatorId: replica.signerId.toLowerCase(),
       view,
       changedAtHeight: replica.pendingLeaderCertificate?.targetHeight === height
@@ -485,7 +496,7 @@ const fitAndApplyEntityProposal = async (
   const { env, workingReplica } = context;
   const { proposalJPrefixCertificate, proposalTxs } = selection;
   const authorityConfig = getEntityFrameConsensusConfig(env, workingReplica.state, proposalTxs);
-  const authorityReplica = authorityConfig === workingReplica.state.config
+  let authorityReplica = authorityConfig === workingReplica.state.config
     ? workingReplica
     : { ...workingReplica, state: withBoardAuthority(workingReplica.state, authorityConfig) };
   if (
@@ -494,6 +505,8 @@ const fitAndApplyEntityProposal = async (
     !isHandoverLeaderCertificateValid(env, authorityReplica.state, workingReplica.pendingLeaderCertificate)
   ) {
     delete workingReplica.pendingLeaderCertificate;
+    const { pendingLeaderCertificate: _retired, ...withoutCert } = authorityReplica;
+    authorityReplica = withoutCert;
   }
   const leader = getReplicaProposalLeader(authorityReplica);
   assertProposalPrefix(env, workingReplica, authorityReplica, selection, leader.view, leader.activeValidatorId);

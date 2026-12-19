@@ -3,9 +3,11 @@ import {
   getJPrefixAttestationTemporalDisposition,
   hasCurrentRoundJPrefixAttestation,
   hasDueLocalJPrefixAdvance,
+  hasSignedCurrentRoundJPrefixAttestation,
   mergeJPrefixAttestations,
   verifyOutOfRoundJPrefixAttestation,
 } from '../../../jurisdiction/machine/history/j-prefix-consensus';
+import { isSingleSignerEntity } from '../replica-validation';
 
 import {
   commitEntityConsensusInput,
@@ -161,7 +163,9 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
     !changed &&
     !hasCompanionPayload &&
     merged.attestations.has(workingReplica.signerId.trim().toLowerCase()) &&
-    hasCurrentRoundJPrefixAttestation(authorityWithMerged)
+    (isSingleSignerEntity(authorityWithMerged.state)
+      ? hasCurrentRoundJPrefixAttestation(authorityWithMerged)
+      : hasSignedCurrentRoundJPrefixAttestation(authorityWithMerged))
   ) {
     return commitEntityConsensusInput(context);
   }

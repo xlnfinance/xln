@@ -15,9 +15,18 @@ const getReplicaJRangeValidationError = (
     const authorityState = handoverConfig
       ? withBoardAuthority(replica.state, handoverConfig)
       : replica.state;
+    const authorityReplica = (() => {
+      if (!handoverConfig) return replica;
+      const cert = replica.pendingLeaderCertificate;
+      if (cert && !isHandoverLeaderCertificateValid(env, authorityState, cert)) {
+        const { pendingLeaderCertificate: _retired, ...withoutCert } = replica;
+        return { ...withoutCert, state: authorityState };
+      }
+      return { ...replica, state: authorityState };
+    })();
     const activeProposerId =
       expectedProposerId?.trim().toLowerCase() ||
-      getReplicaProposalLeader(handoverConfig ? { ...replica, state: authorityState } : replica).activeValidatorId;
+      getReplicaProposalLeader(authorityReplica).activeValidatorId;
     for (const tx of txs) {
       if (tx.type !== 'j_event') continue;
       const error = getJEventRangeValidationError(
@@ -203,6 +212,26 @@ export const projectJPrefixRoundForAuthority = (
   };
 };
 
+const broadcastJPrefixAttestation = (
+  replica: EntityReplica,
+  authorityState: EntityReplica['state'],
+  sourceValidatorId: string,
+  attestation: NonNullable<ReturnType<typeof buildLocalJPrefixAttestation>>,
+  entityOutbox: EntityOutput[],
+): boolean => {
+  let broadcasted = false;
+  for (const validatorId of authorityState.config.validators) {
+    if (validatorId.trim().toLowerCase() === sourceValidatorId) continue;
+    entityOutbox.push({
+      entityId: replica.entityId,
+      signerId: validatorId,
+      jPrefixAttestations: new Map([[sourceValidatorId, structuredClone(attestation)]]),
+    });
+    broadcasted = true;
+  }
+  return broadcasted;
+};
+
 export const ensureLocalJPrefixAttestation = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
@@ -210,7 +239,15 @@ export const ensureLocalJPrefixAttestation = (
   force: boolean,
 ): boolean => {
   const pendingConfig = getPendingBoardHandoverConfig(replica.state, replica.mempool);
-  if (!pendingConfig && hasCurrentRoundJPrefixAttestation(replica)) return false;
+  const singleSigner = isSingleSignerEntity(replica.state);
+  if (
+    !pendingConfig &&
+    (singleSigner
+      ? hasCurrentRoundJPrefixAttestation(replica)
+      : hasSignedCurrentRoundJPrefixAttestation(replica))
+  ) {
+    return false;
+  }
   if (replica.proposal || replica.lockedFrame) return false;
   if (
     !force &&
@@ -249,41 +286,25 @@ export const ensureLocalJPrefixAttestation = (
     authorityReplica.state,
     Boolean(pendingConfig),
   );
-  const authorityWithExisting = existing
-    ? { ...authorityReplica, jPrefixRound: existing }
-    : authorityReplica;
-  const localValid = hasCurrentRoundJPrefixAttestation(authorityWithExisting);
-  const existingLocal =
-    localValid && existing &&
-    existing.targetEntityHeight === replica.state.height + 1 &&
-    existing.baseHeight === replica.state.lastFinalizedJHeight
-      ? existing.attestations.get(sourceValidatorId)
-      : undefined;
+  const authorityWithExisting = existing ? { ...authorityReplica, jPrefixRound: existing } : authorityReplica;
+  const authoritySingleSigner = isSingleSignerEntity(authorityReplica.state);
+  const localValid = authoritySingleSigner
+    ? hasCurrentRoundJPrefixAttestation(authorityWithExisting)
+    : hasSignedCurrentRoundJPrefixAttestation(authorityWithExisting);
+  const existingLocal = localValid && existing?.targetEntityHeight === replica.state.height + 1 && existing.baseHeight === replica.state.lastFinalizedJHeight
+    ? existing.attestations.get(sourceValidatorId)
+    : undefined;
   if (existingLocal && existing) {
     if (!pendingConfig) return false;
     replica.jPrefixRound = existing;
-    let broadcasted = false;
-    for (const validatorId of authorityReplica.state.config.validators) {
-      const targetId = validatorId.trim().toLowerCase();
-      if (targetId === sourceValidatorId) continue;
-      entityOutbox.push({
-        entityId: replica.entityId,
-        signerId: validatorId,
-        jPrefixAttestations: new Map([[sourceValidatorId, structuredClone(existingLocal)]]),
-      });
-      broadcasted = true;
-    }
-    return broadcasted;
+    return broadcastJPrefixAttestation(replica, authorityReplica.state, sourceValidatorId, existingLocal, entityOutbox);
   }
-  const mergeBase =
-    existing && !localValid
-      ? {
-          ...existing,
-          attestations: new Map(
-            [...existing.attestations.entries()].filter(([signer]) => signer !== sourceValidatorId),
-          ),
-        }
-      : existing;
+  // On a multi-signer board, a signed JPrefixAttestation for this round is immutable:
+  // never strip our previous vote and broadcast a conflicting one after a shallow reorg.
+  if (!authoritySingleSigner && existing?.attestations.has(sourceValidatorId)) return false;
+  const mergeBase = existing && !localValid && authoritySingleSigner
+    ? { ...existing, attestations: new Map([...existing.attestations.entries()].filter(([signer]) => signer !== sourceValidatorId)) }
+    : existing;
   replica.jPrefixRound = mergeJPrefixAttestations(
     env,
     authorityReplica.state,
@@ -291,14 +312,7 @@ export const ensureLocalJPrefixAttestation = (
     new Map([[sourceValidatorId, attestation]]),
   );
   replica.lastConsensusProgressAt = env.state.timestamp;
-  for (const validatorId of authorityReplica.state.config.validators) {
-    if (validatorId.trim().toLowerCase() === sourceValidatorId) continue;
-    entityOutbox.push({
-      entityId: replica.entityId,
-      signerId: validatorId,
-      jPrefixAttestations: new Map([[sourceValidatorId, structuredClone(attestation)]]),
-    });
-  }
+  broadcastJPrefixAttestation(replica, authorityReplica.state, sourceValidatorId, attestation, entityOutbox);
   return true;
 };
 
@@ -352,6 +366,7 @@ import {
   hasCurrentRoundJPrefixAttestation,
   hasDueLocalJPrefixAdvance,
   hasPendingLocalJEvent,
+  hasSignedCurrentRoundJPrefixAttestation,
   mergeJPrefixAttestations,
 } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import {
@@ -366,6 +381,8 @@ import type { JPrefixCertificate } from '../../../types/jurisdiction-events';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityOutput, EntityReplica, EntityFrame } from '../../types';
 import { getReplicaProposalLeader, isEntityActiveLeader } from '../leader';
+import { isSingleSignerEntity } from '../replica-validation';
+import { isHandoverLeaderCertificateValid } from '../proposal/policy';
 import {
   deferEntityConsensusInput,
   rejectEntityConsensusInput,

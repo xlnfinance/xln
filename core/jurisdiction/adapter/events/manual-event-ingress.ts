@@ -45,9 +45,27 @@ const normalizeManualJEvents = (
     if (!event.args || typeof event.args !== 'object' || Array.isArray(event.args)) {
       throw new Error(`J_EVENT_MANUAL_ARGS_INVALID:${label}:${index}:${event.name}`);
     }
+    const args = event.args as Record<string, unknown>;
+    if (event.name === 'DisputeFinalized') {
+      const evidenceHash = String(args['finalizationEvidenceHash'] ?? '').toLowerCase();
+      const hasNonZeroEvidenceHash =
+        /^0x[0-9a-f]{64}$/.test(evidenceHash) && evidenceHash !== `0x${'00'.repeat(32)}`;
+      if (hasNonZeroEvidenceHash && !event.disputeFinalizationEvidence) {
+        throw new Error(`J_EVENT_MANUAL_FINALIZATION_EVIDENCE_MISSING:${label}:${index}`);
+      }
+      if (args['proofbody'] === '0x') {
+        throw new Error(`J_EVENT_MANUAL_PROOFBODY_UNRESOLVED:${label}:${index}:${event.name}`);
+      }
+    }
+    if (event.name === 'CounterDisputeRegistered' && args['proofbody'] === '0x') {
+      throw new Error(`J_EVENT_MANUAL_PROOFBODY_UNRESOLVED:${label}:${index}:${event.name}`);
+    }
+    if (event.name === 'DisputeStarted' && args['initialProofbody'] === '0x') {
+      throw new Error(`J_EVENT_MANUAL_PROOFBODY_UNRESOLVED:${label}:${index}:${event.name}`);
+    }
     return {
       name: event.name,
-      args: event.args as Record<string, unknown>,
+      args,
       blockNumber: event.blockNumber,
       blockHash: event.blockHash,
       transactionHash: event.transactionHash,

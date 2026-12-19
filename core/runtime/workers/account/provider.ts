@@ -306,7 +306,7 @@ const selectWorkerProposals = (
 
 const batchNeedsCrossJOpeningSelection = (
   batch: AccountAuthorityEntityBatchOutbound,
-  txs: ReturnType<typeof outboundAdmissions>,
+  txs: ReturnType<typeof buildOutboundOperations>['txs'],
 ): boolean =>
   [...txs, ...batch.proposals.map(request => ({ txs: request.account.mempool }))].some(row =>
     row.txs.some(tx => tx.type === 'cross_pull_lock' || tx.type === 'cross_pull_close'));
@@ -380,30 +380,69 @@ const outboundFrameClock = (batch: AccountAuthorityEntityBatchOutbound) => ({
     ?? batch.entityState.lastFinalizedJHeight,
 });
 
-const outboundAdmissions = (
+const buildOutboundOperations = (
   env: RuntimeReplica,
   batch: AccountAuthorityEntityBatchOutbound,
-) => batch.admissions.map(request => {
-  if (request.input.kind !== 'enqueue') {
-    throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_ADMISSION_KIND:${request.input.kind}`);
-  }
-  const accountId = normalizeEntityRef(request.account.proofHeader.toEntity);
-  // H=0 is an unsealed local genesis shell. Fitting/retry may revisit it
-  // after the Entity map already contains it but before this worker has
-  // published it. Carry that exact canonical shell until the first signed
-  // AccountFrame; an existing resident value always wins in the worker.
-  const initialAccount = request.account.currentHeight === 0
-    && request.account.currentFrame.height === 0
-    ? projectPortableAccountDoc(request.account)
-    : undefined;
-  const counterpartyBoardAuthority = certifiedBoardFor(env, batch.entityState, accountId);
-  return {
-    accountId,
-    txs: request.input.txs,
-    ...(initialAccount === undefined ? {} : { initialAccount }),
-    ...(counterpartyBoardAuthority ? { counterpartyBoardAuthority } : {}),
+) => {
+  const genesisDocFor = (accountId: string, candidateAccount?: AccountAuthorityInputRequest['account']): Record<string, unknown> | undefined => {
+    const preUpdateGenesis = batch.genesisAccounts?.get(accountId);
+    if (preUpdateGenesis !== undefined) return projectPortableAccountDoc(preUpdateGenesis);
+    const live = candidateAccount ?? batch.entityState.accounts.get(accountId);
+    if (live !== undefined && live.currentHeight === 0 && live.currentFrame.height === 0) {
+      return projectPortableAccountDoc(live);
+    }
+    return undefined;
   };
-});
+  const earliestGenesisOp = new Map<string, { kind: 'envelope' | 'tx'; index: number; sortKey: number }>();
+  const registerGenesisCandidate = (accountId: string, kind: 'envelope' | 'tx', index: number, sortKey: number): void => {
+    const existing = earliestGenesisOp.get(accountId);
+    if (!existing || sortKey < existing.sortKey) {
+      earliestGenesisOp.set(accountId, { kind, index, sortKey });
+    }
+  };
+  batch.envelopeUpdates.forEach((item, index) => {
+    const accountId = normalizeEntityRef(item.accountId);
+    registerGenesisCandidate(accountId, 'envelope', index, item.causalOrder ?? index);
+  });
+  batch.admissions.forEach((request, index) => {
+    const accountId = normalizeEntityRef(request.account.proofHeader.toEntity);
+    const sortKey = batch.admissionCausalOrders?.[index] ?? (batch.envelopeUpdates.length + index);
+    registerGenesisCandidate(accountId, 'tx', index, sortKey);
+  });
+  const envelopeUpdates = batch.envelopeUpdates.map((item, index) => {
+    const accountId = normalizeEntityRef(item.accountId);
+    const owner = earliestGenesisOp.get(accountId);
+    const initialAccount = owner?.kind === 'envelope' && owner.index === index
+      ? genesisDocFor(accountId)
+      : undefined;
+    return {
+      accountId,
+      update: item.update,
+      ...(item.causalOrder === undefined ? {} : { causalOrder: item.causalOrder }),
+      ...(initialAccount === undefined ? {} : { initialAccount }),
+    };
+  });
+  const txs = batch.admissions.map((request, index) => {
+    if (request.input.kind !== 'enqueue') {
+      throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_ADMISSION_KIND:${request.input.kind}`);
+    }
+    const accountId = normalizeEntityRef(request.account.proofHeader.toEntity);
+    const owner = earliestGenesisOp.get(accountId);
+    const initialAccount = owner?.kind === 'tx' && owner.index === index
+      ? genesisDocFor(accountId, request.account)
+      : undefined;
+    const counterpartyBoardAuthority = certifiedBoardFor(env, batch.entityState, accountId);
+    const causalOrder = batch.admissionCausalOrders?.[index];
+    return {
+      accountId,
+      txs: request.input.txs,
+      ...(causalOrder === undefined ? {} : { causalOrder }),
+      ...(initialAccount === undefined ? {} : { initialAccount }),
+      ...(counterpartyBoardAuthority ? { counterpartyBoardAuthority } : {}),
+    };
+  });
+  return { envelopeUpdates, txs };
+};
 
 export class TsAccountWorkerAuthority {
   readonly #env: RuntimeReplica;
@@ -711,19 +750,19 @@ export class TsAccountWorkerAuthority {
     coordinator: TsAccountWorkerCoordinator,
     frameId: string,
     localBoardAuthority: TsAccountWorkerCertifiedBoard | undefined,
-    txs: ReturnType<typeof outboundAdmissions>,
+    ops: ReturnType<typeof buildOutboundOperations>,
     extraCertifiedBoards: readonly TsAccountWorkerCertifiedBoard[],
     baseRoot: string,
   ) {
     await coordinator.rollbackOutboundToPostStage2(frameId);
     const postAccounts = new Map<string, TsAccountWorkerPostAccount>();
     let lastResult: TsAccountWorkerBatchResult | undefined;
-    if (txs.length > 0 || batch.envelopeUpdates.length > 0) {
+    if (ops.txs.length > 0 || ops.envelopeUpdates.length > 0) {
       const admitted = await coordinator.prepareAccountFrames({
         frameId, ...outboundFrameClock(batch),
         ...(localBoardAuthority ? { localBoardAuthority } : {}),
         ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
-        envelopeUpdates: batch.envelopeUpdates, txs, proposals: [],
+        envelopeUpdates: ops.envelopeUpdates, txs: ops.txs, proposals: [],
       });
       this.#recordPhase('proposal', admitted);
       verifyOutboundAdmissionEffects(batch, admitted.effects);
@@ -800,9 +839,10 @@ export class TsAccountWorkerAuthority {
     coordinator: TsAccountWorkerCoordinator,
     frameId: string,
     localBoardAuthority: TsAccountWorkerCertifiedBoard | undefined,
-    txs: ReturnType<typeof outboundAdmissions>,
+    ops: ReturnType<typeof buildOutboundOperations>,
     extraCertifiedBoards: readonly TsAccountWorkerCertifiedBoard[] = [],
   ) {
+    const { envelopeUpdates, txs } = ops;
     const crossJSelection = batchNeedsCrossJOpeningSelection(batch, txs);
     // Without any cross-market leg in the batch or proposal mempools,
     // `selectCrossJOpeningAccountProposalTxs` is guaranteed to return undefined,
@@ -811,13 +851,13 @@ export class TsAccountWorkerAuthority {
     let proposalRequests: ReturnType<typeof selectWorkerProposals>;
     let result: TsAccountWorkerBatchResult;
     if (crossJSelection) {
-      admitted = txs.length > 0 || batch.envelopeUpdates.length > 0
+      admitted = txs.length > 0 || envelopeUpdates.length > 0
         ? await coordinator.prepareAccountFrames({
             frameId,
             ...outboundFrameClock(batch),
             ...(localBoardAuthority ? { localBoardAuthority } : {}),
             ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
-            envelopeUpdates: batch.envelopeUpdates,
+            envelopeUpdates,
             txs,
             proposals: [],
           })
@@ -843,7 +883,7 @@ export class TsAccountWorkerAuthority {
         ...outboundFrameClock(batch),
         ...(localBoardAuthority ? { localBoardAuthority } : {}),
         ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
-        envelopeUpdates: batch.envelopeUpdates,
+        envelopeUpdates,
         txs,
         proposals: proposalRequests,
       });
@@ -879,7 +919,7 @@ export class TsAccountWorkerAuthority {
     }
     const frameId = occurrenceFrameId(ownerEntityId, batch.ownerSignerId, batch.occurrence);
     const localBoardAuthority = certifiedBoardFor(this.#env, batch.entityState, ownerEntityId);
-    const txs = outboundAdmissions(this.#env, batch);
+    const ops = buildOutboundOperations(this.#env, batch);
     const extraCertifiedBoards = collectExtraCertifiedBoards(
       this.#env,
       batch.entityState,
@@ -894,11 +934,11 @@ export class TsAccountWorkerAuthority {
     );
     const baseRoot = coordinator.accountsRoot;
     const { admitted, result, preparedProposals } = await this.#prepareOutboundProposals(
-      batch, coordinator, frameId, localBoardAuthority, txs, extraCertifiedBoards,
+      batch, coordinator, frameId, localBoardAuthority, ops, extraCertifiedBoards,
     );
     if (hasForwardedHtlcFailure(batch.entityState, preparedProposals)) {
       return this.#executeSequentialCanonicalOutbound(
-        batch, coordinator, frameId, localBoardAuthority, txs, extraCertifiedBoards, baseRoot,
+        batch, coordinator, frameId, localBoardAuthority, ops, extraCertifiedBoards, baseRoot,
       );
     }
     materializeOutboundAccounts(batch, result.postAccounts ?? []);

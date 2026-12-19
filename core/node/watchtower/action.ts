@@ -480,6 +480,7 @@ type WatchtowerFinalizationArg = {
 type WatchtowerDepositoryContract = {
   clauseEvaluator?: () => Promise<string>;
   secretReveals?: (hashlock: string) => Promise<bigint>;
+  revealSecret?: (secret: string) => Promise<WatchtowerTx>;
   entityNonces?: (entityId: string) => Promise<bigint>;
   processBatch?: (entityId: string, encodedBatch: string, hankoData: string, nonce: bigint) => Promise<WatchtowerTx>;
   _accounts: (acctKey: string) => Promise<{
@@ -1653,16 +1654,27 @@ const publishPaymentSecrets = async (opened: OpenAppointment): Promise<boolean> 
     return secret === undefined ? [] : [{ hashlock: payment.hashlock, secret }];
   });
   if (owed.length === 0) return false;
-  const { secretReveals, entityNonces, processBatch } = depository;
-  if (!secretReveals || !entityNonces || !processBatch) throw new Error('WATCHTOWER_REVEAL_UNAVAILABLE');
-  const batch = createEmptyBatch();
+  const { secretReveals, revealSecret, entityNonces, processBatch } = depository;
+  if (!secretReveals || (!revealSecret && (!entityNonces || !processBatch))) {
+    throw new Error('WATCHTOWER_REVEAL_UNAVAILABLE');
+  }
+  const unrevealed: string[] = [];
   for (const { hashlock, secret } of owed) {
     const revealedAt = await withWatchtowerRpcTimeout(secretReveals(hashlock), 'WATCHTOWER_REVEAL_READ', context.rpcTimeoutMs);
-    if (revealedAt === 0n) batch.revealSecrets.push({ transformer: evaluator, secret });
+    if (revealedAt === 0n) unrevealed.push(secret);
   }
-  if (batch.revealSecrets.length === 0 || await hasPendingSubmission(context, provider, appointment, 'payment_reveal')) {
+  if (unrevealed.length === 0 || await hasPendingSubmission(context, provider, appointment, 'payment_reveal')) {
     return false;
   }
+  if (revealSecret) {
+    for (const secret of unrevealed) {
+      await sendAndRecord(opened, 'payment_reveal', revealSecret(secret), 'WATCHTOWER_REVEAL_SEND');
+    }
+    return true;
+  }
+  if (!entityNonces || !processBatch) throw new Error('WATCHTOWER_REVEAL_UNAVAILABLE');
+  const batch = createEmptyBatch();
+  for (const secret of unrevealed) batch.revealSecrets.push({ transformer: evaluator, secret });
   const towerEntity = generateLazyEntityId([context.towerWallet.address], 1n);
   const nonce = await withWatchtowerRpcTimeout(entityNonces(towerEntity), 'WATCHTOWER_NONCE_READ', context.rpcTimeoutMs);
   const signed = prepareSignedBatch(

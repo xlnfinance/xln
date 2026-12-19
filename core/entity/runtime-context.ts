@@ -76,7 +76,11 @@ export interface AccountAuthorityEntityStageCapability extends AccountAuthorityE
   ): AccountAuthorityInboundPreState | undefined;
   beginEntityAccountFrame(request: AccountAuthorityFrameBeginRequest): Promise<void>;
   executeEntityBooks(request: AccountAuthorityFrameBooksRequest): Promise<void>;
-  recordAccountEnvelopeUpdate(accountId: string, update: AccountEnvelopeUpdate): void;
+  recordAccountEnvelopeUpdate(
+    accountId: string,
+    update: AccountEnvelopeUpdate,
+    preUpdateGenesisAccount?: import('../types/account').AccountReplica,
+  ): void;
   prepareEntityAccountOutbound(request: AccountAuthorityFrameOutboundRequest): Promise<void>;
   finishEntityAccountFrame(): void;
   discardFinishedAttempt?(): Promise<void>;

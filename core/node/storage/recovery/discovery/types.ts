@@ -99,6 +99,7 @@ export type RuntimeRecoveryCryptoPort = {
   decryptRuntimeRecoveryBundle: (
     bundle: EncryptedRuntimeRecoveryBundleV1,
     runtimeSeed: string,
+    options?: Readonly<{ expectedLookupKey?: string }>,
   ) => Promise<RuntimeRecoveryBundleV1>;
   deriveRuntimeRecoveryLookupKey: (runtimeId: string, runtimeSeed: string) => string;
 };

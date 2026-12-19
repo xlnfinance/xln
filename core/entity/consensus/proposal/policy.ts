@@ -3,7 +3,7 @@ import { getCertifiedBoardNodeStore, resolveObserverCertifiedBoardRecord } from 
 import { selectEntityTxsWithinJRangeBudget } from '../../../jurisdiction/machine/range-budget';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { EntityRuntimeContext } from '../../runtime-context';
-import type { EntityState, EntityFrame } from '../../types';
+import type { EntityReplica, EntityState, EntityFrame } from '../../types';
 import { selectCrossJCommitPhaseTxs } from '../../transition/cross-j-proposer-materialization';
 import {
   selectEntityFrameTxByteBudgetWithMeter,
@@ -15,6 +15,7 @@ import {
 } from '../leader/certificates';
 import {
   getBoardHandoverFrameConfig,
+  getPendingBoardHandoverConfig,
   withBoardAuthority,
 } from '../authority/board-handover';
 
@@ -281,6 +282,28 @@ export const isHandoverLeaderCertificateValid = (
       certificate,
     },
   } as EntityFrame);
+
+export const resolvePendingBoardHandoverAuthorityReplica = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  extraTxs: readonly EntityTx[] = [],
+): { authorityReplica: EntityReplica; handoverConfig: EntityState['config'] | null } => {
+  const pendingConfig = getPendingBoardHandoverConfig(
+    replica.state,
+    extraTxs.length > 0 ? [...replica.mempool, ...extraTxs] : replica.mempool,
+  );
+  if (!pendingConfig) return { authorityReplica: replica, handoverConfig: null };
+  const authorityState = withBoardAuthority(replica.state, pendingConfig);
+  const cert = replica.pendingLeaderCertificate;
+  if (cert && !isHandoverLeaderCertificateValid(env, authorityState, cert)) {
+    const { pendingLeaderCertificate: _retired, ...withoutCert } = replica;
+    return {
+      authorityReplica: { ...withoutCert, state: authorityState },
+      handoverConfig: pendingConfig,
+    };
+  }
+  return { authorityReplica: { ...replica, state: authorityState }, handoverConfig: pendingConfig };
+};
 
 export const validateProposedFrameLeader = (
   env: EntityRuntimeContext,

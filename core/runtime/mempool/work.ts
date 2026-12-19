@@ -1,11 +1,13 @@
 import { LIMITS } from '../../config/constants';
 import { hasProposableAccount } from '../../entity/consensus/account/work-index';
 import { isEntityActiveLeader } from '../../entity/consensus/leader';
+import { isSingleSignerEntity } from '../../entity/consensus/replica-validation';
 import {
   entityRequiresJPrefixCertificate,
   getLocalJPrefixAttestableHeight,
   hasCurrentRoundJPrefixAttestation,
   hasPendingLocalJEvent,
+  hasSignedCurrentRoundJPrefixAttestation,
   isFrozenBaseJPrefixRollAuthorized,
 } from '../../jurisdiction/machine/history/j-prefix-consensus.ts';
 import { getPerfMs } from '../../support/time.ts';
@@ -40,7 +42,11 @@ const entityJPrefixReadyForWake = (replica: EntityReplica): boolean => {
     entityRequiresJPrefixCertificate(replica.state) ||
     hasPendingLocalJEvent(replica.state, replica.jHistory);
   if (!prefixNeeded || replica.jPrefixRound?.certificate) return true;
-  if (hasCurrentRoundJPrefixAttestation(replica)) return false;
+  if (
+    isSingleSignerEntity(replica.state)
+      ? hasCurrentRoundJPrefixAttestation(replica)
+      : hasSignedCurrentRoundJPrefixAttestation(replica)
+  ) return false;
   return Boolean(
     replica.jHistory &&
     getLocalJPrefixAttestableHeight(replica.state, replica.jHistory) !== null,
