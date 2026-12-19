@@ -1,0 +1,19 @@
+{
+  "name": "xln-usdc-poc-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build index.html --outdir=dist --target=browser --minify --define 'process.env.NODE_ENV=\"production\"'",
+    "check": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "ethers": "6.17.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "typescript": "5.9.3"
+  }
+}

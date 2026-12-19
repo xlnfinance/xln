@@ -1,0 +1,134 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #172a26;
+  background: #edf2eb;
+  font-synthesis: none;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: clamp(1.25rem, 5vw, 4rem) 1.25rem;
+}
+
+.brand {
+  color: #366451;
+  font-size: 1.15rem;
+  font-weight: 750;
+  letter-spacing: 0.1em;
+}
+
+h1 {
+  margin: 0.25rem 0 1.5rem;
+  font-size: clamp(2rem, 7vw, 3.25rem);
+  letter-spacing: -0.05em;
+}
+
+h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.2rem;
+}
+
+.card {
+  margin-bottom: 0.85rem;
+  padding: 1.2rem;
+  border: 1px solid #d5dfd4;
+  border-radius: 0.85rem;
+  background: #fcfefa;
+}
+
+dl,
+p {
+  margin: 0 0 0.75rem;
+}
+
+dl > div + div {
+  margin-top: 0.5rem;
+}
+
+dt,
+.heights span {
+  color: #4a665a;
+  font-size: 0.85rem;
+}
+
+dd {
+  margin: 0.2rem 0 0;
+}
+
+.mono {
+  overflow-wrap: anywhere;
+  font:
+    0.86rem ui-monospace,
+    monospace;
+}
+
+.heights {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem;
+  margin-bottom: 0.6rem;
+}
+
+.heights div {
+  display: grid;
+  background: #edf4ed;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+}
+
+.heights strong {
+  font-size: 1.65rem;
+  font-variant-numeric: tabular-nums;
+}
+
+button {
+  margin: 0.3rem 0.5rem 0.3rem 0;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  padding: 0.65rem 0.95rem;
+  color: #fff;
+  background: #22533f;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+button.secondary,
+button.account {
+  border-color: #baccc0;
+  color: #23513f;
+  background: transparent;
+}
+
+button.account {
+  display: block;
+  font-size: 0.8rem;
+}
+
+button:focus-visible {
+  outline: 2px solid #245e50;
+  outline-offset: 3px;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+[role='alert'] {
+  margin: 0.75rem 0 0;
+  color: #9a2c20;
+}
+
+[role='status'] {
+  margin: 0.75rem 0 0;
+}
+
+.receipt {
+  border-color: #a5c3af;
+}
