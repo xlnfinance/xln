@@ -94,4 +94,55 @@ test('perf investigate, hard debug and stall dumps persist durably without pollu
     durationMs: 1050,
   });
   expect(JSON.stringify(reports[0]?.['env'])).not.toContain('should-redact');
+
+  // Unauthorized GET /api/debug/reports is rejected even at the handler boundary.
+  const denied = await callDebug(store2, '/api/debug/reports', {}, false);
+  expect(denied).toMatchObject({ status: 403, body: { ok: false, error: 'OPERATOR_AUTH_REQUIRED' } });
+
+  // Nginx-proxied HTTPS origin is accepted, foreign origins are rejected, and remote console_error
+  // enters clientReports without creating blocking server incidents.
+  const proxiedReq = new Request('http://127.0.0.1:8080/api/debug/events/ingest', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      host: 'xln.finance',
+      'x-forwarded-proto': 'https',
+      'x-forwarded-for': '203.0.113.10',
+      origin: 'https://xln.finance',
+    },
+    body: JSON.stringify({
+      events: [{ kind: 'console_error', message: 'VISITOR_EXT_NOISE', route: '/ui/' }],
+    }),
+  });
+  const proxiedRes = await maybeHandleRelayDebugRequest({
+    request: proxiedReq,
+    pathname: '/api/debug/events/ingest',
+    url: new URL(proxiedReq.url),
+    headers: { 'content-type': 'application/json' },
+    store: store2,
+    operatorAuthorized: false,
+  });
+  expect(proxiedRes?.status).toBe(202);
+  expect(store2.debugIncidents.size).toBe(0);
+  expect(store2.clientReports.some(entry => entry.message === 'VISITOR_EXT_NOISE')).toBe(true);
+
+  const foreignReq = new Request('http://127.0.0.1:8080/api/debug/events/ingest', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      host: 'xln.finance',
+      'x-forwarded-proto': 'https',
+      origin: 'https://attacker.example',
+    },
+    body: JSON.stringify({ events: [{ kind: 'console_error', message: 'BLOCKED' }] }),
+  });
+  const foreignRes = await maybeHandleRelayDebugRequest({
+    request: foreignReq,
+    pathname: '/api/debug/events/ingest',
+    url: new URL(foreignReq.url),
+    headers: { 'content-type': 'application/json' },
+    store: store2,
+    operatorAuthorized: false,
+  });
+  expect(foreignRes?.status).toBe(403);
 });

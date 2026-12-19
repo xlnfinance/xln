@@ -51,8 +51,31 @@ const ingestOriginAllowed = (request: Request): boolean => {
   try {
     const requestUrl = new URL(request.url);
     const originUrl = new URL(origin);
-    return originUrl.origin === requestUrl.origin ||
-      (loopback(originUrl.hostname) && loopback(requestUrl.hostname));
+    if (
+      originUrl.origin === requestUrl.origin ||
+      (loopback(originUrl.hostname) && loopback(requestUrl.hostname))
+    ) {
+      return true;
+    }
+    const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+    const forwardedHost = request.headers.get('host')?.trim() || requestUrl.host;
+    if ((forwardedProto === 'https' || forwardedProto === 'http') && forwardedHost) {
+      return originUrl.origin === `${forwardedProto}://${forwardedHost}`;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+};
+
+const isLoopbackIngest = (request: Request): boolean => {
+  try {
+    const requestUrl = new URL(request.url);
+    if (!loopback(requestUrl.hostname)) return false;
+    if (request.headers.get('x-forwarded-for')) return false;
+    const origin = request.headers.get('origin');
+    if (!origin) return true;
+    return loopback(new URL(origin).hostname);
   } catch {
     return false;
   }
@@ -195,9 +218,9 @@ const handleBrowserIngest = async (input: RelayDebugHttpInput): Promise<Response
       ...(clientAt !== undefined ? { ts: clientAt } : {}),
     });
 
-    // Perf/stall reports stay out of server blocking incidents so a slow visitor network
-    // never trips release health checks.
-    if (perfEvent) continue;
+    // Perf/stall reports and untrusted remote visitor errors stay out of blocking server incidents
+    // so a slow visitor network or browser extension never trips release health checks.
+    if (perfEvent || (!input.operatorAuthorized && !isLoopbackIngest(input.request))) continue;
 
     pushDebugEvent(input.store, {
       event: 'browser_error',
@@ -225,6 +248,9 @@ const handleBrowserIngest = async (input: RelayDebugHttpInput): Promise<Response
 };
 
 const handleReports = (input: RelayDebugHttpInput): Response => {
+  if (!input.operatorAuthorized) {
+    return json(input, { ok: false, error: 'OPERATOR_AUTH_REQUIRED' }, 403);
+  }
   const kind = boundedString(input.url.searchParams.get('kind'), 80);
   const action = boundedString(input.url.searchParams.get('action'), 120);
   const minDurationMs = Number(input.url.searchParams.get('minDurationMs') || '0');

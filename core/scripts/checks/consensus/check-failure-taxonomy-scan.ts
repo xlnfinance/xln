@@ -170,8 +170,8 @@ const fatalIncidentRoutes = [
         'ui/src/bootstrap.tsx',
         [
           'installBrowserErrorTelemetry(() => {',
-          'const adapter = getAdapter();',
-          "return adapter?.mode === 'remote' && adapter.authLevel === 'admin';",
+          'const protocol = window.location.protocol;',
+          "return protocol === 'http:' || protocol === 'https:';",
         ],
       ],
       [

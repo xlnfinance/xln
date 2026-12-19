@@ -49,6 +49,7 @@ export type ClientReportJournal = {
 export const MAX_CLIENT_REPORTS = 2_000;
 const MAX_CLIENT_REPORT_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_SERIALIZED_FIELD_BYTES = 16 * 1024;
+const MAX_DISK_REPORTS_PER_MINUTE = 120;
 
 export const sanitizeClientReportPayload = (value: unknown): unknown => {
   if (value === undefined || value === null) return undefined;
@@ -78,12 +79,21 @@ export const openClientReportJournal = (path: string): ClientReportJournal => {
       }
     }
   }
+  let windowStartMs = 0;
+  let windowWrites = 0;
   return {
     path,
     initialReports,
     lastId,
     record(report: ClientReportRecord): void {
       try {
+        const now = Date.now();
+        if (now - windowStartMs >= 60_000) {
+          windowStartMs = now;
+          windowWrites = 0;
+        }
+        if (windowWrites >= MAX_DISK_REPORTS_PER_MINUTE) return;
+        windowWrites += 1;
         if (existsSync(path) && statSync(path).size >= MAX_CLIENT_REPORT_FILE_BYTES) {
           renameSync(path, `${path}.prev`);
         }
