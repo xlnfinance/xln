@@ -204,8 +204,7 @@ bun run stand:status
 lab=$(mktemp -d)
 bun run stand:run --reason xlnc-client --timeout-ms 180000 -- \
   bash ops/xlnc/client/contract/build.sh besu-25.9.0.tar.gz source-25.9.0.tar.gz "$lab/client"
-bun run stand:run --reason xlnc-solo --timeout-ms 180000 -- \
-  bun --no-env-file tools/xlnc/governance/solo.ts "$lab/client/bin/besu" "$lab/one" devnet
+bun run xlnc:solo "$lab/client/bin/besu" "$lab/one" devnet
 ```
 
 [solo.ts](../tools/xlnc/governance/solo.ts) generates disposable identities, pins the Besu module,
