@@ -1,6 +1,6 @@
 export type WindowKey = '1h' | '6h' | '24h';
 
-export type TodoStatus = 'closed' | 'in_progress' | 'open';
+type TodoStatus = 'closed' | 'in_progress' | 'open';
 
 export type DomainBucket = Readonly<{
   id: string;
@@ -49,20 +49,20 @@ export type QuorumRoundRecord = Readonly<{
   note: string;
 }>;
 
-export type TimingBar = Readonly<{
+type TimingBar = Readonly<{
   name: string;
   category: string;
   seconds: number;
 }>;
 
-export type RootCauseDiagnostic = Readonly<{
+type RootCauseDiagnostic = Readonly<{
   title: string;
   cost: string;
   diagnosis: string;
   structuralFix: string;
 }>;
 
-export type StageBreakdownRow = Readonly<{
+type StageBreakdownRow = Readonly<{
   label: string;
   seconds: number;
   pct: number;
