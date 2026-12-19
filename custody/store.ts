@@ -123,6 +123,10 @@ export const CUSTODY_SCHEMA_VERSION = 5;
 export class CustodyStore {
   readonly db: Database;
   private readonly maxSessions: number;
+  private readonly depositListeners = new Map<string, Set<() => void>>();
+  private readonly sessionLogoutListeners = new Map<string, Set<() => void>>();
+  private readonly pendingDepositWakeUsers = new Set<string>();
+  private depositWakeScheduled = false;
 
   constructor(dbPath: string, options: CustodyStoreOptions = {}) {
     this.maxSessions = options.maxSessions ?? DEFAULT_MAX_CUSTODY_SESSIONS;
@@ -356,8 +360,57 @@ export class CustodyStore {
     );
   }
 
+  onDepositCredited(userId: string, listener: () => void): () => void {
+    let listeners = this.depositListeners.get(userId);
+    if (!listeners) {
+      listeners = new Set();
+      this.depositListeners.set(userId, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.depositListeners.get(userId);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) this.depositListeners.delete(userId);
+    };
+  }
+
+  onSessionDeleted(token: string, listener: () => void): () => void {
+    let listeners = this.sessionLogoutListeners.get(token);
+    if (!listeners) {
+      listeners = new Set();
+      this.sessionLogoutListeners.set(token, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.sessionLogoutListeners.get(token);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) this.sessionLogoutListeners.delete(token);
+    };
+  }
+
+  private scheduleDepositWake(userId: string): void {
+    this.pendingDepositWakeUsers.add(userId);
+    if (this.depositWakeScheduled) return;
+    this.depositWakeScheduled = true;
+    queueMicrotask(() => {
+      this.depositWakeScheduled = false;
+      const users = [...this.pendingDepositWakeUsers];
+      this.pendingDepositWakeUsers.clear();
+      for (const user of users) {
+        const listeners = this.depositListeners.get(user);
+        if (!listeners) continue;
+        for (const listener of [...listeners]) listener();
+      }
+    });
+  }
+
   deleteSession(token: string): void {
     this.db.run('DELETE FROM sessions WHERE token=?', [token]);
+    const listeners = this.sessionLogoutListeners.get(token);
+    if (!listeners) return;
+    for (const listener of [...listeners]) listener();
   }
 
   moveAvailable(userId: string, tokenId: number, delta: bigint): void {
@@ -440,7 +493,10 @@ export class CustodyStore {
                 AND (length(amount_minor), amount_minor) >= (?, ?) RETURNING user_id, amount_minor`,
             )
             .all(asset.tokenId, floor.length, floor);
-          for (const row of open) this.moveAvailable(row.user_id, asset.tokenId, BigInt(row.amount_minor));
+          for (const row of open) {
+            this.moveAvailable(row.user_id, asset.tokenId, BigInt(row.amount_minor));
+            this.scheduleDepositWake(row.user_id);
+          }
         }
       })
       .immediate();

@@ -132,14 +132,29 @@ const normalizeDescription = (value: unknown): string | undefined => {
 const eventData = (log: DaemonFrameLog): Record<string, unknown> =>
   log.data && typeof log.data === 'object' && !Array.isArray(log.data) ? log.data : {};
 
+type AdapterLane = {
+  adapter: RemoteRuntimeAdapter | null;
+  connectPromise: Promise<RemoteRuntimeAdapter> | null;
+  connectedAt: number;
+  inFlight: number;
+};
+
+const createAdapterLane = (): AdapterLane => ({
+  adapter: null,
+  connectPromise: null,
+  connectedAt: 0,
+  inFlight: 0,
+});
+
 /**
- * Canonical custody transport. Reads may use a bearer capability, but durable
- * payment retries require the stable vault-owner lane. A renewed capability
- * deliberately cannot reset that lane's command frontier after response loss.
+ * Canonical custody transport. Reads use an isolated read lane while durable
+ * payment retries use a dedicated vault-owner lane so routine reads never tear
+ * down an in-flight payment submission or reset its command frontier.
  */
 export class DaemonRpcClient {
-  private adapter: RemoteRuntimeAdapter | null = null;
-  private connectPromise: Promise<RemoteRuntimeAdapter> | null = null;
+  private static readonly PROACTIVE_REFRESH_MS = 4 * 60_000;
+  private readonly readLane: AdapterLane = createAdapterLane();
+  private readonly ownerLane: AdapterLane = createAdapterLane();
   readonly ownerRuntimeId: string | null;
   private readonly ownerSigningKey: SigningKey | null;
 
@@ -154,13 +169,12 @@ export class DaemonRpcClient {
   }
 
   isConnected(): boolean {
-    return this.adapter?.status === 'connected';
+    return this.readLane.adapter?.status === 'connected' || this.ownerLane.adapter?.status === 'connected';
   }
 
   async close(): Promise<void> {
-    this.adapter?.disconnect();
-    this.adapter = null;
-    this.connectPromise = null;
+    this.resetLane(this.readLane);
+    this.resetLane(this.ownerLane);
   }
 
   private currentAuthKey(): string {
@@ -170,25 +184,43 @@ export class DaemonRpcClient {
     return normalized;
   }
 
-  private resetAdapter(): void {
-    this.adapter?.disconnect();
-    this.adapter = null;
-    this.connectPromise = null;
+  private resetLane(lane: AdapterLane): void {
+    lane.adapter?.disconnect();
+    lane.adapter = null;
+    lane.connectPromise = null;
+    lane.connectedAt = 0;
+  }
+
+  private laneFor(requireOwner: boolean): AdapterLane {
+    return requireOwner ? this.ownerLane : this.readLane;
   }
 
   private async connect(requireOwner: boolean): Promise<RemoteRuntimeAdapter> {
-    if (this.adapter) {
-      if (this.adapter.status === 'connected') {
-        if (!requireOwner || this.adapter.commandLaneKind === 'owner') return this.adapter;
+    const lane = this.laneFor(requireOwner);
+    const dynamicAuth = typeof this.authKey === 'function';
+    if (lane.adapter) {
+      const staleToken =
+        dynamicAuth &&
+        lane.inFlight === 0 &&
+        lane.connectedAt > 0 &&
+        Date.now() - lane.connectedAt >= DaemonRpcClient.PROACTIVE_REFRESH_MS;
+      if (lane.adapter.status === 'connected' && !staleToken) {
+        if (!requireOwner || lane.adapter.commandLaneKind === 'owner') return lane.adapter;
       }
-      this.resetAdapter();
+      if (lane.inFlight === 0 || lane.adapter.status !== 'connected') {
+        this.resetLane(lane);
+      } else if (!requireOwner || lane.adapter.commandLaneKind === 'owner') {
+        return lane.adapter;
+      }
     }
-    if (this.connectPromise) {
-      const connected = await this.connectPromise;
+    if (lane.connectPromise) {
+      const connected = await lane.connectPromise;
       if (connected.status === 'connected' && (!requireOwner || connected.commandLaneKind === 'owner')) {
         return connected;
       }
-      this.resetAdapter();
+      if (lane.inFlight === 0 || connected.status !== 'connected') {
+        this.resetLane(lane);
+      }
     }
     if (requireOwner && (!this.ownerRuntimeId || !this.ownerSigningKey)) {
       throw new RuntimeAdapterError(
@@ -217,22 +249,26 @@ export class DaemonRpcClient {
       })
       .then(async () => {
         if (requireOwner) await adapter.ensureOwnerCommandLane();
-        if (this.connectPromise !== pending) {
+        if (lane.connectPromise !== pending) {
           adapter.disconnect();
           throw new RuntimeAdapterError('E_INTERNAL', 'custody daemon client reset during connect');
         }
-        this.adapter = adapter;
+        lane.adapter = adapter;
+        lane.connectedAt = Date.now();
         return adapter;
       })
       .catch(error => {
         adapter.disconnect();
-        if (this.adapter === adapter) this.adapter = null;
+        if (lane.adapter === adapter) {
+          lane.adapter = null;
+          lane.connectedAt = 0;
+        }
         throw error;
       })
       .finally(() => {
-        if (this.connectPromise === pending) this.connectPromise = null;
+        if (lane.connectPromise === pending) lane.connectPromise = null;
       });
-    this.connectPromise = pending;
+    lane.connectPromise = pending;
     return await pending;
   }
 
@@ -240,13 +276,17 @@ export class DaemonRpcClient {
     requireOwner: boolean,
     operation: (adapter: RemoteRuntimeAdapter) => Promise<T>,
   ): Promise<T> {
+    const lane = this.laneFor(requireOwner);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const adapter = await this.connect(requireOwner);
+      lane.inFlight += 1;
       try {
         return await operation(adapter);
       } catch (error) {
         if (!(error instanceof RuntimeAdapterError) || error.code !== 'E_UNAUTHORIZED' || attempt > 0) throw error;
-        this.resetAdapter();
+        if (lane.adapter === adapter) this.resetLane(lane);
+      } finally {
+        lane.inFlight -= 1;
       }
     }
     throw new RuntimeAdapterError('E_UNAUTHORIZED', 'custody daemon authentication failed');
@@ -398,11 +438,15 @@ export class DaemonRpcClient {
       entityInputs: [{ entityId: sourceEntityId, signerId, entityTxs: [entityTx] }],
     };
 
+    let preparedSequence = params.commandSequence;
     const accepted = await this.withAdapter(true, async adapter => {
       const commandSequence =
-        params.commandSequence ??
+        preparedSequence ??
         normalizePositiveInteger(adapter.nextCommandSequence, 'custody owner command frontier is unavailable');
-      await params.onCommandPrepared?.(commandSequence);
+      if (preparedSequence === undefined) {
+        preparedSequence = commandSequence;
+        await params.onCommandPrepared?.(commandSequence);
+      }
       daemonLog.info('payment.send', { commandId, commandSequence, status: 'sending' });
       const result = await adapter.send(input, { commandId, commandSequence });
       return { result, commandSequence };

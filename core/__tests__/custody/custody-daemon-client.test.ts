@@ -230,7 +230,7 @@ describe('custody daemon rAdapter transport', () => {
       onCommandPrepared: sequence => { persistedSequences.push(sequence); },
     });
 
-    expect(seenOps).toEqual(['auth', 'send', 'read']);
+    expect(seenOps).toEqual(['auth', 'send', 'auth', 'read']);
     expect(persistedSequences).toEqual([9]);
     expect(sentInput?.op).toBe('send');
     if (!sentInput || sentInput.op !== 'send') throw new Error('TEST_SEND_REQUEST_MISSING');
@@ -280,5 +280,119 @@ describe('custody daemon rAdapter transport', () => {
       expect(await client['waitForInitiatedEvent'](accepted, 'custody:wd_first', expected)).toEqual({ hashlock });
     }
     expect(asked).toEqual([1, 1]);
+  });
+
+  test('10.3 read E_UNAUTHORIZED does not abort in-flight owner queuePayment and auth retry preserves preparedSequence', async () => {
+    const sourceEntityId = `0x${'31'.repeat(32)}`;
+    const targetEntityId = `0x${'32'.repeat(32)}`;
+    const signerId = `0x${'33'.repeat(20)}`;
+    const runtimeSeed = 'custody-daemon-lane-isolation-seed';
+    const identityEnv = {
+      runtimeSeed,
+      runtimeId: deriveSignerAddressSync(runtimeSeed, '1').toLowerCase(),
+    } as RuntimeReplica;
+    let sendAttempt = 0;
+    let authCounter = 0;
+
+    class LaneIsolatedSocket {
+      static readonly OPEN = 1;
+      binaryType = 'arraybuffer';
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: unknown }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private readonly id = ++authCounter;
+
+      constructor(_url: string) {
+        queueMicrotask(() => this.onopen?.());
+      }
+
+      send(raw: unknown): void {
+        const request = decodeRuntimeAdapterRequest(raw);
+        if (request.op === 'auth') {
+          queueMicrotask(() => this.onmessage?.({
+            data: encodeRuntimeAdapterMessageForBrowser({
+              v: 1,
+              inReplyTo: request.id,
+              ok: true,
+              payload: {
+                authLevel: 'admin',
+                commandLaneKind: 'owner',
+                currentHeight: 5,
+                nextCommandSequence: 42 + this.id,
+                commandReady: true,
+                commandReadyReason: null,
+                ...signRuntimeAdapterServerIdentity(identityEnv, request.challenge),
+              },
+            }),
+          }));
+          return;
+        }
+        if (request.op === 'read') {
+          queueMicrotask(() => this.onmessage?.({
+            data: encodeRuntimeAdapterMessageForBrowser({
+              v: 1,
+              inReplyTo: request.id,
+              ok: false,
+              error: { code: 'E_UNAUTHORIZED', message: 'token expired', retryable: false },
+            }),
+          }));
+          return;
+        }
+        if (request.op === 'send') {
+          sendAttempt += 1;
+          if (sendAttempt === 1) {
+            queueMicrotask(() => this.onmessage?.({
+              data: encodeRuntimeAdapterMessageForBrowser({
+                v: 1,
+                inReplyTo: request.id,
+                ok: false,
+                error: { code: 'E_UNAUTHORIZED', message: 'owner token expired', retryable: false },
+              }),
+            }));
+            return;
+          }
+          queueMicrotask(() => this.onmessage?.({
+            data: encodeRuntimeAdapterMessageForBrowser({
+              v: 1,
+              inReplyTo: request.id,
+              ok: true,
+              payload: { status: 'observed', height: 5, commandSequence: request.commandSequence },
+            }),
+          }));
+        }
+      }
+
+      close(): void {
+        this.readyState = 3;
+        this.onclose?.();
+      }
+    }
+
+    globalThis.WebSocket = LaneIsolatedSocket as unknown as typeof WebSocket;
+    const preparedSequences: number[] = [];
+    const client = new DaemonRpcClient('ws://127.0.0.1/rpc', () => 'fresh-cap', runtimeSeed);
+    const queued = await client.queuePayment({
+      sourceEntityId,
+      signerId,
+      targetEntityId,
+      tokenId: 1,
+      amount: '10',
+      maxSenderDebit: '10',
+      description: 'custody-withdrawal:wd_lane_retry',
+      route: [sourceEntityId, targetEntityId],
+      mode: 'direct',
+      commandId: 'custody:wd_lane_retry',
+      onCommandPrepared: sequence => { preparedSequences.push(sequence); },
+    });
+    // Retry must reuse the originally prepared sequence rather than reading a new frontier.
+    expect(preparedSequences).toHaveLength(1);
+    expect(queued.commandSequence).toBe(preparedSequences[0]!);
+    expect(sendAttempt).toBe(2);
+    // A failing read on the read lane must not close the healthy owner lane.
+    await expect(client.getFrameReceipts({ fromHeight: 1 })).rejects.toThrow('token expired');
+    expect(client.isConnected()).toBe(true);
+    await client.close();
   });
 });

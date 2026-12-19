@@ -12,7 +12,7 @@ import {
 } from '../../core/jurisdiction/machine/batch';
 import { isValidEntityId } from '../../core/protocol/identity';
 import { XLN_ASSETS } from '../bridge/markets';
-import { assertVerifiedHankoBatch, type VerifiedHankoBatch } from './receipt';
+import { assertVerifiedHankoBatch, localAnchor, type VerifiedHankoBatch } from './receipt';
 
 export type ReserveAttribution = Readonly<{ description: string; hanko: string }>;
 type BatchIdentity = Pick<VerifiedHankoBatch, 'issuer' | 'batchHash' | 'nonce' | 'chainId' | 'depository'>;
@@ -156,6 +156,64 @@ export async function verifyReserveAttribution(
 }
 
 export type VerifiedReserveDeposit = Awaited<ReturnType<typeof verifyReserveAttribution>>;
+
+export type RecordedReserveTransfer = Readonly<{
+  eventKey: string;
+  chainId: number;
+  depository: string;
+  stackKey: string;
+  payer: string;
+  receivingEntity: string;
+  batchHash: string;
+  nonce: bigint;
+  kind: 'r2r' | 'r2c';
+  hubEntityId: string | null;
+}>;
+
+/**
+ * Verify a late payer-signed attribution tag for a reserve transfer that was
+ * already receipt-proven and persisted in `deposits.reserve_transfer`.
+ * Because finality of the transfer was proven when it was recorded, late
+ * attribution after >256 J blocks only needs the observer's current board state.
+ */
+export async function verifyRecordedReserveAttribution(
+  recorded: RecordedReserveTransfer,
+  { description, hanko }: ReserveAttribution,
+  { env, observerState, custodyEntityId, hubEntityId }: ReserveObserver & { env: EntityRuntimeContext },
+): Promise<Readonly<{ userId: string; description: string; hanko: string }>> {
+  const anchor = localAnchor(observerState);
+  const receivingEntity = custodyEntityId.toLowerCase();
+  if (
+    !isValidEntityId(receivingEntity) ||
+    receivingEntity === ZeroHash ||
+    observerState.entityId.toLowerCase() !== receivingEntity ||
+    recorded.receivingEntity.toLowerCase() !== receivingEntity ||
+    recorded.stackKey.toLowerCase() !== anchor.stackKey.toLowerCase() ||
+    recorded.chainId !== anchor.chainId ||
+    recorded.depository.toLowerCase() !== anchor.depository.toLowerCase() ||
+    (recorded.kind === 'r2c' && recorded.hubEntityId?.toLowerCase() !== hubEntityId?.toLowerCase())
+  ) {
+    throw new Error('CUSTODY_RESERVE_OBSERVER');
+  }
+  const payer = recorded.payer.toLowerCase();
+  if (!isValidEntityId(payer) || payer === ZeroHash || payer === receivingEntity) {
+    throw new Error('CUSTODY_RESERVE_OBSERVER');
+  }
+  const { digest, userId } = paymentTag(
+    {
+      issuer: payer,
+      batchHash: recorded.batchHash.toLowerCase(),
+      nonce: recorded.nonce,
+      chainId: recorded.chainId,
+      depository: recorded.depository.toLowerCase(),
+    },
+    description,
+  );
+  const proof = await verifyHankoForHash(hanko, digest, payer, env, { observerState, allowPreviousBoard: false });
+  if (!proof.valid || proof.entityId !== payer) throw new Error('CUSTODY_RESERVE_TAG_SIGNATURE');
+  localAnchor(observerState);
+  return { userId, description, hanko: hanko.toLowerCase() };
+}
 
 export function assertVerifiedReserveDeposit(value: unknown): asserts value is VerifiedReserveDeposit {
   assertVerifiedReserveTransfer(value);

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { CustodyStore } from '../store';
 import { verifyReserveAttribution } from './attribution';
 import { reserveDepositFixture } from './attribution.fixture';
-import { recordReserveTransfer, assignSignedReserve } from './ledger';
+import { attributeRecordedReservePayment, recordReserveTransfer, assignSignedReserve } from './ledger';
 
 for (const kind of ['r2r', 'r2c'] as const) {
   test(kind + ' preserves the entire pending operation on restart and pays only the signed user once', async () => {
@@ -122,5 +122,30 @@ test('assignSignedReserve persists a verified tag for an unknown user before cre
     expect(store.unassignedDeposits()).toEqual([]);
   } finally {
     store.close();
+  }
+});
+
+test('10.2 attributeRecordedReservePayment attributes stored r2r and r2c deposits without re-proving historical receipts', async () => {
+  for (const kind of ['r2r', 'r2c'] as const) {
+    const store = new CustodyStore(':memory:');
+    try {
+      const owner = store.openWalletSession('0x' + '61'.repeat(20), 'late-owner').userId;
+      const other = store.openWalletSession('0x' + '62'.repeat(20), 'late-other').userId;
+      const { transfer, sign, context } = await reserveDepositFixture(owner, kind, 19n);
+      expect(recordReserveTransfer(store, transfer)).toBe(true);
+      const lateTag = await sign(`late-tag | uid:${owner}`);
+      expect(await attributeRecordedReservePayment(store, context, transfer.eventKey, lateTag)).toBe(true);
+      expect(store.getBalanceAmount(owner, 2)).toBe(transfer.amountMinor);
+      // Idempotent replay for the same owner/description returns false.
+      expect(await attributeRecordedReservePayment(store, context, transfer.eventKey, lateTag)).toBe(false);
+      // Conflicting late tag for another owner is rejected.
+      const conflictingTag = await sign(`late-tag | uid:${other}`);
+      await expect(
+        attributeRecordedReservePayment(store, context, transfer.eventKey, conflictingTag),
+      ).rejects.toThrow('CUSTODY_RESERVE_ALREADY_ASSIGNED');
+      expect(store.getBalanceAmount(other, 2)).toBe(0n);
+    } finally {
+      store.close();
+    }
   }
 });

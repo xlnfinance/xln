@@ -3,7 +3,9 @@ import {
   assertVerifiedReserveDeposit,
   assertVerifiedReserveTransfer,
   decodeVerifiedReserveTransfer,
+  verifyRecordedReserveAttribution,
   verifyReserveAttribution,
+  type RecordedReserveTransfer,
   type ReserveAttribution,
   type VerifiedReserveDeposit,
   type VerifiedReserveTransfer,
@@ -77,6 +79,98 @@ export function assignSignedReserve(store: CustodyStore, deposit: VerifiedReserv
       return true;
     })
     .immediate();
+}
+
+const parseRecordedReserveTransfer = (eventKey: string, rawJson: string): RecordedReserveTransfer => {
+  const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+  const chainId = Number(parsed['chainId']);
+  const kind = parsed['kind'];
+  if (
+    parsed['eventKey'] !== eventKey ||
+    !Number.isSafeInteger(chainId) ||
+    chainId <= 0 ||
+    typeof parsed['depository'] !== 'string' ||
+    typeof parsed['stackKey'] !== 'string' ||
+    typeof parsed['payer'] !== 'string' ||
+    typeof parsed['receivingEntity'] !== 'string' ||
+    typeof parsed['batchHash'] !== 'string' ||
+    (kind !== 'r2r' && kind !== 'r2c') ||
+    (parsed['hubEntityId'] !== null && typeof parsed['hubEntityId'] !== 'string')
+  ) {
+    throw new Error('CUSTODY_RESERVE_RECORD_INVALID');
+  }
+  const nonce = BigInt(String(parsed['nonce'] ?? ''));
+  if (nonce < 0n) throw new Error('CUSTODY_RESERVE_RECORD_INVALID');
+  return {
+    eventKey,
+    chainId,
+    depository: parsed['depository'].toLowerCase(),
+    stackKey: parsed['stackKey'].toLowerCase(),
+    payer: parsed['payer'].toLowerCase(),
+    receivingEntity: parsed['receivingEntity'].toLowerCase(),
+    batchHash: parsed['batchHash'].toLowerCase(),
+    nonce,
+    kind,
+    hubEntityId: parsed['hubEntityId'] ? parsed['hubEntityId'].toLowerCase() : null,
+  };
+};
+
+const applyVerifiedAttributionRow = (
+  store: CustodyStore,
+  eventKey: string,
+  expectedReserveTransfer: string,
+  verified: Readonly<{ userId: string; description: string; hanko: string }>,
+): boolean => {
+  const { userId, description, hanko } = verified;
+  return store.db
+    .transaction(() => {
+      const existing = store.db
+        .query<{ user_id: string | null; description: string; attribution_hanko: string | null }, [string, string]>(
+          'SELECT user_id, description, attribution_hanko FROM deposits WHERE event_key=? AND reserve_transfer=?',
+        )
+        .get(eventKey, expectedReserveTransfer);
+      if (!existing) throw new Error('CUSTODY_RESERVE_NOT_RECORDED');
+      if (existing.user_id !== null) {
+        if (existing.user_id !== userId || existing.description !== description)
+          throw new Error('CUSTODY_RESERVE_ALREADY_ASSIGNED');
+        return false;
+      }
+      if (existing.attribution_hanko !== null && existing.description !== description)
+        throw new Error('CUSTODY_RESERVE_ALREADY_ASSIGNED');
+      if (existing.attribution_hanko === null)
+        store.db.run('UPDATE deposits SET description=?,attribution_hanko=? WHERE event_key=?', [
+          description,
+          hanko,
+          eventKey,
+        ]);
+      if (!store.userExists(userId)) return false;
+      store.assignDeposit(eventKey, userId);
+      return true;
+    })
+    .immediate();
+};
+
+/**
+ * Attribute an already-recorded on-chain reserve deposit after >256 J blocks
+ * without re-proving its historical receipt chain.
+ */
+export async function attributeRecordedReservePayment(
+  store: CustodyStore,
+  observer: Parameters<typeof verifyRecordedReserveAttribution>[2],
+  eventKey: string,
+  tag: ReserveAttribution,
+): Promise<boolean> {
+  const row = store.db
+    .query<{ reserve_transfer: string | null }, [string]>(
+      'SELECT reserve_transfer FROM deposits WHERE event_key=? AND reserve_transfer IS NOT NULL',
+    )
+    .get(eventKey);
+  if (!row?.reserve_transfer) throw new Error('CUSTODY_RESERVE_NOT_RECORDED');
+  const recorded = parseRecordedReserveTransfer(eventKey, row.reserve_transfer);
+  store.requireBound('deposit_recipient', recorded.receivingEntity);
+  store.requireBound('reserve_stack', recorded.stackKey);
+  const verified = await verifyRecordedReserveAttribution(recorded, tag, observer);
+  return applyVerifiedAttributionRow(store, eventKey, row.reserve_transfer, verified);
 }
 
 /** Only the local committed replica supplies the observer. The sender supplies a batch and an optional tag. */
