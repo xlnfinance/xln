@@ -5,8 +5,7 @@ import {
   requireExactBoundaryKeys,
 } from '../../../../protocol/boundary-validation';
 import { serializeTaggedJson } from '../../../../protocol/serialization';
-import { getControlBodyErrorStatus } from './auth';
-import type { parseTaggedControlBody } from './auth';
+import { getControlBodyErrorStatus, type parseTaggedControlBody } from './auth';
 import type { RuntimeReplica } from '../../../../runtime/types';
 
 type SignerControlDeps = {

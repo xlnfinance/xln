@@ -1,6 +1,5 @@
 import type { RuntimeReplica } from '../../../../runtime/types';
-import type { JAdapter } from '../../../../jurisdiction/adapter';
-import { DEV_CHAIN_IDS } from '../../../../jurisdiction/adapter';
+import { DEV_CHAIN_IDS, type JAdapter } from '../../../../jurisdiction/adapter';
 import { createStructuredLogger } from '../../../../support/logger';
 import { getPerfMs } from '../../../../support/time';
 import { getEntityReplicaById } from '../entities/lookup';

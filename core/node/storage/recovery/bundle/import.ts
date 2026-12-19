@@ -1,8 +1,7 @@
 import type { Level } from 'level';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { RuntimeDbLike, PersistedFrameJournal } from '../../types';
-import type { StorageDbRole } from '../../runtime-dbs';
-import { withStorageWriterLock } from '../../runtime-dbs';
+import { withStorageWriterLock, type StorageDbRole } from '../../runtime-dbs';
 import { iterateKeys } from '../../database/level';
 import { writeBatch } from '../../codec/codec';
 import { readStorageHead } from '../../read/read';

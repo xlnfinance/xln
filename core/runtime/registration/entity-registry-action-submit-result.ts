@@ -1,4 +1,4 @@
-import { normalizeSubmitId, truncateSubmitFailureMessage } from '../command/submit-identity';
+import { findSubmitReplica, normalizeSubmitId, truncateSubmitFailureMessage } from '../command/submit-identity';
 import { safeStringify } from '../../protocol/serialization';
 import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica, RuntimeTx } from '../types';
@@ -13,7 +13,6 @@ import {
 import {
   type ActionJTx,
   buildEntityRegistryActionAttemptId,
-  findEntityRegistryActionReplica,
   isEntityRegistryActionJTx,
 } from './entity-registry-action-submit-state';
 import { markLocalEntityRegistryActionRuntimeTx } from './entity-registry-action-submit-auth';
@@ -180,7 +179,7 @@ export const applyRecordEntityRegistryActionResultRuntimeTx = (
     if (recorded !== fingerprint) throw new Error(`ENTITY_REGISTRY_ACTION_RESULT_DUPLICATE_CONFLICT:${tx.data.attemptId}`);
     return;
   }
-  const replica = findEntityRegistryActionReplica(env, tx.data.entityId, tx.data.signerId);
+  const replica = findSubmitReplica(env, tx.data.entityId, tx.data.signerId);
   if (!replica) throw new Error(`ENTITY_REGISTRY_ACTION_LOCAL_REPLICA_MISSING:${tx.data.entityId}:${tx.data.signerId}`);
   const consensusPending = replica.state.entityRegistryActionState?.pending;
   const local = replica.entityRegistryActionSubmitState;

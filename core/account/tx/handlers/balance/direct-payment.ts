@@ -1,11 +1,8 @@
-import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 /**
- * Direct Payment Handler
- * Processes one bilateral payment leg and, only for trusted delivery, queues
- * the gateway's single committed forward to the final recipient.
- * Reference: Channel.ts DirectPayment transition (2024_src/app/Transition.ts:321-344)
+ * Apply one bilateral payment leg. Only a trusted gateway can forward it
+ * to the final recipient after this leg commits.
  */
-
+import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import type { AccountOutput, AccountReplica, AccountTx } from '../../../../types/account';
 import type { AccountDraftReplica } from '../../../state/account-state-draft';
 import { deriveDelta } from '../../../utils';

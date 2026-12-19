@@ -1,5 +1,4 @@
-import type { Provider } from 'ethers';
-import { ethers } from 'ethers';
+import { ethers, type Provider } from 'ethers';
 import { readOptionalRpcBatchBigInt, readRequiredRpcBatchBigInt } from '../../rpc-public';
 import { sendRpcBatch, type RpcBatchRequest } from '../../rpc-utils';
 import type { JWalletSnapshot, JWalletSnapshotRequest } from '../../types';

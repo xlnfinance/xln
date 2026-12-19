@@ -6,6 +6,7 @@ import {
   entityInputProfileEnabled,
   entityInputSlowMs,
   isCommittedEntityInput,
+  RuntimeEntityInputApplyError,
   type RuntimeEntityInputApplyOptions,
   type RuntimeEntityInputApplyResult,
 } from '../admit/entity-input-contract.ts';
@@ -17,7 +18,6 @@ import {
   type StagedEntityInput,
 } from '../admit/entity-input-staging.ts';
 import { isProposalDeferrableEntityInput } from '../../entity/consensus/input/consensus';
-import { RuntimeEntityInputApplyError } from '../admit/entity-input-contract.ts';
 import { resolveEntityInputReplica } from '../admit/entity-input-admission.ts';
 import { MalformedEntityFrameInputError } from '../../entity/tx/processing/invariant-errors';
 import { AccountFrameRejectionError } from '../../entity/tx/handlers/account/input-phases';

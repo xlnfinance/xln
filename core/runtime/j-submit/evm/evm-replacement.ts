@@ -7,7 +7,8 @@ import type { RuntimeReplica, RuntimeTx } from '../../types';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import type { JTx } from '../../../types/jurisdiction-runtime';
 import { getLocalSignerPrivateKey } from '../../../account/crypto';
-import { markLocalJSubmitRuntimeTx, findJSubmitReplica } from '../j-submit-state';
+import { findSubmitReplica } from '../../command/submit-identity';
+import { markLocalJSubmitRuntimeTx } from '../j-submit-state';
 import {
   EVM_PENDING_BUMP_MS,
   EVM_RESPONSE_BUMP_WINDOW_MS,
@@ -29,7 +30,7 @@ export type JFeeQuote = {
 };
 
 export const batchResponseDeadline = (env: RuntimeReplica, batch: Batch): UnixMs | null => {
-  const replica = findJSubmitReplica(env, batch.entityId, batch.data.signerId ?? '');
+  const replica = findSubmitReplica(env, batch.entityId, batch.data.signerId ?? '');
   if (!replica) return null;
   const deadlines = batch.data.batch.counterDisputes.flatMap(op => {
     const account = replica.state.accounts.get(op.counterentity.toLowerCase());
@@ -92,7 +93,7 @@ const signReplacement = async (
 };
 
 const rejectedByNode = (env: RuntimeReplica, batch: Batch, hash: string): boolean => {
-  const local = findJSubmitReplica(env, batch.entityId, batch.data.signerId ?? '')?.jSubmitState;
+  const local = findSubmitReplica(env, batch.entityId, batch.data.signerId ?? '')?.jSubmitState;
   // Feedback owns one exact wire; a rejected sibling cannot force endless bumps.
   return (
     local?.txHash?.toLowerCase() === hash &&

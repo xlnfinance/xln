@@ -1,7 +1,6 @@
 import type { AccountFrame, AccountInput, AccountReplica } from '../../types/account';
 import { accountInputProposal } from './flush';
-import type { AccountInputRejectionCode } from '../input/input-rejection';
-import { AccountInputEvidenceError } from '../input/input-rejection';
+import { AccountInputEvidenceError, type AccountInputRejectionCode } from '../input/input-rejection';
 import type { AccountTxRejection } from '../tx/apply-types';
 import type {
   HandleAccountInputApplied,

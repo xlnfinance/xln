@@ -4,7 +4,7 @@ import { ethers } from 'ethers';
 import { parseReceiptLogsToJEvents, eventCarriers, type JEventCarrier } from '../../jurisdiction/machine/events/log-decoder';
 import { beginJPreparation } from './preparation-driver';
 import { decodePreparedJWires, InvalidPreparedWireError, type PreparedJWires } from '../decode/prepared-j-wire';
-import { normalizeSubmitId } from '../command/submit-identity';
+import { findSubmitReplica, normalizeSubmitId } from '../command/submit-identity';
 import type { EntityInput } from '../../entity/types';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 import type { JInput } from '../../jurisdiction/machine/input';
@@ -18,7 +18,6 @@ import { ensureLiveJAdapterThroughPort, getLiveJAdapter } from './live-jadapters
 import { createStructuredLogger, shortId } from '../../support/logger';
 import {
   completedJSubmitAttempt,
-  findJSubmitReplica,
   hasInFlightJPreparation,
   isMaintenanceJTx,
   isMatchingJSubmitBatch,
@@ -26,7 +25,6 @@ import {
   makeJSubmitResultRuntimeTx,
 } from './j-submit-state';
 import {
-  findEntityRegistryActionReplica,
   isEntityRegistryActionJTx,
   requireCanonicalEntityRegistryActionAttempt,
   type ActionJTx,
@@ -210,7 +208,7 @@ const reconcileDurablyStaleEntityRegistryAction = (
   jTx: JTx,
 ): boolean => {
   if (!isEntityRegistryActionJTx(jTx) || !jTx.data.runtimeSubmitAttempt) return false;
-  const replica = findEntityRegistryActionReplica(env, jTx.entityId, jTx.data.signerId);
+  const replica = findSubmitReplica(env, jTx.entityId, jTx.data.signerId);
   if (!replica) {
     throw new Error(`ENTITY_REGISTRY_ACTION_LOCAL_REPLICA_MISSING:${jTx.entityId}:${jTx.data.signerId}`);
   }
@@ -236,7 +234,7 @@ const reconcileDurablyAbortedBatch = (
 ): boolean => {
   if (jTx.type !== 'batch' || !jTx.data.runtimeSubmitAttempt) return false;
   const signerId = normalizedEntityId(jTx.data.signerId);
-  const replica = findJSubmitReplica(env, jTx.entityId, signerId);
+  const replica = findSubmitReplica(env, jTx.entityId, signerId);
   if (!replica) {
     throw new Error(`J_SUBMIT_FATAL: LOCAL_REPLICA_MISSING:${jTx.entityId}:${signerId}`);
   }
@@ -505,7 +503,7 @@ const reconcileKnownBatchTransaction = async (
   env: RuntimeReplica, adapter: JAdapter, jTx: JTx,
 ): Promise<JSubmitResult | null> => {
   if (jTx.type !== 'batch' || !jTx.data.runtimeSubmitAttempt) return null;
-  const local = findJSubmitReplica(env, jTx.entityId, normalizedEntityId(jTx.data.signerId))?.jSubmitState;
+  const local = findSubmitReplica(env, jTx.entityId, normalizedEntityId(jTx.data.signerId))?.jSubmitState;
   if (!local?.txHash || normalizeSubmitId(local.batchHash) !== normalizeSubmitId(jTx.data.batchHash)
     || local.entityNonce !== Number(jTx.data.entityNonce)
     || local.batchGeneration !== jTx.data.runtimeSubmitAttempt.batchGeneration) return null;

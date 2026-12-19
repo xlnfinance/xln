@@ -1,5 +1,4 @@
-import type { Signer } from 'ethers';
-import { ethers } from 'ethers';
+import { ethers, type Signer } from 'ethers';
 import {
   Court__factory,
   ClauseEvaluator__factory,

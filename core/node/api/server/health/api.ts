@@ -14,8 +14,7 @@ import {
   getBootstrapReserveHealth,
   getHubMeshHealth,
 } from './hub';
-import type { MarketMakerServerState } from './market-maker';
-import { getMarketMakerHealth } from './market-maker';
+import { getMarketMakerHealth, type MarketMakerServerState } from './market-maker';
 import { withRuntimeCommittedRead } from '../../../../runtime/frame/lifecycle/writer-lock';
 
 export type RuntimeHealthCacheEntry = {

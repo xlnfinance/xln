@@ -1,5 +1,4 @@
-import { applyEntityInput } from '../../entity/consensus/index.ts';
-import type { EntityInputOutcome } from '../../entity/consensus/index.ts';
+import { applyEntityInput, type EntityInputOutcome } from '../../entity/consensus/index.ts';
 import type { EntityOutput, EntityInput, EntityReplica } from '../../entity/types.ts';
 import type { RoutedEntityInput, RuntimeReplica } from '../types.ts';
 import type { JInput } from '../../jurisdiction/machine/input.ts';

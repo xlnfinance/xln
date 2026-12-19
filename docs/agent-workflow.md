@@ -6,6 +6,16 @@ Coordinate OpenCode maintenance with its owner. Preserve CLI provenance and auth
 For dependency changes preserve prior locks and sources, reconcile upstream patches, regenerate
 artifacts and record before/after hashes. Repeat financial, recovery and browser evidence.
 
+## Readability ownership
+
+Gemini Neon XHigh owns readability edits across handwritten Solidity and the
+TypeScript reference implementation in `core/`. Work directly on one bounded
+set of files at a time. Keep generated files under their existing generators.
+Codex reviews each diff and verifies the affected behavior on the server.
+Antigravity coordinates file ownership and integrates accepted commits.
+Contract changes still require artifact, gas and bytecode checks. The author
+cannot supply an independent vote on their own work.
+
 ## Review procedure
 
 - Work from a stable diff or immutable SHA. Provide a redacted, self-contained packet with

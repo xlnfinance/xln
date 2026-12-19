@@ -3,8 +3,7 @@ import {
   RpcTransportUnavailableError,
   TRANSIENT_RPC_HTTP_STATUSES,
 } from '../../../protocol/errors/j-adapter-failure';
-import type { Signer } from 'ethers';
-import { ethers } from 'ethers';
+import { ethers, type Signer } from 'ethers';
 import { normalizeReceiptHash, parseReceiptQuantity } from '../../machine/receipt-codec';
 import { applyJBlockHeadersIngressTransform } from '../watcher';
 import type { RpcBatchCall } from '../receipt-root';

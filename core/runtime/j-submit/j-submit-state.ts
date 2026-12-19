@@ -1,4 +1,4 @@
-import { normalizeSubmitId, truncateSubmitFailureMessage } from '../command/submit-identity';
+import { findSubmitReplica, normalizeSubmitId, truncateSubmitFailureMessage } from '../command/submit-identity';
 import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 import type { JInput } from '../../jurisdiction/machine/input';
@@ -117,18 +117,6 @@ export const buildJSubmitAttemptId = (identity: JSubmitAttemptIdentity): string 
   }))).toLowerCase();
 };
 
-export const findJSubmitReplica = (env: RuntimeReplica, entityId: string, signerId: string): EntityReplica | null => {
-  const entity = normalizeSubmitId(entityId);
-  const signer = normalizeSubmitId(signerId);
-  for (const replica of env.state.eReplicas.values()) {
-    if (
-      normalizeSubmitId(replica.entityId) === entity &&
-      normalizeSubmitId(replica.signerId) === signer
-    ) return replica;
-  }
-  return null;
-};
-
 export const isMatchingJSubmitBatch = (
   sent: NonNullable<EntityReplica['state']['jBatchState']>['sentBatch'],
   batchHash: string,
@@ -224,7 +212,7 @@ export const completedJSubmitAttempt = (env: RuntimeReplica, jTx: JTx): boolean 
   // Completion belongs to the attempt journal, including unsigned preflight/event
   // barriers and stale outbox copies created before the signed wire was attached.
   if (jTx.type !== 'batch' || !jTx.data.runtimeSubmitAttempt) return false;
-  const local = findJSubmitReplica(env, jTx.entityId, jTx.data.signerId ?? '')?.jSubmitState;
+  const local = findSubmitReplica(env, jTx.entityId, jTx.data.signerId ?? '')?.jSubmitState;
   const id = jTx.data.runtimeSubmitAttempt.attemptId;
   return local?.lastResultAttemptId === id || Object.prototype.hasOwnProperty.call(local?.resultFingerprints ?? {}, id);
 };
@@ -260,7 +248,7 @@ const pruneCompletedPreparedAttempts = (env: RuntimeReplica): void => {
   env.infrastructure.pendingCommittedJOutbox = env.infrastructure.pendingCommittedJOutbox.flatMap(input => {
     const jTxs = input.jTxs.filter(tx => {
       if (tx.type !== 'batch' || !completedJSubmitAttempt(env, tx)) return true;
-      const replica = findJSubmitReplica(env, tx.entityId, tx.data.signerId ?? '');
+      const replica = findSubmitReplica(env, tx.entityId, tx.data.signerId ?? '');
       return Boolean(replica?.state.jBatchState?.sentBatch
         && isMatchingJSubmitBatch(replica.state.jBatchState.sentBatch, tx.data.batchHash ?? '', tx.data.entityNonce ?? -1));
     });
@@ -343,7 +331,7 @@ const takePendingJAttemptWire = (env: RuntimeReplica, tx: RetryJSubmitTx): Parti
 };
 
 export const applyRetryJSubmitRuntimeTx = (env: RuntimeReplica, tx: RetryJSubmitTx): JInput[] => {
-  const replica = findJSubmitReplica(env, tx.data.entityId, tx.data.signerId);
+  const replica = findSubmitReplica(env, tx.data.entityId, tx.data.signerId);
   if (!replica) throw new Error(`J_SUBMIT_LOCAL_REPLICA_MISSING:${tx.data.entityId}:${tx.data.signerId}`);
   if (!isEntityActiveLeader(replica)) throw new Error(`J_SUBMIT_NOT_ACTIVE_LEADER:${tx.data.signerId}`);
   const sent = replica.state.jBatchState?.sentBatch;

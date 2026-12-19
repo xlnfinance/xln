@@ -1,4 +1,4 @@
-import { normalizeSubmitId } from '../command/submit-identity';
+import { findSubmitReplica, normalizeSubmitId } from '../command/submit-identity';
 import { keccak256, toUtf8Bytes } from 'ethers';
 
 import { getLocalSignerPrivateKey } from '../../account/crypto';
@@ -118,22 +118,6 @@ export const requireCanonicalEntityRegistryActionAttempt = (
   return attempt;
 };
 
-export const findEntityRegistryActionReplica = (
-  env: RuntimeReplica,
-  entityId: string,
-  signerId: string,
-): EntityReplica | null => {
-  const entity = normalizeSubmitId(entityId);
-  const signer = normalizeSubmitId(signerId);
-  for (const replica of env.state.eReplicas.values()) {
-    if (
-      normalizeSubmitId(replica.entityId) === entity &&
-      normalizeSubmitId(replica.signerId) === signer
-    ) return replica;
-  }
-  return null;
-};
-
 const actionAttemptMatchesIdentity = (
   jurisdictionName: string,
   jTx: JTx,
@@ -225,7 +209,7 @@ export const applyRetryEntityRegistryActionRuntimeTx = (
   env: RuntimeReplica,
   tx: RetryActionTx,
 ): JInput[] => {
-  const replica = findEntityRegistryActionReplica(env, tx.data.entityId, tx.data.signerId);
+  const replica = findSubmitReplica(env, tx.data.entityId, tx.data.signerId);
   if (!replica) throw new Error(`ENTITY_REGISTRY_ACTION_LOCAL_REPLICA_MISSING:${tx.data.entityId}:${tx.data.signerId}`);
   if (!isEntityActiveLeader(replica)) throw new Error(`ENTITY_REGISTRY_ACTION_NOT_ACTIVE_LEADER:${tx.data.signerId}`);
   // Retry intents are durable scheduling hints built at frame N and applied

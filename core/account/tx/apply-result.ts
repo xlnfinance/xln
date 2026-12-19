@@ -2,19 +2,19 @@ import type { AccountOutput, AccountTx } from '../../types/account';
 import { AccountDeltaError } from '../state/delta';
 import { FailureDispositionError } from '../../protocol/errors/failure-taxonomy';
 import { isLeftEntity } from '../../protocol/identity/entity-id';
-import type {
-  AccountTxRejection,
-  ApplyAccountTxApplied,
-  ApplyAccountTxHtlcError,
-  ApplyAccountTxHtlcSecret,
-  ApplyAccountTxRejected,
-  ApplyAccountTxResult,
-  ApplyAccountTxSwapCancelRequested,
-  ApplyAccountTxSwapCancelled,
-  ApplyAccountTxSwapOfferCreated,
-  SwapOfferEvent,
+import {
+  ACCOUNT_TX_REJECTION_CODES,
+  type AccountTxRejection,
+  type ApplyAccountTxApplied,
+  type ApplyAccountTxHtlcError,
+  type ApplyAccountTxHtlcSecret,
+  type ApplyAccountTxRejected,
+  type ApplyAccountTxResult,
+  type ApplyAccountTxSwapCancelRequested,
+  type ApplyAccountTxSwapCancelled,
+  type ApplyAccountTxSwapOfferCreated,
+  type SwapOfferEvent,
 } from './apply-types';
-import { ACCOUNT_TX_REJECTION_CODES } from './apply-types';
 import { toHashlock, toHtlcSecret, toTokenAmount } from './units';
 import { asTokenId } from '../../protocol/units';
 

@@ -23,11 +23,11 @@ import {
   beginAccountCollectionOverlay,
   discardAccountCollectionOverlay,
   prepareAccountCollectionOverlay,
+  isAccountCollectionDraft,
   type AccountCollectionDraft,
   type AccountCollectionOverlayOwner,
   type PreparedAccountCollection,
 } from './account-overlay-map';
-import { isAccountCollectionDraft } from './account-overlay-map';
 import { forkAccountReplicaShell } from './account-replica-shell';
 import {
   PersistentAccountStateMap,

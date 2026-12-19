@@ -1,5 +1,5 @@
 import type { BookState, Side } from '../../../books/swap/core';
-import { hydrateBookPricePageTree } from '../../../books/swap/pages/page';
+import { hydrateBookPricePageTree, type BookPricePage, type BookPricePageTree } from '../../../books/swap/pages/page';
 import type { PersistentRadixNodeRecord } from '../../../protocol/state/persistent-radix-value-map';
 import { decodeValidatedBuffer } from '../codec/codec';
 import {
@@ -17,7 +17,6 @@ import {
 } from '../keys';
 import { readRequiredRaw, iterateKeys, readValidatedOrNull } from '../database/level';
 import type { RuntimeDbLike } from '../types';
-import type { BookPricePage, BookPricePageTree } from '../../../books/swap/pages/page';
 import type { BookPricePageKey } from '../../../books/swap/pages/key';
 
 type PageNodeRecord = PersistentRadixNodeRecord<BookPricePageKey, BookPricePage>;

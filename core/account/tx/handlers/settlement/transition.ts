@@ -17,11 +17,7 @@ import {
 import { buildAccountProofBodyFromJurisdictions, getAccountStateDomain } from '../../../consensus/helpers';
 import type { AccountConsensusContext } from '../../../consensus/context';
 import { createSettlementDeltaValue, projectSettlementDeltaOverrides } from '../../../settlement/settlement-projection';
-import { ACCOUNT_TX_REJECTION_CODES } from '../../apply-types';
-import type {
-  AccountTxRejection,
-  ApplyAccountTxResult,
-} from '../../apply-types';
+import { ACCOUNT_TX_REJECTION_CODES, type AccountTxRejection, type ApplyAccountTxResult } from '../../apply-types';
 import {
   accountTxApplied,
   accountTxRejected,

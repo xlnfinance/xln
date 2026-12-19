@@ -1,4 +1,4 @@
-import { normalizeSubmitId } from '../command/submit-identity';
+import { findSubmitReplica, normalizeSubmitId } from '../command/submit-identity';
 import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 import type { JTx } from '../../types/jurisdiction-runtime';
@@ -11,11 +11,7 @@ import {
   findRecordedSubmitFingerprint,
   removePendingSubmitJTx,
 } from '../command/submit-result-journal';
-import {
-  buildJSubmitAttemptId,
-  findJSubmitReplica,
-  isMatchingJSubmitBatch,
-} from './j-submit-state';
+import { buildJSubmitAttemptId, isMatchingJSubmitBatch } from './j-submit-state';
 
 type RecordJSubmitResultTx = Extract<RuntimeTx, { type: 'recordJSubmitResult' }>;
 type BatchJTx = Extract<JTx, { type: 'batch' }>;
@@ -173,7 +169,7 @@ export const applyRecordJSubmitResultRuntimeTx = (env: RuntimeReplica, tx: Recor
     }
     return;
   }
-  const replica = findJSubmitReplica(env, tx.data.entityId, tx.data.signerId);
+  const replica = findSubmitReplica(env, tx.data.entityId, tx.data.signerId);
   if (!replica) throw new Error(`J_SUBMIT_LOCAL_REPLICA_MISSING:${tx.data.entityId}:${tx.data.signerId}`);
   const local = replica.jSubmitState;
   const sent = replica.state.jBatchState?.sentBatch;

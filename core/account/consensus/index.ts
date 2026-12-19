@@ -3,7 +3,6 @@
  * off-chain account, then bubble committed effects back to the entity runtime.
  */
 import { reuseCertifiedDisputeHanko } from './dispute/proof-views';
-
 import type {
   AccountReplica,
   AccountDisputeHanko,
@@ -14,10 +13,7 @@ import type {
   AccountTx,
 } from '../../types/account';
 import type { AccountConsensusContext } from './context';
-import {
-  copyAccountDisputeConfig,
-  copyAccountStateDomain,
-} from '../../protocol/state/account-input-clone';
+import { copyAccountDisputeConfig, copyAccountStateDomain } from '../../protocol/state/account-input-clone';
 import {
   accountTransitionView,
   beginAccountTransition,
@@ -97,12 +93,12 @@ import {
 import { timePerfPhase } from '../../support/performance/profile';
 import { installCommittedAccountFrameHead } from './frame/committed-envelope';
 import { countOp } from '../../support/performance/op-counters';
+
 export { proposeAccountFrame } from './proposal/propose';
-
-const accountLog = createStructuredLogger('account');
-
 export type { AccountInputSecurityContext };
 export { computeFrameHash } from './frame/hash';
+
+const accountLog = createStructuredLogger('account');
 
 // Counter-based replay protection was intentionally replaced by the frame chain
 // (height + prevFrameHash). Nonces remain only for on-chain proof material.

@@ -1,8 +1,7 @@
 import { enqueueRuntimeInput, processRuntime, registerRuntimeFrameCommitCallback } from '../../../../runtime';
 import { runtimeFrameContainsSubmittedInput } from '../../../../runtime/mempool/input-completion';
 import type { RuntimeInput, RuntimeReplica } from '../../../../runtime/types';
-import { requireJurisdictionBlockTimeMs } from '../../mesh/mesh-jurisdictions';
-import type { ResolvedMeshJurisdictionConfig } from '../../mesh/mesh-jurisdictions';
+import { requireJurisdictionBlockTimeMs, type ResolvedMeshJurisdictionConfig } from '../../mesh/mesh-jurisdictions';
 
 export const importJurisdiction = async (
   env: RuntimeReplica,

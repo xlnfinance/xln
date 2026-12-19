@@ -1,11 +1,4 @@
-import type { ContractRunner, Signer } from 'ethers';
-import { ethers } from 'ethers';
-import type {
-  Court,
-  ClauseEvaluator,
-  Depository,
-  EntityRegistry,
-} from '../../../../jurisdictions/typechain-types/index.ts';
+import { ethers, type ContractRunner, type Signer } from 'ethers';
 import {
   Court__factory,
   ClauseEvaluator__factory,
@@ -15,6 +8,10 @@ import {
   EntityRegistry__factory,
   HankoVerifier__factory,
   HashLadderRegistry__factory,
+  type Court,
+  type ClauseEvaluator,
+  type Depository,
+  type EntityRegistry,
 } from '../../../../jurisdictions/typechain-types/index.ts';
 import {
   TOKEN_REGISTRATION_AMOUNT,

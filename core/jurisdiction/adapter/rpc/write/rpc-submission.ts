@@ -1,8 +1,7 @@
 import { hashTargetReveal } from '../../../../protocol/htlc/target-reveal';
 import { prepareDurableTransaction } from './prepared/durable-transaction';
-import type { Signer } from 'ethers';
 import { compactHankoForChain } from '../../../../hanko/short';
-import { ethers } from 'ethers';
+import { ethers, type Signer } from 'ethers';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { JTx } from '../../../../types/jurisdiction-runtime';
 import { makeJAdapterFailureResult } from '../../../../protocol/errors/j-adapter-failure';

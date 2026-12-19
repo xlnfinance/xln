@@ -1,9 +1,9 @@
 import { readFrameReceipts } from '../../api/server/network/rpc-ws';
 import { findPaymentRoutes } from '../../api/runtime-adapter/read/payment-routes';
-import type { DirectWebSocket } from '../../network/p2p/direct-runtime-bun';
 import {
   createDirectRuntimeWsRoute,
   hasUndeliveredDirectRuntimeSessionBytes,
+  type DirectWebSocket,
 } from '../../network/p2p/direct-runtime-bun';
 import { safeStringify } from '../../../protocol/serialization';
 import { decodeRuntimeAdapterRequest } from '../../api/runtime-adapter/codec';

@@ -7,8 +7,10 @@ import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction'
 import type { EntityState } from '../../entity/types';
 import type { RuntimeReplica, RuntimeInput } from '../types';
 import { getWallClockMs } from '../../support/time';
-import { buildDebtEnforcementRuntimeInputFromProjection } from '../tx/debt-enforcement-input';
-import type { DebtEnforcementProjectionRuntimeInputParams } from '../tx/debt-enforcement-input';
+import {
+  buildDebtEnforcementRuntimeInputFromProjection,
+  type DebtEnforcementProjectionRuntimeInputParams,
+} from '../tx/debt-enforcement-input';
 import { deriveCanonicalCrossJurisdictionBookOwnerForLegs } from '../../extensions/cross-j/market';
 import { getLiveJAdapter } from '../j-submit/live-jadapters';
 

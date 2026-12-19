@@ -1,7 +1,6 @@
 import { watcherErrorDetails } from './rpc/rpc-boundary';
-import type { Interface } from 'ethers';
 import { MAX_RPC_BATCH_CALLS, type RpcBatchSend } from './rpc-utils';
-import { ethers } from 'ethers';
+import { ethers, type Interface } from 'ethers';
 import { compareStableText } from '../../protocol/serialization';
 import type { RuntimeReplica } from '../../runtime/types';
 import type { ExternalWalletTrackedOwnerCursor } from './rpc-public';

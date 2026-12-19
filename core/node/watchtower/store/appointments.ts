@@ -1,13 +1,13 @@
 import { CodedError } from '../../../protocol/errors/coded-error';
 import { assertWatchtowerSubmissionSupported } from '../submission-support';
-import type {
-  EncryptedRuntimeRecoveryBundleV1,
-  TowerAppointmentV1,
-  TowerLastResortPayloadV1,
-  TowerModeV1,
-  TowerReceiptV1,
+import {
+  normalizeTowerModeV1,
+  type EncryptedRuntimeRecoveryBundleV1,
+  type TowerAppointmentV1,
+  type TowerLastResortPayloadV1,
+  type TowerModeV1,
+  type TowerReceiptV1,
 } from '../../storage/recovery/bundle/types';
-import { normalizeTowerModeV1 } from '../../storage/recovery/bundle/types';
 import {
   buildWatchtowerReceiptMessage,
   computeEncryptedRuntimeRecoveryEnvelopeHash,

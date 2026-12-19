@@ -22,6 +22,7 @@ import { bootstrapHub } from '../../../scripts/bootstrap-hub';
 import {
   normalizeJurisdictionDisplayName,
   readVisibleHubProfiles,
+  publishHubOwnerProfile,
   type VisibleHubProfile,
 } from './hub/hub-visible-profiles';
 import type { JAdapter, JTokenInfo } from '../../jurisdiction/adapter/types';
@@ -54,7 +55,6 @@ import {
   type BootstrapProgressHealth,
 } from './bootstrap/bootstrap-progress-watchdog';
 import { restoredRuntimeRouteRelocated } from './mesh/restored-gossip-route';
-import { publishHubOwnerProfile } from './hub/hub-visible-profiles';
 import { readInheritedChildSecrets, resolveChildSecret } from '../../support/process/child-secrets';
 import { findMissingRpcContractCode } from './bootstrap/contract-readiness';
 import { parseShardJurisdictions } from './j-select/jurisdictions';

@@ -1,5 +1,4 @@
-import type { Provider } from 'ethers';
-import { ethers } from 'ethers';
+import { ethers, type Provider } from 'ethers';
 import type { JAdapterConfig, JWalletSnapshot, JWalletSnapshotRequest } from '../../types';
 import { assertTronRpcHeaderBinding, parseNativeTronHeader } from '../../operations/tron-authority';
 import { safeStringify } from '../../../../protocol/serialization';

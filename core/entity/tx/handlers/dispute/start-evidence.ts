@@ -12,8 +12,10 @@ import {
 import { hashProofBodyStruct } from '../../../../protocol/dispute/proof-builder';
 import type { DisputeArgumentSide } from '../../../../protocol/dispute/arguments';
 import { buildDisputeArgumentsForCurrentState } from '../../../dispute-arguments';
-import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
-import type { AccountJurisdictionView } from '../../../../account/consensus/helpers';
+import {
+  buildAccountProofBodyFromJurisdictions,
+  type AccountJurisdictionView,
+} from '../../../../account/consensus/helpers';
 import { shortHash, shortId } from '../../../../support/logger';
 import {
   canonicalizeProofBodyStruct,

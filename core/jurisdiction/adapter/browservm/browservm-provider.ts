@@ -13,11 +13,16 @@ import { resolveDisputeLogReferences, disputeReferenceFilter } from '../events/d
  */
 
 import { createVM, runTx } from '@ethereumjs/vm';
-import { createBlock } from '@ethereumjs/block';
-import type { Block } from '@ethereumjs/block';
+import { createBlock, type Block } from '@ethereumjs/block';
 import { createLegacyTx, createTxFromRLP } from '@ethereumjs/tx';
-import { createAddressFromPrivateKey, createAddressFromString, hexToBytes, createAccount, bytesToHex } from '@ethereumjs/util';
-import type { Address } from '@ethereumjs/util';
+import {
+  createAddressFromPrivateKey,
+  createAddressFromString,
+  hexToBytes,
+  createAccount,
+  bytesToHex,
+  type Address,
+} from '@ethereumjs/util';
 import { createCustomCommon, Mainnet } from '@ethereumjs/common';
 import { ethers } from 'ethers';
 import {

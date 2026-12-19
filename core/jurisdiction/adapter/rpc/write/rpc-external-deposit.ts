@@ -1,7 +1,6 @@
 import { toEntityId } from '../../../../protocol/identity';
-import { ethers } from 'ethers';
+import { ethers, type Signer } from 'ethers';
 
-import type { Signer } from 'ethers';
 import type { JBatch } from '../../../machine/batch';
 import { buildExternalTokenToReserveBatch } from '../../events/contract-codec';
 import type { TxOverrides } from '../rpc-boundary';

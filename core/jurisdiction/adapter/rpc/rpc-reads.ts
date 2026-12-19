@@ -1,7 +1,6 @@
 import { createSerialLock } from '../../../support/locks/serial-lock';
 import { toEntityId } from '../../../protocol/identity';
-import type { Provider } from 'ethers';
-import { ethers } from 'ethers';
+import { ethers, type Provider } from 'ethers';
 import type { Depository, EntityRegistry } from '../../../../jurisdictions/typechain-types/index.ts';
 
 import { computeAccountKey } from '../events/contract-codec';

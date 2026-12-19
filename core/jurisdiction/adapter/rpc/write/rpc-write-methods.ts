@@ -1,6 +1,5 @@
 import { toEntityId } from '../../../../protocol/identity';
-import type { Signer } from 'ethers';
-import { ethers } from 'ethers';
+import { ethers, type Signer } from 'ethers';
 
 import { prepareSignedBatch } from '../../../../hanko/batch';
 import { decodeJBatch, type JBatch } from '../../../machine/batch';

@@ -18,10 +18,7 @@ import { getEntityAccountForWrite } from '../state/persistent-account-map';
 import { getEntityCollectionValueForWrite } from '../state/persistent-collection-map';
 import { addMessage } from '../frame-events';
 import { hashHtlcSecret } from '../../protocol/htlc/utils';
-import {
-  FailureDispositionError,
-  haltRuntimeFailure,
-} from '../../protocol/errors/failure-taxonomy';
+import { FailureDispositionError, haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
 import { cancelHook, scheduleHook } from '../scheduler';
 import {
   releaseSubmittedDeposits,
@@ -33,9 +30,7 @@ import {
   scrubSettlementOpsForCounterparty,
   scrubSourceHashLadderRegistrationsForCounterparty,
 } from './dispute-finalize-guards';
-import {
-  getJEventJurisdictionRef,
-} from '../../jurisdiction/machine/event-observation';
+import { getJEventJurisdictionRef } from '../../jurisdiction/machine/event-observation';
 import { verifyAccountSignature } from '../../account/crypto';
 import { createDisputeProofHashWithNonce, hashProofBodyStruct } from '../../protocol/dispute/proof-builder';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
@@ -74,9 +69,7 @@ import {
   applyEntityRegistryActionCancelled,
   applyEntityRegistryActionExecuted,
 } from './j-events-entity-registry-action';
-import {
-  foldJHistoryRoot,
-} from '../../jurisdiction/machine/history-consensus';
+import { foldJHistoryRoot } from '../../jurisdiction/machine/history-consensus';
 import {
   finalizedJHistoryRoot,
   reconcileJEventRangeWithFinalizedState,
@@ -84,16 +77,11 @@ import {
 } from '../../jurisdiction/machine/local-history';
 import { assertEntityFrameJRangeBudget } from '../../jurisdiction/machine/range-budget';
 import { getEntityLeaderState } from '../consensus/leader';
-import {
-  advanceCertifiedBoardFinality,
-} from '../../jurisdiction/machine/board-registry';
+import { advanceCertifiedBoardFinality } from '../../jurisdiction/machine/board-registry';
 import { validateJEventRangeEnvelope } from '../../jurisdiction/machine/j-event-range-validation';
 import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
 import type { AccountDisputeFinalityResult } from '../../account/settlement/j-finality';
-import {
-  createAccountDisputeFinalityInput,
-  createAccountDisputeStartedInput,
-} from '../../account/input';
+import { createAccountDisputeFinalityInput, createAccountDisputeStartedInput } from '../../account/input';
 import { applyCertifiedBoardJEvent } from './j-events-board';
 import { applyAccountSettledJEvent } from './j-events-account-settled';
 import {
@@ -103,12 +91,7 @@ import {
   applySecretRevealedJEvent,
 } from './j-events-observations';
 import { requireBoundaryUint } from '../../protocol/boundary-validation';
-import {
-  toUnixMs,
-  toUnixS,
-  unixMsToUnixSFloor,
-  type UnixS,
-} from '../../protocol/units';
+import { toUnixMs, toUnixS, unixMsToUnixSFloor, type UnixS } from '../../protocol/units';
 import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-runtime';
 import {
   findExactSignedProofBodyPull,
@@ -116,10 +99,7 @@ import {
   resolveFinalizedPullFillRatio,
   type HashLadderRegistryRecord,
 } from '../../account/pull-registry-settlement';
-import {
-  selectFinalProof,
-  verifyCounterProofIdentity,
-} from './handlers/dispute/finalize-proof';
+import { selectFinalProof, verifyCounterProofIdentity } from './handlers/dispute/finalize-proof';
 import { proofBodyRevealDeadline } from './handlers/dispute/start-admission';
 import type { BookIntentSlotWriter } from '../books/book-intents';
 import { retireDisputedLendingClaims } from '../../books/lend/lifecycle';

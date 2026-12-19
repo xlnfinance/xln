@@ -1,9 +1,9 @@
 import { deserializeTaggedJson } from '../../../protocol/serialization';
-import { normalizeTowerModeV1 } from '../../storage/recovery/bundle/types';
-import type {
-  EncryptedRuntimeRecoveryBundleV1,
-  TowerLastResortPayloadV1,
-  TowerReceiptV1,
+import {
+  normalizeTowerModeV1,
+  type EncryptedRuntimeRecoveryBundleV1,
+  type TowerLastResortPayloadV1,
+  type TowerReceiptV1,
 } from '../../storage/recovery/bundle/types';
 import type {
   StoredBoardExpiryStartRecord,

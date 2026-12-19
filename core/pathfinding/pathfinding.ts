@@ -3,8 +3,7 @@
  * Finds optimal payment routes through the network
  */
 
-import type { NetworkGraph, AccountEdge } from './graph';
-import { getEdge } from './graph';
+import { getEdge, type NetworkGraph, type AccountEdge } from './graph';
 import { HTLC } from '../config/constants';
 import { calculateRequiredInboundForDesiredForward } from '../protocol/htlc/utils';
 

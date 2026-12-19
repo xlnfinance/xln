@@ -52,8 +52,10 @@ import {
   buildCrossJurisdictionEntityOutput,
   crossJurisdictionRouteSignerHint,
 } from '../../j-events-htlc/cross-j-outputs';
-import type { CrossJurisdictionFillProgressData } from '../../../../extensions/cross-j/fill-notice';
-import { applyCrossJurisdictionExecutionProgress } from '../../../../extensions/cross-j/fill-notice';
+import {
+  applyCrossJurisdictionExecutionProgress,
+  type CrossJurisdictionFillProgressData,
+} from '../../../../extensions/cross-j/fill-notice';
 
 const stateForEntityTx = (entityState: EntityState, options?: ApplyEntityTxOptions): EntityState =>
   prepareEntityTxState(entityState, options?.mutableFrameState);

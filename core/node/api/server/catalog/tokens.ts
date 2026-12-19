@@ -1,5 +1,4 @@
-import type { JAdapter } from '../../../../jurisdiction/adapter';
-import { DEV_CHAIN_IDS } from '../../../../jurisdiction/adapter';
+import { DEV_CHAIN_IDS, type JAdapter } from '../../../../jurisdiction/adapter';
 import type { JTokenInfo } from '../../../../jurisdiction/adapter/types';
 import { defaultTokensForJurisdiction } from '../../../../jurisdiction/machine/config/default-tokens';
 import { deployMissingDefaultTokens } from '../../../../jurisdiction/adapter/operations/dev-token-deployment';

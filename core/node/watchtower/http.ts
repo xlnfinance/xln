@@ -7,13 +7,13 @@ import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
 } from '../../protocol/boundary-validation';
-import type {
-  TowerAppointmentV1,
-  TowerDiscoverResponseV1,
-  TowerRestoreRequestV1,
-  TowerRestoreResponseV1,
+import {
+  normalizeTowerModeV1,
+  type TowerAppointmentV1,
+  type TowerDiscoverResponseV1,
+  type TowerRestoreRequestV1,
+  type TowerRestoreResponseV1,
 } from '../storage/recovery/bundle/types';
-import { normalizeTowerModeV1 } from '../storage/recovery/bundle/types';
 import {
   buildTowerAppointmentOwnerMessage,
 } from '../storage/recovery/bundle/crypto';

@@ -32,10 +32,10 @@ import {
   requireWorkerInteger,
   TsAccountWorkerClient,
 } from './coordinator-client';
-import type { BookIntentSlot } from '../../../entity/books/book-intents';
 import {
   PAYBOOK_PHYSICAL_SLOT_COUNT,
   paybookPhysicalSlot,
+  type BookIntentSlot,
 } from '../../../entity/books/book-intents';
 import type { EntityState, PaybookEntry } from '../../../entity/types';
 import {

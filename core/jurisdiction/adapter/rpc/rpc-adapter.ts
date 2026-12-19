@@ -3,8 +3,7 @@ import {
   readTronExpiryEvidence,
 } from '../operations/tron-authority';
 import { broadcastPreparedRpcTransaction } from './write/prepared/prepared-broadcast';
-import type { Provider, Signer } from 'ethers';
-import { ethers } from 'ethers';
+import { ethers, type Provider, type Signer } from 'ethers';
 import type { BrowserVMProvider, JAdapter, JAdapterConfig } from '../types';
 import { sponsorsWithPublicDevKey } from '../chain-ids';
 import { createRpcChainIo } from './rpc-chain-io';

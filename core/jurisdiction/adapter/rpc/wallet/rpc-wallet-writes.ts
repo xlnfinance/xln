@@ -1,6 +1,5 @@
 import { toEntityId, type EntityId } from '../../../../protocol/identity';
-import type { Provider, Signer } from 'ethers';
-import { ethers } from 'ethers';
+import { ethers, type Provider, type Signer } from 'ethers';
 
 import { resolveApprovalReceiptLogIndex, type ApprovalReceiptLog } from '../../rpc-public';
 import type { JAdapter, JEvent } from '../../types';
