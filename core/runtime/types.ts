@@ -1,4 +1,5 @@
 import type { EvmFeeEvidence } from './j-submit/evm/evm-fees';
+import type { CommittedEvmWalletApproval, EvmWalletApprovalRecord } from './j-submit/evm/wallet-approval';
 import type { TronExpiryEvidence } from '../jurisdiction/adapter/operations/tron-authority';
 import type { Level } from 'level';
 import type { RuntimeP2P } from '../network/p2p/p2p';
@@ -359,7 +360,7 @@ export type RuntimeTx =
   | {
       /** Local wallet preparation, committed before the owner submits the exact bytes. */
       type: 'recordEvmWalletApproval';
-      data: { rawTransaction: string };
+      data: EvmWalletApprovalRecord;
     }
   | {
       type: 'replaceJPreparedTransaction';
@@ -543,6 +544,8 @@ interface RuntimeInfrastructure {
   wakeRequested?: boolean;
   /** Process-local ingress fence owned by startup/catchup, never WAL State. */
   entityInputsReady?: boolean;
+  /** A supervised restore may keep observing J before admitting any command or outbound delivery. */
+  supervisedObservation?: boolean;
   /** Ephemeral keys owned by the active storage writer; never persisted. */
   storageReplicaMetaKeys?: Set<string>;
   scheduledWakeIndex?: {
@@ -589,6 +592,8 @@ interface RuntimeInfrastructure {
   stateMutationInFlight?: boolean;
   /** EOA that authorizes hosted Entity frames through the wallet API. */
   hostedWalletSignerId?: string;
+  /** Process-local holds on restored deposits and refunds pending fresh publication authority. */
+  heldHostedWires?: Map<string, { attemptId: string; wireHash: string }>;
   /** Entity inputs detached from the live mempool and owned by the active runtime frame. */
   inFlightEntityInputs?: number;
   /**
@@ -736,7 +741,7 @@ interface RuntimeInfrastructure {
   /** Already committed J side effects awaiting a durable result RuntimeTx. */
   pendingCommittedJOutbox?: JInput[];
   /** Latest exact approval wire per chain for this Runtime's EVM wallet. */
-  evmWalletApprovals?: Map<string, string>;
+  evmWalletApprovals?: Map<string, CommittedEvmWalletApproval>;
   /**
    * Inbound entity inputs admitted behind the j-catchup fence: their count is charged
    * against mempool capacity; released in arrival order when it opens.

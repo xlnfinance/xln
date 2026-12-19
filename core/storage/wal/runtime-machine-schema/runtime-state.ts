@@ -1,5 +1,5 @@
 import { validateJInputs } from './j';
-import { decodeEvmWalletApproval } from '../../../runtime/j-submit/evm/wallet-approval';
+import { decodeCommittedEvmWalletApproval } from '../../../runtime/j-submit/evm/wallet-approval';
 import {
   validateNumberedRecord,
   validatePendingImport,
@@ -68,8 +68,8 @@ export const validateDurableRuntimeState = (value: unknown, code: string): void 
   });
   if (state['pendingCommittedJOutbox'] !== undefined) validateJInputs(state['pendingCommittedJOutbox'], `${code}_PENDING_COMMITTED_J_OUTBOX`);
   if (state['evmWalletApprovals'] !== undefined) {
-    for (const [key, raw] of requireMap(state['evmWalletApprovals'], `${code}_WALLET_APPROVALS`)) {
-      const approval = decodeEvmWalletApproval(raw, `${code}_WALLET_APPROVAL`);
+    for (const [key, record] of requireMap(state['evmWalletApprovals'], `${code}_WALLET_APPROVALS`)) {
+      const approval = decodeCommittedEvmWalletApproval(record, `${code}_WALLET_APPROVAL`);
       if (key !== String(approval.chainId)) throw new Error(`${code}_WALLET_APPROVAL_CHAIN`);
     }
   }

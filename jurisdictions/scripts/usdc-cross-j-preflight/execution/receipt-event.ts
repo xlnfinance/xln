@@ -89,7 +89,9 @@ const addSignedAttempt = (hashes: Map<string, string[]>, raw: string): void => {
 
 export const committedAttemptHashes = (env: RuntimeReplica): Map<string, string[]> => {
   const hashes = new Map<string, string[]>();
-  for (const raw of env.infrastructure?.evmWalletApprovals?.values() ?? []) addSignedAttempt(hashes, raw);
+  for (const approval of env.infrastructure?.evmWalletApprovals?.values() ?? []) {
+    addSignedAttempt(hashes, typeof approval === 'string' ? approval : approval.rawTransaction);
+  }
   for (const input of env.infrastructure?.pendingCommittedJOutbox ?? []) {
     for (const tx of input.jTxs) {
       if (tx.type !== 'batch') continue;

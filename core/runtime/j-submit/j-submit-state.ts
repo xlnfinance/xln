@@ -8,6 +8,7 @@ import { batchOpCount, cloneJBatch } from '../../jurisdiction/machine/batch';
 import { safeStringify } from '../../protocol/serialization';
 import { getWallClockMs } from '../../support/time';
 import { getLiveJAdapter } from './live-jadapters';
+import { readHostedEvmBatchOperation } from './evm/hosted-wallet-batch';
 import {
   ENTITY_J_SUBMIT_RETRY_MS,
   isEntityActiveLeader,
@@ -206,15 +207,16 @@ export const isHostedEvmBatch = (env: RuntimeReplica, jurisdictionName: string, 
   const signer = env.infrastructure?.hostedWalletSignerId;
   const mode = getLiveJAdapter(env, jurisdictionName)?.mode;
   return Boolean(signer && tx.type === 'batch' && tx.data.signerId?.toLowerCase() === signer &&
-    tx.data.batch.externalTokenToReserve.length === 1 && batchOpCount(tx.data.batch) === 1 &&
+    readHostedEvmBatchOperation(tx.data.batch, tx.entityId, signer) &&
     env.state.jReplicas.get(jurisdictionName)?.watcherReceiptCommitment !== 'tron-rpc-attested' &&
     (mode === undefined || mode === 'rpc'));
 };
 
-/** The wallet supplies the exact EVM wire. The local adapter owns publication
- * only after that wire becomes part of the existing durable attempt. */
+/** The loop and post-commit dispatcher must agree: a restored journey wire
+ * also waits for the wallet to authorize publication in this process. */
 export const awaitsHostedEvmWire = (env: RuntimeReplica, jurisdictionName: string, tx: JTx): boolean =>
-  tx.type === 'batch' && isHostedEvmBatch(env, jurisdictionName, tx) && !tx.data.runtimeSubmitAttempt?.rawTransaction;
+  tx.type === 'batch' && isHostedEvmBatch(env, jurisdictionName, tx) &&
+  (!tx.data.runtimeSubmitAttempt?.rawTransaction || env.infrastructure?.heldHostedWires?.has(tx.data.batchHash ?? '') === true);
 
 /**
  * Clock for post-commit due checks (governance retries, import backoff). Loop
