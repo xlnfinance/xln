@@ -1,5 +1,8 @@
 # XLNC full-node test network
 
+For the contract-governed candidate, read [XLNC](xlnc.md). The commands below describe
+the original fixed four-validator network. The candidate uses a distinct module and genesis.
+
 ## Owner decisions · 2026-12-19
 
 - **Block cadence & gas rules:** 30 s blocks, `5,000,000` gas target, `10,000,000` gas limit consensus rule, and EIP-1559 base fee consensus rule.
@@ -90,7 +93,7 @@ by at most 5% per vote. It is never lowered and never raised any other
 way. From 10,000,000 the first vote can reach 10,500,000; doubling takes
 at least 15 votes, seven and a half years.
 
-Today the client accepts exactly 10,000,000 and has no raise path. For
+The fixed-profile client accepts exactly 10,000,000 and has no raise path. For
 the first 525,599 blocks that is the whole rule. The raise needs a client
 release that every node adopts before block 525,600. Its header rule,
 checked by every node from the parent header alone:
@@ -105,7 +108,8 @@ contract vote** (not validator-only): a contract on XLNC records the
 limit approved by governance. The client reads it from the parent state
 at the boundary, as Besu reads a validator set from a contract. Every
 node checks the same stored value, so the voters need not be validators.
-The vote contract and boundary reader are not implemented yet. A raise
+The [contract profile](xlnc.md#execution-and-upgrades) implements this vote and parent-state
+reader separately. A raise
 that fails its vote leaves the limit unchanged until the next boundary,
 six months later.
 
@@ -160,7 +164,9 @@ authenticated state root. The result keeps the order of the request.
 ### Foundation and validator operations
 
 The deployed board remains a test 1/1. Its signer is independent of the
-four block keys. The following is a proposal for the successor registry.
+four block keys. The following is an earlier bonded-seat proposal for comparison.
+The [current candidate](xlnc.md#from-the-founder-to-nine-operators) permits additions in groups,
+uses offline operator keys and does not require a service bond.
 
 1. Circulating C holders elect four operator Entities as the Foundation
    board. Enforce a CONTROL election for this authority. The existing
