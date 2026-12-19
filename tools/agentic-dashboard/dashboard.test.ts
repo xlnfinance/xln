@@ -10,8 +10,8 @@ import { collectEvidence } from './collect';
 const html = readFileSync(new URL('../../frontend/static/agentic/index.html', import.meta.url), 'utf8');
 const script = html.split('<script>')[1]!.split('</script>')[0]!;
 const source = script.slice(0, script.indexOf("by('filter').oninput"));
-const { healthReading, ciReading, activity, checklist, receipt, unpack, reviewState } = runInNewContext(
-  source + '\n({healthReading,ciReading,activity,checklist,receipt,unpack,reviewState})',
+const { healthReading, ciReading, activity, checklist, receipt, unpack, reviewState, gateTone } = runInNewContext(
+  source + '\n({healthReading,ciReading,activity,checklist,receipt,unpack,reviewState,gateTone})',
   { crypto: webcrypto, TextEncoder },
 );
 const head = 'a'.repeat(40);
@@ -171,4 +171,8 @@ test('core stays partial and no mismatched plan, missing result, dirty or dry re
     expect(() => collect(change)).toThrow();
   }
   expect(collect({ verdict: 'MAINNET_PREFLIGHT_FAIL', results: [] }).gate?.next).toBe(steps[0]!.name);
+  expect(gateTone({ scope: 'full', failed: false })).toBe('ok');
+  expect(gateTone({ scope: 'core', failed: false })).toBe('warn');
+  expect(gateTone({ scope: 'full', failed: true })).toBe('bad');
+  expect(gateTone(null)).toBe('warn');
 });

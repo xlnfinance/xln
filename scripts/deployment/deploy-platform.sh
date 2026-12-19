@@ -87,6 +87,8 @@ Options:
   --origin <https url>  Public origin of the mainnet stack.
   --code-only           Preserve production mesh state.
   --reset-mesh          Explicitly reset production mesh state.
+  --allow-ancestor-rollback
+                        Allow rolling back to a green main ancestor instead of tip only.
   -h, --help            Print this help without changing state.
 EOF
 }
@@ -100,6 +102,8 @@ PRODUCTION=0
 MAINNET="${XLN_MAINNET:-0}"
 MAINNET_ORIGIN=""
 RESET_PRODUCTION_MESH=0
+ALLOW_ANCESTOR_ROLLBACK=0
+CI_VERIFIED_SHA=""
 PREBUILT_FRONTEND_ARCHIVE=""
 PREBUILT_TVM_ARCHIVE=""
 pause_production_explorer_backend() {
@@ -185,6 +189,10 @@ while [ $# -gt 0 ]; do
       RESET_PRODUCTION_MESH=0
       shift
       ;;
+    --allow-ancestor-rollback)
+      ALLOW_ANCESTOR_ROLLBACK=1
+      shift
+      ;;
     *)
       echo "Unknown argument: $1" >&2
       usage >&2
@@ -194,6 +202,10 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$MAINNET" = "1" ]; then
+  if [ "$ALLOW_ANCESTOR_ROLLBACK" = "1" ]; then
+    echo "DEPLOY_MAINNET_ROLLBACK_UNSUPPORTED: roll back mainnet explicitly with a forward revert commit" >&2
+    exit 1
+  fi
   if [ "$RESET_PRODUCTION_MESH" = "1" ] || [ "$FRESH" = "1" ]; then
     echo "DEPLOY_MAINNET_RESET_FORBIDDEN: real-funds deployments must never pass --reset-mesh or --fresh" >&2
     exit 1
@@ -249,7 +261,14 @@ require_green_candidate() {
     echo "DEPLOY_DIRTY_SOURCE" >&2
     exit 1
   fi
-  bun scripts/verification/require-green-ci.ts "$EXPECTED_DEPLOY_SHA"
+  if [ "$CI_VERIFIED_SHA" != "$EXPECTED_DEPLOY_SHA" ]; then
+    if [ "$ALLOW_ANCESTOR_ROLLBACK" = "1" ]; then
+      bun scripts/verification/require-green-ci.ts --allow-ancestor "$EXPECTED_DEPLOY_SHA" || exit $?
+    else
+      bun scripts/verification/require-green-ci.ts "$EXPECTED_DEPLOY_SHA" || exit $?
+    fi
+    CI_VERIFIED_SHA="$EXPECTED_DEPLOY_SHA"
+  fi
 }
 
 ensure_clean_worktree_for_remote_deploy() {
@@ -1549,9 +1568,11 @@ refuse_mainnet_host
 KEEP_CHAINS=$((1 - RESET_PRODUCTION_MESH))"; fi
   # The same preservation guard runs in real-Git regression fixtures. Inline its
   # current bytes because the remote checkout still contains the previous release.
-  remote_cmd="set -e; XLN_DIR=\"\"; if [ -d /root/xln ]; then XLN_DIR=/root/xln; elif [ -d \"\$HOME/xln\" ]; then XLN_DIR=\"\$HOME/xln\"; else echo 'REMOTE_DEPLOY_CHECKOUT_MISSING' >&2; exit 1; fi; cd \"\$XLN_DIR\"; PATH=\"\$PATH:\$HOME/.bun/bin\"; XLN_PINNED_BUN_DIR=\"\$HOME/.local/share/xln/toolchains/bun-${pinned_bun#bun@}\"; if [ -x \"\$XLN_PINNED_BUN_DIR/bun\" ]; then PATH=\"\$XLN_PINNED_BUN_DIR:\$PATH\"; fi; EXPECTED_DEPLOY_SHA='$EXPECTED_DEPLOY_SHA';
+  remote_cmd="set -e; XLN_DIR=\"\"; if [ -d /root/xln ]; then XLN_DIR=/root/xln; elif [ -d \"\$HOME/xln\" ]; then XLN_DIR=\"\$HOME/xln\"; else echo 'REMOTE_DEPLOY_CHECKOUT_MISSING' >&2; exit 1; fi; cd \"\$XLN_DIR\"; PATH=\"\$PATH:\$HOME/.bun/bin\"; XLN_PINNED_BUN_DIR=\"\$HOME/.local/share/xln/toolchains/bun-${pinned_bun#bun@}\"; if [ -x \"\$XLN_PINNED_BUN_DIR/bun\" ]; then PATH=\"\$XLN_PINNED_BUN_DIR:\$PATH\"; fi; EXPECTED_DEPLOY_SHA='$EXPECTED_DEPLOY_SHA'; ALLOW_ANCESTOR_ROLLBACK='$ALLOW_ANCESTOR_ROLLBACK';
 $remote_guard
 $(cat "$SCRIPT_DIR/prepare-remote-main.sh")
+EXTRA_ROLLBACK_ARG=''
+if [ \"\$ALLOW_ANCESTOR_ROLLBACK\" = 1 ] && grep -q -- --allow-ancestor-rollback scripts/deployment/deploy-platform.sh; then EXTRA_ROLLBACK_ARG=--allow-ancestor-rollback; fi
 "
   if [ "$MAINNET" = "1" ]; then
     remote_tvm_archive="/tmp/$(basename "$PREBUILT_TVM_ARCHIVE")"
@@ -1564,10 +1585,18 @@ STATE_ROOT='$MAINNET_STATE_ROOT'; RECORD_SHA256='$MAINNET_RECORD_SHA256'; ORIGIN
   if [ "$MAINNET" = "1" ]; then
     remote_cmd="$remote_cmd $MAINNET_HOST_ROLLOUT"
   elif [ "$RPC_PROXY_ONLY" = "1" ]; then
-    remote_cmd="$remote_cmd ./scripts/deployment/deploy-platform.sh --rpc-proxy-only --production;"
+    if [ "$ALLOW_ANCESTOR_ROLLBACK" = "1" ]; then
+      remote_cmd="$remote_cmd ./scripts/deployment/deploy-platform.sh --rpc-proxy-only --production \${EXTRA_ROLLBACK_ARG:+\"\$EXTRA_ROLLBACK_ARG\"};"
+    else
+      remote_cmd="$remote_cmd ./scripts/deployment/deploy-platform.sh --rpc-proxy-only --production;"
+    fi
   elif [ "$FRONTEND_ONLY" = "1" ]; then
     if [ "$PRODUCTION" = "1" ]; then
-      remote_cmd="$remote_cmd ./scripts/deployment/deploy-platform.sh --rpc-proxy-only --production;"
+      if [ "$ALLOW_ANCESTOR_ROLLBACK" = "1" ]; then
+        remote_cmd="$remote_cmd ./scripts/deployment/deploy-platform.sh --rpc-proxy-only --production \${EXTRA_ROLLBACK_ARG:+\"\$EXTRA_ROLLBACK_ARG\"};"
+      else
+        remote_cmd="$remote_cmd ./scripts/deployment/deploy-platform.sh --rpc-proxy-only --production;"
+      fi
     fi
     remote_cmd="$remote_cmd test -s frontend/build/index.html; test -s ui/dist/index.html; echo '[deploy] web artifact installed without runtime restart';"
   else
@@ -1582,6 +1611,9 @@ STATE_ROOT='$MAINNET_STATE_ROOT'; RECORD_SHA256='$MAINNET_RECORD_SHA256'; ORIGIN
       remote_cmd="$remote_cmd --reset-mesh"
     else
       remote_cmd="$remote_cmd --code-only"
+    fi
+    if [ "$ALLOW_ANCESTOR_ROLLBACK" = "1" ]; then
+      remote_cmd="$remote_cmd \${EXTRA_ROLLBACK_ARG:+\"\$EXTRA_ROLLBACK_ARG\"}"
     fi
   fi
 

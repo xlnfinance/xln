@@ -20,8 +20,21 @@ function readRun(value: unknown, sha: string) {
   return { number: value.run_number, attempt: value.run_attempt, status: value.status, conclusion: value.conclusion };
 }
 
-export function requireGreenPush(sha: string, tip: unknown, response: unknown): string {
-  if (!/^[0-9a-f]{40}$/.test(sha) || !record(tip) || tip.sha !== sha) throw new Error('DEPLOY_CI_NOT_MAIN_TIP');
+export function requireGreenPush(
+  sha: string,
+  tip: unknown,
+  response: unknown,
+  options?: { allowAncestor?: boolean; compare?: unknown },
+): string {
+  if (!/^[0-9a-f]{40}$/.test(sha) || !record(tip) || typeof tip.sha !== 'string') {
+    throw new Error('DEPLOY_CI_NOT_MAIN_TIP');
+  }
+  if (tip.sha !== sha) {
+    if (!options?.allowAncestor) throw new Error('DEPLOY_CI_NOT_MAIN_TIP');
+    const compare = options.compare;
+    const isAncestor = record(compare) && compare.status === 'ahead' && positive(compare.ahead_by);
+    if (!isAncestor) throw new Error('DEPLOY_CI_NOT_MAIN_ANCESTOR');
+  }
   if (!record(response) || !Array.isArray(response.workflow_runs) || !positive(response.total_count) ||
     response.total_count !== response.workflow_runs.length) throw new Error('DEPLOY_CI_MISSING_OR_INCOMPLETE');
   const runs = response.workflow_runs.map((item: unknown) => readRun(item, sha));
@@ -38,8 +51,14 @@ export function requireGreenPush(sha: string, tip: unknown, response: unknown): 
 }
 
 async function github(path: string): Promise<unknown> {
+  const token = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim();
   const response = await fetch(api + path, {
-    headers: { Accept: 'application/vnd.github+json', 'Cache-Control': 'no-cache', 'User-Agent': 'xln-deploy' },
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'Cache-Control': 'no-cache',
+      'User-Agent': 'xln-deploy',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     signal: AbortSignal.timeout(15_000), redirect: 'error',
   });
   if (!response.ok) throw new Error(`DEPLOY_CI_GITHUB_HTTP_${response.status}`);
@@ -47,9 +66,28 @@ async function github(path: string): Promise<unknown> {
 }
 
 if (import.meta.main) {
-  const sha = process.argv[2] ?? '';
+  let allowAncestor = false;
+  let sha = '';
+  for (const arg of process.argv.slice(2)) {
+    if (arg === '--allow-ancestor') {
+      allowAncestor = true;
+    } else if (arg.startsWith('-')) {
+      throw new Error(`DEPLOY_CI_ARG_INVALID:${arg}`);
+    } else if (!sha) {
+      sha = arg;
+    } else {
+      throw new Error(`DEPLOY_CI_ARG_INVALID:${arg}`);
+    }
+  }
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('DEPLOY_CI_HEAD_INVALID');
   const query = `branch=main&event=push&head_sha=${sha}&per_page=100`;
-  const runs = await github(`/actions/workflows/${workflow}/runs?${query}`);
-  console.log(requireGreenPush(sha, await github('/commits/main'), runs));
+  const [tip, runs] = await Promise.all([
+    github('/commits/main'),
+    github(`/actions/workflows/${workflow}/runs?${query}`),
+  ]);
+  const compare =
+    allowAncestor && record(tip) && typeof tip.sha === 'string' && tip.sha !== sha
+      ? await github(`/compare/${sha}...main`)
+      : undefined;
+  console.log(requireGreenPush(sha, tip, runs, { allowAncestor, compare }));
 }

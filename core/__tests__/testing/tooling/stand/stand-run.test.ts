@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireStandLock, readStandLockHolder, standLockRoot } from '../../../../../tools/stand-lock';
@@ -184,5 +184,68 @@ test('a checkout with an occupied old slot cannot start a second stand', () => {
     expect(result.stderr.toString()).toContain('STAND_LOCK_CHECKOUT_OCCUPIED');
   } finally {
     rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('fresh empty prior slot blocks while abandoned empty prior slot (>60s) allows acquisition', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'xln-stand-empty-prior-'));
+  const cli = new URL('../../../../../tools/stand-lock.ts', import.meta.url).pathname;
+  try {
+    expect(spawnSync('git', ['init', '-q', cwd]).status).toBe(0);
+    const slot = join(cwd, '.xln-stand-lock', 'slot-0');
+    mkdirSync(slot, { recursive: true });
+    const blocked = spawnSync(process.execPath, [cli, 'run', '--wait-ms=0', '--', process.execPath, '-e', 'process.exit(0)'],
+      { cwd, env: { ...process.env, HOME: cwd, XLN_STAND_LOCK_TOKEN: '' } });
+    expect(blocked.status).not.toBe(0);
+    expect(blocked.stderr.toString()).toContain('STAND_LOCK_CHECKOUT_OCCUPIED');
+    const stale = new Date(Date.now() - 120_000);
+    utimesSync(slot, stale, stale);
+    const allowed = spawnSync(process.execPath, [cli, 'run', '--wait-ms=0', '--', process.execPath, '-e', 'process.exit(0)'],
+      { cwd, env: { ...process.env, HOME: cwd, XLN_STAND_LOCK_TOKEN: '' } });
+    expect(allowed.status).toBe(0);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('corrupt holder metadata still blocks after 60s and git failures fail closed while non-repos succeed', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'xln-stand-corrupt-'));
+  const nonRepo = mkdtempSync(join(tmpdir(), 'xln-stand-nonrepo-'));
+  const fakeBin = mkdtempSync(join(tmpdir(), 'xln-stand-fakegit-'));
+  const cli = new URL('../../../../../tools/stand-lock.ts', import.meta.url).pathname;
+  try {
+    expect(spawnSync('git', ['init', '-q', cwd]).status).toBe(0);
+    const slot = join(cwd, '.xln-stand-lock', 'slot-0');
+    mkdirSync(slot, { recursive: true });
+    writeFileSync(join(slot, 'holder.json'), '{not-json');
+    const stale = new Date(Date.now() - 120_000);
+    utimesSync(slot, stale, stale);
+    const corrupt = spawnSync(process.execPath, [cli, 'run', '--wait-ms=0', '--', process.execPath, '-e', 'process.exit(0)'],
+      { cwd, env: { ...process.env, HOME: cwd, XLN_STAND_LOCK_TOKEN: '' } });
+    expect(corrupt.status).not.toBe(0);
+    expect(corrupt.stderr.toString()).toContain('STAND_LOCK_CHECKOUT_OCCUPIED');
+
+    writeFileSync(join(fakeBin, 'git'), '#!/bin/sh\necho "fatal: timeout" >&2\nexit 1\n', { mode: 0o755 });
+    const gitErr = spawnSync(process.execPath, [cli, 'run', '--wait-ms=0', '--', process.execPath, '-e', 'process.exit(0)'],
+      { cwd, env: { ...process.env, HOME: cwd, PATH: `${fakeBin}:${process.env.PATH ?? ''}`, XLN_STAND_LOCK_TOKEN: '' } });
+    expect(gitErr.status).not.toBe(0);
+    expect(gitErr.stderr.toString()).toContain('STAND_LOCK_GIT_COMMON_DIR_UNAVAILABLE');
+
+    const outside = spawnSync(process.execPath, [cli, 'run', '--wait-ms=0', '--', process.execPath, '-e', 'process.exit(0)'],
+      { cwd: nonRepo, env: { ...process.env, HOME: nonRepo, GIT_CEILING_DIRECTORIES: tmpdir(), XLN_STAND_LOCK_TOKEN: '' } });
+    expect(outside.status).toBe(0);
+
+    // Counterexample: broken `.git` worktree pointer also returns exit 128 "not a git repository" — must fail closed.
+    const brokenWorktree = join(nonRepo, 'broken-wt');
+    mkdirSync(brokenWorktree, { recursive: true });
+    writeFileSync(join(brokenWorktree, '.git'), 'gitdir: /nonexistent/xln-worktree\n');
+    const broken = spawnSync(process.execPath, [cli, 'run', '--wait-ms=0', '--', process.execPath, '-e', 'process.exit(0)'],
+      { cwd: brokenWorktree, env: { ...process.env, HOME: nonRepo, XLN_STAND_LOCK_TOKEN: '' } });
+    expect(broken.status).not.toBe(0);
+    expect(broken.stderr.toString()).toContain('STAND_LOCK_GIT_COMMON_DIR_UNAVAILABLE');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+    rmSync(nonRepo, { recursive: true, force: true });
+    rmSync(fakeBin, { recursive: true, force: true });
   }
 });

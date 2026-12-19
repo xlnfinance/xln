@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; script-src 'sha256-06WGqm+ngKfT++xnRxrC/hvhX0+FprrGi/1QGcNy5Qk='; style-src 'sha256-rYCH5XXynMVrjRq4i505XTYjZSbWtqG18vhd3ofVZmc='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; script-src 'sha256-HNc4kFKCWrfo5qUsqoACLIe4Pu539pNJzPcOTBUYSxA='; style-src 'sha256-niVZXb6DmwYhPKKp/C9IakLlxc8qwePnfoK6qp0ON0E='; base-uri 'none'; form-action 'none'">
 <title>XLN · Agentic dashboard</title>
 <style>
 :root{color-scheme:dark;--bg:#0b1018;--panel:#111925;--line:#273448;--muted:#a0afc5;--blue:#87beff;--green:#65e3bb;--amber:#ffcb7e;--red:#ff9696}
@@ -37,6 +37,9 @@ dl div,li{border-top:1px solid var(--line);padding:9px 0}
 dl div{display:flex;justify-content:space-between;align-items:baseline;gap:16px}
 dd{margin:0;text-align:right;font:14px/1.5 ui-monospace,monospace}
 .ok{color:var(--green)}.warn{color:var(--amber)}.bad{color:var(--red)}
+.donut-wrap{display:flex;align-items:center;gap:14px;margin:12px 0 4px;flex-wrap:wrap}
+.donut-legend{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:var(--muted)}
+.donut-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
 #tasks{margin:12px 0 0;padding:0;list-style:none;max-height:380px;overflow:auto}
 li small{display:block;color:var(--blue)}
 footer{padding:18px 0}
@@ -209,6 +212,48 @@ function showQueue() {
     by('tasks').append(li);
   }
 }
+function stageDonut(results) {
+  const total = results.reduce((sum, r) => sum + r.durationMs, 0);
+  if (!total) return null;
+  const palette = ['#65e3bb','#87beff','#ffcb7e','#b8a1ff','#7ce2e6','#f3a6d8','#9ed68b','#ffd59a','#a3c1ff','#e2b887'];
+  const ns = 'http://www.w3.org/2000/svg', size = 84, cx = 42, cy = 42, r = 32, circ = 2 * Math.PI * r;
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 84 84');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Gate stage duration share');
+  let offset = 0;
+  const legend = element('div', '', 'donut-legend');
+  results.forEach((row, i) => {
+    if (!row.durationMs) return;
+    const color = row.passed ? palette[i % palette.length] : '#ff9696';
+    const frac = row.durationMs / total;
+    const seg = document.createElementNS(ns, 'circle');
+    seg.setAttribute('cx', String(cx));
+    seg.setAttribute('cy', String(cy));
+    seg.setAttribute('r', String(r));
+    seg.setAttribute('fill', 'none');
+    seg.setAttribute('stroke', color);
+    seg.setAttribute('stroke-width', '12');
+    seg.setAttribute('stroke-dasharray', (frac * circ).toFixed(2) + ' ' + circ.toFixed(2));
+    seg.setAttribute('stroke-dashoffset', (-offset * circ).toFixed(2));
+    seg.setAttribute('transform', 'rotate(-90 42 42)');
+    svg.append(seg);
+    offset += frac;
+    const item = element('span', (row.durationMs / 1000).toFixed(1) + 's ' + row.name);
+    const dot = element('i', '', 'donut-dot');
+    dot.style.background = color;
+    item.prepend(dot);
+    legend.append(item);
+  });
+  const wrap = element('div', '', 'donut-wrap');
+  wrap.append(svg, legend);
+  return wrap;
+}
+function gateTone(gate) {
+  return gate?.failed ? 'bad' : gate?.scope === 'full' ? 'ok' : 'warn';
+}
 function showProject() {
   const {head,ci,counts,sample,evidence,checked,committed} = project ?? {};
   panel('branch','GitHub main',head ? head.slice(0,12) : 'Unknown',head ? '' : 'warn',
@@ -217,11 +262,14 @@ function showProject() {
      ['Run',ci && link('#'+ci.number+' · attempt '+ci.attempt,ci.url)],['CI result',ci?.label,ci?.tone ?? 'warn']]);
   const gate = evidence?.gate;
   panel('gate','Preflight',gate ? (gate.failed ? 'Failed' : gate.scope === 'full' ? 'Passed' : 'Core only') : 'Unknown',
-    gate?.failed ? 'bad' : gate?.scope === 'full' ? '' : 'warn', gate ? gate.scope+' · finished '+date(gate.finishedAt) : 'No matching gate receipt from the last 24 hours.',
-    gate ? [['Report SHA-256',link(gate.sha256.slice(0,12),'/agentic/evidence-v1.json')],['Stages passed',gate.results.filter(r=>r.passed).length+' / '+gate.total],
+    gateTone(gate), gate ? gate.scope+' · finished '+date(gate.finishedAt) : 'No matching gate receipt from the last 24 hours.',
+    gate ? [['Gate SHA-256',gate.sha256.slice(0,12)],['Receipt',link('evidence-v1.json ↗','/agentic/evidence-v1.json')],
+      ['Stages passed',gate.results.filter(r=>r.passed).length+' / '+gate.total],
       ...gate.results.map(r=>[r.name,(r.passed?'Pass':'Fail')+' · '+(r.durationMs/1000).toFixed(1)+' s']),
       ['Full gate',gate.scope === 'core' ? 'Unknown' : gate.failed ? gate.next ?? 'Final verification failed' : 'Passed']] :
     [['Required source',head?.slice(0,12)],['Evidence',head && link('Acceptance criteria ↗',web+'/blob/'+head+'/docs/mainnet-acceptance-gate.md')]]);
+  const donut = gate?.results?.length ? stageDonut(gate.results) : null;
+  if (donut) by('gate').insertBefore(donut, by('gate').querySelector('dl'));
   const review = reviewState(evidence);
   panel('review','Advisory review',review.label,review.tone,
     evidence ? 'Snapshot '+date(evidence.generatedAt) : 'No matching receipt from the last 24 hours.',
@@ -279,7 +327,14 @@ function expire() {
 function refresh() { refreshHealth(); refreshProject(); }
 by('filter').oninput = showQueue;
 by('refresh').onclick = refresh;
-document.addEventListener('visibilitychange',expire);
+document.addEventListener('visibilitychange', () => {
+  expire();
+  if (!document.hidden) {
+    const t = Date.now();
+    if (!health || t - health.timestamp >= 15000) refreshHealth();
+    if (!project || t - project.checked >= 60000) refreshProject();
+  }
+});
 setInterval(expire,5000);
 setInterval(refreshHealth,30000);
 setInterval(refreshProject,300000);

@@ -16,7 +16,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { withStandMetadata } from './stand/metadata';
@@ -100,16 +100,68 @@ const holderIsStale = (holder: StandLockHolder | null): boolean => {
   return !pidAlive(holder.pid);
 };
 
+const EMPTY_SLOT_GRACE_MS = 60_000;
+
+const hasGitEntryInAncestors = (startDir: string): boolean => {
+  let dir = resolve(startDir);
+  for (;;) {
+    try {
+      lstatSync(join(dir, '.git'));
+      return true;
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) return true;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+};
+
 // During rollout an older binary may still own this checkout's previous slot.
 // Never reap that slot here. Its owner uses a different metadata lock.
 const assertCheckoutDrained = (): void => {
-  const result = spawnSync('git', ['rev-parse', '--git-common-dir'], { encoding: 'utf8', timeout: 5_000 });
-  if (result.status !== 0 || !result.stdout.trim()) throw new Error('STAND_LOCK_GIT_COMMON_DIR_UNAVAILABLE');
+  const result = spawnSync('git', ['rev-parse', '--git-common-dir'], {
+    encoding: 'utf8',
+    timeout: 5_000,
+    env: { ...process.env, LC_ALL: 'C' },
+  });
+  if (result.status !== 0) {
+    if (
+      result.status === 128 &&
+      /not a git repository/i.test(String(result.stderr ?? '')) &&
+      !hasGitEntryInAncestors(process.cwd())
+    ) {
+      return;
+    }
+    throw new Error('STAND_LOCK_GIT_COMMON_DIR_UNAVAILABLE');
+  }
+  if (!result.stdout.trim()) throw new Error('STAND_LOCK_GIT_COMMON_DIR_UNAVAILABLE');
   const root = join(dirname(resolve(result.stdout.trim())), STAND_LOCK_DIR_NAME);
   if (!existsSync(root) || root === standLockRoot()) return;
   for (const entry of readdirSync(root)) {
     if (!/^slot-\d+$/.test(entry)) continue;
-    if (!holderIsStale(readStandLockHolder(root, Number(entry.slice(5))))) {
+    const slotNumber = Number(entry.slice(5));
+    const holder = readStandLockHolder(root, slotNumber);
+    if (holder === null) {
+      let holderMissing = false;
+      try {
+        lstatSync(holderPath(root, slotNumber));
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') holderMissing = true;
+        else throw error;
+      }
+      if (holderMissing) {
+        let slotMtimeMs: number;
+        try {
+          slotMtimeMs = statSync(join(root, entry)).mtimeMs;
+        } catch (error) {
+          if (error instanceof Error && 'code' in error && error.code === 'ENOENT') continue;
+          throw error;
+        }
+        if (Date.now() - slotMtimeMs > EMPTY_SLOT_GRACE_MS) continue;
+      }
+    }
+    if (!holderIsStale(holder)) {
       throw new Error(`STAND_LOCK_CHECKOUT_OCCUPIED:${root}/${entry}`);
     }
   }

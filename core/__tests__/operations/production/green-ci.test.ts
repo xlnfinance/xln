@@ -35,3 +35,27 @@ test('missing, partial, ambiguous and unrelated evidence all block deployment', 
     expect(() => requireGreenPush(sha, { sha }, payload({ ...green, ...change }))).toThrow('IDENTITY_MISMATCH');
   }
 });
+
+test('explicit ancestor rollback accepts green main ancestors and blocks non-ancestors or red runs', () => {
+  const tip = { sha: 'b'.repeat(40) };
+  expect(requireGreenPush(sha, tip, payload(green), {
+    allowAncestor: true,
+    compare: { status: 'ahead', ahead_by: 2 },
+  })).toContain('run=42 attempt=1');
+  expect(requireGreenPush(sha, { sha }, payload(green), { allowAncestor: true })).toContain('run=42 attempt=1');
+  for (const compare of [
+    undefined,
+    { status: 'identical', ahead_by: 0 },
+    { status: 'diverged', ahead_by: 1 },
+    { status: 'behind', ahead_by: 0 },
+    { status: 'ahead', ahead_by: 0 },
+  ]) {
+    expect(() => requireGreenPush(sha, tip, payload(green), { allowAncestor: true, compare }))
+      .toThrow('NOT_MAIN_ANCESTOR');
+  }
+  expect(() => requireGreenPush(sha, tip, payload({ ...green, conclusion: 'failure' }), {
+    allowAncestor: true,
+    compare: { status: 'ahead', ahead_by: 1 },
+  })).toThrow('NOT_GREEN');
+  expect(() => requireGreenPush(sha, tip, payload(green))).toThrow('NOT_MAIN_TIP');
+});

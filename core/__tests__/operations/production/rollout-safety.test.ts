@@ -49,13 +49,13 @@ const runDeploy = (args: string[], env: Record<string, string> = {}) => {
   const root = join(dir, 'repo');
   const bin = join(dir, 'bin');
   const calls = join(dir, 'calls');
-  for (const path of [bin, join(root, 'scripts/lib'), join(root, 'scripts/deployment'), join(root, 'core')]) {
+  for (const path of [bin, join(root, 'scripts/lib'), join(root, 'scripts/deployment'), join(root, 'core'), join(root, 'frontend'), join(root, 'ui')]) {
     mkdirSync(path, { recursive: true });
   }
   for (const file of ['package.json', 'scripts/lib/start-common.sh', 'scripts/deployment/deploy-platform.sh', 'scripts/deployment/prepare-remote-main.sh']) {
     copyFileSync(join(repoRoot, file), join(root, file));
   }
-  for (const file of ['scripts/sync-contract-artifacts.sh', 'scripts/build-runtime.sh']) {
+  for (const file of ['scripts/sync-contract-artifacts.sh', 'scripts/build-runtime.sh', 'scripts/deployment/web-artifacts.sh']) {
     writeFileSync(join(root, file), '#!/bin/sh\n', { mode: 0o755 });
   }
   stub(bin, 'recorded', `name="\${0##*/}"
@@ -68,7 +68,7 @@ if [ "$name $1" = "bun scripts/verification/require-green-ci.ts" ]; then exit "\
 if [ "$name" = bun ] && [ "\${FAIL_CLEAN:-0}" = 1 ]; then exit 42; fi
 if [ "$name $1" = "pm2 jlist" ]; then echo '[]'; fi`);
   for (const name of ['bun', 'git', 'ssh', 'scp', 'pm2']) symlinkSync(join(bin, 'recorded'), join(bin, name));
-  for (const name of ['bash', 'dirname', 'basename', 'cat', 'grep', 'jq', 'lsof', 'sh', 'ps', 'tr', 'sleep']) symlinkSync(Bun.which(name)!, join(bin, name));
+  for (const name of ['bash', 'date', 'dirname', 'basename', 'cat', 'grep', 'jq', 'lsof', 'mktemp', 'rm', 'sh', 'ps', 'tr', 'sleep']) symlinkSync(Bun.which(name)!, join(bin, name));
   writeFileSync(calls, '');
   const result = Bun.spawnSync({
     cmd: ['/bin/bash', join(root, 'scripts/deployment/deploy-platform.sh'), ...args],
@@ -121,6 +121,127 @@ test('backend rollout checks CI before ssh and health after ssh', () => {
   expect(rollout).toBeGreaterThan(check);
   expect(calls.indexOf('bun run prod:health:capped-testnet')).toBeGreaterThan(rollout);
   expect(calls.some(call => call.startsWith('git push'))).toBe(false);
+});
+
+test('frontend remote rollout checks CI once per SHA and propagates explicit ancestor rollback', () => {
+  const full = runDeploy(packageScriptArgs('deploy:prod'));
+  expect(full.code, full.err).toBe(0);
+  const ciCalls = full.calls.filter(call => call.startsWith('bun scripts/verification/require-green-ci.ts '));
+  expect(ciCalls).toEqual([`bun scripts/verification/require-green-ci.ts ${'a1'.repeat(20)}`]);
+
+  const rollback = runDeploy([...packageScriptArgs('deploy:prod:runtime'), '--allow-ancestor-rollback']);
+  expect(rollback.code, rollback.err).toBe(0);
+  expect(rollback.calls.filter(call => call.startsWith('bun scripts/verification/require-green-ci.ts ')))
+    .toEqual([`bun scripts/verification/require-green-ci.ts --allow-ancestor ${'a1'.repeat(20)}`]);
+  const host = rollback.calls.find(call => call.startsWith('ssh root@xln.finance '))!;
+  expect(host).toContain('grep -q -- --allow-ancestor-rollback scripts/deployment/deploy-platform.sh');
+  expect(host).toContain("ALLOW_ANCESTOR_ROLLBACK='1'");
+
+  const frontRollback = runDeploy([...packageScriptArgs('deploy:prod:frontend'), '--allow-ancestor-rollback']);
+  expect(frontRollback.code, frontRollback.err).toBe(0);
+  expect(frontRollback.calls.find(call => call.startsWith('ssh root@xln.finance '))!)
+    .toContain('--rpc-proxy-only --production ${EXTRA_ROLLBACK_ARG:+"$EXTRA_ROLLBACK_ARG"}');
+
+  const proxyRollback = runDeploy(['--remote', 'root@xln.finance', '--rpc-proxy-only', '--production', '--allow-ancestor-rollback']);
+  expect(proxyRollback.code, proxyRollback.err).toBe(0);
+  expect(proxyRollback.calls.find(call => call.startsWith('ssh root@xln.finance '))!)
+    .toContain('--rpc-proxy-only --production ${EXTRA_ROLLBACK_ARG:+"$EXTRA_ROLLBACK_ARG"}');
+
+  const mainnetRollback = runDeploy(['--remote', 'root@xln.finance', '--mainnet', '--origin', 'https://xln.finance', '--allow-ancestor-rollback']);
+  expect(mainnetRollback.code).not.toBe(0);
+  expect(mainnetRollback.err).toContain('DEPLOY_MAINNET_ROLLBACK_UNSUPPORTED');
+});
+
+test('prepare-remote-main refuses backward move by default and allows clean ancestor rollback when flagged', () => {
+  const dir = tempDir();
+  const origin = join(dir, 'origin.git');
+  const work = join(dir, 'work');
+  const host = join(dir, 'host');
+  const script = join(repoRoot, 'scripts/deployment/prepare-remote-main.sh');
+  const git = (cwd: string, ...args: string[]) => {
+    const res = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
+    expect(res.exitCode, res.stderr.toString()).toBe(0);
+    return res.stdout.toString().trim();
+  };
+  git(dir, 'init', '--bare', '-b', 'main', origin);
+  git(dir, 'clone', origin, work);
+  git(work, 'config', 'user.email', 'test@example.com');
+  git(work, 'config', 'user.name', 'Test');
+  writeFileSync(join(work, 'a.txt'), 'v1\n');
+  git(work, 'add', 'a.txt');
+  git(work, 'commit', '-m', 'v1');
+  const v1 = git(work, 'rev-parse', 'HEAD');
+  git(work, 'push', 'origin', 'main');
+  git(dir, 'clone', origin, host);
+  writeFileSync(join(work, 'a.txt'), 'v2\n');
+  git(work, 'add', 'a.txt');
+  git(work, 'commit', '-m', 'v2');
+  git(work, 'push', 'origin', 'main');
+  git(host, 'pull', '--ff-only', 'origin', 'main');
+
+  const runPrepare = (env: Record<string, string>) =>
+    Bun.spawnSync(['/bin/bash', script], { cwd: host, stdout: 'pipe', stderr: 'pipe', env: { PATH: process.env.PATH ?? '', ...env } });
+
+  const denied = runPrepare({ EXPECTED_DEPLOY_SHA: v1 });
+  expect(denied.exitCode).not.toBe(0);
+  expect(denied.stderr.toString()).toContain('REMOTE_DEPLOY_NOT_MAIN_TIP');
+
+  // Counterexample: stale tip on host cannot fast-forward unflagged to an older published commit even if it is ahead of host HEAD.
+  git(host, 'reset', '--hard', v1);
+  writeFileSync(join(work, 'a.txt'), 'v3\n');
+  git(work, 'add', 'a.txt');
+  git(work, 'commit', '-m', 'v3');
+  const v2 = git(work, 'rev-parse', 'HEAD~1');
+  git(work, 'push', 'origin', 'main');
+  const staleTip = runPrepare({ EXPECTED_DEPLOY_SHA: v2 });
+  expect(staleTip.exitCode).not.toBe(0);
+  expect(staleTip.stderr.toString()).toContain('REMOTE_DEPLOY_NOT_MAIN_TIP');
+  git(host, 'pull', '--ff-only', 'origin', 'main');
+  git(host, 'reset', '--hard', v2);
+
+  const rolled = runPrepare({ EXPECTED_DEPLOY_SHA: v1, ALLOW_ANCESTOR_ROLLBACK: '1' });
+  expect(rolled.exitCode, rolled.stderr.toString()).toBe(0);
+  expect(git(host, 'rev-parse', 'HEAD')).toBe(v1);
+  expect(git(host, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
+
+  // Counterexample: ignored file `config` colliding with ancestor tracked `config/default.json` must abort rollback.
+  git(host, 'pull', '--ff-only', 'origin', 'main');
+  mkdirSync(join(work, 'config'), { recursive: true });
+  writeFileSync(join(work, 'config/default.json'), '{}\n');
+  git(work, 'add', 'config/default.json');
+  git(work, 'commit', '-m', 'add-config-dir');
+  const v3 = git(work, 'rev-parse', 'HEAD');
+  git(work, 'rm', '-rf', 'config');
+  writeFileSync(join(work, '.gitignore'), 'config\n');
+  git(work, 'add', '.gitignore');
+  git(work, 'commit', '-m', 'ignore-config');
+  git(work, 'push', 'origin', 'main');
+  git(host, 'pull', '--ff-only', 'origin', 'main');
+  writeFileSync(join(host, 'config'), 'keep-me\n');
+  const collision = runPrepare({ EXPECTED_DEPLOY_SHA: v3, ALLOW_ANCESTOR_ROLLBACK: '1' });
+  expect(collision.exitCode).not.toBe(0);
+  expect(collision.stderr.toString()).toContain('REMOTE_DEPLOY_IGNORED_COLLISION');
+  expect(readFileSync(join(host, 'config'), 'utf8')).toBe('keep-me\n');
+
+  // Counterexample: quoted/non-ASCII path (`unicode/café.json`) must still be detected as colliding with ignored `unicode`.
+  rmSync(join(host, 'config'));
+  expect(runPrepare({ EXPECTED_DEPLOY_SHA: v3, ALLOW_ANCESTOR_ROLLBACK: '1' }).exitCode).toBe(0);
+  mkdirSync(join(work, 'unicode'), { recursive: true });
+  writeFileSync(join(work, 'unicode/café.json'), '{}\n');
+  git(work, 'add', 'unicode/café.json');
+  git(work, 'commit', '-m', 'add-unicode-dir');
+  const v4 = git(work, 'rev-parse', 'HEAD');
+  git(work, 'rm', '-rf', 'unicode');
+  writeFileSync(join(work, '.gitignore'), 'unicode\n');
+  git(work, 'add', '.gitignore');
+  git(work, 'commit', '-m', 'ignore-unicode');
+  git(work, 'push', 'origin', 'main');
+  git(host, 'pull', '--ff-only', 'origin', 'main');
+  writeFileSync(join(host, 'unicode'), 'keep-unicode\n');
+  const unicodeCollision = runPrepare({ EXPECTED_DEPLOY_SHA: v4, ALLOW_ANCESTOR_ROLLBACK: '1' });
+  expect(unicodeCollision.exitCode).not.toBe(0);
+  expect(unicodeCollision.stderr.toString()).toContain('REMOTE_DEPLOY_IGNORED_COLLISION');
+  expect(readFileSync(join(host, 'unicode'), 'utf8')).toBe('keep-unicode\n');
 });
 
 test('I4: PM2 backs off a failing server and a failing watchtower on every start the rollout makes', () => {
