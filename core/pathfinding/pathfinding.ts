@@ -55,7 +55,6 @@ export class PathFinder {
     const MAX_PATHFINDER_POPS = 4_096;
     const HOP_TIE_BREAKER_SCALE = 1_024n;
     let pops = 0;
-    const bestByNodeHops = new Map<string, { score: bigint; slack: bigint | null }>();
 
     // Priority queue: [cost, node, path, totalFee]
     const queue: QueueEntry[] = [
@@ -121,25 +120,7 @@ export class PathFinder {
         const newTotalFee = prefix.totalFee;
         const nextHops = nextPath.length - 1;
         const score = newTotalFee * HOP_TIE_BREAKER_SCALE + BigInt(nextHops);
-        const stateKey = `${edge.to}:${nextHops}`;
-        const slack = this.prefixMinSlack(prefix, tokenId, Boolean(fundingAccountId));
-        if (slack !== null && slack < 0n) continue;
-        const best = bestByNodeHops.get(stateKey);
-        if (
-          maxRoutes === 1 &&
-          best !== undefined &&
-          score >= best.score &&
-          slack !== null &&
-          (best.slack === null || best.slack >= slack)
-        ) {
-          continue;
-        }
-        if (
-          best === undefined ||
-          (score <= best.score && (slack === null || (best.slack !== null && slack >= best.slack)))
-        ) {
-          bestByNodeHops.set(stateKey, { score, slack });
-        }
+        if (!this.capacityFits(prefix, tokenId, Boolean(fundingAccountId))) continue;
 
         // Add to queue with updated cost (micro hop tie-breaker favors fewer hops)
         queue.push({
@@ -157,21 +138,6 @@ export class PathFinder {
       if (a.totalFee > b.totalFee) return 1;
       return a.hops.length - b.hops.length;
     });
-  }
-
-  private prefixMinSlack(route: PaymentRoute, tokenId: number, fundingFirstAccount: boolean): bigint | null {
-    let required = route.totalAmount;
-    let minSlack: bigint | null = null;
-    for (const [index, hop] of route.hops.entries()) {
-      required -= hop.fee;
-      const edge = getEdge(this.graph, hop.from, hop.to, tokenId);
-      if (!edge) return -1n;
-      if (index === 0 && fundingFirstAccount) continue;
-      const slack = edge.capacity - required;
-      if (slack < 0n) return -1n;
-      if (minSlack === null || slack < minSlack) minSlack = slack;
-    }
-    return minSlack;
   }
 
   private capacityFits(route: PaymentRoute, tokenId: number, fundingFirstAccount: boolean): boolean {

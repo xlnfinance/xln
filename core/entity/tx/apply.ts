@@ -204,6 +204,7 @@ const handleJEventEntityTx: EntityTxDispatcherFor<'j_event'> = async (env, entit
     candidateEffects,
     options?.mutableFrameState,
     options?.bookIntentSlot,
+    options?.authorizedBoardHandoverConfig,
   );
   return {
     newState,

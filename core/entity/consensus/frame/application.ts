@@ -670,9 +670,13 @@ const proposeAccountFrameCandidate = async (
   scheduleAccount: (accountId: string) => void,
 ): Promise<AccountFrameProposal | undefined> => {
   const { currentEntityState: state, collectedHashes, proposableAccounts, storageChanges } = context;
-  const authorityPrepared =
-    context.accountConsensusContext.accountAuthorityExecutionScope?.hasPreparedAccountProposal?.(accountKey) === true;
-  if (!authorityPrepared && !accountHasProposableMempool(account)) return undefined;
+  const authorityScope = context.accountConsensusContext.accountAuthorityExecutionScope;
+  const authorityPrepared = authorityScope?.hasPreparedAccountProposal?.(accountKey) === true;
+  if (authorityScope?.hasPreparedAccountProposal) {
+    if (!authorityPrepared) return undefined;
+  } else if (!accountHasProposableMempool(account)) {
+    return undefined;
+  }
   const proposal = await proposeAccountFrame(
     context.accountConsensusContext,
     account,

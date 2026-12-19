@@ -48,9 +48,10 @@ export const resolveReplayLeaderBaseState = (
     ? withBoardAuthority(baseState, handoverConfig, frame.height)
     : baseState;
   const frameLeader = expectedCommittedLeaderState(authorityBase, frame);
-  const replayBaseState =
-    frameLeader.view > committedLeader.view ||
-    frameLeader.activeValidatorId.toLowerCase() !== committedLeader.activeValidatorId.toLowerCase()
+  const replayBaseState = handoverConfig
+    ? baseState
+    : frameLeader.view > committedLeader.view ||
+        frameLeader.activeValidatorId.toLowerCase() !== committedLeader.activeValidatorId.toLowerCase()
       ? { ...baseState, leaderState: frameLeader }
       : baseState;
   return { replayBaseState, frameLeader };

@@ -246,16 +246,25 @@ const installPrepareLock = (replica: EntityReplica, prepareQC: EntityBftQC, fram
     bufferPendingPrepareQC(replica, prepareQC);
     return;
   }
+  const pending = replica.pendingPrepareQC;
+  const matchingHigherPending =
+    pending &&
+    pending.height === frame.height &&
+    normalizeEntityRef(pending.frameHash) === normalizeEntityRef(frame.hash) &&
+    normalizeEntityRef(pending.boardHash) === normalizeEntityRef(prepareQC.boardHash) &&
+    pending.view > prepareQC.view
+      ? pending
+      : undefined;
+  const effectiveQC = matchingHigherPending ?? prepareQC;
   const current = replica.lockedQC;
-  if (!current || prepareQC.height > current.height || prepareQC.view >= current.view) {
-    replica.lockedQC = cloneEntityBftQC(prepareQC);
+  if (!current || effectiveQC.height > current.height || effectiveQC.view >= current.view) {
+    replica.lockedQC = cloneEntityBftQC(effectiveQC);
     replica.lockedFrame = stripFrameForLockEvidence(frame);
   }
-  const pending = replica.pendingPrepareQC;
   if (
     pending &&
-    (pending.height < prepareQC.height ||
-      (pending.height === prepareQC.height && pending.view <= prepareQC.view))
+    (pending.height < effectiveQC.height ||
+      (pending.height === effectiveQC.height && pending.view <= effectiveQC.view))
   ) {
     delete replica.pendingPrepareQC;
   }
@@ -528,11 +537,11 @@ const handleIncomingBftQC = async (
 ): Promise<ApplyEntityInputResult | null> => {
   const { env, workingReplica } = context;
   const proposal = workingReplica.proposal;
-  const knownFrame = proposal ?? workingReplica.lockedFrame;
-  const execution = proposal ? getValidatorExecutionForFrame(workingReplica, proposal) : undefined;
-  const matchingProposalBody = Boolean(
-    knownFrame && knownFrame.height === qc.height && normalizeEntityRef(knownFrame.hash) === normalizeEntityRef(qc.frameHash),
+  const knownFrame = [proposal, workingReplica.lockedFrame].find(
+    frame => frame !== undefined && frame.height === qc.height && normalizeEntityRef(frame.hash) === normalizeEntityRef(qc.frameHash),
   );
+  const execution = proposal ? getValidatorExecutionForFrame(workingReplica, proposal) : undefined;
+  const matchingProposalBody = knownFrame !== undefined;
   const matchingExecution = Boolean(
     proposal && execution && proposal.height === qc.height && normalizeEntityRef(proposal.hash) === normalizeEntityRef(qc.frameHash),
   );

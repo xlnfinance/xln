@@ -195,8 +195,9 @@ describe('Neon P0/P2: W4 continuation exclusion and duplicate genesis guard', ()
       join(import.meta.dir, '../../../../runtime/workers/account/provider.ts'),
       'utf8',
     );
+    expect(providerSource).toContain('const selectContinuationProposalIds = (');
     expect(providerSource).toContain('const emittedInWave1 = new Set(');
-    expect(providerSource).toContain('!emittedInWave1.has(normalizeEntityRef(accountId))');
+    expect(providerSource).toContain('if (emittedInWave1.has(normalized)) return false;');
 
     const boundarySource = readFileSync(
       join(import.meta.dir, '../../../../runtime/workers/account/worker-boundary.ts'),

@@ -392,6 +392,36 @@ const outboundFrameClock = (batch: AccountAuthorityEntityBatchOutbound) => ({
     ?? batch.entityState.lastFinalizedJHeight,
 });
 
+const selectContinuationProposalIds = (
+  env: RuntimeReplica,
+  batch: AccountAuthorityEntityBatchOutbound,
+  preparedProposals: readonly Readonly<{ accountId: string; result: ProposeAccountFrameResult }>[],
+  generated: readonly Readonly<{ accountId: string; input: AccountTxBatch }>[],
+): string[] => {
+  const emittedInWave1 = new Set(preparedProposals.map(row => normalizeEntityRef(row.accountId)));
+  const wave1ById = new Map(
+    batch.proposals.map((row, index) => [normalizeEntityRef(row.account.proofHeader.toEntity), { index, account: row.account }]),
+  );
+  let maxFailingWave1Index = -1;
+  for (const row of preparedProposals) {
+    const failures = 'failedHtlcLocks' in row.result ? row.result.failedHtlcLocks ?? [] : [];
+    if (failures.length === 0) continue;
+    const wave1 = wave1ById.get(normalizeEntityRef(row.accountId));
+    if (wave1 && wave1.index > maxFailingWave1Index) maxFailingWave1Index = wave1.index;
+  }
+  return [...new Set(generated.map(row => row.accountId))].filter(accountId => {
+    const normalized = normalizeEntityRef(accountId);
+    if (emittedInWave1.has(normalized)) return false;
+    const wave1 = wave1ById.get(normalized);
+    if (wave1 && wave1.index < maxFailingWave1Index) {
+      // Preserve waiting cross_pull_lock cohort follow-up (ts-worker-failed-htlc-followup.test.ts),
+      // while avoiding out-of-order re-proposals of earlier non-waiting Wave-1 accounts.
+      return selectCrossJOpeningAccountProposalTxs(env, batch.entityState, wave1.account) === null;
+    }
+    return true;
+  });
+};
+
 const outboundAdmissions = (
   env: RuntimeReplica,
   batch: AccountAuthorityEntityBatchOutbound,
@@ -679,16 +709,15 @@ export class TsAccountWorkerAuthority {
     coordinator: TsAccountWorkerCoordinator,
     frameId: string,
     localBoardAuthority: TsAccountWorkerCertifiedBoard | undefined,
-    preparedProposals: Parameters<typeof failedProposalContinuationRows>[1],
+    preparedProposals: readonly Readonly<{ accountId: string; result: ProposeAccountFrameResult }>[],
   ) {
     const generated = failedProposalContinuationRows(batch.entityState, preparedProposals);
-    // Exclude only Accounts that actually emitted a Wave-1 proposal result;
-    // waiting cross_pull_lock cohorts in batch.proposals still need Wave-2 follow-up.
-    const emittedInWave1 = new Set(
-      preparedProposals.map(row => normalizeEntityRef(row.accountId)),
+    const continuationProposalIds = selectContinuationProposalIds(
+      this.#env,
+      batch,
+      preparedProposals,
+      generated,
     );
-    const continuationProposalIds = [...new Set(generated.map(row => row.accountId))]
-      .filter(accountId => !emittedInWave1.has(normalizeEntityRef(accountId)));
     const continuationAdmitted = generated.length === 0 ? undefined : await coordinator.prepareAccountFrames({
       frameId,
       ...outboundFrameClock(batch),

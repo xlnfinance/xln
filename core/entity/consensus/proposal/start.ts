@@ -117,7 +117,11 @@ const replayPreparedFrameForRelay = async (
   }
   const shapeError = getEntityFrameShapeError(replica.state, frame.entityContext, frame.txs);
   if (shapeError) throw new Error(`ENTITY_PREPARED_FRAME_SHAPE_INVALID:${shapeError}`);
-  const frameLeader = expectedCommittedLeaderState(replica.state, frame);
+  const handoverConfig = getBoardHandoverFrameConfig(env, replica.state, frame.txs);
+  const authorityBase = handoverConfig
+    ? withBoardAuthority(replica.state, handoverConfig, frame.height)
+    : replica.state;
+  const frameLeader = expectedCommittedLeaderState(authorityBase, frame);
   await assertEntityInfraContextAuthority(env, frame.entityContext, replica.state, frame.txs);
   await assertHtlcPreparedInfraContext({
     state: { ...replica.state, timestamp: frame.timestamp },
@@ -125,10 +129,9 @@ const replayPreparedFrameForRelay = async (
     context: frame.entityContext,
     entityEncryptionPrivateKey: requireEntityEncryptionPrivateKey(env, replica.entityId),
   });
-  const frameInputState = withFrameLeaderState(
-    replica.state,
-    getBoardHandoverLeaderState(env, replica.state, frame.txs) ?? frameLeader,
-  );
+  const frameInputState = handoverConfig
+    ? replica.state
+    : withFrameLeaderState(replica.state, frameLeader);
   const applied = await applyEntityFrame(env, frameInputState, frame.entityContext, frame.txs, frame.timestamp);
   if (!entityFrameEventsEqual(applied.events, frame.events)) {
     throw new Error('ENTITY_PREPARED_EVENTS_MISMATCH');
@@ -138,9 +141,7 @@ const replayPreparedFrameForRelay = async (
     entityId: replica.state.entityId,
     height: frame.height,
     timestamp: frame.timestamp,
-    leaderState:
-      getBoardHandoverLeaderState(env, replica.state, frame.txs) ??
-      expectedCommittedLeaderState(replica.state, frame),
+    leaderState: frameLeader,
   };
   const stateRoot = computeCanonicalEntityConsensusStateHash(state);
   if (stateRoot !== frame.stateRoot) {

@@ -1,8 +1,12 @@
-import { randomBytes } from 'node:crypto';
 import { createStructuredLogger } from '../../support/logger';
 
 const durabilityLog = createStructuredLogger('runtime.storage');
 let tmpFileSeq = 0;
+
+const randomTmpSuffix = (): string =>
+  Array.from(globalThis.crypto.getRandomValues(new Uint8Array(6)), byte =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
 
 type StorageFileHandle = {
   writeFile(data: string, options?: { encoding?: BufferEncoding }): Promise<void>;
@@ -107,7 +111,7 @@ export const writeDurableFile = async (
 ): Promise<void> => {
   if (!body) throw new Error(`STORAGE_FILE_BODY_EMPTY:path=${targetPath}`);
   const fs = await import('fs/promises');
-  const tmpPath = `${targetPath}.${process.pid}.${++tmpFileSeq}.${randomBytes(6).toString('hex')}.tmp`;
+  const tmpPath = `${targetPath}.${process.pid}.${++tmpFileSeq}.${randomTmpSuffix()}.tmp`;
   let file: StorageFileHandle;
   try {
     file = await fs.open(tmpPath, 'wx', 0o600) as StorageFileHandle;

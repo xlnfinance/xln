@@ -371,8 +371,12 @@ export const applyJEvent = async (
   candidateEffects: EntityCandidateEffect[] = [],
   mutableFrameState = false,
   bookIntentSlot?: BookIntentSlotWriter,
+  authorizedBoardHandoverConfig?: EntityState['config'],
 ): Promise<JEventApplyResult> => {
-  const activeProposerId = normalizeEntityRef(getEntityLeaderState(entityState).activeValidatorId);
+  const leaderViewState = authorizedBoardHandoverConfig
+    ? { ...entityState, config: authorizedBoardHandoverConfig }
+    : entityState;
+  const activeProposerId = normalizeEntityRef(getEntityLeaderState(leaderViewState).activeValidatorId);
   // Reject unauthorized senders before canonicalizing attacker-controlled bytes.
   // Active proposers still pass the exact same aggregate frame budget below.
   assertEntityFrameJRangeBudget([{ type: 'j_event', data }]);

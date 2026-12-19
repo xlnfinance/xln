@@ -236,8 +236,8 @@ describe('Board 6.1: prepareQC without proposal body stays ephemeral', () => {
       signerId: v4.signerId,
       bftMessage: { kind: 'qc', qc: lowQC },
     });
-    expect(locked.workingReplica.lockedQC).toEqual(lowQC);
-    expect(locked.workingReplica.pendingPrepareQC).toEqual(highQC);
+    expect(locked.workingReplica.lockedQC).toEqual(highQC);
+    expect(locked.workingReplica.pendingPrepareQC).toBeUndefined();
   });
 });
 
