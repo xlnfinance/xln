@@ -4,11 +4,12 @@ import { TermChangeNotice } from '../components/TermChangeNotice';
 import { CopyId } from '../components/CopyId';
 import { HOME, PageHead } from '../components/PageHead';
 import { Icon } from '../components/Icons';
-import { TokenSection } from '../components/account/TokenSection';
+import { AccountRuler } from '../components/rcpan/AccountRuler';
 import { SettlementCard } from '../components/account/SettlementCard';
 import { ManageSheet, type AccountManagePreview, type ManageTab } from '../components/account/ManageSheet';
 import { FrameHistory } from '../components/account/FrameHistory';
 import { useApp } from '../runtime/store';
+import { hasUsdPrice } from '../runtime/financial/prices';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
 import { sendEntityTxs } from '../runtime/tx';
 import { formatMoney, formatUsd, parseAmount } from '../runtime/format';
@@ -24,7 +25,6 @@ export function AccountDetail() {
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
 	const wallet = useWallet(entityId);
-	const [showEmpty, setShowEmpty] = useState(false);
 	const [showFrames, setShowFrames] = useState(false);
 	const [managing, setManaging] = useState<false | ManageTab>(params.get('close') === '1' ? 'dispute' : false);
 	const account = wallet.accounts.find(entry => entry.counterpartyId === counterpartyId.toLowerCase()) ?? null;
@@ -199,54 +199,20 @@ export function AccountDetail() {
 			{showFrames ? (
 				<FrameHistory entityId={wallet.entityId} counterpartyId={counterpartyId.toLowerCase()} />
 			) : (
-				<>
-					{lanes.active.map(token => (
-						<TokenSection
-							key={token.tokenId}
-							token={token}
-							disputed={paymentsFrozen}
-							preview={activePreview?.tokenId === token.tokenId ? activePreview : null}
-							onQuickAction={!paymentsFrozen ? (action, actionTokenId) => {
-								if (action === 'extend-credit') {
-									setManaging(false);
-									setCreditTokenId(actionTokenId);
-									setExtending(true);
-									return;
-								}
-								setExtending(false);
-								setManageTokenId(actionTokenId);
-								setManaging(action);
-							} : undefined}
-						/>
-					))}
-					{lanes.empty.length > 0 ? (
-						<div className="account-links">
-							<button type="button" className="btn quiet" onClick={() => setShowEmpty(value => !value)} data-testid="account-unused-lanes" data-open={showEmpty ? 'yes' : 'no'}>
-								{showEmpty ? 'Hide' : 'Show'} {lanes.empty.length} unused {lanes.empty.length === 1 ? 'token' : 'tokens'} ·{' '}
-								{lanes.empty.map(token => getTokenMeta(token.tokenId).symbol).join(', ')}
-							</button>
-						</div>
-					) : null}
-					{showEmpty ? lanes.empty.map(token => (
-						<TokenSection
-							key={token.tokenId}
-							token={token}
-							disputed={paymentsFrozen}
-							preview={activePreview?.tokenId === token.tokenId ? activePreview : null}
-							onQuickAction={!paymentsFrozen ? (action, actionTokenId) => {
-								if (action === 'extend-credit') {
-									setManaging(false);
-									setCreditTokenId(actionTokenId);
-									setExtending(true);
-									return;
-								}
-								setExtending(false);
-								setManageTokenId(actionTokenId);
-								setManaging(action);
-							} : undefined}
-						/>
-					)) : null}
-				</>
+				account && <AccountRuler key={wallet.entityId + account.counterpartyId} wallet={wallet} account={account}
+					active={lanes.active} empty={lanes.empty} preview={activePreview}
+					onQuickAction={!paymentsFrozen ? (action, actionTokenId) => {
+						if (action === 'extend-credit') {
+							setManaging(false);
+							setCreditTokenId(actionTokenId);
+							setExtending(true);
+							return;
+						}
+						setExtending(false);
+						setManageTokenId(actionTokenId);
+						setManaging(action);
+					} : undefined}
+				/>
 			)}
 			</div>
 			<div className="aside">
@@ -307,12 +273,13 @@ export function AccountDetail() {
 					{account ? (
 						(() => {
 							const safety = accountSafety(account);
+							const usd = lanes.active.every(token => hasUsdPrice(token.tokenId)) ? formatUsd : () => '—';
 							return (
 								<>
 									<div className="kv" data-testid="account-exposure">
 										<span className="k">At risk · they owe you</span>
 										<span className="v num" style={{ color: safety.riskUsd > 0 ? 'var(--risk)' : undefined }}>
-											{formatUsd(safety.riskUsd)}
+											{usd(safety.riskUsd)}
 											{safety.riskUsd > 0 && account.isHub && account.dispute === 'none' ? (
 												<button type="button" className="btn quiet sm" style={{ marginLeft: 8 }} onClick={() => { setExtending(false); setManaging('collateral'); }} data-testid="account-cover" title="Ask the hub to lock its own collateral for what it owes you">
 													Cover it
@@ -321,12 +288,12 @@ export function AccountDetail() {
 										</span>
 									</div>
 									<div className="kv">
-										<span className="k">Their debt covered by collateral</span>
-										<span className="v num" style={{ color: safety.securedUsd > 0 ? 'var(--coll)' : undefined }}>{formatUsd(safety.securedUsd)}</span>
+										<span className="k">Your collateral share</span>
+										<span className="v num" style={{ color: safety.securedUsd > 0 ? 'var(--coll)' : undefined }}>{usd(safety.securedUsd)}</span>
 									</div>
 									<div className="kv">
 										<span className="k">You owe</span>
-										<span className="v num" style={{ color: safety.owedUsd > 0 ? 'var(--debt)' : undefined }}>{formatUsd(safety.owedUsd)}</span>
+										<span className="v num" style={{ color: safety.owedUsd > 0 ? 'var(--debt)' : undefined }}>{usd(safety.owedUsd)}</span>
 									</div>
 									<div className="kv">
 										<span className="k">Exit without their help takes</span>
