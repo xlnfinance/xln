@@ -928,6 +928,21 @@ export function deriveCrossJurisdictionRouteHash(route: CrossJurisdictionSwapRou
   ));
 }
 
+/** Non-throwing 42-field opening route-hash check for replay admission. */
+export function verifyCrossJurisdictionRouteHashMatches(
+  route: CrossJurisdictionSwapRoute | undefined,
+  expectedRouteHash: string,
+): boolean {
+  if (!route || typeof route !== 'object' || typeof expectedRouteHash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(expectedRouteHash)) {
+    return false;
+  }
+  try {
+    return deriveCrossJurisdictionRouteHash(route).toLowerCase() === expectedRouteHash.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 function withCrossJurisdictionVenueDefaults(route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute {
   const bookOwnerEntityId = toEntityId(route.bookOwnerEntityId || deriveCanonicalCrossJurisdictionBookOwner(route));
   const venueId = route.venueId || deriveCanonicalCrossJurisdictionVenueId(route);

@@ -921,28 +921,41 @@ test('an exact-height committed opening replay retains its atomic marker', async
   expect(selected.inputs.map(input => input.atomicCrossJurisdictionPair?.phase)).toEqual(['proposal', 'proposal']);
 });
 
-// Adversarial control isolating swap_offer field binding (re-signed with real Hub key).
-test('a replayed ancestor opening pair with a mutated swap_offer still raises a structural mismatch incident', async () => {
-  const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
-  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
-  await settle();
-  const tampered = await Promise.all(replayWithNextSourceFrame(openingInputs).map(async input => {
-    const copy = structuredClone(input);
-    let touched = false;
-    for (const tx of copy.entityTxs ?? []) {
-      if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
-      for (const accountTx of tx.data.proposal.frame.accountTxs) {
-        if (accountTx.type === 'swap_offer') { accountTx.data.giveAmount += 1n; touched = true; }
+// Adversarial control isolating swap_offer decimals, 42-field routeHash, and two-way pull binding (re-signed with real Hub key).
+test.each(['giveAmount', 'giveTokenDecimals', 'wantTokenDecimals', 'nestedDisputeConfig', 'nestedSourcePullDeadline'] as const)(
+  'a replayed ancestor opening pair with a mutated swap_offer %s still raises a structural mismatch incident',
+  async field => {
+    const { hub, user, run, settle, openingInputs } = await captureOpeningPair();
+    await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
+    await settle();
+    const tampered = await Promise.all(replayWithNextSourceFrame(openingInputs).map(async input => {
+      const copy = structuredClone(input);
+      let touched = false;
+      for (const tx of copy.entityTxs ?? []) {
+        if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
+        for (const accountTx of tx.data.proposal.frame.accountTxs) {
+          if (accountTx.type === 'swap_offer') {
+            if (field === 'giveAmount') accountTx.data.giveAmount += 1n;
+            else if (field === 'giveTokenDecimals') accountTx.data.giveTokenDecimals += 1;
+            else if (field === 'wantTokenDecimals') accountTx.data.wantTokenDecimals += 1;
+            else if (field === 'nestedDisputeConfig' && accountTx.data.crossJurisdiction) {
+              accountTx.data.crossJurisdiction.sourceDisputeConfig.leftResponseSeconds += 1;
+            } else if (field === 'nestedSourcePullDeadline' && accountTx.data.crossJurisdiction?.sourcePull) {
+              accountTx.data.crossJurisdiction.sourcePull.deadline += 1;
+            }
+            touched = true;
+          }
+        }
       }
-    }
-    if (touched) await resignHubProposal(hub, copy);
-    return copy;
-  }));
-  await run(user.env, tampered);
-  expect(incidentCount(hub, user)).toEqual([0, 1]);
-  expect([...user.env.infrastructure!.securityIncidents!.values()][0]?.code)
-    .toBe('CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH');
-});
+      if (touched) await resignHubProposal(hub, copy);
+      return copy;
+    }));
+    await run(user.env, tampered);
+    expect(incidentCount(hub, user)).toEqual([0, 1]);
+    expect([...user.env.infrastructure!.securityIncidents!.values()][0]?.code)
+      .toBe('CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH');
+  },
+);
 
 // Mixed ('ancestor', 'current') adversarial controls: tampered or live-ACK 'current' leg must reject the whole pair.
 test.each(['frameHanko', 'liveAck'] as const)('a mixed ancestor+current pair with tampered current %s rejects atomically', async mode => {

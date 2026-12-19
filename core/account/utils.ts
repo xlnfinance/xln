@@ -217,6 +217,11 @@ export function getTokenInfo(tokenId: number) {
   return token;
 }
 
+export function getTokenDecimalsOrNull(tokenId: number): number | null {
+  if (!Number.isSafeInteger(tokenId) || tokenId <= 0) return null;
+  return TOKEN_REGISTRY[tokenId]?.decimals ?? null;
+}
+
 export function isLiquidSwapToken(tokenId: number): boolean {
   return REFERENCE_STABLE_TOKEN_IDS.has(tokenId);
 }
