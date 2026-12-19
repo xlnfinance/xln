@@ -450,7 +450,9 @@ describe('cross-j sibling dispute fanout', () => {
     expect(result.accountTxs).toEqual([]);
     expect(result.outputs).toEqual([]);
 
+    // TS/Rust parity (quorum f511925bb): disputed accounts do not emit derived
+    // cross_j_source_claim wakeups until both kernels implement the same rule.
     const due = collectDerivedDeadlines(state, 50_000);
-    expect(due.some(item => item.type === 'cross_j_source_claim' && item.data.accountId === parties.sourceUser)).toBe(true);
+    expect(due.some(item => item.type === 'cross_j_source_claim' && item.data.accountId === parties.sourceUser)).toBe(false);
   });
 });

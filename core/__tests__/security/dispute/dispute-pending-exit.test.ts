@@ -152,9 +152,15 @@ test.each(['none', 'ingress', 'seal'] as const)('review 2: Alice exits certified
     };
     if (secretAt !== 'none') {
       // The secret goes out at once, although the exit queued before it waits for the reveal deadline.
-      await broadcastNext();
+      if (result.newState.jBatchState!.batch.revealSecrets.length > 0) {
+        const broadcast = await handleJBroadcast(result.newState, { type: 'j_broadcast', data: {} }, env);
+        expect(broadcast.jOutputs).toHaveLength(1);
+        result.newState = broadcast.newState;
+      } else {
+        await broadcastNext();
+      }
       const reveal = await mineSent();
-      expect(reveal.at).toBeLessThanOrEqual(10_000_000);
+      expect(reveal.at).toBeLessThan(10_000_000);
       expect(reveal.batch.revealSecrets.map(entry => entry.secret)).toEqual([secret]);
       expect(reveal.batch.disputeFinalizations).toHaveLength(0);
       const program = createBookIntentProgram();

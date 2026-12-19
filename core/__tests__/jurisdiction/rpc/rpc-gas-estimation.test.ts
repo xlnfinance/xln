@@ -33,8 +33,8 @@ test('deploy preflight reports each unit as a share of the chain cap', () => {
     cap: 30_000_000n,
     percentOfCap: '92.0',
   });
-  expect(checkDeployGas(XLNC, [{ unit: 'EntityRegistry', gas: 5_648_142n }])[0]?.percentOfCap).toBe('94.1');
-  expect(checkDeployGas(XLNC, [{ unit: 'Depository', gas: 6_000_000n }])[0]?.percentOfCap).toBe('100.0');
+  expect(checkDeployGas(XLNC, [{ unit: 'EntityRegistry', gas: 5_648_142n }])[0]?.percentOfCap).toBe('56.5');
+  expect(checkDeployGas(XLNC, [{ unit: 'Depository', gas: 10_000_000n }])[0]?.percentOfCap).toBe('100.0');
 });
 
 test('deploy preflight refuses a unit over the cap and names it', () => {
@@ -42,7 +42,7 @@ test('deploy preflight refuses a unit over the cap and names it', () => {
   expect(() => checkDeployGas(TEMPO, units)).toThrow(
     'STACK_DEPLOY_GAS_OVER_CAP:unit=EntityRegistry:estimate=31000000:cap=30000000:chainId=42431',
   );
-  expect(() => checkDeployGas(XLNC, [{ unit: 'Depository', gas: 6_000_001n }])).toThrow('cap=6000000');
+  expect(() => checkDeployGas(XLNC, [{ unit: 'Depository', gas: 10_000_001n }])).toThrow('cap=10000000');
   expect(() => checkDeployGas(XLNC, [{ unit: 'Depository', gas: 0n }])).toThrow('STACK_DEPLOY_GAS_ESTIMATE_INVALID');
 });
 
