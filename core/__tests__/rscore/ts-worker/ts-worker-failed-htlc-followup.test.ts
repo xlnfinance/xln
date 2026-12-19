@@ -418,7 +418,7 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
         outputs: applied.outputs.map(out => ({
           entityId: out.entityId,
           types: out.entityTxs.map(tx => tx.type === 'accountInput'
-            ? (tx.data.kind === 'propose_frame' ? tx.data.proposal?.frame.accountTxs.map(t => t.type) : tx.data.kind)
+            ? (tx.data.proposal ? tx.data.proposal.frame.accountTxs.map(t => t.type) : tx.data.kind)
             : tx.type),
         })),
         applied,
